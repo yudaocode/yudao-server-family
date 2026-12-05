@@ -312,15 +312,23 @@ func hexValue(c byte) int {
 	return -1
 }
 
-// charsetFamily 字符集名（不区分大小写）对应的 UTF-8、ISO-8859-1、US-ASCII 规范名，只认这三个及其常见别名，其它为空串。
+// charsetFamily 字符集名（ASCII 不区分大小写）对应的 UTF-8、ISO-8859-1、US-ASCII 规范名，其它为空串。
+// 只认这三个字符集，名称与别名按固定 JDK 17（17.0.17）`Charset#aliases()` 的全表
+// （output/go/charset-alias/result.log）。
 func charsetFamily(charset string) string {
+	for i := 0; i < len(charset); i++ {
+		if charset[i] >= utf8.RuneSelf {
+			return ""
+		}
+	}
 	switch strings.ToLower(charset) {
 	case "utf-8", "utf8", "unicode-1-1-utf-8":
 		return "UTF-8"
-	case "iso-8859-1", "iso8859-1", "iso_8859-1", "iso8859_1", "iso_8859_1", "iso-latin-1", "latin1", "l1",
-		"8859_1", "cp819", "ibm819", "csisolatin1":
+	case "iso-8859-1", "819", "8859_1", "ibm-819", "ibm819", "iso8859-1", "iso8859_1", "iso_8859-1",
+		"iso_8859-1:1987", "iso_8859_1", "cp819", "csisolatin1", "iso-ir-100", "l1", "latin1":
 		return "ISO-8859-1"
-	case "us-ascii", "ascii", "iso646-us", "us", "646", "cp367", "ibm367", "csascii", "default":
+	case "us-ascii", "646", "ansi_x3.4-1968", "ansi_x3.4-1986", "ascii", "ibm367", "iso646-us",
+		"iso_646.irv:1991", "ascii7", "cp367", "csascii", "default", "iso-ir-6", "iso_646.irv:1983", "us":
 		return "US-ASCII"
 	}
 	return ""

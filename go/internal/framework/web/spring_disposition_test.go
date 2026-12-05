@@ -70,6 +70,17 @@ func TestSpringDispositionValid(t *testing.T) {
 		{`form-data; name=a; creation-date="bad"`, true, `OK`},
 		{`form-data; name=a; NAME=b; FileName=c`, true, `OK`},
 		{`form-data; name=a; filename= x `, true, `OK`},
+		{`form-data; name="a"; filename*=iso-ir-100''a.txt`, true, `OK`},
+		{`form-data; name="a"; filename*=819''a.txt`, true, `OK`},
+		{`form-data; name="a"; filename*=IBM-819''a.txt`, true, `OK`},
+		{`form-data; name="a"; filename*=ISO_8859-1:1987''a.txt`, true, `OK`},
+		{`form-data; name="a"; filename*=Iso-Ir-100''a.txt`, true, `OK`},
+		{`form-data; name="a"; filename*=iso-latin-1''a.txt`, false, `ERR UnsupportedCharsetException`},
+		{`form-data; name="a"; filename*=latin-1''a.txt`, false, `ERR UnsupportedCharsetException`},
+		{`form-data; name="a"; filename*=UNICODE-1-1-UTF-8''a.txt`, true, `OK`},
+		{`form-data; name="a"; filename*=UTF_8''a.txt`, false, `ERR UnsupportedCharsetException`},
+		{`form-data; name="a"; filename*=ascii7''a.txt`, false, `ERR IllegalArgumentException`},
+		{`form-data; name="a"; filename*=ANSI_X3.4-1968''a.txt`, false, `ERR IllegalArgumentException`},
 	}
 	for _, c := range cases {
 		if got := springDispositionValid(c.header); got != c.want {
