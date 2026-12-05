@@ -80,9 +80,15 @@ internal/system/permission/role/
     - 成员按文档顺序处理，第一个错误即返回、之后的输入（包括语法错误）不再看；同名成员依次赋值，最后一个生效（前一个出错时就停在前一个）。根对象之后的输入不解析（`{"a":1} garbage` 正常处理，不按系统异常）。
     - 开头的 UTF-8 BOM 跳过（Spring 按字节交给 Jackson，实跑确认）。只有 JSON 空白的请求体报「请求参数类型错误」，空请求体和 `null` 报「请求参数类型错误: request body 缺失」，未加引号的控制字符、单引号、尾随逗号等语法错误按系统异常。
 - 字符串长度校验对应 Hibernate `@Length`，用 `validate:"length=最小-最大"`（`web` 注册），按 Java `String#length` 的 UTF-16 码元计数（emoji 算 2）。validator 内置的 `min`、`max` 按 rune 计数，不用来表示 `@Length`、`@Size`。
-- 参数按 Servlet `request.getParameter`：`web.Parameter`、`web.RequestParam` 先取查询串，没有再取 POST 的 `application/x-www-form-urlencoded` 表单体；同名时查询串优先（空串也算有值）；JSON 体和 multipart 不算参数。访问令牌由 `web.ObtainAuthorization` 取：`Authorization` 请求头优先，为空再取 `token` 参数，认证中间件和登出都用它。
-- 未匹配的路由与方法不匹配：未登录 401；已登录时 `/admin-api`、`/app-api` 下先过 `TenantSecurityWebFilter` 同样的租户守卫（越权 403、租户禁用或过期按业务错误、缺租户 400），再返回 404、405。是否忽略租户按路径判断，与 Java 的 `ignoreUrls` 一样不分 HTTP 方法：登记为 `@TenantIgnore` 的路径换了方法也跳过租户校验，但跨租户仍是 403。未匹配的路由在 404 之前还过切换租户的校验（`visit-tenant-id` 无权限时 403「您无权切换租户」），方法不匹配不过；依据是源码：`TenantVisitContextInterceptor` 经 `InterceptorRegistry` 全局注册，Spring 默认的 `/**` 静态资源映射也带这些拦截器，而 405 在查找处理器时就抛出。Java 这一条没有实跑。
+- 参数按 Servlet `request.getParameter`：`web.Parameter`、`web.RequestParam`、`web.ParamsOf` 先取查询串，再取请求体里的参数；同名时查询串优先（空串也算有值）；JSON 体不算参数。请求体参数按 Tomcat 10.1.55 `Request#parseParameters`：
+  - `multipart/form-data` 对任何 HTTP 方法都解析（Tomcat 先判 multipart、后判 `parseBodyMethods`）。没有 `filename` 的部分是参数；带 `filename` 的部分（包括 `filename=""`）不是参数，写入临时文件留给上传类接口，请求结束时由 `Authenticate` 删除。上限取固定 Java 的实际配置：整个请求 32 MiB、每个部分 16 MiB（`spring.servlet.multipart`），部分数 50、部分头 512 字节、文本字段合计 2 MiB（Tomcat Connector 默认）；超限或格式错误时没有请求体参数（Tomcat 记下失败原因，参数只剩查询串），已写的临时文件立即删除。
+  - 其它只在 POST 时读 `application/x-www-form-urlencoded` 表单体。
+  - 访问令牌由 `web.ObtainAuthorization` 取：`Authorization` 请求头优先，为空再取 `token` 参数，认证中间件和登出都用它。
+- 未匹配的路由与方法不匹配：未登录 401；已登录时 `/admin-api`、`/app-api` 下先过 `TenantSecurityWebFilter` 同样的租户守卫（越权 403、租户禁用或过期按业务错误、缺租户 400），再返回 404、405。是否忽略租户按路径判断，与 Java 的 `ignoreUrls` 一样不分 HTTP 方法：登记为 `@TenantIgnore` 的路径换了方法也跳过租户校验，但跨租户仍是 403。路径按 `AntPathMatcher` 的字面语义匹配（`web.antMatch`）：分段比较、忽略空段，是否以 `/` 结尾必须一致，所以 `/admin-api/system/tenant/simple-list/` 不算忽略租户，照常校验租户后 404。
+- 未匹配的路由（任何路径、任何方法）在 404 之前还过切换租户的校验（`visit-tenant-id` 无权限时 403「您无权切换租户」），方法不匹配不过；依据是源码：`TenantVisitContextInterceptor` 经 `InterceptorRegistry` 全局注册，Spring 默认的 `/**` 静态资源映射也带这些拦截器，`ResourceHttpRequestHandler` 先判资源不存在（404）再判方法，而 405 在查找处理器时就抛出。非 API 路径不经过 `TenantSecurityWebFilter`，当前租户只来自 `tenant-id` 请求头，切换权限在该租户内判定；令牌也不按路径比对用户类型（`getLoginUserType` 只认 `/admin-api`、`/app-api`）。切换租户的排除路径 `/admin-api/system/user/profile/**`、`/admin-api/system/auth/**` 也包含前缀本身。Java 这几条没有实跑。
 - HTTP 服务的超时：请求头整体 10 秒（`ReadHeaderTimeout`）；请求体按单次读取的空闲时间 60 秒（`web.WithBodyReadTimeout`，对应 Tomcat 默认 `connectionTimeout`），持续发送的慢请求不受总时长限制；空闲长连接 60 秒。不设 `ReadTimeout`、`WriteTimeout`：它们按整个请求计时，会切断执行较久的处理器和后续的 SSE/WebSocket。
+  - 读截止时间设在连接上：有请求体的请求进入时先设一次，每次读取前续期，读到 EOF 才清除；处理器返回时请求体没读完再续期一次。处理器提前返回时 net/http 直接关闭原始请求体并读掉剩余部分（最多 256 KiB），不经过包装，这样这次读取同样受空闲超时约束，停顿的客户端被断开而不是一直占着连接；包装的 `Close` 先续期再关闭。没有请求体的请求（SSE、WebSocket 握手）不设截止时间。`timeout_test.go` 用真实 net/http 服务验证提前返回、主动关闭、长连接复用和无正文的长响应。
+- 请求体绑定失败按系统异常时（整数越界、日期时间无法解析），错误与应用日志只写字段路径和分类，不带原值。
 - 查询参数要能解析 Vue3 实际发出的形式。它用 qs 的 `allowDots` 序列化，数组是 `ids[0]=1`。绑定实现后用真实请求验证。
 - 响应里空列表输出 `[]`，不输出 `null`。可空字段用指针，输出 `null`，响应字段不加 `omitempty`。
 - `int64` 和时间用 `framework/web` 提供的统一类型：`int64` 按根规范的边界输出数字或字符串，时间输出毫秒时间戳并使用显式配置的时区。状态、类型这类字段沿用 Java 的整数取值。
@@ -129,7 +135,7 @@ internal/system/permission/role/
 - 访问令牌和刷新令牌用 google/uuid 生成，去掉连字符，是 32 位小写十六进制。写入 `system_oauth2_access_token` 和 `system_oauth2_refresh_token`，访问令牌的 Redis 键是 `oauth2_access_token:{token}`。
 - 令牌的租户语义照 Rust 评审收敛后的结果（`rust/AGENTS.md` 第 9 节）：按令牌值识别是全局的；刷新、登出只在令牌所属租户内进行；签发与撤销按同一顺序加行锁。
 - 刷新在一个事务里：先锁用户行，再锁刷新令牌行；令牌已不在时返回「无效的刷新令牌」；过期按锁住后的当前行判断，过期时删除该组访问令牌和刷新令牌、提交、清 Redis，再返回 401「刷新令牌已过期」（先于用户状态判断，与 Java 一样过期就删）；没过期而用户停用或删除时返回「无效的刷新令牌」（第 13 节）。锁外的预读只用来定位租户和校验客户端，不据此判过期。
-- 审计字段 `creator`、`updater` 照 `DefaultDBFieldHandler` 取本次请求的登录用户：登录请求通常匿名，不写这两列（取列默认值）；请求带着有效令牌时（包括登出、带令牌调登录）写该用户编号。`system_users` 登录后的 `updater` 同理。
+- 审计字段 `creator`、`updater` 照 `DefaultDBFieldHandler` 取本次请求的登录用户：登录请求通常匿名，不写这两列（取列默认值）；请求带着有效令牌时（包括登出、带令牌调登录或刷新）写该用户编号。登录日志、`system_users` 登录后的 `updater`，以及登录、刷新签发的访问令牌与刷新令牌行同理。
 - 密码用 BCrypt，强度与 Java 一致。mock 登录只在开发配置里开启。
 - Redis 客户端用 go-redis。
 - 验证码支持 `blockPuzzle`、`clickWord`、`pictureWord` 三种模式，默认 `blockPuzzle`，一次部署配置一种。引擎和存储接口放 `framework/captcha`，HTTP 接口、配置和登录时的二次校验在 system。
@@ -187,7 +193,7 @@ cd go
 test -z "$(gofmt -l .)"                                # 格式
 GOTOOLCHAIN=local go vet -mod=readonly ./...           # 静态检查
 GOTOOLCHAIN=local go test -mod=readonly -count=1 ./... # 单元测试，不连数据库与 Redis
-GOTOOLCHAIN=local go build -mod=readonly -o bin/yudao-server ./cmd/server
+GOTOOLCHAIN=local go build -mod=readonly -o bin/yudao-server ./cmd/server # bin/ 由 go/.gitignore 忽略
 cd .. && e2e/go/run.sh --keep-logs                     # HTTP E2E，独立的 MySQL 与 Redis 容器
 e2e/go/run.sh --keep-logs --server-env YUDAO_CAPTCHA_ENABLE=false                       # 关闭验证码
 e2e/go/run.sh --keep-logs --log-level error --server-env 'YUDAO_CAPTCHA_WATER_MARK=芋道 测试' # 日志级别与含空格的值
@@ -222,6 +228,7 @@ e2e/go/run.sh --keep-logs --log-level error --server-env 'YUDAO_CAPTCHA_WATER_MA
 - 验证码的一级挑战与二级票据都用原子的取出并删除（第 8 节），并发校验只签发一张票据、并发登录只有一次通过；Java AJ-Captcha 先读后删，并发下可能多次通过。
 - 验证码 `check` 只接受本服务生成的 32 位小写十六进制 token，坐标限制在 310×155 内、按 int64 比较，文字点选的点数必须与挑战一致；不实现 AJ 的请求频率限制（Java 基线未开启）。一次部署只启用一种类型，请求里的 `captchaType` 不参与分发。
 - 未实现 mock 登录。
+- 非 API 路径带 `visit-tenant-id`、不带 `tenant-id` 且两者不同时按系统异常处理：Java 在没有租户的上下文里查用户角色，租户插件取不到租户编号而抛异常（按源码推断，未实跑；Java 的角色缓存命中时结果可能不同）。
 
 P1-A（System 管理端第一组）的差异：
 
