@@ -18,7 +18,8 @@ const removeAdminUserTokensBatchSize = 500
 
 // RemoveAdminUserTokens OAuth2TokenServiceImpl#removeAdminUserTokens：在调用方事务里按租户删除这些管理员的授权码、
 // 访问令牌（按主键升序逐个删）与刷新令牌，返回提交后要清理缓存的令牌值（访问令牌、它的刷新令牌、刷新令牌）。
-// 调用方先更新了用户行（持有行锁），并发签发会在锁用户行时等待并看到新状态。
+// 调用方在 READ_COMMITTED 事务里先锁了用户行，并发签发会在锁用户行时等待并看到新状态。锁序统一为
+// 用户行 → 刷新令牌行 → 访问令牌行（Java 先删访问令牌再删刷新令牌，Go 为与登出锁序一致先锁刷新令牌，删除结果不变）。
 func (s *Service) RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope tenant.Scope, userIDs []int64) ([]string, error) {
 	ids := distinctInOrder(userIDs)
 	seen := map[string]bool{}
@@ -40,6 +41,14 @@ func (s *Service) RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope 
 			Order("id").Find(&refreshTokens).Error; err != nil {
 			return nil, err
 		}
+		// 先按主键锁刷新令牌行，再碰访问令牌行，与登出、刷新的锁序一致；按主键加锁避免无索引的用户条件扩大锁范围。
+		// 加锁读取拿到最新已提交版本，被并发登出删掉的行就此排除。
+		if ids := refreshIDsOf(refreshTokens); len(ids) > 0 {
+			refreshTokens = nil
+			if err := forUpdate(refreshQuery(ctx, tx, scope).Where("id IN ?", ids).Order("id")).Find(&refreshTokens).Error; err != nil {
+				return nil, err
+			}
+		}
 		var accessTokens []model.OAuth2AccessToken
 		if err := accessQuery(ctx, tx, scope).Where("user_id IN ? AND user_type = ?", batch, security.UserTypeAdmin).
 			Order("id").Find(&accessTokens).Error; err != nil {
@@ -50,11 +59,7 @@ func (s *Service) RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope 
 				return nil, err
 			}
 		}
-		refreshIDs := make([]int64, 0, len(refreshTokens))
-		for _, item := range refreshTokens {
-			refreshIDs = append(refreshIDs, item.ID)
-		}
-		if len(refreshIDs) > 0 {
+		if refreshIDs := refreshIDsOf(refreshTokens); len(refreshIDs) > 0 {
 			if _, err := db.MarkDeleted(refreshQuery(ctx, tx, scope).Where("id IN ?", refreshIDs), model.TableOAuth2RefreshToken); err != nil {
 				return nil, err
 			}
@@ -87,6 +92,14 @@ func (s *Service) UncacheAfterCommit(tokens []string) {
 			slog.Error("账号变更已提交，清理令牌缓存失败", "count", len(keys), "error", err)
 		}
 	}
+}
+
+func refreshIDsOf(rows []model.OAuth2RefreshToken) []int64 {
+	ids := make([]int64, 0, len(rows))
+	for _, item := range rows {
+		ids = append(ids, item.ID)
+	}
+	return ids
 }
 
 func distinctInOrder(ids []int64) []int64 {

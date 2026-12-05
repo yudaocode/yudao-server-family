@@ -307,7 +307,7 @@ func (s *Service) ValidTenantPackage(ctx context.Context, tx *gorm.DB, id int64)
 
 // CreateTenantPackage TenantPackageServiceImpl#createTenantPackage。
 func (s *Service) CreateTenantPackage(ctx context.Context, operator *int64, req *TenantPackageSaveReqVO) (int64, error) {
-	if err := s.validatePackageNameUnique(ctx, nil, *req.Name); err != nil {
+	if err := s.validatePackageNameUnique(ctx, s.db, nil, *req.Name); err != nil {
 		return 0, err
 	}
 	row := &model.TenantPackage{Name: *req.Name, Status: int(*req.Status), Remark: req.Remark, MenuIDs: db.Normalize(req.MenuIDs)}
@@ -331,7 +331,7 @@ func (s *Service) UpdateTenantPackage(ctx context.Context, operator *int64, req 
 		if old == nil {
 			return exception.New(enums.TenantPackageNotExists)
 		}
-		if err := s.validatePackageNameUnique(ctx, req.ID, *req.Name); err != nil {
+		if err := s.validatePackageNameUnique(ctx, tx, req.ID, *req.Name); err != nil {
 			return err
 		}
 		menuIDs := db.Normalize(req.MenuIDs)
@@ -397,11 +397,12 @@ func (s *Service) DeleteTenantPackageList(ctx context.Context, ids []int64) erro
 	return err
 }
 
-func (s *Service) validatePackageNameUnique(ctx context.Context, id *int64, name string) error {
+// validatePackageNameUnique TenantPackageServiceImpl#validateTenantPackageNameUnique；更新时传事务连接。
+func (s *Service) validatePackageNameUnique(ctx context.Context, gdb *gorm.DB, id *int64, name string) error {
 	if isBlank(name) {
 		return nil
 	}
-	found, err := firstPackage(packageQuery(ctx, s.db).Where("name = ?", name))
+	found, err := firstPackage(packageQuery(ctx, gdb).Where("name = ?", name))
 	if err != nil || found == nil {
 		return err
 	}

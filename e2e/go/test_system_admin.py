@@ -274,6 +274,25 @@ class OperateLogTest(unittest.TestCase):
             ["删除用户", f"删除了用户【{renamed}】", operator],
         ])
 
+    def test_idempotent_disable_still_revokes_tokens(self):
+        # Java updateById 按匹配行数（不是实际改动行数）判断，状态本来就是禁用时再次禁用也吊销令牌
+        tenant_id, suffix = root_admin()["tenant_id"], tag()
+        username = "e2eidem" + suffix
+        user_id = api("POST", "/system/user/create", {"username": username, "nickname": "幂等" + suffix,
+                                                      "password": "pass1234"}, tenant_id=tenant_id)["data"]
+        body = login(username, "pass1234", headers=tenant_headers(tenant_id))
+        self.assertEqual(body["code"], 0, body)
+        token = body["data"]["accessToken"]
+        # 模拟令牌在禁用提交前已经签发：库里先置为禁用、令牌仍有效
+        run_sql(f"UPDATE system_users SET status = 1 WHERE id = {user_id};")
+        self.assertEqual(api("PUT", "/system/user/update-status", {"id": user_id, "status": 1}, tenant_id=tenant_id),
+                         ok(True))
+        self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id)), UNAUTHORIZED)
+        self.assertEqual(run_sql("SELECT (SELECT COUNT(*) FROM system_oauth2_access_token "
+                                 f"WHERE user_id = {user_id} AND deleted = b'0'), "
+                                 "(SELECT COUNT(*) FROM system_oauth2_refresh_token "
+                                 f"WHERE user_id = {user_id} AND deleted = b'0');"), [["0", "0"]])
+
 
 class TenantAdminTest(unittest.TestCase):
     maxDiff = None

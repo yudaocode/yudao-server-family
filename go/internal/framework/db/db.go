@@ -5,6 +5,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"net/url"
@@ -18,8 +19,17 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// OpenMySQL 按 `mysql://用户:密码@主机:端口/库名` 打开连接池。datetime 按 loc 解析与写入（与 Java 服务端时区一致）。
-func OpenMySQL(rawURL string, loc *time.Location) (*gorm.DB, error) {
+// ReadCommitted 事务选项：MySQL 默认 REPEATABLE_READ 沿用首次一致性读的快照，等锁之后的普通查询仍看不到期间已提交的行。
+// Java 在用户状态更新、单删、批删上声明 Isolation.READ_COMMITTED；Go 另在套餐、租户套餐变更与角色菜单分配上使用，
+// 让等到锁之后的查询读到对方已提交的授权。
+var ReadCommitted = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+
+// DefaultMaxOpenConns 连接池默认上限。
+const DefaultMaxOpenConns = 20
+
+// OpenMySQL 按 `mysql://用户:密码@主机:端口/库名` 打开连接池，最多 maxOpen 个连接。datetime 按 loc 解析与写入
+// （与 Java 服务端时区一致）。
+func OpenMySQL(rawURL string, loc *time.Location, maxOpen int) (*gorm.DB, error) {
 	config, err := mysqlConfig(rawURL, loc)
 	if err != nil {
 		return nil, err
@@ -37,8 +47,8 @@ func OpenMySQL(rawURL string, loc *time.Location) (*gorm.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	sqlDB.SetMaxOpenConns(20)
-	sqlDB.SetMaxIdleConns(10)
+	sqlDB.SetMaxOpenConns(maxOpen)
+	sqlDB.SetMaxIdleConns(min(10, maxOpen))
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	return gdb, nil
 }

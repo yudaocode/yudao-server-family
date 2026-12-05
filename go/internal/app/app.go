@@ -25,7 +25,7 @@ import (
 func Run(ctx context.Context, config *Config) error {
 	slog.Info("时区", "timeZone", config.TimeZone.String())
 	web.SetTimeZone(config.TimeZone)
-	gdb, err := db.OpenMySQL(config.DatabaseURL, config.TimeZone)
+	gdb, err := db.OpenMySQL(config.DatabaseURL, config.TimeZone, config.DatabaseMaxOpenConns)
 	if err != nil {
 		return err
 	}

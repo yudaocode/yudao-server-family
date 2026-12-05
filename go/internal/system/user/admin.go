@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"yudao-server-family/go/internal/framework/datascope"
 	"yudao-server-family/go/internal/framework/db"
@@ -63,6 +64,13 @@ func (s *Service) SetDeps(deps Deps, tokens TokenRemover) {
 // scoped system_users 的查询：租户 + 部门数据权限。
 func (s *Service) scoped(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds datascope.Scope) *gorm.DB {
 	return ds.Users(s.repo.query(ctx, gdb, ts), model.TableUsers)
+}
+
+// lockScoped 在事务里对数据权限、租户范围内的用户行加排他锁，返回是否匹配到行（对应 Java updateById 的 matched rows；
+// Go MySQL 驱动默认返回 changed rows，幂等的禁用不会计数）。锁序：用户行先于刷新令牌行、访问令牌行。
+func (s *Service) lockScoped(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datascope.Scope, id int64) (bool, error) {
+	found, err := first(s.scoped(ctx, tx, ts, ds).Where("id = ?", id).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}))
+	return found != nil, err
 }
 
 func (s *Service) selectByID(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds datascope.Scope, id int64) (*model.AdminUser, error) {
@@ -343,7 +351,7 @@ func (s *Service) userDiff(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds
 		if value == nil || *value == "" {
 			return "", nil
 		}
-		label, _, err := s.deps.Dicts.ParseDictDataLabel(ctx, enums.DictTypeUserSex, *value)
+		label, _, err := s.deps.Dicts.ParseDictDataLabel(ctx, tx, enums.DictTypeUserSex, *value)
 		return label, err
 	}
 	oldDept, err := deptName(old.DeptID)
@@ -442,8 +450,8 @@ func (s *Service) validateUserNotAdmin(ctx context.Context, tx *gorm.DB, ts tena
 	return nil
 }
 
-// UpdateUserStatus AdminUserServiceImpl#updateUserStatus：禁用时校验不是管理员；状态更新成功且为禁用时在同一事务里吊销
-// 该用户的令牌，提交后清缓存。
+// UpdateUserStatus AdminUserServiceImpl#updateUserStatus（READ_COMMITTED）：禁用时校验不是管理员；用户行匹配且为禁用时
+// 在同一事务里吊销该用户的令牌（状态本来就是禁用的幂等请求也吊销），提交后清缓存。
 func (s *Service) UpdateUserStatus(ctx context.Context, operator *int64, ts tenant.Scope, ds datascope.Scope, id int64, status int32) error {
 	var tokens []string
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -456,15 +464,18 @@ func (s *Service) UpdateUserStatus(ctx context.Context, operator *int64, ts tena
 				return err
 			}
 		}
-		updated, err := db.Updates(s.scoped(ctx, tx, ts, ds).Where("id = ?", id), map[string]any{"status": status}, operator)
+		matched, err := s.lockScoped(ctx, tx, ts, ds, id)
 		if err != nil {
 			return err
 		}
-		if updated > 0 && disable {
+		if _, err := db.Updates(s.scoped(ctx, tx, ts, ds).Where("id = ?", id), map[string]any{"status": status}, operator); err != nil {
+			return err
+		}
+		if matched && disable {
 			tokens, err = s.tokens.RemoveAdminUserTokens(ctx, tx, ts, []int64{id})
 		}
 		return err
-	})
+	}, db.ReadCommitted)
 	if err != nil {
 		return err
 	}
@@ -472,7 +483,7 @@ func (s *Service) UpdateUserStatus(ctx context.Context, operator *int64, ts tena
 	return nil
 }
 
-// DeleteUser AdminUserServiceImpl#deleteUser：删除成功时同一事务里吊销令牌；删除用户角色与用户岗位；提交后清缓存并写
+// DeleteUser AdminUserServiceImpl#deleteUser（READ_COMMITTED）：删除成功时同一事务里吊销令牌；删除用户角色与用户岗位；提交后清缓存并写
 // 「删除用户」操作日志。
 func (s *Service) DeleteUser(ctx context.Context, op operatelog.Request, ts tenant.Scope, ds datascope.Scope, id int64) error {
 	var tokens []string
@@ -502,7 +513,7 @@ func (s *Service) DeleteUser(ctx context.Context, op operatelog.Request, ts tena
 		}
 		record = userRecord(enums.LogUserDeleteSubType, id, found.Nickname, "删除了用户【"+found.Nickname+"】")
 		return nil
-	})
+	}, db.ReadCommitted)
 	if err != nil {
 		return err
 	}
@@ -511,7 +522,7 @@ func (s *Service) DeleteUser(ctx context.Context, op operatelog.Request, ts tena
 	return nil
 }
 
-// DeleteUserList AdminUserServiceImpl#deleteUserList：先逐个校验不是管理员；按编号升序去重删除；只吊销实际删除的用户的
+// DeleteUserList AdminUserServiceImpl#deleteUserList（READ_COMMITTED）：先逐个校验不是管理员；按编号升序去重删除；只吊销实际删除的用户的
 // 令牌；没有操作日志。
 func (s *Service) DeleteUserList(ctx context.Context, ts tenant.Scope, ds datascope.Scope, ids []int64) error {
 	var tokens []string
@@ -547,7 +558,7 @@ func (s *Service) DeleteUserList(ctx context.Context, ts tenant.Scope, ds datasc
 			}
 		}
 		return nil
-	})
+	}, db.ReadCommitted)
 	if err != nil {
 		return err
 	}

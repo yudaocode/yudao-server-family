@@ -18,7 +18,7 @@ func TestOpenMySQLErrorsDoNotLeakCredentials(t *testing.T) {
 		// 端口 1 拒绝连接：驱动的连接错误同样不能带密码
 		"mysql://u:" + syntheticSecret + "@127.0.0.1:1/db",
 	} {
-		gdb, err := OpenMySQL(rawURL, time.UTC)
+		gdb, err := OpenMySQL(rawURL, time.UTC, DefaultMaxOpenConns)
 		if err == nil {
 			if sqlDB, e := gdb.DB(); e == nil {
 				_ = sqlDB.Close()

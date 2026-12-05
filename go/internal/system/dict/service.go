@@ -237,8 +237,12 @@ func (s *Service) GetDictDataList(ctx context.Context, status *int, dictType *st
 
 // GetDictDataListByDictType DictDataServiceImpl#getDictDataListByDictType：该类型全部状态的数据，按 sort 排序。
 func (s *Service) GetDictDataListByDictType(ctx context.Context, dictType string) ([]model.DictData, error) {
+	return dictDataListByDictType(ctx, s.db, dictType)
+}
+
+func dictDataListByDictType(ctx context.Context, gdb *gorm.DB, dictType string) ([]model.DictData, error) {
 	var rows []model.DictData
-	if err := dataQuery(ctx, s.db).Where("dict_type = ?", dictType).Order("id").Find(&rows).Error; err != nil {
+	if err := dataQuery(ctx, gdb).Where("dict_type = ?", dictType).Order("id").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Sort < rows[j].Sort })
@@ -382,9 +386,10 @@ func (s *Service) ValidateInDict(ctx context.Context, dictType string, value *in
 	return exception.InvalidParam(strings.ReplaceAll(message, "{value}", "["+strings.Join(values, ", ")+"]"))
 }
 
-// ParseDictDataLabel DictFrameworkUtils#parseDictDataLabel：找不到时 ok 为 false（Java 返回 null）。
-func (s *Service) ParseDictDataLabel(ctx context.Context, dictType, value string) (label string, ok bool, err error) {
-	rows, err := s.GetDictDataListByDictType(ctx, dictType)
+// ParseDictDataLabel DictFrameworkUtils#parseDictDataLabel：找不到时 ok 为 false（Java 返回 null）。gdb 是调用方
+// 正在使用的连接（事务里传 tx，避免事务占着连接时再从池里取第二个连接）。
+func (s *Service) ParseDictDataLabel(ctx context.Context, gdb *gorm.DB, dictType, value string) (label string, ok bool, err error) {
+	rows, err := dictDataListByDictType(ctx, gdb, dictType)
 	if err != nil {
 		return "", false, err
 	}
