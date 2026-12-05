@@ -3,6 +3,9 @@
 *.iml
 .DS_Store
 
+# 本地测试截图、日志和其他运行产物
+/output/
+
 # Rust：Cargo 构建产物（Cargo.lock 入库）
 /rust/target/
 
