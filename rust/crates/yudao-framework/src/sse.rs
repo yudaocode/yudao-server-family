@@ -261,8 +261,14 @@ impl SseMessageSender {
     /// `close: SHUTDOWN`（`reconnect=true`）后结束（送达条件见模块说明）。返回清掉的连接数，
     /// 可重复调用。
     pub fn shutdown(&self) -> usize {
-        self.inner.shutdown.send_replace(true);
-        let closed = self.inner.sessions.clear();
+        let closed = {
+            // 在连接表锁内先发布停机信号、再清表：被唤醒的流结束时要从表中移除自己，得等这里清完，
+            // 返回的数量才是本次清掉的连接数。必须先发布再丢弃发送端，否则正在等待的流可能先因
+            // 队列关闭而结束、收不到 SHUTDOWN
+            let mut sessions = self.inner.sessions.lock();
+            self.inner.shutdown.send_replace(true);
+            std::mem::take(&mut *sessions).len()
+        };
         if closed > 0 {
             tracing::info!(closed, "[shutdown] 已关闭 SSE 连接");
         }
@@ -731,6 +737,27 @@ mod tests {
             read.await.unwrap(),
             format!("{CONNECTED}{}", shutdown_frame())
         );
+    }
+
+    /// 多线程运行时上停机：各连接的流在其它工作线程上被唤醒并结束（结束时会从连接表移除自己），
+    /// 每条都收到 `SHUTDOWN` 后结束，返回的数量等于停机前在线的连接数。重复多轮。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn shutdown_on_multi_thread_runtime_closes_every_stream_once() {
+        for _ in 0..50 {
+            let sender = enabled();
+            let readers: Vec<_> = (0..8)
+                .map(|_| tokio::spawn(read_to_end(open(&sender, None).1)))
+                .collect();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            assert_eq!(sender.shutdown(), 8);
+            for reader in readers {
+                assert_eq!(
+                    reader.await.unwrap(),
+                    format!("{CONNECTED}{}", shutdown_frame())
+                );
+            }
+            assert_eq!(sender.count(), 0);
+        }
     }
 
     /// 停机时发送队列已满：不再发出排队的消息，直接发出 `SHUTDOWN` 后结束。
