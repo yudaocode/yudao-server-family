@@ -177,6 +177,9 @@ func (h *Handler) deleteTypeList(c *gin.Context) {
 	if err == nil {
 		err = web.Authorize(c)
 	}
+	if err == nil && ids.Empty() {
+		err = web.ErrSelectByIDsEmpty // DictTypeServiceImpl#deleteDictTypeList 先 selectByIds
+	}
 	if err != nil {
 		web.Fail(c, err)
 		return

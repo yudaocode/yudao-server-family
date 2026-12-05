@@ -90,6 +90,9 @@ class ConfigCrudTest(unittest.TestCase):
         self.assertEqual(self.call("DELETE", "/delete-list", ids=f"{custom},{builtin}"), SYSTEM_TYPE)
         self.assertFalse(deleted(custom))
         self.assertFalse(deleted(builtin))
+        # 空集合：先 selectByIds 生成 IN () 报系统异常；null 成员匹配不到行
+        self.assertEqual(self.call("DELETE", "/delete-list", ids=""), {"code": 500, "msg": "系统异常", "data": None})
+        self.assertEqual(self.call("DELETE", "/delete-list", ids=","), ok(True))
         # 不存在的编号忽略
         self.assertEqual(self.call("DELETE", "/delete-list", ids=f"{custom},999999999"), ok(True))
         self.assertTrue(deleted(custom))

@@ -1,6 +1,8 @@
 package web
 
 import (
+	"errors"
+
 	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/operatelog"
@@ -36,7 +38,12 @@ func ID(c *gin.Context) (int64, error) {
 	return ParamsOf(c).RequiredLong("id")
 }
 
-// IDs 读取必填的 `@RequestParam("ids") List<Long> ids`；null 成员（如 `ids=1,,2`）由调用方按接口的 Java 结果处理。
+// IDs 读取必填的 `@RequestParam("ids") List<Long> ids`；null 成员（如 `ids=1,,2`）与空集合（`ids=`）由调用方按接口的
+// Java 结果处理。
 func IDs(c *gin.Context) (LongList, error) {
 	return ParamsOf(c).RequiredLongList("ids")
 }
+
+// ErrSelectByIDsEmpty Java 先用 MyBatis-Plus selectByIds 按编号集合查询的接口，空集合时 `<foreach>` 生成 `IN ()`，
+// 数据库报语法错误，按系统异常返回（deleteByIds 对空集合直接返回 0，不报错）。
+var ErrSelectByIDsEmpty = errors.New("selectByIds 的编号集合为空，生成的 IN () 语法错误")

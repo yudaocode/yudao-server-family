@@ -154,6 +154,11 @@ func (l LongList) HasNull() bool {
 	return l.NullAt >= 0
 }
 
+// Empty 空集合（单个值且为空串，如 `ids=`）：没有任何成员，也没有 null 成员。
+func (l LongList) Empty() bool {
+	return len(l.Values) == 0 && l.NullAt < 0
+}
+
 // BeforeNull 第一个 null 成员之前的非 null 成员（Java 按顺序逐个校验时，遇到 null 之前会校验的部分）。
 func (l LongList) BeforeNull() []int64 {
 	if l.NullAt < 0 {
@@ -163,8 +168,9 @@ func (l LongList) BeforeNull() []int64 {
 }
 
 // RequiredLongList 对应 `@RequestParam("ids") List<Long> ids`：单个值按 `,` 拆分，多个值逐个转换；各段去掉全部空白后
-// 为空时是 null 成员。参数缺失时报「请求参数缺失:name」。转换失败的文案按 Spring 6.2.19 实测：单个值报整个值（去掉
-// 全部空白），多个值报失败的那一个。
+// 为空时是 null 成员。参数缺失时报「请求参数缺失:name」。单个值为空串（`ids=`）时是空集合：StringToCollectionConverter
+// 用 StringUtils.commaDelimitedListToStringArray，整个字符串为空时得到零个成员（Spring 6.2.19 实测），而 `ids=,`、
+// `ids= ` 仍各段是 null 成员。转换失败的文案按 Spring 6.2.19 实测：单个值报整个值（去掉全部空白），多个值报失败的那一个。
 func (p Params) RequiredLongList(name string) (LongList, error) {
 	values := p.All(name)
 	if len(values) == 0 {
@@ -173,6 +179,9 @@ func (p Params) RequiredLongList(name string) (LongList, error) {
 	parts, sourceType := values, "java.lang.String[]"
 	if len(values) == 1 {
 		parts, sourceType = strings.Split(values[0], ","), "java.lang.String"
+		if values[0] == "" {
+			parts = nil
+		}
 	}
 	result := LongList{Values: make([]int64, 0, len(parts)), NullAt: -1}
 	for _, part := range parts {

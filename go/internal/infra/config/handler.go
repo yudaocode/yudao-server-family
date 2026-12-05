@@ -115,6 +115,9 @@ func (h *Handler) deleteList(c *gin.Context) {
 	if err == nil {
 		err = web.Authorize(c)
 	}
+	if err == nil && ids.Empty() {
+		err = web.ErrSelectByIDsEmpty // ConfigServiceImpl#deleteConfigList 先 selectByIds
+	}
 	if err != nil {
 		web.Fail(c, err)
 		return

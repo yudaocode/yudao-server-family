@@ -59,6 +59,29 @@ func TestRequestParamMismatchMessages(t *testing.T) {
 	if flag, err := params.OptionalBool("flag"); err != nil || flag == nil || !*flag {
 		t.Errorf("flag: %v %v", flag, err)
 	}
+
+	// 缺参报错；单个空串是空集合；`,`、空白、多个值里的空串仍是 null 成员
+	lists := []struct {
+		query        string
+		values, null int
+		empty        bool
+	}{
+		{"ids=", 0, -1, true},
+		{"ids=,", 0, 0, false},
+		{"ids=+", 0, 0, false},
+		{"ids=&ids=1", 1, 0, false},
+		{"ids=1&ids=", 1, 1, false},
+	}
+	for _, item := range lists {
+		query, _ := url.ParseQuery(item.query)
+		ids, err := Params{query: query}.RequiredLongList("ids")
+		if err != nil || len(ids.Values) != item.values || ids.NullAt != item.null || ids.Empty() != item.empty {
+			t.Errorf("%s: %+v %v", item.query, ids, err)
+		}
+	}
+	if _, err := (Params{query: url.Values{}}).RequiredLongList("ids"); err == nil {
+		t.Error("缺少 ids 应报错")
+	}
 }
 
 // TestURLEncodedMaxPostSize 表单体按 Tomcat Connector 默认 maxPostSize 2 MiB：声明长度超限不读，分块读到超限放弃，

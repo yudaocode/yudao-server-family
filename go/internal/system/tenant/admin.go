@@ -116,8 +116,8 @@ type tenantRow struct {
 }
 
 // UpdateTenant TenantServiceImpl#updateTenant：只写非 null 的字段；套餐变化时同一事务里按新套餐调整该租户各角色的菜单。
-// 一致性（Go 增强）：READ_COMMITTED，先锁租户行（FOR UPDATE）再锁新套餐行（FOR SHARE），与角色菜单分配
-// （Permission.AssignRoleMenuInTenant）、套餐改菜单串行，等锁后读到对方已提交的授权。
+// 一致性（Go 增强）：READ_COMMITTED，先锁租户行（FOR UPDATE），再按编号升序对原套餐、新套餐行加共享锁（FOR SHARE），
+// 与角色菜单分配（Permission.AssignRoleMenuInTenant）、两个套餐的改菜单都串行，等锁后读到对方已提交的授权。
 func (s *Service) UpdateTenant(ctx context.Context, operator *int64, req *TenantSaveReqVO) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		old, err := s.validateUpdateTenant(ctx, tx, req.ID, true)
@@ -130,7 +130,7 @@ func (s *Service) UpdateTenant(ctx context.Context, operator *int64, req *Tenant
 		if err := s.validTenantWebsiteDuplicate(ctx, tx, req.Websites, req.ID); err != nil {
 			return err
 		}
-		pkg, err := s.ValidTenantPackage(ctx, tx, *req.PackageID)
+		pkg, err := s.lockPackagesForUpdate(ctx, tx, old.PackageID, *req.PackageID)
 		if err != nil {
 			return err
 		}
@@ -315,6 +315,32 @@ func (s *Service) ValidTenantPackage(ctx context.Context, tx *gorm.DB, id int64)
 		return nil, exception.New(enums.TenantPackageDisable, found.Name)
 	}
 	return found, nil
+}
+
+// lockPackagesForUpdate 租户修改时的套餐锁：校验并共享锁新套餐（ValidTenantPackage）；套餐变化时原套餐也加共享锁，
+// 两行按编号升序加锁。原套餐只用于互斥，不校验状态（允许从禁用的套餐迁出）：原套餐改菜单持有其写锁时，这里等它
+// 传播完再按新套餐授权；这里先持锁时，原套餐改菜单等这里提交后按 package_id 重新枚举，已不包含本租户。
+func (s *Service) lockPackagesForUpdate(ctx context.Context, tx *gorm.DB, oldID, newID int64) (*model.TenantPackage, error) {
+	lockOld := func() error {
+		var rows []model.TenantPackage
+		return packageQuery(ctx, tx).Where("id = ?", oldID).Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).
+			Limit(1).Find(&rows).Error
+	}
+	if oldID < newID {
+		if err := lockOld(); err != nil {
+			return nil, err
+		}
+	}
+	pkg, err := s.ValidTenantPackage(ctx, tx, newID)
+	if err != nil {
+		return nil, err
+	}
+	if oldID > newID {
+		if err := lockOld(); err != nil {
+			return nil, err
+		}
+	}
+	return pkg, nil
 }
 
 // CreateTenantPackage TenantPackageServiceImpl#createTenantPackage。

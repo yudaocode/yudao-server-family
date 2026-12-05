@@ -420,6 +420,75 @@ class PackageConsistencyTest(unittest.TestCase):
         self.assertEqual(body, ok(True))
         self.assertEqual(role_menus(role_id), [menu_1])
 
+    def test_switch_package_and_old_package_update_serialize(self):
+        """租户换套餐时对原、新套餐行按编号升序加共享锁：与原套餐的改菜单传播串行，最终授权与所属套餐一致。"""
+        root_tenant, suffix = root_admin()["tenant_id"], tag()
+        menu_1, menu_2, menu_3, menu_4 = (
+            int(create_menu(f"e2e 换套餐 {i} {suffix}", f"e2e:{suffix}:s{i}", menu_type=3)) for i in (1, 2, 3, 4))
+        old_name, new_name = "e2e 原套餐 " + suffix, "e2e 新套餐 " + suffix
+        old_id = api("POST", "/system/tenant-package/create",
+                     {"name": old_name, "status": 0, "menuIds": [menu_1, menu_2]}, tenant_id=root_tenant)["data"]
+        new_id = api("POST", "/system/tenant-package/create",
+                     {"name": new_name, "status": 0, "menuIds": [menu_3]}, tenant_id=root_tenant)["data"]
+        self.assertLess(old_id, new_id)
+
+        def tenant_on(package_id, name):
+            tenant_id = run_sql(
+                "INSERT INTO system_tenant (name, contact_name, status, websites, package_id, expire_time, "
+                f"account_count) VALUES ({sql_string(name)}, 'e2e', 0, '', {package_id}, '2099-01-01 00:00:00', 100); "
+                "SELECT LAST_INSERT_ID();")[-1][0]
+            admin_role = create_role(tenant_id, "tenant_admin", name="租户管理员")
+            for menu in (menu_1, menu_2):
+                grant_menu(admin_role, menu, tenant_id)
+            return tenant_id, admin_role
+
+        def switch(tenant_id, name, package_id):
+            return api("PUT", "/system/tenant/update",
+                       {"id": int(tenant_id), "name": name, "contactName": "e2e", "status": 0, "websites": [],
+                        "packageId": package_id, "expireTime": 4070908800000, "accountCount": 100},
+                       tenant_id=root_tenant)
+
+        # 1. 原套餐加菜单先持有套餐行写锁，按换套餐之前的枚举给该租户管理员写入新菜单：换套餐等它提交，
+        #    再整体换成新套餐的菜单（不加原套餐锁时换套餐先提交，迟到的 menu_4 会留在管理员上）
+        name = "e2e-换套餐1-" + suffix
+        tenant_id, admin_role = tenant_on(old_id, name)
+        thread = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {old_id} FOR UPDATE; "
+                           f"SELECT id FROM system_tenant WHERE package_id = {old_id}; DO SLEEP(3); "
+                           "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
+                           f"VALUES ({admin_role}, {menu_4}, {tenant_id}); COMMIT;")
+        body = switch(tenant_id, name, new_id)
+        thread.join()
+        self.assertEqual(body, ok(True))
+        self.assertEqual(role_menus(admin_role), [menu_3])
+
+        # 2. 换套餐先持有租户行写锁与两个套餐行共享锁：原套餐改菜单等它提交后重新枚举，已不包含该租户
+        name = "e2e-换套餐2-" + suffix
+        tenant_id, admin_role = tenant_on(old_id, name)
+        thread = self.hold(f"BEGIN; SELECT id FROM system_tenant WHERE id = {tenant_id} FOR UPDATE; "
+                           f"SELECT id FROM system_tenant_package WHERE id IN ({old_id}, {new_id}) ORDER BY id "
+                           f"FOR SHARE; UPDATE system_tenant SET package_id = {new_id} WHERE id = {tenant_id}; "
+                           f"UPDATE system_role_menu SET deleted = b'1' WHERE role_id = {admin_role}; "
+                           "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
+                           f"VALUES ({admin_role}, {menu_3}, {tenant_id}); DO SLEEP(3); COMMIT;")
+        body = api("PUT", "/system/tenant-package/update",
+                   {"id": old_id, "name": old_name, "status": 0, "menuIds": [menu_1]}, tenant_id=root_tenant)
+        thread.join()
+        self.assertEqual(body, ok(True))
+        self.assertEqual(role_menus(admin_role), [menu_3])
+        self.assertEqual(run_sql(f"SELECT package_id FROM system_tenant WHERE id = {tenant_id};"), [[str(new_id)]])
+
+        # 3. 原套餐编号更大（先锁新套餐、再锁原套餐）：同样等原套餐的改菜单提交后再换成新套餐（此时为 [menu_1]）
+        name = "e2e-换套餐3-" + suffix
+        tenant_id, admin_role = tenant_on(new_id, name)
+        thread = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {new_id} FOR UPDATE; "
+                           f"SELECT id FROM system_tenant WHERE package_id = {new_id}; DO SLEEP(3); "
+                           "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
+                           f"VALUES ({admin_role}, {menu_4}, {tenant_id}); COMMIT;")
+        body = switch(tenant_id, name, old_id)
+        thread.join()
+        self.assertEqual(body, ok(True))
+        self.assertEqual(role_menus(admin_role), [menu_1])
+
 
 class CrudTest(unittest.TestCase):
     maxDiff = None
@@ -670,6 +739,26 @@ class WireTest(unittest.TestCase):
                                                             "sort": 0, "status": 0})["data"]
         self.assertEqual(self.call("DELETE", "/system/post/delete-list", ids=f",{post_id}"), ok(True))
         self.assertEqual(count(f"SELECT COUNT(*) FROM system_post WHERE id = {post_id} AND deleted = b'0';"), 0)
+
+    def test_empty_request_param_lists(self):
+        """单个 `ids=` 是空集合（Spring StringToCollectionConverter）：只走 deleteByIds 的批删不写入也成功，
+        先 selectByIds 的字典类型批删生成 IN () 报系统异常；缺参与 `ids=,`（null 成员）仍各按原分支。"""
+        post_id = self.call("POST", "/system/post/create", {"name": "空集 " + self.suffix, "code": "ne" + self.suffix,
+                                                            "sort": 0, "status": 0})["data"]
+        for path in ("/system/post/delete-list", "/system/dept/delete-list", "/system/role/delete-list",
+                     "/system/menu/delete-list", "/system/user/delete-list", "/system/tenant/delete-list",
+                     "/system/tenant-package/delete-list", "/system/dict-data/delete-list"):
+            with self.subTest(path=path):
+                self.assertEqual(self.call("DELETE", path, ids=""), ok(True))
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_post WHERE id = {post_id} AND deleted = b'0';"), 1)
+        self.assertEqual(self.call("GET", "/system/user/list", ids=""), ok([]))
+        self.assertEqual(self.call("DELETE", "/system/dict-type/delete-list", ids=""), SYSTEM_ERROR)
+        # 受限数据权限：空集合不校验范围（validateDeptListDataScope 对空集合直接返回）
+        _, _, username, password = granted_user(self.tenant_id, ["system:dept:delete"], data_scope=5)
+        token = login_token(self.tenant_id, username, password)
+        self.assertEqual(self.call("DELETE", "/system/dept/delete-list", token=token, ids=""), ok(True))
+        self.assertEqual(self.call("DELETE", "/system/tenant/delete-list", ids=","), error(1002015000, "租户不存在"))
+        self.assertEqual(self.call("DELETE", "/system/post/delete-list"), error(400, "请求参数缺失:ids"))
 
     def test_request_param_mismatch_messages(self):
         prefix = "请求参数类型错误:Method parameter "
