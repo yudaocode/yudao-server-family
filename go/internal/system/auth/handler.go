@@ -86,7 +86,7 @@ func (h *Handler) refreshToken(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	resp, err := h.service.RefreshToken(c.Request.Context(), scope, refreshToken)
+	resp, err := h.service.RefreshToken(c.Request.Context(), scope, clientOf(c), refreshToken)
 	if err != nil {
 		web.Fail(c, err)
 		return

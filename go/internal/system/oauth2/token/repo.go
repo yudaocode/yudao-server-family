@@ -71,12 +71,15 @@ func (repo) existsAccessToken(ctx context.Context, tx *gorm.DB, scope tenant.Sco
 	return len(ids) > 0, err
 }
 
-func (repo) insertRefreshToken(ctx context.Context, tx *gorm.DB, row *model.OAuth2RefreshToken) error {
-	return db.Insert(tx.WithContext(ctx), model.TableOAuth2RefreshToken, row)
+// insertRefreshToken 插入刷新令牌；operator 为本次请求的登录用户（DefaultDBFieldHandler 填 creator、updater），
+// 匿名请求为 nil，两列取库默认值。
+func (repo) insertRefreshToken(ctx context.Context, tx *gorm.DB, row *model.OAuth2RefreshToken, operator *int64) error {
+	return db.InsertRow(tx.WithContext(ctx), model.TableOAuth2RefreshToken, row, operator)
 }
 
-func (repo) insertAccessToken(ctx context.Context, tx *gorm.DB, row *model.OAuth2AccessToken) error {
-	return db.Insert(tx.WithContext(ctx), model.TableOAuth2AccessToken, row)
+// insertAccessToken 插入访问令牌，审计字段同 insertRefreshToken。
+func (repo) insertAccessToken(ctx context.Context, tx *gorm.DB, row *model.OAuth2AccessToken, operator *int64) error {
+	return db.InsertRow(tx.WithContext(ctx), model.TableOAuth2AccessToken, row, operator)
 }
 
 // deleteAccessTokenByID 逻辑删除一条访问令牌，返回是否由本次删除。

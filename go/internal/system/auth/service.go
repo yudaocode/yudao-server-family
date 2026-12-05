@@ -138,7 +138,7 @@ func (s *Service) createTokenAfterLoginSuccess(ctx context.Context, scope tenant
 	if err := s.createLoginLog(ctx, scope, client, &found.ID, security.UserTypeAdmin, username, logType, enums.LoginResultSuccess); err != nil {
 		return nil, err
 	}
-	created, err := s.tokens.CreateAccessToken(ctx, scope, found.ID, security.UserTypeAdmin, enums.OAuth2ClientIDDefault)
+	created, err := s.tokens.CreateAccessToken(ctx, scope, found.ID, security.UserTypeAdmin, enums.OAuth2ClientIDDefault, client.Operator)
 	if err != nil {
 		return nil, err
 	}
@@ -152,9 +152,9 @@ func loginResp(created *model.OAuth2AccessToken) *AuthLoginRespVO {
 	}
 }
 
-// RefreshToken AdminAuthServiceImpl#refreshToken。
-func (s *Service) RefreshToken(ctx context.Context, scope tenant.Scope, refreshToken string) (*AuthLoginRespVO, error) {
-	created, err := s.tokens.RefreshAccessToken(ctx, scope, refreshToken, enums.OAuth2ClientIDDefault)
+// RefreshToken AdminAuthServiceImpl#refreshToken；请求带有效访问令牌时，新令牌的审计字段记该用户。
+func (s *Service) RefreshToken(ctx context.Context, scope tenant.Scope, client Client, refreshToken string) (*AuthLoginRespVO, error) {
+	created, err := s.tokens.RefreshAccessToken(ctx, scope, refreshToken, enums.OAuth2ClientIDDefault, client.Operator)
 	if err != nil {
 		return nil, err
 	}

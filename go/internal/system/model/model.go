@@ -234,7 +234,9 @@ type OAuth2AccessToken struct {
 	ClientID     string    `gorm:"column:client_id"`
 	Scopes       *string   `gorm:"column:scopes"`
 	ExpiresTime  time.Time `gorm:"column:expires_time"`
+	Creator      *string   `gorm:"column:creator"`
 	CreateTime   time.Time `gorm:"column:create_time"`
+	Updater      *string   `gorm:"column:updater"`
 	UpdateTime   time.Time `gorm:"column:update_time"`
 	TenantID     int64     `gorm:"column:tenant_id"`
 }
@@ -248,7 +250,9 @@ type OAuth2RefreshToken struct {
 	ClientID     string    `gorm:"column:client_id"`
 	Scopes       *string   `gorm:"column:scopes"`
 	ExpiresTime  time.Time `gorm:"column:expires_time"`
+	Creator      *string   `gorm:"column:creator"`
 	CreateTime   time.Time `gorm:"column:create_time"`
+	Updater      *string   `gorm:"column:updater"`
 	UpdateTime   time.Time `gorm:"column:update_time"`
 	TenantID     int64     `gorm:"column:tenant_id"`
 }

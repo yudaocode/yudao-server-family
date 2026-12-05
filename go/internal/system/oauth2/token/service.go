@@ -106,7 +106,8 @@ func (s *Service) lockActiveUser(ctx context.Context, tx *gorm.DB, scope tenant.
 
 // CreateAccessToken Java createAccessToken：同一事务内先插入刷新令牌再插入访问令牌，提交后写 Redis。
 // 事务内锁住用户行复核状态，与并发的禁用、删除串行；此时用户已被禁用则返回「登录失败，账号被禁用」。
-func (s *Service) CreateAccessToken(ctx context.Context, scope tenant.Scope, userID int64, userType int, clientID string) (*model.OAuth2AccessToken, error) {
+// operator 为本次请求带的有效令牌对应的用户，写入两条令牌的 creator、updater；匿名请求为 nil。
+func (s *Service) CreateAccessToken(ctx context.Context, scope tenant.Scope, userID int64, userType int, clientID string, operator *int64) (*model.OAuth2AccessToken, error) {
 	oauthClient, err := s.clients.ValidOAuthClient(ctx, clientID)
 	if err != nil {
 		return nil, err
@@ -135,10 +136,10 @@ func (s *Service) CreateAccessToken(ctx context.Context, scope tenant.Scope, use
 			UpdateTime:   now,
 			TenantID:     tenantID,
 		}
-		if err := s.repo.insertRefreshToken(ctx, tx, refresh); err != nil {
+		if err := s.repo.insertRefreshToken(ctx, tx, refresh, operator); err != nil {
 			return err
 		}
-		created, err = s.insertAccessToken(ctx, tx, refresh, oauthClient)
+		created, err = s.insertAccessToken(ctx, tx, refresh, oauthClient, operator)
 		return err
 	})
 	if err != nil {
@@ -148,7 +149,7 @@ func (s *Service) CreateAccessToken(ctx context.Context, scope tenant.Scope, use
 	return created, nil
 }
 
-func (s *Service) insertAccessToken(ctx context.Context, tx *gorm.DB, refresh *model.OAuth2RefreshToken, oauthClient *model.OAuth2Client) (*model.OAuth2AccessToken, error) {
+func (s *Service) insertAccessToken(ctx context.Context, tx *gorm.DB, refresh *model.OAuth2RefreshToken, oauthClient *model.OAuth2Client, operator *int64) (*model.OAuth2AccessToken, error) {
 	info, err := s.buildUserInfo(ctx, tx, refresh.TenantID, refresh.UserID, refresh.UserType)
 	if err != nil {
 		return nil, err
@@ -167,7 +168,7 @@ func (s *Service) insertAccessToken(ctx context.Context, tx *gorm.DB, refresh *m
 		UpdateTime:   now,
 		TenantID:     refresh.TenantID,
 	}
-	if err := s.repo.insertAccessToken(ctx, tx, access); err != nil {
+	if err := s.repo.insertAccessToken(ctx, tx, access, operator); err != nil {
 		return nil, err
 	}
 	return access, nil
@@ -186,7 +187,8 @@ func owned(request tenant.Scope, tokenTenantID int64) (tenant.Scope, bool) {
 //
 // 只在刷新令牌属于请求租户时处理（Java 跨租户时在构建用户信息处 NPE 返回系统异常；家族统一返回「无效的刷新令牌」）。
 // 签发在事务里锁住用户行与刷新令牌行：刷新令牌已被吊销、用户已停用或删除时同样返回「无效的刷新令牌」。
-func (s *Service) RefreshAccessToken(ctx context.Context, scope tenant.Scope, refreshToken, clientID string) (*model.OAuth2AccessToken, error) {
+// operator 同 CreateAccessToken，写入新访问令牌的 creator、updater。
+func (s *Service) RefreshAccessToken(ctx context.Context, scope tenant.Scope, refreshToken, clientID string, operator *int64) (*model.OAuth2AccessToken, error) {
 	found, err := s.repo.selectRefreshToken(ctx, s.db, globalLookup, refreshToken, false)
 	if err != nil {
 		return nil, err
@@ -242,7 +244,7 @@ func (s *Service) RefreshAccessToken(ctx context.Context, scope tenant.Scope, re
 		if !active {
 			return errInvalidRefreshToken
 		}
-		created, err = s.insertAccessToken(ctx, tx, locked, oauthClient)
+		created, err = s.insertAccessToken(ctx, tx, locked, oauthClient, operator)
 		return err
 	})
 	if err != nil {
