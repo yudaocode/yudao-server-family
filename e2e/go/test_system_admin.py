@@ -1,0 +1,435 @@
+"""System 管理端纵链的 HTTP E2E（主实例）：两个租户与权限、参数校验先于权限、五种数据范围、操作日志、
+停用用户吊销令牌、创建租户的整体回滚与套餐变更传播，以及部门、岗位、字典、菜单、角色的增删改查。
+
+断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
+- PermissionServiceImpl#getDeptDataPermission、DeptDataPermissionRule（用户表按 dept_id 与 id，部门表按 id，
+  都不满足时 null = null）、DeptServiceImpl#validateDeptListDataScope
+- LogRecordConstants 的模板，mzt-biz-log 3.0.6 的差异格式（字段按属性名排序，「；」分隔）
+- AdminUserServiceImpl#updateUserStatus（禁用后 removeAdminUserTokens）、validateUserNotAdmin
+- TenantServiceImpl#createTenant（@DSTransactional，配额不足整体回滚）、TenantPackageServiceImpl#updateTenantPackage
+  → TenantServiceImpl#updateTenantRoleMenu（租户管理员换成套餐菜单，其它角色取交集）
+- ErrorCodeConstants 的业务码与文案；Spring MVC 在 @PreAuthorize 之前完成参数绑定与 @Valid 校验
+"""
+
+import secrets
+import unittest
+import urllib.parse
+
+from e2e_support import (create_menu, create_role, create_tenant, create_user, grant_menu, grant_role, request,
+                         root_admin, run_sql, sql_string)
+from test_auth_login import PERMISSION_INFO, UNAUTHORIZED, bearer, login, tenant_headers
+
+FORBIDDEN = {"code": 403, "msg": "没有该操作权限", "data": None}
+
+
+def tag():
+    return secrets.token_hex(3)
+
+
+def ok(data):
+    return {"code": 0, "msg": "", "data": data}
+
+
+def error(code, msg):
+    return {"code": code, "msg": msg, "data": None}
+
+
+def invalid(msg):
+    return error(400, "请求参数不正确:" + msg)
+
+
+_ROOT_TOKEN = None
+
+
+def root_token():
+    global _ROOT_TOKEN
+    if _ROOT_TOKEN is None:
+        body = login()
+        assert body["code"] == 0, body
+        _ROOT_TOKEN = body["data"]["accessToken"]
+    return _ROOT_TOKEN
+
+
+def api(method, path, body=None, token=None, tenant_id=None, query=None):
+    """以根管理员（或指定令牌）调用管理接口。"""
+    if query:
+        path += "?" + urllib.parse.urlencode(query, doseq=True)
+    return request(method, "/admin-api" + path, headers=bearer(token or root_token(), tenant_id), body=body)
+
+
+def login_token(tenant_id, username, password):
+    body = login(username, password, headers=tenant_headers(tenant_id))
+    assert body["code"] == 0, body
+    return body["data"]["accessToken"]
+
+
+def create_dept(tenant_id, name, parent_id=0, status=0):
+    return run_sql("INSERT INTO system_dept (name, parent_id, sort, status, tenant_id) VALUES "
+                   f"({sql_string(name)}, {parent_id}, 0, {status}, {tenant_id}); SELECT LAST_INSERT_ID();")[-1][0]
+
+
+def set_dept(user_id, dept_id):
+    run_sql(f"UPDATE system_users SET dept_id = {dept_id} WHERE id = {user_id};")
+
+
+def operate_logs(tenant_id, log_type, biz_id):
+    """该业务对象的操作日志 (sub_type, action, user_id)，按编号升序。"""
+    return run_sql(f"SELECT sub_type, action, user_id FROM system_operate_log WHERE tenant_id = {tenant_id} "
+                   f"AND type = {sql_string(log_type)} AND biz_id = {biz_id} ORDER BY id;")
+
+
+def role_menus(role_id):
+    return sorted(int(row[0]) for row in run_sql(
+        f"SELECT menu_id FROM system_role_menu WHERE role_id = {role_id} AND deleted = b'0';"))
+
+
+def granted_user(tenant_id, permissions, data_scope=1):
+    """在租户下建一个普通用户，给它一个拥有指定权限的普通角色，返回 (用户编号, 角色编号, 用户名, 密码)。"""
+    suffix = tag()
+    username, password = "e2eu" + suffix, "pass1234"
+    user_id = create_user(tenant_id, username, password)
+    role_id = create_role(tenant_id, "e2e_role_" + suffix)
+    run_sql(f"UPDATE system_role SET data_scope = {data_scope} WHERE id = {role_id};")
+    grant_role(user_id, role_id, tenant_id)
+    for permission in permissions:
+        grant_menu(role_id, create_menu(f"e2e {permission} {suffix}", permission, menu_type=3), tenant_id)
+    return user_id, role_id, username, password
+
+
+class PermissionAndValidationTest(unittest.TestCase):
+    maxDiff = None
+
+    def test_validation_before_permission_and_two_tenants(self):
+        tenant_a, tenant_b = create_tenant("e2e-admin-a-" + tag()), create_tenant("e2e-admin-b-" + tag())
+        _, _, username, password = granted_user(tenant_a, ["system:post:query"])
+        token = login_token(tenant_a, username, password)
+        role = {"name": "e2e", "code": "e2e_" + tag(), "sort": 1, "status": 5}
+        # 没有 system:role:create：参数校验失败先返回 400，参数合法才轮到 403
+        self.assertEqual(api("POST", "/system/role/create", role, token, tenant_a), invalid("状态必须是 [0, 1]"))
+        self.assertEqual(api("POST", "/system/role/create", {**role, "status": 0}, token, tenant_a), FORBIDDEN)
+        self.assertEqual(api("GET", "/system/user/page", token=token, tenant_id=tenant_a,
+                             query={"pageNo": 1, "pageSize": 10}), FORBIDDEN)
+        self.assertEqual(api("GET", "/system/post/page", token=token, tenant_id=tenant_a,
+                             query={"pageNo": 1, "pageSize": 10})["code"], 0)
+        # 只需登录的接口
+        self.assertEqual(api("GET", "/system/user/simple-list", token=token, tenant_id=tenant_a)["code"], 0)
+
+        # 两个租户的数据互不可见
+        user_b = create_user(tenant_b, "e2eb" + tag(), "pass1234")
+        root_tenant = root_admin()["tenant_id"]
+        self.assertEqual(api("GET", "/system/user/get", query={"id": user_b}, tenant_id=root_tenant), ok(None))
+        page = api("GET", "/system/user/page", query={"pageNo": 1, "pageSize": 100}, tenant_id=root_tenant)
+        self.assertNotIn(int(user_b), [item["id"] for item in page["data"]["list"]])
+        self.assertEqual(api("GET", "/system/user/page", token=token, tenant_id=tenant_b,
+                             query={"pageNo": 1, "pageSize": 10}), error(403, "您无权访问该租户的数据"))
+
+    def test_single_field_validation(self):
+        root_tenant = root_admin()["tenant_id"]
+        cases = (
+            ({"username": "ab_cd", "nickname": "n", "password": "pass1234"}, "用户账号由 数字、字母 组成"),
+            ({"username": "abcd" + tag(), "nickname": "n"}, "密码不能为空"),
+            ({"username": "abcd" + tag(), "nickname": "n", "password": "pass1234", "email": "x"}, "邮箱格式不正确"),
+            ({"username": "abcd" + tag(), "nickname": "n", "password": "123"}, "密码长度为 4-16 位"),
+        )
+        for body, msg in cases:
+            with self.subTest(msg=msg):
+                self.assertEqual(api("POST", "/system/user/create", body, tenant_id=root_tenant), invalid(msg))
+        self.assertEqual(api("GET", "/system/user/page", query={"pageNo": 1, "pageSize": 0}, tenant_id=root_tenant),
+                         invalid("每页条数最小值为 1"))
+        self.assertEqual(api("POST", "/system/dept/create", {"name": " ", "sort": 1, "status": 0},
+                             tenant_id=root_tenant), invalid("部门名称不能为空"))
+
+
+class DataScopeTest(unittest.TestCase):
+    maxDiff = None
+
+    def test_five_data_scopes(self):
+        suffix = tag()
+        tenant_id = create_tenant("e2e-scope-" + suffix)
+        dept_a = create_dept(tenant_id, "A" + suffix)
+        dept_a1 = create_dept(tenant_id, "A1" + suffix, parent_id=dept_a)
+        dept_b = create_dept(tenant_id, "B" + suffix)
+        viewer, role_id, username, password = granted_user(
+            tenant_id, ["system:user:query", "system:dept:query", "system:dept:delete"])
+        set_dept(viewer, dept_a)
+        peer = create_user(tenant_id, "e2epeer" + suffix, "pass1234")
+        set_dept(peer, dept_a)
+        child = create_user(tenant_id, "e2echild" + suffix, "pass1234")
+        set_dept(child, dept_a1)
+        other = create_user(tenant_id, "e2eother" + suffix, "pass1234")
+        set_dept(other, dept_b)
+        nodept = create_user(tenant_id, "e2enodept" + suffix, "pass1234")
+        token = login_token(tenant_id, username, password)
+
+        def visible():
+            users = api("GET", "/system/user/page", token=token, tenant_id=tenant_id,
+                        query={"pageNo": 1, "pageSize": 100})
+            depts = api("GET", "/system/dept/list", token=token, tenant_id=tenant_id)
+            self.assertEqual((users["code"], depts["code"]), (0, 0), (users, depts))
+            return (sorted(item["id"] for item in users["data"]["list"]),
+                    sorted(item["id"] for item in depts["data"]))
+
+        ids = lambda *values: sorted(int(value) for value in values)  # noqa: E731
+        cases = (
+            (1, "", ids(viewer, peer, child, other, nodept), ids(dept_a, dept_a1, dept_b)),
+            # 自定义部门同时包含自己所在部门
+            (2, f"[{dept_b}]", ids(viewer, peer, other), ids(dept_a, dept_b)),
+            (3, "", ids(viewer, peer), ids(dept_a)),
+            (4, "", ids(viewer, peer, child), ids(dept_a, dept_a1)),
+            # 仅本人：部门表没有用户列，看不到任何部门
+            (5, "", ids(viewer), []),
+        )
+        for scope, dept_ids, users, depts in cases:
+            with self.subTest(scope=scope):
+                # 数据权限不缓存，改库立即生效
+                run_sql(f"UPDATE system_role SET data_scope = {scope}, data_scope_dept_ids = {sql_string(dept_ids)} "
+                        f"WHERE id = {role_id};")
+                self.assertEqual(visible(), (users, depts))
+
+        # 批量删除部门先校验每个部门都在数据范围内，避免「部分成功」
+        run_sql(f"UPDATE system_role SET data_scope = 3, data_scope_dept_ids = '' WHERE id = {role_id};")
+        self.assertEqual(api("DELETE", "/system/dept/delete-list", token=token, tenant_id=tenant_id,
+                             query={"ids": f"{dept_b}"}),
+                         error(1002004008, f"部门({dept_b})不在数据权限范围内，禁止操作"))
+        self.assertEqual(run_sql(f"SELECT CAST(deleted AS SIGNED) FROM system_dept WHERE id = {dept_b};"), [["0"]])
+
+
+class OperateLogTest(unittest.TestCase):
+    maxDiff = None
+
+    def test_role_logs(self):
+        root = root_admin()
+        tenant_id, suffix = root["tenant_id"], tag()
+        name, code = "e2e 角色 " + suffix, "e2e_log_" + suffix
+        body = api("POST", "/system/role/create", {"name": name, "code": code, "sort": 1, "status": 0},
+                   tenant_id=tenant_id)
+        self.assertEqual(body["code"], 0, body)
+        role_id = body["data"]
+        self.assertEqual(api("POST", "/system/role/create", {"name": name, "code": "x" + code, "sort": 1, "status": 0},
+                             tenant_id=tenant_id), error(1002002001, f"已经存在名为【{name}】的角色"))
+        renamed = name + "改"
+        self.assertEqual(api("PUT", "/system/role/update",
+                             {"id": role_id, "name": renamed, "code": code, "sort": 2, "status": 0},
+                             tenant_id=tenant_id), ok(True))
+        got = api("GET", "/system/role/get", query={"id": role_id}, tenant_id=tenant_id)["data"]
+        self.assertEqual((got["name"], got["sort"], got["type"]), (renamed, 2, 2))
+        self.assertEqual(api("DELETE", "/system/role/delete", query={"id": role_id}, tenant_id=tenant_id), ok(True))
+        user = str(root["user_id"])
+        self.assertEqual(operate_logs(tenant_id, "SYSTEM 角色", role_id), [
+            ["创建角色", f"创建了角色【{name}】", user],
+            ["更新角色", f"更新了角色【{name}】: 【角色名称】从【{name}】修改为【{renamed}】；【显示顺序】从【1】修改为【2】", user],
+            ["删除角色", f"删除了角色【{renamed}】", user],
+        ])
+
+    def test_user_logs_and_disable_revokes_tokens(self):
+        root = root_admin()
+        tenant_id, suffix = root["tenant_id"], tag()
+        dept_1 = api("POST", "/system/dept/create", {"name": "研发" + suffix, "sort": 1, "status": 0},
+                     tenant_id=tenant_id)["data"]
+        dept_2 = api("POST", "/system/dept/create", {"name": "测试" + suffix, "sort": 2, "status": 0},
+                     tenant_id=tenant_id)["data"]
+        username, nickname = "e2elog" + suffix, "日志" + suffix
+        body = api("POST", "/system/user/create", {"username": username, "nickname": nickname, "password": "pass1234",
+                                                   "deptId": dept_1, "postIds": [], "sex": 1}, tenant_id=tenant_id)
+        self.assertEqual(body["code"], 0, body)
+        user_id = body["data"]
+        self.assertEqual(api("POST", "/system/user/create", {"username": username, "nickname": "n",
+                                                             "password": "pass1234"}, tenant_id=tenant_id),
+                         error(1002003000, "用户账号已经存在"))
+
+        # 与前端一致：取回详情后整体提交，只改昵称与部门
+        detail = api("GET", "/system/user/get", query={"id": user_id}, tenant_id=tenant_id)["data"]
+        self.assertEqual((detail["deptId"], detail["deptName"], detail["postIds"]), (dept_1, "研发" + suffix, []))
+        update = {key: detail[key] for key in ("id", "username", "nickname", "remark", "deptId", "postIds", "email",
+                                               "mobile", "sex", "avatar")}
+        renamed = nickname + "改"
+        update.update(nickname=renamed, deptId=dept_2)
+        self.assertEqual(api("PUT", "/system/user/update", update, tenant_id=tenant_id), ok(True))
+        self.assertEqual(api("PUT", "/system/user/update-password", {"id": user_id, "password": "pass5678"},
+                             tenant_id=tenant_id), ok(True))
+
+        # 停用用户：吊销其全部令牌，令牌立即失效
+        token = login_token(tenant_id, username, "pass5678")
+        self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id))["code"], 0)
+        self.assertEqual(api("PUT", "/system/user/update-status", {"id": user_id, "status": 1}, tenant_id=tenant_id),
+                         ok(True))
+        self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id)), UNAUTHORIZED)
+        self.assertEqual(run_sql("SELECT COUNT(*) FROM system_oauth2_access_token "
+                                 f"WHERE user_id = {user_id} AND deleted = b'0';"), [["0"]])
+        self.assertEqual(run_sql("SELECT COUNT(*) FROM system_oauth2_refresh_token "
+                                 f"WHERE user_id = {user_id} AND deleted = b'0';"), [["0"]])
+        # 超级管理员不能停用、删除
+        self.assertEqual(api("PUT", "/system/user/update-status", {"id": root["user_id"], "status": 1},
+                             tenant_id=tenant_id), error(1002003012, "超级管理员或租户管理员账号不能禁用"))
+        self.assertEqual(api("DELETE", "/system/user/delete", query={"id": root["user_id"]}, tenant_id=tenant_id),
+                         error(1002003013, "超级管理员或租户管理员账号不能删除"))
+
+        self.assertEqual(api("DELETE", "/system/user/delete", query={"id": user_id}, tenant_id=tenant_id), ok(True))
+        operator = str(root["user_id"])
+        self.assertEqual(operate_logs(tenant_id, "SYSTEM 用户", user_id), [
+            ["创建用户", f"创建了用户【{nickname}】", operator],
+            ["更新用户", f"更新了用户【{nickname}】: 【部门】从【研发{suffix}】修改为【测试{suffix}】；"
+                     f"【用户昵称】从【{nickname}】修改为【{renamed}】", operator],
+            ["重置用户密码", f"重置了用户【{renamed}】的密码", operator],
+            ["删除用户", f"删除了用户【{renamed}】", operator],
+        ])
+
+
+class TenantAdminTest(unittest.TestCase):
+    maxDiff = None
+
+    def test_create_rollback_and_package_propagation(self):
+        root_tenant, suffix = root_admin()["tenant_id"], tag()
+        menu_1 = create_menu("e2e 套餐 1 " + suffix, f"e2e:{suffix}:one", menu_type=3)
+        menu_2 = create_menu("e2e 套餐 2 " + suffix, f"e2e:{suffix}:two", menu_type=3)
+        menu_3 = create_menu("e2e 套餐 3 " + suffix, f"e2e:{suffix}:three", menu_type=3)
+        package = api("POST", "/system/tenant-package/create",
+                      {"name": "e2e 套餐 " + suffix, "status": 0, "menuIds": [int(menu_1), int(menu_2)]},
+                      tenant_id=root_tenant)
+        self.assertEqual(package["code"], 0, package)
+        package_id = package["data"]
+        name, username = "e2e-tenant-" + suffix, "e2eadm" + suffix
+        tenant = {"name": name, "contactName": "联系人" + suffix, "status": 0, "websites": [],
+                  "packageId": package_id, "expireTime": 4070908800000, "accountCount": 0,
+                  "username": username, "password": "pass1234"}
+
+        # 配额为 0：创建管理员失败，租户、角色、用户整体回滚
+        self.assertEqual(api("POST", "/system/tenant/create", tenant, tenant_id=root_tenant),
+                         error(1002003008, "创建用户失败，原因：超过租户最大租户配额(0)！"))
+        self.assertEqual(run_sql(f"SELECT COUNT(*) FROM system_tenant WHERE name = {sql_string(name)};"), [["0"]])
+        self.assertEqual(run_sql(f"SELECT COUNT(*) FROM system_users WHERE username = {sql_string(username)};"),
+                         [["0"]])
+
+        body = api("POST", "/system/tenant/create", {**tenant, "accountCount": 5}, tenant_id=root_tenant)
+        self.assertEqual(body["code"], 0, body)
+        tenant_id = body["data"]
+        self.assertEqual(api("POST", "/system/tenant/create", {**tenant, "accountCount": 5}, tenant_id=root_tenant),
+                         error(1002015004, f"名字为【{name}】的租户已存在"))
+        admin_id, contact_user = run_sql(
+            f"SELECT u.id, t.contact_user_id FROM system_users u JOIN system_tenant t ON t.id = u.tenant_id "
+            f"WHERE u.username = {sql_string(username)} AND u.tenant_id = {tenant_id};")[0]
+        self.assertEqual(admin_id, contact_user)
+        admin_role = run_sql(f"SELECT id, name, type, remark FROM system_role WHERE tenant_id = {tenant_id} "
+                             "AND code = 'tenant_admin';")
+        self.assertEqual([row[1:] for row in admin_role], [["租户管理员", "1", "系统自动生成"]])
+        admin_role_id = admin_role[0][0]
+        self.assertEqual(role_menus(admin_role_id), sorted([int(menu_1), int(menu_2)]))
+        # 角色与用户的创建日志记在新租户下
+        self.assertEqual([row[0] for row in operate_logs(tenant_id, "SYSTEM 角色", admin_role_id)], ["创建角色"])
+        self.assertEqual([row[0] for row in operate_logs(tenant_id, "SYSTEM 用户", admin_id)], ["创建用户"])
+
+        token = login_token(tenant_id, username, "pass1234")
+        info = request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id))
+        self.assertEqual(sorted(info["data"]["permissions"]), sorted([f"e2e:{suffix}:one", f"e2e:{suffix}:two"]))
+
+        # 套餐换菜单：租户管理员换成套餐菜单，其它角色只保留与套餐的交集
+        ordinary = create_role(tenant_id, "e2e_ord_" + suffix)
+        grant_menu(ordinary, menu_1, tenant_id)
+        grant_menu(ordinary, menu_2, tenant_id)
+        self.assertEqual(api("PUT", "/system/tenant-package/update",
+                             {"id": package_id, "name": "e2e 套餐 " + suffix, "status": 0,
+                              "menuIds": [int(menu_1), int(menu_3)]}, tenant_id=root_tenant), ok(True))
+        self.assertEqual(role_menus(admin_role_id), sorted([int(menu_1), int(menu_3)]))
+        self.assertEqual(role_menus(ordinary), [int(menu_1)])
+        self.assertEqual(api("DELETE", "/system/tenant-package/delete", query={"id": package_id},
+                             tenant_id=root_tenant),
+                         error(1002016001, "租户正在使用该套餐，请给租户重新设置套餐后再尝试删除"))
+        # 套餐编号 0 的系统租户不能删除（另建一个，不动根管理员所在租户）
+        system_tenant = create_tenant("e2e-system-" + suffix)
+        self.assertEqual(api("DELETE", "/system/tenant/delete", query={"id": system_tenant}, tenant_id=root_tenant),
+                         error(1002015003, "系统租户不能进行修改、删除等操作！"))
+        self.assertEqual(api("DELETE", "/system/tenant/delete", query={"id": tenant_id}, tenant_id=root_tenant),
+                         ok(True))
+
+
+class CrudTest(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        self.tenant_id = root_admin()["tenant_id"]
+        self.suffix = tag()
+
+    def call(self, method, path, body=None, **query):
+        return api(method, path, body, tenant_id=self.tenant_id, query=query or None)
+
+    def test_dept(self):
+        parent = self.call("POST", "/system/dept/create", {"name": "父" + self.suffix, "sort": 1, "status": 0})["data"]
+        child = self.call("POST", "/system/dept/create",
+                          {"name": "子" + self.suffix, "parentId": parent, "sort": 1, "status": 0})["data"]
+        self.assertEqual(self.call("POST", "/system/dept/create",
+                                   {"name": "子" + self.suffix, "parentId": parent, "sort": 2, "status": 0}),
+                         error(1002004000, "已经存在该名字的部门"))
+        self.assertEqual(self.call("PUT", "/system/dept/update",
+                                   {"id": parent, "name": "父" + self.suffix, "parentId": parent, "sort": 1,
+                                    "status": 0}), error(1002004004, "不能设置自己为父部门"))
+        self.assertEqual(self.call("PUT", "/system/dept/update",
+                                   {"id": parent, "name": "父" + self.suffix, "parentId": child, "sort": 1,
+                                    "status": 0}), error(1002004007, "不能设置自己的子部门为父部门"))
+        self.assertEqual(self.call("DELETE", "/system/dept/delete", id=parent),
+                         error(1002004003, "存在子部门，无法删除"))
+        got = self.call("GET", "/system/dept/get", id=child)["data"]
+        self.assertEqual((got["id"], got["parentId"], got["name"]), (child, parent, "子" + self.suffix))
+        self.assertEqual(self.call("DELETE", "/system/dept/delete", id=child), ok(True))
+        self.assertEqual(self.call("DELETE", "/system/dept/delete", id=parent), ok(True))
+        self.assertEqual(self.call("GET", "/system/dept/get", id=parent), ok(None))
+
+    def test_post(self):
+        body = {"name": "岗位" + self.suffix, "code": "post_" + self.suffix, "sort": 1, "status": 0}
+        post_id = self.call("POST", "/system/post/create", body)["data"]
+        self.assertEqual(self.call("POST", "/system/post/create", {**body, "code": "x" + self.suffix}),
+                         error(1002005002, "已经存在该名字的岗位"))
+        self.assertEqual(self.call("POST", "/system/post/create", {**body, "name": "x" + self.suffix}),
+                         error(1002005003, "已经存在该标识的岗位"))
+        page = self.call("GET", "/system/post/page", pageNo=1, pageSize=10, code="post_" + self.suffix)["data"]
+        self.assertEqual((page["total"], page["list"][0]["id"]), (1, post_id))
+        self.assertEqual(self.call("PUT", "/system/post/update", {**body, "id": post_id, "remark": "备注"}), ok(True))
+        self.assertEqual(self.call("GET", "/system/post/get", id=post_id)["data"]["remark"], "备注")
+        self.assertEqual(self.call("DELETE", "/system/post/delete", id=post_id), ok(True))
+        self.assertEqual(self.call("DELETE", "/system/post/delete", id=post_id), error(1002005000, "当前岗位不存在"))
+
+    def test_dict(self):
+        dict_type = "e2e_" + self.suffix
+        type_id = self.call("POST", "/system/dict-type/create",
+                            {"name": "字典" + self.suffix, "type": dict_type, "status": 0})["data"]
+        self.assertEqual(self.call("POST", "/system/dict-type/create",
+                                   {"name": "另一个" + self.suffix, "type": dict_type, "status": 0}),
+                         error(1002006004, "已经存在该类型的字典类型"))
+        data_id = self.call("POST", "/system/dict-data/create",
+                            {"sort": 1, "label": "甲", "value": "a", "dictType": dict_type, "status": 0})["data"]
+        simple = self.call("GET", "/system/dict-data/simple-list")["data"]
+        # 插入时跳过 null 字段，color_type、css_class 取库默认值空串
+        self.assertIn({"dictType": dict_type, "value": "a", "label": "甲", "colorType": "", "cssClass": ""}, simple)
+        self.assertEqual(self.call("DELETE", "/system/dict-type/delete", id=type_id),
+                         error(1002006005, "无法删除，该字典类型还有字典数据"))
+        self.assertEqual(self.call("DELETE", "/system/dict-data/delete", id=data_id), ok(True))
+        self.assertEqual(self.call("DELETE", "/system/dict-type/delete", id=type_id), ok(True))
+        # 删除后同名类型可以再建（删除时写入 deleted_time）
+        self.assertEqual(self.call("POST", "/system/dict-type/create",
+                                   {"name": "字典" + self.suffix, "type": dict_type, "status": 0})["code"], 0)
+
+    def test_menu_and_role_menu(self):
+        base = {"type": 1, "sort": 1, "parentId": 0, "path": "/e2e-" + self.suffix, "status": 0}
+        parent = self.call("POST", "/system/menu/create", {**base, "name": "目录" + self.suffix})["data"]
+        self.assertEqual(self.call("POST", "/system/menu/create", {**base, "name": "目录" + self.suffix}),
+                         error(1002001000, "已经存在该名字的菜单"))
+        button = self.call("POST", "/system/menu/create",
+                           {"name": "按钮" + self.suffix, "permission": f"e2e:{self.suffix}:btn", "type": 3,
+                            "sort": 1, "parentId": parent, "status": 0})["data"]
+        self.assertEqual(self.call("DELETE", "/system/menu/delete", id=parent),
+                         error(1002001004, "存在子菜单，无法删除"))
+        role_id = self.call("POST", "/system/role/create",
+                            {"name": "菜单角色" + self.suffix, "code": "menu_" + self.suffix, "sort": 1,
+                             "status": 0})["data"]
+        self.assertEqual(self.call("POST", "/system/permission/assign-role-menu",
+                                   {"roleId": role_id, "menuIds": [parent, button]}), ok(True))
+        self.assertEqual(sorted(self.call("GET", "/system/permission/list-role-menus", roleId=role_id)["data"]),
+                         sorted([parent, button]))
+        # 删除菜单时同时删除角色与菜单的关联
+        self.assertEqual(self.call("DELETE", "/system/menu/delete", id=button), ok(True))
+        self.assertEqual(self.call("GET", "/system/permission/list-role-menus", roleId=role_id)["data"], [parent])
+        self.assertEqual(self.call("DELETE", "/system/role/delete", id=role_id), ok(True))
+        self.assertEqual(role_menus(role_id), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
