@@ -1,0 +1,218 @@
+//! `GET /admin-api/system/tenant/get-id-by-name`，连接真实 MySQL。
+//!
+//! 断言来源（Java 基线 `9be291b8`）：
+//! - `TenantController#getTenantIdByName`：`@RequestParam("name")`、`@PermitAll`、`@TenantIgnore`，
+//!   返回 `success(tenant != null ? tenant.getId() : null)`；
+//! - `TenantMapper#selectByName` → `BaseMapperX#selectOne`：MyBatis-Plus 逻辑删除 `deleted = 0`，多于一条抛
+//!   `TooManyResultsException`；
+//! - `GlobalExceptionHandler`：缺参 `请求参数缺失:name`、兜底 `500 系统异常`，均为 HTTP 200；
+//! - `CommonResult#success`：`msg` 为空字符串；`NumberSerializer`：安全整数边界外输出字符串。
+
+mod common;
+
+use sea_orm::{DatabaseConnection, Value};
+use serde_json::json;
+
+use common::{connect, encode, execute, get_json};
+
+/// 插入测试租户，返回编号；`id` 为 `Some` 时显式指定编号，否则取自增值。
+async fn insert_tenant(db: &DatabaseConnection, id: Option<i64>, name: &str, deleted: bool) -> i64 {
+    let result = execute(
+        db,
+        "INSERT INTO system_tenant \
+         (id, name, contact_name, status, package_id, expire_time, account_count, deleted) \
+         VALUES (?, ?, 'rust-it', 0, 0, '2099-01-01 00:00:00', 1, ?)",
+        vec![id.into(), name.into(), Value::from(i32::from(deleted))],
+    )
+    .await;
+    id.unwrap_or_else(|| i64::try_from(result.last_insert_id()).unwrap())
+}
+
+async fn delete_tenants(db: &DatabaseConnection, name: &str) {
+    execute(
+        db,
+        "DELETE FROM system_tenant WHERE name = ?",
+        vec![name.into()],
+    )
+    .await;
+}
+
+async fn get_id_by_name(db: &DatabaseConnection, name: &str) -> serde_json::Value {
+    let uri = format!(
+        "/admin-api/system/tenant/get-id-by-name?name={}",
+        encode(name)
+    );
+    get_json(db, &uri, &[]).await
+}
+
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+async fn found_returns_tenant_id() {
+    let db = connect().await;
+    let name = "rust-it 租户 found";
+    delete_tenants(&db, name).await;
+    let id = insert_tenant(&db, None, name, false).await;
+
+    assert_eq!(
+        get_id_by_name(&db, name).await,
+        json!({"code": 0, "msg": "", "data": id})
+    );
+
+    delete_tenants(&db, name).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+async fn not_found_returns_null() {
+    let db = connect().await;
+    let name = "rust-it not exists";
+    delete_tenants(&db, name).await;
+
+    assert_eq!(
+        get_id_by_name(&db, name).await,
+        json!({"code": 0, "msg": "", "data": null})
+    );
+}
+
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+async fn soft_deleted_is_invisible() {
+    let db = connect().await;
+    let name = "rust-it soft deleted";
+    delete_tenants(&db, name).await;
+    insert_tenant(&db, None, name, true).await;
+
+    assert_eq!(
+        get_id_by_name(&db, name).await,
+        json!({"code": 0, "msg": "", "data": null})
+    );
+
+    // 同名的已删除记录不参与 selectOne 的多条判断
+    let id = insert_tenant(&db, None, name, false).await;
+    assert_eq!(
+        get_id_by_name(&db, name).await,
+        json!({"code": 0, "msg": "", "data": id})
+    );
+
+    delete_tenants(&db, name).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+async fn duplicate_active_names_is_system_error() {
+    let db = connect().await;
+    let name = "rust-it duplicate";
+    delete_tenants(&db, name).await;
+    insert_tenant(&db, None, name, false).await;
+    insert_tenant(&db, None, name, false).await;
+
+    assert_eq!(
+        get_id_by_name(&db, name).await,
+        json!({"code": 500, "msg": "系统异常", "data": null})
+    );
+
+    delete_tenants(&db, name).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+async fn missing_name_is_bad_request() {
+    let db = connect().await;
+    for uri in [
+        "/admin-api/system/tenant/get-id-by-name",
+        "/admin-api/system/tenant/get-id-by-name?Name=x",
+    ] {
+        assert_eq!(
+            get_json(&db, uri, &[]).await,
+            json!({"code": 400, "msg": "请求参数缺失:name", "data": null}),
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+async fn empty_name_is_present_and_not_found() {
+    let db = connect().await;
+    for uri in [
+        "/admin-api/system/tenant/get-id-by-name?name=",
+        "/admin-api/system/tenant/get-id-by-name?name",
+    ] {
+        assert_eq!(
+            get_json(&db, uri, &[]).await,
+            json!({"code": 0, "msg": "", "data": null}),
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+async fn tenant_header_is_not_required() {
+    let db = connect().await;
+    let name = "rust-it ignore headers";
+    delete_tenants(&db, name).await;
+    let id = insert_tenant(&db, None, name, false).await;
+    let uri = format!(
+        "/admin-api/system/tenant/get-id-by-name?name={}",
+        encode(name)
+    );
+
+    // @TenantIgnore + 忽略租户的 URL：不要求、也不校验 tenant-id；@PermitAll：匿名可访问
+    for headers in [
+        &[][..],
+        &[("tenant-id", "999999")][..],
+        &[("tenant-id", "not-a-number")][..],
+    ] {
+        assert_eq!(
+            get_json(&db, &uri, headers).await,
+            json!({"code": 0, "msg": "", "data": id}),
+            "{headers:?}"
+        );
+    }
+
+    delete_tenants(&db, name).await;
+}
+
+/// 长整型契约：严格落在安全整数范围内输出数字，边界值输出字符串。
+/// 用负编号覆盖，避免抬高表的 AUTO_INCREMENT；正向边界见 `yudao_framework::json` 的单元测试。
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+async fn long_id_boundary() {
+    let db = connect().await;
+    let inside = "rust-it long inside";
+    let boundary = "rust-it long boundary";
+    delete_tenants(&db, inside).await;
+    delete_tenants(&db, boundary).await;
+    insert_tenant(&db, Some(-9_007_199_254_740_990), inside, false).await;
+    insert_tenant(&db, Some(-9_007_199_254_740_991), boundary, false).await;
+
+    assert_eq!(
+        get_id_by_name(&db, inside).await,
+        json!({"code": 0, "msg": "", "data": -9_007_199_254_740_990_i64})
+    );
+    assert_eq!(
+        get_id_by_name(&db, boundary).await,
+        json!({"code": 0, "msg": "", "data": "-9007199254740991"})
+    );
+
+    delete_tenants(&db, inside).await;
+    delete_tenants(&db, boundary).await;
+}
+
+/// 名称比较按 `system_tenant.name` 的排序规则 `utf8mb4_unicode_ci`（MySQL 专属，与同库的 Java 一致）。
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+async fn mysql_name_collation_is_case_insensitive() {
+    let db = connect().await;
+    let name = "rust-it collation";
+    delete_tenants(&db, name).await;
+    let id = insert_tenant(&db, None, name, false).await;
+
+    assert_eq!(
+        get_id_by_name(&db, "RUST-IT COLLATION").await,
+        json!({"code": 0, "msg": "", "data": id})
+    );
+
+    delete_tenants(&db, name).await;
+}

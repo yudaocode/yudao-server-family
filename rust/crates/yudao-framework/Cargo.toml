@@ -1,0 +1,23 @@
+[package]
+name = "yudao-framework"
+description = "芋道 Rust 实现的跨业务能力：统一响应与错误、请求参数、数据库通用辅助"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+form_urlencoded.workspace = true
+sea-orm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

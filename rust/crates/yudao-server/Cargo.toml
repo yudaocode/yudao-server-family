@@ -1,0 +1,27 @@
+[package]
+name = "yudao-server"
+description = "芋道 Rust 服务入口：配置、组装依赖、合并路由"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+yudao-framework.workspace = true
+yudao-module-system.workspace = true
+axum.workspace = true
+sea-orm.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+form_urlencoded.workspace = true
+http-body-util.workspace = true
+serde_json.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true
