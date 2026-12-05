@@ -4,6 +4,7 @@
 
 pub mod db;
 pub mod error;
+pub mod ip;
 pub mod json;
 pub mod web;
 
