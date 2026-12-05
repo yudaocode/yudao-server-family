@@ -3,6 +3,8 @@
 链路：公告增改查 → WebSocket（刷新令牌）在线接收公告推送与演示消息 → 站内信模板 → 发送 → 我的站内信已读；
 定时任务创建 → 手动触发 → 执行日志 → 状态切换 → 删除；Redis 监控；SSE 配置与演示消息
 （默认关闭时返回 501；以 `--server-env YUDAO_SSE_ENABLE=true` 运行时走真实 SSE 连接）。
+WebSocket 与 SSE 独立开关：另加 `--server-env YUDAO_WEBSOCKET_ENABLE=false` 时 `/infra/ws` 不再升级、
+公告的 WebSocket 推送静默成功，`get-config` 报 `websocketEnabled=false`，SSE 用例照常运行。
 
 断言来源（Java 基线 9be291b8）：NoticeController、NotifyTemplateServiceImpl、NotifySendServiceImpl、
 NotifyMessageController、JobServiceImpl、JobHandlerInvoker、RedisController、infra SseController、
@@ -149,6 +151,24 @@ class SseStream:
         self.sock.close()
 
 
+def websocket_enabled():
+    """服务的 WebSocket 开关（`YUDAO_WEBSOCKET_ENABLE`，默认开启）。"""
+    return server_env().get("YUDAO_WEBSOCKET_ENABLE", "true") != "false"
+
+
+def assert_websocket_not_upgraded(test, token):
+    """WebSocket 关闭时 `/infra/ws` 没有路由：已登录的未知地址，HTTP 200 的 JSON 404，不升级。"""
+    ws = WebSocket(token)
+    try:
+        test.assertEqual(ws.status, 200, ws.response)
+        ws.sock.settimeout(3)
+        payload = ws.sock.recv(4096).decode("utf-8", "replace")
+        test.assertIn('"code":404', payload)
+        test.assertIn("请求地址不存在:infra/ws", payload)
+    finally:
+        ws.close()
+
+
 def wait_for(fetch, timeout=10.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -184,6 +204,12 @@ class BatchCTest(unittest.TestCase):
         page = ok(self.call("GET", "/admin-api/system/notice/page?pageNo=1&pageSize=10&title=e2e"))
         self.assertEqual(page["total"], 1)
 
+        if not websocket_enabled():
+            # WebSocket 关闭：不升级；公告的 WebSocket 推送静默成功（Java 未注入发送器时同样直接返回）
+            assert_websocket_not_upgraded(self, self.refresh)
+            self.assertTrue(ok(self.call("POST", f"/admin-api/system/notice/push?id={notice_id}")))
+            ok(self.call("DELETE", f"/admin-api/system/notice/delete?id={notice_id}"))
+            return
         # 令牌无效即匿名；浏览器 WebSocket 带不了 tenant-id 头，与 Java TenantSecurityWebFilter 一样
         # 返回 HTTP 200 的 JSON 错误，不升级
         rejected = WebSocket("not-a-token")
@@ -276,7 +302,7 @@ class BatchCTest(unittest.TestCase):
         enabled = server_env().get("YUDAO_SSE_ENABLE") == "true"
         config = ok(self.call("GET", "/admin-api/infra/sse/get-config"))
         self.assertEqual(config["sseEnabled"], enabled)
-        self.assertTrue(config["websocketEnabled"])
+        self.assertEqual(config["websocketEnabled"], websocket_enabled())
         if not enabled:
             self.assertIsNone(config["ssePath"])
             body = self.call("POST", "/admin-api/infra/sse/send-demo", {"text": "hi"})
@@ -325,6 +351,10 @@ class BatchCTest(unittest.TestCase):
         """`transport=` 空串与省略一样取默认 WEBSOCKET（`@RequestParam(defaultValue)`）。"""
         notice = int(ok(self.call("POST", "/admin-api/system/notice/create",
                                   {"title": "transport-default-check", "type": 1, "content": "<p>e2e</p>", "status": 0})))
+        if not websocket_enabled():
+            self.assertTrue(ok(self.call("POST", f"/admin-api/system/notice/push?id={notice}&transport=")))
+            ok(self.call("DELETE", f"/admin-api/system/notice/delete?id={notice}"))
+            return
         ws = WebSocket(self.refresh)
         try:
             self.assertEqual(ws.status, 101, ws.response)

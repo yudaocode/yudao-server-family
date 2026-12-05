@@ -3,6 +3,7 @@
 //! 覆盖：实例 A 发起的公告推送、演示消息到达实例 B 的连接；租户隔离；发布到总线的报文与 Java
 //! `RedisWebSocketMessage`/`RedisSseMessage` 一致；按 Java 报文注入的消息（空租户回退租户头、
 //! 系统级广播、指定会话、非法报文）按 Java 规则投递；订阅连接被 Redis 断开后自动恢复。
+//! 另测两种协议各自选择发送器：WebSocket `local`、SSE `redis` 时只有 SSE 跨实例。
 //!
 //! 需要 cargo 特性 `ws-redis`：`cargo test -p yudao-server --features ws-redis --test push_cluster`。
 #![cfg(feature = "ws-redis")]
@@ -156,15 +157,22 @@ fn redis_url() -> String {
     std::env::var(REDIS_URL_ENV).unwrap()
 }
 
-async fn instance(app: &mut TestApp) -> std::net::SocketAddr {
+/// 两个用例共用 Redis 频道并用旁听连接核对报文，串行执行，避免读到对方的消息。
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn instance(
+    app: &mut TestApp,
+    websocket: SenderType,
+    sse: SenderType,
+) -> std::net::SocketAddr {
     let options = yudao_server::AppOptions {
         websocket: WebSocketConfig {
-            sender: SenderType::Redis,
+            sender: websocket,
             ..WebSocketConfig::default()
         },
         sse: SseConfig {
             enable: true,
-            sender: SenderType::Redis,
+            sender: sse,
             ..SseConfig::default()
         },
         ..common::options()
@@ -273,6 +281,7 @@ fn assert_java_shape(channel: &str, body: &Json, tenant: i64, message_type: &str
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
 async fn redis_sender_spans_instances() {
+    let _serial = SERIAL.lock().await;
     let mut app_a = TestApp::new().await;
     let mut app_b = TestApp::new().await;
     // 旁听连接先订阅，记录实例发布的原始报文
@@ -283,8 +292,8 @@ async fn redis_sender_spans_instances() {
         .unwrap();
     let mut tap = tap.into_on_message();
 
-    let addr_a = instance(&mut app_a).await;
-    let addr_b = instance(&mut app_b).await;
+    let addr_a = instance(&mut app_a, SenderType::Redis, SenderType::Redis).await;
+    let addr_b = instance(&mut app_b, SenderType::Redis, SenderType::Redis).await;
     let fixture = Fixture::new("pcl");
     fixture.cleanup(&app_a.db).await;
     let tenant_a = fixture
@@ -564,5 +573,122 @@ async fn redis_sender_spans_instances() {
     let _ = ws_on_b.close(None).await;
     let _ = other_tenant_on_a.close(None).await;
     let _ = peer_on_a.close(None).await;
+    fixture.cleanup(&app_a.db).await;
+}
+
+/// WebSocket 与 SSE 各自选择发送器（Java `yudao.websocket.sender-type`、`yudao.sse.sender-type`
+/// 互不影响）：WebSocket `local` 只投递本实例、不发布到总线；同时 SSE `redis` 真实跨实例。
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
+async fn websocket_local_with_sse_redis() {
+    let _serial = SERIAL.lock().await;
+    let mut app_a = TestApp::new().await;
+    let mut app_b = TestApp::new().await;
+    let listener = redis::Client::open(redis_url()).unwrap();
+    let mut tap = listener.get_async_pubsub().await.unwrap();
+    tap.subscribe(&["RedisWebSocketMessage", "RedisSseMessage"])
+        .await
+        .unwrap();
+    let mut tap = tap.into_on_message();
+
+    let addr_a = instance(&mut app_a, SenderType::Local, SenderType::Redis).await;
+    let addr_b = instance(&mut app_b, SenderType::Local, SenderType::Redis).await;
+    let fixture = Fixture::new("pmx");
+    fixture.cleanup(&app_a.db).await;
+    let tenant = fixture
+        .tenant(&app_a.db, "a", 0, "2099-01-01 00:00:00")
+        .await;
+    let (admin, admin_id) = super_admin(&app_a, &fixture, tenant, "rustmixadm").await;
+
+    let mut ws_on_a = ws_connect(addr_a, &admin.access).await;
+    let mut ws_on_b = ws_connect(addr_b, &admin.access).await;
+    let mut sse_on_b = SseClient::connect(addr_b, &admin.access).await;
+    for _ in 0..50 {
+        let ws_a = app_a.websocket.as_ref().unwrap();
+        let ws_b = app_b.websocket.as_ref().unwrap();
+        if ws_a.count() == 1 && ws_b.count() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(app_b.sse.as_ref().unwrap().count(), 1);
+
+    let id = ok(&admin
+        .send(
+            &app_a,
+            Method::POST,
+            "/admin-api/system/notice/create",
+            Some(json!({"title": "rust-it 混合", "type": 1, "content": "<p>x</p>", "status": 0})),
+        )
+        .await)
+    .clone();
+    let id = id
+        .as_i64()
+        .unwrap_or_else(|| id.as_str().unwrap().parse().unwrap());
+
+    // 1. WebSocket local：实例 A 发起只到实例 A 的连接，实例 B 收不到，总线上没有报文
+    let body = admin
+        .send(
+            &app_a,
+            Method::POST,
+            &format!("/admin-api/system/notice/push?id={id}&transport=WEBSOCKET"),
+            None,
+        )
+        .await;
+    assert_eq!(ok(&body), &json!(true));
+    let text = ws_text(&mut ws_on_a, 3000)
+        .await
+        .expect("实例 A 未收到公告");
+    assert_eq!(frame(&text).0, "notice-push");
+    assert!(
+        ws_text(&mut ws_on_b, 500).await.is_none(),
+        "WebSocket local 不应跨实例"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), tap.next())
+            .await
+            .is_err(),
+        "WebSocket local 不应发布到 Redis"
+    );
+
+    // 2. SSE redis：实例 A 发起的公告与演示消息到达实例 B 的 SSE 连接，报文与 Java 一致
+    let body = admin
+        .send(
+            &app_a,
+            Method::POST,
+            &format!("/admin-api/system/notice/push?id={id}&transport=SSE"),
+            None,
+        )
+        .await;
+    assert_eq!(ok(&body), &json!(true));
+    assert!(
+        sse_on_b.read_until("event: notice-push", 3000).await,
+        "{}",
+        sse_on_b.buffer
+    );
+    let (channel, published) = next_published(&mut tap).await;
+    assert_eq!(channel, "RedisSseMessage");
+    assert_java_shape(&channel, &published, tenant, "notice-push");
+    let body = admin
+        .send(
+            &app_a,
+            Method::POST,
+            "/admin-api/infra/sse/send-demo",
+            Some(json!({"text": "混合跨实例", "toUserId": admin_id})),
+        )
+        .await;
+    let demo_event = ok(&body).as_str().unwrap().to_owned();
+    assert!(
+        sse_on_b
+            .read_until(&format!("id: {demo_event}"), 3000)
+            .await,
+        "{}",
+        sse_on_b.buffer
+    );
+    let (channel, _) = next_published(&mut tap).await;
+    assert_eq!(channel, "RedisSseMessage");
+
+    let _ = ws_on_a.close(None).await;
+    let _ = ws_on_b.close(None).await;
     fixture.cleanup(&app_a.db).await;
 }

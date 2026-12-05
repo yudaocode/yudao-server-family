@@ -119,7 +119,8 @@ impl<O> SessionTable<O> {
     }
 
     /// 登记一条连接。同一显式 `clientId` 的旧连接被移除并收到 `replaced()`；队列满时发不出
-    /// 关闭消息：丢弃发送端，连接同样结束。
+    /// 关闭消息：丢弃发送端，连接同样结束。没有 `clientId` 的连接不会替换任何连接，直接登记，
+    /// 不在锁内扫描整张表。
     pub(crate) fn register(
         &self,
         who: Connection,
@@ -128,14 +129,16 @@ impl<O> SessionTable<O> {
         let id = format!("{}:{}", self.prefix, uuid::Uuid::new_v4().simple());
         let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
         let mut sessions = self.lock();
-        let old: Vec<String> = sessions
-            .iter()
-            .filter(|(_, s)| same_client(&s.who, &who))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for old in old {
-            if let Some(session) = sessions.remove(&old) {
-                let _ = session.tx.try_send(replaced());
+        if who.client_id.is_some() {
+            let old: Vec<String> = sessions
+                .iter()
+                .filter(|(_, s)| same_client(&s.who, &who))
+                .map(|(id, _)| id.clone())
+                .collect();
+            for old in old {
+                if let Some(session) = sessions.remove(&old) {
+                    let _ = session.tx.try_send(replaced());
+                }
             }
         }
         sessions.insert(id.clone(), Session { who, tx });

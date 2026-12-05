@@ -1,5 +1,6 @@
 //! WebSocket/SSE 长连接的鉴权与生命周期：刷新令牌建连（Java `getAccessToken` 的兜底）、两租户隔离、
-//! `clientId` 规则、登出或禁用后按校验间隔断开、SSE 超时结束，以及 SSE 关闭时公告推送静默成功。
+//! `clientId` 规则、登出或禁用后按校验间隔断开、SSE 超时结束，
+//! 以及 SSE 关闭时公告推送静默成功、WebSocket 关闭时 SSE 照常可用。
 
 mod common;
 
@@ -312,5 +313,108 @@ async fn notice_push_over_disabled_sse_is_a_silent_success() {
         )
         .await;
     assert_eq!(body["code"], 501, "{body}");
+    fixture.cleanup(&app.db).await;
+}
+
+/// WebSocket 与 SSE 独立装配：WebSocket 关闭（`yudao.websocket.enable=false`）时 `/infra/ws` 不再升级，
+/// `get-config` 报 `websocketEnabled=false`，公告的 WebSocket 推送静默成功；SSE 照常连接并收到推送。
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
+async fn websocket_disabled_keeps_sse() {
+    let mut app = TestApp::new().await;
+    let options = yudao_server::AppOptions {
+        websocket: WebSocketConfig {
+            enable: false,
+            ..WebSocketConfig::default()
+        },
+        sse: SseConfig {
+            enable: true,
+            ..SseConfig::default()
+        },
+        ..yudao_server::AppOptions::default()
+    };
+    let addr = app.serve(options).await;
+    let fixture = Fixture::new("push-nows");
+    fixture.cleanup(&app.db).await;
+    let tenant = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    let admin = super_admin(&app, &fixture, tenant, "rustpushnows").await;
+
+    // `/infra/ws` 没有路由，按已登录的未知地址返回 404（HTTP 200 的 JSON），不升级
+    let error =
+        tokio_tungstenite::connect_async(format!("ws://{addr}/infra/ws?token={}", admin.refresh))
+            .await
+            .expect_err("WebSocket 关闭时不应升级");
+    let tokio_tungstenite::tungstenite::Error::Http(response) = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(response.status(), 200);
+    let body: Json = serde_json::from_slice(response.body().as_deref().unwrap()).unwrap();
+    assert_eq!(
+        (body["code"].as_i64(), body["msg"].as_str()),
+        (Some(404), Some("请求地址不存在:infra/ws")),
+        "{body}"
+    );
+    assert_eq!(app.websocket.as_ref().unwrap().count(), 0);
+
+    let config = admin
+        .send(&app, Method::GET, "/admin-api/infra/sse/get-config", None)
+        .await;
+    assert_eq!(
+        ok(&config),
+        &json!({
+            "sseEnabled": true,
+            "ssePath": "/infra/sse",
+            "sseHeartbeatInterval": 25000,
+            "sseRetryInterval": 5000,
+            "websocketEnabled": false,
+        })
+    );
+
+    let mut sse = SseClient::connect(addr, &admin.access, "nows").await;
+    assert!(sse.read_until("connected", 3000).await, "{}", sse.buffer);
+    let id = ok(&admin
+        .send(
+            &app,
+            Method::POST,
+            "/admin-api/system/notice/create",
+            Some(json!({"title": "rust-it 无 WS", "type": 1, "content": "<p>x</p>", "status": 0})),
+        )
+        .await)
+    .clone();
+    let id = id
+        .as_i64()
+        .unwrap_or_else(|| id.as_str().unwrap().parse().unwrap());
+    for transport in ["WEBSOCKET", "SSE"] {
+        let body = admin
+            .send(
+                &app,
+                Method::POST,
+                &format!("/admin-api/system/notice/push?id={id}&transport={transport}"),
+                None,
+            )
+            .await;
+        assert_eq!(ok(&body), &json!(true));
+    }
+    assert!(
+        sse.read_until("event: notice-push", 3000).await,
+        "{}",
+        sse.buffer
+    );
+    let event_id = ok(&admin
+        .send(
+            &app,
+            Method::POST,
+            "/admin-api/infra/sse/send-demo",
+            Some(json!({"text": "无 WS 的 SSE"})),
+        )
+        .await)
+    .as_str()
+    .unwrap()
+    .to_owned();
+    assert!(
+        sse.read_until(&format!("id: {event_id}"), 3000).await,
+        "{}",
+        sse.buffer
+    );
     fixture.cleanup(&app.db).await;
 }

@@ -261,7 +261,7 @@ impl Kind {
 /// 租户请求头，对应 Java `TenantRedisMessageInterceptor` 等写入的 `tenant-id`。
 pub(crate) const HEADER_TENANT_ID: &str = "tenant-id";
 
-/// 一条推送，对应 Java `WebSocketBusMessage` 与 `SseMessage`。
+/// 一条推送，对应 Java `WebSocketPushMessage` 与 `SseMessage`。
 ///
 /// `tenant_id` 为空时 Java 视为系统级广播（不过滤租户）；Rust 发出的消息总带租户，只在收到
 /// 其它实例（如 Java）的消息时出现空租户。
