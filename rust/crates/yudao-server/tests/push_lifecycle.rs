@@ -1,5 +1,5 @@
 //! WebSocket/SSE 长连接的鉴权与生命周期：刷新令牌建连（Java `getAccessToken` 的兜底）、两租户隔离、
-//! `clientId` 规则、登出或禁用后按校验间隔断开、SSE 超时结束、停机后拒绝新连接，
+//! `clientId` 规则、登出或禁用后按校验间隔断开、SSE 超时结束、SSE 主动关闭接口与停机后拒绝新连接，
 //! 以及 SSE 关闭时公告推送静默成功、WebSocket 关闭时 SSE 照常可用。
 
 mod common;
@@ -126,6 +126,20 @@ impl SseClient {
         }
         true
     }
+
+    /// `connected` 事件里的连接编号。
+    fn connection_id(&self) -> String {
+        let start = self.buffer.find("\"connectionId\":\"").unwrap() + 16;
+        let end = start + self.buffer[start..].find('"').unwrap();
+        self.buffer[start..end].to_owned()
+    }
+}
+
+/// `POST /infra/sse/close`（根路径，不带 `/admin-api`）。
+async fn sse_close(app: &TestApp, session: &Session, query: &str) -> Json {
+    session
+        .send(app, Method::POST, &format!("/infra/sse/close{query}"), None)
+        .await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -313,6 +327,79 @@ async fn notice_push_over_disabled_sse_is_a_silent_success() {
         )
         .await;
     assert_eq!(body["code"], 501, "{body}");
+    fixture.cleanup(&app.db).await;
+}
+
+/// `POST /infra/sse/close`（Java `SseController#close`）：缺参 400、未知连接 `false`、同租户其他用户与
+/// 其它租户关闭本人连接都是 403 且连接保留；本人关闭返回 `true`，连接收到 `close: CLIENT_CLOSE` 后结束并
+/// 移出连接表，再关一次为 `false`，同一用户的另一条连接不受影响。
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
+async fn sse_close_only_closes_own_connection() {
+    let mut app = TestApp::new().await;
+    let options = yudao_server::AppOptions {
+        sse: SseConfig {
+            enable: true,
+            ..SseConfig::default()
+        },
+        ..yudao_server::AppOptions::default()
+    };
+    let addr = app.serve(options).await;
+    let sse = app.sse.clone().unwrap();
+    let fixture = Fixture::new("sse-close");
+    fixture.cleanup(&app.db).await;
+    let tenant_a = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    let tenant_b = fixture.tenant(&app.db, "b", 0, "2099-01-01 00:00:00").await;
+    let owner = super_admin(&app, &fixture, tenant_a, "rustsseclown").await;
+    let peer = super_admin(&app, &fixture, tenant_a, "rustsseclpeer").await;
+    let other_tenant = super_admin(&app, &fixture, tenant_b, "rustsseclotb").await;
+
+    let mut own = SseClient::connect(addr, &owner.access, "close-1").await;
+    assert!(own.read_until("connected", 3000).await, "{}", own.buffer);
+    let mut kept = SseClient::connect(addr, &owner.access, "").await;
+    assert!(kept.read_until("connected", 3000).await, "{}", kept.buffer);
+    let connection_id = own.connection_id();
+    assert_eq!(sse.count(), 2);
+
+    // 缺参：Java `@RequestParam` 缺失，400
+    let body = sse_close(&app, &owner, "").await;
+    assert_eq!(
+        (body["code"].as_i64(), body["msg"].as_str()),
+        (Some(400), Some("请求参数缺失:connectionId")),
+        "{body}"
+    );
+    // 未知连接：false
+    let body = sse_close(&app, &owner, "?connectionId=sse:unknown").await;
+    assert_eq!(ok(&body), &json!(false));
+    // 同租户的其他用户、其它租户的用户：403，连接保留
+    for intruder in [&peer, &other_tenant] {
+        let body = sse_close(&app, intruder, &format!("?connectionId={connection_id}")).await;
+        assert_eq!(body["code"], 403, "{body}");
+    }
+    assert_eq!(sse.count(), 2);
+    assert!(!own.read_until("event: close", 300).await, "{}", own.buffer);
+
+    // 本人：true，收到 CLIENT_CLOSE 后连接结束、移出连接表，另一条连接不受影响
+    let body = sse_close(&app, &owner, &format!("?connectionId={connection_id}")).await;
+    assert_eq!(ok(&body), &json!(true));
+    let expected =
+        r#"data: {"reason":"CLIENT_CLOSE","reconnect":false,"message":"客户端主动关闭"}"#;
+    assert!(own.read_until(expected, 3000).await, "{}", own.buffer);
+    assert!(own.buffer.contains("event: close"), "{}", own.buffer);
+    assert!(
+        own.read_until("\r\n0\r\n\r\n", 3000).await,
+        "{}",
+        own.buffer
+    );
+    assert_eq!(sse.count(), 1);
+    let body = sse_close(&app, &owner, &format!("?connectionId={connection_id}")).await;
+    assert_eq!(ok(&body), &json!(false));
+    assert!(
+        !kept.read_until("event: close", 300).await,
+        "{}",
+        kept.buffer
+    );
+    assert_eq!(sse.count(), 1);
     fixture.cleanup(&app.db).await;
 }
 
