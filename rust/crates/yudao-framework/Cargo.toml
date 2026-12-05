@@ -34,6 +34,25 @@ utoipa.workspace = true
 uuid.workspace = true
 validator.workspace = true
 zip.workspace = true
+lapin = { workspace = true, optional = true }
+rocketmq-client-rust = { workspace = true, optional = true }
+rocketmq-model = { workspace = true, optional = true }
+rocketmq-protocol = { workspace = true, optional = true }
+rocketmq-runtime = { workspace = true, optional = true }
+rskafka = { workspace = true, optional = true }
+
+[features]
+# 推送的总线发送器（`yudao.websocket.sender-type` / `yudao.sse.sender-type`），默认只有 local。
+# Redis 客户端本来就是依赖，`ws-redis` 只编入 Redis 发送器；三种 MQ 各自引入 SDK
+ws-redis = []
+mq-kafka = ["dep:rskafka"]
+mq-rabbitmq = ["dep:lapin"]
+mq-rocketmq = [
+    "dep:rocketmq-client-rust",
+    "dep:rocketmq-model",
+    "dep:rocketmq-protocol",
+    "dep:rocketmq-runtime",
+]
 
 [dev-dependencies]
 http-body-util.workspace = true

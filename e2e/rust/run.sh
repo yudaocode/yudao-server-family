@@ -15,6 +15,10 @@ usage() {
   3. 用 Python 标准库运行 e2e/rust/test_*.py，只通过 HTTP 访问服务，测试数据由用例写入；
   4. 无论成功失败，停止本轮启动的服务，删除本轮创建的两个容器及其匿名卷。
 
+--instances 2 时用同一份库与 Redis 再启动一个服务实例，地址以 E2E_BASE_URL_2 传给用例，
+配合 --server-env YUDAO_WEBSOCKET_SENDER_TYPE=redis 等验证多实例推送（test_push_cluster.py）；
+服务需带对应的 cargo 特性构建，如 cargo build -p yudao-server --features ws-redis。
+
 先构建服务：(cd rust && cargo build -p yudao-server)
 
 选项：
@@ -23,6 +27,7 @@ usage() {
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
   --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
   --server-env KEY=VALUE  追加给服务的环境变量（只允许 YUDAO_ 开头的非连接串配置），可重复
+  --instances N           服务实例数，1（默认）或 2
   --rust-log FILTER       服务的日志级别，默认 info（不继承调用方的 RUST_LOG）
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
   -h, --help              显示本说明
@@ -34,7 +39,7 @@ usage() {
 
 依赖：bash、docker、python3（3.9 及以上）。
 超时：MySQL 初始化 180 秒，服务启动 30 秒，超时即失败。
-日志：e2e/rust/target/runs/<run-id>/（server.log、mysql.log、redis.log）。
+日志：e2e/rust/target/runs/<run-id>/（server.log、第二个实例的 server-2.log、mysql.log、redis.log）。
 EOF
 }
 
@@ -49,6 +54,7 @@ SERVER_ENV=()
 SERVER_RUST_LOG="info"
 KEEP_LOGS=0
 MYSQL_TIMEOUT_SECONDS=180
+INSTANCES=1
 SERVER_TIMEOUT_SECONDS=30
 
 while [[ $# -gt 0 ]]; do
@@ -66,6 +72,10 @@ while [[ $# -gt 0 ]]; do
       esac
       shift 2 ;;
     --rust-log) SERVER_RUST_LOG="${2:?--rust-log 需要参数}"; shift 2 ;;
+    --instances)
+      INSTANCES="${2:?--instances 需要参数}"
+      [[ "$INSTANCES" == 1 || "$INSTANCES" == 2 ]] || { echo "--instances 只能是 1 或 2" >&2; exit 2; }
+      shift 2 ;;
     --keep-logs) KEEP_LOGS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
@@ -124,6 +134,8 @@ REDIS_CONTAINER_NAME="yudao-family-e2e-rust-redis-$RUN_HEX"
 REDIS_CONTAINER_ID=""
 REDIS_PASSWORD="$(rand_hex 16)"
 SERVER_PID=""
+SERVER_PID_2=""
+BASE_URL_2=""
 SUCCEEDED=0
 
 mkdir -p "$RUN_DIR"
@@ -152,17 +164,20 @@ cleanup() {
   if [[ $SUCCEEDED -ne 1 && $status -eq 0 ]]; then
     status=1
   fi
-  if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
-    # 服务处理 SIGINT 后优雅退出；5 秒内没退出再强制结束
-    kill -INT "$SERVER_PID" 2>/dev/null || true
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-      kill -0 "$SERVER_PID" 2>/dev/null || break
-      sleep 0.5
-    done
-    kill -9 "$SERVER_PID" 2>/dev/null || true
-    wait "$SERVER_PID" 2>/dev/null || true
-    log "已停止服务 pid=$SERVER_PID"
-  fi
+  local pid
+  for pid in "$SERVER_PID" "$SERVER_PID_2"; do
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      # 服务处理 SIGINT 后优雅退出；5 秒内没退出再强制结束
+      kill -INT "$pid" 2>/dev/null || true
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.5
+      done
+      kill -9 "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      log "已停止服务 pid=$pid"
+    fi
+  done
   if [[ -z "$CONTAINER_ID" ]]; then
     # docker run 中途失败时按本轮唯一的名称和标签查找，避免误删其它容器
     CONTAINER_ID="$(docker_cmd ps -aq --filter "name=^/${CONTAINER_NAME}$" --filter "label=$RUN_LABEL" 2>/dev/null || true)"
@@ -243,35 +258,54 @@ done
 REDIS_VERSION="$( (export REDISCLI_AUTH="$REDIS_PASSWORD"; docker_cmd exec -e REDISCLI_AUTH "$REDIS_CONTAINER_ID" redis-cli info server) | sed -n 's/^redis_version:\(.*\)\r*$/\1/p' | tr -d '\r')"
 log "Redis ${REDIS_VERSION} 已就绪，端口 127.0.0.1:${REDIS_PORT}"
 
-# 白名单环境：调用方的其它变量（YUDAO_*、RUST_LOG、代理等）不传给服务
-env -i \
-  PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$RUN_DIR" LANG="${LANG:-C.UTF-8}" \
-  YUDAO_DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$MYSQL_PORT/$DB_NAME" \
-  YUDAO_REDIS_URL="redis://:$REDIS_PASSWORD@127.0.0.1:$REDIS_PORT/0" \
-  YUDAO_SERVER_ADDR="127.0.0.1:0" \
-  RUST_LOG="$SERVER_RUST_LOG" \
-  "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}" \
-  "$SERVER_BIN" </dev/null >"$RUN_DIR/server.log" 2>&1 &
-SERVER_PID=$!
-log "服务 pid=$SERVER_PID 启动中，等待监听地址"
+# 白名单环境：调用方的其它变量（YUDAO_*、RUST_LOG、代理等）不传给服务。
+# 用法：start_server <日志文件>；设置 STARTED_PID
+start_server() {
+  env -i \
+    PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$RUN_DIR" LANG="${LANG:-C.UTF-8}" \
+    YUDAO_DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$MYSQL_PORT/$DB_NAME" \
+    YUDAO_REDIS_URL="redis://:$REDIS_PASSWORD@127.0.0.1:$REDIS_PORT/0" \
+    YUDAO_SERVER_ADDR="127.0.0.1:0" \
+    RUST_LOG="$SERVER_RUST_LOG" \
+    "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}" \
+    "$SERVER_BIN" </dev/null >"$1" 2>&1 &
+  STARTED_PID=$!
+}
 
-deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
-BASE_URL=""
-until [[ -n "$BASE_URL" && "$(http_status "$BASE_URL/admin-api/system/tenant/get-id-by-name?name=")" == "200" ]]; do
-  if [[ -z "$BASE_URL" ]]; then
-    APP_ADDR="$(sed -n 's/.*开始监听.*addr=\(127\.0\.0\.1:[0-9][0-9]*\).*/\1/p' "$RUN_DIR/server.log" | head -n 1)"
-    [[ -n "$APP_ADDR" ]] && BASE_URL="http://$APP_ADDR" && log "服务监听 $BASE_URL"
-  fi
-  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-    tail -n 30 "$RUN_DIR/server.log" >&2 || true
-    fail "服务进程已退出"
-  fi
-  if (( SECONDS >= deadline )); then
-    tail -n 30 "$RUN_DIR/server.log" >&2 || true
-    fail "服务在 ${SERVER_TIMEOUT_SECONDS} 秒内没有就绪"
-  fi
-  sleep 0.5
-done
+# 用法：wait_server <pid> <日志文件>；就绪后设置 READY_URL
+wait_server() {
+  local pid=$1 server_log=$2 app_addr
+  local deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
+  READY_URL=""
+  until [[ -n "$READY_URL" && "$(http_status "$READY_URL/admin-api/system/tenant/get-id-by-name?name=")" == "200" ]]; do
+    if [[ -z "$READY_URL" ]]; then
+      app_addr="$(sed -n 's/.*开始监听.*addr=\(127\.0\.0\.1:[0-9][0-9]*\).*/\1/p' "$server_log" | head -n 1)"
+      [[ -n "$app_addr" ]] && READY_URL="http://$app_addr" && log "服务 pid=$pid 监听 $READY_URL"
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      tail -n 30 "$server_log" >&2 || true
+      fail "服务进程 pid=$pid 已退出"
+    fi
+    if (( SECONDS >= deadline )); then
+      tail -n 30 "$server_log" >&2 || true
+      fail "服务 pid=$pid 在 ${SERVER_TIMEOUT_SECONDS} 秒内没有就绪"
+    fi
+    sleep 0.5
+  done
+}
+
+start_server "$RUN_DIR/server.log"
+SERVER_PID=$STARTED_PID
+log "服务 pid=$SERVER_PID 启动中，等待监听地址"
+wait_server "$SERVER_PID" "$RUN_DIR/server.log"
+BASE_URL=$READY_URL
+if [[ $INSTANCES -eq 2 ]]; then
+  start_server "$RUN_DIR/server-2.log"
+  SERVER_PID_2=$STARTED_PID
+  log "第二个服务实例 pid=$SERVER_PID_2 启动中"
+  wait_server "$SERVER_PID_2" "$RUN_DIR/server-2.log"
+  BASE_URL_2=$READY_URL
+fi
 log "服务已就绪，开始运行用例"
 
 # 用例进程同样只拿白名单环境：PATH（docker、openssl、htpasswd）、HOME（docker context 配置）与 E2E_*
@@ -279,6 +313,7 @@ log "服务已就绪，开始运行用例"
   cd -- "$E2E_DIR"
   env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \
     E2E_BASE_URL="$BASE_URL" \
+    E2E_BASE_URL_2="$BASE_URL_2" \
     E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
     E2E_MYSQL_CONTAINER="$CONTAINER_ID" \
     E2E_MYSQL_DATABASE="$DB_NAME" \

@@ -2,6 +2,9 @@
 //!
 //! 只放与业务表无关的通用能力；业务表、DTO 与流程留在各业务 crate。
 
+// RocketMQ 客户端的类型嵌套很深，检查 `Send`/`Sync` 时超过默认递归上限（其示例同样调高）
+#![cfg_attr(feature = "mq-rocketmq", recursion_limit = "512")]
+
 pub mod apilog;
 pub mod captcha;
 pub mod crypto;

@@ -49,10 +49,12 @@ impl Default for AppOptions {
     }
 }
 
-/// 组装好的应用：HTTP 路由与定时任务调度器（调度器由调用方决定是否启动）。
+/// 组装好的应用：HTTP 路由、定时任务调度器与推送中心。调度器与推送的总线发送器
+/// （[`PushHub::start_senders`]）由调用方决定是否启动。
 pub struct App {
     pub router: Router,
     pub scheduler: JobScheduler,
+    pub push: PushHub,
 }
 
 /// 组装 HTTP 路由，不启动定时任务调度。
@@ -94,7 +96,11 @@ pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
         .layer(from_fn_with_state(api_log_state, api_log))
         .layer(cors())
         .layer(TraceLayer::new_for_http().make_span_with(request_span));
-    App { router, scheduler }
+    App {
+        router,
+        scheduler,
+        push,
+    }
 }
 
 /// 请求 span 只记方法与路径，不记查询串（`?token=`、`?refreshToken=` 等凭据可能出现在查询串里）。

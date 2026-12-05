@@ -163,10 +163,12 @@ pub(super) async fn push_notice<C: ConnectionTrait>(
     let tenant_id = tenant.required_id("推送公告")?;
     match transport.unwrap_or("WEBSOCKET") {
         "WEBSOCKET" => {
-            hub.ws_send(user_type::ADMIN, None, tenant_id, NOTICE_PUSH, content);
+            hub.ws_send(user_type::ADMIN, None, tenant_id, NOTICE_PUSH, content)
+                .await?;
         }
         "SSE" => {
-            hub.sse_send(user_type::ADMIN, None, tenant_id, NOTICE_PUSH, content);
+            hub.sse_send(user_type::ADMIN, None, tenant_id, NOTICE_PUSH, content)
+                .await?;
         }
         _ => return Err(Error::of(400, "推送方式必须是 WEBSOCKET 或 SSE")),
     }

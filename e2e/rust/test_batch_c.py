@@ -34,8 +34,8 @@ def headers_of(token):
     return {"tenant-id": root_admin()["tenant_id"], "Authorization": "Bearer " + token}
 
 
-def _address():
-    url = urllib.parse.urlparse(env("E2E_BASE_URL"))
+def _address(base_url=None):
+    url = urllib.parse.urlparse(base_url or env("E2E_BASE_URL"))
     return url.hostname, url.port
 
 
@@ -62,8 +62,8 @@ def _recv_exact(sock, size):
 class WebSocket:
     """最小的 WebSocket 客户端（RFC 6455，文本帧），只用标准库。"""
 
-    def __init__(self, token):
-        host, port = _address()
+    def __init__(self, token, base_url=None):
+        host, port = _address(base_url)
         self.sock = socket.create_connection((host, port), timeout=5)
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((
@@ -120,8 +120,8 @@ class WebSocket:
 class SseStream:
     """原始 TCP 上的 SSE 连接。"""
 
-    def __init__(self, token, query="?clientId=e2e"):
-        host, port = _address()
+    def __init__(self, token, query="?clientId=e2e", base_url=None):
+        host, port = _address(base_url)
         self.sock = socket.create_connection((host, port), timeout=5)
         self.sock.sendall((
             f"GET /infra/sse/connect{query} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept: text/event-stream\r\n"

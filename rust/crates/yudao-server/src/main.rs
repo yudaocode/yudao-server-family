@@ -45,6 +45,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         encryptor_password: config.encryptor_password,
     };
     let app = yudao_server::assemble(ctx, options);
+    app.push.start_senders(&config.push_brokers).await?;
+    tracing::info!(
+        websocket = config_sender(
+            app.push.config().websocket_enable,
+            app.push.config().websocket_sender
+        ),
+        sse = config_sender(app.push.config().sse_enable, app.push.config().sse_sender),
+        "推送发送器"
+    );
     app.scheduler.start().await?;
     let listener = TcpListener::bind(config.server_addr).await?;
     tracing::info!(addr = %listener.local_addr()?, "开始监听");
@@ -56,6 +65,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     .with_graceful_shutdown(shutdown_signal())
     .await?;
     Ok(())
+}
+
+/// 启动日志里的发送器名，关闭时为 `disabled`。
+fn config_sender(enabled: bool, sender: yudao_framework::push::SenderType) -> &'static str {
+    if enabled { sender.as_str() } else { "disabled" }
 }
 
 /// SIGINT（Ctrl-C）或 SIGTERM 到达时优雅停机：不再接受新连接，等待进行中的请求结束。

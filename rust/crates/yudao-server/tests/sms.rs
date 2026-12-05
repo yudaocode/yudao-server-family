@@ -1964,8 +1964,8 @@ async fn sms_channel_template_log_send_callback_and_code() {
     )
     .await;
     assert_eq!(body["code"], 1_002_014_008, "{body}");
-    let now = query(&app.db, "SELECT DATE_FORMAT(NOW(), '%Y%m%d') AS d", vec![]).await;
-    let today: String = now[0].try_get("", "d").unwrap();
+    // 与服务按同一时钟（服务端时区）取日期；数据库会话时区可能不同，跨日时段日期不一致
+    let today = yudao_framework::time::now().format("%Y%m%d").to_string();
     assert_eq!(
         redis_count(&app, &format!("sms_code_send_ip_count:{today}:{limit_ip}")).await,
         Some(4)

@@ -31,6 +31,13 @@ lettre = { version = "0.11.25", default-features = false, features = ["smtp-tran
 mime_guess = "2"
 percent-encoding = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# 推送 MQ 发送器（yudao-framework 的可选特性 kafka、rabbitmq、rocketmq），默认构建不引入
+lapin = { version = "4.13", default-features = false, features = ["tokio", "rustls", "rustls--ring", "rustls-native-certs"] }
+rocketmq-client-rust = { version = "1.1", default-features = false }
+rocketmq-model = "1.1"
+rocketmq-protocol = "1.1"
+rocketmq-runtime = { version = "1.1", default-features = false }
+rskafka = { version = "0.6", default-features = false }
 rand = "0.10.4"
 redis = { version = "1", features = ["tokio-comp", "connection-manager"] }
 regex = "1.13.2"

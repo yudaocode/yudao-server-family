@@ -30,14 +30,14 @@ def server_env():
     return result
 
 
-def request(method, path, headers=None, body=None, raw=False):
-    """调用服务，断言 HTTP 200；`raw` 为真时返回 (状态, 响应头, 字节)。"""
+def request(method, path, headers=None, body=None, raw=False, base_url=None):
+    """调用服务，断言 HTTP 200；`raw` 为真时返回 (状态, 响应头, 字节)。`base_url` 默认 E2E_BASE_URL。"""
     data = None
     headers = dict(headers or {})
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers.setdefault("Content-Type", "application/json")
-    req = urllib.request.Request(env("E2E_BASE_URL") + path, data=data, headers=headers, method=method)
+    req = urllib.request.Request((base_url or env("E2E_BASE_URL")) + path, data=data, headers=headers, method=method)
     try:
         with _OPENER.open(req, timeout=15) as response:
             payload = response.read()

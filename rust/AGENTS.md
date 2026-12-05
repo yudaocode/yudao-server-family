@@ -5,20 +5,19 @@
 ## 1. 现状
 
 - Cargo workspace 已建立，现有成员是 `yudao-server`、`yudao-framework`、`yudao-module-system`、`yudao-module-infra`。`yudao-framework-macros` 未建：操作日志用 `framework::operatelog` 的普通函数已能表达（见第 10 节）。检查与测试命令见第 12 节。
-- 已实现：登录纵链（验证码、登录、令牌、权限信息、登出）与租户校验；system 的用户（含个人中心）、角色、菜单、权限分配、部门、岗位、字典类型与数据、租户与租户套餐、操作日志与登录日志查询；infra 的参数配置、文件与文件配置（DB、LOCAL 存储）、API 访问日志与错误日志（记录与查询）；批次 C：system 的通知公告（含 WebSocket/SSE 推送）、站内信模板/发送/消息，infra 的定时任务与执行日志（进程内单节点调度器）、Redis 监控、SSE 配置与演示发送、WebSocket 演示监听器，以及 `/infra/ws`、`/infra/sse/*` 长连接（`framework::push`）；批次 D：system 的地区树与 IP 查地区（`framework::ip`，内嵌 Java 同版本 `area.csv`、`ip2region.xdb`），infra 的数据源配置（MySQL JDBC 地址真实连接校验，密码按 Java `EncryptTypeHandler` AES 加密）与代码生成（`infra::codegen`：内置 Velocity 解释器渲染 Java 原版 106 个模板，表结构读取 MySQL）。未实现的接口见第 13 节。
+- 已实现：登录纵链（验证码、登录、令牌、权限信息、登出）与租户校验；system 的用户（含个人中心）、角色、菜单、权限分配、部门、岗位、字典类型与数据、租户与租户套餐、操作日志与登录日志查询；infra 的参数配置、文件与文件配置（DB、LOCAL 存储）、API 访问日志与错误日志（记录与查询）；批次 C：system 的通知公告（含 WebSocket/SSE 推送）、站内信模板/发送/消息，infra 的定时任务与执行日志（进程内单节点调度器）、Redis 监控、SSE 配置与演示发送、WebSocket 演示监听器，以及 `/infra/ws`、`/infra/sse/*` 长连接（`framework::push`），多实例推送的 Redis、Kafka、RabbitMQ、RocketMQ 发送器（可选 feature，见第 11 节，报文与 Java 互通）；批次 D：system 的地区树与 IP 查地区（`framework::ip`，内嵌 Java 同版本 `area.csv`、`ip2region.xdb`），infra 的数据源配置（MySQL JDBC 地址真实连接校验，密码按 Java `EncryptTypeHandler` AES 加密）与代码生成（`infra::codegen`：内置 Velocity 解释器渲染 Java 原版 106 个模板，表结构读取 MySQL）。未实现的接口见第 13 节。
 - SeaORM 目前只启用 `sqlx-mysql`，PostgreSQL 尚未编入和验证。
-- 已确认的选型：Axum + Tower、Serde、validator、SeaORM（MySQL 与 PostgreSQL）、redis-rs、utoipa、tracing、MiniJinja、testcontainers-rs。其它依赖没有选定，见第 13 节。
+- 已确认的选型：Axum + Tower、Serde、validator、SeaORM（MySQL 与 PostgreSQL）、redis-rs、utoipa、tracing、testcontainers-rs。代码生成不用模板库，用自写的 Velocity 2.4.1 兼容子集（`infra::codegen::velocity`）；早先计划的 MiniJinja 已放弃。其它依赖没有选定，见第 13 节。
 - 工具链用 `rust/rust-toolchain.toml` 锁定为 1.100.1，需要 rustup 1.23 及以上。
 
 ## 2. Workspace 与依赖方向
 
 ```text
 rust/
-├── Cargo.toml                  # members = ["crates/*", "crates/yudao-framework/macros"]
+├── Cargo.toml                  # members = ["crates/*"]
 ├── crates/
 │   ├── yudao-server/           # main、配置、组装依赖、合并 Router
 │   ├── yudao-framework/        # 跨业务能力
-│   │   └── macros/             # yudao-framework-macros，proc-macro
 │   ├── yudao-module-system/
 │   └── yudao-module-infra/
 ```
@@ -30,10 +29,9 @@ rust/
 | `yudao-server` | system、infra、framework |
 | `yudao-module-system` | framework，以及 infra 的 `api` 模块 |
 | `yudao-module-infra` | framework |
-| `yudao-framework` | macros |
-| `yudao-framework-macros` | 无 |
+| `yudao-framework` | 无（第 10 节的宏 crate 建立后只依赖它） |
 
-- framework 放跨业务能力，计划中的模块有 web、security、tenant、datascope、db、redis、captcha、ip、operatelog、ws，用到时再建。业务表、业务 DTO 和业务流程留在 system 或 infra。
+- framework 放跨业务能力，现有模块是 apilog、captcha、crypto、datascope、db、dict、error、excel、ip、job、json、operatelog、push（WebSocket 与 SSE）、redis、security、tenant、time、validation、web，新的用到时再建。业务表、业务 DTO 和业务流程留在 system 或 infra。
 - framework 需要业务能力时（令牌校验、权限判定、租户校验、字典、操作日志和 API 日志的写入），在 framework 定义 trait，由 system 或 infra 实现，server 注入。
 - infra 不依赖 system。system 只通过 infra 的 `api` 模块调用它，目前是参数配置、WebSocket 发送和 SSE 发送。
 - 不新增顶层 crate。先用模块和 feature 隔离，有独立复用、独立发布的需要或实测的编译成本时再提出拆分。
@@ -65,7 +63,7 @@ src/permission/role/
 - Java 的跨字段校验用 validator 的 schema 函数。Java 的分组校验改在 service 里按开关显式判断。
 - 每条路由带 Java 的权限码，字符串与 Java `@PreAuthorize` 里的一致。免登录的接口显式标出。
 - 路由写 `#[utoipa::path]`，DTO 派生 `ToSchema`。字段说明可以后补，路径、方法和参数位置要与 Java 一致。
-- JSON 请求体按 Jackson 默认的标量转换解析（`ValidatedJson` / `parse_json_body`）：`""` 视为 null，数字和布尔字符串转成数字和布尔，数字和布尔可转成字符串；对象、数组等转不了的仍是「请求参数类型错误:字段」。前端表单常提交 `deptId: ''`，依赖这条规则。
+- JSON 请求体按 Jackson 默认的标量转换解析（`ValidatedJson` / `parse_json_body`）：先按目标 DTO 反序列化，出现类型错误时只修正出错的那个字段再重试，所以字符串字段收到的 `""` 原样保留；类型不匹配的字段收到 `""` 一律改成 null 再试，数字和布尔字符串转成数字和布尔，数字和布尔可转成字符串；其它转不了的值仍是「请求参数类型错误:字段」。Jackson 对 `Set<Long>`（`UserSaveReqVO.postIds`）收到的 `""` 会报错，所以可空集合字段上 Rust 比 Java 宽松，见第 14 节；其它类型的 Java 行为按实际字段逐个对照。前端表单常提交 `deptId: ''`，依赖这条规则。
 - DTO 用 `#[serde(rename_all = "camelCase")]`，字段名与 Java VO 一致。请求和响应类型分开定义，entity 不直接作为响应返回。
 - 可空字段用 `Option`，序列化为 `null`，不加 `skip_serializing_if`。
 - `i64` 和日期时间用 framework 提供的统一序列化方式，各 DTO 不各写一套。状态、类型这类字段沿用 Java 的整数取值。
@@ -95,7 +93,7 @@ src/permission/role/
 
 - 需要原子性的多步写入由最外层 service 使用一个 SeaORM 事务。内层 service 和 repo 共用传入的事务。写入失败用 `?` 向外返回并整体回滚。Java 方法指定了隔离级别时沿用。
 - 确认事务提交成功后，最外层 service 直接清理相关缓存，再派发成功操作日志和本次写入产生的推送。回滚或提交结果不确定时不派发成功事件。P1 的独立公告推送入口直接读取已保存的公告，支持 WebSocket 和 SSE。
-- 创建租户、重置密码等流程里，内层 `#[log_record]` 只生成日志数据，由外层收集并在提交成功后入队。
+- 创建租户、重置密码等流程里，内层用 `framework::operatelog` 的普通函数只生成日志数据，由外层收集并在提交成功后入队。
 - 普通缓存失效失败要记录，由 TTL 兜底。权限撤销、令牌失效首版以数据库为准，查询失败时拒绝授权。提交后的缓存清理、日志和在线推送失败单独记录。日志和在线推送尽力交付，进程崩溃时可能丢失。
 - 首版只使用上述事务边界。出现需要局部回滚的用例时再评估 `SAVEPOINT`，出现跨用例复用或可靠投递需求时再评估提交后队列或 outbox。
 - 文件元数据与存储内容（`infra::file::service` 模块说明为准）：DB 存储器的 `infra_file_content` 与 `infra_file` 同一事务写入、删除；外置存储（LOCAL、FTP、SFTP、S3）先写存储再登记，登记失败时补偿删除对象（同 `(configId, path)` 仍有在用记录时保留）；删除按文件单独事务「锁记录 → 标记删除 → 无其它在用记录时删存储 → 提交」，存储失败即回滚。DB 存储器同路径的并发上传与删除用配置行串行：上传在事务里对 `infra_file_config` 行加共享锁，删除在事务外读出配置编号、事务内先对配置行加排他锁再锁文件记录，引用检查在锁之后用普通读（`infra_file` 只有主键索引，带锁扫描会跨配置死锁）。各存储器的删除幂等，存储已删而提交失败时重试即可收敛。补偿失败、并发共享对象删除只会留下孤儿对象，不会留下指向不存在对象的记录。
@@ -127,12 +125,14 @@ src/permission/role/
   - 一级挑战用 `GETDEL` 原子取出，并发校验同一挑战只有一个能拿到二级票据；二级票据同样只能消费一次。键格式与 Java 一致（一级 `RUNNING:CAPTCHA:{token}`，二级 `RUNNING:CAPTCHA:second-{密文}`）；一级 token 必须是本引擎生成的 32 位小写十六进制，因此不会命中 `second-` 开头的二级键，两类键不能互相顶替。
   - 坐标按 `i64` 解析，超出图片 310×155 范围、点数不符都判失败，不会溢出。
   - 字体默认使用内嵌的 Noto Sans SC Bold / Noto Sans Bold 子集（SIL OFL 1.1，许可证随文件放在 `resources/captcha/fonts/`），最小 Linux 镜像无需系统字体。`YUDAO_CAPTCHA_FONT`、`YUDAO_CAPTCHA_PICTURE_FONT` 可指定其它字体，路径读不了时启动失败；水印含字体缺失的字形时启动告警。
-- WebSocket 与 SSE 由 `framework::push::PushHub` 承载，server 建一份注入 system（公告推送）与 infra（演示监听器、SSE 演示发送）。只有进程内的 Local 发送；Redis 和外部 MQ 是可选集成，尚未实现，见第 11 节。开关：`YUDAO_WEBSOCKET_ENABLE`（默认 `true`，对应 `yudao.websocket.enable`）、`YUDAO_SSE_ENABLE`（默认 `false`，对应 `yudao.sse.enable`）；路径、心跳 25 秒、重连间隔 5 秒取 Java 默认值，暂不可配。
+- WebSocket 与 SSE 由 `framework::push::PushHub` 承载，server 建一份注入 system（公告推送）与 infra（演示监听器、SSE 演示发送）。发送器按 WebSocket、SSE 分别用 `YUDAO_WEBSOCKET_SENDER_TYPE`、`YUDAO_SSE_SENDER_TYPE` 选择（对应 `yudao.websocket.sender-type`、`yudao.sse.sender-type`，默认 `local`），多实例发送器见下面「多实例推送」。开关：`YUDAO_WEBSOCKET_ENABLE`（默认 `true`，对应 `yudao.websocket.enable`）、`YUDAO_SSE_ENABLE`（默认 `false`，对应 `yudao.sse.enable`）；路径、心跳 25 秒、重连间隔 5 秒取 Java 默认值，暂不可配。
   - 连接生命周期（`framework::push` 模块说明为准）：握手鉴权与 Java `getAccessToken` 一致，可用访问令牌或刷新令牌（Vue3 用刷新令牌连）；每 25 秒复核凭据，令牌过期、登出、用户禁用或删除后 WebSocket 以 4401 `TOKEN_INVALID` 关闭、SSE 发 `TOKEN_INVALID` 事件后结束；复核时数据库或 Redis 故障只记警告、保留连接。SSE 连接最长 30 分钟（Java emitter 超时）后结束，由前端重连。
   - 每个连接一个 256 条的有界发送队列，队列满（慢客户端）时移除该连接，不阻塞广播；断开、替换（同 `clientId` 新连接，WebSocket 关闭码 4001）都会清理注册表。
   - SSE 的 `clientId`：空串视为未传；非空但不合法返回 HTTP 400 空响应体（Java `ResponseEntity.badRequest().build()`）。没有 `clientId` 的连接互不替换。公告推送的 `transport` 空串按默认 `websocket`（`@RequestParam(defaultValue)`）。WebSocket 不合法的 `clientId` 忽略（Java 同）。
   - 广播必须显式给出租户：`ws_send`/`sse_send` 要求 `tenant_id`，业务方用 `TenantCtx::required_id` 取当前租户，忽略租户的上下文直接报错，不会推给全部租户。SSE 关闭时公告推送的 SSE 通道静默成功（Java `SseSenderApiImpl` 在没有发送器时直接返回），只有演示接口 `send-demo` 报 501。
-- 定时任务处理器实现 `framework::job::JobHandler`（名称即 Java Bean 名），system 经 `job_handlers()` 提供 `tokenCleanJob`、`demoJob`，infra 自带三个日志清理任务；server 调用 `JobScheduler::start` 启动调度。内存调度以 `infra_job` 为准：启动、单个任务重新调度、「同步」都在同一把协调锁里先读库再整体替换，并发的修改/暂停/删除收敛到最后读到的状态；读库失败时保留当前调度并返回错误；「同步」会停掉库里已删除（含直接删行）的任务。处理器未注册的开启任务启动时跳过、「同步」与单个改动时照常调度（见第 14 节）。
+  - 多实例推送（`framework::push::bus`）：`redis`、`kafka`、`rabbitmq`、`rocketmq` 发送器只发布到总线，每个实例（含发送方）订阅后按 Java 规则投递本实例的连接——指定会话（WebSocket `sessionId`、SSE `connectionId`）时只投该会话，否则按用户类型与可选的用户编号；消息带租户时只投该租户，空租户（只会来自 Java 等其它实例）不过滤租户；WebSocket 消息体没有租户时取 `tenant-id` 头（SSE 与 Java 一样只看消息体）。报文按 Java 消息类的字段与顺序：Redis 频道 `RedisWebSocketMessage`（平铺 + `headers`）、`RedisSseMessage`（`{"headers","message"}`），MQ 为平铺 JSON；Kafka、RabbitMQ 带 Spring 的 `__TypeId__`，三种 MQ 都带 `tenant-id` 头/属性；`Long` 超出 JS 安全整数时写字符串（`NumberSerializer`），读取时数字与数字字符串都接受；不合法的报文记日志后丢弃。名称默认取 Java `application.yaml`（`yudao-server-websocket`、`-consumer`、`-exchange`、`-queue`，SSE 为 `yudao-server-sse` 前缀），可用 `YUDAO_WEBSOCKET_SENDER_TOPIC`/`_CONSUMER_GROUP`/`_EXCHANGE`/`_QUEUE`（SSE 为 `YUDAO_SSE_SENDER_*`）改；地址：Redis 复用 `YUDAO_REDIS_URL`，`YUDAO_KAFKA_BOOTSTRAP_SERVERS`（默认 `localhost:9092`）、`YUDAO_RABBITMQ_URL`（默认 `amqp://guest:guest@localhost:5672/%2f`）、`YUDAO_ROCKETMQ_NAME_SERVER`（默认 `127.0.0.1:9876`）。启动时连接并订阅，失败则启动失败；订阅在启动返回前生效，断开后每秒重连（RocketMQ 由客户端重连）。
+    - Redis：Pub/Sub，`PUBLISH` 失败返回系统错误。RabbitMQ：持久 Topic 交换机，每个实例声明 `{queue}-{UUID}` 持久、自动删除的队列，路由键空串，手动确认；发布通道断开后下次发送重连。Kafka（`rskafka`，纯 Rust）：主题不存在时建 1 分区；每个实例从启动时的最新位置读各分区（不加入消费组，不重放历史，见第 14 节），发送失败只记日志、接口照常成功（同 Java 捕获 `ExecutionException` 后记日志）。RocketMQ（`rocketmq-client-rust`）：同步发送（3 秒超时），广播模式消费组，消费位置存在本机 `~/.rocketmq_offsets`（环境变量 `rocketmq.client.localOffsetStoreDir` 可改），首次从最新位置开始；主题要预先建好或开启 Broker 自动建主题，消费者只在启动与定时刷新路由时发现主题。
+- 定时任务处理器实现 `framework::job::JobHandler`（名称即 Java Bean 名），system 经 `job_handlers()` 提供 `tokenCleanJob`、`demoJob`，infra 自带三个日志清理任务；server 调用 `JobScheduler::start` 启动调度。内存调度以 `infra_job` 为准：启动、单个任务重新调度、「同步」都在同一把协调锁里先读库再整体替换，并发的修改/暂停/删除收敛到最后读到的状态；读库失败时保留当前调度并返回错误；「同步」会停掉库里已删除（含直接删行）的任务。处理器未注册的开启任务启动时跳过、「同步」与单个改动时照常调度（见第 14 节）。「执行一次」（`PUT /admin-api/infra/job/trigger`）由 `JobScheduler::trigger` 后台执行一次，接口不等待结果，重试次数和间隔固定传 0，失败不重试；Java 侧的依据和证据边界见 [Go 规范](../go/AGENTS.md)第 9 节「两种模式共用的执行约束」。
 - Excel（`framework::excel`，`rust_xlsxwriter` 写、`calamine` 读）：导出一律写 XLSX、文件名沿用 Java 的 `.xls`，`Content-Disposition: attachment;filename=<URL 编码>`、`Content-Type: application/vnd.ms-excel;charset=UTF-8`；表头样式与列宽按 Java `DefaultStyle`/列宽策略。单元格按 Java 字段类型：Long 文本、Integer 数值、LocalDateTime 日期、null 空、字典值找不到写空串。导出接口先按分页接口校验参数，再 `PageParam::without_paging()`（`PAGE_SIZE_NONE`）查全量；路由用 `apilog::with_operate_type(.., OPERATE_TYPE_EXPORT)` 把访问日志的操作类型记为导出（5）。字典列经 framework 的 `dict::DictDataApi` trait 取数（system 实现，server 注入 infra），包含停用项。读取按表头文字匹配列、读全部工作表、跳过空行、文本按 Java `String.trim()` 去首尾空白（Fesod `autoTrim`）。任何一个工作表解析失败都整体报错，解析完成后才进入业务写库；zip 格式在解析前逐条目流式解压检查：实际解压总量上限 256 MB、单条目超过 100 KB 后压缩比不超过 100 倍（POI `ZipSecureFile`），`.xml`/`.rels` 条目按严格 XML 检查结束标签（calamine 对不匹配的结束标签宽松，Java SAX 直接失败）。生成与解析放到 `spawn_blocking`，不占异步工作线程。
 - 分页、导出的筛选参数按 Java 字段类型（`Integer`）原值比较，不截断成 `i16`：超出 `tinyint` 范围的值查不到数据，与 Java SQL 一致。
 - 用户导入（`system::user::import` + `UserService::import_user_list`）：`updateSupport` 取查询串与 multipart 表单字段（Spring 布尔转换），整批一个 `READ_COMMITTED` 事务；逐行失败原因的格式、「第 N 行」兜底与键覆盖保持位置都按 Java；初始密码经 infra `api::get_config_value_by_key` 读取；禁用的用户在事务内吊销令牌、提交后清缓存。
@@ -142,10 +142,8 @@ src/permission/role/
 
 ## 10. 宏
 
-- `yudao-framework-macros` 设置 `proc-macro = true`，不依赖 framework。framework 依赖它并重新导出，业务 crate 只依赖 framework。
-- 宏只做语法解析和代码生成。上下文、差异计算、队列和写库这些运行时逻辑放在 `framework::operatelog`，展开后的代码用 `::yudao_framework::` 绝对路径调用。
-- 模板或参数不合法时，给出指向原位置的编译错误。
-- 曾规划 `#[log_record(...)]` 和 `#[derive(DiffLog)]`。首版七处操作日志用 `framework::operatelog::{OperateLog, Diff}` 普通函数实现，没有建宏；新增宏之前，先确认普通函数或泛型做不到。
+- 目前没有宏 crate。曾规划 `#[log_record(...)]` 和 `#[derive(DiffLog)]`；首版七处操作日志用 `framework::operatelog::{OperateLog, Diff}` 普通函数实现，没有建宏。新增宏之前，先确认普通函数或泛型做不到。
+- 确需新增时按下面的约束建 `crates/yudao-framework-macros`，并同步更新第 2 节：设置 `proc-macro = true`，不依赖 framework；framework 依赖它并重新导出，业务 crate 只依赖 framework。宏只做语法解析和代码生成，上下文、差异计算、队列和写库这些运行时逻辑留在 `framework::operatelog`，展开后的代码用 `::yudao_framework::` 绝对路径调用。模板或参数不合法时，给出指向原位置的编译错误。
 - 操作日志的 `type`、`sub_type`、`biz_id`、`action` 已与 Java 的七处 `@LogRecord` 逐一对照，差异文案用 mzt-biz-log 默认模板（`【字段】从【旧】修改为【新】` 等，字段间以 `；` 连接）。
 
 ## 11. Cargo features
@@ -156,6 +154,8 @@ src/permission/role/
 - feature 只增加能力，不改变已有行为。任意组合都应当能编译。
 - 运行时用 `yudao.websocket.sender-type` 在已编入的实现里选择，默认是 `local`。配置了没有编入的实现时，启动报错并列出可用项。
 - 适配器随实际需求实现，不预先写空壳。
+- 现有 feature：`ws-redis`（Redis 发送器，redis-rs 本来就是默认依赖，不引入新 SDK）、`mq-kafka`（`rskafka`，纯 Rust，只启用明文连接）、`mq-rabbitmq`（`lapin`，rustls + 系统信任库）、`mq-rocketmq`（`rocketmq-client-rust` 1.1 及其 model/protocol/runtime）。framework 与 server 同名。WebSocket 与 SSE 共用同一组 feature。
+- RocketMQ 客户端类型嵌套很深：framework 在启用 `mq-rocketmq` 时把 `recursion_limit` 提到 512，发布端以 trait 对象保存，依赖 framework 的 crate 不需要再改递归上限。
 
 ## 12. 测试与验收
 
@@ -191,8 +191,9 @@ cargo test --workspace
 - `tests/mail_failure_redaction.rs`：测试进程内起脚本化 SMTP，在问候、EHLO（不可解析应答）、AUTH、MAIL FROM、RCPT TO、DATA、QUIT 的回复里带随机标记，断言日志表的 `send_exception` 精确为归一化文案、TRACE 级运行日志不含标记，QUIT 失败时发送仍成功。单独成测试二进制以安装全局日志订阅者。
 - `tests/sms.rs`：测试进程内起一个本地 HTTP 服务代替五个渠道，按各家规则用收到的请求独立重算签名（对不上时按该渠道的错误格式返回），覆盖渠道/模板校验、403、API 模板审核中/不通过/不存在/调用失败、编码重复、有模板时禁止删渠道；五个渠道发送成功并核对 `Host`、参数与请求体，签名错误（日志只存错误码文案）、传输中断（固定文案）与非 JSON 响应写失败日志，模板关闭写 IGNORE 且不发请求；四个回调在渠道与流水号都对上时才更新，回执早于发送结果回写（本地渠道服务挂起应答）时阿里云、腾讯云回执都先暂存、回写后自动应用，腾讯云两条在途时只应用到流水号对应的一条、此时流水号已回写的日志照常直接更新，无在途发送或渠道不符时不暂存，应用暂存回执写库失败（临时触发器）时暂存保留、渠道重推后写入并清掉，空请求体的 400/500；日志分页、模板与日志导出（访问日志操作类型 5）；非 JSON 响应只记本地原因（模拟网关回显请求参数）；模板参数列表损坏报 500；验证码发送校验、过快、日志遮蔽验证码而渠道收到原值、认证访问日志不含验证码、登录成功与登录日志 103、重复使用、错 5 次后拒绝、找回密码后旧密码失效、改密码失败（临时触发器）时验证码不被消费且可重试、禁用用户、每日条数、IP 每小时上限及归还当日额度；另一个用例在只有一条连接的连接池上完成找回密码（验证码查询若从池里另借连接会等待超时）。真实云厂商账号未参与。
 - `tests/social.rs`：测试进程内起一个本地 HTTP 服务代替钉钉（新版）、企业微信、微信公众号、微信小程序（`SystemConfig::social_api_base_override`，`Host` 头保留原域名），校验凭据、授权码、令牌与 `user_ticket`；覆盖社交客户端校验、403、唯一、跨租户、修改与删除；九个平台的授权地址（与 JustAuth 逐字符一致）、state 写 Redis 24 小时、未配置/未开启/支付宝不支持/回调地址非法/小程序 500；state 不存在、state 用过一次后同一 code + state 再登录被拒且不请求平台、另一租户或平台生成的 state 被拒、同一 state 并发登录只有一个通过、Gitee 登录时回调地址为空、钉钉令牌错误与无用户标识、企业微信凭据错误（文案去掉 hint 与 IP）、无 `UserId`、公众号 `snsapi_base` 不取用户信息（原始数据为 fastjson 风格的令牌）、小程序忽略 state；社交登录未绑定后接续记录（键不含明文、10 分钟）在密码错误时保留、密码正确时取用并绑定且不再请求平台、只能用一次；库里不存令牌、授权码与 state，原始数据不含令牌与 `session_key`；新授权码按 openid 更新、绑定替换与改绑、绑定插入失败（临时触发器）时整体回滚且原绑定保留、社交登录与登录日志 101、禁用与已删除用户、账号密码登录时直接换码绑定；两个租户同一平台用户各自保存与绑定、另一租户的接续记录在本租户取不到、访问另一租户时本人的绑定/列表/解绑仍在自己的租户；授权码与 state 超长在请求平台前拒绝；传入本人未绑定的社交身份解绑不影响实际绑定；解绑、绑定列表、社交用户分页与详情（库里写入 Java 风格的完整令牌后接口仍不返回）；超长昵称截断；绑定、社交登录与账号密码登录的访问日志不含授权码与 state；平台不可达时只返回本地文案。真实平台账号未参与。
+- 多实例推送：`framework::push::bus` 的单元测试把 8 种报文（WebSocket/SSE × Redis/MQ 外层 × 普通/超过 JS 安全整数的 `userId`）与 `push/fixtures/` 逐字节比较，夹具由 9be291b8 的消息类源码（`RedisWebSocketMessage`、`RedisSseMessage`、`KafkaWebSocketMessage`、`SseMessage` 等）编译后用 Spring 风格 `ObjectMapper`（含 `NumberSerializer`）离线生成，同一探针反序列化 Rust 报文也通过；另测空租户回退租户头、非法报文、投递规则（指定会话、用户、用户类型、空租户）。`tests/push_cluster.rs`（`--features ws-redis`）起两个共用 Redis 的应用实例：公告 WebSocket/SSE 与演示消息跨实例到达、租户隔离、总线报文形状，用原始 Redis 连接注入 Java 形状的报文（空租户回退 `headers`、系统级广播、Tomcat 风格的 `sessionId`、非法报文、SSE `connectionId`），`CLIENT KILL TYPE pubsub` 后订阅自动恢复。三种 MQ 的两实例测试在 framework 单元测试里（`#[ignore]`，带 feature 运行）：`rabbitmq_sender_spans_instances`（`YUDAO_TEST_RABBITMQ_URL`；另给 `YUDAO_TEST_RABBITMQ_CONTAINER` 时用 `rabbitmqctl close_all_connections` 断开后验证恢复）、`kafka_sender_spans_instances`（`YUDAO_TEST_KAFKA_BOOTSTRAP_SERVERS`）、`rocketmq_sender_spans_instances`（`YUDAO_TEST_ROCKETMQ_NAME_SERVER`；给 `YUDAO_TEST_ROCKETMQ_BROKER_CONTAINER`、`YUDAO_TEST_ROCKETMQ_INNER_NAME_SERVER` 时先在容器里用 `mqadmin updateTopic` 建主题，先预热到订阅生效），都覆盖跨实例 WebSocket/SSE、租户隔离，并按 Spring 的头/属性注入 Java 报文。本地依赖示例：`rabbitmq:4.2-alpine`、`apache/kafka:4.1.1`（KRaft 单节点）、RocketMQ 5.x 的 namesrv + broker（`brokerIP1=127.0.0.1`，监听端口与宿主同号映射；宿主磁盘使用率超过 Broker 的写入水位时用 tmpfs 作 store），都只绑 `127.0.0.1`，用完删除。真实 Java 实例与 Rust 实例共用总线的联调未做。
 
-- HTTP E2E 在仓库根运行 `e2e/rust/run.sh`（先 `cargo build -p yudao-server`，选项见 `--help`）。它自建并清理专用 MySQL 与 Redis 容器，不读取 `YUDAO_TEST_*`，与上面的集成测试库互不影响。服务和用例进程都用 `env -i` 白名单环境启动，服务监听 `127.0.0.1:0`，脚本从服务日志的「开始监听」行取实际端口；Redis 密码写在本轮目录（权限 700）的配置文件里挂载，不出现在命令行。用例不依赖种子账号：`e2e_support.root_admin()` 每次运行现场创建系统租户与超级管理员，日志断言按本轮的用户、租户精确查询。`test_auth_login.py` 覆盖登录、刷新、登出（重复与无效登出不写日志）、刷新与登出只作用于所属租户、跨租户令牌被拒、`visit-tenant-id`，以及验证码错点、重放、一二级键不能互换和 8 线程并发校验只发一张票据。`test_system_admin.py` 覆盖租户套餐 → 建租户 → 新租户管理员建部门/用户/角色并分配菜单与数据权限 → 跨租户隔离 → 操作日志 → 禁用后令牌失效，以及文件配置、上传、下载、删除和 API 访问日志。`test_batch_c.py` 用标准库套接字实现最小 WebSocket 客户端与 SSE 读取，覆盖公告推送、演示消息、站内信、定时任务触发与日志、Redis 监控、SSE；默认运行验证 SSE 关闭（501），再以 `--server-env YUDAO_SSE_ENABLE=true` 运行一次验证真实 SSE 连接。`test_batch_d.py` 覆盖地区树、IP 查询，以及用本轮 MySQL 账号真实连接创建、更新、删除数据源配置（密文与 openssl 按 Java 默认密钥加密的结果比对）。`test_file_storage.py` 经 HTTP 覆盖 FTP、SFTP 的测试上传、上传下载与删除，S3 私有桶的后端上传、预签名直传、登记与删除；外置服务由调用方用 `E2E_FTP_URL`、`E2E_SFTP_URL`、`E2E_S3_URL` 提供（格式同上，只传给用例进程），未提供时跳过并注明原因。`test_excel.py` 用标准库解析下载的 xlsx（sheet 名、表头、单元格类型），覆盖用户与五个 infra 导出、导入模板，以及构造 xlsx 上传导入（新增、第 N 行失败、不支持更新时账号已存在、第二个工作表损坏时整体失败且不写库）。`test_mail.py` 覆盖邮件账号/模板校验、编码唯一、模板引用时禁止删除账号、精简列表只要求登录；调用方用 `E2E_MAILPIT_URL` 提供明文 + AUTH 的 Mailpit 时，再经真实 SMTP 投递并用 Mailpit API 核对收件、`toMail` 精确匹配与模板关闭写 IGNORE。`test_sms.py` 不访问云厂商：只用不联网校验模板的「调试(钉钉)」与华为云渠道，发送前关闭渠道（日志 IGNORE），覆盖渠道/模板校验与唯一、API 模板格式错误、日志分页与两个导出、免登录回调流水号不符不改日志、403 与精简列表；验证码用例先关闭种子渠道 4（结束时恢复），从本轮库读验证码，覆盖发送过快、短信日志遮蔽验证码、短信登录与登录日志 103、重复使用、开启验证码时找回密码须先过滑块、重置后旧密码失效、认证访问日志不含验证码。`test_codegen.py` 在本轮库建探测表，覆盖数据库表列表的排除与排序、导入（字段推导对照同一份 Java 实测夹具）、校验回滚、修改生成配置、预览、下载 zip（条目与预览逐个一致）、主子表预览、同步与删除。`test_social.py` 不访问社交平台：覆盖社交客户端校验与增删改查、钉钉与 Gitee 授权地址及 Redis state、未配置/未开启/回调地址非法/小程序 500、state 不存在与 Gitee 登录被拒、账号密码登录带未配置平台时失败、解绑不存在、空的绑定列表与社交用户分页。
+- HTTP E2E 在仓库根运行 `e2e/rust/run.sh`（先 `cargo build -p yudao-server`，选项见 `--help`）。它自建并清理专用 MySQL 与 Redis 容器，不读取 `YUDAO_TEST_*`，与上面的集成测试库互不影响。服务和用例进程都用 `env -i` 白名单环境启动，服务监听 `127.0.0.1:0`，脚本从服务日志的「开始监听」行取实际端口；Redis 密码写在本轮目录（权限 700）的配置文件里挂载，不出现在命令行。用例不依赖种子账号：`e2e_support.root_admin()` 每次运行现场创建系统租户与超级管理员，日志断言按本轮的用户、租户精确查询。`test_auth_login.py` 覆盖登录、刷新、登出（重复与无效登出不写日志）、刷新与登出只作用于所属租户、跨租户令牌被拒、`visit-tenant-id`，以及验证码错点、重放、一二级键不能互换和 8 线程并发校验只发一张票据。`test_system_admin.py` 覆盖租户套餐 → 建租户 → 新租户管理员建部门/用户/角色并分配菜单与数据权限 → 跨租户隔离 → 操作日志 → 禁用后令牌失效，以及文件配置、上传、下载、删除和 API 访问日志。`test_batch_c.py` 用标准库套接字实现最小 WebSocket 客户端与 SSE 读取，覆盖公告推送、演示消息、站内信、定时任务触发与日志、Redis 监控、SSE；默认运行验证 SSE 关闭（501），再以 `--server-env YUDAO_SSE_ENABLE=true` 运行一次验证真实 SSE 连接。`test_batch_d.py` 覆盖地区树、IP 查询，以及用本轮 MySQL 账号真实连接创建、更新、删除数据源配置（密文与 openssl 按 Java 默认密钥加密的结果比对）。`test_file_storage.py` 经 HTTP 覆盖 FTP、SFTP 的测试上传、上传下载与删除，S3 私有桶的后端上传、预签名直传、登记与删除；外置服务由调用方用 `E2E_FTP_URL`、`E2E_SFTP_URL`、`E2E_S3_URL` 提供（格式同上，只传给用例进程），未提供时跳过并注明原因。`test_excel.py` 用标准库解析下载的 xlsx（sheet 名、表头、单元格类型），覆盖用户与五个 infra 导出、导入模板，以及构造 xlsx 上传导入（新增、第 N 行失败、不支持更新时账号已存在、第二个工作表损坏时整体失败且不写库）。`test_mail.py` 覆盖邮件账号/模板校验、编码唯一、模板引用时禁止删除账号、精简列表只要求登录；调用方用 `E2E_MAILPIT_URL` 提供明文 + AUTH 的 Mailpit 时，再经真实 SMTP 投递并用 Mailpit API 核对收件、`toMail` 精确匹配与模板关闭写 IGNORE。`test_sms.py` 不访问云厂商：只用不联网校验模板的「调试(钉钉)」与华为云渠道，发送前关闭渠道（日志 IGNORE），覆盖渠道/模板校验与唯一、API 模板格式错误、日志分页与两个导出、免登录回调流水号不符不改日志、403 与精简列表；验证码用例先关闭种子渠道 4（结束时恢复），从本轮库读验证码，覆盖发送过快、短信日志遮蔽验证码、短信登录与登录日志 103、重复使用、开启验证码时找回密码须先过滑块、重置后旧密码失效、认证访问日志不含验证码。`test_codegen.py` 在本轮库建探测表，覆盖数据库表列表的排除与排序、导入（字段推导对照同一份 Java 实测夹具）、校验回滚、修改生成配置、预览、下载 zip（条目与预览逐个一致）、主子表预览、同步与删除。`test_social.py` 不访问社交平台：覆盖社交客户端校验与增删改查、钉钉与 Gitee 授权地址及 Redis state、未配置/未开启/回调地址非法/小程序 500、state 不存在与 Gitee 登录被拒、账号密码登录带未配置平台时失败、解绑不存在、空的绑定列表与社交用户分页。`test_push_cluster.py` 只在 `--instances 2`（同库同 Redis 再起一个实例，地址经 `E2E_BASE_URL_2` 传入）且发送器不是 `local` 时运行：实例 1 发起的公告与演示消息到达实例 2 的 WebSocket，`send-demo` 到达实例 2 的 SSE；服务按发送器带上对应 feature 构建（如 `--features ws-redis`），MQ 地址用 `--server-env YUDAO_RABBITMQ_URL=…` 等传入。
 - Vue3 浏览器验收：Rust 服务连接集成测试的专用库（`YUDAO_CAPTCHA_ENABLE=false`），前端用 Node 22.22+/24 以 `VITE_BASE_URL=http://127.0.0.1:<服务端口> VITE_APP_CAPTCHA_ENABLE=false` 启动 `vite --mode env.local`，用 Playwright 包装器登录并逐页检查，截图放 `output/playwright/`。批次 C 的页面：`/system/messages/notice`（推送弹窗）、`/infra/websocket`、`/infra/sse`（服务需 `YUDAO_SSE_ENABLE=true`）、`/infra/job` 与调度日志、`/infra/monitors/redis`、`/system/messages/notify/notify-template`（测试发送）与顶栏站内信。批次 D 的页面：`/system/area`（地区树、IP 查询弹窗）、`/infra/data-source-config`（主库行、错误密码提示、新增/编辑/删除）。短信：`/system/messages/sms/sms-channel`（新增，回调 URL 校验提示）、`sms-template`（新增、测试发送、导出）、`sms-log`（详情、导出），登录页「手机登录」与「忘记密码」——先在专用库关闭种子渠道 4 与测试渠道，使发送只记 IGNORE、不出网，验证码从库里读，结束后恢复库内数据。验证码另跑一轮：服务开启验证码（默认 `blockPuzzle`），前端 `VITE_APP_CAPTCHA_ENABLE=true`，用 Playwright 的 `mousedown`/`mousemove`/`mouseup` 真实拖动滑块完成登录；顶栏租户下拉验证 `visit-tenant-id`。
 - 改到可选 feature 下的代码时，带上该 feature 再跑一遍 clippy 和 test。
 - 改动依赖后，用 `cargo tree` 确认默认构建没有带进外部中间件的 SDK。
@@ -204,9 +205,10 @@ cargo test --workspace
 - 先验 Vue3 Element Plus。Rust 独立运行，首发单节点。MySQL 先交付，PostgreSQL 通过同一批用例后再声明支持。
 - 多实例调度不在首版。确有多实例部署需求时，按家族数据库认领协议（[Go 规范](../go/AGENTS.md)第 9 节「集群模式」）新增集群模式，现有的单实例调度保留为默认；`family_job_lease` 的建表脚本随实现放进 `sql/family/<db>/`。
 - P0 验收用户与角色的 7 处操作日志。P1 的公告推送 `notice-push` 支持 WebSocket 和 SSE，按 Java 的 `transport` 选择，分别验收两套连接与投递。
-- P2 只评估地区与 IP 能否提前进首发，结合 Rust 样本回归和排期决定。
-- 依赖：Cron 库（`croner`）、文件存储（`rusty-s3` + `reqwest`、`suppaftp`、`russh` + `russh-sftp`，均为默认编入的纯 Rust 实现）、Excel（`rust_xlsxwriter`、`calamine`）、各 MQ 的 SDK、浏览器 E2E 工具、MSRV。
-- 已列入首版、尚未实现：WebSocket/SSE 的 Redis 与 MQ 广播发送器（多实例推送）。社交登录已实现（见第 14 节差异），微信公众号 JS-SDK 签名、小程序手机号/小程序码/订阅消息/发货信息等微信 API 与 `send-subscribe-message` 测试接口不在首版范围。认证的 `register`（注册）与扫码登录接口不在首版范围。
+- 地区与 IP 已随批次 D 实现（第 1 节），只读 IPv4 的 v2 XDB，IPv6 的处理见第 14 节。
+- 已编入并在用的依赖：Cron（`croner`）、文件存储（`rusty-s3` + `reqwest`、`suppaftp`、`russh` + `russh-sftp`，均为默认编入的纯 Rust 实现）、Excel（`rust_xlsxwriter`、`calamine`）、邮件（`lettre`）；可选 feature 下的推送 MQ SDK（`rskafka`、`lapin`、`rocketmq-client-rust`，见第 11 节）。仍待定：浏览器 E2E 工具、MSRV。
+- WebSocket/SSE 的多实例发送器（Redis、Kafka、RabbitMQ、RocketMQ）已按第 11 节实现为可选 feature，默认构建与首发单节点仍只用进程内发送。验收为本地独立依赖上的两个 Rust 实例（见第 12 节）与 Java 消息类的离线报文对照；Java 与 Rust 实例共用同一总线的实机联调、TLS/SASL 的 Kafka、云上托管的 MQ 未验证。
+- 社交登录已实现（见第 14 节差异），微信公众号 JS-SDK 签名、小程序手机号/小程序码/订阅消息/发货信息等微信 API 与 `send-subscribe-message` 测试接口不在首版范围。认证的 `register`（注册）与扫码登录接口不在首版范围。
 
 ## 14. 与 Java 的差异
 
@@ -229,6 +231,7 @@ cargo test --workspace
 - `@URL` 校验按协议前缀近似。`AdminUserProfileUpdateMessage` 事件没有发布。删除用户时不删除其 OAuth2 授权码。
 - 文件类型识别用 `infer`（魔数）、少量 HTML/SVG/XML 文本嗅探和 `mime_guess`（文件名）近似 Apache Tika，类型名归一到 Tika 的规范名；少见格式可能与 Java 不同。上传整体读入内存（上限 32 MB），Java 边读边写。
 - 多个校验同时失败时，按字段名排序取第一个（Java 顺序不确定）。`framework::validation::Violations` 保留同一字段的全部违规；HTTP 校验失败只返回一条（按字段名排序的第一个字段的第一条）。用户导入的逐行原因列出全部违规，按 `UserSaveReqVO` 字段声明顺序、同字段按注解顺序拼接（Java 为 `HashSet` 顺序，不确定）。
+- JSON 请求体的空串回退比 Java 宽松：`parse_json_body` 把类型不匹配字段上的 `""` 一律改成 null 再试，可空的集合、数组字段（如 `Option<Vec<i64>>`）收到 `""` 会被当成 null 接受；Java（Jackson 2.21.4 默认）对 `Set<Long>`（`UserSaveReqVO.postIds`）收到的 `""` 报类型错误；其它集合、数组类型的 Java 行为没有逐一核对（`byte[]`、`char[]` 在 Java 里得到空数组）。当前实现保持不变，其它语言不照搬。
 - Excel 导入：解压总量 256 MB 上限是 Rust 额外加的（Java 只有 POI 压缩比检查）；`docProps` 等非工作表的 XML 条目损坏也整体失败。
 - 用户导入：缺少 `file` 部件报 400「请求参数缺失:file」（Java `MissingServletRequestPartException` 落到默认处理，返回 500）。Java 按数据权限查同名账号，查不到就插入，可能在数据权限外造出重名账号；Rust 在数据权限内查不到时再忽略数据权限查一次，存在则记该行「用户账号已经存在」、不插入也不越权更新。
 - 验证码：一级挑战与二级票据都用 `GETDEL` 原子取出（Java AJ-Captcha 先读后删，并发下可能多次通过）；坐标越界、点数不符、非生成格式的 token 直接判失败；字体内嵌 Noto 子集（Java 用 JDK 自带字体与 AJ-Captcha 资源）。
@@ -255,7 +258,13 @@ cargo test --workspace
   - 本人的绑定、解绑与绑定列表按登录用户自己的租户读写，不随 `visit-tenant-id` 切换（Java 这三个接口不在 `ignore-visit-urls` 里，访问其它租户时会在目标租户写入或清理本人编号的绑定）；绑定事务里锁定的用户须属于该租户、未删除且未禁用（禁用报 1_002_003_006）。解绑只删除本人与传入社交身份（同类型、同 openid 的社交用户）之间的绑定，本人没有绑定该身份时不删除、仍返回成功（Java 删除本人在该平台的全部绑定）。社交登录、绑定、账号密码登录的授权码与 state 超过 256 个字符时报 400（Java 不校验，表里这两列为 `varchar(256)`）。
   - `system_social_user`、`system_social_user_bind` 继承 `BaseDO` 而未标 `@TenantIgnore`，按租户隔离（同 Java 租户拦截器）；MySQL 主键是 `BIGINT UNSIGNED`，查询经 `db::signed_id_select` 在 MySQL 下 `CAST(id AS SIGNED)`。社交用户、绑定、接续记录都按租户区分：另一租户留下的接续记录在本租户取不到。
 - 站内信：不实现 Java 的 `notify_template:{code}` 1 小时缓存，每次查库，模板修改立即生效。模板内容格式化时对象、数组参数用 JSON 文本（Java 为 `Map#toString`）。`templateParams` 为 null 时返回系统异常（Java 为 NPE 或插入非空列失败，同为系统异常）。
-- WebSocket/SSE：只有进程内发送，多实例部署时只推送到本实例的连接。SSE 默认关闭，与 Java 一致。Rust 每 25 秒复核连接凭据，登出、禁用、令牌过期后主动断开（Java 只在握手时校验）；慢连接按 256 条有界队列判定后移除（Java WebSocket 用 `ConcurrentWebSocketSessionDecorator` 5 秒发送超时、100 KB 缓冲）。
+- WebSocket/SSE：默认构建只有进程内发送，多实例部署需带 feature 构建并配置 `redis` 或 MQ 发送器（第 11 节），否则只推送到本实例的连接。多实例发送器与 Java 的差异：
+  - Rust 发起的推送总带租户，不发起空租户的系统级广播；空租户与指定会话的消息只会来自总线上的其它实例（如 Java），按 Java 规则投递。WebSocket 的会话编号是 Rust 生成的 `ws:` 前缀字符串，Java 发来的会话编号不会命中 Rust 的连接（反之亦然），与 Java 各实例会话编号互不相同的情况一致。
+  - Redis、RabbitMQ、RocketMQ 发布失败时接口返回系统错误（Java 同样抛出）；Kafka 发送失败只记日志（Java 同样捕获后记日志）。WebSocket 演示监听器收到消息后的回发放到后台任务，失败记警告（Java 在监听器里同步发送，异常由 WebSocket 处理器记录）。
+  - Kafka 不加入消费组：每个实例直接读各分区，从启动时的最新位置开始，不重放启动前的消息。Java 每次启动用随机后缀的新消费组，且 `application.yaml` 设 `auto-offset-reset: earliest`，启动时会从头重读主题里保留的全部历史推送（此时多数用户还没连上，重读期间连上的用户可能收到旧消息）。只支持明文连接。
+  - RocketMQ 消费位置存本机文件，客户端编号为「IP@DEFAULT」（同 Java 广播模式默认），同一台机器上的多个实例共用位置文件（同 Java）；主题需预先创建，否则消费者要等定时刷新路由才能收到。
+  - 订阅断开期间的消息丢失（Redis Pub/Sub 与 Java 相同；RabbitMQ 自动删除的队列在断开时删除，重连后新建）。
+  SSE 默认关闭，与 Java 一致。Rust 每 25 秒复核连接凭据，登出、禁用、令牌过期后主动断开。Java 的 WebSocket 只在握手时校验；Java 的 SSE 握手时记下令牌到期时间，心跳时到期即发 `TOKEN_INVALID` 断开（`SseHeartbeatScheduler`），但不感知登出、禁用和撤销；慢连接按 256 条有界队列判定后移除（Java WebSocket 用 `ConcurrentWebSocketSessionDecorator` 5 秒发送超时、100 KB 缓冲）。
 - 文件存储：
   - LOCAL 在 Java 词法检查之上解析符号链接，读写删都不能经链接逃出基础目录（越界报 1_001_003_003），写入先写临时文件再改名，目标是符号链接时替换链接本身；Java 只做 `normalize` + `startsWith`，会跟随链接。基础路径本身由持有 `infra:file-config:*` 权限的管理员配置，与 Java 相同。
   - 元数据一致性见第 7 节：DB 存储器的内容与记录同事务（Java 不在事务里）；外置存储登记失败会补偿删除对象；删除时同 `(configId, path)` 还有在用记录（同日同名重复上传会覆盖同一对象）则只删记录、保留对象，Java 直接删对象；批量删除逐个提交，Java 先删全部对象再一次删记录。

@@ -18,6 +18,13 @@ tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[features]
+# 推送的总线发送器，对应 Java `sender-type: redis|kafka|rabbitmq|rocketmq`；默认构建只含 local
+ws-redis = ["yudao-framework/ws-redis"]
+mq-kafka = ["yudao-framework/mq-kafka"]
+mq-rabbitmq = ["yudao-framework/mq-rabbitmq"]
+mq-rocketmq = ["yudao-framework/mq-rocketmq"]
+
 [dev-dependencies]
 aes.workspace = true
 base64.workspace = true

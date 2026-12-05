@@ -4,7 +4,7 @@ use std::env;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use yudao_framework::push::PushConfig;
+use yudao_framework::push::{PushBrokers, PushConfig, SenderNames, SenderType};
 use yudao_module_system::{CaptchaConfig, CaptchaMode, SmsCodeConfig, SystemConfig};
 
 /// 数据库连接串，必填，例如 `mysql://root:123456@127.0.0.1:3306/ruoyi-vue-pro`。
@@ -40,6 +40,24 @@ pub const SSE_ENABLE_ENV: &str = "YUDAO_SSE_ENABLE";
 /// 字段加密（数据源密码等）的 AES 密钥，16 字节，默认与 Java `mybatis-plus.encryptor.password` 相同。
 pub const ENCRYPTOR_PASSWORD_ENV: &str = "YUDAO_ENCRYPTOR_PASSWORD";
 
+/// WebSocket、SSE 的发送器 `local`（默认）、`redis`、`kafka`、`rabbitmq`、`rocketmq`（大小写不敏感），
+/// 对应 Java `yudao.websocket.sender-type`、`yudao.sse.sender-type`。`redis` 复用 [`REDIS_URL_ENV`]；
+/// 除 `local` 外需要用 cargo 特性 `ws-redis`、`mq-kafka`、`mq-rabbitmq`、`mq-rocketmq` 编译，
+/// 选择未编入的发送器时启动失败。
+pub const WEBSOCKET_SENDER_TYPE_ENV: &str = "YUDAO_WEBSOCKET_SENDER_TYPE";
+pub const SSE_SENDER_TYPE_ENV: &str = "YUDAO_SSE_SENDER_TYPE";
+/// MQ 名称，前缀为 `YUDAO_WEBSOCKET_SENDER_` 或 `YUDAO_SSE_SENDER_`，后接 `TOPIC`（Kafka、RocketMQ
+/// 主题）、`CONSUMER_GROUP`（Kafka、RocketMQ 消费组）、`EXCHANGE`、`QUEUE`（RabbitMQ）。默认值同
+/// Java `application.yaml`，如 `yudao-server-websocket`、`yudao-server-sse-consumer`。
+const WEBSOCKET_SENDER_PREFIX: &str = "YUDAO_WEBSOCKET_SENDER_";
+const SSE_SENDER_PREFIX: &str = "YUDAO_SSE_SENDER_";
+/// Kafka 地址（逗号分隔），对应 `spring.kafka.bootstrap-servers`，默认 `localhost:9092`。
+pub const KAFKA_BOOTSTRAP_SERVERS_ENV: &str = "YUDAO_KAFKA_BOOTSTRAP_SERVERS";
+/// RabbitMQ 连接串，如 `amqp://guest:guest@localhost:5672/%2f`（默认）。
+pub const RABBITMQ_URL_ENV: &str = "YUDAO_RABBITMQ_URL";
+/// RocketMQ NameServer，对应 `rocketmq.name-server`，默认 `127.0.0.1:9876`。
+pub const ROCKETMQ_NAME_SERVER_ENV: &str = "YUDAO_ROCKETMQ_NAME_SERVER";
+
 /// 连接串里有密码，不派生 `Debug`，避免写进日志。
 pub struct Config {
     pub database_url: String,
@@ -49,6 +67,8 @@ pub struct Config {
     pub system: SystemConfig,
     pub access_log_enable: bool,
     pub push: PushConfig,
+    /// 推送总线的消息服务地址（Redis 取 [`REDIS_URL_ENV`]）。
+    pub push_brokers: PushBrokers,
     pub encryptor_password: String,
 }
 
@@ -80,6 +100,29 @@ fn bool_value(name: &'static str, default: bool) -> Result<bool, ConfigError> {
             name,
             value: value.to_owned(),
         }),
+    }
+}
+
+fn sender_type(name: &'static str) -> Result<SenderType, ConfigError> {
+    match optional(name) {
+        None => Ok(SenderType::Local),
+        Some(value) => SenderType::parse(&value).ok_or(ConfigError::Invalid { name, value }),
+    }
+}
+
+/// 读取 `{prefix}TOPIC` 等，未设置时取默认值。
+fn sender_names(prefix: &'static str, defaults: SenderNames) -> SenderNames {
+    let get = |suffix: &str, default: String| {
+        env::var(format!("{prefix}{suffix}"))
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or(default)
+    };
+    SenderNames {
+        topic: get("TOPIC", defaults.topic),
+        consumer_group: get("CONSUMER_GROUP", defaults.consumer_group),
+        exchange: get("EXCHANGE", defaults.exchange),
+        queue: get("QUEUE", defaults.queue),
     }
 }
 
@@ -133,6 +176,12 @@ impl Config {
             sms_api_base_override: None,
             social_api_base_override: None,
         };
+        let push_brokers = PushBrokers {
+            redis_url: Some(redis_url.clone()),
+            kafka_bootstrap_servers: optional(KAFKA_BOOTSTRAP_SERVERS_ENV),
+            rabbitmq_url: optional(RABBITMQ_URL_ENV),
+            rocketmq_name_server: optional(ROCKETMQ_NAME_SERVER_ENV),
+        };
         Ok(Self {
             database_url,
             redis_url,
@@ -142,9 +191,17 @@ impl Config {
             access_log_enable: bool_value(ACCESS_LOG_ENABLE_ENV, true)?,
             push: PushConfig {
                 websocket_enable: bool_value(WEBSOCKET_ENABLE_ENV, true)?,
+                websocket_sender: sender_type(WEBSOCKET_SENDER_TYPE_ENV)?,
+                websocket_names: sender_names(
+                    WEBSOCKET_SENDER_PREFIX,
+                    SenderNames::websocket_default(),
+                ),
                 sse_enable: bool_value(SSE_ENABLE_ENV, false)?,
+                sse_sender: sender_type(SSE_SENDER_TYPE_ENV)?,
+                sse_names: sender_names(SSE_SENDER_PREFIX, SenderNames::sse_default()),
                 ..PushConfig::default()
             },
+            push_brokers,
             encryptor_password: optional(ENCRYPTOR_PASSWORD_ENV)
                 .unwrap_or_else(|| yudao_framework::crypto::DEFAULT_ENCRYPTOR_PASSWORD.to_owned()),
         })

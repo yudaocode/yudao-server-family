@@ -53,6 +53,8 @@ pub struct TestApp {
     pub served: Option<axum::Router>,
     /// [`TestApp::serve`] 组装出的调度器（未启动），用于断言内存调度与库表一致。
     pub scheduler: Option<yudao_module_infra::JobScheduler>,
+    /// [`TestApp::serve`] 组装出的推送中心，总线发送器由用例自行启动。
+    pub push: Option<yudao_framework::push::PushHub>,
 }
 
 impl TestApp {
@@ -67,6 +69,7 @@ impl TestApp {
             },
             served: None,
             scheduler: None,
+            push: None,
         }
     }
 
@@ -94,6 +97,7 @@ impl TestApp {
         });
         self.served = Some(app.router);
         self.scheduler = Some(app.scheduler);
+        self.push = Some(app.push);
         addr
     }
 

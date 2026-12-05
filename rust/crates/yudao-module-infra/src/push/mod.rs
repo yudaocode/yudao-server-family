@@ -60,13 +60,23 @@ impl WsListener for DemoWsListener {
         let Ok(reply) = serde_json::to_string(&reply) else {
             return;
         };
-        hub.ws_send(
-            user_type::ADMIN,
-            message.to_user_id,
-            from.tenant_id,
-            "demo-message-receive",
-            reply,
-        );
+        // 总线发送器需要等待发布结果，不阻塞读取客户端帧；失败只记日志（Java 监听器异常同样只记日志）
+        let hub = hub.clone();
+        let tenant_id = from.tenant_id;
+        tokio::spawn(async move {
+            if let Err(error) = hub
+                .ws_send(
+                    user_type::ADMIN,
+                    message.to_user_id,
+                    tenant_id,
+                    "demo-message-receive",
+                    reply,
+                )
+                .await
+            {
+                tracing::warn!(%error, "[onMessage] demo-message-receive 发送失败");
+            }
+        });
     }
 }
 
@@ -152,13 +162,16 @@ async fn send_demo_message(
         single: req.to_user_id.is_some(),
     };
     let content = serde_json::to_string(&content).map_err(yudao_framework::Error::internal)?;
-    let event_id = ctx.push.sse_send(
-        user_type::ADMIN,
-        req.to_user_id,
-        caller.tenant.required_id("发送 SSE 消息")?,
-        DEMO_SSE_MESSAGE_TYPE,
-        content,
-    );
+    let event_id = ctx
+        .push
+        .sse_send(
+            user_type::ADMIN,
+            req.to_user_id,
+            caller.tenant.required_id("发送 SSE 消息")?,
+            DEMO_SSE_MESSAGE_TYPE,
+            content,
+        )
+        .await?;
     Ok(CommonResult::success(event_id))
 }
 
