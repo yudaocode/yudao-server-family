@@ -1,6 +1,7 @@
 package web
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -37,7 +38,7 @@ func TestMultipartSkipsNonFormDataParts(t *testing.T) {
 		"--c\r\nContent-Disposition: file; filename=\"n.txt\"\r\n\r\nnested\r\n--c--")
 	part("Content-Disposition: form-data; name=token", "v")
 	part(`Content-Disposition: form-data; name="q`, "w")
-	part(`Content-Disposition: form-data; name="a"; filename`, "file")
+	part(`Content-Disposition: form-data; name="a"; filename=""`, "file")
 	// 跳过的部件不计数：再放 multipartMaxParts-3 个字段，合法部件刚好到上限
 	for i := 0; i < multipartMaxParts-3; i++ {
 		part("Content-Disposition: form-data; name=f", "x")
@@ -59,6 +60,80 @@ func TestMultipartSkipsNonFormDataParts(t *testing.T) {
 	over := strings.TrimSuffix(body.String(), "--b--\r\n") + "--b\r\nContent-Disposition: form-data; name=f\r\n\r\nx\r\n--b--\r\n"
 	if form := parseRaw(t, over, 0); form.err == nil {
 		t.Fatal("合法部件超过上限应失败")
+	}
+}
+
+// TestMultipartSpringDisposition Tomcat 接受的部件再按 Spring ContentDisposition#parse 解析：裸参数（如只有
+// `filename`）让整个请求失败；Tomcat 跳过的部件不检查；超限先于它报（Tomcat 读完全部部件之后 Spring 才解析）。
+func TestMultipartSpringDisposition(t *testing.T) {
+	bare := "--b\r\nContent-Disposition: form-data; name=\"a\"; filename\r\n\r\nfile\r\n"
+	skipped := "--b\r\nContent-Disposition: attachment; name=\"a\"; foo\r\n\r\nx\r\n"
+	field := "--b\r\nContent-Disposition: form-data; name=f\r\n\r\nx\r\n"
+	if form := parseRaw(t, bare+field+"--b--\r\n", 0); form.err != errMultipartDisposition {
+		t.Fatalf("裸参数: %v", form.err)
+	}
+	if form := parseRaw(t, skipped+field+"--b--\r\n", 0); form.err != nil || form.values.Get("f") != "x" {
+		t.Fatalf("跳过的部件: %v %v", form.err, form.values)
+	}
+	over := bare + strings.Repeat(field, multipartMaxParts) + "--b--\r\n"
+	if form := parseRaw(t, over, 0); form.err != errMultipartLimit {
+		t.Fatalf("超限优先: %v", form.err)
+	}
+}
+
+// TestMultipartContentType 按 `multipart/form-data` 前缀（不区分大小写）认定；参数不合法或缺 boundary 时失败，
+// 不当普通请求；其它 multipart 类型不解析。
+func TestMultipartContentType(t *testing.T) {
+	valid := "--b\r\nContent-Disposition: form-data; name=f\r\n\r\nx\r\n--b--\r\n"
+	cases := []struct {
+		contentType string
+		parsed      bool
+		err         error
+	}{
+		{"Multipart/Form-Data; boundary=b", true, nil},
+		{"multipart/form-data", true, errMultipartBoundary},
+		{"multipart/form-data; boundary=", true, errMultipartBoundary},
+		{"multipart/form-data; boundary=b; boundary=c", true, errMultipartBoundary},
+		{"multipart/form-data;; boundary", true, errMultipartBoundary},
+		{"multipart/mixed; boundary=b", false, nil},
+		{"text/plain; boundary=b", false, nil},
+	}
+	for _, item := range cases {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(valid))
+		c.Request.Header.Set("Content-Type", item.contentType)
+		form := multipartFormOf(c)
+		if (form != nil) != item.parsed || form != nil && form.err != item.err {
+			t.Errorf("%q: %+v", item.contentType, form)
+		}
+		if form != nil && form.err == nil && form.values.Get("f") != "x" {
+			t.Errorf("%q: 参数 %v", item.contentType, form.values)
+		}
+	}
+}
+
+// TestMultipartFailureLogsNoRequestData 格式错误按固定分类记日志与响应，不带标准库错误里的请求头或正文原文。
+func TestMultipartFailureLogsNoRequestData(t *testing.T) {
+	var logs strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	router := newTestRouter(closureBackend())
+	const secret = "SECRET-TOKEN-VALUE"
+	bodies := []string{
+		"--b\r\nContent-Disposition: form-data; name=f\r\n" + secret + "\r\n\r\nx\r\n--b--\r\n", // 畸形部件头
+		"--b\r\nContent-Disposition: form-data; name=f\r\n\r\n" + secret,                        // 没有结尾分隔符
+		"--b\r\nContent-Disposition: form-data; name=\"" + secret + "\"; " + secret + "\r\n\r\nx\r\n--b--\r\n",
+	}
+	for _, body := range bodies {
+		recorder := serveBody(router, "POST", "/admin-api/system/form",
+			map[string]string{"Content-Type": "multipart/form-data; boundary=b", "Authorization": "Bearer tenant"}, body)
+		if recorder.Body.String() != `{"code":500,"data":null,"msg":"系统异常"}` {
+			t.Errorf("响应 %s", recorder.Body.String())
+		}
+	}
+	if strings.Contains(logs.String(), secret) || !strings.Contains(logs.String(), "multipart") {
+		t.Fatalf("日志带了请求数据或没有分类：%s", logs.String())
 	}
 }
 

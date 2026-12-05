@@ -312,20 +312,33 @@ func hexValue(c byte) int {
 	return -1
 }
 
+// charsetFamily 字符集名（不区分大小写）对应的 UTF-8、ISO-8859-1、US-ASCII 规范名，只认这三个及其常见别名，其它为空串。
+func charsetFamily(charset string) string {
+	switch strings.ToLower(charset) {
+	case "utf-8", "utf8", "unicode-1-1-utf-8":
+		return "UTF-8"
+	case "iso-8859-1", "iso8859-1", "iso_8859-1", "iso8859_1", "iso_8859_1", "iso-latin-1", "latin1", "l1",
+		"8859_1", "cp819", "ibm819", "csisolatin1":
+		return "ISO-8859-1"
+	case "us-ascii", "ascii", "iso646-us", "us", "646", "cp367", "ibm367", "csascii", "default":
+		return "US-ASCII"
+	}
+	return ""
+}
+
 // decodeCharset `new String(bytes, 字符集名)`，只支持 UTF-8、ISO-8859-1、US-ASCII 及其常见别名（不区分大小写）；
 // 其它字符集 ok 为 false（Java 能解码 GBK 等，这里保留原值，见 go/AGENTS.md）。
 func decodeCharset(data []byte, charset string) (string, bool) {
-	switch strings.ToLower(charset) {
-	case "utf-8", "utf8", "unicode-1-1-utf-8":
+	switch charsetFamily(charset) {
+	case "UTF-8":
 		return javaUTF8(data), true
-	case "iso-8859-1", "iso8859-1", "iso_8859-1", "iso8859_1", "iso_8859_1", "iso-latin-1", "latin1", "l1",
-		"8859_1", "cp819", "ibm819", "csisolatin1":
+	case "ISO-8859-1":
 		runes := make([]rune, len(data))
 		for i, b := range data {
 			runes[i] = rune(b)
 		}
 		return string(runes), true
-	case "us-ascii", "ascii", "iso646-us", "us", "646", "cp367", "ibm367", "csascii", "default":
+	case "US-ASCII":
 		runes := make([]rune, len(data))
 		for i, b := range data {
 			runes[i] = rune(b)

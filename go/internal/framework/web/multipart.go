@@ -2,7 +2,6 @@ package web
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -29,7 +28,13 @@ const (
 
 const multipartFormKey = "yudao.multipartForm"
 
-var errMultipartLimit = errors.New("multipart 请求超出限制")
+// 解析失败的固定分类。标准库 mime/multipart 的错误文本可能带请求头或正文的原文，不往外传、不进日志。
+var (
+	errMultipartLimit       = errors.New("multipart 请求超出限制")
+	errMultipartBoundary    = errors.New("multipart 请求缺少合法的 boundary")
+	errMultipartMalformed   = errors.New("multipart 请求体格式错误")
+	errMultipartDisposition = errors.New("multipart 部件的 Content-Disposition 无法按 Spring ContentDisposition 解析")
+)
 
 // multipartForm 一次请求解析出的 multipart 内容（只取合法的顶层表单部件，见 read）：没有 filename 的部分是参数
 // （Tomcat getSubmittedFileName() == null），
@@ -48,16 +53,21 @@ type multipartFile struct {
 	size     int64
 }
 
-// multipartFormOf 解析并缓存本次请求的 multipart 内容（只解析一次）。请求不是 multipart/form-data 时返回 nil；
-// 解析失败或超出上限时 err 非空、不含任何参数（Tomcat 记下失败原因后参数只剩查询串），已写的临时文件立即删除。
+// multipartFormOf 解析并缓存本次请求的 multipart 内容（只解析一次）。Content-Type 不以 `multipart/form-data` 开头
+// （不区分大小写）时返回 nil；解析失败或超出上限时 err 非空、不含任何参数（Tomcat 记下失败原因后参数只剩查询串），
+// 已写的临时文件立即删除。
+//
+// 按前缀识别：Spring StandardServletMultipartResolver#isMultipart 按 `multipart/` 前缀认定，随后 Tomcat 再找
+// boundary，所以已声明 form-data、参数畸形或缺 boundary 的请求同样走解析失败（系统异常），不当普通请求。
+// 其它 multipart 类型（如顶层 multipart/mixed）不解析，见 go/AGENTS.md 第 13 节。
 func multipartFormOf(c *gin.Context) *multipartForm {
 	if value, ok := c.Get(multipartFormKey); ok {
 		form, _ := value.(*multipartForm)
 		return form
 	}
 	var form *multipartForm
-	if mediaType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type")); err == nil && mediaType == "multipart/form-data" {
-		form = parseMultipart(c.Request)
+	if contentType := c.GetHeader("Content-Type"); strings.HasPrefix(strings.ToLower(contentType), "multipart/form-data") {
+		form = parseMultipart(c.Request, contentType)
 	}
 	c.Set(multipartFormKey, form)
 	return form
@@ -80,7 +90,7 @@ func multipartFailure(c *gin.Context) error {
 	if errors.Is(form.err, errMultipartLimit) || errors.As(form.err, &tooLarge) {
 		return exception.Of(exception.BadRequest.Code, "上传文件过大，请调整后重试")
 	}
-	return fmt.Errorf("multipart 请求解析失败: %w", form.err)
+	return form.err // 只会是上面的固定分类之一（parseMultipart 已把其它错误归为 errMultipartMalformed）
 }
 
 // cleanupMultipart 删除本次请求解析 multipart 时写下的临时文件。
@@ -92,19 +102,24 @@ func cleanupMultipart(c *gin.Context) {
 	}
 }
 
-func parseMultipart(r *http.Request) *multipartForm {
-	// FileItemIteratorImpl#init：声明的长度超过整包上限时不解析，直接失败；长度未知（分块）时由下面的流式上限兜底
+func parseMultipart(r *http.Request, contentType string) *multipartForm {
+	// FileItemIteratorImpl#init：声明的长度超过整包上限时不解析，直接失败；长度未知（分块）时由下面的流式上限兜底；
+	// 之后才取 boundary，取不到时失败。Content-Type 参数用标准库解析，不合法同样按缺 boundary 处理
 	if r.ContentLength > multipartMaxRequestBytes {
 		return &multipartForm{err: errMultipartLimit}
 	}
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil || params["boundary"] == "" {
+		return &multipartForm{err: errMultipartBoundary}
+	}
 	r.Body = http.MaxBytesReader(nil, r.Body, multipartMaxRequestBytes)
 	form := &multipartForm{values: url.Values{}}
-	reader, err := r.MultipartReader()
-	if err == nil {
-		err = form.read(reader)
-	}
-	if err != nil {
+	if err := form.read(multipart.NewReader(r.Body, params["boundary"])); err != nil {
 		form.removeFiles()
+		var tooLarge *http.MaxBytesError
+		if !errors.Is(err, errMultipartLimit) && !errors.Is(err, errMultipartDisposition) && !errors.As(err, &tooLarge) {
+			err = errMultipartMalformed
+		}
 		return &multipartForm{err: err}
 	}
 	return form
@@ -114,13 +129,18 @@ func parseMultipart(r *http.Request) *multipartForm {
 // （没有 Content-Disposition、`attachment`、没有 name）跳过、不计部件数，与 Tomcat FileItemIteratorImpl#findNextItem
 // 一致；部件头的大小上限对所有部件生效。带 name、Content-Type 为 multipart/mixed 的部件在 Tomcat 里展开为同名的
 // 多个文件，这里不支持，整个跳过（不是参数，也不留文件）。
+//
+// Tomcat 读完全部部件后，Spring StandardMultipartHttpServletRequest#parseRequest 再对每个表单部件的
+// Content-Disposition 执行 ContentDisposition#parse（springDispositionValid）；它失败时整个请求按 MultipartException
+// 失败，但前提是 Tomcat 先读完、没有超限，所以这里记下第一个不合法的部件、读到结尾再报。
 func (f *multipartForm) read(reader *multipart.Reader) error {
 	var postSize int64
+	var dispositionErr error
 	for count := 0; ; {
 		// 原样读取部分内容，不做 quoted-printable 解码（Tomcat 按字节取值）
 		part, err := reader.NextRawPart()
 		if errors.Is(err, io.EOF) {
-			return nil
+			return dispositionErr
 		}
 		if err != nil {
 			return err
@@ -128,9 +148,13 @@ func (f *multipartForm) read(reader *multipart.Reader) error {
 		if headerBytes(part) > multipartMaxHeaderBytes {
 			return errMultipartLimit
 		}
-		name, filename, isFile, ok := formDataPart(part.Header.Get("Content-Disposition"))
+		disposition := part.Header.Get("Content-Disposition")
+		name, filename, isFile, ok := formDataPart(disposition)
 		if !ok || strings.HasPrefix(strings.ToLower(part.Header.Get("Content-Type")), "multipart/mixed") {
 			continue
+		}
+		if dispositionErr == nil && !springDispositionValid(disposition) {
+			dispositionErr = errMultipartDisposition
 		}
 		if count >= multipartMaxParts {
 			return errMultipartLimit

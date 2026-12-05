@@ -277,6 +277,18 @@ class ParameterTokenTest(unittest.TestCase):
                       data=broken)
         self.assertEqual(out, SYSTEM_ERROR)
         self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id))["code"], 0)
+        # Tomcat 接受的部件再经 Spring ContentDisposition.parse：裸参数 filename 没有 "=" 解析失败，整体系统异常
+        bad = b"--x\r\nContent-Disposition: form-data; name=\"token\"; filename\r\n\r\n" + token.encode() + b"\r\n--x--\r\n"
+        out = request("POST", LOGOUT, headers={**tenant_headers(tenant_id), "Content-Type": "multipart/form-data; boundary=x"},
+                      data=bad)
+        self.assertEqual(out, SYSTEM_ERROR)
+        self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id))["code"], 0)
+        # 媒体类型大小写不敏感：表单里的 token 生效
+        good = b"--x\r\nContent-Disposition: form-data; name=\"token\"\r\n\r\n" + token.encode() + b"\r\n--x--\r\n"
+        out = request("POST", LOGOUT, headers={**tenant_headers(tenant_id), "Content-Type": "Multipart/Form-Data; boundary=x"},
+                      data=good)
+        self.assertEqual(out, {"code": 0, "msg": "", "data": True})
+        self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id))["code"], 401)
 
 
 class UsernameAndAuditTest(unittest.TestCase):
