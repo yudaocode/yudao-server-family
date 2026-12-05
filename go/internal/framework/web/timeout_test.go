@@ -64,6 +64,19 @@ func TestBodyReadTimeoutEarlyReturn(t *testing.T) {
 	closeReturned := make(chan time.Duration, 1)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/readfail", "/readfail-close":
+			// 请求体停顿到超时，读取失败；之后关闭或返回都不能再续一个空闲周期
+			if _, err := io.ReadAll(r.Body); err == nil {
+				_, _ = io.WriteString(w, "unexpected")
+				return
+			}
+			if r.URL.Path == "/readfail-close" {
+				start := time.Now()
+				_ = r.Body.Close()
+				closeReturned <- time.Since(start)
+			}
+			_, _ = io.WriteString(w, "failed")
+			return
 		case "/close":
 			// 处理器主动关闭请求体：包装的 Close 不能先清除截止时间再读剩余部分
 			start := time.Now()
@@ -125,6 +138,36 @@ func TestBodyReadTimeoutEarlyReturn(t *testing.T) {
 		}
 		if response, _ := conn.response(10 * timeout); !response.Close {
 			t.Fatal("请求体没读完，应关闭连接")
+		}
+	})
+
+	t.Run("读取超时后返回不再续期", func(t *testing.T) {
+		conn := dialRaw(t, server)
+		start := time.Now()
+		conn.send("POST /readfail HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nabc")
+		response, body := conn.response(10 * timeout)
+		// 读取在约 timeout 时失败；处理器返回后若再续期，服务端读剩余部分还要再等一个 timeout
+		if elapsed := time.Since(start); body != "failed" || elapsed > timeout*3/2 {
+			t.Fatalf("正文 %q，用时 %s", body, elapsed)
+		}
+		if !response.Close {
+			t.Fatal("请求体读取失败后应关闭连接")
+		}
+	})
+
+	t.Run("读取超时后关闭不再续期", func(t *testing.T) {
+		conn := dialRaw(t, server)
+		conn.send("POST /readfail-close HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nabc")
+		select {
+		case elapsed := <-closeReturned:
+			if elapsed > timeout/2 {
+				t.Fatalf("读取失败后 Close 用了 %s", elapsed)
+			}
+		case <-time.After(10 * timeout):
+			t.Fatal("Close 没有返回")
+		}
+		if response, body := conn.response(10 * timeout); body != "failed" || !response.Close {
+			t.Fatalf("正文 %q，关闭连接 %v", body, response.Close)
 		}
 	})
 
