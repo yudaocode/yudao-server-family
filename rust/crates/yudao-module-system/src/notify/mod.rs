@@ -9,3 +9,4 @@ mod handler;
 mod service;
 
 pub(crate) use handler::admin_router;
+pub(crate) use service::{format_template_content, parse_template_content_params};

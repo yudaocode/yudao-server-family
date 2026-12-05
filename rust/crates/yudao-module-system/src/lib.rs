@@ -10,6 +10,8 @@
 //! - `system_dict_type`、`system_dict_data`：Java `DictTypeDO`、`DictDataDO` 标注 `@TenantIgnore`。
 //! - `system_oauth2_client`：Java `OAuth2ClientDO` 标注 `@TenantIgnore`。
 //! - `system_notify_template`：Java `NotifyTemplateDO` 标注 `@TenantIgnore`。
+//! - `system_mail_account`、`system_mail_template`、`system_mail_log`：Java `MailAccountDO`、
+//!   `MailTemplateDO`、`MailLogDO` 标注 `@TenantIgnore`，表本身没有 `tenant_id` 列。
 //!
 //! `system_post`、`system_user_post`、`system_user_role` 继承 `BaseDO` 但没有 `@TenantIgnore`，
 //! Java 租户拦截器照样按 `tenant_id` 过滤，这里同样按租户隔离。
@@ -26,6 +28,7 @@ mod enums;
 mod error_code;
 mod job;
 mod logger;
+mod mail;
 mod notice;
 mod notify;
 mod oauth2;
@@ -127,6 +130,7 @@ pub fn admin_router(ctx: Ctx) -> Router {
         .merge(area::admin_router())
         .merge(notice::admin_router())
         .merge(notify::admin_router())
+        .merge(mail::admin_router())
         .with_state(ctx)
 }
 
@@ -164,5 +168,8 @@ pub fn required_tables() -> Vec<TableColumns> {
         TableColumns::of(notice::Entity).with_soft_delete(),
         TableColumns::of(notify_template::Entity).with_soft_delete(),
         TableColumns::of(notify_message::Entity).with_soft_delete(),
+        TableColumns::of(mail_account::Entity).with_soft_delete(),
+        TableColumns::of(mail_template::Entity).with_soft_delete(),
+        TableColumns::of(mail_log::Entity).with_soft_delete(),
     ]
 }

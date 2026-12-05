@@ -26,6 +26,7 @@ form_urlencoded = "1.2.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 infer = "0.19"
+lettre = { version = "0.11.25", default-features = false, features = ["smtp-transport", "builder", "tokio1", "tokio1-rustls", "rustls-native-certs", "ring"] }
 mime_guess = "2"
 percent-encoding = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
@@ -37,6 +38,7 @@ russh = "0.66.0"
 russh-sftp = "4.0.0"
 rusty-s3 = "0.12.0"
 rust_xlsxwriter = { version = "0.105.0", features = ["chrono"] }
+scraper = { version = "0.29.0", default-features = false, features = ["deterministic"] }
 quick-xml = "0.42"
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
 suppaftp = { version = "13.1.0", default-features = false, features = ["tokio"] }

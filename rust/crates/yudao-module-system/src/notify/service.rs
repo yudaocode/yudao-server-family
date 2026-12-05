@@ -31,7 +31,7 @@ fn templates() -> sea_orm::Select<notify_template::Entity> {
 }
 
 /// Java `PATTERN_PARAMS = \{(.*?)}` 配合 `ReUtil.findAllGroup1`：按出现顺序，保留重复。
-pub(super) fn parse_template_content_params(content: &str) -> Vec<String> {
+pub(crate) fn parse_template_content_params(content: &str) -> Vec<String> {
     static PATTERN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\{(.*?)\}").expect("合法的正则"));
     PATTERN
@@ -42,7 +42,7 @@ pub(super) fn parse_template_content_params(content: &str) -> Vec<String> {
 
 /// Hutool `StrUtil.format(content, map)`：逐个参数把 `{key}` 替换为值，值为 null 的跳过（保留原文）。
 /// 字符串原样、数字与布尔取字面量；对象、数组用 JSON 文本（Java 是 `Map#toString`，格式不同）。
-pub(super) fn format_template_content(content: &str, params: &BTreeMap<String, Value>) -> String {
+pub(crate) fn format_template_content(content: &str, params: &BTreeMap<String, Value>) -> String {
     let mut result = content.to_string();
     for (key, value) in params {
         let text = match value {
