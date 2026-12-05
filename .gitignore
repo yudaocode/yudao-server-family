@@ -1,0 +1,13 @@
+# 本地 IDE 与系统文件
+.idea/
+*.iml
+.DS_Store
+
+# Rust：Cargo 构建产物（Cargo.lock 入库）
+/rust/target/
+
+# E2E：本地依赖与运行产物，限定在 e2e/<lang>/ 下。工具选定后按实际产物调整
+/e2e/*/target/
+/e2e/*/node_modules/
+/e2e/*/test-results/
+/e2e/*/playwright-report/
