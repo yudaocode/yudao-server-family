@@ -53,12 +53,14 @@ pub struct TestApp {
     pub db: DatabaseConnection,
     pub redis: RedisConnection,
     pub config: SystemConfig,
-    /// [`TestApp::serve`] 之后，所有请求都走这份路由（与 WebSocket/SSE 共用同一个推送中心）。
+    /// [`TestApp::serve`] 之后，所有请求都走这份路由（与 WebSocket/SSE 共用同一组发送器）。
     pub served: Option<axum::Router>,
     /// [`TestApp::serve`] 组装出的调度器（未启动），用于断言内存调度与库表一致。
     pub scheduler: Option<yudao_module_infra::JobScheduler>,
-    /// [`TestApp::serve`] 组装出的推送中心，总线发送器由用例自行启动。
-    pub push: Option<yudao_framework::push::PushHub>,
+    /// [`TestApp::serve`] 组装出的 WebSocket 发送器，总线发送器由用例自行启动。
+    pub websocket: Option<yudao_framework::websocket::WebSocketMessageSender>,
+    /// [`TestApp::serve`] 组装出的 SSE 发送器，总线发送器由用例自行启动。
+    pub sse: Option<yudao_framework::sse::SseMessageSender>,
 }
 
 impl TestApp {
@@ -73,7 +75,8 @@ impl TestApp {
             },
             served: None,
             scheduler: None,
-            push: None,
+            websocket: None,
+            sse: None,
         }
     }
 
@@ -101,7 +104,8 @@ impl TestApp {
         });
         self.served = Some(app.router);
         self.scheduler = Some(app.scheduler);
-        self.push = Some(app.push);
+        self.websocket = Some(app.websocket);
+        self.sse = Some(app.sse);
         addr
     }
 

@@ -40,18 +40,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = yudao_module_system::Ctx::new(db, redis, config.system)?;
     let options = yudao_server::AppOptions {
         access_log_enable: config.access_log_enable,
-        push: config.push,
+        websocket: config.websocket,
+        sse: config.sse,
         database_url: Some(config.database_url),
         encryptor_password: config.encryptor_password,
     };
     let app = yudao_server::assemble(ctx, options);
-    app.push.start_senders(&config.push_brokers).await?;
+    app.websocket.start(&config.sender_brokers).await?;
+    app.sse.start(&config.sender_brokers).await?;
     tracing::info!(
-        websocket = config_sender(
-            app.push.config().websocket_enable,
-            app.push.config().websocket_sender
-        ),
-        sse = config_sender(app.push.config().sse_enable, app.push.config().sse_sender),
+        websocket = config_sender(app.websocket.config().enable, app.websocket.config().sender),
+        sse = config_sender(app.sse.config().enable, app.sse.config().sender),
         "推送发送器"
     );
     app.scheduler.start().await?;
@@ -68,7 +67,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// 启动日志里的发送器名，关闭时为 `disabled`。
-fn config_sender(enabled: bool, sender: yudao_framework::push::SenderType) -> &'static str {
+fn config_sender(enabled: bool, sender: yudao_framework::websocket::SenderType) -> &'static str {
     if enabled { sender.as_str() } else { "disabled" }
 }
 

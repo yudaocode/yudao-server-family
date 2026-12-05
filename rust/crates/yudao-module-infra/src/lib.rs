@@ -19,8 +19,9 @@ mod error_code;
 mod file;
 mod job;
 mod logger;
-mod push;
 mod redis;
+mod sse;
+mod websocket;
 
 /// 导出用到的字典类型，对应 Java `DictTypeConstants`（infra）。
 mod dict_types {
@@ -38,19 +39,21 @@ use sea_orm::DatabaseConnection;
 use yudao_framework::db::TableColumns;
 use yudao_framework::dict::Dicts;
 use yudao_framework::job::JobHandlers;
-use yudao_framework::push::PushHub;
 use yudao_framework::redis::RedisConnection;
+use yudao_framework::sse::SseMessageSender;
+use yudao_framework::websocket::WebSocketMessageSender;
 
 pub use codegen::CodegenSettings;
 pub use job::scheduler::JobScheduler;
-pub use push::ws_listeners;
+pub use websocket::listeners as websocket_listeners;
 
 /// 模块共享的连接，handler 经 `State<InfraCtx>` 取得。
 #[derive(Clone)]
 pub struct InfraCtx {
     pub(crate) db: DatabaseConnection,
     pub(crate) redis: RedisConnection,
-    pub(crate) push: PushHub,
+    pub(crate) websocket: WebSocketMessageSender,
+    pub(crate) sse: SseMessageSender,
     pub(crate) scheduler: JobScheduler,
     pub(crate) datasource: datasource::DataSourceSettings,
     /// 代码生成配置（对应 Java `yudao.codegen.*`）。
@@ -64,7 +67,8 @@ impl InfraCtx {
     pub fn new(
         db: DatabaseConnection,
         redis: RedisConnection,
-        push: PushHub,
+        websocket: WebSocketMessageSender,
+        sse: SseMessageSender,
         handlers: JobHandlers,
     ) -> Self {
         let mut all = job::clean::handlers(&db);
@@ -73,7 +77,8 @@ impl InfraCtx {
         Self {
             db,
             redis,
-            push,
+            websocket,
+            sse,
             scheduler,
             datasource: datasource::DataSourceSettings::default(),
             codegen: std::sync::Arc::new(CodegenSettings::default()),
@@ -132,8 +137,8 @@ pub fn admin_router(ctx: InfraCtx) -> Router {
         .merge(file::admin_router())
         .merge(logger::admin_router())
         .merge(job::admin_router())
-        .merge(push::admin_router())
         .merge(redis::admin_router())
+        .merge(sse::admin_router())
         .merge(datasource::admin_router())
         .merge(codegen::admin_router())
         .with_state(ctx)

@@ -6,11 +6,11 @@ use sea_orm::{
     QueryOrder,
 };
 use yudao_framework::db::{mark_deleted, not_deleted};
-use yudao_framework::push::PushHub;
 use yudao_framework::security::user_type;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::{PageParam, PageResult, paginate};
 use yudao_framework::{Error, Result};
+use yudao_module_infra::api::{SseSenderApi, WebSocketSenderApi};
 
 use super::dto::{NoticePushContent, NoticeSaveReqVo};
 use crate::entity::notice::{ActiveModel, Column, Entity, Model};
@@ -154,7 +154,8 @@ pub(super) async fn get_notice_page<C: ConnectionTrait>(
 /// SSE 未开启时与 Java `SseSenderApiImpl`（发送器未注入则直接返回）一样不推送、返回成功。
 pub(super) async fn push_notice<C: ConnectionTrait>(
     db: &C,
-    hub: &PushHub,
+    websocket: &WebSocketSenderApi,
+    sse: &SseSenderApi,
     tenant: &TenantCtx,
     id: i64,
     transport: Option<&str>,
@@ -167,11 +168,12 @@ pub(super) async fn push_notice<C: ConnectionTrait>(
     let tenant_id = tenant.required_id("推送公告")?;
     match transport.unwrap_or("WEBSOCKET") {
         "WEBSOCKET" => {
-            hub.ws_send(user_type::ADMIN, None, tenant_id, NOTICE_PUSH, content)
+            websocket
+                .send(user_type::ADMIN, None, tenant_id, NOTICE_PUSH, content)
                 .await?;
         }
         "SSE" => {
-            hub.sse_send(user_type::ADMIN, None, tenant_id, NOTICE_PUSH, content)
+            sse.send(user_type::ADMIN, None, tenant_id, NOTICE_PUSH, content)
                 .await?;
         }
         _ => return Err(Error::of(400, "推送方式必须是 WEBSOCKET 或 SSE")),

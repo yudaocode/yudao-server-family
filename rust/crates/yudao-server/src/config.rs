@@ -4,7 +4,8 @@ use std::env;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use yudao_framework::push::{PushBrokers, PushConfig, SenderNames, SenderType};
+use yudao_framework::sse::SseConfig;
+use yudao_framework::websocket::{SenderBrokers, SenderNames, SenderType, WebSocketConfig};
 use yudao_module_system::{CaptchaConfig, CaptchaMode, SmsCodeConfig, SystemConfig};
 
 /// 数据库连接串，必填，例如 `mysql://root:123456@127.0.0.1:3306/ruoyi-vue-pro`。
@@ -66,9 +67,10 @@ pub struct Config {
     pub time_zone: Option<String>,
     pub system: SystemConfig,
     pub access_log_enable: bool,
-    pub push: PushConfig,
-    /// 推送总线的消息服务地址（Redis 取 [`REDIS_URL_ENV`]）。
-    pub push_brokers: PushBrokers,
+    pub websocket: WebSocketConfig,
+    pub sse: SseConfig,
+    /// WebSocket、SSE 总线发送器的消息服务地址（Redis 取 [`REDIS_URL_ENV`]）。
+    pub sender_brokers: SenderBrokers,
     pub encryptor_password: String,
 }
 
@@ -176,7 +178,7 @@ impl Config {
             sms_api_base_override: None,
             social_api_base_override: None,
         };
-        let push_brokers = PushBrokers {
+        let sender_brokers = SenderBrokers {
             redis_url: Some(redis_url.clone()),
             kafka_bootstrap_servers: optional(KAFKA_BOOTSTRAP_SERVERS_ENV),
             rabbitmq_url: optional(RABBITMQ_URL_ENV),
@@ -189,19 +191,19 @@ impl Config {
             time_zone: optional(TIME_ZONE_ENV),
             system,
             access_log_enable: bool_value(ACCESS_LOG_ENABLE_ENV, true)?,
-            push: PushConfig {
-                websocket_enable: bool_value(WEBSOCKET_ENABLE_ENV, true)?,
-                websocket_sender: sender_type(WEBSOCKET_SENDER_TYPE_ENV)?,
-                websocket_names: sender_names(
-                    WEBSOCKET_SENDER_PREFIX,
-                    SenderNames::websocket_default(),
-                ),
-                sse_enable: bool_value(SSE_ENABLE_ENV, false)?,
-                sse_sender: sender_type(SSE_SENDER_TYPE_ENV)?,
-                sse_names: sender_names(SSE_SENDER_PREFIX, SenderNames::sse_default()),
-                ..PushConfig::default()
+            websocket: WebSocketConfig {
+                enable: bool_value(WEBSOCKET_ENABLE_ENV, true)?,
+                sender: sender_type(WEBSOCKET_SENDER_TYPE_ENV)?,
+                names: sender_names(WEBSOCKET_SENDER_PREFIX, SenderNames::websocket_default()),
+                ..WebSocketConfig::default()
             },
-            push_brokers,
+            sse: SseConfig {
+                enable: bool_value(SSE_ENABLE_ENV, false)?,
+                sender: sender_type(SSE_SENDER_TYPE_ENV)?,
+                names: sender_names(SSE_SENDER_PREFIX, SenderNames::sse_default()),
+                ..SseConfig::default()
+            },
+            sender_brokers,
             encryptor_password: optional(ENCRYPTOR_PASSWORD_ENV)
                 .unwrap_or_else(|| yudao_framework::crypto::DEFAULT_ENCRYPTOR_PASSWORD.to_owned()),
         })

@@ -19,9 +19,8 @@ use rocketmq_model::common::message::message_ext::MessageExt;
 use rocketmq_model::common::message::message_single::Message;
 use rocketmq_protocol::protocol::heartbeat::message_model::MessageModel;
 
-use super::PushHub;
-use super::bus::{
-    Envelope, HEADER_TENANT_ID, Kind, Publisher, PushBrokers, PushMessage, PushSenderError,
+use super::{
+    BusMessage, Deliver, Envelope, HEADER_TENANT_ID, Kind, Publisher, SenderBrokers, SenderError,
     SenderNames, encode, receive,
 };
 
@@ -41,11 +40,11 @@ struct RocketMqPublisher {
 }
 
 /// 类型擦除后的发布端，见 `Publisher::RocketMq`。
-pub(in crate::push) trait Publish: Send + Sync {
+pub(crate) trait Publish: Send + Sync {
     fn publish<'a>(
         &'a self,
         kind: Kind,
-        message: &'a PushMessage,
+        message: &'a BusMessage,
     ) -> Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>>;
 }
 
@@ -53,14 +52,14 @@ impl Publish for RocketMqPublisher {
     fn publish<'a>(
         &'a self,
         kind: Kind,
-        message: &'a PushMessage,
+        message: &'a BusMessage,
     ) -> Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>> {
         Box::pin(self.send(kind, message))
     }
 }
 
 impl RocketMqPublisher {
-    async fn send(&self, kind: Kind, message: &PushMessage) -> crate::Result<()> {
+    async fn send(&self, kind: Kind, message: &BusMessage) -> crate::Result<()> {
         let mut builder = Message::builder()
             .topic(self.topic.as_str())
             .body(encode(kind, Envelope::Plain, message).into_bytes());
@@ -78,9 +77,9 @@ impl RocketMqPublisher {
     }
 }
 
-/// 把消费到的消息交给推送中心投递。
+/// 把消费到的消息交给投递回调。
 struct Listener {
-    hub: PushHub,
+    deliver: Deliver,
     kind: Kind,
 }
 
@@ -98,7 +97,7 @@ impl MessageListenerConcurrently for Listener {
                 .map(|(_, value)| value.as_str().to_owned());
             if let Some(body) = message.body() {
                 receive(
-                    &self.hub,
+                    &self.deliver,
                     self.kind,
                     Envelope::Plain,
                     ROCKETMQ,
@@ -112,18 +111,18 @@ impl MessageListenerConcurrently for Listener {
     }
 }
 
-pub(in crate::push) async fn start(
-    hub: &PushHub,
+pub(crate) async fn start(
+    deliver: &Deliver,
     kind: Kind,
     names: &SenderNames,
-    brokers: &PushBrokers,
-) -> Result<Publisher, PushSenderError> {
+    brokers: &SenderBrokers,
+) -> Result<Publisher, SenderError> {
     for (setting, value) in [
         ("topic", &names.topic),
         ("consumer_group", &names.consumer_group),
     ] {
         if value.is_empty() {
-            return Err(PushSenderError::InvalidSetting {
+            return Err(SenderError::InvalidSetting {
                 sender: ROCKETMQ,
                 setting,
             });
@@ -134,7 +133,7 @@ pub(in crate::push) async fn start(
         .clone()
         .filter(|server| !server.is_empty())
         .unwrap_or_else(|| DEFAULT_NAME_SERVER.to_owned());
-    let connect = |error: &dyn std::fmt::Display| PushSenderError::connect(ROCKETMQ, error);
+    let connect = |error: &dyn std::fmt::Display| SenderError::connect(ROCKETMQ, error);
     let context = rocketmq_runtime::RuntimeContext::try_from_current("yudao-push")
         .map_err(|error| connect(&error))?;
     let runtime = ClientRuntime::try_new(
@@ -160,7 +159,7 @@ pub(in crate::push) async fn start(
         .await
         .map_err(|error| connect(&error))?;
     consumer.register_message_listener_concurrently(Listener {
-        hub: hub.clone(),
+        deliver: deliver.clone(),
         kind,
     });
     consumer.start().await.map_err(|error| connect(&error))?;
@@ -168,7 +167,7 @@ pub(in crate::push) async fn start(
         kind = kind.label(),
         topic = names.topic,
         consumer_group = names.consumer_group,
-        "[push] RocketMQ 发送器已订阅（广播）"
+        "[message_bus] RocketMQ 发送器已订阅（广播）"
     );
     Ok(Publisher::RocketMq(Box::new(RocketMqPublisher {
         topic: names.topic.clone(),

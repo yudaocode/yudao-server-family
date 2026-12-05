@@ -14,7 +14,7 @@ use sea_orm::DatabaseConnection;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::Message;
-use yudao_framework::push::PushConfig;
+use yudao_framework::sse::SseConfig;
 
 struct Session {
     tenant: String,
@@ -185,9 +185,9 @@ impl SseClient {
 async fn notice_crud_isolation_and_push() {
     let mut app = TestApp::new().await;
     let options = yudao_server::AppOptions {
-        push: PushConfig {
-            sse_enable: true,
-            ..PushConfig::default()
+        sse: SseConfig {
+            enable: true,
+            ..SseConfig::default()
         },
         ..yudao_server::AppOptions::default()
     };
@@ -1062,9 +1062,9 @@ async fn redis_monitor_and_sse_helpers() {
 async fn sse_demo_send_reaches_connection() {
     let mut app = TestApp::new().await;
     let options = yudao_server::AppOptions {
-        push: PushConfig {
-            sse_enable: true,
-            ..PushConfig::default()
+        sse: SseConfig {
+            enable: true,
+            ..SseConfig::default()
         },
         ..yudao_server::AppOptions::default()
     };

@@ -42,7 +42,7 @@ rocketmq-runtime = { workspace = true, optional = true }
 rskafka = { workspace = true, optional = true }
 
 [features]
-# 推送的总线发送器（`yudao.websocket.sender-type` / `yudao.sse.sender-type`），默认只有 local。
+# WebSocket、SSE 的总线发送器（`yudao.websocket.sender-type` / `yudao.sse.sender-type`），默认只有 local。
 # Redis 客户端本来就是依赖，`ws-redis` 只编入 Redis 发送器；三种 MQ 各自引入 SDK
 ws-redis = []
 mq-kafka = ["dep:rskafka"]

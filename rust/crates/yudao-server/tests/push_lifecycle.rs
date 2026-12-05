@@ -11,7 +11,8 @@ use futures_util::StreamExt;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::Message;
-use yudao_framework::push::PushConfig;
+use yudao_framework::sse::SseConfig;
+use yudao_framework::websocket::WebSocketConfig;
 
 struct Session {
     tenant: String,
@@ -131,11 +132,15 @@ impl SseClient {
 async fn long_connections_follow_credentials_and_tenants() {
     let mut app = TestApp::new().await;
     let options = yudao_server::AppOptions {
-        push: PushConfig {
-            sse_enable: true,
+        websocket: WebSocketConfig {
             credential_check_interval: Duration::from_millis(300),
-            sse_emitter_timeout: Duration::from_secs(6),
-            ..PushConfig::default()
+            ..WebSocketConfig::default()
+        },
+        sse: SseConfig {
+            enable: true,
+            credential_check_interval: Duration::from_millis(300),
+            emitter_timeout: Duration::from_secs(6),
+            ..SseConfig::default()
         },
         ..yudao_server::AppOptions::default()
     };

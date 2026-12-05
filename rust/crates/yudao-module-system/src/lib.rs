@@ -51,9 +51,11 @@ use axum::Router;
 use sea_orm::DatabaseConnection;
 use yudao_framework::db::TableColumns;
 use yudao_framework::dict::Dicts;
-use yudao_framework::push::{PushConfig, PushHub};
 use yudao_framework::redis::RedisConnection;
 use yudao_framework::security::Security;
+use yudao_framework::sse::{SseConfig, SseMessageSender};
+use yudao_framework::websocket::{WebSocketConfig, WebSocketMessageSender};
+use yudao_module_infra::api::{SseSenderApi, WebSocketSenderApi};
 
 /// System 模块的运行配置，对应 Java `yudao.*` 中本模块用到的项。
 #[derive(Debug, Clone)]
@@ -133,8 +135,10 @@ pub struct Ctx {
     pub(crate) redis: RedisConnection,
     pub(crate) config: Arc<SystemConfig>,
     pub(crate) captcha: Arc<yudao_framework::captcha::CaptchaAssets>,
-    /// WebSocket / SSE 推送（公告推送用）。默认只开 WebSocket，server 用 [`Ctx::with_push`] 换成共享实例。
-    pub(crate) push: PushHub,
+    /// infra 的 WebSocket 发送（公告推送用）。默认开启，server 用 [`Ctx::with_websocket`] 换成共享实例。
+    pub(crate) websocket: WebSocketSenderApi,
+    /// infra 的 SSE 发送（公告推送用）。默认关闭，server 用 [`Ctx::with_sse`] 换成共享实例。
+    pub(crate) sse: SseSenderApi,
     /// 短信渠道的 HTTP 客户端。
     pub(crate) sms_http: sms::SmsHttp,
     /// 社交平台的 HTTP 客户端。
@@ -167,15 +171,25 @@ impl Ctx {
             redis,
             config: Arc::new(config),
             captcha,
-            push: PushHub::new(PushConfig::default(), Vec::new()),
+            websocket: WebSocketSenderApi::new(WebSocketMessageSender::new(
+                WebSocketConfig::default(),
+                Vec::new(),
+            )),
+            sse: SseSenderApi::new(SseMessageSender::new(SseConfig::default())),
             sms_http,
             social_http,
         })
     }
 
-    /// 换成 server 统一创建的推送中心，使公告推送与 `/infra/ws`、SSE 连接共用同一份会话。
-    pub fn with_push(mut self, push: PushHub) -> Self {
-        self.push = push;
+    /// 换成 server 统一创建的 WebSocket 发送器，使公告推送与 `/infra/ws` 连接共用同一份会话。
+    pub fn with_websocket(mut self, websocket: WebSocketSenderApi) -> Self {
+        self.websocket = websocket;
+        self
+    }
+
+    /// 换成 server 统一创建的 SSE 发送器，使公告推送与 SSE 连接共用同一份会话。
+    pub fn with_sse(mut self, sse: SseSenderApi) -> Self {
+        self.sse = sse;
         self
     }
 

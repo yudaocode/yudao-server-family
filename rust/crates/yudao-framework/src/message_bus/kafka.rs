@@ -18,10 +18,9 @@ use rskafka::client::partition::{Compression, PartitionClient, UnknownTopicHandl
 use rskafka::client::{Client, ClientBuilder};
 use rskafka::record::Record;
 
-use super::PushHub;
-use super::bus::{
-    Envelope, HEADER_TENANT_ID, Kind, Publisher, PushBrokers, PushMessage, PushSenderError,
-    RECONNECT_DELAY, SenderNames, encode, receive,
+use super::{
+    BusMessage, Deliver, Envelope, HEADER_TENANT_ID, Kind, Publisher, RECONNECT_DELAY,
+    SenderBrokers, SenderError, SenderNames, encode, receive,
 };
 
 const KAFKA: &str = "kafka";
@@ -30,18 +29,14 @@ const DEFAULT_BOOTSTRAP: &str = "localhost:9092";
 /// 单次拉取的最长等待。
 const MAX_WAIT_MS: i32 = 500;
 
-pub(in crate::push) struct KafkaPublisher {
+pub(crate) struct KafkaPublisher {
     topic: String,
     partitions: Vec<PartitionClient>,
     next: AtomicUsize,
 }
 
 impl KafkaPublisher {
-    pub(in crate::push) async fn publish(
-        &self,
-        kind: Kind,
-        message: &PushMessage,
-    ) -> crate::Result<()> {
+    pub(crate) async fn publish(&self, kind: Kind, message: &BusMessage) -> crate::Result<()> {
         let mut headers = BTreeMap::new();
         headers.insert(
             "__TypeId__".to_owned(),
@@ -66,7 +61,7 @@ impl KafkaPublisher {
                 topic = self.topic,
                 %error,
                 event_id = message.event_id.as_deref().unwrap_or_default(),
-                "[push] 发送消息到 Kafka 失败"
+                "[message_bus] 发送消息到 Kafka 失败"
             );
         }
         Ok(())
@@ -96,9 +91,11 @@ async fn partitions(client: &Client, topic: &str) -> rskafka::client::error::Res
         .create_topic(topic, 1, 1, 5_000)
         .await
     {
-        Ok(()) => tracing::info!(topic, "[push] 已创建 Kafka 主题"),
+        Ok(()) => tracing::info!(topic, "[message_bus] 已创建 Kafka 主题"),
         // 其它实例同时创建
-        Err(error) => tracing::warn!(topic, %error, "[push] 创建 Kafka 主题未成功，按已存在处理"),
+        Err(error) => {
+            tracing::warn!(topic, %error, "[message_bus] 创建 Kafka 主题未成功，按已存在处理")
+        }
     }
     for _ in 0..20 {
         if let Some(found) = find(client.list_topics().await?).filter(|found| !found.is_empty()) {
@@ -109,14 +106,14 @@ async fn partitions(client: &Client, topic: &str) -> rskafka::client::error::Res
     Ok(vec![0])
 }
 
-pub(in crate::push) async fn start(
-    hub: &PushHub,
+pub(crate) async fn start(
+    deliver: &Deliver,
     kind: Kind,
     names: &SenderNames,
-    brokers: &PushBrokers,
-) -> Result<Publisher, PushSenderError> {
+    brokers: &SenderBrokers,
+) -> Result<Publisher, SenderError> {
     if names.topic.is_empty() {
-        return Err(PushSenderError::InvalidSetting {
+        return Err(SenderError::InvalidSetting {
             sender: KAFKA,
             setting: "topic",
         });
@@ -134,10 +131,10 @@ pub(in crate::push) async fn start(
         .client_id(format!("{}-{}", names.consumer_group, uuid::Uuid::new_v4()))
         .build()
         .await
-        .map_err(|error| PushSenderError::connect(KAFKA, error))?;
+        .map_err(|error| SenderError::connect(KAFKA, error))?;
     let partition_ids = partitions(&client, &names.topic)
         .await
-        .map_err(|error| PushSenderError::connect(KAFKA, error))?;
+        .map_err(|error| SenderError::connect(KAFKA, error))?;
     let mut producers = Vec::with_capacity(partition_ids.len());
     for partition in &partition_ids {
         let producer = client
@@ -147,7 +144,7 @@ pub(in crate::push) async fn start(
                 UnknownTopicHandling::Retry,
             )
             .await
-            .map_err(|error| PushSenderError::connect(KAFKA, error))?;
+            .map_err(|error| SenderError::connect(KAFKA, error))?;
         // 订阅从启动时的最新位置开始，先取位置再返回，保证返回后发布的消息都能收到
         let consumer = Arc::new(
             client
@@ -157,20 +154,20 @@ pub(in crate::push) async fn start(
                     UnknownTopicHandling::Retry,
                 )
                 .await
-                .map_err(|error| PushSenderError::connect(KAFKA, error))?,
+                .map_err(|error| SenderError::connect(KAFKA, error))?,
         );
         let start = consumer
             .get_offset(rskafka::client::partition::OffsetAt::Latest)
             .await
-            .map_err(|error| PushSenderError::connect(KAFKA, error))?;
-        tokio::spawn(run_partition(hub.clone(), kind, consumer, start));
+            .map_err(|error| SenderError::connect(KAFKA, error))?;
+        tokio::spawn(run_partition(deliver.clone(), kind, consumer, start));
         producers.push(producer);
     }
     tracing::info!(
         kind = kind.label(),
         topic = names.topic,
         partitions = partition_ids.len(),
-        "[push] Kafka 发送器已订阅"
+        "[message_bus] Kafka 发送器已订阅"
     );
     Ok(Publisher::Kafka(Box::new(KafkaPublisher {
         topic: names.topic.clone(),
@@ -180,7 +177,7 @@ pub(in crate::push) async fn start(
 }
 
 /// 读一个分区。出错后从下一条继续（位置失效时从最新位置），间隔 [`RECONNECT_DELAY`]。
-async fn run_partition(hub: PushHub, kind: Kind, client: Arc<PartitionClient>, start: i64) {
+async fn run_partition(deliver: Deliver, kind: Kind, client: Arc<PartitionClient>, start: i64) {
     let mut offset = StartOffset::At(start);
     loop {
         let mut stream = StreamConsumerBuilder::new(Arc::clone(&client), offset)
@@ -192,7 +189,14 @@ async fn run_partition(hub: PushHub, kind: Kind, client: Arc<PartitionClient>, s
                     offset = StartOffset::At(record.offset + 1);
                     let tenant = header_tenant(&record.record);
                     if let Some(value) = &record.record.value {
-                        receive(&hub, kind, Envelope::Plain, KAFKA, value, tenant.as_deref());
+                        receive(
+                            &deliver,
+                            kind,
+                            Envelope::Plain,
+                            KAFKA,
+                            value,
+                            tenant.as_deref(),
+                        );
                     }
                 }
                 Err(error) => {
@@ -200,7 +204,7 @@ async fn run_partition(hub: PushHub, kind: Kind, client: Arc<PartitionClient>, s
                         kind = kind.label(),
                         partition = client.partition(),
                         %error,
-                        "[push] Kafka 拉取出错，准备重试"
+                        "[message_bus] Kafka 拉取出错，准备重试"
                     );
                     if matches!(
                         error,

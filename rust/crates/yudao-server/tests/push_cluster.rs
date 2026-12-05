@@ -17,7 +17,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::Message;
-use yudao_framework::push::{PushBrokers, PushConfig, SenderType};
+use yudao_framework::sse::SseConfig;
+use yudao_framework::websocket::{SenderBrokers, SenderType, WebSocketConfig};
 
 struct Session {
     tenant: String,
@@ -157,25 +158,29 @@ fn redis_url() -> String {
 
 async fn instance(app: &mut TestApp) -> std::net::SocketAddr {
     let options = yudao_server::AppOptions {
-        push: PushConfig {
-            sse_enable: true,
-            websocket_sender: SenderType::Redis,
-            sse_sender: SenderType::Redis,
-            ..PushConfig::default()
+        websocket: WebSocketConfig {
+            sender: SenderType::Redis,
+            ..WebSocketConfig::default()
+        },
+        sse: SseConfig {
+            enable: true,
+            sender: SenderType::Redis,
+            ..SseConfig::default()
         },
         ..common::options()
     };
     let addr = app.serve(options).await;
-    let brokers = PushBrokers {
+    let brokers = SenderBrokers {
         redis_url: Some(redis_url()),
-        ..PushBrokers::default()
+        ..SenderBrokers::default()
     };
-    app.push
+    app.websocket
         .as_ref()
         .unwrap()
-        .start_senders(&brokers)
+        .start(&brokers)
         .await
         .unwrap();
+    app.sse.as_ref().unwrap().start(&brokers).await.unwrap();
     addr
 }
 
@@ -299,9 +304,10 @@ async fn redis_sender_spans_instances() {
     let mut peer_on_a = ws_connect(addr_a, &peer_a.access).await;
     // 等待两个实例登记连接
     for _ in 0..50 {
-        let hub_a = app_a.push.as_ref().unwrap();
-        let hub_b = app_b.push.as_ref().unwrap();
-        if hub_a.ws_count() == 2 && hub_b.ws_count() == 1 && hub_b.sse_count() == 1 {
+        let ws_a = app_a.websocket.as_ref().unwrap();
+        let ws_b = app_b.websocket.as_ref().unwrap();
+        let sse_b = app_b.sse.as_ref().unwrap();
+        if ws_a.count() == 2 && ws_b.count() == 1 && sse_b.count() == 1 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

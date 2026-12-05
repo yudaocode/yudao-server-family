@@ -10,10 +10,11 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 use yudao_framework::apilog::{ApiLog, api_log};
 use yudao_framework::db::{SchemaCheckError, check_columns};
-use yudao_framework::push::{PushConfig, PushHub};
 use yudao_framework::security;
+use yudao_framework::sse::{SseConfig, SseMessageSender};
 use yudao_framework::web::MAX_REQUEST_BODY_BYTES;
-use yudao_module_infra::api::DbApiLogWriter;
+use yudao_framework::websocket::{WebSocketConfig, WebSocketMessageSender};
+use yudao_module_infra::api::{DbApiLogWriter, SseSenderApi, WebSocketSenderApi};
 use yudao_module_infra::{InfraCtx, JobScheduler};
 use yudao_module_system::Ctx;
 
@@ -30,8 +31,10 @@ const APPLICATION_NAME: &str = "yudao-server";
 pub struct AppOptions {
     /// 是否记录 API 访问日志，对应 Java `yudao.access-log.enable`（默认 true）；错误日志总是记录。
     pub access_log_enable: bool,
-    /// WebSocket 与 SSE 推送，对应 Java `yudao.websocket.*`、`yudao.sse.*`（默认只开 WebSocket）。
-    pub push: PushConfig,
+    /// WebSocket，对应 Java `yudao.websocket.*`（默认开启）。
+    pub websocket: WebSocketConfig,
+    /// SSE，对应 Java `yudao.sse.*`（默认关闭）。
+    pub sse: SseConfig,
     /// 本服务的数据库连接串，数据源配置里作为编号 0 的主库展示；`None` 时列表不含主库。
     pub database_url: Option<String>,
     /// 字段加密密钥，对应 Java `mybatis-plus.encryptor.password`。
@@ -42,19 +45,21 @@ impl Default for AppOptions {
     fn default() -> Self {
         Self {
             access_log_enable: true,
-            push: PushConfig::default(),
+            websocket: WebSocketConfig::default(),
+            sse: SseConfig::default(),
             database_url: None,
             encryptor_password: yudao_framework::crypto::DEFAULT_ENCRYPTOR_PASSWORD.to_owned(),
         }
     }
 }
 
-/// 组装好的应用：HTTP 路由、定时任务调度器与推送中心。调度器与推送的总线发送器
-/// （[`PushHub::start_senders`]）由调用方决定是否启动。
+/// 组装好的应用：HTTP 路由、定时任务调度器与 WebSocket、SSE 发送器。调度器与发送器的总线连接
+/// （[`WebSocketMessageSender::start`]、[`SseMessageSender::start`]）由调用方决定是否启动。
 pub struct App {
     pub router: Router,
     pub scheduler: JobScheduler,
-    pub push: PushHub,
+    pub websocket: WebSocketMessageSender,
+    pub sse: SseMessageSender,
 }
 
 /// 组装 HTTP 路由，不启动定时任务调度。
@@ -65,13 +70,20 @@ pub fn app(ctx: Ctx, options: AppOptions) -> Router {
 /// 组装应用。由外到内：Trace、CORS、API 日志、认证（对应 Java 过滤器链顺序），
 /// 未匹配的地址按登录状态返回 401/404。WebSocket（`/infra/ws`）与 SSE 不带 `/admin-api` 前缀。
 pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
-    let push = PushHub::new(options.push.clone(), yudao_module_infra::ws_listeners());
-    let ctx = ctx.with_push(push.clone());
+    let websocket = WebSocketMessageSender::new(
+        options.websocket.clone(),
+        yudao_module_infra::websocket_listeners(),
+    );
+    let sse = SseMessageSender::new(options.sse.clone());
+    let ctx = ctx
+        .with_websocket(WebSocketSenderApi::new(websocket.clone()))
+        .with_sse(SseSenderApi::new(sse.clone()));
     let db = ctx.db().clone();
     let infra = InfraCtx::new(
         db.clone(),
         ctx.redis().clone(),
-        push.clone(),
+        websocket.clone(),
+        sse.clone(),
         yudao_module_system::job_handlers(&ctx),
     )
     .with_data_source(
@@ -84,7 +96,8 @@ pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
     let router = Router::new()
         .nest(ADMIN_API_PREFIX, yudao_module_system::admin_router(ctx))
         .nest(ADMIN_API_PREFIX, yudao_module_infra::admin_router(infra))
-        .merge(push.router())
+        .merge(websocket.router())
+        .merge(sse.router())
         .fallback(security::fallback);
     let api_log_state = ApiLog::new(
         DbApiLogWriter(db),
@@ -99,7 +112,8 @@ pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
     App {
         router,
         scheduler,
-        push,
+        websocket,
+        sse,
     }
 }
 

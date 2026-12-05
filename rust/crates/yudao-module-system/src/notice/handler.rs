@@ -130,7 +130,8 @@ async fn push_notice(
         .filter(|transport| !transport.is_empty());
     service::push_notice(
         &ctx.db,
-        &ctx.push,
+        &ctx.websocket,
+        &ctx.sse,
         &caller.tenant,
         params.required_long("id")?,
         transport.as_deref(),

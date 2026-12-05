@@ -15,28 +15,23 @@ use lapin::types::{AMQPValue, FieldTable, LongString, ShortString};
 use lapin::{BasicProperties, Channel, Connection, ConnectionProperties, ExchangeKind};
 use tokio::sync::Mutex;
 
-use super::PushHub;
-use super::bus::{
-    Envelope, HEADER_TENANT_ID, Kind, Publisher, PushBrokers, PushMessage, PushSenderError,
-    RECONNECT_DELAY, SenderNames, encode, receive,
+use super::{
+    BusMessage, Deliver, Envelope, HEADER_TENANT_ID, Kind, Publisher, RECONNECT_DELAY,
+    SenderBrokers, SenderError, SenderNames, encode, receive,
 };
 
 const RABBITMQ: &str = "rabbitmq";
 /// Spring Boot `spring.rabbitmq.*` 的默认值。
 const DEFAULT_URL: &str = "amqp://guest:guest@localhost:5672/%2f";
 
-pub(in crate::push) struct RabbitMqPublisher {
+pub(crate) struct RabbitMqPublisher {
     url: String,
     exchange: String,
     channel: Mutex<Option<(Connection, Channel)>>,
 }
 
 impl RabbitMqPublisher {
-    pub(in crate::push) async fn publish(
-        &self,
-        kind: Kind,
-        message: &PushMessage,
-    ) -> crate::Result<()> {
+    pub(crate) async fn publish(&self, kind: Kind, message: &BusMessage) -> crate::Result<()> {
         let mut guard = self.channel.lock().await;
         let reusable = guard.as_ref().is_some_and(|(connection, channel)| {
             connection.status().connected() && channel.status().connected()
@@ -162,15 +157,15 @@ fn header_tenant(properties: &BasicProperties) -> Option<String> {
     }
 }
 
-pub(in crate::push) async fn start(
-    hub: &PushHub,
+pub(crate) async fn start(
+    deliver: &Deliver,
     kind: Kind,
     names: &SenderNames,
-    brokers: &PushBrokers,
-) -> Result<Publisher, PushSenderError> {
+    brokers: &SenderBrokers,
+) -> Result<Publisher, SenderError> {
     for (setting, value) in [("exchange", &names.exchange), ("queue", &names.queue)] {
         if value.is_empty() {
-            return Err(PushSenderError::InvalidSetting {
+            return Err(SenderError::InvalidSetting {
                 sender: RABBITMQ,
                 setting,
             });
@@ -183,18 +178,18 @@ pub(in crate::push) async fn start(
         .unwrap_or_else(|| DEFAULT_URL.to_owned());
     let (connection, channel) = open(&url, &names.exchange)
         .await
-        .map_err(|error| PushSenderError::connect(RABBITMQ, error))?;
+        .map_err(|error| SenderError::connect(RABBITMQ, error))?;
     let first = subscribe(&url, names)
         .await
-        .map_err(|error| PushSenderError::connect(RABBITMQ, error))?;
+        .map_err(|error| SenderError::connect(RABBITMQ, error))?;
     tracing::info!(
         kind = kind.label(),
         exchange = names.exchange,
         queue = first.2,
-        "[push] RabbitMQ 发送器已订阅"
+        "[message_bus] RabbitMQ 发送器已订阅"
     );
     tokio::spawn(run_subscriber(
-        hub.clone(),
+        deliver.clone(),
         kind,
         url.clone(),
         names.clone(),
@@ -208,7 +203,7 @@ pub(in crate::push) async fn start(
 }
 
 async fn run_subscriber(
-    hub: PushHub,
+    deliver: Deliver,
     kind: Kind,
     url: String,
     names: SenderNames,
@@ -223,12 +218,12 @@ async fn run_subscriber(
                     tracing::info!(
                         kind = kind.label(),
                         queue = subscription.2,
-                        "[push] RabbitMQ 订阅已恢复"
+                        "[message_bus] RabbitMQ 订阅已恢复"
                     );
                     subscription
                 }
                 Err(error) => {
-                    tracing::warn!(kind = kind.label(), %error, "[push] RabbitMQ 重新订阅失败");
+                    tracing::warn!(kind = kind.label(), %error, "[message_bus] RabbitMQ 重新订阅失败");
                     tokio::time::sleep(RECONNECT_DELAY).await;
                     continue;
                 }
@@ -238,13 +233,13 @@ async fn run_subscriber(
             let delivery = match delivery {
                 Ok(delivery) => delivery,
                 Err(error) => {
-                    tracing::warn!(kind = kind.label(), %error, "[push] RabbitMQ 消费出错");
+                    tracing::warn!(kind = kind.label(), %error, "[message_bus] RabbitMQ 消费出错");
                     break;
                 }
             };
             let tenant = header_tenant(&delivery.properties);
             receive(
-                &hub,
+                &deliver,
                 kind,
                 Envelope::Plain,
                 RABBITMQ,
@@ -252,11 +247,14 @@ async fn run_subscriber(
                 tenant.as_deref(),
             );
             if let Err(error) = delivery.ack(BasicAckOptions::default()).await {
-                tracing::warn!(kind = kind.label(), %error, "[push] RabbitMQ 确认失败");
+                tracing::warn!(kind = kind.label(), %error, "[message_bus] RabbitMQ 确认失败");
                 break;
             }
         }
-        tracing::warn!(kind = kind.label(), "[push] RabbitMQ 订阅断开，准备重连");
+        tracing::warn!(
+            kind = kind.label(),
+            "[message_bus] RabbitMQ 订阅断开，准备重连"
+        );
         tokio::time::sleep(RECONNECT_DELAY).await;
     }
 }

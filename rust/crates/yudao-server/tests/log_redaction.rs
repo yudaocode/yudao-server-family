@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use axum::http::Method;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use yudao_framework::push::PushConfig;
+use yudao_framework::sse::SseConfig;
 
 use common::{Fixture, TestApp, query};
 
@@ -50,9 +50,9 @@ async fn query_string_credentials_never_reach_logs() {
     let mut app = TestApp::new().await;
     let addr = app
         .serve(yudao_server::AppOptions {
-            push: PushConfig {
-                sse_enable: true,
-                ..PushConfig::default()
+            sse: SseConfig {
+                enable: true,
+                ..SseConfig::default()
             },
             ..yudao_server::AppOptions::default()
         })
