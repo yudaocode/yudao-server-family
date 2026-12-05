@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -27,7 +28,8 @@ const multipartFormKey = "yudao.multipartForm"
 
 var errMultipartLimit = errors.New("multipart 请求超出限制")
 
-// multipartForm 一次请求解析出的 multipart 内容：没有 filename 的部分是参数（Tomcat getSubmittedFileName() == null），
+// multipartForm 一次请求解析出的 multipart 内容（只取合法的顶层表单部件，见 read）：没有 filename 的部分是参数
+// （Tomcat getSubmittedFileName() == null），
 // 有 filename 的部分（包括 filename=""）写入临时文件，留给上传类接口读取；请求结束时由 Authenticate 删除。
 type multipartForm struct {
 	values url.Values
@@ -85,9 +87,13 @@ func parseMultipart(r *http.Request) *multipartForm {
 	return form
 }
 
+// read 逐个读取部件。只有合法的顶层表单部件（formDataPart：`form-data` 开头且带 name）是参数或文件，其余部件
+// （没有 Content-Disposition、`attachment`、没有 name）跳过、不计部件数，与 Tomcat FileItemIteratorImpl#findNextItem
+// 一致；部件头的大小上限对所有部件生效。带 name、Content-Type 为 multipart/mixed 的部件在 Tomcat 里展开为同名的
+// 多个文件，这里不支持，整个跳过（不是参数，也不留文件）。
 func (f *multipartForm) read(reader *multipart.Reader) error {
 	var postSize int64
-	for count := 0; ; count++ {
+	for count := 0; ; {
 		// 原样读取部分内容，不做 quoted-printable 解码（Tomcat 按字节取值）
 		part, err := reader.NextRawPart()
 		if errors.Is(err, io.EOF) {
@@ -96,16 +102,19 @@ func (f *multipartForm) read(reader *multipart.Reader) error {
 		if err != nil {
 			return err
 		}
-		if count >= multipartMaxParts || headerBytes(part) > multipartMaxHeaderBytes {
+		if headerBytes(part) > multipartMaxHeaderBytes {
 			return errMultipartLimit
 		}
-		_, params, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
-		if err != nil {
-			return err
+		name, filename, isFile, ok := formDataPart(part.Header.Get("Content-Disposition"))
+		if !ok || strings.HasPrefix(strings.ToLower(part.Header.Get("Content-Type")), "multipart/mixed") {
+			continue
 		}
-		name := params["name"]
+		if count >= multipartMaxParts {
+			return errMultipartLimit
+		}
+		count++
 		limited := io.LimitReader(part, multipartMaxItemBytes+1)
-		if filename, isFile := params["filename"]; isFile {
+		if isFile {
 			if err := f.saveFile(name, filename, limited); err != nil {
 				return err
 			}
