@@ -7,12 +7,13 @@ usage() {
 用法：e2e/rust/run.sh [选项]
 
 运行 Rust 服务的 HTTP E2E（首批只有 HTTP 用例，没有浏览器用例）。每次运行：
-  1. 在指定的 Docker context 新建一个专用 MySQL 容器，只绑定 127.0.0.1 的随机端口，
-     库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 初始化；
-  2. 在 127.0.0.1 的随机端口启动已构建的 yudao-server。连接串由本脚本构造，
-     不读取、不传递 YUDAO_DATABASE_URL 与 YUDAO_TEST_DATABASE_URL；
+  1. 在指定的 Docker context 新建专用的 MySQL 与 Redis 容器，只绑定 127.0.0.1 的随机端口，
+     库名、账号、密码随机生成，MySQL 用仓库根 sql/mysql/ruoyi-vue-pro.sql 初始化；
+  2. 用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）启动已构建的
+     yudao-server，监听 127.0.0.1:0，由服务自己取随机端口，脚本从服务日志读出实际地址；
+     不读取、不传递调用方的 YUDAO_*、RUST_LOG 与 YUDAO_TEST_* 连接串；
   3. 用 Python 标准库运行 e2e/rust/test_*.py，只通过 HTTP 访问服务，测试数据由用例写入；
-  4. 无论成功失败，停止本轮启动的服务，删除本轮创建的容器及其匿名卷。
+  4. 无论成功失败，停止本轮启动的服务，删除本轮创建的两个容器及其匿名卷。
 
 先构建服务：(cd rust && cargo build -p yudao-server)
 
@@ -20,12 +21,18 @@ usage() {
   --server-bin PATH       服务可执行文件，默认 rust/target/debug/yudao-server
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
+  --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
+  --server-env KEY=VALUE  追加给服务的环境变量（只允许 YUDAO_ 开头的非连接串配置），可重复
+  --rust-log FILTER       服务的日志级别，默认 info（不继承调用方的 RUST_LOG）
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
   -h, --help              显示本说明
 
+外置文件存储（可选）：调用方环境里的 E2E_FTP_URL、E2E_SFTP_URL、E2E_S3_URL 原样传给用例进程（不传给服务），
+  格式同 rust/crates/yudao-server/tests/file_storage.rs 文件头；未设置时对应用例跳过并注明原因。
+
 依赖：bash、docker、python3（3.9 及以上）。
 超时：MySQL 初始化 180 秒，服务启动 30 秒，超时即失败。
-日志：e2e/rust/target/runs/<run-id>/（server.log、mysql.log）。
+日志：e2e/rust/target/runs/<run-id>/（server.log、mysql.log、redis.log）。
 EOF
 }
 
@@ -35,6 +42,9 @@ INIT_SQL="$REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql"
 SERVER_BIN="$REPO_ROOT/rust/target/debug/yudao-server"
 DOCKER_CONTEXT_NAME="desktop-linux"
 MYSQL_IMAGE="mysql:8.4"
+REDIS_IMAGE="redis:7-alpine"
+SERVER_ENV=()
+SERVER_RUST_LOG="info"
 KEEP_LOGS=0
 MYSQL_TIMEOUT_SECONDS=180
 SERVER_TIMEOUT_SECONDS=30
@@ -44,6 +54,16 @@ while [[ $# -gt 0 ]]; do
     --server-bin) SERVER_BIN="${2:?--server-bin 需要参数}"; shift 2 ;;
     --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
+    --redis-image) REDIS_IMAGE="${2:?--redis-image 需要参数}"; shift 2 ;;
+    --server-env)
+      entry="${2:?--server-env 需要参数}"
+      case "$entry" in
+        YUDAO_DATABASE_URL=*|YUDAO_REDIS_URL=*|YUDAO_SERVER_ADDR=*|YUDAO_TEST_*) echo "--server-env 不允许覆盖连接配置：${entry%%=*}" >&2; exit 2 ;;
+        YUDAO_*=*) SERVER_ENV+=("$entry") ;;
+        *) echo "--server-env 只接受 YUDAO_ 开头的 KEY=VALUE：$entry" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
+    --rust-log) SERVER_RUST_LOG="${2:?--rust-log 需要参数}"; shift 2 ;;
     --keep-logs) KEEP_LOGS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
@@ -51,26 +71,18 @@ while [[ $# -gt 0 ]]; do
 done
 
 # 强隔离：本轮只使用自己构造的库连接
-unset YUDAO_DATABASE_URL YUDAO_TEST_DATABASE_URL
+unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL
 
 log() { printf '[e2e] %s\n' "$*" >&2; }
 fail() { log "失败：$*"; exit 1; }
 
-# 固定 Docker context，避免环境变量把命令发到其它节点
+# 固定 Docker context，避免环境变量把命令发到其它节点（DOCKER_CONFIG 也会改变 context 的来源）
 docker_cmd() {
-  env -u DOCKER_HOST -u DOCKER_CONTEXT -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH \
+  env -u DOCKER_HOST -u DOCKER_CONTEXT -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH -u DOCKER_CONFIG \
     docker --context "$DOCKER_CONTEXT_NAME" "$@"
 }
 
 rand_hex() { python3 -I -c 'import secrets, sys; print(secrets.token_hex(int(sys.argv[1])))' "$1"; }
-
-free_port() {
-  python3 -I -c 'import socket
-s = socket.socket()
-s.bind(("127.0.0.1", 0))
-print(s.getsockname()[1])
-s.close()'
-}
 
 # 不经代理请求本机服务，输出 HTTP 状态码；连不上输出 000
 http_status() {
@@ -106,11 +118,21 @@ DB_NAME="yudao_e2e_$(rand_hex 4)"
 DB_USER="e2e_$(rand_hex 4)"
 DB_PASSWORD="$(rand_hex 16)"
 CONTAINER_ID=""
+REDIS_CONTAINER_NAME="yudao-family-e2e-rust-redis-$RUN_HEX"
+REDIS_CONTAINER_ID=""
+REDIS_PASSWORD="$(rand_hex 16)"
 SERVER_PID=""
 SUCCEEDED=0
 
 mkdir -p "$RUN_DIR"
+chmod 700 "$RUN_DIR"
 ENV_FILE="$RUN_DIR/mysql.env"
+# Redis 密码写在只读挂载的配置文件里，不出现在容器命令行
+REDIS_CONF="$RUN_DIR/redis.conf"
+(
+  umask 022
+  printf 'requirepass %s\nsave ""\nappendonly no\n' "$REDIS_PASSWORD" >"$REDIS_CONF"
+)
 (
   umask 077
   {
@@ -151,7 +173,18 @@ cleanup() {
       log "警告：删除容器 $CONTAINER_NAME 失败，请手动处理"
     fi
   fi
-  rm -f "$ENV_FILE"
+  if [[ -z "$REDIS_CONTAINER_ID" ]]; then
+    REDIS_CONTAINER_ID="$(docker_cmd ps -aq --filter "name=^/${REDIS_CONTAINER_NAME}$" --filter "label=$RUN_LABEL" 2>/dev/null || true)"
+  fi
+  if [[ -n "$REDIS_CONTAINER_ID" ]]; then
+    docker_cmd logs "$REDIS_CONTAINER_ID" >"$RUN_DIR/redis.log" 2>&1 || true
+    if docker_cmd rm -f -v "$REDIS_CONTAINER_ID" >/dev/null; then
+      log "已删除容器 $REDIS_CONTAINER_NAME"
+    else
+      log "警告：删除容器 $REDIS_CONTAINER_NAME 失败，请手动处理"
+    fi
+  fi
+  rm -f "$ENV_FILE" "$REDIS_CONF"
   if [[ $status -eq 0 && $KEEP_LOGS -eq 0 ]]; then
     rm -rf "$RUN_DIR"
   else
@@ -193,19 +226,40 @@ MYSQL_VERSION="$( (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD
   mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e 'SELECT VERSION()') )"
 log "MySQL $MYSQL_VERSION 已就绪"
 
-APP_PORT="$(free_port)"
-BASE_URL="http://127.0.0.1:$APP_PORT"
-(
-  export YUDAO_DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$MYSQL_PORT/$DB_NAME"
-  export YUDAO_SERVER_ADDR="127.0.0.1:$APP_PORT"
-  export RUST_LOG="${RUST_LOG:-info}"
-  exec "$SERVER_BIN"
-) </dev/null >"$RUN_DIR/server.log" 2>&1 &
+REDIS_CONTAINER_ID="$(docker_cmd run -d \
+  --name "$REDIS_CONTAINER_NAME" --label "$RUN_LABEL" \
+  -p 127.0.0.1::6379 \
+  -v "$REDIS_CONF:/usr/local/etc/redis/redis.conf:ro" \
+  "$REDIS_IMAGE" redis-server /usr/local/etc/redis/redis.conf)"
+REDIS_PORT="$(docker_cmd port "$REDIS_CONTAINER_ID" 6379/tcp | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
+[[ -n "$REDIS_PORT" ]] || fail "取不到 Redis 映射端口"
+deadline=$((SECONDS + 30))
+until [[ "$( (export REDISCLI_AUTH="$REDIS_PASSWORD"; docker_cmd exec -e REDISCLI_AUTH "$REDIS_CONTAINER_ID" redis-cli ping) 2>/dev/null)" == "PONG" ]]; do
+  (( SECONDS < deadline )) || fail "Redis 在 30 秒内没有就绪"
+  sleep 0.5
+done
+REDIS_VERSION="$( (export REDISCLI_AUTH="$REDIS_PASSWORD"; docker_cmd exec -e REDISCLI_AUTH "$REDIS_CONTAINER_ID" redis-cli info server) | sed -n 's/^redis_version:\(.*\)\r*$/\1/p' | tr -d '\r')"
+log "Redis ${REDIS_VERSION} 已就绪，端口 127.0.0.1:${REDIS_PORT}"
+
+# 白名单环境：调用方的其它变量（YUDAO_*、RUST_LOG、代理等）不传给服务
+env -i \
+  PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$RUN_DIR" LANG="${LANG:-C.UTF-8}" \
+  YUDAO_DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$MYSQL_PORT/$DB_NAME" \
+  YUDAO_REDIS_URL="redis://:$REDIS_PASSWORD@127.0.0.1:$REDIS_PORT/0" \
+  YUDAO_SERVER_ADDR="127.0.0.1:0" \
+  RUST_LOG="$SERVER_RUST_LOG" \
+  "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}" \
+  "$SERVER_BIN" </dev/null >"$RUN_DIR/server.log" 2>&1 &
 SERVER_PID=$!
-log "服务 pid=$SERVER_PID 启动中，地址 $BASE_URL"
+log "服务 pid=$SERVER_PID 启动中，等待监听地址"
 
 deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
-until [[ "$(http_status "$BASE_URL/admin-api/system/tenant/get-id-by-name?name=")" == "200" ]]; do
+BASE_URL=""
+until [[ -n "$BASE_URL" && "$(http_status "$BASE_URL/admin-api/system/tenant/get-id-by-name?name=")" == "200" ]]; do
+  if [[ -z "$BASE_URL" ]]; then
+    APP_ADDR="$(sed -n 's/.*开始监听.*addr=\(127\.0\.0\.1:[0-9][0-9]*\).*/\1/p' "$RUN_DIR/server.log" | head -n 1)"
+    [[ -n "$APP_ADDR" ]] && BASE_URL="http://$APP_ADDR" && log "服务监听 $BASE_URL"
+  fi
   if ! kill -0 "$SERVER_PID" 2>/dev/null; then
     tail -n 30 "$RUN_DIR/server.log" >&2 || true
     fail "服务进程已退出"
@@ -218,15 +272,23 @@ until [[ "$(http_status "$BASE_URL/admin-api/system/tenant/get-id-by-name?name="
 done
 log "服务已就绪，开始运行用例"
 
+# 用例进程同样只拿白名单环境：PATH（docker、openssl、htpasswd）、HOME（docker context 配置）与 E2E_*
 (
-  export E2E_BASE_URL="$BASE_URL"
-  export E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME"
-  export E2E_MYSQL_CONTAINER="$CONTAINER_ID"
-  export E2E_MYSQL_DATABASE="$DB_NAME"
-  export E2E_MYSQL_USER="$DB_USER"
-  export E2E_MYSQL_PASSWORD="$DB_PASSWORD"
   cd -- "$E2E_DIR"
-  python3 -I -B -m unittest discover -s "$E2E_DIR" -p 'test_*.py' -v
+  env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \
+    E2E_BASE_URL="$BASE_URL" \
+    E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
+    E2E_MYSQL_CONTAINER="$CONTAINER_ID" \
+    E2E_MYSQL_DATABASE="$DB_NAME" \
+    E2E_MYSQL_USER="$DB_USER" \
+    E2E_MYSQL_PASSWORD="$DB_PASSWORD" \
+    E2E_REDIS_CONTAINER="$REDIS_CONTAINER_ID" \
+    E2E_REDIS_PASSWORD="$REDIS_PASSWORD" \
+    E2E_SERVER_ENV="${SERVER_ENV[*]+"${SERVER_ENV[*]}"}" \
+    E2E_FTP_URL="${E2E_FTP_URL:-}" \
+    E2E_SFTP_URL="${E2E_SFTP_URL:-}" \
+    E2E_S3_URL="${E2E_S3_URL:-}" \
+    python3 -I -B -m unittest discover -s "$E2E_DIR" -p 'test_*.py' -v
 )
 SUCCEEDED=1
-log "全部用例通过（MySQL ${MYSQL_VERSION}）"
+log "全部用例通过（MySQL ${MYSQL_VERSION}，Redis ${REDIS_VERSION}）"
