@@ -68,6 +68,10 @@ func cleanupMultipart(c *gin.Context) {
 }
 
 func parseMultipart(r *http.Request) *multipartForm {
+	// FileItemIteratorImpl#init：声明的长度超过整包上限时不解析，直接失败；长度未知（分块）时由下面的流式上限兜底
+	if r.ContentLength > multipartMaxRequestBytes {
+		return &multipartForm{err: errMultipartLimit}
+	}
 	r.Body = http.MaxBytesReader(nil, r.Body, multipartMaxRequestBytes)
 	form := &multipartForm{values: url.Values{}}
 	reader, err := r.MultipartReader()
