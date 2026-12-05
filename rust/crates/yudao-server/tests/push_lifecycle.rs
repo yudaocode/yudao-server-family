@@ -1,5 +1,5 @@
 //! WebSocket/SSE 长连接的鉴权与生命周期：刷新令牌建连（Java `getAccessToken` 的兜底）、两租户隔离、
-//! `clientId` 规则、登出或禁用后按校验间隔断开、SSE 超时结束，
+//! `clientId` 规则、登出或禁用后按校验间隔断开、SSE 超时结束、停机后拒绝新连接，
 //! 以及 SSE 关闭时公告推送静默成功、WebSocket 关闭时 SSE 照常可用。
 
 mod common;
@@ -313,6 +313,58 @@ async fn notice_push_over_disabled_sse_is_a_silent_success() {
         )
         .await;
     assert_eq!(body["code"], 501, "{body}");
+    fixture.cleanup(&app.db).await;
+}
+
+/// 停机（`SseMessageSender::shutdown`，server 收到停机信号时调用）：活动连接收到 `close: SHUTDOWN`
+/// （`reconnect=true`）后结束，之后的新连接 503、空响应体（Java `SseController#connect`）。
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
+async fn sse_shutdown_rejects_new_connections() {
+    let mut app = TestApp::new().await;
+    let options = yudao_server::AppOptions {
+        sse: SseConfig {
+            enable: true,
+            ..SseConfig::default()
+        },
+        ..yudao_server::AppOptions::default()
+    };
+    let addr = app.serve(options).await;
+    let sse = app.sse.clone().unwrap();
+    let fixture = Fixture::new("ssestop");
+    fixture.cleanup(&app.db).await;
+    let tenant = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    let admin = super_admin(&app, &fixture, tenant, "rustssestopit").await;
+
+    let mut active = SseClient::connect(addr, &admin.access, "").await;
+    assert!(
+        active.read_until("connected", 3000).await,
+        "{}",
+        active.buffer
+    );
+    assert_eq!(sse.shutdown(), 1);
+    let expected =
+        r#"data: {"reason":"SHUTDOWN","reconnect":true,"message":"服务端停机，请重连其它节点"}"#;
+    assert!(active.read_until(expected, 3000).await, "{}", active.buffer);
+    assert!(
+        active.read_until("\r\n0\r\n\r\n", 3000).await,
+        "{}",
+        active.buffer
+    );
+    let mut rejected = SseClient::connect(addr, &admin.access, "").await;
+    assert!(
+        rejected.read_until("content-length: 0", 3000).await,
+        "{}",
+        rejected.buffer
+    );
+    assert!(
+        rejected
+            .buffer
+            .starts_with("HTTP/1.1 503 Service Unavailable"),
+        "{}",
+        rejected.buffer
+    );
+    assert_eq!(sse.count(), 0);
     fixture.cleanup(&app.db).await;
 }
 

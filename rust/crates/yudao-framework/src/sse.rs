@@ -18,9 +18,12 @@
 //!   或不再属于同一用户时发送 `close: TOKEN_INVALID`。数据库暂时不可用时保留连接、记警告。
 //! - 连接满 [`SseConfig::emitter_timeout`]（Java `emitter-timeout` 默认 30 分钟）后结束，
 //!   由浏览器按 `retry` 重连并重新认证。
+//! - 停机（[`SseMessageSender::shutdown`]，server 收到停机信号时调用）：向全部连接发送
+//!   `close: SHUTDOWN`（`reconnect=true`）后结束，之后的新连接返回 503，活动连接不拖住优雅停机。
 
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::extract::{Query, State};
@@ -31,7 +34,6 @@ use axum::routing::{get, post};
 use axum::{Extension, Router};
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use tokio::sync::mpsc;
 
 use crate::connection::{
@@ -88,6 +90,8 @@ struct Inner {
     config: SseConfig,
     sessions: SessionTable<SseOut>,
     outbound: Outbound,
+    /// 已停机：不再接受新连接（Java `SseEmitterSessionManager#shutdown`）。
+    shutdown: AtomicBool,
 }
 
 /// SSE 的连接表与发送入口，server 建一份，注入各模块。
@@ -121,6 +125,7 @@ impl SseMessageSender {
                 config,
                 sessions: SessionTable::new("sse", "sse"),
                 outbound: Outbound::default(),
+                shutdown: AtomicBool::new(false),
             }),
         }
     }
@@ -226,11 +231,37 @@ impl SseMessageSender {
         })
     }
 
-    /// 登记一条连接；同一显式 `clientId` 的旧连接收到 `REPLACED` 关闭事件。
-    pub(crate) fn register(&self, who: Connection) -> (String, mpsc::Receiver<SseOut>) {
-        self.inner
+    /// 登记一条连接；同一显式 `clientId` 的旧连接收到 `REPLACED` 关闭事件。已停机时返回 `None`
+    /// （Java `SseEmitterSessionManager#register` 返回 false）。
+    pub(crate) fn register(&self, who: Connection) -> Option<(String, mpsc::Receiver<SseOut>)> {
+        if self.inner.shutdown.load(Ordering::SeqCst) {
+            return None;
+        }
+        let (id, rx) = self
+            .inner
             .sessions
-            .register(who, || SseOut::Close("REPLACED", false))
+            .register(who, || SseOut::Close("REPLACED", false));
+        // 登记期间已停机：`shutdown` 可能已清过表，撤回这次登记，避免残留
+        if self.inner.shutdown.load(Ordering::SeqCst) {
+            self.inner.sessions.remove(&id);
+            return None;
+        }
+        Some((id, rx))
+    }
+
+    /// 停机，对应 Java `SseHeartbeatScheduler#stop` → `SseEmitterSessionManager#shutdown`（先于 Web
+    /// 服务器的优雅停机执行）：之后的新连接返回 503，向全部连接发送 `close: SHUTDOWN`
+    /// （`reconnect=true`）后结束，返回关闭的连接数。可重复调用。
+    pub fn shutdown(&self) -> usize {
+        self.inner.shutdown.store(true, Ordering::SeqCst);
+        let closed = self
+            .inner
+            .sessions
+            .close_all(|| SseOut::Close("SHUTDOWN", true));
+        if closed > 0 {
+            tracing::info!(closed, "[shutdown] 已关闭 SSE 连接");
+        }
+        closed
     }
 }
 
@@ -266,7 +297,11 @@ async fn sse_connect(
         other => other,
     };
     let credential = Credential::new(security, &headers, &uri, &user);
-    let (connection_id, rx) = sender.register(connection(&user, client_id));
+    // Java：已停机时 `ResponseEntity.status(SERVICE_UNAVAILABLE).build()`，HTTP 503、空响应体
+    let Some((connection_id, rx)) = sender.register(connection(&user, client_id)) else {
+        tracing::warn!(user_id = user.id, "[sse_connect] 服务停机中，拒绝新连接");
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
     let config = &sender.inner.config;
     let connected = Connected {
         connection_id: connection_id.clone(),
@@ -319,16 +354,33 @@ impl Drop for SseState {
     }
 }
 
-fn close_event(reason: &str, reconnect: bool) -> Event {
+/// `close` 事件的 data，对应 Java `SseEventEncoder#encodeClose`：字段顺序 `reason`、`reconnect`、
+/// `message`，文案取 `SseCloseReasonEnum` 的描述（Vue3 `infra/sse` 页面直接展示 `message`）。
+fn close_data(reason: &str, reconnect: bool) -> String {
+    #[derive(Serialize)]
+    struct CloseData<'a> {
+        reason: &'a str,
+        reconnect: bool,
+        message: &'a str,
+    }
     let message = match reason {
-        "REPLACED" => "连接已被替换",
+        "REPLACED" => "同一客户端重新连接，旧连接被替换",
         "CLIENT_CLOSE" => "客户端主动关闭",
-        "SHUTDOWN" => "服务关闭",
-        _ => "令牌已失效",
+        "SHUTDOWN" => "服务端停机，请重连其它节点",
+        _ => "访问令牌已失效，请重新登录",
     };
+    serde_json::to_string(&CloseData {
+        reason,
+        reconnect,
+        message,
+    })
+    .unwrap_or_default()
+}
+
+fn close_event(reason: &str, reconnect: bool) -> Event {
     Event::default()
         .event("close")
-        .data(json!({"reason": reason, "reconnect": reconnect, "message": message}).to_string())
+        .data(close_data(reason, reconnect))
 }
 
 fn sse_stream(
@@ -446,7 +498,7 @@ mod tests {
     #[test]
     fn bus_message_targets_connection() {
         let sender = enabled();
-        let (sse_id, mut sse) = sender.register(who(1, 10));
+        let (sse_id, mut sse) = sender.register(who(1, 10)).unwrap();
         let to_sse = BusMessage {
             target_id: Some(sse_id),
             user_type: None,
@@ -473,7 +525,7 @@ mod tests {
         assert!(bus.send(2, None, 1, "t", "{}".into()).await.is_err());
 
         let local = enabled();
-        let (_, mut rx) = local.register(who(1, 1));
+        let (_, mut rx) = local.register(who(1, 1)).unwrap();
         let event_id = local.send(2, None, 1, "t", "{}".into()).await.unwrap();
         assert_eq!(event_id.map(|id| id.len()), Some(32));
         assert!(matches!(rx.try_recv(), Ok(SseOut::Event(_))));
@@ -489,22 +541,74 @@ mod tests {
     fn connections_without_client_id_coexist() {
         let sender = enabled();
         let anonymous = who(1, 1);
-        let (_, mut first) = sender.register(anonymous.clone());
-        let (_, mut second) = sender.register(anonymous.clone());
+        let (_, mut first) = sender.register(anonymous.clone()).unwrap();
+        let (_, mut second) = sender.register(anonymous.clone()).unwrap();
         let named = Connection {
             client_id: Some("tab-1".into()),
             ..anonymous
         };
-        let (_, mut third) = sender.register(named.clone());
+        let (_, mut third) = sender.register(named.clone()).unwrap();
         assert!(first.try_recv().is_err());
         assert!(second.try_recv().is_err());
         assert_eq!(sender.count(), 3);
-        let (_, _fourth) = sender.register(named);
+        let (_, _fourth) = sender.register(named).unwrap();
         assert!(matches!(
             third.try_recv(),
             Ok(SseOut::Close("REPLACED", false))
         ));
         assert!(first.try_recv().is_err());
         assert_eq!(sender.count(), 3);
+    }
+
+    /// `close` 事件的 data 与 Java `SseEventEncoder#encodeClose` 逐字节一致（字段顺序、
+    /// `SseCloseReasonEnum` 的 reconnect 与描述）。
+    #[test]
+    fn close_data_matches_java() {
+        let cases = [
+            (
+                "REPLACED",
+                false,
+                r#"{"reason":"REPLACED","reconnect":false,"message":"同一客户端重新连接，旧连接被替换"}"#,
+            ),
+            (
+                "CLIENT_CLOSE",
+                false,
+                r#"{"reason":"CLIENT_CLOSE","reconnect":false,"message":"客户端主动关闭"}"#,
+            ),
+            (
+                "SHUTDOWN",
+                true,
+                r#"{"reason":"SHUTDOWN","reconnect":true,"message":"服务端停机，请重连其它节点"}"#,
+            ),
+            (
+                "TOKEN_INVALID",
+                false,
+                r#"{"reason":"TOKEN_INVALID","reconnect":false,"message":"访问令牌已失效，请重新登录"}"#,
+            ),
+        ];
+        for (reason, reconnect, expected) in cases {
+            assert_eq!(close_data(reason, reconnect), expected);
+        }
+    }
+
+    /// 停机：全部连接收到 `SHUTDOWN`（reconnect=true）并移出连接表，之后不再登记新连接。
+    #[test]
+    fn shutdown_closes_all_and_rejects_new_connections() {
+        let sender = enabled();
+        let (_, mut first) = sender.register(who(1, 1)).unwrap();
+        let (_, mut second) = sender.register(who(2, 2)).unwrap();
+        assert_eq!(sender.shutdown(), 2);
+        assert_eq!(sender.count(), 0);
+        for rx in [&mut first, &mut second] {
+            assert!(matches!(rx.try_recv(), Ok(SseOut::Close("SHUTDOWN", true))));
+            // 发送端已随连接表移除，处理完关闭事件后连接结束
+            assert!(matches!(
+                rx.try_recv(),
+                Err(mpsc::error::TryRecvError::Disconnected)
+            ));
+        }
+        assert!(sender.register(who(1, 1)).is_none());
+        assert_eq!(sender.count(), 0);
+        assert_eq!(sender.shutdown(), 0);
     }
 }

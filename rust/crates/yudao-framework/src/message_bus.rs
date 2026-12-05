@@ -989,7 +989,7 @@ mod tests {
         let (_, mut on_b) = b.register(who(1, 1));
         let (_, mut on_a) = a.register(who(3, 1));
         let (_, mut other_tenant) = a.register(who(2, 2));
-        let (_, mut sse_on_b) = sse_b.register(who(1, 1));
+        let (_, mut sse_on_b) = sse_b.register(who(1, 1)).unwrap();
 
         #[cfg(feature = "mq-rocketmq")]
         if warm_up {

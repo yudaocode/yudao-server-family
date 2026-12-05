@@ -56,12 +56,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.scheduler.start().await?;
     let listener = TcpListener::bind(config.server_addr).await?;
     tracing::info!(addr = %listener.local_addr()?, "开始监听");
+    let sse = app.sse.clone();
     axum::serve(
         listener,
         app.router
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        // 先结束 SSE 长连接再等进行中的请求（Java `SseHeartbeatScheduler#stop` 先于 Web 服务器停机）
+        sse.shutdown();
+    })
     .await?;
     Ok(())
 }
