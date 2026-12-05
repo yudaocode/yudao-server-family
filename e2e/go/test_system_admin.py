@@ -314,12 +314,17 @@ class TenantAdminTest(unittest.TestCase):
                   "packageId": package_id, "expireTime": 4070908800000, "accountCount": 0,
                   "username": username, "password": "pass1234"}
 
-        # 配额为 0：创建管理员失败，租户、角色、用户整体回滚
+        # 配额为 0：创建管理员失败，租户、角色、用户整体回滚，也不写角色、用户的成功日志
+        last_role = count("SELECT COALESCE(MAX(id), 0) FROM system_role;")
+        last_log = count("SELECT COALESCE(MAX(id), 0) FROM system_operate_log;")
         self.assertEqual(api("POST", "/system/tenant/create", tenant, tenant_id=root_tenant),
                          error(1002003008, "创建用户失败，原因：超过租户最大租户配额(0)！"))
         self.assertEqual(run_sql(f"SELECT COUNT(*) FROM system_tenant WHERE name = {sql_string(name)};"), [["0"]])
         self.assertEqual(run_sql(f"SELECT COUNT(*) FROM system_users WHERE username = {sql_string(username)};"),
                          [["0"]])
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_role WHERE id > {last_role};"), 0)
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_operate_log WHERE id > {last_log} "
+                               "AND type IN ('SYSTEM 角色', 'SYSTEM 用户');"), 0)
 
         body = api("POST", "/system/tenant/create", {**tenant, "accountCount": 5}, tenant_id=root_tenant)
         self.assertEqual(body["code"], 0, body)
@@ -510,6 +515,84 @@ SYSTEM_ERROR = {"code": 500, "msg": "系统异常", "data": None}
 
 def count(sql):
     return int(run_sql(sql)[0][0])
+
+
+class TwoTenantTest(unittest.TestCase):
+    """部门、岗位、用户岗位、操作日志按租户隔离：另一个租户的数据在当前租户读不到、改不到，唯一性校验也只在租户内。"""
+    maxDiff = None
+
+    def setUp(self):
+        self.tenant_id = root_admin()["tenant_id"]
+        self.other = create_tenant("e2e-two-" + tag())
+        self.suffix = tag()
+
+    def call(self, method, path, body=None, **query):
+        return api(method, path, body, tenant_id=self.tenant_id, query=query or None)
+
+    def test_dept(self):
+        name = "跨租户部门" + self.suffix
+        foreign = create_dept(self.other, name)
+        self.assertEqual(self.call("GET", "/system/dept/get", id=foreign), ok(None))
+        self.assertEqual(self.call("GET", "/system/dept/list", name=name), ok([]))
+        self.assertEqual(self.call("PUT", "/system/dept/update", {"id": foreign, "name": "改", "sort": 1, "status": 0}),
+                         error(1002004002, "当前部门不存在"))
+        self.assertEqual(self.call("DELETE", "/system/dept/delete", id=foreign), error(1002004002, "当前部门不存在"))
+        # 同名部门只在本租户内判重
+        own = self.call("POST", "/system/dept/create", {"name": name, "sort": 1, "status": 0})
+        self.assertEqual(own["code"], 0, own)
+        self.assertEqual([item["id"] for item in self.call("GET", "/system/dept/list", name=name)["data"]], [own["data"]])
+        self.assertEqual(run_sql(f"SELECT name, deleted + 0 FROM system_dept WHERE id = {foreign};"), [[name, "0"]])
+
+    def test_post_and_user_post(self):
+        name, code = "跨租户岗位" + self.suffix, "two" + self.suffix
+        foreign = run_sql("INSERT INTO system_post (code, name, sort, status, tenant_id) VALUES "
+                          f"({sql_string(code)}, {sql_string(name)}, 0, 0, {self.other}); SELECT LAST_INSERT_ID();")[-1][0]
+        self.assertEqual(self.call("GET", "/system/post/get", id=foreign), ok(None))
+        self.assertEqual(self.call("GET", "/system/post/page", pageNo=1, pageSize=10, name=name), ok({"list": [], "total": 0}))
+        self.assertNotIn(int(foreign), [item["id"] for item in self.call("GET", "/system/post/simple-list")["data"]])
+        self.assertEqual(self.call("PUT", "/system/post/update", {"id": foreign, "name": "改", "code": "c" + self.suffix,
+                                                                  "sort": 0, "status": 0}),
+                         error(1002005000, "当前岗位不存在"))
+        self.assertEqual(self.call("DELETE", "/system/post/delete", id=foreign), error(1002005000, "当前岗位不存在"))
+        # 同名、同编码的岗位只在本租户内判重
+        own = self.call("POST", "/system/post/create", {"name": name, "code": code, "sort": 0, "status": 0})
+        self.assertEqual(own["code"], 0, own)
+        own = own["data"]
+
+        # 用户岗位：别的租户的岗位不能分配；更新、删除用户只动本租户的 system_user_post
+        username = "e2etwo" + self.suffix
+        user = {"username": username, "nickname": "n", "password": "pass1234", "postIds": [int(foreign)]}
+        self.assertEqual(self.call("POST", "/system/user/create", user), error(1002005000, "当前岗位不存在"))
+        user_id = self.call("POST", "/system/user/create", {**user, "postIds": [own]})["data"]
+        run_sql(f"INSERT INTO system_user_post (user_id, post_id, tenant_id) VALUES ({user_id}, {foreign}, {self.other});")
+
+        def user_posts():
+            return run_sql(f"SELECT post_id, tenant_id FROM system_user_post WHERE user_id = {user_id} "
+                           "AND deleted = b'0' ORDER BY id;")
+
+        self.assertEqual(user_posts(), [[str(own), str(self.tenant_id)], [str(foreign), str(self.other)]])
+        detail = self.call("GET", "/system/user/get", id=user_id)["data"]
+        update = {key: detail[key] for key in ("id", "username", "nickname", "remark", "deptId", "email", "mobile",
+                                               "sex", "avatar")}
+        self.assertEqual(self.call("PUT", "/system/user/update", {**update, "postIds": []}), ok(True))
+        self.assertEqual(user_posts(), [[str(foreign), str(self.other)]])
+        self.assertEqual(self.call("DELETE", "/system/user/delete", id=user_id), ok(True))
+        self.assertEqual(user_posts(), [[str(foreign), str(self.other)]])
+
+    def test_operate_log(self):
+        def insert_log(tenant_id, biz_id):
+            return run_sql("INSERT INTO system_operate_log (user_id, type, sub_type, biz_id, action, tenant_id) VALUES "
+                           f"(1, 'e2e 跨租户', '查询', {biz_id}, 'e2e', {tenant_id}); SELECT LAST_INSERT_ID();")[-1][0]
+
+        foreign_biz, own_biz = 9_000_000_000 + secrets.randbelow(10 ** 9), 8_000_000_000 + secrets.randbelow(10 ** 9)
+        foreign = insert_log(self.other, foreign_biz)
+        own = insert_log(self.tenant_id, own_biz)
+        self.assertEqual(self.call("GET", "/system/operate-log/get", id=foreign), ok(None))
+        self.assertEqual(self.call("GET", "/system/operate-log/get", id=own)["data"]["bizId"], own_biz)
+        self.assertEqual(self.call("GET", "/system/operate-log/page", pageNo=1, pageSize=10, bizId=foreign_biz),
+                         ok({"list": [], "total": 0}))
+        page = self.call("GET", "/system/operate-log/page", pageNo=1, pageSize=10, bizId=own_biz)["data"]
+        self.assertEqual(([item["id"] for item in page["list"]], page["total"]), ([int(own)], 1))
 
 
 class WireTest(unittest.TestCase):
