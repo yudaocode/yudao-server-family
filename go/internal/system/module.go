@@ -1,0 +1,91 @@
+// Package system 系统管理模块的装配：构造各功能的 service 与 handler、登记路由，并实现 framework 反向调用的
+// 认证、授权与租户校验（security.Backend）。
+package system
+
+import (
+	"context"
+
+	goredis "github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
+
+	"yudao-server-family/go/internal/framework/captcha"
+	"yudao-server-family/go/internal/framework/security"
+	"yudao-server-family/go/internal/framework/tenant"
+	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system/auth"
+	captchaapi "yudao-server-family/go/internal/system/captcha"
+	"yudao-server-family/go/internal/system/logger/loginlog"
+	"yudao-server-family/go/internal/system/model"
+	"yudao-server-family/go/internal/system/oauth2/client"
+	"yudao-server-family/go/internal/system/oauth2/token"
+	"yudao-server-family/go/internal/system/permission"
+	tenantapi "yudao-server-family/go/internal/system/tenant"
+	"yudao-server-family/go/internal/system/user"
+)
+
+// Config system 模块的配置。
+type Config struct {
+	// CaptchaEnable yudao.captcha.enable，默认 true。
+	CaptchaEnable bool
+}
+
+// Module system 模块。
+type Module struct {
+	tenants     *tenantapi.Service
+	tokens      *token.Service
+	permissions *permission.Service
+	handlers    []interface{ Register(web.RouteGroup) }
+}
+
+// New 装配 system 模块。
+func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Config) *Module {
+	tenants := tenantapi.NewService(gdb)
+	users := user.NewService(gdb)
+	clients := client.NewService(gdb)
+	tokens := token.NewService(gdb, redis, users, clients)
+	permissions := permission.NewService(gdb)
+	loginLogs := loginlog.NewService(gdb)
+	authService := auth.NewService(users, tokens, loginLogs, permissions, engine, config.CaptchaEnable)
+	return &Module{
+		tenants:     tenants,
+		tokens:      tokens,
+		permissions: permissions,
+		handlers: []interface{ Register(web.RouteGroup) }{
+			auth.NewHandler(authService),
+			captchaapi.NewHandler(engine),
+			tenantapi.NewHandler(tenants),
+		},
+	}
+}
+
+// RequiredColumns 启动时只读检查的表和列。
+func RequiredColumns() map[string][]string {
+	return model.RequiredColumns()
+}
+
+// Register 登记 system 的全部路由。
+func (m *Module) Register(routes web.RouteGroup) {
+	for _, handler := range m.handlers {
+		handler.Register(routes)
+	}
+}
+
+// SecurityBackend framework 需要的认证、授权与租户校验能力。
+func (m *Module) SecurityBackend() security.Backend {
+	return backend{m}
+}
+
+type backend struct{ m *Module }
+
+func (b backend) CheckAccessToken(ctx context.Context, accessToken string) (*security.LoginUser, error) {
+	return b.m.tokens.CheckAccessToken(ctx, accessToken)
+}
+
+// HasAnyPermissions 角色与授权都在给定租户内判定（守卫传入当前租户；越权访问其它租户的请求已被拦截）。
+func (b backend) HasAnyPermissions(ctx context.Context, user *security.LoginUser, tenantID int64, permissions ...string) (bool, error) {
+	return b.m.permissions.HasAnyPermissions(ctx, tenant.Of(tenantID), user.ID, permissions...)
+}
+
+func (b backend) ValidTenant(ctx context.Context, tenantID int64) error {
+	return b.m.tenants.ValidTenant(ctx, tenantID)
+}

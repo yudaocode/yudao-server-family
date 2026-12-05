@@ -1,0 +1,270 @@
+// Package auth 管理端认证，对应 Java AuthController 与 AdminAuthServiceImpl。
+//
+// 登录流程不在事务里：每一步的登录日志立即落库，后续失败也保留（与 Java 一致）。
+package auth
+
+import (
+	"cmp"
+	"context"
+	"log/slog"
+	"slices"
+
+	"yudao-server-family/go/internal/framework/captcha"
+	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/security"
+	"yudao-server-family/go/internal/framework/tenant"
+	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system/enums"
+	"yudao-server-family/go/internal/system/logger/loginlog"
+	"yudao-server-family/go/internal/system/model"
+	"yudao-server-family/go/internal/system/oauth2/token"
+	"yudao-server-family/go/internal/system/permission"
+	"yudao-server-family/go/internal/system/user"
+)
+
+// Client 请求方信息，写登录日志用。
+type Client struct {
+	IP        string
+	UserAgent string
+}
+
+// Service 认证服务。
+type Service struct {
+	users         *user.Service
+	tokens        *token.Service
+	loginLogs     *loginlog.Service
+	permissions   *permission.Service
+	captcha       *captcha.Engine
+	captchaEnable bool
+}
+
+// NewService 构造认证服务。captchaEnable 对应 yudao.captcha.enable。
+func NewService(users *user.Service, tokens *token.Service, loginLogs *loginlog.Service, permissions *permission.Service,
+	engine *captcha.Engine, captchaEnable bool) *Service {
+	return &Service{users: users, tokens: tokens, loginLogs: loginLogs, permissions: permissions, captcha: engine, captchaEnable: captchaEnable}
+}
+
+func (s *Service) createLoginLog(ctx context.Context, scope tenant.Scope, client Client, userID *int64, userType int, username string, logType int64, result int) error {
+	err := s.loginLogs.CreateLoginLog(ctx, scope, loginlog.CreateReq{
+		LogType: logType, UserID: userID, UserType: userType, Username: username,
+		Result: result, UserIP: client.IP, UserAgent: client.UserAgent,
+	})
+	if err != nil {
+		return err
+	}
+	if userID != nil && result == enums.LoginResultSuccess && logType != enums.LoginLogTypeLogout {
+		return s.users.UpdateUserLogin(ctx, scope, *userID, client.IP)
+	}
+	return nil
+}
+
+// Login AdminAuthServiceImpl#login：验证码 → 账号密码 → 状态 → 记录日志并创建令牌。
+func (s *Service) Login(ctx context.Context, scope tenant.Scope, client Client, req *AuthLoginReqVO) (*AuthLoginRespVO, error) {
+	if err := s.validateCaptcha(ctx, scope, client, req); err != nil {
+		return nil, err
+	}
+	found, err := s.authenticate(ctx, scope, client, req.Username, req.Password)
+	if err != nil {
+		return nil, err
+	}
+	if req.SocialType != nil {
+		// 登录时绑定社交用户：社交登录不在本阶段范围（go/AGENTS.md「与 Java 的差异」）
+		return nil, exception.New(exception.NotImplemented)
+	}
+	return s.createTokenAfterLoginSuccess(ctx, scope, client, found, req.Username, enums.LoginLogTypeUsername)
+}
+
+// validateCaptcha 开启验证码时先按 CodeEnableGroup 校验非空，再做二次校验；不通过时记 CAPTCHA_CODE_ERROR 日志。
+func (s *Service) validateCaptcha(ctx context.Context, scope tenant.Scope, client Client, req *AuthLoginReqVO) error {
+	if !s.captchaEnable {
+		return nil
+	}
+	if req.CaptchaVerification == nil || *req.CaptchaVerification == "" {
+		return exception.InvalidParam("验证码不能为空")
+	}
+	message, passed, err := s.captcha.Verification(ctx, *req.CaptchaVerification)
+	if err != nil {
+		return err
+	}
+	if passed {
+		return nil
+	}
+	if err := s.createLoginLog(ctx, scope, client, nil, security.UserTypeAdmin, req.Username, enums.LoginLogTypeUsername, enums.LoginResultCaptchaCodeError); err != nil {
+		return err
+	}
+	return exception.New(enums.AuthLoginCaptchaCodeError, message)
+}
+
+// authenticate AdminAuthServiceImpl#authenticate。
+func (s *Service) authenticate(ctx context.Context, scope tenant.Scope, client Client, username, password string) (*model.AdminUser, error) {
+	found, err := s.users.GetUserByUsername(ctx, scope, username)
+	if err != nil {
+		return nil, err
+	}
+	if found == nil {
+		if err := s.createLoginLog(ctx, scope, client, nil, security.UserTypeAdmin, username, enums.LoginLogTypeUsername, enums.LoginResultBadCredentials); err != nil {
+			return nil, err
+		}
+		return nil, exception.New(enums.AuthLoginBadCredentials)
+	}
+	if !s.users.IsPasswordMatch(password, found.Password) {
+		if err := s.createLoginLog(ctx, scope, client, &found.ID, security.UserTypeAdmin, username, enums.LoginLogTypeUsername, enums.LoginResultBadCredentials); err != nil {
+			return nil, err
+		}
+		return nil, exception.New(enums.AuthLoginBadCredentials)
+	}
+	if err := s.validateUserStatus(ctx, scope, client, found, username, enums.LoginLogTypeUsername); err != nil {
+		return nil, err
+	}
+	return found, nil
+}
+
+func (s *Service) validateUserStatus(ctx context.Context, scope tenant.Scope, client Client, found *model.AdminUser, username string, logType int64) error {
+	if found.Status != enums.StatusDisable {
+		return nil
+	}
+	if err := s.createLoginLog(ctx, scope, client, &found.ID, security.UserTypeAdmin, username, logType, enums.LoginResultUserDisabled); err != nil {
+		return err
+	}
+	return exception.New(enums.AuthLoginUserDisabled)
+}
+
+func (s *Service) createTokenAfterLoginSuccess(ctx context.Context, scope tenant.Scope, client Client, found *model.AdminUser, username string, logType int64) (*AuthLoginRespVO, error) {
+	if err := s.validateUserStatus(ctx, scope, client, found, username, logType); err != nil {
+		return nil, err
+	}
+	if err := s.createLoginLog(ctx, scope, client, &found.ID, security.UserTypeAdmin, username, logType, enums.LoginResultSuccess); err != nil {
+		return nil, err
+	}
+	created, err := s.tokens.CreateAccessToken(ctx, scope, found.ID, security.UserTypeAdmin, enums.OAuth2ClientIDDefault)
+	if err != nil {
+		return nil, err
+	}
+	return loginResp(created), nil
+}
+
+func loginResp(created *model.OAuth2AccessToken) *AuthLoginRespVO {
+	return &AuthLoginRespVO{
+		UserID: web.Long(created.UserID), AccessToken: created.AccessToken,
+		RefreshToken: created.RefreshToken, ExpiresTime: web.Time(created.ExpiresTime),
+	}
+}
+
+// RefreshToken AdminAuthServiceImpl#refreshToken。
+func (s *Service) RefreshToken(ctx context.Context, scope tenant.Scope, refreshToken string) (*AuthLoginRespVO, error) {
+	created, err := s.tokens.RefreshAccessToken(ctx, scope, refreshToken, enums.OAuth2ClientIDDefault)
+	if err != nil {
+		return nil, err
+	}
+	return loginResp(created), nil
+}
+
+// Logout AdminAuthServiceImpl#logout：令牌不存在时什么都不做；删除成功后记录登出日志。
+func (s *Service) Logout(ctx context.Context, scope tenant.Scope, client Client, accessToken string) error {
+	removed, err := s.tokens.RemoveAccessToken(ctx, scope, accessToken)
+	if err != nil || removed == nil {
+		return err
+	}
+	username := ""
+	if removed.UserType == security.UserTypeAdmin {
+		found, err := s.users.GetUser(ctx, nil, scope, removed.UserID)
+		if err != nil {
+			return err
+		}
+		if found != nil {
+			username = found.Username
+		}
+	}
+	return s.createLoginLog(ctx, scope, client, &removed.UserID, removed.UserType, username, enums.LoginLogTypeLogout, enums.LoginResultSuccess)
+}
+
+// GetPermissionInfo AuthController#getPermissionInfo（@DataPermission(enable = false)）。用户不存在时返回 nil。
+func (s *Service) GetPermissionInfo(ctx context.Context, scope tenant.Scope, userID int64) (*AuthPermissionInfoRespVO, error) {
+	found, err := s.users.GetUser(ctx, nil, scope, userID)
+	if err != nil || found == nil {
+		return nil, err
+	}
+	result := &AuthPermissionInfoRespVO{User: userVO(found), Roles: []string{}, Permissions: []string{}, Menus: []MenuVO{}}
+	roleIDs, err := s.permissions.GetUserRoleIDListByUserID(ctx, scope, userID)
+	if err != nil || len(roleIDs) == 0 {
+		return result, err
+	}
+	roles, err := s.permissions.GetRoleList(ctx, scope, roleIDs)
+	if err != nil {
+		return nil, err
+	}
+	roles = permission.EnableRoles(roles)
+	menuIDs, err := s.permissions.GetRoleMenuListByRoleID(ctx, scope, roles)
+	if err != nil {
+		return nil, err
+	}
+	menus, err := s.permissions.GetMenuList(ctx, menuIDs)
+	if err != nil {
+		return nil, err
+	}
+	menus = permission.FilterDisableMenus(menus)
+	result.Roles = distinct(roles, func(role model.Role) string { return role.Code })
+	result.Permissions = distinct(menus, func(menu model.Menu) string { return menu.Permission })
+	result.Menus = buildMenuTree(menus)
+	return result, nil
+}
+
+func userVO(found *model.AdminUser) UserVO {
+	return UserVO{
+		ID: web.Long(found.ID), Nickname: found.Nickname, Avatar: found.Avatar,
+		DeptID: web.LongPtr(found.DeptID), Username: found.Username, Email: found.Email,
+	}
+}
+
+// distinct Java convertSet（HashSet，无序）：这里按首次出现顺序去重。
+func distinct[T any](items []T, key func(T) string) []string {
+	seen := map[string]bool{}
+	result := []string{}
+	for _, item := range items {
+		value := key(item)
+		if !seen[value] {
+			seen[value] = true
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+// buildMenuTree AuthConvert#buildMenuTree：去掉按钮，按 sort 稳定排序，挂到父节点下；找不到父节点的丢弃。
+func buildMenuTree(menus []model.Menu) []MenuVO {
+	menus = slices.DeleteFunc(slices.Clone(menus), func(menu model.Menu) bool { return menu.Type == enums.MenuTypeButton })
+	slices.SortStableFunc(menus, func(a, b model.Menu) int { return cmp.Compare(a.Sort, b.Sort) })
+	ids := make(map[int64]bool, len(menus))
+	for _, menu := range menus {
+		ids[menu.ID] = true
+	}
+	for _, menu := range menus {
+		if menu.ParentID != enums.MenuIDRoot && !ids[menu.ParentID] {
+			slog.Info("[buildRouterTree] 找不到父资源", "id", menu.ID, "parentId", menu.ParentID)
+		}
+	}
+	var childrenOf func(parent int64, depth int) []MenuVO
+	childrenOf = func(parent int64, depth int) []MenuVO {
+		var result []MenuVO
+		for _, menu := range menus {
+			if menu.ParentID != parent || menu.ID == parent {
+				continue
+			}
+			node := MenuVO{
+				ID: web.Long(menu.ID), ParentID: web.Long(menu.ParentID), Name: menu.Name, Path: menu.Path,
+				Component: menu.Component, ComponentName: menu.ComponentName, Icon: menu.Icon,
+				Visible: bool(menu.Visible), KeepAlive: bool(menu.KeepAlive), AlwaysShow: bool(menu.AlwaysShow),
+			}
+			if depth < len(menus) {
+				node.Children = childrenOf(menu.ID, depth+1)
+			}
+			result = append(result, node)
+		}
+		return result
+	}
+	tree := childrenOf(enums.MenuIDRoot, 0)
+	if tree == nil {
+		return []MenuVO{}
+	}
+	return tree
+}
