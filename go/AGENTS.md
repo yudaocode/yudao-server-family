@@ -83,9 +83,9 @@ internal/system/permission/
 - **集合字段里的 null 成员**（`[null, 1]`，以及按标量规则得到 null 的成员，如 `Long` 成员收到 `""`）：Java 把 null 留在集合里，各接口的结果不同（已按源码逐个核对），Go 解析时先去掉 null，再按字段的 `nulls` 标签处理（`web.DecodeJSON`）：
   - `nulls:"drop"`：Java 使用前就过滤掉的，直接丢弃（`PermissionAssignRoleMenuReqVO.menuIds`，按租户菜单 `removeIf`）。
   - `nulls:"布尔字段名"`：丢弃并置位同一结构体里的 `json:"-"` 布尔字段，由 service 在 Java 出错的那一步报同样的错误（`UserSaveReqVO.postIds` 报岗位不存在；`PermissionAssignUserRoleReqVO.roleIds` 按系统异常、整体回滚）。
-  - 没有标签：按系统异常拒绝。Java 会把 null 原样写进 JSON 列（套餐 `menuIds`、`dataScopeDeptIds`、租户 `websites`），Go 不保存 null 成员（第 13 节）。新增集合字段时按 Java 的实际用法选其中一种。
+  - 没有标签：按系统异常拒绝，Go 不保存 null 成员（第 13 节）。Java 会把 null 写进库：套餐 `menuIds`、角色 `dataScopeDeptIds` 是 JSON 列（JacksonTypeHandler，写成 `[null]`）；租户 `websites` 不是 JSON，是 `StringListTypeHandler` 的逗号分隔文本列（`CollUtil.join`，null 成员拼成文本 `null`，读回按 `StrUtil.splitTrim` 拆分；源码推断，未实跑）。新增集合字段时按 Java 的实际用法选其中一种。
   - 整个字段为 `null` 时结果为 nil，与 `[]` 区分（例如套餐菜单比较按 `CollUtil.isEqualList`，null 与空集合不相等）。
-- `@RequestParam` 的类型错误按 Spring 6.2.19 `MethodArgumentTypeMismatchException` 的文案（已实跑）：`请求参数类型错误:Method parameter '参数名': Failed to convert value of type '源类型' to required type '目标类型'; 细节`。单值的源类型是 `java.lang.String`，同名参数出现多次时是 `java.lang.String[]`；`Long` 按 Spring `NumberUtils.parseNumber`（`0x`、`0X`、`#` 前缀按十六进制，细节如 `For input string: "1g" under radix 16`、`Sign character in wrong position`；其余按 `Long.valueOf`，细节 `For input string: "原值"`），多值时第一个就失败的细节是逗号拼接后的整串；`List<Long>` 单值时细节用去掉全部空白的整串、多值时用失败的那个元素；`Boolean` 的细节是 `Invalid boolean value [原值]`。`web.IDs` 返回 `web.LongList`：`ids=1,,2` 的空成员 Spring 转成 null 留在列表里，`NullAt` 记第一个 null 的位置，各删除接口按 Java 逐个处理到 null 时的结果实现（部门受限数据范围报「部门(null)不在数据权限范围内」、全部范围时忽略；角色、租户报不存在；菜单、用户按系统异常整体回滚；岗位、字典、套餐忽略）。
+- `@RequestParam` 的类型错误按 Spring 6.2.19 `MethodArgumentTypeMismatchException` 的文案（已实跑）：`请求参数类型错误:Method parameter '参数名': Failed to convert value of type '源类型' to required type '目标类型'; 细节`。单值的源类型是 `java.lang.String`，同名参数出现多次时是 `java.lang.String[]`；`Long` 按 Spring `NumberUtils.parseNumber`（`0x`、`0X`、`#` 前缀按十六进制，细节如 `For input string: "1g" under radix 16`、`Sign character in wrong position`；其余按 `Long.valueOf`，细节 `For input string: "原值"`），多值时第一个就失败的细节是逗号拼接后的整串；`List<Long>` 单值时细节用去掉全部空白的整串、多值时用失败的那个元素；`Boolean` 的细节是 `Invalid boolean value [原值]`。`web.IDs` 返回 `web.LongList`：`ids=1,,2` 的空成员 Spring 转成 null 留在列表里，`NullAt` 记第一个 null 的位置，各删除接口按 Java 逐个处理到 null 时的结果实现（部门受限数据范围报「部门(null)不在数据权限范围内」、全部范围时忽略；角色、租户报不存在；菜单、用户按系统异常整体回滚；岗位、字典、套餐忽略）。单个空值 `ids=` 是空集合（`LongList.Empty`，Spring 6.2.19 实跑：`StringUtils.commaDelimitedListToStringArray` 对空串返回零个成员），与缺参（「请求参数缺失:ids」）、`ids=,`（两个 null 成员）分开：只调 `deleteByIds` 的批删对空集合直接返回 0，不写入也成功；Java 先 `selectByIds` 的接口（字典类型、参数配置的批删）对空集合生成 `IN ()`，按系统异常返回（`web.ErrSelectByIDsEmpty`）。
 - `@URL` 按 `java.net.URL` 的构造规则判断（`web.javaURLValid`：只认 JDK 内置协议，端口按 `Integer.parseInt` 且不小于 -1，IPv6 须在方括号内，`jar:` 须含 `!/` 等），用例清单来自 JDK 17 实跑（`javaurl_test.go`）。
 - 字符串长度校验对应 Hibernate `@Length`，用 `validate:"length=最小-最大"`（`web` 注册），按 Java `String#length` 的 UTF-16 码元计数（emoji 算 2）。validator 内置的 `min`、`max` 按 rune 计数，不用来表示 `@Length`、`@Size`。
 - 参数按 Servlet `request.getParameter`：`web.Parameter`、`web.RequestParam`、`web.ParamsOf` 先取查询串，再取请求体里的参数；同名时查询串优先（空串也算有值）；JSON 体不算参数。请求体参数按 Tomcat 10.1.55 `Request#parseParameters`：
@@ -103,7 +103,7 @@ internal/system/permission/
 - `int64` 和时间用 `framework/web` 提供的统一类型：`int64` 按根规范的边界输出数字或字符串，时间输出毫秒时间戳并使用显式配置的时区。状态、类型这类字段沿用 Java 的整数取值。
 - 每条路由登记 Java 的权限码，字符串与 Java `@PreAuthorize` 里的一致。免登录的接口显式标出。
 - 权限判定放在参数之后：Spring MVC 先解析、校验参数，再进 `@PreAuthorize` 的方法拦截，所以参数错误先返回 400，参数合法才轮到 403。`RequirePermission` 只登记待判定的权限码；handler 绑定、校验完参数后调用 `web.Authorize`，`web.Scopes`、`web.TenantScope`、`web.DataScope` 内部会先调用它。请求结束时权限码仍未判定，按缺陷记 ERROR 日志。
-- `web.BindQuery` 对应 Spring 绑定查询对象：首个绑定错误按参数名排序取（Spring 用 TreeMap），绑定错误先于 `@Valid` 的校验错误；`Page(true)` 表示接口参数带 `@Valid`，`Page(false)` 不校验分页范围（如角色分页）。不校验时 `web.Paginate` 按 MyBatis-Plus 分页插件与 `MyBatisUtils#buildPage`：`pageSize=-1` 查全部；显式传空值（`pageNo=`、`pageSize=`）按系统异常（拆箱 NPE）；其它负数的 `pageSize` 不统计、不加 LIMIT，返回全部行、总数 0；`pageSize=0` 列表为空。
+- `web.BindQuery` 对应 Spring 绑定查询对象：首个绑定错误按参数名排序取（Spring 用 TreeMap），绑定错误先于 `@Valid` 的校验错误；`Page(true)` 表示接口参数带 `@Valid`，`Page(false)` 不校验分页范围（如角色分页）。不校验时 `web.Paginate` 按 MyBatis-Plus 分页插件与 `MyBatisUtils#buildPage`：`pageSize=-1` 查全部（`BaseMapperX#selectPage` 对 `PAGE_SIZE_NONE` 直接 `selectList`，`PageUtils#buildPageResult` 不切片；带 `@Valid` 的分页在此之前已被 `@Min(1)` 拒绝，是这条的例外）；显式传空值（`pageNo=`、`pageSize=`）按系统异常（拆箱 NPE）；其它负数的 `pageSize` 不统计、不加 LIMIT，返回全部行、总数 0；`pageSize=0` 列表为空。
 - `Set<Long>` 的响应和 JSON 列（`post_ids`、`menu_ids`、`data_scope_dept_ids`）按 Java `HashSet<Long>` 的迭代顺序输出与写入（`db.HashSetOrder`、`web.LongSet`）。同一个桶放到第 9 个元素时 Java 提前扩容（容量小于 64）或把该桶树化（容量达到 64），这两个分支不模拟（第 13 节）。JSON 列读到空白文本时按 MyBatis-Plus `AbstractJsonTypeHandler` 得到 null，不是空集合。
 - 接口文档在第一条纵切通过后接入，用 swaggo/swag 的注释生成。只对照路径、方法和参数位置。
 
@@ -130,13 +130,14 @@ internal/system/permission/
 - 受保护入口上缺少登录用户上下文时拒绝请求。关闭数据范围用显式参数并写明原因，对应 Java 的 `@DataPermission(enable = false)`。
 - 业务 SQL 留在所属功能的 repo 里。`framework/db` 只放与业务表无关的方言辅助。
 - `db.LikeIfPresent` 对应 `LambdaQueryWrapperX#likeIfPresent`：按 Spring `StringUtils.hasText` 判断，只有空白字符（Java `Character.isWhitespace`）的值不加条件。
-- Java 用 `selectOne` 按非主键的唯一条件查一行（部门名、岗位名与编码、字典类型与值、角色名与编码、菜单名、用户名与手机邮箱、租户名、套餐名等），Go 取第一行（各包的 `first…` 辅助函数，`Limit(1)`）。库里本来就有重复数据时 Java 抛 `TooManyResultsException`（系统异常），Go 按第一行继续（第 13 节）；接口自己写入的数据由唯一性校验保证不重复。
+- 管理接口写入前的查重：Java 用 `selectOne` 按非主键条件查一行（部门名、岗位名与编码、字典类型与值、角色名与编码、菜单名、用户名与手机邮箱、租户名、套餐名、参数配置 key 等），Go 取第一行（各包的 `first…` 辅助函数，`Limit(1)`）。库里已有多条命中时 Java 抛 `TooManyResultsException`（系统异常），Go 按第一行继续（第 13 节）。只有这些管理侧查重取第一行；登录按用户名取用户（`user.repo.selectByUsername`）、公开接口按名称取租户（`tenant.Service.GetTenantByName`）照 Java 在多条命中时返回错误。
+- 应用层查重只是先查后写，不等于唯一约束：并发写入、绕过接口直接写库都可能留下重复数据。仓库的两份 SQL 只有主键和普通索引，这些列没有唯一索引，Go 不另加，也不声称接口写入的数据一定不重复。
 
 ## 7. 事务与提交后的副作用
 
 - 需要原子性的多步写入，由最外层 service 开启一个事务。内层 service 和 repo 使用传入的事务句柄，任何一步返回错误都整体回滚。Java 方法指定了隔离级别时沿用（`db.ReadCommitted`，例如停用、删除用户的 `READ_COMMITTED`）。事务里的所有查询（包括唯一性校验、字典标签）都用事务句柄，不另取连接池连接；`YUDAO_DATABASE_MAX_OPEN_CONNS=1` 的 E2E 会卡住违反这条的代码。
 - 先等锁、再读期间别人已提交的行时：MySQL 默认的 REPEATABLE READ 沿用事务里第一次一致性读的快照，等锁之后的普通查询看不到这些行。这类事务用 `db.ReadCommitted`，或者对要读的行加锁读（`clause.Locking`）。
-- 加锁顺序固定，避免死锁：令牌是用户行 → 刷新令牌行 → 访问令牌行（签发、刷新、吊销一致）；租户与套餐是租户行 → 套餐行 → 角色菜单。下面几处一致性是 Go 的增强（Java 默认隔离级别、不加锁，第 13 节）：分配角色菜单对租户行、套餐行加共享锁再按套餐菜单过滤，修改租户对租户行加排他锁、套餐行加共享锁，创建租户对套餐行加共享锁；修改套餐先对套餐行加排他锁，再调整各租户的角色菜单，二者串行，不会留下套餐之外的授权。
+- 加锁顺序固定，避免死锁：令牌是用户行 → 刷新令牌行 → 访问令牌行（签发、刷新、吊销一致）；租户与套餐是租户行 → 套餐行 → 角色菜单。下面几处一致性是 Go 的增强（Java 默认隔离级别、不加锁，第 13 节）：分配角色菜单对租户行、套餐行加共享锁再按套餐菜单过滤，修改租户对租户行加排他锁，再按编号升序对原套餐、新套餐行加共享锁（原套餐只用于互斥，不校验状态，允许从禁用的套餐迁出），创建租户对套餐行加共享锁；修改套餐先对套餐行加排他锁，再调整各租户的角色菜单，二者串行，不会留下套餐之外的授权。
 - 事务句柄用参数传递，不放进 `context`。
 - 确认提交成功后，最外层 service 直接清理相关缓存，再派发成功的操作日志和本次写入产生的推送。回滚或提交结果不确定时不派发成功事件。
 - 请求的 `context` 在提交之前被取消时，`database/sql` 会回滚用它开启的事务，按整体回滚处理；已经提交的不受影响。提交之后的清缓存和派发，使用不随请求取消的 `context`。Java 在客户端断开时的行为没有实测，不据此声称与 Java 一致。
@@ -215,7 +216,7 @@ e2e/go/run.sh --keep-logs --server-env YUDAO_DATABASE_MAX_OPEN_CONNS=1          
 
 - 四条 E2E 是独立的验收，各自新建并删除容器，改动认证、验证码、配置或运行入口时都要跑；改动事务、加锁或事务里的查询时必须跑单连接池这一条。关闭验证码时验证码接口照常验收，只有登录不再校验票据（同一票据可重复登录）。`--log-level` 只接受 debug/info/warn/error，跑完检查三个实例的日志里除「开始监听」外没有低于该级别的记录。`--server-env` 只接受 `YUDAO_` 开头、非连接串、非 `YUDAO_CAPTCHA_TYPE`/`YUDAO_LOG_LEVEL` 的项，值可含空格、不能含换行，按行传给用例（`E2E_SERVER_ENV`），`test_runner_env.py` 自检。
 - `e2e/go/run.sh --help` 说明全部选项。它现场构建服务，在 `desktop-linux` context 新建本轮专用的 `mysql:8.4` 与 `redis:7-alpine`（随机库名、账号、密码，只绑 127.0.0.1 随机端口，根 `sql/mysql/ruoyi-vue-pro.sql` 只读挂载初始化），在同一份库与 Redis 上起三个实例（blockPuzzle 主实例、clickWord、pictureWord），用 Python 标准库跑 `e2e/go/test_*.py`，结束后只删除本轮标签的两个容器。日志在 `e2e/go/target/runs/<run-id>/`。
-- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、表单与 multipart 请求体超限、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌（包括已停用时再次停用）、创建租户配额不足整体回滚且不留角色与成功日志、套餐换菜单传播到租户角色、套餐缩减与角色菜单分配并发（另一个 MySQL 会话持锁），部门、岗位、字典、菜单与角色菜单的增删改查，部门、岗位、用户岗位、操作日志的两租户隔离，集合 null 成员、`@RequestParam` 类型错误文案、`@URL`、不校验的角色分页）。
+- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、表单与 multipart 请求体超限、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌（包括已停用时再次停用）、创建租户配额不足整体回滚且不留角色与成功日志、套餐换菜单传播到租户角色、套餐缩减与角色菜单分配并发、租户换套餐与原套餐改菜单并发（另一个 MySQL 会话持锁），部门、岗位、字典、菜单与角色菜单的增删改查，部门、岗位、用户岗位、操作日志的两租户隔离，集合 null 成员、`ids=` 空集合、`@RequestParam` 类型错误文案、`@URL`、不校验的角色分页）、`test_infra_config.py`（P1-B 参数配置：增删改查、key 唯一、系统内置不可删、不可见配置不返回值、单字段校验、无权限与各租户共享）。
 
 ## 12. 待定事项
 
@@ -253,9 +254,9 @@ P1-A（System 管理端第一组）的差异：
 - 用户昵称或头像变化时 Java 经 `AdminUserProducer` 发布的 `AdminUserProfileUpdateMessage` 应用事件在 mini 基线里没有监听者，不发布。
 - 用户导出、导入模板与导入（Excel）未实现，排在 Excel 阶段。
 - 操作日志写库前按列宽截断：`action`、`extra` 2000 个字符，`request_url` 255，`user_ip` 50，`user_agent` 512。Java `LogRecordServiceImpl` 不截断，超长时异步写库失败、这条日志丢失（业务结果不受影响）。
-- 按非主键唯一条件取一行时（第 6 节），库里已有重复数据的情况下 Go 取第一行继续，Java `selectOne` 抛 `TooManyResultsException` 返回系统异常。经接口写入的数据都先做唯一性校验，只在库里预先存在重复数据时出现。
+- 管理接口写入前的查重（第 6 节）在库里已有多条命中时 Go 取第一行继续，Java `selectOne` 抛 `TooManyResultsException` 返回系统异常。登录取用户、公开接口取租户与 Java 一样报错。应用层查重不排除并发写入或直接写库留下的重复（这些列没有唯一索引）。
 - 角色菜单分配、创建与修改租户、修改套餐之间加锁并用 `READ_COMMITTED`（第 7 节），并发时不会留下套餐之外的角色菜单；Java 用默认隔离级别、不加锁，并发下可能留下。单次请求的结果相同。
-- 集合字段的 null 成员（第 4 节）：套餐 `menuIds`、角色 `dataScopeDeptIds`、租户 `websites` 含 null 时 Go 按系统异常拒绝、不写库；Java 把 null 写进 JSON 列（之后读到 `[null]`）。其余字段与 Java 的结果一致。
+- 集合字段的 null 成员（第 4 节）：套餐 `menuIds`、角色 `dataScopeDeptIds`、租户 `websites` 含 null 时 Go 按系统异常拒绝、不写库；Java 把 null 写进库（两个 JSON 列之后读到 `[null]`，`websites` 逗号文本里是 `null`）。其余字段与 Java 的结果一致。
 - `Set<Long>` 输出与写入顺序不模拟 `HashMap` 同一个桶第 9 个元素时的提前扩容和树化（第 4 节），只有大量编号对容量同余时与 Java 不同，影响 JSON 数组顺序和套餐菜单是否「变化」的判断。
 
 下面是已确认、尚未涉及接口的做法：
