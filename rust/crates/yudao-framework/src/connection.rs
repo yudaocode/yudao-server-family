@@ -153,14 +153,9 @@ impl<O> SessionTable<O> {
         self.lock().len()
     }
 
-    /// 移除全部连接，每条连接先收到 `make()`，返回移除数。队列满时发不出：丢弃发送端，连接
-    /// 处理完已排队的消息后同样结束。
-    pub(crate) fn close_all(&self, make: impl Fn() -> O) -> usize {
-        let sessions = std::mem::take(&mut *self.lock());
-        for session in sessions.values() {
-            let _ = session.tx.try_send(make());
-        }
-        sessions.len()
+    /// 移除全部连接并丢弃它们的发送端，返回移除数。关闭通知由调用方另行送达（不经发送队列）。
+    pub(crate) fn clear(&self) -> usize {
+        std::mem::take(&mut *self.lock()).len()
     }
 
     /// 投递给本表中匹配消息的连接，返回投递数。发送队列满或已关闭的连接从表中移除。

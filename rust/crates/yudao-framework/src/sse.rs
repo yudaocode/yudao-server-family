@@ -18,12 +18,14 @@
 //!   或不再属于同一用户时发送 `close: TOKEN_INVALID`。数据库暂时不可用时保留连接、记警告。
 //! - 连接满 [`SseConfig::emitter_timeout`]（Java `emitter-timeout` 默认 30 分钟）后结束，
 //!   由浏览器按 `retry` 重连并重新认证。
-//! - 停机（[`SseMessageSender::shutdown`]，server 收到停机信号时调用）：向全部连接发送
-//!   `close: SHUTDOWN`（`reconnect=true`）后结束，之后的新连接返回 503，活动连接不拖住优雅停机。
+//! - 停机（[`SseMessageSender::shutdown`]，server 收到停机信号时调用）：置位停机信号，之后的新连接
+//!   返回 503。每条连接的流优先选中这个信号（不经发送队列），下一次被轮询时发出 `close: SHUTDOWN`
+//!   （`reconnect=true`）后结束：队列里尚未发出的消息不再发送，正在等待的凭据复核直接放弃。
+//!   流只在 HTTP 层能继续写出时被轮询，客户端不读、写出受阻的连接只能尽力送达；进程的停机上限
+//!   由 server 兜底。
 
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::extract::{Query, State};
@@ -34,7 +36,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Router};
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::connection::{
     ConnectQuery, Connection, Credential, SessionTable, check_ticker, connection, valid_client_id,
@@ -90,8 +92,9 @@ struct Inner {
     config: SseConfig,
     sessions: SessionTable<SseOut>,
     outbound: Outbound,
-    /// 已停机：不再接受新连接（Java `SseEmitterSessionManager#shutdown`）。
-    shutdown: AtomicBool,
+    /// 停机信号（Java `SseEmitterSessionManager#shutdown` 标志）：置位后不再接受新连接，各连接的流
+    /// 订阅它，直接发出 `SHUTDOWN`。
+    shutdown: watch::Sender<bool>,
 }
 
 /// SSE 的连接表与发送入口，server 建一份，注入各模块。
@@ -125,7 +128,7 @@ impl SseMessageSender {
                 config,
                 sessions: SessionTable::new("sse", "sse"),
                 outbound: Outbound::default(),
-                shutdown: AtomicBool::new(false),
+                shutdown: watch::channel(false).0,
             }),
         }
     }
@@ -234,7 +237,7 @@ impl SseMessageSender {
     /// 登记一条连接；同一显式 `clientId` 的旧连接收到 `REPLACED` 关闭事件。已停机时返回 `None`
     /// （Java `SseEmitterSessionManager#register` 返回 false）。
     pub(crate) fn register(&self, who: Connection) -> Option<(String, mpsc::Receiver<SseOut>)> {
-        if self.inner.shutdown.load(Ordering::SeqCst) {
+        if self.is_shutdown() {
             return None;
         }
         let (id, rx) = self
@@ -242,22 +245,24 @@ impl SseMessageSender {
             .sessions
             .register(who, || SseOut::Close("REPLACED", false));
         // 登记期间已停机：`shutdown` 可能已清过表，撤回这次登记，避免残留
-        if self.inner.shutdown.load(Ordering::SeqCst) {
+        if self.is_shutdown() {
             self.inner.sessions.remove(&id);
             return None;
         }
         Some((id, rx))
     }
 
+    fn is_shutdown(&self) -> bool {
+        *self.inner.shutdown.borrow()
+    }
+
     /// 停机，对应 Java `SseHeartbeatScheduler#stop` → `SseEmitterSessionManager#shutdown`（先于 Web
-    /// 服务器的优雅停机执行）：之后的新连接返回 503，向全部连接发送 `close: SHUTDOWN`
-    /// （`reconnect=true`）后结束，返回关闭的连接数。可重复调用。
+    /// 服务器的优雅停机执行）：之后的新连接返回 503；清空连接表，各连接的流经停机信号发出
+    /// `close: SHUTDOWN`（`reconnect=true`）后结束（送达条件见模块说明）。返回清掉的连接数，
+    /// 可重复调用。
     pub fn shutdown(&self) -> usize {
-        self.inner.shutdown.store(true, Ordering::SeqCst);
-        let closed = self
-            .inner
-            .sessions
-            .close_all(|| SseOut::Close("SHUTDOWN", true));
+        self.inner.shutdown.send_replace(true);
+        let closed = self.inner.sessions.clear();
         if closed > 0 {
             tracing::info!(closed, "[shutdown] 已关闭 SSE 连接");
         }
@@ -342,6 +347,7 @@ struct SseState {
     credential: Credential,
     first: Option<Event>,
     rx: mpsc::Receiver<SseOut>,
+    stop: watch::Receiver<bool>,
     heartbeat: tokio::time::Interval,
     check: tokio::time::Interval,
     deadline: tokio::time::Instant,
@@ -383,6 +389,13 @@ fn close_event(reason: &str, reconnect: bool) -> Event {
         .data(close_data(reason, reconnect))
 }
 
+/// 等到停机信号置位。发送端在 `Inner` 里，与流同生命周期；万一被丢弃也不当作停机。
+async fn stopped(stop: &mut watch::Receiver<bool>) {
+    if stop.wait_for(|stopped| *stopped).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
 fn sse_stream(
     sender: SseMessageSender,
     connection_id: String,
@@ -395,6 +408,7 @@ fn sse_stream(
     let heartbeat = check_ticker(config.heartbeat_interval);
     let check = check_ticker(config.credential_check_interval);
     let deadline = tokio::time::Instant::now() + config.emitter_timeout;
+    let stop = sender.inner.shutdown.subscribe();
     let state = SseState {
         sender,
         connection_id,
@@ -402,6 +416,7 @@ fn sse_stream(
         credential,
         first: Some(first),
         rx,
+        stop,
         heartbeat,
         check,
         deadline,
@@ -415,7 +430,37 @@ fn sse_stream(
             return Some((Ok(first), state));
         }
         loop {
+            // 按顺序选：停机优先于队列里尚未发出的消息；几个定时分支各自很少就绪，排在队列前面
+            // 也不会挤占消息，队列持续有消息时它们仍能按时执行
             let event = tokio::select! {
+                biased;
+                () = stopped(&mut state.stop) => {
+                    state.done = true;
+                    close_event("SHUTDOWN", true)
+                }
+                _ = state.check.tick() => {
+                    // 复核可能在等数据库：与停机信号一起等，停机时放弃这次复核
+                    let valid = tokio::select! {
+                        biased;
+                        () = stopped(&mut state.stop) => None,
+                        valid = state.credential.still_valid(&state.who) => Some(valid),
+                    };
+                    let Some(valid) = valid else {
+                        state.done = true;
+                        return Some((Ok(close_event("SHUTDOWN", true)), state));
+                    };
+                    if valid {
+                        continue;
+                    }
+                    state.done = true;
+                    close_event("TOKEN_INVALID", false)
+                }
+                _ = state.heartbeat.tick() => {
+                    let millis = crate::time::to_epoch_millis(crate::time::now());
+                    Event::default().comment(format!("ping {millis}"))
+                }
+                // Java emitter 超时：直接结束，浏览器按 retry 重连并重新认证
+                _ = tokio::time::sleep_until(state.deadline) => return None,
                 out = state.rx.recv() => match out {
                     Some(SseOut::Event(event)) => event,
                     Some(SseOut::Close(reason, reconnect)) => {
@@ -424,19 +469,6 @@ fn sse_stream(
                     }
                     None => return None,
                 },
-                _ = state.heartbeat.tick() => {
-                    let millis = crate::time::to_epoch_millis(crate::time::now());
-                    Event::default().comment(format!("ping {millis}"))
-                }
-                _ = state.check.tick() => {
-                    if state.credential.still_valid(&state.who).await {
-                        continue;
-                    }
-                    state.done = true;
-                    close_event("TOKEN_INVALID", false)
-                }
-                // Java emitter 超时：直接结束，浏览器按 retry 重连并重新认证
-                _ = tokio::time::sleep_until(state.deadline) => return None,
             };
             return Some((Ok(event), state));
         }
@@ -476,7 +508,10 @@ async fn sse_close(
 
 #[cfg(test)]
 mod tests {
+    use http_body_util::BodyExt;
+
     use super::*;
+    use crate::security::{BoxFuture, SecurityBackend};
 
     fn who(user_id: i64, tenant_id: i64) -> Connection {
         Connection {
@@ -591,7 +626,8 @@ mod tests {
         }
     }
 
-    /// 停机：全部连接收到 `SHUTDOWN`（reconnect=true）并移出连接表，之后不再登记新连接。
+    /// 停机：全部连接移出连接表（发送端随之丢弃，`SHUTDOWN` 经停机信号送达，见下面两个用例），
+    /// 之后不再登记新连接。
     #[test]
     fn shutdown_closes_all_and_rejects_new_connections() {
         let sender = enabled();
@@ -600,8 +636,6 @@ mod tests {
         assert_eq!(sender.shutdown(), 2);
         assert_eq!(sender.count(), 0);
         for rx in [&mut first, &mut second] {
-            assert!(matches!(rx.try_recv(), Ok(SseOut::Close("SHUTDOWN", true))));
-            // 发送端已随连接表移除，处理完关闭事件后连接结束
             assert!(matches!(
                 rx.try_recv(),
                 Err(mpsc::error::TryRecvError::Disconnected)
@@ -610,5 +644,113 @@ mod tests {
         assert!(sender.register(who(1, 1)).is_none());
         assert_eq!(sender.count(), 0);
         assert_eq!(sender.shutdown(), 0);
+    }
+
+    /// 凭据复核一直不返回的后端（模拟查库等锁）：开始复核时通知测试。
+    struct StuckCheck(Arc<tokio::sync::Notify>);
+
+    impl SecurityBackend for StuckCheck {
+        fn check_access_token<'a>(&'a self, _token: &'a str) -> BoxFuture<'a, Result<LoginUser>> {
+            Box::pin(async move {
+                self.0.notify_one();
+                std::future::pending().await
+            })
+        }
+
+        fn has_any_permissions<'a>(
+            &'a self,
+            _user: &'a LoginUser,
+            _tenant_id: Option<i64>,
+            _permissions: &'a [&'a str],
+        ) -> BoxFuture<'a, Result<bool>> {
+            Box::pin(async { Ok(true) })
+        }
+
+        fn valid_tenant(&self, _tenant_id: i64) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    const CONNECTED: &str = "event: connected\ndata: {}\n\n";
+
+    /// 与 `sse_connect` 相同地登记连接并建流，返回连接编号与 SSE 响应体。
+    fn open(sender: &SseMessageSender, security: Option<Security>) -> (String, axum::body::Body) {
+        let user = LoginUser {
+            id: 1,
+            user_type: 2,
+            tenant_id: 1,
+            scopes: Vec::new(),
+            expires_time: crate::time::now() + chrono::Duration::hours(1),
+            info: Vec::new(),
+            visit_tenant_id: None,
+        };
+        let uri: Uri = "/infra/sse/connect?token=t".parse().unwrap();
+        let credential = Credential::new(security.map(Extension), &HeaderMap::new(), &uri, &user);
+        let (id, rx) = sender.register(connection(&user, None)).unwrap();
+        let first = Event::default().event("connected").data("{}");
+        let stream = sse_stream(
+            sender.clone(),
+            id.clone(),
+            connection(&user, None),
+            credential,
+            first,
+            rx,
+        );
+        (id, Sse::new(stream).into_response().into_body())
+    }
+
+    /// 读完响应体（流结束），3 秒内未结束则失败。
+    async fn read_to_end(body: axum::body::Body) -> String {
+        let collected = tokio::time::timeout(Duration::from_secs(3), body.collect())
+            .await
+            .expect("3 秒内流未结束")
+            .unwrap();
+        String::from_utf8(collected.to_bytes().to_vec()).unwrap()
+    }
+
+    fn shutdown_frame() -> String {
+        format!("event: close\ndata: {}\n\n", close_data("SHUTDOWN", true))
+    }
+
+    /// 停机时凭据复核正在等待：放弃复核，发出 `SHUTDOWN` 后结束。
+    #[tokio::test]
+    async fn shutdown_interrupts_pending_credential_check() {
+        let sender = SseMessageSender::new(SseConfig {
+            enable: true,
+            credential_check_interval: Duration::from_millis(20),
+            ..SseConfig::default()
+        });
+        let started = Arc::new(tokio::sync::Notify::new());
+        let (_, body) = open(&sender, Some(Security::new(StuckCheck(started.clone()))));
+        let read = tokio::spawn(read_to_end(body));
+        tokio::time::timeout(Duration::from_secs(3), started.notified())
+            .await
+            .expect("3 秒内未开始复核凭据");
+        assert_eq!(sender.shutdown(), 1);
+        assert_eq!(
+            read.await.unwrap(),
+            format!("{CONNECTED}{}", shutdown_frame())
+        );
+    }
+
+    /// 停机时发送队列已满：不再发出排队的消息，直接发出 `SHUTDOWN` 后结束。
+    #[tokio::test]
+    async fn shutdown_goes_ahead_of_a_full_queue() {
+        let sender = enabled();
+        let (id, body) = open(&sender, None);
+        let message = BusMessage {
+            target_id: Some(id),
+            tenant_id: Some(1),
+            message_type: Some("queued".into()),
+            ..BusMessage::default()
+        };
+        for _ in 0..crate::connection::QUEUE_CAPACITY {
+            assert_eq!(sender.deliver(&message), 1);
+        }
+        assert_eq!(sender.shutdown(), 1);
+        assert_eq!(
+            read_to_end(body).await,
+            format!("{CONNECTED}{}", shutdown_frame())
+        );
     }
 }

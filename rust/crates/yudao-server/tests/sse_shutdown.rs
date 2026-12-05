@@ -1,6 +1,7 @@
 //! SSE 与优雅停机：起真实的 `yudao-server` 进程（`YUDAO_SSE_ENABLE=true`），建两条 SSE 连接后发
 //! SIGTERM，连接应很快收到 `close: SHUTDOWN`（`reconnect=true`，Java `SseEmitterSessionManager#shutdown`）
-//! 并结束，进程随即正常退出，不等 30 分钟的 emitter 超时。
+//! 并结束，进程随即正常退出，不等 30 分钟的 emitter 超时。另一个用例让一条 SSE 连接不读数据、
+//! 服务端写出受阻：其它连接照常收到 `SHUTDOWN`，进程在停机期限（30 秒）到达后退出。
 //!
 //! 令牌经进程内应用登录取得（与子进程共用测试库和 Redis）。单独成测试二进制，避免与其它用例并行时
 //! 子进程的定时任务互相干扰。
@@ -225,6 +226,146 @@ async fn sigterm_closes_sse_with_shutdown_and_exits() {
         "{logs}"
     );
     eprintln!("SIGTERM 到进程退出 {elapsed:?}");
+    assert!(!logs.contains("强制退出"), "{logs}");
+
+    fixture.cleanup(&app.db).await;
+}
+
+/// 与 `main.rs` 的 `SHUTDOWN_GRACE_PERIOD` 一致。
+const GRACE_PERIOD: Duration = Duration::from_secs(30);
+
+async fn login(app: &TestApp, tenant: i64, username: &str) -> String {
+    let tenant = tenant.to_string();
+    let body = app
+        .post_json(
+            "/admin-api/system/auth/login",
+            &[("tenant-id", tenant.as_str())],
+            &json!({"username": username, "password": "pass1234"}),
+        )
+        .await;
+    assert_eq!(body["code"], 0, "登录失败: {body}");
+    body["data"]["accessToken"].as_str().unwrap().to_owned()
+}
+
+/// 一条 SSE 连接收到 `connected` 后不再读取（接收缓冲区设得很小），随后大量推送让服务端写出受阻。
+/// SIGTERM 后：另一租户的连接照常收到 `SHUTDOWN` 并结束；受阻的连接让优雅停机等不完，进程在停机
+/// 期限到达后记日志并正常退出，不无限等待。
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
+async fn sigterm_with_stalled_sse_reader_exits_within_grace_period() {
+    let mut server = Server::start();
+    let addr = server.addr().await;
+
+    let app = TestApp::new().await;
+    let fixture = Fixture::new("ssestall");
+    fixture.cleanup(&app.db).await;
+    let stalled_tenant = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    let admin = fixture
+        .user(&app.db, stalled_tenant, "rustssestall", "pass1234", 0)
+        .await;
+    let role = fixture
+        .role(&app.db, stalled_tenant, "super_admin", 0)
+        .await;
+    fixture
+        .user_role(&app.db, stalled_tenant, admin, role)
+        .await;
+    let other_tenant = fixture.tenant(&app.db, "b", 0, "2099-01-01 00:00:00").await;
+    fixture
+        .user(&app.db, other_tenant, "rustssestallb", "pass1234", 0)
+        .await;
+    let admin_token = login(&app, stalled_tenant, "rustssestall").await;
+    let other_token = login(&app, other_tenant, "rustssestallb").await;
+
+    // 公告内容约 48 KB，推送 200 次约 10 MB，超过服务端发送缓冲（自动调整上限 4 MB）与客户端接收缓冲
+    let tenant_header = stalled_tenant.to_string();
+    let auth = format!("Bearer {admin_token}");
+    let headers = [
+        ("tenant-id", tenant_header.as_str()),
+        ("Authorization", auth.as_str()),
+    ];
+    let content = format!("<p>{}</p>", "x".repeat(48 * 1024));
+    let created = app
+        .post_json(
+            "/admin-api/system/notice/create",
+            &headers,
+            &json!({"title": "rust-it 停机背压", "type": 1, "content": content, "status": 0}),
+        )
+        .await;
+    assert_eq!(created["code"], 0, "{created}");
+    let notice_id = created["data"].as_i64().unwrap();
+
+    // 受阻的连接：接收缓冲区 4 KB，读到 connected 后不再读
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let mut stalled = socket.connect(addr).await.unwrap();
+    stalled
+        .write_all(
+            format!(
+                "GET /infra/sse/connect?token={admin_token} HTTP/1.1\r\nHost: {addr}\r\nAccept: text/event-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !String::from_utf8_lossy(&head).contains("event: connected") {
+        let n = tokio::time::timeout(Duration::from_secs(5), stalled.read(&mut byte))
+            .await
+            .expect("5 秒内未收到 connected")
+            .unwrap();
+        assert_eq!(n, 1, "{}", String::from_utf8_lossy(&head));
+        head.push(byte[0]);
+    }
+    let mut other = SseClient::connect(addr, &other_token, "").await;
+
+    let client = reqwest::Client::new();
+    for _ in 0..200 {
+        let response = client
+            .post(format!(
+                "http://{addr}/admin-api/system/notice/push?id={notice_id}&transport=SSE"
+            ))
+            .header("tenant-id", &tenant_header)
+            .header("Authorization", &auth)
+            .send()
+            .await
+            .unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+        assert_eq!(body["code"], 0, "{body}");
+    }
+
+    let started = Instant::now();
+    server.terminate();
+    let expected =
+        r#"data: {"reason":"SHUTDOWN","reconnect":true,"message":"服务端停机，请重连其它节点"}"#;
+    assert!(
+        other.read_until(expected, 5000).await,
+        "5 秒内未收到 SHUTDOWN：{}\n服务日志：\n{}",
+        other.buffer,
+        server.logs()
+    );
+    assert!(
+        other.read_to_end(5000).await,
+        "关闭事件后连接未结束：{}",
+        other.buffer
+    );
+    let status = server
+        .wait(GRACE_PERIOD + Duration::from_secs(10))
+        .await
+        .unwrap_or_else(|| panic!("SIGTERM 后 40 秒内未退出：\n{}", server.logs()));
+    let elapsed = started.elapsed();
+    let logs = server.logs();
+    assert!(status.success(), "{status:?}\n{logs}");
+    assert!(
+        logs.contains("[shutdown] 优雅停机超过期限仍有连接未结束，强制退出"),
+        "写出受阻的连接未让优雅停机等到期限：\n{logs}"
+    );
+    assert!(elapsed >= GRACE_PERIOD, "{elapsed:?}");
+    // 受阻的连接可能已因发送队列满被移出连接表，这里不断言关闭数
+    assert!(logs.contains("[shutdown] 已关闭 SSE 连接"), "{logs}");
+    eprintln!("写出受阻时 SIGTERM 到进程退出 {elapsed:?}");
+    drop(stalled);
 
     fixture.cleanup(&app.db).await;
 }

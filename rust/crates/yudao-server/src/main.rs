@@ -57,7 +57,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(config.server_addr).await?;
     tracing::info!(addr = %listener.local_addr()?, "开始监听");
     let sse = app.sse.clone();
-    axum::serve(
+    let (stopping, stopped) = tokio::sync::oneshot::channel();
+    let serve = axum::serve(
         listener,
         app.router
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
@@ -66,10 +67,30 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         shutdown_signal().await;
         // 先结束 SSE 长连接再等进行中的请求（Java `SseHeartbeatScheduler#stop` 先于 Web 服务器停机）
         sse.shutdown();
+        let _ = stopping.send(());
     })
-    .await?;
+    .into_future();
+    tokio::pin!(serve);
+    // 收到停机信号前不设期限；之后最多再等 `SHUTDOWN_GRACE_PERIOD`
+    tokio::select! {
+        result = &mut serve => return Ok(result?),
+        Ok(()) = stopped => {}
+    }
+    match tokio::time::timeout(SHUTDOWN_GRACE_PERIOD, serve).await {
+        Ok(result) => result?,
+        Err(_) => tracing::warn!(
+            seconds = SHUTDOWN_GRACE_PERIOD.as_secs(),
+            "[shutdown] 优雅停机超过期限仍有连接未结束，强制退出"
+        ),
+    }
     Ok(())
 }
+
+/// 收到停机信号后等待进行中的请求与连接结束的上限，对应 Spring Boot
+/// `spring.lifecycle.timeout-per-shutdown-phase` 的默认 30 秒（Java 基线 Boot 3.5 默认开启优雅停机）。
+/// 正常请求与已送达 `SHUTDOWN` 的 SSE 连接远早于此结束；到期仍未结束的（客户端不读、写出受阻的
+/// 连接，或等外部依赖的请求）随进程退出被断开。没有收到停机信号时不限时。
+const SHUTDOWN_GRACE_PERIOD: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// 启动日志里的发送器名，关闭时为 `disabled`。
 fn config_sender(enabled: bool, sender: yudao_framework::websocket::SenderType) -> &'static str {
