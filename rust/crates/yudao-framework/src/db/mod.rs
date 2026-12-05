@@ -6,7 +6,7 @@ mod schema;
 mod soft_delete;
 
 pub use schema::{SchemaCheckError, TableColumns, check_columns};
-pub use soft_delete::not_deleted;
+pub use soft_delete::{mark_deleted, not_deleted};
 
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbErr, EntityTrait, QuerySelect,
