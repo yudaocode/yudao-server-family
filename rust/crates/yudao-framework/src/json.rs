@@ -30,6 +30,15 @@ impl Serialize for JsonLong {
     }
 }
 
+/// OpenAPI 里按 `int64` 描述（超出安全整数范围时实际输出字符串）。
+impl utoipa::PartialSchema for JsonLong {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        <i64 as utoipa::PartialSchema>::schema()
+    }
+}
+
+impl utoipa::ToSchema for JsonLong {}
+
 #[cfg(test)]
 mod tests {
     use super::JsonLong;

@@ -7,6 +7,7 @@ pub mod db;
 pub mod error;
 pub mod ip;
 pub mod json;
+pub mod time;
 pub mod web;
 
 pub use error::{Error, ErrorCode, Result};

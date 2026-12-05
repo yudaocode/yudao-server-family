@@ -13,6 +13,8 @@ yudao-framework = { path = "crates/yudao-framework" }
 yudao-module-system = { path = "crates/yudao-module-system" }
 
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "tracing"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10.4"
 form_urlencoded = "1.2.3"
 http-body-util = "0.1.5"
 sea-orm = { version = "2.0.4", default-features = false, features = ["macros", "runtime-tokio-rustls", "sqlx-mysql"] }
