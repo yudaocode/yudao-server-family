@@ -10,7 +10,9 @@ TenantSecurityWebFilter、DefaultDBFieldHandler、Jackson 2.21.4 实跑（output
 """
 
 import json
+import os
 import secrets
+import socket
 import unittest
 import urllib.parse
 
@@ -68,6 +70,21 @@ def multipart_body(parts):
         chunks.append(f"--{boundary}\r\nContent-Disposition: {disposition}\r\n\r\n{value}\r\n")
     chunks.append(f"--{boundary}--\r\n")
     return "multipart/form-data; boundary=" + boundary, "".join(chunks).encode("utf-8")
+
+
+def raw_post(path, headers, body_prefix, content_length):
+    """用原始连接发 POST：声明 content_length，只发 body_prefix，读到服务端关闭连接为止，返回 JSON 响应体。"""
+    url = urllib.parse.urlsplit(os.environ["E2E_BASE_URL"])
+    lines = [f"POST {path} HTTP/1.1", f"Host: {url.netloc}", f"Content-Length: {content_length}", "Connection: close"]
+    lines += [f"{name}: {value}" for name, value in headers.items()]
+    with socket.create_connection((url.hostname, url.port), timeout=15) as conn:
+        conn.sendall(("\r\n".join(lines) + "\r\n\r\n").encode() + body_prefix)
+        response = b""
+        while chunk := conn.recv(65536):
+            response += chunk
+    head, _, body = response.partition(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 200"), head
+    return json.loads(body.decode("utf-8"))
 
 
 class OrdinaryRoleTest(unittest.TestCase):
@@ -237,6 +254,29 @@ class ParameterTokenTest(unittest.TestCase):
                          {"code": 0, "msg": "", "data": True})
         self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id)), UNAUTHORIZED)
         self.assertEqual(token_deleted(token), [["1"]])
+
+    def test_body_parameter_limits(self):
+        # 表单体超过 Tomcat 默认 maxPostSize 2 MiB：不读正文，表单里的 token 不生效；multipart 超限时 Spring
+        # checkMultipart 返回「上传文件过大」（MaxUploadSizeExceededException），不进处理器
+        tag = suffix()
+        tenant_id = create_tenant("e2e-limit-" + tag)
+        username = "e2elimit" + tag
+        create_user(tenant_id, username, "pass1234")
+        token = login(username, "pass1234", headers=tenant_headers(tenant_id))["data"]["accessToken"]
+        # 声明的长度超限时服务端不读正文、直接响应并关闭连接（客户端继续发送会遇到断开），所以只发请求头和开头一段
+        prefix = urllib.parse.urlencode({"token": token}).encode() + b"&pad="
+        out = raw_post(LOGOUT, {**tenant_headers(tenant_id), **FORM}, prefix, (2 << 20) + 1)
+        self.assertEqual(out, {"code": 0, "msg": "", "data": True})
+        self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id))["code"], 0)
+
+        content_type, data = multipart_body([(f"f{i}", None, "x") for i in range(51)] + [("token", None, token)])
+        out = request("POST", LOGOUT, headers={**tenant_headers(tenant_id), "Content-Type": content_type}, data=data)
+        self.assertEqual(out, {"code": 400, "msg": "上传文件过大，请调整后重试", "data": None})
+        broken = b"--x\r\nContent-Disposition: form-data; name=\"token\"\r\n\r\n" + token.encode()
+        out = request("POST", LOGOUT, headers={**tenant_headers(tenant_id), "Content-Type": "multipart/form-data; boundary=x"},
+                      data=broken)
+        self.assertEqual(out, SYSTEM_ERROR)
+        self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id))["code"], 0)
 
 
 class UsernameAndAuditTest(unittest.TestCase):
