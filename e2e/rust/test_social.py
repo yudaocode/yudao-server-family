@@ -123,6 +123,12 @@ class SocialTest(unittest.TestCase):
         body = request("POST", "/admin-api/system/auth/social-login", headers=tenant_headers(),
                        body={"type": 10, "code": "e2e-code", "state": state})
         self.assertEqual(body["msg"], "社交授权失败，原因是：Illegal redirect uri [GITEE]", body)
+        # 另一平台生成的 state：不通过，也不被消耗（比较一致才删除）
+        gitee_state = state_of(ok(authorize(10, "http://127.0.0.1/cb")))
+        body = request("POST", "/admin-api/system/auth/social-login", headers=tenant_headers(),
+                       body={"type": 20, "code": "e2e-code", "state": gitee_state})
+        self.assertEqual(body["msg"], "社交授权失败，原因是：Illegal state [DINGTALK_V2]", body)
+        self.assertIsNotNone(redis_get("social_auth_state:" + gitee_state))
 
         body = request("POST", "/admin-api/system/social-user/bind", headers=self.headers,
                        body={"type": 20, "code": "e2e-bind-code", "state": "not-cached"})

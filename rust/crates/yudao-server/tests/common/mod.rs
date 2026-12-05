@@ -289,6 +289,38 @@ pub async fn create_fail_trigger(
     }
 }
 
+/// 满足条件的写入先等待 `seconds` 秒再继续（用于把并发窗口拉开）。用 [`drop_fail_trigger`] 删除。
+pub async fn create_delay_trigger(
+    db: &DatabaseConnection,
+    name: &str,
+    table: &str,
+    event: &str,
+    condition: &str,
+    seconds: f64,
+) {
+    drop_fail_trigger(db, name, table).await;
+    if is_postgres(db) {
+        db.execute_unprepared(&format!(
+            "CREATE FUNCTION {name}_fn() RETURNS trigger LANGUAGE plpgsql AS $$ \
+             BEGIN IF {condition} THEN PERFORM pg_sleep({seconds}); END IF; RETURN NEW; END $$"
+        ))
+        .await
+        .unwrap();
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER {name} {event} ON {table} FOR EACH ROW EXECUTE FUNCTION {name}_fn()"
+        ))
+        .await
+        .unwrap();
+    } else {
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER {name} {event} ON {table} FOR EACH ROW \
+             BEGIN IF {condition} THEN SET @rust_it_delay = SLEEP({seconds}); END IF; END"
+        ))
+        .await
+        .unwrap();
+    }
+}
+
 pub async fn drop_fail_trigger(db: &DatabaseConnection, name: &str, table: &str) {
     if is_postgres(db) {
         db.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {name} ON {table}"))

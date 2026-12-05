@@ -6,13 +6,13 @@
 //! - 各平台的 `ignore-check-redirect-uri`、`ignore-check-state` 取 Java `application-*.yaml` 的
 //!   `justauth.type.*`；凭据只来自 `system_social_client`，不内置 yaml 里的示例密钥。
 //! - 授权 `state` 写入 Redis `social_auth_state:{state}`，24 小时过期（yaml `justauth.cache`），值为租户、用户类型、
-//!   平台与社交客户端。登录、绑定时原子取出并删除，值须与本次请求一致，一个 state 只能用一次
-//!   （`RedisStateCache` 的值为 state 本身，只检查存在、不删除）。
+//!   平台与社交客户端。登录、绑定时值与本次请求一致才原子删除（Lua 比较并删除），一个 state 只能用一次；
+//!   上下文不符的请求不通过，也不消耗它（`RedisStateCache` 的值为 state 本身，只检查存在、不删除）。
 //! - 服务端请求的查询参数都做 URL 编码（JustAuth 原样拼接）；授权地址中的 `client_id`、`agentid` 编码，
 //!   回调地址按 JustAuth 原样（公众号编码），以免改变前端传入的地址。
-//! - 平台返回的错误文案只取第一个 `, ` 之前的部分并截断（微信、企业微信会附带 hint、调用方 IP、rid）；钉钉换取
-//!   令牌失败时 Java 回显整个响应，这里只给 `code: message`。网络错误与非 JSON 响应给本地文案，详情（去掉请求
-//!   地址）写运行日志。
+//! - 平台返回的错误只给本地文案与平台错误码（[`platform_error`]），平台的 `message`/`errmsg` 原文（微信、企业微信
+//!   会附带 hint、调用方 IP、rid）不进入返回、审计与运行日志（JustAuth 回显平台文案，钉钉换取令牌失败时回显整个
+//!   响应）。网络错误与非 JSON 响应给本地文案，详情（去掉请求地址）写运行日志。
 
 use std::time::Duration;
 
@@ -60,8 +60,8 @@ mod status {
 const STATE_KEY_PREFIX: &str = "social_auth_state:";
 const STATE_TIMEOUT_SECS: u64 = 24 * 60 * 60;
 
-/// 平台错误文案的最大字符数。
-const UPSTREAM_MESSAGE_MAX_CHARS: usize = 100;
+/// 平台错误码的最大长度。
+const PLATFORM_CODE_MAX_CHARS: usize = 64;
 
 /// 社交平台，`name` 为 JustAuth 的 source 名（错误文案的后缀）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,13 +341,21 @@ fn get_int(object: &Map<String, Value>, key: &str) -> i32 {
     }
 }
 
-/// 平台错误文案：取第一个 `, ` 之前的部分，按字符截断。缺失时为 `null`（Java 字符串拼接）。
-fn upstream_message(message: Option<String>) -> String {
-    let Some(message) = message else {
-        return "null".to_string();
-    };
-    let head = message.split(", ").next().unwrap_or_default();
-    head.chars().take(UPSTREAM_MESSAGE_MAX_CHARS).collect()
+/// 平台返回的错误：只给本地文案与平台错误码，不带平台的 `message`/`errmsg` 原文（其中有 hint、调用方 IP、
+/// 请求编号等）。错误码只保留由字母、数字与 `.`、`_`、`-` 组成且不超过 [`PLATFORM_CODE_MAX_CHARS`] 的。
+fn platform_error(code: Option<&str>) -> String {
+    match code.filter(|code| is_platform_code(code)) {
+        Some(code) => format!("社交平台返回错误（错误码 {code}）"),
+        None => "社交平台返回错误".to_string(),
+    }
+}
+
+fn is_platform_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= PLATFORM_CODE_MAX_CHARS
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 // ========== 授权请求 ==========
@@ -488,7 +496,7 @@ impl<'a> AuthRequest<'a> {
     }
 
     /// JustAuth `login`：校验 code → 校验 state（未忽略时）→ 换取令牌 → 获取用户。Redis 故障作为系统异常返回。
-    /// state 原子取出并删除，值须等于 `binding`（生成授权地址时的租户、用户类型、平台与社交客户端）。
+    /// state 的值等于 `binding`（生成授权地址时的租户、用户类型、平台与社交客户端）时原子删除并通过，不等时不删除。
     pub(crate) async fn login(
         &self,
         redis: &RedisConnection,
@@ -502,14 +510,20 @@ impl<'a> AuthRequest<'a> {
         }
         if !self.source.ignore_check_state() {
             let state = state.unwrap_or_default();
-            // 原子消费：并发的同一 state 只有一个请求取到；另一租户、平台或客户端生成的 state 不通过
+            // 原子比较并删除：并发的同一 state 只有一个请求取到；另一租户、用户类型、平台或客户端的请求
+            // 不通过，也不消耗该 state
             let cached = if state.is_empty() {
                 false
             } else {
                 let mut redis = redis.clone();
-                let value: Option<String> =
-                    redis.get_del(format!("{STATE_KEY_PREFIX}{state}")).await?;
-                value.as_deref() == Some(binding)
+                let deleted: i64 = ::redis::Script::new(
+                    "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+                )
+                .key(format!("{STATE_KEY_PREFIX}{state}"))
+                .arg(binding)
+                .invoke_async(&mut redis)
+                .await?;
+                deleted == 1
             };
             if !cached {
                 return Ok(Err(AuthError::status(status::ILLEGAL_STATUS, self.source)));
@@ -553,19 +567,11 @@ impl<'a> AuthRequest<'a> {
             )
             .await?;
         if !object.contains_key("accessToken") {
-            let detail = match (get_string(&object, "code"), get_string(&object, "message")) {
-                (Some(code), Some(message)) => {
-                    format!(
-                        "{}: {}",
-                        upstream_message(Some(code)),
-                        upstream_message(Some(message))
-                    )
-                }
-                (Some(code), None) => upstream_message(Some(code)),
-                (None, Some(message)) => upstream_message(Some(message)),
-                (None, None) => "获取访问令牌失败".to_string(),
-            };
-            return Err(AuthError::failure(&detail, self.source));
+            let code = get_string(&object, "code");
+            return Err(AuthError::failure(
+                &platform_error(code.as_deref()),
+                self.source,
+            ));
         }
         let mut token = AuthToken {
             access_token: get_string(&object, "accessToken"),
@@ -601,9 +607,12 @@ impl<'a> AuthRequest<'a> {
 
     /// `AbstractAuthWeChatEnterpriseRequest#checkResponse`：`errcode` 非 0 时失败。
     fn wecom_check(&self, object: &Map<String, Value>) -> Result<(), AuthError> {
-        if object.contains_key("errcode") && get_int(object, "errcode") != 0 {
-            let message = upstream_message(get_string(object, "errmsg"));
-            return Err(AuthError::failure(&message, self.source));
+        let errcode = get_int(object, "errcode");
+        if object.contains_key("errcode") && errcode != 0 {
+            return Err(AuthError::failure(
+                &platform_error(Some(&errcode.to_string())),
+                self.source,
+            ));
         }
         Ok(())
     }
@@ -705,12 +714,13 @@ impl<'a> AuthRequest<'a> {
 
     // ---------- 微信公众号 ----------
 
-    /// `AuthWeChatMpRequest#checkResponse`：只要有 `errcode` 就失败（包括 0），错误码与文案取平台的，无后缀。
+    /// `AuthWeChatMpRequest#checkResponse`：只要有 `errcode` 就失败（包括 0），错误码取平台的，文案为本地文案，无后缀。
     fn wechat_mp_check(object: &Map<String, Value>) -> Result<(), AuthError> {
         if object.contains_key("errcode") {
+            let errcode = get_int(object, "errcode");
             return Err(AuthError::plain(
-                get_int(object, "errcode"),
-                upstream_message(get_string(object, "errmsg")),
+                errcode,
+                platform_error(Some(&errcode.to_string())),
             ));
         }
         Ok(())
@@ -827,7 +837,7 @@ impl<'a> AuthRequest<'a> {
         if errcode != 0 {
             return Err(AuthError::plain(
                 errcode,
-                upstream_message(get_string(&object, "errmsg")),
+                platform_error(Some(&errcode.to_string())),
             ));
         }
         let open_id = get_string(&object, "openid");
@@ -924,15 +934,58 @@ mod tests {
     }
 
     #[test]
-    fn upstream_message_drops_hint_and_ip() {
+    fn platform_error_keeps_only_code() {
         assert_eq!(
-            upstream_message(Some("invalid code, hint: [abc], rid: 1".into())),
-            "invalid code"
+            platform_error(Some("40029")),
+            "社交平台返回错误（错误码 40029）"
         );
-        assert_eq!(upstream_message(None), "null");
         assert_eq!(
-            upstream_message(Some("长".repeat(150))).chars().count(),
-            100
+            platform_error(Some("Forbidden.AccessDenied_x-1")),
+            "社交平台返回错误（错误码 Forbidden.AccessDenied_x-1）"
+        );
+        // 错误码里混入自由文本、过长或缺失：只给本地文案
+        assert_eq!(
+            platform_error(Some("invalid code, hint: [abc]")),
+            "社交平台返回错误"
+        );
+        assert_eq!(platform_error(Some("错误")), "社交平台返回错误");
+        assert_eq!(platform_error(Some(&"a".repeat(65))), "社交平台返回错误");
+        assert_eq!(platform_error(Some("")), "社交平台返回错误");
+        assert_eq!(platform_error(None), "社交平台返回错误");
+    }
+
+    #[test]
+    fn platform_messages_do_not_reach_auth_errors() {
+        let object = |value: Value| value.as_object().unwrap().clone();
+        let http = SocialHttp::new().unwrap();
+        let request = AuthRequest::new(&http, Source::WeChatEnterprise, {
+            let mut config = config(None);
+            config.agent_id = Some("1".into());
+            config
+        })
+        .unwrap();
+        let error = request
+            .wecom_check(&object(serde_json::json!({
+                "errcode": 40001, "errmsg": "invalid credential, hint: [abc], from ip: 1.2.3.4"
+            })))
+            .unwrap_err();
+        assert_eq!(
+            error,
+            AuthError {
+                code: 5000,
+                msg: "社交平台返回错误（错误码 40001） [WECHAT_ENTERPRISE]".into()
+            }
+        );
+        let error = AuthRequest::wechat_mp_check(&object(serde_json::json!({
+            "errcode": 40029, "errmsg": "invalid code, rid: 6123"
+        })))
+        .unwrap_err();
+        assert_eq!(
+            error,
+            AuthError {
+                code: 40029,
+                msg: "社交平台返回错误（错误码 40029）".into()
+            }
         );
     }
 

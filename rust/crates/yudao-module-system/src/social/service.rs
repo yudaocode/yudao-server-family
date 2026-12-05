@@ -274,11 +274,30 @@ fn is_blank(value: &str) -> bool {
     value.trim().is_empty()
 }
 
-/// 启用的社交客户端构造出的授权请求，带客户端编号（登录接续记录按它核对）。
+/// 启用的社交客户端构造出的授权请求，带客户端编号与凭据指纹（登录接续记录按指纹核对）。
 struct BuiltRequest<'a> {
     source: Source,
     client_id: i64,
+    client_fingerprint: String,
     request: AuthRequest<'a>,
+}
+
+/// 社交客户端的凭据指纹：数据行编号与应用编号、密钥、agentId、公钥的摘要。同一数据行原地换了凭据时随之改变，
+/// 只改名称等其它列时不变。只存摘要，不存凭据本身。
+fn client_fingerprint(client: &social_client::Model) -> String {
+    let mut hasher = Sha256::new();
+    for part in [
+        client.id.to_string().as_str(),
+        client.client_id.as_str(),
+        client.client_secret.as_str(),
+        client.agent_id.as_deref().unwrap_or_default(),
+        client.public_key.as_deref().unwrap_or_default(),
+    ] {
+        // 长度前缀分隔，各段拼接不产生歧义
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    hex::encode(hasher.finalize())
 }
 
 /// Java `buildAuthRequest`：社交平台 → 启用且配置完整的社交客户端 → 构造请求（凭据、回调地址校验失败按授权失败返回）。
@@ -316,6 +335,7 @@ async fn build_auth_request<'a>(
         return Err(auth_failure("暂不支持支付宝小程序授权"));
     }
     let client_id = client.id;
+    let fingerprint = client_fingerprint(&client);
     let config = AuthConfig {
         client_id: client.client_id,
         client_secret: client.client_secret,
@@ -327,6 +347,7 @@ async fn build_auth_request<'a>(
     Ok(BuiltRequest {
         source,
         client_id,
+        client_fingerprint: fingerprint,
         request,
     })
 }
@@ -598,12 +619,14 @@ async fn save_social_user<C: ConnectionTrait>(
 const CONTINUATION_TTL_SECONDS: u64 = 600;
 const CONTINUATION_KEY_PREFIX: &str = "social_auth_continuation:";
 
-/// 接续记录的值：换码得到的社交用户与当时的社交客户端。
+/// 接续记录的值：换码得到的社交用户与当时社交客户端的凭据指纹（[`client_fingerprint`]）。
+/// 没有指纹的旧记录按配置已变更处理。
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Continuation {
     social_user_id: i64,
-    client_id: i64,
+    #[serde(default)]
+    client_fingerprint: String,
 }
 
 /// 键按租户、用户类型、平台与授权码、state 的摘要区分（授权码与 state 不以明文出现在键里）。
@@ -662,7 +685,7 @@ pub(crate) async fn get_social_user_by_code(
         let key = continuation_key(tenant.insert_id()?, user_type, social_type, code, state);
         let value = serde_json::to_string(&Continuation {
             social_user_id: social_user.id,
-            client_id: built.client_id,
+            client_fingerprint: built.client_fingerprint.clone(),
         })
         .map_err(Error::internal)?;
         let mut redis = ctx.redis.clone();
@@ -691,7 +714,7 @@ pub(crate) enum BindPurpose {
 /// Java `bindSocialUser`：取得社交用户后，在一个事务里锁定被绑定的用户、保存社交用户、删除该社交用户已有的绑定与
 /// 该用户在同一平台的绑定，再插入新绑定。返回 openid。
 ///
-/// 登录绑定（调用方已校验密码）先一次性取用接续记录（客户端须仍是记录时启用的那个），没有时与个人中心绑定一样
+/// 登录绑定（调用方已校验密码）先一次性取用接续记录（客户端须仍是记录时启用的那个，且凭据未原地更换），没有时与个人中心绑定一样
 /// 校验并消费 state、向平台换码。平台请求在事务外。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn bind_social_user(
@@ -714,7 +737,7 @@ pub(crate) async fn bind_social_user(
         if let Some(value) = value {
             let continuation: Continuation =
                 serde_json::from_str(&value).map_err(Error::internal)?;
-            if continuation.client_id != built.client_id {
+            if continuation.client_fingerprint != built.client_fingerprint {
                 return Err(auth_failure("社交平台配置已变更，请重新授权"));
             }
             source = Some(BindSource::Continued(continuation.social_user_id));

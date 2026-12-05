@@ -965,7 +965,7 @@ async fn social_client_authorize_login_bind_unbind() {
             &new_state(&app, &tenant, 20).await,
         )
         .await,
-        "InvalidAuthentication: 无效的临时授权码 [DINGTALK_V2]",
+        "社交平台返回错误（错误码 InvalidAuthentication） [DINGTALK_V2]",
     );
     auth_failure(
         &social_login(
@@ -1233,6 +1233,80 @@ async fn social_client_authorize_login_bind_unbind() {
         &social_login(&app, &tenant, 20, "ding-ok-a-6", &wecom_only).await,
         "Illegal state [DINGTALK_V2]",
     );
+    // 上下文不符的请求不消耗 state：生成它的租户与平台仍可使用一次
+    assert!(redis_ttl(&app, &format!("social_auth_state:{foreign_state}")).await > 0);
+    assert!(redis_ttl(&app, &format!("social_auth_state:{wecom_only}")).await > 0);
+    let body = social_login(&app, &other_tenant, 20, "ding-ok-b-7", &foreign_state).await;
+    assert_eq!(body["code"], 0, "{body}");
+    assert_eq!(
+        redis_ttl(&app, &format!("social_auth_state:{foreign_state}")).await,
+        -2
+    );
+
+    // 接续记录绑定当时的客户端凭据：同一客户端数据行原地换了密钥后作废，不再请求平台
+    let ding_update = |name: &str, secret: &str| {
+        let mut body = client_body(name, 20, DING_ID, secret);
+        body["id"] = json!(ding_client);
+        body
+    };
+    let update_ding = |body: Json| {
+        let app = &app;
+        let admin = &admin;
+        async move {
+            let response = app
+                .send(
+                    Method::PUT,
+                    "/admin-api/system/social-client/update",
+                    &admin.headers(),
+                    Some(&body),
+                )
+                .await;
+            assert_eq!(response["data"], true, "{response}");
+        }
+    };
+    let rotate_state = new_state(&app, &tenant, 20).await;
+    let body = social_login(&app, &tenant, 20, "ding-ok-a-7", &rotate_state).await;
+    assert_eq!(body["code"], 1_002_000_005, "{body}");
+    assert_eq!(redis_keys(&app, &continuation_pattern).await.len(), 1);
+    update_ding(ding_update("钉钉", "ding-secret-rotated")).await;
+    let calls = state.count("/v1.0/oauth2/userAccessToken");
+    auth_failure(
+        &password_login(
+            &app,
+            &tenant,
+            "rustsocadm",
+            "pass1234",
+            20,
+            "ding-ok-a-7",
+            &rotate_state,
+        )
+        .await,
+        "社交平台配置已变更，请重新授权",
+    );
+    assert_eq!(state.count("/v1.0/oauth2/userAccessToken"), calls);
+    assert!(redis_keys(&app, &continuation_pattern).await.is_empty());
+    assert!(bind_list(&app, &admin).await.is_empty());
+    // 换回原密钥后重新授权；只改名称时接续记录仍有效
+    update_ding(ding_update("钉钉", DING_SECRET)).await;
+    let keep_state = new_state(&app, &tenant, 20).await;
+    let body = social_login(&app, &tenant, 20, "ding-ok-a-8", &keep_state).await;
+    assert_eq!(body["code"], 1_002_000_005, "{body}");
+    update_ding(ding_update("钉钉（改名）", DING_SECRET)).await;
+    let body = password_login(
+        &app,
+        &tenant,
+        "rustsocadm",
+        "pass1234",
+        20,
+        "ding-ok-a-8",
+        &keep_state,
+    )
+    .await;
+    assert_eq!(body["code"], 0, "{body}");
+    assert_eq!(state.count("/v1.0/oauth2/userAccessToken"), calls + 1);
+    let list = bind_list(&app, &admin).await;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["openid"], "union-a");
 
     // 访问另一租户（visit-tenant-id）时，本人的绑定、绑定列表与解绑仍在自己的租户读写
     let visit_headers = [
@@ -1339,7 +1413,7 @@ async fn social_client_authorize_login_bind_unbind() {
         .await,
         "Unidentified platform [WECHAT_ENTERPRISE]",
     );
-    // 凭据错误：平台文案去掉 hint 与调用方 IP
+    // 凭据错误：只给本地文案与平台错误码，不带平台原文（hint、调用方 IP）
     let mut wrong = wecom.clone();
     wrong["id"] = json!(wecom_client);
     wrong["clientSecret"] = json!("wrong");
@@ -1359,7 +1433,7 @@ async fn social_client_authorize_login_bind_unbind() {
             &new_state(&app, &tenant, 30).await,
         )
         .await,
-        "invalid credential [WECHAT_ENTERPRISE]",
+        "社交平台返回错误（错误码 40001） [WECHAT_ENTERPRISE]",
     );
     // 停用后不可用
     let disabled_state = new_state(&app, &tenant, 30).await;
@@ -1429,7 +1503,7 @@ async fn social_client_authorize_login_bind_unbind() {
         &new_state(&app, &tenant, 31).await,
     )
     .await;
-    auth_failure(&body, "invalid code");
+    auth_failure(&body, "社交平台返回错误（错误码 40029）");
 
     // ===== 微信小程序：不校验 state =====
     assert_eq!(
@@ -1449,7 +1523,7 @@ async fn social_client_authorize_login_bind_unbind() {
     assert_eq!(row["avatar"], "");
     auth_failure(
         &bind(&app, &plain, 34, "mini-bad", "any-state").await,
-        "code been used",
+        "社交平台返回错误（错误码 40163）",
     );
     let request = state.last("/sns/jscode2session");
     assert_eq!(query_map(&request.query)["js_code"], "mini-bad");
@@ -1599,6 +1673,37 @@ async fn social_client_authorize_login_bind_unbind() {
             !params.contains("socialCode") && !params.contains("socialState"),
             "{params}"
         );
+    }
+    // 访问日志的结果文案不含平台错误原文（只有本地文案与错误码）：钉钉换令牌、企业微信凭据、公众号、小程序四次
+    let mut messages: Vec<String> = Vec::new();
+    for _ in 0..100 {
+        messages = query(
+            &app.db,
+            "SELECT result_msg FROM infra_api_access_log WHERE tenant_id = ? AND result_msg LIKE ?",
+            vec![tenant_id.into(), "%社交平台返回错误%".into()],
+        )
+        .await
+        .iter()
+        .map(|row| row.try_get("", "result_msg").unwrap())
+        .collect();
+        if messages.len() >= 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(messages.len() >= 4, "{messages:?}");
+    for message in &messages {
+        for upstream in [
+            "无效的临时授权码",
+            "requestid",
+            "invalid",
+            "hint",
+            "1.2.3.4",
+            "rid",
+            "code been used",
+        ] {
+            assert!(!message.contains(upstream), "{message}");
+        }
     }
 
     drop_bind_fail_trigger(&app).await;

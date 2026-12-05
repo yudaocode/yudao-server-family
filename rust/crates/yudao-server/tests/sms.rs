@@ -1560,6 +1560,106 @@ async fn sms_channel_template_log_send_callback_and_code() {
     assert_eq!(get_log(&app, &admin, retry_id).await["receiveStatus"], 10);
     assert!(!redis_exists(pending_key("ALIYUN", "ali-biz-early2")).await);
 
+    // 直接匹配的回调只清掉写库前看到的暂存：写库期间（延时触发器拉开窗口）另一回调写入的较新暂存保留
+    let retry_key = pending_key("ALIYUN", "ali-biz-early2");
+    let redis_get = |key: String| {
+        let mut redis = app.redis.clone();
+        async move {
+            redis::cmd("GET")
+                .arg(key)
+                .query_async::<Option<String>>(&mut redis)
+                .await
+                .unwrap()
+        }
+    };
+    let redis_set = |key: String, value: &'static str| {
+        let mut redis = app.redis.clone();
+        async move {
+            redis::cmd("SET")
+                .arg(key)
+                .arg(value)
+                .arg("EX")
+                .arg(600)
+                .query_async::<()>(&mut redis)
+                .await
+                .unwrap();
+        }
+    };
+    let retry_callback_with = |err_msg: &str| {
+        json!([{
+            "phone_number": DELAY_MOBILE2, "report_time": "2026-12-05 10:11:12", "success": true,
+            "err_code": "DELIVERED", "err_msg": err_msg, "biz_id": "ali-biz-early2", "out_id": retry_id.to_string(),
+        }])
+        .to_string()
+    };
+    common::create_delay_trigger(
+        &app.db,
+        RECEIPT_FAIL_TRIGGER,
+        "system_sms_log",
+        "BEFORE UPDATE",
+        &format!("NEW.mobile = '{DELAY_MOBILE2}'"),
+        1.5,
+    )
+    .await;
+    let slow_callback = retry_callback_with("slow");
+    let (body, ()) = tokio::join!(
+        post_raw(
+            &app,
+            "/admin-api/system/sms/callback/aliyun",
+            "application/json",
+            &slow_callback,
+        ),
+        async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            redis_set(retry_key.clone(), "newer-pending").await;
+        }
+    );
+    assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
+    drop_receipt_fail_trigger(&app).await;
+    assert_eq!(
+        get_log(&app, &admin, retry_id).await["apiReceiveMsg"],
+        "slow"
+    );
+    assert_eq!(
+        redis_get(retry_key.clone()).await.as_deref(),
+        Some("newer-pending")
+    );
+    // 写库失败：暂存保留；写库成功且暂存未变：按快照删除
+    common::create_fail_trigger(
+        &app.db,
+        RECEIPT_FAIL_TRIGGER,
+        "system_sms_log",
+        "BEFORE UPDATE",
+        &format!("NEW.mobile = '{DELAY_MOBILE2}'"),
+    )
+    .await;
+    let body = post_raw(
+        &app,
+        "/admin-api/system/sms/callback/aliyun",
+        "application/json",
+        &retry_callback_with("blocked"),
+    )
+    .await;
+    assert_eq!(body["code"], 500, "{body}");
+    assert_eq!(
+        redis_get(retry_key.clone()).await.as_deref(),
+        Some("newer-pending")
+    );
+    drop_receipt_fail_trigger(&app).await;
+    let body = post_raw(
+        &app,
+        "/admin-api/system/sms/callback/aliyun",
+        "application/json",
+        &retry_callback_with("again"),
+    )
+    .await;
+    assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
+    assert_eq!(
+        get_log(&app, &admin, retry_id).await["apiReceiveMsg"],
+        "again"
+    );
+    assert!(!redis_exists(retry_key).await);
+
     // 库里的模板参数列表损坏：系统异常，不按空参数发送（Java 反序列化得 null 后 NPE）
     execute(
         &app.db,
