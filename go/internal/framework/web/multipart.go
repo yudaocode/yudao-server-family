@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -11,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"yudao-server-family/go/internal/framework/exception"
 )
 
 // multipart/form-data 请求体按 Servlet 参数解析的上限，取固定 Java 的实际配置：
@@ -58,6 +61,26 @@ func multipartFormOf(c *gin.Context) *multipartForm {
 	}
 	c.Set(multipartFormKey, form)
 	return form
+}
+
+// multipartFailure 对应 Spring DispatcherServlet#checkMultipart（StandardServletMultipartResolver 立即解析）：
+// multipart/form-data 请求解析失败时，在查找处理器之前报错；之前的过滤器（认证 401、TenantSecurityWebFilter）照常
+// 先执行，之后的 405、404、切换租户校验和处理器都不再执行。StandardMultipartHttpServletRequest#handleParseFailure
+// 把超限类错误（整包大小、单个部件大小、部件数、部件头、文本字段合计）转成 MaxUploadSizeExceededException，
+// GlobalExceptionHandler 返回 400「上传文件过大，请调整后重试」；其它格式错误是 MultipartException，按系统异常。
+//
+// Java 在文本字段合计超过 maxPostSize 时保留已经加入的字段（过滤器能读到排在前面的 token），这里一律没有请求体参数，
+// 见 go/AGENTS.md。
+func multipartFailure(c *gin.Context) error {
+	form := multipartFormOf(c)
+	if form == nil || form.err == nil {
+		return nil
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.Is(form.err, errMultipartLimit) || errors.As(form.err, &tooLarge) {
+		return exception.Of(exception.BadRequest.Code, "上传文件过大，请调整后重试")
+	}
+	return fmt.Errorf("multipart 请求解析失败: %w", form.err)
 }
 
 // cleanupMultipart 删除本次请求解析 multipart 时写下的临时文件。

@@ -115,7 +115,8 @@ func headerLong(c *gin.Context, name string) *int64 {
 }
 
 // Guard 路由守卫，按 Java 的处理顺序：Spring Security 登录要求（401）→ TenantSecurityWebFilter（越权 403、
-// 未传租户 400、租户无效按业务错误）→ TenantVisitContextInterceptor（切换租户）→ @PreAuthorize（403）。
+// 未传租户 400、租户无效按业务错误）→ DispatcherServlet 解析 multipart 失败（multipartFailure，未匹配的路由与方法
+// 不匹配同样先判）→ TenantVisitContextInterceptor（切换租户）→ @PreAuthorize（403）。
 func Guard(access Access) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user := LoginUser(c)
@@ -124,6 +125,10 @@ func Guard(access Access) gin.HandlerFunc {
 			return
 		}
 		if !checkTenant(c, user, access.TenantIgnore) {
+			return
+		}
+		if err := multipartFailure(c); err != nil {
+			Fail(c, err)
 			return
 		}
 		context := currentTenant(c)
@@ -379,6 +384,10 @@ func (g RouteGroup) NoRoute(c *gin.Context) {
 	if isAPIPath(c.Request.URL.Path) && !checkTenant(c, user, g.isTenantIgnorePath(c.Request.URL.Path)) {
 		return
 	}
+	if err := multipartFailure(c); err != nil {
+		Fail(c, err)
+		return
+	}
 	if securityBackend := backendOf(c); securityBackend != nil {
 		if err := visitTenant(c, securityBackend, currentTenant(c), user); err != nil {
 			Fail(c, err)
@@ -398,6 +407,10 @@ func (g RouteGroup) NoMethod(c *gin.Context) {
 		return
 	}
 	if isAPIPath(c.Request.URL.Path) && !checkTenant(c, user, g.isTenantIgnorePath(c.Request.URL.Path)) {
+		return
+	}
+	if err := multipartFailure(c); err != nil {
+		Fail(c, err)
 		return
 	}
 	Fail(c, exception.Of(exception.MethodNotAllowed.Code, "请求方法不正确:Request method '"+c.Request.Method+"' is not supported"))

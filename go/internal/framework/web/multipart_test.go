@@ -62,6 +62,54 @@ func TestMultipartSkipsNonFormDataParts(t *testing.T) {
 	}
 }
 
+// TestMultipartFailureResponse DispatcherServlet#checkMultipart：解析失败在过滤器（401、租户守卫）之后、查找处理器
+// （405、404）与切换租户校验之前报错；超限 400「上传文件过大，请调整后重试」，格式错误按系统异常；合法请求不变。
+func TestMultipartFailureResponse(t *testing.T) {
+	router := newTestRouter(closureBackend())
+	const (
+		tooLarge    = `{"code":400,"data":null,"msg":"上传文件过大，请调整后重试"}`
+		systemError = `{"code":500,"data":null,"msg":"系统异常"}`
+		crossTenant = `{"code":403,"data":null,"msg":"您无权访问该租户的数据"}`
+	)
+	var many strings.Builder
+	for i := 0; i <= multipartMaxParts; i++ {
+		many.WriteString("--b\r\nContent-Disposition: form-data; name=f\r\n\r\nx\r\n")
+	}
+	many.WriteString("--b--\r\n")
+	overLimit := many.String()
+	malformed := "--b\r\nContent-Disposition: form-data; name=f\r\n\r\nx"
+	valid := "--b\r\nContent-Disposition: form-data; name=f\r\n\r\nx\r\n--b--\r\n"
+	headers := func(pairs ...string) map[string]string {
+		result := map[string]string{"Content-Type": "multipart/form-data; boundary=b"}
+		for i := 0; i+1 < len(pairs); i += 2 {
+			result[pairs[i]] = pairs[i+1]
+		}
+		return result
+	}
+	cases := []struct {
+		name, method, path string
+		headers            map[string]string
+		body, want         string
+	}{
+		{"部件数超限", "POST", "/admin-api/system/form", headers("Authorization", "Bearer tenant"), overLimit, tooLarge},
+		{"格式错误", "POST", "/admin-api/system/form", headers("Authorization", "Bearer tenant"), malformed, systemError},
+		{"未登录先 401", "POST", "/admin-api/system/form", headers(), overLimit, `{"code":401,"data":null,"msg":"账号未登录"}`},
+		{"跨租户先 403", "POST", "/admin-api/system/form", headers("Authorization", "Bearer tenant", "tenant-id", "1"), overLimit, crossTenant},
+		{"免登录接口", "GET", "/admin-api/system/ignore", headers(), overLimit, tooLarge},
+		{"先于 404", "POST", "/admin-api/system/none", headers("Authorization", "Bearer tenant"), overLimit, tooLarge},
+		{"先于 405", "DELETE", "/admin-api/system/form", headers("Authorization", "Bearer tenant"), overLimit, tooLarge},
+		{"先于切换租户校验", "POST", "/admin-api/system/form", headers("Authorization", "Bearer tenant", "visit-tenant-id", "1"), overLimit, tooLarge},
+		{"合法请求照常", "POST", "/admin-api/system/form", headers("Authorization", "Bearer tenant"), valid, `{"code":0,"data":{"scope":"tenant(2)","visiting":false},"msg":""}`},
+		{"合法请求照常 404", "POST", "/admin-api/system/none", headers("Authorization", "Bearer tenant"), valid, `{"code":404,"data":null,"msg":"请求地址不存在:admin-api/system/none"}`},
+	}
+	for _, c := range cases {
+		recorder := serveBody(router, c.method, c.path, c.headers, c.body)
+		if recorder.Body.String() != c.want {
+			t.Errorf("%s: HTTP %d %s", c.name, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
 // TestMultipartDeclaredLength Tomcat FileItemIteratorImpl#init 按声明的长度预先拒绝超过整包上限的请求，
 // 即使实际正文在上限之内；长度刚好等于上限照常解析。
 func TestMultipartDeclaredLength(t *testing.T) {
