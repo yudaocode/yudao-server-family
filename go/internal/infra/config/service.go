@@ -5,6 +5,7 @@ package config
 
 import (
 	"context"
+	"fmt"
 
 	"gorm.io/gorm"
 
@@ -106,9 +107,21 @@ func (s *Service) GetConfig(ctx context.Context, id int64) (*model.Config, error
 	return firstOf(query(ctx, s.db).Where("id = ?", id))
 }
 
-// GetConfigByKey ConfigMapper#selectByKey。
+// GetConfigByKey ConfigMapper#selectByKey（MyBatis-Plus selectOne）：多于一行未删除的同 key 配置时
+// 返回错误（Java TooManyResultsException，按系统异常处理）。
 func (s *Service) GetConfigByKey(ctx context.Context, key string) (*model.Config, error) {
-	return firstOf(query(ctx, s.db).Where("config_key = ?", key))
+	var rows []model.Config
+	if err := query(ctx, s.db).Where("config_key = ?", key).Order("id").Limit(2).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	switch len(rows) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &rows[0], nil
+	default:
+		return nil, fmt.Errorf("有多个未删除的参数配置 key %q", key)
+	}
 }
 
 // GetConfigPage ConfigMapper#selectPage。
@@ -140,8 +153,9 @@ func (s *Service) validateConfigExists(ctx context.Context, id *int64) (*model.C
 	return found, nil
 }
 
+// validateConfigKeyUnique 管理侧查重取第一行（go/AGENTS.md 第 6 节）。
 func (s *Service) validateConfigKeyUnique(ctx context.Context, id *int64, key string) error {
-	found, err := s.GetConfigByKey(ctx, key)
+	found, err := firstOf(query(ctx, s.db).Where("config_key = ?", key))
 	if err != nil || found == nil {
 		return err
 	}

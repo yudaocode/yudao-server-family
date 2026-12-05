@@ -131,7 +131,7 @@ internal/system/permission/
 - 受保护入口上缺少登录用户上下文时拒绝请求。关闭数据范围用显式参数并写明原因，对应 Java 的 `@DataPermission(enable = false)`。
 - 业务 SQL 留在所属功能的 repo 里。`framework/db` 只放与业务表无关的方言辅助。
 - `db.LikeIfPresent` 对应 `LambdaQueryWrapperX#likeIfPresent`：按 Spring `StringUtils.hasText` 判断，只有空白字符（Java `Character.isWhitespace`）的值不加条件。
-- 管理接口写入前的查重：Java 用 `selectOne` 按非主键条件查一行（部门名、岗位名与编码、字典类型与值、角色名与编码、菜单名、用户名与手机邮箱、租户名、套餐名、参数配置 key 等），Go 取第一行（各包的 `first…` 辅助函数，`Limit(1)`）。库里已有多条命中时 Java 抛 `TooManyResultsException`（系统异常），Go 按第一行继续（第 13 节）。只有这些管理侧查重取第一行；登录按用户名取用户（`user.repo.selectByUsername`）、公开接口按名称取租户（`tenant.Service.GetTenantByName`）照 Java 在多条命中时返回错误。
+- 管理接口写入前的查重：Java 用 `selectOne` 按非主键条件查一行（部门名、岗位名与编码、字典类型与值、角色名与编码、菜单名、用户名与手机邮箱、租户名、套餐名、参数配置 key 等），Go 取第一行（各包的 `first…` 辅助函数，`Limit(1)`）。库里已有多条命中时 Java 抛 `TooManyResultsException`（系统异常），Go 按第一行继续（第 13 节）。只有这些管理侧查重取第一行；登录按用户名取用户（`user.repo.selectByUsername`）、公开接口按名称取租户（`tenant.Service.GetTenantByName`）、按 key 读取参数配置值（`/infra/config/get-value-by-key`，`config.Service.GetConfigByKey`）照 Java 在多条命中时返回错误（系统异常）。
 - 应用层查重只是先查后写，不等于唯一约束：并发写入、绕过接口直接写库都可能留下重复数据。仓库的两份 SQL 只有主键和普通索引，这些列没有唯一索引，Go 不另加，也不声称接口写入的数据一定不重复。
 
 ## 7. 事务与提交后的副作用
@@ -227,7 +227,7 @@ e2e/go/run.sh --keep-logs --server-env YUDAO_DATABASE_MAX_OPEN_CONNS=1          
 
 - 四条 E2E 是独立的验收，各自新建并删除容器，改动认证、验证码、配置或运行入口时都要跑；改动事务、加锁或事务里的查询时必须跑单连接池这一条。关闭验证码时验证码接口照常验收，只有登录不再校验票据（同一票据可重复登录）。`--log-level` 只接受 debug/info/warn/error，跑完检查三个实例的日志里除「开始监听」外没有低于该级别的记录。`--server-env` 只接受 `YUDAO_` 开头、非连接串、非 `YUDAO_CAPTCHA_TYPE`/`YUDAO_LOG_LEVEL` 的项，值可含空格、不能含换行，按行传给用例（`E2E_SERVER_ENV`），`test_runner_env.py` 自检。
 - `e2e/go/run.sh --help` 说明全部选项。它现场构建服务，在 `desktop-linux` context 新建本轮专用的 `mysql:8.4` 与 `redis:7-alpine`（随机库名、账号、密码，只绑 127.0.0.1 随机端口，根 `sql/mysql/ruoyi-vue-pro.sql` 只读挂载初始化），在同一份库与 Redis 上起三个实例（blockPuzzle 主实例、clickWord、pictureWord），用 Python 标准库跑 `e2e/go/test_*.py`，结束后只删除本轮标签的两个容器。日志在 `e2e/go/target/runs/<run-id>/`。
-- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、表单与 multipart 请求体超限、multipart 部件 `Content-Disposition` 不合法与媒体类型大小写、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌（包括已停用时再次停用）、创建租户配额不足整体回滚且不留角色与成功日志、套餐换菜单传播到租户角色、套餐缩减与角色菜单分配并发、租户换套餐与原套餐改菜单并发（另一个 MySQL 会话持锁），部门、岗位、字典、菜单与角色菜单的增删改查，部门、岗位、用户岗位、操作日志的两租户隔离，集合 null 成员、`ids=` 空集合、`@RequestParam` 类型错误文案、`@URL`、不校验的角色分页）、`test_infra_config.py`（P1-B 参数配置：增删改查、key 唯一、系统内置不可删、不可见配置不返回值、单字段校验、无权限与各租户共享）、`test_infra_apilog.py`（P1-B API 日志：写入的列、统一响应与过滤器的结果码、请求体脱敏与浮点格式、忽略租户与切换租户、request_params 截断与超列宽丢弃、系统异常的错误日志、管理端查询与处理状态、两租户隔离）。
+- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、表单与 multipart 请求体超限、multipart 部件 `Content-Disposition` 不合法与媒体类型大小写、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌（包括已停用时再次停用）、创建租户配额不足整体回滚且不留角色与成功日志、套餐换菜单传播到租户角色、套餐缩减与角色菜单分配并发、租户换套餐与原套餐改菜单并发（另一个 MySQL 会话持锁），部门、岗位、字典、菜单与角色菜单的增删改查，部门、岗位、用户岗位、操作日志的两租户隔离，集合 null 成员、`ids=` 空集合、`@RequestParam` 类型错误文案、`@URL`、不校验的角色分页）、`test_infra_config.py`（P1-B 参数配置：增删改查、key 唯一、系统内置不可删、不可见配置不返回值、同 key 多行时读取报错而查重取第一行、单字段校验、无权限与各租户共享）、`test_infra_apilog.py`（P1-B API 日志：写入的列、统一响应与过滤器的结果码、请求体脱敏与浮点格式、忽略租户与切换租户、request_params 截断与超列宽丢弃、系统异常的错误日志、管理端查询与处理状态、两租户隔离）。
 
 ## 12. 待定事项
 
@@ -265,7 +265,7 @@ P1-A（System 管理端第一组）的差异：
 - 用户昵称或头像变化时 Java 经 `AdminUserProducer` 发布的 `AdminUserProfileUpdateMessage` 应用事件在 mini 基线里没有监听者，不发布。
 - 用户导出、导入模板与导入（Excel）未实现，排在 Excel 阶段。
 - 操作日志写库前按列宽截断：`action`、`extra` 2000 个字符，`request_url` 255，`user_ip` 50，`user_agent` 512。Java `LogRecordServiceImpl` 不截断，超长时异步写库失败、这条日志丢失（业务结果不受影响）。
-- 管理接口写入前的查重（第 6 节）在库里已有多条命中时 Go 取第一行继续，Java `selectOne` 抛 `TooManyResultsException` 返回系统异常。登录取用户、公开接口取租户与 Java 一样报错。应用层查重不排除并发写入或直接写库留下的重复（这些列没有唯一索引）。
+- 管理接口写入前的查重（第 6 节）在库里已有多条命中时 Go 取第一行继续，Java `selectOne` 抛 `TooManyResultsException` 返回系统异常。登录取用户、公开接口取租户、按 key 读取参数配置值与 Java 一样报错。应用层查重不排除并发写入或直接写库留下的重复（这些列没有唯一索引）。
 - 角色菜单分配、创建与修改租户、修改套餐之间加锁并用 `READ_COMMITTED`（第 7 节），并发时不会留下套餐之外的角色菜单；Java 用默认隔离级别、不加锁，并发下可能留下。单次请求的结果相同。
 - 集合字段的 null 成员（第 4 节）：套餐 `menuIds`、角色 `dataScopeDeptIds`、租户 `websites` 含 null 时 Go 按系统异常拒绝、不写库；Java 把 null 写进库（两个 JSON 列之后读到 `[null]`，`websites` 逗号文本里是 `null`）。其余字段与 Java 的结果一致。
 - `Set<Long>` 输出与写入顺序不模拟 `HashMap` 同一个桶第 9 个元素时的提前扩容和树化（第 4 节），只有大量编号对容量同余时与 Java 不同，影响 JSON 数组顺序和套餐菜单是否「变化」的判断。

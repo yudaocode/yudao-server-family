@@ -2,7 +2,8 @@
 参数校验先于权限，以及 infra_config 忽略租户（各租户看到同一份配置）。
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
-- ConfigController（get-value-by-key 只需登录；不存在返回 null，不可见抛 CONFIG_GET_VALUE_ERROR_IF_VISIBLE）
+- ConfigController（get-value-by-key 只需登录；不存在返回 null，不可见抛 CONFIG_GET_VALUE_ERROR_IF_VISIBLE；
+  ConfigMapper#selectByKey 是 selectOne，多条命中按系统异常）
 - ConfigServiceImpl（创建固定 type=2；更新先校验存在再校验 key；id 为 null 时两项校验后 updateById 不更新；
   删除与批量删除拒绝 type=1）、ConfigMapper#selectPage（name、config_key 模糊，type 精确，id 倒序）
 - ConfigSaveReqVO 的校验文案（category 的 @Size 文案沿用 Java 的「参数名称不能超过 50 个字符」）
@@ -109,6 +110,16 @@ class ConfigCrudTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/get-value-by-key", key=hidden_key), INVISIBLE)
         self.assertEqual(self.call("GET", "/get-value-by-key", key="e2e.none." + tag()), ok(None))
         self.assertEqual(self.call("GET", "/get-value-by-key"), error(400, "请求参数缺失:key"))
+
+    def test_duplicate_key_rows(self):
+        # 直接写库留下两条同 key：读取照 selectOne 多行报系统异常；管理侧查重取第一行
+        key = "e2e.dup." + tag()
+        first = insert_config(key, 2, value="one")
+        insert_config(key, 2, value="two")
+        self.assertEqual(self.call("GET", "/get-value-by-key", key=key), {"code": 500, "msg": "系统异常", "data": None})
+        self.assertEqual(self.call("POST", "/create", body(key)), DUPLICATE)
+        self.assertEqual(self.call("PUT", "/update", body(key, id=first, value="v3")), ok(True))
+        self.assertEqual(self.call("GET", "/get", id=first)["data"]["value"], "v3")
 
     def test_field_validation(self):
         key = "e2e.config." + tag()
