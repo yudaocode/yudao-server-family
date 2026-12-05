@@ -7,9 +7,9 @@
 - MySQL P0 第一阶段（登录纵切）已实现：单 module 装配 Gin、GORM、go-redis 与启动；登录前三个租户接口（`get-id-by-name`、`simple-list`、`get-by-website`）；三种自实现验证码（`/system/captcha/get`、`/check`）；账号密码登录、权限信息、刷新令牌、登出；租户与令牌隔离按第 8 节。
 - P1-A（System 管理端第一组）已实现：部门、岗位、字典类型与数据、角色、菜单、授权（角色菜单、数据范围、用户角色）、用户与个人中心、租户与租户套餐的管理接口，登录日志、操作日志查询，五种数据范围，操作日志写入。用户导入导出等 Excel 接口留到 Excel 阶段。其余 System/Infra 接口、PostgreSQL 都还没有实现，未声明支持 PostgreSQL。
 - 已用到的依赖以 `go.mod`、`go.sum` 为准：Go 1.27（`toolchain go1.27.4`）、Gin 1.12、validator v10、GORM 1.31 + MySQL 驱动、go-redis v9、google/uuid、`x/crypto/bcrypt`、`x/image`（验证码的字体渲染）、`log/slog`。swaggo/swag、go-quartz 还没有引入。
-- 错误码与枚举按 Java 的 `module/system/enums` 放在 `internal/system/enums/`（第 3 节写的 `errcode.go` 未单独建文件）。路由登记用 `web.RouteGroup.Handle(方法, 路径, 访问规则, handler)`，访问规则为 `PermitAll`、`PermitAllTenantIgnore`、`Authenticated`、`RequirePermission(...)`。未匹配的路由与方法不匹配用同一个 `RouteGroup` 的 `NoRoute`、`NoMethod`（第 4 节）。查询参数用 `web.RequestParam`（对应 `@RequestParam`）、`web.ID`、`web.IDs`，查询对象用 `web.BindQuery`（第 4 节）。
+- 错误码与枚举按 Java 的 `module/system/enums` 放在 `internal/system/enums/`（第 3 节）。路由登记用 `web.RouteGroup.Handle(方法, 路径, 访问规则, handler)`，访问规则为 `PermitAll`、`PermitAllTenantIgnore`、`Authenticated`、`RequirePermission(...)`。未匹配的路由与方法不匹配用同一个 `RouteGroup` 的 `NoRoute`、`NoMethod`（第 4 节）。查询参数用 `web.RequestParam`（对应 `@RequestParam`）、`web.ID`、`web.IDs`，查询对象用 `web.BindQuery`（第 4 节）。
 - 启动时只读检查本阶段用到的表与列（`information_schema`），缺列直接退出；不建表、不改表。数据库、Redis 连接串解析或连接失败时，错误信息只写固定的格式说明或下游错误，不回显原地址（避免把密码写进日志），`db_test.go`、`redis_test.go` 用合成的密码做回归。
-- 环境变量与 Rust 一致：`YUDAO_DATABASE_URL`（`mysql://用户:密码@主机:端口/库名`，必填）、`YUDAO_REDIS_URL`（必填）、`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，`127.0.0.1:0` 取随机端口，实际地址见日志 `msg=开始监听 addr=…`）、`YUDAO_TIME_ZONE`（默认 `Asia/Shanghai`）、`YUDAO_CAPTCHA_ENABLE`（默认 true）、`YUDAO_CAPTCHA_TYPE`（`blockPuzzle` 默认、`clickWord`、`pictureWord`）、`YUDAO_CAPTCHA_WATER_MARK`（默认「芋道源码」）、`YUDAO_LOG_LEVEL`（默认 info，取 debug/info/warn/error，不区分大小写）。`YUDAO_CAPTCHA_ENABLE` 按 Go `strconv.ParseBool` 解析（`1`、`t`、`true`、`TRUE`、`True` 及对应的假值），空值取默认。「开始监听」一行固定按 INFO 输出，不受 `YUDAO_LOG_LEVEL` 影响，日志级别调到 warn、error 时运行入口照样能读出随机端口。
+- 环境变量与 Rust 一致：`YUDAO_DATABASE_URL`（`mysql://用户:密码@主机:端口/库名`，必填）、`YUDAO_REDIS_URL`（必填）、`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，`127.0.0.1:0` 取随机端口，实际地址见日志 `msg=开始监听 addr=…`）、`YUDAO_TIME_ZONE`（默认 `Asia/Shanghai`）、`YUDAO_CAPTCHA_ENABLE`（默认 true）、`YUDAO_CAPTCHA_TYPE`（`blockPuzzle` 默认、`clickWord`、`pictureWord`）、`YUDAO_CAPTCHA_WATER_MARK`（默认「芋道源码」）、`YUDAO_LOG_LEVEL`（默认 info，取 debug/info/warn/error，不区分大小写）、`YUDAO_DATABASE_MAX_OPEN_CONNS`（连接池上限，正整数，默认 20，空闲连接取它与 10 的较小值；E2E 用 1 检查事务里有没有另取连接池连接）。`YUDAO_CAPTCHA_ENABLE` 按 Go `strconv.ParseBool` 解析（`1`、`t`、`true`、`TRUE`、`True` 及对应的假值），空值取默认。「开始监听」一行固定按 INFO 输出，不受 `YUDAO_LOG_LEVEL` 影响，日志级别调到 warn、error 时运行入口照样能读出随机端口。
 - 验证码素材：底图原样取自 Java `yudao-module-system/src/main/resources/images`（9be291b8，MIT），原版权与许可全文在 `internal/framework/captcha/assets/LICENSE-images.txt`；字体取自 Rust 已裁剪的 Noto Sans / Noto Sans SC 子集，OFL 许可在 `assets/fonts/`。两份许可随 `embed` 一起进二进制。图片目录（`jigsaw/`、`pic-click/`）只放 PNG，许可文件放 `assets/` 根下。
 - PostgreSQL 实跑属于支持 PostgreSQL 的验收，由 Go 使用同一组用例验证。
 - 范围与 Rust 相同：Boot Mini 的 System + Infra，基线见根 `README.md`。Go 独立运行，首发单节点，先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例通过后再声明支持。
@@ -44,18 +44,19 @@ go/
 
 ## 3. 功能目录
 
-业务按功能分目录。以角色为例：
+业务按功能分包，一个包对应 Java 的一组 Service。以权限为例（角色、菜单、授权同属 Java 的 permission）：
 
 ```text
-internal/system/permission/role/
+internal/system/permission/
 ├── handler.go    # Gin handler 与路由登记
 ├── dto.go        # 请求与响应类型
-├── service.go    # 业务规则
+├── service.go    # Service 构造与共用查询
+├── role.go       # 角色的业务规则，菜单、授权分别在 menu.go、assign.go
 └── repo.go       # GORM 查询
 ```
 
-- `internal/system/model/` 放本模块共用的表结构。`errcode.go` 放本模块错误码，数值和文案与 Java `ErrorCodeConstants` 一致。
-- 不预先建空文件或空层。DTO 多了再拆文件。
+- `internal/system/model/` 放本模块共用的表结构。错误码放 `internal/system/enums/`，数值和文案与 Java `ErrorCodeConstants` 一致。
+- 不预先建空文件或空层。DTO 多了再拆文件；查询很少的功能（字典、岗位）不单建 `repo.go`，查询写在 service 文件里的小函数中。
 - 调用方向是 handler → service → repo。repo 不调用 service。跨功能调用走对方的 service，跨模块调用走对方的 `api` 包。
 - 标识符默认不导出，只导出别的包确实要用的。
 - 导出的方法名对应 Java 方法名，例如 `createRole` 对应 `CreateRole`，方便对照。
@@ -79,6 +80,13 @@ internal/system/permission/role/
     - `String`：`"null"` 原样保留，JSON 数字保留原文（`1.50`、`1e2`、`-0`）。
     - 成员按文档顺序处理，第一个错误即返回、之后的输入（包括语法错误）不再看；同名成员依次赋值，最后一个生效（前一个出错时就停在前一个）。根对象之后的输入不解析（`{"a":1} garbage` 正常处理，不按系统异常）。
     - 开头的 UTF-8 BOM 跳过（Spring 按字节交给 Jackson，实跑确认）。只有 JSON 空白的请求体报「请求参数类型错误」，空请求体和 `null` 报「请求参数类型错误: request body 缺失」，未加引号的控制字符、单引号、尾随逗号等语法错误按系统异常。
+- **集合字段里的 null 成员**（`[null, 1]`，以及按标量规则得到 null 的成员，如 `Long` 成员收到 `""`）：Java 把 null 留在集合里，各接口的结果不同（已按源码逐个核对），Go 解析时先去掉 null，再按字段的 `nulls` 标签处理（`web.DecodeJSON`）：
+  - `nulls:"drop"`：Java 使用前就过滤掉的，直接丢弃（`PermissionAssignRoleMenuReqVO.menuIds`，按租户菜单 `removeIf`）。
+  - `nulls:"布尔字段名"`：丢弃并置位同一结构体里的 `json:"-"` 布尔字段，由 service 在 Java 出错的那一步报同样的错误（`UserSaveReqVO.postIds` 报岗位不存在；`PermissionAssignUserRoleReqVO.roleIds` 按系统异常、整体回滚）。
+  - 没有标签：按系统异常拒绝。Java 会把 null 原样写进 JSON 列（套餐 `menuIds`、`dataScopeDeptIds`、租户 `websites`），Go 不保存 null 成员（第 13 节）。新增集合字段时按 Java 的实际用法选其中一种。
+  - 整个字段为 `null` 时结果为 nil，与 `[]` 区分（例如套餐菜单比较按 `CollUtil.isEqualList`，null 与空集合不相等）。
+- `@RequestParam` 的类型错误按 Spring 6.2.19 `MethodArgumentTypeMismatchException` 的文案（已实跑）：`请求参数类型错误:Method parameter '参数名': Failed to convert value of type '源类型' to required type '目标类型'; 细节`。单值的源类型是 `java.lang.String`，同名参数出现多次时是 `java.lang.String[]`；`Long` 按 Spring `NumberUtils.parseNumber`（`0x`、`0X`、`#` 前缀按十六进制，细节如 `For input string: "1g" under radix 16`、`Sign character in wrong position`；其余按 `Long.valueOf`，细节 `For input string: "原值"`），多值时第一个就失败的细节是逗号拼接后的整串；`List<Long>` 单值时细节用去掉全部空白的整串、多值时用失败的那个元素；`Boolean` 的细节是 `Invalid boolean value [原值]`。`web.IDs` 返回 `web.LongList`：`ids=1,,2` 的空成员 Spring 转成 null 留在列表里，`NullAt` 记第一个 null 的位置，各删除接口按 Java 逐个处理到 null 时的结果实现（部门受限数据范围报「部门(null)不在数据权限范围内」、全部范围时忽略；角色、租户报不存在；菜单、用户按系统异常整体回滚；岗位、字典、套餐忽略）。
+- `@URL` 按 `java.net.URL` 的构造规则判断（`web.javaURLValid`：只认 JDK 内置协议，端口按 `Integer.parseInt` 且不小于 -1，IPv6 须在方括号内，`jar:` 须含 `!/` 等），用例清单来自 JDK 17 实跑（`javaurl_test.go`）。
 - 字符串长度校验对应 Hibernate `@Length`，用 `validate:"length=最小-最大"`（`web` 注册），按 Java `String#length` 的 UTF-16 码元计数（emoji 算 2）。validator 内置的 `min`、`max` 按 rune 计数，不用来表示 `@Length`、`@Size`。
 - 参数按 Servlet `request.getParameter`：`web.Parameter`、`web.RequestParam`、`web.ParamsOf` 先取查询串，再取请求体里的参数；同名时查询串优先（空串也算有值）；JSON 体不算参数。请求体参数按 Tomcat 10.1.55 `Request#parseParameters`：
   - `multipart/form-data` 对任何 HTTP 方法都解析（Tomcat 先判 multipart、后判 `parseBodyMethods`）。没有 `filename` 的部分是参数；带 `filename` 的部分（包括 `filename=""`）不是参数，写入临时文件留给上传类接口，请求结束时由 `Authenticate` 删除。上限取固定 Java 的实际配置：整个请求 32 MiB、每个部分 16 MiB（`spring.servlet.multipart`），部分数 50、部分头 512 字节、文本字段合计 2 MiB（Tomcat Connector 默认）；超限或格式错误时没有请求体参数（Tomcat 记下失败原因，参数只剩查询串），已写的临时文件立即删除。
@@ -94,8 +102,8 @@ internal/system/permission/role/
 - `int64` 和时间用 `framework/web` 提供的统一类型：`int64` 按根规范的边界输出数字或字符串，时间输出毫秒时间戳并使用显式配置的时区。状态、类型这类字段沿用 Java 的整数取值。
 - 每条路由登记 Java 的权限码，字符串与 Java `@PreAuthorize` 里的一致。免登录的接口显式标出。
 - 权限判定放在参数之后：Spring MVC 先解析、校验参数，再进 `@PreAuthorize` 的方法拦截，所以参数错误先返回 400，参数合法才轮到 403。`RequirePermission` 只登记待判定的权限码；handler 绑定、校验完参数后调用 `web.Authorize`，`web.Scopes`、`web.TenantScope`、`web.DataScope` 内部会先调用它。请求结束时权限码仍未判定，按缺陷记 ERROR 日志。
-- `web.BindQuery` 对应 Spring 绑定查询对象：首个绑定错误按参数名排序取（Spring 用 TreeMap），绑定错误先于 `@Valid` 的校验错误；`Page(true)` 表示接口参数带 `@Valid`，`Page(false)` 不校验分页范围（如角色分页）。
-- `Set<Long>` 的响应和 JSON 列（`post_ids`、`menu_ids`、`data_scope_dept_ids`）按 Java `HashSet<Long>` 的迭代顺序输出与写入（`db.HashSetOrder`、`web.LongSet`）。
+- `web.BindQuery` 对应 Spring 绑定查询对象：首个绑定错误按参数名排序取（Spring 用 TreeMap），绑定错误先于 `@Valid` 的校验错误；`Page(true)` 表示接口参数带 `@Valid`，`Page(false)` 不校验分页范围（如角色分页）。不校验时 `web.Paginate` 按 MyBatis-Plus 分页插件与 `MyBatisUtils#buildPage`：`pageSize=-1` 查全部；显式传空值（`pageNo=`、`pageSize=`）按系统异常（拆箱 NPE）；其它负数的 `pageSize` 不统计、不加 LIMIT，返回全部行、总数 0；`pageSize=0` 列表为空。
+- `Set<Long>` 的响应和 JSON 列（`post_ids`、`menu_ids`、`data_scope_dept_ids`）按 Java `HashSet<Long>` 的迭代顺序输出与写入（`db.HashSetOrder`、`web.LongSet`）。同一个桶放到第 9 个元素时 Java 提前扩容（容量小于 64）或把该桶树化（容量达到 64），这两个分支不模拟（第 13 节）。JSON 列读到空白文本时按 MyBatis-Plus `AbstractJsonTypeHandler` 得到 null，不是空集合。
 - 接口文档在第一条纵切通过后接入，用 swaggo/swag 的注释生成。只对照路径、方法和参数位置。
 
 ## 5. Service 与错误
@@ -120,10 +128,14 @@ internal/system/permission/role/
 - 数据范围只作用于 `system_users`（`dept_id`、`id`）和 `system_dept`（`id`）。部门条件与本人条件取并集，两者都没有时返回空。在这两个 repo 里显式拼条件（`datascope.Scope`，由 `web.DataScope` 按登录用户计算并缓存在本次请求里）。Java 用 `DataPermissionUtils.executeIgnore` 或 `@DataPermission(enable = false)` 跳过的地方（切换租户访问、用户类型不是管理后台、`validateUserForCreateOrUpdate`、创建租户、个人中心、子部门查询）同样显式传忽略。
 - 受保护入口上缺少登录用户上下文时拒绝请求。关闭数据范围用显式参数并写明原因，对应 Java 的 `@DataPermission(enable = false)`。
 - 业务 SQL 留在所属功能的 repo 里。`framework/db` 只放与业务表无关的方言辅助。
+- `db.LikeIfPresent` 对应 `LambdaQueryWrapperX#likeIfPresent`：按 Spring `StringUtils.hasText` 判断，只有空白字符（Java `Character.isWhitespace`）的值不加条件。
+- Java 用 `selectOne` 按非主键的唯一条件查一行（部门名、岗位名与编码、字典类型与值、角色名与编码、菜单名、用户名与手机邮箱、租户名、套餐名等），Go 取第一行（各包的 `first…` 辅助函数，`Limit(1)`）。库里本来就有重复数据时 Java 抛 `TooManyResultsException`（系统异常），Go 按第一行继续（第 13 节）；接口自己写入的数据由唯一性校验保证不重复。
 
 ## 7. 事务与提交后的副作用
 
-- 需要原子性的多步写入，由最外层 service 开启一个事务。内层 service 和 repo 使用传入的事务句柄，任何一步返回错误都整体回滚。Java 方法指定了隔离级别时沿用。
+- 需要原子性的多步写入，由最外层 service 开启一个事务。内层 service 和 repo 使用传入的事务句柄，任何一步返回错误都整体回滚。Java 方法指定了隔离级别时沿用（`db.ReadCommitted`，例如停用、删除用户的 `READ_COMMITTED`）。事务里的所有查询（包括唯一性校验、字典标签）都用事务句柄，不另取连接池连接；`YUDAO_DATABASE_MAX_OPEN_CONNS=1` 的 E2E 会卡住违反这条的代码。
+- 先等锁、再读期间别人已提交的行时：MySQL 默认的 REPEATABLE READ 沿用事务里第一次一致性读的快照，等锁之后的普通查询看不到这些行。这类事务用 `db.ReadCommitted`，或者对要读的行加锁读（`clause.Locking`）。
+- 加锁顺序固定，避免死锁：令牌是用户行 → 刷新令牌行 → 访问令牌行（签发、刷新、吊销一致）；租户与套餐是租户行 → 套餐行 → 角色菜单。下面几处一致性是 Go 的增强（Java 默认隔离级别、不加锁，第 13 节）：分配角色菜单对租户行、套餐行加共享锁再按套餐菜单过滤，修改租户对租户行加排他锁、套餐行加共享锁，创建租户对套餐行加共享锁；修改套餐先对套餐行加排他锁，再调整各租户的角色菜单，二者串行，不会留下套餐之外的授权。
 - 事务句柄用参数传递，不放进 `context`。
 - 确认提交成功后，最外层 service 直接清理相关缓存，再派发成功的操作日志和本次写入产生的推送。回滚或提交结果不确定时不派发成功事件。
 - 请求的 `context` 在提交之前被取消时，`database/sql` 会回滚用它开启的事务，按整体回滚处理；已经提交的不受影响。提交之后的清缓存和派发，使用不随请求取消的 `context`。Java 在客户端断开时的行为没有实测，不据此声称与 Java 一致。
@@ -197,11 +209,12 @@ GOTOOLCHAIN=local go build -mod=readonly -o bin/yudao-server ./cmd/server # bin/
 cd .. && e2e/go/run.sh --keep-logs                     # HTTP E2E，独立的 MySQL 与 Redis 容器
 e2e/go/run.sh --keep-logs --server-env YUDAO_CAPTCHA_ENABLE=false                       # 关闭验证码
 e2e/go/run.sh --keep-logs --log-level error --server-env 'YUDAO_CAPTCHA_WATER_MARK=芋道 测试' # 日志级别与含空格的值
+e2e/go/run.sh --keep-logs --server-env YUDAO_DATABASE_MAX_OPEN_CONNS=1                  # 单连接池：事务里另取连接会卡住
 ```
 
-- 三条 E2E 是独立的验收，各自新建并删除容器，改动认证、验证码、配置或运行入口时都要跑。关闭验证码时验证码接口照常验收，只有登录不再校验票据（同一票据可重复登录）。`--log-level` 只接受 debug/info/warn/error，跑完检查三个实例的日志里除「开始监听」外没有低于该级别的记录。`--server-env` 只接受 `YUDAO_` 开头、非连接串、非 `YUDAO_CAPTCHA_TYPE`/`YUDAO_LOG_LEVEL` 的项，值可含空格、不能含换行，按行传给用例（`E2E_SERVER_ENV`），`test_runner_env.py` 自检。
+- 四条 E2E 是独立的验收，各自新建并删除容器，改动认证、验证码、配置或运行入口时都要跑；改动事务、加锁或事务里的查询时必须跑单连接池这一条。关闭验证码时验证码接口照常验收，只有登录不再校验票据（同一票据可重复登录）。`--log-level` 只接受 debug/info/warn/error，跑完检查三个实例的日志里除「开始监听」外没有低于该级别的记录。`--server-env` 只接受 `YUDAO_` 开头、非连接串、非 `YUDAO_CAPTCHA_TYPE`/`YUDAO_LOG_LEVEL` 的项，值可含空格、不能含换行，按行传给用例（`E2E_SERVER_ENV`），`test_runner_env.py` 自检。
 - `e2e/go/run.sh --help` 说明全部选项。它现场构建服务，在 `desktop-linux` context 新建本轮专用的 `mysql:8.4` 与 `redis:7-alpine`（随机库名、账号、密码，只绑 127.0.0.1 随机端口，根 `sql/mysql/ruoyi-vue-pro.sql` 只读挂载初始化），在同一份库与 Redis 上起三个实例（blockPuzzle 主实例、clickWord、pictureWord），用 Python 标准库跑 `e2e/go/test_*.py`，结束后只删除本轮标签的两个容器。日志在 `e2e/go/target/runs/<run-id>/`。
-- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌、创建租户配额不足整体回滚、套餐换菜单传播到租户角色，部门、岗位、字典、菜单与角色菜单的增删改查）。
+- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌（包括已停用时再次停用）、创建租户配额不足整体回滚且不留角色与成功日志、套餐换菜单传播到租户角色、套餐缩减与角色菜单分配并发（另一个 MySQL 会话持锁），部门、岗位、字典、菜单与角色菜单的增删改查，部门、岗位、用户岗位、操作日志的两租户隔离，集合 null 成员、`@RequestParam` 类型错误文案、`@URL`、不校验的角色分页）。
 
 ## 12. 待定事项
 
@@ -236,6 +249,11 @@ P1-A（System 管理端第一组）的差异：
 - 操作日志在事务提交成功后同步写入（响应返回之前），写入失败只记 ERROR 日志，不影响业务结果；回滚时不写。Java 由 mzt-biz-log 在方法返回后经 `createOperateLogAsync`（`@Async`）写入，外层事务随后回滚时日志可能已经写入。创建租户时的角色、用户日志在整个事务提交后记在新租户下。
 - 用户昵称或头像变化时 Java 经 `AdminUserProducer` 发布的 `AdminUserProfileUpdateMessage` 应用事件在 mini 基线里没有监听者，不发布。
 - 用户导出、导入模板与导入（Excel）未实现，排在 Excel 阶段。
+- 操作日志写库前按列宽截断：`action`、`extra` 2000 个字符，`request_url` 255，`user_ip` 50，`user_agent` 512。Java `LogRecordServiceImpl` 不截断，超长时异步写库失败、这条日志丢失（业务结果不受影响）。
+- 按非主键唯一条件取一行时（第 6 节），库里已有重复数据的情况下 Go 取第一行继续，Java `selectOne` 抛 `TooManyResultsException` 返回系统异常。经接口写入的数据都先做唯一性校验，只在库里预先存在重复数据时出现。
+- 角色菜单分配、创建与修改租户、修改套餐之间加锁并用 `READ_COMMITTED`（第 7 节），并发时不会留下套餐之外的角色菜单；Java 用默认隔离级别、不加锁，并发下可能留下。单次请求的结果相同。
+- 集合字段的 null 成员（第 4 节）：套餐 `menuIds`、角色 `dataScopeDeptIds`、租户 `websites` 含 null 时 Go 按系统异常拒绝、不写库；Java 把 null 写进 JSON 列（之后读到 `[null]`）。其余字段与 Java 的结果一致。
+- `Set<Long>` 输出与写入顺序不模拟 `HashMap` 同一个桶第 9 个元素时的提前扩容和树化（第 4 节），只有大量编号对容量同余时与 Java 不同，影响 JSON 数组顺序和套餐菜单是否「变化」的判断。
 
 下面是已确认、尚未涉及接口的做法：
 
