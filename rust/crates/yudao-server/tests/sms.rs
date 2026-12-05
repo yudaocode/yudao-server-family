@@ -19,7 +19,11 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use calamine::{Data, Reader};
 use common::{Fixture, TestApp, execute, query};
+use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait,
+};
 use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 
@@ -407,9 +411,138 @@ async fn drop_receipt_fail_trigger(app: &TestApp) {
     common::drop_fail_trigger(&app.db, RECEIPT_FAIL_TRIGGER, "system_sms_log").await;
 }
 
+/// 用例写过的回执暂存键（固定流水号）。
+const PENDING_KEYS: [&str; 4] = [
+    "sms_receive_pending:ALIYUN:ali-biz-early",
+    "sms_receive_pending:ALIYUN:ali-biz-early2",
+    "sms_receive_pending:TENCENT:tc-serial-early",
+    "sms_receive_pending:TENCENT:tc-serial-early2",
+];
+
+/// 在独立连接的事务里锁住一条短信日志（`FOR UPDATE`），返回连接池、事务与该连接的编号（MySQL
+/// `CONNECTION_ID()`、PostgreSQL `pg_backend_pid()`）。提交事务即放行。
+async fn lock_sms_log(log_id: i64) -> (DatabaseConnection, DatabaseTransaction, i64) {
+    let db = common::connect().await;
+    let backend = db.get_database_backend();
+    let txn = db.begin().await.unwrap();
+    let id_sql = if common::is_postgres(&db) {
+        "SELECT CAST(pg_backend_pid() AS BIGINT) AS id"
+    } else {
+        "SELECT CAST(CONNECTION_ID() AS SIGNED) AS id"
+    };
+    let holder: i64 = txn
+        .query_one_raw(Statement::from_string(backend, id_sql))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "id")
+        .unwrap();
+    let (lock_sql, _) = common::dialect(
+        backend,
+        "SELECT id FROM system_sms_log WHERE id = ? FOR UPDATE",
+    );
+    let locked = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            backend,
+            lock_sql,
+            vec![log_id.into()],
+        ))
+        .await
+        .unwrap();
+    assert!(locked.is_some(), "短信日志 {log_id} 不存在");
+    (db, txn, holder)
+}
+
+/// 等到写接收结果的 UPDATE 正在等 `holder` 持有的行锁（MySQL `performance_schema.data_lock_waits`，PostgreSQL
+/// `pg_blocking_pids`），最多 10 秒。回调在这条 UPDATE 之前读取暂存快照，此时快照已经读过。
+async fn wait_receipt_update_blocked(db: &DatabaseConnection, holder: i64) {
+    let sql = if common::is_postgres(db) {
+        "SELECT COUNT(*) AS n FROM pg_stat_activity \
+         WHERE CAST(? AS INTEGER) = ANY(pg_blocking_pids(pid)) AND query LIKE '%receive_status%'"
+    } else {
+        // 直接读 performance_schema：`information_schema.innodb_trx`（及基于它的 sys 视图）不一定列出
+        // 自动提交语句的等待事务
+        "SELECT COUNT(*) AS n FROM performance_schema.data_lock_waits w \
+         JOIN performance_schema.threads b ON b.THREAD_ID = w.BLOCKING_THREAD_ID \
+         JOIN performance_schema.threads r ON r.THREAD_ID = w.REQUESTING_THREAD_ID \
+         WHERE b.PROCESSLIST_ID = ? AND r.PROCESSLIST_INFO LIKE '%system_sms_log%receive_status%'"
+    };
+    for _ in 0..200 {
+        let rows = query(db, sql, vec![holder.into()]).await;
+        if common::get_int(&rows[0], "n").unwrap_or_default() > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let sessions = if common::is_postgres(db) {
+        "SELECT CAST(pid AS BIGINT) AS id, COALESCE(wait_event_type, '') AS state, query AS info \
+         FROM pg_stat_activity WHERE query LIKE '%system_sms_log%'"
+    } else {
+        "SELECT CAST(ID AS SIGNED) AS id, COALESCE(STATE, '') AS state, COALESCE(INFO, '') AS info \
+         FROM information_schema.PROCESSLIST WHERE COMMAND <> 'Sleep'"
+    };
+    let sessions: Vec<(i64, String, String)> = query(db, sessions, vec![])
+        .await
+        .iter()
+        .map(|row| {
+            (
+                row.try_get("", "id").unwrap(),
+                row.try_get("", "state").unwrap(),
+                row.try_get("", "info").unwrap(),
+            )
+        })
+        .collect();
+    panic!("10 秒内没有看到写接收结果的 UPDATE 等待测试持有的行锁（{holder}）：{sessions:?}");
+}
+
+/// 用 Redis MONITOR 收集涉及 `key` 的命令（测试专用 Redis）。
+async fn monitor_key(key: String) -> (Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+    let url = std::env::var(common::REDIS_URL_ENV).unwrap();
+    let monitor = redis::Client::open(url)
+        .unwrap()
+        .get_async_monitor()
+        .await
+        .unwrap();
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let sink = lines.clone();
+    let task = tokio::spawn(async move {
+        let mut stream = monitor.into_on_message::<String>();
+        while let Some(line) = stream.next().await {
+            if line.contains(&key) {
+                sink.lock().unwrap().push(line);
+            }
+        }
+    });
+    (lines, task)
+}
+
+/// 等 MONITOR 收到比较删除脚本（`EVALSHA`/`EVAL`）及其内部的 `GET`，最多 5 秒，返回收集到的命令。
+async fn wait_compare_delete(lines: &Mutex<Vec<String>>) -> Vec<String> {
+    for _ in 0..100 {
+        let seen = lines.lock().unwrap().clone();
+        let script = seen
+            .iter()
+            .any(|line| line.contains("] \"EVAL") && !line.contains(" lua] "));
+        if script && seen.iter().any(|line| line.contains(" lua] \"GET\"")) {
+            return seen;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!(
+        "5 秒内 MONITOR 没有收到比较删除：{:?}",
+        lines.lock().unwrap()
+    );
+}
+
 async fn cleanup(app: &TestApp) {
     drop_reset_fail_trigger(app).await;
     drop_receipt_fail_trigger(app).await;
+    let mut redis = app.redis.clone();
+    redis::cmd("DEL")
+        .arg(&PENDING_KEYS)
+        .query_async::<i64>(&mut redis)
+        .await
+        .unwrap();
     let mut mobiles = vec![
         ADMIN_MOBILE,
         DISABLED_MOBILE,
@@ -1363,6 +1496,16 @@ async fn sms_channel_template_log_send_callback_and_code() {
                 == 1
         }
     };
+    // 发送任务先写库、再按值删除暂存：看到接收结果后等暂存删除（最多 5 秒）
+    let wait_pending_gone = |key: String| async move {
+        for _ in 0..100 {
+            if !redis_exists(key.clone()).await {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("暂存 {key} 5 秒内仍未删除");
+    };
     let wait_receive = |log_id: i64| {
         let app = &app;
         let admin = &admin;
@@ -1436,7 +1579,7 @@ async fn sms_channel_template_log_send_callback_and_code() {
     assert_eq!(log["apiSerialNo"], "ali-biz-early");
     assert_eq!(log["receiveStatus"], 10, "{log}");
     assert_eq!(log["apiReceiveCode"], "DELIVERED");
-    assert!(!redis_exists(pending_key("ALIYUN", "ali-biz-early")).await);
+    wait_pending_gone(pending_key("ALIYUN", "ali-biz-early")).await;
     // 重复推送同一回执：已回写流水号，直接更新为同样的值
     let body = post_raw(
         &app,
@@ -1514,7 +1657,7 @@ async fn sms_channel_template_log_send_callback_and_code() {
     assert_eq!(log["apiSerialNo"], "tc-serial-early2");
     assert_eq!(log["receiveStatus"], 10, "{log}");
     assert_eq!(log["apiReceiveMsg"], "用户短信送达成功");
-    assert!(!redis_exists(pending_key("TENCENT", "tc-serial-early2")).await);
+    wait_pending_gone(pending_key("TENCENT", "tc-serial-early2")).await;
     let log = wait_log(&app, &admin, first_id).await;
     assert_eq!(log["apiSerialNo"], "tc-serial-early");
     assert_eq!(log["receiveStatus"], 0, "没有回执的在途发送不受影响：{log}");
@@ -1560,7 +1703,8 @@ async fn sms_channel_template_log_send_callback_and_code() {
     assert_eq!(get_log(&app, &admin, retry_id).await["receiveStatus"], 10);
     assert!(!redis_exists(pending_key("ALIYUN", "ali-biz-early2")).await);
 
-    // 直接匹配的回调只清掉写库前看到的暂存：写库期间（延时触发器拉开窗口）另一回调写入的较新暂存保留
+    // 直接匹配的回调只清掉写库前看到的暂存：入口已有旧暂存，被测回调读过快照、写库被测试持有的行锁挡住时，
+    // 换成另一回调写入的较新暂存；放行后较新值保留，MONITOR 记录到的比较删除带的是旧快照、脚本里只 GET 不 DEL
     let retry_key = pending_key("ALIYUN", "ali-biz-early2");
     let redis_get = |key: String| {
         let mut redis = app.redis.clone();
@@ -1592,15 +1736,9 @@ async fn sms_channel_template_log_send_callback_and_code() {
         }])
         .to_string()
     };
-    common::create_delay_trigger(
-        &app.db,
-        RECEIPT_FAIL_TRIGGER,
-        "system_sms_log",
-        "BEFORE UPDATE",
-        &format!("NEW.mobile = '{DELAY_MOBILE2}'"),
-        1.5,
-    )
-    .await;
+    redis_set(retry_key.clone(), "older-pending").await;
+    let (monitored, monitor) = monitor_key(retry_key.clone()).await;
+    let (_holder_db, holder, holder_id) = lock_sms_log(retry_id).await;
     let slow_callback = retry_callback_with("slow");
     let (body, ()) = tokio::join!(
         post_raw(
@@ -1610,12 +1748,16 @@ async fn sms_channel_template_log_send_callback_and_code() {
             &slow_callback,
         ),
         async {
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            wait_receipt_update_blocked(&app.db, holder_id).await;
+            assert_eq!(
+                redis_get(retry_key.clone()).await.as_deref(),
+                Some("older-pending")
+            );
             redis_set(retry_key.clone(), "newer-pending").await;
+            holder.commit().await.unwrap();
         }
     );
     assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
-    drop_receipt_fail_trigger(&app).await;
     assert_eq!(
         get_log(&app, &admin, retry_id).await["apiReceiveMsg"],
         "slow"
@@ -1623,6 +1765,22 @@ async fn sms_channel_template_log_send_callback_and_code() {
     assert_eq!(
         redis_get(retry_key.clone()).await.as_deref(),
         Some("newer-pending")
+    );
+    let commands = wait_compare_delete(&monitored).await;
+    monitor.abort();
+    assert!(
+        commands
+            .iter()
+            .any(|line| line.contains("EVAL") && line.ends_with("\"older-pending\"")),
+        "比较删除应带写库前的快照：{commands:?}"
+    );
+    assert!(
+        commands.iter().any(|line| line.contains(" lua] \"GET\"")),
+        "{commands:?}"
+    );
+    assert!(
+        !commands.iter().any(|line| line.contains("\"DEL\"")),
+        "较新暂存不应被删除：{commands:?}"
     );
     // 写库失败：暂存保留；写库成功且暂存未变：按快照删除
     common::create_fail_trigger(
@@ -1658,7 +1816,45 @@ async fn sms_channel_template_log_send_callback_and_code() {
         get_log(&app, &admin, retry_id).await["apiReceiveMsg"],
         "again"
     );
-    assert!(!redis_exists(retry_key).await);
+    assert!(!redis_exists(retry_key.clone()).await);
+    // 读暂存快照失败（暂存键不是字符串，GET 报 WRONGTYPE）：接收结果照常写库、回调成功，该键不被删除
+    {
+        let mut redis = app.redis.clone();
+        redis::cmd("RPUSH")
+            .arg(&retry_key)
+            .arg("not-a-receipt")
+            .query_async::<i64>(&mut redis)
+            .await
+            .unwrap();
+    }
+    let body = post_raw(
+        &app,
+        "/admin-api/system/sms/callback/aliyun",
+        "application/json",
+        &retry_callback_with("snapshot-failed"),
+    )
+    .await;
+    assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
+    assert_eq!(
+        get_log(&app, &admin, retry_id).await["apiReceiveMsg"],
+        "snapshot-failed"
+    );
+    {
+        let mut redis = app.redis.clone();
+        let items = redis::cmd("LRANGE")
+            .arg(&retry_key)
+            .arg(0)
+            .arg(-1)
+            .query_async::<Vec<String>>(&mut redis)
+            .await
+            .unwrap();
+        assert_eq!(items, ["not-a-receipt"]);
+        redis::cmd("DEL")
+            .arg(&retry_key)
+            .query_async::<i64>(&mut redis)
+            .await
+            .unwrap();
+    }
 
     // 库里的模板参数列表损坏：系统异常，不按空参数发送（Java 反序列化得 null 后 NPE）
     execute(

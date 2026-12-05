@@ -856,10 +856,23 @@ pub(super) async fn receive_sms_status(
         match find_receipt_target(db, channel_code, log_id, &serial_no).await? {
             ReceiptTarget::Matched(id) => {
                 // 之前暂存而发送任务没能应用的（临时失败）：写库前取快照，本次确实写入后按快照比较删除；
-                // 期间并发写入的较新暂存值不同，保留到过期（[`PENDING_RECEIPT_TTL_SECONDS`]）
+                // 期间并发写入的较新暂存值不同，保留到过期（[`PENDING_RECEIPT_TTL_SECONDS`]）。
+                // 快照只用于清理：读取失败时照常写库，不清理暂存（留到过期）
                 let key = pending_receipt_key(channel_code, &serial_no);
                 let mut conn = redis.clone();
-                let snapshot: Option<String> = conn.get(&key).await?;
+                let snapshot = match conn.get::<_, Option<String>>(&key).await {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        tracing::warn!(
+                            channel_code,
+                            log_id = id,
+                            serial_no,
+                            kind = ?error.kind(),
+                            "[receiveSmsStatus] 读取暂存回执失败，照常写入接收结果，暂存留到过期"
+                        );
+                        None
+                    }
+                };
                 let applied =
                     apply_receipt(db, id, channel_code, &serial_no, &receipt, false).await?;
                 if applied && let Some(snapshot) = snapshot {
