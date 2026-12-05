@@ -156,15 +156,25 @@ def websocket_enabled():
     return server_env().get("YUDAO_WEBSOCKET_ENABLE", "true") != "false"
 
 
+def read_json_body(test, ws):
+    """未升级时的 JSON 响应体：按响应头的 Content-Length 读满再解析（单次 recv 可能只读到一部分，截断 UTF-8）。"""
+    length = None
+    for line in ws.response.split("\r\n")[1:]:
+        name, _, value = line.partition(":")
+        if name.strip().lower() == "content-length":
+            length = int(value.strip())
+    test.assertIsNotNone(length, ws.response)
+    ws.sock.settimeout(3)
+    return json.loads(_recv_exact(ws.sock, length).decode("utf-8"))
+
+
 def assert_websocket_not_upgraded(test, token):
     """WebSocket 关闭时 `/infra/ws` 没有路由：已登录的未知地址，HTTP 200 的 JSON 404，不升级。"""
     ws = WebSocket(token)
     try:
         test.assertEqual(ws.status, 200, ws.response)
-        ws.sock.settimeout(3)
-        payload = ws.sock.recv(4096).decode("utf-8", "replace")
-        test.assertIn('"code":404', payload)
-        test.assertIn("请求地址不存在:infra/ws", payload)
+        body = read_json_body(test, ws)
+        test.assertEqual((body["code"], body["msg"]), (404, "请求地址不存在:infra/ws"))
     finally:
         ws.close()
 
@@ -214,9 +224,7 @@ class BatchCTest(unittest.TestCase):
         # 返回 HTTP 200 的 JSON 错误，不升级
         rejected = WebSocket("not-a-token")
         self.assertEqual(rejected.status, 200, rejected.response)
-        rejected.sock.settimeout(3)
-        payload = rejected.sock.recv(4096).decode("utf-8", "replace")
-        self.assertIn("请求的租户标识未传递", payload)
+        self.assertIn("请求的租户标识未传递", read_json_body(self, rejected)["msg"])
         rejected.close()
         ws = WebSocket(self.refresh)
         self.assertEqual(ws.status, 101, ws.response)
