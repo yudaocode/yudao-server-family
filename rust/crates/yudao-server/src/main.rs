@@ -1,11 +1,11 @@
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 use yudao_server::config::Config;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
@@ -13,16 +13,45 @@ async fn main() -> ExitCode {
         // 输出到文件或管道时不带颜色控制符，便于脚本解析（如 E2E 从日志读取实际监听端口）
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .init();
-    match run().await {
+    // 与 `#[tokio::main]` 相同的运行时；手动建出来是为了停机时限定它的退出时间
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            tracing::error!(%error, "启动失败");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut deadline = None;
+    let code = match runtime.block_on(run(&mut deadline)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "启动失败");
             ExitCode::FAILURE
         }
+    };
+    shutdown_runtime(runtime, deadline);
+    code
+}
+
+/// 关闭运行时。收到过停机信号（`deadline` 有值）时与 HTTP 排空共用同一期限：期限内结束的
+/// `spawn_blocking` 任务照常跑完，到期仍在运行的不再等待，随进程退出结束。没有停机信号时（启动
+/// 失败等）照常等全部任务结束。
+fn shutdown_runtime(runtime: tokio::runtime::Runtime, deadline: Option<Instant>) {
+    let Some(deadline) = deadline else {
+        drop(runtime);
+        return;
+    };
+    runtime.shutdown_timeout(deadline.saturating_duration_since(Instant::now()));
+    if Instant::now() >= deadline {
+        tracing::warn!("[shutdown] 停机期限已到，未结束的后台任务随进程退出");
     }
 }
 
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
+/// `deadline`：收到停机信号时写入本次停机的截止时间（信号后 `SHUTDOWN_GRACE_PERIOD`）。
+async fn run(deadline: &mut Option<Instant>) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     if let Some(name) = &config.time_zone {
         let zone = name
@@ -71,12 +100,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     })
     .into_future();
     tokio::pin!(serve);
-    // 收到停机信号前不设期限；之后最多再等 `SHUTDOWN_GRACE_PERIOD`
+    // 收到停机信号前不设期限；之后 HTTP 排空与运行时退出共用 `SHUTDOWN_GRACE_PERIOD`
     tokio::select! {
         result = &mut serve => return Ok(result?),
         Ok(()) = stopped => {}
     }
-    match tokio::time::timeout(SHUTDOWN_GRACE_PERIOD, serve).await {
+    let stop_at = Instant::now() + SHUTDOWN_GRACE_PERIOD;
+    *deadline = Some(stop_at);
+    match tokio::time::timeout_at(stop_at.into(), serve).await {
         Ok(result) => result?,
         Err(_) => tracing::warn!(
             seconds = SHUTDOWN_GRACE_PERIOD.as_secs(),
@@ -86,11 +117,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// 收到停机信号后等待进行中的请求与连接结束的上限，对应 Spring Boot
-/// `spring.lifecycle.timeout-per-shutdown-phase` 的默认 30 秒（Java 基线 Boot 3.5 默认开启优雅停机）。
-/// 正常请求与已送达 `SHUTDOWN` 的 SSE 连接远早于此结束；到期仍未结束的（客户端不读、写出受阻的
-/// 连接，或等外部依赖的请求）随进程退出被断开。没有收到停机信号时不限时。
-const SHUTDOWN_GRACE_PERIOD: std::time::Duration = std::time::Duration::from_secs(30);
+/// 收到停机信号后到进程退出的上限：先等进行中的请求与连接结束（HTTP 排空），再关闭运行时
+/// （等 `spawn_blocking` 任务），两段共用这一个期限。取 Spring Boot
+/// `spring.lifecycle.timeout-per-shutdown-phase` 的默认 30 秒（Java 基线 Boot 3.5.16 默认开启优雅停机）；
+/// Spring 按每个生命周期阶段计时，这里是整个停机一个上限，只是近似对应。正常请求与已送达
+/// `SHUTDOWN` 的 SSE 连接远早于此结束；到期仍未结束的（客户端不读、写出受阻的连接，等外部依赖的
+/// 请求，仍在运行的阻塞任务）随进程退出结束。没有收到停机信号时不限时。
+const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(30);
 
 /// 启动日志里的发送器名，关闭时为 `disabled`。
 fn config_sender(enabled: bool, sender: yudao_framework::websocket::SenderType) -> &'static str {
@@ -123,5 +156,70 @@ async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => tracing::info!("收到 SIGINT，开始优雅停机"),
         () = terminate => tracing::info!("收到 SIGTERM，开始优雅停机"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    /// 在运行时上起一个阻塞任务，等它真正开始运行后返回；任务在 `release` 收到消息、发送端被丢弃
+    /// 或 `hold` 到期时结束，结束时向返回的通道报告。
+    fn blocking_task(
+        runtime: &tokio::runtime::Runtime,
+        hold: Duration,
+    ) -> (mpsc::Sender<()>, mpsc::Receiver<()>) {
+        let (started_tx, started) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel::<()>();
+        let (finished_tx, finished) = mpsc::channel();
+        runtime.spawn_blocking(move || {
+            started_tx.send(()).unwrap();
+            let _ = release_rx.recv_timeout(hold);
+            let _ = finished_tx.send(());
+        });
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        (release, finished)
+    }
+
+    /// 期限内结束的阻塞任务：关闭运行时等它跑完，不提前返回。
+    #[test]
+    fn runtime_shutdown_waits_for_blocking_task_within_deadline() {
+        let runtime = runtime();
+        let (_release, finished) = blocking_task(&runtime, Duration::from_millis(300));
+        let started = Instant::now();
+        shutdown_runtime(runtime, Some(started + Duration::from_secs(10)));
+        let elapsed = started.elapsed();
+        assert!(finished.try_recv().is_ok(), "关闭返回时阻塞任务未结束");
+        assert!(
+            elapsed >= Duration::from_millis(250) && elapsed < Duration::from_secs(5),
+            "{elapsed:?}"
+        );
+    }
+
+    /// 超过期限的阻塞任务：关闭运行时在期限到达时返回，不等它结束。
+    #[test]
+    fn runtime_shutdown_stops_waiting_at_deadline() {
+        let runtime = runtime();
+        let (release, finished) = blocking_task(&runtime, Duration::from_secs(60));
+        let started = Instant::now();
+        shutdown_runtime(runtime, Some(started + Duration::from_millis(500)));
+        let elapsed = started.elapsed();
+        assert!(finished.try_recv().is_err(), "阻塞任务不应在期限内结束");
+        assert!(
+            elapsed >= Duration::from_millis(450) && elapsed < Duration::from_secs(5),
+            "{elapsed:?}"
+        );
+        // 放行仍在运行的阻塞线程，不留到测试进程结束
+        release.send(()).unwrap();
+        finished.recv_timeout(Duration::from_secs(5)).unwrap();
     }
 }

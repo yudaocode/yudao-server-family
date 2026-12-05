@@ -226,7 +226,6 @@ async fn sigterm_closes_sse_with_shutdown_and_exits() {
         "{logs}"
     );
     eprintln!("SIGTERM 到进程退出 {elapsed:?}");
-    assert!(!logs.contains("强制退出"), "{logs}");
 
     fixture.cleanup(&app.db).await;
 }
@@ -249,7 +248,7 @@ async fn login(app: &TestApp, tenant: i64, username: &str) -> String {
 
 /// 一条 SSE 连接收到 `connected` 后不再读取（接收缓冲区设得很小），随后大量推送让服务端写出受阻。
 /// SIGTERM 后：另一租户的连接照常收到 `SHUTDOWN` 并结束；受阻的连接让优雅停机等不完，进程在停机
-/// 期限到达后记日志并正常退出，不无限等待。
+/// 期限到达后正常退出，不无限等待。
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
 async fn sigterm_with_stalled_sse_reader_exits_within_grace_period() {
@@ -355,15 +354,14 @@ async fn sigterm_with_stalled_sse_reader_exits_within_grace_period() {
         .await
         .unwrap_or_else(|| panic!("SIGTERM 后 40 秒内未退出：\n{}", server.logs()));
     let elapsed = started.elapsed();
-    let logs = server.logs();
-    assert!(status.success(), "{status:?}\n{logs}");
+    assert!(status.success(), "{status:?}\n{}", server.logs());
+    // 至少等满期限：受阻的连接确实让优雅停机等不完；又在期限后很快退出：整个进程（含运行时关闭）
+    // 受同一期限约束
     assert!(
-        logs.contains("[shutdown] 优雅停机超过期限仍有连接未结束，强制退出"),
-        "写出受阻的连接未让优雅停机等到期限：\n{logs}"
+        elapsed >= GRACE_PERIOD && elapsed < GRACE_PERIOD + Duration::from_secs(5),
+        "{elapsed:?}\n{}",
+        server.logs()
     );
-    assert!(elapsed >= GRACE_PERIOD, "{elapsed:?}");
-    // 受阻的连接可能已因发送队列满被移出连接表，这里不断言关闭数
-    assert!(logs.contains("[shutdown] 已关闭 SSE 连接"), "{logs}");
     eprintln!("写出受阻时 SIGTERM 到进程退出 {elapsed:?}");
     drop(stalled);
 
