@@ -1,8 +1,14 @@
 package web
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/exception"
 )
@@ -52,6 +58,55 @@ func TestRequestParamMismatchMessages(t *testing.T) {
 	}
 	if flag, err := params.OptionalBool("flag"); err != nil || flag == nil || !*flag {
 		t.Errorf("flag: %v %v", flag, err)
+	}
+}
+
+// TestURLEncodedMaxPostSize 表单体按 Tomcat Connector 默认 maxPostSize 2 MiB：声明长度超限不读，分块读到超限放弃，
+// 查询串照常；JSON 体不受这个上限影响。
+func TestURLEncodedMaxPostSize(t *testing.T) {
+	form := func(size int) string {
+		prefix := "token=abc&pad="
+		return prefix + strings.Repeat("x", size-len(prefix))
+	}
+	call := func(method, contentType, body string, chunked bool) (*gin.Context, Params) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(method, "/x?q=1", strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", contentType)
+		if chunked {
+			c.Request.ContentLength = -1
+		}
+		return c, ParamsOf(c)
+	}
+	const urlencoded = "application/x-www-form-urlencoded; charset=UTF-8"
+	cases := []struct {
+		name      string
+		method    string
+		size      int
+		chunked   bool
+		wantToken bool
+	}{
+		{"刚好 2 MiB", http.MethodPost, formMaxPostSize, false, true},
+		{"声明长度超限", http.MethodPost, formMaxPostSize + 1, false, false},
+		{"分块刚好 2 MiB", http.MethodPost, formMaxPostSize, true, true},
+		{"分块超限", http.MethodPost, formMaxPostSize + 1, true, false},
+		{"PUT 不读表单体", http.MethodPut, 64, false, false},
+	}
+	for _, item := range cases {
+		_, params := call(item.method, urlencoded, form(item.size), item.chunked)
+		_, hasToken := params.String("token")
+		if q, _ := params.String("q"); hasToken != item.wantToken || q != "1" {
+			t.Errorf("%s: token %v，q %q", item.name, hasToken, q)
+		}
+	}
+
+	// JSON 体：取参数不读正文，之后照常读完整个正文
+	body := `{"a":"` + strings.Repeat("x", 3<<20) + `"}`
+	c, params := call(http.MethodPost, "application/json", body, false)
+	if _, ok := params.String("a"); ok {
+		t.Error("JSON 体不是参数")
+	}
+	if read, err := io.ReadAll(c.Request.Body); err != nil || len(read) != len(body) {
+		t.Errorf("JSON 体读到 %d 字节：%v", len(read), err)
 	}
 }
 

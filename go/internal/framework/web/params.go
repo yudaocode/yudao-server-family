@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -32,17 +33,33 @@ func ParamsOf(c *gin.Context) Params {
 //   - `multipart/form-data`（任何方法，Tomcat 在判断 parseBodyMethods 之前处理）：没有 filename 的部分，见 multipartFormOf；
 //     解析失败或超出上限时没有请求体参数；
 //   - 否则只在 POST 时读取 `application/x-www-form-urlencoded` 表单体（parseBodyMethods 默认只有 POST），
-//     格式不正确的项跳过（Tomcat 跳过解析失败的参数）。
+//     格式不正确的项跳过（Tomcat 跳过解析失败的参数）。表单体上限按 Connector 默认 maxPostSize 2 MiB（Go ParseForm
+//     自带的是 10 MiB）：声明的长度超限时不读正文，分块正文读到超限即放弃，两种情况都没有请求体参数，查询串照常。
 func bodyParameters(c *gin.Context) url.Values {
 	if form := multipartFormOf(c); form != nil {
 		return form.values
 	}
-	if c.Request.Method != http.MethodPost {
+	r := c.Request
+	if r.Method != http.MethodPost {
 		return nil
 	}
-	_ = c.Request.ParseForm()
-	return c.Request.PostForm
+	if r.PostForm == nil {
+		if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil &&
+			mediaType == "application/x-www-form-urlencoded" {
+			if r.ContentLength > formMaxPostSize {
+				r.PostForm = url.Values{}
+				return r.PostForm
+			}
+			// 只给表单体加上限：同一请求的 JSON 体（取 token 参数时也会走到这里）不受影响
+			r.Body = http.MaxBytesReader(nil, r.Body, formMaxPostSize)
+		}
+	}
+	_ = r.ParseForm()
+	return r.PostForm
 }
+
+// formMaxPostSize Tomcat 10.1.55 Connector 默认 maxPostSize。
+const formMaxPostSize = 2 << 20
 
 // ParamsFromQuery 按查询串构造参数（测试与非 HTTP 场景用）。
 func ParamsFromQuery(rawQuery string) Params {
