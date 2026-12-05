@@ -86,26 +86,53 @@ async fn run(deadline: &mut Option<Instant>) -> Result<(), Box<dyn std::error::E
     let listener = TcpListener::bind(config.server_addr).await?;
     tracing::info!(addr = %listener.local_addr()?, "开始监听");
     let sse = app.sse.clone();
-    let (stopping, stopped) = tokio::sync::oneshot::channel();
+    serve(
+        listener,
+        app.router,
+        shutdown_signal(),
+        // 先结束 SSE 长连接再等进行中的请求（Java `SseHeartbeatScheduler#stop` 先于 Web 服务器停机）
+        move || {
+            sse.shutdown();
+        },
+        deadline,
+    )
+    .await?;
+    Ok(())
+}
+
+/// 监听并处理请求，`signal` 完成即开始优雅停机：立刻定下截止时间（信号后 `SHUTDOWN_GRACE_PERIOD`）
+/// 写入 `deadline`，执行 `on_stop`，再让 Axum 开始排空，最多等到截止时间。收到停机信号前不设期限；
+/// 没有收到信号就结束（如监听出错）时 `deadline` 保持 `None`。
+async fn serve(
+    listener: TcpListener,
+    router: axum::Router,
+    signal: impl Future<Output = ()> + Send + 'static,
+    on_stop: impl FnOnce() + Send + 'static,
+    deadline: &mut Option<Instant>,
+) -> std::io::Result<()> {
+    let (stopping, mut stopped) = tokio::sync::oneshot::channel();
     let serve = axum::serve(
         listener,
-        app.router
-            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
-        shutdown_signal().await;
-        // 先结束 SSE 长连接再等进行中的请求（Java `SseHeartbeatScheduler#stop` 先于 Web 服务器停机）
-        sse.shutdown();
-        let _ = stopping.send(());
+        signal.await;
+        let stop_at = Instant::now() + SHUTDOWN_GRACE_PERIOD;
+        on_stop();
+        // 截止时间先于 Axum 排空发出：这个回调返回后 Axum 才开始排空
+        let _ = stopping.send(stop_at);
     })
     .into_future();
     tokio::pin!(serve);
-    // 收到停机信号前不设期限；之后 HTTP 排空与运行时退出共用 `SHUTDOWN_GRACE_PERIOD`
-    tokio::select! {
-        result = &mut serve => return Ok(result?),
-        Ok(()) = stopped => {}
-    }
-    let stop_at = Instant::now() + SHUTDOWN_GRACE_PERIOD;
+    let stop_at = tokio::select! {
+        result = &mut serve => {
+            // 没有活动连接时排空可能立刻完成、先于下面的分支被选中；收到过信号时截止时间此刻
+            // 必已发出（见上），照样带出，运行时的关闭同样受它约束
+            *deadline = stopped.try_recv().ok();
+            return result;
+        }
+        Ok(stop_at) = &mut stopped => stop_at,
+    };
     *deadline = Some(stop_at);
     match tokio::time::timeout_at(stop_at.into(), serve).await {
         Ok(result) => result?,
@@ -203,6 +230,36 @@ mod tests {
             elapsed >= Duration::from_millis(250) && elapsed < Duration::from_secs(5),
             "{elapsed:?}"
         );
+    }
+
+    /// 停机信号到来时没有活动连接：信号回调返回后 Axum 排空立刻完成，`select!` 的两个分支同时
+    /// 就绪、随机选一个。无论选中哪个，都要带出截止时间（否则运行时关闭退回不限时）。单线程运行时上
+    /// 信号回调在两次轮询之间整段跑完，两个分支每轮都同时就绪，重复 200 轮覆盖两种选择。
+    #[tokio::test]
+    async fn idle_server_stop_always_carries_deadline() {
+        for _ in 0..200 {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let (stopped_tx, stopped_rx) = mpsc::channel();
+            let signaled = Instant::now();
+            let mut deadline = None;
+            serve(
+                listener,
+                axum::Router::new(),
+                std::future::ready(()),
+                move || stopped_tx.send(()).unwrap(),
+                &mut deadline,
+            )
+            .await
+            .unwrap();
+            assert!(stopped_rx.try_recv().is_ok(), "未执行停机回调");
+            let deadline = deadline.expect("收到停机信号后应带出截止时间");
+            assert!(
+                deadline >= signaled + SHUTDOWN_GRACE_PERIOD
+                    && deadline < Instant::now() + SHUTDOWN_GRACE_PERIOD,
+                "{:?}",
+                deadline - signaled
+            );
+        }
     }
 
     /// 超过期限的阻塞任务：关闭运行时在期限到达时返回，不等它结束。
