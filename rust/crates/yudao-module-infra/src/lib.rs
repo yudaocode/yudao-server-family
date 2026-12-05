@@ -1,4 +1,4 @@
-//! 芋道 Infra（基础设施）模块：参数配置、文件、API 访问与错误日志、定时任务、Redis 监控、SSE 演示、数据源配置。
+//! 芋道 Infra（基础设施）模块：参数配置、文件、API 访问与错误日志、定时任务、Redis 监控、SSE 演示、数据源配置、代码生成。
 //!
 //! # 忽略租户的表
 //!
@@ -6,10 +6,12 @@
 //!   `@TenantIgnore`，表本身没有 `tenant_id` 列。
 //! - `infra_job`、`infra_job_log`：Java `JobDO`、`JobLogDO` 标注 `@TenantIgnore`，表没有 `tenant_id` 列。
 //! - `infra_data_source_config`：Java `DataSourceConfigDO` 标注 `@TenantIgnore`，表没有 `tenant_id` 列。
+//! - `infra_codegen_table`、`infra_codegen_column`：Java `CodegenTableDO`、`CodegenColumnDO` 标注 `@TenantIgnore`，表没有 `tenant_id` 列。
 //!
 //! `infra_api_access_log`、`infra_api_error_log` 按租户隔离（查询带租户条件，写入取请求的租户，没有租户时为 0）。
 
 pub mod api;
+mod codegen;
 mod config;
 mod datasource;
 mod entity;
@@ -39,6 +41,7 @@ use yudao_framework::job::JobHandlers;
 use yudao_framework::push::PushHub;
 use yudao_framework::redis::RedisConnection;
 
+pub use codegen::CodegenSettings;
 pub use job::scheduler::JobScheduler;
 pub use push::ws_listeners;
 
@@ -50,6 +53,8 @@ pub struct InfraCtx {
     pub(crate) push: PushHub,
     pub(crate) scheduler: JobScheduler,
     pub(crate) datasource: datasource::DataSourceSettings,
+    /// 代码生成配置（对应 Java `yudao.codegen.*`）。
+    pub(crate) codegen: std::sync::Arc<CodegenSettings>,
     /// 字典来源（Excel 导出的字典列），由 server 经 [`InfraCtx::with_dicts`] 注入 system 的实现。
     pub(crate) dicts: Option<Dicts>,
 }
@@ -71,6 +76,7 @@ impl InfraCtx {
             push,
             scheduler,
             datasource: datasource::DataSourceSettings::default(),
+            codegen: std::sync::Arc::new(CodegenSettings::default()),
             dicts: None,
         }
     }
@@ -107,6 +113,12 @@ impl InfraCtx {
         self
     }
 
+    /// 代码生成配置，不调用时取 Java `application.yaml` 的默认值。
+    pub fn with_codegen(mut self, settings: CodegenSettings) -> Self {
+        self.codegen = std::sync::Arc::new(settings);
+        self
+    }
+
     /// 定时任务调度器，server 启动后调用 [`JobScheduler::start`]。
     pub fn scheduler(&self) -> &JobScheduler {
         &self.scheduler
@@ -123,6 +135,7 @@ pub fn admin_router(ctx: InfraCtx) -> Router {
         .merge(push::admin_router())
         .merge(redis::admin_router())
         .merge(datasource::admin_router())
+        .merge(codegen::admin_router())
         .with_state(ctx)
 }
 
@@ -139,5 +152,7 @@ pub fn required_tables() -> Vec<TableColumns> {
         TableColumns::of(job::Entity).with_soft_delete(),
         TableColumns::of(job_log::Entity).with_soft_delete(),
         TableColumns::of(data_source_config::Entity).with_soft_delete(),
+        TableColumns::of(codegen_table::Entity).with_soft_delete(),
+        TableColumns::of(codegen_column::Entity).with_soft_delete(),
     ]
 }

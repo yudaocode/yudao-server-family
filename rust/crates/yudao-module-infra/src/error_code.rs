@@ -44,6 +44,38 @@ pub(crate) const JOB_HANDLER_BEAN_NOT_EXISTS: ErrorCode = ErrorCode::new(
     "定时任务的处理器 Bean 不存在，注意 Bean 默认首字母小写",
 );
 
+// ========== 代码生成 1-001-004-000 ==========
+// Java 里 CODEGEN_TABLE_EXISTS 与 CODEGEN_IMPORT_COLUMNS_NULL 共用 1_001_004_002，原样保留。
+pub(crate) const CODEGEN_IMPORT_TABLE_NULL: ErrorCode =
+    ErrorCode::new(1_001_004_001, "导入的表不存在");
+pub(crate) const CODEGEN_TABLE_EXISTS: ErrorCode = ErrorCode::new(1_001_004_002, "表定义已经存在");
+pub(crate) const CODEGEN_IMPORT_COLUMNS_NULL: ErrorCode =
+    ErrorCode::new(1_001_004_002, "导入的字段不存在");
+pub(crate) const CODEGEN_TABLE_NOT_EXISTS: ErrorCode =
+    ErrorCode::new(1_001_004_004, "表定义不存在");
+pub(crate) const CODEGEN_COLUMN_NOT_EXISTS: ErrorCode =
+    ErrorCode::new(1_001_004_005, "字段义不存在");
+pub(crate) const CODEGEN_SYNC_NONE_CHANGE: ErrorCode =
+    ErrorCode::new(1_001_004_007, "同步失败，不存在改变");
+pub(crate) const CODEGEN_TABLE_INFO_TABLE_COMMENT_IS_NULL: ErrorCode =
+    ErrorCode::new(1_001_004_008, "数据库的表注释未填写");
+pub(crate) const CODEGEN_TABLE_INFO_COLUMN_COMMENT_IS_NULL: ErrorCode =
+    ErrorCode::new(1_001_004_009, "数据库的表字段({})注释未填写");
+pub(crate) const CODEGEN_MASTER_TABLE_NOT_EXISTS: ErrorCode =
+    ErrorCode::new(1_001_004_010, "主表(id={})定义不存在，请检查");
+pub(crate) const CODEGEN_SUB_COLUMN_NOT_EXISTS: ErrorCode =
+    ErrorCode::new(1_001_004_011, "子表的字段(id={})不存在，请检查");
+pub(crate) const CODEGEN_MASTER_GENERATION_FAIL_NO_SUB_TABLE: ErrorCode =
+    ErrorCode::new(1_001_004_012, "主表生成代码失败，原因：它没有子表");
+pub(crate) const CODEGEN_MASTER_TABLE_NAME_DUPLICATE: ErrorCode = ErrorCode::new(
+    1_001_004_013,
+    "主子表规范化类名({})重复，请调整主表或子表类名",
+);
+pub(crate) const CODEGEN_MASTER_TABLE_FIELD_DUPLICATE: ErrorCode = ErrorCode::new(
+    1_001_004_014,
+    "主子表属性名({})重复，请调整主表字段、子表类名或关联关系",
+);
+
 // ========== 数据源配置 1-001-007-000 ==========
 pub(crate) const DATA_SOURCE_CONFIG_NOT_EXISTS: ErrorCode =
     ErrorCode::new(1_001_007_000, "数据源配置不存在");

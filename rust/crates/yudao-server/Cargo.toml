@@ -39,6 +39,7 @@ tokio = { workspace = true, features = ["time", "io-util"] }
 tokio-tungstenite = "0.29"
 tower.workspace = true
 url.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

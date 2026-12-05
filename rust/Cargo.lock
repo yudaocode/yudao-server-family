@@ -5496,7 +5496,9 @@ dependencies = [
  "infer",
  "mime_guess",
  "percent-encoding",
+ "rand 0.10.4",
  "redis",
+ "regex",
  "reqwest",
  "russh",
  "russh-sftp",
@@ -5513,6 +5515,7 @@ dependencies = [
  "uuid",
  "validator",
  "yudao-framework",
+ "zip",
 ]
 
 [[package]]
@@ -5579,6 +5582,7 @@ dependencies = [
  "yudao-framework",
  "yudao-module-infra",
  "yudao-module-system",
+ "zip",
 ]
 
 [[package]]

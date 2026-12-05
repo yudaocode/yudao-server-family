@@ -1,6 +1,6 @@
 [package]
 name = "yudao-module-infra"
-description = "芋道 Infra（基础设施）模块的 Rust 实现：参数配置、文件、API 日志"
+description = "芋道 Infra（基础设施）模块的 Rust 实现：参数配置、文件、API 日志、代码生成"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,9 @@ hex.workspace = true
 infer.workspace = true
 mime_guess.workspace = true
 percent-encoding.workspace = true
+rand.workspace = true
 redis.workspace = true
+regex.workspace = true
 reqwest.workspace = true
 russh.workspace = true
 russh-sftp.workspace = true
@@ -31,6 +33,7 @@ url.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 validator.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

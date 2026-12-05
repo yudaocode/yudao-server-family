@@ -34,11 +34,11 @@ use crate::entity::data_source_config::{ActiveModel, Column, Entity, Model};
 use crate::error_code::{DATA_SOURCE_CONFIG_NOT_EXISTS, DATA_SOURCE_CONFIG_NOT_OK};
 
 /// 主库的编号，对应 Java `DataSourceConfigDO.ID_MASTER`。
-const ID_MASTER: i64 = 0;
+pub(crate) const ID_MASTER: i64 = 0;
 /// 主库名，对应 Java `spring.datasource.dynamic.primary` 的默认值。
 const MASTER_NAME: &str = "master";
 /// 连接校验的超时。
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 数据源配置模块的设置：主库连接串与字段加密密钥。
 ///
@@ -157,7 +157,7 @@ fn master_config(url: &str) -> Option<DataSourceConfigRespVo> {
 
 /// `jdbc:mysql://host:port/db?参数` 转成驱动可用的连接串；JDBC 参数（`useSSL` 等）驱动不识别，丢弃。
 /// 不是 MySQL 地址时返回 `None`。
-fn jdbc_to_mysql_url(jdbc: &str, username: &str, password: &str) -> Option<String> {
+pub(crate) fn jdbc_to_mysql_url(jdbc: &str, username: &str, password: &str) -> Option<String> {
     let rest = jdbc.trim().strip_prefix("jdbc:mysql://")?;
     let address = rest.split_once('?').map_or(rest, |(address, _)| address);
     if address.is_empty() {
