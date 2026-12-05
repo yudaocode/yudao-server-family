@@ -1243,7 +1243,8 @@ async fn social_client_authorize_login_bind_unbind() {
         &("rustsocplain".to_string(), 0)
     );
 
-    // state 绑定生成它的租户、平台与社交客户端：另一租户或另一平台生成的 state 不能用（即使未被使用过）
+    // state 绑定生成它的租户与平台：另一租户（钉钉）、本租户另一平台（企业微信）生成且未用过的 state，
+    // 在本租户钉钉登录都被拒（社交客户端编号的绑定见下面的探针）
     let foreign_state = new_state(&app, &other_tenant, 20).await;
     auth_failure(
         &social_login(&app, &tenant, 20, "ding-ok-a-5", &foreign_state).await,
@@ -1254,7 +1255,8 @@ async fn social_client_authorize_login_bind_unbind() {
         &social_login(&app, &tenant, 20, "ding-ok-a-6", &wecom_only).await,
         "Illegal state [DINGTALK_V2]",
     );
-    // 上下文不符的请求不消耗 state：生成它的租户与平台仍可使用一次
+    // 被拒的请求不消耗 state：两个 state 在 Redis 中都仍存在。foreign_state 再回到生成它的租户与平台
+    // 登录，成功并被消费；wecom_only 只核对仍存在，没有用企业微信原平台登录
     assert!(redis_ttl(&app, &format!("social_auth_state:{foreign_state}")).await > 0);
     assert!(redis_ttl(&app, &format!("social_auth_state:{wecom_only}")).await > 0);
     let body = social_login(&app, &other_tenant, 20, "ding-ok-b-7", &foreign_state).await;
