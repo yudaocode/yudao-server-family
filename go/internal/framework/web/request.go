@@ -36,7 +36,7 @@ func ID(c *gin.Context) (int64, error) {
 	return ParamsOf(c).RequiredLong("id")
 }
 
-// IDs 读取必填的 `@RequestParam("ids") List<Long> ids`。
-func IDs(c *gin.Context) ([]int64, error) {
+// IDs 读取必填的 `@RequestParam("ids") List<Long> ids`；null 成员（如 `ids=1,,2`）由调用方按接口的 Java 结果处理。
+func IDs(c *gin.Context) (LongList, error) {
 	return ParamsOf(c).RequiredLongList("ids")
 }

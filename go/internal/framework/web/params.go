@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -97,39 +98,82 @@ func (p Params) RequiredLong(name string) (int64, error) {
 	return *value, nil
 }
 
-// OptionalLong 对应 `@RequestParam(required = false) Long name`。
+// OptionalLong 对应 `@RequestParam(required = false) Long name`。多个值时取第一个；第一个转换失败时 Spring 回退为把
+// `String[]` 用 `,` 连接后整体转换，报错文案按连接后的值。
 func (p Params) OptionalLong(name string) (*int64, error) {
 	values := p.All(name)
 	if len(values) == 0 {
 		return nil, nil
 	}
-	return parseSpringLong(values[0], "java.lang.Long")
+	value, err := parseSpringLong(values[0])
+	if err == nil {
+		return value, nil
+	}
+	if len(values) == 1 {
+		return nil, paramMismatch(name, "java.lang.String", "java.lang.Long", err.Error())
+	}
+	return nil, paramMismatch(name, "java.lang.String[]", "java.lang.Long",
+		springNumberError(trimAllWhitespace(strings.Join(values, ","))))
 }
 
-// RequiredLongList 对应 `@RequestParam("ids") List<Long> ids`：单个值按 `,` 拆分并逐段去空白，多个值逐个转换，
-// 空段跳过。参数缺失时报「请求参数缺失:name」。
-func (p Params) RequiredLongList(name string) ([]int64, error) {
+// paramMismatch `@RequestParam` 转换失败（MethodArgumentTypeMismatchException）：
+// 「请求参数类型错误:Method parameter '名称': Failed to convert value of type '来源' to required type '目标'; 原因」。
+func paramMismatch(name, sourceType, requiredType, detail string) error {
+	return exception.TypeMismatch(fmt.Sprintf("Method parameter '%s': Failed to convert value of type '%s' to required type '%s'; %s",
+		name, sourceType, requiredType, detail))
+}
+
+// LongList `@RequestParam List<Long>` 的转换结果。Spring 把去空白后为空的段转成 null 成员，各接口在 Java 里对 null 成员
+// 的结果不同（按条件匹配不到行、校验时报不存在、写库或缓存键为 null 时系统异常），由调用方按接口处理。
+type LongList struct {
+	// Values 非 null 成员，保持原顺序
+	Values []int64
+	// NullAt 第一个 null 成员之前的非 null 成员个数；没有 null 成员时为 -1
+	NullAt int
+}
+
+// HasNull 是否含有 null 成员。
+func (l LongList) HasNull() bool {
+	return l.NullAt >= 0
+}
+
+// BeforeNull 第一个 null 成员之前的非 null 成员（Java 按顺序逐个校验时，遇到 null 之前会校验的部分）。
+func (l LongList) BeforeNull() []int64 {
+	if l.NullAt < 0 {
+		return l.Values
+	}
+	return l.Values[:l.NullAt]
+}
+
+// RequiredLongList 对应 `@RequestParam("ids") List<Long> ids`：单个值按 `,` 拆分，多个值逐个转换；各段去掉全部空白后
+// 为空时是 null 成员。参数缺失时报「请求参数缺失:name」。转换失败的文案按 Spring 6.2.19 实测：单个值报整个值（去掉
+// 全部空白），多个值报失败的那一个。
+func (p Params) RequiredLongList(name string) (LongList, error) {
 	values := p.All(name)
 	if len(values) == 0 {
-		return nil, exception.MissingParam(name)
+		return LongList{}, exception.MissingParam(name)
 	}
-	parts := values
+	parts, sourceType := values, "java.lang.String[]"
 	if len(values) == 1 {
-		parts = strings.Split(values[0], ",")
+		parts, sourceType = strings.Split(values[0], ","), "java.lang.String"
 	}
-	result := make([]int64, 0, len(parts))
+	result := LongList{Values: make([]int64, 0, len(parts)), NullAt: -1}
 	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
+		value, err := parseSpringLong(part)
+		if err != nil {
+			failed := part
+			if len(values) == 1 {
+				failed = values[0]
+			}
+			return LongList{}, paramMismatch(name, sourceType, "java.util.List", springNumberError(trimAllWhitespace(failed)))
+		}
+		if value == nil {
+			if result.NullAt < 0 {
+				result.NullAt = len(result.Values)
+			}
 			continue
 		}
-		value, err := parseSpringLong(part, "java.lang.Long")
-		if err != nil {
-			return nil, err
-		}
-		if value != nil {
-			result = append(result, *value)
-		}
+		result.Values = append(result.Values, *value)
 	}
 	return result, nil
 }
@@ -143,8 +187,13 @@ func (p Params) OptionalBool(name string) (*bool, error) {
 	}
 	value, ok, err := springBool(values[0])
 	if err != nil {
-		return nil, exception.TypeMismatch(fmt.Sprintf(
-			"Failed to convert value of type 'java.lang.String' to required type 'java.lang.Boolean'; Invalid boolean value '%s'", values[0]))
+		// 回退到 CustomBooleanEditor 的文案：原值不去空白，多个值用 `,` 连接
+		sourceType := "java.lang.String"
+		if len(values) > 1 {
+			sourceType = "java.lang.String[]"
+		}
+		return nil, paramMismatch(name, sourceType, "java.lang.Boolean",
+			fmt.Sprintf("Invalid boolean value [%s]", strings.Join(values, ",")))
 	}
 	if !ok {
 		return nil, nil
@@ -185,18 +234,38 @@ func javaWhitespace(r rune) bool {
 	return unicode.In(r, unicode.Zs, unicode.Zl, unicode.Zp)
 }
 
-// parseSpringLong Spring StringToNumberConverterFactory + NumberUtils.parseNumber 转 Long。
-func parseSpringLong(raw, javaType string) (*int64, error) {
+// parseSpringLong Spring StringToNumberConverterFactory + NumberUtils.parseNumber 转 Long：去掉全部空白后为空得到 null；
+// 失败时错误文案为 Java NumberFormatException 的消息（springNumberError）。
+func parseSpringLong(raw string) (*int64, error) {
 	trimmed := trimAllWhitespace(raw)
 	if trimmed == "" {
 		return nil, nil
 	}
 	value, ok := parseSpringInteger(trimmed, 64)
 	if !ok {
-		return nil, exception.TypeMismatch(fmt.Sprintf(
-			"Failed to convert value of type 'java.lang.String' to required type '%s'; For input string: \"%s\"", javaType, trimmed))
+		return nil, errors.New(springNumberError(trimmed))
 	}
 	return &value, nil
+}
+
+// springNumberError NumberUtils.parseNumber 失败时 NumberFormatException 的消息：十六进制（`0x`/`0X`/`#`，可带 `-`）
+// 走 Long.decode，数字以正负号开头为「Sign character in wrong position」，其余为「For input string: "去掉前缀的值" under
+// radix 16」（负数带 `-`）；十进制走 Long.valueOf，为「For input string: "值"」。
+func springNumberError(text string) string {
+	negative := strings.HasPrefix(text, "-")
+	body := strings.TrimPrefix(text, "-")
+	for _, prefix := range []string{"0x", "0X", "#"} {
+		if digits, found := strings.CutPrefix(body, prefix); found {
+			if strings.HasPrefix(digits, "-") || strings.HasPrefix(digits, "+") {
+				return "Sign character in wrong position"
+			}
+			if negative {
+				digits = "-" + digits
+			}
+			return fmt.Sprintf("For input string: \"%s\" under radix 16", digits)
+		}
+	}
+	return fmt.Sprintf("For input string: \"%s\"", text)
 }
 
 // parseSpringInteger NumberUtils.parseNumber 的整数部分：`0x`/`0X`/`#` 前缀（可带 `-`）按十六进制，其余按

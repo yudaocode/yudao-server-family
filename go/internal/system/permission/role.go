@@ -170,12 +170,18 @@ func (s *Service) DeleteRole(ctx context.Context, op operatelog.Request, ts tena
 }
 
 // DeleteRoleList RoleServiceImpl#deleteRoleList：没有操作日志。
-func (s *Service) DeleteRoleList(ctx context.Context, ts tenant.Scope, ids []int64) error {
+//
+// ids 含 null 成员时，Java 按顺序校验到 null 报「角色不存在」（selectById(null) 为 null），之前的成员照常校验。
+func (s *Service) DeleteRoleList(ctx context.Context, ts tenant.Scope, list web.LongList) error {
+	ids := list.Values
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, id := range ids {
+		for _, id := range list.BeforeNull() {
 			if _, err := s.validateRoleForUpdate(ctx, tx, ts, &id); err != nil {
 				return err
 			}
+		}
+		if list.HasNull() {
+			return exception.New(enums.RoleNotExists)
 		}
 		if _, err := db.MarkDeleted(roleQuery(ctx, tx, ts).Where("id IN ?", ids), model.TableRole); err != nil {
 			return err

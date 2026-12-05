@@ -53,6 +53,15 @@ func TestAuthorizeAfterBinding(t *testing.T) {
 		}
 		Success(c, map[string]any{"pageNo": page.PageNo, "status": status})
 	})
+	// 只取数据范围（不先取租户作用域）也要先判定权限
+	routes.Handle(http.MethodGet, "/system/demo/scope", RequirePermission("system:demo:create"), func(c *gin.Context) {
+		ds, err := DataScope(c)
+		if err != nil {
+			Fail(c, err)
+			return
+		}
+		Success(c, map[string]any{"all": ds.Permission().All})
+	})
 	json := map[string]string{"Content-Type": "application/json"}
 	with := func(token string) map[string]string {
 		headers := map[string]string{"Authorization": "Bearer " + token}
@@ -74,6 +83,8 @@ func TestAuthorizeAfterBinding(t *testing.T) {
 			`{"code":400,"data":null,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long' for property 'deptId'; For input string: \"y\""}`},
 		{"没有转换错误才校验分页", "GET", "/admin-api/system/demo/page?status=1&pageNo=0", with("tenant"), "", `{"code":400,"data":null,"msg":"请求参数不正确:页码最小值为 1"}`},
 		{"查询参数正确后判定权限", "GET", "/admin-api/system/demo/page?status=1", with("tenant"), "", `{"code":403,"data":null,"msg":"没有该操作权限"}`},
+		{"单独取数据范围也判定权限", "GET", "/admin-api/system/demo/scope", with("tenant"), "", `{"code":403,"data":null,"msg":"没有该操作权限"}`},
+		{"单独取数据范围有权限", "GET", "/admin-api/system/demo/scope", with("admin"), "", `{"code":0,"data":{"all":true},"msg":""}`},
 	}
 	for _, c := range cases {
 		recorder := serveBody(router, c.method, c.path, c.headers, c.body)

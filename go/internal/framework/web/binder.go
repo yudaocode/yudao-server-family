@@ -76,6 +76,8 @@ func (b *QueryBinder) Page(validate bool) PageParam {
 	if size != nil {
 		page.PageSize = *size
 	}
+	page.noNull = no == nil && errNo == nil && len(b.params.All("pageNo")) > 0
+	page.sizeNull = size == nil && errSize == nil && len(b.params.All("pageSize")) > 0
 	if validate {
 		b.Validate(func() error {
 			_, err := b.params.PageParam(true)

@@ -194,19 +194,22 @@ func (s *Service) DeleteTenant(ctx context.Context, id int64) error {
 	return err
 }
 
-// DeleteTenantList TenantServiceImpl#deleteTenantList。
-func (s *Service) DeleteTenantList(ctx context.Context, ids []int64) error {
-	for _, id := range ids {
+// DeleteTenantList TenantServiceImpl#deleteTenantList：按顺序校验，null 成员报「租户不存在」（selectById(null) 为 null）。
+func (s *Service) DeleteTenantList(ctx context.Context, list web.LongList) error {
+	ids := list.Values
+	for _, id := range list.BeforeNull() {
 		if _, err := s.validateUpdateTenant(ctx, s.db, &id, false); err != nil {
 			return err
 		}
+	}
+	if list.HasNull() {
+		return exception.New(enums.TenantNotExists)
 	}
 	_, err := db.MarkDeleted(s.repo.query(ctx, s.db).Where("id IN ?", ids), model.TableTenant)
 	return err
 }
 
-// validateUpdateTenant TenantServiceImpl#validateUpdateTenant：存在且不是系统租户。
-// validateUpdateTenant TenantServiceImpl#validateUpdateTenant；lock 时对租户行加排他锁（事务里调用）。
+// validateUpdateTenant TenantServiceImpl#validateUpdateTenant：存在且不是系统租户；lock 时对租户行加排他锁（事务里调用）。
 func (s *Service) validateUpdateTenant(ctx context.Context, tx *gorm.DB, id *int64, lock bool) (*model.Tenant, error) {
 	if id == nil {
 		return nil, exception.New(enums.TenantNotExists)
@@ -351,7 +354,8 @@ func (s *Service) UpdateTenantPackage(ctx context.Context, operator *int64, req 
 		if _, err := db.Updates(packageQuery(ctx, tx).Where("id = ?", old.ID), values, operator); err != nil {
 			return err
 		}
-		if slices.Equal(old.MenuIDs, menuIDs) {
+		// CollUtil.isEqualList：库里为 null（含空白文本）与非 null 不相等
+		if (old.MenuIDs == nil) == (menuIDs == nil) && slices.Equal(old.MenuIDs, menuIDs) {
 			return nil
 		}
 		var tenants []model.Tenant

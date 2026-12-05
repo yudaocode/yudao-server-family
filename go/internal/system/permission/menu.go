@@ -12,6 +12,7 @@ import (
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/tenant"
+	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
 )
@@ -181,7 +182,11 @@ func (s *Service) DeleteMenu(ctx context.Context, ts tenant.Scope, id int64) err
 }
 
 // DeleteMenuList MenuServiceImpl#deleteMenuList。
-func (s *Service) DeleteMenuList(ctx context.Context, ts tenant.Scope, ids []int64) error {
+//
+// ids 含 null 成员时，Java 检查子菜单（parent_id = NULL 计数为 0）、删除之后，在 processMenuDeleted(null) 的
+// @CacheEvict(key = "#menuId") 上因缓存键为 null 抛 IllegalArgumentException，整体回滚、按系统异常返回。
+func (s *Service) DeleteMenuList(ctx context.Context, ts tenant.Scope, list web.LongList) error {
+	ids := list.Values
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, id := range ids {
 			count, err := s.countMenuChildren(ctx, tx, id)
@@ -191,6 +196,9 @@ func (s *Service) DeleteMenuList(ctx context.Context, ts tenant.Scope, ids []int
 			if count > 0 {
 				return exception.New(enums.MenuExistsChildren)
 			}
+		}
+		if list.HasNull() {
+			return errNullMenuID
 		}
 		if _, err := db.MarkDeleted(menuQuery(ctx, tx).Where("id IN ?", ids), model.TableMenu); err != nil {
 			return err

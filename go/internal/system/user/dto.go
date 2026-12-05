@@ -19,12 +19,14 @@ type UserSaveReqVO struct {
 	Nickname *string `json:"nickname" validate:"omitnil,length=0-30" msg:"length=用户昵称长度不能超过30个字符"`
 	Remark   *string `json:"remark"`
 	DeptID   *int64  `json:"deptId"`
-	PostIDs  []int64 `json:"postIds"`
+	PostIDs  []int64 `json:"postIds" nulls:"PostIDsHasNull"`
 	Email    *string `json:"email" validate:"omitnil,email,length=0-50" msg:"email=邮箱格式不正确;length=邮箱长度不能超过 50 个字符"`
 	Mobile   *string `json:"mobile" validate:"omitnil,mobile" msg:"mobile=手机号格式不正确"`
 	Sex      *int32  `json:"sex"`
 	Avatar   *string `json:"avatar"`
 	Password *string `json:"password" validate:"omitnil,length=4-16" msg:"length=密码长度为 4-16 位"`
+	// PostIDsHasNull postIds 含 null 成员：Java validatePostList 先遍历到 null（HashSet 里排第一），报「当前岗位不存在」
+	PostIDsHasNull bool `json:"-"`
 }
 
 // Check 对应 Java @AssertTrue isPasswordValid：创建时密码不能为空。

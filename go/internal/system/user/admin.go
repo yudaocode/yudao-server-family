@@ -25,6 +25,9 @@ import (
 	"yudao-server-family/go/internal/system/post"
 )
 
+// errNullUserID 批量删除用户的 ids 含 null 成员（Java 清理缓存时键为 null）。
+var errNullUserID = errors.New("批量删除用户的编号含 null（缓存键为 null）")
+
 // TokenRemover 管理员令牌的吊销（OAuth2TokenService#removeAdminUserTokens），由 oauth2/token 实现后注入。
 type TokenRemover interface {
 	RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope tenant.Scope, userIDs []int64) ([]string, error)
@@ -203,6 +206,9 @@ func (s *Service) validateUserForCreateOrUpdate(ctx context.Context, tx *gorm.DB
 		if err := s.deps.Depts.ValidateDeptList(ctx, tx, ts, validateIgnore, []int64{*req.DeptID}); err != nil {
 			return nil, err
 		}
+	}
+	if req.PostIDsHasNull {
+		return nil, exception.New(enums.PostNotFound)
 	}
 	if err := s.deps.Posts.ValidatePostList(ctx, tx, ts, req.PostIDs); err != nil {
 		return nil, err
@@ -524,13 +530,20 @@ func (s *Service) DeleteUser(ctx context.Context, op operatelog.Request, ts tena
 
 // DeleteUserList AdminUserServiceImpl#deleteUserList（READ_COMMITTED）：先逐个校验不是管理员；按编号升序去重删除；只吊销实际删除的用户的
 // 令牌；没有操作日志。
-func (s *Service) DeleteUserList(ctx context.Context, ts tenant.Scope, ds datascope.Scope, ids []int64) error {
+//
+// ids 含 null 成员时，Java 校验（null 没有角色，通过）、删除之后，在 processUserDeleted(null) 的
+// @CacheEvict(key = "#userId") 上因缓存键为 null 抛 IllegalArgumentException，整体回滚、按系统异常返回。
+func (s *Service) DeleteUserList(ctx context.Context, ts tenant.Scope, ds datascope.Scope, list web.LongList) error {
+	ids := list.Values
 	var tokens []string
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, id := range ids {
 			if err := s.validateUserNotAdmin(ctx, tx, ts, id, enums.UserAdminNotAllowDelete); err != nil {
 				return err
 			}
+		}
+		if list.HasNull() {
+			return errNullUserID
 		}
 		sorted := slices.Clone(ids)
 		slices.Sort(sorted)

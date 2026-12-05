@@ -1,6 +1,8 @@
 package web
 
 import (
+	"errors"
+
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/exception"
@@ -13,7 +15,12 @@ const PageSizeNone = -1
 type PageParam struct {
 	PageNo   int
 	PageSize int
+	// noNull、sizeNull 请求显式传了空值（如 `pageNo=`），Spring 绑定为 null；只有不做 @Valid 校验的接口会走到分页
+	noNull, sizeNull bool
 }
+
+// errPageParamNull 分页参数为 null 时 MyBatisUtils#buildPage 拆箱 NPE（系统异常）。
+var errPageParamNull = errors.New("分页参数为 null（MyBatisUtils#buildPage 拆箱 NPE）")
 
 // PageResult Java PageResult：字段顺序与 Jackson 输出一致（list、total）。
 type PageResult[T any] struct {
@@ -95,12 +102,20 @@ func (p Params) pageField(name string, validate bool, notNull, minMessage string
 
 // Paginate 执行分页查询，对应 MyBatis-Plus 分页插件 + BaseMapperX#selectPage：先 COUNT，为 0 时不查列表；
 // PageSizeNone 时查全部、总数取列表长度。pageNo 小于 1 时偏移按 0；pageSize 为 0 时列表为空。
+// 以下只有不做 @Valid 校验的接口（RoleController#getRolePage）会遇到：pageSize 为 null，或不是 PageSizeNone 时 pageNo
+// 为 null，按系统异常（buildPage 拆箱 NPE）；pageSize 为其它负数时分页插件不统计总数、不加 LIMIT，查全部、总数为 0。
 // query 每次调用返回一个新的、已经加好条件的查询（GORM 的 Count 会改写语句，不能复用同一个），order 追加排序，
 // dst 为结果切片指针。
 func Paginate(query func() *gorm.DB, order string, page PageParam, dst any) (int64, error) {
-	if page.PageSize == PageSizeNone {
+	if page.PageSize == PageSizeNone && !page.sizeNull {
 		result := query().Order(order).Find(dst)
 		return result.RowsAffected, result.Error
+	}
+	if page.sizeNull || page.noNull {
+		return 0, errPageParamNull
+	}
+	if page.PageSize < 0 {
+		return 0, query().Order(order).Find(dst).Error
 	}
 	var total int64
 	if err := query().Count(&total).Error; err != nil {

@@ -123,7 +123,18 @@ func DecodeJSON(body []byte, dst any) error {
 		if !known {
 			continue
 		}
-		if err := assign(target.Elem().Field(index), value, name); err != nil {
+		field := target.Elem().Field(index)
+		if field.Kind() == reflect.Slice {
+			hadNull, err := assignSlice(field, value, name)
+			if err != nil {
+				return err
+			}
+			if err := nullMembers(target.Elem(), target.Elem().Type().Field(index), name, hadNull); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := assign(field, value, name); err != nil {
 			return err
 		}
 	}
@@ -167,7 +178,8 @@ func assign(field reflect.Value, value any, path string) error {
 		return assignDateTime(field, value, path)
 	}
 	if field.Kind() == reflect.Slice {
-		return assignSlice(field, value, path)
+		_, err := assignSlice(field, value, path)
+		return err
 	}
 	if field.Kind() == reflect.Map || field.Kind() == reflect.Interface {
 		// Map<String, Object>、Object：保留 JSON 原值，数字为 json.Number（保留原文）
@@ -288,32 +300,61 @@ func assignScalar(field reflect.Value, value any, path string) (bool, error) {
 
 // assignSlice Set<Long>、List<Long>、List<String> 等集合字段：只接受 JSON 数组（Jackson 默认不开
 // ACCEPT_SINGLE_VALUE_AS_ARRAY，标量与空串报「请求参数类型错误:字段」）；元素按标量规则逐个转换，路径为
-// 「字段[下标]」；数组里的 null 元素跳过（Java 集合里留下 null，之后写库失败）。
-func assignSlice(field reflect.Value, value any, path string) error {
+// 「字段[下标]」。null 元素（含按标量规则得到 null 的，如 Long 成员收到空串）不放进结果，hadNull 报告有没有，
+// 由 nullMembers 按字段处理。整个字段为 null 时结果为 nil，与空数组 [] 区分。
+func assignSlice(field reflect.Value, value any, path string) (hadNull bool, err error) {
 	if value == nil {
 		field.Set(reflect.Zero(field.Type()))
-		return nil
+		return false, nil
 	}
 	items, ok := value.([]any)
 	if !ok {
-		return exception.TypeMismatch(path)
+		return false, exception.TypeMismatch(path)
 	}
 	result := reflect.MakeSlice(field.Type(), 0, len(items))
 	for index, item := range items {
 		if item == nil {
+			hadNull = true
 			continue
 		}
 		element := reflect.New(field.Type().Elem()).Elem()
 		isNull, err := assignScalar(element, item, fmt.Sprintf("%s[%d]", path, index))
 		if err != nil {
-			return err
+			return false, err
 		}
-		if !isNull {
-			result = reflect.Append(result, element)
+		if isNull {
+			hadNull = true
+			continue
 		}
+		result = reflect.Append(result, element)
 	}
 	field.Set(result)
-	return nil
+	return hadNull, nil
+}
+
+// nullMembers 集合字段里有 null 成员时按字段的 `nulls` 标签处理（Java 集合会留下 null，各接口结果不同）：
+//   - `nulls:"drop"`：丢弃（Java 在使用前就会把它过滤掉，例如分配角色菜单的 removeIf）；
+//   - `nulls:"字段名"`：丢弃并把同一结构体里这个 bool 字段置为 true，由 service 在 Java 出错的那一步报错；
+//   - 没有标签：按系统异常拒绝（Java 会把 null 原样存进库，之后读写时失败；Go 不保存 null 成员，见 go/AGENTS.md）。
+//
+// 同名成员重复出现时以最后一个为准。
+func nullMembers(target reflect.Value, field reflect.StructField, name string, hadNull bool) error {
+	switch tag := field.Tag.Get("nulls"); tag {
+	case "drop":
+		return nil
+	case "":
+		if hadNull {
+			return fmt.Errorf("集合字段 %s 含 null 成员（Go 不保存 null 成员）", name)
+		}
+		return nil
+	default:
+		flag := target.FieldByName(tag)
+		if !flag.IsValid() || flag.Kind() != reflect.Bool {
+			return fmt.Errorf("字段 %s 的 nulls 标签指向的 %s 不是 bool 字段", name, tag)
+		}
+		flag.SetBool(hadNull)
+		return nil
+	}
 }
 
 // assignDateTime LocalDateTime 字段，对应 yudao TimestampLocalDateTimeDeserializer：取 JSON 值的文本，空白为 null；
@@ -601,21 +642,13 @@ func validateMobile(fl validator.FieldLevel) bool {
 	return strings.TrimSpace(value) != "" && mobilePattern.MatchString(value)
 }
 
-// validateURL Hibernate @URL：空值通过，否则须能按 java.net.URL 解析（协议是 JDK 内置的一种，带 `:`）。
+// validateURL Hibernate @URL：空值通过，否则须能按 java.net.URL 解析（见 javaURLValid）。
 func validateURL(fl validator.FieldLevel) bool {
 	value, ok := stringOf(fl)
 	if !ok || value == "" {
 		return true
 	}
-	scheme, _, found := strings.Cut(value, ":")
-	if !found {
-		return false
-	}
-	switch strings.ToLower(scheme) {
-	case "http", "https", "ftp", "file", "jar", "mailto", "jrt":
-		return true
-	}
-	return false
+	return javaURLValid(value)
 }
 
 // validateLength 对应 Hibernate Validator `@Length(min, max)`，标签写成 `length=最小-最大`。

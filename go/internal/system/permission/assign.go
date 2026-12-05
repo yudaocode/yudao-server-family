@@ -22,6 +22,10 @@ var (
 	errUserMissing    = errors.New("数据权限的用户不存在")
 	// errMenuIDsNull menuIds 显式传 null 时 Java 在 removeIf 上 NPE，按系统异常返回。
 	errMenuIDsNull = errors.New("menuIds 为 null")
+	// errNullMenuID 批量删除菜单的 ids 含 null 成员（Java 清理缓存时键为 null）。
+	errNullMenuID = errors.New("批量删除菜单的编号含 null（缓存键为 null）")
+	// errNullRoleID 分配用户角色的 roleIds 含 null 成员（Java 插入 role_id 为 NULL 的行失败）。
+	errNullRoleID = errors.New("分配用户角色的 roleIds 含 null（role_id 不能为空）")
 )
 
 func roleMenuQuery(ctx context.Context, tx *gorm.DB, ts tenant.Scope) *gorm.DB {
@@ -90,7 +94,11 @@ func (s *Service) AssignRoleMenuInTenant(ctx context.Context, ts tenant.Scope, o
 }
 
 // AssignAdminUserRole PermissionController#assignUserRole → PermissionServiceImpl#assignUserRole（@DSTransactional）：独立事务。
-func (s *Service) AssignAdminUserRole(ctx context.Context, ts tenant.Scope, operator *int64, userID int64, roleIDs []int64) error {
+// roleIDs 含 null 成员时 Java 插入 role_id 为 NULL 的行失败、整体回滚，这里不写库直接按系统异常返回。
+func (s *Service) AssignAdminUserRole(ctx context.Context, ts tenant.Scope, operator *int64, userID int64, roleIDs []int64, hasNull bool) error {
+	if hasNull {
+		return errNullRoleID
+	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return s.AssignUserRole(ctx, tx, ts, operator, userID, roleIDs)
 	})

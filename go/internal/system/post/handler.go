@@ -133,7 +133,7 @@ func (h *Handler) deleteList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeletePostList(c.Request.Context(), ts, ids))
+	web.RespondTrue(c, h.service.DeletePostList(c.Request.Context(), ts, ids.Values)) // null 成员匹配不到行
 }
 
 func (h *Handler) get(c *gin.Context) {

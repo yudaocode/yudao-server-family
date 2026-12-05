@@ -505,5 +505,124 @@ class CrudTest(unittest.TestCase):
         self.assertEqual(role_menus(role_id), [])
 
 
+SYSTEM_ERROR = {"code": 500, "msg": "系统异常", "data": None}
+
+
+def count(sql):
+    return int(run_sql(sql)[0][0])
+
+
+class WireTest(unittest.TestCase):
+    """集合与查询参数的边界：null 成员按各接口的 Java 结果处理（Go 不保存 null 成员时按系统异常拒绝）、
+    @RequestParam 转换失败的文案（Spring 6.2.19 实测）、@URL 端口、不校验的角色分页、纯空白模糊查询。"""
+    maxDiff = None
+
+    def setUp(self):
+        self.tenant_id = root_admin()["tenant_id"]
+        self.suffix = tag()
+
+    def call(self, method, path, body=None, token=None, **query):
+        return api(method, path, body, token=token, tenant_id=self.tenant_id, query=query or None)
+
+    def test_null_members_in_json_sets(self):
+        username = "e2enull" + self.suffix
+        user = {"username": username, "nickname": "n", "password": "pass1234", "postIds": [None]}
+        # 岗位含 null：Java validatePostList 先遍历到 null，报岗位不存在，不写库
+        self.assertEqual(self.call("POST", "/system/user/create", user), error(1002005000, "当前岗位不存在"))
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_users WHERE username = {sql_string(username)};"), 0)
+        user_id = self.call("POST", "/system/user/create", {**user, "postIds": []})["data"]
+
+        # 用户角色含 null：Java 插入 role_id 为 NULL 失败，整体回滚；原有角色不变
+        role_id = int(create_role(self.tenant_id, "e2e_nr_" + self.suffix))
+        self.assertEqual(self.call("POST", "/system/permission/assign-user-role",
+                                   {"userId": user_id, "roleIds": [role_id]}), ok(True))
+        self.assertEqual(self.call("POST", "/system/permission/assign-user-role",
+                                   {"userId": user_id, "roleIds": [None, ""]}), SYSTEM_ERROR)
+        self.assertEqual(run_sql(f"SELECT role_id FROM system_user_role WHERE user_id = {user_id} AND deleted = b'0';"),
+                         [[str(role_id)]])
+
+        # 角色菜单含 null：Java 按租户菜单 removeIf 时去掉
+        menu_id = int(create_menu("e2e null " + self.suffix, f"e2e:{self.suffix}:null", menu_type=3))
+        self.assertEqual(self.call("POST", "/system/permission/assign-role-menu",
+                                   {"roleId": role_id, "menuIds": [None, menu_id]}), ok(True))
+        self.assertEqual(role_menus(role_id), [menu_id])
+
+        # 套餐菜单、数据权限部门含 null：Java 会把 null 存进 JSON 列，Go 不保存 null 成员，按系统异常拒绝
+        self.assertEqual(self.call("POST", "/system/tenant-package/create",
+                                   {"name": "e2e null " + self.suffix, "status": 0, "menuIds": [None]}), SYSTEM_ERROR)
+        self.assertEqual(self.call("POST", "/system/permission/assign-role-data-scope",
+                                   {"roleId": role_id, "dataScope": 2, "dataScopeDeptIds": [None]}), SYSTEM_ERROR)
+
+    def test_null_members_in_request_param_lists(self):
+        # 部门：全部数据权限时 null 匹配不到行，其余照常删除
+        dept_1 = create_dept(self.tenant_id, "空 1 " + self.suffix)
+        dept_2 = create_dept(self.tenant_id, "空 2 " + self.suffix)
+        self.assertEqual(self.call("DELETE", "/system/dept/delete-list", ids=f"{dept_1},,{dept_2}"), ok(True))
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_dept WHERE id IN ({dept_1}, {dept_2}) AND deleted = b'0';"), 0)
+        # 部门：受限数据权限时 null 不在范围内
+        _, _, username, password = granted_user(self.tenant_id, ["system:dept:delete"], data_scope=5)
+        token = login_token(self.tenant_id, username, password)
+        self.assertEqual(self.call("DELETE", "/system/dept/delete-list", token=token, ids=","),
+                         error(1002004008, "部门(null)不在数据权限范围内，禁止操作"))
+
+        # 角色、租户：按顺序校验到 null 报不存在
+        role_id = self.call("POST", "/system/role/create", {"name": "空删角色" + self.suffix,
+                                                             "code": "e2e_nd_" + self.suffix, "sort": 1,
+                                                             "status": 0})["data"]
+        self.assertEqual(self.call("DELETE", "/system/role/delete-list", ids=f"{role_id},,"),
+                         error(1002002000, "角色不存在"))
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_role WHERE id = {role_id} AND deleted = b'0';"), 1)
+        self.assertEqual(self.call("DELETE", "/system/tenant/delete-list", ids=","), error(1002015000, "租户不存在"))
+
+        # 菜单、用户：Java 清理缓存时键为 null，整体回滚
+        menu_id = create_menu("e2e nd " + self.suffix, f"e2e:{self.suffix}:nd", menu_type=3)
+        self.assertEqual(self.call("DELETE", "/system/menu/delete-list", ids=f"{menu_id},"), SYSTEM_ERROR)
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_menu WHERE id = {menu_id} AND deleted = b'0';"), 1)
+        user_id = create_user(self.tenant_id, "e2end" + self.suffix, "pass1234")
+        self.assertEqual(self.call("DELETE", "/system/user/delete-list", ids=f"{user_id},,"), SYSTEM_ERROR)
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_users WHERE id = {user_id} AND deleted = b'0';"), 1)
+
+        # 岗位：null 匹配不到行
+        post_id = self.call("POST", "/system/post/create", {"name": "空岗 " + self.suffix, "code": "nd" + self.suffix,
+                                                            "sort": 0, "status": 0})["data"]
+        self.assertEqual(self.call("DELETE", "/system/post/delete-list", ids=f",{post_id}"), ok(True))
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_post WHERE id = {post_id} AND deleted = b'0';"), 0)
+
+    def test_request_param_mismatch_messages(self):
+        prefix = "请求参数类型错误:Method parameter "
+        self.assertEqual(self.call("GET", "/system/user/get", id="abc"), error(400, prefix + (
+            "'id': Failed to convert value of type 'java.lang.String' to required type 'java.lang.Long'; "
+            "For input string: \"abc\"")))
+        self.assertEqual(self.call("GET", "/system/user/get", id="0x1g"), error(400, prefix + (
+            "'id': Failed to convert value of type 'java.lang.String' to required type 'java.lang.Long'; "
+            "For input string: \"1g\" under radix 16")))
+        self.assertEqual(self.call("DELETE", "/system/post/delete-list", ids="1, x ,2"), error(400, prefix + (
+            "'ids': Failed to convert value of type 'java.lang.String' to required type 'java.util.List'; "
+            "For input string: \"1,x,2\"")))
+
+    def test_avatar_url_port(self):
+        root = root_admin()
+        token = login_token(self.tenant_id, root["username"], root["password"])
+        self.assertEqual(self.call("PUT", "/system/user/profile/update", {"avatar": "http://a.com:8x/a.png"}, token=token),
+                         invalid("头像地址格式不正确"))
+        self.assertEqual(self.call("PUT", "/system/user/profile/update", {"avatar": "http://a.com:-2/a.png"}, token=token),
+                         invalid("头像地址格式不正确"))
+        self.assertEqual(self.call("PUT", "/system/user/profile/update", {"avatar": "http://a.com:8080/a.png"},
+                                   token=token), ok(True))
+
+    def test_role_page_without_validation(self):
+        roles = count(f"SELECT COUNT(*) FROM system_role WHERE tenant_id = {self.tenant_id} AND deleted = b'0';")
+        # 负的 pageSize（不是 -1）：分页插件不统计、不加 LIMIT
+        page = self.call("GET", "/system/role/page", pageSize="-5")["data"]
+        self.assertEqual((page["total"], len(page["list"])), (0, roles))
+        page = self.call("GET", "/system/role/page", pageNo="", pageSize="-1")["data"]
+        self.assertEqual((page["total"], len(page["list"])), (roles, roles))
+        # 显式空值绑定为 null：buildPage 拆箱 NPE
+        self.assertEqual(self.call("GET", "/system/role/page", pageNo=""), SYSTEM_ERROR)
+        self.assertEqual(self.call("GET", "/system/role/page", pageSize=" "), SYSTEM_ERROR)
+        # 纯空白的模糊条件不加筛选（StringUtils.hasText）
+        self.assertEqual(self.call("GET", "/system/role/page", name=" \t", pageSize="100")["data"]["total"], roles)
+
+
 if __name__ == "__main__":
     unittest.main()

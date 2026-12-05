@@ -99,6 +99,11 @@ func (s Scope) apply(query *gorm.DB, deptColumn, userColumn string) *gorm.DB {
 	return query.Where(never)
 }
 
+// AllowsNullDept validateDeptListDataScope 对 null 部门编号的判定：只有跳过校验或全部数据权限时通过。
+func (s Scope) AllowsNullDept() bool {
+	return s.ignore || s.permission.All
+}
+
 // AllowsDept Java DeptServiceImpl#validateDeptListDataScope 的判定：部门是否在可操作范围内。
 func (s Scope) AllowsDept(deptID int64) bool {
 	if s.ignore || s.permission.All {

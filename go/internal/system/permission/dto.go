@@ -108,10 +108,11 @@ type MenuSimpleRespVO struct {
 	Type     int      `json:"type"`
 }
 
-// PermissionAssignRoleMenuReqVO 管理后台 - 赋予角色菜单 Request VO；menuIds 缺省为空集合，显式 null 时为 nil。
+// PermissionAssignRoleMenuReqVO 管理后台 - 赋予角色菜单 Request VO；menuIds 缺省为空集合，显式 null 时为 nil；null 成员丢弃
+// （Java 按租户菜单 removeIf 时去掉）。
 type PermissionAssignRoleMenuReqVO struct {
 	RoleID  *int64  `json:"roleId" validate:"required" msg:"required=角色编号不能为空"`
-	MenuIDs []int64 `json:"menuIds"`
+	MenuIDs []int64 `json:"menuIds" nulls:"drop"`
 }
 
 // PermissionAssignRoleDataScopeReqVO 管理后台 - 赋予角色数据权限 Request VO。
@@ -124,5 +125,7 @@ type PermissionAssignRoleDataScopeReqVO struct {
 // PermissionAssignUserRoleReqVO 管理后台 - 赋予用户角色 Request VO。
 type PermissionAssignUserRoleReqVO struct {
 	UserID  *int64  `json:"userId" validate:"required" msg:"required=用户编号不能为空"`
-	RoleIDs []int64 `json:"roleIds"`
+	RoleIDs []int64 `json:"roleIds" nulls:"RoleIDsHasNull"`
+	// RoleIDsHasNull roleIds 含 null 成员：Java 插入 role_id 为 NULL 的用户角色失败（系统异常）
+	RoleIDsHasNull bool `json:"-"`
 }

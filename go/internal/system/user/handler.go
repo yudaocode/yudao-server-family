@@ -172,7 +172,7 @@ func (h *Handler) list(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	rows, err := h.service.GetUserList(ctx, ts, ds, ids)
+	rows, err := h.service.GetUserList(ctx, ts, ds, ids.Values) // null 成员按 IN (NULL) 匹配不到行
 	if err != nil || len(rows) == 0 {
 		web.Respond(c, []UserRespVO{}, err)
 		return

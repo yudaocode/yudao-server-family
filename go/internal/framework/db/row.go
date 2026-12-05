@@ -94,7 +94,8 @@ func SetIfNotNil[T any](values map[string]any, column string, value *T) {
 	}
 }
 
-// LongSet 对应 Java `Set<Long>` + JsonLongSetTypeHandler：库里存 JSON 数组文本（如 `[1,2]`）。NULL 读成 nil；
+// LongSet 对应 Java `Set<Long>` + MyBatis-Plus JacksonTypeHandler：库里存 JSON 数组文本（如 `[1,2]`）。NULL 与空白文本
+// 读成 nil（AbstractJsonTypeHandler 对 StringUtils.isBlank 的文本返回 null），`[]` 读成空集合；
 // 读取与写入都按 Java HashSet 的遍历顺序去重排列（HashSetOrder）。
 type LongSet []int64
 
@@ -112,8 +113,8 @@ func (s *LongSet) Scan(value any) error {
 	default:
 		return fmt.Errorf("无法把 %T 读成 Set<Long>", value)
 	}
-	if strings.TrimSpace(text) == "" {
-		*s = LongSet{}
+	if !hasText(text) {
+		*s = nil
 		return nil
 	}
 	var ids []int64

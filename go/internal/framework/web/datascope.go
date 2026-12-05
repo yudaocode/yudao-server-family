@@ -13,7 +13,12 @@ const dataScopeKey = "yudao.dataScope"
 //   - 未登录、非管理员：规则不生效；
 //   - 正在访问其它租户（visit-tenant-id）：跳过数据权限（skipPermissionCheck）；
 //   - 其余按当前租户查询登录用户的部门数据权限，同一请求只查一次（Java 缓存在 LoginUser 的 context）。
+//
+// 与 TenantScope 一样先判定路由登记的权限码（Authorize，同一请求只判定一次），单独调用也不会越过 @PreAuthorize。
 func DataScope(c *gin.Context) (datascope.Scope, error) {
+	if err := Authorize(c); err != nil {
+		return datascope.Scope{}, err
+	}
 	if value, ok := c.Get(dataScopeKey); ok {
 		if scope, ok := value.(datascope.Scope); ok {
 			return scope, nil

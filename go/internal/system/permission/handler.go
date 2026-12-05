@@ -336,7 +336,7 @@ func (h *Handler) assignUserRole(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.AssignAdminUserRole(c.Request.Context(), ts, web.Operator(c), *req.UserID, req.RoleIDs))
+	web.RespondTrue(c, h.service.AssignAdminUserRole(c.Request.Context(), ts, web.Operator(c), *req.UserID, req.RoleIDs, req.RoleIDsHasNull))
 }
 
 func nonNil(ids []int64) []int64 {

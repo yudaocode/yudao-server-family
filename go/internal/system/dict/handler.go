@@ -181,7 +181,7 @@ func (h *Handler) deleteTypeList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteDictTypeList(c.Request.Context(), ids))
+	web.RespondTrue(c, h.service.DeleteDictTypeList(c.Request.Context(), ids.Values)) // null 成员按 id = NULL 匹配不到行
 }
 
 func (h *Handler) typePage(c *gin.Context) {
@@ -274,7 +274,7 @@ func (h *Handler) deleteDataList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteDictDataList(c.Request.Context(), ids))
+	web.RespondTrue(c, h.service.DeleteDictDataList(c.Request.Context(), ids.Values)) // null 成员匹配不到行
 }
 
 func (h *Handler) simpleDataList(c *gin.Context) {
