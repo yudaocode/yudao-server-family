@@ -4,9 +4,9 @@
 
 ## 1. 现状
 
-- Cargo workspace 还没有创建。下文的目录和命令在建立后生效，在此之前不报告任何构建或测试已经通过。
+- Cargo workspace 已建立，现有成员是 `yudao-server`、`yudao-framework`、`yudao-module-system`；`yudao-framework-macros`、`yudao-module-infra` 用到时再建。检查与测试命令见第 12 节。
 - 已确认的选型：Axum + Tower、Serde、validator、SeaORM（MySQL 与 PostgreSQL）、redis-rs、utoipa、tracing、MiniJinja、testcontainers-rs。其它依赖没有选定，见第 13 节。
-- 工具链用 `rust-toolchain.toml` 锁定一个 stable 版本，具体版本建仓时定。
+- 工具链用 `rust/rust-toolchain.toml` 锁定为 1.100.1，需要 rustup 1.23 及以上。
 
 ## 2. Workspace 与依赖方向
 
@@ -19,8 +19,9 @@ rust/
 │   │   └── macros/             # yudao-framework-macros，proc-macro
 │   ├── yudao-module-system/
 │   └── yudao-module-infra/
-└── sql/                        # 上游初始化脚本的版本与指纹说明
 ```
+
+数据库初始化脚本在仓库根的 `sql/`，见根规范第 5 节。
 
 | crate | 允许依赖的本仓库 crate |
 | --- | --- |
@@ -98,7 +99,7 @@ src/permission/role/
 ## 8. 双库
 
 - 同一份代码支持 MySQL 和 PostgreSQL，方言由连接的后端决定。
-- 应用不改 schema，也不引入迁移框架。启动时只读检查所需的表和列，缺失时报错退出。`sql/` 只放基线版本和脚本指纹的说明。首批范围不新增表。
+- 应用不改 schema，也不引入迁移框架。启动时只读检查所需的表和列，缺失时报错退出。数据库初始化使用仓库根 `sql/<db>/ruoyi-vue-pro.sql`；首发只交付 MySQL，PostgreSQL 运行验收见第 13 节。
 - 主键在 MySQL 用自增，在 PostgreSQL 先取 `<表名>_seq` 的下一个值再写入。两者都经 framework db 模块的统一入口，业务代码不直接写 `nextval`，也不给表加默认值。
 - `deleted` 在 MySQL 是 `bit(1)`，在 PostgreSQL 是 `int2`。候选做法是 entity 不映射这一列，查询统一加 `deleted = 0`，逻辑删除写 `deleted = 1`，由 framework db 模块提供。它还没有经过双库验证，验证通过后再写成要求；在此之前，软删除的读写都经 framework db 模块的统一入口，不在各 repo 里各自处理。
 - MySQL 其余的 `bit(1)` 列在 PostgreSQL 是 `bool`，Rust 用 `bool`。`tinyint` 和 `int2` 用 `i16`。`datetime` 和 `timestamp` 用不带时区的日期时间类型。
@@ -141,7 +142,7 @@ src/permission/role/
 - 事务集成测试覆盖成功提交后才触发副作用，以及内层写入失败或外层回滚时没有成功日志和事务内推送。
 - 测试数据由测试自己创建。
 
-workspace 建立后的验收命令：
+验收命令（在 `rust/` 下执行）：
 
 ```bash
 cargo fmt --all -- --check
@@ -149,6 +150,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+- 依赖数据库的集成测试标为 `#[ignore]`，连接 `YUDAO_TEST_DATABASE_URL` 指向的专用库，用 `cargo test --workspace -- --include-ignored` 运行；只跑默认命令时不报告这些测试通过。专用库用仓库根 `sql/mysql/ruoyi-vue-pro.sql` 初始化，测试会写入并删除名称以 `rust-it` 开头的租户，不要指向开发或生产库。临时起库示例（在仓库根执行，按 `docker port` 输出的端口拼连接串 `mysql://root:<密码>@127.0.0.1:<端口>/yudao`，等日志出现第二次 `ready for connections` 后再连）：
+
+  ```bash
+  docker --context desktop-linux run -d --name yudao-rs-it-<后缀> -e MYSQL_ROOT_PASSWORD=<密码> -e MYSQL_DATABASE=yudao \
+    -p 127.0.0.1::3306 -v "$PWD/sql/mysql/ruoyi-vue-pro.sql:/docker-entrypoint-initdb.d/init.sql:ro" \
+    mysql:8.4 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+  ```
+
+- HTTP E2E 在仓库根运行 `e2e/rust/run.sh`（先 `cargo build -p yudao-server`，选项见 `--help`）。它自建并清理专用 MySQL 容器，不读取 `YUDAO_TEST_DATABASE_URL`，与上面的集成测试库互不影响。
 - 改到可选 feature 下的代码时，带上该 feature 再跑一遍 clippy 和 test。
 - 改动依赖后，用 `cargo tree` 确认默认构建没有带进外部中间件的 SDK。
 - 用 `#[allow(...)]` 关掉 clippy 警告时写明原因。
@@ -159,7 +169,7 @@ cargo test --workspace
 - 先验 Vue3 Element Plus。Rust 独立运行，首发单节点。MySQL 先交付，PostgreSQL 通过同一批用例后再声明支持。
 - P0 验收用户与角色的 7 处操作日志。P1 的公告推送 `notice-push` 支持 WebSocket 和 SSE，按 Java 的 `transport` 选择，分别验收两套连接与投递。
 - P2 只评估地区与 IP 能否提前进首发，结合 Rust 样本回归和排期决定。
-- 依赖：Cron 库、对象存储的 SDK（OpenDAL 是候选）、各 MQ 的 SDK、E2E 工具、MSRV。
+- 依赖：Cron 库、对象存储的 SDK（OpenDAL 是候选）、各 MQ 的 SDK、浏览器 E2E 工具、MSRV。
 
 ## 14. 与 Java 的差异
 
