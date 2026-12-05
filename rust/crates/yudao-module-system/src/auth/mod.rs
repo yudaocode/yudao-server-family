@@ -1,0 +1,7 @@
+//! 管理端认证，对应 Java `AuthController`、`AdminAuthServiceImpl`。
+
+mod dto;
+mod handler;
+mod service;
+
+pub(crate) use handler::admin_router;

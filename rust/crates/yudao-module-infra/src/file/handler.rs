@@ -1,0 +1,362 @@
+use axum::Router;
+use axum::body::Body;
+use axum::extract::multipart::MultipartError;
+use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Request, State};
+use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use yudao_framework::json::JsonLong;
+use yudao_framework::security::{Access, Caller, permission};
+use yudao_framework::time::JsonDateTime;
+use yudao_framework::web::{
+    CommonResult, MAX_REQUEST_BODY_BYTES, PageResult, RequestParams, ValidatedJson, multipart_error,
+};
+use yudao_framework::{Error, Result};
+
+use super::dto::{
+    FileConfigPageQuery, FileConfigRespVo, FileConfigSaveReqVo, FileCreateReqVo, FilePageQuery,
+    FilePresignedUrlRespVo, FileRespVo,
+};
+use super::path::{decode_url_path, is_directory_valid};
+use super::{file_config, mime, service};
+use crate::InfraCtx;
+use crate::entity::file_config as file_config_entity;
+
+pub(crate) fn admin_router() -> Router<InfraCtx> {
+    let public = Access::PERMIT_ALL_TENANT_IGNORE
+        .apply(Router::new().route("/infra/file/{config_id}/get/{*path}", get(get_file_content)));
+    let admin = Access::AUTHENTICATED.apply(
+        Router::new()
+            .route(
+                "/infra/file/upload",
+                post(upload_file).layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES)),
+            )
+            .route("/infra/file/presigned-url", get(get_file_presigned_url))
+            .route("/infra/file/create", post(create_file))
+            .route(
+                "/infra/file/get",
+                permission(get(get_file), "infra:file:query"),
+            )
+            .route(
+                "/infra/file/delete",
+                permission(delete(delete_file), "infra:file:delete"),
+            )
+            .route(
+                "/infra/file/delete-list",
+                permission(delete(delete_file_list), "infra:file:delete"),
+            )
+            .route(
+                "/infra/file/page",
+                permission(get(get_file_page), "infra:file:query"),
+            )
+            .route(
+                "/infra/file-config/create",
+                permission(post(create_file_config), "infra:file-config:create"),
+            )
+            .route(
+                "/infra/file-config/update",
+                permission(put(update_file_config), "infra:file-config:update"),
+            )
+            .route(
+                "/infra/file-config/update-master",
+                permission(put(update_file_config_master), "infra:file-config:update"),
+            )
+            .route(
+                "/infra/file-config/delete",
+                permission(delete(delete_file_config), "infra:file-config:delete"),
+            )
+            .route(
+                "/infra/file-config/delete-list",
+                permission(delete(delete_file_config_list), "infra:file-config:delete"),
+            )
+            .route(
+                "/infra/file-config/get",
+                permission(get(get_file_config), "infra:file-config:query"),
+            )
+            .route(
+                "/infra/file-config/page",
+                permission(get(get_file_config_page), "infra:file-config:query"),
+            )
+            .route(
+                "/infra/file-config/test",
+                permission(get(test_file_config), "infra:file-config:query"),
+            ),
+    );
+    public.merge(admin)
+}
+
+/// `FileUploadReqVO`：`file` 必填，`directory` 可选；非 multipart 请求视同没有 `file`。
+#[utoipa::path(
+    post,
+    path = "/admin-api/infra/file/upload",
+    tag = "管理后台 - 文件存储",
+    summary = "上传文件"
+)]
+async fn upload_file(
+    State(ctx): State<InfraCtx>,
+    caller: Caller,
+    request: Request,
+) -> Result<CommonResult<String>> {
+    let mut file: Option<(Option<String>, Vec<u8>)> = None;
+    let mut directory: Option<String> = None;
+    if let Ok(mut multipart) = Multipart::from_request(request, &()).await {
+        let failed = |error: MultipartError| multipart_error(error.status(), &error);
+        while let Some(field) = multipart.next_field().await.map_err(failed)? {
+            match field.name() {
+                Some("file") if field.file_name().is_some() => {
+                    let name = field.file_name().map(str::to_owned);
+                    let bytes = field.bytes().await.map_err(failed)?;
+                    file = Some((name, bytes.to_vec()));
+                }
+                Some("directory") => {
+                    directory = Some(field.text().await.map_err(failed)?);
+                }
+                _ => {}
+            }
+        }
+    }
+    let Some((name, content)) = file else {
+        return Err(Error::invalid_param("文件附件不能为空"));
+    };
+    if !is_directory_valid(directory.as_deref()) {
+        return Err(Error::invalid_param("文件目录不正确"));
+    }
+    let url = service::create_file(
+        &ctx.db,
+        caller.operator(),
+        content,
+        name,
+        directory.as_deref(),
+    )
+    .await?;
+    Ok(CommonResult::success(Some(url)))
+}
+
+#[utoipa::path(get, path = "/admin-api/infra/file/presigned-url", tag = "管理后台 - 文件存储", summary = "获取文件预签名地址（上传）", params(("name" = String, Query), ("directory" = Option<String>, Query)))]
+async fn get_file_presigned_url(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<FilePresignedUrlRespVo>> {
+    let name = params.required("name")?;
+    let directory = params.optional("directory");
+    let (config_id, upload_url, url, path) =
+        service::presign_put_url(&ctx.db, &name, directory.as_deref()).await?;
+    Ok(CommonResult::success(Some(FilePresignedUrlRespVo {
+        config_id: JsonLong(config_id),
+        upload_url,
+        url,
+        path,
+    })))
+}
+
+#[utoipa::path(post, path = "/admin-api/infra/file/create", tag = "管理后台 - 文件存储", summary = "创建文件", request_body = FileCreateReqVo)]
+async fn create_file(
+    State(ctx): State<InfraCtx>,
+    caller: Caller,
+    ValidatedJson(req): ValidatedJson<FileCreateReqVo>,
+) -> Result<CommonResult<JsonLong>> {
+    let id = service::create_file_record(&ctx.db, caller.operator(), req).await?;
+    Ok(CommonResult::success(Some(JsonLong(id))))
+}
+
+#[utoipa::path(get, path = "/admin-api/infra/file/get", tag = "管理后台 - 文件存储", summary = "获得文件", params(("id" = i64, Query)))]
+async fn get_file(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<FileRespVo>> {
+    let file = service::get_file(&ctx.db, params.required_long("id")?).await?;
+    Ok(CommonResult::success(Some(file.into())))
+}
+
+#[utoipa::path(delete, path = "/admin-api/infra/file/delete", tag = "管理后台 - 文件存储", summary = "删除文件", params(("id" = i64, Query)))]
+async fn delete_file(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<bool>> {
+    service::delete_file(&ctx.db, params.required_long("id")?).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(delete, path = "/admin-api/infra/file/delete-list", tag = "管理后台 - 文件存储", summary = "批量删除文件", params(("ids" = Vec<i64>, Query)))]
+async fn delete_file_list(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<bool>> {
+    service::delete_file_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/admin-api/infra/file/page",
+    tag = "管理后台 - 文件存储",
+    summary = "获得文件分页"
+)]
+async fn get_file_page(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<PageResult<FileRespVo>>> {
+    let page = params.page_param()?;
+    let query = FilePageQuery {
+        path: params.prop_string("path"),
+        r#type: params.prop_string("type"),
+        create_time: params.prop_datetime_range("createTime")?,
+    };
+    let result = service::get_file_page(&ctx.db, page, query).await?;
+    Ok(CommonResult::success(Some(result.map(Into::into))))
+}
+
+/// 下载：路径取原始 URI 中第一个 `/get/` 之后的部分再解码；不存在时 404 空响应体。
+#[utoipa::path(get, path = "/admin-api/infra/file/{configId}/get/{path}", tag = "管理后台 - 文件存储", summary = "下载文件", params(("configId" = i64, Path), ("path" = String, Path)))]
+async fn get_file_content(
+    State(ctx): State<InfraCtx>,
+    Path((config_id, _)): Path<(String, String)>,
+    uri: Uri,
+) -> Result<Response> {
+    let config_id: i64 = config_id
+        .parse()
+        .map_err(|_| Error::invalid_param("configId 类型不正确"))?;
+    let raw = uri
+        .path()
+        .split_once("/get/")
+        .map(|(_, path)| path)
+        .unwrap_or_default();
+    if raw.is_empty() {
+        return Err(Error::internal("结尾的 path 路径必须传递"));
+    }
+    let path = decode_url_path(raw);
+    let Some((filename, content)) = service::get_file_content(&ctx.db, config_id, &path).await?
+    else {
+        tracing::warn!("[getFileContent][configId({config_id}) path({path}) 文件不存在]");
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    let (mime, disposition, sandbox) = mime::attachment_headers(&content, &filename);
+    let mut response = Response::new(Body::from(content));
+    let headers = response.headers_mut();
+    let value = |text: &str| HeaderValue::from_str(text).map_err(Error::internal);
+    headers.insert(header::CONTENT_TYPE, value(&mime)?);
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::CONTENT_DISPOSITION, value(&disposition)?);
+    if sandbox {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("sandbox"),
+        );
+    }
+    Ok(response)
+}
+
+fn file_config_resp(model: file_config_entity::Model) -> Result<FileConfigRespVo> {
+    Ok(FileConfigRespVo {
+        id: JsonLong(model.id),
+        config: file_config::config_value(&model)?,
+        name: model.name,
+        storage: model.storage.into(),
+        master: model.master,
+        remark: model.remark,
+        create_time: JsonDateTime(model.create_time),
+    })
+}
+
+#[utoipa::path(post, path = "/admin-api/infra/file-config/create", tag = "管理后台 - 文件配置", summary = "创建文件配置", request_body = FileConfigSaveReqVo)]
+async fn create_file_config(
+    State(ctx): State<InfraCtx>,
+    caller: Caller,
+    ValidatedJson(req): ValidatedJson<FileConfigSaveReqVo>,
+) -> Result<CommonResult<JsonLong>> {
+    let id = file_config::create_file_config(&ctx.db, caller.operator(), req).await?;
+    Ok(CommonResult::success(Some(JsonLong(id))))
+}
+
+#[utoipa::path(put, path = "/admin-api/infra/file-config/update", tag = "管理后台 - 文件配置", summary = "更新文件配置", request_body = FileConfigSaveReqVo)]
+async fn update_file_config(
+    State(ctx): State<InfraCtx>,
+    caller: Caller,
+    ValidatedJson(req): ValidatedJson<FileConfigSaveReqVo>,
+) -> Result<CommonResult<bool>> {
+    file_config::update_file_config(&ctx.db, caller.operator(), req).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(put, path = "/admin-api/infra/file-config/update-master", tag = "管理后台 - 文件配置", summary = "更新文件配置为 Master", params(("id" = i64, Query)))]
+async fn update_file_config_master(
+    State(ctx): State<InfraCtx>,
+    caller: Caller,
+    params: RequestParams,
+) -> Result<CommonResult<bool>> {
+    file_config::update_file_config_master(&ctx.db, caller.operator(), params.required_long("id")?)
+        .await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(delete, path = "/admin-api/infra/file-config/delete", tag = "管理后台 - 文件配置", summary = "删除文件配置", params(("id" = i64, Query)))]
+async fn delete_file_config(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<bool>> {
+    file_config::delete_file_config(&ctx.db, params.required_long("id")?).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(delete, path = "/admin-api/infra/file-config/delete-list", tag = "管理后台 - 文件配置", summary = "批量删除文件配置", params(("ids" = Vec<i64>, Query)))]
+async fn delete_file_config_list(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<bool>> {
+    file_config::delete_file_config_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(get, path = "/admin-api/infra/file-config/get", tag = "管理后台 - 文件配置", summary = "获得文件配置", params(("id" = i64, Query)))]
+async fn get_file_config(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<FileConfigRespVo>> {
+    let config = file_config::select_by_id(&ctx.db, params.required_long("id")?).await?;
+    Ok(CommonResult::success(
+        config.map(file_config_resp).transpose()?,
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/admin-api/infra/file-config/page",
+    tag = "管理后台 - 文件配置",
+    summary = "获得文件配置分页"
+)]
+async fn get_file_config_page(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<PageResult<FileConfigRespVo>>> {
+    let page = params.page_param()?;
+    let query = FileConfigPageQuery {
+        name: params.prop_string("name"),
+        storage: params.prop_i32("storage")?,
+        create_time: params.prop_datetime_range("createTime")?,
+    };
+    let result = file_config::get_file_config_page(&ctx.db, page, query).await?;
+    let list = result
+        .list
+        .into_iter()
+        .map(file_config_resp)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(CommonResult::success(Some(PageResult {
+        total: result.total,
+        list,
+    })))
+}
+
+#[utoipa::path(get, path = "/admin-api/infra/file-config/test", tag = "管理后台 - 文件配置", summary = "测试文件配置是否正确", params(("id" = i64, Query)))]
+async fn test_file_config(
+    State(ctx): State<InfraCtx>,
+    caller: Caller,
+    params: RequestParams,
+) -> Result<CommonResult<String>> {
+    let url =
+        file_config::test_file_config(&ctx.db, caller.operator(), params.required_long("id")?)
+            .await?;
+    Ok(CommonResult::success(Some(url)))
+}

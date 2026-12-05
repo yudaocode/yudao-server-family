@@ -1,0 +1,170 @@
+//! Java `TenantPackageServiceImpl`。
+
+use std::collections::BTreeSet;
+
+use sea_orm::{ActiveValue::Set, ConnectionTrait, TransactionTrait};
+use yudao_framework::security::Caller;
+use yudao_framework::web::{PageParam, PageResult};
+use yudao_framework::{Error, Result};
+
+use super::dto::TenantPackageSaveReqVo;
+use super::repo;
+use crate::Ctx;
+use crate::entity::tenant_package::{self, Column};
+use crate::enums::common_status;
+use crate::error_code::{
+    TENANT_PACKAGE_DISABLE, TENANT_PACKAGE_NAME_DUPLICATE, TENANT_PACKAGE_NOT_EXISTS,
+    TENANT_PACKAGE_USED,
+};
+use crate::support::{parse_long_set, to_json_ids};
+use crate::tenant::tenant::service as tenant_service;
+
+/// Java `validTenantPackage`：存在且启用。
+pub(crate) async fn valid_tenant_package<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+) -> Result<tenant_package::Model> {
+    let package = repo::select_by_id(db, id)
+        .await?
+        .ok_or_else(|| Error::service(TENANT_PACKAGE_NOT_EXISTS))?;
+    if package.status == common_status::DISABLE {
+        return Err(Error::service_args(
+            TENANT_PACKAGE_DISABLE,
+            &[&package.name],
+        ));
+    }
+    Ok(package)
+}
+
+async fn validate_name_unique<C: ConnectionTrait>(
+    db: &C,
+    id: Option<i64>,
+    name: &str,
+) -> Result<()> {
+    if name.trim().is_empty() {
+        return Ok(());
+    }
+    match repo::select_by_name(db, name).await? {
+        Some(package) if Some(package.id) != id => {
+            Err(Error::service(TENANT_PACKAGE_NAME_DUPLICATE))
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn validate_exists<C: ConnectionTrait>(db: &C, id: i64) -> Result<tenant_package::Model> {
+    repo::select_by_id(db, id)
+        .await?
+        .ok_or_else(|| Error::service(TENANT_PACKAGE_NOT_EXISTS))
+}
+
+pub(crate) struct TenantPackageService<'a> {
+    ctx: &'a Ctx,
+    caller: &'a Caller,
+}
+
+impl<'a> TenantPackageService<'a> {
+    pub(crate) fn new(ctx: &'a Ctx, caller: &'a Caller) -> Self {
+        Self { ctx, caller }
+    }
+
+    pub(super) async fn create_tenant_package(&self, req: TenantPackageSaveReqVo) -> Result<i64> {
+        let name = req.name.unwrap_or_default();
+        validate_name_unique(&self.ctx.db, None, &name).await?;
+        let model = tenant_package::ActiveModel {
+            name: Set(name),
+            status: Set(req.status.unwrap_or_default() as i16),
+            remark: Set(req.remark),
+            menu_ids: Set(to_json_ids(&req.menu_ids.unwrap_or_default())),
+            ..Default::default()
+        };
+        Ok(repo::insert(&self.ctx.db, model, self.caller.operator())
+            .await?
+            .id)
+    }
+
+    /// Java `updateTenantPackage`（`@DSTransactional`）：菜单变化时同步使用该套餐的租户的角色菜单。
+    pub(super) async fn update_tenant_package(&self, req: TenantPackageSaveReqVo) -> Result<()> {
+        let id = req.id.unwrap_or_default();
+        let txn = self.ctx.db.begin().await?;
+        let old = validate_exists(&txn, id).await?;
+        let name = req.name.unwrap_or_default();
+        validate_name_unique(&txn, Some(id), &name).await?;
+        let menu_ids = req.menu_ids.unwrap_or_default();
+        let mut columns: Vec<(Column, sea_orm::Value)> = vec![
+            (Column::Name, name.into()),
+            (Column::MenuIds, to_json_ids(&menu_ids).into()),
+        ];
+        if let Some(status) = req.status {
+            columns.push((Column::Status, (status as i16).into()));
+        }
+        if let Some(remark) = req.remark {
+            columns.push((Column::Remark, remark.into()));
+        }
+        repo::update_by_id(&txn, id, columns, self.caller.operator()).await?;
+        // Java 用 isEqualList 按迭代顺序比较；这里按集合比较（只影响是否多同步一次）
+        if parse_long_set(Some(&old.menu_ids)) != menu_ids {
+            for tenant in tenant_service::get_tenant_list_by_package_id(&txn, id).await? {
+                tenant_service::update_tenant_role_menu(
+                    &txn,
+                    tenant.id,
+                    &menu_ids,
+                    self.caller.operator(),
+                )
+                .await?;
+            }
+        }
+        txn.commit().await?;
+        Ok(())
+    }
+
+    pub(super) async fn delete_tenant_package(&self, id: i64) -> Result<()> {
+        validate_exists(&self.ctx.db, id).await?;
+        self.validate_unused(id).await?;
+        repo::delete_by_ids(&self.ctx.db, &[id]).await?;
+        Ok(())
+    }
+
+    /// Java `deleteTenantPackageList`：只检查是否被使用，不检查存在。
+    pub(super) async fn delete_tenant_package_list(&self, ids: &[i64]) -> Result<()> {
+        for id in ids {
+            self.validate_unused(*id).await?;
+        }
+        repo::delete_by_ids(&self.ctx.db, ids).await?;
+        Ok(())
+    }
+
+    async fn validate_unused(&self, id: i64) -> Result<()> {
+        if tenant_service::get_tenant_count_by_package_id(&self.ctx.db, id).await? > 0 {
+            return Err(Error::service(TENANT_PACKAGE_USED));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn get_tenant_package(
+        &self,
+        id: i64,
+    ) -> Result<Option<tenant_package::Model>> {
+        repo::select_by_id(&self.ctx.db, id).await
+    }
+
+    pub(super) async fn get_tenant_package_page(
+        &self,
+        page: PageParam,
+        name: Option<&str>,
+        status: Option<i32>,
+        remark: Option<&str>,
+        create_time: [Option<chrono::NaiveDateTime>; 2],
+    ) -> Result<PageResult<tenant_package::Model>> {
+        repo::select_page(&self.ctx.db, page, name, status, remark, create_time).await
+    }
+
+    pub(super) async fn get_enable_list(&self) -> Result<Vec<tenant_package::Model>> {
+        repo::select_list_by_status(&self.ctx.db, common_status::ENABLE).await
+    }
+}
+
+/// 套餐的菜单编号集合。
+pub(crate) fn menu_ids(package: &tenant_package::Model) -> BTreeSet<i64> {
+    parse_long_set(Some(&package.menu_ids))
+}

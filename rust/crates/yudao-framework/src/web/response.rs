@@ -2,6 +2,7 @@ use axum::Json;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
+use crate::apilog::{InternalErrorInfo, ResultMeta};
 use crate::error::{Error, global};
 
 /// 统一 JSON 响应，对应 Java `CommonResult`：字段为 `code`、`msg`、`data`，空值照常输出 `null`。
@@ -37,13 +38,40 @@ impl CommonResult<()> {
 
 impl<T: Serialize> IntoResponse for CommonResult<T> {
     fn into_response(self) -> Response {
-        Json(self).into_response()
+        let meta = ResultMeta {
+            code: self.code,
+            msg: self.msg.clone(),
+        };
+        let mut response = Json(self).into_response();
+        response.extensions_mut().insert(meta);
+        response
+    }
+}
+
+/// 系统异常的错误链，供 API 错误日志使用（Rust 没有 Java 的异常堆栈）。
+fn internal_info(source: &(dyn std::error::Error + 'static)) -> InternalErrorInfo {
+    let mut messages = vec![source.to_string()];
+    let mut current = source.source();
+    while let Some(cause) = current {
+        messages.push(cause.to_string());
+        current = cause.source();
+    }
+    InternalErrorInfo {
+        name: format!("{source:?}")
+            .split(['(', ' ', '{'])
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        message: messages[0].clone(),
+        root_cause: messages.last().cloned().unwrap_or_default(),
+        chain: messages.join("\nCaused by: "),
     }
 }
 
 /// 对应 Java `GlobalExceptionHandler` 的 `serviceExceptionHandler` 与 `defaultExceptionHandler`。
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
+        let mut internal = None;
         let result = match self {
             // Java Issue #1196：ServiceException 的错误码是成功码时按系统异常处理
             Error::Service { code, .. } if code == global::SUCCESS.code => {
@@ -56,10 +84,15 @@ impl IntoResponse for Error {
             }
             Error::Internal(source) => {
                 tracing::error!(error = %source, "系统异常");
+                internal = Some(internal_info(source.as_ref()));
                 internal_server_error()
             }
         };
-        result.into_response()
+        let mut response = result.into_response();
+        if let Some(info) = internal {
+            response.extensions_mut().insert(info);
+        }
+        response
     }
 }
 

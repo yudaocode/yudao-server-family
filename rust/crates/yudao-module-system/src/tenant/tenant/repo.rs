@@ -1,10 +1,17 @@
 //! `system_tenant` 的查询。该表在忽略租户清单里（见 crate 文档），不加租户条件。
 
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use chrono::NaiveDateTime;
+use sea_orm::sea_query::Expr;
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder,
+};
 use yudao_framework::Result;
-use yudao_framework::db::{not_deleted, select_one};
+use yudao_framework::db::{find_in_set, mark_deleted, not_deleted, select_one};
+use yudao_framework::web::{PageParam, PageResult, paginate};
 
-use crate::entity::tenant::{Column, Entity, Model};
+use crate::dict::dict_type::repo::between;
+use crate::entity::tenant::{ActiveModel, Column, Entity, Model};
 
 /// Java `TenantMapper#selectByName`：`selectOne(TenantDO::getName, name)`，带逻辑删除条件。
 ///
@@ -17,4 +24,139 @@ pub(super) async fn select_by_name<C: ConnectionTrait>(
         .filter(Column::Name.eq(name))
         .filter(not_deleted(Entity));
     select_one(select, db).await
+}
+
+/// Java `TenantMapper#selectById`。
+pub(crate) async fn select_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<Model>> {
+    Ok(Entity::find()
+        .filter(Column::Id.eq(id))
+        .filter(not_deleted(Entity))
+        .one(db)
+        .await?)
+}
+
+/// Java `TenantMapper#selectListByStatus`，不排序。
+pub(super) async fn select_list_by_status<C: ConnectionTrait>(
+    db: &C,
+    status: i16,
+) -> Result<Vec<Model>> {
+    Ok(Entity::find()
+        .filter(Column::Status.eq(status))
+        .filter(not_deleted(Entity))
+        .all(db)
+        .await?)
+}
+
+/// Java `TenantMapper#selectListByWebsite`：`FIND_IN_SET(website, websites)`，不排序。
+pub(super) async fn select_list_by_website<C: ConnectionTrait>(
+    db: &C,
+    website: &str,
+) -> Result<Vec<Model>> {
+    Ok(Entity::find()
+        .filter(find_in_set(db.get_database_backend(), "websites", website))
+        .filter(not_deleted(Entity))
+        .all(db)
+        .await?)
+}
+
+pub(super) async fn select_list_by_package_id<C: ConnectionTrait>(
+    db: &C,
+    package_id: i64,
+) -> Result<Vec<Model>> {
+    Ok(Entity::find()
+        .filter(Column::PackageId.eq(package_id))
+        .filter(not_deleted(Entity))
+        .all(db)
+        .await?)
+}
+
+pub(super) async fn count_by_package_id<C: ConnectionTrait>(
+    db: &C,
+    package_id: i64,
+) -> Result<u64> {
+    Ok(Entity::find()
+        .filter(Column::PackageId.eq(package_id))
+        .filter(not_deleted(Entity))
+        .count(db)
+        .await?)
+}
+
+pub(super) struct TenantPageQuery {
+    pub name: Option<String>,
+    pub contact_name: Option<String>,
+    pub contact_mobile: Option<String>,
+    pub status: Option<i32>,
+    pub create_time: [Option<NaiveDateTime>; 2],
+}
+
+/// Java `TenantMapper#selectPage`，`ORDER BY id DESC`。
+pub(super) async fn select_page<C: ConnectionTrait>(
+    db: &C,
+    page: PageParam,
+    query: TenantPageQuery,
+) -> Result<PageResult<Model>> {
+    let mut select = Entity::find().filter(not_deleted(Entity));
+    for (column, value) in [
+        (Column::Name, query.name),
+        (Column::ContactName, query.contact_name),
+        (Column::ContactMobile, query.contact_mobile),
+    ] {
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
+            select = select.filter(column.contains(value));
+        }
+    }
+    if let Some(status) = query.status {
+        select = select.filter(Column::Status.eq(status));
+    }
+    select = select.filter(between(Column::CreateTime, query.create_time));
+    paginate(select.order_by_desc(Column::Id), db, page).await
+}
+
+pub(super) async fn insert<C: ConnectionTrait>(
+    db: &C,
+    mut model: ActiveModel,
+    operator: Option<String>,
+) -> Result<Model> {
+    let now = yudao_framework::time::now();
+    if let Some(operator) = operator {
+        model.creator = Set(operator.clone());
+        model.updater = Set(Some(operator));
+    }
+    model.create_time = Set(now);
+    model.update_time = Set(now);
+    Ok(Entity::insert(model).exec_with_returning(db).await?)
+}
+
+pub(super) async fn update_by_id<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    columns: Vec<(Column, sea_orm::Value)>,
+    operator: Option<String>,
+) -> Result<u64> {
+    let mut update = Entity::update_many()
+        .col_expr(Column::Updater, Expr::value(operator))
+        .col_expr(
+            Column::UpdateTime,
+            Expr::value(yudao_framework::time::now()),
+        );
+    for (column, value) in columns {
+        update = update.col_expr(column, Expr::value(value));
+    }
+    Ok(update
+        .filter(Column::Id.eq(id))
+        .filter(not_deleted(Entity))
+        .exec(db)
+        .await?
+        .rows_affected)
+}
+
+pub(super) async fn delete_by_ids<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<u64> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    Ok(mark_deleted(Entity::update_many())
+        .filter(Column::Id.is_in(ids.iter().copied()))
+        .exec(db)
+        .await?
+        .rows_affected)
 }

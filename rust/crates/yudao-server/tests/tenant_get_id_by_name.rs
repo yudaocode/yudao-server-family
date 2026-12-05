@@ -11,9 +11,11 @@
 mod common;
 
 use sea_orm::{DatabaseConnection, Value};
+
+use common::TestApp;
 use serde_json::json;
 
-use common::{connect, encode, execute, get_json};
+use common::{encode, execute, get_json};
 
 /// 插入测试租户，返回编号；`id` 为 `Some` 时显式指定编号，否则取自增值。
 async fn insert_tenant(db: &DatabaseConnection, id: Option<i64>, name: &str, deleted: bool) -> i64 {
@@ -37,24 +39,25 @@ async fn delete_tenants(db: &DatabaseConnection, name: &str) {
     .await;
 }
 
-async fn get_id_by_name(db: &DatabaseConnection, name: &str) -> serde_json::Value {
+async fn get_id_by_name(app: &TestApp, name: &str) -> serde_json::Value {
     let uri = format!(
         "/admin-api/system/tenant/get-id-by-name?name={}",
         encode(name)
     );
-    get_json(db, &uri, &[]).await
+    get_json(app, &uri, &[]).await
 }
 
 #[tokio::test]
-#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL（sql/mysql/ruoyi-vue-pro.sql 初始化）与 Redis"]
 async fn found_returns_tenant_id() {
-    let db = connect().await;
+    let app = TestApp::new().await;
+    let db = app.db.clone();
     let name = "rust-it 租户 found";
     delete_tenants(&db, name).await;
     let id = insert_tenant(&db, None, name, false).await;
 
     assert_eq!(
-        get_id_by_name(&db, name).await,
+        get_id_by_name(&app, name).await,
         json!({"code": 0, "msg": "", "data": id})
     );
 
@@ -62,35 +65,37 @@ async fn found_returns_tenant_id() {
 }
 
 #[tokio::test]
-#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL（sql/mysql/ruoyi-vue-pro.sql 初始化）与 Redis"]
 async fn not_found_returns_null() {
-    let db = connect().await;
+    let app = TestApp::new().await;
+    let db = app.db.clone();
     let name = "rust-it not exists";
     delete_tenants(&db, name).await;
 
     assert_eq!(
-        get_id_by_name(&db, name).await,
+        get_id_by_name(&app, name).await,
         json!({"code": 0, "msg": "", "data": null})
     );
 }
 
 #[tokio::test]
-#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL（sql/mysql/ruoyi-vue-pro.sql 初始化）与 Redis"]
 async fn soft_deleted_is_invisible() {
-    let db = connect().await;
+    let app = TestApp::new().await;
+    let db = app.db.clone();
     let name = "rust-it soft deleted";
     delete_tenants(&db, name).await;
     insert_tenant(&db, None, name, true).await;
 
     assert_eq!(
-        get_id_by_name(&db, name).await,
+        get_id_by_name(&app, name).await,
         json!({"code": 0, "msg": "", "data": null})
     );
 
     // 同名的已删除记录不参与 selectOne 的多条判断
     let id = insert_tenant(&db, None, name, false).await;
     assert_eq!(
-        get_id_by_name(&db, name).await,
+        get_id_by_name(&app, name).await,
         json!({"code": 0, "msg": "", "data": id})
     );
 
@@ -98,16 +103,17 @@ async fn soft_deleted_is_invisible() {
 }
 
 #[tokio::test]
-#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL（sql/mysql/ruoyi-vue-pro.sql 初始化）与 Redis"]
 async fn duplicate_active_names_is_system_error() {
-    let db = connect().await;
+    let app = TestApp::new().await;
+    let db = app.db.clone();
     let name = "rust-it duplicate";
     delete_tenants(&db, name).await;
     insert_tenant(&db, None, name, false).await;
     insert_tenant(&db, None, name, false).await;
 
     assert_eq!(
-        get_id_by_name(&db, name).await,
+        get_id_by_name(&app, name).await,
         json!({"code": 500, "msg": "系统异常", "data": null})
     );
 
@@ -115,15 +121,15 @@ async fn duplicate_active_names_is_system_error() {
 }
 
 #[tokio::test]
-#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL（sql/mysql/ruoyi-vue-pro.sql 初始化）与 Redis"]
 async fn missing_name_is_bad_request() {
-    let db = connect().await;
+    let app = TestApp::new().await;
     for uri in [
         "/admin-api/system/tenant/get-id-by-name",
         "/admin-api/system/tenant/get-id-by-name?Name=x",
     ] {
         assert_eq!(
-            get_json(&db, uri, &[]).await,
+            get_json(&app, uri, &[]).await,
             json!({"code": 400, "msg": "请求参数缺失:name", "data": null}),
             "{uri}"
         );
@@ -131,15 +137,15 @@ async fn missing_name_is_bad_request() {
 }
 
 #[tokio::test]
-#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL（sql/mysql/ruoyi-vue-pro.sql 初始化）与 Redis"]
 async fn empty_name_is_present_and_not_found() {
-    let db = connect().await;
+    let app = TestApp::new().await;
     for uri in [
         "/admin-api/system/tenant/get-id-by-name?name=",
         "/admin-api/system/tenant/get-id-by-name?name",
     ] {
         assert_eq!(
-            get_json(&db, uri, &[]).await,
+            get_json(&app, uri, &[]).await,
             json!({"code": 0, "msg": "", "data": null}),
             "{uri}"
         );
@@ -147,9 +153,10 @@ async fn empty_name_is_present_and_not_found() {
 }
 
 #[tokio::test]
-#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL（sql/mysql/ruoyi-vue-pro.sql 初始化）与 Redis"]
 async fn tenant_header_is_not_required() {
-    let db = connect().await;
+    let app = TestApp::new().await;
+    let db = app.db.clone();
     let name = "rust-it ignore headers";
     delete_tenants(&db, name).await;
     let id = insert_tenant(&db, None, name, false).await;
@@ -165,7 +172,7 @@ async fn tenant_header_is_not_required() {
         &[("tenant-id", "not-a-number")][..],
     ] {
         assert_eq!(
-            get_json(&db, &uri, headers).await,
+            get_json(&app, &uri, headers).await,
             json!({"code": 0, "msg": "", "data": id}),
             "{headers:?}"
         );
@@ -177,9 +184,10 @@ async fn tenant_header_is_not_required() {
 /// 长整型契约：严格落在安全整数范围内输出数字，边界值输出字符串。
 /// 用负编号覆盖，避免抬高表的 AUTO_INCREMENT；正向边界见 `yudao_framework::json` 的单元测试。
 #[tokio::test]
-#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL（sql/mysql/ruoyi-vue-pro.sql 初始化）与 Redis"]
 async fn long_id_boundary() {
-    let db = connect().await;
+    let app = TestApp::new().await;
+    let db = app.db.clone();
     let inside = "rust-it long inside";
     let boundary = "rust-it long boundary";
     delete_tenants(&db, inside).await;
@@ -188,11 +196,11 @@ async fn long_id_boundary() {
     insert_tenant(&db, Some(-9_007_199_254_740_991), boundary, false).await;
 
     assert_eq!(
-        get_id_by_name(&db, inside).await,
+        get_id_by_name(&app, inside).await,
         json!({"code": 0, "msg": "", "data": -9_007_199_254_740_990_i64})
     );
     assert_eq!(
-        get_id_by_name(&db, boundary).await,
+        get_id_by_name(&app, boundary).await,
         json!({"code": 0, "msg": "", "data": "-9007199254740991"})
     );
 
@@ -202,15 +210,16 @@ async fn long_id_boundary() {
 
 /// 名称比较按 `system_tenant.name` 的排序规则 `utf8mb4_unicode_ci`（MySQL 专属，与同库的 Java 一致）。
 #[tokio::test]
-#[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向用 sql/mysql/ruoyi-vue-pro.sql 初始化的专用 MySQL"]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL（sql/mysql/ruoyi-vue-pro.sql 初始化）与 Redis"]
 async fn mysql_name_collation_is_case_insensitive() {
-    let db = connect().await;
+    let app = TestApp::new().await;
+    let db = app.db.clone();
     let name = "rust-it collation";
     delete_tenants(&db, name).await;
     let id = insert_tenant(&db, None, name, false).await;
 
     assert_eq!(
-        get_id_by_name(&db, "RUST-IT COLLATION").await,
+        get_id_by_name(&app, "RUST-IT COLLATION").await,
         json!({"code": 0, "msg": "", "data": id})
     );
 

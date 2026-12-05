@@ -7,20 +7,38 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ab_glyph.workspace = true
+aes.workspace = true
 axum.workspace = true
+base64.workspace = true
+calamine.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 form_urlencoded.workspace = true
+futures-util.workspace = true
+image.workspace = true
+rand.workspace = true
+redis.workspace = true
+regex.workspace = true
+quick-xml.workspace = true
+rust_xlsxwriter.workspace = true
 sea-orm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_path_to_error.workspace = true
+serde_urlencoded.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
 utoipa.workspace = true
+uuid.workspace = true
+validator.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
 tokio.workspace = true
+tower.workspace = true
 
 [lints]
 workspace = true

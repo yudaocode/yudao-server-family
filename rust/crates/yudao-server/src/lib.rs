@@ -1,23 +1,126 @@
-//! 服务组装：读取配置、连接数据库、检查表结构、合并各模块路由。
+//! 服务组装：读取配置、连接数据库与 Redis、检查表结构、合并各模块路由。
 
 pub mod config;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::middleware::from_fn_with_state;
 use sea_orm::DatabaseConnection;
+use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
+use yudao_framework::apilog::{ApiLog, api_log};
 use yudao_framework::db::{SchemaCheckError, check_columns};
+use yudao_framework::push::{PushConfig, PushHub};
+use yudao_framework::security;
+use yudao_framework::web::MAX_REQUEST_BODY_BYTES;
+use yudao_module_infra::api::DbApiLogWriter;
+use yudao_module_infra::{InfraCtx, JobScheduler};
+use yudao_module_system::Ctx;
 
 /// 管理端接口前缀，对应 Java `yudao.web.admin-api.prefix`。
 const ADMIN_API_PREFIX: &str = "/admin-api";
 
-/// 组装 HTTP 路由。
-pub fn app(db: DatabaseConnection) -> Router {
-    Router::new()
-        .nest(ADMIN_API_PREFIX, yudao_module_system::admin_router(db))
-        .layer(TraceLayer::new_for_http())
+/// 应用名，写入 API 日志，对应 Java `spring.application.name`。
+const APPLICATION_NAME: &str = "yudao-server";
+
+/// 组装开关。
+///
+/// 含密码或令牌，不派生 `Debug`，避免写进日志。
+#[derive(Clone)]
+pub struct AppOptions {
+    /// 是否记录 API 访问日志，对应 Java `yudao.access-log.enable`（默认 true）；错误日志总是记录。
+    pub access_log_enable: bool,
+    /// WebSocket 与 SSE 推送，对应 Java `yudao.websocket.*`、`yudao.sse.*`（默认只开 WebSocket）。
+    pub push: PushConfig,
+    /// 本服务的数据库连接串，数据源配置里作为编号 0 的主库展示；`None` 时列表不含主库。
+    pub database_url: Option<String>,
+    /// 字段加密密钥，对应 Java `mybatis-plus.encryptor.password`。
+    pub encryptor_password: String,
+}
+
+impl Default for AppOptions {
+    fn default() -> Self {
+        Self {
+            access_log_enable: true,
+            push: PushConfig::default(),
+            database_url: None,
+            encryptor_password: yudao_framework::crypto::DEFAULT_ENCRYPTOR_PASSWORD.to_owned(),
+        }
+    }
+}
+
+/// 组装好的应用：HTTP 路由与定时任务调度器（调度器由调用方决定是否启动）。
+pub struct App {
+    pub router: Router,
+    pub scheduler: JobScheduler,
+}
+
+/// 组装 HTTP 路由，不启动定时任务调度。
+pub fn app(ctx: Ctx, options: AppOptions) -> Router {
+    assemble(ctx, options).router
+}
+
+/// 组装应用。由外到内：Trace、CORS、API 日志、认证（对应 Java 过滤器链顺序），
+/// 未匹配的地址按登录状态返回 401/404。WebSocket（`/infra/ws`）与 SSE 不带 `/admin-api` 前缀。
+pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
+    let push = PushHub::new(options.push.clone(), yudao_module_infra::ws_listeners());
+    let ctx = ctx.with_push(push.clone());
+    let db = ctx.db().clone();
+    let infra = InfraCtx::new(
+        db.clone(),
+        ctx.redis().clone(),
+        push.clone(),
+        yudao_module_system::job_handlers(&ctx),
+    )
+    .with_data_source(
+        options.database_url.clone(),
+        options.encryptor_password.clone(),
+    )
+    .with_dicts(yudao_module_system::dicts(&ctx));
+    let scheduler = infra.scheduler().clone();
+    let security = yudao_module_system::security(ctx.clone());
+    let router = Router::new()
+        .nest(ADMIN_API_PREFIX, yudao_module_system::admin_router(ctx))
+        .nest(ADMIN_API_PREFIX, yudao_module_infra::admin_router(infra))
+        .merge(push.router())
+        .fallback(security::fallback);
+    let api_log_state = ApiLog::new(
+        DbApiLogWriter(db),
+        options.access_log_enable,
+        APPLICATION_NAME,
+    );
+    let router = security::authenticate_layer(router, security)
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
+        .layer(from_fn_with_state(api_log_state, api_log))
+        .layer(cors())
+        .layer(TraceLayer::new_for_http().make_span_with(request_span));
+    App { router, scheduler }
+}
+
+/// 请求 span 只记方法与路径，不记查询串（`?token=`、`?refreshToken=` 等凭据可能出现在查询串里）。
+fn request_span(request: &axum::http::Request<axum::body::Body>) -> tracing::Span {
+    tracing::debug_span!(
+        "request",
+        method = %request.method(),
+        path = %request.uri().path(),
+        version = ?request.version(),
+    )
+}
+
+/// 跨域，对应 Java `YudaoWebAutoConfiguration#corsFilterBean`（最先执行）：
+/// 任意来源回显 `Origin` 并允许携带凭证，预检回显请求的方法和请求头，不设 `Max-Age`；
+/// 预检请求直接返回 200 空响应，不进入认证。
+fn cors() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::mirror_request())
+        .allow_credentials(true)
+        .allow_methods(AllowMethods::mirror_request())
+        .allow_headers(AllowHeaders::mirror_request())
 }
 
 /// 启动时只读检查各模块所需的表和列。
 pub async fn check_schema(db: &DatabaseConnection) -> Result<(), SchemaCheckError> {
-    check_columns(db, &yudao_module_system::required_tables()).await
+    let mut tables = yudao_module_system::required_tables();
+    tables.extend(yudao_module_infra::required_tables());
+    check_columns(db, &tables).await
 }

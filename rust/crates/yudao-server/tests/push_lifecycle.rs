@@ -1,0 +1,311 @@
+//! WebSocket/SSE 长连接的鉴权与生命周期：刷新令牌建连（Java `getAccessToken` 的兜底）、两租户隔离、
+//! `clientId` 规则、登出或禁用后按校验间隔断开、SSE 超时结束，以及 SSE 关闭时公告推送静默成功。
+
+mod common;
+
+use std::time::Duration;
+
+use axum::http::Method;
+use common::{Fixture, TestApp};
+use futures_util::StreamExt;
+use serde_json::{Value as Json, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::Message;
+use yudao_framework::push::PushConfig;
+
+struct Session {
+    tenant: String,
+    access: String,
+    refresh: String,
+    auth: String,
+}
+
+impl Session {
+    fn headers(&self) -> [(&str, &str); 2] {
+        [
+            ("tenant-id", self.tenant.as_str()),
+            ("Authorization", self.auth.as_str()),
+        ]
+    }
+
+    async fn send(&self, app: &TestApp, method: Method, uri: &str, body: Option<Json>) -> Json {
+        app.send(method, uri, &self.headers(), body.as_ref()).await
+    }
+}
+
+async fn login(app: &TestApp, tenant_id: i64, username: &str) -> Session {
+    let tenant = tenant_id.to_string();
+    let body = app
+        .post_json(
+            "/admin-api/system/auth/login",
+            &[("tenant-id", tenant.as_str())],
+            &json!({"username": username, "password": "pass1234"}),
+        )
+        .await;
+    assert_eq!(body["code"], 0, "登录失败: {body}");
+    let access = body["data"]["accessToken"].as_str().unwrap().to_owned();
+    Session {
+        tenant,
+        auth: format!("Bearer {access}"),
+        access,
+        refresh: body["data"]["refreshToken"].as_str().unwrap().to_owned(),
+    }
+}
+
+async fn super_admin(app: &TestApp, fixture: &Fixture, tenant: i64, username: &str) -> Session {
+    let user = fixture.user(&app.db, tenant, username, "pass1234", 0).await;
+    let role = fixture.role(&app.db, tenant, "super_admin", 0).await;
+    fixture.user_role(&app.db, tenant, user, role).await;
+    login(app, tenant, username).await
+}
+
+fn ok(body: &Json) -> &Json {
+    assert_eq!(body["code"], 0, "{body}");
+    &body["data"]
+}
+
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn ws_connect(addr: std::net::SocketAddr, token: &str) -> Ws {
+    let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/infra/ws?token={token}"))
+        .await
+        .unwrap();
+    ws
+}
+
+/// 读下一条文本帧或关闭帧，超时返回 `None`。
+async fn ws_next(ws: &mut Ws, millis: u64) -> Option<Message> {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(millis);
+    loop {
+        let remaining = deadline.checked_duration_since(tokio::time::Instant::now())?;
+        match tokio::time::timeout(remaining, ws.next()).await {
+            Ok(Some(Ok(message @ (Message::Text(_) | Message::Close(_))))) => {
+                return Some(message);
+            }
+            Ok(Some(Ok(_))) => continue,
+            _ => return None,
+        }
+    }
+}
+
+/// 原始 TCP 上的 SSE 连接，令牌走 `?token=`（与 Vue3 的 EventSource 相同）。
+struct SseClient {
+    stream: tokio::net::TcpStream,
+    buffer: String,
+}
+
+impl SseClient {
+    async fn connect(addr: std::net::SocketAddr, token: &str, client_id: &str) -> Self {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "GET /infra/sse/connect?clientId={client_id}&token={token} HTTP/1.1\r\nHost: {addr}\r\nAccept: text/event-stream\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        Self {
+            stream,
+            buffer: String::new(),
+        }
+    }
+
+    /// 读到包含 `needle` 为止；连接关闭或超时返回 `false`。
+    async fn read_until(&mut self, needle: &str, millis: u64) -> bool {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(millis);
+        let mut chunk = [0u8; 4096];
+        while !self.buffer.contains(needle) {
+            let Some(remaining) = deadline.checked_duration_since(tokio::time::Instant::now())
+            else {
+                return false;
+            };
+            match tokio::time::timeout(remaining, self.stream.read(&mut chunk)).await {
+                Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return false,
+                Ok(Ok(n)) => self.buffer.push_str(&String::from_utf8_lossy(&chunk[..n])),
+            }
+        }
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
+async fn long_connections_follow_credentials_and_tenants() {
+    let mut app = TestApp::new().await;
+    let options = yudao_server::AppOptions {
+        push: PushConfig {
+            sse_enable: true,
+            credential_check_interval: Duration::from_millis(300),
+            sse_emitter_timeout: Duration::from_secs(6),
+            ..PushConfig::default()
+        },
+        ..yudao_server::AppOptions::default()
+    };
+    let addr = app.serve(options).await;
+    let fixture = Fixture::new("push-life");
+    fixture.cleanup(&app.db).await;
+    let tenant_a = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    let tenant_b = fixture.tenant(&app.db, "b", 0, "2099-01-01 00:00:00").await;
+    let admin_a = super_admin(&app, &fixture, tenant_a, "rustpushadma").await;
+    let admin_b = super_admin(&app, &fixture, tenant_b, "rustpushadmb").await;
+    let member_id = fixture
+        .user(&app.db, tenant_a, "rustpushmem", "pass1234", 0)
+        .await;
+    let member = login(&app, tenant_a, "rustpushmem").await;
+
+    // 1. WebSocket 用刷新令牌建连（Vue3 的做法），SSE 的 clientId 空串按未传、不合法报 400
+    let mut ws_a = ws_connect(addr, &admin_a.refresh).await;
+    let mut ws_b = ws_connect(addr, &admin_b.refresh).await;
+    let mut sse_a = SseClient::connect(addr, &admin_a.refresh, "").await;
+    let mut sse_b = SseClient::connect(addr, &admin_b.access, "tab-1").await;
+    assert!(
+        sse_a.read_until("connected", 3000).await,
+        "{}",
+        sse_a.buffer
+    );
+    assert!(
+        sse_b.read_until("connected", 3000).await,
+        "{}",
+        sse_b.buffer
+    );
+    // 非空且不合法的 clientId：Java `ResponseEntity.badRequest().build()`，HTTP 400、空响应体
+    let mut bad = SseClient::connect(addr, &admin_a.access, "a%20b").await;
+    assert!(
+        bad.read_until("content-length: 0", 3000).await,
+        "{}",
+        bad.buffer
+    );
+    assert!(
+        bad.buffer.starts_with("HTTP/1.1 400 Bad Request"),
+        "{}",
+        bad.buffer
+    );
+
+    // 2. 公告推送只到本租户：WebSocket 与 SSE 各一次
+    let id = ok(&admin_a
+        .send(
+            &app,
+            Method::POST,
+            "/admin-api/system/notice/create",
+            Some(json!({"title": "rust-it 推送", "type": 1, "content": "<p>x</p>", "status": 0})),
+        )
+        .await)
+    .clone();
+    let id = id
+        .as_i64()
+        .unwrap_or_else(|| id.as_str().unwrap().parse().unwrap());
+    for transport in ["WEBSOCKET", "SSE"] {
+        let body = admin_a
+            .send(
+                &app,
+                Method::POST,
+                &format!("/admin-api/system/notice/push?id={id}&transport={transport}"),
+                None,
+            )
+            .await;
+        assert_eq!(ok(&body), &json!(true));
+    }
+    let frame = ws_next(&mut ws_a, 3000).await;
+    assert!(
+        matches!(&frame, Some(Message::Text(text)) if text.contains("notice-push")),
+        "{frame:?}"
+    );
+    assert!(
+        sse_a.read_until("notice-push", 3000).await,
+        "{}",
+        sse_a.buffer
+    );
+    assert!(ws_next(&mut ws_b, 500).await.is_none(), "B 租户不应收到");
+    assert!(
+        !sse_b.read_until("notice-push", 500).await,
+        "{}",
+        sse_b.buffer
+    );
+
+    // 3. 登出后，用该会话刷新令牌建立的 WebSocket 在下一次校验时以 4401 关闭
+    let body = admin_a
+        .send(&app, Method::POST, "/admin-api/system/auth/logout", None)
+        .await;
+    ok(&body);
+    let frame = ws_next(&mut ws_a, 3000).await;
+    assert!(
+        matches!(&frame, Some(Message::Close(Some(close))) if u16::from(close.code) == 4401 && close.reason == "TOKEN_INVALID"),
+        "{frame:?}"
+    );
+    // SSE 同样以 TOKEN_INVALID 结束
+    assert!(
+        sse_a.read_until("TOKEN_INVALID", 3000).await,
+        "{}",
+        sse_a.buffer
+    );
+
+    // 4. 账号被禁用后，其 SSE 连接以 TOKEN_INVALID 结束
+    let mut sse_member = SseClient::connect(addr, &member.access, "m").await;
+    assert!(sse_member.read_until("connected", 3000).await);
+    let admin_a = super_admin(&app, &fixture, tenant_a, "rustpushadma2").await;
+    let body = admin_a
+        .send(
+            &app,
+            Method::PUT,
+            "/admin-api/system/user/update-status",
+            Some(json!({"id": member_id, "status": 1})),
+        )
+        .await;
+    ok(&body);
+    assert!(
+        sse_member.read_until("TOKEN_INVALID", 3000).await,
+        "{}",
+        sse_member.buffer
+    );
+
+    // 5. SSE 到达 emitter 超时直接结束（不发 close 事件），由浏览器重连
+    assert!(
+        sse_b.read_until("\r\n0\r\n\r\n", 8000).await,
+        "{}",
+        sse_b.buffer
+    );
+    assert!(!sse_b.buffer.contains("event:close"), "{}", sse_b.buffer);
+    let _ = ws_b.close(None).await;
+    fixture.cleanup(&app.db).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
+async fn notice_push_over_disabled_sse_is_a_silent_success() {
+    let app = TestApp::new().await;
+    let fixture = Fixture::new("push-nosse");
+    fixture.cleanup(&app.db).await;
+    let tenant = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    let admin = super_admin(&app, &fixture, tenant, "rustpushnosse").await;
+    let id = ok(&admin
+        .send(
+            &app,
+            Method::POST,
+            "/admin-api/system/notice/create",
+            Some(json!({"title": "rust-it 静默", "type": 1, "content": "<p>x</p>", "status": 0})),
+        )
+        .await)
+    .clone();
+    let id = id
+        .as_i64()
+        .unwrap_or_else(|| id.as_str().unwrap().parse().unwrap());
+    // Java SseSenderApiImpl：发送器未注入时直接返回，接口成功
+    let body = admin
+        .send(
+            &app,
+            Method::POST,
+            &format!("/admin-api/system/notice/push?id={id}&transport=SSE"),
+            None,
+        )
+        .await;
+    assert_eq!(ok(&body), &json!(true));
+    // 演示接口仍按 Java 报 501
+    let body = admin
+        .send(
+            &app,
+            Method::POST,
+            "/admin-api/infra/sse/send-demo",
+            Some(json!({"text": "hi"})),
+        )
+        .await;
+    assert_eq!(body["code"], 501, "{body}");
+    fixture.cleanup(&app.db).await;
+}

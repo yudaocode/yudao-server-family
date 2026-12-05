@@ -1,0 +1,36 @@
+[package]
+name = "yudao-module-infra"
+description = "芋道 Infra（基础设施）模块的 Rust 实现：参数配置、文件、API 日志"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+yudao-framework.workspace = true
+axum.workspace = true
+chrono.workspace = true
+croner.workspace = true
+hex.workspace = true
+infer.workspace = true
+mime_guess.workspace = true
+percent-encoding.workspace = true
+redis.workspace = true
+reqwest.workspace = true
+russh.workspace = true
+russh-sftp.workspace = true
+rusty-s3.workspace = true
+sea-orm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+suppaftp.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+utoipa.workspace = true
+uuid.workspace = true
+validator.workspace = true
+
+[lints]
+workspace = true

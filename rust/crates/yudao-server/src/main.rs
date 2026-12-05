@@ -10,6 +10,8 @@ async fn main() -> ExitCode {
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
+        // 输出到文件或管道时不带颜色控制符，便于脚本解析（如 E2E 从日志读取实际监听端口）
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .init();
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
@@ -22,22 +24,65 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
+    if let Some(name) = &config.time_zone {
+        let zone = name
+            .parse()
+            .map_err(|_| format!("时区 {name:?} 不是合法的 IANA 时区名"))?;
+        yudao_framework::time::init_time_zone(zone);
+    }
+    tracing::info!(time_zone = %yudao_framework::time::time_zone(), "时区");
     let db = yudao_framework::db::connect(&config.database_url).await?;
     yudao_server::check_schema(&db).await?;
     tracing::info!("数据库表结构检查通过");
+    let redis = yudao_framework::redis::connect(&config.redis_url).await?;
+    tracing::info!("Redis 已连接");
 
+    let ctx = yudao_module_system::Ctx::new(db, redis, config.system)?;
+    let options = yudao_server::AppOptions {
+        access_log_enable: config.access_log_enable,
+        push: config.push,
+        database_url: Some(config.database_url),
+        encryptor_password: config.encryptor_password,
+    };
+    let app = yudao_server::assemble(ctx, options);
+    app.scheduler.start().await?;
     let listener = TcpListener::bind(config.server_addr).await?;
     tracing::info!(addr = %listener.local_addr()?, "开始监听");
-    axum::serve(listener, yudao_server::app(db))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        app.router
+            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     Ok(())
 }
 
+/// SIGINT（Ctrl-C）或 SIGTERM 到达时优雅停机：不再接受新连接，等待进行中的请求结束。
 async fn shutdown_signal() {
-    if let Err(error) = tokio::signal::ctrl_c().await {
-        // 注册失败时不主动停服，只能由进程信号默认行为结束
-        tracing::error!(%error, "监听退出信号失败");
-        std::future::pending::<()>().await;
+    let ctrl_c = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            // 注册失败时不主动停服，由其它信号或进程默认行为结束
+            tracing::error!(%error, "监听 SIGINT 失败");
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "监听 SIGTERM 失败");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => tracing::info!("收到 SIGINT，开始优雅停机"),
+        () = terminate => tracing::info!("收到 SIGTERM，开始优雅停机"),
     }
 }

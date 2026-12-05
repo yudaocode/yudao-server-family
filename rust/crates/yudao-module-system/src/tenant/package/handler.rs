@@ -1,0 +1,154 @@
+use axum::Router;
+use axum::extract::State;
+use axum::routing::{delete, get, post, put};
+use yudao_framework::Result;
+use yudao_framework::json::JsonLong;
+use yudao_framework::security::{Access, Caller, permission};
+use yudao_framework::web::{CommonResult, PageResult, RequestParams, ValidatedJson};
+
+use super::dto::{TenantPackageRespVo, TenantPackageSaveReqVo, TenantPackageSimpleRespVo};
+use super::service::TenantPackageService;
+use crate::Ctx;
+
+pub(crate) fn admin_router() -> Router<Ctx> {
+    Access::AUTHENTICATED.apply(
+        Router::new()
+            .route(
+                "/system/tenant-package/create",
+                permission(post(create), "system:tenant-package:create"),
+            )
+            .route(
+                "/system/tenant-package/update",
+                permission(put(update), "system:tenant-package:update"),
+            )
+            .route(
+                "/system/tenant-package/delete",
+                permission(delete(delete_one), "system:tenant-package:delete"),
+            )
+            .route(
+                "/system/tenant-package/delete-list",
+                permission(delete(delete_list), "system:tenant-package:delete"),
+            )
+            .route(
+                "/system/tenant-package/get",
+                permission(get(get_one), "system:tenant-package:query"),
+            )
+            .route(
+                "/system/tenant-package/page",
+                permission(get(page), "system:tenant-package:query"),
+            )
+            .route("/system/tenant-package/get-simple-list", get(simple_list))
+            .route("/system/tenant-package/simple-list", get(simple_list)),
+    )
+}
+
+#[utoipa::path(post, path = "/admin-api/system/tenant-package/create", tag = "管理后台 - 租户套餐", summary = "创建租户套餐", request_body = TenantPackageSaveReqVo)]
+async fn create(
+    State(ctx): State<Ctx>,
+    caller: Caller,
+    ValidatedJson(req): ValidatedJson<TenantPackageSaveReqVo>,
+) -> Result<CommonResult<JsonLong>> {
+    let id = TenantPackageService::new(&ctx, &caller)
+        .create_tenant_package(req)
+        .await?;
+    Ok(CommonResult::success(Some(JsonLong(id))))
+}
+
+#[utoipa::path(put, path = "/admin-api/system/tenant-package/update", tag = "管理后台 - 租户套餐", summary = "更新租户套餐", request_body = TenantPackageSaveReqVo)]
+async fn update(
+    State(ctx): State<Ctx>,
+    caller: Caller,
+    ValidatedJson(req): ValidatedJson<TenantPackageSaveReqVo>,
+) -> Result<CommonResult<bool>> {
+    TenantPackageService::new(&ctx, &caller)
+        .update_tenant_package(req)
+        .await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(delete, path = "/admin-api/system/tenant-package/delete", tag = "管理后台 - 租户套餐", summary = "删除租户套餐", params(("id" = i64, Query)))]
+async fn delete_one(
+    State(ctx): State<Ctx>,
+    caller: Caller,
+    params: RequestParams,
+) -> Result<CommonResult<bool>> {
+    let id = params.required_long("id")?;
+    TenantPackageService::new(&ctx, &caller)
+        .delete_tenant_package(id)
+        .await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(delete, path = "/admin-api/system/tenant-package/delete-list", tag = "管理后台 - 租户套餐", summary = "批量删除租户套餐", params(("ids" = Vec<i64>, Query)))]
+async fn delete_list(
+    State(ctx): State<Ctx>,
+    caller: Caller,
+    params: RequestParams,
+) -> Result<CommonResult<bool>> {
+    let ids = params.required_long_list("ids")?;
+    TenantPackageService::new(&ctx, &caller)
+        .delete_tenant_package_list(&ids)
+        .await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(get, path = "/admin-api/system/tenant-package/get", tag = "管理后台 - 租户套餐", summary = "获得租户套餐", params(("id" = i64, Query)))]
+async fn get_one(
+    State(ctx): State<Ctx>,
+    caller: Caller,
+    params: RequestParams,
+) -> Result<CommonResult<TenantPackageRespVo>> {
+    let id = params.required_long("id")?;
+    let package = TenantPackageService::new(&ctx, &caller)
+        .get_tenant_package(id)
+        .await?;
+    Ok(CommonResult::success(package.map(Into::into)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/admin-api/system/tenant-package/page",
+    tag = "管理后台 - 租户套餐",
+    summary = "获得租户套餐分页"
+)]
+async fn page(
+    State(ctx): State<Ctx>,
+    caller: Caller,
+    params: RequestParams,
+) -> Result<CommonResult<PageResult<TenantPackageRespVo>>> {
+    let page = params.page_param()?;
+    let result = TenantPackageService::new(&ctx, &caller)
+        .get_tenant_package_page(
+            page,
+            params.prop_string("name").as_deref(),
+            params.prop_i32("status")?,
+            params.prop_string("remark").as_deref(),
+            params.prop_datetime_range("createTime")?,
+        )
+        .await?;
+    Ok(CommonResult::success(Some(result.map(Into::into))))
+}
+
+/// 只包含开启的套餐。无权限码，只需登录。
+#[utoipa::path(
+    get,
+    path = "/admin-api/system/tenant-package/simple-list",
+    tag = "管理后台 - 租户套餐",
+    summary = "获取租户套餐精简信息列表"
+)]
+async fn simple_list(
+    State(ctx): State<Ctx>,
+    caller: Caller,
+) -> Result<CommonResult<Vec<TenantPackageSimpleRespVo>>> {
+    let list = TenantPackageService::new(&ctx, &caller)
+        .get_enable_list()
+        .await?;
+    Ok(CommonResult::success(Some(
+        list.into_iter()
+            .map(|package| TenantPackageSimpleRespVo {
+                id: JsonLong(package.id),
+                name: package.name,
+            })
+            .collect(),
+    )))
+}

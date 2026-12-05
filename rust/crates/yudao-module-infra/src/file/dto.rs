@@ -1,0 +1,120 @@
+use chrono::NaiveDateTime;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use validator::{Validate, ValidationErrors};
+use yudao_framework::json::JsonLong;
+use yudao_framework::time::JsonDateTime;
+use yudao_framework::validation::Violations;
+
+use crate::entity::file;
+
+/// Java `FileConfigSaveReqVO`。
+///
+/// 含密码或令牌，不派生 `Debug`，避免写进日志。
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct FileConfigSaveReqVo {
+    pub id: Option<i64>,
+    pub name: Option<String>,
+    pub storage: Option<i32>,
+    #[schema(value_type = Object)]
+    pub config: Option<serde_json::Map<String, serde_json::Value>>,
+    pub remark: Option<String>,
+}
+
+impl Validate for FileConfigSaveReqVo {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mut v = Violations::new();
+        v.check("name", self.name.is_some(), "配置名不能为空")
+            .check("storage", self.storage.is_some(), "存储器不能为空")
+            .check("config", self.config.is_some(), "存储配置不能为空");
+        v.finish()
+    }
+}
+
+/// Java `FileConfigRespVO`。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct FileConfigRespVo {
+    pub id: JsonLong,
+    pub name: String,
+    pub storage: i32,
+    pub master: bool,
+    #[schema(value_type = Object)]
+    pub config: serde_json::Value,
+    pub remark: Option<String>,
+    pub create_time: JsonDateTime,
+}
+
+pub(super) struct FileConfigPageQuery {
+    pub name: Option<String>,
+    pub storage: Option<i32>,
+    pub create_time: [Option<NaiveDateTime>; 2],
+}
+
+/// Java `FileCreateReqVO`。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct FileCreateReqVo {
+    pub config_id: Option<i64>,
+    pub path: Option<String>,
+    pub name: Option<String>,
+    pub url: Option<String>,
+    // `type` 由服务端按文件名重新识别，请求里的值不使用
+    pub size: Option<i64>,
+}
+
+impl Validate for FileCreateReqVo {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mut v = Violations::new();
+        v.check("configId", self.config_id.is_some(), "文件配置编号不能为空")
+            .check("path", self.path.is_some(), "文件路径不能为空")
+            .check("name", self.name.is_some(), "原文件名不能为空")
+            .check("url", self.url.is_some(), "文件 URL不能为空");
+        v.finish()
+    }
+}
+
+/// Java `FileRespVO`。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct FileRespVo {
+    pub id: JsonLong,
+    pub config_id: Option<JsonLong>,
+    pub path: String,
+    pub name: Option<String>,
+    pub url: String,
+    pub r#type: Option<String>,
+    pub size: i64,
+    pub create_time: JsonDateTime,
+}
+
+impl From<file::Model> for FileRespVo {
+    fn from(m: file::Model) -> Self {
+        Self {
+            id: JsonLong(m.id),
+            config_id: m.config_id.map(JsonLong),
+            path: m.path,
+            name: m.name,
+            url: m.url,
+            r#type: m.r#type,
+            size: m.size.into(),
+            create_time: JsonDateTime(m.create_time),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct FilePresignedUrlRespVo {
+    pub config_id: JsonLong,
+    pub upload_url: String,
+    pub url: String,
+    pub path: String,
+}
+
+pub(super) struct FilePageQuery {
+    pub path: Option<String>,
+    pub r#type: Option<String>,
+    pub create_time: [Option<NaiveDateTime>; 2],
+}
