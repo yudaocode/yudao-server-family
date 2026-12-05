@@ -2,9 +2,11 @@
 //!
 //! 业务 SQL 留在各功能的 repo 里，这里不出现业务表名。
 
+mod dialect;
 mod schema;
 mod soft_delete;
 
+pub use dialect::find_in_set;
 pub use schema::{SchemaCheckError, TableColumns, check_columns};
 pub use soft_delete::{mark_deleted, not_deleted};
 
