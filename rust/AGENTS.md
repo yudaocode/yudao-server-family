@@ -4,7 +4,9 @@
 
 ## 1. 现状
 
-- Cargo workspace 已建立，现有成员是 `yudao-server`、`yudao-framework`、`yudao-module-system`；`yudao-framework-macros`、`yudao-module-infra` 用到时再建。检查与测试命令见第 12 节。
+- Cargo workspace 已建立，现有成员是 `yudao-server`、`yudao-framework`、`yudao-module-system`、`yudao-module-infra`。`yudao-framework-macros` 未建：操作日志用 `framework::operatelog` 的普通函数已能表达（见第 10 节）。检查与测试命令见第 12 节。
+- 已实现：登录纵链（验证码、登录、令牌、权限信息、登出）与租户校验；system 的用户（含个人中心）、角色、菜单、权限分配、部门、岗位、字典类型与数据、租户与租户套餐、操作日志与登录日志查询；infra 的参数配置、文件与文件配置（DB、LOCAL 存储）、API 访问日志与错误日志（记录与查询）；批次 C：system 的通知公告（含 WebSocket/SSE 推送）、站内信模板/发送/消息，infra 的定时任务与执行日志（进程内单节点调度器）、Redis 监控、SSE 配置与演示发送、WebSocket 演示监听器，以及 `/infra/ws`、`/infra/sse/*` 长连接（`framework::push`）；批次 D：system 的地区树与 IP 查地区（`framework::ip`，内嵌 Java 同版本 `area.csv`、`ip2region.xdb`），infra 的数据源配置（MySQL JDBC 地址真实连接校验，密码按 Java `EncryptTypeHandler` AES 加密）。未实现的接口见第 13 节。
+- SeaORM 目前只启用 `sqlx-mysql`，PostgreSQL 尚未编入和验证。
 - 已确认的选型：Axum + Tower、Serde、validator、SeaORM（MySQL 与 PostgreSQL）、redis-rs、utoipa、tracing、MiniJinja、testcontainers-rs。其它依赖没有选定，见第 13 节。
 - 工具链用 `rust/rust-toolchain.toml` 锁定为 1.100.1，需要 rustup 1.23 及以上。
 
@@ -63,6 +65,7 @@ src/permission/role/
 - Java 的跨字段校验用 validator 的 schema 函数。Java 的分组校验改在 service 里按开关显式判断。
 - 每条路由带 Java 的权限码，字符串与 Java `@PreAuthorize` 里的一致。免登录的接口显式标出。
 - 路由写 `#[utoipa::path]`，DTO 派生 `ToSchema`。字段说明可以后补，路径、方法和参数位置要与 Java 一致。
+- JSON 请求体按 Jackson 默认的标量转换解析（`ValidatedJson` / `parse_json_body`）：`""` 视为 null，数字和布尔字符串转成数字和布尔，数字和布尔可转成字符串；对象、数组等转不了的仍是「请求参数类型错误:字段」。前端表单常提交 `deptId: ''`，依赖这条规则。
 - DTO 用 `#[serde(rename_all = "camelCase")]`，字段名与 Java VO 一致。请求和响应类型分开定义，entity 不直接作为响应返回。
 - 可空字段用 `Option`，序列化为 `null`，不加 `skip_serializing_if`。
 - `i64` 和日期时间用 framework 提供的统一序列化方式，各 DTO 不各写一套。状态、类型这类字段沿用 Java 的整数取值。
@@ -95,6 +98,7 @@ src/permission/role/
 - 创建租户、重置密码等流程里，内层 `#[log_record]` 只生成日志数据，由外层收集并在提交成功后入队。
 - 普通缓存失效失败要记录，由 TTL 兜底。权限撤销、令牌失效首版以数据库为准，查询失败时拒绝授权。提交后的缓存清理、日志和在线推送失败单独记录。日志和在线推送尽力交付，进程崩溃时可能丢失。
 - 首版只使用上述事务边界。出现需要局部回滚的用例时再评估 `SAVEPOINT`，出现跨用例复用或可靠投递需求时再评估提交后队列或 outbox。
+- 文件元数据与存储内容（`infra::file::service` 模块说明为准）：DB 存储器的 `infra_file_content` 与 `infra_file` 同一事务写入、删除；外置存储（LOCAL、FTP、SFTP、S3）先写存储再登记，登记失败时补偿删除对象（同 `(configId, path)` 仍有在用记录时保留）；删除按文件单独事务「锁记录 → 标记删除 → 无其它在用记录时删存储 → 提交」，存储失败即回滚。DB 存储器同路径的并发上传与删除用配置行串行：上传在事务里对 `infra_file_config` 行加共享锁，删除在事务外读出配置编号、事务内先对配置行加排他锁再锁文件记录，引用检查在锁之后用普通读（`infra_file` 只有主键索引，带锁扫描会跨配置死锁）。各存储器的删除幂等，存储已删而提交失败时重试即可收敛。补偿失败、并发共享对象删除只会留下孤儿对象，不会留下指向不存在对象的记录。
 
 ## 8. 双库
 
@@ -111,17 +115,36 @@ src/permission/role/
 ## 9. 认证、验证码与消息
 
 - 访问令牌和刷新令牌用 `Uuid::new_v4().simple()` 生成，写入 `system_oauth2_access_token` 和 `system_oauth2_refresh_token`。访问令牌的 Redis 键为 `oauth2_access_token:{token}`，令牌失效判定按第 7 节以数据库为准。
+- 令牌的租户语义（`system::oauth2::token`）：
+  - 按令牌值识别（鉴权、刷新时查找刷新令牌）用全局查询 `TenantCtx::Ignore`，依据是 Java `selectByAccessToken`/`selectByRefreshToken` 标注 `@TenantIgnore`。原因：上传文件、积木报表等请求可能不带 `tenant-id`，令牌值本身全局唯一。
+  - 刷新、登出、过期清理都属于业务消费，只在令牌所属租户内进行。请求租户与令牌租户不一致时：刷新报 400「无效的刷新令牌」，登出视为无效令牌，不删除、不清缓存、不写日志。
+  - 签发（登录、刷新）在一个事务里先 `FOR SHARE` 锁住用户行并确认启用，刷新再 `FOR UPDATE` 锁住刷新令牌行，然后才写入。撤销（禁用、删除用户）先更新用户行，再 `FOR UPDATE` 删除两类令牌。登出同样先 `FOR UPDATE` 锁刷新令牌行，再带锁读取并删除该组访问令牌；签发后写 Redis 时按令牌所属租户复查访问令牌行仍在，已被并发撤销或复查报错都删掉刚写的缓存（删除失败只记日志，鉴权仍以数据库为准）。锁顺序统一为「用户行 → 刷新令牌行 → 访问令牌行」，禁用或登出提交后同组不会再有可用令牌。
+  - 登出只在数据库确认删除了行之后才删 Redis 缓存、写登出日志。签发提交后写 Redis 是可恢复的副作用：失败只记警告，接口仍返回成功，鉴权回落到查库。
+- 日志不记录凭据：HTTP 追踪 span 只取路径（不含查询串），鉴权日志同样只记路径；API 访问日志与错误日志的请求参数按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归删除（`framework::apilog`）；查询串的键先去掉末尾的方括号下标再比较（`password[]`、`token[0]` 等框架能按原名取到的别名同样删除）。WebSocket/SSE 的 `?token=` 同样不进日志。含密码、令牌、密钥的配置与 DTO 不派生 `Debug`（或手写脱敏的 `Debug`，如文件存储配置）。
+- API 访问日志读请求体用旁路复制（tee）：请求体照常流给 handler，旁路最多复制 1 MB 的 JSON 用于日志，超出或读取失败时日志里的请求体记为空，不吞掉、不截断原请求。全局请求体上限 32 MB（`web::MAX_REQUEST_BODY_BYTES`），超出时 JSON 接口报 400「请求体过大，请调整后重试」、上传报 400「上传文件过大，请调整后重试」。关闭访问日志的接口（Java `@ApiAccessLog(enable = false)`，如站内信未读数轮询）用 `apilog::without_access_log` 包装路由，不读请求体。
 - 密码用 BCrypt，强度与 Java 一致。mock 登录只在开发配置里开启。
-- 验证码支持 `blockPuzzle`、`clickWord`、`pictureWord` 三种模式，默认 `blockPuzzle`，一次部署配置一种。引擎和存储接口在 `framework::captcha`，Redis 存储由 `framework::redis` 适配，素材在 framework 的 `resources/captcha/`。HTTP 接口、配置和登录时的二次校验在 system。二次校验的票据只能消费一次。
-- WebSocket 默认用进程内的 Local 发送器。Redis 和外部 MQ 是可选集成，见第 11 节。
+- 验证码支持 `blockPuzzle`、`clickWord`、`pictureWord` 三种模式，默认 `blockPuzzle`，一次部署配置一种（`YUDAO_CAPTCHA_TYPE`）。引擎和存储接口在 `framework::captcha`，Redis 存储由 `framework::redis` 适配，素材在 framework 的 `resources/captcha/`。HTTP 接口、配置和登录时的二次校验在 system。
+  - 一级挑战用 `GETDEL` 原子取出，并发校验同一挑战只有一个能拿到二级票据；二级票据同样只能消费一次。键格式与 Java 一致（一级 `RUNNING:CAPTCHA:{token}`，二级 `RUNNING:CAPTCHA:second-{密文}`）；一级 token 必须是本引擎生成的 32 位小写十六进制，因此不会命中 `second-` 开头的二级键，两类键不能互相顶替。
+  - 坐标按 `i64` 解析，超出图片 310×155 范围、点数不符都判失败，不会溢出。
+  - 字体默认使用内嵌的 Noto Sans SC Bold / Noto Sans Bold 子集（SIL OFL 1.1，许可证随文件放在 `resources/captcha/fonts/`），最小 Linux 镜像无需系统字体。`YUDAO_CAPTCHA_FONT`、`YUDAO_CAPTCHA_PICTURE_FONT` 可指定其它字体，路径读不了时启动失败；水印含字体缺失的字形时启动告警。
+- WebSocket 与 SSE 由 `framework::push::PushHub` 承载，server 建一份注入 system（公告推送）与 infra（演示监听器、SSE 演示发送）。只有进程内的 Local 发送；Redis 和外部 MQ 是可选集成，尚未实现，见第 11 节。开关：`YUDAO_WEBSOCKET_ENABLE`（默认 `true`，对应 `yudao.websocket.enable`）、`YUDAO_SSE_ENABLE`（默认 `false`，对应 `yudao.sse.enable`）；路径、心跳 25 秒、重连间隔 5 秒取 Java 默认值，暂不可配。
+  - 连接生命周期（`framework::push` 模块说明为准）：握手鉴权与 Java `getAccessToken` 一致，可用访问令牌或刷新令牌（Vue3 用刷新令牌连）；每 25 秒复核凭据，令牌过期、登出、用户禁用或删除后 WebSocket 以 4401 `TOKEN_INVALID` 关闭、SSE 发 `TOKEN_INVALID` 事件后结束；复核时数据库或 Redis 故障只记警告、保留连接。SSE 连接最长 30 分钟（Java emitter 超时）后结束，由前端重连。
+  - 每个连接一个 256 条的有界发送队列，队列满（慢客户端）时移除该连接，不阻塞广播；断开、替换（同 `clientId` 新连接，WebSocket 关闭码 4001）都会清理注册表。
+  - SSE 的 `clientId`：空串视为未传；非空但不合法返回 HTTP 400 空响应体（Java `ResponseEntity.badRequest().build()`）。没有 `clientId` 的连接互不替换。公告推送的 `transport` 空串按默认 `websocket`（`@RequestParam(defaultValue)`）。WebSocket 不合法的 `clientId` 忽略（Java 同）。
+  - 广播必须显式给出租户：`ws_send`/`sse_send` 要求 `tenant_id`，业务方用 `TenantCtx::required_id` 取当前租户，忽略租户的上下文直接报错，不会推给全部租户。SSE 关闭时公告推送的 SSE 通道静默成功（Java `SseSenderApiImpl` 在没有发送器时直接返回），只有演示接口 `send-demo` 报 501。
+- 定时任务处理器实现 `framework::job::JobHandler`（名称即 Java Bean 名），system 经 `job_handlers()` 提供 `tokenCleanJob`、`demoJob`，infra 自带三个日志清理任务；server 调用 `JobScheduler::start` 启动调度。内存调度以 `infra_job` 为准：启动、单个任务重新调度、「同步」都在同一把协调锁里先读库再整体替换，并发的修改/暂停/删除收敛到最后读到的状态；读库失败时保留当前调度并返回错误；「同步」会停掉库里已删除（含直接删行）的任务。处理器未注册的开启任务启动时跳过、「同步」与单个改动时照常调度（见第 14 节）。
+- Excel（`framework::excel`，`rust_xlsxwriter` 写、`calamine` 读）：导出一律写 XLSX、文件名沿用 Java 的 `.xls`，`Content-Disposition: attachment;filename=<URL 编码>`、`Content-Type: application/vnd.ms-excel;charset=UTF-8`；表头样式与列宽按 Java `DefaultStyle`/列宽策略。单元格按 Java 字段类型：Long 文本、Integer 数值、LocalDateTime 日期、null 空、字典值找不到写空串。导出接口先按分页接口校验参数，再 `PageParam::without_paging()`（`PAGE_SIZE_NONE`）查全量；路由用 `apilog::with_operate_type(.., OPERATE_TYPE_EXPORT)` 把访问日志的操作类型记为导出（5）。字典列经 framework 的 `dict::DictDataApi` trait 取数（system 实现，server 注入 infra），包含停用项。读取按表头文字匹配列、读全部工作表、跳过空行、文本按 Java `String.trim()` 去首尾空白（Fesod `autoTrim`）。任何一个工作表解析失败都整体报错，解析完成后才进入业务写库；zip 格式在解析前逐条目流式解压检查：实际解压总量上限 256 MB、单条目超过 100 KB 后压缩比不超过 100 倍（POI `ZipSecureFile`），`.xml`/`.rels` 条目按严格 XML 检查结束标签（calamine 对不匹配的结束标签宽松，Java SAX 直接失败）。生成与解析放到 `spawn_blocking`，不占异步工作线程。
+- 分页、导出的筛选参数按 Java 字段类型（`Integer`）原值比较，不截断成 `i16`：超出 `tinyint` 范围的值查不到数据，与 Java SQL 一致。
+- 用户导入（`system::user::import` + `UserService::import_user_list`）：`updateSupport` 取查询串与 multipart 表单字段（Spring 布尔转换），整批一个 `READ_COMMITTED` 事务；逐行失败原因的格式、「第 N 行」兜底与键覆盖保持位置都按 Java；初始密码经 infra `api::get_config_value_by_key` 读取；禁用的用户在事务内吊销令牌、提交后清缓存。
+- 文件存储器：DB、LOCAL、FTP（`suppaftp`，被动模式带 NAT 兜底）、SFTP（`russh` + `russh-sftp`，只支持密码认证、不校验主机指纹，与 Java 相同）、S3（`rusty-s3` 签名 + `reqwest`，rustls）。每次操作新建连接，配置改动立即生效。`/infra/file/presigned-url` 只有 S3 主配置可用（PUT 与 GET 签名 24 小时），其它存储器与 Java 一样返回 500「系统异常」。
 
 ## 10. 宏
 
 - `yudao-framework-macros` 设置 `proc-macro = true`，不依赖 framework。framework 依赖它并重新导出，业务 crate 只依赖 framework。
 - 宏只做语法解析和代码生成。上下文、差异计算、队列和写库这些运行时逻辑放在 `framework::operatelog`，展开后的代码用 `::yudao_framework::` 绝对路径调用。
 - 模板或参数不合法时，给出指向原位置的编译错误。
-- 目前只规划 `#[log_record(...)]` 和 `#[derive(DiffLog)]`。新增宏之前，先确认普通函数或泛型做不到。
-- 实现操作日志时，`type`、`sub_type`、`biz_id`、`action` 与 Java 的七处 `@LogRecord` 逐一对照。
+- 曾规划 `#[log_record(...)]` 和 `#[derive(DiffLog)]`。首版七处操作日志用 `framework::operatelog::{OperateLog, Diff}` 普通函数实现，没有建宏；新增宏之前，先确认普通函数或泛型做不到。
+- 操作日志的 `type`、`sub_type`、`biz_id`、`action` 已与 Java 的七处 `@LogRecord` 逐一对照，差异文案用 mzt-biz-log 默认模板（`【字段】从【旧】修改为【新】` 等，字段间以 `；` 连接）。
 
 ## 11. Cargo features
 
@@ -150,15 +173,22 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-- 依赖数据库的集成测试标为 `#[ignore]`，连接 `YUDAO_TEST_DATABASE_URL` 指向的专用库，用 `cargo test --workspace -- --include-ignored` 运行；只跑默认命令时不报告这些测试通过。专用库用仓库根 `sql/mysql/ruoyi-vue-pro.sql` 初始化，测试会写入并删除名称以 `rust-it` 开头的租户，不要指向开发或生产库。临时起库示例（在仓库根执行，按 `docker port` 输出的端口拼连接串 `mysql://root:<密码>@127.0.0.1:<端口>/yudao`，等日志出现第二次 `ready for connections` 后再连）：
+- 依赖数据库的集成测试标为 `#[ignore]`，连接 `YUDAO_TEST_DATABASE_URL` 与 `YUDAO_TEST_REDIS_URL` 指向的专用库，用 `cargo test --workspace -- --include-ignored` 运行；只跑默认命令时不报告这些测试通过。专用库用仓库根 `sql/mysql/ruoyi-vue-pro.sql` 初始化，测试会写入并删除名称以 `rust-it` 开头的租户，不要指向开发或生产库。临时起库示例（在仓库根执行，按 `docker port` 输出的端口拼连接串 `mysql://root:<密码>@127.0.0.1:<端口>/yudao`，等日志出现第二次 `ready for connections` 后再连）：
 
   ```bash
   docker --context desktop-linux run -d --name yudao-rs-it-<后缀> -e MYSQL_ROOT_PASSWORD=<密码> -e MYSQL_DATABASE=yudao \
     -p 127.0.0.1::3306 -v "$PWD/sql/mysql/ruoyi-vue-pro.sql:/docker-entrypoint-initdb.d/init.sql:ro" \
     mysql:8.4 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+  docker --context desktop-linux run -d --name yudao-rs-it-redis-<后缀> -p 127.0.0.1::6379 redis:7-alpine \
+    redis-server --requirepass <密码>
   ```
 
-- HTTP E2E 在仓库根运行 `e2e/rust/run.sh`（先 `cargo build -p yudao-server`，选项见 `--help`）。它自建并清理专用 MySQL 容器，不读取 `YUDAO_TEST_DATABASE_URL`，与上面的集成测试库互不影响。
+  Redis 连接串为 `redis://:<密码>@127.0.0.1:<端口>/0`。测试用完删除这两个容器。
+- 集成测试分布：`tests/auth.rs`（登录纵链）、`tests/captcha.rs`（含 `pictureWord` 单独配置）、`tests/token_tenant.rs`（刷新与登出只作用于令牌所属租户；禁用与并发登录/刷新竞争后旧令牌全部失效且不再签发；`visit-tenant-id` 的权限与目标校验）、`tests/token_cache_fault.rs`（Redis 写满时登录、刷新仍成功，鉴权回落到查库）、`tests/log_redaction.rs`（追踪日志与 `infra_api_access_log` 不含令牌和密码）、`tests/tenant_*.rs`、`tests/schema_check.rs`、`tests/system_admin.rs`（两租户隔离、403、单字段校验、五种数据权限、七处操作日志、禁用/删除后令牌失效、创建租户失败整体回滚、字典/参数配置/文件往返、API 访问日志）、`tests/batch_c.rs`（公告两租户隔离与 WebSocket/SSE 真实连接推送、演示监听器、站内信模板/发送/已读与隔离、定时任务校验顺序/触发/按秒调度与重试序号/暂停后停止/日志清理、`demoJob` 按租户、Redis 监控、SSE 关闭与开启两种配置）、`tests/batch_d.rs`（地区树与 IP 查询、未登录 401；数据源配置主库、403、校验、错误密码/非 MySQL/不可达三种连接失败、真实连接测试库创建、密文与 Java 默认密钥一致、更新/删除/批量删除）。需要长连接或调度器共享状态的用例用 `TestApp::serve` 在随机端口真实监听，之后的请求都走这份应用。
+- 第二阶段新增：`tests/api_log_body.rs`（1.5 MB 请求体登录成功且日志请求体为空、33 MB 报 400、未读数轮询不写访问日志）、`tests/push_lifecycle.rs`（刷新令牌连 WebSocket、两租户 WS/SSE 隔离、`clientId` 空串与非法值、登出后 WS 4401 与 SSE `TOKEN_INVALID`、禁用用户、SSE 30 分钟上限以 6 秒配置验证、SSE 关闭时公告推送成功而 `send-demo` 501）、`tests/job_reconcile.rs`（8 轮并发暂停/开启/修改、删除与修改竞争、库里直接删行后「同步」停调度、未注册处理器启动跳过而「同步」后照常调度、改名撞处理器报 1_001_001_001）、`tests/file_db_concurrency.rs`（DB 存储器同路径并发上传/删除与跨配置并发删除各 20 轮，引用与内容一致且不死锁）、`tests/excel.rs`（用户与五个 infra 导出的响应头、sheet、表头、单元格类型、字典 label、不分页、超范围状态无匹配、403、访问日志操作类型 5；导入模板；导入的新增、更新、逐行失败原因与顺序、禁用后令牌失效、`updateSupport` 查询串与表单、空文件与缺少文件）、`tests/file_storage.rs`（DB、LOCAL、FTP、SFTP、S3 公开与私有六种配置的测试上传、上传下载、预签名直传与登记、删除后对象消失；DB 登记失败整体回滚、LOCAL 登记失败补偿删除与同路径保留、共享对象删除、符号链接越界、FTP 不可达时删除回滚并可重试）。`file_storage.rs` 另需 `YUDAO_TEST_FTP_URL=ftp://用户:密码@主机:端口/可写绝对目录`、`YUDAO_TEST_SFTP_URL=sftp://用户:密码@主机:端口/可写目录`、`YUDAO_TEST_S3_URL=http://AK:SK@主机:端口`（含公开读桶 `it-public`、私有桶 `it-private`，路径风格）。临时起依赖示例：`minio/minio server /data`（再用容器内 `mc mb` 建桶、`mc anonymous set download` 设公开）、`atmoz/sftp 用户:密码:::upload`、`delfer/alpine-ftp-server`（`USERS='用户|密码'`，`MIN_PORT`/`MAX_PORT` 与宿主同号映射，`ADDRESS=127.0.0.1`），都只绑 `127.0.0.1`，用完删除。
+
+- HTTP E2E 在仓库根运行 `e2e/rust/run.sh`（先 `cargo build -p yudao-server`，选项见 `--help`）。它自建并清理专用 MySQL 与 Redis 容器，不读取 `YUDAO_TEST_*`，与上面的集成测试库互不影响。服务和用例进程都用 `env -i` 白名单环境启动，服务监听 `127.0.0.1:0`，脚本从服务日志的「开始监听」行取实际端口；Redis 密码写在本轮目录（权限 700）的配置文件里挂载，不出现在命令行。用例不依赖种子账号：`e2e_support.root_admin()` 每次运行现场创建系统租户与超级管理员，日志断言按本轮的用户、租户精确查询。`test_auth_login.py` 覆盖登录、刷新、登出（重复与无效登出不写日志）、刷新与登出只作用于所属租户、跨租户令牌被拒、`visit-tenant-id`，以及验证码错点、重放、一二级键不能互换和 8 线程并发校验只发一张票据。`test_system_admin.py` 覆盖租户套餐 → 建租户 → 新租户管理员建部门/用户/角色并分配菜单与数据权限 → 跨租户隔离 → 操作日志 → 禁用后令牌失效，以及文件配置、上传、下载、删除和 API 访问日志。`test_batch_c.py` 用标准库套接字实现最小 WebSocket 客户端与 SSE 读取，覆盖公告推送、演示消息、站内信、定时任务触发与日志、Redis 监控、SSE；默认运行验证 SSE 关闭（501），再以 `--server-env YUDAO_SSE_ENABLE=true` 运行一次验证真实 SSE 连接。`test_batch_d.py` 覆盖地区树、IP 查询，以及用本轮 MySQL 账号真实连接创建、更新、删除数据源配置（密文与 openssl 按 Java 默认密钥加密的结果比对）。`test_file_storage.py` 经 HTTP 覆盖 FTP、SFTP 的测试上传、上传下载与删除，S3 私有桶的后端上传、预签名直传、登记与删除；外置服务由调用方用 `E2E_FTP_URL`、`E2E_SFTP_URL`、`E2E_S3_URL` 提供（格式同上，只传给用例进程），未提供时跳过并注明原因。`test_excel.py` 用标准库解析下载的 xlsx（sheet 名、表头、单元格类型），覆盖用户与五个 infra 导出、导入模板，以及构造 xlsx 上传导入（新增、第 N 行失败、不支持更新时账号已存在、第二个工作表损坏时整体失败且不写库）。
+- Vue3 浏览器验收：Rust 服务连接集成测试的专用库（`YUDAO_CAPTCHA_ENABLE=false`），前端用 Node 22.22+/24 以 `VITE_BASE_URL=http://127.0.0.1:<服务端口> VITE_APP_CAPTCHA_ENABLE=false` 启动 `vite --mode env.local`，用 Playwright 包装器登录并逐页检查，截图放 `output/playwright/`。批次 C 的页面：`/system/messages/notice`（推送弹窗）、`/infra/websocket`、`/infra/sse`（服务需 `YUDAO_SSE_ENABLE=true`）、`/infra/job` 与调度日志、`/infra/monitors/redis`、`/system/messages/notify/notify-template`（测试发送）与顶栏站内信。批次 D 的页面：`/system/area`（地区树、IP 查询弹窗）、`/infra/data-source-config`（主库行、错误密码提示、新增/编辑/删除）。验证码另跑一轮：服务开启验证码（默认 `blockPuzzle`），前端 `VITE_APP_CAPTCHA_ENABLE=true`，用 Playwright 的 `mousedown`/`mousemove`/`mouseup` 真实拖动滑块完成登录；顶栏租户下拉验证 `visit-tenant-id`。
 - 改到可选 feature 下的代码时，带上该 feature 再跑一遍 clippy 和 test。
 - 改动依赖后，用 `cargo tree` 确认默认构建没有带进外部中间件的 SDK。
 - 用 `#[allow(...)]` 关掉 clippy 警告时写明原因。
@@ -169,10 +199,33 @@ cargo test --workspace
 - 先验 Vue3 Element Plus。Rust 独立运行，首发单节点。MySQL 先交付，PostgreSQL 通过同一批用例后再声明支持。
 - P0 验收用户与角色的 7 处操作日志。P1 的公告推送 `notice-push` 支持 WebSocket 和 SSE，按 Java 的 `transport` 选择，分别验收两套连接与投递。
 - P2 只评估地区与 IP 能否提前进首发，结合 Rust 样本回归和排期决定。
-- 依赖：Cron 库、对象存储的 SDK（OpenDAL 是候选）、各 MQ 的 SDK、浏览器 E2E 工具、MSRV。
+- 依赖：Cron 库（`croner`）、文件存储（`rusty-s3` + `reqwest`、`suppaftp`、`russh` + `russh-sftp`，均为默认编入的纯 Rust 实现）、Excel（`rust_xlsxwriter`、`calamine`）、各 MQ 的 SDK、浏览器 E2E 工具、MSRV。
+- 已列入首版、尚未实现：短信模板与短信日志的 Excel 导出（随短信模块）；WebSocket/SSE 的 Redis 与 MQ 广播发送器（多实例推送）；批次 D 的代码生成、邮件（账号/模板/日志/发送）、短信（渠道/模板/日志/验证码/发送与回调）、社交登录（客户端配置、绑定、社交用户、登录时的 `socialType`）。
 
 ## 14. 与 Java 的差异
 
 - 调度以 `infra_job` 为定义来源，只运行一个调度实例，不读写 `qrtz_*`。停机期间错过的触发直接跳过，Java 默认补跑一次。
 - 操作日志在事务提交后才入队。Java 在方法返回后立即异步写入，外层事务随后回滚时日志可能已经写入。
-- IP 查询只读取 IPv4 的 v2 XDB，IPv6 返回未知。Java 对 IPv6 的表现还没有对照。
+- IP 查询只读取 IPv4 的 v2 XDB。IPv6 地址按 ip2region v2 `checkIP` 的规则报不合法（系统异常），这一点按源码移植，未在 Java 服务上实测对照。
+- 数据源配置：连接校验只编入 MySQL 驱动，只有 `jdbc:mysql://` 地址能通过（JDBC 参数如 `useSSL` 不传给驱动，按默认连接），其它数据库的地址一律报 1_001_007_001；超时 5 秒。主库（编号 0）取 `YUDAO_DATABASE_URL` 按 URL 结构解析后转写成 JDBC 形式展示，只含主机、端口、库名和白名单参数（`ssl-mode`、`sslmode`、`charset`、`collation`、`timezone`、`application_name`），密码与其它参数不展示，非 MySQL/PostgreSQL 或解析失败时不列主库；Java 取 `spring.datasource.dynamic` 的 primary，原样展示其 JDBC 地址。保存的配置只用于展示和代码生成选择，本服务不会切换到这些数据源（Java 同样只在代码生成里使用）。加密密钥 `YUDAO_ENCRYPTOR_PASSWORD`，默认与 Java `mybatis-plus.encryptor.password` 相同。
+- 缓存：没有实现 Java 的 `dept_children_ids`、`role`、`permission_menu_ids`、`menu_role_ids` 等缓存，权限、角色、部门子树每次查库；文件存储器客户端不缓存（Java Guava 10 秒刷新），配置改动立即生效；`validTenant` 不缓存。
+- 跨租户访问（`visit-tenant-id`）：与 Java `TenantVisitContextInterceptor` 相同，要求本人有 `system:tenant:visit` 权限（否则 403「您无权切换租户」），访问期间跳过功能权限与数据权限判定。Rust 额外校验目标租户：不存在、禁用、过期分别按 `validTenant` 报 1_002_015_000/001/002，Java 不校验目标。Vue3 选中无效租户后，除 `/system/auth/**`、`/system/user/profile/**` 外的请求（含租户下拉列表）都会报错；点下拉框的清除按钮或退出登录即可恢复（2026-12-05 用 Vue3 实测：过期租户 121 被拒，清除后选有效租户 166 正常列出其用户）。
+- 跨租户刷新令牌：Java 在 `buildUserInfo` 取不到用户而 NPE（500），Rust 报 400「无效的刷新令牌」且不改动令牌。
+- 操作日志的差异字段按 Java 属性名排序输出，Java 的实际顺序未逐一对照。
+- API 日志：`operate_module`、`operate_name` 为空（Java 取 `@Operation` 注解）；错误日志没有 Java 的异常类、文件、方法、行号，只记录异常名、消息、根因和 Rust 错误链；`trace_id` 为空。
+- `@URL` 校验按协议前缀近似。`AdminUserProfileUpdateMessage` 事件没有发布。删除用户时不删除其 OAuth2 授权码。
+- 文件类型识别用 `infer`（魔数）、少量 HTML/SVG/XML 文本嗅探和 `mime_guess`（文件名）近似 Apache Tika，类型名归一到 Tika 的规范名；少见格式可能与 Java 不同。上传整体读入内存（上限 32 MB），Java 边读边写。
+- 多个校验同时失败时，按字段名排序取第一个（Java 顺序不确定）。`framework::validation::Violations` 保留同一字段的全部违规；HTTP 校验失败只返回一条（按字段名排序的第一个字段的第一条）。用户导入的逐行原因列出全部违规，按 `UserSaveReqVO` 字段声明顺序、同字段按注解顺序拼接（Java 为 `HashSet` 顺序，不确定）。
+- Excel 导入：解压总量 256 MB 上限是 Rust 额外加的（Java 只有 POI 压缩比检查）；`docProps` 等非工作表的 XML 条目损坏也整体失败。
+- 用户导入：缺少 `file` 部件报 400「请求参数缺失:file」（Java `MissingServletRequestPartException` 落到默认处理，返回 500）。Java 按数据权限查同名账号，查不到就插入，可能在数据权限外造出重名账号；Rust 在数据权限内查不到时再忽略数据权限查一次，存在则记该行「用户账号已经存在」、不插入也不越权更新。
+- 验证码：一级挑战与二级票据都用 `GETDEL` 原子取出（Java AJ-Captcha 先读后删，并发下可能多次通过）；坐标越界、点数不符、非生成格式的 token 直接判失败；字体内嵌 Noto 子集（Java 用 JDK 自带字体与 AJ-Captcha 资源）。登录请求带 `socialType` 时返回 501（社交登录属批次 D）。
+- 定时任务：进程内调度，每个开启的任务一个 tokio 任务，同一处理器串行（对应 `@DisallowConcurrentExecution`）。处理器未在本服务注册的开启任务：「同步」和单个任务的修改、开启与 Java 一样照常调度，到点写失败日志并重试；启动时跳过并记警告——Java 启动只恢复 Quartz 存储（`qrtz_*`）里已有的任务，全新种子库什么都不跑，而根 SQL 的 `infra_job` 有四个开启的其它模块任务（如每 5 秒的 `ai2IndexJob`）。修改任务时处理器名改成其它在用任务的处理器名报 1_001_001_001（Java `updateJob` 不校验，Vue3 编辑时处理器名只读）。「同步」按库对齐并停掉已删除的任务，Java 删除后重建全部 Quartz 任务。处理器名只在注册表里查找，Java 的「Bean 类型不正确」（1_001_001_007）不会出现，一律报 1_001_001_006。`monitor_timeout` 只存取不生效（Java 同样未使用）。失败日志的 `result` 是 Rust 错误文案（Java 为 `异常类名: 消息`），超过 4000 字符截断。表达式永不触发（如过去的年份）时创建成功但不调度，Java 由 Quartz 抛异常回滚。CRON 解析用 `croner` 的 Quartz 兼容模式，个别边角语法以它为准。
+- `demoJob`：各租户顺序执行（Java 并行）；没有租户时结果为空串（Java 为 null）。
+- 站内信：不实现 Java 的 `notify_template:{code}` 1 小时缓存，每次查库，模板修改立即生效。模板内容格式化时对象、数组参数用 JSON 文本（Java 为 `Map#toString`）。`templateParams` 为 null 时返回系统异常（Java 为 NPE 或插入非空列失败，同为系统异常）。
+- WebSocket/SSE：只有进程内发送，多实例部署时只推送到本实例的连接。SSE 默认关闭，与 Java 一致。Rust 每 25 秒复核连接凭据，登出、禁用、令牌过期后主动断开（Java 只在握手时校验）；慢连接按 256 条有界队列判定后移除（Java WebSocket 用 `ConcurrentWebSocketSessionDecorator` 5 秒发送超时、100 KB 缓冲）。
+- 文件存储：
+  - LOCAL 在 Java 词法检查之上解析符号链接，读写删都不能经链接逃出基础目录（越界报 1_001_003_003），写入先写临时文件再改名，目标是符号链接时替换链接本身；Java 只做 `normalize` + `startsWith`，会跟随链接。基础路径本身由持有 `infra:file-config:*` 权限的管理员配置，与 Java 相同。
+  - 元数据一致性见第 7 节：DB 存储器的内容与记录同事务（Java 不在事务里）；外置存储登记失败会补偿删除对象；删除时同 `(configId, path)` 还有在用记录（同日同名重复上传会覆盖同一对象）则只删记录、保留对象，Java 直接删对象；批量删除逐个提交，Java 先删全部对象再一次删记录。
+  - 删除幂等：SFTP 文件不存在视为成功（Java `rm` 报 500），S3 404 视为成功。下载不存在的文件：LOCAL、FTP、DB 为 404，SFTP、S3 与 Java 一样为 500。
+  - FTP、SFTP 每次操作新建连接（Java 上传复用长连接）；超时为连接 3 秒、单步 10 秒、传输整体 300 秒（Java 为 SO 超时 10 秒）。SFTP 不支持 Java 额外开启的 `ssh-dss` 主机密钥算法。FTP 主动模式按 suppaftp 实现，未在容器网络下验证。
+  - S3 服务端上传、删除、下载用查询串签名（15 分钟，`UNSIGNED-PAYLOAD`），Java SDK 用请求头签名；预签名 URL（24 小时）、domain、region、预签名节点的推导与 Java 一致。只验证了 MinIO 路径风格（公开与私有桶）和公网 HTTPS 握手；阿里云、腾讯云、七牛、AWS 等真实账号的虚拟主机风格未验证。
