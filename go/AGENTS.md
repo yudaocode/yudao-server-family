@@ -1,0 +1,225 @@
+# Go 实现约定
+
+继承[根规范](../AGENTS.md)，这里只写 Go 的做法。
+
+## 1. 现状
+
+- MySQL P0 第一阶段（登录纵切）已实现：单 module 装配 Gin、GORM、go-redis 与启动；登录前三个租户接口（`get-id-by-name`、`simple-list`、`get-by-website`）；三种自实现验证码（`/system/captcha/get`、`/check`）；账号密码登录、权限信息、刷新令牌、登出；租户与令牌隔离按第 8 节。其余 System/Infra 接口、PostgreSQL 都还没有实现，未声明支持 PostgreSQL。
+- 已用到的依赖以 `go.mod`、`go.sum` 为准：Go 1.27（`toolchain go1.27.4`）、Gin 1.12、validator v10、GORM 1.31 + MySQL 驱动、go-redis v9、google/uuid、`x/crypto/bcrypt`、`x/image`（验证码的字体渲染）、`log/slog`。swaggo/swag、go-quartz 还没有引入。
+- 错误码与枚举按 Java 的 `module/system/enums` 放在 `internal/system/enums/`（第 3 节写的 `errcode.go` 未单独建文件）。路由登记用 `web.RouteGroup.Handle(方法, 路径, 访问规则, handler)`，访问规则为 `PermitAll`、`PermitAllTenantIgnore`、`Authenticated`、`RequirePermission(...)`。未匹配的路由与方法不匹配用同一个 `RouteGroup` 的 `NoRoute`、`NoMethod`（第 4 节）。查询参数目前只有 `web.RequestParam`（对应 `@RequestParam`），`BindQuery` 用到分页查询时再建。
+- 启动时只读检查本阶段用到的表与列（`information_schema`），缺列直接退出；不建表、不改表。数据库、Redis 连接串解析或连接失败时，错误信息只写固定的格式说明或下游错误，不回显原地址（避免把密码写进日志），`db_test.go`、`redis_test.go` 用合成的密码做回归。
+- 环境变量与 Rust 一致：`YUDAO_DATABASE_URL`（`mysql://用户:密码@主机:端口/库名`，必填）、`YUDAO_REDIS_URL`（必填）、`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，`127.0.0.1:0` 取随机端口，实际地址见日志 `msg=开始监听 addr=…`）、`YUDAO_TIME_ZONE`（默认 `Asia/Shanghai`）、`YUDAO_CAPTCHA_ENABLE`（默认 true）、`YUDAO_CAPTCHA_TYPE`（`blockPuzzle` 默认、`clickWord`、`pictureWord`）、`YUDAO_CAPTCHA_WATER_MARK`（默认「芋道源码」）、`YUDAO_LOG_LEVEL`（默认 info，取 debug/info/warn/error，不区分大小写）。`YUDAO_CAPTCHA_ENABLE` 按 Go `strconv.ParseBool` 解析（`1`、`t`、`true`、`TRUE`、`True` 及对应的假值），空值取默认。「开始监听」一行固定按 INFO 输出，不受 `YUDAO_LOG_LEVEL` 影响，日志级别调到 warn、error 时运行入口照样能读出随机端口。
+- 验证码素材：底图原样取自 Java `yudao-module-system/src/main/resources/images`（9be291b8，MIT），原版权与许可全文在 `internal/framework/captcha/assets/LICENSE-images.txt`；字体取自 Rust 已裁剪的 Noto Sans / Noto Sans SC 子集，OFL 许可在 `assets/fonts/`。两份许可随 `embed` 一起进二进制。图片目录（`jigsaw/`、`pic-click/`）只放 PNG，许可文件放 `assets/` 根下。
+- PostgreSQL 实跑属于支持 PostgreSQL 的验收，由 Go 使用同一组用例验证。
+- 范围与 Rust 相同：Boot Mini 的 System + Infra，基线见根 `README.md`。Go 独立运行，首发单节点，先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例通过后再声明支持。
+- 已确认的选型：Gin、go-playground/validator、GORM、go-redis、google/uuid、`golang.org/x/crypto/bcrypt`、标准库 `text/template` 和 `log/slog`、swaggo/swag。调度优先试用 go-quartz，见第 9 节。其它依赖没有选定，见第 12 节。
+- 建立 `go.mod`、验收命令或 E2E 入口时，在同一次变更里更新本文件。
+
+## 2. 目录与依赖方向
+
+```text
+go/
+├── go.mod                    # 单 module，锁定 toolchain
+├── cmd/server/main.go        # 单进程入口
+└── internal/
+    ├── app/                  # 配置、装配依赖、合并路由
+    ├── framework/            # 跨业务能力
+    ├── system/
+    └── infra/
+```
+
+| 包 | 允许引用的本仓库包 |
+| --- | --- |
+| `cmd/server` | app |
+| `internal/app` | system、infra、framework |
+| `internal/system` | framework，以及 `internal/infra/api` |
+| `internal/infra` | framework |
+| `internal/framework` | 无 |
+
+- framework 放跨业务能力，计划中的包有 web、security、tenant、datascope、db、redis、captcha、ip、operatelog、push、job，用到时再建。业务表、业务 DTO 和业务流程留在 system 或 infra。
+- framework 需要业务能力时（令牌校验、权限判定、租户校验、字典、操作日志和 API 日志的写入），在 framework 定义接口，由 system 或 infra 实现，app 注入。
+- infra 不引用 system。system 只通过 `internal/infra/api` 调用 infra。
+- 只用一个 module。有独立复用、独立发布的需要时再提出拆分。
+
+## 3. 功能目录
+
+业务按功能分目录。以角色为例：
+
+```text
+internal/system/permission/role/
+├── handler.go    # Gin handler 与路由登记
+├── dto.go        # 请求与响应类型
+├── service.go    # 业务规则
+└── repo.go       # GORM 查询
+```
+
+- `internal/system/model/` 放本模块共用的表结构。`errcode.go` 放本模块错误码，数值和文案与 Java `ErrorCodeConstants` 一致。
+- 不预先建空文件或空层。DTO 多了再拆文件。
+- 调用方向是 handler → service → repo。repo 不调用 service。跨功能调用走对方的 service，跨模块调用走对方的 `api` 包。
+- 标识符默认不导出，只导出别的包确实要用的。
+- 导出的方法名对应 Java 方法名，例如 `createRole` 对应 `CreateRole`，方便对照。
+- 依赖通过构造函数传入。数据库和 Redis 句柄不放在包级变量里。
+
+## 4. Handler、绑定与线格式
+
+- handler 只做三件事：取参、调用 service、包装响应。业务规则、数据库和 Redis 访问都不写在 handler 里。
+- Gin 的类型只出现在 `handler.go` 和 `framework/web`。service 与 repo 的签名里用 `context.Context`，没有 `*gin.Context`。
+- 请求体和查询参数用 `framework/web` 的 `BindJSON`、`BindQuery`，handler 不直接调用 Gin 自带的绑定。
+- 校验失败的响应按根规范第 4 节：HTTP 200，`code` 为 400，`msg` 是「请求参数不正确:」加首个字段的文案。文案取自 Java VO 的注解，和 DTO 写在一起。多个字段同时违规时，按 DTO 的字段声明顺序取第一个。
+- JSON 请求体按固定 Java DTO 的字段类型做 Jackson 默认的标量转换（固定基线用 Jackson 2.21.4），不对非字符串目标一律把 `""` 转成 null：
+  - 已核对的空串情形：`String` 字段的 `""` 原样保留；`Long` 字段的 `""` 视为 null（`UserSaveReqVO.deptId`，Vue3 表单会提交 `deptId: ''`）；`Set<Long>` 字段的 `""` 报「请求参数类型错误」，不转 null（`UserSaveReqVO.postIds`）；`byte[]`、`char[]` 得到空数组；`Object` 保留空串，所以 `NotifyTemplateSendReqVO.templateParams`、`FileConfigSaveReqVO.config`（`Map<String, Object>`）里的 `""` 值原样保留。
+  - 其它类型不按「集合、数组、对象」这类大类统一推断，按固定 Java 的实际 DTO 字段和反序列化器逐个对照。
+  - 数字和布尔与字符串互转按 Jackson 默认：`String` 字段收到数字或布尔转成字符串，数值、布尔字段收到对应的字符串转成该类型。
+  - 不照搬 Rust `parse_json_body` 对可空集合的放宽（Rust「与 Java 的差异」）。
+  - **JSON 标量**（已用 Jackson 2.21.4 逐条实跑，`web.DecodeJSON` 的注释与 `TestDecodeJSONMatchesJackson` 是完整清单；新增标量类型先实跑再实现）：
+    - `Integer`、`Long` 收到字符串：按 Java `String#trim` 去掉首尾 `<= U+0020` 的字符（全角空格、NBSP 不去），空串和 `"null"` 视为 null（`"NULL"` 不算）；再按 `Integer.parseInt`、`Long.parseLong`：可带一个 `+`/`-`，BMP 内的 Unicode 十进制数字（阿拉伯-印度、泰文、全角数字）都算，增补平面的数字（如 `𝟏𝟐`）不算；小数、指数、十六进制、下划线和超出范围报「请求参数类型错误:去空白后的原值」。
+    - `Integer`、`Long` 收到 JSON 数字：整数字面量超出范围按系统异常；浮点先用未截断的值比较范围（`2147483647.5` 对 `Integer` 越界，系统异常），在范围内再向零截断（`2.9` → 2，`1e2` → 100）。`Long` 收到 `9223372036854775807.0`（即 2^63）取 `Long.MAX_VALUE`。
+    - `Boolean`：JSON 整数非 0 为 true（任意大小），JSON 浮点报「请求参数类型错误:字段」；字符串 trim 后只认 `true/True/TRUE`、`false/False/FALSE`，`"1"`、`"yes"`、`"tRue"` 报「请求参数类型错误:原值」。
+    - `String`：`"null"` 原样保留，JSON 数字保留原文（`1.50`、`1e2`、`-0`）。
+    - 成员按文档顺序处理，第一个错误即返回、之后的输入（包括语法错误）不再看；同名成员依次赋值，最后一个生效（前一个出错时就停在前一个）。根对象之后的输入不解析（`{"a":1} garbage` 正常处理，不按系统异常）。
+    - 开头的 UTF-8 BOM 跳过（Spring 按字节交给 Jackson，实跑确认）。只有 JSON 空白的请求体报「请求参数类型错误」，空请求体和 `null` 报「请求参数类型错误: request body 缺失」，未加引号的控制字符、单引号、尾随逗号等语法错误按系统异常。
+- 字符串长度校验对应 Hibernate `@Length`，用 `validate:"length=最小-最大"`（`web` 注册），按 Java `String#length` 的 UTF-16 码元计数（emoji 算 2）。validator 内置的 `min`、`max` 按 rune 计数，不用来表示 `@Length`、`@Size`。
+- 参数按 Servlet `request.getParameter`：`web.Parameter`、`web.RequestParam` 先取查询串，没有再取 POST 的 `application/x-www-form-urlencoded` 表单体；同名时查询串优先（空串也算有值）；JSON 体和 multipart 不算参数。访问令牌由 `web.ObtainAuthorization` 取：`Authorization` 请求头优先，为空再取 `token` 参数，认证中间件和登出都用它。
+- 未匹配的路由与方法不匹配：未登录 401；已登录时 `/admin-api`、`/app-api` 下先过 `TenantSecurityWebFilter` 同样的租户守卫（越权 403、租户禁用或过期按业务错误、缺租户 400），再返回 404、405。是否忽略租户按路径判断，与 Java 的 `ignoreUrls` 一样不分 HTTP 方法：登记为 `@TenantIgnore` 的路径换了方法也跳过租户校验，但跨租户仍是 403。未匹配的路由在 404 之前还过切换租户的校验（`visit-tenant-id` 无权限时 403「您无权切换租户」），方法不匹配不过；依据是源码：`TenantVisitContextInterceptor` 经 `InterceptorRegistry` 全局注册，Spring 默认的 `/**` 静态资源映射也带这些拦截器，而 405 在查找处理器时就抛出。Java 这一条没有实跑。
+- HTTP 服务的超时：请求头整体 10 秒（`ReadHeaderTimeout`）；请求体按单次读取的空闲时间 60 秒（`web.WithBodyReadTimeout`，对应 Tomcat 默认 `connectionTimeout`），持续发送的慢请求不受总时长限制；空闲长连接 60 秒。不设 `ReadTimeout`、`WriteTimeout`：它们按整个请求计时，会切断执行较久的处理器和后续的 SSE/WebSocket。
+- 查询参数要能解析 Vue3 实际发出的形式。它用 qs 的 `allowDots` 序列化，数组是 `ids[0]=1`。绑定实现后用真实请求验证。
+- 响应里空列表输出 `[]`，不输出 `null`。可空字段用指针，输出 `null`，响应字段不加 `omitempty`。
+- `int64` 和时间用 `framework/web` 提供的统一类型：`int64` 按根规范的边界输出数字或字符串，时间输出毫秒时间戳并使用显式配置的时区。状态、类型这类字段沿用 Java 的整数取值。
+- 每条路由登记 Java 的权限码，字符串与 Java `@PreAuthorize` 里的一致。免登录的接口显式标出。
+- 接口文档在第一条纵切通过后接入，用 swaggo/swag 的注释生成。只对照路径、方法和参数位置。
+
+## 5. Service 与错误
+
+- Service 和 Repo 默认是具体类型。接口只用在两种情况：framework 反向调用业务（第 2 节），或者确实有多个实现，例如文件存储、推送发送器、验证码存储。
+- 会失败的函数返回 `error`。业务错误带上 Java 的错误码和文案，由 `framework/web` 统一转成响应。service 不构造 HTTP 响应。
+- 业务代码不用 panic 表达错误。意外的 panic 由统一的恢复中间件转成系统异常响应。
+- 写操作先校验后落库，校验拆成 `validate` 开头的函数。
+- Java 没有的缓存不加。缓存名、键格式和失效时机照 Java。
+
+## 6. Repo、GORM、租户与数据范围
+
+- GORM 只当查询构造用。不启用 AutoMigrate，不用 `gorm.DeletedAt`，不注册改写查询的全局回调或插件。
+- repo 函数通过参数接收 `*gorm.DB`，在连接池和事务上都能运行。repo 自己不开启也不提交事务。
+- 用结构体更新会跳过零值，而 Java 里 0 是有效取值（例如状态 0 表示开启）。更新时显式指定要写的列。
+- MySQL 第一条纵切先验证 `bit(1)` 列（如 `deleted`）读写和零值更新。验收 PostgreSQL 时验证 `<表名>_seq` 主键。主键生成和逻辑删除都经 `framework/db` 的统一入口，各 repo 不自己处理。
+- `create_time`、`update_time`、`creator`、`updater` 由应用写入。
+- 访问带 `tenant_id` 的表时，repo 函数必须有租户作用域参数，并从 `framework/tenant` 的入口取已经加好条件的查询句柄。租户不从 `context` 里隐式读取。拿到作用域却没有用在查询上，按缺陷处理。
+- 每个业务模块有一份忽略租户的表清单，对应 Java 的 `@TenantIgnore` 实体，逐项写依据。清单之外的表默认按租户过滤。临时忽略租户要显式构造并写明原因。
+- 联表时每张带租户的表都加条件。更新、删除、计数和存在性检查同样适用。插入时写入 `tenant_id`。
+- Redis 缓存键按 Java 的规则加租户后缀，Java `yudao.tenant.ignore-caches` 列出的缓存名不加。
+- 数据范围只作用于 `system_users`（`dept_id`、`id`）和 `system_dept`（`id`）。部门条件与本人条件取并集，两者都没有时返回空。在这两个 repo 里显式拼条件。
+- 受保护入口上缺少登录用户上下文时拒绝请求。关闭数据范围用显式参数并写明原因，对应 Java 的 `@DataPermission(enable = false)`。
+- 业务 SQL 留在所属功能的 repo 里。`framework/db` 只放与业务表无关的方言辅助。
+
+## 7. 事务与提交后的副作用
+
+- 需要原子性的多步写入，由最外层 service 开启一个事务。内层 service 和 repo 使用传入的事务句柄，任何一步返回错误都整体回滚。Java 方法指定了隔离级别时沿用。
+- 事务句柄用参数传递，不放进 `context`。
+- 确认提交成功后，最外层 service 直接清理相关缓存，再派发成功的操作日志和本次写入产生的推送。回滚或提交结果不确定时不派发成功事件。
+- 请求的 `context` 在提交之前被取消时，`database/sql` 会回滚用它开启的事务，按整体回滚处理；已经提交的不受影响。提交之后的清缓存和派发，使用不随请求取消的 `context`。Java 在客户端断开时的行为没有实测，不据此声称与 Java 一致。
+- 权限撤销和令牌失效以数据库为准，查询失败时拒绝授权。普通缓存失效失败要记录，由 TTL 兜底。日志和在线推送尽力交付，进程崩溃时可能丢失。
+- 首版不做提交后队列、`SAVEPOINT` 和 outbox。出现需要局部回滚或可靠投递的实际用例时再评估。
+
+## 8. 认证、缓存与验证码
+
+- 访问令牌和刷新令牌用 google/uuid 生成，去掉连字符，是 32 位小写十六进制。写入 `system_oauth2_access_token` 和 `system_oauth2_refresh_token`，访问令牌的 Redis 键是 `oauth2_access_token:{token}`。
+- 令牌的租户语义照 Rust 评审收敛后的结果（`rust/AGENTS.md` 第 9 节）：按令牌值识别是全局的；刷新、登出只在令牌所属租户内进行；签发与撤销按同一顺序加行锁。
+- 刷新在一个事务里：先锁用户行，再锁刷新令牌行；令牌已不在时返回「无效的刷新令牌」；过期按锁住后的当前行判断，过期时删除该组访问令牌和刷新令牌、提交、清 Redis，再返回 401「刷新令牌已过期」（先于用户状态判断，与 Java 一样过期就删）；没过期而用户停用或删除时返回「无效的刷新令牌」（第 13 节）。锁外的预读只用来定位租户和校验客户端，不据此判过期。
+- 审计字段 `creator`、`updater` 照 `DefaultDBFieldHandler` 取本次请求的登录用户：登录请求通常匿名，不写这两列（取列默认值）；请求带着有效令牌时（包括登出、带令牌调登录）写该用户编号。`system_users` 登录后的 `updater` 同理。
+- 密码用 BCrypt，强度与 Java 一致。mock 登录只在开发配置里开启。
+- Redis 客户端用 go-redis。
+- 验证码支持 `blockPuzzle`、`clickWord`、`pictureWord` 三种模式，默认 `blockPuzzle`，一次部署配置一种。引擎和存储接口放 `framework/captcha`，HTTP 接口、配置和登录时的二次校验在 system。
+- 一级挑战和二级票据都只能消费一次，用原子的取出并删除实现。键格式与 Java 一致。
+- 服务端逻辑自实现：挑战生成、距离或坐标判定、过期与原子消费、登录票据。AJ-Captcha 官方的 Go 示例（module `github.com/TestsLing/aj-captcha-go`）和 Java 只用来对照接口、图片格式和前端行为，滑块和点选按它们对照，`pictureWord` 按 Java 的 `PictureWordCaptchaServiceImpl` 实现。第三方依赖只用于通用的图像合成和字体渲染，标准库能满足时优先用标准库。三种模式用同一个引擎接口，经 go-redis 存取。复用素材（底图、字体）时保留各自的许可。
+- 验收按 Java 和 Vue3 的约定，覆盖获取、校验、登录时的二次校验，以及失败、过期和重复提交。
+
+## 9. 调度、推送、文件与代码生成
+
+这些能力不在第一条纵切里，按各自的阶段实现和验收。
+
+- **调度**：`infra_job` 保存任务定义，不读写 `qrtz_*`。优先试用 go-quartz 计算触发时间并做本地调度，先用 Java 生成的 Cron 样本对照下一次触发时间（秒、年、`?`、`L`、`W`、`#`、星期编号、时区）、启停和重试，验收通过后才确定组件。执行日志、失败重试、同步和停机期间错过的触发跳过，由应用层实现。默认是本地模式：只运行一个调度实例，不需要额外的表；停机期间错过的触发不补跑，重启后从下一次有效触发开始。多实例部署走下面的集群模式。
+- **两种模式共用的执行约束**（其它语言的规范引用本条）：
+  - 处理器可能阻塞，调度时钟、认领和续租不能被处理器卡住。Go 在独立的 goroutine 里运行处理器；做不到同进程并行的运行时，按各自规范把处理器放到独立的执行进程。
+  - 手动触发（「执行一次」）的 HTTP 接口与 Java 一样提交后立即返回，不等待执行结果。后台执行一次：本地模式下与同一处理器的其它执行串行，集群模式下先取得该任务的租约再执行。手动触发不推进 Cron 水位，失败不重试（家族已确认的做法）。
+  - Java 侧的依据：固定 Java 的 `SchedulerManager` 只在 Cron 触发器上放重试参数，手动触发器不带，`JobHandlerInvoker` 读不到时按 0 次处理。Quartz 2.5.2 执行时把 JobDetail 和本次触发器的数据复制进一个新的合并 map，`@PersistJobDataAfterExecution` 只持久化 JobDetail 自身的数据（RAMJobStore 和 JDBC JobStore 都是），不写合并 map，所以 Cron 的重试参数不会留给之后的手动触发。
+  - 证据边界：上面的 Quartz 源码已核对；独立的 Quartz 2.5.2 RAMJobStore 样板实跑过一次，Cron 的重试参数设为 3，先执行 Cron 再手动触发同一任务，手动读到 0，JobDetail 里没有留下重试参数。完整的 Java 应用和 JDBC JobStore 没有实跑。手动失败不重试按此视为与 Java 一致；以后实测不同时，记入各语言「与 Java 的差异」一节，家族做法不变。
+- **集群模式**（家族数据库认领协议，其它语言的规范引用本条）：显式开启，实现时机跟随实际的多实例部署需求，开工前确认。开关名、宽限与租约时长实现时定。
+  - 存储：额外表 `family_job_lease` 每个任务一行，保存已处理水位（最后处理的计划时刻）、租约截止、持有者和单调递增的持有序号。建表脚本随第一个集群实现放进 `sql/family/mysql/`、`sql/family/postgresql/`，由部署方显式安装；从 Java 复制的初始化脚本保持原样，应用仍不建表。只有集群模式在启动时只读检查这张表。`infra_job_log` 照常记录每次实际执行尝试。
+  - 认领：短事务，先 `SELECT … FOR UPDATE` 锁 `infra_job` 行，再锁 `family_job_lease` 行，租约行的初始化也在任务行锁下进行。锁内检查任务状态、调度配置仍有效，再判断候选计划时刻 T（UTC）：
+    - T 小于或等于已处理水位：拒绝，什么也不改。
+    - T 已超出宽限（现在减 T 大于宽限）：只把水位推进到 T，不执行。宽限之内迟到的候选照常认领。不回放更早的历史触发。
+    - 上一次认领的处理器仍在运行（租约未过期）：只把水位推进到 T，不执行。
+    - 其它情况：把水位推进到 T，写入新的持有者、租约截止和加一后的持有序号。
+    - 认领成功后提交并归还连接，再运行处理器。MySQL 命名锁和 PostgreSQL advisory lock 只在持锁期间互斥，迟到的实例仍能拿到，不能代替持久认领。
+  - 运行：按持有序号续租和释放。续租失效后协作取消并停止重试；重试沿用同一租约，按尝试次数写日志。租约过期后由后续周期接手；停机或崩溃期间错过、已超出宽限的触发跳过，不补跑。
+  - 保证范围：所有实例连同一个可写主库、主库切换保留已提交的认领时，同一计划时刻至多认领一次；同一租约内的重试可以让处理器对同一计划时刻执行多次。暂停、失联或续租超时后仍在运行的处理器可能和下一周期重叠，有外部副作用的处理器按 `(job_id, scheduled_at_utc)` 做幂等。同一个库同一时间只启用一套调度应用，Java Quartz 与本仓库的调度不混跑。
+  - 验收：用 Java 生成的 Cron 样本，在独立的 MySQL 和 PostgreSQL 上各测双实例同时与迟到认领、慢任务、被杀与租约过期、暂停改期、重试、手动触发、错过宽限、夏令时和单连接池；主库切换单独验收。
+  - 已有证据的边界：只做过数据库机制验证（MySQL 8.4.13、PostgreSQL 17.12，本地检查点记录，不在仓库内）。它证明了两点：先到的会话释放 MySQL 命名锁或 PostgreSQL 事务级 advisory lock 后，迟到的独立会话仍能取得同一把锁；以「任务 + 计划时刻」为唯一键的持久记录让迟到的第二次插入影响 0 行。上面的租约表、水位判断、续租、接管和应用级双实例都没有实跑。
+- **推送**：进程内的 Hub 同时承载 WebSocket 和 SSE。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。首版只有进程内发送，`go.mod` 不放 MQ 的 SDK。
+- **文件**：`FileClient` 接口，`storage` 取值照 Java。DB 和 LOCAL 先做，S3、FTP、SFTP 各自排期，各自验收。
+- **操作日志与 API 日志**：操作日志用普通函数生成，由最外层 service 在提交成功后入队。API 访问日志用中间件记录，不改写原请求体，敏感字段按 Java 的规则脱敏，应用日志里只记路径，不带查询串。
+- **代码生成**：用标准库 `text/template`，模板经 `embed.FS` 内嵌，开启 `missingkey=error`，Vue 模板使用独立的分隔符。先迁一套现有 CRUD，验证生成的 Go 能编译、SQL 输出正确、Vue 通过类型检查。
+- **Excel、邮件、短信、社交登录**：各自排期，不进 P0。
+
+## 10. 测试
+
+- 单元测试写在被测包旁的 `_test.go` 里。校验、数据范围计算、序列化、验证码判定这些纯逻辑，不连数据库就能测。
+- 依赖数据库和 Redis 的集成测试也放在 `go/` 里，连接专用的 MySQL 和 Redis，用单独的入口运行。默认的 `go test` 不跑它们，这时不报告它们通过。数据库不用内存替身代替。
+- 集成测试的数据由测试自己创建，不指向开发库或生产库。
+- 带租户的表至少有一个两租户用例。数据范围覆盖五种取值。
+- handler 的测试断言 HTTP 状态、`code` 和 `msg`，至少包含一个单一字段的校验失败和一个无权限。
+- 事务的集成测试覆盖两点：成功提交后才触发副作用；内层写入失败或外层回滚时没有成功日志和推送。
+- E2E 按根规范第 6 节。共用的黑盒用例、断言和夹具直接放在仓库根 `e2e/`，按职责可以分到 `e2e/tests/` 和 `e2e/support/`。`e2e/go/` 只放 Go 的启动适配和专属用例，有需要时才建。
+- 服务要能监听 `127.0.0.1` 的随机端口，并在日志里输出实际地址，供运行入口读取。
+- Go 的登录纵切跑通之后，才把租户查询和登录两组用例抽成共用，再用各自独立的 MySQL、Redis 跑 Go 和 Rust。两边共用的断言通过后，再扩展到菜单、角色数据权限和租户隔离。在此之前，Go 的任务不迁移 `e2e/rust/` 里的用例。
+- 汇报按四层分开写：单元测试、真库集成、HTTP E2E、Vue3 浏览器。每层写明实际连接的数据库和配置。
+
+## 11. 验收命令
+
+本机 Go 不在默认 PATH 时先 `export PATH=/opt/homebrew/bin:$PATH`。所有命令都用 `GOTOOLCHAIN=local`，依赖以 `go.sum` 为准（`-mod=readonly`），不自动下载工具链。
+
+```bash
+cd go
+test -z "$(gofmt -l .)"                                # 格式
+GOTOOLCHAIN=local go vet -mod=readonly ./...           # 静态检查
+GOTOOLCHAIN=local go test -mod=readonly -count=1 ./... # 单元测试，不连数据库与 Redis
+GOTOOLCHAIN=local go build -mod=readonly -o bin/yudao-server ./cmd/server
+cd .. && e2e/go/run.sh --keep-logs                     # HTTP E2E，独立的 MySQL 与 Redis 容器
+e2e/go/run.sh --keep-logs --server-env YUDAO_CAPTCHA_ENABLE=false                       # 关闭验证码
+e2e/go/run.sh --keep-logs --log-level error --server-env 'YUDAO_CAPTCHA_WATER_MARK=芋道 测试' # 日志级别与含空格的值
+```
+
+- 三条 E2E 是独立的验收，各自新建并删除容器，改动认证、验证码、配置或运行入口时都要跑。关闭验证码时验证码接口照常验收，只有登录不再校验票据（同一票据可重复登录）。`--log-level` 只接受 debug/info/warn/error，跑完检查三个实例的日志里除「开始监听」外没有低于该级别的记录。`--server-env` 只接受 `YUDAO_` 开头、非连接串、非 `YUDAO_CAPTCHA_TYPE`/`YUDAO_LOG_LEVEL` 的项，值可含空格、不能含换行，按行传给用例（`E2E_SERVER_ENV`），`test_runner_env.py` 自检。
+- `e2e/go/run.sh --help` 说明全部选项。它现场构建服务，在 `desktop-linux` context 新建本轮专用的 `mysql:8.4` 与 `redis:7-alpine`（随机库名、账号、密码，只绑 127.0.0.1 随机端口，根 `sql/mysql/ruoyi-vue-pro.sql` 只读挂载初始化），在同一份库与 Redis 上起三个实例（blockPuzzle 主实例、clickWord、pictureWord），用 Python 标准库跑 `e2e/go/test_*.py`，结束后只删除本轮标签的两个容器。日志在 `e2e/go/target/runs/<run-id>/`。
+- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`。
+
+## 12. 待定事项
+
+下面几项都不是开工的前提，实现到对应模块时再定，定了之后补进本文件。
+
+- go-quartz 是否最终采用，取决于第 9 节的对照结果。对照不通过时，换用哪种方案要问用户。
+- 没有选定的依赖：WebSocket 库，S3、FTP、SFTP 的客户端，Excel 库，IP 库的读取方式，各 MQ 的 SDK，静态检查工具，浏览器 E2E 工具。按当时任务的实际需要选。
+- 集成测试的单独入口用构建标签还是环境变量，写第一条集成测试时定。
+
+## 13. 与 Java 的差异
+
+第一阶段已实现并经单元测试或 HTTP E2E 验证的差异（响应格式不变）：
+
+- 不实现 Java 的权限、角色、菜单缓存与 OAuth2 客户端缓存，每次查库（`get-permission-info`、带权限码的路由、登录与刷新）。
+- `validTenant` 每次查库，不实现 Java `TenantFrameworkServiceImpl` 的 1 分钟缓存：租户停用或过期后立即生效。
+- 令牌按 Rust 第 9 节：跨租户刷新返回 400「无效的刷新令牌」（Java 为系统异常），跨租户登出什么都不做；访问令牌以数据库为准，Redis 的 `oauth2_access_token:{token}` 只按 Java 格式写入与删除。
+- 登录时带 `socialType`（绑定社交账号）：账号密码校验通过后返回 501「功能未实现/未开启」，社交登录排在后续阶段。
+- 登录日志的 `username`、`user_ip` 截到 50 个字符，`user_agent` 截到 512 个字符，`system_users.login_ip` 截到 50 个字符（列宽）；Java 不截断，超长值（例如伪造的超长 `X-Forwarded-For`）交给数据库，MySQL 严格模式下写库失败、登录返回系统异常。合法 IP 不受影响。
+- 刷新令牌时用户已停用或删除：返回 400「无效的刷新令牌」，不签发，刷新令牌和已签发的访问令牌保留。Java `refreshAccessToken` 不看用户状态：停用用户照常签发，用户已删除时构建用户信息 NPE、返回系统异常。刷新令牌已过期时与 Java 一致，先删除该组令牌并返回 401（不论用户状态）。
+- JSON 请求体上限 32 MiB，超出返回 400「请求体过大，请调整后重试」，在解析之前判断；Java（Spring + Tomcat）对 JSON 体没有同值的限制（`maxPostSize` 只管表单）。
+- 请求头整体读取上限 10 秒；Tomcat 的 `connectionTimeout`（60 秒）按单次读取的空闲时间计算，请求头发送很慢但不停顿的客户端在 Java 上能等更久。请求体与空闲长连接都按 60 秒，与 Tomcat 默认一致（第 4 节）。
+- 字符串转整数时认的 Unicode 十进制数字按 Go 内置的 Unicode 版本，Java 17 的 `Character.digit` 用较早的 Unicode 版本；只有新版 Unicode 增加的数字写法可能不同，没有逐个对照。
+- 多个字段同时校验失败时按 DTO 字段声明顺序取第一个，同一字段按标签顺序取第一条规则（第 4 节），Java 不保证顺序。
+- 验证码的一级挑战与二级票据都用原子的取出并删除（第 8 节），并发校验只签发一张票据、并发登录只有一次通过；Java AJ-Captcha 先读后删，并发下可能多次通过。
+- 验证码 `check` 只接受本服务生成的 32 位小写十六进制 token，坐标限制在 310×155 内、按 int64 比较，文字点选的点数必须与挑战一致；不实现 AJ 的请求频率限制（Java 基线未开启）。一次部署只启用一种类型，请求里的 `captchaType` 不参与分发。
+- 未实现 mock 登录。
+
+下面是已确认、尚未涉及接口的做法：
+
+- 调度默认只运行一个实例。集群模式按第 9 节认领，同一计划时刻至多认领一次，同一租约内的重试可能让处理器执行多次。两种模式都不补跑停机期间错过的触发（集群模式只在宽限内接受迟到的候选），Java 默认补跑一次。
+- 操作日志在事务提交后才入队。Java 在方法返回后立即异步写入，外层事务随后回滚时日志可能已经写入。
