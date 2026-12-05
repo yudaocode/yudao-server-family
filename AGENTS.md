@@ -3,10 +3,12 @@
 本仓库用多种语言实现芋道 Java 后端的 System（系统管理）和 Infra（基础设施）模块。各语言目录的 `AGENTS.md` 继承本文件，只补充本语言的做法。两者不一致时，范围更具体的语言目录规则优先；影响契约的分歧在汇报里写明。
 
 - Rust：[rust/AGENTS.md](rust/AGENTS.md)
+- Go：[go/AGENTS.md](go/AGENTS.md)
 
 ## 1. 现状
 
 - `rust/` 已有首个可运行的纵向切片，检查与测试命令见 [rust/AGENTS.md](rust/AGENTS.md) 第 12 节。`e2e/rust/` 有首批 HTTP E2E（`e2e/rust/run.sh --help`），浏览器 E2E 工具未选定。CI 还没有。其它语言目录随实现加入。
+- `go/` 已有 MySQL 登录纵切与 System 管理端第一组（部门、岗位、字典、角色、菜单、授权、用户、租户与套餐），单个 `go.mod`。范围与命令见 [go/AGENTS.md](go/AGENTS.md) 第 1、11 节；`e2e/go/` 有 HTTP E2E（`e2e/go/run.sh --help`）。
 - 面向使用者的文档统一放在芋道文档（doc/cloud），本仓库不另写开发手册。
 - 可用的命令和流水线以仓库里实际存在的清单文件、CI 配置和具体路径下的规则为准，动手前先看。新建之后同步更新对应的 `AGENTS.md`。
 
