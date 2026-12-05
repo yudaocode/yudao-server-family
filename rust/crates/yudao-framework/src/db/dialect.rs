@@ -1,7 +1,26 @@
 //! 方言差异的通用辅助，对应 Java `DbTypeEnum` 与 `MyBatisUtils`。表名和条件由各 repo 给出。
 
-use sea_orm::DbBackend;
 use sea_orm::sea_query::{Expr, Value};
+use sea_orm::{DbBackend, EntityTrait, IdenStatic, Iterable, QuerySelect, Select};
+
+/// 主键是 `BIGINT UNSIGNED` 的表（如 `system_social_user`）按 `i64` 读取：sqlx 的 MySQL 驱动不把无符号列
+/// 解码成 `i64`，这里在 MySQL 下把 `id` 列改成 `CAST(... AS SIGNED)`（同名别名），其余列不变。
+/// PostgreSQL 的主键本就是有符号 `bigint`，原样返回。表名来自 entity，不来自请求。
+pub fn signed_id_select<E: EntityTrait>(backend: DbBackend, select: Select<E>) -> Select<E> {
+    if backend != DbBackend::MySql {
+        return select;
+    }
+    let table = E::default().table_name().to_owned();
+    let mut select = select.select_only();
+    for column in E::Column::iter() {
+        if column.as_str() == "id" {
+            select = select.column_as(Expr::cust(format!("CAST(`{table}`.`id` AS SIGNED)")), "id");
+        } else {
+            select = select.column(column);
+        }
+    }
+    select
+}
 
 /// `column` 是逗号分隔的列表，判断其中含有 `value`，对应 `MyBatisUtils.findInSet`。
 ///
@@ -33,6 +52,42 @@ mod tests {
             .and_where(find_in_set(backend, "ids", 5_i64))
             .to_owned();
         backend.build(&query)
+    }
+
+    mod unsigned {
+        use sea_orm::entity::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+        #[sea_orm(table_name = "t_unsigned")]
+        pub struct Model {
+            #[sea_orm(primary_key)]
+            pub id: i64,
+            pub name: String,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub enum Relation {}
+
+        impl ActiveModelBehavior for ActiveModel {}
+    }
+
+    #[test]
+    fn signed_id_select_casts_only_on_mysql() {
+        use sea_orm::{EntityTrait, QueryTrait};
+        let mysql = signed_id_select(DbBackend::MySql, unsigned::Entity::find())
+            .build(DbBackend::MySql)
+            .sql;
+        assert_eq!(
+            mysql,
+            "SELECT CAST(`t_unsigned`.`id` AS SIGNED) AS `id`, `t_unsigned`.`name` FROM `t_unsigned`"
+        );
+        let postgres = signed_id_select(DbBackend::Postgres, unsigned::Entity::find())
+            .build(DbBackend::Postgres)
+            .sql;
+        assert_eq!(
+            postgres,
+            r#"SELECT "t_unsigned"."id", "t_unsigned"."name" FROM "t_unsigned""#
+        );
     }
 
     #[test]

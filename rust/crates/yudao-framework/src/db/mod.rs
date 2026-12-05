@@ -6,7 +6,7 @@ mod dialect;
 mod schema;
 mod soft_delete;
 
-pub use dialect::find_in_set;
+pub use dialect::{find_in_set, signed_id_select};
 pub use schema::{SchemaCheckError, TableColumns, check_columns};
 pub use soft_delete::{mark_deleted, not_deleted};
 

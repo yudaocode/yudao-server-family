@@ -22,6 +22,40 @@ pub(crate) async fn select_by_username<C: ConnectionTrait>(
     select_one(select, db).await
 }
 
+/// Java `AdminUserMapper#selectByMobile`（租户内，免登录的短信登录、找回密码用，不带数据范围）。
+pub(crate) async fn select_by_mobile<C: ConnectionTrait>(
+    db: &C,
+    tenant: &TenantCtx,
+    mobile: &str,
+) -> Result<Option<Model>> {
+    let select = Entity::find()
+        .filter(Column::Mobile.eq(mobile))
+        .filter(tenant.condition(Column::TenantId))
+        .filter(not_deleted(Entity));
+    select_one(select, db).await
+}
+
+/// 免登录的找回密码：只更新密码（Java `updateUserPassword` 在未登录时没有操作人，操作日志也写不进去）。
+pub(crate) async fn update_password<C: ConnectionTrait>(
+    db: &C,
+    tenant: &TenantCtx,
+    id: i64,
+    encoded_password: &str,
+) -> Result<u64> {
+    Ok(Entity::update_many()
+        .col_expr(Column::Password, Expr::value(encoded_password))
+        .col_expr(
+            Column::UpdateTime,
+            Expr::value(yudao_framework::time::now()),
+        )
+        .filter(Column::Id.eq(id))
+        .filter(tenant.condition(Column::TenantId))
+        .filter(not_deleted(Entity))
+        .exec(db)
+        .await?
+        .rows_affected)
+}
+
 /// Java `AdminUserMapper#selectById`（租户内）。
 pub(crate) async fn select_by_id<C: ConnectionTrait>(
     db: &C,

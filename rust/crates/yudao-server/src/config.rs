@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use yudao_framework::push::PushConfig;
-use yudao_module_system::{CaptchaConfig, CaptchaMode, SystemConfig};
+use yudao_module_system::{CaptchaConfig, CaptchaMode, SmsCodeConfig, SystemConfig};
 
 /// 数据库连接串，必填，例如 `mysql://root:123456@127.0.0.1:3306/ruoyi-vue-pro`。
 pub const DATABASE_URL_ENV: &str = "YUDAO_DATABASE_URL";
@@ -26,6 +26,10 @@ pub const CAPTCHA_WATER_MARK_ENV: &str = "YUDAO_CAPTCHA_WATER_MARK";
 pub const CAPTCHA_FONT_ENV: &str = "YUDAO_CAPTCHA_FONT";
 /// 图片文字验证码的字体文件路径，默认用内置的 Noto Sans Bold 子集；配置后读不了则启动失败。
 pub const CAPTCHA_PICTURE_FONT_ENV: &str = "YUDAO_CAPTCHA_PICTURE_FONT";
+/// 短信验证码的最小值、最大值（含），对应 `yudao.sms-code.begin-code`、`end-code`；默认 `100000`、`999999`。
+/// 验证码长度取最大值的位数。
+pub const SMS_CODE_BEGIN_ENV: &str = "YUDAO_SMS_CODE_BEGIN";
+pub const SMS_CODE_END_ENV: &str = "YUDAO_SMS_CODE_END";
 
 /// 是否记录 API 访问日志 `true`/`false`，默认 `true`，对应 Java `yudao.access-log.enable`。
 pub const ACCESS_LOG_ENABLE_ENV: &str = "YUDAO_ACCESS_LOG_ENABLE";
@@ -79,6 +83,15 @@ fn bool_value(name: &'static str, default: bool) -> Result<bool, ConfigError> {
     }
 }
 
+fn u32_value(name: &'static str, default: u32) -> Result<u32, ConfigError> {
+    match optional(name) {
+        None => Ok(default),
+        Some(value) => value
+            .parse()
+            .map_err(|_| ConfigError::Invalid { name, value }),
+    }
+}
+
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         let database_url = required(DATABASE_URL_ENV)?;
@@ -100,9 +113,25 @@ impl Config {
         }
         captcha.font = optional(CAPTCHA_FONT_ENV).map(PathBuf::from);
         captcha.picture_font = optional(CAPTCHA_PICTURE_FONT_ENV).map(PathBuf::from);
+        let defaults = SmsCodeConfig::default();
+        let sms_code = SmsCodeConfig {
+            begin_code: u32_value(SMS_CODE_BEGIN_ENV, defaults.begin_code)?,
+            end_code: u32_value(SMS_CODE_END_ENV, defaults.end_code)?,
+            ..defaults
+        };
+        // 验证码列为 varchar(6)；最小值大于最大值时没有可取的值
+        if sms_code.end_code > 999_999 || sms_code.begin_code > sms_code.end_code {
+            return Err(ConfigError::Invalid {
+                name: SMS_CODE_END_ENV,
+                value: sms_code.end_code.to_string(),
+            });
+        }
         let system = SystemConfig {
             captcha_enable: bool_value(CAPTCHA_ENABLE_ENV, true)?,
             captcha,
+            sms_code,
+            sms_api_base_override: None,
+            social_api_base_override: None,
         };
         Ok(Self {
             database_url,

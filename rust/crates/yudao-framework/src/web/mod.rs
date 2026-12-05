@@ -6,12 +6,14 @@ mod client;
 mod page;
 mod params;
 mod response;
+mod text;
 mod validated;
 
 pub use client::{ClientInfo, RequestMeta};
 pub use page::{PageParam, PageResult, paginate, parse_date_time};
 pub use params::{RequestParams, ServletParams};
 pub use response::CommonResult;
+pub use text::TextBody;
 pub use validated::{ValidatedJson, ValidatedQuery, parse_json_body, validate};
 
 use axum::http::StatusCode;

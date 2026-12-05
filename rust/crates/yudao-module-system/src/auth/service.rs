@@ -2,22 +2,30 @@
 //!
 //! 登录流程不在事务内：每一步的登录日志立即落库，后续失败也保留（与 Java 一致）。
 
+use sea_orm::TransactionTrait;
 use yudao_framework::security::user_type;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::ClientInfo;
 use yudao_framework::{Error, Result};
 
-use super::dto::{AuthLoginReqVo, AuthLoginRespVo, AuthPermissionInfoRespVo, MenuVo, UserVo};
+use super::dto::{
+    AuthLoginReqVo, AuthLoginRespVo, AuthPermissionInfoRespVo, AuthResetPasswordReqVo,
+    AuthSmsLoginReqVo, AuthSmsSendReqVo, AuthSocialLoginReqVo, MenuVo, UserVo,
+};
 use crate::Ctx;
 use crate::entity::menu;
 use crate::enums::{common_status, login_log_type, login_result, menu_type};
 use crate::error_code::{
     AUTH_LOGIN_BAD_CREDENTIALS, AUTH_LOGIN_CAPTCHA_CODE_ERROR, AUTH_LOGIN_USER_DISABLED,
+    AUTH_MOBILE_NOT_EXISTS, AUTH_REGISTER_CAPTCHA_CODE_ERROR, AUTH_THIRD_LOGIN_NOT_BIND,
+    USER_MOBILE_NOT_EXISTS, USER_NOT_EXISTS,
 };
 use crate::logger::login_log::{self, LoginLogCreate};
 use crate::oauth2::client::CLIENT_ID_DEFAULT;
 use crate::oauth2::token;
 use crate::permission::service as permission;
+use crate::sms::code::{self as sms_code, scene};
+use crate::social::service as social;
 use crate::user;
 
 pub(super) struct AuthService<'a> {
@@ -120,11 +128,19 @@ impl<'a> AuthService<'a> {
             .await?;
             return Err(Error::service(AUTH_LOGIN_USER_DISABLED));
         }
-        if request.social_type.is_some() {
-            // 社交账号绑定属于社交登录模块（第 D 批），未实现前明确拒绝，不静默忽略
-            return Err(Error::service(
-                yudao_framework::error::global::NOT_IMPLEMENTED,
-            ));
+        if let Some(social_type) = request.social_type {
+            // 登录时绑定社交用户：此时没有登录用户，绑定记录的创建者为空（与 Java 一致）
+            social::bind_social_user(
+                self.ctx,
+                &self.tenant,
+                user.id,
+                user_type::ADMIN,
+                social_type,
+                request.social_code.as_deref().unwrap_or_default(),
+                request.social_state.as_deref().unwrap_or_default(),
+                None,
+            )
+            .await?;
         }
 
         self.log(
@@ -143,6 +159,169 @@ impl<'a> AuthService<'a> {
         )
         .await?;
         Ok(token.into())
+    }
+
+    /// Java `getAuthorizeUrl`（`social-auth-redirect`）：管理员类型的社交客户端。
+    pub(super) async fn social_authorize_url(
+        &self,
+        social_type: i32,
+        redirect_uri: String,
+    ) -> Result<String> {
+        social::get_authorize_url(
+            self.ctx,
+            &self.tenant,
+            social_type,
+            user_type::ADMIN,
+            redirect_uri,
+        )
+        .await
+    }
+
+    /// Java `socialLogin`：授权码换取（或复用）社交用户 → 绑定的管理员 → 状态 → 记录日志并创建令牌。
+    /// 登录日志的账号字段记用户名。
+    pub(super) async fn social_login(
+        &self,
+        request: AuthSocialLoginReqVo,
+    ) -> Result<AuthLoginRespVo> {
+        let social_user = social::get_social_user_by_code(
+            self.ctx,
+            &self.tenant,
+            user_type::ADMIN,
+            request.r#type.unwrap_or_default(),
+            request.code.as_deref().unwrap_or_default(),
+            request.state.as_deref().unwrap_or_default(),
+        )
+        .await?;
+        let Some(user_id) = social_user.user_id else {
+            return Err(Error::service(AUTH_THIRD_LOGIN_NOT_BIND));
+        };
+        let user = user::repo::select_by_id(&self.ctx.db, &self.tenant, user_id)
+            .await?
+            .ok_or_else(|| Error::service(USER_NOT_EXISTS))?;
+        if user.status == common_status::DISABLE {
+            self.log(
+                Some(user.id),
+                &user.username,
+                login_log_type::LOGIN_SOCIAL,
+                login_result::USER_DISABLED,
+            )
+            .await?;
+            return Err(Error::service(AUTH_LOGIN_USER_DISABLED));
+        }
+        self.log(
+            Some(user.id),
+            &user.username,
+            login_log_type::LOGIN_SOCIAL,
+            login_result::SUCCESS,
+        )
+        .await?;
+        let token = token::create_access_token(
+            self.ctx,
+            &self.tenant,
+            user.id,
+            user_type::ADMIN,
+            CLIENT_ID_DEFAULT,
+        )
+        .await?;
+        Ok(token.into())
+    }
+
+    /// Java `sendSmsCode`：找回密码场景先校验图形验证码（开启时）；手机号须属于本租户的管理员。
+    pub(super) async fn send_sms_code(&self, request: AuthSmsSendReqVo) -> Result<()> {
+        let scene = request.scene.unwrap_or_default();
+        if scene == scene::ADMIN_MEMBER_RESET_PASSWORD && self.ctx.config.captcha_enable {
+            let captcha = request.captcha_verification.as_deref().unwrap_or_default();
+            if captcha.is_empty() {
+                return Err(Error::invalid_param("验证码不能为空"));
+            }
+            if let Err(message) =
+                yudao_framework::captcha::verification(&self.ctx.redis, captcha).await?
+            {
+                return Err(Error::service_args(
+                    AUTH_REGISTER_CAPTCHA_CODE_ERROR,
+                    &[&message],
+                ));
+            }
+        }
+        let mobile = request.mobile.as_deref().unwrap_or_default();
+        if user::repo::select_by_mobile(&self.ctx.db, &self.tenant, mobile)
+            .await?
+            .is_none()
+        {
+            return Err(Error::service(AUTH_MOBILE_NOT_EXISTS));
+        }
+        sms_code::send_sms_code(self.ctx, mobile, scene, &self.client.ip).await
+    }
+
+    /// Java `smsLogin`：先使用验证码，再按手机号取用户；禁用用户记录失败日志并拒绝（Java
+    /// `createTokenAfterLoginSuccess` 统一校验）。登录日志的账号字段记手机号。
+    pub(super) async fn sms_login(&self, request: AuthSmsLoginReqVo) -> Result<AuthLoginRespVo> {
+        let mobile = request.mobile.as_deref().unwrap_or_default();
+        let code = request.code.as_deref().unwrap_or_default();
+        sms_code::use_sms_code(
+            self.ctx,
+            mobile,
+            scene::ADMIN_MEMBER_LOGIN,
+            code,
+            &self.client.ip,
+        )
+        .await?;
+        let user = user::repo::select_by_mobile(&self.ctx.db, &self.tenant, mobile)
+            .await?
+            .ok_or_else(|| Error::service(USER_NOT_EXISTS))?;
+        if user.status == common_status::DISABLE {
+            self.log(
+                Some(user.id),
+                mobile,
+                login_log_type::LOGIN_MOBILE,
+                login_result::USER_DISABLED,
+            )
+            .await?;
+            return Err(Error::service(AUTH_LOGIN_USER_DISABLED));
+        }
+        self.log(
+            Some(user.id),
+            mobile,
+            login_log_type::LOGIN_MOBILE,
+            login_result::SUCCESS,
+        )
+        .await?;
+        let token = token::create_access_token(
+            self.ctx,
+            &self.tenant,
+            user.id,
+            user_type::ADMIN,
+            CLIENT_ID_DEFAULT,
+        )
+        .await?;
+        Ok(token.into())
+    }
+
+    /// Java `resetPassword`（`@Transactional`）：手机号须属于本租户的管理员，使用验证码后改密码（不吊销
+    /// 已有令牌，同 Java）。验证码认领与改密码在同一事务：用户在此期间被删除（更新 0 行，Java
+    /// `validateUserExists` 报用户不存在）或写库失败时整体回滚，验证码仍可再用。
+    pub(super) async fn reset_password(&self, request: AuthResetPasswordReqVo) -> Result<()> {
+        let mobile = request.mobile.as_deref().unwrap_or_default();
+        let user = user::repo::select_by_mobile(&self.ctx.db, &self.tenant, mobile)
+            .await?
+            .ok_or_else(|| Error::service(USER_MOBILE_NOT_EXISTS))?;
+        let encoded =
+            user::service::encode_password(request.password.as_deref().unwrap_or_default())?;
+        let txn = self.ctx.db.begin().await?;
+        sms_code::use_sms_code_in(
+            self.ctx,
+            &txn,
+            mobile,
+            scene::ADMIN_MEMBER_RESET_PASSWORD,
+            request.code.as_deref().unwrap_or_default(),
+            &self.client.ip,
+        )
+        .await?;
+        if user::repo::update_password(&txn, &self.tenant, user.id, &encoded).await? == 0 {
+            return Err(Error::service(USER_NOT_EXISTS));
+        }
+        txn.commit().await?;
+        Ok(())
     }
 
     /// Java `logout`：令牌不存在时什么都不做；存在时删除令牌并记录登出日志。

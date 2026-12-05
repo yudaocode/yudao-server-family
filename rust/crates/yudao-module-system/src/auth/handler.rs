@@ -3,12 +3,19 @@ use axum::extract::State;
 use axum::http::{HeaderMap, Uri};
 use axum::routing::{get, post};
 use yudao_framework::Result;
+use yudao_framework::apilog::with_sanitize_keys;
 use yudao_framework::security::{Access, LoginUser, TenantContext, bearer_token};
-use yudao_framework::web::{ClientInfo, CommonResult, ServletParams, ValidatedJson};
+use yudao_framework::web::{ClientInfo, CommonResult, RequestParams, ServletParams, ValidatedJson};
 
-use super::dto::{AuthLoginReqVo, AuthLoginRespVo, AuthPermissionInfoRespVo};
+use super::dto::{
+    AuthLoginReqVo, AuthLoginRespVo, AuthPermissionInfoRespVo, AuthResetPasswordReqVo,
+    AuthSmsLoginReqVo, AuthSmsSendReqVo, AuthSocialLoginReqVo,
+};
 use super::service::AuthService;
 use crate::Ctx;
+
+/// 认证接口的访问、错误日志另外删除的字段：短信验证码、社交授权码（Java 原样记录）。
+const AUTH_LOG_SANITIZE_KEYS: &[&str] = &["code", "socialCode"];
 
 /// Java `AuthController`：类上没有 `@TenantIgnore`，免登录接口也要求租户。
 pub(crate) fn admin_router() -> Router<Ctx> {
@@ -16,8 +23,17 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         Router::new()
             .route("/system/auth/login", post(login))
             .route("/system/auth/logout", post(logout))
-            .route("/system/auth/refresh-token", post(refresh_token)),
+            .route("/system/auth/refresh-token", post(refresh_token))
+            .route("/system/auth/sms-login", post(sms_login))
+            .route("/system/auth/send-sms-code", post(send_sms_code))
+            .route("/system/auth/reset-password", post(reset_password))
+            .route(
+                "/system/auth/social-auth-redirect",
+                get(social_auth_redirect),
+            )
+            .route("/system/auth/social-login", post(social_login)),
     );
+    let permit_all = with_sanitize_keys(permit_all, AUTH_LOG_SANITIZE_KEYS);
     let authenticated = Access::AUTHENTICATED
         .apply(Router::new().route("/system/auth/get-permission-info", get(get_permission_info)));
     permit_all.merge(authenticated)
@@ -92,6 +108,123 @@ async fn refresh_token(
     Ok(CommonResult::success(Some(response)))
 }
 
+/// 使用短信验证码登录。Java：`AuthController#smsLogin`，`@PermitAll`。
+#[utoipa::path(
+    post,
+    path = "/admin-api/system/auth/sms-login",
+    tag = "管理后台 - 认证",
+    summary = "使用短信验证码登录",
+    request_body = AuthSmsLoginReqVo,
+    responses((status = 200, description = "CommonResult<AuthLoginRespVO>"))
+)]
+async fn sms_login(
+    State(ctx): State<Ctx>,
+    tenant: TenantContext,
+    client: ClientInfo,
+    ValidatedJson(request): ValidatedJson<AuthSmsLoginReqVo>,
+) -> Result<CommonResult<AuthLoginRespVo>> {
+    let tenant = tenant.scope()?;
+    let response = AuthService::new(&ctx, tenant, &client)
+        .sms_login(request)
+        .await?;
+    Ok(CommonResult::success(Some(response)))
+}
+
+/// 发送手机验证码。Java：`AuthController#sendLoginSmsCode`，`@PermitAll`。
+#[utoipa::path(
+    post,
+    path = "/admin-api/system/auth/send-sms-code",
+    tag = "管理后台 - 认证",
+    summary = "发送手机验证码",
+    request_body = AuthSmsSendReqVo,
+    responses((status = 200, description = "CommonResult<Boolean>"))
+)]
+async fn send_sms_code(
+    State(ctx): State<Ctx>,
+    tenant: TenantContext,
+    client: ClientInfo,
+    ValidatedJson(request): ValidatedJson<AuthSmsSendReqVo>,
+) -> Result<CommonResult<bool>> {
+    let tenant = tenant.scope()?;
+    AuthService::new(&ctx, tenant, &client)
+        .send_sms_code(request)
+        .await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+/// 重置密码。Java：`AuthController#resetPassword`，`@PermitAll`。
+#[utoipa::path(
+    post,
+    path = "/admin-api/system/auth/reset-password",
+    tag = "管理后台 - 认证",
+    summary = "重置密码",
+    request_body = AuthResetPasswordReqVo,
+    responses((status = 200, description = "CommonResult<Boolean>"))
+)]
+async fn reset_password(
+    State(ctx): State<Ctx>,
+    tenant: TenantContext,
+    client: ClientInfo,
+    ValidatedJson(request): ValidatedJson<AuthResetPasswordReqVo>,
+) -> Result<CommonResult<bool>> {
+    let tenant = tenant.scope()?;
+    AuthService::new(&ctx, tenant, &client)
+        .reset_password(request)
+        .await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+/// 社交授权的跳转地址。`type`、`redirectUri` 都必填（`@RequestParam`）。Java：`AuthController#socialLogin`，
+/// `@PermitAll`。
+#[utoipa::path(
+    get,
+    path = "/admin-api/system/auth/social-auth-redirect",
+    tag = "管理后台 - 认证",
+    summary = "社交授权的跳转",
+    params(
+        ("type" = i32, Query, description = "社交类型"),
+        ("redirectUri" = String, Query, description = "回调路径")
+    ),
+    responses((status = 200, description = "CommonResult<String>"))
+)]
+async fn social_auth_redirect(
+    State(ctx): State<Ctx>,
+    tenant: TenantContext,
+    client: ClientInfo,
+    params: RequestParams,
+) -> Result<CommonResult<String>> {
+    // `Integer` 溢出时 Java 报参数类型错误；这里按未知平台处理（「社交平台未开启」）
+    let social_type = i32::try_from(params.required_long("type")?).unwrap_or(i32::MIN);
+    let redirect_uri = params.required("redirectUri")?;
+    let tenant = tenant.scope()?;
+    let url = AuthService::new(&ctx, tenant, &client)
+        .social_authorize_url(social_type, redirect_uri)
+        .await?;
+    Ok(CommonResult::success(Some(url)))
+}
+
+/// 社交快捷登录，使用 code 授权码。Java：`AuthController#socialQuickLogin`，`@PermitAll`。
+#[utoipa::path(
+    post,
+    path = "/admin-api/system/auth/social-login",
+    tag = "管理后台 - 认证",
+    summary = "社交快捷登录，使用 code 授权码",
+    request_body = AuthSocialLoginReqVo,
+    responses((status = 200, description = "CommonResult<AuthLoginRespVO>"))
+)]
+async fn social_login(
+    State(ctx): State<Ctx>,
+    tenant: TenantContext,
+    client: ClientInfo,
+    ValidatedJson(request): ValidatedJson<AuthSocialLoginReqVo>,
+) -> Result<CommonResult<AuthLoginRespVo>> {
+    let tenant = tenant.scope()?;
+    let response = AuthService::new(&ctx, tenant, &client)
+        .social_login(request)
+        .await?;
+    Ok(CommonResult::success(Some(response)))
+}
+
 /// 获取登录用户的权限信息。用户不存在时 `data` 为 `null`。Java：`AuthController#getPermissionInfo`。
 #[utoipa::path(
     get,
@@ -122,6 +255,11 @@ mod tests {
         super::login,
         super::logout,
         super::refresh_token,
+        super::sms_login,
+        super::send_sms_code,
+        super::reset_password,
+        super::social_auth_redirect,
+        super::social_login,
         super::get_permission_info
     ))]
     struct ApiDoc;
@@ -133,6 +271,11 @@ mod tests {
             ("/admin-api/system/auth/login", "post"),
             ("/admin-api/system/auth/logout", "post"),
             ("/admin-api/system/auth/refresh-token", "post"),
+            ("/admin-api/system/auth/sms-login", "post"),
+            ("/admin-api/system/auth/send-sms-code", "post"),
+            ("/admin-api/system/auth/reset-password", "post"),
+            ("/admin-api/system/auth/social-auth-redirect", "get"),
+            ("/admin-api/system/auth/social-login", "post"),
             ("/admin-api/system/auth/get-permission-info", "get"),
         ] {
             let item = openapi["paths"][path].as_object().unwrap();

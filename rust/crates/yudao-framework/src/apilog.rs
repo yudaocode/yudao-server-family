@@ -13,10 +13,12 @@
 //! - 错误日志的异常类名、文件、方法、行号和堆栈取不到，写错误类型名和错误链。
 //! - 处理器之前就被拒绝的请求（未登录、无权限）没有读请求体，日志 `body` 为 null；Java
 //!   `CacheRequestBodyFilter` 先缓存了全部正文。
+//! - 认证接口用 [`with_sanitize_keys`] 追加删除一次性验证码、社交授权码等字段，Java 原样记录。
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::Method;
@@ -96,6 +98,26 @@ pub fn with_operate_type<S: Clone + Send + Sync + 'static>(
         response
             .extensions_mut()
             .insert(AccessLogOperateType(operate_type));
+        response
+    }))
+}
+
+/// 响应扩展：本接口在访问日志与错误日志里额外删除的参数名（查询参数与 JSON 请求体，递归）。
+#[derive(Debug, Clone, Copy)]
+pub struct AccessLogSanitizeKeys(pub &'static [&'static str]);
+
+/// 给一组路由追加脱敏字段：认证用的一次性验证码、授权码等只在这些接口上有凭据含义，
+/// 不能加到全局的 [`SANITIZE_KEYS`]（`code` 在别的接口是业务编码）。Java 没有对应配置，会原样记录。
+///
+/// 在 [`crate::security::Access::apply`] 之后调用，使登录、租户校验拒绝的请求同样脱敏。
+pub fn with_sanitize_keys<S: Clone + Send + Sync + 'static>(
+    router: Router<S>,
+    keys: &'static [&'static str],
+) -> Router<S> {
+    router.route_layer(map_response(move |mut response: Response| async move {
+        response
+            .extensions_mut()
+            .insert(AccessLogSanitizeKeys(keys));
         response
     }))
 }
@@ -205,11 +227,28 @@ fn sanitize(value: &mut Value) {
 /// 查询参数是否要脱敏：按框架取参语义（[`crate::web::RequestParams`] 在 `name` 缺失时回退读取
 /// `name[]`，日期区间读取 `name[0]`、`name[1]`），去掉末尾的方括号下标后与脱敏字段比较。
 fn is_sensitive_param(key: &str) -> bool {
+    SANITIZE_KEYS.contains(&param_name(key))
+}
+
+/// 去掉末尾的方括号下标：`code[]`、`code[0]` → `code`。
+fn param_name(key: &str) -> &str {
     let mut name = key;
     while let Some(open) = name.strip_suffix(']').and_then(|inner| inner.rfind('[')) {
         name = &name[..open];
     }
-    SANITIZE_KEYS.contains(&name)
+    name
+}
+
+/// 递归删除路由追加的脱敏字段（键名按 [`param_name`] 比较）。
+fn sanitize_extra(value: &mut Value, keys: &[&str]) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, _| !keys.contains(&param_name(key)));
+            map.values_mut().for_each(|item| sanitize_extra(item, keys));
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| sanitize_extra(item, keys)),
+        _ => {}
+    }
 }
 
 fn query_map(query: &str) -> Option<Value> {
@@ -325,7 +364,13 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
         (Request::from_parts(parts, body), None)
     };
     let response = next.run(request).await;
-    let body = captured_json(capture);
+    let mut query = query;
+    let mut body = captured_json(capture);
+    if let Some(AccessLogSanitizeKeys(keys)) = response.extensions().get().copied() {
+        for value in [&mut query, &mut body].into_iter().flatten() {
+            sanitize_extra(value, keys);
+        }
+    }
     let access_enable =
         state.access_enable && response.extensions().get::<AccessLogDisabled>().is_none();
     let user = response.extensions().get::<LoginUser>().cloned();
@@ -498,6 +543,73 @@ mod tests {
                 "{log}"
             );
         }
+    }
+
+    /// 路由追加的脱敏字段：本组路由的查询参数（含别名）与 JSON 请求体（递归）都删掉，
+    /// 外层拒绝的请求同样生效；其它路由的同名字段照常记录。
+    #[tokio::test]
+    async fn route_sanitize_keys_apply_only_to_their_routes() {
+        use axum::response::IntoResponse;
+        use axum::routing::post;
+        use tower::ServiceExt;
+
+        const CODE: &str = "fixture-one-time-code";
+        let collected = Collected::default();
+        let state = ApiLog::new(collected.clone(), true, "test");
+        let guarded = Router::new()
+            .route(
+                "/admin-api/auth/sms",
+                post(|body: String| async move { body }),
+            )
+            .route(
+                "/admin-api/auth/denied",
+                post(|body: String| async move { body }),
+            )
+            .route_layer(axum::middleware::from_fn(
+                |request: Request, next: Next| async move {
+                    if request.uri().path().ends_with("/denied") {
+                        return axum::http::StatusCode::FORBIDDEN.into_response();
+                    }
+                    next.run(request).await
+                },
+            ));
+        let app = with_sanitize_keys(guarded, &["code"])
+            .route(
+                "/admin-api/dict/get",
+                post(|body: String| async move { body }),
+            )
+            .layer(axum::middleware::from_fn_with_state(state, api_log));
+        for uri in [
+            format!("/admin-api/auth/sms?code[]={CODE}&mobile=1"),
+            format!("/admin-api/auth/denied?code={CODE}"),
+            "/admin-api/dict/get".to_string(),
+        ] {
+            let body =
+                format!(r#"{{"mobile":"1","code":"{CODE}","nested":[{{"code":"{CODE}"}}]}}"#);
+            app.clone()
+                .oneshot(
+                    Request::post(uri)
+                        .header(CONTENT_TYPE, "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+        }
+        for _ in 0..50 {
+            if collected.0.lock().unwrap().len() == 3 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let stored = collected.0.lock().unwrap().clone();
+        assert_eq!(stored.len(), 3, "{stored:?}");
+        let with_code: Vec<_> = stored.iter().filter(|log| log.contains(CODE)).collect();
+        assert_eq!(with_code.len(), 1, "{stored:?}");
+        assert!(stored.iter().any(|log| log.contains(r#"\"mobile\":\"1\""#)));
+        let mut value = json!({"code": 1, "code[0]": 2, "list": [{"code": 3, "x": 4}], "codex": 5});
+        sanitize_extra(&mut value, &["code"]);
+        assert_eq!(value, json!({"list": [{"x": 4}], "codex": 5}));
     }
 
     #[test]

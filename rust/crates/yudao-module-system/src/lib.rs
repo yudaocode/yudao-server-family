@@ -12,8 +12,12 @@
 //! - `system_notify_template`：Java `NotifyTemplateDO` 标注 `@TenantIgnore`。
 //! - `system_mail_account`、`system_mail_template`、`system_mail_log`：Java `MailAccountDO`、
 //!   `MailTemplateDO`、`MailLogDO` 标注 `@TenantIgnore`，表本身没有 `tenant_id` 列。
+//! - `system_sms_channel`、`system_sms_template`、`system_sms_log`：Java `SmsChannelDO`、`SmsTemplateDO`、
+//!   `SmsLogDO` 标注 `@TenantIgnore`，表本身没有 `tenant_id` 列。
+//! - `system_sms_code`：Java `SmsCodeDO` 标注 `@TenantIgnore`；表有 `tenant_id` 列（默认 0），不读写。
 //!
-//! `system_post`、`system_user_post`、`system_user_role` 继承 `BaseDO` 但没有 `@TenantIgnore`，
+//! `system_post`、`system_user_post`、`system_user_role`、`system_social_user`、`system_social_user_bind`
+//! 继承 `BaseDO` 但没有 `@TenantIgnore`，
 //! Java 租户拦截器照样按 `tenant_id` 过滤，这里同样按租户隔离。
 //!
 //! 其余带 `tenant_id` 列的表（Java `TenantBaseDO`）由各 repo 显式加租户条件，见各 repo 文档。
@@ -34,11 +38,14 @@ mod notify;
 mod oauth2;
 mod permission;
 mod security_backend;
+mod sms;
+mod social;
 mod support;
 mod tenant;
 mod user;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use sea_orm::DatabaseConnection;
@@ -55,6 +62,14 @@ pub struct SystemConfig {
     pub captcha_enable: bool,
     /// 验证码生成与校验，对应 `aj.captcha.*`。
     pub captcha: CaptchaConfig,
+    /// 短信验证码，对应 `yudao.sms-code.*`。
+    pub sms_code: SmsCodeConfig,
+    /// 仅供测试：短信渠道的请求全部改发到这个基地址（如 `http://127.0.0.1:8080`），路径、查询串、
+    /// 请求头与签名不变。server 不从环境变量读取。
+    pub sms_api_base_override: Option<String>,
+    /// 仅供测试：社交平台（钉钉、企业微信、微信）的服务端请求全部改发到这个基地址，路径与查询串不变，`Host` 头保留
+    /// 原域名。server 不从环境变量读取。
+    pub social_api_base_override: Option<String>,
 }
 
 impl Default for SystemConfig {
@@ -62,6 +77,48 @@ impl Default for SystemConfig {
         Self {
             captcha_enable: true,
             captcha: CaptchaConfig::default(),
+            sms_code: SmsCodeConfig::default(),
+            sms_api_base_override: None,
+            social_api_base_override: None,
+        }
+    }
+}
+
+/// 短信验证码配置，对应 Java `SmsCodeProperties`（`yudao.sms-code.*`）。
+///
+/// 时间与次数的默认值取 Java `application.yaml` 与 `SmsCodeProperties` 的默认值。验证码范围默认
+/// `100000`–`999999`（6 位随机数）：Java `application.yaml` 为方便测试配成固定的 `9999`，不作为默认值。
+#[derive(Debug, Clone)]
+pub struct SmsCodeConfig {
+    /// 过期时间，`expire-times`（10 分钟）。
+    pub expire_times: Duration,
+    /// 同一手机号、同一场景的发送间隔，`send-frequency`（1 分钟）。
+    pub send_frequency: Duration,
+    /// 每个手机号每日发送上限，`send-maximum-quantity-per-day`（10）。
+    pub send_maximum_quantity_per_day: i32,
+    /// 每个 IP 每日发送上限，`send-maximum-quantity-per-ip-per-day`（20）。
+    pub send_maximum_quantity_per_ip_per_day: i32,
+    /// 每个 IP 每小时发送上限，`send-maximum-quantity-per-ip-per-hour`（10）。
+    pub send_maximum_quantity_per_ip_per_hour: i32,
+    /// 每条验证码允许的错误次数，`validate-maximum-quantity`（5）。
+    pub validate_maximum_quantity: i32,
+    /// 验证码最小值（含），`begin-code`。
+    pub begin_code: u32,
+    /// 验证码最大值（含），`end-code`；位数决定验证码长度（左补 0）。
+    pub end_code: u32,
+}
+
+impl Default for SmsCodeConfig {
+    fn default() -> Self {
+        Self {
+            expire_times: Duration::from_secs(10 * 60),
+            send_frequency: Duration::from_secs(60),
+            send_maximum_quantity_per_day: 10,
+            send_maximum_quantity_per_ip_per_day: 20,
+            send_maximum_quantity_per_ip_per_hour: 10,
+            validate_maximum_quantity: 5,
+            begin_code: 100_000,
+            end_code: 999_999,
         }
     }
 }
@@ -78,6 +135,10 @@ pub struct Ctx {
     pub(crate) captcha: Arc<yudao_framework::captcha::CaptchaAssets>,
     /// WebSocket / SSE 推送（公告推送用）。默认只开 WebSocket，server 用 [`Ctx::with_push`] 换成共享实例。
     pub(crate) push: PushHub,
+    /// 短信渠道的 HTTP 客户端。
+    pub(crate) sms_http: sms::SmsHttp,
+    /// 社交平台的 HTTP 客户端。
+    pub(crate) social_http: social::SocialHttp,
 }
 
 impl Ctx {
@@ -95,12 +156,20 @@ impl Ctx {
         let captcha = Arc::new(yudao_framework::captcha::CaptchaAssets::load(
             &config.captcha,
         )?);
+        let sms_http = sms::SmsHttp::new()
+            .map_err(yudao_framework::Error::internal)?
+            .with_base_override(config.sms_api_base_override.clone());
+        let social_http = social::SocialHttp::new()
+            .map_err(yudao_framework::Error::internal)?
+            .with_base_override(config.social_api_base_override.clone());
         Ok(Self {
             db,
             redis,
             config: Arc::new(config),
             captcha,
             push: PushHub::new(PushConfig::default(), Vec::new()),
+            sms_http,
+            social_http,
         })
     }
 
@@ -131,6 +200,8 @@ pub fn admin_router(ctx: Ctx) -> Router {
         .merge(notice::admin_router())
         .merge(notify::admin_router())
         .merge(mail::admin_router())
+        .merge(sms::admin_router())
+        .merge(social::admin_router())
         .with_state(ctx)
 }
 
@@ -171,5 +242,12 @@ pub fn required_tables() -> Vec<TableColumns> {
         TableColumns::of(mail_account::Entity).with_soft_delete(),
         TableColumns::of(mail_template::Entity).with_soft_delete(),
         TableColumns::of(mail_log::Entity).with_soft_delete(),
+        TableColumns::of(sms_channel::Entity).with_soft_delete(),
+        TableColumns::of(sms_template::Entity).with_soft_delete(),
+        TableColumns::of(sms_log::Entity).with_soft_delete(),
+        TableColumns::of(sms_code::Entity).with_soft_delete(),
+        TableColumns::of(social_client::Entity).with_soft_delete(),
+        TableColumns::of(social_user::Entity).with_soft_delete(),
+        TableColumns::of(social_user_bind::Entity).with_soft_delete(),
     ]
 }

@@ -1,0 +1,41 @@
+//! `system_sms_log`，对应 Java `SmsLogDO`（`@TenantIgnore`，表没有 `tenant_id`）。
+
+use sea_orm::entity::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+#[sea_orm(table_name = "system_sms_log")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i64,
+    pub channel_id: i64,
+    pub channel_code: String,
+    pub template_id: i64,
+    pub template_code: String,
+    pub template_type: i16,
+    pub template_content: String,
+    /// JSON 对象
+    pub template_params: String,
+    pub api_template_id: String,
+    pub mobile: String,
+    pub user_id: Option<i64>,
+    pub user_type: Option<i16>,
+    pub send_status: i16,
+    pub send_time: Option<DateTime>,
+    pub api_send_code: Option<String>,
+    pub api_send_msg: Option<String>,
+    pub api_request_id: Option<String>,
+    pub api_serial_no: Option<String>,
+    pub receive_status: i16,
+    pub receive_time: Option<DateTime>,
+    pub api_receive_code: Option<String>,
+    pub api_receive_msg: Option<String>,
+    pub creator: Option<String>,
+    pub create_time: DateTime,
+    pub updater: Option<String>,
+    pub update_time: DateTime,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}

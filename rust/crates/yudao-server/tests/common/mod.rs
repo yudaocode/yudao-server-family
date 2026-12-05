@@ -335,6 +335,9 @@ impl Fixture {
                 "infra_api_error_log",
                 "system_notice",
                 "system_notify_message",
+                "system_social_client",
+                "system_social_user",
+                "system_social_user_bind",
             ] {
                 execute(
                     db,

@@ -6,9 +6,10 @@ use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
 use yudao_framework::json::JsonLong;
 use yudao_framework::time::JsonDateTime;
-use yudao_framework::validation::{Violations, in_enum, length, not_empty, pattern};
+use yudao_framework::validation::{Violations, in_enum, length, mobile, not_empty, pattern};
 
 use crate::entity::{menu, oauth2_access_token, user};
+use crate::sms::code::scene;
 
 /// Java `SocialTypeEnum` 的取值。
 const SOCIAL_TYPES: [i32; 9] = [10, 20, 30, 31, 32, 34, 40, 50, 60];
@@ -59,6 +60,101 @@ impl Validate for AuthLoginReqVo {
                 "socialState",
                 self.social_type.is_none() || not_empty(self.social_state.as_deref()),
                 "授权 state 不能为空",
+            );
+        violations.finish()
+    }
+}
+
+/// Java `AuthSocialLoginReqVO`。含授权码，不派生 `Debug`。
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AuthSocialLoginReqVo {
+    pub r#type: Option<i32>,
+    pub code: Option<String>,
+    pub state: Option<String>,
+}
+
+impl Validate for AuthSocialLoginReqVo {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mut violations = Violations::new();
+        if let Err(message) = in_enum(self.r#type, &SOCIAL_TYPES) {
+            violations.check("type", false, message);
+        }
+        violations
+            .check("type", self.r#type.is_some(), "社交平台的类型不能为空")
+            .check("code", not_empty(self.code.as_deref()), "授权码不能为空")
+            .check("state", not_empty(self.state.as_deref()), "state 不能为空");
+        violations.finish()
+    }
+}
+
+/// Java `AuthSmsSendReqVO`（继承 `CaptchaVerificationReqVO`：重置密码场景且验证码开启时由 service 校验）。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AuthSmsSendReqVo {
+    pub mobile: Option<String>,
+    pub scene: Option<i32>,
+    pub captcha_verification: Option<String>,
+}
+
+impl Validate for AuthSmsSendReqVo {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mobile_value = self.mobile.as_deref();
+        let mut violations = Violations::new();
+        violations
+            .check("mobile", not_empty(mobile_value), "手机号不能为空")
+            .check("mobile", mobile(mobile_value), "手机号格式不正确")
+            .check("scene", self.scene.is_some(), "发送场景不能为空");
+        if let Err(message) = in_enum(self.scene, &scene::ALL) {
+            violations.check("scene", false, message);
+        }
+        violations.finish()
+    }
+}
+
+/// Java `AuthSmsLoginReqVO`。含验证码，不派生 `Debug`。
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AuthSmsLoginReqVo {
+    pub mobile: Option<String>,
+    pub code: Option<String>,
+}
+
+impl Validate for AuthSmsLoginReqVo {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mobile_value = self.mobile.as_deref();
+        let mut violations = Violations::new();
+        violations
+            .check("mobile", not_empty(mobile_value), "手机号不能为空")
+            .check("mobile", mobile(mobile_value), "手机号格式不正确")
+            .check("code", not_empty(self.code.as_deref()), "验证码不能为空");
+        violations.finish()
+    }
+}
+
+/// Java `AuthResetPasswordReqVO`。含密码与验证码，不派生 `Debug`。
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AuthResetPasswordReqVo {
+    pub password: Option<String>,
+    pub mobile: Option<String>,
+    pub code: Option<String>,
+}
+
+impl Validate for AuthResetPasswordReqVo {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let password = self.password.as_deref();
+        let mobile_value = self.mobile.as_deref();
+        let mut violations = Violations::new();
+        violations
+            .check("password", not_empty(password), "密码不能为空")
+            .check("password", length(password, 4, 16), "密码长度为 4-16 位")
+            .check("mobile", not_empty(mobile_value), "手机号不能为空")
+            .check("mobile", mobile(mobile_value), "手机号格式不正确")
+            .check(
+                "code",
+                not_empty(self.code.as_deref()),
+                "手机手机短信验证码不能为空",
             );
         violations.finish()
     }

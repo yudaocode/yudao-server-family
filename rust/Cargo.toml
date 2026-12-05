@@ -25,6 +25,7 @@ croner = "5"
 form_urlencoded = "1.2.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
+hmac = "0.13"
 infer = "0.19"
 lettre = { version = "0.11.25", default-features = false, features = ["smtp-transport", "builder", "tokio1", "tokio1-rustls", "rustls-native-certs", "ring"] }
 mime_guess = "2"
@@ -45,6 +46,7 @@ suppaftp = { version = "13.1.0", default-features = false, features = ["tokio"] 
 url = "2.5.9"
 serde_path_to_error = "0.1"
 serde_urlencoded = "0.7.1"
+sha1 = "0.11"
 sha2 = "0.11"
 uuid = { version = "1.29.3", features = ["v4"] }
 validator = { version = "0.21.0", features = ["derive"] }
