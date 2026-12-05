@@ -1,6 +1,6 @@
 """P0 源码评审后补的真实库回归（主实例）：普通角色与两个租户的权限、刷新令牌在锁内判过期、停用或删除用户的刷新、
-刷新令牌当访问令牌用、Servlet 表单参数取令牌、重复用户名、未匹配路由的租户守卫、登录日志的审计字段与 IP 列宽、
-经登录接口的 JSON 标量与 UTF-16 长度。
+刷新令牌当访问令牌用、Servlet 表单与 multipart 文本字段取令牌、重复用户名、未匹配路由的租户守卫（含尾斜杠与非 API
+路径的切换租户校验）、登录日志与令牌行的审计字段、IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度。
 
 断言来源（Java 基线 9be291b8）：PermissionServiceImpl#hasAnyPermissions（不看菜单状态）、AuthController#getPermissionInfo
 （filterDisableMenus）、OAuth2TokenServiceImpl#refreshAccessToken / checkAccessToken（getAccessToken 回退刷新令牌）、
@@ -41,6 +41,33 @@ def token_rows(refresh_token):
         f"WHERE refresh_token = {sql_string(refresh_token)} UNION ALL "
         "SELECT 'access', CAST(deleted AS SIGNED) FROM system_oauth2_access_token "
         f"WHERE refresh_token = {sql_string(refresh_token)} ORDER BY 1;")
+
+
+def token_deleted(access_token):
+    return run_sql("SELECT CAST(deleted AS SIGNED) FROM system_oauth2_access_token "
+                   f"WHERE access_token = {sql_string(access_token)};")
+
+
+def token_audit(issued):
+    """登录返回的访问令牌、刷新令牌两行的 (类型, creator, updater)。"""
+    return run_sql(
+        "SELECT 'access', creator, updater FROM system_oauth2_access_token "
+        f"WHERE access_token = {sql_string(issued['accessToken'])} UNION ALL "
+        "SELECT 'refresh', creator, updater FROM system_oauth2_refresh_token "
+        f"WHERE refresh_token = {sql_string(issued['refreshToken'])} ORDER BY 1;")
+
+
+def multipart_body(parts):
+    """parts 为 (名称, 文件名或 None, 值)；返回 (Content-Type, 字节)。"""
+    boundary = "e2e" + secrets.token_hex(8)
+    chunks = []
+    for name, filename, value in parts:
+        disposition = f'form-data; name="{name}"'
+        if filename is not None:
+            disposition += f'; filename="{filename}"'
+        chunks.append(f"--{boundary}\r\nContent-Disposition: {disposition}\r\n\r\n{value}\r\n")
+    chunks.append(f"--{boundary}--\r\n")
+    return "multipart/form-data; boundary=" + boundary, "".join(chunks).encode("utf-8")
 
 
 class OrdinaryRoleTest(unittest.TestCase):
@@ -187,6 +214,30 @@ class ParameterTokenTest(unittest.TestCase):
         self.assertEqual(out["data"], True)
         self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(second, tenant_id))["code"], 0)
 
+    def test_logout_reads_multipart_text_field(self):
+        # 固定 Java 启用 Servlet multipart：Tomcat getParameter 会解析 multipart，没有 filename 的部分是参数
+        tag = suffix()
+        tenant_id = create_tenant("e2e-multipart-" + tag)
+        username = "e2emp" + tag
+        create_user(tenant_id, username, "pass1234")
+        token = login(username, "pass1234", headers=tenant_headers(tenant_id))["data"]["accessToken"]
+
+        def logout(parts, query=""):
+            content_type, data = multipart_body(parts)
+            return request("POST", LOGOUT + query, headers={**tenant_headers(tenant_id), "Content-Type": content_type},
+                           data=data)
+
+        # 文件部分（带 filename，包括空文件名）不是参数；查询串优先于 multipart 字段
+        self.assertEqual(logout([("token", "a.txt", token)])["data"], True)
+        self.assertEqual(logout([("token", "", token)])["data"], True)
+        self.assertEqual(logout([("token", None, token)], query="?token=not-a-token")["data"], True)
+        self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id))["code"], 0)
+        # 文本字段：按 token 参数退出，令牌真正失效
+        self.assertEqual(logout([("upload", "a.txt", "data"), ("token", None, token)]),
+                         {"code": 0, "msg": "", "data": True})
+        self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id)), UNAUTHORIZED)
+        self.assertEqual(token_deleted(token), [["1"]])
+
 
 class UsernameAndAuditTest(unittest.TestCase):
     maxDiff = None
@@ -226,6 +277,25 @@ class UsernameAndAuditTest(unittest.TestCase):
         self.assertEqual(run_sql(f"SELECT updater FROM system_users WHERE id = {user_id};"), [[str(root["user_id"])]])
 
 
+    def test_token_audit_fields(self):
+        # DefaultDBFieldHandler：令牌行的 creator、updater 取本次请求的登录用户；匿名登录取列默认值空串
+        tag = suffix()
+        root = root_admin()
+        username = "e2etok" + tag
+        create_user(root["tenant_id"], username, "pass1234")
+        anonymous = login(username, "pass1234")["data"]
+        self.assertEqual(token_audit(anonymous), [["access", "", ""], ["refresh", "", ""]])
+        caller = login()["data"]["accessToken"]
+        operator = str(root["user_id"])
+        issued = request("POST", LOGIN, headers=bearer(caller), body=login_body(username, "pass1234"))["data"]
+        self.assertEqual(token_audit(issued), [["access", operator, operator], ["refresh", operator, operator]])
+        # 带有效访问令牌刷新：新访问令牌记调用者，刷新令牌行不变
+        refreshed = request("POST", REFRESH + anonymous["refreshToken"], headers=bearer(caller))["data"]
+        self.assertEqual(run_sql("SELECT creator, updater FROM system_oauth2_access_token WHERE access_token = "
+                                 f"{sql_string(refreshed['accessToken'])};"), [[operator, operator]])
+        self.assertEqual(token_audit(anonymous)[1], ["refresh", "", ""])
+
+
 class UnknownRouteTenantTest(unittest.TestCase):
     maxDiff = None
 
@@ -248,6 +318,33 @@ class UnknownRouteTenantTest(unittest.TestCase):
                          {"code": 405, "msg": "请求方法不正确:Request method 'POST' is not supported", "data": None})
         # 匿名仍是 401
         self.assertEqual(request("GET", "/admin-api/system/none", headers=tenant_headers(tenant_id)), UNAUTHORIZED)
+
+    def test_trailing_slash_and_non_api_visit(self):
+        tag = suffix()
+        name = "e2e-slash-" + tag
+        tenant_id = create_tenant(name)
+        other = create_tenant("e2e-slash-other-" + tag)
+        create_user(tenant_id, "e2eslash" + tag, "pass1234")
+        access = login("e2eslash" + tag, "pass1234", headers=tenant_headers(tenant_id))["data"]["accessToken"]
+        run_sql(f"UPDATE system_tenant SET status = 1 WHERE id = {tenant_id};")
+        disabled = {"code": 1002015001, "msg": f"名字为【{name}】的租户已被禁用", "data": None}
+        # @TenantIgnore 路径按 AntPathMatcher 字面匹配：带尾斜杠不算忽略租户，照常校验租户（这里已禁用）
+        self.assertEqual(request("GET", SIMPLE_LIST, headers=bearer(access, tenant_id))["code"], 0)
+        self.assertEqual(request("GET", SIMPLE_LIST + "/", headers=bearer(access, tenant_id)), disabled)
+        self.assertEqual(request("GET", SIMPLE_LIST + "/", headers=tenant_headers(tenant_id)), UNAUTHORIZED)
+        run_sql(f"UPDATE system_tenant SET status = 0 WHERE id = {tenant_id};")
+        self.assertEqual(request("GET", SIMPLE_LIST + "/", headers=bearer(access, tenant_id)),
+                         {"code": 404, "msg": "请求地址不存在:" + SIMPLE_LIST[1:] + "/", "data": None})
+        # 非 API 路径不过租户过滤，但全局的切换租户拦截器照样生效（无 system:tenant:visit 时 403，任何方法）
+        path = "/e2e-static-" + tag
+        not_found = {"code": 404, "msg": "请求地址不存在:" + path[1:], "data": None}
+        self.assertEqual(request("GET", path, headers=bearer(access, other)), not_found)
+        visit = {**bearer(access, tenant_id), "visit-tenant-id": other}
+        no_visit = {"code": 403, "msg": "您无权切换租户", "data": None}
+        self.assertEqual(request("GET", path, headers=visit), no_visit)
+        self.assertEqual(request("POST", path, headers=visit), no_visit)
+        self.assertEqual(request("GET", path, headers={**bearer(access, other), "visit-tenant-id": other}), not_found)
+        self.assertEqual(request("GET", path, headers=tenant_headers(tenant_id)), UNAUTHORIZED)
 
 
 class LoginJSONTest(unittest.TestCase):
