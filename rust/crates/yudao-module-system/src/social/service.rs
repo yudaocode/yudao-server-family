@@ -145,7 +145,8 @@ pub(super) async fn create_social_client<C: ConnectionTrait>(
         tenant_id: Set(tenant.insert_id()?),
         ..Default::default()
     };
-    Ok(social_client::Entity::insert(model)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
         .exec(db)
         .await?
         .last_insert_id)
@@ -584,10 +585,8 @@ async fn save_social_user<C: ConnectionTrait>(
                 tenant_id: Set(tenant.insert_id()?),
                 ..Default::default()
             };
-            social_user::Entity::insert(model)
-                .exec(db)
-                .await?
-                .last_insert_id
+            // PostgreSQL 的主键列是 numeric(20,0)，不经 RETURNING 读回
+            yudao_framework::db::insert_get_id(db, model).await?
         }
     };
     get_social_user(db, tenant, id)
@@ -784,7 +783,7 @@ pub(crate) async fn bind_social_user(
         tenant_id: Set(tenant.insert_id()?),
         ..Default::default()
     };
-    social_user_bind::Entity::insert(bind).exec(&txn).await?;
+    yudao_framework::db::insert_get_id(&txn, bind).await?;
     txn.commit().await?;
     Ok(social_user.openid)
 }

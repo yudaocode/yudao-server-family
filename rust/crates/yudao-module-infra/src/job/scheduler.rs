@@ -345,7 +345,8 @@ impl JobScheduler {
             update_time: Set(now),
             ..Default::default()
         };
-        Ok(job_log::Entity::insert(model)
+        Ok(yudao_framework::db::insert(&self.inner.db, model)
+            .await?
             .exec_with_returning(&self.inner.db)
             .await?
             .id)

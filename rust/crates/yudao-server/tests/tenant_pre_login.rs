@@ -83,10 +83,16 @@ async fn get_by_website() {
     assert_eq!(body["data"]["id"], on);
     assert_eq!(body["data"]["name"], format!("{}-on", fixture.tag));
     assert!(body["data"]["websites"].is_null());
+    // MySQL 的 `FIND_IN_SET` 按列排序规则不区分大小写；PostgreSQL 的 `POSITION` 区分（Java 同）
+    let expected = if common::is_postgres(&app.db) {
+        json!(null)
+    } else {
+        json!(on)
+    };
     assert_eq!(
         get("RUST-IT-A.example.com").await["data"]["id"],
-        on,
-        "MySQL 排序规则不区分大小写"
+        expected,
+        "大小写按数据库的比较规则"
     );
     assert_eq!(
         get("example.com").await,

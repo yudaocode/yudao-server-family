@@ -55,7 +55,10 @@ async fn create<C: ConnectionTrait>(
         tenant_id: Set(tenant.insert_id()?),
         ..Default::default()
     };
-    Entity::insert(model).exec(db).await?;
+    yudao_framework::db::insert(db, model)
+        .await?
+        .exec(db)
+        .await?;
     Ok(())
 }
 

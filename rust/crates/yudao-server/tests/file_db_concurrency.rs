@@ -182,7 +182,7 @@ async fn db_storage_same_path_upload_and_delete_stay_consistent() {
     let original_master: Option<i64> = query(
         db,
         &format!(
-            "SELECT id FROM infra_file_config WHERE master = 1 AND deleted = 0 AND name NOT LIKE '{TAG}%'"
+            "SELECT id FROM infra_file_config WHERE master = TRUE AND deleted = 0 AND name NOT LIKE '{TAG}%'"
         ),
         vec![],
     )

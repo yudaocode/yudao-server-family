@@ -20,7 +20,6 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use calamine::{Data, Reader};
 use common::{Fixture, TestApp, execute, query};
 use hmac::{Hmac, KeyInit, Mac};
-use sea_orm::ConnectionTrait;
 use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 
@@ -399,19 +398,13 @@ async fn session(app: &TestApp, tenant_id: i64, username: &str, password: &str) 
 const RESET_FAIL_TRIGGER: &str = "rust_it_sms_reset_fail";
 
 async fn drop_reset_fail_trigger(app: &TestApp) {
-    app.db
-        .execute_unprepared(&format!("DROP TRIGGER IF EXISTS {RESET_FAIL_TRIGGER}"))
-        .await
-        .unwrap();
+    common::drop_fail_trigger(&app.db, RESET_FAIL_TRIGGER, "system_users").await;
 }
 
 const RECEIPT_FAIL_TRIGGER: &str = "rust_it_sms_receipt_fail";
 
 async fn drop_receipt_fail_trigger(app: &TestApp) {
-    app.db
-        .execute_unprepared(&format!("DROP TRIGGER IF EXISTS {RECEIPT_FAIL_TRIGGER}"))
-        .await
-        .unwrap();
+    common::drop_fail_trigger(&app.db, RECEIPT_FAIL_TRIGGER, "system_sms_log").await;
 }
 
 async fn cleanup(app: &TestApp) {
@@ -600,12 +593,12 @@ async fn last_code(app: &TestApp, mobile: &str) -> (i64, String) {
 
 /// 把该手机号的验证码记录整体往前挪，用来越过发送间隔。
 async fn age_codes(app: &TestApp, mobile: &str, minutes: i64) {
-    execute(
-        &app.db,
-        "UPDATE system_sms_code SET create_time = DATE_SUB(create_time, INTERVAL ? MINUTE) WHERE mobile = ?",
-        vec![minutes.into(), mobile.into()],
-    )
-    .await;
+    let sql = if common::is_postgres(&app.db) {
+        "UPDATE system_sms_code SET create_time = create_time - make_interval(mins => CAST(? AS INTEGER)) WHERE mobile = ?"
+    } else {
+        "UPDATE system_sms_code SET create_time = DATE_SUB(create_time, INTERVAL ? MINUTE) WHERE mobile = ?"
+    };
+    execute(&app.db, sql, vec![minutes.into(), mobile.into()]).await;
 }
 
 fn random_ip() -> String {
@@ -648,7 +641,7 @@ async fn access_logs(
                 .iter()
                 .map(|row| {
                     (
-                        row.try_get("", "operate_type").unwrap(),
+                        i32::try_from(common::get_int(row, "operate_type").unwrap()).unwrap(),
                         row.try_get("", "request_params").unwrap(),
                     )
                 })
@@ -1527,14 +1520,14 @@ async fn sms_channel_template_log_send_callback_and_code() {
     assert_eq!(log["receiveStatus"], 0, "没有回执的在途发送不受影响：{log}");
 
     // 发送任务应用暂存回执时写库失败（临时触发器）：暂存保留；渠道重推同一回执后直接写入并清掉暂存
-    app.db
-        .execute_unprepared(&format!(
-            "CREATE TRIGGER {RECEIPT_FAIL_TRIGGER} BEFORE UPDATE ON system_sms_log FOR EACH ROW \
-             BEGIN IF NEW.mobile = '{DELAY_MOBILE2}' AND NEW.receive_status <> OLD.receive_status THEN \
-             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'rust-it receipt failure'; END IF; END"
-        ))
-        .await
-        .unwrap();
+    common::create_fail_trigger(
+        &app.db,
+        RECEIPT_FAIL_TRIGGER,
+        "system_sms_log",
+        "BEFORE UPDATE",
+        &format!("NEW.mobile = '{DELAY_MOBILE2}' AND NEW.receive_status <> OLD.receive_status"),
+    )
+    .await;
     let retry_id = delayed_send(code("aliyun"), DELAY_MOBILE2).await;
     let retry_callback = json!([{
         "phone_number": DELAY_MOBILE2, "report_time": "2026-12-05 10:11:12", "success": true,
@@ -1879,14 +1872,14 @@ async fn sms_channel_template_log_send_callback_and_code() {
         }
     };
     let before = password_of(disabled_id).await;
-    app.db
-        .execute_unprepared(&format!(
-            "CREATE TRIGGER {RESET_FAIL_TRIGGER} BEFORE UPDATE ON system_users FOR EACH ROW \
-             BEGIN IF NEW.id = {disabled_id} AND NEW.password <> OLD.password THEN \
-             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'rust-it reset failure'; END IF; END"
-        ))
-        .await
-        .unwrap();
+    common::create_fail_trigger(
+        &app.db,
+        RESET_FAIL_TRIGGER,
+        "system_users",
+        "BEFORE UPDATE",
+        &format!("NEW.id = {disabled_id} AND NEW.password <> OLD.password"),
+    )
+    .await;
     let reset_disabled =
         json!({"mobile": DISABLED_MOBILE, "code": fail_code, "password": "newpass77"});
     let body = auth_post(

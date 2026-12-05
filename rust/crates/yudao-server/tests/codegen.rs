@@ -1,9 +1,10 @@
-//! 代码生成的真实 MySQL + Redis 集成测试。
+//! 代码生成的真实数据库（MySQL 或 PostgreSQL）+ Redis 集成测试。
 //!
 //! 在测试库里建一组探测表（类型、无主键、联合主键、大写表名、缺注释、视图、应排除的系统表名），
-//! 读取的表结构与导入结果对照 `fixtures/codegen_mysql_meta.json`：该文件来自 Java（MyBatis Plus Generator
-//! 3.5.18.1 + Connector/J + `CodegenBuilder`）读取同一批表（MySQL 8.4）的实际结果。生成代码逐字节与 Java
-//! 一致由 `yudao-module-infra` 的 golden 单测覆盖，这里验证接口、落库与 zip。
+//! 读取的表结构与导入结果对照 Java 的实际读取结果：MySQL 对照 `fixtures/codegen_mysql_meta.json`（MyBatis Plus
+//! Generator 3.5.18.1 + Connector/J + `CodegenBuilder` 读取 MySQL 8.4），PostgreSQL 对照
+//! `fixtures/codegen_postgres_meta.json`（同版本 Generator + pgjdbc 42.7.14 读取 PostgreSQL 17）。生成代码逐字节与
+//! Java 一致由 `yudao-module-infra` 的 golden 单测覆盖，这里验证接口、落库与 zip。
 
 mod common;
 
@@ -11,10 +12,11 @@ use std::collections::HashMap;
 use std::io::Read;
 
 use axum::http::{Method, StatusCode};
-use common::{DATABASE_URL_ENV, Fixture, TestApp, build, execute, query};
+use common::{DATABASE_URL_ENV, Fixture, TestApp, build, execute, is_postgres, query};
 use serde_json::{Value as Json, json};
 
-const META: &str = include_str!("fixtures/codegen_mysql_meta.json");
+const META_MYSQL: &str = include_str!("fixtures/codegen_mysql_meta.json");
+const META_POSTGRES: &str = include_str!("fixtures/codegen_postgres_meta.json");
 
 const PROBE_DDL: &[&str] = &[
     "CREATE TABLE probe_types (
@@ -84,6 +86,149 @@ const PROBE_DDL: &[&str] = &[
     "CREATE VIEW probe_view AS SELECT id FROM probe_types",
 ];
 
+/// PostgreSQL 的探测表：表、字段与 MySQL 版对应，另含 PostgreSQL 特有类型、已删除的列、分区表、物化视图，
+/// 以及另一个 schema 里的表（按数据源的 `currentSchema` 读取）。`fixtures/codegen_postgres_meta.json` 来自
+/// Java（MyBatis Plus Generator 3.5.18.1 + pgjdbc 42.7.14 + `CodegenBuilder`）读取同一批表（PostgreSQL 17）。
+const PROBE_DDL_POSTGRES: &[&str] = &[
+    r#"CREATE TYPE rust_it_cg_mood AS ENUM ('a', 'b')"#,
+    r#"CREATE DOMAIN rust_it_cg_domain AS varchar(16) NOT NULL"#,
+    r#"CREATE TABLE probe_types (
+      id bigint NOT NULL,
+      c_int int NOT NULL,
+      c_smallint smallint NULL,
+      c_dropped int NULL,
+      c_bool bool NULL,
+      c_bit1 bit(1) NOT NULL DEFAULT B'0',
+      c_bit8 bit(8) NULL,
+      c_varbit varbit(8) NULL,
+      c_dec102 numeric(10,2) NULL,
+      c_dec100 numeric(10,0) NULL,
+      c_dec50 numeric(5,0) NULL,
+      c_dec40 numeric(4,0) NULL,
+      c_dec190 numeric(19,0) NULL,
+      c_numeric numeric NULL,
+      c_real real NULL,
+      c_double double precision NULL,
+      c_money money NULL,
+      c_char char(10) NULL,
+      c_varchar varchar(255) NOT NULL DEFAULT '',
+      c_text text NULL,
+      c_json json NULL,
+      c_jsonb jsonb NULL,
+      c_uuid uuid NULL,
+      c_xml xml NULL,
+      c_inet inet NULL,
+      c_date date NULL,
+      c_timestamp timestamp NOT NULL,
+      c_timestamp3 timestamp(3) NULL,
+      c_timestamptz timestamptz NULL,
+      c_time time NULL,
+      c_timetz timetz NULL,
+      c_bytea bytea NULL,
+      c_int_array int[] NULL,
+      c_enum rust_it_cg_mood NULL,
+      c_domain rust_it_cg_domain,
+      c_oid oid NULL,
+      c_name name NULL,
+      "USER_ID" bigint NULL,
+      "userName" varchar(30) NULL,
+      avatar_url varchar(255) NULL,
+      cancel_reason varchar(255) NULL,
+      memo varchar(255) NULL,
+      creator varchar(64) NULL DEFAULT '',
+      create_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updater varchar(64) NULL DEFAULT '',
+      update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      deleted int2 NOT NULL DEFAULT 0,
+      tenant_id int8 NOT NULL DEFAULT 0,
+      PRIMARY KEY (id)
+    )"#,
+    r#"ALTER TABLE probe_types DROP COLUMN c_dropped"#,
+    r#"COMMENT ON TABLE probe_types IS '类型探测表'"#,
+    r#"COMMENT ON COLUMN probe_types.id IS '编号'"#,
+    r#"COMMENT ON COLUMN probe_types.c_int IS '整数'"#,
+    r#"COMMENT ON COLUMN probe_types.c_smallint IS '小整数'"#,
+    r#"COMMENT ON COLUMN probe_types.c_bool IS '布尔'"#,
+    r#"COMMENT ON COLUMN probe_types.c_bit1 IS '是否'"#,
+    r#"COMMENT ON COLUMN probe_types.c_bit8 IS '位串'"#,
+    r#"COMMENT ON COLUMN probe_types.c_varbit IS '变长位串'"#,
+    r#"COMMENT ON COLUMN probe_types.c_dec102 IS '金额 price'"#,
+    r#"COMMENT ON COLUMN probe_types.c_dec100 IS '十位'"#,
+    r#"COMMENT ON COLUMN probe_types.c_dec50 IS '五位'"#,
+    r#"COMMENT ON COLUMN probe_types.c_dec40 IS '四位'"#,
+    r#"COMMENT ON COLUMN probe_types.c_dec190 IS '十九位'"#,
+    r#"COMMENT ON COLUMN probe_types.c_numeric IS '数值'"#,
+    r#"COMMENT ON COLUMN probe_types.c_real IS '单精度'"#,
+    r#"COMMENT ON COLUMN probe_types.c_double IS '双精度'"#,
+    r#"COMMENT ON COLUMN probe_types.c_money IS '货币'"#,
+    r#"COMMENT ON COLUMN probe_types.c_char IS '定长'"#,
+    r#"COMMENT ON COLUMN probe_types.c_varchar IS '名字 "双引号" ''单引号'''"#,
+    r#"COMMENT ON COLUMN probe_types.c_text IS '内容 content'"#,
+    r#"COMMENT ON COLUMN probe_types.c_json IS 'JSON'"#,
+    r#"COMMENT ON COLUMN probe_types.c_jsonb IS 'JSONB'"#,
+    r#"COMMENT ON COLUMN probe_types.c_uuid IS 'UUID'"#,
+    r#"COMMENT ON COLUMN probe_types.c_xml IS 'XML'"#,
+    r#"COMMENT ON COLUMN probe_types.c_inet IS '地址'"#,
+    r#"COMMENT ON COLUMN probe_types.c_date IS '日期'"#,
+    r#"COMMENT ON COLUMN probe_types.c_timestamp IS '创建时间'"#,
+    r#"COMMENT ON COLUMN probe_types.c_timestamp3 IS '毫秒时间'"#,
+    r#"COMMENT ON COLUMN probe_types.c_timestamptz IS '时区时间'"#,
+    r#"COMMENT ON COLUMN probe_types.c_time IS '时刻'"#,
+    r#"COMMENT ON COLUMN probe_types.c_timetz IS '时区时刻'"#,
+    r#"COMMENT ON COLUMN probe_types.c_bytea IS '二进制'"#,
+    r#"COMMENT ON COLUMN probe_types.c_int_array IS '数组'"#,
+    r#"COMMENT ON COLUMN probe_types.c_enum IS '枚举 type'"#,
+    r#"COMMENT ON COLUMN probe_types.c_domain IS '域'"#,
+    r#"COMMENT ON COLUMN probe_types.c_oid IS '对象编号'"#,
+    r#"COMMENT ON COLUMN probe_types.c_name IS '名称'"#,
+    r#"COMMENT ON COLUMN probe_types."USER_ID" IS '用户编号'"#,
+    r#"COMMENT ON COLUMN probe_types."userName" IS '用户名'"#,
+    r#"COMMENT ON COLUMN probe_types.avatar_url IS '头像地址'"#,
+    r#"COMMENT ON COLUMN probe_types.cancel_reason IS '原因'"#,
+    r#"COMMENT ON COLUMN probe_types.memo IS '备注 memo'"#,
+    r#"COMMENT ON COLUMN probe_types.creator IS '创建者'"#,
+    r#"COMMENT ON COLUMN probe_types.create_time IS '创建时间'"#,
+    r#"COMMENT ON COLUMN probe_types.updater IS '更新者'"#,
+    r#"COMMENT ON COLUMN probe_types.update_time IS '更新时间'"#,
+    r#"COMMENT ON COLUMN probe_types.deleted IS '是否删除'"#,
+    r#"COMMENT ON COLUMN probe_types.tenant_id IS '租户编号'"#,
+    r#"CREATE TABLE probe_nopk (name varchar(20) NOT NULL, sort int NULL)"#,
+    r#"COMMENT ON TABLE probe_nopk IS E'无主键\r\n两行'"#,
+    r#"COMMENT ON COLUMN probe_nopk.name IS '名称'"#,
+    r#"COMMENT ON COLUMN probe_nopk.sort IS '排序'"#,
+    r#"CREATE TABLE probe_nocomment (id bigint NOT NULL PRIMARY KEY)"#,
+    r#"COMMENT ON COLUMN probe_nocomment.id IS '编号'"#,
+    r#"CREATE TABLE probe_blank (id bigint NOT NULL PRIMARY KEY)"#,
+    r#"COMMENT ON TABLE probe_blank IS '  '"#,
+    r#"COMMENT ON COLUMN probe_blank.id IS '  '"#,
+    r#"CREATE TABLE probe_colnull (id bigint NOT NULL PRIMARY KEY, x int NULL)"#,
+    r#"COMMENT ON TABLE probe_colnull IS '字段缺注释'"#,
+    r#"COMMENT ON COLUMN probe_colnull.id IS '编号'"#,
+    r#"CREATE TABLE probe_multipk (a int NOT NULL, b int NOT NULL, PRIMARY KEY (b, a))"#,
+    r#"COMMENT ON TABLE probe_multipk IS '联合主键'"#,
+    r#"COMMENT ON COLUMN probe_multipk.a IS 'A'"#,
+    r#"COMMENT ON COLUMN probe_multipk.b IS 'B'"#,
+    r#"CREATE TABLE "Probe_Upper" ("Id" bigint NOT NULL PRIMARY KEY)"#,
+    r#"COMMENT ON TABLE "Probe_Upper" IS '大写表名'"#,
+    r#"COMMENT ON COLUMN "Probe_Upper"."Id" IS '编号'"#,
+    // 分区表与分区都列出
+    r#"CREATE TABLE rust_it_cg_part (id bigint NOT NULL, d date NOT NULL) PARTITION BY RANGE (d)"#,
+    r#"COMMENT ON TABLE rust_it_cg_part IS '分区表'"#,
+    r#"CREATE TABLE rust_it_cg_part_2026 PARTITION OF rust_it_cg_part FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')"#,
+    // 列表时按名排除的表
+    r#"CREATE TABLE act_rust_it_cg (id int PRIMARY KEY)"#,
+    r#"CREATE TABLE "QRTZ_RUST_IT_CG" (id int PRIMARY KEY)"#,
+    r#"CREATE TABLE hs_rust_it_cg (id int PRIMARY KEY)"#,
+    r#"CREATE TABLE "rust_it_cg$x" (id int PRIMARY KEY)"#,
+    r#"CREATE VIEW probe_view AS SELECT id FROM probe_types"#,
+    r#"CREATE MATERIALIZED VIEW rust_it_cg_mview AS SELECT id FROM probe_types"#,
+    // 另一个 schema：只有数据源指定 currentSchema 时可见
+    r#"CREATE SCHEMA rust_it_cg_schema"#,
+    r#"CREATE TABLE rust_it_cg_schema.probe_other (id bigint PRIMARY KEY)"#,
+    r#"COMMENT ON TABLE rust_it_cg_schema.probe_other IS '其它 schema'"#,
+    r#"CREATE TABLE rust_it_cg_schema.probe_types (id bigint PRIMARY KEY, only_other int)"#,
+];
+
 const PROBE_TABLES: &[&str] = &[
     "probe_types",
     "probe_nopk",
@@ -92,6 +237,8 @@ const PROBE_TABLES: &[&str] = &[
     "probe_colnull",
     "probe_multipk",
     "Probe_Upper",
+    "rust_it_cg_part",
+    "rust_it_cg_part_2026",
     "act_rust_it_cg",
     "QRTZ_RUST_IT_CG",
     "hs_rust_it_cg",
@@ -158,8 +305,24 @@ fn error(body: &Json) -> (i64, String) {
 
 async fn drop_probe_tables(app: &TestApp) {
     execute(&app.db, "DROP VIEW IF EXISTS probe_view", vec![]).await;
+    if is_postgres(&app.db) {
+        for sql in [
+            "DROP MATERIALIZED VIEW IF EXISTS rust_it_cg_mview",
+            "DROP SCHEMA IF EXISTS rust_it_cg_schema CASCADE",
+        ] {
+            execute(&app.db, sql, vec![]).await;
+        }
+    }
     for table in PROBE_TABLES {
         execute(&app.db, &format!("DROP TABLE IF EXISTS `{table}`"), vec![]).await;
+    }
+    if is_postgres(&app.db) {
+        for sql in [
+            "DROP DOMAIN IF EXISTS rust_it_cg_domain",
+            "DROP TYPE IF EXISTS rust_it_cg_mood",
+        ] {
+            execute(&app.db, sql, vec![]).await;
+        }
     }
 }
 
@@ -189,10 +352,15 @@ async fn clean_codegen_rows(app: &TestApp) {
     .await;
 }
 
-/// 测试库连接串拆成 JDBC 地址（`host:port/db`）、用户名、密码。
+/// 测试库连接串拆成 JDBC 地址（`jdbc:{类型}://host:port/db`，不含参数）、用户名、密码。
 fn test_database() -> (String, String, String) {
     let url = std::env::var(DATABASE_URL_ENV).unwrap();
-    let rest = url.strip_prefix("mysql://").expect("测试库须为 MySQL");
+    let (scheme, rest) = url.split_once("://").unwrap();
+    let scheme = match scheme {
+        "mysql" => "mysql",
+        "postgres" | "postgresql" => "postgresql",
+        other => panic!("测试库须为 MySQL 或 PostgreSQL：{other}"),
+    };
     let (credentials, address) = rest.rsplit_once('@').unwrap();
     let (user, password) = credentials.split_once(':').unwrap();
     let address = address
@@ -203,7 +371,11 @@ fn test_database() -> (String, String, String) {
             .decode_utf8_lossy()
             .into_owned()
     };
-    (address.to_owned(), decode(user), decode(password))
+    (
+        format!("jdbc:{scheme}://{address}"),
+        decode(user),
+        decode(password),
+    )
 }
 
 /// 把 Java 导入结果与接口返回的字段逐项比较（示例值随机，只比较是否有值）。
@@ -250,11 +422,16 @@ fn assert_columns_match(table: &str, expected: &Json, actual: &Json, first_is_pr
 #[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
 async fn codegen_end_to_end() {
     let app = TestApp::new().await;
+    let postgres = is_postgres(&app.db);
     let fixture = Fixture::new("cg");
     fixture.cleanup(&app.db).await;
     clean_codegen_rows(&app).await;
     drop_probe_tables(&app).await;
-    for ddl in PROBE_DDL {
+    for ddl in if postgres {
+        PROBE_DDL_POSTGRES
+    } else {
+        PROBE_DDL
+    } {
         execute(&app.db, ddl, vec![]).await;
     }
     let tenant = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
@@ -268,7 +445,8 @@ async fn codegen_end_to_end() {
         .user(&app.db, tenant, "rustcgplain", "pass1234", 0)
         .await;
     let plain = login(&app, tenant, "rustcgplain", "pass1234").await;
-    let meta: Vec<Json> = serde_json::from_str(META).unwrap();
+    let meta: Vec<Json> =
+        serde_json::from_str(if postgres { META_POSTGRES } else { META_MYSQL }).unwrap();
     let expected: HashMap<&str, &Json> = meta
         .iter()
         .map(|table| (table["name"].as_str().unwrap(), table))
@@ -309,6 +487,7 @@ async fn codegen_end_to_end() {
         "hs_rust_it_cg",
         "rust_it_cg$x",
         "probe_view",
+        "rust_it_cg_mview",
     ] {
         assert!(!names.contains(&name), "{name} 应被排除");
     }
@@ -588,21 +767,39 @@ async fn codegen_end_to_end() {
     };
     let do_code = code("TypesDO.java");
     assert!(do_code.contains("@TableName(\"probe_types\")"), "{do_code}");
-    assert!(
-        do_code.contains("private Integer cTinyint;"),
-        "Byte 应转为 Integer"
-    );
+    if postgres {
+        for field in [
+            "private Short cSmallint;",
+            "private Boolean cBool;",
+            "private byte[] cBit8;",
+            "private Object cJsonb;",
+            "private String cEnum;",
+            "private LocalDateTime cTimestamptz;",
+            "private Short cNumeric;",
+        ] {
+            assert!(do_code.contains(field), "{field}: {do_code}");
+        }
+    } else {
+        assert!(
+            do_code.contains("private Integer cTinyint;"),
+            "Byte 应转为 Integer"
+        );
+    }
     assert!(do_code.contains("private BigDecimal cDec102;"));
     assert!(
         do_code.contains("名字 “双引号“ ‘单引号‘"),
         "注释引号替换（左右都换成左引号）"
     );
-    // 主库是 MySQL：菜单 SQL 走 MySQL 分支
+    // 菜单 SQL 按主库类型分支
     let sql = code("sql/sql.sql");
-    assert!(
-        sql.contains("SELECT @parentId := LAST_INSERT_ID();"),
-        "{sql}"
-    );
+    if postgres {
+        assert!(sql.contains("v_parent_id := lastval();"), "{sql}");
+    } else {
+        assert!(
+            sql.contains("SELECT @parentId := LAST_INSERT_ID();"),
+            "{sql}"
+        );
+    }
     assert!(sql.contains("'probe:types:query'"));
 
     let (status, headers, bytes) = app
@@ -842,12 +1039,21 @@ async fn codegen_end_to_end() {
     let body = admin.send(&app, Method::PUT, &sync(upper_id), None).await;
     assert_eq!(error(&body), (1_001_004_007, "同步失败，不存在改变".into()));
     // 新增字段后同步：只补新字段
-    execute(
-        &app.db,
-        "ALTER TABLE Probe_Upper ADD COLUMN cover_image varchar(255) NULL COMMENT '封面'",
-        vec![],
-    )
-    .await;
+    if postgres {
+        for sql in [
+            r#"ALTER TABLE "Probe_Upper" ADD COLUMN cover_image varchar(255) NULL"#,
+            r#"COMMENT ON COLUMN "Probe_Upper".cover_image IS '封面'"#,
+        ] {
+            execute(&app.db, sql, vec![]).await;
+        }
+    } else {
+        execute(
+            &app.db,
+            "ALTER TABLE Probe_Upper ADD COLUMN cover_image varchar(255) NULL COMMENT '封面'",
+            vec![],
+        )
+        .await;
+    }
     let body = admin.send(&app, Method::PUT, &sync(upper_id), None).await;
     assert_eq!(ok(&body), true);
     let body = admin
@@ -865,7 +1071,7 @@ async fn codegen_end_to_end() {
     // 同步时库表缺注释
     execute(
         &app.db,
-        "ALTER TABLE Probe_Upper ADD COLUMN no_comment int NULL",
+        "ALTER TABLE `Probe_Upper` ADD COLUMN no_comment int NULL",
         vec![],
     )
     .await;
@@ -878,8 +1084,12 @@ async fn codegen_end_to_end() {
     assert_eq!(error(&body).0, 1_001_004_004);
 
     // ---------- 其它数据源 ----------
-    let (address, username, password) = test_database();
-    let jdbc = format!("jdbc:mysql://{address}?useSSL=false");
+    let (jdbc, username, password) = test_database();
+    let jdbc = if postgres {
+        format!("{jdbc}?sslmode=disable&ApplicationName=rust-it")
+    } else {
+        format!("{jdbc}?useSSL=false")
+    };
     let body = admin
         .send(&app, Method::POST, "/admin-api/infra/data-source-config/create", Some(json!({"name": "rust-it-cg-ds", "url": jdbc, "username": username, "password": password})))
         .await;
@@ -932,10 +1142,34 @@ async fn codegen_end_to_end() {
         &ok(&body)["columns"],
         false,
     );
-    // 非 MySQL 数据源：读取表结构为系统异常
+    if postgres {
+        // 数据源指定 currentSchema：只读该 schema 的表（Java 同样按连接的当前 schema 读取）
+        let body = admin
+            .send(&app, Method::POST, "/admin-api/infra/data-source-config/create", Some(json!({"name": "rust-it-cg-schema", "url": format!("{}?currentSchema=rust_it_cg_schema", test_database().0), "username": username, "password": password})))
+            .await;
+        let schema_ds = as_id(ok(&body));
+        let body = admin
+            .get(
+                &app,
+                &format!("/admin-api/infra/codegen/db/table/list?dataSourceConfigId={schema_ds}"),
+            )
+            .await;
+        let listed: Vec<(&str, &str)> = ok(&body)
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| (t["name"].as_str().unwrap(), t["comment"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            listed,
+            [("probe_other", "其它 schema"), ("probe_types", "")],
+            "{body}"
+        );
+    }
+    // 没有编入驱动的数据源：读取表结构为系统异常
     execute(
         &app.db,
-        "UPDATE infra_data_source_config SET url = 'jdbc:postgresql://127.0.0.1:5432/x' WHERE id = ?",
+        "UPDATE infra_data_source_config SET url = 'jdbc:oracle:thin:@127.0.0.1:1521/x' WHERE id = ?",
         vec![ds_id.into()],
     )
     .await;
@@ -946,7 +1180,18 @@ async fn codegen_end_to_end() {
         )
         .await;
     assert_eq!(body["code"], 500, "{body}");
-    // 生成时按数据源地址取数据库类型：PostgreSQL 分支的菜单 SQL
+    // 生成时按数据源地址取数据库类型（不连接）：数据源换成另一种数据库，菜单 SQL 走对应分支
+    let other_url = if postgres {
+        "jdbc:mysql://127.0.0.1:3306/x"
+    } else {
+        "jdbc:postgresql://127.0.0.1:5432/x"
+    };
+    execute(
+        &app.db,
+        "UPDATE infra_data_source_config SET url = ? WHERE id = ?",
+        vec![other_url.into(), ds_id.into()],
+    )
+    .await;
     let body = admin
         .get(
             &app,
@@ -962,11 +1207,16 @@ async fn codegen_end_to_end() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(sql.contains("v_parent_id := lastval();"), "{sql}");
-    assert!(
-        !sql.contains("SELECT @parentId := LAST_INSERT_ID();"),
-        "{sql}"
+    let (want, unwanted) = (
+        "v_parent_id := lastval();",
+        "SELECT @parentId := LAST_INSERT_ID();",
     );
+    let (want, unwanted) = if postgres {
+        (unwanted, want)
+    } else {
+        (want, unwanted)
+    };
+    assert!(sql.contains(want) && !sql.contains(unwanted), "{sql}");
 
     // ---------- 删除 ----------
     let body = admin

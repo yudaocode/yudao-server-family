@@ -365,7 +365,10 @@ impl FileClient {
                     update_time: Set(now),
                     ..Default::default()
                 };
-                file_content::Entity::insert(model).exec(db).await?;
+                yudao_framework::db::insert(db, model)
+                    .await?
+                    .exec(db)
+                    .await?;
             }
             Some(Storage::Local) => self.local()?.write(path, &content).await?,
             Some(Storage::Ftp) => FtpClient::new(&self.config)?.upload(path, &content).await?,

@@ -43,25 +43,36 @@ pub enum SchemaCheckError {
 
 /// 启动时只读检查所需的表和列，缺失时返回全部缺失项。不建表，也不改表。
 ///
-/// 目前只实现 MySQL：在当前库（`DATABASE()`）的 `information_schema.COLUMNS` 里查找。
+/// 在 `information_schema.COLUMNS` 里查找：MySQL 取当前库（`DATABASE()`），PostgreSQL 取当前
+/// schema（`current_schema()`，默认 `public`）。
 pub async fn check_columns<C: ConnectionTrait>(
     db: &C,
     required: &[TableColumns],
 ) -> Result<(), SchemaCheckError> {
     let backend = db.get_database_backend();
-    if backend != DbBackend::MySql {
-        return Err(SchemaCheckError::UnsupportedBackend(backend));
-    }
     if required.is_empty() {
         return Ok(());
     }
 
-    let placeholders = vec!["?"; required.len()].join(", ");
-    let sql = format!(
-        "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name \
-         FROM information_schema.COLUMNS \
-         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ({placeholders})"
-    );
+    let sql = match backend {
+        DbBackend::MySql => format!(
+            "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name \
+             FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ({})",
+            vec!["?"; required.len()].join(", ")
+        ),
+        // `sql_identifier` 是域类型，转成 text 再读
+        DbBackend::Postgres => format!(
+            "SELECT table_name::text AS table_name, column_name::text AS column_name \
+             FROM information_schema.columns \
+             WHERE table_schema = current_schema() AND table_name IN ({})",
+            (1..=required.len())
+                .map(|index| format!("${index}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        other => return Err(SchemaCheckError::UnsupportedBackend(other)),
+    };
     let values = required
         .iter()
         .map(|table| Value::from(table.table.as_str()));

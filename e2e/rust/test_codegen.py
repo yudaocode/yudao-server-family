@@ -1,11 +1,11 @@
-"""代码生成的 HTTP E2E：只经 HTTP 驱动真实服务（本轮专用 MySQL）。
+"""代码生成的 HTTP E2E：只经 HTTP 驱动真实服务（本轮专用 MySQL 或 PostgreSQL）。
 
 链路：建探测表 → 数据库表列表（排除系统表与视图）→ 导入（字段推导与 Java 实测结果逐项对照）→ 分页 →
 修改生成配置（字符串布尔、未知字段）→ 预览 → 下载 zip（条目与预览一致）→ 主子表预览 → 同步 → 删除。
 
 断言来源（Java 基线 9be291b8）：CodegenController、CodegenServiceImpl、CodegenBuilder、CodegenEngine、
-DatabaseTableServiceImpl；字段推导期望取自 rust/crates/yudao-server/tests/fixtures/codegen_mysql_meta.json
-（Java 读取同一批 MySQL 8.4 表的实际结果）。
+DatabaseTableServiceImpl；字段推导期望取自 rust/crates/yudao-server/tests/fixtures/ 下的
+codegen_mysql_meta.json / codegen_postgres_meta.json（Java 读取同一批 MySQL 8.4 / PostgreSQL 17 表的实际结果）。
 """
 
 import io
@@ -14,11 +14,11 @@ import os
 import unittest
 import zipfile
 
-from e2e_support import request, root_admin, run_sql
+from e2e_support import is_postgres, request, root_admin, run_sql
 from test_auth_login import login
 
-_FIXTURE = os.path.join(os.path.dirname(__file__), "..", "..", "rust", "crates", "yudao-server", "tests",
-                        "fixtures", "codegen_mysql_meta.json")
+_FIXTURES = os.path.join(os.path.dirname(__file__), "..", "..", "rust", "crates", "yudao-server", "tests",
+                         "fixtures")
 
 _TABLES = ["probe_types", "probe_nopk", "probe_multipk", "probe_nocomment", "act_e2e_cg", "e2e_cg$x"]
 
@@ -84,6 +84,125 @@ CREATE TABLE `e2e_cg$x` (id int PRIMARY KEY COMMENT 'x') COMMENT = 'dollar';
 CREATE VIEW probe_view AS SELECT id FROM probe_types;
 """
 
+# 表、字段与 rust/crates/yudao-server/tests/codegen.rs 的 PROBE_DDL_POSTGRES 一致（字段推导对照同一份 Java 结果）
+_DDL_POSTGRES = r"""
+CREATE TYPE e2e_cg_mood AS ENUM ('a', 'b');
+CREATE DOMAIN e2e_cg_domain AS varchar(16) NOT NULL;
+CREATE TABLE probe_types (
+      id bigint NOT NULL,
+      c_int int NOT NULL,
+      c_smallint smallint NULL,
+      c_dropped int NULL,
+      c_bool bool NULL,
+      c_bit1 bit(1) NOT NULL DEFAULT B'0',
+      c_bit8 bit(8) NULL,
+      c_varbit varbit(8) NULL,
+      c_dec102 numeric(10,2) NULL,
+      c_dec100 numeric(10,0) NULL,
+      c_dec50 numeric(5,0) NULL,
+      c_dec40 numeric(4,0) NULL,
+      c_dec190 numeric(19,0) NULL,
+      c_numeric numeric NULL,
+      c_real real NULL,
+      c_double double precision NULL,
+      c_money money NULL,
+      c_char char(10) NULL,
+      c_varchar varchar(255) NOT NULL DEFAULT '',
+      c_text text NULL,
+      c_json json NULL,
+      c_jsonb jsonb NULL,
+      c_uuid uuid NULL,
+      c_xml xml NULL,
+      c_inet inet NULL,
+      c_date date NULL,
+      c_timestamp timestamp NOT NULL,
+      c_timestamp3 timestamp(3) NULL,
+      c_timestamptz timestamptz NULL,
+      c_time time NULL,
+      c_timetz timetz NULL,
+      c_bytea bytea NULL,
+      c_int_array int[] NULL,
+      c_enum e2e_cg_mood NULL,
+      c_domain e2e_cg_domain,
+      c_oid oid NULL,
+      c_name name NULL,
+      "USER_ID" bigint NULL,
+      "userName" varchar(30) NULL,
+      avatar_url varchar(255) NULL,
+      cancel_reason varchar(255) NULL,
+      memo varchar(255) NULL,
+      creator varchar(64) NULL DEFAULT '',
+      create_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updater varchar(64) NULL DEFAULT '',
+      update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      deleted int2 NOT NULL DEFAULT 0,
+      tenant_id int8 NOT NULL DEFAULT 0,
+      PRIMARY KEY (id)
+    );
+ALTER TABLE probe_types DROP COLUMN c_dropped;
+COMMENT ON TABLE probe_types IS '类型探测表';
+COMMENT ON COLUMN probe_types.id IS '编号';
+COMMENT ON COLUMN probe_types.c_int IS '整数';
+COMMENT ON COLUMN probe_types.c_smallint IS '小整数';
+COMMENT ON COLUMN probe_types.c_bool IS '布尔';
+COMMENT ON COLUMN probe_types.c_bit1 IS '是否';
+COMMENT ON COLUMN probe_types.c_bit8 IS '位串';
+COMMENT ON COLUMN probe_types.c_varbit IS '变长位串';
+COMMENT ON COLUMN probe_types.c_dec102 IS '金额 price';
+COMMENT ON COLUMN probe_types.c_dec100 IS '十位';
+COMMENT ON COLUMN probe_types.c_dec50 IS '五位';
+COMMENT ON COLUMN probe_types.c_dec40 IS '四位';
+COMMENT ON COLUMN probe_types.c_dec190 IS '十九位';
+COMMENT ON COLUMN probe_types.c_numeric IS '数值';
+COMMENT ON COLUMN probe_types.c_real IS '单精度';
+COMMENT ON COLUMN probe_types.c_double IS '双精度';
+COMMENT ON COLUMN probe_types.c_money IS '货币';
+COMMENT ON COLUMN probe_types.c_char IS '定长';
+COMMENT ON COLUMN probe_types.c_varchar IS '名字 "双引号" ''单引号''';
+COMMENT ON COLUMN probe_types.c_text IS '内容 content';
+COMMENT ON COLUMN probe_types.c_json IS 'JSON';
+COMMENT ON COLUMN probe_types.c_jsonb IS 'JSONB';
+COMMENT ON COLUMN probe_types.c_uuid IS 'UUID';
+COMMENT ON COLUMN probe_types.c_xml IS 'XML';
+COMMENT ON COLUMN probe_types.c_inet IS '地址';
+COMMENT ON COLUMN probe_types.c_date IS '日期';
+COMMENT ON COLUMN probe_types.c_timestamp IS '创建时间';
+COMMENT ON COLUMN probe_types.c_timestamp3 IS '毫秒时间';
+COMMENT ON COLUMN probe_types.c_timestamptz IS '时区时间';
+COMMENT ON COLUMN probe_types.c_time IS '时刻';
+COMMENT ON COLUMN probe_types.c_timetz IS '时区时刻';
+COMMENT ON COLUMN probe_types.c_bytea IS '二进制';
+COMMENT ON COLUMN probe_types.c_int_array IS '数组';
+COMMENT ON COLUMN probe_types.c_enum IS '枚举 type';
+COMMENT ON COLUMN probe_types.c_domain IS '域';
+COMMENT ON COLUMN probe_types.c_oid IS '对象编号';
+COMMENT ON COLUMN probe_types.c_name IS '名称';
+COMMENT ON COLUMN probe_types."USER_ID" IS '用户编号';
+COMMENT ON COLUMN probe_types."userName" IS '用户名';
+COMMENT ON COLUMN probe_types.avatar_url IS '头像地址';
+COMMENT ON COLUMN probe_types.cancel_reason IS '原因';
+COMMENT ON COLUMN probe_types.memo IS '备注 memo';
+COMMENT ON COLUMN probe_types.creator IS '创建者';
+COMMENT ON COLUMN probe_types.create_time IS '创建时间';
+COMMENT ON COLUMN probe_types.updater IS '更新者';
+COMMENT ON COLUMN probe_types.update_time IS '更新时间';
+COMMENT ON COLUMN probe_types.deleted IS '是否删除';
+COMMENT ON COLUMN probe_types.tenant_id IS '租户编号';
+CREATE TABLE probe_nopk (name varchar(20) NOT NULL, sort int NULL);
+COMMENT ON TABLE probe_nopk IS E'无主键\r\n两行';
+COMMENT ON COLUMN probe_nopk.name IS '名称';
+COMMENT ON COLUMN probe_nopk.sort IS '排序';
+CREATE TABLE probe_nocomment (id bigint NOT NULL PRIMARY KEY);
+COMMENT ON COLUMN probe_nocomment.id IS '编号';
+CREATE TABLE probe_multipk (a int NOT NULL, b int NOT NULL, PRIMARY KEY (b, a));
+COMMENT ON TABLE probe_multipk IS '联合主键';
+COMMENT ON COLUMN probe_multipk.a IS 'A';
+COMMENT ON COLUMN probe_multipk.b IS 'B';
+CREATE TABLE act_e2e_cg (id int PRIMARY KEY);
+CREATE TABLE "e2e_cg$x" (id int PRIMARY KEY);
+CREATE VIEW probe_view AS SELECT id FROM probe_types;
+"""
+
 _COMPARED = ["columnName", "dataType", "columnComment", "nullable", "ordinalPosition", "javaType", "javaField",
              "createOperation", "updateOperation", "listOperation", "listOperationCondition",
              "listOperationResult", "htmlType"]
@@ -97,6 +216,8 @@ def ok(body):
 def drop_tables():
     run_sql("DROP VIEW IF EXISTS probe_view; "
             + " ".join(f"DROP TABLE IF EXISTS `{name}`;" for name in _TABLES))
+    if is_postgres():
+        run_sql("DROP DOMAIN IF EXISTS e2e_cg_domain; DROP TYPE IF EXISTS e2e_cg_mood;")
 
 
 class CodegenTest(unittest.TestCase):
@@ -105,10 +226,11 @@ class CodegenTest(unittest.TestCase):
     def setUpClass(cls):
         token = ok(login())["accessToken"]
         cls.headers = {"tenant-id": root_admin()["tenant_id"], "Authorization": "Bearer " + token}
-        with open(_FIXTURE, encoding="utf-8") as file:
+        fixture = "codegen_postgres_meta.json" if is_postgres() else "codegen_mysql_meta.json"
+        with open(os.path.join(_FIXTURES, fixture), encoding="utf-8") as file:
             cls.expected = {table["name"]: table for table in json.load(file)}
         drop_tables()
-        run_sql(_DDL)
+        run_sql(_DDL_POSTGRES if is_postgres() else _DDL)
 
     @classmethod
     def tearDownClass(cls):
@@ -187,7 +309,11 @@ class CodegenTest(unittest.TestCase):
         self.assertEqual(len(files), 14)
         self.assertEqual(files[-1]["filePath"], "yudao-ui-admin-vue3/src/api/probe/types/index.ts")
         sql = next(f["code"] for f in files if f["filePath"] == "sql/sql.sql")
-        self.assertIn("SELECT @parentId := LAST_INSERT_ID();", sql)
+        # 菜单 SQL 按主库类型分支
+        if is_postgres():
+            self.assertIn("v_parent_id := lastval();", sql)
+        else:
+            self.assertIn("SELECT @parentId := LAST_INSERT_ID();", sql)
         self.assertIn("'probe:types:query'", sql)
         status, headers, payload = request("GET", f"/admin-api/infra/codegen/download?tableId={types_id}",
                                            headers=self.headers, raw=True)

@@ -478,7 +478,7 @@ async fn storage_backends_and_metadata_consistency() {
     let original_master: Option<i64> = query(
         db,
         &format!(
-            "SELECT id FROM infra_file_config WHERE master = 1 AND deleted = 0 AND name NOT LIKE '{TAG}%'"
+            "SELECT id FROM infra_file_config WHERE master = TRUE AND deleted = 0 AND name NOT LIKE '{TAG}%'"
         ),
         vec![],
     )
@@ -621,7 +621,7 @@ async fn storage_backends_and_metadata_consistency() {
         None => {
             execute(
                 db,
-                &format!("UPDATE infra_file_config SET master = 0 WHERE name LIKE '{TAG}%'"),
+                &format!("UPDATE infra_file_config SET master = FALSE WHERE name LIKE '{TAG}%'"),
                 vec![],
             )
             .await;

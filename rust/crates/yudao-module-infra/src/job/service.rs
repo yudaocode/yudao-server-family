@@ -86,7 +86,11 @@ pub(super) async fn create_job(
         update_time: Set(now),
         ..Default::default()
     };
-    let id = job::Entity::insert(model).exec_with_returning(db).await?.id;
+    let id = yudao_framework::db::insert(db, model)
+        .await?
+        .exec_with_returning(db)
+        .await?
+        .id;
     scheduler.reschedule(id).await?;
     Ok(id)
 }

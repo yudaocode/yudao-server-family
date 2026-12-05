@@ -1,7 +1,9 @@
-//! 真实 MySQL + Redis 集成测试的公共部分。
+//! 真实数据库（MySQL 或 PostgreSQL）+ Redis 集成测试的公共部分。
 //!
-//! 连接 `YUDAO_TEST_DATABASE_URL`、`YUDAO_TEST_REDIS_URL` 指向的专用库，MySQL 用仓库根
-//! `sql/mysql/ruoyi-vue-pro.sql` 初始化。用例自己创建和清理数据，不要指向开发或生产库。
+//! 连接 `YUDAO_TEST_DATABASE_URL`、`YUDAO_TEST_REDIS_URL` 指向的专用库，用仓库根
+//! `sql/mysql/ruoyi-vue-pro.sql` 或 `sql/postgresql/ruoyi-vue-pro.sql` 初始化。用例的 SQL 按 MySQL
+//! 写，PostgreSQL 下经 [`dialect`] 改写；方言差异较大的语句由用例按 [`is_postgres`] 分别给出。
+//! 用例自己创建和清理数据，不要指向开发或生产库。
 //! 起库方法见 `rust/AGENTS.md` 第 12 节。
 
 #![allow(dead_code)] // 各测试文件只用到其中一部分
@@ -9,7 +11,9 @@
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
-use sea_orm::{ConnectionTrait, DatabaseConnection, ExecResult, QueryResult, Statement, Value};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DbBackend, ExecResult, QueryResult, Statement, Value,
+};
 use serde_json::Value as Json;
 use tower::ServiceExt;
 use yudao_framework::redis::RedisConnection;
@@ -178,14 +182,248 @@ pub fn build(
     }
 }
 
-pub async fn execute(db: &DatabaseConnection, sql: &str, values: Vec<Value>) -> ExecResult {
-    let statement = Statement::from_sql_and_values(db.get_database_backend(), sql, values);
-    db.execute_raw(statement).await.expect("执行测试 SQL 失败")
+/// 测试 SQL 的执行结果：MySQL 取驱动的自增主键；PostgreSQL 取 `RETURNING id`。
+pub struct Executed {
+    rows_affected: u64,
+    last_insert_id: u64,
+}
+
+impl Executed {
+    pub fn rows_affected(&self) -> u64 {
+        self.rows_affected
+    }
+
+    pub fn last_insert_id(&self) -> u64 {
+        self.last_insert_id
+    }
+}
+
+/// 执行测试 SQL。SQL 按 MySQL 写，PostgreSQL 下经 [`dialect`] 改写。
+pub async fn execute(db: &DatabaseConnection, sql: &str, values: Vec<Value>) -> Executed {
+    let backend = db.get_database_backend();
+    if backend == DbBackend::Postgres {
+        let (sql, returning) = dialect(backend, sql);
+        let statement = Statement::from_sql_and_values(backend, sql, values);
+        if returning {
+            let rows = db
+                .query_all_raw(statement)
+                .await
+                .expect("执行测试 SQL 失败");
+            let last_insert_id = rows
+                .last()
+                .map(|row| row.try_get::<i64>("", "id").unwrap())
+                .unwrap_or_default();
+            return Executed {
+                rows_affected: rows.len() as u64,
+                last_insert_id: u64::try_from(last_insert_id).unwrap(),
+            };
+        }
+        let result: ExecResult = db.execute_raw(statement).await.expect("执行测试 SQL 失败");
+        return Executed {
+            rows_affected: result.rows_affected(),
+            last_insert_id: 0,
+        };
+    }
+    let statement = Statement::from_sql_and_values(backend, sql, values);
+    let result = db.execute_raw(statement).await.expect("执行测试 SQL 失败");
+    Executed {
+        rows_affected: result.rows_affected(),
+        last_insert_id: result.last_insert_id(),
+    }
 }
 
 pub async fn query(db: &DatabaseConnection, sql: &str, values: Vec<Value>) -> Vec<QueryResult> {
-    let statement = Statement::from_sql_and_values(db.get_database_backend(), sql, values);
+    let backend = db.get_database_backend();
+    let (sql, _) = dialect(backend, sql);
+    let statement = Statement::from_sql_and_values(backend, sql, values);
     db.query_all_raw(statement).await.expect("执行测试查询失败")
+}
+
+/// 读整数列：MySQL `tinyint`/`int` 与 PostgreSQL `int2`/`int4`/`int8` 的解码类型不同，依次尝试。
+pub fn get_int(row: &QueryResult, column: &str) -> Option<i64> {
+    if let Ok(value) = row.try_get::<Option<i64>>("", column) {
+        return value;
+    }
+    if let Ok(value) = row.try_get::<Option<i32>>("", column) {
+        return value.map(i64::from);
+    }
+    if let Ok(value) = row.try_get::<Option<i16>>("", column) {
+        return value.map(i64::from);
+    }
+    row.try_get::<Option<i8>>("", column)
+        .unwrap_or_else(|error| panic!("{column} 不是整数列：{error}"))
+        .map(i64::from)
+}
+
+/// 建一个临时触发器：`event`（如 `BEFORE UPDATE`）时 `condition` 成立就让写入失败，用于验证回滚。
+/// `condition` 用 `NEW.x`/`OLD.x` 写，两种库语法相同。只建在本轮专用库，用例结束调用
+/// [`drop_fail_trigger`]。
+pub async fn create_fail_trigger(
+    db: &DatabaseConnection,
+    name: &str,
+    table: &str,
+    event: &str,
+    condition: &str,
+) {
+    drop_fail_trigger(db, name, table).await;
+    if is_postgres(db) {
+        db.execute_unprepared(&format!(
+            "CREATE FUNCTION {name}_fn() RETURNS trigger LANGUAGE plpgsql AS $$ \
+             BEGIN IF {condition} THEN RAISE EXCEPTION 'rust-it {name}'; END IF; RETURN NEW; END $$"
+        ))
+        .await
+        .unwrap();
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER {name} {event} ON {table} FOR EACH ROW EXECUTE FUNCTION {name}_fn()"
+        ))
+        .await
+        .unwrap();
+    } else {
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER {name} {event} ON {table} FOR EACH ROW \
+             BEGIN IF {condition} THEN \
+             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'rust-it {name}'; END IF; END"
+        ))
+        .await
+        .unwrap();
+    }
+}
+
+pub async fn drop_fail_trigger(db: &DatabaseConnection, name: &str, table: &str) {
+    if is_postgres(db) {
+        db.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {name} ON {table}"))
+            .await
+            .unwrap();
+        db.execute_unprepared(&format!("DROP FUNCTION IF EXISTS {name}_fn()"))
+            .await
+            .unwrap();
+    } else {
+        db.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {name}"))
+            .await
+            .unwrap();
+    }
+}
+
+pub fn is_postgres(db: &DatabaseConnection) -> bool {
+    db.get_database_backend() == DbBackend::Postgres
+}
+
+/// 把按 MySQL 写的测试 SQL 改写成 PostgreSQL（MySQL 原样返回）：
+/// - `?` 占位符改成 `$1`、`$2`……，反引号标识符改成双引号；
+/// - `b'0'`/`b'1'`（`deleted` 等位列）改成 `0`/`1`，`CAST(.. AS SIGNED)` 改成 `AS BIGINT`；
+/// - 列清单里没有 `id` 的 `INSERT INTO t (..) VALUES (..)[, (..)]` 补上 `id = nextval('t_seq')`
+///   （同应用的主键序列）并追加 `RETURNING id`，第二个返回值为 `true`。
+///
+/// 字符串字面量里的内容不改。
+pub fn dialect(backend: DbBackend, sql: &str) -> (String, bool) {
+    if backend != DbBackend::Postgres {
+        return (sql.to_owned(), false);
+    }
+    let mut out = String::with_capacity(sql.len() + 16);
+    let mut index = 0;
+    let mut in_string = false;
+    let mut placeholder = 0;
+    let chars: Vec<char> = sql.chars().collect();
+    while index < chars.len() {
+        let c = chars[index];
+        if in_string {
+            out.push(c);
+            if c == '\'' {
+                if chars.get(index + 1) == Some(&'\'') {
+                    out.push('\'');
+                    index += 1;
+                } else {
+                    in_string = false;
+                }
+            }
+        } else if c == 'b'
+            && chars.get(index + 1) == Some(&'\'')
+            && matches!(chars.get(index + 2), Some('0' | '1'))
+            && chars.get(index + 3) == Some(&'\'')
+            && !chars
+                .get(index.wrapping_sub(1))
+                .is_some_and(|prev| prev.is_alphanumeric() || *prev == '_')
+        {
+            out.push(chars[index + 2]);
+            index += 3;
+        } else if c == '\'' {
+            in_string = true;
+            out.push(c);
+        } else if c == '`' {
+            out.push('"');
+        } else if c == '?' {
+            placeholder += 1;
+            out.push_str(&format!("${placeholder}"));
+        } else {
+            out.push(c);
+        }
+        index += 1;
+    }
+    let out = out.replace(" AS SIGNED)", " AS BIGINT)");
+    match add_sequence_id(&out) {
+        Some(sql) => (sql, true),
+        None => (out, false),
+    }
+}
+
+/// `INSERT INTO t (cols) VALUES (..), (..)` 且 cols 不含 `id` 时补主键并 `RETURNING id`。
+fn add_sequence_id(sql: &str) -> Option<String> {
+    let trimmed = sql.trim_start();
+    let upper = trimmed.to_ascii_uppercase();
+    let rest = upper.strip_prefix("INSERT INTO ")?;
+    let table_len = rest.find([' ', '('])?;
+    let table = trimmed["INSERT INTO ".len().."INSERT INTO ".len() + table_len]
+        .trim_matches('"')
+        .to_owned();
+    let open = trimmed.find('(')?;
+    let close = open + trimmed[open..].find(')')?;
+    let columns = &trimmed[open + 1..close];
+    if columns
+        .split(',')
+        .any(|column| column.trim().trim_matches('"').eq_ignore_ascii_case("id"))
+    {
+        return None;
+    }
+    let after = &trimmed[close + 1..];
+    let values_at = after.to_ascii_uppercase().find("VALUES")?;
+    if !after[..values_at].trim().is_empty() || upper.contains(" RETURNING ") {
+        return None;
+    }
+    let tuples = &after[values_at + "VALUES".len()..];
+    // 逐个顶层元组前插入 nextval
+    let mut rewritten = String::new();
+    let mut depth = 0;
+    let mut in_string = false;
+    for c in tuples.chars() {
+        if in_string {
+            in_string = c != '\'';
+            rewritten.push(c);
+            continue;
+        }
+        match c {
+            '\'' => {
+                in_string = true;
+                rewritten.push(c);
+            }
+            '(' => {
+                rewritten.push(c);
+                if depth == 0 {
+                    rewritten.push_str(&format!("nextval('{table}_seq'), "));
+                }
+                depth += 1;
+            }
+            ')' => {
+                depth -= 1;
+                rewritten.push(c);
+            }
+            _ => rewritten.push(c),
+        }
+    }
+    let rewritten = rewritten.trim_end().trim_end_matches(';');
+    Some(format!(
+        "{} (id, {columns}) VALUES{rewritten} RETURNING id",
+        trimmed[..open].trim_end()
+    ))
 }
 
 /// 兼容旧用例：以 GET 调用组装好的 app，返回响应体。
@@ -226,7 +464,14 @@ impl Fixture {
             db,
             "INSERT INTO system_tenant (name, contact_name, status, websites, package_id, expire_time, account_count) \
              VALUES (?, 'rust-it', ?, '', 0, ?, 100)",
-            vec![format!("{}-{suffix}", self.tag).into(), status.into(), expire.into()],
+            vec![
+                format!("{}-{suffix}", self.tag).into(),
+                status.into(),
+                // 按日期时间绑定：PostgreSQL 不把 text 参数隐式转成 timestamp
+                chrono::NaiveDateTime::parse_from_str(expire, "%Y-%m-%d %H:%M:%S")
+                    .expect("过期时间格式为 yyyy-MM-dd HH:mm:ss")
+                    .into(),
+            ],
         )
         .await;
         i64::try_from(result.last_insert_id()).unwrap()

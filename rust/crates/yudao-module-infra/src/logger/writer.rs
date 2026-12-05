@@ -49,7 +49,10 @@ pub(crate) async fn create_api_access_log<C: ConnectionTrait>(
         tenant_id: Set(log.tenant_id),
         ..Default::default()
     };
-    access::Entity::insert(model).exec(db).await?;
+    yudao_framework::db::insert(db, model)
+        .await?
+        .exec(db)
+        .await?;
     Ok(())
 }
 
@@ -85,7 +88,10 @@ pub(crate) async fn create_api_error_log<C: ConnectionTrait>(
         tenant_id: Set(log.tenant_id),
         ..Default::default()
     };
-    error::Entity::insert(model).exec(db).await?;
+    yudao_framework::db::insert(db, model)
+        .await?
+        .exec(db)
+        .await?;
     Ok(())
 }
 

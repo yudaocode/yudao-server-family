@@ -51,7 +51,7 @@ class FileStorageTest(unittest.TestCase):
 
     def setUp(self):
         self.root = bearer(ok(login())["accessToken"])
-        masters = run_sql("SELECT id FROM infra_file_config WHERE master = 1 AND deleted = 0;")
+        masters = run_sql("SELECT id FROM infra_file_config WHERE master = TRUE AND deleted = 0;")
         self.master = masters[0][0] if masters else None
         self.configs = []
 

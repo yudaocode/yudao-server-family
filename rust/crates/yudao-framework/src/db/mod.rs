@@ -3,10 +3,12 @@
 //! 业务 SQL 留在各功能的 repo 里，这里不出现业务表名。
 
 mod dialect;
+mod insert;
 mod schema;
 mod soft_delete;
 
 pub use dialect::{find_in_set, signed_id_select};
+pub use insert::{insert, insert_get_id, insert_many};
 pub use schema::{SchemaCheckError, TableColumns, check_columns};
 pub use soft_delete::{mark_deleted, not_deleted};
 
@@ -18,7 +20,8 @@ use sea_orm::{
 
 use crate::error::{Error, Result};
 
-/// 建立连接池。连接串形如 `mysql://user:password@host:3306/database`。
+/// 建立连接池。连接串形如 `mysql://user:password@host:3306/database` 或
+/// `postgres://user:password@host:5432/database`。
 pub async fn connect(url: &str) -> Result<DatabaseConnection, DbErr> {
     let mut options = ConnectOptions::new(url);
     options.sqlx_logging(false);

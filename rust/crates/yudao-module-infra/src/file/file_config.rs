@@ -66,7 +66,11 @@ pub(super) async fn create_file_config<C: ConnectionTrait>(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(Entity::insert(model).exec_with_returning(db).await?.id)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
+        .exec_with_returning(db)
+        .await?
+        .id)
 }
 
 /// 配置按库里原有的存储器解析（Java 如此），`storage` 字段仍按请求更新；`remark` 为 null 时不更新。

@@ -4,8 +4,8 @@
 //! `EncryptTypeHandler` 用 AES 加密后存储，响应不含密码。编号 0 是本服务连接的主库（Java 取
 //! `spring.datasource.dynamic` 的 primary），不落库。
 //!
-//! 保存前的连接校验：Java 用 JDBC `DriverManager` 尝试连接；这里只编入了 MySQL 驱动，只能校验
-//! `jdbc:mysql://` 地址，其它数据库的地址一律视为无法连接（1_001_007_001）。
+//! 保存前的连接校验：Java 用 JDBC `DriverManager` 尝试连接；这里只编入了 MySQL 与 PostgreSQL 驱动，
+//! 只能校验 `jdbc:mysql://`、`jdbc:postgresql://` 地址，其它数据库的地址一律视为无法连接（1_001_007_001）。
 
 use std::time::Duration;
 
@@ -155,22 +155,59 @@ fn master_config(url: &str) -> Option<DataSourceConfigRespVo> {
     })
 }
 
-/// `jdbc:mysql://host:port/db?参数` 转成驱动可用的连接串；JDBC 参数（`useSSL` 等）驱动不识别，丢弃。
-/// 不是 MySQL 地址时返回 `None`。
-pub(crate) fn jdbc_to_mysql_url(jdbc: &str, username: &str, password: &str) -> Option<String> {
-    let rest = jdbc.trim().strip_prefix("jdbc:mysql://")?;
-    let address = rest.split_once('?').map_or(rest, |(address, _)| address);
+/// JDBC 地址转成驱动可用的连接串，只支持编入了驱动的 MySQL（`jdbc:mysql://host:port/db?参数`）与
+/// PostgreSQL（`jdbc:postgresql://host:port/db?参数`）；其它地址返回 `None`。
+///
+/// JDBC 参数驱动大多不识别：MySQL 的参数（`useSSL` 等）全部丢弃；PostgreSQL 保留 `sslmode`，`currentSchema`
+/// 换成 `options=-c search_path=…`（pgjdbc 同样以它作为连接的当前 schema），其余丢弃。
+pub(crate) fn jdbc_to_driver_url(jdbc: &str, username: &str, password: &str) -> Option<String> {
+    let jdbc = jdbc.trim();
+    let (scheme, rest) = match jdbc.strip_prefix("jdbc:mysql://") {
+        Some(rest) => ("mysql", rest),
+        None => ("postgres", jdbc.strip_prefix("jdbc:postgresql://")?),
+    };
+    let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
     if address.is_empty() {
         return None;
     }
     let user = utf8_percent_encode(username, NON_ALPHANUMERIC);
     let password = utf8_percent_encode(password, NON_ALPHANUMERIC);
-    Some(format!("mysql://{user}:{password}@{address}"))
+    let mut url = format!("{scheme}://{user}:{password}@{address}");
+    if scheme == "postgres" {
+        let params: Vec<String> = url::form_urlencoded::parse(query.as_bytes())
+            .filter_map(|(key, value)| match key.as_ref() {
+                "sslmode" => Some(format!(
+                    "sslmode={}",
+                    utf8_percent_encode(&value, NON_ALPHANUMERIC)
+                )),
+                "currentSchema" => {
+                    // options 按空白切分参数：空白与反斜杠前加反斜杠，整个值只作为 search_path 一项设置
+                    let mut escaped = String::new();
+                    for c in value.chars() {
+                        if c == '\\' || c.is_ascii_whitespace() {
+                            escaped.push('\\');
+                        }
+                        escaped.push(c);
+                    }
+                    Some(format!(
+                        "options={}",
+                        utf8_percent_encode(&format!("-c search_path={escaped}"), NON_ALPHANUMERIC)
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        if !params.is_empty() {
+            url.push('?');
+            url.push_str(&params.join("&"));
+        }
+    }
+    Some(url)
 }
 
 /// 对应 Java `JdbcUtils.isConnectionOK`：能建立连接即为成功。
 async fn is_connection_ok(url: &str, username: &str, password: &str) -> bool {
-    let Some(url) = jdbc_to_mysql_url(url, username, password) else {
+    let Some(url) = jdbc_to_driver_url(url, username, password) else {
         return false;
     };
     let mut options = ConnectOptions::new(url);
@@ -236,7 +273,11 @@ async fn create_data_source_config(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(Entity::insert(model).exec_with_returning(&ctx.db).await?.id)
+    Ok(yudao_framework::db::insert(&ctx.db, model)
+        .await?
+        .exec_with_returning(&ctx.db)
+        .await?
+        .id)
 }
 
 async fn update_data_source_config(
@@ -438,7 +479,7 @@ mod tests {
         assert!(master_config("sqlite://x.db").is_none());
         assert!(master_config("not a url").is_none());
         assert_eq!(
-            jdbc_to_mysql_url(
+            jdbc_to_driver_url(
                 "jdbc:mysql://127.0.0.1:3306/yudao?useSSL=false&serverTimezone=Asia/Shanghai",
                 "ro ot",
                 "p@ss"
@@ -447,8 +488,24 @@ mod tests {
             Some("mysql://ro%20ot:p%40ss@127.0.0.1:3306/yudao")
         );
         assert_eq!(
-            jdbc_to_mysql_url("jdbc:postgresql://127.0.0.1:5432/yudao", "a", "b"),
+            jdbc_to_driver_url("jdbc:postgresql://127.0.0.1:5432/yudao", "a", "b").as_deref(),
+            Some("postgres://a:b@127.0.0.1:5432/yudao")
+        );
+        assert_eq!(
+            jdbc_to_driver_url(
+                "jdbc:postgresql://[::1]:5432/yudao?sslmode=require&currentSchema=my schema&ApplicationName=x",
+                "a",
+                "b"
+            )
+            .as_deref(),
+            Some(
+                "postgres://a:b@[::1]:5432/yudao?sslmode=require&options=%2Dc%20search%5Fpath%3Dmy%5C%20schema"
+            )
+        );
+        assert_eq!(
+            jdbc_to_driver_url("jdbc:oracle:thin:@127.0.0.1:1521/x", "a", "b"),
             None
         );
+        assert_eq!(jdbc_to_driver_url("jdbc:postgresql://", "a", "b"), None);
     }
 }

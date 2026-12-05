@@ -95,7 +95,8 @@ pub(super) async fn create_mail_account<C: ConnectionTrait>(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(mail_account::Entity::insert(model)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
         .exec_with_returning(db)
         .await?
         .id)
@@ -292,7 +293,8 @@ pub(super) async fn create_mail_template<C: ConnectionTrait>(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(mail_template::Entity::insert(model)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
         .exec_with_returning(db)
         .await?
         .id)
@@ -580,7 +582,8 @@ async fn create_mail_log<C: ConnectionTrait>(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(mail_log::Entity::insert(model)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
         .exec_with_returning(db)
         .await?
         .id)

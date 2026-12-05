@@ -15,7 +15,6 @@ use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::IntoResponse;
 use common::{Fixture, TestApp, execute, query};
-use sea_orm::ConnectionTrait;
 use serde_json::{Value as Json, json};
 
 const DING_ID: &str = "dingrustit";
@@ -459,7 +458,7 @@ async fn binds(app: &TestApp, tenant_id: i64) -> Vec<(i64, i32, i64)> {
     .map(|row| {
         (
             row.try_get("", "user_id").unwrap(),
-            row.try_get::<i32>("", "social_type").unwrap(),
+            i32::try_from(common::get_int(row, "social_type").unwrap()).unwrap(),
             row.try_get("", "social_user_id").unwrap(),
         )
     })
@@ -477,7 +476,7 @@ async fn login_logs(app: &TestApp, tenant_id: i64, log_type: i32) -> Vec<(String
     .map(|row| {
         (
             row.try_get("", "username").unwrap(),
-            row.try_get::<i32>("", "result").unwrap(),
+            i32::try_from(common::get_int(row, "result").unwrap()).unwrap(),
         )
     })
     .collect()
@@ -543,10 +542,7 @@ async fn password_login(
 const BIND_FAIL_TRIGGER: &str = "rust_it_social_bind_fail";
 
 async fn drop_bind_fail_trigger(app: &TestApp) {
-    app.db
-        .execute_unprepared(&format!("DROP TRIGGER IF EXISTS {BIND_FAIL_TRIGGER}"))
-        .await
-        .unwrap();
+    common::drop_fail_trigger(&app.db, BIND_FAIL_TRIGGER, "system_social_user_bind").await;
 }
 
 fn auth_failure(body: &Json, reason: &str) {
@@ -1051,14 +1047,14 @@ async fn social_client_authorize_login_bind_unbind() {
     assert_eq!(body["code"], 0, "{body}");
 
     // 绑定事务内插入失败：整体回滚，普通用户原有的绑定保留
-    app.db
-        .execute_unprepared(&format!(
-            "CREATE TRIGGER {BIND_FAIL_TRIGGER} BEFORE INSERT ON system_social_user_bind FOR EACH ROW \
-             BEGIN IF NEW.user_id = {plain_id} AND NEW.social_type = 20 THEN \
-             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'rust-it bind failure'; END IF; END"
-        ))
-        .await
-        .unwrap();
+    common::create_fail_trigger(
+        &app.db,
+        BIND_FAIL_TRIGGER,
+        "system_social_user_bind",
+        "BEFORE INSERT",
+        &format!("NEW.user_id = {plain_id} AND NEW.social_type = 20"),
+    )
+    .await;
     let before = binds(&app, tenant_id).await;
     let body = bind(
         &app,

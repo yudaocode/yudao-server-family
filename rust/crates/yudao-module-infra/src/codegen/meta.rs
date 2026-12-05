@@ -6,6 +6,13 @@
 //! `tinyint(1)`/`bool` 为 `BIT`（Boolean），`float` 为 `REAL`，`json`/`text` 为 `LONGVARCHAR`，`enum`/`set` 为
 //! `CHAR`，`year` 为 `DATE`（LocalDate），`tinytext` 为 `VARCHAR`，`tinyblob` 为 `VARBINARY`。
 //!
+//! PostgreSQL 通过 `pg_catalog` 读取连接当前 schema（`current_schema()`，pgjdbc 的 `currentSchema`）的表，
+//! 类型名与 pgjdbc 42.7 `getColumns` 报告的 JDBC 类型一致：`bool` 为 `BIT`（长度 1），`bit(n)` 为 `BIT`（长度 n），
+//! `text`/`name`/枚举为 `VARCHAR`，`timestamptz`/`timetz` 为 `TIMESTAMP`/`TIME`，`bytea` 为 `BINARY`，`oid` 为
+//! `BIGINT`，`money` 为 `DOUBLE`，`xml` 为 `SQLXML`，数组为 `ARRAY`，域为 `DISTINCT`，复合类型为 `STRUCT`，
+//! 其余（`json`、`uuid`、`varbit` 等）为 `OTHER`；不带精度的 `numeric` 长度为 0。普通表与分区表（含分区）都列出，
+//! 视图、物化视图、外部表不列。对照结果来自 Java 对同一批 PostgreSQL 17 表的实际读取。
+//!
 //! 表过滤：只取普通表（跳过视图）；列表时排除工作流、定时任务、Oracle 系统表和带 `$` 的表名；按名查询时
 //! 用表名做「忽略大小写相等或正则全匹配」（Java 把表名当正则用）。结果按表名排序。
 
@@ -150,29 +157,83 @@ fn java_type(jdbc_type: &str, length: i64, scale: i64) -> &'static str {
     }
 }
 
+/// PostgreSQL 列的 JDBC 类型名（pgjdbc `getColumns` 的 `DATA_TYPE`）：域、复合、枚举按 `typtype` 判断，
+/// 数组按 `typcategory`，其余按内置类型名（`TypeInfoCache`），未知类型为 `OTHER`。
+fn postgres_jdbc_type(type_name: &str, typtype: &str, category: &str) -> &'static str {
+    match typtype {
+        "c" => return "STRUCT",
+        "d" => return "DISTINCT",
+        "e" => return "VARCHAR",
+        _ => {}
+    }
+    if category == "A" {
+        return "ARRAY";
+    }
+    match type_name {
+        "int2" => "SMALLINT",
+        "int4" => "INTEGER",
+        "int8" | "oid" => "BIGINT",
+        "money" | "float8" => "DOUBLE",
+        "numeric" => "NUMERIC",
+        "float4" => "REAL",
+        "char" | "bpchar" => "CHAR",
+        "varchar" | "text" | "name" => "VARCHAR",
+        "bytea" => "BINARY",
+        "bool" | "bit" => "BIT",
+        "date" => "DATE",
+        "time" | "timetz" => "TIME",
+        "timestamp" | "timestamptz" => "TIMESTAMP",
+        "xml" => "SQLXML",
+        _ => "OTHER",
+    }
+}
+
+/// pgjdbc 报告的 `COLUMN_SIZE`、`DECIMAL_DIGITS` 中 codegen 用到的部分：`bool` 长度 1，`bit(n)` 长度 n，
+/// `numeric(p,s)` 为 (p, s)，不带精度的 `numeric` 为 (0, 0)。其它类型的长度不影响 Java 类型，记为 0。
+fn postgres_length(type_name: &str, typmod: i32) -> (i64, i64) {
+    match type_name {
+        "bool" => (1, 0),
+        "bit" => (i64::from(typmod.max(0)), 0),
+        "numeric" if typmod >= 4 => {
+            let typmod = i64::from(typmod - 4);
+            ((typmod >> 16) & 0xffff, typmod & 0xffff)
+        }
+        _ => (0, 0),
+    }
+}
+
 fn mysql(sql: &str, values: Vec<sea_orm::Value>) -> Statement {
     Statement::from_sql_and_values(DbBackend::MySql, sql, values)
 }
 
-fn ensure_mysql<C: ConnectionTrait>(db: &C) -> Result<()> {
-    if db.get_database_backend() != DbBackend::MySql {
-        return Err(Error::internal("代码生成暂只支持读取 MySQL 数据源的表结构"));
-    }
-    Ok(())
+fn postgres(sql: &str, values: Vec<sea_orm::Value>) -> Statement {
+    Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
 }
 
 /// 当前库的全部普通表（名称、注释），不排除任何表。
 async fn all_tables<C: ConnectionTrait>(db: &C) -> Result<Vec<DbTable>> {
-    ensure_mysql(db)?;
-    let rows = db
-        .query_all_raw(mysql(
+    let statement = match db.get_database_backend() {
+        DbBackend::MySql => mysql(
             "SELECT CAST(TABLE_NAME AS CHAR) AS name, CAST(TABLE_COMMENT AS CHAR) AS comment \
              FROM information_schema.TABLES \
              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' \
              ORDER BY TABLE_NAME",
             Vec::new(),
-        ))
-        .await?;
+        ),
+        DbBackend::Postgres => postgres(
+            "SELECT c.relname::text AS name, obj_description(c.oid, 'pg_class') AS comment \
+             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') \
+             ORDER BY c.relname",
+            Vec::new(),
+        ),
+        _ => {
+            return Err(Error::internal(
+                "代码生成只支持读取 MySQL、PostgreSQL 数据源的表结构",
+            ));
+        }
+    };
+    let rows = db.query_all_raw(statement).await?;
     rows.into_iter()
         .map(|row| {
             Ok(DbTable {
@@ -217,51 +278,14 @@ pub(crate) async fn get_table<C: ConnectionTrait>(
     let Some(table) = matched.into_iter().next() else {
         return Ok(None);
     };
-    let primary_keys: Vec<String> = db
-        .query_all_raw(mysql(
-            "SELECT CAST(COLUMN_NAME AS CHAR) AS name FROM information_schema.KEY_COLUMN_USAGE \
-             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = 'PRIMARY'",
-            vec![table.name.clone().into()],
-        ))
-        .await?
-        .into_iter()
-        .map(|row| row.try_get("", "name"))
-        .collect::<std::result::Result<_, _>>()?;
-    let rows = db
-        .query_all_raw(mysql(
-            "SELECT CAST(COLUMN_NAME AS CHAR) AS name, CAST(DATA_TYPE AS CHAR) AS data_type, \
-             CAST(COLUMN_TYPE AS CHAR) AS column_type, CAST(IS_NULLABLE AS CHAR) AS is_nullable, \
-             CAST(COLUMN_COMMENT AS CHAR) AS comment, \
-             CAST(NUMERIC_PRECISION AS SIGNED) AS numeric_precision, \
-             CAST(NUMERIC_SCALE AS SIGNED) AS numeric_scale \
-             FROM information_schema.COLUMNS \
-             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
-            vec![table.name.clone().into()],
-        ))
-        .await?;
+    let columns = if db.get_database_backend() == DbBackend::Postgres {
+        postgres_fields(db, &table.name).await?
+    } else {
+        mysql_fields(db, &table.name).await?
+    };
+    // Java 以小写列名为键收集，忽略大小写重名的后一列覆盖前一列
     let mut fields: Vec<DbField> = Vec::new();
-    for row in rows {
-        let name: String = row.try_get("", "name")?;
-        // Java 以小写列名为键收集，忽略大小写重名的后一列覆盖前一列
-        let data_type: String = row.try_get::<String>("", "data_type")?.to_lowercase();
-        let column_type: String = row.try_get::<String>("", "column_type")?.to_lowercase();
-        let jdbc_type = mysql_jdbc_type(&data_type, &column_type);
-        let precision: Option<i64> = row.try_get("", "numeric_precision")?;
-        let scale: Option<i64> = row.try_get("", "numeric_scale")?;
-        let length = if jdbc_type == "BIT" && data_type == "tinyint" {
-            1
-        } else {
-            precision.unwrap_or(0)
-        };
-        let field = DbField {
-            key_flag: primary_keys.contains(&name),
-            jdbc_type,
-            java_type: java_type(jdbc_type, length, scale.unwrap_or(0)),
-            property_name: underline_to_camel(&name),
-            nullable: row.try_get::<String>("", "is_nullable")? == "YES",
-            comment: format_comment(row.try_get("", "comment")?),
-            name,
-        };
+    for field in columns {
         match fields
             .iter_mut()
             .find(|existing| existing.name.to_lowercase() == field.name.to_lowercase())
@@ -276,6 +300,99 @@ pub(crate) async fn get_table<C: ConnectionTrait>(
         comment: table.comment,
         fields,
     }))
+}
+
+/// MySQL 表的字段，按列顺序。
+async fn mysql_fields<C: ConnectionTrait>(db: &C, table: &str) -> Result<Vec<DbField>> {
+    let primary_keys: Vec<String> = db
+        .query_all_raw(mysql(
+            "SELECT CAST(COLUMN_NAME AS CHAR) AS name FROM information_schema.KEY_COLUMN_USAGE \
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = 'PRIMARY'",
+            vec![table.into()],
+        ))
+        .await?
+        .into_iter()
+        .map(|row| row.try_get("", "name"))
+        .collect::<std::result::Result<_, _>>()?;
+    let rows = db
+        .query_all_raw(mysql(
+            "SELECT CAST(COLUMN_NAME AS CHAR) AS name, CAST(DATA_TYPE AS CHAR) AS data_type, \
+             CAST(COLUMN_TYPE AS CHAR) AS column_type, CAST(IS_NULLABLE AS CHAR) AS is_nullable, \
+             CAST(COLUMN_COMMENT AS CHAR) AS comment, \
+             CAST(NUMERIC_PRECISION AS SIGNED) AS numeric_precision, \
+             CAST(NUMERIC_SCALE AS SIGNED) AS numeric_scale \
+             FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+            vec![table.into()],
+        ))
+        .await?;
+    let mut fields = Vec::new();
+    for row in rows {
+        let name: String = row.try_get("", "name")?;
+        let data_type: String = row.try_get::<String>("", "data_type")?.to_lowercase();
+        let column_type: String = row.try_get::<String>("", "column_type")?.to_lowercase();
+        let jdbc_type = mysql_jdbc_type(&data_type, &column_type);
+        let precision: Option<i64> = row.try_get("", "numeric_precision")?;
+        let scale: Option<i64> = row.try_get("", "numeric_scale")?;
+        let length = if jdbc_type == "BIT" && data_type == "tinyint" {
+            1
+        } else {
+            precision.unwrap_or(0)
+        };
+        fields.push(DbField {
+            key_flag: primary_keys.contains(&name),
+            jdbc_type,
+            java_type: java_type(jdbc_type, length, scale.unwrap_or(0)),
+            property_name: underline_to_camel(&name),
+            nullable: row.try_get::<String>("", "is_nullable")? == "YES",
+            comment: format_comment(row.try_get("", "comment")?),
+            name,
+        });
+    }
+    Ok(fields)
+}
+
+/// PostgreSQL 表（当前 schema）的字段，按列顺序；跳过已删除的列。非空包括域上的 `NOT NULL`（同 pgjdbc）。
+async fn postgres_fields<C: ConnectionTrait>(db: &C, table: &str) -> Result<Vec<DbField>> {
+    let rows = db
+        .query_all_raw(postgres(
+            "SELECT a.attname::text AS name, t.typname::text AS type_name, t.typtype::text AS typtype, \
+             t.typcategory::text AS category, a.atttypmod AS typmod, \
+             (a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)) AS not_null, \
+             col_description(c.oid, a.attnum) AS comment, \
+             EXISTS (SELECT 1 FROM pg_catalog.pg_index i \
+                     WHERE i.indrelid = c.oid AND i.indisprimary AND a.attnum = ANY (i.indkey)) AS key_flag \
+             FROM pg_catalog.pg_class c \
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid \
+             JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
+             WHERE n.nspname = current_schema() AND c.relname = $1 \
+             AND a.attnum > 0 AND NOT a.attisdropped \
+             ORDER BY a.attnum",
+            vec![table.into()],
+        ))
+        .await?;
+    let mut fields = Vec::new();
+    for row in rows {
+        let name: String = row.try_get("", "name")?;
+        let type_name: String = row.try_get("", "type_name")?;
+        let jdbc_type = postgres_jdbc_type(
+            &type_name,
+            &row.try_get::<String>("", "typtype")?,
+            &row.try_get::<String>("", "category")?,
+        );
+        let (length, scale) = postgres_length(&type_name, row.try_get("", "typmod")?);
+        fields.push(DbField {
+            key_flag: row.try_get("", "key_flag")?,
+            jdbc_type,
+            java_type: java_type(jdbc_type, length, scale),
+            property_name: underline_to_camel(&name),
+            nullable: !row.try_get::<bool>("", "not_null")?,
+            comment: format_comment(row.try_get("", "comment")?),
+            name,
+        });
+    }
+    Ok(fields)
 }
 
 /// yudao `JdbcUtils.getDbType`（MyBatis Plus 3.5.18 的识别顺序；HighGo、openGauss、GaussDB 归为 PostgreSQL）。
@@ -422,6 +539,40 @@ mod tests {
         assert_eq!(java_type("BIT", 1, 0), "Boolean");
         assert_eq!(mysql_jdbc_type("tinyint", "tinyint(1)"), "BIT");
         assert_eq!(mysql_jdbc_type("tinyint", "tinyint"), "TINYINT");
+        // 期望值来自 pgjdbc 42.7.14 getColumns 的实际结果
+        for (type_name, typtype, category, expected) in [
+            ("int8", "b", "N", "BIGINT"),
+            ("oid", "b", "N", "BIGINT"),
+            ("bool", "b", "B", "BIT"),
+            ("text", "b", "S", "VARCHAR"),
+            ("timestamptz", "b", "D", "TIMESTAMP"),
+            ("timetz", "b", "D", "TIME"),
+            ("bytea", "b", "U", "BINARY"),
+            ("money", "b", "N", "DOUBLE"),
+            ("xml", "b", "U", "SQLXML"),
+            ("jsonb", "b", "U", "OTHER"),
+            ("varbit", "b", "V", "OTHER"),
+            ("_int4", "b", "A", "ARRAY"),
+            ("mood", "e", "E", "VARCHAR"),
+            ("my_domain", "d", "S", "DISTINCT"),
+            ("my_row", "c", "C", "STRUCT"),
+            ("char", "b", "Z", "CHAR"),
+            ("refcursor", "b", "U", "OTHER"),
+            ("point", "b", "G", "OTHER"),
+        ] {
+            assert_eq!(
+                postgres_jdbc_type(type_name, typtype, category),
+                expected,
+                "{type_name}"
+            );
+        }
+        assert_eq!(postgres_length("bool", -1), (1, 0));
+        assert_eq!(postgres_length("bit", 8), (8, 0));
+        // numeric(10,2) 的 typmod 为 (10 << 16 | 2) + 4
+        assert_eq!(postgres_length("numeric", (10 << 16 | 2) + 4), (10, 2));
+        assert_eq!(postgres_length("numeric", -1), (0, 0));
+        assert_eq!(java_type("NUMERIC", 0, 0), "Short");
+        assert_eq!(java_type("DISTINCT", 20, 0), "Object");
         assert_eq!(format_comment(Some("  ".into())), "");
         assert_eq!(format_comment(Some("a\r\nb".into())), "a\tb");
         assert_eq!(format_comment(None), "");

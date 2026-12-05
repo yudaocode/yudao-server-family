@@ -218,7 +218,8 @@ pub(crate) async fn create_access_token(
         tenant_id: Set(tenant.insert_id()?),
         ..Default::default()
     };
-    let refresh_token = refresh::Entity::insert(refresh_model)
+    let refresh_token = yudao_framework::db::insert(&txn, refresh_model)
+        .await?
         .exec_with_returning(&txn)
         .await?;
     let token = insert_access_token(&txn, &refresh_token, &client).await?;
@@ -256,7 +257,8 @@ async fn insert_access_token<C: ConnectionTrait>(
         tenant_id: Set(refresh_token.tenant_id),
         ..Default::default()
     };
-    Ok(access::Entity::insert(model)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
         .exec_with_returning(db)
         .await?)
 }

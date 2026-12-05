@@ -256,7 +256,10 @@ async fn create_sms_code(ctx: &Ctx, mobile: &str, scene: i32, ip: &str) -> Resul
         update_time: Set(now),
         ..Default::default()
     };
-    Entity::insert(model).exec(&ctx.db).await?;
+    yudao_framework::db::insert(&ctx.db, model)
+        .await?
+        .exec(&ctx.db)
+        .await?;
     Ok(code)
 }
 

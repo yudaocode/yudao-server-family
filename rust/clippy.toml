@@ -1,0 +1,6 @@
+# PostgreSQL 的表没有自增默认值，主键要先从 `<表名>_seq` 取：插入一律经 `yudao_framework::db::insert*`。
+disallowed-methods = [
+    { path = "sea_orm::EntityTrait::insert", reason = "用 yudao_framework::db::insert，PostgreSQL 下先按序列补主键" },
+    { path = "sea_orm::EntityTrait::insert_many", reason = "用 yudao_framework::db::insert_many，PostgreSQL 下先按序列补主键" },
+    { path = "sea_orm::ActiveModelTrait::insert", reason = "用 yudao_framework::db::insert，PostgreSQL 下先按序列补主键" },
+]

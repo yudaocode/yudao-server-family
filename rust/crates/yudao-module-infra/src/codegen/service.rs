@@ -20,7 +20,7 @@ use super::engine::{self, CodegenSettings, GenerateError, GenerateInput};
 use super::meta::{self, DbTable, DbTableInfo};
 use super::model::{ColumnData, TableData};
 use crate::InfraCtx;
-use crate::datasource::{CONNECT_TIMEOUT, ID_MASTER, jdbc_to_mysql_url};
+use crate::datasource::{CONNECT_TIMEOUT, ID_MASTER, jdbc_to_driver_url};
 use crate::entity::codegen_column::{
     self, ActiveModel as ColumnActiveModel, Column as ColumnCol, Entity as ColumnEntity,
 };
@@ -85,9 +85,9 @@ async fn with_source_db<T>(
         yudao_framework::crypto::decrypt(&config.password, &ctx.datasource.encryptor_password)
             .map_err(Error::internal)?
             .unwrap_or_default();
-    let Some(url) = jdbc_to_mysql_url(&config.url, &config.username, &password) else {
+    let Some(url) = jdbc_to_driver_url(&config.url, &config.username, &password) else {
         return Err(Error::internal(format!(
-            "数据源({id}) 不是 MySQL，暂不支持读取表结构"
+            "数据源({id}) 不是 MySQL 或 PostgreSQL，暂不支持读取表结构"
         )));
     };
     let mut options = ConnectOptions::new(url);
@@ -292,7 +292,8 @@ async fn insert_columns<C: ConnectionTrait>(
     let now = yudao_framework::time::now();
     // 逐条插入：示例值缺省时不写入该列，各行的列集合可能不同
     for column in columns {
-        ColumnEntity::insert(column_active_model(table_id, column, operator, now))
+        yudao_framework::db::insert(db, column_active_model(table_id, column, operator, now))
+            .await?
             .exec(db)
             .await?;
     }
@@ -341,7 +342,11 @@ pub(crate) async fn create_codegen_list(
                 update_time: Set(now),
                 ..Default::default()
             };
-            let table_id = TableEntity::insert(model).exec(&txn).await?.last_insert_id;
+            let table_id = yudao_framework::db::insert(&txn, model)
+                .await?
+                .exec(&txn)
+                .await?
+                .last_insert_id;
             let mut columns = builder::build_columns(&info.fields);
             // 没有主键时把第一列作为主键（其它默认值已按非主键计算）
             if !info.have_primary_key

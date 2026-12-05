@@ -56,7 +56,7 @@ async fn last_login_log(
         row.try_get("", "log_type").unwrap(),
         row.try_get("", "user_id").unwrap(),
         row.try_get("", "username").unwrap(),
-        row.try_get::<i32>("", "result").unwrap(),
+        i32::try_from(common::get_int(row, "result").unwrap()).unwrap(),
     )
 }
 
@@ -400,7 +400,7 @@ async fn permission_info_filters_menus() {
         let result = execute(
             db,
             "INSERT INTO system_menu (name, permission, type, sort, parent_id, path, icon, component, status, visible, keep_alive, always_show) \
-             VALUES (?, ?, ?, ?, ?, ?, '#', NULL, ?, b'1', b'1', b'1')",
+             VALUES (?, ?, ?, ?, ?, ?, '#', NULL, ?, TRUE, TRUE, TRUE)",
             vec![
                 format!("rust-it-auth-menu-{name}").into(),
                 permission.into(),

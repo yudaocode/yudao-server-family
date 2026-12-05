@@ -721,7 +721,7 @@ async fn dict_config_file_and_api_log_round_trip() {
     // 之前中断的运行可能留下 rust-it 配置（甚至是主配置）：只记住非测试的主配置，再清掉残留
     let original_master: Option<i64> = query(
         db,
-        "SELECT id FROM infra_file_config WHERE master = 1 AND deleted = 0 AND name NOT LIKE 'rust-it%'",
+        "SELECT id FROM infra_file_config WHERE master = TRUE AND deleted = 0 AND name NOT LIKE 'rust-it%'",
         vec![],
     )
     .await
@@ -875,7 +875,7 @@ async fn dict_config_file_and_api_log_round_trip() {
     } else {
         execute(
             db,
-            "UPDATE infra_file_config SET master = 0 WHERE id = ?",
+            "UPDATE infra_file_config SET master = FALSE WHERE id = ?",
             vec![file_config.into()],
         )
         .await;

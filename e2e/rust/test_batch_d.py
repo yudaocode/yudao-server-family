@@ -1,6 +1,6 @@
 """地区（IP 归属地）与数据源配置（批次 D）的 HTTP E2E：只经 HTTP 驱动真实服务。
 
-链路：地区树 → IP 查地区；数据源配置主库 → 错误连接被拒 → 用本轮 MySQL 的真实账号创建 →
+链路：地区树 → IP 查地区；数据源配置主库 → 错误连接被拒 → 用本轮库（MySQL 或 PostgreSQL）的真实账号创建 →
 密码 AES 密文落库 → 更新 → 删除 / 批量删除。
 
 断言来源（Java 基线 9be291b8）：AreaController、AreaUtils、IPUtils、DataSourceConfigController、
@@ -10,7 +10,7 @@ DataSourceConfigServiceImpl。
 import unittest
 import urllib.parse
 
-from e2e_support import aes_encrypt, env, request, root_admin, run_sql
+from e2e_support import aes_encrypt, env, is_postgres, request, root_admin, run_sql
 from test_auth_login import login
 
 
@@ -55,15 +55,20 @@ class BatchDTest(unittest.TestCase):
         run_sql("DELETE FROM infra_data_source_config WHERE name LIKE 'e2e-ds%'")
         master = ok(self.get("/admin-api/infra/data-source-config/get?id=0"))
         self.assertEqual((as_id(master["id"]), master["name"]), (0, "master"))
-        self.assertEqual(master["username"], env("E2E_MYSQL_USER"))
-        self.assertTrue(master["url"].startswith("jdbc:mysql://127.0.0.1:"), master)
+        self.assertEqual(master["username"], env("E2E_DB_USER"))
+        scheme = "postgresql" if is_postgres() else "mysql"
+        self.assertTrue(master["url"].startswith(f"jdbc:{scheme}://127.0.0.1:"), master)
         self.assertNotIn("password", master)
-        jdbc = master["url"] + "?useSSL=false&serverTimezone=Asia/Shanghai"
-        password = env("E2E_MYSQL_PASSWORD")
+        if is_postgres():
+            jdbc = master["url"] + "?sslmode=disable&currentSchema=public"
+        else:
+            jdbc = master["url"] + "?useSSL=false&serverTimezone=Asia/Shanghai"
+        password = env("E2E_DB_PASSWORD")
         base = {"url": jdbc, "username": master["username"], "password": password}
 
-        # 连接校验真实失败
-        for override in ({"password": "wrong"}, {"url": "jdbc:postgresql://127.0.0.1:5432/x"}):
+        # 连接校验真实失败：密码错误、没有编入驱动的数据库、不可达
+        for override in ({"password": "wrong"}, {"url": "jdbc:oracle:thin:@127.0.0.1:1521/x"},
+                         {"url": f"jdbc:{scheme}://127.0.0.1:1/x"}):
             body = self.send("POST", "/admin-api/infra/data-source-config/create",
                              {**base, "name": "e2e-ds-bad", **override})
             self.assertEqual((body["code"], body["msg"]), (1001007001, "数据源配置不正确，无法进行连接"))

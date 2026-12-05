@@ -124,7 +124,8 @@ pub(super) async fn create_template<C: ConnectionTrait>(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(notify_template::Entity::insert(model)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
         .exec_with_returning(db)
         .await?
         .id)
@@ -283,7 +284,8 @@ pub(super) async fn send_single_notify<C: ConnectionTrait>(
         ..Default::default()
     };
     Ok(Some(
-        notify_message::Entity::insert(model)
+        yudao_framework::db::insert(db, model)
+            .await?
             .exec_with_returning(db)
             .await?
             .id,

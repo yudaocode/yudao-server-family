@@ -119,7 +119,10 @@ pub(crate) async fn insert<C: ConnectionTrait>(
     model.create_time = Set(now);
     model.update_time = Set(now);
     model.tenant_id = Set(tenant.insert_id()?);
-    Ok(Entity::insert(model).exec_with_returning(db).await?)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
+        .exec_with_returning(db)
+        .await?)
 }
 
 /// `updateById`：只更新给出的列（`Set`），租户与数据范围外影响 0 行。

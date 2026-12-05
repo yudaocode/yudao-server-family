@@ -62,7 +62,11 @@ pub(super) async fn create_notice<C: ConnectionTrait>(
         tenant_id: Set(tenant.insert_id()?),
         ..Default::default()
     };
-    Ok(Entity::insert(model).exec_with_returning(db).await?.id)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
+        .exec_with_returning(db)
+        .await?
+        .id)
 }
 
 /// `id` 为空时 Java 跳过存在性校验、更新 0 行，照样返回成功。为空的字段不更新。

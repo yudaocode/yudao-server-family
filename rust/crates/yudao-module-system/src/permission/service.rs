@@ -367,7 +367,10 @@ mod write {
                 tenant_id: Set(tenant_id),
                 ..Default::default()
             });
-            role_menu::Entity::insert_many(rows).exec(db).await?;
+            yudao_framework::db::insert_many(db, rows)
+                .await?
+                .exec(db)
+                .await?;
         }
         if !delete.is_empty() {
             mark_deleted(role_menu::Entity::update_many())
@@ -407,7 +410,10 @@ mod write {
                 tenant_id: Set(tenant_id),
                 ..Default::default()
             });
-            user_role::Entity::insert_many(rows).exec(db).await?;
+            yudao_framework::db::insert_many(db, rows)
+                .await?
+                .exec(db)
+                .await?;
         }
         if !delete.is_empty() {
             mark_deleted(user_role::Entity::update_many())

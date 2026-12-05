@@ -131,7 +131,8 @@ pub(super) async fn create_sms_channel<C: ConnectionTrait>(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(sms_channel::Entity::insert(model)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
         .exec_with_returning(db)
         .await?
         .id)
@@ -373,7 +374,8 @@ pub(super) async fn create_sms_template(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(sms_template::Entity::insert(model)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
         .exec_with_returning(db)
         .await?
         .id)
@@ -671,7 +673,8 @@ async fn create_sms_log<C: ConnectionTrait>(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(sms_log::Entity::insert(model)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
         .exec_with_returning(db)
         .await?
         .id)

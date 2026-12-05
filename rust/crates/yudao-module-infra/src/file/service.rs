@@ -125,16 +125,24 @@ pub(super) async fn create_file(
         let url = client
             .upload(&txn, content, &path, &mime, operator.clone())
             .await?;
-        Entity::insert(record(url.clone())).exec(&txn).await?;
+        yudao_framework::db::insert(&txn, record(url.clone()))
+            .await?
+            .exec(&txn)
+            .await?;
         txn.commit().await?;
         return Ok(url);
     }
     let url = client
         .upload(db, content, &path, &mime, operator.clone())
         .await?;
-    if let Err(error) = Entity::insert(record(url.clone())).exec(db).await {
+    // 取主键（PostgreSQL 序列）与插入任一步失败都补偿
+    let registered = match yudao_framework::db::insert(db, record(url.clone())).await {
+        Ok(insert) => insert.exec(db).await.map(|_| ()).map_err(Into::into),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = registered {
         compensate_upload(db, &client, &path).await;
-        return Err(error.into());
+        return Err(error);
     }
     Ok(url)
 }
@@ -194,7 +202,11 @@ pub(super) async fn create_file_record<C: ConnectionTrait>(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(Entity::insert(model).exec_with_returning(db).await?.id)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
+        .exec_with_returning(db)
+        .await?
+        .id)
 }
 
 /// `presignPutUrl`：先生成路径、校验类型，再由主存储器签名 PUT 与 GET；只有 S3 支持，

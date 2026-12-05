@@ -141,7 +141,7 @@ class SystemAdminTest(unittest.TestCase):
 
     def test_file_config_upload_download_and_api_log(self):
         root = bearer(ok(login())["accessToken"])
-        masters = run_sql("SELECT id FROM infra_file_config WHERE master = 1 AND deleted = 0;")
+        masters = run_sql("SELECT id FROM infra_file_config WHERE master = TRUE AND deleted = 0;")
         config = as_id(ok(request("POST", "/admin-api/infra/file-config/create", headers=root, body={
             "name": "e2e-db", "storage": 1, "config": {"domain": env("E2E_BASE_URL")}})))
         ok(request("PUT", f"/admin-api/infra/file-config/update-master?id={config}", headers=root, body={}))

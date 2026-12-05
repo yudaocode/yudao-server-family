@@ -337,7 +337,7 @@ async fn exports_and_user_import_round_trip() {
     assert_eq!(created.len(), 1);
     let nickname: String = created[0].try_get("", "nickname").unwrap();
     let post_ids: String = created[0].try_get("", "post_ids").unwrap();
-    let sex: i32 = created[0].try_get("", "sex").unwrap();
+    let sex = i32::try_from(common::get_int(&created[0], "sex").unwrap()).unwrap();
     assert_eq!(
         (nickname.as_str(), post_ids.as_str(), sex),
         ("导入A", "[]", 1)
@@ -351,7 +351,7 @@ async fn exports_and_user_import_round_trip() {
     )
     .await;
     let nickname: String = updated[0].try_get("", "nickname").unwrap();
-    let status: i32 = updated[0].try_get("", "status").unwrap();
+    let status = common::get_int(&updated[0], "status").unwrap();
     assert_eq!((nickname.as_str(), status), ("新昵称B", 1));
     let body = app
         .get(
@@ -367,7 +367,7 @@ async fn exports_and_user_import_round_trip() {
         vec![admin_id.into()],
     )
     .await;
-    let status: i32 = kept[0].try_get("", "status").unwrap();
+    let status = common::get_int(&kept[0], "status").unwrap();
     assert_eq!(status, 0);
 
     // 4. 不支持更新（表单字段 false）：已存在的账号失败
@@ -440,11 +440,11 @@ async fn exports_and_user_import_round_trip() {
     );
     let config = query(
         &app.db,
-        "SELECT CAST(type AS CHAR) AS type, IF(visible, 'true', 'false') AS visible FROM infra_config WHERE config_key = 'system.user.init-password'",
+        "SELECT type, CASE WHEN visible THEN 'true' ELSE 'false' END AS visible FROM infra_config WHERE config_key = 'system.user.init-password'",
         vec![],
     )
     .await;
-    let kind: String = config[0].try_get("", "type").unwrap();
+    let kind = common::get_int(&config[0], "type").unwrap().to_string();
     let visible: String = config[0].try_get("", "visible").unwrap();
     let row = configs.find(3, "system.user.init-password");
     assert_eq!(
@@ -554,7 +554,7 @@ async fn exports_and_user_import_round_trip() {
     )
     .await
     .iter()
-    .map(|row| json!(row.try_get::<i32>("", "operate_type").unwrap()))
+    .map(|row| json!(i32::try_from(common::get_int(row, "operate_type").unwrap()).unwrap()))
     .collect();
     assert!(types.iter().all(|value| *value == json!(5)), "{types:?}");
 

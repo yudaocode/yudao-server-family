@@ -71,7 +71,10 @@ pub(super) async fn insert<C: ConnectionTrait>(
     model.updater = Set(operator);
     model.create_time = Set(now);
     model.update_time = Set(now);
-    Ok(Entity::insert(model).exec_with_returning(db).await?)
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
+        .exec_with_returning(db)
+        .await?)
 }
 
 pub(super) async fn update_by_id<C: ConnectionTrait>(

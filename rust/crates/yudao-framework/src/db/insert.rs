@@ -1,0 +1,131 @@
+//! 插入的统一入口。MySQL 由自增列生成主键；PostgreSQL 的表没有自增默认值，先取 `<表名>_seq`
+//! 的下一个值写入主键，对应 Java 实体的 `@KeySequence("<表名>_seq")` 与 MyBatis-Plus
+//! `PostgreKeyGenerator`。业务代码不直接写 `nextval`，也不给表加默认值。
+//!
+//! 工作区的 `clippy.toml` 禁止在别处直接调用 sea-orm 的 `insert`/`insert_many`，只有这里放行。
+#![allow(clippy::disallowed_methods)]
+
+use sea_orm::sea_query::{ColumnType, IntoValueTuple, ValueTuple};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityName, EntityTrait, Insert,
+    InsertMany, Iterable, PrimaryKeyToColumn, Statement, Value,
+};
+
+use crate::error::{Error, Result};
+
+/// 插入一行：PostgreSQL 下先补主键。返回的 [`Insert`] 再按需 `exec`/`exec_with_returning`。
+pub async fn insert<A, C>(db: &C, model: A) -> Result<Insert<A>>
+where
+    A: ActiveModelTrait,
+    C: ConnectionTrait,
+{
+    let mut models = vec![model];
+    assign_ids(db, &mut models).await?;
+    let model = models.pop().expect("一行");
+    Ok(<A::Entity as EntityTrait>::insert(model))
+}
+
+/// 批量插入：PostgreSQL 下一次取够主键。
+pub async fn insert_many<A, C>(db: &C, models: impl IntoIterator<Item = A>) -> Result<InsertMany<A>>
+where
+    A: ActiveModelTrait,
+    C: ConnectionTrait,
+{
+    let mut models: Vec<A> = models.into_iter().collect();
+    assign_ids(db, &mut models).await?;
+    Ok(<A::Entity as EntityTrait>::insert_many(models))
+}
+
+/// 插入一行并返回主键，不读回整行。主键列不是有符号 `bigint` 的表（PostgreSQL 脚本里
+/// `system_social_user` 等为 `numeric(20,0)`，对应 MySQL `BIGINT UNSIGNED`）用它：PostgreSQL 下
+/// 用预先取到的序列值，不经 `RETURNING` 把 numeric 解码成 `i64`。
+pub async fn insert_get_id<A, C>(db: &C, model: A) -> Result<i64>
+where
+    A: ActiveModelTrait,
+    C: ConnectionTrait,
+{
+    let column = single_primary_key::<A::Entity>()?;
+    let mut models = vec![model];
+    assign_ids(db, &mut models).await?;
+    let model = models.pop().expect("一行");
+    if db.get_database_backend() == DbBackend::Postgres {
+        let id = match model.get(column).into_value() {
+            Some(Value::BigInt(Some(id))) => id,
+            Some(Value::Int(Some(id))) => i64::from(id),
+            _ => return Err(Error::internal("主键未设置")),
+        };
+        <A::Entity as EntityTrait>::insert(model)
+            .exec_without_returning(db)
+            .await?;
+        return Ok(id);
+    }
+    let result = <A::Entity as EntityTrait>::insert(model).exec(db).await?;
+    match result.last_insert_id.into_value_tuple() {
+        ValueTuple::One(Value::BigInt(Some(id))) => Ok(id),
+        ValueTuple::One(Value::Int(Some(id))) => Ok(i64::from(id)),
+        other => Err(Error::internal(format!("无法识别的主键：{other:?}"))),
+    }
+}
+
+/// PostgreSQL 下给未设置主键的行取 `<表名>_seq` 的下一个值；已显式设置主键的行不变。
+async fn assign_ids<A, C>(db: &C, models: &mut [A]) -> Result<()>
+where
+    A: ActiveModelTrait,
+    C: ConnectionTrait,
+{
+    if db.get_database_backend() != DbBackend::Postgres {
+        return Ok(());
+    }
+    let column = single_primary_key::<A::Entity>()?;
+    let pending: Vec<usize> = models
+        .iter()
+        .enumerate()
+        .filter(|(_, model)| model.get(column).is_not_set())
+        .map(|(index, _)| index)
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let table = <A::Entity as Default>::default().table_name().to_owned();
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT nextval($1::regclass) AS id FROM generate_series(1, $2)",
+            [
+                Value::from(format!("{table}_seq")),
+                Value::from(pending.len() as i64),
+            ],
+        ))
+        .await?;
+    if rows.len() != pending.len() {
+        return Err(Error::internal(format!("{table}_seq 取到的主键数量不对")));
+    }
+    let big = matches!(
+        column.def().get_column_type(),
+        ColumnType::BigInteger | ColumnType::BigUnsigned
+    );
+    for (index, row) in pending.into_iter().zip(rows) {
+        let id: i64 = row.try_get("", "id")?;
+        let value = if big {
+            Value::from(id)
+        } else {
+            Value::from(
+                i32::try_from(id)
+                    .map_err(|_| Error::internal(format!("{table}_seq 的值超出主键类型")))?,
+            )
+        };
+        models[index].set(column, value);
+    }
+    Ok(())
+}
+
+fn single_primary_key<E: EntityTrait>() -> Result<E::Column> {
+    let mut keys = E::PrimaryKey::iter();
+    match (keys.next(), keys.next()) {
+        (Some(key), None) => Ok(key.into_column()),
+        _ => Err(Error::internal(format!(
+            "{} 不是单列主键，不能按序列生成",
+            E::default().table_name()
+        ))),
+    }
+}

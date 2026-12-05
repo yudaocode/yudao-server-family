@@ -19,12 +19,20 @@ use common::{encode, execute, get_json};
 
 /// 插入测试租户，返回编号；`id` 为 `Some` 时显式指定编号，否则取自增值。
 async fn insert_tenant(db: &DatabaseConnection, id: Option<i64>, name: &str, deleted: bool) -> i64 {
+    // 不指定编号时省略 `id` 列（MySQL 自增；PostgreSQL 由测试公共层取序列）
+    let (columns, values, mut params) = match id {
+        Some(id) => ("id, ", "?, ", vec![Value::from(id)]),
+        None => ("", "", Vec::new()),
+    };
+    params.extend([name.into(), Value::from(i32::from(deleted))]);
     let result = execute(
         db,
-        "INSERT INTO system_tenant \
-         (id, name, contact_name, status, package_id, expire_time, account_count, deleted) \
-         VALUES (?, ?, 'rust-it', 0, 0, '2099-01-01 00:00:00', 1, ?)",
-        vec![id.into(), name.into(), Value::from(i32::from(deleted))],
+        &format!(
+            "INSERT INTO system_tenant \
+             ({columns}name, contact_name, status, package_id, expire_time, account_count, deleted) \
+             VALUES ({values}?, 'rust-it', 0, 0, '2099-01-01 00:00:00', 1, ?)"
+        ),
+        params,
     )
     .await;
     id.unwrap_or_else(|| i64::try_from(result.last_insert_id()).unwrap())
@@ -211,17 +219,20 @@ async fn long_id_boundary() {
 /// 名称比较按 `system_tenant.name` 的排序规则 `utf8mb4_unicode_ci`（MySQL 专属，与同库的 Java 一致）。
 #[tokio::test]
 #[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL（sql/mysql/ruoyi-vue-pro.sql 初始化）与 Redis"]
-async fn mysql_name_collation_is_case_insensitive() {
+async fn name_case_follows_database_collation() {
     let app = TestApp::new().await;
     let db = app.db.clone();
     let name = "rust-it collation";
     delete_tenants(&db, name).await;
     let id = insert_tenant(&db, None, name, false).await;
 
-    assert_eq!(
-        get_id_by_name(&app, "RUST-IT COLLATION").await,
+    // MySQL 的 `utf8mb4_unicode_ci` 不区分大小写；PostgreSQL 的 `=` 区分（与 Java 在同一种库上一致）
+    let expected = if common::is_postgres(&db) {
+        json!({"code": 0, "msg": "", "data": null})
+    } else {
         json!({"code": 0, "msg": "", "data": id})
-    );
+    };
+    assert_eq!(get_id_by_name(&app, "RUST-IT COLLATION").await, expected);
 
     delete_tenants(&db, name).await;
 }

@@ -66,17 +66,23 @@ fn error(body: &Json) -> (i64, String) {
     )
 }
 
-/// 测试库连接串 `mysql://user:pass@host:port/db?...` 拆成 JDBC 地址（`host:port/db`）、用户名、密码。
+/// 测试库连接串 `{mysql|postgres}://user:pass@host:port/db?...` 拆成 JDBC 地址（`jdbc:{类型}://host:port/db`，
+/// 不含参数）、用户名、密码。
 fn test_database() -> (String, String, String) {
     let url = std::env::var(DATABASE_URL_ENV).unwrap();
-    let rest = url.strip_prefix("mysql://").expect("测试库须为 MySQL");
+    let (scheme, rest) = url.split_once("://").unwrap();
+    let scheme = match scheme {
+        "mysql" => "mysql",
+        "postgres" | "postgresql" => "postgresql",
+        other => panic!("测试库须为 MySQL 或 PostgreSQL：{other}"),
+    };
     let (credentials, address) = rest.rsplit_once('@').unwrap();
     let (user, password) = credentials.split_once(':').unwrap();
     let address = address
         .split_once('?')
         .map_or(address, |(address, _)| address);
     (
-        address.to_owned(),
+        format!("jdbc:{scheme}://{address}"),
         percent_encoding::percent_decode_str(user)
             .decode_utf8_lossy()
             .into_owned(),
@@ -166,7 +172,12 @@ async fn data_source_config_crud_with_real_connection() {
     let plain = login(&app, tenant, "rustddsplain", "pass1234").await;
 
     let (address, username, password) = test_database();
-    let jdbc = format!("jdbc:mysql://{address}?useSSL=false&serverTimezone=Asia/Shanghai");
+    // 驱动不识别的 JDBC 参数丢弃；PostgreSQL 的 sslmode、currentSchema 换成驱动参数
+    let jdbc = if address.starts_with("jdbc:postgresql:") {
+        format!("{address}?sslmode=disable&currentSchema=public&ApplicationName=rust-it")
+    } else {
+        format!("{address}?useSSL=false&serverTimezone=Asia/Shanghai")
+    };
 
     // 权限
     let body = plain
@@ -182,10 +193,7 @@ async fn data_source_config_crud_with_real_connection() {
     assert_eq!(as_id(&master["id"]), 0);
     assert_eq!(master["name"], "master");
     assert!(
-        master["url"]
-            .as_str()
-            .unwrap()
-            .starts_with(&format!("jdbc:mysql://{address}")),
+        master["url"].as_str().unwrap().starts_with(&address),
         "{master}"
     );
     assert_eq!(master["username"], username.as_str());
@@ -206,11 +214,12 @@ async fn data_source_config_crud_with_real_connection() {
         error(&body),
         (400, "请求参数不正确:数据源名称不能为空".into())
     );
-    // 连接失败：密码错误、非 MySQL 地址、不可达
+    // 连接失败：密码错误、没有编入驱动的数据库、不可达
     for (url, pass) in [
         (jdbc.as_str(), "wrong-password"),
-        ("jdbc:postgresql://127.0.0.1:5432/yudao", password.as_str()),
+        ("jdbc:oracle:thin:@127.0.0.1:1521/yudao", password.as_str()),
         ("jdbc:mysql://127.0.0.1:1/yudao", password.as_str()),
+        ("jdbc:postgresql://127.0.0.1:1/yudao", password.as_str()),
     ] {
         let body = admin
             .send(&app, Method::POST, create, Some(json!({"name": "rust-it-bad", "url": url, "username": username, "password": pass})))
