@@ -511,6 +511,27 @@ async fn redis_ttl(app: &TestApp, key: &str) -> i64 {
         .unwrap()
 }
 
+async fn redis_get(app: &TestApp, key: &str) -> Option<String> {
+    let mut redis = app.redis.clone();
+    redis::cmd("GET")
+        .arg(key)
+        .query_async::<Option<String>>(&mut redis)
+        .await
+        .unwrap()
+}
+
+/// 改写已有键的值，保留过期时间。
+async fn redis_set_keepttl(app: &TestApp, key: &str, value: &str) {
+    let mut redis = app.redis.clone();
+    redis::cmd("SET")
+        .arg(key)
+        .arg(value)
+        .arg("KEEPTTL")
+        .query_async::<()>(&mut redis)
+        .await
+        .unwrap();
+}
+
 async fn redis_keys(app: &TestApp, pattern: &str) -> Vec<String> {
     let mut redis = app.redis.clone();
     redis::cmd("KEYS")
@@ -1242,6 +1263,45 @@ async fn social_client_authorize_login_bind_unbind() {
         redis_ttl(&app, &format!("social_auth_state:{foreign_state}")).await,
         -2
     );
+    // state 的值是「租户:用户类型:平台:社交客户端编号」。把值里的用户类型换成会员（1，Java 会员端生成的 state
+    // 与管理端共用这个键空间）或把客户端编号换成另一个：同样不通过、不消耗、不请求平台；改回后可用一次
+    let probe_state = new_state(&app, &tenant, 20).await;
+    let probe_key = format!("social_auth_state:{probe_state}");
+    let binding = format!("{tenant_id}:2:20:{ding_client}");
+    assert_eq!(
+        redis_get(&app, &probe_key).await.as_deref(),
+        Some(binding.as_str())
+    );
+    let calls = state.count("/v1.0/oauth2/userAccessToken");
+    for (index, foreign) in [
+        format!("{tenant_id}:1:20:{ding_client}"),
+        format!("{tenant_id}:2:20:{}", ding_client + 1),
+    ]
+    .iter()
+    .enumerate()
+    {
+        redis_set_keepttl(&app, &probe_key, foreign).await;
+        auth_failure(
+            &social_login(
+                &app,
+                &tenant,
+                20,
+                &format!("ding-ok-b-probe{index}"),
+                &probe_state,
+            )
+            .await,
+            "Illegal state [DINGTALK_V2]",
+        );
+        assert_eq!(
+            redis_get(&app, &probe_key).await.as_deref(),
+            Some(foreign.as_str())
+        );
+    }
+    assert_eq!(state.count("/v1.0/oauth2/userAccessToken"), calls);
+    redis_set_keepttl(&app, &probe_key, &binding).await;
+    let body = social_login(&app, &tenant, 20, "ding-ok-b-probe2", &probe_state).await;
+    assert_eq!(body["code"], 0, "{body}");
+    assert_eq!(redis_ttl(&app, &probe_key).await, -2);
 
     // 接续记录绑定当时的客户端凭据：同一客户端数据行原地换了密钥后作废，不再请求平台
     let ding_update = |name: &str, secret: &str| {
@@ -1286,8 +1346,69 @@ async fn social_client_authorize_login_bind_unbind() {
     assert_eq!(state.count("/v1.0/oauth2/userAccessToken"), calls);
     assert!(redis_keys(&app, &continuation_pattern).await.is_empty());
     assert!(bind_list(&app, &admin).await.is_empty());
-    // 换回原密钥后重新授权；只改名称时接续记录仍有效
     update_ding(ding_update("钉钉", DING_SECRET)).await;
+    // 接续记录只有社交用户编号与 64 位十六进制指纹；没有指纹的旧记录按配置已变更处理，取用后作废、不请求平台
+    let legacy_state = new_state(&app, &tenant, 20).await;
+    let body = social_login(&app, &tenant, 20, "ding-ok-a-legacy", &legacy_state).await;
+    assert_eq!(body["code"], 1_002_000_005, "{body}");
+    let keys = redis_keys(&app, &continuation_pattern).await;
+    assert_eq!(keys.len(), 1);
+    let record: Json = serde_json::from_str(&redis_get(&app, &keys[0]).await.unwrap()).unwrap();
+    let fingerprint = record["clientFingerprint"].as_str().unwrap();
+    assert!(
+        fingerprint.len() == 64 && fingerprint.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{record}"
+    );
+    assert_eq!(record.as_object().unwrap().len(), 2, "{record}");
+    redis_set_keepttl(
+        &app,
+        &keys[0],
+        &json!({"socialUserId": record["socialUserId"]}).to_string(),
+    )
+    .await;
+    let calls = state.count("/v1.0/oauth2/userAccessToken");
+    auth_failure(
+        &password_login(
+            &app,
+            &tenant,
+            "rustsocadm",
+            "pass1234",
+            20,
+            "ding-ok-a-legacy",
+            &legacy_state,
+        )
+        .await,
+        "社交平台配置已变更，请重新授权",
+    );
+    assert_eq!(state.count("/v1.0/oauth2/userAccessToken"), calls);
+    assert!(redis_keys(&app, &continuation_pattern).await.is_empty());
+    assert!(bind_list(&app, &admin).await.is_empty());
+    // 同一数据行只改应用编号（clientId）：接续记录同样作废、不请求平台
+    let appid_state = new_state(&app, &tenant, 20).await;
+    let body = social_login(&app, &tenant, 20, "ding-ok-a-appid", &appid_state).await;
+    assert_eq!(body["code"], 1_002_000_005, "{body}");
+    let calls = state.count("/v1.0/oauth2/userAccessToken");
+    let mut appid_update = ding_update("钉钉", DING_SECRET);
+    appid_update["clientId"] = json!("dingrustit-rotated");
+    update_ding(appid_update).await;
+    auth_failure(
+        &password_login(
+            &app,
+            &tenant,
+            "rustsocadm",
+            "pass1234",
+            20,
+            "ding-ok-a-appid",
+            &appid_state,
+        )
+        .await,
+        "社交平台配置已变更，请重新授权",
+    );
+    assert_eq!(state.count("/v1.0/oauth2/userAccessToken"), calls);
+    assert!(redis_keys(&app, &continuation_pattern).await.is_empty());
+    assert!(bind_list(&app, &admin).await.is_empty());
+    update_ding(ding_update("钉钉", DING_SECRET)).await;
+    // 只改名称时接续记录仍有效：取用记录绑定，不再请求平台
     let keep_state = new_state(&app, &tenant, 20).await;
     let body = social_login(&app, &tenant, 20, "ding-ok-a-8", &keep_state).await;
     assert_eq!(body["code"], 1_002_000_005, "{body}");
