@@ -5,7 +5,7 @@
 ## 1. 现状
 
 - Cargo workspace 已建立，现有成员是 `yudao-server`、`yudao-framework`、`yudao-module-system`、`yudao-module-infra`。`yudao-framework-macros` 未建：操作日志用 `framework::operatelog` 的普通函数已能表达（见第 10 节）。检查与测试命令见第 12 节。
-- 已实现：登录纵链（验证码、登录、令牌、权限信息、登出）与租户校验；system 的用户（含个人中心）、角色、菜单、权限分配、部门、岗位、字典类型与数据、租户与租户套餐、操作日志与登录日志查询；infra 的参数配置、文件与文件配置（DB、LOCAL 存储）、API 访问日志与错误日志（记录与查询）；批次 C：system 的通知公告（含 WebSocket/SSE 推送）、站内信模板/发送/消息，infra 的定时任务与执行日志（进程内单节点调度器）、Redis 监控、SSE 配置与演示发送、WebSocket 演示监听器，以及 `/infra/ws`、`/infra/sse/*` 长连接（`framework::push`），多实例推送的 Redis、Kafka、RabbitMQ、RocketMQ 发送器（可选 feature，见第 11 节，报文与 Java 互通）；批次 D：system 的地区树与 IP 查地区（`framework::ip`，内嵌 Java 同版本 `area.csv`、`ip2region.xdb`），infra 的数据源配置（MySQL、PostgreSQL JDBC 地址真实连接校验，密码按 Java `EncryptTypeHandler` AES 加密）与代码生成（`infra::codegen`：内置 Velocity 解释器渲染 Java 原版 106 个模板，表结构读取 MySQL 与 PostgreSQL）。未实现的接口见第 13 节。
+- 已实现：登录纵链（验证码、登录、令牌、权限信息、登出）与租户校验；system 的用户（含个人中心）、角色、菜单、权限分配、部门、岗位、字典类型与数据、租户与租户套餐、操作日志与登录日志查询；infra 的参数配置、文件与文件配置（DB、LOCAL 存储）、API 访问日志与错误日志（记录与查询）；批次 C：system 的通知公告（含 WebSocket/SSE 推送）、站内信模板/发送/消息，infra 的定时任务与执行日志（进程内单节点调度器）、Redis 监控、SSE 配置与演示发送、WebSocket 演示监听器，以及 `/infra/ws`、`/infra/sse/*` 长连接（`framework::push`），多实例推送的 Redis、Kafka、RabbitMQ、RocketMQ 发送器（可选 feature，见第 11 节，报文与 Java 互通）；批次 D：system 的地区树与 IP 查地区（`system::ip`、`framework::ip`，内嵌 Java 同版本 `area.csv`、`ip2region.xdb`），infra 的数据源配置（MySQL、PostgreSQL JDBC 地址真实连接校验，密码按 Java `EncryptTypeHandler` AES 加密）与代码生成（`infra::codegen`：内置 Velocity 解释器渲染 Java 原版 106 个模板，表结构读取 MySQL 与 PostgreSQL）。未实现的接口见第 13 节。
 - SeaORM 启用 `sqlx-mysql` 与 `sqlx-postgres`，连接串的协议决定后端。两种库都跑过全量集成测试与 HTTP E2E（MySQL 8.4、PostgreSQL 17，见第 12 节）。
 - 已确认的选型：Axum + Tower、Serde、validator、SeaORM（MySQL 与 PostgreSQL）、redis-rs、utoipa、tracing、testcontainers-rs。代码生成不用模板库，用自写的 Velocity 2.4.1 兼容子集（`infra::codegen::velocity`）；早先计划的 MiniJinja 已放弃。其它依赖没有选定，见第 13 节。
 - 工具链用 `rust/rust-toolchain.toml` 锁定为 1.100.1，需要 rustup 1.23 及以上。
@@ -36,7 +36,7 @@ rust/
 - infra 不依赖 system。system 只通过 infra 的 `api` 模块调用它，目前是参数配置、WebSocket 发送和 SSE 发送。
 - 不新增顶层 crate。先用模块和 feature 隔离，有独立复用、独立发布的需要或实测的编译成本时再提出拆分。
 - 命名与 util 边界（后续实现和相关模块重构时遵守，下面写的目标结构都还没有落地）：
-  - 模块名按根规范第 5 节用 Java 的领域词。现有不一致的有两处：system 的 `area`（Java 是 `controller/admin/ip`），infra 与 framework 的 `push`（Java 分 `websocket`、`sse`）。改到相关模块时再收敛，不单独翻修。
+  - 模块名按根规范第 5 节用 Java 的领域词。system 的地区与 IP 查询模块叫 `ip`（Java `controller/admin/ip`），实体与接口仍用 Area 的词（`AreaController`、`/system/area/*`）。现有不一致的还有 infra 与 framework 的 `push`（Java 分 `websocket`、`sse`），改到相关模块时再收敛，不单独翻修。
   - WebSocket 与 SSE 的目标结构：framework 下 `websocket`、`sse` 两个独立模块，各有自己的发送入口（对应 Java `WebSocketMessageSender`、`SseMessageSender`）；infra `api` 分别提供 WebSocket 发送和 SSE 发送（对应 `WebSocketSenderApi`、`SseSenderApi`）。不对外暴露 `PushHub` 这类合并类型，不把 push 当业务名；Redis、Kafka、RabbitMQ、RocketMQ 总线适配可以作为两者的内部实现共用。重构时保留已验证的路径、帧格式、关闭码和适配器行为，用现有推送测试回归。目前代码仍是 `framework::push` 与 `PushHub`。
   - util 只指纯转换助手：不持有状态、不做 I/O、不定义线格式、加密格式或权限规则。封装了这些的按能力命名成模块，不建笼统的 `util` / `common` 收纳。现有模块的归类：
     - `crypto`：Java `EncryptTypeHandler` 的字段加密格式（AES/ECB/PKCS5Padding、Base64、默认密钥），是持久化契约。

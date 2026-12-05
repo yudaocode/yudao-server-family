@@ -22,7 +22,6 @@
 //!
 //! 其余带 `tenant_id` 列的表（Java `TenantBaseDO`）由各 repo 显式加租户条件，见各 repo 文档。
 
-mod area;
 mod auth;
 mod captcha;
 mod dept;
@@ -30,6 +29,7 @@ mod dict;
 mod entity;
 mod enums;
 mod error_code;
+mod ip;
 mod job;
 mod logger;
 mod mail;
@@ -196,7 +196,7 @@ pub fn admin_router(ctx: Ctx) -> Router {
         .merge(user::admin_router())
         .merge(logger::admin_router())
         .merge(permission::admin_router())
-        .merge(area::admin_router())
+        .merge(ip::admin_router())
         .merge(notice::admin_router())
         .merge(notify::admin_router())
         .merge(mail::admin_router())

@@ -1,4 +1,5 @@
-//! 地区，对应 Java `module.system.controller.admin.ip.AreaController`。数据来自 `yudao_framework::ip`。
+//! 地区与 IP，对应 Java `module.system.controller.admin.ip.AreaController`（模块名取 Java 的 `ip` 包）。数据来自
+//! `yudao_framework::ip`。
 
 use axum::Router;
 use axum::routing::get;
