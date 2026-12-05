@@ -5,8 +5,9 @@
 //!   与 Java 一样在构造请求时报 `Illegal redirect uri`）。支付宝小程序（`ALIPAY`）不支持，由 service 拒绝。
 //! - 各平台的 `ignore-check-redirect-uri`、`ignore-check-state` 取 Java `application-*.yaml` 的
 //!   `justauth.type.*`；凭据只来自 `system_social_client`，不内置 yaml 里的示例密钥。
-//! - 授权 `state` 写入 Redis `social_auth_state:{state}`，24 小时过期（yaml `justauth.cache`），登录时只检查存在，
-//!   不删除（与 `RedisStateCache` 一致）。
+//! - 授权 `state` 写入 Redis `social_auth_state:{state}`，24 小时过期（yaml `justauth.cache`），值为租户、用户类型、
+//!   平台与社交客户端。登录、绑定时原子取出并删除，值须与本次请求一致，一个 state 只能用一次
+//!   （`RedisStateCache` 的值为 state 本身，只检查存在、不删除）。
 //! - 服务端请求的查询参数都做 URL 编码（JustAuth 原样拼接）；授权地址中的 `client_id`、`agentid` 编码，
 //!   回调地址按 JustAuth 原样（公众号编码），以免改变前端传入的地址。
 //! - 平台返回的错误文案只取第一个 `, ` 之前的部分并截断（微信、企业微信会附带 hint、调用方 IP、rid）；钉钉换取
@@ -388,11 +389,13 @@ impl<'a> AuthRequest<'a> {
         })
     }
 
-    /// 授权地址；`state` 先写入缓存。小程序没有授权地址（JustAuth 抛 `UnsupportedOperationException`），返回 `None`。
+    /// 授权地址；`state` 先写入缓存，值为 `binding`（租户、用户类型、平台与社交客户端，登录时须一致；
+    /// JustAuth 的值为 state 本身）。小程序没有授权地址（JustAuth 抛 `UnsupportedOperationException`），返回 `None`。
     pub(crate) async fn authorize(
         &self,
         redis: &RedisConnection,
         state: &str,
+        binding: &str,
     ) -> yudao_framework::Result<Option<String>> {
         let client_id = Some(encode(&self.config.client_id));
         let redirect_uri = self.config.redirect_uri.clone();
@@ -477,7 +480,7 @@ impl<'a> AuthRequest<'a> {
         let _: () = redis
             .set_ex(
                 format!("{STATE_KEY_PREFIX}{state}"),
-                state,
+                binding,
                 STATE_TIMEOUT_SECS,
             )
             .await?;
@@ -485,11 +488,13 @@ impl<'a> AuthRequest<'a> {
     }
 
     /// JustAuth `login`：校验 code → 校验 state（未忽略时）→ 换取令牌 → 获取用户。Redis 故障作为系统异常返回。
+    /// state 原子取出并删除，值须等于 `binding`（生成授权地址时的租户、用户类型、平台与社交客户端）。
     pub(crate) async fn login(
         &self,
         redis: &RedisConnection,
         code: Option<&str>,
         state: Option<&str>,
+        binding: &str,
     ) -> yudao_framework::Result<Result<AuthUser, AuthError>> {
         let code = code.unwrap_or_default();
         if code.is_empty() {
@@ -497,13 +502,14 @@ impl<'a> AuthRequest<'a> {
         }
         if !self.source.ignore_check_state() {
             let state = state.unwrap_or_default();
+            // 原子消费：并发的同一 state 只有一个请求取到；另一租户、平台或客户端生成的 state 不通过
             let cached = if state.is_empty() {
                 false
             } else {
                 let mut redis = redis.clone();
-                redis
-                    .exists::<_, bool>(format!("{STATE_KEY_PREFIX}{state}"))
-                    .await?
+                let value: Option<String> =
+                    redis.get_del(format!("{STATE_KEY_PREFIX}{state}")).await?;
+                value.as_deref() == Some(binding)
             };
             if !cached {
                 return Ok(Err(AuthError::status(status::ILLEGAL_STATUS, self.source)));

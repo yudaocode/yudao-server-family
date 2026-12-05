@@ -129,8 +129,8 @@ fn send_ip_hour_key(ip: &str, now: NaiveDateTime) -> String {
 }
 
 /// Java `SmsCodeMapper#selectLastByMobile(mobile, null, scene)`：最新一条（`ORDER BY id DESC`）。
-async fn select_last_by_mobile(
-    ctx: &Ctx,
+async fn select_last_by_mobile<C: ConnectionTrait>(
+    db: &C,
     mobile: &str,
     scene: Option<i32>,
 ) -> Result<Option<sms_code::Model>> {
@@ -140,7 +140,7 @@ async fn select_last_by_mobile(
     if let Some(scene) = scene {
         select = select.filter(Column::Scene.eq(scene));
     }
-    Ok(select.order_by_desc(Column::Id).one(&ctx.db).await?)
+    Ok(select.order_by_desc(Column::Id).one(db).await?)
 }
 
 fn elapsed_millis(since: NaiveDateTime, now: NaiveDateTime) -> i64 {
@@ -172,8 +172,7 @@ pub(crate) async fn send_sms_code(
     let code = create_sms_code(ctx, mobile, scene, create_ip).await?;
     let params = BTreeMap::from([("code".to_string(), serde_json::Value::String(code))]);
     send_single_sms(
-        &ctx.db,
-        &ctx.sms_http,
+        ctx,
         None,
         Some(mobile),
         None,
@@ -190,10 +189,10 @@ pub(crate) async fn send_sms_code(
 /// 小时额度（小时超限时归还当日额度）。
 async fn create_sms_code(ctx: &Ctx, mobile: &str, scene: i32, ip: &str) -> Result<String> {
     let config = &ctx.config.sms_code;
-    let last = select_last_by_mobile(ctx, mobile, None).await?;
+    let last = select_last_by_mobile(&ctx.db, mobile, None).await?;
     let last_scene = match &last {
         Some(last) if i32::from(last.scene) != scene => {
-            select_last_by_mobile(ctx, mobile, Some(scene)).await?
+            select_last_by_mobile(&ctx.db, mobile, Some(scene)).await?
         }
         other => other.clone(),
     };
@@ -272,8 +271,9 @@ pub(crate) async fn use_sms_code(
     use_sms_code_in(ctx, &ctx.db, mobile, scene, code, used_ip).await
 }
 
-/// 同 [`use_sms_code`]，认领写在调用方的连接（事务）上：事务回滚时验证码仍可再用
-/// （Java `resetPassword` 的 `@Transactional`）。错误次数在 Redis 计数，不随事务回滚（同 Java）。
+/// 同 [`use_sms_code`]，查询与认领都在调用方的连接（事务）上：事务回滚时验证码仍可再用
+/// （Java `resetPassword` 的 `@Transactional`），事务期间也不另占连接池的连接。错误次数在 Redis 计数，
+/// 不随事务回滚（同 Java）。
 pub(crate) async fn use_sms_code_in<C: ConnectionTrait>(
     ctx: &Ctx,
     db: &C,
@@ -282,7 +282,7 @@ pub(crate) async fn use_sms_code_in<C: ConnectionTrait>(
     code: &str,
     used_ip: &str,
 ) -> Result<()> {
-    let last = validate_sms_code(ctx, mobile, scene, code).await?;
+    let last = validate_sms_code(ctx, db, mobile, scene, code).await?;
     let now = yudao_framework::time::now();
     let updated = Entity::update_many()
         .col_expr(Column::Used, Expr::value(1i16))
@@ -302,14 +302,15 @@ pub(crate) async fn use_sms_code_in<C: ConnectionTrait>(
 }
 
 /// Java `validateSmsCode0`：只认该手机号、场景的最后一条验证码；每次校验先预占一次错误次数，正确时归还。
-async fn validate_sms_code(
+async fn validate_sms_code<C: ConnectionTrait>(
     ctx: &Ctx,
+    db: &C,
     mobile: &str,
     scene: i32,
     code: &str,
 ) -> Result<sms_code::Model> {
     let config = &ctx.config.sms_code;
-    let Some(last) = select_last_by_mobile(ctx, mobile, Some(scene)).await? else {
+    let Some(last) = select_last_by_mobile(db, mobile, Some(scene)).await? else {
         return Err(Error::service(SMS_CODE_NOT_FOUND));
     };
     let now = yudao_framework::time::now();

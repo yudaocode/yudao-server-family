@@ -14,8 +14,8 @@ use super::dto::{
 use super::service::AuthService;
 use crate::Ctx;
 
-/// 认证接口的访问、错误日志另外删除的字段：短信验证码、社交授权码（Java 原样记录）。
-const AUTH_LOG_SANITIZE_KEYS: &[&str] = &["code", "socialCode"];
+/// 认证接口的访问、错误日志另外删除的字段：短信验证码、社交授权码与 state（Java 原样记录）。
+const AUTH_LOG_SANITIZE_KEYS: &[&str] = &["code", "socialCode", "state", "socialState"];
 
 /// Java `AuthController`：类上没有 `@TenantIgnore`，免登录接口也要求租户。
 pub(crate) fn admin_router() -> Router<Ctx> {

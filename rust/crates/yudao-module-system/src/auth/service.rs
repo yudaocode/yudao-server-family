@@ -139,6 +139,7 @@ impl<'a> AuthService<'a> {
                 request.social_code.as_deref().unwrap_or_default(),
                 request.social_state.as_deref().unwrap_or_default(),
                 None,
+                social::BindPurpose::Login,
             )
             .await?;
         }
@@ -177,7 +178,7 @@ impl<'a> AuthService<'a> {
         .await
     }
 
-    /// Java `socialLogin`：授权码换取（或复用）社交用户 → 绑定的管理员 → 状态 → 记录日志并创建令牌。
+    /// Java `socialLogin`：授权码换取社交用户 → 绑定的管理员 → 状态 → 记录日志并创建令牌。
     /// 登录日志的账号字段记用户名。
     pub(super) async fn social_login(
         &self,

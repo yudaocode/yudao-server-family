@@ -38,6 +38,11 @@ const LIMIT_MOBILES: [&str; 5] = [
     "13912345615",
 ];
 const QINIU_BROKEN_MOBILE: &str = "13912345699";
+/// 本地渠道服务收到这个号码的发送请求时，等测试放行后再应答（模拟回执早于发送结果回写）。
+const DELAY_MOBILE: &str = "13912345696";
+const DELAY_MOBILE2: &str = "13912345694";
+/// 本地渠道服务收到这个号码的发送请求时中断连接（传输失败）。
+const TRANSPORT_MOBILE: &str = "13912345697";
 
 const ALIYUN_KEY: &str = "LTAIrustit";
 const ALIYUN_SECRET: &str = "ali-secret";
@@ -68,6 +73,8 @@ struct MockState {
     /// 钉钉 access_token → 加签密钥（含种子渠道 4，验证码短信走它）
     ding_secrets: Arc<Mutex<HashMap<String, String>>>,
     counter: Arc<Mutex<u64>>,
+    /// 放行 [`DELAY_MOBILE`] 的请求
+    release: Arc<tokio::sync::Notify>,
 }
 
 impl MockState {
@@ -130,6 +137,14 @@ async fn mock_handler(
         body: body.clone(),
     };
     state.captured.lock().unwrap().push(captured.clone());
+    let carries = |mobile: &str| captured.query.contains(mobile) || captured.body.contains(mobile);
+    if carries(TRANSPORT_MOBILE) {
+        // 不写应答就中断连接
+        panic!("本地渠道服务按测试设计中断连接");
+    }
+    if carries(DELAY_MOBILE) || carries(DELAY_MOBILE2) {
+        state.release.notified().await;
+    }
     let response = match captured.host.as_str() {
         "dysmsapi.aliyuncs.com" => aliyun(&state, &captured),
         "sms.tencentcloudapi.com" => tencent(&state, &captured),
@@ -178,7 +193,14 @@ fn aliyun(state: &MockState, request: &Captured) -> Json {
     match header_str(&request.headers, "x-acs-action") {
         "SendSms" => json!({
             "Code": "OK", "Message": "OK",
-            "BizId": state.next("ali-biz"), "RequestId": state.next("ali-req"),
+            "BizId": if request.query.contains(DELAY_MOBILE) {
+                "ali-biz-early".to_string()
+            } else if request.query.contains(DELAY_MOBILE2) {
+                "ali-biz-early2".to_string()
+            } else {
+                state.next("ali-biz")
+            },
+            "RequestId": state.next("ali-req"),
         }),
         "GetSmsTemplate" => {
             let code = query.get("TemplateCode").cloned().unwrap_or_default();
@@ -237,7 +259,16 @@ fn tencent(state: &MockState, request: &Captured) -> Json {
     }
     match action {
         "SendSms" => json!({"Response": {
-            "SendStatusSet": [{"SerialNo": state.next("tc-serial"), "Code": "Ok", "Message": "send success"}],
+            "SendStatusSet": [{
+                "SerialNo": if request.body.contains(DELAY_MOBILE) {
+                    "tc-serial-early".to_string()
+                } else if request.body.contains(DELAY_MOBILE2) {
+                    "tc-serial-early2".to_string()
+                } else {
+                    state.next("tc-serial")
+                },
+                "Code": "Ok", "Message": "send success",
+            }],
             "RequestId": state.next("tc-req"),
         }}),
         "DescribeSmsTemplateList" => json!({"Response": {
@@ -374,13 +405,26 @@ async fn drop_reset_fail_trigger(app: &TestApp) {
         .unwrap();
 }
 
+const RECEIPT_FAIL_TRIGGER: &str = "rust_it_sms_receipt_fail";
+
+async fn drop_receipt_fail_trigger(app: &TestApp) {
+    app.db
+        .execute_unprepared(&format!("DROP TRIGGER IF EXISTS {RECEIPT_FAIL_TRIGGER}"))
+        .await
+        .unwrap();
+}
+
 async fn cleanup(app: &TestApp) {
     drop_reset_fail_trigger(app).await;
+    drop_receipt_fail_trigger(app).await;
     let mut mobiles = vec![
         ADMIN_MOBILE,
         DISABLED_MOBILE,
         SEND_MOBILE,
         QINIU_BROKEN_MOBILE,
+        DELAY_MOBILE,
+        DELAY_MOBILE2,
+        TRANSPORT_MOBILE,
     ];
     mobiles.extend(LIMIT_MOBILES);
     for mobile in mobiles {
@@ -1089,6 +1133,16 @@ async fn sms_channel_template_log_send_callback_and_code() {
     assert_eq!(log["sendStatus"], 20, "{log}");
     assert_eq!(log["apiSendCode"], "SignatureDoesNotMatch");
     assert_eq!(log["apiRequestId"], "ali-req-bad");
+    // 厂商业务失败：只存按错误码生成的固定文案，不存厂商的 Message 原文
+    assert_eq!(
+        log["apiSendMsg"], "渠道返回失败，错误码 SignatureDoesNotMatch",
+        "{log}"
+    );
+    // 传输失败：固定文案，不带地址与底层错误链
+    let log = send_and_wait(&app, &admin, &code("aliyun"), TRANSPORT_MOBILE).await;
+    assert_eq!(log["sendStatus"], 20, "{log}");
+    assert_eq!(log["apiSendCode"], "EXCEPTION");
+    assert_eq!(log["apiSendMsg"], "请求短信渠道失败", "{log}");
     let log = send_and_wait(&app, &admin, &code("qiniu"), QINIU_BROKEN_MOBILE).await;
     assert_eq!(log["sendStatus"], 20, "{log}");
     assert_eq!(log["apiSendCode"], "EXCEPTION");
@@ -1301,19 +1355,76 @@ async fn sms_channel_template_log_send_callback_and_code() {
         }
     }
 
-    // 回执早于发送结果回写（日志仍是 INIT、没有流水号）：返回 423 让渠道重推，不当作成功丢弃；回写后重推即更新
-    let early = send_and_wait(&app, &admin, &code("aliyun"), SEND_MOBILE).await;
-    let early_id = early["id"].as_i64().unwrap();
-    let early_serial = early["apiSerialNo"].as_str().unwrap().to_string();
-    execute(
-        &app.db,
-        "UPDATE system_sms_log SET send_status = 0, api_serial_no = NULL WHERE id = ?",
-        vec![early_id.into()],
-    )
-    .await;
+    // 回执早于发送结果回写：真实发送挂在本地渠道服务上（日志 INIT、没有流水号）时推回执，
+    // 应答成功并暂存；放行发送、回写流水号后由发送任务应用，不依赖渠道重推
+    let pending_key =
+        |channel: &str, serial: &str| format!("sms_receive_pending:{channel}:{serial}");
+    let redis_exists = |key: String| {
+        let mut redis = app.redis.clone();
+        async move {
+            redis::cmd("EXISTS")
+                .arg(key)
+                .query_async::<i64>(&mut redis)
+                .await
+                .unwrap()
+                == 1
+        }
+    };
+    let wait_receive = |log_id: i64| {
+        let app = &app;
+        let admin = &admin;
+        async move {
+            for _ in 0..100 {
+                let log = get_log(app, admin, log_id).await;
+                if log["receiveStatus"] != 0 {
+                    return log;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            panic!("短信日志 {log_id} 10 秒内仍未更新接收结果");
+        }
+    };
+    let delayed_send = |template: String, mobile: &'static str| {
+        let app = &app;
+        let admin = &admin;
+        let state = &state;
+        async move {
+            let before = state
+                .captured()
+                .iter()
+                .filter(|c| c.query.contains(mobile) || c.body.contains(mobile))
+                .count();
+            let sent = send_sms(
+                app,
+                admin,
+                json!({"mobile": mobile, "templateCode": template, "templateParams": {"name": "芋 道", "code": 9527, "extra": "x"}}),
+            )
+            .await;
+            let log_id = sent["data"].as_i64().unwrap();
+            // 等请求到达本地渠道服务：此时发送任务正在等应答
+            for _ in 0..100 {
+                let arrived = state
+                    .captured()
+                    .iter()
+                    .filter(|c| c.query.contains(mobile) || c.body.contains(mobile))
+                    .count();
+                if arrived > before {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let log = get_log(app, admin, log_id).await;
+            assert_eq!(log["sendStatus"], 0, "{log}");
+            assert!(log["apiSerialNo"].is_null(), "{log}");
+            log_id
+        }
+    };
+
+    // 阿里云：带日志编号
+    let early_id = delayed_send(code("aliyun"), DELAY_MOBILE).await;
     let early_callback = json!([{
-        "phone_number": SEND_MOBILE, "report_time": "2026-12-05 10:11:12", "success": true,
-        "err_code": "DELIVERED", "err_msg": "ok", "biz_id": early_serial, "out_id": early_id.to_string(),
+        "phone_number": DELAY_MOBILE, "report_time": "2026-12-05 10:11:12", "success": true,
+        "err_code": "DELIVERED", "err_msg": "ok", "biz_id": "ali-biz-early", "out_id": early_id.to_string(),
     }])
     .to_string();
     let body = post_raw(
@@ -1323,18 +1434,17 @@ async fn sms_channel_template_log_send_callback_and_code() {
         &early_callback,
     )
     .await;
-    assert_eq!(
-        (&body["code"], &body["msg"]),
-        (&json!(423), &json!("请求失败，请稍后重试")),
-        "{body}"
-    );
+    assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
     assert_eq!(get_log(&app, &admin, early_id).await["receiveStatus"], 0);
-    execute(
-        &app.db,
-        "UPDATE system_sms_log SET send_status = 10, api_serial_no = ? WHERE id = ?",
-        vec![early_serial.into(), early_id.into()],
-    )
-    .await;
+    assert!(redis_exists(pending_key("ALIYUN", "ali-biz-early")).await);
+    state.release.notify_one();
+    let log = wait_receive(early_id).await;
+    assert_eq!(log["sendStatus"], 10, "{log}");
+    assert_eq!(log["apiSerialNo"], "ali-biz-early");
+    assert_eq!(log["receiveStatus"], 10, "{log}");
+    assert_eq!(log["apiReceiveCode"], "DELIVERED");
+    assert!(!redis_exists(pending_key("ALIYUN", "ali-biz-early")).await);
+    // 重复推送同一回执：已回写流水号，直接更新为同样的值
     let body = post_raw(
         &app,
         "/admin-api/system/sms/callback/aliyun",
@@ -1344,6 +1454,118 @@ async fn sms_channel_template_log_send_callback_and_code() {
     .await;
     assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
     assert_eq!(get_log(&app, &admin, early_id).await["receiveStatus"], 10);
+
+    // 腾讯云：回执没有日志编号，该渠道有在途发送时按流水号暂存；流水号相同的日志优先
+    let tencent_receipt = |sid: &str, description: &str| {
+        json!([{"user_receive_time": "2026-12-05 10:11:12", "mobile": DELAY_MOBILE, "report_status": "SUCCESS",
+                "errmsg": "DELIVRD", "description": description, "sid": sid}])
+        .to_string()
+    };
+    // 没有在途发送：对不上的流水号不暂存
+    let body = post_raw(
+        &app,
+        "/admin-api/system/sms/callback/tencent",
+        "application/json",
+        &tencent_receipt("tc-serial-early", "用户短信送达成功"),
+    )
+    .await;
+    assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
+    assert!(!redis_exists(pending_key("TENCENT", "tc-serial-early")).await);
+    // 两条腾讯云发送同时在途
+    let first_id = delayed_send(code("tencent"), DELAY_MOBILE).await;
+    let second_id = delayed_send(code("tencent"), DELAY_MOBILE2).await;
+    let body = post_raw(
+        &app,
+        "/admin-api/system/sms/callback/tencent",
+        "application/json",
+        &tencent_receipt("tc-serial-early2", "用户短信送达成功"),
+    )
+    .await;
+    assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
+    assert!(redis_exists(pending_key("TENCENT", "tc-serial-early2")).await);
+    // 有在途发送时，流水号已回写的日志照常直接更新，不暂存
+    let (tc_log, tc_serial) = serials["tencent"].clone();
+    let tc_serial = tc_serial.as_str().unwrap().to_string();
+    let body = post_raw(
+        &app,
+        "/admin-api/system/sms/callback/tencent",
+        "application/json",
+        &tencent_receipt(&tc_serial, "再次送达"),
+    )
+    .await;
+    assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
+    let log = get_log(&app, &admin, tc_log).await;
+    assert_eq!(
+        (&log["receiveStatus"], &log["apiReceiveMsg"]),
+        (&json!(10), &json!("再次送达")),
+        "{log}"
+    );
+    assert!(!redis_exists(pending_key("TENCENT", &tc_serial)).await);
+    // 阿里云回执带着腾讯云的在途日志编号：渠道不符，不暂存
+    let body = post_raw(
+        &app,
+        "/admin-api/system/sms/callback/aliyun",
+        "application/json",
+        &json!([{
+            "phone_number": DELAY_MOBILE, "report_time": "2026-12-05 10:11:12", "success": false,
+            "err_code": "X", "err_msg": "x", "biz_id": "tc-serial-early", "out_id": first_id.to_string(),
+        }])
+        .to_string(),
+    )
+    .await;
+    assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
+    assert!(!redis_exists(pending_key("ALIYUN", "tc-serial-early")).await);
+    state.release.notify_one();
+    state.release.notify_one();
+    let log = wait_receive(second_id).await;
+    assert_eq!(log["apiSerialNo"], "tc-serial-early2");
+    assert_eq!(log["receiveStatus"], 10, "{log}");
+    assert_eq!(log["apiReceiveMsg"], "用户短信送达成功");
+    assert!(!redis_exists(pending_key("TENCENT", "tc-serial-early2")).await);
+    let log = wait_log(&app, &admin, first_id).await;
+    assert_eq!(log["apiSerialNo"], "tc-serial-early");
+    assert_eq!(log["receiveStatus"], 0, "没有回执的在途发送不受影响：{log}");
+
+    // 发送任务应用暂存回执时写库失败（临时触发器）：暂存保留；渠道重推同一回执后直接写入并清掉暂存
+    app.db
+        .execute_unprepared(&format!(
+            "CREATE TRIGGER {RECEIPT_FAIL_TRIGGER} BEFORE UPDATE ON system_sms_log FOR EACH ROW \
+             BEGIN IF NEW.mobile = '{DELAY_MOBILE2}' AND NEW.receive_status <> OLD.receive_status THEN \
+             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'rust-it receipt failure'; END IF; END"
+        ))
+        .await
+        .unwrap();
+    let retry_id = delayed_send(code("aliyun"), DELAY_MOBILE2).await;
+    let retry_callback = json!([{
+        "phone_number": DELAY_MOBILE2, "report_time": "2026-12-05 10:11:12", "success": true,
+        "err_code": "DELIVERED", "err_msg": "ok", "biz_id": "ali-biz-early2", "out_id": retry_id.to_string(),
+    }])
+    .to_string();
+    let body = post_raw(
+        &app,
+        "/admin-api/system/sms/callback/aliyun",
+        "application/json",
+        &retry_callback,
+    )
+    .await;
+    assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
+    state.release.notify_one();
+    let log = wait_log(&app, &admin, retry_id).await;
+    assert_eq!(log["apiSerialNo"], "ali-biz-early2");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(get_log(&app, &admin, retry_id).await["receiveStatus"], 0);
+    assert!(redis_exists(pending_key("ALIYUN", "ali-biz-early2")).await);
+    drop_receipt_fail_trigger(&app).await;
+    let body = post_raw(
+        &app,
+        "/admin-api/system/sms/callback/aliyun",
+        "application/json",
+        &retry_callback,
+    )
+    .await;
+    assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
+    assert_eq!(get_log(&app, &admin, retry_id).await["receiveStatus"], 10);
+    assert!(!redis_exists(pending_key("ALIYUN", "ali-biz-early2")).await);
 
     // 库里的模板参数列表损坏：系统异常，不按空参数发送（Java 反序列化得 null 后 NPE）
     execute(
@@ -1803,4 +2025,78 @@ async fn sms_channel_template_log_send_callback_and_code() {
 
     cleanup(&app).await;
     fixture.cleanup(&app.db).await;
+}
+
+/// 找回密码只用一条数据库连接也能完成：验证码查询、认领与改密都在同一事务的连接上，
+/// 事务打开期间不再从连接池另借连接（否则在单连接池上等待超时）。
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL 与 YUDAO_TEST_REDIS_URL"]
+async fn reset_password_on_single_connection_pool() {
+    const MOBILE: &str = "13912345695";
+    let mut app = TestApp::new().await;
+    let setup = app.db.clone();
+    // 前缀与主用例的 "sms" 不重叠：两个用例默认并行，清理按前缀匹配
+    let fixture = Fixture::new("onesms");
+    fixture.cleanup(&setup).await;
+    execute(
+        &setup,
+        "DELETE FROM system_sms_code WHERE mobile = ?",
+        vec![MOBILE.into()],
+    )
+    .await;
+    let tenant_id = fixture.tenant(&setup, "a", 0, "2099-01-01 00:00:00").await;
+    let user_id = fixture
+        .user(&setup, tenant_id, "rustsmsone", "pass1234", 0)
+        .await;
+    execute(
+        &setup,
+        "UPDATE system_users SET mobile = ? WHERE id = ?",
+        vec![MOBILE.into(), user_id.into()],
+    )
+    .await;
+    let now = yudao_framework::time::now();
+    execute(
+        &setup,
+        "INSERT INTO system_sms_code (mobile, code, create_ip, scene, today_index, used, create_time, update_time) \
+         VALUES (?, '246810', '127.0.0.1', 23, 1, 0, ?, ?)",
+        vec![MOBILE.into(), now.into(), now.into()],
+    )
+    .await;
+
+    let url = std::env::var("YUDAO_TEST_DATABASE_URL").unwrap();
+    let mut options = sea_orm::ConnectOptions::new(url);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .acquire_timeout(Duration::from_secs(3))
+        .sqlx_logging(false);
+    app.db = sea_orm::Database::connect(options).await.unwrap();
+    let body = auth_post(
+        &app,
+        &tenant_id.to_string(),
+        &random_ip(),
+        "/admin-api/system/auth/reset-password",
+        json!({"mobile": MOBILE, "code": "246810", "password": "newpass99"}),
+    )
+    .await;
+    assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
+    let rows = query(
+        &setup,
+        "SELECT used FROM system_sms_code WHERE mobile = ?",
+        vec![MOBILE.into()],
+    )
+    .await;
+    assert_eq!(rows[0].try_get::<i16>("", "used").unwrap(), 1);
+    assert_eq!(
+        login(&app, tenant_id, "rustsmsone", "newpass99").await["code"],
+        0
+    );
+
+    execute(
+        &setup,
+        "DELETE FROM system_sms_code WHERE mobile = ?",
+        vec![MOBILE.into()],
+    )
+    .await;
+    fixture.cleanup(&setup).await;
 }

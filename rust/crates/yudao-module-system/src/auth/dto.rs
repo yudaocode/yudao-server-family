@@ -10,6 +10,7 @@ use yudao_framework::validation::{Violations, in_enum, length, mobile, not_empty
 
 use crate::entity::{menu, oauth2_access_token, user};
 use crate::sms::code::scene;
+use crate::social::dto::{AUTH_CODE_TOO_LONG, AUTH_STATE_TOO_LONG, within_auth_param_len};
 
 /// Java `SocialTypeEnum` 的取值。
 const SOCIAL_TYPES: [i32; 9] = [10, 20, 30, 31, 32, 34, 40, 50, 60];
@@ -60,6 +61,16 @@ impl Validate for AuthLoginReqVo {
                 "socialState",
                 self.social_type.is_none() || not_empty(self.social_state.as_deref()),
                 "授权 state 不能为空",
+            )
+            .check(
+                "socialCode",
+                within_auth_param_len(self.social_code.as_deref()),
+                AUTH_CODE_TOO_LONG,
+            )
+            .check(
+                "socialState",
+                within_auth_param_len(self.social_state.as_deref()),
+                AUTH_STATE_TOO_LONG,
             );
         violations.finish()
     }
@@ -83,7 +94,17 @@ impl Validate for AuthSocialLoginReqVo {
         violations
             .check("type", self.r#type.is_some(), "社交平台的类型不能为空")
             .check("code", not_empty(self.code.as_deref()), "授权码不能为空")
-            .check("state", not_empty(self.state.as_deref()), "state 不能为空");
+            .check("state", not_empty(self.state.as_deref()), "state 不能为空")
+            .check(
+                "code",
+                within_auth_param_len(self.code.as_deref()),
+                AUTH_CODE_TOO_LONG,
+            )
+            .check(
+                "state",
+                within_auth_param_len(self.state.as_deref()),
+                AUTH_STATE_TOO_LONG,
+            );
         violations.finish()
     }
 }

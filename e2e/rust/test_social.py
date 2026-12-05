@@ -94,7 +94,9 @@ class SocialTest(unittest.TestCase):
         self.assertEqual(url, "https://login.dingtalk.com/oauth2/challenge.htm?response_type=code&client_id="
                          + DING_ID + "&scope=openid&redirect_uri=http://127.0.0.1/social-login?type=20&prompt=consent"
                          "&org_type=&corpId=&exclusiveLogin=false&exclusiveCorpId=&state=" + state)
-        self.assertEqual(redis_get("social_auth_state:" + state), state)
+        # 值为「租户:用户类型:平台:社交客户端编号」，登录时须一致（JustAuth 的值为 state 本身）
+        self.assertRegex(redis_get("social_auth_state:" + state),
+                         "^" + re.escape(str(tenant_headers()["tenant-id"])) + r":2:20:\d+$")
         url = ok(authorize(10, "https://example.com/cb"))
         self.assertTrue(url.startswith("https://gitee.com/oauth/authorize?response_type=code&client_id=gitee%26id"
                                        "&redirect_uri=https://example.com/cb&state="), url)

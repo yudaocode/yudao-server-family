@@ -382,8 +382,7 @@ async fn send_sms(
     ValidatedJson(req): ValidatedJson<SmsTemplateSendReqVo>,
 ) -> Result<CommonResult<JsonLong>> {
     let id = service::send_single_sms(
-        &ctx.db,
-        &ctx.sms_http,
+        &ctx,
         caller.operator(),
         req.mobile.as_deref(),
         None,
@@ -520,7 +519,7 @@ async fn export_logs(State(ctx): State<Ctx>, params: RequestParams) -> Result<Ex
 // ========== 渠道回调 ==========
 
 async fn receive(ctx: &Ctx, channel: &str, body: &str) -> Result<CommonResult<bool>> {
-    service::receive_sms_status(&ctx.db, channel, body).await?;
+    service::receive_sms_status(&ctx.db, &ctx.redis, channel, body).await?;
     Ok(CommonResult::success(Some(true)))
 }
 

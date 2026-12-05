@@ -5,6 +5,7 @@ use yudao_framework::Result;
 use yudao_framework::apilog::with_sanitize_keys;
 use yudao_framework::json::JsonLong;
 use yudao_framework::security::{Access, Caller, permission, user_type};
+use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::{CommonResult, PageResult, RequestParams, ValidatedJson};
 
 use super::dto::{
@@ -14,8 +15,8 @@ use super::dto::{
 use super::service::{self, SocialClientPageQuery, SocialUserPageQuery};
 use crate::Ctx;
 
-/// 绑定接口的访问、错误日志另外删除授权码（Java 原样记录）。
-const BIND_LOG_SANITIZE_KEYS: &[&str] = &["code"];
+/// 绑定接口的访问、错误日志另外删除授权码与 state（Java 原样记录）。
+const BIND_LOG_SANITIZE_KEYS: &[&str] = &["code", "state"];
 
 /// Java `SocialUserController`、`SocialClientController`。`send-subscribe-message`（小程序订阅消息测试）不在本模块范围。
 pub(crate) fn admin_router() -> Router<Ctx> {
@@ -72,6 +73,15 @@ pub(crate) fn admin_router() -> Router<Ctx> {
 
 // ========== 社交用户 ==========
 
+/// 本人的绑定、解绑与绑定列表按登录用户自己的租户读写，不随 `visit-tenant-id` 切换（Java 这三个接口不在
+/// `ignore-visit-urls` 里，访问其它租户时会在目标租户写入或清理本人编号的绑定）。
+fn own_tenant(caller: &Caller) -> TenantCtx {
+    match caller.tenant {
+        TenantCtx::Tenant(_) => TenantCtx::Tenant(caller.user.tenant_id),
+        TenantCtx::Ignore(reason) => TenantCtx::Ignore(reason),
+    }
+}
+
 #[utoipa::path(post, path = "/admin-api/system/social-user/bind", tag = "管理后台 - 社交用户", summary = "社交绑定，使用 code 授权码", request_body = SocialUserBindReqVo)]
 async fn social_bind(
     State(ctx): State<Ctx>,
@@ -80,13 +90,14 @@ async fn social_bind(
 ) -> Result<CommonResult<bool>> {
     service::bind_social_user(
         &ctx,
-        &caller.tenant,
+        &own_tenant(&caller),
         caller.user.id,
         user_type::ADMIN,
         req.r#type.unwrap_or_default(),
         req.code.as_deref().unwrap_or_default(),
         req.state.as_deref().unwrap_or_default(),
         caller.operator(),
+        service::BindPurpose::Profile,
     )
     .await?;
     Ok(CommonResult::success(Some(true)))
@@ -100,7 +111,7 @@ async fn social_unbind(
 ) -> Result<CommonResult<bool>> {
     service::unbind_social_user(
         &ctx,
-        &caller.tenant,
+        &own_tenant(&caller),
         caller.user.id,
         user_type::ADMIN,
         req.r#type,
@@ -120,9 +131,13 @@ async fn get_bind_social_user_list(
     State(ctx): State<Ctx>,
     caller: Caller,
 ) -> Result<CommonResult<Vec<SocialUserRespVo>>> {
-    let list =
-        service::get_social_user_list(&ctx.db, &caller.tenant, caller.user.id, user_type::ADMIN)
-            .await?;
+    let list = service::get_social_user_list(
+        &ctx.db,
+        &own_tenant(&caller),
+        caller.user.id,
+        user_type::ADMIN,
+    )
+    .await?;
     Ok(CommonResult::success(Some(
         list.into_iter().map(SocialUserRespVo::brief).collect(),
     )))

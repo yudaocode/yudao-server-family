@@ -200,18 +200,19 @@ impl SmsHttp {
     }
 }
 
-/// 错误链拼成一行。先去掉请求地址：钉钉的 `access_token`、腾讯等的查询参数都在 URL 里，
-/// 这段文字会写进短信日志的 `api_send_msg` 和运行日志。
+/// 传输错误只按阶段归成固定文案。这段文字会写进短信日志的 `api_send_msg` 和运行日志，
+/// 不带请求地址（钉钉的 `access_token`、腾讯等的查询参数都在 URL 里），也不带底层错误链。
 fn describe(error: reqwest::Error) -> ClientError {
-    let error = error.without_url();
-    let mut message = error.to_string();
-    let mut source = std::error::Error::source(&error);
-    while let Some(cause) = source {
-        message.push_str(": ");
-        message.push_str(&cause.to_string());
-        source = cause.source();
-    }
-    ClientError(message)
+    let message = if error.is_timeout() {
+        "请求短信渠道超时"
+    } else if error.is_connect() {
+        "连接短信渠道失败"
+    } else if error.is_body() || error.is_decode() {
+        "读取短信渠道响应失败"
+    } else {
+        "请求短信渠道失败"
+    };
+    ClientError(message.to_string())
 }
 
 // ========== 编码与摘要 ==========
@@ -582,7 +583,6 @@ impl SmsClient {
             tracing::error!(
                 api_template_id,
                 code = ?json_str(&response, "Code"),
-                message = ?json_str(&response, "Message"),
                 "[getSmsTemplate] 阿里云响应不正确"
             );
             return Ok(None);

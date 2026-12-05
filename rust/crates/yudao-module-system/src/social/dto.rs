@@ -104,6 +104,15 @@ impl From<social_client::Model> for SocialClientRespVo {
     }
 }
 
+/// 授权码与 state 在提交给平台前限制长度（Java 不限制；表里这两列是 `varchar(256)`）。
+pub(crate) const AUTH_PARAM_MAX_CHARS: usize = 256;
+pub(crate) const AUTH_CODE_TOO_LONG: &str = "授权码长度不能超过 256 个字符";
+pub(crate) const AUTH_STATE_TOO_LONG: &str = "state 长度不能超过 256 个字符";
+
+pub(crate) fn within_auth_param_len(value: Option<&str>) -> bool {
+    value.is_none_or(|value| value.chars().count() <= AUTH_PARAM_MAX_CHARS)
+}
+
 /// Java `SocialUserBindReqVO`。含授权码，不派生 `Debug`。
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -118,7 +127,17 @@ impl Validate for SocialUserBindReqVo {
         let mut v = Violations::new();
         check_social_type(&mut v, "type", self.r#type);
         v.check("code", not_empty(self.code.as_deref()), "授权码不能为空")
-            .check("state", not_empty(self.state.as_deref()), "state 不能为空");
+            .check("state", not_empty(self.state.as_deref()), "state 不能为空")
+            .check(
+                "code",
+                within_auth_param_len(self.code.as_deref()),
+                AUTH_CODE_TOO_LONG,
+            )
+            .check(
+                "state",
+                within_auth_param_len(self.state.as_deref()),
+                AUTH_STATE_TOO_LONG,
+            );
         v.finish()
     }
 }
@@ -175,13 +194,14 @@ impl From<social_user::Model> for SocialUserRespVo {
             id: Some(JsonLong(m.id)),
             r#type: Some(m.r#type.into()),
             openid: Some(m.openid),
-            token: m.token,
-            raw_token_info: Some(m.raw_token_info),
+            // 不返回可复用的授权材料：令牌、授权码与 state 为 null，原始数据去掉凭据字段（Java 原样返回）
+            token: None,
+            raw_token_info: super::service::scrubbed_json(&m.raw_token_info),
             nickname: Some(m.nickname),
             avatar: m.avatar,
-            raw_user_info: Some(m.raw_user_info),
-            code: Some(m.code),
-            state: m.state,
+            raw_user_info: super::service::scrubbed_json(&m.raw_user_info),
+            code: None,
+            state: None,
             create_time: Some(JsonDateTime(m.create_time)),
             update_time: Some(JsonDateTime(m.update_time)),
         }

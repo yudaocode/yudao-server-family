@@ -4,20 +4,25 @@
 //! 与 Java 的差异：
 //! - 不实现 `sms_template:{code}` 缓存，每次查库；渠道客户端每次按库里的配置新建（Java 进程内缓存，按
 //!   `equals` 刷新配置但不会因渠道编码变化而换实现类）；
-//! - 回调更新接收结果时，除日志编号外还要求渠道编码与发送时记录的流水号一致，见 [`receive_sms_status`]；
+//! - 回调更新接收结果时，除日志编号外还要求渠道编码与发送时记录的流水号一致，早于发送结果回写的回执
+//!   暂存到 Redis、回写后再应用，见 [`receive_sms_status`]；发送用写日志时读到的渠道配置；
+//! - 渠道业务失败时 `api_send_msg` 存按错误码生成的固定文案、不存厂商原文，见 [`persisted_send_result`]；
 //! - 写入日志的接口文本按列宽截断，避免超长的错误信息使回写失败、日志停在初始化状态；
 //! - 认证验证码短信的日志正文与参数遮蔽验证码（[`MASKED_VALUE`]），日志的渠道编码取实际发送的渠道。
 
 use std::collections::BTreeMap;
 
-use sea_orm::sea_query::Expr;
+use chrono::NaiveDateTime;
+use redis::AsyncCommands;
+use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder,
+    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
+    Order, PaginatorTrait, QueryFilter, QueryOrder,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use yudao_framework::db::{mark_deleted, not_deleted, select_one};
-use yudao_framework::error::global;
+use yudao_framework::redis::RedisConnection;
 use yudao_framework::web::{PageParam, PageResult, paginate};
 use yudao_framework::{Error, Result};
 
@@ -27,6 +32,7 @@ use super::client::{
 use super::dto::{
     ChannelPageQuery, LogPageQuery, SmsChannelSaveReqVo, SmsTemplateSaveReqVo, TemplatePageQuery,
 };
+use crate::Ctx;
 use crate::dict::dict_type::repo::between;
 use crate::entity::{sms_channel, sms_log, sms_template};
 use crate::enums::common_status;
@@ -516,11 +522,12 @@ pub(super) async fn get_sms_log_page<C: ConnectionTrait>(
 
 // ========== 发送 ==========
 
-/// 异步发送的任务（Java `SmsSendMessage`）。
+/// 异步发送的任务（Java `SmsSendMessage`）。带上写日志时读到的渠道：发送用它的配置建客户端，
+/// 日志记的渠道编码也取自它，回执按这个编码匹配（Java 在后台任务里按渠道编号重新读配置）。
 struct SmsSendMessage {
     log_id: i64,
     mobile: String,
-    channel_id: i64,
+    channel: sms_channel::Model,
     api_template_id: String,
     params: Vec<SmsParam>,
 }
@@ -534,8 +541,7 @@ struct SmsSendMessage {
 /// [`MASKED_VALUE`]；Java 原样记录。
 #[allow(clippy::too_many_arguments)] // Java sendSingleSms 的参数，另加连接、操作人与日志遮蔽
 pub(crate) async fn send_single_sms(
-    db: &DatabaseConnection,
-    http: &SmsHttp,
+    ctx: &Ctx,
     operator: Option<String>,
     mobile: Option<&str>,
     user_id: Option<i64>,
@@ -544,6 +550,7 @@ pub(crate) async fn send_single_sms(
     template_params: Option<&BTreeMap<String, Value>>,
     log_masked_key: Option<&str>,
 ) -> Result<i64> {
+    let db = &ctx.db;
     // 1. 模板、渠道、手机号
     let template = get_sms_template_by_code(db, template_code)
         .await?
@@ -602,11 +609,16 @@ pub(crate) async fn send_single_sms(
         let message = SmsSendMessage {
             log_id,
             mobile: mobile.to_string(),
-            channel_id: template.channel_id,
+            channel,
             api_template_id: template.api_template_id.clone(),
             params,
         };
-        tokio::spawn(do_send_sms(db.clone(), http.clone(), message));
+        tokio::spawn(do_send_sms(
+            db.clone(),
+            ctx.redis.clone(),
+            ctx.sms_http.clone(),
+            message,
+        ));
     }
     Ok(log_id)
 }
@@ -665,15 +677,22 @@ async fn create_sms_log<C: ConnectionTrait>(
         .id)
 }
 
-/// Java `SmsSendServiceImpl#doSendSms`：创建客户端失败（渠道已删除、配置不合法）时只记日志，发送日志停在
-/// INIT（与 Java 在 try 之外抛异常一致）；发送异常记为失败，编码 `EXCEPTION`。
-async fn do_send_sms(db: DatabaseConnection, http: SmsHttp, message: SmsSendMessage) {
-    let client = match get_sms_client(&db, &http, message.channel_id).await {
+/// Java `SmsSendServiceImpl#doSendSms`：创建客户端失败（配置不合法）时只记日志，发送日志停在
+/// INIT（与 Java 在 try 之外抛异常一致）；发送异常记为失败，编码 `EXCEPTION`。回写流水号后处理
+/// 暂存的早到回执，见 [`receive_sms_status`]。
+async fn do_send_sms(
+    db: DatabaseConnection,
+    redis: RedisConnection,
+    http: SmsHttp,
+    message: SmsSendMessage,
+) {
+    let channel_code = message.channel.code.clone();
+    let client = match SmsClient::new((&message.channel).into(), http) {
         Ok(client) => client,
         Err(error) => {
             tracing::warn!(
                 log_id = message.log_id,
-                channel_id = message.channel_id,
+                channel_id = message.channel.id,
                 %error,
                 "[doSendSms] 短信客户端不可用，日志保持初始化状态"
             );
@@ -689,7 +708,7 @@ async fn do_send_sms(db: DatabaseConnection, http: SmsHttp, message: SmsSendMess
         )
         .await
     {
-        Ok(response) => response,
+        Ok(response) => persisted_send_result(response),
         Err(error) => {
             tracing::warn!(log_id = message.log_id, %error, "[doSendSms] 发送短信异常");
             SmsSendResp {
@@ -700,9 +719,39 @@ async fn do_send_sms(db: DatabaseConnection, http: SmsHttp, message: SmsSendMess
             }
         }
     };
+    let serial_no = response
+        .serial_no
+        .clone()
+        .filter(|serial| !serial.is_empty());
     if let Err(error) = update_sms_send_result(&db, message.log_id, response).await {
         tracing::warn!(log_id = message.log_id, %error, "[doSendSms] 回写发送结果失败");
+        return;
     }
+    if let Some(serial_no) = serial_no
+        && let Err(error) =
+            apply_pending_receipt(&db, &redis, &channel_code, message.log_id, &serial_no).await
+    {
+        tracing::warn!(log_id = message.log_id, %error, "[doSendSms] 处理暂存的早到回执失败");
+    }
+}
+
+/// 渠道业务失败时，日志的 `api_send_msg` 只存按公开错误码生成的固定文案，不存厂商响应里的
+/// `Message`、`description`、`errmsg` 等原文（Java 原样存）；错误码照常保存。发送异常（`EXCEPTION`）
+/// 不经过这里，文案由客户端归成本地固定文字；成功时的厂商文案照常保存。
+fn persisted_send_result(mut response: SmsSendResp) -> SmsSendResp {
+    if !response.success {
+        response.api_msg = Some(match response.api_code.as_deref() {
+            Some(code) if !code.is_empty() => {
+                format!("渠道返回失败，错误码 {}", clip_str(code, 63))
+            }
+            _ => "渠道返回失败".to_string(),
+        });
+    }
+    response
+}
+
+fn clip_str(value: &str, max_chars: usize) -> String {
+    value.chars().take(max_chars).collect()
 }
 
 /// Java `SmsLogServiceImpl#updateSmsSendResult`：null 字段不更新。
@@ -740,107 +789,282 @@ async fn update_sms_send_result<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Java `SmsSendServiceImpl#receiveSmsStatus`：解析渠道回调并逐条更新接收结果。报文不合法时返回系统异常。
+/// 早到回执在 Redis 里暂存的时长（秒）。
+const PENDING_RECEIPT_TTL_SECONDS: u64 = 600;
+
+fn pending_receipt_key(channel_code: &str, serial_no: &str) -> String {
+    format!("sms_receive_pending:{channel_code}:{serial_no}")
+}
+
+/// 暂存的早到回执。
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingReceipt {
+    log_id: Option<i64>,
+    success: bool,
+    error_code: Option<String>,
+    error_msg: Option<String>,
+    receive_time: Option<NaiveDateTime>,
+}
+
+/// 一条回执按渠道与流水号对应到的日志状态。
+enum ReceiptTarget {
+    /// 渠道与流水号都对上的日志。
+    Matched(i64),
+    /// 发送结果还没回写（日志 INIT 且没有流水号），回执先暂存。
+    AwaitingSend,
+    /// 对不上，跳过。
+    Unmatched,
+}
+
+/// Java `SmsSendServiceImpl#receiveSmsStatus`：解析渠道回调并逐条更新接收结果。报文不合法时返回系统异常，
+/// 其余情况都返回成功（同 Java 的 `CommonResult`；腾讯云要求的 `result`/`errmsg` 应答 Java 同样没有实现）。
 ///
-/// 回调不验签（同 Java）。作为补充约束，每条结果要满足：日志的渠道编码与回调渠道一致，且回调里的流水号
-/// 与发送时记录的 `api_serial_no` 相同；有日志编号的按编号与流水号共同定位（Java 只按编号），没有日志编号的
-/// （腾讯云）按流水号定位。流水号缺失或对不上的结果跳过，不更新任何日志。
+/// 回调不验签（同 Java）。作为补充约束，每条结果要满足：日志的渠道编码（写日志时记录的实际发送渠道）
+/// 与回调渠道一致，且回调里的流水号与发送时记录的 `api_serial_no` 相同。有日志编号的按编号一次查出日志
+/// 再比对（Java 只按编号），没有日志编号的（腾讯云）按流水号查。更新时再以渠道与流水号为条件，
+/// 流水号缺失或对不上的结果跳过。
 ///
-/// 回执早于发送结果回写时（按日志编号与渠道找到日志，但仍是 INIT 且没有流水号），其余结果照常更新，
-/// 整体返回 423「请求失败，请稍后重试」，让渠道按自己的策略重推，不当作成功丢弃；重推时已更新的结果
-/// 重复写入同样的值。没有日志编号的腾讯云回执无法区分「早到」与「对不上」，仍跳过。
-pub(super) async fn receive_sms_status<C: ConnectionTrait>(
-    db: &C,
+/// 回执早于发送结果回写时不丢弃，也不依赖渠道重推（各家重推策略不一，华为云、七牛云的未核实）：
+/// 能确认属于在途发送的（有日志编号时该日志 INIT 且还没有流水号；腾讯云没有日志编号，要求该渠道
+/// 存在这样的在途日志）按「渠道 + 流水号」暂存到 Redis（[`PENDING_RECEIPT_TTL_SECONDS`]），
+/// 发送任务回写流水号后取出应用（[`apply_pending_receipt`]）。两边都是先写再查：回执暂存后重查一次日志，
+/// 发送任务回写后再取暂存，任一顺序都至少有一方看到对方；重复应用写入同样的值。
+pub(super) async fn receive_sms_status(
+    db: &DatabaseConnection,
+    redis: &RedisConnection,
     channel_code: &str,
     text: &str,
 ) -> Result<()> {
     let results = parse_receive_status(channel_code, text).map_err(Error::internal)?;
-    let mut pending = false;
     for result in results {
-        let Some(serial_no) = result.serial_no.filter(|serial| !serial.is_empty()) else {
+        let Some(serial_no) = result.serial_no.clone().filter(|serial| !serial.is_empty()) else {
             tracing::warn!(channel_code, log_id = ?result.log_id, "[receiveSmsStatus] 回调缺少流水号，跳过");
             continue;
         };
-        use sms_log::Column;
-        let mut select = logs()
-            .filter(Column::ChannelCode.eq(channel_code))
-            .filter(Column::ApiSerialNo.eq(serial_no.as_str()));
-        if let Some(log_id) = result.log_id.filter(|id| *id != 0) {
-            select = select.filter(Column::Id.eq(log_id));
-        }
-        let Some(log) = select_one(select, db).await? else {
-            if let Some(log_id) = result.log_id.filter(|id| *id != 0)
-                && is_awaiting_send_result(db, channel_code, log_id).await?
-            {
+        let log_id = result.log_id.filter(|id| *id != 0);
+        let receipt = PendingReceipt {
+            log_id,
+            success: result.success,
+            error_code: result.error_code,
+            error_msg: result.error_msg,
+            receive_time: result.receive_time,
+        };
+        match find_receipt_target(db, channel_code, log_id, &serial_no).await? {
+            ReceiptTarget::Matched(id) => {
+                apply_receipt(db, id, channel_code, &serial_no, &receipt, false).await?;
+                // 之前暂存而发送任务没能应用的（临时失败）一并清掉：本次回执已写入
+                let mut conn = redis.clone();
+                let _: i64 = conn
+                    .del(pending_receipt_key(channel_code, &serial_no))
+                    .await?;
+            }
+            ReceiptTarget::AwaitingSend => {
+                let key = pending_receipt_key(channel_code, &serial_no);
+                let value = serde_json::to_string(&receipt).map_err(Error::internal)?;
+                let mut conn = redis.clone();
+                let _: () = conn
+                    .set_ex(&key, &value, PENDING_RECEIPT_TTL_SECONDS)
+                    .await?;
                 tracing::info!(
                     channel_code,
                     log_id,
                     serial_no,
-                    "[receiveSmsStatus] 回执早于发送结果回写，请渠道稍后重推"
+                    "[receiveSmsStatus] 回执早于发送结果回写，暂存待发送任务处理"
                 );
-                pending = true;
-                continue;
+                // 暂存后重查：发送任务可能在暂存之前已回写流水号并取过暂存
+                if let ReceiptTarget::Matched(id) =
+                    find_receipt_target(db, channel_code, log_id, &serial_no).await?
+                {
+                    apply_receipt(db, id, channel_code, &serial_no, &receipt, false).await?;
+                    delete_if_unchanged(redis, &key, &value).await?;
+                }
             }
-            tracing::warn!(
-                channel_code,
-                log_id = ?result.log_id,
-                serial_no,
-                "[receiveSmsStatus] 找不到渠道与流水号都匹配的短信日志，跳过"
-            );
-            continue;
-        };
-        let status = if result.success {
-            receive_status::SUCCESS
-        } else {
-            receive_status::FAILURE
-        };
-        let mut update = sms_log::Entity::update_many()
-            .col_expr(Column::ReceiveStatus, Expr::value(status))
-            .col_expr(
-                Column::UpdateTime,
-                Expr::value(yudao_framework::time::now()),
-            );
-        if let Some(receive_time) = result.receive_time {
-            update = update.col_expr(Column::ReceiveTime, Expr::value(receive_time));
+            ReceiptTarget::Unmatched => {
+                tracing::warn!(
+                    channel_code,
+                    log_id,
+                    serial_no,
+                    "[receiveSmsStatus] 找不到渠道与流水号都匹配的短信日志，跳过"
+                );
+            }
         }
-        if let Some(code) = clip(result.error_code, 63) {
-            update = update.col_expr(Column::ApiReceiveCode, Expr::value(code));
-        }
-        if let Some(message) = clip(result.error_msg, 255) {
-            update = update.col_expr(Column::ApiReceiveMsg, Expr::value(message));
-        }
-        update
-            .filter(Column::Id.eq(log.id))
-            .filter(not_deleted(sms_log::Entity))
-            .exec(db)
-            .await?;
-    }
-    if pending {
-        return Err(Error::service(global::LOCKED));
     }
     Ok(())
 }
 
-/// 日志属于该渠道、仍在等待发送结果（INIT 且还没有流水号）。
-async fn is_awaiting_send_result<C: ConnectionTrait>(
+/// 一次查询取回执对应日志的当前状态。有日志编号时按编号取；腾讯云没有日志编号，取该渠道流水号相同的日志
+/// 或任一在途日志（INIT 且没有流水号），流水号相同的优先。
+async fn find_receipt_target<C: ConnectionTrait>(
     db: &C,
     channel_code: &str,
+    log_id: Option<i64>,
+    serial_no: &str,
+) -> Result<ReceiptTarget> {
+    use sms_log::Column;
+    let select = logs().filter(Column::ChannelCode.eq(channel_code));
+    let log = match log_id {
+        Some(log_id) => select_one(select.filter(Column::Id.eq(log_id)), db).await?,
+        None => {
+            select
+                .filter(
+                    Condition::any().add(Column::ApiSerialNo.eq(serial_no)).add(
+                        Condition::all()
+                            .add(Column::SendStatus.eq(send_status::INIT))
+                            .add(Column::ApiSerialNo.is_null()),
+                    ),
+                )
+                .order_by(Expr::col(Column::ApiSerialNo).is_null(), Order::Asc)
+                .order_by_desc(Column::Id)
+                .one(db)
+                .await?
+        }
+    };
+    let Some(log) = log else {
+        return Ok(ReceiptTarget::Unmatched);
+    };
+    Ok(match log.api_serial_no.as_deref() {
+        Some(serial) if serial == serial_no => ReceiptTarget::Matched(log.id),
+        None if log.send_status == send_status::INIT => ReceiptTarget::AwaitingSend,
+        _ => ReceiptTarget::Unmatched,
+    })
+}
+
+/// 值未变时才删除（Lua 比较后删除），不删掉期间写入的较新回执。
+async fn delete_if_unchanged(redis: &RedisConnection, key: &str, value: &str) -> Result<()> {
+    let mut conn = redis.clone();
+    let _: i64 = redis::Script::new(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+    )
+    .key(key)
+    .arg(value)
+    .invoke_async(&mut conn)
+    .await?;
+    Ok(())
+}
+
+/// 写入接收结果；以渠道与流水号为条件，日志在查询之后被改动时不误更新。`only_unreceived`：只在还没有
+/// 接收结果时写入（发送任务应用暂存回执时，不覆盖期间直接写入的回执）。返回是否更新。
+async fn apply_receipt<C: ConnectionTrait>(
+    db: &C,
     log_id: i64,
+    channel_code: &str,
+    serial_no: &str,
+    receipt: &PendingReceipt,
+    only_unreceived: bool,
 ) -> Result<bool> {
     use sms_log::Column;
-    let count = logs()
+    let status = if receipt.success {
+        receive_status::SUCCESS
+    } else {
+        receive_status::FAILURE
+    };
+    let mut update = sms_log::Entity::update_many()
+        .col_expr(Column::ReceiveStatus, Expr::value(status))
+        .col_expr(
+            Column::UpdateTime,
+            Expr::value(yudao_framework::time::now()),
+        );
+    if let Some(receive_time) = receipt.receive_time {
+        update = update.col_expr(Column::ReceiveTime, Expr::value(receive_time));
+    }
+    if let Some(code) = clip(receipt.error_code.clone(), 63) {
+        update = update.col_expr(Column::ApiReceiveCode, Expr::value(code));
+    }
+    if let Some(message) = clip(receipt.error_msg.clone(), 255) {
+        update = update.col_expr(Column::ApiReceiveMsg, Expr::value(message));
+    }
+    if only_unreceived {
+        update = update.filter(Column::ReceiveStatus.eq(receive_status::INIT));
+    }
+    let rows = update
         .filter(Column::Id.eq(log_id))
         .filter(Column::ChannelCode.eq(channel_code))
-        .filter(Column::SendStatus.eq(send_status::INIT))
-        .filter(Column::ApiSerialNo.is_null())
-        .count(db)
-        .await?;
-    Ok(count > 0)
+        .filter(Column::ApiSerialNo.eq(serial_no))
+        .filter(not_deleted(sms_log::Entity))
+        .exec(db)
+        .await?
+        .rows_affected;
+    if rows == 0 {
+        tracing::warn!(
+            channel_code,
+            log_id,
+            serial_no,
+            "[receiveSmsStatus] 日志在匹配后已变化或已有接收结果，未更新"
+        );
+    }
+    Ok(rows > 0)
+}
+
+/// 发送任务回写流水号后，取出同一渠道、流水号的暂存回执并应用。暂存带日志编号时要与本日志一致。
+///
+/// 写库成功（或日志已有接收结果）后才按值比较删除暂存；写库失败时暂存保留到过期，渠道重推同一回执时直接
+/// 匹配写入并清掉暂存。本地不另外重试。
+async fn apply_pending_receipt(
+    db: &DatabaseConnection,
+    redis: &RedisConnection,
+    channel_code: &str,
+    log_id: i64,
+    serial_no: &str,
+) -> Result<()> {
+    let key = pending_receipt_key(channel_code, serial_no);
+    let mut conn = redis.clone();
+    let value: Option<String> = conn.get(&key).await?;
+    let Some(value) = value else {
+        return Ok(());
+    };
+    let receipt: PendingReceipt = match serde_json::from_str(&value) {
+        Ok(receipt) => receipt,
+        Err(_) => {
+            tracing::warn!(log_id, "[doSendSms] 暂存的回执格式不正确，丢弃");
+            return delete_if_unchanged(redis, &key, &value).await;
+        }
+    };
+    if receipt.log_id.is_some_and(|id| id != log_id) {
+        tracing::warn!(
+            log_id,
+            receipt_log_id = ?receipt.log_id,
+            "[doSendSms] 暂存回执的日志编号与本次发送不符，丢弃"
+        );
+        return delete_if_unchanged(redis, &key, &value).await;
+    }
+    tracing::info!(log_id, serial_no, "[doSendSms] 应用暂存的早到回执");
+    apply_receipt(db, log_id, channel_code, serial_no, &receipt, true).await?;
+    delete_if_unchanged(redis, &key, &value).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::clip;
+    use super::{SmsSendResp, clip, persisted_send_result};
+
+    #[test]
+    fn failure_message_maps_to_code() {
+        let failed = |code: Option<&str>| SmsSendResp {
+            success: false,
+            api_code: code.map(Into::into),
+            api_msg: Some("厂商原文 mobile=13800000000".into()),
+            ..SmsSendResp::default()
+        };
+        let persisted = persisted_send_result(failed(Some("isv.BUSINESS_LIMIT_CONTROL")));
+        assert_eq!(
+            persisted.api_msg.as_deref(),
+            Some("渠道返回失败，错误码 isv.BUSINESS_LIMIT_CONTROL")
+        );
+        assert_eq!(
+            persisted.api_code.as_deref(),
+            Some("isv.BUSINESS_LIMIT_CONTROL")
+        );
+        assert_eq!(
+            persisted_send_result(failed(None)).api_msg.as_deref(),
+            Some("渠道返回失败")
+        );
+        let ok = SmsSendResp {
+            success: true,
+            api_msg: Some("OK".into()),
+            ..SmsSendResp::default()
+        };
+        assert_eq!(persisted_send_result(ok).api_msg.as_deref(), Some("OK"));
+    }
 
     #[test]
     fn clip_counts_chars() {

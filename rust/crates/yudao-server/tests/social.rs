@@ -15,6 +15,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::IntoResponse;
 use common::{Fixture, TestApp, execute, query};
+use sea_orm::ConnectionTrait;
 use serde_json::{Value as Json, json};
 
 const DING_ID: &str = "dingrustit";
@@ -511,6 +512,43 @@ async fn redis_ttl(app: &TestApp, key: &str) -> i64 {
         .unwrap()
 }
 
+async fn redis_keys(app: &TestApp, pattern: &str) -> Vec<String> {
+    let mut redis = app.redis.clone();
+    redis::cmd("KEYS")
+        .arg(pattern)
+        .query_async::<Vec<String>>(&mut redis)
+        .await
+        .unwrap()
+}
+
+/// 账号密码登录并绑定社交用户。
+async fn password_login(
+    app: &TestApp,
+    tenant: &str,
+    username: &str,
+    password: &str,
+    social_type: i32,
+    code: &str,
+    state: &str,
+) -> Json {
+    app.post_json(
+        "/admin-api/system/auth/login",
+        &[("tenant-id", tenant)],
+        &json!({"username": username, "password": password, "socialType": social_type, "socialCode": code, "socialState": state}),
+    )
+    .await
+}
+
+/// 让绑定插入失败的临时触发器。
+const BIND_FAIL_TRIGGER: &str = "rust_it_social_bind_fail";
+
+async fn drop_bind_fail_trigger(app: &TestApp) {
+    app.db
+        .execute_unprepared(&format!("DROP TRIGGER IF EXISTS {BIND_FAIL_TRIGGER}"))
+        .await
+        .unwrap();
+}
+
 fn auth_failure(body: &Json, reason: &str) {
     assert_eq!(body["code"], 1_002_018_000, "{body}");
     assert_eq!(
@@ -528,6 +566,7 @@ async fn social_client_authorize_login_bind_unbind() {
     let mut app = TestApp::new().await;
     app.config.social_api_base_override = Some(format!("http://{mock}"));
     let fixture = Fixture::new("social");
+    drop_bind_fail_trigger(&app).await;
     fixture.cleanup(&app.db).await;
     let tenant_id = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
     let tenant = tenant_id.to_string();
@@ -795,7 +834,7 @@ async fn social_client_authorize_login_bind_unbind() {
         "社交平台未配置",
     );
 
-    // ===== 社交登录：state 校验、未绑定、复用授权码 =====
+    // ===== 社交登录：state 一次性；未绑定后账号密码登录取用接续记录绑定 =====
     let body = social_login(&app, &tenant, 20, "ding-ok-a-1", "not-cached").await;
     auth_failure(&body, "Illegal state [DINGTALK_V2]");
     assert_eq!(state.count("/v1.0/oauth2/userAccessToken"), 0);
@@ -819,12 +858,14 @@ async fn social_client_authorize_login_bind_unbind() {
     let row = social_user_row(&app, tenant_id, 20, "union-a").await;
     assert_eq!(row["nickname"], "钉钉a");
     assert_eq!(row["avatar"], "https://ding/a.png");
-    assert_eq!(row["token"], "dt-ding-ok-a-1");
-    assert_eq!(row["code"], "ding-ok-a-1");
-    assert_eq!(row["state"], ding_state.as_str());
+    // 不保存可复用的授权材料
+    assert_eq!(row["token"], Json::Null);
+    assert_eq!(row["code"], "");
+    assert_eq!(row["state"], Json::Null);
     assert_eq!(row["creator"], "", "未登录时创建者为空串（列默认值）");
     let raw_token: Json = serde_json::from_str(row["raw_token_info"].as_str().unwrap()).unwrap();
-    assert_eq!(raw_token["accessToken"], "dt-ding-ok-a-1");
+    assert!(raw_token["accessToken"].is_null(), "{raw_token}");
+    assert!(raw_token["refreshToken"].is_null(), "{raw_token}");
     assert_eq!(raw_token["openId"], "open-a");
     assert_eq!(raw_token["unionId"], "union-a");
     assert_eq!(raw_token["corpId"], "ding-corp");
@@ -832,57 +873,227 @@ async fn social_client_authorize_login_bind_unbind() {
     assert!(raw_token["uid"].is_null() && raw_token.get("uid").is_some());
     let raw_user: Json = serde_json::from_str(row["raw_user_info"].as_str().unwrap()).unwrap();
     assert_eq!(raw_user["mobile"], "13900000000");
-    // 同一 code + state 复用已保存的社交用户，不再请求平台
+    // state 已消费：同一 code + state 再次社交登录被拒，不请求平台（Java 按 code + state 复用历史社交用户）
     let calls = state.count("/v1.0/oauth2/userAccessToken");
-    let body = social_login(&app, &tenant, 20, "ding-ok-a-1", &ding_state).await;
-    assert_eq!(body["code"], 1_002_000_005, "{body}");
+    auth_failure(
+        &social_login(&app, &tenant, 20, "ding-ok-a-1", &ding_state).await,
+        "Illegal state [DINGTALK_V2]",
+    );
     assert_eq!(state.count("/v1.0/oauth2/userAccessToken"), calls);
-
-    // 平台失败：令牌接口报错、用户接口无权限
-    auth_failure(
-        &social_login(&app, &tenant, 20, "ding-bad", &ding_state).await,
-        "InvalidAuthentication: 无效的临时授权码 [DINGTALK_V2]",
-    );
-    auth_failure(
-        &social_login(&app, &tenant, 20, "ding-ok-nounion-1", &ding_state).await,
-        "未获取到用户标识",
-    );
-
-    // ===== 绑定：已登录用户绑定，再用授权码登录 =====
-    let body = bind(&app, &admin, 20, "ding-ok-b-1", &ding_state).await;
-    assert_eq!(body["data"], true, "{body}");
-    let row_b = social_user_row(&app, tenant_id, 20, "union-b").await;
-    assert_eq!(row_b["creator"], admin_id.to_string());
+    // 未绑定时留下接续记录：键里没有授权码与 state 明文，10 分钟有效
+    let continuation_pattern = format!("social_auth_continuation:{tenant_id}:2:20:*");
+    let keys = redis_keys(&app, &continuation_pattern).await;
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    assert!(!keys[0].contains("ding-ok") && !keys[0].contains(&ding_state));
+    let ttl = redis_ttl(&app, &keys[0]).await;
+    assert!((590..=600).contains(&ttl), "{ttl}");
+    // 密码错误：不绑定，接续记录保留
+    let body = password_login(
+        &app,
+        &tenant,
+        "rustsocadm",
+        "wrong-pass",
+        20,
+        "ding-ok-a-1",
+        &ding_state,
+    )
+    .await;
+    assert_eq!(body["code"], 1_002_000_000, "{body}");
+    assert_eq!(redis_keys(&app, &continuation_pattern).await.len(), 1);
+    // 密码正确：取用接续记录绑定，不再请求平台
+    let body = password_login(
+        &app,
+        &tenant,
+        "rustsocadm",
+        "pass1234",
+        20,
+        "ding-ok-a-1",
+        &ding_state,
+    )
+    .await;
+    assert_eq!(body["code"], 0, "{body}");
+    assert_eq!(state.count("/v1.0/oauth2/userAccessToken"), calls);
+    assert!(redis_keys(&app, &continuation_pattern).await.is_empty());
     let list = bind_list(&app, &admin).await;
     assert_eq!(list.len(), 1);
-    assert_eq!(list[0]["openid"], "union-b");
-    assert_eq!(list[0]["type"], 20);
-    assert_eq!(list[0]["nickname"], "钉钉b");
-    assert!(list[0]["token"].is_null() && list[0]["rawUserInfo"].is_null());
-    let body = social_login(&app, &tenant, 20, "ding-ok-b-2", &ding_state).await;
+    assert_eq!(list[0]["openid"], "union-a");
+    // 接续记录只能用一次：再带同一 code + state 走平台换码，state 已消费
+    auth_failure(
+        &password_login(
+            &app,
+            &tenant,
+            "rustsocplain",
+            "pass1234",
+            20,
+            "ding-ok-a-1",
+            &ding_state,
+        )
+        .await,
+        "Illegal state [DINGTALK_V2]",
+    );
+    assert_eq!(bind_list(&app, &plain).await.len(), 0);
+    // 已绑定：新的授权直接登录
+    let body = social_login(
+        &app,
+        &tenant,
+        20,
+        "ding-ok-a-2",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
     assert_eq!(body["code"], 0, "{body}");
-    assert!(body["data"]["accessToken"].as_str().is_some());
-    // 新授权码按 openid 更新同一个社交用户
-    let row_b2 = social_user_row(&app, tenant_id, 20, "union-b").await;
-    assert_eq!(row_b2["id"], row_b["id"]);
-    assert_eq!(row_b2["code"], "ding-ok-b-2");
-    assert_eq!(row_b2["token"], "dt-ding-ok-b-2");
     assert_eq!(
         login_logs(&app, tenant_id, 101).await,
         vec![("rustsocadm".to_string(), 0)]
     );
 
+    // 同一个 state 并发登录：只有一个请求通过 state 校验
+    let race_state = new_state(&app, &tenant, 20).await;
+    let (first, second) = tokio::join!(
+        social_login(&app, &tenant, 20, "ding-ok-a-3", &race_state),
+        social_login(&app, &tenant, 20, "ding-ok-a-4", &race_state),
+    );
+    let rejected = [&first, &second]
+        .iter()
+        .filter(|body| body["msg"] == "社交授权失败，原因是：Illegal state [DINGTALK_V2]")
+        .count();
+    assert_eq!(rejected, 1, "{first} {second}");
+
+    // 平台失败：令牌接口报错、用户接口无权限
+    auth_failure(
+        &social_login(
+            &app,
+            &tenant,
+            20,
+            "ding-bad",
+            &new_state(&app, &tenant, 20).await,
+        )
+        .await,
+        "InvalidAuthentication: 无效的临时授权码 [DINGTALK_V2]",
+    );
+    auth_failure(
+        &social_login(
+            &app,
+            &tenant,
+            20,
+            "ding-ok-nounion-1",
+            &new_state(&app, &tenant, 20).await,
+        )
+        .await,
+        "未获取到用户标识",
+    );
+
+    // ===== 绑定：已登录用户绑定，再用授权码登录 =====
+    let body = bind(
+        &app,
+        &admin,
+        20,
+        "ding-ok-b-1",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
+    assert_eq!(body["data"], true, "{body}");
+    let row_b = social_user_row(&app, tenant_id, 20, "union-b").await;
+    assert_eq!(row_b["creator"], admin_id.to_string());
+    let list = bind_list(&app, &admin).await;
+    assert_eq!(list.len(), 1, "同一平台的新绑定替换社交用户 a");
+    assert_eq!(list[0]["openid"], "union-b");
+    assert_eq!(list[0]["type"], 20);
+    assert_eq!(list[0]["nickname"], "钉钉b");
+    assert!(list[0]["token"].is_null() && list[0]["rawUserInfo"].is_null());
+    // 个人中心绑定不留接续记录
+    assert!(redis_keys(&app, &continuation_pattern).await.is_empty());
+    let body = social_login(
+        &app,
+        &tenant,
+        20,
+        "ding-ok-b-2",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
+    assert_eq!(body["code"], 0, "{body}");
+    assert!(body["data"]["accessToken"].as_str().is_some());
+    // 新授权码按 openid 更新同一个社交用户
+    let row_b2 = social_user_row(&app, tenant_id, 20, "union-b").await;
+    assert_eq!(row_b2["id"], row_b["id"]);
+    assert_eq!(row_b2["code"], "");
+    assert_eq!(row_b2["token"], Json::Null);
+
     // 同一平台再绑定另一个社交用户：替换本用户在该平台的绑定
-    bind(&app, &admin, 20, "ding-ok-c-1", &ding_state).await;
+    bind(
+        &app,
+        &admin,
+        20,
+        "ding-ok-c-1",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
     let list = bind_list(&app, &admin).await;
     assert_eq!(list.len(), 1);
     assert_eq!(list[0]["openid"], "union-c");
     // 社交用户 b 改绑给普通用户：之前绑定它的记录（已被替换）不再生效，普通用户可用 b 登录
-    bind(&app, &plain, 20, "ding-ok-b-3", &ding_state).await;
-    let body = social_login(&app, &tenant, 20, "ding-ok-b-4", &ding_state).await;
+    bind(
+        &app,
+        &plain,
+        20,
+        "ding-ok-b-3",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
+    let body = social_login(
+        &app,
+        &tenant,
+        20,
+        "ding-ok-b-4",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
     assert_eq!(body["code"], 0, "{body}");
+
+    // 绑定事务内插入失败：整体回滚，普通用户原有的绑定保留
+    app.db
+        .execute_unprepared(&format!(
+            "CREATE TRIGGER {BIND_FAIL_TRIGGER} BEFORE INSERT ON system_social_user_bind FOR EACH ROW \
+             BEGIN IF NEW.user_id = {plain_id} AND NEW.social_type = 20 THEN \
+             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'rust-it bind failure'; END IF; END"
+        ))
+        .await
+        .unwrap();
+    let before = binds(&app, tenant_id).await;
+    let body = bind(
+        &app,
+        &plain,
+        20,
+        "ding-ok-d-1",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
+    drop_bind_fail_trigger(&app).await;
+    assert_eq!(body["code"], 500, "{body}");
+    assert_eq!(binds(&app, tenant_id).await, before);
+    assert!(
+        query(
+            &app.db,
+            "SELECT id FROM system_social_user WHERE tenant_id = ? AND openid = 'union-d'",
+            vec![tenant_id.into()],
+        )
+        .await
+        .is_empty(),
+        "社交用户的保存同样回滚"
+    );
+    let list = bind_list(&app, &plain).await;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["openid"], "union-b");
+
     // 社交用户 c 改绑给待禁用用户：管理员失去绑定
-    bind(&app, &off, 20, "ding-ok-c-2", &ding_state).await;
+    bind(
+        &app,
+        &off,
+        20,
+        "ding-ok-c-2",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
     assert!(bind_list(&app, &admin).await.is_empty());
     execute(
         &app.db,
@@ -890,15 +1101,25 @@ async fn social_client_authorize_login_bind_unbind() {
         vec![off_id.into()],
     )
     .await;
-    let body = social_login(&app, &tenant, 20, "ding-ok-c-3", &ding_state).await;
+    let body = social_login(
+        &app,
+        &tenant,
+        20,
+        "ding-ok-c-3",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
     assert_eq!(body["code"], 1_002_000_001, "{body}");
     assert_eq!(
         login_logs(&app, tenant_id, 101).await,
         vec![
             ("rustsocadm".to_string(), 0),
+            ("rustsocadm".to_string(), 0),
+            ("rustsocadm".to_string(), 0),
             ("rustsocplain".to_string(), 0),
             ("rustsocoff".to_string(), 20)
-        ]
+        ],
+        "a-2、并发中通过的一次、b-2 登录管理员，b-4 登录普通用户，c-3 被禁用"
     );
     // 绑定的用户被删除
     execute(
@@ -907,7 +1128,14 @@ async fn social_client_authorize_login_bind_unbind() {
         vec![off_id.into()],
     )
     .await;
-    let body = social_login(&app, &tenant, 20, "ding-ok-c-4", &ding_state).await;
+    let body = social_login(
+        &app,
+        &tenant,
+        20,
+        "ding-ok-c-4",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
     assert_eq!(body["code"], 1_002_003_003, "{body}");
     let mut active: Vec<(i64, i32)> = binds(&app, tenant_id)
         .await
@@ -919,25 +1147,171 @@ async fn social_client_authorize_login_bind_unbind() {
     expected.sort();
     assert_eq!(active, expected);
 
-    // ===== 账号密码登录时绑定（企业微信） =====
-    let wecom_state = new_state(&app, &tenant, 30).await;
+    // ===== 两个租户：同一平台用户各自保存、各自绑定 =====
+    let other_admin_id = fixture
+        .user(&app.db, other_tenant_id, "rustsocbadm", "pass1234", 0)
+        .await;
+    let other_role = fixture
+        .role(&app.db, other_tenant_id, "super_admin", 0)
+        .await;
+    fixture
+        .user_role(&app.db, other_tenant_id, other_admin_id, other_role)
+        .await;
+    let other_admin = session(&app, &other_tenant, "rustsocbadm").await;
+    create_client(
+        &app,
+        &other_admin,
+        &client_body("钉钉", 20, DING_ID, DING_SECRET),
+    )
+    .await;
+    let other_state = new_state(&app, &other_tenant, 20).await;
+    let body = social_login(&app, &other_tenant, 20, "ding-ok-b-5", &other_state).await;
+    assert_eq!(
+        body["code"], 1_002_000_005,
+        "另一租户里社交用户 b 没有绑定: {body}"
+    );
+    let other_row = social_user_row(&app, other_tenant_id, 20, "union-b").await;
+    assert_ne!(other_row["id"], row_b["id"]);
+    // 另一租户留下的接续记录不能在本租户取用；state 已被消费，本租户换码失败
+    assert_eq!(
+        redis_keys(
+            &app,
+            &format!("social_auth_continuation:{other_tenant_id}:2:20:*")
+        )
+        .await
+        .len(),
+        1
+    );
+    auth_failure(
+        &password_login(
+            &app,
+            &tenant,
+            "rustsocadm",
+            "pass1234",
+            20,
+            "ding-ok-b-5",
+            &other_state,
+        )
+        .await,
+        "Illegal state [DINGTALK_V2]",
+    );
+    assert!(bind_list(&app, &admin).await.is_empty());
+    // 另一租户自己的管理员取用接续记录
+    let body = password_login(
+        &app,
+        &other_tenant,
+        "rustsocbadm",
+        "pass1234",
+        20,
+        "ding-ok-b-5",
+        &other_state,
+    )
+    .await;
+    assert_eq!(body["code"], 0, "{body}");
+    let list = bind_list(&app, &other_admin).await;
+    assert_eq!(list.len(), 1);
+    assert_eq!(long(&list[0]["id"]), other_row["id"].as_i64().unwrap());
+    // 本租户的绑定不受影响：社交用户 b 仍登录普通用户
+    let body = social_login(
+        &app,
+        &tenant,
+        20,
+        "ding-ok-b-6",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
+    assert_eq!(body["code"], 0, "{body}");
+    assert_eq!(
+        login_logs(&app, tenant_id, 101).await.last().unwrap(),
+        &("rustsocplain".to_string(), 0)
+    );
+
+    // state 绑定生成它的租户、平台与社交客户端：另一租户或另一平台生成的 state 不能用（即使未被使用过）
+    let foreign_state = new_state(&app, &other_tenant, 20).await;
+    auth_failure(
+        &social_login(&app, &tenant, 20, "ding-ok-a-5", &foreign_state).await,
+        "Illegal state [DINGTALK_V2]",
+    );
+    let wecom_only = new_state(&app, &tenant, 30).await;
+    auth_failure(
+        &social_login(&app, &tenant, 20, "ding-ok-a-6", &wecom_only).await,
+        "Illegal state [DINGTALK_V2]",
+    );
+
+    // 访问另一租户（visit-tenant-id）时，本人的绑定、绑定列表与解绑仍在自己的租户读写
+    let visit_headers = [
+        ("tenant-id", tenant.as_str()),
+        ("Authorization", admin.auth.as_str()),
+        ("visit-tenant-id", other_tenant.as_str()),
+    ];
+    let other_binds = binds(&app, other_tenant_id).await;
     let body = app
         .post_json(
-            "/admin-api/system/auth/login",
-            &[("tenant-id", tenant.as_str())],
-            &json!({"username": "rustsocadm", "password": "pass1234", "socialType": 30, "socialCode": "wc-ok", "socialState": wecom_state}),
+            "/admin-api/system/social-user/bind",
+            &visit_headers,
+            &json!({"type": 20, "code": "ding-ok-v-1", "state": new_state(&app, &tenant, 20).await}),
         )
         .await;
+    assert_eq!(body["data"], true, "{body}");
+    assert_eq!(binds(&app, other_tenant_id).await, other_binds);
+    social_user_row(&app, tenant_id, 20, "union-v").await;
+    let body = app
+        .get(
+            "/admin-api/system/social-user/get-bind-list",
+            &visit_headers,
+        )
+        .await;
+    assert_eq!(body["data"][0]["openid"], "union-v", "{body}");
+    let body = app
+        .send(
+            Method::DELETE,
+            "/admin-api/system/social-user/unbind",
+            &visit_headers,
+            Some(&json!({"type": 20, "openid": "union-v"})),
+        )
+        .await;
+    assert_eq!(body["data"], true, "{body}");
+    assert!(bind_list(&app, &admin).await.is_empty());
+    assert_eq!(binds(&app, other_tenant_id).await, other_binds);
+
+    // 授权码、state 超过 256 个字符：提交平台前拒绝
+    let calls = state.count("/v1.0/oauth2/userAccessToken");
+    let body = social_login(&app, &tenant, 20, &"c".repeat(257), &ding_state).await;
+    assert_eq!(
+        body["msg"], "请求参数不正确:授权码长度不能超过 256 个字符",
+        "{body}"
+    );
+    let body = bind(&app, &admin, 20, "ding-ok-a-9", &"s".repeat(257)).await;
+    assert_eq!(
+        body["msg"], "请求参数不正确:state 长度不能超过 256 个字符",
+        "{body}"
+    );
+    assert_eq!(state.count("/v1.0/oauth2/userAccessToken"), calls);
+
+    // ===== 账号密码登录时绑定（企业微信，之前没有社交登录：直接换码） =====
+    let wecom_state = new_state(&app, &tenant, 30).await;
+    let body = password_login(
+        &app,
+        &tenant,
+        "rustsocadm",
+        "pass1234",
+        30,
+        "wc-ok",
+        &wecom_state,
+    )
+    .await;
     assert_eq!(body["code"], 0, "{body}");
     let row = social_user_row(&app, tenant_id, 30, "zhangsan").await;
     assert_eq!(row["nickname"], "三哥");
     assert_eq!(row["avatar"], "https://wecom/b.png", "敏感信息覆盖基础信息");
-    assert_eq!(row["token"], "wc-token");
+    assert_eq!(row["token"], Json::Null);
     let raw_user: Json = serde_json::from_str(row["raw_user_info"].as_str().unwrap()).unwrap();
     assert_eq!(raw_user["mobile"], "13900000001");
     assert_eq!(raw_user["name"], "张三");
     let raw_token: Json = serde_json::from_str(row["raw_token_info"].as_str().unwrap()).unwrap();
-    assert_eq!(raw_token["code"], "wc-ok");
+    assert!(raw_token["code"].is_null(), "{raw_token}");
+    assert!(raw_token["accessToken"].is_null(), "{raw_token}");
+    assert_eq!(raw_token["expireIn"], 7200);
     let detail = state.last("/cgi-bin/auth/getuserdetail");
     assert_eq!(detail.method, "POST");
     assert_eq!(query_map(&detail.query)["access_token"], "wc-token");
@@ -945,16 +1319,28 @@ async fn social_client_authorize_login_bind_unbind() {
     assert_eq!(list.len(), 1);
     assert_eq!(list[0]["openid"], "zhangsan");
     // state 不对：登录失败，不发令牌
-    let body = app
-        .post_json(
-            "/admin-api/system/auth/login",
-            &[("tenant-id", tenant.as_str())],
-            &json!({"username": "rustsocadm", "password": "pass1234", "socialType": 30, "socialCode": "wc-ok2", "socialState": "bad-state"}),
-        )
-        .await;
-    auth_failure(&body, "Illegal state [WECHAT_ENTERPRISE]");
     auth_failure(
-        &bind(&app, &admin, 30, "wc-nouser", &wecom_state).await,
+        &password_login(
+            &app,
+            &tenant,
+            "rustsocadm",
+            "pass1234",
+            30,
+            "wc-ok2",
+            "bad-state",
+        )
+        .await,
+        "Illegal state [WECHAT_ENTERPRISE]",
+    );
+    auth_failure(
+        &bind(
+            &app,
+            &admin,
+            30,
+            "wc-nouser",
+            &new_state(&app, &tenant, 30).await,
+        )
+        .await,
         "Unidentified platform [WECHAT_ENTERPRISE]",
     );
     // 凭据错误：平台文案去掉 hint 与调用方 IP
@@ -969,10 +1355,18 @@ async fn social_client_authorize_login_bind_unbind() {
     )
     .await;
     auth_failure(
-        &bind(&app, &admin, 30, "wc-ok3", &wecom_state).await,
+        &bind(
+            &app,
+            &admin,
+            30,
+            "wc-ok3",
+            &new_state(&app, &tenant, 30).await,
+        )
+        .await,
         "invalid credential [WECHAT_ENTERPRISE]",
     );
     // 停用后不可用
+    let disabled_state = new_state(&app, &tenant, 30).await;
     wrong["clientSecret"] = json!(WECOM_SECRET);
     wrong["status"] = json!(1);
     app.send(
@@ -983,14 +1377,20 @@ async fn social_client_authorize_login_bind_unbind() {
     )
     .await;
     auth_failure(
-        &bind(&app, &admin, 30, "wc-ok4", &wecom_state).await,
+        &bind(&app, &admin, 30, "wc-ok4", &disabled_state).await,
         "社交平台未配置",
     );
 
     // ===== 微信公众号 =====
-    let mp_state = new_state(&app, &tenant, 31).await;
     assert_eq!(
-        bind(&app, &plain, 31, "mp-ok", &mp_state).await["data"],
+        bind(
+            &app,
+            &plain,
+            31,
+            "mp-ok",
+            &new_state(&app, &tenant, 31).await
+        )
+        .await["data"],
         true
     );
     let row = social_user_row(&app, tenant_id, 31, "mp-open-mp-ok").await;
@@ -1002,7 +1402,14 @@ async fn social_client_authorize_login_bind_unbind() {
     assert_eq!(raw_token["snapshotUser"], false);
     let userinfo_calls = state.count("/sns/userinfo");
     assert_eq!(
-        bind(&app, &plain, 31, "mp-base", &mp_state).await["data"],
+        bind(
+            &app,
+            &plain,
+            31,
+            "mp-base",
+            &new_state(&app, &tenant, 31).await
+        )
+        .await["data"],
         true
     );
     assert_eq!(
@@ -1013,12 +1420,19 @@ async fn social_client_authorize_login_bind_unbind() {
     let row = social_user_row(&app, tenant_id, 31, "mp-open-mp-base").await;
     assert_eq!(row["nickname"], "");
     assert_eq!(row["avatar"], Json::Null);
-    // 原始用户数据为令牌（fastjson：不含 null，键按字母序）
+    // 原始用户数据为令牌（fastjson：不含 null，键按字母序），去掉访问令牌与刷新令牌
     assert_eq!(
         row["raw_user_info"],
-        r#"{"accessToken":"mp-at","expireIn":7200,"openId":"mp-open-mp-base","refreshToken":"mp-rt","refreshTokenExpireIn":0,"scope":"snsapi_base","snapshotUser":false}"#
+        r#"{"expireIn":7200,"openId":"mp-open-mp-base","refreshTokenExpireIn":0,"scope":"snsapi_base","snapshotUser":false}"#
     );
-    let body = bind(&app, &plain, 31, "mp-bad", &mp_state).await;
+    let body = bind(
+        &app,
+        &plain,
+        31,
+        "mp-bad",
+        &new_state(&app, &tenant, 31).await,
+    )
+    .await;
     auth_failure(&body, "invalid code");
 
     // ===== 微信小程序：不校验 state =====
@@ -1028,7 +1442,13 @@ async fn social_client_authorize_login_bind_unbind() {
     );
     let row = social_user_row(&app, tenant_id, 34, "mini-open").await;
     assert_eq!(row["raw_user_info"], "null");
-    assert_eq!(row["token"], "mini-session");
+    assert_eq!(row["token"], Json::Null, "session_key 不保存");
+    assert!(
+        !row["raw_token_info"]
+            .as_str()
+            .unwrap()
+            .contains("mini-session")
+    );
     assert_eq!(row["nickname"], "");
     assert_eq!(row["avatar"], "");
     auth_failure(
@@ -1039,11 +1459,49 @@ async fn social_client_authorize_login_bind_unbind() {
     assert_eq!(query_map(&request.query)["js_code"], "mini-bad");
 
     // ===== 超长昵称按列宽截断 =====
-    bind(&app, &plain, 20, "ding-ok-long-1", &ding_state).await;
+    bind(
+        &app,
+        &plain,
+        20,
+        "ding-ok-long-1",
+        &new_state(&app, &tenant, 20).await,
+    )
+    .await;
     let row = social_user_row(&app, tenant_id, 20, "union-long").await;
     assert_eq!(row["nickname"], "长".repeat(32));
 
     // ===== 解绑 =====
+    // 传入本人没有绑定的社交身份：不解绑本人在该平台实际绑定的账号
+    let body = app
+        .send(
+            Method::DELETE,
+            "/admin-api/system/social-user/unbind",
+            &plain.headers(),
+            Some(&json!({"type": 20, "openid": "union-a"})),
+        )
+        .await;
+    assert_eq!(body["data"], true, "{body}");
+    assert!(
+        bind_list(&app, &plain)
+            .await
+            .iter()
+            .any(|item| item["openid"] == "union-long")
+    );
+    let body = app
+        .send(
+            Method::DELETE,
+            "/admin-api/system/social-user/unbind",
+            &plain.headers(),
+            Some(&json!({"type": 20, "openid": "union-long"})),
+        )
+        .await;
+    assert_eq!(body["data"], true, "{body}");
+    assert!(
+        !bind_list(&app, &plain)
+            .await
+            .iter()
+            .any(|item| item["openid"] == "union-long")
+    );
     let body = app
         .send(
             Method::DELETE,
@@ -1087,10 +1545,18 @@ async fn social_client_authorize_login_bind_unbind() {
         .collect();
     assert_eq!(
         openids,
-        ["union-long", "union-c", "union-b", "union-a"],
+        ["union-long", "union-v", "union-c", "union-b", "union-a"],
         "{body}"
     );
+    // 库里有 Java 写入的完整授权材料时，查询也不返回
     let id = row_b["id"].as_i64().unwrap();
+    execute(
+        &app.db,
+        "UPDATE system_social_user SET token = 'legacy-at', code = 'legacy-code', state = 'legacy-state', \
+         raw_token_info = '{\"accessToken\":\"legacy-at\",\"refreshToken\":\"legacy-rt\",\"openId\":\"open-b\"}' WHERE id = ?",
+        vec![id.into()],
+    )
+    .await;
     let body = app
         .get(
             &format!("/admin-api/system/social-user/get?id={id}"),
@@ -1098,8 +1564,19 @@ async fn social_client_authorize_login_bind_unbind() {
         )
         .await;
     assert_eq!(long(&body["data"]["id"]), id, "{body}");
-    assert_eq!(body["data"]["token"], "dt-ding-ok-b-4", "{body}");
+    for field in ["token", "code", "state"] {
+        assert!(body["data"][field].is_null(), "{field}: {body}");
+    }
+    assert_eq!(body["data"]["rawTokenInfo"], r#"{"openId":"open-b"}"#);
+    assert!(!body.to_string().contains("legacy-"), "{body}");
     assert!(body["data"]["createTime"].is_number(), "{body}");
+    let body = app
+        .get(
+            "/admin-api/system/social-user/page?pageNo=1&pageSize=50&type=20",
+            &admin.headers(),
+        )
+        .await;
+    assert!(!body.to_string().contains("legacy-"), "{body}");
     let body = app
         .get(
             &format!("/admin-api/system/social-user/get?id={id}"),
@@ -1108,17 +1585,27 @@ async fn social_client_authorize_login_bind_unbind() {
         .await;
     assert_eq!(body["code"], 403, "{body}");
 
-    // ===== 访问日志不记授权码 =====
+    // ===== 访问日志不记授权码与 state =====
     for params in access_params(&app, tenant_id, "/admin-api/system/social-user/bind", 5).await {
         assert!(
-            !params.contains("ding-ok") && !params.contains("mp-ok"),
+            !params.contains("ding-ok") && !params.contains("mp-ok") && !params.contains("state"),
             "{params}"
         );
     }
     for params in access_params(&app, tenant_id, "/admin-api/system/auth/social-login", 5).await {
-        assert!(!params.contains("ding-ok"), "{params}");
+        assert!(
+            !params.contains("ding-ok") && !params.contains(&ding_state),
+            "{params}"
+        );
+    }
+    for params in access_params(&app, tenant_id, "/admin-api/system/auth/login", 3).await {
+        assert!(
+            !params.contains("socialCode") && !params.contains("socialState"),
+            "{params}"
+        );
     }
 
+    drop_bind_fail_trigger(&app).await;
     fixture.cleanup(&app.db).await;
 }
 
