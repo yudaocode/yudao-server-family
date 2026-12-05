@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf16"
 
@@ -159,8 +160,33 @@ func jsonName(field reflect.StructField) string {
 	return name
 }
 
+var timeType = reflect.TypeOf(time.Time{})
+
 // assign 按目标类型转换一个 JSON 值。
 func assign(field reflect.Value, value any, path string) error {
+	if field.Type() == reflect.PointerTo(timeType) {
+		return assignDateTime(field, value, path)
+	}
+	if field.Kind() == reflect.Slice {
+		return assignSlice(field, value, path)
+	}
+	if field.Kind() == reflect.Map || field.Kind() == reflect.Interface {
+		// Map<String, Object>、Object：保留 JSON 原值，数字为 json.Number（保留原文）
+		if value == nil {
+			field.Set(reflect.Zero(field.Type()))
+			return nil
+		}
+		if field.Kind() == reflect.Map {
+			object, ok := value.(map[string]any)
+			if !ok {
+				return exception.TypeMismatch(path)
+			}
+			field.Set(reflect.ValueOf(object))
+			return nil
+		}
+		field.Set(reflect.ValueOf(value))
+		return nil
+	}
 	if field.Kind() == reflect.Pointer {
 		if value == nil {
 			field.Set(reflect.Zero(field.Type()))
@@ -258,6 +284,94 @@ func assignScalar(field reflect.Value, value any, path string) (bool, error) {
 	default:
 		return false, fmt.Errorf("BindJSON 不支持字段 %s 的类型 %s", path, field.Type())
 	}
+}
+
+// assignSlice Set<Long>、List<Long>、List<String> 等集合字段：只接受 JSON 数组（Jackson 默认不开
+// ACCEPT_SINGLE_VALUE_AS_ARRAY，标量与空串报「请求参数类型错误:字段」）；元素按标量规则逐个转换，路径为
+// 「字段[下标]」；数组里的 null 元素跳过（Java 集合里留下 null，之后写库失败）。
+func assignSlice(field reflect.Value, value any, path string) error {
+	if value == nil {
+		field.Set(reflect.Zero(field.Type()))
+		return nil
+	}
+	items, ok := value.([]any)
+	if !ok {
+		return exception.TypeMismatch(path)
+	}
+	result := reflect.MakeSlice(field.Type(), 0, len(items))
+	for index, item := range items {
+		if item == nil {
+			continue
+		}
+		element := reflect.New(field.Type().Elem()).Elem()
+		isNull, err := assignScalar(element, item, fmt.Sprintf("%s[%d]", path, index))
+		if err != nil {
+			return err
+		}
+		if !isNull {
+			result = reflect.Append(result, element)
+		}
+	}
+	field.Set(result)
+	return nil
+}
+
+// assignDateTime LocalDateTime 字段，对应 yudao TimestampLocalDateTimeDeserializer：取 JSON 值的文本，空白为 null；
+// 整数串按毫秒时间戳；含 T 按 ISO-8601；其余按常见日期格式（Hutool DateUtil.parse 的子集）。
+// 无法解析时与 Java 一样按系统异常处理（反序列化器抛出的不是 InvalidFormatException）。
+func assignDateTime(field reflect.Value, value any, path string) error {
+	var text string
+	switch v := value.(type) {
+	case nil:
+		field.Set(reflect.Zero(field.Type()))
+		return nil
+	case string:
+		text = v
+	case json.Number:
+		text = v.String()
+	case bool:
+		text = strconv.FormatBool(v)
+	default:
+		return fmt.Errorf("字段 %s 的日期时间不是标量", path)
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		field.Set(reflect.Zero(field.Type()))
+		return nil
+	}
+	parsed, err := parseLocalDateTime(text)
+	if err != nil {
+		return fmt.Errorf("字段 %s 的日期时间 %q 无法解析: %w", path, text, err)
+	}
+	field.Set(reflect.ValueOf(&parsed))
+	return nil
+}
+
+var timestampPattern = regexp.MustCompile(`^-?\d+$`)
+
+func parseLocalDateTime(text string) (time.Time, error) {
+	loc := TimeZone()
+	if timestampPattern.MatchString(text) {
+		millis, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return time.UnixMilli(millis).In(loc), nil
+	}
+	if strings.Contains(text, "T") {
+		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02T15:04"} {
+			if parsed, err := time.ParseInLocation(layout, text, loc); err == nil {
+				return parsed.In(loc), nil
+			}
+		}
+		return time.Time{}, fmt.Errorf("不是 ISO-8601 日期时间")
+	}
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02", "2006/01/02 15:04:05", "2006/01/02"} {
+		if parsed, err := time.ParseInLocation(layout, text, loc); err == nil {
+			return parsed, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("不支持的日期时间格式")
 }
 
 // isJSONInteger JSON 数字是否为整数字面量（没有小数点和指数）。
@@ -383,11 +497,116 @@ func MatchPattern(name, value string) bool {
 func validatorInstance() *validator.Validate {
 	validateOnce.Do(func() {
 		validate = validator.New(validator.WithRequiredStructEnabled())
-		if err := validate.RegisterValidation("length", validateLength); err != nil {
-			panic(err)
+		for name, fn := range map[string]validator.Func{
+			"length": validateLength,
+			"email":  validateEmail,
+			"mobile": validateMobile,
+			"url":    validateURL,
+		} {
+			if err := validate.RegisterValidation(name, fn); err != nil {
+				panic(err)
+			}
+		}
+		// notblank、notempty 要在 nil 指针上也执行（@NotBlank、@NotEmpty 对 null 不通过）
+		for name, fn := range map[string]validator.Func{"notblank": validateNotBlank, "notempty": validateNotEmpty} {
+			if err := validate.RegisterValidation(name, fn, true); err != nil {
+				panic(err)
+			}
 		}
 	})
 	return validate
+}
+
+// stringOf 取字段的字符串值；nil 指针返回 ok=false。
+func stringOf(fl validator.FieldLevel) (string, bool) {
+	field := fl.Field()
+	for field.Kind() == reflect.Pointer {
+		if field.IsNil() {
+			return "", false
+		}
+		field = field.Elem()
+	}
+	if field.Kind() != reflect.String {
+		return "", false
+	}
+	return field.String(), true
+}
+
+// validateNotBlank Hibernate @NotBlank：非 null，按 Java String#trim 去掉首尾 <= U+0020 后不为空。
+func validateNotBlank(fl validator.FieldLevel) bool {
+	value, ok := stringOf(fl)
+	return ok && javaTrim(value) != ""
+}
+
+// validateNotEmpty Hibernate @NotEmpty：字符串非 null 且长度大于 0；集合非 null 且有元素。
+func validateNotEmpty(fl validator.FieldLevel) bool {
+	field := fl.Field()
+	switch field.Kind() {
+	case reflect.Slice, reflect.Map:
+		return !field.IsNil() && field.Len() > 0
+	}
+	value, ok := stringOf(fl)
+	return ok && value != ""
+}
+
+// emailLocal、emailDomain 对应 Hibernate Validator 8 EmailValidator / AbstractEmailValidator 的正则（不区分大小写）。
+var (
+	emailLocal  = regexp.MustCompile(`(?i)^(?:[a-z0-9!#$%&'*+/=?^_` + "`" + `{|}~\x{0080}-\x{FFFF}-]+|"(?:[a-z0-9!#$%&'*.(),<>\[\]:;  @+/=?^_` + "`" + `{|}~\x{0080}-\x{FFFF}-]|\\\\|\\")+")(?:\.(?:[a-z0-9!#$%&'*+/=?^_` + "`" + `{|}~\x{0080}-\x{FFFF}-]+|"(?:[a-z0-9!#$%&'*.(),<>\[\]:;  @+/=?^_` + "`" + `{|}~\x{0080}-\x{FFFF}-]|\\\\|\\")+"))*$`)
+	emailDomain = regexp.MustCompile(`(?i)^(?:[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]-*)*[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]+(?:\.(?:[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]-*)*[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]+)*$|^\[[0-9.:a-f]+\]$`)
+)
+
+// validateEmail Hibernate @Email：空值通过；按最后一个 @ 拆成本地部分（不超过 64）与域名（不超过 255，单段不超过 63）。
+func validateEmail(fl validator.FieldLevel) bool {
+	value, ok := stringOf(fl)
+	if !ok || value == "" {
+		return true
+	}
+	at := strings.LastIndex(value, "@")
+	if at < 0 {
+		return false
+	}
+	local, domain := value[:at], value[at+1:]
+	if utf16Length(local) > 64 || !emailLocal.MatchString(local) {
+		return false
+	}
+	if domain == "" || strings.HasSuffix(domain, ".") || utf16Length(domain) > 255 {
+		return false
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if utf16Length(label) > 63 {
+			return false
+		}
+	}
+	return emailDomain.MatchString(domain)
+}
+
+// mobilePattern yudao ValidationUtils.PATTERN_MOBILE。
+var mobilePattern = regexp.MustCompile(`^(?:(?:\+|00)86)?1(?:(?:3[\d])|(?:4[0,1,4-9])|(?:5[0-3,5-9])|(?:6[2,5-7])|(?:7[0-8])|(?:8[\d])|(?:9[0-3,5-9]))\d{8}$`)
+
+// validateMobile yudao @Mobile：空值通过，否则须匹配手机号正则。
+func validateMobile(fl validator.FieldLevel) bool {
+	value, ok := stringOf(fl)
+	if !ok || value == "" {
+		return true
+	}
+	return strings.TrimSpace(value) != "" && mobilePattern.MatchString(value)
+}
+
+// validateURL Hibernate @URL：空值通过，否则须能按 java.net.URL 解析（协议是 JDK 内置的一种，带 `:`）。
+func validateURL(fl validator.FieldLevel) bool {
+	value, ok := stringOf(fl)
+	if !ok || value == "" {
+		return true
+	}
+	scheme, _, found := strings.Cut(value, ":")
+	if !found {
+		return false
+	}
+	switch strings.ToLower(scheme) {
+	case "http", "https", "ftp", "file", "jar", "mailto", "jrt":
+		return true
+	}
+	return false
 }
 
 // validateLength 对应 Hibernate Validator `@Length(min, max)`，标签写成 `length=最小-最大`。
@@ -451,14 +670,10 @@ func messageOf(dstType reflect.Type, fieldError validator.FieldError) string {
 	return fmt.Sprintf("%s %s", fieldError.Field(), fieldError.Tag())
 }
 
-// RequestParam 对应 Java `@RequestParam(name)` 的必填参数：按 Parameter 读取，缺失时报「请求参数缺失:name」。
-// 参数存在但为空串时照常返回空串（Spring 只在参数缺失时报错）。
+// RequestParam 对应 Java `@RequestParam(name) String` 的必填参数：按 Params 读取（多个值用 `,` 连接，`name` 不存在时
+// 回退 `name[]`），缺失时报「请求参数缺失:name」。参数存在但为空串时照常返回空串（Spring 只在参数缺失时报错）。
 func RequestParam(c *gin.Context, name string) (string, error) {
-	value, ok := Parameter(c, name)
-	if !ok {
-		return "", exception.MissingParam(name)
-	}
-	return value, nil
+	return ParamsOf(c).RequiredString(name)
 }
 
 // Parameter 对应 Servlet `request.getParameter(name)`：先取查询串，再取

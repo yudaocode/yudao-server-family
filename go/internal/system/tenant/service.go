@@ -1,9 +1,14 @@
-// Package tenant 租户：登录前的租户查询与框架的租户校验，对应 Java TenantController、TenantServiceImpl。
+// Package tenant 租户与租户套餐：登录前的租户查询、框架的租户校验与管理接口，对应 Java TenantController、
+// TenantPackageController、TenantServiceImpl、TenantPackageServiceImpl。
+//
+// system_tenant、system_tenant_package 是 @TenantIgnore 的表。与 Java 的差异：Java 的 TenantFrameworkServiceImpl
+// 缓存租户校验结果 1 分钟，这里每次查库。
 package tenant
 
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -17,6 +22,7 @@ import (
 type Service struct {
 	db   *gorm.DB
 	repo repo
+	deps Deps
 }
 
 // NewService 构造租户服务。
@@ -71,4 +77,9 @@ func (s *Service) ValidTenant(ctx context.Context, id int64) error {
 		return exception.New(enums.TenantExpire, tenant.Name)
 	}
 	return nil
+}
+
+// isBlank Hutool StrUtil.isBlank。
+func isBlank(value string) bool {
+	return strings.TrimSpace(value) == ""
 }

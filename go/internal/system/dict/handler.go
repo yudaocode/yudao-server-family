@@ -1,0 +1,335 @@
+package dict
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system/enums"
+	"yudao-server-family/go/internal/system/model"
+)
+
+// DictTypeSaveReqVO 管理后台 - 字典类型创建/修改 Request VO。
+type DictTypeSaveReqVO struct {
+	ID     *int64  `json:"id"`
+	Name   *string `json:"name" validate:"notblank,length=0-100" msg:"notblank=字典名称不能为空;length=字典类型名称长度不能超过100个字符"`
+	Type   *string `json:"type" validate:"required,length=0-100" msg:"required=字典类型不能为空;length=字典类型类型长度不能超过 100 个字符"`
+	Status *int32  `json:"status" validate:"required" msg:"required=状态不能为空"`
+	Remark *string `json:"remark"`
+}
+
+// DictTypePageReqVO 管理后台 - 字典类型分页列表 Request VO（@Valid）。
+type DictTypePageReqVO struct {
+	Page       web.PageParam
+	Name       *string
+	Type       *string
+	Status     *int32
+	CreateTime web.TimeRange
+}
+
+// DictTypeRespVO 管理后台 - 字典类型信息 Response VO。
+type DictTypeRespVO struct {
+	ID         web.Long `json:"id"`
+	Name       string   `json:"name"`
+	Type       string   `json:"type"`
+	Status     int      `json:"status"`
+	Remark     *string  `json:"remark"`
+	CreateTime web.Time `json:"createTime"`
+}
+
+func typeRespOf(row model.DictType) DictTypeRespVO {
+	return DictTypeRespVO{
+		ID: web.Long(row.ID), Name: row.Name, Type: row.Type, Status: row.Status, Remark: row.Remark,
+		CreateTime: web.Time(row.CreateTime),
+	}
+}
+
+// DictTypeSimpleRespVO 管理后台 - 字典类型精简信息 Response VO。
+type DictTypeSimpleRespVO struct {
+	ID   web.Long `json:"id"`
+	Name string   `json:"name"`
+	Type string   `json:"type"`
+}
+
+// DictDataSaveReqVO 管理后台 - 字典数据创建/修改 Request VO。
+type DictDataSaveReqVO struct {
+	ID        *int64  `json:"id"`
+	Sort      *int32  `json:"sort" validate:"required" msg:"required=显示顺序不能为空"`
+	Label     *string `json:"label" validate:"notblank,length=0-100" msg:"notblank=字典标签不能为空;length=字典标签长度不能超过100个字符"`
+	Value     *string `json:"value" validate:"notblank,length=0-100" msg:"notblank=字典键值不能为空;length=字典键值长度不能超过100个字符"`
+	DictType  *string `json:"dictType" validate:"notblank,length=0-100" msg:"notblank=字典类型不能为空;length=字典类型长度不能超过100个字符"`
+	Status    *int32  `json:"status" validate:"required,oneof=0 1" msg:"required=状态不能为空;oneof=修改状态必须是 [0, 1]"`
+	ColorType *string `json:"colorType"`
+	CSSClass  *string `json:"cssClass"`
+	Remark    *string `json:"remark"`
+}
+
+// DictDataPageReqVO 管理后台 - 字典类型分页列表 Request VO（@Valid）。
+type DictDataPageReqVO struct {
+	Page     web.PageParam
+	Label    *string
+	DictType *string
+	Status   *int32
+}
+
+// DictDataRespVO 管理后台 - 字典数据信息 Response VO。
+type DictDataRespVO struct {
+	ID         web.Long `json:"id"`
+	Sort       int      `json:"sort"`
+	Label      string   `json:"label"`
+	Value      string   `json:"value"`
+	DictType   string   `json:"dictType"`
+	Status     int      `json:"status"`
+	ColorType  *string  `json:"colorType"`
+	CSSClass   *string  `json:"cssClass"`
+	Remark     *string  `json:"remark"`
+	CreateTime web.Time `json:"createTime"`
+}
+
+func dataRespOf(row model.DictData) DictDataRespVO {
+	return DictDataRespVO{
+		ID: web.Long(row.ID), Sort: row.Sort, Label: row.Label, Value: row.Value, DictType: row.DictType,
+		Status: row.Status, ColorType: row.ColorType, CSSClass: row.CSSClass, Remark: row.Remark,
+		CreateTime: web.Time(row.CreateTime),
+	}
+}
+
+// DictDataSimpleRespVO 管理后台 - 数据字典精简 Response VO。
+type DictDataSimpleRespVO struct {
+	DictType  string  `json:"dictType"`
+	Value     string  `json:"value"`
+	Label     string  `json:"label"`
+	ColorType *string `json:"colorType"`
+	CSSClass  *string `json:"cssClass"`
+}
+
+// Handler 管理后台 - 字典类型、字典数据。
+type Handler struct {
+	service *Service
+}
+
+// NewHandler 构造字典 handler。
+func NewHandler(service *Service) *Handler {
+	return &Handler{service: service}
+}
+
+// Register 登记路由。导出 Excel 在 Excel 阶段实现。
+func (h *Handler) Register(routes web.RouteGroup) {
+	routes.Handle(http.MethodPost, "/system/dict-type/create", web.RequirePermission("system:dict:create"), h.createType)
+	routes.Handle(http.MethodPut, "/system/dict-type/update", web.RequirePermission("system:dict:update"), h.updateType)
+	routes.Handle(http.MethodDelete, "/system/dict-type/delete", web.RequirePermission("system:dict:delete"), h.deleteType)
+	routes.Handle(http.MethodDelete, "/system/dict-type/delete-list", web.RequirePermission("system:dict:delete"), h.deleteTypeList)
+	routes.Handle(http.MethodGet, "/system/dict-type/page", web.RequirePermission("system:dict:query"), h.typePage)
+	routes.Handle(http.MethodGet, "/system/dict-type/get", web.RequirePermission("system:dict:query"), h.getType)
+	routes.Handle(http.MethodGet, "/system/dict-type/list-all-simple", web.Authenticated, h.simpleTypeList)
+	routes.Handle(http.MethodGet, "/system/dict-type/simple-list", web.Authenticated, h.simpleTypeList)
+
+	routes.Handle(http.MethodPost, "/system/dict-data/create", web.RequirePermission("system:dict:create"), h.createData)
+	routes.Handle(http.MethodPut, "/system/dict-data/update", web.RequirePermission("system:dict:update"), h.updateData)
+	routes.Handle(http.MethodDelete, "/system/dict-data/delete", web.RequirePermission("system:dict:delete"), h.deleteData)
+	routes.Handle(http.MethodDelete, "/system/dict-data/delete-list", web.RequirePermission("system:dict:delete"), h.deleteDataList)
+	routes.Handle(http.MethodGet, "/system/dict-data/list-all-simple", web.Authenticated, h.simpleDataList)
+	routes.Handle(http.MethodGet, "/system/dict-data/simple-list", web.Authenticated, h.simpleDataList)
+	routes.Handle(http.MethodGet, "/system/dict-data/page", web.RequirePermission("system:dict:query"), h.dataPage)
+	routes.Handle(http.MethodGet, "/system/dict-data/get", web.RequirePermission("system:dict:query"), h.getData)
+}
+
+func (h *Handler) createType(c *gin.Context) {
+	req, err := web.Bind[DictTypeSaveReqVO](c)
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	id, err := h.service.CreateDictType(c.Request.Context(), web.Operator(c), req)
+	web.Respond(c, web.Long(id), err)
+}
+
+func (h *Handler) updateType(c *gin.Context) {
+	req, err := web.Bind[DictTypeSaveReqVO](c)
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	web.RespondTrue(c, h.service.UpdateDictType(c.Request.Context(), web.Operator(c), req))
+}
+
+func (h *Handler) deleteType(c *gin.Context) {
+	id, err := web.ID(c)
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	web.RespondTrue(c, h.service.DeleteDictType(c.Request.Context(), id))
+}
+
+func (h *Handler) deleteTypeList(c *gin.Context) {
+	ids, err := web.IDs(c)
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	web.RespondTrue(c, h.service.DeleteDictTypeList(c.Request.Context(), ids))
+}
+
+func (h *Handler) typePage(c *gin.Context) {
+	b := web.BindQuery(c)
+	req := &DictTypePageReqVO{
+		Page: b.Page(true), Name: b.String("name"), Type: b.String("type"), Status: b.Int("status"),
+		CreateTime: b.TimeRange("createTime"),
+	}
+	b.Validate(func() error { return maxLength(req.Type, 100, "字典类型类型长度不能超过100个字符") })
+	err := b.Err()
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	resp, err := h.service.GetDictTypePage(c.Request.Context(), req)
+	web.Respond(c, resp, err)
+}
+
+func (h *Handler) getType(c *gin.Context) {
+	id, err := web.ID(c)
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	row, err := h.service.GetDictType(c.Request.Context(), id)
+	if err != nil || row == nil {
+		web.Respond[*DictTypeRespVO](c, nil, err)
+		return
+	}
+	resp := typeRespOf(*row)
+	web.Respond(c, &resp, nil)
+}
+
+func (h *Handler) simpleTypeList(c *gin.Context) {
+	rows, err := h.service.GetDictTypeList(c.Request.Context())
+	web.Respond(c, web.MapList(rows, func(row model.DictType) DictTypeSimpleRespVO {
+		return DictTypeSimpleRespVO{ID: web.Long(row.ID), Name: row.Name, Type: row.Type}
+	}), err)
+}
+
+func (h *Handler) createData(c *gin.Context) {
+	req, err := web.Bind[DictDataSaveReqVO](c)
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	id, err := h.service.CreateDictData(c.Request.Context(), web.Operator(c), req)
+	web.Respond(c, web.Long(id), err)
+}
+
+func (h *Handler) updateData(c *gin.Context) {
+	req, err := web.Bind[DictDataSaveReqVO](c)
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	web.RespondTrue(c, h.service.UpdateDictData(c.Request.Context(), web.Operator(c), req))
+}
+
+func (h *Handler) deleteData(c *gin.Context) {
+	id, err := web.ID(c)
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	web.RespondTrue(c, h.service.DeleteDictData(c.Request.Context(), id))
+}
+
+func (h *Handler) deleteDataList(c *gin.Context) {
+	ids, err := web.IDs(c)
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	web.RespondTrue(c, h.service.DeleteDictDataList(c.Request.Context(), ids))
+}
+
+func (h *Handler) simpleDataList(c *gin.Context) {
+	status := enums.StatusEnable
+	rows, err := h.service.GetDictDataList(c.Request.Context(), &status, nil)
+	web.Respond(c, web.MapList(rows, func(row model.DictData) DictDataSimpleRespVO {
+		return DictDataSimpleRespVO{DictType: row.DictType, Value: row.Value, Label: row.Label, ColorType: row.ColorType, CSSClass: row.CSSClass}
+	}), err)
+}
+
+func (h *Handler) dataPage(c *gin.Context) {
+	b := web.BindQuery(c)
+	req := &DictDataPageReqVO{Page: b.Page(true), Label: b.String("label"), DictType: b.String("dictType"), Status: b.Int("status")}
+	b.Validate(func() error { return maxLength(req.Label, 100, "字典标签长度不能超过100个字符") })
+	b.Validate(func() error { return maxLength(req.DictType, 100, "字典类型类型长度不能超过100个字符") })
+	b.Validate(func() error {
+		if req.Status != nil && *req.Status != enums.StatusEnable && *req.Status != enums.StatusDisable {
+			return web.InvalidParam("修改状态必须是 [0, 1]")
+		}
+		return nil
+	})
+	err := b.Err()
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	resp, err := h.service.GetDictDataPage(c.Request.Context(), req)
+	web.Respond(c, resp, err)
+}
+
+func (h *Handler) getData(c *gin.Context) {
+	id, err := web.ID(c)
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	row, err := h.service.GetDictData(c.Request.Context(), id)
+	if err != nil || row == nil {
+		web.Respond[*DictDataRespVO](c, nil, err)
+		return
+	}
+	resp := dataRespOf(*row)
+	web.Respond(c, &resp, nil)
+}
+
+// maxLength @Size(max)：null 通过，按 UTF-16 长度比较。
+func maxLength(value *string, limit int, message string) error {
+	if value != nil && web.UTF16Length(*value) > limit {
+		return web.InvalidParam(message)
+	}
+	return nil
+}

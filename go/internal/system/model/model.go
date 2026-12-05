@@ -1,6 +1,18 @@
 // Package model 是 system 模块共用的表结构，字段与仓库根 sql/ 的表一一对应，只映射用到的列。
 //
 // 逻辑删除列 deleted 不映射：查询统一经 framework/db.NotDeleted，删除经 framework/db.MarkDeleted。
+// 可空列与 Java 里可能为 null 的字段用指针：插入时 nil 不写（取列默认值），更新时只写调用方给出的列
+// （framework/db.InsertRow、Updates，对应 MyBatis-Plus 默认的 NOT_NULL 字段策略）。
+//
+// 忽略租户的表（Java 标注 @TenantIgnore 的实体，查询不加租户条件）：
+//   - system_tenant：TenantDO 标注 @TenantIgnore，表没有 tenant_id 列。
+//   - system_tenant_package：TenantPackageDO 标注 @TenantIgnore。
+//   - system_menu：MenuDO 标注 @TenantIgnore。
+//   - system_dict_type、system_dict_data：DictTypeDO、DictDataDO 标注 @TenantIgnore。
+//   - system_oauth2_client：OAuth2ClientDO 标注 @TenantIgnore。
+//
+// system_post、system_user_post、system_user_role、system_role_menu、system_operate_log 继承 BaseDO 但没有
+// @TenantIgnore，Java 的租户拦截器照样按 tenant_id 过滤（TenantDatabaseInterceptor#computeIgnoreTable），这里同样按租户隔离。
 package model
 
 import (
@@ -12,58 +24,94 @@ import (
 // 表名。带 tenant_id 的表访问时必须经 framework/tenant 的作用域。
 const (
 	TableTenant             = "system_tenant"               // 无 tenant_id
-	TableUsers              = "system_users"                // 带 tenant_id
+	TableTenantPackage      = "system_tenant_package"       // 无 tenant_id
+	TableUsers              = "system_users"                // 带 tenant_id，数据权限（dept_id、id）
 	TableRole               = "system_role"                 // 带 tenant_id
 	TableUserRole           = "system_user_role"            // 带 tenant_id
 	TableRoleMenu           = "system_role_menu"            // 带 tenant_id
 	TableMenu               = "system_menu"                 // 无 tenant_id
+	TableDept               = "system_dept"                 // 带 tenant_id，数据权限（id）
+	TablePost               = "system_post"                 // 带 tenant_id
+	TableUserPost           = "system_user_post"            // 带 tenant_id
+	TableDictType           = "system_dict_type"            // 无 tenant_id
+	TableDictData           = "system_dict_data"            // 无 tenant_id
 	TableOAuth2Client       = "system_oauth2_client"        // 无 tenant_id
 	TableOAuth2AccessToken  = "system_oauth2_access_token"  // 带 tenant_id
+	TableOAuth2Code         = "system_oauth2_code"          // 带 tenant_id
 	TableOAuth2RefreshToken = "system_oauth2_refresh_token" // 带 tenant_id
 	TableLoginLog           = "system_login_log"            // 带 tenant_id
+	TableOperateLog         = "system_operate_log"          // 带 tenant_id
 )
+
+// Audit 审计字段，对应 Java BaseDO（creator、create_time、updater、update_time）。
+type Audit struct {
+	Creator    *string   `gorm:"column:creator"`
+	CreateTime time.Time `gorm:"column:create_time"`
+	Updater    *string   `gorm:"column:updater"`
+	UpdateTime time.Time `gorm:"column:update_time"`
+}
 
 // Tenant system_tenant，对应 Java TenantDO（@TenantIgnore）。
 type Tenant struct {
-	ID            int64     `gorm:"column:id;primaryKey"`
-	Name          string    `gorm:"column:name"`
-	ContactUserID *int64    `gorm:"column:contact_user_id"`
-	ContactName   string    `gorm:"column:contact_name"`
-	ContactMobile *string   `gorm:"column:contact_mobile"`
-	Status        int       `gorm:"column:status"`
-	Websites      *string   `gorm:"column:websites"`
-	PackageID     int64     `gorm:"column:package_id"`
-	ExpireTime    time.Time `gorm:"column:expire_time"`
-	AccountCount  int       `gorm:"column:account_count"`
-	CreateTime    time.Time `gorm:"column:create_time"`
+	ID            int64         `gorm:"column:id;primaryKey"`
+	Name          string        `gorm:"column:name"`
+	ContactUserID *int64        `gorm:"column:contact_user_id"`
+	ContactName   string        `gorm:"column:contact_name"`
+	ContactMobile *string       `gorm:"column:contact_mobile"`
+	Status        int           `gorm:"column:status"`
+	Websites      db.StringList `gorm:"column:websites"`
+	PackageID     int64         `gorm:"column:package_id"`
+	ExpireTime    time.Time     `gorm:"column:expire_time"`
+	AccountCount  int           `gorm:"column:account_count"`
+	Audit
+}
+
+// PackageIDSystem TenantDO.PACKAGE_ID_SYSTEM：系统租户的套餐编号。
+const PackageIDSystem = 0
+
+// TenantPackage system_tenant_package，对应 Java TenantPackageDO（@TenantIgnore）。
+type TenantPackage struct {
+	ID      int64      `gorm:"column:id;primaryKey"`
+	Name    string     `gorm:"column:name"`
+	Status  int        `gorm:"column:status"`
+	Remark  *string    `gorm:"column:remark"`
+	MenuIDs db.LongSet `gorm:"column:menu_ids"`
+	Audit
 }
 
 // AdminUser system_users，对应 Java AdminUserDO。
 type AdminUser struct {
-	ID         int64      `gorm:"column:id;primaryKey"`
-	Username   string     `gorm:"column:username"`
-	Password   string     `gorm:"column:password"`
-	Nickname   string     `gorm:"column:nickname"`
-	DeptID     *int64     `gorm:"column:dept_id"`
-	Email      *string    `gorm:"column:email"`
-	Mobile     *string    `gorm:"column:mobile"`
-	Avatar     *string    `gorm:"column:avatar"`
-	Status     int        `gorm:"column:status"`
-	LoginIP    *string    `gorm:"column:login_ip"`
-	LoginDate  *time.Time `gorm:"column:login_date"`
-	TenantID   int64      `gorm:"column:tenant_id"`
-	CreateTime time.Time  `gorm:"column:create_time"`
+	ID        int64      `gorm:"column:id;primaryKey"`
+	Username  string     `gorm:"column:username"`
+	Password  string     `gorm:"column:password"`
+	Nickname  string     `gorm:"column:nickname"`
+	Remark    *string    `gorm:"column:remark"`
+	DeptID    *int64     `gorm:"column:dept_id"`
+	PostIDs   db.LongSet `gorm:"column:post_ids"`
+	Email     *string    `gorm:"column:email"`
+	Mobile    *string    `gorm:"column:mobile"`
+	Sex       *int       `gorm:"column:sex"`
+	Avatar    *string    `gorm:"column:avatar"`
+	Status    int        `gorm:"column:status"`
+	LoginIP   *string    `gorm:"column:login_ip"`
+	LoginDate *time.Time `gorm:"column:login_date"`
+	TenantID  int64      `gorm:"column:tenant_id"`
+	Audit
 }
 
 // Role system_role，对应 Java RoleDO。
 type Role struct {
-	ID       int64  `gorm:"column:id;primaryKey"`
-	Name     string `gorm:"column:name"`
-	Code     string `gorm:"column:code"`
-	Sort     int    `gorm:"column:sort"`
-	Status   int    `gorm:"column:status"`
-	Type     int    `gorm:"column:type"`
-	TenantID int64  `gorm:"column:tenant_id"`
+	ID               int64      `gorm:"column:id;primaryKey"`
+	Name             string     `gorm:"column:name"`
+	Code             string     `gorm:"column:code"`
+	Sort             int        `gorm:"column:sort"`
+	Status           int        `gorm:"column:status"`
+	Type             int        `gorm:"column:type"`
+	Remark           *string    `gorm:"column:remark"`
+	DataScope        int        `gorm:"column:data_scope"`
+	DataScopeDeptIDs db.LongSet `gorm:"column:data_scope_dept_ids"`
+	TenantID         int64      `gorm:"column:tenant_id"`
+	Audit
 }
 
 // UserRole system_user_role，对应 Java UserRoleDO。
@@ -72,6 +120,7 @@ type UserRole struct {
 	UserID   int64 `gorm:"column:user_id"`
 	RoleID   int64 `gorm:"column:role_id"`
 	TenantID int64 `gorm:"column:tenant_id"`
+	Audit
 }
 
 // RoleMenu system_role_menu，对应 Java RoleMenuDO。
@@ -80,6 +129,7 @@ type RoleMenu struct {
 	RoleID   int64 `gorm:"column:role_id"`
 	MenuID   int64 `gorm:"column:menu_id"`
 	TenantID int64 `gorm:"column:tenant_id"`
+	Audit
 }
 
 // Menu system_menu，对应 Java MenuDO（@TenantIgnore）。
@@ -98,6 +148,70 @@ type Menu struct {
 	Visible       db.Bit  `gorm:"column:visible"`
 	KeepAlive     db.Bit  `gorm:"column:keep_alive"`
 	AlwaysShow    db.Bit  `gorm:"column:always_show"`
+	Audit
+}
+
+// Dept system_dept，对应 Java DeptDO。
+type Dept struct {
+	ID           int64   `gorm:"column:id;primaryKey"`
+	Name         string  `gorm:"column:name"`
+	ParentID     int64   `gorm:"column:parent_id"`
+	Sort         int     `gorm:"column:sort"`
+	LeaderUserID *int64  `gorm:"column:leader_user_id"`
+	Phone        *string `gorm:"column:phone"`
+	Email        *string `gorm:"column:email"`
+	Status       int     `gorm:"column:status"`
+	TenantID     int64   `gorm:"column:tenant_id"`
+	Audit
+}
+
+// DeptParentIDRoot DeptDO.PARENT_ID_ROOT。
+const DeptParentIDRoot = 0
+
+// Post system_post，对应 Java PostDO。
+type Post struct {
+	ID       int64   `gorm:"column:id;primaryKey"`
+	Code     string  `gorm:"column:code"`
+	Name     string  `gorm:"column:name"`
+	Sort     int     `gorm:"column:sort"`
+	Status   int     `gorm:"column:status"`
+	Remark   *string `gorm:"column:remark"`
+	TenantID int64   `gorm:"column:tenant_id"`
+	Audit
+}
+
+// UserPost system_user_post，对应 Java UserPostDO。
+type UserPost struct {
+	ID       int64 `gorm:"column:id;primaryKey"`
+	UserID   int64 `gorm:"column:user_id"`
+	PostID   int64 `gorm:"column:post_id"`
+	TenantID int64 `gorm:"column:tenant_id"`
+	Audit
+}
+
+// DictType system_dict_type，对应 Java DictTypeDO（@TenantIgnore）。
+type DictType struct {
+	ID          int64      `gorm:"column:id;primaryKey"`
+	Name        string     `gorm:"column:name"`
+	Type        string     `gorm:"column:type"`
+	Status      int        `gorm:"column:status"`
+	Remark      *string    `gorm:"column:remark"`
+	DeletedTime *time.Time `gorm:"column:deleted_time"`
+	Audit
+}
+
+// DictData system_dict_data，对应 Java DictDataDO（@TenantIgnore）。
+type DictData struct {
+	ID        int64   `gorm:"column:id;primaryKey"`
+	Sort      int     `gorm:"column:sort"`
+	Label     string  `gorm:"column:label"`
+	Value     string  `gorm:"column:value"`
+	DictType  string  `gorm:"column:dict_type"`
+	Status    int     `gorm:"column:status"`
+	ColorType *string `gorm:"column:color_type"`
+	CSSClass  *string `gorm:"column:css_class"`
+	Remark    *string `gorm:"column:remark"`
+	Audit
 }
 
 // OAuth2Client system_oauth2_client，对应 Java OAuth2ClientDO（无租户）。
@@ -157,20 +271,47 @@ type LoginLog struct {
 	TenantID   int64     `gorm:"column:tenant_id"`
 }
 
-// RequiredColumns 启动时只读检查的表和列（本阶段用到的）。
+// OperateLog system_operate_log，对应 Java OperateLogDO。
+type OperateLog struct {
+	ID            int64   `gorm:"column:id;primaryKey"`
+	TraceID       string  `gorm:"column:trace_id"`
+	UserID        int64   `gorm:"column:user_id"`
+	UserType      int     `gorm:"column:user_type"`
+	Type          string  `gorm:"column:type"`
+	SubType       string  `gorm:"column:sub_type"`
+	BizID         int64   `gorm:"column:biz_id"`
+	Action        string  `gorm:"column:action"`
+	Extra         string  `gorm:"column:extra"`
+	RequestMethod *string `gorm:"column:request_method"`
+	RequestURL    *string `gorm:"column:request_url"`
+	UserIP        *string `gorm:"column:user_ip"`
+	UserAgent     *string `gorm:"column:user_agent"`
+	TenantID      int64   `gorm:"column:tenant_id"`
+	Audit
+}
+
+// RequiredColumns 启动时只读检查的表和列。
 func RequiredColumns() map[string][]string {
 	common := []string{"creator", "create_time", "updater", "update_time", "deleted"}
 	with := func(columns ...string) []string { return append(columns, common...) }
 	return map[string][]string{
 		TableTenant:             with("id", "name", "contact_user_id", "contact_name", "contact_mobile", "status", "websites", "package_id", "expire_time", "account_count"),
-		TableUsers:              with("id", "username", "password", "nickname", "dept_id", "email", "mobile", "avatar", "status", "login_ip", "login_date", "tenant_id"),
-		TableRole:               with("id", "name", "code", "sort", "status", "type", "tenant_id"),
+		TableTenantPackage:      with("id", "name", "status", "remark", "menu_ids"),
+		TableUsers:              with("id", "username", "password", "nickname", "remark", "dept_id", "post_ids", "email", "mobile", "sex", "avatar", "status", "login_ip", "login_date", "tenant_id"),
+		TableRole:               with("id", "name", "code", "sort", "status", "type", "remark", "data_scope", "data_scope_dept_ids", "tenant_id"),
 		TableUserRole:           with("id", "user_id", "role_id", "tenant_id"),
 		TableRoleMenu:           with("id", "role_id", "menu_id", "tenant_id"),
 		TableMenu:               with("id", "name", "permission", "type", "sort", "parent_id", "path", "icon", "component", "component_name", "status", "visible", "keep_alive", "always_show"),
+		TableDept:               with("id", "name", "parent_id", "sort", "leader_user_id", "phone", "email", "status", "tenant_id"),
+		TablePost:               with("id", "code", "name", "sort", "status", "remark", "tenant_id"),
+		TableUserPost:           with("id", "user_id", "post_id", "tenant_id"),
+		TableDictType:           with("id", "name", "type", "status", "remark", "deleted_time"),
+		TableDictData:           with("id", "sort", "label", "value", "dict_type", "status", "color_type", "css_class", "remark"),
 		TableOAuth2Client:       with("id", "client_id", "status", "access_token_validity_seconds", "refresh_token_validity_seconds"),
 		TableOAuth2AccessToken:  with("id", "user_id", "user_type", "user_info", "access_token", "refresh_token", "client_id", "scopes", "expires_time", "tenant_id"),
 		TableOAuth2RefreshToken: with("id", "user_id", "refresh_token", "user_type", "client_id", "scopes", "expires_time", "tenant_id"),
+		TableOAuth2Code:         with("id", "user_id", "user_type", "tenant_id"),
 		TableLoginLog:           with("id", "log_type", "trace_id", "user_id", "user_type", "username", "result", "user_ip", "user_agent", "tenant_id"),
+		TableOperateLog:         with("id", "trace_id", "user_id", "user_type", "type", "sub_type", "biz_id", "action", "success", "extra", "request_method", "request_url", "user_ip", "user_agent", "tenant_id"),
 	}
 }

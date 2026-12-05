@@ -1,4 +1,5 @@
-// Package permission 权限判定与登录用户的菜单，对应 Java PermissionServiceImpl、RoleServiceImpl、MenuServiceImpl 的相关方法。
+// Package permission 角色、菜单、授权与部门数据权限，对应 Java PermissionServiceImpl、RoleServiceImpl、MenuServiceImpl
+// 及 RoleController、MenuController、PermissionController。
 //
 // 与 Java 的差异：Java 用 Spring Cache（user_role_ids、role、permission_menu_ids、menu_role_ids）缓存 1 小时；
 // 首版每次查库，角色与授权变更提交后立即生效。
@@ -10,20 +11,24 @@ import (
 
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/operatelog"
 	"yudao-server-family/go/internal/framework/tenant"
+	"yudao-server-family/go/internal/system/dept"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
 )
 
 // Service 权限服务。
 type Service struct {
-	db   *gorm.DB
-	repo repo
+	db    *gorm.DB
+	repo  repo
+	depts *dept.Service
+	logs  operatelog.Writer
 }
 
-// NewService 构造权限服务。
-func NewService(gdb *gorm.DB) *Service {
-	return &Service{db: gdb}
+// NewService 构造权限服务；logs 写角色的操作日志。
+func NewService(gdb *gorm.DB, depts *dept.Service, logs operatelog.Writer) *Service {
+	return &Service{db: gdb, depts: depts, logs: logs}
 }
 
 // GetUserRoleIDListByUserID PermissionServiceImpl#getUserRoleIdListByUserId。

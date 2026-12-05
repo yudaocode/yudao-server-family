@@ -9,16 +9,21 @@ import (
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/captcha"
+	"yudao-server-family/go/internal/framework/datascope"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/auth"
 	captchaapi "yudao-server-family/go/internal/system/captcha"
+	"yudao-server-family/go/internal/system/dept"
+	"yudao-server-family/go/internal/system/dict"
 	"yudao-server-family/go/internal/system/logger/loginlog"
+	"yudao-server-family/go/internal/system/logger/operatelog"
 	"yudao-server-family/go/internal/system/model"
 	"yudao-server-family/go/internal/system/oauth2/client"
 	"yudao-server-family/go/internal/system/oauth2/token"
 	"yudao-server-family/go/internal/system/permission"
+	"yudao-server-family/go/internal/system/post"
 	tenantapi "yudao-server-family/go/internal/system/tenant"
 	"yudao-server-family/go/internal/system/user"
 )
@@ -39,11 +44,17 @@ type Module struct {
 
 // New 装配 system 模块。
 func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Config) *Module {
+	operateLogs := operatelog.NewService(gdb)
+	depts := dept.NewService(gdb)
+	posts := post.NewService(gdb)
+	dicts := dict.NewService(gdb)
+	permissions := permission.NewService(gdb, depts, operateLogs)
 	tenants := tenantapi.NewService(gdb)
 	users := user.NewService(gdb)
 	clients := client.NewService(gdb)
 	tokens := token.NewService(gdb, redis, users, clients)
-	permissions := permission.NewService(gdb)
+	users.SetDeps(user.Deps{Depts: depts, Posts: posts, Permissions: permissions, Dicts: dicts, Logs: operateLogs}, tokens)
+	tenants.SetDeps(tenantapi.Deps{Users: users, Permissions: permissions, Logs: operateLogs})
 	loginLogs := loginlog.NewService(gdb)
 	authService := auth.NewService(users, tokens, loginLogs, permissions, engine, config.CaptchaEnable)
 	return &Module{
@@ -54,6 +65,13 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 			auth.NewHandler(authService),
 			captchaapi.NewHandler(engine),
 			tenantapi.NewHandler(tenants),
+			dept.NewHandler(depts),
+			post.NewHandler(posts),
+			dict.NewHandler(dicts),
+			permission.NewHandler(permissions),
+			user.NewHandler(users),
+			loginlog.NewHandler(loginLogs),
+			operatelog.NewHandler(operateLogs),
 		},
 	}
 }
@@ -88,4 +106,9 @@ func (b backend) HasAnyPermissions(ctx context.Context, user *security.LoginUser
 
 func (b backend) ValidTenant(ctx context.Context, tenantID int64) error {
 	return b.m.tenants.ValidTenant(ctx, tenantID)
+}
+
+// GetDeptDataPermission 用户在给定租户内的部门数据权限（PermissionServiceImpl#getDeptDataPermission）。
+func (b backend) GetDeptDataPermission(ctx context.Context, tenantID, userID int64) (datascope.DeptDataPermission, error) {
+	return b.m.permissions.GetDeptDataPermission(ctx, tenant.Of(tenantID), userID)
 }

@@ -24,6 +24,7 @@ import (
 // Run 启动服务，ctx 取消后优雅停止。
 func Run(ctx context.Context, config *Config) error {
 	slog.Info("时区", "timeZone", config.TimeZone.String())
+	web.SetTimeZone(config.TimeZone)
 	gdb, err := db.OpenMySQL(config.DatabaseURL, config.TimeZone)
 	if err != nil {
 		return err

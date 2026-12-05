@@ -1,4 +1,8 @@
-// Package user 管理员用户，对应 Java AdminUserServiceImpl。本阶段只有登录纵切用到的查询与更新。
+// Package user 管理员用户，对应 Java AdminUserServiceImpl、UserController、UserProfileController。
+//
+// system_users 带 tenant_id，并受部门数据权限约束（dept_id、id 列）。登录、令牌签发用到的查询在没有登录用户的上下文里
+// 执行（Java 数据权限规则不生效），所以 GetUserByUsername、GetUser、LockForToken 只按租户过滤；管理接口用 admin.go 里
+// 带 datascope.Scope 的方法。
 package user
 
 import (
@@ -15,8 +19,10 @@ import (
 
 // Service 用户服务。
 type Service struct {
-	db   *gorm.DB
-	repo repo
+	db     *gorm.DB
+	repo   repo
+	deps   Deps
+	tokens TokenRemover
 }
 
 // NewService 构造用户服务。

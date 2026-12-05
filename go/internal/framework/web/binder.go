@@ -1,0 +1,119 @@
+package web
+
+import (
+	"sort"
+
+	"github.com/gin-gonic/gin"
+
+	"yudao-server-family/go/internal/framework/exception"
+)
+
+// QueryBinder 绑定 GET 查询对象（Spring `@ModelAttribute` 数据绑定）：先逐个做类型转换并收集错误，再做 `@Valid`
+// 校验。Spring 的 ServletRequestParameterPropertyValues 按参数名排序（TreeMap），所以多个字段转换失败时取参数名
+// 最小的一个；没有转换错误时才看校验错误（BindException#getFieldError 取第一个）。
+type QueryBinder struct {
+	params     Params
+	bindErrors map[string]error
+	validation []func() error
+}
+
+// BindQuery 为当前请求创建 QueryBinder。
+func BindQuery(c *gin.Context) *QueryBinder {
+	return &QueryBinder{params: ParamsOf(c), bindErrors: map[string]error{}}
+}
+
+func (b *QueryBinder) record(name string, err error) {
+	if err != nil {
+		if _, ok := b.bindErrors[name]; !ok {
+			b.bindErrors[name] = err
+		}
+	}
+}
+
+// String String 字段。
+func (b *QueryBinder) String(name string) *string {
+	return b.params.PropString(name)
+}
+
+// Int Integer 字段。
+func (b *QueryBinder) Int(name string) *int32 {
+	value, err := b.params.PropInt(name)
+	b.record(name, err)
+	return value
+}
+
+// Long Long 字段。
+func (b *QueryBinder) Long(name string) *int64 {
+	value, err := b.params.PropLong(name)
+	b.record(name, err)
+	return value
+}
+
+// Bool Boolean 字段。
+func (b *QueryBinder) Bool(name string) *bool {
+	value, err := b.params.PropBool(name)
+	b.record(name, err)
+	return value
+}
+
+// TimeRange `LocalDateTime[]` 字段。
+func (b *QueryBinder) TimeRange(name string) TimeRange {
+	value, err := b.params.PropTimeRange(name)
+	b.record(name, err)
+	return value
+}
+
+// Page 继承的 PageParam：转换失败按绑定错误记录；validate 为 true（接口参数带 @Valid/@Validated）时登记校验。
+func (b *QueryBinder) Page(validate bool) PageParam {
+	page := PageParam{PageNo: 1, PageSize: 10}
+	no, errNo := b.params.pageField("pageNo", false, "", "", 0, "")
+	b.record("pageNo", errNo)
+	size, errSize := b.params.pageField("pageSize", false, "", "", 0, "")
+	b.record("pageSize", errSize)
+	if no != nil {
+		page.PageNo = *no
+	}
+	if size != nil {
+		page.PageSize = *size
+	}
+	if validate {
+		b.Validate(func() error {
+			_, err := b.params.PageParam(true)
+			return err
+		})
+	}
+	return page
+}
+
+// Validate 登记一条校验，在全部转换成功后按登记顺序执行。
+func (b *QueryBinder) Validate(check func() error) {
+	b.validation = append(b.validation, check)
+}
+
+// Err 第一个绑定错误（按参数名排序），没有时执行校验。
+func (b *QueryBinder) Err() error {
+	if len(b.bindErrors) > 0 {
+		names := make([]string, 0, len(b.bindErrors))
+		for name := range b.bindErrors {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		return b.bindErrors[names[0]]
+	}
+	for _, check := range b.validation {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// InvalidParam 供 Validate 的校验函数返回 `请求参数不正确:文案`。
+func InvalidParam(message string) error {
+	return exception.InvalidParam(message)
+}
+
+// UTF16Length Java String#length：按 UTF-16 码元计数，供 @Size/@Length 的手写校验使用。
+func UTF16Length(text string) int {
+	return utf16Length(text)
+}

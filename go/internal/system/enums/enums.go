@@ -9,9 +9,68 @@ var (
 	AuthLoginUserDisabled     = exception.ErrorCode{Code: 1_002_000_001, Msg: "登录失败，账号被禁用"}
 	AuthLoginCaptchaCodeError = exception.ErrorCode{Code: 1_002_000_004, Msg: "验证码不正确，原因：{}"}
 
-	TenantNotExists = exception.ErrorCode{Code: 1_002_015_000, Msg: "租户不存在"}
-	TenantDisable   = exception.ErrorCode{Code: 1_002_015_001, Msg: "名字为【{}】的租户已被禁用"}
-	TenantExpire    = exception.ErrorCode{Code: 1_002_015_002, Msg: "名字为【{}】的租户已过期"}
+	MenuNameDuplicate          = exception.ErrorCode{Code: 1_002_001_000, Msg: "已经存在该名字的菜单"}
+	MenuParentNotExists        = exception.ErrorCode{Code: 1_002_001_001, Msg: "父菜单不存在"}
+	MenuParentError            = exception.ErrorCode{Code: 1_002_001_002, Msg: "不能设置自己为父菜单"}
+	MenuNotExists              = exception.ErrorCode{Code: 1_002_001_003, Msg: "菜单不存在"}
+	MenuExistsChildren         = exception.ErrorCode{Code: 1_002_001_004, Msg: "存在子菜单，无法删除"}
+	MenuParentNotDirOrMenu     = exception.ErrorCode{Code: 1_002_001_005, Msg: "父菜单的类型必须是目录或者菜单"}
+	MenuComponentNameDuplicate = exception.ErrorCode{Code: 1_002_001_006, Msg: "已经存在该组件名的菜单"}
+
+	RoleNotExists                  = exception.ErrorCode{Code: 1_002_002_000, Msg: "角色不存在"}
+	RoleNameDuplicate              = exception.ErrorCode{Code: 1_002_002_001, Msg: "已经存在名为【{}】的角色"}
+	RoleCodeDuplicate              = exception.ErrorCode{Code: 1_002_002_002, Msg: "已经存在标识为【{}】的角色"}
+	RoleCanNotUpdateSystemTypeRole = exception.ErrorCode{Code: 1_002_002_003, Msg: "不能操作类型为系统内置的角色"}
+	RoleIsDisable                  = exception.ErrorCode{Code: 1_002_002_004, Msg: "名字为【{}】的角色已被禁用"}
+	RoleAdminCodeError             = exception.ErrorCode{Code: 1_002_002_005, Msg: "标识【{}】不能使用"}
+
+	UserUsernameExists       = exception.ErrorCode{Code: 1_002_003_000, Msg: "用户账号已经存在"}
+	UserMobileExists         = exception.ErrorCode{Code: 1_002_003_001, Msg: "手机号已经存在"}
+	UserEmailExists          = exception.ErrorCode{Code: 1_002_003_002, Msg: "邮箱已经存在"}
+	UserNotExists            = exception.ErrorCode{Code: 1_002_003_003, Msg: "用户不存在"}
+	UserImportListIsEmpty    = exception.ErrorCode{Code: 1_002_003_004, Msg: "导入用户数据不能为空！"}
+	UserPasswordFailed       = exception.ErrorCode{Code: 1_002_003_005, Msg: "用户密码校验失败"}
+	UserIsDisable            = exception.ErrorCode{Code: 1_002_003_006, Msg: "名字为【{}】的用户已被禁用"}
+	UserCountMax             = exception.ErrorCode{Code: 1_002_003_008, Msg: "创建用户失败，原因：超过租户最大租户配额({})！"}
+	UserImportInitPassword   = exception.ErrorCode{Code: 1_002_003_009, Msg: "初始密码不能为空"}
+	UserAdminNotAllowDisable = exception.ErrorCode{Code: 1_002_003_012, Msg: "超级管理员或租户管理员账号不能禁用"}
+	UserAdminNotAllowDelete  = exception.ErrorCode{Code: 1_002_003_013, Msg: "超级管理员或租户管理员账号不能删除"}
+
+	DeptNameDuplicate  = exception.ErrorCode{Code: 1_002_004_000, Msg: "已经存在该名字的部门"}
+	DeptParentNotExits = exception.ErrorCode{Code: 1_002_004_001, Msg: "父级部门不存在"}
+	DeptNotFound       = exception.ErrorCode{Code: 1_002_004_002, Msg: "当前部门不存在"}
+	DeptExitsChildren  = exception.ErrorCode{Code: 1_002_004_003, Msg: "存在子部门，无法删除"}
+	DeptParentError    = exception.ErrorCode{Code: 1_002_004_004, Msg: "不能设置自己为父部门"}
+	DeptNotEnable      = exception.ErrorCode{Code: 1_002_004_006, Msg: "部门({})不处于开启状态，不允许选择"}
+	DeptParentIsChild  = exception.ErrorCode{Code: 1_002_004_007, Msg: "不能设置自己的子部门为父部门"}
+	DeptNotInScope     = exception.ErrorCode{Code: 1_002_004_008, Msg: "部门({})不在数据权限范围内，禁止操作"}
+
+	PostNotFound      = exception.ErrorCode{Code: 1_002_005_000, Msg: "当前岗位不存在"}
+	PostNotEnable     = exception.ErrorCode{Code: 1_002_005_001, Msg: "岗位({}) 不处于开启状态，不允许选择"}
+	PostNameDuplicate = exception.ErrorCode{Code: 1_002_005_002, Msg: "已经存在该名字的岗位"}
+	PostCodeDuplicate = exception.ErrorCode{Code: 1_002_005_003, Msg: "已经存在该标识的岗位"}
+
+	DictTypeNotExists     = exception.ErrorCode{Code: 1_002_006_001, Msg: "当前字典类型不存在"}
+	DictTypeNotEnable     = exception.ErrorCode{Code: 1_002_006_002, Msg: "字典类型不处于开启状态，不允许选择"}
+	DictTypeNameDuplicate = exception.ErrorCode{Code: 1_002_006_003, Msg: "已经存在该名字的字典类型"}
+	DictTypeTypeDuplicate = exception.ErrorCode{Code: 1_002_006_004, Msg: "已经存在该类型的字典类型"}
+	DictTypeHasChildren   = exception.ErrorCode{Code: 1_002_006_005, Msg: "无法删除，该字典类型还有字典数据"}
+
+	DictDataNotExists      = exception.ErrorCode{Code: 1_002_007_001, Msg: "当前字典数据不存在"}
+	DictDataNotEnable      = exception.ErrorCode{Code: 1_002_007_002, Msg: "字典数据({})不处于开启状态，不允许选择"}
+	DictDataValueDuplicate = exception.ErrorCode{Code: 1_002_007_003, Msg: "已经存在该值的字典数据"}
+
+	TenantNotExists          = exception.ErrorCode{Code: 1_002_015_000, Msg: "租户不存在"}
+	TenantDisable            = exception.ErrorCode{Code: 1_002_015_001, Msg: "名字为【{}】的租户已被禁用"}
+	TenantExpire             = exception.ErrorCode{Code: 1_002_015_002, Msg: "名字为【{}】的租户已过期"}
+	TenantCanNotUpdateSystem = exception.ErrorCode{Code: 1_002_015_003, Msg: "系统租户不能进行修改、删除等操作！"}
+	TenantNameDuplicate      = exception.ErrorCode{Code: 1_002_015_004, Msg: "名字为【{}】的租户已存在"}
+	TenantWebsiteDuplicate   = exception.ErrorCode{Code: 1_002_015_005, Msg: "域名为【{}】的租户已存在"}
+
+	TenantPackageNotExists     = exception.ErrorCode{Code: 1_002_016_000, Msg: "租户套餐不存在"}
+	TenantPackageUsed          = exception.ErrorCode{Code: 1_002_016_001, Msg: "租户正在使用该套餐，请给租户重新设置套餐后再尝试删除"}
+	TenantPackageDisable       = exception.ErrorCode{Code: 1_002_016_002, Msg: "名字为【{}】的租户套餐已被禁用"}
+	TenantPackageNameDuplicate = exception.ErrorCode{Code: 1_002_016_003, Msg: "已经存在该名字的租户套餐"}
 
 	OAuth2ClientNotExists = exception.ErrorCode{Code: 1_002_020_000, Msg: "OAuth2 客户端不存在"}
 	OAuth2ClientDisable   = exception.ErrorCode{Code: 1_002_020_002, Msg: "OAuth2 客户端已禁用"}
@@ -45,8 +104,47 @@ const (
 	MenuIDRoot     = 0
 )
 
-// RoleCodeEnum.SUPER_ADMIN。
-const RoleCodeSuperAdmin = "super_admin"
+// RoleCodeEnum。
+const (
+	RoleCodeSuperAdmin  = "super_admin"
+	RoleCodeTenantAdmin = "tenant_admin"
+	// RoleNameTenantAdmin RoleCodeEnum.TENANT_ADMIN 的名字。
+	RoleNameTenantAdmin = "租户管理员"
+)
+
+// RoleTypeEnum。
+const (
+	RoleTypeSystem = 1
+	RoleTypeCustom = 2
+)
+
+// DataScopeEnum。
+const (
+	DataScopeAll          = 1
+	DataScopeDeptCustom   = 2
+	DataScopeDeptOnly     = 3
+	DataScopeDeptAndChild = 4
+	DataScopeSelf         = 5
+)
+
+// DictTypeConstants 用到的字典类型。
+const (
+	DictTypeUserSex      = "system_user_sex"
+	DictTypeCommonStatus = "common_status"
+)
+
+// LogRecordConstants：操作日志的模块类型与操作名。
+const (
+	LogUserType               = "SYSTEM 用户"
+	LogUserCreateSubType      = "创建用户"
+	LogUserUpdateSubType      = "更新用户"
+	LogUserDeleteSubType      = "删除用户"
+	LogUserUpdatePasswordType = "重置用户密码"
+	LogRoleType               = "SYSTEM 角色"
+	LogRoleCreateSubType      = "创建角色"
+	LogRoleUpdateSubType      = "更新角色"
+	LogRoleDeleteSubType      = "删除角色"
+)
 
 // OAuth2ClientConstants.CLIENT_ID_DEFAULT。
 const OAuth2ClientIDDefault = "default"

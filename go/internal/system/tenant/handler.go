@@ -8,9 +8,10 @@ import (
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
+	"yudao-server-family/go/internal/system/model"
 )
 
-// Handler 管理后台 - 租户（登录前用到的三个接口）。
+// Handler 管理后台 - 租户、租户套餐。
 type Handler struct {
 	service *Service
 }
@@ -20,11 +21,26 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// Register 登记路由。三个接口在 Java 上都是 @PermitAll + @TenantIgnore。
+// Register 登记路由。登录前用到的三个接口在 Java 上是 @PermitAll + @TenantIgnore；导出 Excel 在 Excel 阶段实现。
 func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodGet, "/system/tenant/get-id-by-name", web.PermitAllTenantIgnore, h.getTenantIDByName)
 	routes.Handle(http.MethodGet, "/system/tenant/simple-list", web.PermitAllTenantIgnore, h.getTenantSimpleList)
 	routes.Handle(http.MethodGet, "/system/tenant/get-by-website", web.PermitAllTenantIgnore, h.getTenantByWebsite)
+	routes.Handle(http.MethodPost, "/system/tenant/create", web.RequirePermission("system:tenant:create"), h.createTenant)
+	routes.Handle(http.MethodPut, "/system/tenant/update", web.RequirePermission("system:tenant:update"), h.updateTenant)
+	routes.Handle(http.MethodDelete, "/system/tenant/delete", web.RequirePermission("system:tenant:delete"), h.deleteTenant)
+	routes.Handle(http.MethodDelete, "/system/tenant/delete-list", web.RequirePermission("system:tenant:delete"), h.deleteTenantList)
+	routes.Handle(http.MethodGet, "/system/tenant/get", web.RequirePermission("system:tenant:query"), h.getTenant)
+	routes.Handle(http.MethodGet, "/system/tenant/page", web.RequirePermission("system:tenant:query"), h.tenantPage)
+
+	routes.Handle(http.MethodPost, "/system/tenant-package/create", web.RequirePermission("system:tenant-package:create"), h.createPackage)
+	routes.Handle(http.MethodPut, "/system/tenant-package/update", web.RequirePermission("system:tenant-package:update"), h.updatePackage)
+	routes.Handle(http.MethodDelete, "/system/tenant-package/delete", web.RequirePermission("system:tenant-package:delete"), h.deletePackage)
+	routes.Handle(http.MethodDelete, "/system/tenant-package/delete-list", web.RequirePermission("system:tenant-package:delete"), h.deletePackageList)
+	routes.Handle(http.MethodGet, "/system/tenant-package/get", web.RequirePermission("system:tenant-package:query"), h.getPackage)
+	routes.Handle(http.MethodGet, "/system/tenant-package/page", web.RequirePermission("system:tenant-package:query"), h.packagePage)
+	routes.Handle(http.MethodGet, "/system/tenant-package/get-simple-list", web.Authenticated, h.simplePackageList)
+	routes.Handle(http.MethodGet, "/system/tenant-package/simple-list", web.Authenticated, h.simplePackageList)
 }
 
 // getTenantIDByName 使用租户名，获得租户编号。Java：TenantController#getTenantIdByName。
@@ -82,4 +98,143 @@ func (h *Handler) getTenantByWebsite(c *gin.Context) {
 		return
 	}
 	web.Success(c, &TenantRespVO{ID: web.Long(tenant.ID), Name: tenant.Name})
+}
+
+// authorized 绑定参数之后判定权限码（租户表忽略租户，不经过 TenantScope）。
+func authorized(c *gin.Context, err error) bool {
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return false
+	}
+	return true
+}
+
+func (h *Handler) createTenant(c *gin.Context) {
+	req, err := web.Bind[TenantSaveReqVO](c)
+	if !authorized(c, err) {
+		return
+	}
+	id, err := h.service.CreateTenant(c.Request.Context(), web.OperateRequest(c), req)
+	web.Respond(c, web.Long(id), err)
+}
+
+func (h *Handler) updateTenant(c *gin.Context) {
+	req, err := web.Bind[TenantSaveReqVO](c)
+	if !authorized(c, err) {
+		return
+	}
+	web.RespondTrue(c, h.service.UpdateTenant(c.Request.Context(), web.Operator(c), req))
+}
+
+func (h *Handler) deleteTenant(c *gin.Context) {
+	id, err := web.ID(c)
+	if !authorized(c, err) {
+		return
+	}
+	web.RespondTrue(c, h.service.DeleteTenant(c.Request.Context(), id))
+}
+
+func (h *Handler) deleteTenantList(c *gin.Context) {
+	ids, err := web.IDs(c)
+	if !authorized(c, err) {
+		return
+	}
+	web.RespondTrue(c, h.service.DeleteTenantList(c.Request.Context(), ids))
+}
+
+func (h *Handler) getTenant(c *gin.Context) {
+	id, err := web.ID(c)
+	if !authorized(c, err) {
+		return
+	}
+	row, err := h.service.GetTenant(c.Request.Context(), id)
+	if err != nil || row == nil {
+		web.Respond[*TenantRespVO](c, nil, err)
+		return
+	}
+	resp := TenantRespOf(*row)
+	web.Respond(c, &resp, nil)
+}
+
+func (h *Handler) tenantPage(c *gin.Context) {
+	b := web.BindQuery(c)
+	req := &TenantPageReqVO{
+		Page: b.Page(true), Name: b.String("name"), ContactName: b.String("contactName"),
+		ContactMobile: b.String("contactMobile"), Status: b.Int("status"), CreateTime: b.TimeRange("createTime"),
+	}
+	if !authorized(c, b.Err()) {
+		return
+	}
+	resp, err := h.service.GetTenantPage(c.Request.Context(), req)
+	web.Respond(c, resp, err)
+}
+
+func (h *Handler) createPackage(c *gin.Context) {
+	req, err := web.Bind[TenantPackageSaveReqVO](c)
+	if !authorized(c, err) {
+		return
+	}
+	id, err := h.service.CreateTenantPackage(c.Request.Context(), web.Operator(c), req)
+	web.Respond(c, web.Long(id), err)
+}
+
+func (h *Handler) updatePackage(c *gin.Context) {
+	req, err := web.Bind[TenantPackageSaveReqVO](c)
+	if !authorized(c, err) {
+		return
+	}
+	web.RespondTrue(c, h.service.UpdateTenantPackage(c.Request.Context(), web.Operator(c), req))
+}
+
+func (h *Handler) deletePackage(c *gin.Context) {
+	id, err := web.ID(c)
+	if !authorized(c, err) {
+		return
+	}
+	web.RespondTrue(c, h.service.DeleteTenantPackage(c.Request.Context(), id))
+}
+
+func (h *Handler) deletePackageList(c *gin.Context) {
+	ids, err := web.IDs(c)
+	if !authorized(c, err) {
+		return
+	}
+	web.RespondTrue(c, h.service.DeleteTenantPackageList(c.Request.Context(), ids))
+}
+
+func (h *Handler) getPackage(c *gin.Context) {
+	id, err := web.ID(c)
+	if !authorized(c, err) {
+		return
+	}
+	row, err := h.service.GetTenantPackage(c.Request.Context(), nil, id)
+	if err != nil || row == nil {
+		web.Respond[*TenantPackageRespVO](c, nil, err)
+		return
+	}
+	resp := PackageRespOf(*row)
+	web.Respond(c, &resp, nil)
+}
+
+func (h *Handler) packagePage(c *gin.Context) {
+	b := web.BindQuery(c)
+	req := &TenantPackagePageReqVO{
+		Page: b.Page(true), Name: b.String("name"), Status: b.Int("status"), Remark: b.String("remark"),
+		CreateTime: b.TimeRange("createTime"),
+	}
+	if !authorized(c, b.Err()) {
+		return
+	}
+	resp, err := h.service.GetTenantPackagePage(c.Request.Context(), req)
+	web.Respond(c, resp, err)
+}
+
+func (h *Handler) simplePackageList(c *gin.Context) {
+	rows, err := h.service.GetTenantPackageListByStatus(c.Request.Context(), enums.StatusEnable)
+	web.Respond(c, web.MapList(rows, func(row model.TenantPackage) TenantPackageSimpleRespVO {
+		return TenantPackageSimpleRespVO{ID: web.Long(row.ID), Name: row.Name}
+	}), err)
 }

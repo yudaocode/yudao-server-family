@@ -124,19 +124,43 @@ func Guard(access Access) gin.HandlerFunc {
 			user = LoginUser(c)
 		}
 		if len(access.Permissions) > 0 && !user.IsVisiting() {
-			ok, err := securityBackend.HasAnyPermissions(c.Request.Context(), user, *context.tenantID, access.Permissions...)
-			if err != nil {
-				Fail(c, err)
-				return
-			}
-			if !ok {
-				slog.Warn("没有该操作权限", "userId", user.ID, "path", c.Request.URL.Path)
-				FailCode(c, exception.Forbidden)
-				return
-			}
+			// @PreAuthorize 是控制器方法上的拦截器，Spring MVC 先解析并校验参数（400）再调用方法，所以权限码
+			// 推迟到 handler 绑定完参数后、访问数据前判定（Authorize；TenantScope 会先调用它）。
+			c.Set(pendingPermissionKey, access.Permissions)
 		}
 		c.Next()
+		if permissions, ok := c.Get(pendingPermissionKey); ok && permissions != nil && !c.IsAborted() {
+			slog.Error("handler 没有判定权限码", "path", c.Request.URL.Path, "permissions", permissions)
+		}
 	}
+}
+
+const pendingPermissionKey = "yudao.pendingPermissions"
+
+// Authorize 判定路由登记的权限码（@PreAuthorize），handler 绑定完参数后调用；同一请求只判定一次。
+// 没有权限时返回 403 的业务错误。TenantScope、Scopes 会先调用它。
+func Authorize(c *gin.Context) error {
+	value, ok := c.Get(pendingPermissionKey)
+	permissions, _ := value.([]string)
+	if !ok || permissions == nil {
+		return nil
+	}
+	c.Set(pendingPermissionKey, nil)
+	user := LoginUser(c)
+	context := currentTenant(c)
+	securityBackend := backendOf(c)
+	if user == nil || context.tenantID == nil || securityBackend == nil {
+		return exception.New(exception.Forbidden)
+	}
+	granted, err := securityBackend.HasAnyPermissions(c.Request.Context(), user, *context.tenantID, permissions...)
+	if err != nil {
+		return err
+	}
+	if !granted {
+		slog.Warn("没有该操作权限", "userId", user.ID, "path", c.Request.URL.Path)
+		return exception.New(exception.Forbidden)
+	}
+	return nil
 }
 
 func backendOf(c *gin.Context) security.Backend {
@@ -229,6 +253,9 @@ func LoginUser(c *gin.Context) *security.LoginUser {
 
 // TenantScope 当前请求的租户作用域：@TenantIgnore 的路由为忽略租户；需要租户却没有时返回 400。
 func TenantScope(c *gin.Context) (tenant.Scope, error) {
+	if err := Authorize(c); err != nil {
+		return tenant.Scope{}, err
+	}
 	context := currentTenant(c)
 	if context.ignore {
 		return tenant.Ignore("@TenantIgnore 接口"), nil

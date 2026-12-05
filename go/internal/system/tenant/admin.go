@@ -1,0 +1,434 @@
+package tenant
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"time"
+
+	"gorm.io/gorm"
+
+	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/operatelog"
+	ftenant "yudao-server-family/go/internal/framework/tenant"
+	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system/enums"
+	"yudao-server-family/go/internal/system/model"
+	"yudao-server-family/go/internal/system/permission"
+	"yudao-server-family/go/internal/system/user"
+)
+
+// Deps 租户管理用到的其它服务。
+type Deps struct {
+	Users       *user.Service
+	Permissions *permission.Service
+	Logs        operatelog.Writer
+}
+
+// SetDeps 注入租户管理用到的服务。
+func (s *Service) SetDeps(deps Deps) {
+	s.deps = deps
+}
+
+// createIgnore TenantServiceImpl#createTenant 标注 @DataPermission(enable = false)。
+var createIgnore = datascope.Ignore("TenantServiceImpl#createTenant @DataPermission(enable = false)")
+
+// errRoleTenantMismatch TenantServiceImpl#updateTenantRoleMenu 的 Assert。
+var errRoleTenantMismatch = errors.New("角色租户不匹配")
+
+// CreateTenant TenantServiceImpl#createTenant：一个事务里插入租户，在新租户里创建租户管理员角色（授予套餐菜单）与管理员
+// 账号并授角色，最后回写联系人；任一步失败全部回滚。提交后写新租户里的「创建角色」「创建用户」操作日志。
+func (s *Service) CreateTenant(ctx context.Context, op operatelog.Request, req *TenantSaveReqVO) (int64, error) {
+	var tenantID int64
+	var records []operatelog.Record
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.validTenantNameDuplicate(ctx, tx, *req.Name, nil); err != nil {
+			return err
+		}
+		if err := s.validTenantWebsiteDuplicate(ctx, tx, req.Websites, nil); err != nil {
+			return err
+		}
+		pkg, err := s.ValidTenantPackage(ctx, tx, *req.PackageID)
+		if err != nil {
+			return err
+		}
+		row := &tenantRow{
+			Name: *req.Name, ContactName: *req.ContactName, ContactMobile: req.ContactMobile, Status: int(*req.Status),
+			Websites: req.Websites, PackageID: *req.PackageID, ExpireTime: *req.ExpireTime, AccountCount: int(*req.AccountCount),
+		}
+		if err := db.InsertRow(tx.WithContext(ctx), model.TableTenant, row, op.Operator()); err != nil {
+			return err
+		}
+		tenantID = row.ID
+		scope := ftenant.Of(row.ID)
+		// createRole
+		name, code, remark := enums.RoleNameTenantAdmin, enums.RoleCodeTenantAdmin, "系统自动生成"
+		sort := int32(0)
+		roleType := enums.RoleTypeSystem
+		roleID, roleRecord, err := s.deps.Permissions.CreateRole(ctx, tx, scope, op.Operator(),
+			&permission.RoleSaveReqVO{Name: &name, Code: &code, Sort: &sort, Remark: &remark}, &roleType)
+		if err != nil {
+			return err
+		}
+		records = append(records, roleRecord)
+		if err := s.deps.Permissions.AssignRoleMenu(ctx, tx, scope, op.Operator(), roleID, pkg.MenuIDs); err != nil {
+			return err
+		}
+		// createUser（TenantConvert#convert02）
+		userID, userRecord, err := s.deps.Users.CreateUser(ctx, tx, scope, createIgnore, op.Operator(), &user.UserSaveReqVO{
+			Username: req.Username, Password: req.Password, Nickname: req.ContactName, Mobile: req.ContactMobile,
+		})
+		if err != nil {
+			return err
+		}
+		if userRecord != nil {
+			records = append(records, *userRecord)
+		}
+		if err := s.deps.Permissions.AssignUserRole(ctx, tx, scope, op.Operator(), userID, []int64{roleID}); err != nil {
+			return err
+		}
+		_, err = db.Updates(s.repo.query(ctx, tx).Where("id = ?", row.ID), map[string]any{"contact_user_id": userID}, op.Operator())
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	operatelog.Dispatch(ctx, s.deps.Logs, tenantID, op, records...)
+	return tenantID, nil
+}
+
+// tenantRow 插入 system_tenant 的行：可空的列用指针，nil 时不写。
+type tenantRow struct {
+	ID            int64         `gorm:"column:id;primaryKey"`
+	Name          string        `gorm:"column:name"`
+	ContactName   string        `gorm:"column:contact_name"`
+	ContactMobile *string       `gorm:"column:contact_mobile"`
+	Status        int           `gorm:"column:status"`
+	Websites      db.StringList `gorm:"column:websites"`
+	PackageID     int64         `gorm:"column:package_id"`
+	ExpireTime    time.Time     `gorm:"column:expire_time"`
+	AccountCount  int           `gorm:"column:account_count"`
+	model.Audit
+}
+
+// UpdateTenant TenantServiceImpl#updateTenant：只写非 null 的字段；套餐变化时同一事务里按新套餐调整该租户各角色的菜单。
+func (s *Service) UpdateTenant(ctx context.Context, operator *int64, req *TenantSaveReqVO) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		old, err := s.validateUpdateTenant(ctx, tx, req.ID)
+		if err != nil {
+			return err
+		}
+		if err := s.validTenantNameDuplicate(ctx, tx, *req.Name, req.ID); err != nil {
+			return err
+		}
+		if err := s.validTenantWebsiteDuplicate(ctx, tx, req.Websites, req.ID); err != nil {
+			return err
+		}
+		pkg, err := s.ValidTenantPackage(ctx, tx, *req.PackageID)
+		if err != nil {
+			return err
+		}
+		values := map[string]any{
+			"name": *req.Name, "contact_name": *req.ContactName, "status": *req.Status, "package_id": *req.PackageID,
+			"expire_time": *req.ExpireTime, "account_count": *req.AccountCount,
+		}
+		db.SetIfNotNil(values, "contact_mobile", req.ContactMobile)
+		if req.Websites != nil {
+			values["websites"] = db.StringList(req.Websites)
+		}
+		if _, err := db.Updates(s.repo.query(ctx, tx).Where("id = ?", old.ID), values, operator); err != nil {
+			return err
+		}
+		if old.PackageID != *req.PackageID {
+			return s.updateTenantRoleMenu(ctx, tx, operator, old.ID, pkg.MenuIDs)
+		}
+		return nil
+	})
+}
+
+// updateTenantRoleMenu TenantServiceImpl#updateTenantRoleMenu：租户管理员角色的菜单改为套餐菜单，其它角色取与套餐菜单的交集。
+func (s *Service) updateTenantRoleMenu(ctx context.Context, tx *gorm.DB, operator *int64, tenantID int64, menuIDs []int64) error {
+	scope := ftenant.Of(tenantID)
+	roles, err := s.deps.Permissions.GetAllRoles(ctx, tx, scope)
+	if err != nil {
+		return err
+	}
+	for _, role := range roles {
+		if role.TenantID != tenantID {
+			return errRoleTenantMismatch
+		}
+	}
+	for _, role := range roles {
+		if role.Code == enums.RoleCodeTenantAdmin {
+			if err := s.deps.Permissions.AssignRoleMenu(ctx, tx, scope, operator, role.ID, menuIDs); err != nil {
+				return err
+			}
+			slog.Info("租户管理员的菜单改为套餐菜单", "roleId", role.ID, "tenantId", tenantID)
+			continue
+		}
+		current, err := s.deps.Permissions.RoleMenuIDs(ctx, tx, scope, role.ID)
+		if err != nil {
+			return err
+		}
+		kept := slices.DeleteFunc(current, func(id int64) bool { return !slices.Contains(menuIDs, id) })
+		if err := s.deps.Permissions.AssignRoleMenu(ctx, tx, scope, operator, role.ID, kept); err != nil {
+			return err
+		}
+		slog.Info("角色的菜单与套餐取交集", "roleId", role.ID, "tenantId", tenantID)
+	}
+	return nil
+}
+
+// DeleteTenant TenantServiceImpl#deleteTenant。
+func (s *Service) DeleteTenant(ctx context.Context, id int64) error {
+	if _, err := s.validateUpdateTenant(ctx, s.db, &id); err != nil {
+		return err
+	}
+	_, err := db.MarkDeleted(s.repo.query(ctx, s.db).Where("id = ?", id), model.TableTenant)
+	return err
+}
+
+// DeleteTenantList TenantServiceImpl#deleteTenantList。
+func (s *Service) DeleteTenantList(ctx context.Context, ids []int64) error {
+	for _, id := range ids {
+		if _, err := s.validateUpdateTenant(ctx, s.db, &id); err != nil {
+			return err
+		}
+	}
+	_, err := db.MarkDeleted(s.repo.query(ctx, s.db).Where("id IN ?", ids), model.TableTenant)
+	return err
+}
+
+// validateUpdateTenant TenantServiceImpl#validateUpdateTenant：存在且不是系统租户。
+func (s *Service) validateUpdateTenant(ctx context.Context, tx *gorm.DB, id *int64) (*model.Tenant, error) {
+	if id == nil {
+		return nil, exception.New(enums.TenantNotExists)
+	}
+	found, err := s.repo.selectByID(ctx, tx, *id)
+	if err != nil {
+		return nil, err
+	}
+	if found == nil {
+		return nil, exception.New(enums.TenantNotExists)
+	}
+	if found.PackageID == model.PackageIDSystem {
+		return nil, exception.New(enums.TenantCanNotUpdateSystem)
+	}
+	return found, nil
+}
+
+func (s *Service) validTenantNameDuplicate(ctx context.Context, tx *gorm.DB, name string, id *int64) error {
+	rows, err := s.repo.selectByName(ctx, tx, name)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	if id == nil || rows[0].ID != *id {
+		return exception.New(enums.TenantNameDuplicate, name)
+	}
+	return nil
+}
+
+func (s *Service) validTenantWebsiteDuplicate(ctx context.Context, tx *gorm.DB, websites []string, excludeID *int64) error {
+	for _, website := range websites {
+		rows, err := s.repo.selectListByWebsite(ctx, tx, website)
+		if err != nil {
+			return err
+		}
+		if excludeID != nil {
+			rows = slices.DeleteFunc(rows, func(row model.Tenant) bool { return row.ID == *excludeID })
+		}
+		if len(rows) > 0 {
+			return exception.New(enums.TenantWebsiteDuplicate, website)
+		}
+	}
+	return nil
+}
+
+// GetTenant TenantServiceImpl#getTenant。
+func (s *Service) GetTenant(ctx context.Context, id int64) (*model.Tenant, error) {
+	return s.repo.selectByID(ctx, s.db, id)
+}
+
+// GetTenantPage TenantMapper#selectPage。
+func (s *Service) GetTenantPage(ctx context.Context, req *TenantPageReqVO) (web.PageResult[TenantRespVO], error) {
+	var rows []model.Tenant
+	total, err := web.Paginate(func() *gorm.DB {
+		q := db.LikeIfPresent(s.repo.query(ctx, s.db), "name", req.Name)
+		q = db.LikeIfPresent(q, "contact_name", req.ContactName)
+		q = db.LikeIfPresent(q, "contact_mobile", req.ContactMobile)
+		q = db.EqIfPresent(q, "status", req.Status)
+		return db.BetweenIfPresent(q, "create_time", req.CreateTime[0], req.CreateTime[1])
+	}, "id DESC", req.Page, &rows)
+	if err != nil {
+		return web.PageResult[TenantRespVO]{}, err
+	}
+	return web.MapPage(total, rows, TenantRespOf), nil
+}
+
+// ---------- 租户套餐 ----------
+
+func packageQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
+	return db.NotDeleted(gdb.WithContext(ctx).Table(model.TableTenantPackage), model.TableTenantPackage)
+}
+
+func firstPackage(q *gorm.DB) (*model.TenantPackage, error) {
+	var rows []model.TenantPackage
+	if err := q.Order("id").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+// GetTenantPackage TenantPackageServiceImpl#getTenantPackage。
+func (s *Service) GetTenantPackage(ctx context.Context, tx *gorm.DB, id int64) (*model.TenantPackage, error) {
+	if tx == nil {
+		tx = s.db
+	}
+	return firstPackage(packageQuery(ctx, tx).Where("id = ?", id))
+}
+
+// ValidTenantPackage TenantPackageServiceImpl#validTenantPackage：存在且开启。
+func (s *Service) ValidTenantPackage(ctx context.Context, tx *gorm.DB, id int64) (*model.TenantPackage, error) {
+	found, err := s.GetTenantPackage(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if found == nil {
+		return nil, exception.New(enums.TenantPackageNotExists)
+	}
+	if found.Status == enums.StatusDisable {
+		return nil, exception.New(enums.TenantPackageDisable, found.Name)
+	}
+	return found, nil
+}
+
+// CreateTenantPackage TenantPackageServiceImpl#createTenantPackage。
+func (s *Service) CreateTenantPackage(ctx context.Context, operator *int64, req *TenantPackageSaveReqVO) (int64, error) {
+	if err := s.validatePackageNameUnique(ctx, nil, *req.Name); err != nil {
+		return 0, err
+	}
+	row := &model.TenantPackage{Name: *req.Name, Status: int(*req.Status), Remark: req.Remark, MenuIDs: db.Normalize(req.MenuIDs)}
+	if err := db.InsertRow(s.db.WithContext(ctx), model.TableTenantPackage, row, operator); err != nil {
+		return 0, err
+	}
+	return row.ID, nil
+}
+
+// UpdateTenantPackage TenantPackageServiceImpl#updateTenantPackage：菜单（按 HashSet 遍历顺序逐个比较）变化时，同一事务里
+// 调整使用该套餐的每个租户的角色菜单。
+func (s *Service) UpdateTenantPackage(ctx context.Context, operator *int64, req *TenantPackageSaveReqVO) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if req.ID == nil {
+			return exception.New(enums.TenantPackageNotExists)
+		}
+		old, err := s.GetTenantPackage(ctx, tx, *req.ID)
+		if err != nil {
+			return err
+		}
+		if old == nil {
+			return exception.New(enums.TenantPackageNotExists)
+		}
+		if err := s.validatePackageNameUnique(ctx, req.ID, *req.Name); err != nil {
+			return err
+		}
+		menuIDs := db.Normalize(req.MenuIDs)
+		values := map[string]any{"name": *req.Name, "status": *req.Status, "menu_ids": menuIDs}
+		db.SetIfNotNil(values, "remark", req.Remark)
+		if _, err := db.Updates(packageQuery(ctx, tx).Where("id = ?", old.ID), values, operator); err != nil {
+			return err
+		}
+		if slices.Equal(old.MenuIDs, menuIDs) {
+			return nil
+		}
+		var tenants []model.Tenant
+		if err := s.repo.query(ctx, tx).Where("package_id = ?", old.ID).Order("id").Find(&tenants).Error; err != nil {
+			return err
+		}
+		for _, item := range tenants {
+			if err := s.updateTenantRoleMenu(ctx, tx, operator, item.ID, menuIDs); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Service) countTenantsByPackage(ctx context.Context, id int64) (int64, error) {
+	var count int64
+	err := s.repo.query(ctx, s.db).Where("package_id = ?", id).Count(&count).Error
+	return count, err
+}
+
+// DeleteTenantPackage TenantPackageServiceImpl#deleteTenantPackage。
+func (s *Service) DeleteTenantPackage(ctx context.Context, id int64) error {
+	found, err := s.GetTenantPackage(ctx, nil, id)
+	if err != nil {
+		return err
+	}
+	if found == nil {
+		return exception.New(enums.TenantPackageNotExists)
+	}
+	count, err := s.countTenantsByPackage(ctx, id)
+	if err != nil {
+		return err
+	}
+	if count > 0 {
+		return exception.New(enums.TenantPackageUsed)
+	}
+	_, err = db.MarkDeleted(packageQuery(ctx, s.db).Where("id = ?", id), model.TableTenantPackage)
+	return err
+}
+
+// DeleteTenantPackageList TenantPackageServiceImpl#deleteTenantPackageList：不校验是否存在。
+func (s *Service) DeleteTenantPackageList(ctx context.Context, ids []int64) error {
+	for _, id := range ids {
+		count, err := s.countTenantsByPackage(ctx, id)
+		if err != nil {
+			return err
+		}
+		if count > 0 {
+			return exception.New(enums.TenantPackageUsed)
+		}
+	}
+	_, err := db.MarkDeleted(packageQuery(ctx, s.db).Where("id IN ?", ids), model.TableTenantPackage)
+	return err
+}
+
+func (s *Service) validatePackageNameUnique(ctx context.Context, id *int64, name string) error {
+	if isBlank(name) {
+		return nil
+	}
+	found, err := firstPackage(packageQuery(ctx, s.db).Where("name = ?", name))
+	if err != nil || found == nil {
+		return err
+	}
+	if id == nil || found.ID != *id {
+		return exception.New(enums.TenantPackageNameDuplicate)
+	}
+	return nil
+}
+
+// GetTenantPackagePage TenantPackageMapper#selectPage。
+func (s *Service) GetTenantPackagePage(ctx context.Context, req *TenantPackagePageReqVO) (web.PageResult[TenantPackageRespVO], error) {
+	var rows []model.TenantPackage
+	total, err := web.Paginate(func() *gorm.DB {
+		q := db.LikeIfPresent(packageQuery(ctx, s.db), "name", req.Name)
+		q = db.EqIfPresent(q, "status", req.Status)
+		q = db.LikeIfPresent(q, "remark", req.Remark)
+		return db.BetweenIfPresent(q, "create_time", req.CreateTime[0], req.CreateTime[1])
+	}, "id DESC", req.Page, &rows)
+	if err != nil {
+		return web.PageResult[TenantPackageRespVO]{}, err
+	}
+	return web.MapPage(total, rows, PackageRespOf), nil
+}
+
+// GetTenantPackageListByStatus TenantPackageMapper#selectListByStatus。
+func (s *Service) GetTenantPackageListByStatus(ctx context.Context, status int) ([]model.TenantPackage, error) {
+	var rows []model.TenantPackage
+	err := packageQuery(ctx, s.db).Where("status = ?", status).Order("id").Find(&rows).Error
+	return rows, err
+}

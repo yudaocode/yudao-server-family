@@ -1,0 +1,51 @@
+package web
+
+import (
+	"github.com/gin-gonic/gin"
+
+	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/security"
+)
+
+const dataScopeKey = "yudao.dataScope"
+
+// DataScope 当前请求的部门数据范围，对应 Java DeptDataPermissionRule#getExpression：
+//   - 未登录、非管理员：规则不生效；
+//   - 正在访问其它租户（visit-tenant-id）：跳过数据权限（skipPermissionCheck）；
+//   - 其余按当前租户查询登录用户的部门数据权限，同一请求只查一次（Java 缓存在 LoginUser 的 context）。
+func DataScope(c *gin.Context) (datascope.Scope, error) {
+	if value, ok := c.Get(dataScopeKey); ok {
+		if scope, ok := value.(datascope.Scope); ok {
+			return scope, nil
+		}
+	}
+	scope, err := resolveDataScope(c)
+	if err != nil {
+		return datascope.Scope{}, err
+	}
+	c.Set(dataScopeKey, scope)
+	return scope, nil
+}
+
+func resolveDataScope(c *gin.Context) (datascope.Scope, error) {
+	user := LoginUser(c)
+	if user == nil {
+		return datascope.Ignore("未登录，数据权限规则不生效"), nil
+	}
+	if user.UserType != security.UserTypeAdmin {
+		return datascope.Ignore("非管理员，数据权限规则不生效"), nil
+	}
+	if user.IsVisiting() {
+		return datascope.Ignore("跨租户访问 skipPermissionCheck"), nil
+	}
+	backend := backendOf(c)
+	context := currentTenant(c)
+	if backend == nil || context.tenantID == nil {
+		return datascope.Ignore("没有租户上下文"), nil
+	}
+	permission, err := backend.GetDeptDataPermission(c.Request.Context(), *context.tenantID, user.ID)
+	if err != nil {
+		return datascope.Scope{}, err
+	}
+	return datascope.Of(user.ID, permission), nil
+}
