@@ -3,12 +3,13 @@
 断言来源：AJ-Captcha 2.0.0 ClickWordCaptchaServiceImpl（3 个点，容差 HAN_ZI_SIZE = 25）、yudao
 PictureWordCaptchaServiceImpl（4 位字母数字，Redis 值为「文字,密钥」，忽略大小写比较，票据用明文输入加密）、
 AbstractCaptchaService#verification（二级票据 RUNNING:CAPTCHA:second-{AES(token---明文)}）。
+关闭验证码（--server-env YUDAO_CAPTCHA_ENABLE=false）时验证码接口照常工作，登录不校验票据。
 """
 
 import json
 import unittest
 
-from e2e_support import aes_encrypt, env, redis_get, request, root_admin
+from e2e_support import aes_encrypt, env, redis_get, request, reused_ticket_code, root_admin
 
 LOGIN = "/admin-api/system/auth/login"
 
@@ -53,7 +54,7 @@ class ClickWordTest(unittest.TestCase):
         self.assertEqual((checked["repCode"], checked["repData"]["result"]), ("0000", True))
         verification = aes_encrypt(token + "---" + compact(answer), key)
         self.assertEqual(login_with(self.base, verification)["code"], 0)
-        self.assertEqual(login_with(self.base, verification)["code"], 1002000004)
+        self.assertEqual(login_with(self.base, verification)["code"], reused_ticket_code())
 
     def test_wrong_count_and_offset(self):
         token, key, points = self.get()
@@ -95,7 +96,7 @@ class PictureWordTest(unittest.TestCase):
         self.assertEqual(self.check(token, typed)["repCode"], "6110")
         verification = aes_encrypt(token + "---" + typed, key)
         self.assertEqual(login_with(self.base, verification)["code"], 0)
-        self.assertEqual(login_with(self.base, verification)["code"], 1002000004)
+        self.assertEqual(login_with(self.base, verification)["code"], reused_ticket_code())
 
     def test_wrong_code_consumes_challenge(self):
         token, _, code = self.get()

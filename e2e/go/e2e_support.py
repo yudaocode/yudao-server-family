@@ -23,12 +23,44 @@ def env(name):
 
 
 def server_env():
-    """run.sh --server-env 传给服务的配置，形如 {'YUDAO_CAPTCHA_ENABLE': 'false'}。"""
+    """run.sh --server-env 传给服务的配置，形如 {'YUDAO_CAPTCHA_ENABLE': 'false'}。
+
+    run.sh 每行一项（值可含空格、不含换行）；同名多次时取最后一次（与 env 命令一致）。
+    """
     result = {}
-    for entry in os.environ.get("E2E_SERVER_ENV", "").split():
+    for entry in os.environ.get("E2E_SERVER_ENV", "").split("\n"):
+        if not entry:
+            continue
         key, _, value = entry.partition("=")
         result[key] = value
     return result
+
+
+# Go strconv.ParseBool 接受的写法（服务按它解析布尔配置）
+_GO_TRUE = ("1", "t", "T", "TRUE", "true", "True")
+_GO_FALSE = ("0", "f", "F", "FALSE", "false", "False")
+
+
+def server_bool(name, default):
+    """按服务的解析规则读取 --server-env 里的布尔配置；未设置或为空时取 default。"""
+    value = server_env().get(name, "")
+    if value == "":
+        return default
+    if value in _GO_TRUE:
+        return True
+    if value in _GO_FALSE:
+        return False
+    raise RuntimeError(f"{name}={value!r} 不是服务能解析的布尔值")
+
+
+def captcha_enabled():
+    """服务是否开启验证码（YUDAO_CAPTCHA_ENABLE，默认开启）。"""
+    return server_bool("YUDAO_CAPTCHA_ENABLE", True)
+
+
+def reused_ticket_code():
+    """同一张验证码票据第二次登录的业务码：开启验证码时票据已消费（1002000004）；关闭时登录不校验票据（0）。"""
+    return 1002000004 if captcha_enabled() else 0
 
 
 def request(method, path, headers=None, body=None, raw=False, base_url=None, data=None):
@@ -135,13 +167,43 @@ def create_user(tenant_id, username, password, status=0):
     return rows[-1][0]
 
 
+def create_role(tenant_id, code, status=0, name="e2e 角色"):
+    """在租户下现场创建角色，返回角色编号字符串。"""
+    return run_sql("INSERT INTO system_role (name, code, sort, data_scope, data_scope_dept_ids, status, type, "
+                   f"tenant_id) VALUES ({sql_string(name)}, {sql_string(code)}, 0, 1, '', {status}, 1, {tenant_id}); "
+                   "SELECT LAST_INSERT_ID();")[-1][0]
+
+
+def grant_role(user_id, role_id, tenant_id):
+    """写一条 system_user_role（tenant_id 由调用方指定，可以故意写成别的租户）。"""
+    run_sql(f"INSERT INTO system_user_role (user_id, role_id, tenant_id) VALUES ({user_id}, {role_id}, {tenant_id});")
+
+
+def create_menu(name, permission, menu_type=2, status=0, path="", component=None, component_name=None,
+                icon="#", visible=True, keep_alive=True, always_show=True, sort=0):
+    """现场创建菜单（system_menu 没有租户列，全局可见），返回菜单编号字符串。"""
+    def text(value):
+        return "NULL" if value is None else sql_string(value)
+
+    def bit(value):
+        return "b'1'" if value else "b'0'"
+
+    return run_sql(
+        "INSERT INTO system_menu (name, permission, type, sort, parent_id, path, icon, component, component_name, "
+        f"status, visible, keep_alive, always_show) VALUES ({sql_string(name)}, {sql_string(permission)}, "
+        f"{menu_type}, {sort}, 0, {text(path)}, {text(icon)}, {text(component)}, {text(component_name)}, {status}, "
+        f"{bit(visible)}, {bit(keep_alive)}, {bit(always_show)}); SELECT LAST_INSERT_ID();")[-1][0]
+
+
+def grant_menu(role_id, menu_id, tenant_id):
+    """写一条 system_role_menu（tenant_id 由调用方指定，可以故意写成别的租户）。"""
+    run_sql(f"INSERT INTO system_role_menu (role_id, menu_id, tenant_id) VALUES ({role_id}, {menu_id}, {tenant_id});")
+
+
 def create_admin(tenant_id, username, password):
     """在租户下现场创建超级管理员（角色编码 super_admin 拥有全部权限），返回用户编号。"""
     user_id = create_user(tenant_id, username, password)
-    role_id = run_sql("INSERT INTO system_role (name, code, sort, data_scope, data_scope_dept_ids, status, type, "
-                      f"tenant_id) VALUES ('e2e 超级管理员', 'super_admin', 0, 1, '', 0, 1, {tenant_id}); "
-                      "SELECT LAST_INSERT_ID();")[-1][0]
-    run_sql(f"INSERT INTO system_user_role (user_id, role_id, tenant_id) VALUES ({user_id}, {role_id}, {tenant_id});")
+    grant_role(user_id, create_role(tenant_id, "super_admin", name="e2e 超级管理员"), tenant_id)
     return int(user_id)
 
 

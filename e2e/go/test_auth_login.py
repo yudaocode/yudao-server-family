@@ -15,16 +15,12 @@ import secrets
 import threading
 import unittest
 
-from e2e_support import (aes_encrypt, create_admin, create_tenant, create_user, redis_get, redis_ttl, request,
-                         root_admin, run_sql, server_env, sql_string)
+from e2e_support import (aes_encrypt, captcha_enabled, create_admin, create_tenant, create_user, redis_get,
+                         redis_ttl, request, reused_ticket_code, root_admin, run_sql, sql_string)
 
 LOGIN = "/admin-api/system/auth/login"
 PERMISSION_INFO = "/admin-api/system/auth/get-permission-info"
 UNAUTHORIZED = {"code": 401, "msg": "账号未登录", "data": None}
-
-
-def captcha_enabled():
-    return server_env().get("YUDAO_CAPTCHA_ENABLE", "true") == "true"
 
 
 def tenant_headers(tenant_id=None):
@@ -299,11 +295,11 @@ class AuthLoginTest(unittest.TestCase):
 
 
 class CaptchaTest(unittest.TestCase):
-    """blockPuzzle 的失败、重放、命名空间与并发路径。"""
+    """blockPuzzle 的失败、重放、命名空间与并发路径。
 
-    def setUp(self):
-        if not captcha_enabled():
-            self.skipTest("服务未开启验证码")
+    关闭验证码（YUDAO_CAPTCHA_ENABLE=false）时验证码接口照常工作（Java CaptchaController 不看该开关），
+    只有登录不再校验票据。
+    """
 
     def test_get_shape_and_ttl(self):
         body = request("POST", "/admin-api/system/captcha/get", body={"captchaType": "blockPuzzle"})
@@ -335,11 +331,14 @@ class CaptchaTest(unittest.TestCase):
         verification = aes_encrypt(token + "---" + plain, key)
         self.assertEqual(redis_get("RUNNING:CAPTCHA:second-" + verification), token)
         self.assertLessEqual(redis_ttl("RUNNING:CAPTCHA:second-" + verification), 180)
-        # 票据只能用于一次登录
+        # 开启验证码时票据只能用于一次登录
         root = root_admin()
         body = {"username": root["username"], "password": root["password"], "captchaVerification": verification}
         self.assertEqual(request("POST", LOGIN, headers=tenant_headers(), body=body)["code"], 0)
-        self.assertEqual(request("POST", LOGIN, headers=tenant_headers(), body=body)["code"], 1002000004)
+        self.assertEqual(request("POST", LOGIN, headers=tenant_headers(), body=body)["code"], reused_ticket_code())
+        if not captcha_enabled():
+            # 关闭时登录不消费票据，二级票据仍在
+            self.assertEqual(redis_get("RUNNING:CAPTCHA:second-" + verification), token)
 
     def test_concurrent_checks_issue_one_ticket(self):
         token, key = new_challenge()
@@ -371,7 +370,8 @@ class CaptchaTest(unittest.TestCase):
             thread.start()
         for thread in threads:
             thread.join()
-        self.assertEqual(sorted(codes), [0] + [1002000004] * 5, codes)
+        expected = [0] * 6 if not captcha_enabled() else [0] + [1002000004] * 5
+        self.assertEqual(sorted(codes), expected, codes)
 
 
 if __name__ == "__main__":

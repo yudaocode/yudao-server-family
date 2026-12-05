@@ -23,8 +23,10 @@ usage() {
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
   --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
   --server-env KEY=VALUE  追加给三个服务实例的环境变量（只允许 YUDAO_ 开头的非连接串配置，
-                          不能覆盖 YUDAO_CAPTCHA_TYPE），可重复
-  --log-level LEVEL       服务日志级别 debug/info/warn/error，默认 info
+                          不能覆盖 YUDAO_CAPTCHA_TYPE、YUDAO_LOG_LEVEL），可重复；值可以含空格，
+                          不能含换行。例如 --server-env YUDAO_CAPTCHA_ENABLE=false 时用例按关闭验证码断言
+  --log-level LEVEL       服务日志级别 debug/info/warn/error（不区分大小写），默认 info；
+                          服务的「开始监听」一行固定输出，任何级别都能发现随机端口
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
   -h, --help              显示本说明
 
@@ -57,13 +59,23 @@ while [[ $# -gt 0 ]]; do
     --server-env)
       entry="${2:?--server-env 需要参数}"
       case "$entry" in
+        *$'\n'*|*$'\r'*)
+          echo "--server-env 的值不能含换行：${entry%%=*}" >&2; exit 2 ;;
         YUDAO_DATABASE_URL=*|YUDAO_REDIS_URL=*|YUDAO_SERVER_ADDR=*|YUDAO_CAPTCHA_TYPE=*|YUDAO_TEST_*)
           echo "--server-env 不允许覆盖：${entry%%=*}" >&2; exit 2 ;;
-        YUDAO_*=*) SERVER_ENV+=("$entry") ;;
-        *) echo "--server-env 只接受 YUDAO_ 开头的 KEY=VALUE：$entry" >&2; exit 2 ;;
+        YUDAO_LOG_LEVEL=*)
+          echo "--server-env 不接受 YUDAO_LOG_LEVEL，请用 --log-level" >&2; exit 2 ;;
+        YUDAO_[A-Z0-9_]*=*) SERVER_ENV+=("$entry") ;;
+        *) echo "--server-env 只接受 YUDAO_ 开头的 KEY=VALUE：${entry%%=*}" >&2; exit 2 ;;
       esac
       shift 2 ;;
-    --log-level) SERVER_LOG_LEVEL="${2:?--log-level 需要参数}"; shift 2 ;;
+    --log-level)
+      SERVER_LOG_LEVEL="$(printf '%s' "${2:?--log-level 需要参数}" | tr '[:upper:]' '[:lower:]')"
+      case "$SERVER_LOG_LEVEL" in
+        debug|info|warn|error) ;;
+        *) echo "--log-level 只能是 debug、info、warn、error：$2" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
     --keep-logs) KEEP_LOGS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
@@ -309,6 +321,12 @@ wait_server "$STARTED_PID" "$RUN_DIR/server-picture-word.log"
 BASE_URL_PICTURE_WORD=$READY_URL
 log "三个服务实例已就绪，开始运行用例"
 
+# --server-env 按行传给用例（值可含空格，参数解析时已拒绝换行）
+SERVER_ENV_LINES=""
+if [[ ${#SERVER_ENV[@]} -gt 0 ]]; then
+  SERVER_ENV_LINES="$(printf '%s\n' "${SERVER_ENV[@]}")"
+fi
+
 # 用例进程同样只拿白名单环境：PATH（docker、openssl、htpasswd）、HOME（docker context 配置）与 E2E_*
 set +e
 (
@@ -324,11 +342,28 @@ set +e
     E2E_DB_PASSWORD="$DB_PASSWORD" \
     E2E_REDIS_CONTAINER="$REDIS_CONTAINER_ID" \
     E2E_REDIS_PASSWORD="$REDIS_PASSWORD" \
-    E2E_SERVER_ENV="${SERVER_ENV[*]+"${SERVER_ENV[*]}"}" \
+    E2E_SERVER_ENV="$SERVER_ENV_LINES" \
+    E2E_SERVER_ENV_COUNT="${#SERVER_ENV[@]}" \
     python3 -I -B -m unittest discover -s "$E2E_DIR" -p 'test_*.py' -v
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
 TEST_STATUS=${PIPESTATUS[0]}
 set -e
 [[ $TEST_STATUS -eq 0 ]] || fail "用例未全部通过（见 $RUN_DIR/unittest.log）"
+
+# 日志级别生效：除固定输出的「开始监听」一行外，三个实例的日志里没有低于所选级别的记录
+case "$SERVER_LOG_LEVEL" in
+  info) BLOCKED_LEVELS='level=DEBUG' ;;
+  warn) BLOCKED_LEVELS='level=(DEBUG|INFO)' ;;
+  error) BLOCKED_LEVELS='level=(DEBUG|INFO|WARN)' ;;
+  *) BLOCKED_LEVELS='' ;;
+esac
+if [[ -n "$BLOCKED_LEVELS" ]]; then
+  for server_log in "$RUN_DIR"/server-*.log; do
+    if grep -E "$BLOCKED_LEVELS" "$server_log" | grep -v '开始监听' >/dev/null; then
+      fail "日志级别 $SERVER_LOG_LEVEL 未生效：$server_log 有更低级别的记录"
+    fi
+  done
+  log "日志级别 $SERVER_LOG_LEVEL 已生效（三个实例的日志里没有更低级别的记录）"
+fi
 SUCCEEDED=1
 log "全部用例通过（${DB_VERSION}，Redis ${REDIS_VERSION}）"
