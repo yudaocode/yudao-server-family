@@ -18,6 +18,7 @@ import (
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/redis"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/infra"
 	"yudao-server-family/go/internal/system"
 )
 
@@ -31,6 +32,9 @@ func Run(ctx context.Context, config *Config) error {
 	}
 	defer closeDB(gdb)
 	if err := db.CheckColumns(ctx, gdb, system.RequiredColumns()); err != nil {
+		return err
+	}
+	if err := db.CheckColumns(ctx, gdb, infra.RequiredColumns()); err != nil {
 		return err
 	}
 	redisClient, err := redis.Open(ctx, config.RedisURL)
@@ -49,7 +53,8 @@ func Run(ctx context.Context, config *Config) error {
 	slog.Info("验证码", "enable", config.CaptchaEnable, "type", string(config.CaptchaType))
 
 	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: config.CaptchaEnable})
-	router := newRouter(systemModule)
+	infraModule := infra.New(gdb)
+	router := newRouter(systemModule, infraModule)
 
 	listener, err := net.Listen("tcp", config.ServerAddr)
 	if err != nil {
@@ -82,7 +87,7 @@ func Run(ctx context.Context, config *Config) error {
 }
 
 // newRouter 合并路由：/admin-api 下统一经过异常恢复、CORS 与认证中间件，每条路由再按访问规则守卫。
-func newRouter(systemModule *system.Module) *gin.Engine {
+func newRouter(systemModule *system.Module, infraModule *infra.Module) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.HandleMethodNotAllowed = true
@@ -93,6 +98,7 @@ func newRouter(systemModule *system.Module) *gin.Engine {
 	router.NoRoute(routes.NoRoute)
 	router.NoMethod(routes.NoMethod)
 	systemModule.Register(routes)
+	infraModule.Register(routes)
 	return router
 }
 
