@@ -42,6 +42,23 @@ func (s *Service) GetRole(ctx context.Context, tx *gorm.DB, ts tenant.Scope, id 
 	return firstRole(roleQuery(ctx, s.orDB(tx), ts).Where("id = ?", id))
 }
 
+// CreateAdminRole RoleController#createRole → RoleServiceImpl#createRole（@Transactional）：独立事务创建自定义角色，提交后写
+// 「创建角色」操作日志。
+func (s *Service) CreateAdminRole(ctx context.Context, op operatelog.Request, ts tenant.Scope, req *RoleSaveReqVO) (int64, error) {
+	var id int64
+	var record operatelog.Record
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		id, record, err = s.CreateRole(ctx, tx, ts, op.Operator(), req, nil)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	s.dispatch(ctx, ts, op, record)
+	return id, nil
+}
+
 // CreateRole RoleServiceImpl#createRole：在调用方事务里插入角色，返回编号与「创建角色」操作日志。
 // roleType 为 nil 时为自定义角色；status 为 nil 时为开启；数据范围固定为全部。
 func (s *Service) CreateRole(ctx context.Context, tx *gorm.DB, ts tenant.Scope, operator *int64, req *RoleSaveReqVO, roleType *int) (int64, operatelog.Record, error) {

@@ -12,6 +12,8 @@
 """
 
 import secrets
+import threading
+import time
 import unittest
 import urllib.parse
 
@@ -359,6 +361,59 @@ class TenantAdminTest(unittest.TestCase):
                          error(1002015003, "系统租户不能进行修改、删除等操作！"))
         self.assertEqual(api("DELETE", "/system/tenant/delete", query={"id": tenant_id}, tenant_id=root_tenant),
                          ok(True))
+
+
+class PackageConsistencyTest(unittest.TestCase):
+    """套餐缩减与角色菜单分配并发（Go 增强：分配在事务里对租户行、套餐行加共享锁后过滤，套餐更新先锁套餐行、
+    READ_COMMITTED）。另一个 MySQL 会话在事务里持锁数秒，模拟正在进行的套餐改动或角色菜单分配。"""
+    maxDiff = None
+
+    @staticmethod
+    def hold(sql):
+        """在后台会话执行（含 DO SLEEP 的）事务，返回线程。"""
+        thread = threading.Thread(target=run_sql, args=(sql,))
+        thread.start()
+        time.sleep(1)
+        return thread
+
+    def test_assign_and_shrink_serialize(self):
+        root_tenant, suffix = root_admin()["tenant_id"], tag()
+        menu_1 = int(create_menu("e2e 并发 1 " + suffix, f"e2e:{suffix}:c1", menu_type=3))
+        menu_2 = int(create_menu("e2e 并发 2 " + suffix, f"e2e:{suffix}:c2", menu_type=3))
+        package_name = "e2e 并发套餐 " + suffix
+        package_id = api("POST", "/system/tenant-package/create",
+                         {"name": package_name, "status": 0, "menuIds": [menu_1, menu_2]}, tenant_id=root_tenant)["data"]
+        tenant_id = run_sql(
+            "INSERT INTO system_tenant (name, contact_name, status, websites, package_id, expire_time, account_count) "
+            f"VALUES ({sql_string('e2e-并发-' + suffix)}, 'e2e', 0, '', {package_id}, '2099-01-01 00:00:00', 100); "
+            "SELECT LAST_INSERT_ID();")[-1][0]
+        _, _, username, password = granted_user(tenant_id, ["system:permission:assign-role-menu"])
+        token = login_token(tenant_id, username, password)
+        role_id = create_role(tenant_id, "e2e_cc_" + suffix)
+
+        # 1. 套餐缩减先持有套餐行写锁：分配等它提交，按缩减后的菜单过滤
+        thread = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {package_id} FOR UPDATE; "
+                           f"DO SLEEP(3); UPDATE system_tenant_package SET menu_ids = '[{menu_1}]' "
+                           f"WHERE id = {package_id}; COMMIT;")
+        body = api("POST", "/system/permission/assign-role-menu", {"roleId": int(role_id), "menuIds": [menu_1, menu_2]},
+                   token=token, tenant_id=tenant_id)
+        thread.join()
+        self.assertEqual(body, ok(True))
+        self.assertEqual(role_menus(role_id), [menu_1])
+
+        # 2. 分配先持有租户行、套餐行共享锁并写入授权：套餐更新等它提交后读到这条授权并按新菜单收回
+        self.assertEqual(api("PUT", "/system/tenant-package/update", {"id": package_id, "name": package_name,
+                                                                       "status": 0, "menuIds": [menu_1, menu_2]},
+                             tenant_id=root_tenant), ok(True))
+        thread = self.hold(f"BEGIN; SELECT id FROM system_tenant WHERE id = {tenant_id} FOR SHARE; "
+                           f"SELECT id FROM system_tenant_package WHERE id = {package_id} FOR SHARE; "
+                           "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
+                           f"VALUES ({role_id}, {menu_2}, {tenant_id}); DO SLEEP(3); COMMIT;")
+        body = api("PUT", "/system/tenant-package/update", {"id": package_id, "name": package_name, "status": 0,
+                                                            "menuIds": [menu_1]}, tenant_id=root_tenant)
+        thread.join()
+        self.assertEqual(body, ok(True))
+        self.assertEqual(role_menus(role_id), [menu_1])
 
 
 class CrudTest(unittest.TestCase):

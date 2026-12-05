@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/exception"
@@ -235,24 +236,35 @@ func (s *Service) GetMenuListByTenant(ctx context.Context, ts tenant.Scope, user
 // TenantMenuIDs TenantServiceImpl#handleTenantMenu 的菜单范围：系统租户（套餐编号 0）为全部菜单，其它租户为套餐的菜单。
 // 租户或套餐不存在时 Java 抛 NPE，这里按系统异常返回。
 func (s *Service) TenantMenuIDs(ctx context.Context, tx *gorm.DB, ts tenant.Scope) ([]int64, error) {
+	return s.tenantMenuIDs(ctx, s.orDB(tx), ts, false)
+}
+
+// tenantMenuIDs lock 时对租户行、套餐行加共享锁（FOR SHARE），与租户换套餐、套餐改菜单的写锁串行。
+func (s *Service) tenantMenuIDs(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, lock bool) ([]int64, error) {
 	tenantID, ok := ts.ID()
 	if !ok {
 		return nil, errNoTenant
 	}
+	shared := func(query *gorm.DB) *gorm.DB {
+		if lock {
+			return query.Clauses(clause.Locking{Strength: clause.LockingStrengthShare})
+		}
+		return query
+	}
 	var tenants []model.Tenant
-	if err := db.NotDeleted(s.orDB(tx).WithContext(ctx).Table(model.TableTenant), model.TableTenant).
-		Where("id = ?", tenantID).Limit(1).Find(&tenants).Error; err != nil {
+	if err := shared(db.NotDeleted(gdb.WithContext(ctx).Table(model.TableTenant), model.TableTenant).
+		Where("id = ?", tenantID).Limit(1)).Find(&tenants).Error; err != nil {
 		return nil, err
 	}
 	if len(tenants) == 0 {
 		return nil, errTenantMissing
 	}
 	if tenants[0].PackageID == model.PackageIDSystem {
-		return s.repo.selectAllMenuIDs(ctx, s.orDB(tx))
+		return s.repo.selectAllMenuIDs(ctx, gdb)
 	}
 	var packages []model.TenantPackage
-	if err := db.NotDeleted(s.orDB(tx).WithContext(ctx).Table(model.TableTenantPackage), model.TableTenantPackage).
-		Where("id = ?", tenants[0].PackageID).Limit(1).Find(&packages).Error; err != nil {
+	if err := shared(db.NotDeleted(gdb.WithContext(ctx).Table(model.TableTenantPackage), model.TableTenantPackage).
+		Where("id = ?", tenants[0].PackageID).Limit(1)).Find(&packages).Error; err != nil {
 		return nil, err
 	}
 	if len(packages) == 0 {

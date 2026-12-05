@@ -20,6 +20,8 @@ var (
 	errTenantMissing  = errors.New("当前租户不存在")
 	errPackageMissing = errors.New("租户套餐不存在")
 	errUserMissing    = errors.New("数据权限的用户不存在")
+	// errMenuIDsNull menuIds 显式传 null 时 Java 在 removeIf 上 NPE，按系统异常返回。
+	errMenuIDsNull = errors.New("menuIds 为 null")
 )
 
 func roleMenuQuery(ctx context.Context, tx *gorm.DB, ts tenant.Scope) *gorm.DB {
@@ -65,6 +67,33 @@ func (s *Service) AssignRoleMenu(ctx context.Context, tx *gorm.DB, ts tenant.Sco
 		}
 	}
 	return nil
+}
+
+// AssignRoleMenuInTenant PermissionController#assignRoleMenu + PermissionServiceImpl#assignRoleMenu：在同一事务里按当前
+// 租户的菜单范围过滤后授权（系统租户过滤掉不存在的菜单）。menuIDs 为 nil（显式 null）时 Java 在 removeIf 上 NPE。
+//
+// 一致性（Go 增强，Java 在事务外过滤）：READ_COMMITTED 事务里先对租户行、套餐行加共享锁再读菜单范围，然后写角色菜单。
+// 并发的套餐缩减、租户换套餐先持有对应行的写锁：它先提交时这里读到新范围；这里先提交时它等锁之后（同样
+// READ_COMMITTED）读到这里写入的授权并按新范围收回。锁序为租户行 → 套餐行 → 角色菜单行。
+func (s *Service) AssignRoleMenuInTenant(ctx context.Context, ts tenant.Scope, operator *int64, roleID int64, menuIDs []int64) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		allowed, err := s.tenantMenuIDs(ctx, tx, ts, true)
+		if err != nil {
+			return err
+		}
+		if menuIDs == nil {
+			return errMenuIDsNull
+		}
+		filtered := slices.DeleteFunc(slices.Clone(menuIDs), func(id int64) bool { return !slices.Contains(allowed, id) })
+		return s.AssignRoleMenu(ctx, tx, ts, operator, roleID, filtered)
+	}, db.ReadCommitted)
+}
+
+// AssignAdminUserRole PermissionController#assignUserRole → PermissionServiceImpl#assignUserRole（@DSTransactional）：独立事务。
+func (s *Service) AssignAdminUserRole(ctx context.Context, ts tenant.Scope, operator *int64, userID int64, roleIDs []int64) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return s.AssignUserRole(ctx, tx, ts, operator, userID, roleIDs)
+	})
 }
 
 // AssignUserRole PermissionServiceImpl#assignUserRole：在调用方事务里按差集新增、删除用户的角色；不校验用户与角色是否存在。

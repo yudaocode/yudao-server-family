@@ -1,14 +1,10 @@
 package permission
 
 import (
-	"errors"
 	"net/http"
-	"slices"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
-	"yudao-server-family/go/internal/framework/operatelog"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
@@ -64,18 +60,7 @@ func (h *Handler) createRole(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	op := web.OperateRequest(c)
-	ctx := c.Request.Context()
-	var id int64
-	var record operatelog.Record
-	err = h.service.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var err error
-		id, record, err = h.service.CreateRole(ctx, tx, ts, op.Operator(), req, nil)
-		return err
-	})
-	if err == nil {
-		h.service.dispatch(ctx, ts, op, record)
-	}
+	id, err := h.service.CreateAdminRole(c.Request.Context(), web.OperateRequest(c), ts, req)
 	web.Respond(c, web.Long(id), err)
 }
 
@@ -295,10 +280,8 @@ func (h *Handler) listRoleMenus(c *gin.Context) {
 	web.Respond(c, web.LongSet(nonNil(ids)), err)
 }
 
-// errMenuIDsNull menuIds 显式传 null 时 Java 在 removeIf 上 NPE，按系统异常返回。
-var errMenuIDsNull = errors.New("menuIds 为 null")
-
-// assignRoleMenu PermissionController#assignRoleMenu：先按当前租户的套餐过滤菜单（系统租户过滤掉不存在的菜单），再授权。
+// assignRoleMenu PermissionController#assignRoleMenu：按当前租户的套餐过滤菜单（系统租户过滤掉不存在的菜单）后授权，
+// 过滤与授权在同一事务里（见 Service.AssignRoleMenuInTenant）。
 func (h *Handler) assignRoleMenu(c *gin.Context) {
 	req := &PermissionAssignRoleMenuReqVO{MenuIDs: []int64{}}
 	if err := web.BindJSON(c, req); err != nil {
@@ -310,19 +293,7 @@ func (h *Handler) assignRoleMenu(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	ctx := c.Request.Context()
-	allowed, err := h.service.TenantMenuIDs(ctx, nil, ts)
-	if err == nil && req.MenuIDs == nil {
-		err = errMenuIDsNull
-	}
-	if err != nil {
-		web.Fail(c, err)
-		return
-	}
-	menuIDs := slices.DeleteFunc(slices.Clone(req.MenuIDs), func(id int64) bool { return !slices.Contains(allowed, id) })
-	web.RespondTrue(c, h.service.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return h.service.AssignRoleMenu(ctx, tx, ts, web.Operator(c), *req.RoleID, menuIDs)
-	}))
+	web.RespondTrue(c, h.service.AssignRoleMenuInTenant(c.Request.Context(), ts, web.Operator(c), *req.RoleID, req.MenuIDs))
 }
 
 func (h *Handler) assignRoleDataScope(c *gin.Context) {
@@ -365,10 +336,7 @@ func (h *Handler) assignUserRole(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	ctx := c.Request.Context()
-	web.RespondTrue(c, h.service.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return h.service.AssignUserRole(ctx, tx, ts, web.Operator(c), *req.UserID, req.RoleIDs)
-	}))
+	web.RespondTrue(c, h.service.AssignAdminUserRole(c.Request.Context(), ts, web.Operator(c), *req.UserID, req.RoleIDs))
 }
 
 func nonNil(ids []int64) []int64 {

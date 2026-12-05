@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"yudao-server-family/go/internal/framework/datascope"
 	"yudao-server-family/go/internal/framework/db"
@@ -115,9 +116,11 @@ type tenantRow struct {
 }
 
 // UpdateTenant TenantServiceImpl#updateTenant：只写非 null 的字段；套餐变化时同一事务里按新套餐调整该租户各角色的菜单。
+// 一致性（Go 增强）：READ_COMMITTED，先锁租户行（FOR UPDATE）再锁新套餐行（FOR SHARE），与角色菜单分配
+// （Permission.AssignRoleMenuInTenant）、套餐改菜单串行，等锁后读到对方已提交的授权。
 func (s *Service) UpdateTenant(ctx context.Context, operator *int64, req *TenantSaveReqVO) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		old, err := s.validateUpdateTenant(ctx, tx, req.ID)
+		old, err := s.validateUpdateTenant(ctx, tx, req.ID, true)
 		if err != nil {
 			return err
 		}
@@ -146,7 +149,7 @@ func (s *Service) UpdateTenant(ctx context.Context, operator *int64, req *Tenant
 			return s.updateTenantRoleMenu(ctx, tx, operator, old.ID, pkg.MenuIDs)
 		}
 		return nil
-	})
+	}, db.ReadCommitted)
 }
 
 // updateTenantRoleMenu TenantServiceImpl#updateTenantRoleMenu：租户管理员角色的菜单改为套餐菜单，其它角色取与套餐菜单的交集。
@@ -184,7 +187,7 @@ func (s *Service) updateTenantRoleMenu(ctx context.Context, tx *gorm.DB, operato
 
 // DeleteTenant TenantServiceImpl#deleteTenant。
 func (s *Service) DeleteTenant(ctx context.Context, id int64) error {
-	if _, err := s.validateUpdateTenant(ctx, s.db, &id); err != nil {
+	if _, err := s.validateUpdateTenant(ctx, s.db, &id, false); err != nil {
 		return err
 	}
 	_, err := db.MarkDeleted(s.repo.query(ctx, s.db).Where("id = ?", id), model.TableTenant)
@@ -194,7 +197,7 @@ func (s *Service) DeleteTenant(ctx context.Context, id int64) error {
 // DeleteTenantList TenantServiceImpl#deleteTenantList。
 func (s *Service) DeleteTenantList(ctx context.Context, ids []int64) error {
 	for _, id := range ids {
-		if _, err := s.validateUpdateTenant(ctx, s.db, &id); err != nil {
+		if _, err := s.validateUpdateTenant(ctx, s.db, &id, false); err != nil {
 			return err
 		}
 	}
@@ -203,11 +206,16 @@ func (s *Service) DeleteTenantList(ctx context.Context, ids []int64) error {
 }
 
 // validateUpdateTenant TenantServiceImpl#validateUpdateTenant：存在且不是系统租户。
-func (s *Service) validateUpdateTenant(ctx context.Context, tx *gorm.DB, id *int64) (*model.Tenant, error) {
+// validateUpdateTenant TenantServiceImpl#validateUpdateTenant；lock 时对租户行加排他锁（事务里调用）。
+func (s *Service) validateUpdateTenant(ctx context.Context, tx *gorm.DB, id *int64, lock bool) (*model.Tenant, error) {
 	if id == nil {
 		return nil, exception.New(enums.TenantNotExists)
 	}
-	found, err := s.repo.selectByID(ctx, tx, *id)
+	query := tx
+	if lock {
+		query = tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+	}
+	found, err := s.repo.selectByID(ctx, query, *id)
 	if err != nil {
 		return nil, err
 	}
@@ -290,9 +298,10 @@ func (s *Service) GetTenantPackage(ctx context.Context, tx *gorm.DB, id int64) (
 	return firstPackage(packageQuery(ctx, tx).Where("id = ?", id))
 }
 
-// ValidTenantPackage TenantPackageServiceImpl#validTenantPackage：存在且开启。
+// ValidTenantPackage TenantPackageServiceImpl#validTenantPackage：存在且开启。在调用方事务里对套餐行加共享锁（FOR SHARE），
+// 与套餐改菜单串行：创建租户、租户换套餐读到的是套餐改动提交后的菜单，或者套餐改动等这里提交后再按租户传播。
 func (s *Service) ValidTenantPackage(ctx context.Context, tx *gorm.DB, id int64) (*model.TenantPackage, error) {
-	found, err := s.GetTenantPackage(ctx, tx, id)
+	found, err := firstPackage(packageQuery(ctx, tx).Where("id = ?", id).Clauses(clause.Locking{Strength: clause.LockingStrengthShare}))
 	if err != nil {
 		return nil, err
 	}
@@ -319,12 +328,14 @@ func (s *Service) CreateTenantPackage(ctx context.Context, operator *int64, req 
 
 // UpdateTenantPackage TenantPackageServiceImpl#updateTenantPackage：菜单（按 HashSet 遍历顺序逐个比较）变化时，同一事务里
 // 调整使用该套餐的每个租户的角色菜单。
+// 一致性（Go 增强，Java 默认隔离级别且不加锁）：READ_COMMITTED，先锁套餐行（FOR UPDATE）。并发的角色菜单分配、创建租户、
+// 租户换套餐都先对套餐行加共享锁：它们先提交时这里等锁后读到其写入的授权、租户并按新菜单收回；这里先提交时它们读到新菜单。
 func (s *Service) UpdateTenantPackage(ctx context.Context, operator *int64, req *TenantPackageSaveReqVO) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if req.ID == nil {
 			return exception.New(enums.TenantPackageNotExists)
 		}
-		old, err := s.GetTenantPackage(ctx, tx, *req.ID)
+		old, err := firstPackage(packageQuery(ctx, tx).Where("id = ?", *req.ID).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}))
 		if err != nil {
 			return err
 		}
@@ -353,7 +364,7 @@ func (s *Service) UpdateTenantPackage(ctx context.Context, operator *int64, req 
 			}
 		}
 		return nil
-	})
+	}, db.ReadCommitted)
 }
 
 func (s *Service) countTenantsByPackage(ctx context.Context, id int64) (int64, error) {
