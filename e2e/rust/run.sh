@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# Rust 服务的 HTTP E2E 入口。用法见 --help。
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+用法：e2e/rust/run.sh [选项]
+
+运行 Rust 服务的 HTTP E2E（首批只有 HTTP 用例，没有浏览器用例）。每次运行：
+  1. 在指定的 Docker context 新建一个专用 MySQL 容器，只绑定 127.0.0.1 的随机端口，
+     库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 初始化；
+  2. 在 127.0.0.1 的随机端口启动已构建的 yudao-server。连接串由本脚本构造，
+     不读取、不传递 YUDAO_DATABASE_URL 与 YUDAO_TEST_DATABASE_URL；
+  3. 用 Python 标准库运行 e2e/rust/test_*.py，只通过 HTTP 访问服务，测试数据由用例写入；
+  4. 无论成功失败，停止本轮启动的服务，删除本轮创建的容器及其匿名卷。
+
+先构建服务：(cd rust && cargo build -p yudao-server)
+
+选项：
+  --server-bin PATH       服务可执行文件，默认 rust/target/debug/yudao-server
+  --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
+  --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
+  --keep-logs             成功时也保留本轮日志（失败时总是保留）
+  -h, --help              显示本说明
+
+依赖：bash、docker、python3（3.9 及以上）。
+超时：MySQL 初始化 180 秒，服务启动 30 秒，超时即失败。
+日志：e2e/rust/target/runs/<run-id>/（server.log、mysql.log）。
+EOF
+}
+
+E2E_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "$E2E_DIR/../.." && pwd)"
+INIT_SQL="$REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql"
+SERVER_BIN="$REPO_ROOT/rust/target/debug/yudao-server"
+DOCKER_CONTEXT_NAME="desktop-linux"
+MYSQL_IMAGE="mysql:8.4"
+KEEP_LOGS=0
+MYSQL_TIMEOUT_SECONDS=180
+SERVER_TIMEOUT_SECONDS=30
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --server-bin) SERVER_BIN="${2:?--server-bin 需要参数}"; shift 2 ;;
+    --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
+    --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
+    --keep-logs) KEEP_LOGS=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
+  esac
+done
+
+# 强隔离：本轮只使用自己构造的库连接
+unset YUDAO_DATABASE_URL YUDAO_TEST_DATABASE_URL
+
+log() { printf '[e2e] %s\n' "$*" >&2; }
+fail() { log "失败：$*"; exit 1; }
+
+# 固定 Docker context，避免环境变量把命令发到其它节点
+docker_cmd() {
+  env -u DOCKER_HOST -u DOCKER_CONTEXT -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH \
+    docker --context "$DOCKER_CONTEXT_NAME" "$@"
+}
+
+rand_hex() { python3 -I -c 'import secrets, sys; print(secrets.token_hex(int(sys.argv[1])))' "$1"; }
+
+free_port() {
+  python3 -I -c 'import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()'
+}
+
+# 不经代理请求本机服务，输出 HTTP 状态码；连不上输出 000
+http_status() {
+  python3 -I - "$1" <<'PY'
+import sys
+import urllib.error
+import urllib.request
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+try:
+    with opener.open(sys.argv[1], timeout=2) as response:
+        print(response.status)
+except urllib.error.HTTPError as error:
+    print(error.code)
+except Exception:
+    print("000")
+PY
+}
+
+[[ -x "$SERVER_BIN" ]] || fail "找不到服务可执行文件 ${SERVER_BIN}，先执行 (cd rust && cargo build -p yudao-server)"
+[[ -f "$INIT_SQL" ]] || fail "找不到初始化脚本 $INIT_SQL"
+command -v docker >/dev/null || fail "找不到 docker"
+command -v python3 >/dev/null || fail "找不到 python3"
+docker_cmd version --format '{{.Server.Version}}' >/dev/null 2>&1 \
+  || fail "Docker context $DOCKER_CONTEXT_NAME 不可用"
+
+RUN_HEX="$(rand_hex 4)"
+RUN_ID="$(date +%Y%m%d%H%M%S)-$RUN_HEX"
+RUN_DIR="$E2E_DIR/target/runs/$RUN_ID"
+CONTAINER_NAME="yudao-family-e2e-rust-$RUN_HEX"
+RUN_LABEL="yudao-server-family.e2e-run=$RUN_ID"
+DB_NAME="yudao_e2e_$(rand_hex 4)"
+DB_USER="e2e_$(rand_hex 4)"
+DB_PASSWORD="$(rand_hex 16)"
+CONTAINER_ID=""
+SERVER_PID=""
+SUCCEEDED=0
+
+mkdir -p "$RUN_DIR"
+ENV_FILE="$RUN_DIR/mysql.env"
+(
+  umask 077
+  {
+    echo "MYSQL_ROOT_PASSWORD=$(rand_hex 16)"
+    echo "MYSQL_DATABASE=$DB_NAME"
+    echo "MYSQL_USER=$DB_USER"
+    echo "MYSQL_PASSWORD=$DB_PASSWORD"
+  } >"$ENV_FILE"
+)
+
+cleanup() {
+  local status=$?
+  trap - EXIT INT TERM
+  # set -u 等错误退出时 $? 可能为 0，以是否走到末尾为准
+  if [[ $SUCCEEDED -ne 1 && $status -eq 0 ]]; then
+    status=1
+  fi
+  if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
+    # 服务处理 SIGINT 后优雅退出；5 秒内没退出再强制结束
+    kill -INT "$SERVER_PID" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$SERVER_PID" 2>/dev/null || break
+      sleep 0.5
+    done
+    kill -9 "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+    log "已停止服务 pid=$SERVER_PID"
+  fi
+  if [[ -z "$CONTAINER_ID" ]]; then
+    # docker run 中途失败时按本轮唯一的名称和标签查找，避免误删其它容器
+    CONTAINER_ID="$(docker_cmd ps -aq --filter "name=^/${CONTAINER_NAME}$" --filter "label=$RUN_LABEL" 2>/dev/null || true)"
+  fi
+  if [[ -n "$CONTAINER_ID" ]]; then
+    docker_cmd logs "$CONTAINER_ID" >"$RUN_DIR/mysql.log" 2>&1 || true
+    if docker_cmd rm -f -v "$CONTAINER_ID" >/dev/null; then
+      log "已删除容器 $CONTAINER_NAME"
+    else
+      log "警告：删除容器 $CONTAINER_NAME 失败，请手动处理"
+    fi
+  fi
+  rm -f "$ENV_FILE"
+  if [[ $status -eq 0 && $KEEP_LOGS -eq 0 ]]; then
+    rm -rf "$RUN_DIR"
+  else
+    log "日志保留在 $RUN_DIR"
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME image=$MYSQL_IMAGE"
+CONTAINER_ID="$(docker_cmd run -d \
+  --name "$CONTAINER_NAME" --label "$RUN_LABEL" \
+  --env-file "$ENV_FILE" \
+  -p 127.0.0.1::3306 \
+  -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
+  "$MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci)"
+MYSQL_PORT="$(docker_cmd port "$CONTAINER_ID" 3306/tcp | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
+[[ -n "$MYSQL_PORT" ]] || fail "取不到 MySQL 映射端口"
+log "MySQL 容器 ${CONTAINER_NAME} 已创建，端口 127.0.0.1:${MYSQL_PORT}，等待初始化"
+
+# 初始化阶段的临时实例不开 TCP；能经 TCP 用本轮账号查到 system_tenant 才算就绪
+deadline=$((SECONDS + MYSQL_TIMEOUT_SECONDS))
+until (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "$CONTAINER_ID" \
+    mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "SELECT COUNT(*) FROM \`$DB_NAME\`.system_tenant") \
+    >/dev/null 2>&1; do
+  if [[ "$(docker_cmd inspect -f '{{.State.Running}}' "$CONTAINER_ID" 2>/dev/null)" != "true" ]]; then
+    docker_cmd logs --tail 30 "$CONTAINER_ID" >&2 || true
+    fail "MySQL 容器已退出"
+  fi
+  if (( SECONDS >= deadline )); then
+    docker_cmd logs --tail 30 "$CONTAINER_ID" >&2 || true
+    fail "MySQL 在 ${MYSQL_TIMEOUT_SECONDS} 秒内没有就绪"
+  fi
+  sleep 1
+done
+MYSQL_VERSION="$( (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "$CONTAINER_ID" \
+  mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e 'SELECT VERSION()') )"
+log "MySQL $MYSQL_VERSION 已就绪"
+
+APP_PORT="$(free_port)"
+BASE_URL="http://127.0.0.1:$APP_PORT"
+(
+  export YUDAO_DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$MYSQL_PORT/$DB_NAME"
+  export YUDAO_SERVER_ADDR="127.0.0.1:$APP_PORT"
+  export RUST_LOG="${RUST_LOG:-info}"
+  exec "$SERVER_BIN"
+) </dev/null >"$RUN_DIR/server.log" 2>&1 &
+SERVER_PID=$!
+log "服务 pid=$SERVER_PID 启动中，地址 $BASE_URL"
+
+deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
+until [[ "$(http_status "$BASE_URL/admin-api/system/tenant/get-id-by-name?name=")" == "200" ]]; do
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    tail -n 30 "$RUN_DIR/server.log" >&2 || true
+    fail "服务进程已退出"
+  fi
+  if (( SECONDS >= deadline )); then
+    tail -n 30 "$RUN_DIR/server.log" >&2 || true
+    fail "服务在 ${SERVER_TIMEOUT_SECONDS} 秒内没有就绪"
+  fi
+  sleep 0.5
+done
+log "服务已就绪，开始运行用例"
+
+(
+  export E2E_BASE_URL="$BASE_URL"
+  export E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME"
+  export E2E_MYSQL_CONTAINER="$CONTAINER_ID"
+  export E2E_MYSQL_DATABASE="$DB_NAME"
+  export E2E_MYSQL_USER="$DB_USER"
+  export E2E_MYSQL_PASSWORD="$DB_PASSWORD"
+  cd -- "$E2E_DIR"
+  python3 -I -B -m unittest discover -s "$E2E_DIR" -p 'test_*.py' -v
+)
+SUCCEEDED=1
+log "全部用例通过（MySQL ${MYSQL_VERSION}）"
