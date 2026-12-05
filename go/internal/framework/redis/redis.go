@@ -10,11 +10,14 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
-// Open 按 `redis://[:密码@]主机:端口/库号` 建立客户端并 PING 一次。
+// errInvalidURL 地址解析失败时的固定错误：net/url 与 go-redis 的原始错误会带上整串地址（含密码），不向外传。
+var errInvalidURL = errors.New("Redis 地址格式应为 redis://[:密码@]主机:端口/库号")
+
+// Open 按 `redis://[:密码@]主机:端口/库号` 建立客户端并 PING 一次。返回的错误不含地址里的凭据。
 func Open(ctx context.Context, rawURL string) (*goredis.Client, error) {
 	options, err := goredis.ParseURL(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("Redis 地址格式不正确: %w", err)
+		return nil, errInvalidURL
 	}
 	client := goredis.NewClient(options)
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

@@ -14,8 +14,8 @@ func init() {
 // CaptchaVerificationReqVO，captchaVerification 只在开启验证码时按 CodeEnableGroup 校验）。
 type AuthLoginReqVO struct {
 	CaptchaVerification *string `json:"captchaVerification"`
-	Username            string  `json:"username" validate:"required,min=4,max=30,auth_username" msg:"required=登录账号不能为空;min=账号长度为 4-30 位;max=账号长度为 4-30 位;auth_username=账号格式为数字以及字母"`
-	Password            string  `json:"password" validate:"required,min=4,max=16" msg:"required=密码不能为空;min=密码长度为 4-16 位;max=密码长度为 4-16 位"`
+	Username            string  `json:"username" validate:"required,length=4-30,auth_username" msg:"required=登录账号不能为空;length=账号长度为 4-30 位;auth_username=账号格式为数字以及字母"`
+	Password            string  `json:"password" validate:"required,length=4-16" msg:"required=密码不能为空;length=密码长度为 4-16 位"`
 	SocialType          *int32  `json:"socialType" validate:"omitempty,oneof=10 20 30 31 32 34 40 50 60" msg:"oneof=必须在指定范围 [10, 20, 30, 31, 32, 34, 40, 50, 60]"`
 	SocialCode          *string `json:"socialCode"`
 	SocialState         *string `json:"socialState"`

@@ -3,8 +3,11 @@ package web
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +101,6 @@ func TestBindJSONCoercionAndMessages(t *testing.T) {
 		{"application/json", `{"name":{}}`, "请求参数类型错误:name"},
 		{"application/json", `{"age":"abc"}`, "请求参数类型错误:abc"},
 		{"application/json", `{"age":true}`, "请求参数类型错误:age"},
-		{"application/json", `{"age":2147483648}`, "请求参数类型错误:age"},
 		{"application/json", `{"enabled":"yes"}`, "请求参数类型错误:yes"},
 		{"application/json", `{"age":1}`, "请求参数不正确:名字不能为空"},
 		{"application/json", `{"name":"abcde"}`, "请求参数不正确:名字过长"},
@@ -111,6 +113,260 @@ func TestBindJSONCoercionAndMessages(t *testing.T) {
 	}
 	if _, err := bind(t, "application/json", `{"name":`); err == nil || serviceMessage(err) != "" {
 		t.Fatalf("JSON 语法错误应按系统异常: %v", err)
+	}
+}
+
+type scalarTarget struct {
+	Integer *int32  `json:"integer"`
+	Long    *int64  `json:"long"`
+	Flag    *bool   `json:"flag"`
+	Name    *string `json:"name"`
+}
+
+// TestDecodeJSONMatchesJackson 期望值来自 Jackson 2.21.4 实跑（Spring 默认配置），见 go/AGENTS.md「JSON 标量」。
+func TestDecodeJSONMatchesJackson(t *testing.T) {
+	const systemError = "<系统异常>"
+	decode := func(body string) (*scalarTarget, string) {
+		var target scalarTarget
+		err := DecodeJSON([]byte(body), &target)
+		switch {
+		case err == nil:
+			return &target, ""
+		case serviceMessage(err) == "":
+			return &target, systemError
+		default:
+			return &target, serviceMessage(err)
+		}
+	}
+	show := func(target *scalarTarget) string {
+		parts := []string{}
+		if target.Integer != nil {
+			parts = append(parts, "integer="+strconv.FormatInt(int64(*target.Integer), 10))
+		}
+		if target.Long != nil {
+			parts = append(parts, "long="+strconv.FormatInt(*target.Long, 10))
+		}
+		if target.Flag != nil {
+			parts = append(parts, "flag="+strconv.FormatBool(*target.Flag))
+		}
+		if target.Name != nil {
+			parts = append(parts, "name="+*target.Name)
+		}
+		return strings.Join(parts, ",")
+	}
+	cases := []struct{ body, want, message string }{
+		// Integer：字符串按 Java trim 后 parseInt，空串与 "null" 为 null
+		{`{"integer":" 12 "}`, "integer=12", ""},
+		{`{"integer":"\t+5\n"}`, "integer=5", ""},
+		{`{"integer":"-0"}`, "integer=0", ""},
+		{`{"integer":"0012"}`, "integer=12", ""},
+		{`{"integer":"12\u0000"}`, "integer=12", ""},
+		{`{"integer":"١٢"}`, "integer=12", ""},
+		{`{"integer":"１２"}`, "integer=12", ""},
+		{`{"integer":"𝟏𝟐"}`, "", "请求参数类型错误:𝟏𝟐"},
+		{"{\"integer\":\"\u00a012\"}", "", "请求参数类型错误:\u00a012"},
+		{"{\"integer\":\"\u300012\"}", "", "请求参数类型错误:\u300012"},
+		{`{"integer":"-١٢"}`, "integer=-12", ""},
+		{`{"integer":"๑๒"}`, "integer=12", ""},
+		{`{"integer":"١٢٣٤٥٦٧٨٩٠١"}`, "", "请求参数类型错误:١٢٣٤٥٦٧٨٩٠١"},
+		{`{"integer":""}`, "", ""},
+		{`{"integer":"   "}`, "", ""},
+		{`{"integer":"null"}`, "", ""},
+		{`{"integer":"NULL"}`, "", "请求参数类型错误:NULL"},
+		{`{"integer":" 12.3 "}`, "", "请求参数类型错误:12.3"},
+		{`{"integer":"1e2"}`, "", "请求参数类型错误:1e2"},
+		{`{"integer":"0x10"}`, "", "请求参数类型错误:0x10"},
+		{`{"integer":"1_000"}`, "", "请求参数类型错误:1_000"},
+		{`{"integer":"+"}`, "", "请求参数类型错误:+"},
+		{`{"integer":"-"}`, "", "请求参数类型错误:-"},
+		{`{"integer":"2147483647"}`, "integer=2147483647", ""},
+		{`{"integer":"-2147483648"}`, "integer=-2147483648", ""},
+		{`{"integer":"2147483648"}`, "", "请求参数类型错误:2147483648"},
+		{`{"integer":"99999999999"}`, "", "请求参数类型错误:99999999999"},
+		// Integer：JSON 浮点先按未截断的值判断范围，再向零截断
+		{`{"integer":2.9}`, "integer=2", ""},
+		{`{"integer":-0.5}`, "integer=0", ""},
+		{`{"integer":1e2}`, "integer=100", ""},
+		{`{"integer":2147483647.0}`, "integer=2147483647", ""},
+		{`{"integer":-2147483648.0}`, "integer=-2147483648", ""},
+		{`{"integer":2147483647.5}`, "", systemError},
+		{`{"integer":-2147483648.5}`, "", systemError},
+		{`{"integer":2147483648.0}`, "", systemError},
+		{`{"integer":1e20}`, "", systemError},
+		{`{"integer":3000000000}`, "", systemError},
+		{`{"integer":true}`, "", "请求参数类型错误:integer"},
+		{`{"integer":{}}`, "", "请求参数类型错误:integer"},
+		{`{"integer":[1]}`, "", "请求参数类型错误:integer"},
+		// Long
+		{`{"long":"9223372036854775807"}`, "long=9223372036854775807", ""},
+		{`{"long":"-9223372036854775808"}`, "long=-9223372036854775808", ""},
+		{`{"long":"9223372036854775808"}`, "", "请求参数类型错误:9223372036854775808"},
+		{`{"long":" 12 "}`, "long=12", ""},
+		{`{"long":"١٢"}`, "long=12", ""},
+		{`{"long":"𝟏𝟐"}`, "", "请求参数类型错误:𝟏𝟐"},
+		{`{"long":9223372036854775808}`, "", systemError},
+		{`{"long":1e19}`, "", systemError},
+		{`{"long":9.3e18}`, "", systemError},
+		{`{"long":-9.3e18}`, "", systemError},
+		{`{"long":9223372036854775807.0}`, "long=9223372036854775807", ""},
+		{`{"long":-9223372036854775808.0}`, "long=-9223372036854775808", ""},
+		{`{"long":9.5}`, "long=9", ""},
+		// Boolean
+		{`{"flag":1}`, "flag=true", ""},
+		{`{"flag":-1}`, "flag=true", ""},
+		{`{"flag":123456789012345678901234567890}`, "flag=true", ""},
+		{`{"flag":0}`, "flag=false", ""},
+		{`{"flag":-0}`, "flag=false", ""},
+		{`{"flag":1.0}`, "", "请求参数类型错误:flag"},
+		{`{"flag":" TRUE "}`, "flag=true", ""},
+		{`{"flag":"False"}`, "flag=false", ""},
+		{`{"flag":"tRue"}`, "", "请求参数类型错误:tRue"},
+		{`{"flag":"1"}`, "", "请求参数类型错误:1"},
+		{`{"flag":"null"}`, "", ""},
+		{`{"flag":[]}`, "", "请求参数类型错误:flag"},
+		// String
+		{`{"name":"null"}`, "name=null", ""},
+		{`{"name":1.50}`, "name=1.50", ""},
+		{`{"name":1e2}`, "name=1e2", ""},
+		{`{"name":-0}`, "name=-0", ""},
+		{`{"name":true}`, "name=true", ""},
+		{`{"name":["a"]}`, "", "请求参数类型错误:name"},
+		// 根值、尾随输入、重复字段
+		{`[]`, "", "请求参数类型错误"},
+		{`"x"`, "", "请求参数类型错误"},
+		{`1`, "", "请求参数类型错误"},
+		{`true`, "", "请求参数类型错误"},
+		{`null`, "", "请求参数类型错误: request body 缺失"},
+		{`{"integer":1}}`, "integer=1", ""},
+		{`{"integer":1} garbage`, "integer=1", ""},
+		{`{"integer":1}{`, "integer=1", ""},
+		{`{"integer":1,"integer":2}`, "integer=2", ""},
+		{`{"integer":null,"integer":"7"}`, "integer=7", ""},
+		// 成员按文档顺序处理，遇到第一个错误即停，之后的输入（包括语法错误）不再读
+		{`{"integer":"abc","integer":1}`, "", "请求参数类型错误:abc"},
+		{`{"integer":1,"integer":"abc"}`, "", "请求参数类型错误:abc"},
+		{`{"integer":"abc",`, "", "请求参数类型错误:abc"},
+		{`{"flag":{},"integer":"abc"}`, "", "请求参数类型错误:flag"},
+		{`{"integer":"abc","flag":{}}`, "", "请求参数类型错误:abc"},
+		{`{"name":"a","name":["b"]}`, "", "请求参数类型错误:name"},
+		{`{"unknown":[1,2,{"a":}],"integer":1}`, "", systemError},
+		{`{"integer":1,"unknown":[1,`, "", systemError},
+		{`"x`, "", systemError},
+		{`[1,`, "", "请求参数类型错误"},
+		{"\xEF\xBB\xBF{\"integer\":5}", "integer=5", ""},
+		{"\xEF\xBB\xBF {\"integer\":5}", "integer=5", ""},
+		{" \t\n", "", "请求参数类型错误"},
+		{`{"integer":2,}`, "", systemError},
+		{`{'integer':2}`, "", systemError},
+		{"{\"name\":\"a\u0001b\"}", "", systemError},
+	}
+	for _, c := range cases {
+		target, message := decode(c.body)
+		got := ""
+		if message == "" {
+			got = show(target)
+		}
+		if got != c.want || message != c.message {
+			t.Errorf("%s: 得到 %q / %q，期望 %q / %q", c.body, got, message, c.want, c.message)
+		}
+	}
+}
+
+type lengthTarget struct {
+	Password string `json:"password" validate:"required,length=4-16" msg:"required=密码不能为空;length=密码长度为 4-16 位"`
+}
+
+func TestLengthCountsUTF16(t *testing.T) {
+	cases := []struct {
+		password string
+		ok       bool
+	}{
+		{"abcd", true}, {"abc", false}, {"芋道源码", true}, {"😀😀", true}, {"😀a", false},
+		{strings.Repeat("😀", 8), true}, {strings.Repeat("😀", 8) + "a", false}, {strings.Repeat("a", 16), true},
+	}
+	for _, c := range cases {
+		err := Validate(&lengthTarget{Password: c.password})
+		if (err == nil) != c.ok || (!c.ok && serviceMessage(err) != "请求参数不正确:密码长度为 4-16 位") {
+			t.Errorf("%q: %v", c.password, err)
+		}
+	}
+}
+
+// slowBody 每次读取前等待 pause，按 chunk 返回数据。
+type slowBody struct {
+	data  []byte
+	chunk int
+	pause time.Duration
+}
+
+func (b *slowBody) Read(p []byte) (int, error) {
+	if len(b.data) == 0 {
+		return 0, io.EOF
+	}
+	time.Sleep(b.pause)
+	n := copy(p[:min(len(p), b.chunk)], b.data)
+	b.data = b.data[n:]
+	return n, nil
+}
+
+func TestBodyReadTimeout(t *testing.T) {
+	const timeout = 300 * time.Millisecond
+	type result struct {
+		size int
+		err  error
+		done bool
+	}
+	results := make(chan result, 1)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if r.URL.Path == "/long" {
+			// 请求体读完后处理器继续执行较久，不受读取超时影响
+			select {
+			case <-time.After(2 * timeout):
+			case <-r.Context().Done():
+			}
+		}
+		results <- result{size: len(body), err: err, done: r.Context().Err() == nil}
+		_, _ = w.Write([]byte("ok"))
+	})
+	server := httptest.NewServer(WithBodyReadTimeout(handler, timeout))
+	defer server.Close()
+
+	// 总时长超过 timeout、每次停顿都不超过：正常读完
+	steady := &slowBody{data: []byte(strings.Repeat("x", 8)), chunk: 1, pause: timeout / 4}
+	response, err := http.Post(server.URL+"/steady", "application/octet-stream", steady)
+	if err != nil {
+		t.Fatalf("持续发送的请求失败: %v", err)
+	}
+	_ = response.Body.Close()
+	if got := <-results; got.err != nil || got.size != 8 {
+		t.Fatalf("持续发送: %+v", got)
+	}
+
+	// 处理器执行超过 timeout：上下文不被取消
+	response, err = http.Post(server.URL+"/long", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatalf("长处理请求失败: %v", err)
+	}
+	_ = response.Body.Close()
+	if got := <-results; got.err != nil || !got.done {
+		t.Fatalf("长处理: %+v", got)
+	}
+
+	// 发送一部分后停顿超过 timeout：本次读取失败
+	connection, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	_, _ = io.WriteString(connection, "POST /stall HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc")
+	select {
+	case got := <-results:
+		if got.err == nil {
+			t.Fatalf("停顿的请求体应读取失败: %+v", got)
+		}
+	case <-time.After(10 * timeout):
+		t.Fatal("停顿的请求体没有超时")
 	}
 }
 
@@ -154,9 +410,9 @@ func newTestRouter(backend *fakeBackend) *gin.Engine {
 	router := gin.New()
 	router.HandleMethodNotAllowed = true
 	router.Use(Recovery(), CORS(), Authenticate(backend))
-	router.NoRoute(NoRoute)
-	router.NoMethod(NoMethod)
 	routes := NewRouteGroup(router.Group("/admin-api"))
+	router.NoRoute(routes.NoRoute)
+	router.NoMethod(routes.NoMethod)
 	echo := func(c *gin.Context) {
 		scope, err := TenantScope(c)
 		if err != nil {
@@ -173,13 +429,19 @@ func newTestRouter(backend *fakeBackend) *gin.Engine {
 	routes.Handle(http.MethodGet, "/system/ignore", PermitAllTenantIgnore, echo)
 	routes.Handle(http.MethodGet, "/system/mine", Authenticated, echo)
 	routes.Handle(http.MethodGet, "/system/auth/mine", Authenticated, echo)
+	routes.Handle(http.MethodPost, "/system/form", Authenticated, echo)
+	routes.Handle(http.MethodPut, "/system/form", Authenticated, echo)
 	routes.Handle(http.MethodGet, "/system/guarded", RequirePermission("system:user:query"), echo)
 	routes.Handle(http.MethodGet, "/system/panic", PermitAllTenantIgnore, func(*gin.Context) { panic("boom") })
 	return router
 }
 
 func serve(router *gin.Engine, method, path string, headers map[string]string) *httptest.ResponseRecorder {
-	request := httptest.NewRequest(method, path, nil)
+	return serveBody(router, method, path, headers, "")
+}
+
+func serveBody(router *gin.Engine, method, path string, headers map[string]string, body string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
@@ -194,6 +456,7 @@ func TestGuardOrder(t *testing.T) {
 			"admin":  {ID: 1, UserType: security.UserTypeAdmin, TenantID: 1},
 			"tenant": {ID: 2, UserType: security.UserTypeAdmin, TenantID: 2},
 			"member": {ID: 3, UserType: security.UserTypeMember, TenantID: 1},
+			"stale":  {ID: 4, UserType: security.UserTypeAdmin, TenantID: 9},
 		},
 		permissions: map[int64][]string{1: {"system:user:query", security.VisitTenantPermission}},
 		invalid:     map[int64]error{9: exception.Of(1002015002, "名字为【过期】的租户已过期")},
@@ -224,6 +487,16 @@ func TestGuardOrder(t *testing.T) {
 		{"未匹配匿名", "GET", "/admin-api/none", nil, `{"code":401,"data":null,"msg":"账号未登录"}`},
 		{"未匹配已登录", "GET", "/admin-api/none", map[string]string{"Authorization": "Bearer admin"}, `{"code":404,"data":null,"msg":"请求地址不存在:admin-api/none"}`},
 		{"方法不匹配", "POST", "/admin-api/system/mine", map[string]string{"Authorization": "Bearer admin"}, `{"code":405,"data":null,"msg":"请求方法不正确:Request method 'POST' is not supported"}`},
+		{"未匹配先过跨租户", "GET", "/admin-api/none", map[string]string{"Authorization": "Bearer admin", "tenant-id": "2"}, `{"code":403,"data":null,"msg":"您无权访问该租户的数据"}`},
+		{"未匹配先校验租户", "GET", "/admin-api/none", map[string]string{"Authorization": "Bearer stale"}, `{"code":1002015002,"data":null,"msg":"名字为【过期】的租户已过期"}`},
+		{"方法不匹配先过跨租户", "POST", "/admin-api/system/mine", map[string]string{"Authorization": "Bearer admin", "tenant-id": "2"}, `{"code":403,"data":null,"msg":"您无权访问该租户的数据"}`},
+		{"方法不匹配先校验租户", "POST", "/admin-api/system/mine", map[string]string{"Authorization": "Bearer stale"}, `{"code":1002015002,"data":null,"msg":"名字为【过期】的租户已过期"}`},
+		{"忽略租户路径的方法不匹配", "POST", "/admin-api/system/ignore", map[string]string{"Authorization": "Bearer stale"}, `{"code":405,"data":null,"msg":"请求方法不正确:Request method 'POST' is not supported"}`},
+		{"忽略租户路径仍查跨租户", "POST", "/admin-api/system/ignore", map[string]string{"Authorization": "Bearer stale", "tenant-id": "1"}, `{"code":403,"data":null,"msg":"您无权访问该租户的数据"}`},
+		{"非 API 前缀不过租户", "GET", "/other", map[string]string{"Authorization": "Bearer stale", "tenant-id": "1"}, `{"code":404,"data":null,"msg":"请求地址不存在:other"}`},
+		{"未匹配先校验切换租户", "GET", "/admin-api/none", map[string]string{"Authorization": "Bearer tenant", "visit-tenant-id": "1"}, `{"code":403,"data":null,"msg":"您无权切换租户"}`},
+		{"未匹配有切换权限", "GET", "/admin-api/none", map[string]string{"Authorization": "Bearer admin", "visit-tenant-id": "2"}, `{"code":404,"data":null,"msg":"请求地址不存在:admin-api/none"}`},
+		{"方法不匹配不校验切换租户", "POST", "/admin-api/system/mine", map[string]string{"Authorization": "Bearer tenant", "visit-tenant-id": "1"}, `{"code":405,"data":null,"msg":"请求方法不正确:Request method 'POST' is not supported"}`},
 		{"panic", "GET", "/admin-api/system/panic", nil, `{"code":500,"data":null,"msg":"系统异常"}`},
 	}
 	for _, c := range cases {
@@ -231,6 +504,25 @@ func TestGuardOrder(t *testing.T) {
 		if recorder.Code != http.StatusOK || recorder.Body.String() != c.body {
 			t.Errorf("%s: HTTP %d %s", c.name, recorder.Code, recorder.Body.String())
 		}
+	}
+	form := map[string]string{"Content-Type": "application/x-www-form-urlencoded"}
+	tokenCases := []struct {
+		name, method, path, body, want string
+	}{
+		{"表单体令牌", "POST", "/admin-api/system/form", "token=tenant", `"scope":"tenant(2)"`},
+		{"查询串优先于表单体", "POST", "/admin-api/system/form?token=admin", "token=tenant", `"scope":"tenant(1)"`},
+		{"空查询串参数也优先", "POST", "/admin-api/system/form?token=", "token=tenant", `"msg":"账号未登录"`},
+		{"非 POST 不读表单体", "PUT", "/admin-api/system/form", "token=tenant", `"msg":"账号未登录"`},
+	}
+	for _, c := range tokenCases {
+		recorder := serveBody(router, c.method, c.path, form, c.body)
+		if !strings.Contains(recorder.Body.String(), c.want) {
+			t.Errorf("%s: %s", c.name, recorder.Body.String())
+		}
+	}
+	jsonBody := serveBody(router, "POST", "/admin-api/system/form", map[string]string{"Content-Type": "application/json"}, `{"token":"admin"}`)
+	if !strings.Contains(jsonBody.Body.String(), `"msg":"账号未登录"`) {
+		t.Errorf("JSON 请求体不是参数: %s", jsonBody.Body.String())
 	}
 	backend.failToken = true
 	if recorder := serve(router, "GET", "/admin-api/system/ignore", map[string]string{"Authorization": "Bearer admin"}); recorder.Body.String() != `{"code":500,"data":null,"msg":"系统异常"}` {

@@ -150,7 +150,9 @@ type LoginLog struct {
 	Result     int       `gorm:"column:result"`
 	UserIP     string    `gorm:"column:user_ip"`
 	UserAgent  string    `gorm:"column:user_agent"`
+	Creator    *string   `gorm:"column:creator"`
 	CreateTime time.Time `gorm:"column:create_time"`
+	Updater    *string   `gorm:"column:updater"`
 	UpdateTime time.Time `gorm:"column:update_time"`
 	TenantID   int64     `gorm:"column:tenant_id"`
 }

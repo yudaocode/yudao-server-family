@@ -8,11 +8,14 @@ import (
 	"io"
 	"math"
 	"mime"
+	"net/http"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
@@ -20,19 +23,32 @@ import (
 	"yudao-server-family/go/internal/framework/exception"
 )
 
-// maxBodyBytes 请求体上限，超出时按读取失败处理。
+// maxBodyBytes 请求体上限（家族自定，Java 没有对应的 JSON 体积限制，见 go/AGENTS.md「与 Java 的差异」），
+// 超出时返回 400「请求体过大，请调整后重试」。
 const maxBodyBytes = 32 << 20
+
+// utf8BOM Jackson 按字节读取 UTF-8 时跳过开头的 BOM。
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 // BindJSON 对应 Java `@RequestBody @Valid`：要求 JSON 内容类型，按固定 Java DTO 的字段类型做 Jackson 默认的
 // 标量转换，再按字段声明顺序校验。dst 必须是结构体指针，字段用 `json` 标签命名。
 //
-// 已对照的 Jackson 行为（固定基线 Jackson 2.21.4）：
-//   - String 字段：字符串原样保留（含空串）；数字、布尔转成文本；对象、数组报「请求参数类型错误:字段」。
-//   - Integer/Long 字段（*int32、*int64 等）：数字取整（浮点向零截断）；数字字符串转数值；空串视为 null；
-//     非数字字符串报「请求参数类型错误:原值」；布尔、对象、数组报「请求参数类型错误:字段」。
-//   - Boolean 字段：布尔；"true"/"false" 字符串；空串视为 null；数字非 0 为 true。
-//   - 未知字段忽略（Spring Boot 关闭 FAIL_ON_UNKNOWN_PROPERTIES）。
-//   - 请求体为空或为 null：「请求参数类型错误: request body 缺失」；JSON 语法错误按系统异常（Java 落入兜底处理）。
+// 已用 Jackson 2.21.4 实跑对照（Spring Boot 关闭 FAIL_ON_UNKNOWN_PROPERTIES，错误文案按 yudao
+// GlobalExceptionHandler：InvalidFormatException →「请求参数类型错误:原值」，其它 MismatchedInputException →
+// 「请求参数类型错误:字段」，其余 JSON 异常 → 500 系统异常；用例见 web_test.go TestDecodeJSONMatchesJackson）：
+//   - String 字段：字符串原样保留（含空串、"null"）；数字按原文、布尔转成文本；对象、数组报「请求参数类型错误:字段」。
+//   - Integer/Long 字段（*int32、*int64）：JSON 整数原样，超出范围按系统异常；JSON 浮点先按未截断的值判断范围
+//     （越界按系统异常），再向零截断。字符串按 Java String#trim 去掉首尾 <= U+0020 的字符后：空串与 "null" 视为
+//     null；按 Integer.parseInt / Long.parseLong 解析（可带一个正负号，BMP 内的 Unicode 十进制数字都算数字）；
+//     小数、指数、十六进制、其它字符或超出范围报「请求参数类型错误:去空白后的原值」。布尔、对象、数组报
+//     「请求参数类型错误:字段」。
+//   - Boolean 字段：布尔；JSON 整数（任意大小）非 0 为 true；JSON 浮点报「请求参数类型错误:字段」；字符串 trim 后
+//     true/True/TRUE、false/False/FALSE，空串与 "null" 视为 null，其它报「请求参数类型错误:原值」。
+//   - 成员按文档顺序逐个处理，第一个错误即返回，之后的输入不再解析；同名成员依次赋值，最后一个生效；未知成员忽略
+//     （但仍须是合法 JSON）。
+//   - 根值不是对象报「请求参数类型错误」；根对象读完后的剩余输入不再解析（FAIL_ON_TRAILING_TOKENS 默认关闭）。
+//   - 开头的 UTF-8 BOM 跳过。请求体为空或为 null：「请求参数类型错误: request body 缺失」；只有空白：
+//     「请求参数类型错误」；JSON 语法错误按系统异常。
 func BindJSON(c *gin.Context, dst any) error {
 	contentType := c.GetHeader("Content-Type")
 	if !isJSON(contentType) {
@@ -66,52 +82,66 @@ func isJSON(contentType string) bool {
 
 // DecodeJSON 按 BindJSON 的规则把 JSON 对象解析进结构体，不做校验。
 func DecodeJSON(body []byte, dst any) error {
-	if len(bytes.TrimSpace(body)) == 0 {
-		if len(body) == 0 {
-			return exception.Of(exception.BadRequest.Code, "请求参数类型错误: request body 缺失")
-		}
-		return exception.TypeMismatch("")
-	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	var raw any
-	if err := decoder.Decode(&raw); err != nil {
-		return fmt.Errorf("解析 JSON 请求体失败: %w", err)
-	}
-	if decoder.More() {
-		return fmt.Errorf("解析 JSON 请求体失败: 根值之后还有内容")
-	}
-	if raw == nil {
+	if len(body) == 0 {
 		return exception.Of(exception.BadRequest.Code, "请求参数类型错误: request body 缺失")
 	}
-	object, ok := raw.(map[string]any)
-	if !ok {
+	body = bytes.TrimPrefix(body, utf8BOM)
+	if len(bytes.Trim(body, " \t\r\n")) == 0 { // 只看 JSON 空白，其它字符交给解析器报语法错误
 		return exception.TypeMismatch("")
 	}
 	target := reflect.ValueOf(dst)
 	if target.Kind() != reflect.Pointer || target.Elem().Kind() != reflect.Struct {
 		return fmt.Errorf("BindJSON 的目标必须是结构体指针，实际是 %T", dst)
 	}
-	return decodeStruct(object, target.Elem())
-}
-
-func decodeStruct(object map[string]any, target reflect.Value) error {
-	structType := target.Type()
-	for i := 0; i < structType.NumField(); i++ {
-		field := structType.Field(i)
-		name := jsonName(field)
-		if name == "" {
+	// 与 Jackson 一样按成员在文档里的顺序逐个读取、逐个赋值：遇到第一个错误即停（之后的输入不再读），
+	// 同名成员依次赋值、最后一个生效；根对象读完后的输入不读（FAIL_ON_TRAILING_TOKENS 默认关闭）。
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	first, err := decoder.Token()
+	if err != nil {
+		return fmt.Errorf("解析 JSON 请求体失败: %w", err)
+	}
+	switch first {
+	case nil:
+		return exception.Of(exception.BadRequest.Code, "请求参数类型错误: request body 缺失")
+	case json.Delim('{'):
+	default:
+		return exception.TypeMismatch("")
+	}
+	fields := fieldsByName(target.Elem().Type())
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
+		}
+		var value any
+		if err := decoder.Decode(&value); err != nil {
+			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
+		}
+		name, _ := key.(string)
+		index, known := fields[name]
+		if !known {
 			continue
 		}
-		value, present := object[name]
-		if !present {
-			continue
-		}
-		if err := assign(target.Field(i), value, name); err != nil {
+		if err := assign(target.Elem().Field(index), value, name); err != nil {
 			return err
 		}
 	}
+	if _, err := decoder.Token(); err != nil {
+		return fmt.Errorf("解析 JSON 请求体失败: %w", err)
+	}
 	return nil
+}
+
+// fieldsByName JSON 名字到结构体字段下标。
+func fieldsByName(structType reflect.Type) map[string]int {
+	fields := make(map[string]int, structType.NumField())
+	for i := 0; i < structType.NumField(); i++ {
+		if name := jsonName(structType.Field(i)); name != "" {
+			fields[name] = i
+		}
+	}
+	return fields
 }
 
 func jsonName(field reflect.StructField) string {
@@ -162,7 +192,8 @@ func assign(field reflect.Value, value any, path string) error {
 	return nil
 }
 
-// assignScalar 返回 isNull=true 表示按 Jackson 规则得到 null（例如数值字段收到空串）。
+// assignScalar 返回 isNull=true 表示按 Jackson 规则得到 null（例如数值字段收到空串或 "null"）。
+// 非 ServiceError 的错误按系统异常处理（Jackson 的 InputCoercionException 不属于 yudao 处理的两类异常）。
 func assignScalar(field reflect.Value, value any, path string) (bool, error) {
 	switch field.Kind() {
 	case reflect.String:
@@ -177,50 +208,49 @@ func assignScalar(field reflect.Value, value any, path string) (bool, error) {
 			return false, exception.TypeMismatch(path)
 		}
 		return false, nil
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		var number json.Number
+	case reflect.Int32, reflect.Int64:
+		bits := field.Type().Bits()
 		switch v := value.(type) {
 		case json.Number:
-			number = v
+			n, err := jsonNumberToInt(v, bits)
+			if err != nil {
+				return false, fmt.Errorf("字段 %s 的数值 %s 超出范围: %w", path, v, err)
+			}
+			field.SetInt(n)
 		case string:
-			text := strings.TrimSpace(v)
-			if text == "" {
+			text := javaTrim(v)
+			if text == "" || text == "null" {
 				return true, nil
 			}
-			if _, err := strconv.ParseFloat(text, 64); err != nil {
-				return false, exception.TypeMismatch(v)
+			n, ok := parseJavaInt(text, bits)
+			if !ok {
+				return false, exception.TypeMismatch(text)
 			}
-			number = json.Number(text)
+			field.SetInt(n)
 		default:
 			return false, exception.TypeMismatch(path)
 		}
-		n, ok := toInt(number, field.Type().Bits())
-		if !ok {
-			return false, exception.TypeMismatch(path)
-		}
-		field.SetInt(n)
 		return false, nil
 	case reflect.Bool:
 		switch v := value.(type) {
 		case bool:
 			field.SetBool(v)
 		case string:
-			switch strings.TrimSpace(v) {
-			case "":
+			switch text := javaTrim(v); text {
+			case "", "null":
 				return true, nil
 			case "true", "True", "TRUE":
 				field.SetBool(true)
 			case "false", "False", "FALSE":
 				field.SetBool(false)
 			default:
-				return false, exception.TypeMismatch(v)
+				return false, exception.TypeMismatch(text)
 			}
 		case json.Number:
-			f, err := v.Float64()
-			if err != nil {
+			if !isJSONInteger(v) {
 				return false, exception.TypeMismatch(path)
 			}
-			field.SetBool(f != 0)
+			field.SetBool(strings.Trim(strings.TrimPrefix(v.String(), "-"), "0") != "")
 		default:
 			return false, exception.TypeMismatch(path)
 		}
@@ -230,29 +260,90 @@ func assignScalar(field reflect.Value, value any, path string) (bool, error) {
 	}
 }
 
-// toInt Jackson 默认允许浮点转整数（向零截断），超出目标范围时失败。
-func toInt(number json.Number, bits int) (int64, bool) {
-	if n, err := strconv.ParseInt(number.String(), 10, 64); err == nil {
-		return n, fitsBits(n, bits)
-	}
-	f, err := strconv.ParseFloat(number.String(), 64)
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, false
-	}
-	truncated := math.Trunc(f)
-	if truncated < math.MinInt64 || truncated >= math.MaxInt64 {
-		return 0, false
-	}
-	n := int64(truncated)
-	return n, fitsBits(n, bits)
+// isJSONInteger JSON 数字是否为整数字面量（没有小数点和指数）。
+func isJSONInteger(number json.Number) bool {
+	return !strings.ContainsAny(number.String(), ".eE")
 }
 
-func fitsBits(n int64, bits int) bool {
-	if bits >= 64 {
-		return true
+// jsonNumberToInt Jackson 默认 ACCEPT_FLOAT_AS_INT：整数字面量按原值；浮点字面量先按 double 与目标类型的
+// 边界比较（ParserBase#convertNumberToInt/Long，未截断的值越界即报错，例如 Integer 收到 2147483647.5），再向零截断。
+// Long 的上界按 double 是 2^63，等于它时与 Java `(long) d` 一样取 Long.MAX_VALUE。
+func jsonNumberToInt(number json.Number, bits int) (int64, error) {
+	if isJSONInteger(number) {
+		return strconv.ParseInt(number.String(), 10, bits)
 	}
-	limit := int64(1) << (bits - 1)
-	return n >= -limit && n < limit
+	f, err := strconv.ParseFloat(number.String(), 64)
+	if err != nil {
+		return 0, err
+	}
+	if bits == 32 {
+		if f < math.MinInt32 || f > math.MaxInt32 {
+			return 0, strconv.ErrRange
+		}
+		return int64(f), nil
+	}
+	upper := float64(math.MaxInt64) // 2^63
+	if f < math.MinInt64 || f > upper {
+		return 0, strconv.ErrRange
+	}
+	if f == upper {
+		return math.MaxInt64, nil
+	}
+	return int64(f), nil
+}
+
+// javaTrim Java String#trim：只去掉首尾 <= U+0020 的字符（不去 U+00A0 等 Unicode 空白）。
+func javaTrim(text string) string {
+	return strings.TrimFunc(text, func(r rune) bool { return r <= ' ' })
+}
+
+// parseJavaInt Java Integer.parseInt / Long.parseLong（Jackson 字符串转整数最终走到这里）：可带一个正负号，
+// 数字可以是 BMP 内任意 Unicode 十进制数字（Character.digit 按 char 判断，增补平面的数字不认），超出范围失败。
+func parseJavaInt(text string, bits int) (int64, bool) {
+	negative := false
+	runes := []rune(text)
+	if len(runes) > 0 && (runes[0] == '+' || runes[0] == '-') {
+		negative = runes[0] == '-'
+		runes = runes[1:]
+	}
+	if len(runes) == 0 {
+		return 0, false
+	}
+	limit := uint64(1) << (bits - 1) // 负数可到 limit，正数到 limit-1
+	var value uint64
+	for _, r := range runes {
+		digit, ok := javaDigit(r)
+		if !ok {
+			return 0, false
+		}
+		if value > (limit-uint64(digit))/10 {
+			return 0, false
+		}
+		value = value*10 + uint64(digit)
+	}
+	if negative {
+		return -int64(value-1) - 1, true
+	}
+	if value > limit-1 {
+		return 0, false
+	}
+	return int64(value), true
+}
+
+// javaDigit Character.digit(char, 10)：BMP 内的 Unicode 十进制数字（Nd）。Nd 码位按 10 个一组连续排列，
+// 数值取在所在连续段内的偏移对 10 取余。
+func javaDigit(r rune) (int, bool) {
+	if r >= '0' && r <= '9' {
+		return int(r - '0'), true
+	}
+	if r > 0xFFFF || !unicode.Is(unicode.Nd, r) {
+		return 0, false
+	}
+	start := r
+	for start > 0 && unicode.Is(unicode.Nd, start-1) {
+		start--
+	}
+	return int(r-start) % 10, true
 }
 
 // Checker 由 DTO 实现，对应 Java VO 上的 @AssertTrue 属性校验；返回首个不满足的文案，全部通过时返回空串。
@@ -292,8 +383,37 @@ func MatchPattern(name, value string) bool {
 func validatorInstance() *validator.Validate {
 	validateOnce.Do(func() {
 		validate = validator.New(validator.WithRequiredStructEnabled())
+		if err := validate.RegisterValidation("length", validateLength); err != nil {
+			panic(err)
+		}
 	})
 	return validate
+}
+
+// validateLength 对应 Hibernate Validator `@Length(min, max)`，标签写成 `length=最小-最大`。
+// 长度按 Java String#length 的 UTF-16 码元计算（增补平面字符如 emoji 算 2），不同于 validator 内置
+// min/max 按 rune 计数。
+func validateLength(fl validator.FieldLevel) bool {
+	low, high, ok := strings.Cut(fl.Param(), "-")
+	if !ok {
+		panic(fmt.Sprintf("length 标签格式应为 最小-最大，实际是 %q", fl.Param()))
+	}
+	minLength, errMin := strconv.Atoi(low)
+	maxLength, errMax := strconv.Atoi(high)
+	if errMin != nil || errMax != nil {
+		panic(fmt.Sprintf("length 标签格式应为 最小-最大，实际是 %q", fl.Param()))
+	}
+	length := utf16Length(fl.Field().String())
+	return length >= minLength && length <= maxLength
+}
+
+// utf16Length Java String#length：UTF-16 码元个数。
+func utf16Length(text string) int {
+	length := 0
+	for _, r := range text {
+		length += utf16.RuneLen(r)
+	}
+	return length
 }
 
 // Validate 按字段声明顺序校验，取第一个失败字段的文案；文案写在字段的 `msg` 标签里，格式为
@@ -331,15 +451,30 @@ func messageOf(dstType reflect.Type, fieldError validator.FieldError) string {
 	return fmt.Sprintf("%s %s", fieldError.Field(), fieldError.Tag())
 }
 
-// RequestParam 对应 Java `@RequestParam(name)` 的必填参数：从查询串或表单体读取，缺失时报「请求参数缺失:name」。
+// RequestParam 对应 Java `@RequestParam(name)` 的必填参数：按 Parameter 读取，缺失时报「请求参数缺失:name」。
 // 参数存在但为空串时照常返回空串（Spring 只在参数缺失时报错）。
 func RequestParam(c *gin.Context, name string) (string, error) {
-	if err := c.Request.ParseForm(); err != nil {
+	value, ok := Parameter(c, name)
+	if !ok {
 		return "", exception.MissingParam(name)
 	}
-	values, ok := c.Request.Form[name]
-	if !ok || len(values) == 0 {
-		return "", exception.MissingParam(name)
+	return value, nil
+}
+
+// Parameter 对应 Servlet `request.getParameter(name)`：先取查询串，再取
+// `application/x-www-form-urlencoded` 表单体，同名时查询串优先（Tomcat 先合并查询串参数）。
+// 表单体只在 POST 时读取（Tomcat parseBodyMethods 默认只有 POST），格式不正确时按没有该参数处理
+// （Tomcat 跳过解析失败的参数）。multipart 表单不读取。
+func Parameter(c *gin.Context, name string) (string, bool) {
+	if values, ok := c.Request.URL.Query()[name]; ok && len(values) > 0 {
+		return values[0], true
 	}
-	return values[0], nil
+	if c.Request.Method != http.MethodPost {
+		return "", false
+	}
+	_ = c.Request.ParseForm()
+	if values, ok := c.Request.PostForm[name]; ok && len(values) > 0 {
+		return values[0], true
+	}
+	return "", false
 }

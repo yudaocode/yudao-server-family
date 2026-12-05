@@ -2,6 +2,8 @@ package user
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"time"
 
 	"gorm.io/gorm"
@@ -29,9 +31,21 @@ func first(query *gorm.DB) (*model.AdminUser, error) {
 	return &rows[0], nil
 }
 
-// selectByUsername AdminUserMapper#selectByUsername。
+// selectByUsername AdminUserMapper#selectByUsername（MyBatis-Plus selectOne）：多于一行未删除的同名用户时
+// 返回错误（Java TooManyResultsException，按系统异常处理）。
 func (r repo) selectByUsername(ctx context.Context, gdb *gorm.DB, scope tenant.Scope, username string) (*model.AdminUser, error) {
-	return first(r.query(ctx, gdb, scope).Where("username = ?", username).Order("id"))
+	var rows []model.AdminUser
+	if err := r.query(ctx, gdb, scope).Where("username = ?", username).Order("id").Limit(2).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	switch len(rows) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &rows[0], nil
+	default:
+		return nil, fmt.Errorf("租户 %s 下有多个未删除的用户名 %q", scope.String(), username)
+	}
 }
 
 // selectByID AdminUserMapper#selectById。
@@ -44,8 +58,12 @@ func (r repo) lockForToken(ctx context.Context, tx *gorm.DB, scope tenant.Scope,
 	return first(r.query(ctx, tx, scope).Where("id = ?", id).Clauses(clause.Locking{Strength: clause.LockingStrengthShare}))
 }
 
-// updateLogin AdminUserServiceImpl#updateUserLogin：显式写 login_ip、login_date、update_time。
-func (r repo) updateLogin(ctx context.Context, gdb *gorm.DB, scope tenant.Scope, id int64, ip string, now time.Time) error {
-	return r.query(ctx, gdb, scope).Where("id = ?", id).
-		Updates(map[string]any{"login_ip": ip, "login_date": now, "update_time": now}).Error
+// updateLogin AdminUserServiceImpl#updateUserLogin：显式写 login_ip、login_date、update_time；
+// 请求带有效登录令牌时 DefaultDBFieldHandler 还会写 updater。
+func (r repo) updateLogin(ctx context.Context, gdb *gorm.DB, scope tenant.Scope, id int64, ip string, operator *int64, now time.Time) error {
+	values := map[string]any{"login_ip": ip, "login_date": now, "update_time": now}
+	if operator != nil {
+		values["updater"] = strconv.FormatInt(*operator, 10)
+	}
+	return r.query(ctx, gdb, scope).Where("id = ?", id).Updates(values).Error
 }

@@ -21,7 +21,8 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-// 底图取自 Java 基线 yudao-module-system/src/main/resources/images（随仓库 MIT 许可）；
+// 底图原样取自 Java 基线 yudao-module-system/src/main/resources/images（MIT 许可，原版权与许可文本在
+// assets/LICENSE-images.txt，随二进制一起内嵌）；
 // 字体为 Noto Sans SC Bold、Noto Sans Bold 的子集（SIL OFL 1.1，许可文本在 assets/fonts/），
 // 只含验证码用到的汉字、水印「芋道源码」与可打印 ASCII。
 //

@@ -3,6 +3,7 @@ package loginlog
 
 import (
 	"context"
+	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -22,6 +23,9 @@ type CreateReq struct {
 	Result    int
 	UserIP    string
 	UserAgent string
+	// Operator 当前请求的登录用户（DefaultDBFieldHandler 取 SecurityFrameworkUtils.getLoginUserId()），
+	// 写入 creator、updater；匿名请求（如登录）为 nil。
+	Operator *int64
 }
 
 // Service 登录日志服务。
@@ -56,7 +60,15 @@ func (s *Service) CreateLoginLog(ctx context.Context, scope tenant.Scope, req Cr
 	if req.UserID != nil {
 		row.UserID = *req.UserID
 	}
-	return db.Insert(s.db.WithContext(ctx), model.TableLoginLog, &row)
+	tx := s.db.WithContext(ctx)
+	if req.Operator != nil {
+		operator := strconv.FormatInt(*req.Operator, 10)
+		row.Creator, row.Updater = &operator, &operator
+	} else {
+		// MyBatis-Plus 不插入为 null 的字段，creator、updater 取列默认值
+		tx = tx.Omit("creator", "updater")
+	}
+	return db.Insert(tx, model.TableLoginLog, &row)
 }
 
 // truncate 按字符截断到列宽，避免超长的账号或 User-Agent 让日志写入失败。

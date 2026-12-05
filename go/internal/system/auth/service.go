@@ -22,10 +22,12 @@ import (
 	"yudao-server-family/go/internal/system/user"
 )
 
-// Client 请求方信息，写登录日志用。
+// Client 请求方信息，写登录日志用。Operator 为请求携带的有效登录令牌对应的用户（审计字段 creator、updater），
+// 匿名请求为 nil。
 type Client struct {
 	IP        string
 	UserAgent string
+	Operator  *int64
 }
 
 // Service 认证服务。
@@ -47,13 +49,13 @@ func NewService(users *user.Service, tokens *token.Service, loginLogs *loginlog.
 func (s *Service) createLoginLog(ctx context.Context, scope tenant.Scope, client Client, userID *int64, userType int, username string, logType int64, result int) error {
 	err := s.loginLogs.CreateLoginLog(ctx, scope, loginlog.CreateReq{
 		LogType: logType, UserID: userID, UserType: userType, Username: username,
-		Result: result, UserIP: client.IP, UserAgent: client.UserAgent,
+		Result: result, UserIP: client.IP, UserAgent: client.UserAgent, Operator: client.Operator,
 	})
 	if err != nil {
 		return err
 	}
 	if userID != nil && result == enums.LoginResultSuccess && logType != enums.LoginLogTypeLogout {
-		return s.users.UpdateUserLogin(ctx, scope, *userID, client.IP)
+		return s.users.UpdateUserLogin(ctx, scope, *userID, client.IP, client.Operator)
 	}
 	return nil
 }

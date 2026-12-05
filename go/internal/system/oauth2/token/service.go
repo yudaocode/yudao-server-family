@@ -206,35 +206,14 @@ func (s *Service) RefreshAccessToken(ctx context.Context, scope tenant.Scope, re
 	if clientID != found.ClientID {
 		return nil, errRefreshClient
 	}
-	if isExpired(found.ExpiresTime) {
-		var removed []string
-		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			tokens, err := s.removeAccessTokensByRefreshToken(ctx, tx, ownedScope, refreshToken, nil)
-			if err != nil {
-				return err
-			}
-			removed = tokens
-			deleted, err := s.repo.deleteRefreshToken(ctx, tx, ownedScope, refreshToken)
-			if deleted {
-				removed = append(removed, refreshToken)
-			}
-			return err
-		})
-		if err != nil {
-			return nil, err
-		}
-		s.uncache(removed)
-		return nil, errRefreshExpired
-	}
 	var created *model.OAuth2AccessToken
+	var removed []string
+	expired := false
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 锁顺序与吊销一致：先用户行，再刷新令牌
+		// 锁顺序与吊销一致：先用户行，再刷新令牌；过期与用户状态都按锁住后的当前行判断
 		active, err := s.lockActiveUser(ctx, tx, ownedScope, found.UserID, found.UserType)
 		if err != nil {
 			return err
-		}
-		if !active {
-			return errInvalidRefreshToken
 		}
 		locked, err := s.repo.selectRefreshToken(ctx, tx, ownedScope, refreshToken, true)
 		if err != nil {
@@ -243,11 +222,35 @@ func (s *Service) RefreshAccessToken(ctx context.Context, scope tenant.Scope, re
 		if locked == nil {
 			return errInvalidRefreshToken
 		}
+		if isExpired(locked.ExpiresTime) {
+			// Java 先判过期：删除该组令牌并提交，再返回 401（与用户是否停用无关）
+			tokens, err := s.removeAccessTokensByRefreshToken(ctx, tx, ownedScope, refreshToken, nil)
+			if err != nil {
+				return err
+			}
+			removed = tokens
+			deleted, err := s.repo.deleteRefreshToken(ctx, tx, ownedScope, refreshToken)
+			if err != nil {
+				return err
+			}
+			if deleted {
+				removed = append(removed, refreshToken)
+			}
+			expired = true
+			return nil
+		}
+		if !active {
+			return errInvalidRefreshToken
+		}
 		created, err = s.insertAccessToken(ctx, tx, locked, oauthClient)
 		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	if expired {
+		s.uncache(removed)
+		return nil, errRefreshExpired
 	}
 	s.cacheAccessToken(created)
 	return created, nil

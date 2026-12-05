@@ -5,7 +5,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
 )
 
@@ -27,8 +26,14 @@ func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodGet, "/system/auth/get-permission-info", web.Authenticated, h.getPermissionInfo)
 }
 
+// clientOf 请求方信息；请求带有效令牌时记下登录用户，作为审计字段的操作人。
 func clientOf(c *gin.Context) Client {
-	return Client{IP: web.ClientIP(c), UserAgent: web.UserAgent(c)}
+	client := Client{IP: web.ClientIP(c), UserAgent: web.UserAgent(c)}
+	if user := web.LoginUser(c); user != nil {
+		id := user.ID
+		client.Operator = &id
+	}
+	return client
 }
 
 // login 使用账号密码登录。Java：AuthController#login，@PermitAll。
@@ -51,9 +56,10 @@ func (h *Handler) login(c *gin.Context) {
 	web.Success(c, resp)
 }
 
-// logout 登出系统，令牌不存在也返回 true。Java：AuthController#logout，@PermitAll。
+// logout 登出系统，令牌不存在也返回 true。令牌取自 Authorization 请求头，或 token 参数（查询串、表单体）。
+// Java：AuthController#logout，@PermitAll。
 func (h *Handler) logout(c *gin.Context) {
-	accessToken := security.ObtainAuthorization(c.GetHeader(security.TokenHeader), c.Query(security.TokenParameter))
+	accessToken := web.ObtainAuthorization(c)
 	if !isBlank(accessToken) {
 		scope, err := web.TenantScope(c)
 		if err != nil {

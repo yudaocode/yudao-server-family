@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -53,8 +54,15 @@ func Run(ctx context.Context, config *Config) error {
 	if err != nil {
 		return fmt.Errorf("监听 %s 失败: %w", config.ServerAddr, err)
 	}
-	server := &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second}
-	slog.Info("开始监听", "addr", listener.Addr().String())
+	// 不设 ReadTimeout/WriteTimeout：它们按整个请求计时，会切断执行较久的处理器和后续 SSE/WebSocket。
+	// 请求体按单次读取的空闲时间限制，见 web.WithBodyReadTimeout。
+	server := &http.Server{
+		Handler:           web.WithBodyReadTimeout(router, web.BodyReadIdleTimeout),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       web.BodyReadIdleTimeout,
+	}
+	// 监听地址固定按 INFO 输出，不受 YUDAO_LOG_LEVEL 影响：随机端口时调用方（如 e2e/go/run.sh）靠这一行发现地址
+	startupLogger.Info("开始监听", "addr", listener.Addr().String())
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
@@ -80,11 +88,15 @@ func newRouter(systemModule *system.Module) *gin.Engine {
 	router.RedirectTrailingSlash = false
 	router.RedirectFixedPath = false
 	router.Use(web.Recovery(), web.CORS(), web.Authenticate(systemModule.SecurityBackend()))
-	router.NoRoute(web.NoRoute)
-	router.NoMethod(web.NoMethod)
-	systemModule.Register(web.NewRouteGroup(router.Group("/admin-api")))
+	routes := web.NewRouteGroup(router.Group("/admin-api"))
+	router.NoRoute(routes.NoRoute)
+	router.NoMethod(routes.NoMethod)
+	systemModule.Register(routes)
 	return router
 }
+
+// startupLogger 输出启动关键信息，固定 INFO 级别、与默认日志同一格式。
+var startupLogger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 func closeDB(gdb *gorm.DB) {
 	if sqlDB, err := gdb.DB(); err == nil {
