@@ -3,9 +3,11 @@ package web
 import (
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,10 +54,77 @@ func bodyParameters(c *gin.Context) url.Values {
 			}
 			// 只给表单体加上限：同一请求的 JSON 体（取 token 参数时也会走到这里）不受影响
 			r.Body = http.MaxBytesReader(nil, r.Body, formMaxPostSize)
+			// 另记一份读到的表单体，取参数名的出现顺序（ParseForm 的 url.Values 不保留顺序）
+			var raw strings.Builder
+			r.Body = readCloser{io.TeeReader(r.Body, &raw), r.Body}
+			_ = r.ParseForm()
+			if len(r.PostForm) > 0 {
+				c.Set(formNamesKey, orderedNames(raw.String()))
+			}
+			return r.PostForm
 		}
 	}
 	_ = r.ParseForm()
 	return r.PostForm
+}
+
+const formNamesKey = "yudao.formNames"
+
+type readCloser struct {
+	io.Reader
+	io.Closer
+}
+
+// orderedNames 按 url.ParseQuery 的拆分规则取参数名，保留首次出现的顺序（跳过 ParseQuery 也会跳过的项）。
+func orderedNames(raw string) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, pair := range strings.Split(raw, "&") {
+		if pair == "" || strings.Contains(pair, ";") {
+			continue
+		}
+		key, _, _ := strings.Cut(pair, "=")
+		name, err := url.QueryUnescape(key)
+		if err != nil || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	return names
+}
+
+// paramNames 参数名按 Tomcat 参数表的顺序：查询串里首次出现的顺序，再接请求体参数（multipart 的表单字段或
+// urlencoded 表单）；顺序无从得知的名字按字典序补在最后。
+func paramNames(c *gin.Context, params Params) []string {
+	var names []string
+	seen := map[string]bool{}
+	add := func(list []string) {
+		for _, name := range list {
+			if !seen[name] && (len(params.query[name]) > 0 || len(params.form[name]) > 0) {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	add(orderedNames(c.Request.URL.RawQuery))
+	if form := multipartFormOf(c); form != nil {
+		add(form.names)
+	} else if value, ok := c.Get(formNamesKey); ok {
+		list, _ := value.([]string)
+		add(list)
+	}
+	var rest []string
+	for _, values := range []url.Values{params.query, params.form} {
+		for name := range values {
+			if !seen[name] {
+				seen[name] = true
+				rest = append(rest, name)
+			}
+		}
+	}
+	sort.Strings(rest)
+	return append(names, rest...)
 }
 
 // formMaxPostSize Tomcat 10.1.55 Connector 默认 maxPostSize。
@@ -131,6 +200,38 @@ func (p Params) OptionalLong(name string) (*int64, error) {
 	}
 	return nil, paramMismatch(name, "java.lang.String[]", "java.lang.Long",
 		springNumberError(trimAllWhitespace(strings.Join(values, ","))))
+}
+
+// RequiredInt 对应 `@RequestParam("name") Integer name`：规则同 RequiredLong，取值范围是 int（Integer.decode、
+// Integer.valueOf）。
+func (p Params) RequiredInt(name string) (int32, error) {
+	values := p.All(name)
+	parse := func(raw string) (*int64, error) {
+		trimmed := trimAllWhitespace(raw)
+		if trimmed == "" {
+			return nil, nil
+		}
+		value, ok := parseSpringInteger(trimmed, 32)
+		if !ok {
+			return nil, errors.New(springNumberError(trimmed))
+		}
+		return &value, nil
+	}
+	if len(values) == 0 {
+		return 0, exception.MissingParam(name)
+	}
+	value, err := parse(values[0])
+	if err != nil {
+		if len(values) == 1 {
+			return 0, paramMismatch(name, "java.lang.String", "java.lang.Integer", err.Error())
+		}
+		return 0, paramMismatch(name, "java.lang.String[]", "java.lang.Integer",
+			springNumberError(trimAllWhitespace(strings.Join(values, ","))))
+	}
+	if value == nil {
+		return 0, exception.MissingParam(name)
+	}
+	return int32(*value), nil
 }
 
 // paramMismatch `@RequestParam` 转换失败（MethodArgumentTypeMismatchException）：

@@ -23,6 +23,7 @@ const (
 	envCaptchaType      = "YUDAO_CAPTCHA_TYPE"
 	envCaptchaWaterMark = "YUDAO_CAPTCHA_WATER_MARK"
 	envLogLevel         = "YUDAO_LOG_LEVEL"
+	envAccessLogEnable  = "YUDAO_ACCESS_LOG_ENABLE"
 )
 
 // Config 进程配置，全部来自环境变量。连接串含密码，不实现 String 以免误打日志。
@@ -42,6 +43,9 @@ type Config struct {
 	// CaptchaWaterMark aj.captcha.water-mark，默认「芋道源码」。
 	CaptchaWaterMark string
 	LogLevel         slog.Level
+	// AccessLogEnable yudao.access-log.enable，默认 true（Java 缺省开启；固定 Java 的 local profile 设为 false）。
+	// 只控制 API 访问日志，API 错误日志总是记录。
+	AccessLogEnable bool
 }
 
 // LoadConfig 读取并校验环境变量。
@@ -73,6 +77,11 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("%s 只能是 true 或 false", envCaptchaEnable)
 	}
 	config.CaptchaEnable = enable
+	accessLog, err := strconv.ParseBool(valueOr(envAccessLogEnable, "true"))
+	if err != nil {
+		return nil, fmt.Errorf("%s 只能是 true 或 false", envAccessLogEnable)
+	}
+	config.AccessLogEnable = accessLog
 	kind, ok := captcha.ParseType(valueOr(envCaptchaType, string(captcha.BlockPuzzle)))
 	if !ok {
 		return nil, fmt.Errorf("%s 只能是 blockPuzzle、clickWord 或 pictureWord", envCaptchaType)

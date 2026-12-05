@@ -85,7 +85,7 @@ func Authenticate(backend security.Backend) gin.HandlerFunc {
 				// WebFrameworkUtils#getLoginUserType 按 URL 前缀推断用户类型（/admin-api 管理员、/app-api 会员），
 				// 类型不符时 Java 抛 AccessDeniedException；其它路径不比对用户类型
 				if expected, ok := expectedUserType(c.Request.URL.Path); ok && user.UserType != expected {
-					FailCode(c, exception.Forbidden)
+					failFilter(c, exception.New(exception.Forbidden))
 					return
 				}
 				user.VisitTenantID = nil
@@ -93,7 +93,7 @@ func Authenticate(backend security.Backend) gin.HandlerFunc {
 			case errors.As(err, &service):
 				// 令牌不存在或过期：免登录接口照常访问，受保护接口由守卫返回 401
 			default:
-				Fail(c, err)
+				failFilter(c, err)
 				return
 			}
 		}
@@ -121,7 +121,7 @@ func Guard(access Access) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user := LoginUser(c)
 		if !access.PermitAll && user == nil {
-			FailCode(c, exception.Unauthorized)
+			failFilter(c, exception.New(exception.Unauthorized))
 			return
 		}
 		if !checkTenant(c, user, access.TenantIgnore) {
@@ -131,6 +131,9 @@ func Guard(access Access) gin.HandlerFunc {
 			Fail(c, err)
 			return
 		}
+		// 找到处理器：ApiAccessLogInterceptor 先于 TenantVisitContextInterceptor 执行（自动配置按类名排序），
+		// 所以切换租户失败时访问日志已有处理器信息
+		markHandler(c)
 		context := currentTenant(c)
 		securityBackend := backendOf(c)
 		if user != nil && securityBackend != nil {
@@ -199,7 +202,7 @@ func checkTenant(c *gin.Context, user *security.LoginUser, ignore bool) bool {
 			context.tenantID = &id
 		case *context.tenantID != user.TenantID:
 			slog.Error("越权访问租户", "userTenant", user.TenantID, "userId", user.ID, "tenantId", *context.tenantID, "path", c.Request.URL.Path)
-			Fail(c, tenantForbidden)
+			failFilter(c, tenantForbidden)
 			return false
 		}
 	}
@@ -209,12 +212,12 @@ func checkTenant(c *gin.Context, user *security.LoginUser, ignore bool) bool {
 	}
 	if context.tenantID == nil {
 		slog.Error("未传递租户编号", "path", c.Request.URL.Path)
-		Fail(c, tenantMissing)
+		failFilter(c, tenantMissing)
 		return false
 	}
 	if securityBackend := backendOf(c); securityBackend != nil {
 		if err := securityBackend.ValidTenant(c.Request.Context(), *context.tenantID); err != nil {
-			Fail(c, err)
+			failFilter(c, err)
 			return false
 		}
 	}
@@ -246,6 +249,7 @@ func visitTenant(c *gin.Context, backend security.Backend, context *tenantContex
 	if !ok {
 		return visitForbidden
 	}
+	rememberUserTenant(c, user)
 	visited := *user
 	visited.VisitTenantID = visit
 	c.Set(loginUserKey, &visited)
@@ -378,7 +382,7 @@ func expectedUserType(path string) (int, bool) {
 func (g RouteGroup) NoRoute(c *gin.Context) {
 	user := LoginUser(c)
 	if user == nil {
-		FailCode(c, exception.Unauthorized)
+		failFilter(c, exception.New(exception.Unauthorized))
 		return
 	}
 	if isAPIPath(c.Request.URL.Path) && !checkTenant(c, user, g.isTenantIgnorePath(c.Request.URL.Path)) {
@@ -403,7 +407,7 @@ func (g RouteGroup) NoRoute(c *gin.Context) {
 func (g RouteGroup) NoMethod(c *gin.Context) {
 	user := LoginUser(c)
 	if user == nil {
-		FailCode(c, exception.Unauthorized)
+		failFilter(c, exception.New(exception.Unauthorized))
 		return
 	}
 	if isAPIPath(c.Request.URL.Path) && !checkTenant(c, user, g.isTenantIgnorePath(c.Request.URL.Path)) {

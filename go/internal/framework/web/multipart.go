@@ -41,8 +41,10 @@ var (
 // 有 filename 的部分（包括 filename=""）写入临时文件，留给上传类接口读取；请求结束时由 Authenticate 删除。
 type multipartForm struct {
 	values url.Values
-	files  []*multipartFile
-	err    error
+	// names 参数名按首次出现的顺序（Tomcat 参数表的顺序，访问日志的参数表用）。
+	names []string
+	files []*multipartFile
+	err   error
 }
 
 // multipartFile 写入临时文件的文件部分。
@@ -174,6 +176,9 @@ func (f *multipartForm) read(reader *multipart.Reader) error {
 		postSize += int64(len(name)) + 1 + int64(len(value)) + 1
 		if len(value) > multipartMaxItemBytes || postSize > multipartMaxPostSize {
 			return errMultipartLimit
+		}
+		if _, ok := f.values[name]; !ok {
+			f.names = append(f.names, name)
 		}
 		f.values.Add(name, string(value))
 	}

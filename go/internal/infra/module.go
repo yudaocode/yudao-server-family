@@ -6,24 +6,35 @@ package infra
 import (
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/apilog"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/config"
+	"yudao-server-family/go/internal/infra/logger"
 	"yudao-server-family/go/internal/infra/model"
 )
 
 // Module infra 模块。
 type Module struct {
+	logs     *logger.Service
 	handlers []interface{ Register(web.RouteGroup) }
 }
 
 // New 装配 infra 模块。
 func New(gdb *gorm.DB) *Module {
 	configs := config.NewService(gdb)
+	logs := logger.NewService(gdb)
 	return &Module{
+		logs: logs,
 		handlers: []interface{ Register(web.RouteGroup) }{
 			config.NewHandler(configs),
+			logger.NewHandler(logs),
 		},
 	}
+}
+
+// APILogWriter API 访问日志与错误日志的写入（Java ApiAccessLogApiImpl、ApiErrorLogApiImpl）。
+func (m *Module) APILogWriter() apilog.Writer {
+	return m.logs
 }
 
 // RequiredColumns 启动时只读检查的表和列。

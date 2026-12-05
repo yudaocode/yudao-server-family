@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/apilog"
 	"yudao-server-family/go/internal/framework/captcha"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/redis"
@@ -54,7 +55,15 @@ func Run(ctx context.Context, config *Config) error {
 
 	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: config.CaptchaEnable})
 	infraModule := infra.New(gdb)
-	router := newRouter(systemModule, infraModule)
+	// API 访问日志与错误日志在请求之外异步写入，停止服务时等队列写完再关库
+	logs := apilog.NewDispatcher(infraModule.APILogWriter())
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		logs.Close(closeCtx)
+	}()
+	slog.Info("API 访问日志", "enable", config.AccessLogEnable)
+	router := newRouter(systemModule, infraModule, web.APILogConfig{Dispatcher: logs, AccessLogEnable: config.AccessLogEnable})
 
 	listener, err := net.Listen("tcp", config.ServerAddr)
 	if err != nil {
@@ -86,14 +95,15 @@ func Run(ctx context.Context, config *Config) error {
 	}
 }
 
-// newRouter 合并路由：/admin-api 下统一经过异常恢复、CORS 与认证中间件，每条路由再按访问规则守卫。
-func newRouter(systemModule *system.Module, infraModule *infra.Module) *gin.Engine {
+// newRouter 合并路由：统一经过异常恢复、CORS、API 日志与认证中间件，/admin-api 下每条路由再按访问规则守卫。
+// API 日志之内再放一层异常恢复：处理器 panic 时先按系统异常响应（写错误日志、记下结果码），访问日志再记录。
+func newRouter(systemModule *system.Module, infraModule *infra.Module, apiLog web.APILogConfig) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.HandleMethodNotAllowed = true
 	router.RedirectTrailingSlash = false
 	router.RedirectFixedPath = false
-	router.Use(web.Recovery(), web.CORS(), web.Authenticate(systemModule.SecurityBackend()))
+	router.Use(web.Recovery(), web.CORS(), web.APILog(apiLog), web.Recovery(), web.Authenticate(systemModule.SecurityBackend()))
 	routes := web.NewRouteGroup(router.Group("/admin-api"))
 	router.NoRoute(routes.NoRoute)
 	router.NoMethod(routes.NoMethod)
