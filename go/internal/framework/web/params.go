@@ -15,22 +15,32 @@ import (
 	"yudao-server-family/go/internal/framework/exception"
 )
 
-// Params 对应 Servlet `request.getParameterValues`：查询串在前，再接 POST 的
-// `application/x-www-form-urlencoded` 表单体（只在 POST 时读取，Tomcat parseBodyMethods 默认只有 POST）。
-// JSON 体和 multipart 不算参数。
+// Params 对应 Servlet `request.getParameterValues`：查询串在前，再接请求体里的参数（bodyParameters）。
+// JSON 体不算参数。
 type Params struct {
 	query url.Values
 	form  url.Values
 }
 
-// ParamsOf 读取请求的参数。表单体格式不正确时按没有表单参数处理（Tomcat 跳过解析失败的参数）。
+// ParamsOf 读取请求的参数。
 func ParamsOf(c *gin.Context) Params {
-	params := Params{query: c.Request.URL.Query()}
-	if c.Request.Method == http.MethodPost {
-		_ = c.Request.ParseForm()
-		params.form = c.Request.PostForm
+	return Params{query: c.Request.URL.Query(), form: bodyParameters(c)}
+}
+
+// bodyParameters 按 Tomcat Request#parseParameters 取请求体里的参数：
+//   - `multipart/form-data`（任何方法，Tomcat 在判断 parseBodyMethods 之前处理）：没有 filename 的部分，见 multipartFormOf；
+//     解析失败或超出上限时没有请求体参数；
+//   - 否则只在 POST 时读取 `application/x-www-form-urlencoded` 表单体（parseBodyMethods 默认只有 POST），
+//     格式不正确的项跳过（Tomcat 跳过解析失败的参数）。
+func bodyParameters(c *gin.Context) url.Values {
+	if form := multipartFormOf(c); form != nil {
+		return form.values
 	}
-	return params
+	if c.Request.Method != http.MethodPost {
+		return nil
+	}
+	_ = c.Request.ParseForm()
+	return c.Request.PostForm
 }
 
 // ParamsFromQuery 按查询串构造参数（测试与非 HTTP 场景用）。

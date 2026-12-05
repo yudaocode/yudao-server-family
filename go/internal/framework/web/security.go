@@ -25,8 +25,18 @@ var (
 	visitForbidden  = exception.Of(exception.Forbidden.Code, "您无权切换租户")
 )
 
-// ignoreVisitPrefixes 不处理 visit-tenant-id 的路径（yudao.tenant.ignore-visit-urls）。
-var ignoreVisitPrefixes = []string{"/admin-api/system/user/profile/", "/admin-api/system/auth/"}
+// ignoreVisitPrefixes 不处理 visit-tenant-id 的路径（yudao.tenant.ignore-visit-urls 的 `/admin-api/system/user/profile/**`、
+// `/admin-api/system/auth/**`；`/**` 也匹配前缀本身）。
+var ignoreVisitPrefixes = []string{"/admin-api/system/user/profile", "/admin-api/system/auth"}
+
+func isIgnoreVisitPath(path string) bool {
+	for _, prefix := range ignoreVisitPrefixes {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
 
 // tenantContext 当前请求的租户，对应 Java TenantContextHolder。
 type tenantContext struct {
@@ -62,6 +72,8 @@ func RequirePermission(permissions ...string) Access {
 // 解析 tenant-id 请求头与访问令牌；令牌无效时按匿名处理，管理端只接受管理员令牌。
 func Authenticate(backend security.Backend) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// 按 Servlet 参数解析 multipart 时写下的临时文件，在整个请求结束后删除
+		defer cleanupMultipart(c)
 		c.Set(backendKey, backend)
 		c.Set(tenantContextKey, &tenantContext{tenantID: headerLong(c, security.TenantIDHeader)})
 		token := ObtainAuthorization(c)
@@ -70,8 +82,9 @@ func Authenticate(backend security.Backend) gin.HandlerFunc {
 			var service *exception.ServiceError
 			switch {
 			case err == nil:
-				// 管理端接口按 URL 前缀推断用户类型为管理员，类型不符时 Java 抛 AccessDeniedException
-				if user.UserType != security.UserTypeAdmin {
+				// WebFrameworkUtils#getLoginUserType 按 URL 前缀推断用户类型（/admin-api 管理员、/app-api 会员），
+				// 类型不符时 Java 抛 AccessDeniedException；其它路径不比对用户类型
+				if expected, ok := expectedUserType(c.Request.URL.Path); ok && user.UserType != expected {
 					FailCode(c, exception.Forbidden)
 					return
 				}
@@ -204,17 +217,22 @@ func checkTenant(c *gin.Context, user *security.LoginUser, ignore bool) bool {
 }
 
 // visitTenant 对应 Java TenantVisitContextInterceptor#preHandle：visit-tenant-id 与当前租户不同、路径不在排除列表时，
-// 要求 system:tenant:visit 权限（在用户自己的租户内判定），之后切换到目标租户并跳过权限码校验。
+// 要求 system:tenant:visit 权限，之后切换到目标租户并跳过权限码校验。
 // 与 Java 一致，不校验目标租户是否存在、启用或过期。
+//
+// 权限在当前租户内判定（API 路径经 TenantSecurityWebFilter 后就是用户自己的租户；非 API 路径是 tenant-id 请求头）。
+// 非 API 路径没有 tenant-id 时 Java 查用户角色会因 TenantContextHolder 没有租户而抛异常（按源码推断，未实跑），
+// 这里同样按系统异常处理。
 func visitTenant(c *gin.Context, backend security.Backend, context *tenantContext, user *security.LoginUser) error {
 	visit := headerLong(c, security.VisitTenantIDHeader)
 	if visit == nil || (context.tenantID != nil && *visit == *context.tenantID) {
 		return nil
 	}
-	for _, prefix := range ignoreVisitPrefixes {
-		if strings.HasPrefix(c.Request.URL.Path, prefix) {
-			return nil
-		}
+	if isIgnoreVisitPath(c.Request.URL.Path) {
+		return nil
+	}
+	if context.tenantID == nil {
+		return errors.New("切换租户时 TenantContextHolder 不存在租户编号")
 	}
 	ok, err := backend.HasAnyPermissions(c.Request.Context(), user, *context.tenantID, security.VisitTenantPermission)
 	if err != nil {
@@ -271,19 +289,19 @@ func TenantScope(c *gin.Context) (tenant.Scope, error) {
 // 由 @TenantIgnore 方法的路径收集，不区分 HTTP 方法）。
 type RouteGroup struct {
 	group  *gin.RouterGroup
-	ignore *[][]string
+	ignore *[]string
 }
 
 // NewRouteGroup 包装 /admin-api 路由组。
 func NewRouteGroup(group *gin.RouterGroup) RouteGroup {
-	return RouteGroup{group: group, ignore: &[][]string{}}
+	return RouteGroup{group: group, ignore: &[]string{}}
 }
 
 // Handle 登记一条路由。
 func (g RouteGroup) Handle(method, path string, access Access, handler gin.HandlerFunc) {
 	g.group.Handle(method, path, Guard(access), handler)
 	if access.TenantIgnore {
-		*g.ignore = append(*g.ignore, splitPath(joinPath(g.group.BasePath(), path)))
+		*g.ignore = append(*g.ignore, joinPath(g.group.BasePath(), path))
 	}
 }
 
@@ -291,37 +309,43 @@ func joinPath(base, path string) string {
 	return strings.TrimSuffix(base, "/") + "/" + strings.TrimPrefix(path, "/")
 }
 
-func splitPath(path string) []string {
-	return strings.Split(strings.Trim(path, "/"), "/")
-}
-
-// isTenantIgnorePath 路径是否属于某条忽略租户的路由（Gin 的 `:参数` 匹配任一段，`*参数` 匹配其余部分）。
+// isTenantIgnorePath 对应 TenantSecurityWebFilter#isIgnoreUrl：@TenantIgnore 路由的路径按 AntPathMatcher 匹配请求路径。
 func (g RouteGroup) isTenantIgnorePath(path string) bool {
-	segments := splitPath(path)
 	for _, pattern := range *g.ignore {
-		if matchSegments(pattern, segments) {
+		if antMatch(pattern, path) {
 			return true
 		}
 	}
 	return false
 }
 
-func matchSegments(pattern, segments []string) bool {
-	for i, part := range pattern {
+// antMatch AntPathMatcher#match 在登记路由用到的写法上的语义：按 `/` 分段、忽略空段，字面段逐段相等，
+// Gin 的 `:参数` 对应 `{参数}`（匹配一个非空段），`*参数` 对应 `/**`（匹配其余部分）；
+// 段都匹配时要求两者是否以 `/` 结尾一致，所以 `/a/b` 不匹配 `/a/b/`。
+func antMatch(pattern, path string) bool {
+	if strings.HasPrefix(pattern, "/") != strings.HasPrefix(path, "/") {
+		return false
+	}
+	patternParts, pathParts := antTokens(pattern), antTokens(path)
+	for i, part := range patternParts {
 		if strings.HasPrefix(part, "*") {
 			return true
 		}
-		if i >= len(segments) {
-			return false
-		}
-		if !strings.HasPrefix(part, ":") && part != segments[i] {
-			return false
-		}
-		if strings.HasPrefix(part, ":") && segments[i] == "" {
+		if i >= len(pathParts) || (!strings.HasPrefix(part, ":") && part != pathParts[i]) {
 			return false
 		}
 	}
-	return len(pattern) == len(segments)
+	return len(patternParts) == len(pathParts) && strings.HasSuffix(pattern, "/") == strings.HasSuffix(path, "/")
+}
+
+func antTokens(path string) []string {
+	var tokens []string
+	for _, token := range strings.Split(path, "/") {
+		if token != "" {
+			tokens = append(tokens, token)
+		}
+	}
+	return tokens
 }
 
 // isAPIPath Java ApiRequestFilter 只处理 /admin-api、/app-api 前缀的请求。
@@ -329,25 +353,36 @@ func isAPIPath(path string) bool {
 	return strings.HasPrefix(path, "/admin-api") || strings.HasPrefix(path, "/app-api")
 }
 
-// NoRoute 未匹配的路由：未登录返回 401（Spring Security 先于 MVC）；已登录时先过 TenantSecurityWebFilter
-// （越权 403、租户禁用或过期按业务错误），再过 TenantVisitContextInterceptor（Spring 默认的 `/**` 静态资源映射
-// 同样挂着全局拦截器，切换租户无权限时 403），最后按 NoResourceFoundException 返回 404。
+// expectedUserType WebFrameworkUtils#getLoginUserType 按路径前缀推断的用户类型；其它路径不推断。
+func expectedUserType(path string) (int, bool) {
+	switch {
+	case strings.HasPrefix(path, "/admin-api"):
+		return security.UserTypeAdmin, true
+	case strings.HasPrefix(path, "/app-api"):
+		return security.UserTypeMember, true
+	}
+	return 0, false
+}
+
+// NoRoute 未匹配的路由：未登录返回 401（Spring Security 先于 MVC）。已登录时：
+//   - /admin-api、/app-api 下先过 TenantSecurityWebFilter（越权 403、租户禁用或过期按业务错误）；其它路径不经过它，
+//     当前租户只来自 tenant-id 请求头（TenantContextWebFilter）；
+//   - 所有路径都过 TenantVisitContextInterceptor：它经 InterceptorRegistry 全局注册，Spring 默认的 `/**` 静态资源映射
+//     同样挂着它，切换租户无权限时 403；
+//   - 最后按 NoResourceFoundException 返回 404（ResourceHttpRequestHandler 先判资源不存在，再判方法，所以任何方法都是 404）。
 func (g RouteGroup) NoRoute(c *gin.Context) {
 	user := LoginUser(c)
 	if user == nil {
 		FailCode(c, exception.Unauthorized)
 		return
 	}
-	if isAPIPath(c.Request.URL.Path) {
-		if !checkTenant(c, user, g.isTenantIgnorePath(c.Request.URL.Path)) {
+	if isAPIPath(c.Request.URL.Path) && !checkTenant(c, user, g.isTenantIgnorePath(c.Request.URL.Path)) {
+		return
+	}
+	if securityBackend := backendOf(c); securityBackend != nil {
+		if err := visitTenant(c, securityBackend, currentTenant(c), user); err != nil {
+			Fail(c, err)
 			return
-		}
-		// checkTenant 之后当前租户一定有值（请求头或用户的租户）
-		if securityBackend := backendOf(c); securityBackend != nil {
-			if err := visitTenant(c, securityBackend, currentTenant(c), user); err != nil {
-				Fail(c, err)
-				return
-			}
 		}
 	}
 	Fail(c, exception.Of(exception.NotFound.Code, "请求地址不存在:"+strings.TrimPrefix(c.Request.URL.Path, "/")))

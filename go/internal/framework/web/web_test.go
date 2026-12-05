@@ -413,7 +413,10 @@ func (b *fakeBackend) GetDeptDataPermission(_ context.Context, _, _ int64) (data
 
 func newTestRouter(backend *fakeBackend) *gin.Engine {
 	router := gin.New()
+	// 与 app.newRouter 一致
 	router.HandleMethodNotAllowed = true
+	router.RedirectTrailingSlash = false
+	router.RedirectFixedPath = false
 	router.Use(Recovery(), CORS(), Authenticate(backend))
 	routes := NewRouteGroup(router.Group("/admin-api"))
 	router.NoRoute(routes.NoRoute)

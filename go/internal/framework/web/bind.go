@@ -8,7 +8,6 @@ import (
 	"io"
 	"math"
 	"mime"
-	"net/http"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -240,7 +239,8 @@ func assignScalar(field reflect.Value, value any, path string) (bool, error) {
 		case json.Number:
 			n, err := jsonNumberToInt(v, bits)
 			if err != nil {
-				return false, fmt.Errorf("字段 %s 的数值 %s 超出范围: %w", path, v, err)
+				// 日志只记字段路径与分类，不带原值（可能很长，也可能是敏感输入）
+				return false, fmt.Errorf("字段 %s 的数值超出 %s 范围", path, javaIntName(bits))
 			}
 			field.SetInt(n)
 		case string:
@@ -341,7 +341,8 @@ func assignDateTime(field reflect.Value, value any, path string) error {
 	}
 	parsed, err := parseLocalDateTime(text)
 	if err != nil {
-		return fmt.Errorf("字段 %s 的日期时间 %q 无法解析: %w", path, text, err)
+		// 日志只记字段路径与分类，不带原值
+		return fmt.Errorf("字段 %s 的日期时间无法解析: %w", path, err)
 	}
 	field.Set(reflect.ValueOf(&parsed))
 	return nil
@@ -354,7 +355,7 @@ func parseLocalDateTime(text string) (time.Time, error) {
 	if timestampPattern.MatchString(text) {
 		millis, err := strconv.ParseInt(text, 10, 64)
 		if err != nil {
-			return time.Time{}, err
+			return time.Time{}, errors.New("毫秒时间戳超出 Long 范围")
 		}
 		return time.UnixMilli(millis).In(loc), nil
 	}
@@ -372,6 +373,14 @@ func parseLocalDateTime(text string) (time.Time, error) {
 		}
 	}
 	return time.Time{}, fmt.Errorf("不支持的日期时间格式")
+}
+
+// javaIntName 整数字段对应的 Java 类型名。
+func javaIntName(bits int) string {
+	if bits == 32 {
+		return "Integer"
+	}
+	return "Long"
 }
 
 // isJSONInteger JSON 数字是否为整数字面量（没有小数点和指数）。
@@ -676,19 +685,14 @@ func RequestParam(c *gin.Context, name string) (string, error) {
 	return ParamsOf(c).RequiredString(name)
 }
 
-// Parameter 对应 Servlet `request.getParameter(name)`：先取查询串，再取
-// `application/x-www-form-urlencoded` 表单体，同名时查询串优先（Tomcat 先合并查询串参数）。
-// 表单体只在 POST 时读取（Tomcat parseBodyMethods 默认只有 POST），格式不正确时按没有该参数处理
-// （Tomcat 跳过解析失败的参数）。multipart 表单不读取。
+// Parameter 对应 Servlet `request.getParameter(name)`：先取查询串，再取请求体里的参数（POST 的
+// `application/x-www-form-urlencoded` 表单体，或任何方法的 multipart 文本字段，见 bodyParameters），
+// 同名时查询串优先（Tomcat 先合并查询串参数）。
 func Parameter(c *gin.Context, name string) (string, bool) {
 	if values, ok := c.Request.URL.Query()[name]; ok && len(values) > 0 {
 		return values[0], true
 	}
-	if c.Request.Method != http.MethodPost {
-		return "", false
-	}
-	_ = c.Request.ParseForm()
-	if values, ok := c.Request.PostForm[name]; ok && len(values) > 0 {
+	if values, ok := bodyParameters(c)[name]; ok && len(values) > 0 {
 		return values[0], true
 	}
 	return "", false

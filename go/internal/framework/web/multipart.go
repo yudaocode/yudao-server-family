@@ -1,0 +1,155 @@
+package web
+
+import (
+	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"os"
+
+	"github.com/gin-gonic/gin"
+)
+
+// multipart/form-data 请求体按 Servlet 参数解析的上限，取固定 Java 的实际配置：
+// application.yaml 的 spring.servlet.multipart（max-request-size 32MB、max-file-size 16MB，后者对每个部分生效），
+// Tomcat 10.1.55 Connector 默认的 maxPartCount 50、maxPartHeaderSize 512、maxPostSize 2 MiB（只算文本字段）。
+const (
+	multipartMaxRequestBytes = 32 << 20
+	multipartMaxItemBytes    = 16 << 20
+	multipartMaxParts        = 50
+	multipartMaxHeaderBytes  = 512
+	multipartMaxPostSize     = 2 << 20
+)
+
+const multipartFormKey = "yudao.multipartForm"
+
+var errMultipartLimit = errors.New("multipart 请求超出限制")
+
+// multipartForm 一次请求解析出的 multipart 内容：没有 filename 的部分是参数（Tomcat getSubmittedFileName() == null），
+// 有 filename 的部分（包括 filename=""）写入临时文件，留给上传类接口读取；请求结束时由 Authenticate 删除。
+type multipartForm struct {
+	values url.Values
+	files  []*multipartFile
+	err    error
+}
+
+// multipartFile 写入临时文件的文件部分。
+type multipartFile struct {
+	field    string
+	filename string
+	path     string
+	size     int64
+}
+
+// multipartFormOf 解析并缓存本次请求的 multipart 内容（只解析一次）。请求不是 multipart/form-data 时返回 nil；
+// 解析失败或超出上限时 err 非空、不含任何参数（Tomcat 记下失败原因后参数只剩查询串），已写的临时文件立即删除。
+func multipartFormOf(c *gin.Context) *multipartForm {
+	if value, ok := c.Get(multipartFormKey); ok {
+		form, _ := value.(*multipartForm)
+		return form
+	}
+	var form *multipartForm
+	if mediaType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type")); err == nil && mediaType == "multipart/form-data" {
+		form = parseMultipart(c.Request)
+	}
+	c.Set(multipartFormKey, form)
+	return form
+}
+
+// cleanupMultipart 删除本次请求解析 multipart 时写下的临时文件。
+func cleanupMultipart(c *gin.Context) {
+	if value, ok := c.Get(multipartFormKey); ok {
+		if form, _ := value.(*multipartForm); form != nil {
+			form.removeFiles()
+		}
+	}
+}
+
+func parseMultipart(r *http.Request) *multipartForm {
+	r.Body = http.MaxBytesReader(nil, r.Body, multipartMaxRequestBytes)
+	form := &multipartForm{values: url.Values{}}
+	reader, err := r.MultipartReader()
+	if err == nil {
+		err = form.read(reader)
+	}
+	if err != nil {
+		form.removeFiles()
+		return &multipartForm{err: err}
+	}
+	return form
+}
+
+func (f *multipartForm) read(reader *multipart.Reader) error {
+	var postSize int64
+	for count := 0; ; count++ {
+		// 原样读取部分内容，不做 quoted-printable 解码（Tomcat 按字节取值）
+		part, err := reader.NextRawPart()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if count >= multipartMaxParts || headerBytes(part) > multipartMaxHeaderBytes {
+			return errMultipartLimit
+		}
+		_, params, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+		if err != nil {
+			return err
+		}
+		name := params["name"]
+		limited := io.LimitReader(part, multipartMaxItemBytes+1)
+		if filename, isFile := params["filename"]; isFile {
+			if err := f.saveFile(name, filename, limited); err != nil {
+				return err
+			}
+			continue
+		}
+		value, err := io.ReadAll(limited)
+		if err != nil {
+			return err
+		}
+		postSize += int64(len(name)) + 1 + int64(len(value)) + 1
+		if len(value) > multipartMaxItemBytes || postSize > multipartMaxPostSize {
+			return errMultipartLimit
+		}
+		f.values.Add(name, string(value))
+	}
+}
+
+// headerBytes 部分头的近似字节数（`名称: 值\r\n`）。
+func headerBytes(part *multipart.Part) int {
+	size := 0
+	for key, values := range part.Header {
+		for _, value := range values {
+			size += len(key) + 2 + len(value) + 2
+		}
+	}
+	return size
+}
+
+func (f *multipartForm) saveFile(field, filename string, content io.Reader) error {
+	file, err := os.CreateTemp("", "yudao-multipart-*")
+	if err != nil {
+		return err
+	}
+	saved := &multipartFile{field: field, filename: filename, path: file.Name()}
+	f.files = append(f.files, saved)
+	saved.size, err = io.Copy(file, content)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil && saved.size > multipartMaxItemBytes {
+		err = errMultipartLimit
+	}
+	return err
+}
+
+func (f *multipartForm) removeFiles() {
+	for _, file := range f.files {
+		_ = os.Remove(file.path)
+	}
+	f.files = nil
+}
