@@ -76,6 +76,28 @@ internal sealed class TenantDO : BaseDO
 }
 
 /// <summary>
+/// 租户套餐 system_tenant_package（没有 tenant_id 列）。menu_ids 是 JSON 数组文本，见 <see cref="JsonLongSet"/>。
+/// </summary>
+[SugarTable("system_tenant_package")]
+internal sealed class TenantPackageDO : BaseDO
+{
+    /// <summary>TenantDO.PACKAGE_ID_SYSTEM：系统租户的套餐编号，不对应套餐行。</summary>
+    public const long PackageIdSystem = 0;
+
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public int Status { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? Remark { get; set; }
+
+    public string MenuIds { get; set; } = "";
+}
+
+/// <summary>
 /// OAuth2 客户端 system_oauth2_client（没有 tenant_id 列）。
 /// </summary>
 [SugarTable("system_oauth2_client")]
@@ -144,6 +166,22 @@ internal sealed class OAuth2RefreshTokenDO : TenantBaseDO
 }
 
 /// <summary>
+/// 授权码 system_oauth2_code（带租户）。本阶段只在吊销管理员令牌时按用户删除，只映射用到的列。
+/// </summary>
+[SugarTable("system_oauth2_code")]
+internal sealed class OAuth2CodeDO : TenantBaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public long UserId { get; set; }
+
+    public int UserType { get; set; }
+
+    public string Code { get; set; } = "";
+}
+
+/// <summary>
 /// 角色 system_role（带租户）。
 /// </summary>
 [SugarTable("system_role")]
@@ -171,7 +209,8 @@ internal sealed class RoleDO : TenantBaseDO
 }
 
 /// <summary>
-/// 菜单 system_menu（Java @TenantIgnore 的 MenuDO：表本身没有 tenant_id 列）。
+/// 菜单 system_menu（Java @TenantIgnore 的 MenuDO：表本身没有 tenant_id 列）。permission、visible、keep_alive、always_show
+/// 在库里非空且有默认值；属性可空只为插入时照 MyBatis-Plus 跳过请求里为 null 的字段，取列默认值。
 /// </summary>
 [SugarTable("system_menu")]
 internal sealed class MenuDO : BaseDO
@@ -181,7 +220,8 @@ internal sealed class MenuDO : BaseDO
 
     public string Name { get; set; } = "";
 
-    public string Permission { get; set; } = "";
+    [SugarColumn(IsNullable = true)]
+    public string? Permission { get; set; }
 
     public int Type { get; set; }
 
@@ -203,11 +243,11 @@ internal sealed class MenuDO : BaseDO
 
     public int Status { get; set; }
 
-    public bool Visible { get; set; }
+    public bool? Visible { get; set; }
 
-    public bool KeepAlive { get; set; }
+    public bool? KeepAlive { get; set; }
 
-    public bool AlwaysShow { get; set; }
+    public bool? AlwaysShow { get; set; }
 }
 
 /// <summary>
@@ -262,4 +302,42 @@ internal sealed class LoginLogDO : TenantBaseDO
     public string UserIp { get; set; } = "";
 
     public string UserAgent { get; set; } = "";
+}
+
+/// <summary>
+/// 操作日志 system_operate_log（带租户）。success 列不在 Java OperateLogDO 里，取列默认值。
+/// </summary>
+[SugarTable("system_operate_log")]
+internal sealed class OperateLogDO : TenantBaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public string TraceId { get; set; } = "";
+
+    public long UserId { get; set; }
+
+    public int UserType { get; set; }
+
+    public string Type { get; set; } = "";
+
+    public string SubType { get; set; } = "";
+
+    public long BizId { get; set; }
+
+    public string Action { get; set; } = "";
+
+    public string Extra { get; set; } = "";
+
+    [SugarColumn(IsNullable = true)]
+    public string? RequestMethod { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? RequestUrl { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? UserIp { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? UserAgent { get; set; }
 }

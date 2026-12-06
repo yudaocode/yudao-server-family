@@ -19,6 +19,8 @@ public static class ApiResponses
 
     public static async Task WriteAsync<T>(HttpContext context, CommonResult<T> result)
     {
+        // 进入 DispatcherServlet 之后（GlobalExceptionHandler 的结果）才记入访问日志；过滤器直接写出的不记
+        ApiLogState.RecordResult(context, result.Code, result.Msg);
         var options = context.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
         context.Response.StatusCode = StatusCodes.Status200OK;
         context.Response.ContentType = "application/json";

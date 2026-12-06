@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc.Formatters;
 using Microsoft.Net.Http.Headers;
 using Yudao.Framework.Common;
+using Yudao.Framework.Time;
 using Yudao.Framework.Web.Json;
 
 namespace Yudao.Framework.Web;
@@ -16,8 +17,11 @@ internal sealed class JavaJsonInputFormatter : InputFormatter, IInputFormatterEx
     /// </summary>
     internal const int MaxBodyBytes = 32 * 1024 * 1024;
 
-    public JavaJsonInputFormatter()
+    private readonly AppClock _clock;
+
+    public JavaJsonInputFormatter(AppClock clock)
     {
+        _clock = clock;
         SupportedMediaTypes.Add("application/json");
     }
 
@@ -52,7 +56,7 @@ internal sealed class JavaJsonInputFormatter : InputFormatter, IInputFormatterEx
             }
             await buffer.WriteAsync(chunk.AsMemory(0, read), context.HttpContext.RequestAborted).ConfigureAwait(false);
         }
-        var model = JavaJsonBody.Read(context.ModelType, buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        var model = JavaJsonBody.Read(context.ModelType, buffer.GetBuffer().AsSpan(0, (int)buffer.Length), _clock.TimeZone);
         return await InputFormatterResult.SuccessAsync(model).ConfigureAwait(false);
     }
 

@@ -1,0 +1,195 @@
+using SqlSugar;
+using Yudao.Framework.Db;
+
+namespace Yudao.Module.Infra.Dal;
+
+/// <summary>
+/// 参数配置 infra_config（Java @TenantIgnore 的 ConfigDO：表没有 tenant_id 列）。
+/// </summary>
+[SugarTable("infra_config")]
+internal sealed class ConfigDO : BaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public string Category { get; set; } = "";
+
+    public int Type { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public string ConfigKey { get; set; } = "";
+
+    public string Value { get; set; } = "";
+
+    public bool Visible { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? Remark { get; set; }
+}
+
+/// <summary>
+/// 文件配置 infra_file_config（Java @TenantIgnore 的 FileConfigDO：表没有 tenant_id 列）。config 是带 <c>@class</c> 的配置 JSON，
+/// 读出时由 FileClientConfigs 解析（对应 FileClientConfigTypeHandler）。
+/// </summary>
+[SugarTable("infra_file_config")]
+internal sealed class FileConfigDO : BaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public int Storage { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? Remark { get; set; }
+
+    public bool Master { get; set; }
+
+    public string Config { get; set; } = "";
+}
+
+/// <summary>
+/// 文件 infra_file（Java @TenantIgnore 的 FileDO）。
+/// </summary>
+[SugarTable("infra_file")]
+internal sealed class FileDO : BaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public long? ConfigId { get; set; }
+
+    public string? Name { get; set; }
+
+    public string Path { get; set; } = "";
+
+    public string Url { get; set; } = "";
+
+    public string? Type { get; set; }
+
+    public long? Size { get; set; }
+}
+
+/// <summary>
+/// 文件内容 infra_file_content（Java @TenantIgnore 的 FileContentDO，DB 存储器写入）。
+/// </summary>
+[SugarTable("infra_file_content")]
+internal sealed class FileContentDO : BaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public long ConfigId { get; set; }
+
+    public string Path { get; set; } = "";
+
+    public byte[] Content { get; set; } = [];
+}
+
+/// <summary>
+/// API 访问日志 infra_api_access_log（Java ApiAccessLogDO，按租户）。为 null 的列插入时不写，取列默认值。
+/// </summary>
+[SugarTable("infra_api_access_log")]
+internal sealed class ApiAccessLogDO : TenantBaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public string TraceId { get; set; } = "";
+
+    public long UserId { get; set; }
+
+    public int UserType { get; set; }
+
+    public string ApplicationName { get; set; } = "";
+
+    public string RequestMethod { get; set; } = "";
+
+    public string RequestUrl { get; set; } = "";
+
+    [SugarColumn(IsNullable = true)]
+    public string? RequestParams { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? ResponseBody { get; set; }
+
+    public string UserIp { get; set; } = "";
+
+    public string UserAgent { get; set; } = "";
+
+    [SugarColumn(IsNullable = true)]
+    public string? OperateModule { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? OperateName { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public int? OperateType { get; set; }
+
+    public DateTime BeginTime { get; set; }
+
+    public DateTime EndTime { get; set; }
+
+    public int Duration { get; set; }
+
+    public int ResultCode { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? ResultMsg { get; set; }
+}
+
+/// <summary>
+/// API 错误日志 infra_api_error_log（Java ApiErrorLogDO，按租户）。
+/// </summary>
+[SugarTable("infra_api_error_log")]
+internal sealed class ApiErrorLogDO : TenantBaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public string TraceId { get; set; } = "";
+
+    public long UserId { get; set; }
+
+    public int UserType { get; set; }
+
+    public string ApplicationName { get; set; } = "";
+
+    public string RequestMethod { get; set; } = "";
+
+    public string RequestUrl { get; set; } = "";
+
+    public string RequestParams { get; set; } = "";
+
+    public string UserIp { get; set; } = "";
+
+    public string UserAgent { get; set; } = "";
+
+    public DateTime ExceptionTime { get; set; }
+
+    public string ExceptionName { get; set; } = "";
+
+    public string ExceptionMessage { get; set; } = "";
+
+    public string ExceptionRootCauseMessage { get; set; } = "";
+
+    public string ExceptionStackTrace { get; set; } = "";
+
+    public string ExceptionClassName { get; set; } = "";
+
+    public string ExceptionFileName { get; set; } = "";
+
+    public string ExceptionMethodName { get; set; } = "";
+
+    public int ExceptionLineNumber { get; set; }
+
+    public int ProcessStatus { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public DateTime? ProcessTime { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public long? ProcessUserId { get; set; }
+}

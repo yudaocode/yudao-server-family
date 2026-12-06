@@ -9,6 +9,8 @@ import json
 import os
 import secrets
 import subprocess
+import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -106,6 +108,25 @@ def run_sql(sql):
         input_bytes=sql.encode("utf-8"), extra_env={"MYSQL_PWD": env("E2E_DB_PASSWORD")},
     )
     return [line.split("\t") for line in output.splitlines()]
+
+
+def hold_sql(sql):
+    """在后台 MySQL 会话执行（含 DO SLEEP 的）事务，等它拿到锁后返回线程。
+
+    在第一个 DO SLEEP 之前取一把命名锁作为「已持锁」的信号（IS_USED_LOCK 不需要额外权限），
+    机器繁忙时 docker exec 启动慢，固定等待不够。要先持有的行锁须写在第一个 DO SLEEP 之前。
+    """
+    name = "e2e_hold_" + secrets.token_hex(6)
+    assert "DO SLEEP(" in sql
+    sql = sql.replace("DO SLEEP(", f"DO GET_LOCK('{name}', 0); DO SLEEP(", 1)
+    thread = threading.Thread(target=run_sql, args=(sql,))
+    thread.start()
+    deadline = time.monotonic() + 30
+    while run_sql(f"SELECT IS_USED_LOCK('{name}') IS NOT NULL;") != [["1"]]:
+        if time.monotonic() > deadline or not thread.is_alive():
+            raise AssertionError("后台会话没有拿到锁")
+        time.sleep(0.05)
+    return thread
 
 
 def _redis_cli(*args):

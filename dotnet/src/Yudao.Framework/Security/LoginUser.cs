@@ -68,4 +68,7 @@ public interface ISecurityBackend
 
     /// <summary>校验租户存在、启用且未过期（TenantFrameworkService#validTenant），不通过抛业务异常。</summary>
     Task ValidTenantAsync(long tenantId, CancellationToken cancellationToken);
+
+    /// <summary>用户在租户内的部门数据权限（PermissionCommonApi#getDeptDataPermissionResp）。</summary>
+    Task<DataPermission.DeptDataPermissionResp> GetDeptDataPermissionAsync(long tenantId, long userId, CancellationToken cancellationToken);
 }

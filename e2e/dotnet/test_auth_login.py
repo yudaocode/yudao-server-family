@@ -211,6 +211,36 @@ class AuthLoginTest(unittest.TestCase):
         self.assertEqual(login(root["username"], root["password"], headers=tenant_headers(create_tenant(
             "e2e-empty-" + suffix)))["code"], 1002000000)
 
+    def test_login_log_page_and_detail(self):
+        # LoginLogController / LoginLogMapper#selectPage：账号模糊、status 成功 / 失败、按编号倒序，按租户隔离
+        suffix = secrets.token_hex(3)
+        tenant = create_tenant("e2e-loginlog-" + suffix)
+        username = "e2ell" + suffix
+        create_admin(tenant, username, "pass1234")
+        token = login(username, "pass1234", headers=tenant_headers(tenant))["data"]["accessToken"]
+        self.assertEqual(login(username, "wrong123", headers=tenant_headers(tenant))["code"], 1002000000)
+        path = f"/admin-api/system/login-log/page?pageNo=1&pageSize=10&username={username[:8]}"
+        page = request("GET", path, headers=bearer(token, tenant))
+        self.assertEqual(page["code"], 0, page)
+        self.assertEqual(page["data"]["total"], 2)
+        self.assertEqual([(row["logType"], row["result"], row["username"]) for row in page["data"]["list"]],
+                         [(100, 10, username), (100, 0, username)])
+        ids = [row["id"] for row in page["data"]["list"]]
+        self.assertGreater(ids[0], ids[1])
+        for status, expected in (("true", [ids[1]]), ("false", [ids[0]])):
+            listed = request("GET", path + "&status=" + status, headers=bearer(token, tenant))["data"]["list"]
+            self.assertEqual([row["id"] for row in listed], expected)
+        detail = request("GET", f"/admin-api/system/login-log/get?id={ids[1]}", headers=bearer(token, tenant))["data"]
+        self.assertEqual(sorted(detail), ["createTime", "id", "logType", "result", "traceId", "userAgent", "userId",
+                                          "userIp", "userType", "username"])
+        self.assertEqual((detail["userType"], detail["traceId"]), (2, ""))
+        self.assertIsInstance(detail["createTime"], int)
+        # 根租户看不到这个租户的登录日志
+        root_token = login()["data"]["accessToken"]
+        self.assertEqual(request("GET", path, headers=bearer(root_token))["data"], {"list": [], "total": 0})
+        self.assertEqual(request("GET", f"/admin-api/system/login-log/get?id={ids[1]}", headers=bearer(root_token)),
+                         {"code": 0, "msg": "", "data": None})
+
     def test_request_validation(self):
         cases = [
             ({"username": "", "password": "admin123"}, "请求参数不正确:登录账号不能为空"),

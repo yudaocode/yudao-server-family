@@ -24,6 +24,9 @@ internal sealed class RequestSecurityState
     /// <summary>当前接口是否 @TenantIgnore。</summary>
     public bool TenantIgnore { get; set; }
 
+    /// <summary>本次请求已算出的数据范围（Java 缓存在 LoginUser 的 context 里）。</summary>
+    public DataPermission.DataPermissionScope? DataScope { get; set; }
+
     public static RequestSecurityState Of(HttpContext context)
     {
         if (context.Items.TryGetValue(Key, out var value) && value is RequestSecurityState state)
@@ -73,6 +76,49 @@ public static class HttpContextExtensions
         return state.TenantId is { } id ? TenantScope.Of(id) : throw TenantMissing;
     }
 
+    /// <summary>当前登录用户编号（写 creator、updater 用），匿名时为 null。</summary>
+    public static long? GetLoginUserId(this HttpContext context) => context.GetLoginUser()?.Id;
+
+    /// <summary>
+    /// 当前请求的部门数据范围，对应 Java DeptDataPermissionRule#getExpression：未登录、非管理员时规则不生效；正在访问其它租户
+    /// （visit-tenant-id）时跳过（skipPermissionCheck）；其余按当前租户查询登录用户的部门数据权限，同一请求只查一次。
+    /// </summary>
+    public static async Task<DataPermission.DataPermissionScope> GetDataScopeAsync(this HttpContext context)
+    {
+        var state = RequestSecurityState.Of(context);
+        if (state.DataScope is { } cached)
+        {
+            return cached;
+        }
+        var user = state.User;
+        DataPermission.DataPermissionScope scope;
+        if (user is null)
+        {
+            scope = DataPermission.DataPermissionScope.Ignore("未登录，数据权限规则不生效");
+        }
+        else if (user.UserType != SecurityConstants.UserTypeAdmin)
+        {
+            scope = DataPermission.DataPermissionScope.Ignore("非管理员，数据权限规则不生效");
+        }
+        else if (user.IsVisiting)
+        {
+            scope = DataPermission.DataPermissionScope.Ignore("跨租户访问 skipPermissionCheck");
+        }
+        else if (state.TenantId is not { } tenantId)
+        {
+            scope = DataPermission.DataPermissionScope.Ignore("没有租户上下文");
+        }
+        else
+        {
+            var backend = context.RequestServices.GetService(typeof(ISecurityBackend)) as ISecurityBackend
+                ?? throw new InvalidOperationException("没有注册 ISecurityBackend");
+            var permission = await backend.GetDeptDataPermissionAsync(tenantId, user.Id, context.RequestAborted).ConfigureAwait(false);
+            scope = DataPermission.DataPermissionScope.Of(user.Id, permission);
+        }
+        state.DataScope = scope;
+        return scope;
+    }
+
     /// <summary>
     /// 对应 Hutool ServletUtil#getClientIP：依次读代理头，取第一个非 unknown 的地址，最后用连接地址。
     /// </summary>
@@ -105,6 +151,16 @@ public static class HttpContextExtensions
 
     /// <summary>请求的 User-Agent，没有时为空串。</summary>
     public static string GetUserAgent(this HttpContext context) => context.Request.Headers.UserAgent.ToString();
+
+    /// <summary>
+    /// 操作日志的操作人与请求信息（LogRecordServiceImpl#fillUserFields、fillRequestFields：请求地址取 getRequestURI，不含查询串）。
+    /// </summary>
+    public static OperateLog.OperateLogRequest GetOperateLogRequest(this HttpContext context)
+    {
+        var user = context.GetLoginUser();
+        return new OperateLog.OperateLogRequest(user?.Id, user?.UserType ?? 0, context.Request.Method,
+            context.Request.PathBase.Add(context.Request.Path).ToUriComponent(), context.GetClientIp(), context.GetUserAgent());
+    }
 
     /// <summary>
     /// 对应 Java SecurityFrameworkUtils#obtainAuthorization：先取 Authorization 请求头，为空再取 token 参数（查询串、表单体）；

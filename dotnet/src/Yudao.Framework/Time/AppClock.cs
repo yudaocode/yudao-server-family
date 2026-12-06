@@ -25,6 +25,9 @@ public sealed class AppClock
         return DateTime.SpecifyKind(local.AddTicks(-(local.Ticks % TimeSpan.TicksPerMillisecond)), DateTimeKind.Unspecified);
     }
 
+    /// <summary>当前的毫秒时间戳（System.currentTimeMillis）。</summary>
+    public long NowMillis() => _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+
     /// <summary>
     /// 配置时区的墙上时间转毫秒时间戳（Jackson 输出 LocalDateTime 的方式）。
     /// </summary>

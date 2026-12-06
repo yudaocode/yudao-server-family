@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Yudao.Module.Infra</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Yudao.Framework\Yudao.Framework.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Yudao.UnitTests" />
+    <InternalsVisibleTo Include="Yudao.IntegrationTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- FileConfigServiceImpl#testFileConfig 上传的测试图片（MIT，见 File/LICENSE-erweima.txt） -->
+    <EmbeddedResource Include="File\erweima.jpg" LogicalName="Yudao.Module.Infra.File.erweima.jpg" />
+    <None Include="File\LICENSE-erweima.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 文件类型识别：Apache Tika 3.3.1 tika-core 的 tika-mimetypes.xml，原样内嵌（见 File/FileType/NOTICE） -->
+    <EmbeddedResource Include="File\FileType\tika-mimetypes.xml" LogicalName="Yudao.Module.Infra.File.FileType.tika-mimetypes.xml" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,131 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
+using Yudao.Framework.Common;
+using Yudao.Framework.Security;
+using Yudao.Framework.Tenant;
+using Yudao.Framework.Web;
+
+namespace Yudao.Module.Infra.File;
+
+[ApiController]
+[Route("admin-api/infra/file")]
+public sealed partial class FileController(IFileService fileService, ILogger<FileController> logger) : ControllerBase
+{
+    /// <summary>
+    /// FileController#uploadFile：FileUploadReqVO 按表单绑定（file 必填，directory 须是合法目录，多个值逗号连接）。multipart 里有多个
+    /// file 部件时取第一个。上传是写入链，不接收请求取消信号。
+    /// </summary>
+    [HttpPost("upload")]
+    public async Task<CommonResult<string>> UploadFileAsync()
+    {
+        IFormFile? file = null;
+        if (Request.HasFormContentType)
+        {
+            var form = await Request.ReadFormAsync(HttpContext.RequestAborted);
+            file = form.Files.FirstOrDefault(item => item.Name == "file");
+        }
+        var directories = await ServletParameters.GetAllAsync(HttpContext, "directory");
+        var directory = directories.Count == 0 ? null : string.Join(",", directories);
+        if (file is null)
+        {
+            throw ServiceException.InvalidParam("文件附件不能为空");
+        }
+        if (!FilePaths.IsDirectoryValid(directory))
+        {
+            throw ServiceException.InvalidParam("文件目录不正确");
+        }
+        var content = file.OpenReadStream();
+        await using (content)
+        {
+            return CommonResult.Success(await fileService.CreateFileAsync(HttpContext.GetLoginUserId(),
+                new FileUpload(file.FileName, file.Length, content), directory, CancellationToken.None));
+        }
+    }
+
+    [HttpGet("presigned-url")]
+    public async Task<CommonResult<FilePresignedUrlRespVO>> GetFilePresignedUrlAsync([RequestParam("name")] string name,
+        [RequestParam("directory", Required = false)] string? directory) =>
+        CommonResult.Success(await fileService.PresignPutUrlAsync(name, directory));
+
+    [HttpPost("create")]
+    public async Task<CommonResult<long>> CreateFileAsync([FromBody] FileCreateReqVO createReqVO) =>
+        CommonResult.Success(await fileService.CreateFileRecordAsync(HttpContext.GetLoginUserId(), createReqVO));
+
+    [HttpGet("get")]
+    [PreAuthorize("infra:file:query")]
+    public async Task<CommonResult<FileRespVO>> GetFileAsync([RequestParam("id")] long id) =>
+        CommonResult.Success(await fileService.GetFileAsync(id));
+
+    [HttpDelete("delete")]
+    [PreAuthorize("infra:file:delete")]
+    public async Task<CommonResult<bool>> DeleteFileAsync([RequestParam("id")] long id)
+    {
+        await fileService.DeleteFileAsync(HttpContext.GetLoginUserId(), id, CancellationToken.None);
+        return CommonResult.Success(true);
+    }
+
+    [HttpDelete("delete-list")]
+    [PreAuthorize("infra:file:delete")]
+    public async Task<CommonResult<bool>> DeleteFileListAsync([RequestParam("ids")] LongList ids)
+    {
+        await fileService.DeleteFileListAsync(HttpContext.GetLoginUserId(), ids, CancellationToken.None);
+        return CommonResult.Success(true);
+    }
+
+    /// <summary>
+    /// FileController#getFileContent：免登录、忽略租户（@PermitAll、@TenantIgnore），另由 Infra SecurityConfiguration 按路径
+    /// <c>/admin-api/infra/file/*/get/**</c> 放行、不限方法，匿名 HEAD 同样可下载。路径取原始请求 URI（不含查询串）里第一个
+    /// <c>/get/</c> 之后的部分，按 HttpUtils#decodeUrlPath 解码（<c>+</c> 保持字面）；路径为空或解码失败按系统异常，路径不合法返回
+    /// 「文件路径不正确」，文件不存在返回 HTTP 404、空响应体，否则按 FileTypeUtils#writeAttachment 流式输出。
+    /// </summary>
+    [HttpGet("{configId}/get/{**path}")]
+    [PermitAll]
+    [PathPermitAll]
+    [TenantIgnore]
+    public async Task GetFileContentAsync([FromRoute(Name = "configId")] string configIdText)
+    {
+        if (!SpringConversion.TryConvertInteger(configIdText, 64, out var parsed, out var trimmed) || parsed is not { } configId)
+        {
+            throw SpringConversion.ParamMismatch("configId", "java.lang.String", "java.lang.Long", SpringConversion.NumberError(trimmed));
+        }
+        var requestUri = HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget;
+        if (string.IsNullOrEmpty(requestUri))
+        {
+            // Kestrel 总是给出原始请求目标；TestServer 等宿主给空串，按已解码的路径重新编码（%2F 等会先被解码）
+            requestUri = Request.PathBase.ToUriComponent() + Request.Path.ToUriComponent();
+        }
+        var question = requestUri.IndexOf('?', StringComparison.Ordinal);
+        if (question >= 0)
+        {
+            requestUri = requestUri[..question];
+        }
+        var get = requestUri.IndexOf("/get/", StringComparison.Ordinal);
+        var rawPath = get < 0 ? "" : requestUri[(get + "/get/".Length)..];
+        if (rawPath.Length == 0)
+        {
+            throw new ArgumentException("结尾的 path 路径必须传递");
+        }
+        var path = FilePaths.DecodeUrlPath(rawPath);
+        var download = await fileService.OpenFileAsync(configId, path, HttpContext.RequestAborted);
+        if (download.Content is not { } content)
+        {
+            LogFileNotFound(logger, configId, path);
+            Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+        await using (content)
+        {
+            await FileAttachments.WriteAsync(Response, download.Filename, content, logger, HttpContext.RequestAborted);
+        }
+    }
+
+    [HttpGet("page")]
+    [PreAuthorize("infra:file:query")]
+    public async Task<CommonResult<PageResult<FileRespVO>>> GetFilePageAsync([FromQueryObject] FilePageReqVO pageVO) =>
+        CommonResult.Success(await fileService.GetFilePageAsync(pageVO));
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "文件不存在 configId={ConfigId} path={Path}")]
+    private static partial void LogFileNotFound(ILogger logger, long configId, string path);
+}

@@ -1,0 +1,55 @@
+using Microsoft.AspNetCore.Mvc;
+using Yudao.Framework.Common;
+using Yudao.Framework.Security;
+using Yudao.Framework.Web;
+
+namespace Yudao.Module.Infra.Config;
+
+[ApiController]
+[Route("admin-api/infra/config")]
+public sealed class ConfigController(IConfigService configService) : ControllerBase
+{
+    [HttpPost("create")]
+    [PreAuthorize("infra:config:create")]
+    public async Task<CommonResult<long>> CreateConfigAsync([FromBody] ConfigSaveReqVO createReqVO) =>
+        CommonResult.Success(await configService.CreateConfigAsync(HttpContext.GetLoginUserId(), createReqVO));
+
+    [HttpPut("update")]
+    [PreAuthorize("infra:config:update")]
+    public async Task<CommonResult<bool>> UpdateConfigAsync([FromBody] ConfigSaveReqVO updateReqVO)
+    {
+        await configService.UpdateConfigAsync(HttpContext.GetLoginUserId(), updateReqVO);
+        return CommonResult.Success(true);
+    }
+
+    [HttpDelete("delete")]
+    [PreAuthorize("infra:config:delete")]
+    public async Task<CommonResult<bool>> DeleteConfigAsync([RequestParam("id")] long id)
+    {
+        await configService.DeleteConfigAsync(HttpContext.GetLoginUserId(), id);
+        return CommonResult.Success(true);
+    }
+
+    [HttpDelete("delete-list")]
+    [PreAuthorize("infra:config:delete")]
+    public async Task<CommonResult<bool>> DeleteConfigListAsync([RequestParam("ids")] LongList ids)
+    {
+        await configService.DeleteConfigListAsync(HttpContext.GetLoginUserId(), ids);
+        return CommonResult.Success(true);
+    }
+
+    [HttpGet("get")]
+    [PreAuthorize("infra:config:query")]
+    public async Task<CommonResult<ConfigRespVO?>> GetConfigAsync([RequestParam("id")] long id) =>
+        CommonResult.Success<ConfigRespVO?>(await configService.GetConfigAsync(id));
+
+    /// <summary>不可见的配置不返回给前端；只要求登录。</summary>
+    [HttpGet("get-value-by-key")]
+    public async Task<CommonResult<string?>> GetConfigKeyAsync([RequestParam("key")] string key) =>
+        CommonResult.Success<string?>(await configService.GetConfigValueByKeyAsync(key));
+
+    [HttpGet("page")]
+    [PreAuthorize("infra:config:query")]
+    public async Task<CommonResult<PageResult<ConfigRespVO>>> GetConfigPageAsync([FromQueryObject] ConfigPageReqVO pageReqVO) =>
+        CommonResult.Success(await configService.GetConfigPageAsync(pageReqVO));
+}

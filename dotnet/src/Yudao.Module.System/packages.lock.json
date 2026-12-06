@@ -211,6 +211,12 @@
           "StackExchange.Redis": "[3.5.0, )"
         }
       },
+      "yudao.module.infra": {
+        "type": "Project",
+        "dependencies": {
+          "Yudao.Framework": "[1.0.0, )"
+        }
+      },
       "BCrypt.Net-Next": {
         "type": "CentralTransitive",
         "requested": "[4.2.1, )",

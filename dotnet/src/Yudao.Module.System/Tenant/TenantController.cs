@@ -10,7 +10,7 @@ namespace Yudao.Module.System.Tenant;
 
 [ApiController]
 [Route("admin-api/system/tenant")]
-public sealed class TenantController(ITenantService tenantService) : ControllerBase
+public sealed class TenantController(ITenantService tenantService, ITenantManageService manageService) : ControllerBase
 {
     private static readonly PatternAttribute WebsitePattern = new(@"^[a-zA-Z0-9.-]+(:\d{1,5})?$", "网站域名格式不正确");
 
@@ -54,4 +54,43 @@ public sealed class TenantController(ITenantService tenantService) : ControllerB
         var tenant = await tenantService.GetEnabledTenantByWebsiteAsync(website, HttpContext.RequestAborted);
         return CommonResult.Success<TenantRespVO?>(tenant);
     }
+
+    [HttpPost("create")]
+    [PreAuthorize("system:tenant:create")]
+    public async Task<CommonResult<long>> CreateTenantAsync([FromBody] TenantSaveReqVO createReqVO) =>
+        CommonResult.Success(await manageService.CreateTenantAsync(HttpContext.GetOperateLogRequest(), createReqVO));
+
+    [HttpPut("update")]
+    [PreAuthorize("system:tenant:update")]
+    public async Task<CommonResult<bool>> UpdateTenantAsync([FromBody] TenantSaveReqVO updateReqVO)
+    {
+        await manageService.UpdateTenantAsync(HttpContext.GetLoginUserId(), updateReqVO);
+        return CommonResult.Success(true);
+    }
+
+    [HttpDelete("delete")]
+    [PreAuthorize("system:tenant:delete")]
+    public async Task<CommonResult<bool>> DeleteTenantAsync([RequestParam("id")] long id)
+    {
+        await manageService.DeleteTenantAsync(HttpContext.GetLoginUserId(), id);
+        return CommonResult.Success(true);
+    }
+
+    [HttpDelete("delete-list")]
+    [PreAuthorize("system:tenant:delete")]
+    public async Task<CommonResult<bool>> DeleteTenantListAsync([RequestParam("ids")] LongList ids)
+    {
+        await manageService.DeleteTenantListAsync(HttpContext.GetLoginUserId(), ids);
+        return CommonResult.Success(true);
+    }
+
+    [HttpGet("get")]
+    [PreAuthorize("system:tenant:query")]
+    public async Task<CommonResult<TenantRespVO?>> GetTenantAsync([RequestParam("id")] long id) =>
+        CommonResult.Success<TenantRespVO?>(await manageService.GetTenantAsync(id));
+
+    [HttpGet("page")]
+    [PreAuthorize("system:tenant:query")]
+    public async Task<CommonResult<PageResult<TenantRespVO>>> GetTenantPageAsync([FromQueryObject] TenantPageReqVO pageVO) =>
+        CommonResult.Success(await manageService.GetTenantPageAsync(pageVO));
 }

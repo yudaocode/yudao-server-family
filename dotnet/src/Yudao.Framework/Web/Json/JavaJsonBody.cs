@@ -20,17 +20,22 @@ namespace Yudao.Framework.Web.Json;
 /// 「请求参数类型错误:去空白后的原值」。布尔、对象、数组报「请求参数类型错误:字段」。</item>
 /// <item>Boolean：布尔；JSON 整数非 0 为 true；浮点报「请求参数类型错误:字段」；字符串 trim 后 true/True/TRUE、
 /// false/False/FALSE，空串与 "null" 为 null，其它报「请求参数类型错误:去空白后的原值」。</item>
+/// <item>LocalDateTime（<c>DateTime?</c>）：按 yudao TimestampLocalDateTimeDeserializer，规则见 <see cref="JavaLocalDateTime"/>。</item>
 /// <item>成员按文档顺序处理，第一个错误即返回、之后的输入不再看；同名成员最后一个生效；未知成员跳过；根对象之后的输入不解析。</item>
 /// <item>开头的 UTF-8 BOM 跳过。空请求体与 null：「请求参数类型错误: request body 缺失」；只有空白：「请求参数类型错误」；
 /// 根值不是对象：「请求参数类型错误」；语法错误抛 <see cref="JsonException"/>，按系统异常。</item>
 /// </list>
-/// 集合字段只接受 JSON 数组，含 null 成员时按系统异常拒绝（不保存 null 成员，见 dotnet/AGENTS.md「与 Java 的差异」）。
+/// 集合字段只接受 JSON 数组，含 null 成员时按系统异常拒绝（不保存 null 成员，见 dotnet/AGENTS.md「与 Java 的差异」）；
+/// 元素类型声明为可空（如 <c>List&lt;long?&gt;</c>）的字段保留 null 成员，由接口按 Java 对 null 成员的结果处理。
 /// </summary>
 public static class JavaJsonBody
 {
     private static readonly ConcurrentDictionary<Type, Dictionary<string, PropertyInfo>> Properties = new();
 
-    public static object Read(Type type, ReadOnlySpan<byte> body)
+    /// <param name="type">请求体 DTO 类型。</param>
+    /// <param name="body">请求体字节。</param>
+    /// <param name="timeZone">LocalDateTime 字段按它换算时间戳与带偏移的 ISO 时间；为 null 时请求体不能含 DateTime 字段。</param>
+    public static object Read(Type type, ReadOnlySpan<byte> body, TimeZoneInfo? timeZone = null)
     {
         if (body.IsEmpty)
         {
@@ -50,7 +55,7 @@ public static class JavaJsonBody
         {
             throw BodyMissing();
         }
-        return ReadObject(type, ref reader, "");
+        return ReadObject(type, ref reader, "", timeZone);
     }
 
     private static ServiceException BodyMissing() =>
@@ -68,7 +73,7 @@ public static class JavaJsonBody
         return true;
     }
 
-    private static object ReadObject(Type type, ref Utf8JsonReader reader, string prefix)
+    private static object ReadObject(Type type, ref Utf8JsonReader reader, string prefix, TimeZoneInfo? timeZone)
     {
         if (reader.TokenType != JsonTokenType.StartObject)
         {
@@ -92,7 +97,7 @@ public static class JavaJsonBody
                 continue;
             }
             var path = prefix.Length == 0 ? name : prefix + "." + name;
-            property.SetValue(target, ReadValue(property.PropertyType, ref reader, path));
+            property.SetValue(target, ReadValue(property.PropertyType, ref reader, path, timeZone));
         }
     }
 
@@ -112,7 +117,7 @@ public static class JavaJsonBody
         return result;
     }
 
-    private static object? ReadValue(Type type, ref Utf8JsonReader reader, string path)
+    private static object? ReadValue(Type type, ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone)
     {
         var underlying = Nullable.GetUnderlyingType(type);
         if (underlying is not null)
@@ -134,7 +139,11 @@ public static class JavaJsonBody
             {
                 return ReadBoolean(ref reader, path);
             }
-            return ReadValue(underlying, ref reader, path);
+            if (underlying == typeof(DateTime))
+            {
+                return ReadDateTime(ref reader, path, timeZone);
+            }
+            return ReadValue(underlying, ref reader, path, timeZone);
         }
         if (type == typeof(string))
         {
@@ -152,15 +161,41 @@ public static class JavaJsonBody
         {
             return ReadBoolean(ref reader, path) ?? false;
         }
+        if (type == typeof(JsonElement))
+        {
+            // Map<String, Object>（如 FileConfigSaveReqVO.config）：只接受 JSON 对象，取原样的 JSON 交给调用方按 Jackson 读成 Map
+            // 的规则处理（重复键取后一个）；字符串、数字、数组等按类型错误
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                throw ServiceException.TypeMismatch(path);
+            }
+            return JsonElement.ParseValue(ref reader);
+        }
         if (TryGetElementType(type, out var elementType))
         {
-            return ReadCollection(type, elementType, ref reader, path);
+            return ReadCollection(type, elementType, ref reader, path, timeZone);
         }
         if (type.IsClass && type.GetConstructor(Type.EmptyTypes) is not null)
         {
-            return reader.TokenType == JsonTokenType.Null ? null : ReadObject(type, ref reader, path);
+            return reader.TokenType == JsonTokenType.Null ? null : ReadObject(type, ref reader, path, timeZone);
         }
         throw new NotSupportedException($"请求体字段 {path} 的类型 {type} 还没有对照 Jackson 的转换规则");
+    }
+
+    /// <summary>
+    /// LocalDateTime 字段（声明为 <c>DateTime?</c>）：按 Jackson <c>p.getText()</c> 取文本交给 <see cref="JavaLocalDateTime"/>。
+    /// 字符串取原值、数字取原文；布尔、对象、数组的文本都解析失败，按系统异常。
+    /// </summary>
+    private static DateTime? ReadDateTime(ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone)
+    {
+        var zone = timeZone ?? throw new InvalidOperationException($"请求体字段 {path} 是 LocalDateTime，解析时未提供时区");
+        var text = reader.TokenType switch
+        {
+            JsonTokenType.String => reader.GetString(),
+            JsonTokenType.Number => Encoding.UTF8.GetString(reader.ValueSpan),
+            _ => throw new InvalidOperationException($"请求体字段 {path} 不是可解析的时间"),
+        };
+        return JavaLocalDateTime.Parse(text, zone, path);
     }
 
     /// <summary>
@@ -255,7 +290,7 @@ public static class JavaJsonBody
     /// <summary>
     /// 集合字段：只接受 JSON 数组（Jackson 默认不开 ACCEPT_SINGLE_VALUE_AS_ARRAY），元素按标量规则逐个转换，路径为「字段[下标]」。
     /// </summary>
-    private static object? ReadCollection(Type type, Type elementType, ref Utf8JsonReader reader, string path)
+    private static object? ReadCollection(Type type, Type elementType, ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone)
     {
         if (reader.TokenType == JsonTokenType.Null)
         {
@@ -271,7 +306,9 @@ public static class JavaJsonBody
             : typeof(List<>).MakeGenericType(elementType);
         var collection = Activator.CreateInstance(concrete)!;
         var add = concrete.GetMethod("Add")!;
-        var nullable = typeof(Nullable<>).MakeGenericType(elementType.IsValueType ? elementType : typeof(int));
+        // 元素类型本身可空（如 List<long?>）：保留 null 成员，由接口按 Java 的结果处理
+        var keepNull = Nullable.GetUnderlyingType(elementType) is not null;
+        var nullable = keepNull || !elementType.IsValueType ? elementType : typeof(Nullable<>).MakeGenericType(elementType);
         var index = 0;
         while (true)
         {
@@ -281,8 +318,8 @@ public static class JavaJsonBody
                 return collection;
             }
             var memberType = elementType.IsValueType ? nullable : elementType;
-            var value = ReadValue(memberType, ref reader, $"{path}[{index}]");
-            if (value is null)
+            var value = ReadValue(memberType, ref reader, $"{path}[{index}]", timeZone);
+            if (value is null && !keepNull)
             {
                 throw new InvalidOperationException($"集合字段 {path} 含 null 成员（.NET 不保存 null 成员）");
             }

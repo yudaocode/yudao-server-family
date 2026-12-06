@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Yudao.Framework\Yudao.Framework.csproj" />
+    <!-- 只用 Infra 的 Api 命名空间（WebSocketSenderApi、SseSenderApi），由 ArchitectureTests 守住 -->
+    <ProjectReference Include="..\Yudao.Module.Infra\Yudao.Module.Infra.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,113 @@
+using Xunit;
+using Yudao.Framework.Common;
+using Yudao.Framework.Web;
+
+namespace Yudao.UnitTests.Web;
+
+/// <summary>
+/// 查询对象的 <c>LocalDateTime[]</c>（<c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c>）绑定。期望值来自 Spring 6.2.19
+/// WebDataBinder + DefaultFormattingConversionService 的实测（参数按 ServletRequestParameterPropertyValues 的形态：
+/// 参数名排序，单值为 String、多值为 String[]），探针在本轮输出目录 spring-probe/DateArrayProbe.java。
+/// </summary>
+public class TimeRangeBindingTests
+{
+    private const string A = "2026-01-01 00:00:00";
+    private const string B = "2026-01-02 00:00:00";
+    private const string C = "2026-01-03 00:00:00";
+
+    private static readonly DateTime DayA = new(2026, 1, 1);
+    private static readonly DateTime DayB = new(2026, 1, 2);
+    private static readonly DateTime DayC = new(2026, 1, 3);
+
+    private static DateTime?[] R(DateTime? first, DateTime? second) => [first, second];
+
+    private static DateTime?[]? Bind(string[] plain, params (string Key, string Value)[] indexed) =>
+        QueryObjectBinder.BindTimeRange("createTime", plain, indexed.Select(pair => new KeyValuePair<string, string?>(pair.Key, pair.Value)));
+
+    private static string Invalid(Func<DateTime?[]?> bind) => Assert.Throws<ServiceException>(() => bind()).Message;
+
+    private const string WholePrefix = "请求参数不正确:Failed to convert property value of type ";
+
+    [Fact]
+    public void AbsentIsNull()
+    {
+        Assert.Null(Bind([]));
+        Assert.Null(Bind([], ("createTime[]", A)));
+    }
+
+    [Fact]
+    public void ValidThirdItemKeepsFirstTwo()
+    {
+        Assert.Equal(R(DayA, DayB), Bind([A, B, C]));
+        Assert.Equal(R(DayA, DayB), Bind([$"{A},{B},{C}"]));
+        Assert.Equal(R(DayA, DayB), Bind([], ("createTime[0]", A), ("createTime[1]", B), ("createTime[2]", C)));
+    }
+
+    [Fact]
+    public void RepeatedWithInvalidThirdReportsFirstFallbackFailure()
+    {
+        Assert.Equal(WholePrefix + "'java.lang.String[]' to required type 'java.time.LocalDateTime[]' for property 'createTime'; "
+                     + $"Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [{A}]",
+            Invalid(() => Bind([A, B, "bad"])));
+    }
+
+    [Fact]
+    public void CommaSeparatedWithInvalidThirdReportsWholeString()
+    {
+        Assert.Equal(WholePrefix + "'java.lang.String' to required type 'java.time.LocalDateTime[]' for property 'createTime'; "
+                     + $"Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [{A},{B},bad]",
+            Invalid(() => Bind([$"{A},{B},bad"])));
+        Assert.Equal(WholePrefix + "'java.lang.String' to required type 'java.time.LocalDateTime[]' for property 'createTime'; "
+                     + "Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [bad]",
+            Invalid(() => Bind(["bad"])));
+    }
+
+    [Fact]
+    public void IndexedInvalidReportsIndexedProperty()
+    {
+        Assert.Equal(WholePrefix + "'java.lang.String' to required type 'java.time.LocalDateTime' for property 'createTime[2]'; "
+                     + "Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [bad]",
+            Invalid(() => Bind([], ("createTime[0]", A), ("createTime[1]", B), ("createTime[2]", "bad"))));
+        // 参数名按字符串排序：createTime[10] 先于 createTime[2]
+        Assert.Contains("for property 'createTime[10]'", Invalid(() => Bind([], ("createTime[2]", "bad2"), ("createTime[10]", "bad10"))), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CommaItemsAreTrimmedButOtherFormsAreNot()
+    {
+        Assert.Equal(R(DayA, DayB), Bind([$"{A} , {B}"]));
+        Assert.Contains($"for value [ {A}]", Invalid(() => Bind([" " + A, B])), StringComparison.Ordinal);
+        Assert.Contains($"for property 'createTime[0]'", Invalid(() => Bind([], ("createTime[0]", " " + A))), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BlankItemsAreNull()
+    {
+        Assert.Equal(R(null, DayB), Bind(["", B]));
+        Assert.Equal(R(null, DayB), Bind([], ("createTime[0]", ""), ("createTime[1]", B)));
+    }
+
+    [Fact]
+    public void IsoFallbackIsAccepted()
+    {
+        Assert.Equal(R(DayA, null), Bind(["2026-01-01T00:00"]));
+    }
+
+    [Fact]
+    public void IndexedAutoGrowsAndOverridesPlain()
+    {
+        Assert.Equal(R(null, null), Bind([], ("createTime[2]", C)));
+        Assert.Equal(R(null, null), Bind([], ("createTime[255]", A)));
+        Assert.Equal(R(DayA, DayC), Bind([$"{A},{B}"], ("createTime[1]", C)));
+        Assert.Equal(R(DayC, null), Bind([], ("createTime['0']", C)));
+    }
+
+    [Theory]
+    [InlineData("createTime[256]")]
+    [InlineData("createTime[-1]")]
+    [InlineData("createTime[x]")]
+    public void InvalidIndexIsSystemError(string key)
+    {
+        Assert.Throws<InvalidOperationException>(() => Bind([], (key, A)));
+    }
+}

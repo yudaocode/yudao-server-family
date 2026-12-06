@@ -1,0 +1,57 @@
+using Microsoft.Extensions.DependencyInjection;
+using Yudao.Framework.ApiLog;
+using Yudao.Framework.Push.WebSocket;
+using Yudao.Module.Infra.Api;
+using Yudao.Module.Infra.Config;
+using Yudao.Module.Infra.File;
+using Yudao.Module.Infra.Logger;
+using Yudao.Module.Infra.WebSocket;
+
+namespace Yudao.Module.Infra;
+
+/// <summary>
+/// Infra 模块的服务注册与启动检查。Controller 由 Server 以 ApplicationPart 加入 MVC。
+/// </summary>
+public static class InfraModule
+{
+    /// <summary>
+    /// 本阶段用到的表与列，启动时只读检查。
+    /// </summary>
+    public static IReadOnlyDictionary<string, string[]> RequiredColumns { get; } = new Dictionary<string, string[]>
+    {
+        ["infra_config"] = ["id", "category", "type", "name", "config_key", "value", "visible", "remark",
+            "creator", "create_time", "updater", "update_time", "deleted"],
+        ["infra_api_access_log"] = ["id", "trace_id", "user_id", "user_type", "application_name", "request_method", "request_url",
+            "request_params", "response_body", "user_ip", "user_agent", "operate_module", "operate_name", "operate_type", "begin_time",
+            "end_time", "duration", "result_code", "result_msg", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["infra_api_error_log"] = ["id", "trace_id", "user_id", "user_type", "application_name", "request_method", "request_url",
+            "request_params", "user_ip", "user_agent", "exception_time", "exception_name", "exception_message",
+            "exception_root_cause_message", "exception_stack_trace", "exception_class_name", "exception_file_name",
+            "exception_method_name", "exception_line_number", "process_status", "process_time", "process_user_id",
+            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["infra_file_config"] = ["id", "name", "storage", "remark", "master", "config", "creator", "create_time", "updater", "update_time",
+            "deleted"],
+        ["infra_file"] = ["id", "config_id", "name", "path", "url", "type", "size", "creator", "create_time", "updater", "update_time",
+            "deleted"],
+        ["infra_file_content"] = ["id", "config_id", "path", "content", "creator", "create_time", "updater", "update_time", "deleted"],
+    };
+
+    public static IServiceCollection AddInfraModule(this IServiceCollection services)
+    {
+        services.AddSingleton<ConfigService>();
+        services.AddSingleton<IConfigService>(provider => provider.GetRequiredService<ConfigService>());
+        services.AddSingleton<ApiLogService>();
+        services.AddSingleton<IApiLogWriter>(provider => provider.GetRequiredService<ApiLogService>());
+        services.AddSingleton<IApiAccessLogService>(provider => provider.GetRequiredService<ApiLogService>());
+        services.AddSingleton<IApiErrorLogService>(provider => provider.GetRequiredService<ApiLogService>());
+        services.AddSingleton<FileClientFactory>();
+        services.AddSingleton<FileConfigService>();
+        services.AddSingleton<IFileConfigService>(provider => provider.GetRequiredService<FileConfigService>());
+        services.AddSingleton<FileService>();
+        services.AddSingleton<IFileService>(provider => provider.GetRequiredService<FileService>());
+        services.AddSingleton<IWebSocketSenderApi, WebSocketSenderApi>();
+        services.AddSingleton<ISseSenderApi, SseSenderApi>();
+        services.AddSingleton<IWebSocketMessageListener, DemoWebSocketMessageListener>();
+        return services;
+    }
+}

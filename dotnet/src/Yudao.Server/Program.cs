@@ -4,9 +4,11 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Yudao.Framework.Captcha;
 using Yudao.Framework.Db;
+using Yudao.Framework.Push;
 using Yudao.Framework.Redis;
 using Yudao.Framework.Time;
 using Yudao.Framework.Web;
+using Yudao.Module.Infra;
 using Yudao.Module.System;
 using Yudao.Module.System.Auth;
 using Yudao.Server;
@@ -37,20 +39,29 @@ builder.WebHost.ConfigureKestrel(options =>
 var clock = new AppClock(config.TimeZone);
 var dbFactory = new DbFactory(DbFactory.MySqlConnectionString(config.DatabaseUrl, config.DatabaseMaxOpenConns));
 await SchemaCheck.CheckColumnsAsync(dbFactory.Create(), SystemModule.RequiredColumns);
+await SchemaCheck.CheckColumnsAsync(dbFactory.Create(), InfraModule.RequiredColumns);
 var redis = await RedisConnections.ConnectAsync(config.RedisUrl);
 var captcha = CaptchaEngine.Create(config.CaptchaType, config.CaptchaWaterMark, new RedisCaptchaStore(redis), out var missingGlyphs);
 
 builder.Services.AddSingleton(dbFactory);
 builder.Services.AddSingleton(redis);
 builder.Services.AddSingleton(captcha);
-builder.Services.AddYudaoWeb(clock).AddApplicationPart(typeof(SystemModule).Assembly);
+builder.Services.AddYudaoWeb(clock).AddApplicationPart(typeof(SystemModule).Assembly).AddApplicationPart(typeof(InfraModule).Assembly);
 builder.Services.AddSystemModule(new CaptchaOptions(config.CaptchaEnable));
+builder.Services.AddInfraModule();
+builder.Services.AddYudaoApiLog(config.AccessLogEnable);
+builder.Services.AddYudaoPush(config.Sse);
 
 var app = builder.Build();
 var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Yudao.Server");
 #pragma warning disable CA1848, CA1873 // 启动时的几条日志不在热路径
 logger.LogInformation("时区 timeZone={TimeZone}", config.TimeZone.Id);
 logger.LogInformation("验证码 enable={Enable} type={Type}", config.CaptchaEnable, CaptchaTypes.ToJavaName(config.CaptchaType));
+logger.LogInformation("API 访问日志 enable={Enable}", config.AccessLogEnable);
+logger.LogInformation(
+    "SSE enable={Enable} heartbeatInterval={Heartbeat} emitterTimeout={EmitterTimeout} retryInterval={Retry} sendTimeout={SendTimeout} "
+    + "maxSendFailures={MaxSendFailures}", config.Sse.Enable, config.Sse.HeartbeatInterval, config.Sse.EmitterTimeout, config.Sse.RetryInterval, config.Sse.SendTimeout,
+    config.Sse.MaxSendFailures);
 if (missingGlyphs.Count > 0)
 {
     logger.LogWarning("验证码水印含内置字体没有的字符，这些字符不会显示 missing={Missing}", new string([.. missingGlyphs]));

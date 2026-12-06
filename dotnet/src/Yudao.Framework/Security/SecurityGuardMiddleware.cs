@@ -30,6 +30,7 @@ internal sealed partial class SecurityGuardMiddleware(
     private static readonly string[] IgnoreVisitPrefixes = ["/admin-api/system/user/profile", "/admin-api/system/auth"];
 
     private IReadOnlyList<string>? _tenantIgnorePatterns;
+    private IReadOnlyList<string>? _pathPermitAllPatterns;
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -49,14 +50,27 @@ internal sealed partial class SecurityGuardMiddleware(
             await HandleUnmatchedAsync(context, state, path, !methodNotAllowed).ConfigureAwait(false);
             return;
         }
-        var permitAll = endpoint.Metadata.GetMetadata<PermitAllAttribute>() is not null;
+        var permitAll = (endpoint.Metadata.GetMetadata<PermitAllAttribute>() is not null && !HttpMethods.IsHead(context.Request.Method))
+            || endpoint.Metadata.GetMetadata<PathPermitAllAttribute>() is not null;
         if (!permitAll && state.User is null)
         {
             await context.ChallengeAsync(TokenAuthenticationHandler.SchemeName).ConfigureAwait(false);
             return;
         }
+        if (endpoint.Metadata.GetMetadata<NonApiEndpointAttribute>() is { } nonApi)
+        {
+            ApiLogState.EnterDispatcher(context, endpoint);
+            if (nonApi.VisitTenant && state.User is not null)
+            {
+                await VisitTenantAsync(context, state, path).ConfigureAwait(false);
+            }
+            await next(context).ConfigureAwait(false);
+            return;
+        }
         var tenantIgnore = endpoint.Metadata.GetMetadata<TenantIgnoreAttribute>() is not null;
         await CheckTenantAsync(context, state, tenantIgnore, path).ConfigureAwait(false);
+        // 过滤器阶段到此为止：之后切换租户（拦截器）与 Action 的异常由 GlobalExceptionHandler 处理
+        ApiLogState.EnterDispatcher(context, endpoint);
         if (state.User is not null)
         {
             await VisitTenantAsync(context, state, path).ConfigureAwait(false);
@@ -70,7 +84,7 @@ internal sealed partial class SecurityGuardMiddleware(
     /// </summary>
     private async Task HandleUnmatchedAsync(HttpContext context, RequestSecurityState state, string path, bool notFound)
     {
-        if (state.User is null)
+        if (state.User is null && !(!notFound && IsPathPermitAll(path)))
         {
             await context.ChallengeAsync(TokenAuthenticationHandler.SchemeName).ConfigureAwait(false);
             return;
@@ -79,6 +93,8 @@ internal sealed partial class SecurityGuardMiddleware(
         {
             await CheckTenantAsync(context, state, IsTenantIgnorePath(path), path).ConfigureAwait(false);
         }
+        // 404、405 由 DispatcherServlet 抛出、GlobalExceptionHandler 处理，没有处理器
+        ApiLogState.EnterDispatcher(context, null);
         if (notFound)
         {
             await VisitTenantAsync(context, state, path).ConfigureAwait(false);
@@ -156,13 +172,26 @@ internal sealed partial class SecurityGuardMiddleware(
     /// </summary>
     private bool IsTenantIgnorePath(string path)
     {
-        _tenantIgnorePatterns ??= endpoints.Endpoints.OfType<RouteEndpoint>()
-            .Where(endpoint => endpoint.Metadata.GetMetadata<TenantIgnoreAttribute>() is not null)
-            .Select(endpoint => "/" + (endpoint.RoutePattern.RawText ?? "").TrimStart('/'))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        _tenantIgnorePatterns ??= PatternsWith<TenantIgnoreAttribute>();
         return _tenantIgnorePatterns.Any(pattern => AntPath.Match(pattern, path));
     }
+
+    /// <summary>
+    /// 模块按路径放行、不限方法的接口（<see cref="PathPermitAllAttribute"/>）：方法不匹配（405）时同样免登录，之后照常 405。
+    /// 未匹配的路由（404）不受影响。
+    /// </summary>
+    private bool IsPathPermitAll(string path)
+    {
+        _pathPermitAllPatterns ??= PatternsWith<PathPermitAllAttribute>();
+        return _pathPermitAllPatterns.Any(pattern => AntPath.Match(pattern, path));
+    }
+
+    private List<string> PatternsWith<TAttribute>() where TAttribute : Attribute =>
+        endpoints.Endpoints.OfType<RouteEndpoint>()
+            .Where(endpoint => endpoint.Metadata.GetMetadata<TAttribute>() is not null)
+            .Select(RouteMatching.Pattern)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
     [LoggerMessage(Level = LogLevel.Error, Message = "越权访问租户 userTenant={UserTenant} userId={UserId} tenantId={TenantId} path={Path}")]
     private static partial void LogTenantForbidden(ILogger logger, long userTenant, long userId, long tenantId, string path);
@@ -172,8 +201,8 @@ internal sealed partial class SecurityGuardMiddleware(
 }
 
 /// <summary>
-/// AntPathMatcher#match 在登记路由用到的写法上的语义：按 <c>/</c> 分段、忽略空段，字面段逐段相等，<c>{参数}</c> 匹配一个非空段；
-/// 段都匹配时要求两者是否以 <c>/</c> 结尾一致。
+/// AntPathMatcher#match 在登记路由用到的写法上的语义：按 <c>/</c> 分段、忽略空段，字面段逐段相等，<c>{参数}</c> 与 <c>*</c> 匹配一个
+/// 非空段，<c>**</c> 匹配零到多段；段都匹配时，不含 <c>**</c> 的模式要求两者是否以 <c>/</c> 结尾一致。
 /// </summary>
 internal static class AntPath
 {
@@ -185,19 +214,36 @@ internal static class AntPath
         }
         var patternParts = pattern.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var pathParts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (patternParts.Length != pathParts.Length)
+        if (!MatchParts(patternParts, 0, pathParts, 0))
         {
             return false;
         }
-        for (var i = 0; i < patternParts.Length; i++)
+        return patternParts.Contains("**") || pattern.EndsWith('/') == path.EndsWith('/');
+    }
+
+    private static bool MatchParts(string[] pattern, int pi, string[] path, int si)
+    {
+        if (pi == pattern.Length)
         {
-            var part = patternParts[i];
-            var variable = part.StartsWith('{') && part.EndsWith('}');
-            if (!variable && part != pathParts[i])
-            {
-                return false;
-            }
+            return si == path.Length;
         }
-        return pattern.EndsWith('/') == path.EndsWith('/');
+        var part = pattern[pi];
+        if (part == "**")
+        {
+            for (var next = si; next <= path.Length; next++)
+            {
+                if (MatchParts(pattern, pi + 1, path, next))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (si == path.Length)
+        {
+            return false;
+        }
+        var variable = part == "*" || (part.StartsWith('{') && part.EndsWith('}'));
+        return (variable || part == path[si]) && MatchParts(pattern, pi + 1, path, si + 1);
     }
 }

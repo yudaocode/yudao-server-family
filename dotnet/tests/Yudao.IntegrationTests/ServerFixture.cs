@@ -24,6 +24,10 @@ public sealed class ServerFixture : IAsyncLifetime
 
     private WebApplicationFactory<Program>? _plain;
     private WebApplicationFactory<Program>? _captcha;
+    private WebApplicationFactory<Program>? _singleConnection;
+
+    /// <summary>验证码关闭、数据库连接池上限为 1 的服务（YUDAO_DATABASE_MAX_OPEN_CONNS=1）。</summary>
+    public HttpClient SingleConnectionClient { get; private set; } = null!;
 
     /// <summary>验证码关闭的服务。</summary>
     public HttpClient Client { get; private set; } = null!;
@@ -38,6 +42,9 @@ public sealed class ServerFixture : IAsyncLifetime
     public AppClock Clock { get; private set; } = null!;
 
     public IServiceProvider Services => _plain!.Services;
+
+    /// <summary>验证码关闭的服务的 TestServer（建 WebSocket 客户端用）。</summary>
+    public Microsoft.AspNetCore.TestHost.TestServer PlainServer => _plain!.Server;
 
     public async ValueTask InitializeAsync()
     {
@@ -59,6 +66,13 @@ public sealed class ServerFixture : IAsyncLifetime
         _captcha = new WebApplicationFactory<Program>();
         CaptchaClient = _captcha.CreateClient();
 
+        // 连接池上限为 1 的服务：事务内再借第二条连接会等到连接超时后失败，用来确认写入链只用一条连接
+        Environment.SetEnvironmentVariable("YUDAO_CAPTCHA_ENABLE", "false");
+        Environment.SetEnvironmentVariable("YUDAO_DATABASE_MAX_OPEN_CONNS", "1");
+        _singleConnection = new WebApplicationFactory<Program>();
+        SingleConnectionClient = _singleConnection.CreateClient();
+        Environment.SetEnvironmentVariable("YUDAO_DATABASE_MAX_OPEN_CONNS", null);
+
         Db = _plain.Services.GetRequiredService<DbFactory>();
         Redis = _plain.Services.GetRequiredService<IConnectionMultiplexer>();
         Clock = new AppClock(TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai"));
@@ -69,9 +83,14 @@ public sealed class ServerFixture : IAsyncLifetime
     {
         Client?.Dispose();
         CaptchaClient?.Dispose();
+        SingleConnectionClient?.Dispose();
         if (_plain is not null)
         {
             await _plain.DisposeAsync();
+        }
+        if (_singleConnection is not null)
+        {
+            await _singleConnection.DisposeAsync();
         }
         if (_captcha is not null)
         {
@@ -101,9 +120,12 @@ internal static class Http
         using var request = new HttpRequestMessage(method, url);
         if (json is not null)
         {
-            request.Content = json is string raw
-                ? new StringContent(raw, System.Text.Encoding.UTF8, "application/json")
-                : JsonContent.Create(json);
+            request.Content = json switch
+            {
+                HttpContent content => content,
+                string raw => new StringContent(raw, System.Text.Encoding.UTF8, "application/json"),
+                _ => JsonContent.Create(json),
+            };
         }
         if (tenantId is { } id)
         {

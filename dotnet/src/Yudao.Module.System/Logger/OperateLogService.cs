@@ -1,0 +1,83 @@
+using SqlSugar;
+using Yudao.Framework.Common;
+using Yudao.Framework.Db;
+using Yudao.Framework.OperateLog;
+using Yudao.Framework.Tenant;
+using Yudao.Framework.Time;
+using Yudao.Module.System.Dal;
+
+namespace Yudao.Module.System.Logger;
+
+/// <summary>
+/// 操作日志，对应 Java OperateLogServiceImpl、OperateLogMapper。
+/// </summary>
+public interface IOperateLogService
+{
+    Task<OperateLogRespVO?> GetOperateLogAsync(TenantScope tenant, long id);
+
+    /// <summary>分页，并按 @TransMethodResult 填 userName（easy-trans 翻译用户昵称）。</summary>
+    Task<PageResult<OperateLogRespVO>> GetOperateLogPageAsync(TenantScope tenant, OperateLogPageReqVO request);
+}
+
+/// <summary>
+/// <see cref="IOperateLogService"/> 与 <see cref="IOperateLogWriter"/> 的实现。trace_id 为空串（未接入链路追踪）；审计字段
+/// creator、updater 不写（Java 异步线程里取不到登录用户，取列默认值）；各列按列宽截断，避免超长的 User-Agent 让写入失败。
+/// 分页的 userName 按租户查用户昵称、不套数据权限（Java 翻译时数据权限不生效）。
+/// </summary>
+internal sealed class OperateLogService(DbFactory dbFactory, AppClock clock) : IOperateLogService, IOperateLogWriter
+{
+    public async Task CreateOperateLogsAsync(long tenantId, OperateLogRequest request, IReadOnlyList<OperateLogRecord> records)
+    {
+        var db = dbFactory.Create();
+        foreach (var record in records)
+        {
+            var row = new OperateLogDO
+            {
+                TraceId = "",
+                UserId = request.UserId ?? 0,
+                UserType = request.UserType,
+                Type = JavaText.Truncate(record.Type, 50),
+                SubType = JavaText.Truncate(record.SubType, 50),
+                BizId = record.BizId,
+                Action = JavaText.Truncate(record.Action, 2000),
+                Extra = JavaText.Truncate(record.Extra, 2000),
+                RequestMethod = JavaText.Truncate(request.Method, 16),
+                RequestUrl = JavaText.Truncate(request.Url, 255),
+                UserIp = JavaText.Truncate(request.UserIp, 50),
+                UserAgent = JavaText.Truncate(request.UserAgent, 512),
+                TenantId = tenantId,
+            };
+            await db.InsertAsync(row, clock.Now(), null).ConfigureAwait(false);
+        }
+    }
+
+    public async Task<OperateLogRespVO?> GetOperateLogAsync(TenantScope tenant, long id)
+    {
+        var rows = await dbFactory.Create().TenantQueryable<OperateLogDO>(tenant).Where(it => it.Id == id).Take(1).ToListAsync()
+            .ConfigureAwait(false);
+        return rows.Count == 0 ? null : OperateLogRespVO.Of(rows[0], null);
+    }
+
+    public async Task<PageResult<OperateLogRespVO>> GetOperateLogPageAsync(TenantScope tenant, OperateLogPageReqVO request)
+    {
+        var db = dbFactory.Create();
+        var begin = request.CreateTime is { Length: > 0 } range ? range[0] : null;
+        var end = request.CreateTime is { Length: > 1 } range2 ? range2[1] : null;
+        var page = await PageQueries.SelectPageAsync(
+            () => db.TenantQueryable<OperateLogDO>(tenant)
+                .WhereIF(request.UserId is not null, it => it.UserId == request.UserId)
+                .WhereIF(request.BizId is not null, it => it.BizId == request.BizId)
+                .WhereIF(JavaText.HasText(request.Type), it => it.Type.Contains(request.Type!))
+                .WhereIF(JavaText.HasText(request.SubType), it => it.SubType.Contains(request.SubType!))
+                .WhereIF(JavaText.HasText(request.Action), it => it.Action.Contains(request.Action!))
+                .WhereIF(begin is not null, it => it.CreateTime >= begin)
+                .WhereIF(end is not null, it => it.CreateTime <= end),
+            request, query => query.OrderBy(it => it.Id, OrderByType.Desc)).ConfigureAwait(false);
+        var userIds = page.List.Select(row => row.UserId).Distinct().ToList();
+        var names = userIds.Count == 0
+            ? new Dictionary<long, string>()
+            : (await db.TenantQueryable<AdminUserDO>(tenant).Where(it => userIds.Contains(it.Id)).ToListAsync().ConfigureAwait(false))
+                .ToDictionary(user => user.Id, user => user.Nickname);
+        return page.Map(row => OperateLogRespVO.Of(row, names.GetValueOrDefault(row.UserId)));
+    }
+}

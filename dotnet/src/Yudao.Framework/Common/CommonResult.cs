@@ -1,9 +1,19 @@
 namespace Yudao.Framework.Common;
 
 /// <summary>
+/// 不看 data 类型时读取统一响应的结果码与提示（API 访问日志记录 result_code、result_msg）。
+/// </summary>
+public interface ICommonResult
+{
+    int Code { get; }
+
+    string Msg { get; }
+}
+
+/// <summary>
 /// 统一响应，对应 Java CommonResult：字段顺序与 Jackson 输出一致（code、data、msg），空值照常输出 null。
 /// </summary>
-public sealed class CommonResult<T>
+public sealed class CommonResult<T> : ICommonResult
 {
     public int Code { get; init; }
 

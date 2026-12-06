@@ -128,6 +128,9 @@ public sealed class DbFactory
             MinimumPoolSize = 0,
             ConvertZeroDateTime = true,
             SslMode = MySqlSslMode.Preferred,
+            // UPDATE 返回匹配行数（found rows，同 MySQL Connector/J 默认的 useAffectedRows=false）。这里显式写出、钉死
+            // MySqlConnector 的默认值：用户修改按 0 行判断范围外，同一秒内重复提交相同值时匹配行也要算 1
+            UseAffectedRows = false,
         };
         return builder.ConnectionString;
     }

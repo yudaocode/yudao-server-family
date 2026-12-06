@@ -12,10 +12,78 @@ public static class ErrorCodeConstants
     public static readonly ErrorCode AuthLoginUserDisabled = new(1_002_000_001, "登录失败，账号被禁用");
     public static readonly ErrorCode AuthLoginCaptchaCodeError = new(1_002_000_004, "验证码不正确，原因：{}");
 
+    // ========== 菜单模块 1-002-001-000 ==========
+    public static readonly ErrorCode MenuNameDuplicate = new(1_002_001_000, "已经存在该名字的菜单");
+    public static readonly ErrorCode MenuParentNotExists = new(1_002_001_001, "父菜单不存在");
+    public static readonly ErrorCode MenuParentError = new(1_002_001_002, "不能设置自己为父菜单");
+    public static readonly ErrorCode MenuNotExists = new(1_002_001_003, "菜单不存在");
+    public static readonly ErrorCode MenuExistsChildren = new(1_002_001_004, "存在子菜单，无法删除");
+    public static readonly ErrorCode MenuParentNotDirOrMenu = new(1_002_001_005, "父菜单的类型必须是目录或者菜单");
+    public static readonly ErrorCode MenuComponentNameDuplicate = new(1_002_001_006, "已经存在该组件名的菜单");
+
+    // ========== 角色模块 1-002-002-000 ==========
+    public static readonly ErrorCode RoleNotExists = new(1_002_002_000, "角色不存在");
+    public static readonly ErrorCode RoleNameDuplicate = new(1_002_002_001, "已经存在名为【{}】的角色");
+    public static readonly ErrorCode RoleCodeDuplicate = new(1_002_002_002, "已经存在标识为【{}】的角色");
+    public static readonly ErrorCode RoleCanNotUpdateSystemTypeRole = new(1_002_002_003, "不能操作类型为系统内置的角色");
+    public static readonly ErrorCode RoleIsDisable = new(1_002_002_004, "名字为【{}】的角色已被禁用");
+    public static readonly ErrorCode RoleAdminCodeError = new(1_002_002_005, "标识【{}】不能使用");
+
+    // ========== 用户模块 1-002-003-000 ==========
+    public static readonly ErrorCode UserUsernameExists = new(1_002_003_000, "用户账号已经存在");
+    public static readonly ErrorCode UserMobileExists = new(1_002_003_001, "手机号已经存在");
+    public static readonly ErrorCode UserEmailExists = new(1_002_003_002, "邮箱已经存在");
+    public static readonly ErrorCode UserNotExists = new(1_002_003_003, "用户不存在");
+    public static readonly ErrorCode UserPasswordFailed = new(1_002_003_005, "用户密码校验失败");
+    public static readonly ErrorCode UserIsDisable = new(1_002_003_006, "名字为【{}】的用户已被禁用");
+    public static readonly ErrorCode UserCountMax = new(1_002_003_008, "创建用户失败，原因：超过租户最大租户配额({})！");
+    public static readonly ErrorCode UserAdminNotAllowDisable = new(1_002_003_012, "超级管理员或租户管理员账号不能禁用");
+    public static readonly ErrorCode UserAdminNotAllowDelete = new(1_002_003_013, "超级管理员或租户管理员账号不能删除");
+
+    // ========== 部门模块 1-002-004-000 ==========
+    public static readonly ErrorCode DeptNameDuplicate = new(1_002_004_000, "已经存在该名字的部门");
+    public static readonly ErrorCode DeptParentNotExits = new(1_002_004_001, "父级部门不存在");
+    public static readonly ErrorCode DeptNotFound = new(1_002_004_002, "当前部门不存在");
+    public static readonly ErrorCode DeptExitsChildren = new(1_002_004_003, "存在子部门，无法删除");
+    public static readonly ErrorCode DeptParentError = new(1_002_004_004, "不能设置自己为父部门");
+    public static readonly ErrorCode DeptNotEnable = new(1_002_004_006, "部门({})不处于开启状态，不允许选择");
+    public static readonly ErrorCode DeptParentIsChild = new(1_002_004_007, "不能设置自己的子部门为父部门");
+    public static readonly ErrorCode DeptNotInScope = new(1_002_004_008, "部门({})不在数据权限范围内，禁止操作");
+
+    // ========== 岗位模块 1-002-005-000 ==========
+    public static readonly ErrorCode PostNotFound = new(1_002_005_000, "当前岗位不存在");
+    public static readonly ErrorCode PostNotEnable = new(1_002_005_001, "岗位({}) 不处于开启状态，不允许选择");
+    public static readonly ErrorCode PostNameDuplicate = new(1_002_005_002, "已经存在该名字的岗位");
+    public static readonly ErrorCode PostCodeDuplicate = new(1_002_005_003, "已经存在该标识的岗位");
+
+    // ========== 字典类型 1-002-006-000 ==========
+    public static readonly ErrorCode DictTypeNotExists = new(1_002_006_001, "当前字典类型不存在");
+    public static readonly ErrorCode DictTypeNotEnable = new(1_002_006_002, "字典类型不处于开启状态，不允许选择");
+    public static readonly ErrorCode DictTypeNameDuplicate = new(1_002_006_003, "已经存在该名字的字典类型");
+    public static readonly ErrorCode DictTypeTypeDuplicate = new(1_002_006_004, "已经存在该类型的字典类型");
+    public static readonly ErrorCode DictTypeHasChildren = new(1_002_006_005, "无法删除，该字典类型还有字典数据");
+
+    // ========== 字典数据 1-002-007-000 ==========
+    public static readonly ErrorCode DictDataNotExists = new(1_002_007_001, "当前字典数据不存在");
+    public static readonly ErrorCode DictDataNotEnable = new(1_002_007_002, "字典数据({})不处于开启状态，不允许选择");
+    public static readonly ErrorCode DictDataValueDuplicate = new(1_002_007_003, "已经存在该值的字典数据");
+
+    // ========== 通知公告 1-002-008-000 ==========
+    public static readonly ErrorCode NoticeNotFound = new(1_002_008_001, "当前通知公告不存在");
+
     // ========== 租户信息 1-002-015-000 ==========
     public static readonly ErrorCode TenantNotExists = new(1_002_015_000, "租户不存在");
     public static readonly ErrorCode TenantDisable = new(1_002_015_001, "名字为【{}】的租户已被禁用");
     public static readonly ErrorCode TenantExpire = new(1_002_015_002, "名字为【{}】的租户已过期");
+    public static readonly ErrorCode TenantCanNotUpdateSystem = new(1_002_015_003, "系统租户不能进行修改、删除等操作！");
+    public static readonly ErrorCode TenantNameDuplicate = new(1_002_015_004, "名字为【{}】的租户已存在");
+    public static readonly ErrorCode TenantWebsiteDuplicate = new(1_002_015_005, "域名为【{}】的租户已存在");
+
+    // ========== 租户套餐 1-002-016-000 ==========
+    public static readonly ErrorCode TenantPackageNotExists = new(1_002_016_000, "租户套餐不存在");
+    public static readonly ErrorCode TenantPackageUsed = new(1_002_016_001, "租户正在使用该套餐，请给租户重新设置套餐后再尝试删除");
+    public static readonly ErrorCode TenantPackageDisable = new(1_002_016_002, "名字为【{}】的租户套餐已被禁用");
+    public static readonly ErrorCode TenantPackageNameDuplicate = new(1_002_016_003, "已经存在该名字的租户套餐");
 
     // ========== OAuth2 客户端 1-002-020-000 ==========
     public static readonly ErrorCode OAuth2ClientNotExists = new(1_002_020_000, "OAuth2 客户端不存在");
@@ -29,6 +97,19 @@ public static class SystemEnums
 {
     public const int StatusEnable = 0;
     public const int StatusDisable = 1;
+
+    /// <summary>CommonStatusEnum 的取值（@InEnum(CommonStatusEnum.class)）。</summary>
+    public static readonly int[] Statuses = [StatusEnable, StatusDisable];
+
+    /// <summary>DataScopeEnum：全部、指定部门、本部门、本部门及以下、仅本人。</summary>
+    public const int DataScopeAll = 1;
+    public const int DataScopeDeptCustom = 2;
+    public const int DataScopeDeptOnly = 3;
+    public const int DataScopeDeptAndChild = 4;
+    public const int DataScopeSelf = 5;
+
+    /// <summary>DeptDO.PARENT_ID_ROOT。</summary>
+    public const long DeptParentIdRoot = 0;
 
     public const long LoginLogTypeUsername = 100;
     public const long LoginLogTypeMobile = 103;
@@ -45,6 +126,17 @@ public static class SystemEnums
     public const long MenuIdRoot = 0;
 
     public const string RoleCodeSuperAdmin = "super_admin";
+
+    /// <summary>RoleCodeEnum.TENANT_ADMIN 的标识与名称。</summary>
+    public const string RoleCodeTenantAdmin = "tenant_admin";
+    public const string RoleNameTenantAdmin = "租户管理员";
+
+    /// <summary>RoleTypeEnum：系统内置、自定义。</summary>
+    public const int RoleTypeSystem = 1;
+    public const int RoleTypeCustom = 2;
+
+    /// <summary>DataScopeEnum 的取值（@InEnum(DataScopeEnum.class)）。</summary>
+    public static readonly int[] DataScopes = [DataScopeAll, DataScopeDeptCustom, DataScopeDeptOnly, DataScopeDeptAndChild, DataScopeSelf];
 
     public const string OAuth2ClientIdDefault = "default";
 

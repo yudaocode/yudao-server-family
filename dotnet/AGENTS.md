@@ -4,7 +4,8 @@
 
 ## 1. 现状
 
-- 2026-12-06 按用户指令开工，已有 MySQL 登录纵切：登录前租户接口（get-id-by-name、simple-list、get-by-website）、账号密码登录、权限信息与菜单、刷新、登出、三种验证码（获取、校验、登录二次校验）、跨域、认证与租户拒绝、参数校验响应。解决方案 `Yudao.sln` 有 Server、Framework、Module.System 与两个测试项目，Module.Infra 尚未建立。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
+- 2026-12-06 按用户指令开工，已有 MySQL 登录纵切：登录前租户接口（get-id-by-name、simple-list、get-by-website）、账号密码登录、权限信息与菜单、刷新、登出、三种验证码（获取、校验、登录二次校验）、跨域、认证与租户拒绝、参数校验响应。解决方案 `Yudao.sln` 有 Server、Framework、Module.System、Module.Infra 与两个测试项目。
+- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 .NET 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块。目录按「分层」一项确认的宿主加模块类库，即路线 1。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 开工条件：按需立项。有明确的使用方之后再开工，并且仓库根 `e2e/` 的共用用例至少覆盖登录、菜单、角色数据权限和租户隔离。在此之前不建解决方案和源码。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：单进程、单实例。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -60,6 +61,7 @@ dotnet/
 - 可见性：Controller 要被 ASP.NET Core 发现必须是 `public`，MVC 只用 public 构造函数激活它，所以构造函数注入的类型和 Action 签名里的请求、响应 DTO 都得是 `public`（否则 CS0051）。做法是 Controller 注入 `public` 的 Service 接口（如 `IRoleService`），Service 实现类、Repository、实体映射用 `internal`：internal 类的 public 构造函数可以接收 internal 类型。public Service 接口的方法签名只用 public DTO 和 public 的基础或技术类型（如 `long`、`CancellationToken`），不出现 internal 实体和映射类型；Java Service 返回 DO 的方法不照搬到这个接口上（第 5 节）。测试项目经 `InternalsVisibleTo` 访问 internal 类型。模块对外只公开 Controller、DTO、Service 接口、`Api` 契约和供 Server 注册服务的扩展方法。
 - System 只能使用 Infra 的 `Api` 命名空间。项目引用拦不住这一条（Infra 的 Controller、DTO 和 Service 接口是 public），用依赖检查守住：在单测项目里写架构测试（候选 NetArchTest 或 ArchUnitNET，建仓时选定），纳入验收命令。
 - Framework 计划中的目录有 Web、Security、Tenant、DataScope、Db、Redis、Captcha、Ip、OperateLog、Push、Job，用到时再建。业务表、业务 DTO 和业务流程留在模块里。
+- Framework 内部的方向：`Common` 是最底层（`CommonResult`、`ErrorCode`、`PageParam`、`ServiceException`、Java 字符串语义），除 `PageParam` 用到 `Validation` 的校验特性外不引用其它功能目录；功能目录可以引用 `Common`。`ApiLog` 下有两个供各处共用的公开入口：`SafeExceptionText.Of`（应用日志里记录异常的唯一入口，不把异常对象交给 ILogger：`ArchitectureTests.LoggerMessagesTakeNoException` 守住 `[LoggerMessage]` 的参数不含异常，`NoLoggerExtensionCallTakesException` 扫描 Framework、两个模块与 Server 的 IL，守住不直接调用 `LoggerExtensions` 带异常的重载；把 `exception.Message` 之类原文当字符串参数传入不在两条守卫之内，由评审把关）与 `JavaJsonText`（Jackson 默认配置的字符串转义与 `Double#toString`，文件配置的 JSON 也用它）。
 - Framework 需要业务能力时（令牌校验、权限判定、租户校验、字典、操作日志和 API 日志的写入），在 Framework 定义接口，由两个模块实现，Server 注册到 DI。
 - 不采用 Clean Architecture 四层和 MediatR 管道。不新增项目，有独立复用、独立发布的需要时再提出拆分。
 - 不建迁移项目，不预先建空文件或空层。方法名取 Java 方法名的 PascalCase，例如 `createRole` 对应 `CreateRole`。
@@ -124,10 +126,18 @@ dotnet/
 - **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。.NET 用 Quartz.NET 计算触发时间并做本地调度：Cron 语法（6 到 7 个字段、`?`、`L`、`W`、`#`、1 到 7 的星期编号）与 Java 同源，仍要用 Java 生成的样本对照下一次触发时间。用内存存储（RAMJobStore），不用 ADO JobStore，不读写 `qrtz_*`。处理器在 Quartz.NET 的线程池里执行，不占用时钟和续租。
   - misfire 指令 DoNothing 只处理进程运行期间错过的触发（线程池占满、暂停后恢复等）。重启后不补历史触发，靠的是启动时从 `infra_job` 重建内存调度、从当前时间算下一次触发，与 DoNothing 无关。
   - 集群模式不用 Quartz.NET 自带的 ADO 集群，认领和执行日志走家族协议。
-- **推送**：进程内 Hub 同时承载 WebSocket 和 SSE。Java 的 `/infra/ws` 是原生 WebSocket 加 JSON 消息，用 ASP.NET Core 的 WebSocket 中间件，不用 SignalR（它有自己的协议，Vue3 接不上）；SSE 连接路径 `/infra/sse/connect`，直接写响应流。握手用 `?token=`、按租户过滤、登出或禁用后断开、慢连接用有界队列（`System.Threading.Channels` 的有界通道），照 Rust 第 9 节。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。依赖里不放 MQ 的 SDK。
+- **推送**：Java 的 `/infra/ws` 是原生 WebSocket 加 JSON 消息，用 ASP.NET Core 的 WebSocket 中间件，不用 SignalR（它有自己的协议，Vue3 接不上）；SSE 连接路径 `/infra/sse/connect`，直接写响应流。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。依赖里不放 MQ 的 SDK，只有进程内发送（`sender-type=local`）。
+  - 现状：照 Java 与 Go 第 9 节分成 `Framework/Push/WebSocket`（握手校验顺序、会话登记与 clientId 顶替、消息分发、`WebSocketMessageSender`）与 `Framework/Push/Sse`（`SseOptions`、帧编码、连接登记、发送、`SseEndpointHandler` 与心跳服务），由 `PushExtensions.AddYudaoPush` 注册；Infra 的 `WebSocket/WebSocketController`（`/infra/ws`，任意方法进入握手处理）、`DemoWebSocketMessageListener`、`Sse/SseConnectController`（`/infra/sse/connect`、`/close`，`[SseEnabledOnly]`，SSE 关闭时由 MVC 约定移除）、`Sse/SseController`（`/admin-api/infra/sse/get-config`、`send-demo`），对 System 的发送入口是 `Api/PushSenderApis.cs` 的 `IWebSocketSenderApi`、`ISseSenderApi`；公告在 `Module.System/Notice`。这两条路径不在 `/admin-api` 下，`[NonApiEndpoint]` 让安全守卫跳过租户校验（Java `TenantSecurityWebFilter` 只管 API 前缀）、照常要求登录（`/infra/ws` 按路径放行，握手里没有登录用户时 200 空响应）。
+  - 原计划的「定期复核凭据、登出或禁用后断开、有界队列」没有做：与 Java、Go 一样，WebSocket 只在握手时认证，SSE 只在心跳时按连接时令牌的过期时间发 `TOKEN_INVALID`；同一连接的写出串行、单次写出带超时（WebSocket 5 秒后断开，SSE 等锁或写出超过发送超时记一次失败），不排队。要补时另立一项。
+  - SSE 配置照 Go：`YUDAO_SSE_ENABLE`（默认 false）、`YUDAO_SSE_HEARTBEAT_INTERVAL`（25s）、`YUDAO_SSE_EMITTER_TIMEOUT`（30m）、`YUDAO_SSE_RETRY_INTERVAL`（5s）、`YUDAO_SSE_SEND_TIMEOUT`（3s）、`YUDAO_SSE_MAX_SEND_FAILURES`（3）；时长写毫秒整数或 `25s`、`500ms`、`1m30s`，不认 Spring 的 `PT25S`、`1d`，小于 1 毫秒或失败次数小于 1 时启动失败。WebSocket 没有开关（`yudao.websocket.enable` 基线为 true）。
 - **文件**：`IFileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java。P0 先做 DB 和 LOCAL，上传设大小上限。外置存储的一致性照 Rust 第 7 节：先写对象再登记，登记失败补偿删除，删除幂等。
+  - 现状（`Module.Infra/File`）：文件配置与文件的管理端接口、上传、前端直传登记、下载、测试上传。DB（`infra_file_content`，读取取同配置同路径 `id` 最大的一行）与 LOCAL（`basePath` 下的普通文件，先写同目录临时文件 `.upload.{随机}.tmp` 再改名替换；路径规整后必须在 `basePath` 之内；目标文件本身是符号链接或链接链、最终指向 `basePath` 之外的按系统异常，这是 Java 之上的加固，只按词法比较，不解析链接目标路径中间的目录链接，也不防检查与打开之间换链接，`basePath` 内不应有不受信的符号链接，见第 13 节）已实现。FTP、SFTP、S3 只有配置管理（`@class` 与字段校验照 Java），文件读写、测试上传、预签名一律按系统异常，客户端库未选（第 12 节）。配置 JSON 照 hutool `toBean` 的转换（数字转字符串按 `BigDecimal#toString`、`Integer` 字段认十六进制与小数截断、`Boolean` 字段认 hutool 的真值表）与 Jackson 输出（`@class` 在前，null 字段照写），`FileClientConfigs` 的规则由 `tests/Yudao.UnitTests/File/FileProbeTests.cs` 与 Go 同一份 Java 探针（452 条，`File/testdata/java_probe.jsonl`）逐条核对。
+  - 类型识别在 `File/FileType`：移植 tika-core 3.3.1 的 `MimeTypes` 检测路径（与 Go `file/filetype` 同一路线），内嵌同一份 `tika-mimetypes.xml`（Apache-2.0，见同目录 `NOTICE`）；`tests/Yudao.UnitTests/FileType` 用 Go 的同一批 Java 探针用例表逐条核对（内容识别 2210 条、magic 样本 4235 条、文件名 444 条、扩展名 112 条、XML 根元素 100 条，模型转储的 SHA-256 一致），畸形 XML 的已知近似与 Go 第 13 节相同，没有重跑模糊测试。上传白名单、图片与 `.bin` 的扩展名一致性、补扩展名、路径与文件名校验、`removeUrlQuery`、下载的 `writeAttachment` 响应头照 Java `FileServiceImpl`、`FileTypeUtils`、`HttpUtils`；`FileProbeTests` 与 Go 的 452 条工具函数用例、22243 条「语料 × 文件名」上传与下载用例逐条一致。
+  - 下载 `/admin-api/infra/file/{configId}/get/**` 免登录、忽略租户、按路径放行（`[PathPermitAll]`，任意方法都放行，非 GET、HEAD 随后 405）：路径取原始请求 URI 里第一个 `/get/` 之后的部分（去掉查询串），按 `HttpUtils#decodeUrlPath` 解码；文件不存在返回 HTTP 404、空响应体；流式输出，不设 `Content-Length`，不支持 Range；写出途中客户端断开或读取失败时记安全摘要并中止连接。测试上传的图片 `File/erweima.jpg` 取自 Java 资源（MIT，`LICENSE-erweima.txt`），作为嵌入资源进程序集。
+  - multipart：ASP.NET Core 解析，每个部分 16 MiB（`FormOptions.MultipartBodyLengthLimit`）、整个请求 32 MiB（Kestrel），超限按 400「上传文件过大，请调整后重试」（`ExceptionMiddleware.IsUploadTooLarge`）。同名的多个 `file` 部分取第一个，多个 `directory` 值逗号连接（Spring `@RequestParam String`）。
+  - HEAD：GET 动作同时接受 HEAD（`Web/HeadForGetConvention.cs`），同一处理器、同样的权限码与租户规则。`[PermitAll]` 不覆盖 HEAD（Java `getPermitAllUrlsFromAnnotations` 按映射登记的方法放行，GET 映射不含 HEAD），免登录的 GET 接口收到匿名 HEAD 返回未登录；`[PathPermitAll]`（Java 模块 `AuthorizeRequestsCustomizer` 按路径放行）不限方法。与 Go 第 4 节「HEAD」相同。
 - **Excel 与外置存储客户端**：候选是 MiniExcel 或 ClosedXML、AWSSDK.S3 或 Minio、FluentFTP、SSH.NET，都没有选。是否进 P1、何时做，在 P1 开工前按 Rust 当时已验收的范围决定（用户已确认的做法），不是 P0、P1 的开工前提。导入时任何一张工作表损坏都整体失败，解压有大小上限。
-- **操作日志与 API 日志**：操作日志由 Service 用普通方法生成，最外层在提交成功后入队，不用特性加过滤器（Action 级过滤器表达不了内层方法的日志）。API 访问日志用中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。
+- **操作日志与 API 日志**：操作日志由 Service 用普通方法生成（`Framework/OperateLog` 的记录与差异），最外层在提交成功后同步写入，不用特性加过滤器（Action 级过滤器表达不了内层方法的日志）。API 访问日志用中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。实现：`Framework/ApiLog`（记录、有界队列分发器、按 Jackson 规则的请求体脱敏、Java HashMap 顺序的参数表、入队前截断）与 `Web/ApiLogMiddleware.cs`（CORS 之后、异常处理之前；缓存 JSON 请求体，`/admin-api`、`/app-api` 请求结束后写访问日志）。安全守卫过了租户校验即视为进入 DispatcherServlet（`ApiLogState.EnterDispatcher`），之后经统一响应写出的 CommonResult 才记结果码；之前登录、租户错误按过滤器直接写出，结果码记 0 与空串、没有处理器信息。路由的模块、操作名与 `@ApiAccessLog` 配置来自 `ApiLog/JavaApiRoutes.g.cs`，由 `python3 dotnet/scripts/gen-apilog-routes.py <Java 根目录>` 从 Java 控制器生成（同 Go `gen_routes.go`），Java 基线变化时重新生成，不手改。系统异常由 `ExceptionMiddleware` 写错误日志（租户取当时的租户，切换租户后是访问的租户；访问日志记用户自己的租户）。写入方 `IApiLogWriter` 由 Infra 的 `Logger/ApiLogService.cs` 实现。
 - **地区与 IP**：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`。官方 C# binding 能否读 v2 文件没有核对，先用 Java 生成的样本回归，再决定用 binding 还是自己写读取。部门子树每次查库。
 - **代码生成**（P2）：用 Scriban，备选是 Razor 或 C# 原始字符串。先迁一套前端模板和 C# 后端模板，生成物通过编译后再开放。
 
@@ -155,7 +165,7 @@ scripts/integration-test.sh                                # 真库集成：新�
 
 - 测试运行器是 Microsoft.Testing.Platform（`global.json` 的 `test.runner`），所以 `dotnet test` 用 `--project` 指定项目。不在解决方案根直接跑 `dotnet test`，它会连带运行集成测试项目。
 - 集成测试只读 `YUDAO_IT_DATABASE_URL`、`YUDAO_IT_REDIS_URL`，缺少时失败，不回落到其它库；`scripts/integration-test.sh` 用 `scripts/testdb.sh` 新建随机端口、随机凭据的容器并在结束时删除，日志在 `artifacts/integration/<时间>-<随机后缀>/`（每轮唯一，可用 `YUDAO_IT_RUN_DIR` 指定）。集成测试类共用同一个库和种子账号，按程序集串行运行（`ServerFixture.cs` 的 `CollectionBehavior`）。
-- `e2e/dotnet/run.sh --help` 列出选项；`--server-env YUDAO_CAPTCHA_ENABLE=false` 时用例按关闭验证码断言。
+- `e2e/dotnet/run.sh --help` 列出选项；`--server-env YUDAO_CAPTCHA_ENABLE=false` 时用例按关闭验证码断言。`test_infra_sse.py` 按服务是否开启 SSE 只跑对应的一组：默认跑关闭组，`--server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEARTBEAT_INTERVAL=1s` 跑开启组与心跳用例；改动推送时两轮都跑。
 
 ## 12. 首版范围与待定事项
 
@@ -164,7 +174,7 @@ scripts/integration-test.sh                                # 真库集成：新�
 - P2：地区与 IP、数据源配置、代码生成、邮件与短信、社交登录与 OAuth2 管理。
 - P0 不含 S3、FTP、SFTP、Excel、邮件、短信、社交登录和 MQ 广播。外置存储与 Excel 在 P1 开工前按 Rust 当时已验收的范围决定是否纳入。
 - 待定，实现到对应模块时再定，定了补进本文件：
-  - 已定（2026-12-06）：测试用 xUnit v3 + Microsoft.Testing.Platform；依赖检查用 NetArchTest.Rules（`tests/Yudao.UnitTests/ArchitectureTests.cs`）；异步分析器 Microsoft.VisualStudio.Threading.Analyzers 默认规则集，加 `AnalysisLevel` latest-recommended，例外写在 `.editorconfig`；专用库连接变量 `YUDAO_IT_DATABASE_URL`、`YUDAO_IT_REDIS_URL`；服务配置与 Go、Rust 同名（`YUDAO_DATABASE_URL`、`YUDAO_REDIS_URL`、`YUDAO_SERVER_ADDR`、`YUDAO_TIME_ZONE`、`YUDAO_CAPTCHA_*`、`YUDAO_LOG_LEVEL`、`YUDAO_DATABASE_MAX_OPEN_CONNS`）。数据访问用 SqlSugarCoreNoDrive + MySqlConnector，不用 SqlSugarCore 自带的旧驱动。
+  - 已定（2026-12-06）：测试用 xUnit v3 + Microsoft.Testing.Platform；依赖检查用 NetArchTest.Rules（`tests/Yudao.UnitTests/ArchitectureTests.cs`）；异步分析器 Microsoft.VisualStudio.Threading.Analyzers 默认规则集，加 `AnalysisLevel` latest-recommended，例外写在 `.editorconfig`；专用库连接变量 `YUDAO_IT_DATABASE_URL`、`YUDAO_IT_REDIS_URL`；服务配置与 Go、Rust 同名（`YUDAO_DATABASE_URL`、`YUDAO_REDIS_URL`、`YUDAO_SERVER_ADDR`、`YUDAO_TIME_ZONE`、`YUDAO_CAPTCHA_*`、`YUDAO_LOG_LEVEL`、`YUDAO_DATABASE_MAX_OPEN_CONNS`、`YUDAO_ACCESS_LOG_ENABLE`（默认 true，只管 API 访问日志，错误日志总是记录）、`YUDAO_SSE_*`（第 9 节））。数据访问用 SqlSugarCoreNoDrive + MySqlConnector，不用 SqlSugarCore 自带的旧驱动。
   - 租户是否例外采用 ORM 全局过滤器（默认不用，见第 6 节），需要单独问用户。
   - Quartz.NET 是否最终采用，取决于与 Java 样本的对照。对照不通过时，换用哪种方案要问用户。
   - IP 库的读取方式；Excel、S3、FTP、SFTP 的库；静态分析器的规则集；浏览器 E2E 工具。
@@ -175,15 +185,79 @@ scripts/integration-test.sh                                # 真库集成：新�
 
 - `POST /admin-api/system/auth/login` 带社交参数时，账号密码通过后返回 `code` 501「功能未实现/未开启」，不签发令牌。社交登录在 P2，Java 会绑定社交用户。
 - JSON 请求体上限 32 MiB，超出返回 400「请求体过大，请调整后重试」（家族统一）；Java 没有同值的限制。
-- 请求体的集合字段含 `null` 成员时按系统异常（500）拒绝，Java 会保存 `null` 成员。`List<Long>` 一类的成员是 `""` 时 Jackson 同样得到 `null` 成员，.NET 也按这条拒绝。
+- 请求体的集合字段含 `null` 成员时按系统异常（500）拒绝，Java 会保存 `null` 成员。`List<Long>` 一类的成员是 `""` 时 Jackson 同样得到 `null` 成员，.NET 也按这条拒绝。例外是 Java 对 `null` 成员有确定结果、不会存进库的字段，DTO 把元素声明为 `long?` 保留 `null` 成员、由接口照 Java 处理：`assign-role-menu` 的 `menuIds` 按租户菜单过滤时去掉 `null`，`assign-user-role` 的 `roleIds` 含 `null` 时整体按系统异常且不写库（Java 插入 `role_id` 为 NULL 失败后回滚）。`assign-role-data-scope` 的 `dataScopeDeptIds` 含 `null` 仍按系统异常拒绝（Java 会把 `null` 存进 JSON 列），但先照 Java 校验角色：角色不存在报 1002002000、内置角色报 1002002003，之后才拒绝 `null` 成员，不写库（`ReviewRegressionHttpTests.RoleDataScopeValidatesRoleBeforeNullMembers` 覆盖）。
+- 请求体的 `LocalDateTime` 字段（如租户 `expireTime`）照 yudao `TimestampLocalDateTimeDeserializer`：空白为 `null`，`-?\d+` 按配置时区的毫秒时间戳，含 `T` 按 ISO_DATE_TIME（带偏移时换算到配置时区）。其余文本只认 Hutool `DateUtil.parse` 的常用格式子集（与 Go 相同）：`yyyy-MM-dd HH:mm:ss`、`yyyy-MM-dd HH:mm`、`yyyy-MM-dd`、`yyyy/MM/dd HH:mm:ss`、`yyyy/MM/dd`；Hutool 能解析的其它写法（如带毫秒、中文日期）这里按系统异常。ISO 年份只认 4 位、不认 `[区域]` 后缀；小数秒截到 100 纳秒；超出 .NET 年份 1～9999 的时间戳按系统异常（Java 能解析，写库时同样失败）。单测 `JavaJsonBodyDateTimeTests` 覆盖。
 - 登录日志的用户名、IP 截到 50 个字符，User-Agent 截到 512 个字符，`system_users.login_ip` 同样按列宽截断；Java 超长时写库失败。
+
+System 管理面的差异（由 `tests/Yudao.IntegrationTests` 与 `e2e/dotnet/test_system_admin.py`、`test_infra_config.py` 实跑覆盖，另注明的除外）：
+
+- 管理侧按名称、编码查重（部门、岗位、字典、菜单、角色、参数配置，以及租户名称、套餐名称和用户的账号、手机、邮箱）取第一行；Java `selectOne` 遇到多行报系统异常。只有库里已存在重复数据时才不同：.NET 返回对应的「已存在」业务错误（或在第一行就是自己时放行），Java 返回 500。参数配置的 `get-value-by-key` 与登录时按账号查用户仍照 Java，多行按系统异常。
+- 操作日志在事务提交后同步写入（失败只记应用日志，不影响业务结果）；Java 由 mzt-biz-log 在方法返回后异步写入。差异文案按 mzt-biz-log 默认模板与 Java 属性名字母序。Java 的 `updateRole` 没有事务，这里校验与更新在一个事务里。
+- 角色菜单授权在 READ COMMITTED 事务里对租户行、套餐行加共享锁后再过滤与写入（与 Go 一致），Java 在事务外过滤。
+- 不实现角色、菜单、权限、用户角色的缓存，每次查库，所以授权和数据范围修改立即生效；Java 依赖 `@CacheEvict`。
+- Excel 导出接口（`export-excel`）与用户导入（`import`、`get-import-template`）未实现。
+- 用户：吊销令牌时删除的访问令牌、刷新令牌、授权码补更新人（Java `deleteById(id)` 不补）；`@InDict` 每次查库，没有 Java 的 1 分钟本地缓存；个人资料修改不发 `AdminUserProfileUpdateMessage`（没有订阅方）。`update` 请求不带 `id` 时照 Java 的失败点给结果、但不执行那些注定失败的写入：`postIds` 非空（Java 插入 `user_id` 为 NULL 的岗位）、`nickname` 或 `avatar` 不为 null（Java 读取修改前用户时 NPE）按系统异常，否则不改库照常成功。`delete-list` 含 `null` 成员时在删除前按系统异常返回，不写库（Java 删除后在 `@CacheEvict` 键为 null 时失败并回滚，结果相同）。
+- 租户与套餐：套餐改菜单（套餐行写锁）、租户修改（租户行写锁，原、新套餐行按编号升序共享锁）、创建租户（套餐行共享锁）都在事务里加锁，前两者用 READ COMMITTED（与 Go 一致）；Java 默认隔离级别且不加锁。套餐 `menuIds` 含 `null` 成员按系统异常拒绝（Java 会把 `null` 存进 JSON 列）。创建租户时角色、用户的「创建」操作日志在整个事务提交后写在新租户下，回滚时都不写。
+- API 日志（`tests/Yudao.UnitTests/ApiLog/ApiLogTests.cs`、`tests/Yudao.IntegrationTests/ApiLogHttpTests.cs`、`e2e/dotnet/test_infra_apilog.py` 覆盖）：两种日志都在请求之外由有界队列（10000 条、8 个写入任务）异步写入，队列满时丢弃并记警告，Java 为无界队列（与 Go 一致）。参数配置创建与修改不记 `value`，社交与 OAuth2 客户端不记密钥等家族约定多删的键与 Go 第 13 节相同。错误日志的异常列按 .NET 填写：`exception_name` 为类型全名，`exception_message` 与根因为安全摘要（见下面「API 日志的家族防御取舍」，根因取 InnerException 链最后一个），`exception_stack_trace` 为不含消息的异常链与调用栈，截到 3000 个码元，类、文件、方法、行取异常栈第一帧（async 状态机与 lambda 换成外层类型与方法名，没有 PDB 时文件为空、行号 0）。`trace_id` 为空串（Java 没有接 SkyWalking 时同样为空）。超出列宽的列入队前处理（请求方控制的列截断，其余按 MySQL 结果换成有界值，与 Go 一致）。请求体脱敏按 .NET UTF-8 解码（非法字节换成 U+FFFD，与 Java 的替换规则在个别非法序列上可能不同）；`Double#toString` 取最短十进制，JDK 17 个别值（如 1e23）不同，与 Go 相同。导出 Excel 未实现。
+- `@Email` 的域名正则把 Java 的占有量词改写成等价的原子组（.NET 不支持占有量词），单测 `JavaValidationAttributesTests` 覆盖。
+- 用户的两处安全收紧（Java 同样的写法会越权改关联）：`update` 的目标用户在数据范围外时（带范围的 UPDATE 命中 0 行），不再改岗位关联、不写操作日志，接口照 Java 返回成功；`delete-list` 只对实际删除到的用户清理角色与岗位关联（令牌本来就只吊销删到的用户），范围外的用户不受影响（Java 对请求里的全部编号清理角色与岗位）。`UserHttpTests.DataScopeTenantsAndAccountCount` 覆盖。
+- 异常处理补 Java `GlobalExceptionHandler` 的两处兜底：`ServiceException` 的码为成功码 0 时按 500「系统异常」返回；外层异常的直接原因是 `ServiceException` 时按该业务错误返回，不记错误日志。单测 `ExceptionMiddlewareTests` 覆盖。
+- API 日志分发器（单测 `ApiLogDispatcherTests` 覆盖）：队列满时的丢弃告警每 10 秒最多一条，带上这段时间丢弃的条数；停止后提交的日志直接丢弃，不算队列满、不告警。错误日志的 `exception_message` 与根因各按 64 KB 保留，队列满载时最坏占用较大内存，这是已知取舍。
+- API 日志的家族防御取舍（只会比 Java 少记敏感内容、多保留审计记录；`ApiLogDefenseTests`、`ApiLogHttpTests`、`e2e/dotnet/test_infra_apilog.py` 用合成值覆盖）：
+  - 异常安全摘要：错误日志的 `exception_message`、`exception_root_cause_message` 只记异常类型简称，MySQL 驱动异常另记错误号、错误名与 SQLSTATE（如 `MySqlException: MySQL 1406 DataTooLong SQLSTATE 22001`）；`exception_stack_trace` 记由外到内每层的类型全名与调用栈，不含消息原文；异常类、文件、方法、行照旧。Java 记消息原文（hutool `getMessage`、`getRootCauseMessage`），消息里可能带请求值、SQL 参数或驱动回显的数据（如 `Duplicate entry '…'`）。应用日志（异常中间件、API 日志与操作日志的写入失败、日志组装失败、访问令牌的 Redis 缓存与复核失败）记同一份安全文本，不记异常对象：StackExchange.Redis 默认在超时等消息里带命令的键，即 `oauth2_access_token:{令牌}`。`ErrorLogTextHasNoSqlParameterValues` 以超长 `remark` 的写库失败实跑核对，单测 `OperateLogDispatcherTests` 用合成值核对操作日志。已知边界：响应已经开始写出之后再抛出的异常不经异常中间件，由 ASP.NET Core Hosting 按 Error 级别记完整异常对象。会走到这里的主要是流式输出，也包括写错误响应本身失败（多为客户端已断开）；文件下载在写出途中出错时自己记安全文本并中止连接，不抛给 Hosting（第 9 节）。
+  - 敏感键归一：参数表与 JSON 体（任意层）的键按 `[`、`]`、`.` 拆段，每段去掉 `_`、`-`、空白后不分大小写比较，任何一段命中默认键或处理器的 `sanitizeKeys` 就删除（覆盖 `Password`、`password[]`、`user.password`、`refresh-token`、`ACCESS_TOKEN` 等别名）；Java 按原名区分大小写比较。
+  - 请求方控制的列（`request_method`、`request_url`、`user_ip`、`user_agent`）超出列宽时截断，保住这条审计记录；Java 与 Go 整行写库失败，请求方可借超长 `X-Forwarded-For` 规避留痕。异常类型、位置、消息列仍按 Go 的写库结果处理。
+  - 下游抛出未处理异常（响应已开始或客户端断开）时照 Java `ApiAccessLogFilter` 的 `catch` 写访问日志（结果码 500，结果信息取根因的安全摘要）再抛出原异常；采集参数表失败时按空参数表记录、不影响请求。
+- 请求参数（`@RequestParam`、查询对象、`ServletParameters`）与 API 日志的参数表用同一视图：查询串在前，再接表单体；表单体在 POST 与 PUT、PATCH、DELETE 的 `application/x-www-form-urlencoded`（Spring Boot 默认开启的 `FormContentFilter`）以及任意方法的 multipart 时读取，与 Java 一致。JSON 体不算请求参数。`ReviewRegressionHttpTests.FormBodyParamsOnPutAndDelete`、E2E `test_update_status_reads_put_form` 与单测 `FormBodyTests`（各方法与内容类型的真值表、PATCH）覆盖。表单体超出 ASP.NET Core 默认上限（1024 个键、键长 2048、单值 4 MiB）时读取失败：ASP.NET 表单值提供器报错，按 400「请求参数不正确:Failed to read the request form. …」返回（带框架原文，Java 不会出现这条），访问日志的参数表只记查询串（`ApiLogHttpTests.FormOverLimitAndIllegalPercentEncoding`）。Java 一侧按方法不同：PUT、PATCH、DELETE 由 Spring `FormContentFilter` 解析，没有键数上限；POST 由 Tomcat 解析，受 Connector `maxParameterCount` 限制（默认值随 Tomcat 小版本变化，未核实）。非法的百分号编码 .NET 原样保留（同一用例），Java `URLDecoder` 会抛异常，Java 侧的响应没有实跑对照。
+- 套餐删除（单个与批量）在 READ COMMITTED 事务里先对套餐行加写锁（批量按编号升序），再查是否有租户在用、只删锁住的行；建租户、改租户对套餐行加共享锁，所以并发建租户或换套餐不会留下指向已删除套餐的租户。Java 不加锁（同源竞态）。等锁时请求占着一个连接，最长到 MySQL `innodb_lock_wait_timeout`（默认 50 秒）后按系统异常返回，只有管理员能触发。`ReviewRegressionHttpTests.PackageDeleteWaitsForInFlightTenantAndRechecksUsage`、`PackageDeleteListWaitsForInFlightTenantAndRejectsWholeBatch` 与单连接池用例覆盖。
+- 错误日志处理状态把「未处理」放进 UPDATE 条件，并发处理同一条时只有一个成功、另一个报「API 错误日志已处理」；Java 先查后写（同源竞态）。`ReviewRegressionHttpTests.ErrorLogProcessStatusUpdateIsConditional` 用行锁构造先查后写的交错核对。这条的每次匹配都会改值，不受行数语义影响；用户 `update` 的范围外判断依赖 UPDATE 返回匹配行数而不是变化行数（同一秒内重复提交相同值时变化行数为 0），连接串显式写 `UseAffectedRows=false` 钉死 MySqlConnector 的默认值（同 Connector/J 默认，单测 `DbFactoryTests` 只核对连接串，行数语义由 E2E 的重复禁用用例间接覆盖）。
+- 业务写入链（Service 与 Repository 的写操作，含文件上传、测试上传与删除）不接收请求取消信号；`RequestAborted` 只用在读取类的步骤（读请求体与表单、认证、权限与租户校验、验证码与租户公开查询、写响应、文件下载）。客户端断开后，已进入 Service 的写操作照常提交，提交后的清缓存与操作日志照常执行，按 Tomcat 默认行为（不因客户端断开中断处理）判断，没有对 Java 实跑。API 日志分发器停止时不补报限频窗口里压掉的丢弃条数。
+- 库里 JSON 集合列（套餐 `menu_ids`、角色 `data_scope_dept_ids`、用户 `post_ids`）的历史 null 成员：响应照 Java HashSet 输出 `null`（排在 0 号桶）；授权、数据权限、岗位查询用去掉 null 的投影。套餐改菜单时旧值含 null 与新值不相等，照 Java 重新同步各租户角色。`ReviewRegressionHttpTests.HistoricalNullMembersAreKeptInResponses` 覆盖。
+
+Infra 文件（DB、LOCAL）的差异（`tests/Yudao.IntegrationTests/FileHttpTests.cs`、`e2e/dotnet/test_infra_file.py` 实跑覆盖，另注明的除外），与 Go 第 13 节「P1-B 文件」一致的取舍：
+
+- 主配置切换、配置单删与批删在 READ COMMITTED 事务里对全部有效配置行加写锁后再判断与写入，所以并发切换后只有一个主配置，删除不会删掉刚被设为主配置的行；Java 不加锁。批删先校验全部编号（含主配置保护）再删，任一不通过整批不删；不存在的编号忽略。
+- DB 存储器的内容行与文件记录在同一事务里写入、删除，登记失败不留内容行（Java 分两次提交）。LOCAL 的磁盘内容与记录跨资源，没有原子性：上传先落盘再登记，删除在事务提交前删磁盘文件，提交失败时磁盘文件已删而记录保留。批删先校验全部文件的路径与配置再删。
+- 不实现 Java 的文件客户端缓存，每次查库建客户端：改配置、换主配置、删除配置后立即生效（删除配置后该配置下文件的下载、删除即为系统异常）；Java 在缓存刷新前沿用旧客户端，本进程用过的配置删除后仍能下载。
+- 主配置不是恰好一行（0 行或多行）时上传、预签名按系统异常（Java `selectOne` 多行时同样报错，0 行时 NPE）。
+- 删除文件配置、文件记录写 `updater`、`update_time`（MyBatis-Plus `deleteById` 的填充）；DB 内容行按 `delete(Wrapper)` 只写 `deleted`。Go 的配置与文件删除不写 `updater`，这里照 Java。
+- multipart 由 ASP.NET Core 解析，没有移植 Go 第 4 节对 Tomcat、Spring `ContentDisposition` 的逐项模拟：`filename=""` 的部分按普通字段处理（取不到上传文件，报「文件附件不能为空」，E2E `test_empty_filename_is_not_a_file`），所以 Java 对空文件名按内容 SHA-256 命名的分支经 HTTP 走不到（服务里保留了这段逻辑，没有用例覆盖）；`filename*`、编码字、参数名大小写按 .NET `ContentDispositionHeaderValue` 解析，没有对照 Spring 样本；部件数、部件头与文本字段的上限是 ASP.NET Core 默认值。
+- 没有 Spring `StrictHttpFirewall`：下载路径里的 `%2F`、`;`、`%25` 等照常解码，解码后不合法的路径（如 `..` 段）由 `FilePaths.ValidatePath` 按 1_001_003_003「文件路径不正确」拒绝；Java 在防火墙阶段按 400 拒绝这类原始 URI。
+- LOCAL 读取时不存在或是目录返回 404；命名管道等特殊文件没有单独处理，打开时会阻塞（Go 按打开后的句柄判断，只读普通文件）。
+- 上传路径的日期按服务时区（`YUDAO_TIME_ZONE`），Java 按 JVM 默认时区。下载的 `Content-Type` 不带 `charset`（Java `writeAttachment` 同样只设类型）。
+- `removeUrlQuery` 照 Go：控制字符按系统异常「文件 URL 无法解析」，其余写法按 `java.net.URL` 的宽松规则去掉查询串、片段与用户信息；没有 scheme 的值照 Java 退回 `file:` 加工作目录。只对照了 Java 探针里的样本。
+- S3、FTP、SFTP 只验收了配置管理，文件读写没有实现（见第 9 节）。
+- LOCAL 的符号链接检查是 Java 之上的加固（Java `LocalFileClient` 只做 `normalize` 加 `startsWith`），只沿目标文件自身的链接链解到最终目标再按词法比较：链接目标路径中间的目录链接不解析，检查与随后打开、改名之间换链接不防；`basePath` 的上级目录本身是符号链接时，指向 `basePath` 内的链接可能被误拒（独立验收按源码推断，未实跑）。前提是能在 `basePath` 内造链接的本机写权限。
+- 请求体总上限是 Kestrel 的 32 MiB + 1024 字节，比 Java `max-request-size`（32 MiB）宽 1 KiB，独立验收实测 32 MiB + 958 字节的 multipart 被接受。
+- 下载路径的非法百分号编码：`%zz` 由 `decodeUrlPath` 按系统异常（HTTP 200、code 500），`%00` 被 Kestrel 以 HTTP 400 空响应拒绝；Java 在容器层以 400 拒绝这类原始 URI（Java 侧未实跑）。
+- App 端的 `/app-api/infra/file/upload`、`presigned-url`、`create` 没有实现：首版没有会员登录，未登记的 App 路由匿名 401、管理员令牌 403，与 Java 对管理员令牌的响应相同（与 Go 一致，`RouteMatching` 按原始路径取用户类型）。
+
+通知公告与推送的差异（`e2e/dotnet/test_system_notice.py`、`test_infra_websocket.py`、`test_infra_sse.py` 两轮实跑覆盖，单测 `Push/PushCodecTests.cs`；与 Go 第 13 节「WebSocket 与公告推送」一致的取舍不再展开）：
+
+- 公告不存在时推送按系统异常（Java hutool `Assert.notNull` 抛 `IllegalArgumentException`），错误日志的 `exception_name` 为 `System.InvalidOperationException`。推送内容按 NoticeDO 的 Jackson 属性顺序（`BaseDO` 的五个字段在前，没有 `tenantId`），发给请求租户的全部管理员，不开事务。
+- WebSocket 握手：Spring 的方法、Upgrade、Connection、版本四项照原顺序先判，之后 ASP.NET Core 还要求 `Sec-WebSocket-Key` 是 16 字节的 Base64，不是时 400、无响应体（Tomcat 照常升级）；非 GET 的 `Allow` 固定 `GET,CONNECT`（Java 由 `Set.of` 迭代顺序决定）。permessage-deflate 由 ASP.NET Core 协商，参数没有与 Tomcat 逐项对照。
+- WebSocket 消息：超过 64 KiB（字节）以 1009 关闭、不带原因；64 KiB 之内按解码后的 UTF-16 码元数判断，超过 8192 时与 Tomcat 一样带原因关闭；文本帧不是合法 UTF-8 时由 `ManagedWebSocket` 以 1007 关闭、原因为空（Tomcat 的原因文案没有实跑）。同一会话的发送串行、单次 5 秒超时或失败即断开，没有 Java `ConcurrentWebSocketSessionDecorator` 的 100 KB 缓冲。服务不主动发 ping（Tomcat 默认也不发）。停止服务时对全部会话发 1001、不带原因。会话编号是进程内递增的十六进制，只出现在日志里；发送成功只按 Debug 记类型与事件编号，不记内容（Java 按 INFO 记内容）。
+- SSE：客户端断开由 `RequestAborted` 立即得知并移除连接，Java 要等下一次写出失败。connected 帧在登记之后、持有该连接的发送锁时写出，所以登记之后到达的业务事件仍排在它后面（Java 在响应返回前缓存早发的事件，结果相同）。关闭 SSE 时 `SseConnectController` 由 MVC 约定移除，`/infra/sse/*` 按未登记路由处理（已登录 404「请求地址不存在」、匿名 401），与 Java 不注册 Controller 相同。时长环境变量按 Go 的写法解析（第 9 节）。
+
+与 Java 行为相同、不改的已知问题（评审记录在案，修复需 Java 同步决定）：
+
+- 创建用户时的账号额度按数据权限计数（Java `selectCount` 受数据权限），受限范围的管理员看到的用户数偏少，能超出租户 `account_count`。`UserHttpTests` 里的断言是 Java 行为，不是期望语义。
+- 匿名请求的访问日志按请求头 `tenant-id` 写入对应租户（Java `TenantContextWebFilter` 同样先信任请求头）。.NET 的有界队列满后丢弃，Java 无界队列不丢但涨内存。
+- 日志中间件在认证之前缓冲 JSON 请求体与表单（上限 32 MiB），与 Java `CacheRequestBodyFilter` 的位置相同。
+- 文件配置：有 `infra:file-config:query` 的用户能读到完整配置（S3 `accessSecret`、FTP/SFTP `password` 明文）；下载免登录，而 LOCAL 的 `basePath` 由有 `infra:file-config:create/update` 的管理员任意设置，等于这些管理员能让匿名用户读到进程可读的文件（符号链接检查与 `ValidatePath` 不改变这一点）；匿名请求可用非法百分号编码触发系统异常，每次写一条错误日志。
+
+System 阶段与 Java 一致、经实跑核对的绑定约定（列在这里便于其他语言对照）：
+
+- 字典数据的 `cssClass` 照 `updateStrategy = ALWAYS`：修改时省略或为 `null` 都写成 NULL；`colorType` 省略时不改。
+- 查询串的 `LocalDateTime[]`（各分页的 `createTime`、访问日志 `beginTime` 等）照 Spring 6.2 `DataBinder`：同名一个值按逗号切分并去空白，多个值不去空白；空白项为 `null`；任一项转换失败给出 Spring 的整组失败消息（带第一个失败项）；`name[i]` 下标形式逐项转换，数组自动增长，下标须为 0～255（引号会剥掉），越界、负数、非数字下标按系统异常；`name[]` 等同 `name`。只用前两项，第三项及以后也要能转换。注解格式失败后的回退只认 ISO 本地日期时间。`TimeRangeBindingTests` 与 `ReviewRegressionHttpTests.TimeRangeConvertsEveryItemOnEachPage` 覆盖。
+- 建部门、岗位、字典类型、字典数据、菜单时请求体带 `id` 照 Java 按该编号插入，编号冲突按系统异常且不写库（`ReviewRegressionHttpTests.CreateKeepsExplicitIdAndRejectsConflict`）。
+- 写操作在 `YUDAO_DATABASE_MAX_OPEN_CONNS=1` 的单连接池下照常完成：事务内的读写、加锁读与提交后的操作日志不会另占连接而死锁（`ReviewRegressionHttpTests.WritesWorkOnSingleConnectionPool`，E2E 另以该变量全量跑一遍）。
+- 登录日志的管理端分页、详情照 `LoginLogMapper#selectPage`：账号、IP 模糊（空白不过滤），`status` 为 true 查 `result = 0`、false 查 `result > 0`，按编号倒序；表按租户隔离（`LoginLogDO` 继承 `BaseDO`，但不在 `@TenantIgnore` 里，`TenantDatabaseInterceptor` 照样加租户条件）。`LoginLogHttpTests` 与 E2E `test_login_log_page_and_detail` 覆盖。导出 `export-excel`（权限 `system:login-log:export`）未实现，Vue3 登录日志页的导出按钮会落到未登记的路由。
 
 下面是已选定、待实现后验证的做法，验证后在这里补上影响的接口：
 
-- 首版不实现 Java 的权限、角色和部门子树缓存，每次查库。
 - 调度停机期间错过的触发直接跳过（重启时从当前时间重建内存调度，见第 9 节），Java 默认补跑一次。集群模式的认领语义见 Go 第 9 节。
-- 操作日志在事务提交后才入队。Java 在方法返回后立即异步写入，外层事务随后回滚时日志可能已经写入。
 - 多个字段同时校验失败时按 DTO 属性声明顺序取第一个（第 4 节），Java 不保证顺序。
 - 验证码的一级挑战与二级票据都用 `GETDEL` 原子取出（第 8 节），Java AJ-Captcha 先读后删，并发下可能多次通过。
-- WebSocket 与 SSE 连接定期复核凭据，登出、禁用、令牌失效后由服务端断开（第 9 节，照 Rust 第 9 节）。Java 的 WebSocket 只在握手时校验；Java 的 SSE 在心跳时断开令牌已到期的连接，但不感知登出、禁用和撤销。这几种情形逐一对照 Java 验收。
+- WebSocket 与 SSE 连接定期复核凭据，登出、禁用、令牌失效后由服务端断开（原计划照 Rust 第 9 节）。P1 首版没有做，行为与 Java、Go 相同（第 9 节「推送」）：WebSocket 只在握手时校验，SSE 在心跳时断开令牌已到期的连接，不感知登出、禁用和撤销。是否补做待用户决定。
 - 外置存储登记失败时补偿删除对象（第 9 节，照 Rust 第 7 节），Java 不补偿。

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Yudao.Framework.Captcha;
+using Yudao.Framework.Push.Sse;
 
 namespace Yudao.Server;
 
@@ -32,6 +33,15 @@ internal sealed record ServerConfig
 
     public required int DatabaseMaxOpenConns { get; init; }
 
+    /// <summary>yudao.access-log.enable（YUDAO_ACCESS_LOG_ENABLE，默认 true）：只管 API 访问日志，错误日志总是记录。</summary>
+    public required bool AccessLogEnable { get; init; }
+
+    /// <summary>
+    /// yudao.sse.*：YUDAO_SSE_ENABLE（默认 false）、YUDAO_SSE_HEARTBEAT_INTERVAL（25s）、YUDAO_SSE_EMITTER_TIMEOUT（30m）、
+    /// YUDAO_SSE_RETRY_INTERVAL（5s）、YUDAO_SSE_SEND_TIMEOUT（3s）、YUDAO_SSE_MAX_SEND_FAILURES（3），时长写法见 <see cref="SseOptions.ParseDuration"/>。
+    /// </summary>
+    public required SseOptions Sse { get; init; }
+
     public static ServerConfig FromEnvironment(Func<string, string?> env)
     {
         string Required(string name) =>
@@ -59,7 +69,33 @@ internal sealed record ServerConfig
             CaptchaWaterMark = Optional("YUDAO_CAPTCHA_WATER_MARK", "芋道源码"),
             LogLevel = ParseLogLevel(Optional("YUDAO_LOG_LEVEL", "info")),
             DatabaseMaxOpenConns = maxConns,
+            AccessLogEnable = ParseBool("YUDAO_ACCESS_LOG_ENABLE", env("YUDAO_ACCESS_LOG_ENABLE"), true),
+            Sse = ParseSse(env),
         };
+    }
+
+    private static SseOptions ParseSse(Func<string, string?> env)
+    {
+        var defaults = new SseOptions();
+        TimeSpan Duration(string name, TimeSpan fallback) =>
+            env(name) is { Length: > 0 } value ? SseOptions.ParseDuration(name, value) : fallback;
+        var maxFailures = defaults.MaxSendFailures;
+        if (env("YUDAO_SSE_MAX_SEND_FAILURES") is { Length: > 0 } text
+            && !int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out maxFailures))
+        {
+            throw new InvalidOperationException("YUDAO_SSE_MAX_SEND_FAILURES 必须是整数");
+        }
+        var options = new SseOptions
+        {
+            Enable = ParseBool("YUDAO_SSE_ENABLE", env("YUDAO_SSE_ENABLE"), false),
+            HeartbeatInterval = Duration("YUDAO_SSE_HEARTBEAT_INTERVAL", defaults.HeartbeatInterval),
+            EmitterTimeout = Duration("YUDAO_SSE_EMITTER_TIMEOUT", defaults.EmitterTimeout),
+            RetryInterval = Duration("YUDAO_SSE_RETRY_INTERVAL", defaults.RetryInterval),
+            SendTimeout = Duration("YUDAO_SSE_SEND_TIMEOUT", defaults.SendTimeout),
+            MaxSendFailures = maxFailures,
+        };
+        options.Validate();
+        return options;
     }
 
     /// <summary>

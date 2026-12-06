@@ -44,20 +44,78 @@ public static class TenantQueries
     }
 
     /// <summary>
-    /// 插入一行并返回自增主键：写 create_time、update_time；operatorId 为本次请求的登录用户时写 creator、updater，
-    /// 匿名请求不写这两列（取列默认值，对应 MyBatis-Plus 不插入 null 字段）。带租户的表由调用方先写好 TenantId。
+    /// 没有 tenant_id 的表的更新：只加未删除条件。
+    /// </summary>
+    public static IUpdateable<T> UpdateableNoTenant<T>(this ISqlSugarClient db) where T : BaseDO, new() =>
+        db.Updateable<T>().Where(it => it.Deleted == false);
+
+    /// <summary>
+    /// 按 DefaultDBFieldHandler#updateFill 补 update_time；operatorId 为本次请求的登录用户时补 updater。
+    /// </summary>
+    public static IUpdateable<T> UpdateFill<T>(this IUpdateable<T> update, DateTime now, long? operatorId) where T : BaseDO, new()
+    {
+        update = update.SetColumns(it => it.UpdateTime == now);
+        if (operatorId is { } id)
+        {
+            var updater = id.ToString(CultureInfo.InvariantCulture);
+            update = update.SetColumns(it => it.Updater == updater);
+        }
+        return update;
+    }
+
+    /// <summary>
+    /// 逻辑删除：MyBatis-Plus 3.5 对继承 BaseDO 的实体执行 deleteById / deleteByIds 时生成
+    /// <c>SET updater=?, update_time=?, deleted=1 ... AND deleted=0</c>（Go 实测，见 go/internal/framework/db.MarkDeletedBy）。
+    /// update 已带好未删除、租户与主键条件，返回受影响的行数。
+    /// </summary>
+    public static Task<int> MarkDeletedAsync<T>(this IUpdateable<T> update, DateTime now, long? operatorId) where T : BaseDO, new() =>
+        update.SetColumns(it => it.Deleted == true).UpdateFill(now, operatorId).ExecuteCommandAsync();
+
+    /// <summary>
+    /// 按条件的逻辑删除：MyBatis-Plus 的 delete(Wrapper) 只生成 <c>SET deleted=1 ... AND deleted=0</c>，不补 updater、update_time
+    /// （与 Go db.MarkDeleted 一致）。
+    /// </summary>
+    public static Task<int> MarkDeletedWithoutFillAsync<T>(this IUpdateable<T> update) where T : BaseDO, new() =>
+        update.SetColumns(it => it.Deleted == true).ExecuteCommandAsync();
+
+    /// <summary>
+    /// 插入一行并返回自增主键：写 create_time、update_time；operatorId 为本次请求的登录用户时写 creator、updater。
+    /// 值为 null 的列不写（取列默认值，对应 MyBatis-Plus 默认的 NOT_NULL 插入策略），所以匿名请求不写 creator、updater。
+    /// 带租户的表由调用方先写好 TenantId。
     /// </summary>
     public static async Task<long> InsertAsync<T>(this ISqlSugarClient db, T row, DateTime now, long? operatorId) where T : BaseDO, new()
     {
         row.CreateTime = now;
         row.UpdateTime = now;
         row.Deleted = false;
-        if (operatorId is { } id)
-        {
-            row.Creator = row.Updater = id.ToString(CultureInfo.InvariantCulture);
-            return await db.Insertable(row).ExecuteReturnBigIdentityAsync().ConfigureAwait(false);
-        }
-        return await db.Insertable(row).IgnoreColumns(it => new { it.Creator, it.Updater })
-            .ExecuteReturnBigIdentityAsync().ConfigureAwait(false);
+        row.Creator = row.Updater = operatorId?.ToString(CultureInfo.InvariantCulture);
+        return await db.Insertable(row).IgnoreColumns(ignoreNullColumn: true).ExecuteReturnBigIdentityAsync().ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// 请求带编号的插入：MyBatis-Plus 自增主键（IdType.AUTO）在实体 id 非 null 时把它写进 INSERT，主键冲突照常报错。
+    /// 编号为 null 或 0（MySQL 对 0 照样自增）时与 <see cref="InsertAsync{T}(ISqlSugarClient, T, DateTime, long?)"/> 相同；
+    /// 否则调用方先把编号写进 row 的主键属性，这里关闭自增列忽略后插入并返回该编号。
+    /// </summary>
+    public static async Task<long> InsertAsync<T>(this ISqlSugarClient db, T row, DateTime now, long? operatorId, long? explicitId)
+        where T : BaseDO, new()
+    {
+        if (explicitId is not { } id || id == 0)
+        {
+            return await db.InsertAsync(row, now, operatorId).ConfigureAwait(false);
+        }
+        row.CreateTime = now;
+        row.UpdateTime = now;
+        row.Deleted = false;
+        row.Creator = row.Updater = operatorId?.ToString(CultureInfo.InvariantCulture);
+        await ExplicitIdInsertable(db, row).ExecuteCommandAsync().ConfigureAwait(false);
+        return id;
+    }
+
+    /// <summary>
+    /// 带主键列、跳过 null 列的插入。SqlSugar 的 IgnoreColumns(ignoreNullColumn) 会按它的 isOffIdentity 参数（默认 false）
+    /// 重置 OffIdentity，所以由这个参数一并打开，不能先调 OffIdentity()。
+    /// </summary>
+    internal static IInsertable<T> ExplicitIdInsertable<T>(ISqlSugarClient db, T row) where T : BaseDO, new() =>
+        db.Insertable(row).IgnoreColumns(ignoreNullColumn: true, isOffIdentity: true);
 }

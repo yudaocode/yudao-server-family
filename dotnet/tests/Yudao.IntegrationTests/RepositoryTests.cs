@@ -92,8 +92,10 @@ public sealed class RepositoryTests(ServerFixture fixture)
         var createTime = await db.Ado.SqlQuerySingleAsync<DateTime>(
             "SELECT create_time FROM system_oauth2_access_token WHERE access_token = @token", new { token = accessToken });
 
-        // 数据库存的是 Asia/Shanghai 的本地时间（毫秒被 datetime 截到秒），接口返回的是同一时刻的毫秒时间戳
-        Assert.Equal(expiresTime / 1000, fixture.Clock.ToEpochMilli(stored) / 1000);
+        // 数据库存的是 Asia/Shanghai 的本地时间，接口返回的是同一时刻的毫秒时间戳。datetime(0) 按 MySQL 默认对小数秒四舍五入
+        // （不是截断；Java 经 Connector/J 写入同样如此），所以两者相差不超过半秒
+        var gap = Math.Abs(fixture.Clock.ToEpochMilli(stored) - expiresTime);
+        Assert.True(gap <= 500, $"expires_time 与接口返回相差 {gap} ms");
         var drift = Math.Abs(fixture.Clock.ToEpochMilli(createTime) - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         Assert.True(drift < 120_000, $"create_time 与当前时间相差 {drift} ms，时区换算不正确");
     }

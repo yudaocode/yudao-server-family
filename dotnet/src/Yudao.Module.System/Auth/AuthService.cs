@@ -118,7 +118,7 @@ internal sealed partial class AuthService(
             User = userVO,
             // Java convertSet（HashSet，无序）：这里按首次出现顺序去重
             Roles = roles.Select(role => role.Code).Distinct().ToList(),
-            Permissions = menus.Select(menu => menu.Permission).Distinct().ToList(),
+            Permissions = menus.Select(menu => menu.Permission ?? "").Distinct().ToList(),
             Menus = BuildMenuTree(menus),
         };
     }
@@ -240,9 +240,10 @@ internal sealed partial class AuthService(
                     Component = menu.Component,
                     ComponentName = menu.ComponentName,
                     Icon = menu.Icon,
-                    Visible = menu.Visible,
-                    KeepAlive = menu.KeepAlive,
-                    AlwaysShow = menu.AlwaysShow,
+                    // 三列在库里非空（bit(1) NOT NULL）
+                    Visible = menu.Visible.GetValueOrDefault(),
+                    KeepAlive = menu.KeepAlive.GetValueOrDefault(),
+                    AlwaysShow = menu.AlwaysShow.GetValueOrDefault(),
                 };
                 if (depth < sorted.Count)
                 {

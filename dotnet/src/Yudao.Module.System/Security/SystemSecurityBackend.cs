@@ -22,4 +22,7 @@ internal sealed class SystemSecurityBackend(
         permissions.HasAnyPermissionsAsync(TenantScope.Of(tenantId), user.Id, permissionCodes);
 
     public Task ValidTenantAsync(long tenantId, CancellationToken cancellationToken) => tenants.ValidTenantAsync(tenantId);
+
+    public Task<Framework.DataPermission.DeptDataPermissionResp> GetDeptDataPermissionAsync(long tenantId, long userId, CancellationToken cancellationToken) =>
+        permissions.GetDeptDataPermissionAsync(TenantScope.Of(tenantId), userId);
 }

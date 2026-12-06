@@ -9,14 +9,19 @@ namespace Yudao.Framework.Security;
 /// 忽略租户判定却认不出它。这里统一用 <see cref="AntPath"/> 把请求路径与端点的路由模板按 Java 规则再比一次：
 /// 比不上的视为没有匹配到（之后按未匹配的路由返回 401 / 404），比得上的才由端点决定所需的用户类型。
 /// </summary>
-internal static class RouteMatching
+internal static partial class RouteMatching
 {
     public const string MethodNotAllowedDisplayName = "405 HTTP Method Not Supported";
 
     /// <summary>
-    /// 端点的路由模板，带前导 <c>/</c>，如 <c>/admin-api/system/auth/login</c>。
+    /// 端点的路由模板，带前导 <c>/</c>，如 <c>/admin-api/system/auth/login</c>。ASP.NET 的 catch-all 参数（<c>{**path}</c>）写成 Spring 的
+    /// <c>**</c>，与 Java 路由表的键一致。
     /// </summary>
-    public static string Pattern(RouteEndpoint endpoint) => "/" + (endpoint.RoutePattern.RawText ?? "").TrimStart('/');
+    public static string Pattern(RouteEndpoint endpoint) =>
+        CatchAll().Replace("/" + (endpoint.RoutePattern.RawText ?? "").TrimStart('/'), "**");
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\{\*\*?[^}]*\}")]
+    private static partial System.Text.RegularExpressions.Regex CatchAll();
 
     public static bool IsMethodNotAllowed(Endpoint endpoint) => endpoint.DisplayName == MethodNotAllowedDisplayName;
 

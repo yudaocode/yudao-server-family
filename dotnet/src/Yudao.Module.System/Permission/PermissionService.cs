@@ -1,8 +1,12 @@
+using Microsoft.Extensions.Logging;
 using SqlSugar;
+using Yudao.Framework.DataPermission;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
+using Yudao.Module.System.Dept;
 using Yudao.Module.System.Enums;
+using Yudao.Module.System.User;
 
 namespace Yudao.Module.System.Permission;
 
@@ -10,8 +14,92 @@ namespace Yudao.Module.System.Permission;
 /// 权限判定与登录用户的角色、菜单，对应 Java PermissionServiceImpl、RoleServiceImpl、MenuServiceImpl 中本阶段用到的部分。
 /// 与 Java 的差异：Java 用 Spring Cache（user_role_ids、role、permission_menu_ids、menu_role_ids）缓存，首版每次查库。
 /// </summary>
-internal sealed class PermissionService(DbFactory dbFactory, PermissionRepository repository)
+internal sealed partial class PermissionService(
+    DbFactory dbFactory,
+    PermissionRepository repository,
+    DeptService deptService,
+    AdminUserService userService,
+    ILogger<PermissionService> logger)
 {
+    /// <summary>
+    /// PermissionServiceImpl#getDeptDataPermissionResp（@DataPermission(enable = false)）：没有启用角色时只能看自己；按每个角色的
+    /// 数据范围累加：全部、指定部门（另加用户所在部门）、本部门、本部门及以下（用户未设置部门时跳过）、仅本人。
+    /// 用户所在部门只查一次（Suppliers.memoize）；用户不存在时 Java 是 NPE，这里按系统异常。
+    /// </summary>
+    public async Task<DeptDataPermissionResp> GetDeptDataPermissionAsync(TenantScope scope, long userId)
+    {
+        var roles = await GetEnableUserRoleListAsync(scope, userId).ConfigureAwait(false);
+        if (roles.Count == 0)
+        {
+            return new DeptDataPermissionResp(false, true, []);
+        }
+        var all = false;
+        var self = false;
+        var deptIds = new List<long>();
+        var loaded = false;
+        long? userDeptId = null;
+        async Task<long?> UserDeptIdAsync()
+        {
+            if (!loaded)
+            {
+                var user = await userService.GetUserAsync(null, scope, userId).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException($"计算数据权限时用户 {userId} 不存在（Java NPE）");
+                userDeptId = user.DeptId;
+                loaded = true;
+            }
+            return userDeptId;
+        }
+        void Add(IEnumerable<long> ids)
+        {
+            foreach (var id in ids)
+            {
+                if (!deptIds.Contains(id))
+                {
+                    deptIds.Add(id);
+                }
+            }
+        }
+        foreach (var role in roles)
+        {
+            switch (role.DataScope)
+            {
+                case SystemEnums.DataScopeAll:
+                    all = true;
+                    break;
+                case SystemEnums.DataScopeDeptCustom:
+                    Add(JsonLongSet.Parse(role.DataScopeDeptIds) ?? []);
+                    if (await UserDeptIdAsync().ConfigureAwait(false) is { } customDept)
+                    {
+                        Add([customDept]);
+                    }
+                    break;
+                case SystemEnums.DataScopeDeptOnly:
+                    if (await UserDeptIdAsync().ConfigureAwait(false) is { } onlyDept)
+                    {
+                        Add([onlyDept]);
+                    }
+                    break;
+                case SystemEnums.DataScopeDeptAndChild:
+                    if (await UserDeptIdAsync().ConfigureAwait(false) is { } deptId)
+                    {
+                        Add(await deptService.GetChildDeptIdListAsync(scope, deptId).ConfigureAwait(false));
+                        Add([deptId]);
+                    }
+                    break;
+                case SystemEnums.DataScopeSelf:
+                    self = true;
+                    break;
+                default:
+                    LogUnknownDataScope(logger, userId, role.Id, role.DataScope);
+                    break;
+            }
+        }
+        return new DeptDataPermissionResp(all, self, deptIds);
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "[getDeptDataPermissionResp] 数据范围无法处理 userId={UserId} roleId={RoleId} dataScope={DataScope}")]
+    private static partial void LogUnknownDataScope(ILogger logger, long userId, long roleId, int dataScope);
+
     /// <summary>PermissionServiceImpl#getUserRoleIdListByUserId。</summary>
     public async Task<List<long>> GetUserRoleIdListByUserIdAsync(TenantScope scope, long userId) =>
         (await repository.SelectUserRoleIdsAsync(dbFactory.Create(), scope, userId).ConfigureAwait(false)).Distinct().ToList();
@@ -30,6 +118,17 @@ internal sealed class PermissionService(DbFactory dbFactory, PermissionRepositor
 
     public static List<RoleDO> EnableRoles(IEnumerable<RoleDO> roles) =>
         roles.Where(role => role.Status == SystemEnums.StatusEnable).ToList();
+
+    /// <summary>PermissionServiceImpl#hasAnyRoles：角色编码为空时通过；用户任一启用角色的编码命中即通过。</summary>
+    public async Task<bool> HasAnyRolesAsync(TenantScope scope, long userId, params string[] roleCodes)
+    {
+        if (roleCodes.Length == 0)
+        {
+            return true;
+        }
+        var roles = await GetEnableUserRoleListAsync(scope, userId).ConfigureAwait(false);
+        return roles.Any(role => roleCodes.Contains(role.Code));
+    }
 
     private static bool HasAnySuperAdmin(IEnumerable<RoleDO> roles) =>
         roles.Any(role => role.Code == SystemEnums.RoleCodeSuperAdmin);

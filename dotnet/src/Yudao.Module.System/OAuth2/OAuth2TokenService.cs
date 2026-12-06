@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using SqlSugar;
 using StackExchange.Redis;
+using Yudao.Framework.ApiLog;
 using Yudao.Framework.Common;
 using Yudao.Framework.Db;
 using Yudao.Framework.Security;
@@ -197,6 +198,92 @@ internal sealed partial class OAuth2TokenService(
     }
 
     /// <summary>
+    /// OAuth2TokenServiceImpl#removeAdminUserTokens（Propagation.MANDATORY）：在调用方事务里按租户删除这些管理员的授权码、访问令牌（按主键
+    /// 升序逐个删）与刷新令牌，每批 500 个用户；返回提交后要清理缓存的令牌值（访问令牌、它的刷新令牌、刷新令牌，去重）。
+    /// 调用方在 READ COMMITTED 事务里已经写了用户行（持有写锁），并发签发在锁用户行时等待并看到新状态。锁序与登出、刷新一致：
+    /// 用户行 → 刷新令牌行（按主键加锁，避免无索引的用户条件扩大锁范围）→ 访问令牌行；Java 先删访问令牌再删刷新令牌，
+    /// 这里先锁刷新令牌，删除结果不变。删除都按 deleteById/deleteByIds 补 updater、update_time。
+    /// </summary>
+    internal async Task<List<string>> RemoveAdminUserTokensAsync(ISqlSugarClient tx, TenantScope scope, IEnumerable<long> userIds, long? operatorId)
+    {
+        const int batchSize = 500;
+        var ids = userIds.Distinct().ToList();
+        var tokens = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void Add(string value)
+        {
+            if (seen.Add(value))
+            {
+                tokens.Add(value);
+            }
+        }
+        var userType = SecurityConstants.UserTypeAdmin;
+        var now = clock.Now();
+        foreach (var batch in ids.Chunk(batchSize))
+        {
+            var codeIds = await tx.TenantQueryable<OAuth2CodeDO>(scope).Where(it => batch.Contains(it.UserId) && it.UserType == userType)
+                .OrderBy(it => it.Id).Select(it => it.Id).ToListAsync().ConfigureAwait(false);
+            if (codeIds.Count > 0)
+            {
+                await tx.TenantUpdateable<OAuth2CodeDO>(scope).Where(it => codeIds.Contains(it.Id)).MarkDeletedAsync(now, operatorId)
+                    .ConfigureAwait(false);
+            }
+            var refreshIds = await tx.TenantQueryable<OAuth2RefreshTokenDO>(scope)
+                .Where(it => batch.Contains(it.UserId) && it.UserType == userType).OrderBy(it => it.Id).Select(it => it.Id).ToListAsync()
+                .ConfigureAwait(false);
+            // 加锁读取拿到最新已提交版本，被并发登出删掉的行就此排除
+            List<OAuth2RefreshTokenDO> refreshTokens = refreshIds.Count == 0
+                ? []
+                : await tx.TenantQueryable<OAuth2RefreshTokenDO>(scope).Where(it => refreshIds.Contains(it.Id)).OrderBy(it => it.Id)
+                    .ToListForUpdateAsync(tx).ConfigureAwait(false);
+            var accessTokens = await tx.TenantQueryable<OAuth2AccessTokenDO>(scope)
+                .Where(it => batch.Contains(it.UserId) && it.UserType == userType).OrderBy(it => it.Id).ToListAsync().ConfigureAwait(false);
+            foreach (var access in accessTokens)
+            {
+                var accessId = access.Id;
+                await tx.TenantUpdateable<OAuth2AccessTokenDO>(scope).Where(it => it.Id == accessId).MarkDeletedAsync(now, operatorId)
+                    .ConfigureAwait(false);
+            }
+            if (refreshTokens.Count > 0)
+            {
+                var lockedIds = refreshTokens.Select(it => it.Id).ToList();
+                await tx.TenantUpdateable<OAuth2RefreshTokenDO>(scope).Where(it => lockedIds.Contains(it.Id)).MarkDeletedAsync(now, operatorId)
+                    .ConfigureAwait(false);
+            }
+            accessTokens.ForEach(it => Add(it.AccessToken));
+            accessTokens.ForEach(it => Add(it.RefreshToken));
+            refreshTokens.ForEach(it => Add(it.RefreshToken));
+        }
+        return tokens;
+    }
+
+    /// <summary>removeAdminUserTokens 注册的提交后回调：删除令牌缓存，失败重试一次，仍失败只记日志（账号变更已提交）。</summary>
+    internal async Task UncacheAfterCommitAsync(List<string> tokens)
+    {
+        if (tokens.Count == 0)
+        {
+            return;
+        }
+        var keys = tokens.Select(token => (RedisKey)(RedisKeyPrefix + token)).ToArray();
+        try
+        {
+            await redis.GetDatabase().KeyDeleteAsync(keys).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (IsRedisFailure(exception))
+        {
+            LogUncacheRetry(logger, tokens.Count, SafeError(exception));
+            try
+            {
+                await redis.GetDatabase().KeyDeleteAsync(keys).ConfigureAwait(false);
+            }
+            catch (Exception retryException) when (IsRedisFailure(retryException))
+            {
+                LogUncacheFailed(logger, tokens.Count, SafeError(retryException));
+            }
+        }
+    }
+
+    /// <summary>
     /// 按令牌值全局识别：Java OAuth2AccessTokenMapper#selectByAccessToken、OAuth2RefreshTokenMapper#selectByRefreshToken 标注 @TenantIgnore。
     /// </summary>
     private static TenantScope GlobalLookup => TenantScope.Ignore("按令牌值全局识别：Java selectByAccessToken/selectByRefreshToken 标注 @TenantIgnore");
@@ -355,9 +442,9 @@ internal sealed partial class OAuth2TokenService(
             await redis.GetDatabase().StringSetAsync(RedisKeyPrefix + token.AccessToken, value.ToJsonString(wireOptions), ttl)
                 .ConfigureAwait(false);
         }
-        catch (RedisException exception)
+        catch (Exception exception) when (IsRedisFailure(exception))
         {
-            LogCacheFailed(logger, exception, token.UserId);
+            LogCacheFailed(logger, token.UserId, SafeError(exception));
             return;
         }
         bool alive;
@@ -367,7 +454,7 @@ internal sealed partial class OAuth2TokenService(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            LogRecheckFailed(logger, exception, token.UserId);
+            LogRecheckFailed(logger, token.UserId, SafeError(exception));
             alive = false;
         }
         if (!alive)
@@ -407,11 +494,23 @@ internal sealed partial class OAuth2TokenService(
             var keys = tokens.Select(token => (RedisKey)(RedisKeyPrefix + token)).ToArray();
             await redis.GetDatabase().KeyDeleteAsync(keys).ConfigureAwait(false);
         }
-        catch (RedisException exception)
+        catch (Exception exception) when (IsRedisFailure(exception))
         {
-            LogUncacheFailed(logger, exception, tokens.Count);
+            LogUncacheFailed(logger, tokens.Count, SafeError(exception));
         }
     }
+
+    /// <summary>
+    /// Redis 不可用：连接、服务端错误（<see cref="RedisException"/> 及其子类）与命令超时。<see cref="RedisTimeoutException"/> 继承
+    /// <see cref="TimeoutException"/>，不是 RedisException，需要单列，否则 Redis 停顿时登录按系统异常返回。
+    /// </summary>
+    internal static bool IsRedisFailure(Exception exception) => exception is RedisException or RedisTimeoutException;
+
+    /// <summary>
+    /// 应用日志只记异常的安全文本：StackExchange.Redis 默认（IncludeDetailInExceptions）在超时等消息里带上命令的键，
+    /// 即 <c>oauth2_access_token:{令牌}</c>，完整异常对象会把令牌写进日志。
+    /// </summary>
+    private static string SafeError(Exception exception) => SafeExceptionText.Of(exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "刷新令牌不属于请求租户 tokenTenant={TokenTenant} requestTenant={RequestTenant}")]
     private static partial void LogRefreshTenantMismatch(ILogger logger, long tokenTenant, string requestTenant);
@@ -419,14 +518,17 @@ internal sealed partial class OAuth2TokenService(
     [LoggerMessage(Level = LogLevel.Warning, Message = "退出的令牌不属于请求租户，忽略 tokenTenant={TokenTenant} requestTenant={RequestTenant}")]
     private static partial void LogLogoutTenantMismatch(ILogger logger, long tokenTenant, string requestTenant);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "写入访问令牌缓存失败，令牌已生效 userId={UserId}")]
-    private static partial void LogCacheFailed(ILogger logger, Exception exception, long userId);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "写入访问令牌缓存失败，令牌已生效 userId={UserId} error={Error}")]
+    private static partial void LogCacheFailed(ILogger logger, long userId, string error);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "复核访问令牌失败，删除刚写入的缓存 userId={UserId}")]
-    private static partial void LogRecheckFailed(ILogger logger, Exception exception, long userId);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "复核访问令牌失败，删除刚写入的缓存 userId={UserId} error={Error}")]
+    private static partial void LogRecheckFailed(ILogger logger, long userId, string error);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "清理访问令牌缓存失败 count={Count}")]
-    private static partial void LogUncacheFailed(ILogger logger, Exception exception, int count);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "清理账号的令牌缓存失败，重试一次 count={Count} error={Error}")]
+    private static partial void LogUncacheRetry(ILogger logger, int count, string error);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "清理访问令牌缓存失败 count={Count} error={Error}")]
+    private static partial void LogUncacheFailed(ILogger logger, int count, string error);
 }
 
 /// <summary>

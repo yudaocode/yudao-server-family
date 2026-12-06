@@ -2,9 +2,13 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Yudao.Framework.OperateLog;
 using Yudao.Framework.Security;
 using Yudao.Module.System.Auth;
+using Yudao.Module.System.Dept;
+using Yudao.Module.System.Dict;
 using Yudao.Module.System.Logger;
+using Yudao.Module.System.Notice;
 using Yudao.Module.System.OAuth2;
 using Yudao.Module.System.Permission;
 using Yudao.Module.System.Security;
@@ -23,21 +27,35 @@ public static class SystemModule
     /// </summary>
     public static IReadOnlyDictionary<string, string[]> RequiredColumns { get; } = new Dictionary<string, string[]>
     {
-        ["system_users"] = ["id", "username", "password", "nickname", "dept_id", "email", "avatar", "status", "login_ip", "login_date",
-            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_tenant"] = ["id", "name", "status", "websites", "expire_time", "deleted"],
+        ["system_users"] = ["id", "username", "password", "nickname", "remark", "dept_id", "post_ids", "email", "mobile", "sex", "avatar",
+            "status", "login_ip", "login_date", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_user_post"] = ["id", "user_id", "post_id", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_oauth2_code"] = ["id", "user_id", "user_type", "code", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_tenant"] = ["id", "name", "contact_user_id", "contact_name", "contact_mobile", "status", "websites", "package_id", "expire_time",
+            "account_count", "creator", "create_time", "updater", "update_time", "deleted"],
         ["system_oauth2_client"] = ["id", "client_id", "status", "access_token_validity_seconds", "refresh_token_validity_seconds", "deleted"],
         ["system_oauth2_access_token"] = ["id", "user_id", "user_type", "user_info", "access_token", "refresh_token", "client_id", "scopes",
             "expires_time", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
         ["system_oauth2_refresh_token"] = ["id", "user_id", "refresh_token", "user_type", "client_id", "scopes", "expires_time",
             "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_role"] = ["id", "code", "status", "deleted", "tenant_id"],
+        ["system_role"] = ["id", "name", "code", "sort", "data_scope", "data_scope_dept_ids", "status", "type", "remark",
+            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_operate_log"] = ["id", "trace_id", "user_id", "user_type", "type", "sub_type", "biz_id", "action", "extra",
+            "request_method", "request_url", "user_ip", "user_agent", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
         ["system_menu"] = ["id", "name", "permission", "type", "sort", "parent_id", "path", "icon", "component", "component_name",
-            "status", "visible", "keep_alive", "always_show", "deleted"],
+            "status", "visible", "keep_alive", "always_show", "creator", "create_time", "updater", "update_time", "deleted"],
         ["system_user_role"] = ["id", "user_id", "role_id", "deleted", "tenant_id"],
         ["system_role_menu"] = ["id", "role_id", "menu_id", "deleted", "tenant_id"],
         ["system_login_log"] = ["id", "log_type", "trace_id", "user_id", "user_type", "username", "result", "user_ip", "user_agent",
             "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_dept"] = ["id", "name", "parent_id", "sort", "leader_user_id", "phone", "email", "status",
+            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_post"] = ["id", "code", "name", "sort", "status", "remark", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_dict_type"] = ["id", "name", "type", "status", "remark", "creator", "create_time", "updater", "update_time", "deleted", "deleted_time"],
+        ["system_dict_data"] = ["id", "sort", "label", "value", "dict_type", "status", "color_type", "css_class", "remark",
+            "creator", "create_time", "updater", "update_time", "deleted"],
+        ["system_tenant_package"] = ["id", "name", "status", "remark", "menu_ids", "creator", "create_time", "updater", "update_time", "deleted"],
+        ["system_notice"] = ["id", "title", "content", "type", "status", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
     };
 
     public static IServiceCollection AddSystemModule(this IServiceCollection services, CaptchaOptions captchaOptions)
@@ -49,14 +67,43 @@ public static class SystemModule
         services.AddSingleton<ITenantService>(provider => provider.GetRequiredService<TenantService>());
         services.AddSingleton<AdminUserRepository>();
         services.AddSingleton<AdminUserService>();
+        services.AddSingleton<DeptRepository>();
+        services.AddSingleton<DeptService>();
+        services.AddSingleton<IDeptService>(provider => provider.GetRequiredService<DeptService>());
+        services.AddSingleton<PostRepository>();
+        services.AddSingleton<PostService>();
+        services.AddSingleton<IPostService>(provider => provider.GetRequiredService<PostService>());
+        services.AddSingleton<DictTypeService>();
+        services.AddSingleton<IDictTypeService>(provider => provider.GetRequiredService<DictTypeService>());
+        services.AddSingleton<DictDataService>();
+        services.AddSingleton<IDictDataService>(provider => provider.GetRequiredService<DictDataService>());
         services.AddSingleton<PermissionRepository>();
         services.AddSingleton<PermissionService>();
+        services.AddSingleton<MenuService>();
+        services.AddSingleton<IMenuService>(provider => provider.GetRequiredService<MenuService>());
+        services.AddSingleton<RoleService>();
+        services.AddSingleton<IRoleService>(provider => provider.GetRequiredService<RoleService>());
+        services.AddSingleton<PermissionAssignService>();
+        services.AddSingleton<IPermissionAssignService>(provider => provider.GetRequiredService<PermissionAssignService>());
+        services.AddSingleton<OperateLogService>();
+        services.AddSingleton<IOperateLogService>(provider => provider.GetRequiredService<OperateLogService>());
+        services.AddSingleton<IOperateLogWriter>(provider => provider.GetRequiredService<OperateLogService>());
+        services.AddSingleton<OperateLogDispatcher>();
+        services.AddSingleton<Framework.Dict.IDictDataValueSource, DictDataValueSource>();
+        services.AddSingleton<UserService>();
+        services.AddSingleton<IUserService>(provider => provider.GetRequiredService<UserService>());
+        services.AddSingleton<TenantManageService>();
+        services.AddSingleton<ITenantManageService>(provider => provider.GetRequiredService<TenantManageService>());
+        services.AddSingleton<ITenantPackageService>(provider => provider.GetRequiredService<TenantManageService>());
         services.AddSingleton<LoginLogService>();
+        services.AddSingleton<ILoginLogService>(provider => provider.GetRequiredService<LoginLogService>());
         services.AddSingleton<OAuth2ClientService>();
         services.AddSingleton<OAuth2TokenRepository>();
         services.AddSingleton<OAuth2TokenService>();
         services.AddSingleton<IAuthService, AuthService>();
         services.AddSingleton<ISecurityBackend, SystemSecurityBackend>();
+        services.AddSingleton<NoticeRepository>();
+        services.AddSingleton<INoticeService, NoticeService>();
         return services;
     }
 }

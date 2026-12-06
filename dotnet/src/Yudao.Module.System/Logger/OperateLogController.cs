@@ -1,0 +1,21 @@
+using Microsoft.AspNetCore.Mvc;
+using Yudao.Framework.Common;
+using Yudao.Framework.Security;
+using Yudao.Framework.Web;
+
+namespace Yudao.Module.System.Logger;
+
+[ApiController]
+[Route("admin-api/system/operate-log")]
+public sealed class OperateLogController(IOperateLogService operateLogService) : ControllerBase
+{
+    [HttpGet("get")]
+    [PreAuthorize("system:operate-log:query")]
+    public async Task<CommonResult<OperateLogRespVO?>> GetOperateLogAsync([RequestParam("id")] long id) =>
+        CommonResult.Success<OperateLogRespVO?>(await operateLogService.GetOperateLogAsync(HttpContext.GetTenantScope(), id));
+
+    [HttpGet("page")]
+    [PreAuthorize("system:operate-log:query")]
+    public async Task<CommonResult<PageResult<OperateLogRespVO>>> PageOperateLogAsync([FromQueryObject] OperateLogPageReqVO pageReqVO) =>
+        CommonResult.Success(await operateLogService.GetOperateLogPageAsync(HttpContext.GetTenantScope(), pageReqVO));
+}

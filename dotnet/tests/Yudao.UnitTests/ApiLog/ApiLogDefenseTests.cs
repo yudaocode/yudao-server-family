@@ -1,0 +1,147 @@
+using System.Collections.Concurrent;
+using System.Text;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+using Yudao.Framework.ApiLog;
+using Yudao.Framework.Time;
+using Yudao.Framework.Web;
+
+namespace Yudao.UnitTests.ApiLog;
+
+/// <summary>
+/// API 日志的家族防御取舍（dotnet/AGENTS.md 第 13 节），只用合成值：异常列与应用日志只记安全摘要、敏感键名归一后删除、
+/// 请求方控制的列截到列宽保住记录、下游抛出时照样写访问日志并抛出原异常。
+/// </summary>
+public class ApiLogDefenseTests
+{
+    private const string Secret = "synthetic-secret-7f3a";
+
+    private sealed class RecordingWriter : IApiLogWriter
+    {
+        public ConcurrentQueue<ApiAccessLogRecord> Access { get; } = new();
+
+        public Task CreateApiAccessLogAsync(ApiAccessLogRecord record, CancellationToken cancellationToken)
+        {
+            Access.Enqueue(record);
+            return Task.CompletedTask;
+        }
+
+        public Task CreateApiErrorLogAsync(ApiErrorLogRecord record, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private static Exception Thrown(Func<Exception> create)
+    {
+        try
+        {
+            throw create();
+        }
+#pragma warning disable CA1031 // 取得带调用栈的异常
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            return exception;
+        }
+    }
+
+    [Fact]
+    public void ErrorLogColumnsKeepTypeAndStackButNotMessages()
+    {
+        var exception = Thrown(() => new InvalidOperationException("外层 " + Secret, new FormatException("内层 " + Secret)));
+        var record = ApiLogExceptions.Fill(new ApiErrorLogRecord { RequestMethod = "GET", RequestUrl = "/x" }, exception);
+
+        Assert.Equal("System.InvalidOperationException", record.ExceptionName);
+        Assert.Equal("InvalidOperationException", record.ExceptionMessage);
+        Assert.Equal("FormatException", record.ExceptionRootCauseMessage);
+        Assert.StartsWith("System.InvalidOperationException\n   at ", record.ExceptionStackTrace, StringComparison.Ordinal);
+        Assert.Contains(" ---> System.FormatException\n", record.ExceptionStackTrace, StringComparison.Ordinal);
+        Assert.Equal(nameof(ApiLogDefenseTests), record.ExceptionClassName.Split('.')[^1]);
+        foreach (var text in new[] { record.ExceptionMessage, record.ExceptionRootCauseMessage, record.ExceptionStackTrace })
+        {
+            Assert.DoesNotContain(Secret, text, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("Password")]
+    [InlineData("PASSWORD")]
+    [InlineData("password[]")]
+    [InlineData("password[0]")]
+    [InlineData("user.password")]
+    [InlineData("user[password]")]
+    [InlineData("refresh-token")]
+    [InlineData("ACCESS_TOKEN")]
+    [InlineData("client secret")]
+    [InlineData("private_key_passphrase")]
+    public void SanitizeKeyAliasesAreRemoved(string key)
+    {
+        Assert.True(ApiLogParams.IsSanitizeKey(key, null), key);
+        var json = new ParamMap([(key, [Secret]), ("name", ["n"])]).ToJson(null);
+        Assert.Equal("{\"name\":\"n\"}", json);
+    }
+
+    [Theory]
+    [InlineData("tokenType")]
+    [InlineData("passwordHint")]
+    [InlineData("accessKeyId")]
+    [InlineData("name")]
+    [InlineData("[]")]
+    public void OrdinaryKeysAreKept(string key) => Assert.False(ApiLogParams.IsSanitizeKey(key, null), key);
+
+    [Fact]
+    public void RouteSanitizeKeysAreNormalizedToo()
+    {
+        Assert.True(ApiLogParams.IsSanitizeKey("Value", ["value"]));
+        Assert.True(ApiLogParams.IsSanitizeKey("config[value]", ["value"]));
+        Assert.False(ApiLogParams.IsSanitizeKey("values", ["value"]));
+    }
+
+    [Fact]
+    public void JsonBodyAliasesAreRemovedAtAnyDepth()
+    {
+        var body = Encoding.UTF8.GetBytes(
+            $$"""{"Password":"{{Secret}}","user":{"Client-Secret":"{{Secret}}","name":"n"},"list":[{"API_KEY":"{{Secret}}","k":1}]}""");
+        Assert.Equal("{\"user\":{\"name\":\"n\"},\"list\":[{\"k\":1}]}", JacksonSanitizer.Sanitize(body, null));
+    }
+
+    [Fact]
+    public void RequestControlledColumnsAreTruncatedToKeepTheRecord()
+    {
+        var bounded = ApiLogBounds.Bound(new ApiAccessLogRecord
+        {
+            RequestMethod = "GET",
+            RequestUrl = "/" + new string('u', 300),
+            UserIp = new string('1', 60),
+            UserAgent = new string('a', 600),
+        });
+        Assert.Equal((255, 50, 512), (bounded.RequestUrl.Length, bounded.UserIp.Length, bounded.UserAgent.Length));
+        Assert.Equal("a😀", ApiLogBounds.TruncateChars("a😀bc", 2));
+        Assert.Equal("abc", ApiLogBounds.TruncateChars("abc", 3));
+    }
+
+    [Fact]
+    public async Task DownstreamExceptionStillWritesAccessLogAndRethrows()
+    {
+        var writer = new RecordingWriter();
+        var dispatcher = new ApiLogDispatcher(writer, NullLogger<ApiLogDispatcher>.Instance, 16, 1);
+        await using var services = new ServiceCollection()
+            .AddSingleton(dispatcher)
+            .AddSingleton(new AppClock(TimeZoneInfo.Utc))
+            .BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Method = "GET";
+        context.Request.Path = "/admin-api/system/defense";
+        context.Request.QueryString = new QueryString("?marker=m1&password=" + Secret);
+        var middleware = new ApiLogMiddleware(_ => throw new InvalidOperationException("下游 " + Secret), NullLogger<ApiLogMiddleware>.Instance);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => middleware.InvokeAsync(context));
+        Assert.Equal("下游 " + Secret, thrown.Message);
+        await dispatcher.StopAsync(TestContext.Current.CancellationToken);
+
+        var record = Assert.Single(writer.Access);
+        Assert.Equal((500, "InvalidOperationException"), (record.ResultCode, record.ResultMsg));
+        Assert.Contains("m1", record.RequestParams!, StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, record.RequestParams!, StringComparison.Ordinal);
+    }
+}

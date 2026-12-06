@@ -15,4 +15,14 @@
     <ProjectReference Include="..\..\src\Yudao.Server\Yudao.Server.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 文件模块的 Java 探针用例（与 Go internal/infra/file/testdata 同一份） -->
+    <None Include="File\testdata\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 文件类型识别的用例表与语料（Java 探针生成），测试时从输出目录读取 -->
+    <None Update="FileType\testdata\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

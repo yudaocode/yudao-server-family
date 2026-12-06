@@ -1,0 +1,91 @@
+using Microsoft.AspNetCore.Mvc;
+using Yudao.Framework.Common;
+using Yudao.Framework.Security;
+using Yudao.Framework.Web;
+
+namespace Yudao.Module.System.User;
+
+[ApiController]
+[Route("admin-api/system/user")]
+public sealed class UserController(IUserService userService) : ControllerBase
+{
+    [HttpPost("create")]
+    [PreAuthorize("system:user:create")]
+    public async Task<CommonResult<long>> CreateUserAsync([FromBody] UserSaveReqVO reqVO) =>
+        CommonResult.Success(await userService.CreateUserAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(),
+            HttpContext.GetOperateLogRequest(), reqVO));
+
+    [HttpPut("update")]
+    [PreAuthorize("system:user:update")]
+    public async Task<CommonResult<bool>> UpdateUserAsync([FromBody] UserSaveReqVO reqVO)
+    {
+        await userService.UpdateUserAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), HttpContext.GetOperateLogRequest(), reqVO);
+        return CommonResult.Success(true);
+    }
+
+    [HttpDelete("delete")]
+    [PreAuthorize("system:user:delete")]
+    public async Task<CommonResult<bool>> DeleteUserAsync([RequestParam("id")] long id)
+    {
+        await userService.DeleteUserAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), HttpContext.GetOperateLogRequest(), id);
+        return CommonResult.Success(true);
+    }
+
+    [HttpDelete("delete-list")]
+    [PreAuthorize("system:user:delete")]
+    public async Task<CommonResult<bool>> DeleteUserListAsync([RequestParam("ids")] LongList ids)
+    {
+        await userService.DeleteUserListAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), HttpContext.GetLoginUserId(), ids);
+        return CommonResult.Success(true);
+    }
+
+    [HttpPut("update-password")]
+    [PreAuthorize("system:user:update-password")]
+    public async Task<CommonResult<bool>> UpdateUserPasswordAsync([FromBody] UserUpdatePasswordReqVO reqVO)
+    {
+        await userService.UpdateUserPasswordAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), HttpContext.GetOperateLogRequest(),
+            reqVO.Id!.Value, reqVO.Password!);
+        return CommonResult.Success(true);
+    }
+
+    [HttpPut("update-status")]
+    [PreAuthorize("system:user:update")]
+    public async Task<CommonResult<bool>> UpdateUserStatusAsync([FromBody] UserUpdateStatusReqVO reqVO)
+    {
+        await userService.UpdateUserStatusAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), HttpContext.GetLoginUserId(),
+            reqVO.Id!.Value, reqVO.Status!.Value);
+        return CommonResult.Success(true);
+    }
+
+    [HttpGet("page")]
+    [PreAuthorize("system:user:query")]
+    public async Task<CommonResult<PageResult<UserRespVO>>> GetUserPageAsync([FromQueryObject] UserPageReqVO pageReqVO) =>
+        CommonResult.Success(await userService.GetUserPageAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), pageReqVO));
+
+    [HttpGet("list")]
+    [PreAuthorize("system:user:query")]
+    public async Task<CommonResult<IReadOnlyList<UserRespVO>>> GetUserListAsync([RequestParam("ids")] LongList ids) =>
+        CommonResult.Success(await userService.GetUserListAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), ids));
+
+    /// <summary>只包含开启的用户，可按部门筛选；只要求登录。</summary>
+    [HttpGet("list-all-simple")]
+    [HttpGet("simple-list")]
+    public async Task<CommonResult<IReadOnlyList<UserSimpleRespVO>>> GetSimpleUserListAsync([RequestParam("deptId", Required = false)] long? deptId) =>
+        CommonResult.Success(await userService.GetSimpleUserListAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), deptId));
+
+    [HttpGet("get")]
+    [PreAuthorize("system:user:query")]
+    public async Task<CommonResult<UserRespVO?>> GetUserAsync([RequestParam("id")] long id) =>
+        CommonResult.Success<UserRespVO?>(await userService.GetUserAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), id));
+
+    /// <summary>只要求登录。</summary>
+    [HttpGet("get-simple")]
+    public async Task<CommonResult<UserSimpleRespVO?>> GetSimpleUserAsync([RequestParam("id")] long id) =>
+        CommonResult.Success<UserSimpleRespVO?>(await userService.GetSimpleUserAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), id));
+
+    /// <summary>只要求登录。</summary>
+    [HttpGet("list-by-nickname")]
+    public async Task<CommonResult<IReadOnlyList<UserSimpleRespVO>>> GetSimpleUserListByNicknameAsync([RequestParam("nickname")] string nickname) =>
+        CommonResult.Success(await userService.GetSimpleUserListByNicknameAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(),
+            nickname));
+}
