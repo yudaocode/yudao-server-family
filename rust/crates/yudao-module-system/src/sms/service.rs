@@ -857,7 +857,7 @@ pub(super) async fn receive_sms_status(
             ReceiptTarget::Matched(id) => {
                 // 之前暂存而发送任务没能应用的（临时失败）：写库前取快照，本次确实写入后按快照比较删除；
                 // 期间并发写入的较新暂存值不同，保留到过期（[`PENDING_RECEIPT_TTL_SECONDS`]）。
-                // 快照只用于清理：读取失败时照常写库，不清理暂存（留到过期）
+                // 快照只用于清理：读取失败时照常写库，不清理暂存（留到过期）；写库后清理失败同样只记警告
                 let key = pending_receipt_key(channel_code, &serial_no);
                 let mut conn = redis.clone();
                 let snapshot = match conn.get::<_, Option<String>>(&key).await {
@@ -876,7 +876,8 @@ pub(super) async fn receive_sms_status(
                 let applied =
                     apply_receipt(db, id, channel_code, &serial_no, &receipt, false).await?;
                 if applied && let Some(snapshot) = snapshot {
-                    delete_if_unchanged(redis, &key, &snapshot).await?;
+                    clear_applied_receipt(redis, &key, &snapshot, channel_code, id, &serial_no)
+                        .await;
                 }
             }
             ReceiptTarget::AwaitingSend => {
@@ -897,7 +898,7 @@ pub(super) async fn receive_sms_status(
                     find_receipt_target(db, channel_code, log_id, &serial_no).await?
                     && apply_receipt(db, id, channel_code, &serial_no, &receipt, false).await?
                 {
-                    delete_if_unchanged(redis, &key, &value).await?;
+                    clear_applied_receipt(redis, &key, &value, channel_code, id, &serial_no).await;
                 }
             }
             ReceiptTarget::Unmatched => {
@@ -951,7 +952,11 @@ async fn find_receipt_target<C: ConnectionTrait>(
 }
 
 /// 值未变时才删除（Lua 比较后删除），不删掉期间写入的较新回执。
-async fn delete_if_unchanged(redis: &RedisConnection, key: &str, value: &str) -> Result<()> {
+async fn delete_if_unchanged(
+    redis: &RedisConnection,
+    key: &str,
+    value: &str,
+) -> redis::RedisResult<()> {
     let mut conn = redis.clone();
     let _: i64 = redis::Script::new(
         "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
@@ -961,6 +966,27 @@ async fn delete_if_unchanged(redis: &RedisConnection, key: &str, value: &str) ->
     .invoke_async(&mut conn)
     .await?;
     Ok(())
+}
+
+/// 回调写库成功后按值清理暂存。接收结果已落库，清理失败只记阶段与错误种类（不带原始错误），暂存留到过期，
+/// 同一批的其余回执照常处理。
+async fn clear_applied_receipt(
+    redis: &RedisConnection,
+    key: &str,
+    value: &str,
+    channel_code: &str,
+    log_id: i64,
+    serial_no: &str,
+) {
+    if let Err(error) = delete_if_unchanged(redis, key, value).await {
+        tracing::warn!(
+            channel_code,
+            log_id,
+            serial_no,
+            kind = ?error.kind(),
+            "[receiveSmsStatus] 接收结果已写入，清理暂存回执失败，暂存留到过期"
+        );
+    }
 }
 
 /// 写入接收结果；以渠道与流水号为条件，日志在查询之后被改动时不误更新。`only_unreceived`：只在还没有
@@ -1037,7 +1063,7 @@ async fn apply_pending_receipt(
         Ok(receipt) => receipt,
         Err(_) => {
             tracing::warn!(log_id, "[doSendSms] 暂存的回执格式不正确，丢弃");
-            return delete_if_unchanged(redis, &key, &value).await;
+            return Ok(delete_if_unchanged(redis, &key, &value).await?);
         }
     };
     if receipt.log_id.is_some_and(|id| id != log_id) {
@@ -1046,11 +1072,11 @@ async fn apply_pending_receipt(
             receipt_log_id = ?receipt.log_id,
             "[doSendSms] 暂存回执的日志编号与本次发送不符，丢弃"
         );
-        return delete_if_unchanged(redis, &key, &value).await;
+        return Ok(delete_if_unchanged(redis, &key, &value).await?);
     }
     tracing::info!(log_id, serial_no, "[doSendSms] 应用暂存的早到回执");
     apply_receipt(db, log_id, channel_code, serial_no, &receipt, true).await?;
-    delete_if_unchanged(redis, &key, &value).await
+    Ok(delete_if_unchanged(redis, &key, &value).await?)
 }
 
 #[cfg(test)]
