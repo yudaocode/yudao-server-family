@@ -1,0 +1,43 @@
+// ESLint 配置：类型感知的 Promise 规则，以及 nodejs/AGENTS.md 第 3 节的目录依赖方向。
+import js from '@eslint/js';
+import tseslint from 'typescript-eslint';
+
+/** 第 3 节：framework 不引用业务目录；infra 不引用 system；system 只能引用 infra/api。 */
+const restrict = (regex, message) => ({
+  'no-restricted-imports': ['error', { patterns: [{ regex, message }] }],
+});
+
+export default tseslint.config(
+  { ignores: ['dist/', 'node_modules/', 'coverage/'] },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  {
+    files: ['**/*.ts'],
+    languageOptions: {
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': 'error',
+      '@typescript-eslint/await-thenable': 'error',
+      '@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }],
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+    },
+  },
+  {
+    files: ['src/framework/**/*.ts'],
+    rules: restrict('(^|/)(system|infra)/', 'framework 不能引用 system、infra（nodejs/AGENTS.md 第 3 节）'),
+  },
+  {
+    files: ['src/infra/**/*.ts'],
+    rules: restrict('(^|/)system/', 'infra 不能引用 system（nodejs/AGENTS.md 第 3 节）'),
+  },
+  {
+    files: ['src/system/**/*.ts'],
+    rules: restrict('(^|/)infra/(?!api/)', 'system 只能引用 infra/api（nodejs/AGENTS.md 第 3 节）'),
+  },
+  {
+    files: ['eslint.config.js'],
+    ...tseslint.configs.disableTypeChecked,
+  },
+);

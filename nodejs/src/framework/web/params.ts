@@ -1,0 +1,101 @@
+/**
+ * 请求参数，对应 Servlet `request.getParameterValues`：查询串在前，再接请求体里的参数。JSON 体不算参数。
+ *
+ * 请求体参数按 Tomcat Request#parseParameters：只在 POST 时读 `application/x-www-form-urlencoded` 表单体，
+ * 上限是 Tomcat 默认 maxPostSize 2 MiB（超限时没有请求体参数，查询串照常）。multipart 在文件阶段实现。
+ */
+import type { Request } from 'express';
+
+import { missingParam } from '../exception/service-exception.js';
+import { requestState } from './request-state.js';
+
+/** Tomcat 默认 maxPostSize。 */
+export const FORM_MAX_POST_SIZE = 2 * 1024 * 1024;
+
+/** 解析 `a=1&b=2` 形式（`+` 为空格，百分号编码按 UTF-8 解码；解码失败的项跳过，同 Tomcat）。 */
+export function parseUrlEncoded(text: string): Array<[string, string]> {
+  const result: Array<[string, string]> = [];
+  for (const pair of text.split('&')) {
+    if (pair === '') {
+      continue;
+    }
+    const index = pair.indexOf('=');
+    const rawName = index >= 0 ? pair.slice(0, index) : pair;
+    const rawValue = index >= 0 ? pair.slice(index + 1) : '';
+    try {
+      const name = decodeURIComponent(rawName.replaceAll('+', ' '));
+      const value = decodeURIComponent(rawValue.replaceAll('+', ' '));
+      if (name !== '') {
+        result.push([name, value]);
+      }
+    } catch {
+      // Tomcat 跳过解码失败的参数
+    }
+  }
+  return result;
+}
+
+function queryParams(request: Request): Array<[string, string]> {
+  const url = request.originalUrl;
+  const index = url.indexOf('?');
+  return index >= 0 ? parseUrlEncoded(url.slice(index + 1)) : [];
+}
+
+function formParams(request: Request): Array<[string, string]> {
+  const state = requestState(request);
+  if (state.formParams !== null) {
+    return state.formParams;
+  }
+  let params: Array<[string, string]> = [];
+  const contentType = (request.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase();
+  if (request.method === 'POST' && contentType === 'application/x-www-form-urlencoded' && state.body !== null) {
+    if (!state.body.overflow && state.body.bytes.length <= FORM_MAX_POST_SIZE) {
+      params = parseUrlEncoded(state.body.bytes.toString('utf8'));
+    }
+  }
+  state.formParams = params;
+  return params;
+}
+
+/** 某个参数的全部原始值（查询串在前）。 */
+export function parameterValues(request: Request, name: string): string[] {
+  const values: string[] = [];
+  for (const [key, value] of queryParams(request)) {
+    if (key === name) {
+      values.push(value);
+    }
+  }
+  for (const [key, value] of formParams(request)) {
+    if (key === name) {
+      values.push(value);
+    }
+  }
+  return values;
+}
+
+/** Servlet getParameter：第一个值，不存在时为 null。 */
+export function parameter(request: Request, name: string): string | null {
+  return parameterValues(request, name)[0] ?? null;
+}
+
+/**
+ * `@RequestParam(required = false) String name`：多个值按 Spring 把 String[] 转成 String 的规则用 `,` 连接；
+ * `name` 完全不存在时回退读取 `name[]`（Spring 6.2 RequestParamMethodArgumentResolver#resolveName）。
+ * 不存在时为 null，`?name=` 得到空串。
+ */
+export function optionalStringParam(request: Request, name: string): string | null {
+  let values = parameterValues(request, name);
+  if (values.length === 0) {
+    values = parameterValues(request, `${name}[]`);
+  }
+  return values.length === 0 ? null : values.join(',');
+}
+
+/** `@RequestParam("name") String name`：缺参时报「请求参数缺失:name」。 */
+export function requiredStringParam(request: Request, name: string): string {
+  const value = optionalStringParam(request, name);
+  if (value === null) {
+    throw missingParam(name);
+  }
+  return value;
+}

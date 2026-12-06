@@ -1,0 +1,51 @@
+import { Controller, Inject } from '@nestjs/common';
+
+import { isBlank } from '../../framework/lang/java-string.js';
+import { JsonBody } from '../../framework/web/request-body.js';
+import { AUTHENTICATED, PERMIT_ALL, Route } from '../../framework/web/route.js';
+import { Ctx, type WebContext } from '../../framework/web/web-context.js';
+import { type CommonResult, success } from '../../framework/web/wire.js';
+import { AuthLoginReqVO, type AuthLoginRespVO, type AuthPermissionInfoRespVO } from './auth.dto.js';
+import { AuthService } from './auth.service.js';
+
+/** AuthController 类上没有 @TenantIgnore：免登录接口也要求租户。 */
+@Controller()
+export class AuthController {
+  constructor(@Inject(AuthService) private readonly auth: AuthService) {}
+
+  /** 使用账号密码登录。Java：AuthController#login，@PermitAll。 */
+  @Route('POST', '/system/auth/login', PERMIT_ALL)
+  async login(
+    @Ctx() ctx: WebContext,
+    @JsonBody(AuthLoginReqVO) body: AuthLoginReqVO,
+  ): Promise<CommonResult<AuthLoginRespVO>> {
+    const scope = await ctx.tenantScope();
+    return success(await this.auth.login(scope, ctx.client(), body));
+  }
+
+  /** 登出系统，令牌不存在也返回 true。令牌取自 Authorization 请求头或 token 参数。Java：AuthController#logout。 */
+  @Route('POST', '/system/auth/logout', PERMIT_ALL)
+  async logout(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const accessToken = ctx.accessToken();
+    if (!isBlank(accessToken)) {
+      const scope = await ctx.tenantScope();
+      await this.auth.logout(scope, ctx.client(), accessToken);
+    }
+    return success(true);
+  }
+
+  /** 刷新令牌，refreshToken 可放查询串或表单。Java：AuthController#refreshToken，@PermitAll。 */
+  @Route('POST', '/system/auth/refresh-token', PERMIT_ALL)
+  async refreshToken(@Ctx() ctx: WebContext): Promise<CommonResult<AuthLoginRespVO>> {
+    const refreshToken = ctx.requiredString('refreshToken');
+    const scope = await ctx.tenantScope();
+    return success(await this.auth.refreshToken(scope, ctx.client(), refreshToken));
+  }
+
+  /** 获取登录用户的权限信息，用户不存在时 data 为 null。Java：AuthController#getPermissionInfo。 */
+  @Route('GET', '/system/auth/get-permission-info', AUTHENTICATED)
+  async getPermissionInfo(@Ctx() ctx: WebContext): Promise<CommonResult<AuthPermissionInfoRespVO | null>> {
+    const scope = await ctx.tenantScope();
+    return success(await this.auth.getPermissionInfo(scope, ctx.requireLoginUser().id));
+  }
+}

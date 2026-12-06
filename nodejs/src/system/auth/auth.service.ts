@@ -1,0 +1,279 @@
+/**
+ * 管理端认证（AdminAuthServiceImpl）。登录流程不在事务里：每一步的登录日志立即落库，后续失败也保留（与 Java 一致）。
+ *
+ * 社交登录绑定（socialType 非空）属于后续阶段，当前返回 501「未实现」，切入点在 login 里的分支。
+ */
+import { Inject, Injectable } from '@nestjs/common';
+
+import { CaptchaEngine } from '../../framework/captcha/captcha-engine.js';
+import { exception, GlobalErrorCodes, invalidParam } from '../../framework/exception/service-exception.js';
+import { getLogger } from '../../framework/log/logger.js';
+import { UserType } from '../../framework/security/login-user.js';
+import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
+import type { ClientInfo } from '../../framework/web/web-context.js';
+import type { AdminUser, Menu, OAuth2AccessToken } from '../entity/tables.js';
+import { CommonStatus, LoginLogType, LoginResult, MENU_ID_ROOT, MenuType, OAUTH2_CLIENT_ID_DEFAULT } from '../enums.js';
+import { ErrorCodes } from '../error-code.js';
+import { LoginLogService } from '../logger/login-log.service.js';
+import { OAuth2TokenService } from '../oauth2/oauth2-token.service.js';
+import { enableRoles, filterDisableMenus, PermissionService } from '../permission/permission.service.js';
+import { UserService } from '../user/user.service.js';
+import type { AuthLoginReqVO, AuthLoginRespVO, AuthPermissionInfoRespVO, MenuVO } from './auth.dto.js';
+
+const logger = getLogger('auth');
+
+/** 认证服务的配置：yudao.captcha.enable。 */
+export const CAPTCHA_ENABLE = Symbol('CAPTCHA_ENABLE');
+
+@Injectable()
+export class AuthService {
+  constructor(
+    @Inject(UserService) private readonly users: UserService,
+    @Inject(OAuth2TokenService) private readonly tokens: OAuth2TokenService,
+    @Inject(LoginLogService) private readonly loginLogs: LoginLogService,
+    @Inject(PermissionService) private readonly permissions: PermissionService,
+    @Inject(CaptchaEngine) private readonly captcha: CaptchaEngine,
+    @Inject(CAPTCHA_ENABLE) private readonly captchaEnable: boolean,
+  ) {}
+
+  private async createLoginLog(
+    scope: TenantScope,
+    client: ClientInfo,
+    userId: bigint | null,
+    userType: number,
+    username: string,
+    logType: number,
+    result: number,
+  ): Promise<void> {
+    await this.loginLogs.createLoginLog(scope, {
+      logType,
+      userId,
+      userType,
+      username,
+      result,
+      userIp: client.ip,
+      userAgent: client.userAgent,
+      operator: client.operator,
+    });
+    if (userId !== null && result === LoginResult.SUCCESS && logType !== LoginLogType.LOGOUT_SELF) {
+      await this.users.updateUserLogin(scope, userId, client.ip, client.operator);
+    }
+  }
+
+  /** AdminAuthServiceImpl#login：验证码 → 账号密码 → 状态 → 记录日志并创建令牌。 */
+  async login(scope: TenantScope, client: ClientInfo, req: AuthLoginReqVO): Promise<AuthLoginRespVO> {
+    // 字段校验已保证 username、password 非空
+    const username = req.username ?? '';
+    const password = req.password ?? '';
+    await this.validateCaptcha(scope, client, req.captchaVerification, username);
+    const found = await this.authenticate(scope, client, username, password);
+    if (req.socialType !== null) {
+      // 社交绑定在后续阶段实现；此处先拒绝，不签发令牌
+      throw exception(GlobalErrorCodes.NOT_IMPLEMENTED);
+    }
+    return this.createTokenAfterLoginSuccess(scope, client, found, username, LoginLogType.LOGIN_USERNAME);
+  }
+
+  /** 开启验证码时先按 CodeEnableGroup 校验非空，再做二次校验；不通过时记 CAPTCHA_CODE_ERROR 日志。 */
+  private async validateCaptcha(
+    scope: TenantScope,
+    client: ClientInfo,
+    captchaVerification: string | null,
+    username: string,
+  ): Promise<void> {
+    if (!this.captchaEnable) {
+      return;
+    }
+    if (captchaVerification === null || captchaVerification === '') {
+      throw invalidParam('验证码不能为空');
+    }
+    const result = await this.captcha.verification(captchaVerification);
+    if (result.passed) {
+      return;
+    }
+    await this.createLoginLog(
+      scope,
+      client,
+      null,
+      UserType.ADMIN,
+      username,
+      LoginLogType.LOGIN_USERNAME,
+      LoginResult.CAPTCHA_CODE_ERROR,
+    );
+    throw exception(ErrorCodes.AUTH_LOGIN_CAPTCHA_CODE_ERROR, result.message);
+  }
+
+  /** AdminAuthServiceImpl#authenticate。 */
+  private async authenticate(scope: TenantScope, client: ClientInfo, username: string, password: string): Promise<AdminUser> {
+    const found = await this.users.getUserByUsername(scope, username);
+    if (found === null) {
+      await this.createLoginLog(
+        scope,
+        client,
+        null,
+        UserType.ADMIN,
+        username,
+        LoginLogType.LOGIN_USERNAME,
+        LoginResult.BAD_CREDENTIALS,
+      );
+      throw exception(ErrorCodes.AUTH_LOGIN_BAD_CREDENTIALS);
+    }
+    if (!(await this.users.isPasswordMatch(password, found.password))) {
+      await this.createLoginLog(
+        scope,
+        client,
+        found.id,
+        UserType.ADMIN,
+        username,
+        LoginLogType.LOGIN_USERNAME,
+        LoginResult.BAD_CREDENTIALS,
+      );
+      throw exception(ErrorCodes.AUTH_LOGIN_BAD_CREDENTIALS);
+    }
+    await this.validateUserStatus(scope, client, found, username, LoginLogType.LOGIN_USERNAME);
+    return found;
+  }
+
+  private async validateUserStatus(
+    scope: TenantScope,
+    client: ClientInfo,
+    found: AdminUser,
+    username: string,
+    logType: number,
+  ): Promise<void> {
+    if (found.status !== CommonStatus.DISABLE) {
+      return;
+    }
+    await this.createLoginLog(scope, client, found.id, UserType.ADMIN, username, logType, LoginResult.USER_DISABLED);
+    throw exception(ErrorCodes.AUTH_LOGIN_USER_DISABLED);
+  }
+
+  private async createTokenAfterLoginSuccess(
+    scope: TenantScope,
+    client: ClientInfo,
+    found: AdminUser,
+    username: string,
+    logType: number,
+  ): Promise<AuthLoginRespVO> {
+    await this.validateUserStatus(scope, client, found, username, logType);
+    await this.createLoginLog(scope, client, found.id, UserType.ADMIN, username, logType, LoginResult.SUCCESS);
+    const created = await this.tokens.createAccessToken(
+      scope,
+      found.id,
+      UserType.ADMIN,
+      OAUTH2_CLIENT_ID_DEFAULT,
+      client.operator,
+    );
+    return loginResp(created);
+  }
+
+  /** AdminAuthServiceImpl#refreshToken；请求带有效访问令牌时，新令牌的审计字段记该用户。 */
+  async refreshToken(scope: TenantScope, client: ClientInfo, refreshToken: string): Promise<AuthLoginRespVO> {
+    const created = await this.tokens.refreshAccessToken(scope, refreshToken, OAUTH2_CLIENT_ID_DEFAULT, client.operator);
+    return loginResp(created);
+  }
+
+  /** AdminAuthServiceImpl#logout：令牌不存在时什么都不做；删除成功后记录登出日志。 */
+  async logout(scope: TenantScope, client: ClientInfo, accessToken: string): Promise<void> {
+    const removed = await this.tokens.removeAccessToken(scope, accessToken);
+    if (removed === null) {
+      return;
+    }
+    let username = '';
+    if (removed.userType === UserType.ADMIN) {
+      const found = await this.users.getUser(scope, removed.userId);
+      if (found !== null) {
+        username = found.username;
+      }
+    }
+    await this.createLoginLog(
+      scope,
+      client,
+      removed.userId,
+      removed.userType,
+      username,
+      LoginLogType.LOGOUT_SELF,
+      LoginResult.SUCCESS,
+    );
+  }
+
+  /** AuthController#getPermissionInfo（@DataPermission(enable = false)）。用户不存在时返回 null。 */
+  async getPermissionInfo(scope: TenantScope, userId: bigint): Promise<AuthPermissionInfoRespVO | null> {
+    const found = await this.users.getUser(scope, userId);
+    if (found === null) {
+      return null;
+    }
+    const result: AuthPermissionInfoRespVO = {
+      user: {
+        id: found.id,
+        nickname: found.nickname,
+        avatar: found.avatar,
+        deptId: found.deptId,
+        username: found.username,
+        email: found.email,
+      },
+      roles: [],
+      permissions: [],
+      menus: [],
+    };
+    const roleIds = await this.permissions.getUserRoleIdListByUserId(scope, userId);
+    if (roleIds.length === 0) {
+      return result;
+    }
+    const roles = enableRoles(await this.permissions.getRoleList(scope, roleIds));
+    const menuIds = await this.permissions.getRoleMenuListByRoleId(scope, roles);
+    const menus = filterDisableMenus(await this.permissions.getMenuList(menuIds));
+    result.roles = distinct(roles.map((role) => role.code));
+    result.permissions = distinct(menus.map((menu) => menu.permission));
+    result.menus = buildMenuTree(menus);
+    return result;
+  }
+}
+
+function loginResp(created: OAuth2AccessToken): AuthLoginRespVO {
+  return {
+    userId: created.userId,
+    accessToken: created.accessToken,
+    refreshToken: created.refreshToken,
+    expiresTime: created.expiresTime,
+  };
+}
+
+/** Java convertSet（HashSet，无序）：这里按首次出现顺序去重。 */
+function distinct(values: readonly string[]): string[] {
+  return [...new Set(values)];
+}
+
+/** AuthConvert#buildMenuTree：去掉按钮，按 sort 稳定排序，挂到父节点下；找不到父节点的丢弃。 */
+export function buildMenuTree(source: readonly Menu[]): MenuVO[] {
+  const menus = source.filter((menu) => menu.type !== MenuType.BUTTON).sort((a, b) => a.sort - b.sort);
+  const ids = new Set(menus.map((menu) => menu.id));
+  for (const menu of menus) {
+    if (menu.parentId !== MENU_ID_ROOT && !ids.has(menu.parentId)) {
+      logger.info({ id: String(menu.id), parentId: String(menu.parentId) }, '[buildRouterTree] 找不到父资源');
+    }
+  }
+  const childrenOf = (parent: bigint, depth: number): MenuVO[] | null => {
+    const result: MenuVO[] = [];
+    for (const menu of menus) {
+      if (menu.parentId !== parent || menu.id === parent) {
+        continue;
+      }
+      result.push({
+        id: menu.id,
+        parentId: menu.parentId,
+        name: menu.name,
+        path: menu.path,
+        component: menu.component,
+        componentName: menu.componentName,
+        icon: menu.icon,
+        visible: menu.visible,
+        keepAlive: menu.keepAlive,
+        alwaysShow: menu.alwaysShow,
+        children: depth < menus.length ? childrenOf(menu.id, depth + 1) : null,
+      });
+    }
+    return result.length === 0 ? null : result;
+  };
+  return childrenOf(MENU_ID_ROOT, 0) ?? [];
+}

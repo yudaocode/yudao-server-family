@@ -1,0 +1,54 @@
+/**
+ * 应用装配：核心资源（数据源、Redis、时钟、验证码引擎、配置）由 main.ts 创建后全局提供，业务模块按依赖方向导入。
+ * 守卫、过滤器与拦截器在这里注册为全局组件。
+ */
+import { type DynamicModule, Global, Module } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { DataSource } from 'typeorm';
+
+import { CaptchaEngine } from './framework/captcha/captcha-engine.js';
+import { ZoneClock } from './framework/db/zone-clock.js';
+import { REDIS_CLIENT, type RedisClient } from './framework/redis/redis.js';
+import { GlobalExceptionFilter, WireInterceptor } from './framework/web/exception-filter.js';
+import { PendingPermissionInterceptor, SecurityGuard } from './framework/web/security-guard.js';
+import { CAPTCHA_ENABLE } from './system/auth/auth.service.js';
+import { SystemModule } from './system/system.module.js';
+
+export interface AppResources {
+  readonly dataSource: DataSource;
+  readonly redis: RedisClient;
+  readonly clock: ZoneClock;
+  readonly captcha: CaptchaEngine;
+  readonly captchaEnable: boolean;
+}
+
+@Global()
+@Module({})
+class CoreModule {
+  static forRoot(resources: AppResources): DynamicModule {
+    const providers = [
+      { provide: DataSource, useValue: resources.dataSource },
+      { provide: REDIS_CLIENT, useValue: resources.redis },
+      { provide: ZoneClock, useValue: resources.clock },
+      { provide: CaptchaEngine, useValue: resources.captcha },
+      { provide: CAPTCHA_ENABLE, useValue: resources.captchaEnable },
+    ];
+    return { module: CoreModule, providers, exports: providers.map((provider) => provider.provide) };
+  }
+}
+
+@Module({})
+export class AppModule {
+  static forRoot(resources: AppResources): DynamicModule {
+    return {
+      module: AppModule,
+      imports: [CoreModule.forRoot(resources), SystemModule],
+      providers: [
+        { provide: APP_GUARD, useClass: SecurityGuard },
+        { provide: APP_FILTER, useClass: GlobalExceptionFilter },
+        { provide: APP_INTERCEPTOR, useClass: PendingPermissionInterceptor },
+        { provide: APP_INTERCEPTOR, useClass: WireInterceptor },
+      ],
+    };
+  }
+}
