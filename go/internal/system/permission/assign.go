@@ -8,7 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/system/enums"
@@ -215,8 +215,8 @@ func (s *Service) HasAnyRoles(ctx context.Context, ts tenant.Scope, userID int64
 }
 
 // GetDeptDataPermission PermissionServiceImpl#getDeptDataPermission（@DataPermission(enable = false)）。
-func (s *Service) GetDeptDataPermission(ctx context.Context, ts tenant.Scope, userID int64) (datascope.DeptDataPermission, error) {
-	var result datascope.DeptDataPermission
+func (s *Service) GetDeptDataPermission(ctx context.Context, ts tenant.Scope, userID int64) (datapermission.DeptDataPermission, error) {
+	var result datapermission.DeptDataPermission
 	roles, err := s.GetEnableUserRoleList(ctx, ts, userID)
 	if err != nil {
 		return result, err

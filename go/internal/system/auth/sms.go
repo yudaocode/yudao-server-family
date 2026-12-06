@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
-	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/operatelog"
 	"yudao-server-family/go/internal/framework/tenant"
@@ -104,7 +104,7 @@ func (s *Service) ResetPassword(ctx context.Context, scope tenant.Scope, client 
 			return err
 		}
 		// 免登录接口没有登录用户，数据权限规则不生效
-		record, err = s.users.UpdateUserPasswordTx(ctx, tx, op, scope, datascope.Ignore("找回密码"), found.ID, *req.Password)
+		record, err = s.users.UpdateUserPasswordTx(ctx, tx, op, scope, datapermission.Ignore("找回密码"), found.ID, *req.Password)
 		return err
 	})
 	if err != nil {

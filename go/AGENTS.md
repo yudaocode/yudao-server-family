@@ -44,7 +44,7 @@ go/
 | `internal/infra` | framework |
 | `internal/framework` | 无 |
 
-- framework 放跨业务能力，计划中的包有 web、security、tenant、datascope、db、redis、captcha、ip、operatelog、websocket、sse、job，用到时再建（在线推送按 Java 的 `framework.websocket`、`framework.sse` 分成两个包，不另立 push）。业务表、业务 DTO 和业务流程留在 system 或 infra。
+- framework 放跨业务能力，计划中的包有 web、security、tenant、datapermission、db、redis、captcha、ip、operatelog、websocket、sse、job，用到时再建（在线推送按 Java 的 `framework.websocket`、`framework.sse` 分成两个包，不另立 push；部门数据权限按 `yudao-spring-boot-starter-biz-data-permission` 的 `framework.datapermission` 命名为 `datapermission`）。业务表、业务 DTO 和业务流程留在 system 或 infra。
 - framework 需要业务能力时（令牌校验、权限判定、租户校验、字典、操作日志和 API 日志的写入），在 framework 定义接口，由 system 或 infra 实现，app 注入。
 - infra 不引用 system。system 只通过 `internal/infra/api` 调用 infra。
 - 只用一个 module。有独立复用、独立发布的需要时再提出拆分。
@@ -135,7 +135,7 @@ internal/system/permission/
 - 每个业务模块有一份忽略租户的表清单，对应 Java 的 `@TenantIgnore` 实体，逐项写依据。清单之外的表默认按租户过滤。临时忽略租户要显式构造并写明原因。
 - 联表时每张带租户的表都加条件。更新、删除、计数和存在性检查同样适用。插入时写入 `tenant_id`。
 - Redis 缓存键按 Java 的规则加租户后缀，Java `yudao.tenant.ignore-caches` 列出的缓存名不加。
-- 数据范围只作用于 `system_users`（`dept_id`、`id`）和 `system_dept`（`id`）。部门条件与本人条件取并集，两者都没有时返回空。在这两个 repo 里显式拼条件（`datascope.Scope`，由 `web.DataScope` 按登录用户计算并缓存在本次请求里）。Java 用 `DataPermissionUtils.executeIgnore` 或 `@DataPermission(enable = false)` 跳过的地方（切换租户访问、用户类型不是管理后台、`validateUserForCreateOrUpdate`、创建租户、个人中心、子部门查询）同样显式传忽略。
+- 数据范围只作用于 `system_users`（`dept_id`、`id`）和 `system_dept`（`id`）。部门条件与本人条件取并集，两者都没有时返回空。在这两个 repo 里显式拼条件（`framework/datapermission` 的 `datapermission.Scope`，由 `web.DataScope` 按登录用户计算并缓存在本次请求里）。Java 用 `DataPermissionUtils.executeIgnore` 或 `@DataPermission(enable = false)` 跳过的地方（切换租户访问、用户类型不是管理后台、`validateUserForCreateOrUpdate`、创建租户、个人中心、子部门查询）同样显式传忽略。
 - 受保护入口上缺少登录用户上下文时拒绝请求。关闭数据范围用显式参数并写明原因，对应 Java 的 `@DataPermission(enable = false)`。
 - 业务 SQL 留在所属功能的 repo 里。`framework/db` 只放与业务表无关的方言辅助。
 - `db.LikeIfPresent` 对应 `LambdaQueryWrapperX#likeIfPresent`：按 Spring `StringUtils.hasText` 判断，只有空白字符（Java `Character.isWhitespace`）的值不加条件。

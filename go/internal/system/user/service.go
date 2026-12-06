@@ -2,7 +2,7 @@
 //
 // system_users 带 tenant_id，并受部门数据权限约束（dept_id、id 列）。登录、令牌签发用到的查询在没有登录用户的上下文里
 // 执行（Java 数据权限规则不生效），所以 GetUserByUsername、GetUser、LockForToken 只按租户过滤；管理接口用 admin.go 里
-// 带 datascope.Scope 的方法。
+// 带 datapermission.Scope 的方法。
 package user
 
 import (

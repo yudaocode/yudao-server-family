@@ -1,5 +1,6 @@
-// Package datascope 部门数据权限，对应 Java DeptDataPermissionRule、DeptDataPermissionRespDTO 与
-// `@DataPermission(enable = false)`。
+// Package datapermission 部门数据权限，对应 Java yudao-spring-boot-starter-biz-data-permission 的
+// framework.datapermission（core/rule/dept 的 DeptDataPermissionRule、core/annotation 的 `@DataPermission(enable = false)`），
+// 以及 yudao-common 里的 DeptDataPermissionRespDTO。
 //
 // 只作用于 system_users（dept_id、id）和 system_dept（id），由这两个 repo 显式拼条件，不做通用的 SQL 改写。
 // 条件形态与 Java 一致：
@@ -8,7 +9,7 @@
 //   - 两者都没有时恒为假（Java 生成 `null = null`）。
 //
 // Java 的规则对查询、更新、删除都生效，这里的 repo 同样在查询、计数、更新与删除上加条件。
-package datascope
+package datapermission
 
 import (
 	"log/slog"

@@ -14,7 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/security"
 )
@@ -407,8 +407,8 @@ func (b *fakeBackend) ValidTenant(_ context.Context, tenantID int64) error {
 	return b.invalid[tenantID]
 }
 
-func (b *fakeBackend) GetDeptDataPermission(_ context.Context, _, _ int64) (datascope.DeptDataPermission, error) {
-	return datascope.DeptDataPermission{All: true}, nil
+func (b *fakeBackend) GetDeptDataPermission(_ context.Context, _, _ int64) (datapermission.DeptDataPermission, error) {
+	return datapermission.DeptDataPermission{All: true}, nil
 }
 
 func newTestRouter(backend *fakeBackend) *gin.Engine {

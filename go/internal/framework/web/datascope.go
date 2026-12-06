@@ -3,7 +3,7 @@ package web
 import (
 	"github.com/gin-gonic/gin"
 
-	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/security"
 )
 
@@ -15,42 +15,42 @@ const dataScopeKey = "yudao.dataScope"
 //   - 其余按当前租户查询登录用户的部门数据权限，同一请求只查一次（Java 缓存在 LoginUser 的 context）。
 //
 // 与 TenantScope 一样先判定路由登记的权限码（Authorize，同一请求只判定一次），单独调用也不会越过 @PreAuthorize。
-func DataScope(c *gin.Context) (datascope.Scope, error) {
+func DataScope(c *gin.Context) (datapermission.Scope, error) {
 	if err := Authorize(c); err != nil {
-		return datascope.Scope{}, err
+		return datapermission.Scope{}, err
 	}
 	if value, ok := c.Get(dataScopeKey); ok {
-		if scope, ok := value.(datascope.Scope); ok {
+		if scope, ok := value.(datapermission.Scope); ok {
 			return scope, nil
 		}
 	}
 	scope, err := resolveDataScope(c)
 	if err != nil {
-		return datascope.Scope{}, err
+		return datapermission.Scope{}, err
 	}
 	c.Set(dataScopeKey, scope)
 	return scope, nil
 }
 
-func resolveDataScope(c *gin.Context) (datascope.Scope, error) {
+func resolveDataScope(c *gin.Context) (datapermission.Scope, error) {
 	user := LoginUser(c)
 	if user == nil {
-		return datascope.Ignore("未登录，数据权限规则不生效"), nil
+		return datapermission.Ignore("未登录，数据权限规则不生效"), nil
 	}
 	if user.UserType != security.UserTypeAdmin {
-		return datascope.Ignore("非管理员，数据权限规则不生效"), nil
+		return datapermission.Ignore("非管理员，数据权限规则不生效"), nil
 	}
 	if user.IsVisiting() {
-		return datascope.Ignore("跨租户访问 skipPermissionCheck"), nil
+		return datapermission.Ignore("跨租户访问 skipPermissionCheck"), nil
 	}
 	backend := backendOf(c)
 	context := currentTenant(c)
 	if backend == nil || context.tenantID == nil {
-		return datascope.Ignore("没有租户上下文"), nil
+		return datapermission.Ignore("没有租户上下文"), nil
 	}
 	permission, err := backend.GetDeptDataPermission(c.Request.Context(), *context.tenantID, user.ID)
 	if err != nil {
-		return datascope.Scope{}, err
+		return datapermission.Scope{}, err
 	}
-	return datascope.Of(user.ID, permission), nil
+	return datapermission.Of(user.ID, permission), nil
 }

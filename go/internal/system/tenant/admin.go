@@ -10,7 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/operatelog"
@@ -35,7 +35,7 @@ func (s *Service) SetDeps(deps Deps) {
 }
 
 // createIgnore TenantServiceImpl#createTenant 标注 @DataPermission(enable = false)。
-var createIgnore = datascope.Ignore("TenantServiceImpl#createTenant @DataPermission(enable = false)")
+var createIgnore = datapermission.Ignore("TenantServiceImpl#createTenant @DataPermission(enable = false)")
 
 // errRoleTenantMismatch TenantServiceImpl#updateTenantRoleMenu 的 Assert。
 var errRoleTenantMismatch = errors.New("角色租户不匹配")

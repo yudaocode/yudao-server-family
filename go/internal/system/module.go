@@ -9,7 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/captcha"
-	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -157,6 +157,6 @@ func (b backend) ValidTenant(ctx context.Context, tenantID int64) error {
 }
 
 // GetDeptDataPermission 用户在给定租户内的部门数据权限（PermissionServiceImpl#getDeptDataPermission）。
-func (b backend) GetDeptDataPermission(ctx context.Context, tenantID, userID int64) (datascope.DeptDataPermission, error) {
+func (b backend) GetDeptDataPermission(ctx context.Context, tenantID, userID int64) (datapermission.DeptDataPermission, error) {
 	return b.m.permissions.GetDeptDataPermission(ctx, tenant.Of(tenantID), userID)
 }

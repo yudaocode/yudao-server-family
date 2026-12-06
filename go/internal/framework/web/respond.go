@@ -3,7 +3,7 @@ package web
 import (
 	"github.com/gin-gonic/gin"
 
-	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/tenant"
 )
 
@@ -22,10 +22,10 @@ func RespondTrue(c *gin.Context, err error) {
 }
 
 // Scopes 当前请求的租户作用域与部门数据范围。
-func Scopes(c *gin.Context) (tenant.Scope, datascope.Scope, error) {
+func Scopes(c *gin.Context) (tenant.Scope, datapermission.Scope, error) {
 	ts, err := TenantScope(c)
 	if err != nil {
-		return tenant.Scope{}, datascope.Scope{}, err
+		return tenant.Scope{}, datapermission.Scope{}, err
 	}
 	ds, err := DataScope(c)
 	return ts, ds, err

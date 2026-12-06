@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/operatelog"
@@ -44,7 +44,7 @@ type Deps struct {
 }
 
 // validateIgnore AdminUserServiceImpl#validateUserForCreateOrUpdate 用 DataPermissionUtils.executeIgnore 包裹。
-var validateIgnore = datascope.Ignore("AdminUserServiceImpl#validateUserForCreateOrUpdate DataPermissionUtils.executeIgnore")
+var validateIgnore = datapermission.Ignore("AdminUserServiceImpl#validateUserForCreateOrUpdate DataPermissionUtils.executeIgnore")
 
 // errPasswordNull 创建时 id 不为空跳过了密码校验、密码为 null，Java BCrypt 编码 null 抛异常，按系统异常返回。
 var errPasswordNull = errors.New("密码为 null")
@@ -65,18 +65,18 @@ func (s *Service) SetDeps(deps Deps, tokens TokenRemover) {
 }
 
 // scoped system_users 的查询：租户 + 部门数据权限。
-func (s *Service) scoped(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds datascope.Scope) *gorm.DB {
+func (s *Service) scoped(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds datapermission.Scope) *gorm.DB {
 	return ds.Users(s.repo.query(ctx, gdb, ts), model.TableUsers)
 }
 
 // lockScoped 在事务里对数据权限、租户范围内的用户行加排他锁，返回是否匹配到行（对应 Java updateById 的 matched rows；
 // Go MySQL 驱动默认返回 changed rows，幂等的禁用不会计数）。锁序：用户行先于刷新令牌行、访问令牌行。
-func (s *Service) lockScoped(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datascope.Scope, id int64) (bool, error) {
+func (s *Service) lockScoped(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datapermission.Scope, id int64) (bool, error) {
 	found, err := first(s.scoped(ctx, tx, ts, ds).Where("id = ?", id).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}))
 	return found != nil, err
 }
 
-func (s *Service) selectByID(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds datascope.Scope, id int64) (*model.AdminUser, error) {
+func (s *Service) selectByID(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds datapermission.Scope, id int64) (*model.AdminUser, error) {
 	return first(s.scoped(ctx, gdb, ts, ds).Where("id = ?", id).Order("id"))
 }
 
@@ -106,7 +106,7 @@ type userRow struct {
 
 // CreateUser AdminUserServiceImpl#createUser：在调用方事务里校验租户账号额度（计数受数据权限约束）与唯一性，插入用户和
 // 用户岗位，返回编号与「创建用户」操作日志（昵称为空时 mzt 不记录，返回 nil）。
-func (s *Service) CreateUser(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datascope.Scope, operator *int64, req *UserSaveReqVO) (int64, *operatelog.Record, error) {
+func (s *Service) CreateUser(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datapermission.Scope, operator *int64, req *UserSaveReqVO) (int64, *operatelog.Record, error) {
 	if err := s.validateAccountCount(ctx, tx, ts, ds); err != nil {
 		return 0, nil, err
 	}
@@ -157,7 +157,7 @@ func userRecord(subType string, bizID int64, nickname, action string, extraParts
 
 // validateAccountCount TenantServiceImpl#handleTenantInfo + userMapper.selectCount()：租户内（受数据权限约束的）用户数
 // 达到账号额度时拒绝。
-func (s *Service) validateAccountCount(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datascope.Scope) error {
+func (s *Service) validateAccountCount(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datapermission.Scope) error {
 	tenantID, ok := ts.ID()
 	if !ok {
 		return errors.New("创建用户需要租户上下文")
@@ -217,7 +217,7 @@ func (s *Service) validateUserForCreateOrUpdate(ctx context.Context, tx *gorm.DB
 }
 
 // validateUnique validateUsernameUnique、validateMobileUnique、validateEmailUnique：空白值跳过（StrUtil.isBlank）。
-func (s *Service) validateUnique(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datascope.Scope, id *int64, column string, value *string, code exception.ErrorCode) error {
+func (s *Service) validateUnique(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datapermission.Scope, id *int64, column string, value *string, code exception.ErrorCode) error {
 	if value == nil || strings.TrimSpace(*value) == "" {
 		return nil
 	}
@@ -232,7 +232,7 @@ func (s *Service) validateUnique(ctx context.Context, tx *gorm.DB, ts tenant.Sco
 }
 
 // CreateUserWithLog 管理后台创建用户：事务提交后写操作日志。
-func (s *Service) CreateUserWithLog(ctx context.Context, op operatelog.Request, ts tenant.Scope, ds datascope.Scope, req *UserSaveReqVO) (int64, error) {
+func (s *Service) CreateUserWithLog(ctx context.Context, op operatelog.Request, ts tenant.Scope, ds datapermission.Scope, req *UserSaveReqVO) (int64, error) {
 	var id int64
 	var record *operatelog.Record
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -255,7 +255,7 @@ func (s *Service) dispatch(ctx context.Context, ts tenant.Scope, op operatelog.R
 
 // UpdateUser AdminUserServiceImpl#updateUser：不改密码；只写非 null 的字段（更新受数据权限约束，范围外的用户不更新但照常
 // 返回成功）；用户岗位按请求重建（postIds 为 null 时清空关联表，但不改 post_ids 列）；提交后写带字段差异的操作日志。
-func (s *Service) UpdateUser(ctx context.Context, op operatelog.Request, ts tenant.Scope, ds datascope.Scope, req *UserSaveReqVO) error {
+func (s *Service) UpdateUser(ctx context.Context, op operatelog.Request, ts tenant.Scope, ds datapermission.Scope, req *UserSaveReqVO) error {
 	req.Password = nil
 	var record *operatelog.Record
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -335,7 +335,7 @@ func (s *Service) updateUserPost(ctx context.Context, tx *gorm.DB, ts tenant.Sco
 
 // userDiff UserSaveReqVO 上 @DiffLogField 字段的差异：部门显示部门名（受数据权限约束，查不到为空串），岗位显示岗位名，
 // 性别显示字典标签。
-func (s *Service) userDiff(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datascope.Scope, old *model.AdminUser, req *UserSaveReqVO) (string, error) {
+func (s *Service) userDiff(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datapermission.Scope, old *model.AdminUser, req *UserSaveReqVO) (string, error) {
 	deptName := func(id *int64) (string, error) {
 		if id == nil {
 			return "", nil
@@ -411,7 +411,7 @@ func (s *Service) userDiff(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds
 }
 
 // UpdateUserPassword AdminUserServiceImpl#updateUserPassword(id, password)：提交后写「重置用户密码」操作日志。
-func (s *Service) UpdateUserPassword(ctx context.Context, op operatelog.Request, ts tenant.Scope, ds datascope.Scope, id int64, password string) error {
+func (s *Service) UpdateUserPassword(ctx context.Context, op operatelog.Request, ts tenant.Scope, ds datapermission.Scope, id int64, password string) error {
 	record, err := s.UpdateUserPasswordTx(ctx, s.db, op, ts, ds, id, password)
 	if err != nil {
 		return err
@@ -421,7 +421,7 @@ func (s *Service) UpdateUserPassword(ctx context.Context, op operatelog.Request,
 }
 
 // UpdateUserPasswordTx 在调用方事务 tx 里执行 UpdateUserPassword 的校验与更新，返回提交后要写的操作日志。
-func (s *Service) UpdateUserPasswordTx(ctx context.Context, tx *gorm.DB, op operatelog.Request, ts tenant.Scope, ds datascope.Scope, id int64, password string) (*operatelog.Record, error) {
+func (s *Service) UpdateUserPasswordTx(ctx context.Context, tx *gorm.DB, op operatelog.Request, ts tenant.Scope, ds datapermission.Scope, id int64, password string) (*operatelog.Record, error) {
 	found, err := s.validateUserExists(ctx, tx, ts, ds, id)
 	if err != nil {
 		return nil, err
@@ -441,7 +441,7 @@ func (s *Service) DispatchLog(ctx context.Context, ts tenant.Scope, op operatelo
 	s.dispatch(ctx, ts, op, record)
 }
 
-func (s *Service) validateUserExists(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datascope.Scope, id int64) (*model.AdminUser, error) {
+func (s *Service) validateUserExists(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datapermission.Scope, id int64) (*model.AdminUser, error) {
 	found, err := s.selectByID(ctx, tx, ts, ds, id)
 	if err != nil {
 		return nil, err
@@ -472,7 +472,7 @@ func (s *Service) validateUserNotAdmin(ctx context.Context, tx *gorm.DB, ts tena
 
 // UpdateUserStatus AdminUserServiceImpl#updateUserStatus（READ_COMMITTED）：禁用时校验不是管理员；用户行匹配且为禁用时
 // 在同一事务里吊销该用户的令牌（状态本来就是禁用的幂等请求也吊销），提交后清缓存。
-func (s *Service) UpdateUserStatus(ctx context.Context, operator *int64, ts tenant.Scope, ds datascope.Scope, id int64, status int32) error {
+func (s *Service) UpdateUserStatus(ctx context.Context, operator *int64, ts tenant.Scope, ds datapermission.Scope, id int64, status int32) error {
 	var tokens []string
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := s.validateUserExists(ctx, tx, ts, ds, id); err != nil {
@@ -505,7 +505,7 @@ func (s *Service) UpdateUserStatus(ctx context.Context, operator *int64, ts tena
 
 // DeleteUser AdminUserServiceImpl#deleteUser（READ_COMMITTED）：删除成功时同一事务里吊销令牌；删除用户角色与用户岗位；提交后清缓存并写
 // 「删除用户」操作日志。
-func (s *Service) DeleteUser(ctx context.Context, op operatelog.Request, ts tenant.Scope, ds datascope.Scope, id int64) error {
+func (s *Service) DeleteUser(ctx context.Context, op operatelog.Request, ts tenant.Scope, ds datapermission.Scope, id int64) error {
 	var tokens []string
 	var record *operatelog.Record
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -547,7 +547,7 @@ func (s *Service) DeleteUser(ctx context.Context, op operatelog.Request, ts tena
 //
 // ids 含 null 成员时，Java 校验（null 没有角色，通过）、删除之后，在 processUserDeleted(null) 的
 // @CacheEvict(key = "#userId") 上因缓存键为 null 抛 IllegalArgumentException，整体回滚、按系统异常返回。
-func (s *Service) DeleteUserList(ctx context.Context, ts tenant.Scope, ds datascope.Scope, list web.LongList) error {
+func (s *Service) DeleteUserList(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, list web.LongList) error {
 	ids := list.Values
 	var tokens []string
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -595,7 +595,7 @@ func (s *Service) DeleteUserList(ctx context.Context, ts tenant.Scope, ds datasc
 
 // GetUserPage AdminUserServiceImpl#getUserPage：按角色筛选时先取角色的用户（没有时直接返回空页）；按部门筛选时包含子部门
 // （子部门查询受数据权限约束）。
-func (s *Service) GetUserPage(ctx context.Context, ts tenant.Scope, ds datascope.Scope, req *UserPageReqVO) (int64, []model.AdminUser, error) {
+func (s *Service) GetUserPage(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, req *UserPageReqVO) (int64, []model.AdminUser, error) {
 	var userIDs []int64
 	if req.RoleID != nil {
 		ids, err := s.deps.Permissions.UserIDsByRoleID(ctx, ts, *req.RoleID)
@@ -628,7 +628,7 @@ func (s *Service) GetUserPage(ctx context.Context, ts tenant.Scope, ds datascope
 }
 
 // GetUserList AdminUserServiceImpl#getUserList(ids)。
-func (s *Service) GetUserList(ctx context.Context, ts tenant.Scope, ds datascope.Scope, ids []int64) ([]model.AdminUser, error) {
+func (s *Service) GetUserList(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, ids []int64) ([]model.AdminUser, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -638,7 +638,7 @@ func (s *Service) GetUserList(ctx context.Context, ts tenant.Scope, ds datascope
 }
 
 // GetUserListByStatus AdminUserMapper#selectListByStatusAndDeptId。
-func (s *Service) GetUserListByStatus(ctx context.Context, ts tenant.Scope, ds datascope.Scope, status int, deptID *int64) ([]model.AdminUser, error) {
+func (s *Service) GetUserListByStatus(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, status int, deptID *int64) ([]model.AdminUser, error) {
 	var rows []model.AdminUser
 	q := db.EqIfPresent(s.scoped(ctx, s.db, ts, ds).Where("status = ?", status), "dept_id", deptID)
 	err := q.Order("id").Find(&rows).Error
@@ -646,19 +646,19 @@ func (s *Service) GetUserListByStatus(ctx context.Context, ts tenant.Scope, ds d
 }
 
 // GetUserListByNickname AdminUserMapper#selectListByNickname。
-func (s *Service) GetUserListByNickname(ctx context.Context, ts tenant.Scope, ds datascope.Scope, nickname string) ([]model.AdminUser, error) {
+func (s *Service) GetUserListByNickname(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, nickname string) ([]model.AdminUser, error) {
 	var rows []model.AdminUser
 	err := db.LikeIfPresent(s.scoped(ctx, s.db, ts, ds), "nickname", &nickname).Order("id").Find(&rows).Error
 	return rows, err
 }
 
 // GetUserScoped AdminUserServiceImpl#getUser（受数据权限约束）。
-func (s *Service) GetUserScoped(ctx context.Context, ts tenant.Scope, ds datascope.Scope, id int64) (*model.AdminUser, error) {
+func (s *Service) GetUserScoped(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, id int64) (*model.AdminUser, error) {
 	return s.selectByID(ctx, s.db, ts, ds, id)
 }
 
 // DeptMap 用户的部门（DeptService#getDeptMap，受数据权限约束）。
-func (s *Service) DeptMap(ctx context.Context, ts tenant.Scope, ds datascope.Scope, users []model.AdminUser) (map[int64]model.Dept, error) {
+func (s *Service) DeptMap(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, users []model.AdminUser) (map[int64]model.Dept, error) {
 	var ids []int64
 	for _, row := range users {
 		if row.DeptID != nil {
@@ -672,7 +672,7 @@ func (s *Service) DeptMap(ctx context.Context, ts tenant.Scope, ds datascope.Sco
 
 // GetUserProfile UserProfileController#getUserProfile（@DataPermission(enable = false)）。
 func (s *Service) GetUserProfile(ctx context.Context, ts tenant.Scope, userID int64) (*UserProfileRespVO, error) {
-	ignore := datascope.Ignore("UserProfileController#getUserProfile @DataPermission(enable = false)")
+	ignore := datapermission.Ignore("UserProfileController#getUserProfile @DataPermission(enable = false)")
 	found, err := s.selectByID(ctx, s.db, ts, ignore, userID)
 	if err != nil {
 		return nil, err
@@ -718,7 +718,7 @@ func (s *Service) GetUserProfile(ctx context.Context, ts tenant.Scope, userID in
 }
 
 // UpdateUserProfile AdminUserServiceImpl#updateUserProfile（受数据权限约束）。
-func (s *Service) UpdateUserProfile(ctx context.Context, ts tenant.Scope, ds datascope.Scope, userID int64, req *UserProfileUpdateReqVO) error {
+func (s *Service) UpdateUserProfile(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, userID int64, req *UserProfileUpdateReqVO) error {
 	if _, err := s.validateUserExists(ctx, s.db, ts, ds, userID); err != nil {
 		return err
 	}
@@ -740,7 +740,7 @@ func (s *Service) UpdateUserProfile(ctx context.Context, ts tenant.Scope, ds dat
 }
 
 // UpdateUserProfilePassword AdminUserServiceImpl#updateUserPassword(id, reqVO)：校验旧密码后更新（受数据权限约束）。
-func (s *Service) UpdateUserProfilePassword(ctx context.Context, ts tenant.Scope, ds datascope.Scope, userID int64, req *UserProfileUpdatePasswordReqVO) error {
+func (s *Service) UpdateUserProfilePassword(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, userID int64, req *UserProfileUpdatePasswordReqVO) error {
 	found, err := s.validateUserExists(ctx, s.db, ts, ds, userID)
 	if err != nil {
 		return err

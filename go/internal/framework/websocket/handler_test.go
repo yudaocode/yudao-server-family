@@ -14,7 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
-	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
@@ -38,8 +38,8 @@ func (fakeBackend) HasAnyPermissions(context.Context, *security.LoginUser, int64
 
 func (fakeBackend) ValidTenant(context.Context, int64) error { return nil }
 
-func (fakeBackend) GetDeptDataPermission(context.Context, int64, int64) (datascope.DeptDataPermission, error) {
-	return datascope.DeptDataPermission{All: true}, nil
+func (fakeBackend) GetDeptDataPermission(context.Context, int64, int64) (datapermission.DeptDataPermission, error) {
+	return datapermission.DeptDataPermission{All: true}, nil
 }
 
 // recorder 记下监听收到的消息。

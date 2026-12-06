@@ -1,4 +1,4 @@
-package datascope
+package datapermission
 
 import (
 	"strings"

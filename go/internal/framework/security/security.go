@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/datapermission"
 )
 
 const (
@@ -59,7 +59,7 @@ type Backend interface {
 	// ValidTenant 校验租户存在、启用且未过期（TenantFrameworkService#validTenant）。
 	ValidTenant(ctx context.Context, tenantID int64) error
 	// GetDeptDataPermission 用户在租户内的部门数据权限（PermissionServiceImpl#getDeptDataPermission）。
-	GetDeptDataPermission(ctx context.Context, tenantID, userID int64) (datascope.DeptDataPermission, error)
+	GetDeptDataPermission(ctx context.Context, tenantID, userID int64) (datapermission.DeptDataPermission, error)
 }
 
 // ObtainAuthorization 对应 Java SecurityFrameworkUtils#obtainAuthorization：先取请求头，为空再取参数；

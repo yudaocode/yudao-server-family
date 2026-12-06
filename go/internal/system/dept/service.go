@@ -10,7 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"yudao-server-family/go/internal/framework/datascope"
+	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/tenant"
@@ -34,7 +34,7 @@ func NewService(gdb *gorm.DB) *Service {
 }
 
 // CreateDept DeptServiceImpl#createDept。
-func (s *Service) CreateDept(ctx context.Context, ts tenant.Scope, ds datascope.Scope, operator *int64, req *DeptSaveReqVO) (int64, error) {
+func (s *Service) CreateDept(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, operator *int64, req *DeptSaveReqVO) (int64, error) {
 	parentID := req.parentID()
 	if err := s.validateParentDept(ctx, ts, ds, nil, parentID); err != nil {
 		return 0, err
@@ -53,7 +53,7 @@ func (s *Service) CreateDept(ctx context.Context, ts tenant.Scope, ds datascope.
 }
 
 // UpdateDept DeptServiceImpl#updateDept：只写非 null 的字段（updateById）。
-func (s *Service) UpdateDept(ctx context.Context, ts tenant.Scope, ds datascope.Scope, operator *int64, req *DeptSaveReqVO) error {
+func (s *Service) UpdateDept(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, operator *int64, req *DeptSaveReqVO) error {
 	parentID := req.parentID()
 	if err := s.validateDeptExists(ctx, ts, ds, req.ID); err != nil {
 		return err
@@ -76,7 +76,7 @@ func (s *Service) UpdateDept(ctx context.Context, ts tenant.Scope, ds datascope.
 }
 
 // DeleteDept DeptServiceImpl#deleteDept。
-func (s *Service) DeleteDept(ctx context.Context, ts tenant.Scope, ds datascope.Scope, id int64) error {
+func (s *Service) DeleteDept(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, id int64) error {
 	if err := s.validateDeptExists(ctx, ts, ds, &id); err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func (s *Service) DeleteDept(ctx context.Context, ts tenant.Scope, ds datascope.
 // DeleteDeptList DeptServiceImpl#deleteDeptList：先按顺序校验每个部门在数据权限范围内（跨租户访问与关闭数据权限时跳过；
 // null 成员只在全部数据权限时通过，否则报「部门(null)不在…」），再逐个检查子部门（null 按 parent_id = NULL 计数为 0），
 // 删除时 null 成员匹配不到行。
-func (s *Service) DeleteDeptList(ctx context.Context, ts tenant.Scope, ds datascope.Scope, list web.LongList) error {
+func (s *Service) DeleteDeptList(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, list web.LongList) error {
 	for _, id := range list.BeforeNull() {
 		if !ds.AllowsDept(id) {
 			return exception.New(enums.DeptNotInScope, id)
@@ -120,7 +120,7 @@ func (s *Service) DeleteDeptList(ctx context.Context, ts tenant.Scope, ds datasc
 	return s.repo.deleteByIDs(ctx, s.db, ts, ds, ids)
 }
 
-func (s *Service) validateDeptExists(ctx context.Context, ts tenant.Scope, ds datascope.Scope, id *int64) error {
+func (s *Service) validateDeptExists(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, id *int64) error {
 	if id == nil {
 		return nil
 	}
@@ -135,7 +135,7 @@ func (s *Service) validateDeptExists(ctx context.Context, ts tenant.Scope, ds da
 }
 
 // validateParentDept DeptServiceImpl#validateParentDept：父部门存在，且不能是自己或自己的子部门。
-func (s *Service) validateParentDept(ctx context.Context, ts tenant.Scope, ds datascope.Scope, id *int64, parentID int64) error {
+func (s *Service) validateParentDept(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, id *int64, parentID int64) error {
 	if parentID == model.DeptParentIDRoot {
 		return nil
 	}
@@ -170,7 +170,7 @@ func (s *Service) validateParentDept(ctx context.Context, ts tenant.Scope, ds da
 	return nil
 }
 
-func (s *Service) validateDeptNameUnique(ctx context.Context, ts tenant.Scope, ds datascope.Scope, id *int64, parentID int64, name string) error {
+func (s *Service) validateDeptNameUnique(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, id *int64, parentID int64, name string) error {
 	found, err := s.repo.selectByParentIDAndName(ctx, s.db, ts, ds, parentID, name)
 	if err != nil || found == nil {
 		return err
@@ -182,19 +182,19 @@ func (s *Service) validateDeptNameUnique(ctx context.Context, ts tenant.Scope, d
 }
 
 // GetDept DeptServiceImpl#getDept。
-func (s *Service) GetDept(ctx context.Context, ts tenant.Scope, ds datascope.Scope, id int64) (*model.Dept, error) {
+func (s *Service) GetDept(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, id int64) (*model.Dept, error) {
 	return s.repo.selectByID(ctx, s.db, ts, ds, id)
 }
 
 // GetDeptList DeptServiceImpl#getDeptList(reqVO)：按 sort 稳定排序。
-func (s *Service) GetDeptList(ctx context.Context, ts tenant.Scope, ds datascope.Scope, name *string, status *int32) ([]model.Dept, error) {
+func (s *Service) GetDeptList(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, name *string, status *int32) ([]model.Dept, error) {
 	rows, err := s.repo.selectList(ctx, s.db, ts, ds, name, status)
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Sort < rows[j].Sort })
 	return rows, err
 }
 
 // GetDeptMap DeptService#getDeptMap。
-func (s *Service) GetDeptMap(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datascope.Scope, ids []int64) (map[int64]model.Dept, error) {
+func (s *Service) GetDeptMap(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datapermission.Scope, ids []int64) (map[int64]model.Dept, error) {
 	if tx == nil {
 		tx = s.db
 	}
@@ -207,7 +207,7 @@ func (s *Service) GetDeptMap(ctx context.Context, tx *gorm.DB, ts tenant.Scope, 
 }
 
 // GetChildDeptList DeptServiceImpl#getChildDeptList：逐层取子部门。
-func (s *Service) GetChildDeptList(ctx context.Context, ts tenant.Scope, ds datascope.Scope, ids []int64) ([]model.Dept, error) {
+func (s *Service) GetChildDeptList(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, ids []int64) ([]model.Dept, error) {
 	var children []model.Dept
 	parentIDs := ids
 	for i := 0; i < maxDepth; i++ {
@@ -229,7 +229,7 @@ func (s *Service) GetChildDeptList(ctx context.Context, ts tenant.Scope, ds data
 
 // GetChildDeptIDListFromCache DeptServiceImpl#getChildDeptIdListFromCache（@DataPermission(enable = false)），不缓存。
 func (s *Service) GetChildDeptIDListFromCache(ctx context.Context, ts tenant.Scope, id int64) ([]int64, error) {
-	children, err := s.GetChildDeptList(ctx, ts, datascope.Ignore("DeptServiceImpl#getChildDeptIdListFromCache @DataPermission(enable = false)"), []int64{id})
+	children, err := s.GetChildDeptList(ctx, ts, datapermission.Ignore("DeptServiceImpl#getChildDeptIdListFromCache @DataPermission(enable = false)"), []int64{id})
 	ids := make([]int64, 0, len(children))
 	for _, child := range children {
 		ids = append(ids, child.ID)
@@ -238,7 +238,7 @@ func (s *Service) GetChildDeptIDListFromCache(ctx context.Context, ts tenant.Sco
 }
 
 // ValidateDeptList DeptServiceImpl#validateDeptList：每个部门存在且开启。
-func (s *Service) ValidateDeptList(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datascope.Scope, ids []int64) error {
+func (s *Service) ValidateDeptList(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datapermission.Scope, ids []int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
