@@ -60,7 +60,9 @@ var errParamsNotStrings = errors.New("system_notify_template.params 不是字符
 // decodeParams 读取模板参数名列表（JacksonTypeHandler，`List<String>`）：NULL 与空白文本（AbstractJsonTypeHandler 按
 // MyBatis-Plus StringUtils.isBlank，即 Character.isWhitespace）为 null。成员按 Jackson StringDeserializer（固定 Jackson
 // 实跑，output/go/jackson-list-string.Dz7pEG）：字符串原样，数字取输入里的原文、布尔为 true/false，null 保留为 nil；
-// 对象与数组报错。经接口写入的列总是字符串数组，其它写法只来自历史或导入的数据。
+// 对象与数组报错。只读第一个根值，其后的文本或第二个根值忽略（JsonUtils 的 ObjectMapper 没有开启
+// FAIL_ON_TRAILING_TOKENS，Jackson 2.21.4 实跑见 output/opus-go.tv8f3W/p1-c-notice-notify-audit/jackson-trailing.bxMzOu）。
+// 经接口写入的列总是字符串数组，其它写法只来自历史或导入的数据。
 func decodeParams(text *string) ([]*string, error) {
 	if text == nil || !db.HasText(*text) {
 		return nil, nil
@@ -75,9 +77,10 @@ func decodeParams(text *string) ([]*string, error) {
 	if value.Kind() != javajson.Array {
 		return nil, errParamsNotStrings
 	}
-	// 数字的原文（Jackson getValueAsString 取输入文本，如 1.0、1E5）：javajson 只保留数值，另按标准库取各成员的原文
+	// 数字的原文（Jackson getValueAsString 取输入文本，如 1.0、1E5）：javajson 只保留数值，另按标准库取第一个根值
+	// 各成员的原文（Decode 只读一个值，同 javajson.Parse 不看其后的文本）
 	var raw []json.RawMessage
-	if err := json.Unmarshal([]byte(*text), &raw); err != nil || len(raw) != value.Len() {
+	if err := json.NewDecoder(strings.NewReader(*text)).Decode(&raw); err != nil || len(raw) != value.Len() {
 		return nil, errParamsNotStrings
 	}
 	params := make([]*string, 0, value.Len())

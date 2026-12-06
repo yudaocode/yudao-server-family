@@ -102,6 +102,13 @@ func TestParamsColumn(t *testing.T) {
 		{`[[1]]`, "error"},
 		{`{"a":1}`, "error"},
 		{"\u00a0", "error"},
+		// 第一个根值之后的文本与第二个根值忽略（Jackson 2.21.4 实跑）
+		{`["a"] ignored`, `["a"]`},
+		{`["a"] ["b"]`, `["a"]`},
+		{`[7, true, null] trailing`, `["7","true",null]`},
+		{`[1.50]{`, `["1.50"]`},
+		{`null x`, `null`},
+		{`[{}] ["a"]`, "error"},
 	}
 	for _, item := range cases {
 		column := item.column

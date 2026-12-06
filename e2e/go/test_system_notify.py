@@ -351,6 +351,12 @@ class NotifySendTest(unittest.TestCase):
         sent = self.send({"userId": 1, "userType": 2, "templateCode": code, "templateParams": {"1.0": "a", "false": "b"}})
         self.assertEqual(sent["code"], 0, sent)
         self.assertEqual(message_row(sent["data"])["template_content"], "ab")
+        # 只读第一个根数组，其后的文本与第二个根值忽略（JsonUtils 的 ObjectMapper 不开 FAIL_ON_TRAILING_TOKENS）
+        code, template_id = self.legacy_template("{a}", '[7, "a"] ignored ["b"]')
+        self.assertEqual(get(template_id)["data"]["params"], ["7", "a"])
+        sent = self.send({"userId": 1, "userType": 2, "templateCode": code, "templateParams": {"7": "x", "a": "y"}})
+        self.assertEqual(sent["code"], 0, sent)
+        self.assertEqual(message_row(sent["data"])["template_content"], "y")
         code, template_id = self.legacy_template("x", "[{}]")
         self.assertEqual(get(template_id), SYSTEM_ERROR)
         self.assertEqual(self.send({"userId": 1, "userType": 2, "templateCode": code, "templateParams": {}}), SYSTEM_ERROR)
