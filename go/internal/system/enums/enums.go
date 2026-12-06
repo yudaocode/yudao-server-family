@@ -60,6 +60,8 @@ var (
 	DictDataNotEnable      = exception.ErrorCode{Code: 1_002_007_002, Msg: "字典数据({})不处于开启状态，不允许选择"}
 	DictDataValueDuplicate = exception.ErrorCode{Code: 1_002_007_003, Msg: "已经存在该值的字典数据"}
 
+	NoticeNotFound = exception.ErrorCode{Code: 1_002_008_001, Msg: "当前通知公告不存在"}
+
 	TenantNotExists          = exception.ErrorCode{Code: 1_002_015_000, Msg: "租户不存在"}
 	TenantDisable            = exception.ErrorCode{Code: 1_002_015_001, Msg: "名字为【{}】的租户已被禁用"}
 	TenantExpire             = exception.ErrorCode{Code: 1_002_015_002, Msg: "名字为【{}】的租户已过期"}
@@ -74,6 +76,11 @@ var (
 
 	OAuth2ClientNotExists = exception.ErrorCode{Code: 1_002_020_000, Msg: "OAuth2 客户端不存在"}
 	OAuth2ClientDisable   = exception.ErrorCode{Code: 1_002_020_002, Msg: "OAuth2 客户端已禁用"}
+
+	NotifyTemplateNotExists     = exception.ErrorCode{Code: 1_002_026_000, Msg: "站内信模版不存在"}
+	NotifyTemplateCodeDuplicate = exception.ErrorCode{Code: 1_002_026_001, Msg: "已经存在编码为【{}】的站内信模板"}
+
+	NotifySendTemplateParamMiss = exception.ErrorCode{Code: 1_002_028_000, Msg: "模板参数({})缺失"}
 )
 
 // CommonStatusEnum。

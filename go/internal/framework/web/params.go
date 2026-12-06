@@ -206,32 +206,45 @@ func (p Params) OptionalLong(name string) (*int64, error) {
 // Integer.valueOf）。
 func (p Params) RequiredInt(name string) (int32, error) {
 	values := p.All(name)
-	parse := func(raw string) (*int64, error) {
-		trimmed := trimAllWhitespace(raw)
-		if trimmed == "" {
-			return nil, nil
-		}
-		value, ok := parseSpringInteger(trimmed, 32)
-		if !ok {
-			return nil, errors.New(springNumberError(trimmed))
-		}
-		return &value, nil
-	}
 	if len(values) == 0 {
 		return 0, exception.MissingParam(name)
 	}
-	value, err := parse(values[0])
+	value, err := convertInt(name, values)
 	if err != nil {
-		if len(values) == 1 {
-			return 0, paramMismatch(name, "java.lang.String", "java.lang.Integer", err.Error())
-		}
-		return 0, paramMismatch(name, "java.lang.String[]", "java.lang.Integer",
-			springNumberError(trimAllWhitespace(strings.Join(values, ","))))
+		return 0, err
 	}
 	if value == nil {
 		return 0, exception.MissingParam(name)
 	}
-	return int32(*value), nil
+	return *value, nil
+}
+
+// DefaultInt 对应 `@RequestParam(name = "name", defaultValue = "默认值") Integer name`：参数缺失或单个值为空串时取默认值；
+// 去掉全部空白后为空时转换得到 null（有默认值时 Spring 不报缺参），返回 nil 由调用方按 Java 处理；转换失败同 RequiredInt。
+func (p Params) DefaultInt(name string, defaultValue int32) (*int32, error) {
+	values := p.All(name)
+	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
+		return &defaultValue, nil
+	}
+	return convertInt(name, values)
+}
+
+// convertInt `Integer` 参数的转换：取第一个值，去掉全部空白后为空得到 nil；失败时单值报原值，多值报逗号拼接后的整串。
+func convertInt(name string, values []string) (*int32, error) {
+	trimmed := trimAllWhitespace(values[0])
+	if trimmed == "" {
+		return nil, nil
+	}
+	value, ok := parseSpringInteger(trimmed, 32)
+	if !ok {
+		if len(values) == 1 {
+			return nil, paramMismatch(name, "java.lang.String", "java.lang.Integer", springNumberError(trimmed))
+		}
+		return nil, paramMismatch(name, "java.lang.String[]", "java.lang.Integer",
+			springNumberError(trimAllWhitespace(strings.Join(values, ","))))
+	}
+	result := int32(value)
+	return &result, nil
 }
 
 // paramMismatch `@RequestParam` 转换失败（MethodArgumentTypeMismatchException）：

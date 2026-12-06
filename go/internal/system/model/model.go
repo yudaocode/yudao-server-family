@@ -10,6 +10,7 @@
 //   - system_menu：MenuDO 标注 @TenantIgnore。
 //   - system_dict_type、system_dict_data：DictTypeDO、DictDataDO 标注 @TenantIgnore。
 //   - system_oauth2_client：OAuth2ClientDO 标注 @TenantIgnore。
+//   - system_notify_template：NotifyTemplateDO 标注 @TenantIgnore。
 //
 // system_post、system_user_post、system_user_role、system_role_menu、system_operate_log 继承 BaseDO 但没有
 // @TenantIgnore，Java 的租户拦截器照样按 tenant_id 过滤（TenantDatabaseInterceptor#computeIgnoreTable），这里同样按租户隔离。
@@ -41,6 +42,9 @@ const (
 	TableOAuth2RefreshToken = "system_oauth2_refresh_token" // 带 tenant_id
 	TableLoginLog           = "system_login_log"            // 带 tenant_id
 	TableOperateLog         = "system_operate_log"          // 带 tenant_id
+	TableNotice             = "system_notice"               // 带 tenant_id
+	TableNotifyTemplate     = "system_notify_template"      // 无 tenant_id
+	TableNotifyMessage      = "system_notify_message"       // 带 tenant_id
 )
 
 // Audit 审计字段，对应 Java BaseDO（creator、create_time、updater、update_time）。
@@ -294,6 +298,50 @@ type OperateLog struct {
 	Audit
 }
 
+// Notice system_notice，对应 Java NoticeDO。
+type Notice struct {
+	ID       int64   `gorm:"column:id;primaryKey"`
+	Title    string  `gorm:"column:title"`
+	Type     int     `gorm:"column:type"`
+	Content  *string `gorm:"column:content"`
+	Status   *int    `gorm:"column:status"`
+	TenantID int64   `gorm:"column:tenant_id"`
+	Audit
+}
+
+// NotifyTemplate system_notify_template，对应 Java NotifyTemplateDO（@TenantIgnore）。Params 是 JacksonTypeHandler 的
+// JSON 文本（`List<String>`），由 notify 包读写。
+type NotifyTemplate struct {
+	ID       int64   `gorm:"column:id;primaryKey"`
+	Name     string  `gorm:"column:name"`
+	Code     string  `gorm:"column:code"`
+	Type     int     `gorm:"column:type"`
+	Nickname string  `gorm:"column:nickname"`
+	Content  string  `gorm:"column:content"`
+	Params   *string `gorm:"column:params"`
+	Status   int     `gorm:"column:status"`
+	Remark   *string `gorm:"column:remark"`
+	Audit
+}
+
+// NotifyMessage system_notify_message，对应 Java NotifyMessageDO。TemplateParams 是 JacksonTypeHandler 的 JSON 文本
+// （`Map<String, Object>`），由 notify 包读写。
+type NotifyMessage struct {
+	ID               int64      `gorm:"column:id;primaryKey"`
+	UserID           int64      `gorm:"column:user_id"`
+	UserType         int        `gorm:"column:user_type"`
+	TemplateID       int64      `gorm:"column:template_id"`
+	TemplateCode     string     `gorm:"column:template_code"`
+	TemplateType     int        `gorm:"column:template_type"`
+	TemplateNickname string     `gorm:"column:template_nickname"`
+	TemplateContent  string     `gorm:"column:template_content"`
+	TemplateParams   *string    `gorm:"column:template_params"`
+	ReadStatus       db.Bit     `gorm:"column:read_status"`
+	ReadTime         *time.Time `gorm:"column:read_time"`
+	TenantID         int64      `gorm:"column:tenant_id"`
+	Audit
+}
+
 // RequiredColumns 启动时只读检查的表和列。
 func RequiredColumns() map[string][]string {
 	common := []string{"creator", "create_time", "updater", "update_time", "deleted"}
@@ -317,5 +365,8 @@ func RequiredColumns() map[string][]string {
 		TableOAuth2Code:         with("id", "user_id", "user_type", "tenant_id"),
 		TableLoginLog:           with("id", "log_type", "trace_id", "user_id", "user_type", "username", "result", "user_ip", "user_agent", "tenant_id"),
 		TableOperateLog:         with("id", "trace_id", "user_id", "user_type", "type", "sub_type", "biz_id", "action", "success", "extra", "request_method", "request_url", "user_ip", "user_agent", "tenant_id"),
+		TableNotice:             with("id", "title", "content", "type", "status", "tenant_id"),
+		TableNotifyTemplate:     with("id", "name", "code", "nickname", "content", "type", "params", "status", "remark"),
+		TableNotifyMessage:      with("id", "user_id", "user_type", "template_id", "template_code", "template_nickname", "template_content", "template_type", "template_params", "read_status", "read_time", "tenant_id"),
 	}
 }

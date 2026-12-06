@@ -20,6 +20,8 @@ import (
 	"yudao-server-family/go/internal/system/logger/loginlog"
 	"yudao-server-family/go/internal/system/logger/operatelog"
 	"yudao-server-family/go/internal/system/model"
+	"yudao-server-family/go/internal/system/notice"
+	"yudao-server-family/go/internal/system/notify"
 	"yudao-server-family/go/internal/system/oauth2/client"
 	"yudao-server-family/go/internal/system/oauth2/token"
 	"yudao-server-family/go/internal/system/permission"
@@ -72,6 +74,8 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 			user.NewHandler(users),
 			loginlog.NewHandler(loginLogs),
 			operatelog.NewHandler(operateLogs),
+			notice.NewHandler(notice.NewService(gdb)),
+			notify.NewHandler(notify.NewService(gdb)),
 		},
 	}
 }

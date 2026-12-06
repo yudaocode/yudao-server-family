@@ -6,7 +6,8 @@
 
 - MySQL P0 第一阶段（登录纵切）已实现：单 module 装配 Gin、GORM、go-redis 与启动；登录前三个租户接口（`get-id-by-name`、`simple-list`、`get-by-website`）；三种自实现验证码（`/system/captcha/get`、`/check`）；账号密码登录、权限信息、刷新令牌、登出；租户与令牌隔离按第 8 节。
 - P1-A（System 管理端第一组）已实现：部门、岗位、字典类型与数据、角色、菜单、授权（角色菜单、数据范围、用户角色）、用户与个人中心、租户与租户套餐的管理接口，登录日志、操作日志查询，五种数据范围，操作日志写入。用户导入导出等 Excel 接口留到 Excel 阶段。
-- P1-B 已实现：参数配置的管理接口；API 访问日志与 API 错误日志的写入（`web.APILog` 中间件、`framework/apilog`）与管理端查询、错误日志处理状态（`internal/infra/logger`）；文件配置与文件的管理端接口（`internal/infra/file`），存储只验收了 DB 与 LOCAL，S3、FTP、SFTP 只有配置的增删改查，文件读写返回系统异常，未验收（第 9 节）。其余 System/Infra 接口、PostgreSQL 都还没有实现，未声明支持 PostgreSQL。
+- P1-B 已实现：参数配置的管理接口；API 访问日志与 API 错误日志的写入（`web.APILog` 中间件、`framework/apilog`）与管理端查询、错误日志处理状态（`internal/infra/logger`）；文件配置与文件的管理端接口（`internal/infra/file`），存储只验收了 DB 与 LOCAL，S3、FTP、SFTP 只有配置的增删改查，文件读写返回系统异常，未验收（第 9 节）。
+- P1-C 已实现：通知公告的管理接口（`internal/system/notice`，推送随 WebSocket、SSE 阶段实现）；站内信模板、发送与「我的站内信」（`internal/system/notify`，模板参数用 `framework/javajson`）。其余 System/Infra 接口、PostgreSQL 都还没有实现，未声明支持 PostgreSQL。
 - 已用到的依赖以 `go.mod`、`go.sum` 为准：Go 1.27（`toolchain go1.27.4`）、Gin 1.12、validator v10、GORM 1.31 + MySQL 驱动、go-redis v9、google/uuid、`x/crypto/bcrypt`、`x/image`（验证码的字体渲染）、`log/slog`。swaggo/swag、go-quartz 还没有引入。
 - 错误码与枚举按 Java 的 `module/system/enums` 放在 `internal/system/enums/`（第 3 节）。路由登记用 `web.RouteGroup.Handle(方法, 路径, 访问规则, handler)`，访问规则为 `PermitAll`、`PermitAllTenantIgnore`、`Authenticated`、`RequirePermission(...)`。未匹配的路由与方法不匹配用同一个 `RouteGroup` 的 `NoRoute`、`NoMethod`（第 4 节）。查询参数用 `web.RequestParam`（对应 `@RequestParam`）、`web.ID`、`web.IDs`，查询对象用 `web.BindQuery`（第 4 节）。
 - 启动时只读检查本阶段用到的表与列（`information_schema`），缺列直接退出；不建表、不改表。数据库、Redis 连接串解析或连接失败时，错误信息只写固定的格式说明或下游错误，不回显原地址（避免把密码写进日志），`db_test.go`、`redis_test.go` 用合成的密码做回归。
@@ -234,7 +235,7 @@ e2e/go/run.sh --keep-logs --server-env YUDAO_DATABASE_MAX_OPEN_CONNS=1          
 
 - 四条 E2E 是独立的验收，各自新建并删除容器，改动认证、验证码、配置或运行入口时都要跑；改动事务、加锁或事务里的查询时必须跑单连接池这一条。关闭验证码时验证码接口照常验收，只有登录不再校验票据（同一票据可重复登录）。`--log-level` 只接受 debug/info/warn/error，跑完检查三个实例的日志里除「开始监听」外没有低于该级别的记录。`--server-env` 只接受 `YUDAO_` 开头、非连接串、非 `YUDAO_CAPTCHA_TYPE`/`YUDAO_LOG_LEVEL` 的项，值可含空格、不能含换行，按行传给用例（`E2E_SERVER_ENV`），`test_runner_env.py` 自检。
 - `e2e/go/run.sh --help` 说明全部选项。它现场构建服务，在 `desktop-linux` context 新建本轮专用的 `mysql:8.4` 与 `redis:7-alpine`（随机库名、账号、密码，只绑 127.0.0.1 随机端口，根 `sql/mysql/ruoyi-vue-pro.sql` 只读挂载初始化），在同一份库与 Redis 上起三个实例（blockPuzzle 主实例、clickWord、pictureWord），用 Python 标准库跑 `e2e/go/test_*.py`，结束后只删除本轮标签的两个容器。日志在 `e2e/go/target/runs/<run-id>/`。
-- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、表单与 multipart 请求体超限、multipart 部件 `Content-Disposition` 不合法与媒体类型大小写、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌（包括已停用时再次停用）、创建租户配额不足整体回滚且不留角色与成功日志、套餐换菜单传播到租户角色、套餐缩减与角色菜单分配并发、租户换套餐与原套餐改菜单并发（另一个 MySQL 会话持锁），部门、岗位、字典、菜单与角色菜单的增删改查，部门、岗位、用户岗位、操作日志的两租户隔离，集合 null 成员、`ids=` 空集合、`@RequestParam` 类型错误文案、`@URL`、不校验的角色分页）、`test_infra_config.py`（P1-B 参数配置：增删改查、key 唯一、系统内置不可删、不可见配置不返回值、同 key 多行时读取报错而查重取第一行、请求里的 id 照写与主键冲突、单字段校验、无权限与各租户共享）、`test_infra_apilog.py`（P1-B API 日志：写入的列、统一响应与过滤器的结果码、请求体脱敏与浮点格式、参数配置写入不记 value、忽略租户的路由按请求租户归属（带头、登录未带、匿名未带）与切换租户、request_params 截断与超列宽丢弃、系统异常的错误日志、管理端查询与处理状态、两租户隔离）、`test_infra_file.py`（P1-B 文件，只验收 DB 与 LOCAL：配置的 `@class` 与字段顺序、单字段校验、请求里的 id 照写、主配置切换与删除保护、主配置多行时上传报错、测试上传，上传的类型白名单与按摘要命名、补扩展名、同路径取最新内容，下载的 inline、attachment、CSP sandbox 与 nosniff 响应头，中文与 `+` 文件名，404 空响应体与路径校验，前端直传登记的类型一致与去查询串，删除同时删存储内容，LOCAL 落盘与删除，无权限与两表忽略租户；S3 只断言文件读写为系统异常）。文件模块的 Java 对照在单元测试：`internal/infra/file`（`TestJavaProbe`、`TestUploadAndAttachmentMatchJava` 约 35 秒）与 `file/filetype`。
+- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、表单与 multipart 请求体超限、multipart 部件 `Content-Disposition` 不合法与媒体类型大小写、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌（包括已停用时再次停用）、创建租户配额不足整体回滚且不留角色与成功日志、套餐换菜单传播到租户角色、套餐缩减与角色菜单分配并发、租户换套餐与原套餐改菜单并发（另一个 MySQL 会话持锁），部门、岗位、字典、菜单与角色菜单的增删改查，部门、岗位、用户岗位、操作日志的两租户隔离，集合 null 成员、`ids=` 空集合、`@RequestParam` 类型错误文案、`@URL`、不校验的角色分页）、`test_infra_config.py`（P1-B 参数配置：增删改查、key 唯一、系统内置不可删、不可见配置不返回值、同 key 多行时读取报错而查重取第一行、请求里的 id 照写与主键冲突、单字段校验、无权限与各租户共享）、`test_infra_apilog.py`（P1-B API 日志：写入的列、统一响应与过滤器的结果码、请求体脱敏与浮点格式、参数配置写入不记 value、忽略租户的路由按请求租户归属（带头、登录未带、匿名未带）与切换租户、request_params 截断与超列宽丢弃、系统异常的错误日志、管理端查询与处理状态、两租户隔离）、`test_infra_file.py`（P1-B 文件，只验收 DB 与 LOCAL：配置的 `@class` 与字段顺序、单字段校验、请求里的 id 照写、主配置切换与删除保护、主配置多行时上传报错、测试上传，上传的类型白名单与按摘要命名、补扩展名、同路径取最新内容，下载的 inline、attachment、CSP sandbox 与 nosniff 响应头，中文与 `+` 文件名，404 空响应体与路径校验，前端直传登记的类型一致与去查询串，删除同时删存储内容，LOCAL 落盘与删除，无权限与两表忽略租户；S3 只断言文件读写为系统异常）、`test_system_notify.py`（P1-C：公告的增删改查、单字段与 UTF-16 长度、content 为 null 时写库失败、请求里的 id 照写、两租户隔离与权限；站内信模板的参数名解析（换行不算、制表符算）与 params 列、编码唯一与精简列表、单字段校验与列宽、忽略租户；发送时模板参数的键顺序与重复键、超出 JS 安全整数的 Long、Double 与嵌套值的 toString、依次替换、参数缺失与 null、templateParams 为 null 或超列宽时写库失败、模板关闭返回 null、userType 归类；我的站内信的未读列表与 size 默认值、负数与空白、未读计数、标记已读只改自己的未读、管理端分页与两租户隔离）。站内信发送的 Java 对照在 `internal/system/notify` 的 `TestSendMatchesJava`（`output/go/notify-probe` 实跑生成）。文件模块的 Java 对照在单元测试：`internal/infra/file`（`TestJavaProbe`、`TestUploadAndAttachmentMatchJava` 约 35 秒）与 `file/filetype`。
 
 ## 12. 待定事项
 
@@ -273,7 +274,7 @@ P1-A（System 管理端第一组）的差异：
 - 用户导出、导入模板与导入（Excel）未实现，排在 Excel 阶段。
 - 操作日志写库前按列宽截断：`action`、`extra` 2000 个字符，`request_url` 255，`user_ip` 50，`user_agent` 512。Java `LogRecordServiceImpl` 不截断，超长时异步写库失败、这条日志丢失（业务结果不受影响）。
 - 管理接口写入前的查重（第 6 节）在库里已有多条命中时 Go 取第一行继续，Java `selectOne` 抛 `TooManyResultsException` 返回系统异常。登录取用户、公开接口取租户、按 key 读取参数配置值与 Java 一样报错。应用层查重不排除并发写入或直接写库留下的重复（这些列没有唯一索引）。
-- 创建接口请求体里的 `id`：Java 经 `BeanUtils.toBean` 或 MapStruct 同名映射带进实体，MyBatis-Plus 自增主键非 null 时写入该列（主键冲突按系统异常）。参数配置与文件配置已照写（E2E 覆盖）；P1-A 的部门、岗位、字典类型与数据、菜单、角色、用户、租户、套餐的创建按源码同样会带上，Go 目前忽略、一律自增，尚未实跑核对，排在后续修订。
+- 创建接口请求体里的 `id`：Java 经 `BeanUtils.toBean` 或 MapStruct 同名映射带进实体，MyBatis-Plus 自增主键非 null 时写入该列（主键冲突按系统异常）。参数配置、文件配置、通知公告与站内信模板已照写（E2E 覆盖）；P1-A 的部门、岗位、字典类型与数据、菜单、角色、用户、租户、套餐的创建按源码同样会带上，Go 目前忽略、一律自增，尚未实跑核对，排在后续修订。
 - 角色菜单分配、创建与修改租户、修改套餐之间加锁并用 `READ_COMMITTED`（第 7 节），并发时不会留下套餐之外的角色菜单；Java 用默认隔离级别、不加锁，并发下可能留下。单次请求的结果相同。
 - 集合字段的 null 成员（第 4 节）：套餐 `menuIds`、角色 `dataScopeDeptIds`、租户 `websites` 含 null 时 Go 按系统异常拒绝、不写库；Java 把 null 写进库（两个 JSON 列之后读到 `[null]`，`websites` 逗号文本里是 `null`）。其余字段与 Java 的结果一致。
 - `Set<Long>` 输出与写入顺序不模拟 `HashMap` 同一个桶第 9 个元素时的提前扩容和树化（第 4 节），只有大量编号对容量同余时与 Java 不同，影响 JSON 数组顺序和套餐菜单是否「变化」的判断。
@@ -299,6 +300,12 @@ P1-B 文件（第 9 节）的差异：
 - 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 经 Tomcat 输出时是否追加 charset 没有实跑核对。
 - 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
 - 请求里 `config` 的字段值是 JSON 对象或数组、目标字段是字符串时，Go 输出紧凑 JSON；hutool `toString` 在键顺序与数字格式上的边角没有逐一对照（字符串、整数、布尔的常见转换已按 hutool 实跑对照）。
+
+P1-C 通知公告与站内信的差异：
+
+- 公告推送（`/system/notice/push`）随 WebSocket、SSE 阶段实现，在此之前没有这个路由（按未匹配路由处理），Java 推送给在线用户。
+- 站内信发送按编码取模板时每次查库，不经 Java 的 Redis 缓存（`@Cacheable` `notify_template`）。Java 在模板修改、删除时清空整个缓存，经接口读写的结果相同；直接改库时 Java 在缓存失效前沿用旧模板，Go 立即生效。按编码命中多个未删除的模板时与 Java 一样报错（系统异常）。
+- 模板参数里的 Double 与公告、API 日志相同，按最短十进制输出（`1e23` 与 JDK 17 不同，第 13 节上文）；`templateParams` 里字符串的非法代理项读成 U+FFFD（`encoding/json`），Java 留下落单的代理项、写库时成为 `?`。
 
 下面是已确认、尚未涉及接口的做法：
 
