@@ -79,11 +79,11 @@ func TestSendMatchesJava(t *testing.T) {
 }
 
 func TestParamsColumn(t *testing.T) {
-	text := encodeParams([]string{"a", "b\"c", " \t"})
+	text := EncodeParams([]string{"a", "b\"c", " \t"})
 	if text != "[\"a\",\"b\\\"c\",\" \\t\"]" {
-		t.Fatalf("encodeParams = %s", text)
+		t.Fatalf("EncodeParams = %s", text)
 	}
-	if empty := encodeParams([]string{}); empty != "[]" {
+	if empty := EncodeParams([]string{}); empty != "[]" {
 		t.Fatalf("empty = %s", empty)
 	}
 	// 读取按 Jackson List<String>（output/go/jackson-list-string.Dz7pEG）：数字取原文、布尔转文本、null 保留，对象与数组报错；
@@ -112,14 +112,14 @@ func TestParamsColumn(t *testing.T) {
 	}
 	for _, item := range cases {
 		column := item.column
-		params, err := decodeParams(&column)
+		params, err := DecodeParams(&column)
 		got := "error"
 		if err == nil {
 			body, _ := ParamList(params).MarshalJSON()
 			got = string(body)
 		}
 		if got != item.want {
-			t.Errorf("decodeParams(%q) = %s，期望 %s", item.column, got, item.want)
+			t.Errorf("DecodeParams(%q) = %s，期望 %s", item.column, got, item.want)
 		}
 	}
 }

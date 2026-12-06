@@ -28,6 +28,7 @@ import (
 	"yudao-server-family/go/internal/system/oauth2/token"
 	"yudao-server-family/go/internal/system/permission"
 	"yudao-server-family/go/internal/system/post"
+	"yudao-server-family/go/internal/system/sms"
 	tenantapi "yudao-server-family/go/internal/system/tenant"
 	"yudao-server-family/go/internal/system/user"
 )
@@ -36,6 +37,8 @@ import (
 type Config struct {
 	// CaptchaEnable yudao.captcha.enable，默认 true。
 	CaptchaEnable bool
+	// Sms 短信（时区、验证码配置）。
+	Sms sms.Config
 }
 
 // InfraAPI system 用到的 infra 能力（经 internal/infra/api）。
@@ -49,7 +52,13 @@ type Module struct {
 	tenants     *tenantapi.Service
 	tokens      *token.Service
 	permissions *permission.Service
+	sms         *sms.Service
 	handlers    []interface{ Register(web.RouteGroup) }
+}
+
+// WaitBackground 停止服务时等待后台的短信发送结束，ctx 结束时放弃等待并返回 false。
+func (m *Module) WaitBackground(ctx context.Context) bool {
+	return m.sms.Wait(ctx)
 }
 
 // New 装配 system 模块。
@@ -67,10 +76,13 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 	tenants.SetDeps(tenantapi.Deps{Users: users, Permissions: permissions, Logs: operateLogs})
 	loginLogs := loginlog.NewService(gdb)
 	authService := auth.NewService(users, tokens, loginLogs, permissions, engine, config.CaptchaEnable)
+	smsService := sms.NewService(gdb, redis, config.Sms)
+	authService.SetSmsDeps(auth.SmsDeps{DB: gdb, Sms: smsService})
 	return &Module{
 		tenants:     tenants,
 		tokens:      tokens,
 		permissions: permissions,
+		sms:         smsService,
 		handlers: []interface{ Register(web.RouteGroup) }{
 			auth.NewHandler(authService),
 			captchaapi.NewHandler(engine),
@@ -85,6 +97,7 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 			notice.NewHandler(notice.NewService(gdb), infra.WebSocketSender, infra.SseSender),
 			notify.NewHandler(notify.NewService(gdb)),
 			ip.NewHandler(),
+			sms.NewHandler(smsService, nil),
 		},
 	}
 }

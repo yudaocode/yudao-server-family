@@ -11,6 +11,7 @@ import (
 	"yudao-server-family/go/internal/framework/captcha"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/sse"
+	"yudao-server-family/go/internal/system/sms"
 )
 
 // 环境变量名，与 Rust 实现一致，方便共用 E2E 入口。
@@ -32,6 +33,8 @@ const (
 	envSseSendTimeout   = "YUDAO_SSE_SEND_TIMEOUT"
 	envSseMaxFailures   = "YUDAO_SSE_MAX_SEND_FAILURES"
 	envEncryptorPass    = "YUDAO_ENCRYPTOR_PASSWORD"
+	envSmsCodeBegin     = "YUDAO_SMS_CODE_BEGIN"
+	envSmsCodeEnd       = "YUDAO_SMS_CODE_END"
 )
 
 // Config 进程配置，全部来自环境变量。连接串含密码，不实现 String 以免误打日志。
@@ -59,6 +62,9 @@ type Config struct {
 	// Encryptor mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认同 Java），加密字段的 AES 密钥，
 	// 只能是 16、24、32 字节。
 	Encryptor *db.Encryptor
+	// SmsCode yudao.sms-code.*：只有验证码范围可配置（YUDAO_SMS_CODE_BEGIN、YUDAO_SMS_CODE_END，默认 100000、999999），
+	// 其余取 Java 的默认值。
+	SmsCode sms.CodeConfig
 }
 
 // LoadConfig 读取并校验环境变量。
@@ -105,6 +111,22 @@ func LoadConfig() (*Config, error) {
 	}
 	if config.SSE, err = loadSSEConfig(); err != nil {
 		return nil, err
+	}
+	config.SmsCode = sms.DefaultCodeConfig()
+	for _, item := range []struct {
+		name  string
+		value *int
+	}{{envSmsCodeBegin, &config.SmsCode.BeginCode}, {envSmsCodeEnd, &config.SmsCode.EndCode}} {
+		if text := os.Getenv(item.name); text != "" {
+			n, err := strconv.Atoi(text)
+			if err != nil || n < 0 {
+				return nil, fmt.Errorf("%s 只能是非负整数", item.name)
+			}
+			*item.value = n
+		}
+	}
+	if config.SmsCode.BeginCode > config.SmsCode.EndCode {
+		return nil, fmt.Errorf("%s 不能大于 %s", envSmsCodeBegin, envSmsCodeEnd)
 	}
 	if err := config.LogLevel.UnmarshalText([]byte(strings.ToUpper(valueOr(envLogLevel, "info")))); err != nil {
 		return nil, fmt.Errorf("%s 只能是 debug、info、warn 或 error", envLogLevel)

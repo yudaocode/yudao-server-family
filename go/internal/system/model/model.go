@@ -11,6 +11,7 @@
 //   - system_dict_type、system_dict_data：DictTypeDO、DictDataDO 标注 @TenantIgnore。
 //   - system_oauth2_client：OAuth2ClientDO 标注 @TenantIgnore。
 //   - system_notify_template：NotifyTemplateDO 标注 @TenantIgnore。
+//   - system_sms_channel、system_sms_template、system_sms_log、system_sms_code：短信的四个 DO 都标注 @TenantIgnore。
 //
 // system_post、system_user_post、system_user_role、system_role_menu、system_operate_log 继承 BaseDO 但没有
 // @TenantIgnore，Java 的租户拦截器照样按 tenant_id 过滤（TenantDatabaseInterceptor#computeIgnoreTable），这里同样按租户隔离。
@@ -45,6 +46,10 @@ const (
 	TableNotice             = "system_notice"               // 带 tenant_id
 	TableNotifyTemplate     = "system_notify_template"      // 无 tenant_id
 	TableNotifyMessage      = "system_notify_message"       // 带 tenant_id
+	TableSmsChannel         = "system_sms_channel"          // 无 tenant_id
+	TableSmsTemplate        = "system_sms_template"         // 无 tenant_id
+	TableSmsLog             = "system_sms_log"              // 无 tenant_id
+	TableSmsCode            = "system_sms_code"             // 有 tenant_id 列，但 SmsCodeDO 标注 @TenantIgnore
 )
 
 // Audit 审计字段，对应 Java BaseDO（creator、create_time、updater、update_time）。
@@ -342,6 +347,78 @@ type NotifyMessage struct {
 	Audit
 }
 
+// SmsChannel system_sms_channel，对应 Java SmsChannelDO（@TenantIgnore）。
+type SmsChannel struct {
+	ID          int64   `gorm:"column:id;primaryKey"`
+	Signature   string  `gorm:"column:signature"`
+	Code        string  `gorm:"column:code"`
+	Status      int     `gorm:"column:status"`
+	Remark      *string `gorm:"column:remark"`
+	APIKey      string  `gorm:"column:api_key"`
+	APISecret   *string `gorm:"column:api_secret"`
+	CallbackURL *string `gorm:"column:callback_url"`
+	Audit
+}
+
+// SmsTemplate system_sms_template，对应 Java SmsTemplateDO（@TenantIgnore）。Params 是 JacksonTypeHandler 的 JSON
+// 文本（`List<String>`），由 sms 包读写。
+type SmsTemplate struct {
+	ID            int64   `gorm:"column:id;primaryKey"`
+	Type          int     `gorm:"column:type"`
+	Status        int     `gorm:"column:status"`
+	Code          string  `gorm:"column:code"`
+	Name          string  `gorm:"column:name"`
+	Content       string  `gorm:"column:content"`
+	Params        *string `gorm:"column:params"`
+	Remark        *string `gorm:"column:remark"`
+	APITemplateID string  `gorm:"column:api_template_id"`
+	ChannelID     int64   `gorm:"column:channel_id"`
+	ChannelCode   string  `gorm:"column:channel_code"`
+	Audit
+}
+
+// SmsLog system_sms_log，对应 Java SmsLogDO（@TenantIgnore）。TemplateParams 是 JacksonTypeHandler 的 JSON 文本
+// （`Map<String, Object>`）。
+type SmsLog struct {
+	ID              int64      `gorm:"column:id;primaryKey"`
+	ChannelID       int64      `gorm:"column:channel_id"`
+	ChannelCode     string     `gorm:"column:channel_code"`
+	TemplateID      int64      `gorm:"column:template_id"`
+	TemplateCode    string     `gorm:"column:template_code"`
+	TemplateType    int        `gorm:"column:template_type"`
+	TemplateContent string     `gorm:"column:template_content"`
+	TemplateParams  *string    `gorm:"column:template_params"`
+	APITemplateID   string     `gorm:"column:api_template_id"`
+	Mobile          string     `gorm:"column:mobile"`
+	UserID          *int64     `gorm:"column:user_id"`
+	UserType        *int       `gorm:"column:user_type"`
+	SendStatus      int        `gorm:"column:send_status"`
+	SendTime        *time.Time `gorm:"column:send_time"`
+	APISendCode     *string    `gorm:"column:api_send_code"`
+	APISendMsg      *string    `gorm:"column:api_send_msg"`
+	APIRequestID    *string    `gorm:"column:api_request_id"`
+	APISerialNo     *string    `gorm:"column:api_serial_no"`
+	ReceiveStatus   int        `gorm:"column:receive_status"`
+	ReceiveTime     *time.Time `gorm:"column:receive_time"`
+	APIReceiveCode  *string    `gorm:"column:api_receive_code"`
+	APIReceiveMsg   *string    `gorm:"column:api_receive_msg"`
+	Audit
+}
+
+// SmsCode system_sms_code，对应 Java SmsCodeDO（@TenantIgnore，表里的 tenant_id 不写、取默认值 0）。
+type SmsCode struct {
+	ID         int64      `gorm:"column:id;primaryKey"`
+	Mobile     string     `gorm:"column:mobile"`
+	Code       string     `gorm:"column:code"`
+	Scene      int        `gorm:"column:scene"`
+	CreateIP   string     `gorm:"column:create_ip"`
+	TodayIndex int        `gorm:"column:today_index"`
+	Used       int        `gorm:"column:used"` // IntegerBooleanTypeHandler：1 为已使用
+	UsedTime   *time.Time `gorm:"column:used_time"`
+	UsedIP     *string    `gorm:"column:used_ip"`
+	Audit
+}
+
 // RequiredColumns 启动时只读检查的表和列。
 func RequiredColumns() map[string][]string {
 	common := []string{"creator", "create_time", "updater", "update_time", "deleted"}
@@ -368,5 +445,9 @@ func RequiredColumns() map[string][]string {
 		TableNotice:             with("id", "title", "content", "type", "status", "tenant_id"),
 		TableNotifyTemplate:     with("id", "name", "code", "nickname", "content", "type", "params", "status", "remark"),
 		TableNotifyMessage:      with("id", "user_id", "user_type", "template_id", "template_code", "template_nickname", "template_content", "template_type", "template_params", "read_status", "read_time", "tenant_id"),
+		TableSmsChannel:         with("id", "signature", "code", "status", "remark", "api_key", "api_secret", "callback_url"),
+		TableSmsTemplate:        with("id", "type", "status", "code", "name", "content", "params", "remark", "api_template_id", "channel_id", "channel_code"),
+		TableSmsLog:             with("id", "channel_id", "channel_code", "template_id", "template_code", "template_type", "template_content", "template_params", "api_template_id", "mobile", "user_id", "user_type", "send_status", "send_time", "api_send_code", "api_send_msg", "api_request_id", "api_serial_no", "receive_status", "receive_time", "api_receive_code", "api_receive_msg"),
+		TableSmsCode:            with("id", "mobile", "code", "create_ip", "scene", "today_index", "used", "used_time", "used_ip"),
 	}
 }

@@ -49,7 +49,7 @@ type NotifyTemplateRespVO struct {
 
 // TemplateRespOf NotifyTemplateDO 转 NotifyTemplateRespVO：params 列不是字符串数组时报错（Java JacksonTypeHandler 解析失败）。
 func TemplateRespOf(row model.NotifyTemplate) (NotifyTemplateRespVO, error) {
-	params, err := decodeParams(row.Params)
+	params, err := DecodeParams(row.Params)
 	if err != nil {
 		return NotifyTemplateRespVO{}, err
 	}

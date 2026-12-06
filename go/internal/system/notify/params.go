@@ -41,8 +41,8 @@ func FormatContent(content string, params javajson.Value) string {
 	return content
 }
 
-// encodeParams 模板参数名列表写库（JacksonTypeHandler，`List<String>` 写成 JSON 数组）。
-func encodeParams(params []string) string {
+// EncodeParams 模板参数名列表写库（JacksonTypeHandler，`List<String>` 写成 JSON 数组）。
+func EncodeParams(params []string) string {
 	var builder strings.Builder
 	builder.WriteByte('[')
 	for i, param := range params {
@@ -55,15 +55,15 @@ func encodeParams(params []string) string {
 	return builder.String()
 }
 
-var errParamsNotStrings = errors.New("system_notify_template.params 不是字符串数组")
+var errParamsNotStrings = errors.New("模板的 params 不是字符串数组")
 
-// decodeParams 读取模板参数名列表（JacksonTypeHandler，`List<String>`）：NULL 与空白文本（AbstractJsonTypeHandler 按
+// DecodeParams 读取模板参数名列表（JacksonTypeHandler，`List<String>`）：NULL 与空白文本（AbstractJsonTypeHandler 按
 // MyBatis-Plus StringUtils.isBlank，即 Character.isWhitespace）为 null。成员按 Jackson StringDeserializer（固定 Jackson
 // 实跑，output/go/jackson-list-string.Dz7pEG）：字符串原样，数字取输入里的原文、布尔为 true/false，null 保留为 nil；
 // 对象与数组报错。只读第一个根值，其后的文本或第二个根值忽略（JsonUtils 的 ObjectMapper 没有开启
 // FAIL_ON_TRAILING_TOKENS，Jackson 2.21.4 实跑见 output/opus-go.tv8f3W/p1-c-notice-notify-audit/jackson-trailing.bxMzOu）。
 // 经接口写入的列总是字符串数组，其它写法只来自历史或导入的数据。
-func decodeParams(text *string) ([]*string, error) {
+func DecodeParams(text *string) ([]*string, error) {
 	if text == nil || !db.HasText(*text) {
 		return nil, nil
 	}

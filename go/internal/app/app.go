@@ -21,6 +21,7 @@ import (
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra"
 	"yudao-server-family/go/internal/system"
+	"yudao-server-family/go/internal/system/sms"
 )
 
 // Run 启动服务，ctx 取消后优雅停止。
@@ -56,7 +57,8 @@ func Run(ctx context.Context, config *Config) error {
 	slog.Info("SSE", "enable", config.SSE.Enable)
 	infraModule := infra.New(gdb, redisClient,
 		infra.Config{SSE: config.SSE, MasterDatabaseURL: config.DatabaseURL, Encryptor: config.Encryptor})
-	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: config.CaptchaEnable},
+	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: config.CaptchaEnable,
+		Sms: sms.Config{Location: config.TimeZone, Code: config.SmsCode}},
 		system.InfraAPI{WebSocketSender: infraModule.WebSocketSenderAPI(), SseSender: infraModule.SseSenderAPI()})
 	// API 访问日志与错误日志在请求之外异步写入，停止服务时等队列写完再关库
 	logs := apilog.NewDispatcher(infraModule.APILogWriter())
@@ -102,6 +104,10 @@ func Run(ctx context.Context, config *Config) error {
 		err := server.Shutdown(shutdownCtx)
 		// 已升级的 WebSocket 连接不归 http.Server 管理：发 1001 关闭并等读循环退出
 		infraModule.WebSocketHandler().Shutdown()
+		// 后台短信发送用到数据库：关库前等它们结束，与 HTTP 停止共用 10 秒上限
+		if !systemModule.WaitBackground(shutdownCtx) {
+			slog.Warn("停止服务时仍有短信在后台发送，不再等待")
+		}
 		return err
 	}
 }

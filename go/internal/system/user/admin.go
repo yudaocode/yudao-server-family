@@ -412,19 +412,33 @@ func (s *Service) userDiff(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds
 
 // UpdateUserPassword AdminUserServiceImpl#updateUserPassword(id, password)：提交后写「重置用户密码」操作日志。
 func (s *Service) UpdateUserPassword(ctx context.Context, op operatelog.Request, ts tenant.Scope, ds datascope.Scope, id int64, password string) error {
-	found, err := s.validateUserExists(ctx, s.db, ts, ds, id)
+	record, err := s.UpdateUserPasswordTx(ctx, s.db, op, ts, ds, id, password)
 	if err != nil {
 		return err
+	}
+	s.DispatchLog(ctx, ts, op, record)
+	return nil
+}
+
+// UpdateUserPasswordTx 在调用方事务 tx 里执行 UpdateUserPassword 的校验与更新，返回提交后要写的操作日志。
+func (s *Service) UpdateUserPasswordTx(ctx context.Context, tx *gorm.DB, op operatelog.Request, ts tenant.Scope, ds datascope.Scope, id int64, password string) (*operatelog.Record, error) {
+	found, err := s.validateUserExists(ctx, tx, ts, ds, id)
+	if err != nil {
+		return nil, err
 	}
 	encoded, err := EncodePassword(password)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := db.Updates(s.scoped(ctx, s.db, ts, ds).Where("id = ?", id), map[string]any{"password": encoded}, op.Operator()); err != nil {
-		return err
+	if _, err := db.Updates(s.scoped(ctx, tx, ts, ds).Where("id = ?", id), map[string]any{"password": encoded}, op.Operator()); err != nil {
+		return nil, err
 	}
-	s.dispatch(ctx, ts, op, userRecord(enums.LogUserUpdatePasswordType, id, found.Nickname, "重置了用户【"+found.Nickname+"】的密码"))
-	return nil
+	return userRecord(enums.LogUserUpdatePasswordType, id, found.Nickname, "重置了用户【"+found.Nickname+"】的密码"), nil
+}
+
+// DispatchLog 事务提交后写操作日志。
+func (s *Service) DispatchLog(ctx context.Context, ts tenant.Scope, op operatelog.Request, record *operatelog.Record) {
+	s.dispatch(ctx, ts, op, record)
 }
 
 func (s *Service) validateUserExists(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datascope.Scope, id int64) (*model.AdminUser, error) {

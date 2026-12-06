@@ -7,6 +7,7 @@ package user
 
 import (
 	"context"
+	"fmt"
 	"time"
 	"unicode/utf8"
 
@@ -41,6 +42,26 @@ func (s *Service) GetUser(ctx context.Context, tx *gorm.DB, scope tenant.Scope, 
 		tx = s.db
 	}
 	return s.repo.selectByID(ctx, tx, scope, id)
+}
+
+// GetUserByMobile AdminUserServiceImpl#getUserByMobile（AdminUserMapper#selectByMobile 为 selectOne：多于一行未删除的
+// 同手机号用户时报错，按系统异常处理）；tx 为 nil 时用连接池。
+func (s *Service) GetUserByMobile(ctx context.Context, tx *gorm.DB, scope tenant.Scope, mobile string) (*model.AdminUser, error) {
+	if tx == nil {
+		tx = s.db
+	}
+	var rows []model.AdminUser
+	if err := s.repo.query(ctx, tx, scope).Where("mobile = ?", mobile).Order("id").Limit(2).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	switch len(rows) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &rows[0], nil
+	default:
+		return nil, fmt.Errorf("租户 %s 下有多个未删除的手机号 %q", scope.String(), mobile)
+	}
 }
 
 // LockForToken 在调用方事务里锁住用户行，返回未删除的用户；用户不存在时为 nil。

@@ -38,6 +38,7 @@ type Service struct {
 	permissions   *permission.Service
 	captcha       *captcha.Engine
 	captchaEnable bool
+	smsDeps       SmsDeps
 }
 
 // NewService 构造认证服务。captchaEnable 对应 yudao.captcha.enable。

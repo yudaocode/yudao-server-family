@@ -5,9 +5,11 @@ import "yudao-server-family/go/internal/framework/exception"
 
 // 错误码，数值与文案与 Java ErrorCodeConstants 一致（只列出已用到的项）。
 var (
-	AuthLoginBadCredentials   = exception.ErrorCode{Code: 1_002_000_000, Msg: "登录失败，账号密码不正确"}
-	AuthLoginUserDisabled     = exception.ErrorCode{Code: 1_002_000_001, Msg: "登录失败，账号被禁用"}
-	AuthLoginCaptchaCodeError = exception.ErrorCode{Code: 1_002_000_004, Msg: "验证码不正确，原因：{}"}
+	AuthLoginBadCredentials      = exception.ErrorCode{Code: 1_002_000_000, Msg: "登录失败，账号密码不正确"}
+	AuthLoginUserDisabled        = exception.ErrorCode{Code: 1_002_000_001, Msg: "登录失败，账号被禁用"}
+	AuthLoginCaptchaCodeError    = exception.ErrorCode{Code: 1_002_000_004, Msg: "验证码不正确，原因：{}"}
+	AuthMobileNotExists          = exception.ErrorCode{Code: 1_002_000_007, Msg: "手机号不存在"}
+	AuthRegisterCaptchaCodeError = exception.ErrorCode{Code: 1_002_000_008, Msg: "验证码不正确，原因：{}"}
 
 	MenuNameDuplicate          = exception.ErrorCode{Code: 1_002_001_000, Msg: "已经存在该名字的菜单"}
 	MenuParentNotExists        = exception.ErrorCode{Code: 1_002_001_001, Msg: "父菜单不存在"}
@@ -33,6 +35,7 @@ var (
 	UserIsDisable            = exception.ErrorCode{Code: 1_002_003_006, Msg: "名字为【{}】的用户已被禁用"}
 	UserCountMax             = exception.ErrorCode{Code: 1_002_003_008, Msg: "创建用户失败，原因：超过租户最大租户配额({})！"}
 	UserImportInitPassword   = exception.ErrorCode{Code: 1_002_003_009, Msg: "初始密码不能为空"}
+	UserMobileNotExists      = exception.ErrorCode{Code: 1_002_003_010, Msg: "该手机号尚未注册"}
 	UserAdminNotAllowDisable = exception.ErrorCode{Code: 1_002_003_012, Msg: "超级管理员或租户管理员账号不能禁用"}
 	UserAdminNotAllowDelete  = exception.ErrorCode{Code: 1_002_003_013, Msg: "超级管理员或租户管理员账号不能删除"}
 
@@ -62,6 +65,30 @@ var (
 
 	NoticeNotFound = exception.ErrorCode{Code: 1_002_008_001, Msg: "当前通知公告不存在"}
 
+	SmsChannelNotExists   = exception.ErrorCode{Code: 1_002_011_000, Msg: "短信渠道不存在"}
+	SmsChannelDisable     = exception.ErrorCode{Code: 1_002_011_001, Msg: "短信渠道不处于开启状态，不允许选择"}
+	SmsChannelHasChildren = exception.ErrorCode{Code: 1_002_011_002, Msg: "无法删除，该短信渠道还有短信模板"}
+
+	SmsTemplateNotExists        = exception.ErrorCode{Code: 1_002_012_000, Msg: "短信模板不存在"}
+	SmsTemplateCodeDuplicate    = exception.ErrorCode{Code: 1_002_012_001, Msg: "已经存在编码为【{}】的短信模板"}
+	SmsTemplateAPIError         = exception.ErrorCode{Code: 1_002_012_002, Msg: "短信 API 模板调用失败，原因是：{}"}
+	SmsTemplateAPIAuditChecking = exception.ErrorCode{Code: 1_002_012_003, Msg: "短信 API 模版无法使用，原因：审批中"}
+	SmsTemplateAPIAuditFail     = exception.ErrorCode{Code: 1_002_012_004, Msg: "短信 API 模版无法使用，原因：审批不通过，{}"}
+	SmsTemplateAPINotFound      = exception.ErrorCode{Code: 1_002_012_005, Msg: "短信 API 模版无法使用，原因：模版不存在"}
+
+	SmsSendMobileNotExists         = exception.ErrorCode{Code: 1_002_013_000, Msg: "手机号不存在"}
+	SmsSendMobileTemplateParamMiss = exception.ErrorCode{Code: 1_002_013_001, Msg: "模板参数({})缺失"}
+	SmsSendTemplateNotExists       = exception.ErrorCode{Code: 1_002_013_002, Msg: "短信模板不存在"}
+
+	SmsCodeNotFound                           = exception.ErrorCode{Code: 1_002_014_000, Msg: "验证码不存在"}
+	SmsCodeExpired                            = exception.ErrorCode{Code: 1_002_014_001, Msg: "验证码已过期"}
+	SmsCodeUsed                               = exception.ErrorCode{Code: 1_002_014_002, Msg: "验证码已使用"}
+	SmsCodeExceedSendMaximumQuantityPerDay    = exception.ErrorCode{Code: 1_002_014_004, Msg: "超过每日短信发送数量"}
+	SmsCodeSendTooFast                        = exception.ErrorCode{Code: 1_002_014_005, Msg: "短信发送过于频繁"}
+	SmsCodeExceedValidateMaximumQuantity      = exception.ErrorCode{Code: 1_002_014_006, Msg: "验证码错误次数过多，请重新获取"}
+	SmsCodeExceedSendMaximumQuantityPerIPDay  = exception.ErrorCode{Code: 1_002_014_007, Msg: "超过当前 IP 每日短信发送数量"}
+	SmsCodeExceedSendMaximumQuantityPerIPHour = exception.ErrorCode{Code: 1_002_014_008, Msg: "超过当前 IP 每小时短信发送数量"}
+
 	TenantNotExists          = exception.ErrorCode{Code: 1_002_015_000, Msg: "租户不存在"}
 	TenantDisable            = exception.ErrorCode{Code: 1_002_015_001, Msg: "名字为【{}】的租户已被禁用"}
 	TenantExpire             = exception.ErrorCode{Code: 1_002_015_002, Msg: "名字为【{}】的租户已过期"}
@@ -89,9 +116,22 @@ const (
 	StatusDisable = 1
 )
 
+// SmsSceneEnum：验证码发送场景对应的短信模板编码。
+var SmsSceneTemplateCodes = map[int32]string{
+	1: "user-sms-login", 2: "user-update-mobile", 3: "user-update-password", 4: "user-reset-password",
+	5: "user-sms-register", 21: "admin-sms-login", 22: "admin-sms-register", 23: "admin-reset-password",
+}
+
+// SmsSceneEnum 中管理端用到的场景。
+const (
+	SmsSceneAdminLogin         = 21
+	SmsSceneAdminResetPassword = 23
+)
+
 // LoginLogTypeEnum。
 const (
 	LoginLogTypeUsername = 100
+	LoginLogTypeMobile   = 103
 	LoginLogTypeLogout   = 200
 )
 

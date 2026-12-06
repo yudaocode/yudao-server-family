@@ -51,9 +51,10 @@ type Writer interface {
 	CreateOperateLogs(ctx context.Context, tenantID int64, request Request, records []Record) error
 }
 
-// Dispatch 提交成功后写入操作日志：使用不随请求取消的 context，失败只记日志。
+// Dispatch 提交成功后写入操作日志：使用不随请求取消的 context，失败只记日志。匿名请求（如免登录的找回密码）不写：
+// Java LogRecordServiceImpl#fillUserFields 留空 userId，异步写入违反 user_id 的 NOT NULL 而失败，不留记录。
 func Dispatch(ctx context.Context, writer Writer, tenantID int64, request Request, records ...Record) {
-	if writer == nil || len(records) == 0 {
+	if writer == nil || len(records) == 0 || request.UserID == 0 {
 		return
 	}
 	if err := writer.CreateOperateLogs(context.WithoutCancel(ctx), tenantID, request, records); err != nil {

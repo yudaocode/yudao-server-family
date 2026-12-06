@@ -49,7 +49,7 @@ func (s *Service) CreateNotifyTemplate(ctx context.Context, operator *int64, req
 	if err := s.validateCodeDuplicate(ctx, nil, *req.Code); err != nil {
 		return 0, err
 	}
-	params := encodeParams(ParseTemplateContentParams(*req.Content))
+	params := EncodeParams(ParseTemplateContentParams(*req.Content))
 	row := &model.NotifyTemplate{
 		ID: explicitID(req.ID), Name: *req.Name, Code: *req.Code, Type: int(*req.Type), Nickname: *req.Nickname,
 		Content: *req.Content, Params: &params, Status: int(*req.Status), Remark: req.Remark,
@@ -74,7 +74,7 @@ func (s *Service) UpdateNotifyTemplate(ctx context.Context, operator *int64, req
 	}
 	values := map[string]any{
 		"name": *req.Name, "code": *req.Code, "type": *req.Type, "nickname": *req.Nickname, "content": *req.Content,
-		"params": encodeParams(ParseTemplateContentParams(*req.Content)), "status": *req.Status,
+		"params": EncodeParams(ParseTemplateContentParams(*req.Content)), "status": *req.Status,
 	}
 	db.SetIfNotNil(values, "remark", req.Remark)
 	_, err := db.Updates(templateQuery(ctx, s.db).Where("id = ?", *req.ID), values, operator)
@@ -186,7 +186,7 @@ func (s *Service) SendSingleNotify(ctx context.Context, ts tenant.Scope, operato
 	if template.Status == enums.StatusDisable {
 		return nil, nil
 	}
-	params, err := decodeParams(template.Params)
+	params, err := DecodeParams(template.Params)
 	if err != nil {
 		return nil, err
 	}

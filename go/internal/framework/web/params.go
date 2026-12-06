@@ -130,6 +130,51 @@ func paramNames(c *gin.Context, params Params) []string {
 // formMaxPostSize Tomcat 10.1.55 Connector 默认 maxPostSize。
 const formMaxPostSize = 2 << 20
 
+// FormPostBody Spring 6.2.19 `ServletServerHttpRequest#getBody` 对表单 POST 的处理（`@RequestBody` 读到的请求体）：
+// Content-Type 含 `application/x-www-form-urlencoded`（区分大小写）的 POST 不读原始请求体，而是按参数表（查询串在前，
+// 再接表单体，顺序同 paramNames）重新拼成 `名=值&…`，名与值按 `URLEncoder.encode(…, UTF-8)` 编码。不是表单 POST 时 ok 为
+// false，由调用方读原始请求体。
+func FormPostBody(c *gin.Context) (body string, ok bool) {
+	r := c.Request
+	if r.Method != http.MethodPost || !strings.Contains(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+		return "", false
+	}
+	params := ParamsOf(c)
+	var b strings.Builder
+	for _, name := range paramNames(c, params) {
+		for _, value := range params.valuesOf(name) {
+			if b.Len() > 0 {
+				b.WriteByte('&')
+			}
+			b.WriteString(javaURLEncode(name))
+			b.WriteByte('=')
+			b.WriteString(javaURLEncode(value))
+		}
+	}
+	return b.String(), true
+}
+
+// javaURLEncode java.net.URLEncoder#encode(s, UTF_8)：字母、数字与 `.-*_` 不变，空格为 `+`，其余按 UTF-8 字节写成大写
+// 的 %XX。
+func javaURLEncode(s string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case 'a' <= ch && ch <= 'z', 'A' <= ch && ch <= 'Z', '0' <= ch && ch <= '9', ch == '.', ch == '-', ch == '*', ch == '_':
+			b.WriteByte(ch)
+		case ch == ' ':
+			b.WriteByte('+')
+		default:
+			b.WriteByte('%')
+			b.WriteByte(hex[ch>>4])
+			b.WriteByte(hex[ch&15])
+		}
+	}
+	return b.String()
+}
+
 // ParamsFromQuery 按查询串构造参数（测试与非 HTTP 场景用）。
 func ParamsFromQuery(rawQuery string) Params {
 	query, _ := url.ParseQuery(rawQuery)

@@ -144,3 +144,28 @@ func requiredLongList(name string) func(Params) error {
 func optionalBool(name string) func(Params) error {
 	return func(p Params) error { _, err := p.OptionalBool(name); return err }
 }
+
+// Spring 6.2.19 ServletServerHttpRequest#getBodyFromServletRequestParameters：查询串在前、表单体在后，同名的值连在一起，
+// 按 URLEncoder 重新编码（`*` 不编码、`~` 编码、空格为 `+`）。
+func TestFormPostBody(t *testing.T) {
+	call := func(method, target, contentType, body string) (string, bool) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(method, target, strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", contentType)
+		return FormPostBody(c)
+	}
+	const form = "application/x-www-form-urlencoded;charset=UTF-8"
+	got, ok := call(http.MethodPost, "/x?b=1&a=%7E", form, "a=2&c=%E6%88%90+%2A&d&b=3")
+	if want := "b=1&b=3&a=%7E&a=2&c=%E6%88%90+*&d="; !ok || got != want {
+		t.Fatalf("%v %q，期望 %q", ok, got, want)
+	}
+	if got, ok = call(http.MethodPost, "/x", form, ""); !ok || got != "" {
+		t.Fatalf("空表单：%v %q", ok, got)
+	}
+	for _, item := range [][2]string{{http.MethodPost, "application/json"}, {http.MethodPost, "Application/X-WWW-Form-Urlencoded"},
+		{http.MethodPut, form}} {
+		if _, ok = call(item[0], "/x", item[1], "a=1"); ok {
+			t.Fatalf("%v 不是表单 POST", item)
+		}
+	}
+}
