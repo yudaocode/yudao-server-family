@@ -46,9 +46,17 @@ class BatchDTest(unittest.TestCase):
             ("114.114.114.114", "江苏省 南京市"),
             ("202.96.209.5", "上海市 上海市"),
             ("8.8.8.8", "美国"),
+            # Java Integer.parseInt 接受 BMP 十进制数字（阿拉伯、全角），String.trim 去掉 ≤ U+0020 的字符
+            ("١.٢.٣.٤", "美国"),
+            ("１.２.３.４", "美国"),
+            ("\t1.2.3.4 ", "美国"),
         ]:
-            self.assertEqual(ok(self.get("/admin-api/system/area/get-by-ip?ip=" + ip)), expected, ip)
-        self.assertEqual(self.get("/admin-api/system/area/get-by-ip?ip=bad")["code"], 500)
+            path = "/admin-api/system/area/get-by-ip?ip=" + urllib.parse.quote(ip)
+            self.assertEqual(ok(self.get(path)), expected, repr(ip))
+        # String.trim 不去 U+00A0、U+2003，ip2region 拒绝后落入系统异常
+        for ip in ["bad", "\u00a0127.0.0.1\u00a0", "\u2003127.0.0.1\u2003"]:
+            path = "/admin-api/system/area/get-by-ip?ip=" + urllib.parse.quote(ip)
+            self.assertEqual(self.get(path)["code"], 500, repr(ip))
         self.assertEqual(request("GET", "/admin-api/system/area/tree", headers={"tenant-id": root_admin()["tenant_id"]})["code"], 401)
 
     def test_data_source_config_crud(self):

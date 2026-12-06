@@ -227,7 +227,7 @@ cargo test --workspace
 
 - 调度以 `infra_job` 为定义来源，只运行一个调度实例，不读写 `qrtz_*`。停机期间错过的触发直接跳过，Java 默认补跑一次。
 - 操作日志在事务提交后才入队。Java 在方法返回后立即异步写入，外层事务随后回滚时日志可能已经写入。
-- IP 查询只读取 IPv4 的 v2 XDB。IPv6 地址按 ip2region v2 `checkIP` 的规则报不合法（系统异常），这一点按源码移植，未在 Java 服务上实测对照。
+- IP 查询只读取 IPv4 的 v2 XDB。IPv6 地址按 ip2region 2.7.0 `checkIP` 的规则报不合法（系统异常）。输入按 Java `String.trim`（只去首尾 ≤ U+0020 的字符，U+00A0、U+2003 等保留后报不合法）和 `Integer.parseInt`（接受 BMP 十进制数字，如阿拉伯、全角数字；符号、`int` 溢出、负数段按 `long` 移位均同 Java）处理，与 JDK 17、21 + ip2region 2.7.0 读同一 XDB 的库级差分逐条一致（含异常文案），未经 Java 服务的 HTTP 层对照。十进制数字表固定为 JDK 17 的 37 段（JDK 21 相同），Java 换用 Unicode 版本更新的 JDK 新增的数字不跟随。
 - 数据源配置：连接校验只编入 MySQL 与 PostgreSQL 驱动，只有 `jdbc:mysql://`、`jdbc:postgresql://` 地址能通过，其它数据库的地址一律报 1_001_007_001；超时 5 秒。JDBC 参数驱动大多不识别：MySQL 的（如 `useSSL`）全部丢弃、按默认连接；PostgreSQL 只保留 `sslmode`，`currentSchema` 转成 `options=-c search_path=…`（值里的空白与反斜杠转义，只作为这一项设置），其余丢弃。主库（编号 0）取 `YUDAO_DATABASE_URL` 按 URL 结构解析后转写成 JDBC 形式展示，只含主机、端口、库名和白名单参数（`ssl-mode`、`sslmode`、`charset`、`collation`、`timezone`、`application_name`），密码与其它参数不展示，非 MySQL/PostgreSQL 或解析失败时不列主库；Java 取 `spring.datasource.dynamic` 的 primary，原样展示其 JDBC 地址。保存的配置只用于展示和代码生成选择，本服务不会切换到这些数据源（Java 同样只在代码生成里使用）。加密密钥 `YUDAO_ENCRYPTOR_PASSWORD`，默认与 Java `mybatis-plus.encryptor.password` 相同。
 - 代码生成：
   - 模板引擎是内置的 Velocity 2.4.1 子集解释器（`codegen::velocity`），覆盖模板实际用到的指令、引用、方法与默认的 `space.gobbling=lines`，语义按 Velocity 实测结果对齐；模板随二进制编入。golden 夹具外的模板组合（例如手工改出的非法 `templateType`/`scene`）报错文案与 Java 不同，同为系统异常。
