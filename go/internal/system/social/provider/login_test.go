@@ -373,6 +373,22 @@ func TestLoginPreChecks(t *testing.T) {
 	if _, ok := store.data["st"]; !ok {
 		t.Error("上下文不符的请求不应消耗 state")
 	}
+	// 超长 state 不查缓存：即使缓存里恰有该键也判非法且不消耗；恰好上限的仍正常消费
+	long, edge := strings.Repeat("s", maxStateBytes+1), strings.Repeat("s", maxStateBytes)
+	store.data[long], store.data[edge] = testBinding, testBinding
+	_, err = client.Login(ctx, loginReq(SourceDingTalkV2, cred, "c", long))
+	assertAuthError(t, err, StatusIllegalState, "Illegal state [DINGTALK_V2]")
+	if _, ok := store.data[long]; !ok {
+		t.Error("超长 state 不应查询或消耗缓存")
+	}
+	edgeReq := loginReq(SourceGitee, cred, "c", edge)
+	edgeReq.RedirectURI = "https://x/cb"
+	_, err = client.Login(ctx, edgeReq)
+	assertAuthError(t, err, StatusFailure, "暂不支持该平台的授权码登录 [GITEE]")
+	if _, ok := store.data[edge]; ok {
+		t.Error("恰好上限的 state 应正常校验并消费")
+	}
+	delete(store.data, long)
 
 	// 没有回调地址的平台：Illegal redirect uri
 	for source, name := range map[Source]string{SourceGitee: "GITEE", SourceWeChatOpen: "WECHAT_OPEN", SourceQQ: "QQ", SourceWeibo: "WEIBO"} {
@@ -450,6 +466,57 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	if len(target.calls) != 0 {
 		t.Error("不应跟随重定向")
 	}
+}
+
+// TestRedirectHardening 无法解析的 Location：http.Client 在 CheckRedirect 之前解析它，错误里带原文；Location 在传输层
+// 去掉后按普通 3xx 响应处理（非 JSON 失败），运行日志不出现 Location 原文。调用方自带、会跟随重定向的客户端同样不跟随。
+func TestRedirectHardening(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	cred := Credentials{ClientID: "ww", ClientSecret: "s", AgentID: "1"}
+
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		w.Header()["Location"] = []string{"http://[::1%zz-LEAKED-LOCATION/"}
+		w.WriteHeader(http.StatusFound)
+	})
+	_, err := f.client(stateStore("st")).Login(context.Background(), loginReq(SourceWeChatEnterprise, cred, "c", "st"))
+	assertAuthError(t, err, StatusFailure, "社交平台响应不是合法的 JSON [WECHAT_ENTERPRISE]")
+	if strings.Contains(logs.String(), "LEAKED") || !strings.Contains(logs.String(), "status=302") {
+		t.Errorf("运行日志：%s", logs.String())
+	}
+
+	target := newFake(t, func(w http.ResponseWriter, r *http.Request, _ []byte) { writeJSON(w, `{"errcode":0}`) })
+	redirect := newFake(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		http.Redirect(w, r, target.srv.URL+"/evil", http.StatusTemporaryRedirect)
+	})
+	following := &http.Client{} // 默认会跟随重定向
+	client := NewClient(Options{HTTP: following, BaseOverride: redirect.srv.URL, State: stateStore("st")})
+	_, err = client.Login(context.Background(), loginReq(SourceWeChatEnterprise, cred, "c", "st"))
+	assertAuthError(t, err, StatusFailure, "社交平台响应不是合法的 JSON [WECHAT_ENTERPRISE]")
+	if len(target.calls) != 0 || following.CheckRedirect != nil {
+		t.Error("自带的客户端也不应跟随重定向，且不改动调用方的客户端")
+	}
+}
+
+// TestNonSuccessStatusAndLargeBody 与 JustAuth 一样不看状态码：非 2xx 的 JSON 按平台错误码处理；响应体超过 8 MiB
+// 为固定的「社交平台响应过大」，不按截断后的内容解析。
+func TestNonSuccessStatusAndLargeBody(t *testing.T) {
+	cred := Credentials{ClientID: "ww", ClientSecret: "s", AgentID: "1"}
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"errcode":40029,"errmsg":"invalid code, hint: [x] from ip: 1.2.3.4"}`)
+	})
+	_, err := f.client(stateStore("st")).Login(context.Background(), loginReq(SourceWeChatEnterprise, cred, "c", "st"))
+	assertAuthError(t, err, StatusFailure, "社交平台返回错误（错误码 40029） [WECHAT_ENTERPRISE]")
+
+	big := newFake(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		_, _ = io.WriteString(w, `{"errcode":0,"pad":"`+strings.Repeat("x", maxResponseBytes)+`"}`)
+	})
+	_, err = big.client(stateStore("st")).Login(context.Background(), loginReq(SourceWeChatEnterprise, cred, "c", "st"))
+	assertAuthError(t, err, StatusFailure, "社交平台响应过大 [WECHAT_ENTERPRISE]")
 }
 
 func TestGetters(t *testing.T) {

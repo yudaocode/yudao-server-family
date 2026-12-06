@@ -41,8 +41,9 @@ var probeSources = map[string]Source{
 }
 
 // testdata/authorize-probe.txt 由 JustAuth 1.16.7 实际生成：output/go/social-probe/AuthorizeProbe.java
-// （classpath：JustAuth-1.16.7.jar、simple-http-1.0.5.jar、fastjson-1.2.83.jar；AuthConfig 用 new + setter，
-// 保留 lang 默认值 "zh"，与 Spring 绑定 yaml 一致），每行 case|client_id|agent_id|redirect_uri|state|authorize_url。
+// （classpath 取自固定 Java 基线的 yudao-server.jar：JustAuth-1.16.7、simple-http-1.0.5、fastjson 2.0.66；AuthConfig
+// 用 new + setter，保留 lang 默认值 "zh"，与 Spring 绑定 yaml 一致），每行 case|client_id|agent_id|redirect_uri|state|
+// authorize_url。第 4 组输入含 `*`、`~`（公众号 redirect_uri 的 `*` 为 %2A）。
 // JustAuth 不编码 client_id、agentid，Go（同 Rust）编码，所以含特殊字符的用例把期望里的原文替换为编码值；
 // 其它部分逐字符一致。
 func TestAuthorizeURLMatchesJustAuthProbe(t *testing.T) {
@@ -86,7 +87,7 @@ func TestAuthorizeURLMatchesJustAuthProbe(t *testing.T) {
 		t.Fatalf("探针覆盖的平台数 = %d", len(seen))
 	}
 	for name, n := range seen {
-		if n != 3 {
+		if n != 4 {
 			t.Errorf("%s 用例数 = %d", name, n)
 		}
 	}

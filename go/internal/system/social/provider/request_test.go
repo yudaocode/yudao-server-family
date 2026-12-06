@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -81,7 +82,7 @@ func TestRequestAuthorizeAndLogin(t *testing.T) {
 
 func TestJustAuthEncodeUsesPercent20(t *testing.T) {
 	for in, want := range map[string]string{
-		"a b+c": "a%20b%2Bc", "https://x/?a=1&b=中": "https%3A%2F%2Fx%2F%3Fa%3D1%26b%3D%E4%B8%AD", "": "", "*-._~": "*-._%7E",
+		"a b+c": "a%20b%2Bc", "https://x/?a=1&b=中": "https%3A%2F%2Fx%2F%3Fa%3D1%26b%3D%E4%B8%AD", "": "", "*-._~": "%2A-._%7E",
 	} {
 		if got := justAuthEncode(in); got != want {
 			t.Errorf("justAuthEncode(%q) = %q，期望 %q", in, got, want)
@@ -103,18 +104,29 @@ func TestDescribeStripsAddresses(t *testing.T) {
 			t.Errorf("describe 泄漏了 %q: %s", leak, got)
 		}
 	}
-	if got != "dial tcp: connect: connection refused" {
+	// 只输出固定分类，不带底层错误文本
+	if got != "网络错误（dial）" {
 		t.Errorf("describe = %q", got)
 	}
-	// 读取阶段的 OpError（带本端与远端地址）
 	read := &url.Error{Op: "Post", URL: "https://h/?code=C", Err: &net.OpError{Op: "read", Net: "tcp",
 		Source: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1111}, Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 2222},
-		Err: errors.New("connection reset by peer")}}
-	if got := describe(read); got != "read tcp: connection reset by peer" {
-		t.Errorf("describe = %q", got)
-	}
-	if got := describe(errors.New("plain")); got != "plain" {
-		t.Errorf("describe = %q", got)
+		Err: syscall.ECONNRESET}}
+	refused := &url.Error{Op: "Get", URL: "https://h/", Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}}
+	for _, item := range []struct {
+		err  error
+		want string
+	}{
+		{read, "连接被关闭"},
+		{refused, "连接被拒绝"},
+		{&url.Error{Op: "Get", URL: "https://h/", Err: &net.DNSError{Err: "no such host", Name: "h"}}, "域名解析失败"},
+		{&url.Error{Op: "Get", URL: "https://h/", Err: context.DeadlineExceeded}, "超时"},
+		{fmt.Errorf("x: %w", errResponseTooLarge), "响应体超过上限"},
+		// http.Client 解析 Location 失败的错误（文本由平台控制）
+		{&url.Error{Op: "Get", URL: "https://h/", Err: errors.New(`failed to parse Location header "LEAK": bad`)}, "请求失败"},
+	} {
+		if got := describe(item.err); got != item.want {
+			t.Errorf("describe(%v) = %q，期望 %q", item.err, got, item.want)
+		}
 	}
 }
 

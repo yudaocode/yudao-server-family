@@ -3,6 +3,8 @@ package provider
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -10,9 +12,9 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -27,6 +29,9 @@ const platformCodeMaxChars = 64
 
 // 单个响应体读取上限。
 const maxResponseBytes = 8 << 20
+
+// 登录回传 state 的长度上限（字节）。超过时不查缓存，按 Illegal state 处理（Java 无此上限，但同样查不到）。
+const maxStateBytes = 128
 
 // Options 创建 Client 的可替换项，零值（除 Redis 或 State 外）即生产配置。
 type Options struct {
@@ -47,7 +52,7 @@ type Client struct {
 	state StateStore
 }
 
-// NewHTTPClient 平台请求用的 HTTP 客户端：连接 10 秒、整体 30 秒超时，不跟随重定向。
+// NewHTTPClient 平台请求用的 HTTP 客户端：连接 10 秒、整体 30 秒超时，不跟随重定向（NewClient 另行加固）。
 func NewHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout: 30 * time.Second,
@@ -63,12 +68,39 @@ func NewHTTPClient() *http.Client {
 	}
 }
 
+// noFollowTransport 去掉 3xx 响应的 Location 头。http.Client 在调用 CheckRedirect 之前就解析 Location，解析失败时
+// 返回的错误带着 Location 原文（平台或中间链路可控）；去掉后客户端直接把 3xx 当最终响应返回，既不跟随也不解析。
+type noFollowTransport struct{ base http.RoundTripper }
+
+func (t noFollowTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err == nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		resp.Header.Del("Location")
+	}
+	return resp, err
+}
+
+// noFollow 复制一份客户端，统一加上不跟随重定向的策略（调用方传入的客户端也一样）。
+func noFollow(client *http.Client) *http.Client {
+	hardened := *client
+	base := hardened.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	if _, ok := base.(noFollowTransport); !ok {
+		hardened.Transport = noFollowTransport{base: base}
+	}
+	hardened.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &hardened
+}
+
 // NewClient 创建客户端。
 func NewClient(opts Options) *Client {
 	c := &Client{http: opts.HTTP, base: strings.TrimRight(opts.BaseOverride, "/"), state: opts.State}
 	if c.http == nil {
 		c.http = NewHTTPClient()
 	}
+	c.http = noFollow(c.http)
 	if c.state == nil && opts.Redis != nil {
 		c.state = NewRedisStateStore(opts.Redis)
 	}
@@ -195,7 +227,8 @@ func (c *Client) Login(ctx context.Context, req LoginRequest) (*AuthUser, error)
 	}
 	if !source.ignoreCheckState() {
 		ok := false
-		if req.State != "" {
+		// 服务端签发的 state 为 32 位十六进制，空值或超长的输入直接判非法，不查缓存
+		if req.State != "" && len(req.State) <= maxStateBytes {
 			store, err := c.stateStore()
 			if err != nil {
 				return nil, err
@@ -436,7 +469,9 @@ func (c *Client) weChatMiniLogin(ctx context.Context, req LoginRequest) (*AuthUs
 
 // ---------- HTTP ----------
 
-// send 请求平台并解析为 JSON 对象。网络错误与非 JSON 响应只给本地文案，详情（去掉请求地址）写运行日志。
+// send 请求平台并解析为 JSON 对象。与 JustAuth（simple-http 只取响应体）一样不看 HTTP 状态码：非 2xx 的 JSON 响应照常
+// 按平台错误码处理，非 JSON（含 3xx、HTML 错误页）为「社交平台响应不是合法的 JSON」。网络错误、超长与非 JSON 响应只给
+// 本地文案，运行日志只记固定分类、状态码与长度（describe），不记请求地址、响应原文与底层错误文本。
 func (c *Client) send(ctx context.Context, source Source, method, host, pathAndQuery string, headers [][2]string, body []byte) (map[string]any, error) {
 	target := "https://" + host + pathAndQuery
 	if c.base != "" {
@@ -458,45 +493,80 @@ func (c *Client) send(ctx context.Context, source Source, method, host, pathAndQ
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	text, err := c.do(req)
+	status, text, err := c.do(req)
 	if err != nil {
-		slog.Warn("[social] 请求社交平台失败", "source", source.Name(), "error", describe(err))
+		slog.Warn("[social] 请求社交平台失败", "source", source.Name(), "status", status, "error", describe(err))
+		if errors.Is(err, errResponseTooLarge) {
+			return nil, failure("社交平台响应过大", source)
+		}
 		return nil, failure("请求社交平台失败", source)
 	}
 	value, err := unmarshal(text)
 	object, ok := value.(map[string]any)
 	if err != nil || !ok {
-		slog.Warn("[social] 社交平台的响应不是 JSON 对象", "source", source.Name(), "length", len(text))
+		slog.Warn("[social] 社交平台的响应不是 JSON 对象", "source", source.Name(), "status", status, "length", len(text))
 		return nil, failure("社交平台响应不是合法的 JSON", source)
+	}
+	if status < 200 || status > 299 {
+		slog.Warn("[social] 社交平台返回非 2xx 状态", "source", source.Name(), "status", status)
 	}
 	return object, nil
 }
 
-func (c *Client) do(req *http.Request) ([]byte, error) {
+// errResponseTooLarge 响应体超过 maxResponseBytes。
+var errResponseTooLarge = errors.New("响应体过大")
+
+// do 发送请求，返回状态码（没有响应时为 0）与不超过 maxResponseBytes 的响应体，超过时返回 errResponseTooLarge。
+func (c *Client) do(req *http.Request) (int, []byte, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	return io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	if len(body) > maxResponseBytes {
+		return resp.StatusCode, nil, errResponseTooLarge
+	}
+	return resp.StatusCode, body, nil
 }
 
-// describe 错误链拼成一行，先去掉请求地址（查询串含密钥、令牌与授权码）：*url.Error 只留内层错误，
-// *net.OpError 只留操作、网络与内层错误，不带远端、本端地址。
+// describe 网络错误的固定分类，只用于运行日志。不输出底层错误文本：其中可能有请求地址（查询串含密钥、令牌与授权码）、
+// 本端与远端地址，或平台可控的内容（例如无法解析的 Location）。
 func describe(err error) string {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		err = urlErr.Err
+	var (
+		netErr    net.Error
+		dnsErr    *net.DNSError
+		certErr   *tls.CertificateVerificationError
+		unknownCA x509.UnknownAuthorityError
+		hostErr   x509.HostnameError
+		recordErr tls.RecordHeaderError
+		alertErr  tls.AlertError
+		opErr     *net.OpError
+	)
+	switch {
+	case errors.Is(err, errResponseTooLarge):
+		return "响应体超过上限"
+	case errors.Is(err, context.Canceled):
+		return "请求已取消"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+		return "超时"
+	case errors.As(err, &dnsErr):
+		return "域名解析失败"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "连接被拒绝"
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "连接被关闭"
+	case errors.As(err, &certErr), errors.As(err, &unknownCA), errors.As(err, &hostErr):
+		return "证书校验失败"
+	case errors.As(err, &recordErr), errors.As(err, &alertErr):
+		return "TLS 握手失败"
+	case errors.As(err, &opErr):
+		return "网络错误（" + opErr.Op + "）"
 	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
-		inner := "未知错误"
-		if opErr.Err != nil {
-			inner = describe(opErr.Err)
-		}
-		return strings.TrimSpace(opErr.Op + " " + opErr.Net + ": " + inner)
-	}
-	return err.Error()
+	return "请求失败"
 }
 
 // ---------- 辅助 ----------
@@ -522,10 +592,11 @@ func formEncode(value string) string {
 	return b.String()
 }
 
-// justAuthEncode 对应 JustAuth GlobalAuthUtils#urlEncode：URLEncoder.encode(UTF-8) 后把 + 换成 %20。
-// 只有公众号授权地址的 redirect_uri 用它（Rust 误用 + ，这里与 JustAuth 一致）。
+// justAuthEncode 对应 JustAuth 1.16.7 GlobalAuthUtils#urlEncode：URLEncoder.encode(UTF-8) 后把 + 换成 %20、* 换成 %2A
+// （它另把 ~、/ 换成 %7E、%2F，URLEncoder 已经编码过这两个）。只有公众号授权地址的 redirect_uri 用它（Rust 用 +，这里与
+// JustAuth 一致；探针第 4 组输入覆盖 `*`、`~`）。
 func justAuthEncode(value string) string {
-	return strings.ReplaceAll(formEncode(value), "+", "%20")
+	return strings.NewReplacer("+", "%20", "*", "%2A").Replace(formEncode(value))
 }
 
 // query 服务端请求的查询串（编码）。
