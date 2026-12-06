@@ -1,6 +1,6 @@
 // Package notice 通知公告，对应 Java NoticeController、NoticeServiceImpl、NoticeMapper。
 //
-// system_notice 继承 BaseDO（没有 @TenantIgnore），按租户隔离。推送（/system/notice/push）随 WebSocket、SSE 阶段实现。
+// system_notice 继承 BaseDO（没有 @TenantIgnore），按租户隔离。推送（/system/notice/push）经 infra 的 WebSocketSenderAPI、SseSenderAPI，见 handler.go。
 package notice
 
 import (

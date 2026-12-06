@@ -53,7 +53,8 @@ func Run(ctx context.Context, config *Config) error {
 	}
 	slog.Info("验证码", "enable", config.CaptchaEnable, "type", string(config.CaptchaType))
 
-	infraModule := infra.New(gdb)
+	slog.Info("SSE", "enable", config.SSE.Enable)
+	infraModule := infra.New(gdb, config.SSE)
 	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: config.CaptchaEnable},
 		system.InfraAPI{WebSocketSender: infraModule.WebSocketSenderAPI(), SseSender: infraModule.SseSenderAPI()})
 	// API 访问日志与错误日志在请求之外异步写入，停止服务时等队列写完再关库
@@ -76,6 +77,11 @@ func Run(ctx context.Context, config *Config) error {
 		Handler:           web.WithBodyReadTimeout(router, web.BodyReadIdleTimeout),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       web.BodyReadIdleTimeout,
+	}
+	if sseHandler := infraModule.SseHandler(); sseHandler != nil {
+		// SSE 长连接是活跃请求，Shutdown 会一直等它们：开始停止时先发 close SHUTDOWN 并结束响应
+		// （Java SseHeartbeatScheduler 的 SmartLifecycle 先于 Web 服务优雅停机）
+		server.RegisterOnShutdown(sseHandler.Shutdown)
 	}
 	// 监听地址固定按 INFO 输出，不受 YUDAO_LOG_LEVEL 影响：随机端口时调用方（如 e2e/go/run.sh）靠这一行发现地址
 	startupLogger.Info("开始监听", "addr", listener.Addr().String())
@@ -114,6 +120,9 @@ func newRouter(systemModule *system.Module, infraModule *infra.Module, apiLog we
 	systemModule.Register(routes)
 	infraModule.Register(routes)
 	infraModule.WebSocketHandler().Register(router)
+	if sseHandler := infraModule.SseHandler(); sseHandler != nil {
+		sseHandler.Register(router)
+	}
 	return router
 }
 

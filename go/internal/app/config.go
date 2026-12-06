@@ -10,6 +10,7 @@ import (
 
 	"yudao-server-family/go/internal/framework/captcha"
 	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/sse"
 )
 
 // 环境变量名，与 Rust 实现一致，方便共用 E2E 入口。
@@ -24,6 +25,12 @@ const (
 	envCaptchaWaterMark = "YUDAO_CAPTCHA_WATER_MARK"
 	envLogLevel         = "YUDAO_LOG_LEVEL"
 	envAccessLogEnable  = "YUDAO_ACCESS_LOG_ENABLE"
+	envSseEnable        = "YUDAO_SSE_ENABLE"
+	envSseHeartbeat     = "YUDAO_SSE_HEARTBEAT_INTERVAL"
+	envSseEmitterTime   = "YUDAO_SSE_EMITTER_TIMEOUT"
+	envSseRetry         = "YUDAO_SSE_RETRY_INTERVAL"
+	envSseSendTimeout   = "YUDAO_SSE_SEND_TIMEOUT"
+	envSseMaxFailures   = "YUDAO_SSE_MAX_SEND_FAILURES"
 )
 
 // Config 进程配置，全部来自环境变量。连接串含密码，不实现 String 以免误打日志。
@@ -46,6 +53,8 @@ type Config struct {
 	// AccessLogEnable yudao.access-log.enable，默认 true（Java 缺省开启；固定 Java 的 local profile 设为 false）。
 	// 只控制 API 访问日志，API 错误日志总是记录。
 	AccessLogEnable bool
+	// SSE yudao.sse.*，默认关闭（与 Java 一致）；时长写成 Go 的时长（如 25s、500ms）或毫秒整数。
+	SSE sse.Config
 }
 
 // LoadConfig 读取并校验环境变量。
@@ -87,10 +96,59 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("%s 只能是 blockPuzzle、clickWord 或 pictureWord", envCaptchaType)
 	}
 	config.CaptchaType = kind
+	if config.SSE, err = loadSSEConfig(); err != nil {
+		return nil, err
+	}
 	if err := config.LogLevel.UnmarshalText([]byte(strings.ToUpper(valueOr(envLogLevel, "info")))); err != nil {
 		return nil, fmt.Errorf("%s 只能是 debug、info、warn 或 error", envLogLevel)
 	}
 	return config, nil
+}
+
+// loadSSEConfig 读取 YUDAO_SSE_*，未设置的取 SseProperties 的默认值。
+func loadSSEConfig() (sse.Config, error) {
+	result := sse.DefaultConfig()
+	enable, err := strconv.ParseBool(valueOr(envSseEnable, "false"))
+	if err != nil {
+		return result, fmt.Errorf("%s 只能是 true 或 false", envSseEnable)
+	}
+	result.Enable = enable
+	for _, item := range []struct {
+		name  string
+		value *time.Duration
+	}{
+		{envSseHeartbeat, &result.HeartbeatInterval}, {envSseEmitterTime, &result.EmitterTimeout},
+		{envSseRetry, &result.RetryInterval}, {envSseSendTimeout, &result.SendTimeout},
+	} {
+		text := os.Getenv(item.name)
+		if text == "" {
+			continue
+		}
+		value, err := parseMillisOrDuration(text)
+		if err != nil {
+			return result, fmt.Errorf("%s 不是有效的时长（如 25s、500ms 或毫秒整数）", item.name)
+		}
+		*item.value = value
+	}
+	if text := os.Getenv(envSseMaxFailures); text != "" {
+		n, err := strconv.Atoi(text)
+		if err != nil {
+			return result, fmt.Errorf("%s 只能是整数", envSseMaxFailures)
+		}
+		result.MaxSendFailures = n
+	}
+	if err := result.Validate(); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+// parseMillisOrDuration Spring Boot 的 Duration 绑定：纯数字按毫秒，否则按带单位的写法（这里用 Go 的时长格式）。
+func parseMillisOrDuration(text string) (time.Duration, error) {
+	if n, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return time.Duration(n) * time.Millisecond, nil
+	}
+	return time.ParseDuration(text)
 }
 
 func valueOr(name, fallback string) string {

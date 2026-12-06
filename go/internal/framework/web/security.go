@@ -160,6 +160,30 @@ func Guard(access Access) gin.HandlerFunc {
 	}
 }
 
+// NonAPIGuard 不在 /admin-api、/app-api 下、要求登录的路由（如 /infra/sse/connect）：未登录 401；不经过
+// TenantSecurityWebFilter（ApiRequestFilter 只处理 API 前缀），当前租户只来自 tenant-id 请求头；之后同样经过
+// multipart 解析失败的判定与 TenantVisitContextInterceptor（切换租户）。没有 API 访问日志。
+func NonAPIGuard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user := LoginUser(c)
+		if user == nil {
+			failFilter(c, exception.New(exception.Unauthorized))
+			return
+		}
+		if err := multipartFailure(c); err != nil {
+			Fail(c, err)
+			return
+		}
+		if securityBackend := backendOf(c); securityBackend != nil {
+			if err := visitTenant(c, securityBackend, currentTenant(c), user); err != nil {
+				Fail(c, err)
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
 const pendingPermissionKey = "yudao.pendingPermissions"
 
 // Authorize 判定路由登记的权限码（@PreAuthorize），handler 绑定完参数后调用；同一请求只判定一次。

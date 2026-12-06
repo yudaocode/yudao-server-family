@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/apilog"
+	frameworksse "yudao-server-family/go/internal/framework/sse"
 	"yudao-server-family/go/internal/framework/web"
 	frameworkws "yudao-server-family/go/internal/framework/websocket"
 	"yudao-server-family/go/internal/infra/api"
@@ -23,27 +24,37 @@ type Module struct {
 	logs      *logger.Service
 	webSocket *frameworkws.Handler
 	sender    *frameworkws.Sender
+	// sse、sseSender 在 SSE 关闭时为 nil
+	sse       *frameworksse.Handler
+	sseSender *frameworksse.Sender
 	handlers  []interface{ Register(web.RouteGroup) }
 }
 
-// New 装配 infra 模块。
-func New(gdb *gorm.DB) *Module {
+// New 装配 infra 模块。sseConfig.Enable 为 false 时不建 SSE 的连接与心跳（YudaoSseAutoConfiguration 不生效）。
+func New(gdb *gorm.DB, sseConfig frameworksse.Config) *Module {
 	configs := config.NewService(gdb)
 	logs := logger.NewService(gdb)
 	fileConfigs := file.NewConfigService(gdb)
 	sessions := frameworkws.NewSessionManager()
 	sender := frameworkws.NewSender(sessions)
-	return &Module{
+	m := &Module{
 		logs:      logs,
 		webSocket: frameworkws.NewHandler(sessions, websocket.NewDemoListener(sender)),
 		sender:    sender,
-		handlers: []interface{ Register(web.RouteGroup) }{
-			config.NewHandler(configs),
-			logger.NewHandler(logs),
-			file.NewConfigHandler(fileConfigs),
-			file.NewHandler(file.NewService(gdb, fileConfigs)),
-		},
 	}
+	if sseConfig.Enable {
+		connections := frameworksse.NewManager(sseConfig.SendTimeout)
+		m.sse = frameworksse.NewHandler(connections, sseConfig)
+		m.sseSender = frameworksse.NewSender(connections, sseConfig.SendTimeout, sseConfig.MaxSendFailures)
+	}
+	m.handlers = []interface{ Register(web.RouteGroup) }{
+		config.NewHandler(configs),
+		logger.NewHandler(logs),
+		file.NewConfigHandler(fileConfigs),
+		file.NewHandler(file.NewService(gdb, fileConfigs)),
+		sse.NewHandler(sseConfig, m.sseSender),
+	}
+	return m
 }
 
 // APILogWriter API 访问日志与错误日志的写入（Java ApiAccessLogApiImpl、ApiErrorLogApiImpl）。
@@ -61,9 +72,14 @@ func (m *Module) WebSocketSenderAPI() api.WebSocketSenderAPI {
 	return websocket.NewSenderAPI(m.sender)
 }
 
-// SseSenderAPI 给 system 的 SSE 发送入口。
+// SseSenderAPI 给 system 的 SSE 发送入口，SSE 关闭时不发送、不报错。
 func (m *Module) SseSenderAPI() api.SseSenderAPI {
-	return sse.SenderAPI{}
+	return sse.NewSenderAPI(m.sseSender)
+}
+
+// SseHandler /infra/sse/connect、/infra/sse/close 与心跳（登记在根路由上）；SSE 关闭时为 nil。
+func (m *Module) SseHandler() *frameworksse.Handler {
+	return m.sse
 }
 
 // RequiredColumns 启动时只读检查的表和列。
