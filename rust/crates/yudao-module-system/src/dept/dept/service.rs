@@ -55,11 +55,16 @@ pub(crate) async fn update_dept<C: ConnectionTrait>(
     req: DeptSaveReqVo,
 ) -> Result<()> {
     let parent_id = req.parent_id.unwrap_or(PARENT_ID_ROOT);
-    let id = req.id.unwrap_or_default();
-    validate_dept_exists(db, tenant, scope, id).await?;
-    validate_parent_dept(db, tenant, scope, Some(id), parent_id).await?;
+    // Java 不校验编号必填：为空时跳过存在校验，父部门、名称按新增校验，`updateById` 不命中任何行，照常成功
+    if let Some(id) = req.id {
+        validate_dept_exists(db, tenant, scope, id).await?;
+    }
+    validate_parent_dept(db, tenant, scope, req.id, parent_id).await?;
     let name = req.name.clone().unwrap_or_default();
-    validate_dept_name_unique(db, tenant, scope, Some(id), parent_id, &name).await?;
+    validate_dept_name_unique(db, tenant, scope, req.id, parent_id, &name).await?;
+    let Some(id) = req.id else {
+        return Ok(());
+    };
     // updateById：null 字段不更新
     let mut columns = vec![
         (Column::Name, name.into()),

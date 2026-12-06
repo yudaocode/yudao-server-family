@@ -39,8 +39,11 @@ pub(super) async fn update_post<C: ConnectionTrait>(
     operator: Option<String>,
     req: PostSaveReqVo,
 ) -> Result<()> {
-    let id = req.id.unwrap_or_default();
-    validate_post_for_create_or_update(db, tenant, Some(id), &req).await?;
+    validate_post_for_create_or_update(db, tenant, req.id, &req).await?;
+    // Java 不校验编号必填：为空时跳过存在校验，名称、编码仍按新增查重，`updateById` 不命中任何行，照常成功
+    let Some(id) = req.id else {
+        return Ok(());
+    };
     let mut columns = Vec::new();
     if let Some(name) = req.name {
         columns.push((Column::Name, name.into()));
