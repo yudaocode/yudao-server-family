@@ -12,6 +12,9 @@ const MAX_AGGREGATED = 5;
 /** 数据库驱动错误的消息原样带出数据（如 `Duplicate entry 'xxx' for key ...`），只保留错误码。 */
 export const OMITTED_DATABASE_MESSAGE = '[已省略数据库错误原文]';
 
+/** 语法错误的消息带输入片段，只保留出错位置。 */
+export const OMITTED_SYNTAX_MESSAGE = '[已省略语法错误原文]';
+
 export interface SerializedError {
   type: string;
   message?: string;
@@ -33,7 +36,13 @@ function serialize(value: unknown, depth: number): SerializedError {
   }
   const fields = value as unknown as Record<string, unknown>;
   const result: SerializedError = { type: typeName(value) };
-  result.message = isDatabaseError(fields) ? OMITTED_DATABASE_MESSAGE : redactText(value.message, MAX_MESSAGE_LENGTH);
+  if (isDatabaseError(fields)) {
+    result.message = OMITTED_DATABASE_MESSAGE;
+  } else if (value instanceof SyntaxError) {
+    result.message = syntaxSummary(value.message);
+  } else {
+    result.message = redactText(value.message, MAX_MESSAGE_LENGTH);
+  }
   const code = fields.code;
   if (typeof code === 'string' || typeof code === 'number') {
     result.code = typeof code === 'string' ? redactText(code, 64) : code;
@@ -44,7 +53,7 @@ function serialize(value: unknown, depth: number): SerializedError {
   if (typeof fields.sqlState === 'string') {
     result.sqlState = redactText(fields.sqlState, 16);
   }
-  const stack = stackFrames(value.stack);
+  const stack = stackFrames(withoutMessage(value.stack, value.message));
   if (stack !== undefined) {
     result.stack = stack;
   }
@@ -84,7 +93,28 @@ export function redactText(text: string, maxLength: number): string {
   return redacted.length > maxLength ? `${redacted.slice(0, maxLength)}…` : redacted;
 }
 
-/** 堆栈第一行起是消息（可能跨多行），只保留 `at ...` 调用帧。 */
+/**
+ * 语法错误（请求体 `JSON.parse` 等）的消息会带一段输入原文，如 `Unexpected token 'x', "{"password":"…" is not valid JSON`，
+ * 原文本身含引号，按引号成对替换会错位。只保留出错位置，其余换成固定说明。
+ */
+function syntaxSummary(message: string): string {
+  if (message === 'Unexpected end of JSON input') {
+    return message;
+  }
+  const position = /\bat position \d+(?: \(line \d+ column \d+\))?/.exec(message);
+  return position === null ? OMITTED_SYNTAX_MESSAGE : `${OMITTED_SYNTAX_MESSAGE} ${position[0]}`;
+}
+
+/** 堆栈开头是创建时的消息；消息可能跨行，某一行又可能以 `at ` 开头，先整段去掉再筛调用帧。 */
+function withoutMessage(stack: string | undefined, message: string): string | undefined {
+  if (typeof stack !== 'string' || message === '') {
+    return stack;
+  }
+  const index = stack.indexOf(message);
+  return index < 0 ? stack : stack.slice(0, index) + stack.slice(index + message.length);
+}
+
+/** 只保留 `at ...` 调用帧。 */
 export function stackFrames(stack: string | undefined): string | undefined {
   if (typeof stack !== 'string') {
     return undefined;

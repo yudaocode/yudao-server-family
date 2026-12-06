@@ -144,6 +144,9 @@ DB_NAME="yudao_e2e_$(rand_hex 4)"
 DB_USER="e2e_$(rand_hex 4)"
 DB_PASSWORD="$(rand_hex 16)"
 REDIS_PASSWORD="$(rand_hex 16)"
+# 日志脱敏探针：test_log_redaction.py 把它放进畸形请求体，结束后检查服务日志里没有它。
+# 以 zq 开头（不是十六进制），不会与令牌、编号等日志内容偶然重合；共 6 位，完整落在 V8 报错带出的原文片段里
+LOG_PROBE="zq$(rand_hex 2)"
 CONTAINER_ID=""
 REDIS_CONTAINER_ID=""
 SERVER_PIDS=()
@@ -357,6 +360,7 @@ set +e
     E2E_DB_PASSWORD="$DB_PASSWORD" \
     E2E_REDIS_CONTAINER="$REDIS_CONTAINER_ID" \
     E2E_REDIS_PASSWORD="$REDIS_PASSWORD" \
+    E2E_LOG_PROBE="$LOG_PROBE" \
     E2E_SERVER_ENV="$SERVER_ENV_LINES" \
     E2E_SERVER_ENV_COUNT="${#SERVER_ENV[@]}" \
     python3 -I -B -m unittest discover -s "$E2E_DIR" -p 'test_*.py' -v
@@ -364,6 +368,16 @@ set +e
 TEST_STATUS=${PIPESTATUS[0]}
 set -e
 [[ $TEST_STATUS -eq 0 ]] || fail "用例未全部通过（见 $RUN_DIR/unittest.log）"
+
+# 日志脱敏：畸形请求体里的探针不进入任何实例的日志；主实例确实记过 SyntaxError 引起的系统异常（error 级别，任何日志级别都输出）
+for server_log in "$RUN_DIR"/server-*.log; do
+  if grep -F "$LOG_PROBE" "$server_log" >/dev/null; then
+    fail "日志脱敏未生效：$server_log 出现了请求体探针"
+  fi
+done
+grep -F '"msg":"系统异常"' "$RUN_DIR/server-block-puzzle.log" | grep -F '"type":"SyntaxError"' >/dev/null \
+  || fail "主实例日志里没有 SyntaxError 引起的系统异常记录，日志脱敏检查没有覆盖到解析失败路径"
+log "日志脱敏已生效（三个实例的日志里没有请求体探针，解析失败按系统异常记录）"
 
 # 日志级别生效：除固定输出的「开始监听」一行外，三个实例的日志里没有低于所选级别的记录（pino 数值级别）
 case "$SERVER_LOG_LEVEL" in

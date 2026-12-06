@@ -1,7 +1,9 @@
 import { QueryFailedError } from 'typeorm';
 import { describe, expect, it } from 'vitest';
 
-import { OMITTED_DATABASE_MESSAGE, serializeError } from './error-serializer.js';
+import { SystemError } from '../exception/service-exception.js';
+import { decodeJsonBytes } from '../web/json-decode.js';
+import { OMITTED_DATABASE_MESSAGE, OMITTED_SYNTAX_MESSAGE, serializeError } from './error-serializer.js';
 import { createRootLogger } from './logger.js';
 
 const SECRET_VALUES = ['secret-user', 'p@ss-secret', '13800000000'];
@@ -65,6 +67,38 @@ describe('serializeError', () => {
     expect(serialized.message).toBe('bad value \'?\' and "?"\nsecret-user on second line');
     expect(serialized.stack).not.toContain('secret-user');
     expect(serialized.stack?.split('\n').every((line) => line.startsWith('    at '))).toBe(true);
+  });
+
+  it('请求体 JSON 解析错误的原始 cause 不带请求体片段，错误分类保持固定', () => {
+    // V8 在值的位置遇到非法字符时，消息带出错位置前后约 10 个字符的原文
+    const bodies = [
+      '{"password":"p@ss-secret","x":secret-user}',
+      // 原文换行后以 at 开头：堆栈第二行变成 `    at secret-"... is not valid JSON`，只按行筛调用帧会漏掉
+      '{"username":\n    at secret-user (13800000000)\n}',
+    ];
+    for (const body of bodies) {
+      let caught: unknown;
+      try {
+        decodeJsonBytes(Buffer.from(body, 'utf8'));
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(SystemError);
+      // 原始 cause 确实带着请求体（以 V8 当前消息为准）
+      const raw = (caught as Error).cause as SyntaxError;
+      expect(raw).toBeInstanceOf(SyntaxError);
+      expect(raw.message).toContain('secret');
+
+      const output = capture((logger) => logger.error({ path: '/admin-api/system/auth/login', err: caught }, '系统异常'));
+      expect(output).not.toContain('secret');
+      const err = (JSON.parse(output) as { err: { message: string; cause: { type: string; message: string } } }).err;
+      expect(err.message).toBe('请求体 JSON 格式不正确');
+      expect(err.cause.type).toBe('SyntaxError');
+      expect(err.cause.message).toBe(OMITTED_SYNTAX_MESSAGE);
+    }
+    const positioned = new SyntaxError("Expected ',' or '}' after property value in JSON at position 25 (line 1 column 26)");
+    expect(serializeError(positioned).message).toBe(`${OMITTED_SYNTAX_MESSAGE} at position 25 (line 1 column 26)`);
+    expect(serializeError(new SyntaxError('Unexpected end of JSON input')).message).toBe('Unexpected end of JSON input');
   });
 
   it('非 Error 的值只记录类型，不展开字段', () => {
