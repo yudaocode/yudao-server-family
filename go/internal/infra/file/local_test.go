@@ -122,6 +122,33 @@ func TestLocalUploadOpenDelete(t *testing.T) {
 	}
 }
 
+// TestLocalUploadLongName 文件名写满文件系统的单级上限（255 字节）时照常上传、覆盖、读取：临时名长度固定，不因
+// 目标名过长而建不出来。
+func TestLocalUploadLongName(t *testing.T) {
+	ctx := context.Background()
+	client, base := newLocal(t)
+	for _, name := range []string{strings.Repeat("a", 251) + ".txt", strings.Repeat("中", 83) + "ab.txt"} {
+		if len(name) != 255 {
+			t.Fatalf("样本长度 %d", len(name))
+		}
+		path := "long/" + name
+		for _, content := range []string{"one", "two"} {
+			if _, err := client.upload(ctx, strings.NewReader(content), path, "", nil); err != nil {
+				t.Fatalf("upload %d 字节的文件名: %v", len(name), err)
+			}
+			if got, ok := readLocal(t, client, path); !ok || got != content {
+				t.Fatalf("读到 %q %v", got, ok)
+			}
+		}
+		if names := entries(t, base); len(names) != 1 || names[0] != path {
+			t.Fatalf("目录里应只有目标文件: %v", names)
+		}
+		if err := client.delete(ctx, "long"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestLocalUploadFailureKeepsOldContent 写入中断或改名失败：返回错误，原有内容不变，不留临时文件。
 func TestLocalUploadFailureKeepsOldContent(t *testing.T) {
 	ctx := context.Background()

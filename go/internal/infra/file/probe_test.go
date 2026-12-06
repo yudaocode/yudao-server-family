@@ -80,12 +80,13 @@ func probe(t *testing.T, kind, input string) string {
 		if err != nil {
 			return "ERR " + err.Error()
 		}
-		// 相对地址拼进程的工作目录（hutool 回退到 new File(url).toURI()）：期望值里探针的工作目录换成了 {workdir}
+		// 相对地址拼进程的工作目录（hutool 回退到 new File(url).toURI()）：期望值里探针的工作目录换成了 {workdir}。
+		// 输出里的工作目录已按路径段编码（空格等），前缀用同样编码后的工作目录比较，检出位置不影响结果
 		dir, err := os.Getwd()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rest, ok := strings.CutPrefix(got, "file:"+filepath.ToSlash(dir)+"/"); ok {
+		if rest, ok := strings.CutPrefix(got, "file:"+rebuildPath(filepath.ToSlash(dir))+"/"); ok {
 			got = "file:{workdir}/" + rest
 		}
 		return got
