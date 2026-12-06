@@ -47,16 +47,18 @@ type multipartForm struct {
 	err   error
 }
 
-// multipartFile 写入临时文件的文件部分。
+// multipartFile 写入临时文件的文件部分（Tomcat 认定的文件部件）。filename 按 Spring ContentDisposition 取
+// （springFilename），为 nil 时 Spring 把它当作参数，不是 MultipartFile。
 type multipartFile struct {
 	field    string
-	filename string
+	filename *string
 	path     string
 	size     int64
 }
 
 // UploadedFile multipart 请求里带 filename 的部分，对应 Spring MultipartFile：Filename 是 getOriginalFilename()
-// （按 Tomcat 的部件头解析，见 formDataPart），Size 是 getSize()。内容在临时文件里，请求结束时删除。
+// （StandardMultipartHttpServletRequest 按 Spring ContentDisposition 取，见 springFilename），Size 是 getSize()。
+// 内容在临时文件里，请求结束时删除。
 type UploadedFile struct {
 	Filename string
 	Size     int64
@@ -68,16 +70,16 @@ func (f *UploadedFile) Open() (*os.File, error) {
 	return os.Open(f.path)
 }
 
-// FormFile 取 multipart 请求里名为 field 的第一个文件部分（StandardMultipartHttpServletRequest#getFile）；
-// 不是 multipart 请求、解析失败或没有该部分时返回 nil。
+// FormFile 取 multipart 请求里名为 field 的第一个文件部分（StandardMultipartHttpServletRequest#getFile：只含 Spring
+// 取得到文件名的部件）；不是 multipart 请求、解析失败或没有该部分时返回 nil。
 func FormFile(c *gin.Context, field string) *UploadedFile {
 	form := multipartFormOf(c)
 	if form == nil || form.err != nil {
 		return nil
 	}
 	for _, file := range form.files {
-		if file.field == field {
-			return &UploadedFile{Filename: file.filename, Size: file.size, path: file.path}
+		if file.field == field && file.filename != nil {
+			return &UploadedFile{Filename: *file.filename, Size: file.size, path: file.path}
 		}
 	}
 	return nil
@@ -179,7 +181,7 @@ func (f *multipartForm) read(reader *multipart.Reader) error {
 			return errMultipartLimit
 		}
 		disposition := part.Header.Get("Content-Disposition")
-		name, filename, isFile, ok := formDataPart(disposition)
+		name, _, isFile, ok := formDataPart(disposition)
 		if !ok || strings.HasPrefix(strings.ToLower(part.Header.Get("Content-Type")), "multipart/mixed") {
 			continue
 		}
@@ -192,7 +194,7 @@ func (f *multipartForm) read(reader *multipart.Reader) error {
 		count++
 		limited := io.LimitReader(part, multipartMaxItemBytes+1)
 		if isFile {
-			if err := f.saveFile(name, filename, limited); err != nil {
+			if err := f.saveFile(name, springFilename(disposition), limited); err != nil {
 				return err
 			}
 			continue
@@ -223,7 +225,7 @@ func headerBytes(part *multipart.Part) int {
 	return size
 }
 
-func (f *multipartForm) saveFile(field, filename string, content io.Reader) error {
+func (f *multipartForm) saveFile(field string, filename *string, content io.Reader) error {
 	file, err := os.CreateTemp("", "yudao-multipart-*")
 	if err != nil {
 		return err

@@ -52,7 +52,7 @@ func TestMultipartSkipsNonFormDataParts(t *testing.T) {
 		len(form.values) != 3 {
 		t.Fatalf("参数 %v", form.values)
 	}
-	if len(form.files) != 1 || form.files[0].field != "a" || form.files[0].filename != "" {
+	if len(form.files) != 1 || form.files[0].field != "a" || form.files[0].filename == nil || *form.files[0].filename != "" {
 		t.Fatalf("文件 %+v", form.files)
 	}
 

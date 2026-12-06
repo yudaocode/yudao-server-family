@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/base64"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,7 +34,7 @@ func springDispositionValid(header string) bool {
 		if eq < 0 {
 			return false
 		}
-		attribute := strings.ToLower(part[:eq])
+		attribute := springAttribute(part[:eq])
 		value := part[eq+1:]
 		if strings.HasPrefix(value, `"`) && strings.HasSuffix(part, `"`) {
 			if eq+2 > len(part)-1 {
@@ -172,4 +173,149 @@ func javaBase64Valid(text string) bool {
 	default:
 		return pads == 0 || pads == 1
 	}
+}
+
+// springAttribute ContentDisposition#parse 的属性名：`=` 之前的原文（不 trim）按 toLowerCase(Locale.ROOT) 转小写。
+// 只用来与 `filename`、`filename*`、`size` 比较：含非 ASCII 字符的名称在 Java 里转小写后都不会等于它们（`İ` 变成
+// 带附加点的 i），所以只转换 ASCII 字母，其余原样（Go 的 ToLower 会把 `İ` 变成 i）。
+func springAttribute(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, name)
+}
+
+// springFilename Spring 6.2.19 ContentDisposition#parse(header).getFilename()（调用方已按 springDispositionValid
+// 确认能解析）。StandardMultipartHttpServletRequest 按它区分文件部件（非 null）与参数，并作为
+// MultipartFile#getOriginalFilename()：
+//   - 属性名按 springAttribute，只认 `filename*` 与 `filename`；值以 `"` 开头且整段以 `"` 结尾时去掉这对引号，
+//     否则从 `=` 之后原样取（`filename= "a"` 得到 ` "a"`），值不 trim；
+//   - `filename*` 总是覆盖之前的文件名（RFC 5987 解码）；`filename` 只在还没有文件名时取：以 `=?` 开头时按编码字
+//     解码（先找 Base64 编码字，没有再找 quoted-printable 编码字，只拼接编码字本身，其间与前后的文字丢弃；都没有时
+//     原样），否则含 `\` 时按引号对解码（`\"`、`\\` 去掉反斜杠，其它保留），再否则原样；
+//   - 都没有时返回 nil。
+//
+// 编码字的字符集只支持 UTF-8、ISO-8859-1、US-ASCII 及其别名；其它字符集（如 GBK）Java 照常解码，这里保留原值
+// （go/AGENTS.md 第 13 节）。用例来自 Spring 实跑（output/go/spring-filename-probe）。
+func springFilename(header string) *string {
+	var filename *string
+	for _, part := range springTokenize(header)[1:] {
+		eq := strings.IndexByte(part, '=')
+		if eq < 0 {
+			continue
+		}
+		attribute := springAttribute(part[:eq])
+		value := part[eq+1:]
+		if strings.HasPrefix(value, `"`) && strings.HasSuffix(part, `"`) && eq+2 <= len(part)-1 {
+			value = part[eq+2 : len(part)-1]
+		}
+		switch {
+		case attribute == "filename*":
+			decoded := springRFC5987(value)
+			filename = &decoded
+		case attribute == "filename" && filename == nil:
+			var decoded string
+			switch {
+			case strings.HasPrefix(value, "=?"):
+				decoded = springEncodedWords(value)
+			case strings.Contains(value, `\`):
+				decoded = springQuotedPairs(value)
+			default:
+				decoded = value
+			}
+			filename = &decoded
+		}
+	}
+	return filename
+}
+
+// springRFC5987 ContentDisposition#decodeRfc5987Filename：`字符集'语言'编码文本`（字符集 trim 后只有 UTF-8、
+// ISO-8859-1），没有两个 `'` 时整个值按 US-ASCII。attr-char 原样，`%XX` 按 Integer#parseInt(16) 取低 8 位
+// （`%-1` 得到 0xFF），最后按字符集解码（非法 UTF-8 与 US-ASCII 的高位字节换成 U+FFFD）。
+func springRFC5987(value string) string {
+	charset, encoded := "US-ASCII", value
+	if first := strings.IndexByte(value, '\''); first >= 0 {
+		if second := strings.IndexByte(value[first+1:], '\''); second >= 0 {
+			charset = charsetFamily(javaTrim(value[:first]))
+			encoded = value[first+1+second+1:]
+		}
+	}
+	data := make([]byte, 0, len(encoded))
+	for i := 0; i < len(encoded); {
+		if encoded[i] == '%' && i < len(encoded)-2 {
+			n, _ := strconv.ParseInt(encoded[i+1:i+3], 16, 32)
+			data = append(data, byte(n&0xFF))
+			i += 3
+			continue
+		}
+		data = append(data, encoded[i])
+		i++
+	}
+	decoded, _ := decodeCharset(data, charset)
+	return decoded
+}
+
+// springEncodedWords 以 `=?` 开头的 filename：Base64 编码字（java.util.Base64 基本解码器，填充可省）全部解码后拼接；
+// 没有时 quoted-printable 编码字（`_` 为空格，`=XX` 为一个字节，末尾不足两个字符的 `=` 原样）全部解码后拼接；
+// 都没有时原值。任一编码字的字符集不支持时返回原值。
+func springEncodedWords(value string) string {
+	var out strings.Builder
+	if words := springBase64Word.FindAllStringSubmatch(value, -1); len(words) > 0 {
+		for _, word := range words {
+			data, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(word[2], "="))
+			if err != nil {
+				return value
+			}
+			decoded, ok := decodeCharset(data, word[1])
+			if !ok {
+				return value
+			}
+			out.WriteString(decoded)
+		}
+		return out.String()
+	}
+	words := springQPWord.FindAllStringSubmatch(value, -1)
+	if len(words) == 0 {
+		return value
+	}
+	for _, word := range words {
+		text := word[2]
+		data := make([]byte, 0, len(text))
+		for i := 0; i < len(text); {
+			switch {
+			case text[i] == '_':
+				data = append(data, ' ')
+				i++
+			case text[i] == '=' && i < len(text)-2:
+				data = append(data, byte(hexValue(text[i+1])<<4|hexValue(text[i+2])))
+				i += 3
+			default:
+				data = append(data, text[i])
+				i++
+			}
+		}
+		decoded, ok := decodeCharset(data, word[1])
+		if !ok {
+			return value
+		}
+		out.WriteString(decoded)
+	}
+	return out.String()
+}
+
+// springQuotedPairs ContentDisposition#decodeQuotedPairs：`\"`、`\\` 去掉反斜杠，`\` 加其它字符原样，末尾的 `\` 保留。
+func springQuotedPairs(value string) string {
+	var out strings.Builder
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\\' && i+1 < len(value) {
+			i++
+			if next := value[i]; next != '"' && next != '\\' {
+				out.WriteByte('\\')
+			}
+		}
+		out.WriteByte(value[i])
+	}
+	return out.String()
 }

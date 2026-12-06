@@ -37,7 +37,7 @@ var familySanitizeKeys = map[string][]string{
 // LookupRoute 按 HTTP 方法与 Gin 路由模式（含 /admin-api 前缀，`:参数` 与 `*参数`）查 Java 路由的元数据，
 // 并合入 familySanitizeKeys。
 func LookupRoute(method, ginPattern string) (Route, bool) {
-	key := method + " " + SpringPattern(ginPattern)
+	key := routeKey(method, ginPattern)
 	route, ok := javaRoutes[key]
 	if extra := familySanitizeKeys[key]; ok && len(extra) > 0 {
 		route.SanitizeKeys = append(append([]string(nil), route.SanitizeKeys...), extra...)
@@ -51,11 +51,20 @@ func FamilySanitizeKeys(method, ginPattern string) []string {
 	if ginPattern == "" {
 		return nil
 	}
-	extra := familySanitizeKeys[method+" "+SpringPattern(ginPattern)]
+	extra := familySanitizeKeys[routeKey(method, ginPattern)]
 	if len(extra) == 0 {
 		return nil
 	}
 	return append([]string(nil), extra...)
+}
+
+// routeKey 路由表的键。HEAD 由 GET 映射处理（Spring 没有单独的 HEAD 映射），元数据按 GET 查；
+// operate_type 仍按实际请求方法推断（OperateTypeOf，HEAD 为 OTHER）。
+func routeKey(method, ginPattern string) string {
+	if method == "HEAD" {
+		method = "GET"
+	}
+	return method + " " + SpringPattern(ginPattern)
 }
 
 // SpringPattern 把 Gin 路由模式换成 Spring 写法：`:id` → `{id}`，结尾的 `*path` → `**`。

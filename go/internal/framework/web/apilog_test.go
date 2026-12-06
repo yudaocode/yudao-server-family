@@ -124,6 +124,8 @@ func TestAccessLogResultCodes(t *testing.T) {
 		{"405", "DELETE", "/admin-api/system/user/page", admin, 405, "请求方法不正确:Request method 'DELETE' is not supported", "<nil>", "<nil>", "<nil>"},
 		{"导出不经 CommonResult", "GET", "/admin-api/system/user/export-excel", admin, 0, "", "管理后台 - 用户", "导出用户", "5"},
 		{"panic 按系统异常", "GET", "/admin-api/system/tenant/simple-list", nil, 500, "系统异常", "管理后台 - 租户", "获取租户精简信息列表", "1"},
+		{"HEAD 按 GET 处理器、操作类型 OTHER", "HEAD", "/admin-api/system/user/page", admin, 0, "", "管理后台 - 用户", "获得用户分页列表", "0"},
+		{"HEAD 免登录接口未登录 401 在过滤器", "HEAD", "/admin-api/system/tenant/simple-list", nil, 0, "", "<nil>", "<nil>", "<nil>"},
 	}
 	for _, item := range cases {
 		logs := collectLogs(t, func(router *gin.Engine) { serve(router, item.method, item.path, item.headers) })

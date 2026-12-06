@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -306,9 +307,16 @@ func NewRouteGroup(group *gin.RouterGroup) RouteGroup {
 	return RouteGroup{group: group, ignore: &[]string{}}
 }
 
-// Handle 登记一条路由。
+// Handle 登记一条路由。GET 路由同时接受 HEAD（Spring RequestMethodsRequestCondition#getMatchingCondition），
+// 同一处理器、同样的权限码与租户规则，响应体由 net/http 丢弃；但 @PermitAll 只按映射登记的方法放行
+// （YudaoWebSecurityConfigurerAdapter#getPermitAllUrlsFromAnnotations 不含 HEAD），所以 HEAD 仍要登录。
 func (g RouteGroup) Handle(method, path string, access Access, handler gin.HandlerFunc) {
 	g.group.Handle(method, path, Guard(access), handler)
+	if method == http.MethodGet {
+		head := access
+		head.PermitAll = false
+		g.group.Handle(http.MethodHead, path, Guard(head), handler)
+	}
 	if access.TenantIgnore {
 		*g.ignore = append(*g.ignore, joinPath(g.group.BasePath(), path))
 	}

@@ -506,6 +506,12 @@ func TestGuardOrder(t *testing.T) {
 		{"未匹配有切换权限", "GET", "/admin-api/none", map[string]string{"Authorization": "Bearer admin", "visit-tenant-id": "2"}, `{"code":404,"data":null,"msg":"请求地址不存在:admin-api/none"}`},
 		{"方法不匹配不校验切换租户", "POST", "/admin-api/system/mine", map[string]string{"Authorization": "Bearer tenant", "visit-tenant-id": "1"}, `{"code":405,"data":null,"msg":"请求方法不正确:Request method 'POST' is not supported"}`},
 		{"panic", "GET", "/admin-api/system/panic", nil, `{"code":500,"data":null,"msg":"系统异常"}`},
+		{"HEAD 免登录接口仍要登录", "HEAD", "/admin-api/system/open", map[string]string{"tenant-id": "1"}, `{"code":401,"data":null,"msg":"账号未登录"}`},
+		{"HEAD 忽略租户接口仍要登录", "HEAD", "/admin-api/system/ignore", nil, `{"code":401,"data":null,"msg":"账号未登录"}`},
+		{"HEAD 登录后仍忽略租户", "HEAD", "/admin-api/system/ignore", map[string]string{"Authorization": "Bearer admin"}, `{"code":0,"data":{"scope":"ignore(@TenantIgnore 接口)","visiting":false},"msg":""}`},
+		{"HEAD 权限码同 GET", "HEAD", "/admin-api/system/guarded", map[string]string{"Authorization": "Bearer tenant"}, `{"code":403,"data":null,"msg":"没有该操作权限"}`},
+		{"HEAD 有权限", "HEAD", "/admin-api/system/guarded", map[string]string{"Authorization": "Bearer admin"}, `{"code":0,"data":{"scope":"tenant(1)","visiting":false},"msg":""}`},
+		{"HEAD 不匹配非 GET 路由", "HEAD", "/admin-api/system/form", map[string]string{"Authorization": "Bearer admin"}, `{"code":405,"data":null,"msg":"请求方法不正确:Request method 'HEAD' is not supported"}`},
 	}
 	for _, c := range cases {
 		recorder := serve(router, c.method, c.path, c.headers)
@@ -535,6 +541,39 @@ func TestGuardOrder(t *testing.T) {
 	backend.failToken = true
 	if recorder := serve(router, "GET", "/admin-api/system/ignore", map[string]string{"Authorization": "Bearer admin"}); recorder.Body.String() != `{"code":500,"data":null,"msg":"系统异常"}` {
 		t.Fatalf("令牌校验故障应为系统异常: %s", recorder.Body.String())
+	}
+}
+
+// TestHeadOverHTTP 经真实 HTTP 服务：HEAD 走 GET 处理器，响应头与 GET 相同（短响应的 Content-Length 也相同），没有响应体。
+func TestHeadOverHTTP(t *testing.T) {
+	server := httptest.NewServer(newTestRouter(&fakeBackend{tokens: map[string]*security.LoginUser{
+		"admin": {ID: 1, UserType: security.UserTypeAdmin, TenantID: 1},
+	}}))
+	defer server.Close()
+	do := func(method string) (*http.Response, string) {
+		request, err := http.NewRequest(method, server.URL+"/admin-api/system/ignore", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer admin")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response, string(body)
+	}
+	get, getBody := do(http.MethodGet)
+	head, headBody := do(http.MethodHead)
+	if head.StatusCode != http.StatusOK || headBody != "" || getBody == "" {
+		t.Fatalf("HEAD: HTTP %d %q（GET %q）", head.StatusCode, headBody, getBody)
+	}
+	if head.Header.Get("Content-Type") != get.Header.Get("Content-Type") || head.ContentLength != int64(len(getBody)) {
+		t.Fatalf("HEAD 响应头 %v，GET 响应头 %v", head.Header, get.Header)
 	}
 }
 

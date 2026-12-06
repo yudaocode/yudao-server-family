@@ -127,6 +127,22 @@ class AccessLogTest(unittest.TestCase):
                 self.assertEqual((row["tenant_id"], row["operate_module"], row["operate_name"]),
                                  (want, "管理后台 - 租户", "使用租户名，获得租户编号"))
 
+    def test_head_uses_get_handler_with_other_operate_type(self):
+        # HEAD 由 GET 映射处理：模块与操作名取 GET 处理器的，operate_type 按请求方法推断为 OTHER（0）；
+        # @PermitAll 的 GET 不放行 HEAD，匿名 HEAD 在过滤器返回未登录，没有处理器信息
+        logged, anonymous = ua_marker(), ua_marker()
+        status, _, body = request("HEAD", PERMISSION_INFO, headers={**bearer(root_token(), self.tenant), "User-Agent": logged},
+                                  raw=True)
+        self.assertEqual((status, body), (200, b""))
+        path = "/admin-api/system/tenant/get-id-by-name?name=e2e-none-" + tag()
+        status, _, body = request("HEAD", path, headers={"User-Agent": anonymous}, raw=True)
+        self.assertEqual((status, body), (200, b""))
+        rows = access_rows(logged) + access_rows(anonymous)
+        self.assertEqual([(r["request_method"], r["operate_module"], r["operate_name"], r["operate_type"], r["result_code"],
+                           r["user_id"]) for r in rows], [
+            ("HEAD", "管理后台 - 认证", "获取登录用户的权限信息", "0", "0", str(self.root["user_id"])),
+            ("HEAD", None, None, "0", "0", "0")])
+
     def test_config_value_not_logged(self):
         agent, marker = ua_marker(), "e2e-config-value-" + tag()
         out = request("POST", "/admin-api/infra/config/create", headers={**bearer(root_token(), self.tenant), "User-Agent": agent},

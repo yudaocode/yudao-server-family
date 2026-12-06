@@ -83,6 +83,16 @@ def upload(filename, content, directory=None, token=None, tenant_id=None):
     return request("POST", "/admin-api/infra/file/upload", headers=headers, data=data)
 
 
+def upload_disposition(params, content, directory):
+    """file 部件 Content-Disposition 里 `form-data; name="file"` 之后的部分原样写出，用于文件名的解析规则。"""
+    boundary = "e2e" + secrets.token_hex(8)
+    data = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"{params}\r\n\r\n'.encode("utf-8") + content +
+            f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="directory"\r\n\r\n{directory}\r\n'
+            f'--{boundary}--\r\n'.encode("utf-8"))
+    headers = {**bearer(_STATE["token"]), "Content-Type": "multipart/form-data; boundary=" + boundary}
+    return request("POST", "/admin-api/infra/file/upload", headers=headers, data=data)
+
+
 def download(path_or_url):
     """匿名、不带租户头下载；返回 (状态, 响应头, 字节)。"""
     base = env("E2E_BASE_URL")
@@ -301,10 +311,13 @@ class FileUploadTest(unittest.TestCase):
     def setUp(self):
         use_master(_STATE["db"])
 
-    def assert_upload(self, filename, content, stored_name, directory=None):
+    def assert_upload(self, filename, content, stored_name, directory=None, disposition=None):
         base = env("E2E_BASE_URL")
         directory = directory or unique_dir()
-        result = upload(filename, content, directory)
+        if disposition is None:
+            result = upload(filename, content, directory)
+        else:
+            result = upload_disposition(disposition, content, directory)
         self.assertEqual(result["code"], 0, result)
         url = result["data"]
         prefix = f"{base}/admin-api/infra/file/{_STATE['db']}/get/{directory}/"
@@ -355,6 +368,28 @@ class FileUploadTest(unittest.TestCase):
         self.assert_download(url, TEXT, "text/plain", "attachment;filename=\"a+b.txt\";filename*=UTF-8''a+b.txt")
         # .bin 允许任意二进制
         self.assert_upload("a.bin", ALL_BYTES, "a.bin")
+
+    def test_filename_follows_spring_content_disposition(self):
+        # MultipartFile 的分类与原始文件名按 Spring ContentDisposition#parse（StandardMultipartHttpServletRequest）：
+        # filename* 优先于 filename，参数名不分大小写，filename 里的 RFC 2047 编码字解码，`filename =` 不算文件名
+        self.assert_upload(None, PNG, "中.png", disposition="; filename=\"b.png\"; filename*=UTF-8''%E4%B8%AD.png")
+        self.assert_upload(None, PNG, "a.png", disposition='; FILENAME="a.png"')
+        self.assert_upload(None, PNG, "中文.png", disposition='; filename="=?UTF-8?B?5Lit5paHLnBuZw==?="')
+        self.assertEqual(upload_disposition('; filename ="a.png"', PNG, unique_dir()), invalid("文件附件不能为空"))
+
+    def test_head_download_uses_get_handler_but_needs_login(self):
+        # Spring 的 GET 映射也接受 HEAD：响应头与 GET 相同、没有响应体；但 @PermitAll 只放行映射登记的 GET，
+        # 匿名 HEAD 被安全过滤器拦下（未登录的 CommonResult 只剩 JSON 响应头）
+        url, _ = self.assert_upload("a.png", PNG, "a.png")
+        path = url[len(env("E2E_BASE_URL")):]
+        _, get_headers, _ = download(url)
+        status, headers, body = request("HEAD", path, headers=bearer(_STATE["token"]), raw=True)
+        self.assertEqual((status, body), (200, b""))
+        names = ["Content-Type", "Content-Disposition", "X-Content-Type-Options"]
+        self.assertEqual([headers[name] for name in names], [get_headers[name] for name in names])
+        status, headers, body = request("HEAD", path, raw=True)
+        self.assertEqual((status, body, headers.get("Content-Disposition")), (200, b"", None))
+        self.assertTrue(headers["Content-Type"].startswith("application/json"), headers["Content-Type"])
 
     def test_same_path_serves_latest_content(self):
         # 同一天同目录同名：路径相同，记录各一条，下载取存储里最新的内容、文件名取最新的记录
