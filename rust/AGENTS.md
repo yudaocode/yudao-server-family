@@ -221,7 +221,7 @@ cargo test --workspace
 - 地区与 IP 已随批次 D 实现（第 1 节），只读 IPv4 的 v2 XDB，IPv6 的处理见第 14 节。
 - 已编入并在用的依赖：Cron（`croner`）、文件存储（`rusty-s3` + `reqwest`、`suppaftp`、`russh` + `russh-sftp`，均为默认编入的纯 Rust 实现）、Excel（`rust_xlsxwriter`、`calamine`）、邮件（`lettre`）；可选 feature 下的推送 MQ SDK（`rskafka`、`lapin`、`rocketmq-client-rust`，见第 11 节）。仍待定：浏览器 E2E 工具、MSRV。
 - WebSocket/SSE 的多实例发送器（Redis、Kafka、RabbitMQ、RocketMQ）已按第 11 节实现为可选 feature，默认构建与首发单节点仍只用进程内发送。验收为本地独立依赖上的两个 Rust 实例（见第 12 节）与 Java 消息类的离线报文对照；Java 与 Rust 实例共用同一总线的实机联调、TLS/SASL 的 Kafka、云上托管的 MQ 未验证。
-- 待登记（产品环境语义，未改）：用根 SQL 原样初始化 PostgreSQL 后，第一次经接口新建的租户取到 `system_tenant_seq` 的 167，种子里该编号已有「租户管理员」角色，创建租户报 1_002_002_001「已经存在名为【租户管理员】的角色」，直到序列越过 172（集成测试里已复现）；Java 同一脚本用同一序列（`@KeySequence`），按源码推断同样如此，未经 Java 服务实测。MySQL 不受影响。部署时可先把该序列推到已用的最大租户编号之后；是否修正根 SQL 由协调者决定，HTTP E2E（`e2e/rust/run.sh`）在 PostgreSQL 上是否受租户编号先后影响尚未复核。
+- 待登记（产品环境语义，未改）：用根 SQL 原样初始化 PostgreSQL 后，第一次经接口新建的租户取到 `system_tenant_seq` 的 167，种子里该编号已有「租户管理员」角色，创建租户报 1_002_002_001「已经存在名为【租户管理员】的角色」，直到序列越过 172（集成测试里已复现）；Java 同一脚本用同一序列（`@KeySequence`），按源码推断同样如此，未经 Java 服务实测。MySQL 不受影响。部署时可先把该序列推到已用的最大租户编号之后；是否修正根 SQL 由协调者决定。HTTP E2E 的 `e2e/rust/run.sh --db postgresql` 在导入脚本后同样把该序列推过已用的最大租户编号（集成测试见第 12 节），用例先后不再影响结果。
 - 社交登录已实现（见第 14 节差异），微信公众号 JS-SDK 签名、小程序手机号/小程序码/订阅消息/发货信息等微信 API 与 `send-subscribe-message` 测试接口不在首版范围。认证的 `register`（注册）与扫码登录接口不在首版范围。
 
 ## 14. 与 Java 的差异

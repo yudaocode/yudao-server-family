@@ -289,6 +289,23 @@ else
   DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
 fi
 log "$DB_VERSION 已就绪"
+# 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的
+# 「租户管理员」角色，用例经接口新建的租户落到这些编号上会报 1_002_002_001，结果随用例先后变化。把序列推到
+# system_tenant 与所有带 tenant_id 列的表里已用的最大编号（只前移），根 SQL 不改（见 rust/AGENTS.md 第 13 节）。
+if [[ "$DB_KIND" == postgresql ]]; then
+  db_query "DO \$\$ DECLARE t text; m bigint; used bigint; BEGIN
+    SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
+    FOR t IN SELECT DISTINCT CAST(table_name AS text) FROM information_schema.columns
+             WHERE table_schema = current_schema() AND column_name = 'tenant_id' LOOP
+      EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
+      used := GREATEST(used, m);
+    END LOOP;
+    IF (SELECT last_value FROM system_tenant_seq) <= used THEN
+      PERFORM setval('system_tenant_seq', used);
+    END IF;
+  END \$\$;" >/dev/null || fail "推进 system_tenant_seq 失败"
+  log "system_tenant_seq 已推到 $(db_query 'SELECT last_value FROM system_tenant_seq')，新建租户不落在种子记录的租户编号上"
+fi
 if [[ "$DB_KIND" == postgresql ]]; then
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 else
