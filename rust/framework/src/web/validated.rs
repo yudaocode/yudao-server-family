@@ -10,6 +10,7 @@ use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 use validator::{Validate, ValidationErrors, ValidationErrorsKind};
 
+use super::jackson::{self, Failure};
 use super::params::RequestParams;
 use crate::error::{Error, Result, global};
 
@@ -106,6 +107,20 @@ pub fn parse_json_body<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
         };
         let path = error.path().to_string();
         let message = error.inner().to_string();
+        // 选用 `web::jackson` 逐值绑定的字段已按 Jackson 判定，不再回退
+        if let Some(failure) = jackson::classify(&message) {
+            return Err(match failure {
+                Failure::InvalidFormat(value) => {
+                    Error::bad_request(format!("请求参数类型错误:{value}"))
+                }
+                Failure::MismatchedInput(suffix) => {
+                    Error::bad_request(format!("请求参数类型错误:{path}{suffix}"))
+                }
+                Failure::InputCoercion => {
+                    Error::internal(format!("JSON 数值超出 Java 类型范围：{path}"))
+                }
+            });
+        }
         // 按 Jackson 默认的标量转换修正出错的那个值后重试；修不了就按类型错误返回
         let coerced =
             node_at(&mut value, error.path()).and_then(|node| coerce_scalar(node, &message));

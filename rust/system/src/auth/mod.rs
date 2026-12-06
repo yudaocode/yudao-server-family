@@ -5,3 +5,4 @@ mod handler;
 mod service;
 
 pub(crate) use handler::admin_router;
+pub(crate) use service::AuthService;

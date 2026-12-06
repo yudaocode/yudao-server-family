@@ -2,11 +2,11 @@
 
 use chrono::NaiveDateTime;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    ActiveValue::{self, Set},
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
 };
 use yudao_framework::Result;
 use yudao_framework::db::not_deleted;
-use yudao_framework::security::user_type;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::ClientInfo;
 use yudao_framework::web::{PageParam, PageResult, paginate};
@@ -18,8 +18,13 @@ pub(crate) struct LoginLogCreate<'a> {
     pub log_type: i64,
     /// 未知用户时为 `None`，落库为 0（列默认值）
     pub user_id: Option<i64>,
+    /// 日志主体的用户类型（`yudao_framework::security::user_type`）：登录类为管理员，登出取令牌的用户类型。
+    pub user_type: i16,
     pub username: &'a str,
     pub result: i16,
+    /// 当前登录用户编号，写入 `creator`、`updater`（Java `DefaultDBFieldHandler#insertFill`）；没有登录用户时
+    /// 不写这两列，落库为列默认值（Java 插入时跳过 null 字段）。
+    pub operator: Option<String>,
 }
 
 /// 写一条登录日志，立即落库（Java 登录流程不在事务内，失败的登录也会留下日志）。
@@ -32,16 +37,23 @@ pub(crate) async fn create<C: ConnectionTrait>(
     log: LoginLogCreate<'_>,
 ) -> Result<()> {
     let created = yudao_framework::util::time::now();
+    let operator = |value: &Option<String>| {
+        value
+            .clone()
+            .map_or(ActiveValue::NotSet, |operator| Set(Some(operator)))
+    };
     let model = login_log::ActiveModel {
         log_type: Set(log.log_type),
         trace_id: Set(String::new()),
         user_id: Set(log.user_id.unwrap_or(0)),
-        user_type: Set(user_type::ADMIN),
+        user_type: Set(log.user_type),
         username: Set(truncate(log.username, 50)),
         result: Set(log.result),
         user_ip: Set(client.ip.clone()),
         user_agent: Set(truncate(&client.user_agent, 512)),
+        creator: operator(&log.operator),
         create_time: Set(created),
+        updater: operator(&log.operator),
         update_time: Set(created),
         tenant_id: Set(tenant.insert_id()?),
         ..Default::default()

@@ -5,6 +5,7 @@ use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
+use crate::util::str::trim_space_and_c0_controls;
 
 /// 查询字符串参数，对应 Java 方法参数上的 `@RequestParam`。
 ///
@@ -123,6 +124,21 @@ impl RequestParams {
             }
         }
         Ok(result)
+    }
+
+    /// 对应 `@RequestParam("name") List<String> name`：单个值按 `,` 拆分并逐段 `String#trim`（Spring
+    /// `StringToCollectionConverter`，空串得到空列表）；多个值逐个原样使用（`ArrayToCollectionConverter`）。
+    pub fn required_string_list(&self, name: &str) -> Result<Vec<String>> {
+        let values = self.all(name);
+        match values.as_slice() {
+            [] => Err(Error::missing_param(name)),
+            [""] => Ok(Vec::new()),
+            [single] => Ok(single
+                .split(',')
+                .map(|part| trim_space_and_c0_controls(part).to_owned())
+                .collect()),
+            _ => Ok(values.iter().map(|value| (*value).to_owned()).collect()),
+        }
     }
 
     /// 绑定到查询对象，对应 Spring 把查询参数绑定到 `@Valid` VO。

@@ -7,8 +7,8 @@
 
 use sea_orm::sea_query::{ColumnType, IntoValueTuple, ValueTuple};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityName, EntityTrait, Insert,
-    InsertMany, Iterable, PrimaryKeyToColumn, Statement, Value,
+    ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DbBackend, EntityName,
+    EntityTrait, Insert, InsertMany, Iterable, PrimaryKeyToColumn, Statement, Value,
 };
 
 use crate::error::{Error, Result};
@@ -64,6 +64,18 @@ where
         ValueTuple::One(Value::BigInt(Some(id))) => Ok(id),
         ValueTuple::One(Value::Int(Some(id))) => Ok(i64::from(id)),
         other => Err(Error::internal(format!("无法识别的主键：{other:?}"))),
+    }
+}
+
+/// 创建请求带来的主键，对应 Java `BeanUtils.toBean` 把请求的 `id` 同名复制进实体后单条 `insert`：
+/// - MySQL（`IdType.AUTO`）：非空时照写主键列，主键冲突按系统异常；为空由自增列生成。0 同样交给
+///   自增列（MySQL 默认对 0 自增，Java 再由 `Jdbc3KeyGenerator` 回填生成值），这里按未设置处理。
+/// - PostgreSQL（`IdType.INPUT` 加 `@KeySequence`）：MyBatis 的 `SelectKeyGenerator` 在插入前无条件用
+///   `<表名>_seq` 的下一个值覆盖主键，请求里的值不生效；这里返回未设置，由 [`insert`] 取序列。
+pub fn request_id(backend: DbBackend, id: Option<i64>) -> ActiveValue<i64> {
+    match id {
+        Some(id) if id != 0 && backend != DbBackend::Postgres => ActiveValue::Set(id),
+        _ => ActiveValue::NotSet,
     }
 }
 

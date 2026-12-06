@@ -23,6 +23,7 @@ pub(super) async fn create_dict_data<C: ConnectionTrait>(
     validate_dict_type_exists(db, &dict_type).await?;
     validate_dict_data_value_unique(db, None, &dict_type, &value).await?;
     let model = dict_data::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         sort: Set(req.sort.unwrap_or_default()),
         label: Set(req.label.unwrap_or_default()),
         value: Set(value),

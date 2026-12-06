@@ -4,16 +4,20 @@
 //! [`ApiLogWriter`]，server 注入；写入异步执行（Java `@Async`），失败只记日志。
 //!
 //! 请求体只旁路复制、不预读：处理器读到的字节流与未挂日志时完全相同（大小限制、读取错误都由处理器
-//! 自己的提取器处理），日志只复制 JSON 请求体的前 [`MAX_BODY_BYTES`] 字节。超过上限、读取失败或
-//! 处理器没有读请求体时，日志的 `body` 为 null。
+//! 自己的提取器处理），日志只复制 JSON 与 `application/x-www-form-urlencoded` 请求体的前
+//! [`MAX_BODY_BYTES`] 字节。JSON 记入 `body`；表单字段排在查询参数之后并入 `query`（Java
+//! `ServletUtils.getParamMap` 取 `getParameterMap`，POST 由容器解析表单，PUT/PATCH/DELETE 经 Spring
+//! `FormContentFilter` 合并）。超过上限、读取失败或处理器没有读请求体时，日志的 `body` 为 null、`query`
+//! 不含表单字段。查询参数与表单字段经同一份脱敏（[`SANITIZE_KEYS`] 与路由追加的字段，含方括号别名）。
 //!
 //! 与 Java 的差异（见 rust/DIFF.md）：
 //! - `operate_module`、`operate_name` 为空（Java 取 `@Tag`/`@Operation`）；`operate_type` 按 HTTP 方法推断，
 //!   路由用 [`with_operate_type`] 显式指定时（如导出 [`OPERATE_TYPE_EXPORT`]）取指定值。
 //! - 错误日志的异常类名、文件、方法、行号和堆栈取不到，写错误类型名和错误链。
-//! - 处理器之前就被拒绝的请求（未登录、无权限）没有读请求体，日志 `body` 为 null；Java
-//!   `CacheRequestBodyFilter` 先缓存了全部正文。
+//! - 处理器之前就被拒绝的请求（未登录、无权限）没有读请求体，日志 `body` 为 null、`query` 不含表单字段；
+//!   Java `CacheRequestBodyFilter` 先缓存了全部正文，表单参数在过滤器里就能取到。
 //! - 认证接口用 [`with_sanitize_keys`] 追加删除一次性验证码、社交授权码等字段，Java 原样记录。
+//! - [`SANITIZE_KEYS`] 多一个 `accessTokens`（令牌管理批量强制退出的参数），Java 原样记录。
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -41,7 +45,10 @@ const REQUEST_PARAMS_MAX: usize = 8000;
 const RESULT_MSG_MAX: usize = 512;
 
 /// 内置脱敏字段，对应 Java `ApiAccessLogFilter#SANITIZE_KEYS`：递归删除这些键。
-const SANITIZE_KEYS: [&str; 16] = [
+///
+/// 末尾的 `accessTokens` 是 Rust 追加的：`DELETE /system/oauth2-token/delete-list` 的令牌列表。放在日志入口
+/// 而不是路由的响应扩展里，认证层、租户校验提前返回时同样删除（路由层没有机会给响应打标记）。
+const SANITIZE_KEYS: [&str; 17] = [
     "password",
     "token",
     "accessToken",
@@ -58,6 +65,7 @@ const SANITIZE_KEYS: [&str; 16] = [
     "accessSecret",
     "privateKey",
     "privateKeyPassphrase",
+    "accessTokens",
 ];
 
 /// 响应扩展：本次请求的 `CommonResult` 的 `code` 与 `msg`，由 web 模块写入。
@@ -251,12 +259,16 @@ fn sanitize_extra(value: &mut Value, keys: &[&str]) {
     }
 }
 
-fn query_map(query: &str) -> Option<Value> {
-    if query.is_empty() {
+/// 日志的 `query`：查询参数在前、表单字段（处理器读到的 `application/x-www-form-urlencoded` 请求体）在后，
+/// 对应 Servlet `getParameterMap` 的顺序。两处都没有参数时为 `None`。
+fn param_map(query: &str, form: Option<&[u8]>) -> Option<Value> {
+    let form = form.unwrap_or_default();
+    if query.is_empty() && form.is_empty() {
         return None;
     }
     let mut map = Map::new();
-    for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+    for (key, value) in form_urlencoded::parse(query.as_bytes()).chain(form_urlencoded::parse(form))
+    {
         if is_sensitive_param(&key) {
             continue;
         }
@@ -267,6 +279,28 @@ fn query_map(query: &str) -> Option<Value> {
     let mut value = Value::Object(map);
     sanitize(&mut value);
     Some(value)
+}
+
+/// 日志要旁路复制的请求体。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyKind {
+    /// `application/json`：记入 `body`。
+    Json,
+    /// `application/x-www-form-urlencoded`：字段并入 `query`。
+    Form,
+}
+
+fn body_kind(headers: &axum::http::HeaderMap) -> Option<BodyKind> {
+    let content_type = headers.get(CONTENT_TYPE)?.to_str().ok()?;
+    if content_type
+        .to_ascii_lowercase()
+        .starts_with("application/json")
+    {
+        return Some(BodyKind::Json);
+    }
+    let mime = content_type.split(';').next().unwrap_or_default().trim();
+    mime.eq_ignore_ascii_case("application/x-www-form-urlencoded")
+        .then_some(BodyKind::Form)
 }
 
 fn body_json(body: &[u8]) -> Option<Value> {
@@ -310,13 +344,19 @@ fn tee(body: Body, capture: Capture) -> Body {
     Body::from_stream(stream)
 }
 
-fn captured_json(capture: Option<Capture>) -> Option<Value> {
+/// 旁路复制到的完整请求体；超过上限或读取出错时为 `None`，处理器没读时为空。
+fn captured_bytes(capture: Option<Capture>) -> Option<Vec<u8>> {
     let capture = capture?;
-    let captured = capture.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut captured = capture.lock().unwrap_or_else(PoisonError::into_inner);
     if captured.discarded {
         return None;
     }
-    body_json(&captured.bytes)
+    Some(std::mem::take(&mut captured.bytes))
+}
+
+#[cfg(test)]
+fn captured_json(capture: Option<Capture>) -> Option<Value> {
+    body_json(&captured_bytes(capture)?)
 }
 
 /// Java `StrUtil.maxLength`：超长时截到 `max - 3` 再加 `...`。
@@ -345,18 +385,14 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
     let begin = now();
     let started = Instant::now();
     let method = request.method().clone();
-    let query = query_map(request.uri().query().unwrap_or_default());
-    let is_json = request
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.to_ascii_lowercase().starts_with("application/json"));
+    let query_string = request.uri().query().unwrap_or_default().to_owned();
+    let kind = body_kind(request.headers());
     let (mut parts, body) = request.into_parts();
     let client =
         <ClientInfo as axum::extract::FromRequestParts<()>>::from_request_parts(&mut parts, &())
             .await
             .unwrap_or_default();
-    let (request, capture) = if is_json {
+    let (request, capture) = if kind.is_some() {
         let capture = Capture::default();
         let body = tee(body, capture.clone());
         (Request::from_parts(parts, body), Some(capture))
@@ -364,8 +400,14 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
         (Request::from_parts(parts, body), None)
     };
     let response = next.run(request).await;
-    let mut query = query;
-    let mut body = captured_json(capture);
+    let captured = captured_bytes(capture);
+    let (form, json) = match kind {
+        Some(BodyKind::Form) => (captured, None),
+        Some(BodyKind::Json) => (None, captured),
+        None => (None, None),
+    };
+    let mut query = param_map(&query_string, form.as_deref());
+    let mut body = json.as_deref().and_then(body_json);
     if let Some(AccessLogSanitizeKeys(keys)) = response.extensions().get().copied() {
         for value in [&mut query, &mut body].into_iter().flatten() {
             sanitize_extra(value, keys);
@@ -461,18 +503,24 @@ mod tests {
             json!({"username": "a", "password": "p", "nested": [{"token": "t", "x": 1}]});
         sanitize(&mut value);
         assert_eq!(value, json!({"username": "a", "nested": [{"x": 1}]}));
-        assert_eq!(query_map("id=1&id=2&password=x"), Some(json!({"id": "1"})));
+        assert_eq!(
+            param_map("id=1&id=2&password=x", None),
+            Some(json!({"id": "1"}))
+        );
     }
 
     /// 框架能按 `name` 取到的别名（`name[]`、`name[0]`）同样脱敏。
     #[test]
     fn sanitize_query_aliases() {
         assert_eq!(
-            query_map(
-                "password%5B%5D=p&refreshToken[]=r&token[0]=t&accessToken%5B1%5D%5B%5D=a&ids[]=1&username=u"
+            param_map(
+                "password%5B%5D=p&refreshToken[]=r&token[0]=t&accessToken%5B1%5D%5B%5D=a&accessTokens%5B%5D=b&ids[]=1&username=u",
+                None
             ),
             Some(json!({"ids[]": "1", "username": "u"}))
         );
+        assert!(is_sensitive_param("accessTokens"));
+        assert!(is_sensitive_param("accessTokens[0]"));
         assert!(is_sensitive_param("secret[]"));
         assert!(!is_sensitive_param("passwordx[]"));
         assert!(!is_sensitive_param("[password]"));
@@ -610,6 +658,118 @@ mod tests {
         let mut value = json!({"code": 1, "code[0]": 2, "list": [{"code": 3, "x": 4}], "codex": 5});
         sanitize_extra(&mut value, &["code"]);
         assert_eq!(value, json!({"list": [{"x": 4}], "codex": 5}));
+    }
+
+    /// 表单字段排在查询参数之后并入 `query`（同名取第一个），经同一份脱敏；没有参数时为 `None`。
+    #[test]
+    fn form_fields_join_query_and_are_sanitized() {
+        assert_eq!(
+            param_map(
+                "id=1",
+                Some(b"id=2&accessTokens=a&accessTokens%5B%5D=b&password=p&name=%E8%8A%8B+x")
+            ),
+            Some(json!({"id": "1", "name": "芋 x"}))
+        );
+        assert_eq!(param_map("", Some(b"")), None);
+        assert_eq!(param_map("", None), None);
+        let headers = |value: &str| {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(CONTENT_TYPE, value.parse().unwrap());
+            headers
+        };
+        assert_eq!(
+            body_kind(&headers("application/json;charset=UTF-8")),
+            Some(BodyKind::Json)
+        );
+        assert_eq!(
+            body_kind(&headers("Application/X-WWW-Form-Urlencoded; charset=UTF-8")),
+            Some(BodyKind::Form)
+        );
+        assert_eq!(body_kind(&headers("multipart/form-data; boundary=x")), None);
+        assert_eq!(body_kind(&axum::http::HeaderMap::new()), None);
+    }
+
+    async fn wait_for(collected: &Collected, count: usize) -> Vec<String> {
+        for _ in 0..50 {
+            if collected.0.lock().unwrap().len() >= count {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        collected.0.lock().unwrap().clone()
+    }
+
+    /// 凭据字段在日志入口删除：外层（如认证）在路由之前就拒绝、没有路由响应扩展时，查询串里的
+    /// `accessTokens` 及其别名同样不进日志；处理器读到的表单请求体里的凭据也不进日志。
+    #[tokio::test]
+    async fn credentials_are_dropped_at_log_entry() {
+        use axum::response::IntoResponse;
+        use axum::routing::delete;
+        use tower::ServiceExt;
+
+        const PLACEHOLDER: &str = "fixture-credential-placeholder";
+        let collected = Collected::default();
+        let state = ApiLog::new(collected.clone(), true, "test");
+        // 读表单请求体的处理器：DELETE 同样合并查询串与表单（`ServletParams`）
+        let app = Router::new()
+            .route(
+                "/admin-api/tokens/delete-list",
+                delete(
+                    |crate::web::ServletParams(params): crate::web::ServletParams| async move {
+                        params
+                            .required_string_list("accessTokens")
+                            .unwrap()
+                            .len()
+                            .to_string()
+                    },
+                ),
+            )
+            // 模拟认证层：带 `reject` 头的请求在路由之前返回 401
+            .layer(axum::middleware::from_fn(
+                |request: Request, next: Next| async move {
+                    if request.headers().contains_key("reject") {
+                        return axum::http::StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    next.run(request).await
+                },
+            ))
+            .layer(axum::middleware::from_fn_with_state(state, api_log));
+        let form = format!("accessTokens={PLACEHOLDER}&accessTokens%5B%5D={PLACEHOLDER}&keep=1");
+        for reject in [true, false] {
+            let mut request = Request::delete(format!(
+                "/admin-api/tokens/delete-list?accessTokens={PLACEHOLDER}&accessTokens[0]={PLACEHOLDER}&id=9"
+            ))
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form.clone()))
+            .unwrap();
+            if reject {
+                request
+                    .headers_mut()
+                    .insert("reject", axum::http::HeaderValue::from_static("1"));
+            }
+            let response = app.clone().oneshot(request).await.unwrap();
+            let expected = if reject {
+                axum::http::StatusCode::UNAUTHORIZED
+            } else {
+                axum::http::StatusCode::OK
+            };
+            assert_eq!(response.status(), expected);
+        }
+        let stored = wait_for(&collected, 2).await;
+        assert_eq!(stored.len(), 2, "{stored:?}");
+        for log in &stored {
+            assert!(!log.contains(PLACEHOLDER), "{log}");
+            assert!(log.contains(r#"\"id\":\"9\""#), "{log}");
+        }
+        // 处理器读了表单：非凭据字段并入 query；被拒绝的请求没有读请求体，不含表单字段
+        assert_eq!(
+            stored
+                .iter()
+                .filter(|log| log.contains(r#"\"keep\":\"1\""#))
+                .count(),
+            1,
+            "{stored:?}"
+        );
     }
 
     #[test]

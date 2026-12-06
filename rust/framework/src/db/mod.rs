@@ -8,7 +8,7 @@ mod schema;
 mod soft_delete;
 
 pub use dialect::{find_in_set, signed_id_select};
-pub use insert::{insert, insert_get_id, insert_many};
+pub use insert::{insert, insert_get_id, insert_many, request_id};
 pub use schema::{SchemaCheckError, TableColumns, check_columns};
 pub use soft_delete::{mark_deleted, not_deleted};
 

@@ -28,24 +28,48 @@ use crate::sms::code::{self as sms_code, scene};
 use crate::social::service as social;
 use crate::user;
 
-pub(super) struct AuthService<'a> {
+pub(crate) struct AuthService<'a> {
     ctx: &'a Ctx,
     tenant: TenantCtx,
     client: &'a ClientInfo,
+    /// 当前登录用户编号（Java `DefaultDBFieldHandler` 取 `SecurityFrameworkUtils.getLoginUserId()`）：
+    /// 写入登录日志的创建人、更新人与被删除令牌行的更新人。登录等免登录流程没有登录用户，为 `None`。
+    operator: Option<String>,
 }
 
 impl<'a> AuthService<'a> {
-    pub(super) fn new(ctx: &'a Ctx, tenant: TenantCtx, client: &'a ClientInfo) -> Self {
+    pub(crate) fn new(ctx: &'a Ctx, tenant: TenantCtx, client: &'a ClientInfo) -> Self {
         Self {
             ctx,
             tenant,
             client,
+            operator: None,
         }
     }
 
+    /// 带上当前登录用户：自己登出时是本人，令牌管理强制退出时是执行操作的管理员。
+    pub(crate) fn with_operator(mut self, operator: Option<String>) -> Self {
+        self.operator = operator;
+        self
+    }
+
+    /// 管理员的登录类日志（登录、短信登录、社交登录）。
     async fn log(
         &self,
         user_id: Option<i64>,
+        username: &str,
+        log_type: i64,
+        result: i16,
+    ) -> Result<()> {
+        self.log_as(user_id, user_type::ADMIN, username, log_type, result)
+            .await
+    }
+
+    /// Java `LoginLogServiceImpl#createLoginLog`：`user_type` 取日志主体的用户类型（登出时是令牌的用户类型）。
+    async fn log_as(
+        &self,
+        user_id: Option<i64>,
+        kind: i16,
         username: &str,
         log_type: i64,
         result: i16,
@@ -57,14 +81,19 @@ impl<'a> AuthService<'a> {
             LoginLogCreate {
                 log_type,
                 user_id,
+                user_type: kind,
                 username,
                 result,
+                operator: self.operator.clone(),
             },
         )
         .await?;
         if let Some(user_id) = user_id
             && result == login_result::SUCCESS
-            && log_type != login_log_type::LOGOUT_SELF
+            && !matches!(
+                log_type,
+                login_log_type::LOGOUT_SELF | login_log_type::LOGOUT_DELETE
+            )
         {
             user::repo::update_login(&self.ctx.db, &self.tenant, user_id, &self.client.ip).await?;
         }
@@ -328,10 +357,20 @@ impl<'a> AuthService<'a> {
         Ok(())
     }
 
-    /// Java `logout`：令牌不存在时什么都不做；存在时删除令牌并记录登出日志。
-    pub(super) async fn logout(&self, access_token: &str) -> Result<()> {
-        let Some(removed) =
-            token::remove_access_token(self.ctx, &self.tenant, access_token).await?
+    /// Java `logout(token, logType)` 与 `createLogoutLog`：令牌不存在时什么都不做；存在时删除令牌并按 `log_type`
+    /// 记录登出日志（自己登出 `LOGOUT_SELF`，令牌管理强制退出 `LOGOUT_DELETE`），不更新最后登录信息。
+    ///
+    /// 日志主体是被撤销令牌的用户编号与用户类型；用户名只对管理员令牌按编号查（会员令牌 Java 取
+    /// `MemberService#getMemberUserMobile`，Mini 没有会员模块，为 null，落库为列默认值空串）。
+    /// 创建人、更新人与访问令牌行的删除人取 [`Self::with_operator`] 给出的当前登录用户。
+    pub(crate) async fn logout(&self, access_token: &str, log_type: i64) -> Result<()> {
+        let Some(removed) = token::remove_access_token(
+            self.ctx,
+            &self.tenant,
+            access_token,
+            self.operator.as_deref(),
+        )
+        .await?
         else {
             return Ok(());
         };
@@ -343,10 +382,11 @@ impl<'a> AuthService<'a> {
         } else {
             String::new()
         };
-        self.log(
+        self.log_as(
             Some(removed.user_id),
+            removed.user_type,
             &username,
-            login_log_type::LOGOUT_SELF,
+            log_type,
             login_result::SUCCESS,
         )
         .await

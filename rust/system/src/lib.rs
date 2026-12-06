@@ -217,6 +217,7 @@ pub fn admin_router(ctx: Ctx) -> Router {
         .merge(mail::admin_router())
         .merge(sms::admin_router())
         .merge(social::admin_router())
+        .merge(oauth2::admin_router())
         .with_state(ctx)
 }
 

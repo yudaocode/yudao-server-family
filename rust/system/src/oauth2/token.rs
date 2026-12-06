@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 
 use chrono::NaiveDateTime;
 use redis::AsyncCommands;
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, TransactionTrait,
@@ -32,9 +33,10 @@ use yudao_framework::security::{LoginUser, user_type};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::util::json::JsonLong;
 use yudao_framework::util::time::{JsonDateTime, now};
+use yudao_framework::web::{PageParam, PageResult, paginate};
 use yudao_framework::{Error, Result};
 
-use super::client::valid_client;
+use super::client::{has_text, valid_client};
 use crate::Ctx;
 use crate::entity::{oauth2_access_token as access, oauth2_refresh_token as refresh};
 use crate::enums::common_status;
@@ -303,11 +305,15 @@ fn owned_scope(request: &TenantCtx, token_tenant: i64) -> Option<TenantCtx> {
 ///
 /// 锁序与签发、吊销一致（刷新令牌 → 访问令牌）：先锁住刷新令牌行，等并发的刷新签发提交，并挡住
 /// 之后的签发；再用加锁读取（当前读）取该组访问令牌，能看到刚提交的令牌。
+///
+/// 逐行按 Java `oauth2AccessTokenMapper.deleteById` 逻辑删除：MyBatis-Plus 3.5.18.1 的 `deleteById` 带更新填充，
+/// 同时写 `update_time` 与 `updater`（当前登录用户，没有时写 NULL，填充字段不按 null 跳过）。
 async fn remove_access_tokens_by_refresh_token<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     refresh_token: &str,
     current: Option<&access::Model>,
+    operator: Option<&str>,
 ) -> Result<Vec<String>> {
     select_refresh_token(db, tenant, refresh_token, true).await?;
     let mut tokens = access::Entity::find()
@@ -325,8 +331,14 @@ async fn remove_access_tokens_by_refresh_token<C: ConnectionTrait>(
         tokens.sort_by_key(|token| token.id);
     }
     let mut removed = Vec::new();
+    let deleted_at = now();
     for token in tokens {
         let rows = mark_deleted(access::Entity::update_many())
+            .col_expr(access::Column::UpdateTime, Expr::value(deleted_at))
+            .col_expr(
+                access::Column::Updater,
+                Expr::value(operator.map(str::to_owned)),
+            )
             .filter(access::Column::Id.eq(token.id))
             .filter(tenant.condition(access::Column::TenantId))
             .filter(not_deleted(access::Entity))
@@ -341,6 +353,9 @@ async fn remove_access_tokens_by_refresh_token<C: ConnectionTrait>(
 }
 
 /// 软删刷新令牌（租户内），返回是否由本次删除。
+///
+/// Java `deleteByRefreshToken` 是按条件的 `delete(wrapper)`：MyBatis-Plus 3.5.18.1 的条件逻辑删除只写
+/// `deleted = 1`，不做更新填充，所以这里不改 `update_time`、`updater`。
 async fn remove_refresh_token<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
@@ -388,7 +403,9 @@ pub(crate) async fn refresh_access_token(
     }
     if is_expired(refresh_token.expires_time) {
         let txn = ctx.db.begin().await?;
-        let mut removed = remove_access_tokens_by_refresh_token(&txn, &owned, token, None).await?;
+        // 刷新接口免登录，没有当前登录用户：删除的访问令牌行 `updater` 写 NULL（同 Java 填充）
+        let mut removed =
+            remove_access_tokens_by_refresh_token(&txn, &owned, token, None, None).await?;
         if remove_refresh_token(&txn, &owned, token).await? {
             removed.push(token.to_owned());
         }
@@ -475,10 +492,13 @@ pub(crate) async fn check_access_token(ctx: &Ctx, token: &str) -> Result<LoginUs
 ///
 /// 只处理属于请求租户的令牌（`tenant` 是请求租户）。令牌不存在、不属于请求租户，或已被并发的退出、
 /// 吊销删掉（本次没有删除任何行）时返回 `None`，调用方不记登出日志、也不清缓存。
+///
+/// `operator` 是当前登录用户编号，写入被删除访问令牌行的 `updater`（自己登出是本人，强制退出是管理员）。
 pub(crate) async fn remove_access_token(
     ctx: &Ctx,
     tenant: &TenantCtx,
     token: &str,
+    operator: Option<&str>,
 ) -> Result<Option<access::Model>> {
     let Some(found) = select_access_token(&ctx.db, &GLOBAL_LOOKUP, token).await? else {
         return Ok(None);
@@ -492,9 +512,14 @@ pub(crate) async fn remove_access_token(
         return Ok(None);
     };
     let txn = ctx.db.begin().await?;
-    let mut removed =
-        remove_access_tokens_by_refresh_token(&txn, &owned, &found.refresh_token, Some(&found))
-            .await?;
+    let mut removed = remove_access_tokens_by_refresh_token(
+        &txn,
+        &owned,
+        &found.refresh_token,
+        Some(&found),
+        operator,
+    )
+    .await?;
     let refresh_removed = remove_refresh_token(&txn, &owned, &found.refresh_token).await?;
     if removed.is_empty() && !refresh_removed {
         txn.rollback().await?;
@@ -504,6 +529,32 @@ pub(crate) async fn remove_access_token(
     removed.push(found.refresh_token.clone());
     redis_delete(ctx, &removed).await;
     Ok(Some(found))
+}
+
+/// Java `getAccessTokenPage`（`OAuth2AccessTokenMapper#selectPage`）：请求租户内未过期的访问令牌，
+/// `user_id =`、`user_type =`、`client_id LIKE`（有非空白字符时），`ORDER BY id DESC`。
+pub(crate) async fn get_access_token_page<C: ConnectionTrait>(
+    db: &C,
+    tenant: &TenantCtx,
+    page: PageParam,
+    user_id: Option<i64>,
+    kind: Option<i32>,
+    client_id: Option<&str>,
+) -> Result<PageResult<access::Model>> {
+    let mut select = access::Entity::find()
+        .filter(tenant.condition(access::Column::TenantId))
+        .filter(not_deleted(access::Entity))
+        .filter(access::Column::ExpiresTime.gt(now()));
+    if let Some(user_id) = user_id {
+        select = select.filter(access::Column::UserId.eq(user_id));
+    }
+    if let Some(kind) = kind {
+        select = select.filter(access::Column::UserType.eq(kind));
+    }
+    if let Some(client_id) = client_id.filter(|value| has_text(value)) {
+        select = select.filter(access::Column::ClientId.contains(client_id));
+    }
+    paginate(select.order_by_desc(access::Column::Id), db, page).await
 }
 
 /// Java `removeAdminUserTokens`：在调用方事务内软删用户的全部令牌，返回提交后要清理的 Redis 令牌。

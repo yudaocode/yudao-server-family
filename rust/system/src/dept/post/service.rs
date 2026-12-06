@@ -21,6 +21,7 @@ pub(super) async fn create_post<C: ConnectionTrait>(
 ) -> Result<i64> {
     validate_post_for_create_or_update(db, tenant, None, &req).await?;
     let model = post::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         name: ActiveValue::Set(req.name.unwrap_or_default()),
         code: ActiveValue::Set(req.code.unwrap_or_default()),
         sort: ActiveValue::Set(req.sort.unwrap_or_default()),

@@ -29,6 +29,7 @@ pub(super) async fn create_dict_type<C: ConnectionTrait>(
     validate_dict_type_name_unique(db, None, &name).await?;
     validate_dict_type_unique(db, None, &kind).await?;
     let model = dict_type::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         name: Set(name),
         r#type: Set(kind),
         status: Set(req.status.unwrap_or_default() as i16),

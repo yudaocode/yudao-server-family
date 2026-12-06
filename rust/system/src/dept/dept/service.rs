@@ -35,6 +35,7 @@ pub(crate) async fn create_dept<C: ConnectionTrait>(
     let name = req.name.clone().unwrap_or_default();
     validate_dept_name_unique(db, tenant, scope, None, parent_id, &name).await?;
     let model = dept::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         name: Set(name),
         parent_id: Set(parent_id),
         sort: Set(req.sort.unwrap_or_default()),

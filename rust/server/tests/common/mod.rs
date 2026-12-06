@@ -624,7 +624,48 @@ impl Fixture {
         .iter()
         .map(|row| row.try_get::<i64>("", "id").unwrap())
         .collect();
-        for tenant_id in tenants {
+        Self::cleanup_tenant_rows(db, &tenants).await;
+        execute(
+            db,
+            "DELETE FROM system_tenant WHERE name LIKE ?",
+            vec![pattern.into()],
+        )
+        .await;
+    }
+
+    /// 只删除给定编号、且名称属于本 fixture 的租户及其下的数据，不按名称前缀扫描其它租户。
+    pub async fn cleanup_tenants(&self, db: &DatabaseConnection, tenant_ids: &[i64]) {
+        let mut owned = Vec::new();
+        for &tenant_id in tenant_ids {
+            let name = query(
+                db,
+                "SELECT name FROM system_tenant WHERE id = ?",
+                vec![tenant_id.into()],
+            )
+            .await
+            .first()
+            .map(|row| row.try_get::<String>("", "name").unwrap());
+            if let Some(name) = name {
+                assert!(
+                    name.starts_with(&format!("{}-", self.tag)),
+                    "租户 {tenant_id} 不属于本 fixture：{name}"
+                );
+                owned.push(tenant_id);
+            }
+        }
+        Self::cleanup_tenant_rows(db, &owned).await;
+        for tenant_id in owned {
+            execute(
+                db,
+                "DELETE FROM system_tenant WHERE id = ?",
+                vec![tenant_id.into()],
+            )
+            .await;
+        }
+    }
+
+    async fn cleanup_tenant_rows(db: &DatabaseConnection, tenants: &[i64]) {
+        for &tenant_id in tenants {
             for table in [
                 "system_users",
                 "system_role",
@@ -653,11 +694,5 @@ impl Fixture {
                 .await;
             }
         }
-        execute(
-            db,
-            "DELETE FROM system_tenant WHERE name LIKE ?",
-            vec![pattern.into()],
-        )
-        .await;
     }
 }

@@ -13,6 +13,7 @@ use super::dto::{
 };
 use super::service::AuthService;
 use crate::Ctx;
+use crate::enums::login_log_type;
 
 /// 认证接口的访问、错误日志另外删除的字段：短信验证码、社交授权码与 state（Java 原样记录）。
 const AUTH_LOG_SANITIZE_KEYS: &[&str] = &["code", "socialCode", "state", "socialState"];
@@ -73,13 +74,16 @@ async fn logout(
     State(ctx): State<Ctx>,
     tenant: TenantContext,
     client: ClientInfo,
+    user: Option<axum::Extension<LoginUser>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<CommonResult<bool>> {
     if let Some(token) = bearer_token(&headers, &uri).filter(|token| !token.trim().is_empty()) {
         let tenant = tenant.scope()?;
+        // 令牌有效时认证层已带上登录用户（即本人），作为登出日志的创建人与令牌行的删除人
         AuthService::new(&ctx, tenant, &client)
-            .logout(&token)
+            .with_operator(user.map(|axum::Extension(user)| user.id.to_string()))
+            .logout(&token, login_log_type::LOGOUT_SELF)
             .await?;
     }
     Ok(CommonResult::success(Some(true)))

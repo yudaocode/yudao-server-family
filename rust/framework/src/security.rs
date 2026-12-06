@@ -5,7 +5,8 @@
 //! 1. [`authenticate`]（全局）：解析 `tenant-id` 请求头和访问令牌，令牌无效时按匿名处理；
 //! 2. [`Access`] 的登录要求：受保护路由未登录返回 401；
 //! 3. [`Access`] 的租户校验：越权访问其它租户返回 403，未传租户返回 400，租户无效按业务错误返回；
-//! 4. [`permission`]：缺少权限返回 403。
+//! 4. [`permission`]：缺少权限返回 403（在参数绑定之前）；按 Java 先绑定参数再判权限的接口在 handler 里
+//!    取完参数后调用 [`Authorize::has_permission`]。
 //!
 //! 令牌校验、权限判定、租户校验由 system 实现 [`SecurityBackend`]，server 注入。
 
@@ -360,34 +361,99 @@ pub fn any_permission<S: Clone + Send + Sync + 'static>(
 }
 
 async fn check_permissions(codes: &[&'static str], request: Request, next: Next) -> Response {
-    let (Some(user), Some(security)) = (
-        request.extensions().get::<LoginUser>().cloned(),
-        request.extensions().get::<Security>().cloned(),
-    ) else {
+    let Some(user) = request.extensions().get::<LoginUser>().cloned() else {
         return Error::service(global::UNAUTHORIZED).into_response();
     };
-    // 跨租户访问：已在 visit_tenant 校验过 system:tenant:visit，按 Java skipPermissionCheck 放行
-    if user
-        .visit_tenant_id
-        .is_some_and(|visit| visit != user.tenant_id)
-    {
-        return next.run(request).await;
-    }
+    let security = request.extensions().get::<Security>().cloned();
     let tenant_id = request
         .extensions()
         .get::<TenantContext>()
         .and_then(|context| context.tenant_id);
-    match security
-        .0
-        .has_any_permissions(&user, tenant_id, codes)
-        .await
+    match authorize(
+        &user,
+        tenant_id,
+        security.as_ref(),
+        codes,
+        request.uri().path(),
+    )
+    .await
     {
-        Ok(true) => next.run(request).await,
-        Ok(false) => {
-            tracing::warn!(user_id = user.id, path = %request.uri().path(), "没有该操作权限");
-            Error::service(global::FORBIDDEN).into_response()
-        }
+        Ok(()) => next.run(request).await,
         Err(error) => error.into_response(),
+    }
+}
+
+/// 权限码判定，[`permission`] 与 [`Authorize`] 共用：没有安全后端按未登录处理；跨租户访问时已在
+/// [`visit_tenant`] 校验过 `system:tenant:visit`，按 Java `skipPermissionCheck` 放行。
+async fn authorize(
+    user: &LoginUser,
+    tenant_id: Option<i64>,
+    security: Option<&Security>,
+    codes: &[&str],
+    path: &str,
+) -> Result<()> {
+    let Some(security) = security else {
+        return Err(Error::service(global::UNAUTHORIZED));
+    };
+    if user
+        .visit_tenant_id
+        .is_some_and(|visit| visit != user.tenant_id)
+    {
+        return Ok(());
+    }
+    if security
+        .0
+        .has_any_permissions(user, tenant_id, codes)
+        .await?
+    {
+        return Ok(());
+    }
+    tracing::warn!(user_id = user.id, path, "没有该操作权限");
+    Err(Error::service(global::FORBIDDEN))
+}
+
+/// 在 handler 里、参数绑定与校验之后判定权限码，对应 Java `@PreAuthorize("@ss.hasPermission(...)")` 的实际顺序：
+/// Spring MVC 先解析并校验方法参数（`@RequestParam` 缺失或类型错误、`@Valid` 失败都在这一步报 400），
+/// 再由方法拦截器判权限（403）。登录与租户仍由 [`Access::apply`] 在路由之前校验（Java 的过滤器链）。
+///
+/// [`permission`] 路由层在参数绑定之前判定，无权限时先报 403；新接口按 Java 顺序时改用本提取器，
+/// 在 handler 取完参数（请求体经 `ValidatedJson` 提取时已校验）之后调用 [`Authorize::has_permission`]。
+#[derive(Clone)]
+pub struct Authorize {
+    user: LoginUser,
+    tenant_id: Option<i64>,
+    security: Option<Security>,
+    path: String,
+}
+
+impl Authorize {
+    /// 对应 `@ss.hasPermission('code')`：没有权限时返回 403。
+    pub async fn has_permission(&self, code: &str) -> Result<()> {
+        authorize(
+            &self.user,
+            self.tenant_id,
+            self.security.as_ref(),
+            &[code],
+            &self.path,
+        )
+        .await
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Authorize {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let user = LoginUser::from_request_parts(parts, state).await?;
+        Ok(Self {
+            user,
+            tenant_id: parts
+                .extensions
+                .get::<TenantContext>()
+                .and_then(|context| context.tenant_id),
+            security: parts.extensions.get::<Security>().cloned(),
+            path: parts.uri.path().to_owned(),
+        })
     }
 }
 

@@ -3,6 +3,7 @@
 //! Axum 的类型只出现在本模块和各业务 crate 的 `handler.rs`。
 
 mod client;
+pub mod jackson;
 mod page;
 mod params;
 mod response;
