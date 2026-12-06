@@ -120,6 +120,18 @@ var boundCases = []struct{ raw, chars, bytes string }{
 	{"ab中文", "ab中文", "ab中文"},
 	{"abcd中", "abcd", "abcd中"},
 	{"abcde中", "abcd", "abcde中"},
+	// 多字节字符恰好写满列宽、超出部分只有空白
+	{"中文  ", "中文 ", "中文"},
+	{"中文\t\n", "中文\t", "中文"},
+	// U+1680、U+FEFF 不是 MySQL 认的空白
+	{"abc\u1680", "abc\u1680", "abc\u1680"},
+	{"abcdef\u1680", "abcd", "abcdef\u1680"},
+	{"abc\ufeff", "abc\ufeff", "abc\ufeff"},
+	{"abcdef \ufeff", "abcd", "abcdef\ufeff"},
+	// 无效 UTF-8：原值与有界副本在 MySQL 上同样被拒（Incorrect string value）
+	{"ab\xff", "ab\xff", "ab\xff"},
+	{"abc   \xff", "abc\xff", "abc   \xff"},
+	{"abcdef\xff", "abcd", "abcdef\xff"},
 }
 
 // TestBoundKeepsMySQLOutcome 有界副本与原值在 MySQL 上的写入结果相同（写入的值相同，或者同样超宽被拒）。

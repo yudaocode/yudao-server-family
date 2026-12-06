@@ -1,6 +1,10 @@
 package apilog
 
-import "strings"
+import (
+	pathpkg "path"
+	"slices"
+	"strings"
+)
 
 //go:generate go run gen_routes.go -java ${YUDAO_JAVA_ROOT}
 
@@ -45,18 +49,46 @@ func LookupRoute(method, ginPattern string) (Route, bool) {
 	return route, ok
 }
 
-// FamilySanitizeKeys 按 HTTP 方法与 Gin 路由模式取 familySanitizeKeys 的副本（没有时为 nil）。过滤器阶段结束、
-// 还没有匹配处理器（没有 LookupRoute 的结果）时，日志按它脱敏，模块、操作名与 @ApiAccessLog 配置仍然不带。
-func FamilySanitizeKeys(method, ginPattern string) []string {
-	if ginPattern == "" {
+// FamilySanitizeKeys 取 familySanitizeKeys 的副本（没有时为 nil）。过滤器阶段结束、还没有匹配处理器（没有
+// LookupRoute 的结果）时，日志按它脱敏，模块、操作名与 @ApiAccessLog 配置仍然不带：
+//   - 匹配到路由（ginPattern 非空）：按 HTTP 方法与路由模式取；
+//   - 没有匹配到路由（404、405，包括 Go 没有登记的 /app-api/infra/file/create）：按规整后的请求路径（path.Clean）
+//     与规则里的路径逐个比较，不看方法，取所有同路径规则的键。只用于多删参数，不当作处理器元数据。
+func FamilySanitizeKeys(method, ginPattern, requestPath string) []string {
+	if ginPattern != "" {
+		extra := familySanitizeKeys[routeKey(method, ginPattern)]
+		if len(extra) == 0 {
+			return nil
+		}
+		return append([]string(nil), extra...)
+	}
+	if requestPath == "" {
 		return nil
 	}
-	extra := familySanitizeKeys[routeKey(method, ginPattern)]
-	if len(extra) == 0 {
-		return nil
+	requestPath = pathpkg.Clean(requestPath)
+	var keys []string
+	for _, rule := range sortedFamilyRules {
+		if rule.path == requestPath && !slices.Contains(keys, rule.key) {
+			keys = append(keys, rule.key)
+		}
 	}
-	return append([]string(nil), extra...)
+	return keys
 }
+
+// sortedFamilyRules familySanitizeKeys 展开成（路径, 键）并排序，未匹配路由时按路径查找，结果顺序固定。
+var sortedFamilyRules = func() []struct{ path, key string } {
+	var rules []struct{ path, key string }
+	for route, keys := range familySanitizeKeys {
+		_, path, _ := strings.Cut(route, " ")
+		for _, key := range keys {
+			rules = append(rules, struct{ path, key string }{path, key})
+		}
+	}
+	slices.SortFunc(rules, func(a, b struct{ path, key string }) int {
+		return strings.Compare(a.path+" "+a.key, b.path+" "+b.key)
+	})
+	return rules
+}()
 
 // routeKey 路由表的键。HEAD 由 GET 映射处理（Spring 没有单独的 HEAD 映射），元数据按 GET 查；
 // operate_type 仍按实际请求方法推断（OperateTypeOf，HEAD 为 OTHER）。

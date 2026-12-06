@@ -251,7 +251,8 @@ func TestAccessLogRequestParamsAndAnnotations(t *testing.T) {
 }
 
 // TestFamilySanitizeKeysOnFilterExit 参数配置写入的 value、文件登记的 url 在过滤器提前结束（未登录 401、越权租户
-// 403、认证时系统异常）时同样不进访问日志与错误日志；这些请求仍然没有模块、操作名与操作类型（与 Java 一致）。
+// 403、认证时系统异常）与没有匹配到路由（Go 没有登记的 App 文件登记、405、结尾多 `/` 的 404）时同样不进访问日志与
+// 错误日志；这些请求仍然没有模块、操作名与操作类型（与 Java 一致）。
 func TestFamilySanitizeKeysOnFilterExit(t *testing.T) {
 	const config = `{"key":"k","value":"secret-value","visible":false}`
 	const file = `{"path":"a.txt","url":"https://u:p@example.invalid/a.txt?sig=secret-url"}`
@@ -270,6 +271,10 @@ func TestFamilySanitizeKeysOnFilterExit(t *testing.T) {
 		serveBody(router, "POST", "/admin-api/infra/config/create", with(map[string]string{"Authorization": "Bearer admin", "tenant-id": "9"}), config)
 		serveBody(router, "POST", "/admin-api/infra/file/create", with(map[string]string{"tenant-id": "1"}), file)
 		serveBody(router, "POST", "/admin-api/infra/config/create", with(map[string]string{"Authorization": "Bearer admin", "tenant-id": "1"}), config)
+		serveBody(router, "POST", "/app-api/infra/file/create", with(map[string]string{"tenant-id": "1"}), file)
+		serveBody(router, "POST", "/app-api/infra/file/create", with(map[string]string{"Authorization": "Bearer admin", "tenant-id": "1"}), file)
+		serveBody(router, "PUT", "/admin-api/infra/config/create", with(map[string]string{"Authorization": "Bearer admin", "tenant-id": "1"}), config)
+		serveBody(router, "POST", "/admin-api/infra/config/create/", with(map[string]string{"Authorization": "Bearer admin", "tenant-id": "1"}), config)
 	})
 	failing := &memoryLogs{}
 	dispatcher := apilog.NewDispatcher(failing)
@@ -279,7 +284,7 @@ func TestFamilySanitizeKeysOnFilterExit(t *testing.T) {
 		with(map[string]string{"Authorization": "Bearer admin", "tenant-id": "1"}), config)
 	dispatcher.Close(context.Background())
 
-	if len(logs.access) != 4 || len(failing.access) != 1 || len(failing.errors) != 1 {
+	if len(logs.access) != 8 || len(failing.access) != 1 || len(failing.errors) != 1 {
 		t.Fatalf("访问日志 %d+%d 条，错误日志 %d 条", len(logs.access), len(failing.access), len(failing.errors))
 	}
 	handled := 0
@@ -298,8 +303,13 @@ func TestFamilySanitizeKeysOnFilterExit(t *testing.T) {
 	if params := failing.errors[0].RequestParams; strings.Contains(params, "secret") || !strings.Contains(params, `\"key\":\"k\"`) {
 		t.Errorf("认证系统异常的错误日志: %s", params)
 	}
-	if keys := apilog.FamilySanitizeKeys("POST", ""); keys != nil {
-		t.Errorf("未匹配路由不应有多删的键: %v", keys)
+	for _, path := range []string{"", "/admin-api/infra/config/get", "/admin-api/infra/config"} {
+		if keys := apilog.FamilySanitizeKeys("POST", "", path); keys != nil {
+			t.Errorf("%q 不在规则里，不应有多删的键: %v", path, keys)
+		}
+	}
+	if keys := apilog.FamilySanitizeKeys("GET", "", "/admin-api//infra/config/update"); len(keys) != 1 || keys[0] != "value" {
+		t.Errorf("未匹配路由按规整后的路径取键: %v", keys)
 	}
 }
 

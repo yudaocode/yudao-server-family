@@ -183,20 +183,27 @@ class AccessLogTest(unittest.TestCase):
             self.assertEqual(select_hex("infra_api_access_log", ["id"], f"user_agent = {sql_string(agent)}"), [])
 
     def test_family_keys_dropped_before_handler(self):
-        # 有意多删的键（参数配置的 value、文件登记的 url）在认证失败等过滤器提前结束时同样不记，这些行没有处理器信息
+        # 有意多删的键（参数配置的 value、文件登记的 url）在认证失败等过滤器提前结束、没有匹配到路由（Go 没有登记的
+        # App 文件登记、405）时同样不记，这些行没有处理器信息
         marker = "e2e-apilog-secret-" + tag()
         config = {"category": "e2e", "name": "e2e", "key": "e2e.apilog." + tag(), "value": marker, "visible": False}
         record = {"configId": 1, "path": f"e2e/apilog-{tag()}/a.png", "name": "a.png", "size": 3,
                   "url": f"http://cdn.example/a.png?sig={marker}"}
+        root = bearer(root_token(), self.tenant)
+        invalid_token = {"Authorization": "Bearer e2e-invalid-" + tag()}
         cases = (
-            ("/admin-api/infra/config/create", {"Authorization": "Bearer e2e-invalid-" + tag()}, config, UNAUTHORIZED, None),
-            ("/admin-api/infra/file/create", {}, record, UNAUTHORIZED, None),
-            ("/admin-api/infra/file/create", bearer(root_token(), self.tenant), record, None, "管理后台 - 文件存储"),
+            ("POST", "/admin-api/infra/config/create", invalid_token, config, UNAUTHORIZED, None),
+            ("PUT", "/admin-api/infra/config/update", invalid_token, {**config, "id": 1}, UNAUTHORIZED, None),
+            ("PUT", "/admin-api/infra/config/create", root, config,
+             error(405, "请求方法不正确:Request method 'PUT' is not supported"), None),
+            ("POST", "/admin-api/infra/file/create", {}, record, UNAUTHORIZED, None),
+            ("POST", "/app-api/infra/file/create", {}, record, UNAUTHORIZED, None),
+            ("POST", "/admin-api/infra/file/create", root, record, None, "管理后台 - 文件存储"),
         )
-        for path, headers, body, want, module in cases:
-            with self.subTest(path=path, headers=sorted(headers)):
+        for method, path, headers, body, want, module in cases:
+            with self.subTest(method=method, path=path, headers=sorted(headers)):
                 agent = ua_marker()
-                out = request("POST", path, headers={**tenant_headers(self.tenant), **headers, "User-Agent": agent}, body=body)
+                out = request(method, path, headers={**tenant_headers(self.tenant), **headers, "User-Agent": agent}, body=body)
                 if want is None:
                     self.assertEqual(out["code"], 0, out)
                 else:

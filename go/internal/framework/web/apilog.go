@@ -167,13 +167,13 @@ func submitAccessLog(c *gin.Context, state *apiLogState, begin time.Time, params
 }
 
 // logSanitizeKeys 日志请求参数在默认敏感键之外再删的键：匹配到处理器后用其 @ApiAccessLog(sanitizeKeys)（已合入
-// 有意多删的键）；过滤器阶段提前结束（认证失败、租户校验等，还没有处理器）时只按路由模式取有意多删的键，
-// 与处理器的元数据各自独立。
+// 有意多删的键）；过滤器阶段提前结束（认证失败、租户校验等，还没有处理器）或没有匹配到路由（404、405）时只取
+// 有意多删的键（apilog.FamilySanitizeKeys），与处理器的元数据各自独立。
 func logSanitizeKeys(c *gin.Context, state *apiLogState) []string {
 	if state.route != nil {
 		return state.route.SanitizeKeys
 	}
-	return apilog.FamilySanitizeKeys(c.Request.Method, c.FullPath())
+	return apilog.FamilySanitizeKeys(c.Request.Method, c.FullPath(), c.Request.URL.Path)
 }
 
 // requestURI HttpServletRequest#getRequestURI：请求行里的路径，不含查询串、不解码。
