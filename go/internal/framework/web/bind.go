@@ -21,6 +21,7 @@ import (
 	"github.com/go-playground/validator/v10"
 
 	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/javajson"
 )
 
 // maxBodyBytes 请求体上限（家族自定，Java 没有对应的 JSON 体积限制，见 go/AGENTS.md「与 Java 的差异」），
@@ -114,8 +115,8 @@ func DecodeJSON(body []byte, dst any) error {
 		if err != nil {
 			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
 		}
-		var value any
-		if err := decoder.Decode(&value); err != nil {
+		var raw json.RawMessage
+		if err := decoder.Decode(&raw); err != nil {
 			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
 		}
 		name, _ := key.(string)
@@ -124,6 +125,18 @@ func DecodeJSON(body []byte, dst any) error {
 			continue
 		}
 		field := target.Elem().Field(index)
+		if field.Type() == javaMapType {
+			if err := assignJavaMap(field, raw, name); err != nil {
+				return err
+			}
+			continue
+		}
+		var value any
+		member := json.NewDecoder(bytes.NewReader(raw))
+		member.UseNumber()
+		if err := member.Decode(&value); err != nil {
+			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
+		}
 		if field.Kind() == reflect.Slice {
 			hadNull, err := assignSlice(field, value, name)
 			if err != nil {
@@ -190,7 +203,7 @@ func assign(field reflect.Value, value any, path string) error {
 		if field.Kind() == reflect.Map {
 			object, ok := value.(map[string]any)
 			if !ok {
-				return exception.TypeMismatch(path)
+				return mapMismatch(value, path)
 			}
 			field.Set(reflect.ValueOf(object))
 			return nil
@@ -227,6 +240,52 @@ func assign(field reflect.Value, value any, path string) error {
 		field.Set(reflect.Zero(field.Type()))
 	}
 	return nil
+}
+
+// javaMapType 按 Jackson 读成 LinkedHashMap 的 `Map<String, Object>` 字段（保留键的顺序与值的 Java 类型）。
+var javaMapType = reflect.TypeOf(javajson.Value{})
+
+// assignJavaMap `Map<String, Object>` 字段：null 为 null，对象按 javajson 读取，其它见 mapMismatch。
+func assignJavaMap(field reflect.Value, raw json.RawMessage, path string) error {
+	if len(raw) == 0 || raw[0] != '{' { // Decoder 给出的 RawMessage 不带前后空白
+		if string(raw) == "null" {
+			field.Set(reflect.Zero(field.Type()))
+			return nil
+		}
+		var value any
+		member := json.NewDecoder(bytes.NewReader(raw))
+		member.UseNumber()
+		if err := member.Decode(&value); err != nil {
+			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
+		}
+		return mapMismatch(value, path)
+	}
+	value, err := javajson.Parse(raw, 1)
+	if err != nil {
+		return fmt.Errorf("解析 JSON 请求体字段 %s 失败: %w", path, err)
+	}
+	field.Set(reflect.ValueOf(value))
+	return nil
+}
+
+// mapMismatch Map 字段收到对象以外的值（Jackson 2.21.4 MapDeserializer 实跑，见 output/go/notify-probe）：
+// 空串与只含不大于 U+0020 字符的字符串按空串强制转换失败（InvalidFormatException，原值为空串），报
+// 「请求参数类型错误:」；其它字符串、数字、布尔、数组报「请求参数类型错误:字段」。
+func mapMismatch(value any, path string) error {
+	if text, ok := value.(string); ok && jacksonBlank(text) {
+		return exception.Of(exception.BadRequest.Code, "请求参数类型错误:")
+	}
+	return exception.TypeMismatch(path)
+}
+
+// jacksonBlank StdDeserializer#_isBlank：每个字符都不大于 U+0020（含空串）。
+func jacksonBlank(text string) bool {
+	for _, r := range text {
+		if r > 0x20 {
+			return false
+		}
+	}
+	return true
 }
 
 // assignScalar 返回 isNull=true 表示按 Jackson 规则得到 null（例如数值字段收到空串或 "null"）。

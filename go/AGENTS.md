@@ -71,6 +71,7 @@ internal/system/permission/
 - 校验失败的响应按根规范第 4 节：HTTP 200，`code` 为 400，`msg` 是「请求参数不正确:」加首个字段的文案。文案取自 Java VO 的注解，和 DTO 写在一起。多个字段同时违规时，按 DTO 的字段声明顺序取第一个。
 - JSON 请求体按固定 Java DTO 的字段类型做 Jackson 默认的标量转换（固定基线用 Jackson 2.21.4），不对非字符串目标一律把 `""` 转成 null：
   - 已核对的空串情形：`String` 字段的 `""` 原样保留；`Long` 字段的 `""` 视为 null（`UserSaveReqVO.deptId`，Vue3 表单会提交 `deptId: ''`）；`Set<Long>` 字段的 `""` 报「请求参数类型错误」，不转 null（`UserSaveReqVO.postIds`）；`byte[]`、`char[]` 得到空数组；`Object` 保留空串，所以 `NotifyTemplateSendReqVO.templateParams`、`FileConfigSaveReqVO.config`（`Map<String, Object>`）里的 `""` 值原样保留。
+  - `Map<String, Object>` 字段本身（Jackson 2.21.4 实跑，`output/go/notify-probe`，`web` 的 `TestDecodeMapFieldsMatchJackson`）：`null` 为 null；空串和只含不大于 U+0020 字符的字符串报「请求参数类型错误:」（冒号后为空，`InvalidFormatException` 的原值是空串）；其它字符串、数字、布尔、数组报「请求参数类型错误:字段」。需要键顺序与值的 Java 类型时（站内信等模板参数），字段用 `javajson.Value`：按 LinkedHashMap 读取（重复的键位置不变、取最后的值；整数按大小为 Integer、Long、BigInteger，小数为 Double），`JavaString` 是 Java `toString`，`JSON` 按 yudao ObjectMapper 写回（Long 在 ±(2^53-1) 开区间外写成字符串，非有限 Double 写成字符串）。
   - 其它类型不按「集合、数组、对象」这类大类统一推断，按固定 Java 的实际 DTO 字段和反序列化器逐个对照。
   - 数字和布尔与字符串互转按 Jackson 默认：`String` 字段收到数字或布尔转成字符串，数值、布尔字段收到对应的字符串转成该类型。
   - 不照搬 Rust `parse_json_body` 对可空集合的放宽（Rust「与 Java 的差异」）。
@@ -282,7 +283,7 @@ P1-B（参数配置、API 日志）的差异：
 - API 日志写入用有界队列（8 个协程、10000 条），满了丢弃；Java 用 Spring 默认的异步线程池（8 个核心线程、无界队列）。停止服务时最多等 10 秒写完队列。
 - 错误日志的异常列没有 Java 的异常类与栈元素（第 9 节）：`exception_name` 是 Go 错误或 panic 值的类型，`exception_message`、`exception_root_cause_message` 是「类型简称: 文本」（根因取 `errors.Unwrap` 链；非 error 的 panic 值同样用类型简称），`exception_stack_trace` 是 Go 调用栈（截到 3000 个字符），类名、文件、方法、行号取调用 `web.Fail`（或发生 panic）的业务函数，不是错误产生的位置。前端只展示这些字段。
 - 访问日志的参数表遍历顺序按 Java `HashMap` 计算，不模拟同一个桶超过 8 个键时的树化；表单与 multipart 字段名的首次出现顺序按 Go 解析得到，查询串的拆分规则按 Go `url.ParseQuery`（第 4 节）。
-- 请求体里的浮点数按 Java `Double.toString` 的格式输出最短的十进制；JDK 17 的 `FloatingDecimal` 个别值不是最短（如 `1e23` 输出 `9.999999999999999E22`），这些值与 Java 不同（`apilog` 的 `TestJavaDoubleStringKnownDifference` 断言 Go 现状）。请求体里的非法 UTF-8 逐字节替换为 U+FFFD，Java 解码器对截断的多字节序列可能只替换一次。
+- 请求体里的浮点数按 Java `Double.toString` 的格式输出最短的十进制；JDK 17 的 `FloatingDecimal` 个别值不是最短（如 `1e23` 输出 `9.999999999999999E22`），这些值与 Java 不同（`javajson` 的 `TestDoubleStringKnownDifference`、`apilog` 的 `TestSanitizeJSONDoubleKnownDifference` 断言 Go 现状）。请求体里的非法 UTF-8 逐字节替换为 U+FFFD，Java 解码器对截断的多字节序列可能只替换一次。
 - JSON 请求体超过 32 MiB 时不缓存，访问日志与错误日志里 body 为 null；Java 不限大小，照常解析。
 - 有意差异：参数配置的创建与修改（`/infra/config/create`、`/update`）的 API 日志在请求参数里再删除 `value`（`apilog.familySanitizeKeys`），访问日志与错误日志都不记配置值。Java 这两个接口没有 `@ApiAccessLog(sanitizeKeys)`，会记下不可见配置的值，而查看 API 日志与管理参数配置是两组独立的权限。其余列与元数据照常。
 - 没有 OpenTelemetry：`trace_id` 恒为空串，与 Java 未挂探针时一致。`response_body` 恒为 NULL（基线没有路由开启 `responseEnable`）。

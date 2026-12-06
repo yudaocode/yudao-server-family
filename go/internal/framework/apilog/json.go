@@ -8,6 +8,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"yudao-server-family/go/internal/framework/javajson"
 )
 
 // 本文件按 Jackson 2.21.4 的默认配置（固定 Java 的 Spring ObjectMapper 没有改动解析与输出特性）解析 JSON 成树、
@@ -411,62 +413,7 @@ func (p *jsonParser) parseNumber() (*jsonNode, error) {
 		}
 		return &jsonNode{kind: jsonRaw, text: `"-Infinity"`}, nil
 	}
-	return &jsonNode{kind: jsonNumber, text: JavaDoubleString(value)}, nil
-}
-
-// JavaDoubleString Java Double#toString 的格式：10^-3 <= |d| < 10^7 用定点小数（至少一位小数），否则用
-// `d.dddE±n`；数字取能还原该 double 的最短十进制。JDK 17 的 FloatingDecimal 个别值不是最短（如 1e23 输出
-// 9.999999999999999E22），这类值与 Java 不同，见 go/AGENTS.md 第 13 节。
-func JavaDoubleString(value float64) string {
-	if value == 0 {
-		if math.Signbit(value) {
-			return "-0.0"
-		}
-		return "0.0"
-	}
-	sign := ""
-	if value < 0 {
-		sign = "-"
-		value = -value
-	}
-	// 最短十进制：digits 是有效数字，exp 使 value = 0.digits × 10^exp
-	formatted := strconv.FormatFloat(value, 'e', -1, 64) // d.ddde±xx
-	if !strings.Contains(formatted, ".") {
-		// Java 至少输出两位有效数字：最短只有一位时取最接近的两位（能还原时），如 Double.MIN_VALUE 是 4.9E-324
-		if two := strconv.FormatFloat(value, 'e', 1, 64); mustParse(two) == value {
-			formatted = two
-		}
-	}
-	mantissa, exponentText, _ := strings.Cut(formatted, "e")
-	mantissa = strings.TrimRight(strings.TrimRight(mantissa, "0"), ".")
-	if mantissa == "" {
-		mantissa = "0"
-	}
-	digits := strings.Replace(mantissa, ".", "", 1)
-	exponent, _ := strconv.Atoi(exponentText)
-	if value >= 1e-3 && value < 1e7 {
-		point := exponent + 1 // 小数点前的位数
-		var intPart, fracPart string
-		switch {
-		case point <= 0:
-			intPart, fracPart = "0", strings.Repeat("0", -point)+digits
-		case point >= len(digits):
-			intPart, fracPart = digits+strings.Repeat("0", point-len(digits)), "0"
-		default:
-			intPart, fracPart = digits[:point], digits[point:]
-		}
-		return sign + intPart + "." + fracPart
-	}
-	frac := digits[1:]
-	if frac == "" {
-		frac = "0"
-	}
-	return sign + digits[:1] + "." + frac + "E" + strconv.Itoa(exponent)
-}
-
-func mustParse(text string) float64 {
-	value, _ := strconv.ParseFloat(text, 64)
-	return value
+	return &jsonNode{kind: jsonNumber, text: javajson.DoubleString(value)}, nil
 }
 
 func writeNode(builder *strings.Builder, node *jsonNode) {
@@ -477,7 +424,7 @@ func writeNode(builder *strings.Builder, node *jsonNode) {
 			if i > 0 {
 				builder.WriteByte(',')
 			}
-			writeJSONString(builder, key)
+			javajson.WriteString(builder, key)
 			builder.WriteByte(':')
 			writeNode(builder, node.items[i])
 		}
@@ -492,46 +439,8 @@ func writeNode(builder *strings.Builder, node *jsonNode) {
 		}
 		builder.WriteByte(']')
 	case jsonString:
-		writeJSONString(builder, node.text)
+		javajson.WriteString(builder, node.text)
 	default:
 		builder.WriteString(node.text)
 	}
-}
-
-const upperHex = "0123456789ABCDEF"
-
-// writeJSONString Jackson WriterBasedJsonGenerator 的字符串转义（CharTypes#sOutputEscapes128）。
-func writeJSONString(builder *strings.Builder, text string) {
-	builder.WriteByte('"')
-	for _, r := range text {
-		switch {
-		case r == '"' || r == '\\':
-			builder.WriteByte('\\')
-			builder.WriteRune(r)
-		case r == '\b':
-			builder.WriteString(`\b`)
-		case r == '\t':
-			builder.WriteString(`\t`)
-		case r == '\n':
-			builder.WriteString(`\n`)
-		case r == '\f':
-			builder.WriteString(`\f`)
-		case r == '\r':
-			builder.WriteString(`\r`)
-		case r < 0x20:
-			builder.WriteString(`\u00`)
-			builder.WriteByte(upperHex[r>>4])
-			builder.WriteByte(upperHex[r&0xF])
-		default:
-			builder.WriteRune(r)
-		}
-	}
-	builder.WriteByte('"')
-}
-
-// JSONString Jackson 输出的 JSON 字符串字面量（含引号）。
-func JSONString(text string) string {
-	var builder strings.Builder
-	writeJSONString(&builder, text)
-	return builder.String()
 }

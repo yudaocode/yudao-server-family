@@ -4,6 +4,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf16"
+
+	"yudao-server-family/go/internal/framework/javajson"
 )
 
 // DefaultSanitizeKeys ApiAccessLogFilter#SANITIZE_KEYS：访问日志与错误日志的请求参数里一律删除的键（区分大小写）。
@@ -76,9 +78,9 @@ func (m ParamMap) JSON(extra []string) string {
 		if i > 0 {
 			builder.WriteByte(',')
 		}
-		writeJSONString(&builder, name)
+		javajson.WriteString(&builder, name)
 		builder.WriteByte(':')
-		writeJSONString(&builder, m.values[name])
+		javajson.WriteString(&builder, m.values[name])
 	}
 	builder.WriteByte('}')
 	return builder.String()
@@ -116,7 +118,7 @@ func javaStringHash(text string) uint32 {
 func AccessRequestParams(params ParamMap, body []byte, extra []string) string {
 	query := "null"
 	if !params.Empty() {
-		query = JSONString(params.JSON(extra))
+		query = javajson.Quote(params.JSON(extra))
 	}
 	return `{"query":` + query + `,"body":` + bodyJSON(body, extra) + `}`
 }
@@ -129,7 +131,7 @@ func ErrorRequestParams(params ParamMap, body []byte, extra []string) string {
 
 func bodyJSON(body []byte, extra []string) string {
 	if sanitized := SanitizeJSON(body, extra); sanitized != nil {
-		return JSONString(*sanitized)
+		return javajson.Quote(*sanitized)
 	}
 	return "null"
 }

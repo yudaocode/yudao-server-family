@@ -7,7 +7,7 @@ import "testing"
 func ptr(text string) *string { return &text }
 
 // TestSanitizeJSONMatchesJackson 期望值来自 ApiLogProbe（JDK 17 + Jackson 2.21.4，按 ApiAccessLogFilter#sanitizeJson
-// 的写法）实跑。1e23 这类 JDK 17 Double.toString 不是最短表示的值单独列在 TestJavaDoubleStringKnownDifference。
+// 的写法）实跑。1e23 这类 JDK 17 Double.toString 不是最短表示的值单独列在 TestSanitizeJSONDoubleKnownDifference。
 func TestSanitizeJSONMatchesJackson(t *testing.T) {
 	cases := []struct {
 		body  string

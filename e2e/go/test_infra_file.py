@@ -156,6 +156,12 @@ class FileConfigTest(unittest.TestCase):
         self.assertEqual(config_call("POST", "/create", {"name": "x", "config": {"domain": "http://a"}}),
                          invalid("存储器不能为空"))
         self.assertEqual(config_call("POST", "/create", {"name": "x", "storage": 1}), invalid("存储配置不能为空"))
+        # Map<String, Object> 收到空白字符串：Jackson 空串强制转换失败（InvalidFormatException，原值为空串）
+        for blank in ("", "  "):
+            self.assertEqual(config_call("POST", "/create", {"name": "x", "storage": 1, "config": blank}),
+                             error(400, "请求参数类型错误:"))
+        self.assertEqual(config_call("POST", "/create", {"name": "x", "storage": 1, "config": "x"}),
+                         error(400, "请求参数类型错误:config"))
         self.assertEqual(config_call("POST", "/create", {"name": "x", "storage": 1, "config": {}}),
                          invalid("domain 不能为空"))
         self.assertEqual(config_call("POST", "/create", {"name": "x", "storage": 1, "config": {"domain": "a b"}}),

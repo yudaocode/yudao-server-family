@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode"
 
-	"yudao-server-family/go/internal/framework/apilog"
 	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/javajson"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/enums"
 )
@@ -86,16 +86,16 @@ func (c ClientConfig) str(name string) string {
 func (c ClientConfig) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString(`{"@class":`)
-	buf.WriteString(apilog.JSONString(c.class.name))
+	buf.WriteString(javajson.Quote(c.class.name))
 	for _, field := range c.class.fields {
 		buf.WriteByte(',')
-		buf.WriteString(apilog.JSONString(field.name))
+		buf.WriteString(javajson.Quote(field.name))
 		buf.WriteByte(':')
 		switch value := c.values[field.name].(type) {
 		case nil:
 			buf.WriteString("null")
 		case string:
-			buf.WriteString(apilog.JSONString(value))
+			buf.WriteString(javajson.Quote(value))
 		case int32:
 			buf.WriteString(strconv.FormatInt(int64(value), 10))
 		case bool:
@@ -209,7 +209,7 @@ func convertString(value any) (any, error) {
 		if f == 0 {
 			return "0.0", nil
 		}
-		return apilog.JavaDoubleString(f), nil
+		return javajson.DoubleString(f), nil
 	default:
 		body, err := web.Marshal(v)
 		return string(body), err
