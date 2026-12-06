@@ -134,13 +134,20 @@ fn send_ip_hour_key(ip: &str, now: NaiveDateTime) -> String {
     )
 }
 
-/// Java `SmsCodeMapper#selectLastByMobile(mobile, null, scene)`：最新一条（`ORDER BY id DESC`）。
+/// 取最新一条验证码的范围：按手机号跨租户。发送间隔、每日条数跨租户计算，且新签发的验证码使其它租户之前的
+/// 验证码失效（同 Java `@TenantIgnore`）；租户是否一致由 [`validate_sms_code`] 在取到之后判断。
+const LATEST_CODE_SCOPE: TenantCtx =
+    TenantCtx::Ignore("短信验证码按手机号跨租户取最新一条，发送间隔、每日条数跨租户计算");
+
+/// Java `SmsCodeMapper#selectLastByMobile(mobile, null, scene)`：最新一条（`ORDER BY id DESC`），`tenant` 给出租户范围。
 async fn select_last_by_mobile<C: ConnectionTrait>(
     db: &C,
+    tenant: &TenantCtx,
     mobile: &str,
     scene: Option<i32>,
 ) -> Result<Option<sms_code::Model>> {
     let mut select = Entity::find()
+        .filter(tenant.condition(Column::TenantId))
         .filter(Column::Mobile.eq(mobile))
         .filter(not_deleted(Entity));
     if let Some(scene) = scene {
@@ -212,10 +219,10 @@ async fn create_sms_code(
     ip: &str,
 ) -> Result<String> {
     let config = &ctx.config.sms_code;
-    let last = select_last_by_mobile(&ctx.db, mobile, None).await?;
+    let last = select_last_by_mobile(&ctx.db, &LATEST_CODE_SCOPE, mobile, None).await?;
     let last_scene = match &last {
         Some(last) if i32::from(last.scene) != scene => {
-            select_last_by_mobile(&ctx.db, mobile, Some(scene)).await?
+            select_last_by_mobile(&ctx.db, &LATEST_CODE_SCOPE, mobile, Some(scene)).await?
         }
         other => other.clone(),
     };
@@ -315,13 +322,14 @@ pub(crate) async fn use_sms_code_in<C: ConnectionTrait>(
     let tenant_id = code_tenant_id(tenant)?;
     let last = validate_sms_code(ctx, db, tenant_id, mobile, scene, code).await?;
     let now = yudao_framework::time::now();
+    // 认领限定在签发租户内：`code_tenant_id` 已确认 `tenant` 是真实租户
     let updated = Entity::update_many()
         .col_expr(Column::Used, Expr::value(1i16))
         .col_expr(Column::UsedTime, Expr::value(now))
         .col_expr(Column::UsedIp, Expr::value(used_ip))
         .col_expr(Column::UpdateTime, Expr::value(now))
+        .filter(tenant.condition(Column::TenantId))
         .filter(Column::Id.eq(last.id))
-        .filter(Column::TenantId.eq(tenant_id))
         .filter(Column::Used.eq(0))
         .filter(not_deleted(Entity))
         .exec(db)
@@ -347,7 +355,8 @@ async fn validate_sms_code<C: ConnectionTrait>(
     code: &str,
 ) -> Result<sms_code::Model> {
     let config = &ctx.config.sms_code;
-    let Some(last) = select_last_by_mobile(db, mobile, Some(scene)).await? else {
+    let Some(last) = select_last_by_mobile(db, &LATEST_CODE_SCOPE, mobile, Some(scene)).await?
+    else {
         return Err(Error::service(SMS_CODE_NOT_FOUND));
     };
     if last.tenant_id != tenant_id {

@@ -18,6 +18,7 @@ use axum::response::IntoResponse;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use calamine::{Data, Reader};
+use chrono::TimeDelta;
 use common::{Fixture, TestApp, execute, query};
 use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
@@ -732,6 +733,55 @@ async fn age_codes(app: &TestApp, mobile: &str, minutes: i64) {
         "UPDATE system_sms_code SET create_time = DATE_SUB(create_time, INTERVAL ? MINUTE) WHERE mobile = ?"
     };
     execute(&app.db, sql, vec![minutes.into(), mobile.into()]).await;
+}
+
+/// 把该手机号的验证码创建时间都设为服务时钟的 `minutes` 分钟前：越过发送间隔，且日期由调用方先用
+/// [`stay_in_period`] 确定（不随数据库会话时区或此前等待的时长变化）。
+async fn backdate_codes(app: &TestApp, mobile: &str, minutes: i64) {
+    let at = yudao_framework::time::now() - TimeDelta::minutes(minutes);
+    execute(
+        &app.db,
+        "UPDATE system_sms_code SET create_time = ? WHERE mobile = ?",
+        vec![at.into(), mobile.into()],
+    )
+    .await;
+}
+
+const DAY: TimeDelta = TimeDelta::days(1);
+const HOUR: TimeDelta = TimeDelta::hours(1);
+
+/// 按服务时区等到 `[现在 - back, 现在 + ahead]` 落在同一个整 `period`（天或小时）内再继续。每日条数按最新一条的
+/// 创建日期、IP 额度按日期或小时分键，用例把记录往前挪或连续发送时跨零点（整点）会换「今天」（当前小时）。
+async fn stay_in_period(period: TimeDelta, back: TimeDelta, ahead: TimeDelta) {
+    use chrono::Timelike;
+    let now = yudao_framework::time::now();
+    let secs = i64::from(now.time().num_seconds_from_midnight());
+    let start = now.date().and_time(chrono::NaiveTime::MIN)
+        + TimeDelta::seconds(secs - secs % period.num_seconds());
+    let end = start + period;
+    let resume = if now + ahead >= end {
+        end + back
+    } else if now - back < start {
+        start + back
+    } else {
+        return;
+    };
+    tokio::time::sleep((resume - now).to_std().unwrap() + Duration::from_millis(50)).await;
+}
+
+/// 该 IP 各日期的当日发送计数之和：用例的几次发送可能落在零点两侧。
+async fn ip_day_total(app: &TestApp, ip: &str) -> i64 {
+    let mut redis = app.redis.clone();
+    let keys: Vec<String> = redis::cmd("KEYS")
+        .arg(format!("sms_code_send_ip_count:*:{ip}"))
+        .query_async(&mut redis)
+        .await
+        .unwrap();
+    let mut total = 0;
+    for key in keys {
+        total += redis_count(app, &key).await.unwrap_or(0);
+    }
+    total
 }
 
 fn random_ip() -> String {
@@ -2210,8 +2260,9 @@ async fn sms_channel_template_log_send_callback_and_code() {
     .await;
     assert_eq!(body, json!({"code": 0, "data": true, "msg": ""}));
     assert_ne!(password_of(disabled_id).await, before);
-    // 越过发送间隔，供下面的每日上限用例继续发送
-    age_codes(&app, DISABLED_MOBILE, 2).await;
+    // 越过发送间隔，供下面的每日上限用例继续发送；往前挪 2 分钟后最新一条仍须是「今天」
+    stay_in_period(DAY, TimeDelta::minutes(3), TimeDelta::minutes(1)).await;
+    backdate_codes(&app, DISABLED_MOBILE, 2).await;
 
     // 每日上限按手机号计（不分场景）
     let (last_id, _) = last_code(&app, DISABLED_MOBILE).await;
@@ -2231,7 +2282,8 @@ async fn sms_channel_template_log_send_callback_and_code() {
     .await;
     assert_eq!(body["code"], 1_002_014_004, "{body}");
 
-    // IP 每小时上限（本测试配置为 4）：第 5 次被拒，且归还已占用的当日额度
+    // IP 每小时上限（本测试配置为 4）：第 5 次被拒，且归还已占用的当日额度。5 次发送须在同一小时内
+    stay_in_period(HOUR, TimeDelta::zero(), TimeDelta::minutes(1)).await;
     let limit_ip = random_ip();
     for mobile in &LIMIT_MOBILES[..4] {
         let body = auth_post(
@@ -2253,12 +2305,7 @@ async fn sms_channel_template_log_send_callback_and_code() {
     )
     .await;
     assert_eq!(body["code"], 1_002_014_008, "{body}");
-    // 与服务按同一时钟（服务端时区）取日期；数据库会话时区可能不同，跨日时段日期不一致
-    let today = yudao_framework::time::now().format("%Y%m%d").to_string();
-    assert_eq!(
-        redis_count(&app, &format!("sms_code_send_ip_count:{today}:{limit_ip}")).await,
-        Some(4)
-    );
+    assert_eq!(ip_day_total(&app, &limit_ip).await, 4);
     assert!(
         query(
             &app.db,
@@ -2567,12 +2614,15 @@ async fn sms_code_is_bound_to_issuing_tenant() {
     assert_eq!(body["code"], 0, "{body}");
     assert_eq!(body["data"]["userId"], user_b);
 
-    // 旧行：tenant_id 为 0（Java 与旧版 Rust 写入），在 A、B 都不通过，也不被认领
+    // 旧行：tenant_id 为 0（Java 与旧版 Rust 写入），在 A、B 都不通过，也不被认领。它是该手机号最新一条且
+    // 当日序号已到上限 10，供下面的每日条数用例；之前各条挪到间隔之外，插入与发送须在同一天
+    backdate_codes(&app, MOBILE, 2).await;
+    stay_in_period(DAY, TimeDelta::zero(), TimeDelta::minutes(1)).await;
     let now = yudao_framework::time::now();
     let legacy = execute(
         &app.db,
         "INSERT INTO system_sms_code (mobile, code, create_ip, scene, today_index, used, create_time, update_time) \
-         VALUES (?, '135790', '127.0.0.1', 21, 4, 0, ?, ?)",
+         VALUES (?, '135790', '127.0.0.1', 21, 10, 0, ?, ?)",
         vec![MOBILE.into(), now.into(), now.into()],
     )
     .await
@@ -2584,19 +2634,8 @@ async fn sms_code_is_bound_to_issuing_tenant() {
     }
     assert_eq!(row(legacy).await, (0, 0));
 
-    // 每日条数按手机号跨租户计算；IP 当日额度累计两个租户的发送（A 两次、B 一次）
-    let today = yudao_framework::time::now().format("%Y%m%d").to_string();
-    assert_eq!(
-        redis_count(&app, &format!("sms_code_send_ip_count:{today}:{ip}")).await,
-        Some(3)
-    );
-    execute(
-        &app.db,
-        "UPDATE system_sms_code SET today_index = 10 WHERE id = ?",
-        vec![legacy.into()],
-    )
-    .await;
-    age_codes(&app, MOBILE, 2).await;
+    // 每日条数按手机号跨租户计算（最新一条是旧行）；IP 当日额度累计两个租户的发送（A 两次、B 一次）
+    assert_eq!(ip_day_total(&app, &ip).await, 3);
     assert_eq!(send(&a, 23).await["code"], 1_002_014_004);
     assert_eq!(send(&b, 23).await["code"], 1_002_014_004);
 

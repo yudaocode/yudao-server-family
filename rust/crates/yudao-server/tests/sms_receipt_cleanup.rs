@@ -79,38 +79,54 @@ async fn acl_scripts(admin: &mut yudao_framework::redis::RedisConnection, rule: 
 }
 
 /// 析构时恢复专用 Redis：解除 `CLIENT PAUSE`、重新允许 `EVAL`/`EVALSHA`。断言或请求中途 panic 时同样执行，
-/// 不把故障状态留给后续用例。析构里不能 `await`，用同步连接；两条命令都可重复执行。
+/// 不把故障状态留给后续用例。析构里不能 `await`，用同步连接；两项各自新建限时连接分别尝试，前一项失败或
+/// 超时不妨碍后一项，两条命令都可重复执行。
 struct RedisFaultGuard;
+
+const RESTORE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// 用一条限时的同步连接执行一项恢复命令，失败只记录（不含连接串）。
+fn restore_redis(what: &str, command: &redis::Cmd) {
+    let run = || -> redis::RedisResult<()> {
+        let url = std::env::var(common::REDIS_URL_ENV).unwrap_or_default();
+        let mut conn =
+            redis::Client::open(url.as_str())?.get_connection_with_timeout(RESTORE_TIMEOUT)?;
+        conn.set_read_timeout(Some(RESTORE_TIMEOUT))?;
+        conn.set_write_timeout(Some(RESTORE_TIMEOUT))?;
+        command.query::<()>(&mut conn)
+    };
+    if let Err(error) = run() {
+        eprintln!("恢复测试 Redis 失败（{what}）：{:?}", error.kind());
+    }
+}
 
 impl Drop for RedisFaultGuard {
     fn drop(&mut self) {
-        let restore = || -> redis::RedisResult<()> {
-            let url = std::env::var(common::REDIS_URL_ENV).unwrap_or_default();
-            let mut conn = redis::Client::open(url.as_str())?.get_connection()?;
-            redis::cmd("CLIENT").arg("UNPAUSE").query::<()>(&mut conn)?;
+        restore_redis("解除暂停", redis::cmd("CLIENT").arg("UNPAUSE"));
+        restore_redis(
+            "恢复脚本权限",
             redis::cmd("ACL")
                 .arg("SETUSER")
                 .arg("default")
                 .arg("+eval")
-                .arg("+evalsha")
-                .query::<()>(&mut conn)
-        };
-        if let Err(error) = restore() {
-            eprintln!(
-                "恢复测试 Redis 的脚本权限与暂停状态失败：{:?}",
-                error.kind()
-            );
-        }
+                .arg("+evalsha"),
+        );
     }
 }
 
-/// 键的剩余毫秒数（`PTTL`）：-2 不存在，-1 没有过期时间。
-async fn pttl(admin: &mut yudao_framework::redis::RedisConnection, key: &str) -> i64 {
-    redis::cmd("PTTL")
+/// 键的绝对过期时刻（`PEXPIRETIME`，Unix 毫秒）：-2 不存在，-1 没有过期时间。
+async fn pexpiretime(admin: &mut yudao_framework::redis::RedisConnection, key: &str) -> i64 {
+    redis::cmd("PEXPIRETIME")
         .arg(key)
         .query_async(admin)
         .await
         .unwrap()
+}
+
+/// Redis 服务端的当前时刻（`TIME`，Unix 毫秒），与 `PEXPIRETIME` 同一时钟。
+async fn redis_now_millis(admin: &mut yudao_framework::redis::RedisConnection) -> i64 {
+    let (secs, micros): (i64, i64) = redis::cmd("TIME").query_async(admin).await.unwrap();
+    secs * 1000 + micros / 1000
 }
 
 #[tokio::test]
@@ -156,8 +172,9 @@ async fn receipt_batch_continues_when_cleanup_after_apply_fails() {
     .to_string();
     let mut before = Vec::new();
     for n in ["2", "3"] {
-        before.push(pttl(&mut admin, &key(n)).await);
+        before.push(pexpiretime(&mut admin, &key(n)).await);
     }
+    let posted_from = redis_now_millis(&mut admin).await;
 
     let guard = RedisFaultGuard;
     acl_scripts(&mut admin, &["-eval", "-evalsha"]).await;
@@ -208,6 +225,7 @@ async fn receipt_batch_continues_when_cleanup_after_apply_fails() {
     });
     acl_scripts(&mut admin, &["+eval", "+evalsha"]).await;
     drop(guard);
+    let posted_to = redis_now_millis(&mut admin).await;
 
     let mut kept = Vec::new();
     for n in ["1", "2", "3"] {
@@ -216,7 +234,7 @@ async fn receipt_batch_continues_when_cleanup_after_apply_fails() {
             .query_async(&mut admin)
             .await
             .unwrap();
-        kept.push((value, pttl(&mut admin, &key(n)).await));
+        kept.push((value, pexpiretime(&mut admin, &key(n)).await));
     }
     let receives = [
         receive_of(&app, early).await,
@@ -262,17 +280,17 @@ async fn receipt_batch_continues_when_cleanup_after_apply_fails() {
     );
     assert_eq!(kept[1].0.as_deref(), Some("older-2"));
     assert_eq!(kept[2].0.as_deref(), Some("older-3"));
-    // 第 1 条是本批回执新写的暂存（10 分钟）；2、3 是回调前已有的暂存：清理失败后仍在，剩余时间不超过回调前
-    // 取到的值，即没有被重写或续期，按原有效期过期
+    // 第 1 条是本批回执新写的暂存（10 分钟）：绝对过期时刻落在回调期间的 Redis 时刻加 10 分钟之内。
+    // 2、3 是回调前已有的暂存：清理失败后仍在，绝对过期时刻与回调前相同，即没有被重写或续期
     assert!(
-        (1..=600_000).contains(&kept[0].1),
-        "本批新写的暂存保留到过期：{kept:?}"
+        (posted_from + 600_000..=posted_to + 600_000).contains(&kept[0].1),
+        "本批新写的暂存保留到过期：回调期间 {posted_from}..={posted_to}，{kept:?}"
     );
     for (index, before) in before.iter().enumerate() {
         let after = kept[index + 1].1;
         assert!(
-            after > 0 && after <= *before,
-            "已有暂存保留且未续期：回调前 {before} 毫秒，回调后 {after} 毫秒"
+            *before > 0 && after == *before,
+            "已有暂存保留且未续期：回调前过期于 {before}，回调后过期于 {after}"
         );
     }
     assert_eq!(again, json!({"code": 0, "data": true, "msg": ""}));
