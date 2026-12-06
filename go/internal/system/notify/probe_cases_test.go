@@ -79,24 +79,40 @@ func TestSendMatchesJava(t *testing.T) {
 }
 
 func TestParamsColumn(t *testing.T) {
-	text := encodeParams([]string{"a", "b\"c", " \t"})
-	if text != "[\"a\",\"b\\\"c\",\" \\t\"]" {
+	text := encodeParams([]string{"a", "b\"c", " \t"})
+	if text != "[\"a\",\"b\\\"c\",\" \\t\"]" {
 		t.Fatalf("encodeParams = %s", text)
-	}
-	params, err := decodeParams(&text)
-	if err != nil || !reflect.DeepEqual(params, []string{"a", "b\"c", " \t"}) {
-		t.Fatalf("decodeParams = %q %v", params, err)
-	}
-	for _, blank := range []string{"", "  "} {
-		if params, err := decodeParams(&blank); params != nil || err != nil {
-			t.Fatalf("blank = %q %v", params, err)
-		}
 	}
 	if empty := encodeParams([]string{}); empty != "[]" {
 		t.Fatalf("empty = %s", empty)
 	}
-	bad := `[1]`
-	if _, err := decodeParams(&bad); err == nil {
-		t.Fatal("非字符串成员应报错")
+	// 读取按 Jackson List<String>（output/go/jackson-list-string.Dz7pEG）：数字取原文、布尔转文本、null 保留，对象与数组报错；
+	// 空白按 Character.isWhitespace（U+001C 算空白，U+00A0 不算）
+	cases := []struct{ column, want string }{
+		{text, `["a","b\"c"," \t"]`},
+		{`[1,true,null]`, `["1","true",null]`},
+		{`[1.0,false,"x"]`, `["1.0","false","x"]`},
+		{` [ 1E5 , -0 ,12345678901234567890] `, `["1E5","-0","12345678901234567890"]`},
+		{`[]`, `[]`},
+		{`null`, `null`},
+		{"", `null`},
+		{"  \t\n", `null`},
+		{"\u001c", `null`},
+		{`[{}]`, "error"},
+		{`[[1]]`, "error"},
+		{`{"a":1}`, "error"},
+		{"\u00a0", "error"},
+	}
+	for _, item := range cases {
+		column := item.column
+		params, err := decodeParams(&column)
+		got := "error"
+		if err == nil {
+			body, _ := ParamList(params).MarshalJSON()
+			got = string(body)
+		}
+		if got != item.want {
+			t.Errorf("decodeParams(%q) = %s，期望 %s", item.column, got, item.want)
+		}
 	}
 }

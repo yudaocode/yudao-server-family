@@ -55,6 +55,22 @@ def message_row(message_id):
                       f"id = {message_id}")[0]
 
 
+def assert_delete_fills_updater(test, table, permission, create, path_call):
+    """A 创建、B 单删与批删：deleteById、deleteByIds 按 DefaultDBFieldHandler 写删除人与更新时间，创建人保留
+    （MyBatis-Plus 3.5.18.1 BoundSql：SET updater=?, update_time=?, deleted=1）。"""
+    tenant = root_admin()["tenant_id"]
+    user_id, _, username, password = granted_user(tenant, [permission])
+    token = login_token(tenant, username, password)
+    single, batch = create(), create()
+    run_sql(f"UPDATE {table} SET update_time = '2000-01-01 00:00:00' WHERE id IN ({single}, {batch});")
+    test.assertEqual(path_call("DELETE", "/delete", token=token, id=single), ok(True))
+    test.assertEqual(path_call("DELETE", "/delete-list", token=token, ids=f"{batch}"), ok(True))
+    rows = run_sql(f"SELECT creator, updater, deleted + 0, update_time > '2000-01-02' FROM {table} "
+                   f"WHERE id IN ({single}, {batch}) ORDER BY id;")
+    root = str(root_admin()["user_id"])
+    test.assertEqual(rows, [[root, str(user_id), "1", "1"], [root, str(user_id), "1", "1"]])
+
+
 class NoticeTest(unittest.TestCase):
     maxDiff = None
 
@@ -100,6 +116,10 @@ class NoticeTest(unittest.TestCase):
         self.assertEqual(self.call("DELETE", "/delete-list", ids=f"{other},,999999999"), ok(True))
         self.assertEqual(self.call("GET", "/get", id=other), ok(None))
         self.assertEqual(self.call("DELETE", "/delete-list", ids=""), ok(True))
+
+    def test_delete_fills_updater(self):
+        assert_delete_fills_updater(self, "system_notice", "system:notice:delete", lambda: self.call(
+            "POST", "/create", {"title": "e2e 删除人 " + tag(), "type": 1, "content": "c"})["data"], self.call)
 
     def test_validation_and_explicit_id(self):
         cases = (
@@ -183,6 +203,10 @@ class NotifyTemplateTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/get", id=template_id), ok(None))
         self.assertEqual(self.call("DELETE", "/delete", id=template_id), TEMPLATE_NOT_EXISTS)
         self.assertEqual(self.call("DELETE", "/delete-list", ids=""), ok(True))
+
+    def test_delete_fills_updater(self):
+        assert_delete_fills_updater(self, "system_notify_template", "system:notify-template:delete", lambda: self.call(
+            "POST", "/create", template_body("e2e_tpl_" + tag(), "c"))["data"], self.call)
 
     def test_code_unique_and_simple_list(self):
         code, other = "e2e_tpl_" + tag(), "e2e_tpl_" + tag()
@@ -306,6 +330,35 @@ class NotifySendTest(unittest.TestCase):
         self.assertEqual(self.send({"userId": 1, "userType": 2, "templateCode": plain,
                                     "templateParams": {"long": "x" * 300}}), SYSTEM_ERROR)
 
+    def legacy_template(self, content, params):
+        """经 SQL 写入历史或导入格式的模板（params 列不是接口会写出的字符串数组）。"""
+        code = "e2e_legacy_" + tag()
+        template_id = int(run_sql(
+            "INSERT INTO system_notify_template (name, code, type, nickname, content, params, status) VALUES "
+            f"('e2e 旧模板', {sql_string(code)}, 1, 'e2e', {sql_string(content)}, {sql_string(params)}, 0); "
+            "SELECT LAST_INSERT_ID();")[-1][0])
+        return code, template_id
+
+    def test_legacy_params_column(self):
+        # params 列按 Jackson List<String> 读取：数字取原文、布尔转文本、null 保留；发送时 null 参数名按 Map#get(null)
+        # 报「模板参数(null)缺失」；成员是对象时读取失败；空白（Character.isWhitespace，含 U+001C）读成 null
+        get = lambda template_id: api("GET", "/system/notify-template/get", tenant_id=self.tenant, query={"id": template_id})
+        code, template_id = self.legacy_template("{1}{true}", "[1,true,null]")
+        self.assertEqual(get(template_id)["data"]["params"], ["1", "true", None])
+        self.assertEqual(self.send({"userId": 1, "userType": 2, "templateCode": code,
+                                    "templateParams": {"1": "a", "true": "b"}}), param_miss("null"))
+        code, _ = self.legacy_template("{1.0}{false}", "[1.0,false]")
+        sent = self.send({"userId": 1, "userType": 2, "templateCode": code, "templateParams": {"1.0": "a", "false": "b"}})
+        self.assertEqual(sent["code"], 0, sent)
+        self.assertEqual(message_row(sent["data"])["template_content"], "ab")
+        code, template_id = self.legacy_template("x", "[{}]")
+        self.assertEqual(get(template_id), SYSTEM_ERROR)
+        self.assertEqual(self.send({"userId": 1, "userType": 2, "templateCode": code, "templateParams": {}}), SYSTEM_ERROR)
+        code, template_id = self.legacy_template("x", " \u001c")
+        self.assertEqual(get(template_id)["data"]["params"], None)
+        # params 为 null：validateTemplateParams 遍历时空指针
+        self.assertEqual(self.send({"userId": 1, "userType": 2, "templateCode": code, "templateParams": {}}), SYSTEM_ERROR)
+
     def test_template_state_and_validation(self):
         disabled = self.template("{a}", status=1)
         before = run_sql(f"SELECT COUNT(*) FROM system_notify_message WHERE template_code = {sql_string(disabled)};")
@@ -365,13 +418,21 @@ class MyNotifyMessageTest(unittest.TestCase):
         self.assertEqual([item["id"] for item in self.mine("GET", "/get-unread-list", size=2)["data"]],
                          [self.ids[2], self.ids[1]])
         self.assertEqual(self.mine("GET", "/get-unread-list", size=0), ok([]))
-        self.assertEqual(len(self.mine("GET", "/get-unread-list", size="")["data"]), 3)
-        # 负数：selectListLimitN 抛 IllegalArgumentException；只有空白：转成 null 后拆箱空指针
+        # defaultValue="10"（Spring 6.2.19 实跑）：空串、只有空白、重复参数首项是字面空串都取 10；首项有效时忽略其余
+        for size in ("", " ", "\t", ["", "abc"]):
+            with self.subTest(size=size):
+                self.assertEqual(len(self.mine("GET", "/get-unread-list", size=size)["data"]), 3)
+        self.assertEqual(len(self.mine("GET", "/get-unread-list", size=["2", "abc"])["data"]), 2)
+        # 负数：selectListLimitN 抛 IllegalArgumentException
         self.assertEqual(self.mine("GET", "/get-unread-list", size=-1), SYSTEM_ERROR)
-        self.assertEqual(self.mine("GET", "/get-unread-list", size=" "), SYSTEM_ERROR)
-        self.assertEqual(self.mine("GET", "/get-unread-list", size="abc"), error(
-            400, "请求参数类型错误:Method parameter 'size': Failed to convert value of type 'java.lang.String' to "
-                 "required type 'java.lang.Integer'; For input string: \"abc\""))
+        mismatch = ("请求参数类型错误:Method parameter 'size': Failed to convert value of type '{}' to "
+                    "required type 'java.lang.Integer'; For input string: \"{}\"")
+        self.assertEqual(self.mine("GET", "/get-unread-list", size="abc"), error(400, mismatch.format("java.lang.String", "abc")))
+        # 重复参数首项只有空白：回退到逗号拼接后的整串转换
+        self.assertEqual(self.mine("GET", "/get-unread-list", size=[" ", "5"]),
+                         error(400, mismatch.format("java.lang.String[]", ",5")))
+        self.assertEqual(self.mine("GET", "/get-unread-list", size=["\t", " "]),
+                         error(400, mismatch.format("java.lang.String[]", ",")))
 
         # 标记已读：只改自己的、未读的；别人的编号与 null 成员匹配不到行；空集合生成 IN () 报错
         self.assertEqual(self.mine("PUT", "/update-read", ids=f"{self.ids[0]},,{self.member}"), ok(True))

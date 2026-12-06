@@ -19,6 +19,10 @@ func LikeIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
 	return query.Where(column+" LIKE ?", "%"+*value+"%")
 }
 
+// HasText Spring StringUtils.hasText（MyBatis-Plus StringUtils.isBlank 取反）：含有任一不是 Character.isWhitespace
+// 的字符。JacksonTypeHandler 等读取 JSON 列时按它判断空白文本。
+func HasText(value string) bool { return hasText(value) }
+
 // hasText Spring StringUtils.hasText：含有任一不是 Character.isWhitespace 的字符。
 func hasText(value string) bool {
 	return strings.ContainsFunc(value, func(r rune) bool { return !javaWhitespace(r) })

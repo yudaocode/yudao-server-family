@@ -62,18 +62,18 @@ func (s *Service) UpdateNotice(ctx context.Context, ts tenant.Scope, operator *i
 	return err
 }
 
-// DeleteNotice NoticeServiceImpl#deleteNotice。
-func (s *Service) DeleteNotice(ctx context.Context, ts tenant.Scope, id int64) error {
+// DeleteNotice NoticeServiceImpl#deleteNotice：deleteById 逻辑删除，同时写 updater 与 update_time。
+func (s *Service) DeleteNotice(ctx context.Context, ts tenant.Scope, id int64, operator *int64) error {
 	if err := s.validateNoticeExists(ctx, ts, id); err != nil {
 		return err
 	}
-	_, err := db.MarkDeleted(query(ctx, s.db, ts).Where("id = ?", id), model.TableNotice)
+	_, err := db.MarkDeletedBy(query(ctx, s.db, ts).Where("id = ?", id), model.TableNotice, operator)
 	return err
 }
 
-// DeleteNoticeList NoticeServiceImpl#deleteNoticeList：deleteByIds，不校验是否存在。
-func (s *Service) DeleteNoticeList(ctx context.Context, ts tenant.Scope, ids []int64) error {
-	_, err := db.MarkDeleted(query(ctx, s.db, ts).Where("id IN ?", ids), model.TableNotice)
+// DeleteNoticeList NoticeServiceImpl#deleteNoticeList：deleteByIds，不校验是否存在，同时写 updater 与 update_time。
+func (s *Service) DeleteNoticeList(ctx context.Context, ts tenant.Scope, ids []int64, operator *int64) error {
+	_, err := db.MarkDeletedBy(query(ctx, s.db, ts).Where("id IN ?", ids), model.TableNotice, operator)
 	return err
 }
 

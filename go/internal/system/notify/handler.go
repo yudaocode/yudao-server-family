@@ -1,7 +1,6 @@
 package notify
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -199,7 +198,7 @@ func (h *Handler) deleteTemplate(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteNotifyTemplate(c.Request.Context(), id))
+	web.RespondTrue(c, h.service.DeleteNotifyTemplate(c.Request.Context(), id, web.Operator(c)))
 }
 
 func (h *Handler) deleteTemplateList(c *gin.Context) {
@@ -211,7 +210,7 @@ func (h *Handler) deleteTemplateList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteNotifyTemplateList(c.Request.Context(), ids.Values)) // null 成员匹配不到行
+	web.RespondTrue(c, h.service.DeleteNotifyTemplateList(c.Request.Context(), ids.Values, web.Operator(c))) // null 成员匹配不到行
 }
 
 func (h *Handler) getTemplate(c *gin.Context) {
@@ -368,10 +367,10 @@ func (h *Handler) updateAllRead(c *gin.Context) {
 	web.RespondTrue(c, h.service.UpdateAllNotifyMessageRead(c.Request.Context(), ts, web.Operator(c), currentUser(c), security.UserTypeAdmin))
 }
 
-// unreadList `@RequestParam(name = "size", defaultValue = "10") Integer size`：缺省或为空串时取 10；只有空白时 Spring
-// 转换成 null，selectListLimitN 的 int 参数拆箱空指针（系统异常）。
+// unreadList `@RequestParam(name = "size", defaultValue = "10") Integer size`：缺省、空串或只有空白时取 10，
+// 重复参数的规则见 web.Params.DefaultInt；负数由 selectListLimitN 拒绝（系统异常）。
 func (h *Handler) unreadList(c *gin.Context) {
-	size, err := unreadSize(web.ParamsOf(c))
+	size, err := web.ParamsOf(c).DefaultInt("size", 10)
 	if err != nil {
 		web.Fail(c, err)
 		return
@@ -393,18 +392,4 @@ func (h *Handler) unreadCount(c *gin.Context) {
 	}
 	count, err := h.service.GetUnreadNotifyMessageCount(c.Request.Context(), ts, currentUser(c), security.UserTypeAdmin)
 	web.Respond(c, web.Long(count), err)
-}
-
-// errUnreadSizeNull size 只有空白时为 null，selectListLimitN(wrapper, int) 拆箱空指针（系统异常）。
-var errUnreadSizeNull = errors.New("size 为 null（selectListLimitN 拆箱 NPE）")
-
-func unreadSize(params web.Params) (int32, error) {
-	size, err := params.DefaultInt("size", 10)
-	if err != nil {
-		return 0, err
-	}
-	if size == nil {
-		return 0, errUnreadSizeNull
-	}
-	return *size, nil
 }

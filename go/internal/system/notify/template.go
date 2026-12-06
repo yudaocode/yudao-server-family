@@ -81,18 +81,19 @@ func (s *Service) UpdateNotifyTemplate(ctx context.Context, operator *int64, req
 	return err
 }
 
-// DeleteNotifyTemplate NotifyTemplateServiceImpl#deleteNotifyTemplate。
-func (s *Service) DeleteNotifyTemplate(ctx context.Context, id int64) error {
+// DeleteNotifyTemplate NotifyTemplateServiceImpl#deleteNotifyTemplate：deleteById 逻辑删除，同时写 updater 与 update_time。
+func (s *Service) DeleteNotifyTemplate(ctx context.Context, id int64, operator *int64) error {
 	if err := s.validateTemplateExists(ctx, id); err != nil {
 		return err
 	}
-	_, err := db.MarkDeleted(templateQuery(ctx, s.db).Where("id = ?", id), model.TableNotifyTemplate)
+	_, err := db.MarkDeletedBy(templateQuery(ctx, s.db).Where("id = ?", id), model.TableNotifyTemplate, operator)
 	return err
 }
 
-// DeleteNotifyTemplateList NotifyTemplateServiceImpl#deleteNotifyTemplateList：deleteByIds，不校验是否存在。
-func (s *Service) DeleteNotifyTemplateList(ctx context.Context, ids []int64) error {
-	_, err := db.MarkDeleted(templateQuery(ctx, s.db).Where("id IN ?", ids), model.TableNotifyTemplate)
+// DeleteNotifyTemplateList NotifyTemplateServiceImpl#deleteNotifyTemplateList：deleteByIds，不校验是否存在，
+// 同时写 updater 与 update_time。
+func (s *Service) DeleteNotifyTemplateList(ctx context.Context, ids []int64, operator *int64) error {
+	_, err := db.MarkDeletedBy(templateQuery(ctx, s.db).Where("id IN ?", ids), model.TableNotifyTemplate, operator)
 	return err
 }
 
@@ -196,8 +197,12 @@ func (s *Service) SendSingleNotify(ctx context.Context, ts tenant.Scope, operato
 		if templateParams.IsNull() {
 			return nil, fmt.Errorf("站内信模板 %s 有参数，templateParams 为 null", code)
 		}
-		if templateParams.Get(key).IsNull() {
-			return nil, exception.New(enums.NotifySendTemplateParamMiss, key)
+		// 历史数据里的 null 参数名：Map#get(null) 为 null，报「模板参数(null)缺失」
+		if key == nil {
+			return nil, exception.New(enums.NotifySendTemplateParamMiss, "null")
+		}
+		if templateParams.Get(*key).IsNull() {
+			return nil, exception.New(enums.NotifySendTemplateParamMiss, *key)
 		}
 	}
 	content := FormatContent(template.Content, templateParams)

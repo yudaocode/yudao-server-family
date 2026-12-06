@@ -103,7 +103,7 @@ func (h *Handler) delete(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteNotice(c.Request.Context(), ts, id))
+	web.RespondTrue(c, h.service.DeleteNotice(c.Request.Context(), ts, id, web.Operator(c)))
 }
 
 func (h *Handler) deleteList(c *gin.Context) {
@@ -117,7 +117,7 @@ func (h *Handler) deleteList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteNoticeList(c.Request.Context(), ts, ids.Values)) // null 成员匹配不到行
+	web.RespondTrue(c, h.service.DeleteNoticeList(c.Request.Context(), ts, ids.Values, web.Operator(c))) // null 成员匹配不到行
 }
 
 func (h *Handler) page(c *gin.Context) {

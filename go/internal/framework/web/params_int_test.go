@@ -2,8 +2,8 @@ package web
 
 import "testing"
 
-// TestRequiredAndDefaultInt `@RequestParam Integer`：缺失、空串与只有空白、类型错误；带 defaultValue 时缺失与单个空串取默认值，
-// 只有空白时转换得到 null。
+// TestRequiredAndDefaultInt `@RequestParam Integer`：缺失、空串与只有空白、类型错误；带 defaultValue 时的期望来自
+// Spring 6.2.19 实跑（output/go/spring-default-int-repeated.1LMqTA/result.log）。
 func TestRequiredAndDefaultInt(t *testing.T) {
 	mismatch := func(source, detail string) string {
 		return "请求参数类型错误:Method parameter 'size': Failed to convert value of type '" + source +
@@ -16,14 +16,21 @@ func TestRequiredAndDefaultInt(t *testing.T) {
 	}{
 		{"", "请求参数缺失:size", "10"},
 		{"size=", "请求参数缺失:size", "10"},
-		{"size=+", "请求参数缺失:size", "<nil>"},
+		{"size=+", "请求参数缺失:size", "10"},
+		{"size=%09", "请求参数缺失:size", "10"},
 		{"size=0x10", "16", "16"},
 		{"size=%201%20", "1", "1"},
 		{"size=-3", "-3", "-3"},
 		{"size=abc", mismatch("java.lang.String", `For input string: "abc"`), mismatch("java.lang.String", `For input string: "abc"`)},
 		{"size=2147483648", mismatch("java.lang.String", `For input string: "2147483648"`), mismatch("java.lang.String", `For input string: "2147483648"`)},
-		{"size=&size=5", "请求参数缺失:size", "<nil>"},
+		{"size=&size=5", "请求参数缺失:size", "10"},
+		{"size=&size=abc", "请求参数缺失:size", "10"},
+		{"size=2&size=abc", "2", "2"},
 		{"size=x&size=5", mismatch("java.lang.String[]", `For input string: "x,5"`), mismatch("java.lang.String[]", `For input string: "x,5"`)},
+		{"size=+&size=5", "请求参数缺失:size", mismatch("java.lang.String[]", `For input string: ",5"`)},
+		{"size=%09&size=5", "请求参数缺失:size", mismatch("java.lang.String[]", `For input string: ",5"`)},
+		{"size=+&size=+", "请求参数缺失:size", mismatch("java.lang.String[]", `For input string: ","`)},
+		{"size=+&size=abc", "请求参数缺失:size", mismatch("java.lang.String[]", `For input string: ",abc"`)},
 	}
 	for _, item := range cases {
 		params := ParamsFromQuery(item.query)
@@ -39,10 +46,8 @@ func TestRequiredAndDefaultInt(t *testing.T) {
 		got = ""
 		if value, err := params.DefaultInt("size", 10); err != nil {
 			got = serviceMessage(err)
-		} else if value == nil {
-			got = "<nil>"
 		} else {
-			got = itoa(*value)
+			got = itoa(value)
 		}
 		if got != item.defaultResult {
 			t.Errorf("DefaultInt %q = %s, want %s", item.query, got, item.defaultResult)

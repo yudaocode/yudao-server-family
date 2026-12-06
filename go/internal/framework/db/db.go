@@ -88,6 +88,13 @@ func MarkDeleted(query *gorm.DB, table string) (int64, error) {
 	return result.RowsAffected, result.Error
 }
 
+// MarkDeletedBy 逻辑删除并按 DefaultDBFieldHandler#updateFill 补 update_time 与 updater：实体继承 BaseDO 时，
+// MyBatis-Plus 3.5.18.1 的 deleteById、deleteByIds 生成 `SET updater=?, update_time=?, deleted=1 ... AND deleted=0`
+// （output/go/mybatis-delete-fill.Q22kUJ 实测）。只改未删除的行，返回受影响的行数。
+func MarkDeletedBy(query *gorm.DB, table string, operator *int64) (int64, error) {
+	return Updates(NotDeleted(query, table), map[string]any{"deleted": 1}, operator)
+}
+
 // Insert 插入一行并回填自增主键。MySQL 用 AUTO_INCREMENT；PostgreSQL 的 `<表名>_seq` 在支持时接入这里。
 func Insert(tx *gorm.DB, table string, row any) error {
 	return tx.Table(table).Create(row).Error

@@ -219,14 +219,26 @@ func (p Params) RequiredInt(name string) (int32, error) {
 	return *value, nil
 }
 
-// DefaultInt 对应 `@RequestParam(name = "name", defaultValue = "默认值") Integer name`：参数缺失或单个值为空串时取默认值；
-// 去掉全部空白后为空时转换得到 null（有默认值时 Spring 不报缺参），返回 nil 由调用方按 Java 处理；转换失败同 RequiredInt。
-func (p Params) DefaultInt(name string, defaultValue int32) (*int32, error) {
+// DefaultInt 对应 `@RequestParam(name = "name", defaultValue = "默认值") Integer name`（Spring 6.2.19 实跑，
+// output/go/spring-default-int-repeated.1LMqTA）。转换得到 null 时 Spring 套用默认值：
+//   - 缺参，或只有一个值且去掉全部空白后为空：默认值（转换服务失败后回退到 CustomNumberEditor，空白按 null）；
+//   - 多个值：第一个值是字面空串时默认值（转换服务取第一个元素，空串得到 null），第一个值能转换时取它、忽略其余；
+//     其余情况（包括第一个值只有空白）回退到按逗号拼接后的整串转换，报 String[] 类型错误；
+//   - 单个值转换失败同 RequiredInt。
+func (p Params) DefaultInt(name string, defaultValue int32) (int32, error) {
 	values := p.All(name)
-	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
-		return &defaultValue, nil
+	switch {
+	case len(values) == 0, len(values) == 1 && trimAllWhitespace(values[0]) == "", len(values) > 1 && values[0] == "":
+		return defaultValue, nil
+	case len(values) > 1 && trimAllWhitespace(values[0]) == "":
+		return 0, paramMismatch(name, "java.lang.String[]", "java.lang.Integer",
+			springNumberError(trimAllWhitespace(strings.Join(values, ","))))
 	}
-	return convertInt(name, values)
+	value, err := convertInt(name, values)
+	if err != nil {
+		return 0, err
+	}
+	return *value, nil
 }
 
 // convertInt `Integer` 参数的转换：取第一个值，去掉全部空白后为空得到 nil；失败时单值报原值，多值报逗号拼接后的整串。

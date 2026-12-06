@@ -1,10 +1,13 @@
 package notify
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
 
+	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/javajson"
 )
 
@@ -54,9 +57,12 @@ func encodeParams(params []string) string {
 
 var errParamsNotStrings = errors.New("system_notify_template.params 不是字符串数组")
 
-// decodeParams 读取模板参数名列表：NULL 与空白文本为 null（AbstractJsonTypeHandler 对 isBlank 的文本返回 null）。
-func decodeParams(text *string) ([]string, error) {
-	if text == nil || strings.TrimSpace(*text) == "" {
+// decodeParams 读取模板参数名列表（JacksonTypeHandler，`List<String>`）：NULL 与空白文本（AbstractJsonTypeHandler 按
+// MyBatis-Plus StringUtils.isBlank，即 Character.isWhitespace）为 null。成员按 Jackson StringDeserializer（固定 Jackson
+// 实跑，output/go/jackson-list-string.Dz7pEG）：字符串原样，数字取输入里的原文、布尔为 true/false，null 保留为 nil；
+// 对象与数组报错。经接口写入的列总是字符串数组，其它写法只来自历史或导入的数据。
+func decodeParams(text *string) ([]*string, error) {
+	if text == nil || !db.HasText(*text) {
 		return nil, nil
 	}
 	value, err := javajson.Parse([]byte(*text), 0)
@@ -69,20 +75,34 @@ func decodeParams(text *string) ([]string, error) {
 	if value.Kind() != javajson.Array {
 		return nil, errParamsNotStrings
 	}
-	params := make([]string, 0, value.Len())
+	// 数字的原文（Jackson getValueAsString 取输入文本，如 1.0、1E5）：javajson 只保留数值，另按标准库取各成员的原文
+	var raw []json.RawMessage
+	if err := json.Unmarshal([]byte(*text), &raw); err != nil || len(raw) != value.Len() {
+		return nil, errParamsNotStrings
+	}
+	params := make([]*string, 0, value.Len())
 	for i := 0; i < value.Len(); i++ {
 		item := value.Index(i)
-		if item.Kind() != javajson.String {
+		var param string
+		switch item.Kind() {
+		case javajson.Null:
+			params = append(params, nil)
+			continue
+		case javajson.Object, javajson.Array:
 			return nil, errParamsNotStrings
+		case javajson.String, javajson.Bool:
+			param = item.JavaString()
+		default:
+			param = string(bytes.TrimSpace(raw[i]))
 		}
-		params = append(params, item.JavaString())
+		params = append(params, &param)
 	}
 	return params, nil
 }
 
 // decodeTemplateParams 读取站内信的模板参数（JacksonTypeHandler，`Map<String, Object>`）：NULL 与空白文本为 null。
 func decodeTemplateParams(text *string) (javajson.Value, error) {
-	if text == nil || strings.TrimSpace(*text) == "" {
+	if text == nil || !db.HasText(*text) {
 		return javajson.Value{}, nil
 	}
 	value, err := javajson.Parse([]byte(*text), 0)
@@ -95,13 +115,26 @@ func decodeTemplateParams(text *string) (javajson.Value, error) {
 	return value, nil
 }
 
-// ParamList 模板参数名列表的响应（`List<String>`，字符串按 Jackson 转义）。
-type ParamList []string
+// ParamList 模板参数名列表的响应（`List<String>`，字符串按 Jackson 转义，null 成员写 null）。
+type ParamList []*string
 
 // MarshalJSON nil 为 null。
 func (l ParamList) MarshalJSON() ([]byte, error) {
 	if l == nil {
 		return []byte("null"), nil
 	}
-	return []byte(encodeParams(l)), nil
+	var builder strings.Builder
+	builder.WriteByte('[')
+	for i, param := range l {
+		if i > 0 {
+			builder.WriteByte(',')
+		}
+		if param == nil {
+			builder.WriteString("null")
+		} else {
+			javajson.WriteString(&builder, *param)
+		}
+	}
+	builder.WriteByte(']')
+	return []byte(builder.String()), nil
 }
