@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"yudao-server-family/go/internal/framework/apilog"
@@ -10,14 +11,19 @@ import (
 )
 
 // TestRegisteredRoutesHaveJavaMetadata 每条已登记的路由都能在 Java 控制器生成的表里查到模块与操作名
-// （访问日志的 operate_module、operate_name）。只装配路由，不连库。
+// （访问日志的 operate_module、operate_name）。只装配路由，不连库。/admin-api 之外的路由（WebSocket 的 /infra/ws）
+// 不经过 API 日志，不在表里。
 func TestRegisteredRoutesHaveJavaMetadata(t *testing.T) {
-	router := newRouter(system.New(nil, nil, nil, system.Config{}), infra.New(nil), web.APILogConfig{})
+	infraModule := infra.New(nil)
+	router := newRouter(system.New(nil, nil, nil, system.Config{}, system.InfraAPI{}), infraModule, web.APILogConfig{})
 	routes := router.Routes()
 	if len(routes) == 0 {
 		t.Fatal("没有登记任何路由")
 	}
 	for _, route := range routes {
+		if !strings.HasPrefix(route.Path, "/admin-api/") {
+			continue
+		}
 		if _, ok := apilog.LookupRoute(route.Method, route.Path); !ok {
 			t.Errorf("%s %s 不在 Java 路由表里", route.Method, route.Path)
 		}

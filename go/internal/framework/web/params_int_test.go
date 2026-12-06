@@ -64,3 +64,23 @@ func itoa(v int32) string {
 	}
 	return itoa(v/10) + string(rune('0'+v%10))
 }
+
+// TestDefaultString `@RequestParam(defaultValue)` 的 String 参数：缺参与单个空串取默认值，空白照原样，多个值用逗号连接
+// （AbstractNamedValueMethodArgumentResolver 只对 null 与 "" 套用默认值）。
+func TestDefaultString(t *testing.T) {
+	cases := []struct{ query, want string }{
+		{"", "D"},
+		{"transport=", "D"},
+		{"transport=+", " "},
+		{"transport=SSE", "SSE"},
+		{"transport=sse", "sse"},
+		{"transport=&transport=", ","},
+		{"transport=SSE&transport=SSE", "SSE,SSE"},
+		{"transport[]=SSE", "SSE"},
+	}
+	for _, item := range cases {
+		if got := ParamsFromQuery(item.query).DefaultString("transport", "D"); got != item.want {
+			t.Errorf("%q: %q，期望 %q", item.query, got, item.want)
+		}
+	}
+}

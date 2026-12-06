@@ -162,6 +162,17 @@ func (p Params) String(name string) (string, bool) {
 	return strings.Join(values, ","), true
 }
 
+// DefaultString 对应 `@RequestParam(value = "name", defaultValue = "默认值") String name`：缺参或只有一个空串时取默认值
+// （AbstractNamedValueMethodArgumentResolver 对 null 与 "" 套用默认值）；只有空白的值照原样；多个值用 `,` 连接
+// （String[] 不是 ""，不套用默认值）。
+func (p Params) DefaultString(name, defaultValue string) string {
+	values := p.All(name)
+	if len(values) == 0 || len(values) == 1 && values[0] == "" {
+		return defaultValue
+	}
+	return strings.Join(values, ",")
+}
+
 // RequiredString 对应 `@RequestParam("name") String name`：参数缺失时报「请求参数缺失:name」。
 func (p Params) RequiredString(name string) (string, error) {
 	value, ok := p.String(name)

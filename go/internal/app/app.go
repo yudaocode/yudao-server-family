@@ -53,8 +53,9 @@ func Run(ctx context.Context, config *Config) error {
 	}
 	slog.Info("验证码", "enable", config.CaptchaEnable, "type", string(config.CaptchaType))
 
-	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: config.CaptchaEnable})
 	infraModule := infra.New(gdb)
+	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: config.CaptchaEnable},
+		system.InfraAPI{WebSocketSender: infraModule.WebSocketSenderAPI(), SseSender: infraModule.SseSenderAPI()})
 	// API 访问日志与错误日志在请求之外异步写入，停止服务时等队列写完再关库
 	logs := apilog.NewDispatcher(infraModule.APILogWriter())
 	defer func() {
@@ -91,7 +92,10 @@ func Run(ctx context.Context, config *Config) error {
 		slog.Info("收到停止信号，正在停止")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		return server.Shutdown(shutdownCtx)
+		err := server.Shutdown(shutdownCtx)
+		// 已升级的 WebSocket 连接不归 http.Server 管理：发 1001 关闭并等读循环退出
+		infraModule.WebSocketHandler().Shutdown()
+		return err
 	}
 }
 
@@ -109,6 +113,7 @@ func newRouter(systemModule *system.Module, infraModule *infra.Module, apiLog we
 	router.NoMethod(routes.NoMethod)
 	systemModule.Register(routes)
 	infraModule.Register(routes)
+	infraModule.WebSocketHandler().Register(router)
 	return router
 }
 

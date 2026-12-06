@@ -13,6 +13,7 @@ import (
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/infra/api"
 	"yudao-server-family/go/internal/system/auth"
 	captchaapi "yudao-server-family/go/internal/system/captcha"
 	"yudao-server-family/go/internal/system/dept"
@@ -36,6 +37,12 @@ type Config struct {
 	CaptchaEnable bool
 }
 
+// InfraAPI system 用到的 infra 能力（经 internal/infra/api）。
+type InfraAPI struct {
+	WebSocketSender api.WebSocketSenderAPI
+	SseSender       api.SseSenderAPI
+}
+
 // Module system 模块。
 type Module struct {
 	tenants     *tenantapi.Service
@@ -45,7 +52,7 @@ type Module struct {
 }
 
 // New 装配 system 模块。
-func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Config) *Module {
+func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Config, infra InfraAPI) *Module {
 	operateLogs := operatelog.NewService(gdb)
 	depts := dept.NewService(gdb)
 	posts := post.NewService(gdb)
@@ -74,7 +81,7 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 			user.NewHandler(users),
 			loginlog.NewHandler(loginLogs),
 			operatelog.NewHandler(operateLogs),
-			notice.NewHandler(notice.NewService(gdb)),
+			notice.NewHandler(notice.NewService(gdb), infra.WebSocketSender, infra.SseSender),
 			notify.NewHandler(notify.NewService(gdb)),
 		},
 	}
