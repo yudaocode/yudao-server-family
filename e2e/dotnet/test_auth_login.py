@@ -282,6 +282,14 @@ class AuthLoginTest(unittest.TestCase):
                          {"code": 404, "msg": "请求地址不存在:admin-api/system/none", "data": None})
         self.assertEqual(request("GET", LOGIN, headers=bearer(token)),
                          {"code": 405, "msg": "请求方法不正确:Request method 'GET' is not supported", "data": None})
+        # Spring MVC 路径区分大小写、不匹配多余的结尾斜杠：按未匹配的路由处理，不能进到接口
+        self.assertEqual(request("GET", "/ADMIN-API/system/auth/get-permission-info"), UNAUTHORIZED)
+        self.assertEqual(request("GET", "/ADMIN-API/system/auth/get-permission-info", headers=bearer(token)),
+                         {"code": 404, "msg": "请求地址不存在:ADMIN-API/system/auth/get-permission-info", "data": None})
+        self.assertEqual(request("GET", PERMISSION_INFO + "/", headers=bearer(token)),
+                         {"code": 404, "msg": "请求地址不存在:admin-api/system/auth/get-permission-info/", "data": None})
+        self.assertEqual(request("GET", "/Admin-Api/system/auth/login", headers=bearer(token)),
+                         {"code": 404, "msg": "请求地址不存在:Admin-Api/system/auth/login", "data": None})
 
     def test_cors_preflight_and_actual_request(self):
         status, headers, payload = request(
@@ -296,13 +304,26 @@ class AuthLoginTest(unittest.TestCase):
         self.assertEqual(headers.get("Access-Control-Allow-Methods"), "POST")
         self.assertEqual(headers.get("Access-Control-Allow-Headers"), "content-type,tenant-id")
         self.assertIsNone(headers.get("Access-Control-Max-Age"))
-        # 实际请求（含被安全层拒绝的）同样带上跨域头
-        status, headers, payload = request("GET", PERMISSION_INFO, headers={"Origin": "http://localhost:3000"},
-                                           raw=True)
-        self.assertEqual(status, 200)
-        self.assertEqual(json.loads(payload), UNAUTHORIZED)
-        self.assertEqual(headers.get("Access-Control-Allow-Origin"), "http://localhost:3000")
-        self.assertEqual(headers.get("Access-Control-Allow-Credentials"), "true")
+        # 实际请求（含被安全层拒绝的、业务异常与系统异常）同样带上跨域头：Java 的 CorsFilter 在过滤器链最前写头
+        origin = {"Origin": "http://localhost:3000"}
+        bad_login = {"username": "e2ecorsnobody", "password": "wrong-pass"}
+        if captcha_enabled():
+            bad_login["captchaVerification"] = solve_block_puzzle()
+        cases = [
+            ("GET", PERMISSION_INFO, origin, None, UNAUTHORIZED),
+            ("POST", LOGIN, {**origin, **tenant_headers(), "Content-Type": "application/json"},
+             json.dumps(bad_login).encode("utf-8"),
+             {"code": 1002000000, "msg": "登录失败，账号密码不正确", "data": None}),
+            ("POST", LOGIN, {**origin, **tenant_headers(), "Content-Type": "application/json"}, b"{",
+             {"code": 500, "msg": "系统异常", "data": None}),
+        ]
+        for method, path, request_headers, data, expected in cases:
+            with self.subTest(path=path, expected=expected["code"]):
+                status, headers, payload = request(method, path, headers=request_headers, data=data, raw=True)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(payload), expected)
+                self.assertEqual(headers.get("Access-Control-Allow-Origin"), "http://localhost:3000")
+                self.assertEqual(headers.get("Access-Control-Allow-Credentials"), "true")
 
 
 class CaptchaTest(unittest.TestCase):

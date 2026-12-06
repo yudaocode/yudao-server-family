@@ -15,6 +15,8 @@ namespace Yudao.Framework.Web;
 /// </summary>
 internal sealed class CorsMiddleware(RequestDelegate next)
 {
+    private static readonly string[] VaryValues = ["Origin", "Access-Control-Request-Method", "Access-Control-Request-Headers"];
+
     public Task InvokeAsync(HttpContext context)
     {
         var origin = context.Request.Headers.Origin.ToString();
@@ -22,29 +24,42 @@ internal sealed class CorsMiddleware(RequestDelegate next)
         {
             return next(context);
         }
-        var headers = context.Response.Headers;
-        headers.Append("Vary", "Origin");
-        headers.Append("Vary", "Access-Control-Request-Method");
-        headers.Append("Vary", "Access-Control-Request-Headers");
         var requestMethod = context.Request.Headers.AccessControlRequestMethod.ToString();
-        var preflight = HttpMethods.IsOptions(context.Request.Method) && requestMethod.Length > 0;
-        headers.AccessControlAllowOrigin = origin;
-        if (preflight)
+        if (HttpMethods.IsOptions(context.Request.Method) && requestMethod.Length > 0)
         {
+            var headers = context.Response.Headers;
+            ApplyCommon(headers, origin);
             headers.AccessControlAllowMethods = requestMethod;
             var requested = SplitValues(context.Request.Headers.AccessControlRequestHeaders);
             if (requested.Count > 0)
             {
                 headers.AccessControlAllowHeaders = string.Join(",", requested);
             }
-        }
-        headers.AccessControlAllowCredentials = "true";
-        if (preflight)
-        {
             context.Response.StatusCode = StatusCodes.Status200OK;
             return Task.CompletedTask;
         }
+        // 实际请求在响应头发出前再写：异常中间件写错误响应前会 Response.Clear()，直接写的头会被清掉，
+        // 浏览器就读不到业务错误、401/403 这类 JSON（Java 的 CorsFilter 在链最前写头，错误响应同样带着）
+        context.Response.OnStarting(static state =>
+        {
+            var (response, allowOrigin) = ((HttpResponse, string))state;
+            ApplyCommon(response.Headers, allowOrigin);
+            return Task.CompletedTask;
+        }, (context.Response, origin));
         return next(context);
+    }
+
+    private static void ApplyCommon(IHeaderDictionary headers, string origin)
+    {
+        foreach (var vary in VaryValues)
+        {
+            if (!headers.Vary.Contains(vary))
+            {
+                headers.Append("Vary", vary);
+            }
+        }
+        headers.AccessControlAllowOrigin = origin;
+        headers.AccessControlAllowCredentials = "true";
     }
 
     private static List<string> SplitValues(StringValues values)

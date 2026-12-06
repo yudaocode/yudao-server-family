@@ -8,6 +8,8 @@ using Yudao.Framework.Db;
 using Yudao.Framework.Time;
 
 [assembly: AssemblyFixture(typeof(Yudao.IntegrationTests.ServerFixture))]
+// 各测试类共用同一个库和种子账号，按 admin 统计登录日志的断言不能与其它类并行
+[assembly: CollectionBehavior(CollectionBehavior.CollectionPerAssembly)]
 
 namespace Yudao.IntegrationTests;
 

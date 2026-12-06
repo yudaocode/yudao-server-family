@@ -34,16 +34,19 @@ internal sealed partial class SecurityGuardMiddleware(
     public async Task InvokeAsync(HttpContext context)
     {
         var state = RequestSecurityState.Of(context);
-        var endpoint = context.GetEndpoint();
         var path = context.Request.Path.Value ?? "";
         if (state.UserTypeDenied)
         {
             await context.ForbidAsync(TokenAuthenticationHandler.SchemeName).ConfigureAwait(false);
             return;
         }
-        if (endpoint is null || IsMethodNotAllowed(endpoint))
+        // 只认按 Java 规则（区分大小写、不容忍多余的结尾斜杠）命中的端点；只是 ASP.NET 路由命中的按未匹配处理，不进入 Action
+        var endpoint = RouteMatching.ExactEndpoint(context);
+        if (endpoint is null)
         {
-            await HandleUnmatchedAsync(context, state, path, endpoint is null).ConfigureAwait(false);
+            var methodNotAllowed = context.GetEndpoint() is { } matched && RouteMatching.IsMethodNotAllowed(matched)
+                && RouteMatching.AnyExact(endpoints, path);
+            await HandleUnmatchedAsync(context, state, path, !methodNotAllowed).ConfigureAwait(false);
             return;
         }
         var permitAll = endpoint.Metadata.GetMetadata<PermitAllAttribute>() is not null;
@@ -60,9 +63,6 @@ internal sealed partial class SecurityGuardMiddleware(
         }
         await next(context).ConfigureAwait(false);
     }
-
-    private static bool IsMethodNotAllowed(Endpoint endpoint) =>
-        endpoint.DisplayName == "405 HTTP Method Not Supported";
 
     /// <summary>
     /// 未匹配的路由（404）与方法不匹配（405）：未登录 401；已登录时 /admin-api、/app-api 下先过租户守卫（是否忽略租户按路径），

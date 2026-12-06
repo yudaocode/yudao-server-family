@@ -11,7 +11,7 @@ namespace Yudao.Framework.Security;
 
 /// <summary>
 /// 对应 Java TokenAuthenticationFilter：按令牌查登录用户（不用 JwtBearer）。令牌不存在或过期按匿名处理；
-/// /admin-api、/app-api 下用户类型与路径不符时记为拒绝（由守卫返回 403）。
+/// 用户类型与端点所需（/admin-api 管理员、/app-api 会员，见 <see cref="RouteMatching.ExpectedUserType"/>）不符时记为拒绝（由守卫返回 403）。
 /// challenge、forbid 不走默认的 HTTP 401、403，而是写出 HTTP 200 加 code 401 / 403 与 Java 文案。
 /// </summary>
 internal sealed class TokenAuthenticationHandler(
@@ -37,7 +37,8 @@ internal sealed class TokenAuthenticationHandler(
             return AuthenticateResult.NoResult();
         }
         var state = RequestSecurityState.Of(Context);
-        if (ExpectedUserType(Request.Path.Value ?? "") is { } expected && user.UserType != expected)
+        // 所需用户类型由实际命中的端点决定（路由不区分大小写，不能只看原始路径），见 RouteMatching
+        if (RouteMatching.ExpectedUserType(Context) is { } expected && user.UserType != expected)
         {
             state.UserTypeDenied = true;
             return AuthenticateResult.NoResult();
@@ -53,20 +54,4 @@ internal sealed class TokenAuthenticationHandler(
 
     protected override Task HandleForbiddenAsync(AuthenticationProperties properties) =>
         ApiResponses.WriteErrorAsync(Context, GlobalErrorCodes.Forbidden);
-
-    /// <summary>
-    /// WebFrameworkUtils#getLoginUserType：/admin-api 为管理员、/app-api 为会员，其它路径不比对。
-    /// </summary>
-    internal static int? ExpectedUserType(string path)
-    {
-        if (path.StartsWith("/admin-api", StringComparison.Ordinal))
-        {
-            return SecurityConstants.UserTypeAdmin;
-        }
-        if (path.StartsWith("/app-api", StringComparison.Ordinal))
-        {
-            return SecurityConstants.UserTypeMember;
-        }
-        return null;
-    }
 }

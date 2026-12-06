@@ -13,6 +13,8 @@ namespace Yudao.Framework.Web.Json;
 /// 的错误文案（规则与用例取自 Go <c>web.DecodeJSON</c>，Go 已逐条对照 Jackson 实跑）：
 /// <list type="bullet">
 /// <item>String：字符串原样（含空串、"null"）；数字保留原文、布尔转文本；对象、数组报「请求参数类型错误:字段」。</item>
+/// <item>C# 的 <c>int?</c>、<c>long?</c>、<c>bool?</c> 对应 Java 盒装类型，按下面两条得到 null；<c>int</c>、<c>long</c>、<c>bool</c>
+/// 对应基本类型，得到 null 时取 0 / false。</item>
 /// <item>Integer / Long：JSON 整数原样，超出范围按系统异常；浮点先按未截断的值判断范围再向零截断。字符串按 Java
 /// String#trim 后：空串与 "null" 为 null；按 parseInt / parseLong（BMP 内 Unicode 十进制数字都算）；失败报
 /// 「请求参数类型错误:去空白后的原值」。布尔、对象、数组报「请求参数类型错误:字段」。</item>
@@ -115,7 +117,24 @@ public static class JavaJsonBody
         var underlying = Nullable.GetUnderlyingType(type);
         if (underlying is not null)
         {
-            return reader.TokenType == JsonTokenType.Null ? null : ReadValue(underlying, ref reader, path);
+            if (reader.TokenType == JsonTokenType.Null)
+            {
+                return null;
+            }
+            // Java 盒装 Integer / Long / Boolean：空串与 "null" 得到 null，不能落到下面基本类型的 0 / false
+            if (underlying == typeof(int))
+            {
+                return (int?)ReadInteger(ref reader, path, 32);
+            }
+            if (underlying == typeof(long))
+            {
+                return ReadInteger(ref reader, path, 64);
+            }
+            if (underlying == typeof(bool))
+            {
+                return ReadBoolean(ref reader, path);
+            }
+            return ReadValue(underlying, ref reader, path);
         }
         if (type == typeof(string))
         {
