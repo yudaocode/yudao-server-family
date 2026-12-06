@@ -68,13 +68,13 @@ func (s *Service) SendSmsCode(ctx context.Context, scope tenant.Scope, client Cl
 	if found == nil {
 		return exception.New(enums.AuthMobileNotExists)
 	}
-	return s.smsDeps.Sms.SendSmsCode(ctx, client.Operator, *req.Mobile, int(*req.Scene), client.IP)
+	return s.smsDeps.Sms.SendSmsCode(ctx, scope, client.Operator, *req.Mobile, int(*req.Scene), client.IP)
 }
 
 // SmsLogin AdminAuthServiceImpl#smsLogin：使用验证码（不在事务里）→ 按手机号取用户（不存在报 1_002_003_003）→ 记录
 // 登录日志（类型 103，账号为手机号）并创建令牌。
 func (s *Service) SmsLogin(ctx context.Context, scope tenant.Scope, client Client, req *AuthSmsLoginReqVO) (*AuthLoginRespVO, error) {
-	if err := s.smsDeps.Sms.UseSmsCode(ctx, nil, client.Operator, *req.Mobile, *req.Code, enums.SmsSceneAdminLogin, client.IP); err != nil {
+	if err := s.smsDeps.Sms.UseSmsCode(ctx, nil, scope, client.Operator, *req.Mobile, *req.Code, enums.SmsSceneAdminLogin, client.IP); err != nil {
 		return nil, err
 	}
 	found, err := s.users.GetUserByMobile(ctx, nil, scope, *req.Mobile)
@@ -100,7 +100,7 @@ func (s *Service) ResetPassword(ctx context.Context, scope tenant.Scope, client 
 		if found == nil {
 			return exception.New(enums.UserMobileNotExists)
 		}
-		if err := s.smsDeps.Sms.UseSmsCode(ctx, tx, client.Operator, *req.Mobile, *req.Code, enums.SmsSceneAdminResetPassword, client.IP); err != nil {
+		if err := s.smsDeps.Sms.UseSmsCode(ctx, tx, scope, client.Operator, *req.Mobile, *req.Code, enums.SmsSceneAdminResetPassword, client.IP); err != nil {
 			return err
 		}
 		// 免登录接口没有登录用户，数据权限规则不生效

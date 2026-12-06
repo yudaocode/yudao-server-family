@@ -23,8 +23,11 @@ import unittest
 import urllib.parse
 import zoneinfo
 
-from e2e_support import captcha_enabled, redis_get, request, root_admin, run_sql, sql_string
+import threading
+
+from e2e_support import captcha_enabled, create_tenant, redis_get, request, root_admin, run_sql, sql_string
 from test_auth_login import UNAUTHORIZED, login, tenant_headers
+from test_infra_apilog import wait_rows
 from test_system_admin import FORBIDDEN, SYSTEM_ERROR, api, error, granted_user, invalid, login_token, ok, tag
 
 CHANNEL_NOT_EXISTS = error(1_002_011_000, "短信渠道不存在")
@@ -87,10 +90,12 @@ def log_row(log_id, columns):
     return run_sql(f"SELECT {', '.join(columns)} FROM system_sms_log WHERE id = {log_id};")[0]
 
 
-def anonymous(method, path, body=None, ip=None, tenant=True):
-    headers = tenant_headers() if tenant else {}
+def anonymous(method, path, body=None, ip=None, tenant=True, tenant_id=None, agent=None):
+    headers = tenant_headers(tenant_id) if tenant else {}
     if ip:
         headers["X-Forwarded-For"] = ip
+    if agent:
+        headers["User-Agent"] = agent
     return request(method, "/admin-api" + path, headers=headers, body=body)
 
 
@@ -230,18 +235,24 @@ class SmsSendTest(unittest.TestCase):
 class SmsCallbackTest(unittest.TestCase):
     maxDiff = None
 
-    def ignored_logs(self, n):
+    def ignored_logs(self, *channel_codes):
+        """每个渠道编码一条 IGNORE 日志。模板建在调试渠道上（阿里云、腾讯云、七牛云建模板要访问渠道），日志的渠道编码
+        再改成回调的渠道：回调只更新该渠道发出的日志。"""
         code = "e2e_" + tag()
         create_template(create_channel(), code=code, status=1)  # 模板关闭：只记 IGNORE 日志
-        return [api("POST", "/system/sms-template/send-sms",
-                    {"mobile": new_mobile(), "templateCode": code, "templateParams": {"code": 1}})["data"]
-                for _ in range(n)]
+        ids = []
+        for channel_code in channel_codes:
+            log_id = api("POST", "/system/sms-template/send-sms",
+                         {"mobile": new_mobile(), "templateCode": code, "templateParams": {"code": 1}})["data"]
+            run_sql(f"UPDATE system_sms_log SET channel_code = {sql_string(channel_code)} WHERE id = {log_id};")
+            ids.append(log_id)
+        return ids
 
     def receive(self, log_id):
         return log_row(log_id, ["receive_status", "receive_time", "api_receive_code", "api_receive_msg"])
 
     def test_four_vendors_anonymous_and_bad_bodies(self):
-        aliyun, tencent, huawei, qiniu = self.ignored_logs(4)
+        aliyun, tencent, huawei, qiniu = self.ignored_logs("ALIYUN", "TENCENT", "HUAWEI", "QINIU")
         body = ('[{"success":"true","err_code":"DELIVERED","err_msg":"用户接收成功","phone_number":"1",'
                 f'"report_time":"2026-12-05 10:00:00","biz_id":"b1","out_id":"{aliyun}"}}]')
         self.assertEqual(callback("aliyun", body, "application/json"), ok(True))
@@ -276,6 +287,30 @@ class SmsCallbackTest(unittest.TestCase):
         self.assertEqual(callback("qiniu", '{"items":[]}', "application/x-www-form-urlencoded"), SYSTEM_ERROR)
         self.assertEqual(callback("tencent", "{}", "application/json"), SYSTEM_ERROR)
 
+    def test_receipt_only_updates_logs_of_the_same_channel(self):
+        """Java 只按日志编号或流水号更新，一个渠道的回调可以改写其它渠道的日志；Go 限定日志的渠道编码。"""
+        tencent_log, aliyun_log = self.ignored_logs("TENCENT", "ALIYUN")
+        unchanged = ["0", "NULL", "NULL", "NULL"]
+        body = (f'[{{"success":"true","err_code":"DELIVERED","err_msg":"ok","report_time":"2026-12-05 10:00:00",'
+                f'"biz_id":"b","out_id":"{tencent_log}"}}]')
+        self.assertEqual(callback("aliyun", body, "application/json"), ok(True))
+        self.assertEqual(self.receive(tencent_log), unchanged)
+        form = urllib.parse.urlencode({"smsMsgId": "m", "status": "DELIVRD", "statusDesc": "成功",
+                                       "updateTime": "2026-12-05T02:00:00Z", "extend": str(tencent_log)})
+        self.assertEqual(callback("huawei", form, "application/x-www-form-urlencoded"), ok(True))
+        self.assertEqual(self.receive(tencent_log), unchanged)
+        # 流水号属于阿里云的日志：腾讯云回调找不到
+        sid = "sid-" + tag()
+        run_sql(f"UPDATE system_sms_log SET api_serial_no = {sql_string(sid)} WHERE id = {aliyun_log};")
+        body = f'[{{"report_status":"SUCCESS","user_receive_time":"2026-12-05 11:00:00","sid":"{sid}"}}]'
+        self.assertEqual(callback("tencent", body, "application/json"), ok(True))
+        self.assertEqual(self.receive(aliyun_log), unchanged)
+        # 同一渠道照常更新
+        body = (f'[{{"success":"true","err_code":"DELIVERED","err_msg":"ok","report_time":"2026-12-05 10:00:00",'
+                f'"biz_id":"b","out_id":"{aliyun_log}"}}]')
+        self.assertEqual(callback("aliyun", body, "application/json"), ok(True))
+        self.assertEqual(self.receive(aliyun_log), ["10", "2026-12-05 10:00:00", "DELIVERED", "ok"])
+
 
 class SmsCodeTest(unittest.TestCase):
     maxDiff = None
@@ -293,10 +328,10 @@ class SmsCodeTest(unittest.TestCase):
         for channel_id, status in cls.channels:
             run_sql(f"UPDATE system_sms_channel SET status = {status} WHERE id = {channel_id};")
 
-    def user_with_mobile(self):
-        tenant = root_admin()["tenant_id"]
+    def user_with_mobile(self, tenant=None, mobile=None):
+        tenant = tenant or root_admin()["tenant_id"]
         _, _, username, password = granted_user(tenant, [])
-        mobile = new_mobile()
+        mobile = mobile or new_mobile()
         run_sql(f"UPDATE system_users SET mobile = '{mobile}' WHERE username = {sql_string(username)};")
         return username, password, mobile
 
@@ -304,11 +339,13 @@ class SmsCodeTest(unittest.TestCase):
         return run_sql(f"SELECT id, code, today_index, used, create_ip, tenant_id FROM system_sms_code "
                        f"WHERE mobile = '{mobile}' AND scene = {scene} ORDER BY id DESC LIMIT 1;")[0]
 
-    def insert_code(self, mobile, scene, code, minutes_ago=0, today_index=1):
+    def insert_code(self, mobile, scene, code, minutes_ago=0, today_index=1, tenant=None):
+        """直接写一条验证码；tenant 默认根租户（Go 只认签发租户一致的验证码），传 0 模拟 Java 写入的旧行。"""
+        tenant = root_admin()["tenant_id"] if tenant is None else tenant
         created = (datetime.datetime.now(ZONE) - datetime.timedelta(minutes=minutes_ago)).strftime("%Y-%m-%d %H:%M:%S")
         return run_sql("INSERT INTO system_sms_code (mobile, code, create_ip, scene, today_index, used, create_time, "
-                       f"update_time) VALUES ('{mobile}', '{code}', '1.1.1.1', {scene}, {today_index}, 0, "
-                       f"'{created}', '{created}'); SELECT LAST_INSERT_ID();")[-1][0]
+                       f"update_time, tenant_id) VALUES ('{mobile}', '{code}', '1.1.1.1', {scene}, {today_index}, 0, "
+                       f"'{created}', '{created}', {tenant}); SELECT LAST_INSERT_ID();")[-1][0]
 
     def test_send_and_sms_login(self):
         username, _, mobile = self.user_with_mobile()
@@ -323,10 +360,20 @@ class SmsCodeTest(unittest.TestCase):
         self.assertEqual(anonymous("POST", "/system/auth/send-sms-code", send, ip), ok(True))
         code_id, code, today_index, used, create_ip, tenant_id = self.last_code(mobile, 21)
         self.assertRegex(code, r"^\d{6}$")
-        self.assertEqual((today_index, used, create_ip, tenant_id), ("1", "0", ip, "0"))
-        log = run_sql("SELECT template_code, send_status, template_content, template_params, user_id, user_type "
-                      f"FROM system_sms_log WHERE mobile = '{mobile}' ORDER BY id DESC LIMIT 1;")[0]
-        self.assertEqual(log, ["admin-sms-login", "30", f"您的验证码是{code}", f'{{"code":"{code}"}}', "NULL", "NULL"])
+        # 验证码绑定签发租户（Java @TenantIgnore，此列恒为 0）
+        self.assertEqual((today_index, used, create_ip, tenant_id), ("1", "0", ip, str(root_admin()["tenant_id"])))
+        # 短信日志遮蔽验证码（Java 原样记录），管理端读出同样遮蔽
+        log_id, *log = run_sql("SELECT id, template_code, send_status, template_content, template_params, user_id, "
+                               f"user_type FROM system_sms_log WHERE mobile = '{mobile}' ORDER BY id DESC LIMIT 1;")[0]
+        self.assertEqual(log, ["admin-sms-login", "30", "您的验证码是******", '{"code":"******"}', "NULL", "NULL"])
+        got = api("GET", "/system/sms-log/get", query={"id": log_id})["data"]
+        self.assertEqual((got["templateContent"], got["templateParams"]), ("您的验证码是******", {"code": "******"}))
+        # 库里已有的明文（Java 或旧版写入）读出时遮蔽；非验证码模板见 SmsSendTest，原样返回
+        run_sql(f"UPDATE system_sms_log SET template_content = '您的验证码是{code}', "
+                f"template_params = '{{\"code\":\"{code}\"}}' WHERE id = {log_id};")
+        page = api("GET", "/system/sms-log/page", query={"pageNo": 1, "pageSize": 10, "mobile": mobile})["data"]
+        item = next(item for item in page["list"] if str(item["id"]) == log_id)
+        self.assertEqual((item["templateContent"], item["templateParams"]), ("您的验证码是******", {"code": "******"}))
         self.assertEqual(anonymous("POST", "/system/auth/send-sms-code", send, ip), CODE_TOO_FAST)
         # 其它场景不受登录场景的发送间隔限制；先写验证码再找模板，种子没有 admin-sms-register 模板，记录照样留下
         self.assertEqual(anonymous("POST", "/system/auth/send-sms-code", {**send, "scene": 22}, ip),
@@ -336,9 +383,14 @@ class SmsCodeTest(unittest.TestCase):
         self.assertEqual(anonymous("POST", "/system/auth/sms-login", login_body, ip), CODE_NOT_FOUND)
         self.assertEqual(anonymous("POST", "/system/auth/sms-login", {"mobile": mobile, "code": ""}, ip),
                          invalid("验证码不能为空"))
-        result = anonymous("POST", "/system/auth/sms-login", {"mobile": mobile, "code": code}, ip)
+        agent = "e2e-sms-login-" + tag()
+        result = anonymous("POST", "/system/auth/sms-login", {"mobile": mobile, "code": code}, ip, agent=agent)
         self.assertEqual(result["code"], 0, result)
         self.assertTrue(result["data"]["accessToken"])
+        # API 访问日志不记验证码，手机号照记
+        params = json.loads(wait_rows("infra_api_access_log", ["request_params"], f"user_agent = {sql_string(agent)}")
+                            [0]["request_params"])
+        self.assertEqual(json.loads(params["body"]), {"mobile": mobile})
         tenant = root_admin()["tenant_id"]
         self.assertEqual(run_sql(f"SELECT log_type, result, user_ip FROM system_login_log WHERE tenant_id = {tenant} "
                                  f"AND username = '{mobile}' ORDER BY id DESC LIMIT 1;"), [["103", "0", ip]])
@@ -400,6 +452,58 @@ class SmsCodeTest(unittest.TestCase):
         self.assertEqual(redis_get(f"sms_code_send_ip_count:{now.strftime('%Y%m%d')}:{ip}"), "10")
         self.assertEqual(redis_get(f"sms_code_send_ip_hour_count:{now.strftime('%Y%m%d%H')}:{ip}"), "10")
 
+
+    def test_code_is_bound_to_issuing_tenant(self):
+        """Java SmsCodeDO 为 @TenantIgnore：A 租户收到的验证码可在 B 租户登录、找回密码。Go 绑定签发租户：别的租户报
+        不存在、不占错误次数、不认领；租户为 0 的旧行都不通过；发送间隔仍按手机号跨租户计算。"""
+        tenant_a, tenant_b = root_admin()["tenant_id"], create_tenant("e2e-sms-b-" + tag())
+        mobile, ip = new_mobile(), new_ip()
+        username_a, _, _ = self.user_with_mobile(mobile=mobile)
+        username_b, _, _ = self.user_with_mobile(tenant=tenant_b, mobile=mobile)
+        self.assertEqual(anonymous("POST", "/system/auth/send-sms-code", {"mobile": mobile, "scene": 21}, ip), ok(True))
+        code_id, code, *_ = self.last_code(mobile, 21)
+        login_body = {"mobile": mobile, "code": code}
+        for _ in range(6):  # 超过错误次数上限也不影响 A
+            self.assertEqual(anonymous("POST", "/system/auth/sms-login", login_body, ip, tenant_id=tenant_b),
+                             CODE_NOT_FOUND)
+        self.assertIsNone(redis_get(f"sms_code_validate_count:{code_id}"))
+        self.assertEqual(run_sql(f"SELECT used FROM system_sms_code WHERE id = {code_id};"), [["0"]])
+        # 发送间隔跨租户：A 刚发过，B 立即发送过快
+        self.assertEqual(anonymous("POST", "/system/auth/send-sms-code", {"mobile": mobile, "scene": 21}, ip,
+                                   tenant_id=tenant_b), CODE_TOO_FAST)
+        result = anonymous("POST", "/system/auth/sms-login", login_body, ip)
+        self.assertEqual(result["code"], 0, result)
+        # 找回密码：B 签发的验证码 A 不能用
+        self.insert_code(mobile, 23, "246810", tenant=tenant_b)
+        reset = {"mobile": mobile, "code": "246810", "password": "newpass1"}
+        self.assertEqual(anonymous("POST", "/system/auth/reset-password", reset, ip), CODE_NOT_FOUND)
+        self.assertEqual(anonymous("POST", "/system/auth/reset-password", reset, ip, tenant_id=tenant_b), ok(True))
+        self.assertEqual(login(username_b, "newpass1", headers=tenant_headers(tenant_b))["code"], 0)
+        self.assertEqual(login(username_a, "newpass1", headers=tenant_headers(tenant_a))["code"], 1_002_000_000)
+        # 租户为 0 的旧行（Java 写入）在任何租户都不通过
+        self.insert_code(mobile, 21, "135791", tenant=0)
+        for tenant in (tenant_a, tenant_b):
+            self.assertEqual(anonymous("POST", "/system/auth/sms-login", {"mobile": mobile, "code": "135791"}, ip,
+                                       tenant_id=tenant), CODE_NOT_FOUND)
+
+    def test_concurrent_send_for_same_mobile(self):
+        """同一手机号并发签发：Java 先查最新一条再插入，并发时都通过；Go 串行，只有一个成功，其余发送过快。"""
+        _, _, mobile = self.user_with_mobile()
+        results = []
+        barrier = threading.Barrier(6)
+
+        def send():
+            barrier.wait()
+            results.append(anonymous("POST", "/system/auth/send-sms-code", {"mobile": mobile, "scene": 21}, new_ip()))
+
+        threads = [threading.Thread(target=send) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sorted(result["code"] for result in results), [0] + [CODE_TOO_FAST["code"]] * 5, results)
+        self.assertEqual(run_sql(f"SELECT COUNT(*), MAX(today_index) FROM system_sms_code WHERE mobile = '{mobile}';"),
+                         [["1", "1"]])
 
 if __name__ == "__main__":
     unittest.main()

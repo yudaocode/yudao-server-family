@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -172,11 +173,13 @@ type SmsLogRespVO struct {
 }
 
 // LogRespOf SmsLogDO 转 SmsLogRespVO：template_params 不是 JSON 对象时报错（JacksonTypeHandler 解析失败）。
+// 认证验证码模板的日志读出时遮蔽验证码（maskStoredCode），库里 Java 或旧版写入的明文不返回。
 func LogRespOf(row model.SmsLog) (SmsLogRespVO, error) {
 	params, err := decodeTemplateParams(row.TemplateParams)
 	if err != nil {
 		return SmsLogRespVO{}, err
 	}
+	params, row.TemplateContent = maskStoredCode(row.TemplateCode, params, row.TemplateContent)
 	return SmsLogRespVO{
 		ID: web.Long(row.ID), ChannelID: web.Long(row.ChannelID), ChannelCode: row.ChannelCode,
 		TemplateID: web.Long(row.TemplateID), TemplateCode: row.TemplateCode, TemplateType: row.TemplateType,
@@ -187,6 +190,32 @@ func LogRespOf(row model.SmsLog) (SmsLogRespVO, error) {
 		ReceiveTime: web.TimePtr(row.ReceiveTime), APIReceiveCode: row.APIReceiveCode, APIReceiveMsg: row.APIReceiveMsg,
 		CreateTime: web.Time(row.CreateTime),
 	}, nil
+}
+
+// isCodeTemplate 是否为认证验证码场景的模板编码（SmsSceneEnum）。
+func isCodeTemplate(templateCode string) bool {
+	for _, code := range enums.SmsSceneTemplateCodes {
+		if code == templateCode {
+			return true
+		}
+	}
+	return false
+}
+
+// maskStoredCode 认证验证码模板的日志：参数里的 code 换成 MaskedValue，正文里出现的该值同样替换（宁可多遮）。其它模板
+// 原样返回。
+func maskStoredCode(templateCode string, params javajson.Value, content string) (javajson.Value, string) {
+	if !isCodeTemplate(templateCode) {
+		return params, content
+	}
+	value := params.Get(codeParam)
+	if value.IsNull() {
+		return params, content
+	}
+	if text := value.JavaString(); text != "" && text != MaskedValue {
+		content = strings.ReplaceAll(content, text, MaskedValue)
+	}
+	return params.With(codeParam, javajson.StringOf(MaskedValue)), content
 }
 
 // decodeTemplateParams 读取短信日志的模板参数（JacksonTypeHandler，`Map<String, Object>`）：NULL 与空白文本为 null。

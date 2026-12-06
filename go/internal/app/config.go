@@ -129,8 +129,8 @@ func LoadConfig() (*Config, error) {
 			*item.value = n
 		}
 	}
-	if config.SmsCode.BeginCode > config.SmsCode.EndCode {
-		return nil, fmt.Errorf("%s 不能大于 %s", envSmsCodeBegin, envSmsCodeEnd)
+	if err := config.SmsCode.Validate(); err != nil {
+		return nil, fmt.Errorf("%s、%s 不合法：%w", envSmsCodeBegin, envSmsCodeEnd, err)
 	}
 	if err := config.LogLevel.UnmarshalText([]byte(strings.ToUpper(valueOr(envLogLevel, "info")))); err != nil {
 		return nil, fmt.Errorf("%s 只能是 debug、info、warn 或 error", envLogLevel)

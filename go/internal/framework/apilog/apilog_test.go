@@ -218,7 +218,7 @@ func TestConfigWriteRoutesDropValue(t *testing.T) {
 	}
 }
 
-// TestSocialAndOAuth2RoutesDropSecrets 社交授权码与 state、客户端密钥、批量删除的令牌不进 API 日志（有意差异）。
+// TestSocialAndOAuth2RoutesDropSecrets 社交授权码与 state、客户端密钥、批量删除的令牌、短信验证码不进 API 日志（有意差异）。
 func TestSocialAndOAuth2RoutesDropSecrets(t *testing.T) {
 	for _, item := range []struct {
 		method, path string
@@ -232,6 +232,8 @@ func TestSocialAndOAuth2RoutesDropSecrets(t *testing.T) {
 		{"POST", "/admin-api/system/oauth2-client/create", []string{"secret"}},
 		{"PUT", "/admin-api/system/oauth2-client/update", []string{"secret"}},
 		{"DELETE", "/admin-api/system/oauth2-token/delete-list", []string{"accessTokens"}},
+		{"POST", "/admin-api/system/auth/sms-login", []string{"code"}},
+		{"POST", "/admin-api/system/auth/reset-password", []string{"code"}},
 	} {
 		route, ok := LookupRoute(item.method, item.path)
 		if !ok {

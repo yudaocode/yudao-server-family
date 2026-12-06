@@ -377,6 +377,29 @@ DECODE	a=	a=;
 DECODE	?a=1	a=1;
 DECODE	a=1#frag	a=1#frag;
 DECODE	a%3D1=2	a=1=2;
+DECODEN	status=DELIVRD&to=%2B8615601691300&smsMsgId=abc&updateTime=2026-12-05T04%3A05%3A06Z&extend=1024&statusDesc=ok	6	extend	1024	statusDesc	ok	updateTime	2026-12-05T04:05:06Z	to	+8615601691300	smsMsgId	abc	status	DELIVRD
+DECODEN	a=1&a=2&b=x+y&c=%E8%8A%8B&d=%zz&e=%4&f&=g&&h=1=2	8		<null>	a	2	b	x+y	c	\u828b	d	%zz	e	%4	f	<null>	h	1\u003d2
+DECODEN	x=1?status=DELIVRD&extend=5	2	extend	5	status	DELIVRD
+DECODEN	https://example.com/cb	0
+DECODEN	https://example.com/cb?status=DELIVRD	1	status	DELIVRD
+DECODEN	a=1&amp;b=2	2	a	1	b	2
+DECODEN	a=1&amp;amp;b=2	2	a	1	amp\u003bb	2
+DECODEN	a=%F0%9F%98%80&b=%ff	2	a	\U0001f600	b	\ufffd
+DECODEN		0
+DECODEN	 	0
+DECODEN	a	1	a	<null>
+DECODEN	a=	1	a	
+DECODEN	?a=1	1	a	1
+DECODEN	a=1#frag	1	a	1#frag
+DECODEN	a%3D1=2	1	a\u003d1	2
+DECODEN	a=1;b=2	1	a	1\u003bb\u003d2
+DECODEN	a=1%26b=2	1	a	1&b\u003d2
+DECODEN	 a = 1 & b = 2 	2	 b 	 2 	 a 	 1 
+DECODEN	&a=1&&&b=2&	3		<null>	a	1	b	2
+DECODEN	a=%E8%8A	1	a	\ufffd
+DECODEN	status=DELIVRD\u000d\u000a&extend=1	2	extend	1	status	DELIVRD\u000d\u000a
+DECODEN	a=1?b=2&c=3	2	b	2	c	3
+DECODEN	a=1&AMP;b=2	2	a	1	AMP\u003bb	2
 INSTANT	2026-12-05T04:05:06Z	OK 2026-12-05T04:05:06
 INSTANT	2026-12-05T04:05:06.123Z	OK 2026-12-05T04:05:06.123
 INSTANT	2026-12-05T04:05:06.123456789Z	OK 2026-12-05T04:05:06.123456789
@@ -1055,6 +1078,33 @@ func TestHutoolDecodeParamMapMatchesJava(t *testing.T) {
 	}
 	if v := got["amp;b"]; v == nil || *v != "2" {
 		t.Errorf("a=1&amp;amp;b=2：%v", got)
+	}
+}
+
+// TestHutoolDecodeParamMapStrictMatchesJava DECODEN：参数个数与逐个键值（键、值里的 ; 与 = 已转义），没有 DECODE 的歧义。
+// 华为云回调的分隔符只有 `&`（以及小写的 `&amp;`），`;`、`%26`、`&AMP;` 都不分隔，空白原样保留。
+func TestHutoolDecodeParamMapStrictMatchesJava(t *testing.T) {
+	lines := probeLines("DECODEN")
+	if len(lines) < 23 {
+		t.Fatalf("探针行数 %d", len(lines))
+	}
+	for _, line := range lines {
+		got := hutoolDecodeParamMap(line.fields[0])
+		if strconv.Itoa(len(got)) != line.fields[1] {
+			t.Errorf("%q：得到 %d 个参数，Java %s 个", line.fields[0], len(got), line.fields[1])
+			continue
+		}
+		for i := 2; i+1 < len(line.fields); i += 2 {
+			key, value := line.fields[i], line.fields[i+1]
+			actual, ok := got[key]
+			want := &value
+			if value == "<null>" {
+				want = nil
+			}
+			if !ok || nullable(actual) != nullable(want) {
+				t.Errorf("%q 的参数 %q = %v，Java %v", line.fields[0], key, nullable(actual), nullable(want))
+			}
+		}
 	}
 }
 

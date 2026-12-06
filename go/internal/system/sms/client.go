@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/web"
 )
 
 // ClientOptions 创建客户端时的可替换项，零值即生产配置。
@@ -852,7 +853,8 @@ func hutoolDecodeParamMap(text string) map[string]*string {
 	return result
 }
 
-// percentDecode Hutool URLDecoder.decode(text, UTF_8, false)：只解 %XX，`+` 不变，非法序列保持原样。
+// percentDecode Hutool URLDecoder.decode(text, UTF_8, false)：只解 %XX，`+` 不变，非法序列保持原样；解出的字节按
+// new String(bytes, UTF_8) 解码（不完整的多字节序列整体换成一个 U+FFFD）。
 func percentDecode(text string) string {
 	if !strings.Contains(text, "%") {
 		return text
@@ -868,7 +870,7 @@ func percentDecode(text string) string {
 		}
 		data = append(data, text[i])
 	}
-	return string([]rune(string(data)))
+	return web.JavaUTF8(data)
 }
 
 func unhex(c byte) int {

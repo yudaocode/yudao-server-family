@@ -124,3 +124,23 @@ func TestParseDuplicateKeysAndLimits(t *testing.T) {
 		t.Errorf("depth 1: %v", err)
 	}
 }
+
+func TestWithStringOfAndText(t *testing.T) {
+	value, err := Parse([]byte(`{"a":1,"code":"x","b":[1]}`), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	masked := value.With("code", StringOf("**"))
+	if masked.JSON() != `{"a":1,"code":"**","b":[1]}` || value.JSON() != `{"a":1,"code":"x","b":[1]}` {
+		t.Errorf("got %s，原值 %s", masked.JSON(), value.JSON())
+	}
+	if value.With("none", StringOf("y")).JSON() != value.JSON() || StringOf("y").With("a", Value{}).JSON() != `"y"` {
+		t.Error("没有该键或不是对象时应原样返回")
+	}
+	if text, ok := masked.Get("code").Text(); !ok || text != "**" {
+		t.Errorf("Text = %q %v", text, ok)
+	}
+	if _, ok := masked.Get("a").Text(); ok {
+		t.Error("数字不是 String")
+	}
+}

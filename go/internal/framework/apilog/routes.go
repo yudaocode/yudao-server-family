@@ -29,7 +29,8 @@ type Route struct {
 // 相互独立，Java 这些接口没有 @ApiAccessLog(sanitizeKeys)，会原样记下：
 //   - 参数配置的创建与修改不记 value：可能是不可见配置（visible=false）里的凭据；
 //   - 文件登记不记 url：前端直传后登记的地址可能带预签名查询串或用户信息（业务记录本身去掉查询串，见 file.removeURLQuery）；
-//   - 社交登录、绑定不记授权码与 state，社交客户端与 OAuth2 客户端的写入不记密钥，批量删除令牌不记令牌。
+//   - 社交登录、绑定不记授权码与 state，社交客户端与 OAuth2 客户端的写入不记密钥，批量删除令牌不记令牌；
+//   - 短信登录、找回密码不记短信验证码（手机号照记，其它接口同名的 code 参数不受影响）。
 //
 // 只用于脱敏，与是否匹配到处理器无关：认证、租户等过滤器提前结束时访问日志没有处理器信息，同样要删（FamilySanitizeKeys）。
 var familySanitizeKeys = map[string][]string{
@@ -46,6 +47,9 @@ var familySanitizeKeys = map[string][]string{
 	"POST /admin-api/system/oauth2-client/create":       {"secret"},
 	"PUT /admin-api/system/oauth2-client/update":        {"secret"},
 	"DELETE /admin-api/system/oauth2-token/delete-list": {"accessTokens"},
+	// 短信验证码（找回密码的新密码已在默认脱敏键 password 里）
+	"POST /admin-api/system/auth/sms-login":      {"code"},
+	"POST /admin-api/system/auth/reset-password": {"code"},
 }
 
 // LookupRoute 按 HTTP 方法与 Gin 路由模式（含 /admin-api 前缀，`:参数` 与 `*参数`）查 Java 路由的元数据，

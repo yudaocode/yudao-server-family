@@ -2,7 +2,10 @@ package sms
 
 import (
 	"context"
+	crand "crypto/rand"
+	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"strconv"
 	"time"
@@ -13,6 +16,7 @@ import (
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
 )
@@ -39,12 +43,33 @@ func DefaultCodeConfig() CodeConfig {
 	}
 }
 
-// Redis 键（RedisKeyConstants）。
+// MaxEndCode 验证码上限：system_sms_code.code 在 MySQL 与 PostgreSQL 都是 varchar(6)。
+const MaxEndCode = 999999
+
+// Validate 验证码范围能否生成并写入：0 ≤ BeginCode ≤ EndCode ≤ MaxEndCode（Java 不校验，begin 大于 end 时发送报
+// IllegalArgumentException，超过 6 位时写库失败）。
+func (c CodeConfig) Validate() error {
+	switch {
+	case c.BeginCode < 0 || c.EndCode < 0:
+		return errors.New("验证码范围不能为负数")
+	case c.BeginCode > c.EndCode:
+		return errors.New("验证码范围的起始值不能大于结束值")
+	case c.EndCode > MaxEndCode:
+		return fmt.Errorf("验证码范围的结束值不能超过 %d（验证码列宽 6）", MaxEndCode)
+	}
+	return nil
+}
+
+// Redis 键（RedisKeyConstants）。keySendLock 是 Go 增加的签发锁。
 const (
 	keyValidateCount   = "sms_code_validate_count:%d"
 	keySendIPCount     = "sms_code_send_ip_count:%s:%s"
 	keySendIPHourCount = "sms_code_send_ip_hour_count:%s:%s"
+	keySendLock        = "sms_code_send_lock:%s"
 )
+
+// sendLockTTL 签发锁的有效期：远小于发送间隔（默认 1 分钟），进程中途退出时最多影响这段时间。
+const sendLockTTL = 10 * time.Second
 
 // reserveScript、releaseScript SmsCodeRedisDAO 的两段 Lua 脚本（原样）。
 var (
@@ -61,7 +86,26 @@ var (
 		"    return redis.call('DECR', KEYS[1])\n" +
 		"end\n" +
 		"return 0\n")
+	// unlockScript 只删除自己持有的签发锁。
+	unlockScript = goredis.NewScript("if redis.call('GET', KEYS[1]) == ARGV[1] then\n" +
+		"    return redis.call('DEL', KEYS[1])\n" +
+		"end\n" +
+		"return 0\n")
 )
+
+// lockMobile 同一手机号的签发串行：发送间隔与当日条数是「先查最新一条、再插入」，并发签发时 Java 会都通过。
+// 没拿到锁说明同一手机号正在签发，按发送过快处理。
+func (s *Service) lockMobile(ctx context.Context, mobile string) (unlock func(), locked bool, err error) {
+	key, token := fmt.Sprintf(keySendLock, mobile), crand.Text()
+	if locked, err = s.redis.SetNX(ctx, key, token, sendLockTTL).Result(); err != nil || !locked {
+		return nil, false, err
+	}
+	return func() {
+		if err := unlockScript.Run(context.WithoutCancel(ctx), s.redis, []string{key}, token).Err(); err != nil {
+			slog.Warn("[createSmsCode][释放签发锁失败]", "error", err)
+		}
+	}, true, nil
+}
 
 func (s *Service) tryReserve(ctx context.Context, key string, limit int, timeout time.Duration) (bool, error) {
 	result, err := reserveScript.Run(ctx, s.redis, []string{key}, strconv.Itoa(limit), strconv.FormatInt(int64(timeout/time.Second), 10)).Int64()
@@ -92,14 +136,27 @@ func selectLastByMobile(ctx context.Context, gdb *gorm.DB, mobile string, scene 
 	return &rows[0], nil
 }
 
-// SendSmsCode SmsCodeServiceImpl#sendSmsCode：创建验证码记录后按场景的模板发送（参数 code）。不在事务里：发送失败时
-// 验证码记录与 IP 额度保留（同 Java）。
-func (s *Service) SendSmsCode(ctx context.Context, operator *int64, mobile string, scene int, ip string) error {
+// codeTenantID 验证码绑定的租户：须为真实租户（编号大于 0）。忽略租户的上下文没有可绑定的租户，按系统异常拒绝。
+func codeTenantID(scope tenant.Scope) (int64, error) {
+	id, ok := scope.ID()
+	if !ok || id <= 0 {
+		return 0, errors.New("短信验证码需要真实租户")
+	}
+	return id, nil
+}
+
+// SendSmsCode SmsCodeServiceImpl#sendSmsCode：创建验证码记录后按场景的模板发送（参数 code，短信日志里遮蔽）。不在
+// 事务里：发送失败时验证码记录与 IP 额度保留（同 Java）。验证码绑定 scope 的租户。
+func (s *Service) SendSmsCode(ctx context.Context, scope tenant.Scope, operator *int64, mobile string, scene int, ip string) error {
 	templateCode, ok := enums.SmsSceneTemplateCodes[int32(scene)]
 	if !ok {
 		return fmt.Errorf("验证码场景(%d) 查找不到配置", scene)
 	}
-	code, err := s.createSmsCode(ctx, operator, mobile, scene, ip)
+	tenantID, err := codeTenantID(scope)
+	if err != nil {
+		return err
+	}
+	code, err := s.createSmsCode(ctx, operator, tenantID, mobile, scene, ip)
 	if err != nil {
 		return err
 	}
@@ -107,14 +164,22 @@ func (s *Service) SendSmsCode(ctx context.Context, operator *int64, mobile strin
 	if err != nil {
 		return err
 	}
-	_, err = s.SendSingleSms(ctx, operator, mobile, nil, nil, templateCode, params)
+	_, err = s.sendSingleSms(ctx, operator, mobile, nil, nil, templateCode, params, codeParam)
 	return err
 }
 
-// createSmsCode SmsCodeServiceImpl#createSmsCode：发送间隔按手机号 + 场景，当日条数按手机号，再依次占用 IP 当日与
-// 当前小时的额度（小时额度不足时归还当日额度）。
-func (s *Service) createSmsCode(ctx context.Context, operator *int64, mobile string, scene int, ip string) (string, error) {
+// createSmsCode SmsCodeServiceImpl#createSmsCode：发送间隔按手机号 + 场景，当日条数按手机号（都跨租户，不因租户绑定
+// 放宽），再依次占用 IP 当日与当前小时的额度（小时额度不足时归还当日额度）。同一手机号的签发串行（lockMobile）。
+func (s *Service) createSmsCode(ctx context.Context, operator *int64, tenantID int64, mobile string, scene int, ip string) (string, error) {
 	cfg := s.config.Code
+	unlock, locked, err := s.lockMobile(ctx, mobile)
+	if err != nil {
+		return "", err
+	}
+	if !locked {
+		return "", exception.New(enums.SmsCodeSendTooFast)
+	}
+	defer unlock()
 	last, err := selectLastByMobile(ctx, s.db, mobile, nil)
 	if err != nil {
 		return "", err
@@ -158,7 +223,7 @@ func (s *Service) createSmsCode(ctx context.Context, operator *int64, mobile str
 	if lastToday {
 		todayIndex = last.TodayIndex + 1
 	}
-	row := &model.SmsCode{Mobile: mobile, Code: code, Scene: scene, TodayIndex: todayIndex, CreateIP: ip, Used: 0}
+	row := &model.SmsCode{Mobile: mobile, Code: code, Scene: scene, TodayIndex: todayIndex, CreateIP: ip, Used: 0, TenantID: tenantID}
 	if err := db.InsertRow(s.db.WithContext(ctx), model.TableSmsCode, row, operator); err != nil {
 		return "", err
 	}
@@ -173,17 +238,23 @@ func sameDay(t, now time.Time) bool {
 }
 
 // UseSmsCode SmsCodeServiceImpl#useSmsCode：校验后按「未使用」条件认领，并发认领时只有一个成功、其余报已使用。
-// tx 为调用方的事务（Java 找回密码的 @Transactional），nil 时直接执行。
-func (s *Service) UseSmsCode(ctx context.Context, tx *gorm.DB, operator *int64, mobile, code string, scene int, usedIP string) error {
+// tx 为调用方的事务（Java 找回密码的 @Transactional），nil 时直接执行。认领条件同时带手机号、场景与签发租户，
+// 校验与认领之间行的身份不变。
+func (s *Service) UseSmsCode(ctx context.Context, tx *gorm.DB, scope tenant.Scope, operator *int64, mobile, code string, scene int, usedIP string) error {
 	if tx == nil {
 		tx = s.db
 	}
-	last, err := s.validateSmsCode(ctx, tx, mobile, code, scene)
+	tenantID, err := codeTenantID(scope)
+	if err != nil {
+		return err
+	}
+	last, err := s.validateSmsCode(ctx, tx, tenantID, mobile, code, scene)
 	if err != nil {
 		return err
 	}
 	values := map[string]any{"used": 1, "used_time": s.now(), "used_ip": usedIP}
-	updated, err := db.Updates(codeQuery(ctx, tx).Where("id = ? AND used = ?", last.ID, 0), values, operator)
+	claim := codeQuery(ctx, tx).Where("id = ? AND used = ? AND tenant_id = ? AND mobile = ? AND scene = ?", last.ID, 0, tenantID, mobile, scene)
+	updated, err := db.Updates(claim, values, operator)
 	if err != nil {
 		return err
 	}
@@ -193,15 +264,17 @@ func (s *Service) UseSmsCode(ctx context.Context, tx *gorm.DB, operator *int64, 
 	return nil
 }
 
-// validateSmsCode SmsCodeServiceImpl#validateSmsCode0：只认该手机号与场景最新的一条；先过期、已使用，再预占一次校验
-// 次数（达到上限报 1_002_014_006），验证码不对时保留这次次数、对时归还。
-func (s *Service) validateSmsCode(ctx context.Context, tx *gorm.DB, mobile, code string, scene int) (*model.SmsCode, error) {
+// validateSmsCode SmsCodeServiceImpl#validateSmsCode0：只认该手机号与场景最新的一条（跨租户取，新签发的使其它租户
+// 之前的失效，同 Java）；签发租户不一致时报不存在，先于过期、已使用与错误次数（其它租户看不到它的状态，也不会耗尽
+// 它的错误次数），租户为 0 的旧行（Java 写入）在任何租户都不通过；再先过期、已使用，然后预占一次校验次数（达到上限
+// 报 1_002_014_006），验证码不对时保留这次次数、对时归还。
+func (s *Service) validateSmsCode(ctx context.Context, tx *gorm.DB, tenantID int64, mobile, code string, scene int) (*model.SmsCode, error) {
 	cfg := s.config.Code
 	last, err := selectLastByMobile(ctx, tx, mobile, &scene)
 	if err != nil {
 		return nil, err
 	}
-	if last == nil {
+	if last == nil || last.TenantID != tenantID {
 		return nil, exception.New(enums.SmsCodeNotFound)
 	}
 	if s.now().Sub(last.CreateTime) >= cfg.ExpireTimes {

@@ -435,6 +435,8 @@ type SmsCode struct {
 	Used       int        `gorm:"column:used"` // IntegerBooleanTypeHandler：1 为已使用
 	UsedTime   *time.Time `gorm:"column:used_time"`
 	UsedIP     *string    `gorm:"column:used_ip"`
+	// TenantID 签发时的租户（Java @TenantIgnore 不写此列，恒为 0）。Go 写入请求租户，使用时须一致。
+	TenantID int64 `gorm:"column:tenant_id"`
 	Audit
 }
 

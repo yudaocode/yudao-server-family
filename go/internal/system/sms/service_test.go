@@ -75,3 +75,73 @@ func TestRootCauseMessage(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 认证验证码模板的日志读出时遮蔽：参数与正文里的验证码都换成 ******；其它模板原样；没有 code 参数时不变。
+func TestMaskStoredCode(t *testing.T) {
+	params := parseJSON(t, `{"code":"123456","x":1}`)
+	gotParams, gotContent := maskStoredCode("admin-sms-login", params, "您的验证码是123456，123456 十分钟内有效")
+	if gotParams.JSON() != `{"code":"******","x":1}` || gotContent != "您的验证码是******，****** 十分钟内有效" {
+		t.Errorf("got %s %q", gotParams.JSON(), gotContent)
+	}
+	if params.JSON() != `{"code":"123456","x":1}` {
+		t.Error("不应修改入参")
+	}
+	// 历史数据里的数字验证码
+	gotParams, gotContent = maskStoredCode("user-reset-password", parseJSON(t, `{"code":9999}`), "验证码9999")
+	if gotParams.JSON() != `{"code":"******"}` || gotContent != "验证码******" {
+		t.Errorf("got %s %q", gotParams.JSON(), gotContent)
+	}
+	for _, item := range []struct{ template, params string }{
+		{"e2e-notice", `{"code":"123456"}`}, {"admin-sms-login", `{"name":"a"}`}, {"admin-sms-login", `null`},
+	} {
+		p := parseJSON(t, item.params)
+		gotParams, gotContent = maskStoredCode(item.template, p, "正文123456")
+		if gotParams.JSON() != p.JSON() || gotContent != "正文123456" {
+			t.Errorf("%v: got %s %q", item, gotParams.JSON(), gotContent)
+		}
+	}
+}
+
+// 验证码范围：0 ≤ begin ≤ end ≤ 999999（code 列宽 6）。
+func TestCodeConfigValidate(t *testing.T) {
+	for _, item := range []struct {
+		begin, end int
+		ok         bool
+	}{
+		{100000, 999999, true}, {0, 0, true}, {9999, 9999, true}, {0, MaxEndCode, true},
+		{5, 4, false}, {-1, 5, false}, {0, MaxEndCode + 1, false},
+	} {
+		cfg := DefaultCodeConfig()
+		cfg.BeginCode, cfg.EndCode = item.begin, item.end
+		if err := cfg.Validate(); (err == nil) != item.ok {
+			t.Errorf("%d-%d: %v", item.begin, item.end, err)
+		}
+	}
+}
+
+// 回执字段的字符串化与输入同量级：超长指数的小数按 BigDecimal#toString 写科学计数法，不展开。
+func TestReceiptFieldStringIsBounded(t *testing.T) {
+	items, err := parseItemArray(`[{"err_code":1e999999,"err_msg":-1.5E-999999,"biz_id":{"a":[1,2]}}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"err_code", "err_msg", "biz_id"} {
+		if text := items[0].strOf(key); text == nil || len(*text) > 32 {
+			t.Errorf("%s: %v", key, text)
+		}
+	}
+}
+
+// 后台发送 panic 时记录后结束，不拖垮进程；等待组照常归零，之后的发送照常执行。
+func TestRunBackgroundRecovers(t *testing.T) {
+	s := &Service{}
+	s.runBackground(1, func() { panic(errors.New("模拟渠道客户端故障")) })
+	s.runBackground(2, func() { var m map[string]int; m["x"] = 1 })
+	s.sending.Wait()
+	done := false
+	s.runBackground(3, func() { done = true })
+	s.sending.Wait()
+	if !done {
+		t.Error("panic 之后的后台发送应照常执行")
+	}
+}

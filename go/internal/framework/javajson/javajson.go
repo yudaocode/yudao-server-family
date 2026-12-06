@@ -65,6 +65,28 @@ func (v Value) Get(key string) Value {
 	return Value{}
 }
 
+// StringOf Java String。
+func StringOf(text string) Value { return Value{kind: String, s: text} }
+
+// Text String 的内容；不是 String 时 ok 为 false。
+func (v Value) Text() (text string, ok bool) { return v.s, v.kind == String }
+
+// With 返回把对象里已有键 key 的值换成 value 的副本（Map#put 已有键，位置不变）；不是对象或没有该键时原样返回。
+func (v Value) With(key string, value Value) Value {
+	if v.kind != Object {
+		return v
+	}
+	for i, k := range v.keys {
+		if k == key {
+			items := append([]Value(nil), v.items...)
+			items[i] = value
+			v.items = items
+			return v
+		}
+	}
+	return v
+}
+
 // Keys 对象的键，按 LinkedHashMap 的顺序。
 func (v Value) Keys() []string { return v.keys }
 

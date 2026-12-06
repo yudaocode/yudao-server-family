@@ -18,7 +18,11 @@ func TestLoadConfigSmsCode(t *testing.T) {
 		{"0", "", [2]int{0, 999999}, ""},
 		{"-1", "", [2]int{}, envSmsCodeBegin + " 只能是非负整数"},
 		{"", "x", [2]int{}, envSmsCodeEnd + " 只能是非负整数"},
-		{"10", "9", [2]int{}, envSmsCodeBegin + " 不能大于 " + envSmsCodeEnd},
+		{"10", "9", [2]int{}, "起始值不能大于结束值"},
+		{"0", "999999", [2]int{0, 999999}, ""},
+		// system_sms_code.code 为 varchar(6)：7 位的验证码写不进去，启动时拒绝
+		{"", "1000000", [2]int{}, "结束值不能超过 999999"},
+		{"1000000", "9999999", [2]int{}, "结束值不能超过 999999"},
 	} {
 		t.Setenv(envSmsCodeBegin, item.begin)
 		t.Setenv(envSmsCodeEnd, item.end)

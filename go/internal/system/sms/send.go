@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 
 	"gorm.io/gorm"
@@ -33,6 +34,12 @@ const (
 // sendTimeout 后台发送一条短信（含渠道请求与回写日志）的上限。
 const sendTimeout = 2 * time.Minute
 
+// MaskedValue 短信日志里遮蔽后的验证码（日志的正文与参数只存它，渠道收到原值）。
+const MaskedValue = "******"
+
+// codeParam 认证验证码模板的参数名（SmsCodeServiceImpl#sendSmsCode 的 "code"）。
+const codeParam = "code"
+
 // UserLookup 按编号取管理员手机号（SmsSendServiceImpl#sendSingleSmsToAdmin 用 AdminUserService#getUser）。
 type UserLookup func(ctx context.Context, userID int64) (mobile *string, err error)
 
@@ -56,6 +63,13 @@ func (s *Service) SendSingleSmsToAdmin(ctx context.Context, operator *int64, mob
 // 并在后台发送，否则写 IGNORE 日志、不发送。templateParams 为 null 而模板有参数时 Java 空指针，按系统异常。
 func (s *Service) SendSingleSms(ctx context.Context, operator *int64, mobile string, userID *int64, userType *int,
 	templateCode string, templateParams javajson.Value) (int64, error) {
+	return s.sendSingleSms(ctx, operator, mobile, userID, userType, templateCode, templateParams, "")
+}
+
+// sendSingleSms SendSingleSms 的实现。maskKey 非空时日志的正文与参数把该参数换成 MaskedValue（认证验证码），渠道照常
+// 收到原值；Java 原样记录。日志的渠道编码取实际发送的渠道（Java 取模板上冗余的渠道编码，渠道改编码后两者不同）。
+func (s *Service) sendSingleSms(ctx context.Context, operator *int64, mobile string, userID *int64, userType *int,
+	templateCode string, templateParams javajson.Value, maskKey string) (int64, error) {
 	template, err := s.templateByCode(ctx, templateCode)
 	if err != nil {
 		return 0, err
@@ -78,21 +92,38 @@ func (s *Service) SendSingleSms(ctx context.Context, operator *int64, mobile str
 		return 0, err
 	}
 	isSend := template.Status == enums.StatusEnable && channel.Status == enums.StatusEnable
-	content := notify.FormatContent(template.Content, templateParams)
-	logID, err := s.createSmsLog(ctx, operator, mobile, userID, userType, isSend, template, content, templateParams)
+	logParams := templateParams
+	if maskKey != "" {
+		logParams = templateParams.With(maskKey, javajson.StringOf(MaskedValue))
+	}
+	content := notify.FormatContent(template.Content, logParams)
+	logID, err := s.createSmsLog(ctx, operator, mobile, userID, userType, isSend, template, channel.Code, content, logParams)
 	if err != nil {
 		return 0, err
 	}
 	if isSend {
-		s.sending.Add(1)
-		go func() {
-			defer s.sending.Done()
+		s.runBackground(logID, func() {
 			sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
 			defer cancel()
 			s.doSendSms(sendCtx, logID, mobile, template.ChannelID, template.APITemplateID, params)
-		}()
+		})
 	}
 	return logID, nil
+}
+
+// runBackground 在后台 goroutine 里执行 send，计入 s.sending（停止服务时等待）。后台 goroutine 不经过 HTTP 的恢复
+// 中间件：panic 只记录类型与栈（不带值，可能含参数），不拖垮进程，日志停在 INIT。
+func (s *Service) runBackground(logID int64, send func()) {
+	s.sending.Add(1)
+	go func() {
+		defer s.sending.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("[doSendSms][后台发送 panic]", "logId", logID, "panic", fmt.Sprintf("%T", r), "stack", string(debug.Stack()))
+			}
+		}()
+		send()
+	}()
 }
 
 // buildTemplateParams SmsSendServiceImpl#buildTemplateParams：按模板的参数名顺序（可重复）取值，值为 null 时报缺失。
@@ -124,13 +155,13 @@ func buildTemplateParams(template *model.SmsTemplate, templateParams javajson.Va
 // createSmsLog SmsLogServiceImpl#createSmsLog：templateParams 为 null 时不写该列（NOT_NULL 字段策略），由数据库报
 // template_params 没有默认值。
 func (s *Service) createSmsLog(ctx context.Context, operator *int64, mobile string, userID *int64, userType *int, isSend bool,
-	template *model.SmsTemplate, content string, templateParams javajson.Value) (int64, error) {
+	template *model.SmsTemplate, channelCode, content string, templateParams javajson.Value) (int64, error) {
 	sendStatus := SendStatusIgnore
 	if isSend {
 		sendStatus = SendStatusInit
 	}
 	row := &model.SmsLog{
-		ChannelID: template.ChannelID, ChannelCode: template.ChannelCode, TemplateID: template.ID,
+		ChannelID: template.ChannelID, ChannelCode: channelCode, TemplateID: template.ID,
 		TemplateCode: template.Code, TemplateType: template.Type, TemplateContent: content,
 		APITemplateID: template.APITemplateID, Mobile: mobile, UserID: userID, UserType: userType,
 		SendStatus: sendStatus, ReceiveStatus: ReceiveStatusInit,
@@ -182,6 +213,7 @@ func (s *Service) updateSmsSendResult(ctx context.Context, logID int64, success 
 }
 
 // ReceiveSmsStatus SmsSendServiceImpl#receiveSmsStatus：按渠道编码的客户端解析回调，逐条更新接收结果，遇到错误即停止。
+// 只更新该渠道发出的日志（Java 只按日志编号或流水号，一个渠道的回调可以改写其它渠道的日志）。
 func (s *Service) ReceiveSmsStatus(ctx context.Context, channelCode, text string) error {
 	client, err := s.clientOfCode(channelCode)
 	if err != nil {
@@ -192,7 +224,7 @@ func (s *Service) ReceiveSmsStatus(ctx context.Context, channelCode, text string
 		return err
 	}
 	for _, result := range results {
-		if err := s.updateSmsReceiveResult(ctx, result); err != nil {
+		if err := s.updateSmsReceiveResult(ctx, channelCode, result); err != nil {
 			return err
 		}
 	}
@@ -200,8 +232,8 @@ func (s *Service) ReceiveSmsStatus(ctx context.Context, channelCode, text string
 }
 
 // updateSmsReceiveResult SmsLogServiceImpl#updateSmsReceiveResult：报文没有日志编号（或为 0）时按流水号找日志
-// （selectOne，找不到时跳过）；按编号更新，日志不存在时不报错。
-func (s *Service) updateSmsReceiveResult(ctx context.Context, result ReceiveResult) error {
+// （selectOne，找不到时跳过）；按编号更新，日志不存在时不报错。查找与更新都限定日志的渠道编码为回调的渠道。
+func (s *Service) updateSmsReceiveResult(ctx context.Context, channelCode string, result ReceiveResult) error {
 	status := ReceiveStatusFailure
 	if result.Success != nil && *result.Success {
 		status = ReceiveStatusSuccess
@@ -214,7 +246,8 @@ func (s *Service) updateSmsReceiveResult(ctx context.Context, result ReceiveResu
 		if result.SerialNo == nil {
 			return nil // `api_serial_no = null` 匹配不到行
 		}
-		found, err := selectOne[model.SmsLog](logQuery(ctx, s.db).Where("api_serial_no = ?", *result.SerialNo), "短信日志流水号 "+*result.SerialNo)
+		found, err := selectOne[model.SmsLog](logQuery(ctx, s.db).Where("api_serial_no = ? AND channel_code = ?", *result.SerialNo, channelCode),
+			"短信日志流水号 "+*result.SerialNo)
 		if err != nil || found == nil {
 			return err
 		}
@@ -224,7 +257,7 @@ func (s *Service) updateSmsReceiveResult(ctx context.Context, result ReceiveResu
 	db.SetIfNotNil(values, "receive_time", result.ReceiveTime)
 	db.SetIfNotNil(values, "api_receive_code", result.ErrorCode)
 	db.SetIfNotNil(values, "api_receive_msg", result.ErrorMsg)
-	_, err := db.Updates(logQuery(ctx, s.db).Where("id = ?", id), values, nil)
+	_, err := db.Updates(logQuery(ctx, s.db).Where("id = ? AND channel_code = ?", id, channelCode), values, nil)
 	return err
 }
 
