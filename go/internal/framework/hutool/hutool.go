@@ -1,0 +1,38 @@
+// Package hutool 对照 hutool 5.8.48 的几个字符串判断（StrUtil、JSONUtil），供多个模块共用。
+package hutool
+
+import (
+	"strings"
+	"unicode"
+)
+
+// IsBlankChar CharUtil.isBlankChar：Character.isWhitespace 或 isSpaceChar（Unicode Zs、Zl、Zp），另加 U+FEFF、
+// U+202A、U+0000、U+3164、U+2800、U+200C、U+180E（实跑见 output/go/oauth2-probe）。U+0085、U+200B 不算。
+func IsBlankChar(r rune) bool {
+	switch {
+	case unicode.In(r, unicode.Zs, unicode.Zl, unicode.Zp):
+		return true
+	case r >= '\t' && r <= '\r', r >= 0x1c && r <= 0x1f:
+		return true
+	}
+	switch r {
+	case 0xfeff, 0x202a, 0x0000, 0x3164, 0x2800, 0x200c, 0x180e:
+		return true
+	}
+	return false
+}
+
+// Trim StrUtil.trim：去掉首尾的 IsBlankChar 字符。
+func Trim(text string) string {
+	return strings.TrimFunc(text, IsBlankChar)
+}
+
+// IsTypeJSON JSONUtil.isTypeJSON：去掉首尾空白后以 `{`、`}` 或 `[`、`]` 包裹（只看首尾字符，不解析），空白串为 false。
+func IsTypeJSON(text string) bool {
+	trimmed := Trim(text)
+	if len(trimmed) < 2 {
+		return false
+	}
+	first, last := trimmed[0], trimmed[len(trimmed)-1]
+	return first == '{' && last == '}' || first == '[' && last == ']'
+}

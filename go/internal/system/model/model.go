@@ -50,6 +50,9 @@ const (
 	TableSmsTemplate        = "system_sms_template"         // 无 tenant_id
 	TableSmsLog             = "system_sms_log"              // 无 tenant_id
 	TableSmsCode            = "system_sms_code"             // 有 tenant_id 列，但 SmsCodeDO 标注 @TenantIgnore
+	TableMailAccount        = "system_mail_account"         // 无 tenant_id
+	TableMailTemplate       = "system_mail_template"        // 无 tenant_id
+	TableMailLog            = "system_mail_log"             // 无 tenant_id
 )
 
 // Audit 审计字段，对应 Java BaseDO（creator、create_time、updater、update_time）。
@@ -419,6 +422,60 @@ type SmsCode struct {
 	Audit
 }
 
+// MailAccount system_mail_account，对应 Java MailAccountDO（@TenantIgnore）。密码明文存储（没有加密类型处理器）。
+type MailAccount struct {
+	ID             int64  `gorm:"column:id;primaryKey"`
+	Mail           string `gorm:"column:mail"`
+	Username       string `gorm:"column:username"`
+	Password       string `gorm:"column:password"`
+	Host           string `gorm:"column:host"`
+	Port           int    `gorm:"column:port"`
+	SslEnable      db.Bit `gorm:"column:ssl_enable"`
+	StarttlsEnable db.Bit `gorm:"column:starttls_enable"`
+	Timeout        int    `gorm:"column:timeout"`
+	Audit
+}
+
+// MailTemplate system_mail_template，对应 Java MailTemplateDO（@TenantIgnore）。Params 是 JacksonTypeHandler 的 JSON
+// 文本（`List<String>`）。
+type MailTemplate struct {
+	ID        int64   `gorm:"column:id;primaryKey"`
+	Name      string  `gorm:"column:name"`
+	Code      string  `gorm:"column:code"`
+	AccountID int64   `gorm:"column:account_id"`
+	Nickname  *string `gorm:"column:nickname"`
+	Title     string  `gorm:"column:title"`
+	Content   string  `gorm:"column:content"`
+	Params    *string `gorm:"column:params"`
+	Status    int     `gorm:"column:status"`
+	Remark    *string `gorm:"column:remark"`
+	Audit
+}
+
+// MailLog system_mail_log，对应 Java MailLogDO（@TenantIgnore）。三个收件人列是 StringListTypeHandler 的逗号连接文本，
+// TemplateParams 是 JacksonTypeHandler 的 JSON 文本（`Map<String, Object>`）。
+type MailLog struct {
+	ID               int64      `gorm:"column:id;primaryKey"`
+	UserID           *int64     `gorm:"column:user_id"`
+	UserType         *int       `gorm:"column:user_type"`
+	ToMails          *string    `gorm:"column:to_mails"`
+	CcMails          *string    `gorm:"column:cc_mails"`
+	BccMails         *string    `gorm:"column:bcc_mails"`
+	AccountID        int64      `gorm:"column:account_id"`
+	FromMail         string     `gorm:"column:from_mail"`
+	TemplateID       int64      `gorm:"column:template_id"`
+	TemplateCode     string     `gorm:"column:template_code"`
+	TemplateNickname *string    `gorm:"column:template_nickname"`
+	TemplateTitle    string     `gorm:"column:template_title"`
+	TemplateContent  string     `gorm:"column:template_content"`
+	TemplateParams   *string    `gorm:"column:template_params"`
+	SendStatus       int        `gorm:"column:send_status"`
+	SendTime         *time.Time `gorm:"column:send_time"`
+	SendMessageID    *string    `gorm:"column:send_message_id"`
+	SendException    *string    `gorm:"column:send_exception"`
+	Audit
+}
+
 // RequiredColumns 启动时只读检查的表和列。
 func RequiredColumns() map[string][]string {
 	common := []string{"creator", "create_time", "updater", "update_time", "deleted"}
@@ -449,5 +506,8 @@ func RequiredColumns() map[string][]string {
 		TableSmsTemplate:        with("id", "type", "status", "code", "name", "content", "params", "remark", "api_template_id", "channel_id", "channel_code"),
 		TableSmsLog:             with("id", "channel_id", "channel_code", "template_id", "template_code", "template_type", "template_content", "template_params", "api_template_id", "mobile", "user_id", "user_type", "send_status", "send_time", "api_send_code", "api_send_msg", "api_request_id", "api_serial_no", "receive_status", "receive_time", "api_receive_code", "api_receive_msg"),
 		TableSmsCode:            with("id", "mobile", "code", "create_ip", "scene", "today_index", "used", "used_time", "used_ip"),
+		TableMailAccount:        with("id", "mail", "username", "password", "host", "port", "ssl_enable", "starttls_enable", "timeout"),
+		TableMailTemplate:       with("id", "name", "code", "account_id", "nickname", "title", "content", "params", "status", "remark"),
+		TableMailLog:            with("id", "user_id", "user_type", "to_mails", "cc_mails", "bcc_mails", "account_id", "from_mail", "template_id", "template_code", "template_nickname", "template_title", "template_content", "template_params", "send_status", "send_time", "send_message_id", "send_exception"),
 	}
 }

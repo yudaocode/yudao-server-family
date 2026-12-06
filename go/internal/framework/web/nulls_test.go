@@ -13,6 +13,8 @@ type nullsTarget struct {
 	Dropped []int64  `json:"dropped" nulls:"drop"`
 	Flagged []int64  `json:"flagged" nulls:"FlaggedHasNull"`
 	Strict  []string `json:"strict"`
+	// Kept 指针元素原位保留 null 成员（不看 nulls 标签）
+	Kept []*string `json:"kept"`
 	// FlaggedHasNull flagged 含 null 成员
 	FlaggedHasNull bool `json:"-"`
 }
@@ -49,5 +51,24 @@ func TestBindJSONNullMembers(t *testing.T) {
 	// 没有标签的集合含 null 成员：系统异常
 	if _, err = bindNulls(t, `{"strict":["a",null]}`); err == nil || serviceMessage(err) != "" {
 		t.Errorf("应为系统异常：%v", err)
+	}
+	// 指针元素：null 为 nil、原位保留，数字与布尔转成字符串，对象按类型错误
+	got, err = bindNulls(t, `{"kept":["a",null,"",1,true]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, item := range got.Kept {
+		if item == nil {
+			kept = append(kept, "<nil>")
+		} else {
+			kept = append(kept, *item)
+		}
+	}
+	if strings.Join(kept, "|") != "a|<nil>||1|true" {
+		t.Errorf("kept = %q", kept)
+	}
+	if _, err = bindNulls(t, `{"kept":["a",{}]}`); err == nil || serviceMessage(err) == "" {
+		t.Errorf("对象成员应为类型错误：%v", err)
 	}
 }

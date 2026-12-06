@@ -421,7 +421,17 @@ func assignSlice(field reflect.Value, value any, path string) (hadNull bool, err
 		return false, exception.TypeMismatch(path)
 	}
 	result := reflect.MakeSlice(field.Type(), 0, len(items))
+	elemType := field.Type().Elem()
 	for index, item := range items {
+		if elemType.Kind() == reflect.Pointer {
+			// List<String> 需要保留 null 成员时用 []*string：null（含按标量规则得到的 null）为 nil 指针，原位保留
+			element := reflect.New(elemType).Elem()
+			if err := assign(element, item, fmt.Sprintf("%s[%d]", path, index)); err != nil {
+				return false, err
+			}
+			result = reflect.Append(result, element)
+			continue
+		}
 		if item == nil {
 			hadNull = true
 			continue

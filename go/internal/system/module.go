@@ -21,6 +21,7 @@ import (
 	"yudao-server-family/go/internal/system/ip"
 	"yudao-server-family/go/internal/system/logger/loginlog"
 	"yudao-server-family/go/internal/system/logger/operatelog"
+	"yudao-server-family/go/internal/system/mail"
 	"yudao-server-family/go/internal/system/model"
 	"yudao-server-family/go/internal/system/notice"
 	"yudao-server-family/go/internal/system/notify"
@@ -39,6 +40,8 @@ type Config struct {
 	CaptchaEnable bool
 	// Sms 短信（时区、验证码配置）。
 	Sms sms.Config
+	// Mail 邮件（时区、SMTP 选项）。
+	Mail mail.Config
 }
 
 // InfraAPI system 用到的 infra 能力（经 internal/infra/api）。
@@ -53,12 +56,14 @@ type Module struct {
 	tokens      *token.Service
 	permissions *permission.Service
 	sms         *sms.Service
+	mail        *mail.Service
 	handlers    []interface{ Register(web.RouteGroup) }
 }
 
-// WaitBackground 停止服务时等待后台的短信发送结束，ctx 结束时放弃等待并返回 false。
+// WaitBackground 停止服务时等待后台的短信、邮件发送结束，ctx 结束时放弃等待并返回 false。
 func (m *Module) WaitBackground(ctx context.Context) bool {
-	return m.sms.Wait(ctx)
+	smsDone := m.sms.Wait(ctx)
+	return m.mail.Wait(ctx) && smsDone
 }
 
 // New 装配 system 模块。
@@ -78,11 +83,13 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 	authService := auth.NewService(users, tokens, loginLogs, permissions, engine, config.CaptchaEnable)
 	smsService := sms.NewService(gdb, redis, config.Sms)
 	authService.SetSmsDeps(auth.SmsDeps{DB: gdb, Sms: smsService})
+	mailService := mail.NewService(gdb, config.Mail)
 	return &Module{
 		tenants:     tenants,
 		tokens:      tokens,
 		permissions: permissions,
 		sms:         smsService,
+		mail:        mailService,
 		handlers: []interface{ Register(web.RouteGroup) }{
 			auth.NewHandler(authService),
 			captchaapi.NewHandler(engine),
@@ -98,6 +105,9 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 			notify.NewHandler(notify.NewService(gdb)),
 			ip.NewHandler(),
 			sms.NewHandler(smsService, nil),
+			mail.NewHandler(mailService, func(ctx context.Context, scope tenant.Scope, id int64) (*model.AdminUser, error) {
+				return users.GetUser(ctx, nil, scope, id)
+			}),
 		},
 	}
 }

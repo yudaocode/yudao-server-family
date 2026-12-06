@@ -104,6 +104,13 @@ var (
 	OAuth2ClientNotExists = exception.ErrorCode{Code: 1_002_020_000, Msg: "OAuth2 客户端不存在"}
 	OAuth2ClientDisable   = exception.ErrorCode{Code: 1_002_020_002, Msg: "OAuth2 客户端已禁用"}
 
+	MailAccountNotExists            = exception.ErrorCode{Code: 1_002_023_000, Msg: "邮箱账号不存在"}
+	MailAccountRelateTemplateExists = exception.ErrorCode{Code: 1_002_023_001, Msg: "无法删除，该邮箱账号还有邮件模板"}
+	MailTemplateNotExists           = exception.ErrorCode{Code: 1_002_024_000, Msg: "邮件模版不存在"}
+	MailTemplateCodeExists          = exception.ErrorCode{Code: 1_002_024_001, Msg: "邮件模版 code({}) 已存在"}
+	MailSendTemplateParamMiss       = exception.ErrorCode{Code: 1_002_025_000, Msg: "模板参数({})缺失"}
+	MailSendMailNotExists           = exception.ErrorCode{Code: 1_002_025_001, Msg: "邮箱不存在"}
+
 	NotifyTemplateNotExists     = exception.ErrorCode{Code: 1_002_026_000, Msg: "站内信模版不存在"}
 	NotifyTemplateCodeDuplicate = exception.ErrorCode{Code: 1_002_026_001, Msg: "已经存在编码为【{}】的站内信模板"}
 
