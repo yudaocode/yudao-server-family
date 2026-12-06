@@ -12,6 +12,9 @@ import (
 	"yudao-server-family/go/internal/framework/web"
 )
 
+// javaProbeCases testdata/java_probe.jsonl 的行数：读取中断或文件被截短时测试失败，而不是少比对几条。
+const javaProbeCases = 452
+
 // TestJavaProbe 期望来自 output/go/file-probe/FileProbe.java 在 JDK 17.0.17、hutool 5.8.48（基线版本；最初用 5.8.47 生成，
 // 5.8.48 复跑逐字节相同）、Spring 6.2.19、Jackson 2.21.4 上的实跑（testdata/java_probe.jsonl，每行 [kind, input, Java 结果]），被测逻辑逐字取自 yudao 9be291b8。
 func TestJavaProbe(t *testing.T) {
@@ -34,8 +37,11 @@ func TestJavaProbe(t *testing.T) {
 		}
 		cases++
 	}
-	if cases < 400 {
-		t.Fatalf("用例只有 %d 条", cases)
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if cases != javaProbeCases {
+		t.Fatalf("用例 %d 条，应为 %d 条", cases, javaProbeCases)
 	}
 }
 
@@ -74,9 +80,13 @@ func probe(t *testing.T, kind, input string) string {
 		if err != nil {
 			return "ERR " + err.Error()
 		}
-		// 相对地址拼进程的工作目录：Java 探针在 output/go/file-probe 下运行
-		if dir, err := os.Getwd(); err == nil && strings.HasPrefix(got, "file:"+dir) {
-			got = "file:/Users/yunai/Java/yudao-server-family/output/go/file-probe" + strings.TrimPrefix(got, "file:"+dir)
+		// 相对地址拼进程的工作目录（hutool 回退到 new File(url).toURI()）：期望值里探针的工作目录换成了 {workdir}
+		dir, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rest, ok := strings.CutPrefix(got, "file:"+filepath.ToSlash(dir)+"/"); ok {
+			got = "file:{workdir}/" + rest
 		}
 		return got
 	case "fallback":

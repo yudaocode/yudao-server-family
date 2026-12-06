@@ -57,8 +57,12 @@ func TestUploadAndAttachmentMatchJava(t *testing.T) {
 		}
 		cases++
 	}
-	if cases < 20000 {
-		t.Fatalf("用例只有 %d 条", cases)
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	// 377 份语料各配 59 个文件名：读取中断或文件被截短时测试失败，而不是少比对几条
+	if cases != 377*59 {
+		t.Fatalf("用例 %d 条，应为 %d 条", cases, 377*59)
 	}
 }
 

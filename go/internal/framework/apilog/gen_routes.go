@@ -3,7 +3,7 @@
 // gen_routes 从固定 Java 的 system、infra 控制器源码生成 routes_gen.go：每条路由的 @Tag.name、@Operation.summary
 // 与 @ApiAccessLog 配置（ApiAccessLogFilter 记录 operate_module、operate_name、operate_type 与开关的来源）。
 //
-//	go run gen_routes.go -java /Users/yunai/Java/yudao-boot-mini-jdk17
+//	go run gen_routes.go -java <yudao-boot-mini-jdk17 仓库根目录>
 package main
 
 import (

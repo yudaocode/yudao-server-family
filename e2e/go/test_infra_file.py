@@ -41,7 +41,6 @@ CONFIG_DELETE_MASTER = error(1_001_006_001, "该文件配置不允许删除，�
 CLASS_PREFIX = "cn.iocoder.yudao.module.infra.framework.file.core.client."
 DB_CLASS = CLASS_PREFIX + "db.DBFileClientConfig"
 LOCAL_CLASS = CLASS_PREFIX + "local.LocalFileClientConfig"
-S3_SEED_ID = 22  # 初始化脚本里的七牛示例配置（S3），也是初始主配置
 
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d494844520000000100000001080200000090775"
                     "3de0000000049454e44ae426082")
@@ -133,6 +132,11 @@ def setUpModule():
     _STATE["base_path"] = tempfile.mkdtemp(prefix="yudao-go-e2e-file-")
     _STATE["db"] = create_config("e2e 数据库 " + tag(), 1, {"domain": base}, remark="e2e")
     _STATE["local"] = create_config("e2e 本地 " + tag(), 10, {"basePath": _STATE["base_path"], "domain": base})
+    # S3 只用来断言首版读写按系统异常：自建配置，不依赖初始化脚本里的示例编号；地址与密钥都是占位值，不会被连接
+    _STATE["s3"] = create_config("e2e S3 " + tag(), 20, {
+        "endpoint": "http://s3.example.invalid", "domain": "http://s3.example.invalid", "bucket": "e2e",
+        "accessKey": "e2e-placeholder", "accessSecret": "e2e-placeholder", "enablePathStyleAccess": True,
+        "enablePublicAccess": False})
     assert config_call("PUT", "/update-master", id=_STATE["db"]) == ok(True)
 
 
@@ -291,7 +295,7 @@ class FileConfigTest(unittest.TestCase):
                              f"inline;filename=\"{filename}\";filename*=UTF-8''{filename}")
         self.assertTrue(os.listdir(os.path.join(_STATE["base_path"], "public")))
         # S3 首版没有客户端：测试上传按系统异常
-        self.assertEqual(config_call("GET", "/test", id=S3_SEED_ID), SYSTEM_ERROR)
+        self.assertEqual(config_call("GET", "/test", id=_STATE["s3"]), SYSTEM_ERROR)
         self.assertEqual(config_call("GET", "/test", id=999_999_999), CONFIG_NOT_EXISTS)
 
     def test_permission_and_tenant_ignore(self):
@@ -434,7 +438,7 @@ class FileUploadTest(unittest.TestCase):
         self.assertEqual(request("GET", f"/admin-api/infra/file/{db}/get/C:/x.png"), FILE_PATH_INVALID)
         self.assertEqual(request("GET", f"/admin-api/infra/file/999999999/get/a.png"), SYSTEM_ERROR)
         # S3 首版没有客户端：读取按系统异常
-        self.assertEqual(request("GET", f"/admin-api/infra/file/{S3_SEED_ID}/get/a.png"), SYSTEM_ERROR)
+        self.assertEqual(request("GET", f"/admin-api/infra/file/{_STATE['s3']}/get/a.png"), SYSTEM_ERROR)
 
     def test_presigned_url_not_supported(self):
         self.assertEqual(file_call("GET", "/presigned-url", name="a.png"), SYSTEM_ERROR)
@@ -484,9 +488,25 @@ class FileRecordTest(unittest.TestCase):
         self.assertEqual(file_call("DELETE", "/delete-list", ids=""), SYSTEM_ERROR)
 
         # 配置是 S3 的记录：删除时取不到客户端，按系统异常，记录保留
-        s3_record = self.record(configId=S3_SEED_ID)["data"]
+        s3_record = self.record(configId=_STATE["s3"])["data"]
         self.assertEqual(file_call("DELETE", "/delete", id=s3_record), SYSTEM_ERROR)
         self.assertEqual(file_call("GET", "/get", id=s3_record)["data"]["id"], s3_record)
+
+    def test_deleted_config_fails_immediately(self):
+        # 经管理端正常流程删除用过的非主配置：Go 每次查库建客户端，该配置下文件的下载与删除立即按系统异常，记录保留。
+        # Java 的客户端工厂不移除已建的实例，本进程用过的配置删除后仍能下载、删除，直到重启（go/AGENTS.md 第 13 节）
+        config = create_config("e2e 待删 " + tag(), 1, {"domain": env("E2E_BASE_URL")})
+        use_master(config)
+        try:
+            url = upload("a.txt", TEXT, unique_dir())["data"]
+        finally:
+            use_master(_STATE["db"])
+        self.assertEqual(download(url)[:3:2], (200, TEXT))
+        row = file_rows(url)[0]
+        self.assertEqual(config_call("DELETE", "/delete", id=config), ok(True))
+        self.assertEqual(request("GET", url[len(env("E2E_BASE_URL")):]), SYSTEM_ERROR)
+        self.assertEqual(file_call("DELETE", "/delete", id=row[0]), SYSTEM_ERROR)
+        self.assertEqual(file_rows(url), [row])
 
     def test_batch_delete_checks_all_before_deleting(self):
         # 先校验全部文件的路径与配置再删：编号在后的记录路径不合法时什么都不删（Java 逐个删，先删掉前一条的存储内容再报错）
@@ -512,6 +532,12 @@ class FileRecordTest(unittest.TestCase):
                 self.assertEqual(stored.read(), PNG)
             status, headers, body = download(url)
             self.assertEqual((status, body, headers["Content-Type"]), (200, PNG, "image/png"))
+            # 同路径再传：先写同目录的临时文件再改名替换，目录里不留临时文件
+            self.assertEqual(upload("a.png", PNG + b"\0", directory)["data"], url)
+            with open(on_disk, "rb") as stored:
+                self.assertEqual(stored.read(), PNG + b"\0")
+            self.assertEqual(os.listdir(os.path.dirname(on_disk)), [os.path.basename(on_disk)])
+            self.assertEqual(download(url)[2], PNG + b"\0")
             # 目录本身不是文件：404
             self.assertEqual(download(f"/admin-api/infra/file/{_STATE['local']}/get/{directory}")[0], 404)
             self.assertEqual(file_call("DELETE", "/delete", id=row[0]), ok(True))

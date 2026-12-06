@@ -3,17 +3,20 @@ package file
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/infra/enums"
 	"yudao-server-family/go/internal/infra/model"
 )
@@ -106,7 +109,8 @@ func (c dbClient) open(ctx context.Context, path string) (io.ReadCloser, error) 
 	return io.NopCloser(bytes.NewReader(rows[0].Content)), nil
 }
 
-// localClient LocalFileClient：文件写在 basePath 下，同一路径直接覆盖。
+// localClient LocalFileClient：文件写在 basePath 下，同一路径直接覆盖。所有读写经 os.Root 限定在 basePath 之内
+// （路径本身已由 validatePath 限定为不含 `.`、`..` 的相对路径；os.Root 另外拒绝经符号链接走出 basePath）。
 type localClient struct {
 	configID int64
 	basePath string
@@ -115,34 +119,52 @@ type localClient struct {
 
 func (c localClient) id() int64 { return c.configID }
 
-// filePath LocalFileClient#getFilePath：校验路径后拼到 basePath（转绝对路径并规范化）下，结果不在 basePath 内时报
-// 「文件路径不正确」。
-func (c localClient) filePath(path string) (string, error) {
+// relPath LocalFileClient#getFilePath：路径不合法时报「文件路径不正确」。合法路径是不含空段、`.`、`..` 的相对路径，
+// 拼到 basePath 下规范化后不变，直接作为 os.Root 内的相对名。
+func relPath(path string) (string, error) {
 	if err := validatePath(path); err != nil {
 		return "", err
 	}
-	base, err := filepath.Abs(c.basePath)
-	if err != nil {
-		return "", err
-	}
-	full := filepath.Join(base, path)
-	if rel, err := filepath.Rel(base, full); err != nil || rel == ".." || filepath.IsAbs(rel) ||
-		len(rel) >= 3 && rel[:3] == ".."+string(filepath.Separator) {
-		return "", exception.New(enums.FilePathInvalid)
-	}
-	return full, nil
+	return filepath.FromSlash(path), nil
 }
 
-// upload LocalFileClient#upload：自动建父目录，覆盖同名文件。
+// openRoot 打开 basePath（相对路径按进程工作目录，与 Java toAbsolutePath 相同）；create 时先建好目录。
+func (c localClient) openRoot(create bool) (*os.Root, error) {
+	base, err := filepath.Abs(c.basePath)
+	if err != nil {
+		return nil, err
+	}
+	if create {
+		if err := os.MkdirAll(base, 0o755); err != nil {
+			return nil, fmt.Errorf("创建本地存储目录失败: %w", err)
+		}
+	}
+	return os.OpenRoot(base)
+}
+
+// notFound 路径不存在或某一级不是目录：按文件不存在处理。其它错误（权限、I/O、越出 basePath）照常返回。
+func notFound(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// upload LocalFileClient#upload：自动建父目录，覆盖同名文件。内容先写到同目录的临时文件，写完再改名替换，
+// 写入失败时不留半截文件、原有内容不变（Java 直接截断原文件再写）。
 func (c localClient) upload(_ context.Context, content io.Reader, path, _ string, _ *int64) (string, error) {
-	full, err := c.filePath(path)
+	rel, err := relPath(path)
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return "", fmt.Errorf("创建本地存储目录失败: %w", err)
+	root, err := c.openRoot(true)
+	if err != nil {
+		return "", err
 	}
-	file, err := os.Create(full)
+	defer root.Close()
+	if dir := filepath.Dir(rel); dir != "." {
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			return "", fmt.Errorf("创建本地存储目录失败: %w", err)
+		}
+	}
+	temp, file, err := createTemp(root, rel)
 	if err != nil {
 		return "", fmt.Errorf("写入本地存储失败: %w", err)
 	}
@@ -150,30 +172,81 @@ func (c localClient) upload(_ context.Context, content io.Reader, path, _ string
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
+	if err == nil {
+		err = root.Rename(temp, rel)
+	}
 	if err != nil {
+		_ = root.Remove(temp)
 		return "", fmt.Errorf("写入本地存储失败: %w", err)
 	}
 	return formatFileURL(c.domain, c.configID, path), nil
 }
 
+// createTemp 在目标文件的目录里独占创建临时文件 `.{文件名}.{随机}.tmp`，与目标同一文件系统，改名是原子替换。
+func createTemp(root *os.Root, rel string) (string, *os.File, error) {
+	for range 10 {
+		var random [8]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			return "", nil, err
+		}
+		name := filepath.Join(filepath.Dir(rel), "."+filepath.Base(rel)+"."+hex.EncodeToString(random[:])+".tmp")
+		file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		return name, file, err
+	}
+	return "", nil, errors.New("无法创建临时文件")
+}
+
 // delete hutool FileUtil.del：文件或目录（递归）都删除，不存在时不报错。
 func (c localClient) delete(_ context.Context, path string) error {
-	full, err := c.filePath(path)
+	rel, err := relPath(path)
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(full)
+	root, err := c.openRoot(false)
+	if err != nil {
+		if notFound(err) {
+			return nil
+		}
+		return err
+	}
+	defer root.Close()
+	return root.RemoveAll(rel)
 }
 
-// open LocalFileClient#getStream：不是普通文件（不存在或是目录）时返回 nil。
+// open LocalFileClient#getStream：不存在、某一级不是目录或不是普通文件（如目录）时返回 nil。是否普通文件按打开后的
+// 句柄判断，判断与读取是同一个文件；其它错误（如没有权限）照常返回，Java 的 File#isFile 把这些都当作不存在。
 func (c localClient) open(_ context.Context, path string) (io.ReadCloser, error) {
-	full, err := c.filePath(path)
+	rel, err := relPath(path)
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(full)
-	if err != nil || !info.Mode().IsRegular() {
+	root, err := c.openRoot(false)
+	if err != nil {
+		if notFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer root.Close()
+	// O_NONBLOCK：命名管道等特殊文件打开时不阻塞，随后按不是普通文件返回 nil；对普通文件的读取没有影响
+	file, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if notFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		_ = file.Close()
 		return nil, nil
 	}
-	return os.Open(full)
+	return file, nil
 }
