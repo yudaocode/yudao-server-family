@@ -74,7 +74,8 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// Register 登记路由。下载接口免登录、忽略租户（@PermitAll、@TenantIgnore）。
+// Register 登记路由。下载接口免登录、忽略租户（@PermitAll、@TenantIgnore），另由 Infra SecurityConfiguration 按路径
+// `/admin-api/infra/file/*/get/**` 放行、不限方法，HEAD 同样免登录。
 func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodPost, "/infra/file/upload", web.Authenticated, h.upload)
 	routes.Handle(http.MethodGet, "/infra/file/presigned-url", web.Authenticated, h.presignedURL)
@@ -82,7 +83,8 @@ func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodGet, "/infra/file/get", web.RequirePermission("infra:file:query"), h.get)
 	routes.Handle(http.MethodDelete, "/infra/file/delete", web.RequirePermission("infra:file:delete"), h.delete)
 	routes.Handle(http.MethodDelete, "/infra/file/delete-list", web.RequirePermission("infra:file:delete"), h.deleteList)
-	routes.Handle(http.MethodGet, "/infra/file/:configId/get/*path", web.PermitAllTenantIgnore, h.download)
+	routes.Handle(http.MethodGet, "/infra/file/:configId/get/*path",
+		web.Access{PermitAll: true, PathPermitAll: true, TenantIgnore: true}, h.download)
 	routes.Handle(http.MethodGet, "/infra/file/page", web.RequirePermission("infra:file:query"), h.page)
 }
 

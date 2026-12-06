@@ -435,6 +435,8 @@ func newTestRouter(backend *fakeBackend) *gin.Engine {
 	}
 	routes.Handle(http.MethodGet, "/system/open", PermitAll, echo)
 	routes.Handle(http.MethodGet, "/system/ignore", PermitAllTenantIgnore, echo)
+	routes.Handle(http.MethodGet, "/system/public/*path", Access{PermitAll: true, PathPermitAll: true, TenantIgnore: true}, echo)
+	routes.Handle(http.MethodGet, "/system/public-tenant", Access{PermitAll: true, PathPermitAll: true}, echo)
 	routes.Handle(http.MethodGet, "/system/mine", Authenticated, echo)
 	routes.Handle(http.MethodGet, "/system/auth/mine", Authenticated, echo)
 	routes.Handle(http.MethodPost, "/system/form", Authenticated, echo)
@@ -511,6 +513,11 @@ func TestGuardOrder(t *testing.T) {
 		{"HEAD 登录后仍忽略租户", "HEAD", "/admin-api/system/ignore", map[string]string{"Authorization": "Bearer admin"}, `{"code":0,"data":{"scope":"ignore(@TenantIgnore 接口)","visiting":false},"msg":""}`},
 		{"HEAD 权限码同 GET", "HEAD", "/admin-api/system/guarded", map[string]string{"Authorization": "Bearer tenant"}, `{"code":403,"data":null,"msg":"没有该操作权限"}`},
 		{"HEAD 有权限", "HEAD", "/admin-api/system/guarded", map[string]string{"Authorization": "Bearer admin"}, `{"code":0,"data":{"scope":"tenant(1)","visiting":false},"msg":""}`},
+		{"HEAD 按路径放行的接口免登录", "HEAD", "/admin-api/system/public/a/b", nil, `{"code":0,"data":{"scope":"ignore(@TenantIgnore 接口)","visiting":false},"msg":""}`},
+		{"HEAD 按路径放行仍查跨租户", "HEAD", "/admin-api/system/public/a", map[string]string{"Authorization": "Bearer admin", "tenant-id": "2"}, `{"code":403,"data":null,"msg":"您无权访问该租户的数据"}`},
+		{"HEAD 按路径放行仍校验租户", "HEAD", "/admin-api/system/public-tenant", nil, `{"code":400,"data":null,"msg":"请求的租户标识未传递，请进行排查"}`},
+		{"HEAD 按路径放行的租户无效", "HEAD", "/admin-api/system/public-tenant", map[string]string{"tenant-id": "9"}, `{"code":1002015002,"data":null,"msg":"名字为【过期】的租户已过期"}`},
+		{"按路径放行的其它方法仍按未登录", "POST", "/admin-api/system/public/a", nil, `{"code":401,"data":null,"msg":"账号未登录"}`},
 		{"HEAD 不匹配非 GET 路由", "HEAD", "/admin-api/system/form", map[string]string{"Authorization": "Bearer admin"}, `{"code":405,"data":null,"msg":"请求方法不正确:Request method 'HEAD' is not supported"}`},
 	}
 	for _, c := range cases {

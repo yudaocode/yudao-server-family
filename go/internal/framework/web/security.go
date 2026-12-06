@@ -49,6 +49,9 @@ type tenantContext struct {
 type Access struct {
 	// PermitAll Java @PermitAll：免登录。
 	PermitAll bool
+	// PathPermitAll 模块 AuthorizeRequestsCustomizer 按路径放行（`requestMatchers(path).permitAll()`，不限 HTTP
+	// 方法）：GET 路由隐式接受的 HEAD 同样免登录。只用于 Java 有这类路径规则的路由。
+	PathPermitAll bool
 	// TenantIgnore Java @TenantIgnore：不校验租户，数据访问忽略租户。
 	TenantIgnore bool
 	// Permissions Java @PreAuthorize("@ss.hasAnyPermissions(...)") 的权限码，空表示只要求登录。
@@ -309,12 +312,13 @@ func NewRouteGroup(group *gin.RouterGroup) RouteGroup {
 
 // Handle 登记一条路由。GET 路由同时接受 HEAD（Spring RequestMethodsRequestCondition#getMatchingCondition），
 // 同一处理器、同样的权限码与租户规则，响应体由 net/http 丢弃；但 @PermitAll 只按映射登记的方法放行
-// （YudaoWebSecurityConfigurerAdapter#getPermitAllUrlsFromAnnotations 不含 HEAD），所以 HEAD 仍要登录。
+// （YudaoWebSecurityConfigurerAdapter#getPermitAllUrlsFromAnnotations 不含 HEAD），所以 HEAD 仍要登录，
+// 只有模块按路径放行的路由（Access.PathPermitAll）HEAD 也免登录。
 func (g RouteGroup) Handle(method, path string, access Access, handler gin.HandlerFunc) {
 	g.group.Handle(method, path, Guard(access), handler)
 	if method == http.MethodGet {
 		head := access
-		head.PermitAll = false
+		head.PermitAll = access.PathPermitAll
 		g.group.Handle(http.MethodHead, path, Guard(head), handler)
 	}
 	if access.TenantIgnore {

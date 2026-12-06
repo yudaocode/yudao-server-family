@@ -381,17 +381,18 @@ class FileUploadTest(unittest.TestCase):
         self.assert_upload(None, PNG, "中文.png", disposition='; filename="=?UTF-8?B?5Lit5paHLnBuZw==?="')
         self.assertEqual(upload_disposition('; filename ="a.png"', PNG, unique_dir()), invalid("文件附件不能为空"))
 
-    def test_head_download_uses_get_handler_but_needs_login(self):
-        # Spring 的 GET 映射也接受 HEAD：响应头与 GET 相同、没有响应体；但 @PermitAll 只放行映射登记的 GET，
-        # 匿名 HEAD 被安全过滤器拦下（未登录的 CommonResult 只剩 JSON 响应头）
+    def test_head_download_uses_get_handler_and_path_permit(self):
+        # Spring 的 GET 映射也接受 HEAD：响应头与 GET 相同、没有响应体。下载路径另由 Infra SecurityConfiguration 按路径
+        # /admin-api/infra/file/*/get/** 放行、不限方法，匿名 HEAD 同样免登录；其它 GET 接口的 HEAD 仍要登录
         url, _ = self.assert_upload("a.png", PNG, "a.png")
         path = url[len(env("E2E_BASE_URL")):]
         _, get_headers, _ = download(url)
-        status, headers, body = request("HEAD", path, headers=bearer(_STATE["token"]), raw=True)
-        self.assertEqual((status, body), (200, b""))
         names = ["Content-Type", "Content-Disposition", "X-Content-Type-Options"]
-        self.assertEqual([headers[name] for name in names], [get_headers[name] for name in names])
-        status, headers, body = request("HEAD", path, raw=True)
+        for headers_in in (bearer(_STATE["token"]), {}):
+            status, headers, body = request("HEAD", path, headers=headers_in, raw=True)
+            self.assertEqual((status, body), (200, b""))
+            self.assertEqual([headers[name] for name in names], [get_headers[name] for name in names])
+        status, headers, body = request("HEAD", "/admin-api/infra/file/page?pageNo=1&pageSize=1", raw=True)
         self.assertEqual((status, body, headers.get("Content-Disposition")), (200, b"", None))
         self.assertTrue(headers["Content-Type"].startswith("application/json"), headers["Content-Type"])
 
