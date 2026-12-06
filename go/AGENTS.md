@@ -256,7 +256,9 @@ e2e/go/run.sh --keep-logs --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_
 
 - go-quartz 是否最终采用，取决于第 9 节的对照结果。对照不通过时，换用哪种方案要问用户。
 - WebSocket 选 gorilla/websocket v1.5.3（无传递依赖；握手失败的判断由 `framework/websocket` 按 Spring 的顺序先做，库只负责升级与帧读写）。
-- 没有选定的依赖：S3、FTP、SFTP 的客户端，Excel 库，IP 库的读取方式，各 MQ 的 SDK，静态检查工具，浏览器 E2E 工具。按当时任务的实际需要选。
+- IP 库的读取方式已定：`framework/ip` 自行读取 ip2region v2 XDB（移植 ip2region 2.7.0 的 `Searcher`），不引入依赖。
+- go-quartz 的对照未通过（`output/go/quartz-fuzz/evidence.md`：4000 条固定种子差分只有 2276 条一致，校验与触发时间双向不一致），定时任务阶段暂停，等用户选定方案。
+- 没有选定的依赖：S3、FTP、SFTP 的客户端，Excel 库，各 MQ 的 SDK，静态检查工具，浏览器 E2E 工具。按当时任务的实际需要选。
 - 集成测试的单独入口用构建标签还是环境变量，写第一条集成测试时定。
 
 ## 13. 与 Java 的差异
