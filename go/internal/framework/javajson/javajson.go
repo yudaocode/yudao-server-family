@@ -126,7 +126,10 @@ func parseValue(decoder *json.Decoder, depth int) (Value, error) {
 					return Value{}, err
 				}
 				key, _ := keyToken.(string)
-				if utf16Len(key) > maxNameLen {
+				// Spring 按字节把请求体交给 Jackson（UTF8StreamJsonParser）：属性名按解码后的 UTF-8 字节数计（ASCII 50000、
+				// 中文 16666、emoji 12500 个为止），字符串值按 UTF-16 码元计（maxStringLen）。实跑见
+				// output/go/jackson-name-limit.Af0IO0。库里 JSON 列由 String 读取（按字符计），列宽 255，碰不到上限。
+				if len(key) > maxNameLen {
 					return Value{}, ErrLimit
 				}
 				item, err := parseValue(decoder, depth+1)

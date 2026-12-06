@@ -72,7 +72,7 @@ internal/system/permission/
 - 校验失败的响应按根规范第 4 节：HTTP 200，`code` 为 400，`msg` 是「请求参数不正确:」加首个字段的文案。文案取自 Java VO 的注解，和 DTO 写在一起。多个字段同时违规时，按 DTO 的字段声明顺序取第一个。
 - JSON 请求体按固定 Java DTO 的字段类型做 Jackson 默认的标量转换（固定基线用 Jackson 2.21.4），不对非字符串目标一律把 `""` 转成 null：
   - 已核对的空串情形：`String` 字段的 `""` 原样保留；`Long` 字段的 `""` 视为 null（`UserSaveReqVO.deptId`，Vue3 表单会提交 `deptId: ''`）；`Set<Long>` 字段的 `""` 报「请求参数类型错误」，不转 null（`UserSaveReqVO.postIds`）；`byte[]`、`char[]` 得到空数组；`Object` 保留空串，所以 `NotifyTemplateSendReqVO.templateParams`、`FileConfigSaveReqVO.config`（`Map<String, Object>`）里的 `""` 值原样保留。
-  - `Map<String, Object>` 字段本身（Jackson 2.21.4 实跑，`output/go/notify-probe`，`web` 的 `TestDecodeMapFieldsMatchJackson`）：`null` 为 null；空串和只含不大于 U+0020 字符的字符串报「请求参数类型错误:」（冒号后为空，`InvalidFormatException` 的原值是空串）；其它字符串、数字、布尔、数组报「请求参数类型错误:字段」。需要键顺序与值的 Java 类型时（站内信等模板参数），字段用 `javajson.Value`：按 LinkedHashMap 读取（重复的键位置不变、取最后的值；整数按大小为 Integer、Long、BigInteger，小数为 Double），`JavaString` 是 Java `toString`，`JSON` 按 yudao ObjectMapper 写回（Long 在 ±(2^53-1) 开区间外写成字符串，非有限 Double 写成字符串）。
+  - `Map<String, Object>` 字段本身（Jackson 2.21.4 实跑，`output/go/notify-probe`，`web` 的 `TestDecodeMapFieldsMatchJackson`）：`null` 为 null；空串和只含不大于 U+0020 字符的字符串报「请求参数类型错误:」（冒号后为空，`InvalidFormatException` 的原值是空串）；其它字符串、数字、布尔、数组报「请求参数类型错误:字段」。需要键顺序与值的 Java 类型时（站内信等模板参数），字段用 `javajson.Value`：按 LinkedHashMap 读取（重复的键位置不变、取最后的值；整数按大小为 Integer、Long、BigInteger，小数为 Double），`JavaString` 是 Java `toString`，`JSON` 按 yudao ObjectMapper 写回（Long 在 ±(2^53-1) 开区间外写成字符串，非有限 Double 写成字符串）。读取上限同 Jackson `StreamReadConstraints` 的字节输入：嵌套 1000 层、数字 1000 位、属性名 50000 个 UTF-8 字节（实跑：`output/go/jackson-name-limit.Af0IO0`）、字符串值 20,000,000 个 UTF-16 码元，超出按系统异常。
   - 其它类型不按「集合、数组、对象」这类大类统一推断，按固定 Java 的实际 DTO 字段和反序列化器逐个对照。
   - 数字和布尔与字符串互转按 Jackson 默认：`String` 字段收到数字或布尔转成字符串，数值、布尔字段收到对应的字符串转成该类型。
   - 不照搬 Rust `parse_json_body` 对可空集合的放宽（Rust「与 Java 的差异」）。
@@ -305,6 +305,7 @@ P1-C 通知公告与站内信的差异：
 
 - 公告推送（`/system/notice/push`）随 WebSocket、SSE 阶段实现，在此之前没有这个路由（按未匹配路由处理），Java 推送给在线用户。
 - 站内信发送按编码取模板时每次查库，不经 Java 的 Redis 缓存（`@Cacheable` `notify_template`）。Java 在模板修改、删除时清空整个缓存，经接口读写的结果相同；直接改库时 Java 在缓存失效前沿用旧模板，Go 立即生效。按编码命中多个未删除的模板时与 Java 一样报错（系统异常）。
+- JSON 请求体只有 `javajson.Value` 字段按 Jackson `StreamReadConstraints` 检查读取上限（第 4 节）；其它字段与未知成员经 `encoding/json` 解析，不检查属性名字节数、数字位数、嵌套深度与字符串长度，Jackson 超限时按系统异常，Go 照常处理（嵌套超过 10000 层时 `encoding/json` 报错，同为系统异常）。
 - 模板参数里的 Double 与公告、API 日志相同，按最短十进制输出（`1e23` 与 JDK 17 不同，第 13 节上文）；`templateParams` 里字符串的非法代理项读成 U+FFFD（`encoding/json`），Java 留下落单的代理项、写库时成为 `?`。
 
 下面是已确认、尚未涉及接口的做法：

@@ -92,6 +92,28 @@ func TestParseDuplicateKeysAndLimits(t *testing.T) {
 		strings.Repeat("1", maxNumberLen),
 		`{"` + strings.Repeat("k", maxNameLen) + `":1}`,
 	}
+	// 属性名按 UTF-8 字节计（Jackson 2.21.4 字节输入实跑：output/go/jackson-name-limit.Af0IO0/java.log）
+	names := []struct {
+		name    string
+		limited bool
+	}{
+		{strings.Repeat("k", 50000), false},
+		{strings.Repeat("k", 50001), true},
+		{strings.Repeat("中", 16666), false}, // 49998 字节
+		{strings.Repeat("中", 16667), true},  // 50001 字节
+		{strings.Repeat("😀", 12500), false}, // 50000 字节
+		{strings.Repeat("😀", 12501), true},  // 50004 字节
+	}
+	for _, item := range names {
+		_, err := Parse([]byte(`{"`+item.name+`":1}`), 0)
+		if limited := errors.Is(err, ErrLimit); limited != item.limited || (err != nil && !limited) {
+			t.Errorf("名称 %d 字节: %v", len(item.name), err)
+		}
+	}
+	// 字符串值按 UTF-16 码元计，名称的字节上限不作用于值
+	if _, err := Parse([]byte(`{"k":"`+strings.Repeat("中", 16667)+`"}`), 0); err != nil {
+		t.Errorf("字符串值: %v", err)
+	}
 	for _, raw := range ok {
 		if _, err := Parse([]byte(raw), 0); err != nil {
 			t.Errorf("%.20s...: %v", raw, err)
