@@ -5,12 +5,57 @@
 
 # 本地测试截图、日志和其他运行产物
 /output/
+.playwright-cli/
+/test-results/
+/playwright-report/
+
+# 本地环境配置；示例配置可入库
+.env
+.env.local
+.env.*.local
 
 # Rust：Cargo 构建产物（Cargo.lock 入库）
 /rust/target/
 
-# E2E：本地依赖与运行产物，限定在 e2e/<lang>/ 下。工具选定后按实际产物调整
+# Go：本地二进制、测试与覆盖率
+/go/bin/
+/go/**/*.test
+/go/coverage.out
+
+# Node.js：依赖、构建与覆盖率
+node_modules/
+/nodejs/.pnpm-store/
+/nodejs/dist/
+/nodejs/coverage/
+/nodejs/**/*.tsbuildinfo
+
+# Python：本地环境、缓存与打包产物（也覆盖 Python E2E 的缓存）
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+/python/build/
+/python/dist/
+/python/**/*.egg-info/
+
+# .NET：项目构建、测试和本机 IDE 状态
+/dotnet/**/bin/
+/dotnet/**/obj/
+/dotnet/**/TestResults/
+/dotnet/.vs/
+/dotnet/**/*.user
+
+# PHP：Composer 依赖、ThinkPHP 运行目录与测试缓存
+/php/vendor/
+/php/runtime/
+/php/.phpunit.cache/
+/php/.phpunit.result.cache
+
+# E2E：共用目录与语言子目录的运行产物
 /e2e/*/target/
-/e2e/*/node_modules/
-/e2e/*/test-results/
-/e2e/*/playwright-report/
+/e2e/**/test-results/
+/e2e/**/playwright-report/
