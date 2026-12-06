@@ -6,6 +6,7 @@ import type { Request, Response } from 'express';
 
 import { GlobalErrorCodes, ServiceException } from '../exception/service-exception.js';
 import { getLogger } from '../log/logger.js';
+import { recordResult, submitErrorLog } from './api-log.js';
 import { error as errorResult, toWire } from './wire.js';
 
 const logger = getLogger('web');
@@ -19,6 +20,7 @@ export function writeJson(response: Response, value: unknown): void {
  * 把错误写成 CommonResult。业务异常原样输出 code、msg；其它异常按系统异常。日志只记路径与错误，不带查询串与请求体。
  * 级别照 Java：未登录 debug（AuthenticationEntryPointImpl）；参数、权限与业务异常 warn（GlobalExceptionHandler 各分支、
  * serviceExceptionHandler）；系统异常 error（defaultExceptionHandler）。
+ * 系统异常另写 API 错误日志；已进入 Spring MVC 阶段的结果码记进访问日志（见 api-log.ts）。
  */
 export function writeError(request: Request, response: Response, error: unknown): void {
   if (response.headersSent) {
@@ -34,10 +36,15 @@ export function writeError(request: Request, response: Response, error: unknown)
     } else {
       logger.warn({ path: request.path, code: error.code }, error.message);
     }
-    writeJson(response, errorResult(error.code, error.message));
+    const result = errorResult(error.code, error.message);
+    recordResult(request, result);
+    writeJson(response, result);
     return;
   }
   logger.error({ path: request.path, err: error }, '系统异常');
+  submitErrorLog(request, error);
   const { code, msg } = GlobalErrorCodes.INTERNAL_SERVER_ERROR;
-  writeJson(response, errorResult(code, msg));
+  const result = errorResult(code, msg);
+  recordResult(request, result);
+  writeJson(response, result);
 }

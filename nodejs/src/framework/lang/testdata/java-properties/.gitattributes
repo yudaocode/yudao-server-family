@@ -1,0 +1,2 @@
+# Java Properties fixtures preserve the input bytes, including CRLF.
+inputs/*.txt -text

@@ -77,6 +77,17 @@ export function javaTrim(value: string): string {
   return value.slice(start, end);
 }
 
+/** Spring StringUtils#trimAllWhitespace：去掉全部 Character#isWhitespace 的字符。 */
+export function trimAllWhitespace(value: string): string {
+  let result = '';
+  for (const char of value) {
+    if (!isJavaWhitespace(char.codePointAt(0) ?? 0)) {
+      result += char;
+    }
+  }
+  return result;
+}
+
 /** Java String#length：UTF-16 码元个数（JavaScript 字符串长度同为 UTF-16 码元，直接可比）。 */
 export function javaLength(value: string): number {
   return value.length;

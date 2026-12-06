@@ -97,7 +97,7 @@ export function redactText(text: string, maxLength: number): string {
  * 语法错误（请求体 `JSON.parse` 等）的消息会带一段输入原文，如 `Unexpected token 'x', "{"password":"…" is not valid JSON`，
  * 原文本身含引号，按引号成对替换会错位。只保留出错位置，其余换成固定说明。
  */
-function syntaxSummary(message: string): string {
+export function syntaxSummary(message: string): string {
   if (message === 'Unexpected end of JSON input') {
     return message;
   }

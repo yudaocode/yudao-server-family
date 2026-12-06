@@ -8,8 +8,17 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
-import { affectedRows, auditColumns, insertRow, notDeleted, sqlValue } from '../../framework/db/columns.js';
+import {
+  affectedRows,
+  auditColumns,
+  insertRow,
+  markDeleted,
+  notDeleted,
+  sqlValue,
+  updateAudit,
+} from '../../framework/db/columns.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
+import { UserType } from '../../framework/security/login-user.js';
 import { applyTenant, TenantScope } from '../../framework/tenant/tenant-scope.js';
 import {
   ACCESS_TOKEN_COLUMNS,
@@ -129,17 +138,81 @@ export class OAuth2TokenRepository {
     });
   }
 
-  /** 逻辑删除一条访问令牌，返回是否由本次删除。 */
-  async deleteAccessTokenById(manager: EntityManager, scope: TenantScope, id: bigint): Promise<boolean> {
+  /** 删除时的审计列（MyBatis-Plus deleteById/deleteByIds 的填充）：update_time 取应用时钟，有登录用户时写 updater。 */
+  private deleteAudit(operator: bigint | null): Record<string, string> {
+    return updateAudit(this.clock.format(new Date()), operator);
+  }
+
+  /** 逻辑删除一条访问令牌（Java OAuth2AccessTokenMapper#deleteById，填充审计列），返回是否由本次删除。 */
+  async deleteAccessTokenById(manager: EntityManager, scope: TenantScope, id: bigint, operator: bigint | null): Promise<boolean> {
     const query = manager
       .createQueryBuilder()
       .update(Tables.OAUTH2_ACCESS_TOKEN)
-      .set({ deleted: true })
+      .set({ deleted: true, ...this.deleteAudit(operator) })
       .where('id = :id', { id: sqlValue(id) });
     return affectedRows(await notDeleted(applyTenant(query, scope)).execute()) > 0;
   }
 
-  /** 逻辑删除刷新令牌，返回是否由本次删除。 */
+  /** 这些管理员在租户内未删除的刷新令牌（按主键升序，不加锁）。 */
+  async selectRefreshTokensByAdmins(manager: EntityManager, scope: TenantScope, userIds: readonly bigint[]): Promise<OAuth2RefreshToken[]> {
+    const rows = await this.refreshQuery(manager, scope)
+      .andWhere('r.user_id IN (:...userIds) AND r.user_type = :userType', { userIds: sqlValue(userIds), userType: UserType.ADMIN })
+      .orderBy('r.id')
+      .getRawMany<Row>();
+    return rows.map((row) => toRefreshToken(row, this.clock));
+  }
+
+  /** 按主键加排他锁读取刷新令牌（当前读，被并发删除的行不再返回）。 */
+  async selectRefreshTokensByIdsForUpdate(manager: EntityManager, scope: TenantScope, ids: readonly bigint[]): Promise<OAuth2RefreshToken[]> {
+    const rows = await this.refreshQuery(manager, scope)
+      .andWhere('r.id IN (:...ids)', { ids: sqlValue(ids) })
+      .orderBy('r.id')
+      .setLock('pessimistic_write')
+      .getRawMany<Row>();
+    return rows.map((row) => toRefreshToken(row, this.clock));
+  }
+
+  /** 这些管理员在租户内未删除的访问令牌（按主键升序）。 */
+  async selectAccessTokensByAdmins(manager: EntityManager, scope: TenantScope, userIds: readonly bigint[]): Promise<OAuth2AccessToken[]> {
+    const rows = await this.accessQuery(manager, scope)
+      .andWhere('a.user_id IN (:...userIds) AND a.user_type = :userType', { userIds: sqlValue(userIds), userType: UserType.ADMIN })
+      .orderBy('a.id')
+      .getRawMany<Row>();
+    return rows.map((row) => toAccessToken(row, this.clock));
+  }
+
+  /** 逻辑删除刷新令牌（按主键，Java OAuth2RefreshTokenMapper#deleteByIds，填充审计列）。 */
+  async deleteRefreshTokensByIds(manager: EntityManager, scope: TenantScope, ids: readonly bigint[], operator: bigint | null): Promise<void> {
+    const query = manager.createQueryBuilder().update(Tables.OAUTH2_REFRESH_TOKEN).where('id IN (:...ids)', { ids: sqlValue(ids) });
+    await markDeleted(applyTenant(query, scope), this.deleteAudit(operator));
+  }
+
+  /** 逻辑删除一条刷新令牌（按主键，Java OAuth2RefreshTokenMapper#deleteById，填充审计列），返回是否由本次删除。 */
+  async deleteRefreshTokenById(manager: EntityManager, scope: TenantScope, id: bigint, operator: bigint | null): Promise<boolean> {
+    const query = manager
+      .createQueryBuilder()
+      .update(Tables.OAUTH2_REFRESH_TOKEN)
+      .set({ deleted: true, ...this.deleteAudit(operator) })
+      .where('id = :id', { id: sqlValue(id) });
+    return affectedRows(await notDeleted(applyTenant(query, scope)).execute()) > 0;
+  }
+
+  /**
+   * 逻辑删除这些管理员的授权码（Java 先按用户查出主键再 OAuth2CodeMapper#deleteByIds，填充审计列；这里按同样的条件直接
+   * 更新，结果相同）。
+   */
+  async deleteCodesByAdmins(manager: EntityManager, scope: TenantScope, userIds: readonly bigint[], operator: bigint | null): Promise<void> {
+    const query = manager
+      .createQueryBuilder()
+      .update(Tables.OAUTH2_CODE)
+      .where('user_id IN (:...userIds) AND user_type = :userType', { userIds: sqlValue(userIds), userType: UserType.ADMIN });
+    await markDeleted(applyTenant(query, scope), this.deleteAudit(operator));
+  }
+
+  /**
+   * 按令牌值逻辑删除刷新令牌（Java OAuth2RefreshTokenMapper#deleteByRefreshToken 是 delete(Wrapper)，不填充审计列，
+   * update_time 由列的 ON UPDATE CURRENT_TIMESTAMP 更新），返回是否由本次删除。
+   */
   async deleteRefreshToken(manager: EntityManager, scope: TenantScope, token: string): Promise<boolean> {
     const query = manager
       .createQueryBuilder()

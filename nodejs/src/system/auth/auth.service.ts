@@ -175,7 +175,7 @@ export class AuthService {
 
   /** AdminAuthServiceImpl#logout：令牌不存在时什么都不做；删除成功后记录登出日志。 */
   async logout(scope: TenantScope, client: ClientInfo, accessToken: string): Promise<void> {
-    const removed = await this.tokens.removeAccessToken(scope, accessToken);
+    const removed = await this.tokens.removeAccessToken(scope, accessToken, client.operator);
     if (removed === null) {
       return;
     }

@@ -15,6 +15,7 @@ import {
 import type { Request, Response } from 'express';
 import { map, type Observable } from 'rxjs';
 
+import { recordResult } from './api-log.js';
 import { writeError } from './respond.js';
 import { handleUnmatchedRoute } from './security-guard.js';
 import { toWire } from './wire.js';
@@ -44,10 +45,19 @@ function isRouteNotFound(error: NotFoundException): boolean {
   return /^Cannot [A-Z]+ /.test(error.message);
 }
 
-/** 处理函数的返回值转成线格式（bigint、Date、undefined）。 */
+/**
+ * 处理函数的返回值转成线格式（bigint、Date、undefined）。返回 CommonResult 时记下结果码供访问日志使用
+ * （GlobalResponseBodyHandler#beforeBodyWrite）。
+ */
 @Injectable()
 export class WireInterceptor implements NestInterceptor {
-  intercept(_context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    return next.handle().pipe(map((value: unknown) => toWire(value)));
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    const request = context.switchToHttp().getRequest<Request>();
+    return next.handle().pipe(
+      map((value: unknown) => {
+        recordResult(request, value);
+        return toWire(value);
+      }),
+    );
   }
 }

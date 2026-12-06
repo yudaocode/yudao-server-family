@@ -1,0 +1,39 @@
+import { Controller, Inject } from '@nestjs/common';
+
+import { JsonBody } from '../../framework/web/request-body.js';
+import { AUTHENTICATED, Route } from '../../framework/web/route.js';
+import { Ctx, type WebContext } from '../../framework/web/web-context.js';
+import { type CommonResult, success } from '../../framework/web/wire.js';
+import { AdminUserService } from './admin-user.service.js';
+import { type UserProfileRespVO, UserProfileUpdatePasswordReqVO, UserProfileUpdateReqVO } from './user.dto.js';
+
+/** 头像上传在文件模块阶段实现。 */
+@Controller()
+export class UserProfileController {
+  constructor(@Inject(AdminUserService) private readonly users: AdminUserService) {}
+
+  @Route('GET', '/system/user/profile/get', AUTHENTICATED)
+  async getUserProfile(@Ctx() ctx: WebContext): Promise<CommonResult<UserProfileRespVO>> {
+    const ts = await ctx.tenantScope();
+    return success(await this.users.getUserProfile(ts, ctx.requireLoginUser().id));
+  }
+
+  @Route('PUT', '/system/user/profile/update', AUTHENTICATED)
+  async updateUserProfile(@Ctx() ctx: WebContext, @JsonBody(UserProfileUpdateReqVO) req: UserProfileUpdateReqVO): Promise<CommonResult<boolean>> {
+    const ts = await ctx.tenantScope();
+    const ds = await ctx.dataScope();
+    await this.users.updateUserProfile(ts, ds, ctx.requireLoginUser().id, req);
+    return success(true);
+  }
+
+  @Route('PUT', '/system/user/profile/update-password', AUTHENTICATED)
+  async updateUserProfilePassword(
+    @Ctx() ctx: WebContext,
+    @JsonBody(UserProfileUpdatePasswordReqVO) req: UserProfileUpdatePasswordReqVO,
+  ): Promise<CommonResult<boolean>> {
+    const ts = await ctx.tenantScope();
+    const ds = await ctx.dataScope();
+    await this.users.updateUserProfilePassword(ts, ds, ctx.requireLoginUser().id, req);
+    return success(true);
+  }
+}

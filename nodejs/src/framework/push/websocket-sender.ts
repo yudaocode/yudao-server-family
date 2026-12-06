@@ -1,0 +1,67 @@
+/**
+ * WebSocket 消息发送（AbstractWebSocketMessageSender + LocalWebSocketMessageSender）：只投递本进程的会话。
+ * 多实例广播（Redis、MQ 发送器）不实现，依赖里不放 MQ 的 SDK。
+ */
+import { getLogger } from '../log/logger.js';
+import { toJacksonJson } from '../web/java-json-response.js';
+import { fastSimpleUuid } from './push-common.js';
+import type { WebSocketSession, WebSocketSessionManager } from './websocket-session.js';
+
+const logger = getLogger('websocket');
+
+/** 发送目标（WebSocketPushMessage 的 sessionId、userType、userId、tenantId）。 */
+export interface WebSocketTarget {
+  /** 消息的租户：不为 null 时只投递该租户的会话（指定会话时同样校验，防止伪造会话编号跨租户）；null 为系统级广播。 */
+  readonly tenantId: bigint | null;
+  readonly sessionId?: string | null;
+  readonly userType?: number | null;
+  /** 为 null 时发给该用户类型的全部会话。 */
+  readonly userId?: bigint | null;
+}
+
+export class WebSocketMessageSender {
+  constructor(private readonly manager: WebSocketSessionManager) {}
+
+  /** 发送消息内容（JSON 文本），返回事件编号。 */
+  send(target: WebSocketTarget, messageType: string, messageContent: string | null): string {
+    const eventId = fastSimpleUuid();
+    const sessions = this.sessionsOf(target);
+    if (sessions.length === 0) {
+      logger.debug({ eventId, messageType }, 'WebSocket 消息未匹配到会话');
+      return eventId;
+    }
+    // JsonWebSocketMessage {type, content} 经 Jackson 序列化
+    const payload = toJacksonJson({ type: messageType, content: messageContent });
+    for (const session of sessions) {
+      if (!session.isOpen) {
+        logger.error({ session: session.id, eventId, messageType }, 'WebSocket 会话已关闭，未发送');
+        continue;
+      }
+      if (session.sendText(payload)) {
+        // Java 按 INFO 记下整条消息；这里不记内容
+        logger.debug({ session: session.id, eventId, messageType }, 'WebSocket 发送消息成功');
+      }
+    }
+    return eventId;
+  }
+
+  /** sendObject：内容按 Jackson 序列化成 JSON 文本。 */
+  sendObject(target: WebSocketTarget, messageType: string, content: unknown): string {
+    return this.send(target, messageType, toJacksonJson(content));
+  }
+
+  /** AbstractWebSocketMessageSender#getSessionList：指定会话 → 指定用户 → 指定用户类型，再按租户过滤。 */
+  private sessionsOf(target: WebSocketTarget): WebSocketSession[] {
+    const { tenantId } = target;
+    let sessions: WebSocketSession[] = [];
+    if (target.sessionId !== undefined && target.sessionId !== null && target.sessionId !== '') {
+      const session = this.manager.getSession(target.sessionId);
+      sessions = session === null ? [] : [session];
+    } else if (target.userType !== undefined && target.userType !== null && target.userId !== undefined && target.userId !== null) {
+      sessions = this.manager.getSessionsByUser(target.userType, target.userId);
+    } else if (target.userType !== undefined && target.userType !== null) {
+      sessions = this.manager.getSessionsByUserType(target.userType, tenantId);
+    }
+    return tenantId === null ? sessions : sessions.filter((session) => session.user.tenantId === tenantId);
+  }
+}

@@ -5,6 +5,8 @@
 ## 1. 现状
 
 - 2026-12-06 按用户指令与其它语言并行开工（覆盖原先「Go 登录纵切通过、共用用例抽出后再开工」的条件）。当前是单包 NestJS 的 MySQL 登录纵切：租户按名查编号、精简列表、按域名查询，验证码三种模式的获取与校验，账号密码登录（含二次校验与登录日志）、刷新令牌、登出、权限信息与菜单树。命令见第 11 节，HTTP E2E 入口 `e2e/nodejs/run.sh --help`。
+- 2026-12-07 System/Infra 第一批（管理端）：部门、岗位、字典类型与数据、菜单、角色、授权（角色菜单、数据范围、用户角色）、用户与个人资料、租户与租户套餐（创建租户在一个事务里建角色与管理员）、操作日志查询（角色、用户共 7 处写入）、登录日志查询，Infra 参数配置。验收记录在 `output/family-six-system-infra.PUzvG2/nodejs/checkpoint.md`。
+- 2026-12-07 P1：API 访问与错误日志、通知公告、Redis 监控、站内信（模板、发送、我的站内信）；`/infra/ws`、`/infra/sse/*` 长连接与公告推送（`/system/notice/push`）。
 - 尚未实现：System/Infra 其余模块、社交登录绑定（登录带 `socialType` 时账号密码通过后返回 501）、短信登录、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Node.js 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 1（NestJS 按领域模块）。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：一个 Node.js 进程，不开 `cluster`，不起多副本。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -81,6 +83,8 @@ nodejs/
   - `JSON.stringify` 会丢掉值为 `undefined` 的字段，可空字段显式置 `null`。空列表输出 `[]`。
   - 时间输出毫秒时间戳。驱动把 `datetime` 转成 `Date` 时依赖时区设置，连接配置里显式写时区，与对照的 Java 服务一致。
 - 每条路由用装饰器登记 Java 的权限码，字符串与 `@PreAuthorize` 一致，由全局守卫判定：菜单查不到就拒绝，`super_admin` 放行，免登录的接口显式标出。不用 CASL。
+  - 参数绑定与校验先于权限判定（Java 的 `@PreAuthorize` 在参数解析之后）：守卫只登记待判定的权限码，处理函数绑定参数后调用 `ctx.authorize()`，或由 `ctx.tenantScope()` 先行判定。
+  - `PendingPermissionInterceptor` 兜底：处理函数返回时仍有未判定的权限码，记一条 ERROR（「处理函数没有判定权限码」）并在写出结果前补判，无权限返回 403、不写出结果。处理函数在判定前抛出业务异常（参数错误 400 以外的 `ServiceException`）时同样先补判，无权限改为 403，不向无权限的用户暴露业务结果（如数据是否存在），因为 Java 的业务异常只会出现在 `@PreAuthorize` 之后；参数错误和系统异常照原样抛出。兜底发生在处理函数执行之后，有写操作的路由必须显式判定；用 `@Res()` 直接写响应的处理函数兜不住，必须在写出前判定。
 - 接口文档在第一条纵切通过后接入，只对照路径、方法、参数位置和鉴权。
 
 ## 5. Service 与错误
@@ -126,7 +130,10 @@ nodejs/
 ## 9. 调度、推送、文件与日志
 
 - **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条，Node.js 用 croner 计算下一次触发时间。Quartz 的星期编号用 croner 的对应选项处理，以 Java 生成的样本实测为准。处理器里的同步重计算会卡住事件循环上的时钟和续租，这类处理器放到 `worker_threads`。不用 `@nestjs/schedule` 的代码内定义任务，也不用 BullMQ。默认本地模式只在一个进程里调度。
-- **推送**：进程内 Hub 同时承载 WebSocket 和 SSE。WebSocket 路径 `/infra/ws`，用 `ws` 实现原生协议和 JSON 消息，不用 socket.io；SSE 连接路径 `/infra/sse/connect`，用 `@Sse()` 或直接写响应流。握手用 `?token=`、按租户过滤、登出或禁用后断开、慢连接用有界队列，照 Rust 第 9 节。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。依赖里不放 MQ 的 SDK，多进程部署时 Hub 不成立。
+- **推送**（`framework/push`，装配在 `infra/push/push.module.ts`）：进程内 Hub 同时承载 WebSocket 和 SSE，只有 local 发送者，依赖里不放 MQ 的 SDK，多进程部署时 Hub 不成立。
+  - WebSocket 路径 `/infra/ws`，用 `ws` 实现原生协议和 `{type, content}` JSON 消息，不用 socket.io。`http.Server#shouldUpgradeCallback` 只把路径恰为 `/infra/ws` 的升级请求交给 `upgrade` 事件，事件里为它建普通响应对象、交给 Express 走完同一条中间件链（CORS、认证，令牌取 `Authorization` 头或 `token` 参数），由 `WebSocketHub.middleware()` 按 Java 握手拦截器与 Spring 6.2.19 `AbstractHandshakeHandler` 的顺序判定，失败时用该响应对象写出，成功时交给 `ws` 升级。
+  - SSE 照 Java `yudao.sse.enable`（`YUDAO_SSE_ENABLE`，默认 false）：开启时登记 `/infra/sse/connect`、`/infra/sse/close`，直接写响应流（不用 `@Sse()`）；关闭时这两条路由不登记（404），`get-config` 与 `send-demo` 照常登记。心跳、僵尸连接、`retry`、close 事件照 Java `SseHeartbeatScheduler`、`SseEmitterSessionManager`。
+  - 发送一律带租户（`WebSocketSenderApi`、`SseSenderApi`，忽略租户的上下文调用按系统异常），按租户过滤、登出或禁用后断开、慢连接有界，照 Rust 第 9 节；与 Java 的差异见第 13 节「WebSocket 与 SSE」。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。
 - **文件**：`FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java。P0 先做 DB 和 LOCAL，上传在 Express 下用 Multer 并设大小上限。外置存储的一致性照 Rust 第 7 节：先写对象再登记，登记失败补偿删除，删除幂等。
 - **Excel 与外置存储客户端**：候选是 exceljs、`@aws-sdk/client-s3` 或 minio、basic-ftp、ssh2-sftp-client，都没有选。是否进 P1、何时做，在 P1 开工前按 Rust 当时已验收的范围决定（用户已确认的做法），不是 P0、P1 的开工前提。导入时任何一张工作表损坏都整体失败，解压有大小上限。
 - **操作日志与 API 日志**：操作日志由 service 用普通函数生成，最外层在提交成功后入队，不用拦截器加装饰器（控制器层表达不了创建租户这类内层方法的日志）。API 访问日志用拦截器或中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。应用日志的 `err` 字段走 `framework/log/error-serializer.ts` 的白名单（类型、消息、错误码、调用帧、最多三层 cause），不用 pino 默认序列化器：TypeORM 的 QueryFailedError 会带出 SQL、绑定值和驱动错误，数据库错误只留 `code`、`errno`、`sqlState`；SyntaxError（请求体 `JSON.parse` 失败的原始 cause，V8 消息带出错位置前后的原文）只留出错位置；其它消息里引号内的字面量替换成 `?`；堆栈先去掉消息原文再取调用帧。`e2e/nodejs/run.sh` 用随机探针检查畸形请求体不进入三个实例的日志。
@@ -155,7 +162,7 @@ pnpm build             # tsc 输出到 dist/
 pnpm test:integration  # 真库集成：scripts/integration.sh 新建专用 MySQL 8.4 与 Redis 容器，跑 test/integration/*.it.ts
 ```
 
-- 服务入口 `node dist/main.js`，只读环境变量，变量名与 Go、Rust 一致：`YUDAO_DATABASE_URL`（必填，`mysql://`）、`YUDAO_REDIS_URL`、`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，端口 0 取随机端口，实际地址见 INFO 日志「开始监听」的 `addr`，这一行不受日志级别影响）、`YUDAO_DATABASE_MAX_OPEN_CONNS`（默认 20）、`YUDAO_TIME_ZONE`（默认 `Asia/Shanghai`）、`YUDAO_CAPTCHA_ENABLE`（默认 true，按 Spring 的布尔转换）、`YUDAO_CAPTCHA_TYPE`（`blockPuzzle` 默认、`clickWord`、`pictureWord`）、`YUDAO_CAPTCHA_WATER_MARK`（默认「芋道源码」）、`YUDAO_LOG_LEVEL`（debug/info/warn/error，不区分大小写）。
+- 服务入口 `node dist/main.js`，只读环境变量，变量名与 Go、Rust 一致：`YUDAO_DATABASE_URL`（必填，`mysql://`）、`YUDAO_REDIS_URL`、`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，端口 0 取随机端口，实际地址见 INFO 日志「开始监听」的 `addr`，这一行不受日志级别影响）、`YUDAO_DATABASE_MAX_OPEN_CONNS`（默认 20）、`YUDAO_TIME_ZONE`（默认 `Asia/Shanghai`）、`YUDAO_CAPTCHA_ENABLE`（默认 true，按 Spring 的布尔转换）、`YUDAO_CAPTCHA_TYPE`（`blockPuzzle` 默认、`clickWord`、`pictureWord`）、`YUDAO_CAPTCHA_WATER_MARK`（默认「芋道源码」）、`YUDAO_LOG_LEVEL`（debug/info/warn/error，不区分大小写）、`YUDAO_ACCESS_LOG_ENABLE`（`yudao.access-log.enable`，默认 true，按 Spring 的布尔转换；只控制 API 访问日志，错误日志没有开关）、`YUDAO_WEBSOCKET_ENABLE`（默认 true）、`YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL`（凭据复核间隔，默认 25s，Java 没有）、`YUDAO_SSE_ENABLE`（默认 false）、`YUDAO_SSE_HEARTBEAT_INTERVAL`（25s）、`YUDAO_SSE_EMITTER_TIMEOUT`（30m）、`YUDAO_SSE_RETRY_INTERVAL`（5s）、`YUDAO_SSE_SEND_TIMEOUT`（3s）、`YUDAO_SSE_MAX_SEND_FAILURES`（3）。时长写毫秒整数或 Go 写法（`500ms`、`25s`、`1m30s`），范围 1 毫秒到 2147483647 毫秒。
 - HTTP E2E：仓库根运行 `e2e/nodejs/run.sh`（选项见 `--help`）。它先 `pnpm build`，自建并清理专用 MySQL 与 Redis 容器，用白名单环境起三个实例（三种验证码），再跑 `e2e/nodejs/test_*.py`。这几条用例从 `e2e/go` 的同名用例复制，只改了运行入口和布尔配置的解析，共用部分抽到根 `e2e/` 后改为引用。
 - 真库集成与 E2E 都会起 Docker 容器，按根规范错开重型套件，先跑集成再跑 E2E。
 
@@ -182,12 +189,76 @@ pnpm test:integration  # 真库集成：scripts/integration.sh 新建专用 MySQ
 - 同一字段有多条校验规则同时违规时，按装饰器里的书写顺序取第一条；Java 不保证顺序。
 - 验证码二级票据用一次 `DEL` 的结果判断是否通过（Java AJ 先 `EXISTS` 再 `DEL`），并发重放只有一个请求通过。
 
+System/Infra 管理端已实现的差异：
+
+- 不缓存部门子树、字典、角色、菜单（Java Spring Cache），每次查库。
+- 管理侧唯一性校验：租户名、套餐名同 Java `selectOne`，已有多条未删除的同名记录时按系统异常（原表没有名称唯一索引）；其余（部门、岗位、字典、菜单、角色、用户、参数键）暂同 Go 取主键最小的一行，Java `selectOne` 遇到多行时报错。
+- 操作日志在事务提交后同步写入，失败只记日志；Java 在方法返回后异步写入，外层回滚时日志可能已写入（创建租户配额不足时这里不留角色、用户的成功日志）。
+- 集合字段的 null 成员（新写入）：分配用户角色、删除菜单与用户的 `ids` 含 null 按系统异常整体回滚、不部分写入（与 Java 一致）；分配用户角色的 `roleIds` 整体为 null 按空集合撤回全部角色（Java `CollUtil.subtract` 的结果）；数据范围部门含 null 先校验角色再按系统异常（Java 写进 JSON 列，Go 在绑定阶段拒绝）；套餐 `menuIds` 含 null 按系统异常（同 Go，Java 写进 JSON 列）；租户 `websites` 含 null 按 Java 写成文本 `null`（Go 拒绝）；创建用户 `postIds` 含 null 报岗位不存在（同 Java）。
+- 历史数据的 null 成员（Java 已写入的 `[null]`、`[139,null]`）：角色 `data_scope_dept_ids`、套餐 `menu_ids` 照常读取，详情、分页、个人中心原样返回 null 成员（HashSet 顺序，null 在 0 号桶）；租户菜单范围只用有效编号（Java `contains` 匹配不到 null）。用含 null 的套餐创建租户或把租户换到该套餐时，授予租户管理员菜单按系统异常整体回滚（Java 插入 `menu_id` 为 NULL 的行违反 NOT NULL）；在这类租户里给角色分配菜单、请求的 `menuIds` 也含 null 时，null 成员通过租户菜单过滤后插入失败，同样按系统异常整体回滚，请求不含 null 时照常分配（同 Java）。
+- 数据范围部门含历史 null 时是有意放宽：Node 只用有效编号拼条件，查询照常返回、范围只会更窄；Java `DeptDataPermissionRule` 用 `LongValue::new` 转换 null 时 NPE：用户没有 ALL 范围的角色、且查询带部门条件的表（用户、部门）时返回 500。放宽不扩大可见数据，又能让管理员用页面改掉这类角色，故不照搬 500。
+- 创建部门、岗位、字典类型、字典数据、角色、菜单、用户、参数配置、租户、套餐时请求里的 id 照写（Java `BeanUtils.toBean` 后 insert；为 null 或 0 时自增），主键冲突按系统异常。
+- 主键逻辑删除（部门、岗位、字典数据、参数配置、角色、菜单、用户、租户、套餐的单删与批删）同 MyBatis-Plus 3.5.18.1 `deleteById`/`deleteByIds` 填充 `updater`（当前用户）与 `update_time`；`update_time` 取应用时钟的服务端时区时间，不依赖列的 `ON UPDATE CURRENT_TIMESTAMP`（数据库时区可能不同）。关系表的按条件删除（角色菜单、用户角色、用户岗位）只改 `deleted`，同 Java `delete(Wrapper)`；字典类型删除保持 Java 的原生 UPDATE（`deleted`、`deleted_time`），不填充。OAuth2 令牌同 Java 的调用方式：访问令牌的删除（登出、刷新令牌已过期时删除它签发的访问令牌、禁用与删除用户）、已过期的刷新令牌按主键删除、禁用与删除用户按编号批删刷新令牌与授权码都填充；登出按令牌值删除刷新令牌是 `delete(Wrapper)`，不填充，`update_time` 由列的 `ON UPDATE` 按数据库时区更新。`updater` 只在请求带有效访问令牌（有登录用户）时写入，否则只更新 `update_time`（刷新令牌请求通常不带访问令牌）。
+- 禁用、删除用户在 READ COMMITTED 事务里锁用户行后同事务吊销令牌，提交后清缓存；状态已是禁用的幂等请求也吊销（同 Go）。
+- 角色菜单分配、改套餐菜单、创建租户与换套餐之间按 Go 的锁序串行（租户行、套餐行共享锁 / 排他锁，READ COMMITTED），Java 不加锁。删除套餐（单删、批删）在 READ COMMITTED 事务里先按编号升序对套餐行加排他锁，再计数引用的租户并删除，与创建租户、换套餐串行，不会留下引用已删除套餐的租户（Java 先计数后删除，存在并发窗口）；错误码与顺序不变：单删先「不存在」后「使用中」，批删不校验存在、按请求顺序报「使用中」。这些锁等待超时（`innodb_lock_wait_timeout`）或被 InnoDB 判为死锁时按系统异常返回、事务整体回滚，不自动重试，客户端可重试。
+- `LocalDateTime` 请求字段（租户过期时间）同 Java `TimestampLocalDateTimeDeserializer`：hutool `StrUtil.isBlank`（含全角空格等）为缺值，之后按 `@NotNull` 报参数错误；支持毫秒时间戳、ISO_DATE_TIME（偏移以 ±18:00 为界，`±18:01` 按系统异常）与常见格式的子集（同 Go：`yyyy-MM-dd[ HH:mm[:ss]]`、`yyyy/MM/dd[ HH:mm:ss]`），hutool `DateUtil.parse` 支持的其余格式按系统异常；超出 JS Date 范围的时间戳也按系统异常。
+- 分页查询的 `LocalDateTime[]`（`createTime` 等）按 Spring 6.2.19 ServletRequestDataBinder 绑定整个数组，只用前两项过滤。已实跑的写法与 Spring 逐条一致：`src/framework/web/testdata/time-range-spring-probe.tsv` 60 条，加 `time-range-spring-probe-extra.tsv` 33 条（阶段 8 独立验收补充，探针在 `output/family-six-system-infra.PUzvG2/nodejs/binder-probe-a1/`）与 `time-range-spring-probe-r9.tsv` 25 条（阶段 9 Review 补充，`!`、`_`、`[]` 组合，探针在 `…/nodejs/binder-probe-r9/`，同时比对 pageNo、readStatus），由 `time-range-probe.spec.ts` 逐条比对；没有实跑过的写法按下列规则推断：
+  - 参数按名字排序依次赋值：先 `name`（单个值按 `,` 拆开、各段 `String#trim`；多个值逐个转换、不去空白），再逐个 `name[下标]`（同一下标多个值取第一个，不去空白，按需加长数组）；没有 `name` 时，下面前缀规则选出的值作为 `name` 追加在最后、在下标写法之后整体赋值（`_name=1&name[0]=…` 得到空数组）。
+  - 任一项不合法为参数错误。回显同 Spring：逗号写法为整个原值、重复参数为第一个值（目标元素类型不带注解），下标写法为该项（属性名带下标且去掉下标两侧的引号，目标类型带注解）。多个属性出错取参数名最小的，追加在最后的排在最后：先 `!name` 批次，后 `name[]` 批次，批次内按名字。
+  - 下标取到配对的 `]` 为止，之后的字符忽略（`name[0]x`、`name[0]]`、`name[0]].x` 等同 `name[0]`）；整个参数名里有下标外的 `.`（同 `getFirstNestedPropertySeparatorIndex`，遇 `[` 或 `]` 都翻转是否在下标内）或第一个下标之后又一个下标（`name[0].x`、`name[0][1]`）是嵌套路径，抛 NullValueInNestedPathException。
+  - 下标按 `Integer#parseInt`（可带符号、前导零、Unicode 十进制数字，`'1'` 去引号；空白、`0x`、`1e0`、`1.0` 不合法）；不是 int 时 NumberFormatException，值转换成功后下标为负或 ≥ 256（autoGrowCollectionLimit）时 `Array.set` 越界抛 InvalidPropertyException。这三种异常都不是绑定错误，按系统异常处理。
+  - 时间文本：`yyyy-MM-dd HH:mm:ss`，不合法时回退 ISO（`T` 不区分大小写，`HH:mm[:ss[.f]]`，小数点后可以没有数字），年份 0000～9999。**有意不同**：Spring 绑定成功的带符号扩展年份（`+12024-01-01T00:00:00`，A1 探针）与负数年份（`-0001-01-01T00:00:00`、`-0001-01-01 00:00:00`，R9 探针），Node 按参数错误处理。Java 随后把该值交给 MySQL 比较 datetime 列，超出列的取值范围；Java 服务加 MySQL 的端到端响应没有实跑，取舍依据只是「超出 datetime 范围的条件不应进入 SQL」。
+- 查询对象的全部字段（`QueryBinder`：字符串、整数、布尔、时间数组、分页）同 Spring 6.2.19 `WebDataBinder#doBind` 的前缀约定：依次 checkFieldDefaults、checkFieldMarkers、adaptEmptyArrayIndices，每一步只在还没有精确名字 `name` 时追加，前一步追加后后面的写法被丢弃。下列组合在 R9 探针实跑：
+  - 优先级 `name` > `!name` > `_name` > `name[]`：`!name=a&name[]=b` 取 a；`_readStatus=&readStatus[]=true` 为 false；`_pageNo=1&pageNo[]=5` 为 null。
+  - `_name` 时字段设为空值：布尔为 false，数组为空数组，其余为 null。例如 `my-page?_readStatus=` 只查未读。
+  - 布尔字段先经 ConversionService（多个值取第一个，去首尾空白，true/on/yes/1 与 false/off/no/0），失败时回退 CustomBooleanEditor：参数错误文案为「…required type 'java.lang.Boolean' for property 'x'; Invalid boolean value [原值]」，原值不去空白、多个值逗号连接（源类型 `java.lang.String[]`）。
+  - 带下标的 `!name[0]`、`_name[0]`：Node 忽略。Spring 在绑定前判断 `name[0]` 是否可写时，按 autoGrowNestedPaths 把 null 的数组建成空数组，随后因下标越界不可写而丢弃该参数，结果同样是空数组（与不传等价，Node 不区分 null 与空数组）；与 `name[1]` 同时出现时结果也一致（R9 探针第 22～25 行）。
+  - `@RequestParam` 参数不经数据绑定，没有这套前缀。
+- Hibernate `@Email` 按简化规则判断；Java `HashSet` 遍历顺序按桶与链表顺序模拟，未模拟链表树化（单桶 8 个以上冲突）。
+
+API 访问日志与错误日志已实现的差异（`framework/apilog`、`framework/web/api-log.ts`、`infra/logger`）：
+
+- 异步写入同 Go：最多 8 个并发写入、排队上限 10000 条，队列满时丢弃并记一条警告（Java 默认线程池队列无界）；停机时 Nest 先关 HTTP 服务、等在途连接结束（这些请求的日志照常入队），再在 `onApplicationShutdown` 里最多等 10 秒写完；客户端已断开、处理器还在运行的请求不在等待之列，停机时它的日志可能丢失。写库失败只记应用日志、不影响请求，这条日志丢失（同 Java）。
+- 访问日志在响应结束（`close` 事件）时入队。客户端提前断开时等处理器调用 `response.end` 再记，结果码与耗时按实际处理结果，不按断开时刻；处理器始终不调用 `end` 的请求不记。挂起的请求 Java 同样不记；流式响应（`pipeline`、`destroy`）中途被客户端断开时 Java 的过滤器 try/catch 会记、Node 不记，当前没有流式路由，文件下载阶段再用 `finished` 兜底。
+- 超出列宽的列不截断，按 MySQL strict 的结果处理：超出部分只有空白时截掉写入，有其它字符时这条丢失（同 Java 写库失败）；入队前即换成与落库结果相同的有界值，不依赖驱动的 sql_mode。
+- 参数配置的创建与修改不记 `value`、文件登记不记 `url`，另有社交、OAuth2 客户端、令牌、短信验证码等键（`routes.ts` 的 `FAMILY_SANITIZE_KEYS`，同 Go）：能看 API 日志的权限与这些接口的权限相互独立，Java 原样记下。过滤器阶段提前结束、没有匹配到路由（404、405）时按请求路径同样删除。
+- 模块、操作名与 `@ApiAccessLog` 配置来自从 Java 控制器生成的静态表（`java-routes.ts`），不在 Node 控制器上重复声明；`src/app-routes.spec.ts` 检查每条已登记路由都在表里。
+- 错误日志的异常列按 V8 调用栈填写（`exception.ts`）：`exception_name` 为构造函数名，消息为「类型: 文本」，类名、方法名、文件名、行号取第一帧（`类.方法` 拆分，文件名为编译后的 `.js`），调用栈按 hutool 截到 3000 个 UTF-16 码元。Java 填 Java 类与栈元素，取值不可能一致。调用帧只留文件名、行与列，不写部署目录；SyntaxError（请求体 JSON 解析失败）的消息换成「[已省略语法错误原文]」，V8 消息里出错位置附近的请求体原文不入库（Jackson 的消息同样不带原文）；`request_params` 的 body 同 Java `sanitizeJson` 解析失败为 null。数据库错误（如 `Duplicate entry '…'`）的消息原样入库，同 Java。
+- `trace_id` 写空串（未接 SkyWalking，同 Java 未启用时）。
+
+通知公告与 Redis 监控（P1 第一批）：
+
+- 通知公告的增删改查同 Java。两处依赖前提：创建时 `content` 为 null 直接按系统异常（Java 在 MySQL strict 模式下插入 NOT NULL 列失败，非 strict 模式会写入空串）；`delete-list` 的 `ids=` 空集合返回成功、不删行（同前面阶段对 MyBatis-Plus `deleteByIds` 空集合的结论）。
+- 公告推送 `/system/notice/push`（权限 `system:notice:update`）同 Go 第 9 节：先按 `id` 查当前租户的公告，不存在按系统异常（hutool `Assert.notNull`），`transport` 缺参或空串为 `WEBSOCKET`、多个值逗号连接、区分大小写，其它值 400「推送方式必须是 WEBSOCKET 或 SSE」；内容按 NoticeDO 的 Jackson 属性顺序（`BaseDO` 的 createTime、updateTime、creator、updater、deleted 在前），发给请求租户的全部管理员。SSE 关闭时 `transport=SSE` 返回成功、什么也不发（Java `SseSenderApiImpl` 在没有 `SseMessageSender` 时直接返回）。
+- Redis 监控的 `info` 按 JDK 17 `Properties`（底层 `ConcurrentHashMap(8)`）的遍历顺序输出，由 `framework/lang/java-properties.ts` 模拟建表、扩容、树化，对照与 Go 相同的 JDK 探针数据；Redis INFO 的键都是标识符，响应对象不会因数组下标形式的键被 JSON 重排。
+
+站内信（P1，`system/notify`）：
+
+- 模板按编码每次查库，不经 Redis 缓存（Java `@Cacheable notify_template`，修改与删除清空整个缓存），经接口的读写结果相同。`system_notify_template` 是 `@TenantIgnore`，没有 tenant_id 列，模板的读写不带租户条件；`system_notify_message` 按租户隔离，发送时写入当前请求的租户。
+- 管理侧模板编码查重取主键最小的一行（同 Go，见「管理侧唯一性校验」）；发送时按编码取模板同 Java `selectOne`，已有多条未删除的同编码模板时按系统异常。创建模板时请求里的 id 照写，主键冲突按系统异常；更新时 id 为 null 报「站内信模版不存在」。
+- `templateParams`（`Map<String, Object>`）不用通用 `@JsonBody` 的 `JSON.parse` 结果，而是在 DTO 绑定之外按 Jackson 的 LinkedHashMap 重新读取请求体成员（`framework/javajson/java-value.ts`、`framework/web/java-map-body.ts`）：键顺序（含数组下标形式的键）、数字类型（Integer、Long、BigInteger、Double）与原文同 Java，写库的 `template_params` 按 yudao ObjectMapper 写出（Long 超出 ±2^53-1 写字符串、Double 按 `Double#toString`）。读取上限同 Jackson 2.21.4（超出按系统异常）。Map 成员不是对象时：空串与只含不大于 U+0020 字符的字符串报「请求参数类型错误:」，其它标量与数组报「请求参数类型错误:templateParams」；该错误先于字段校验失败，但其它字段的类型错误先于它（Jackson 按文档里的出现顺序报第一个，这里不跟踪位置）。
+- 响应里带 `templateParams` 的接口（`/system/notify-message/get`、`page`、`my-page`、`get-unread-list`）用 `@Res()` 直接写 Jackson 文本（`framework/web/java-json-response.ts`），不经 `WireInterceptor`：`JSON.stringify` 会重排整数形式的键、丢掉 `1.0` 的小数点。这几个接口都在写出前判定权限，结果码照常记进访问日志；字符串转义按 Jackson（控制字符 `\u001F` 大写十六进制），其余接口仍经 `toWire`，控制字符的十六进制大小写与 Java 不同（全局差异，不影响普通字符）。
+- JDK 17 的 `Double#toString` 个别值不是最短表示（如 `1e23` 为 `9.999999999999999E22`），这里输出能还原该 double 的最短十进制 `1.0E23`（同 Go）。
+- 发送时 `templateParams` 为 null：模板有参数时 Java 空指针，没有参数时写库违反 `template_params` 的 NOT NULL，都按系统异常；这里在写库前直接抛系统异常，严格 SQL 模式下结果一致。参数名里有 null（历史数据）报「模板参数(null)缺失」；`params` 列不是字符串数组、为 NULL 时系统异常。
+- `userType` 只有 1 按会员发送，其它值都按管理员（Java 的 if/else）。模板关闭时返回 null，不校验参数。
+- 标记已读只改当前登录用户（管理员类型）的未读消息，同时填充 `updater` 与 `update_time`（`update(entity, wrapper)` 的 updateFill）；`ids=` 空集合报系统异常（Java 生成 `IN ()` 语法错误），null 成员匹配不到行。未读列表 `size` 缺省、空串、只有空白取 10，重复参数的规则同 Go `DefaultInt`（`framework/web/default-param.ts`）；负数按 `BaseMapperX#selectListLimitN` 报系统异常，0 返回空列表。
+- 模板的单删、批删同「主键逻辑删除」条目填充 `updater` 与 `update_time`；批删不校验存在，空集合与 null 成员什么都不删。
+- 请求体里的未配对代理项（`\ud800`）写进 `template_params` 时为 `?`（同 API 日志的既有约定），与 Java 经 JDBC 写入 MySQL 的结果未单独对照。
+
+WebSocket 与 SSE（`framework/push`）：握手、消息、帧格式、连接索引、心跳与 `send-demo` 照 Go 第 9 节「推送」（已对照 Spring 6.2.19、Tomcat 10.1.55），下面只写 Node 的不同之处。
+
+- 凭据复核（Java 没有，照 Rust）：按 `YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL`（默认 25 秒）复核每个 WebSocket 会话握手时的令牌，按 SSE 心跳间隔复核每个 SSE 连接。令牌已删除、过期（登出、禁用、删除用户都会删令牌）或属于别的用户时，WebSocket 先移出索引再以 4401 `TOKEN_INVALID` 关闭，SSE 发 `close` TOKEN_INVALID 后结束；数据库或 Redis 故障只记警告、保留连接。Java 的 WebSocket 只在握手时校验；Java 的 SSE 只在心跳时比较握手时记下的过期时间（Node 同样保留这一步）。
+- WebSocket 握手：Spring 顺序的校验之后，`ws` 还要求 `Sec-WebSocket-Key` 是 16 字节的 Base64（`^[+/0-9A-Za-z]{22}==$`），`Sec-WebSocket-Protocol`、`Sec-WebSocket-Extensions` 能解析，不满足时直接在套接字上写 400（`Content-Type: text/html`，正文为原因）；Tomcat 不校验 Key 的格式，照常升级。CORS 等中间件写在响应对象上的头随 101 响应带出。
+- WebSocket 发送缓冲：Java `ConcurrentWebSocketSessionDecorator(5000ms, 100KB)` 只在另一次发送进行中时缓冲，超过 100 KB 时抛 `SessionLimitExceededException`：中断本次群发的其余会话并把异常抛给调用方，会话保持打开、之后的发送静默丢弃。Node 以 `ws` 尚未写出的字节数近似「另一次发送进行中」：已有待写出数据且加上本条超过 100 KB 时，以 4500 与 Spring `CloseStatus.SESSION_NOT_RELIABLE` 的原因（spring-websocket 6.2.19 源码）关闭该会话，继续发送其余会话，调用方照常返回。空闲连接上单条超过 100 KB 的消息照常发送（同 Java）。5 秒发送时限没有实现，写出卡住的连接由缓冲上限兜底。
+- WebSocket 停机：对全部会话发 1001、不带原因，至多等 3 秒关闭握手完成后断开；Tomcat 的关闭码与原因没有实跑（同 Go）。超过 64 KiB（字节）的文本由 `ws` 以 1009 关闭、不带原因，之内按 UTF-16 码元数与 Tomcat 一样判断（同 Go）。
+- SSE 写出：Java 的 `SseEmitter#send` 阻塞写套接字，同一连接用发送锁串行，等锁超过发送超时跳过本条并记一次失败。Node 的写出不阻塞，数据先进响应的写缓冲：上一次写出被背压挡住已超过发送超时（默认 3 秒），或写缓冲超过 1 MiB，按「等锁超时」跳过本条并记一次失败，连续达到上限（默认 3）时结束连接、不发 `close`；能写出时清零。
+- SSE 断开：客户端断开时由响应的 `close` 事件立即移除连接（同 Go）；Java 要等下一次写出失败才移除。
+- SSE 路由：Express 对 GET 路由同样接受 HEAD，与 Spring `@GetMapping` 一致（建立一条收不到响应体的连接），与 Go 不同。`yudao.sse.path`、`sender-type` 不可配置；时长环境变量的写法见第 11 节，不接受 Spring 的 `PT25S`、`1d`（同 Go）。
+- Java 每次发送成功按 INFO 记下整条消息，Node 只按 DEBUG 记类型与事件编号，不记内容（同 Go）。
+
 下面是已选定、待相应模块实现后验证的做法：
 
-- 首版不实现 Java 的部门子树缓存，每次查库。
 - 调度停机期间错过的触发直接跳过，Java 默认补跑一次。集群模式的认领语义见 Go 第 9 节。
-- 操作日志在事务提交后才入队。Java 在方法返回后立即异步写入，外层事务随后回滚时日志可能已经写入。
 - 多个字段同时校验失败时按 DTO 字段声明顺序取第一个（第 4 节），Java 不保证顺序。
 - 验证码的一级挑战与二级票据都用 `GETDEL` 原子取出（第 8 节），Java AJ-Captcha 先读后删，并发下可能多次通过。
-- WebSocket 与 SSE 连接定期复核凭据，登出、禁用、令牌失效后由服务端断开（第 9 节，照 Rust 第 9 节）。Java 的 WebSocket 只在握手时校验；Java 的 SSE 在心跳时断开令牌已到期的连接，但不感知登出、禁用和撤销。这几种情形逐一对照 Java 验收。
 - 外置存储登记失败时补偿删除对象（第 9 节，照 Rust 第 7 节），Java 不补偿。

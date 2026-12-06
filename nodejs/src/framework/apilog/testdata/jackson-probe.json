@@ -1,0 +1,1460 @@
+{
+ "source": "go/internal/framework/apilog/probe_test.go",
+ "sanitize": [
+  {
+   "body": {
+    "text": ""
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": " "
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "null"
+   },
+   "extra": null,
+   "want": "null"
+  },
+  {
+   "body": {
+    "text": "true"
+   },
+   "extra": null,
+   "want": "true"
+  },
+  {
+   "body": {
+    "text": "1"
+   },
+   "extra": null,
+   "want": "1"
+  },
+  {
+   "body": {
+    "text": "\"abc\""
+   },
+   "extra": null,
+   "want": "\"abc\""
+  },
+  {
+   "body": {
+    "text": "{}"
+   },
+   "extra": null,
+   "want": "{}"
+  },
+  {
+   "body": {
+    "text": "[]"
+   },
+   "extra": null,
+   "want": "[]"
+  },
+  {
+   "body": {
+    "text": "{\"a\":1,\"b\":\"x\"}"
+   },
+   "extra": null,
+   "want": "{\"a\":1,\"b\":\"x\"}"
+  },
+  {
+   "body": {
+    "text": "{ \"a\" : 1 , \"b\" : [ 1 , 2 ] }"
+   },
+   "extra": null,
+   "want": "{\"a\":1,\"b\":[1,2]}"
+  },
+  {
+   "body": {
+    "text": "{\"password\":\"p\",\"name\":\"n\"}"
+   },
+   "extra": null,
+   "want": "{\"name\":\"n\"}"
+  },
+  {
+   "body": {
+    "text": "{\"user\":{\"token\":\"t\",\"nested\":[{\"secret\":\"s\",\"keep\":1}]},\"Password\":\"kept\"}"
+   },
+   "extra": null,
+   "want": "{\"user\":{\"nested\":[{\"keep\":1}]},\"Password\":\"kept\"}"
+  },
+  {
+   "body": {
+    "text": "{\"a\":1}xyz"
+   },
+   "extra": null,
+   "want": "{\"a\":1}"
+  },
+  {
+   "body": {
+    "text": "{\"a\":1} {\"b\":2}"
+   },
+   "extra": null,
+   "want": "{\"a\":1}"
+  },
+  {
+   "body": {
+    "text": "{\"a\":1"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{a:1}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{'a':1}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "[1,2,]"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{\"a\":1,}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{\"a\":1,\"a\":2}"
+   },
+   "extra": null,
+   "want": "{\"a\":2}"
+  },
+  {
+   "body": {
+    "text": "{\"a\":1,\"b\":2,\"a\":3}"
+   },
+   "extra": null,
+   "want": "{\"a\":3,\"b\":2}"
+  },
+  {
+   "body": {
+    "text": "{\"a\":{\"x\":1},\"a\":[2]}"
+   },
+   "extra": null,
+   "want": "{\"a\":[2]}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":1.0}"
+   },
+   "extra": null,
+   "want": "{\"n\":1.0}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":1.10}"
+   },
+   "extra": null,
+   "want": "{\"n\":1.1}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":0.1}"
+   },
+   "extra": null,
+   "want": "{\"n\":0.1}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":1e2}"
+   },
+   "extra": null,
+   "want": "{\"n\":100.0}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":1E-5}"
+   },
+   "extra": null,
+   "want": "{\"n\":1.0E-5}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":12345678.9}"
+   },
+   "extra": null,
+   "want": "{\"n\":1.23456789E7}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":1234567.0}"
+   },
+   "extra": null,
+   "want": "{\"n\":1234567.0}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":0.001}"
+   },
+   "extra": null,
+   "want": "{\"n\":0.001}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":0.0001}"
+   },
+   "extra": null,
+   "want": "{\"n\":1.0E-4}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":-0.0}"
+   },
+   "extra": null,
+   "want": "{\"n\":-0.0}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":-0}"
+   },
+   "extra": null,
+   "want": "{\"n\":0}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":1e400}"
+   },
+   "extra": null,
+   "want": "{\"n\":\"Infinity\"}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":-1e400}"
+   },
+   "extra": null,
+   "want": "{\"n\":\"-Infinity\"}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":4.9e-325}"
+   },
+   "extra": null,
+   "want": "{\"n\":0.0}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":123456789012345678901234567890}"
+   },
+   "extra": null,
+   "want": "{\"n\":123456789012345678901234567890}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":9223372036854775807}"
+   },
+   "extra": null,
+   "want": "{\"n\":9223372036854775807}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":9223372036854775808}"
+   },
+   "extra": null,
+   "want": "{\"n\":9223372036854775808}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":2147483648}"
+   },
+   "extra": null,
+   "want": "{\"n\":2147483648}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":01}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{\"n\":+1}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{\"n\":.5}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{\"n\":1.}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{\"n\":NaN}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{\"n\":0.30000000000000004}"
+   },
+   "extra": null,
+   "want": "{\"n\":0.30000000000000004}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":2e-3}"
+   },
+   "extra": null,
+   "want": "{\"n\":0.002}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":1e7}"
+   },
+   "extra": null,
+   "want": "{\"n\":1.0E7}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":9007199254740993}"
+   },
+   "extra": null,
+   "want": "{\"n\":9007199254740993}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":100.0e0}"
+   },
+   "extra": null,
+   "want": "{\"n\":100.0}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":1.7976931348623157e308}"
+   },
+   "extra": null,
+   "want": "{\"n\":1.7976931348623157E308}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":5e-324}"
+   },
+   "extra": null,
+   "want": "{\"n\":4.9E-324}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":1e22}"
+   },
+   "extra": null,
+   "want": "{\"n\":1.0E22}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":1e23}"
+   },
+   "extra": null,
+   "want": "{\"n\":9.999999999999999E22}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":2.2250738585072014E-308}"
+   },
+   "extra": null,
+   "want": "{\"n\":2.2250738585072014E-308}"
+  },
+  {
+   "body": {
+    "text": "{\"n\":123e-20}"
+   },
+   "extra": null,
+   "want": "{\"n\":1.23E-18}"
+  },
+  {
+   "body": {
+    "text": "{\"s\":\"中文\\u4e2d\\/<>&'\"}"
+   },
+   "extra": null,
+   "want": "{\"s\":\"中文中/<>&'\"}"
+  },
+  {
+   "body": {
+    "text": "{\"s\":\"\\u0000\\u001f\\u007f\\b\\f\\n\\r\\t\"}"
+   },
+   "extra": null,
+   "want": "{\"s\":\"\\u0000\\u001F\\b\\f\\n\\r\\t\"}"
+  },
+  {
+   "body": {
+    "text": "{\"s\":\"\\ud83d\\ude00\"}"
+   },
+   "extra": null,
+   "want": "{\"s\":\"😀\"}"
+  },
+  {
+   "body": {
+    "text": "{\"s\":\"😀\",\"e\":\"  \"}"
+   },
+   "extra": null,
+   "want": "{\"s\":\"😀\",\"e\":\"  \"}"
+  },
+  {
+   "body": {
+    "text": "{\"s\":\"\\ud800\"}"
+   },
+   "extra": null,
+   "want": "{\"s\":\"?\"}"
+  },
+  {
+   "body": {
+    "text": "{\"s\":\"\u0001\"}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{\"s\":\"a\tb\"}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "﻿{\"a\":1}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "base64": "eyJhIjoi//4ifQ=="
+   },
+   "extra": null,
+   "want": "{\"a\":\"��\"}"
+  },
+  {
+   "body": {
+    "base64": "eyJhIjoiwyJ9"
+   },
+   "extra": null,
+   "want": "{\"a\":\"�\"}"
+  },
+  {
+   "body": {
+    "text": "{\"a\":null,\"b\":[null,{\"token\":1}]}"
+   },
+   "extra": null,
+   "want": "{\"a\":null,\"b\":[null,{}]}"
+  },
+  {
+   "body": {
+    "text": "[{\"password\":1},{\"x\":{\"accessToken\":2}}]"
+   },
+   "extra": null,
+   "want": "[{},{\"x\":{}}]"
+  },
+  {
+   "body": {
+    "text": "{\"code\":\"c\",\"x\":1}"
+   },
+   "extra": null,
+   "want": "{\"code\":\"c\",\"x\":1}"
+  },
+  {
+   "body": {
+    "text": "  \n{\"a\":1}\n  "
+   },
+   "extra": null,
+   "want": "{\"a\":1}"
+  },
+  {
+   "body": {
+    "text": "{\"\":1}"
+   },
+   "extra": null,
+   "want": "{\"\":1}"
+  },
+  {
+   "body": {
+    "text": "{\"a\\\"b\":1}"
+   },
+   "extra": null,
+   "want": "{\"a\\\"b\":1}"
+  },
+  {
+   "body": {
+    "text": "/* c */{\"a\":1}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{\"a\":1}//c"
+   },
+   "extra": null,
+   "want": "{\"a\":1}"
+  },
+  {
+   "body": {
+    "text": "{\"a\":tru}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{\"a\":True}"
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "\"\\x\""
+   },
+   "extra": null,
+   "want": null
+  },
+  {
+   "body": {
+    "text": "{\"all\":[\"password\",\"token\"],\"password\":{\"password\":1}}"
+   },
+   "extra": null,
+   "want": "{\"all\":[\"password\",\"token\"]}"
+  },
+  {
+   "body": {
+    "text": "{\"code\":\"c\",\"x\":{\"code\":1}}"
+   },
+   "extra": [
+    "code"
+   ],
+   "want": "{\"x\":{}}"
+  },
+  {
+   "body": {
+    "text": "{\"a\":1,\"b\":2}"
+   },
+   "extra": [
+    "a",
+    "b"
+   ],
+   "want": "{}"
+  }
+ ],
+ "params": [
+  {
+   "mode": "access",
+   "params": [],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":null,\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [],
+   "body": {
+    "text": "{\"a\":1}"
+   },
+   "extra": null,
+   "want": "{\"query\":null,\"body\":\"{\\\"a\\\":1}\"}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "id",
+     "1"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{\\\"id\\\":\\\"1\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "token",
+     "t"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "pageNo",
+     "1"
+    ],
+    [
+     "pageSize",
+     "10"
+    ],
+    [
+     "name",
+     "x"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{\\\"pageNo\\\":\\\"1\\\",\\\"name\\\":\\\"x\\\",\\\"pageSize\\\":\\\"10\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "b",
+     "1"
+    ],
+    [
+     "a",
+     "2"
+    ],
+    [
+     "c",
+     "3"
+    ],
+    [
+     "d",
+     "4"
+    ],
+    [
+     "e",
+     "5"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{\\\"a\\\":\\\"2\\\",\\\"b\\\":\\\"1\\\",\\\"c\\\":\\\"3\\\",\\\"d\\\":\\\"4\\\",\\\"e\\\":\\\"5\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "ids",
+     "1"
+    ],
+    [
+     "ids",
+     "2"
+    ],
+    [
+     "ids",
+     ""
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{\\\"ids\\\":\\\"1,2,\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "Aa",
+     "1"
+    ],
+    [
+     "BB",
+     "2"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{\\\"Aa\\\":\\\"1\\\",\\\"BB\\\":\\\"2\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "BB",
+     "1"
+    ],
+    [
+     "Aa",
+     "2"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{\\\"BB\\\":\\\"1\\\",\\\"Aa\\\":\\\"2\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "k0",
+     "0"
+    ],
+    [
+     "k1",
+     "1"
+    ],
+    [
+     "k2",
+     "2"
+    ],
+    [
+     "k3",
+     "3"
+    ],
+    [
+     "k4",
+     "4"
+    ],
+    [
+     "k5",
+     "5"
+    ],
+    [
+     "k6",
+     "6"
+    ],
+    [
+     "k7",
+     "7"
+    ],
+    [
+     "k8",
+     "8"
+    ],
+    [
+     "k9",
+     "9"
+    ],
+    [
+     "k10",
+     "10"
+    ],
+    [
+     "k11",
+     "11"
+    ],
+    [
+     "k12",
+     "12"
+    ],
+    [
+     "k13",
+     "13"
+    ],
+    [
+     "k14",
+     "14"
+    ],
+    [
+     "k15",
+     "15"
+    ],
+    [
+     "k16",
+     "16"
+    ],
+    [
+     "k17",
+     "17"
+    ],
+    [
+     "k18",
+     "18"
+    ],
+    [
+     "k19",
+     "19"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{\\\"k0\\\":\\\"0\\\",\\\"k1\\\":\\\"1\\\",\\\"k2\\\":\\\"2\\\",\\\"k3\\\":\\\"3\\\",\\\"k4\\\":\\\"4\\\",\\\"k5\\\":\\\"5\\\",\\\"k11\\\":\\\"11\\\",\\\"k6\\\":\\\"6\\\",\\\"k10\\\":\\\"10\\\",\\\"k7\\\":\\\"7\\\",\\\"k13\\\":\\\"13\\\",\\\"k8\\\":\\\"8\\\",\\\"k12\\\":\\\"12\\\",\\\"k9\\\":\\\"9\\\",\\\"k15\\\":\\\"15\\\",\\\"k14\\\":\\\"14\\\",\\\"k17\\\":\\\"17\\\",\\\"k16\\\":\\\"16\\\",\\\"k19\\\":\\\"19\\\",\\\"k18\\\":\\\"18\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "中文",
+     "值"
+    ],
+    [
+     "😀",
+     "x"
+    ],
+    [
+     "password",
+     "p"
+    ],
+    [
+     "refresh_token",
+     "r"
+    ],
+    [
+     "client_secret",
+     "s"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{\\\"中文\\\":\\\"值\\\",\\\"😀\\\":\\\"x\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "grant_type",
+     "authorization_code"
+    ],
+    [
+     "code",
+     "abc"
+    ],
+    [
+     "redirect_uri",
+     "u"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{\\\"code\\\":\\\"abc\\\",\\\"grant_type\\\":\\\"authorization_code\\\",\\\"redirect_uri\\\":\\\"u\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "x",
+     "a\"b\\c\n"
+    ]
+   ],
+   "body": {
+    "text": "{\"password\":\"p\",\"n\":1}"
+   },
+   "extra": null,
+   "want": "{\"query\":\"{\\\"x\\\":\\\"a\\\\\\\"b\\\\\\\\c\\\\n\\\"}\",\"body\":\"{\\\"n\\\":1}\"}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "id",
+     "1"
+    ]
+   ],
+   "body": {
+    "text": "not json"
+   },
+   "extra": null,
+   "want": "{\"query\":\"{\\\"id\\\":\\\"1\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "id",
+     "1"
+    ]
+   ],
+   "body": {
+    "text": ""
+   },
+   "extra": null,
+   "want": "{\"query\":\"{\\\"id\\\":\\\"1\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "userId",
+     "1"
+    ],
+    [
+     "userType",
+     "2"
+    ],
+    [
+     "applicationName",
+     "a"
+    ],
+    [
+     "requestUrl",
+     "/x"
+    ],
+    [
+     "beginTime[0]",
+     "2024-01-01 00:00:00"
+    ],
+    [
+     "beginTime[1]",
+     "2024-01-02 00:00:00"
+    ],
+    [
+     "duration",
+     "1"
+    ],
+    [
+     "resultCode",
+     "0"
+    ],
+    [
+     "pageNo",
+     "1"
+    ],
+    [
+     "pageSize",
+     "10"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{\\\"beginTime[0]\\\":\\\"2024-01-01 00:00:00\\\",\\\"duration\\\":\\\"1\\\",\\\"beginTime[1]\\\":\\\"2024-01-02 00:00:00\\\",\\\"requestUrl\\\":\\\"/x\\\",\\\"pageNo\\\":\\\"1\\\",\\\"resultCode\\\":\\\"0\\\",\\\"pageSize\\\":\\\"10\\\",\\\"userType\\\":\\\"2\\\",\\\"userId\\\":\\\"1\\\",\\\"applicationName\\\":\\\"a\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "a",
+     "1"
+    ],
+    [
+     "token",
+     "t"
+    ],
+    [
+     "b",
+     "2"
+    ],
+    [
+     "accessToken",
+     "x"
+    ],
+    [
+     "c",
+     "3"
+    ],
+    [
+     "d",
+     "4"
+    ],
+    [
+     "e",
+     "5"
+    ],
+    [
+     "f",
+     "6"
+    ],
+    [
+     "g",
+     "7"
+    ],
+    [
+     "h",
+     "8"
+    ],
+    [
+     "i",
+     "9"
+    ],
+    [
+     "j",
+     "10"
+    ],
+    [
+     "k",
+     "11"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":\"{\\\"a\\\":\\\"1\\\",\\\"b\\\":\\\"2\\\",\\\"c\\\":\\\"3\\\",\\\"d\\\":\\\"4\\\",\\\"e\\\":\\\"5\\\",\\\"f\\\":\\\"6\\\",\\\"g\\\":\\\"7\\\",\\\"h\\\":\\\"8\\\",\\\"i\\\":\\\"9\\\",\\\"j\\\":\\\"10\\\",\\\"k\\\":\\\"11\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "access",
+   "params": [
+    [
+     "grant_type",
+     "x"
+    ],
+    [
+     "code",
+     "abc"
+    ]
+   ],
+   "body": null,
+   "extra": [
+    "code"
+   ],
+   "want": "{\"query\":\"{\\\"grant_type\\\":\\\"x\\\"}\",\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [],
+   "body": {
+    "text": "{\"a\":1}"
+   },
+   "extra": null,
+   "want": "{\"query\":{},\"body\":\"{\\\"a\\\":1}\"}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "id",
+     "1"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{\"id\":\"1\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "token",
+     "t"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "pageNo",
+     "1"
+    ],
+    [
+     "pageSize",
+     "10"
+    ],
+    [
+     "name",
+     "x"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{\"pageNo\":\"1\",\"name\":\"x\",\"pageSize\":\"10\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "b",
+     "1"
+    ],
+    [
+     "a",
+     "2"
+    ],
+    [
+     "c",
+     "3"
+    ],
+    [
+     "d",
+     "4"
+    ],
+    [
+     "e",
+     "5"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{\"a\":\"2\",\"b\":\"1\",\"c\":\"3\",\"d\":\"4\",\"e\":\"5\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "ids",
+     "1"
+    ],
+    [
+     "ids",
+     "2"
+    ],
+    [
+     "ids",
+     ""
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{\"ids\":\"1,2,\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "Aa",
+     "1"
+    ],
+    [
+     "BB",
+     "2"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{\"Aa\":\"1\",\"BB\":\"2\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "BB",
+     "1"
+    ],
+    [
+     "Aa",
+     "2"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{\"BB\":\"1\",\"Aa\":\"2\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "k0",
+     "0"
+    ],
+    [
+     "k1",
+     "1"
+    ],
+    [
+     "k2",
+     "2"
+    ],
+    [
+     "k3",
+     "3"
+    ],
+    [
+     "k4",
+     "4"
+    ],
+    [
+     "k5",
+     "5"
+    ],
+    [
+     "k6",
+     "6"
+    ],
+    [
+     "k7",
+     "7"
+    ],
+    [
+     "k8",
+     "8"
+    ],
+    [
+     "k9",
+     "9"
+    ],
+    [
+     "k10",
+     "10"
+    ],
+    [
+     "k11",
+     "11"
+    ],
+    [
+     "k12",
+     "12"
+    ],
+    [
+     "k13",
+     "13"
+    ],
+    [
+     "k14",
+     "14"
+    ],
+    [
+     "k15",
+     "15"
+    ],
+    [
+     "k16",
+     "16"
+    ],
+    [
+     "k17",
+     "17"
+    ],
+    [
+     "k18",
+     "18"
+    ],
+    [
+     "k19",
+     "19"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{\"k0\":\"0\",\"k1\":\"1\",\"k2\":\"2\",\"k3\":\"3\",\"k4\":\"4\",\"k5\":\"5\",\"k11\":\"11\",\"k6\":\"6\",\"k10\":\"10\",\"k7\":\"7\",\"k13\":\"13\",\"k8\":\"8\",\"k12\":\"12\",\"k9\":\"9\",\"k15\":\"15\",\"k14\":\"14\",\"k17\":\"17\",\"k16\":\"16\",\"k19\":\"19\",\"k18\":\"18\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "中文",
+     "值"
+    ],
+    [
+     "😀",
+     "x"
+    ],
+    [
+     "password",
+     "p"
+    ],
+    [
+     "refresh_token",
+     "r"
+    ],
+    [
+     "client_secret",
+     "s"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{\"中文\":\"值\",\"😀\":\"x\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "grant_type",
+     "authorization_code"
+    ],
+    [
+     "code",
+     "abc"
+    ],
+    [
+     "redirect_uri",
+     "u"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{\"code\":\"abc\",\"grant_type\":\"authorization_code\",\"redirect_uri\":\"u\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "x",
+     "a\"b\\c\n"
+    ]
+   ],
+   "body": {
+    "text": "{\"password\":\"p\",\"n\":1}"
+   },
+   "extra": null,
+   "want": "{\"query\":{\"x\":\"a\\\"b\\\\c\\n\"},\"body\":\"{\\\"n\\\":1}\"}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "id",
+     "1"
+    ]
+   ],
+   "body": {
+    "text": "not json"
+   },
+   "extra": null,
+   "want": "{\"query\":{\"id\":\"1\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "id",
+     "1"
+    ]
+   ],
+   "body": {
+    "text": ""
+   },
+   "extra": null,
+   "want": "{\"query\":{\"id\":\"1\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "userId",
+     "1"
+    ],
+    [
+     "userType",
+     "2"
+    ],
+    [
+     "applicationName",
+     "a"
+    ],
+    [
+     "requestUrl",
+     "/x"
+    ],
+    [
+     "beginTime[0]",
+     "2024-01-01 00:00:00"
+    ],
+    [
+     "beginTime[1]",
+     "2024-01-02 00:00:00"
+    ],
+    [
+     "duration",
+     "1"
+    ],
+    [
+     "resultCode",
+     "0"
+    ],
+    [
+     "pageNo",
+     "1"
+    ],
+    [
+     "pageSize",
+     "10"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{\"beginTime[0]\":\"2024-01-01 00:00:00\",\"duration\":\"1\",\"beginTime[1]\":\"2024-01-02 00:00:00\",\"requestUrl\":\"/x\",\"pageNo\":\"1\",\"resultCode\":\"0\",\"pageSize\":\"10\",\"userType\":\"2\",\"userId\":\"1\",\"applicationName\":\"a\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "a",
+     "1"
+    ],
+    [
+     "token",
+     "t"
+    ],
+    [
+     "b",
+     "2"
+    ],
+    [
+     "accessToken",
+     "x"
+    ],
+    [
+     "c",
+     "3"
+    ],
+    [
+     "d",
+     "4"
+    ],
+    [
+     "e",
+     "5"
+    ],
+    [
+     "f",
+     "6"
+    ],
+    [
+     "g",
+     "7"
+    ],
+    [
+     "h",
+     "8"
+    ],
+    [
+     "i",
+     "9"
+    ],
+    [
+     "j",
+     "10"
+    ],
+    [
+     "k",
+     "11"
+    ]
+   ],
+   "body": null,
+   "extra": null,
+   "want": "{\"query\":{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\",\"d\":\"4\",\"e\":\"5\",\"f\":\"6\",\"g\":\"7\",\"h\":\"8\",\"i\":\"9\",\"j\":\"10\",\"k\":\"11\"},\"body\":null}"
+  },
+  {
+   "mode": "error",
+   "params": [
+    [
+     "grant_type",
+     "x"
+    ],
+    [
+     "code",
+     "abc"
+    ]
+   ],
+   "body": null,
+   "extra": [
+    "code"
+   ],
+   "want": "{\"query\":{\"grant_type\":\"x\"},\"body\":null}"
+  }
+ ]
+}

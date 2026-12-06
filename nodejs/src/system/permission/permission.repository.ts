@@ -5,9 +5,10 @@
 import { Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
-import { notDeleted, sqlValue, toBigInt } from '../../framework/db/columns.js';
+import { insertRow, markDeleted, nonNullIds, notDeleted, parseNullableLongSet, sqlValue, toBigInt } from '../../framework/db/columns.js';
+import { SystemError } from '../../framework/exception/service-exception.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
-import { type Menu, MENU_COLUMNS, type Role, selectColumns, Tables, toMenu, toRole } from '../entity/tables.js';
+import { type Menu, MENU_COLUMNS, type Role, ROLE_AUTH_COLUMNS, selectColumns, Tables, toMenu, toRole } from '../entity/tables.js';
 
 type Row = Record<string, unknown>;
 
@@ -29,7 +30,7 @@ export class PermissionRepository {
     if (ids.length === 0) {
       return [];
     }
-    const query = manager.createQueryBuilder().select(selectColumns('r', ['id', 'code', 'status'])).from(Tables.ROLE, 'r');
+    const query = manager.createQueryBuilder().select(selectColumns('r', ROLE_AUTH_COLUMNS)).from(Tables.ROLE, 'r');
     const rows = await notDeleted(applyTenant(query, scope, 'r'), 'r')
       .andWhere('r.id IN (:...ids)', { ids: sqlValue(ids) })
       .orderBy('r.id')
@@ -97,5 +98,113 @@ export class PermissionRepository {
       menus.push(...rows.map(toMenu));
     }
     return menus;
+  }
+
+  // ---------- 授权的写入（PermissionServiceImpl） ----------
+
+  private roleMenus(manager: EntityManager, scope: TenantScope) {
+    return notDeleted(applyTenant(manager.createQueryBuilder().update(Tables.ROLE_MENU), scope));
+  }
+
+  private userRoles(manager: EntityManager, scope: TenantScope) {
+    return notDeleted(applyTenant(manager.createQueryBuilder().update(Tables.USER_ROLE), scope));
+  }
+
+  /** 角色已授权的菜单编号（按主键顺序）。 */
+  async selectRoleMenuIds(manager: EntityManager, scope: TenantScope, roleId: bigint): Promise<bigint[]> {
+    const query = manager.createQueryBuilder().select('rm.menu_id', 'menu_id').from(Tables.ROLE_MENU, 'rm');
+    const rows = await notDeleted(applyTenant(query, scope, 'rm'), 'rm')
+      .andWhere('rm.role_id = :roleId', { roleId: sqlValue(roleId) })
+      .orderBy('rm.id')
+      .getRawMany<Row>();
+    return rows.map((row) => toBigInt(row.menu_id));
+  }
+
+  /** 拥有某角色的用户编号（按主键顺序）。 */
+  async selectUserIdsByRoleId(manager: EntityManager, scope: TenantScope, roleId: bigint): Promise<bigint[]> {
+    const query = manager.createQueryBuilder().select('ur.user_id', 'user_id').from(Tables.USER_ROLE, 'ur');
+    const rows = await notDeleted(applyTenant(query, scope, 'ur'), 'ur')
+      .andWhere('ur.role_id = :roleId', { roleId: sqlValue(roleId) })
+      .orderBy('ur.id')
+      .getRawMany<Row>();
+    return rows.map((row) => toBigInt(row.user_id));
+  }
+
+  async insertRoleMenus(manager: EntityManager, scope: TenantScope, roleId: bigint, menuIds: readonly bigint[], audit: Record<string, string>): Promise<void> {
+    for (const menuId of menuIds) {
+      await insertRow(manager, Tables.ROLE_MENU, { role_id: roleId, menu_id: menuId, ...audit, tenant_id: scope.insertId() });
+    }
+  }
+
+  async insertUserRoles(manager: EntityManager, scope: TenantScope, userId: bigint, roleIds: readonly bigint[], audit: Record<string, string>): Promise<void> {
+    for (const roleId of roleIds) {
+      await insertRow(manager, Tables.USER_ROLE, { user_id: userId, role_id: roleId, ...audit, tenant_id: scope.insertId() });
+    }
+  }
+
+  /** 逻辑删除角色菜单：column 为 role_id 或 menu_id；menuIds 非 null 时再限定菜单。 */
+  async deleteRoleMenus(manager: EntityManager, scope: TenantScope, column: 'role_id' | 'menu_id', id: bigint, menuIds: readonly bigint[] | null): Promise<void> {
+    if (menuIds !== null && menuIds.length === 0) {
+      return;
+    }
+    const query = this.roleMenus(manager, scope).andWhere(`${column} = :id`, { id: sqlValue(id) });
+    if (menuIds !== null) {
+      query.andWhere('menu_id IN (:...menuIds)', { menuIds: sqlValue(menuIds) });
+    }
+    await markDeleted(query);
+  }
+
+  /** 逻辑删除用户角色：column 为 user_id 或 role_id；roleIds 非 null 时再限定角色。 */
+  async deleteUserRoles(manager: EntityManager, scope: TenantScope, column: 'user_id' | 'role_id', id: bigint, roleIds: readonly bigint[] | null): Promise<void> {
+    if (roleIds !== null && roleIds.length === 0) {
+      return;
+    }
+    const query = this.userRoles(manager, scope).andWhere(`${column} = :id`, { id: sqlValue(id) });
+    if (roleIds !== null) {
+      query.andWhere('role_id IN (:...roleIds)', { roleIds: sqlValue(roleIds) });
+    }
+    await markDeleted(query);
+  }
+
+  /**
+   * TenantServiceImpl#handleTenantMenu 的菜单范围：系统租户（套餐编号 0）为全部菜单，其它租户为套餐的菜单。租户或套餐
+   * 不存在时 Java 抛 NPE，这里按系统异常。lock 时对租户行、套餐行加共享锁（FOR SHARE），与换套餐、改套餐菜单串行。
+   */
+  async selectTenantMenuIds(manager: EntityManager, scope: TenantScope, lock: boolean): Promise<bigint[]> {
+    return (await this.selectTenantMenuScope(manager, scope, lock)).ids;
+  }
+
+  /**
+   * 同 selectTenantMenuIds，另返回套餐的菜单编号是否含 null 成员（Java 写入的历史数据；系统租户为全部菜单，不含 null）。
+   * Java 的 `CollUtil.contains(menuIds, null)` 对这种套餐为 true，请求里的 null 成员会被保留下来。
+   */
+  async selectTenantMenuScope(manager: EntityManager, scope: TenantScope, lock: boolean): Promise<{ ids: bigint[]; hasNull: boolean }> {
+    if (scope.id === null) {
+      throw new SystemError('没有租户上下文（TenantContextHolder.getRequiredTenantId）');
+    }
+    const tenantQuery = notDeleted(manager.createQueryBuilder().select('t.package_id', 'package_id').from(Tables.TENANT, 't'), 't')
+      .andWhere('t.id = :id', { id: scope.id.toString() })
+      .limit(1);
+    const tenant = await (lock ? tenantQuery.setLock('pessimistic_read') : tenantQuery).getRawOne<Row>();
+    if (tenant === undefined) {
+      throw new SystemError('当前租户不存在');
+    }
+    const packageId = toBigInt(tenant.package_id);
+    if (packageId === 0n) {
+      return { ids: await this.selectAllMenuIds(manager), hasNull: false };
+    }
+    const packageQuery = notDeleted(
+      manager.createQueryBuilder().select('p.menu_ids', 'menu_ids').from(Tables.TENANT_PACKAGE, 'p'),
+      'p',
+    )
+      .andWhere('p.id = :id', { id: packageId.toString() })
+      .limit(1);
+    const found = await (lock ? packageQuery.setLock('pessimistic_read') : packageQuery).getRawOne<Row>();
+    if (found === undefined) {
+      throw new SystemError('租户套餐不存在');
+    }
+    // Java 写入的历史套餐可能含 null 成员：有效菜单范围只用非 null 编号（菜单编号不会是 null），另报告是否含 null
+    const menuIds = parseNullableLongSet(found.menu_ids) ?? [];
+    return { ids: nonNullIds(menuIds), hasNull: menuIds.includes(null) };
   }
 }

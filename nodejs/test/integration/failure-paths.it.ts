@@ -141,7 +141,7 @@ describe('Redis 故障时访问令牌缓存尽力而为', () => {
       expect(refreshed.ms).toBeLessThan(bound);
       expect((await tokens.checkAccessToken(refreshed.value.accessToken)).id).toBe(userId);
 
-      const removed = await timed(tokens.removeAccessToken(scope, created.value.accessToken));
+      const removed = await timed(tokens.removeAccessToken(scope, created.value.accessToken, null));
       expect(removed.ms).toBeLessThan(bound);
       expect(removed.value?.id).toBe(created.value.id);
       await expect(tokens.checkAccessToken(refreshed.value.accessToken)).rejects.toMatchObject({ code: 401 });
@@ -173,7 +173,7 @@ describe('Redis 故障时访问令牌缓存尽力而为', () => {
       const refreshed = await timed(tokens.refreshAccessToken(scope, created.value.refreshToken, 'default', null));
       expect(refreshed.ms).toBeLessThan(offlineBound);
 
-      const removed = await timed(tokens.removeAccessToken(scope, created.value.accessToken));
+      const removed = await timed(tokens.removeAccessToken(scope, created.value.accessToken, null));
       expect(removed.ms).toBeLessThan(offlineBound);
       expect(removed.value?.id).toBe(created.value.id);
       await expect(tokens.checkAccessToken(refreshed.value.accessToken)).rejects.toMatchObject({ code: 401 });

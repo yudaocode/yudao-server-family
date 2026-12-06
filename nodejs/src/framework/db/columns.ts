@@ -55,6 +55,57 @@ export function toStringOrNull(value: unknown): string | null {
   return String(value);
 }
 
+/**
+ * `Set<Long>` + JacksonTypeHandler 的列（库里存 JSON 数组文本，如 `[1,2]`）：NULL 与空白文本读成 null
+ * （AbstractJsonTypeHandler 对 isBlank 的文本返回 null），`[]` 读成空集合；去重保持首次出现的顺序。
+ * 不是 JSON 数组时抛错。大整数不经 JSON.parse 的 number，按文本逐项转成 bigint。
+ */
+export function parseLongSet(value: unknown): bigint[] | null {
+  const ids = parseNullableLongSet(value);
+  if (ids !== null && ids.includes(null)) {
+    throw new TypeError('Set<Long> 列的成员不是整数：null');
+  }
+  return ids as bigint[] | null;
+}
+
+/**
+ * 同 parseLongSet，但保留 JSON 的 null 成员（Java 的 `Set<Long>` 能存 null，JacksonTypeHandler 会写出 `[null]`、
+ * `[139,null]`）。用于读取 Java 写入的历史行：展示时原样返回 null 成员，参与条件与授权时用 {@link nonNullIds} 去掉。
+ */
+export function parseNullableLongSet(value: unknown): Array<bigint | null> | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const text = Buffer.isBuffer(value) ? value.toString('utf8') : String(value);
+  if (text.trim() === '') {
+    return null;
+  }
+  const parsed: unknown = JSON.parse(text);
+  if (!Array.isArray(parsed)) {
+    throw new TypeError('Set<Long> 列不是 JSON 数组');
+  }
+  const items = text.trim().slice(1, -1).trim();
+  if (items === '') {
+    return [];
+  }
+  const ids = items.split(',').map((item) => {
+    const token = item.trim().replace(/^"(.*)"$/, '$1');
+    if (token === 'null') {
+      return null;
+    }
+    if (!/^-?\d+$/.test(token)) {
+      throw new TypeError(`Set<Long> 列的成员不是整数：${token}`);
+    }
+    return BigInt(token);
+  });
+  return [...new Set(ids)];
+}
+
+/** 去掉 null 成员（历史 `Set<Long>` 里的 null 不对应任何编号，Java 的 IN 条件与 contains 也匹配不到）。 */
+export function nonNullIds(ids: ReadonlyArray<bigint | null> | null): bigint[] {
+  return (ids ?? []).filter((id): id is bigint => id !== null);
+}
+
 /** 查询只看未删除的行（`{alias}.deleted = 0`），对应 MyBatis-Plus 逻辑删除。 */
 export function notDeleted<Q extends SelectQueryBuilder<ObjectLiteral> | UpdateQueryBuilder<ObjectLiteral>>(
   query: Q,
@@ -107,6 +158,65 @@ export async function insertRow(
     .execute();
   const raw = result.raw as { insertId?: unknown } | undefined;
   return toBigInt(raw?.insertId);
+}
+
+/**
+ * 插入时的审计字段（DefaultDBFieldHandler#insertFill）：create_time、update_time 取服务端时区的当前时间；
+ * 有登录用户时写 creator、updater。
+ */
+export function insertAudit(now: string, operator: bigint | null): Record<string, string> {
+  return { create_time: now, update_time: now, ...auditColumns(operator) };
+}
+
+/** 更新时的审计字段（DefaultDBFieldHandler#updateFill）：update_time，有登录用户时写 updater。 */
+export function updateAudit(now: string, operator: bigint | null): Record<string, string> {
+  return operator === null ? { update_time: now } : { update_time: now, updater: operator.toString() };
+}
+
+/**
+ * 创建请求里的 id（Java `BeanUtils.toBean` 后 insert：MyBatis-Plus 自增主键不为 null 时写入该列，主键冲突按系统异常）。
+ * null 或 0 时不写，由数据库自增（0 在 MySQL 默认 sql_mode 下同样取自增值，MyBatis 回填自增值）。
+ */
+export function putRequestedId(values: Record<string, unknown>, id: bigint | null): void {
+  if (id !== null && id !== 0n) {
+    values.id = id;
+  }
+}
+
+/** 新行的编号：请求指定了 id（非 null、非 0）时为该值，否则为自增值。 */
+export function insertedId(requested: bigint | null, generated: bigint): bigint {
+  return requested !== null && requested !== 0n ? requested : generated;
+}
+
+/** 值不为 null 时放进待更新的列（MyBatis-Plus updateById 默认跳过 null 字段）。 */
+export function setIfNotNull(values: Record<string, unknown>, column: string, value: unknown): void {
+  if (value !== null && value !== undefined) {
+    values[column] = value;
+  }
+}
+
+/** 执行 UPDATE：值经 sqlValue 转换，返回影响的行数。 */
+export async function executeUpdate(
+  query: UpdateQueryBuilder<ObjectLiteral>,
+  values: Record<string, unknown>,
+): Promise<number> {
+  const converted: Record<string, unknown> = {};
+  for (const [column, value] of Object.entries(values)) {
+    converted[column] = sqlValue(value);
+  }
+  return affectedRows(await query.set(converted).execute());
+}
+
+/**
+ * 逻辑删除：只改未删除的行，返回影响的行数。query 为已加好租户、数据权限与主键条件的 UPDATE。
+ *
+ * audit 为空时只改 deleted 列（MyBatis-Plus 按条件的逻辑删除 `delete(Wrapper)`，如关系表）。主键删除
+ * `deleteById`、`deleteByIds` 对带 updateFill 的实体会一并填充审计列，调用方传 {@link updateAudit} 的结果：
+ * update_time 取应用时钟的服务端时区时间（不依赖列的 ON UPDATE CURRENT_TIMESTAMP，数据库时区可能不同），
+ * 有登录用户时写 updater。
+ */
+export async function markDeleted(query: UpdateQueryBuilder<ObjectLiteral>, audit: Record<string, string> = {}): Promise<number> {
+  return affectedRows(await notDeleted(query).set({ deleted: 1, ...audit }).execute());
 }
 
 /** UPDATE/DELETE 影响的行数（mysql2 的 affectedRows）。 */

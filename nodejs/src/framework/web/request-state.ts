@@ -36,6 +36,11 @@ export function initRequestState(request: Request, state: RequestState): Request
   return state;
 }
 
+/** 当前请求的状态；认证中间件还没有执行（请求在它之前结束）时为 null。 */
+export function tryRequestState(request: Request): RequestState | null {
+  return (request as StatefulRequest)[STATE] ?? null;
+}
+
 /** 当前请求的状态；中间件没有执行（框架装配错误）时抛错。 */
 export function requestState(request: Request): RequestState {
   const state = (request as StatefulRequest)[STATE];

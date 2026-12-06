@@ -10,7 +10,7 @@
  * 字段的标量转换按 DTO 字段的 Java 类型（json-fields.ts），见 `coerceField`。
  */
 import { SystemError, typeMismatch } from '../exception/service-exception.js';
-import { javaTrim } from '../lang/java-string.js';
+import { isBlank, javaTrim } from '../lang/java-string.js';
 
 /** 保留原文的 JSON 数字。 */
 export class JsonNumber {
@@ -111,7 +111,18 @@ export function decodeJsonBytes(bytes: Buffer): JsonValue {
 }
 
 /** DTO 字段的 Java 类型。 */
-export type FieldKind = 'string' | 'integer' | 'long' | 'boolean' | 'any';
+export type FieldKind = 'string' | 'integer' | 'long' | 'boolean' | 'longSet' | 'stringList' | 'dateTime' | 'any';
+
+/**
+ * LocalDateTime 字段的绑定结果：毫秒时间戳与带偏移的 ISO 文本是时刻（Date），其余是服务端时区的本地时间文本
+ * （`yyyy-MM-dd HH:mm:ss[.fffffffff]`）。换算成库里的本地时间用 `localDateTimeText`。
+ */
+export type DateTimeInput = Date | string;
+
+/** 绑定得到的 LocalDateTime 换算成服务端时区的本地时间文本（写 datetime 列）。 */
+export function localDateTimeText(input: DateTimeInput, clock: { format(date: Date): string }): string {
+  return typeof input === 'string' ? input : clock.format(input);
+}
 
 const INTEGER_MIN = -2147483648n;
 const INTEGER_MAX = 2147483647n;
@@ -234,6 +245,107 @@ function coerceString(value: JsonValue, path: string): string | null {
   throw typeMismatch(path);
 }
 
+const ISO_DATE_TIME =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|z|[+-]\d{2}:\d{2}(?::\d{2})?)?$/;
+const COMMON_DATE_TIME = /^(\d{4})([-/])(\d{2})\2(\d{2})(?: (\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?)?$/;
+const MAX_DATE_MILLIS = 8_640_000_000_000_000n;
+
+function validLocal(year: string, month: string, day: string, hour: string, minute: string, second: string): boolean {
+  const [y, mo, d, h, mi, s] = [year, month, day, hour, minute, second].map(Number) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  const date = new Date(Date.UTC(2000, mo - 1, d));
+  date.setUTCFullYear(y);
+  return (
+    mo >= 1 && mo <= 12 && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d && h <= 23 && mi <= 59 && s <= 59
+  );
+}
+
+function offsetMillis(offset: string): number {
+  if (offset === 'Z' || offset === 'z') {
+    return 0;
+  }
+  const sign = offset.startsWith('-') ? -1 : 1;
+  const [h = 0, m = 0, s = 0] = offset.slice(1).split(':').map(Number);
+  const seconds = (h * 60 + m) * 60 + s;
+  // ZoneOffset.ofHoursMinutesSeconds：分、秒不超过 59，总偏移不超过 ±18:00（±18:01 不合法）
+  if (m > 59 || s > 59 || seconds > 18 * 3600) {
+    throw new SystemError('日期时间的偏移不合法');
+  }
+  return sign * seconds * 1000;
+}
+
+/**
+ * TimestampLocalDateTimeDeserializer：空白为 null；`-?\d+` 是毫秒时间戳；含 `T` 按 ISO_DATE_TIME（带偏移是时刻，
+ * 不带是本地时间）；其余按 hutool DateUtil.parse 的常见格式（与 Go 实现取同一子集：`yyyy-MM-dd[ HH:mm[:ss[.f]]]`、
+ * `yyyy/MM/dd[ HH:mm:ss]`）。无法解析时按系统异常；对象与数组同样按系统异常。
+ */
+function coerceDateTime(value: JsonValue, path: string): DateTimeInput | null {
+  let text: string;
+  if (value === null) {
+    return null;
+  } else if (typeof value === 'string') {
+    text = value;
+  } else if (value instanceof JsonNumber) {
+    text = value.source;
+  } else if (typeof value === 'boolean') {
+    text = String(value);
+  } else {
+    throw new SystemError(`字段 ${path} 的日期时间不是标量`);
+  }
+  // StrUtil.isBlank：全角空格等 hutool 空白字符组成的文本也是缺值（之后 @NotNull 按参数错误报告）
+  if (isBlank(text)) {
+    return null;
+  }
+  text = javaTrim(text);
+  if (/^-?\d+$/.test(text)) {
+    const millis = BigInt(text);
+    if (millis < LONG_MIN || millis > LONG_MAX) {
+      throw new SystemError(`字段 ${path} 的毫秒时间戳超出 Long 范围`);
+    }
+    if (millis < -MAX_DATE_MILLIS || millis > MAX_DATE_MILLIS) {
+      throw new SystemError(`字段 ${path} 的毫秒时间戳超出支持的范围`);
+    }
+    return new Date(Number(millis));
+  }
+  if (text.includes('T')) {
+    const match = ISO_DATE_TIME.exec(text);
+    if (!match) {
+      throw new SystemError(`字段 ${path} 的日期时间无法解析`);
+    }
+    const [, y, mo, d, h, mi, s = '00', fraction, offset] = match as unknown as string[];
+    if (!validLocal(y!, mo!, d!, h!, mi!, s)) {
+      throw new SystemError(`字段 ${path} 的日期时间无法解析`);
+    }
+    const local = `${y}-${mo}-${d} ${h}:${mi}:${s}${fraction ? `.${fraction}` : ''}`;
+    if (offset === undefined) {
+      return local;
+    }
+    const millis = fraction ? Number(fraction.padEnd(3, '0').slice(0, 3)) : 0;
+    const naive = new Date(Date.UTC(2000, Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s), millis));
+    naive.setUTCFullYear(Number(y));
+    return new Date(naive.getTime() - offsetMillis(offset));
+  }
+  const match = COMMON_DATE_TIME.exec(text);
+  if (!match) {
+    throw new SystemError(`字段 ${path} 的日期时间无法解析`);
+  }
+  const [, y, separator, mo, d, h = '00', mi = '00', s, fraction] = match as unknown as string[];
+  // `/` 分隔时只有 `yyyy/MM/dd` 与 `yyyy/MM/dd HH:mm:ss`
+  if (separator === '/' && match[5] !== undefined && s === undefined) {
+    throw new SystemError(`字段 ${path} 的日期时间无法解析`);
+  }
+  if (!validLocal(y!, mo!, d!, h, mi, s ?? '00')) {
+    throw new SystemError(`字段 ${path} 的日期时间无法解析`);
+  }
+  return `${y}-${mo}-${d} ${h}:${mi}:${s ?? '00'}${fraction ? `.${fraction}` : ''}`;
+}
+
 /** 按字段的 Java 类型做 Jackson 默认的标量转换；类型不符时按 Java 的分支抛出。 */
 export function coerceField(kind: FieldKind, value: JsonValue, path: string): unknown {
   switch (kind) {
@@ -247,6 +359,27 @@ export function coerceField(kind: FieldKind, value: JsonValue, path: string): un
       return coerceInteger(value, path, LONG_MIN, LONG_MAX);
     case 'boolean':
       return coerceBoolean(value, path);
+    case 'longSet':
+      // Set<Long>：null 原样；不是数组时 MismatchedInputException；成员按 Long 转换，null 与空串得到 null 成员
+      // （保留，由调用方按接口处理）。去重与顺序由调用方按 HashSet 处理
+      if (value === null) {
+        return null;
+      }
+      if (!Array.isArray(value)) {
+        throw typeMismatch(path);
+      }
+      return value.map((item, index) => coerceInteger(item, `${path}[${index}]`, LONG_MIN, LONG_MAX));
+    case 'stringList':
+      // List<String>：同 longSet 只接受数组，成员按 String 转换，null 成员保留
+      if (value === null) {
+        return null;
+      }
+      if (!Array.isArray(value)) {
+        throw typeMismatch(path);
+      }
+      return value.map((item, index) => coerceString(item, `${path}[${index}]`));
+    case 'dateTime':
+      return coerceDateTime(value, path);
     case 'any':
       return value;
   }

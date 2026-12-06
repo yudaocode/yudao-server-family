@@ -49,6 +49,18 @@ export function registeredRoutes(): readonly RouteEntry[] {
   return registry;
 }
 
+/**
+ * 撤回按配置不登记的控制器的路由（如 yudao.sse.enable=false 时的 `/infra/sse/connect`）：@Route 在装饰时就已登记，
+ * 控制器不进模块时要撤回，否则未匹配路由会按「方法不对」返回 405（Java 没有这个处理器，404）。
+ */
+export function withdrawRoutes(paths: readonly string[]): void {
+  for (let i = registry.length - 1; i >= 0; i--) {
+    if (paths.includes(registry[i]?.path ?? '')) {
+      registry.splice(i, 1);
+    }
+  }
+}
+
 export interface RouteOptions {
   /** 路径不挂在 `/admin-api` 下（如 `/infra/ws`、`/infra/sse/connect`）。 */
   readonly api?: false;

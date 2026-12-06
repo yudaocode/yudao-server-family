@@ -1,0 +1,20 @@
+# 注释
+! 另一种注释
+  	  leading = value with  spaces  
+key2:value2
+key3 value3
+key4		=	 v4
+key5  :  :v5
+key6==v6
+empty=
+justkey
+\  escaped\ space\ key = x
+ a\=b\:c = d
+unicode\u4e2d=\u6587\uD83D\uDE00
+esc=\t\r\n\f\q\\
+cont=first \
+    second \
+	third
+dup=1
+dup=2
+#comment-at-eof

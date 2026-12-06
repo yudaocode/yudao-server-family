@@ -6,35 +6,111 @@ import { Module } from '@nestjs/common';
 import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
 import { CaptchaController } from './captcha/captcha.controller.js';
+import { DeptController } from './dept/dept.controller.js';
+import { DeptRepository } from './dept/dept.repository.js';
+import { DeptService } from './dept/dept.service.js';
+import { DictController } from './dict/dict.controller.js';
+import { DictRepository } from './dict/dict.repository.js';
+import { DictService } from './dict/dict.service.js';
+import { LoginLogController } from './logger/login-log.controller.js';
 import { LoginLogService } from './logger/login-log.service.js';
+import { OperateLogController } from './logger/operate-log.controller.js';
+import { OperateLogService } from './logger/operate-log.service.js';
+import { NoticeController } from './notice/notice.controller.js';
+import { NoticeRepository } from './notice/notice.repository.js';
+import { NoticeService } from './notice/notice.service.js';
+import { NotifyMessageController } from './notify/notify-message.controller.js';
+import { NotifyMessageRepository } from './notify/notify-message.repository.js';
+import { NotifyMessageService } from './notify/notify-message.service.js';
+import { NotifySendService } from './notify/notify-send.service.js';
+import { NotifyTemplateController } from './notify/notify-template.controller.js';
+import { NotifyTemplateRepository } from './notify/notify-template.repository.js';
+import { NotifyTemplateService } from './notify/notify-template.service.js';
 import { OAuth2ClientService } from './oauth2/oauth2-client.service.js';
 import { OAuth2TokenRepository } from './oauth2/oauth2-token.repository.js';
 import { OAuth2TokenService } from './oauth2/oauth2-token.service.js';
+import { MenuController } from './permission/menu.controller.js';
+import { MenuRepository } from './permission/menu.repository.js';
+import { MenuService } from './permission/menu.service.js';
+import { PermissionController } from './permission/permission.controller.js';
 import { PermissionRepository } from './permission/permission.repository.js';
 import { PermissionService } from './permission/permission.service.js';
+import { RoleController } from './permission/role.controller.js';
+import { RoleRepository } from './permission/role.repository.js';
+import { RoleService } from './permission/role.service.js';
+import { PostController } from './post/post.controller.js';
+import { PostRepository } from './post/post.repository.js';
+import { PostService } from './post/post.service.js';
 import { SystemSecurityBackend } from './security/system-security.backend.js';
 import { TenantController } from './tenant/tenant.controller.js';
+import { TenantAdminRepository } from './tenant/tenant-admin.repository.js';
+import { TenantAdminService } from './tenant/tenant-admin.service.js';
+import { TenantPackageController } from './tenant/tenant-package.controller.js';
 import { TenantRepository } from './tenant/tenant.repository.js';
 import { TenantService } from './tenant/tenant.service.js';
+import { AdminUserRepository } from './user/admin-user.repository.js';
+import { AdminUserService } from './user/admin-user.service.js';
+import { UserController } from './user/user.controller.js';
+import { UserProfileController } from './user/user-profile.controller.js';
 import { UserRepository } from './user/user.repository.js';
 import { UserService } from './user/user.service.js';
 
 @Module({
-  controllers: [AuthController, CaptchaController, TenantController],
+  controllers: [
+    AuthController,
+    CaptchaController,
+    DeptController,
+    DictController,
+    LoginLogController,
+    MenuController,
+    NoticeController,
+    NotifyMessageController,
+    NotifyTemplateController,
+    OperateLogController,
+    PermissionController,
+    PostController,
+    RoleController,
+    TenantController,
+    TenantPackageController,
+    UserController,
+    UserProfileController,
+  ],
   providers: [
+    AdminUserRepository,
+    AdminUserService,
     AuthService,
+    DeptRepository,
+    DeptService,
+    DictRepository,
+    DictService,
     LoginLogService,
+    MenuRepository,
+    MenuService,
+    NoticeRepository,
+    NoticeService,
+    NotifyMessageRepository,
+    NotifyMessageService,
+    NotifySendService,
+    NotifyTemplateRepository,
+    NotifyTemplateService,
     OAuth2ClientService,
     OAuth2TokenRepository,
     OAuth2TokenService,
+    OperateLogService,
     PermissionRepository,
     PermissionService,
+    PostRepository,
+    PostService,
+    RoleRepository,
+    RoleService,
     SystemSecurityBackend,
+    TenantAdminRepository,
+    TenantAdminService,
     TenantRepository,
     TenantService,
     UserRepository,
     UserService,
   ],
-  exports: [SystemSecurityBackend],
+  exports: [DictService, SystemSecurityBackend],
 })
 export class SystemModule {}

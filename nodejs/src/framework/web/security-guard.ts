@@ -12,12 +12,14 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
-import { type Observable, tap } from 'rxjs';
+import { catchError, mergeMap, type Observable } from 'rxjs';
 
-import { exception, exception0, GlobalErrorCodes } from '../exception/service-exception.js';
+import { exception, exception0, GlobalErrorCodes, ServiceException } from '../exception/service-exception.js';
+import { DataPermissionScope } from '../datapermission/data-permission.js';
 import { getLogger } from '../log/logger.js';
-import { isVisiting, VISIT_TENANT_ID_HEADER, VISIT_TENANT_PERMISSION } from '../security/login-user.js';
+import { isVisiting, UserType, VISIT_TENANT_ID_HEADER, VISIT_TENANT_PERMISSION } from '../security/login-user.js';
 import { TenantScope } from '../tenant/tenant-scope.js';
+import { markDispatched, markHandler } from './api-log.js';
 import { headerLong } from './http-middleware.js';
 import { type RequestState, requestState } from './request-state.js';
 import { writeError } from './respond.js';
@@ -34,6 +36,12 @@ const IGNORE_VISIT_PREFIXES = ['/admin-api/system/user/profile', '/admin-api/sys
 
 function isIgnoreVisitPath(path: string): boolean {
   return IGNORE_VISIT_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+/** 匹配到的路由模式（Express 设置的 request.route.path），取不到时用请求路径。 */
+function routePattern(request: Request): string {
+  const path = (request.route as { path?: unknown } | undefined)?.path;
+  return typeof path === 'string' ? path : request.path;
 }
 
 /** ApiRequestFilter 只处理 /admin-api、/app-api 前缀的请求。 */
@@ -108,7 +116,12 @@ export class SecurityGuard implements CanActivate {
     if (!permitted && state.loginUser === null) {
       throw exception(GlobalErrorCodes.UNAUTHORIZED);
     }
-    await checkTenant(request, state, access.tenantIgnore === true);
+    // TenantSecurityWebFilter 是 ApiRequestFilter，不处理 /admin-api、/app-api 之外的路径（如 /infra/sse/connect）
+    if (isApiPath(request.path)) {
+      await checkTenant(request, state, access.tenantIgnore === true);
+    }
+    // 过滤器链走完、进入 Spring MVC（ApiAccessLogInterceptor 记下处理器）：之后的结果码与处理器信息记进访问日志
+    markHandler(request, routePattern(request));
     await visitTenant(request, state);
     const user = state.loginUser;
     if (access.permissions && access.permissions.length > 0 && !(user !== null && isVisiting(user))) {
@@ -120,14 +133,16 @@ export class SecurityGuard implements CanActivate {
   }
 }
 
-/** 判定路由登记的权限码（@PreAuthorize），参数绑定完后调用；同一请求只判定一次。没有权限时抛 403。 */
+/**
+ * 判定路由登记的权限码（@PreAuthorize），参数绑定完后调用；判定通过后才清掉待判定的权限码，同一请求通过后不再判定。
+ * 没有权限时抛 403，待判定的权限码保留（处理函数即使吞掉这次 403，兜底拦截器仍会补判）。
+ */
 export async function authorize(request: Request): Promise<void> {
   const state = requestState(request);
   const permissions = state.pendingPermissions;
   if (permissions === null) {
     return;
   }
-  state.pendingPermissions = null;
   const user = state.loginUser;
   if (user === null || state.tenantId === null) {
     throw exception(GlobalErrorCodes.FORBIDDEN);
@@ -136,6 +151,7 @@ export async function authorize(request: Request): Promise<void> {
     logger.warn({ userId: String(user.id), path: request.path }, '没有该操作权限');
     throw exception(GlobalErrorCodes.FORBIDDEN);
   }
+  state.pendingPermissions = null;
 }
 
 /** 当前请求的租户作用域：先判定权限码；@TenantIgnore 的路由为忽略租户；需要租户却没有时返回 400。 */
@@ -151,17 +167,77 @@ export async function tenantScope(request: Request): Promise<TenantScope> {
   return TenantScope.of(state.tenantId);
 }
 
-/** 处理函数结束时权限码仍未判定，按缺陷记 ERROR 日志。 */
+const dataScopes = new WeakMap<Request, DataPermissionScope>();
+
+/**
+ * 当前请求的部门数据权限（DeptDataPermissionRule#getExpression）：先判定权限码；未登录、非管理员时规则不生效；
+ * 正在访问其它租户时跳过（skipPermissionCheck）；其余按当前租户查询登录用户的数据权限，同一请求只查一次
+ * （Java 缓存在 LoginUser 的 context）。
+ */
+export async function dataScope(request: Request): Promise<DataPermissionScope> {
+  await authorize(request);
+  const cached = dataScopes.get(request);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const state = requestState(request);
+  const user = state.loginUser;
+  let scope: DataPermissionScope;
+  if (user === null) {
+    scope = DataPermissionScope.ignore('未登录，数据权限规则不生效');
+  } else if (user.userType !== UserType.ADMIN) {
+    scope = DataPermissionScope.ignore('非管理员，数据权限规则不生效');
+  } else if (isVisiting(user)) {
+    scope = DataPermissionScope.ignore('跨租户访问 skipPermissionCheck');
+  } else if (state.tenantId === null) {
+    scope = DataPermissionScope.ignore('没有租户上下文');
+  } else {
+    scope = DataPermissionScope.of(user.id, await state.backend.getDeptDataPermission(state.tenantId, user.id));
+  }
+  dataScopes.set(request, scope);
+  return scope;
+}
+
+/** 兜底拦截器遇到这些异常时不补判：参数错误先于权限判定，403 是 authorize 本身的结论。 */
+const SKIP_RECHECK_CODES: ReadonlySet<number> = new Set([GlobalErrorCodes.BAD_REQUEST.code, GlobalErrorCodes.FORBIDDEN.code]);
+
+/**
+ * 处理函数结束时权限码仍未判定（漏调 authorize、tenantScope、dataScope）：按缺陷记 ERROR 日志并补判。
+ *
+ * 只防结果泄露，不防写入：补判发生在处理函数执行之后，已做的写操作不会回退，所以处理函数必须在访问数据前自行判定；
+ * E2E 入口（e2e/nodejs/run.sh）把服务日志里的这条 ERROR 当作失败。
+ *   - 正常返回：写出结果前补判，没有权限时 403、不写出结果。
+ *   - 抛出业务异常（非参数错误的 ServiceException）：Java 的业务异常只会在 @PreAuthorize 之后出现，先补判，没有权限时
+ *     改为 403，不向无权限的用户暴露业务结果（如是否存在）。参数错误（400）与系统异常照原样抛出（参数绑定先于权限判定）。
+ *   - 处理函数已自行写出响应（`@Res()`、流式）：无法再改写状态码，只记 ERROR。这类处理函数必须在写出前判定。
+ */
 @Injectable()
 export class PendingPermissionInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const request = context.switchToHttp().getRequest<Request>();
+    const http = context.switchToHttp();
+    const request = http.getRequest<Request>();
+    const response = http.getResponse<Response>();
+    const check = async (): Promise<void> => {
+      const pending = requestState(request).pendingPermissions;
+      if (pending === null) {
+        return;
+      }
+      logger.error({ path: request.path, permissions: pending }, '处理函数没有判定权限码');
+      if (!response.headersSent) {
+        await authorize(request);
+      }
+    };
     return next.handle().pipe(
-      tap(() => {
-        const pending = requestState(request).pendingPermissions;
-        if (pending !== null) {
-          logger.error({ path: request.path, permissions: pending }, '处理函数没有判定权限码');
+      mergeMap(async (value: unknown) => {
+        await check();
+        return value;
+      }),
+      catchError(async (error: unknown) => {
+        // 403 是 authorize 本身的结论（失败时待判定的权限码保留），不是漏判
+        if (error instanceof ServiceException && !SKIP_RECHECK_CODES.has(error.code)) {
+          await check();
         }
+        throw error;
       }),
     );
   }
@@ -181,6 +257,8 @@ export async function handleUnmatchedRoute(request: Request, response: Response)
     if (isApiPath(request.path)) {
       await checkTenant(request, state, isTenantIgnorePath(request.path));
     }
+    // 进入 Spring MVC 后查找处理器失败（405、404）：结果码照记，没有处理器信息
+    markDispatched(request);
     const methods = routeMethodsFor(request.path);
     if (methods.length > 0) {
       throw exception0(

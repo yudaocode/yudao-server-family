@@ -6,7 +6,7 @@ import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { exception0, GlobalErrorCodes } from '../exception/service-exception.js';
-import { dtoFields, validateDto } from './dto.js';
+import { absentValue, dtoFields, validateDto } from './dto.js';
 import { bodyMissing, coerceField, decodeJsonBytes, requireObject } from './json-decode.js';
 import { requestState } from './request-state.js';
 
@@ -48,7 +48,7 @@ export function bindJsonBody<T extends object>(request: Request, dto: new () => 
   const target = instance as Record<string, unknown>;
   const fields = dtoFields(dto);
   for (const field of fields) {
-    target[field.name] = null;
+    target[field.name] = absentValue(dto, field.name);
   }
   for (const [key, value] of Object.entries(root)) {
     const field = fields.find((item) => item.name === key);

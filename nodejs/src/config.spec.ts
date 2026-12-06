@@ -16,7 +16,9 @@ describe('loadConfig', () => {
       captchaWaterMark: '芋道源码',
       logLevel: 'info',
       databaseMaxOpenConns: 20,
+      accessLogEnable: true,
     });
+    expect(loadConfig({ ...base, YUDAO_ACCESS_LOG_ENABLE: 'false' }).accessLogEnable).toBe(false);
   });
 
   it('随机端口、IPv6 与大小写不敏感的日志级别', () => {
@@ -32,5 +34,36 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...base, YUDAO_CAPTCHA_ENABLE: 't' })).toThrow(/YUDAO_CAPTCHA_ENABLE/);
     expect(() => loadConfig({ ...base, YUDAO_TIME_ZONE: 'Mars/Base' })).toThrow(/YUDAO_TIME_ZONE/);
     expect(() => loadConfig({ ...base, YUDAO_SERVER_ADDR: 'localhost' })).toThrow(/YUDAO_SERVER_ADDR/);
+  });
+
+  it('WebSocket 与 SSE 的默认值', () => {
+    const config = loadConfig(base);
+    expect(config.websocket).toEqual({ enable: true, credentialCheckIntervalMs: 25_000 });
+    expect(config.sse).toEqual({
+      enable: false,
+      heartbeatIntervalMs: 25_000,
+      emitterTimeoutMs: 1_800_000,
+      retryIntervalMs: 5_000,
+      sendTimeoutMs: 3_000,
+      maxSendFailures: 3,
+    });
+  });
+
+  it('时长接受毫秒整数与 Go 写法，越界与非法写法启动失败', () => {
+    const sse = (value: string) => loadConfig({ ...base, YUDAO_SSE_HEARTBEAT_INTERVAL: value }).sse.heartbeatIntervalMs;
+    expect(sse('1500')).toBe(1500);
+    expect(sse('500ms')).toBe(500);
+    expect(sse('1m30s')).toBe(90_000);
+    expect(sse('1h')).toBe(3_600_000);
+    expect(sse('2147483647')).toBe(2_147_483_647);
+    for (const bad of ['0', '0s', '-1s', '1.5s', '1d', 's', '2147483648', '1 s', '25S']) {
+      expect(() => sse(bad), bad).toThrow(/YUDAO_SSE_HEARTBEAT_INTERVAL/);
+    }
+    expect(loadConfig({ ...base, YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL: '1s' }).websocket.credentialCheckIntervalMs).toBe(1000);
+    expect(loadConfig({ ...base, YUDAO_SSE_ENABLE: 'yes', YUDAO_WEBSOCKET_ENABLE: 'off' })).toMatchObject({
+      sse: { enable: true },
+      websocket: { enable: false },
+    });
+    expect(() => loadConfig({ ...base, YUDAO_SSE_MAX_SEND_FAILURES: '0' })).toThrow(/YUDAO_SSE_MAX_SEND_FAILURES/);
   });
 });

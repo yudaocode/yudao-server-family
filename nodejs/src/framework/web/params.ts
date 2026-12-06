@@ -7,7 +7,7 @@
 import type { Request } from 'express';
 
 import { missingParam } from '../exception/service-exception.js';
-import { requestState } from './request-state.js';
+import { requestState, tryRequestState } from './request-state.js';
 
 /** Tomcat 默认 maxPostSize。 */
 export const FORM_MAX_POST_SIZE = 2 * 1024 * 1024;
@@ -57,6 +57,15 @@ function formParams(request: Request): Array<[string, string]> {
   return params;
 }
 
+/**
+ * Servlet 参数表的全部（名字, 值），查询串在前（API 日志的 getParamMap）。认证中间件之前结束的请求还没有请求状态，
+ * 只取查询串。
+ */
+export function allParameters(request: Request): Array<[string, string]> {
+  const query = queryParams(request);
+  return tryRequestState(request) === null ? query : [...query, ...formParams(request)];
+}
+
 /** 某个参数的全部原始值（查询串在前）。 */
 export function parameterValues(request: Request, name: string): string[] {
   const values: string[] = [];
@@ -84,11 +93,14 @@ export function parameter(request: Request, name: string): string | null {
  * 不存在时为 null，`?name=` 得到空串。
  */
 export function optionalStringParam(request: Request, name: string): string | null {
-  let values = parameterValues(request, name);
-  if (values.length === 0) {
-    values = parameterValues(request, `${name}[]`);
-  }
+  const values = allParameterValues(request, name);
   return values.length === 0 ? null : values.join(',');
+}
+
+/** `name` 的全部原始值；`name` 完全不存在时回退读取 `name[]`，两者都有时只用 `name`。 */
+export function allParameterValues(request: Request, name: string): string[] {
+  const values = parameterValues(request, name);
+  return values.length > 0 ? values : parameterValues(request, `${name}[]`);
 }
 
 /** `@RequestParam("name") String name`：缺参时报「请求参数缺失:name」。 */

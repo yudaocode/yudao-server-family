@@ -35,6 +35,9 @@ const logger = getLogger('oauth2-token');
 
 const REDIS_KEY_PREFIX = 'oauth2_access_token:';
 
+/** Java REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE。 */
+const REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE = 500;
+
 const invalidRefreshToken = () => exception0(400, '无效的刷新令牌');
 const refreshClientMismatch = () => exception0(400, '刷新令牌的客户端编号不正确');
 const refreshExpired = () => exception0(401, '刷新令牌已过期');
@@ -182,9 +185,10 @@ export class OAuth2TokenService {
           throw invalidRefreshToken();
         }
         if (isExpired(locked.expiresTime)) {
-          // Java 先判过期：删除该组令牌并提交，再返回 401（与用户是否停用无关）
-          const removed = await this.removeAccessTokensByRefreshToken(manager, ownedScope, refreshToken, null);
-          if (await this.repository.deleteRefreshToken(manager, ownedScope, refreshToken)) {
+          // Java 先判过期：删除该组令牌并提交，再返回 401（与用户是否停用无关）。访问令牌与刷新令牌都按主键删除
+          // （deleteById，填充审计列，updater 为请求的登录用户）
+          const removed = await this.removeAccessTokensByRefreshToken(manager, ownedScope, refreshToken, null, operator);
+          if (await this.repository.deleteRefreshTokenById(manager, ownedScope, locked.id, operator)) {
             removed.push(refreshToken);
           }
           return { expired: removed };
@@ -237,7 +241,7 @@ export class OAuth2TokenService {
   }
 
   /**
-   * 删除同一刷新令牌下的访问令牌（租户内），返回实际被本次删除的访问令牌值。
+   * 删除同一刷新令牌下的访问令牌（租户内，按主键 deleteById，updater 为 operator），返回实际被本次删除的访问令牌值。
    * 锁序：先锁刷新令牌行，等并发的刷新签发提交并挡住之后的签发；再加锁读取该组访问令牌。
    */
   private async removeAccessTokensByRefreshToken(
@@ -245,6 +249,7 @@ export class OAuth2TokenService {
     scope: TenantScope,
     refreshToken: string,
     current: OAuth2AccessToken | null,
+    operator: bigint | null,
   ): Promise<string[]> {
     await this.repository.selectRefreshToken(manager, scope, refreshToken, true);
     const tokens = await this.repository.selectAccessTokensByRefreshTokenForUpdate(manager, scope, refreshToken);
@@ -253,7 +258,7 @@ export class OAuth2TokenService {
     }
     const removed: string[] = [];
     for (const item of tokens) {
-      if (await this.repository.deleteAccessTokenById(manager, scope, item.id)) {
+      if (await this.repository.deleteAccessTokenById(manager, scope, item.id, operator)) {
         removed.push(item.accessToken);
       }
     }
@@ -263,8 +268,9 @@ export class OAuth2TokenService {
   /**
    * Java removeAccessToken：删除同一刷新令牌下的全部访问令牌和刷新令牌。只处理属于请求租户的令牌；令牌不存在、
    * 不属于请求租户或已被并发删除时返回 null，调用方不记登出日志、不清缓存。
+   * 访问令牌按主键删除（填充审计列，updater 为请求的登录用户 operator）；刷新令牌按令牌值删除（delete(Wrapper)，不填充）。
    */
-  async removeAccessToken(scope: TenantScope, accessToken: string): Promise<OAuth2AccessToken | null> {
+  async removeAccessToken(scope: TenantScope, accessToken: string, operator: bigint | null): Promise<OAuth2AccessToken | null> {
     const found = await this.repository.selectAccessToken(this.dataSource.manager, GLOBAL_LOOKUP, accessToken);
     if (found === null) {
       return null;
@@ -277,7 +283,7 @@ export class OAuth2TokenService {
     let removed: string[];
     try {
       removed = await transaction(this.dataSource, async (manager) => {
-        const tokens = await this.removeAccessTokensByRefreshToken(manager, ownedScope, found.refreshToken, found);
+        const tokens = await this.removeAccessTokensByRefreshToken(manager, ownedScope, found.refreshToken, found, operator);
         const refreshDeleted = await this.repository.deleteRefreshToken(manager, ownedScope, found.refreshToken);
         if (tokens.length === 0 && !refreshDeleted) {
           throw new NothingRemoved();
@@ -292,6 +298,70 @@ export class OAuth2TokenService {
     }
     await this.uncache(removed);
     return found;
+  }
+
+  /**
+   * OAuth2TokenServiceImpl#removeAdminUserTokens：在调用方事务里按租户删除这些管理员的授权码、访问令牌（按主键升序逐个删）
+   * 与刷新令牌，返回提交后要清理缓存的令牌值（访问令牌、它的刷新令牌、刷新令牌），每批 500 个用户。
+   *
+   * 调用方在 READ COMMITTED 事务里先锁了用户行，并发签发会在锁用户行时等待并看到新状态。锁序统一为用户行 → 刷新令牌行
+   * → 访问令牌行（Java 先删访问令牌再删刷新令牌；这里为与登出锁序一致先按主键锁刷新令牌，删除结果不变）。
+   * 三类凭证都按主键删除（deleteById/deleteByIds），填充审计列，updater 为执行禁用、删除的管理员 operator。
+   */
+  async removeAdminUserTokens(
+    manager: EntityManager,
+    scope: TenantScope,
+    userIds: readonly bigint[],
+    operator: bigint | null,
+  ): Promise<string[]> {
+    const ids = [...new Set(userIds)];
+    const tokens = new Set<string>();
+    for (let start = 0; start < ids.length; start += REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE) {
+      const batch = ids.slice(start, start + REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE);
+      await this.repository.deleteCodesByAdmins(manager, scope, batch, operator);
+      let refreshTokens = await this.repository.selectRefreshTokensByAdmins(manager, scope, batch);
+      if (refreshTokens.length > 0) {
+        refreshTokens = await this.repository.selectRefreshTokensByIdsForUpdate(
+          manager,
+          scope,
+          refreshTokens.map((item) => item.id),
+        );
+      }
+      const accessTokens = await this.repository.selectAccessTokensByAdmins(manager, scope, batch);
+      for (const item of accessTokens) {
+        await this.repository.deleteAccessTokenById(manager, scope, item.id, operator);
+      }
+      if (refreshTokens.length > 0) {
+        await this.repository.deleteRefreshTokensByIds(
+          manager,
+          scope,
+          refreshTokens.map((item) => item.id),
+          operator,
+        );
+      }
+      accessTokens.forEach((item) => tokens.add(item.accessToken));
+      accessTokens.forEach((item) => tokens.add(item.refreshToken));
+      refreshTokens.forEach((item) => tokens.add(item.refreshToken));
+    }
+    return [...tokens];
+  }
+
+  /** 账号变更提交后清理令牌缓存：失败重试一次，仍失败只记日志（变更已提交）。 */
+  async uncacheAfterCommit(tokens: readonly string[]): Promise<void> {
+    if (tokens.length === 0) {
+      return;
+    }
+    const keys = tokens.map((token) => REDIS_KEY_PREFIX + token);
+    try {
+      await this.redis.del(keys);
+    } catch (error) {
+      logger.warn({ count: keys.length, err: error }, '清理账号的令牌缓存失败，重试一次');
+      try {
+        await this.redis.del(keys);
+      } catch (retryError) {
+        logger.error({ count: keys.length, err: retryError }, '账号变更已提交，清理令牌缓存失败');
+      }
+    }
   }
 
   /**

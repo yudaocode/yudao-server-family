@@ -1,0 +1,32 @@
+!createTime=2024-01-01 00:00:00&createTime[]=2024-12-31 23:59:59	OK	createTime=[2024-01-01T00:00]	pageNo=null	readStatus=null
+createTime[]=2024-12-31 23:59:59&!createTime=2024-01-01 00:00:00	OK	createTime=[2024-01-01T00:00]	pageNo=null	readStatus=null
+_createTime=1&createTime[]=2024-01-01 00:00:00	OK	createTime=[]	pageNo=null	readStatus=null
+_createTime=1&createTime[0]=2024-01-01 00:00:00	OK	createTime=[]	pageNo=null	readStatus=null
+createTime[0]=2024-01-01 00:00:00&_createTime=1	OK	createTime=[]	pageNo=null	readStatus=null
+!pageNo=x&createTime[]=bad	ERR fields=pageNo,createTime first=Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'pageNo'; For input string: "x"	createTime=null	pageNo=null	readStatus=null
+createTime[]=bad&!pageNo=x	ERR fields=pageNo,createTime first=Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'pageNo'; For input string: "x"	createTime=null	pageNo=null	readStatus=null
+!createTime=bad&pageNo[]=x	ERR fields=createTime,pageNo first=Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime[]' for property 'createTime'; Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [bad]	createTime=null	pageNo=null	readStatus=null
+pageNo[]=x&!createTime=bad	ERR fields=createTime,pageNo first=Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime[]' for property 'createTime'; Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [bad]	createTime=null	pageNo=null	readStatus=null
+_readStatus=&readStatus[]=true	OK	createTime=null	pageNo=null	readStatus=false
+!readStatus=true&readStatus[]=false	OK	createTime=null	pageNo=null	readStatus=true
+_pageNo=1&pageNo[]=5	OK	createTime=null	pageNo=null	readStatus=null
+!pageNo=5&pageNo[]=7	OK	createTime=null	pageNo=5	readStatus=null
+!pageNo=5&_pageNo=1	OK	createTime=null	pageNo=5	readStatus=null
+_pageNo=1&!pageNo=5	OK	createTime=null	pageNo=5	readStatus=null
+createTime[]=2024-01-01 00:00:00&_createTime=1&!createTime=2024-12-31 23:59:59	OK	createTime=[2024-12-31T23:59:59]	pageNo=null	readStatus=null
+pageNo=x&!createTime=bad&createTime[]=bad	ERR fields=pageNo,createTime first=Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'pageNo'; For input string: "x"	createTime=null	pageNo=null	readStatus=null
+createTime[0]].x=2024-01-01 00:00:00	OK	createTime=[2024-01-01T00:00]	pageNo=null	readStatus=null
+createTime[0]]=2024-01-01 00:00:00	OK	createTime=[2024-01-01T00:00]	pageNo=null	readStatus=null
+createTime=-0001-01-01T00:00:00	OK	createTime=[-0001-01-01T00:00]	pageNo=null	readStatus=null
+createTime=-0001-01-01 00:00:00	OK	createTime=[-0001-01-01T00:00]	pageNo=null	readStatus=null
+!createTime[0]=2024-01-01 00:00:00	OK	createTime=[]	pageNo=null	readStatus=null
+_createTime[0]=1	OK	createTime=[]	pageNo=null	readStatus=null
+!createTime[0]=2024-01-01 00:00:00&createTime[1]=2024-12-31 23:59:59	OK	createTime=[null, 2024-12-31T23:59:59]	pageNo=null	readStatus=null
+_createTime[0]=1&createTime=2024-01-01 00:00:00	OK	createTime=[2024-01-01T00:00]	pageNo=null	readStatus=null
+readStatus=abc	ERR fields=readStatus first=Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Boolean' for property 'readStatus'; Invalid boolean value [abc]	createTime=null	pageNo=null	readStatus=null
+readStatus=true&_readStatus=	OK	createTime=null	pageNo=null	readStatus=true
+readStatus= on 	OK	createTime=null	pageNo=null	readStatus=true
+readStatus= x 	ERR fields=readStatus first=Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Boolean' for property 'readStatus'; Invalid boolean value [ x ]	createTime=null	pageNo=null	readStatus=null
+readStatus=x&readStatus=true	ERR fields=readStatus first=Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Boolean' for property 'readStatus'; Invalid boolean value [x,true]	createTime=null	pageNo=null	readStatus=null
+readStatus=true&readStatus=x	OK	createTime=null	pageNo=null	readStatus=true
+!readStatus= x 	ERR fields=readStatus first=Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Boolean' for property 'readStatus'; Invalid boolean value [ x ]	createTime=null	pageNo=null	readStatus=null

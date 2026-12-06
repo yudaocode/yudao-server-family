@@ -3,6 +3,7 @@
  */
 import { Inject, Injectable } from '@nestjs/common';
 
+import type { DeptDataPermission } from '../../framework/datapermission/data-permission.js';
 import type { LoginUser } from '../../framework/security/login-user.js';
 import type { SecurityBackend } from '../../framework/security/security-backend.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
@@ -28,5 +29,9 @@ export class SystemSecurityBackend implements SecurityBackend {
 
   validTenant(tenantId: bigint): Promise<void> {
     return this.tenants.validTenant(tenantId);
+  }
+
+  getDeptDataPermission(tenantId: bigint, userId: bigint): Promise<DeptDataPermission> {
+    return this.permissions.getDeptDataPermission(TenantScope.of(tenantId), userId);
   }
 }

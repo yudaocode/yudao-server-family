@@ -4,7 +4,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
-import { notDeleted, sqlValue } from '../../framework/db/columns.js';
+import { notDeleted, sqlValue, toInt } from '../../framework/db/columns.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { selectColumns, Tables, type Tenant, TENANT_COLUMNS, toTenant } from '../entity/tables.js';
 
@@ -34,6 +34,15 @@ export class TenantRepository {
       await this.query(manager).andWhere('t.id = :id', { id: sqlValue(id) }).limit(1).getRawMany(),
     );
     return rows[0] ?? null;
+  }
+
+  /** 租户的账号额度（TenantDO#accountCount）；租户不存在或已删除时为 null。 */
+  async selectAccountCount(manager: EntityManager, id: bigint): Promise<number | null> {
+    const row = await notDeleted(manager.createQueryBuilder().select('t.account_count', 'account_count').from(Tables.TENANT, 't'), 't')
+      .andWhere('t.id = :id', { id: sqlValue(id) })
+      .limit(1)
+      .getRawOne<Record<string, unknown>>();
+    return row === undefined ? null : toInt(row.account_count);
   }
 
   /** TenantMapper#selectListByStatus。 */

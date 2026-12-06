@@ -8,6 +8,8 @@ import json
 import os
 import secrets
 import subprocess
+import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -108,6 +110,113 @@ def run_sql(sql):
         input_bytes=sql.encode("utf-8"), extra_env={"MYSQL_PWD": env("E2E_DB_PASSWORD")},
     )
     return [line.split("\t") for line in output.splitlines()]
+
+
+def run_monitor_sql(sql):
+    """用本轮的监控账号执行 SQL：只有 PROCESS 与 performance_schema 锁表的只读权限，只给用例观察锁等待，服务不用它。"""
+    output = _docker(
+        "exec", "-i", "-e", "MYSQL_PWD", env("E2E_DB_CONTAINER"), "mysql", "--protocol=TCP", "-h127.0.0.1",
+        "-u" + env("E2E_DB_MONITOR_USER"), "-N", "-B",
+        input_bytes=sql.encode("utf-8"), extra_env={"MYSQL_PWD": env("E2E_DB_MONITOR_PASSWORD")},
+    )
+    return [line.split("\t") for line in output.splitlines()]
+
+
+def lock_waiters(connection_id):
+    """正在等待 connection_id 这个会话的事务所持锁的事务数（data_lock_waits 按阻塞方的事务编号关联 INNODB_TRX）。"""
+    return int(run_monitor_sql(
+        "SELECT COUNT(*) FROM performance_schema.data_lock_waits w "
+        "JOIN information_schema.INNODB_TRX t ON t.trx_id = w.BLOCKING_ENGINE_TRANSACTION_ID "
+        f"WHERE t.trx_mysql_thread_id = {int(connection_id)};")[0][0])
+
+
+# 后台事务持锁睡眠的上限与看守线程等待等待者的时限（run_sql 的 docker exec 超时为 60 秒）
+_HOLD_SECONDS = 50
+_WATCH_SECONDS = 40
+
+
+class HeldLock:
+    """后台持锁事务与看守线程（hold_transaction 返回）。看守线程用监控账号轮询，看到有事务在等后台会话持有的锁时记下；
+    auto_release 时随即 KILL QUERY 打断后台会话的 DO SLEEP，后台事务执行余下语句并提交，否则等 join() 时再打断（用例要在
+    被测请求等锁期间做别的事，如客户端断开）。不靠固定时长，也不看实例级计数器。时限内没有等待者也打断，join() 按失败
+    报告：被测请求没有去拿后台事务持有的锁，用例未检验串行化，不真空通过。"""
+
+    def __init__(self, thread, connection_id, auto_release=True, errors=None):
+        self.thread = thread
+        self.connection_id = connection_id
+        self.auto_release = auto_release
+        self.errors = errors if errors is not None else []
+        self.waited = False
+        self.released = False
+        self.release_lock = threading.Lock()
+        self.watcher = threading.Thread(target=self._watch, daemon=True)
+        self.watcher.start()
+
+    def _watch(self):
+        try:
+            deadline = time.time() + _WATCH_SECONDS
+            while time.time() < deadline and self.thread.is_alive():
+                if lock_waiters(self.connection_id) > 0:
+                    self.waited = True
+                    break
+                time.sleep(0.1)
+            if self.auto_release or not self.waited:
+                self._release()
+        except Exception as error:  # noqa: BLE001 看守线程的失败交给 join() 报告（join 会再放行一次）
+            self.errors.append(error)
+
+    def _release(self):
+        # 只打断一次：DO SLEEP 被打断后后台会话接着执行余下语句，再打断会中止 UPDATE/COMMIT（事务回滚），
+        # 会话已结束时 KILL 报「Unknown thread id」
+        with self.release_lock:
+            if self.released:
+                return
+            self.released = True
+            if self.thread.is_alive():
+                # 同一账号可以打断自己的会话；DO SLEEP 被打断时返回 1、语句不报错，事务照常继续
+                try:
+                    run_sql(f"KILL QUERY {int(self.connection_id)};")
+                except RuntimeError as error:
+                    # 判断与 KILL 之间后台会话恰好结束（ER_NO_SUCH_THREAD 1094）
+                    if "1094" not in str(error):
+                        raise
+
+    def join(self):
+        self.watcher.join()
+        self._release()
+        self.thread.join()
+        if self.errors:
+            raise AssertionError(f"后台事务执行失败（会话 {self.connection_id}）：{self.errors[0]}")
+        if not self.waited:
+            raise AssertionError(f"{_WATCH_SECONDS} 秒内没有事务等待后台事务（会话 {self.connection_id}）的锁，用例未检验串行化")
+
+
+def hold_transaction(sql, auto_release=True):
+    """在后台会话执行事务 sql（恰含一处 `DO SLEEP(3);`，之前的语句已持有要测的行锁），返回 HeldLock。
+
+    `DO SLEEP(3);` 换成「取用户级锁作标记、DO SLEEP(上限)」：轮询标记（IS_USED_LOCK 返回持有者的会话编号，不需要额外权限）
+    确认行锁已经持有后返回；之后由 HeldLock 在被测请求等上锁时（auto_release）或 join() 时放行。"""
+    assert sql.count("DO SLEEP(3);") == 1, sql
+    marker = sql_string("e2e-hold-" + secrets.token_hex(6))
+    sql = sql.replace("DO SLEEP(3);", f"DO GET_LOCK({marker}, 0); DO SLEEP({_HOLD_SECONDS});") + f" DO RELEASE_LOCK({marker});"
+    errors = []
+
+    def run():
+        try:
+            run_sql(sql)
+        except Exception as error:  # noqa: BLE001 后台事务的失败交给 join() 报告
+            errors.append(error)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    deadline = time.time() + 60
+    while True:
+        holder = run_sql(f"SELECT IS_USED_LOCK({marker});")[0][0]
+        if holder != "NULL":
+            return HeldLock(thread, int(holder), auto_release, errors)
+        if not thread.is_alive() or time.time() > deadline:
+            raise AssertionError(f"后台事务没有拿到锁：{errors}")
+        time.sleep(0.05)
 
 
 def redis_get(key):

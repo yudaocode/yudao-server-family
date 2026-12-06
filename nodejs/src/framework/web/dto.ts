@@ -11,6 +11,8 @@
 import { registerDecorator, type ValidationArguments, validateSync } from 'class-validator';
 
 import { invalidParam } from '../exception/service-exception.js';
+import { javaTrim } from '../lang/java-string.js';
+import { isParsableUrl } from '../lang/url-spec.js';
 import { type FieldKind } from './json-decode.js';
 
 /** 一条校验规则：返回 true 表示通过。null 值的处理由各规则自己决定（同 Bean Validation）。 */
@@ -29,6 +31,45 @@ export function notEmpty(message: string): Rule {
   return { message, test: (value) => typeof value === 'string' && value.length > 0 };
 }
 
+/** @NotBlank：不为 null 且 String#trim 后长度大于 0（Hibernate NotBlankValidator）。 */
+export function notBlank(message: string): Rule {
+  return { message, test: (value) => typeof value === 'string' && javaTrim(value).length > 0 };
+}
+
+/** Hibernate Validator 8 AbstractEmailValidator 的本地部分与域名正则（不区分大小写）。 */
+const EMAIL_LOCAL =
+  /^(?:[a-z0-9!#$%&'*+/=?^_`{|}~\u0080-\uFFFF-]+|"(?:[a-z0-9!#$%&'*.(),<>[\]:;  @+/=?^_`{|}~\u0080-\uFFFF-]|\\|")+")(?:\.(?:[a-z0-9!#$%&'*+/=?^_`{|}~\u0080-\uFFFF-]+|"(?:[a-z0-9!#$%&'*.(),<>[\]:;  @+/=?^_`{|}~\u0080-\uFFFF-]|\\|")+"))*$/iu;
+const EMAIL_DOMAIN =
+  /^(?:[a-z\u0080-\uFFFF0-9!#$%&'*+/=?^_`{|}~]-*)*[a-z\u0080-\uFFFF0-9!#$%&'*+/=?^_`{|}~]+(?:\.(?:[a-z\u0080-\uFFFF0-9!#$%&'*+/=?^_`{|}~]-*)*[a-z\u0080-\uFFFF0-9!#$%&'*+/=?^_`{|}~]+)*$|^\[[0-9.:a-f]+\]$/iu;
+
+/** Hibernate @Email 的判定：空值通过；按最后一个 @ 拆成本地部分（不超过 64）与域名（不超过 255，单段不超过 63）。 */
+export function isEmail(value: string): boolean {
+  if (value === '') {
+    return true;
+  }
+  const at = value.lastIndexOf('@');
+  if (at < 0) {
+    return false;
+  }
+  const local = value.slice(0, at);
+  const domain = value.slice(at + 1);
+  if (local.length > 64 || !EMAIL_LOCAL.test(local)) {
+    return false;
+  }
+  if (domain === '' || domain.endsWith('.') || domain.length > 255) {
+    return false;
+  }
+  if (domain.split('.').some((label) => label.length > 63)) {
+    return false;
+  }
+  return EMAIL_DOMAIN.test(domain);
+}
+
+/** @Email：null 与空串通过。 */
+export function email(message: string): Rule {
+  return { message, test: (value) => value === null || value === undefined || (typeof value === 'string' && isEmail(value)) };
+}
+
 /** @Length / @Size（字符串）：null 通过；按 Java String#length（UTF-16 码元）计数。 */
 export function length(min: number, max: number, message: string): Rule {
   return {
@@ -43,6 +84,30 @@ export function pattern(regex: RegExp, message: string): Rule {
   return {
     message,
     test: (value) => value === null || value === undefined || (typeof value === 'string' && anchored.test(value)),
+  };
+}
+
+/** yudao ValidationUtils#PATTERN_MOBILE。 */
+const MOBILE =
+  /^(?:(?:\+|00)86)?1(?:(?:3[\d])|(?:4[0,1,4-9])|(?:5[0-3,5-9])|(?:6[2,5-7])|(?:7[0-8])|(?:8[\d])|(?:9[0-3,5-9]))\d{8}$/;
+
+/** yudao @Mobile：null 与空串通过；否则不能是纯空白且须匹配手机号正则。 */
+export function mobile(message: string): Rule {
+  return {
+    message,
+    test: (value) =>
+      value === null ||
+      value === undefined ||
+      value === '' ||
+      (typeof value === 'string' && javaTrim(value) !== '' && MOBILE.test(value)),
+  };
+}
+
+/** Hibernate @URL（不限协议、主机、端口）：null 与空串通过；否则须能按 java.net.URL 解析。 */
+export function url(message: string): Rule {
+  return {
+    message,
+    test: (value) => value === null || value === undefined || value === '' || (typeof value === 'string' && isParsableUrl(value)),
   };
 }
 
@@ -86,6 +151,27 @@ export function Field(kind: FieldKind, ...rules: Rule[]): PropertyDecorator {
       },
     });
   };
+}
+
+const INITIALS = Symbol('yudaoDtoInitials');
+
+type InitialPrototype = { [INITIALS]?: Map<string, () => unknown> };
+
+/** Java 字段的初始值（如 `Set<Long> menuIds = Collections.emptySet()`）：请求里没有该字段时取这个值，显式 null 仍为 null。 */
+export function Initial(value: () => unknown): PropertyDecorator {
+  return (target: object, propertyKey: string | symbol) => {
+    const prototype = target as InitialPrototype;
+    const own = Object.prototype.hasOwnProperty.call(prototype, INITIALS) ? prototype[INITIALS] : undefined;
+    const initials = own ?? new Map(prototype[INITIALS] ?? []);
+    initials.set(String(propertyKey), value);
+    prototype[INITIALS] = initials;
+  };
+}
+
+/** 请求里没有该字段时的值：登记了初始值时取初始值，否则为 null。 */
+export function absentValue(dto: new () => object, name: string): unknown {
+  const initial = (dto.prototype as InitialPrototype)[INITIALS]?.get(name);
+  return initial === undefined ? null : initial();
 }
 
 /** DTO 登记的字段（含父类，按声明顺序）。 */

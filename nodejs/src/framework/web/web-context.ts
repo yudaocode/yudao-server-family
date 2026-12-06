@@ -5,13 +5,27 @@
 import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { Request } from 'express';
 
+import type { DataPermissionScope } from '../datapermission/data-permission.js';
 import { exception, GlobalErrorCodes } from '../exception/service-exception.js';
+import type { OperateLogRequest } from '../operatelog/operate-log.js';
 import type { LoginUser } from '../security/login-user.js';
 import type { TenantScope } from '../tenant/tenant-scope.js';
 import { obtainRequestAuthorization } from './http-middleware.js';
-import { optionalStringParam, requiredStringParam } from './params.js';
+import { allParameters, allParameterValues, optionalStringParam, parameterValues, requiredStringParam } from './params.js';
+import {
+  type LongList,
+  optionalBool,
+  optionalInt,
+  optionalLong,
+  type ParamSource,
+  QueryBinder,
+  requiredInt,
+  requiredLong,
+  requiredLongList,
+  requiredStringList,
+} from './request-params.js';
 import { requestState } from './request-state.js';
-import { authorize, tenantScope } from './security-guard.js';
+import { authorize, dataScope, tenantScope } from './security-guard.js';
 
 /** 请求方信息（登录日志、审计字段）。operator 为请求带的有效令牌对应的用户，匿名为 null。 */
 export interface ClientInfo {
@@ -49,7 +63,15 @@ export function clientIp(request: Request): string {
 }
 
 export class WebContext {
-  constructor(private readonly request: Request) {}
+  private readonly params: ParamSource;
+
+  constructor(private readonly request: Request) {
+    this.params = {
+      all: (name) => allParameterValues(request, name),
+      raw: (name) => parameterValues(request, name),
+      names: () => allParameters(request).map(([name]) => name),
+    };
+  }
 
   /** 当前登录用户；匿名为 null。 */
   get loginUser(): LoginUser | null {
@@ -75,10 +97,29 @@ export class WebContext {
     return tenantScope(this.request);
   }
 
+  /** 当前请求的部门数据权限（先判定权限码）。 */
+  dataScope(): Promise<DataPermissionScope> {
+    return dataScope(this.request);
+  }
+
   client(): ClientInfo {
     const user = this.loginUser;
     const userAgent = this.request.headers['user-agent'];
     return { ip: clientIp(this.request), userAgent: userAgent ?? '', operator: user === null ? null : user.id };
+  }
+
+  /** 操作日志的操作人与请求信息（LogRecordServiceImpl#fillUserFields、fillRequestFields；地址不含查询串）。 */
+  operateRequest(): OperateLogRequest {
+    const user = this.loginUser;
+    const client = this.client();
+    return {
+      userId: user === null ? null : user.id,
+      userType: user === null ? 0 : user.userType,
+      method: this.request.method,
+      url: this.request.originalUrl.split('?')[0] ?? '',
+      userIp: client.ip,
+      userAgent: client.userAgent,
+    };
   }
 
   /** 访问令牌（Authorization 请求头，为空再取 token 参数）。 */
@@ -94,6 +135,46 @@ export class WebContext {
   /** `@RequestParam(required = false) String name`。 */
   optionalString(name: string): string | null {
     return optionalStringParam(this.request, name);
+  }
+
+  /** `@RequestParam("name") Long name`。 */
+  requiredLong(name: string): bigint {
+    return requiredLong(this.params, name);
+  }
+
+  /** `@RequestParam(required = false) Long name`。 */
+  optionalLong(name: string): bigint | null {
+    return optionalLong(this.params, name);
+  }
+
+  /** `@RequestParam("name") Integer name`。 */
+  requiredInt(name: string): number {
+    return requiredInt(this.params, name);
+  }
+
+  /** `@RequestParam(required = false) Integer name`。 */
+  optionalInt(name: string): number | null {
+    return optionalInt(this.params, name);
+  }
+
+  /** `@RequestParam(required = false) Boolean name`。 */
+  optionalBool(name: string): boolean | null {
+    return optionalBool(this.params, name);
+  }
+
+  /** `@RequestParam("name") List<Long> name`。 */
+  requiredLongList(name: string): LongList {
+    return requiredLongList(this.params, name);
+  }
+
+  /** `@RequestParam("name") List<String> name`。 */
+  requiredStringList(name: string): string[] {
+    return requiredStringList(this.params, name);
+  }
+
+  /** 查询对象（`@ModelAttribute`）的数据绑定。 */
+  query(): QueryBinder {
+    return new QueryBinder(this.params);
   }
 }
 

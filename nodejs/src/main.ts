@@ -3,6 +3,7 @@
  */
 import 'reflect-metadata';
 
+import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { NestFactory } from '@nestjs/core';
@@ -11,14 +12,20 @@ import express from 'express';
 
 import { AppModule } from './app.module.js';
 import { loadConfig } from './config.js';
+import { ApiLogDispatcher } from './framework/apilog/dispatcher.js';
 import { CaptchaEngine } from './framework/captcha/captcha-engine.js';
 import { createDataSource } from './framework/db/database.js';
 import { findMissingSchema } from './framework/db/schema-check.js';
 import { ZoneClock } from './framework/db/zone-clock.js';
 import { configureLogger, getLogger, logListening, NestPinoLogger } from './framework/log/logger.js';
+import type { WebSocketHub } from './framework/push/websocket-hub.js';
 import { RedisCaptchaStore } from './framework/redis/captcha-store.js';
 import { connectRedis } from './framework/redis/redis.js';
+import { apiLogMiddleware } from './framework/web/api-log.js';
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from './framework/web/http-middleware.js';
+import { PUSH_SENDERS, type PushSenders } from './infra/api/push-sender.api.js';
+import { WEBSOCKET_HUB } from './infra/push/push.module.js';
+import { INFRA_SCHEMA } from './infra/schema.js';
 import { SYSTEM_SCHEMA } from './system/schema.js';
 import { SystemSecurityBackend } from './system/security/system-security.backend.js';
 
@@ -29,7 +36,7 @@ async function bootstrap(): Promise<void> {
   configureLogger(config.logLevel);
 
   const dataSource = await createDataSource({ url: config.databaseUrl, poolSize: config.databaseMaxOpenConns });
-  const missing = await findMissingSchema(dataSource, SYSTEM_SCHEMA);
+  const missing = await findMissingSchema(dataSource, { ...INFRA_SCHEMA, ...SYSTEM_SCHEMA });
   if (missing.length > 0) {
     throw new Error(`数据库缺少需要的表或列：${missing.join(', ')}`);
   }
@@ -54,13 +61,22 @@ async function bootstrap(): Promise<void> {
       clock: new ZoneClock(config.timeZone),
       captcha: engine,
       captchaEnable: config.captchaEnable,
+      push: { websocket: config.websocket, sse: config.sse },
     }),
     new ExpressAdapter(server),
     { bodyParser: false, logger: new NestPinoLogger() },
   );
   app.use(corsMiddleware());
+  app.use(apiLogMiddleware({ dispatcher: app.get(ApiLogDispatcher), accessLogEnable: config.accessLogEnable }));
   app.use(rawBodyMiddleware());
   app.use(authenticateMiddleware(app.get(SystemSecurityBackend)));
+  // /infra/ws 的握手在认证之后、Nest 路由之前（Spring Security 对它整体放行，不过租户守卫与 API 日志）
+  const webSocketHub = app.get<WebSocketHub | null>(WEBSOCKET_HUB);
+  if (webSocketHub !== null) {
+    app.use(webSocketHub.middleware());
+    webSocketHub.attach(app.getHttpServer() as Server, server);
+  }
+  app.get<PushSenders>(PUSH_SENDERS).sse?.start();
   app.enableShutdownHooks();
 
   await app.listen(config.port, config.host);

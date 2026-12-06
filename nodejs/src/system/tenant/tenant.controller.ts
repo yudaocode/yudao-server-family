@@ -1,10 +1,14 @@
 import { Controller, Inject } from '@nestjs/common';
 
+import type { PageResult } from '../../framework/db/where.js';
 import { invalidParam } from '../../framework/exception/service-exception.js';
-import { PERMIT_ALL_TENANT_IGNORE, Route } from '../../framework/web/route.js';
+import { JsonBody } from '../../framework/web/request-body.js';
+import { PERMIT_ALL_TENANT_IGNORE, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
 import { CommonStatus } from '../enums.js';
+import { TenantAdminService } from './tenant-admin.service.js';
+import { tenantResp, type TenantRespVO as FullTenantRespVO, TenantSaveReqVO } from './tenant.dto.js';
 import { TenantService } from './tenant.service.js';
 
 /** TenantRespVO：登录前接口只填 id、name，其余字段输出 null（字段顺序同 Java）。 */
@@ -40,7 +44,10 @@ const WEBSITE_PATTERN = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/;
 
 @Controller()
 export class TenantController {
-  constructor(@Inject(TenantService) private readonly tenants: TenantService) {}
+  constructor(
+    @Inject(TenantService) private readonly tenants: TenantService,
+    @Inject(TenantAdminService) private readonly admin: TenantAdminService,
+  ) {}
 
   /** 使用租户名，获得租户编号。Java：TenantController#getTenantIdByName（@PermitAll + @TenantIgnore）。 */
   @Route('GET', '/system/tenant/get-id-by-name', PERMIT_ALL_TENANT_IGNORE)
@@ -69,5 +76,60 @@ export class TenantController {
       return success(null);
     }
     return success(simpleTenant(tenant.id, tenant.name));
+  }
+
+  // ---------- 管理接口：租户表忽略租户，绑定参数之后只判定权限码；导出 Excel 在 Excel 阶段实现 ----------
+
+  @Route('POST', '/system/tenant/create', requirePermission('system:tenant:create'))
+  async createTenant(@Ctx() ctx: WebContext, @JsonBody(TenantSaveReqVO) req: TenantSaveReqVO): Promise<CommonResult<bigint>> {
+    await ctx.authorize();
+    return success(await this.admin.createTenant(ctx.operateRequest(), req));
+  }
+
+  @Route('PUT', '/system/tenant/update', requirePermission('system:tenant:update'))
+  async updateTenant(@Ctx() ctx: WebContext, @JsonBody(TenantSaveReqVO) req: TenantSaveReqVO): Promise<CommonResult<boolean>> {
+    await ctx.authorize();
+    await this.admin.updateTenant(ctx.client().operator, req);
+    return success(true);
+  }
+
+  @Route('DELETE', '/system/tenant/delete', requirePermission('system:tenant:delete'))
+  async deleteTenant(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    await this.admin.deleteTenant(ctx.client().operator, id);
+    return success(true);
+  }
+
+  @Route('DELETE', '/system/tenant/delete-list', requirePermission('system:tenant:delete'))
+  async deleteTenantList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const ids = ctx.requiredLongList('ids');
+    await ctx.authorize();
+    await this.admin.deleteTenantList(ctx.client().operator, ids);
+    return success(true);
+  }
+
+  @Route('GET', '/system/tenant/get', requirePermission('system:tenant:query'))
+  async getTenant(@Ctx() ctx: WebContext): Promise<CommonResult<FullTenantRespVO | null>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    const tenant = await this.admin.getTenant(id);
+    return success(tenant === null ? null : tenantResp(tenant));
+  }
+
+  /** TenantPageReqVO（@Valid）。 */
+  @Route('GET', '/system/tenant/page', requirePermission('system:tenant:query'))
+  async getTenantPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<FullTenantRespVO>>> {
+    const query = ctx.query();
+    const page = query.page(true);
+    const name = query.string('name');
+    const contactName = query.string('contactName');
+    const contactMobile = query.string('contactMobile');
+    const status = query.int('status');
+    const createTime = query.timeRange('createTime');
+    query.done();
+    await ctx.authorize();
+    const result = await this.admin.getTenantPage({ page, name, contactName, contactMobile, status, createTime });
+    return success({ list: result.list.map(tenantResp), total: result.total });
   }
 }

@@ -4,24 +4,36 @@
  * 忽略租户的表（对应 Java @TenantIgnore 的实体，查询不加 tenant_id 条件）：
  *   - system_tenant：TenantDO 标注 @TenantIgnore，本身没有 tenant_id 列；
  *   - system_oauth2_client：OAuth2ClientDO 没有 tenant_id 列（TenantBaseDO 之外的 BaseDO）；
- *   - system_menu：MenuDO 标注 @TenantIgnore，菜单全局共享。
+ *   - system_menu：MenuDO 标注 @TenantIgnore，菜单全局共享；
+ *   - system_notify_template：NotifyTemplateDO 标注 @TenantIgnore，表里没有 tenant_id 列（见 notify/notify.schema.ts）。
  * 按令牌值识别访问令牌、刷新令牌时显式忽略租户（Java selectByAccessToken / selectByRefreshToken 标注
  * @TenantIgnore），见 oauth2/token.repository.ts。
  */
-import { bitToBoolean, toBigInt, toBigIntOrNull, toInt, toStringOrNull } from '../../framework/db/columns.js';
+import { bitToBoolean, nonNullIds, parseNullableLongSet, toBigInt, toBigIntOrNull, toInt, toStringOrNull } from '../../framework/db/columns.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 
 export const Tables = {
   USERS: 'system_users',
   TENANT: 'system_tenant',
+  TENANT_PACKAGE: 'system_tenant_package',
   ROLE: 'system_role',
   MENU: 'system_menu',
   USER_ROLE: 'system_user_role',
+  DEPT: 'system_dept',
+  POST: 'system_post',
+  USER_POST: 'system_user_post',
+  DICT_TYPE: 'system_dict_type',
+  DICT_DATA: 'system_dict_data',
   ROLE_MENU: 'system_role_menu',
   LOGIN_LOG: 'system_login_log',
+  OPERATE_LOG: 'system_operate_log',
   OAUTH2_CLIENT: 'system_oauth2_client',
   OAUTH2_ACCESS_TOKEN: 'system_oauth2_access_token',
   OAUTH2_REFRESH_TOKEN: 'system_oauth2_refresh_token',
+  OAUTH2_CODE: 'system_oauth2_code',
+  NOTICE: 'system_notice',
+  NOTIFY_TEMPLATE: 'system_notify_template',
+  NOTIFY_MESSAGE: 'system_notify_message',
 } as const;
 
 type Row = Record<string, unknown>;
@@ -74,15 +86,30 @@ export function toTenant(row: Row, clock: ZoneClock): Tenant {
   };
 }
 
-/** RoleDO 里权限判定用到的字段。 */
+/** RoleDO 里权限判定与数据权限用到的字段。 */
 export interface Role {
   id: bigint;
   code: string;
   status: number;
+  dataScope: number | null;
+  dataScopeDeptIds: bigint[] | null;
 }
 
+export const ROLE_AUTH_COLUMNS = ['id', 'code', 'status', 'data_scope', 'data_scope_dept_ids'];
+
 export function toRole(row: Row): Role {
-  return { id: toBigInt(row.id), code: String(row.code), status: toInt(row.status) };
+  return {
+    id: toBigInt(row.id),
+    code: String(row.code),
+    status: toInt(row.status),
+    dataScope: row.data_scope === null || row.data_scope === undefined ? null : toInt(row.data_scope),
+    // Java 写入的历史行可能含 null 成员（`[null]`、`[139,null]`）：只用有效编号组成数据范围
+    dataScopeDeptIds: deptIdsOrNull(parseNullableLongSet(row.data_scope_dept_ids)),
+  };
+}
+
+function deptIdsOrNull(ids: Array<bigint | null> | null): bigint[] | null {
+  return ids === null ? null : nonNullIds(ids);
 }
 
 /** MenuDO。 */

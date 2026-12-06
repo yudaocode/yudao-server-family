@@ -16,6 +16,55 @@ export interface AppConfig {
   readonly captchaType: CaptchaType;
   readonly captchaWaterMark: string;
   readonly logLevel: LogLevel;
+  /** yudao.access-log.enable：只管 API 访问日志，错误日志总是记录。 */
+  readonly accessLogEnable: boolean;
+  readonly websocket: WebSocketConfig;
+  readonly sse: SseConfig;
+}
+
+/** yudao.websocket.*：路径固定 /infra/ws，发送者只有 local。 */
+export interface WebSocketConfig {
+  readonly enable: boolean;
+  /** 复核会话凭据的间隔（Node 才有，Java 只在握手时校验）。 */
+  readonly credentialCheckIntervalMs: number;
+}
+
+/** yudao.sse.*：路径固定 /infra/sse，发送者只有 local。 */
+export interface SseConfig {
+  readonly enable: boolean;
+  readonly heartbeatIntervalMs: number;
+  readonly emitterTimeoutMs: number;
+  readonly retryIntervalMs: number;
+  readonly sendTimeoutMs: number;
+  readonly maxSendFailures: number;
+}
+
+const DURATION_UNITS: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 };
+
+/** 时长：毫秒整数，或 Go 写法的 `25s`、`500ms`、`1m30s`（单位 ms、s、m、h）；至少 1 毫秒。 */
+function parseDuration(name: string, raw: string): number {
+  let total: number;
+  if (/^\d+$/.test(raw)) {
+    total = Number(raw);
+  } else if (/^(\d+(ms|s|m|h))+$/.test(raw)) {
+    total = 0;
+    for (const match of raw.matchAll(/(\d+)(ms|s|m|h)/g)) {
+      total += Number(match[1]) * (DURATION_UNITS[match[2] ?? ''] ?? 0);
+    }
+  } else {
+    throw new Error(`${name} 应为毫秒整数或 25s、500ms、1m30s 这样的时长：${raw}`);
+  }
+  if (!Number.isSafeInteger(total) || total < 1 || total > 2_147_483_647) {
+    throw new Error(`${name} 必须在 1 毫秒到 2147483647 毫秒之间：${raw}`);
+  }
+  return total;
+}
+
+function parsePositiveInt(name: string, raw: string): number {
+  if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 2_147_483_647) {
+    throw new Error(`${name} 必须是正整数：${raw}`);
+  }
+  return Number(raw);
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -81,5 +130,21 @@ export function loadConfig(env: Env = process.env): AppConfig {
     captchaType,
     captchaWaterMark: value(env, 'YUDAO_CAPTCHA_WATER_MARK', '芋道源码'),
     logLevel: logLevel as LogLevel,
+    accessLogEnable: parseBoolean('YUDAO_ACCESS_LOG_ENABLE', value(env, 'YUDAO_ACCESS_LOG_ENABLE', 'true')),
+    websocket: {
+      enable: parseBoolean('YUDAO_WEBSOCKET_ENABLE', value(env, 'YUDAO_WEBSOCKET_ENABLE', 'true')),
+      credentialCheckIntervalMs: parseDuration(
+        'YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL',
+        value(env, 'YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL', '25s'),
+      ),
+    },
+    sse: {
+      enable: parseBoolean('YUDAO_SSE_ENABLE', value(env, 'YUDAO_SSE_ENABLE', 'false')),
+      heartbeatIntervalMs: parseDuration('YUDAO_SSE_HEARTBEAT_INTERVAL', value(env, 'YUDAO_SSE_HEARTBEAT_INTERVAL', '25s')),
+      emitterTimeoutMs: parseDuration('YUDAO_SSE_EMITTER_TIMEOUT', value(env, 'YUDAO_SSE_EMITTER_TIMEOUT', '30m')),
+      retryIntervalMs: parseDuration('YUDAO_SSE_RETRY_INTERVAL', value(env, 'YUDAO_SSE_RETRY_INTERVAL', '5s')),
+      sendTimeoutMs: parseDuration('YUDAO_SSE_SEND_TIMEOUT', value(env, 'YUDAO_SSE_SEND_TIMEOUT', '3s')),
+      maxSendFailures: parsePositiveInt('YUDAO_SSE_MAX_SEND_FAILURES', value(env, 'YUDAO_SSE_MAX_SEND_FAILURES', '3')),
+    },
   };
 }

@@ -98,7 +98,7 @@ describe('OAuth2TokenService', () => {
     expect(await serviceError(tokens.refreshAccessToken(TenantScope.of(otherTenant), created.refreshToken, 'default', null))).toBe(
       '400:无效的刷新令牌',
     );
-    expect(await tokens.removeAccessToken(TenantScope.of(otherTenant), created.accessToken)).toBeNull();
+    expect(await tokens.removeAccessToken(TenantScope.of(otherTenant), created.accessToken, null)).toBeNull();
     expect((await tokens.checkAccessToken(created.accessToken)).id).toBe(userId);
 
     const refreshed = await tokens.refreshAccessToken(scope, created.refreshToken, 'default', null);
@@ -109,12 +109,12 @@ describe('OAuth2TokenService', () => {
     );
 
     // 登出删除同一刷新令牌下的全部访问令牌与刷新令牌，并清掉缓存
-    expect((await tokens.removeAccessToken(scope, created.accessToken))?.id).toBe(created.id);
+    expect((await tokens.removeAccessToken(scope, created.accessToken, null))?.id).toBe(created.id);
     for (const token of [created.accessToken, refreshed.accessToken]) {
       expect(await serviceError(tokens.checkAccessToken(token))).toBe('401:访问令牌不存在');
       expect(await resources.redis.exists(`oauth2_access_token:${token}`)).toBe(0);
     }
-    expect(await tokens.removeAccessToken(scope, created.accessToken)).toBeNull();
+    expect(await tokens.removeAccessToken(scope, created.accessToken, null)).toBeNull();
     expect(await serviceError(tokens.refreshAccessToken(scope, created.refreshToken, 'default', null))).toBe(
       '400:无效的刷新令牌',
     );
@@ -144,7 +144,7 @@ describe('OAuth2TokenService', () => {
     const { userId, scope } = await fixture();
     const created = await tokens.createAccessToken(scope, userId, 2, 'default', null);
     const results = await Promise.all(
-      Array.from({ length: 6 }, () => tokens.removeAccessToken(scope, created.accessToken)),
+      Array.from({ length: 6 }, () => tokens.removeAccessToken(scope, created.accessToken, null)),
     );
     expect(results.filter((item) => item !== null)).toHaveLength(1);
   });

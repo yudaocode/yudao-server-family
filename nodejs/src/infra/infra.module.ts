@@ -1,0 +1,28 @@
+/**
+ * Infra 模块：控制器、服务与 repository 的装配。数据源、时钟等由 app.module 的核心模块全局提供。
+ * API 日志的异步写入器（framework/apilog）由这里按 ApiLogService 构造，main.ts 取出后交给 web 层的中间件。
+ */
+import { Module } from '@nestjs/common';
+
+import { ApiLogDispatcher } from '../framework/apilog/dispatcher.js';
+import { ConfigController } from './config/config.controller.js';
+import { ConfigRepository } from './config/config.repository.js';
+import { ConfigService } from './config/config.service.js';
+import { ApiAccessLogController } from './logger/api-access-log.controller.js';
+import { ApiErrorLogController } from './logger/api-error-log.controller.js';
+import { ApiLogRepository } from './logger/api-log.repository.js';
+import { ApiLogService } from './logger/api-log.service.js';
+import { RedisController } from './redis/redis.controller.js';
+
+@Module({
+  controllers: [ConfigController, ApiAccessLogController, ApiErrorLogController, RedisController],
+  providers: [
+    ConfigRepository,
+    ConfigService,
+    ApiLogRepository,
+    ApiLogService,
+    { provide: ApiLogDispatcher, useFactory: (service: ApiLogService) => new ApiLogDispatcher(service), inject: [ApiLogService] },
+  ],
+  exports: [ConfigService, ApiLogDispatcher],
+})
+export class InfraModule {}

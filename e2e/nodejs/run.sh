@@ -11,6 +11,7 @@ usage() {
      传 --skip-build 时直接使用已有的 nodejs/dist；
   2. 在指定的 Docker context 新建专用的 MySQL 与 Redis 容器，只绑定 127.0.0.1 的随机端口，
      库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql（只读挂载，不复制、不改写）初始化；
+     另建一个只给用例用的监控账号（PROCESS 与 performance_schema 锁表只读），用于确认并发用例确实等过锁；
   3. 用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）在同一份库与 Redis
      上启动三个服务实例，验证码类型分别为 blockPuzzle（主实例）、clickWord、pictureWord；均监听
      127.0.0.1:0，脚本从服务日志的「开始监听」一行读出实际地址；不读取、不传递调用方的 YUDAO_* 变量；
@@ -32,7 +33,7 @@ usage() {
   -h, --help              显示本说明
 
 依赖：bash、docker、python3（3.9 及以上）、openssl、htpasswd；构建时还需要 pnpm（与 node 同目录或在 PATH 中）。
-超时：数据库初始化 180 秒，服务启动 30 秒，超时即失败。
+超时：数据库初始化 180 秒，服务启动 120 秒（机器负载高时启动可能超过 30 秒），超时即失败。
 日志：e2e/nodejs/target/runs/<run-id>/（build.log、server-block-puzzle.log、server-click-word.log、
   server-picture-word.log、unittest.log、db.log、redis.log）。
 EOF
@@ -50,7 +51,7 @@ SERVER_ENV=()
 SERVER_LOG_LEVEL="info"
 KEEP_LOGS=0
 DB_TIMEOUT_SECONDS=180
-SERVER_TIMEOUT_SECONDS=30
+SERVER_TIMEOUT_SECONDS=120
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -143,6 +144,9 @@ RUN_LABEL="yudao-server-family.e2e-run=nodejs-$RUN_ID"
 DB_NAME="yudao_e2e_$(rand_hex 4)"
 DB_USER="e2e_$(rand_hex 4)"
 DB_PASSWORD="$(rand_hex 16)"
+# 用例观察行锁等待用的监控账号（只传给用例，服务不用）
+DB_MONITOR_USER="e2e_mon_$(rand_hex 4)"
+DB_MONITOR_PASSWORD="$(rand_hex 16)"
 REDIS_PASSWORD="$(rand_hex 16)"
 # 日志脱敏探针：test_log_redaction.py 把它放进畸形请求体，结束后检查服务日志里没有它。
 # 以 zq 开头（不是十六进制），不会与令牌、编号等日志内容偶然重合；共 6 位，完整落在 V8 报错带出的原文片段里
@@ -266,6 +270,13 @@ until db_query "SELECT COUNT(*) FROM system_tenant" >/dev/null 2>&1; do
 done
 DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
 log "$DB_VERSION 已就绪"
+# 监控账号：PROCESS 加 performance_schema 两张锁表的只读权限，用例据此确认被测请求等的是后台事务的锁。
+# 在容器里用 root 经本地套接字创建，root 密码只在容器环境里，语句走标准输入、不出现在命令行
+printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s'; GRANT PROCESS ON *.* TO '%s'@'%%'; \
+GRANT SELECT ON performance_schema.data_lock_waits TO '%s'@'%%'; GRANT SELECT ON performance_schema.data_locks TO '%s'@'%%';\n" \
+  "$DB_MONITOR_USER" "$DB_MONITOR_PASSWORD" "$DB_MONITOR_USER" "$DB_MONITOR_USER" "$DB_MONITOR_USER" \
+  | docker_cmd exec -i "$CONTAINER_ID" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot' >/dev/null \
+  || fail "创建监控账号失败"
 DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 
 REDIS_CONTAINER_ID="$(docker_cmd run -d \
@@ -358,6 +369,8 @@ set +e
     E2E_DB_PORT="$DB_PORT" \
     E2E_DB_USER="$DB_USER" \
     E2E_DB_PASSWORD="$DB_PASSWORD" \
+    E2E_DB_MONITOR_USER="$DB_MONITOR_USER" \
+    E2E_DB_MONITOR_PASSWORD="$DB_MONITOR_PASSWORD" \
     E2E_REDIS_CONTAINER="$REDIS_CONTAINER_ID" \
     E2E_REDIS_PASSWORD="$REDIS_PASSWORD" \
     E2E_LOG_PROBE="$LOG_PROBE" \
@@ -394,5 +407,14 @@ if [[ -n "$BLOCKED_LEVELS" ]]; then
   done
   log "日志级别 $SERVER_LOG_LEVEL 已生效（三个实例的日志里没有更低级别的记录）"
 fi
+
+# 权限码漏判：处理函数没有调用 authorize、tenantScope、dataScope 时兜底拦截器记一条 ERROR（任何日志级别都输出），
+# 兜底只防结果泄露、不防写入，出现即失败
+for server_log in "$RUN_DIR"/server-*.log; do
+  if grep -F '处理函数没有判定权限码' "$server_log" >/dev/null; then
+    fail "权限码漏判：$server_log 有「处理函数没有判定权限码」记录"
+  fi
+done
+log "权限码判定齐全（三个实例的日志里没有「处理函数没有判定权限码」）"
 SUCCEEDED=1
 log "全部用例通过（${DB_VERSION}，Redis ${REDIS_VERSION}）"
