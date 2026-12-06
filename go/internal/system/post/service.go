@@ -59,7 +59,7 @@ func (s *Service) CreatePost(ctx context.Context, ts tenant.Scope, operator *int
 	if err != nil {
 		return 0, err
 	}
-	row := &model.Post{Name: *req.Name, Code: *req.Code, Sort: int(*req.Sort), Status: int(*req.Status), Remark: req.Remark, TenantID: tenantID}
+	row := &model.Post{ID: db.AutoID(req.ID), Name: *req.Name, Code: *req.Code, Sort: int(*req.Sort), Status: int(*req.Status), Remark: req.Remark, TenantID: tenantID}
 	if err := db.InsertRow(s.db.WithContext(ctx), model.TablePost, row, operator); err != nil {
 		return 0, err
 	}

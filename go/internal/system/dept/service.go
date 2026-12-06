@@ -43,7 +43,7 @@ func (s *Service) CreateDept(ctx context.Context, ts tenant.Scope, ds datapermis
 		return 0, err
 	}
 	row := &model.Dept{
-		Name: *req.Name, ParentID: parentID, Sort: int(*req.Sort), LeaderUserID: req.LeaderUserID,
+		ID: db.AutoID(req.ID), Name: *req.Name, ParentID: parentID, Sort: int(*req.Sort), LeaderUserID: req.LeaderUserID,
 		Phone: req.Phone, Email: req.Email, Status: int(*req.Status),
 	}
 	if err := s.repo.insert(ctx, s.db, ts, row, operator); err != nil {

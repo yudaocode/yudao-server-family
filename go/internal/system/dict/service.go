@@ -104,7 +104,7 @@ func (s *Service) CreateDictType(ctx context.Context, operator *int64, req *Dict
 		return 0, err
 	}
 	empty := emptyTime()
-	row := &model.DictType{Name: *req.Name, Type: *req.Type, Status: int(*req.Status), Remark: req.Remark, DeletedTime: &empty}
+	row := &model.DictType{ID: db.AutoID(req.ID), Name: *req.Name, Type: *req.Type, Status: int(*req.Status), Remark: req.Remark, DeletedTime: &empty}
 	if err := db.InsertRow(s.db.WithContext(ctx), model.TableDictType, row, operator); err != nil {
 		return 0, err
 	}
@@ -277,7 +277,7 @@ func (s *Service) CreateDictData(ctx context.Context, operator *int64, req *Dict
 		return 0, err
 	}
 	row := &model.DictData{
-		Sort: int(*req.Sort), Label: *req.Label, Value: *req.Value, DictType: *req.DictType, Status: int(*req.Status),
+		ID: db.AutoID(req.ID), Sort: int(*req.Sort), Label: *req.Label, Value: *req.Value, DictType: *req.DictType, Status: int(*req.Status),
 		ColorType: req.ColorType, CSSClass: req.CSSClass, Remark: req.Remark,
 	}
 	if err := db.InsertRow(s.db.WithContext(ctx), model.TableDictData, row, operator); err != nil {
