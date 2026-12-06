@@ -151,10 +151,21 @@ def use_master(config_id):
 
 
 def hold_sql(sql):
-    """在后台 MySQL 会话执行（含 DO SLEEP 的）事务，等它拿到锁后返回线程。"""
+    """在后台 MySQL 会话执行（含 DO SLEEP 的）事务，等它拿到锁后返回线程。
+
+    在第一个 DO SLEEP 之前取一把命名锁作为「已持锁」的信号（IS_USED_LOCK 不需要额外权限），
+    机器繁忙时 docker exec 启动慢，固定等待不够。
+    """
+    name = "e2e_hold_" + secrets.token_hex(6)
+    assert "DO SLEEP(" in sql
+    sql = sql.replace("DO SLEEP(", f"DO GET_LOCK('{name}', 0); DO SLEEP(", 1)
     thread = threading.Thread(target=run_sql, args=(sql,))
     thread.start()
-    time.sleep(1)
+    deadline = time.monotonic() + 30
+    while run_sql(f"SELECT IS_USED_LOCK('{name}') IS NOT NULL;") != [["1"]]:
+        if time.monotonic() > deadline or not thread.is_alive():
+            raise AssertionError("后台会话没有拿到锁")
+        time.sleep(0.05)
     return thread
 
 
