@@ -28,7 +28,8 @@ type Route struct {
 // familySanitizeKeys 在 Java 注解之外有意多删的键（go/AGENTS.md 第 13 节），能看 API 日志的权限与这些接口的权限
 // 相互独立，Java 这些接口没有 @ApiAccessLog(sanitizeKeys)，会原样记下：
 //   - 参数配置的创建与修改不记 value：可能是不可见配置（visible=false）里的凭据；
-//   - 文件登记不记 url：前端直传后登记的地址可能带预签名查询串或用户信息（业务记录本身去掉查询串，见 file.removeURLQuery）。
+//   - 文件登记不记 url：前端直传后登记的地址可能带预签名查询串或用户信息（业务记录本身去掉查询串，见 file.removeURLQuery）；
+//   - 社交登录、绑定不记授权码与 state，社交客户端与 OAuth2 客户端的写入不记密钥，批量删除令牌不记令牌。
 //
 // 只用于脱敏，与是否匹配到处理器无关：认证、租户等过滤器提前结束时访问日志没有处理器信息，同样要删（FamilySanitizeKeys）。
 var familySanitizeKeys = map[string][]string{
@@ -36,6 +37,15 @@ var familySanitizeKeys = map[string][]string{
 	"PUT /admin-api/infra/config/update":  {"value"},
 	"POST /admin-api/infra/file/create":   {"url"},
 	"POST /app-api/infra/file/create":     {"url"},
+	// 社交授权码与 state、客户端密钥、批量删除的访问令牌（单个 accessToken 已在 Java 默认的脱敏键里）
+	"POST /admin-api/system/auth/login":                 {"socialCode", "socialState"},
+	"POST /admin-api/system/auth/social-login":          {"code", "state"},
+	"POST /admin-api/system/social-user/bind":           {"code", "state"},
+	"POST /admin-api/system/social-client/create":       {"clientSecret"},
+	"PUT /admin-api/system/social-client/update":        {"clientSecret"},
+	"POST /admin-api/system/oauth2-client/create":       {"secret"},
+	"PUT /admin-api/system/oauth2-client/update":        {"secret"},
+	"DELETE /admin-api/system/oauth2-token/delete-list": {"accessTokens"},
 }
 
 // LookupRoute 按 HTTP 方法与 Gin 路由模式（含 /admin-api 前缀，`:参数` 与 `*参数`）查 Java 路由的元数据，

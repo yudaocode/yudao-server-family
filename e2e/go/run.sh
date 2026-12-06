@@ -272,6 +272,18 @@ done
 REDIS_VERSION="$( (export REDISCLI_AUTH="$REDIS_PASSWORD"; docker_cmd exec -e REDISCLI_AUTH "$REDIS_CONTAINER_ID" redis-cli info server) | sed -n 's/^redis_version:\(.*\)\r*$/\1/p' | tr -d '\r')"
 log "Redis ${REDIS_VERSION} 已就绪，端口 127.0.0.1:${REDIS_PORT}"
 
+# 社交平台替身（只绑 127.0.0.1 随机端口）：服务经 YUDAO_SOCIAL_API_BASE_OVERRIDE 把平台请求改发到这里，不访问真实平台
+SOCIAL_FAKE_PORT_FILE="$RUN_DIR/social-fake.port"
+python3 -I -B "$E2E_DIR/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
+SERVER_PIDS+=("$!")
+deadline=$((SECONDS + 10))
+until [[ -s "$SOCIAL_FAKE_PORT_FILE" ]]; do
+  (( SECONDS < deadline )) || fail "社交平台替身在 10 秒内没有就绪"
+  sleep 0.2
+done
+SOCIAL_FAKE_URL="http://127.0.0.1:$(cat "$SOCIAL_FAKE_PORT_FILE")"
+log "社交平台替身 $SOCIAL_FAKE_URL"
+
 # 白名单环境：调用方的其它变量（YUDAO_*、代理等）不传给服务。
 # 用法：start_server <验证码类型> <日志文件>；设置 STARTED_PID
 start_server() {
@@ -281,6 +293,7 @@ start_server() {
     YUDAO_REDIS_URL="redis://:$REDIS_PASSWORD@127.0.0.1:$REDIS_PORT/0" \
     YUDAO_SERVER_ADDR="127.0.0.1:0" \
     YUDAO_LOG_LEVEL="$SERVER_LOG_LEVEL" \
+    YUDAO_SOCIAL_API_BASE_OVERRIDE="$SOCIAL_FAKE_URL" \
     "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}" \
     YUDAO_CAPTCHA_TYPE="$1" \
     "$SERVER_BIN" </dev/null >"$2" 2>&1 &
@@ -343,6 +356,7 @@ set +e
     E2E_DB_PASSWORD="$DB_PASSWORD" \
     E2E_REDIS_CONTAINER="$REDIS_CONTAINER_ID" \
     E2E_REDIS_PASSWORD="$REDIS_PASSWORD" \
+    E2E_SOCIAL_FAKE_URL="$SOCIAL_FAKE_URL" \
     E2E_SERVER_ENV="$SERVER_ENV_LINES" \
     E2E_SERVER_ENV_COUNT="${#SERVER_ENV[@]}" \
     python3 -I -B -m unittest discover -s "$E2E_DIR" -p 'test_*.py' -v

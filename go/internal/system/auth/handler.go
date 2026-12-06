@@ -27,6 +27,8 @@ func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodPost, "/system/auth/sms-login", web.PermitAll, h.smsLogin)
 	routes.Handle(http.MethodPost, "/system/auth/send-sms-code", web.PermitAll, h.sendSmsCode)
 	routes.Handle(http.MethodPost, "/system/auth/reset-password", web.PermitAll, h.resetPassword)
+	routes.Handle(http.MethodGet, "/system/auth/social-auth-redirect", web.PermitAll, h.socialAuthRedirect)
+	routes.Handle(http.MethodPost, "/system/auth/social-login", web.PermitAll, h.socialLogin)
 }
 
 // clientOf 请求方信息；请求带有效令牌时记下登录用户，作为审计字段的操作人。

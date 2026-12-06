@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system/social"
 )
 
 func init() {
@@ -28,6 +29,12 @@ func (r *AuthLoginReqVO) Check() string {
 	}
 	if r.SocialType != nil && (r.SocialState == nil || *r.SocialState == "") {
 		return "授权 state 不能为空"
+	}
+	if !social.WithinAuthParamLen(r.SocialCode) {
+		return social.AuthCodeTooLong
+	}
+	if !social.WithinAuthParamLen(r.SocialState) {
+		return social.AuthStateTooLong
 	}
 	return ""
 }

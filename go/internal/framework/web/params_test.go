@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -81,6 +82,27 @@ func TestRequestParamMismatchMessages(t *testing.T) {
 	}
 	if _, err := (Params{query: url.Values{}}).RequiredLongList("ids"); err == nil {
 		t.Error("缺少 ids 应报错")
+	}
+
+	// List<String>：单个值拆分并 trim 各段（Spring 6.2.19 StringToCollectionConverter 源码），多个值原样
+	stringLists := []struct {
+		query string
+		want  []string
+	}{
+		{"t=", []string{}},
+		{"t=+a+,,b", []string{"a", "", "b"}},
+		{"t=%C2%A0a", []string{"\u00a0a"}},
+		{"t=+a&t=b,c", []string{" a", "b,c"}},
+	}
+	for _, item := range stringLists {
+		query, _ := url.ParseQuery(item.query)
+		got, err := Params{query: query}.RequiredStringList("t")
+		if err != nil || got == nil || fmt.Sprintf("%q", got) != fmt.Sprintf("%q", item.want) {
+			t.Errorf("%s: %q %v", item.query, got, err)
+		}
+	}
+	if _, err := (Params{query: url.Values{}}).RequiredStringList("t"); err == nil {
+		t.Error("缺少 t 应报错")
 	}
 }
 

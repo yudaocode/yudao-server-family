@@ -8,6 +8,7 @@ var (
 	AuthLoginBadCredentials      = exception.ErrorCode{Code: 1_002_000_000, Msg: "登录失败，账号密码不正确"}
 	AuthLoginUserDisabled        = exception.ErrorCode{Code: 1_002_000_001, Msg: "登录失败，账号被禁用"}
 	AuthLoginCaptchaCodeError    = exception.ErrorCode{Code: 1_002_000_004, Msg: "验证码不正确，原因：{}"}
+	AuthThirdLoginNotBind        = exception.ErrorCode{Code: 1_002_000_005, Msg: "未绑定账号，需要进行绑定"}
 	AuthMobileNotExists          = exception.ErrorCode{Code: 1_002_000_007, Msg: "手机号不存在"}
 	AuthRegisterCaptchaCodeError = exception.ErrorCode{Code: 1_002_000_008, Msg: "验证码不正确，原因：{}"}
 
@@ -101,7 +102,13 @@ var (
 	TenantPackageDisable       = exception.ErrorCode{Code: 1_002_016_002, Msg: "名字为【{}】的租户套餐已被禁用"}
 	TenantPackageNameDuplicate = exception.ErrorCode{Code: 1_002_016_003, Msg: "已经存在该名字的租户套餐"}
 
+	SocialUserAuthFailure = exception.ErrorCode{Code: 1_002_018_000, Msg: "社交授权失败，原因是：{}"}
+	SocialUserNotFound    = exception.ErrorCode{Code: 1_002_018_001, Msg: "社交授权失败，找不到对应的用户"}
+	SocialClientNotExists = exception.ErrorCode{Code: 1_002_018_210, Msg: "社交客户端不存在"}
+	SocialClientUnique    = exception.ErrorCode{Code: 1_002_018_211, Msg: "社交客户端已存在配置"}
+
 	OAuth2ClientNotExists = exception.ErrorCode{Code: 1_002_020_000, Msg: "OAuth2 客户端不存在"}
+	OAuth2ClientExists    = exception.ErrorCode{Code: 1_002_020_001, Msg: "OAuth2 客户端编号已存在"}
 	OAuth2ClientDisable   = exception.ErrorCode{Code: 1_002_020_002, Msg: "OAuth2 客户端已禁用"}
 
 	MailAccountNotExists            = exception.ErrorCode{Code: 1_002_023_000, Msg: "邮箱账号不存在"}
@@ -137,9 +144,11 @@ const (
 
 // LoginLogTypeEnum。
 const (
-	LoginLogTypeUsername = 100
-	LoginLogTypeMobile   = 103
-	LoginLogTypeLogout   = 200
+	LoginLogTypeUsername     = 100
+	LoginLogTypeSocial       = 101
+	LoginLogTypeMobile       = 103
+	LoginLogTypeLogout       = 200
+	LoginLogTypeLogoutDelete = 202
 )
 
 // LoginResultEnum。

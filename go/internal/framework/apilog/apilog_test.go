@@ -2,6 +2,7 @@ package apilog
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -214,6 +215,40 @@ func TestConfigWriteRoutesDropValue(t *testing.T) {
 	again, _ := LookupRoute("POST", "/admin-api/infra/config/create")
 	if len(again.SanitizeKeys) != 1 {
 		t.Errorf("多次查找后键重复: %+v", again)
+	}
+}
+
+// TestSocialAndOAuth2RoutesDropSecrets 社交授权码与 state、客户端密钥、批量删除的令牌不进 API 日志（有意差异）。
+func TestSocialAndOAuth2RoutesDropSecrets(t *testing.T) {
+	for _, item := range []struct {
+		method, path string
+		keys         []string
+	}{
+		{"POST", "/admin-api/system/auth/login", []string{"socialCode", "socialState"}},
+		{"POST", "/admin-api/system/auth/social-login", []string{"code", "state"}},
+		{"POST", "/admin-api/system/social-user/bind", []string{"code", "state"}},
+		{"POST", "/admin-api/system/social-client/create", []string{"clientSecret"}},
+		{"PUT", "/admin-api/system/social-client/update", []string{"clientSecret"}},
+		{"POST", "/admin-api/system/oauth2-client/create", []string{"secret"}},
+		{"PUT", "/admin-api/system/oauth2-client/update", []string{"secret"}},
+		{"DELETE", "/admin-api/system/oauth2-token/delete-list", []string{"accessTokens"}},
+	} {
+		route, ok := LookupRoute(item.method, item.path)
+		if !ok {
+			t.Fatalf("%s %s 不在 Java 路由表", item.method, item.path)
+		}
+		for _, key := range item.keys {
+			if !slices.Contains(route.SanitizeKeys, key) {
+				t.Errorf("%s %s 缺少 %s：%v", item.method, item.path, key, route.SanitizeKeys)
+			}
+		}
+		// 过滤器提前结束、还没有匹配处理器时同样删除
+		got := FamilySanitizeKeys(item.method, "", item.path)
+		for _, key := range item.keys {
+			if !slices.Contains(got, key) {
+				t.Errorf("未匹配路由时 %s 缺少 %s：%v", item.path, key, got)
+			}
+		}
 	}
 }
 

@@ -53,6 +53,9 @@ const (
 	TableMailAccount        = "system_mail_account"         // 无 tenant_id
 	TableMailTemplate       = "system_mail_template"        // 无 tenant_id
 	TableMailLog            = "system_mail_log"             // 无 tenant_id
+	TableSocialClient       = "system_social_client"        // 带 tenant_id
+	TableSocialUser         = "system_social_user"          // 带 tenant_id
+	TableSocialUserBind     = "system_social_user_bind"     // 带 tenant_id
 )
 
 // Audit 审计字段，对应 Java BaseDO（creator、create_time、updater、update_time）。
@@ -226,13 +229,26 @@ type DictData struct {
 	Audit
 }
 
-// OAuth2Client system_oauth2_client，对应 Java OAuth2ClientDO（无租户）。
+// OAuth2Client system_oauth2_client，对应 Java OAuth2ClientDO（无租户）。列表列是 JacksonTypeHandler 写的 JSON 数组，
+// 原样保存文本，读取时按 notify.DecodeParams 解析。含密钥，不要写进日志。
 type OAuth2Client struct {
-	ID                          int64  `gorm:"column:id;primaryKey"`
-	ClientID                    string `gorm:"column:client_id"`
-	Status                      int    `gorm:"column:status"`
-	AccessTokenValiditySeconds  int    `gorm:"column:access_token_validity_seconds"`
-	RefreshTokenValiditySeconds int    `gorm:"column:refresh_token_validity_seconds"`
+	ID                          int64   `gorm:"column:id;primaryKey"`
+	ClientID                    string  `gorm:"column:client_id"`
+	Secret                      string  `gorm:"column:secret"`
+	Name                        string  `gorm:"column:name"`
+	Logo                        string  `gorm:"column:logo"`
+	Description                 *string `gorm:"column:description"`
+	Status                      int     `gorm:"column:status"`
+	AccessTokenValiditySeconds  int     `gorm:"column:access_token_validity_seconds"`
+	RefreshTokenValiditySeconds int     `gorm:"column:refresh_token_validity_seconds"`
+	RedirectURIs                *string `gorm:"column:redirect_uris"`
+	AuthorizedGrantTypes        *string `gorm:"column:authorized_grant_types"`
+	Scopes                      *string `gorm:"column:scopes"`
+	AutoApproveScopes           *string `gorm:"column:auto_approve_scopes"`
+	Authorities                 *string `gorm:"column:authorities"`
+	ResourceIDs                 *string `gorm:"column:resource_ids"`
+	AdditionalInformation       *string `gorm:"column:additional_information"`
+	Audit
 }
 
 // OAuth2AccessToken system_oauth2_access_token，对应 Java OAuth2AccessTokenDO。
@@ -476,6 +492,48 @@ type MailLog struct {
 	Audit
 }
 
+// SocialClient system_social_client，对应 Java SocialClientDO（按租户隔离）。含密钥，不要写进日志。
+type SocialClient struct {
+	ID           int64   `gorm:"column:id;primaryKey"`
+	Name         string  `gorm:"column:name"`
+	SocialType   int     `gorm:"column:social_type"`
+	UserType     int     `gorm:"column:user_type"`
+	ClientID     string  `gorm:"column:client_id"`
+	ClientSecret string  `gorm:"column:client_secret"`
+	AgentID      *string `gorm:"column:agent_id"`
+	PublicKey    *string `gorm:"column:public_key"`
+	Status       int     `gorm:"column:status"`
+	TenantID     int64   `gorm:"column:tenant_id"`
+	Audit
+}
+
+// SocialUser system_social_user，对应 Java SocialUserDO（按租户隔离）。Go 不写 token、state，code 写空串（见 social 包）。
+type SocialUser struct {
+	ID           int64   `gorm:"column:id;primaryKey"`
+	Type         int     `gorm:"column:type"`
+	Openid       string  `gorm:"column:openid"`
+	Token        *string `gorm:"column:token"`
+	RawTokenInfo string  `gorm:"column:raw_token_info"`
+	Nickname     string  `gorm:"column:nickname"`
+	Avatar       *string `gorm:"column:avatar"`
+	RawUserInfo  string  `gorm:"column:raw_user_info"`
+	Code         string  `gorm:"column:code"`
+	State        *string `gorm:"column:state"`
+	TenantID     int64   `gorm:"column:tenant_id"`
+	Audit
+}
+
+// SocialUserBind system_social_user_bind，对应 Java SocialUserBindDO（按租户隔离）。
+type SocialUserBind struct {
+	ID           int64 `gorm:"column:id;primaryKey"`
+	UserID       int64 `gorm:"column:user_id"`
+	UserType     int   `gorm:"column:user_type"`
+	SocialType   int   `gorm:"column:social_type"`
+	SocialUserID int64 `gorm:"column:social_user_id"`
+	TenantID     int64 `gorm:"column:tenant_id"`
+	Audit
+}
+
 // RequiredColumns 启动时只读检查的表和列。
 func RequiredColumns() map[string][]string {
 	common := []string{"creator", "create_time", "updater", "update_time", "deleted"}
@@ -493,7 +551,7 @@ func RequiredColumns() map[string][]string {
 		TableUserPost:           with("id", "user_id", "post_id", "tenant_id"),
 		TableDictType:           with("id", "name", "type", "status", "remark", "deleted_time"),
 		TableDictData:           with("id", "sort", "label", "value", "dict_type", "status", "color_type", "css_class", "remark"),
-		TableOAuth2Client:       with("id", "client_id", "status", "access_token_validity_seconds", "refresh_token_validity_seconds"),
+		TableOAuth2Client:       with("id", "client_id", "secret", "name", "logo", "description", "status", "access_token_validity_seconds", "refresh_token_validity_seconds", "redirect_uris", "authorized_grant_types", "scopes", "auto_approve_scopes", "authorities", "resource_ids", "additional_information"),
 		TableOAuth2AccessToken:  with("id", "user_id", "user_type", "user_info", "access_token", "refresh_token", "client_id", "scopes", "expires_time", "tenant_id"),
 		TableOAuth2RefreshToken: with("id", "user_id", "refresh_token", "user_type", "client_id", "scopes", "expires_time", "tenant_id"),
 		TableOAuth2Code:         with("id", "user_id", "user_type", "tenant_id"),
@@ -509,5 +567,8 @@ func RequiredColumns() map[string][]string {
 		TableMailAccount:        with("id", "mail", "username", "password", "host", "port", "ssl_enable", "starttls_enable", "timeout"),
 		TableMailTemplate:       with("id", "name", "code", "account_id", "nickname", "title", "content", "params", "status", "remark"),
 		TableMailLog:            with("id", "user_id", "user_type", "to_mails", "cc_mails", "bcc_mails", "account_id", "from_mail", "template_id", "template_code", "template_nickname", "template_title", "template_content", "template_params", "send_status", "send_time", "send_message_id", "send_exception"),
+		TableSocialClient:       with("id", "name", "social_type", "user_type", "client_id", "client_secret", "agent_id", "public_key", "status", "tenant_id"),
+		TableSocialUser:         with("id", "type", "openid", "token", "raw_token_info", "nickname", "avatar", "raw_user_info", "code", "state", "tenant_id"),
+		TableSocialUserBind:     with("id", "user_id", "user_type", "social_type", "social_user_id", "tenant_id"),
 	}
 }

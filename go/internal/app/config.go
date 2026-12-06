@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ const (
 	envEncryptorPass    = "YUDAO_ENCRYPTOR_PASSWORD"
 	envSmsCodeBegin     = "YUDAO_SMS_CODE_BEGIN"
 	envSmsCodeEnd       = "YUDAO_SMS_CODE_END"
+	envSocialAPIBase    = "YUDAO_SOCIAL_API_BASE_OVERRIDE"
 )
 
 // Config 进程配置，全部来自环境变量。连接串含密码，不实现 String 以免误打日志。
@@ -65,6 +67,8 @@ type Config struct {
 	// SmsCode yudao.sms-code.*：只有验证码范围可配置（YUDAO_SMS_CODE_BEGIN、YUDAO_SMS_CODE_END，默认 100000、999999），
 	// 其余取 Java 的默认值。
 	SmsCode sms.CodeConfig
+	// SocialAPIBaseOverride 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE，社交平台的服务端请求改发到本机地址；默认空。
+	SocialAPIBaseOverride string
 }
 
 // LoadConfig 读取并校验环境变量。
@@ -131,7 +135,30 @@ func LoadConfig() (*Config, error) {
 	if err := config.LogLevel.UnmarshalText([]byte(strings.ToUpper(valueOr(envLogLevel, "info")))); err != nil {
 		return nil, fmt.Errorf("%s 只能是 debug、info、warn 或 error", envLogLevel)
 	}
+	if config.SocialAPIBaseOverride, err = loadSocialAPIBaseOverride(); err != nil {
+		return nil, err
+	}
 	return config, nil
+}
+
+// loadSocialAPIBaseOverride 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE：只接受 http://127.0.0.1:端口（不带路径、查询串与账号），
+// 社交平台请求里带着社交客户端的密钥与授权码，不能借此转发到其它主机。
+func loadSocialAPIBaseOverride() (string, error) {
+	text := os.Getenv(envSocialAPIBase)
+	if text == "" {
+		return "", nil
+	}
+	invalid := fmt.Errorf("%s 只能是 http://127.0.0.1:端口（仅供测试）", envSocialAPIBase)
+	parsed, err := url.Parse(text)
+	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || parsed.User != nil ||
+		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Opaque != "" {
+		return "", invalid
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil || port < 1 || port > 65535 {
+		return "", invalid
+	}
+	return "http://127.0.0.1:" + strconv.Itoa(port), nil
 }
 
 // loadSSEConfig 读取 YUDAO_SSE_*，未设置的取 SseProperties 的默认值。

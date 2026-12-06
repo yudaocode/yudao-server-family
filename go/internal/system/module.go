@@ -30,6 +30,8 @@ import (
 	"yudao-server-family/go/internal/system/permission"
 	"yudao-server-family/go/internal/system/post"
 	"yudao-server-family/go/internal/system/sms"
+	"yudao-server-family/go/internal/system/social"
+	"yudao-server-family/go/internal/system/social/provider"
 	tenantapi "yudao-server-family/go/internal/system/tenant"
 	"yudao-server-family/go/internal/system/user"
 )
@@ -42,6 +44,9 @@ type Config struct {
 	Sms sms.Config
 	// Mail 邮件（时区、SMTP 选项）。
 	Mail mail.Config
+	// SocialAPIBaseOverride 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE：社交平台的服务端请求改发到这个本机地址
+	// （只接受 http://127.0.0.1:端口，由 app 校验）。空串为生产配置。
+	SocialAPIBaseOverride string
 }
 
 // InfraAPI system 用到的 infra 能力（经 internal/infra/api）。
@@ -84,6 +89,10 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 	smsService := sms.NewService(gdb, redis, config.Sms)
 	authService.SetSmsDeps(auth.SmsDeps{DB: gdb, Sms: smsService})
 	mailService := mail.NewService(gdb, config.Mail)
+	socialService := social.NewService(gdb, redis, provider.NewClient(provider.Options{
+		Redis: redis, BaseOverride: config.SocialAPIBaseOverride,
+	}))
+	authService.SetSocial(socialService)
 	return &Module{
 		tenants:     tenants,
 		tokens:      tokens,
@@ -92,6 +101,9 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 		mail:        mailService,
 		handlers: []interface{ Register(web.RouteGroup) }{
 			auth.NewHandler(authService),
+			auth.NewOAuth2TokenHandler(authService),
+			client.NewHandler(clients),
+			social.NewHandler(socialService),
 			captchaapi.NewHandler(engine),
 			tenantapi.NewHandler(tenants),
 			dept.NewHandler(depts),

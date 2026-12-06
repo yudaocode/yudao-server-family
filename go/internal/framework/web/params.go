@@ -386,6 +386,27 @@ func (p Params) RequiredLongList(name string) (LongList, error) {
 	return result, nil
 }
 
+// RequiredStringList 对应 `@RequestParam("name") List<String> name`：单个值按 `,` 拆分后各段按 Java String#trim 去掉首尾空白
+// （StringToCollectionConverter），空串得到空集合；多个值逐个原样保留（ArrayToCollectionConverter）。参数缺失时报
+// 「请求参数缺失:name」。
+func (p Params) RequiredStringList(name string) ([]string, error) {
+	values := p.All(name)
+	if len(values) == 0 {
+		return nil, exception.MissingParam(name)
+	}
+	if len(values) > 1 {
+		return values, nil
+	}
+	if values[0] == "" {
+		return []string{}, nil
+	}
+	parts := strings.Split(values[0], ",")
+	for i, part := range parts {
+		parts[i] = javaTrim(part)
+	}
+	return parts, nil
+}
+
 // OptionalBool 对应 `@RequestParam(required = false) Boolean name`（Spring StringToBooleanConverter）：去空白后为空视同缺失；
 // true/on/yes/1 与 false/off/no/0（不区分大小写）。
 func (p Params) OptionalBool(name string) (*bool, error) {

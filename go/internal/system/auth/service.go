@@ -19,6 +19,7 @@ import (
 	"yudao-server-family/go/internal/system/model"
 	"yudao-server-family/go/internal/system/oauth2/token"
 	"yudao-server-family/go/internal/system/permission"
+	"yudao-server-family/go/internal/system/social"
 	"yudao-server-family/go/internal/system/user"
 )
 
@@ -39,6 +40,12 @@ type Service struct {
 	captcha       *captcha.Engine
 	captchaEnable bool
 	smsDeps       SmsDeps
+	social        *social.Service
+}
+
+// SetSocial 设置社交服务（社交登录、登录时绑定）。
+func (s *Service) SetSocial(service *social.Service) {
+	s.social = service
 }
 
 // NewService 构造认证服务。captchaEnable 对应 yudao.captcha.enable。
@@ -55,7 +62,7 @@ func (s *Service) createLoginLog(ctx context.Context, scope tenant.Scope, client
 	if err != nil {
 		return err
 	}
-	if userID != nil && result == enums.LoginResultSuccess && logType != enums.LoginLogTypeLogout {
+	if userID != nil && result == enums.LoginResultSuccess && logType != enums.LoginLogTypeLogout && logType != enums.LoginLogTypeLogoutDelete {
 		return s.users.UpdateUserLogin(ctx, scope, *userID, client.IP, client.Operator)
 	}
 	return nil
@@ -71,8 +78,11 @@ func (s *Service) Login(ctx context.Context, scope tenant.Scope, client Client, 
 		return nil, err
 	}
 	if req.SocialType != nil {
-		// 登录时绑定社交用户：社交登录不在本阶段范围（go/AGENTS.md「与 Java 的差异」）
-		return nil, exception.New(exception.NotImplemented)
+		// 密码通过后绑定社交用户；可取用同一 code、state 的社交登录留下的接续记录（go/AGENTS.md「社交登录的差异」）
+		if _, err := s.social.BindSocialUser(ctx, scope, found.ID, security.UserTypeAdmin, *req.SocialType, *req.SocialCode,
+			*req.SocialState, client.Operator, social.BindForLogin); err != nil {
+			return nil, err
+		}
 	}
 	return s.createTokenAfterLoginSuccess(ctx, scope, client, found, req.Username, enums.LoginLogTypeUsername)
 }
@@ -164,6 +174,11 @@ func (s *Service) RefreshToken(ctx context.Context, scope tenant.Scope, client C
 
 // Logout AdminAuthServiceImpl#logout：令牌不存在时什么都不做；删除成功后记录登出日志。
 func (s *Service) Logout(ctx context.Context, scope tenant.Scope, client Client, accessToken string) error {
+	return s.logout(ctx, scope, client, accessToken, enums.LoginLogTypeLogout)
+}
+
+// logout AdminAuthServiceImpl#logout(token, logType)：主动登出为 LOGOUT_SELF，管理端删除令牌为 LOGOUT_DELETE。
+func (s *Service) logout(ctx context.Context, scope tenant.Scope, client Client, accessToken string, logType int64) error {
 	removed, err := s.tokens.RemoveAccessToken(ctx, scope, accessToken)
 	if err != nil || removed == nil {
 		return err
@@ -178,7 +193,7 @@ func (s *Service) Logout(ctx context.Context, scope tenant.Scope, client Client,
 			username = found.Username
 		}
 	}
-	return s.createLoginLog(ctx, scope, client, &removed.UserID, removed.UserType, username, enums.LoginLogTypeLogout, enums.LoginResultSuccess)
+	return s.createLoginLog(ctx, scope, client, &removed.UserID, removed.UserType, username, logType, enums.LoginResultSuccess)
 }
 
 // GetPermissionInfo AuthController#getPermissionInfo（@DataPermission(enable = false)）。用户不存在时返回 nil。

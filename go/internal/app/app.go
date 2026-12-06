@@ -58,8 +58,12 @@ func Run(ctx context.Context, config *Config) error {
 	slog.Info("SSE", "enable", config.SSE.Enable)
 	infraModule := infra.New(gdb, redisClient,
 		infra.Config{SSE: config.SSE, MasterDatabaseURL: config.DatabaseURL, Encryptor: config.Encryptor})
+	if config.SocialAPIBaseOverride != "" {
+		slog.Warn("社交平台请求改发到本机测试地址，只用于测试", "env", envSocialAPIBase)
+	}
 	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: config.CaptchaEnable,
-		Sms: sms.Config{Location: config.TimeZone, Code: config.SmsCode}, Mail: mail.Config{Location: config.TimeZone}},
+		Sms: sms.Config{Location: config.TimeZone, Code: config.SmsCode}, Mail: mail.Config{Location: config.TimeZone},
+		SocialAPIBaseOverride: config.SocialAPIBaseOverride},
 		system.InfraAPI{WebSocketSender: infraModule.WebSocketSenderAPI(), SseSender: infraModule.SseSenderAPI()})
 	// API 访问日志与错误日志在请求之外异步写入，停止服务时等队列写完再关库
 	logs := apilog.NewDispatcher(infraModule.APILogWriter())

@@ -233,12 +233,20 @@ class AuthLoginTest(unittest.TestCase):
         self.assertEqual(request("POST", LOGIN, headers={**tenant_headers(), "Content-Type": "application/json"},
                                  data=b"{"), {"code": 500, "msg": "系统异常", "data": None})
 
-    def test_social_binding_is_not_implemented(self):
-        # Go 的有意差异：登录时绑定社交账号不在本阶段，账号密码通过后返回 501
+    def test_social_binding_after_password(self):
+        # 登录时带社交参数：先校验账号密码，再绑定；本租户没有该平台的社交客户端时报授权失败、不签发令牌。
+        # 完整的绑定流程见 test_system_social.py
         body = login_body()
         body.update({"socialType": 10, "socialCode": "c", "socialState": "s"})
         self.assertEqual(request("POST", LOGIN, headers=tenant_headers(), body=body),
-                         {"code": 501, "msg": "功能未实现/未开启", "data": None})
+                         {"code": 1_002_018_000, "msg": "社交授权失败，原因是：社交平台未配置", "data": None})
+        body = login_body(password="wrong-pass")
+        body.update({"socialType": 10, "socialCode": "c", "socialState": "s"})
+        self.assertEqual(request("POST", LOGIN, headers=tenant_headers(), body=body)["code"], 1_002_000_000)
+        body = login_body()
+        body.update({"socialType": 10, "socialCode": "c" * 257, "socialState": "s"})
+        self.assertEqual(request("POST", LOGIN, headers=tenant_headers(), body=body),
+                         {"code": 400, "msg": "请求参数不正确:授权码长度不能超过 256 个字符", "data": None})
 
     def test_cross_tenant_token_is_rejected(self):
         body = login()

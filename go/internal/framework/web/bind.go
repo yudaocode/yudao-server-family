@@ -829,7 +829,9 @@ func messageOf(dstType reflect.Type, fieldError validator.FieldError) string {
 	for dstType.Kind() == reflect.Pointer {
 		dstType = dstType.Elem()
 	}
-	field, ok := dstType.FieldByName(fieldError.StructField())
+	// dive 校验集合成员时字段名带下标（如 RedirectURIs[0]），文案取集合字段的 msg 标签（Java 写在类型参数上的约束）
+	name, _, _ := strings.Cut(fieldError.StructField(), "[")
+	field, ok := dstType.FieldByName(name)
 	if ok {
 		for _, item := range strings.Split(field.Tag.Get("msg"), ";") {
 			tag, message, found := strings.Cut(item, "=")
