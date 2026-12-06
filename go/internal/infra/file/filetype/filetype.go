@@ -16,6 +16,9 @@
 //   - 非法 UTF-8 的惰性解码阈值（前 4 个字符内的非法字节立即失败，其后推进到才失败）由探针标定，未还原 Xerces 的缓冲细节；
 //     差分模糊测试对数十万条随机 XML 文档仍有 2 例不一致：根元素之后紧跟非法字节且文档带 DOCTYPE 内部实体，
 //     以及 XML 1.1 加内部实体引用。
+//   - 序言解析器只记录内部子集里的实体以判断语法，不展开实体、不应用 ATTLIST 默认属性。合法 UTF-8 的普通 SVG 已与
+//     固定 Tika 实测一致：字面 xmlns 为 image/svg+xml；ATTLIST 默认 xmlns、内部实体提供 xmlns、只带
+//     `<!DOCTYPE svg>` 的字面 xmlns 两侧都是 text/plain。其它 DTD 写法未逐一实跑。
 //   - Java 正则里 RE2 不支持的构造：反向引用与环视（x-ms-owner、x-dbf 两条 magic）手写等价实现，`\b` 只支持
 //     出现在整条正则末尾（graphviz 的三条 magic）；换成新的 tika-mimetypes.xml 时需要重新核对（TestModelDump 会报警）。
 //   - 大小写转换、空白字符判定用 Go 的 Unicode 表，与 Java 17 的 Unicode 版本不同时，仅在极少数新增字符上有差异。
