@@ -21,6 +21,8 @@ import re
 import secrets
 import shutil
 import tempfile
+import threading
+import time
 import unittest
 import urllib.parse
 
@@ -134,6 +136,14 @@ def use_master(config_id):
     assert config_call("PUT", "/update-master", id=config_id) == ok(True)
 
 
+def hold_sql(sql):
+    """在后台 MySQL 会话执行（含 DO SLEEP 的）事务，等它拿到锁后返回线程。"""
+    thread = threading.Thread(target=run_sql, args=(sql,))
+    thread.start()
+    time.sleep(1)
+    return thread
+
+
 class FileConfigTest(unittest.TestCase):
     maxDiff = None
 
@@ -220,6 +230,40 @@ class FileConfigTest(unittest.TestCase):
             # 主配置不唯一时（直接写库），上传按 selectOne 多行报系统异常
             run_sql(f"UPDATE infra_file_config SET master = b'1' WHERE id = {_STATE['db']};")
             self.assertEqual(upload("a.txt", TEXT), SYSTEM_ERROR)
+        finally:
+            use_master(_STATE["db"])
+        self.assertEqual(master_ids(), [_STATE["db"]])
+
+    # Go 收紧（go/AGENTS.md 第 13 节）：切换与删除在同一组行锁内判断目标与主标记，始终恰好一条主配置。
+    # 另一个 MySQL 会话在事务里持锁数秒，模拟正在进行的删除或切换。
+
+    def test_master_switch_waits_for_concurrent_delete(self):
+        # 删除目标的事务先持锁：切换等它提交后发现目标已删，整体回滚，原主配置不变（Java 会清掉所有主标记）
+        try:
+            target = create_config("e2e 并发主配置 " + tag(), 1, {"domain": "http://a.example"})
+            thread = hold_sql(f"BEGIN; SELECT id FROM infra_file_config WHERE id = {target} FOR UPDATE; DO SLEEP(3); "
+                              f"UPDATE infra_file_config SET deleted = b'1' WHERE id = {target}; COMMIT;")
+            out = config_call("PUT", "/update-master", id=target)
+            thread.join()
+            self.assertEqual(out, CONFIG_NOT_EXISTS)
+            self.assertEqual(master_ids(), [_STATE["db"]])
+        finally:
+            use_master(_STATE["db"])
+
+    def test_master_delete_waits_for_concurrent_switch(self):
+        # 切换主配置的事务先持锁：单删、批删等它提交后看到目标已是主配置，拒绝删除（Java 会删掉主配置）
+        try:
+            for endpoint, query in (("/delete", "id"), ("/delete-list", "ids")):
+                with self.subTest(endpoint=endpoint):
+                    target = create_config("e2e 并发主配置 " + tag(), 1, {"domain": "http://a.example"})
+                    thread = hold_sql("BEGIN; SELECT id FROM infra_file_config WHERE deleted = b'0' FOR UPDATE; DO SLEEP(3); "
+                                      "UPDATE infra_file_config SET master = b'0' WHERE deleted = b'0'; "
+                                      f"UPDATE infra_file_config SET master = b'1' WHERE id = {target}; COMMIT;")
+                    out = config_call("DELETE", endpoint, **{query: target})
+                    thread.join()
+                    self.assertEqual(out, CONFIG_DELETE_MASTER)
+                    self.assertEqual(master_ids(), [target])
+                    use_master(_STATE["db"])
         finally:
             use_master(_STATE["db"])
         self.assertEqual(master_ids(), [_STATE["db"]])
