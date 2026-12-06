@@ -113,6 +113,13 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
     }
 }
 
+/// 发送队列关闭时的收尾帧。[`SseMessageSender::shutdown`] 在连接表锁内先发布停机信号、再丢弃发送端，
+/// 流可能在同一轮 `select!` 里先读到信号未置位、随后才轮询到队列关闭：此时信号已经发布，按停机补发
+/// `SHUTDOWN`。信号未置位时队列关闭是连接被移出连接表（如发送队列已满），直接结束、不发关闭帧。
+fn queue_closed_frame(stop: &watch::Receiver<bool>) -> Option<Event> {
+    (*stop.borrow()).then(|| close_event("SHUTDOWN", true))
+}
+
 fn sse_stream(
     sender: SseMessageSender,
     connection_id: String,
@@ -184,7 +191,12 @@ fn sse_stream(
                         state.done = true;
                         close_event(reason, reconnect)
                     }
-                    None => return None,
+                    // 没有收尾帧时直接结束流
+                    None => {
+                        let frame = queue_closed_frame(&state.stop)?;
+                        state.done = true;
+                        frame
+                    }
                 },
             };
             return Some((Ok(event), state));
@@ -349,6 +361,118 @@ mod tests {
             }
             assert_eq!(sender.count(), 0);
         }
+    }
+
+    /// 停机与流的轮询重叠：不等流进入等待就停机，并在各轮之间错开停机时机，使停机可能落在一次
+    /// `select!` 读过停机信号（未置位）之后、轮询发送队列（已关闭）之前。无论落在哪里，每条流都恰好
+    /// 收到一帧 `SHUTDOWN` 后结束，连接表清空。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn shutdown_racing_a_stream_poll_still_sends_exactly_one_shutdown() {
+        for round in 0..500_u32 {
+            let sender = enabled();
+            let readers: Vec<_> = (0..8)
+                .map(|_| tokio::spawn(read_to_end(open(&sender, None).1)))
+                .collect();
+            for _ in 0..round % 8 {
+                tokio::task::yield_now().await;
+            }
+            if round % 3 == 0 {
+                tokio::time::sleep(Duration::from_micros(u64::from(round % 50))).await;
+            }
+            assert_eq!(sender.shutdown(), 8);
+            for reader in readers {
+                assert_eq!(
+                    reader.await.unwrap(),
+                    format!("{CONNECTED}{}", shutdown_frame()),
+                    "第 {round} 轮"
+                );
+            }
+            assert_eq!(sender.count(), 0);
+        }
+    }
+
+    /// 队列关闭时的收尾：停机信号已发布则补发 `SHUTDOWN`（`shutdown` 先发布信号、再丢弃发送端），
+    /// 未发布则不发任何帧。
+    #[tokio::test]
+    async fn queue_closed_frame_follows_published_shutdown() {
+        let (publish, stop) = watch::channel(false);
+        assert!(queue_closed_frame(&stop).is_none());
+        publish.send_replace(true);
+        let frame = queue_closed_frame(&stop).expect("停机后补发 SHUTDOWN");
+        let body = Sse::new(futures_util::stream::iter([Ok::<_, Infallible>(frame)]))
+            .into_response()
+            .into_body();
+        assert_eq!(read_to_end(body).await, shutdown_frame());
+    }
+
+    /// 客户端直接断开：流随响应体丢弃，连接移出连接表，之后停机不再计入它；仍在线的连接照常
+    /// 收到恰好一帧 `SHUTDOWN`。
+    #[tokio::test]
+    async fn direct_disconnect_leaves_shutdown_to_live_streams() {
+        let sender = enabled();
+        let (_, gone) = open(&sender, None);
+        let (_, live) = open(&sender, None);
+        assert_eq!(sender.count(), 2);
+        drop(gone);
+        assert_eq!(sender.count(), 1);
+        assert_eq!(sender.shutdown(), 1);
+        assert_eq!(
+            read_to_end(live).await,
+            format!("{CONNECTED}{}", shutdown_frame())
+        );
+        assert_eq!(sender.count(), 0);
+    }
+
+    /// 未停机时队列关闭（发送队列已满，连接被移出连接表）：发完已排队的消息后直接结束，不发
+    /// `SHUTDOWN` 或其它关闭帧；之后停机清掉 0 条连接。
+    #[tokio::test]
+    async fn queue_closed_without_shutdown_ends_without_close_frame() {
+        let sender = enabled();
+        let (id, body) = open(&sender, None);
+        let message = BusMessage {
+            target_id: Some(id),
+            tenant_id: Some(1),
+            message_type: Some("queued".into()),
+            ..BusMessage::default()
+        };
+        for _ in 0..crate::connection::QUEUE_CAPACITY {
+            assert_eq!(sender.deliver(&message), 1);
+        }
+        // 队列已满：这次投递把连接移出连接表，发送端随之丢弃
+        assert_eq!(sender.deliver(&message), 0);
+        assert_eq!(sender.count(), 0);
+        let text = read_to_end(body).await;
+        assert!(text.starts_with(CONNECTED), "{text}");
+        assert_eq!(
+            text.matches("event: queued\n").count(),
+            crate::connection::QUEUE_CAPACITY
+        );
+        assert!(!text.contains("event: close"), "{text}");
+        assert_eq!(sender.shutdown(), 0);
+    }
+
+    /// 本人关闭（同 `sse_close`：移出连接表并排入 `CLIENT_CLOSE`）：流只发出这一帧关闭后结束，
+    /// 发送端丢弃也不再补发 `SHUTDOWN`；之后停机清掉 0 条连接。
+    #[tokio::test]
+    async fn client_close_ends_with_only_client_close() {
+        let sender = enabled();
+        let (id, body) = open(&sender, None);
+        let session = sender.inner.sessions.lock().remove(&id).unwrap();
+        assert!(
+            session
+                .tx
+                .try_send(SseOut::Close("CLIENT_CLOSE", false))
+                .is_ok()
+        );
+        drop(session);
+        assert_eq!(
+            read_to_end(body).await,
+            format!(
+                "{CONNECTED}event: close\ndata: {}\n\n",
+                close_data("CLIENT_CLOSE", false)
+            )
+        );
+        assert_eq!(sender.shutdown(), 0);
     }
 
     /// 停机时发送队列已满：不再发出排队的消息，直接发出 `SHUTDOWN` 后结束。
