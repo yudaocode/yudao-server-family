@@ -1,0 +1,10 @@
+# Server
+redis_version:7.4.11
+redis_mode:standalone
+os:Linux x
+
+# Clients
+connected_clients:1
+k=v\
+
+after=x

@@ -4,6 +4,7 @@
 package infra
 
 import (
+	goredis "github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/apilog"
@@ -15,6 +16,7 @@ import (
 	"yudao-server-family/go/internal/infra/file"
 	"yudao-server-family/go/internal/infra/logger"
 	"yudao-server-family/go/internal/infra/model"
+	"yudao-server-family/go/internal/infra/redis"
 	"yudao-server-family/go/internal/infra/sse"
 	"yudao-server-family/go/internal/infra/websocket"
 )
@@ -31,7 +33,7 @@ type Module struct {
 }
 
 // New 装配 infra 模块。sseConfig.Enable 为 false 时不建 SSE 的连接与心跳（YudaoSseAutoConfiguration 不生效）。
-func New(gdb *gorm.DB, sseConfig frameworksse.Config) *Module {
+func New(gdb *gorm.DB, redisClient *goredis.Client, sseConfig frameworksse.Config) *Module {
 	configs := config.NewService(gdb)
 	logs := logger.NewService(gdb)
 	fileConfigs := file.NewConfigService(gdb)
@@ -53,6 +55,7 @@ func New(gdb *gorm.DB, sseConfig frameworksse.Config) *Module {
 		file.NewConfigHandler(fileConfigs),
 		file.NewHandler(file.NewService(gdb, fileConfigs)),
 		sse.NewHandler(sseConfig, m.sseSender),
+		redis.NewHandler(redisClient),
 	}
 	return m
 }

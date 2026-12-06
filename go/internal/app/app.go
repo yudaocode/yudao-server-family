@@ -54,7 +54,7 @@ func Run(ctx context.Context, config *Config) error {
 	slog.Info("验证码", "enable", config.CaptchaEnable, "type", string(config.CaptchaType))
 
 	slog.Info("SSE", "enable", config.SSE.Enable)
-	infraModule := infra.New(gdb, config.SSE)
+	infraModule := infra.New(gdb, redisClient, config.SSE)
 	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: config.CaptchaEnable},
 		system.InfraAPI{WebSocketSender: infraModule.WebSocketSenderAPI(), SseSender: infraModule.SseSenderAPI()})
 	// API 访问日志与错误日志在请求之外异步写入，停止服务时等队列写完再关库
