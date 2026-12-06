@@ -1,27 +1,39 @@
 /**
  * 应用日志（pino，JSON 行输出到标准输出）。日志只记路径，不带查询串与请求体，不记录令牌、密码等凭据。
+ * `err` 字段经 {@link serializeError} 输出白名单字段，不带 SQL、绑定值与驱动错误原文。
  */
 import type { LoggerService } from '@nestjs/common';
-import { pino, type Logger } from 'pino';
+import { pino, type DestinationStream, type Logger } from 'pino';
+
+import { redactText, serializeError, stackFrames } from './error-serializer.js';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export const LOG_LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error'];
 
-let root: Logger = pino({ level: 'info', base: undefined, timestamp: pino.stdTimeFunctions.isoTime });
+/** 创建根日志器；`destination` 只给单测捕获输出用。 */
+export function createRootLogger(level: LogLevel, destination?: DestinationStream): Logger {
+  const options = {
+    level,
+    base: undefined,
+    timestamp: pino.stdTimeFunctions.isoTime,
+    serializers: { err: serializeError },
+  };
+  return destination === undefined ? pino(options) : pino(options, destination);
+}
+
+let root: Logger = createRootLogger('info');
 let generation = 0;
 
 /** 进程启动时按配置重建根日志器；之前取到的模块日志器在下一次写日志时切到新的根。 */
 export function configureLogger(level: LogLevel): void {
-  root = pino({ level, base: undefined, timestamp: pino.stdTimeFunctions.isoTime });
+  root = createRootLogger(level);
   generation++;
 }
 
 /** 启动时「开始监听」一行固定按 INFO 输出，不受日志级别影响，运行入口在任何级别下都能读出随机端口。 */
 export function logListening(addr: string): void {
-  pino({ level: 'info', base: undefined, timestamp: pino.stdTimeFunctions.isoTime })
-    .child({ module: 'startup' })
-    .info({ addr }, '开始监听');
+  createRootLogger('info').child({ module: 'startup' }).info({ addr }, '开始监听');
 }
 
 type LogMethod = (fields: object, message: string) => void;
@@ -60,8 +72,10 @@ export class NestPinoLogger implements LoggerService {
     this.logger.debug({ context }, String(message));
   }
 
+  /** Nest 传来的 trace 是带消息的堆栈字符串，与 `err` 一样只留调用帧并脱敏。 */
   error(message: unknown, trace?: string, context?: string): void {
-    this.logger.error({ context, trace }, String(message));
+    const frames = typeof trace === 'string' ? stackFrames(trace) : undefined;
+    this.logger.error({ context, trace: frames }, redactText(String(message), 512));
   }
 
   warn(message: unknown, context?: string): void {
