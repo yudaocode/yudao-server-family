@@ -9,6 +9,9 @@
   时写库失败、这条丢失；没有租户时 tenant_id 为 0）
 - ApiErrorLogController、ApiErrorLogServiceImpl#updateApiErrorLogProcess（1_001_002_000、1_001_002_001；状态值不校验）
 - TenantVisitContextInterceptor（afterCompletion 换回用户自己的租户：访问日志记原租户，错误日志记访问的租户）
+- TenantSecurityWebFilter（忽略租户的 URL 只在没有租户编号时置 ignore）与 TenantIgnoreAspect（处理器返回后恢复）：
+  日志的租户取请求的租户编号，与路由是否忽略租户无关
+- 有意差异：参数配置的创建与修改不把 value 写进 API 日志（go/AGENTS.md 第 13 节）
 """
 
 import json
@@ -71,14 +74,15 @@ class AccessLogTest(unittest.TestCase):
         self.tenant = str(self.root["tenant_id"])
 
     def test_success_and_filter_level_401(self):
-        agent = ua_marker()
+        # 写入协程并行，主键顺序不等于请求顺序：两次请求各用一个 User-Agent 标记定位
+        agent, anonymous = ua_marker(), ua_marker()
         body = request("GET", PERMISSION_INFO + "?x=1&x=2&token=t&refresh_token=r",
                        headers={**bearer(root_token(), self.tenant), "User-Agent": agent})
         self.assertEqual(body["code"], 0)
         # 匿名请求被 Spring Security 拦下：过滤器直接写出 401，访问日志结果码 0、提示为空、没有处理器信息
-        self.assertEqual(request("GET", PERMISSION_INFO, headers={**tenant_headers(self.tenant), "User-Agent": agent}),
+        self.assertEqual(request("GET", PERMISSION_INFO, headers={**tenant_headers(self.tenant), "User-Agent": anonymous}),
                          UNAUTHORIZED)
-        rows = access_rows(agent, 2)
+        rows = access_rows(agent) + access_rows(anonymous)
         self.assertEqual(len(rows), 2, rows)
         for row in rows:
             row.pop("id")
@@ -106,14 +110,34 @@ class AccessLogTest(unittest.TestCase):
         self.assertEqual((row["result_code"], row["result_msg"], row["user_id"], row["operate_type"]),
                          (str(out["code"]), out["msg"], "0", "2"))
 
-    def test_tenant_ignore_route_writes_tenant_zero(self):
-        agent = ua_marker()
-        out = request("GET", "/admin-api/system/tenant/get-id-by-name?name=e2e-none-" + tag(),
-                      headers={**tenant_headers(self.tenant), "User-Agent": agent})
-        self.assertEqual(out, ok(None))
-        row = access_rows(agent)[0]
-        self.assertEqual((row["tenant_id"], row["operate_module"], row["operate_name"]),
-                         ("0", "管理后台 - 租户", "使用租户名，获得租户编号"))
+    def test_tenant_ignore_route_uses_request_tenant(self):
+        # 忽略租户的路由：带 tenant-id 记该租户；登录但不带记用户的租户；匿名且不带才是 0
+        other = str(create_tenant("e2e-apilog-ignore-" + tag()))
+        path = "/admin-api/system/tenant/get-id-by-name?name=e2e-none-" + tag()
+        cases = (
+            ({"tenant-id": other}, other),
+            ({"Authorization": "Bearer " + root_token()}, self.tenant),
+            ({}, "0"),
+        )
+        for headers, want in cases:
+            with self.subTest(headers=sorted(headers)):
+                agent = ua_marker()
+                self.assertEqual(request("GET", path, headers={**headers, "User-Agent": agent}), ok(None))
+                row = access_rows(agent)[0]
+                self.assertEqual((row["tenant_id"], row["operate_module"], row["operate_name"]),
+                                 (want, "管理后台 - 租户", "使用租户名，获得租户编号"))
+
+    def test_config_value_not_logged(self):
+        agent, marker = ua_marker(), "e2e-config-value-" + tag()
+        out = request("POST", "/admin-api/infra/config/create", headers={**bearer(root_token(), self.tenant), "User-Agent": agent},
+                      body={"category": "e2e", "name": "e2e", "key": "e2e.apilog." + tag(), "value": marker,
+                            "visible": False})
+        self.assertEqual(out["code"], 0, out)
+        params = json.loads(access_rows(agent)[0]["request_params"])
+        body = json.loads(params["body"])
+        self.assertNotIn("value", body)
+        self.assertEqual(body["visible"], False)
+        self.assertNotIn(marker, json.dumps(params))
 
     def test_request_params_truncated_and_overlong_column_dropped(self):
         agent = ua_marker()

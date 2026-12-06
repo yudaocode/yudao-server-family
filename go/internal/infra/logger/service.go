@@ -1,7 +1,7 @@
 // Package logger API 访问日志与 API 错误日志，对应 Java ApiAccessLogServiceImpl、ApiErrorLogServiceImpl 与两个管理端控制器。
 //
 // 两张表的实体继承 BaseDO、没有 @TenantIgnore：读写都按租户。写入时的租户由 web 包按 Java 的租户上下文算好
-// （没有租户或忽略租户时为 0）。
+// （请求有租户编号时为该租户，与路由是否忽略租户无关；没有租户时为 0）。
 package logger
 
 import (
@@ -19,12 +19,6 @@ import (
 	"yudao-server-family/go/internal/infra/model"
 )
 
-// 服务层截断的长度（ApiAccessLogDO、ApiErrorLogDO 的常量）。
-const (
-	requestParamsMaxLength = 8000
-	resultMsgMaxLength     = 512
-)
-
 // Service API 日志服务，同时实现 apilog.Writer。
 type Service struct {
 	db *gorm.DB
@@ -37,31 +31,27 @@ func NewService(gdb *gorm.DB) *Service {
 
 var _ apilog.Writer = (*Service)(nil)
 
-// CreateAccessLog ApiAccessLogServiceImpl#createApiAccessLog：request_params 截到 8000、result_msg 截到 512，其它列
-// 不截断（超出列宽时写库失败、这条丢失，与 Java 一致）。creator、updater 不写（Java 在 Spring Security 外层提交，
-// 登录用户已清空）。
+// CreateAccessLog ApiAccessLogServiceImpl#createApiAccessLog：request_params 截到 8000、result_msg 截到 512 已在入队前
+// 完成（apilog.Dispatcher），其它列不截断（超出列宽时写库失败、这条丢失，与 Java 一致）。creator、updater 不写
+// （Java 在 Spring Security 外层提交，登录用户已清空）。
 func (s *Service) CreateAccessLog(ctx context.Context, log apilog.AccessLog) error {
-	resultMsg := apilog.MaxLength(log.ResultMsg, resultMsgMaxLength)
+	resultMsg := log.ResultMsg
 	row := model.APIAccessLog{
 		TraceID: log.TraceID, UserID: log.UserID, UserType: log.UserType, ApplicationName: log.ApplicationName,
 		RequestMethod: log.RequestMethod, RequestURL: log.RequestURL, UserIP: log.UserIP, UserAgent: log.UserAgent,
 		OperateModule: log.OperateModule, OperateName: log.OperateName, OperateType: log.OperateType,
 		BeginTime: log.BeginTime, EndTime: log.EndTime, Duration: log.Duration,
-		ResultCode: log.ResultCode, ResultMsg: &resultMsg, TenantID: log.TenantID,
-	}
-	if log.RequestParams != nil {
-		params := apilog.MaxLength(*log.RequestParams, requestParamsMaxLength)
-		row.RequestParams = &params
+		ResultCode: log.ResultCode, ResultMsg: &resultMsg, RequestParams: log.RequestParams, TenantID: log.TenantID,
 	}
 	return db.InsertRow(s.db.WithContext(ctx), model.TableAPIAccessLog, &row, nil)
 }
 
-// CreateErrorLog ApiErrorLogServiceImpl#createApiErrorLog：处理状态为未处理，request_params 截到 8000。
+// CreateErrorLog ApiErrorLogServiceImpl#createApiErrorLog：处理状态为未处理（request_params 已在入队前截到 8000）。
 func (s *Service) CreateErrorLog(ctx context.Context, log apilog.ErrorLog) error {
 	row := model.APIErrorLog{
 		TraceID: log.TraceID, UserID: log.UserID, UserType: log.UserType, ApplicationName: log.ApplicationName,
 		RequestMethod: log.RequestMethod, RequestURL: log.RequestURL,
-		RequestParams: apilog.MaxLength(log.RequestParams, requestParamsMaxLength),
+		RequestParams: log.RequestParams,
 		UserIP:        log.UserIP, UserAgent: log.UserAgent, ExceptionTime: log.ExceptionTime,
 		ExceptionName: log.ExceptionName, ExceptionMessage: log.ExceptionMessage,
 		ExceptionRootCauseMessage: log.ExceptionRootCauseMessage, ExceptionStackTrace: log.ExceptionStackTrace,

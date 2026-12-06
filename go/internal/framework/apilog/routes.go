@@ -21,9 +21,22 @@ type Route struct {
 	SanitizeKeys []string
 }
 
-// LookupRoute 按 HTTP 方法与 Gin 路由模式（含 /admin-api 前缀，`:参数` 与 `*参数`）查 Java 路由的元数据。
+// familySanitizeKeys 在 Java 注解之外有意多删的键（go/AGENTS.md 第 13 节）：参数配置的创建与修改不把配置值写进
+// API 日志。配置值可能是不可见配置（visible=false）里的凭据，而能看 API 日志的权限与参数配置的权限相互独立；
+// Java 这两个接口没有 @ApiAccessLog(sanitizeKeys)，会原样记下 value。
+var familySanitizeKeys = map[string][]string{
+	"POST /admin-api/infra/config/create": {"value"},
+	"PUT /admin-api/infra/config/update":  {"value"},
+}
+
+// LookupRoute 按 HTTP 方法与 Gin 路由模式（含 /admin-api 前缀，`:参数` 与 `*参数`）查 Java 路由的元数据，
+// 并合入 familySanitizeKeys。
 func LookupRoute(method, ginPattern string) (Route, bool) {
-	route, ok := javaRoutes[method+" "+SpringPattern(ginPattern)]
+	key := method + " " + SpringPattern(ginPattern)
+	route, ok := javaRoutes[key]
+	if extra := familySanitizeKeys[key]; ok && len(extra) > 0 {
+		route.SanitizeKeys = append(append([]string(nil), route.SanitizeKeys...), extra...)
+	}
 	return route, ok
 }
 

@@ -197,6 +197,14 @@ class FileConfigTest(unittest.TestCase):
         self.assertEqual(config_call("GET", "/get", id=other), ok(None))
         self.assertEqual(config_call("DELETE", "/delete-list", ids=""), SYSTEM_ERROR)
 
+    def test_create_with_explicit_id(self):
+        # FileConfigConvert 同名映射 id：照用请求里的编号，主键冲突按系统异常
+        explicit = int(run_sql("SELECT COALESCE(MAX(id), 0) FROM infra_file_config;")[-1][0]) + 1000 + int(tag(), 16) % 1000
+        payload = {"name": "e2e 指定编号 " + tag(), "storage": 1, "config": {"domain": "http://a.example"}, "id": explicit}
+        self.assertEqual(config_call("POST", "/create", payload), ok(explicit))
+        self.assertEqual(config_call("GET", "/get", id=explicit)["data"]["name"], payload["name"])
+        self.assertEqual(config_call("POST", "/create", payload), SYSTEM_ERROR)
+
     def test_update_master_is_exclusive(self):
         try:
             self.assertEqual(config_call("PUT", "/update-master", id=999_999_999), CONFIG_NOT_EXISTS)

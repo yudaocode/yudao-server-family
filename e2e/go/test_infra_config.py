@@ -121,6 +121,18 @@ class ConfigCrudTest(unittest.TestCase):
         self.assertEqual(self.call("PUT", "/update", body(key, id=first, value="v3")), ok(True))
         self.assertEqual(self.call("GET", "/get", id=first)["data"]["value"], "v3")
 
+    def test_create_with_explicit_id(self):
+        # ConfigConvert 同名映射 id，MyBatis-Plus 自增主键非 null 时写入该列：照用请求里的编号，主键冲突按系统异常
+        explicit = int(run_sql("SELECT COALESCE(MAX(id), 0) FROM infra_config;")[-1][0]) + 1000 + int(tag(), 16) % 1000
+        key = "e2e.explicit." + tag()
+        self.assertEqual(self.call("POST", "/create", body(key, id=explicit)), ok(explicit))
+        self.assertEqual(self.call("GET", "/get", id=explicit)["data"]["key"], key)
+        self.assertEqual(self.call("POST", "/create", body("e2e.explicit." + tag(), id=explicit)),
+                         {"code": 500, "msg": "系统异常", "data": None})
+        # id 为 0 与不带一样自增
+        zero = self.call("POST", "/create", body("e2e.explicit." + tag(), id=0))["data"]
+        self.assertGreater(zero, explicit)
+
     def test_field_validation(self):
         key = "e2e.config." + tag()
         cases = (

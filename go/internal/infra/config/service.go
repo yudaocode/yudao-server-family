@@ -38,13 +38,14 @@ func firstOf(q *gorm.DB) (*model.Config, error) {
 	return &rows[0], nil
 }
 
-// CreateConfig ConfigServiceImpl#createConfig：新建的配置固定为自定义类型。
+// CreateConfig ConfigServiceImpl#createConfig：新建的配置固定为自定义类型。请求里带 id 时照写（ConfigConvert 同名映射，
+// MyBatis-Plus 自增主键非 null 时写入该列；主键冲突按系统异常），不带或为 0 时自增。
 func (s *Service) CreateConfig(ctx context.Context, operator *int64, req *ConfigSaveReqVO) (int64, error) {
 	if err := s.validateConfigKeyUnique(ctx, nil, *req.Key); err != nil {
 		return 0, err
 	}
 	row := &model.Config{
-		Category: *req.Category, Type: enums.ConfigTypeCustom, Name: *req.Name, ConfigKey: *req.Key,
+		ID: explicitID(req.ID), Category: *req.Category, Type: enums.ConfigTypeCustom, Name: *req.Name, ConfigKey: *req.Key,
 		Value: *req.Value, Visible: db.Bit(*req.Visible), Remark: req.Remark,
 	}
 	if err := db.InsertRow(s.db.WithContext(ctx), model.TableConfig, row, operator); err != nil {
@@ -163,4 +164,12 @@ func (s *Service) validateConfigKeyUnique(ctx context.Context, id *int64, key st
 		return exception.New(enums.ConfigKeyDuplicate)
 	}
 	return nil
+}
+
+// explicitID 请求里的 id：null 时为 0，由数据库自增（MySQL 对 0 同样自增）。
+func explicitID(id *int64) int64 {
+	if id == nil {
+		return 0
+	}
+	return *id
 }

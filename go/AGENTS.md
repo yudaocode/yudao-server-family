@@ -195,8 +195,8 @@ internal/system/permission/
   - 只记 `/admin-api`、`/app-api`。进入时取参数表（查询串与表单、multipart 文本字段，多值逗号连接，遍历顺序按 Java HashMap）和请求体，结束后写访问日志。`request_params` 是 `{"query":"<JSON 字符串>","body":"<JSON 字符串>"}`，没有参数时为 null；错误日志的 query 是 JSON 对象、没有参数时为 `{}`。默认 16 个敏感键（`apilog.DefaultSanitizeKeys`）与 `@ApiAccessLog(sanitizeKeys)` 在 query 只删顶层、在 body 递归删除。body 按 Jackson 2.21.4 的规则解析再紧凑输出（`apilog.SanitizeJSON`，用例来自 Jackson 实跑）。
   - 结果码：经统一响应写出的（`web.Success`、`web.Fail`：处理器、拦截器、checkMultipart、404、405）记真实的 code 与 msg；过滤器阶段直接写出的（`web.failFilter`：令牌校验、401、TenantSecurityWebFilter 的 403/400/租户无效）记 0 与空串；下载等不经 CommonResult 的响应记 0。
   - 处理器信息：`Guard` 在 multipart 检查之后、切换租户之前（ApiAccessLogInterceptor 先于 TenantVisitContextInterceptor）登记路由，`operate_module`、`operate_name`、`@ApiAccessLog` 取自 `apilog/routes_gen.go`（由 `gen_routes.go` 从 Java 的 system、infra 控制器生成，`internal/app` 的测试要求每条已登记路由都在表里）；过滤器阶段失败、404、405、multipart 失败没有处理器信息，三列为 NULL 与默认 0。`enable=false` 不记访问日志，`requestEnable=false` 不记 `request_params`（错误日志照记）。
-  - 用户：令牌认证成功才有用户编号，匿名为 0，用户类型按路径前缀。租户：忽略租户的路由或没有租户时为 0；访问日志在切换租户换回之后写，记用户自己的租户；错误日志在异常处理时写，记访问的租户。访问日志不写 creator，错误日志写当时的登录用户。
-  - 错误日志只在系统异常时写（`web.Fail`、`web.failFilter` 收到非业务错误，以及 panic），业务异常与参数错误不写。服务层把 `request_params` 截到 8000、`result_msg` 截到 512（UTF-16 码元，`apilog.MaxLength`），其它列不截断，超出列宽时写库失败、这条丢失，与 Java 一致。
+  - 用户：令牌认证成功才有用户编号，匿名为 0，用户类型按路径前缀。租户：取请求的租户编号（`tenant-id`，登录未带时为用户的租户），与路由是否忽略租户无关，都没有时为 0（Java TenantSecurityWebFilter 只在忽略租户的 URL 且没有租户编号时置 ignore，@TenantIgnore 切面在处理器返回后恢复；业务查询照常按路由忽略租户）；访问日志在切换租户换回之后写，记用户自己的租户；错误日志在异常处理时写，记访问的租户。访问日志不写 creator，错误日志写当时的登录用户。
+  - 错误日志只在系统异常时写（`web.Fail`、`web.failFilter` 收到非业务错误，以及 panic），业务异常与参数错误不写。`request_params` 截到 8000、`result_msg` 截到 512（UTF-16 码元，`apilog.MaxLength`，Java 在服务层截断），Go 在入队前完成（`Dispatcher.SubmitAccess`、`SubmitError`），排队的记录不持有完整请求体；其它列不截断，超出列宽时写库失败、这条丢失，与 Java 一致，入队前只保留到刚好超出列宽（varchar 多一个字符、text 多出不到一个字符），排队记录的大小有上限而落库结果不变。
   - 写入在请求之外：`apilog.Dispatcher` 8 个协程、队列 10000，满了丢弃并记警告；停止服务时等队列写完（最多 10 秒）再关库。写入失败只记 ERROR 日志。
   - 管理端：`/infra/api-access-log/get`、`/page`，`/infra/api-error-log/get`、`/page`、`/update-status`（只有未处理的能改，状态值不校验）。两张表按租户读写。清理任务随调度阶段实现，导出随 Excel 阶段。
 - **代码生成**：用标准库 `text/template`，模板经 `embed.FS` 内嵌，开启 `missingkey=error`，Vue 模板使用独立的分隔符。先迁一套现有 CRUD，验证生成的 Go 能编译、SQL 输出正确、Vue 通过类型检查。
@@ -233,7 +233,7 @@ e2e/go/run.sh --keep-logs --server-env YUDAO_DATABASE_MAX_OPEN_CONNS=1          
 
 - 四条 E2E 是独立的验收，各自新建并删除容器，改动认证、验证码、配置或运行入口时都要跑；改动事务、加锁或事务里的查询时必须跑单连接池这一条。关闭验证码时验证码接口照常验收，只有登录不再校验票据（同一票据可重复登录）。`--log-level` 只接受 debug/info/warn/error，跑完检查三个实例的日志里除「开始监听」外没有低于该级别的记录。`--server-env` 只接受 `YUDAO_` 开头、非连接串、非 `YUDAO_CAPTCHA_TYPE`/`YUDAO_LOG_LEVEL` 的项，值可含空格、不能含换行，按行传给用例（`E2E_SERVER_ENV`），`test_runner_env.py` 自检。
 - `e2e/go/run.sh --help` 说明全部选项。它现场构建服务，在 `desktop-linux` context 新建本轮专用的 `mysql:8.4` 与 `redis:7-alpine`（随机库名、账号、密码，只绑 127.0.0.1 随机端口，根 `sql/mysql/ruoyi-vue-pro.sql` 只读挂载初始化），在同一份库与 Redis 上起三个实例（blockPuzzle 主实例、clickWord、pictureWord），用 Python 标准库跑 `e2e/go/test_*.py`，结束后只删除本轮标签的两个容器。日志在 `e2e/go/target/runs/<run-id>/`。
-- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、表单与 multipart 请求体超限、multipart 部件 `Content-Disposition` 不合法与媒体类型大小写、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌（包括已停用时再次停用）、创建租户配额不足整体回滚且不留角色与成功日志、套餐换菜单传播到租户角色、套餐缩减与角色菜单分配并发、租户换套餐与原套餐改菜单并发（另一个 MySQL 会话持锁），部门、岗位、字典、菜单与角色菜单的增删改查，部门、岗位、用户岗位、操作日志的两租户隔离，集合 null 成员、`ids=` 空集合、`@RequestParam` 类型错误文案、`@URL`、不校验的角色分页）、`test_infra_config.py`（P1-B 参数配置：增删改查、key 唯一、系统内置不可删、不可见配置不返回值、同 key 多行时读取报错而查重取第一行、单字段校验、无权限与各租户共享）、`test_infra_apilog.py`（P1-B API 日志：写入的列、统一响应与过滤器的结果码、请求体脱敏与浮点格式、忽略租户与切换租户、request_params 截断与超列宽丢弃、系统异常的错误日志、管理端查询与处理状态、两租户隔离）、`test_infra_file.py`（P1-B 文件，只验收 DB 与 LOCAL：配置的 `@class` 与字段顺序、单字段校验、主配置切换与删除保护、主配置多行时上传报错、测试上传，上传的类型白名单与按摘要命名、补扩展名、同路径取最新内容，下载的 inline、attachment、CSP sandbox 与 nosniff 响应头，中文与 `+` 文件名，404 空响应体与路径校验，前端直传登记的类型一致与去查询串，删除同时删存储内容，LOCAL 落盘与删除，无权限与两表忽略租户；S3 只断言文件读写为系统异常）。文件模块的 Java 对照在单元测试：`internal/infra/file`（`TestJavaProbe`、`TestUploadAndAttachmentMatchJava` 约 35 秒）与 `file/filetype`。
+- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、表单与 multipart 请求体超限、multipart 部件 `Content-Disposition` 不合法与媒体类型大小写、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌（包括已停用时再次停用）、创建租户配额不足整体回滚且不留角色与成功日志、套餐换菜单传播到租户角色、套餐缩减与角色菜单分配并发、租户换套餐与原套餐改菜单并发（另一个 MySQL 会话持锁），部门、岗位、字典、菜单与角色菜单的增删改查，部门、岗位、用户岗位、操作日志的两租户隔离，集合 null 成员、`ids=` 空集合、`@RequestParam` 类型错误文案、`@URL`、不校验的角色分页）、`test_infra_config.py`（P1-B 参数配置：增删改查、key 唯一、系统内置不可删、不可见配置不返回值、同 key 多行时读取报错而查重取第一行、请求里的 id 照写与主键冲突、单字段校验、无权限与各租户共享）、`test_infra_apilog.py`（P1-B API 日志：写入的列、统一响应与过滤器的结果码、请求体脱敏与浮点格式、参数配置写入不记 value、忽略租户的路由按请求租户归属（带头、登录未带、匿名未带）与切换租户、request_params 截断与超列宽丢弃、系统异常的错误日志、管理端查询与处理状态、两租户隔离）、`test_infra_file.py`（P1-B 文件，只验收 DB 与 LOCAL：配置的 `@class` 与字段顺序、单字段校验、请求里的 id 照写、主配置切换与删除保护、主配置多行时上传报错、测试上传，上传的类型白名单与按摘要命名、补扩展名、同路径取最新内容，下载的 inline、attachment、CSP sandbox 与 nosniff 响应头，中文与 `+` 文件名，404 空响应体与路径校验，前端直传登记的类型一致与去查询串，删除同时删存储内容，LOCAL 落盘与删除，无权限与两表忽略租户；S3 只断言文件读写为系统异常）。文件模块的 Java 对照在单元测试：`internal/infra/file`（`TestJavaProbe`、`TestUploadAndAttachmentMatchJava` 约 35 秒）与 `file/filetype`。
 
 ## 12. 待定事项
 
@@ -272,6 +272,7 @@ P1-A（System 管理端第一组）的差异：
 - 用户导出、导入模板与导入（Excel）未实现，排在 Excel 阶段。
 - 操作日志写库前按列宽截断：`action`、`extra` 2000 个字符，`request_url` 255，`user_ip` 50，`user_agent` 512。Java `LogRecordServiceImpl` 不截断，超长时异步写库失败、这条日志丢失（业务结果不受影响）。
 - 管理接口写入前的查重（第 6 节）在库里已有多条命中时 Go 取第一行继续，Java `selectOne` 抛 `TooManyResultsException` 返回系统异常。登录取用户、公开接口取租户、按 key 读取参数配置值与 Java 一样报错。应用层查重不排除并发写入或直接写库留下的重复（这些列没有唯一索引）。
+- 创建接口请求体里的 `id`：Java 经 `BeanUtils.toBean` 或 MapStruct 同名映射带进实体，MyBatis-Plus 自增主键非 null 时写入该列（主键冲突按系统异常）。参数配置与文件配置已照写（E2E 覆盖）；P1-A 的部门、岗位、字典类型与数据、菜单、角色、用户、租户、套餐的创建按源码同样会带上，Go 目前忽略、一律自增，尚未实跑核对，排在后续修订。
 - 角色菜单分配、创建与修改租户、修改套餐之间加锁并用 `READ_COMMITTED`（第 7 节），并发时不会留下套餐之外的角色菜单；Java 用默认隔离级别、不加锁，并发下可能留下。单次请求的结果相同。
 - 集合字段的 null 成员（第 4 节）：套餐 `menuIds`、角色 `dataScopeDeptIds`、租户 `websites` 含 null 时 Go 按系统异常拒绝、不写库；Java 把 null 写进库（两个 JSON 列之后读到 `[null]`，`websites` 逗号文本里是 `null`）。其余字段与 Java 的结果一致。
 - `Set<Long>` 输出与写入顺序不模拟 `HashMap` 同一个桶第 9 个元素时的提前扩容和树化（第 4 节），只有大量编号对容量同余时与 Java 不同，影响 JSON 数组顺序和套餐菜单是否「变化」的判断。
@@ -279,10 +280,11 @@ P1-A（System 管理端第一组）的差异：
 P1-B（参数配置、API 日志）的差异：
 
 - API 日志写入用有界队列（8 个协程、10000 条），满了丢弃；Java 用 Spring 默认的异步线程池（8 个核心线程、无界队列）。停止服务时最多等 10 秒写完队列。
-- 错误日志的异常列没有 Java 的异常类与栈元素（第 9 节）：`exception_name` 是 Go 错误或 panic 值的类型，`exception_message`、`exception_root_cause_message` 是「类型简称: 文本」（根因取 `errors.Unwrap` 链），`exception_stack_trace` 是 Go 调用栈（截到 3000 个字符），类名、文件、方法、行号取调用 `web.Fail`（或发生 panic）的业务函数，不是错误产生的位置。前端只展示这些字段。
+- 错误日志的异常列没有 Java 的异常类与栈元素（第 9 节）：`exception_name` 是 Go 错误或 panic 值的类型，`exception_message`、`exception_root_cause_message` 是「类型简称: 文本」（根因取 `errors.Unwrap` 链；非 error 的 panic 值同样用类型简称），`exception_stack_trace` 是 Go 调用栈（截到 3000 个字符），类名、文件、方法、行号取调用 `web.Fail`（或发生 panic）的业务函数，不是错误产生的位置。前端只展示这些字段。
 - 访问日志的参数表遍历顺序按 Java `HashMap` 计算，不模拟同一个桶超过 8 个键时的树化；表单与 multipart 字段名的首次出现顺序按 Go 解析得到，查询串的拆分规则按 Go `url.ParseQuery`（第 4 节）。
-- 请求体里的浮点数按 Java `Double.toString` 的格式输出最短的十进制；JDK 17 的 `FloatingDecimal` 个别值不是最短（如 `1e23` 输出 `9.999999999999999E22`），这些值与 Java 不同。请求体里的非法 UTF-8 逐字节替换为 U+FFFD，Java 解码器对截断的多字节序列可能只替换一次。
+- 请求体里的浮点数按 Java `Double.toString` 的格式输出最短的十进制；JDK 17 的 `FloatingDecimal` 个别值不是最短（如 `1e23` 输出 `9.999999999999999E22`），这些值与 Java 不同（`apilog` 的 `TestJavaDoubleStringKnownDifference` 断言 Go 现状）。请求体里的非法 UTF-8 逐字节替换为 U+FFFD，Java 解码器对截断的多字节序列可能只替换一次。
 - JSON 请求体超过 32 MiB 时不缓存，访问日志与错误日志里 body 为 null；Java 不限大小，照常解析。
+- 有意差异：参数配置的创建与修改（`/infra/config/create`、`/update`）的 API 日志在请求参数里再删除 `value`（`apilog.familySanitizeKeys`），访问日志与错误日志都不记配置值。Java 这两个接口没有 `@ApiAccessLog(sanitizeKeys)`，会记下不可见配置的值，而查看 API 日志与管理参数配置是两组独立的权限。其余列与元数据照常。
 - 没有 OpenTelemetry：`trace_id` 恒为空串，与 Java 未挂探针时一致。`response_body` 恒为 NULL（基线没有路由开启 `responseEnable`）。
 
 P1-B 文件（第 9 节）的差异：

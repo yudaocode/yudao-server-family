@@ -143,7 +143,8 @@ func TestAccessLogResultCodes(t *testing.T) {
 	}
 }
 
-// TestAccessLogUserAndTenant 匿名用户编号 0、类型按前缀；忽略租户写 0；切换租户时访问日志记用户自己的租户、错误日志记访问的租户。
+// TestAccessLogUserAndTenant 匿名用户编号 0、类型按前缀；忽略租户的路由按请求的租户写（带 tenant-id 记该租户，登录未带
+// 记用户的租户，都没有记 0）；切换租户时访问日志记用户自己的租户、错误日志记访问的租户。
 func TestAccessLogUserAndTenant(t *testing.T) {
 	logs := collectLogs(t, func(router *gin.Engine) {
 		serve(router, "GET", "/admin-api/system/tenant/simple-list", map[string]string{"tenant-id": "5"})
@@ -159,8 +160,23 @@ func TestAccessLogUserAndTenant(t *testing.T) {
 		byURL[log.RequestURL] = log
 	}
 	anonymous := byURL["/admin-api/system/tenant/simple-list"]
-	if anonymous.UserID != 0 || anonymous.UserType != security.UserTypeAdmin || anonymous.TenantID != 0 {
-		t.Errorf("忽略租户的匿名请求: %+v", anonymous)
+	if anonymous.UserID != 0 || anonymous.UserType != security.UserTypeAdmin || anonymous.TenantID != 5 {
+		t.Errorf("忽略租户、带 tenant-id 的匿名请求: %+v", anonymous)
+	}
+	for _, item := range []struct {
+		name    string
+		headers map[string]string
+		tenant  int64
+	}{
+		{"忽略租户、匿名、没有 tenant-id", nil, 0},
+		{"忽略租户、登录、没有 tenant-id", map[string]string{"Authorization": "Bearer admin"}, 1},
+	} {
+		got := collectLogs(t, func(router *gin.Engine) {
+			serve(router, "GET", "/admin-api/system/tenant/simple-list", item.headers)
+		})
+		if len(got.access) != 1 || len(got.errors) != 1 || got.access[0].TenantID != item.tenant || got.errors[0].TenantID != item.tenant {
+			t.Errorf("%s: 访问日志 %+v 错误日志 %+v", item.name, got.access, got.errors)
+		}
 	}
 	visited := byURL["/admin-api/system/user/update"]
 	if visited.UserID != 1 || visited.TenantID != 1 || visited.ResultCode != 500 {
@@ -169,7 +185,7 @@ func TestAccessLogUserAndTenant(t *testing.T) {
 	for _, log := range logs.errors {
 		switch log.RequestURL {
 		case "/admin-api/system/tenant/simple-list":
-			if log.TenantID != 0 || log.Operator != nil || log.ExceptionName != "string" || log.ExceptionMessage != "string: boom" {
+			if log.TenantID != 5 || log.Operator != nil || log.ExceptionName != "string" || log.ExceptionMessage != "string: boom" {
 				t.Errorf("panic 错误日志: %+v", log)
 			}
 		case "/admin-api/system/user/update":

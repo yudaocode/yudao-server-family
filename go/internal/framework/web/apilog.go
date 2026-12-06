@@ -116,10 +116,11 @@ func userIDAndType(c *gin.Context) (int64, int) {
 	return 0, userType
 }
 
-// logTenantID 写日志时的租户：忽略租户（TenantContextHolder ignore，MyBatis 租户插件不追加 tenant_id）或没有租户
-// 时为 0（列默认值）。
-func logTenantID(context *tenantContext, tenantID *int64) int64 {
-	if context.ignore || tenantID == nil {
+// logTenantID 写日志时的租户，与业务查询是否忽略租户无关：Java TenantSecurityWebFilter 只在忽略租户的 URL 且没有
+// 租户编号时持久置 ignore（这时租户也为空），@TenantIgnore 切面在处理器返回后恢复原状态，所以写访问日志（过滤器
+// 返回时）与错误日志（异常处理器）时，有租户编号就按它写，没有时为 0（列默认值，ApiAccessLogServiceImpl 忽略租户插入）。
+func logTenantID(tenantID *int64) int64 {
+	if tenantID == nil {
 		return 0
 	}
 	return *tenantID
@@ -165,7 +166,7 @@ func submitAccessLog(c *gin.Context, state *apiLogState, begin time.Time, params
 	if state.userTenant != nil {
 		tenantID = state.userTenant
 	}
-	log.TenantID = logTenantID(context, tenantID)
+	log.TenantID = logTenantID(tenantID)
 	state.config.Dispatcher.SubmitAccess(log)
 }
 
@@ -199,7 +200,7 @@ func submitErrorLog(c *gin.Context, exception apilog.Exception) {
 		ExceptionRootCauseMessage: exception.RootCauseMessage, ExceptionStackTrace: exception.StackTrace,
 		ExceptionClassName: exception.ClassName, ExceptionFileName: exception.FileName,
 		ExceptionMethodName: exception.MethodName, ExceptionLineNumber: exception.LineNumber,
-		Operator: Operator(c), TenantID: logTenantID(context, context.tenantID),
+		Operator: Operator(c), TenantID: logTenantID(context.tenantID),
 	}
 	state.config.Dispatcher.SubmitError(log)
 }

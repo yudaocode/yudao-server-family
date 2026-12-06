@@ -53,7 +53,7 @@ func PanicException(recovered any) Exception {
 	pcs := make([]uintptr, 64)
 	n := runtime.Callers(2, pcs)
 	message := fmt.Sprint(recovered)
-	root := typeName(recovered) + ": " + message
+	root := simpleName(typeName(recovered)) + ": " + message
 	if err, ok := recovered.(error); ok {
 		message = err.Error()
 		root = rootCause(err)

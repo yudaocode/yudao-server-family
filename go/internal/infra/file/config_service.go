@@ -46,6 +46,7 @@ func configQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
 }
 
 // CreateFileConfig FileConfigServiceImpl#createFileConfig：config 按 storage 的配置类解析并校验，新建的不是主配置。
+// 请求里带 id 时照写（FileConfigConvert 同名映射；主键冲突按系统异常），不带或为 0 时自增。
 func (s *ConfigService) CreateFileConfig(ctx context.Context, operator *int64, req *FileConfigSaveReqVO) (int64, error) {
 	config, err := parseClientConfig(int(*req.Storage), req.Config)
 	if err != nil {
@@ -55,7 +56,11 @@ func (s *ConfigService) CreateFileConfig(ctx context.Context, operator *int64, r
 	if err != nil {
 		return 0, err
 	}
-	row := &model.FileConfig{Name: *req.Name, Storage: int(*req.Storage), Remark: req.Remark, Master: false, Config: string(text)}
+	var id int64
+	if req.ID != nil {
+		id = *req.ID
+	}
+	row := &model.FileConfig{ID: id, Name: *req.Name, Storage: int(*req.Storage), Remark: req.Remark, Master: false, Config: string(text)}
 	if err := db.InsertRow(s.db.WithContext(ctx), model.TableFileConfig, row, operator); err != nil {
 		return 0, err
 	}

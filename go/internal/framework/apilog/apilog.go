@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // ApplicationName spring.application.name。
@@ -35,7 +36,7 @@ type AccessLog struct {
 	Duration      int
 	ResultCode    int
 	ResultMsg     string
-	// TenantID 写入时的租户：没有租户上下文或忽略租户时为 0（列默认值）。
+	// TenantID 写入时的租户：请求的租户编号（与路由是否忽略租户无关），没有时为 0（列默认值）。
 	TenantID int64
 }
 
@@ -64,7 +65,7 @@ type ErrorLog struct {
 	TenantID int64
 }
 
-// Writer 写入日志，由 infra 的 API 日志服务实现。
+// Writer 写入日志，由 infra 的 API 日志服务实现。收到的记录已在入队前按服务层规则截断（bounded），原样写入。
 type Writer interface {
 	CreateAccessLog(ctx context.Context, log AccessLog) error
 	CreateErrorLog(ctx context.Context, log ErrorLog) error
@@ -123,8 +124,83 @@ func (d *Dispatcher) submit(kind, url string, task func(context.Context)) {
 	}
 }
 
-// SubmitAccess 异步写访问日志（ApiAccessLogCommonApi#createApiAccessLogAsync）。
+// 服务层截断的长度（ApiAccessLogDO、ApiErrorLogDO 的 REQUEST_PARAMS_MAX_LENGTH、RESULT_MSG_MAX_LENGTH），按 UTF-16 码元。
+const (
+	RequestParamsMaxLength = 8000
+	ResultMsgMaxLength     = 512
+)
+
+// 不截断的列的宽度（varchar 按字符，text 按字节）。超出时写库失败、这条丢失（与 Java 一致）；入队前只保留到
+// 「刚好超出」，不改变落库结果，又让排队的记录不持有请求头里的大段原文。
+const (
+	requestMethodWidth = 16
+	requestURLWidth    = 255
+	userIPWidth        = 50
+	userAgentWidth     = 512
+	exceptionNameWidth = 128
+	locationWidth      = 512
+	textColumnBytes    = 65535
+)
+
+// bounded 入队前完成 ApiAccessLogServiceImpl#createApiAccessLog 的截断（request_params 8000、result_msg 512），
+// 其余列只保留到超出列宽，排队的记录大小有上限。
+func (log AccessLog) bounded() AccessLog {
+	if log.RequestParams != nil {
+		params := MaxLength(*log.RequestParams, RequestParamsMaxLength)
+		log.RequestParams = &params
+	}
+	log.ResultMsg = MaxLength(log.ResultMsg, ResultMsgMaxLength)
+	log.RequestMethod = overflowChars(log.RequestMethod, requestMethodWidth)
+	log.RequestURL = overflowChars(log.RequestURL, requestURLWidth)
+	log.UserIP = overflowChars(log.UserIP, userIPWidth)
+	log.UserAgent = overflowChars(log.UserAgent, userAgentWidth)
+	return log
+}
+
+// bounded 入队前完成 ApiErrorLogServiceImpl#createApiErrorLog 的截断（request_params 8000），其余列只保留到超出列宽。
+// 栈已在生成时截到 3000 个字符。
+func (log ErrorLog) bounded() ErrorLog {
+	log.RequestParams = MaxLength(log.RequestParams, RequestParamsMaxLength)
+	log.RequestMethod = overflowChars(log.RequestMethod, requestMethodWidth)
+	log.RequestURL = overflowChars(log.RequestURL, requestURLWidth)
+	log.UserIP = overflowChars(log.UserIP, userIPWidth)
+	log.UserAgent = overflowChars(log.UserAgent, userAgentWidth)
+	log.ExceptionName = overflowChars(log.ExceptionName, exceptionNameWidth)
+	log.ExceptionClassName = overflowChars(log.ExceptionClassName, locationWidth)
+	log.ExceptionFileName = overflowChars(log.ExceptionFileName, locationWidth)
+	log.ExceptionMethodName = overflowChars(log.ExceptionMethodName, locationWidth)
+	log.ExceptionMessage = overflowBytes(log.ExceptionMessage, textColumnBytes)
+	log.ExceptionRootCauseMessage = overflowBytes(log.ExceptionRootCauseMessage, textColumnBytes)
+	return log
+}
+
+// overflowChars 超过 width 个字符（MySQL varchar 按字符计）时只留前 width+1 个，仍然超宽。
+func overflowChars(text string, width int) string {
+	count := 0
+	for i := range text {
+		if count == width+1 {
+			return text[:i]
+		}
+		count++
+	}
+	return text
+}
+
+// overflowBytes 超过 limit 字节（MySQL text）时只留到刚超过 limit 的完整字符，仍然超长。
+func overflowBytes(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	end := limit + 1
+	for end < len(text) && !utf8.RuneStart(text[end]) {
+		end++
+	}
+	return text[:end]
+}
+
+// SubmitAccess 异步写访问日志（ApiAccessLogCommonApi#createApiAccessLogAsync）：入队的是已截断的记录。
 func (d *Dispatcher) SubmitAccess(log AccessLog) {
+	log = log.bounded()
 	d.submit("access", log.RequestURL, func(ctx context.Context) {
 		if err := d.writer.CreateAccessLog(ctx, log); err != nil {
 			slog.Error("写入 API 访问日志失败", "method", log.RequestMethod, "url", log.RequestURL, "error", err)
@@ -132,8 +208,9 @@ func (d *Dispatcher) SubmitAccess(log AccessLog) {
 	})
 }
 
-// SubmitError 异步写错误日志（ApiErrorLogCommonApi#createApiErrorLogAsync）。
+// SubmitError 异步写错误日志（ApiErrorLogCommonApi#createApiErrorLogAsync）：入队的是已截断的记录。
 func (d *Dispatcher) SubmitError(log ErrorLog) {
+	log = log.bounded()
 	d.submit("error", log.RequestURL, func(ctx context.Context) {
 		if err := d.writer.CreateErrorLog(ctx, log); err != nil {
 			slog.Error("写入 API 错误日志失败", "method", log.RequestMethod, "url", log.RequestURL, "error", err)

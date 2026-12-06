@@ -11,7 +11,7 @@ import (
 )
 
 // 本文件按 Jackson 2.21.4 的默认配置（固定 Java 的 Spring ObjectMapper 没有改动解析与输出特性）解析 JSON 成树、
-// 删除敏感字段再紧凑输出，对应 ApiAccessLogFilter#sanitizeJson。用例来自 Jackson 实跑（json_probe_test.go）：
+// 删除敏感字段再紧凑输出，对应 ApiAccessLogFilter#sanitizeJson。用例来自 Jackson 实跑（probe_test.go 的 TestSanitizeJSONMatchesJackson）：
 //   - 只读根值，之后的内容不再解析（FAIL_ON_TRAILING_TOKENS 关闭），但根值是数字或 true/false/null 时后面须是空白；
 //   - 空白只认空格、\t、\n、\r；不认注释、单引号、未加引号的键、尾逗号、前导零、+1、.5、1.、NaN；
 //   - 重复的键保留第一次出现的位置、取最后的值（ObjectNode 用 LinkedHashMap）；
