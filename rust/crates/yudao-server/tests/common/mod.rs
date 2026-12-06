@@ -26,9 +26,62 @@ pub async fn connect() -> DatabaseConnection {
     let url = std::env::var(DATABASE_URL_ENV).unwrap_or_else(|_| {
         panic!("未设置 {DATABASE_URL_ENV}，起库方法见 rust/AGENTS.md 第 12 节")
     });
-    yudao_framework::db::connect(&url)
+    let db = yudao_framework::db::connect(&url)
         .await
-        .expect("连接测试库失败")
+        .expect("连接测试库失败");
+    skip_seeded_tenant_ids(&db).await;
+    db
+}
+
+static TENANT_SEQ_READY: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+
+/// 测试数据准备：新建的租户不落在种子数据已用的租户编号上。
+///
+/// 原样的 PostgreSQL 脚本里 `system_tenant_seq` 从 167 开始，而种子 `system_role` 已有 `tenant_id` 为
+/// 167～172 的「租户管理员」角色（对应的租户行不在脚本里）；MySQL 脚本的 `AUTO_INCREMENT` 为 173，不受影响。
+/// 测试新建的租户取到这些编号时会带上种子角色（如创建租户报「已经存在名为【租户管理员】的角色」），结果取决于
+/// 用例先后。每个测试进程第一次连接时，把序列推到 `system_tenant` 与所有带 `tenant_id` 列的表里已用的最大
+/// 编号，只前移不回退；之后本进程的用例才开始建租户（`OnceCell` 让并发的首次连接等待同一次准备），各测试
+/// 二进制依次运行。只改专用测试库的序列值，根 SQL 保持 Java 原样。
+async fn skip_seeded_tenant_ids(db: &DatabaseConnection) {
+    if !is_postgres(db) {
+        return;
+    }
+    TENANT_SEQ_READY
+        .get_or_init(|| async {
+            let tables = query(
+                db,
+                "SELECT DISTINCT CAST(table_name AS text) AS name FROM information_schema.columns \
+                 WHERE table_schema = current_schema() AND column_name = 'tenant_id'",
+                vec![],
+            )
+            .await;
+            let mut used = max_of(db, "SELECT MAX(id) AS m FROM system_tenant").await;
+            for table in &tables {
+                let name: String = table.try_get("", "name").unwrap();
+                let sql = format!("SELECT MAX(tenant_id) AS m FROM \"{name}\"");
+                used = used.max(max_of(db, &sql).await);
+            }
+            // 新建的序列 `is_called` 为假，下一个值就是 `last_value` 本身，所以相等时也要设置
+            let current = max_of(db, "SELECT last_value AS m FROM system_tenant_seq").await;
+            if current <= used {
+                query(
+                    db,
+                    "SELECT setval('system_tenant_seq', ?) AS m",
+                    vec![used.into()],
+                )
+                .await;
+            }
+        })
+        .await;
+}
+
+async fn max_of(db: &DatabaseConnection, sql: &str) -> i64 {
+    query(db, sql, vec![])
+        .await
+        .first()
+        .and_then(|row| get_int(row, "m"))
+        .unwrap_or(0)
 }
 
 pub async fn connect_redis() -> RedisConnection {
