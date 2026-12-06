@@ -12,8 +12,8 @@ import (
 	"yudao-server-family/go/internal/framework/web"
 )
 
-// TestJavaProbe 期望来自 output/go/file-probe/FileProbe.java 在 JDK 17.0.17、hutool 5.8.47、Spring 6.2.19、
-// Jackson 2.21.4 上的实跑（testdata/java_probe.jsonl，每行 [kind, input, Java 结果]），被测逻辑逐字取自 yudao 9be291b8。
+// TestJavaProbe 期望来自 output/go/file-probe/FileProbe.java 在 JDK 17.0.17、hutool 5.8.48（基线版本；最初用 5.8.47 生成，
+// 5.8.48 复跑逐字节相同）、Spring 6.2.19、Jackson 2.21.4 上的实跑（testdata/java_probe.jsonl，每行 [kind, input, Java 结果]），被测逻辑逐字取自 yudao 9be291b8。
 func TestJavaProbe(t *testing.T) {
 	file, err := os.Open(filepath.Join("testdata", "java_probe.jsonl"))
 	if err != nil {

@@ -19,8 +19,8 @@ import (
 	"yudao-server-family/go/internal/infra/file/filetype"
 )
 
-// TestUploadAndAttachmentMatchJava 期望来自 output/go/file-probe/UploadProbe.java（tika-core 3.3.1、hutool 5.8.47、
-// JDK 17.0.17）对 filetype/testdata/corpus.zip 的 377 份语料各配 59 个文件名的实跑（testdata/upload_probe.tsv.gz）：
+// TestUploadAndAttachmentMatchJava 期望来自 output/go/file-probe/UploadProbe.java（tika-core 3.3.1、hutool 5.8.48、
+// JDK 17.0.17；最初用 hutool 5.8.47 生成，5.8.48 复跑逐字节相同）对 filetype/testdata/corpus.zip 的 377 份语料各配 59 个文件名的实跑（testdata/upload_probe.tsv.gz）：
 //   - upload：按头部内容与文件名识别的类型、FileServiceImpl#validateContentType 是否放行、appendExtension 后的文件名；
 //   - attach：FileTypeUtils#writeAttachment 选定的 Content-Type、inline/attachment 与是否加 CSP sandbox。
 func TestUploadAndAttachmentMatchJava(t *testing.T) {

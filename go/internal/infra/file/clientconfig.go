@@ -173,7 +173,7 @@ func convertConfig(class *configClass, raw map[string]any) (ClientConfig, error)
 	return config, nil
 }
 
-// convertField hutool Convert（JSONUtil.toBean 的字段转换），用例来自 hutool 5.8.47 实跑（filetestdata）：
+// convertField hutool Convert（JSONUtil.toBean 的字段转换），用例来自 hutool 5.8.48 实跑（testdata/java_probe.jsonl）：
 //   - String：字符串原样；数字按 JSON 原文（浮点按 Java Double#toString）；布尔转文本；对象、数组转紧凑 JSON；
 //   - Integer：数字取 int 截断（整数按低 32 位）；布尔 1/0；字符串去空白后为空是 null，`0x` 开头按十六进制，
 //     含 e/E 报错，其余先按 Integer#parseInt、再按 DecimalFormat 取开头的数字；对象、数组报错；
