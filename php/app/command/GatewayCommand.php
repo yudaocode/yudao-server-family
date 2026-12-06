@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\command;
+
+use app\framework\config\YudaoConfig;
+use app\framework\db\ConnectionFactory;
+use app\framework\gateway\PushGateway;
+use app\framework\log\LoggerFactory;
+use app\framework\push\PushMessage;
+use app\framework\security\SecurityBackend;
+use app\infra\websocket\DemoWebSocketMessageListener;
+use Channel\Client as ChannelClient;
+use Channel\Server as ChannelServer;
+use Psr\Log\LoggerInterface;
+use think\console\Command;
+use think\console\Input;
+use think\console\Output;
+use think\db\ConnectionInterface;
+use Workerman\Connection\TcpConnection;
+use Workerman\Worker;
+
+/**
+ * Workerman 推送网关：`php think yudao:gateway`，前台运行（容器的主进程）。
+ *
+ * 一个 Workerman 主进程下两个子进程：Channel 服务（YUDAO_CHANNEL_LISTEN_HOST:YUDAO_CHANNEL_PORT，只在内部网络监听，
+ * FPM 经它把推送交给网关）与网关 Worker（YUDAO_GATEWAY_LISTEN，承载 /infra/ws、/infra/sse/connect、/infra/sse/close，
+ * 由同源代理转入）。网关 Worker 只起一个进程，本机会话都在这个进程里。数据库、Redis 连接在子进程里按需建立，
+ * 数据库连接断开后由 ThinkORM 重连。
+ */
+final class GatewayCommand extends Command
+{
+    protected function configure(): void
+    {
+        $this->setName('yudao:gateway')->setDescription('启动 WebSocket / SSE 推送网关与 Channel 服务');
+    }
+
+    protected function execute(Input $input, Output $output): int
+    {
+        $config = $this->app->make(YudaoConfig::class);
+        assert($config instanceof YudaoConfig);
+        $logger = LoggerFactory::create('gateway', $config->logLevel);
+        $this->app->instance(LoggerInterface::class, $logger);
+        $this->app->bind(ConnectionInterface::class, static fn(YudaoConfig $c): ConnectionInterface => ConnectionFactory::connect($c, true));
+
+        $runtime = sys_get_temp_dir() . DIRECTORY_SEPARATOR;
+        Worker::$pidFile = $runtime . 'yudao-gateway.pid';
+        Worker::$logFile = $runtime . 'yudao-gateway-workerman.log';
+
+        new ChannelServer($config->channelListenHost, $config->channelPort);
+
+        $worker = new Worker('tcp://' . $config->gatewayListen);
+        $worker->name = 'PushGateway';
+        $worker->count = 1;
+        $gateway = null;
+        $worker->onWorkerStart = function (Worker $worker) use ($config, $logger, &$gateway): void {
+            $backend = $this->app->make(SecurityBackend::class);
+            assert($backend instanceof SecurityBackend);
+            $gateway = new PushGateway(
+                $backend,
+                $logger,
+                $config->sseEnable,
+                $config->sseHeartbeatIntervalMillis,
+                $config->pushRecheckIntervalMillis,
+                [new DemoWebSocketMessageListener()],
+            );
+            $worker->onConnect = [$gateway, 'onConnect'];
+            $worker->onMessage = static function (TcpConnection $connection, mixed $data) use ($gateway): void {
+                $gateway->onMessage($connection, is_string($data) ? $data : '');
+            };
+            $worker->onClose = [$gateway, 'onClose'];
+            $worker->onBufferFull = [$gateway, 'onBufferFull'];
+            $channelHost = $config->channelListenHost === '0.0.0.0' ? '127.0.0.1' : $config->channelListenHost;
+            ChannelClient::connect($channelHost, $config->channelPort);
+            // workerman/channel 的注释把参数类型写成了不存在的 callback 类
+            ChannelClient::on(PushMessage::CHANNEL, [$gateway, 'deliver']); // @phpstan-ignore argument.type
+            $gateway->startTimers();
+            $logger->info('推送网关已启动', [
+                'listen' => $config->gatewayListen,
+                'sseEnabled' => $config->sseEnable,
+                'heartbeatMillis' => $config->sseHeartbeatIntervalMillis,
+                'recheckMillis' => $config->pushRecheckIntervalMillis,
+            ]);
+        };
+        $worker->onWorkerStop = static function () use (&$gateway): void {
+            if ($gateway instanceof PushGateway) {
+                $gateway->shutdown();
+            }
+        };
+
+        // Workerman 从全局 $argv 读取启动命令；think 的命令行参数不能交给它
+        $GLOBALS['argv'] = [$GLOBALS['argv'][0] ?? 'think', 'start'];
+        Worker::runAll();
+
+        return 0;
+    }
+}

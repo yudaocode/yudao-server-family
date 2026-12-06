@@ -23,6 +23,11 @@ final readonly class YudaoConfig
         public string $logLevel,
         public string $channelHost,
         public int $channelPort,
+        public bool $sseEnable = false,
+        public int $sseHeartbeatIntervalMillis = 25000,
+        public int $pushRecheckIntervalMillis = 25000,
+        public string $gatewayListen = '127.0.0.1:9502',
+        public string $channelListenHost = '127.0.0.1',
     ) {}
 
     /**
@@ -67,8 +72,61 @@ final readonly class YudaoConfig
             captchaWaterMark: $get('YUDAO_CAPTCHA_WATER_MARK', '芋道源码'),
             logLevel: $logLevel,
             channelHost: $get('YUDAO_CHANNEL_HOST', '127.0.0.1'),
-            channelPort: (int) $get('YUDAO_CHANNEL_PORT', '2206'),
+            channelPort: self::parsePort('YUDAO_CHANNEL_PORT', $get('YUDAO_CHANNEL_PORT', '2206')),
+            sseEnable: self::parseBool('YUDAO_SSE_ENABLE', $get('YUDAO_SSE_ENABLE'), false),
+            sseHeartbeatIntervalMillis: self::parseDurationMillis('YUDAO_SSE_HEARTBEAT_INTERVAL', $get('YUDAO_SSE_HEARTBEAT_INTERVAL'), 25000),
+            pushRecheckIntervalMillis: self::parseDurationMillis('YUDAO_PUSH_RECHECK_INTERVAL', $get('YUDAO_PUSH_RECHECK_INTERVAL'), 25000),
+            gatewayListen: self::parseListen('YUDAO_GATEWAY_LISTEN', $get('YUDAO_GATEWAY_LISTEN', '127.0.0.1:9502')),
+            channelListenHost: $get('YUDAO_CHANNEL_LISTEN_HOST', '127.0.0.1'),
         );
+    }
+
+    /**
+     * 时长配置（Spring Boot Duration 的常用写法）：纯数字按毫秒，或带 ms、s、m、h、d 单位；必须大于 0，空值取默认。
+     */
+    public static function parseDurationMillis(string $name, string $value, int $default): int
+    {
+        if ($value === '') {
+            return $default;
+        }
+        if (preg_match('/^(\d{1,9})(ms|s|m|h|d)?\z/', $value, $matches) !== 1) {
+            throw new \RuntimeException($name . ' 不是合法的时长（如 25000、500ms、25s）');
+        }
+        $amount = (int) $matches[1];
+        $millis = match ($matches[2] ?? '') {
+            's' => $amount * 1000,
+            'm' => $amount * 60_000,
+            'h' => $amount * 3_600_000,
+            'd' => $amount * 86_400_000,
+            default => $amount,
+        };
+        if ($millis <= 0) {
+            throw new \RuntimeException($name . ' 必须大于 0');
+        }
+
+        return $millis;
+    }
+
+    /**
+     * 监听地址：主机:端口。
+     */
+    public static function parseListen(string $name, string $value): string
+    {
+        if (preg_match('/^([A-Za-z0-9.\-]+):(\d{1,5})\z/', $value, $matches) !== 1) {
+            throw new \RuntimeException($name . ' 格式应为 主机:端口');
+        }
+        self::parsePort($name, $matches[2]);
+
+        return $value;
+    }
+
+    private static function parsePort(string $name, string $value): int
+    {
+        if (preg_match('/^\d{1,5}\z/', $value) !== 1 || (int) $value < 1 || (int) $value > 65535) {
+            throw new \RuntimeException($name . ' 不是合法的端口');
+        }
+
+        return (int) $value;
     }
 
     /**

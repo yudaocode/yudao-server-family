@@ -11,10 +11,13 @@ usage() {
      用仓库根 sql/mysql/ruoyi-vue-pro.sql（只读挂载）初始化；数据库与 Redis 不映射到宿主机；
   2. 起三个 PHP-FPM 容器（镜像 yudao-family-php:8.4，php/ 只读挂载），验证码类型分别为 blockPuzzle、
      clickWord、pictureWord，只传本脚本构造的 YUDAO_* 配置与 --server-env；
-  3. 起一个 nginx 容器，三个端口分别转给三个 FPM，只绑定 127.0.0.1 的随机端口；
-  4. 用 Python 标准库运行用例（e2e/php/run_tests.py）：默认是 e2e/go 的租户、登录、验证码三种模式
-     （只读引用）与 e2e/php 的 PHP 专属用例；也可以在命令行列出模块名；
-  5. 无论成功失败，删除本轮创建的容器与网络（按本轮唯一名称与标签查找）。
+  3. 起一个 Workerman 推送网关容器（php think yudao:gateway：Channel 服务与 /infra/ws、/infra/sse/* 网关，
+     只在本轮网络内监听），三个 FPM 经 Channel 把推送交给它；
+  4. 起一个 nginx 容器，三个端口分别转给三个 FPM，/infra/ws、/infra/sse/connect、/infra/sse/close 转给网关，
+     只绑定 127.0.0.1 的随机端口；
+  5. 用 Python 标准库运行用例（e2e/php/run_tests.py）：默认是 e2e/go 的租户、登录、验证码三种模式、
+     WebSocket 与 SSE（只读引用）与 e2e/php 的 PHP 专属用例；也可以在命令行列出模块名；
+  6. 无论成功失败，删除本轮创建的容器与网络（按本轮唯一名称与标签查找）。
 
 选项：
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
@@ -22,7 +25,9 @@ usage() {
   --mysql-image IMAGE     默认 mysql:8.4
   --redis-image IMAGE     默认 redis:7-alpine
   --nginx-image IMAGE     默认 nginx:1.28-alpine
-  --server-env KEY=VALUE  追加给三个 FPM 的配置（只允许 YUDAO_ 开头、非连接串、非验证码类型），可重复
+  --server-env KEY=VALUE  追加给三个 FPM 与网关的配置（只允许 YUDAO_ 开头、非连接串、非验证码类型、
+                          非网关与 Channel 地址），可重复；如 YUDAO_SSE_ENABLE=true、
+                          YUDAO_SSE_HEARTBEAT_INTERVAL=1s、YUDAO_PUSH_RECHECK_INTERVAL=1s
   --log-level LEVEL       服务日志级别 debug/info/warn/error，默认 info
   --integration           先在本轮专用库上运行 PHPUnit integration 套件（php/tests/Integration），再跑 HTTP 用例
   --skip-http             不起 FPM 与 nginx、不跑 HTTP 用例（与 --integration 一起只跑集成套件）
@@ -30,7 +35,7 @@ usage() {
   -h, --help              显示本说明
 
 依赖：bash、docker、python3（3.9 及以上）、openssl、htpasswd；php/vendor 已由 php/bin/dev composer install 安装。
-日志：output/family-six-languages.2tS6Q9/php-e2e/<run-id>/（fpm-*.log、nginx.log、mysql.log、redis.log、
+日志：output/family-six-languages.2tS6Q9/php-e2e/<run-id>/（fpm-*.log、gateway.log、nginx.log、mysql.log、redis.log、
   phpunit-integration.log、unittest.log）。
 EOF
 }
@@ -63,7 +68,7 @@ while [[ $# -gt 0 ]]; do
       entry="${2:?--server-env 需要参数}"
       case "$entry" in
         *$'\n'*|*$'\r'*) echo "--server-env 的值不能含换行：${entry%%=*}" >&2; exit 2 ;;
-        YUDAO_DATABASE_URL=*|YUDAO_REDIS_URL=*|YUDAO_CAPTCHA_TYPE=*|YUDAO_LOG_LEVEL=*|YUDAO_TEST_*)
+        YUDAO_DATABASE_URL=*|YUDAO_REDIS_URL=*|YUDAO_CAPTCHA_TYPE=*|YUDAO_LOG_LEVEL=*|YUDAO_TEST_*|YUDAO_GATEWAY_LISTEN=*|YUDAO_CHANNEL_*)
           echo "--server-env 不允许覆盖：${entry%%=*}" >&2; exit 2 ;;
         YUDAO_[A-Z0-9_]*=*) SERVER_ENV+=("$entry") ;;
         *) echo "--server-env 只接受 YUDAO_ 开头的 KEY=VALUE：${entry%%=*}" >&2; exit 2 ;;
@@ -85,7 +90,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 if [[ ${#MODULES[@]} -eq 0 ]]; then
-  MODULES=(test_tenant test_auth_login test_captcha_modes test_php_routing test_php_differences)
+  MODULES=(test_tenant test_auth_login test_captcha_modes test_infra_websocket test_infra_sse test_php_routing
+    test_php_differences test_php_push)
 fi
 
 unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL
@@ -137,6 +143,7 @@ REDIS_CONTAINER="$NAME_PREFIX-redis"
 FPM_BLOCK="$NAME_PREFIX-fpm-block"
 FPM_CLICK="$NAME_PREFIX-fpm-click"
 FPM_PICTURE="$NAME_PREFIX-fpm-picture"
+GATEWAY_CONTAINER="$NAME_PREFIX-gateway"
 NGINX_CONTAINER="$NAME_PREFIX-nginx"
 DB_NAME="yudao_e2e_$(rand_hex 4)"
 DB_USER="e2e_$(rand_hex 4)"
@@ -155,6 +162,7 @@ NGINX_CONF="$RUN_DIR/nginx.conf"
   umask 022
   printf 'requirepass %s\nsave ""\nappendonly no\n' "$REDIS_PASSWORD" >"$REDIS_CONF"
   sed -e "s/__FPM_BLOCK__/$FPM_BLOCK/" -e "s/__FPM_CLICK__/$FPM_CLICK/" -e "s/__FPM_PICTURE__/$FPM_PICTURE/" \
+    -e "s/__GATEWAY__/$GATEWAY_CONTAINER/" \
     "$E2E_DIR/nginx.conf.template" >"$NGINX_CONF"
 )
 (
@@ -170,6 +178,8 @@ NGINX_CONF="$RUN_DIR/nginx.conf"
     echo "YUDAO_DATABASE_URL=mysql://$DB_USER:$DB_PASSWORD@$DB_CONTAINER:3306/$DB_NAME"
     echo "YUDAO_REDIS_URL=redis://:$REDIS_PASSWORD@$REDIS_CONTAINER:6379/0"
     echo "YUDAO_LOG_LEVEL=$SERVER_LOG_LEVEL"
+    echo "YUDAO_CHANNEL_HOST=$GATEWAY_CONTAINER"
+    echo "YUDAO_CHANNEL_PORT=2206"
     for entry in "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}"; do
       echo "$entry"
     done
@@ -178,7 +188,8 @@ NGINX_CONF="$RUN_DIR/nginx.conf"
 # 容器内的 www-data 需要读取 env-file 以外的挂载文件
 chmod 644 "$REDIS_CONF" "$NGINX_CONF"
 
-ALL_CONTAINERS=("$NAME_PREFIX-phpunit" "$NGINX_CONTAINER" "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE" "$REDIS_CONTAINER" "$DB_CONTAINER")
+ALL_CONTAINERS=("$NAME_PREFIX-phpunit" "$NGINX_CONTAINER" "$GATEWAY_CONTAINER" "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE"
+  "$REDIS_CONTAINER" "$DB_CONTAINER")
 
 cleanup() {
   local status=$?
@@ -292,6 +303,11 @@ start_fpm() {
 start_fpm "$FPM_BLOCK" blockPuzzle
 start_fpm "$FPM_CLICK" clickWord
 start_fpm "$FPM_PICTURE" pictureWord
+# 网关：Channel 服务与网关 Worker 都只在本轮网络内监听，不映射到宿主机；以 www-data 运行
+docker_cmd run -d --name "$GATEWAY_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
+  --env-file "$FPM_ENV_FILE" -e YUDAO_GATEWAY_LISTEN=0.0.0.0:9502 -e YUDAO_CHANNEL_LISTEN_HOST=0.0.0.0 \
+  -v "$PHP_DIR:/app:ro" -w /app --tmpfs /tmp:rw,mode=1777 --user www-data \
+  "$PHP_IMAGE" php think yudao:gateway >/dev/null
 
 NGINX_ID="$(docker_cmd run -d --name "$NGINX_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
   -p 127.0.0.1::8081 -p 127.0.0.1::8082 -p 127.0.0.1::8083 \
@@ -315,6 +331,16 @@ for url in "$BASE_URL" "$BASE_URL_CLICK_WORD" "$BASE_URL_PICTURE_WORD"; do
   done
   log "服务就绪 $url"
 done
+# 网关就绪：未登录的 /infra/ws 握手由网关返回 200（网关没起来时 nginx 返回 502）
+deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
+until [[ "$(http_status "$BASE_URL/infra/ws")" == "200" ]]; do
+  if (( SECONDS >= deadline )); then
+    docker_cmd logs --tail 30 "$GATEWAY_CONTAINER" >&2 || true
+    fail "推送网关在 ${SERVER_TIMEOUT_SECONDS} 秒内没有就绪"
+  fi
+  sleep 0.5
+done
+log "推送网关就绪 $BASE_URL/infra/ws"
 
 SERVER_ENV_LINES=""
 if [[ ${#SERVER_ENV[@]} -gt 0 ]]; then

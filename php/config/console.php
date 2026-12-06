@@ -1,0 +1,10 @@
+<?php
+
+declare(strict_types=1);
+
+// 命令行指令：php think <指令>
+return [
+    'commands' => [
+        app\command\GatewayCommand::class,
+    ],
+];

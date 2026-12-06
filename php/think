@@ -1,0 +1,14 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+// 命令行入口：php think yudao:gateway。代码目录只读，运行时目录放在系统临时目录（同 public/index.php）。
+
+namespace think;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$app = new App(__DIR__ . DIRECTORY_SEPARATOR);
+$app->setRuntimePath(sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'yudao-think-runtime' . DIRECTORY_SEPARATOR);
+$app->console->run();

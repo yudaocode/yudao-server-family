@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 use app\framework\web\Access;
 use app\framework\web\RouteTable;
+use app\infra\sse\SseController;
 use app\system\auth\AuthController;
 use app\system\captcha\CaptchaController;
 use app\system\tenant\TenantController;
@@ -29,6 +30,10 @@ $admin->post('/system/captcha/check', [CaptchaController::class, 'check'], Acces
 $admin->get('/system/tenant/get-id-by-name', [TenantController::class, 'getTenantIdByName'], Access::permitAllTenantIgnore());
 $admin->get('/system/tenant/simple-list', [TenantController::class, 'getTenantSimpleList'], Access::permitAllTenantIgnore());
 $admin->get('/system/tenant/get-by-website', [TenantController::class, 'getTenantByWebsite'], Access::permitAllTenantIgnore());
+
+// infra/sse：SseController（get-config 只要求登录）。/infra/ws、/infra/sse/connect、/infra/sse/close 在 Workerman 网关
+$admin->get('/infra/sse/get-config', [SseController::class, 'getConfig'], Access::authenticated());
+$admin->post('/infra/sse/send-demo', [SseController::class, 'sendDemo'], Access::permission('infra:sse:send'));
 
 $route = Container::getInstance()->make(Route::class);
 assert($route instanceof Route);
