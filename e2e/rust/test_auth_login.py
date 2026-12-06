@@ -6,7 +6,7 @@
 断言来源（Java 基线 9be291b8）：AuthController、AdminAuthServiceImpl、OAuth2TokenServiceImpl、CaptchaController
 （AJ-Captcha 2.0.0 blockPuzzle）、TenantSecurityWebFilter、TenantVisitContextInterceptor、
 YudaoWebAutoConfiguration#corsFilterBean；前端 yudao-ui-admin-vue3 的登录页与 Verifition 组件的请求格式。
-有意的差异（跨租户刷新/退出、切换到无效租户）见 rust/AGENTS.md 第 14 节。
+有意的差异（跨租户刷新/退出、切换到无效租户）见 rust/DIFF.md。
 """
 
 import json

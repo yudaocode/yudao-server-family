@@ -1,0 +1,218 @@
+use axum::Router;
+use axum::extract::State;
+use axum::routing::{delete, get, post, put};
+use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::excel::{ExcelFile, ExcelSheet};
+use yudao_framework::excel_row;
+use yudao_framework::security::{Access, Caller, permission};
+use yudao_framework::util::json::JsonLong;
+use yudao_framework::validation::in_enum_message;
+use yudao_framework::web::{CommonResult, PageResult, RequestParams, ValidatedJson};
+use yudao_framework::{Error, Result};
+
+use super::dto::{DictDataRespVo, DictDataSaveReqVo, DictDataSimpleRespVo};
+use super::service;
+use crate::Ctx;
+use crate::dict::load_dict_table;
+use crate::entity::dict_data::Model as DictDataModel;
+use crate::enums::dict_types;
+
+pub(crate) fn admin_router() -> Router<Ctx> {
+    Access::AUTHENTICATED.apply(
+        Router::new()
+            .route(
+                "/system/dict-data/create",
+                permission(post(create_dict_data), "system:dict:create"),
+            )
+            .route(
+                "/system/dict-data/update",
+                permission(put(update_dict_data), "system:dict:update"),
+            )
+            .route(
+                "/system/dict-data/delete",
+                permission(delete(delete_dict_data), "system:dict:delete"),
+            )
+            .route(
+                "/system/dict-data/delete-list",
+                permission(delete(delete_dict_data_list), "system:dict:delete"),
+            )
+            .route(
+                "/system/dict-data/list-all-simple",
+                get(get_simple_dict_data_list),
+            )
+            .route(
+                "/system/dict-data/simple-list",
+                get(get_simple_dict_data_list),
+            )
+            .route(
+                "/system/dict-data/page",
+                permission(get(get_dict_data_page), "system:dict:query"),
+            )
+            .route(
+                "/system/dict-data/export-excel",
+                with_operate_type(
+                    permission(get(export_dict_data), "system:dict:export"),
+                    OPERATE_TYPE_EXPORT,
+                ),
+            )
+            .route(
+                "/system/dict-data/get",
+                permission(get(get_dict_data), "system:dict:query"),
+            ),
+    )
+}
+
+#[utoipa::path(post, path = "/admin-api/system/dict-data/create", tag = "管理后台 - 字典数据", summary = "新增字典数据", request_body = DictDataSaveReqVo)]
+async fn create_dict_data(
+    State(ctx): State<Ctx>,
+    caller: Caller,
+    ValidatedJson(req): ValidatedJson<DictDataSaveReqVo>,
+) -> Result<CommonResult<JsonLong>> {
+    let id = service::create_dict_data(&ctx.db, caller.operator(), req).await?;
+    Ok(CommonResult::success(Some(JsonLong(id))))
+}
+
+#[utoipa::path(put, path = "/admin-api/system/dict-data/update", tag = "管理后台 - 字典数据", summary = "修改字典数据", request_body = DictDataSaveReqVo)]
+async fn update_dict_data(
+    State(ctx): State<Ctx>,
+    caller: Caller,
+    ValidatedJson(req): ValidatedJson<DictDataSaveReqVo>,
+) -> Result<CommonResult<bool>> {
+    service::update_dict_data(&ctx.db, caller.operator(), req).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(delete, path = "/admin-api/system/dict-data/delete", tag = "管理后台 - 字典数据", summary = "删除字典数据", params(("id" = i64, Query)))]
+async fn delete_dict_data(
+    State(ctx): State<Ctx>,
+    params: RequestParams,
+) -> Result<CommonResult<bool>> {
+    service::delete_dict_data(&ctx.db, params.required_long("id")?).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(delete, path = "/admin-api/system/dict-data/delete-list", tag = "管理后台 - 字典数据", summary = "批量删除字典数据", params(("ids" = Vec<i64>, Query)))]
+async fn delete_dict_data_list(
+    State(ctx): State<Ctx>,
+    params: RequestParams,
+) -> Result<CommonResult<bool>> {
+    service::delete_dict_data_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+/// 只包含开启的字典数据，前端启动时加载。无权限码，只需登录。
+#[utoipa::path(
+    get,
+    path = "/admin-api/system/dict-data/simple-list",
+    tag = "管理后台 - 字典数据",
+    summary = "获得全部字典数据列表"
+)]
+async fn get_simple_dict_data_list(
+    State(ctx): State<Ctx>,
+) -> Result<CommonResult<Vec<DictDataSimpleRespVo>>> {
+    let list = service::get_enable_dict_data_list(&ctx.db).await?;
+    Ok(CommonResult::success(Some(
+        list.into_iter()
+            .map(|model| DictDataSimpleRespVo {
+                dict_type: model.dict_type,
+                value: model.value,
+                label: model.label,
+                color_type: model.color_type,
+                css_class: model.css_class,
+            })
+            .collect(),
+    )))
+}
+
+#[utoipa::path(
+    get,
+    path = "/admin-api/system/dict-data/page",
+    tag = "管理后台 - 字典数据",
+    summary = "获得字典类型的分页列表"
+)]
+async fn get_dict_data_page(
+    State(ctx): State<Ctx>,
+    params: RequestParams,
+) -> Result<CommonResult<PageResult<DictDataRespVo>>> {
+    let result = query_dict_data_page(&ctx, &params, false).await?;
+    Ok(CommonResult::success(Some(result.map(Into::into))))
+}
+
+/// 分页与导出共用的查询；导出在参数校验之后不分页。
+async fn query_dict_data_page(
+    ctx: &Ctx,
+    params: &RequestParams,
+    export: bool,
+) -> Result<PageResult<DictDataModel>> {
+    let mut page = params.page_param()?;
+    let label = params.prop_string("label");
+    let dict_type = params.prop_string("dictType");
+    let status = params.prop_i32("status")?;
+    if label
+        .as_deref()
+        .is_some_and(|value| value.encode_utf16().count() > 100)
+    {
+        return Err(Error::invalid_param("字典标签长度不能超过100个字符"));
+    }
+    if dict_type
+        .as_deref()
+        .is_some_and(|value| value.encode_utf16().count() > 100)
+    {
+        return Err(Error::invalid_param("字典类型类型长度不能超过100个字符"));
+    }
+    in_enum_message(status, &[0, 1], "修改状态必须是 {value}")
+        .map_err(|message| Error::invalid_param(&message))?;
+    if export {
+        page = page.without_paging();
+    }
+    service::get_dict_data_page(
+        &ctx.db,
+        page,
+        label.as_deref(),
+        dict_type.as_deref(),
+        status,
+    )
+    .await
+}
+
+#[utoipa::path(
+    get,
+    path = "/admin-api/system/dict-data/export-excel",
+    tag = "管理后台 - 字典数据",
+    summary = "导出字典数据"
+)]
+async fn export_dict_data(State(ctx): State<Ctx>, params: RequestParams) -> Result<ExcelFile> {
+    let list = query_dict_data_page(&ctx, &params, true).await?.list;
+    let dict = load_dict_table(&ctx.db, &[dict_types::COMMON_STATUS]).await?;
+    let mut sheet = ExcelSheet::new(
+        "数据",
+        &[
+            "字典编码",
+            "字典排序",
+            "字典标签",
+            "字典键值",
+            "字典类型",
+            "状态",
+        ],
+    );
+    for data in list {
+        sheet.push(excel_row![
+            data.id,
+            data.sort,
+            data.label,
+            data.value,
+            data.dict_type,
+            dict.cell(dict_types::COMMON_STATUS, Some(data.status)),
+        ]);
+    }
+    ExcelFile::write("字典数据.xls", sheet).await
+}
+
+#[utoipa::path(get, path = "/admin-api/system/dict-data/get", tag = "管理后台 - 字典数据", summary = "查询字典数据详细", params(("id" = i64, Query)))]
+async fn get_dict_data(
+    State(ctx): State<Ctx>,
+    params: RequestParams,
+) -> Result<CommonResult<DictDataRespVo>> {
+    let model = service::get_dict_data(&ctx.db, params.required_long("id")?).await?;
+    Ok(CommonResult::success(model.map(Into::into)))
+}

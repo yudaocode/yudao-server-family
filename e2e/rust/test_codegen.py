@@ -4,7 +4,7 @@
 修改生成配置（字符串布尔、未知字段）→ 预览 → 下载 zip（条目与预览一致）→ 主子表预览 → 同步 → 删除。
 
 断言来源（Java 基线 9be291b8）：CodegenController、CodegenServiceImpl、CodegenBuilder、CodegenEngine、
-DatabaseTableServiceImpl；字段推导期望取自 rust/crates/yudao-server/tests/fixtures/ 下的
+DatabaseTableServiceImpl；字段推导期望取自 rust/server/tests/fixtures/ 下的
 codegen_mysql_meta.json / codegen_postgres_meta.json（Java 读取同一批 MySQL 8.4 / PostgreSQL 17 表的实际结果）。
 """
 
@@ -17,8 +17,7 @@ import zipfile
 from e2e_support import is_postgres, request, root_admin, run_sql
 from test_auth_login import login
 
-_FIXTURES = os.path.join(os.path.dirname(__file__), "..", "..", "rust", "crates", "yudao-server", "tests",
-                         "fixtures")
+_FIXTURES = os.path.join(os.path.dirname(__file__), "..", "..", "rust", "server", "tests", "fixtures")
 
 _TABLES = ["probe_types", "probe_nopk", "probe_multipk", "probe_nocomment", "act_e2e_cg", "e2e_cg$x"]
 
@@ -84,7 +83,7 @@ CREATE TABLE `e2e_cg$x` (id int PRIMARY KEY COMMENT 'x') COMMENT = 'dollar';
 CREATE VIEW probe_view AS SELECT id FROM probe_types;
 """
 
-# 表、字段与 rust/crates/yudao-server/tests/codegen.rs 的 PROBE_DDL_POSTGRES 一致（字段推导对照同一份 Java 结果）
+# 表、字段与 rust/server/tests/codegen.rs 的 PROBE_DDL_POSTGRES 一致（字段推导对照同一份 Java 结果）
 _DDL_POSTGRES = r"""
 CREATE TYPE e2e_cg_mood AS ENUM ('a', 'b');
 CREATE DOMAIN e2e_cg_domain AS varchar(16) NOT NULL;

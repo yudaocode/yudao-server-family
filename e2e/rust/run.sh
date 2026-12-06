@@ -36,7 +36,7 @@ usage() {
   -h, --help              显示本说明
 
 外置文件存储（可选）：调用方环境里的 E2E_FTP_URL、E2E_SFTP_URL、E2E_S3_URL 原样传给用例进程（不传给服务），
-  格式同 rust/crates/yudao-server/tests/file_storage.rs 文件头；未设置时对应用例跳过并注明原因。
+  格式同 rust/server/tests/file_storage.rs 文件头；未设置时对应用例跳过并注明原因。
 本地 SMTP（可选）：E2E_MAILPIT_URL=主机:SMTP端口,http://主机:API端口，指向明文 + AUTH 的 Mailpit
   （MP_SMTP_AUTH_ACCEPT_ANY、MP_SMTP_AUTH_ALLOW_INSECURE），同样只传给用例进程；未设置时邮件发送用例跳过。
 

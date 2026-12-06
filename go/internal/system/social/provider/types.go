@@ -1,5 +1,5 @@
 // Package provider 社交平台授权，对应 JustAuth 1.16 的 AuthRequest 各平台实现与 Redis 版 AuthStateCache，
-// 是 rust/crates/yudao-module-system/src/social/provider.rs 的 Go 移植。
+// 是 rust/system/src/social/provider/ 的 Go 移植。
 //
 //   - 支持钉钉（新版 DINGTALK_V2）、企业微信扫码、微信公众号、微信小程序的授权码登录，以及 Gitee、微信开放平台、QQ、
 //     微博的授权地址生成（这四个平台没有 yaml 的 ignore-check-redirect-uri，登录、绑定时回调地址为空，与 Java 一样

@@ -1,0 +1,70 @@
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use validator::{Validate, ValidationErrors};
+use yudao_framework::util::json::JsonLong;
+use yudao_framework::util::time::JsonDateTime;
+use yudao_framework::validation::{Violations, in_enum_message, not_empty};
+
+use crate::entity::tenant_package;
+use crate::support::parse_long_list;
+
+/// Java `TenantPackageSaveReqVO`。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TenantPackageSaveReqVo {
+    pub id: Option<i64>,
+    pub name: Option<String>,
+    pub status: Option<i32>,
+    pub remark: Option<String>,
+    pub menu_ids: Option<BTreeSet<i64>>,
+}
+
+impl Validate for TenantPackageSaveReqVo {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mut v = Violations::new();
+        v.check("name", not_empty(self.name.as_deref()), "套餐名不能为空")
+            .check("status", self.status.is_some(), "状态不能为空")
+            .check("menuIds", self.menu_ids.is_some(), "关联的菜单编号不能为空");
+        if let Err(message) = in_enum_message(self.status, &[0, 1], "状态必须是 {value}") {
+            v.check("status", false, message);
+        }
+        v.finish()
+    }
+}
+
+/// Java `TenantPackageRespVO`。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TenantPackageRespVo {
+    pub id: JsonLong,
+    pub name: String,
+    pub status: i32,
+    pub remark: Option<String>,
+    pub menu_ids: Vec<JsonLong>,
+    pub create_time: JsonDateTime,
+}
+
+impl From<tenant_package::Model> for TenantPackageRespVo {
+    fn from(model: tenant_package::Model) -> Self {
+        Self {
+            id: JsonLong(model.id),
+            name: model.name,
+            status: model.status.into(),
+            remark: model.remark,
+            menu_ids: parse_long_list(Some(&model.menu_ids))
+                .into_iter()
+                .map(JsonLong)
+                .collect(),
+            create_time: JsonDateTime(model.create_time),
+        }
+    }
+}
+
+/// Java `TenantPackageSimpleRespVO`。
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct TenantPackageSimpleRespVo {
+    pub id: JsonLong,
+    pub name: String,
+}

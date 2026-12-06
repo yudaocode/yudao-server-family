@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["framework", "system", "infra", "server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,9 +9,9 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
-yudao-framework = { path = "crates/yudao-framework" }
-yudao-module-infra = { path = "crates/yudao-module-infra" }
-yudao-module-system = { path = "crates/yudao-module-system" }
+yudao-framework = { path = "framework" }
+yudao-module-infra = { path = "infra" }
+yudao-module-system = { path = "system" }
 
 ab_glyph = "0.2"
 aes = "0.8"
