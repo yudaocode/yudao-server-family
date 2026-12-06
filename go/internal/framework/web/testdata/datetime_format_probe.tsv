@@ -1,0 +1,43 @@
+	String	null
+ 	String	null
+\u0009\u000a	String	null
+\u000b	String	null
+\u001c	String	null
+\u001f	String	null
+\u0085	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [\u0085]
+\u00a0	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [\u00a0]
+\u2007	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [\u2007]
+\u202f	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [\u202f]
+\u3000	String	null
+\ufeff	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [\ufeff]
+2026-01-02 03:04:05	String	2026-01-02T03:04:05
+ 2026-01-02 03:04:05	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [ 2026-01-02 03:04:05]
+2026-01-02 03:04:05 	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-01-02 03:04:05 ]
+\u00092026-01-02 03:04:05	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [\u00092026-01-02 03:04:05]
+2026-01-02 03:04:05\u3000	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-01-02 03:04:05\u3000]
+2026-01-02T03:04:05	String	2026-01-02T03:04:05
+2026-01-02t03:04:05	String	2026-01-02T03:04:05
+2026-01-02T03:04	String	2026-01-02T03:04
+2026-01-02t03:04	String	2026-01-02T03:04
+2026-01-02T03:04:05.1	String	2026-01-02T03:04:05.100
+2026-01-02T03:04:05.123456789	String	2026-01-02T03:04:05.123456789
+2026-01-02t03:04:05.123	String	2026-01-02T03:04:05.123
+2026-01-02T03:04:05.1234567891	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-01-02T03:04:05.1234567891]
+2026-01-02 03:04	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-01-02 03:04]
+2026-01-02 03:04:05.1	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-01-02 03:04:05.1]
+2026-01-02 3:04:05	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-01-02 3:04:05]
+2026-1-2 03:04:05	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-1-2 03:04:05]
+2026-02-30 03:04:05	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-02-30 03:04:05]
+2026-02-29T03:04	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-02-29T03:04]
+2024-02-29T03:04	String	2024-02-29T03:04
+2026-01-02T24:00	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-01-02T24:00]
+2026-01-02T03:04:60	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-01-02T03:04:60]
++2026-01-02T03:04	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [+2026-01-02T03:04]
++12026-01-02T03:04	String	+12026-01-02T03:04
+2026-01-02T03:04Z	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-01-02T03:04Z]
+2026-01-02 03:04:05Z	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [2026-01-02 03:04:05Z]
+bad	String	ERROR Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [bad]
+|2026-01-02 03:04:05	String[]	null
+2026-01-02 03:04:05|bad	String[]	2026-01-02T03:04:05
+ |x	String[]	null
+2026-01-02t03:04|x	String[]	2026-01-02T03:04

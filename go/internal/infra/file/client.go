@@ -21,8 +21,8 @@ import (
 	"yudao-server-family/go/internal/infra/model"
 )
 
-// fileClient 文件存储器，对应 Java FileClient。当前实现 DB 与 LOCAL；FTP、SFTP、S3 的配置可以增删改查，
-// 但读写文件时按系统异常返回（errStorageNotSupported，见 go/AGENTS.md 第 13 节）。
+// fileClient 文件存储器，对应 Java FileClient，有 DB、LOCAL、FTP、SFTP、S3 五种实现。FTP、SFTP、S3 的客户端分别在
+// ftp.go、sftp.go、s3.go。
 type fileClient interface {
 	// id 配置编号（FileClient#getId）。
 	id() int64
@@ -30,15 +30,29 @@ type fileClient interface {
 	upload(ctx context.Context, content io.Reader, path, contentType string, operator *int64) (string, error)
 	// delete 删除文件（FileClient#delete）。
 	delete(ctx context.Context, path string) error
-	// open 打开文件内容，不存在时返回 nil（FileClient#getStream）。
+	// open 打开文件内容，不存在时返回 nil（FileClient#getStream）。不存在时是否返回 nil 因存储器而异，照 Java：
+	// DB、LOCAL、FTP（550）返回 nil，S3、SFTP 返回错误。
 	open(ctx context.Context, path string) (io.ReadCloser, error)
+	// presignPut 预签名上传地址（FileClient#presignPutUrl），只有 S3 支持。
+	presignPut(ctx context.Context, path string) (string, error)
+	// presignGet 预签名读取地址（FileClient#presignGetUrl），只有 S3 支持；rawURL 可以是完整地址或对象名，
+	// expirationSeconds 为 nil 时取默认 24 小时。
+	presignGet(ctx context.Context, rawURL string, expirationSeconds *int64) (string, error)
 }
-
-// errStorageNotSupported FTP、SFTP、S3 存储器的读写尚未实现。
-var errStorageNotSupported = errors.New("该文件存储器的读写尚未实现（只支持 DB、LOCAL）")
 
 // errPresignNotSupported FileClient 预签名的默认实现：DB、LOCAL、FTP、SFTP 抛 UnsupportedOperationException("不支持的操作")。
 var errPresignNotSupported = errors.New("不支持的操作")
+
+// noPresign FileClient 预签名两个方法的默认实现，除 S3 外的存储器内嵌它。
+type noPresign struct{}
+
+func (noPresign) presignPut(context.Context, string) (string, error) {
+	return "", errPresignNotSupported
+}
+
+func (noPresign) presignGet(context.Context, string, *int64) (string, error) {
+	return "", errPresignNotSupported
+}
 
 func newFileClient(gdb *gorm.DB, configID int64, config ClientConfig) (fileClient, error) {
 	switch config.Storage() {
@@ -46,8 +60,14 @@ func newFileClient(gdb *gorm.DB, configID int64, config ClientConfig) (fileClien
 		return dbClient{db: gdb, configID: configID, domain: config.str("domain")}, nil
 	case enums.FileStorageLocal:
 		return localClient{configID: configID, basePath: config.str("basePath"), domain: config.str("domain")}, nil
+	case enums.FileStorageFTP:
+		return newFTPClient(configID, config)
+	case enums.FileStorageSFTP:
+		return newSFTPClient(configID, config), nil
+	case enums.FileStorageS3:
+		return newS3Client(configID, config)
 	}
-	return nil, errStorageNotSupported
+	return nil, errUnknownStorage
 }
 
 // formatFileURL AbstractFileClient#formatFileUrl：`{domain}/admin-api/infra/file/{配置编号}/get/{按段编码的 path}`，
@@ -58,6 +78,7 @@ func formatFileURL(domain string, configID int64, path string) string {
 
 // dbClient DBFileClient：内容存 infra_file_content，同一路径可以有多行（不去重），读取取编号最大的一行。
 type dbClient struct {
+	noPresign
 	db       *gorm.DB
 	configID int64
 	domain   string
@@ -112,6 +133,7 @@ func (c dbClient) open(ctx context.Context, path string) (io.ReadCloser, error) 
 // localClient LocalFileClient：文件写在 basePath 下，同一路径直接覆盖。所有读写经 os.Root 限定在 basePath 之内
 // （路径本身已由 validatePath 限定为不含 `.`、`..` 的相对路径；os.Root 另外拒绝经符号链接走出 basePath）。
 type localClient struct {
+	noPresign
 	configID int64
 	basePath string
 	domain   string

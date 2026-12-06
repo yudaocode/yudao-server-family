@@ -10,6 +10,7 @@ import (
 
 	"yudao-server-family/go/internal/framework/captcha"
 	"yudao-server-family/go/internal/framework/datapermission"
+	fwjob "yudao-server-family/go/internal/framework/job"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -19,6 +20,7 @@ import (
 	"yudao-server-family/go/internal/system/dept"
 	"yudao-server-family/go/internal/system/dict"
 	"yudao-server-family/go/internal/system/ip"
+	"yudao-server-family/go/internal/system/job"
 	"yudao-server-family/go/internal/system/logger/loginlog"
 	"yudao-server-family/go/internal/system/logger/operatelog"
 	"yudao-server-family/go/internal/system/mail"
@@ -62,7 +64,13 @@ type Module struct {
 	permissions *permission.Service
 	sms         *sms.Service
 	mail        *mail.Service
+	jobs        []fwjob.Handler
 	handlers    []interface{ Register(web.RouteGroup) }
+}
+
+// JobHandlers system 的定时任务处理器（tokenCleanJob、demoJob），由 infra 的调度器登记。
+func (m *Module) JobHandlers() []fwjob.Handler {
+	return m.jobs
 }
 
 // WaitBackground 停止服务时等待后台的短信、邮件发送结束，ctx 结束时放弃等待并返回 false。
@@ -99,6 +107,7 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 		permissions: permissions,
 		sms:         smsService,
 		mail:        mailService,
+		jobs:        job.Handlers(gdb, tokens),
 		handlers: []interface{ Register(web.RouteGroup) }{
 			auth.NewHandler(authService),
 			auth.NewOAuth2TokenHandler(authService),

@@ -9,6 +9,7 @@
 //     三张表都没有 tenant_id 列，所有租户共用同一套文件配置与文件。
 //   - infra_data_source_config：DataSourceConfigDO 标注 @TenantIgnore，表没有 tenant_id 列。
 //   - infra_codegen_table、infra_codegen_column：CodegenTableDO、CodegenColumnDO 标注 @TenantIgnore，表没有 tenant_id 列。
+//   - infra_job、infra_job_log：JobDO、JobLogDO 标注 @TenantIgnore，表没有 tenant_id 列。
 //
 // 按租户的表（实体继承 BaseDO、没有 @TenantIgnore，MyBatis 租户插件照常追加 tenant_id）：
 //   - infra_api_access_log、infra_api_error_log。
@@ -32,7 +33,38 @@ const (
 	TableDataSourceConfig = "infra_data_source_config"
 	TableCodegenTable     = "infra_codegen_table"  // 无 tenant_id
 	TableCodegenColumn    = "infra_codegen_column" // 无 tenant_id
+	TableJob              = "infra_job"            // 无 tenant_id
+	TableJobLog           = "infra_job_log"        // 无 tenant_id
 )
+
+// Job infra_job，对应 Java JobDO（@TenantIgnore）。
+type Job struct {
+	ID             int64   `gorm:"column:id;primaryKey"`
+	Name           string  `gorm:"column:name"`
+	Status         int     `gorm:"column:status"`
+	HandlerName    string  `gorm:"column:handler_name"`
+	HandlerParam   *string `gorm:"column:handler_param"`
+	CronExpression string  `gorm:"column:cron_expression"`
+	RetryCount     int     `gorm:"column:retry_count"`
+	RetryInterval  int     `gorm:"column:retry_interval"`
+	MonitorTimeout int     `gorm:"column:monitor_timeout"`
+	Audit
+}
+
+// JobLog infra_job_log，对应 Java JobLogDO（@TenantIgnore）。EndTime、Duration 在执行结束前为 NULL，Result 列默认空串。
+type JobLog struct {
+	ID           int64      `gorm:"column:id;primaryKey"`
+	JobID        int64      `gorm:"column:job_id"`
+	HandlerName  string     `gorm:"column:handler_name"`
+	HandlerParam *string    `gorm:"column:handler_param"`
+	ExecuteIndex int        `gorm:"column:execute_index"`
+	BeginTime    time.Time  `gorm:"column:begin_time"`
+	EndTime      *time.Time `gorm:"column:end_time"`
+	Duration     *int       `gorm:"column:duration"`
+	Status       int        `gorm:"column:status"`
+	Result       *string    `gorm:"column:result"`
+	Audit
+}
 
 // CodegenTable infra_codegen_table，对应 Java CodegenTableDO（@TenantIgnore）。作者 author 列 NOT NULL 且没有默认值，
 // 登录用户没有昵称时 Author 为 nil、插入由数据库报错（与 Java 一致）。
@@ -224,5 +256,9 @@ func RequiredColumns() map[string][]string {
 		TableCodegenColumn: with("id", "table_id", "column_name", "data_type", "column_comment", "nullable", "primary_key",
 			"ordinal_position", "java_type", "java_field", "dict_type", "example", "create_operation", "update_operation",
 			"list_operation", "list_operation_condition", "list_operation_result", "html_type"),
+		TableJob: with("id", "name", "status", "handler_name", "handler_param", "cron_expression", "retry_count",
+			"retry_interval", "monitor_timeout"),
+		TableJobLog: with("id", "job_id", "handler_name", "handler_param", "execute_index", "begin_time", "end_time",
+			"duration", "status", "result"),
 	}
 }

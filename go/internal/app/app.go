@@ -57,7 +57,8 @@ func Run(ctx context.Context, config *Config) error {
 
 	slog.Info("SSE", "enable", config.SSE.Enable)
 	infraModule := infra.New(gdb, redisClient,
-		infra.Config{SSE: config.SSE, MasterDatabaseURL: config.DatabaseURL, Encryptor: config.Encryptor})
+		infra.Config{SSE: config.SSE, MasterDatabaseURL: config.DatabaseURL, Encryptor: config.Encryptor,
+			TimeZone: config.TimeZone})
 	if config.SocialAPIBaseOverride != "" {
 		slog.Warn("社交平台请求改发到本机测试地址，只用于测试", "env", envSocialAPIBase)
 	}
@@ -74,6 +75,20 @@ func Run(ctx context.Context, config *Config) error {
 	}()
 	slog.Info("API 访问日志", "enable", config.AccessLogEnable)
 	router := newRouter(systemModule, infraModule, web.APILogConfig{Dispatcher: logs, AccessLogEnable: config.AccessLogEnable})
+	// 定时任务（本地模式）：登记 system 的处理器后按 infra_job 开始调度；停止时先停调度、等处理器结束再关库
+	infraModule.RegisterJobHandlers(systemModule.JobHandlers()...)
+	if err := infraModule.StartJobs(ctx); err != nil {
+		return err
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if !infraModule.StopJobs(stopCtx) {
+			slog.Warn("停止服务时仍有定时任务在执行，已取消，不再等待")
+			return
+		}
+		slog.Info("定时任务的处理器已全部结束")
+	}()
 
 	listener, err := net.Listen("tcp", config.ServerAddr)
 	if err != nil {
@@ -104,9 +119,15 @@ func Run(ctx context.Context, config *Config) error {
 		return err
 	case <-ctx.Done():
 		slog.Info("收到停止信号，正在停止")
+		// 先停止接受定时任务的触发，再排空 HTTP：Spring 按 SmartLifecycle 阶段从高到低停止，SchedulerFactoryBean
+		// （Integer.MAX_VALUE，stop 即 Quartz standby）先于 Web 服务器优雅停机（MAX_VALUE - 1024）。排空期间到点的
+		// 触发不再执行；正在执行的处理器由上面延迟的 StopJobs 等待，之后才关库。
+		infraModule.StandbyJobs()
+		slog.Info("定时任务已停止接受触发，开始排空 HTTP 请求")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		err := server.Shutdown(shutdownCtx)
+		slog.Info("HTTP 请求已排空", "error", err)
 		// 已升级的 WebSocket 连接不归 http.Server 管理：发 1001 关闭并等读循环退出
 		infraModule.WebSocketHandler().Shutdown()
 		// 后台短信、邮件发送用到数据库：关库前等它们结束，与 HTTP 停止共用 10 秒上限

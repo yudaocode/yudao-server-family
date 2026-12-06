@@ -2,6 +2,7 @@ package web
 
 import (
 	"sort"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -59,6 +60,13 @@ func (b *QueryBinder) Bool(name string) *bool {
 // TimeRange `LocalDateTime[]` 字段。
 func (b *QueryBinder) TimeRange(name string) TimeRange {
 	value, err := b.params.PropTimeRange(name)
+	b.record(name, err)
+	return value
+}
+
+// Time `LocalDateTime` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）。
+func (b *QueryBinder) Time(name string) *time.Time {
+	value, err := b.params.PropTime(name)
 	b.record(name, err)
 	return value
 }

@@ -4,11 +4,15 @@
 package infra
 
 import (
+	"context"
+	"time"
+
 	goredis "github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/apilog"
 	fwdb "yudao-server-family/go/internal/framework/db"
+	fwjob "yudao-server-family/go/internal/framework/job"
 	frameworksse "yudao-server-family/go/internal/framework/sse"
 	"yudao-server-family/go/internal/framework/web"
 	frameworkws "yudao-server-family/go/internal/framework/websocket"
@@ -17,6 +21,7 @@ import (
 	"yudao-server-family/go/internal/infra/config"
 	"yudao-server-family/go/internal/infra/db"
 	"yudao-server-family/go/internal/infra/file"
+	"yudao-server-family/go/internal/infra/job"
 	"yudao-server-family/go/internal/infra/logger"
 	"yudao-server-family/go/internal/infra/model"
 	"yudao-server-family/go/internal/infra/redis"
@@ -32,6 +37,8 @@ type Module struct {
 	// sse、sseSender 在 SSE 关闭时为 nil
 	sse       *frameworksse.Handler
 	sseSender *frameworksse.Sender
+	scheduler *fwjob.Scheduler
+	jobs      *job.Service
 	handlers  []interface{ Register(web.RouteGroup) }
 }
 
@@ -43,6 +50,8 @@ type Config struct {
 	MasterDatabaseURL string
 	// Encryptor 加密字段（数据源配置的密码）的加解密。
 	Encryptor *fwdb.Encryptor
+	// TimeZone 定时任务 CRON 表达式换算的时区（服务端时区）。
+	TimeZone *time.Location
 }
 
 // New 装配 infra 模块。
@@ -64,6 +73,10 @@ func New(gdb *gorm.DB, redisClient *goredis.Client, moduleConfig Config) *Module
 		m.sseSender = frameworksse.NewSender(connections, sseConfig.SendTimeout, sseConfig.MaxSendFailures)
 	}
 	dataSources := db.NewService(gdb, moduleConfig.Encryptor, moduleConfig.MasterDatabaseURL)
+	jobLogs := job.NewLogService(gdb)
+	m.scheduler = fwjob.NewScheduler(job.CleanHandlers(jobLogs, logs.CleanAccessLog, logs.CleanErrorLog), jobLogs,
+		moduleConfig.TimeZone)
+	m.jobs = job.NewService(gdb, m.scheduler)
 	m.handlers = []interface{ Register(web.RouteGroup) }{
 		config.NewHandler(configs),
 		logger.NewHandler(logs),
@@ -73,8 +86,29 @@ func New(gdb *gorm.DB, redisClient *goredis.Client, moduleConfig Config) *Module
 		redis.NewHandler(redisClient),
 		db.NewHandler(dataSources),
 		codegen.NewHandler(codegen.NewService(gdb, dataSources)),
+		job.NewHandler(m.jobs, jobLogs),
 	}
 	return m
+}
+
+// RegisterJobHandlers 登记其它模块的定时任务处理器（如 system 的 tokenCleanJob），只在 StartJobs 与对外服务之前调用。
+func (m *Module) RegisterJobHandlers(handlers ...fwjob.Handler) {
+	m.scheduler.Register(handlers...)
+}
+
+// StartJobs 按 infra_job 开始调度开启的任务（本地模式，go/AGENTS.md 第 9 节）。
+func (m *Module) StartJobs(ctx context.Context) error {
+	return m.jobs.Start(ctx)
+}
+
+// StandbyJobs 停止接受触发、不等待（停止服务时先于 HTTP 排空调用，见 fwjob.Scheduler.Standby）。
+func (m *Module) StandbyJobs() {
+	m.scheduler.Standby()
+}
+
+// StopJobs 停止调度并等正在执行的处理器结束，ctx 结束时取消处理器并返回 false。
+func (m *Module) StopJobs(ctx context.Context) bool {
+	return m.scheduler.Stop(ctx)
 }
 
 // APILogWriter API 访问日志与错误日志的写入（Java ApiAccessLogApiImpl、ApiErrorLogApiImpl）。

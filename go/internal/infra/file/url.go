@@ -99,6 +99,18 @@ func hexValue(c byte) (byte, bool) {
 	return 0, false
 }
 
+// removeURLPathQueryAndFragment HttpUtils#removeUrlPathQueryAndFragment：从第一个 `?`，或在它之前出现的第一个 `#` 处截断。
+func removeURLPathQueryAndFragment(path string) string {
+	end := len(path)
+	if index := strings.IndexByte(path, '?'); index >= 0 {
+		end = index
+	}
+	if index := strings.IndexByte(path, '#'); index >= 0 && index < end {
+		end = index
+	}
+	return path[:end]
+}
+
 // removeURLQuery HttpUtils#removeUrlQuery：不含 `?` 时原样返回；否则按 hutool UrlBuilder 重新拼出
 // `协议://主机[:端口]路径`：协议转小写，用户信息、查询串与片段去掉，路径逐段先解码（`+` 保持字面）再按路径段编码。
 // 没有协议的相对地址 Java 退回 `new File(url).toURI()`（拼上进程的工作目录），这里同样拼工作目录后按 file 协议输出。

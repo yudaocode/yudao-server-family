@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -627,6 +628,31 @@ func (p Params) PropTimeRange(name string) (TimeRange, error) {
 	return result, nil
 }
 
+// PropTime 查询对象的单个 `LocalDateTime` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：多个值取第一个
+// （ArrayToObjectConverter），没有文本时为 nil（ParserConverter 用 StringUtils.hasText，按 Character.isWhitespace 判断，
+// 全角空格算空白，不间断空格、U+0085、U+FEFF 不算）；有文本时不去掉首尾空白（带空白的按类型错误），格式不对时回退
+// ISO `LocalDateTime.parse`，仍失败时报类型错误（单值的源类型为 String，多值为 String[]）。
+// 对照 Spring 6.2.19 DataBinder 实跑（testdata/datetime_format_probe.tsv）。
+func (p Params) PropTime(name string) (*time.Time, error) {
+	values := p.All(name)
+	if len(values) == 0 || strings.IndexFunc(values[0], func(r rune) bool { return !javaWhitespace(r) }) < 0 {
+		return nil, nil
+	}
+	text := values[0]
+	parsed, ok := ParseDateTime(text)
+	if !ok {
+		source := "java.lang.String"
+		if len(values) > 1 {
+			source = "java.lang.String[]"
+		}
+		return nil, exception.InvalidParam(fmt.Sprintf(
+			"Failed to convert property value of type '%s' to required type 'java.time.LocalDateTime' for property '%s'; "+
+				"Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [%s]",
+			source, name, text))
+	}
+	return &parsed, nil
+}
+
 var (
 	timeZoneMu sync.RWMutex
 	timeZone   = time.Local
@@ -646,13 +672,46 @@ func TimeZone() *time.Location {
 	return timeZone
 }
 
-// ParseDateTime `yyyy-MM-dd HH:mm:ss`（严格），失败时回退 ISO `LocalDateTime.parse`（`yyyy-MM-ddTHH:mm[:ss[.fff]]`）。
+var (
+	// patternDateTime Spring 的 `yyyy-MM-dd HH:mm:ss`（严格解析：ASCII 数字、位数固定，不接受秒的小数）
+	patternDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$`)
+	// isoLocalDateTime ISO_LOCAL_DATE_TIME（不区分大小写，`T` 可以是 `t`）：秒可省略，小数 1–9 位、只用 `.`
+	isoLocalDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,9}))?)?$`)
+)
+
+// ParseDateTime `yyyy-MM-dd HH:mm:ss`（严格），失败时回退 ISO `LocalDateTime.parse`（`yyyy-MM-ddTHH:mm[:ss[.f…]]`，
+// Spring TemporalAccessorParser 没有 fallbackPatterns 时的回退），按配置的时区解释；日期与时刻按 ResolverStyle.STRICT
+// 校验（2 月 30 日、24 时、60 秒都不合法）。年份只接受 4 位：Java 的 ISO 回退还接受带 `+` 的 5 位以上年份，
+// 超出 MySQL datetime 的范围，这里按格式错误（go/AGENTS.md 第 13 节）。
 func ParseDateTime(text string) (time.Time, bool) {
-	loc := TimeZone()
-	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02T15:04:05.999999999", "2006-01-02T15:04"} {
-		if parsed, err := time.ParseInLocation(layout, text, loc); err == nil {
-			return parsed, true
+	match := patternDateTime.FindStringSubmatch(text)
+	if match == nil {
+		match = isoLocalDateTime.FindStringSubmatch(text)
+	}
+	if match == nil {
+		return time.Time{}, false
+	}
+	number := func(i int) int {
+		n, _ := strconv.Atoi(match[i])
+		return n
+	}
+	year, month, day, hour, minute := number(1), number(2), number(3), number(4), number(5)
+	second, nanos := 0, 0
+	if match[6] != "" {
+		second = number(6)
+	}
+	if len(match) > 7 && match[7] != "" {
+		nanos = number(7)
+		for range 9 - len(match[7]) {
+			nanos *= 10
 		}
 	}
-	return time.Time{}, false
+	if month < 1 || month > 12 || day < 1 || day > daysIn(year, time.Month(month)) || hour > 23 || minute > 59 || second > 59 {
+		return time.Time{}, false
+	}
+	return time.Date(year, time.Month(month), day, hour, minute, second, nanos, TimeZone()), true
+}
+
+func daysIn(year int, month time.Month) int {
+	return time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
 }

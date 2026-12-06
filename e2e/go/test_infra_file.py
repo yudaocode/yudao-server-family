@@ -1,8 +1,9 @@
-"""Infra 文件配置与文件的 HTTP E2E（主实例），只验收数据库（DB）与本地磁盘（LOCAL）两种存储：配置的增删改查、
+"""Infra 文件配置与文件的 HTTP E2E（主实例），验收数据库（DB）与本地磁盘（LOCAL）两种存储：配置的增删改查、
 `@class` 序列化、主配置切换与删除保护、存储配置校验、测试上传；文件上传的类型白名单、按摘要命名与补扩展名、
 目录校验、下载的响应头（inline / attachment / CSP sandbox / nosniff）、404 空响应体、路径校验、`+` 字面保留、
 前端直传登记（类型一致、去掉 URL 查询串）、查询与删除（同时删除存储里的内容），以及两张表忽略租户。
-S3 / FTP / SFTP 只有配置的增删改查，文件读写在首版按系统异常返回，这里只断言这一点，不作为这些存储的验收。
+S3 / FTP / SFTP 的真实读写在 test_infra_file_storage.py（需要本轮专用的外部服务）；这里的 S3 配置指向一个没有
+服务监听的本机端口，只断言连接失败时测试上传、读取、删除按系统异常返回。
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
 - FileConfigController、FileConfigServiceImpl（创建 master=false；updateFileConfigMaster 先全部置否再置是；
@@ -132,9 +133,10 @@ def setUpModule():
     _STATE["base_path"] = tempfile.mkdtemp(prefix="yudao-go-e2e-file-")
     _STATE["db"] = create_config("e2e 数据库 " + tag(), 1, {"domain": base}, remark="e2e")
     _STATE["local"] = create_config("e2e 本地 " + tag(), 10, {"basePath": _STATE["base_path"], "domain": base})
-    # S3 只用来断言首版读写按系统异常：自建配置，不依赖初始化脚本里的示例编号；地址与密钥都是占位值，不会被连接
+    # S3 只用来断言连接失败时读写按系统异常：自建配置，不依赖初始化脚本里的示例编号；端口 1 上没有服务监听，
+    # 连接立即被拒绝，密钥是占位值
     _STATE["s3"] = create_config("e2e S3 " + tag(), 20, {
-        "endpoint": "http://s3.example.invalid", "domain": "http://s3.example.invalid", "bucket": "e2e",
+        "endpoint": "http://127.0.0.1:1", "domain": "http://127.0.0.1:1/e2e", "bucket": "e2e",
         "accessKey": "e2e-placeholder", "accessSecret": "e2e-placeholder", "enablePathStyleAccess": True,
         "enablePublicAccess": False})
     assert config_call("PUT", "/update-master", id=_STATE["db"]) == ok(True)
@@ -305,7 +307,7 @@ class FileConfigTest(unittest.TestCase):
             self.assertEqual(headers["Content-Disposition"],
                              f"inline;filename=\"{filename}\";filename*=UTF-8''{filename}")
         self.assertTrue(os.listdir(os.path.join(_STATE["base_path"], "public")))
-        # S3 首版没有客户端：测试上传按系统异常
+        # S3 连不上服务：测试上传按系统异常（真实读写见 test_infra_file_storage.py）
         self.assertEqual(config_call("GET", "/test", id=_STATE["s3"]), SYSTEM_ERROR)
         self.assertEqual(config_call("GET", "/test", id=999_999_999), CONFIG_NOT_EXISTS)
 
@@ -449,7 +451,7 @@ class FileUploadTest(unittest.TestCase):
         self.assertEqual((status, body), (404, b""))
         self.assertEqual(request("GET", f"/admin-api/infra/file/{db}/get/C:/x.png"), FILE_PATH_INVALID)
         self.assertEqual(request("GET", f"/admin-api/infra/file/999999999/get/a.png"), SYSTEM_ERROR)
-        # S3 首版没有客户端：读取按系统异常
+        # S3 连不上服务：读取按系统异常
         self.assertEqual(request("GET", f"/admin-api/infra/file/{_STATE['s3']}/get/a.png"), SYSTEM_ERROR)
 
     def test_presigned_url_not_supported(self):
@@ -499,7 +501,7 @@ class FileRecordTest(unittest.TestCase):
         self.assertEqual((download(first)[0], download(second)[0]), (404, 404))
         self.assertEqual(file_call("DELETE", "/delete-list", ids=""), SYSTEM_ERROR)
 
-        # 配置是 S3 的记录：删除时取不到客户端，按系统异常，记录保留
+        # 配置是 S3 的记录：删除时连不上服务，按系统异常，记录保留
         s3_record = self.record(configId=_STATE["s3"])["data"]
         self.assertEqual(file_call("DELETE", "/delete", id=s3_record), SYSTEM_ERROR)
         self.assertEqual(file_call("GET", "/get", id=s3_record)["data"]["id"], s3_record)

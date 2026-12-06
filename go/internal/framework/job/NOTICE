@@ -1,0 +1,38 @@
+本目录移植或借用的第三方内容与归属：
+
+  - cron.go、cron_next.go：Cron 表达式的解析、校验与下一次触发时间计算，由 Java 改写为 Go，源头是
+    Quartz 2.5.2（org.quartz-scheduler:quartz:2.5.2，固定 Java 基线 yudao-boot-mini 9be291b8 的依赖）的
+    org.quartz.CronExpression，对照的源码取自同版本的 quartz-2.5.2-sources.jar。
+    原文件的两项版权声明（原样保留）：
+      All content copyright Terracotta, Inc., unless otherwise indicated. All rights reserved.
+      Copyright IBM Corp. 2024, 2025
+    原作者：Sharada Jambula, James House；Contributions from Mads Henderson；
+    Refactoring from CronTrigger to CronExpression by Aaron Craven。
+    Quartz 以 Apache License, Version 2.0 授权，许可全文见同目录 LICENSE（与
+    https://www.apache.org/licenses/LICENSE-2.0.txt 逐字节相同，SHA-256
+    cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30）。Quartz 2.5.2 的 jar 与 sources jar
+    都不含 NOTICE 文件，没有需要转载的上游 NOTICE 内容。
+
+  - 改写声明（Apache-2.0 第 4 条 b 款）：上述两个文件由 yudao-server-family 项目于 2026 年改写，不是 Quartz 的原文件。
+    主要改动：
+      * 语言由 Java 改为 Go，只移植解析、校验与 getTimeAfter 用到的部分（不含序列化、clone、表达式摘要、
+        getTimeBefore 等）；TreeSet 改为有序切片，ParseException 与计算时的运行时异常改为 Go 的 error；
+      * Java String 的 UTF-16 下标、toUpperCase(Locale.US) 与 Character.digit 由 javastring.go、javachars_gen.go 提供，
+        Calendar 由 calendar.go 提供（见下）；
+      * MAX_YEAR 在 Go 包初始化时按当前年份加 100 计算；
+      * 解析的工作量有界：表达式超过 64 KiB（65536 字节）时不分词、按表达式不正确拒绝；整个表达式的展开按
+        Java 循环的迭代次数在各字段、各段之间累计（「L」「W」「#」等日历取值每个计 1 次），总数超过 2^20 时按
+        表达式不正确拒绝（Java 在这些输入上耗尽内存、不终止或耗时随长度增长）；年份字段大于 2999 的取值统一
+        记为一个哨兵，不大于 0 的取值跳过。
+    改写后的结果与 Quartz 2.5.2 实跑逐条对照（testdata 的差分样本）。
+
+  - calendar.go：按 OpenJDK 17 的 java.util.GregorianCalendar 宽松换算与 sun.util.calendar.ZoneInfo 的
+    墙上时间偏移的可观察行为独立实现，不含 JDK 源码。
+  - javachars_gen.go：JDK 17.0.17 的 String#toUpperCase(Locale.US) 与 Character#digit 的实跑结果（数据），不含 JDK 源码。
+
+分发：分发 Go 源码时随本目录保留 LICENSE 与 NOTICE；单独分发编译出的二进制时，同样需要附带这两个文件
+（Apache-2.0 第 4 条 a、d 款）。
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+the specific language governing permissions and limitations under the License.

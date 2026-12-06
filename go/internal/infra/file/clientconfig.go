@@ -82,6 +82,18 @@ func (c ClientConfig) str(name string) string {
 	return value
 }
 
+// boolean Boolean 字段：未设置（null）时 set 为 false。
+func (c ClientConfig) boolean(name string) (value, set bool) {
+	value, set = c.values[name].(bool)
+	return value, set
+}
+
+// integer Integer 字段：未设置（null）时 set 为 false。
+func (c ClientConfig) integer(name string) (value int32, set bool) {
+	value, set = c.values[name].(int32)
+	return value, set
+}
+
 // MarshalJSON 按 Jackson 输出：`@class` 在前，其余字段按声明顺序，null 照常输出。
 func (c ClientConfig) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer

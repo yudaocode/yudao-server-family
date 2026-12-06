@@ -17,6 +17,13 @@ var (
 	FileTypeNotAllowed           = exception.ErrorCode{Code: 1_001_003_004, Msg: "不支持的文件类型"}
 	FileConfigNotExists          = exception.ErrorCode{Code: 1_001_006_000, Msg: "文件配置不存在"}
 	FileConfigDeleteFailMaster   = exception.ErrorCode{Code: 1_001_006_001, Msg: "该文件配置不允许删除，原因：它是主配置，删除会导致无法上传文件"}
+	JobNotExists                 = exception.ErrorCode{Code: 1_001_001_000, Msg: "定时任务不存在"}
+	JobHandlerExists             = exception.ErrorCode{Code: 1_001_001_001, Msg: "定时任务的处理器已经存在"}
+	JobChangeStatusInvalid       = exception.ErrorCode{Code: 1_001_001_002, Msg: "只允许修改为开启或者关闭状态"}
+	JobChangeStatusEquals        = exception.ErrorCode{Code: 1_001_001_003, Msg: "定时任务已经处于该状态，无需修改"}
+	JobUpdateOnlyNormalStatus    = exception.ErrorCode{Code: 1_001_001_004, Msg: "只有开启状态的任务，才可以修改"}
+	JobCronExpressionValid       = exception.ErrorCode{Code: 1_001_001_005, Msg: "CRON 表达式不正确"}
+	JobHandlerBeanNotExists      = exception.ErrorCode{Code: 1_001_001_006, Msg: "定时任务的处理器 Bean 不存在，注意 Bean 默认首字母小写"}
 	DataSourceConfigNotExists    = exception.ErrorCode{Code: 1_001_007_000, Msg: "数据源配置不存在"}
 	DataSourceConfigNotOK        = exception.ErrorCode{Code: 1_001_007_001, Msg: "数据源配置不正确，无法进行连接"}
 
@@ -49,6 +56,20 @@ const (
 const (
 	ConfigTypeSystem = 1 // 系统内置
 	ConfigTypeCustom = 2 // 自定义
+)
+
+// JobStatus JobStatusEnum：定时任务的状态。
+const (
+	JobStatusInit   = 0 // 初始化（Java 创建过程中短暂出现）
+	JobStatusNormal = 1 // 开启
+	JobStatusStop   = 2 // 暂停
+)
+
+// JobLogStatus JobLogStatusEnum：执行日志的状态。
+const (
+	JobLogStatusRunning = 0 // 运行中
+	JobLogStatusSuccess = 1 // 成功
+	JobLogStatusFailure = 2 // 失败
 )
 
 // APIErrorLogProcessStatus ApiErrorLogProcessStatusEnum：API 错误日志的处理状态。

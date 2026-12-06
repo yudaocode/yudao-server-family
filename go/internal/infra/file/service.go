@@ -228,19 +228,29 @@ func generateUploadPath(name, directory string) (string, error) {
 	return name, nil
 }
 
-// PresignPutURL FileServiceImpl#presignPutUrl：校验路径与文件名类型后取主配置的预签名地址。DB、LOCAL（以及 FTP、SFTP）
-// 不支持预签名，按系统异常返回；S3 尚未实现。
+// PresignPutURL FileServiceImpl#presignPutUrl：校验路径与文件名类型后取主配置的预签名上传地址与访问地址。DB、LOCAL、
+// FTP、SFTP 不支持预签名，按系统异常返回；S3 返回 24 小时有效的上传地址，访问地址按公开、私有配置生成。
 func (s *Service) PresignPutURL(ctx context.Context, name, directory string) (*FilePresignedURLRespVO, error) {
-	if _, err := generateUploadPath(name, directory); err != nil {
+	path, err := generateUploadPath(name, directory)
+	if err != nil {
 		return nil, err
 	}
 	if _, err := validateFileType(name); err != nil {
 		return nil, err
 	}
-	if _, err := s.configs.GetMasterFileClient(ctx); err != nil {
+	client, err := s.configs.GetMasterFileClient(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return nil, errPresignNotSupported
+	uploadURL, err := client.presignPut(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	visitURL, err := client.presignGet(ctx, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &FilePresignedURLRespVO{ConfigID: web.Long(client.id()), UploadURL: uploadURL, URL: visitURL, Path: path}, nil
 }
 
 // CreateFileRecord FileServiceImpl#createFile(FileCreateReqVO)：前端直传后登记文件。路径与原文件名的类型必须一致且允许

@@ -29,6 +29,18 @@ func NewService(gdb *gorm.DB) *Service {
 	return &Service{db: gdb}
 }
 
+// CleanAccessLog ApiAccessLogServiceImpl#cleanAccessLog：物理删除创建时间早于 exceedDay 天前的访问日志（全部租户），
+// 每批 deleteLimit 行。
+func (s *Service) CleanAccessLog(ctx context.Context, exceedDay, deleteLimit int) (int, error) {
+	return db.CleanBefore(ctx, s.db, model.TableAPIAccessLog, "create_time", web.TimeZone(), exceedDay, deleteLimit)
+}
+
+// CleanErrorLog ApiErrorLogServiceImpl#cleanErrorLog：物理删除创建时间早于 exceedDay 天前的错误日志（全部租户），
+// 每批 deleteLimit 行。
+func (s *Service) CleanErrorLog(ctx context.Context, exceedDay, deleteLimit int) (int, error) {
+	return db.CleanBefore(ctx, s.db, model.TableAPIErrorLog, "create_time", web.TimeZone(), exceedDay, deleteLimit)
+}
+
 var _ apilog.Writer = (*Service)(nil)
 
 // CreateAccessLog ApiAccessLogServiceImpl#createApiAccessLog：request_params 截到 8000、result_msg 截到 512 已在入队前
