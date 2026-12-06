@@ -1,0 +1,157 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\framework\config;
+
+/**
+ * 运行配置，全部来自 YUDAO_* 环境变量（变量名与 Rust、Go 一致）。连接串解析失败时只报格式说明，不回显原值。
+ */
+final readonly class YudaoConfig
+{
+    /**
+     * @param array{scheme: string, host: string, port: int, user: string, password: string, database: string} $database
+     * @param array{host: string, port: int, password: ?string, database: int} $redis
+     */
+    public function __construct(
+        public array $database,
+        public array $redis,
+        public string $timeZone,
+        public bool $captchaEnable,
+        public string $captchaType,
+        public string $captchaWaterMark,
+        public string $logLevel,
+        public string $channelHost,
+        public int $channelPort,
+    ) {}
+
+    /**
+     * @param array<string, string|false> $env 测试时传入；默认读取进程环境
+     */
+    public static function fromEnv(?array $env = null): self
+    {
+        $get = static function (string $name, string $default = '') use ($env): string {
+            $value = $env === null ? getenv($name) : ($env[$name] ?? false);
+
+            return ($value === false || $value === '') ? $default : $value;
+        };
+        $databaseUrl = $get('YUDAO_DATABASE_URL');
+        if ($databaseUrl === '') {
+            throw new \RuntimeException('缺少 YUDAO_DATABASE_URL（mysql://用户:密码@主机:端口/库名）');
+        }
+        $redisUrl = $get('YUDAO_REDIS_URL');
+        if ($redisUrl === '') {
+            throw new \RuntimeException('缺少 YUDAO_REDIS_URL（redis://:密码@主机:端口/库号）');
+        }
+        $timeZone = $get('YUDAO_TIME_ZONE', 'Asia/Shanghai');
+        try {
+            new \DateTimeZone($timeZone);
+        } catch (\Exception) {
+            throw new \RuntimeException('YUDAO_TIME_ZONE 不是合法的时区');
+        }
+        $captchaType = $get('YUDAO_CAPTCHA_TYPE', 'blockPuzzle');
+        if (!in_array($captchaType, ['blockPuzzle', 'clickWord', 'pictureWord'], true)) {
+            throw new \RuntimeException('YUDAO_CAPTCHA_TYPE 只能是 blockPuzzle、clickWord、pictureWord');
+        }
+        $logLevel = strtolower($get('YUDAO_LOG_LEVEL', 'info'));
+        if (!in_array($logLevel, ['debug', 'info', 'warn', 'error'], true)) {
+            throw new \RuntimeException('YUDAO_LOG_LEVEL 只能是 debug、info、warn、error');
+        }
+
+        return new self(
+            database: self::parseDatabaseUrl($databaseUrl),
+            redis: self::parseRedisUrl($redisUrl),
+            timeZone: $timeZone,
+            captchaEnable: self::parseBool('YUDAO_CAPTCHA_ENABLE', $get('YUDAO_CAPTCHA_ENABLE'), true),
+            captchaType: $captchaType,
+            captchaWaterMark: $get('YUDAO_CAPTCHA_WATER_MARK', '芋道源码'),
+            logLevel: $logLevel,
+            channelHost: $get('YUDAO_CHANNEL_HOST', '127.0.0.1'),
+            channelPort: (int) $get('YUDAO_CHANNEL_PORT', '2206'),
+        );
+    }
+
+    /**
+     * 布尔配置：与 Go strconv.ParseBool 接受同一组写法，空值取默认。
+     */
+    public static function parseBool(string $name, string $value, bool $default): bool
+    {
+        if ($value === '') {
+            return $default;
+        }
+        if (in_array($value, ['1', 't', 'T', 'TRUE', 'true', 'True'], true)) {
+            return true;
+        }
+        if (in_array($value, ['0', 'f', 'F', 'FALSE', 'false', 'False'], true)) {
+            return false;
+        }
+        throw new \RuntimeException($name . ' 不是合法的布尔值');
+    }
+
+    /**
+     * @return array{scheme: string, host: string, port: int, user: string, password: string, database: string}
+     */
+    public static function parseDatabaseUrl(string $url): array
+    {
+        $parts = parse_url($url);
+        $format = new \RuntimeException('YUDAO_DATABASE_URL 格式应为 mysql://用户:密码@主机:端口/库名 或 postgres://…');
+        if ($parts === false || !isset($parts['scheme'], $parts['host'], $parts['path'])) {
+            throw $format;
+        }
+        $scheme = match ($parts['scheme']) {
+            'mysql' => 'mysql',
+            'postgres', 'postgresql' => 'pgsql',
+            default => throw $format,
+        };
+        $database = ltrim($parts['path'], '/');
+        if ($database === '' || str_contains($database, '/')) {
+            throw $format;
+        }
+
+        return [
+            'scheme' => $scheme,
+            'host' => $parts['host'],
+            'port' => $parts['port'] ?? ($scheme === 'mysql' ? 3306 : 5432),
+            'user' => rawurldecode($parts['user'] ?? ''),
+            'password' => rawurldecode($parts['pass'] ?? ''),
+            'database' => rawurldecode($database),
+        ];
+    }
+
+    /**
+     * @return array{host: string, port: int, password: ?string, database: int}
+     */
+    public static function parseRedisUrl(string $url): array
+    {
+        $parts = parse_url($url);
+        if ($parts === false || ($parts['scheme'] ?? '') !== 'redis' || !isset($parts['host'])) {
+            throw new \RuntimeException('YUDAO_REDIS_URL 格式应为 redis://:密码@主机:端口/库号');
+        }
+        $path = ltrim($parts['path'] ?? '', '/');
+        if ($path !== '' && !ctype_digit($path)) {
+            throw new \RuntimeException('YUDAO_REDIS_URL 的库号必须是非负整数');
+        }
+
+        return [
+            'host' => $parts['host'],
+            'port' => $parts['port'] ?? 6379,
+            'password' => isset($parts['pass']) ? rawurldecode($parts['pass']) : null,
+            'database' => $path === '' ? 0 : (int) $path,
+        ];
+    }
+
+    public function zone(): \DateTimeZone
+    {
+        return new \DateTimeZone($this->timeZone);
+    }
+
+    /**
+     * 当前时间（显式配置的时区，毫秒精度）。
+     */
+    public function now(): \DateTimeImmutable
+    {
+        $now = new \DateTimeImmutable('now', $this->zone());
+
+        return $now->setTime((int) $now->format('H'), (int) $now->format('i'), (int) $now->format('s'), intdiv((int) $now->format('u'), 1000) * 1000);
+    }
+}

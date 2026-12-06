@@ -1,0 +1,39 @@
+<?php
+
+declare(strict_types=1);
+
+// 容器绑定：framework 定义的接口由 system 实现，在这里注入（php/AGENTS.md 第 3 节）。
+// FPM 下容器按请求创建，以下实例在一次请求内共享，随请求结束释放。
+
+use app\framework\captcha\CaptchaEngine;
+use app\framework\captcha\CaptchaStore;
+use app\framework\config\YudaoConfig;
+use app\framework\db\ConnectionFactory;
+use app\framework\log\LoggerFactory;
+use app\framework\redis\RedisFactory;
+use app\framework\security\SecurityBackend;
+use app\framework\web\ExceptionHandle;
+use app\framework\web\HttpRequest;
+use app\system\security\SystemSecurityBackend;
+use Psr\Log\LoggerInterface;
+use think\db\ConnectionInterface;
+
+return [
+    'think\Request' => HttpRequest::class,
+    'think\exception\Handle' => ExceptionHandle::class,
+    YudaoConfig::class => static function (): YudaoConfig {
+        $config = YudaoConfig::fromEnv();
+        date_default_timezone_set($config->timeZone);
+
+        return $config;
+    },
+    LoggerInterface::class => static fn(YudaoConfig $config): LoggerInterface => LoggerFactory::create('http', $config->logLevel),
+    ConnectionInterface::class => static fn(YudaoConfig $config): ConnectionInterface => ConnectionFactory::connect($config),
+    \Redis::class => static fn(YudaoConfig $config): \Redis => RedisFactory::connect($config),
+    SecurityBackend::class => SystemSecurityBackend::class,
+    CaptchaEngine::class => static fn(YudaoConfig $config, \Redis $redis): CaptchaEngine => new CaptchaEngine(
+        $config->captchaType,
+        $config->captchaWaterMark,
+        new CaptchaStore($redis),
+    ),
+];

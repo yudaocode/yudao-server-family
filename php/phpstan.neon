@@ -1,0 +1,10 @@
+parameters:
+    level: 8
+    paths:
+        - app
+        - route
+        - config
+        - public
+        - tests
+    tmpDir: var/phpstan
+    treatPhpDocTypesAsCertain: false

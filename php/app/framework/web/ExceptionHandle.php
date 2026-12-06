@@ -1,0 +1,29 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\framework\web;
+
+use Psr\Log\LoggerInterface;
+use think\exception\Handle;
+use think\Request;
+use think\Response;
+
+/**
+ * ThinkPHP 的统一异常处理：全部转成 Java 的 JSON 响应，不输出框架的调试页与堆栈。
+ */
+class ExceptionHandle extends Handle
+{
+    public function report(\Throwable $exception): void
+    {
+        // 由 render 统一记录（只记路径），不走 ThinkPHP 的日志通道
+    }
+
+    public function render(Request $request, \Throwable $e): Response
+    {
+        /** @var HttpRequest $request */
+        $logger = $this->app->make(LoggerInterface::class);
+
+        return Responses::fromThrowable($e, $request, $logger);
+    }
+}

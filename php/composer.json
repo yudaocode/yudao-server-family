@@ -1,0 +1,52 @@
+{
+    "name": "yudao/server-family-php",
+    "description": "芋道 System + Infra 的 PHP 实现（ThinkPHP 8.1 + ThinkORM 4 + Workerman）",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "~8.4.0",
+        "ext-gd": "*",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "ext-openssl": "*",
+        "ext-pcntl": "*",
+        "ext-pdo": "*",
+        "ext-posix": "*",
+        "ext-redis": "*",
+        "monolog/monolog": "^3.9",
+        "topthink/framework": "^8.1",
+        "topthink/think-orm": "^4.0",
+        "workerman/channel": "^1.2",
+        "workerman/workerman": "^4.2"
+    },
+    "autoload": {
+        "psr-4": {
+            "app\\": "app/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "tests\\": "tests/"
+        }
+    },
+    "config": {
+        "preferred-install": "dist",
+        "sort-packages": true,
+        "platform-check": true
+    },
+    "scripts": {
+        "check": [
+            "@composer validate --strict",
+            "php-cs-fixer check --diff",
+            "phpstan analyse --no-progress",
+            "deptrac analyse --no-progress",
+            "phpunit --testsuite unit"
+        ]
+    },
+    "require-dev": {
+        "deptrac/deptrac": "^4.7",
+        "friendsofphp/php-cs-fixer": "^3.95",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^12"
+    }
+}

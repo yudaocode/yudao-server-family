@@ -1,0 +1,347 @@
+#!/usr/bin/env bash
+# PHP（ThinkPHP 8.1 + PHP-FPM）的 HTTP E2E 入口。用法见 --help。
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+用法：e2e/php/run.sh [选项] [用例模块...]
+
+运行 PHP 服务的 HTTP E2E。每次运行：
+  1. 在指定的 Docker context 新建本轮专用的网络、MySQL、Redis 容器；库名、账号、密码随机生成，
+     用仓库根 sql/mysql/ruoyi-vue-pro.sql（只读挂载）初始化；数据库与 Redis 不映射到宿主机；
+  2. 起三个 PHP-FPM 容器（镜像 yudao-family-php:8.4，php/ 只读挂载），验证码类型分别为 blockPuzzle、
+     clickWord、pictureWord，只传本脚本构造的 YUDAO_* 配置与 --server-env；
+  3. 起一个 nginx 容器，三个端口分别转给三个 FPM，只绑定 127.0.0.1 的随机端口；
+  4. 用 Python 标准库运行用例（e2e/php/run_tests.py）：默认是 e2e/go 的租户、登录、验证码三种模式
+     （只读引用）与 e2e/php 的 PHP 专属用例；也可以在命令行列出模块名；
+  5. 无论成功失败，删除本轮创建的容器与网络（按本轮唯一名称与标签查找）。
+
+选项：
+  --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
+  --php-image IMAGE       PHP-FPM 镜像，默认 yudao-family-php:8.4（php/docker/php.Dockerfile）
+  --mysql-image IMAGE     默认 mysql:8.4
+  --redis-image IMAGE     默认 redis:7-alpine
+  --nginx-image IMAGE     默认 nginx:1.28-alpine
+  --server-env KEY=VALUE  追加给三个 FPM 的配置（只允许 YUDAO_ 开头、非连接串、非验证码类型），可重复
+  --log-level LEVEL       服务日志级别 debug/info/warn/error，默认 info
+  --integration           先在本轮专用库上运行 PHPUnit integration 套件（php/tests/Integration），再跑 HTTP 用例
+  --skip-http             不起 FPM 与 nginx、不跑 HTTP 用例（与 --integration 一起只跑集成套件）
+  --keep-logs             成功时也保留本轮日志（失败时总是保留）
+  -h, --help              显示本说明
+
+依赖：bash、docker、python3（3.9 及以上）、openssl、htpasswd；php/vendor 已由 php/bin/dev composer install 安装。
+日志：output/family-six-languages.2tS6Q9/php-e2e/<run-id>/（fpm-*.log、nginx.log、mysql.log、redis.log、
+  phpunit-integration.log、unittest.log）。
+EOF
+}
+
+E2E_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "$E2E_DIR/../.." && pwd)"
+PHP_DIR="$REPO_ROOT/php"
+DOCKER_CONTEXT_NAME="desktop-linux"
+PHP_IMAGE="yudao-family-php:8.4"
+MYSQL_IMAGE="mysql:8.4"
+REDIS_IMAGE="redis:7-alpine"
+NGINX_IMAGE="nginx:1.28-alpine"
+SERVER_ENV=()
+SERVER_LOG_LEVEL="info"
+KEEP_LOGS=0
+RUN_INTEGRATION=0
+SKIP_HTTP=0
+MODULES=()
+DB_TIMEOUT_SECONDS=240
+SERVER_TIMEOUT_SECONDS=60
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
+    --php-image) PHP_IMAGE="${2:?--php-image 需要参数}"; shift 2 ;;
+    --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
+    --redis-image) REDIS_IMAGE="${2:?--redis-image 需要参数}"; shift 2 ;;
+    --nginx-image) NGINX_IMAGE="${2:?--nginx-image 需要参数}"; shift 2 ;;
+    --server-env)
+      entry="${2:?--server-env 需要参数}"
+      case "$entry" in
+        *$'\n'*|*$'\r'*) echo "--server-env 的值不能含换行：${entry%%=*}" >&2; exit 2 ;;
+        YUDAO_DATABASE_URL=*|YUDAO_REDIS_URL=*|YUDAO_CAPTCHA_TYPE=*|YUDAO_LOG_LEVEL=*|YUDAO_TEST_*)
+          echo "--server-env 不允许覆盖：${entry%%=*}" >&2; exit 2 ;;
+        YUDAO_[A-Z0-9_]*=*) SERVER_ENV+=("$entry") ;;
+        *) echo "--server-env 只接受 YUDAO_ 开头的 KEY=VALUE：${entry%%=*}" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
+    --log-level)
+      SERVER_LOG_LEVEL="$(printf '%s' "${2:?--log-level 需要参数}" | tr '[:upper:]' '[:lower:]')"
+      case "$SERVER_LOG_LEVEL" in
+        debug|info|warn|error) ;;
+        *) echo "--log-level 只能是 debug、info、warn、error：$2" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
+    --keep-logs) KEEP_LOGS=1; shift ;;
+    --integration) RUN_INTEGRATION=1; shift ;;
+    --skip-http) SKIP_HTTP=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
+    *) MODULES+=("$1"); shift ;;
+  esac
+done
+if [[ ${#MODULES[@]} -eq 0 ]]; then
+  MODULES=(test_tenant test_auth_login test_captcha_modes test_php_routing test_php_differences)
+fi
+
+unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL
+
+log() { printf '[e2e-php] %s\n' "$*" >&2; }
+fail() { log "失败：$*"; exit 1; }
+
+docker_cmd() {
+  env -u DOCKER_HOST -u DOCKER_CONTEXT -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH -u DOCKER_CONFIG \
+    docker --context "$DOCKER_CONTEXT_NAME" "$@"
+}
+
+rand_hex() { python3 -I -c 'import secrets, sys; print(secrets.token_hex(int(sys.argv[1])))' "$1"; }
+
+http_status() {
+  python3 -I - "$1" <<'PY'
+import sys
+import urllib.error
+import urllib.request
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+try:
+    with opener.open(sys.argv[1], timeout=3) as response:
+        print(response.status)
+except urllib.error.HTTPError as error:
+    print(error.code)
+except Exception:
+    print("000")
+PY
+}
+
+INIT_SQL="$REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql"
+[[ -f "$INIT_SQL" ]] || fail "找不到初始化脚本 $INIT_SQL"
+[[ -f "$PHP_DIR/vendor/autoload.php" ]] || fail "php/vendor 未安装，先运行 php/bin/dev composer install"
+for tool in docker python3 openssl htpasswd; do
+  command -v "$tool" >/dev/null || fail "找不到 $tool"
+done
+docker_cmd version --format '{{.Server.Version}}' >/dev/null 2>&1 || fail "Docker context $DOCKER_CONTEXT_NAME 不可用"
+docker_cmd image inspect "$PHP_IMAGE" >/dev/null 2>&1 || fail "找不到镜像 ${PHP_IMAGE}（php/docker/php.Dockerfile）"
+
+RUN_HEX="$(rand_hex 4)"
+RUN_ID="$(date +%Y%m%d%H%M%S)-$RUN_HEX"
+RUN_DIR="$REPO_ROOT/output/family-six-languages.2tS6Q9/php-e2e/$RUN_ID"
+NAME_PREFIX="yudao-family-e2e-php-$RUN_HEX"
+NETWORK="$NAME_PREFIX"
+RUN_LABEL="yudao-server-family.e2e-run=php-$RUN_ID"
+DB_CONTAINER="$NAME_PREFIX-mysql"
+REDIS_CONTAINER="$NAME_PREFIX-redis"
+FPM_BLOCK="$NAME_PREFIX-fpm-block"
+FPM_CLICK="$NAME_PREFIX-fpm-click"
+FPM_PICTURE="$NAME_PREFIX-fpm-picture"
+NGINX_CONTAINER="$NAME_PREFIX-nginx"
+DB_NAME="yudao_e2e_$(rand_hex 4)"
+DB_USER="e2e_$(rand_hex 4)"
+DB_PASSWORD="$(rand_hex 16)"
+REDIS_PASSWORD="$(rand_hex 16)"
+NETWORK_CREATED=0
+SUCCEEDED=0
+
+mkdir -p "$RUN_DIR"
+chmod 700 "$RUN_DIR"
+DB_ENV_FILE="$RUN_DIR/db.env"
+FPM_ENV_FILE="$RUN_DIR/fpm.env"
+REDIS_CONF="$RUN_DIR/redis.conf"
+NGINX_CONF="$RUN_DIR/nginx.conf"
+(
+  umask 022
+  printf 'requirepass %s\nsave ""\nappendonly no\n' "$REDIS_PASSWORD" >"$REDIS_CONF"
+  sed -e "s/__FPM_BLOCK__/$FPM_BLOCK/" -e "s/__FPM_CLICK__/$FPM_CLICK/" -e "s/__FPM_PICTURE__/$FPM_PICTURE/" \
+    "$E2E_DIR/nginx.conf.template" >"$NGINX_CONF"
+)
+(
+  umask 077
+  {
+    echo "MYSQL_ROOT_PASSWORD=$(rand_hex 16)"
+    echo "MYSQL_DATABASE=$DB_NAME"
+    echo "MYSQL_USER=$DB_USER"
+    echo "MYSQL_PASSWORD=$DB_PASSWORD"
+  } >"$DB_ENV_FILE"
+  # 连接串只经 env-file 进入 FPM 容器，不出现在命令行
+  {
+    echo "YUDAO_DATABASE_URL=mysql://$DB_USER:$DB_PASSWORD@$DB_CONTAINER:3306/$DB_NAME"
+    echo "YUDAO_REDIS_URL=redis://:$REDIS_PASSWORD@$REDIS_CONTAINER:6379/0"
+    echo "YUDAO_LOG_LEVEL=$SERVER_LOG_LEVEL"
+    for entry in "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}"; do
+      echo "$entry"
+    done
+  } >"$FPM_ENV_FILE"
+)
+# 容器内的 www-data 需要读取 env-file 以外的挂载文件
+chmod 644 "$REDIS_CONF" "$NGINX_CONF"
+
+ALL_CONTAINERS=("$NAME_PREFIX-phpunit" "$NGINX_CONTAINER" "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE" "$REDIS_CONTAINER" "$DB_CONTAINER")
+
+cleanup() {
+  local status=$?
+  trap - EXIT INT TERM
+  if [[ $SUCCEEDED -ne 1 && $status -eq 0 ]]; then
+    status=1
+  fi
+  local name id
+  for name in "${ALL_CONTAINERS[@]}"; do
+    id="$(docker_cmd ps -aq --filter "name=^/${name}$" --filter "label=$RUN_LABEL" 2>/dev/null || true)"
+    [[ -n "$id" ]] || continue
+    docker_cmd logs "$id" >"$RUN_DIR/${name#"$NAME_PREFIX"-}.log" 2>&1 || true
+    if docker_cmd rm -f -v "$id" >/dev/null; then
+      log "已删除容器 $name"
+    else
+      log "警告：删除容器 $name 失败，请手动处理"
+    fi
+  done
+  if [[ $NETWORK_CREATED -eq 1 ]]; then
+    docker_cmd network rm "$NETWORK" >/dev/null 2>&1 && log "已删除网络 $NETWORK" \
+      || log "警告：删除网络 $NETWORK 失败，请手动处理"
+  fi
+  rm -f "$DB_ENV_FILE" "$FPM_ENV_FILE" "$REDIS_CONF" "$RUN_DIR/integration.env"
+  if [[ $status -eq 0 && $KEEP_LOGS -eq 0 ]]; then
+    rm -rf "$RUN_DIR"
+  else
+    log "日志保留在 $RUN_DIR"
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME php=$PHP_IMAGE mysql=$MYSQL_IMAGE redis=$REDIS_IMAGE nginx=$NGINX_IMAGE"
+
+docker_cmd network create --label "$RUN_LABEL" "$NETWORK" >/dev/null
+NETWORK_CREATED=1
+
+DB_ID="$(docker_cmd run -d --name "$DB_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
+  --env-file "$DB_ENV_FILE" \
+  -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
+  "$MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci)"
+log "数据库容器 $DB_CONTAINER 已创建，等待初始化"
+
+REDIS_ID="$(docker_cmd run -d --name "$REDIS_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
+  -v "$REDIS_CONF:/usr/local/etc/redis/redis.conf:ro" \
+  "$REDIS_IMAGE" redis-server /usr/local/etc/redis/redis.conf)"
+
+db_query() {
+  (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "$DB_ID" \
+    mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
+}
+
+deadline=$((SECONDS + DB_TIMEOUT_SECONDS))
+until db_query "SELECT COUNT(*) FROM system_tenant" >/dev/null 2>&1; do
+  if [[ "$(docker_cmd inspect -f '{{.State.Running}}' "$DB_ID" 2>/dev/null)" != "true" ]]; then
+    docker_cmd logs --tail 30 "$DB_ID" >&2 || true
+    fail "数据库容器已退出"
+  fi
+  (( SECONDS < deadline )) || fail "数据库在 ${DB_TIMEOUT_SECONDS} 秒内没有就绪"
+  sleep 1
+done
+DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
+log "$DB_VERSION 已就绪"
+
+deadline=$((SECONDS + 30))
+until [[ "$( (export REDISCLI_AUTH="$REDIS_PASSWORD"; docker_cmd exec -e REDISCLI_AUTH "$REDIS_ID" redis-cli ping) 2>/dev/null)" == "PONG" ]]; do
+  (( SECONDS < deadline )) || fail "Redis 在 30 秒内没有就绪"
+  sleep 0.5
+done
+REDIS_VERSION="$( (export REDISCLI_AUTH="$REDIS_PASSWORD"; docker_cmd exec -e REDISCLI_AUTH "$REDIS_ID" redis-cli info server) | sed -n 's/^redis_version:\(.*\)\r*$/\1/p' | tr -d '\r')"
+log "Redis $REDIS_VERSION 已就绪"
+
+INTEGRATION_SUMMARY=""
+if [[ $RUN_INTEGRATION -eq 1 ]]; then
+  # 集成套件只拿 YUDAO_TEST_* 两个连接串（经 env-file），代码只读挂载，PHPUnit 不写结果缓存
+  INTEGRATION_ENV_FILE="$RUN_DIR/integration.env"
+  (
+    umask 077
+    {
+      echo "YUDAO_TEST_DATABASE_URL=mysql://$DB_USER:$DB_PASSWORD@$DB_CONTAINER:3306/$DB_NAME"
+      echo "YUDAO_TEST_REDIS_URL=redis://:$REDIS_PASSWORD@$REDIS_CONTAINER:6379/1"
+    } >"$INTEGRATION_ENV_FILE"
+  )
+  set +e
+  docker_cmd run --rm --name "$NAME_PREFIX-phpunit" --label "$RUN_LABEL" --network "$NETWORK" \
+    --env-file "$INTEGRATION_ENV_FILE" -v "$PHP_DIR:/app:ro" -w /app --tmpfs /tmp:rw,mode=1777 \
+    "$PHP_IMAGE" php vendor/bin/phpunit --testsuite integration --do-not-cache-result --colors=never \
+    >"$RUN_DIR/phpunit-integration.log" 2>&1 </dev/null
+  INTEGRATION_STATUS=$?
+  set -e
+  rm -f "$INTEGRATION_ENV_FILE"
+  cat "$RUN_DIR/phpunit-integration.log" >&2
+  [[ $INTEGRATION_STATUS -eq 0 ]] || fail "集成套件未通过（见 $RUN_DIR/phpunit-integration.log）"
+  INTEGRATION_SUMMARY="$(grep -E '^OK \(' "$RUN_DIR/phpunit-integration.log" | tail -n 1)"
+  log "集成套件通过：${INTEGRATION_SUMMARY}"
+fi
+if [[ $SKIP_HTTP -eq 1 ]]; then
+  SUCCEEDED=1
+  log "跳过 HTTP 用例（${DB_VERSION}，Redis ${REDIS_VERSION}）"
+  exit 0
+fi
+
+start_fpm() {
+  docker_cmd run -d --name "$1" --label "$RUN_LABEL" --network "$NETWORK" \
+    --env-file "$FPM_ENV_FILE" -e "YUDAO_CAPTCHA_TYPE=$2" \
+    -v "$PHP_DIR:/app:ro" --tmpfs /tmp:rw,mode=1777 \
+    "$PHP_IMAGE" >/dev/null
+}
+start_fpm "$FPM_BLOCK" blockPuzzle
+start_fpm "$FPM_CLICK" clickWord
+start_fpm "$FPM_PICTURE" pictureWord
+
+NGINX_ID="$(docker_cmd run -d --name "$NGINX_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
+  -p 127.0.0.1::8081 -p 127.0.0.1::8082 -p 127.0.0.1::8083 \
+  -v "$NGINX_CONF:/etc/nginx/nginx.conf:ro" \
+  "$NGINX_IMAGE")"
+host_port() { docker_cmd port "$NGINX_ID" "$1/tcp" | sed -n 's/^127\.0\.0\.1://p' | head -n 1; }
+BASE_URL="http://127.0.0.1:$(host_port 8081)"
+BASE_URL_CLICK_WORD="http://127.0.0.1:$(host_port 8082)"
+BASE_URL_PICTURE_WORD="http://127.0.0.1:$(host_port 8083)"
+
+for url in "$BASE_URL" "$BASE_URL_CLICK_WORD" "$BASE_URL_PICTURE_WORD"; do
+  deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
+  until [[ "$(http_status "$url/admin-api/system/tenant/get-id-by-name?name=")" == "200" ]]; do
+    if (( SECONDS >= deadline )); then
+      for name in "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE" "$NGINX_CONTAINER"; do
+        docker_cmd logs --tail 20 "$name" >&2 || true
+      done
+      fail "$url 在 ${SERVER_TIMEOUT_SECONDS} 秒内没有就绪"
+    fi
+    sleep 0.5
+  done
+  log "服务就绪 $url"
+done
+
+SERVER_ENV_LINES=""
+if [[ ${#SERVER_ENV[@]} -gt 0 ]]; then
+  SERVER_ENV_LINES="$(printf '%s\n' "${SERVER_ENV[@]}")"
+fi
+
+set +e
+(
+  cd -- "$E2E_DIR"
+  env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \
+    E2E_BASE_URL="$BASE_URL" \
+    E2E_BASE_URL_CLICK_WORD="$BASE_URL_CLICK_WORD" \
+    E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
+    E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
+    E2E_DB_CONTAINER="$DB_ID" \
+    E2E_DB_NAME="$DB_NAME" \
+    E2E_DB_USER="$DB_USER" \
+    E2E_DB_PASSWORD="$DB_PASSWORD" \
+    E2E_REDIS_CONTAINER="$REDIS_ID" \
+    E2E_REDIS_PASSWORD="$REDIS_PASSWORD" \
+    E2E_SERVER_ENV="$SERVER_ENV_LINES" \
+    E2E_SERVER_ENV_COUNT="${#SERVER_ENV[@]}" \
+    python3 -I -B "$E2E_DIR/run_tests.py" "${MODULES[@]}"
+) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
+TEST_STATUS=${PIPESTATUS[0]}
+set -e
+[[ $TEST_STATUS -eq 0 ]] || fail "用例未全部通过（见 $RUN_DIR/unittest.log）"
+
+SUCCEEDED=1
+log "全部用例通过（${DB_VERSION}，Redis ${REDIS_VERSION}，模块：${MODULES[*]}）"

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# 在 PHP 运行镜像里执行命令（本机不需要 PHP、Composer）：php/ 挂载到容器 /app，以当前用户身份运行，
+# Composer 缓存放在 php/var/composer-cache（已被 php/.gitignore 忽略）。不连接任何数据库。
+# 用法：php/bin/dev composer install | php/bin/dev vendor/bin/phpunit --testsuite unit
+set -euo pipefail
+
+PHP_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+IMAGE="${YUDAO_PHP_IMAGE:-yudao-family-php:8.4}"
+DOCKER_CONTEXT_NAME="${YUDAO_DOCKER_CONTEXT:-desktop-linux}"
+
+mkdir -p "$PHP_DIR/var/composer-cache"
+tty_flag=()
+[[ -t 0 && -t 1 ]] && tty_flag=(-t)
+
+exec env -u DOCKER_HOST -u DOCKER_CONTEXT docker --context "$DOCKER_CONTEXT_NAME" run --rm -i "${tty_flag[@]+"${tty_flag[@]}"}" \
+  --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp -e COMPOSER_CACHE_DIR=/app/var/composer-cache \
+  -v "$PHP_DIR:/app" -w /app \
+  "$IMAGE" "$@"

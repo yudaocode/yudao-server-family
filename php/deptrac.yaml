@@ -1,0 +1,61 @@
+# 依赖方向（php/AGENTS.md 第 3 节）：framework 不引用业务；system 只引用 framework 与 infra/api；
+# infra 只引用 framework；command、route 与容器绑定可以引用全部。vendor 不属于任何层，不受限制。
+deptrac:
+  paths:
+    - ./app
+    - ./route
+  cache_file: ./var/.deptrac.cache
+  layers:
+    - name: Framework
+      collectors:
+        - type: directory
+          value: app/framework/.*
+    - name: System
+      collectors:
+        - type: directory
+          value: app/system/.*
+    - name: InfraApi
+      collectors:
+        - type: directory
+          value: app/infra/api/.*
+    - name: Infra
+      collectors:
+        - type: bool
+          must:
+            - type: directory
+              value: app/infra/.*
+          must_not:
+            - type: directory
+              value: app/infra/api/.*
+    - name: Command
+      collectors:
+        - type: directory
+          value: app/command/.*
+    - name: Bootstrap
+      collectors:
+        - type: directory
+          value: route/.*
+        - type: glob
+          value: app/*.php
+  ruleset:
+    Framework: ~
+    System:
+      - Framework
+      - InfraApi
+    InfraApi:
+      - Framework
+      - Infra
+    Infra:
+      - Framework
+      - InfraApi
+    Command:
+      - Framework
+      - System
+      - InfraApi
+      - Infra
+    Bootstrap:
+      - Framework
+      - System
+      - InfraApi
+      - Infra
+      - Command
