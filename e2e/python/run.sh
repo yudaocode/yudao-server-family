@@ -307,7 +307,10 @@ run_integration() {
 
 # 白名单环境：调用方的其它变量（YUDAO_*、代理等）不传给服务。
 # 用法：start_server <验证码类型> <日志文件>；设置 STARTED_PID
+# 日志文件由父进程先建好：后台子进程的重定向在 fork 之后才执行，
+# 高负载下 wait_server 可能先读到不存在的文件，在 pipefail 下直接失败。
 start_server() {
+  : >"$2"
   (
     cd -- "$PY_DIR"
     exec env -i \

@@ -9,16 +9,30 @@ from __future__ import annotations
 import contextlib
 from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import datetime, tzinfo
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote, urlsplit
 
-from sqlalchemy import Column, Table, TypeDecorator, Update, text, update
+from sqlalchemy import (
+    Column,
+    CursorResult,
+    Insert,
+    RowMapping,
+    Select,
+    Table,
+    TypeDecorator,
+    Update,
+    text,
+    true,
+    update,
+)
 from sqlalchemy.dialects.mysql import BIT
 from sqlalchemy.engine import Dialect
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.operators import OperatorClass
 from sqlalchemy.types import DateTime
+
+from app.framework.text import has_text
 
 DEFAULT_MAX_OPEN_CONNS = 20
 _TIME_ZONE_ATTR = "yudao_time_zone"
@@ -154,6 +168,40 @@ def mark_deleted(table: Table, *conditions: ColumnElement[bool]) -> Update:
     return update(table).where(not_deleted(table), *conditions).values(deleted=1)
 
 
+def mark_deleted_by(table: Table, now: datetime, operator: int | None, *conditions: ColumnElement[bool]) -> Update:
+    """逻辑删除并按 DefaultDBFieldHandler#updateFill 补 update_time 与 updater：实体继承 BaseDO 时，MyBatis-Plus
+    3.5.18 的 deleteById、deleteByIds 生成 `SET updater=?, update_time=?, deleted=1 ... AND deleted=0`。"""
+    return mark_deleted(table, *conditions).values(**audit_values(now, operator, insert=False))
+
+
+def like_if_present(column: Any, value: str | None) -> ColumnElement[bool]:
+    """likeIfPresent：值有文字（StringUtils.hasText）时 `column LIKE '%值%'`，值原样（不转义 % 与 _）。"""
+    if value is None or not has_text(value):
+        return true()
+    condition: ColumnElement[bool] = column.like("%" + value + "%")
+    return condition
+
+
+def eq_if_present(column: Any, value: object) -> ColumnElement[bool]:
+    """eqIfPresent：值非 null（字符串还要非空串，ObjectUtil.isNotEmpty）时 `column = 值`。"""
+    if value is None or value == "":
+        return true()
+    condition: ColumnElement[bool] = column == value
+    return condition
+
+
+def between_if_present(column: Any, start: datetime | None, end: datetime | None) -> ColumnElement[bool]:
+    """betweenIfPresent：两端都有时 BETWEEN，只有一端时 >= 或 <=。"""
+    if start is not None and end is not None:
+        condition: ColumnElement[bool] = column.between(start, end)
+        return condition
+    if start is not None:
+        return column >= start  # type: ignore[no-any-return]
+    if end is not None:
+        return column <= end  # type: ignore[no-any-return]
+    return true()
+
+
 def audit_values(now: datetime, operator: int | None, *, insert: bool) -> dict[str, Any]:
     """DefaultDBFieldHandler：写入 create_time/update_time；有登录用户时写 creator/updater（匿名时取列默认值）。"""
     values: dict[str, Any] = {"update_time": now}
@@ -164,6 +212,42 @@ def audit_values(now: datetime, operator: int | None, *, insert: bool) -> dict[s
         if insert:
             values["creator"] = str(operator)
     return values
+
+
+def auto_id(value: int | None) -> dict[str, Any]:
+    """创建接口请求体里的 id 对应 MyBatis-Plus IdType.AUTO（yudao `id-type: NONE` 在 MySQL 上适配为 AUTO）的写法：
+    实体经 BeanUtils 同名映射带上 id，正数时 INSERT 照写该列（主键冲突按系统异常）；null、0 由数据库自增（Java 写入
+    0 时 MySQL 默认 sql_mode 同样自增）。负数与 Go 参照 `db.AutoID` 一致保守地按自增处理（Java 的回填结果未实证）。"""
+    return {"id": value} if value is not None and value > 0 else {}
+
+
+async def first_mapping(session: AsyncSession, stmt: Select[Any]) -> RowMapping | None:
+    """执行查询，取第一行（没有时为 None）。"""
+    row: RowMapping | None = (await session.execute(stmt)).mappings().first()
+    return row
+
+
+async def one_mapping(session: AsyncSession, stmt: Select[Any]) -> RowMapping | None:
+    """MyBatis-Plus BaseMapper#selectOne（3.5.18）：查出全部匹配行，多于一行抛 TooManyResultsError（Java
+    TooManyResultsException，按系统异常返回），否则返回唯一的一行或 None。"""
+    rows = list((await session.execute(stmt)).mappings())
+    if len(rows) > 1:
+        raise TooManyResultsError(
+            f"Expected one result (or null) to be returned by selectOne(), but found: {len(rows)}"
+        )
+    return rows[0] if rows else None
+
+
+async def insert_returning_id(session: AsyncSession, stmt: Insert) -> int:
+    """执行插入，返回自增主键：MySQL 取 OK 包的 insert id（显式写入非 0 主键时就是该值；写 0 时照常自增，
+    与 MyBatis useGeneratedKeys 回填一致）。"""
+    result = cast(CursorResult[Any], await session.execute(stmt))
+    if result.lastrowid:
+        return int(result.lastrowid)
+    key = result.inserted_primary_key
+    if key is None:
+        raise RuntimeError("插入后没有取到主键")
+    return int(key[0])
 
 
 def columns(table: Table, names: Sequence[str]) -> list[Column[Any]]:

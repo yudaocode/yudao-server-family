@@ -1,7 +1,8 @@
 """令牌提取、请求头编号、AntPathMatcher 语义与 Java 字符串工具。"""
 
-from app.framework.security import has_text, java_trim, obtain_authorization
+from app.framework.security import obtain_authorization
 from app.framework.tenant import TenantScope
+from app.framework.text import has_text, trim_control
 from app.framework.web.security import ant_match, parse_long_header
 
 
@@ -31,11 +32,23 @@ def test_ant_match() -> None:
     assert not ant_match("/admin-api/system/tenant/simple-list", "/admin-api/system/tenant/simple-list/")
     assert ant_match("/admin-api/infra/file/{configId}/get", "/admin-api/infra/file/1/get")
     assert not ant_match("/admin-api/a", "/admin-api/a/b")
+    # 结尾的 `**` 匹配零个或多个段（Infra SecurityConfiguration 的 `/admin-api/infra/file/*/get/**`）
+    tail = "/admin-api/infra/file/{configId}/get/**"
+    for path in (
+        "/admin-api/infra/file/1/get",
+        "/admin-api/infra/file/1/get/",
+        "/admin-api/infra/file/1/get/a.png",
+        "/admin-api/infra/file/1/get/a/b/c.png",
+        "/admin-api/infra/file/x/get//a.png",
+    ):
+        assert ant_match(tail, path), path
+    for path in ("/admin-api/infra/file/1", "/admin-api/infra/file/1/put/a.png", "/admin-api/infra/file/get/a.png"):
+        assert not ant_match(tail, path), path
 
 
 def test_java_strings_and_tenant_scope() -> None:
-    assert java_trim("\u0000 a \t") == "a"
-    assert java_trim(chr(0x3000) + "a" + chr(0x3000)) == chr(0x3000) + "a" + chr(0x3000)
+    assert trim_control("\u0000 a \t") == "a"
+    assert trim_control(chr(0x3000) + "a" + chr(0x3000)) == chr(0x3000) + "a" + chr(0x3000)
     assert not has_text("\t \n")
     assert has_text(chr(0xA0))
     assert str(TenantScope.of(1)) == "tenant(1)"

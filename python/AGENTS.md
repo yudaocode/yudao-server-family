@@ -4,7 +4,7 @@
 
 ## 1. 现状
 
-- 已开工（2026-12，用户要求六种语言同时开工，取代下面「按需立项」的开工时间，不改选型与范围）。第一条纵切已建：MySQL 上的租户查名（`get-id-by-name`、`simple-list`、`get-by-website`）、登录、权限信息、刷新、登出，自实现验证码三种模式（`/system/captcha/get`、`/check` 与登录二次校验），请求相容（Jackson 式请求体、首个违规、租户与切换租户、404/405/500、CORS）。单测、真库集成和 HTTP E2E 的命令与实跑结果见第 10、11 节。System/Infra 其余模块未开始。
+- 已开工（2026-12，用户要求六种语言同时开工，取代下面「按需立项」的开工时间，不改选型与范围）。第一条纵切已建：MySQL 上的租户查名（`get-id-by-name`、`simple-list`、`get-by-website`）、登录、权限信息、刷新、登出，自实现验证码三种模式（`/system/captcha/get`、`/check` 与登录二次校验），请求相容（Jackson 式请求体、首个违规、租户与切换租户、404/405/500、CORS）。单测、真库集成和 HTTP E2E 的命令与实跑结果见第 10、11 节。之后已实现 System 的部门、岗位、字典、菜单、角色与授权、操作日志、登录日志管理端（`/system/login-log/get`、`/page`）、用户与个人中心、租户与租户套餐，以及 Infra 参数配置、API 访问日志与错误日志（写入与管理端查询）、文件配置与文件管理（存储只验收 DB 与 LOCAL，S3、FTP、SFTP 只有配置的增删改查，文件读写返回系统异常；含 multipart 解析与 tika-core 类型识别的移植；各模块与 Java 的差异见第 13 节）；System/Infra 其余模块未开始。
 - 未验证：PostgreSQL；Vue3 Element Plus 浏览器联调；OpenAPI 与 Java 的导出对照；bcrypt 与 Java 哈希双向互认（只验证了 `$2a$` 前缀的哈希能被本服务校验）。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Python 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块。目录按「分层」一项确认的单包 FastAPI，即路线 1。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 原定开工条件（按需立项、等共用 E2E 覆盖登录等四组）已被上面的同时开工要求取代；共用用例抽到仓库根 `e2e/` 后，`e2e/python/` 改为只放启动与 Python 专属用例。
@@ -39,11 +39,13 @@ python/
 │   ├── main.py             # FastAPI 实例、装配、路由挂载
 │   ├── framework/          # 跨业务能力
 │   ├── system/
-│   │   ├── permission/role/    # router、service、repository、schemas
+│   │   ├── dept/ post/ dict/ … # 每个功能 router、service、repository、schemas
 │   │   ├── models/             # 本模块共用的表映射
 │   │   └── error_code.py       # 数值和文案与 Java ErrorCodeConstants 一致
 │   └── infra/
-│       └── api/            # 供 system 调用：参数配置、WebSocket 与 SSE 发送
+│       ├── config/ …       # 同上；models/、error_code.py 同 system
+│       ├── file/           # 文件配置、存储器（DB、LOCAL）、文件管理与下载；filetype/ 是 tika-core 类型识别的移植
+│       └── api/            # （待建）供 system 调用：参数配置、WebSocket 与 SSE 发送
 └── tests/                  # 单测与真库集成测试
 ```
 
@@ -54,9 +56,9 @@ python/
 | `app.infra` | framework |
 | `app.framework` | 无 |
 
-- framework 计划中的包有 web、security、tenant、datascope、db、redis、captcha、ip、operatelog、push、job，用到时再建。业务表、业务 schema 和业务流程留在 system 或 infra。
+- framework 计划中的包有 web、security、tenant、datapermission、db、redis、captcha、ip、operatelog、push、job，用到时再建；已建 web（含 `multipart.py`、`disposition.py`）、security、tenant、datapermission、db、page、text、hashset、operatelog、apilog、redis、captcha、tasks、logging。纯工具按类型和行为命名（如 `text.trim_control`、`text.utf16_length`、`web.params.parse_number`），不用 `java_` 一类的来源前缀，对应的 Java 方法写在 docstring 里。业务表、业务 schema 和业务流程留在 system 或 infra。
 - framework 需要业务能力时（令牌校验、权限判定、租户校验、字典、操作日志和 API 日志的写入），在 framework 定义 `Protocol`，由 system 或 infra 实现，`main.py` 装配注入。
-- Python 不拦循环导入，上表的方向用 import-linter 守住（`pyproject.toml` 的 `[tool.importlinter]`），纳入验收命令。现有两条契约：framework 不导入 system、main、config；system 不导入 main、config。`app.infra` 建立时补上 infra 的两条（import-linter 不接受不存在的模块，不预建空包）。
+- Python 不拦循环导入，上表的方向用 import-linter 守住（`pyproject.toml` 的 `[tool.importlinter]`），纳入验收命令。现有三条契约：framework 不导入 system、infra、main、config；system 不导入 main、config、infra（`app.infra.api` 建立后改为只放行该包）；infra 不导入 system、main、config。
 - 不建 Alembic 目录，不预先建空文件或空层。函数名取 Java 方法名的 snake_case，方便对照。
 
 ## 4. 路由、校验与线格式
@@ -66,7 +68,7 @@ python/
   - FastAPI 校验失败默认返回 422。改成 HTTP 200，`code` 为 400，`msg` 是「请求参数不正确:」加首个字段的文案。文案取自 Java VO 的注解，写在 schema 上，不用 Pydantic 的默认文案。多个字段同时违规时按 schema 字段声明顺序取第一个（同 Go 第 4 节）；Java 不保证这个顺序，记在第 13 节，共用 E2E 只断言单字段失败（根规范第 6 节）。
   - Vue3 用 qs 的 `allowDots` 发查询参数，数组是 `ids[0]=1` 形式。FastAPI 默认按重复的键解析列表，点号写法和下标数组都要从原始查询串自己解析，并设定下标和参数个数的上限，超出时按参数错误处理。
   - 标量转换按字段目标类型，以固定 Java DTO 的实际字段和 Jackson 2.21.4 的默认行为对照，不按类型大类统一推断。已核对的空串情形：`String` 字段保持空串；`Long` 字段视为 null（`UserSaveReqVO.deptId`）；`Set<Long>` 字段报「请求参数类型错误」，不转 null（`UserSaveReqVO.postIds`）；`byte[]`、`char[]` 得到空数组；`Object` 保留空串，所以 `NotifyTemplateSendReqVO.templateParams`、`FileConfigSaveReqVO.config`（`Map<String, Object>`）里的 `""` 值原样保留。其它类型按实际字段和反序列化器逐个对照。数字和布尔与字符串互转按 Jackson 默认：字符串字段收到数字或布尔转成字符串，数值、布尔字段收到对应的字符串转成该类型。实现可以像 Rust `framework::web` 的 `parse_json_body` 那样先按目标类型解析、出错再修正，但不照搬它对可空集合的放宽（Rust「与 Java 的差异」）。
-- 当前落点（第一条纵切）：路由函数只收 `Request`，FastAPI 不解析请求体和参数。`framework/web/routing.py` 的 `RouteGroup.route` 登记路由与 `Guard` 依赖（顺序：令牌识别 → 登录 → 租户 → 切换租户），`request.py` 的 `bind_json` 按 `body.py` 的 Jackson 规则逐成员解析（文档顺序、首错即停，`JavaInteger`、`JavaLong` 标注整数宽度），再由 `validation.py` 按字段声明顺序取首个违规；权限码在参数绑定之后由 `tenant_scope()` / `authorize()` 判定。查询参数目前只支持 `name` 与 `name[]`，`allowDots` 的点号与 `ids[0]` 下标写法到第一个用到的接口再实现。
+- 当前落点（第一条纵切）：路由函数只收 `Request`，FastAPI 不解析请求体和参数。`framework/web/routing.py` 的 `RouteGroup.route` 登记路由与 `Guard` 依赖（顺序：令牌识别 → 登录 → 租户 → 切换租户），`request.py` 的 `bind_json` 按 `body.py` 的 Jackson 规则逐成员解析（文档顺序、首错即停，`Int32`、`Int64` 标注整数宽度，`Int64List` 为 `Set<Long>`/`List<Long>` 且原位保留 null 成员，`DateTime` 为 LocalDateTime 并按 yudao `TimestampLocalDateTimeDeserializer` 取毫秒时间戳、ISO-8601 或常见日期格式，`StringList` 为 `List<String>` 且 null 成员按系统异常拒绝），再由 `validation.py` 按字段声明顺序取首个违规（`NotNull`、`NotEmpty`、`NotBlank`、`Size`、`Length`、`Pattern`、`Email`、`InEnum` 带 Java 文案）；权限码在参数绑定之后由 `tenant_scope()` / `data_scope()` / `authorize()` 判定。`@RequestParam` 与 GET 查询对象在 `web/params.py`：`required_long`、`required_long_list`（`LongList` 记 null 成员位置）按 Spring 6.2 `NumberUtils.parseNumber`（去全部空白、`0x`/`#` 十六进制）与 MethodArgumentTypeMismatchException 文案；`QueryBinder` 先收集字段转换错误（按参数名排序取第一个）再按登记顺序校验，支持 `name`、`name[]`、`createTime[0]`/`[1]`、重复参数与逗号分隔的时间区间。`allowDots` 的点号写法到第一个用到的接口再实现。
 - 未登录、无权限、业务异常和兜底异常由自有异常处理器转成 HTTP 200 加 `code` / `msg`，按根规范第 4 节。拒绝按发生的层次处理，不按成功响应的形式整类排除：认证、权限这一层先拒绝的，下载、导出和 SSE 也照样返回这套 JSON，例如 Java 里未登录的 `/infra/sse/connect` 初始请求被安全管线拦下，返回 HTTP 200 加 `code` 401。进入处理函数之后的分支按 Java 该处理函数的实际状态码和内容类型返回：Java `SseController#connect` 里用户上下文不完整是 HTTP 401、`clientId` 不合法是 HTTP 400、首帧发送或注册失败是 HTTP 503，都是空响应体（固定 Java `SseController#connect`）；下载读取失败、路由边界的错误同样照 Java 实际行为。`/infra/ws` 在 Java 的安全管线里放行，未登录由握手拦截器拒绝，各分支按 Java 握手的实际响应逐一对照，不从 SSE 的结果推导。
 - 响应模型放在公共基类里：字段别名统一为 camelCase，不开 `exclude_none`（空值照常输出 `null`），空列表输出 `[]`；整数按根规范第 4 节的边界输出数字或字符串；时间输出毫秒时间戳并使用显式配置的时区。各 schema 不各写一套。
 - 每条路由用 FastAPI 依赖登记 Java 的权限码，字符串与 `@PreAuthorize` 一致：菜单查不到就拒绝，`super_admin` 放行，免登录的接口显式标出。
@@ -88,7 +90,7 @@ python/
 - `create_time`、`update_time`、`creator`、`updater` 由应用写入。
 - 租户按根规范第 5 节和 Go 第 6 节：repository 函数必须有租户作用域参数，从 `framework/tenant` 的入口取已经加好条件的查询。不用 `contextvars` 加全局条件，它在后台任务里没有请求上下文，漏了看不出来。`contextvars` 只用来带请求编号和日志字段。
 - 每个业务模块一份忽略租户的表清单，对应 Java 的 `@TenantIgnore` 实体，逐项写依据。临时忽略租户显式构造并写明原因。
-- 数据范围只在 `system_users`、`system_dept` 两个 repository 里显式拼条件，规则同 Go 第 6 节，不用切面改写查询。缺少登录用户上下文时拒绝请求，关闭数据范围用显式参数并写明原因。
+- 数据范围只在 `system_users`、`system_dept` 两个 repository 里显式拼条件，规则同 Go 第 6 节，不用切面改写查询。缺少登录用户上下文时拒绝请求，关闭数据范围用显式参数并写明原因。实现：`framework/datapermission.py` 的 `DataScope`（`users()`、`dept()` 生成条件，`DataScope.ignore(原因)` 显式关闭），`web/security.data_scope(request)` 按请求取一次（未登录、非管理员、跨租户访问时不生效），后端 `PermissionService.get_dept_data_permission` 对照 PermissionServiceImpl#getDeptDataPermission。
 - 业务 SQL 留在所属功能的 repository 里。`framework/db` 只放与业务表无关的方言辅助。
 
 ## 7. 事务与提交后的副作用
@@ -118,9 +120,16 @@ python/
 
 - **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。Python 用 croniter 计算下一次触发时间，调度循环自己写。处理器里的阻塞调用放线程池，不卡住事件循环上的时钟和续租。croniter 没有列出 Quartz 的 `?`，星期编号也与 Quartz 不同，转换放在 `framework/job` 一处，用 Java 生成的样本实测。APScheduler 是备选，需要一层表达式转换。默认本地模式只在单 worker 里调度。
 - **推送**：进程内 Hub 同时承载 WebSocket（`/infra/ws`）和 SSE（连接路径 `/infra/sse/connect`），用 Starlette 自带的 WebSocket 与流式响应，不加额外的库。握手用 `?token=`、按租户过滤、登出或禁用后断开、慢连接用有界队列，照 Rust 第 9 节。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。依赖里不放 MQ 的 SDK。
-- **文件**：`FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java。P0 先做 DB 和 LOCAL，上传设大小上限。外置存储的一致性照 Rust 第 7 节：先写对象再登记，登记失败补偿删除，删除幂等。
+- **文件**：`FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java。P0 先做 DB 和 LOCAL，上传设大小上限。外置存储的一致性照 Rust 第 7 节：先写对象再登记，登记失败补偿删除，删除幂等。已实现（规则同 Go 参照 `internal/infra/file`，差异见第 13 节）：
+  - `framework/web/multipart.py`、`disposition.py`：按 Tomcat 10.1.55 解析 `multipart/form-data`（上限取 Java 实际配置：整包 32 MiB、每个部件 16 MiB、部件数 50、部件头 512 字节、文本字段合计 2 MiB），文件部件写临时文件、请求结束删除；Spring `ContentDisposition` 取原始文件名；解析失败在过滤器之后、查找处理器之前报错（超限 400「上传文件过大，请调整后重试」，格式错误按系统异常）。
+  - `infra/file/filetype/`：标准库移植 tika-core 3.3.1 的 `MimeTypes` 检测路径并内嵌同一份 `tika-mimetypes.xml`（Apache-2.0，见 `NOTICE`），用例表与 Go 参照共用（Java 探针生成）。
+  - `infra/file/`：`client_config.py`（五种存储配置的字段、校验文案与 hutool `toBean` 转换，`@class` 先按全名、再按简名）、`client.py`（`DbClient`：`infra_file_content`，读取取同配置同路径 `id` 最大的一行；`LocalClient`：`basePath` 之下逐级 `openat` 加 `O_NOFOLLOW`，上传先写同目录 `.upload.{随机}.tmp` 再改名替换，阻塞调用放线程池）、`config_service.py`（每次查库建客户端，不缓存；设为主配置、单删、批删在 READ COMMITTED 事务里按编号锁全部未删除配置行）、`service.py`（类型白名单与补扩展名、按 SHA-256 命名空文件名、`{目录/}yyyyMMdd/文件名`，DB 上传内容与记录同一事务，批删先校验全部再删）、`url.py`（`HttpUtils` 路径编解码；`removeUrlQuery` 按 Go `url.Parse` 的语义，见第 13 节）、`attachment.py`（`writeAttachment` 的响应头，流式输出）、`router.py`（配置 8 个、文件 7 个管理端接口与下载）。测试上传的 `assets/erweima.jpg` 取自 Java 资源（MIT，`LICENSE-erweima.txt`）。
+  - 下载 `/admin-api/infra/file/{configId}/get/**` 免登录、忽略租户：Starlette 的 `{path:path}` 对应 Spring 结尾的 `**`，另登记不带结尾段的 `/get`；路径放行按 Infra `SecurityConfiguration` 的 `/admin-api/infra/file/*/get/**` 不限方法（`PATH_PERMIT_ALL_TENANT_IGNORE`，`RouteGroup.is_permit_all_path`）。路径取原始请求 URI 里第一个 `/get/` 之后的部分（去掉查询串），按 `HttpUtils#decodeUrlPath` 解码（`+` 保持字面）；文件不存在 HTTP 404、空响应体；不设 `Content-Length`，不支持 Range；HEAD 只读头部识别类型后返回响应头。
 - **Excel 与外置存储客户端**：候选是 openpyxl、boto3 或 minio、标准库 ftplib、paramiko 或 asyncssh，都没有选。是否进 P1、何时做，在 P1 开工前按 Rust 当时已验收的范围决定（用户已确认的做法），不是 P0、P1 的开工前提。同步库放线程池。导入时任何一张工作表损坏都整体失败，解压有大小上限。
-- **操作日志与 API 日志**：操作日志由 service 用普通函数生成，最外层在提交成功后入队，不用装饰器（装饰器不知道外层事务是否已提交）。API 访问日志用中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。
+- **操作日志与 API 日志**：操作日志由 service 用普通函数生成，最外层在提交成功后入队，不用装饰器（装饰器不知道外层事务是否已提交）。已实现：`framework/operatelog.py`（`OperateRecord`、`OperateRequest`、mzt-biz-log 默认模板的 `Diff`、提交后 `dispatch`，匿名或没有租户时不写，写入失败只记日志；`main.py` 装配时用 `PostCommitLogWriter` 交给 `PostCommitTasks`，请求取消不影响写入、停机排空），`web/security.operate_request(request)` 取操作人与请求信息，`system/logger/operate_log.py` 写入 `system_operate_log` 并提供 `/system/operate-log/get`、`/page`；角色的创建、更新、删除三处与用户的创建、更新、删除、重置密码四处已接入，创建租户时在新租户下写角色与用户的创建日志。API 访问日志用中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。已实现（规则同 Go 参照 `framework/apilog`）：
+  - `framework/apilog/`：`json_sanitize.py`（按 Jackson 2.21.4 默认配置读树、删键、紧凑输出，浮点按 Java `Double.toString`）、`params.py`（Servlet 参数表按 Java HashMap 遍历序、访问与错误日志两种 `request_params` 格式、`StrUtils#maxLength` 按 UTF-16 码元截断）、`routes.py` 与生成的 `route_table.py`（333 条 Java 路由的 `@Tag`、`@Operation`、`@ApiAccessLog`，由 `tools/gen_apilog_routes.py` 从固定 Java 源码生成，与 Go 的 `routes_gen.go` 逐条核对一致；有意多删的键同 Go）、`exception.py`（Python 异常的列，见第 13 节）、`dispatcher.py`（入队前按服务层截断与 MySQL strict 列宽规则换成有界值，8 个写入任务、有界队列 10000，满了丢弃并告警，停机时有界等待）。
+  - `framework/web/apilog_middleware.py`：CORS 之后、系统异常兜底之前，缓存 JSON 请求体与表单参数后原样重放给路由（`Params.of` 复用同一份参数表），`/admin-api`、`/app-api` 请求结束后写访问日志；`framework/web/apilog.py` 记请求属性：路由守卫过了 TenantSecurityWebFilter 那一步才算进入 MVC（之前的 401、租户错误按过滤器直接写出，结果码记 0 与空串、没有处理器信息），统一响应 `success`/`error` 在写出时记 CommonResult 的结果码；405 时 FastAPI 也放了路由，按没有处理器处理。系统异常由 `SystemExceptionMiddleware` 写错误日志（租户取当时的租户，切换租户后是访问的租户；访问日志记用户自己的租户）。`YUDAO_ACCESS_LOG_ENABLE` 默认开启，错误日志没有开关。
+  - `infra/logger/`：`ApiLogService` 实现写入（访问日志不写 creator、updater；错误日志写发生异常时的登录用户，处理状态未处理），`/infra/api-access-log/get`、`/page`，`/infra/api-error-log/get`、`/page`、`/update-status`（1_001_002_000、1_001_002_001，状态值不校验，先查再按编号更新、不加锁，同 Java）。两张表按租户读写。
 - **地区与 IP**：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`。官方 Python binding 能否读 v2 文件没有核对，先用 Java 生成的样本回归，再决定用 binding 还是自己写读取。部门子树每次查库。
 - **代码生成**（P2）：用 Jinja2。Rust 现在用内置的 Velocity 解释器渲染 Java 原模板（见 Rust 规范），家族默认不跨语言共享文件，要共用模板需另行确认。先迁一套前端模板和 Python 后端模板，生成物通过检查后再开放。
 
@@ -132,7 +141,7 @@ python/
 - PostgreSQL 用例用单独的标记运行，汇报写明是否实跑。没有实跑记录不声明支持。
 - E2E 按根规范第 6 节：共用的 HTTP 黑盒用例、断言和夹具在仓库根 `e2e/`（目前只有 `e2e/rust/`，共用部分尚未抽出），`e2e/python/` 只放启动、就绪检查和 Python 专属的用例或夹具，有需要时才建。每轮独立起库。服务要能监听 `127.0.0.1` 的随机端口，并在日志里输出实际地址。
 - 汇报按四层分开写：单测、真库集成、HTTP E2E、Vue3 浏览器，每层写明实际连接的数据库和配置。
-- 当前落点：单测在 `tests/framework`、`tests/system`、`tests/test_config.py`（不连库，路由守卫用内存 `SecurityBackend`）；真库集成在 `tests/integration/`（`@pytest.mark.integration`，夹具只读 `YUDAO_TEST_DATABASE_URL`、`YUDAO_TEST_REDIS_URL`，可选 `YUDAO_TEST_CAPTCHA_ENABLE`、`YUDAO_TEST_DATABASE_MAX_OPEN_CONNS`，缺少时以退出码 2 结束；进程内 ASGI 调用，覆盖第 6 节三处、两租户、刷新过期与用户停用、票据并发、提交后 Redis 失败、签发中途取消回滚）。HTTP E2E 入口是 `e2e/python/run.sh`：每轮新建带标签的 MySQL 8.4 与 Redis 7 容器（127.0.0.1 随机端口、随机库名与凭据，根 SQL 只读挂载），`--suite integration|e2e|all`，E2E 用白名单环境起三个验证码模式的服务并从 JSON 日志的「开始监听」读出地址，用例只用标准库；结束时停服务、删本轮容器。`e2e/python/test_*.py` 目前沿用 `e2e/go` 的同名用例（同一 Java 基线），共用部分抽到根 `e2e/` 后改为引用。
+- 当前落点：单测在 `tests/framework`（含 `test_params.py`、`test_datapermission.py`）、`tests/system`、`tests/test_config.py`（不连库，路由守卫用内存 `SecurityBackend`）；真库集成在 `tests/integration/`（`@pytest.mark.integration`，夹具只读 `YUDAO_TEST_DATABASE_URL`、`YUDAO_TEST_REDIS_URL`，可选 `YUDAO_TEST_CAPTCHA_ENABLE`、`YUDAO_TEST_DATABASE_MAX_OPEN_CONNS`，缺少时以退出码 2 结束；进程内 ASGI 调用，覆盖第 6 节三处、两租户、刷新过期与用户停用、票据并发、提交后 Redis 失败、签发中途取消回滚；`test_system_admin.py` 覆盖部门、岗位、字典、参数配置的 CRUD、权限码、五种部门数据范围、两租户与参数位置；`test_system_permission.py` 覆盖角色、菜单、授权、角色操作日志、租户套餐过滤与 JSON 集合的 null 成员；`test_system_user.py` 覆盖用户 CRUD、用户岗位与 `post_ids` 顺序、用户操作日志、禁用删除吊销令牌（库与 Redis）、账号额度、分页筛选与数据范围、个人中心、两租户；`test_system_tenant.py` 覆盖套餐 CRUD 与校验、创建租户整体回滚与管理员开通、换套餐与改套餐的角色菜单传播、系统租户保护、权限码顺序；`test_select_one_rows.py` 覆盖各处查重遇到多行时按系统异常且不写库；`test_post_commit_logs.py` 覆盖提交后取消请求时操作日志恰好写一次与停机排空；`test_role_legacy_dept_ids.py` 覆盖 Java 写入的含 null 自定义数据范围旧行；`test_infra_apilog.py` 覆盖访问与错误日志落库的列、请求体脱敏与有意多删的键、MySQL strict 下超宽列的丢失与截空白、`request_params` 截断、管理端查询与处理状态、两租户隔离、权限码与参数先于权限；`test_infra_file.py` 覆盖 DB 与 LOCAL 测试上传后的匿名下载与 HEAD、匿名 POST 405、逻辑删除写入的审计列、批删同时清两种存储、下载接口访问日志的处理器元数据）。文件模块的单测：`tests/infra/filetype/`（与 Go 参照共用的 Tika 探针表：detect 2210 条、magic 4235 条、文件名 444 条、扩展名 112 条、XML 根元素 100 条与模型转储 SHA-256；差分模糊测试按 `TIKA_FUZZ_DIR` 开启，默认跳过），`tests/infra/file/test_probe.py`（`java_probe.jsonl` 452 条工具函数、`config_number_probe.tsv` 39 条、`upload_probe.tsv.gz` 377 份语料 × 59 个文件名的上传与下载响应头，原样复制自 Go 参照 `go/internal/infra/file/testdata`），`test_local.py`（LOCAL 读写删、255 字节文件名、写入失败保留原内容、符号链接不跟随、命名管道不阻塞、没有权限照常报错），`test_client_config.py`；`tests/framework/test_multipart.py`（Tomcat 上限与部件取舍、Spring 文件名探针 `spring_filename_probe.jsonl`）。`tests/framework/test_apilog.py` 用 Go 参照在 JDK 17 + Jackson 2.21.4 上实跑的 125 条结果（`tests/framework/fixtures/apilog_jackson_probe.tsv`，原样复制自 `output/go/apilog-probe/result.log`）校验脱敏、两种 `request_params` 与截断，并用内存写入器验证中间件的结果码来源、处理器元数据、HEAD、405/404、表单参数、切换租户与访问日志开关，以及每条已登记的路由都有 Java 元数据。HTTP E2E 入口是 `e2e/python/run.sh`：每轮新建带标签的 MySQL 8.4 与 Redis 7 容器（127.0.0.1 随机端口、随机库名与凭据，根 SQL 只读挂载），`--suite integration|e2e|all`，E2E 用白名单环境起三个验证码模式的服务并从 JSON 日志的「开始监听」读出地址，用例只用标准库；结束时停服务、删本轮容器。`e2e/python/test_*.py` 目前沿用 `e2e/go` 的同名用例（同一 Java 基线），共用部分抽到根 `e2e/` 后改为引用。
 
 ## 11. 验收命令
 
@@ -156,7 +165,7 @@ e2e/python/run.sh --suite all           # 同一套容器上先集成后 E2E
 
 也可以对自备的专用库直接运行 `YUDAO_TEST_DATABASE_URL=mysql://… YUDAO_TEST_REDIS_URL=redis://… uv run pytest -m integration`。服务入口 `python -m app.main`（在 `python/` 下），配置见 `app/config.py`：`YUDAO_DATABASE_URL`、`YUDAO_REDIS_URL` 必填，`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，端口 0 取随机端口）、`YUDAO_TIME_ZONE`、`YUDAO_LOG_LEVEL`、`YUDAO_DATABASE_MAX_OPEN_CONNS` 与验证码三项可选；配置错误退出码 2，启动失败（库表缺列、Redis 不通）退出码 1。
 
-最近一次实跑（2026-12-06，提交 8e5aa24，见 `output/family-six-languages.2tS6Q9/python-checkpoint.md` 阶段二）：上面五条全部通过，单测 61 个；`run.sh --suite all` 在 MySQL 8.4.13、Redis 7.4.11 上集成 13 个、HTTP E2E 23 个全部通过。只验证了 MySQL、验证码开启的配置。
+最近一次实跑（2026-12-07，工作区未提交，见 `output/family-six-system-infra.PUzvG2/python/checkpoint.md`）：ruff、mypy、lint-imports 通过，单测 244 个；`run.sh --suite all` 在 MySQL 8.4.13、Redis 7.4.11 上集成 39 个、HTTP E2E 73 个全部通过。只验证了 MySQL、验证码开启的配置。
 
 ## 12. 首版范围与待定事项
 
@@ -181,18 +190,90 @@ e2e/python/run.sh --suite all           # 同一套容器上先集成后 E2E
 - 登录成功时更新最后登录信息、签发令牌、写成功日志在同一事务里（`system/auth/service.py`）。Java `AdminAuthServiceImpl` 不在事务里、先记成功日志再签发，签发失败（例如 OAuth2 客户端重复导致 `TooManyResultsException`）时成功日志和最后登录时间已经落库；Python 整体回滚，只返回系统异常。签发事务锁内复核发现用户刚被停用时返回「登录失败，账号被禁用」并另记一条失败日志（Java 照常签发）。
 - 验证码的防御性限制（响应格式不变）：一级 token 必须是 32 位小写十六进制；文字点选提交的点数必须与挑战一致（Java 点数不足时数组越界返回系统异常，多出的点忽略）；坐标限制在 310×155 的图片内。
 
+System 部门、岗位、字典与 Infra 参数配置（已实现并验证）：
+
+- 部门子树（`dept_children_ids`）、数据权限每次查库，增删改立即生效（Java 有 Redis 缓存与 LoginUser 上下文缓存）。
+- 逻辑删除按 MyBatis-Plus 3.5.18 实测补 `updater`、`update_time`（Go 参照这几个模块只改 `deleted`）；字典类型删除照 `DictTypeMapper#updateToDelete` 只写 `deleted`、`deleted_time`。
+- 本部门及以下（DATA_SCOPE_DEPT_AND_CHILD）在用户没有部门时跳过（与 Go 一致）；Java 以 null 为键查 `@Cacheable` 的子部门缓存，行为未实测。
+- 未实现：岗位、字典类型、字典数据、参数配置的 `export-excel`（Excel 在 P1 决定）。
+
+System 角色、菜单、授权与操作日志（已实现并验证）：
+
+- 角色、菜单、角色菜单、用户角色每次查库（Java `role`、`permission_menu_ids`、`menu_role_ids`、`user_role_ids` 缓存），变更立即生效。
+- 角色的创建、更新、删除在事务提交后写操作日志（Java 由 mzt-biz-log 在方法返回后异步写入）；匿名请求、回滚的修改不写；操作日志的超长文本按列宽截断。`creator`、`updater` 不写（Java 异步线程里取不到登录用户）。角色、用户、租户的操作日志经 `PostCommitLogWriter` 交给与令牌缓存共用的 `PostCommitTasks`：提交后请求被取消（客户端断开）也照常写一次，停机时与缓存任务一起有界排空（10 秒）；Java 的异步写入在停机时不保证完成。
+- 赋予角色菜单（`/system/permission/assign-role-menu`）：与 Go 参照相同的增强，在 READ COMMITTED 事务里先对租户行、套餐行加共享锁（FOR SHARE）再读菜单范围并写授权；Java 在事务外读菜单范围，与并发的套餐缩减、租户换套餐可能交错。`menuIds` 显式 null 按系统异常（Java removeIf NPE），null 成员丢弃（租户的历史套餐菜单含 null 时除外，见租户与租户套餐）。
+- 同一角色（或同一用户）的并发授权是已知边界，不加锁（与 Java 相同）：赋予角色菜单、赋予用户角色各自读当前授权、按差集增删；两个请求并发时都以提交前的授权为基准，结果可能是两次新增的并集，同一菜单也可能各插一行（`system_role_menu`、`system_user_role` 没有唯一索引）。Java `assignRoleMenu`、`assignUserRole` 同样先查后按差集写，默认隔离级别下有相同风险。上面对租户行、套餐行的共享锁只与套餐缩减、换套餐串行，不串行同一角色的两次授权。
+- 赋予角色数据权限的 `dataScopeDeptIds` 含 null 成员时，读取请求体时按系统异常拒绝（与 Go 一致；Java 会把 null 写进 JSON 列）。库里已有的含 null 旧行（如 Java 写入的 `[null]`、`[42,null]`）读取时丢弃 null、保留有效编号：角色详情与分页的 `dataScopeDeptIds` 不含 null（Java 原样返回 null 成员），自定义数据范围只按有效编号计算，不报错（`tests/integration/test_role_legacy_dept_ids.py`）。赋予用户角色的 `roleIds` 含 null 时不写库按系统异常（Java 插入失败后整体回滚，结果相同）。
+- 批量删除菜单的编号含 null 时整体按系统异常（Java 在清缓存时因键为 null 抛异常后回滚，结果相同）；批量删除角色按顺序校验到 null 报「角色不存在」（同 Java）。
+- 逻辑删除：按主键删除的角色、菜单补 `updater`、`update_time`；按条件删除的角色菜单、用户角色只改 `deleted`（MyBatis-Plus 3.5.18 逻辑删除的 `delete(Wrapper)` 没有实体可填充，Go 参照四处都只改 `deleted`）。
+- 菜单组件名判重前按 Hutool `StrUtil.isBlank` 跳过（不换行空格、BOM 等也算空白，`text.is_blank`），角色标识按 Spring `hasText`；Go 参照两处都用 `strings.TrimSpace`。
+- `Set<Long>` 的 JSON 顺序（`list-role-menus`、`list-user-roles`、`dataScopeDeptIds`、写入的 `data_scope_dept_ids`）按 Java HashSet 的桶序（`framework/hashset.py`，与 Go `db.HashSetOrder` 相同，同桶超过 8 个元素时的提前扩容与树化不模拟）。
+- 未实现：角色的 `export-excel`、操作日志的 `export-excel`。
+- 登录日志管理端照 `LoginLogMapper#selectPage`：`status` 为 true 只要成功（`result = 0`），false 只要失败（`result > 0`），
+  按租户读取；未实现 `export-excel`（`tests/integration/test_system_login_log.py`）。
+
+创建接口的显式 id（已实现并验证）：部门、岗位、字典类型、字典数据、角色、菜单、用户、租户套餐、租户的创建按 `BeanUtils.toBean` 带上请求体里的 id：正数照写（主键冲突按系统异常），null、0 自增；负数保守地按自增处理（Java 会写入负数主键，回填结果未实证，与 Go 参照一致）。角色、用户的操作日志 bizId 与用户岗位关联用写入后的编号；创建租户时管理员角色与账号建在该编号的租户下，它们自己的 id 照常自增（`TenantServiceImpl#createRole` 新建 `RoleSaveReqVO`、`TenantConvert#convert02` 手工构造 `UserSaveReqVO`，都不带 id）。参数配置照写请求里的任意非 null id（同 Go）。Go 参照的用户、租户仍忽略请求 id，Python 按 Java 照写。
+
+查重遇到多行（与 Java 相同）：Java 查重用的 `selectOne`（`DeptMapper#selectByParentIdAndName`，岗位按名称与编码，字典类型按名称与类型，字典数据按类型与值，角色按名称与编码，菜单按父菜单与名称、按组件名，用户按账号、手机、邮箱，租户套餐按名称，租户按名称，参数配置按 key）在库里已有重复行（只能由直接写库产生，这些列没有唯一索引）时都按 MyBatis `TooManyResultsException` 返回系统异常、不写库（`db.one_mapping`）。Go 参照多处取主键最小的一行比较，Python 不跟随。
+
+System 用户与个人中心（已实现并验证）：
+
+- 禁用、删除、批量删除用户在 READ COMMITTED 事务里先锁用户行（FOR UPDATE），同一事务里吊销该用户的令牌（锁序：用户行 → 刷新令牌行 → 逐个删访问令牌 → 删刷新令牌），提交后删除 Redis 访问令牌缓存（失败重试一次后只记日志）。Java 吊销在事务里、缓存删除不重试。禁用按匹配行数判断（状态本来就是禁用时再次禁用也吊销，同 Java `updateById`）。
+- 用户的四处操作日志在事务提交后写入；模板变量全部为空串时不记录（mzt-biz-log `LogRecordInterceptor#saveLog`）。更新日志的部门名受数据权限约束、岗位名与性别字典标签按 Java `@DiffLogField` 函数取值。
+- 创建用户照写请求里的正数 id（见上）。`postIds` 含 null 成员时按 Java `validatePostList` 报「当前岗位不存在」、不写库；批量删除的编号含 null 时整体按系统异常回滚（Java 清缓存键为 null）；个人中心取不到当前用户时按系统异常（Java NPE）。
+- 修改用户缺少 `id`（同 Java）：旧用户为 null、`updateById` 不更新；有岗位时插入 `user_id` 为 NULL 的用户岗位失败，否则只要 `nickname` 或 `avatar` 非 null，`publishUserProfileUpdatedIfChanged` 读旧用户字段 NPE，都按系统异常返回；两者都为 null 时返回成功。都不写库、不记日志（`test_system_user.py`）。
+- 删除用户提交后，清令牌缓存与写「删除用户」操作日志作为同一个提交后任务依次执行：请求在清缓存时提前结束（客户端断开），日志照样写入一次（`test_post_commit_logs.py::test_user_delete_log_written_when_cancelled_during_cache_cleanup`）。调用方取消之后提交后任务里抛出的异常由 `PostCommitTasks` 取回，按安全投影记应用日志，不留 asyncio 带异常原文的「Task exception was never retrieved」（`tests/framework/test_tasks.py`）。
+- 头像 `@URL` 按 `java.net.URL` 的解析规则校验（`validation.is_java_url`，移植 Go `javaURLValid`），端口按 `Integer.parseInt`。
+- 未实现：用户的 `export-excel`、`import-excel`、`get-import-template`，个人头像上传（文件模块）。
+
+System 租户与租户套餐（已实现并验证）：
+
+- 创建租户在一个事务里插入租户、在新租户里建租户管理员角色（授予套餐菜单）、管理员账号与授角色、回写联系人；任一步失败整体回滚，提交后在新租户下写「创建角色」「创建用户」操作日志。创建租户照写请求里的正数 id（见上）。
+- 并发一致性增强（与 Go 参照相同，Java 默认隔离级别且不加锁）：修改租户、修改套餐在 READ COMMITTED 事务里先锁租户行或套餐行（FOR UPDATE）；创建租户、修改租户对套餐行加共享锁，换套餐时原、新套餐行按编号升序加锁，与赋予角色菜单（对租户行、套餐行加共享锁）串行。
+- 套餐 `menuIds`、租户 `websites` 的 null 成员按系统异常拒绝（与 Go 一致；Java 会写进库）。库里已有的历史套餐（Java 写入的 `menu_ids` 含 null、为 `[]` 或空白文本；列是 NOT NULL）保持 Java 的对外语义（`hashset.parse_long_set_keep_null`）：套餐详情与分页原样返回 null 成员（HashSet 的 0 号桶，排在最前）、`[]`，空白文本按 MyBatis-Plus 读成 null；用含 null 的套餐创建租户、租户换入该套餐时，租户管理员角色授权写 `menu_id` 为 NULL 失败，按系统异常整体回滚（Java `assignRoleMenu` 批量插入时 MyBatis-Plus 按 NOT_NULL 策略省略 `menu_id` 列，在 MySQL 默认的严格模式下报「没有默认值」后 `@DSTransactional` 回滚，结果相同；非严格模式下 Java 会写入 0，这里不跟随；Python 在写入前抛出）；赋予角色菜单时请求里的 null 成员只在租户套餐也含 null 时保留并同样失败；修改这类套餐时库里的集合与请求按 `CollUtil.isEqualList` 不相等，照常传播到使用它的租户（`test_system_tenant.py::test_historical_package_null_and_empty_menus`）。`[]` 与空白文本的套餐与 Java 一样能创建租户，管理员角色没有菜单。删除租户、套餐按 MyBatis-Plus 3.5.18 deleteById/deleteByIds 补 `updater`、`update_time`（Go 参照只改 `deleted`）。租户名、套餐名查重多行按系统异常（Java `selectOne`，见上）。
+- 未实现：租户的 `export-excel`。
+
+Infra API 访问日志与错误日志（已实现并验证，与 Go 参照收敛的做法一致）：
+
+- 有意多删的请求参数键（与 Go 参照相同）：参数配置创建、修改的 `value`，文件登记的 `url`，社交登录与绑定的授权码与 state，社交客户端、OAuth2 客户端的密钥，批量删除令牌的 `accessTokens`，短信登录与找回密码的 `code`；认证失败、没有匹配到路由时按路径同样删除。Java 这些接口没有 `@ApiAccessLog(sanitizeKeys)`，会原样记下。
+- 写入用 8 个任务加有界队列（10000 条），队列满时丢弃并告警；Java 用 Spring 默认异步线程池（无界队列）。停机时最多等 10 秒写完。
+- 错误日志的异常列：`exception_name` 是 Python 异常类全名（如 `app.infra.config.service.SelectByIdsEmptyError`、`builtins.RuntimeError`），`exception_message`、`exception_root_cause_message` 是「类名: 摘要」，根因沿 `__cause__`、未被抑制的 `__context__` 链取（最多 16 层，防环）；栈为「全名: 摘要」加 `\tat 模块.函数限定名(文件:行)`，抛出处在前，原因链按 Java 的 `Caused by: ` 接在后面，截到 3000 个字符；`exception_class_name` 等取抛出处的帧（类名是模块名加限定名里方法之前的部分）。Java 为 Java 异常类与栈元素，Go 参照为 Go 类型与第一个业务帧。
+- 异常的安全投影（`framework/safe_exception.py`，有意差异）：错误日志的三列与应用日志 JSON 的 `error` 字段（`logging.JsonFormatter`，截到 8000 个字符）用同一投影，普通异常、嵌套原因与无法转成文本的异常（`<unprintable>`）都经过它。摘要只看异常文本的前 4096 个字符，去掉控制字符与行分隔符并合并空白，屏蔽 URL 里的用户名密码（到最后一个 `@`）、`Bearer`/`Basic`/`Digest`/`Negotiate`/`NTLM` 凭据、敏感键（含 pass、pwd、token、secret、credential、authorization、cookie、session、api/private/access key 的键，按「键 + `:`/`=`」逐个匹配，值里嵌套的键与带引号的 JSON 键同样处理，引号值允许反斜杠转义；Authorization、Cookie 一直屏蔽到末尾）后的值、JWT、邮箱地址、手机号与单引号字面量（驱动回显的数据值，如 `Duplicate entry '…'`；`key`、`column`、`table`、`database` 后面的标识符保留），最多 300 个字符；正则都用占有式量词与反向断言，长串匹配是线性时间。这是尽力而为的启发式，不保证无泄漏：没有引号、带空格的值只屏蔽第一个词，双引号里的数据值不屏蔽，pass、session 等子串会多屏蔽无关键的值。栈只有位置，不带局部变量与源码行。Java 把异常消息、根因与栈原样写进错误日志和应用日志。单测全用合成占位值（`tests/framework/test_safe_exception.py`）。
+- 日志故障隔离：访问日志、错误日志在组装或入队时出错只记应用日志（同一安全投影），业务响应、「系统异常」响应与原异常照常返回（`test_apilog.py::test_log_assembly_failure_keeps_business_response`、`test_log_enqueue_failure_keeps_business_response`，用 caplog 断言应用日志里只有屏蔽后的值）。Java `ApiAccessLogFilter#createApiAccessLog`、`GlobalExceptionHandler#createExceptionLog` 同样捕获 Throwable 只打日志，响应结果相同；差异是 Java 的这条应用日志带整条日志对象的 JSON 与原始异常，这里只记方法、路径与安全投影。
+- 请求参数的脱敏键与业务读取一致：参数表里的 `name[]`（`Params.all` 在 `name` 缺失时回退读取，同 Spring）在 `name` 是敏感键时一并删除（如 `refreshToken[]`），Java `MapUtil.removeAny` 只删完全同名的键（有意多删）。JSON 请求体与 Jackson 探针数据不受影响。
+- PUT、PATCH、DELETE 的 `application/x-www-form-urlencoded` 表单体按 Spring Boot 默认启用的 FormContentFilter 读成参数（如 `/infra/api-error-log/update-status` 的 `processStatus` 放在表单里），与查询串合并：参数名与同名的值都是查询串在前（`FormContentRequestWrapper#getParameterNames`、`getParameterValues`，spring-web 6.2.19 字节码核对）；按 Content-Type 的 charset 解码（没有时按 Spring Boot 强制的请求编码 UTF-8；POST 由 Tomcat 一律按 UTF-8），各段按 `FormHttpMessageConverter` 去首尾空白、丢弃空段。差异：Python 不认识的 charset 按 UTF-8 解码，Java 在过滤器里抛异常；没有 `=` 的段 Java 记为 null 值（绑定按缺参，日志里为 `null`），这里不取；非法百分号编码 Java 在过滤器里抛异常，这里按替换字符解码；Java 不限表单长度，这里沿用 POST 的 2 MiB 上限保护内存，超过时没有表单参数。
+- 未实现：两张表的 `export-excel`；`trace_id` 取空串（未接入链路追踪，同 Go）。
+- `Double.toString` 按最短十进制表示，JDK 17 个别值不是最短（如 `1e23` 输出 `9.999999999999999E22`，Python 与 Go 输出 `1.0E23`）。
+
+Infra 文件配置、存储与文件管理（已实现并验证，做法与 Go 参照第 13 节「P1-B 文件」收敛，另注明与 Go 不同处）：
+
+- S3、FTP、SFTP 首版没有客户端：这些配置下的上传、下载、删除、测试上传返回系统异常，Java 实际读写对应存储；配置的增删改查与 Java 一致。未验收，补实现前不声明支持。预签名上传（`/infra/file/presigned-url`）先做文件名、目录与类型校验，再一律按系统异常（Java DB、LOCAL 的 `presignPutUrl` 同样抛 `UnsupportedOperationException`）。
+- 不实现 Java 的文件客户端缓存（`LoadingCache` 与 `FileClientFactoryImpl` 里建好的客户端），每次查库建客户端：改配置、换主配置后立即生效；删除用过的配置后，该配置下文件的下载、删除立即按系统异常、记录保留（Java 本进程用过的配置删除后仍能读写，直到重启）。
+- 设为主配置、单删、批删在 READ COMMITTED 事务里先按编号顺序锁住全部未删除的配置行，在锁内判断目标是否存在、是否主配置，三者串行，始终恰好一条主配置；事务外的存在性校验照旧先做，错误码与顺序不变（Java 切换时目标被并发删除会让所有配置都不是主配置，删除时目标被并发设为主配置会删掉主配置）。
+- DB 存储器的上传先读完内容，再在同一事务里插入内容行与文件记录，登记失败时不留内容行；单删、批删的记录与 DB 内容行在同一事务里逻辑删除（Java 分开提交）。LOCAL 的磁盘内容与记录跨资源：上传先发布到磁盘再登记，登记失败时新内容留在磁盘上（与 Java 相同）；删除在记录逻辑删除之后、提交之前删磁盘文件，删磁盘失败时记录回滚。批删先按编号顺序校验全部文件（路径、配置、能取得存储器）再删除，任一不通过时什么都不删（Java 已删掉之前文件的存储内容）。测试上传照 Java 只写内容、不登记。
+- 逻辑删除照 MyBatis-Plus 3.5.18：文件配置、文件记录按编号删除写 `updater`、`update_time`；DB 内容行按配置与路径条件删除（`FileContentMapper#deleteByConfigIdAndPath` 的 `delete(Wrapper)`）只改 `deleted`。与 Java 相同，Go 参照三处都只改 `deleted`。
+- LOCAL 上传先完整写入同目录的临时文件（`.upload.{16 位十六进制}.tmp`，长度固定，写满 255 字节的文件名同样能上传）再改名替换，写入或改名失败时删掉临时文件、原有内容不变（Java `FileUtil.writeFromStream` 直接截断原文件再写）。`basePath` 之下逐级用目录描述符打开、带 `O_NOFOLLOW`，任何一级是符号链接都按系统异常拒绝，删除只删链接本身（比 Go `os.Root` 更严：Go 允许不走出 `basePath` 的符号链接；macOS 对指向目录的链接返回 ENOTDIR，统一按符号链接报错）。`basePath` 本身可以是符号链接。读取时只有不存在、某一级是普通文件、不是普通文件（目录、命名管道等，按打开后的句柄判断，打开不阻塞）返回 404，其它错误（如没有权限）按系统异常；Java 用 `File#isFile`，取不到状态也当不存在。
+- 文件登记的 URL 带 `?` 时按 Go `net/url.Parse` 的语义去掉查询串、用户信息与锚点（同 Go 参照）；无法解析时（控制字符、不合法的 `%` 转义、端口不是数字、主机含空格、未闭合的 IPv6 方括号等）按系统异常，消息固定为「文件 URL 无法解析」、不带原地址。Java hutool `UrlBuilder` 不抛异常，`MalformedURLException` 时退回 `file:` 加工作目录的地址（实跑见 Go 参照 `output/go/file-url-probe/`）。没有协议的相对地址与 Go 一样拼在进程工作目录后成为 `file:` 地址。
+- 存储配置有多处约束同时不满足时按字段声明顺序取第一条（S3 的七牛域名检查排最后），Java Hibernate Validator 的顺序不固定。`config` 里的字段值是 JSON 对象或数组、目标字段是字符串时输出紧凑 JSON（键按请求里的顺序）；hutool `toString` 的键顺序与数字格式边角没有逐一对照（字符串、整数、小数、布尔的转换已按实跑 39 条对照）。
+- 下载 `/admin-api/infra/file/{configId}/get`（`get` 之后没有 `/`）与 Java 一样匹配 `/get/**`，路径为空按系统异常；路径放行不限方法，匿名的 POST 等到达下载路径时与 Java 一样返回 405（`RouteGroup.is_permit_all_path`，`errors._unmatched`）。Go 参照这两处分别返回 401。
+- HEAD 由下载处理器处理，只读取头部（识别类型所需的字节）后返回与 GET 相同的 `Content-Type`、`Content-Disposition` 等响应头，不读其余内容、不带 `Content-Length`；Tomcat HEAD 是否给出 `Content-Length` 没有实跑。GET 流式输出，不设 `Content-Length`、不支持 Range。下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 经 Tomcat 输出时是否追加 charset 没有实跑核对。
+- 下载路径不经过 Spring Security `StrictHttpFirewall`：Java 在进入控制器前拒绝含 `..` 段、`//`、编码的 `/`、`\`、`%`、`;` 等的请求，这里按解码后的路径校验（多数返回「文件路径不正确」或 404），没有逐项对照 Java 的拒绝响应（同 Go）。
+- multipart 里有多个 `file` 部件时取第一个（Java 数据绑定按多文件处理）。解析失败时一律没有请求体参数（Java 在文本字段合计超过 `maxPostSize` 时保留已加入的字段）；顶层 Content-Type 是其它 `multipart/*` 时不解析；boundary 按 Go `mime.ParseMediaType` 的严格语法取（Tomcat 的逗号分隔、重复参数取后一个不模拟）；`Content-Disposition` 的 RFC 2231、RFC 2047 解码只支持 UTF-8、ISO-8859-1、US-ASCII，其它字符集（如 GBK）保留原值（同 Go）。
+- 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
+
 与 Java 相同、记录在案的行为（不改）：
 
 - 请求体字段类型错误时，Java `GlobalExceptionHandler` 用 `InvalidFormatException.getValue()` 拼出「请求参数类型错误:值」，原样回显整个非法值（可能很长）；Python 照做。整数按 `Integer.parseInt` 逐位累加、越界即停，超长数字串不做大整数转换。
-- 同一 `client_id` 有多行未删除的 OAuth2 客户端、同一租户下有同名未删除用户、同名租户时都按系统异常（MyBatis `selectOne` 的 `TooManyResultsException`），不任取一行。
+- 同一 `client_id` 有多行未删除的 OAuth2 客户端、同一租户下有同名未删除用户、同名租户以及上面列出的各处查重遇到多行时都按系统异常（MyBatis `selectOne` 的 `TooManyResultsException`），不任取一行。
+- `@Email` 按 Hibernate Validator 8.0.3 `EmailValidator`：本地部分不超过 64 个 UTF-16 单元并匹配其正则；域名不以 `.` 结尾，经 `IDN.toASCII`（IDNA2003，未分配码位拒绝）后不超过 255 个字符，再匹配域名、`[IPv4]`、`[IPv6:…]` 三种形式（`validation.is_email`）。`tests/framework/fixtures/email_hibernate_probe.tsv` 是 JDK 17.0.17 上 `EmailProbe.java` 的 101 条实跑结果，单测逐条比对。
+- `@DateTimeFormat LocalDateTime[]` 查询参数（如 `createTime`）按 Spring 6.2.19 `WebDataBinder` 绑定：单个值按逗号切分、逐项 `trim`、空白为 null；重复参数不切分不 trim；`createTime[i]` 逐项转换，下标按 `Integer.parseInt`（非法下标、负数、超过自动增长上限 256 且值合法时按系统异常），参数按名字排序依次应用，`createTime[]` 只在没有 `createTime` 时最后应用；错误文案区分整体与逐项（`web/params.py` `QueryBinder.time_range`）。`tests/framework/fixtures/time_range_spring_probe.tsv` 是 `BinderProbe.java` 的 60 条实跑结果，单测逐条比对。
 - 没有 `Content-Type` 的请求：没有请求体时报「请求体缺失」，有请求体时 POST/PUT/PATCH 报 `Content-Type 'application/octet-stream' is not supported`（Spring `readWithMessageConverters`）。路径不匹配尾斜杠（Spring 6），`/path/` 按不存在的路径处理，不做 307 重定向。Java 正则的 `\d`、`\w` 只认 ASCII。
 - 连接串格式在配置阶段校验（退出码 2，信息不回显原值）；启动失败只在库表缺列时回显表名与列名，其它异常只记类型。
+- 先查后写、不加锁（同 Java）：删除租户套餐先按套餐编号数租户、再逻辑删除，与并发的创建租户、换套餐之间没有锁；错误日志 `update-status` 先查处理状态、再按编号更新，并发时两次都可能成功（第 9 节）。
 
 下面是已选定、待实现后验证的做法，验证后在这里补上影响的接口：
 
-- 首版不实现 Java 的权限、角色和部门子树缓存，每次查库。
 - 调度停机期间错过的触发直接跳过，Java 默认补跑一次。集群模式的认领语义见 Go 第 9 节。
-- 操作日志在事务提交后才入队。Java 在方法返回后立即异步写入，外层事务随后回滚时日志可能已经写入。
 - 多个字段同时校验失败时按 schema 字段声明顺序取第一个（第 4 节），Java 不保证顺序。
 - 验证码的一级挑战与二级票据都用 `GETDEL` 原子取出（第 8 节），Java AJ-Captcha 先读后删，并发下可能多次通过。
 - WebSocket 与 SSE 连接定期复核凭据，登出、禁用、令牌失效后由服务端断开（第 9 节，照 Rust 第 9 节）。Java 的 WebSocket 只在握手时校验；Java 的 SSE 在心跳时断开令牌已到期的连接，但不感知登出、禁用和撤销。这几种情形逐一对照 Java 验收。

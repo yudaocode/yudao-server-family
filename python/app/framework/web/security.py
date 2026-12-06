@@ -2,7 +2,8 @@
 
 TenantContextWebFilter（tenant-id 请求头）→ TokenAuthenticationFilter（访问令牌，无效按匿名）→ Spring Security
 登录要求（401）→ TenantSecurityWebFilter（越权 403、未传租户 400、租户无效按业务错误）→
-TenantVisitContextInterceptor（visit-tenant-id）→ 参数绑定与校验（400）→ @PreAuthorize（403）。
+multipart 解析失败（DispatcherServlet#checkMultipart）→ TenantVisitContextInterceptor（visit-tenant-id）→
+参数绑定与校验（400）→ @PreAuthorize（403）。
 
 权限码在 router 绑定完参数后由 `authorize()` 判定（`tenant_scope()` 会先调用它），与 Spring MVC 先校验参数、
 再进方法拦截器的顺序一致。
@@ -16,7 +17,9 @@ from typing import Any
 
 from starlette.requests import Request
 
+from app.framework.datapermission import DataScope
 from app.framework.exception import FORBIDDEN, UNAUTHORIZED, ServiceException
+from app.framework.operatelog import OperateRequest
 from app.framework.security import (
     TENANT_ID_HEADER,
     TOKEN_HEADER,
@@ -30,7 +33,9 @@ from app.framework.security import (
     obtain_authorization,
 )
 from app.framework.tenant import TenantScope
-from app.framework.web.request import Params
+from app.framework.web.apilog import enter_mvc
+from app.framework.web.multipart import check_multipart
+from app.framework.web.request import Params, client_ip, user_agent
 
 logger = logging.getLogger(__name__)
 
@@ -45,16 +50,22 @@ _IGNORE_VISIT_PREFIXES = ("/admin-api/system/user/profile", "/admin-api/system/a
 
 @dataclass(frozen=True, slots=True)
 class Access:
-    """路由的访问规则：是否免登录（@PermitAll）、是否忽略租户（@TenantIgnore）与权限码（@PreAuthorize）。"""
+    """路由的访问规则：是否免登录（@PermitAll）、是否忽略租户（@TenantIgnore）与权限码（@PreAuthorize）。
+
+    path_permit_all：路径另由模块的 SecurityConfiguration 按路径放行、不限方法（如 Infra 的
+    `/admin-api/infra/file/*/get/**`），HEAD 与未登记的方法（405）同样免登录。
+    """
 
     permit_all: bool = False
     tenant_ignore: bool = False
     permissions: tuple[str, ...] = ()
+    path_permit_all: bool = False
 
 
 AUTHENTICATED = Access()
 PERMIT_ALL = Access(permit_all=True)
 PERMIT_ALL_TENANT_IGNORE = Access(permit_all=True, tenant_ignore=True)
+PATH_PERMIT_ALL_TENANT_IGNORE = Access(permit_all=True, tenant_ignore=True, path_permit_all=True)
 
 
 def require_permission(*permissions: str) -> Access:
@@ -71,6 +82,7 @@ class SecurityContext:
     user: LoginUser | None
     ignore_tenant: bool = False
     pending_permissions: tuple[str, ...] | None = None
+    data_scope: DataScope | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -189,9 +201,13 @@ class Guard:
 
     async def __call__(self, request: Request) -> None:
         context = await authenticate(request)
-        if not self.access.permit_all and context.user is None:
+        if not (self.access.permit_all or self.access.path_permit_all) and context.user is None:
             raise ServiceException.of(UNAUTHORIZED)
         await check_tenant(request, context, self.access.tenant_ignore)
+        # 过滤器阶段结束、找到处理器（ApiAccessLogInterceptor 先于 TenantVisitContextInterceptor）
+        enter_mvc(request.scope)
+        # DispatcherServlet#checkMultipart 在查找处理器之前
+        check_multipart(request)
         await visit_tenant(request, context)
         if self.access.permissions and context.user is not None and not context.user.is_visiting:
             context.pending_permissions = self.access.permissions
@@ -230,17 +246,73 @@ async def tenant_scope(request: Request) -> TenantScope:
     return TenantScope.of(context.tenant_id)
 
 
+async def data_scope(request: Request) -> DataScope:
+    """当前请求的部门数据范围，对应 DeptDataPermissionRule#getExpression：
+
+    - 未登录、非管理员：规则不生效；
+    - 正在访问其它租户（visit-tenant-id）：跳过数据权限（skipPermissionCheck）；
+    - 其余按当前租户查询登录用户的部门数据权限，同一请求只查一次（Java 缓存在 LoginUser 的 context）。
+
+    与 tenant_scope 一样先判定路由登记的权限码，单独调用也不会越过 @PreAuthorize。
+    """
+    await authorize(request)
+    context = security_context(request)
+    if context.data_scope is not None:
+        return context.data_scope
+    user = context.user
+    if user is None:
+        scope = DataScope.ignore("未登录，数据权限规则不生效")
+    elif user.user_type != USER_TYPE_ADMIN:
+        scope = DataScope.ignore("非管理员，数据权限规则不生效")
+    elif user.is_visiting:
+        scope = DataScope.ignore("跨租户访问 skipPermissionCheck")
+    elif context.tenant_id is None:
+        scope = DataScope.ignore("没有租户上下文")
+    else:
+        permission = await context.backend.get_dept_data_permission(context.tenant_id, user.id)
+        scope = DataScope.of(user.id, permission)
+    context.data_scope = scope
+    return scope
+
+
 def login_user(request: Request) -> LoginUser | None:
     return security_context(request).user
 
 
+def operator(request: Request) -> int | None:
+    """审计字段的操作人：当前请求的登录用户编号，匿名为 None（DefaultDBFieldHandler 取 getLoginUserId）。"""
+    user = security_context(request).user
+    return user.id if user is not None else None
+
+
+def operate_request(request: Request) -> OperateRequest:
+    """操作日志的操作人与请求信息（LogRecordServiceImpl#fillUserFields、fillRequestFields）。"""
+    user = security_context(request).user
+    return OperateRequest(
+        user_id=user.id if user is not None else None,
+        user_type=user.user_type if user is not None else 0,
+        method=request.method,
+        url=request.url.path,
+        user_ip=client_ip(request),
+        user_agent=user_agent(request),
+    )
+
+
 def ant_match(pattern: str, path: str) -> bool:
     """AntPathMatcher#match 在登记路由用到的写法上的语义：按 `/` 分段、忽略空段，字面段逐段相等，`{参数}` 匹配一个
-    非空段；段都匹配时要求两者是否以 `/` 结尾一致。"""
+    非空段；段都匹配时要求两者是否以 `/` 结尾一致。结尾的 `**` 匹配零个或多个段（`/a/**` 也匹配 `/a`、`/a/`）。"""
     if pattern.startswith("/") != path.startswith("/"):
         return False
     pattern_parts = [part for part in pattern.split("/") if part]
     path_parts = [part for part in path.split("/") if part]
+    if pattern_parts and pattern_parts[-1] == "**":
+        prefix = pattern_parts[:-1]
+        if len(path_parts) < len(prefix):
+            return False
+        return all(
+            (expected.startswith("{") and expected.endswith("}")) or expected == actual
+            for expected, actual in zip(prefix, path_parts, strict=False)
+        )
     if len(pattern_parts) != len(path_parts):
         return False
     for expected, actual in zip(pattern_parts, path_parts, strict=True):

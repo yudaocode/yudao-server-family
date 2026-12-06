@@ -93,7 +93,7 @@ class Point:
 _DOUBLE_RE = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?")
 
 
-def java_double_int(value: str) -> int | None:
+def parse_double_as_int(value: str) -> int | None:
     """Double.valueOf(s).intValue()：去掉首尾空白，可带 d/D/f/F 后缀；向零截断，越界饱和，NaN 为 0。
 
     无法解析时返回 None（Java NumberFormatException）。
@@ -119,7 +119,7 @@ def java_double_int(value: str) -> int | None:
     return int(number)
 
 
-def java_split(text: str, separator: str) -> list[str]:
+def split_drop_trailing(text: str, separator: str) -> list[str]:
     """String#split（字面分隔符）：去掉末尾的空串。"""
     parts = text.split(separator)
     while len(parts) > 1 and parts[-1] == "":
@@ -135,8 +135,8 @@ def parse_point(text: str) -> Point | None:
     secret_key = ""
     x_text: str | None = None
     y_text: str | None = None
-    for item in java_split(text, ","):
-        parts = java_split(item, ":")
+    for item in split_drop_trailing(text, ","):
+        parts = split_drop_trailing(item, ":")
         if len(parts) < 2:
             return None
         key, value = parts[0], parts[1]
@@ -148,12 +148,12 @@ def parse_point(text: str) -> Point | None:
             secret_key = value
     x = y = 0
     if x_text is not None:
-        parsed = java_double_int(x_text)
+        parsed = parse_double_as_int(x_text)
         if parsed is None:
             return None
         x = parsed
     if y_text is not None:
-        parsed = java_double_int(y_text)
+        parsed = parse_double_as_int(y_text)
         if parsed is None:
             return None
         y = parsed
@@ -163,4 +163,4 @@ def parse_point(text: str) -> Point | None:
 def parse_points(text: str) -> list[Point | None]:
     """JsonUtil#parseArray：去掉第一个 [ 与 ]，按 } 拆分逐个解析；解析失败的元素为 None。"""
     text = text.replace("[", "", 1).replace("]", "", 1)
-    return [parse_point(item) for item in java_split(text, "}")]
+    return [parse_point(item) for item in split_drop_trailing(text, "}")]

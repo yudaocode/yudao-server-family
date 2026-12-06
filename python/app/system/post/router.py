@@ -1,0 +1,74 @@
+"""管理后台 - 岗位，对应 Java PostController。"""
+
+from __future__ import annotations
+
+from starlette.requests import Request
+from starlette.responses import Response
+
+from app.framework.web.params import QueryBinder, required_long, required_long_list
+from app.framework.web.request import Params, bind_json
+from app.framework.web.result import success
+from app.framework.web.routing import RouteGroup
+from app.framework.web.security import AUTHENTICATED, operator, require_permission, tenant_scope
+from app.system.post.schemas import PostRespVO, PostSaveReqVO, PostSimpleRespVO
+from app.system.post.service import PostService
+
+
+def register(routes: RouteGroup, service: PostService) -> None:
+    @routes.route("POST", "/system/post/create", require_permission("system:post:create"), summary="创建岗位")
+    async def create_post(request: Request) -> Response:
+        req = await bind_json(request, PostSaveReqVO)
+        scope = await tenant_scope(request)
+        return success(await service.create_post(scope, operator(request), req))
+
+    @routes.route("PUT", "/system/post/update", require_permission("system:post:update"), summary="修改岗位")
+    async def update_post(request: Request) -> Response:
+        req = await bind_json(request, PostSaveReqVO)
+        scope = await tenant_scope(request)
+        await service.update_post(scope, operator(request), req)
+        return success(True)
+
+    @routes.route("DELETE", "/system/post/delete", require_permission("system:post:delete"), summary="删除岗位")
+    async def delete_post(request: Request) -> Response:
+        post_id = required_long(await Params.of(request), "id")
+        scope = await tenant_scope(request)
+        await service.delete_post(scope, operator(request), post_id)
+        return success(True)
+
+    @routes.route(
+        "DELETE", "/system/post/delete-list", require_permission("system:post:delete"), summary="批量删除岗位"
+    )
+    async def delete_post_list(request: Request) -> Response:
+        ids = required_long_list(await Params.of(request), "ids")
+        scope = await tenant_scope(request)
+        await service.delete_post_list(scope, operator(request), ids.values)
+        return success(True)
+
+    @routes.route("GET", "/system/post/get", require_permission("system:post:query"), summary="获得岗位信息")
+    async def get_post(request: Request) -> Response:
+        post_id = required_long(await Params.of(request), "id")
+        scope = await tenant_scope(request)
+        row = await service.get_post(scope, post_id)
+        return success(PostRespVO.of(row) if row is not None else None)
+
+    async def simple_list(request: Request) -> Response:
+        scope = await tenant_scope(request)
+        return success([PostSimpleRespVO.of(row) for row in await service.get_simple_post_list(scope)])
+
+    @routes.route("GET", "/system/post/list-all-simple", AUTHENTICATED, summary="获取岗位全列表")
+    async def get_simple_post_list_all(request: Request) -> Response:
+        return await simple_list(request)
+
+    @routes.route("GET", "/system/post/simple-list", AUTHENTICATED, summary="获取岗位全列表")
+    async def get_simple_post_list(request: Request) -> Response:
+        return await simple_list(request)
+
+    @routes.route("GET", "/system/post/page", require_permission("system:post:query"), summary="获得岗位分页列表")
+    async def get_post_page(request: Request) -> Response:
+        binder = await QueryBinder.of(request)
+        page = binder.page()
+        code, name, status = binder.string("code"), binder.string("name"), binder.int32("status")
+        binder.check()
+        scope = await tenant_scope(request)
+        result = await service.get_post_page(scope, page, code, name, status)
+        return success(result.map(PostRespVO.of).to_wire())

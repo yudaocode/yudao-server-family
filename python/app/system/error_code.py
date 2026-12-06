@@ -9,10 +9,74 @@ AUTH_LOGIN_BAD_CREDENTIALS = ErrorCode(1_002_000_000, "登录失败，账号密�
 AUTH_LOGIN_USER_DISABLED = ErrorCode(1_002_000_001, "登录失败，账号被禁用")
 AUTH_LOGIN_CAPTCHA_CODE_ERROR = ErrorCode(1_002_000_004, "验证码不正确，原因：{}")
 
+# ========== 菜单模块 1-002-001-000 ==========
+MENU_NAME_DUPLICATE = ErrorCode(1_002_001_000, "已经存在该名字的菜单")
+MENU_PARENT_NOT_EXISTS = ErrorCode(1_002_001_001, "父菜单不存在")
+MENU_PARENT_ERROR = ErrorCode(1_002_001_002, "不能设置自己为父菜单")
+MENU_NOT_EXISTS = ErrorCode(1_002_001_003, "菜单不存在")
+MENU_EXISTS_CHILDREN = ErrorCode(1_002_001_004, "存在子菜单，无法删除")
+MENU_PARENT_NOT_DIR_OR_MENU = ErrorCode(1_002_001_005, "父菜单的类型必须是目录或者菜单")
+MENU_COMPONENT_NAME_DUPLICATE = ErrorCode(1_002_001_006, "已经存在该组件名的菜单")
+
+# ========== 角色模块 1-002-002-000 ==========
+ROLE_NOT_EXISTS = ErrorCode(1_002_002_000, "角色不存在")
+ROLE_NAME_DUPLICATE = ErrorCode(1_002_002_001, "已经存在名为【{}】的角色")
+ROLE_CODE_DUPLICATE = ErrorCode(1_002_002_002, "已经存在标识为【{}】的角色")
+ROLE_CAN_NOT_UPDATE_SYSTEM_TYPE_ROLE = ErrorCode(1_002_002_003, "不能操作类型为系统内置的角色")
+ROLE_IS_DISABLE = ErrorCode(1_002_002_004, "名字为【{}】的角色已被禁用")
+ROLE_ADMIN_CODE_ERROR = ErrorCode(1_002_002_005, "标识【{}】不能使用")
+
+# ========== 用户模块 1-002-003-000 ==========
+USER_USERNAME_EXISTS = ErrorCode(1_002_003_000, "用户账号已经存在")
+USER_MOBILE_EXISTS = ErrorCode(1_002_003_001, "手机号已经存在")
+USER_EMAIL_EXISTS = ErrorCode(1_002_003_002, "邮箱已经存在")
+USER_NOT_EXISTS = ErrorCode(1_002_003_003, "用户不存在")
+USER_PASSWORD_FAILED = ErrorCode(1_002_003_005, "用户密码校验失败")
+USER_COUNT_MAX = ErrorCode(1_002_003_008, "创建用户失败，原因：超过租户最大租户配额({})！")
+USER_ADMIN_NOT_ALLOW_DISABLE = ErrorCode(1_002_003_012, "超级管理员或租户管理员账号不能禁用")
+USER_ADMIN_NOT_ALLOW_DELETE = ErrorCode(1_002_003_013, "超级管理员或租户管理员账号不能删除")
+
+# ========== 部门模块 1-002-004-000 ==========
+DEPT_NAME_DUPLICATE = ErrorCode(1_002_004_000, "已经存在该名字的部门")
+DEPT_PARENT_NOT_EXITS = ErrorCode(1_002_004_001, "父级部门不存在")
+DEPT_NOT_FOUND = ErrorCode(1_002_004_002, "当前部门不存在")
+DEPT_EXITS_CHILDREN = ErrorCode(1_002_004_003, "存在子部门，无法删除")
+DEPT_PARENT_ERROR = ErrorCode(1_002_004_004, "不能设置自己为父部门")
+DEPT_NOT_ENABLE = ErrorCode(1_002_004_006, "部门({})不处于开启状态，不允许选择")
+DEPT_PARENT_IS_CHILD = ErrorCode(1_002_004_007, "不能设置自己的子部门为父部门")
+DEPT_NOT_IN_SCOPE = ErrorCode(1_002_004_008, "部门({})不在数据权限范围内，禁止操作")
+
+# ========== 岗位模块 1-002-005-000 ==========
+POST_NOT_FOUND = ErrorCode(1_002_005_000, "当前岗位不存在")
+POST_NOT_ENABLE = ErrorCode(1_002_005_001, "岗位({}) 不处于开启状态，不允许选择")
+POST_NAME_DUPLICATE = ErrorCode(1_002_005_002, "已经存在该名字的岗位")
+POST_CODE_DUPLICATE = ErrorCode(1_002_005_003, "已经存在该标识的岗位")
+
+# ========== 字典类型 1-002-006-000 ==========
+DICT_TYPE_NOT_EXISTS = ErrorCode(1_002_006_001, "当前字典类型不存在")
+DICT_TYPE_NOT_ENABLE = ErrorCode(1_002_006_002, "字典类型不处于开启状态，不允许选择")
+DICT_TYPE_NAME_DUPLICATE = ErrorCode(1_002_006_003, "已经存在该名字的字典类型")
+DICT_TYPE_TYPE_DUPLICATE = ErrorCode(1_002_006_004, "已经存在该类型的字典类型")
+DICT_TYPE_HAS_CHILDREN = ErrorCode(1_002_006_005, "无法删除，该字典类型还有字典数据")
+
+# ========== 字典数据 1-002-007-000 ==========
+DICT_DATA_NOT_EXISTS = ErrorCode(1_002_007_001, "当前字典数据不存在")
+DICT_DATA_NOT_ENABLE = ErrorCode(1_002_007_002, "字典数据({})不处于开启状态，不允许选择")
+DICT_DATA_VALUE_DUPLICATE = ErrorCode(1_002_007_003, "已经存在该值的字典数据")
+
 # ========== 租户信息 1-002-015-000 ==========
 TENANT_NOT_EXISTS = ErrorCode(1_002_015_000, "租户不存在")
 TENANT_DISABLE = ErrorCode(1_002_015_001, "名字为【{}】的租户已被禁用")
 TENANT_EXPIRE = ErrorCode(1_002_015_002, "名字为【{}】的租户已过期")
+TENANT_CAN_NOT_UPDATE_SYSTEM = ErrorCode(1_002_015_003, "系统租户不能进行修改、删除等操作！")
+TENANT_NAME_DUPLICATE = ErrorCode(1_002_015_004, "名字为【{}】的租户已存在")
+TENANT_WEBSITE_DUPLICATE = ErrorCode(1_002_015_005, "域名为【{}】的租户已存在")
+
+# ========== 租户套餐 1-002-016-000 ==========
+TENANT_PACKAGE_NOT_EXISTS = ErrorCode(1_002_016_000, "租户套餐不存在")
+TENANT_PACKAGE_USED = ErrorCode(1_002_016_001, "租户正在使用该套餐，请给租户重新设置套餐后再尝试删除")
+TENANT_PACKAGE_DISABLE = ErrorCode(1_002_016_002, "名字为【{}】的租户套餐已被禁用")
+TENANT_PACKAGE_NAME_DUPLICATE = ErrorCode(1_002_016_003, "已经存在该名字的租户套餐")
 
 # ========== OAuth2 客户端 1-002-020-000 ==========
 OAUTH2_CLIENT_NOT_EXISTS = ErrorCode(1_002_020_000, "OAuth2 客户端不存在")
@@ -21,6 +85,42 @@ OAUTH2_CLIENT_DISABLE = ErrorCode(1_002_020_002, "OAuth2 客户端已禁用")
 # CommonStatusEnum
 STATUS_ENABLE = 0
 STATUS_DISABLE = 1
+STATUS_VALUES = (STATUS_ENABLE, STATUS_DISABLE)
+
+# DeptDO.PARENT_ID_ROOT
+DEPT_PARENT_ID_ROOT = 0
+
+# DataScopeEnum
+DATA_SCOPE_ALL = 1
+DATA_SCOPE_DEPT_CUSTOM = 2
+DATA_SCOPE_DEPT_ONLY = 3
+DATA_SCOPE_DEPT_AND_CHILD = 4
+DATA_SCOPE_SELF = 5
+DATA_SCOPE_VALUES = (1, 2, 3, 4, 5)
+
+# RoleTypeEnum
+ROLE_TYPE_SYSTEM = 1
+ROLE_TYPE_CUSTOM = 2
+
+# TenantPackageDO.PACKAGE_ID_SYSTEM：系统租户的套餐编号
+PACKAGE_ID_SYSTEM = 0
+
+# LogRecordConstants：角色
+LOG_ROLE_TYPE = "SYSTEM 角色"
+LOG_ROLE_CREATE_SUB_TYPE = "创建角色"
+LOG_ROLE_UPDATE_SUB_TYPE = "更新角色"
+LOG_ROLE_DELETE_SUB_TYPE = "删除角色"
+
+# LogRecordConstants：用户
+LOG_USER_TYPE = "SYSTEM 用户"
+LOG_USER_CREATE_SUB_TYPE = "创建用户"
+LOG_USER_UPDATE_SUB_TYPE = "更新用户"
+LOG_USER_DELETE_SUB_TYPE = "删除用户"
+LOG_USER_UPDATE_PASSWORD_SUB_TYPE = "重置用户密码"
+
+# DictTypeConstants
+DICT_TYPE_USER_SEX = "system_user_sex"
+DICT_TYPE_COMMON_STATUS = "common_status"
 
 # LoginLogTypeEnum
 LOGIN_LOG_TYPE_USERNAME = 100
@@ -33,11 +133,15 @@ LOGIN_RESULT_USER_DISABLED = 20
 LOGIN_RESULT_CAPTCHA_CODE_ERROR = 31
 
 # MenuTypeEnum 与菜单根节点
+MENU_TYPE_DIR = 1
+MENU_TYPE_MENU = 2
 MENU_TYPE_BUTTON = 3
 MENU_ID_ROOT = 0
 
 # RoleCodeEnum
 ROLE_CODE_SUPER_ADMIN = "super_admin"
+ROLE_CODE_TENANT_ADMIN = "tenant_admin"
+ROLE_NAME_TENANT_ADMIN = "租户管理员"
 
 # OAuth2ClientConstants.CLIENT_ID_DEFAULT
 OAUTH2_CLIENT_ID_DEFAULT = "default"

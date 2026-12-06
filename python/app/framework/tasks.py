@@ -23,11 +23,15 @@ class PostCommitTasks:
         return len(self._pending)
 
     async def run(self, coro: Coroutine[Any, Any, None]) -> None:
-        """启动任务并等待它结束；调用方被取消时任务照常执行完。"""
+        """启动任务并等待它结束；调用方被取消时任务照常执行完，之后的异常由这里取回并记日志。"""
         task = asyncio.ensure_future(coro)
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
-        await asyncio.shield(task)
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            task.add_done_callback(_log_unobserved_failure)
+            raise
 
     async def drain(self, limit_seconds: float) -> None:
         """等待仍在执行的任务，最多 limit_seconds 秒；到时仍未结束的取消并等其退出（不取消已完成的）。"""
@@ -41,3 +45,13 @@ class PostCommitTasks:
         for task in unfinished:
             task.cancel()
         await asyncio.wait(unfinished)
+
+
+def _log_unobserved_failure(task: asyncio.Task[None]) -> None:
+    """调用方已取消、没人再等的任务：取回异常（避免 asyncio 的 "Task exception was never retrieved"，那条日志会带
+    异常原文），按应用日志的安全投影记录。"""
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is not None:
+        logger.error("提交后的任务失败", exc_info=error)

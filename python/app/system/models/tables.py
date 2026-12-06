@@ -2,14 +2,16 @@
 
 忽略租户的表（Java @TenantIgnore 实体，没有 tenant_id 列）：
 - system_tenant：TenantDO 标注 @TenantIgnore，租户本身不属于任何租户；
+- system_tenant_package：TenantPackageDO 标注 @TenantIgnore，套餐全局共享；
 - system_menu：MenuDO 标注 @TenantIgnore，菜单全局共享，按角色菜单授权到租户；
-- system_oauth2_client：OAuth2ClientDO 标注 @TenantIgnore，客户端全局共享。
+- system_oauth2_client：OAuth2ClientDO 标注 @TenantIgnore，客户端全局共享；
+- system_dict_type、system_dict_data：DictTypeDO、DictDataDO 标注 @TenantIgnore，字典全局共享（接口仍要求租户）。
 其余表带 tenant_id，查询、更新、删除都经 TenantScope 加条件。
 """
 
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Column, Integer, MetaData, SmallInteger, String, Table
+from sqlalchemy import BigInteger, Column, Integer, MetaData, SmallInteger, String, Table, Text
 
 from app.framework.db import Bit, LocalDateTime
 
@@ -49,8 +51,12 @@ users = Table(
     Column("username", String(30)),
     Column("password", String(100)),
     Column("nickname", String(30)),
+    Column("remark", String(500)),
     Column("dept_id", BigInteger),
+    Column("post_ids", String(255)),
     Column("email", String(50)),
+    Column("mobile", String(11)),
+    Column("sex", SmallInteger),
     Column("avatar", String(512)),
     Column("status", SmallInteger),
     Column("login_ip", String(50)),
@@ -100,6 +106,26 @@ oauth2_refresh_token = Table(
     Column("tenant_id", BigInteger),
 )
 
+oauth2_code = Table(
+    "system_oauth2_code",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("user_id", BigInteger),
+    Column("user_type", SmallInteger),
+    *_audit(),
+    Column("tenant_id", BigInteger),
+)
+
+user_post = Table(
+    "system_user_post",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("user_id", BigInteger),
+    Column("post_id", BigInteger),
+    *_audit(),
+    Column("tenant_id", BigInteger),
+)
+
 login_log = Table(
     "system_login_log",
     metadata,
@@ -132,7 +158,44 @@ role = Table(
     Column("id", BigInteger, primary_key=True),
     Column("name", String(30)),
     Column("code", String(100)),
+    Column("sort", Integer),
+    Column("data_scope", SmallInteger),
+    Column("data_scope_dept_ids", String(500)),
     Column("status", SmallInteger),
+    Column("type", SmallInteger),
+    Column("remark", String(500)),
+    *_audit(),
+    Column("tenant_id", BigInteger),
+)
+
+tenant_package = Table(
+    "system_tenant_package",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("name", String(30)),
+    Column("status", SmallInteger),
+    Column("remark", String(256)),
+    Column("menu_ids", Text),
+    *_audit(),
+)
+
+operate_log = Table(
+    "system_operate_log",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("trace_id", String(64)),
+    Column("user_id", BigInteger),
+    Column("user_type", SmallInteger),
+    Column("type", String(50)),
+    Column("sub_type", String(50)),
+    Column("biz_id", BigInteger),
+    Column("action", String(2000)),
+    Column("success", Bit()),
+    Column("extra", String(2000)),
+    Column("request_method", String(16)),
+    Column("request_url", String(255)),
+    Column("user_ip", String(50)),
+    Column("user_agent", String(512)),
     *_audit(),
     Column("tenant_id", BigInteger),
 )
@@ -167,17 +230,80 @@ menu = Table(
     *_audit(),
 )
 
+dept = Table(
+    "system_dept",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("name", String(30)),
+    Column("parent_id", BigInteger),
+    Column("sort", Integer),
+    Column("leader_user_id", BigInteger),
+    Column("phone", String(11)),
+    Column("email", String(50)),
+    Column("status", SmallInteger),
+    *_audit(),
+    Column("tenant_id", BigInteger),
+)
+
+post = Table(
+    "system_post",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("code", String(64)),
+    Column("name", String(50)),
+    Column("sort", Integer),
+    Column("status", SmallInteger),
+    Column("remark", String(500)),
+    *_audit(),
+    Column("tenant_id", BigInteger),
+)
+
+dict_type = Table(
+    "system_dict_type",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("name", String(100)),
+    Column("type", String(100)),
+    Column("status", SmallInteger),
+    Column("remark", String(500)),
+    *_audit(),
+    Column("deleted_time", LocalDateTime()),
+)
+
+dict_data = Table(
+    "system_dict_data",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("sort", Integer),
+    Column("label", String(100)),
+    Column("value", String(100)),
+    Column("dict_type", String(100)),
+    Column("status", SmallInteger),
+    Column("color_type", String(100)),
+    Column("css_class", String(100)),
+    Column("remark", String(500)),
+    *_audit(),
+)
+
 ALL_TABLES = (
     tenant,
     users,
     oauth2_client,
     oauth2_access_token,
     oauth2_refresh_token,
+    oauth2_code,
+    user_post,
     login_log,
     user_role,
     role,
+    tenant_package,
+    operate_log,
     role_menu,
     menu,
+    dept,
+    post,
+    dict_type,
+    dict_data,
 )
 
 

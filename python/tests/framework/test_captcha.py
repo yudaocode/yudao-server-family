@@ -14,7 +14,7 @@ from app.framework.captcha.codec import (
     decrypt,
     encrypt,
     generate_key,
-    java_double_int,
+    parse_double_as_int,
     parse_point,
     parse_points,
 )
@@ -69,12 +69,12 @@ def test_point_parsing_follows_aj() -> None:
     assert parse_point('{"x":"abc","y":5}') is None
     assert parse_point('{"x"}') is None
     assert parse_points('[{"x":1,"y":2},{"x":3,"y":4}]') == [Point("", 1, 2), Point("", 3, 4)]
-    assert java_double_int(" 3.7d ") == 3
-    assert java_double_int("NaN") == 0
-    assert java_double_int("-Infinity") == -2147483648
+    assert parse_double_as_int(" 3.7d ") == 3
+    assert parse_double_as_int("NaN") == 0
+    assert parse_double_as_int("-Infinity") == -2147483648
     # Java FloatingDecimal 只认 ASCII 数字
-    assert java_double_int(chr(0xFF11) + chr(0xFF12)) is None
-    assert java_double_int("1" + chr(0x0662)) is None
+    assert parse_double_as_int(chr(0xFF11) + chr(0xFF12)) is None
+    assert parse_double_as_int("1" + chr(0x0662)) is None
 
 
 def compact(value: object) -> str:

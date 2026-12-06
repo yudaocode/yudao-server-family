@@ -1,0 +1,41 @@
+"""Infra 错误码，数值和文案与 Java ErrorCodeConstants 一致（本阶段用到的部分），以及枚举取值。"""
+
+from __future__ import annotations
+
+from app.framework.exception import ErrorCode
+
+# ========== 参数配置 1-001-000-000 ==========
+CONFIG_NOT_EXISTS = ErrorCode(1_001_000_001, "参数配置不存在")
+CONFIG_KEY_DUPLICATE = ErrorCode(1_001_000_002, "参数配置 key 重复")
+CONFIG_CAN_NOT_DELETE_SYSTEM_TYPE = ErrorCode(1_001_000_003, "不能删除类型为系统内置的参数配置")
+CONFIG_GET_VALUE_ERROR_IF_VISIBLE = ErrorCode(1_001_000_004, "获取参数配置失败，原因：不允许获取不可见配置")
+
+# ========== API 错误日志 1-001-002-000 ==========
+API_ERROR_LOG_NOT_FOUND = ErrorCode(1_001_002_000, "API 错误日志不存在")
+API_ERROR_LOG_PROCESSED = ErrorCode(1_001_002_001, "API 错误日志已处理")
+
+# ========== 文件 1-001-003-000 ==========
+FILE_NOT_EXISTS = ErrorCode(1_001_003_001, "文件不存在")
+FILE_IS_EMPTY = ErrorCode(1_001_003_002, "文件为空")
+FILE_PATH_INVALID = ErrorCode(1_001_003_003, "文件路径不正确")
+FILE_TYPE_NOT_ALLOWED = ErrorCode(1_001_003_004, "不支持的文件类型")
+
+# ========== 文件配置 1-001-006-000 ==========
+FILE_CONFIG_NOT_EXISTS = ErrorCode(1_001_006_000, "文件配置不存在")
+FILE_CONFIG_DELETE_FAIL_MASTER = ErrorCode(
+    1_001_006_001, "该文件配置不允许删除，原因：它是主配置，删除会导致无法上传文件"
+)
+
+# ApiErrorLogProcessStatusEnum：未处理
+API_ERROR_LOG_PROCESS_INIT = 0
+
+# ConfigTypeEnum
+CONFIG_TYPE_SYSTEM = 1
+CONFIG_TYPE_CUSTOM = 2
+
+# FileStorageEnum
+FILE_STORAGE_DB = 1
+FILE_STORAGE_LOCAL = 10
+FILE_STORAGE_FTP = 11
+FILE_STORAGE_SFTP = 12
+FILE_STORAGE_S3 = 20

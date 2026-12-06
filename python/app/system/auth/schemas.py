@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated
 
-from app.framework.web.request import JavaInteger, ReqModel
+from app.framework.web.request import Int32, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import InEnum, Length, NotEmpty, Pattern, assert_true
 from app.system.error_code import SOCIAL_TYPES
@@ -21,7 +21,7 @@ class AuthLoginReqVO(ReqModel):
         Pattern(r"^[a-zA-Z0-9]{4,30}$", "账号格式为数字以及字母"),
     ] = None
     password: Annotated[str | None, NotEmpty("密码不能为空"), Length(4, 16, "密码长度为 4-16 位")] = None
-    social_type: Annotated[int | None, JavaInteger, InEnum(SOCIAL_TYPES)] = None
+    social_type: Annotated[int | None, Int32, InEnum(SOCIAL_TYPES)] = None
     social_code: str | None = None
     social_state: str | None = None
 

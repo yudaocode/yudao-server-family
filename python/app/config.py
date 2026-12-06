@@ -32,6 +32,8 @@ class Config:
     captcha_water_mark: str
     log_level: int
     max_open_conns: int
+    # yudao.access-log.enable：默认开启（Java 缺省开启；固定 Java 的 local profile 关闭）；错误日志没有开关
+    access_log_enable: bool = True
 
     def __repr__(self) -> str:
         # 连接串可能含密码，不进日志与异常信息
@@ -101,4 +103,5 @@ def load_config(env: Mapping[str, str]) -> Config:
         captcha_water_mark=env.get("YUDAO_CAPTCHA_WATER_MARK", "芋道源码"),
         log_level=log_level,
         max_open_conns=int(conns_text),
+        access_log_enable=_bool(env, "YUDAO_ACCESS_LOG_ENABLE", True),
     )

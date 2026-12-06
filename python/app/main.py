@@ -21,28 +21,55 @@ from redis.asyncio import Redis
 
 from app.config import Config, ConfigError, load_config
 from app.framework import redis as redis_support
+from app.framework.apilog.dispatcher import ApiLogDispatcher
 from app.framework.captcha.engine import CaptchaEngine
 from app.framework.db import Database, SchemaCheckError, check_columns
 from app.framework.logging import STARTUP_LOGGER, setup_logging
+from app.framework.operatelog import PostCommitLogWriter
+from app.framework.web.apilog import ApiLogConfig
+from app.framework.web.apilog_middleware import ApiLogMiddleware
 from app.framework.web.cors import CorsMiddleware
 from app.framework.web.errors import SystemExceptionMiddleware, install_exception_handlers
+from app.framework.web.multipart import MultipartMiddleware
 from app.framework.web.routing import RouteGroup
+from app.infra.config import router as config_router
+from app.infra.config.service import ConfigService
+from app.infra.file import router as file_router
+from app.infra.file.config_service import FileConfigService
+from app.infra.file.service import FileService
+from app.infra.logger import router as api_log_router
+from app.infra.logger.service import ApiLogService
+from app.infra.models.tables import required_columns as infra_required_columns
 from app.system.auth import router as auth_router
 from app.system.auth.service import AdminAuthService
 from app.system.captcha import router as captcha_router
+from app.system.dept import router as dept_router
+from app.system.dept.service import DeptService
+from app.system.dict import router as dict_router
+from app.system.dict.service import DictService
+from app.system.logger import login_log, operate_log
 from app.system.logger.login_log import LoginLogService
+from app.system.logger.operate_log import OperateLogService
 from app.system.models.tables import required_columns
 from app.system.oauth2.client_service import OAuth2ClientService
 from app.system.oauth2.token_service import OAuth2TokenService
+from app.system.permission import router as permission_router
+from app.system.permission.menu import MenuService
+from app.system.permission.role import RoleService
 from app.system.permission.service import PermissionService
+from app.system.post import router as post_router
+from app.system.post.service import PostService
 from app.system.security_backend import SystemSecurityBackend
 from app.system.tenant import router as tenant_router
+from app.system.tenant.admin import TenantAdminService
 from app.system.tenant.service import TenantService
+from app.system.user import router as user_router
+from app.system.user.admin import UserAdminService
 from app.system.user.service import AdminUserService
 
 logger = logging.getLogger(__name__)
 
-# 停机时等待提交后副作用（Redis 缓存写入、删除）的上限，超时的任务取消
+# 停机时等待提交后副作用（Redis 缓存写入、删除，操作日志写入）的上限，超时的任务取消
 POST_COMMIT_DRAIN_SECONDS = 10.0
 
 
@@ -61,17 +88,34 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     database, redis = resources.database, resources.redis
     tenants = TenantService(database)
     users = AdminUserService(database)
-    permissions = PermissionService(database)
+    depts = DeptService(database)
+    posts = PostService(database)
+    dicts = DictService(database)
+    configs = ConfigService(database)
+    file_configs = FileConfigService(database)
+    files = FileService(database, file_configs)
+    permissions = PermissionService(database, depts)
+    operate_logs = OperateLogService(database)
     clients = OAuth2ClientService(database)
     tokens = OAuth2TokenService(database, redis, users, clients)
+    # 提交后的副作用共用一个 PostCommitTasks：令牌缓存写入、删除与操作日志写入不随请求取消，停机时一起排空
+    post_commit = tokens.post_commit
+    log_writer = PostCommitLogWriter(operate_logs, post_commit)
+    roles = RoleService(database, log_writer)
+    menus = MenuService(database, permissions)
     login_logs = LoginLogService(database)
     captcha = CaptchaEngine(config.captcha_type, config.captcha_water_mark, redis_support.RedisCaptchaStore(redis))
     auth = AdminAuthService(users, tokens, login_logs, permissions, captcha, config.captcha_enable, database)
+    user_admin = UserAdminService(database, users, depts, posts, permissions, dicts, tokens, log_writer)
+    tenant_admin = TenantAdminService(database, user_admin, roles, permissions, log_writer)
+    api_logs = ApiLogService(database)
+    api_log_dispatcher = ApiLogDispatcher(api_logs)
 
     async def shutdown() -> None:
-        """先有界地等提交后的缓存写入、删除结束，再关闭 Redis 和数据库。"""
+        """先有界地等提交后的缓存写入、删除、操作日志与 API 日志写入结束，再关闭 Redis 和数据库。"""
         try:
-            await tokens.post_commit.drain(POST_COMMIT_DRAIN_SECONDS)
+            await post_commit.drain(POST_COMMIT_DRAIN_SECONDS)
+            await api_log_dispatcher.close(POST_COMMIT_DRAIN_SECONDS)
         finally:
             await resources.close()
 
@@ -91,14 +135,32 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
         redirect_slashes=False,
     )
     routes = RouteGroup("/admin-api")
-    tenant_router.register(routes, tenants)
+    tenant_router.register(routes, tenants, tenant_admin)
     auth_router.register(routes, auth)
     captcha_router.register(routes, captcha)
+    dept_router.register(routes, depts)
+    post_router.register(routes, posts)
+    dict_router.register(routes, dicts)
+    permission_router.register(routes, roles, menus, permissions)
+    user_router.register(routes, user_admin, dicts)
+    operate_log.register(routes, operate_logs)
+    login_log.register(routes, login_logs)
+    config_router.register(routes, configs)
+    file_router.register_config(routes, file_configs)
+    file_router.register_file(routes, files)
+    api_log_router.register(routes, api_logs)
     app.include_router(routes.router)
     app.state.route_group = routes
     app.state.security_backend = SystemSecurityBackend(tokens, tenants, permissions)
+    # 查询参数里不带时区的日期时间按服务端时区解析（与数据库连接、Java 服务端时区一致）
+    app.state.time_zone = config.time_zone
+    app.state.api_log_dispatcher = api_log_dispatcher
+    app.state.post_commit = post_commit
     install_exception_handlers(app)
+    # 由内到外：系统异常兜底 → API 日志（缓存请求体、访问日志）→ multipart 解析 → CORS
     app.add_middleware(SystemExceptionMiddleware)
+    app.add_middleware(ApiLogMiddleware, config=ApiLogConfig(api_log_dispatcher, config.access_log_enable))
+    app.add_middleware(MultipartMiddleware)
     app.add_middleware(CorsMiddleware)
     app.state.shutdown = shutdown
     return app
@@ -109,7 +171,7 @@ async def open_resources(config: Config) -> Resources:
     redis = redis_support.connect(config.redis_url)
     try:
         async with database.session() as session:
-            await check_columns(session, required_columns())
+            await check_columns(session, {**required_columns(), **infra_required_columns()})
         await redis.ping()
     except BaseException:
         await redis.aclose()

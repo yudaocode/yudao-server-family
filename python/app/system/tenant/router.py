@@ -1,4 +1,8 @@
-"""管理后台 - 租户（登录前用到的三个接口），对应 Java TenantController；三者都是 @PermitAll + @TenantIgnore。"""
+"""管理后台 - 租户、租户套餐，对应 Java TenantController、TenantPackageController。
+
+登录前用到的三个接口是 @PermitAll + @TenantIgnore；其余接口访问的是 @TenantIgnore 的表，绑定参数后只判定权限码、
+不取租户作用域。导出 Excel 不在本阶段。
+"""
 
 from __future__ import annotations
 
@@ -6,17 +10,40 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.exception import invalid_param
-from app.framework.web.request import request_param
+from app.framework.web.params import QueryBinder, required_long, required_long_list
+from app.framework.web.request import Params, bind_json, request_param
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import PERMIT_ALL_TENANT_IGNORE
-from app.framework.web.validation import java_matches
+from app.framework.web.security import (
+    AUTHENTICATED,
+    PERMIT_ALL_TENANT_IGNORE,
+    authorize,
+    operate_request,
+    operator,
+    require_permission,
+)
+from app.framework.web.validation import full_match_ascii
 from app.system.error_code import STATUS_DISABLE, STATUS_ENABLE
-from app.system.tenant.schemas import WEBSITE_PATTERN, TenantRespVO
+from app.system.permission.service import NullMemberError
+from app.system.tenant.admin import TenantAdminService
+from app.system.tenant.schemas import (
+    WEBSITE_PATTERN,
+    TenantPackageRespVO,
+    TenantPackageSaveReqVO,
+    TenantPackageSimpleRespVO,
+    TenantRespVO,
+    TenantSaveReqVO,
+)
 from app.system.tenant.service import TenantService
 
 
-def register(routes: RouteGroup, service: TenantService) -> None:
+def register(routes: RouteGroup, service: TenantService, admin: TenantAdminService) -> None:
+    _register_login(routes, service)
+    _register_tenants(routes, admin)
+    _register_packages(routes, admin)
+
+
+def _register_login(routes: RouteGroup, service: TenantService) -> None:
     @routes.route("GET", "/system/tenant/get-id-by-name", PERMIT_ALL_TENANT_IGNORE, summary="使用租户名，获得租户编号")
     async def get_tenant_id_by_name(request: Request) -> Response:
         name = await request_param(request, "name")
@@ -31,9 +58,161 @@ def register(routes: RouteGroup, service: TenantService) -> None:
     @routes.route("GET", "/system/tenant/get-by-website", PERMIT_ALL_TENANT_IGNORE, summary="使用域名，获得租户信息")
     async def get_tenant_by_website(request: Request) -> Response:
         website = await request_param(request, "website")
-        if not java_matches(WEBSITE_PATTERN, website):
+        if not full_match_ascii(WEBSITE_PATTERN, website):
             raise invalid_param("网站域名格式不正确")
         tenant = await service.get_tenant_by_website(website)
         if tenant is None or tenant["status"] == STATUS_DISABLE:
             return success(None)
         return success(TenantRespVO(id=tenant["id"], name=tenant["name"]))
+
+
+def _register_tenants(routes: RouteGroup, admin: TenantAdminService) -> None:
+    @routes.route("POST", "/system/tenant/create", require_permission("system:tenant:create"), summary="创建租户")
+    async def create_tenant(request: Request) -> Response:
+        req = await bind_json(request, TenantSaveReqVO)
+        await authorize(request)
+        return success(await admin.create_tenant(operate_request(request), req))
+
+    @routes.route("PUT", "/system/tenant/update", require_permission("system:tenant:update"), summary="更新租户")
+    async def update_tenant(request: Request) -> Response:
+        req = await bind_json(request, TenantSaveReqVO)
+        await authorize(request)
+        await admin.update_tenant(operator(request), req)
+        return success(True)
+
+    @routes.route("DELETE", "/system/tenant/delete", require_permission("system:tenant:delete"), summary="删除租户")
+    async def delete_tenant(request: Request) -> Response:
+        tenant_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        await admin.delete_tenant(operator(request), tenant_id)
+        return success(True)
+
+    @routes.route(
+        "DELETE", "/system/tenant/delete-list", require_permission("system:tenant:delete"), summary="批量删除租户"
+    )
+    async def delete_tenant_list(request: Request) -> Response:
+        ids = required_long_list(await Params.of(request), "ids")
+        await authorize(request)
+        await admin.delete_tenant_list(operator(request), ids)
+        return success(True)
+
+    @routes.route("GET", "/system/tenant/get", require_permission("system:tenant:query"), summary="获得租户")
+    async def get_tenant(request: Request) -> Response:
+        tenant_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        row = await admin.get_tenant(tenant_id)
+        return success(None if row is None else TenantRespVO.of(row))
+
+    @routes.route("GET", "/system/tenant/page", require_permission("system:tenant:query"), summary="获得租户分页")
+    async def get_tenant_page(request: Request) -> Response:
+        binder = await QueryBinder.of(request)
+        page = binder.page()
+        name, contact_name = binder.string("name"), binder.string("contactName")
+        contact_mobile, status = binder.string("contactMobile"), binder.int32("status")
+        create_time = binder.time_range("createTime")
+        binder.check()
+        await authorize(request)
+        result = await admin.get_tenant_page(
+            page,
+            name=name,
+            contact_name=contact_name,
+            contact_mobile=contact_mobile,
+            status=status,
+            create_time=create_time,
+        )
+        return success(result.map(TenantRespVO.of).to_wire())
+
+
+def _register_packages(routes: RouteGroup, admin: TenantAdminService) -> None:
+    async def bind_package(request: Request) -> TenantPackageSaveReqVO:
+        req = await bind_json(request, TenantPackageSaveReqVO)
+        if req.menu_ids is not None and None in req.menu_ids:
+            # Java 会把 null 存进 menu_ids 的 JSON 列；与 Go 参照一致不保存 null 成员，在判定权限前按系统异常拒绝
+            raise NullMemberError("套餐的 menuIds 含 null 成员（不保存 null 成员）")
+        await authorize(request)
+        return req
+
+    @routes.route(
+        "POST",
+        "/system/tenant-package/create",
+        require_permission("system:tenant-package:create"),
+        summary="创建租户套餐",
+    )
+    async def create_tenant_package(request: Request) -> Response:
+        req = await bind_package(request)
+        return success(await admin.create_tenant_package(operator(request), req))
+
+    @routes.route(
+        "PUT",
+        "/system/tenant-package/update",
+        require_permission("system:tenant-package:update"),
+        summary="更新租户套餐",
+    )
+    async def update_tenant_package(request: Request) -> Response:
+        req = await bind_package(request)
+        await admin.update_tenant_package(operator(request), req)
+        return success(True)
+
+    @routes.route(
+        "DELETE",
+        "/system/tenant-package/delete",
+        require_permission("system:tenant-package:delete"),
+        summary="删除租户套餐",
+    )
+    async def delete_tenant_package(request: Request) -> Response:
+        package_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        await admin.delete_tenant_package(operator(request), package_id)
+        return success(True)
+
+    @routes.route(
+        "DELETE",
+        "/system/tenant-package/delete-list",
+        require_permission("system:tenant-package:delete"),
+        summary="批量删除租户套餐",
+    )
+    async def delete_tenant_package_list(request: Request) -> Response:
+        ids = required_long_list(await Params.of(request), "ids")
+        await authorize(request)
+        # null 成员按 package_id = NULL 计数为 0、按 id IN (NULL) 匹配不到行
+        await admin.delete_tenant_package_list(operator(request), ids.values)
+        return success(True)
+
+    @routes.route(
+        "GET", "/system/tenant-package/get", require_permission("system:tenant-package:query"), summary="获得租户套餐"
+    )
+    async def get_tenant_package(request: Request) -> Response:
+        package_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        row = await admin.get_tenant_package(package_id)
+        return success(None if row is None else TenantPackageRespVO.of(row))
+
+    @routes.route(
+        "GET",
+        "/system/tenant-package/page",
+        require_permission("system:tenant-package:query"),
+        summary="获得租户套餐分页",
+    )
+    async def get_tenant_package_page(request: Request) -> Response:
+        binder = await QueryBinder.of(request)
+        page = binder.page()
+        name, status, remark = binder.string("name"), binder.int32("status"), binder.string("remark")
+        create_time = binder.time_range("createTime")
+        binder.check()
+        await authorize(request)
+        result = await admin.get_tenant_package_page(
+            page, name=name, status=status, remark=remark, create_time=create_time
+        )
+        return success(result.map(TenantPackageRespVO.of).to_wire())
+
+    async def simple_list(request: Request) -> Response:
+        rows = await admin.get_tenant_package_list_by_status(STATUS_ENABLE)
+        return success([TenantPackageSimpleRespVO.of(row) for row in rows])
+
+    @routes.route("GET", "/system/tenant-package/get-simple-list", AUTHENTICATED, summary="获取租户套餐精简信息列表")
+    async def get_tenant_package_simple_list(request: Request) -> Response:
+        return await simple_list(request)
+
+    @routes.route("GET", "/system/tenant-package/simple-list", AUTHENTICATED, summary="获取租户套餐精简信息列表")
+    async def get_simple_tenant_package_list(request: Request) -> Response:
+        return await simple_list(request)

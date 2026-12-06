@@ -1,0 +1,100 @@
+{}a	<a/>
+{}a	<a>
+NULL	<a b="1" b="2"/>
+NULL	<a b=1/>
+{}a	<a b='1' c="2"/>
+NULL	<a b="&nbsp;"/>
+NULL	<a b="<"/>
+NULL	<a b="&"/>
+NULL	<a b="&#0;"/>
+{}a	<a b="&#x41;&#66;&lt;"/>
+NULL	<x:a/>
+NULL	<a x:b="1"/>
+NULL	<a:b:c xmlns:a="u"/>
+NULL	<a xmlns:p=""/>
+NULL	<a xmlns:p="u" p:b="2" p:b="3"/>
+NULL	<a xmlns:p="u" xmlns:q="u" p:b="2" q:b="3"/>
+NULL	<a xmlns="x" xmlns="y"/>
+NULL	<a b="1"c="2"/>
+NULL	<a b="1"
+NULL	<a
+NULL	<a b/>
+NULL	<a b=>
+{}a	<a b="1" >
+{}a	<a  />
+NULL	< a/>
+NULL	<1a/>
+NULL	<a:/>
+{}:a	<:a/>
+NULL	<a xmlns:xml="x"/>
+NULL	<a xmlns:xmlns="x"/>
+NULL	<a xmlns="http://www.w3.org/XML/1998/namespace"/>
+{}a	<?xml version="1.0"?><a/>
+NULL	<?xml version="2.0"?><a/>
+{}a	<?xml version="1.1"?><a/>
+NULL	<?xml version="1.0" encoding="foo-1"?><a/>
+NULL	<?xml version="1.0" encoding="UTF-16"?><a/>
+{}a	<?xml version="1.0" encoding="ISO-8859-1"?><a/>
+NULL	<?xml version="1.0" standalone="maybe"?><a/>
+{}a	<?xml version="1.0" standalone="yes"?><a/>
+NULL	<?xml encoding="UTF-8"?><a/>
+NULL	<?xml version="1.0"encoding="UTF-8"?><a/>
+{}a	<?xml version="1.0" ?><a/>
+{}a	<?xml version = "1.0" ?><a/>
+{}a	<?xml version='1.0'?><a/>
+NULL	<?xml version="1.0"
+NULL	<?xml version="1.0"?>
+NULL	\n <?xml version="1.0"?><a/>
+{}a	\n <a/>
+{}a	\ufeff<?xml version="1.0"?><a/>
+NULL	hello<a/>
+NULL	hello
+NULL	<!-- a -- b --><a/>
+{}a	<!-- a --><a/>
+NULL	<!-- a ---><a/>
+NULL	<!--
+NULL	<!doctype x><a/>
+{}a	<!DOCTYPE x><a/>
+{}a	<!DOCTYPE x [<!ENTITY e "v">]><a b="&e;"/>
+NULL	<!DOCTYPE x [<!ENTITY e "v">]><a b="&f;"/>
+{}a	<!DOCTYPE x SYSTEM "x.dtd"><a b="&f;"/>
+NULL	<!DOCTYPE x><a b="&f;"/>
+NULL	<!DOCTYPE x><!DOCTYPE y><a/>
+NULL	<!DOCTYPE><a/>
+{}a	<!DOCTYPE x [ <!-- ] --> ]><a/>
+NULL	<!DOCTYPE x [ "]" ]><a/>
+NULL	<!DOCTYPE x
+{}a	<a/><a/>
+NULL	<?xml version="1.0"?><?xml version="1.0"?><a/>
+{}a	<?pi?><a/>
+{}a	<?pi data?><a/>
+{}a	<?xml-stylesheet?><a/>
+NULL	<?xml?><a/>
+NULL	<?XML version="1.0"?><a/>
+NULL	<?1?><a/>
+NULL	<!-- \u0001 --><a/>
+{}a	<a>&foo;</a>
+{}a	<a b="1" xmlns:p="u" p:b="2"/>
+{}a	<a b="1\tx"/>
+{}a	<a b="1\nx"/>
+{}a	<a\nb="1"/>
+{}a	<a\tb="1"/>
+NULL	]]><a/>
+NULL	<![CDATA[x]]><a/>
+NULL	&amp;<a/>
+{}a	<a/>junk
+{}a	<a b="]]>"/>
+{}a	<a b="a>b"/>
+{}a	<a xmlns:p="u"><p:b/></a>
+{u}a	<p:a xmlns:p="u"/>
+NULL	<p:a xmlns:p="u" xmlns:p="v"/>
+{http://www.w3.org/XML/1998/namespace}a	<xml:a/>
+NULL	<xmlns:a/>
+{}a	<a xml:lang="en"/>
+{}a	<a xmlns:xml="http://www.w3.org/XML/1998/namespace"/>
+NULL	<a xmlns:p="http://www.w3.org/2000/xmlns/"/>
+NULL	<a xmlns="http://www.w3.org/2000/xmlns/"/>
+{}a	<a xmlns:p="u" p:xmlns="v"/>
+{}中	<中/>
+{}a	<a 中="1"/>
+{}a	<a b="中"/>

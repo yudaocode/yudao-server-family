@@ -9,7 +9,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.captcha.engine import CaptchaEngine, Generated, RepError
-from app.framework.web.request import JavaInteger, JavaLong, ReqModel, decode_json
+from app.framework.web.request import Int32, Int64, ReqModel, decode_json
 from app.framework.web.result import raw_json
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import PERMIT_ALL_TENANT_IGNORE
@@ -23,7 +23,7 @@ class CaptchaReqVO(ReqModel):
     captcha_type: str | None = None
     captcha_original_path: str | None = None
     captcha_font_type: str | None = None
-    captcha_font_size: Annotated[int | None, JavaInteger] = None
+    captcha_font_size: Annotated[int | None, Int32] = None
     secret_key: str | None = None
     original_image_base64: str | None = None
     jigsaw_image_base64: str | None = None
@@ -32,7 +32,7 @@ class CaptchaReqVO(ReqModel):
     result: bool | None = None
     captcha_verification: str | None = None
     client_uid: str | None = None
-    ts: Annotated[int | None, JavaLong] = None
+    ts: Annotated[int | None, Int64] = None
 
 
 def captcha_vo(**values: Any) -> dict[str, Any]:

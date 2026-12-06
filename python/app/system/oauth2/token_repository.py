@@ -3,6 +3,7 @@ OAuth2AccessTokenMapper#selectByAccessToken、OAuth2RefreshTokenMapper#selectByR
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, cast
 
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.framework.db import audit_values, mark_deleted, not_deleted
 from app.framework.tenant import TenantScope
 from app.system.models.tables import oauth2_access_token as access_table
+from app.system.models.tables import oauth2_code as code_table
 from app.system.models.tables import oauth2_refresh_token as refresh_table
 
 GLOBAL_LOOKUP = TenantScope.ignore("按令牌值全局识别：Java selectByAccessToken/selectByRefreshToken 标注 @TenantIgnore")
@@ -89,6 +91,66 @@ async def delete_access_token_by_id(session: AsyncSession, scope: TenantScope, t
     """逻辑删除一条访问令牌，返回是否由本次删除。"""
     result = await session.execute(mark_deleted(access_table, scope.where(access_table), access_table.c.id == token_id))
     return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def delete_codes_by_users(
+    session: AsyncSession, scope: TenantScope, user_ids: Sequence[int], user_type: int
+) -> None:
+    """逻辑删除这些用户的授权码。"""
+    stmt = mark_deleted(
+        code_table,
+        scope.where(code_table),
+        code_table.c.user_id.in_(list(user_ids)),
+        code_table.c.user_type == user_type,
+    )
+    await session.execute(stmt)
+
+
+async def select_refresh_tokens_by_users(
+    session: AsyncSession, scope: TenantScope, user_ids: Sequence[int], user_type: int
+) -> list[RowMapping]:
+    stmt = (
+        select(refresh_table)
+        .where(
+            scope.where(refresh_table),
+            not_deleted(refresh_table),
+            refresh_table.c.user_id.in_(list(user_ids)),
+            refresh_table.c.user_type == user_type,
+        )
+        .order_by(refresh_table.c.id)
+    )
+    return list((await session.execute(stmt)).mappings())
+
+
+async def lock_refresh_tokens_by_ids(session: AsyncSession, scope: TenantScope, ids: Sequence[int]) -> list[RowMapping]:
+    """按主键加排他锁读取刷新令牌（当前读，排除已被并发删除的行）。"""
+    stmt = (
+        select(refresh_table)
+        .where(scope.where(refresh_table), not_deleted(refresh_table), refresh_table.c.id.in_(list(ids)))
+        .order_by(refresh_table.c.id)
+        .with_for_update()
+    )
+    return list((await session.execute(stmt)).mappings())
+
+
+async def select_access_tokens_by_users(
+    session: AsyncSession, scope: TenantScope, user_ids: Sequence[int], user_type: int
+) -> list[RowMapping]:
+    stmt = (
+        select(access_table)
+        .where(
+            scope.where(access_table),
+            not_deleted(access_table),
+            access_table.c.user_id.in_(list(user_ids)),
+            access_table.c.user_type == user_type,
+        )
+        .order_by(access_table.c.id)
+    )
+    return list((await session.execute(stmt)).mappings())
+
+
+async def delete_refresh_tokens_by_ids(session: AsyncSession, scope: TenantScope, ids: Sequence[int]) -> None:
+    await session.execute(mark_deleted(refresh_table, scope.where(refresh_table), refresh_table.c.id.in_(list(ids))))
 
 
 async def delete_refresh_token(session: AsyncSession, scope: TenantScope, token: str) -> bool:

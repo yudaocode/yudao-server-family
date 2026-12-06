@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import codecs
 import functools
 import types
 import typing
 from collections.abc import Mapping
+from datetime import UTC, tzinfo
 from typing import Any, get_args, get_origin
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, unquote_plus
 
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
@@ -16,45 +18,58 @@ from starlette.requests import Request
 from app.framework.exception import ServiceException, missing_param
 from app.framework.web.body import (
     MAX_BODY_BYTES,
-    JavaType,
+    FieldType,
     decode_object,
     is_json_content_type,
     request_body_missing,
     unsupported_content_type,
 )
+from app.framework.web.multipart import multipart_form
 from app.framework.web.validation import validate
 
 FORM_MAX_POST_SIZE = 2 * 1024 * 1024
 _FORM_CONTENT_TYPE = "application/x-www-form-urlencoded"
+# FormContentFilter#HTTP_METHODS
+_FORM_CONTENT_METHODS = frozenset({"PUT", "PATCH", "DELETE"})
+# String#trim 去掉的字符：不大于 U+0020 的字符
+_JAVA_TRIM = "".join(chr(code) for code in range(0x21))
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
 
 
 class ReqModel(BaseModel):
     """请求 VO 的公共基类：字段按 camelCase 别名读取。
 
-    整数字段须用 `Annotated[int | None, JavaInteger]` 等标出 Java 类型。
+    整数字段须用 `Annotated[int | None, Int32]` 等标出 Java 类型。
     """
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
 # 字段的 Java 类型标记（放在 Annotated 的元数据里）
-JavaInteger = JavaType.INTEGER
-JavaLong = JavaType.LONG
+Int32 = FieldType.INTEGER
+Int64 = FieldType.LONG
+# Set<Long>、List<Long>：字段类型写 `list[int | None]`，null 成员原位保留为 None
+Int64List = FieldType.LONG_LIST
+# LocalDateTime：字段类型写 `datetime | None`（服务时区的带时区时间）
+DateTime = FieldType.DATE_TIME
+# List<String>：字段类型写 `list[str] | None`
+StringList = FieldType.STRING_LIST
+# Map<String, Object>：字段类型写 `dict[str, Any] | None`
+JavaMap = FieldType.MAP
 
 
 @functools.cache
-def java_fields(model: type[ReqModel]) -> Mapping[str, JavaType]:
+def field_types(model: type[ReqModel]) -> Mapping[str, FieldType]:
     """JSON 名字到 Java 类型：str 为 String、bool 为 Boolean，整数须显式标出 Integer 或 Long。"""
-    result: dict[str, JavaType] = {}
+    result: dict[str, FieldType] = {}
     for name, info in model.model_fields.items():
-        marker = next((item for item in info.metadata if isinstance(item, JavaType)), None)
+        marker = next((item for item in info.metadata if isinstance(item, FieldType)), None)
         base = _unwrap_optional(info.annotation)
         if marker is None:
             if base is str:
-                marker = JavaType.STRING
+                marker = FieldType.STRING
             elif base is bool:
-                marker = JavaType.BOOLEAN
+                marker = FieldType.BOOLEAN
             else:
                 raise TypeError(f"{model.__name__}.{name} 需要标出 Java 类型")
         result[info.alias or name] = marker
@@ -72,7 +87,7 @@ def _unwrap_optional(annotation: Any) -> Any:
 async def bind_json[M: ReqModel](request: Request, model: type[M]) -> M:
     """对应 `@RequestBody @Valid`：要求 JSON 内容类型，按 Java 字段类型转换后按声明顺序校验。"""
     body = await read_json_body(request)
-    values = decode_object(body, java_fields(model))
+    values = decode_object(body, field_types(model), _time_zone(request))
     instance = model.model_validate(values)
     validate(instance)
     return instance
@@ -81,7 +96,13 @@ async def bind_json[M: ReqModel](request: Request, model: type[M]) -> M:
 async def decode_json[M: ReqModel](request: Request, model: type[M]) -> M:
     """对应不带 `@Valid` 的 `@RequestBody`：只做类型转换，不校验。"""
     body = await read_json_body(request)
-    return model.model_validate(decode_object(body, java_fields(model)))
+    return model.model_validate(decode_object(body, field_types(model), _time_zone(request)))
+
+
+def _time_zone(request: Request) -> tzinfo:
+    """LocalDateTime 字段按服务时区解析（应用启动时写入 app.state.time_zone）。"""
+    zone: tzinfo = getattr(request.app.state, "time_zone", UTC)
+    return zone
 
 
 async def read_json_body(request: Request) -> bytes:
@@ -122,7 +143,9 @@ async def read_body(request: Request) -> bytes:
 
 
 class Params:
-    """Servlet `getParameterValues`：查询串在前，再接 POST 的 urlencoded 表单体参数（JSON 体不算参数）。"""
+    """Servlet `getParameterValues`：查询串在前，再接 urlencoded 表单体或 multipart 表单部件的参数（JSON 体不算
+    参数）。PUT、PATCH、DELETE 的表单由 Spring FormContentFilter 包装，名字与同名的值同样查询串在前
+    （FormContentRequestWrapper）。"""
 
     def __init__(self, pairs: list[tuple[str, str]]) -> None:
         self._values: dict[str, list[str]] = {}
@@ -136,15 +159,33 @@ class Params:
             return cached
         pairs = parse_qsl(request.url.query, keep_blank_values=True)
         pairs.extend(await _form_pairs(request))
+        form = multipart_form(request.scope)
+        if form is not None:
+            pairs.extend(form.pairs)
         params = cls(pairs)
         request.state.yudao_params = params
         return params
+
+    @classmethod
+    def cache(cls, state: dict[str, Any], pairs: list[tuple[str, str]]) -> Params:
+        """按已读出的参数建好并放进请求 state（API 日志中间件在进入路由前读取，之后 `Params.of` 直接复用）。"""
+        params = cls(pairs)
+        state["yudao_params"] = params
+        return params
+
+    def items(self) -> Mapping[str, list[str]]:
+        """按名字首次出现的顺序排列的全部参数。"""
+        return self._values
 
     def all(self, name: str) -> list[str] | None:
         """全部原始值；`name` 完全不存在时回退读取 `name[]`（Spring RequestParamMethodArgumentResolver）。"""
         if name in self._values:
             return self._values[name]
         return self._values.get(name + "[]")
+
+    def all_exact(self, name: str) -> list[str]:
+        """完全同名的全部值，不回退 `name[]`（查询对象按属性路径绑定，如 `createTime[0]`）。"""
+        return self._values.get(name, [])
 
     def first(self, name: str) -> str | None:
         """Servlet `getParameter`：完全同名的第一个值，不回退 `name[]`；缺参为 None。"""
@@ -164,26 +205,58 @@ class Params:
         return value
 
 
-async def _form_pairs(request: Request) -> list[tuple[str, str]]:
-    """Tomcat 只在 POST 时读取 `application/x-www-form-urlencoded` 表单体，上限 maxPostSize 2 MiB。
+def reads_form_body(method: str, content_type: str | None, declared_length: str | None) -> bool:
+    """`application/x-www-form-urlencoded` 表单体是否作为参数读取：POST 由 Tomcat 读取，声明的长度超过 maxPostSize
+    2 MiB 时不读；PUT、PATCH、DELETE 由 Spring Boot 默认启用的 FormContentFilter 读取（Java 不限长度，这里同样按
+    2 MiB 上限保护内存，见 python/AGENTS.md 第 13 节）。"""
+    if method != "POST" and method not in _FORM_CONTENT_METHODS:
+        return False
+    if (content_type or "").split(";", 1)[0].strip().lower() != _FORM_CONTENT_TYPE:
+        return False
+    return not (declared_length is not None and declared_length.isdigit() and int(declared_length) > FORM_MAX_POST_SIZE)
 
-    超限时没有表单参数。
-    """
-    if request.method != "POST":
+
+def form_body_pairs(body: bytes, method: str = "POST", content_type: str | None = None) -> list[tuple[str, str]]:
+    """表单体参数；实际长度超过上限时没有表单参数。POST 按 Tomcat 解析（Spring Boot 默认强制请求编码 UTF-8）；
+    其它方法按 FormHttpMessageConverter#read：按 Content-Type 的 charset 解码（没有时 UTF-8），按 `&` 切分，各段去掉
+    首尾空白（String#trim）后丢弃空段；没有 `=` 的段 Java 记为 null 值（绑定按缺参，日志里为 `null`），这里不取。"""
+    if len(body) > FORM_MAX_POST_SIZE:
         return []
-    content_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-    if content_type != _FORM_CONTENT_TYPE:
-        return []
-    declared = request.headers.get("content-length")
-    if declared is not None and declared.isdigit() and int(declared) > FORM_MAX_POST_SIZE:
+    if method == "POST":
+        return parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True)
+    charset = _form_charset(content_type)
+    pairs: list[tuple[str, str]] = []
+    for token in body.decode(charset, "replace").split("&"):
+        token = token.strip(_JAVA_TRIM)
+        name, sep, value = token.partition("=")
+        if token and sep:
+            pairs.append((unquote_plus(name, charset, "replace"), unquote_plus(value, charset, "replace")))
+    return pairs
+
+
+def _form_charset(content_type: str | None) -> str:
+    """Content-Type 的 charset 参数；没有或 Python 不认识时用 UTF-8（Java 不认识时过滤器抛异常，
+    见 python/AGENTS.md 第 13 节）。"""
+    for param in (content_type or "").split(";")[1:]:
+        name, _, value = param.partition("=")
+        if name.strip().lower() == "charset":
+            charset = value.strip().strip('"')
+            try:
+                return codecs.lookup(charset).name
+            except LookupError:
+                return "utf-8"
+    return "utf-8"
+
+
+async def _form_pairs(request: Request) -> list[tuple[str, str]]:
+    content_type = request.headers.get("content-type")
+    if not reads_form_body(request.method, content_type, request.headers.get("content-length")):
         return []
     try:
         body = await read_body(request)
     except ServiceException:
         return []
-    if len(body) > FORM_MAX_POST_SIZE:
-        return []
-    return parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True)
+    return form_body_pairs(body, request.method, content_type)
 
 
 async def request_param(request: Request, name: str) -> str:

@@ -1,0 +1,160 @@
+"""管理后台 - 字典类型、字典数据，对应 Java DictTypeController、DictDataController。
+
+字典表是 @TenantIgnore 的实体，但控制器没有 @TenantIgnore：接口照常要求租户与登录。
+"""
+
+from __future__ import annotations
+
+from starlette.requests import Request
+from starlette.responses import Response
+
+from app.framework.exception import invalid_param
+from app.framework.web.params import QueryBinder, required_long, required_long_list
+from app.framework.web.request import Params, bind_json
+from app.framework.web.result import success
+from app.framework.web.routing import RouteGroup
+from app.framework.web.security import AUTHENTICATED, authorize, operator, require_permission
+from app.system.dict.schemas import (
+    DictDataRespVO,
+    DictDataSaveReqVO,
+    DictDataSimpleRespVO,
+    DictTypeRespVO,
+    DictTypeSaveReqVO,
+    DictTypeSimpleRespVO,
+)
+from app.system.dict.service import DictService
+from app.system.error_code import STATUS_VALUES
+
+CREATE = require_permission("system:dict:create")
+UPDATE = require_permission("system:dict:update")
+DELETE = require_permission("system:dict:delete")
+QUERY = require_permission("system:dict:query")
+
+
+def register(routes: RouteGroup, service: DictService) -> None:
+    _register_type(routes, service)
+    _register_data(routes, service)
+
+
+def _register_type(routes: RouteGroup, service: DictService) -> None:
+    @routes.route("POST", "/system/dict-type/create", CREATE, summary="创建字典类型")
+    async def create_dict_type(request: Request) -> Response:
+        req = await bind_json(request, DictTypeSaveReqVO)
+        await authorize(request)
+        return success(await service.create_dict_type(operator(request), req))
+
+    @routes.route("PUT", "/system/dict-type/update", UPDATE, summary="修改字典类型")
+    async def update_dict_type(request: Request) -> Response:
+        req = await bind_json(request, DictTypeSaveReqVO)
+        await authorize(request)
+        await service.update_dict_type(operator(request), req)
+        return success(True)
+
+    @routes.route("DELETE", "/system/dict-type/delete", DELETE, summary="删除字典类型")
+    async def delete_dict_type(request: Request) -> Response:
+        type_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        await service.delete_dict_type(type_id)
+        return success(True)
+
+    @routes.route("DELETE", "/system/dict-type/delete-list", DELETE, summary="批量删除字典类型")
+    async def delete_dict_type_list(request: Request) -> Response:
+        ids = required_long_list(await Params.of(request), "ids")
+        await authorize(request)
+        await service.delete_dict_type_list(ids.values, ids.empty)
+        return success(True)
+
+    @routes.route("GET", "/system/dict-type/page", QUERY, summary="获得字典类型的分页列表")
+    async def get_dict_type_page(request: Request) -> Response:
+        binder = await QueryBinder.of(request)
+        page = binder.page()
+        name, type_, status = binder.string("name"), binder.string("type"), binder.int32("status")
+        create_time = binder.time_range("createTime")
+        binder.max_length(type_, 100, "字典类型类型长度不能超过100个字符")
+        binder.check()
+        await authorize(request)
+        result = await service.get_dict_type_page(page, name, type_, status, create_time)
+        return success(result.map(DictTypeRespVO.of).to_wire())
+
+    @routes.route("GET", "/system/dict-type/get", QUERY, summary="查询字典类型详细")
+    async def get_dict_type(request: Request) -> Response:
+        type_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        row = await service.get_dict_type(type_id)
+        return success(DictTypeRespVO.of(row) if row is not None else None)
+
+    async def simple_list(request: Request) -> Response:
+        return success([DictTypeSimpleRespVO.of(row) for row in await service.get_dict_type_list()])
+
+    @routes.route("GET", "/system/dict-type/list-all-simple", AUTHENTICATED, summary="获得全部字典类型列表")
+    async def get_simple_dict_type_list_all(request: Request) -> Response:
+        return await simple_list(request)
+
+    @routes.route("GET", "/system/dict-type/simple-list", AUTHENTICATED, summary="获得全部字典类型列表")
+    async def get_simple_dict_type_list(request: Request) -> Response:
+        return await simple_list(request)
+
+
+def _register_data(routes: RouteGroup, service: DictService) -> None:
+    @routes.route("POST", "/system/dict-data/create", CREATE, summary="新增字典数据")
+    async def create_dict_data(request: Request) -> Response:
+        req = await bind_json(request, DictDataSaveReqVO)
+        await authorize(request)
+        return success(await service.create_dict_data(operator(request), req))
+
+    @routes.route("PUT", "/system/dict-data/update", UPDATE, summary="修改字典数据")
+    async def update_dict_data(request: Request) -> Response:
+        req = await bind_json(request, DictDataSaveReqVO)
+        await authorize(request)
+        await service.update_dict_data(operator(request), req)
+        return success(True)
+
+    @routes.route("DELETE", "/system/dict-data/delete", DELETE, summary="删除字典数据")
+    async def delete_dict_data(request: Request) -> Response:
+        data_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        await service.delete_dict_data(operator(request), data_id)
+        return success(True)
+
+    @routes.route("DELETE", "/system/dict-data/delete-list", DELETE, summary="批量删除字典数据")
+    async def delete_dict_data_list(request: Request) -> Response:
+        ids = required_long_list(await Params.of(request), "ids")
+        await authorize(request)
+        await service.delete_dict_data_list(operator(request), ids.values)
+        return success(True)
+
+    async def simple_list(request: Request) -> Response:
+        return success([DictDataSimpleRespVO.of(row) for row in await service.get_enabled_dict_data_list()])
+
+    @routes.route("GET", "/system/dict-data/list-all-simple", AUTHENTICATED, summary="获得全部字典数据列表")
+    async def get_simple_dict_data_list_all(request: Request) -> Response:
+        return await simple_list(request)
+
+    @routes.route("GET", "/system/dict-data/simple-list", AUTHENTICATED, summary="获得全部字典数据列表")
+    async def get_simple_dict_data_list(request: Request) -> Response:
+        return await simple_list(request)
+
+    @routes.route("GET", "/system/dict-data/page", QUERY, summary="获得字典类型的分页列表")
+    async def get_dict_data_page(request: Request) -> Response:
+        binder = await QueryBinder.of(request)
+        page = binder.page()
+        label, type_, status = binder.string("label"), binder.string("dictType"), binder.int32("status")
+        binder.max_length(label, 100, "字典标签长度不能超过100个字符")
+        binder.max_length(type_, 100, "字典类型类型长度不能超过100个字符")
+
+        def check_status() -> None:
+            if status is not None and status not in STATUS_VALUES:
+                raise invalid_param("修改状态必须是 [0, 1]")
+
+        binder.validate(check_status)
+        binder.check()
+        await authorize(request)
+        result = await service.get_dict_data_page(page, label, type_, status)
+        return success(result.map(DictDataRespVO.of).to_wire())
+
+    @routes.route("GET", "/system/dict-data/get", QUERY, summary="查询字典数据详细")
+    async def get_dict_data(request: Request) -> Response:
+        data_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        row = await service.get_dict_data(data_id)
+        return success(DictDataRespVO.of(row) if row is not None else None)

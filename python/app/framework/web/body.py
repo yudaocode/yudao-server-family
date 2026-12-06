@@ -12,19 +12,27 @@
   未知成员忽略但仍须是合法 JSON。根对象读完后的输入不解析（FAIL_ON_TRAILING_TOKENS 默认关闭）。
 - 开头的 UTF-8 BOM 跳过。空请求体与 `null`：「请求参数类型错误: request body 缺失」；只有 JSON 空白：
   「请求参数类型错误」；根值不是对象：「请求参数类型错误」；JSON 语法错误按系统异常。
+- LocalDateTime 字段（yudao TimestampLocalDateTimeDeserializer，规则同 Go `assignDateTime`）：取 JSON 值的文本，
+  空白为 null；整数串按毫秒时间戳；含 T 按 ISO-8601（可带偏移）；其余按常见日期格式（Hutool DateUtil.parse 的
+  子集）；无法解析时按系统异常。结果为服务时区的带时区时间。
+- List<String> 字段：只接受 JSON 数组，成员按 String 规则转换；null 成员按系统异常拒绝（与 Go 参照一致不保存
+  null 成员）。
+- Map<String, Object> 字段：只接受 JSON 对象，空白字符串与其它值的文案见 convert_map。
 """
 
 from __future__ import annotations
 
 import enum
 import json
+import re
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping
+from datetime import UTC, datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Any
 
 from app.framework.exception import BAD_REQUEST, ServiceException, type_mismatch
-from app.framework.security import java_trim
+from app.framework.text import is_blank, trim_control
 
 MAX_BODY_BYTES = 32 * 1024 * 1024
 _JSON_WHITESPACE = " \t\n\r"
@@ -32,11 +40,19 @@ _INT_RANGE = (-(2**31), 2**31 - 1)
 _LONG_RANGE = (-(2**63), 2**63 - 1)
 
 
-class JavaType(enum.Enum):
+class FieldType(enum.Enum):
     STRING = "String"
     INTEGER = "Integer"
     LONG = "Long"
     BOOLEAN = "Boolean"
+    # Set<Long>、List<Long>：只接受 JSON 数组（Jackson 默认不开 ACCEPT_SINGLE_VALUE_AS_ARRAY，标量报「请求参数类型
+    # 错误:字段」）；成员按 Long 规则逐个转换，路径为「字段[下标]」；null 成员（含按标量规则得到 null 的，如空串）
+    # 原位保留为 None，由各接口按 Java 的结果处理
+    LONG_LIST = "Collection<Long>"
+    DATE_TIME = "LocalDateTime"
+    STRING_LIST = "List<String>"
+    # Map<String, Object>：只接受 JSON 对象（成员保持 JSON 原值，数字为 int 或 Decimal），见 convert_map
+    MAP = "Map<String, Object>"
 
 
 class JsonSyntaxError(ValueError):
@@ -67,8 +83,8 @@ def unsupported_content_type(content_type: str | None) -> ServiceException:
     return ServiceException(BAD_REQUEST.code, f"请求类型不正确:Content-Type '{shown}' is not supported")
 
 
-def decode_object(body: bytes, fields: Mapping[str, JavaType]) -> dict[str, Any]:
-    """把 JSON 对象按字段类型转换，返回出现过的已知字段（null 为 None）。"""
+def decode_object(body: bytes, fields: Mapping[str, FieldType], zone: tzinfo = UTC) -> dict[str, Any]:
+    """把 JSON 对象按字段类型转换，返回出现过的已知字段（null 为 None）。zone 为 LocalDateTime 字段的服务时区。"""
     if not body:
         raise request_body_missing()
     if body.startswith(b"\xef\xbb\xbf"):
@@ -81,10 +97,17 @@ def decode_object(body: bytes, fields: Mapping[str, JavaType]) -> dict[str, Any]
         raise type_mismatch()
     result: dict[str, Any] = {}
     for name, value, raw in _members(text):
-        java_type = fields.get(name)
-        if java_type is None:
+        field_type = fields.get(name)
+        if field_type is None:
             continue
-        result[name] = convert_scalar(java_type, value, raw, name)
+        if field_type is FieldType.DATE_TIME:
+            result[name] = convert_date_time(value, raw, name, zone)
+        elif field_type is FieldType.STRING_LIST:
+            result[name] = convert_string_list(value, name)
+        elif field_type is FieldType.MAP:
+            result[name] = convert_map(value, name)
+        else:
+            result[name] = convert_scalar(field_type, value, raw, name)
     return result
 
 
@@ -135,11 +158,15 @@ def _members(text: str) -> Iterator[tuple[str, Any, str]]:
         raise JsonSyntaxError("JSON 请求体语法错误")
 
 
-def convert_scalar(java_type: JavaType, value: Any, raw: str, path: str) -> Any:
+def convert_scalar(field_type: FieldType, value: Any, raw: str, path: str) -> Any:
     """按 Jackson 默认规则把一个 JSON 值转换成目标 Java 类型；得到 null 时返回 None。"""
     if value is None:
         return None
-    if java_type is JavaType.STRING:
+    if field_type is FieldType.LONG_LIST:
+        if not isinstance(value, list):
+            raise type_mismatch(path)
+        return [convert_scalar(FieldType.LONG, item, "", f"{path}[{index}]") for index, item in enumerate(value)]
+    if field_type is FieldType.STRING:
         if isinstance(value, str):
             return value
         if isinstance(value, bool):
@@ -147,36 +174,36 @@ def convert_scalar(java_type: JavaType, value: Any, raw: str, path: str) -> Any:
         if isinstance(value, int | Decimal):
             return raw
         raise type_mismatch(path)
-    if java_type in (JavaType.INTEGER, JavaType.LONG):
-        low, high = _INT_RANGE if java_type is JavaType.INTEGER else _LONG_RANGE
+    if field_type in (FieldType.INTEGER, FieldType.LONG):
+        low, high = _INT_RANGE if field_type is FieldType.INTEGER else _LONG_RANGE
         if isinstance(value, bool):
             raise type_mismatch(path)
         if isinstance(value, int):
             if not low <= value <= high:
-                raise ValueError(f"字段 {path} 的数值超出 {java_type.value} 范围")
+                raise ValueError(f"字段 {path} 的数值超出 {field_type.value} 范围")
             return value
         if isinstance(value, Decimal):
             if low <= value <= high:
                 return int(value)  # 向零截断
-            if java_type is JavaType.LONG and float(value) == 2.0**63:
+            if field_type is FieldType.LONG and float(value) == 2.0**63:
                 return high
-            raise ValueError(f"字段 {path} 的数值超出 {java_type.value} 范围")
+            raise ValueError(f"字段 {path} 的数值超出 {field_type.value} 范围")
         if isinstance(value, str):
-            text = java_trim(value)
+            text = trim_control(value)
             if text in ("", "null"):
                 return None
-            parsed = parse_java_int(text, low, high)
+            parsed = parse_decimal_int(text, low, high)
             if parsed is None:
                 raise type_mismatch(text)
             return parsed
         raise type_mismatch(path)
-    if java_type is JavaType.BOOLEAN:
+    if field_type is FieldType.BOOLEAN:
         if isinstance(value, bool):
             return value
         if isinstance(value, int):
             return value != 0
         if isinstance(value, str):
-            text = java_trim(value)
+            text = trim_control(value)
             if text in ("", "null"):
                 return None
             if text in ("true", "True", "TRUE"):
@@ -185,10 +212,105 @@ def convert_scalar(java_type: JavaType, value: Any, raw: str, path: str) -> Any:
                 return False
             raise type_mismatch(text)
         raise type_mismatch(path)
-    raise TypeError(f"不支持的字段类型 {java_type}")
+    raise TypeError(f"不支持的字段类型 {field_type}")
 
 
-def parse_java_int(text: str, low: int, high: int) -> int | None:
+def convert_string_list(value: Any, path: str) -> list[str] | None:
+    """List<String>：Jackson StringCollectionDeserializer，成员为数字时取原文、布尔取文本。"""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise type_mismatch(path)
+    result: list[str] = []
+    for index, item in enumerate(value):
+        if item is None:
+            raise ValueError(f"集合字段 {path} 含 null 成员（不保存 null 成员）")
+        if isinstance(item, bool):
+            result.append("true" if item else "false")
+        elif isinstance(item, str | int | Decimal):
+            result.append(str(item))
+        else:
+            raise type_mismatch(f"{path}[{index}]")
+    return result
+
+
+def convert_map(value: Any, path: str) -> dict[str, Any] | None:
+    """Map<String, Object>（Jackson 2.21.4 MapDeserializer，规则与 Go 参照 `mapMismatch` 相同，那里有实跑）：null 为
+    null，对象原样（同名成员最后一个生效）；只含不大于 U+0020 字符的字符串（含空串）按空串强制转换失败，报「请求参数
+    类型错误:」；其它字符串、数字、布尔、数组报「请求参数类型错误:字段」。"""
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and all(ch <= " " for ch in value):
+        raise ServiceException(BAD_REQUEST.code, "请求参数类型错误:")
+    raise type_mismatch(path)
+
+
+_TIMESTAMP = re.compile(r"-?[0-9]+")
+_ISO_DATE_TIME = re.compile(
+    r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,9}))?)?"
+    r"(Z|[+-][0-9]{2}:[0-9]{2})?"
+)
+_DATE_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d")
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def convert_date_time(value: Any, raw: str, path: str, zone: tzinfo) -> datetime | None:
+    """yudao TimestampLocalDateTimeDeserializer：JsonParser#getText 的文本，StrUtil.isBlank 为 null，String#trim 后
+    依次按毫秒时间戳（LocalDateTimeUtil.of 按服务时区）、ISO-8601、常见日期格式解析。失败按系统异常（错误信息只带
+    字段路径，不带原值）。"""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        text = "true" if value else "false"
+    elif isinstance(value, str):
+        text = value
+    elif isinstance(value, int | Decimal):
+        text = raw
+    else:
+        raise ValueError(f"字段 {path} 的日期时间不是标量")
+    if is_blank(text):
+        return None
+    text = trim_control(text)
+    if _TIMESTAMP.fullmatch(text):
+        millis = int(text)
+        if not -(2**63) <= millis < 2**63:
+            raise ValueError(f"字段 {path} 的毫秒时间戳超出 Long 范围")
+        try:
+            return (_EPOCH + timedelta(milliseconds=millis)).astimezone(zone)
+        except OverflowError as error:
+            raise ValueError(f"字段 {path} 的毫秒时间戳超出日期范围") from error
+    parsed = _parse_text_date_time(text, zone)
+    if parsed is None:
+        raise ValueError(f"字段 {path} 的日期时间无法解析")
+    return parsed
+
+
+def _parse_text_date_time(text: str, zone: tzinfo) -> datetime | None:
+    if "T" in text:
+        match = _ISO_DATE_TIME.fullmatch(text)
+        if match is None:
+            return None
+        year, month, day, hour, minute = (int(match.group(index)) for index in range(1, 6))
+        second, fraction, offset = int(match.group(6) or 0), match.group(7) or "0", match.group(8)
+        try:
+            parsed = datetime(year, month, day, hour, minute, second, int(fraction.ljust(9, "0")[:6]))
+            if offset is None:
+                return parsed.replace(tzinfo=zone)
+            aware = datetime.fromisoformat(parsed.isoformat() + ("+00:00" if offset == "Z" else offset))
+            return aware.astimezone(zone)
+        except ValueError:
+            return None
+    for layout in _DATE_FORMATS:
+        try:
+            return datetime.strptime(text, layout).replace(tzinfo=zone)
+        except ValueError:
+            continue
+    return None
+
+
+def parse_decimal_int(text: str, low: int, high: int) -> int | None:
     """Integer.parseInt / Long.parseLong：可带一个正负号，数字可以是 BMP 内任意 Unicode 十进制数字（前导零照常）。
 
     与 Java 一样逐位累加、每一步检查目标宽度，越界立即失败：中间值不超过目标宽度乘 10，任意长的数字串都是线性时间。

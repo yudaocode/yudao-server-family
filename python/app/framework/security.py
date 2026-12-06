@@ -9,6 +9,9 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Protocol
 
+from app.framework.datapermission import DeptDataPermission
+from app.framework.text import has_text, trim_control
+
 TOKEN_HEADER = "Authorization"
 TOKEN_PARAMETER = "token"
 TOKEN_TYPE = "Bearer"
@@ -56,30 +59,9 @@ class SecurityBackend(Protocol):
         """用户在该租户内是否拥有任一权限。"""
         ...
 
-
-def java_trim(value: str) -> str:
-    """Java String#trim：去掉首尾不大于 U+0020 的字符。"""
-    start, end = 0, len(value)
-    while start < end and value[start] <= " ":
-        start += 1
-    while end > start and value[end - 1] <= " ":
-        end -= 1
-    return value[start:end]
-
-
-def has_text(value: str | None) -> bool:
-    """Spring StringUtils#hasText：含有非空白字符（Character#isWhitespace）。"""
-    return value is not None and any(not _java_whitespace(ch) for ch in value)
-
-
-def _java_whitespace(ch: str) -> bool:
-    # Character#isWhitespace：Unicode 空格分隔符（不含不换行空格）以及 \t \n \u000B \f \r \u001C-\u001F
-    if ch in "\t\n\u000b\f\r\u001c\u001d\u001e\u001f":
-        return True
-    return ch.isspace() and ch not in _NO_BREAK_SPACES
-
-
-_NO_BREAK_SPACES = frozenset(chr(code) for code in (0x00A0, 0x2007, 0x202F, 0x0085))
+    async def get_dept_data_permission(self, tenant_id: int, user_id: int) -> DeptDataPermission:
+        """用户在该租户内的部门数据权限（PermissionServiceImpl#getDeptDataPermission）。"""
+        ...
 
 
 def obtain_authorization(header: str | None, parameter: str | None) -> str | None:
@@ -92,4 +74,4 @@ def obtain_authorization(header: str | None, parameter: str | None) -> str | Non
         return None
     assert token is not None
     index = token.find(TOKEN_TYPE + " ")
-    return java_trim(token[index + 7 :]) if index >= 0 else token
+    return trim_control(token[index + 7 :]) if index >= 0 else token

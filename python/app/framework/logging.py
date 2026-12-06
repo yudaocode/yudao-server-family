@@ -12,6 +12,8 @@ import sys
 from datetime import UTC, datetime
 from typing import Any
 
+from app.framework.safe_exception import safe_stack_trace
+
 # color_message 是 uvicorn 附带的终端着色版本，JSON 日志里不要
 _STANDARD_ATTRS = frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, None)).keys()) | {
     "message",
@@ -20,6 +22,12 @@ _STANDARD_ATTRS = frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, None)
 }
 LEVELS = {"debug": logging.DEBUG, "info": logging.INFO, "warn": logging.WARNING, "error": logging.ERROR}
 STARTUP_LOGGER = "yudao.startup"
+# 应用日志里异常栈文本的上限（字符）
+_ERROR_MAX_LENGTH = 8000
+
+
+def _truncate(text: str, count: int) -> str:
+    return text if len(text) <= count else text[:count]
 
 
 class JsonFormatter(logging.Formatter):
@@ -33,8 +41,9 @@ class JsonFormatter(logging.Formatter):
         for key, value in vars(record).items():
             if key not in _STANDARD_ATTRS and not key.startswith("_"):
                 payload[key] = value
-        if record.exc_info:
-            payload["error"] = self.formatException(record.exc_info)
+        if record.exc_info and record.exc_info[1] is not None:
+            # 与 API 错误日志同一安全投影：类型、受控摘要与栈位置，不带原始异常文本与源码行
+            payload["error"] = _truncate(safe_stack_trace(record.exc_info[1]), _ERROR_MAX_LENGTH)
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 

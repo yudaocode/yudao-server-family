@@ -60,15 +60,22 @@ markers = [
 [tool.importlinter]
 root_package = "app"
 
-# python/AGENTS.md 第 3 节的依赖方向。app.infra 建立时补上「infra 只依赖 framework」与「system 只经 app.infra.api」。
+# python/AGENTS.md 第 3 节的依赖方向。system 目前不用 infra 的能力，整体禁止导入 app.infra；
+# 建立 app.infra.api 时改为只放行该包。
 [[tool.importlinter.contracts]]
 name = "framework 不依赖业务模块与装配"
 type = "forbidden"
 source_modules = ["app.framework"]
-forbidden_modules = ["app.system", "app.main", "app.config"]
+forbidden_modules = ["app.system", "app.infra", "app.main", "app.config"]
 
 [[tool.importlinter.contracts]]
-name = "system 不依赖装配入口"
+name = "system 不依赖装配入口与 infra 内部"
 type = "forbidden"
 source_modules = ["app.system"]
-forbidden_modules = ["app.main", "app.config"]
+forbidden_modules = ["app.main", "app.config", "app.infra"]
+
+[[tool.importlinter.contracts]]
+name = "infra 只依赖 framework"
+type = "forbidden"
+source_modules = ["app.infra"]
+forbidden_modules = ["app.system", "app.main", "app.config"]

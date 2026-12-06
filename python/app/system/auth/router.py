@@ -5,7 +5,7 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.framework.security import has_text
+from app.framework.text import has_text
 from app.framework.web.request import bind_json, client_ip, request_param, user_agent
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup

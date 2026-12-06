@@ -1,13 +1,16 @@
 """JSON 请求体的 Jackson 兼容转换（规则与 Go web.DecodeJSON 的实跑清单一致）。"""
 
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from app.framework.exception import ServiceException
-from app.framework.web.body import JavaType, JsonSyntaxError, decode_object, is_json_content_type, parse_java_int
+from app.framework.text import split_trim
+from app.framework.web.body import FieldType, JsonSyntaxError, decode_object, is_json_content_type, parse_decimal_int
 
-FIELDS = {"name": JavaType.STRING, "count": JavaType.INTEGER, "id": JavaType.LONG, "flag": JavaType.BOOLEAN}
+FIELDS = {"name": FieldType.STRING, "count": FieldType.INTEGER, "id": FieldType.LONG, "flag": FieldType.BOOLEAN}
 
 
 def decode(text: str | bytes) -> dict[str, object]:
@@ -52,15 +55,15 @@ def test_integer_and_long_fields() -> None:
 
 def test_integer_text_is_parsed_with_bounded_work() -> None:
     """Integer.parseInt 逐位累加、越界即停：超长数字串很快被拒，不做大整数转换。"""
-    assert parse_java_int("0000000000000000000012", -(2**31), 2**31 - 1) == 12
-    assert parse_java_int("-2147483648", -(2**31), 2**31 - 1) == -(2**31)
-    assert parse_java_int("+" + chr(0x0661) + chr(0x0662), -(2**31), 2**31 - 1) == 12  # 阿拉伯-印度数字
-    assert parse_java_int("2147483648", -(2**31), 2**31 - 1) is None
-    assert parse_java_int("-", -(2**31), 2**31 - 1) is None
-    assert parse_java_int(chr(0x1D7CE), -(2**31), 2**31 - 1) is None  # 增补平面的数字是代理对，Java 不认
+    assert parse_decimal_int("0000000000000000000012", -(2**31), 2**31 - 1) == 12
+    assert parse_decimal_int("-2147483648", -(2**31), 2**31 - 1) == -(2**31)
+    assert parse_decimal_int("+" + chr(0x0661) + chr(0x0662), -(2**31), 2**31 - 1) == 12  # 阿拉伯-印度数字
+    assert parse_decimal_int("2147483648", -(2**31), 2**31 - 1) is None
+    assert parse_decimal_int("-", -(2**31), 2**31 - 1) is None
+    assert parse_decimal_int(chr(0x1D7CE), -(2**31), 2**31 - 1) is None  # 增补平面的数字是代理对，Java 不认
     huge = "9" * 200_000
     started = time.perf_counter()
-    assert parse_java_int(huge, -(2**63), 2**63 - 1) is None
+    assert parse_decimal_int(huge, -(2**63), 2**63 - 1) is None
     assert time.perf_counter() - started < 0.5
     # 超过 Python int 字符串转换上限（4300 位）的输入同样按业务异常，不变成系统异常
     assert service_error('{"count":"' + "9" * 5_000 + '"}') == "请求参数类型错误:" + "9" * 5_000
@@ -109,3 +112,84 @@ def test_json_content_type() -> None:
     assert is_json_content_type("application/vnd.api+json")
     assert not is_json_content_type("text/plain")
     assert not is_json_content_type(None)
+
+
+def test_long_list_field_keeps_null_members_in_place() -> None:
+    fields = {"menuIds": FieldType.LONG_LIST}
+
+    def decode_list(text: str) -> object:
+        return decode_object(text.encode("utf-8"), fields).get("menuIds", "缺省")
+
+    assert decode_list('{"menuIds":[1," 2 ",null,"",3.9,"null"]}') == [1, 2, None, None, 3, None]
+    assert decode_list('{"menuIds":null}') is None
+    assert decode_list('{"menuIds":[]}') == []
+    assert decode_list("{}") == "缺省"
+    for text, message in (
+        ('{"menuIds":1}', "请求参数类型错误:menuIds"),
+        ('{"menuIds":""}', "请求参数类型错误:menuIds"),
+        ('{"menuIds":[1,true]}', "请求参数类型错误:menuIds[1]"),
+        ('{"menuIds":[[1]]}', "请求参数类型错误:menuIds[0]"),
+        ('{"menuIds":[" x "]}', "请求参数类型错误:x"),
+    ):
+        with pytest.raises(ServiceException) as caught:
+            decode_list(text)
+        assert caught.value.msg == message
+    with pytest.raises(ValueError, match="超出 Long 范围"):
+        decode_list('{"menuIds":[9223372036854775808]}')
+
+
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def test_date_time_field_follows_timestamp_deserializer() -> None:
+    fields = {"expireTime": FieldType.DATE_TIME}
+
+    def decode_time(text: str) -> object:
+        return decode_object(text.encode("utf-8"), fields, SHANGHAI).get("expireTime", "缺省")
+
+    expected = datetime(2099, 1, 1, tzinfo=SHANGHAI)
+    # 毫秒时间戳（数字或数字串）按服务时区
+    assert decode_time('{"expireTime":4070880000000}') == expected
+    assert decode_time('{"expireTime":" 4070880000000 "}') == expected
+    assert decode_time('{"expireTime":"-1000"}') == datetime(1970, 1, 1, 7, 59, 59, tzinfo=SHANGHAI)
+    # ISO-8601：不带偏移按服务时区，带偏移换算到服务时区
+    assert decode_time('{"expireTime":"2099-01-01T00:00"}') == expected
+    assert decode_time('{"expireTime":"2098-12-31T16:00:00Z"}') == expected
+    assert decode_time('{"expireTime":"2098-12-31T17:00:00.123456789+01:00"}') == expected.replace(microsecond=123456)
+    # 常见日期格式
+    for text in ("2099-01-01 00:00:00", "2099-01-01 00:00", "2099-01-01", "2099/01/01 00:00:00", "2099/01/01"):
+        assert decode_time(f'{{"expireTime":"{text}"}}') == expected
+    # 空白与 null 为 null
+    assert decode_time('{"expireTime":" "}') is None
+    assert decode_time('{"expireTime":null}') is None
+    assert decode_time("{}") == "缺省"
+    # 无法解析按系统异常，信息只带字段路径
+    for text in ('"x"', "true", '"2099-13-01"', '"2099-01-01Tx"', "1.5", "[1]", '"99999999999999999999"'):
+        with pytest.raises(ValueError, match="expireTime") as caught:
+            decode_time(f'{{"expireTime":{text}}}')
+        assert "2099" not in str(caught.value)
+
+
+def test_string_list_field_rejects_null_members() -> None:
+    fields = {"websites": FieldType.STRING_LIST}
+
+    def decode_list(text: str) -> object:
+        return decode_object(text.encode("utf-8"), fields).get("websites", "缺省")
+
+    assert decode_list('{"websites":["a.com"," b ",1,true]}') == ["a.com", " b ", "1", "true"]
+    assert decode_list('{"websites":[]}') == []
+    assert decode_list('{"websites":null}') is None
+    with pytest.raises(ValueError, match="null 成员"):
+        decode_list('{"websites":["a",null]}')
+    for text, message in (
+        ('{"websites":"a.com"}', "请求参数类型错误:websites"),
+        ('{"websites":[["a"]]}', "请求参数类型错误:websites[0]"),
+    ):
+        with pytest.raises(ServiceException) as caught:
+            decode_list(text)
+        assert caught.value.msg == message
+
+
+def test_split_trim() -> None:
+    assert split_trim("a.com, b.com ,, c ", ",") == ["a.com", "b.com", "c"]
+    assert split_trim("", ",") == []

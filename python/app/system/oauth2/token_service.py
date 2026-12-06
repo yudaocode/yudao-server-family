@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -42,6 +42,9 @@ from app.system.user.service import AdminUserService
 logger = logging.getLogger(__name__)
 
 REDIS_KEY_PREFIX = "oauth2_access_token:"
+
+# Java REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE
+REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE = 500
 
 
 def invalid_refresh_token() -> ServiceException:
@@ -312,6 +315,54 @@ class OAuth2TokenService:
                 raise
         await self._after_commit(self._uncache([*tokens, found.refresh_token]))
         return found
+
+    async def remove_admin_user_tokens(
+        self, session: AsyncSession, scope: TenantScope, user_ids: Sequence[int]
+    ) -> list[str]:
+        """OAuth2TokenServiceImpl#removeAdminUserTokens：在调用方事务里按租户删除这些管理员的授权码、访问令牌（按主键
+        升序逐个删）与刷新令牌，返回提交后要清理缓存的令牌值（访问令牌、它的刷新令牌、刷新令牌，去重保序）。
+
+        调用方在 READ_COMMITTED 事务里先锁了用户行。锁序统一为用户行 → 刷新令牌行 → 访问令牌行（Java 先删访问令牌
+        再删刷新令牌；这里与登出锁序一致先按主键锁刷新令牌，删除结果不变）。"""
+        ids = list(dict.fromkeys(user_ids))
+        tokens: dict[str, None] = {}
+        for start in range(0, len(ids), REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE):
+            batch = ids[start : start + REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE]
+            await repository.delete_codes_by_users(session, scope, batch, USER_TYPE_ADMIN)
+            refresh_rows = await repository.select_refresh_tokens_by_users(session, scope, batch, USER_TYPE_ADMIN)
+            if refresh_rows:
+                refresh_rows = await repository.lock_refresh_tokens_by_ids(
+                    session, scope, [row["id"] for row in refresh_rows]
+                )
+            access_rows = await repository.select_access_tokens_by_users(session, scope, batch, USER_TYPE_ADMIN)
+            for row in access_rows:
+                await repository.delete_access_token_by_id(session, scope, row["id"])
+            if refresh_rows:
+                await repository.delete_refresh_tokens_by_ids(session, scope, [row["id"] for row in refresh_rows])
+            for row in access_rows:
+                tokens.setdefault(row["access_token"], None)
+            for row in access_rows:
+                tokens.setdefault(row["refresh_token"], None)
+            for row in refresh_rows:
+                tokens.setdefault(row["refresh_token"], None)
+        return list(tokens)
+
+    async def uncache_after_commit(self, tokens: Sequence[str]) -> None:
+        """提交后清理令牌缓存：失败重试一次，仍失败只记日志（账号变更已提交）。"""
+        if tokens:
+            await self._after_commit(self._uncache_with_retry(list(tokens)))
+
+    async def _uncache_with_retry(self, tokens: list[str]) -> None:
+        keys = [REDIS_KEY_PREFIX + token for token in tokens]
+        try:
+            await self._redis.delete(*keys)
+            return
+        except Exception:
+            logger.warning("清理账号的令牌缓存失败，重试一次", extra={"count": len(keys)}, exc_info=True)
+        try:
+            await self._redis.delete(*keys)
+        except Exception:
+            logger.error("账号变更已提交，清理令牌缓存失败", extra={"count": len(keys)}, exc_info=True)
 
     async def _after_commit(self, task: Coroutine[Any, Any, None]) -> None:
         """提交后的副作用不随请求取消；任务有强引用，停机时由 post_commit.drain 等待。"""

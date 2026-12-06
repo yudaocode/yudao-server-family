@@ -1,0 +1,200 @@
+"""管理后台 - 文件配置与文件存储，对应 Java FileConfigController、FileController。
+
+/app-api/infra/file 的三个接口（上传、预签名、登记）需要会员令牌，首版没有会员登录，不登记：匿名 401、管理员令牌按
+用户类型不符 403，与 Java 的响应相同。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from starlette.requests import Request
+from starlette.responses import Response
+
+from app.framework.exception import invalid_param
+from app.framework.web.multipart import multipart_form
+from app.framework.web.params import QueryBinder, required_long, required_long_list
+from app.framework.web.request import Params, bind_json
+from app.framework.web.result import success
+from app.framework.web.routing import RouteGroup
+from app.framework.web.security import (
+    AUTHENTICATED,
+    PATH_PERMIT_ALL_TENANT_IGNORE,
+    authorize,
+    operator,
+    require_permission,
+)
+from app.infra.file.attachment import attachment_response
+from app.infra.file.config_service import FileConfigService, SelectByIdsEmptyError
+from app.infra.file.path import get_name, is_directory_valid
+from app.infra.file.schemas import FileConfigRespVO, FileConfigSaveReqVO, FileCreateReqVO, FileRespVO
+from app.infra.file.service import FileService
+from app.infra.file.url import decode_url_path
+
+logger = logging.getLogger(__name__)
+
+
+class DownloadPathMissingError(ValueError):
+    """下载路径为空：Java 抛 IllegalArgumentException("结尾的 path 路径必须传递")，按系统异常。"""
+
+    def __init__(self) -> None:
+        super().__init__("结尾的 path 路径必须传递")
+
+
+def register_config(routes: RouteGroup, service: FileConfigService) -> None:
+    @routes.route("POST", "/infra/file-config/create", require_permission("infra:file-config:create"))
+    async def create_file_config(request: Request) -> Response:
+        req = await bind_json(request, FileConfigSaveReqVO)
+        await authorize(request)
+        return success(await service.create_file_config(operator(request), req))
+
+    @routes.route("PUT", "/infra/file-config/update", require_permission("infra:file-config:update"))
+    async def update_file_config(request: Request) -> Response:
+        req = await bind_json(request, FileConfigSaveReqVO)
+        await authorize(request)
+        await service.update_file_config(operator(request), req)
+        return success(True)
+
+    @routes.route("PUT", "/infra/file-config/update-master", require_permission("infra:file-config:update"))
+    async def update_file_config_master(request: Request) -> Response:
+        config_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        await service.update_file_config_master(operator(request), config_id)
+        return success(True)
+
+    @routes.route("DELETE", "/infra/file-config/delete", require_permission("infra:file-config:delete"))
+    async def delete_file_config(request: Request) -> Response:
+        config_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        await service.delete_file_config(operator(request), config_id)
+        return success(True)
+
+    @routes.route("DELETE", "/infra/file-config/delete-list", require_permission("infra:file-config:delete"))
+    async def delete_file_config_list(request: Request) -> Response:
+        ids = required_long_list(await Params.of(request), "ids")
+        await authorize(request)
+        # null 成员匹配不到行
+        await service.delete_file_config_list(operator(request), ids.values, ids.empty)
+        return success(True)
+
+    @routes.route("GET", "/infra/file-config/get", require_permission("infra:file-config:query"))
+    async def get_file_config(request: Request) -> Response:
+        config_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        row = await service.get_file_config(config_id)
+        return success(FileConfigRespVO.of(row) if row is not None else None)
+
+    @routes.route("GET", "/infra/file-config/page", require_permission("infra:file-config:query"))
+    async def get_file_config_page(request: Request) -> Response:
+        binder = await QueryBinder.of(request)
+        page = binder.page()
+        name, storage = binder.string("name"), binder.int32("storage")
+        create_time = binder.time_range("createTime")
+        binder.check()
+        await authorize(request)
+        result = await service.get_file_config_page(page, name, storage, create_time)
+        return success(result.map(FileConfigRespVO.of).to_wire())
+
+    @routes.route("GET", "/infra/file-config/test", require_permission("infra:file-config:query"))
+    async def test_file_config(request: Request) -> Response:
+        config_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        return success(await service.test_file_config(operator(request), config_id))
+
+
+def register_file(routes: RouteGroup, service: FileService) -> None:
+    @routes.route("POST", "/infra/file/upload", AUTHENTICATED)
+    async def upload_file(request: Request) -> Response:
+        """FileUploadReqVO 按表单绑定：file 必填（multipart 里名为 file 的第一个文件部件），directory 须是合法目录。"""
+        directory = (await Params.of(request)).string("directory")
+        form = multipart_form(request.scope)
+        uploaded = form.file("file") if form is not None else None
+        if uploaded is None:
+            raise invalid_param("文件附件不能为空")
+        if not is_directory_valid(directory):
+            raise invalid_param("文件目录不正确")
+        content = await asyncio.to_thread(uploaded.open)
+        try:
+            url = await service.create_file(
+                operator(request), content, uploaded.size, uploaded.filename or "", directory
+            )
+        finally:
+            await asyncio.to_thread(content.close)
+        return success(url)
+
+    @routes.route("GET", "/infra/file/presigned-url", AUTHENTICATED)
+    async def get_file_presigned_url(request: Request) -> Response:
+        params = await Params.of(request)
+        name = params.required_string("name")
+        directory = params.string("directory")
+        await service.presign_put_url(name, directory)
+        return success(None)
+
+    @routes.route("POST", "/infra/file/create", AUTHENTICATED)
+    async def create_file(request: Request) -> Response:
+        req = await bind_json(request, FileCreateReqVO)
+        return success(await service.create_file_record(operator(request), req))
+
+    @routes.route("GET", "/infra/file/get", require_permission("infra:file:query"))
+    async def get_file(request: Request) -> Response:
+        file_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        return success(FileRespVO.of(await service.get_file(file_id)))
+
+    @routes.route("DELETE", "/infra/file/delete", require_permission("infra:file:delete"))
+    async def delete_file(request: Request) -> Response:
+        file_id = required_long(await Params.of(request), "id")
+        await authorize(request)
+        await service.delete_file(operator(request), file_id)
+        return success(True)
+
+    @routes.route("DELETE", "/infra/file/delete-list", require_permission("infra:file:delete"))
+    async def delete_file_list(request: Request) -> Response:
+        ids = required_long_list(await Params.of(request), "ids")
+        await authorize(request)
+        if ids.empty:
+            # FileServiceImpl#deleteFileList 先 selectByIds：空集合报 SQL 语法错误（系统异常）
+            raise SelectByIdsEmptyError("FileServiceImpl#deleteFileList selectByIds 空集合")
+        # null 成员匹配不到行
+        await service.delete_file_list(operator(request), ids.values)
+        return success(True)
+
+    async def download_file(request: Request) -> Response:
+        """FileController#getFileContent：路径取原始请求 URI 里第一个 `/get/` 之后的部分，按 HttpUtils#decodeUrlPath
+        解码（`+` 保持字面）。路径为空或解码失败按系统异常；路径不合法返回「文件路径不正确」；文件不存在返回 HTTP 404、
+        空响应体；否则按 FileTypeUtils#writeAttachment 流式输出。"""
+        config_id = required_long(Params([("configId", request.path_params["configId"])]), "configId")
+        raw: bytes = request.scope.get("raw_path") or request.url.path.encode()
+        request_uri = raw.decode("utf-8", "replace").partition("?")[0]
+        raw_path = request_uri.partition("/get/")[2]
+        if raw_path == "":
+            raise DownloadPathMissingError
+        path = decode_url_path(raw_path)
+        content = await service.open_file(config_id, path)
+        if content is None:
+            logger.warning("文件不存在", extra={"configId": config_id})
+            return Response(status_code=404)
+        try:
+            row = await service.get_file_by_config_and_path(config_id, path)
+        except BaseException:
+            content.close()
+            raise
+        filename = row["name"] if row is not None and row["name"] else get_name(path)
+        return await attachment_response(filename, content, head_only=request.method == "HEAD")
+
+    # 下载免登录、忽略租户（@PermitAll、@TenantIgnore），另由 Infra SecurityConfiguration 按路径
+    # `/admin-api/infra/file/*/get/**` 放行、不限方法；`/get/**` 也匹配 `/get` 本身（路径为空，按系统异常）
+    routes.route("GET", "/infra/file/{configId}/get/{path:path}", PATH_PERMIT_ALL_TENANT_IGNORE)(download_file)
+    routes.route("GET", "/infra/file/{configId}/get", PATH_PERMIT_ALL_TENANT_IGNORE)(download_file)
+
+    @routes.route("GET", "/infra/file/page", require_permission("infra:file:query"))
+    async def get_file_page(request: Request) -> Response:
+        binder = await QueryBinder.of(request)
+        page = binder.page()
+        path, type_ = binder.string("path"), binder.string("type")
+        create_time = binder.time_range("createTime")
+        binder.check()
+        await authorize(request)
+        result = await service.get_file_page(page, path, type_, create_time)
+        return success(result.map(FileRespVO.of).to_wire())

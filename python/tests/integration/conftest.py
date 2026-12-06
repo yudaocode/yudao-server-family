@@ -75,10 +75,12 @@ class Env:
             tenant=tenant_id,
         )
 
-    async def create_role(self, tenant_id: int, code: str, status: int = 0) -> int:
+    async def create_role(self, tenant_id: int, code: str, status: int = 0, name: str = "it 角色") -> int:
+        """系统内置角色（type=1）。同一租户里多次调用时，需要按名称查重的用例传入各自的 name。"""
         return await self.insert(
             "INSERT INTO system_role (name, code, sort, data_scope, data_scope_dept_ids, status, type, tenant_id) "
-            "VALUES ('it 角色', :code, 0, 1, '', :status, 1, :tenant)",
+            "VALUES (:name, :code, 0, 1, '', :status, 1, :tenant)",
+            name=name,
             code=code,
             status=status,
             tenant=tenant_id,
@@ -95,7 +97,8 @@ class Env:
     async def create_admin(self, tenant_id: int) -> tuple[int, str, str]:
         username, password = "it" + secrets.token_hex(5), "Pw" + secrets.token_hex(5)
         user_id = await self.create_user(tenant_id, username, password)
-        await self.grant_role(user_id, await self.create_role(tenant_id, "super_admin"), tenant_id)
+        role_id = await self.create_role(tenant_id, "super_admin", name="it 超级管理员")
+        await self.grant_role(user_id, role_id, tenant_id)
         return user_id, username, password
 
 

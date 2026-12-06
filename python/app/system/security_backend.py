@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.framework.datapermission import DeptDataPermission
 from app.framework.security import LoginUser
 from app.framework.tenant import TenantScope
 from app.system.oauth2.token_service import OAuth2TokenService
@@ -24,3 +25,6 @@ class SystemSecurityBackend:
     async def has_any_permissions(self, user: LoginUser, tenant_id: int, permissions: tuple[str, ...]) -> bool:
         """权限在当前租户内判定（PermissionServiceImpl#hasAnyPermissions 查的是 TenantContextHolder 的租户）。"""
         return await self._permissions.has_any_permissions(TenantScope.of(tenant_id), user.id, permissions)
+
+    async def get_dept_data_permission(self, tenant_id: int, user_id: int) -> DeptDataPermission:
+        return await self._permissions.get_dept_data_permission(TenantScope.of(tenant_id), user_id)

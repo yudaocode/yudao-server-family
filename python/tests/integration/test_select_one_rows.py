@@ -1,0 +1,132 @@
+"""查重遇到多行的真库集成：Java 各 Mapper 的查重方法都是 selectOne，库里已有两行同值时 MyBatis 抛
+TooManyResultsException，全局异常处理按系统异常返回，且不写入新行。
+
+覆盖：DeptMapper#selectByParentIdAndName、PostMapper#selectByName、DictTypeMapper#selectByName、
+DictDataMapper#selectByDictTypeAndValue、RoleMapper#selectByName、MenuMapper#selectByParentIdAndName、
+AdminUserMapper#selectByMobile、TenantPackageMapper#selectByName、ConfigMapper#selectByKey。重复行只能由直接写库产生
+（这些列没有唯一索引）。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from .conftest import Env
+from .test_system_admin import SYSTEM_ERROR, Admin, suffix, super_admin
+
+pytestmark = pytest.mark.integration
+
+
+async def count(env: Env, statement: str, **params: Any) -> int:
+    return int((await env.sql(statement, **params))[0][0])
+
+
+async def assert_rejected(admin: Admin, method: str, path: str, body: dict[str, Any]) -> None:
+    assert await admin.call(method, path, body) == SYSTEM_ERROR
+
+
+async def test_dept_post_role_user_duplicates(env: Env) -> None:
+    admin = await super_admin(env)
+    tenant, tag = admin.tenant_id, suffix()
+
+    dept_sql = "INSERT INTO system_dept (name, parent_id, sort, status, tenant_id) VALUES (:n, 0, 0, 0, :t)"
+    dept_id = await env.insert(dept_sql, n="部门" + tag, t=tenant)
+    await env.insert(dept_sql, n="部门" + tag, t=tenant)
+    dept_body = {"name": "部门" + tag, "parentId": 0, "sort": 1, "status": 0}
+    await assert_rejected(admin, "POST", "/system/dept/create", dept_body)
+    await assert_rejected(admin, "PUT", "/system/dept/update", {**dept_body, "id": dept_id})
+    count_dept = "SELECT COUNT(*) FROM system_dept WHERE name = :n AND deleted = 0"
+    assert await count(env, count_dept, n="部门" + tag) == 2
+    assert await count(env, "SELECT COUNT(*) FROM system_dept WHERE id = :i AND sort = 0", i=dept_id) == 1
+
+    post_sql = "INSERT INTO system_post (code, name, sort, status, tenant_id) VALUES (:c, :n, 0, 0, :t)"
+    post_id = await env.insert(post_sql, c="a" + tag, n="岗位" + tag, t=tenant)
+    await env.insert(post_sql, c="b" + tag, n="岗位" + tag, t=tenant)
+    body = {"name": "岗位" + tag, "code": "c" + tag, "sort": 0, "status": 0}
+    await assert_rejected(admin, "POST", "/system/post/create", body)
+    await assert_rejected(admin, "PUT", "/system/post/update", {**body, "id": post_id, "code": "a" + tag})
+    assert await count(env, "SELECT COUNT(*) FROM system_post WHERE name = :n", n="岗位" + tag) == 2
+
+    role_sql = (
+        "INSERT INTO system_role (name, code, sort, data_scope, data_scope_dept_ids, status, type, tenant_id) "
+        "VALUES (:n, :c, 0, 1, '', 0, 2, :t)"
+    )
+    await env.insert(role_sql, n="角色" + tag, c="a_" + tag, t=tenant)
+    await env.insert(role_sql, n="角色" + tag, c="b_" + tag, t=tenant)
+    await assert_rejected(
+        admin, "POST", "/system/role/create", {"name": "角色" + tag, "code": "c_" + tag, "sort": 0, "status": 0}
+    )
+    assert await count(env, "SELECT COUNT(*) FROM system_role WHERE name = :n", n="角色" + tag) == 2
+
+    mobile = "139" + str(int(tag, 16) % 100_000_000).zfill(8)
+    user_sql = (
+        "INSERT INTO system_users (username, password, nickname, mobile, status, tenant_id) "
+        "VALUES (:u, '', 'it', :m, 0, :t)"
+    )
+    await env.insert(user_sql, u="ma" + tag, m=mobile, t=tenant)
+    await env.insert(user_sql, u="mb" + tag, m=mobile, t=tenant)
+    await assert_rejected(
+        admin,
+        "POST",
+        "/system/user/create",
+        {"username": "mc" + tag, "nickname": "测试", "password": "123456", "mobile": mobile},
+    )
+    assert await count(env, "SELECT COUNT(*) FROM system_users WHERE mobile = :m", m=mobile) == 2
+
+
+async def test_global_table_duplicates(env: Env) -> None:
+    admin = await super_admin(env)
+    tag = suffix()
+
+    await env.insert("INSERT INTO system_dict_type (name, type) VALUES (:n, :t)", n="类型" + tag, t="a_" + tag)
+    await env.insert("INSERT INTO system_dict_type (name, type) VALUES (:n, :t)", n="类型" + tag, t="b_" + tag)
+    await assert_rejected(
+        admin, "POST", "/system/dict-type/create", {"name": "类型" + tag, "type": "c_" + tag, "status": 0}
+    )
+    assert await count(env, "SELECT COUNT(*) FROM system_dict_type WHERE name = :n", n="类型" + tag) == 2
+
+    dict_type = "d_" + tag
+    await admin.created("/system/dict-type/create", {"name": "字典" + tag, "type": dict_type, "status": 0})
+    data_sql = "INSERT INTO system_dict_data (sort, label, value, dict_type, status) VALUES (0, :l, '1', :t, 0)"
+    await env.insert(data_sql, l="甲", t=dict_type)
+    await env.insert(data_sql, l="乙", t=dict_type)
+    await assert_rejected(
+        admin,
+        "POST",
+        "/system/dict-data/create",
+        {"sort": 0, "label": "丙", "value": "1", "dictType": dict_type, "status": 0},
+    )
+    assert await count(env, "SELECT COUNT(*) FROM system_dict_data WHERE dict_type = :t", t=dict_type) == 2
+
+    menu_sql = "INSERT INTO system_menu (name, type, parent_id) VALUES (:n, 1, 0)"
+    await env.insert(menu_sql, n="菜单" + tag)
+    await env.insert(menu_sql, n="菜单" + tag)
+    await assert_rejected(
+        admin,
+        "POST",
+        "/system/menu/create",
+        {"name": "菜单" + tag, "type": 1, "sort": 0, "parentId": 0, "status": 0, "path": "/it-" + tag},
+    )
+    assert await count(env, "SELECT COUNT(*) FROM system_menu WHERE name = :n", n="菜单" + tag) == 2
+
+    package_sql = "INSERT INTO system_tenant_package (name, status, menu_ids) VALUES (:n, 0, '[]')"
+    await env.insert(package_sql, n="套餐" + tag)
+    await env.insert(package_sql, n="套餐" + tag)
+    await assert_rejected(
+        admin, "POST", "/system/tenant-package/create", {"name": "套餐" + tag, "status": 0, "menuIds": []}
+    )
+    assert await count(env, "SELECT COUNT(*) FROM system_tenant_package WHERE name = :n", n="套餐" + tag) == 2
+
+    config_sql = (
+        "INSERT INTO infra_config (category, type, name, config_key, value, visible) "
+        "VALUES ('it', 2, 'it', :k, :v, b'1')"
+    )
+    config_id = await env.insert(config_sql, k="it.dup." + tag, v="one")
+    await env.insert(config_sql, k="it.dup." + tag, v="two")
+    config_body = {"category": "it", "name": "it", "key": "it.dup." + tag, "value": "three", "visible": True}
+    await assert_rejected(admin, "POST", "/infra/config/create", config_body)
+    await assert_rejected(admin, "PUT", "/infra/config/update", {**config_body, "id": config_id})
+    rows = await env.sql("SELECT value FROM infra_config WHERE config_key = :k ORDER BY id", k="it.dup." + tag)
+    assert [row[0] for row in rows] == ["one", "two"]
