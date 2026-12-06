@@ -1,0 +1,347 @@
+package file
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/infra/enums"
+	"yudao-server-family/go/internal/infra/file/filetype"
+	"yudao-server-family/go/internal/infra/model"
+)
+
+// allowedFileTypes FileServiceImpl.ALLOWED_FILE_TYPES：允许上传的文件类型（按内容与文件名识别的结果精确匹配）。
+var allowedFileTypes = map[string]bool{
+	// 图片
+	"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true, "image/bmp": true,
+	"image/vnd.microsoft.icon": true, "image/tiff": true, "image/avif": true, "image/heic": true, "image/heif": true,
+	"image/svg+xml": true,
+	// 文档
+	"application/pdf": true, "text/plain": true, "text/csv": true, "text/markdown": true, "text/html": true,
+	"application/xhtml+xml": true, "application/xml": true, "application/json": true, "application/epub+zip": true,
+	"message/rfc822": true, "application/vnd.ms-outlook": true, "application/msword": true,
+	"application/vnd.ms-excel": true, "application/vnd.ms-powerpoint": true,
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   true,
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         true,
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": true,
+	// 压缩包
+	"application/zip": true, "application/x-rar-compressed": true, "application/x-7z-compressed": true,
+	"application/gzip": true,
+	// 音视频
+	"audio/mpeg": true, "audio/vnd.wave": true, "audio/vorbis": true, "audio/ogg": true, "audio/opus": true,
+	"audio/mp4": true, "audio/webm": true, "audio/x-aac": true, "audio/x-flac": true, "audio/amr": true,
+	"audio/x-ms-wma": true, "video/mp4": true, "video/quicktime": true, "video/x-msvideo": true, "video/webm": true,
+	"video/x-ms-wmv": true, "video/x-flv": true, "application/x-matroska": true, "video/x-matroska": true,
+}
+
+// allowedBinaryExtensions FileServiceImpl.ALLOWED_BINARY_EXTENSIONS：识别为 application/octet-stream 时仍允许的扩展名。
+var allowedBinaryExtensions = map[string]bool{"bin": true}
+
+// Service 文件服务（FileServiceImpl）。写存储器与写库不在同一事务里（Java 也没有事务）。
+type Service struct {
+	db      *gorm.DB
+	configs *ConfigService
+}
+
+// NewService 构造文件服务。
+func NewService(gdb *gorm.DB, configs *ConfigService) *Service {
+	return &Service{db: gdb, configs: configs}
+}
+
+func fileQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
+	return db.NotDeleted(gdb.WithContext(ctx).Table(model.TableFile), model.TableFile)
+}
+
+// Upload 上传的文件：Name 是原文件名（可为空串），Size 是 multipart 部分的字节数。
+type Upload struct {
+	Name    string
+	Size    int64
+	Content io.Reader
+}
+
+// CreateFile FileServiceImpl#createFile(InputStream, ...)：不信任客户端的类型，按内容头部与文件名识别，校验后写入
+// 主配置的存储器并登记 infra_file，返回访问 URL。原文件名为空时按内容的 SHA-256 命名。
+func (s *Service) CreateFile(ctx context.Context, operator *int64, upload Upload, directory string) (string, error) {
+	name := upload.Name
+	if err := validateFileName(name); err != nil {
+		return "", err
+	}
+	if upload.Size <= 0 {
+		return "", exception.New(enums.FileIsEmpty)
+	}
+	content, size := upload.Content, upload.Size
+	if name == "" {
+		// 边读边写到临时文件计算摘要，再从临时文件上传
+		temp, err := os.CreateTemp("", "yudao-file-*")
+		if err != nil {
+			return "", err
+		}
+		defer func() {
+			_ = temp.Close()
+			_ = os.Remove(temp.Name())
+		}()
+		hash := sha256.New()
+		if size, err = io.Copy(io.MultiWriter(temp, hash), content); err != nil {
+			return "", err
+		}
+		if _, err := temp.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+		name, content = hex.EncodeToString(hash.Sum(nil)), temp
+	}
+	return s.doCreateFile(ctx, operator, bufio.NewReader(content), size, name, directory)
+}
+
+func (s *Service) doCreateFile(ctx context.Context, operator *int64, content *bufio.Reader, size int64, name, directory string) (string, error) {
+	if _, err := content.Peek(1); err != nil {
+		if err == io.EOF {
+			return "", exception.New(enums.FileIsEmpty)
+		}
+		return "", err
+	}
+	fileType, reader, err := filetype.DetectReader(content, &name)
+	if err != nil {
+		return "", err
+	}
+	if err := validateContentType(fileType, name); err != nil {
+		return "", err
+	}
+	name = appendExtension(name, fileType)
+	path, err := generateUploadPath(name, directory)
+	if err != nil {
+		return "", err
+	}
+	client, err := s.configs.GetMasterFileClient(ctx)
+	if err != nil {
+		return "", err
+	}
+	url, err := client.upload(ctx, reader, path, fileType, operator)
+	if err != nil {
+		return "", err
+	}
+	configID := client.id()
+	row := &model.File{ConfigID: &configID, Name: &name, Path: path, URL: url, Type: &fileType, Size: &size}
+	if err := db.InsertRow(s.db.WithContext(ctx), model.TableFile, row, operator); err != nil {
+		return "", err
+	}
+	return url, nil
+}
+
+// validateContentType FileServiceImpl#validateContentType：识别出的类型必须允许上传；文件名带扩展名时按扩展名识别的
+// 类型也必须允许上传，且图片与 .bin 的扩展名类型必须与内容类型一致。
+func validateContentType(fileType, name string) error {
+	nameType := ""
+	if extName(name) != "" {
+		var err error
+		if nameType, err = validateFileType(name); err != nil {
+			return err
+		}
+	}
+	if !isAllowedFileType(fileType, name) ||
+		((filetype.IsImage(nameType) || isAllowedBinaryFile(nameType, name)) && fileType != nameType) {
+		return exception.New(enums.FileTypeNotAllowed)
+	}
+	return nil
+}
+
+// validateFileType FileServiceImpl#validateFileType：只按文件名识别类型，必须允许上传。
+func validateFileType(name string) (string, error) {
+	fileType := filetype.DetectByName(name)
+	if !isAllowedFileType(fileType, name) {
+		return "", exception.New(enums.FileTypeNotAllowed)
+	}
+	return fileType, nil
+}
+
+func isAllowedFileType(fileType, name string) bool {
+	return allowedFileTypes[fileType] || isAllowedBinaryFile(fileType, name)
+}
+
+func isAllowedBinaryFile(fileType, name string) bool {
+	if fileType != filetype.OctetStream {
+		return false
+	}
+	extension := extName(name)
+	return extension != "" && allowedBinaryExtensions[strings.ToLower(extension)]
+}
+
+// appendExtension 文件名没有扩展名时，按类型补上 Tika 登记的第一个扩展名（取不到时不补）。
+func appendExtension(name, fileType string) string {
+	if extName(name) != "" {
+		return name
+	}
+	return name + filetype.Extension(fileType)
+}
+
+// generateUploadPath FileServiceImpl#generateUploadPath：`[目录/]yyyyMMdd/文件名`（日期按服务时区；基线不加时间戳后缀），
+// 同一天同名上传得到同一路径。
+func generateUploadPath(name, directory string) (string, error) {
+	if err := validateFileName(name); err != nil {
+		return "", err
+	}
+	if err := validatePath(name); err != nil {
+		return "", err
+	}
+	if !isDirectoryValid(directory) {
+		return "", exception.New(enums.FilePathInvalid)
+	}
+	name = time.Now().In(web.TimeZone()).Format("20060102") + "/" + name
+	if directory != "" {
+		name = directory + "/" + name
+	}
+	return name, nil
+}
+
+// PresignPutURL FileServiceImpl#presignPutUrl：校验路径与文件名类型后取主配置的预签名地址。DB、LOCAL（以及 FTP、SFTP）
+// 不支持预签名，按系统异常返回；S3 尚未实现。
+func (s *Service) PresignPutURL(ctx context.Context, name, directory string) (*FilePresignedURLRespVO, error) {
+	if _, err := generateUploadPath(name, directory); err != nil {
+		return nil, err
+	}
+	if _, err := validateFileType(name); err != nil {
+		return nil, err
+	}
+	if _, err := s.configs.GetMasterFileClient(ctx); err != nil {
+		return nil, err
+	}
+	return nil, errPresignNotSupported
+}
+
+// CreateFileRecord FileServiceImpl#createFile(FileCreateReqVO)：前端直传后登记文件。路径与原文件名的类型必须一致且允许
+// 上传，类型以服务端识别的为准；URL 去掉查询串与片段。不校验配置编号与大小。
+func (s *Service) CreateFileRecord(ctx context.Context, operator *int64, req *FileCreateReqVO) (int64, error) {
+	if err := validatePath(*req.Path); err != nil {
+		return 0, err
+	}
+	if err := validateFileName(*req.Name); err != nil {
+		return 0, err
+	}
+	fileType, err := validateFileType(*req.Name)
+	if err != nil {
+		return 0, err
+	}
+	pathType, err := validateFileType(getName(*req.Path))
+	if err != nil {
+		return 0, err
+	}
+	if fileType != pathType {
+		return 0, exception.New(enums.FileTypeNotAllowed)
+	}
+	url, err := removeURLQuery(*req.URL)
+	if err != nil {
+		return 0, err
+	}
+	row := &model.File{ConfigID: req.ConfigID, Name: req.Name, Path: *req.Path, URL: url, Type: &fileType, Size: req.Size}
+	if err := db.InsertRow(s.db.WithContext(ctx), model.TableFile, row, operator); err != nil {
+		return 0, err
+	}
+	return row.ID, nil
+}
+
+// GetFile FileServiceImpl#getFile：不存在时报「文件不存在」。
+func (s *Service) GetFile(ctx context.Context, id int64) (*model.File, error) {
+	return s.validateFileExists(ctx, id)
+}
+
+// GetFilePage FileMapper#selectPage：路径、类型模糊，创建时间区间，编号倒序。
+func (s *Service) GetFilePage(ctx context.Context, req *FilePageReqVO) (web.PageResult[FileRespVO], error) {
+	var rows []model.File
+	total, err := web.Paginate(func() *gorm.DB {
+		q := db.LikeIfPresent(fileQuery(ctx, s.db), "path", req.Path)
+		q = db.LikeIfPresent(q, "type", req.Type)
+		return db.BetweenIfPresent(q, "create_time", req.CreateTime[0], req.CreateTime[1])
+	}, "id DESC", req.Page, &rows)
+	if err != nil {
+		return web.PageResult[FileRespVO]{}, err
+	}
+	return web.MapPage(total, rows, fileRespOf), nil
+}
+
+// DeleteFile FileServiceImpl#deleteFile：先删存储器里的文件，再逻辑删除记录；路径不合法时拒绝，避免误删。
+func (s *Service) DeleteFile(ctx context.Context, id int64) error {
+	file, err := s.validateFileExists(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.deleteContent(ctx, *file); err != nil {
+		return err
+	}
+	_, err = db.MarkDeleted(fileQuery(ctx, s.db).Where("id = ?", id), model.TableFile)
+	return err
+}
+
+// DeleteFileList FileServiceImpl#deleteFileList：逐个删除存储器里的文件，再批量逻辑删除；不存在的编号忽略。
+func (s *Service) DeleteFileList(ctx context.Context, ids []int64) error {
+	var files []model.File
+	if err := fileQuery(ctx, s.db).Where("id IN ?", ids).Order("id").Find(&files).Error; err != nil {
+		return err
+	}
+	for _, file := range files {
+		if err := s.deleteContent(ctx, file); err != nil {
+			return err
+		}
+	}
+	_, err := db.MarkDeleted(fileQuery(ctx, s.db).Where("id IN ?", ids), model.TableFile)
+	return err
+}
+
+func (s *Service) deleteContent(ctx context.Context, file model.File) error {
+	if err := validatePath(file.Path); err != nil {
+		return err
+	}
+	if file.ConfigID == nil {
+		return errNoConfigID
+	}
+	client, err := s.configs.GetFileClient(ctx, *file.ConfigID)
+	if err != nil {
+		return err
+	}
+	return client.delete(ctx, file.Path)
+}
+
+// errNoConfigID 文件记录没有配置编号：Java 以 null 取缓存的客户端时 NPE，按系统异常。
+var errNoConfigID = errors.New("文件记录没有配置编号")
+
+// OpenFile FileServiceImpl#getFileStream：校验路径后打开该配置下的文件，不存在时返回 nil。
+func (s *Service) OpenFile(ctx context.Context, configID int64, path string) (io.ReadCloser, error) {
+	if err := validatePath(path); err != nil {
+		return nil, err
+	}
+	client, err := s.configs.GetFileClient(ctx, configID)
+	if err != nil {
+		return nil, err
+	}
+	return client.open(ctx, path)
+}
+
+// GetFileByConfigIDAndPath FileMapper#selectByConfigIdAndPath：同一路径有多条记录时取编号最大的一条。
+func (s *Service) GetFileByConfigIDAndPath(ctx context.Context, configID int64, path string) (*model.File, error) {
+	var rows []model.File
+	err := fileQuery(ctx, s.db).Where("config_id = ? AND path = ?", configID, path).Order("id DESC").Limit(1).Find(&rows).Error
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+func (s *Service) validateFileExists(ctx context.Context, id int64) (*model.File, error) {
+	var rows []model.File
+	if err := fileQuery(ctx, s.db).Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, exception.New(enums.FileNotExists)
+	}
+	return &rows[0], nil
+}

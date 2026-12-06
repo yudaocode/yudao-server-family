@@ -5,6 +5,12 @@ import (
 	"strings"
 )
 
+// ValidURL Hibernate @URL：空串通过，否则须能按 java.net.URL 解析（见 javaURLValid）。供不经 Validate 的校验使用，
+// 例如 ValidationUtils#validate 对文件存储配置的校验。
+func ValidURL(value string) bool {
+	return value == "" || javaURLValid(value)
+}
+
 // javaURLValid 判断 `new java.net.URL(spec)` 是否成功（Hibernate @URL 的 URLValidator 先这样解析，失败即不通过）。
 // 只覆盖 JDK 内置协议与 URLStreamHandler#parseURL 的出错分支，样例见 output/go/spring-probe/result-url.log：
 //   - 去掉首尾 <= U+0020 的字符与可选的 `url:` 前缀；`#` 之后是片段，不参与解析；

@@ -1,0 +1,242 @@
+// Package file 文件配置与文件，对应 Java FileConfigController、FileController、FileConfigServiceImpl、FileServiceImpl
+// 与 framework/file。
+//
+// infra_file_config、infra_file、infra_file_content 的 DO 标注 @TenantIgnore，三张表没有 tenant_id，所有租户共用。
+// 文件类型按内容与文件名识别，见子包 filetype（Tika 3.3.1 的移植）。
+package file
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/infra/enums"
+	"yudao-server-family/go/internal/infra/model"
+)
+
+// testImage FileConfigServiceImpl#testFileConfig 上传的测试图片，取自 Java
+// yudao-module-infra/src/main/resources/file/erweima.jpg（9be291b8，MIT）。
+//
+//go:embed assets/erweima.jpg
+var testImage []byte
+
+// ConfigService 文件配置服务。
+//
+// Java 用 Guava 本地缓存（10 秒刷新）保存各配置的客户端，修改、删除、切换主配置后清除对应的键；这里每次按库里的
+// 配置构造客户端，不缓存，没有多实例下最长 10 秒的延迟（go/AGENTS.md 第 13 节）。
+type ConfigService struct {
+	db *gorm.DB
+}
+
+// NewConfigService 构造文件配置服务。
+func NewConfigService(gdb *gorm.DB) *ConfigService {
+	return &ConfigService{db: gdb}
+}
+
+func configQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
+	return db.NotDeleted(gdb.WithContext(ctx).Table(model.TableFileConfig), model.TableFileConfig)
+}
+
+// CreateFileConfig FileConfigServiceImpl#createFileConfig：config 按 storage 的配置类解析并校验，新建的不是主配置。
+func (s *ConfigService) CreateFileConfig(ctx context.Context, operator *int64, req *FileConfigSaveReqVO) (int64, error) {
+	config, err := parseClientConfig(int(*req.Storage), req.Config)
+	if err != nil {
+		return 0, err
+	}
+	text, err := web.Marshal(config)
+	if err != nil {
+		return 0, err
+	}
+	row := &model.FileConfig{Name: *req.Name, Storage: int(*req.Storage), Remark: req.Remark, Master: false, Config: string(text)}
+	if err := db.InsertRow(s.db.WithContext(ctx), model.TableFileConfig, row, operator); err != nil {
+		return 0, err
+	}
+	return row.ID, nil
+}
+
+// UpdateFileConfig FileConfigServiceImpl#updateFileConfig：config 按库里原有的 storage 解析，但请求里的 storage 照样
+// 写入（与 Java 一致）；master 不改，remark 为 null 时不写。
+func (s *ConfigService) UpdateFileConfig(ctx context.Context, operator *int64, req *FileConfigSaveReqVO) error {
+	found, err := s.validateFileConfigExists(ctx, req.ID)
+	if err != nil {
+		return err
+	}
+	config, err := parseClientConfig(found.Storage, req.Config)
+	if err != nil {
+		return err
+	}
+	text, err := web.Marshal(config)
+	if err != nil {
+		return err
+	}
+	values := map[string]any{"name": *req.Name, "storage": *req.Storage, "config": string(text)}
+	db.SetIfNotNil(values, "remark", req.Remark)
+	_, err = db.Updates(configQuery(ctx, s.db).Where("id = ?", found.ID), values, operator)
+	return err
+}
+
+// UpdateFileConfigMaster FileConfigServiceImpl#updateFileConfigMaster（事务）：先把所有未删除的配置置为非主配置，
+// 再把该配置置为主配置。
+func (s *ConfigService) UpdateFileConfigMaster(ctx context.Context, operator *int64, id int64) error {
+	if _, err := s.validateFileConfigExists(ctx, &id); err != nil {
+		return err
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := db.Updates(configQuery(ctx, tx), map[string]any{"master": db.Bit(false)}, operator); err != nil {
+			return err
+		}
+		_, err := db.Updates(configQuery(ctx, tx).Where("id = ?", id), map[string]any{"master": db.Bit(true)}, operator)
+		return err
+	})
+}
+
+// DeleteFileConfig FileConfigServiceImpl#deleteFileConfig：主配置不允许删除。
+func (s *ConfigService) DeleteFileConfig(ctx context.Context, id int64) error {
+	found, err := s.validateFileConfigExists(ctx, &id)
+	if err != nil {
+		return err
+	}
+	if found.Master {
+		return exception.New(enums.FileConfigDeleteFailMaster)
+	}
+	_, err = db.MarkDeleted(configQuery(ctx, s.db).Where("id = ?", id), model.TableFileConfig)
+	return err
+}
+
+// DeleteFileConfigList FileConfigServiceImpl#deleteFileConfigList：任一为主配置时整体拒绝；不存在的编号忽略。
+func (s *ConfigService) DeleteFileConfigList(ctx context.Context, ids []int64) error {
+	var rows []model.FileConfig
+	if err := findConfigs(configQuery(ctx, s.db).Where("id IN ?", ids).Order("id"), &rows); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Master {
+			return exception.New(enums.FileConfigDeleteFailMaster)
+		}
+	}
+	_, err := db.MarkDeleted(configQuery(ctx, s.db).Where("id IN ?", ids), model.TableFileConfig)
+	return err
+}
+
+// GetFileConfig FileConfigMapper#selectById，不存在返回 nil。
+func (s *ConfigService) GetFileConfig(ctx context.Context, id int64) (*model.FileConfig, error) {
+	var rows []model.FileConfig
+	if err := findConfigs(configQuery(ctx, s.db).Where("id = ?", id).Limit(1), &rows); err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+// findConfigs 查询文件配置：Java 读出每一行时由 FileClientConfigTypeHandler 解析 config，解析失败时整个查询报错
+// （按系统异常），这里同样逐行检查。
+func findConfigs(query *gorm.DB, rows *[]model.FileConfig) error {
+	if err := query.Find(rows).Error; err != nil {
+		return err
+	}
+	for _, row := range *rows {
+		if _, err := parseStoredConfig(row.Config); err != nil {
+			return fmt.Errorf("文件配置 %d: %w", row.ID, err)
+		}
+	}
+	return nil
+}
+
+// GetFileConfigPage FileConfigMapper#selectPage：名称模糊、存储器精确、创建时间区间，编号倒序。
+func (s *ConfigService) GetFileConfigPage(ctx context.Context, req *FileConfigPageReqVO) (web.PageResult[FileConfigRespVO], error) {
+	var rows []model.FileConfig
+	total, err := web.Paginate(func() *gorm.DB {
+		q := db.LikeIfPresent(configQuery(ctx, s.db), "name", req.Name)
+		q = db.EqIfPresent(q, "storage", req.Storage)
+		return db.BetweenIfPresent(q, "create_time", req.CreateTime[0], req.CreateTime[1])
+	}, "id DESC", req.Page, &rows)
+	if err != nil {
+		return web.PageResult[FileConfigRespVO]{}, err
+	}
+	list := make([]FileConfigRespVO, 0, len(rows))
+	for _, row := range rows {
+		resp, err := configRespOf(row)
+		if err != nil {
+			return web.PageResult[FileConfigRespVO]{}, err
+		}
+		list = append(list, resp)
+	}
+	return web.PageResult[FileConfigRespVO]{List: list, Total: web.Long(total)}, nil
+}
+
+// TestFileConfig FileConfigServiceImpl#testFileConfig：用该配置上传一张测试图片到 `public/{UUID}.jpg`，返回 URL；
+// 不写 infra_file、不校验类型（DB 存储器会写一行 infra_file_content）。
+func (s *ConfigService) TestFileConfig(ctx context.Context, operator *int64, id int64) (string, error) {
+	if _, err := s.validateFileConfigExists(ctx, &id); err != nil {
+		return "", err
+	}
+	client, err := s.GetFileClient(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	path := "public/" + strings.ReplaceAll(uuid.NewString(), "-", "") + ".jpg"
+	return client.upload(ctx, bytes.NewReader(testImage), path, "image/jpeg", operator)
+}
+
+// GetFileClient FileConfigServiceImpl#getFileClient：配置不存在时 Java 的缓存加载得到 null（Guava 抛
+// InvalidCacheLoadException），按系统异常返回。
+func (s *ConfigService) GetFileClient(ctx context.Context, id int64) (fileClient, error) {
+	found, err := s.GetFileConfig(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if found == nil {
+		return nil, fmt.Errorf("文件配置 %d 不存在，无法取得客户端", id)
+	}
+	return s.clientOf(*found)
+}
+
+// GetMasterFileClient FileConfigServiceImpl#getMasterFileClient：FileConfigMapper#selectByMaster 是 selectOne，
+// 没有主配置或有多个主配置时按系统异常返回。
+func (s *ConfigService) GetMasterFileClient(ctx context.Context) (fileClient, error) {
+	var rows []model.FileConfig
+	if err := findConfigs(configQuery(ctx, s.db).Where("master = ?", db.Bit(true)).Order("id").Limit(2), &rows); err != nil {
+		return nil, err
+	}
+	switch len(rows) {
+	case 0:
+		return nil, fmt.Errorf("没有主文件配置")
+	case 1:
+		return s.clientOf(rows[0])
+	default:
+		return nil, fmt.Errorf("有多个主文件配置")
+	}
+}
+
+func (s *ConfigService) clientOf(row model.FileConfig) (fileClient, error) {
+	config, err := parseStoredConfig(row.Config)
+	if err != nil {
+		return nil, fmt.Errorf("文件配置 %d: %w", row.ID, err)
+	}
+	// Java 按库里的 storage 选客户端、按 @class 解析配置，两者不一致时构造客户端失败
+	if config.Storage() != row.Storage {
+		return nil, fmt.Errorf("文件配置 %d 的存储器 %d 与配置类型不一致", row.ID, row.Storage)
+	}
+	return newFileClient(s.db, row.ID, config)
+}
+
+func (s *ConfigService) validateFileConfigExists(ctx context.Context, id *int64) (*model.FileConfig, error) {
+	if id == nil {
+		return nil, exception.New(enums.FileConfigNotExists)
+	}
+	found, err := s.GetFileConfig(ctx, *id)
+	if err != nil {
+		return nil, err
+	}
+	if found == nil {
+		return nil, exception.New(enums.FileConfigNotExists)
+	}
+	return found, nil
+}

@@ -359,6 +359,11 @@ func decodeCharset(data []byte, charset string) (string, bool) {
 	return "", false
 }
 
+// JavaUTF8 `new String(bytes, UTF_8)`，见 javaUTF8。
+func JavaUTF8(data []byte) string {
+	return javaUTF8(data)
+}
+
 // javaUTF8 按 Java UTF-8 解码器的替换方式解码：非法序列的「最大有效前缀」（至少 1 个字节）替换为一个 U+FFFD，
 // 例如截断的 E4 B8 得到一个 U+FFFD（Go 的 DecodeRune 会逐字节替换成两个）。
 func javaUTF8(data []byte) string {

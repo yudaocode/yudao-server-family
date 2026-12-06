@@ -5,6 +5,8 @@
 //
 // 忽略租户的表（Java 标注 @TenantIgnore 的实体，查询不加租户条件）：
 //   - infra_config：ConfigDO 标注 @TenantIgnore，表没有 tenant_id 列。
+//   - infra_file_config、infra_file、infra_file_content：FileConfigDO、FileDO、FileContentDO 标注 @TenantIgnore，
+//     三张表都没有 tenant_id 列，所有租户共用同一套文件配置与文件。
 //
 // 按租户的表（实体继承 BaseDO、没有 @TenantIgnore，MyBatis 租户插件照常追加 tenant_id）：
 //   - infra_api_access_log、infra_api_error_log。
@@ -21,7 +23,43 @@ const (
 	TableConfig       = "infra_config" // 无 tenant_id
 	TableAPIAccessLog = "infra_api_access_log"
 	TableAPIErrorLog  = "infra_api_error_log"
+	TableFileConfig   = "infra_file_config"  // 无 tenant_id
+	TableFile         = "infra_file"         // 无 tenant_id
+	TableFileContent  = "infra_file_content" // 无 tenant_id
 )
+
+// FileConfig infra_file_config，对应 Java FileConfigDO（@TenantIgnore）。Config 是带 `@class` 的 JSON 文本。
+type FileConfig struct {
+	ID      int64   `gorm:"column:id;primaryKey"`
+	Name    string  `gorm:"column:name"`
+	Storage int     `gorm:"column:storage"`
+	Remark  *string `gorm:"column:remark"`
+	Master  db.Bit  `gorm:"column:master"`
+	Config  string  `gorm:"column:config"`
+	Audit
+}
+
+// File infra_file，对应 Java FileDO（@TenantIgnore）。size 列是 int NOT NULL、没有默认值，Size 为 nil 时不写，
+// 由数据库报错（与 Java 一致）。
+type File struct {
+	ID       int64   `gorm:"column:id;primaryKey"`
+	ConfigID *int64  `gorm:"column:config_id"`
+	Name     *string `gorm:"column:name"`
+	Path     string  `gorm:"column:path"`
+	URL      string  `gorm:"column:url"`
+	Type     *string `gorm:"column:type"`
+	Size     *int64  `gorm:"column:size"`
+	Audit
+}
+
+// FileContent infra_file_content，对应 Java FileContentDO（@TenantIgnore），DB 存储器的文件内容。
+type FileContent struct {
+	ID       int64  `gorm:"column:id;primaryKey"`
+	ConfigID int64  `gorm:"column:config_id"`
+	Path     string `gorm:"column:path"`
+	Content  []byte `gorm:"column:content"`
+	Audit
+}
 
 // Audit 审计字段，对应 Java BaseDO（creator、create_time、updater、update_time）。
 type Audit struct {
@@ -110,5 +148,8 @@ func RequiredColumns() map[string][]string {
 			"request_params", "user_ip", "user_agent", "exception_time", "exception_name", "exception_message",
 			"exception_root_cause_message", "exception_stack_trace", "exception_class_name", "exception_file_name",
 			"exception_method_name", "exception_line_number", "process_status", "process_time", "process_user_id", "tenant_id"),
+		TableFileConfig:  with("id", "name", "storage", "remark", "master", "config"),
+		TableFile:        with("id", "config_id", "name", "path", "url", "type", "size"),
+		TableFileContent: with("id", "config_id", "path", "content"),
 	}
 }

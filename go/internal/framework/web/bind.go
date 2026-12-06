@@ -461,6 +461,16 @@ func javaTrim(text string) string {
 	return strings.TrimFunc(text, func(r rune) bool { return r <= ' ' })
 }
 
+// ParseJavaInt Java Integer.parseInt（bits 为 32）/ Long.parseLong（bits 为 64），规则见 parseJavaInt。
+func ParseJavaInt(text string, bits int) (int64, bool) {
+	return parseJavaInt(text, bits)
+}
+
+// JavaDigit Character.digit(char, 10)，见 javaDigit。
+func JavaDigit(r rune) (int, bool) {
+	return javaDigit(r)
+}
+
 // parseJavaInt Java Integer.parseInt / Long.parseLong（Jackson 字符串转整数最终走到这里）：可带一个正负号，
 // 数字可以是 BMP 内任意 Unicode 十进制数字（Character.digit 按 char 判断，增补平面的数字不认），超出范围失败。
 func parseJavaInt(text string, bits int) (int64, bool) {

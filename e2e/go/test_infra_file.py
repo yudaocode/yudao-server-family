@@ -1,0 +1,427 @@
+"""Infra 文件配置与文件的 HTTP E2E（主实例），只验收数据库（DB）与本地磁盘（LOCAL）两种存储：配置的增删改查、
+`@class` 序列化、主配置切换与删除保护、存储配置校验、测试上传；文件上传的类型白名单、按摘要命名与补扩展名、
+目录校验、下载的响应头（inline / attachment / CSP sandbox / nosniff）、404 空响应体、路径校验、`+` 字面保留、
+前端直传登记（类型一致、去掉 URL 查询串）、查询与删除（同时删除存储里的内容），以及两张表忽略租户。
+S3 / FTP / SFTP 只有配置的增删改查，文件读写在首版按系统异常返回，这里只断言这一点，不作为这些存储的验收。
+
+断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
+- FileConfigController、FileConfigServiceImpl（创建 master=false；updateFileConfigMaster 先全部置否再置是；
+  删除与批量删除拒绝主配置；testFileConfig 上传 public/{uuid}.jpg；getMasterFileClient 为 selectOne）
+- FileClientConfig 各实现的校验文案（DBFileClientConfig、LocalFileClientConfig、S3FileClientConfig）
+- FileController（upload 只需登录；`/{configId}/get/**` 免登录、忽略租户，文件不存在 HTTP 404）
+- FileServiceImpl（validateFileName、validateContentType、appendExtension、generateUploadPath、createFile 登记时
+  name 与 path 的类型须一致、removeUrlQuery；deleteFile 先删存储再删记录）、FileTypeUtils#writeAttachment
+- 类型识别与下载响应头的期望值取自 Java 探针（go/internal/infra/file/testdata/upload_probe.tsv.gz 的同类样本）
+- FileConfigDO、FileDO 标注 @TenantIgnore；infra ErrorCodeConstants 的业务码与文案
+"""
+
+import hashlib
+import os
+import re
+import secrets
+import shutil
+import tempfile
+import unittest
+import urllib.parse
+
+from e2e_support import create_tenant, env, request, run_sql
+from test_auth_login import UNAUTHORIZED, bearer
+from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, root_token, tag
+
+SYSTEM_ERROR = error(500, "系统异常")
+FILE_NOT_EXISTS = error(1_001_003_001, "文件不存在")
+FILE_IS_EMPTY = error(1_001_003_002, "文件为空")
+FILE_PATH_INVALID = error(1_001_003_003, "文件路径不正确")
+FILE_TYPE_NOT_ALLOWED = error(1_001_003_004, "不支持的文件类型")
+CONFIG_NOT_EXISTS = error(1_001_006_000, "文件配置不存在")
+CONFIG_DELETE_MASTER = error(1_001_006_001, "该文件配置不允许删除，原因：它是主配置，删除会导致无法上传文件")
+
+CLASS_PREFIX = "cn.iocoder.yudao.module.infra.framework.file.core.client."
+DB_CLASS = CLASS_PREFIX + "db.DBFileClientConfig"
+LOCAL_CLASS = CLASS_PREFIX + "local.LocalFileClientConfig"
+S3_SEED_ID = 22  # 初始化脚本里的七牛示例配置（S3），也是初始主配置
+
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d494844520000000100000001080200000090775"
+                    "3de0000000049454e44ae426082")
+TEXT = b"Hello world\nsecond line\n"
+SVG = (b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+       b'<rect width="10" height="10"/></svg>')
+HTML = b"<!DOCTYPE html>\n<html><head><title>t</title></head><body>hi</body></html>"
+ALL_BYTES = bytes(range(256))
+
+_STATE = {}
+
+
+def multipart(parts):
+    """parts 为 (名称, 文件名或 None, 字节或字符串)；返回 (Content-Type, 字节)。"""
+    boundary = "e2e" + secrets.token_hex(8)
+    chunks = []
+    for name, filename, value in parts:
+        disposition = f'form-data; name="{name}"'
+        if filename is not None:
+            disposition += f'; filename="{filename}"'
+        chunks.append(f"--{boundary}\r\nContent-Disposition: {disposition}\r\n\r\n".encode("utf-8"))
+        chunks.append(value if isinstance(value, bytes) else value.encode("utf-8"))
+        chunks.append(b"\r\n")
+    chunks.append(f"--{boundary}--\r\n".encode())
+    return "multipart/form-data; boundary=" + boundary, b"".join(chunks)
+
+
+def unique_dir():
+    return "e2e/" + tag()
+
+
+def upload(filename, content, directory=None, token=None, tenant_id=None):
+    """上传；同一天同名文件的路径相同（与 Java 一致），用例默认用随机目录隔离。"""
+    parts = [("file", filename, content)] if filename is not None else []
+    if directory is not None:
+        parts.append(("directory", None, directory))
+    content_type, data = multipart(parts or [("other", None, "x")])
+    headers = {**bearer(token or _STATE["token"], tenant_id), "Content-Type": content_type}
+    return request("POST", "/admin-api/infra/file/upload", headers=headers, data=data)
+
+
+def download(path_or_url):
+    """匿名、不带租户头下载；返回 (状态, 响应头, 字节)。"""
+    base = env("E2E_BASE_URL")
+    path = path_or_url[len(base):] if path_or_url.startswith(base) else path_or_url
+    return request("GET", path, raw=True)
+
+
+def config_call(method, endpoint, payload=None, **query):
+    return api(method, "/infra/file-config" + endpoint, payload, query=query or None)
+
+
+def file_call(method, endpoint, payload=None, **query):
+    return api(method, "/infra/file" + endpoint, payload, query=query or None)
+
+
+def master_ids():
+    return [int(row[0]) for row in run_sql(
+        "SELECT id FROM infra_file_config WHERE master = b'1' AND deleted = b'0' ORDER BY id;")]
+
+
+def create_config(name, storage, config, remark=None):
+    created = config_call("POST", "/create", {"name": name, "storage": storage, "config": config, "remark": remark})
+    assert created["code"] == 0, created
+    return created["data"]
+
+
+def file_rows(url):
+    """按 URL 查文件记录，返回 [(编号, 配置编号, 名称, 路径, 类型, 大小)]。"""
+    return [(int(r[0]), int(r[1]), r[2], r[3], r[4], int(r[5])) for r in run_sql(
+        "SELECT id, config_id, name, path, type, size FROM infra_file "
+        f"WHERE url = '{url.replace(chr(39), chr(39) * 2)}' AND deleted = b'0' ORDER BY id;")]
+
+
+def setUpModule():
+    base = env("E2E_BASE_URL")
+    _STATE["token"] = root_token()
+    _STATE["original_master"] = master_ids()
+    _STATE["base_path"] = tempfile.mkdtemp(prefix="yudao-go-e2e-file-")
+    _STATE["db"] = create_config("e2e 数据库 " + tag(), 1, {"domain": base}, remark="e2e")
+    _STATE["local"] = create_config("e2e 本地 " + tag(), 10, {"basePath": _STATE["base_path"], "domain": base})
+    assert config_call("PUT", "/update-master", id=_STATE["db"]) == ok(True)
+
+
+def tearDownModule():
+    for master in _STATE.get("original_master", [])[:1]:
+        config_call("PUT", "/update-master", id=master)
+    shutil.rmtree(_STATE.get("base_path", ""), ignore_errors=True)
+
+
+def use_master(config_id):
+    assert config_call("PUT", "/update-master", id=config_id) == ok(True)
+
+
+class FileConfigTest(unittest.TestCase):
+    maxDiff = None
+
+    def test_get_serializes_class_and_fields_in_order(self):
+        base = env("E2E_BASE_URL")
+        got = config_call("GET", "/get", id=_STATE["db"])["data"]
+        self.assertEqual({k: v for k, v in got.items() if k not in ("createTime", "name")}, {
+            "id": _STATE["db"], "storage": 1, "master": True, "remark": "e2e",
+            "config": {"@class": DB_CLASS, "domain": base}})
+        self.assertIsInstance(got["createTime"], int)
+        local = config_call("GET", "/get", id=_STATE["local"])["data"]["config"]
+        self.assertEqual(list(local.items()),
+                         [("@class", LOCAL_CLASS), ("basePath", _STATE["base_path"]), ("domain", base)])
+        # 库里直接存的 JSON 原样按 @class 解析；不存在返回 null
+        self.assertEqual(config_call("GET", "/get", id=999_999_999), ok(None))
+
+    def test_validation(self):
+        self.assertEqual(config_call("POST", "/create", {"storage": 1, "config": {"domain": "http://a"}}),
+                         invalid("配置名不能为空"))
+        self.assertEqual(config_call("POST", "/create", {"name": "x", "config": {"domain": "http://a"}}),
+                         invalid("存储器不能为空"))
+        self.assertEqual(config_call("POST", "/create", {"name": "x", "storage": 1}), invalid("存储配置不能为空"))
+        self.assertEqual(config_call("POST", "/create", {"name": "x", "storage": 1, "config": {}}),
+                         invalid("domain 不能为空"))
+        self.assertEqual(config_call("POST", "/create", {"name": "x", "storage": 1, "config": {"domain": "a b"}}),
+                         invalid("domain 必须是 URL 格式"))
+        self.assertEqual(config_call("POST", "/create", {"name": "x", "storage": 10,
+                                                         "config": {"domain": "http://a"}}),
+                         invalid("基础路径不能为空"))
+        # 未知存储器：FileStorageEnum#getByStorage 为 null 后空指针
+        self.assertEqual(config_call("POST", "/create", {"name": "x", "storage": 99, "config": {"domain": "http://a"}}),
+                         SYSTEM_ERROR)
+        self.assertEqual(config_call("PUT", "/update", {"id": 999_999_999, "name": "x", "storage": 1,
+                                                        "config": {"domain": "http://a"}}), CONFIG_NOT_EXISTS)
+
+    def test_update_page_and_delete(self):
+        name = "e2e 配置 " + tag()
+        config_id = create_config(name, 1, {"domain": "http://a.example", "ignored": 1}, remark="r1")
+        got = config_call("GET", "/get", id=config_id)["data"]
+        self.assertEqual((got["master"], got["remark"], got["config"]),
+                         (False, "r1", {"@class": DB_CLASS, "domain": "http://a.example"}))
+        # remark 为 null 不写
+        self.assertEqual(config_call("PUT", "/update", {"id": config_id, "name": name + "改", "storage": 1,
+                                                        "config": {"domain": "http://b.example"}}), ok(True))
+        got = config_call("GET", "/get", id=config_id)["data"]
+        self.assertEqual((got["name"], got["remark"], got["config"]["domain"]), (name + "改", "r1", "http://b.example"))
+
+        page = config_call("GET", "/page", pageNo=1, pageSize=10, name=name, storage=1)["data"]
+        self.assertEqual((page["total"], [item["id"] for item in page["list"]]), (1, [config_id]))
+        self.assertEqual(config_call("GET", "/page", pageNo=1, pageSize=10, name=name, storage=10)["data"],
+                         {"list": [], "total": 0})
+
+        self.assertEqual(config_call("DELETE", "/delete", id=_STATE["db"]), CONFIG_DELETE_MASTER)
+        self.assertEqual(config_call("DELETE", "/delete-list", ids=f"{config_id},{_STATE['db']}"),
+                         CONFIG_DELETE_MASTER)
+        self.assertEqual(config_call("GET", "/get", id=config_id)["data"]["id"], config_id)
+        self.assertEqual(config_call("DELETE", "/delete", id=config_id), ok(True))
+        self.assertEqual(config_call("DELETE", "/delete", id=config_id), CONFIG_NOT_EXISTS)
+        other = create_config(name + "2", 1, {"domain": "http://a.example"})
+        self.assertEqual(config_call("DELETE", "/delete-list", ids=f"{other},999999999"), ok(True))
+        self.assertEqual(config_call("GET", "/get", id=other), ok(None))
+        self.assertEqual(config_call("DELETE", "/delete-list", ids=""), SYSTEM_ERROR)
+
+    def test_update_master_is_exclusive(self):
+        try:
+            self.assertEqual(config_call("PUT", "/update-master", id=999_999_999), CONFIG_NOT_EXISTS)
+            use_master(_STATE["local"])
+            self.assertEqual(master_ids(), [_STATE["local"]])
+            self.assertEqual(config_call("GET", "/get", id=_STATE["db"])["data"]["master"], False)
+            # 主配置不唯一时（直接写库），上传按 selectOne 多行报系统异常
+            run_sql(f"UPDATE infra_file_config SET master = b'1' WHERE id = {_STATE['db']};")
+            self.assertEqual(upload("a.txt", TEXT), SYSTEM_ERROR)
+        finally:
+            use_master(_STATE["db"])
+        self.assertEqual(master_ids(), [_STATE["db"]])
+
+    def test_test_upload(self):
+        base = env("E2E_BASE_URL")
+        for config_id in (_STATE["db"], _STATE["local"]):
+            url = config_call("GET", "/test", id=config_id)["data"]
+            prefix = f"{base}/admin-api/infra/file/{config_id}/get/public/"
+            self.assertRegex(url, "^" + re.escape(prefix) + "[0-9a-f]{32}\\.jpg$")
+            status, headers, content = download(url)
+            self.assertEqual((status, headers["Content-Type"], content[:2]), (200, "image/jpeg", b"\xff\xd8"))
+            filename = url[len(prefix):]
+            self.assertEqual(headers["Content-Disposition"],
+                             f"inline;filename=\"{filename}\";filename*=UTF-8''{filename}")
+        self.assertTrue(os.listdir(os.path.join(_STATE["base_path"], "public")))
+        # S3 首版没有客户端：测试上传按系统异常
+        self.assertEqual(config_call("GET", "/test", id=S3_SEED_ID), SYSTEM_ERROR)
+        self.assertEqual(config_call("GET", "/test", id=999_999_999), CONFIG_NOT_EXISTS)
+
+    def test_permission_and_tenant_ignore(self):
+        tenant_id = create_tenant("e2e 文件租户 " + tag())
+        _, _, username, password = granted_user(tenant_id, ["infra:file-config:query"])
+        token = login_token(tenant_id, username, password)
+        got = api("GET", "/infra/file-config/get", token=token, tenant_id=tenant_id, query={"id": _STATE["db"]})
+        self.assertEqual(got["data"]["id"], _STATE["db"])
+        self.assertEqual(api("DELETE", "/infra/file-config/delete", token=token, tenant_id=tenant_id,
+                             query={"id": _STATE["db"]}), FORBIDDEN)
+        self.assertEqual(request("GET", f"/admin-api/infra/file-config/get?id={_STATE['db']}"), UNAUTHORIZED)
+
+
+class FileUploadTest(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        use_master(_STATE["db"])
+
+    def assert_upload(self, filename, content, stored_name, directory=None):
+        base = env("E2E_BASE_URL")
+        directory = directory or unique_dir()
+        result = upload(filename, content, directory)
+        self.assertEqual(result["code"], 0, result)
+        url = result["data"]
+        prefix = f"{base}/admin-api/infra/file/{_STATE['db']}/get/{directory}/"
+        encoded = urllib.parse.quote(stored_name, safe="+")
+        self.assertRegex(url, "^" + re.escape(prefix) + r"\d{8}/" + re.escape(encoded) + "$")
+        rows = file_rows(url)
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual((rows[0][1], rows[0][2], rows[0][5]), (_STATE["db"], stored_name, len(content)))
+        self.assertEqual(rows[0][3], url[len(f"{base}/admin-api/infra/file/{_STATE['db']}/get/"):]
+                         .replace(encoded, stored_name))
+        return url, rows[0]
+
+    def assert_download(self, url, content, content_type, disposition, sandbox=False):
+        status, headers, body = download(url)
+        self.assertEqual((status, body), (200, content))
+        self.assertEqual((headers["Content-Type"], headers["Content-Disposition"], headers["X-Content-Type-Options"],
+                          headers.get("Content-Security-Policy")),
+                         (content_type, disposition, "nosniff", "sandbox" if sandbox else None))
+
+    def test_image_inline_and_directory(self):
+        directory = unique_dir()
+        url, row = self.assert_upload("a.png", PNG, "a.png", directory)
+        self.assertEqual(row[4], "image/png")
+        self.assert_download(url, PNG, "image/png", "inline;filename=\"a.png\";filename*=UTF-8''a.png")
+        page = file_call("GET", "/page", pageNo=1, pageSize=10, path=directory, type="png")["data"]
+        # 文件编号超出 JS 安全整数范围，按 Java JsonUtils 输出为字符串
+        self.assertEqual([item["id"] for item in page["list"]], [str(row[0])])
+        got = file_call("GET", "/get", id=row[0])["data"]
+        self.assertEqual({k: v for k, v in got.items() if k != "createTime"}, {
+            "id": str(row[0]), "configId": _STATE["db"], "path": row[3], "name": "a.png", "url": url,
+            "type": "image/png", "size": len(PNG)})
+
+    def test_type_detection_and_naming(self):
+        # 无扩展名按识别结果补扩展名；文件名为空按内容 SHA-256 命名
+        self.assert_upload("a", PNG, "a.png")
+        self.assert_upload("", TEXT, hashlib.sha256(TEXT).hexdigest() + ".txt")
+        # 内容是 PNG、名为 a.txt：类型取 image/png，下载按图片 inline
+        url, row = self.assert_upload("a.txt", PNG, "a.txt")
+        self.assertEqual(row[4], "image/png")
+        self.assert_download(url, PNG, "image/png", "inline;filename=\"a.txt\";filename*=UTF-8''a.txt")
+        # 中文文件名：退化文件名逐字符换成 _，filename* 按 UTF-8 编码
+        url, _ = self.assert_upload("中文.png", PNG, "中文.png")
+        self.assert_download(url, PNG, "image/png",
+                             "inline;filename=\"__.png\";filename*=UTF-8''%E4%B8%AD%E6%96%87.png")
+        # `+` 在 URL 路径里保持字面，下载时也不当作空格
+        url, _ = self.assert_upload("a+b.txt", TEXT, "a+b.txt")
+        self.assertIn("/a+b.txt", url)
+        self.assert_download(url, TEXT, "text/plain", "attachment;filename=\"a+b.txt\";filename*=UTF-8''a+b.txt")
+        # .bin 允许任意二进制
+        self.assert_upload("a.bin", ALL_BYTES, "a.bin")
+
+    def test_same_path_serves_latest_content(self):
+        # 同一天同目录同名：路径相同，记录各一条，下载取存储里最新的内容、文件名取最新的记录
+        directory = unique_dir()
+        first = upload("a.txt", TEXT, directory)["data"]
+        second = upload("a.txt", HTML, directory)["data"]
+        self.assertEqual(first, second)
+        self.assertEqual([row[4] for row in file_rows(first)], ["text/plain", "text/html"])
+        self.assertEqual(download(first)[2], HTML)
+
+    def test_scriptable_types_are_sandboxed(self):
+        url, _ = self.assert_upload("a.svg", SVG, "a.svg")
+        self.assert_download(url, SVG, "image/svg+xml", "attachment;filename=\"a.svg\";filename*=UTF-8''a.svg",
+                             sandbox=True)
+        url, row = self.assert_upload("a.txt", HTML, "a.txt")
+        self.assertEqual(row[4], "text/html")
+        self.assert_download(url, HTML, "text/html", "attachment;filename=\"a.txt\";filename*=UTF-8''a.txt",
+                             sandbox=True)
+
+    def test_rejections(self):
+        self.assertEqual(upload("a.png", TEXT), FILE_TYPE_NOT_ALLOWED)  # 图片扩展名须与内容一致
+        self.assertEqual(upload("a.exe", ALL_BYTES), FILE_TYPE_NOT_ALLOWED)
+        self.assertEqual(upload("a", ALL_BYTES), FILE_TYPE_NOT_ALLOWED)  # 无扩展名的 octet-stream
+        self.assertEqual(upload("a.svg", HTML), FILE_TYPE_NOT_ALLOWED)
+        self.assertEqual(upload("a.txt", b""), FILE_IS_EMPTY)
+        self.assertEqual(upload(None, b""), invalid("文件附件不能为空"))
+        self.assertEqual(upload("a.txt", TEXT, directory="../x"), invalid("文件目录不正确"))
+        self.assertEqual(upload("a.txt", TEXT, directory="/x"), invalid("文件目录不正确"))
+        self.assertEqual(request("POST", "/admin-api/infra/file/upload"), UNAUTHORIZED)
+
+    def test_download_errors(self):
+        db = _STATE["db"]
+        status, _, body = download(f"/admin-api/infra/file/{db}/get/e2e/none-{tag()}.png")
+        self.assertEqual((status, body), (404, b""))
+        self.assertEqual(request("GET", f"/admin-api/infra/file/{db}/get/C:/x.png"), FILE_PATH_INVALID)
+        self.assertEqual(request("GET", f"/admin-api/infra/file/999999999/get/a.png"), SYSTEM_ERROR)
+        # S3 首版没有客户端：读取按系统异常
+        self.assertEqual(request("GET", f"/admin-api/infra/file/{S3_SEED_ID}/get/a.png"), SYSTEM_ERROR)
+
+    def test_presigned_url_not_supported(self):
+        self.assertEqual(file_call("GET", "/presigned-url", name="a.png"), SYSTEM_ERROR)
+        self.assertEqual(file_call("GET", "/presigned-url"), error(400, "请求参数缺失:name"))
+        self.assertEqual(file_call("GET", "/presigned-url", name="a.exe"), FILE_TYPE_NOT_ALLOWED)
+        self.assertEqual(file_call("GET", "/presigned-url", name="a.png", directory="../x"), FILE_PATH_INVALID)
+
+
+class FileRecordTest(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        use_master(_STATE["db"])
+
+    def record(self, **overrides):
+        body = {"configId": _STATE["db"], "path": f"e2e/rec-{tag()}/a.png", "name": "a.png",
+                "url": "http://cdn.example/x/a.png", "type": "text/plain", "size": 3, **overrides}
+        return file_call("POST", "/create", body)
+
+    def test_create_record(self):
+        created = self.record(url="http://user:pw@cdn.example/x/中文.png?sig=1#frag")
+        self.assertEqual(created["code"], 0, created)
+        got = file_call("GET", "/get", id=created["data"])["data"]
+        # 类型按文件名识别（覆盖请求里的 type）；URL 去掉用户信息、查询串与锚点，路径重新编码
+        self.assertEqual((got["type"], got["url"], got["size"]),
+                         ("image/png", "http://cdn.example/x/%E4%B8%AD%E6%96%87.png", 3))
+        self.assertEqual(self.record(path="e2e/a.txt"), FILE_TYPE_NOT_ALLOWED)
+        self.assertEqual(self.record(name="a.exe", path="e2e/a.exe"), FILE_TYPE_NOT_ALLOWED)
+        self.assertEqual(self.record(path="../a.png"), FILE_PATH_INVALID)
+        self.assertEqual(self.record(name="x/a.png"), FILE_PATH_INVALID)
+        self.assertEqual(self.record(configId=None), invalid("文件配置编号不能为空"))
+        self.assertEqual(self.record(url=None), invalid("文件 URL不能为空"))
+        self.assertEqual(file_call("GET", "/get", id=999_999_999), FILE_NOT_EXISTS)
+
+    def test_delete_removes_content(self):
+        url = upload("a.txt", TEXT, unique_dir())["data"]
+        file_id = file_rows(url)[0][0]
+        self.assertEqual(download(url)[0], 200)
+        self.assertEqual(file_call("DELETE", "/delete", id=file_id), ok(True))
+        self.assertEqual(download(url)[:3:2], (404, b""))
+        self.assertEqual(file_call("DELETE", "/delete", id=file_id), FILE_NOT_EXISTS)
+
+        first, second = upload("a.txt", TEXT, unique_dir())["data"], upload("b.txt", TEXT, unique_dir())["data"]
+        ids = [file_rows(first)[0][0], file_rows(second)[0][0]]
+        self.assertEqual(file_call("DELETE", "/delete-list", ids=f"{ids[0]},{ids[1]},999999999"), ok(True))
+        self.assertEqual((download(first)[0], download(second)[0]), (404, 404))
+        self.assertEqual(file_call("DELETE", "/delete-list", ids=""), SYSTEM_ERROR)
+
+        # 配置是 S3 的记录：删除时取不到客户端，按系统异常，记录保留
+        s3_record = self.record(configId=S3_SEED_ID)["data"]
+        self.assertEqual(file_call("DELETE", "/delete", id=s3_record), SYSTEM_ERROR)
+        self.assertEqual(file_call("GET", "/get", id=s3_record)["data"]["id"], s3_record)
+
+    def test_local_storage(self):
+        try:
+            use_master(_STATE["local"])
+            directory = unique_dir()
+            url = upload("a.png", PNG, directory)["data"]
+            row = file_rows(url)[0]
+            self.assertEqual(row[1], _STATE["local"])
+            on_disk = os.path.join(_STATE["base_path"], row[3])
+            with open(on_disk, "rb") as stored:
+                self.assertEqual(stored.read(), PNG)
+            status, headers, body = download(url)
+            self.assertEqual((status, body, headers["Content-Type"]), (200, PNG, "image/png"))
+            # 目录本身不是文件：404
+            self.assertEqual(download(f"/admin-api/infra/file/{_STATE['local']}/get/{directory}")[0], 404)
+            self.assertEqual(file_call("DELETE", "/delete", id=row[0]), ok(True))
+            self.assertFalse(os.path.exists(on_disk))
+            self.assertEqual(download(url)[0], 404)
+        finally:
+            use_master(_STATE["db"])
+
+    def test_permission_and_tenant_ignore(self):
+        tenant_id = create_tenant("e2e 文件租户 " + tag())
+        _, _, username, password = granted_user(tenant_id, [])
+        token = login_token(tenant_id, username, password)
+        # 上传只需登录；记录不分租户，根租户能查到，下载不需要租户头
+        url = upload("a.txt", TEXT, unique_dir(), token=token, tenant_id=tenant_id)["data"]
+        file_id = file_rows(url)[0][0]
+        self.assertEqual(file_call("GET", "/get", id=file_id)["data"]["url"], url)
+        self.assertEqual(download(url)[0], 200)
+        self.assertEqual(api("GET", "/infra/file/get", token=token, tenant_id=tenant_id, query={"id": file_id}),
+                         FORBIDDEN)
+        self.assertEqual(api("DELETE", "/infra/file/delete", token=token, tenant_id=tenant_id,
+                             query={"id": file_id}), FORBIDDEN)
+
+
+if __name__ == "__main__":
+    unittest.main()

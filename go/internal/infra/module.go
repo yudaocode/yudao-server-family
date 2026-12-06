@@ -9,6 +9,7 @@ import (
 	"yudao-server-family/go/internal/framework/apilog"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/config"
+	"yudao-server-family/go/internal/infra/file"
 	"yudao-server-family/go/internal/infra/logger"
 	"yudao-server-family/go/internal/infra/model"
 )
@@ -23,11 +24,14 @@ type Module struct {
 func New(gdb *gorm.DB) *Module {
 	configs := config.NewService(gdb)
 	logs := logger.NewService(gdb)
+	fileConfigs := file.NewConfigService(gdb)
 	return &Module{
 		logs: logs,
 		handlers: []interface{ Register(web.RouteGroup) }{
 			config.NewHandler(configs),
 			logger.NewHandler(logs),
+			file.NewConfigHandler(fileConfigs),
+			file.NewHandler(file.NewService(gdb, fileConfigs)),
 		},
 	}
 }

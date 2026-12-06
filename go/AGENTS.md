@@ -6,7 +6,7 @@
 
 - MySQL P0 第一阶段（登录纵切）已实现：单 module 装配 Gin、GORM、go-redis 与启动；登录前三个租户接口（`get-id-by-name`、`simple-list`、`get-by-website`）；三种自实现验证码（`/system/captcha/get`、`/check`）；账号密码登录、权限信息、刷新令牌、登出；租户与令牌隔离按第 8 节。
 - P1-A（System 管理端第一组）已实现：部门、岗位、字典类型与数据、角色、菜单、授权（角色菜单、数据范围、用户角色）、用户与个人中心、租户与租户套餐的管理接口，登录日志、操作日志查询，五种数据范围，操作日志写入。用户导入导出等 Excel 接口留到 Excel 阶段。
-- P1-B 已实现：参数配置的管理接口；API 访问日志与 API 错误日志的写入（`web.APILog` 中间件、`framework/apilog`）与管理端查询、错误日志处理状态（`internal/infra/logger`）。其余 System/Infra 接口、PostgreSQL 都还没有实现，未声明支持 PostgreSQL。
+- P1-B 已实现：参数配置的管理接口；API 访问日志与 API 错误日志的写入（`web.APILog` 中间件、`framework/apilog`）与管理端查询、错误日志处理状态（`internal/infra/logger`）；文件配置与文件的管理端接口（`internal/infra/file`），存储只验收了 DB 与 LOCAL，S3、FTP、SFTP 只有配置的增删改查，文件读写返回系统异常，未验收（第 9 节）。其余 System/Infra 接口、PostgreSQL 都还没有实现，未声明支持 PostgreSQL。
 - 已用到的依赖以 `go.mod`、`go.sum` 为准：Go 1.27（`toolchain go1.27.4`）、Gin 1.12、validator v10、GORM 1.31 + MySQL 驱动、go-redis v9、google/uuid、`x/crypto/bcrypt`、`x/image`（验证码的字体渲染）、`log/slog`。swaggo/swag、go-quartz 还没有引入。
 - 错误码与枚举按 Java 的 `module/system/enums` 放在 `internal/system/enums/`（第 3 节）。路由登记用 `web.RouteGroup.Handle(方法, 路径, 访问规则, handler)`，访问规则为 `PermitAll`、`PermitAllTenantIgnore`、`Authenticated`、`RequirePermission(...)`。未匹配的路由与方法不匹配用同一个 `RouteGroup` 的 `NoRoute`、`NoMethod`（第 4 节）。查询参数用 `web.RequestParam`（对应 `@RequestParam`）、`web.ID`、`web.IDs`，查询对象用 `web.BindQuery`（第 4 节）。
 - 启动时只读检查本阶段用到的表与列（`information_schema`），缺列直接退出；不建表、不改表。数据库、Redis 连接串解析或连接失败时，错误信息只写固定的格式说明或下游错误，不回显原地址（避免把密码写进日志），`db_test.go`、`redis_test.go` 用合成的密码做回归。
@@ -182,6 +182,12 @@ internal/system/permission/
   - 已有证据的边界：只做过数据库机制验证（MySQL 8.4.13、PostgreSQL 17.12，本地检查点记录，不在仓库内）。它证明了两点：先到的会话释放 MySQL 命名锁或 PostgreSQL 事务级 advisory lock 后，迟到的独立会话仍能取得同一把锁；以「任务 + 计划时刻」为唯一键的持久记录让迟到的第二次插入影响 0 行。上面的租约表、水位判断、续租、接管和应用级双实例都没有实跑。
 - **推送**：进程内的 Hub 同时承载 WebSocket 和 SSE。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。首版只有进程内发送，`go.mod` 不放 MQ 的 SDK。
 - **文件**：`FileClient` 接口，`storage` 取值照 Java。DB 和 LOCAL 先做，S3、FTP、SFTP 各自排期，各自验收。
+  - 现状（`internal/infra/file`）：`fileClient` 只有 DB（`infra_file_content`，读取取同配置同路径 `id` 最大的一行；Java 取不排序列表的最后一行，InnoDB 按主键返回）与 LOCAL（`basePath` 下的普通文件，目录与其它非普通文件按不存在）。S3（20）、FTP（11）、SFTP（12）的配置照常创建、修改、查询、设为主配置，校验文案照 Java；上传、下载、删除、测试上传取不到客户端，返回系统异常（`errStorageNotSupported`）。这三种存储补实现时各自选客户端库（第 12 节），在本轮专用的真服务上做隔离回归后才算验收；不能用 DB、LOCAL 的验收代替。预签名上传（`/presigned-url`）只有 S3 支持，DB、LOCAL 照 Java 抛「不支持的操作」，所以首版一律系统异常。
+  - 配置 JSON（`infra_file_config.config`）照 Java `JsonUtils`：先写完整类名 `@class`，再按 Java 字段声明顺序写全部字段（null 也写）。读取先按完整类名、再按最后一个 `.` 之后的简单类名匹配，都不匹配时按系统异常（Java 反序列化失败）。请求里的 `config` 按 hutool `JSONUtil.toBean` 的转换规则（字符串、整数、布尔各自的宽松转换，用例来自 hutool 实跑）转换后，按 Java 的约束校验。
+  - 主配置按 `selectOne`：没有或多于一行时按系统异常。Java 的客户端缓存（`LoadingCache`）与工厂复用不实现，每次查库建客户端，改配置立即生效。
+  - 类型识别在 `file/filetype`：标准库移植 tika-core 3.3.1 的 `MimeTypes` 检测路径并内嵌同一份 `tika-mimetypes.xml`（Apache-2.0，见 `NOTICE`），用例表与差分模糊测试来自 Java 探针（`output/go/tika-probe`）。上传白名单、图片与 `.bin` 的扩展名一致性、补扩展名、按 SHA-256 命名空文件名、路径与文件名校验、`removeUrlQuery`、下载的 `writeAttachment` 响应头，与 Java 探针（`output/go/file-probe`）的 452 条工具函数用例和 22243 条「语料 × 文件名」上传与下载用例逐条一致（`testdata/java_probe.jsonl`、`upload_probe.tsv.gz`）。
+  - 下载 `/admin-api/infra/file/{configId}/get/**` 免登录、忽略租户：路径取原始请求 URI 里第一个 `/get/` 之后的部分（去掉查询串），按 `HttpUtils#decodeUrlPath` 解码（`+` 保持字面）；文件不存在返回 HTTP 404、空响应体；流式输出，不设 `Content-Length`，不支持 Range。测试上传的图片 `assets/erweima.jpg` 取自 Java 资源（MIT，`LICENSE-erweima.txt`）。
+  - `/app-api/infra/file/*` 需要会员令牌，首版没有会员登录，不登记：匿名 401、管理员令牌 403，与 Java 的响应相同。
 - **操作日志与 API 日志**：操作日志用普通函数生成，由最外层 service 在提交成功后入队。应用日志里只记路径，不带查询串。
 - **API 访问日志与错误日志**（`framework/apilog` 不依赖 Gin，`web.APILog` 组装记录，`internal/infra/logger` 实现写入与管理端）：
   - 中间件顺序 `Recovery → CORS → APILog → Recovery → Authenticate`：APILog 对应 Java 的 CacheRequestBodyFilter 与 ApiAccessLogFilter（Spring Security 外层），里面那层 Recovery 让处理器 panic 先按系统异常响应。CORS 预检在 APILog 之前结束，不记录。
@@ -227,7 +233,7 @@ e2e/go/run.sh --keep-logs --server-env YUDAO_DATABASE_MAX_OPEN_CONNS=1          
 
 - 四条 E2E 是独立的验收，各自新建并删除容器，改动认证、验证码、配置或运行入口时都要跑；改动事务、加锁或事务里的查询时必须跑单连接池这一条。关闭验证码时验证码接口照常验收，只有登录不再校验票据（同一票据可重复登录）。`--log-level` 只接受 debug/info/warn/error，跑完检查三个实例的日志里除「开始监听」外没有低于该级别的记录。`--server-env` 只接受 `YUDAO_` 开头、非连接串、非 `YUDAO_CAPTCHA_TYPE`/`YUDAO_LOG_LEVEL` 的项，值可含空格、不能含换行，按行传给用例（`E2E_SERVER_ENV`），`test_runner_env.py` 自检。
 - `e2e/go/run.sh --help` 说明全部选项。它现场构建服务，在 `desktop-linux` context 新建本轮专用的 `mysql:8.4` 与 `redis:7-alpine`（随机库名、账号、密码，只绑 127.0.0.1 随机端口，根 `sql/mysql/ruoyi-vue-pro.sql` 只读挂载初始化），在同一份库与 Redis 上起三个实例（blockPuzzle 主实例、clickWord、pictureWord），用 Python 标准库跑 `e2e/go/test_*.py`，结束后只删除本轮标签的两个容器。日志在 `e2e/go/target/runs/<run-id>/`。
-- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、表单与 multipart 请求体超限、multipart 部件 `Content-Disposition` 不合法与媒体类型大小写、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌（包括已停用时再次停用）、创建租户配额不足整体回滚且不留角色与成功日志、套餐换菜单传播到租户角色、套餐缩减与角色菜单分配并发、租户换套餐与原套餐改菜单并发（另一个 MySQL 会话持锁），部门、岗位、字典、菜单与角色菜单的增删改查，部门、岗位、用户岗位、操作日志的两租户隔离，集合 null 成员、`ids=` 空集合、`@RequestParam` 类型错误文案、`@URL`、不校验的角色分页）、`test_infra_config.py`（P1-B 参数配置：增删改查、key 唯一、系统内置不可删、不可见配置不返回值、同 key 多行时读取报错而查重取第一行、单字段校验、无权限与各租户共享）、`test_infra_apilog.py`（P1-B API 日志：写入的列、统一响应与过滤器的结果码、请求体脱敏与浮点格式、忽略租户与切换租户、request_params 截断与超列宽丢弃、系统异常的错误日志、管理端查询与处理状态、两租户隔离）。
+- 依赖真库的集成测试（第 10 节）还没有建，第一阶段的库与 Redis 路径由 HTTP E2E 覆盖：`test_auth_login.py`（登录纵链）、`test_auth_regressions.py`（普通角色与两个租户、刷新过期与停用用户、刷新令牌当访问令牌、表单令牌、表单与 multipart 请求体超限、multipart 部件 `Content-Disposition` 不合法与媒体类型大小写、重复用户名、未匹配路由的租户守卫、审计字段与 IP 列宽、经登录接口的 JSON 标量与 UTF-16 长度）、`test_captcha_modes.py`、`test_tenant.py`、`test_runner_env.py`、`test_system_admin.py`（P1-A：参数校验先于权限、两个租户、五种数据范围与批量删部门的范围校验、角色与用户的操作日志及差异文案、停用用户吊销令牌（包括已停用时再次停用）、创建租户配额不足整体回滚且不留角色与成功日志、套餐换菜单传播到租户角色、套餐缩减与角色菜单分配并发、租户换套餐与原套餐改菜单并发（另一个 MySQL 会话持锁），部门、岗位、字典、菜单与角色菜单的增删改查，部门、岗位、用户岗位、操作日志的两租户隔离，集合 null 成员、`ids=` 空集合、`@RequestParam` 类型错误文案、`@URL`、不校验的角色分页）、`test_infra_config.py`（P1-B 参数配置：增删改查、key 唯一、系统内置不可删、不可见配置不返回值、同 key 多行时读取报错而查重取第一行、单字段校验、无权限与各租户共享）、`test_infra_apilog.py`（P1-B API 日志：写入的列、统一响应与过滤器的结果码、请求体脱敏与浮点格式、忽略租户与切换租户、request_params 截断与超列宽丢弃、系统异常的错误日志、管理端查询与处理状态、两租户隔离）、`test_infra_file.py`（P1-B 文件，只验收 DB 与 LOCAL：配置的 `@class` 与字段顺序、单字段校验、主配置切换与删除保护、主配置多行时上传报错、测试上传，上传的类型白名单与按摘要命名、补扩展名、同路径取最新内容，下载的 inline、attachment、CSP sandbox 与 nosniff 响应头，中文与 `+` 文件名，404 空响应体与路径校验，前端直传登记的类型一致与去查询串，删除同时删存储内容，LOCAL 落盘与删除，无权限与两表忽略租户；S3 只断言文件读写为系统异常）。文件模块的 Java 对照在单元测试：`internal/infra/file`（`TestJavaProbe`、`TestUploadAndAttachmentMatchJava` 约 35 秒）与 `file/filetype`。
 
 ## 12. 待定事项
 
@@ -278,6 +284,18 @@ P1-B（参数配置、API 日志）的差异：
 - 请求体里的浮点数按 Java `Double.toString` 的格式输出最短的十进制；JDK 17 的 `FloatingDecimal` 个别值不是最短（如 `1e23` 输出 `9.999999999999999E22`），这些值与 Java 不同。请求体里的非法 UTF-8 逐字节替换为 U+FFFD，Java 解码器对截断的多字节序列可能只替换一次。
 - JSON 请求体超过 32 MiB 时不缓存，访问日志与错误日志里 body 为 null；Java 不限大小，照常解析。
 - 没有 OpenTelemetry：`trace_id` 恒为空串，与 Java 未挂探针时一致。`response_body` 恒为 NULL（基线没有路由开启 `responseEnable`）。
+
+P1-B 文件（第 9 节）的差异：
+
+- S3、FTP、SFTP 首版没有客户端：这些配置下的上传、下载、删除、测试上传与预签名上传都返回系统异常，Java 实际读写对应存储。它们的配置管理与 Java 一致。未验收，补实现前不声明支持。
+- 不实现 Java 的文件客户端缓存（`LoadingCache`，按编号缓存客户端与主配置），每次查库，改配置、换主配置后立即生效，Java 在缓存刷新前可能沿用旧客户端。
+- 存储配置有多处约束同时不满足时按字段声明顺序取第一条（S3 的七牛域名检查排最后），Java Hibernate Validator 的顺序不固定。
+- multipart 里有多个 `file` 部件时取第一个，Java 数据绑定按多文件处理；单个文件与 Java 相同。
+- 下载路径不经过 Spring Security `StrictHttpFirewall`：Java 在进入控制器前拒绝含 `..` 段、`//`、编码的 `/`、`\`、`%`、`;` 等的请求，Go 按解码后的路径校验（多数返回「文件路径不正确」或 404）。没有逐项对照 Java 的拒绝响应。
+- `/admin-api/infra/file/{configId}/get`（`get` 之后没有 `/`）不匹配路由，按未匹配路由返回 401；Java 匹配 `/get/**` 后因路径为空返回系统异常。
+- 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 经 Tomcat 输出时是否追加 charset 没有实跑核对。
+- 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
+- 请求里 `config` 的字段值是 JSON 对象或数组、目标字段是字符串时，Go 输出紧凑 JSON；hutool `toString` 在键顺序与数字格式上的边角没有逐一对照（字符串、整数、布尔的常见转换已按 hutool 实跑对照）。
 
 下面是已确认、尚未涉及接口的做法：
 

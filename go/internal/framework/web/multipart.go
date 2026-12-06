@@ -55,6 +55,34 @@ type multipartFile struct {
 	size     int64
 }
 
+// UploadedFile multipart 请求里带 filename 的部分，对应 Spring MultipartFile：Filename 是 getOriginalFilename()
+// （按 Tomcat 的部件头解析，见 formDataPart），Size 是 getSize()。内容在临时文件里，请求结束时删除。
+type UploadedFile struct {
+	Filename string
+	Size     int64
+	path     string
+}
+
+// Open 打开文件内容，调用方负责关闭。
+func (f *UploadedFile) Open() (*os.File, error) {
+	return os.Open(f.path)
+}
+
+// FormFile 取 multipart 请求里名为 field 的第一个文件部分（StandardMultipartHttpServletRequest#getFile）；
+// 不是 multipart 请求、解析失败或没有该部分时返回 nil。
+func FormFile(c *gin.Context, field string) *UploadedFile {
+	form := multipartFormOf(c)
+	if form == nil || form.err != nil {
+		return nil
+	}
+	for _, file := range form.files {
+		if file.field == field {
+			return &UploadedFile{Filename: file.filename, Size: file.size, path: file.path}
+		}
+	}
+	return nil
+}
+
 // multipartFormOf 解析并缓存本次请求的 multipart 内容（只解析一次）。Content-Type 不以 `multipart/form-data` 开头
 // （不区分大小写）时返回 nil；解析失败或超出上限时 err 非空、不含任何参数（Tomcat 记下失败原因后参数只剩查询串），
 // 已写的临时文件立即删除。
