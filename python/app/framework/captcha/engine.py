@@ -8,6 +8,8 @@ PictureWordCaptchaServiceImpl 自实现：挑战生成、距离或坐标判定�
 
 引擎只依赖 `CaptchaStore`，Redis 适配在 framework.redis；HTTP 接口、配置和登录时的二次校验在 system。
 Pillow 出图放到线程池执行，不占事件循环。
+
+来源与许可：HAN_ZI 字表取自 AJ-Captcha（Apache License 2.0），见同目录 NOTICE.txt 与 LICENSE-Apache-2.0.txt。
 """
 
 from __future__ import annotations
@@ -298,9 +300,10 @@ class CaptchaEngine:
     async def verification(self, captcha_verification: str) -> str | None:
         """二次校验（AbstractCaptchaService#verification）：二级票据存在即删除并通过，返回 None；否则返回 repMsg。
 
-        用删除结果判断，并发重放时只有一个请求能通过（Java 是 EXISTS + DEL 两步）。
+        用删除结果判断，并发重放时只有一个请求能通过（Java 是 EXISTS + DEL 两步）。只有空串算未填写（AJ
+        StringUtils#isEmpty）；纯空白照常查找，按已失效处理。
         """
-        if not captcha_verification.strip():
+        if not captcha_verification:
             return "captchaVerification不能为空"
         if not await self._store.delete(SECOND_KEY_PREFIX + captcha_verification):
             return CAPTCHA_INVALID

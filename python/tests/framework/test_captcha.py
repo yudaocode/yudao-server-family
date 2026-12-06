@@ -72,6 +72,9 @@ def test_point_parsing_follows_aj() -> None:
     assert java_double_int(" 3.7d ") == 3
     assert java_double_int("NaN") == 0
     assert java_double_int("-Infinity") == -2147483648
+    # Java FloatingDecimal 只认 ASCII 数字
+    assert java_double_int(chr(0xFF11) + chr(0xFF12)) is None
+    assert java_double_int("1" + chr(0x0662)) is None
 
 
 def compact(value: object) -> str:
@@ -103,7 +106,9 @@ async def test_block_puzzle_success_replay_and_ticket() -> None:
     assert store.ttls[SECOND_KEY_PREFIX + ticket] == 180
     assert await engine.verification(ticket) is None
     assert await engine.verification(ticket) == "验证码已失效，请重新获取"
-    assert await engine.verification(" ") == "captchaVerification不能为空"
+    # AJ StringUtils.isEmpty 只认 null 与空串：空白票据按缓存不存在处理
+    assert await engine.verification(" ") == "验证码已失效，请重新获取"
+    assert await engine.verification("") == "captchaVerification不能为空"
 
 
 async def test_block_puzzle_rejects_offset_foreign_token_and_bad_cipher() -> None:

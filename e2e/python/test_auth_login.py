@@ -211,14 +211,17 @@ class AuthLoginTest(unittest.TestCase):
             "e2e-empty-" + suffix)))["code"], 1002000000)
 
     def test_request_validation(self):
+        # 每个输入只违反一条约束：Hibernate Validator 多条违规的先后不固定，多违规的取舍只在 Python 单测里覆盖
+        social = {"username": "admin", "password": "admin123"}
         cases = [
-            ({"username": "", "password": "admin123"}, "请求参数不正确:登录账号不能为空"),
+            ({"password": "admin123"}, "请求参数不正确:登录账号不能为空"),
             ({"username": "ab", "password": "admin123"}, "请求参数不正确:账号长度为 4-30 位"),
             ({"username": "ab_cd", "password": "admin123"}, "请求参数不正确:账号格式为数字以及字母"),
             ({"username": "admin", "password": "123"}, "请求参数不正确:密码长度为 4-16 位"),
-            ({"username": "admin", "password": "admin123", "socialType": 11}, "请求参数不正确:必须在指定范围 "
-                                                                              "[10, 20, 30, 31, 32, 34, 40, 50, 60]"),
-            ({"username": "admin", "password": "admin123", "socialType": 10}, "请求参数不正确:授权码不能为空"),
+            ({**social, "socialType": 11, "socialCode": "c", "socialState": "s"},
+             "请求参数不正确:必须在指定范围 [10, 20, 30, 31, 32, 34, 40, 50, 60]"),
+            ({**social, "socialType": 10, "socialState": "s"}, "请求参数不正确:授权码不能为空"),
+            ({**social, "socialType": 10, "socialCode": "c"}, "请求参数不正确:授权 state 不能为空"),
             ({"username": "admin", "password": {"x": 1}}, "请求参数类型错误:password"),
         ]
         for body, message in cases:
@@ -229,6 +232,9 @@ class AuthLoginTest(unittest.TestCase):
                          {"code": 400, "msg": "请求类型不正确:Content-Type 'text/plain' is not supported",
                           "data": None})
         self.assertEqual(request("POST", LOGIN, headers={**tenant_headers(), "Content-Type": "application/json"}),
+                         {"code": 400, "msg": "请求参数类型错误: request body 缺失", "data": None})
+        # 没有 Content-Type 且没有请求体：Spring 按请求体缺失（不是 415）
+        self.assertEqual(request("POST", LOGIN, headers=tenant_headers()),
                          {"code": 400, "msg": "请求参数类型错误: request body 缺失", "data": None})
         self.assertEqual(request("POST", LOGIN, headers={**tenant_headers(), "Content-Type": "application/json"},
                                  data=b"{"), {"code": 500, "msg": "系统异常", "data": None})
@@ -276,6 +282,9 @@ class AuthLoginTest(unittest.TestCase):
         token = login()["data"]["accessToken"]
         self.assertEqual(request("GET", "/admin-api/system/none", headers=bearer(token)),
                          {"code": 404, "msg": "请求地址不存在:admin-api/system/none", "data": None})
+        # Spring 6 不匹配尾斜杠：按不存在的路径返回 404，不做重定向
+        self.assertEqual(request("GET", "/admin-api/system/tenant/simple-list/", headers=bearer(token)),
+                         {"code": 404, "msg": "请求地址不存在:admin-api/system/tenant/simple-list/", "data": None})
         self.assertEqual(request("GET", LOGIN, headers=bearer(token)),
                          {"code": 405, "msg": "请求方法不正确:Request method 'GET' is not supported", "data": None})
 
@@ -310,7 +319,8 @@ class CaptchaTest(unittest.TestCase):
         self.assertTrue(data["originalImageBase64"] and data["jigsawImageBase64"])
         self.assertIsNone(data["wordList"])
         self.assertEqual(data["result"], False)
-        self.assertLessEqual(redis_ttl("RUNNING:CAPTCHA:" + data["token"]), 120)
+        # 键必须带过期时间（-1 表示永不过期、-2 表示不存在，都不算通过）
+        self.assertTrue(0 < redis_ttl("RUNNING:CAPTCHA:" + data["token"]) <= 120)
         point = json.loads(redis_get("RUNNING:CAPTCHA:" + data["token"]))
         self.assertTrue(200 <= point["x"] < 263 and point["y"] == 5, point)
 
@@ -330,7 +340,7 @@ class CaptchaTest(unittest.TestCase):
                          ("0000", True, token))
         verification = aes_encrypt(token + "---" + plain, key)
         self.assertEqual(redis_get("RUNNING:CAPTCHA:second-" + verification), token)
-        self.assertLessEqual(redis_ttl("RUNNING:CAPTCHA:second-" + verification), 180)
+        self.assertTrue(120 < redis_ttl("RUNNING:CAPTCHA:second-" + verification) <= 180)
         # 开启验证码时票据只能用于一次登录
         root = root_admin()
         body = {"username": root["username"], "password": root["password"], "captchaVerification": verification}

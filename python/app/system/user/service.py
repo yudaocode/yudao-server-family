@@ -8,7 +8,7 @@ import bcrypt
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.framework.db import Database
+from app.framework.db import Database, TooManyResultsError
 from app.framework.tenant import TenantScope
 from app.system.user import repository
 
@@ -25,7 +25,7 @@ class AdminUserService:
         async with self._db.session() as session:
             rows = await repository.select_by_username(session, scope, username)
         if len(rows) > 1:
-            raise RuntimeError("租户下有多个未删除的同名用户")
+            raise TooManyResultsError("租户下有多个未删除的同名用户")
         return rows[0] if rows else None
 
     async def get_user(
@@ -40,10 +40,12 @@ class AdminUserService:
     async def lock_for_token(self, session: AsyncSession, scope: TenantScope, user_id: int) -> RowMapping | None:
         return await repository.lock_for_token(session, scope, user_id)
 
-    async def update_user_login(self, scope: TenantScope, user_id: int, ip: str, operator: int | None) -> None:
-        """login_ip 按列宽截断（Java 遇到超长的代理头在 MySQL 严格模式下写库失败，见「与 Java 的差异」）。"""
-        async with self._db.session() as session, session.begin():
-            await repository.update_login(session, scope, user_id, ip[:LOGIN_IP_WIDTH], self._db.now(), operator)
+    async def update_user_login(
+        self, session: AsyncSession, scope: TenantScope, user_id: int, ip: str, operator: int | None
+    ) -> None:
+        """在调用方的事务里更新最后登录 IP 和时间（同时以排他锁锁住用户行）。login_ip 按列宽截断（Java 遇到超长的
+        代理头在 MySQL 严格模式下写库失败，见「与 Java 的差异」）。"""
+        await repository.update_login(session, scope, user_id, ip[:LOGIN_IP_WIDTH], self._db.now(), operator)
 
     @staticmethod
     async def is_password_match(raw: str, encoded: str) -> bool:

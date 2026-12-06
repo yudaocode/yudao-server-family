@@ -189,22 +189,22 @@ def convert_scalar(java_type: JavaType, value: Any, raw: str, path: str) -> Any:
 
 
 def parse_java_int(text: str, low: int, high: int) -> int | None:
-    """Integer.parseInt / Long.parseLong：可带一个正负号，数字可以是 BMP 内任意 Unicode 十进制数字。"""
+    """Integer.parseInt / Long.parseLong：可带一个正负号，数字可以是 BMP 内任意 Unicode 十进制数字（前导零照常）。
+
+    与 Java 一样逐位累加、每一步检查目标宽度，越界立即失败：中间值不超过目标宽度乘 10，任意长的数字串都是线性时间。
+    """
     if not text:
         return None
-    sign = 1
-    digits = text
-    if text[0] in "+-":
-        sign = -1 if text[0] == "-" else 1
-        digits = text[1:]
+    negative = text[0] == "-"
+    digits = text[1:] if text[0] in "+-" else text
     if not digits:
         return None
+    limit = -low if negative else high
     total = 0
     for ch in digits:
         if ord(ch) > 0xFFFF or not ch.isdecimal():
             return None
         total = total * 10 + unicodedata.decimal(ch)
-    total *= sign
-    if not low <= total <= high:
-        return None
-    return total
+        if total > limit:
+            return None
+    return -total if negative else total

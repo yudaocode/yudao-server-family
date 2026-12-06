@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from sqlalchemy import RowMapping
 
-from app.framework.db import Database
+from app.framework.db import Database, TooManyResultsError
 from app.framework.exception import ServiceException
 from app.system.error_code import STATUS_DISABLE, TENANT_DISABLE, TENANT_EXPIRE, TENANT_NOT_EXISTS
 from app.system.tenant import repository
@@ -22,7 +22,7 @@ class TenantService:
         async with self._db.session() as session:
             rows = await repository.select_by_name(session, name)
         if len(rows) > 1:
-            raise RuntimeError("租户名对应多条记录")
+            raise TooManyResultsError("租户名对应多条记录")
         return rows[0] if rows else None
 
     async def get_tenant_list_by_status(self, status: int) -> list[RowMapping]:

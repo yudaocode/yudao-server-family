@@ -19,12 +19,14 @@ from app.framework.web.body import (
     JavaType,
     decode_object,
     is_json_content_type,
+    request_body_missing,
     unsupported_content_type,
 )
 from app.framework.web.validation import validate
 
 FORM_MAX_POST_SIZE = 2 * 1024 * 1024
 _FORM_CONTENT_TYPE = "application/x-www-form-urlencoded"
+_BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
 
 
 class ReqModel(BaseModel):
@@ -69,10 +71,7 @@ def _unwrap_optional(annotation: Any) -> Any:
 
 async def bind_json[M: ReqModel](request: Request, model: type[M]) -> M:
     """对应 `@RequestBody @Valid`：要求 JSON 内容类型，按 Java 字段类型转换后按声明顺序校验。"""
-    content_type = request.headers.get("content-type")
-    if not is_json_content_type(content_type):
-        raise unsupported_content_type(content_type)
-    body = await read_body(request)
+    body = await read_json_body(request)
     values = decode_object(body, java_fields(model))
     instance = model.model_validate(values)
     validate(instance)
@@ -81,11 +80,26 @@ async def bind_json[M: ReqModel](request: Request, model: type[M]) -> M:
 
 async def decode_json[M: ReqModel](request: Request, model: type[M]) -> M:
     """对应不带 `@Valid` 的 `@RequestBody`：只做类型转换，不校验。"""
-    content_type = request.headers.get("content-type")
-    if not is_json_content_type(content_type):
-        raise unsupported_content_type(content_type)
-    body = await read_body(request)
+    body = await read_json_body(request)
     return model.model_validate(decode_object(body, java_fields(model)))
+
+
+async def read_json_body(request: Request) -> bytes:
+    """Spring MVC 6.2 AbstractMessageConverterMethodArgumentResolver#readWithMessageConverters 的内容类型判定。
+
+    - JSON 内容类型：读取请求体（空体由 decode_object 报「request body 缺失」）；
+    - 没有 Content-Type（或为空串）且没有请求体：按缺少请求体处理；
+    - 其它情况在 POST、PUT、PATCH 下报内容类型不支持（没有 Content-Type 时按 application/octet-stream），
+      别的方法按缺少请求体处理。
+    """
+    content_type = request.headers.get("content-type") or None
+    if is_json_content_type(content_type):
+        return await read_body(request)
+    if content_type is None and not await read_body(request):
+        raise request_body_missing()
+    if request.method in _BODY_METHODS:
+        raise unsupported_content_type(content_type)
+    raise request_body_missing()
 
 
 async def read_body(request: Request) -> bytes:
@@ -131,6 +145,11 @@ class Params:
         if name in self._values:
             return self._values[name]
         return self._values.get(name + "[]")
+
+    def first(self, name: str) -> str | None:
+        """Servlet `getParameter`：完全同名的第一个值，不回退 `name[]`；缺参为 None。"""
+        values = self._values.get(name)
+        return values[0] if values else None
 
     def string(self, name: str) -> str | None:
         """`@RequestParam(required = false) String`：多个值用 `,` 连接；缺参为 None。"""

@@ -1,9 +1,11 @@
 """JSON 请求体的 Jackson 兼容转换（规则与 Go web.DecodeJSON 的实跑清单一致）。"""
 
+import time
+
 import pytest
 
 from app.framework.exception import ServiceException
-from app.framework.web.body import JavaType, JsonSyntaxError, decode_object, is_json_content_type
+from app.framework.web.body import JavaType, JsonSyntaxError, decode_object, is_json_content_type, parse_java_int
 
 FIELDS = {"name": JavaType.STRING, "count": JavaType.INTEGER, "id": JavaType.LONG, "flag": JavaType.BOOLEAN}
 
@@ -46,6 +48,23 @@ def test_integer_and_long_fields() -> None:
         decode('{"count":2147483648}')
     with pytest.raises(ValueError):
         decode('{"count":2147483647.5}')
+
+
+def test_integer_text_is_parsed_with_bounded_work() -> None:
+    """Integer.parseInt 逐位累加、越界即停：超长数字串很快被拒，不做大整数转换。"""
+    assert parse_java_int("0000000000000000000012", -(2**31), 2**31 - 1) == 12
+    assert parse_java_int("-2147483648", -(2**31), 2**31 - 1) == -(2**31)
+    assert parse_java_int("+" + chr(0x0661) + chr(0x0662), -(2**31), 2**31 - 1) == 12  # 阿拉伯-印度数字
+    assert parse_java_int("2147483648", -(2**31), 2**31 - 1) is None
+    assert parse_java_int("-", -(2**31), 2**31 - 1) is None
+    assert parse_java_int(chr(0x1D7CE), -(2**31), 2**31 - 1) is None  # 增补平面的数字是代理对，Java 不认
+    huge = "9" * 200_000
+    started = time.perf_counter()
+    assert parse_java_int(huge, -(2**63), 2**63 - 1) is None
+    assert time.perf_counter() - started < 0.5
+    # 超过 Python int 字符串转换上限（4300 位）的输入同样按业务异常，不变成系统异常
+    assert service_error('{"count":"' + "9" * 5_000 + '"}') == "请求参数类型错误:" + "9" * 5_000
+    assert decode('{"count":"' + "0" * 50_000 + "1" + '"}') == {"count": 1}
 
 
 def test_boolean_field() -> None:

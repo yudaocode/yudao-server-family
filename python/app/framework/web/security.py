@@ -100,11 +100,12 @@ def is_api_path(path: str) -> bool:
 
 
 async def obtain_token(request: Request) -> str | None:
-    """`Authorization` 请求头优先，为空再按 Servlet getParameter 取 `token` 参数。"""
+    """SecurityFrameworkUtils#obtainAuthorization：`Authorization` 请求头优先，为空再按 Servlet getParameter 取
+    `token` 参数（同名参数取第一个，不认 `token[]`）。"""
     header = request.headers.get(TOKEN_HEADER)
     parameter = None
     if not header:
-        parameter = (await Params.of(request)).string(TOKEN_PARAMETER)
+        parameter = (await Params.of(request)).first(TOKEN_PARAMETER)
     return obtain_authorization(header, parameter)
 
 

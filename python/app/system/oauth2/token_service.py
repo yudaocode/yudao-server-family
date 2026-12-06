@@ -6,15 +6,15 @@ Java 实例读取，吊销提交后立即生效。
 租户语义（与 Rust、Go 收敛的结果一致，见 rust/AGENTS.md 第 9 节）：
 - 按令牌值识别（鉴权、刷新时查找刷新令牌）是全局查询，识别出的令牌归属由安全守卫与请求租户比对（不一致 403）；
 - 刷新、登出只在令牌所属租户与请求租户一致时进行：刷新报 400「无效的刷新令牌」，登出什么都不做；
-- 锁序统一为「用户行 → 刷新令牌行 → 访问令牌行」：签发先 FOR SHARE 锁用户行并复核启用，刷新再 FOR UPDATE
+- 锁序统一为「用户行 → 刷新令牌行 → 访问令牌行」：签发先 FOR SHARE 锁用户行并复核启用（登录时同一事务里先由
+  更新登录信息以排他锁锁住用户行，避免共享锁升级排他锁的死锁），刷新再 FOR UPDATE
   锁刷新令牌行；登出先锁刷新令牌行，再加锁读取并删除该组访问令牌；
-- 提交后的 Redis 写入、删除是可恢复的副作用：失败只记日志，不把已提交的结果报成失败；用 asyncio.shield
-  保护，不随请求取消。
+- 提交后的 Redis 写入、删除是可恢复的副作用：失败只记日志，不把已提交的结果报成失败；经 framework.tasks 的
+  PostCommitTasks 执行，不随请求取消，停机时有界地等它们结束。
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import uuid
@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.framework.db import Database
 from app.framework.exception import ServiceException
 from app.framework.security import USER_TYPE_ADMIN, LoginUser
+from app.framework.tasks import PostCommitTasks
 from app.framework.tenant import TenantScope
 from app.framework.web.encoding import dumps
 from app.system.error_code import AUTH_LOGIN_USER_DISABLED, STATUS_ENABLE
@@ -103,6 +104,7 @@ class OAuth2TokenService:
         self._redis = redis
         self._users = users
         self._clients = clients
+        self.post_commit = PostCommitTasks()
 
     def _expired(self, expires_time: datetime) -> bool:
         return self._db.now() > expires_time
@@ -124,29 +126,37 @@ class OAuth2TokenService:
         user = await self._users.lock_for_token(session, scope, user_id)
         return user is not None and user["status"] == STATUS_ENABLE
 
-    async def create_access_token(
-        self, scope: TenantScope, user_id: int, user_type: int, client_id: str, operator: int | None
+    async def issue_access_token(
+        self,
+        session: AsyncSession,
+        scope: TenantScope,
+        user_id: int,
+        user_type: int,
+        client_id: str,
+        operator: int | None,
     ) -> AccessToken:
-        """Java createAccessToken：同一事务内先插入刷新令牌再插入访问令牌，提交后写 Redis。
-        事务内锁住用户行复核状态，与并发的禁用、删除串行；此时用户已被禁用则返回「登录失败，账号被禁用」。"""
-        client = await self._clients.valid_oauth_client(client_id)
+        """Java createAccessToken，在调用方的事务里签发：校验客户端，锁住用户行复核状态（与并发的禁用、删除串行；
+        此时用户已被禁用则返回「登录失败，账号被禁用」），再插入刷新令牌和访问令牌。调用方提交后须调用 publish
+        写缓存。"""
+        client = await self._clients.valid_oauth_client(client_id, session)
         tenant_id = scope.insert_id()
-        async with self._db.session() as session, session.begin():
-            if not await self._lock_active_user(session, scope, user_id, user_type):
-                raise ServiceException.of(AUTH_LOGIN_USER_DISABLED)
-            now = self._db.now()
-            refresh = {
-                "user_id": user_id,
-                "refresh_token": generate_token(),
-                "user_type": user_type,
-                "client_id": client["client_id"],
-                "expires_time": now + timedelta(seconds=client["refresh_token_validity_seconds"]),
-                "tenant_id": tenant_id,
-            }
-            await repository.insert_refresh_token(session, refresh, now, operator)
-            created = await self._insert_access_token(session, refresh, None, client, operator)
-        await self._after_commit(self._cache_access_token(created))
-        return created
+        if not await self._lock_active_user(session, scope, user_id, user_type):
+            raise ServiceException.of(AUTH_LOGIN_USER_DISABLED)
+        now = self._db.now()
+        refresh = {
+            "user_id": user_id,
+            "refresh_token": generate_token(),
+            "user_type": user_type,
+            "client_id": client["client_id"],
+            "expires_time": now + timedelta(seconds=client["refresh_token_validity_seconds"]),
+            "tenant_id": tenant_id,
+        }
+        await repository.insert_refresh_token(session, refresh, now, operator)
+        return await self._insert_access_token(session, refresh, None, client, operator)
+
+    async def publish(self, token: AccessToken) -> None:
+        """签发的事务提交之后写 Redis 缓存。"""
+        await self._after_commit(self._cache_access_token(token))
 
     async def _insert_access_token(
         self,
@@ -303,10 +313,9 @@ class OAuth2TokenService:
         await self._after_commit(self._uncache([*tokens, found.refresh_token]))
         return found
 
-    @staticmethod
-    async def _after_commit(task: Coroutine[Any, Any, None]) -> None:
-        """提交后的副作用不随请求取消。"""
-        await asyncio.shield(asyncio.ensure_future(task))
+    async def _after_commit(self, task: Coroutine[Any, Any, None]) -> None:
+        """提交后的副作用不随请求取消；任务有强引用，停机时由 post_commit.drain 等待。"""
+        await self.post_commit.run(task)
 
     async def _cache_access_token(self, token: AccessToken) -> None:
         """提交后写 Redis 缓存（Java JsonUtils.toJsonString(OAuth2AccessTokenDO)，审计字段置空）。失败只记日志；写入后

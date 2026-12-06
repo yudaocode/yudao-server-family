@@ -89,7 +89,8 @@ class Point:
         return f'{{"secretKey":"{self.secret_key}","x":{self.x},"y":{self.y}}}'
 
 
-_DOUBLE_RE = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
+# Double.valueOf 只认 ASCII 数字
+_DOUBLE_RE = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?")
 
 
 def java_double_int(value: str) -> int | None:

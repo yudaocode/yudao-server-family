@@ -7,8 +7,10 @@ from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.framework.captcha.engine import CaptchaType
-from app.framework.db import DEFAULT_MAX_OPEN_CONNS
+from app.framework.db import DEFAULT_MAX_OPEN_CONNS, DatabaseUrlError, parse_mysql_url
 from app.framework.logging import parse_level
+from app.framework.redis import RedisUrlError
+from app.framework.redis import validate_url as validate_redis_url
 
 _TRUE = ("true", "1", "yes", "on")
 _FALSE = ("false", "0", "no", "off")
@@ -77,9 +79,20 @@ def load_config(env: Mapping[str, str]) -> Config:
     conns_text = env.get("YUDAO_DATABASE_MAX_OPEN_CONNS") or str(DEFAULT_MAX_OPEN_CONNS)
     if not conns_text.isdigit() or int(conns_text) <= 0:
         raise ConfigError("YUDAO_DATABASE_MAX_OPEN_CONNS 必须是正整数")
+    database_url = _required(env, "YUDAO_DATABASE_URL")
+    redis_url = _required(env, "YUDAO_REDIS_URL")
+    # 连接串在配置阶段校验（退出码 2），错误信息只有固定格式说明，不回显原值
+    try:
+        parse_mysql_url(database_url)
+    except DatabaseUrlError as error:
+        raise ConfigError(f"YUDAO_DATABASE_URL {error}") from None
+    try:
+        validate_redis_url(redis_url)
+    except RedisUrlError as error:
+        raise ConfigError(f"YUDAO_REDIS_URL {error}") from None
     return Config(
-        database_url=_required(env, "YUDAO_DATABASE_URL"),
-        redis_url=_required(env, "YUDAO_REDIS_URL"),
+        database_url=database_url,
+        redis_url=redis_url,
         host=host.strip("[]"),
         port=int(port_text),
         time_zone=time_zone,

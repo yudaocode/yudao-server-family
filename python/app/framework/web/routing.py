@@ -22,7 +22,8 @@ class RouteGroup:
 
     def __init__(self, prefix: str = "/admin-api") -> None:
         self.prefix = prefix
-        self.router = APIRouter(prefix=prefix)
+        # 与 Spring 6 一致不匹配尾斜杠（应用级同样关闭重定向）
+        self.router = APIRouter(prefix=prefix, redirect_slashes=False)
         self.tenant_ignore_paths: list[str] = []
 
     def route(

@@ -94,6 +94,10 @@ class PreLoginTenantTest(unittest.TestCase):
         self.assertEqual(request("GET", "/admin-api/system/tenant/get-by-website?website=nobody.example"), ok(None))
         self.assertEqual(request("GET", "/admin-api/system/tenant/get-by-website?website=http://x"),
                          {"code": 400, "msg": "请求参数不正确:网站域名格式不正确", "data": None})
+        # Java 正则的 \d 只认 ASCII 数字：全角端口号「８０」不合法
+        self.assertEqual(request("GET", "/admin-api/system/tenant/get-by-website?website="
+                                 + urllib.parse.quote(f"e2e-{suffix}.example:" + chr(0xFF18) + chr(0xFF10))),
+                         {"code": 400, "msg": "请求参数不正确:网站域名格式不正确", "data": None})
         self.assertEqual(request("GET", "/admin-api/system/tenant/get-by-website"),
                          {"code": 400, "msg": "请求参数缺失:website", "data": None})
 

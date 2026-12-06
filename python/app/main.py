@@ -22,7 +22,7 @@ from redis.asyncio import Redis
 from app.config import Config, ConfigError, load_config
 from app.framework import redis as redis_support
 from app.framework.captcha.engine import CaptchaEngine
-from app.framework.db import Database, check_columns
+from app.framework.db import Database, SchemaCheckError, check_columns
 from app.framework.logging import STARTUP_LOGGER, setup_logging
 from app.framework.web.cors import CorsMiddleware
 from app.framework.web.errors import SystemExceptionMiddleware, install_exception_handlers
@@ -41,6 +41,9 @@ from app.system.tenant.service import TenantService
 from app.system.user.service import AdminUserService
 
 logger = logging.getLogger(__name__)
+
+# 停机时等待提交后副作用（Redis 缓存写入、删除）的上限，超时的任务取消
+POST_COMMIT_DRAIN_SECONDS = 10.0
 
 
 @dataclass
@@ -63,12 +66,19 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     tokens = OAuth2TokenService(database, redis, users, clients)
     login_logs = LoginLogService(database)
     captcha = CaptchaEngine(config.captcha_type, config.captcha_water_mark, redis_support.RedisCaptchaStore(redis))
-    auth = AdminAuthService(users, tokens, login_logs, permissions, captcha, config.captcha_enable)
+    auth = AdminAuthService(users, tokens, login_logs, permissions, captcha, config.captcha_enable, database)
+
+    async def shutdown() -> None:
+        """先有界地等提交后的缓存写入、删除结束，再关闭 Redis 和数据库。"""
+        try:
+            await tokens.post_commit.drain(POST_COMMIT_DRAIN_SECONDS)
+        finally:
+            await resources.close()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
-        await resources.close()
+        await shutdown()
 
     app = FastAPI(
         title="yudao-server-python",
@@ -77,6 +87,8 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
         docs_url="/doc.html",
         redoc_url=None,
         openapi_url="/v3/api-docs",
+        # Spring 6 不匹配尾斜杠：/path/ 按不存在的路径处理，不做 307 重定向
+        redirect_slashes=False,
     )
     routes = RouteGroup("/admin-api")
     tenant_router.register(routes, tenants)
@@ -88,6 +100,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     install_exception_handlers(app)
     app.add_middleware(SystemExceptionMiddleware)
     app.add_middleware(CorsMiddleware)
+    app.state.shutdown = shutdown
     return app
 
 
@@ -105,15 +118,30 @@ async def open_resources(config: Config) -> Resources:
     return Resources(database, redis)
 
 
+def _listen(host: str, port: int) -> socket.socket:
+    """绑定并监听；失败时关闭套接字再抛出。"""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        sock.listen(2048)
+        sock.setblocking(False)
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
 async def serve(config: Config) -> None:
     resources = await open_resources(config)
-    app = create_app(config, resources)
-    family = socket.AF_INET6 if ":" in config.host else socket.AF_INET
-    sock = socket.socket(family, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind((config.host, config.port))
-    sock.listen(2048)
-    sock.setblocking(False)
+    try:
+        app = create_app(config, resources)
+        sock = _listen(config.host, config.port)
+    except BaseException:
+        await resources.close()
+        raise
+    family = sock.family
     host, port = sock.getsockname()[:2]
     addr = f"[{host}]:{port}" if family == socket.AF_INET6 else f"{host}:{port}"
     uvicorn_config = uvicorn.Config(
@@ -129,7 +157,10 @@ async def serve(config: Config) -> None:
     )
     server = uvicorn.Server(uvicorn_config)
     logging.getLogger(STARTUP_LOGGER).info("开始监听", extra={"addr": addr})
-    await server.serve(sockets=[sock])
+    try:
+        await server.serve(sockets=[sock])
+    finally:
+        sock.close()
 
 
 def main() -> None:
@@ -144,8 +175,11 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     except Exception as error:
-        # 只记错误类型与固定说明，不回显连接串
-        logger.error("启动失败", extra={"errorType": type(error).__name__, "error": str(error)})
+        # 只有表结构检查的信息（表名、列名）可以回显；其它异常（驱动、网络）的信息可能带连接串，只记类型
+        extra: dict[str, str] = {"errorType": type(error).__name__}
+        if isinstance(error, SchemaCheckError):
+            extra["error"] = str(error)
+        logger.error("启动失败", extra=extra)
         sys.exit(1)
 
 

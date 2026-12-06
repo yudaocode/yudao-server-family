@@ -31,8 +31,17 @@ def test_defaults_and_overrides() -> None:
         ({"YUDAO_CAPTCHA_TYPE": "both"}, "YUDAO_CAPTCHA_TYPE"),
         ({"YUDAO_CAPTCHA_ENABLE": "maybe"}, "YUDAO_CAPTCHA_ENABLE"),
         ({"YUDAO_DATABASE_MAX_OPEN_CONNS": "0"}, "YUDAO_DATABASE_MAX_OPEN_CONNS"),
+        ({"YUDAO_DATABASE_URL": "postgres://u:secret@h/db"}, "YUDAO_DATABASE_URL"),
+        ({"YUDAO_DATABASE_URL": "mysql://u:secret@h:99999/db"}, "YUDAO_DATABASE_URL"),
+        ({"YUDAO_DATABASE_URL": "mysql://u:secret@h:3306/"}, "YUDAO_DATABASE_URL"),
+        ({"YUDAO_REDIS_URL": "http://:secret@h:6379/0"}, "YUDAO_REDIS_URL"),
+        ({"YUDAO_REDIS_URL": "redis://:secret@h:6379/abc"}, "YUDAO_REDIS_URL"),
+        ({"YUDAO_REDIS_URL": "redis://:secret@h:70000/0"}, "YUDAO_REDIS_URL"),
+        ({"YUDAO_REDIS_URL": "redis://:secret@/0"}, "YUDAO_REDIS_URL"),
     ],
 )
 def test_invalid(override: dict[str, str], message: str) -> None:
-    with pytest.raises(ConfigError, match=message):
+    with pytest.raises(ConfigError, match=message) as raised:
         load_config({**BASE, **override})
+    # 连接串错误只写固定格式说明，不回显密码
+    assert "secret" not in str(raised.value)

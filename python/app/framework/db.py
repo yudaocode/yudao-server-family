@@ -24,6 +24,14 @@ DEFAULT_MAX_OPEN_CONNS = 20
 _TIME_ZONE_ATTR = "yudao_time_zone"
 
 
+class TooManyResultsError(RuntimeError):
+    """按唯一语义查询却查到多行（MyBatis TooManyResultsException），按系统异常处理。"""
+
+
+class SchemaCheckError(RuntimeError):
+    """启动检查发现缺表或缺列。信息只含表名、列名，可以写进启动日志。"""
+
+
 class DatabaseUrlError(ValueError):
     """连接串格式错误。错误信息只写固定格式说明，不回显原地址（避免把密码写进日志）。"""
 
@@ -163,7 +171,7 @@ def columns(table: Table, names: Sequence[str]) -> list[Column[Any]]:
 
 
 async def check_columns(session: AsyncSession, required: Mapping[str, Sequence[str]]) -> None:
-    """启动时只读检查所需的表和列，缺失时抛出 RuntimeError（应用不建表、不改表）。"""
+    """启动时只读检查所需的表和列，缺失时抛出 SchemaCheckError（应用不建表、不改表）。"""
     result = await session.execute(
         text("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE()")
     )
@@ -173,4 +181,4 @@ async def check_columns(session: AsyncSession, required: Mapping[str, Sequence[s
         f"{table}.{name}" for table, names in required.items() for name in names if f"{table}.{name}" not in present
     )
     if missing:
-        raise RuntimeError("数据库缺少所需的表或列: " + ", ".join(missing))
+        raise SchemaCheckError("数据库缺少所需的表或列: " + ", ".join(missing))

@@ -52,7 +52,8 @@ class FakeBackend:
 
 
 def build_app() -> FastAPI:
-    app = FastAPI()
+    # 与 app.main.create_app 一致关闭尾斜杠重定向（tests/test_main.py 校验装配）
+    app = FastAPI(redirect_slashes=False)
     routes = RouteGroup()
 
     @routes.route("GET", "/demo/open", PERMIT_ALL)
@@ -156,6 +157,38 @@ async def test_body_errors(client: httpx.AsyncClient) -> None:
     response = await client.post(path, json={"username": "admin", "password": {"x": 1}}, headers=headers)
     assert response.json() == result(400, "请求参数类型错误:password")
     assert (await client.get("/admin-api/demo/boom", headers={"tenant-id": "1"})).json() == result(500, "系统异常")
+
+
+async def test_body_without_content_type(client: httpx.AsyncClient) -> None:
+    """Spring readWithMessageConverters：没有 Content-Type 且没有请求体按「请求体缺失」；有请求体时 POST 按 415
+    （application/octet-stream）。"""
+    path = "/admin-api/demo/protected"
+    headers = auth("admin-t1")
+    empty = await client.post(path, content=b"", headers=headers)
+    assert empty.json() == result(400, "请求参数类型错误: request body 缺失")
+    body = await client.post(path, content=b'{"username":"admin"}', headers=headers)
+    assert body.json() == result(400, "请求类型不正确:Content-Type 'application/octet-stream' is not supported")
+    empty_type = await client.post(path, content=b"", headers={**headers, "Content-Type": ""})
+    assert empty_type.json() == result(400, "请求参数类型错误: request body 缺失")
+
+
+async def test_trailing_slash_is_not_redirected(client: httpx.AsyncClient) -> None:
+    """Spring 6 不匹配尾斜杠：按不存在的路径处理（先登录校验），不做 307 重定向。"""
+    response = await client.get("/admin-api/demo/open/", headers={"tenant-id": "1"})
+    assert (response.status_code, response.json()) == (200, result(401, "账号未登录"))
+    response = await client.get("/admin-api/demo/open/", headers=auth("admin-t1"))
+    assert (response.status_code, response.json()) == (200, result(404, "请求地址不存在:admin-api/demo/open/"))
+
+
+async def test_token_parameter_uses_first_exact_value(client: httpx.AsyncClient) -> None:
+    """Servlet getParameter：取同名参数的第一个值，不认 token[]。"""
+    path = "/admin-api/demo/protected"
+    first = await client.post(path + "?token=admin-t1&token=unknown", json=BODY, headers={"tenant-id": "1"})
+    assert first.json() == result(0, "", {"tenant": 1, "username": "admin"})
+    second = await client.post(path + "?token=unknown&token=admin-t1", json=BODY, headers={"tenant-id": "1"})
+    assert second.json() == result(401, "账号未登录")
+    bracket = await client.post(path + "?token[]=admin-t1", json=BODY, headers={"tenant-id": "1"})
+    assert bracket.json() == result(401, "账号未登录")
 
 
 async def test_unknown_route_method_and_head(client: httpx.AsyncClient) -> None:

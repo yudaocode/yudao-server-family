@@ -71,7 +71,13 @@ class Pattern(Rule):
     def check(self, value: Any) -> str | None:
         if value is None:
             return None
-        return None if re.fullmatch(self.regexp, value) else self.message
+        return None if java_matches(self.regexp, value) else self.message
+
+
+def java_matches(regexp: str, value: str) -> bool:
+    """java.util.regex 的 Matcher#matches：整串匹配；`\\d`、`\\w`、`\\s`、`\\b` 只认 ASCII（Java 默认不开
+    UNICODE_CHARACTER_CLASS，Python 默认按 Unicode）。"""
+    return re.fullmatch(regexp, value, re.ASCII) is not None
 
 
 @dataclass(frozen=True)

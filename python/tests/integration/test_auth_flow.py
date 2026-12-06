@@ -1,7 +1,8 @@
 """登录纵切的真库集成：真实 MySQL 与 Redis，经 ASGI 进程内调用路由。
 
 覆盖：滑块验证码 → 登录 → 权限信息 → 刷新 → 登出；两租户互不可见；刷新令牌过期与用户停用；票据并发只用一次；
-提交后 Redis 写入失败不影响结果；签发事务被取消时整体回滚。
+提交后 Redis 写入失败不影响结果；签发事务被取消、客户端重复、签发前用户被停用时整体回滚（不留成功日志）；
+验证码挑战与票据真实过期。
 """
 
 from __future__ import annotations
@@ -13,8 +14,10 @@ from typing import Any
 
 import pytest
 
+from app.framework.captcha import engine as captcha_engine
 from app.framework.captcha.codec import encrypt
 from app.system.oauth2 import token_repository
+from app.system.user import repository as user_repository
 
 from .conftest import Env
 
@@ -236,3 +239,92 @@ async def test_cancelled_issue_rolls_back(env: Env, monkeypatch: pytest.MonkeyPa
     with pytest.raises(asyncio.CancelledError):
         await env.client.post(LOGIN, json=body, headers={"tenant-id": str(tenant_id)})
     assert await env.sql("SELECT COUNT(*) FROM system_oauth2_refresh_token WHERE user_id = :u", u=user_id) == [(0,)]
+    # 成功日志、最后登录信息与签发同一事务：一起回滚
+    assert await env.sql("SELECT COUNT(*) FROM system_login_log WHERE tenant_id = :t", t=tenant_id) == [(0,)]
+    assert await env.sql("SELECT login_ip, login_date FROM system_users WHERE id = :id", id=user_id) == [("", None)]
+
+
+async def test_duplicate_oauth_client_is_system_error_without_success_log(env: Env) -> None:
+    """Java selectByClientId 走 selectOne：同一 client_id 有两行未删除记录时 TooManyResultsException → 系统异常；
+    签发失败时不留成功日志、不改最后登录时间。"""
+    tenant_id = await env.create_tenant()
+    user_id, username, password = await env.create_admin(tenant_id)
+    columns = [
+        row[0]
+        for row in await env.sql(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() "
+            "AND table_name = 'system_oauth2_client' AND column_name <> 'id' ORDER BY ordinal_position"
+        )
+    ]
+    listed = ", ".join(f"`{name}`" for name in columns)
+    duplicate = await env.insert(
+        f"INSERT INTO system_oauth2_client ({listed}) SELECT {listed} FROM system_oauth2_client "
+        "WHERE client_id = 'default' AND deleted = 0 ORDER BY id LIMIT 1"
+    )
+    try:
+        assert await login(env, tenant_id, username, password) == {"code": 500, "data": None, "msg": "系统异常"}
+    finally:
+        await env.sql("DELETE FROM system_oauth2_client WHERE id = :id", id=duplicate)
+    assert await env.sql("SELECT COUNT(*) FROM system_login_log WHERE tenant_id = :t", t=tenant_id) == [(0,)]
+    assert await env.sql("SELECT login_ip, login_date FROM system_users WHERE id = :id", id=user_id) == [("", None)]
+    assert await env.sql("SELECT COUNT(*) FROM system_oauth2_refresh_token WHERE user_id = :u", u=user_id) == [(0,)]
+
+
+async def test_user_disabled_during_issue(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """密码校验通过后、签发事务锁住用户行之前用户被停用：锁内复核返回「账号被禁用」，只记失败日志。"""
+    tenant_id = await env.create_tenant()
+    user_id, username, password = await env.create_admin(tenant_id)
+    original = user_repository.update_login
+
+    async def disable_first(*args: Any, **kwargs: Any) -> None:
+        # 另一连接先停用并提交，随后签发事务才锁住用户行
+        await env.sql("UPDATE system_users SET status = 1 WHERE id = :id", id=user_id)
+        await original(*args, **kwargs)
+
+    monkeypatch.setattr(user_repository, "update_login", disable_first)
+    assert await login(env, tenant_id, username, password) == {
+        "code": 1_002_000_001,
+        "data": None,
+        "msg": "登录失败，账号被禁用",
+    }
+    logs = await env.sql("SELECT user_id, result FROM system_login_log WHERE tenant_id = :t ORDER BY id", t=tenant_id)
+    assert logs == [(user_id, 20)]
+    assert await env.sql("SELECT login_date FROM system_users WHERE id = :id", id=user_id) == [(None,)]
+    assert await env.sql("SELECT COUNT(*) FROM system_oauth2_refresh_token WHERE user_id = :u", u=user_id) == [(0,)]
+
+
+async def test_captcha_challenge_and_ticket_really_expire(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """缩短 Redis 过期时间后真实等待过期：一级挑战过期 → 6110；二次校验票据过期 → 登录报验证码已失效。"""
+    if not env.captcha_enable:
+        pytest.skip("关闭验证码时登录不校验票据")
+    monkeypatch.setattr(captcha_engine, "EXPIRES_SECONDS", 1)
+    body = (await env.client.post("/admin-api/system/captcha/get", json={"captchaType": "blockPuzzle"})).json()
+    token, key = body["repData"]["token"], body["repData"]["secretKey"]
+    assert 0 < await env.resources.redis.ttl("RUNNING:CAPTCHA:" + token) <= 1
+    point = json.loads(await env.resources.redis.get("RUNNING:CAPTCHA:" + token))
+    await asyncio.sleep(1.5)
+    plain = json.dumps({"x": point["x"], "y": 5}, separators=(",", ":"))
+    checked = (
+        await env.client.post(
+            "/admin-api/system/captcha/check",
+            json={"captchaType": "blockPuzzle", "token": token, "pointJson": encrypt(plain, key)},
+        )
+    ).json()
+    assert (checked["repCode"], checked["repMsg"]) == ("6110", "验证码已失效，请重新获取")
+
+    monkeypatch.setattr(captcha_engine, "EXPIRES_SECONDS", 120)
+    monkeypatch.setattr(captcha_engine, "SECOND_EXPIRES_SECONDS", 1)
+    tenant_id = await env.create_tenant()
+    _, username, password = await env.create_admin(tenant_id)
+    ticket = await solve(env)
+    await asyncio.sleep(1.5)
+    response = await env.client.post(
+        LOGIN,
+        json={"username": username, "password": password, "captchaVerification": ticket},
+        headers={"tenant-id": str(tenant_id)},
+    )
+    assert response.json() == {
+        "code": 1_002_000_004,
+        "data": None,
+        "msg": "验证码不正确，原因：验证码已失效，请重新获取",
+    }

@@ -3,7 +3,7 @@
 import pytest
 
 from app.framework.exception import ServiceException
-from app.framework.web.validation import first_violation, java_length, validate
+from app.framework.web.validation import first_violation, java_length, java_matches, validate
 from app.system.auth.schemas import AuthLoginReqVO
 
 
@@ -33,6 +33,14 @@ def test_valid_request_and_wrapped_message() -> None:
     with pytest.raises(ServiceException) as caught:
         validate(AuthLoginReqVO.model_validate({"username": "admin", "password": "1"}))
     assert (caught.value.code, caught.value.msg) == (400, "请求参数不正确:密码长度为 4-16 位")
+
+
+def test_java_regex_digits_are_ascii() -> None:
+    """java.util.regex 的 \\d 只匹配 ASCII 数字（未开 UNICODE_CHARACTER_CLASS）。"""
+    assert java_matches(r"\d+", "12")
+    assert not java_matches(r"\d+", chr(0xFF11) + chr(0xFF12))
+    assert not java_matches(r"\w+", "账号")
+    assert not java_matches(r"\d+", "12\n")  # 整串匹配
 
 
 def test_length_counts_utf16_units() -> None:

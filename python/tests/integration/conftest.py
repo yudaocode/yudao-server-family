@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import bcrypt
 import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.config import load_config
@@ -35,6 +36,7 @@ class Env:
     resources: Resources
     client: httpx.AsyncClient
     captcha_enable: bool
+    app: FastAPI
 
     @property
     def db(self) -> Database:
@@ -110,6 +112,9 @@ async def env() -> AsyncIterator[Env]:
     resources = await open_resources(config)
     app = create_app(config, resources)
     transport = httpx.ASGITransport(app=app, client=("10.1.2.3", 50000))
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        yield Env(resources, client, config.captcha_enable)
-    await resources.close()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            yield Env(resources, client, config.captcha_enable, app)
+    finally:
+        # 与应用停机一致：先等提交后的缓存任务，再关闭连接
+        await app.state.shutdown()

@@ -1,6 +1,7 @@
 """管理端认证，对应 Java AdminAuthServiceImpl 与 AuthController#getPermissionInfo。
 
-登录流程不在事务里：每一步的登录日志立即落库，后续失败也保留（与 Java 一致）。
+失败日志在抛出业务异常前单独提交，后续失败也保留（与 Java 一致）；登录成功时更新最后登录信息、签发令牌、写成功
+日志在同一事务里提交（Java 不在事务里，签发失败会留下成功日志，见 python/AGENTS.md「与 Java 的差异」）。
 """
 
 from __future__ import annotations
@@ -10,8 +11,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import RowMapping
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.captcha.engine import CaptchaEngine
+from app.framework.db import Database
 from app.framework.exception import NOT_IMPLEMENTED, ServiceException, invalid_param
 from app.framework.security import USER_TYPE_ADMIN
 from app.framework.tenant import TenantScope
@@ -57,7 +60,9 @@ class AdminAuthService:
         permissions: PermissionService,
         captcha: CaptchaEngine,
         captcha_enable: bool,
+        database: Database,
     ) -> None:
+        self._db = database
         self._users = users
         self._tokens = tokens
         self._login_logs = login_logs
@@ -74,7 +79,9 @@ class AdminAuthService:
         username: str,
         log_type: int,
         result: int,
+        session: AsyncSession | None = None,
     ) -> None:
+        """失败、登出日志单独提交；登录成功日志由 _create_token_after_login_success 放进签发事务。"""
         await self._login_logs.create_login_log(
             scope,
             LoginLogCreateReq(
@@ -87,9 +94,8 @@ class AdminAuthService:
                 user_agent=client.user_agent,
                 operator=client.operator,
             ),
+            session,
         )
-        if user_id is not None and result == LOGIN_RESULT_SUCCESS and log_type != LOGIN_LOG_TYPE_LOGOUT:
-            await self._users.update_user_login(scope, user_id, client.ip, client.operator)
 
     async def login(self, scope: TenantScope, client: Client, req: AuthLoginReqVO) -> AuthLoginRespVO:
         """AdminAuthServiceImpl#login：验证码 → 账号密码 → 状态 → 记录日志并创建令牌。"""
@@ -149,13 +155,26 @@ class AdminAuthService:
     async def _create_token_after_login_success(
         self, scope: TenantScope, client: Client, user: RowMapping, username: str, log_type: int
     ) -> AuthLoginRespVO:
+        """Java 先记成功日志（含更新最后登录信息）再签发令牌，签发失败时成功日志已落库。这里三步放进同一事务：先更新
+        最后登录信息（排他锁锁住用户行），再签发（锁内复核状态），最后写成功日志；任何一步失败或请求被取消都整体
+        回滚，不留成功日志、不改最后登录时间。锁内复核发现用户已停用时，另记一条 USER_DISABLED 失败日志。"""
         await self._validate_user_status(scope, client, user, username, log_type)
-        await self._create_login_log(
-            scope, client, user["id"], USER_TYPE_ADMIN, username, log_type, LOGIN_RESULT_SUCCESS
-        )
-        created = await self._tokens.create_access_token(
-            scope, user["id"], USER_TYPE_ADMIN, OAUTH2_CLIENT_ID_DEFAULT, client.operator
-        )
+        try:
+            async with self._db.session() as session, session.begin():
+                await self._users.update_user_login(session, scope, user["id"], client.ip, client.operator)
+                created = await self._tokens.issue_access_token(
+                    session, scope, user["id"], USER_TYPE_ADMIN, OAUTH2_CLIENT_ID_DEFAULT, client.operator
+                )
+                await self._create_login_log(
+                    scope, client, user["id"], USER_TYPE_ADMIN, username, log_type, LOGIN_RESULT_SUCCESS, session
+                )
+        except ServiceException as error:
+            if error.code == AUTH_LOGIN_USER_DISABLED.code:
+                await self._create_login_log(
+                    scope, client, user["id"], USER_TYPE_ADMIN, username, log_type, LOGIN_RESULT_USER_DISABLED
+                )
+            raise
+        await self._tokens.publish(created)
         return _login_resp(created)
 
     async def refresh_token(self, scope: TenantScope, client: Client, refresh_token: str) -> AuthLoginRespVO:
