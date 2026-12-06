@@ -199,10 +199,19 @@ func convertString(value any) (any, error) {
 	case bool:
 		return strconv.FormatBool(v), nil
 	case json.Number:
+		// Java 先由 Jackson 读成 Map 再写回 JSON，hutool JSONUtil.toBean 再读：整数照写（-0 读成 Integer 0）；
+		// 小数读成 Double、按 Double#toString 写出，hutool 把含小数点或指数的数读成 BigDecimal、转字符串用
+		// BigDecimal#toString；溢出的 Double 由 Jackson 写成字符串 Infinity（output/go/jackson-file-values.vkYaDV）
 		if isJSONInteger(v.String()) {
+			if v.String() == "-0" {
+				return "0", nil
+			}
 			return v.String(), nil
 		}
 		f, err := v.Float64()
+		if math.IsInf(f, 0) {
+			return javajson.DoubleString(f), nil
+		}
 		if err != nil {
 			// strconv.NumError 会带上原数字；配置可能含凭据，错误只用固定分类
 			return nil, errNumberFormat
@@ -210,11 +219,50 @@ func convertString(value any) (any, error) {
 		if f == 0 {
 			return "0.0", nil
 		}
-		return javajson.DoubleString(f), nil
+		return bigDecimalString(javajson.DoubleString(f)), nil
 	default:
 		body, err := web.Marshal(v)
 		return string(body), err
 	}
+}
+
+// bigDecimalString Java new BigDecimal(text).toString()，text 是 Double#toString 的输出（`123.45` 或 `1.2E-5` 这样的
+// 形式）：未标度值是去掉小数点的全部数字，标度是小数位数减去指数；标度不小于 0 且调整指数不小于 -6 时用定点写法，
+// 否则写成 `d.dddE±n`。
+func bigDecimalString(text string) string {
+	sign := ""
+	if strings.HasPrefix(text, "-") {
+		sign, text = "-", text[1:]
+	}
+	mantissa, exponentText, _ := strings.Cut(text, "E")
+	exponent := 0
+	if exponentText != "" {
+		exponent, _ = strconv.Atoi(exponentText)
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		digits = "0"
+	}
+	scale := len(fraction) - exponent
+	adjusted := len(digits) - 1 - scale
+	if scale >= 0 && adjusted >= -6 {
+		if scale == 0 {
+			return sign + digits
+		}
+		if len(digits) <= scale {
+			digits = strings.Repeat("0", scale-len(digits)+1) + digits
+		}
+		return sign + digits[:len(digits)-scale] + "." + digits[len(digits)-scale:]
+	}
+	result := digits[:1]
+	if len(digits) > 1 {
+		result += "." + digits[1:]
+	}
+	if adjusted >= 0 {
+		return sign + result + "E+" + strconv.Itoa(adjusted)
+	}
+	return sign + result + "E" + strconv.Itoa(adjusted)
 }
 
 func isJSONInteger(text string) bool {

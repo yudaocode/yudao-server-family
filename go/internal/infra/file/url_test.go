@@ -20,8 +20,9 @@ func TestParseErrorsHideInput(t *testing.T) {
 			t.Errorf("removeURLQuery(%q) 的错误: %v", raw, err)
 		}
 	}
-	if _, err := convertString(json.Number("1e999")); !errors.Is(err, errNumberFormat) {
-		t.Errorf("convertString 超范围: %v", err)
+	// 溢出的小数照 Java 写成 Infinity（config_number_probe.tsv），这里只剩无法解析的数字文本
+	if _, err := convertString(json.Number("secret.1")); !errors.Is(err, errNumberFormat) || strings.Contains(err.Error(), "secret") {
+		t.Errorf("convertString 无法解析: %v", err)
 	}
 	if _, err := numberToInt("1e999"); !errors.Is(err, errNumberFormat) {
 		t.Errorf("numberToInt 超范围: %v", err)

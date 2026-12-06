@@ -186,7 +186,7 @@ internal/system/permission/
 - **推送**：进程内的 Hub 同时承载 WebSocket 和 SSE。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。首版只有进程内发送，`go.mod` 不放 MQ 的 SDK。
 - **文件**：`FileClient` 接口，`storage` 取值照 Java。DB 和 LOCAL 先做，S3、FTP、SFTP 各自排期，各自验收。
   - 现状（`internal/infra/file`）：`fileClient` 只有 DB（`infra_file_content`，读取取同配置同路径 `id` 最大的一行，Java `DBFileClient#getContent` 同样按 `id` 排序后取最后一行）与 LOCAL（`basePath` 下的普通文件，经 `os.Root` 限定在 `basePath` 之内；上传先写同目录的临时文件再改名替换；读取按打开后的句柄判断普通文件，目录、命名管道等按不存在）。S3（20）、FTP（11）、SFTP（12）的配置照常创建、修改、查询、设为主配置，校验文案照 Java；上传、下载、删除、测试上传取不到客户端，返回系统异常（`errStorageNotSupported`）。这三种存储补实现时各自选客户端库（第 12 节），在本轮专用的真服务上做隔离回归后才算验收；不能用 DB、LOCAL 的验收代替。预签名上传（`/presigned-url`）只有 S3 支持，DB、LOCAL 照 Java 抛「不支持的操作」，所以首版一律系统异常。
-  - 配置 JSON（`infra_file_config.config`）照 Java `JsonUtils`：先写完整类名 `@class`，再按 Java 字段声明顺序写全部字段（null 也写）。读取先按完整类名、再按最后一个 `.` 之后的简单类名匹配，都不匹配时按系统异常（Java 反序列化失败）。请求里的 `config` 按 hutool `JSONUtil.toBean` 的转换规则（字符串、整数、布尔各自的宽松转换，用例来自 hutool 实跑）转换后，按 Java 的约束校验。
+  - 配置 JSON（`infra_file_config.config`）照 Java `JsonUtils`：先写完整类名 `@class`，再按 Java 字段声明顺序写全部字段（null 也写）。读取先按完整类名、再按最后一个 `.` 之后的简单类名匹配，都不匹配时按系统异常（Java 反序列化失败）。请求里的 `config` 按 hutool `JSONUtil.toBean` 的转换规则（字符串、整数、布尔各自的宽松转换，用例来自 hutool 实跑）转换后，按 Java 的约束校验。字符串字段收到 JSON 数字时照 Java 的两次转换：整数照写（`-0` 写成 `0`），小数先按 `Double#toString` 再按 `BigDecimal#toString` 写（如 `1e-7` 写成 `1.0E-7`、`1e21` 写成 `1.0E+21`），溢出的写成 `Infinity`、`-Infinity`（`TestConfigNumberToStringMatchesJava`，39 条，JDK 17.0.17、hutool 5.8.48、Jackson 2.21.4 实跑，见 `output/go/config-number-probe/`）。
   - 主配置按 `selectOne`：没有或多于一行时按系统异常。Java 的客户端缓存（`LoadingCache`）与工厂复用不实现，每次查库建客户端，改配置立即生效。
   - 类型识别在 `file/filetype`：标准库移植 tika-core 3.3.1 的 `MimeTypes` 检测路径并内嵌同一份 `tika-mimetypes.xml`（Apache-2.0，见 `NOTICE`），用例表与差分模糊测试来自 Java 探针（`output/go/tika-probe`）。上传白名单、图片与 `.bin` 的扩展名一致性、补扩展名、按 SHA-256 命名空文件名、路径与文件名校验、`removeUrlQuery`、下载的 `writeAttachment` 响应头，与 Java 探针（`output/go/file-probe`）的 452 条工具函数用例和 22243 条「语料 × 文件名」上传与下载用例逐条一致（`testdata/java_probe.jsonl`、`upload_probe.tsv.gz`）。
   - 下载 `/admin-api/infra/file/{configId}/get/**` 免登录、忽略租户：路径取原始请求 URI 里第一个 `/get/` 之后的部分（去掉查询串），按 `HttpUtils#decodeUrlPath` 解码（`+` 保持字面）；文件不存在返回 HTTP 404、空响应体；流式输出，不设 `Content-Length`，不支持 Range。测试上传的图片 `assets/erweima.jpg` 取自 Java 资源（MIT，`LICENSE-erweima.txt`）。
@@ -308,7 +308,7 @@ P1-B 文件（第 9 节）的差异：
 - `/admin-api/infra/file/{configId}/get`（`get` 之后没有 `/`）不匹配路由，按未匹配路由返回 401；Java 匹配 `/get/**` 后因路径为空返回系统异常。
 - 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 经 Tomcat 输出时是否追加 charset 没有实跑核对。
 - 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
-- 请求里 `config` 的字段值是 JSON 对象或数组、目标字段是字符串时，Go 输出紧凑 JSON；hutool `toString` 在键顺序与数字格式上的边角没有逐一对照（字符串、整数、布尔的常见转换已按 hutool 实跑对照）。
+- 请求里 `config` 的字段值是 JSON 对象或数组、目标字段是字符串时，Go 输出紧凑 JSON；hutool `toString` 在键顺序与数字格式上的边角没有逐一对照（字符串、整数、小数、布尔的转换已按实跑对照）。小数沿用 `Double#toString` 的已知差异（`1e23` 写成 `1.0E+23`，Java 为 `9.999999999999999E+22`）。请求里的 `config` 是普通 Map，经 `encoding/json` 读取，不检查 Jackson `StreamReadConstraints` 的长度与深度上限，Java 超限时按系统异常。
 
 P1-C 通知公告与站内信的差异：
 
@@ -316,7 +316,8 @@ P1-C 通知公告与站内信的差异：
 - 逻辑删除照 MyBatis-Plus 3.5.18.1 对 BaseDO 的 `deleteById`、`deleteByIds` 同时写 `updater`、`update_time`（`db.MarkDeletedBy`）：公告与站内信模板已照写（E2E 覆盖）。P1-A 各模块与参数配置、文件配置、文件记录的删除仍只写 `deleted`（`db.MarkDeleted`），这些实体同样继承 BaseDO，排在后续修订。
 - 站内信发送按编码取模板时每次查库，不经 Java 的 Redis 缓存（`@Cacheable` `notify_template`）。Java 在模板修改、删除时清空整个缓存，经接口读写的结果相同；直接改库时 Java 在缓存失效前沿用旧模板，Go 立即生效。按编码命中多个未删除的模板时与 Java 一样报错（系统异常）。
 - JSON 请求体只有 `javajson.Value` 字段按 Jackson `StreamReadConstraints` 检查读取上限（第 4 节）；其它字段与未知成员经 `encoding/json` 解析，不检查属性名字节数、数字位数、嵌套深度与字符串长度，Jackson 超限时按系统异常，Go 照常处理（嵌套超过 10000 层时 `encoding/json` 报错，同为系统异常）。
-- 模板参数里的 Double 与公告、API 日志相同，按最短十进制输出（`1e23` 与 JDK 17 不同，第 13 节上文）；`templateParams` 里字符串的非法代理项读成 U+FFFD（`encoding/json`），Java 留下落单的代理项、写库时成为 `?`。
+- 模板参数里的 Double 与公告、API 日志相同，按最短十进制输出（`1e23` 与 JDK 17 不同，第 13 节上文）；JSON 请求体字符串里落单的代理项（`\ud800` 这类转义）一律读成 U+FFFD（`encoding/json` 与 `javajson` 相同），Java 留下落单的代理项、写库时成为 `?`。
+- 站内信模板历史 `params` 列已按 Jackson `List<String>` 读取（数字保留原文、布尔写成 `true`/`false`、null 成员保留，对象与数组按系统异常）；P1-A 其它 `List<String>` 请求字段（如租户 `websites`）仍经 `encoding/json`，成员是数字、布尔时 Go 按请求参数不正确，Jackson 转成字符串，排在后续修订。
 
 下面是已确认、尚未涉及接口的做法：
 
