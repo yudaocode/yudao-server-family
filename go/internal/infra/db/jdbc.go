@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"strconv"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // connectTimeout 连接校验的超时（Java 走 JDBC 驱动的默认值：Connector/J 不限时，pgjdbc 10 秒）。
@@ -155,6 +158,15 @@ func mysqlTLS(params url.Values) string {
 // pingMySQL 其余 Connector/J 参数（serverTimezone、allowPublicKeyRetrieval 等）不影响能否连上，不转换。
 // go-sql-driver 在明文连接上会自动向服务端取 RSA 公钥完成 caching_sha2_password 认证。
 func pingMySQL(ctx context.Context, parsed *jdbcURL, host jdbcHost, username, password string) error {
+	conn, err := openMySQL(parsed, host, username, password)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return conn.PingContext(ctx)
+}
+
+func openMySQL(parsed *jdbcURL, host jdbcHost, username, password string) (*sql.DB, error) {
 	config := mysql.NewConfig()
 	config.User, config.Passwd, config.DBName = username, password, parsed.database
 	config.Net, config.Addr = "tcp", net.JoinHostPort(host.host, strconv.Itoa(host.port))
@@ -162,16 +174,69 @@ func pingMySQL(ctx context.Context, parsed *jdbcURL, host jdbcHost, username, pa
 	config.TLSConfig = mysqlTLS(parsed.params)
 	connector, err := mysql.NewConnector(config)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	conn := sql.OpenDB(connector)
-	defer conn.Close()
-	return conn.PingContext(ctx)
+	return sql.OpenDB(connector), nil
+}
+
+// Dialect 外部数据源的数据库类型。
+type Dialect string
+
+// 已编入驱动的数据库类型。
+const (
+	DialectMySQL      Dialect = "mysql"
+	DialectPostgreSQL Dialect = "postgresql"
+)
+
+// OpenJDBC 按 JDBC 地址打开一个外部数据源的连接（代码生成读取表结构用，每次请求新建、用完即关）。多个主机依次尝试，
+// 第一个能连上的为准；地址不支持或都连不上时返回错误（Java 由 MyBatis Plus Generator 建连失败，按系统异常处理）。
+func OpenJDBC(ctx context.Context, rawURL, username, password string) (*sql.DB, Dialect, error) {
+	parsed, ok := parseJDBCURL(rawURL)
+	if !ok {
+		return nil, "", errors.New("不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://）")
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	var lastErr error
+	for _, host := range parsed.hosts {
+		var conn *sql.DB
+		var err error
+		if parsed.kind == "mysql" {
+			conn, err = openMySQL(parsed, host, username, password)
+		} else {
+			var config *pgx.ConnConfig
+			if config, err = postgreSQLConfig(parsed, host, username, password); err == nil {
+				conn = stdlib.OpenDB(*config)
+			}
+		}
+		if err == nil {
+			if err = conn.PingContext(pingCtx); err == nil {
+				conn.SetMaxOpenConns(1)
+				return conn, Dialect(parsed.kind), nil
+			}
+			_ = conn.Close()
+		}
+		lastErr = err
+	}
+	return nil, "", fmt.Errorf("连接数据源失败: %w", lastErr)
 }
 
 // pingPostgreSQL pgjdbc 的 sslmode（默认 prefer；只写 ssl=true 时为 verify-full）原样交给 pgx；currentSchema 作为
 // search_path、ApplicationName 作为 application_name 随启动参数发送，其余参数不转换。库名为空时与 pgjdbc 一样用用户名。
 func pingPostgreSQL(ctx context.Context, parsed *jdbcURL, host jdbcHost, username, password string) error {
+	config, err := postgreSQLConfig(parsed, host, username, password)
+	if err != nil {
+		return err
+	}
+	conn, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(context.Background())
+	return conn.Ping(ctx)
+}
+
+func postgreSQLConfig(parsed *jdbcURL, host jdbcHost, username, password string) (*pgx.ConnConfig, error) {
 	sslmode := parsed.params.Get("sslmode")
 	if sslmode == "" {
 		sslmode = "prefer"
@@ -189,7 +254,7 @@ func pingPostgreSQL(ctx context.Context, parsed *jdbcURL, host jdbcHost, usernam
 	}
 	config, err := pgx.ParseConfig(strings.Join(settings, " "))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if schema := parsed.params.Get("currentSchema"); schema != "" {
 		config.RuntimeParams["search_path"] = schema
@@ -197,12 +262,7 @@ func pingPostgreSQL(ctx context.Context, parsed *jdbcURL, host jdbcHost, usernam
 	if name := parsed.params.Get("ApplicationName"); name != "" {
 		config.RuntimeParams["application_name"] = name
 	}
-	conn, err := pgx.ConnectConfig(ctx, config)
-	if err != nil {
-		return err
-	}
-	defer conn.Close(context.Background())
-	return conn.Ping(ctx)
+	return config, nil
 }
 
 // pgQuote libpq 关键字/值连接串的单引号转义。

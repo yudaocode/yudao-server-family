@@ -19,6 +19,21 @@ var (
 	FileConfigDeleteFailMaster   = exception.ErrorCode{Code: 1_001_006_001, Msg: "该文件配置不允许删除，原因：它是主配置，删除会导致无法上传文件"}
 	DataSourceConfigNotExists    = exception.ErrorCode{Code: 1_001_007_000, Msg: "数据源配置不存在"}
 	DataSourceConfigNotOK        = exception.ErrorCode{Code: 1_001_007_001, Msg: "数据源配置不正确，无法进行连接"}
+
+	// 代码生成（1_001_004_002 被「表定义已经存在」与「导入的字段不存在」共用，Java 原样如此）
+	CodegenTableExists                  = exception.ErrorCode{Code: 1_001_004_002, Msg: "表定义已经存在"}
+	CodegenImportTableNull              = exception.ErrorCode{Code: 1_001_004_001, Msg: "导入的表不存在"}
+	CodegenImportColumnsNull            = exception.ErrorCode{Code: 1_001_004_002, Msg: "导入的字段不存在"}
+	CodegenTableNotExists               = exception.ErrorCode{Code: 1_001_004_004, Msg: "表定义不存在"}
+	CodegenColumnNotExists              = exception.ErrorCode{Code: 1_001_004_005, Msg: "字段义不存在"}
+	CodegenSyncNoneChange               = exception.ErrorCode{Code: 1_001_004_007, Msg: "同步失败，不存在改变"}
+	CodegenTableInfoTableCommentIsNull  = exception.ErrorCode{Code: 1_001_004_008, Msg: "数据库的表注释未填写"}
+	CodegenTableInfoColumnCommentIsNull = exception.ErrorCode{Code: 1_001_004_009, Msg: "数据库的表字段({})注释未填写"}
+	CodegenMasterTableNotExists         = exception.ErrorCode{Code: 1_001_004_010, Msg: "主表(id={})定义不存在，请检查"}
+	CodegenSubColumnNotExists           = exception.ErrorCode{Code: 1_001_004_011, Msg: "子表的字段(id={})不存在，请检查"}
+	CodegenMasterGenerationFailNoSub    = exception.ErrorCode{Code: 1_001_004_012, Msg: "主表生成代码失败，原因：它没有子表"}
+	CodegenMasterTableNameDuplicate     = exception.ErrorCode{Code: 1_001_004_013, Msg: "主子表规范化类名({})重复，请调整主表或子表类名"}
+	CodegenMasterTableFieldDuplicate    = exception.ErrorCode{Code: 1_001_004_014, Msg: "主子表属性名({})重复，请调整主表字段、子表类名或关联关系"}
 )
 
 // FileStorage FileStorageEnum：文件存储器。

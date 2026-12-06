@@ -8,6 +8,7 @@
 //   - infra_file_config、infra_file、infra_file_content：FileConfigDO、FileDO、FileContentDO 标注 @TenantIgnore，
 //     三张表都没有 tenant_id 列，所有租户共用同一套文件配置与文件。
 //   - infra_data_source_config：DataSourceConfigDO 标注 @TenantIgnore，表没有 tenant_id 列。
+//   - infra_codegen_table、infra_codegen_column：CodegenTableDO、CodegenColumnDO 标注 @TenantIgnore，表没有 tenant_id 列。
 //
 // 按租户的表（实体继承 BaseDO、没有 @TenantIgnore，MyBatis 租户插件照常追加 tenant_id）：
 //   - infra_api_access_log、infra_api_error_log。
@@ -29,7 +30,58 @@ const (
 	TableFileContent  = "infra_file_content" // 无 tenant_id
 	// TableDataSourceConfig 无 tenant_id
 	TableDataSourceConfig = "infra_data_source_config"
+	TableCodegenTable     = "infra_codegen_table"  // 无 tenant_id
+	TableCodegenColumn    = "infra_codegen_column" // 无 tenant_id
 )
+
+// CodegenTable infra_codegen_table，对应 Java CodegenTableDO（@TenantIgnore）。作者 author 列 NOT NULL 且没有默认值，
+// 登录用户没有昵称时 Author 为 nil、插入由数据库报错（与 Java 一致）。
+type CodegenTable struct {
+	ID                 int64   `gorm:"column:id;primaryKey"`
+	DataSourceConfigID int64   `gorm:"column:data_source_config_id"`
+	Scene              int32   `gorm:"column:scene"`
+	TableName          string  `gorm:"column:table_name"`
+	TableComment       string  `gorm:"column:table_comment"`
+	Remark             *string `gorm:"column:remark"`
+	ModuleName         string  `gorm:"column:module_name"`
+	BusinessName       string  `gorm:"column:business_name"`
+	ClassName          string  `gorm:"column:class_name"`
+	ClassComment       string  `gorm:"column:class_comment"`
+	Author             *string `gorm:"column:author"`
+	TemplateType       int32   `gorm:"column:template_type"`
+	FrontType          int32   `gorm:"column:front_type"`
+	ParentMenuID       *int64  `gorm:"column:parent_menu_id"`
+	MasterTableID      *int64  `gorm:"column:master_table_id"`
+	SubJoinColumnID    *int64  `gorm:"column:sub_join_column_id"`
+	SubJoinMany        *db.Bit `gorm:"column:sub_join_many"`
+	TreeParentColumnID *int64  `gorm:"column:tree_parent_column_id"`
+	TreeNameColumnID   *int64  `gorm:"column:tree_name_column_id"`
+	Audit
+}
+
+// CodegenColumn infra_codegen_column，对应 Java CodegenColumnDO（@TenantIgnore）。DictType 为 nil 时取列默认值 ”，
+// Example 可为 NULL。
+type CodegenColumn struct {
+	ID                     int64   `gorm:"column:id;primaryKey"`
+	TableID                int64   `gorm:"column:table_id"`
+	ColumnName             string  `gorm:"column:column_name"`
+	DataType               string  `gorm:"column:data_type"`
+	ColumnComment          string  `gorm:"column:column_comment"`
+	Nullable               db.Bit  `gorm:"column:nullable"`
+	PrimaryKey             db.Bit  `gorm:"column:primary_key"`
+	OrdinalPosition        int32   `gorm:"column:ordinal_position"`
+	JavaType               string  `gorm:"column:java_type"`
+	JavaField              string  `gorm:"column:java_field"`
+	DictType               *string `gorm:"column:dict_type"`
+	Example                *string `gorm:"column:example"`
+	CreateOperation        db.Bit  `gorm:"column:create_operation"`
+	UpdateOperation        db.Bit  `gorm:"column:update_operation"`
+	ListOperation          db.Bit  `gorm:"column:list_operation"`
+	ListOperationCondition string  `gorm:"column:list_operation_condition"`
+	ListOperationResult    db.Bit  `gorm:"column:list_operation_result"`
+	HTMLType               string  `gorm:"column:html_type"`
+	Audit
+}
 
 // DataSourceConfig infra_data_source_config，对应 Java DataSourceConfigDO（@TenantIgnore）。Password 是
 // EncryptTypeHandler 加密后的密文（framework/db.Encryptor），可能为 NULL。
@@ -166,5 +218,11 @@ func RequiredColumns() map[string][]string {
 		TableFile:             with("id", "config_id", "name", "path", "url", "type", "size"),
 		TableFileContent:      with("id", "config_id", "path", "content"),
 		TableDataSourceConfig: with("id", "name", "url", "username", "password"),
+		TableCodegenTable: with("id", "data_source_config_id", "scene", "table_name", "table_comment", "remark", "module_name",
+			"business_name", "class_name", "class_comment", "author", "template_type", "front_type", "parent_menu_id",
+			"master_table_id", "sub_join_column_id", "sub_join_many", "tree_parent_column_id", "tree_name_column_id"),
+		TableCodegenColumn: with("id", "table_id", "column_name", "data_type", "column_comment", "nullable", "primary_key",
+			"ordinal_position", "java_type", "java_field", "dict_type", "example", "create_operation", "update_operation",
+			"list_operation", "list_operation_condition", "list_operation_result", "html_type"),
 	}
 }

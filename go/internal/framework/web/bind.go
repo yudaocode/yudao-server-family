@@ -90,6 +90,37 @@ func DecodeJSON(body []byte, dst any) error {
 	if len(bytes.Trim(body, " \t\r\n")) == 0 { // 只看 JSON 空白，其它字符交给解析器报语法错误
 		return exception.TypeMismatch("")
 	}
+	return decodeObject(body, dst, "")
+}
+
+// DecodeNestedJSON 解析嵌套对象（json.RawMessage 字段的原文）：规则同 DecodeJSON，类型错误的字段路径带上外层路径
+// （GlobalExceptionHandler#getJsonPath，如 `table.scene`、`columns[0].nullable`）；不是对象时报「请求参数类型错误:路径」。
+func DecodeNestedJSON(raw []byte, dst any, path string) error {
+	return decodeObject(raw, dst, path)
+}
+
+// DecodeNestedArray 解析对象数组（json.RawMessage 字段的原文）：不是数组时报「请求参数类型错误:路径」；每个成员交给
+// element（下标从 0 开始，成员为 JSON null 时原文为 nil）。
+func DecodeNestedArray(raw []byte, path string, element func(index int, item json.RawMessage) error) error {
+	var items []json.RawMessage
+	if len(raw) == 0 || raw[0] != '[' {
+		return exception.TypeMismatch(path)
+	}
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return fmt.Errorf("解析 JSON 请求体字段 %s 失败: %w", path, err)
+	}
+	for i, item := range items {
+		if string(item) == "null" {
+			item = nil
+		}
+		if err := element(i, item); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func decodeObject(body []byte, dst any, prefix string) error {
 	target := reflect.ValueOf(dst)
 	if target.Kind() != reflect.Pointer || target.Elem().Kind() != reflect.Struct {
 		return fmt.Errorf("BindJSON 的目标必须是结构体指针，实际是 %T", dst)
@@ -104,10 +135,16 @@ func DecodeJSON(body []byte, dst any) error {
 	}
 	switch first {
 	case nil:
-		return exception.Of(exception.BadRequest.Code, "请求参数类型错误: request body 缺失")
+		if prefix == "" {
+			return exception.Of(exception.BadRequest.Code, "请求参数类型错误: request body 缺失")
+		}
+		return exception.TypeMismatch(prefix)
 	case json.Delim('{'):
 	default:
-		return exception.TypeMismatch("")
+		return exception.TypeMismatch(prefix)
+	}
+	if prefix != "" {
+		prefix += "."
 	}
 	fields := fieldsByName(target.Elem().Type())
 	for decoder.More() {
@@ -125,8 +162,18 @@ func DecodeJSON(body []byte, dst any) error {
 			continue
 		}
 		field := target.Elem().Field(index)
+		if field.Type() == rawMessageType {
+			// 嵌套对象、对象数组：保留原文，由调用方按同样的规则逐层解析（JSON null 为 nil）
+			if string(raw) == "null" {
+				field.Set(reflect.Zero(field.Type()))
+			} else {
+				field.SetBytes(raw)
+			}
+			continue
+		}
+		path := prefix + name
 		if field.Type() == javaMapType {
-			if err := assignJavaMap(field, raw, name); err != nil {
+			if err := assignJavaMap(field, raw, path); err != nil {
 				return err
 			}
 			continue
@@ -138,16 +185,16 @@ func DecodeJSON(body []byte, dst any) error {
 			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
 		}
 		if field.Kind() == reflect.Slice {
-			hadNull, err := assignSlice(field, value, name)
+			hadNull, err := assignSlice(field, value, path)
 			if err != nil {
 				return err
 			}
-			if err := nullMembers(target.Elem(), target.Elem().Type().Field(index), name, hadNull); err != nil {
+			if err := nullMembers(target.Elem(), target.Elem().Type().Field(index), path, hadNull); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := assign(field, value, name); err != nil {
+		if err := assign(field, value, path); err != nil {
 			return err
 		}
 	}
@@ -241,6 +288,9 @@ func assign(field reflect.Value, value any, path string) error {
 	}
 	return nil
 }
+
+// rawMessageType 嵌套对象字段（json.RawMessage），保留原文交给调用方。
+var rawMessageType = reflect.TypeOf(json.RawMessage(nil))
 
 // javaMapType 按 Jackson 读成 LinkedHashMap 的 `Map<String, Object>` 字段（保留键的顺序与值的 Java 类型）。
 var javaMapType = reflect.TypeOf(javajson.Value{})
