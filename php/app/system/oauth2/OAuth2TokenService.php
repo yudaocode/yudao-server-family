@@ -231,6 +231,48 @@ final class OAuth2TokenService
     }
 
     /**
+     * OAuth2TokenServiceImpl#removeAdminUserTokens：在调用方事务里按租户删除这些管理员的授权码、访问令牌（按主键升序逐个
+     * 删）与刷新令牌，每批 500 个用户；返回提交后要清理缓存的令牌值（访问令牌、它的刷新令牌、刷新令牌，去重）。
+     *
+     * 调用方在 READ COMMITTED 事务里先锁了用户行，并发签发在锁用户行时等待并看到新状态。锁序为用户行 → 刷新令牌行 →
+     * 访问令牌行（Java 先删访问令牌再删刷新令牌；与登出锁序一致先锁刷新令牌，删除结果不变，同 Go）。
+     *
+     * @param list<int> $userIds
+     * @return list<string>
+     */
+    public function removeAdminUserTokens(ConnectionInterface $tx, TenantScope $scope, array $userIds): array
+    {
+        $tokens = [];
+        foreach (array_chunk(array_values(array_unique($userIds)), 500) as $batch) {
+            $this->repository->deleteCodesByUserIds($tx, $scope, $batch, LoginUser::USER_TYPE_ADMIN);
+            $refreshTokens = $this->repository->lockRefreshTokensByUserIds($tx, $scope, $batch, LoginUser::USER_TYPE_ADMIN);
+            $accessTokens = $this->repository->selectAccessTokensByUserIds($tx, $scope, $batch, LoginUser::USER_TYPE_ADMIN);
+            foreach ($accessTokens as $item) {
+                $this->repository->deleteAccessTokenById($tx, $scope, $item['id']);
+            }
+            $this->repository->deleteRefreshTokensByIds($tx, $scope, array_map(static fn(array $item): int => $item['id'], $refreshTokens));
+            array_push(
+                $tokens,
+                ...array_map(static fn(array $item): string => $item['accessToken'], $accessTokens),
+                ...array_map(static fn(array $item): string => $item['refreshToken'], $accessTokens),
+                ...array_map(static fn(array $item): string => $item['refreshToken'], $refreshTokens),
+            );
+        }
+
+        return array_values(array_unique($tokens));
+    }
+
+    /**
+     * 提交后清理令牌缓存：失败只记日志（账号变更已提交）。
+     *
+     * @param list<string> $tokens
+     */
+    public function uncacheAfterCommit(array $tokens): void
+    {
+        $this->uncache($tokens);
+    }
+
+    /**
      * @param array{clientId: string, accessTokenValiditySeconds: int, refreshTokenValiditySeconds: int} $client
      */
     private function insertAccessToken(ConnectionInterface $tx, OAuth2RefreshTokenDO $refresh, array $client, ?int $operator): OAuth2AccessTokenDO

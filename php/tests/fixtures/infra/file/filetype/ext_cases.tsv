@@ -1,0 +1,112 @@
+image/jpeg	.jpg	true	false
+image/png	.png	true	false
+image/gif	.gif	true	false
+image/webp	.webp	true	false
+image/bmp	.bmp	true	false
+image/vnd.microsoft.icon	.ico	true	false
+image/tiff	.tiff	true	false
+image/avif	.avif	true	false
+image/heic	.heic	true	false
+image/heif	.heif	true	false
+image/svg+xml	.svg	true	true
+application/pdf	.pdf	false	false
+text/plain	.txt	false	false
+text/csv	.csv	false	false
+text/markdown	.md	false	false
+text/html	.html	false	true
+application/xhtml+xml	.xhtml	false	true
+application/xml	.xml	false	true
+application/json	.json	false	false
+application/epub+zip	.epub	false	false
+message/rfc822	.eml	false	false
+application/vnd.ms-outlook	.msg	false	false
+application/msword	.doc	false	false
+application/vnd.ms-excel	.xls	false	false
+application/vnd.ms-powerpoint	.ppt	false	false
+application/vnd.openxmlformats-officedocument.wordprocessingml.document	.docx	false	false
+application/vnd.openxmlformats-officedocument.spreadsheetml.sheet	.xlsx	false	false
+application/vnd.openxmlformats-officedocument.presentationml.presentation	.pptx	false	false
+application/zip	.zip	false	false
+application/x-rar-compressed	.rar	false	false
+application/x-7z-compressed	.7z	false	false
+application/gzip	.gz	false	false
+audio/mpeg	.mpga	false	false
+audio/vnd.wave	.wav	false	false
+audio/vorbis	.ogg	false	false
+audio/ogg	.oga	false	false
+audio/opus	.opus	false	false
+audio/mp4	.mp4a	false	false
+audio/webm		false	false
+audio/x-aac	.aac	false	false
+audio/x-flac	.flac	false	false
+audio/amr	.amr	false	false
+audio/x-ms-wma	.wma	false	false
+video/mp4	.mp4	false	false
+video/quicktime	.qt	false	false
+video/x-msvideo	.avi	false	false
+video/webm	.webm	false	false
+video/x-ms-wmv	.wmv	false	false
+video/x-flv	.flv	false	false
+application/x-matroska		false	false
+video/x-matroska	.mkv	false	false
+application/octet-stream	.bin	false	false
+image/jpg		true	false
+image/pjpeg		true	false
+image/x-png		true	false
+image/x-ms-bmp	.bmp	true	false
+image/x-icon	.ico	true	false
+audio/x-wav	.wav	false	false
+audio/wav	.wav	false	false
+audio/x-wave		false	false
+audio/mp3		false	false
+audio/x-mpeg	.mpga	false	false
+audio/mpeg3		false	false
+video/avi	.avi	false	false
+video/msvideo	.avi	false	false
+application/x-zip-compressed	.zip	false	false
+application/x-gzip	.gz	false	false
+application/x-rar	.rar	false	false
+application/x-7z		false	false
+text/xml	.xml	false	true
+application/x-xml	.xml	false	true
+text/x-markdown	.md	false	false
+application/rfc822		false	false
+TEXT/PLAIN	.txt	false	false
+Image/PNG	.png	false	false
+ text/plain 	.txt	false	false
+text/plain; charset=utf-8		false	false
+text/plain;charset=UTF-8		false	false
+image/jpeg;q=1		true	false
+charset=utf-8; text/plain		false	false
+text/html; charset="utf-8"		false	true
+foo/bar		false	false
+foo/bar; a=b		false	false
+application/x-tika-msoffice		false	false
+application/x-tika-ooxml		false	true
+application/x-empty		false	false
+text/x-java-source	.java	false	false
+application/javascript	.js	false	false
+text/javascript	.js	false	false
+application/x-sh	.sh	false	false
+application/x-msdownload	.dll	false	false
+application/x-dosexec	.exe	false	false
+application/vnd.microsoft.portable-executable		false	false
+foo	\N	false	false
+	\N	false	false
+/	\N	false	false
+text/	\N	false	false
+/plain	\N	false	false
+text//plain	\N	false	false
+text/pl ain	\N	false	false
+text/plain/x	\N	false	false
+a/b/c	\N	false	false
+text/plain;	.txt	false	false
+;	\N	false	false
+te(xt)/plain	\N	false	false
+text/p@ain	\N	false	false
+中/文		false	false
+image/svg		true	true
+application/dita+xml; format=concept		false	false
+application/dita+xml		false	true
+multipart/x-zip		false	false
+\N	\N	false	false

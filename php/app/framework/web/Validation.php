@@ -93,13 +93,83 @@ final class Validation
         return static fn(mixed $value, array $data): bool|string => $predicate($data) ? true : $message;
     }
 
+    /**
+     * Hibernate Validator 8 @Email：null 与空串合法；按最后一个 @ 拆成本地部分（不超过 64）与域名（不超过 255，单段不超过
+     * 63），正则取自 EmailValidator / AbstractEmailValidator（不区分大小写，同 Go `validateEmail`）。
+     */
+    public static function email(string $message): \Closure
+    {
+        return static fn(mixed $value): bool|string => ($value === null || $value === '' || self::isEmail((string) $value))
+            ? true : $message;
+    }
+
+    /**
+     * Hibernate Validator @URL（未指定 protocol、host、port）：null 与空串合法，否则须能按 java.net.URL 解析（UrlSpec）。
+     */
+    public static function url(string $message): \Closure
+    {
+        return static fn(mixed $value): bool|string => ($value === null || $value === '' || UrlSpec::isValid((string) $value))
+            ? true : $message;
+    }
+
+    /**
+     * yudao @Mobile：null 与空串合法，否则匹配 ValidationUtils.PATTERN_MOBILE。
+     */
+    public static function mobile(string $message): \Closure
+    {
+        return static fn(mixed $value): bool|string => ($value === null || $value === ''
+            || preg_match('/^(?:(?:\+|00)86)?1(?:(?:3[\d])|(?:4[0,1,4-9])|(?:5[0-3,5-9])|(?:6[2,5-7])|(?:7[0-8])|(?:8[\d])|(?:9[0-3,5-9]))\d{8}\z/', (string) $value) === 1)
+            ? true : $message;
+    }
+
+    public static function isEmail(string $value): bool
+    {
+        $at = strrpos($value, '@');
+        if ($at === false) {
+            return false;
+        }
+        $local = substr($value, 0, $at);
+        $domain = substr($value, $at + 1);
+        $atom = "a-z0-9!#$%&'*+\\/=?^_`{|}~\\x{0080}-\\x{FFFF}\\-";
+        $quoted = '"(?:[a-z0-9!#$%&\'*.(),<>\[\]:;  @+\/=?^_`{|}~\x{0080}-\x{FFFF}\-]|\\\\\\\\|\\\\")+"';
+        $localPattern = '/^(?:[' . $atom . ']+|' . $quoted . ')(?:\.(?:[' . $atom . ']+|' . $quoted . '))*\z/iu';
+        if (self::utf16Length($local) > 64 || preg_match($localPattern, $local) !== 1) {
+            return false;
+        }
+        if ($domain === '' || str_ends_with($domain, '.') || self::utf16Length($domain) > 255) {
+            return false;
+        }
+        foreach (explode('.', $domain) as $label) {
+            if (self::utf16Length($label) > 63) {
+                return false;
+            }
+        }
+        $char = "a-z\\x{0080}-\\x{FFFF}0-9!#$%&'*+\\/=?^_`{|}~";
+        $domainPattern = '/^(?:[' . $char . ']-*)*[' . $char . ']+(?:\.(?:[' . $char . ']-*)*[' . $char . ']+)*\z|^\[[0-9.:a-f]+\]\z/iu';
+
+        return preg_match($domainPattern, $domain) === 1;
+    }
+
     public static function utf16Length(string $value): int
     {
+        if (mb_check_encoding($value, 'UTF-8')) {
+            // 合法 UTF-8：字符数加上四字节字符（各占两个码元）的个数，不把长文本拆成数组
+            return mb_strlen($value, 'UTF-8') + (int) preg_match_all('/[\xF0-\xF4]/', $value);
+        }
         $length = 0;
         foreach (mb_str_split($value, 1, 'UTF-8') as $char) {
             $length += mb_ord($char, 'UTF-8') > 0xFFFF ? 2 : 1;
         }
 
         return $length;
+    }
+
+    /**
+     * Hutool StrUtil.isBlank：每个字符都是 CharUtil.isBlankChar（Character.isWhitespace、Character.isSpaceChar、U+FEFF、
+     * U+202A、U+0000、U+3164、U+2800、U+180E）；空串为 true。不是合法 UTF-8 时按非空白。
+     */
+    public static function isHutoolBlank(string $value): bool
+    {
+        return preg_match('/[^\t\n\x{0B}\f\r\x{1C}-\x{1F}\p{Z}\x{FEFF}\x{202A}\x{0000}\x{3164}\x{2800}\x{180E}]/u', $value) === 0;
     }
 }

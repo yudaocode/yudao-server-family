@@ -18,6 +18,7 @@ final class OAuth2TokenRepository
 {
     public const string ACCESS = 'system_oauth2_access_token';
     public const string REFRESH = 'system_oauth2_refresh_token';
+    public const string CODE = 'system_oauth2_code';
 
     public function __construct(private readonly YudaoConfig $config) {}
 
@@ -107,5 +108,63 @@ final class OAuth2TokenRepository
     public function deleteRefreshToken(ConnectionInterface $conn, TenantScope $scope, string $token): bool
     {
         return Db::markDeleted($scope->table($conn, self::REFRESH)->where('refresh_token', '=', $token), self::REFRESH) > 0;
+    }
+
+    /**
+     * OAuth2CodeMapper：删除这些用户的授权码。
+     *
+     * @param list<int> $userIds
+     */
+    public function deleteCodesByUserIds(ConnectionInterface $conn, TenantScope $scope, array $userIds, int $userType): void
+    {
+        Db::markDeleted(
+            Db::notDeleted($scope->table($conn, self::CODE), self::CODE)->whereIn('user_id', $userIds)->where('user_type', '=', $userType),
+            self::CODE,
+        );
+    }
+
+    /**
+     * 这些用户的刷新令牌：先按用户条件读出主键，再按主键升序加排他锁读取（避免无索引条件扩大锁范围；加锁读取排除并发
+     * 登出已删除的行）。
+     *
+     * @param list<int> $userIds
+     * @return list<array{id: int, refreshToken: string}>
+     */
+    public function lockRefreshTokensByUserIds(ConnectionInterface $conn, TenantScope $scope, array $userIds, int $userType): array
+    {
+        $ids = array_map('intval', $this->refreshQuery($conn, $scope)->whereIn('user_id', $userIds)
+            ->where('user_type', '=', $userType)->order('id')->column('id'));
+        if ($ids === []) {
+            return [];
+        }
+        $rows = $this->refreshQuery($conn, $scope)->whereIn('id', $ids)->order('id')->lock(true)->field('id, refresh_token')->select()->toArray();
+
+        return array_values(array_map(static fn(array $row): array => ['id' => (int) $row['id'], 'refreshToken' => (string) $row['refresh_token']], $rows));
+    }
+
+    /**
+     * @param list<int> $userIds
+     * @return list<array{id: int, accessToken: string, refreshToken: string}>
+     */
+    public function selectAccessTokensByUserIds(ConnectionInterface $conn, TenantScope $scope, array $userIds, int $userType): array
+    {
+        $rows = $this->accessQuery($conn, $scope)->whereIn('user_id', $userIds)->where('user_type', '=', $userType)
+            ->order('id')->field('id, access_token, refresh_token')->select()->toArray();
+
+        return array_values(array_map(static fn(array $row): array => [
+            'id' => (int) $row['id'],
+            'accessToken' => (string) $row['access_token'],
+            'refreshToken' => (string) $row['refresh_token'],
+        ], $rows));
+    }
+
+    /**
+     * @param list<int> $ids
+     */
+    public function deleteRefreshTokensByIds(ConnectionInterface $conn, TenantScope $scope, array $ids): void
+    {
+        if ($ids !== []) {
+            Db::markDeleted($scope->table($conn, self::REFRESH)->whereIn('id', $ids), self::REFRESH);
+        }
     }
 }

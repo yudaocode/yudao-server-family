@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace app\system\permission;
 
+use app\framework\db\Db;
+
 /**
- * system_menu 的一行。visible、keep_alive、always_show 是 bit(1)，原生预处理读成整数。
+ * system_menu 的一行（Java MenuDO，@TenantIgnore）。visible、keep_alive、always_show 是 bit(1)。
  */
 final readonly class MenuDO
 {
@@ -24,12 +26,13 @@ final readonly class MenuDO
         public bool $visible,
         public bool $keepAlive,
         public bool $alwaysShow,
+        public ?\DateTimeImmutable $createTime = null,
     ) {}
 
     /**
      * @param array<string, mixed> $row
      */
-    public static function fromRow(array $row): self
+    public static function fromRow(array $row, ?\DateTimeZone $zone = null): self
     {
         return new self(
             (int) $row['id'],
@@ -46,6 +49,7 @@ final readonly class MenuDO
             self::bit($row['visible']),
             self::bit($row['keep_alive']),
             self::bit($row['always_show']),
+            $zone === null || !isset($row['create_time']) ? null : Db::parseTime((string) $row['create_time'], $zone),
         );
     }
 
@@ -54,10 +58,42 @@ final readonly class MenuDO
      */
     public static function bit(mixed $value): bool
     {
-        if (is_string($value) && strlen($value) === 1 && !ctype_digit($value)) {
-            return ord($value) !== 0;
-        }
+        return Db::bit($value);
+    }
 
-        return (int) $value !== 0;
+    /**
+     * MenuRespVO。
+     *
+     * @return array<string, mixed>
+     */
+    public function toRespVO(): array
+    {
+        return [
+            'id' => $this->id,
+            'name' => $this->name,
+            'permission' => $this->permission,
+            'type' => $this->type,
+            'sort' => $this->sort,
+            'parentId' => $this->parentId,
+            'path' => $this->path,
+            'icon' => $this->icon,
+            'component' => $this->component,
+            'componentName' => $this->componentName,
+            'status' => $this->status,
+            'visible' => $this->visible,
+            'keepAlive' => $this->keepAlive,
+            'alwaysShow' => $this->alwaysShow,
+            'createTime' => $this->createTime,
+        ];
+    }
+
+    /**
+     * MenuSimpleRespVO。
+     *
+     * @return array<string, mixed>
+     */
+    public function toSimpleRespVO(): array
+    {
+        return ['id' => $this->id, 'name' => $this->name, 'parentId' => $this->parentId, 'type' => $this->type];
     }
 }

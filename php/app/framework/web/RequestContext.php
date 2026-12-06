@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace app\framework\web;
 
+use app\framework\apilog\ApiErrorLogRecord;
+use app\framework\apilog\ApiRoute;
+use app\framework\datapermission\DataPermissionScope;
 use app\framework\security\LoginUser;
 use app\framework\security\SecurityBackend;
 
@@ -32,4 +35,27 @@ final class RequestContext
     public bool $exceptionRendered = false;
 
     public ?SecurityBackend $backend = null;
+
+    /** 本请求的部门数据权限，第一次用到时计算（Java 缓存在 LoginUser 的 context）。 */
+    public ?DataPermissionScope $dataPermission = null;
+
+    /**
+     * 匹配到的处理器在访问日志里的元数据（ApiAccessLogInterceptor 设置的 HANDLER_METHOD）：过滤器阶段结束（未登录、
+     * 租户校验失败）与没有匹配到路由时为 null。
+     */
+    public ?ApiRoute $apiRoute = null;
+
+    /**
+     * 响应经 Spring MVC 写出（处理器、拦截器、404/405 与 GlobalExceptionHandler，GlobalResponseBodyHandler 会设置
+     * common_result）：访问日志据此取响应的结果码；过滤器直接写出的错误响应为 false，结果码记 0、提示记空串。
+     */
+    public bool $mvcResponse = false;
+
+    /**
+     * 系统异常时待写入的 API 错误日志（GlobalExceptionHandler#createExceptionLog）：异常、用户与租户在异常处理时取定，
+     * 请求参数在响应发出后才生成（大请求体的脱敏不占用请求的内存与耗时）。
+     *
+     * @var (\Closure(): ApiErrorLogRecord)|null
+     */
+    public ?\Closure $apiErrorLog = null;
 }

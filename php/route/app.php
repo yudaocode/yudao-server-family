@@ -7,10 +7,27 @@ declare(strict_types=1);
 
 use app\framework\web\Access;
 use app\framework\web\RouteTable;
+use app\infra\config\ConfigController;
+use app\infra\file\FileConfigController;
+use app\infra\file\FileController;
+use app\infra\logger\ApiAccessLogController;
+use app\infra\logger\ApiErrorLogController;
 use app\infra\sse\SseController;
 use app\system\auth\AuthController;
 use app\system\captcha\CaptchaController;
+use app\system\dept\DeptController;
+use app\system\dept\PostController;
+use app\system\dict\DictDataController;
+use app\system\dict\DictTypeController;
+use app\system\logger\LoginLogController;
+use app\system\logger\OperateLogController;
+use app\system\permission\MenuController;
+use app\system\permission\PermissionController;
+use app\system\permission\RoleController;
 use app\system\tenant\TenantController;
+use app\system\tenant\TenantPackageController;
+use app\system\user\UserController;
+use app\system\user\UserProfileController;
 use think\Container;
 use think\Route;
 
@@ -30,6 +47,153 @@ $admin->post('/system/captcha/check', [CaptchaController::class, 'check'], Acces
 $admin->get('/system/tenant/get-id-by-name', [TenantController::class, 'getTenantIdByName'], Access::permitAllTenantIgnore());
 $admin->get('/system/tenant/simple-list', [TenantController::class, 'getTenantSimpleList'], Access::permitAllTenantIgnore());
 $admin->get('/system/tenant/get-by-website', [TenantController::class, 'getTenantByWebsite'], Access::permitAllTenantIgnore());
+// system/tenant：管理接口（租户表 @TenantIgnore，请求仍按普通接口校验租户）
+$admin->post('/system/tenant/create', [TenantController::class, 'createTenant'], Access::permission('system:tenant:create'));
+$admin->put('/system/tenant/update', [TenantController::class, 'updateTenant'], Access::permission('system:tenant:update'));
+$admin->delete('/system/tenant/delete', [TenantController::class, 'deleteTenant'], Access::permission('system:tenant:delete'));
+$admin->delete('/system/tenant/delete-list', [TenantController::class, 'deleteTenantList'], Access::permission('system:tenant:delete'));
+$admin->get('/system/tenant/get', [TenantController::class, 'getTenant'], Access::permission('system:tenant:query'));
+$admin->get('/system/tenant/page', [TenantController::class, 'getTenantPage'], Access::permission('system:tenant:query'));
+
+// system/tenant-package：TenantPackageController
+$admin->post('/system/tenant-package/create', [TenantPackageController::class, 'createTenantPackage'], Access::permission('system:tenant-package:create'));
+$admin->put('/system/tenant-package/update', [TenantPackageController::class, 'updateTenantPackage'], Access::permission('system:tenant-package:update'));
+$admin->delete('/system/tenant-package/delete', [TenantPackageController::class, 'deleteTenantPackage'], Access::permission('system:tenant-package:delete'));
+$admin->delete('/system/tenant-package/delete-list', [TenantPackageController::class, 'deleteTenantPackageList'], Access::permission('system:tenant-package:delete'));
+$admin->get('/system/tenant-package/get', [TenantPackageController::class, 'getTenantPackage'], Access::permission('system:tenant-package:query'));
+$admin->get('/system/tenant-package/page', [TenantPackageController::class, 'getTenantPackagePage'], Access::permission('system:tenant-package:query'));
+$admin->get('/system/tenant-package/get-simple-list', [TenantPackageController::class, 'getTenantPackageSimpleList'], Access::authenticated());
+$admin->get('/system/tenant-package/simple-list', [TenantPackageController::class, 'getTenantPackageSimpleList'], Access::authenticated());
+
+// system/dept：DeptController
+$admin->post('/system/dept/create', [DeptController::class, 'createDept'], Access::permission('system:dept:create'));
+$admin->put('/system/dept/update', [DeptController::class, 'updateDept'], Access::permission('system:dept:update'));
+$admin->delete('/system/dept/delete', [DeptController::class, 'deleteDept'], Access::permission('system:dept:delete'));
+$admin->delete('/system/dept/delete-list', [DeptController::class, 'deleteDeptList'], Access::permission('system:dept:delete'));
+$admin->get('/system/dept/list', [DeptController::class, 'getDeptList'], Access::permission('system:dept:query'));
+$admin->get('/system/dept/list-all-simple', [DeptController::class, 'getSimpleDeptList'], Access::authenticated());
+$admin->get('/system/dept/simple-list', [DeptController::class, 'getSimpleDeptList'], Access::authenticated());
+$admin->get('/system/dept/get', [DeptController::class, 'getDept'], Access::permission('system:dept:query'));
+
+// system/post：PostController（导出 Excel 未实现）
+$admin->post('/system/post/create', [PostController::class, 'createPost'], Access::permission('system:post:create'));
+$admin->put('/system/post/update', [PostController::class, 'updatePost'], Access::permission('system:post:update'));
+$admin->delete('/system/post/delete', [PostController::class, 'deletePost'], Access::permission('system:post:delete'));
+$admin->delete('/system/post/delete-list', [PostController::class, 'deletePostList'], Access::permission('system:post:delete'));
+$admin->get('/system/post/get', [PostController::class, 'getPost'], Access::permission('system:post:query'));
+$admin->get('/system/post/list-all-simple', [PostController::class, 'getSimplePostList'], Access::authenticated());
+$admin->get('/system/post/simple-list', [PostController::class, 'getSimplePostList'], Access::authenticated());
+$admin->get('/system/post/page', [PostController::class, 'getPostPage'], Access::permission('system:post:query'));
+
+// system/dict-type、system/dict-data：DictTypeController、DictDataController（导出 Excel 未实现）
+$admin->post('/system/dict-type/create', [DictTypeController::class, 'createDictType'], Access::permission('system:dict:create'));
+$admin->put('/system/dict-type/update', [DictTypeController::class, 'updateDictType'], Access::permission('system:dict:update'));
+$admin->delete('/system/dict-type/delete', [DictTypeController::class, 'deleteDictType'], Access::permission('system:dict:delete'));
+$admin->delete('/system/dict-type/delete-list', [DictTypeController::class, 'deleteDictTypeList'], Access::permission('system:dict:delete'));
+$admin->get('/system/dict-type/page', [DictTypeController::class, 'pageDictTypes'], Access::permission('system:dict:query'));
+$admin->get('/system/dict-type/get', [DictTypeController::class, 'getDictType'], Access::permission('system:dict:query'));
+$admin->get('/system/dict-type/list-all-simple', [DictTypeController::class, 'getSimpleDictTypeList'], Access::authenticated());
+$admin->get('/system/dict-type/simple-list', [DictTypeController::class, 'getSimpleDictTypeList'], Access::authenticated());
+$admin->post('/system/dict-data/create', [DictDataController::class, 'createDictData'], Access::permission('system:dict:create'));
+$admin->put('/system/dict-data/update', [DictDataController::class, 'updateDictData'], Access::permission('system:dict:update'));
+$admin->delete('/system/dict-data/delete', [DictDataController::class, 'deleteDictData'], Access::permission('system:dict:delete'));
+$admin->delete('/system/dict-data/delete-list', [DictDataController::class, 'deleteDictDataList'], Access::permission('system:dict:delete'));
+$admin->get('/system/dict-data/list-all-simple', [DictDataController::class, 'getSimpleDictDataList'], Access::authenticated());
+$admin->get('/system/dict-data/simple-list', [DictDataController::class, 'getSimpleDictDataList'], Access::authenticated());
+$admin->get('/system/dict-data/page', [DictDataController::class, 'getDictTypePage'], Access::permission('system:dict:query'));
+$admin->get('/system/dict-data/get', [DictDataController::class, 'getDictData'], Access::permission('system:dict:query'));
+
+// system/menu：MenuController（菜单表忽略租户；删除与列表按当前租户）
+$admin->post('/system/menu/create', [MenuController::class, 'createMenu'], Access::permission('system:menu:create'));
+$admin->put('/system/menu/update', [MenuController::class, 'updateMenu'], Access::permission('system:menu:update'));
+$admin->delete('/system/menu/delete', [MenuController::class, 'deleteMenu'], Access::permission('system:menu:delete'));
+$admin->delete('/system/menu/delete-list', [MenuController::class, 'deleteMenuList'], Access::permission('system:menu:delete'));
+$admin->get('/system/menu/list', [MenuController::class, 'getMenuList'], Access::permission('system:menu:query'));
+$admin->get('/system/menu/list-all-simple', [MenuController::class, 'getSimpleMenuList'], Access::authenticated());
+$admin->get('/system/menu/simple-list', [MenuController::class, 'getSimpleMenuList'], Access::authenticated());
+$admin->get('/system/menu/get', [MenuController::class, 'getMenu'], Access::permission('system:menu:query'));
+
+// system/role：RoleController（导出 Excel 未实现）
+$admin->post('/system/role/create', [RoleController::class, 'createRole'], Access::permission('system:role:create'));
+$admin->put('/system/role/update', [RoleController::class, 'updateRole'], Access::permission('system:role:update'));
+$admin->delete('/system/role/delete', [RoleController::class, 'deleteRole'], Access::permission('system:role:delete'));
+$admin->delete('/system/role/delete-list', [RoleController::class, 'deleteRoleList'], Access::permission('system:role:delete'));
+$admin->get('/system/role/get', [RoleController::class, 'getRole'], Access::permission('system:role:query'));
+$admin->get('/system/role/page', [RoleController::class, 'getRolePage'], Access::permission('system:role:query'));
+$admin->get('/system/role/list-all-simple', [RoleController::class, 'getSimpleRoleList'], Access::authenticated());
+$admin->get('/system/role/simple-list', [RoleController::class, 'getSimpleRoleList'], Access::authenticated());
+
+// system/permission：PermissionController
+$admin->get('/system/permission/list-role-menus', [PermissionController::class, 'listRoleMenus'], Access::permission('system:permission:assign-role-menu'));
+$admin->post('/system/permission/assign-role-menu', [PermissionController::class, 'assignRoleMenu'], Access::permission('system:permission:assign-role-menu'));
+$admin->post('/system/permission/assign-role-data-scope', [PermissionController::class, 'assignRoleDataScope'], Access::permission('system:permission:assign-role-data-scope'));
+$admin->get('/system/permission/list-user-roles', [PermissionController::class, 'listUserRoles'], Access::permission('system:permission:assign-user-role'));
+$admin->post('/system/permission/assign-user-role', [PermissionController::class, 'assignUserRole'], Access::permission('system:permission:assign-user-role'));
+
+// system/user：UserController（导出、导入 Excel 未实现）
+$admin->post('/system/user/create', [UserController::class, 'createUser'], Access::permission('system:user:create'));
+$admin->put('/system/user/update', [UserController::class, 'updateUser'], Access::permission('system:user:update'));
+$admin->delete('/system/user/delete', [UserController::class, 'deleteUser'], Access::permission('system:user:delete'));
+$admin->delete('/system/user/delete-list', [UserController::class, 'deleteUserList'], Access::permission('system:user:delete'));
+$admin->put('/system/user/update-password', [UserController::class, 'updateUserPassword'], Access::permission('system:user:update-password'));
+$admin->put('/system/user/update-status', [UserController::class, 'updateUserStatus'], Access::permission('system:user:update'));
+$admin->get('/system/user/page', [UserController::class, 'getUserPage'], Access::permission('system:user:query'));
+$admin->get('/system/user/list', [UserController::class, 'getUserList'], Access::permission('system:user:query'));
+$admin->get('/system/user/list-all-simple', [UserController::class, 'getSimpleUserList'], Access::authenticated());
+$admin->get('/system/user/simple-list', [UserController::class, 'getSimpleUserList'], Access::authenticated());
+$admin->get('/system/user/get', [UserController::class, 'getUser'], Access::permission('system:user:query'));
+$admin->get('/system/user/get-simple', [UserController::class, 'getSimpleUser'], Access::authenticated());
+$admin->get('/system/user/list-by-nickname', [UserController::class, 'getSimpleUserListByNickname'], Access::authenticated());
+
+// system/user/profile：UserProfileController
+$admin->get('/system/user/profile/get', [UserProfileController::class, 'getUserProfile'], Access::authenticated());
+$admin->put('/system/user/profile/update', [UserProfileController::class, 'updateUserProfile'], Access::authenticated());
+$admin->put('/system/user/profile/update-password', [UserProfileController::class, 'updateUserProfilePassword'], Access::authenticated());
+
+// system/login-log：LoginLogController（导出 Excel 未实现）
+$admin->get('/system/login-log/get', [LoginLogController::class, 'getLoginLog'], Access::permission('system:login-log:query'));
+$admin->get('/system/login-log/page', [LoginLogController::class, 'pageLoginLog'], Access::permission('system:login-log:query'));
+
+// system/operate-log：OperateLogController（导出 Excel 未实现）
+$admin->get('/system/operate-log/get', [OperateLogController::class, 'getOperateLog'], Access::permission('system:operate-log:query'));
+$admin->get('/system/operate-log/page', [OperateLogController::class, 'pageOperateLog'], Access::permission('system:operate-log:query'));
+
+// infra/config：ConfigController（get-value-by-key 只要求登录；导出 Excel 未实现）
+$admin->post('/infra/config/create', [ConfigController::class, 'createConfig'], Access::permission('infra:config:create'));
+$admin->put('/infra/config/update', [ConfigController::class, 'updateConfig'], Access::permission('infra:config:update'));
+$admin->delete('/infra/config/delete', [ConfigController::class, 'deleteConfig'], Access::permission('infra:config:delete'));
+$admin->delete('/infra/config/delete-list', [ConfigController::class, 'deleteConfigList'], Access::permission('infra:config:delete'));
+$admin->get('/infra/config/get', [ConfigController::class, 'getConfig'], Access::permission('infra:config:query'));
+$admin->get('/infra/config/get-value-by-key', [ConfigController::class, 'getConfigKey'], Access::authenticated());
+$admin->get('/infra/config/page', [ConfigController::class, 'getConfigPage'], Access::permission('infra:config:query'));
+
+// infra/file-config：FileConfigController
+$admin->post('/infra/file-config/create', [FileConfigController::class, 'createFileConfig'], Access::permission('infra:file-config:create'));
+$admin->put('/infra/file-config/update', [FileConfigController::class, 'updateFileConfig'], Access::permission('infra:file-config:update'));
+$admin->put('/infra/file-config/update-master', [FileConfigController::class, 'updateFileConfigMaster'], Access::permission('infra:file-config:update'));
+$admin->delete('/infra/file-config/delete', [FileConfigController::class, 'deleteFileConfig'], Access::permission('infra:file-config:delete'));
+$admin->delete('/infra/file-config/delete-list', [FileConfigController::class, 'deleteFileConfigList'], Access::permission('infra:file-config:delete'));
+$admin->get('/infra/file-config/get', [FileConfigController::class, 'getFileConfig'], Access::permission('infra:file-config:query'));
+$admin->get('/infra/file-config/page', [FileConfigController::class, 'getFileConfigPage'], Access::permission('infra:file-config:query'));
+$admin->get('/infra/file-config/test', [FileConfigController::class, 'testFileConfig'], Access::permission('infra:file-config:query'));
+
+// infra/file：FileController。下载 /{configId}/get/** 免登录、忽略租户（@PermitAll、@TenantIgnore），另按路径放行
+// （Infra SecurityConfiguration 的 /admin-api/infra/file/{configId}/get/** 不限方法），HEAD 同样免登录
+$admin->post('/infra/file/upload', [FileController::class, 'uploadFile'], Access::authenticated());
+$admin->get('/infra/file/presigned-url', [FileController::class, 'getFilePresignedUrl'], Access::authenticated());
+$admin->post('/infra/file/create', [FileController::class, 'createFile'], Access::authenticated());
+$admin->get('/infra/file/get', [FileController::class, 'getFile'], Access::permission('infra:file:query'));
+$admin->delete('/infra/file/delete', [FileController::class, 'deleteFile'], Access::permission('infra:file:delete'));
+$admin->delete('/infra/file/delete-list', [FileController::class, 'deleteFileList'], Access::permission('infra:file:delete'));
+$admin->get('/infra/file/{configId}/get/**', [FileController::class, 'getFileContent'], Access::pathPermitAllTenantIgnore());
+$admin->get('/infra/file/page', [FileController::class, 'getFilePage'], Access::permission('infra:file:query'));
+
+// infra/api-access-log、infra/api-error-log：ApiAccessLogController、ApiErrorLogController（导出 Excel 未实现）
+$admin->get('/infra/api-access-log/get', [ApiAccessLogController::class, 'getApiAccessLog'], Access::permission('infra:api-access-log:query'));
+$admin->get('/infra/api-access-log/page', [ApiAccessLogController::class, 'getApiAccessLogPage'], Access::permission('infra:api-access-log:query'));
+$admin->put('/infra/api-error-log/update-status', [ApiErrorLogController::class, 'updateApiErrorLogProcess'], Access::permission('infra:api-error-log:update-status'));
+$admin->get('/infra/api-error-log/get', [ApiErrorLogController::class, 'getApiErrorLog'], Access::permission('infra:api-error-log:query'));
+$admin->get('/infra/api-error-log/page', [ApiErrorLogController::class, 'getApiErrorLogPage'], Access::permission('infra:api-error-log:query'));
 
 // infra/sse：SseController（get-config 只要求登录）。/infra/ws、/infra/sse/connect、/infra/sse/close 在 Workerman 网关
 $admin->get('/infra/sse/get-config', [SseController::class, 'getConfig'], Access::authenticated());

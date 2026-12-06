@@ -71,13 +71,15 @@ final class RouteTable
     public function register(Route $route): void
     {
         foreach ($this->routes as $item) {
-            $rule = ltrim($item['path'], '/');
+            [$rule, $patterns] = self::thinkRule($item['path']);
             $route->rule($rule, $item['handler'], $item['method'])
                 ->middleware(Guard::class, $item['access'])
+                ->pattern($patterns)
                 ->completeMatch(true);
             if ($item['method'] === 'GET') {
                 $route->rule($rule, $item['handler'], 'HEAD')
                     ->middleware(Guard::class, $item['access']->forHead())
+                    ->pattern($patterns)
                     ->completeMatch(true);
             }
         }
@@ -96,7 +98,7 @@ final class RouteTable
     public function hasPath(string $path): bool
     {
         foreach ($this->routes as $item) {
-            if ($item['path'] === $path) {
+            if (self::matches($item['path'], $path)) {
                 return true;
             }
         }
@@ -110,11 +112,60 @@ final class RouteTable
     public function isTenantIgnorePath(string $path): bool
     {
         foreach ($this->routes as $item) {
-            if ($item['access']->tenantIgnore && $item['path'] === $path) {
+            if ($item['access']->tenantIgnore && self::matches($item['path'], $path)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * 路由路径是否匹配请求路径。字面路径整段相等；带变量的路径（只用于文件下载 `/{configId}/get/**`）里 `{名}` 匹配一个
+     * 非空的路径段，结尾的 `/**` 匹配 `/` 加任意剩余部分（同 Go 的 `*path`：`/get` 之后没有 `/` 时不匹配，Java 匹配后
+     * 因路径为空按系统异常，见 php/AGENTS.md 第 13 节）。
+     */
+    public static function matches(string $pattern, string $path): bool
+    {
+        if (!str_contains($pattern, '{') && !str_contains($pattern, '*')) {
+            return $pattern === $path;
+        }
+
+        return preg_match(self::patternRegex($pattern), $path) === 1;
+    }
+
+    private static function patternRegex(string $pattern): string
+    {
+        $wildcard = str_ends_with($pattern, '/**');
+        $fixed = $wildcard ? substr($pattern, 0, -3) : $pattern;
+        $parts = preg_split('/(\{\w+\})/', $fixed, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [];
+        $regex = implode('', array_map(
+            static fn(string $part): string => str_starts_with($part, '{') ? '[^\/]+' : preg_quote($part, '#'),
+            $parts,
+        ));
+
+        return '#\A' . $regex . ($wildcard ? '\/.*' : '') . '\z#s';
+    }
+
+    /**
+     * 登记到 ThinkPHP 的规则与变量的正则：`{名}` 写成 `<名>`（一个非空路径段），结尾的 `/**` 写成 `/<wildcard>`（任意
+     * 剩余部分，可以为空）。
+     *
+     * @return array{0: string, 1: array<string, string>}
+     */
+    private static function thinkRule(string $path): array
+    {
+        $patterns = [];
+        $rule = preg_replace_callback('/\{(\w+)\}/', static function (array $m) use (&$patterns): string {
+            $patterns[$m[1]] = '[^\/]+';
+
+            return '<' . $m[1] . '>';
+        }, ltrim($path, '/')) ?? '';
+        if (str_ends_with($rule, '/**')) {
+            $rule = substr($rule, 0, -3) . '/<wildcard>';
+            $patterns['wildcard'] = '[\s\S]*';
+        }
+
+        return [$rule, $patterns];
     }
 }

@@ -259,6 +259,7 @@ final class PushGateway implements WebSocketMessageSender
 
             return;
         }
+        // LoginUserHandshakeInterceptor 用 ServletRequest#getParameter：只取第一个值，不回退 `clientId[]`
         $clientId = $head->queryParams()->first('clientId');
         if ($clientId !== null && preg_match(self::CLIENT_ID_PATTERN, $clientId) !== 1) {
             $clientId = null;
@@ -376,6 +377,7 @@ final class PushGateway implements WebSocketMessageSender
         if ($this->rejectSse($state, $head, $user, 'GET') || $user === null) {
             return;
         }
+        // SseController#connect 是 `@RequestParam(required = false) String clientId`：回退 `clientId[]`、多值逗号拼接
         $clientId = $head->queryParams()->optionalString('clientId');
         if ($clientId !== null && $clientId !== '' && preg_match(self::CLIENT_ID_PATTERN, $clientId) !== 1) {
             $this->respond($state, RawHttp::response(400, [], ''));
@@ -412,8 +414,9 @@ final class PushGateway implements WebSocketMessageSender
         if ($this->rejectSse($state, $head, $user, 'POST') || $user === null) {
             return;
         }
+        // `@RequestParam("connectionId") String`：与 Spring 一致，`connectionId` 没有值时回退 `connectionId[]`
         $params = $head->queryParams();
-        if (!$params->has('connectionId')) {
+        if ($params->requestValues('connectionId') === []) {
             $this->respond($state, RawHttp::json(400, null, '请求参数缺失:connectionId'));
 
             return;

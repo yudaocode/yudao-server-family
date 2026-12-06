@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace app\framework\web;
 
+use app\framework\config\YudaoConfig;
+use app\framework\exception\ServiceException;
 use Psr\Log\LoggerInterface;
 use think\exception\Handle;
 use think\Request;
@@ -23,7 +25,18 @@ class ExceptionHandle extends Handle
     {
         /** @var HttpRequest $request */
         $logger = $this->app->make(LoggerInterface::class);
+        $response = Responses::fromThrowable($e, $request, $logger);
+        if (!$e instanceof ServiceException) {
+            // GlobalExceptionHandler#defaultExceptionHandler 写 API 错误日志（没有开关），由 ApiAccessLog 在响应发出后写入
+            try {
+                $config = $this->app->make(YudaoConfig::class);
+                assert($config instanceof YudaoConfig);
+                $request->context()->apiErrorLog = ApiLogs::errorRecord($request, $e, $config->now());
+            } catch (\Throwable $failure) {
+                $logger->error('生成 API 错误日志失败', ['exception' => $failure::class]);
+            }
+        }
 
-        return Responses::fromThrowable($e, $request, $logger);
+        return $response;
     }
 }

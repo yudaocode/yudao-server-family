@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 namespace tests\Integration;
 
+use app\framework\apilog\ApiLogWriter;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
 use app\framework\db\Db;
+use app\framework\operatelog\OperateLogWriter;
 use app\framework\redis\RedisConnection;
 use app\framework\redis\RedisFactory;
+use app\framework\security\SecurityBackend;
+use app\infra\logger\ApiLogService;
+use app\system\logger\OperateLogService;
+use app\system\security\SystemSecurityBackend;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -45,6 +51,12 @@ abstract class IntegrationTestCase extends TestCase
         $container->instance(\Redis::class, RedisFactory::connect($config));
         $container->instance(RedisConnection::class, new RedisConnection($config));
         $container->instance(LoggerInterface::class, new NullLogger());
+        // framework 接口的实现，同 app/provider.php
+        $container->bind([
+            SecurityBackend::class => SystemSecurityBackend::class,
+            OperateLogWriter::class => OperateLogService::class,
+            ApiLogWriter::class => ApiLogService::class,
+        ]);
 
         return self::$container = $container;
     }

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace app\framework\web;
 
+use app\framework\apilog\ApiRoute;
+use app\framework\datapermission\DataPermissionScope;
 use app\framework\exception\GlobalErrorCode;
 use app\framework\exception\ServiceException;
 use app\framework\security\Authorization;
@@ -70,6 +72,11 @@ final class WebSecurity
         if ($failure !== null) {
             return $failure;
         }
+        self::checkMultipart($request);
+        // 找到处理器：ApiAccessLogInterceptor 先于 TenantVisitContextInterceptor（自动配置按类名排序），切换租户失败时
+        // 访问日志已有处理器信息；之后的响应都经 Spring MVC 写出
+        $context->apiRoute = ApiRoute::lookup($request->method(), $request->requestPath()) ?? new ApiRoute('', '');
+        $context->mvcResponse = true;
         if ($user !== null) {
             $this->visitTenant($request, $user);
             $user = $context->loginUser;
@@ -96,6 +103,8 @@ final class WebSecurity
                 return $failure;
             }
         }
+        self::checkMultipart($request);
+        $request->context()->mvcResponse = true;
         $this->visitTenant($request, $user);
 
         return Responses::error(404, '请求地址不存在:' . ltrim($request->requestPath(), '/'));
@@ -116,6 +125,8 @@ final class WebSecurity
                 return $failure;
             }
         }
+        self::checkMultipart($request);
+        $request->context()->mvcResponse = true;
 
         return Responses::error(405, "请求方法不正确:Request method '" . $request->method() . "' is not supported");
     }
@@ -157,6 +168,37 @@ final class WebSecurity
         return TenantScope::of($context->tenantId);
     }
 
+    /**
+     * 当前请求的部门数据权限（DeptDataPermissionRule#getExpression）：未登录、非管理员时规则不生效；正在访问其它租户
+     * （visit-tenant-id）时跳过（skipPermissionCheck）；其余按当前租户查询登录用户的部门数据权限，同一请求只查一次。
+     * 与 tenantScope 一样先判定路由登记的权限码。
+     */
+    public static function dataPermission(HttpRequest $request): DataPermissionScope
+    {
+        self::authorize($request);
+        $context = $request->context();
+        if ($context->dataPermission !== null) {
+            return $context->dataPermission;
+        }
+        $user = $context->loginUser;
+
+        return $context->dataPermission = match (true) {
+            $user === null => DataPermissionScope::ignore('未登录，数据权限规则不生效'),
+            $user->userType !== LoginUser::USER_TYPE_ADMIN => DataPermissionScope::ignore('非管理员，数据权限规则不生效'),
+            $user->isVisiting() => DataPermissionScope::ignore('跨租户访问 skipPermissionCheck'),
+            $context->backend === null || $context->tenantId === null => DataPermissionScope::ignore('没有租户上下文'),
+            default => DataPermissionScope::of($user->id, $context->backend->getDeptDataPermission($user, $context->tenantId)),
+        };
+    }
+
+    /**
+     * 当前登录用户编号，作为 creator / updater（DefaultDBFieldHandler 取 SecurityFrameworkUtils.getLoginUserId）。
+     */
+    public static function operator(HttpRequest $request): ?int
+    {
+        return $request->context()->loginUser?->id;
+    }
+
     public static function loginUser(HttpRequest $request): ?LoginUser
     {
         return $request->context()->loginUser;
@@ -171,6 +213,21 @@ final class WebSecurity
         $parameter = $header === '' ? ($request->parameters()->first(Authorization::TOKEN_PARAMETER) ?? '') : '';
 
         return Authorization::obtain($header, $parameter);
+    }
+
+    /**
+     * DispatcherServlet#checkMultipart：multipart/form-data 请求解析失败时，在过滤器（401、租户守卫）之后、查找处理器
+     * （405、404、切换租户校验与访问日志的处理器信息）之前报错。错误经 GlobalExceptionHandler 写出，访问日志记真实的
+     * 结果码；超限 400「上传文件过大，请调整后重试」，其它格式错误按系统异常（写错误日志，消息只有固定分类）。
+     */
+    private static function checkMultipart(HttpRequest $request): void
+    {
+        $failure = $request->multipartForm()?->failure();
+        if ($failure !== null) {
+            $request->context()->mvcResponse = true;
+
+            throw $failure;
+        }
     }
 
     private function checkTenant(HttpRequest $request, ?LoginUser $user, bool $ignore): ?\think\Response

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\framework\web;
 
+use app\framework\datapermission\DeptDataPermission;
 use app\framework\exception\ServiceException;
 use app\framework\security\LoginUser;
 use app\framework\security\SecurityBackend;
@@ -84,6 +85,11 @@ final class WebHardeningTest extends TestCase
             }
 
             public function validTenant(int $tenantId): void {}
+
+            public function getDeptDataPermission(LoginUser $user, int $tenantId): DeptDataPermission
+            {
+                return new DeptDataPermission(all: true);
+            }
         };
         $guard = new Guard(new WebSecurity($backend, new NullLogger()), new NullLogger());
         $request = (new HttpRequest())->withServer(['PATH_INFO' => '/admin-api/infra/sse/send-demo', 'REQUEST_METHOD' => 'POST']);

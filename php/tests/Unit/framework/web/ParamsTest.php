@@ -6,6 +6,7 @@ namespace tests\Unit\framework\web;
 
 use app\framework\exception\ServiceException;
 use app\framework\web\Params;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class ParamsTest extends TestCase
@@ -43,6 +44,67 @@ final class ParamsTest extends TestCase
         $this->expectExceptionObject(ServiceException::missingParam('refreshToken'));
 
         Params::parse('')->requiredString('refreshToken');
+    }
+
+    public function testStringFallsBackToBracketName(): void
+    {
+        // Spring 6.2 RequestParamMethodArgumentResolver#resolveName：name 不存在时读 name[]，两者都有只用 name
+        self::assertSame('k1', Params::parse('key%5B%5D=k1')->requiredString('key'));
+        self::assertSame('k1,k2', Params::parse('key[]=k1&key[]=k2')->requiredString('key'));
+        self::assertSame('plain', Params::parse('key[]=bracket&key=plain')->requiredString('key'));
+        self::assertSame('k1', Params::parse('key[]=k1')->optionalString('key'));
+        self::assertNull(Params::parse('key[0]=k1')->optionalString('key'));
+        $this->expectExceptionObject(ServiceException::missingParam('key'));
+        Params::parse('key[0]=k1')->requiredString('key');
+    }
+
+    /**
+     * LocalDateTime[] 查询字段：Spring 转换数组的每一项，Mapper 只用前两项。
+     *
+     * @return iterable<string, array{string, ?string, ?string}>
+     */
+    public static function timeRanges(): iterable
+    {
+        yield '重复参数，第三项有效' => ['t=2026-01-01 00:00:00&t=2026-01-02 00:00:00&t=2026-01-03 00:00:00', '2026-01-01 00:00:00', '2026-01-02 00:00:00'];
+        yield '逗号分隔，第三项有效' => ['t=2026-01-01 00:00:00,2026-01-02 00:00:00,2026-01-03T00:00', '2026-01-01 00:00:00', '2026-01-02 00:00:00'];
+        yield '下标，第三项有效' => ['t[1]=2026-01-02 00:00:00&t[2]=2026-01-03 00:00:00&t[0]=2026-01-01 00:00:00', '2026-01-01 00:00:00', '2026-01-02 00:00:00'];
+        yield '下标只有第三项' => ['t[2]=2026-01-03 00:00:00', null, null];
+        yield '第三项为空' => ['t=2026-01-01 00:00:00&t=2026-01-02 00:00:00&t=', '2026-01-01 00:00:00', '2026-01-02 00:00:00'];
+        yield '下标带 []' => ['t[]=2026-01-01 00:00:00&t[]=2026-01-02 00:00:00', '2026-01-01 00:00:00', '2026-01-02 00:00:00'];
+    }
+
+    #[DataProvider('timeRanges')]
+    public function testTimeRangeConvertsEveryElement(string $query, ?string $from, ?string $to): void
+    {
+        $zone = new \DateTimeZone('Asia/Shanghai');
+        [$start, $end] = Params::parse(str_replace(' ', '%20', $query))->propTimeRange('t', $zone);
+
+        self::assertSame($from, $start?->format('Y-m-d H:i:s'));
+        self::assertSame($to, $end?->format('Y-m-d H:i:s'));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function badTimeRanges(): iterable
+    {
+        yield '重复参数，第三项无效' => ['t=2026-01-01 00:00:00&t=2026-01-02 00:00:00&t=bad'];
+        yield '逗号分隔，第三项无效' => ['t=2026-01-01 00:00:00,2026-01-02 00:00:00,bad'];
+        yield '下标，第三项无效' => ['t[0]=2026-01-01 00:00:00&t[1]=2026-01-02 00:00:00&t[2]=bad'];
+        yield '下标，第十一项无效' => ['t[0]=2026-01-01 00:00:00&t[10]=bad'];
+    }
+
+    #[DataProvider('badTimeRanges')]
+    public function testTimeRangeRejectsInvalidLaterElement(string $query): void
+    {
+        try {
+            Params::parse(str_replace(' ', '%20', $query))->propTimeRange('t', new \DateTimeZone('Asia/Shanghai'));
+            self::fail('应当抛出绑定错误');
+        } catch (ServiceException $e) {
+            self::assertSame(400, $e->errorCode);
+            self::assertStringContainsString("for property 't'", $e->errorMsg);
+            self::assertStringEndsWith('for value [bad]', $e->errorMsg);
+        }
     }
 
     public function testRequiredLong(): void

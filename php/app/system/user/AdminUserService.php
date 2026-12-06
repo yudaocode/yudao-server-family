@@ -61,6 +61,14 @@ final class AdminUserService
     }
 
     /**
+     * BCryptPasswordEncoder#encode（强度 10）。PHP 生成 `$2y$` 前缀，与 `$2a$` 是同一算法，按 Spring 默认版本写成 `$2a$`。
+     */
+    public static function encodePassword(string $raw): string
+    {
+        return '$2a$' . substr(password_hash($raw, PASSWORD_BCRYPT, ['cost' => 10]), 4);
+    }
+
+    /**
      * Spring BCryptPasswordEncoder#matches：哈希为空或格式不合法时返回 false。`$2a$`、`$2y$`、`$2b$` 都能校验。
      */
     public function isPasswordMatch(string $raw, string $encoded): bool

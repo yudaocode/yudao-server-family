@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\security;
 
+use app\framework\datapermission\DeptDataPermission;
 use app\framework\security\LoginUser;
 use app\framework\security\SecurityBackend;
 use app\framework\tenant\TenantScope;
@@ -35,5 +36,10 @@ final class SystemSecurityBackend implements SecurityBackend
     public function validTenant(int $tenantId): void
     {
         $this->tenants->validTenant($tenantId);
+    }
+
+    public function getDeptDataPermission(LoginUser $user, int $tenantId): DeptDataPermission
+    {
+        return $this->permissions->getDeptDataPermission(TenantScope::of($tenantId), $user->id);
     }
 }

@@ -6,5 +6,6 @@ declare(strict_types=1);
 return [
     'commands' => [
         app\command\GatewayCommand::class,
+        app\command\ApiRoutesCommand::class,
     ],
 ];

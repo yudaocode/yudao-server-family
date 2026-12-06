@@ -28,6 +28,7 @@ final readonly class YudaoConfig
         public int $pushRecheckIntervalMillis = 25000,
         public string $gatewayListen = '127.0.0.1:9502',
         public string $channelListenHost = '127.0.0.1',
+        public bool $accessLogEnable = true,
     ) {}
 
     /**
@@ -78,6 +79,8 @@ final readonly class YudaoConfig
             pushRecheckIntervalMillis: self::parseDurationMillis('YUDAO_PUSH_RECHECK_INTERVAL', $get('YUDAO_PUSH_RECHECK_INTERVAL'), 25000),
             gatewayListen: self::parseListen('YUDAO_GATEWAY_LISTEN', $get('YUDAO_GATEWAY_LISTEN', '127.0.0.1:9502')),
             channelListenHost: $get('YUDAO_CHANNEL_LISTEN_HOST', '127.0.0.1'),
+            // yudao.access-log.enable：Java 缺省开启；错误日志没有开关
+            accessLogEnable: self::parseBool('YUDAO_ACCESS_LOG_ENABLE', $get('YUDAO_ACCESS_LOG_ENABLE'), true),
         );
     }
 

@@ -1,0 +1,96 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\system\tenant;
+
+use app\framework\config\YudaoConfig;
+use app\framework\web\HttpRequest;
+use app\framework\web\PageResult;
+use app\framework\web\QueryBinder;
+use app\framework\web\Responses;
+use app\framework\web\WebSecurity;
+use app\system\Enums;
+use think\Response;
+
+/**
+ * 租户套餐表是 @TenantIgnore：取完参数后只判定权限码，不取租户作用域。
+ */
+final class TenantPackageController
+{
+    public function __construct(
+        private readonly TenantManageService $service,
+        private readonly YudaoConfig $config,
+    ) {}
+
+    public function createTenantPackage(HttpRequest $request): Response
+    {
+        $req = TenantPackageSaveReqVO::fromJson($request->jsonBody());
+        WebSecurity::authorize($request);
+
+        return Responses::success($this->service->createTenantPackage(WebSecurity::operator($request), $req));
+    }
+
+    public function updateTenantPackage(HttpRequest $request): Response
+    {
+        $req = TenantPackageSaveReqVO::fromJson($request->jsonBody());
+        WebSecurity::authorize($request);
+        $this->service->updateTenantPackage(WebSecurity::operator($request), $req);
+
+        return Responses::success(true);
+    }
+
+    public function deleteTenantPackage(HttpRequest $request): Response
+    {
+        $id = $request->parameters()->requiredLong('id');
+        WebSecurity::authorize($request);
+        $this->service->deleteTenantPackage(WebSecurity::operator($request), $id);
+
+        return Responses::success(true);
+    }
+
+    public function deleteTenantPackageList(HttpRequest $request): Response
+    {
+        $ids = $request->parameters()->requiredLongList('ids');
+        WebSecurity::authorize($request);
+        $this->service->deleteTenantPackageList(WebSecurity::operator($request), $ids);
+
+        return Responses::success(true);
+    }
+
+    public function getTenantPackage(HttpRequest $request): Response
+    {
+        $id = $request->parameters()->requiredLong('id');
+        WebSecurity::authorize($request);
+
+        return Responses::success($this->service->getTenantPackage($id)?->toRespVO());
+    }
+
+    /**
+     * TenantPackagePageReqVO 带 @Valid：分页参数校验。
+     */
+    public function getTenantPackagePage(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $page = $binder->page(true);
+        $name = $binder->string('name');
+        $status = $binder->int('status');
+        $remark = $binder->string('remark');
+        $createTime = $binder->timeRange('createTime');
+        $binder->check();
+        WebSecurity::authorize($request);
+        [$total, $rows] = $this->service->getTenantPackagePage($page, $name, $status, $remark, $createTime);
+
+        return Responses::success(PageResult::of($total, $rows, static fn(TenantPackageDO $package): array => $package->toRespVO()));
+    }
+
+    public function getTenantPackageSimpleList(HttpRequest $request): Response
+    {
+        WebSecurity::authorize($request);
+
+        return Responses::success(array_map(
+            static fn(TenantPackageDO $package): array => $package->toSimpleRespVO(),
+            $this->service->getTenantPackageListByStatus(Enums::STATUS_ENABLE),
+        ));
+    }
+}

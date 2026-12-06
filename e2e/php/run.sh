@@ -9,8 +9,10 @@ usage() {
 运行 PHP 服务的 HTTP E2E。每次运行：
   1. 在指定的 Docker context 新建本轮专用的网络、MySQL、Redis 容器；库名、账号、密码随机生成，
      用仓库根 sql/mysql/ruoyi-vue-pro.sql（只读挂载）初始化；数据库与 Redis 不映射到宿主机；
-  2. 起三个 PHP-FPM 容器（镜像 yudao-family-php:8.4，php/ 只读挂载），验证码类型分别为 blockPuzzle、
-     clickWord、pictureWord，只传本脚本构造的 YUDAO_* 配置与 --server-env；
+  2. 起三个 PHP-FPM 容器（镜像 yudao-family-php:8.4，php/ 只读挂载，php/docker/php.ini 只读挂载覆盖镜像里的
+     同一份，改了 php.ini 不必重建镜像），验证码类型分别为 blockPuzzle、
+     clickWord、pictureWord，只传本脚本构造的 YUDAO_* 配置与 --server-env；本轮日志目录下的 local-files/
+     以 /var/yudao-e2e-files 读写挂载进三个容器，供本地磁盘文件存储的用例使用，结束时删除；
   3. 起一个 Workerman 推送网关容器（php think yudao:gateway：Channel 服务与 /infra/ws、/infra/sse/* 网关，
      只在本轮网络内监听），三个 FPM 经 Channel 把推送交给它；
   4. 起一个 nginx 容器，三个端口分别转给三个 FPM，/infra/ws、/infra/sse/connect、/infra/sse/close 转给网关，
@@ -94,7 +96,9 @@ while [[ $# -gt 0 ]]; do
 done
 if [[ ${#MODULES[@]} -eq 0 ]]; then
   MODULES=(test_tenant test_auth_login test_captcha_modes test_infra_websocket test_infra_sse test_php_routing
-    test_php_differences test_php_hardening test_php_push)
+    test_php_differences test_php_hardening test_php_push test_system_admin test_infra_config test_php_system_wire
+    test_infra_apilog test_php_apilog test_php_review_fixes test_php_login_log test_infra_file test_php_file_config
+    test_php_file test_auth_regressions.ParameterTokenTest)
 fi
 
 unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL
@@ -163,6 +167,11 @@ mkdir -p "$RUN_DIR"
 chmod 700 "$RUN_DIR"
 DB_ENV_FILE="$RUN_DIR/db.env"
 FPM_ENV_FILE="$RUN_DIR/fpm.env"
+# 本地磁盘（LOCAL）文件存储：本轮专用目录，以同一路径读写挂载进三个 FPM 容器，用例在宿主机上核对落盘结果
+LOCAL_FILE_DIR="$RUN_DIR/local-files"
+LOCAL_FILE_SERVER_DIR="/var/yudao-e2e-files"
+mkdir -p "$LOCAL_FILE_DIR"
+chmod 777 "$LOCAL_FILE_DIR"
 REDIS_CONF="$RUN_DIR/redis.conf"
 NGINX_CONF="$RUN_DIR/nginx.conf"
 (
@@ -220,6 +229,7 @@ cleanup() {
       || log "警告：删除网络 $NETWORK 失败，请手动处理"
   fi
   rm -f "$DB_ENV_FILE" "$FPM_ENV_FILE" "$REDIS_CONF" "$RUN_DIR/integration.env"
+  rm -rf "$LOCAL_FILE_DIR" || log "警告：删除本地文件存储目录 $LOCAL_FILE_DIR 失败，请手动处理"
   if [[ $status -eq 0 && $KEEP_LOGS -eq 0 ]]; then
     rm -rf "$RUN_DIR"
   else
@@ -304,7 +314,8 @@ fi
 start_fpm() {
   docker_cmd run -d --name "$1" --label "$RUN_LABEL" --network "$NETWORK" \
     --env-file "$FPM_ENV_FILE" -e "YUDAO_CAPTCHA_TYPE=$2" \
-    -v "$PHP_DIR:/app:ro" --tmpfs /tmp:rw,mode=1777 \
+    -v "$PHP_DIR:/app:ro" -v "$LOCAL_FILE_DIR:$LOCAL_FILE_SERVER_DIR" --tmpfs /tmp:rw,mode=1777 \
+    -v "$PHP_DIR/docker/php.ini:/usr/local/etc/php/conf.d/zz-yudao.ini:ro" \
     "$PHP_IMAGE" >/dev/null
 }
 start_fpm "$FPM_BLOCK" blockPuzzle
@@ -370,6 +381,8 @@ set +e
     E2E_REDIS_PASSWORD="$REDIS_PASSWORD" \
     E2E_SERVER_ENV="$SERVER_ENV_LINES" \
     E2E_SERVER_ENV_COUNT="${#SERVER_ENV[@]}" \
+    E2E_LOCAL_FILE_HOST_DIR="$LOCAL_FILE_DIR" \
+    E2E_LOCAL_FILE_SERVER_DIR="$LOCAL_FILE_SERVER_DIR" \
     python3 -I -B "$E2E_DIR/run_tests.py" "${MODULES[@]}"
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
 TEST_STATUS=${PIPESTATUS[0]}

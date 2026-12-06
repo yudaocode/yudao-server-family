@@ -19,6 +19,8 @@ class HttpRequest extends Request
     private ?Params $queryParams = null;
     private ?Params $parameters = null;
     private ?string $rawBody = null;
+    private ?MultipartForm $multipartForm = null;
+    private bool $multipartParsed = false;
 
     public function method(bool $origin = false): string
     {
@@ -63,8 +65,9 @@ class HttpRequest extends Request
     }
 
     /**
-     * Servlet 参数：查询串在前，POST 的 application/x-www-form-urlencoded 表单体在后（只在 POST 时读，上限 2 MiB，
-     * 超限时没有表单参数）。
+     * Servlet 参数：查询串在前，请求体参数在后。POST 的 application/x-www-form-urlencoded 表单体只在 POST 时读，上限
+     * 2 MiB，超限时没有表单参数；multipart/form-data 对任何方法都解析，文本字段是参数，解析失败时没有请求体参数
+     * （见 MultipartForm）。
      */
     public function parameters(): Params
     {
@@ -72,6 +75,10 @@ class HttpRequest extends Request
             return $this->parameters;
         }
         $params = $this->queryParams();
+        $multipart = $this->multipartForm();
+        if ($multipart !== null) {
+            return $this->parameters = $params->merge($multipart->params());
+        }
         $contentType = strtolower(trim(explode(';', $this->headerValue('content-type'), 2)[0]));
         if ($this->method() === 'POST' && $contentType === 'application/x-www-form-urlencoded') {
             $body = $this->rawBody();
@@ -81,6 +88,32 @@ class HttpRequest extends Request
         }
 
         return $this->parameters = $params;
+    }
+
+    /**
+     * 本次请求的 multipart/form-data 内容（只解析一次）；Content-Type 不以 `multipart/form-data` 开头时为 null。
+     *
+     * 读取 multipart 正文要求 php.ini 或 FPM 池配置里 `enable_post_data_reading = Off`（php/docker/php.ini），否则 PHP
+     * 在入口前自行解析 multipart、php://input 为空；没有关闭，或 PHP 已经解析过（`.user.ini` 在 SAPI 读取请求体之后才
+     * 生效，ini_get 显示已关闭而 $_POST、$_FILES 已有内容）时按系统异常拒绝，不把空正文当作合法请求。
+     */
+    public function multipartForm(): ?MultipartForm
+    {
+        if ($this->multipartParsed) {
+            return $this->multipartForm;
+        }
+        $this->multipartParsed = true;
+        $contentType = $this->headerValue('content-type');
+        if (!MultipartForm::isMultipart($contentType)) {
+            return null;
+        }
+        if (filter_var(ini_get('enable_post_data_reading'), FILTER_VALIDATE_BOOL) || $_POST !== [] || $_FILES !== []) {
+            throw new \RuntimeException('enable_post_data_reading 没有关闭，无法读取 multipart 请求体');
+        }
+        $length = (string) $this->server('CONTENT_LENGTH');
+        $declared = preg_match('/^[0-9]{1,18}$/', $length) === 1 ? (int) $length : null;
+
+        return $this->multipartForm = MultipartForm::parse($contentType, $declared, $this->rawBody(...));
     }
 
     /**

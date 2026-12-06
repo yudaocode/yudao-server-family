@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\framework\db;
 
 use think\db\ConnectionInterface;
+use think\db\PDOConnection;
 
 /**
  * 最外层事务：在同一个连接上开启、提交或回滚（php/AGENTS.md 第 7 节）。内层 Service 与 Repository 接收同一个连接，
@@ -14,13 +15,23 @@ use think\db\ConnectionInterface;
  */
 final class Transactions
 {
+    public const string READ_COMMITTED = 'READ COMMITTED';
+
     /**
+     * isolation 不为 null 时只对本次事务设置隔离级别（`SET TRANSACTION ISOLATION LEVEL`，下一个事务生效一次）。
+     *
      * @template T
      * @param \Closure(ConnectionInterface): T $callback
      * @return T
      */
-    public static function run(ConnectionInterface $conn, \Closure $callback): mixed
+    public static function run(ConnectionInterface $conn, \Closure $callback, ?string $isolation = null): mixed
     {
+        if ($isolation !== null) {
+            if ($isolation !== self::READ_COMMITTED || !$conn instanceof PDOConnection) {
+                throw new \LogicException('不支持的隔离级别或连接类型：' . $isolation);
+            }
+            $conn->execute('SET TRANSACTION ISOLATION LEVEL ' . $isolation);
+        }
         $conn->startTrans();
         try {
             $result = $callback($conn);

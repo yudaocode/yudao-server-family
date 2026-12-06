@@ -91,6 +91,7 @@ php/
 - 统一 JSON 接口按根规范第 4 节返回 HTTP 200 加 `code` / `msg`，参数校验失败、未登录、无权限、业务异常和兜底异常由统一的异常处理转换。拒绝按发生的层次处理，不按成功响应的形式整类排除：认证、权限这一层先拒绝的，下载、导出和 SSE 也照样返回这套 JSON，例如 Java 里未登录的 `/infra/sse/connect` 初始请求被安全管线拦下，返回 HTTP 200 加 `code` 401；PHP 的 SSE 连接在网关里，网关的鉴权拒绝也要写出同样的响应。进入处理函数之后的分支按 Java 该处理函数的实际状态码和内容类型返回：Java `SseController#connect` 里用户上下文不完整是 HTTP 401、`clientId` 不合法是 HTTP 400、首帧发送或注册失败是 HTTP 503，都是空响应体（固定 Java `SseController#connect`）；下载读取失败、路由边界的错误同样照 Java 实际行为。`/infra/ws` 在 Java 的安全管线里放行，未登录由握手拦截器拒绝，各分支按 Java 握手的实际响应逐一对照，不从 SSE 的结果推导。
 - 校验用 ThinkValidate，文案取自 Java VO 的注解。失败时 `msg` 是「请求参数不正确:」加首个字段的文案，多个字段同时违规时按规则声明顺序取第一个（同 Go 第 4 节）；Java 不保证这个顺序，记在第 13 节，共用 E2E 只断言单字段失败（根规范第 6 节）。
 - 查询参数从原始 `QUERY_STRING` 自己解析，不用 `$_GET` 及以它为来源的框架取参：PHP 会把参数名里的点号和空格改成下划线（`a.b` 变成 `a_b`），Vue3 qs `allowDots` 发出的点号写法就丢了。解析器支持点号写法和 `ids[0]=1` 形式的数组，并设定参数个数、数组下标与嵌套深度的上限。
+- `multipart/form-data` 由框架自己解析（`framework/web/MultipartForm`、`MultipartReader`、`MultipartDisposition`，规则同 Go 第 4 节）：`php/docker/php.ini` 设 `enable_post_data_reading = Off`，PHP 不再自行解析、`php://input` 保留原文（必须放在 php.ini 或 FPM 池配置：`.user.ini` 在 SAPI 读取请求体之后才生效，实测设了也来不及；E2E 把仓库里的 php.ini 只读挂载覆盖镜像里的同一份）；没有关闭或 PHP 已经解析过（`$_POST`、`$_FILES` 有内容）时 multipart 请求按系统异常拒绝，不把空正文当合法请求。Content-Type 以 `multipart/form-data` 开头（不区分大小写）就对任何方法解析，boundary 按 Go `mime.ParseMediaType` 严格取（带 `*` 的 RFC 2231 参数名不认，Go 会解码取用）；上限整包 32 MiB（声明的 Content-Length 超过时不读正文）、每部件 16 MiB、表单部件 50、部件头 512 字节、文本字段合计 2 MiB，超限 400「上传文件过大，请调整后重试」，其它格式错误按系统异常，错误只用固定分类、不带请求原文。部件判定（Tomcat `getFieldName`、`getFileName`）、Spring `ContentDisposition#parse` 的整体校验与取文件名都照 Go 的实跑用例（`tests/Unit/framework/web/Multipart*Test.php`，含 54 条 Spring 文件名探针）；字符集只支持 UTF-8、ISO-8859-1、US-ASCII（GBK 等保留原值）。解析失败在 401 与租户守卫之后、404、405 与切换租户校验之前报错（`WebSecurity::checkMultipart`，DispatcherServlet#checkMultipart），失败时没有请求体参数。部件内容留在内存里，不落临时文件。
 - 标量转换按字段目标类型，以固定 Java DTO 的实际字段和 Jackson 2.21.4 的默认行为对照，不按类型大类统一推断。已核对的空串情形：`String` 字段保持空串；`Long` 字段视为 null（`UserSaveReqVO.deptId`）；`Set<Long>` 字段报「请求参数类型错误」，不转 null（`UserSaveReqVO.postIds`）；`byte[]`、`char[]` 得到空数组；`Object` 保留空串，所以 `NotifyTemplateSendReqVO.templateParams`、`FileConfigSaveReqVO.config`（`Map<String, Object>`）里的 `""` 值原样保留。其它类型按实际字段和反序列化器逐个对照。数字和布尔与字符串互转按 Jackson 默认：字符串字段收到数字或布尔转成字符串，数值、布尔字段收到对应的字符串转成该类型。实现可以像 Rust `framework::web` 的 `parse_json_body` 那样先按目标类型解析、出错再修正，但不照搬它对可空集合的放宽（Rust「与 Java 的差异」）。
 - 以上各项在第一条纵切用真实请求验证。
 - 线格式放在统一的响应函数里，各 Controller 不各写一套：
@@ -155,6 +156,8 @@ php/
 - **文件**：`FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java。P0 先做 DB 和 LOCAL，上传设大小上限。外置存储的一致性照 Rust 第 7 节：先写对象再登记，登记失败补偿删除，删除幂等。S3、FTP、SFTP 用 Flysystem 的适配器，预签名地址另用 S3 的 SDK。是否进 P1、何时做，在 P1 开工前按 Rust 当时已验收的范围决定（用户已确认的做法），不是 P0、P1 的开工前提。
 - **Excel**：候选是 PhpSpreadsheet 或 OpenSpout，没有选，何时做的决定方式同上。导入时任何一张工作表损坏都整体失败，解压有大小上限。
 - **操作日志与 API 日志**：操作日志由 Service 用普通函数生成，最外层在提交成功后入队，不用属性加中间件（控制器层表达不了内层方法的日志）。API 访问日志用中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。应用日志用 Monolog。
+  - 已实现（2026-12-07）：`app/framework/apilog/`（请求参数的 HashMap 顺序、Jackson 脱敏与 `Double.toString`、UTF-16 截断、异常列、Java 路由元数据 `JavaApiRoutes.php`），全局中间件 `framework/web/middleware/ApiAccessLog.php`（Cors 之后、Authenticate 之前），系统异常的错误日志由 `ExceptionHandle` 记下、同一中间件写入；写入在 `end` 阶段，FPM 已发出响应。`app/infra/logger/` 实现 `ApiLogWriter` 与五个管理接口。
+  - `JavaApiRoutes.php` 由 `php think yudao:apilog-routes <Java 根目录>` 从 Java 控制器生成（同 Go `gen_routes.go`），Java 基线变化时重新生成，不手改。开关 `YUDAO_ACCESS_LOG_ENABLE`（默认 true，错误日志没有开关）。
 - **地区与 IP**：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`。官方 PHP binding 能否读 v2 文件没有核对，先用 Java 生成的样本回归，再决定用 binding 还是自己写读取。部门子树每次查库。
 - **代码生成**（P2）：用原生 PHP 模板加输出缓冲，备选 Twig 或 Blade。先迁一套前端模板和 PHP 后端模板，生成物通过检查后再开放。
 
@@ -164,12 +167,12 @@ php/
 - 真库集成测试放在 `tests/Integration`，登记为 `integration` 测试套件，连接专用的 MySQL 和 Redis。只读取显式提供的专用库连接配置，缺少时报错退出，不回退到其它库。只跑 `unit` 时不报告集成测试通过。数据库不用内存替身，不指向开发库或生产库。
 - 覆盖要求同 Go 第 10 节：带租户的表至少一个两租户用例；数据范围覆盖五种取值；接口测试断言 HTTP 状态、`code` 和 `msg`，至少包含一个单字段校验失败和一个无权限；事务测试覆盖提交后才派发、回滚时没有成功日志和推送。另测常驻进程连续处理两个不同租户的任务或消息时互不串值。
 - PostgreSQL 用例在 `integration` 套件里用单独的分组运行，汇报写明是否实跑。没有实跑记录不声明支持。
-- E2E 按根规范第 6 节：共用的 HTTP 黑盒用例、断言和夹具在仓库根 `e2e/`（共用部分尚未抽出；PHP 只读引用 `e2e/go` 的租户、登录、验证码、WebSocket、SSE 用例，排除项在 `e2e/php/run_tests.py` 登记，名称失配时报错），`e2e/php/` 只放 FPM、网关、调度进程和代理的启动、就绪检查，以及 PHP 专属的用例或夹具，有需要时才建。每轮独立起库。服务和代理只监听 `127.0.0.1` 的随机端口，并输出实际地址。
+- E2E 按根规范第 6 节：共用的 HTTP 黑盒用例、断言和夹具在仓库根 `e2e/`（共用部分尚未抽出；PHP 只读引用 `e2e/go` 的租户、登录、验证码、WebSocket、SSE 用例，排除项在 `e2e/php/run_tests.py` 登记，名称失配时报错），`e2e/php/` 只放 FPM、网关、调度进程和代理的启动、就绪检查，以及 PHP 专属的用例或夹具，有需要时才建。每轮独立起库。服务和代理只监听 `127.0.0.1` 的随机端口，并输出实际地址。引用的 `e2e/go` 夹具不改原文件；需要替换时在 `run_tests.py` 里按名称打补丁、找不到目标时报错，例如 `e2e/php/held_lock.py` 替换套餐并发用例的后台持锁夹具：原夹具发出持锁事务后固定等 1 秒就发被测请求，这里改为后台会话取得 MySQL 用户锁（`GET_LOCK`）后再发，并断言 `Innodb_row_lock_waits` 增加（被测请求确实等过行锁），stderr 打印每次的持锁就绪耗时。
 - 汇报按四层分开写：单测、真库集成、HTTP E2E、Vue3 浏览器，每层写明实际连接的数据库和配置；推送和调度另写明是否经过了真实的 FPM、Channel 和网关进程。
 
 ## 11. 验收命令
 
-工具链只在容器里运行，不用本机 PHP：镜像 `yudao-family-php:8.4` 由 `php/docker/php.Dockerfile` 构建（PHP 8.4 FPM、gd、pdo_mysql、pdo_pgsql、pcntl、phpredis 6.3），`php/bin/dev <命令>` 以当前用户在容器里执行，Composer 缓存放在 `php/var/`。
+工具链只在容器里运行，不用本机 PHP：镜像 `yudao-family-php:8.4` 由 `php/docker/php.Dockerfile` 构建（PHP 8.4 FPM、gd、pdo_mysql、pdo_pgsql、pcntl、phpredis 6.3），`php/bin/dev <命令>` 以当前用户在容器里执行，Composer 缓存放在 `php/var/`。`php/docker/php.ini` 改动后，部署要重建镜像；E2E 的 FPM 容器只读挂载仓库里的这一份，不必重建。unit 套件里上传与下载响应头的 Java 探针（`FileUploadProbeTest`，22243 条）约占 50 秒。
 
 ```bash
 docker --context desktop-linux build -f php/docker/php.Dockerfile -t yudao-family-php:8.4 php/docker
@@ -184,7 +187,8 @@ php/bin/dev composer check     # 依次：validate --strict、php-cs-fixer check
 e2e/php/run.sh --integration   # 先跑 integration 套件，再起三个 FPM、推送网关与 nginx 跑 HTTP 用例
 e2e/php/run.sh --integration --skip-http   # 只跑集成套件
 e2e/php/run.sh test_tenant     # 只跑指定模块（e2e/go 或 e2e/php 下）
-# 推送两轮：SSE 关闭（默认）与开启；复核间隔调短才跑登出断开的用例
+# 推送两轮：SSE 关闭（默认）与开启；复核间隔调短才跑登出断开的用例。
+# SSE 相关用例（test_php_push 的 SSE 部分、test_php_review_fixes.SseBracketParamTest）只在第二轮运行，默认一轮会跳过
 e2e/php/run.sh --server-env YUDAO_PUSH_RECHECK_INTERVAL=1s
 e2e/php/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEARTBEAT_INTERVAL=1s \
   --server-env YUDAO_PUSH_RECHECK_INTERVAL=1s
@@ -194,7 +198,7 @@ e2e/php/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEARTBE
 
 集成套件只读 `YUDAO_TEST_DATABASE_URL`、`YUDAO_TEST_REDIS_URL`，缺少时报错，不回退到其它库。不带 `--testsuite` 直接跑 PHPUnit 会连带集成套件。
 
-每轮日志默认在 `e2e/php/target/runs/<run-id>/`（已忽略，`--log-dir` 可改），nginx 访问日志不记查询串。2026-12-06 实跑结果见 `output/family-six-languages.2tS6Q9/php-checkpoint.md`。
+每轮日志默认在 `e2e/php/target/runs/<run-id>/`（已忽略，`--log-dir` 可改），nginx 访问日志不记查询串。LOCAL 文件存储用本轮目录下的 `local-files/`，挂进 FPM 容器的 `/var/yudao-e2e-files`，用例经 `E2E_LOCAL_FILE_HOST_DIR`、`E2E_LOCAL_FILE_SERVER_DIR` 在宿主机核对落盘结果，结束时删除。2026-12-06 实跑结果见 `output/family-six-languages.2tS6Q9/php-checkpoint.md`。
 
 ## 12. 首版范围与待定事项
 
@@ -226,6 +230,31 @@ e2e/php/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEARTBE
 - 验证码 `check` 不回显 `point`、`wordList`、`pointList`（为 null）；Java 回显整个请求对象。Vue3 的 Verify 组件对 check 只看 `repCode`（`/admin-api/system/captcha/check`）。超过 512 字节的二级票据不查 Redis，直接按失效处理，结果与 Java 相同。
 - 权限码未判定时失败关闭：Controller 没有调用 `WebSecurity::authorize`（或 `tenantScope`）就返回成功时，`Guard` 丢弃结果、返回 500 系统异常并记 ERROR 日志（Go 只记日志）。没有对外可见的接口差异，防的是漏写判定。
 - `tenant-id`、`visit-tenant-id` 按 Java `NumberUtil.isNumber` + `Long.valueOf` 解析十进制整数（可带正负号与前导零，`01` 是 1）；小数、十六进制、指数写法与超出 long 的值，Java 在 `Long.valueOf` 处抛异常，PHP 按没有传处理（未与 Java 实跑对照）。
+
+System / Infra 第一组（部门、岗位、字典、菜单、角色与授权、用户、租户与套餐、参数配置、API 日志）已实现、已验证的差异，逐批证据见 `output/family-six-system-infra.PUzvG2/php/checkpoint.md`：
+
+- 不缓存：部门子级、字典、参数配置、角色、菜单、用户、租户与套餐都直接查库（Java 有 Redis / Spring Cache），结果一致、失效时序不同。各模块的 Excel 导出、导入没有实现。
+- 一致性增强同 Go：角色菜单分配、建改租户、改套餐在 READ COMMITTED 事务里按固定顺序加锁；停用、删除用户先锁用户行再吊销令牌。`updateTenantRoleMenu` 里其它角色的现有菜单按 Java `getRoleMenuListByRoleId` 取（`super_admin` 为全部菜单）。
+- JSON 集合里的 null 成员：`dataScopeDeptIds`、套餐 `menuIds` 写入时按系统异常拒绝（Java 会存 null，同 Go）；内置角色先报 1002002003（照 Java，与 Go 不同）；`postIds` 的 null 直接报「当前岗位不存在」。库里已有的 null 成员读法分两种：角色 `data_scope_dept_ids`、用户 `post_ids` 读取时略过 null（PHP 按其余部门计算数据范围，`[null]` 等同空集合）。Java 保留 null：`DeptDataPermissionRule` 用 `convertList(deptIds, LongValue::new)`，jsqlparser 5.4 的 `LongValue` 只有 `(String)`、`(long)` 两个单参构造器，`Long` 实参编译期选中 `(long)`，null 拆箱 NPE，该用户对带部门列的表的数据权限查询都是系统异常（源码与 `javap` 核对，未实跑）。PHP 不复刻这一失败，是兼容取舍：历史坏数据不让该用户的列表、详情全部 500；写入侧照样拒绝 null，不产生新的坏数据。套餐 `menu_ids` 照 Java 保留 null（详情、分页原样返回，HashSet 顺序里落在 0 号桶；改套餐时参与 `isEqualList` 变化判断；建租户、或租户改到该套餐时写租户管理员角色菜单失败，整个事务回滚、系统异常）。PHP 在写 `system_role_menu` 之前守卫抛出；对应的库约束（`menu_id` NOT NULL，严格 sql_mode 下多行 INSERT 拒绝 NULL）由集成测试 `ExplicitIdTest::testRoleMenuNullIsRejectedByDatabase` 实测（同时断言 sql_mode 含 `STRICT_TRANS_TABLES`）。按 MySQL 文档，非严格模式下多行 INSERT 的 NULL 会改成列的隐式默认值 0 并只报警告；Java 部署若开 `rewriteBatchedStatements=true`（基线只在示例连接串里这样写，不是代码强制）且同一批有 2 行以上、被 Connector/J 改写成多行 INSERT，非严格库上可能写入 0（未实跑），单行或不改写时仍报错。PHP 守卫一律抛出；PHP 以严格模式为前提，不支持非严格库。
+- 显式主键：九个 create（部门、岗位、字典类型、字典数据、菜单、角色、用户、租户、套餐）与参数配置一样照写请求的 `id`，统一经 `Db::insertRow`：非 0 时返回请求的编号本身，不用 ThinkORM `insertGetId` 的返回值（那是驱动的 last insert id；集成测试 `ExplicitIdTest` 只把它的实际取值写到 STDERR 作观察，不断言）；null 与 0 由 MySQL 自增，前提是 sql_mode 不含 `NO_AUTO_VALUE_ON_ZERO`（MySQL 默认不含，集成测试断言；含时 0 会作为主键写入，Java 同样）。带 `id` 创建租户时 `TenantSaveReqVO` 唯一的账号校验 `@AssertTrue isUsernameValid`（同时要求 username、password 非空，文案「用户账号、密码不能为空」）恒真（照 Java），不带账号也能过校验，随后建管理员账号失败，系统异常、整体回滚，不留租户与角色（E2E `test_tenant_with_id_but_no_account`）。主键冲突是系统异常、调用方事务整体回滚：用户不留岗位关联与日志，租户不留管理员角色与账号；角色、用户「创建」日志的 bizId 是请求的编号；建租户的管理员角色、账号、用户角色、联系人都在请求的租户编号下（E2E `test_php_review_fixes`）。负数 `id` 照写并返回该负数：Java 同样写入，但 Connector/J 对负数回填的结果未实证（Go 选择改为自增，与 PHP 不同），未与 Java 实跑对照。
+- 重名历史数据：租户名、套餐名的查重照 Java `selectOne`，库里已有多个同名未删除行时按系统异常（不是重名业务错误）；单行时仍是 1002015004 / 1002016003。
+- 租户 `websites` 的 null 成员保持 null（不再读成空串）：查重时跳过（Java 是 `FIND_IN_SET(NULL, …) > 0`，查不到行），写库时按 `CollUtil.join` 写成文本 `null`，读回是普通的一段 `"null"`；再提交文本 `"null"` 会与之重名。
+- 过期时间（`TimestampLocalDateTimeDeserializer`）：Hutool 空白（含全角空格、U+00A0、U+FEFF 等）读成 null，由 `@NotNull` 报 400；文本含大写 `T`（Java `text.contains("T")`，只认大写、任意位置）时按 `ISO_DATE_TIME` 严格解析（只到分、0~9 位小数、`Z` / `±HH:MM[:ss]` 偏移、偏移后的 `[区域]`），带偏移的换到系统时区；只支持 4 位年份，区域名按 tzdb 与 `UTC`/`GMT`/`UT` 前缀的子集判断。进入 ISO 分支后的大小写照 JDK 25 实测（Corretto 25.0.3；基线是 JDK 17，本机没有，ISO 格式器定义自 Java 8 未变）：分隔符 `T`、偏移 `Z` 也认小写（`ISO_LOCAL_DATE_TIME` 的 parseCaseInsensitive 延续到偏移），所以 `…T10:20:30z` 与 `…t10:20:30+09:00[Asia/Tokyo]`（区域名的大写 T 让它进分支）成功；`[区域]` 区分大小写（`[utc]` 失败），没有偏移时不能带区域。只有小写 `t` 的文本（如 `2026-12-06t10:20:30`、`…t10:20:30z`）不进 ISO 分支，Java 走 Hutool `DateUtil.parse` 抛 `DateException`（独立评审 hutool 5.8.48 探针实跑），PHP 同样按系统异常。不含大写 `T` 的写法是 Hutool `DateUtil.parse` 的子集。限制：不带偏移的墙上时间按系统时区构造，系统时区有夏令时的话，跳时区间里不存在的时刻会被 PHP 顺延一小时（Java 的 `LocalDateTime` 原样写入），默认 Asia/Shanghai 没有夏令时，不受影响；小数超过 6 位时 PHP 截到微秒再交给 MySQL 舍入到秒，Java 的纳秒由 Connector/J 传递，`.4999995` 这类第 7 位起的边界是否同样舍入未实跑对照。
+- 请求参数：`@RequestParam String`（含参数配置 `get-value-by-key` 的 `key`）在 `name` 不存在时回退 `name[]`，两者都有只用 `name`；SSE 的 `clientId`、`connectionId` 在 Java `SseController` 里也是 `@RequestParam`，同样回退（含 close 的缺参判断）；WebSocket 握手的 `clientId` 是 `ServletRequest#getParameter`，只取第一个值、不回退；`LocalDateTime[]` 查询字段（各分页的 `createTime` 等）转换数组的每一项，任一项格式不对报 400，过滤只用前两项；每项先按 `yyyy-MM-dd HH:mm:ss` 严格解析，失败后照 Spring `TemporalAccessorParser` 回退 `LocalDateTime.parse`（`T` 不区分大小写、0~9 位小数、可带结尾的点，不带偏移；独立验收 JDK 实跑），年份只支持 4 位，小数超过微秒的部分截掉。`name[256]` 以上的下标 Spring 会报越界，PHP 照常转换，未实跑对照。
+- 操作日志提交后同步写入，失败只记日志；用户、角色的删除补 updater、update_time（MyBatis-Plus 3.5.18.1 行为）。
+- 参数配置的创建、修改不把 `value` 写进 API 日志（有意差异，同 Go）；社交授权码、客户端密钥等有意多删的键见 `apilog/SanitizeKeys.php`。
+- API 日志：Java 异步线程写入，PHP 在响应发出后的同一 FPM 进程里同步写入，失败只记日志；超出列宽时 MySQL 拒绝、这条丢失（与 Java 一致）。错误日志的异常列按 PHP 取值：`exception_name` 是类全名（如 `RuntimeException`），类名与方法名取抛出位置的函数，文件只记文件名；栈按 `\tat 类.函数(文件:行)` 的写法、截到 3000 个 UTF-16 码元。trace_id 为空串。
+- 多数 datetime 按秒截断写入；租户过期时间、API 日志的时间列带小数秒写入，由 MySQL 按 JDBC 写法舍入。
+- 文件客户端与文件记录（阶段 11）：接入 DB、LOCAL 客户端，`/infra/file-config/test`（上传 Java 的 `erweima.jpg` 到 `public/{32 位十六进制}.jpg`，不登记 `infra_file`），文件记录的 get、page、delete、delete-list。FTP、SFTP、S3 客户端未实现，取客户端时（试连、上传、预签名、下载、删除该配置下的文件）返回 501「功能未实现/未开启」（Java 按各自协议实际读写）。配置为 null 或库里 storage 与 `@class` 不一致时照 Java（`ReflectUtil.newInstance` 找不到构造器）按系统异常。不缓存客户端，每次查库新建。删除的收紧同 Go：先按顺序校验全部文件的路径、配置并取得存储器，任一不通过时什么都不删（Java 逐个删到出错为止）；记录与 DB 存储内容在同一事务逻辑删除，LOCAL 内容在库里的部分成功后、提交前删除，失败时库里回滚（已删的磁盘文件不恢复）。LOCAL 收紧：写入先写同目录临时文件再改名（Java 直接截断原文件再写）；读写删前按 realpath 确认实际落点在 basePath 之内，经符号链接走出时按系统异常拒绝，建目录前先检查最近一级已存在的祖先；PHP 没有 openat，检查与打开之间的竞态不在防护范围内（Go 用 os.Root）。
+- 上传、前端直传登记、预签名与下载（阶段 12）：类型识别移植 Go 的 `filetype` 包（`app/infra/file/filetype`，内嵌 tika-core 3.3.1 的 `tika-mimetypes.xml`，对照 Java 实跑用例表与模型转储 sha256 一致；已知局限见 `FileTypes` 类注释）。上传照 `FileServiceImpl#createFile(InputStream…)`：不信任客户端类型，按内容头部 256 KB 与文件名识别，白名单、图片与 `.bin` 扩展名一致性、补扩展名、空文件名按 SHA-256 命名，路径 `[目录/]yyyyMMdd/文件名`（服务时区，不加时间戳后缀，同日同名覆盖）；内容整体在内存里（单部件 16 MiB 内）。DB 存储器的内容行与记录在同一事务里写入（同 Go，Java 分两次提交、登记失败时留下内容行）；LOCAL 先发布再登记（同 Java）。DB、LOCAL 不支持预签名，按系统异常。前端直传登记的 URL 去用户信息、查询串与片段，Go `url.Parse` 拒绝的地址按系统异常、固定文案不带原 URL（同 Go；Java hutool 能处理的部分写法不同，用例见 `tests/fixtures/infra/file/java_probe.jsonl`）。下载 `/admin-api/infra/file/{configId}/get/**` 免登录、忽略租户、按路径放行（匿名 HEAD 同样放行）：路径取原始 `REQUEST_URI` 里第一个 `/get/` 之后的部分；内容整体读入后输出，不设 `Content-Length`、不支持 Range；文件不存在 HTTP 404 空响应体。`/get` 之后没有 `/` 时不匹配路由（未登录 401、登录后 404，同 Go；Java 匹配后因路径为空按系统异常），匿名的非 GET、HEAD 方法按未登录（同 Go，Java 405）。路由里的 `{x}`、结尾 `/**` 由 `RouteTable` 转成 ThinkPHP 变量规则；路径不是合法 UTF-8 时 ThinkPHP 的路由正则匹配不到（按未匹配路由）。
+- 文件配置（阶段 9 接入管理接口）：请求 `config`（`Map<String, Object>`）按 hutool `JSONUtil.toBean` 的规则转成 storage 对应的配置类，库里的 `config` 按 `@class`（不认识时取最后一个 `.` 之后的类名兼容老包路径）解析，转换期望来自 Java 实跑探针（`php/tests/fixtures/infra/file/`，同 Go testdata）。修改时照 Java 用库里原有的 storage 解析、写入请求的 storage；库里 `config` 为空串或只含 `Character.isWhitespace` 字符时照 MyBatis-Plus 3.5.18.1 `AbstractJsonTypeHandler`（`StringUtils.isBlank(json) ? null : parse(json)`）读成 null，该行照常可查、可改、可删，响应的 `config` 为 null；非空白而解析不了的库里配置（含不换行空格这类不算 `isWhitespace` 的字符）让读到该行的查询、修改、删除都按系统异常。配置类校验多条违规时按字段声明顺序取第一条。字符串字段收到对象、数组时写紧凑 JSON，数字照原值写（同 Go；Java 经 Jackson 写出再由 hutool 读入，嵌套小数的写法未实跑对照）。一致性收紧同 Go：切换主配置、删除、批量删除在 READ COMMITTED 事务里先按编号锁住全部未删除的配置行，再在锁内判断存在与主配置，三者串行、始终恰好一条主配置（Java 在事务外判断，并发时可能没有主配置或删掉主配置）；批量删除只对请求编号里已锁住的行判定与删除，锁之后才提交的行（例如按请求编号显式新建的配置）不受这次批删影响，不存在的编号照 Java 忽略、含主配置照 Java 整批拒绝；不缓存文件客户端（Java Guava 缓存 10 秒刷新）。
+
+System / Infra 第一组里与 Java 同源的边界（行为与 Java 相同，不是 PHP 的增强，不据此声称更强的保证）：
+
+- 删除套餐：存在、是否被租户使用的检查与逻辑删除不在一个事务里，与 Java 相同。已确认的一致性增强（上面「一致性增强同 Go」）只覆盖角色菜单分配、建改租户、改套餐，不含删除套餐；检查与删除之间新建的租户仍可能引用被删除的套餐。
+- 角色菜单分配的套餐共享锁只让「授权」与「改套餐」互相串行；同一角色的两个授权请求之间仍各自读差集再写，差集竞争没有消除，与 Java 相同。
+- 自定义部门数据范围：写入（`update-role-data-scope`）拒绝 null 成员，读取略过历史 null。读取一侧不是同源行为，是上面「JSON 集合里的 null 成员」记录的差异（Java 拆箱 NPE）。
+- 更新用户：校验关闭数据权限，`updateById` 受数据权限过滤，岗位关联（`updateUserPost`）与日志不受。范围外的用户主行不变，但岗位关联照请求改变、「更新用户」日志照写，与 Java 相同；PHP 不声称关联已随主行隔离（E2E `test_php_review_fixes.UserRelationBoundaryTest`）。
 
 WS/SSE 样板已实现、已验证的差异：
 

@@ -100,23 +100,27 @@ final class Params
     }
 
     /**
-     * `@RequestParam String`（必填）：缺参报「请求参数缺失:名」；多个同名值按 Spring 以逗号连接。
+     * `@RequestParam String`（必填）：`name` 不存在时回退 `name[]`（requestValues）；都没有报「请求参数缺失:名」；多个
+     * 同名值按 Spring 以逗号连接。
      */
     public function requiredString(string $name): string
     {
-        if (!$this->has($name)) {
+        $values = $this->requestValues($name);
+        if ($values === []) {
             throw ServiceException::missingParam($name);
         }
 
-        return implode(',', $this->all($name));
+        return implode(',', $values);
     }
 
     /**
-     * `@RequestParam(required = false) String`：缺参为 null。
+     * `@RequestParam(required = false) String`：`name` 不存在时回退 `name[]`；都没有为 null。
      */
     public function optionalString(string $name): ?string
     {
-        return $this->has($name) ? implode(',', $this->all($name)) : null;
+        $values = $this->requestValues($name);
+
+        return $values === [] ? null : implode(',', $values);
     }
 
     /**
@@ -130,35 +134,297 @@ final class Params
     }
 
     /**
-     * `@RequestParam Long`（必填）：缺参报缺失；类型错误按 Spring MethodArgumentTypeMismatchException 的文案。
+     * `@RequestParam` 取值：`name` 完全不存在时回退读取 `name[]`（Spring 6.2
+     * RequestParamMethodArgumentResolver#resolveName），两者都有时只用 `name`。
+     *
+     * @return list<string>
+     */
+    public function requestValues(string $name): array
+    {
+        return $this->values[$name] ?? $this->values[$name . '[]'] ?? [];
+    }
+
+    /**
+     * `@RequestParam Long`（必填）：去掉全部空白后为空视同缺失（报「请求参数缺失:名」）；类型错误按 Spring
+     * MethodArgumentTypeMismatchException 的文案。
      */
     public function requiredLong(string $name): int
     {
-        if (!$this->has($name)) {
+        $value = $this->optionalLong($name);
+        if ($value === null) {
             throw ServiceException::missingParam($name);
-        }
-        $values = $this->all($name);
-        $raw = count($values) === 1 ? $values[0] : implode(',', $values);
-        $sourceType = count($values) === 1 ? 'java.lang.String' : 'java.lang.String[]';
-        $trimmed = trim($raw);
-        if ($trimmed === '') {
-            throw ServiceException::missingParam($name);
-        }
-        if (preg_match('/^[+-]?\d{1,19}$/', $trimmed) !== 1 || !self::fitsLong($trimmed)) {
-            throw ServiceException::typeMismatch("Method parameter '" . $name . "': Failed to convert value of type '"
-                . $sourceType . "' to required type 'java.lang.Long'; For input string: \"" . $trimmed . '"');
         }
 
-        return (int) $trimmed;
+        return $value;
     }
 
-    private static function fitsLong(string $digits): bool
+    /**
+     * `@RequestParam(required = false) Long`：多个值时取第一个；第一个转换失败时 Spring 回退为把 `String[]` 用 `,`
+     * 连接后整体转换，报错文案按连接后的值。
+     */
+    public function optionalLong(string $name): ?int
     {
-        $negative = str_starts_with($digits, '-');
-        $digits = ltrim($digits, '+-');
-        $digits = ltrim($digits, '0');
-        $limit = $negative ? '9223372036854775808' : '9223372036854775807';
+        $values = $this->requestValues($name);
+        if ($values === []) {
+            return null;
+        }
+        $trimmed = SpringNumbers::trimAllWhitespace($values[0]);
+        if ($trimmed === '') {
+            return null;
+        }
+        $value = SpringNumbers::parseInteger($trimmed, 64);
+        if ($value !== null) {
+            return $value;
+        }
+        if (count($values) === 1) {
+            throw self::paramMismatch($name, 'java.lang.String', 'java.lang.Long', SpringNumbers::numberError($trimmed));
+        }
 
-        return strlen($digits) < 19 || (strlen($digits) === 19 && strcmp($digits, $limit) <= 0);
+        throw self::paramMismatch(
+            $name,
+            'java.lang.String[]',
+            'java.lang.Long',
+            SpringNumbers::numberError(SpringNumbers::trimAllWhitespace(implode(',', $values))),
+        );
+    }
+
+    /**
+     * `@RequestParam Integer`（必填）：规则同 requiredLong，范围是 int。
+     */
+    public function requiredInt(string $name): int
+    {
+        $values = $this->requestValues($name);
+        $value = $values === [] ? null : self::convertInt($name, $values);
+        if ($value === null) {
+            throw ServiceException::missingParam($name);
+        }
+
+        return $value;
+    }
+
+    /**
+     * `@RequestParam(required = false) Integer`。
+     */
+    public function optionalInt(string $name): ?int
+    {
+        $values = $this->requestValues($name);
+
+        return $values === [] ? null : self::convertInt($name, $values);
+    }
+
+    /**
+     * `@RequestParam(required = false) Boolean`：去空白后为空视同缺失；失败时按 CustomBooleanEditor 的文案（原值不去空白，
+     * 多个值用 `,` 连接）。
+     */
+    public function optionalBool(string $name): ?bool
+    {
+        $values = $this->requestValues($name);
+        if ($values === []) {
+            return null;
+        }
+        try {
+            return SpringNumbers::parseBool($values[0]);
+        } catch (\InvalidArgumentException) {
+            throw self::paramMismatch(
+                $name,
+                count($values) > 1 ? 'java.lang.String[]' : 'java.lang.String',
+                'java.lang.Boolean',
+                'Invalid boolean value [' . implode(',', $values) . ']',
+            );
+        }
+    }
+
+    /**
+     * `@RequestParam List<Long>`：单个值按 `,` 拆分，多个值逐个转换；各段去掉全部空白后为空时是 null 成员。单个值为空串
+     * （`ids=`）时是空集合。转换失败的文案按 Spring 6.2.19 实测（Go 已核对）：单个值报整个值，多个值报失败的那一个。
+     */
+    public function requiredLongList(string $name): LongList
+    {
+        $values = $this->requestValues($name);
+        if ($values === []) {
+            throw ServiceException::missingParam($name);
+        }
+        $single = count($values) === 1;
+        $parts = $single ? ($values[0] === '' ? [] : explode(',', $values[0])) : $values;
+        $result = [];
+        $nullAt = -1;
+        foreach ($parts as $part) {
+            $trimmed = SpringNumbers::trimAllWhitespace($part);
+            if ($trimmed === '') {
+                if ($nullAt < 0) {
+                    $nullAt = count($result);
+                }
+                continue;
+            }
+            $value = SpringNumbers::parseInteger($trimmed, 64);
+            if ($value === null) {
+                $failed = SpringNumbers::trimAllWhitespace($single ? $values[0] : $part);
+
+                throw self::paramMismatch(
+                    $name,
+                    $single ? 'java.lang.String' : 'java.lang.String[]',
+                    'java.util.List',
+                    SpringNumbers::numberError($failed),
+                );
+            }
+            $result[] = $value;
+        }
+
+        return new LongList($result, $nullAt);
+    }
+
+    /**
+     * 查询对象的 String 字段（Spring 数据绑定）：不存在为 null；多个值用 `,` 连接；空串原样保留。
+     */
+    public function propString(string $name): ?string
+    {
+        $values = $this->requestValues($name);
+
+        return $values === [] ? null : implode(',', $values);
+    }
+
+    /**
+     * 查询对象的 Integer / Long 字段：去掉全部空白后为空按 null；类型不匹配报「请求参数不正确:Failed to convert ...」。
+     */
+    public function propInteger(string $name, int $bits): ?int
+    {
+        $values = $this->requestValues($name);
+        if ($values === []) {
+            return null;
+        }
+        $trimmed = SpringNumbers::trimAllWhitespace($values[0]);
+        if ($trimmed === '') {
+            return null;
+        }
+        $value = SpringNumbers::parseInteger($trimmed, $bits);
+        if ($value === null) {
+            throw self::propertyMismatch($name, $bits === 32 ? 'java.lang.Integer' : 'java.lang.Long', $trimmed);
+        }
+
+        return $value;
+    }
+
+    /**
+     * 查询对象的 Boolean 字段。
+     */
+    public function propBool(string $name): ?bool
+    {
+        $values = $this->requestValues($name);
+        if ($values === []) {
+            return null;
+        }
+        try {
+            return SpringNumbers::parseBool($values[0]);
+        } catch (\InvalidArgumentException) {
+            throw self::propertyMismatch($name, 'java.lang.Boolean', trim($values[0]));
+        }
+    }
+
+    /**
+     * 查询对象的 `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：支持 Vue3 qs 的
+     * `name[下标]`、重复的 `name`，以及单个值里用 `,` 分隔；按显式配置的时区解析，格式不对时回退 ISO
+     * `LocalDateTime.parse`。Spring 绑定时转换数组的每一项（任一项格式不对都是绑定错误 400），Mapper 只用前两项，
+     * 所以返回前两项，两端都可能为 null。
+     *
+     * @return array{0: ?\DateTimeImmutable, 1: ?\DateTimeImmutable}
+     */
+    public function propTimeRange(string $name, \DateTimeZone $zone): array
+    {
+        $texts = [];
+        $prefix = $name . '[';
+        foreach ($this->values as $key => $items) {
+            if (str_starts_with($key, $prefix) && preg_match('/^\[(\d+)\]\z/', substr($key, strlen($name)), $m) === 1) {
+                $texts[(int) $m[1]] = $items[0];
+            }
+        }
+        if ($texts !== []) {
+            ksort($texts);
+        } else {
+            $texts = $this->requestValues($name);
+            if (count($texts) === 1) {
+                $texts = explode(',', $texts[0]);
+            }
+        }
+        $result = [null, null];
+        foreach ($texts as $index => $text) {
+            if (trim($text) === '') {
+                continue;
+            }
+            $text = trim($text);
+            $parsed = self::parseDateTime($text, $zone);
+            if ($parsed === null) {
+                throw ServiceException::invalidParam("Failed to convert property value of type 'java.lang.String[]' to required "
+                    . "type 'java.time.LocalDateTime[]' for property '" . $name . "'; Failed to convert from type "
+                    . '[java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat '
+                    . 'java.time.LocalDateTime] for value [' . $text . ']');
+            }
+            if ($index === 0 || $index === 1) {
+                $result[$index] = $parsed;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`（严格），失败时照 Spring 6.2.19 TemporalAccessorParser 回退
+     * `LocalDateTime.parse`（ISO_LOCAL_DATE_TIME，STRICT）：`yyyy-MM-ddTHH:mm[:ss[.0~9 位小数]]`，`T` 不区分大小写，
+     * 小数点后可以没有数字，不带偏移与区域。年份只支持 4 位；小数超过微秒的部分截掉。
+     */
+    public static function parseDateTime(string $text, \DateTimeZone $zone): ?\DateTimeImmutable
+    {
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $text, $zone);
+        $errors = \DateTimeImmutable::getLastErrors();
+        if ($parsed !== false && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0))) {
+            return $parsed;
+        }
+        if (preg_match('/^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}(?::\d{2}(?:\.\d{0,9})?)?\z/', $text) !== 1) {
+            return null;
+        }
+
+        return JsonBody::parseIsoDateTime($text, $zone);
+    }
+
+    /**
+     * @param list<string> $values
+     */
+    private static function convertInt(string $name, array $values): ?int
+    {
+        $trimmed = SpringNumbers::trimAllWhitespace($values[0]);
+        if ($trimmed === '') {
+            return null;
+        }
+        $value = SpringNumbers::parseInteger($trimmed, 32);
+        if ($value !== null) {
+            return $value;
+        }
+        if (count($values) === 1) {
+            throw self::paramMismatch($name, 'java.lang.String', 'java.lang.Integer', SpringNumbers::numberError($trimmed));
+        }
+
+        throw self::paramMismatch(
+            $name,
+            'java.lang.String[]',
+            'java.lang.Integer',
+            SpringNumbers::numberError(SpringNumbers::trimAllWhitespace(implode(',', $values))),
+        );
+    }
+
+    /**
+     * `@RequestParam` 转换失败（MethodArgumentTypeMismatchException）。
+     */
+    private static function paramMismatch(string $name, string $sourceType, string $requiredType, string $detail): ServiceException
+    {
+        return ServiceException::typeMismatch("Method parameter '" . $name . "': Failed to convert value of type '"
+            . $sourceType . "' to required type '" . $requiredType . "'; " . $detail);
+    }
+
+    /**
+     * 查询对象字段类型不匹配（Spring BindException → 请求参数不正确:{默认文案}）。
+     */
+    private static function propertyMismatch(string $property, string $javaType, string $value): ServiceException
+    {
+        return ServiceException::invalidParam("Failed to convert property value of type 'java.lang.String' to required type '"
+            . $javaType . "' for property '" . $property . "'; For input string: \"" . $value . '"');
     }
 }

@@ -4,18 +4,30 @@ declare(strict_types=1);
 
 namespace app\system\tenant;
 
+use app\framework\config\YudaoConfig;
 use app\framework\exception\ServiceException;
+use app\framework\operatelog\OperateLogRequest;
 use app\framework\web\HttpRequest;
+use app\framework\web\PageResult;
+use app\framework\web\QueryBinder;
 use app\framework\web\Responses;
+use app\framework\web\WebSecurity;
 use app\system\Enums;
 use think\Response;
 
+/**
+ * 租户表是 @TenantIgnore：管理接口取完参数后只判定权限码（WebSecurity::authorize），不取租户作用域。
+ */
 final class TenantController
 {
     /** TenantController#getTenantByWebsite 的 @Pattern。 */
     private const string WEBSITE_PATTERN = '/^[a-zA-Z0-9.-]+(:[0-9]{1,5})?\z/';
 
-    public function __construct(private readonly TenantService $service) {}
+    public function __construct(
+        private readonly TenantService $service,
+        private readonly TenantManageService $manage,
+        private readonly YudaoConfig $config,
+    ) {}
 
     public function getTenantIdByName(HttpRequest $request): Response
     {
@@ -47,6 +59,68 @@ final class TenantController
         }
 
         return Responses::success(self::respVO($tenant));
+    }
+
+    public function createTenant(HttpRequest $request): Response
+    {
+        $req = TenantSaveReqVO::fromJson($request->jsonBody());
+        WebSecurity::authorize($request);
+
+        return Responses::success($this->manage->createTenant(OperateLogRequest::of($request), $req));
+    }
+
+    public function updateTenant(HttpRequest $request): Response
+    {
+        $req = TenantSaveReqVO::fromJson($request->jsonBody());
+        WebSecurity::authorize($request);
+        $this->manage->updateTenant(WebSecurity::operator($request), $req);
+
+        return Responses::success(true);
+    }
+
+    public function deleteTenant(HttpRequest $request): Response
+    {
+        $id = $request->parameters()->requiredLong('id');
+        WebSecurity::authorize($request);
+        $this->manage->deleteTenant(WebSecurity::operator($request), $id);
+
+        return Responses::success(true);
+    }
+
+    public function deleteTenantList(HttpRequest $request): Response
+    {
+        $ids = $request->parameters()->requiredLongList('ids');
+        WebSecurity::authorize($request);
+        $this->manage->deleteTenantList(WebSecurity::operator($request), $ids);
+
+        return Responses::success(true);
+    }
+
+    public function getTenant(HttpRequest $request): Response
+    {
+        $id = $request->parameters()->requiredLong('id');
+        WebSecurity::authorize($request);
+
+        return Responses::success($this->manage->getTenant($id)?->toRespVO());
+    }
+
+    /**
+     * TenantPageReqVO 带 @Valid：分页参数校验。
+     */
+    public function getTenantPage(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $page = $binder->page(true);
+        $name = $binder->string('name');
+        $contactName = $binder->string('contactName');
+        $contactMobile = $binder->string('contactMobile');
+        $status = $binder->int('status');
+        $createTime = $binder->timeRange('createTime');
+        $binder->check();
+        WebSecurity::authorize($request);
+        [$total, $rows] = $this->manage->getTenantPage($page, $name, $contactName, $contactMobile, $status, $createTime);
+
+        return Responses::success(PageResult::of($total, $rows, static fn(TenantDO $tenant): array => $tenant->toRespVO()));
     }
 
     /**

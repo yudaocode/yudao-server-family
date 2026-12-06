@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\infra\file;
+
+use app\framework\config\YudaoConfig;
+use app\framework\web\HttpRequest;
+use app\framework\web\PageResult;
+use app\framework\web\QueryBinder;
+use app\framework\web\Responses;
+use app\framework\web\WebSecurity;
+use think\Response;
+
+final class FileConfigController
+{
+    public function __construct(
+        private readonly FileConfigService $service,
+        private readonly YudaoConfig $config,
+    ) {}
+
+    public function createFileConfig(HttpRequest $request): Response
+    {
+        $req = FileConfigSaveReqVO::fromJson($request->jsonBody());
+        WebSecurity::authorize($request);
+
+        return Responses::success($this->service->createFileConfig(WebSecurity::operator($request), $req));
+    }
+
+    public function updateFileConfig(HttpRequest $request): Response
+    {
+        $req = FileConfigSaveReqVO::fromJson($request->jsonBody());
+        WebSecurity::authorize($request);
+        $this->service->updateFileConfig(WebSecurity::operator($request), $req);
+
+        return Responses::success(true);
+    }
+
+    public function updateFileConfigMaster(HttpRequest $request): Response
+    {
+        $id = $request->parameters()->requiredLong('id');
+        WebSecurity::authorize($request);
+        $this->service->updateFileConfigMaster(WebSecurity::operator($request), $id);
+
+        return Responses::success(true);
+    }
+
+    public function deleteFileConfig(HttpRequest $request): Response
+    {
+        $id = $request->parameters()->requiredLong('id');
+        WebSecurity::authorize($request);
+        $this->service->deleteFileConfig(WebSecurity::operator($request), $id);
+
+        return Responses::success(true);
+    }
+
+    public function deleteFileConfigList(HttpRequest $request): Response
+    {
+        $ids = $request->parameters()->requiredLongList('ids');
+        WebSecurity::authorize($request);
+        $this->service->deleteFileConfigList(WebSecurity::operator($request), $ids);
+
+        return Responses::success(true);
+    }
+
+    public function getFileConfig(HttpRequest $request): Response
+    {
+        $id = $request->parameters()->requiredLong('id');
+        WebSecurity::authorize($request);
+
+        return Responses::success($this->service->getFileConfig($id)?->toRespVO());
+    }
+
+    public function testFileConfig(HttpRequest $request): Response
+    {
+        $id = $request->parameters()->requiredLong('id');
+        WebSecurity::authorize($request);
+
+        return Responses::success($this->service->testFileConfig(WebSecurity::operator($request), $id));
+    }
+
+    /**
+     * FileConfigPageReqVO（@Valid）：name、storage、createTime 与分页参数。
+     */
+    public function getFileConfigPage(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $page = $binder->page(true);
+        $name = $binder->string('name');
+        $storage = $binder->int('storage');
+        $createTime = $binder->timeRange('createTime');
+        $binder->check();
+        WebSecurity::authorize($request);
+        [$total, $rows] = $this->service->getFileConfigPage($page, $name, $storage, $createTime);
+
+        return Responses::success(PageResult::of($total, $rows, static fn(FileConfigDO $config): array => $config->toRespVO()));
+    }
+}

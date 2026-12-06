@@ -62,6 +62,124 @@ final class Db
         return (int) self::table($conn, $table)->insertGetId($row);
     }
 
+    /**
+     * 按 MyBatis-Plus insert 写入一行并返回实际写入的主键：值为 null 的列不写（取列默认值，对应默认的 NOT_NULL 字段策略）；
+     * 审计字段按 DefaultDBFieldHandler#insertFill 填充：create_time、update_time 没给时取 now，operator 不为 null 时
+     * 写 creator、updater（匿名请求不写）。
+     *
+     * 主键（IdType.AUTO）：row 带非 null 的 id 时照写（Service 由 BeanUtils 从请求 VO 拷来），主键冲突按写库失败抛出，
+     * 由调用方事务回滚。id 非 0 时返回该值本身，不用 insertGetId 的返回值（那是驱动的 last insert id，不作为落盘主键的
+     * 依据）；id 为 null 或 0 时由 MySQL 自增（未开 NO_AUTO_VALUE_ON_ZERO），返回生成的主键，同 MyBatis-Plus 回填。
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function insertRow(ConnectionInterface $conn, string $table, array $row, ?int $operator, \DateTimeInterface $now): int
+    {
+        $row = array_filter($row, static fn(mixed $value): bool => $value !== null);
+        $row['create_time'] ??= self::formatTime($now);
+        $row['update_time'] ??= self::formatTime($now);
+        $explicit = isset($row['id']) && (int) $row['id'] !== 0 ? (int) $row['id'] : null;
+        $generated = self::insert($conn, $table, $row, $operator);
+
+        return $explicit ?? $generated;
+    }
+
+    /**
+     * 按 MyBatis-Plus updateById / update(entity, wrapper) 更新：只写 values 给出的列（调用方只放非 null 的字段，或 Java
+     * 用 FieldStrategy.ALWAYS 的列），并按 DefaultDBFieldHandler#updateFill 补 update_time 与 updater。query 是已经
+     * 加好主键、租户与逻辑删除条件的查询，返回受影响的行数。
+     *
+     * @param array<string, mixed> $values
+     */
+    public static function updateRow(BaseQuery $query, array $values, ?int $operator, \DateTimeInterface $now): int
+    {
+        $values['update_time'] = self::formatTime($now);
+        if ($operator !== null) {
+            $values['updater'] = (string) $operator;
+        }
+
+        return (int) $query->update($values);
+    }
+
+    /**
+     * 逻辑删除并按 updateFill 补 update_time 与 updater：实体继承 BaseDO 时，MyBatis-Plus 3.5.18.1 的 deleteById、
+     * deleteByIds 生成 `SET updater=?, update_time=?, deleted=1 ... AND deleted=0`（Go 已实测）。只改未删除的行。
+     */
+    public static function markDeletedBy(BaseQuery $query, string $table, ?int $operator, \DateTimeInterface $now): int
+    {
+        $extra = ['update_time' => self::formatTime($now)];
+        if ($operator !== null) {
+            $extra['updater'] = (string) $operator;
+        }
+
+        return self::markDeleted($query, $table, $extra);
+    }
+
+    /**
+     * likeIfPresent：值有文字（Spring StringUtils.hasText）时加 `column LIKE '%值%'`，值原样匹配（与 MyBatis-Plus
+     * 一样不转义 % 与 _）。
+     */
+    public static function likeIfPresent(BaseQuery $query, string $column, ?string $value): BaseQuery
+    {
+        if ($value === null || !self::hasText($value)) {
+            return $query;
+        }
+
+        return $query->whereLike($column, '%' . $value . '%');
+    }
+
+    /**
+     * eqIfPresent：值非 null（字符串还要非空串）时加 `column = 值`。
+     */
+    public static function eqIfPresent(BaseQuery $query, string $column, int|string|bool|null $value): BaseQuery
+    {
+        if ($value === null || $value === '') {
+            return $query;
+        }
+
+        return $query->where($column, '=', $value);
+    }
+
+    /**
+     * betweenIfPresent：两端都有时 BETWEEN，只有一端时 >= 或 <=。
+     */
+    public static function betweenIfPresent(BaseQuery $query, string $column, ?\DateTimeInterface $from, ?\DateTimeInterface $to): BaseQuery
+    {
+        if ($from !== null && $to !== null) {
+            return $query->whereBetween($column, [self::formatTime($from), self::formatTime($to)]);
+        }
+        if ($from !== null) {
+            return $query->where($column, '>=', self::formatTime($from));
+        }
+        if ($to !== null) {
+            return $query->where($column, '<=', self::formatTime($to));
+        }
+
+        return $query;
+    }
+
+    /**
+     * Spring StringUtils.hasText：含有任一不是 Character.isWhitespace 的字符。
+     */
+    public static function hasText(string $value): bool
+    {
+        $stripped = preg_replace('/[\t\n\x{0B}\f\r\x{1C}-\x{1F}\p{Zl}\p{Zp}]|(?![\x{A0}\x{2007}\x{202F}])\p{Zs}/u', '', $value);
+
+        return ($stripped ?? $value) !== '';
+    }
+
+    /**
+     * 读取 bit(1) 列：原生预处理读成整数，模拟预处理时是单字节字符串，两种都按非零为真。
+     */
+    public static function bit(mixed $value): bool
+    {
+        if (is_string($value) && strlen($value) === 1 && !ctype_digit($value)) {
+            return ord($value) !== 0;
+        }
+
+        return (int) $value !== 0;
+    }
+
     public static function formatTime(\DateTimeInterface $time): string
     {
         return $time->format(self::DATETIME_FORMAT);

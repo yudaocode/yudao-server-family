@@ -107,7 +107,8 @@ final class JsonBody
     }
 
     /**
-     * 按字段类型取值，没有的字段为 null。类型：string、int、long、bool、raw（原样保留）。
+     * 按字段类型取值，没有的字段为 null。类型：string、int、long、bool、longs（LongList）、strings（list<string>）、
+     * datetime（LocalDateTime）、raw（原样保留）。
      *
      * @param array<string, string> $types 字段名 → 类型，按 DTO 的字段声明顺序
      * @return array<string, mixed>
@@ -133,9 +134,187 @@ final class JsonBody
             'int' => self::toInteger($field, $value, self::INT_MIN, self::INT_MAX),
             'long' => self::toInteger($field, $value, PHP_INT_MIN, PHP_INT_MAX),
             'bool' => self::toBool($field, $value),
+            'longs' => self::toLongList($field, $value),
+            'strings' => self::toStringList($field, $value),
+            'datetime' => self::toDateTime($field, $value),
             'raw' => $value,
+            'map' => self::toMap($field, $value),
             default => throw new \LogicException('未知的字段类型：' . $type),
         };
+    }
+
+    /**
+     * `Map<String, Object>`：JSON 对象原样保留（键的顺序、同名成员最后一个生效）。其它值按 Jackson 2.21.4 MapDeserializer
+     * （Go 实跑 output/go/notify-probe）：空串与只含不大于 U+0020 字符的字符串按空串强制转换失败，报「请求参数类型错误:」；
+     * 其它字符串、数字、布尔、数组报「请求参数类型错误:字段」。
+     */
+    private static function toMap(string $field, mixed $value): \stdClass
+    {
+        if ($value instanceof \stdClass) {
+            return $value;
+        }
+        if (is_string($value) && preg_match('/[^\x00-\x20]/', $value) !== 1) {
+            throw ServiceException::raw(400, '请求参数类型错误:');
+        }
+
+        throw ServiceException::typeMismatch($field);
+    }
+
+    /**
+     * `Set<Long>` / `List<Long>`：JSON 数组，成员按 Long 转换（数字、数字字符串）；null、空串成员是 null 成员（Jackson
+     * 对包装类型的默认处理），记录在 LongList 里由调用方按接口处理。不是数组时按类型错误（没有开启
+     * ACCEPT_SINGLE_VALUE_AS_ARRAY）。
+     */
+    private static function toLongList(string $field, mixed $value): LongList
+    {
+        if (!is_array($value)) {
+            throw ServiceException::typeMismatch($field);
+        }
+        $values = [];
+        $nullAt = -1;
+        foreach ($value as $item) {
+            $converted = $item === null ? null : self::toInteger($field, $item, PHP_INT_MIN, PHP_INT_MAX);
+            if ($converted === null) {
+                if ($nullAt < 0) {
+                    $nullAt = count($values);
+                }
+                continue;
+            }
+            $values[] = $converted;
+        }
+
+        return new LongList($values, $nullAt);
+    }
+
+    /**
+     * `List<String>`：JSON 数组，成员按 string 转换；null 成员保持 null（Jackson StringCollectionDeserializer），与空串
+     * 区分，由调用方按 Java 的后续处理（如 CollUtil.join 写成文本 `null`）。不是数组时按类型错误。
+     *
+     * @return list<string|null>
+     */
+    private static function toStringList(string $field, mixed $value): array
+    {
+        if (!is_array($value)) {
+            throw ServiceException::typeMismatch($field);
+        }
+
+        return array_values(array_map(static fn(mixed $item): ?string => $item === null ? null : self::toString($field, $item), $value));
+    }
+
+    /**
+     * `LocalDateTime`（yudao TimestampLocalDateTimeDeserializer）：取 JSON 值的文本，Hutool StrUtil.isBlank（含全角空格等
+     * Unicode 空白）时是 null（由 @NotNull 报 400）；否则 Java String#trim 后，整数串按毫秒时间戳；含大写 `T`（文本里
+     * 任意位置）按 ISO_DATE_TIME（parseIsoDateTime）；其余按常见日期格式（Hutool DateUtil.parse 的子集）。按系统时区（容器启动时设为
+     * YUDAO_TIME_ZONE）解释。无法解析时按系统异常（反序列化器抛的不是 InvalidFormatException）。
+     */
+    private static function toDateTime(string $field, mixed $value): ?\DateTimeImmutable
+    {
+        $text = match (true) {
+            $value instanceof JsonBigInteger => $value->digits,
+            is_string($value) => $value,
+            is_bool($value) => $value ? 'true' : 'false',
+            is_int($value) => (string) $value,
+            is_float($value) => self::floatText($value),
+            default => throw new \RuntimeException('字段 ' . $field . ' 的日期时间不是标量'),
+        };
+        if (Validation::isHutoolBlank($text)) {
+            return null;
+        }
+        $text = self::javaTrim($text);
+        $zone = new \DateTimeZone(date_default_timezone_get());
+        if (preg_match('/^-?\d+\z/', $text) === 1) {
+            $millis = SpringNumbers::parseInteger($text, 64) ?? throw new \RuntimeException('字段 ' . $field . ' 的毫秒时间戳超出 Long 范围');
+            $seconds = intdiv($millis, 1000);
+            $fraction = $millis % 1000;
+            if ($fraction < 0) {
+                $seconds--;
+                $fraction += 1000;
+            }
+            $time = \DateTimeImmutable::createFromFormat('U.u', sprintf('%d.%06d', $seconds, $fraction * 1000));
+            if ($time === false) {
+                throw new \RuntimeException('字段 ' . $field . ' 的毫秒时间戳无法表示');
+            }
+
+            return $time->setTimezone($zone);
+        }
+        // Java 的分支条件是 text.contains("T")，只认大写：只有小写 t 的文本走 Hutool DateUtil.parse，抛 DateException
+        if (str_contains($text, 'T')) {
+            return self::parseIsoDateTime($text, $zone) ?? throw new \RuntimeException('字段 ' . $field . ' 的 ISO 日期时间无法解析');
+        }
+        foreach (['!Y-m-d H:i:s', '!Y-m-d H:i', '!Y-m-d', '!Y/m/d H:i:s', '!Y/m/d'] as $format) {
+            $time = \DateTimeImmutable::createFromFormat($format, $text, $zone);
+            $errors = \DateTimeImmutable::getLastErrors();
+            if ($time !== false && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0))) {
+                return $time->setTimezone($zone);
+            }
+        }
+
+        throw new \RuntimeException('字段 ' . $field . ' 的日期时间无法解析');
+    }
+
+    /**
+     * `DateTimeFormatter.ISO_DATE_TIME.parseBest(text, Instant::from, LocalDateTime::from)`（ResolverStyle.STRICT）：
+     * `yyyy-MM-ddTHH:mm[:ss[.0~9 位小数]]`，可带偏移 `Z` 或 `±HH:MM[:ss]`（不认 `+08`、`+0800`），偏移后可再带
+     * `[区域]`（区域须是已知时区，换算以偏移为准；没有偏移时不能带区域）。大小写：ISO_LOCAL_DATE_TIME 开了
+     * parseCaseInsensitive 并延续到偏移，进入本方法后分隔符 `T`、偏移 `Z` 也认小写（调用方只在文本含大写 `T` 时才进来，
+     * 例如区域名 `[Asia/Tokyo]` 带大写 T 时，分隔符可以是小写 t）；`[区域]` 前切回 parseCaseSensitive，区域名区分大小写
+     * （JDK 25 实测，见 php/AGENTS.md §13）。带偏移时得到瞬间再换到系统时区（LocalDateTimeUtil.of(Instant)），不带偏移时
+     * 是墙上时间。年份只支持 4 位；小数超过微秒的部分截掉。
+     */
+    public static function parseIsoDateTime(string $text, \DateTimeZone $zone): ?\DateTimeImmutable
+    {
+        $pattern = '/^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{0,9}))?)?'
+            . '(?:([Zz]|[+-]\d{2}:\d{2}(?::\d{2})?)(?:\[([^\]]+)\])?)?\z/';
+        if (preg_match($pattern, $text, $m, PREG_UNMATCHED_AS_NULL) !== 1) {
+            return null;
+        }
+        [$year, $month, $day, $hour, $minute] = [(int) $m[1], (int) $m[2], (int) $m[3], (int) $m[4], (int) $m[5]];
+        $second = (int) ($m[6] ?? 0);
+        if (!checkdate($month, $day, $year) || $hour > 23 || $minute > 59 || $second > 59) {
+            return null;
+        }
+        $micros = (int) substr(str_pad($m[7] ?? '', 9, '0'), 0, 6);
+        $wall = sprintf('%04d-%02d-%02d %02d:%02d:%02d.%06d', $year, $month, $day, $hour, $minute, $second, $micros);
+        $offset = $m[8] ?? null;
+        if ($offset === null) {
+            $time = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $wall, $zone);
+
+            return $time === false ? null : $time;
+        }
+        $offsetSeconds = 0;
+        if ($offset !== 'Z' && $offset !== 'z') {
+            $parts = array_map('intval', explode(':', substr($offset, 1)));
+            [$offsetHours, $offsetMinutes, $offsetSecs] = [$parts[0], $parts[1], $parts[2] ?? 0];
+            if ($offsetMinutes > 59 || $offsetSecs > 59) {
+                return null;
+            }
+            $offsetSeconds = ($offset[0] === '-' ? -1 : 1) * ($offsetHours * 3600 + $offsetMinutes * 60 + $offsetSecs);
+            if (abs($offsetSeconds) > 18 * 3600) {
+                return null;
+            }
+        }
+        $region = $m[9] ?? null;
+        if ($region !== null && !self::isZoneId($region)) {
+            return null;
+        }
+        $utc = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $wall, new \DateTimeZone('UTC'));
+        if ($utc === false) {
+            return null;
+        }
+
+        return $utc->modify(sprintf('%+d seconds', -$offsetSeconds))->setTimezone($zone);
+    }
+
+    /**
+     * java.time ZoneId 能解析的写法（子集）：`Z`、`UTC` / `GMT` / `UT`（可带偏移）、`±HH:MM[:ss]`、tzdb 区域名（区分大小写）。
+     */
+    private static function isZoneId(string $id): bool
+    {
+        if (preg_match('/^(?:Z|(?:UTC|GMT|UT)(?:[+-]\d{2}:\d{2}(?::\d{2})?)?|[+-]\d{2}:\d{2}(?::\d{2})?)\z/', $id) === 1) {
+            return true;
+        }
+
+        return in_array($id, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true);
     }
 
     private static function toString(string $field, mixed $value): string

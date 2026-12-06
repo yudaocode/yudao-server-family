@@ -6,6 +6,7 @@ namespace tests\Unit\framework\web;
 
 use app\framework\exception\ServiceException;
 use app\framework\web\JsonBody;
+use app\framework\web\Validation;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -138,5 +139,144 @@ final class JsonBodyTest extends TestCase
         }
         $this->expectExceptionObject(ServiceException::typeMismatch('yes'));
         JsonBody::convert('b', 'bool', 'yes');
+    }
+
+    public function testStringList(): void
+    {
+        // null 成员保持 null（Jackson），与空串区分
+        self::assertSame(['a', null, '', '1'], JsonBody::convert('w', 'strings', ['a', null, '', 1]));
+        self::assertSame([], JsonBody::convert('w', 'strings', []));
+        $this->expectExceptionObject(ServiceException::typeMismatch('w'));
+        JsonBody::convert('w', 'strings', 'a');
+    }
+
+    public function testDateTime(): void
+    {
+        $previous = date_default_timezone_get();
+        date_default_timezone_set('Asia/Shanghai');
+        try {
+            $format = static fn(mixed $value): ?string => ($time = JsonBody::convert('t', 'datetime', $value)) instanceof \DateTimeImmutable
+                ? $time->format('Y-m-d H:i:s.v e')
+                : null;
+            // 毫秒时间戳（数字或数字串）按系统时区
+            self::assertSame('2099-01-01 08:00:00.000 Asia/Shanghai', $format(4070908800000));
+            self::assertSame('2099-01-01 08:00:00.123 Asia/Shanghai', $format(' 4070908800123 '));
+            self::assertSame('1970-01-01 07:59:59.999 Asia/Shanghai', $format(-1));
+            self::assertSame('2026-12-06 10:20:30.000 Asia/Shanghai', $format('2026-12-06 10:20:30'));
+            self::assertSame('2026-12-06 10:20:30.500 Asia/Shanghai', $format('2026-12-06T10:20:30.5'));
+            self::assertSame('2026-12-06 00:00:00.000 Asia/Shanghai', $format('2026-12-06'));
+            self::assertNull($format('  '));
+        } finally {
+            date_default_timezone_set($previous);
+        }
+        $this->expectException(\RuntimeException::class);
+        JsonBody::convert('t', 'datetime', '2026-13-01');
+    }
+
+    /**
+     * ISO_DATE_TIME.parseBest(Instant, LocalDateTime)：带偏移的换算到系统时区（Asia/Shanghai），不带偏移的是墙上时间。
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function isoDateTimes(): iterable
+    {
+        yield '只到分' => ['2026-12-06T10:20', '2026-12-06 10:20:00.000'];
+        yield '只到分 + Z' => ['2026-12-06T10:20Z', '2026-12-06 18:20:00.000'];
+        yield '只到分 + 偏移' => ['2026-12-06T10:20+08:00', '2026-12-06 10:20:00.000'];
+        yield '纳秒 + Z' => ['2026-12-06T10:20:30.123456789Z', '2026-12-06 18:20:30.123'];
+        yield '一位小数 + 偏移' => ['2026-12-06T10:20:30.1+05:30', '2026-12-06 12:50:30.100'];
+        yield '六位小数 + 负偏移' => ['2026-12-06T10:20:30.654321-03:00', '2026-12-06 21:20:30.654'];
+        yield '偏移带秒' => ['2026-12-06T10:20:30+05:30:15', '2026-12-06 12:50:15.000'];
+        yield '偏移 + 区域（以偏移为准）' => ['2026-12-06T10:20:30-03:00[America/Sao_Paulo]', '2026-12-06 21:20:30.000'];
+        yield 'Z + 区域' => ['2026-12-06T10:20:30Z[UTC]', '2026-12-06 18:20:30.000'];
+        yield '跨日' => ['2026-12-31T20:00:00-08:00', '2027-01-01 12:00:00.000'];
+        yield '首尾空白（String#trim）' => ["\t 2026-12-06T10:20:30 \n", '2026-12-06 10:20:30.000'];
+        // JDK 25 实测：parseCaseInsensitive 延续到偏移，小写 z 也认
+        yield '小写 z' => ['2026-12-06T10:20:30z', '2026-12-06 18:20:30.000'];
+        // 区域名里的大写 T 让文本进 ISO 分支（Java text.contains("T")），格式器再把小写 t 当分隔符（评审 N2-01 的验收项）
+        yield '小写 t + 区域名带大写 T' => ['2026-12-06t10:20:30+09:00[Asia/Tokyo]', '2026-12-06 09:20:30.000'];
+    }
+
+    /**
+     * 只有小写 t、没有大写 T 的文本：Java 反序列化器的分支条件是 text.contains("T")，这些文本走 Hutool DateUtil.parse，
+     * 抛 DateException（评审 N2-01 用 hutool 5.8.48 探针实跑），按系统异常。
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function lowercaseTOnly(): iterable
+    {
+        yield '小写 t' => ['2026-12-06t10:20:30'];
+        yield '小写 t + 小写 z' => ['2026-12-06t10:20:30z'];
+        yield '小写 t 只到分' => ['2026-12-06t10:20'];
+    }
+
+    #[DataProvider('lowercaseTOnly')]
+    public function testLowercaseTOnlyIsNotIsoBranch(string $text): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('字段 t 的日期时间无法解析');
+
+        JsonBody::convert('t', 'datetime', $text);
+    }
+
+    #[DataProvider('isoDateTimes')]
+    public function testIsoDateTime(string $text, string $expected): void
+    {
+        $previous = date_default_timezone_get();
+        date_default_timezone_set('Asia/Shanghai');
+        try {
+            $time = JsonBody::convert('t', 'datetime', $text);
+            self::assertInstanceOf(\DateTimeImmutable::class, $time);
+            self::assertSame($expected . ' Asia/Shanghai', $time->format('Y-m-d H:i:s.v e'));
+        } finally {
+            date_default_timezone_set($previous);
+        }
+    }
+
+    /**
+     * Java ISO_DATE_TIME（STRICT）不接受的写法：反序列化器抛 DateTimeParseException，按系统异常。
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function badIsoDateTimes(): iterable
+    {
+        yield '偏移只有小时' => ['2026-12-06T10:20+08'];
+        yield '偏移没有冒号' => ['2026-12-06T10:20+0800'];
+        yield '偏移超过 18 小时' => ['2026-12-06T10:20+19:00'];
+        yield '不存在的日期' => ['2026-02-30T10:20'];
+        yield '24 点' => ['2026-12-06T24:00'];
+        yield '60 秒' => ['2026-12-06T10:20:60'];
+        yield '小数超过 9 位' => ['2026-12-06T10:20:30.1234567890'];
+        yield '没有偏移只有区域' => ['2026-12-06T10:20[Asia/Shanghai]'];
+        yield '未知区域' => ['2026-12-06T10:20+08:00[Mars/Base]'];
+        yield '区域大小写不符' => ['2026-12-06T10:20+08:00[asia/shanghai]'];
+        yield '只有日期加 T' => ['2026-12-06T'];
+        // JDK 25 实测：区域名前切回 parseCaseSensitive
+        yield '小写 z + 小写区域' => ['2026-12-06T10:20:30z[utc]'];
+    }
+
+    #[DataProvider('badIsoDateTimes')]
+    public function testBadIsoDateTimeIsSystemError(string $text): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('ISO 日期时间无法解析');
+
+        JsonBody::convert('t', 'datetime', $text);
+    }
+
+    public function testHutoolBlankDateTimeIsNull(): void
+    {
+        // StrUtil.isBlank：全角空格、不换行空格、BOM、韩文填充符等都算空白，读成 null（随后 @NotNull 报 400）
+        foreach (["\u{3000}", "\u{00A0}\t", "\u{FEFF}", "\u{3164}\u{2800}", "\u{2007}\u{202F}", '', ' '] as $blank) {
+            self::assertNull(JsonBody::convert('t', 'datetime', $blank), bin2hex($blank));
+        }
+    }
+
+    public function testInvalidUtf8IsNotHutoolBlank(): void
+    {
+        // 非法 UTF-8：Java 侧解码成 U+FFFD，不是空白；PHP 正则匹配失败时同样按非空白
+        self::assertFalse(Validation::isHutoolBlank("\xFF"));
+        self::assertFalse(Validation::isHutoolBlank(" \xC3\x28 "));
+        self::assertTrue(Validation::isHutoolBlank(" \u{3000}\t"));
     }
 }
