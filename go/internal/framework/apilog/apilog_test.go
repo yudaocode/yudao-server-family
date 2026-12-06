@@ -132,6 +132,15 @@ var boundCases = []struct{ raw, chars, bytes string }{
 	{"ab\xff", "ab\xff", "ab\xff"},
 	{"abc   \xff", "abc\xff", "abc   \xff"},
 	{"abcdef\xff", "abcd", "abcdef\xff"},
+	// 边界上是独立的续字节或不完整的多字节序列：留在超出部分，不退回去把前一个合法字符当作超出的字符
+	{"abcdef\x80", "abcd", "abcdef\x80"},
+	{"abcdef\x80  ", "abcd", "abcdef\x80"},
+	{"abcde\x80\x80", "abcd", "abcde\x80\x80"},
+	{"abcd\x80\x80\x80 ", "abcd", "abcd\x80\x80\x80"},
+	{"abcde\xe4\x80 ", "abcd", "abcde\xe4\x80"},
+	// 合法的四字节字符跨过边界时仍退到它的起点；恰好写满时其后的续字节不能让边界退回字符起点
+	{"abc\xf0\x9f\x98\x80\x80", "abc\xf0\x9f\x98\x80", "abc\xf0\x9f\x98\x80"},
+	{"ab\xf0\x9f\x98\x80\x80", "ab\xf0\x9f\x98\x80\x80", "ab\xf0\x9f\x98\x80\x80"},
 }
 
 // TestBoundKeepsMySQLOutcome 有界副本与原值在 MySQL 上的写入结果相同（写入的值相同，或者同样超宽被拒）。

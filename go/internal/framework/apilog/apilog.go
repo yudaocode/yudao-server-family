@@ -195,14 +195,20 @@ func boundChars(text string, width int) string {
 }
 
 // boundBytes 按 MySQL text（按字节计）的写入结果换成有界副本，规则同 boundChars：前缀取不超过 limit 字节的完整字符，
-// 跨过 limit 的多字节字符本身不是空格，留下后仍然超长。
+// 跨过 limit 的多字节字符本身不是空格，留下后仍然超长。只有 limit 落在一个合法多字节字符中间时才退到它的起点；
+// limit 处是独立的无效续字节时它自成一个字符留在超出部分，不退回去把前一个合法字符当作超出的第一个字符。
 func boundBytes(text string, limit int) string {
 	if len(text) <= limit {
 		return strings.Clone(text)
 	}
 	end := limit
-	for end > 0 && !utf8.RuneStart(text[end]) {
-		end--
+	for start := end - 1; !utf8.RuneStart(text[end]) && start >= 0 && start > end-utf8.UTFMax; start-- {
+		if utf8.RuneStart(text[start]) {
+			if _, size := utf8.DecodeRuneInString(text[start:]); size > 1 && start+size > end {
+				end = start
+			}
+			break
+		}
 	}
 	return keepOverflow(text[:end], text[end:])
 }
