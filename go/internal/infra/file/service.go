@@ -48,7 +48,8 @@ var allowedFileTypes = map[string]bool{
 // allowedBinaryExtensions FileServiceImpl.ALLOWED_BINARY_EXTENSIONS：识别为 application/octet-stream 时仍允许的扩展名。
 var allowedBinaryExtensions = map[string]bool{"bin": true}
 
-// Service 文件服务（FileServiceImpl）。写存储器与写库不在同一事务里（Java 也没有事务）。
+// Service 文件服务（FileServiceImpl）。DB 存储器的内容与文件记录在同一事务里写入、删除（Java 没有事务）；LOCAL 的
+// 磁盘内容与记录跨资源，没有原子性（saveFile、deleteFiles）。
 type Service struct {
 	db      *gorm.DB
 	configs *ConfigService
@@ -126,16 +127,40 @@ func (s *Service) doCreateFile(ctx context.Context, operator *int64, content *bu
 	if err != nil {
 		return "", err
 	}
-	url, err := client.upload(ctx, reader, path, fileType, operator)
-	if err != nil {
-		return "", err
-	}
 	configID := client.id()
-	row := &model.File{ConfigID: &configID, Name: &name, Path: path, URL: url, Type: &fileType, Size: &size}
-	if err := db.InsertRow(s.db.WithContext(ctx), model.TableFile, row, operator); err != nil {
+	row := &model.File{ConfigID: &configID, Name: &name, Path: path, Type: &fileType, Size: &size}
+	if err := s.saveFile(ctx, client, reader, row, operator); err != nil {
 		return "", err
 	}
-	return url, nil
+	return row.URL, nil
+}
+
+// saveFile 写入内容并登记文件记录（row.URL 取存储器返回的访问 URL）。
+//   - DB 存储器：先在事务外读完内容，再在同一事务里插入内容与记录，任一失败都不留下内容行（Java 分两次提交，登记失败时
+//     内容行留在库里）；
+//   - LOCAL：先把内容发布到存储目录，再登记记录。两者跨资源，没有原子性：登记失败时新内容留在磁盘上（同路径覆盖时旧内容
+//     已被替换），与 Java 相同。
+func (s *Service) saveFile(ctx context.Context, client fileClient, content io.Reader, row *model.File, operator *int64) error {
+	if store, ok := client.(dbClient); ok {
+		data, err := io.ReadAll(content)
+		if err != nil {
+			return err
+		}
+		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			url, err := store.inTx(tx).insert(ctx, data, row.Path, operator)
+			if err != nil {
+				return err
+			}
+			row.URL = url
+			return db.InsertRow(tx, model.TableFile, row, operator)
+		})
+	}
+	url, err := client.upload(ctx, content, row.Path, *row.Type, operator)
+	if err != nil {
+		return err
+	}
+	row.URL = url
+	return db.InsertRow(s.db.WithContext(ctx), model.TableFile, row, operator)
 }
 
 // validateContentType FileServiceImpl#validateContentType：识别出的类型必须允许上传；文件名带扩展名时按扩展名识别的
@@ -268,46 +293,82 @@ func (s *Service) GetFilePage(ctx context.Context, req *FilePageReqVO) (web.Page
 	return web.MapPage(total, rows, fileRespOf), nil
 }
 
-// DeleteFile FileServiceImpl#deleteFile：先删存储器里的文件，再逻辑删除记录；路径不合法时拒绝，避免误删。
+// DeleteFile FileServiceImpl#deleteFile：删除存储器里的文件与记录；路径不合法时拒绝，避免误删。
 func (s *Service) DeleteFile(ctx context.Context, id int64) error {
 	file, err := s.validateFileExists(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err := s.deleteContent(ctx, *file); err != nil {
+	clients, err := s.contentClients(ctx, []model.File{*file})
+	if err != nil {
 		return err
 	}
-	_, err = db.MarkDeleted(fileQuery(ctx, s.db).Where("id = ?", id), model.TableFile)
-	return err
+	return s.deleteFiles(ctx, []model.File{*file}, clients, []int64{id})
 }
 
-// DeleteFileList FileServiceImpl#deleteFileList：逐个删除存储器里的文件，再批量逻辑删除；不存在的编号忽略。
+// DeleteFileList FileServiceImpl#deleteFileList：删除存储器里的文件，再批量逻辑删除；不存在的编号忽略。先校验全部文件的
+// 路径与存储配置再删除，任一不通过时什么都不删（Java 逐个删到出错为止，已删的存储内容不恢复、记录全部保留）。
 func (s *Service) DeleteFileList(ctx context.Context, ids []int64) error {
 	var files []model.File
 	if err := fileQuery(ctx, s.db).Where("id IN ?", ids).Order("id").Find(&files).Error; err != nil {
 		return err
 	}
-	for _, file := range files {
-		if err := s.deleteContent(ctx, file); err != nil {
-			return err
-		}
-	}
-	_, err := db.MarkDeleted(fileQuery(ctx, s.db).Where("id IN ?", ids), model.TableFile)
-	return err
-}
-
-func (s *Service) deleteContent(ctx context.Context, file model.File) error {
-	if err := validatePath(file.Path); err != nil {
-		return err
-	}
-	if file.ConfigID == nil {
-		return errNoConfigID
-	}
-	client, err := s.configs.GetFileClient(ctx, *file.ConfigID)
+	clients, err := s.contentClients(ctx, files)
 	if err != nil {
 		return err
 	}
-	return client.delete(ctx, file.Path)
+	return s.deleteFiles(ctx, files, clients, ids)
+}
+
+// contentClients 按顺序校验每个文件的路径与配置编号，取各自配置的存储器（同一配置只取一次）；错误与 Java 逐个删除时
+// 第一个出错的文件相同。
+func (s *Service) contentClients(ctx context.Context, files []model.File) (map[int64]fileClient, error) {
+	clients := map[int64]fileClient{}
+	for _, file := range files {
+		if err := validatePath(file.Path); err != nil {
+			return nil, err
+		}
+		if file.ConfigID == nil {
+			return nil, errNoConfigID
+		}
+		if _, ok := clients[*file.ConfigID]; ok {
+			continue
+		}
+		client, err := s.configs.GetFileClient(ctx, *file.ConfigID)
+		if err != nil {
+			return nil, err
+		}
+		clients[*file.ConfigID] = client
+	}
+	return clients, nil
+}
+
+// deleteFiles 在一个事务里逻辑删除编号为 ids 的记录并删除 files 的存储内容：DB 存储器的内容行同在事务里，一起提交或
+// 回滚；其它存储器（LOCAL）的内容在库里的部分都成功后、提交前逐个删除，删除失败时库里的改动回滚，已删的磁盘文件不恢复，
+// 提交失败时磁盘文件已删而记录保留（跨资源，没有原子性）。事务里只用 tx，单连接池下不再等第二个连接。
+func (s *Service) deleteFiles(ctx context.Context, files []model.File, clients map[int64]fileClient, ids []int64) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := db.MarkDeleted(fileQuery(ctx, tx).Where("id IN ?", ids), model.TableFile); err != nil {
+			return err
+		}
+		var external []model.File
+		for _, file := range files {
+			store, ok := clients[*file.ConfigID].(dbClient)
+			if !ok {
+				external = append(external, file)
+				continue
+			}
+			if err := store.inTx(tx).delete(ctx, file.Path); err != nil {
+				return err
+			}
+		}
+		for _, file := range external {
+			if err := clients[*file.ConfigID].delete(ctx, file.Path); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // errNoConfigID 文件记录没有配置编号：Java 以 null 取缓存的客户端时 NPE，按系统异常。

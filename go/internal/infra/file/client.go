@@ -73,11 +73,22 @@ func (c dbClient) upload(ctx context.Context, content io.Reader, path, _ string,
 	if err != nil {
 		return "", err
 	}
+	return c.insert(ctx, data, path, operator)
+}
+
+// insert 插入一行内容，返回访问 URL。
+func (c dbClient) insert(ctx context.Context, data []byte, path string, operator *int64) (string, error) {
 	row := &model.FileContent{ConfigID: c.configID, Path: path, Content: data}
 	if err := db.InsertRow(c.db.WithContext(ctx), model.TableFileContent, row, operator); err != nil {
 		return "", err
 	}
 	return formatFileURL(c.domain, c.configID, path), nil
+}
+
+// inTx 用事务读写 infra_file_content 的副本：内容与文件记录在同一个库，一起提交或回滚。
+func (c dbClient) inTx(tx *gorm.DB) dbClient {
+	c.db = tx
+	return c
 }
 
 // delete FileContentMapper#deleteByConfigIdAndPath：逻辑删除该路径的所有行。

@@ -385,6 +385,13 @@ class FileUploadTest(unittest.TestCase):
         self.assertEqual(upload("a.txt", TEXT, directory="/x"), invalid("文件目录不正确"))
         self.assertEqual(request("POST", "/admin-api/infra/file/upload"), UNAUTHORIZED)
 
+    def test_db_record_failure_leaves_no_content(self):
+        # 文件名超出 infra_file.name 的 varchar(256)：登记失败按系统异常。DB 存储器的内容与记录在同一事务里回滚，
+        # 不留内容行（Java 分两次提交，内容行留在库里）
+        directory = unique_dir()
+        self.assertEqual(upload("a" * 300 + ".txt", TEXT, directory), SYSTEM_ERROR)
+        self.assertEqual(run_sql(f"SELECT COUNT(*) FROM infra_file_content WHERE path LIKE '{directory}/%';")[-1][0], "0")
+
     def test_download_errors(self):
         db = _STATE["db"]
         status, _, body = download(f"/admin-api/infra/file/{db}/get/e2e/none-{tag()}.png")
@@ -445,6 +452,18 @@ class FileRecordTest(unittest.TestCase):
         s3_record = self.record(configId=S3_SEED_ID)["data"]
         self.assertEqual(file_call("DELETE", "/delete", id=s3_record), SYSTEM_ERROR)
         self.assertEqual(file_call("GET", "/get", id=s3_record)["data"]["id"], s3_record)
+
+    def test_batch_delete_checks_all_before_deleting(self):
+        # 先校验全部文件的路径与配置再删：编号在后的记录路径不合法时什么都不删（Java 逐个删，先删掉前一条的存储内容再报错）
+        url = upload("a.txt", TEXT, unique_dir())["data"]
+        good = file_rows(url)[0][0]
+        bad = int(run_sql("INSERT INTO infra_file (config_id, name, path, url, type, size) "
+                          f"VALUES ({_STATE['db']}, 'b.txt', '../b.txt', 'http://cdn.example/b.txt', 'text/plain', 1); "
+                          "SELECT LAST_INSERT_ID();")[-1][0])
+        self.assertLess(good, bad)
+        self.assertEqual(file_call("DELETE", "/delete-list", ids=f"{good},{bad}"), FILE_PATH_INVALID)
+        self.assertEqual(download(url)[:3:2], (200, TEXT))
+        self.assertEqual([row[0] for row in file_rows(url)], [good])
 
     def test_local_storage(self):
         try:
