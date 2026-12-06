@@ -63,6 +63,9 @@ func (s *Service) CreatePost(ctx context.Context, ts tenant.Scope, operator *int
 	if err := db.InsertRow(s.db.WithContext(ctx), model.TablePost, row, operator); err != nil {
 		return 0, err
 	}
+	if err := db.CheckGeneratedKey(row.ID); err != nil {
+		return 0, err
+	}
 	return row.ID, nil
 }
 

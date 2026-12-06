@@ -108,6 +108,9 @@ func (s *Service) CreateDictType(ctx context.Context, operator *int64, req *Dict
 	if err := db.InsertRow(s.db.WithContext(ctx), model.TableDictType, row, operator); err != nil {
 		return 0, err
 	}
+	if err := db.CheckGeneratedKey(row.ID); err != nil {
+		return 0, err
+	}
 	return row.ID, nil
 }
 
@@ -281,6 +284,9 @@ func (s *Service) CreateDictData(ctx context.Context, operator *int64, req *Dict
 		ColorType: req.ColorType, CSSClass: req.CSSClass, Remark: req.Remark,
 	}
 	if err := db.InsertRow(s.db.WithContext(ctx), model.TableDictData, row, operator); err != nil {
+		return 0, err
+	}
+	if err := db.CheckGeneratedKey(row.ID); err != nil {
 		return 0, err
 	}
 	return row.ID, nil

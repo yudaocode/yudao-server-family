@@ -7,7 +7,8 @@
   IdTypeEnvironmentPostProcessor 在 MySQL 上适配为 AUTO：id 非 null 时写入该列，null 时由数据库自增；
   MySQL 默认 sql_mode 下写入 0 同样自增
 - 主键冲突抛 DuplicateKeyException，框架没有专门处理，GlobalExceptionHandler#defaultExceptionHandler 返回系统异常
-- Go 的差异（go/AGENTS.md 第 13 节）：负数 id 未实证 Java 的回填结果，按自增处理；只在本目录断言
+- 负数 id：照写后 Connector/J 9.7.0 按 BIGINT UNSIGNED 回填生成键，MyBatis 3.5.19 取 Long 越界抛异常，返回系统异常，
+  四个创建方法没有事务、行保留（MyBatis-Plus 3.5.18.1 + MySQL 8.4 实跑，go/AGENTS.md 第 13 节）
 """
 
 import random
@@ -98,12 +99,29 @@ class ExplicitIdTest(unittest.TestCase):
                 self.assertEqual(self.create(path, {**body(tag()), "id": fresh}, token, other)["data"], fresh)
                 self.assertEqual(stored(table, fresh), [[str(fresh), str(other)]])
 
-    def test_negative_id_is_generated(self):
-        # Go 的差异：负数 id 未实证 Java 的结果，保守地自增，不写负数
-        table, path, body = CASES["post"]
-        generated = self.create(path, {**body(tag()), "id": -5})["data"]
-        self.assertGreater(generated, 0)
-        self.assertEqual(run_sql(f"SELECT COUNT(*) FROM {table} WHERE id < 0;")[-1][0], "0")
+    def test_negative_id_is_written_then_system_error(self):
+        # 负数照写后按系统异常（Java 回填生成键越界，行已提交）；同一负数再建为主键冲突。结束时物理删除这些行
+        dict_type = "explicit_" + tag()
+        self.assertEqual(self.create("/system/dict-type/create",
+                                     {"name": "编号字典" + tag(), "type": dict_type, "status": 0})["code"], 0)
+        cases = {**CASES, "dict-data": ("system_dict_data", "/system/dict-data/create",
+                                        lambda s: {"sort": 1, "label": "标签" + s, "value": "v" + s,
+                                                   "dictType": dict_type, "status": 0})}
+        written = []
+        try:
+            for name, (table, path, body) in cases.items():
+                with self.subTest(route=name):
+                    negative = -random.randint(1_000, 9_000_000)
+                    written.append((table, negative))
+                    self.assertEqual(self.create(path, {**body(tag()), "id": negative}), SYSTEM_ERROR)
+                    rows = stored(table, negative)
+                    self.assertEqual(rows, [[str(negative), str(self.tenant)]] if table in ("system_dept", "system_post")
+                                     else [[str(negative)]])
+                    self.assertEqual(self.create(path, {**body(tag()), "id": negative}), SYSTEM_ERROR)
+                    self.assertEqual(stored(table, negative), rows)
+        finally:
+            for table, negative in written:
+                run_sql(f"DELETE FROM {table} WHERE id = {negative};")
 
 
 if __name__ == "__main__":

@@ -49,6 +49,9 @@ func (s *Service) CreateDept(ctx context.Context, ts tenant.Scope, ds datapermis
 	if err := s.repo.insert(ctx, s.db, ts, row, operator); err != nil {
 		return 0, err
 	}
+	if err := db.CheckGeneratedKey(row.ID); err != nil {
+		return 0, err
+	}
 	return row.ID, nil
 }
 
