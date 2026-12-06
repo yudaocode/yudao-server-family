@@ -1,0 +1,25 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{cs,csx}]
+indent_style = space
+indent_size = 4
+
+[*.{csproj,props,targets,json,xml}]
+indent_style = space
+indent_size = 2
+
+[*.cs]
+# 项目名 Yudao.Module.* 由 dotnet/AGENTS.md 第 3 节指定，Module 只是 VB 关键字
+dotnet_diagnostic.CA1716.severity = none
+# Repository 按 dotnet/AGENTS.md 第 5 节是按具体类型注册到 DI 的实例类，方法不改成 static
+dotnet_diagnostic.CA1822.severity = none
+# 库代码一律 ConfigureAwait(false)；Controller 与测试由框架提供同步上下文语义，不强制
+dotnet_diagnostic.CA2007.severity = none
+# 中文文案与 Java 一致，不做本地化资源
+dotnet_diagnostic.CA1303.severity = none

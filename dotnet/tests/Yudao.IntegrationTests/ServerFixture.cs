@@ -1,0 +1,149 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using StackExchange.Redis;
+using Xunit;
+using Yudao.Framework.Db;
+using Yudao.Framework.Time;
+
+[assembly: AssemblyFixture(typeof(Yudao.IntegrationTests.ServerFixture))]
+
+namespace Yudao.IntegrationTests;
+
+/// <summary>
+/// 真库集成测试的共享环境：连接串只从 YUDAO_IT_DATABASE_URL、YUDAO_IT_REDIS_URL 读取（由 scripts/integration-test.sh 启动本轮专用容器后传入），
+/// 缺少时直接失败，不回落到任何默认库。按验证码关闭、开启各启动一个进程内服务（TestServer），两者共用同一个库。
+/// </summary>
+public sealed class ServerFixture : IAsyncLifetime
+{
+    public const string DatabaseUrlVariable = "YUDAO_IT_DATABASE_URL";
+    public const string RedisUrlVariable = "YUDAO_IT_REDIS_URL";
+
+    private WebApplicationFactory<Program>? _plain;
+    private WebApplicationFactory<Program>? _captcha;
+
+    /// <summary>验证码关闭的服务。</summary>
+    public HttpClient Client { get; private set; } = null!;
+
+    /// <summary>验证码开启（blockPuzzle）的服务。</summary>
+    public HttpClient CaptchaClient { get; private set; } = null!;
+
+    public DbFactory Db { get; private set; } = null!;
+
+    public IConnectionMultiplexer Redis { get; private set; } = null!;
+
+    public AppClock Clock { get; private set; } = null!;
+
+    public IServiceProvider Services => _plain!.Services;
+
+    public async ValueTask InitializeAsync()
+    {
+        var databaseUrl = Required(DatabaseUrlVariable);
+        var redisUrl = Required(RedisUrlVariable);
+
+        // Program 启动时读取进程环境变量；两个服务依次启动，读完再改下一组
+        Environment.SetEnvironmentVariable("YUDAO_DATABASE_URL", databaseUrl);
+        Environment.SetEnvironmentVariable("YUDAO_REDIS_URL", redisUrl);
+        Environment.SetEnvironmentVariable("YUDAO_TIME_ZONE", "Asia/Shanghai");
+        Environment.SetEnvironmentVariable("YUDAO_LOG_LEVEL", "warn");
+        Environment.SetEnvironmentVariable("YUDAO_CAPTCHA_TYPE", "blockPuzzle");
+
+        Environment.SetEnvironmentVariable("YUDAO_CAPTCHA_ENABLE", "false");
+        _plain = new WebApplicationFactory<Program>();
+        Client = _plain.CreateClient();
+
+        Environment.SetEnvironmentVariable("YUDAO_CAPTCHA_ENABLE", "true");
+        _captcha = new WebApplicationFactory<Program>();
+        CaptchaClient = _captcha.CreateClient();
+
+        Db = _plain.Services.GetRequiredService<DbFactory>();
+        Redis = _plain.Services.GetRequiredService<IConnectionMultiplexer>();
+        Clock = new AppClock(TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai"));
+        await Task.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Client?.Dispose();
+        CaptchaClient?.Dispose();
+        if (_plain is not null)
+        {
+            await _plain.DisposeAsync();
+        }
+        if (_captcha is not null)
+        {
+            await _captcha.DisposeAsync();
+        }
+    }
+
+    private static string Required(string name)
+    {
+        var value = Environment.GetEnvironmentVariable(name);
+        return string.IsNullOrWhiteSpace(value)
+            ? throw new InvalidOperationException($"集成测试需要环境变量 {name}（用 scripts/integration-test.sh 启动专用容器后运行）")
+            : value;
+    }
+}
+
+/// <summary>
+/// HTTP 调用与 CommonResult 解析的小工具。
+/// </summary>
+internal static class Http
+{
+    public static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public static async Task<JsonElement> SendAsync(HttpClient client, HttpMethod method, string url,
+        object? json = null, long? tenantId = 1, string? token = null)
+    {
+        using var request = new HttpRequestMessage(method, url);
+        if (json is not null)
+        {
+            request.Content = json is string raw
+                ? new StringContent(raw, System.Text.Encoding.UTF8, "application/json")
+                : JsonContent.Create(json);
+        }
+        if (tenantId is { } id)
+        {
+            request.Headers.Add("tenant-id", id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        if (token is not null)
+        {
+            request.Headers.Add("Authorization", "Bearer " + token);
+        }
+        using var response = await client.SendAsync(request, Ct);
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        Assert.True(response.StatusCode == System.Net.HttpStatusCode.OK, $"HTTP {(int)response.StatusCode}: {body}");
+        using var document = JsonDocument.Parse(body);
+        return document.RootElement.Clone();
+    }
+
+    public static Task<JsonElement> GetAsync(HttpClient client, string url, long? tenantId = 1, string? token = null) =>
+        SendAsync(client, HttpMethod.Get, url, null, tenantId, token);
+
+    public static Task<JsonElement> PostAsync(HttpClient client, string url, object? json = null, long? tenantId = 1, string? token = null) =>
+        SendAsync(client, HttpMethod.Post, url, json, tenantId, token);
+
+    public static void AssertError(JsonElement result, int code, string msg)
+    {
+        Assert.Equal(code, result.GetProperty("code").GetInt32());
+        Assert.Equal(msg, result.GetProperty("msg").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("data").ValueKind);
+    }
+
+    public static JsonElement AssertSuccess(JsonElement result)
+    {
+        Assert.True(result.GetProperty("code").GetInt32() == 0, result.ToString());
+        Assert.Equal("", result.GetProperty("msg").GetString());
+        return result.GetProperty("data");
+    }
+
+    public static async Task<(long UserId, string AccessToken, string RefreshToken, long ExpiresTime)> LoginAsync(
+        HttpClient client, string username = "admin", string password = "admin123", long tenantId = 1)
+    {
+        var data = AssertSuccess(await PostAsync(client, "/admin-api/system/auth/login",
+            new { username, password }, tenantId));
+        return (data.GetProperty("userId").GetInt64(), data.GetProperty("accessToken").GetString()!,
+            data.GetProperty("refreshToken").GetString()!, data.GetProperty("expiresTime").GetInt64());
+    }
+}

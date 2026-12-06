@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>Yudao.Server</RootNamespace>
+    <AssemblyName>Yudao.Server</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Yudao.Framework\Yudao.Framework.csproj" />
+    <ProjectReference Include="..\Yudao.Module.System\Yudao.Module.System.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Yudao.UnitTests" />
+    <InternalsVisibleTo Include="Yudao.IntegrationTests" />
+  </ItemGroup>
+
+</Project>

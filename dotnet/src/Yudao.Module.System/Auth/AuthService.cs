@@ -1,0 +1,260 @@
+using Microsoft.Extensions.Logging;
+using Yudao.Framework.Captcha;
+using Yudao.Framework.Common;
+using Yudao.Framework.Security;
+using Yudao.Framework.Tenant;
+using Yudao.Module.System.Dal;
+using Yudao.Module.System.Enums;
+using Yudao.Module.System.Logger;
+using Yudao.Module.System.OAuth2;
+using Yudao.Module.System.Permission;
+using Yudao.Module.System.User;
+
+namespace Yudao.Module.System.Auth;
+
+/// <summary>
+/// 请求方信息，写登录日志与审计字段用。OperatorId 为请求携带的有效登录令牌对应的用户（creator、updater），匿名请求为 null。
+/// </summary>
+public sealed record AuthClient(string Ip, string UserAgent, long? OperatorId);
+
+/// <summary>
+/// 管理端认证，对应 Java AdminAuthService。
+/// </summary>
+public interface IAuthService
+{
+    /// <summary>AdminAuthServiceImpl#login：验证码 → 账号密码 → 状态 → 记录日志并创建令牌。</summary>
+    Task<AuthLoginRespVO> LoginAsync(TenantScope scope, AuthClient client, AuthLoginReqVO req);
+
+    /// <summary>AdminAuthServiceImpl#refreshToken。</summary>
+    Task<AuthLoginRespVO> RefreshTokenAsync(TenantScope scope, AuthClient client, string refreshToken);
+
+    /// <summary>AdminAuthServiceImpl#logout：令牌不存在时什么都不做；删除成功后记录登出日志。</summary>
+    Task LogoutAsync(TenantScope scope, AuthClient client, string accessToken);
+
+    /// <summary>AuthController#getPermissionInfo（@DataPermission(enable = false)）。用户不存在时返回 null。</summary>
+    Task<AuthPermissionInfoRespVO?> GetPermissionInfoAsync(TenantScope scope, long userId);
+}
+
+/// <summary>
+/// 验证码配置：yudao.captcha.enable。
+/// </summary>
+public sealed record CaptchaOptions(bool Enable);
+
+/// <summary>
+/// <see cref="IAuthService"/> 的实现。登录流程不在事务里：每一步的登录日志立即落库，后续失败也保留（与 Java 一致）。
+/// </summary>
+internal sealed partial class AuthService(
+    AdminUserService users,
+    OAuth2TokenService tokens,
+    LoginLogService loginLogs,
+    PermissionService permissions,
+    CaptchaEngine captcha,
+    CaptchaOptions captchaOptions,
+    ILogger<AuthService> logger) : IAuthService
+{
+    public async Task<AuthLoginRespVO> LoginAsync(TenantScope scope, AuthClient client, AuthLoginReqVO req)
+    {
+        var username = req.Username ?? "";
+        await ValidateCaptchaAsync(scope, client, req.CaptchaVerification, username).ConfigureAwait(false);
+        var user = await AuthenticateAsync(scope, client, username, req.Password ?? "").ConfigureAwait(false);
+        if (req.SocialType is not null)
+        {
+            // 登录时绑定社交用户：社交登录不在本阶段范围（见「与 Java 的差异」）
+            throw ServiceException.Of(GlobalErrorCodes.NotImplemented);
+        }
+        return await CreateTokenAfterLoginSuccessAsync(scope, client, user, username, SystemEnums.LoginLogTypeUsername).ConfigureAwait(false);
+    }
+
+    public async Task<AuthLoginRespVO> RefreshTokenAsync(TenantScope scope, AuthClient client, string refreshToken)
+    {
+        var created = await tokens.RefreshAccessTokenAsync(scope, refreshToken, SystemEnums.OAuth2ClientIdDefault, client.OperatorId)
+            .ConfigureAwait(false);
+        return LoginResp(created);
+    }
+
+    public async Task LogoutAsync(TenantScope scope, AuthClient client, string accessToken)
+    {
+        var removed = await tokens.RemoveAccessTokenAsync(scope, accessToken).ConfigureAwait(false);
+        if (removed is null)
+        {
+            return;
+        }
+        var username = "";
+        if (removed.UserType == SecurityConstants.UserTypeAdmin)
+        {
+            var user = await users.GetUserAsync(null, scope, removed.UserId).ConfigureAwait(false);
+            username = user?.Username ?? "";
+        }
+        await CreateLoginLogAsync(scope, client, removed.UserId, removed.UserType, username,
+            SystemEnums.LoginLogTypeLogout, SystemEnums.LoginResultSuccess).ConfigureAwait(false);
+    }
+
+    public async Task<AuthPermissionInfoRespVO?> GetPermissionInfoAsync(TenantScope scope, long userId)
+    {
+        var user = await users.GetUserAsync(null, scope, userId).ConfigureAwait(false);
+        if (user is null)
+        {
+            return null;
+        }
+        var userVO = new AuthPermissionInfoRespVO.UserVO
+        {
+            Id = user.Id,
+            Nickname = user.Nickname,
+            Avatar = user.Avatar,
+            DeptId = user.DeptId,
+            Username = user.Username,
+            Email = user.Email,
+        };
+        var roleIds = await permissions.GetUserRoleIdListByUserIdAsync(scope, userId).ConfigureAwait(false);
+        if (roleIds.Count == 0)
+        {
+            return new AuthPermissionInfoRespVO { User = userVO };
+        }
+        var roles = PermissionService.EnableRoles(await permissions.GetRoleListAsync(scope, roleIds).ConfigureAwait(false));
+        var menuIds = await permissions.GetRoleMenuListByRoleIdAsync(scope, roles).ConfigureAwait(false);
+        var menus = PermissionService.FilterDisableMenus(await permissions.GetMenuListAsync(menuIds).ConfigureAwait(false));
+        return new AuthPermissionInfoRespVO
+        {
+            User = userVO,
+            // Java convertSet（HashSet，无序）：这里按首次出现顺序去重
+            Roles = roles.Select(role => role.Code).Distinct().ToList(),
+            Permissions = menus.Select(menu => menu.Permission).Distinct().ToList(),
+            Menus = BuildMenuTree(menus),
+        };
+    }
+
+    /// <summary>
+    /// 开启验证码时先按 CodeEnableGroup 校验非空，再做二次校验；不通过时记 CAPTCHA_CODE_ERROR 日志。
+    /// </summary>
+    private async Task ValidateCaptchaAsync(TenantScope scope, AuthClient client, string? captchaVerification, string username)
+    {
+        if (!captchaOptions.Enable)
+        {
+            return;
+        }
+        if (string.IsNullOrEmpty(captchaVerification))
+        {
+            throw ServiceException.InvalidParam("验证码不能为空");
+        }
+        var (message, passed) = await captcha.VerificationAsync(captchaVerification, CancellationToken.None).ConfigureAwait(false);
+        if (passed)
+        {
+            return;
+        }
+        await CreateLoginLogAsync(scope, client, null, SecurityConstants.UserTypeAdmin, username,
+            SystemEnums.LoginLogTypeUsername, SystemEnums.LoginResultCaptchaCodeError).ConfigureAwait(false);
+        throw ServiceException.Of(ErrorCodeConstants.AuthLoginCaptchaCodeError, message);
+    }
+
+    /// <summary>AdminAuthServiceImpl#authenticate。</summary>
+    private async Task<AdminUserDO> AuthenticateAsync(TenantScope scope, AuthClient client, string username, string password)
+    {
+        var user = await users.GetUserByUsernameAsync(scope, username).ConfigureAwait(false);
+        if (user is null)
+        {
+            await CreateLoginLogAsync(scope, client, null, SecurityConstants.UserTypeAdmin, username,
+                SystemEnums.LoginLogTypeUsername, SystemEnums.LoginResultBadCredentials).ConfigureAwait(false);
+            throw ServiceException.Of(ErrorCodeConstants.AuthLoginBadCredentials);
+        }
+        if (!AdminUserService.IsPasswordMatch(password, user.Password))
+        {
+            await CreateLoginLogAsync(scope, client, user.Id, SecurityConstants.UserTypeAdmin, username,
+                SystemEnums.LoginLogTypeUsername, SystemEnums.LoginResultBadCredentials).ConfigureAwait(false);
+            throw ServiceException.Of(ErrorCodeConstants.AuthLoginBadCredentials);
+        }
+        await ValidateUserStatusAsync(scope, client, user, username, SystemEnums.LoginLogTypeUsername).ConfigureAwait(false);
+        return user;
+    }
+
+    private async Task ValidateUserStatusAsync(TenantScope scope, AuthClient client, AdminUserDO user, string username, long logType)
+    {
+        if (user.Status != SystemEnums.StatusDisable)
+        {
+            return;
+        }
+        await CreateLoginLogAsync(scope, client, user.Id, SecurityConstants.UserTypeAdmin, username, logType,
+            SystemEnums.LoginResultUserDisabled).ConfigureAwait(false);
+        throw ServiceException.Of(ErrorCodeConstants.AuthLoginUserDisabled);
+    }
+
+    private async Task<AuthLoginRespVO> CreateTokenAfterLoginSuccessAsync(TenantScope scope, AuthClient client, AdminUserDO user, string username, long logType)
+    {
+        await ValidateUserStatusAsync(scope, client, user, username, logType).ConfigureAwait(false);
+        await CreateLoginLogAsync(scope, client, user.Id, SecurityConstants.UserTypeAdmin, username, logType,
+            SystemEnums.LoginResultSuccess).ConfigureAwait(false);
+        var created = await tokens.CreateAccessTokenAsync(scope, user.Id, SecurityConstants.UserTypeAdmin,
+            SystemEnums.OAuth2ClientIdDefault, client.OperatorId).ConfigureAwait(false);
+        return LoginResp(created);
+    }
+
+    /// <summary>
+    /// 写登录日志；登录成功（非登出）时同时更新用户的最后登录 IP 与时间（AdminAuthServiceImpl#createLoginLog）。
+    /// </summary>
+    private async Task CreateLoginLogAsync(TenantScope scope, AuthClient client, long? userId, int userType, string username, long logType, int result)
+    {
+        await loginLogs.CreateLoginLogAsync(scope, new LoginLogCreateReq(
+            logType, userId, userType, username, result, client.Ip, client.UserAgent, client.OperatorId)).ConfigureAwait(false);
+        if (userId is { } id && result == SystemEnums.LoginResultSuccess && logType != SystemEnums.LoginLogTypeLogout)
+        {
+            await users.UpdateUserLoginAsync(scope, id, client.Ip, client.OperatorId).ConfigureAwait(false);
+        }
+    }
+
+    private static AuthLoginRespVO LoginResp(OAuth2AccessTokenDO created) => new()
+    {
+        UserId = created.UserId,
+        AccessToken = created.AccessToken,
+        RefreshToken = created.RefreshToken,
+        ExpiresTime = created.ExpiresTime,
+    };
+
+    /// <summary>
+    /// AuthConvert#buildMenuTree：去掉按钮，按 sort 稳定排序，挂到父节点下；找不到父节点的丢弃。
+    /// </summary>
+    private List<AuthPermissionInfoRespVO.MenuVO> BuildMenuTree(List<MenuDO> menus)
+    {
+        var sorted = menus.Where(menu => menu.Type != SystemEnums.MenuTypeButton).OrderBy(menu => menu.Sort).ToList();
+        var ids = sorted.Select(menu => menu.Id).ToHashSet();
+        foreach (var menu in sorted)
+        {
+            if (menu.ParentId != SystemEnums.MenuIdRoot && !ids.Contains(menu.ParentId))
+            {
+                LogParentNotFound(logger, menu.Id, menu.ParentId);
+            }
+        }
+        List<AuthPermissionInfoRespVO.MenuVO>? ChildrenOf(long parent, int depth)
+        {
+            List<AuthPermissionInfoRespVO.MenuVO>? result = null;
+            foreach (var menu in sorted)
+            {
+                if (menu.ParentId != parent || menu.Id == parent)
+                {
+                    continue;
+                }
+                var node = new AuthPermissionInfoRespVO.MenuVO
+                {
+                    Id = menu.Id,
+                    ParentId = menu.ParentId,
+                    Name = menu.Name,
+                    Path = menu.Path,
+                    Component = menu.Component,
+                    ComponentName = menu.ComponentName,
+                    Icon = menu.Icon,
+                    Visible = menu.Visible,
+                    KeepAlive = menu.KeepAlive,
+                    AlwaysShow = menu.AlwaysShow,
+                };
+                if (depth < sorted.Count)
+                {
+                    node.Children = ChildrenOf(menu.Id, depth + 1);
+                }
+                (result ??= []).Add(node);
+            }
+            return result;
+        }
+        return ChildrenOf(SystemEnums.MenuIdRoot, 0) ?? [];
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "[buildRouterTree] 找不到父资源 id={Id} parentId={ParentId}")]
+    private static partial void LogParentNotFound(ILogger logger, long id, long parentId);
+}

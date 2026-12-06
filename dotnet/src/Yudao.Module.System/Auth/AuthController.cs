@@ -1,0 +1,64 @@
+using Microsoft.AspNetCore.Mvc;
+using Yudao.Framework.Common;
+using Yudao.Framework.Security;
+using Yudao.Framework.Web;
+
+namespace Yudao.Module.System.Auth;
+
+[ApiController]
+[Route("admin-api/system/auth")]
+public sealed class AuthController(IAuthService authService) : ControllerBase
+{
+    /// <summary>
+    /// 使用账号密码登录。Java：AuthController#login，@PermitAll（类上没有 @TenantIgnore：免登录接口也要求租户）。
+    /// </summary>
+    [HttpPost("login")]
+    [PermitAll]
+    public async Task<CommonResult<AuthLoginRespVO>> LoginAsync([FromBody] AuthLoginReqVO req)
+    {
+        var resp = await authService.LoginAsync(HttpContext.GetTenantScope(), ClientOf(), req);
+        return CommonResult.Success(resp);
+    }
+
+    /// <summary>
+    /// 登出系统，令牌不存在也返回 true。令牌取自 Authorization 请求头，或 token 参数（查询串、表单体）。Java：AuthController#logout，@PermitAll。
+    /// </summary>
+    [HttpPost("logout")]
+    [PermitAll]
+    public async Task<CommonResult<bool>> LogoutAsync()
+    {
+        var accessToken = await HttpContext.ObtainAuthorizationAsync();
+        if (!JavaText.IsBlank(accessToken))
+        {
+            await authService.LogoutAsync(HttpContext.GetTenantScope(), ClientOf(), accessToken);
+        }
+        return CommonResult.Success(true);
+    }
+
+    /// <summary>
+    /// 刷新令牌，refreshToken 可放查询串或表单。Java：AuthController#refreshToken，@PermitAll。
+    /// </summary>
+    [HttpPost("refresh-token")]
+    [PermitAll]
+    public async Task<CommonResult<AuthLoginRespVO>> RefreshTokenAsync([RequestParam("refreshToken")] string refreshToken)
+    {
+        var resp = await authService.RefreshTokenAsync(HttpContext.GetTenantScope(), ClientOf(), refreshToken);
+        return CommonResult.Success(resp);
+    }
+
+    /// <summary>
+    /// 获取登录用户的权限信息，用户不存在时 data 为 null。Java：AuthController#getPermissionInfo。
+    /// </summary>
+    [HttpGet("get-permission-info")]
+    public async Task<CommonResult<AuthPermissionInfoRespVO?>> GetPermissionInfoAsync()
+    {
+        var info = await authService.GetPermissionInfoAsync(HttpContext.GetTenantScope(), HttpContext.GetRequiredLoginUser().Id);
+        return CommonResult.Success<AuthPermissionInfoRespVO?>(info);
+    }
+
+    /// <summary>
+    /// 请求方信息；请求带有效令牌时记下登录用户，作为审计字段的操作人。
+    /// </summary>
+    private AuthClient ClientOf() =>
+        new(HttpContext.GetClientIp(), HttpContext.GetUserAgent(), HttpContext.GetLoginUser()?.Id);
+}

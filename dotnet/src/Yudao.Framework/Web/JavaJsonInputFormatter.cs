@@ -1,0 +1,73 @@
+using Microsoft.AspNetCore.Mvc.Formatters;
+using Microsoft.Net.Http.Headers;
+using Yudao.Framework.Common;
+using Yudao.Framework.Web.Json;
+
+namespace Yudao.Framework.Web;
+
+/// <summary>
+/// <c>@RequestBody</c> 的读取：接管全部请求体参数，按 <see cref="JavaJsonBody"/> 的 Jackson 规则解析。
+/// 类型错误抛 <see cref="ServiceException"/>（400），语法错误等其它异常原样抛出，由异常中间件按系统异常处理。
+/// </summary>
+internal sealed class JavaJsonInputFormatter : InputFormatter, IInputFormatterExceptionPolicy
+{
+    /// <summary>
+    /// JSON 请求体上限 32 MiB（家族统一，Java 没有同值限制，见 dotnet/AGENTS.md「与 Java 的差异」）。
+    /// </summary>
+    internal const int MaxBodyBytes = 32 * 1024 * 1024;
+
+    public JavaJsonInputFormatter()
+    {
+        SupportedMediaTypes.Add("application/json");
+    }
+
+    /// <summary>
+    /// 只有 InputFormatterException 记入 ModelState；业务异常与语法错误原样抛出，交给异常中间件。
+    /// </summary>
+    public InputFormatterExceptionPolicy ExceptionPolicy => InputFormatterExceptionPolicy.MalformedInputExceptions;
+
+    public override bool CanRead(InputFormatterContext context) => true;
+
+    public override async Task<InputFormatterResult> ReadAsync(InputFormatterContext context)
+    {
+        var request = context.HttpContext.Request;
+        if (!IsJson(request.ContentType))
+        {
+            // Spring 对缺失的 Content-Type 按 application/octet-stream 处理
+            var shown = string.IsNullOrEmpty(request.ContentType) ? "application/octet-stream" : request.ContentType;
+            throw new ServiceException(GlobalErrorCodes.BadRequest.Code, $"请求类型不正确:Content-Type '{shown}' is not supported");
+        }
+        if (request.ContentLength > MaxBodyBytes)
+        {
+            throw new ServiceException(GlobalErrorCodes.BadRequest.Code, "请求体过大，请调整后重试");
+        }
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await request.Body.ReadAsync(chunk, context.HttpContext.RequestAborted).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > MaxBodyBytes)
+            {
+                throw new ServiceException(GlobalErrorCodes.BadRequest.Code, "请求体过大，请调整后重试");
+            }
+            await buffer.WriteAsync(chunk.AsMemory(0, read), context.HttpContext.RequestAborted).ConfigureAwait(false);
+        }
+        var model = JavaJsonBody.Read(context.ModelType, buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        return await InputFormatterResult.SuccessAsync(model).ConfigureAwait(false);
+    }
+
+    public override Task<InputFormatterResult> ReadRequestBodyAsync(InputFormatterContext context) =>
+        throw new NotSupportedException("由 ReadAsync 处理");
+
+    private static bool IsJson(string? contentType)
+    {
+        if (!MediaTypeHeaderValue.TryParse(contentType, out var mediaType))
+        {
+            return false;
+        }
+        var type = mediaType.MediaType.Value ?? "";
+        return type.Equals("application/json", StringComparison.OrdinalIgnoreCase)
+            || (type.StartsWith("application/", StringComparison.OrdinalIgnoreCase)
+                && type.EndsWith("+json", StringComparison.OrdinalIgnoreCase));
+    }
+}

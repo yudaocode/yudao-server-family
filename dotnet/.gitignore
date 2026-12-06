@@ -1,0 +1,9 @@
+# 本目录工具链与缓存（scripts/install-sdk.sh、scripts/dotnet.sh）
+/.dotnet/
+/.dotnet-home/
+/.nuget/
+# 构建与测试产物
+bin/
+obj/
+TestResults/
+/artifacts/

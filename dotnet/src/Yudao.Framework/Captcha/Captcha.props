@@ -1,0 +1,7 @@
+<Project>
+  <!-- 验证码素材（Java 底图 MIT、Noto 字体子集 OFL，许可文件在同目录）作为嵌入资源，资源名为 captcha/<相对路径>。 -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Assets/**/*"
+                      LogicalName="captcha/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

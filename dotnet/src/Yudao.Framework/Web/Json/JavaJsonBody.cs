@@ -1,0 +1,303 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Yudao.Framework.Common;
+
+namespace Yudao.Framework.Web.Json;
+
+/// <summary>
+/// 按固定 Java DTO 的字段类型解析 JSON 请求体，复刻 Jackson 2.21.4 的默认标量转换与 yudao GlobalExceptionHandler
+/// 的错误文案（规则与用例取自 Go <c>web.DecodeJSON</c>，Go 已逐条对照 Jackson 实跑）：
+/// <list type="bullet">
+/// <item>String：字符串原样（含空串、"null"）；数字保留原文、布尔转文本；对象、数组报「请求参数类型错误:字段」。</item>
+/// <item>Integer / Long：JSON 整数原样，超出范围按系统异常；浮点先按未截断的值判断范围再向零截断。字符串按 Java
+/// String#trim 后：空串与 "null" 为 null；按 parseInt / parseLong（BMP 内 Unicode 十进制数字都算）；失败报
+/// 「请求参数类型错误:去空白后的原值」。布尔、对象、数组报「请求参数类型错误:字段」。</item>
+/// <item>Boolean：布尔；JSON 整数非 0 为 true；浮点报「请求参数类型错误:字段」；字符串 trim 后 true/True/TRUE、
+/// false/False/FALSE，空串与 "null" 为 null，其它报「请求参数类型错误:去空白后的原值」。</item>
+/// <item>成员按文档顺序处理，第一个错误即返回、之后的输入不再看；同名成员最后一个生效；未知成员跳过；根对象之后的输入不解析。</item>
+/// <item>开头的 UTF-8 BOM 跳过。空请求体与 null：「请求参数类型错误: request body 缺失」；只有空白：「请求参数类型错误」；
+/// 根值不是对象：「请求参数类型错误」；语法错误抛 <see cref="JsonException"/>，按系统异常。</item>
+/// </list>
+/// 集合字段只接受 JSON 数组，含 null 成员时按系统异常拒绝（不保存 null 成员，见 dotnet/AGENTS.md「与 Java 的差异」）。
+/// </summary>
+public static class JavaJsonBody
+{
+    private static readonly ConcurrentDictionary<Type, Dictionary<string, PropertyInfo>> Properties = new();
+
+    public static object Read(Type type, ReadOnlySpan<byte> body)
+    {
+        if (body.IsEmpty)
+        {
+            throw BodyMissing();
+        }
+        if (body.StartsWith("\uFEFF"u8))
+        {
+            body = body[3..];
+        }
+        if (IsJsonWhitespace(body))
+        {
+            throw ServiceException.TypeMismatch(null);
+        }
+        var reader = new Utf8JsonReader(body, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow });
+        reader.Read();
+        if (reader.TokenType == JsonTokenType.Null)
+        {
+            throw BodyMissing();
+        }
+        return ReadObject(type, ref reader, "");
+    }
+
+    private static ServiceException BodyMissing() =>
+        new(GlobalErrorCodes.BadRequest.Code, "请求参数类型错误: request body 缺失");
+
+    private static bool IsJsonWhitespace(ReadOnlySpan<byte> body)
+    {
+        foreach (var b in body)
+        {
+            if (b is not ((byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n'))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static object ReadObject(Type type, ref Utf8JsonReader reader, string prefix)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            throw ServiceException.TypeMismatch(prefix.Length == 0 ? null : prefix);
+        }
+        var target = Activator.CreateInstance(type)
+            ?? throw new InvalidOperationException($"无法创建请求体类型 {type}");
+        var properties = Properties.GetOrAdd(type, BuildProperties);
+        while (true)
+        {
+            reader.Read();
+            if (reader.TokenType == JsonTokenType.EndObject)
+            {
+                return target;
+            }
+            var name = reader.GetString()!;
+            reader.Read();
+            if (!properties.TryGetValue(name, out var property))
+            {
+                reader.Skip();
+                continue;
+            }
+            var path = prefix.Length == 0 ? name : prefix + "." + name;
+            property.SetValue(target, ReadValue(property.PropertyType, ref reader, path));
+        }
+    }
+
+    private static Dictionary<string, PropertyInfo> BuildProperties(Type type)
+    {
+        var result = new Dictionary<string, PropertyInfo>(StringComparer.Ordinal);
+        foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public))
+        {
+            if (!property.CanWrite || property.GetCustomAttribute<JsonIgnoreAttribute>() is not null)
+            {
+                continue;
+            }
+            var name = property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name
+                ?? JsonNamingPolicy.CamelCase.ConvertName(property.Name);
+            result[name] = property;
+        }
+        return result;
+    }
+
+    private static object? ReadValue(Type type, ref Utf8JsonReader reader, string path)
+    {
+        var underlying = Nullable.GetUnderlyingType(type);
+        if (underlying is not null)
+        {
+            return reader.TokenType == JsonTokenType.Null ? null : ReadValue(underlying, ref reader, path);
+        }
+        if (type == typeof(string))
+        {
+            return ReadString(ref reader, path);
+        }
+        if (type == typeof(int))
+        {
+            return (int?)ReadInteger(ref reader, path, 32) ?? 0;
+        }
+        if (type == typeof(long))
+        {
+            return ReadInteger(ref reader, path, 64) ?? 0L;
+        }
+        if (type == typeof(bool))
+        {
+            return ReadBoolean(ref reader, path) ?? false;
+        }
+        if (TryGetElementType(type, out var elementType))
+        {
+            return ReadCollection(type, elementType, ref reader, path);
+        }
+        if (type.IsClass && type.GetConstructor(Type.EmptyTypes) is not null)
+        {
+            return reader.TokenType == JsonTokenType.Null ? null : ReadObject(type, ref reader, path);
+        }
+        throw new NotSupportedException($"请求体字段 {path} 的类型 {type} 还没有对照 Jackson 的转换规则");
+    }
+
+    /// <summary>
+    /// String 字段。
+    /// </summary>
+    private static string? ReadString(ref Utf8JsonReader reader, string path) => reader.TokenType switch
+    {
+        JsonTokenType.Null => null,
+        JsonTokenType.String => reader.GetString(),
+        JsonTokenType.Number => Encoding.UTF8.GetString(reader.ValueSpan),
+        JsonTokenType.True => "true",
+        JsonTokenType.False => "false",
+        _ => throw ServiceException.TypeMismatch(path),
+    };
+
+    /// <summary>
+    /// Integer（bits=32）/ Long（bits=64）字段；null 表示按 Jackson 规则得到 null。
+    /// </summary>
+    private static long? ReadInteger(ref Utf8JsonReader reader, string path, int bits)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonTokenType.Null:
+                return null;
+            case JsonTokenType.Number:
+                return JsonNumberToInt(Encoding.UTF8.GetString(reader.ValueSpan), bits)
+                    // 日志只记字段路径与分类，不带原值
+                    ?? throw new InvalidOperationException($"字段 {path} 的数值超出 {(bits == 32 ? "Integer" : "Long")} 范围");
+            case JsonTokenType.String:
+                var text = JavaText.Trim(reader.GetString()!);
+                if (text.Length == 0 || text == "null")
+                {
+                    return null;
+                }
+                return JavaText.ParseInt(text, bits) ?? throw ServiceException.TypeMismatch(text);
+            default:
+                throw ServiceException.TypeMismatch(path);
+        }
+    }
+
+    /// <summary>
+    /// Boolean 字段；null 表示按 Jackson 规则得到 null。
+    /// </summary>
+    private static bool? ReadBoolean(ref Utf8JsonReader reader, string path)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonTokenType.Null:
+                return null;
+            case JsonTokenType.True:
+                return true;
+            case JsonTokenType.False:
+                return false;
+            case JsonTokenType.Number:
+                var number = Encoding.UTF8.GetString(reader.ValueSpan);
+                if (!IsIntegerLiteral(number))
+                {
+                    throw ServiceException.TypeMismatch(path);
+                }
+                return number.TrimStart('-').Trim('0').Length > 0;
+            case JsonTokenType.String:
+                var text = JavaText.Trim(reader.GetString()!);
+                return text switch
+                {
+                    "" or "null" => null,
+                    "true" or "True" or "TRUE" => true,
+                    "false" or "False" or "FALSE" => false,
+                    _ => throw ServiceException.TypeMismatch(text),
+                };
+            default:
+                throw ServiceException.TypeMismatch(path);
+        }
+    }
+
+    private static bool TryGetElementType(Type type, out Type elementType)
+    {
+        if (type.IsGenericType)
+        {
+            var definition = type.GetGenericTypeDefinition();
+            if (definition == typeof(List<>) || definition == typeof(HashSet<>)
+                || definition == typeof(IList<>) || definition == typeof(ISet<>)
+                || definition == typeof(IReadOnlyList<>) || definition == typeof(ICollection<>))
+            {
+                elementType = type.GetGenericArguments()[0];
+                return true;
+            }
+        }
+        elementType = typeof(void);
+        return false;
+    }
+
+    /// <summary>
+    /// 集合字段：只接受 JSON 数组（Jackson 默认不开 ACCEPT_SINGLE_VALUE_AS_ARRAY），元素按标量规则逐个转换，路径为「字段[下标]」。
+    /// </summary>
+    private static object? ReadCollection(Type type, Type elementType, ref Utf8JsonReader reader, string path)
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+        {
+            return null;
+        }
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            throw ServiceException.TypeMismatch(path);
+        }
+        var definition = type.GetGenericTypeDefinition();
+        var concrete = definition == typeof(HashSet<>) || definition == typeof(ISet<>)
+            ? typeof(HashSet<>).MakeGenericType(elementType)
+            : typeof(List<>).MakeGenericType(elementType);
+        var collection = Activator.CreateInstance(concrete)!;
+        var add = concrete.GetMethod("Add")!;
+        var nullable = typeof(Nullable<>).MakeGenericType(elementType.IsValueType ? elementType : typeof(int));
+        var index = 0;
+        while (true)
+        {
+            reader.Read();
+            if (reader.TokenType == JsonTokenType.EndArray)
+            {
+                return collection;
+            }
+            var memberType = elementType.IsValueType ? nullable : elementType;
+            var value = ReadValue(memberType, ref reader, $"{path}[{index}]");
+            if (value is null)
+            {
+                throw new InvalidOperationException($"集合字段 {path} 含 null 成员（.NET 不保存 null 成员）");
+            }
+            add.Invoke(collection, [value]);
+            index++;
+        }
+    }
+
+    private static bool IsIntegerLiteral(string number) => number.AsSpan().IndexOfAny(".eE") < 0;
+
+    /// <summary>
+    /// Jackson 默认 ACCEPT_FLOAT_AS_INT：整数字面量按原值；浮点先按 double 与目标边界比较（未截断的值越界即失败），再向零截断。
+    /// Long 的上界按 double 是 2^63，等于它时与 Java <c>(long) d</c> 一样取 Long.MAX_VALUE。越界返回 null。
+    /// </summary>
+    internal static long? JsonNumberToInt(string number, int bits)
+    {
+        if (IsIntegerLiteral(number))
+        {
+            if (!long.TryParse(number, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value))
+            {
+                return null;
+            }
+            return bits == 32 && (value < int.MinValue || value > int.MaxValue) ? null : value;
+        }
+        var f = double.Parse(number, NumberStyles.Float, CultureInfo.InvariantCulture);
+        if (bits == 32)
+        {
+            return f < int.MinValue || f > int.MaxValue ? null : (long)Math.Truncate(f);
+        }
+        const double upper = 9223372036854775808.0; // 2^63
+        if (f < long.MinValue || f > upper || double.IsNaN(f))
+        {
+            return null;
+        }
+        return f == upper ? long.MaxValue : (long)Math.Truncate(f);
+    }
+}

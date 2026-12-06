@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Yudao.Framework</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SqlSugarCoreNoDrive" />
+    <PackageReference Include="MySqlConnector" />
+    <PackageReference Include="StackExchange.Redis" />
+    <PackageReference Include="BCrypt.Net-Next" />
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+  </ItemGroup>
+
+  <!-- 验证码素材作为嵌入资源 -->
+  <Import Project="Captcha/Captcha.props" />
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Yudao.UnitTests" />
+    <InternalsVisibleTo Include="Yudao.IntegrationTests" />
+  </ItemGroup>
+
+</Project>

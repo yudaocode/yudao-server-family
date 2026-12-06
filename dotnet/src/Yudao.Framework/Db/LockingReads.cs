@@ -1,0 +1,38 @@
+using System.Collections.Concurrent;
+using SqlSugar;
+
+namespace Yudao.Framework.Db;
+
+/// <summary>
+/// 加锁读（MySQL 8 的 FOR UPDATE / FOR SHARE）：由已经带好租户与删除条件的单表查询生成 SQL，在调用方事务句柄上执行。
+/// 当前读能看到其它事务刚提交的行。
+/// <para>
+/// Ado 原生查询按列名直接匹配属性名，不经过实体的 snake_case 映射，所以这里显式选出 <c>`db_col` AS `Prop`</c>，
+/// 否则 access_token 之类的列会映射成 null。
+/// </para>
+/// </summary>
+public static class LockingReads
+{
+    private static readonly ConcurrentDictionary<Type, string> SelectLists = new();
+
+    public static Task<List<T>> ToListForUpdateAsync<T>(this ISugarQueryable<T> query, ISqlSugarClient tx) =>
+        ExecuteAsync(query, tx, " FOR UPDATE");
+
+    public static Task<List<T>> ToListForShareAsync<T>(this ISugarQueryable<T> query, ISqlSugarClient tx) =>
+        ExecuteAsync(query, tx, " FOR SHARE");
+
+    private static Task<List<T>> ExecuteAsync<T>(ISugarQueryable<T> query, ISqlSugarClient tx, string lockClause)
+    {
+        var select = SelectLists.GetOrAdd(typeof(T), _ => BuildSelectList<T>(tx));
+        var sql = query.Select<T>(select).ToSql();
+        return tx.Ado.SqlQueryAsync<T>(sql.Key + lockClause, sql.Value);
+    }
+
+    private static string BuildSelectList<T>(ISqlSugarClient tx)
+    {
+        var columns = tx.EntityMaintenance.GetEntityInfo<T>().Columns
+            .Where(column => !column.IsIgnore && !string.IsNullOrEmpty(column.DbColumnName))
+            .Select(column => $"`{column.DbColumnName}` AS `{column.PropertyName}`");
+        return string.Join(",", columns);
+    }
+}
