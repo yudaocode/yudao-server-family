@@ -22,6 +22,16 @@ func IsBlankChar(r rune) bool {
 	return false
 }
 
+// IsBlank StrUtil.isBlank：空串或全部是 IsBlankChar 字符（hutool 6.0.0-M22 的 CharUtil#isBlankChar 与 5.8.48 相同）。
+func IsBlank(text string) bool {
+	for _, r := range text {
+		if !IsBlankChar(r) {
+			return false
+		}
+	}
+	return true
+}
+
 // Trim StrUtil.trim：去掉首尾的 IsBlankChar 字符。
 func Trim(text string) string {
 	return strings.TrimFunc(text, IsBlankChar)

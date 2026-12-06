@@ -1,0 +1,60 @@
+package mail
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"yudao-server-family/go/internal/system/model"
+)
+
+// TestSMTPAccountOfDefaults Hutool MailAccount#defaultIfEmpty：用户名、主机按 StrUtil.isBlank 判空后回退到发件邮箱
+// （用户名的回退经 Hutool 6.0.0-M22 + Angus Mail 2.0.5 实跑，output/go/mail-smtp-probe 的 blank_user）。
+func TestSMTPAccountOfDefaults(t *testing.T) {
+	account := &model.MailAccount{Mail: "sender@example.com", Username: " \u3000", Password: "p", Host: "\u00a0", Port: 25, Timeout: 100}
+	got := smtpAccountOf(account)
+	if got.Username != "sender@example.com" || got.Host != "smtp.example.com" || got.Password != "p" || got.Port != 25 ||
+		got.TimeoutMillis != 100 {
+		t.Fatalf("%+v", got)
+	}
+	account.Username, account.Host = "u\u200b", "mail.example.com"
+	if got := smtpAccountOf(account); got.Username != "u\u200b" || got.Host != "mail.example.com" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// TestBackgroundRecoversAndStops 后台发送 panic 不影响进程、Wait 照常返回；停止服务时取消仍在进行的发送。
+func TestBackgroundRecoversAndStops(t *testing.T) {
+	s := NewService(nil, Config{})
+	s.background(context.Background(), 1, func(context.Context) { panic("boom") })
+	waitCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if !s.Wait(waitCtx) {
+		t.Fatal("panic 之后 Wait 应结束")
+	}
+
+	requestCtx, requestCancel := context.WithCancel(context.Background())
+	canceled := make(chan bool, 1)
+	s.background(requestCtx, 2, func(ctx context.Context) {
+		requestCancel() // 请求结束不影响后台发送
+		if ctx.Err() != nil {
+			canceled <- false
+			return
+		}
+		select {
+		case <-ctx.Done():
+			canceled <- true
+		case <-time.After(5 * time.Second):
+			canceled <- false
+		}
+	})
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer stopCancel()
+	start := time.Now()
+	if s.Wait(stopCtx) {
+		t.Fatal("停止时仍有发送，Wait 应返回 false")
+	}
+	if !<-canceled || time.Since(start) > 2*time.Second {
+		t.Fatalf("停止服务没有取消后台发送，用时 %v", time.Since(start))
+	}
+}

@@ -32,6 +32,8 @@ type fakeServer struct {
 	ehlo     []string          // EHLO 的扩展行
 	reject   map[string]string // 命令前缀 → 应答（如 "RCPT" → "550 no such user"）
 	stall    string            // 收到该命令前缀后不应答（模拟超时）
+	// plainChallenge 对 AUTH PLAIN 再回 334（服务端要求继续应答），之后的应答一律 535
+	plainChallenge bool
 
 	mu       sync.Mutex
 	commands []string
@@ -127,6 +129,16 @@ func (s *fakeServer) handle(conn net.Conn) {
 			fields := strings.Fields(line)
 			switch strings.ToUpper(fields[1]) {
 			case "PLAIN":
+				if s.plainChallenge {
+					write("334 bW9yZQ==")
+					if reply, err := reader.ReadString('\n'); err == nil {
+						s.mu.Lock()
+						s.commands = append(s.commands, strings.TrimRight(reply, "\r\n"))
+						s.mu.Unlock()
+					}
+					write("535 rejected")
+					continue
+				}
 				raw, _ := base64.StdEncoding.DecodeString(fields[2])
 				parts := strings.Split(string(raw), "\x00")
 				s.setAuth(parts[1], parts[2])
@@ -232,7 +244,7 @@ func TestSendPlainWithLoginAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(id, "<") || !strings.HasSuffix(id, "@example.com>") {
+	if !strings.HasPrefix(id, "<") || !strings.HasSuffix(id, "@test>") {
 		t.Fatalf("Message-ID %q", id)
 	}
 	commands, data, user, pass, tlsUsed := server.snapshot()
@@ -285,20 +297,122 @@ func TestSendAuthMechanisms(t *testing.T) {
 		{[]string{"AUTH=LOGIN", "AUTH CRAM-MD5 LOGIN"}, "AUTH LOGIN", ""},
 		{[]string{"SIZE 100"}, "", ""}, // 没有 AUTH 扩展：不认证
 		{[]string{"AUTH CRAM-MD5"}, "", "SMTP 认证失败：服务器没有声明 LOGIN 或 PLAIN 认证"},
+		// Angus Mail 2.0.5 实跑（output/go/mail-smtp-probe）：同时声明 AUTH 时 AUTH=LOGIN 让 LOGIN 优先于 PLAIN；
+		// 只声明 AUTH=LOGIN 时认证失败、不投递
+		{[]string{"AUTH PLAIN", "AUTH=LOGIN"}, "AUTH LOGIN", ""},
+		{[]string{"AUTH=LOGIN"}, "", "SMTP 认证失败：服务器没有声明 LOGIN 或 PLAIN 认证"},
 	} {
 		server := newFakeServer(t, func(s *fakeServer) { s.ehlo = item.ehlo })
 		_, err := Send(context.Background(), SMTPOptions{}, SMTPAccount{Host: "127.0.0.1", Port: server.port(), Username: "u",
 			Password: "p", TimeoutMillis: 2000}, testEnvelope())
 		commands, _, _, _, _ := server.snapshot()
 		var auth string
+		mailed := false
 		for _, c := range commands {
 			if strings.HasPrefix(c, "AUTH") {
 				auth = strings.Join(strings.Fields(c)[:2], " ")
 			}
+			mailed = mailed || strings.HasPrefix(c, "MAIL")
 		}
-		if auth != item.want || (err == nil) != (item.err == "") || err != nil && err.Error() != item.err {
-			t.Errorf("%v：认证 %q，错误 %v", item.ehlo, auth, err)
+		if auth != item.want || (err == nil) != (item.err == "") || err != nil && err.Error() != item.err || mailed != (err == nil) {
+			t.Errorf("%v：认证 %q，错误 %v，MAIL %v", item.ehlo, auth, err, mailed)
 		}
+	}
+}
+
+// TestSendPlainChallengeAborts PLAIN 收到额外的 334 时终止认证、不投递（Java PlainAuthenticator#doAuth 抛
+// 「PLAIN asked for more」）；Go 经 net/smtp 回 `*` 取消，Java 直接断开连接，两者都不再发 MAIL。
+func TestSendPlainChallengeAborts(t *testing.T) {
+	server := newFakeServer(t, func(s *fakeServer) {
+		s.ehlo = []string{"AUTH PLAIN"}
+		s.plainChallenge = true
+	})
+	_, err := Send(context.Background(), SMTPOptions{}, SMTPAccount{Host: "127.0.0.1", Port: server.port(), Username: "u",
+		Password: "p", TimeoutMillis: 2000}, testEnvelope())
+	if err == nil || err.Error() != "SMTP 认证失败：服务器对 PLAIN 认证要求继续应答" {
+		t.Fatalf("%v", err)
+	}
+	commands, _, _, _, _ := server.snapshot()
+	for _, c := range commands {
+		if strings.HasPrefix(c, "MAIL") || c == "" {
+			t.Fatalf("认证中止后不应再发送 %q：%q", c, commands)
+		}
+	}
+}
+
+// TestSendCancelAndQuit 取消时立即关闭连接；QUIT 不应答时按较短的时限收尾，结果仍是成功。
+func TestSendCancelAndQuit(t *testing.T) {
+	server := newFakeServer(t, func(s *fakeServer) { s.stall = "DATA" })
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start := time.Now()
+	_, err := Send(ctx, SMTPOptions{}, SMTPAccount{Host: "127.0.0.1", Port: server.port(), Username: "u", Password: "p",
+		TimeoutMillis: 5000}, testEnvelope())
+	if err == nil || err.Error() != "SMTP 投递失败：发送已取消" || time.Since(start) > time.Second {
+		t.Fatalf("%v，用时 %v", err, time.Since(start))
+	}
+	quit := newFakeServer(t, func(s *fakeServer) { s.stall = "QUIT" })
+	start = time.Now()
+	if _, err := Send(context.Background(), SMTPOptions{}, SMTPAccount{Host: "127.0.0.1", Port: quit.port(), Username: "u",
+		Password: "p", TimeoutMillis: 300}, testEnvelope()); err != nil || time.Since(start) > time.Second {
+		t.Fatalf("%v，用时 %v", err, time.Since(start))
+	}
+}
+
+func TestNewMessageID(t *testing.T) {
+	for _, item := range []struct{ host, suffix string }{
+		{"mail-host.example", "@mail-host.example>"},
+		{"", "@localhost>"},
+		{"bad_host", "@localhost>"},
+		{"主机", "@localhost>"},
+		{strings.Repeat("a", 220), "@" + strings.Repeat("a", 220) + ">"},
+		{strings.Repeat("a", 221), "@localhost>"},
+	} {
+		id := newMessageID(item.host)
+		if !strings.HasPrefix(id, "<") || !strings.HasSuffix(id, item.suffix) || len(id) > messageIDLimit {
+			t.Errorf("%q：%q", item.host, id)
+		}
+	}
+}
+
+// TestHeaderFoldingMatchesJavaMail 期望值取自 Hutool 6.0.0-M22 + Angus Mail 2.0.5 实跑的 DATA（output/go/mail-smtp-probe/out/
+// long_headers.dialog、ascii_subject.dialog）。中文主题的编码字切分与 Java 不同（Java 按二分切分），只比较解码结果与行宽。
+func TestHeaderFoldingMatchesJavaMail(t *testing.T) {
+	var to []string
+	for i := range 6 {
+		to = append(to, "receiver-number-"+strconv.Itoa(i)+"@mail.example.org")
+	}
+	if got := addressList(len("To: "), to); got != "receiver-number-0@mail.example.org, receiver-number-1@mail.example.org,\r\n"+
+		"\treceiver-number-2@mail.example.org,\r\n\treceiver-number-3@mail.example.org,\r\n"+
+		"\treceiver-number-4@mail.example.org,\r\n\treceiver-number-5@mail.example.org" {
+		t.Errorf("To %q", got)
+	}
+	if got := addressList(len("Cc: "), []string{"cc-a@example.org", "cc-receiver-with-long-name@sub.example.org"}); got !=
+		"cc-a@example.org, cc-receiver-with-long-name@sub.example.org" {
+		t.Errorf("Cc %q", got)
+	}
+	if got := addressList(len("From: "), []string{addressText("芋道通知中心", "sender@example.com")}); got !=
+		"=?UTF-8?B?6IqL6YGT6YCa55+l5Lit5b+D?= <sender@example.com>" {
+		t.Errorf("From %q", got)
+	}
+	if got := subjectHeader("A very long plain ASCII subject line that goes on and on to exceed seventy six characters for folding"); got !=
+		"A very long plain ASCII subject line that goes on and on to exceed\r\n seventy six characters for folding" {
+		t.Errorf("ASCII 主题 %q", got)
+	}
+	if got := addressText(`a "b", c`, "x@example.com"); got != `"a \"b\", c" <x@example.com>` {
+		t.Errorf("引号 %q", got)
+	}
+	subject := "这是一封很长的中文主题，用来观察 MIME 编码后的折行方式，包含 ASCII words and 标点！还有更多的中文内容继续延长主题长度"
+	header := subjectHeader(subject)
+	lines := strings.Split("Subject: "+header, "\r\n")
+	for i, line := range lines {
+		if len(line) > headerLineLimit || i > 0 && !strings.HasPrefix(line, " ") {
+			t.Errorf("第 %d 行 %q", i, line)
+		}
+	}
+	decoded, err := new(mime.WordDecoder).DecodeHeader(strings.ReplaceAll(header, "\r\n", ""))
+	if err != nil || decoded != subject || len(lines) < 3 {
+		t.Errorf("解码 %q %v，%d 行", decoded, err, len(lines))
 	}
 }
 
@@ -396,7 +510,7 @@ func TestBuildMessageEncodesHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if message.Header.Get("Bcc") != "" || message.Header.Get("From") != "<from@example.com>" {
+	if message.Header.Get("Bcc") != "" || message.Header.Get("From") != "from@example.com" {
 		t.Fatalf("%v", message.Header)
 	}
 	if got := strconv.Quote(message.Header.Get("Subject")); !strings.Contains(got, "=?UTF-8?b?") && !strings.Contains(got, "=?UTF-8?B?") {

@@ -282,7 +282,9 @@ class MailSendTest(unittest.TestCase):
         self.assertEqual((got["sendStatus"], got["sendException"]), (10, None))
         self.assertEqual(got["toMails"], [admin_mail, "to@example.com"])
         self.assertEqual(got["bccMails"], ["bcc@example.com"])
-        self.assertRegex(got["sendMessageId"], r"^<[0-9a-f]{32}@example\.com>$")
+        # 与 JavaMail 一样取本机名（EHLO 用的同一个），不超过 send_message_id 列宽
+        self.assertRegex(got["sendMessageId"], r"^<[0-9a-f]{32}@[A-Za-z0-9.-]+>$")
+        self.assertLessEqual(len(got["sendMessageId"]), 255)
         self.assertIsInstance(got["sendTime"], int)
         html = ('<div><code>1234</code></div><p title="张三">&nbsp;张三<script>var a = "1234";</script></p>')
         self.assertEqual(got["templateContent"], html)
@@ -305,6 +307,36 @@ class MailSendTest(unittest.TestCase):
         self.assertEqual([item["id"] for item in page["list"]], [log_id])
         page = api("GET", "/system/mail-log/page", query={"pageNo": 1, "pageSize": 10, "toMail": admin_mail[1:]})["data"]
         self.assertEqual(page["total"], 0)
+        # 按 Hutool StrUtil.isNotBlank 判断：NBSP、全角空格、U+FEFF 也算空白，不加条件；零宽空格 U+200B 不算空白
+        for blank in ("\u00a0", "\u3000", "\ufeff", " \t"):
+            page = api("GET", "/system/mail-log/page", query={"pageNo": 1, "pageSize": 1, "toMail": blank,
+                                                              "templateId": got["templateId"]})["data"]
+            self.assertEqual(page["total"], 1, repr(blank))
+        page = api("GET", "/system/mail-log/page", query={"pageNo": 1, "pageSize": 1, "toMail": "\u200b",
+                                                          "templateId": got["templateId"]})["data"]
+        self.assertEqual(page["total"], 0)
+
+    def test_blank_username_and_long_headers(self):
+        # Hutool MailAccount#defaultIfEmpty：用户名 StrUtil.isBlank 时用发件邮箱认证（Hutool 6.0.0-M22 + Angus Mail 2.0.5
+        # 实跑：output/go/mail-smtp-probe 的 blank_user）；收件人与中文长主题按 JavaMail 的宽度折行（long_headers）
+        account = account_body(port=self.sink.port, username="\u3000 ")
+        account_id = create("/system/mail-account/create", account)
+        title = "这是一封很长的中文主题，用来观察 MIME 编码后的折行方式，包含 ASCII words and 标点！{name}"
+        body = template_body(account_id, title=title)
+        create("/system/mail-template/create", body)
+        to = [f"receiver-number-{i}@mail.example.org" for i in range(6)]
+        got = wait_log(self.send(body["code"], toMails=to)["data"])
+        self.assertEqual((got["sendStatus"], got["sendException"]), (10, None))
+        message = next(m for m in self.sink.messages if got["sendMessageId"].encode() in m["data"])
+        self.assertEqual(message["auth"], [account["mail"].encode(), b"pw"])
+        head = message["data"].split(b"\r\n\r\n", 1)[0].decode()
+        self.assertIn("To: receiver-number-0@mail.example.org, receiver-number-1@mail.example.org,\r\n"
+                      "\treceiver-number-2@mail.example.org,\r\n\treceiver-number-3@mail.example.org,\r\n"
+                      "\treceiver-number-4@mail.example.org,\r\n\treceiver-number-5@mail.example.org\r\n", head)
+        # Message-ID 的长度取决于本机名，不参与行宽检查
+        self.assertTrue(all(len(line) <= 76 for line in head.split("\r\n") if not line.startswith("Message-ID:")), head)
+        parsed = email.message_from_bytes(message["data"], policy=email.policy.default)
+        self.assertEqual(str(parsed["Subject"]), title.replace("{name}", "张三"))
 
     def test_failure_is_logged(self):
         closed = socket.socket()

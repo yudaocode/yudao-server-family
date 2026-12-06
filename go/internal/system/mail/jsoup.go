@@ -11,6 +11,8 @@ package mail
 // 全部实体名的有分号/无分号写法都在差分语料中），其余只用 regexp、strings、unicode/utf8。
 // 期望值来自 Jsoup 1.24.1 的实测输出（output/go/mail-probe/Probe.java），差分测试见 jsoup_test.go。
 //
+// 移植自 Jsoup 1.24.1：Copyright (c) 2009-2026 Jonathan Hedley <https://jsoup.org/>，MIT 许可，全文见同目录 NOTICE。
+//
 // 已知差异：
 //   - 输入需为合法 UTF-8（Java 侧字符串来自 JSON 解码，不会有非法字节；Go 里的非法字节会原样透传，不做 U+FFFD 替换）；
 //   - 除此之外，差分语料（手选、随机、变异共 8743 个用例，含 U+FFFF、NUL、CR、孤立代理项、超深嵌套、超多属性）全部逐字节一致。

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/hutool"
 	"yudao-server-family/go/internal/framework/javajson"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
@@ -49,6 +51,9 @@ type Service struct {
 	db      *gorm.DB
 	config  Config
 	sending sync.WaitGroup
+	// stopped 停止服务时取消，正在进行的后台发送随之关闭连接
+	stopped context.Context
+	stop    context.CancelFunc
 }
 
 // NewService 构造邮件服务。
@@ -56,10 +61,15 @@ func NewService(gdb *gorm.DB, config Config) *Service {
 	if config.Location == nil {
 		config.Location = time.Local
 	}
-	return &Service{db: gdb, config: config}
+	stopped, stop := context.WithCancel(context.Background())
+	return &Service{db: gdb, config: config, stopped: stopped, stop: stop}
 }
 
-// Wait 等待进行中的后台发送结束（停止服务时用），ctx 结束时不再等待并返回 false。
+// stopGrace 停止服务时取消后台发送后，再等它们收尾的时间。
+const stopGrace = time.Second
+
+// Wait 等待进行中的后台发送结束（停止服务时用）。ctx 结束时取消仍在进行的发送（关闭 SMTP 连接，日志保持 INIT，与 Java
+// 进程退出时一样），再最多等 stopGrace 让它们退出，返回 false。
 func (s *Service) Wait(ctx context.Context) bool {
 	done := make(chan struct{})
 	go func() {
@@ -70,8 +80,13 @@ func (s *Service) Wait(ctx context.Context) bool {
 	case <-done:
 		return true
 	case <-ctx.Done():
-		return false
 	}
+	s.stop()
+	select {
+	case <-done:
+	case <-time.After(stopGrace):
+	}
+	return false
 }
 
 func accountQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
@@ -364,7 +379,8 @@ func (s *Service) GetMailLog(ctx context.Context, id int64) (*model.MailLog, err
 	return firstOf[model.MailLog](logQuery(ctx, s.db).Where("id = ?", id))
 }
 
-// GetMailLogPage MailLogMapper#selectPage：toMail 非空白时按 `FIND_IN_SET(值, to_mails) <> 0` 精确匹配（值不去空白）。
+// GetMailLogPage MailLogMapper#selectPage：toMail 按 Hutool StrUtil.isNotBlank（NBSP、U+3000、U+FEFF 等也算空白）非空白时
+// 按 `FIND_IN_SET(值, to_mails) <> 0` 精确匹配（值不去空白）。
 func (s *Service) GetMailLogPage(ctx context.Context, req *MailLogPageReqVO) (web.PageResult[MailLogRespVO], error) {
 	var rows []model.MailLog
 	total, err := web.Paginate(func() *gorm.DB {
@@ -374,7 +390,7 @@ func (s *Service) GetMailLogPage(ctx context.Context, req *MailLogPageReqVO) (we
 		q = db.EqIfPresent(q, "template_id", req.TemplateID)
 		q = db.EqIfPresent(q, "send_status", req.SendStatus)
 		q = db.BetweenIfPresent(q, "send_time", req.SendTime[0], req.SendTime[1])
-		if req.ToMail != nil && db.HasText(*req.ToMail) {
+		if req.ToMail != nil && !hutool.IsBlank(*req.ToMail) {
 			q = q.Where("FIND_IN_SET(?, to_mails) <> 0", *req.ToMail)
 		}
 		return q
@@ -454,13 +470,28 @@ func (s *Service) SendSingleMail(ctx context.Context, operator *int64, toMails, 
 			logID: logID, accountID: account.ID, nickname: template.Nickname, title: title, content: content,
 			to: to.list, cc: cc.list, bcc: bcc.list,
 		}
-		s.sending.Add(1)
-		go func() {
-			defer s.sending.Done()
-			s.doSendMail(context.WithoutCancel(ctx), operator, message)
-		}()
+		s.background(ctx, logID, func(sendCtx context.Context) { s.doSendMail(sendCtx, operator, message) })
 	}
 	return logID, nil
+}
+
+// background 在后台执行一次发送：计入 Wait 等待的数量；不随请求取消，停止服务时取消；panic 只记日志（类型与调用栈），
+// 不让进程退出（Java 在 MQ 消费线程里，异常不影响服务），邮件日志保持当时的状态。
+func (s *Service) background(ctx context.Context, logID int64, send func(context.Context)) {
+	s.sending.Add(1)
+	go func() {
+		defer s.sending.Done()
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				slog.Error("后台发送邮件异常", "logId", logID, "panic", fmt.Sprintf("%T", recovered), "stack", string(debug.Stack()))
+			}
+		}()
+		sendCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		defer cancel()
+		stopCancel := context.AfterFunc(s.stopped, cancel)
+		defer stopCancel()
+		send(sendCtx)
+	}()
 }
 
 // mailSet LinkedHashSet<String>：保持首次出现的顺序，只收 Validator.isEmail 合法的地址。
@@ -559,8 +590,25 @@ type outgoing struct {
 	to, cc, bcc []string
 }
 
+// smtpAccountOf MailSendServiceImpl#buildMailAccount 加上 Hutool 6.0.0-M22 MailAccount#defaultIfEmpty 的回退：用户名为
+// StrUtil.isBlank 时用发件邮箱（实跑：output/go/mail-smtp-probe 的 blank_user），主机为空白时用 `smtp.` 加发件邮箱 `@`
+// 之后的部分（源码，未实跑：本机不解析外部域名）。
+func smtpAccountOf(account *model.MailAccount) SMTPAccount {
+	result := SMTPAccount{
+		Host: account.Host, Port: account.Port, Username: account.Username, Password: account.Password,
+		SSL: bool(account.SslEnable), StartTLS: bool(account.StarttlsEnable), TimeoutMillis: account.Timeout,
+	}
+	if hutool.IsBlank(result.Host) {
+		result.Host = "smtp." + account.Mail[strings.IndexByte(account.Mail, '@')+1:]
+	}
+	if hutool.IsBlank(result.Username) {
+		result.Username = account.Mail
+	}
+	return result
+}
+
 // doSendMail MailSendServiceImpl#doSendMail：重新读取账号（读不到时 Java 在 try 之外抛出，日志停在 INIT）；发送成功写
-// SUCCESS 与 Message-ID，失败写 FAILURE 与固定格式的原因。
+// SUCCESS 与 Message-ID，失败写 FAILURE 与固定格式的原因。停止服务取消的发送不写结果，日志保持 INIT。
 func (s *Service) doSendMail(ctx context.Context, operator *int64, message outgoing) {
 	account, err := s.GetMailAccount(ctx, message.accountID)
 	if err == nil && account == nil {
@@ -570,18 +618,20 @@ func (s *Service) doSendMail(ctx context.Context, operator *int64, message outgo
 		slog.Error("发送邮件失败：读取邮箱账号失败", "logId", message.logID, "error", err)
 		return
 	}
-	from := account.Mail
 	var name string
 	if message.nickname != nil && *message.nickname != "" {
 		name = *message.nickname
 	}
-	messageID, sendErr := Send(ctx, s.config.SMTP, SMTPAccount{
-		Host: account.Host, Port: account.Port, Username: account.Username, Password: account.Password,
-		SSL: bool(account.SslEnable), StartTLS: bool(account.StarttlsEnable), TimeoutMillis: account.Timeout,
-	}, Envelope{
-		FromName: name, From: from, To: message.to, Cc: message.cc, Bcc: message.bcc, Subject: message.title,
+	messageID, sendErr := Send(ctx, s.config.SMTP, smtpAccountOf(account), Envelope{
+		FromName: name, From: account.Mail, To: message.to, Cc: message.cc, Bcc: message.bcc, Subject: message.title,
 		HTML: message.content, Date: time.Now(),
 	})
+	if sendErr != nil && ctx.Err() != nil {
+		slog.Warn("停止服务，邮件发送中断，日志保持 INIT", "logId", message.logID)
+		return
+	}
+	// 已经发出的邮件照常写结果，不随停止服务取消
+	ctx = context.WithoutCancel(ctx)
 	values := map[string]any{"send_time": time.Now().In(s.config.Location)}
 	if sendErr != nil {
 		slog.Warn("发送邮件失败", "logId", message.logID, "error", sendErr)
