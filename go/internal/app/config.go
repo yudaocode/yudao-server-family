@@ -31,6 +31,7 @@ const (
 	envSseRetry         = "YUDAO_SSE_RETRY_INTERVAL"
 	envSseSendTimeout   = "YUDAO_SSE_SEND_TIMEOUT"
 	envSseMaxFailures   = "YUDAO_SSE_MAX_SEND_FAILURES"
+	envEncryptorPass    = "YUDAO_ENCRYPTOR_PASSWORD"
 )
 
 // Config 进程配置，全部来自环境变量。连接串含密码，不实现 String 以免误打日志。
@@ -55,6 +56,9 @@ type Config struct {
 	AccessLogEnable bool
 	// SSE yudao.sse.*，默认关闭（与 Java 一致）；时长写成 Go 的时长（如 25s、500ms）或毫秒整数。
 	SSE sse.Config
+	// Encryptor mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认同 Java），加密字段的 AES 密钥，
+	// 只能是 16、24、32 字节。
+	Encryptor *db.Encryptor
 }
 
 // LoadConfig 读取并校验环境变量。
@@ -96,6 +100,9 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("%s 只能是 blockPuzzle、clickWord 或 pictureWord", envCaptchaType)
 	}
 	config.CaptchaType = kind
+	if config.Encryptor, err = db.NewEncryptor(valueOr(envEncryptorPass, db.DefaultEncryptorPassword)); err != nil {
+		return nil, fmt.Errorf("%s 不正确: %w", envEncryptorPass, err)
+	}
 	if config.SSE, err = loadSSEConfig(); err != nil {
 		return nil, err
 	}

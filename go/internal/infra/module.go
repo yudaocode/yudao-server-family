@@ -8,11 +8,13 @@ import (
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/apilog"
+	fwdb "yudao-server-family/go/internal/framework/db"
 	frameworksse "yudao-server-family/go/internal/framework/sse"
 	"yudao-server-family/go/internal/framework/web"
 	frameworkws "yudao-server-family/go/internal/framework/websocket"
 	"yudao-server-family/go/internal/infra/api"
 	"yudao-server-family/go/internal/infra/config"
+	"yudao-server-family/go/internal/infra/db"
 	"yudao-server-family/go/internal/infra/file"
 	"yudao-server-family/go/internal/infra/logger"
 	"yudao-server-family/go/internal/infra/model"
@@ -32,8 +34,19 @@ type Module struct {
 	handlers  []interface{ Register(web.RouteGroup) }
 }
 
-// New 装配 infra 模块。sseConfig.Enable 为 false 时不建 SSE 的连接与心跳（YudaoSseAutoConfiguration 不生效）。
-func New(gdb *gorm.DB, redisClient *goredis.Client, sseConfig frameworksse.Config) *Module {
+// Config infra 模块的配置。
+type Config struct {
+	// SSE yudao.sse.*；Enable 为 false 时不建 SSE 的连接与心跳（YudaoSseAutoConfiguration 不生效）。
+	SSE frameworksse.Config
+	// MasterDatabaseURL 本服务的主库连接串，作为数据源配置编号 0 展示（不含密码）。
+	MasterDatabaseURL string
+	// Encryptor 加密字段（数据源配置的密码）的加解密。
+	Encryptor *fwdb.Encryptor
+}
+
+// New 装配 infra 模块。
+func New(gdb *gorm.DB, redisClient *goredis.Client, moduleConfig Config) *Module {
+	sseConfig := moduleConfig.SSE
 	configs := config.NewService(gdb)
 	logs := logger.NewService(gdb)
 	fileConfigs := file.NewConfigService(gdb)
@@ -56,6 +69,7 @@ func New(gdb *gorm.DB, redisClient *goredis.Client, sseConfig frameworksse.Confi
 		file.NewHandler(file.NewService(gdb, fileConfigs)),
 		sse.NewHandler(sseConfig, m.sseSender),
 		redis.NewHandler(redisClient),
+		db.NewHandler(db.NewService(gdb, moduleConfig.Encryptor, moduleConfig.MasterDatabaseURL)),
 	}
 	return m
 }

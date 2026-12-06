@@ -7,6 +7,7 @@
 //   - infra_config：ConfigDO 标注 @TenantIgnore，表没有 tenant_id 列。
 //   - infra_file_config、infra_file、infra_file_content：FileConfigDO、FileDO、FileContentDO 标注 @TenantIgnore，
 //     三张表都没有 tenant_id 列，所有租户共用同一套文件配置与文件。
+//   - infra_data_source_config：DataSourceConfigDO 标注 @TenantIgnore，表没有 tenant_id 列。
 //
 // 按租户的表（实体继承 BaseDO、没有 @TenantIgnore，MyBatis 租户插件照常追加 tenant_id）：
 //   - infra_api_access_log、infra_api_error_log。
@@ -26,7 +27,20 @@ const (
 	TableFileConfig   = "infra_file_config"  // 无 tenant_id
 	TableFile         = "infra_file"         // 无 tenant_id
 	TableFileContent  = "infra_file_content" // 无 tenant_id
+	// TableDataSourceConfig 无 tenant_id
+	TableDataSourceConfig = "infra_data_source_config"
 )
+
+// DataSourceConfig infra_data_source_config，对应 Java DataSourceConfigDO（@TenantIgnore）。Password 是
+// EncryptTypeHandler 加密后的密文（framework/db.Encryptor），可能为 NULL。
+type DataSourceConfig struct {
+	ID       int64   `gorm:"column:id;primaryKey"`
+	Name     string  `gorm:"column:name"`
+	URL      string  `gorm:"column:url"`
+	Username string  `gorm:"column:username"`
+	Password *string `gorm:"column:password"`
+	Audit
+}
 
 // FileConfig infra_file_config，对应 Java FileConfigDO（@TenantIgnore）。Config 是带 `@class` 的 JSON 文本。
 type FileConfig struct {
@@ -148,8 +162,9 @@ func RequiredColumns() map[string][]string {
 			"request_params", "user_ip", "user_agent", "exception_time", "exception_name", "exception_message",
 			"exception_root_cause_message", "exception_stack_trace", "exception_class_name", "exception_file_name",
 			"exception_method_name", "exception_line_number", "process_status", "process_time", "process_user_id", "tenant_id"),
-		TableFileConfig:  with("id", "name", "storage", "remark", "master", "config"),
-		TableFile:        with("id", "config_id", "name", "path", "url", "type", "size"),
-		TableFileContent: with("id", "config_id", "path", "content"),
+		TableFileConfig:       with("id", "name", "storage", "remark", "master", "config"),
+		TableFile:             with("id", "config_id", "name", "path", "url", "type", "size"),
+		TableFileContent:      with("id", "config_id", "path", "content"),
+		TableDataSourceConfig: with("id", "name", "url", "username", "password"),
 	}
 }

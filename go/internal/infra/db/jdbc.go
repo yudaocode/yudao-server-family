@@ -1,0 +1,211 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5"
+)
+
+// connectTimeout 连接校验的超时（Java 走 JDBC 驱动的默认值：Connector/J 不限时，pgjdbc 10 秒）。
+const connectTimeout = 5 * time.Second
+
+// jdbcHost JDBC 地址里的一个主机。
+type jdbcHost struct {
+	host string
+	port int
+}
+
+// jdbcURL 解析后的 JDBC 地址：只支持 `jdbc:mysql://` 与 `jdbc:postgresql://`（Go 编入了这两种驱动）。
+type jdbcURL struct {
+	kind     string // mysql、postgresql
+	hosts    []jdbcHost
+	database string
+	params   url.Values
+}
+
+// parseJDBCURL 按 Connector/J 与 pgjdbc 的常见写法解析：`jdbc:类型://主机[:端口][,主机[:端口]…][/库名][?参数]`。
+// 主机为空时是 localhost，端口默认 3306、5432；IPv6 主机写在方括号里。前缀区分大小写、不去空白
+// （DriverManager 找不到接受该地址的驱动时同样失败）。其它写法（Connector/J 的 `address=(…)`、带 `用户@` 的主机）
+// 不支持，按无法连接处理。
+func parseJDBCURL(raw string) (*jdbcURL, bool) {
+	var parsed jdbcURL
+	var rest string
+	switch {
+	case strings.HasPrefix(raw, "jdbc:mysql://"):
+		parsed.kind, rest = "mysql", strings.TrimPrefix(raw, "jdbc:mysql://")
+	case strings.HasPrefix(raw, "jdbc:postgresql://"):
+		parsed.kind, rest = "postgresql", strings.TrimPrefix(raw, "jdbc:postgresql://")
+	default:
+		return nil, false
+	}
+	defaultPort := 3306
+	if parsed.kind == "postgresql" {
+		defaultPort = 5432
+	}
+	rest, query, _ := strings.Cut(rest, "?")
+	params, err := url.ParseQuery(query)
+	if err != nil {
+		return nil, false
+	}
+	parsed.params = params
+	authority, database, _ := strings.Cut(rest, "/")
+	if parsed.database, err = url.PathUnescape(database); err != nil {
+		return nil, false
+	}
+	if strings.ContainsAny(authority, "@()") {
+		return nil, false
+	}
+	for _, item := range strings.Split(authority, ",") {
+		host, port, ok := splitHostPort(item, defaultPort)
+		if !ok {
+			return nil, false
+		}
+		parsed.hosts = append(parsed.hosts, jdbcHost{host: host, port: port})
+	}
+	return &parsed, true
+}
+
+func splitHostPort(item string, defaultPort int) (string, int, bool) {
+	host, portText := item, ""
+	if strings.HasPrefix(item, "[") {
+		end := strings.Index(item, "]")
+		if end < 0 {
+			return "", 0, false
+		}
+		host, portText = item[1:end], item[end+1:]
+		if portText != "" {
+			if !strings.HasPrefix(portText, ":") {
+				return "", 0, false
+			}
+			portText = portText[1:]
+		}
+	} else if i := strings.LastIndex(item, ":"); i >= 0 {
+		host, portText = item[:i], item[i+1:]
+	}
+	if host == "" {
+		host = "localhost"
+	}
+	port := defaultPort
+	if portText != "" {
+		value, err := strconv.Atoi(portText)
+		if err != nil || value <= 0 || value > 65535 {
+			return "", 0, false
+		}
+		port = value
+	}
+	return host, port, true
+}
+
+// isConnectionOK JdbcUtils#isConnectionOK：能建立连接即为成功，任何错误都按失败。多个主机依次尝试。
+func isConnectionOK(ctx context.Context, rawURL, username, password string) bool {
+	parsed, ok := parseJDBCURL(rawURL)
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	for _, host := range parsed.hosts {
+		var err error
+		if parsed.kind == "mysql" {
+			err = pingMySQL(ctx, parsed, host, username, password)
+		} else {
+			err = pingPostgreSQL(ctx, parsed, host, username, password)
+		}
+		if err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// mysqlTLS Connector/J 的 sslMode（默认 PREFERRED；旧参数 useSSL=false 即 DISABLED、useSSL=true 即 REQUIRED）
+// 换成 go-sql-driver 的 tls：PREFERRED→preferred，REQUIRED→skip-verify，VERIFY_CA 与 VERIFY_IDENTITY→true
+// （Go 的 true 同时校验证书链与主机名，比 VERIFY_CA 严格）。
+func mysqlTLS(params url.Values) string {
+	mode := strings.ToUpper(params.Get("sslMode"))
+	if mode == "" {
+		switch strings.ToLower(params.Get("useSSL")) {
+		case "false":
+			mode = "DISABLED"
+		case "true":
+			mode = "REQUIRED"
+		default:
+			mode = "PREFERRED"
+		}
+	}
+	switch mode {
+	case "DISABLED":
+		return "false"
+	case "REQUIRED":
+		return "skip-verify"
+	case "VERIFY_CA", "VERIFY_IDENTITY":
+		return "true"
+	default:
+		return "preferred"
+	}
+}
+
+// pingMySQL 其余 Connector/J 参数（serverTimezone、allowPublicKeyRetrieval 等）不影响能否连上，不转换。
+// go-sql-driver 在明文连接上会自动向服务端取 RSA 公钥完成 caching_sha2_password 认证。
+func pingMySQL(ctx context.Context, parsed *jdbcURL, host jdbcHost, username, password string) error {
+	config := mysql.NewConfig()
+	config.User, config.Passwd, config.DBName = username, password, parsed.database
+	config.Net, config.Addr = "tcp", net.JoinHostPort(host.host, strconv.Itoa(host.port))
+	config.Timeout, config.ReadTimeout, config.WriteTimeout = connectTimeout, connectTimeout, connectTimeout
+	config.TLSConfig = mysqlTLS(parsed.params)
+	connector, err := mysql.NewConnector(config)
+	if err != nil {
+		return err
+	}
+	conn := sql.OpenDB(connector)
+	defer conn.Close()
+	return conn.PingContext(ctx)
+}
+
+// pingPostgreSQL pgjdbc 的 sslmode（默认 prefer；只写 ssl=true 时为 verify-full）原样交给 pgx；currentSchema 作为
+// search_path、ApplicationName 作为 application_name 随启动参数发送，其余参数不转换。库名为空时与 pgjdbc 一样用用户名。
+func pingPostgreSQL(ctx context.Context, parsed *jdbcURL, host jdbcHost, username, password string) error {
+	sslmode := parsed.params.Get("sslmode")
+	if sslmode == "" {
+		sslmode = "prefer"
+		if strings.EqualFold(parsed.params.Get("ssl"), "true") {
+			sslmode = "verify-full"
+		}
+	}
+	settings := []string{
+		"host=" + pgQuote(host.host), "port=" + strconv.Itoa(host.port), "user=" + pgQuote(username),
+		"password=" + pgQuote(password), "sslmode=" + pgQuote(sslmode),
+		"connect_timeout=" + strconv.Itoa(int(connectTimeout/time.Second)),
+	}
+	if parsed.database != "" {
+		settings = append(settings, "dbname="+pgQuote(parsed.database))
+	}
+	config, err := pgx.ParseConfig(strings.Join(settings, " "))
+	if err != nil {
+		return err
+	}
+	if schema := parsed.params.Get("currentSchema"); schema != "" {
+		config.RuntimeParams["search_path"] = schema
+	}
+	if name := parsed.params.Get("ApplicationName"); name != "" {
+		config.RuntimeParams["application_name"] = name
+	}
+	conn, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(context.Background())
+	return conn.Ping(ctx)
+}
+
+// pgQuote libpq 关键字/值连接串的单引号转义。
+func pgQuote(value string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
+}

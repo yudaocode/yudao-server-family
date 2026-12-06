@@ -17,6 +17,8 @@ var (
 	FileTypeNotAllowed           = exception.ErrorCode{Code: 1_001_003_004, Msg: "不支持的文件类型"}
 	FileConfigNotExists          = exception.ErrorCode{Code: 1_001_006_000, Msg: "文件配置不存在"}
 	FileConfigDeleteFailMaster   = exception.ErrorCode{Code: 1_001_006_001, Msg: "该文件配置不允许删除，原因：它是主配置，删除会导致无法上传文件"}
+	DataSourceConfigNotExists    = exception.ErrorCode{Code: 1_001_007_000, Msg: "数据源配置不存在"}
+	DataSourceConfigNotOK        = exception.ErrorCode{Code: 1_001_007_001, Msg: "数据源配置不正确，无法进行连接"}
 )
 
 // FileStorage FileStorageEnum：文件存储器。

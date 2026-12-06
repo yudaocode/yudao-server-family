@@ -17,7 +17,7 @@ import (
 func TestRegisteredRoutesHaveJavaMetadata(t *testing.T) {
 	sseConfig := sse.DefaultConfig()
 	sseConfig.Enable = true
-	infraModule := infra.New(nil, nil, sseConfig)
+	infraModule := infra.New(nil, nil, infra.Config{SSE: sseConfig})
 	defer infraModule.SseHandler().Shutdown()
 	router := newRouter(system.New(nil, nil, nil, system.Config{}, system.InfraAPI{}), infraModule, web.APILogConfig{})
 	routes := router.Routes()
