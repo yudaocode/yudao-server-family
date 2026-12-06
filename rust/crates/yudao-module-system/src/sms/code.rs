@@ -1,6 +1,11 @@
 //! 短信验证码，对应 Java `SmsCodeServiceImpl`、`SmsCodeMapper`、`SmsCodeRedisDAO`。
 //!
-//! `system_sms_code` 忽略租户（`@TenantIgnore`）。计数用 Redis Lua 原子预占与归还，脚本与键名同 Java：
+//! `system_sms_code` 忽略租户（`@TenantIgnore`）：发送间隔、每日条数按手机号跨租户计算（同 Java），不因租户
+//! 而放宽。验证码另外绑定签发时的租户（Rust 有意偏离 Java，见 `rust/AGENTS.md`「与 Java 的差异」）：签发写入
+//! 请求的租户编号，校验只认该手机号、场景的最新一条且租户须一致，认领的更新条件同样带租户；表的旧行
+//! `tenant_id` 为 0（Java 与旧版 Rust 不写此列），不会在任何租户通过。
+//!
+//! 计数用 Redis Lua 原子预占与归还，脚本与键名同 Java：
 //! - `sms_code_validate_count:{id}`：每条验证码的错误次数，有效期同验证码；
 //! - `sms_code_send_ip_count:{yyyyMMdd}:{ip}`：IP 当日发送数，有效期 1 天（从首次计数起）；
 //! - `sms_code_send_ip_hour_count:{yyyyMMddHH}:{ip}`：IP 当前小时发送数，有效期 1 小时。
@@ -18,6 +23,7 @@ use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
 };
 use yudao_framework::db::not_deleted;
+use yudao_framework::tenant::TenantCtx;
 use yudao_framework::{Error, Result};
 
 use super::service::send_single_sms;
@@ -158,10 +164,20 @@ fn generate_code(config: &SmsCodeConfig) -> String {
     format!("{value:0width$}")
 }
 
+/// 验证码绑定的租户：须为真实租户（编号大于 0）。忽略租户的上下文没有可绑定的租户，按系统异常拒绝。
+pub(crate) fn code_tenant_id(tenant: &TenantCtx) -> Result<i64> {
+    let tenant_id = tenant.required_id("短信验证码")?;
+    if tenant_id <= 0 {
+        return Err(Error::internal("短信验证码需要真实租户"));
+    }
+    Ok(tenant_id)
+}
+
 /// Java `SmsCodeServiceImpl#sendSmsCode`：创建验证码并按场景的模板发送（`userId`、`userType` 为空）。
-/// 短信日志遮蔽 `code` 参数（Java 原样记录，持有日志查询权限即可读到有效验证码）。
+/// 短信日志遮蔽 `code` 参数（Java 原样记录，持有日志查询权限即可读到有效验证码）。验证码绑定 `tenant`。
 pub(crate) async fn send_sms_code(
     ctx: &Ctx,
+    tenant: &TenantCtx,
     mobile: &str,
     scene: i32,
     create_ip: &str,
@@ -169,7 +185,8 @@ pub(crate) async fn send_sms_code(
     let Some(template_code) = scene::template_code(scene) else {
         return Err(Error::internal(format!("验证码场景({scene}) 查找不到配置")));
     };
-    let code = create_sms_code(ctx, mobile, scene, create_ip).await?;
+    let tenant_id = code_tenant_id(tenant)?;
+    let code = create_sms_code(ctx, tenant_id, mobile, scene, create_ip).await?;
     let params = BTreeMap::from([("code".to_string(), serde_json::Value::String(code))]);
     send_single_sms(
         ctx,
@@ -185,9 +202,15 @@ pub(crate) async fn send_sms_code(
     Ok(())
 }
 
-/// Java `createSmsCode`：发送间隔按「手机号 + 场景」、每日上限按手机号；手机号通过后再预占 IP 当日、当前
-/// 小时额度（小时超限时归还当日额度）。
-async fn create_sms_code(ctx: &Ctx, mobile: &str, scene: i32, ip: &str) -> Result<String> {
+/// Java `createSmsCode`：发送间隔按「手机号 + 场景」、每日上限按手机号，都跨租户计算；手机号通过后再预占 IP
+/// 当日、当前小时额度（小时超限时归还当日额度）。新记录写入 `tenant_id`。
+async fn create_sms_code(
+    ctx: &Ctx,
+    tenant_id: i64,
+    mobile: &str,
+    scene: i32,
+    ip: &str,
+) -> Result<String> {
     let config = &ctx.config.sms_code;
     let last = select_last_by_mobile(&ctx.db, mobile, None).await?;
     let last_scene = match &last {
@@ -254,6 +277,7 @@ async fn create_sms_code(ctx: &Ctx, mobile: &str, scene: i32, ip: &str) -> Resul
         updater: Set(None),
         create_time: Set(now),
         update_time: Set(now),
+        tenant_id: Set(tenant_id),
         ..Default::default()
     };
     yudao_framework::db::insert(&ctx.db, model)
@@ -264,14 +288,16 @@ async fn create_sms_code(ctx: &Ctx, mobile: &str, scene: i32, ip: &str) -> Resul
 }
 
 /// Java `useSmsCode`：校验后按 `used = 0` 条件原子认领，并发使用同一验证码时只有一个成功。
+/// 只认 `tenant` 签发的验证码。
 pub(crate) async fn use_sms_code(
     ctx: &Ctx,
+    tenant: &TenantCtx,
     mobile: &str,
     scene: i32,
     code: &str,
     used_ip: &str,
 ) -> Result<()> {
-    use_sms_code_in(ctx, &ctx.db, mobile, scene, code, used_ip).await
+    use_sms_code_in(ctx, &ctx.db, tenant, mobile, scene, code, used_ip).await
 }
 
 /// 同 [`use_sms_code`]，查询与认领都在调用方的连接（事务）上：事务回滚时验证码仍可再用
@@ -280,12 +306,14 @@ pub(crate) async fn use_sms_code(
 pub(crate) async fn use_sms_code_in<C: ConnectionTrait>(
     ctx: &Ctx,
     db: &C,
+    tenant: &TenantCtx,
     mobile: &str,
     scene: i32,
     code: &str,
     used_ip: &str,
 ) -> Result<()> {
-    let last = validate_sms_code(ctx, db, mobile, scene, code).await?;
+    let tenant_id = code_tenant_id(tenant)?;
+    let last = validate_sms_code(ctx, db, tenant_id, mobile, scene, code).await?;
     let now = yudao_framework::time::now();
     let updated = Entity::update_many()
         .col_expr(Column::Used, Expr::value(1i16))
@@ -293,6 +321,7 @@ pub(crate) async fn use_sms_code_in<C: ConnectionTrait>(
         .col_expr(Column::UsedIp, Expr::value(used_ip))
         .col_expr(Column::UpdateTime, Expr::value(now))
         .filter(Column::Id.eq(last.id))
+        .filter(Column::TenantId.eq(tenant_id))
         .filter(Column::Used.eq(0))
         .filter(not_deleted(Entity))
         .exec(db)
@@ -304,10 +333,15 @@ pub(crate) async fn use_sms_code_in<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Java `validateSmsCode0`：只认该手机号、场景的最后一条验证码；每次校验先预占一次错误次数，正确时归还。
+/// Java `validateSmsCode0`：只认该手机号、场景的最后一条验证码（跨租户取最新，新签发的验证码使之前的失效，
+/// 同 Java）；每次校验先预占一次错误次数，正确时归还。
+///
+/// 最后一条不是 `tenant_id` 签发的（含旧行的 0）时，与不存在同样报 1_002_014_000，且先于过期、已使用的判断与
+/// 错误次数预占：其它租户既看不到该验证码的状态，也不会耗尽它的错误次数。
 async fn validate_sms_code<C: ConnectionTrait>(
     ctx: &Ctx,
     db: &C,
+    tenant_id: i64,
     mobile: &str,
     scene: i32,
     code: &str,
@@ -316,6 +350,9 @@ async fn validate_sms_code<C: ConnectionTrait>(
     let Some(last) = select_last_by_mobile(db, mobile, Some(scene)).await? else {
         return Err(Error::service(SMS_CODE_NOT_FOUND));
     };
+    if last.tenant_id != tenant_id {
+        return Err(Error::service(SMS_CODE_NOT_FOUND));
+    }
     let now = yudao_framework::time::now();
     let expire = i64::try_from(config.expire_times.as_millis()).unwrap_or(i64::MAX);
     if elapsed_millis(last.create_time, now) >= expire {
@@ -383,5 +420,13 @@ mod tests {
         );
         assert_eq!(scene::template_code(21), Some("admin-sms-login"));
         assert_eq!(scene::template_code(6), None);
+    }
+
+    #[test]
+    fn code_tenant_requires_real_tenant() {
+        assert_eq!(code_tenant_id(&TenantCtx::Tenant(166)).unwrap(), 166);
+        assert!(code_tenant_id(&TenantCtx::Tenant(0)).is_err());
+        assert!(code_tenant_id(&TenantCtx::Tenant(-1)).is_err());
+        assert!(code_tenant_id(&TenantCtx::Ignore("测试")).is_err());
     }
 }

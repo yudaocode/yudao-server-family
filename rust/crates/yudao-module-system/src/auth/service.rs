@@ -251,7 +251,7 @@ impl<'a> AuthService<'a> {
         {
             return Err(Error::service(AUTH_MOBILE_NOT_EXISTS));
         }
-        sms_code::send_sms_code(self.ctx, mobile, scene, &self.client.ip).await
+        sms_code::send_sms_code(self.ctx, &self.tenant, mobile, scene, &self.client.ip).await
     }
 
     /// Java `smsLogin`：先使用验证码，再按手机号取用户；禁用用户记录失败日志并拒绝（Java
@@ -261,6 +261,7 @@ impl<'a> AuthService<'a> {
         let code = request.code.as_deref().unwrap_or_default();
         sms_code::use_sms_code(
             self.ctx,
+            &self.tenant,
             mobile,
             scene::ADMIN_MEMBER_LOGIN,
             code,
@@ -300,7 +301,8 @@ impl<'a> AuthService<'a> {
 
     /// Java `resetPassword`（`@Transactional`）：手机号须属于本租户的管理员，使用验证码后改密码（不吊销
     /// 已有令牌，同 Java）。验证码认领与改密码在同一事务：用户在此期间被删除（更新 0 行，Java
-    /// `validateUserExists` 报用户不存在）或写库失败时整体回滚，验证码仍可再用。
+    /// `validateUserExists` 报用户不存在）或写库失败时整体回滚，验证码仍可再用。验证码的查询与认领都限定
+    /// 本租户签发的（`sms::code`），与改密码同一事务。
     pub(super) async fn reset_password(&self, request: AuthResetPasswordReqVo) -> Result<()> {
         let mobile = request.mobile.as_deref().unwrap_or_default();
         let user = user::repo::select_by_mobile(&self.ctx.db, &self.tenant, mobile)
@@ -312,6 +314,7 @@ impl<'a> AuthService<'a> {
         sms_code::use_sms_code_in(
             self.ctx,
             &txn,
+            &self.tenant,
             mobile,
             scene::ADMIN_MEMBER_RESET_PASSWORD,
             request.code.as_deref().unwrap_or_default(),

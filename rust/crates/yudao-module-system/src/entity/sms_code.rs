@@ -1,4 +1,5 @@
-//! `system_sms_code`，对应 Java `SmsCodeDO`（`@TenantIgnore`：表有 `tenant_id` 列，默认 0，不读写）。
+//! `system_sms_code`，对应 Java `SmsCodeDO`（`@TenantIgnore`：表有 `tenant_id` 列，默认 0，Java 不读写）。
+//! Rust 用 `tenant_id` 绑定签发验证码的租户（见 `sms::code`）。
 
 use sea_orm::entity::prelude::*;
 
@@ -21,6 +22,8 @@ pub struct Model {
     pub create_time: DateTime,
     pub updater: Option<String>,
     pub update_time: DateTime,
+    /// 签发验证码的租户；旧行（Java 写入）为 0
+    pub tenant_id: i64,
 }
 
 impl std::fmt::Debug for Model {

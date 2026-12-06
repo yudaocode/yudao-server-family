@@ -14,7 +14,8 @@
 //!   `MailTemplateDO`、`MailLogDO` 标注 `@TenantIgnore`，表本身没有 `tenant_id` 列。
 //! - `system_sms_channel`、`system_sms_template`、`system_sms_log`：Java `SmsChannelDO`、`SmsTemplateDO`、
 //!   `SmsLogDO` 标注 `@TenantIgnore`，表本身没有 `tenant_id` 列。
-//! - `system_sms_code`：Java `SmsCodeDO` 标注 `@TenantIgnore`；表有 `tenant_id` 列（默认 0），不读写。
+//! - `system_sms_code`：Java `SmsCodeDO` 标注 `@TenantIgnore`，发送间隔与每日条数按手机号跨租户查询；表有
+//!   `tenant_id` 列（默认 0），Rust 写入签发租户，校验与认领时要求租户一致（`sms::code`）。
 //!
 //! `system_post`、`system_user_post`、`system_user_role`、`system_social_user`、`system_social_user_bind`
 //! 继承 `BaseDO` 但没有 `@TenantIgnore`，

@@ -2346,9 +2346,9 @@ async fn reset_password_on_single_connection_pool() {
     let now = yudao_framework::time::now();
     execute(
         &setup,
-        "INSERT INTO system_sms_code (mobile, code, create_ip, scene, today_index, used, create_time, update_time) \
-         VALUES (?, '246810', '127.0.0.1', 23, 1, 0, ?, ?)",
-        vec![MOBILE.into(), now.into(), now.into()],
+        "INSERT INTO system_sms_code (mobile, code, create_ip, scene, today_index, used, create_time, update_time, tenant_id) \
+         VALUES (?, '246810', '127.0.0.1', 23, 1, 0, ?, ?, ?)",
+        vec![MOBILE.into(), now.into(), now.into(), tenant_id.into()],
     )
     .await;
 
@@ -2388,4 +2388,218 @@ async fn reset_password_on_single_connection_pool() {
     )
     .await;
     fixture.cleanup(&setup).await;
+}
+
+/// 验证码绑定签发租户（Rust 有意偏离 Java `@TenantIgnore`）：同一手机号在两个租户各有管理员，
+/// 本租户签发的验证码只能在本租户登录、找回密码；另一租户使用时与不存在同样报 1_002_014_000，不占用错误
+/// 次数、不认领、不改密码；旧行（`tenant_id` 为 0）在任何租户都不通过。发送间隔、每日条数与 IP 额度仍按
+/// 手机号、IP 跨租户计算，不因绑定而放宽。
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL 与 YUDAO_TEST_REDIS_URL"]
+async fn sms_code_is_bound_to_issuing_tenant() {
+    const MOBILE: &str = "13912345681";
+    let state = MockState::default();
+    let mock = start_mock(state.clone()).await;
+    let mut app = TestApp::new().await;
+    app.config.sms_api_base_override = Some(format!("http://{mock}"));
+    let seed = query(
+        &app.db,
+        "SELECT api_key, api_secret FROM system_sms_channel WHERE id = 4 AND deleted = 0",
+        vec![],
+    )
+    .await;
+    state.ding_secrets.lock().unwrap().insert(
+        seed[0].try_get("", "api_key").unwrap(),
+        seed[0].try_get("", "api_secret").unwrap(),
+    );
+    let clean_codes = || {
+        let db = app.db.clone();
+        async move {
+            for table in ["system_sms_code", "system_sms_log"] {
+                execute(
+                    &db,
+                    &format!("DELETE FROM {table} WHERE mobile = ?"),
+                    vec![MOBILE.into()],
+                )
+                .await;
+            }
+        }
+    };
+    // 前缀不与其它用例重叠：同一测试二进制里的用例默认并行，清理按前缀匹配
+    let fixture = Fixture::new("tenantsms");
+    fixture.cleanup(&app.db).await;
+    clean_codes().await;
+    let tenant_a = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    let tenant_b = fixture.tenant(&app.db, "b", 0, "2099-01-01 00:00:00").await;
+    let (a, b) = (tenant_a.to_string(), tenant_b.to_string());
+    let mut users = Vec::new();
+    for (tenant_id, username) in [(tenant_a, "rustsmsta"), (tenant_b, "rustsmstb")] {
+        let id = fixture
+            .user(&app.db, tenant_id, username, "pass1234", 0)
+            .await;
+        execute(
+            &app.db,
+            "UPDATE system_users SET mobile = ? WHERE id = ?",
+            vec![MOBILE.into(), id.into()],
+        )
+        .await;
+        users.push(id);
+    }
+    let (user_a, user_b) = (users[0], users[1]);
+    let ip = random_ip();
+    let send = |tenant: &str, scene: i32| {
+        let (app, tenant, ip) = (&app, tenant.to_string(), ip.clone());
+        async move {
+            auth_post(
+                app,
+                &tenant,
+                &ip,
+                "/admin-api/system/auth/send-sms-code",
+                json!({"mobile": MOBILE, "scene": scene}),
+            )
+            .await
+        }
+    };
+    let sms_login = |tenant: &str, code: &str| {
+        let (app, tenant, ip) = (&app, tenant.to_string(), ip.clone());
+        let body = json!({"mobile": MOBILE, "code": code});
+        async move { auth_post(app, &tenant, &ip, "/admin-api/system/auth/sms-login", body).await }
+    };
+    let reset = |tenant: &str, code: &str| {
+        let (app, tenant, ip) = (&app, tenant.to_string(), ip.clone());
+        let body = json!({"mobile": MOBILE, "code": code, "password": "newpass99"});
+        async move {
+            auth_post(
+                app,
+                &tenant,
+                &ip,
+                "/admin-api/system/auth/reset-password",
+                body,
+            )
+            .await
+        }
+    };
+    let row = |id: i64| {
+        let db = app.db.clone();
+        async move {
+            let rows = query(
+                &db,
+                "SELECT tenant_id, used FROM system_sms_code WHERE id = ?",
+                vec![id.into()],
+            )
+            .await;
+            (
+                common::get_int(&rows[0], "tenant_id").unwrap(),
+                common::get_int(&rows[0], "used").unwrap(),
+            )
+        }
+    };
+    let not_found = json!({"code": 1_002_014_000, "data": null, "msg": "验证码不存在"});
+
+    // 租户 A 签发登录验证码：写入 A 的编号，渠道收到原值
+    assert_eq!(send(&a, 21).await["code"], 0);
+    let (login_id, login_code) = last_code(&app, MOBILE).await;
+    assert_eq!(row(login_id).await, (tenant_a, 0));
+    let delivered = || {
+        let state = state.clone();
+        async move {
+            for _ in 0..100 {
+                if state
+                    .captured()
+                    .iter()
+                    .any(|captured| captured.path == "/robot/send")
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("5 秒内渠道没有收到验证码短信");
+        }
+    };
+    delivered().await;
+    assert!(
+        state
+            .captured()
+            .iter()
+            .any(|captured| captured.body.contains(&format!("code={login_code}")))
+    );
+    // 租户 B（同一手机号也有管理员）用它登录：与不存在相同，且不占用 A 的错误次数、不认领
+    assert_eq!(sms_login(&b, &login_code).await, not_found);
+    assert_eq!(
+        redis_count(&app, &format!("sms_code_validate_count:{login_id}")).await,
+        None
+    );
+    assert_eq!(row(login_id).await, (tenant_a, 0));
+    // 同一手机号、场景的发送间隔跨租户计算：B 立即再发被拒
+    assert_eq!(send(&b, 21).await["code"], 1_002_014_005);
+    // A 照常使用
+    let body = sms_login(&a, &login_code).await;
+    assert_eq!(body["code"], 0, "{body}");
+    assert_eq!(body["data"]["userId"], user_a);
+    assert_eq!(row(login_id).await, (tenant_a, 1));
+
+    // 找回密码：A 签发，B 使用被拒且 B 的密码不变、验证码未消费；A 使用成功
+    assert_eq!(send(&a, 23).await["code"], 0);
+    let (reset_id, reset_code) = last_code(&app, MOBILE).await;
+    assert_eq!(reset(&b, &reset_code).await, not_found);
+    assert_eq!(row(reset_id).await, (tenant_a, 0));
+    assert_eq!(
+        login(&app, tenant_b, "rustsmstb", "pass1234").await["code"],
+        0
+    );
+    assert_eq!(
+        reset(&a, &reset_code).await,
+        json!({"code": 0, "data": true, "msg": ""})
+    );
+    assert_eq!(row(reset_id).await, (tenant_a, 1));
+    assert_eq!(
+        login(&app, tenant_a, "rustsmsta", "newpass99").await["code"],
+        0
+    );
+
+    // B 签发后成为该手机号、场景的最新一条：A 不能用 B 的验证码，B 可以
+    age_codes(&app, MOBILE, 2).await;
+    assert_eq!(send(&b, 21).await["code"], 0);
+    let (b_id, b_code) = last_code(&app, MOBILE).await;
+    assert_eq!(row(b_id).await, (tenant_b, 0));
+    assert_eq!(sms_login(&a, &b_code).await, not_found);
+    let body = sms_login(&b, &b_code).await;
+    assert_eq!(body["code"], 0, "{body}");
+    assert_eq!(body["data"]["userId"], user_b);
+
+    // 旧行：tenant_id 为 0（Java 与旧版 Rust 写入），在 A、B 都不通过，也不被认领
+    let now = yudao_framework::time::now();
+    let legacy = execute(
+        &app.db,
+        "INSERT INTO system_sms_code (mobile, code, create_ip, scene, today_index, used, create_time, update_time) \
+         VALUES (?, '135790', '127.0.0.1', 21, 4, 0, ?, ?)",
+        vec![MOBILE.into(), now.into(), now.into()],
+    )
+    .await
+    .last_insert_id();
+    let legacy = i64::try_from(legacy).unwrap();
+    assert_eq!(row(legacy).await, (0, 0));
+    for tenant in [&a, &b] {
+        assert_eq!(sms_login(tenant, "135790").await, not_found);
+    }
+    assert_eq!(row(legacy).await, (0, 0));
+
+    // 每日条数按手机号跨租户计算；IP 当日额度累计两个租户的发送（A 两次、B 一次）
+    let today = yudao_framework::time::now().format("%Y%m%d").to_string();
+    assert_eq!(
+        redis_count(&app, &format!("sms_code_send_ip_count:{today}:{ip}")).await,
+        Some(3)
+    );
+    execute(
+        &app.db,
+        "UPDATE system_sms_code SET today_index = 10 WHERE id = ?",
+        vec![legacy.into()],
+    )
+    .await;
+    age_codes(&app, MOBILE, 2).await;
+    assert_eq!(send(&a, 23).await["code"], 1_002_014_004);
+    assert_eq!(send(&b, 23).await["code"], 1_002_014_004);
+
+    clean_codes().await;
+    fixture.cleanup(&app.db).await;
 }

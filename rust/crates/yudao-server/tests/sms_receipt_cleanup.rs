@@ -1,7 +1,8 @@
 //! 短信回调写库成功后清理暂存失败时，同一批的其余回执照常写入、回调成功，暂存保留到过期。
 //!
 //! 用 `ACL SETUSER default -eval -evalsha` 让专用测试 Redis 拒绝比较删除脚本（`GET`、`SETEX` 仍可用），
-//! 结束时恢复；`CLIENT PAUSE .. WRITE` 让回执侧暂存的 `SETEX` 停住，期间回写流水号，使暂存后的重查命中。
+//! 结束时恢复（中途 panic 时由 [`RedisFaultGuard`] 析构恢复）；`CLIENT PAUSE .. WRITE` 让回执侧暂存的 `SETEX`
+//! 停住，期间回写流水号，使暂存后的重查命中。
 //! 单独一个测试二进制，避免与其它用例同时改动 Redis 权限与暂停状态。
 
 mod common;
@@ -77,6 +78,41 @@ async fn acl_scripts(admin: &mut yudao_framework::redis::RedisConnection, rule: 
         .unwrap();
 }
 
+/// 析构时恢复专用 Redis：解除 `CLIENT PAUSE`、重新允许 `EVAL`/`EVALSHA`。断言或请求中途 panic 时同样执行，
+/// 不把故障状态留给后续用例。析构里不能 `await`，用同步连接；两条命令都可重复执行。
+struct RedisFaultGuard;
+
+impl Drop for RedisFaultGuard {
+    fn drop(&mut self) {
+        let restore = || -> redis::RedisResult<()> {
+            let url = std::env::var(common::REDIS_URL_ENV).unwrap_or_default();
+            let mut conn = redis::Client::open(url.as_str())?.get_connection()?;
+            redis::cmd("CLIENT").arg("UNPAUSE").query::<()>(&mut conn)?;
+            redis::cmd("ACL")
+                .arg("SETUSER")
+                .arg("default")
+                .arg("+eval")
+                .arg("+evalsha")
+                .query::<()>(&mut conn)
+        };
+        if let Err(error) = restore() {
+            eprintln!(
+                "恢复测试 Redis 的脚本权限与暂停状态失败：{:?}",
+                error.kind()
+            );
+        }
+    }
+}
+
+/// 键的剩余毫秒数（`PTTL`）：-2 不存在，-1 没有过期时间。
+async fn pttl(admin: &mut yudao_framework::redis::RedisConnection, key: &str) -> i64 {
+    redis::cmd("PTTL")
+        .arg(key)
+        .query_async(admin)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 #[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用库与 Redis"]
 async fn receipt_batch_continues_when_cleanup_after_apply_fails() {
@@ -118,7 +154,12 @@ async fn receipt_batch_continues_when_cleanup_after_apply_fails() {
         receipt(last, "3", "third"),
     ])
     .to_string();
+    let mut before = Vec::new();
+    for n in ["2", "3"] {
+        before.push(pttl(&mut admin, &key(n)).await);
+    }
 
+    let guard = RedisFaultGuard;
     acl_scripts(&mut admin, &["-eval", "-evalsha"]).await;
     let probe: redis::RedisResult<i64> = redis::cmd("EVAL")
         .arg("return 1")
@@ -166,6 +207,7 @@ async fn receipt_batch_continues_when_cleanup_after_apply_fails() {
         seen
     });
     acl_scripts(&mut admin, &["+eval", "+evalsha"]).await;
+    drop(guard);
 
     let mut kept = Vec::new();
     for n in ["1", "2", "3"] {
@@ -174,12 +216,7 @@ async fn receipt_batch_continues_when_cleanup_after_apply_fails() {
             .query_async(&mut admin)
             .await
             .unwrap();
-        let ttl: i64 = redis::cmd("TTL")
-            .arg(key(n))
-            .query_async(&mut admin)
-            .await
-            .unwrap();
-        kept.push((value, ttl));
+        kept.push((value, pttl(&mut admin, &key(n)).await));
     }
     let receives = [
         receive_of(&app, early).await,
@@ -225,10 +262,19 @@ async fn receipt_batch_continues_when_cleanup_after_apply_fails() {
     );
     assert_eq!(kept[1].0.as_deref(), Some("older-2"));
     assert_eq!(kept[2].0.as_deref(), Some("older-3"));
+    // 第 1 条是本批回执新写的暂存（10 分钟）；2、3 是回调前已有的暂存：清理失败后仍在，剩余时间不超过回调前
+    // 取到的值，即没有被重写或续期，按原有效期过期
     assert!(
-        kept.iter().all(|(_, ttl)| (1..=600).contains(ttl)),
-        "暂存保留并按原 TTL 过期：{kept:?}"
+        (1..=600_000).contains(&kept[0].1),
+        "本批新写的暂存保留到过期：{kept:?}"
     );
+    for (index, before) in before.iter().enumerate() {
+        let after = kept[index + 1].1;
+        assert!(
+            after > 0 && after <= *before,
+            "已有暂存保留且未续期：回调前 {before} 毫秒，回调后 {after} 毫秒"
+        );
+    }
     assert_eq!(again, json!({"code": 0, "data": true, "msg": ""}));
     assert_eq!(cleared, 0, "Redis 恢复后按快照清理暂存");
 }
