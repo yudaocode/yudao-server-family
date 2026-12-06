@@ -1,0 +1,14 @@
+本目录的数据文件与查询算法来源：
+
+  - area.csv、ip2region.xdb：原样取自 Java 基线 yudao-boot-mini 9be291b8 的
+    yudao-framework/yudao-spring-boot-starter-biz-ip/src/main/resources，未做任何修改（MIT 许可）。
+    ip2region.xdb 是 ip2region v2 XDB 格式的精简版，区域字段为 area.csv 的地区编号，
+    数据基于 https://gitee.com/zhijiantianya/ip2region 。
+  - Go 代码里 XDB 的 IP 校验与二分查找移植自 ip2region 2.7.0 的 Java 绑定
+    org.lionsoul.ip2region.xdb.Searcher（checkIP、search）。
+
+ip2region 以 Apache License, Version 2.0 授权：http://www.apache.org/licenses/LICENSE-2.0
+Copyright 2022 The Ip2Region Authors. All rights reserved.
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.

@@ -18,6 +18,7 @@ import (
 	captchaapi "yudao-server-family/go/internal/system/captcha"
 	"yudao-server-family/go/internal/system/dept"
 	"yudao-server-family/go/internal/system/dict"
+	"yudao-server-family/go/internal/system/ip"
 	"yudao-server-family/go/internal/system/logger/loginlog"
 	"yudao-server-family/go/internal/system/logger/operatelog"
 	"yudao-server-family/go/internal/system/model"
@@ -83,6 +84,7 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 			operatelog.NewHandler(operateLogs),
 			notice.NewHandler(notice.NewService(gdb), infra.WebSocketSender, infra.SseSender),
 			notify.NewHandler(notify.NewService(gdb)),
+			ip.NewHandler(),
 		},
 	}
 }
