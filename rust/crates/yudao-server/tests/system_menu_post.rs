@@ -344,6 +344,12 @@ async fn menu_maintenance_matches_java() {
         .get(&app, "/admin-api/system/menu/list?name=rust-it-mp&status=1")
         .await;
     assert_eq!(ids(&ours(ok(&list), "rust-it-mp")), [off]);
+    // 名称过滤的负样本：整个返回列表只有名称含「rust-it-mp-p」的两条，其余测试菜单与种子菜单都不在
+    let list = admin
+        .get(&app, "/admin-api/system/menu/list?name=rust-it-mp-p")
+        .await;
+    let all: Vec<&Json> = ok(&list).as_array().unwrap().iter().collect();
+    assert_eq!(ids(&all), [sibling, page]);
     for uri in [
         "/admin-api/system/menu/simple-list",
         "/admin-api/system/menu/list-all-simple",
@@ -427,19 +433,29 @@ async fn menu_maintenance_matches_java() {
         .get(&app, &format!("/admin-api/system/menu/get?id={button}"))
         .await;
     assert!(ok(&got).is_null(), "{got}");
-    let role_menus = |tenant_id: i64| {
+    let role_menus = |menu: i64, tenant_id: i64| {
         count(
             &app.db,
             "SELECT COUNT(*) FROM system_role_menu WHERE menu_id = ? AND tenant_id = ? AND deleted = 0",
-            vec![button.into(), tenant_id.into()],
+            vec![menu.into(), tenant_id.into()],
         )
     };
     assert_eq!(
-        (role_menus(tenant).await, role_menus(tenant_p).await),
+        (
+            role_menus(button, tenant).await,
+            role_menus(button, tenant_p).await
+        ),
         (0, 1)
     );
 
-    // 批量删除：逐个查子菜单（同批的子菜单尚未删除），失败整体不删；不校验存在
+    // 批量删除：逐个查子菜单（同批的子菜单尚未删除），失败整体不删；不校验存在。两个目标菜单在两个租户
+    // 都授给了角色：成功删除后只清掉当前租户的授权（Java 逐个 processMenuDeleted）
+    for menu in [off, off_button] {
+        fixture.role_menu(&app.db, tenant, own_role, menu).await;
+        fixture
+            .role_menu(&app.db, tenant_p, viewer_role, menu)
+            .await;
+    }
     let body = admin
         .delete(
             &app,
@@ -455,6 +471,16 @@ async fn menu_maintenance_matches_java() {
         )
     };
     assert_eq!(alive().await, 2);
+    for menu in [off, off_button] {
+        assert_eq!(
+            (
+                role_menus(menu, tenant).await,
+                role_menus(menu, tenant_p).await
+            ),
+            (1, 1),
+            "失败时授权不动"
+        );
+    }
     let body = admin
         .delete(
             &app,
@@ -470,6 +496,16 @@ async fn menu_maintenance_matches_java() {
         .await;
     assert_eq!(ok(&body), &json!(true));
     assert_eq!(alive().await, 0);
+    for menu in [off, off_button] {
+        assert_eq!(
+            (
+                role_menus(menu, tenant).await,
+                role_menus(menu, tenant_p).await
+            ),
+            (0, 1),
+            "只清当前租户的授权"
+        );
+    }
 
     cleanup_menus(&app.db).await;
     fixture.cleanup(&app.db).await;
@@ -559,6 +595,12 @@ async fn post_maintenance_matches_java() {
     assert_error(&body, 1_002_005_002, "已经存在该名字的岗位");
     let body = update(
         "a",
+        json!({"name": "rust-it-pm-y", "code": "rust_it_pm_b", "sort": 1}),
+    )
+    .await;
+    assert_error(&body, 1_002_005_003, "已经存在该标识的岗位");
+    let body = update(
+        "a",
         json!({"name": "rust-it-pm-x", "code": "rust_it_pm_x", "sort": 9}),
     )
     .await;
@@ -635,6 +677,9 @@ async fn post_maintenance_matches_java() {
         (vec![p3, p2, p1], json!(3))
     );
     assert_eq!(page("a", "code=it_pm_b").await, (vec![p2], json!(1)));
+    // 名称过滤的负样本：本租户另两条岗位名称不含过滤值，服务端总数只计命中的一条
+    assert_eq!(page("a", "name=pm-a").await, (vec![p1], json!(1)));
+    assert_eq!(page("a", "name=pm-c").await, (vec![p3], json!(1)));
     assert_eq!(
         page("a", "name=rust-it-pm&status=1").await,
         (vec![p2], json!(1))
