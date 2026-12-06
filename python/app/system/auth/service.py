@@ -1,0 +1,253 @@
+"""管理端认证，对应 Java AdminAuthServiceImpl 与 AuthController#getPermissionInfo。
+
+登录流程不在事务里：每一步的登录日志立即落库，后续失败也保留（与 Java 一致）。
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from sqlalchemy import RowMapping
+
+from app.framework.captcha.engine import CaptchaEngine
+from app.framework.exception import NOT_IMPLEMENTED, ServiceException, invalid_param
+from app.framework.security import USER_TYPE_ADMIN
+from app.framework.tenant import TenantScope
+from app.system.auth.schemas import AuthLoginReqVO, AuthLoginRespVO, AuthPermissionInfoRespVO, MenuVO, UserVO
+from app.system.error_code import (
+    AUTH_LOGIN_BAD_CREDENTIALS,
+    AUTH_LOGIN_CAPTCHA_CODE_ERROR,
+    AUTH_LOGIN_USER_DISABLED,
+    LOGIN_LOG_TYPE_LOGOUT,
+    LOGIN_LOG_TYPE_USERNAME,
+    LOGIN_RESULT_BAD_CREDENTIALS,
+    LOGIN_RESULT_CAPTCHA_CODE_ERROR,
+    LOGIN_RESULT_SUCCESS,
+    LOGIN_RESULT_USER_DISABLED,
+    MENU_ID_ROOT,
+    MENU_TYPE_BUTTON,
+    OAUTH2_CLIENT_ID_DEFAULT,
+    STATUS_DISABLE,
+)
+from app.system.logger.login_log import LoginLogCreateReq, LoginLogService
+from app.system.oauth2.token_service import AccessToken, OAuth2TokenService
+from app.system.permission.service import PermissionService, enable_roles, filter_disable_menus
+from app.system.user.service import AdminUserService
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class Client:
+    """请求方信息，写登录日志用。operator 为请求携带的有效令牌对应的用户（审计字段 creator、updater），匿名为 None。"""
+
+    ip: str
+    user_agent: str
+    operator: int | None
+
+
+class AdminAuthService:
+    def __init__(
+        self,
+        users: AdminUserService,
+        tokens: OAuth2TokenService,
+        login_logs: LoginLogService,
+        permissions: PermissionService,
+        captcha: CaptchaEngine,
+        captcha_enable: bool,
+    ) -> None:
+        self._users = users
+        self._tokens = tokens
+        self._login_logs = login_logs
+        self._permissions = permissions
+        self._captcha = captcha
+        self._captcha_enable = captcha_enable
+
+    async def _create_login_log(
+        self,
+        scope: TenantScope,
+        client: Client,
+        user_id: int | None,
+        user_type: int,
+        username: str,
+        log_type: int,
+        result: int,
+    ) -> None:
+        await self._login_logs.create_login_log(
+            scope,
+            LoginLogCreateReq(
+                log_type=log_type,
+                user_id=user_id,
+                user_type=user_type,
+                username=username,
+                result=result,
+                user_ip=client.ip,
+                user_agent=client.user_agent,
+                operator=client.operator,
+            ),
+        )
+        if user_id is not None and result == LOGIN_RESULT_SUCCESS and log_type != LOGIN_LOG_TYPE_LOGOUT:
+            await self._users.update_user_login(scope, user_id, client.ip, client.operator)
+
+    async def login(self, scope: TenantScope, client: Client, req: AuthLoginReqVO) -> AuthLoginRespVO:
+        """AdminAuthServiceImpl#login：验证码 → 账号密码 → 状态 → 记录日志并创建令牌。"""
+        username = req.username or ""
+        await self._validate_captcha(scope, client, req, username)
+        user = await self._authenticate(scope, client, username, req.password or "")
+        if req.social_type is not None:
+            # 登录时绑定社交用户：社交登录不在本阶段范围（python/AGENTS.md「与 Java 的差异」）
+            raise ServiceException.of(NOT_IMPLEMENTED)
+        return await self._create_token_after_login_success(scope, client, user, username, LOGIN_LOG_TYPE_USERNAME)
+
+    async def _validate_captcha(self, scope: TenantScope, client: Client, req: AuthLoginReqVO, username: str) -> None:
+        """开启验证码时先按 CodeEnableGroup 校验非空，再做二次校验；不通过时记 CAPTCHA_CODE_ERROR 日志。"""
+        if not self._captcha_enable:
+            return
+        if not req.captcha_verification:
+            raise invalid_param("验证码不能为空")
+        message = await self._captcha.verification(req.captcha_verification)
+        if message is None:
+            return
+        await self._create_login_log(
+            scope, client, None, USER_TYPE_ADMIN, username, LOGIN_LOG_TYPE_USERNAME, LOGIN_RESULT_CAPTCHA_CODE_ERROR
+        )
+        raise ServiceException.of(AUTH_LOGIN_CAPTCHA_CODE_ERROR, message)
+
+    async def _authenticate(self, scope: TenantScope, client: Client, username: str, password: str) -> RowMapping:
+        user = await self._users.get_user_by_username(scope, username)
+        if user is None:
+            await self._create_login_log(
+                scope, client, None, USER_TYPE_ADMIN, username, LOGIN_LOG_TYPE_USERNAME, LOGIN_RESULT_BAD_CREDENTIALS
+            )
+            raise ServiceException.of(AUTH_LOGIN_BAD_CREDENTIALS)
+        if not await self._users.is_password_match(password, user["password"]):
+            await self._create_login_log(
+                scope,
+                client,
+                user["id"],
+                USER_TYPE_ADMIN,
+                username,
+                LOGIN_LOG_TYPE_USERNAME,
+                LOGIN_RESULT_BAD_CREDENTIALS,
+            )
+            raise ServiceException.of(AUTH_LOGIN_BAD_CREDENTIALS)
+        await self._validate_user_status(scope, client, user, username, LOGIN_LOG_TYPE_USERNAME)
+        return user
+
+    async def _validate_user_status(
+        self, scope: TenantScope, client: Client, user: RowMapping, username: str, log_type: int
+    ) -> None:
+        if user["status"] != STATUS_DISABLE:
+            return
+        await self._create_login_log(
+            scope, client, user["id"], USER_TYPE_ADMIN, username, log_type, LOGIN_RESULT_USER_DISABLED
+        )
+        raise ServiceException.of(AUTH_LOGIN_USER_DISABLED)
+
+    async def _create_token_after_login_success(
+        self, scope: TenantScope, client: Client, user: RowMapping, username: str, log_type: int
+    ) -> AuthLoginRespVO:
+        await self._validate_user_status(scope, client, user, username, log_type)
+        await self._create_login_log(
+            scope, client, user["id"], USER_TYPE_ADMIN, username, log_type, LOGIN_RESULT_SUCCESS
+        )
+        created = await self._tokens.create_access_token(
+            scope, user["id"], USER_TYPE_ADMIN, OAUTH2_CLIENT_ID_DEFAULT, client.operator
+        )
+        return _login_resp(created)
+
+    async def refresh_token(self, scope: TenantScope, client: Client, refresh_token: str) -> AuthLoginRespVO:
+        """AdminAuthServiceImpl#refreshToken；请求带有效访问令牌时，新令牌的审计字段记该用户。"""
+        created = await self._tokens.refresh_access_token(
+            scope, refresh_token, OAUTH2_CLIENT_ID_DEFAULT, client.operator
+        )
+        return _login_resp(created)
+
+    async def logout(self, scope: TenantScope, client: Client, access_token: str) -> None:
+        """AdminAuthServiceImpl#logout：令牌不存在时什么都不做；删除成功后记录登出日志。"""
+        removed = await self._tokens.remove_access_token(scope, access_token)
+        if removed is None:
+            return
+        username = ""
+        if removed.user_type == USER_TYPE_ADMIN:
+            user = await self._users.get_user(scope, removed.user_id)
+            if user is not None:
+                username = user["username"]
+        await self._create_login_log(
+            scope, client, removed.user_id, removed.user_type, username, LOGIN_LOG_TYPE_LOGOUT, LOGIN_RESULT_SUCCESS
+        )
+
+    async def get_permission_info(self, scope: TenantScope, user_id: int) -> AuthPermissionInfoRespVO | None:
+        """AuthController#getPermissionInfo（@DataPermission(enable = false)）。用户不存在时返回 None。"""
+        user = await self._users.get_user(scope, user_id)
+        if user is None:
+            return None
+        user_vo = UserVO(
+            id=user["id"],
+            nickname=user["nickname"],
+            avatar=user["avatar"],
+            dept_id=user["dept_id"],
+            username=user["username"],
+            email=user["email"],
+        )
+        role_ids = await self._permissions.get_user_role_id_list_by_user_id(scope, user_id)
+        if not role_ids:
+            return AuthPermissionInfoRespVO(user=user_vo, roles=[], permissions=[], menus=[])
+        roles = enable_roles(await self._permissions.get_role_list(scope, role_ids))
+        menu_ids = await self._permissions.get_role_menu_list_by_role_id(scope, roles)
+        menus = filter_disable_menus(await self._permissions.get_menu_list(menu_ids))
+        return AuthPermissionInfoRespVO(
+            user=user_vo,
+            roles=_distinct(item["code"] for item in roles),
+            permissions=_distinct(item["permission"] for item in menus),
+            menus=build_menu_tree(menus),
+        )
+
+
+def _login_resp(created: AccessToken) -> AuthLoginRespVO:
+    return AuthLoginRespVO(
+        user_id=created.user_id,
+        access_token=created.access_token,
+        refresh_token=created.refresh_token,
+        expires_time=created.expires_time,
+    )
+
+
+def _distinct(values: object) -> list[str]:
+    """Java convertSet（HashSet，无序）：这里按首次出现顺序去重。"""
+    return list(dict.fromkeys(values))  # type: ignore[call-overload]
+
+
+def build_menu_tree(menus: Sequence[RowMapping]) -> list[MenuVO]:
+    """AuthConvert#buildMenuTree：去掉按钮，按 sort 稳定排序，挂到父节点下；找不到父节点的丢弃。"""
+    items = sorted((item for item in menus if item["type"] != MENU_TYPE_BUTTON), key=lambda item: item["sort"])
+    ids = {item["id"] for item in items}
+    for item in items:
+        if item["parent_id"] != MENU_ID_ROOT and item["parent_id"] not in ids:
+            logger.info("[buildRouterTree] 找不到父资源", extra={"id": item["id"], "parentId": item["parent_id"]})
+
+    def children_of(parent: int, depth: int) -> list[MenuVO] | None:
+        result: list[MenuVO] = []
+        for item in items:
+            if item["parent_id"] != parent or item["id"] == parent:
+                continue
+            result.append(
+                MenuVO(
+                    id=item["id"],
+                    parent_id=item["parent_id"],
+                    name=item["name"],
+                    path=item["path"],
+                    component=item["component"],
+                    component_name=item["component_name"],
+                    icon=item["icon"],
+                    visible=bool(item["visible"]),
+                    keep_alive=bool(item["keep_alive"]),
+                    always_show=bool(item["always_show"]),
+                    children=children_of(item["id"], depth + 1) if depth < len(items) else None,
+                )
+            )
+        return result or None
+
+    return children_of(MENU_ID_ROOT, 0) or []

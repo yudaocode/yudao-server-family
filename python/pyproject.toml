@@ -1,0 +1,74 @@
+[project]
+name = "yudao-server-python"
+version = "0.1.0"
+description = "芋道 System + Infra 的 Python 实现（FastAPI + SQLAlchemy asyncio）"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "pydantic>=2.9",
+    "uvicorn>=0.32",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncmy>=0.2.10",
+    "redis>=5.2",
+    "bcrypt>=4.2",
+    "pillow>=11.0",
+    "cryptography>=44.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "httpx>=0.28",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "import-linter>=2.1",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["uv.lock"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.12"
+packages = ["app"]
+strict = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["asyncmy.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--strict-markers"
+markers = [
+    "integration: 连接本轮专用 MySQL 与 Redis 的真库集成测试（需 YUDAO_TEST_DATABASE_URL、YUDAO_TEST_REDIS_URL）",
+    "postgresql: 连接本轮专用 PostgreSQL 的集成测试（尚未实现）",
+]
+
+[tool.importlinter]
+root_package = "app"
+
+# python/AGENTS.md 第 3 节的依赖方向。app.infra 建立时补上「infra 只依赖 framework」与「system 只经 app.infra.api」。
+[[tool.importlinter.contracts]]
+name = "framework 不依赖业务模块与装配"
+type = "forbidden"
+source_modules = ["app.framework"]
+forbidden_modules = ["app.system", "app.main", "app.config"]
+
+[[tool.importlinter.contracts]]
+name = "system 不依赖装配入口"
+type = "forbidden"
+source_modules = ["app.system"]
+forbidden_modules = ["app.main", "app.config"]

@@ -1,0 +1,77 @@
+"""路由登记：每条路由显式标出是否免登录、是否忽略租户与权限码（`Access`），并记录忽略租户的路径。
+
+GET 路由同时登记 HEAD（Spring 的 GET 映射接受 HEAD），同一处理器、同样的租户规则与权限码；但 @PermitAll 只按映射
+登记的方法放行，所以 HEAD 仍要求登录。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from fastapi import APIRouter, Depends
+from starlette.responses import Response
+
+from app.framework.web.security import Access, Guard, ant_match
+
+Endpoint = Callable[..., Awaitable[Response]]
+
+
+class RouteGroup:
+    """包装 `/admin-api` 路由组。"""
+
+    def __init__(self, prefix: str = "/admin-api") -> None:
+        self.prefix = prefix
+        self.router = APIRouter(prefix=prefix)
+        self.tenant_ignore_paths: list[str] = []
+
+    def route(
+        self,
+        method: str,
+        path: str,
+        access: Access,
+        *,
+        summary: str | None = None,
+    ) -> Callable[[Endpoint], Endpoint]:
+        def register(endpoint: Endpoint) -> Endpoint:
+            self._add(method, path, access, endpoint, summary, include_in_schema=True)
+            if method == "GET":
+                head = Access(permit_all=False, tenant_ignore=access.tenant_ignore, permissions=access.permissions)
+                self._add("HEAD", path, head, endpoint, summary, include_in_schema=False)
+            if access.tenant_ignore:
+                self.tenant_ignore_paths.append(self.prefix + path)
+            return endpoint
+
+        return register
+
+    def _add(
+        self,
+        method: str,
+        path: str,
+        access: Access,
+        endpoint: Endpoint,
+        summary: str | None,
+        *,
+        include_in_schema: bool,
+    ) -> None:
+        extra: dict[str, Any] = {}
+        if access.permissions:
+            extra["x-permissions"] = list(access.permissions)
+        if access.permit_all:
+            extra["x-permit-all"] = True
+        if access.tenant_ignore:
+            extra["x-tenant-ignore"] = True
+        self.router.add_api_route(
+            path,
+            endpoint,
+            methods=[method],
+            dependencies=[Depends(Guard(access))],
+            summary=summary,
+            include_in_schema=include_in_schema,
+            openapi_extra=extra or None,
+            name=f"{endpoint.__module__}.{endpoint.__name__}:{method}",
+        )
+
+    def is_tenant_ignore_path(self, path: str) -> bool:
+        """TenantSecurityWebFilter#isIgnoreUrl：@TenantIgnore 路由的路径按 AntPathMatcher 匹配请求路径（不分方法）。"""
+        return any(ant_match(pattern, path) for pattern in self.tenant_ignore_paths)

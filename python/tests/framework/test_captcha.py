@@ -1,0 +1,169 @@
+"""验证码：AES 与 PointVO 解析、三种模式的获取与判定、一次性消费（存储用内存实现；真实 Redis 见集成测试）。"""
+
+import asyncio
+import base64
+import io
+import json
+
+import pytest
+from PIL import Image
+
+from app.framework.captcha.codec import (
+    CaptchaCodecError,
+    Point,
+    decrypt,
+    encrypt,
+    generate_key,
+    java_double_int,
+    parse_point,
+    parse_points,
+)
+from app.framework.captcha.engine import (
+    KEY_PREFIX,
+    SECOND_KEY_PREFIX,
+    CaptchaEngine,
+    CaptchaType,
+    Generated,
+    RepError,
+)
+
+
+class MemoryStore:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+        self.ttls: dict[str, int] = {}
+
+    async def set(self, key: str, value: str, ttl_seconds: int) -> None:
+        self.values[key] = value
+        self.ttls[key] = ttl_seconds
+
+    async def take(self, key: str) -> str | None:
+        await asyncio.sleep(0)
+        return self.values.pop(key, None)
+
+    async def delete(self, key: str) -> bool:
+        await asyncio.sleep(0)
+        return self.values.pop(key, None) is not None
+
+
+def test_aes_matches_java_vector_and_errors() -> None:
+    # Java AESUtil.aesEncrypt("{\"x\":1,\"y\":5}", "0123456789abcdef") 等价于 openssl aes-128-ecb + PKCS#7
+    key = "0123456789abcdef"
+    encrypted = encrypt('{"x":1,"y":5}', key)
+    assert decrypt(encrypted, key) == '{"x":1,"y":5}'
+    assert len(base64.b64decode(encrypted)) == 16
+    assert encrypt("abc", " ") == "abc"
+    assert decrypt("", key) is None
+    with pytest.raises(CaptchaCodecError, match="Illegal base64"):
+        decrypt("@@@", key)
+    with pytest.raises(CaptchaCodecError, match="multiple of 16"):
+        decrypt(base64.b64encode(b"short").decode(), key)
+    with pytest.raises(CaptchaCodecError, match="Invalid AES key length"):
+        encrypt("abc", "short")
+    assert len(generate_key()) == 16
+
+
+def test_point_parsing_follows_aj() -> None:
+    assert parse_point('{"secretKey":"k","x":12.9,"y":5}') == Point("k", 12, 5)
+    assert parse_point('{"x":"1e10","y":-2147483649}') == Point("", 2147483647, -2147483648)
+    assert parse_point('{"x":"abc","y":5}') is None
+    assert parse_point('{"x"}') is None
+    assert parse_points('[{"x":1,"y":2},{"x":3,"y":4}]') == [Point("", 1, 2), Point("", 3, 4)]
+    assert java_double_int(" 3.7d ") == 3
+    assert java_double_int("NaN") == 0
+    assert java_double_int("-Infinity") == -2147483648
+
+
+def compact(value: object) -> str:
+    """前端提交的紧凑 JSON（AJ PointVO#parse 按 `,`、`:` 手写拆分，不认带空格的键）。"""
+    return json.dumps(value, separators=(",", ":"))
+
+
+def decode_image(data: str) -> Image.Image:
+    return Image.open(io.BytesIO(base64.b64decode(data)))
+
+
+async def test_block_puzzle_success_replay_and_ticket() -> None:
+    store = MemoryStore()
+    engine = CaptchaEngine(CaptchaType.BLOCK_PUZZLE, "芋道源码", store)
+    generated = await engine.get()
+    assert isinstance(generated, Generated)
+    assert decode_image(generated.original_image_base64).size == (310, 155)
+    assert generated.jigsaw_image_base64 is not None and generated.word_list is None
+    stored = json.loads(store.values[KEY_PREFIX + generated.token])
+    assert store.ttls[KEY_PREFIX + generated.token] == 120
+    assert 200 <= stored["x"] < 310 and stored["y"] == 5 and stored["secretKey"] == generated.secret_key
+    plain = compact({"x": stored["x"] + 4.9, "y": 5})
+    assert await engine.check(generated.token, encrypt(plain, generated.secret_key)) is None
+    # 一级挑战已消费
+    rep = await engine.check(generated.token, encrypt(plain, generated.secret_key))
+    assert rep == RepError("6110", "验证码已失效，请重新获取")
+    ticket = encrypt(generated.token + "---" + plain, generated.secret_key)
+    assert store.values[SECOND_KEY_PREFIX + ticket] == generated.token
+    assert store.ttls[SECOND_KEY_PREFIX + ticket] == 180
+    assert await engine.verification(ticket) is None
+    assert await engine.verification(ticket) == "验证码已失效，请重新获取"
+    assert await engine.verification(" ") == "captchaVerification不能为空"
+
+
+async def test_block_puzzle_rejects_offset_foreign_token_and_bad_cipher() -> None:
+    store = MemoryStore()
+    engine = CaptchaEngine(CaptchaType.BLOCK_PUZZLE, "", store)
+    generated = await engine.get()
+    assert isinstance(generated, Generated)
+    x = json.loads(store.values[KEY_PREFIX + generated.token])["x"]
+    rep = await engine.check(generated.token, encrypt(compact({"x": x + 6, "y": 5}), generated.secret_key))
+    assert rep == RepError("6111", "验证失败")
+    assert await engine.check("second-" + "a" * 24, "x") == RepError("6110", "验证码已失效，请重新获取")
+    assert await engine.check("null", None) == RepError("6110", "验证码已失效，请重新获取")
+    generated = await engine.get()
+    assert isinstance(generated, Generated)
+    rep = await engine.check(generated.token, "@@@")
+    assert rep is not None and rep.code == "0001"
+
+
+async def test_concurrent_checks_issue_one_ticket() -> None:
+    store = MemoryStore()
+    engine = CaptchaEngine(CaptchaType.BLOCK_PUZZLE, "芋道源码", store)
+    generated = await engine.get()
+    assert isinstance(generated, Generated)
+    x = json.loads(store.values[KEY_PREFIX + generated.token])["x"]
+    pointer = encrypt(compact({"x": x, "y": 5}), generated.secret_key)
+    results = await asyncio.gather(*(engine.check(generated.token, pointer) for _ in range(8)))
+    assert results.count(None) == 1
+    assert sum(1 for item in results if item is not None and item.code == "6110") == 7
+
+
+async def test_click_word_three_points_in_order() -> None:
+    store = MemoryStore()
+    engine = CaptchaEngine(CaptchaType.CLICK_WORD, "芋道源码", store)
+    generated = await engine.get()
+    assert isinstance(generated, Generated)
+    assert generated.word_list is not None and len(generated.word_list) == 3
+    assert generated.jigsaw_image_base64 is None
+    points = json.loads(store.values[KEY_PREFIX + generated.token])
+    assert len(points) == 3 and [p["x"] for p in points] == sorted(p["x"] for p in points)
+    answer = compact([{"x": p["x"] + 10, "y": p["y"] - 10} for p in points])
+    assert await engine.check(generated.token, encrypt(answer, generated.secret_key)) is None
+    generated = await engine.get()
+    assert isinstance(generated, Generated)
+    points = json.loads(store.values[KEY_PREFIX + generated.token])
+    two = compact([{"x": p["x"], "y": p["y"]} for p in points[:2]])
+    assert await engine.check(generated.token, encrypt(two, generated.secret_key)) == RepError("6111", "验证失败")
+
+
+async def test_picture_word_case_insensitive() -> None:
+    store = MemoryStore()
+    engine = CaptchaEngine(CaptchaType.PICTURE_WORD, "芋道源码", store)
+    generated = await engine.get()
+    assert isinstance(generated, Generated)
+    assert decode_image(generated.original_image_base64).size == (120, 40)
+    code, _, key = store.values[KEY_PREFIX + generated.token].partition(",")
+    assert len(code) == 4 and key == generated.secret_key
+    assert await engine.check(generated.token, code.lower()) is None
+    ticket = encrypt(generated.token + "---" + code.lower(), key)
+    assert store.values[SECOND_KEY_PREFIX + ticket] == generated.token
+    generated = await engine.get()
+    assert isinstance(generated, Generated)
+    assert await engine.check(generated.token, "0000") == RepError("6111", "验证失败")
+    assert await engine.check(generated.token, "0000") == RepError("6110", "验证码已失效，请重新获取")

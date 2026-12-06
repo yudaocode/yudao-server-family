@@ -1,0 +1,238 @@
+"""登录纵切的真库集成：真实 MySQL 与 Redis，经 ASGI 进程内调用路由。
+
+覆盖：滑块验证码 → 登录 → 权限信息 → 刷新 → 登出；两租户互不可见；刷新令牌过期与用户停用；票据并发只用一次；
+提交后 Redis 写入失败不影响结果；签发事务被取消时整体回滚。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+from typing import Any
+
+import pytest
+
+from app.framework.captcha.codec import encrypt
+from app.system.oauth2 import token_repository
+
+from .conftest import Env
+
+pytestmark = pytest.mark.integration
+
+LOGIN = "/admin-api/system/auth/login"
+INFO = "/admin-api/system/auth/get-permission-info"
+REFRESH = "/admin-api/system/auth/refresh-token"
+LOGOUT = "/admin-api/system/auth/logout"
+UNAUTHORIZED = {"code": 401, "data": None, "msg": "账号未登录"}
+
+
+async def solve(env: Env) -> str:
+    """按前端方式完成滑块：正确坐标从本轮专用 Redis 读取。"""
+    body = (await env.client.post("/admin-api/system/captcha/get", json={"captchaType": "blockPuzzle"})).json()
+    assert body["repCode"] == "0000", body
+    token, key = body["repData"]["token"], body["repData"]["secretKey"]
+    point = json.loads(await env.resources.redis.get("RUNNING:CAPTCHA:" + token))
+    plain = json.dumps({"x": point["x"] + 0.75, "y": 5}, separators=(",", ":"))
+    checked = (
+        await env.client.post(
+            "/admin-api/system/captcha/check",
+            json={"captchaType": "blockPuzzle", "token": token, "pointJson": encrypt(plain, key)},
+        )
+    ).json()
+    assert checked["repCode"] == "0000", checked
+    return encrypt(token + "---" + plain, key)
+
+
+async def login(env: Env, tenant_id: int, username: str, password: str) -> dict[str, Any]:
+    body: dict[str, Any] = {"username": username, "password": password}
+    if env.captcha_enable:
+        body["captchaVerification"] = await solve(env)
+    response = await env.client.post(LOGIN, json=body, headers={"tenant-id": str(tenant_id)})
+    assert response.status_code == 200
+    result: dict[str, Any] = response.json()
+    return result
+
+
+def bearer(token: str, tenant_id: int) -> dict[str, str]:
+    return {"Authorization": "Bearer " + token, "tenant-id": str(tenant_id)}
+
+
+async def test_login_permission_refresh_logout(env: Env) -> None:
+    tenant_id = await env.create_tenant()
+    user_id, username, password = await env.create_admin(tenant_id)
+    body = await login(env, tenant_id, username, password)
+    assert body["code"] == 0 and body["msg"] == "", body
+    assert list(body["data"]) == ["userId", "accessToken", "refreshToken", "expiresTime"]
+    access, refresh = body["data"]["accessToken"], body["data"]["refreshToken"]
+    assert body["data"]["userId"] == user_id
+    cached = json.loads(await env.resources.redis.get("oauth2_access_token:" + access))
+    assert (cached["userId"], cached["userType"], cached["tenantId"], cached["userInfo"]) == (
+        user_id,
+        2,
+        tenant_id,
+        {"nickname": username, "deptId": None},
+    )
+    assert await env.sql("SELECT login_ip FROM system_users WHERE id = :id", id=user_id) == [("10.1.2.3",)]
+    rows = await env.sql(
+        "SELECT log_type, result, user_id, user_ip, trace_id, creator FROM system_login_log "
+        "WHERE tenant_id = :t ORDER BY id",
+        t=tenant_id,
+    )
+    assert rows == [(100, 0, user_id, "10.1.2.3", "", "")]
+
+    info = (await env.client.get(INFO, headers=bearer(access, tenant_id))).json()
+    assert info["code"] == 0
+    assert info["data"]["user"] == {
+        "id": user_id,
+        "nickname": username,
+        "avatar": "",
+        "deptId": None,
+        "username": username,
+        "email": "",
+    }
+    assert info["data"]["roles"] == ["super_admin"]
+    assert "system:user:query" in info["data"]["permissions"] and info["data"]["menus"]
+
+    refreshed = await env.client.post(f"{REFRESH}?refreshToken={refresh}", headers={"tenant-id": str(tenant_id)})
+    data = refreshed.json()["data"]
+    assert data["refreshToken"] == refresh and data["accessToken"] != access
+    # 刷新不吊销旧的访问令牌；带令牌刷新时新令牌的审计字段记该用户
+    refreshed_with_token = await env.client.post(
+        REFRESH, data={"refreshToken": refresh}, headers=bearer(access, tenant_id)
+    )
+    newest = refreshed_with_token.json()["data"]["accessToken"]
+    assert await env.sql("SELECT creator FROM system_oauth2_access_token WHERE access_token = :a", a=newest) == [
+        (str(user_id),)
+    ]
+
+    out = (await env.client.post(LOGOUT, headers=bearer(access, tenant_id))).json()
+    assert out == {"code": 0, "data": True, "msg": ""}
+    for token in (access, data["accessToken"], newest, refresh):
+        assert (await env.client.get(INFO, headers=bearer(token, tenant_id))).json() == UNAUTHORIZED
+        assert await env.resources.redis.get("oauth2_access_token:" + token) is None
+    assert (
+        await env.client.post(f"{REFRESH}?refreshToken={refresh}", headers={"tenant-id": str(tenant_id)})
+    ).json() == {"code": 400, "data": None, "msg": "无效的刷新令牌"}
+    logs = await env.sql("SELECT log_type, result FROM system_login_log WHERE tenant_id = :t ORDER BY id", t=tenant_id)
+    assert logs == [(100, 0), (200, 0)]
+    # 再次退出与无效令牌退出都返回 true，不再记日志
+    assert (await env.client.post(LOGOUT, headers=bearer("nope", tenant_id))).json()["data"] is True
+    assert len(await env.sql("SELECT id FROM system_login_log WHERE tenant_id = :t", t=tenant_id)) == 2
+
+
+async def test_two_tenants_are_isolated(env: Env) -> None:
+    tenant_a, tenant_b = await env.create_tenant(), await env.create_tenant()
+    _, username, password = await env.create_admin(tenant_a)
+    # 用户名只在本租户内查找
+    assert (await login(env, tenant_b, username, password))["code"] == 1_002_000_000
+    body = await login(env, tenant_a, username, password)
+    access, refresh = body["data"]["accessToken"], body["data"]["refreshToken"]
+    assert (await env.client.get(INFO, headers=bearer(access, tenant_b))).json() == {
+        "code": 403,
+        "data": None,
+        "msg": "您无权访问该租户的数据",
+    }
+    assert (
+        await env.client.post(f"{REFRESH}?refreshToken={refresh}", headers={"tenant-id": str(tenant_b)})
+    ).json() == {"code": 400, "data": None, "msg": "无效的刷新令牌"}
+    # B 租户下看不到 A 的角色授权：B 的用户权限信息为空
+    _, other, other_password = await env.create_admin(tenant_b)
+    await env.sql("DELETE FROM system_user_role WHERE tenant_id = :t", t=tenant_b)
+    other_access = (await login(env, tenant_b, other, other_password))["data"]["accessToken"]
+    info = (await env.client.get(INFO, headers=bearer(other_access, tenant_b))).json()["data"]
+    assert (info["roles"], info["permissions"], info["menus"]) == ([], [], [])
+
+
+async def test_refresh_expired_and_disabled_user(env: Env) -> None:
+    tenant_id = await env.create_tenant()
+    user_id, username, password = await env.create_admin(tenant_id)
+    body = await login(env, tenant_id, username, password)
+    access, refresh = body["data"]["accessToken"], body["data"]["refreshToken"]
+    await env.sql("UPDATE system_users SET status = 1 WHERE id = :id", id=user_id)
+    assert (
+        await env.client.post(f"{REFRESH}?refreshToken={refresh}", headers={"tenant-id": str(tenant_id)})
+    ).json() == {"code": 400, "data": None, "msg": "无效的刷新令牌"}
+    await env.sql(
+        "UPDATE system_oauth2_refresh_token SET expires_time = '2020-01-01 00:00:00' WHERE refresh_token = :r",
+        r=refresh,
+    )
+    assert (
+        await env.client.post(f"{REFRESH}?refreshToken={refresh}", headers={"tenant-id": str(tenant_id)})
+    ).json() == {"code": 401, "data": None, "msg": "刷新令牌已过期"}
+    rows = await env.sql(
+        "SELECT CAST(deleted AS SIGNED) FROM system_oauth2_access_token WHERE refresh_token = :r", r=refresh
+    )
+    assert rows == [(1,)]
+    assert await env.resources.redis.get("oauth2_access_token:" + access) is None
+
+
+async def test_bad_password_disabled_user_and_tenant_errors(env: Env) -> None:
+    tenant_id = await env.create_tenant()
+    _, username, password = await env.create_admin(tenant_id)
+    assert (await login(env, tenant_id, username, "wrong123")) == {
+        "code": 1_002_000_000,
+        "data": None,
+        "msg": "登录失败，账号密码不正确",
+    }
+    suffix = secrets.token_hex(3)
+    await env.create_user(tenant_id, "itoff" + suffix, "pass1234", status=1)
+    assert (await login(env, tenant_id, "itoff" + suffix, "pass1234"))["code"] == 1_002_000_001
+    logs = await env.sql("SELECT username, result FROM system_login_log WHERE tenant_id = :t ORDER BY id", t=tenant_id)
+    assert logs == [(username, 10), ("itoff" + suffix, 20)]
+    disabled = await env.create_tenant(name="it 禁用 " + suffix, status=1)
+    assert (await login(env, disabled, username, password)) == {
+        "code": 1_002_015_001,
+        "data": None,
+        "msg": f"名字为【it 禁用 {suffix}】的租户已被禁用",
+    }
+
+
+async def test_ticket_is_used_once_under_concurrency(env: Env) -> None:
+    if not env.captcha_enable:
+        pytest.skip("关闭验证码时登录不校验票据")
+    tenant_id = await env.create_tenant()
+    _, username, password = await env.create_admin(tenant_id)
+    ticket = await solve(env)
+    body = {"username": username, "password": password, "captchaVerification": ticket}
+    responses = await asyncio.gather(
+        *(env.client.post(LOGIN, json=body, headers={"tenant-id": str(tenant_id)}) for _ in range(6))
+    )
+    codes = sorted(response.json()["code"] for response in responses)
+    assert codes == [0] + [1_002_000_004] * 5
+
+
+async def test_redis_failure_after_commit_keeps_login(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    tenant_id = await env.create_tenant()
+    _, username, password = await env.create_admin(tenant_id)
+    ticket = await solve(env) if env.captcha_enable else None
+
+    async def broken_set(*args: Any, **kwargs: Any) -> None:
+        raise ConnectionError("模拟 Redis 写入失败")
+
+    monkeypatch.setattr(env.resources.redis, "set", broken_set)
+    body: dict[str, Any] = {"username": username, "password": password}
+    if ticket:
+        body["captchaVerification"] = ticket
+    result = (await env.client.post(LOGIN, json=body, headers={"tenant-id": str(tenant_id)})).json()
+    assert result["code"] == 0
+    access = result["data"]["accessToken"]
+    assert (await env.client.get(INFO, headers=bearer(access, tenant_id))).json()["code"] == 0
+
+
+async def test_cancelled_issue_rolls_back(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """签发事务在插入访问令牌时被取消（模拟客户端断开）：刷新令牌一起回滚，库里没有残留。"""
+    tenant_id = await env.create_tenant()
+    user_id, username, password = await env.create_admin(tenant_id)
+    ticket = await solve(env) if env.captcha_enable else None
+
+    async def cancelled(*args: Any, **kwargs: Any) -> int:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(token_repository, "insert_access_token", cancelled)
+    body: dict[str, Any] = {"username": username, "password": password}
+    if ticket:
+        body["captchaVerification"] = ticket
+    with pytest.raises(asyncio.CancelledError):
+        await env.client.post(LOGIN, json=body, headers={"tenant-id": str(tenant_id)})
+    assert await env.sql("SELECT COUNT(*) FROM system_oauth2_refresh_token WHERE user_id = :u", u=user_id) == [(0,)]
