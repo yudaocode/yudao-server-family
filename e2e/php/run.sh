@@ -32,11 +32,12 @@ usage() {
   --integration           先在本轮专用库上运行 PHPUnit integration 套件（php/tests/Integration），再跑 HTTP 用例
   --skip-http             不起 FPM 与 nginx、不跑 HTTP 用例（与 --integration 一起只跑集成套件）
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
+  --log-dir DIR           日志的上级目录，默认 e2e/php/target/runs（已被 .gitignore 忽略）；本轮写到 DIR/<run-id>/
   -h, --help              显示本说明
 
 依赖：bash、docker、python3（3.9 及以上）、openssl、htpasswd；php/vendor 已由 php/bin/dev composer install 安装。
-日志：output/family-six-languages.2tS6Q9/php-e2e/<run-id>/（fpm-*.log、gateway.log、nginx.log、mysql.log、redis.log、
-  phpunit-integration.log、unittest.log）。
+日志：e2e/php/target/runs/<run-id>/（fpm-*.log、gateway.log、nginx.log、mysql.log、redis.log、
+  phpunit-integration.log、unittest.log）。nginx 访问日志不记查询串。
 EOF
 }
 
@@ -54,6 +55,7 @@ KEEP_LOGS=0
 RUN_INTEGRATION=0
 SKIP_HTTP=0
 MODULES=()
+LOG_BASE=""
 DB_TIMEOUT_SECONDS=240
 SERVER_TIMEOUT_SECONDS=60
 
@@ -82,6 +84,7 @@ while [[ $# -gt 0 ]]; do
       esac
       shift 2 ;;
     --keep-logs) KEEP_LOGS=1; shift ;;
+    --log-dir) LOG_BASE="${2:?--log-dir 需要参数}"; shift 2 ;;
     --integration) RUN_INTEGRATION=1; shift ;;
     --skip-http) SKIP_HTTP=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -91,7 +94,7 @@ while [[ $# -gt 0 ]]; do
 done
 if [[ ${#MODULES[@]} -eq 0 ]]; then
   MODULES=(test_tenant test_auth_login test_captcha_modes test_infra_websocket test_infra_sse test_php_routing
-    test_php_differences test_php_push)
+    test_php_differences test_php_hardening test_php_push)
 fi
 
 unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL
@@ -134,7 +137,11 @@ docker_cmd image inspect "$PHP_IMAGE" >/dev/null 2>&1 || fail "找不到镜像 $
 
 RUN_HEX="$(rand_hex 4)"
 RUN_ID="$(date +%Y%m%d%H%M%S)-$RUN_HEX"
-RUN_DIR="$REPO_ROOT/output/family-six-languages.2tS6Q9/php-e2e/$RUN_ID"
+if [[ -z "$LOG_BASE" ]]; then
+  LOG_BASE="$E2E_DIR/target/runs"
+fi
+mkdir -p "$LOG_BASE"
+RUN_DIR="$(cd -- "$LOG_BASE" && pwd)/$RUN_ID"
 NAME_PREFIX="yudao-family-e2e-php-$RUN_HEX"
 NETWORK="$NAME_PREFIX"
 RUN_LABEL="yudao-server-family.e2e-run=php-$RUN_ID"

@@ -8,6 +8,7 @@ use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\db\Transactions;
 use app\framework\exception\ServiceException;
+use app\framework\redis\RedisConnection;
 use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
 use app\framework\web\JavaJson;
@@ -34,7 +35,7 @@ final class OAuth2TokenService
 
     public function __construct(
         private readonly ConnectionInterface $conn,
-        private readonly \Redis $redis,
+        private readonly RedisConnection $redis,
         private readonly OAuth2TokenRepository $repository,
         private readonly OAuth2ClientService $clients,
         private readonly AdminUserService $users,
@@ -390,7 +391,11 @@ final class OAuth2TokenService
                 'updater' => null,
                 'deleted' => null,
             ]);
-            $this->redis->setex(self::REDIS_KEY_PREFIX . $token->accessToken, $ttl, $value);
+            $key = self::REDIS_KEY_PREFIX . $token->accessToken;
+            $saved = $this->redis->run(static fn(\Redis $redis): mixed => $redis->setex($key, $ttl, $value));
+            if ($saved !== true) {
+                throw new \RuntimeException('SETEX 没有确认写入');
+            }
         } catch (\Throwable $e) {
             $this->logger->warning('写入访问令牌缓存失败，令牌已生效', ['userId' => $token->userId, 'error' => $e->getMessage()]);
 
@@ -428,7 +433,8 @@ final class OAuth2TokenService
             return;
         }
         try {
-            $this->redis->del(array_map(static fn(string $token): string => self::REDIS_KEY_PREFIX . $token, $tokens));
+            $keys = array_map(static fn(string $token): string => self::REDIS_KEY_PREFIX . $token, $tokens);
+            $this->redis->run(static fn(\Redis $redis): mixed => $redis->del($keys));
         } catch (\Throwable $e) {
             $this->logger->error('清理访问令牌缓存失败', ['count' => count($tokens), 'error' => $e->getMessage()]);
         }

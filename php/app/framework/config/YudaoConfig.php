@@ -11,7 +11,7 @@ final readonly class YudaoConfig
 {
     /**
      * @param array{scheme: string, host: string, port: int, user: string, password: string, database: string} $database
-     * @param array{host: string, port: int, password: ?string, database: int} $redis
+     * @param array{host: string, port: int, user: ?string, password: ?string, database: int} $redis
      */
     public function __construct(
         public array $database,
@@ -177,7 +177,7 @@ final readonly class YudaoConfig
     }
 
     /**
-     * @return array{host: string, port: int, password: ?string, database: int}
+     * @return array{host: string, port: int, user: ?string, password: ?string, database: int}
      */
     public static function parseRedisUrl(string $url): array
     {
@@ -193,6 +193,7 @@ final readonly class YudaoConfig
         return [
             'host' => $parts['host'],
             'port' => $parts['port'] ?? 6379,
+            'user' => isset($parts['user']) && $parts['user'] !== '' ? rawurldecode($parts['user']) : null,
             'password' => isset($parts['pass']) ? rawurldecode($parts['pass']) : null,
             'database' => $path === '' ? 0 : (int) $path,
         ];

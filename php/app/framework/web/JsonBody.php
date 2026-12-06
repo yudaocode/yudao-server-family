@@ -14,6 +14,8 @@ use app\framework\exception\ServiceException;
  *   「请求参数类型错误」；根值不是对象：「请求参数类型错误」；语法错误按系统异常。
  * - string：数字、布尔转成文本（数字保留原文的写法由 json_decode 决定，见「与 Java 的差异」）；对象、数组报
  *   「请求参数类型错误:字段」。
+ * - 超出 64 位的 JSON 整数字面量记为 JsonBigInteger（json_decode 会把它变成浮点）：int / long 字段按系统异常（Jackson
+ *   数值越界），string 字段取原文的数字。
  * - int / long：字符串按 Java String#trim 后，空串与 `null` 为 null，否则按十进制解析（可带一个正负号，只认 ASCII
  *   数字），不合法报「请求参数类型错误:去空白后的原值」；JSON 整数越界、小数越界按系统异常，小数在范围内向零截断；
  *   布尔、对象、数组报「请求参数类型错误:字段」。
@@ -61,8 +63,37 @@ final class JsonBody
         if (!$value instanceof \stdClass) {
             throw ServiceException::typeMismatch();
         }
+        if (preg_match('/\d{19}/', $body) === 1) {
+            $exact = json_decode($body, false, 1001, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+            $value = self::markBigIntegers($value, $exact);
+            assert($value instanceof \stdClass);
+        }
 
         return $value;
+    }
+
+    /**
+     * 对照两次解析：普通解析得到浮点、按 JSON_BIGINT_AS_STRING 解析得到数字串的位置，是超出 64 位的整数字面量。
+     */
+    private static function markBigIntegers(mixed $plain, mixed $exact): mixed
+    {
+        if (is_float($plain) && is_string($exact)) {
+            return new JsonBigInteger($exact);
+        }
+        if ($plain instanceof \stdClass && $exact instanceof \stdClass) {
+            foreach (get_object_vars($plain) as $name => $item) {
+                $plain->{$name} = self::markBigIntegers($item, $exact->{$name} ?? null);
+            }
+
+            return $plain;
+        }
+        if (is_array($plain) && is_array($exact)) {
+            foreach ($plain as $index => $item) {
+                $plain[$index] = self::markBigIntegers($item, $exact[$index] ?? null);
+            }
+        }
+
+        return $plain;
     }
 
     /**
@@ -110,6 +141,7 @@ final class JsonBody
     private static function toString(string $field, mixed $value): string
     {
         return match (true) {
+            $value instanceof JsonBigInteger => $value->digits,
             is_string($value) => $value,
             is_bool($value) => $value ? 'true' : 'false',
             is_int($value) => (string) $value,
@@ -125,6 +157,9 @@ final class JsonBody
 
     private static function toInteger(string $field, mixed $value, int $min, int $max): ?int
     {
+        if ($value instanceof JsonBigInteger) {
+            throw new \RuntimeException('整数超出 ' . $field . ' 的范围');
+        }
         if (is_int($value)) {
             if ($value < $min || $value > $max) {
                 throw new \RuntimeException('整数超出 ' . $field . ' 的范围');
@@ -181,6 +216,9 @@ final class JsonBody
         }
         if (is_int($value)) {
             return $value !== 0;
+        }
+        if ($value instanceof JsonBigInteger) {
+            return true;
         }
         if (is_string($value)) {
             $trimmed = self::javaTrim($value);

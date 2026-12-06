@@ -13,7 +13,11 @@ use think\Response;
 
 final class CaptchaController
 {
-    /** AJ CaptchaVO 的字段声明顺序；point、pointList 是结构字段，请求里不读取。 */
+    /**
+     * AJ CaptchaVO 的字段声明顺序。point、wordList、pointList 是结构字段，请求里不读取，check 回显为 null；Java 回显
+     * 反序列化后的整个请求对象（只清空 browserInfo、clientUid）。Vue3 的 Verify 组件对 check 的响应只看 repCode，
+     * 有意不回显这几个结构字段（php/AGENTS.md 第 13 节）。
+     */
     private const array FIELDS = [
         'captchaId' => 'string',
         'projectCode' => 'string',

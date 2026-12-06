@@ -10,7 +10,9 @@ events {
 }
 
 http {
-    access_log /dev/stdout;
+    # 访问日志只记规范化后的路径（$uri），不记查询串：/infra/ws?token=… 与 refreshToken 参数里的令牌不落日志
+    log_format family '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent $request_time';
+    access_log /dev/stdout family;
     client_body_temp_path /tmp/client_body;
     fastcgi_temp_path /tmp/fastcgi;
     proxy_temp_path /tmp/proxy;

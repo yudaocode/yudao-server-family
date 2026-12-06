@@ -1,0 +1,119 @@
+<?php
+
+declare(strict_types=1);
+
+namespace tests\Unit\framework\web;
+
+use app\framework\exception\ServiceException;
+use app\framework\security\LoginUser;
+use app\framework\security\SecurityBackend;
+use app\framework\web\Access;
+use app\framework\web\HttpRequest;
+use app\framework\web\JsonBigInteger;
+use app\framework\web\JsonBody;
+use app\framework\web\middleware\Guard;
+use app\framework\web\Responses;
+use app\framework\web\WebSecurity;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
+
+/**
+ * 首轮评审的回归：租户头的数字解析、多斜杠路径、超出 64 位的 JSON 整数、权限码未判定时失败关闭。
+ */
+final class WebHardeningTest extends TestCase
+{
+    public function testTenantHeaderParsesLikeJava(): void
+    {
+        $cases = [
+            '1' => 1, '01' => 1, '+7' => 7, '-0' => 0, '000' => 0, '-12' => -12,
+            '9223372036854775807' => PHP_INT_MAX, '-9223372036854775808' => PHP_INT_MIN, '0009223372036854775807' => PHP_INT_MAX,
+            '9223372036854775808' => null, '1.5' => null, '0x1' => null, '1e3' => null, ' 1' => null, '1\n' => null, '' => null, '+' => null,
+        ];
+        foreach ($cases as $value => $expected) {
+            self::assertSame($expected, WebSecurity::parseLong((string) $value), var_export($value, true));
+        }
+        self::assertNull(WebSecurity::parseLong("1\n"));
+    }
+
+    public function testPathinfoStripsOneSlash(): void
+    {
+        $request = (new HttpRequest())->withServer(['PATH_INFO' => '//admin-api/system/auth/get-permission-info']);
+        self::assertInstanceOf(HttpRequest::class, $request);
+        self::assertSame('/admin-api/system/auth/get-permission-info', $request->pathinfo());
+
+        $request = (new HttpRequest())->withServer(['PATH_INFO' => '/admin-api/system/auth/get-permission-info']);
+        self::assertInstanceOf(HttpRequest::class, $request);
+        self::assertSame('admin-api/system/auth/get-permission-info', $request->pathinfo());
+    }
+
+    public function testOutOfRangeJsonIntegers(): void
+    {
+        $body = JsonBody::decode('application/json', '{"a":9223372036854775808,"b":-9223372036854775809,"c":9223372036854775807,'
+            . '"d":[1,{"e":12345678901234567890}],"f":"9223372036854775808","g":9223372036854775807.0}');
+        self::assertEquals(new JsonBigInteger('9223372036854775808'), $body->a);
+        self::assertEquals(new JsonBigInteger('-9223372036854775809'), $body->b);
+        self::assertSame(PHP_INT_MAX, $body->c);
+        self::assertEquals(new JsonBigInteger('12345678901234567890'), $body->d[1]->e);
+        self::assertSame('9223372036854775808', $body->f);
+
+        self::assertSame('9223372036854775808', JsonBody::convert('a', 'string', $body->a));
+        self::assertTrue(JsonBody::convert('a', 'bool', $body->a));
+        // 浮点字面量 2^63 仍按 Jackson 取 long 最大值
+        self::assertSame(PHP_INT_MAX, JsonBody::convert('g', 'long', $body->g));
+        foreach (['long', 'int'] as $type) {
+            try {
+                JsonBody::convert('a', $type, $body->a);
+                self::fail('超出 64 位的整数应当按系统异常');
+            } catch (\RuntimeException $e) {
+                self::assertSame('整数超出 a 的范围', $e->getMessage());
+            }
+        }
+    }
+
+    public function testGuardFailsClosedWhenPermissionNotChecked(): void
+    {
+        $backend = new class implements SecurityBackend {
+            public function checkAccessToken(string $token): LoginUser
+            {
+                throw new \LogicException('不会调用');
+            }
+
+            public function hasAnyPermissions(LoginUser $user, int $tenantId, array $permissions): bool
+            {
+                return true;
+            }
+
+            public function validTenant(int $tenantId): void {}
+        };
+        $guard = new Guard(new WebSecurity($backend, new NullLogger()), new NullLogger());
+        $request = (new HttpRequest())->withServer(['PATH_INFO' => '/admin-api/infra/sse/send-demo', 'REQUEST_METHOD' => 'POST']);
+        self::assertInstanceOf(HttpRequest::class, $request);
+        $request->context()->loginUser = new LoginUser(1, LoginUser::USER_TYPE_ADMIN, 1, [], new \DateTimeImmutable('+1 hour'), []);
+
+        $response = $guard->handle($request, static fn(): \think\Response => Responses::success('数据'), Access::permission('infra:sse:send'));
+        self::assertSame('{"code":500,"data":null,"msg":"系统异常"}', $response->getContent());
+
+        // 判定过权限码时照常返回
+        $request = (new HttpRequest())->withServer(['PATH_INFO' => '/admin-api/infra/sse/send-demo', 'REQUEST_METHOD' => 'POST']);
+        self::assertInstanceOf(HttpRequest::class, $request);
+        $request->context()->loginUser = new LoginUser(1, LoginUser::USER_TYPE_ADMIN, 1, [], new \DateTimeImmutable('+1 hour'), []);
+        $request->context()->backend = $backend;
+        $response = $guard->handle($request, static function (HttpRequest $request): \think\Response {
+            WebSecurity::authorize($request);
+
+            return Responses::success('数据');
+        }, Access::permission('infra:sse:send'));
+        self::assertSame('{"code":0,"data":"数据","msg":""}', $response->getContent());
+
+        // 取参校验先失败（还没判定权限码）：保留 400，不改成 500
+        $request = (new HttpRequest())->withServer(['PATH_INFO' => '/admin-api/infra/sse/send-demo', 'REQUEST_METHOD' => 'POST']);
+        self::assertInstanceOf(HttpRequest::class, $request);
+        $request->context()->loginUser = new LoginUser(1, LoginUser::USER_TYPE_ADMIN, 1, [], new \DateTimeImmutable('+1 hour'), []);
+        $response = $guard->handle($request, static fn(HttpRequest $request): \think\Response => Responses::fromThrowable(
+            ServiceException::invalidParam('消息内容不能为空'),
+            $request,
+            new NullLogger(),
+        ), Access::permission('infra:sse:send'));
+        self::assertSame('{"code":400,"data":null,"msg":"请求参数不正确:消息内容不能为空"}', $response->getContent());
+    }
+}

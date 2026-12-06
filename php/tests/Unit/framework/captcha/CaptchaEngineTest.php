@@ -8,6 +8,7 @@ use app\framework\captcha\CaptchaCodec;
 use app\framework\captcha\CaptchaEngine;
 use app\framework\captcha\CaptchaFailure;
 use app\framework\captcha\CaptchaStore;
+use app\framework\redis\RedisConnection;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -24,7 +25,7 @@ final class CaptchaEngineTest extends TestCase
 
     private function engine(string $type): CaptchaEngine
     {
-        return new CaptchaEngine($type, '芋道源码', new CaptchaStore($this->redis));
+        return new CaptchaEngine($type, '芋道源码', new CaptchaStore(RedisConnection::of($this->redis)));
     }
 
     public function testBlockPuzzleImagesAndTolerance(): void

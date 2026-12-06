@@ -240,13 +240,24 @@ final class WebSecurity
         return Responses::error($code, $msg);
     }
 
-    private static function headerLong(HttpRequest $request, string $name): ?int
+    /**
+     * 租户请求头按 Java `NumberUtil.isNumber(值) ? Long.valueOf(值) : null` 解析十进制整数：可带一个正负号与前导零
+     * （`01` 是 1）。小数、十六进制、指数写法与超出 long 的值，Java 在 Long.valueOf 处抛异常，这里按没有传处理。
+     */
+    public static function headerLong(HttpRequest $request, string $name): ?int
     {
-        $value = $request->headerValue($name);
-        if ($value === '' || preg_match('/^[+-]?\d{1,19}$/', $value) !== 1) {
+        return self::parseLong($request->headerValue($name));
+    }
+
+    public static function parseLong(string $value): ?int
+    {
+        if (preg_match('/^([+-]?)0*(\d{1,19})\z/', $value, $matches) !== 1) {
             return null;
         }
-        $number = filter_var($value, FILTER_VALIDATE_INT);
+        $number = filter_var($matches[1] . $matches[2], FILTER_VALIDATE_INT);
+        if ($number === false && $matches[2] === '0') {
+            return 0;
+        }
 
         return $number === false ? null : $number;
     }

@@ -28,5 +28,8 @@ final class RequestContext
      */
     public ?array $pendingPermissions = null;
 
+    /** Controller 抛出的异常已转成错误响应（Guard 据此区分“没判定权限码就正常返回”与“取参失败”）。 */
+    public bool $exceptionRendered = false;
+
     public ?SecurityBackend $backend = null;
 }

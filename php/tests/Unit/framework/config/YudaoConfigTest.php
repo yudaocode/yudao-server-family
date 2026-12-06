@@ -18,7 +18,7 @@ final class YudaoConfigTest extends TestCase
         ]);
 
         self::assertSame(['scheme' => 'mysql', 'host' => 'db', 'port' => 3307, 'user' => 'root', 'password' => 'p@ss', 'database' => 'ruoyi-vue-pro'], $config->database);
-        self::assertSame(['host' => 'cache', 'port' => 6380, 'password' => 'secret', 'database' => 2], $config->redis);
+        self::assertSame(['host' => 'cache', 'port' => 6380, 'user' => null, 'password' => 'secret', 'database' => 2], $config->redis);
         self::assertSame('Asia/Shanghai', $config->timeZone);
         self::assertTrue($config->captchaEnable);
         self::assertSame('blockPuzzle', $config->captchaType);

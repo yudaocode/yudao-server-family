@@ -7,6 +7,7 @@ namespace tests\Integration;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
 use app\framework\db\Db;
+use app\framework\redis\RedisConnection;
 use app\framework\redis\RedisFactory;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -42,6 +43,7 @@ abstract class IntegrationTestCase extends TestCase
         $container->instance(YudaoConfig::class, $config);
         $container->instance(ConnectionInterface::class, ConnectionFactory::connect($config));
         $container->instance(\Redis::class, RedisFactory::connect($config));
+        $container->instance(RedisConnection::class, new RedisConnection($config));
         $container->instance(LoggerInterface::class, new NullLogger());
 
         return self::$container = $container;

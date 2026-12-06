@@ -10,7 +10,7 @@ use app\framework\captcha\CaptchaStore;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
 use app\framework\log\LoggerFactory;
-use app\framework\redis\RedisFactory;
+use app\framework\redis\RedisConnection;
 use app\framework\security\SecurityBackend;
 use app\framework\web\ExceptionHandle;
 use app\framework\web\HttpRequest;
@@ -29,9 +29,10 @@ return [
     },
     LoggerInterface::class => static fn(YudaoConfig $config): LoggerInterface => LoggerFactory::create('http', $config->logLevel),
     ConnectionInterface::class => static fn(YudaoConfig $config): ConnectionInterface => ConnectionFactory::connect($config),
-    \Redis::class => static fn(YudaoConfig $config): \Redis => RedisFactory::connect($config),
+    // Redis 按需连接：不用 Redis 的接口不受 Redis 故障影响（RedisConnection）
+    RedisConnection::class => static fn(YudaoConfig $config): RedisConnection => new RedisConnection($config),
     SecurityBackend::class => SystemSecurityBackend::class,
-    CaptchaEngine::class => static fn(YudaoConfig $config, \Redis $redis): CaptchaEngine => new CaptchaEngine(
+    CaptchaEngine::class => static fn(YudaoConfig $config, RedisConnection $redis): CaptchaEngine => new CaptchaEngine(
         $config->captchaType,
         $config->captchaWaterMark,
         new CaptchaStore($redis),

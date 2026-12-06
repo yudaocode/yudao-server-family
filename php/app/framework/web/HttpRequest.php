@@ -47,11 +47,14 @@ class HttpRequest extends Request
     }
 
     /**
-     * 路由匹配用的路径只来自 requestPath，不接受 `?s=` 查询参数改写（ThinkPHP 默认的 var_pathinfo）。
+     * 路由匹配用的路径只来自 requestPath，不接受 `?s=` 查询参数改写（ThinkPHP 默认的 var_pathinfo）。只去掉开头的
+     * 一个斜杠：`//admin-api/...` 不会匹配到路由，与安全守卫按 requestPath 判断的前缀保持一致。
      */
     public function pathinfo(): string
     {
-        return ltrim($this->requestPath(), '/');
+        $path = $this->requestPath();
+
+        return str_starts_with($path, '/') ? substr($path, 1) : $path;
     }
 
     public function queryParams(): Params

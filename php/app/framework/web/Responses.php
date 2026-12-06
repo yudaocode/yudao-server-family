@@ -30,6 +30,7 @@ final class Responses
      */
     public static function fromThrowable(\Throwable $e, HttpRequest $request, LoggerInterface $logger): Response
     {
+        $request->context()->exceptionRendered = true;
         if ($e instanceof ServiceException) {
             return self::error($e->errorCode, $e->errorMsg);
         }

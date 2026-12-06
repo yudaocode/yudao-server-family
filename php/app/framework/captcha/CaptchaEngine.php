@@ -11,6 +11,11 @@ namespace app\framework\captcha;
  * 与 AJ 不同的防御性处理（响应格式不变）：一级挑战与二级票据都用 GETDEL 原子取出，并发请求只有一个能通过；
  * token 必须是本引擎生成的 32 位小写十六进制，一级与二级键不会互相顶替；坐标限制在 310×155 的图片内；
  * 文字点选的点数必须与挑战一致。未实现 AJ 的请求频率限制（Java 基线 req-frequency-limit-enable: false）。
+ *
+ * 来源与许可：汉字表 HAN_ZI、滑块抠图与干扰块的步骤、坐标容差与 AES 票据格式参照 AJ-Captcha 2.0.0
+ * （com.anji-plus:captcha，Apache License 2.0，http://www.apache.org/licenses/LICENSE-2.0）的
+ * BlockPuzzleCaptchaServiceImpl、ClickWordCaptchaServiceImpl 与 ImageUtils，用 PHP GD 重写，未复制 Java 源文件；
+ * 文字选图参照 yudao-boot-mini 9be291b8（MIT）的 PictureWordCaptchaServiceImpl。图片与字体的许可见 assets/。
  */
 final class CaptchaEngine
 {
