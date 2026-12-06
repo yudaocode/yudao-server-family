@@ -7,6 +7,7 @@ package apilog
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -130,8 +131,9 @@ const (
 	ResultMsgMaxLength     = 512
 )
 
-// 不截断的列的宽度（varchar 按字符，text 按字节）。超出时写库失败、这条丢失（与 Java 一致）；入队前只保留到
-// 「刚好超出」，不改变落库结果，又让排队的记录不持有请求头里的大段原文。
+// 不截断的列的宽度（varchar 按字符，text 按字节）。超出部分有非空格字符时写库失败、这条丢失（与 Java 一致），只有
+// 空格时 MySQL 截掉并告警、照常写入；入队前按 boundChars、boundBytes 换成落库结果相同的有界值，排队的记录不持有
+// 请求头里的大段原文。
 const (
 	requestMethodWidth = 16
 	requestURLWidth    = 255
@@ -143,59 +145,86 @@ const (
 )
 
 // bounded 入队前完成 ApiAccessLogServiceImpl#createApiAccessLog 的截断（request_params 8000、result_msg 512），
-// 其余列只保留到超出列宽，排队的记录大小有上限。
+// 其余列换成落库结果相同的有界值。所有字符串都复制一份：请求头值、URI 的子串与截断结果都可能与原文共用底层内存，
+// 排队的记录只持有自己的有界副本。
 func (log AccessLog) bounded() AccessLog {
 	if log.RequestParams != nil {
-		params := MaxLength(*log.RequestParams, RequestParamsMaxLength)
+		params := strings.Clone(MaxLength(*log.RequestParams, RequestParamsMaxLength))
 		log.RequestParams = &params
 	}
-	log.ResultMsg = MaxLength(log.ResultMsg, ResultMsgMaxLength)
-	log.RequestMethod = overflowChars(log.RequestMethod, requestMethodWidth)
-	log.RequestURL = overflowChars(log.RequestURL, requestURLWidth)
-	log.UserIP = overflowChars(log.UserIP, userIPWidth)
-	log.UserAgent = overflowChars(log.UserAgent, userAgentWidth)
+	log.TraceID = strings.Clone(log.TraceID)
+	log.ResultMsg = strings.Clone(MaxLength(log.ResultMsg, ResultMsgMaxLength))
+	log.RequestMethod = boundChars(log.RequestMethod, requestMethodWidth)
+	log.RequestURL = boundChars(log.RequestURL, requestURLWidth)
+	log.UserIP = boundChars(log.UserIP, userIPWidth)
+	log.UserAgent = boundChars(log.UserAgent, userAgentWidth)
 	return log
 }
 
-// bounded 入队前完成 ApiErrorLogServiceImpl#createApiErrorLog 的截断（request_params 8000），其余列只保留到超出列宽。
-// 栈已在生成时截到 3000 个字符。
+// bounded 入队前完成 ApiErrorLogServiceImpl#createApiErrorLog 的截断（request_params 8000），其余列换成落库结果相同的
+// 有界值，字符串都复制一份（同 AccessLog#bounded）。栈已在生成时截到 3000 个字符。
 func (log ErrorLog) bounded() ErrorLog {
-	log.RequestParams = MaxLength(log.RequestParams, RequestParamsMaxLength)
-	log.RequestMethod = overflowChars(log.RequestMethod, requestMethodWidth)
-	log.RequestURL = overflowChars(log.RequestURL, requestURLWidth)
-	log.UserIP = overflowChars(log.UserIP, userIPWidth)
-	log.UserAgent = overflowChars(log.UserAgent, userAgentWidth)
-	log.ExceptionName = overflowChars(log.ExceptionName, exceptionNameWidth)
-	log.ExceptionClassName = overflowChars(log.ExceptionClassName, locationWidth)
-	log.ExceptionFileName = overflowChars(log.ExceptionFileName, locationWidth)
-	log.ExceptionMethodName = overflowChars(log.ExceptionMethodName, locationWidth)
-	log.ExceptionMessage = overflowBytes(log.ExceptionMessage, textColumnBytes)
-	log.ExceptionRootCauseMessage = overflowBytes(log.ExceptionRootCauseMessage, textColumnBytes)
+	log.TraceID = strings.Clone(log.TraceID)
+	log.RequestParams = strings.Clone(MaxLength(log.RequestParams, RequestParamsMaxLength))
+	log.RequestMethod = boundChars(log.RequestMethod, requestMethodWidth)
+	log.RequestURL = boundChars(log.RequestURL, requestURLWidth)
+	log.UserIP = boundChars(log.UserIP, userIPWidth)
+	log.UserAgent = boundChars(log.UserAgent, userAgentWidth)
+	log.ExceptionName = boundChars(log.ExceptionName, exceptionNameWidth)
+	log.ExceptionClassName = boundChars(log.ExceptionClassName, locationWidth)
+	log.ExceptionFileName = boundChars(log.ExceptionFileName, locationWidth)
+	log.ExceptionMethodName = boundChars(log.ExceptionMethodName, locationWidth)
+	log.ExceptionMessage = boundBytes(log.ExceptionMessage, textColumnBytes)
+	log.ExceptionRootCauseMessage = boundBytes(log.ExceptionRootCauseMessage, textColumnBytes)
+	log.ExceptionStackTrace = strings.Clone(log.ExceptionStackTrace)
 	return log
 }
 
-// overflowChars 超过 width 个字符（MySQL varchar 按字符计）时只留前 width+1 个，仍然超宽。
-func overflowChars(text string, width int) string {
+// boundChars 按 MySQL varchar（按字符计）的写入结果换成有界副本：不超过 width 个字符时原样；超出部分只有空白
+// （mysqlSpace）时 MySQL 截掉并告警、写入前 width 个，这里直接留前 width 个；超出部分有其它字符时 MySQL 拒绝写入，
+// 这里留前 width 个加第一个非空白字符，仍然超宽被拒。
+func boundChars(text string, width int) string {
 	count := 0
 	for i := range text {
-		if count == width+1 {
-			return text[:i]
+		if count == width {
+			return keepOverflow(text[:i], text[i:])
 		}
 		count++
 	}
-	return text
+	return strings.Clone(text)
 }
 
-// overflowBytes 超过 limit 字节（MySQL text）时只留到刚超过 limit 的完整字符，仍然超长。
-func overflowBytes(text string, limit int) string {
+// boundBytes 按 MySQL text（按字节计）的写入结果换成有界副本，规则同 boundChars：前缀取不超过 limit 字节的完整字符，
+// 跨过 limit 的多字节字符本身不是空格，留下后仍然超长。
+func boundBytes(text string, limit int) string {
 	if len(text) <= limit {
-		return text
+		return strings.Clone(text)
 	}
-	end := limit + 1
-	for end < len(text) && !utf8.RuneStart(text[end]) {
-		end++
+	end := limit
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
 	}
-	return text[:end]
+	return keepOverflow(text[:end], text[end:])
+}
+
+// keepOverflow 超出列宽的部分只有空白时返回前缀的副本，否则返回前缀加超出部分的第一个非空白字符。
+func keepOverflow(prefix, rest string) string {
+	i := strings.IndexFunc(rest, func(r rune) bool { return !mysqlSpace(r) })
+	if i < 0 {
+		return strings.Clone(prefix)
+	}
+	_, size := utf8.DecodeRuneInString(rest[i:])
+	var builder strings.Builder
+	builder.Grow(len(prefix) + size)
+	builder.WriteString(prefix)
+	builder.WriteString(rest[i : i+size])
+	return builder.String()
+}
+
+// mysqlSpace MySQL strict 模式下超宽部分可以截掉（只告警）的字符：utf8mb4 的 space 类，即空格与 \t\n\v\f\r。
+// 在独立 MySQL 8.4.13 上逐个核对过 0x01–0x7F（output/go/apilog-width/），U+00A0、U+0085、U+3000 等不在其内。
+func mysqlSpace(r rune) bool {
+	return r == ' ' || r >= '\t' && r <= '\r'
 }
 
 // SubmitAccess 异步写访问日志（ApiAccessLogCommonApi#createApiAccessLogAsync）：入队的是已截断的记录。

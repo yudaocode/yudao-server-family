@@ -7,6 +7,7 @@ import (
 	"testing"
 	"unicode/utf16"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // heldWriter 记下写入的记录；release 关闭之前写入协程阻塞，模拟积压时排在队列里的记录。
@@ -90,6 +91,85 @@ func TestDispatcherQueuesBoundedRecords(t *testing.T) {
 	if failed.RequestMethod != "GET" || failed.RequestURL != "/admin-api/a" || failed.UserIP != "127.0.0.1" ||
 		failed.UserAgent != "ua" || failed.ExceptionRootCauseMessage != "short" || failed.ExceptionFileName != "a.go" {
 		t.Errorf("短值被改动: %+v", failed)
+	}
+}
+
+// boundCases 列宽 3 字符（varchar）或 6 字节（text）下的原值与期望：超出部分只有空白（空格与 \t\n\v\f\r）时留前缀
+// （MySQL 截掉并照写），有其它字符时留前缀加第一个非空白字符（MySQL 拒绝）。mysql_width_test.go 用同一组样本在真实
+// MySQL 上核对。
+var boundCases = []struct{ raw, chars, bytes string }{
+	{"", "", ""},
+	{"abc", "abc", "abc"},
+	{"abc ", "abc", "abc "},
+	{"abc   ", "abc", "abc   "},
+	{"abcdef ", "abcd", "abcdef"},
+	{"abc x", "abcx", "abc x"},
+	{"abc\t", "abc", "abc\t"},
+	{"abc \t\n\v\f\r ", "abc", "abc \t\n"},
+	{"abcdef\t\n\v\f\r", "abcd", "abcdef"},
+	{"abc \tx", "abcx", "abc \tx"},
+	{"abcdef\r\nx", "abcd", "abcdefx"},
+	{"abc\x1f", "abc\x1f", "abc\x1f"},
+	{"abcdef\x00", "abcd", "abcdef\x00"},
+	{"abc\u0085", "abc\u0085", "abc\u0085"},
+	{"abc\u00a0", "abc\u00a0", "abc\u00a0"},
+	{"abcdef\u3000", "abcd", "abcdef\u3000"},
+	{"abcdef   x", "abcd", "abcdefx"},
+	{"中文字 ", "中文字", "中文字"},
+	{"中文字😀", "中文字😀", "中文字"},
+	{"ab中文", "ab中文", "ab中文"},
+	{"abcd中", "abcd", "abcd中"},
+	{"abcde中", "abcd", "abcde中"},
+}
+
+// TestBoundKeepsMySQLOutcome 有界副本与原值在 MySQL 上的写入结果相同（写入的值相同，或者同样超宽被拒）。
+func TestBoundKeepsMySQLOutcome(t *testing.T) {
+	for _, item := range boundCases {
+		if got := boundChars(item.raw, 3); got != item.chars {
+			t.Errorf("boundChars(%q, 3) = %q，期望 %q", item.raw, got, item.chars)
+		}
+		if got := boundBytes(item.raw, 6); got != item.bytes {
+			t.Errorf("boundBytes(%q, 6) = %q，期望 %q", item.raw, got, item.bytes)
+		}
+	}
+}
+
+// TestBoundedDetachesStrings 入队的记录不与请求里的原文共用底层内存：即使值没超宽（例如 URI 是长请求行的子串）。
+func TestBoundedDetachesStrings(t *testing.T) {
+	line := "/admin-api/a?" + strings.Repeat("q", 1<<16)
+	path := line[:len("/admin-api/a")]
+	header := strings.Repeat("u", 1<<16)
+	message := strings.Repeat("m", 1<<17)
+	params := "{}"
+	shares := func(part, whole string) bool {
+		if part == "" {
+			return false
+		}
+		start := uintptr(unsafe.Pointer(unsafe.StringData(whole)))
+		at := uintptr(unsafe.Pointer(unsafe.StringData(part)))
+		return at >= start && at < start+uintptr(len(whole))
+	}
+	access := AccessLog{RequestMethod: line[:3], RequestURL: path, RequestParams: &params, UserIP: line[1:10],
+		UserAgent: header, ResultMsg: line[:20], TraceID: line[:5]}.bounded()
+	for name, value := range map[string]string{"method": access.RequestMethod, "url": access.RequestURL, "ip": access.UserIP,
+		"result": access.ResultMsg, "trace": access.TraceID} {
+		if shares(value, line) {
+			t.Errorf("访问日志 %s 仍指向原请求行", name)
+		}
+	}
+	if shares(access.UserAgent, header) {
+		t.Error("访问日志 user_agent 仍指向原请求头")
+	}
+	failed := ErrorLog{RequestURL: path, RequestParams: line[:30], UserAgent: header[:10], ExceptionMessage: message,
+		ExceptionRootCauseMessage: message[:10], ExceptionStackTrace: message[:3000], ExceptionName: line[:4]}.bounded()
+	for name, pair := range map[string][2]string{
+		"url": {failed.RequestURL, line}, "params": {failed.RequestParams, line}, "ua": {failed.UserAgent, header},
+		"message": {failed.ExceptionMessage, message}, "root": {failed.ExceptionRootCauseMessage, message},
+		"stack": {failed.ExceptionStackTrace, message}, "name": {failed.ExceptionName, line},
+	} {
+		if shares(pair[0], pair[1]) {
+			t.Errorf("错误日志 %s 仍指向原文", name)
+		}
 	}
 }
 

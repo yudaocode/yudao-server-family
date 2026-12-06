@@ -141,12 +141,8 @@ func submitAccessLog(c *gin.Context, state *apiLogState, begin time.Time, params
 	if state.result != nil {
 		log.ResultCode, log.ResultMsg = state.result.code, state.result.msg
 	}
-	var sanitizeKeys []string
-	if route != nil {
-		sanitizeKeys = route.SanitizeKeys
-	}
 	if route == nil || !route.RequestDisabled {
-		text := apilog.AccessRequestParams(params, state.body, sanitizeKeys)
+		text := apilog.AccessRequestParams(params, state.body, logSanitizeKeys(c, state))
 		log.RequestParams = &text
 	}
 	if route != nil {
@@ -170,6 +166,16 @@ func submitAccessLog(c *gin.Context, state *apiLogState, begin time.Time, params
 	state.config.Dispatcher.SubmitAccess(log)
 }
 
+// logSanitizeKeys 日志请求参数在默认敏感键之外再删的键：匹配到处理器后用其 @ApiAccessLog(sanitizeKeys)（已合入
+// 有意多删的键）；过滤器阶段提前结束（认证失败、租户校验等，还没有处理器）时只按路由模式取有意多删的键，
+// 与处理器的元数据各自独立。
+func logSanitizeKeys(c *gin.Context, state *apiLogState) []string {
+	if state.route != nil {
+		return state.route.SanitizeKeys
+	}
+	return apilog.FamilySanitizeKeys(c.Request.Method, c.FullPath())
+}
+
 // requestURI HttpServletRequest#getRequestURI：请求行里的路径，不含查询串、不解码。
 func requestURI(c *gin.Context) string {
 	if path, _, _ := strings.Cut(c.Request.RequestURI, "?"); strings.HasPrefix(path, "/") {
@@ -185,16 +191,12 @@ func submitErrorLog(c *gin.Context, exception apilog.Exception) {
 	if state == nil || state.config.Dispatcher == nil {
 		return
 	}
-	var sanitizeKeys []string
-	if state.route != nil {
-		sanitizeKeys = state.route.SanitizeKeys
-	}
 	userID, userType := userIDAndType(c)
 	context := currentTenant(c)
 	log := apilog.ErrorLog{
 		UserID: userID, UserType: userType, ApplicationName: apilog.ApplicationName,
 		RequestMethod: c.Request.Method, RequestURL: requestURI(c),
-		RequestParams: apilog.ErrorRequestParams(paramMapOf(c), state.body, sanitizeKeys),
+		RequestParams: apilog.ErrorRequestParams(paramMapOf(c), state.body, logSanitizeKeys(c, state)),
 		UserIP:        ClientIP(c), UserAgent: UserAgent(c), ExceptionTime: time.Now(),
 		ExceptionName: exception.Name, ExceptionMessage: exception.Message,
 		ExceptionRootCauseMessage: exception.RootCauseMessage, ExceptionStackTrace: exception.StackTrace,

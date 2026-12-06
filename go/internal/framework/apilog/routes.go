@@ -21,12 +21,17 @@ type Route struct {
 	SanitizeKeys []string
 }
 
-// familySanitizeKeys 在 Java 注解之外有意多删的键（go/AGENTS.md 第 13 节）：参数配置的创建与修改不把配置值写进
-// API 日志。配置值可能是不可见配置（visible=false）里的凭据，而能看 API 日志的权限与参数配置的权限相互独立；
-// Java 这两个接口没有 @ApiAccessLog(sanitizeKeys)，会原样记下 value。
+// familySanitizeKeys 在 Java 注解之外有意多删的键（go/AGENTS.md 第 13 节），能看 API 日志的权限与这些接口的权限
+// 相互独立，Java 这些接口没有 @ApiAccessLog(sanitizeKeys)，会原样记下：
+//   - 参数配置的创建与修改不记 value：可能是不可见配置（visible=false）里的凭据；
+//   - 文件登记不记 url：前端直传后登记的地址可能带预签名查询串或用户信息（业务记录本身去掉查询串，见 file.removeURLQuery）。
+//
+// 只用于脱敏，与是否匹配到处理器无关：认证、租户等过滤器提前结束时访问日志没有处理器信息，同样要删（FamilySanitizeKeys）。
 var familySanitizeKeys = map[string][]string{
 	"POST /admin-api/infra/config/create": {"value"},
 	"PUT /admin-api/infra/config/update":  {"value"},
+	"POST /admin-api/infra/file/create":   {"url"},
+	"POST /app-api/infra/file/create":     {"url"},
 }
 
 // LookupRoute 按 HTTP 方法与 Gin 路由模式（含 /admin-api 前缀，`:参数` 与 `*参数`）查 Java 路由的元数据，
@@ -38,6 +43,19 @@ func LookupRoute(method, ginPattern string) (Route, bool) {
 		route.SanitizeKeys = append(append([]string(nil), route.SanitizeKeys...), extra...)
 	}
 	return route, ok
+}
+
+// FamilySanitizeKeys 按 HTTP 方法与 Gin 路由模式取 familySanitizeKeys 的副本（没有时为 nil）。过滤器阶段结束、
+// 还没有匹配处理器（没有 LookupRoute 的结果）时，日志按它脱敏，模块、操作名与 @ApiAccessLog 配置仍然不带。
+func FamilySanitizeKeys(method, ginPattern string) []string {
+	if ginPattern == "" {
+		return nil
+	}
+	extra := familySanitizeKeys[method+" "+SpringPattern(ginPattern)]
+	if len(extra) == 0 {
+		return nil
+	}
+	return append([]string(nil), extra...)
 }
 
 // SpringPattern 把 Gin 路由模式换成 Spring 写法：`:id` → `{id}`，结尾的 `*path` → `**`。

@@ -204,7 +204,8 @@ func convertString(value any) (any, error) {
 		}
 		f, err := v.Float64()
 		if err != nil {
-			return nil, err
+			// strconv.NumError 会带上原数字；配置可能含凭据，错误只用固定分类
+			return nil, errNumberFormat
 		}
 		if f == 0 {
 			return "0.0", nil
@@ -266,7 +267,7 @@ func numberToInt(text string) (any, error) {
 	}
 	f, err := strconv.ParseFloat(text, 64)
 	if err != nil {
-		return nil, err
+		return nil, errNumberFormat
 	}
 	return javaDoubleToInt(f), nil
 }

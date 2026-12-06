@@ -73,6 +73,8 @@ func apiLogRouter(backend *fakeBackend, dispatcher *apilog.Dispatcher) *gin.Engi
 	routes.Handle(http.MethodGet, "/system/user/export-excel", Authenticated, func(c *gin.Context) {
 		c.Data(http.StatusOK, "application/octet-stream", []byte("x"))
 	})
+	routes.Handle(http.MethodPost, "/infra/config/create", Authenticated, ok)
+	routes.Handle(http.MethodPost, "/infra/file/create", Authenticated, ok)
 	return router
 }
 
@@ -243,6 +245,59 @@ func TestAccessLogRequestParamsAndAnnotations(t *testing.T) {
 	}
 	if len(logs.errors) != 1 || logs.errors[0].RequestParams != `{"query":{},"body":"{\"name\":\"n\"}"}` {
 		t.Errorf("requestEnable=false 的错误日志: %+v", logs.errors)
+	}
+}
+
+// TestFamilySanitizeKeysOnFilterExit 参数配置写入的 value、文件登记的 url 在过滤器提前结束（未登录 401、越权租户
+// 403、认证时系统异常）时同样不进访问日志与错误日志；这些请求仍然没有模块、操作名与操作类型（与 Java 一致）。
+func TestFamilySanitizeKeysOnFilterExit(t *testing.T) {
+	const config = `{"key":"k","value":"secret-value","visible":false}`
+	const file = `{"path":"a.txt","url":"https://u:p@example.invalid/a.txt?sig=secret-url"}`
+	json := map[string]string{"Content-Type": "application/json"}
+	with := func(extra map[string]string) map[string]string {
+		merged := map[string]string{}
+		for _, source := range []map[string]string{json, extra} {
+			for name, value := range source {
+				merged[name] = value
+			}
+		}
+		return merged
+	}
+	logs := collectLogs(t, func(router *gin.Engine) {
+		serveBody(router, "POST", "/admin-api/infra/config/create", with(map[string]string{"tenant-id": "1"}), config)
+		serveBody(router, "POST", "/admin-api/infra/config/create", with(map[string]string{"Authorization": "Bearer admin", "tenant-id": "9"}), config)
+		serveBody(router, "POST", "/admin-api/infra/file/create", with(map[string]string{"tenant-id": "1"}), file)
+		serveBody(router, "POST", "/admin-api/infra/config/create", with(map[string]string{"Authorization": "Bearer admin", "tenant-id": "1"}), config)
+	})
+	failing := &memoryLogs{}
+	dispatcher := apilog.NewDispatcher(failing)
+	backend := apiLogBackend()
+	backend.failToken = true
+	serveBody(apiLogRouter(backend, dispatcher), "POST", "/admin-api/infra/config/create",
+		with(map[string]string{"Authorization": "Bearer admin", "tenant-id": "1"}), config)
+	dispatcher.Close(context.Background())
+
+	if len(logs.access) != 4 || len(failing.access) != 1 || len(failing.errors) != 1 {
+		t.Fatalf("访问日志 %d+%d 条，错误日志 %d 条", len(logs.access), len(failing.access), len(failing.errors))
+	}
+	handled := 0
+	for _, log := range append(logs.access, failing.access...) {
+		params := strOf(log.RequestParams)
+		if strings.Contains(params, "secret") || !strings.Contains(params, `\"key\":\"k\"`) && !strings.Contains(params, `\"path\":\"a.txt\"`) {
+			t.Errorf("%s %d: %s", log.RequestURL, log.ResultCode, params)
+		}
+		if log.OperateModule != nil {
+			handled++
+		}
+	}
+	if handled != 1 {
+		t.Errorf("只有登录且租户正确的那次匹配到处理器，实际 %d 次", handled)
+	}
+	if params := failing.errors[0].RequestParams; strings.Contains(params, "secret") || !strings.Contains(params, `\"key\":\"k\"`) {
+		t.Errorf("认证系统异常的错误日志: %s", params)
+	}
+	if keys := apilog.FamilySanitizeKeys("POST", ""); keys != nil {
+		t.Errorf("未匹配路由不应有多删的键: %v", keys)
 	}
 }
 

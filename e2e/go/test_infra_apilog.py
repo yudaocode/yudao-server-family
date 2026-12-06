@@ -154,6 +154,56 @@ class AccessLogTest(unittest.TestCase):
         time.sleep(1)
         self.assertEqual(select_hex("infra_api_access_log", ["id"], f"user_agent = {sql_string(dropped)}"), [])
 
+    def test_overlong_column_keeps_mysql_trailing_space_rule(self):
+        # MySQL strict：超出列宽的部分只有空白（空格与 \t\n\v\f\r）时截掉并告警、照常写入，有其它字符时拒绝。
+        # X-Forwarded-For 的首段去掉首尾空白，超出 varchar(50) 的部分夹着空白再跟其它字符：照样写库失败、这条丢失
+        kept, spaced, tabbed = ua_marker(), ua_marker(), ua_marker()
+        for agent, ip in ((kept, "1" * 50), (spaced, "1" * 50 + " 2"), (tabbed, "1" * 50 + "\t 2")):
+            self.assertEqual(request("GET", PERMISSION_INFO, headers={**bearer(root_token(), self.tenant), "User-Agent": agent,
+                                                                       "X-Forwarded-For": ip})["code"], 0)
+        self.assertEqual(access_rows(kept)[0]["user_ip"], "1" * 50)
+        time.sleep(1)
+        for agent in (spaced, tabbed):
+            self.assertEqual(select_hex("infra_api_access_log", ["id"], f"user_agent = {sql_string(agent)}"), [])
+
+    def test_family_keys_dropped_before_handler(self):
+        # 有意多删的键（参数配置的 value、文件登记的 url）在认证失败等过滤器提前结束时同样不记，这些行没有处理器信息
+        marker = "e2e-apilog-secret-" + tag()
+        config = {"category": "e2e", "name": "e2e", "key": "e2e.apilog." + tag(), "value": marker, "visible": False}
+        record = {"configId": 1, "path": f"e2e/apilog-{tag()}/a.png", "name": "a.png", "size": 3,
+                  "url": f"http://cdn.example/a.png?sig={marker}"}
+        cases = (
+            ("/admin-api/infra/config/create", {"Authorization": "Bearer e2e-invalid-" + tag()}, config, UNAUTHORIZED, None),
+            ("/admin-api/infra/file/create", {}, record, UNAUTHORIZED, None),
+            ("/admin-api/infra/file/create", bearer(root_token(), self.tenant), record, None, "管理后台 - 文件存储"),
+        )
+        for path, headers, body, want, module in cases:
+            with self.subTest(path=path, headers=sorted(headers)):
+                agent = ua_marker()
+                out = request("POST", path, headers={**tenant_headers(self.tenant), **headers, "User-Agent": agent}, body=body)
+                if want is None:
+                    self.assertEqual(out["code"], 0, out)
+                else:
+                    self.assertEqual(out, want)
+                row = access_rows(agent)[0]
+                self.assertNotIn(marker, json.dumps(row, ensure_ascii=False))
+                self.assertIn('"path\\":\\"' if "url" in body else '"key\\":\\"', row["request_params"])
+                self.assertEqual(row["operate_module"], module)
+
+    def test_unparsable_file_url_error_hides_url(self):
+        # Go 的 url.Parse 拒绝的地址按系统异常（与 Java 的差异见 go/AGENTS.md 第 13 节），错误日志的消息是固定文案
+        marker = "e2e-apilog-secret-" + tag()
+        agent = ua_marker()
+        out = request("POST", "/admin-api/infra/file/create", headers={**bearer(root_token(), self.tenant), "User-Agent": agent},
+                      body={"configId": 1, "path": f"e2e/apilog-{tag()}/a.png", "name": "a.png", "size": 3,
+                            "url": f"https://[::1/a.png?sig={marker}"})
+        self.assertEqual(out, SYSTEM_ERROR)
+        row = error_rows(agent)[0]
+        self.assertEqual((row["exception_message"], row["exception_root_cause_message"]),
+                         ("errorString: 文件 URL 无法解析", "errorString: 文件 URL 无法解析"))
+        self.assertNotIn(marker, json.dumps(row, ensure_ascii=False))
+        self.assertNotIn(marker, json.dumps(access_rows(agent)[0], ensure_ascii=False))
+
 
 class ErrorLogTest(unittest.TestCase):
     maxDiff = None

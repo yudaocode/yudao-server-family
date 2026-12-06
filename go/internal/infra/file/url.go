@@ -51,6 +51,10 @@ func encodeURLPath(path string) string {
 
 var errIllegalEscape = errors.New("URL 路径里的 % 转义不合法")
 
+// errFileURLParse 登记的文件 URL 无法解析（按系统异常）：固定文案，不带 url.Parse 错误里的原 URL——前端直传后登记的
+// 地址可能带预签名查询串或用户信息，系统异常会写进应用日志与 API 错误日志。
+var errFileURLParse = errors.New("文件 URL 无法解析")
+
 // decodeURLPath HttpUtils#decodeUrlPath：`+` 保持字面（先换成 %2B），其余按 java.net.URLDecoder（UTF-8）解码。
 // `%` 之后不足两个字符或不是十六进制时报错（Java IllegalArgumentException，按系统异常）；连续的 %XX 合成字节后按
 // UTF-8 解码，非法序列按 Java 解码器换成 U+FFFD。
@@ -104,7 +108,7 @@ func removeURLQuery(raw string) (string, error) {
 	}
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
-		return "", err
+		return "", errFileURLParse
 	}
 	if parsed.Scheme == "" {
 		dir, err := os.Getwd()
