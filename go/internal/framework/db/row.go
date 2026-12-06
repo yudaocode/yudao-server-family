@@ -177,3 +177,47 @@ func (l StringList) Value() (driver.Value, error) {
 	}
 	return strings.Join(l, ","), nil
 }
+
+// JSONList 对应 Java `List<T>` + MyBatis-Plus JacksonTypeHandler（代码生成的多选字段）：库里存 JSON 数组文本，
+// NULL 与空白文本读成 nil，写入保持原顺序。
+type JSONList[T any] []T
+
+// Scan 读取 JSON 数组文本。
+func (l *JSONList[T]) Scan(value any) error {
+	var text string
+	switch v := value.(type) {
+	case nil:
+		*l = nil
+		return nil
+	case []byte:
+		text = string(v)
+	case string:
+		text = v
+	default:
+		return fmt.Errorf("无法把 %T 读成 JSON 数组", value)
+	}
+	if !hasText(text) {
+		*l = nil
+		return nil
+	}
+	var values []T
+	if err := json.Unmarshal([]byte(text), &values); err != nil {
+		return fmt.Errorf("列不是 JSON 数组: %w", err)
+	}
+	*l = values
+	return nil
+}
+
+// Value 写成 JSON 数组文本（不转义 HTML 字符，与 Jackson 一致）。
+func (l JSONList[T]) Value() (driver.Value, error) {
+	if l == nil {
+		return nil, nil
+	}
+	var buf strings.Builder
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode([]T(l)); err != nil {
+		return nil, err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
+}

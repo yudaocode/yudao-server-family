@@ -1,0 +1,50 @@
+// Package {{.Go.Package}} {{comment .Table.ClassComment}}（{{.Table.TableName}}），由代码生成器生成。
+//
+// 接入：把 errorcode.go 的错误码移到本模块的 enums 并补充编号；在模块装配里登记
+// `{{.Go.Package}}.NewHandler({{.Go.Package}}.NewService(gdb)).Register(routes)`{{if not .Go.AdminScene}}（用户 App 的路由组）{{end}}，
+// 并在启动检查的表与列里加上 {{.Table.TableName}}。导出 Excel（/export-excel）在 Excel 阶段补充。
+package {{.Go.Package}}
+
+import (
+{{if .Go.ModelJSON}}
+	"encoding/json"
+{{end}}
+	"time"
+
+	"yudao-server-family/go/internal/framework/db"
+)
+
+// Table 表名。
+const Table = {{quote .Table.TableName}}
+
+// {{.Go.Struct}} {{comment .Table.ClassComment}} DO：继承 BaseDO，按租户隔离。
+type {{.Go.Struct}} struct {
+	ID int64 `gorm:"column:{{.Go.PrimaryColumn}};primaryKey"`
+{{range .Go.ModelColumns}}
+	{{.Go.Field}} {{.Go.ModelType}} `gorm:"column:{{.ColumnName}}"` // {{comment .ColumnComment}}
+{{end}}
+	TenantID   int64     `gorm:"column:tenant_id"`
+	Creator    *string   `gorm:"column:creator"`
+	CreateTime time.Time `gorm:"column:create_time"`
+	Updater    *string   `gorm:"column:updater"`
+	UpdateTime time.Time `gorm:"column:update_time"`
+	Deleted    db.Bit    `gorm:"column:deleted"`
+}
+{{if .Go.HasBool}}
+
+func bitOf(value *bool) *db.Bit {
+	if value == nil {
+		return nil
+	}
+	bit := db.Bit(*value)
+	return &bit
+}
+
+func boolOf(value *db.Bit) *bool {
+	if value == nil {
+		return nil
+	}
+	b := bool(*value)
+	return &b
+}
+{{end}}

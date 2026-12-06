@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 	"unicode"
@@ -70,4 +71,55 @@ func BetweenIfPresent(query *gorm.DB, column string, from, to *time.Time) *gorm.
 		return query.Where(column+" <= ?", *to)
 	}
 	return query
+}
+
+// NeIfPresent neIfPresent：与 EqIfPresent 相同的取值规则（ObjectUtil.isNotEmpty），加 `column <> 值`。
+func NeIfPresent[T comparable](query *gorm.DB, column string, value *T) *gorm.DB {
+	if value == nil {
+		return query
+	}
+	if text, ok := any(*value).(string); ok && text == "" {
+		return query
+	}
+	return query.Where(column+" <> ?", *value)
+}
+
+// CompareIfPresent gtIfPresent、geIfPresent、ltIfPresent、leIfPresent：值非 nil 时加 `column op 值`。op 只能是
+// `>`、`>=`、`<`、`<=`，由生成的代码写死。
+func CompareIfPresent[T any](query *gorm.DB, column, op string, value *T) *gorm.DB {
+	if value == nil {
+		return query
+	}
+	switch op {
+	case ">", ">=", "<", "<=":
+	default:
+		panic("CompareIfPresent 不支持的比较符：" + op)
+	}
+	return query.Where(column+" "+op+" ?", *value)
+}
+
+// JSONArrayContainsIfPresent 代码生成的多选字段（JSON 数组文本）按「包含该元素」查询：值非空时匹配
+// `[值]`、`[值,…`、`…,值,…`、`…,值]` 四种位置（元素按 Jackson 输出，与 MyBatis-Plus 一样不转义 % 与 _）。
+// negate 为 true 时（条件 !=）匹配「为 NULL 或不包含」。
+func JSONArrayContainsIfPresent[T any](query *gorm.DB, column string, value *T, negate bool) *gorm.DB {
+	if value == nil {
+		return query
+	}
+	if text, ok := any(*value).(string); ok && text == "" {
+		return query
+	}
+	var buf strings.Builder
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(*value); err != nil {
+		query.AddError(err)
+		return query
+	}
+	element := strings.TrimSuffix(buf.String(), "\n")
+	contains := "(" + column + " = ? OR " + column + " LIKE ? OR " + column + " LIKE ? OR " + column + " LIKE ?)"
+	args := []any{"[" + element + "]", "[" + element + ",%", "%," + element + ",%", "%," + element + "]"}
+	if negate {
+		return query.Where("("+column+" IS NULL OR NOT "+contains+")", args...)
+	}
+	return query.Where(contains, args...)
 }

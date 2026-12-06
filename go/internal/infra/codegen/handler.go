@@ -1,9 +1,13 @@
 package codegen
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -253,6 +257,8 @@ func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodPut, "/infra/codegen/sync-from-db", web.RequirePermission("infra:codegen:update"), h.syncFromDB)
 	routes.Handle(http.MethodDelete, "/infra/codegen/delete", web.RequirePermission("infra:codegen:delete"), h.delete)
 	routes.Handle(http.MethodDelete, "/infra/codegen/delete-list", web.RequirePermission("infra:codegen:delete"), h.deleteList)
+	routes.Handle(http.MethodGet, "/infra/codegen/preview", web.RequirePermission("infra:codegen:preview"), h.preview)
+	routes.Handle(http.MethodGet, "/infra/codegen/download", web.RequirePermission("infra:codegen:download"), h.download)
 }
 
 func (h *Handler) databaseTableList(c *gin.Context) {
@@ -468,4 +474,64 @@ func (h *Handler) deleteList(c *gin.Context) {
 		return
 	}
 	web.RespondTrue(c, h.service.DeleteCodegenList(c.Request.Context(), web.Operator(c), ids))
+}
+
+func (h *Handler) preview(c *gin.Context) {
+	tableID, err := web.ParamsOf(c).RequiredLong("tableId")
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	files, err := h.service.GenerationCodes(c.Request.Context(), tableID)
+	web.Respond(c, web.MapList(files, func(file genFile) CodegenPreviewRespVO {
+		return CodegenPreviewRespVO{FilePath: file.Path, Code: file.Code}
+	}), err)
+}
+
+// download CodegenController#downloadCodegen：hutool ZipUtil.zip 按生成顺序写入各文件（DEFLATED，不写目录项），
+// 经 FileTypeUtils#writeAttachment 以附件输出 codegen.zip。
+func (h *Handler) download(c *gin.Context) {
+	tableID, err := web.ParamsOf(c).RequiredLong("tableId")
+	if err == nil {
+		err = web.Authorize(c)
+	}
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	files, err := h.service.GenerationCodes(c.Request.Context(), tableID)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	content, err := zipFiles(files, time.Now())
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	header := c.Writer.Header()
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Content-Disposition", `attachment;filename="codegen.zip";filename*=UTF-8''codegen.zip`)
+	c.Data(http.StatusOK, "application/zip", content)
+}
+
+func zipFiles(files []genFile, modified time.Time) ([]byte, error) {
+	var buf bytes.Buffer
+	writer := zip.NewWriter(&buf)
+	for _, file := range files {
+		entry, err := writer.CreateHeader(&zip.FileHeader{Name: file.Path, Method: zip.Deflate, Modified: modified})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := io.WriteString(entry, file.Code); err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

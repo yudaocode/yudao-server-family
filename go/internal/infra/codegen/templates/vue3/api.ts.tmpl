@@ -1,0 +1,57 @@
+import request from '@/config/axios'
+import type { Dayjs } from 'dayjs';
+
+/** <%.Table.ClassComment%>信息 */
+export interface <%.SimpleClassName%> {
+  <%range .Columns%>
+    <%if or .CreateOperation .UpdateOperation%>
+      <%if .IsCollection%>
+          <%.JavaField%><%if .OptionalInTs%>?<%end%>: <%.CollectionTsType%>; // <%.ColumnComment%>
+      <%else if or (eq .JavaTypeLower "long") (eq .JavaTypeLower "integer") (eq .JavaTypeLower "short") (eq .JavaTypeLower "double") (eq .JavaTypeLower "bigdecimal")%>
+          <%.JavaField%><%if .OptionalInTs%>?<%end%>: number; // <%.ColumnComment%>
+      <%else if or (eq .JavaTypeLower "date") (eq .JavaTypeLower "localdate") (eq .JavaTypeLower "localdatetime")%>
+          <%.JavaField%><%if .OptionalInTs%>?<%end%>: string | Dayjs; // <%.ColumnComment%>
+      <%else%>
+          <%.JavaField%><%if .OptionalInTs%>?<%end%>: <%.JavaTypeLower%>; // <%.ColumnComment%>
+      <%end%>
+    <%end%>
+  <%end%>
+  }
+
+// <%.Table.ClassComment%> API
+export const <%.SimpleClassName%>Api = {
+  // 查询<%.Table.ClassComment%>分页
+  get<%.SimpleClassName%>Page: async (params: any) => {
+    return await request.get({ url: `<%.BaseURL%>/page`, params })
+  },
+
+  // 查询<%.Table.ClassComment%>详情
+  get<%.SimpleClassName%>: async (id: number) => {
+    return await request.get({ url: `<%.BaseURL%>/get?id=` + id })
+  },
+
+  // 新增<%.Table.ClassComment%>
+  create<%.SimpleClassName%>: async (data: <%.SimpleClassName%>) => {
+    return await request.post({ url: `<%.BaseURL%>/create`, data })
+  },
+
+  // 修改<%.Table.ClassComment%>
+  update<%.SimpleClassName%>: async (data: <%.SimpleClassName%>) => {
+    return await request.put({ url: `<%.BaseURL%>/update`, data })
+  },
+
+  // 删除<%.Table.ClassComment%>
+  delete<%.SimpleClassName%>: async (id: number) => {
+    return await request.delete({ url: `<%.BaseURL%>/delete?id=` + id })
+  },
+
+  /** 批量删除<%.Table.ClassComment%> */
+  delete<%.SimpleClassName%>List: async (ids: number[]) => {
+    return await request.delete({ url: `<%.BaseURL%>/delete-list?ids=${ids.join(',')}` })
+  },
+
+  // 导出<%.Table.ClassComment%> Excel
+  export<%.SimpleClassName%>: async (params) => {
+    return await request.download({ url: `<%.BaseURL%>/export-excel`, params })
+  },
+}

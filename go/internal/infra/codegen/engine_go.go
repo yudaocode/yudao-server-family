@@ -1,0 +1,273 @@
+package codegen
+
+import (
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// 生成 Go 后端代码时每个字段的类型与转换，代替 Java 的 DO、VO、Mapper 模板。类型对应：
+//
+//	Long → int64；Integer、Short、Byte → int32；String 与其它未知类型 → string；Boolean → bool（库里 db.Bit）；
+//	LocalDateTime、Date、LocalDate → time.Time（响应为毫秒时间戳 web.Time）；BigDecimal、Double、Float →
+//	json.Number（按数字原文读写）；多选字段（CodegenHelper#isCollection）→ db.JSONList（JSON 数组文本）。
+//
+// 主键一律按 Long（int64）生成，与 web.ID、web.IDs 一致。
+
+type goColumn struct {
+	Field string
+	// Base 是 BaseDO 与租户字段（createTime 等），model 里固定生成，不按字段单列。
+	Base bool
+	// Primary 是第一个主键字段，对应 model 的 ID。
+	Primary bool
+	// Kind long、int、string、bool、time、decimal；多选字段是元素的类型。
+	Kind        string
+	ModelType   string
+	ReqType     string
+	RespType    string
+	ReqToModel  string
+	ModelToResp string
+	Validate    string
+	UpdateStmt  string
+	QueryType   string
+	QueryBind   string
+	Condition   string
+}
+
+// goContext Go 模板的包级信息。
+type goContext struct {
+	Package       string
+	Struct        string
+	PrimaryColumn string
+	PKField       string
+	PKJSON        string
+	SaveColumns   []*genColumn
+	RespColumns   []*genColumn
+	PageColumns   []*genColumn
+	ModelColumns  []*genColumn
+	ErrNotExists  string
+	AdminScene    bool
+	ModelJSON     bool
+	HandlerJSON   bool
+	HandlerTime   bool
+	HasBool       bool
+	HasLongList   bool
+}
+
+func goKind(javaType string) string {
+	switch javaType {
+	case "Long":
+		return "long"
+	case "Integer", "Short", "Byte":
+		return "int"
+	case "Boolean":
+		return "bool"
+	case "LocalDateTime", "Date", "LocalDate":
+		return "time"
+	case "BigDecimal", "Double", "Float":
+		return "decimal"
+	}
+	return "string"
+}
+
+// goFieldName 导出字段名：id 为 ID，其余首字母大写；首字符不是大写字母时加 X 前缀以保证导出。
+func goFieldName(javaField string) string {
+	if javaField == "id" {
+		return "ID"
+	}
+	name := upperFirst(javaField)
+	for _, r := range name {
+		if !unicode.IsUpper(r) {
+			return "X" + name
+		}
+		break
+	}
+	return name
+}
+
+func newGoColumn(c *genColumn) goColumn {
+	g := goColumn{Field: goFieldName(c.JavaField), Base: baseDOFields[c.JavaField], Kind: goKind(c.JavaType)}
+	if c.IsCollection {
+		elem := map[string]string{"string": "string", "int": "int32", "long": "int64"}[g.Kind]
+		g.ModelType = "db.JSONList[" + elem + "]"
+		g.ReqType = "[]" + elem
+		g.RespType = "[]" + elem
+		g.ReqToModel = "db.JSONList[" + elem + "](req." + g.Field + ")"
+		g.UpdateStmt = "if req." + g.Field + " != nil {\n\t\tvalues[" + quoteGo(c.ColumnName) + "] = " + g.ReqToModel + "\n\t}"
+		g.ModelToResp = "[]" + elem + "(row." + g.Field + ")"
+		if g.Kind == "long" {
+			g.RespType = "[]web.Long"
+			g.ModelToResp = "longsOf(row." + g.Field + ")"
+		}
+	} else {
+		base := map[string]string{"long": "int64", "int": "int32", "string": "string", "bool": "bool", "time": "time.Time",
+			"decimal": "json.Number"}[g.Kind]
+		g.ModelType, g.ReqType, g.RespType = "*"+base, "*"+base, "*"+base
+		g.ReqToModel = "req." + g.Field
+		g.ModelToResp = "row." + g.Field
+		g.UpdateStmt = "db.SetIfNotNil(values, " + quoteGo(c.ColumnName) + ", req." + g.Field + ")"
+		switch g.Kind {
+		case "long":
+			g.RespType, g.ModelToResp = "*web.Long", "web.LongPtr(row."+g.Field+")"
+		case "bool":
+			g.ModelType, g.ReqToModel, g.ModelToResp = "*db.Bit", "bitOf(req."+g.Field+")", "boolOf(row."+g.Field+")"
+			g.UpdateStmt = "db.SetIfNotNil(values, " + quoteGo(c.ColumnName) + ", bitOf(req." + g.Field + "))"
+		case "time":
+			g.RespType, g.ModelToResp = "*web.Time", "web.TimePtr(row."+g.Field+")"
+		}
+	}
+	// SaveReqVO：非空且非主键时，字符串与集合 @NotEmpty，其余 @NotNull
+	if !c.Nullable && !c.PrimaryKey {
+		rule := "required"
+		if c.JavaType == "String" || c.IsCollection {
+			rule = "notempty"
+		}
+		g.Validate = ` validate:"` + rule + `" msg:"` + rule + `=` + escapeTag(c.ColumnComment) + `不能为空"`
+	}
+	g.QueryType, g.QueryBind, g.Condition = goQuery(c, g)
+	return g
+}
+
+// goQuery 分页查询条件（Java mapper.vm 的 listCondition 宏与 LambdaQueryWrapperX）。
+func goQuery(c *genColumn, g goColumn) (queryType, bind, condition string) {
+	name := quoteGo(c.JavaField)
+	column := quoteGo(c.ColumnName)
+	field := "req." + g.Field
+	binders := map[string][2]string{"int": {"*int32", "Int"}, "long": {"*int64", "Long"}, "bool": {"*bool", "Bool"}}
+	binder, ok := binders[g.Kind]
+	if !ok || c.ListOperationCondition == "LIKE" {
+		binder = [2]string{"*string", "String"}
+	}
+	queryType, bind = binder[0], "b."+binder[1]+"("+name+")"
+	switch {
+	case c.IsCollection:
+		condition = "q = db.JSONArrayContainsIfPresent(q, " + column + ", " + field + ", " +
+			map[bool]string{true: "true", false: "false"}[c.ListOperationCondition == "!="] + ")"
+	case c.ListOperationCondition == "BETWEEN" && g.Kind == "time":
+		queryType, bind = "web.TimeRange", "b.TimeRange("+name+")"
+		condition = "q = db.BetweenIfPresent(q, " + column + ", " + field + "[0], " + field + "[1])"
+	case c.ListOperationCondition == "=" || c.ListOperationCondition == "BETWEEN":
+		// 非时间字段的范围查询首版按相等处理
+		condition = "q = db.EqIfPresent(q, " + column + ", " + field + ")"
+	case c.ListOperationCondition == "!=":
+		condition = "q = db.NeIfPresent(q, " + column + ", " + field + ")"
+	case c.ListOperationCondition == ">" || c.ListOperationCondition == ">=" || c.ListOperationCondition == "<" ||
+		c.ListOperationCondition == "<=":
+		condition = "q = db.CompareIfPresent(q, " + column + ", " + quoteGo(c.ListOperationCondition) + ", " + field + ")"
+	case c.ListOperationCondition == "LIKE":
+		condition = "q = db.LikeIfPresent(q, " + column + ", " + field + ")"
+	}
+	return queryType, bind, condition
+}
+
+func newGoContext(ctx *genContext) goContext {
+	g := goContext{Package: ctx.Table.BusinessName, Struct: goFieldName(ctx.SimpleClassName), AdminScene: ctx.Table.Scene != sceneApp}
+	g.ErrNotExists = g.Struct + "NotExists"
+	g.PrimaryColumn, g.PKField, g.PKJSON = "id", "ID", "id"
+	if ctx.PrimaryColumn != nil {
+		ctx.PrimaryColumn.Go.Primary = true
+		g.PrimaryColumn, g.PKField, g.PKJSON = ctx.PrimaryColumn.ColumnName, ctx.PrimaryColumn.Go.Field, ctx.PrimaryColumn.JavaField
+	}
+	fields := map[string]bool{"ID": true, "TenantID": true, "Creator": true, "CreateTime": true, "Updater": true,
+		"UpdateTime": true, "Deleted": true}
+	for _, c := range ctx.Columns {
+		if c.Go.Base || c == ctx.PrimaryColumn {
+			if c.ListOperationResult {
+				g.RespColumns = append(g.RespColumns, c)
+			}
+			if c.ListOperation {
+				g.PageColumns = append(g.PageColumns, c)
+			}
+			continue
+		}
+		if fields[c.Go.Field] {
+			continue // 与固定字段重名（如没有主键标记的 id 列）
+		}
+		fields[c.Go.Field] = true
+		g.ModelColumns = append(g.ModelColumns, c)
+		if c.CreateOperation || c.UpdateOperation {
+			g.SaveColumns = append(g.SaveColumns, c)
+		}
+		if c.ListOperationResult {
+			g.RespColumns = append(g.RespColumns, c)
+		}
+		if c.ListOperation {
+			g.PageColumns = append(g.PageColumns, c)
+		}
+	}
+	for _, c := range g.ModelColumns {
+		if c.Go.Kind == "decimal" && !c.IsCollection {
+			g.ModelJSON = true
+		}
+		if c.Go.Kind == "bool" && !c.IsCollection {
+			g.HasBool = true
+		}
+	}
+	for _, c := range append(append([]*genColumn{}, g.SaveColumns...), g.RespColumns...) {
+		if c.Go.Kind == "decimal" && !c.IsCollection && !c.Go.Base && c != ctx.PrimaryColumn {
+			g.HandlerJSON = true
+		}
+		if c.IsLongCollection {
+			g.HasLongList = true
+		}
+	}
+	for _, c := range g.SaveColumns {
+		if c.Go.Kind == "time" && !c.IsCollection {
+			g.HandlerTime = true
+		}
+	}
+	return g
+}
+
+// baseResp BaseDO 字段在 RespVO 里的类型与取值（model 里固定为 Creator、CreateTime 等）。
+func (c *genColumn) BaseRespType() string {
+	switch c.JavaField {
+	case "createTime", "updateTime":
+		return "*web.Time"
+	case "tenantId":
+		return "web.Long"
+	case "deleted":
+		return "bool"
+	}
+	return "*string"
+}
+
+// BaseRespValue BaseDO 字段从 model 取值的表达式。
+func (c *genColumn) BaseRespValue() string {
+	switch c.JavaField {
+	case "createTime":
+		return "web.TimePtr(&row.CreateTime)"
+	case "updateTime":
+		return "web.TimePtr(&row.UpdateTime)"
+	case "tenantId":
+		return "web.Long(row.TenantID)"
+	case "deleted":
+		return "bool(row.Deleted)"
+	case "creator":
+		return "row.Creator"
+	}
+	return "row.Updater"
+}
+
+// quoteGo Go 字符串字面量（strconv.Quote）。
+func quoteGo(text string) string {
+	return strconv.Quote(text)
+}
+
+// escapeTag 结构体标签里的文案：去掉会破坏标签语法的反引号、双引号、分号与换行。
+func escapeTag(text string) string {
+	return strings.NewReplacer("`", "'", `"`, "'", ";", "；", "\n", " ", "\r", " ", "\\", "/").Replace(text)
+}
+
+// comment 单行 Go 注释的文案：换行换成空格。
+func goComment(text string) string {
+	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(text)
+}
+
+// Access 路由的访问规则：管理后台按权限码，用户 App 只要求登录（Java app 控制器不带 @PreAuthorize）。
+func (c *genContext) Access(op string) string {
+	if c.Go.AdminScene {
+		return "web.RequirePermission(" + quoteGo(c.PermissionPrefix+":"+op) + ")"
+	}
+	return "web.Authenticated"
+}

@@ -418,3 +418,100 @@ func (s *Service) GetCodegenTable(ctx context.Context, id int64) (*model.Codegen
 func (s *Service) GetCodegenColumnList(ctx context.Context, tableID int64) ([]model.CodegenColumn, error) {
 	return selectColumns(ctx, s.db, tableID)
 }
+
+// GenerationCodes CodegenServiceImpl#generationCodes：校验表与字段存在、主表的子表与关联字段，取数据源的数据库类型，
+// 再生成代码（engine.go）。数据源不存在时 Java 取 getUrl 空指针，按系统异常。首版不支持的前端与模板类型在这些
+// 校验之后返回「功能未实现」。
+func (s *Service) GenerationCodes(ctx context.Context, tableID int64) ([]genFile, error) {
+	table, err := selectTable(ctx, s.db, &tableID)
+	if err != nil {
+		return nil, err
+	}
+	if table == nil {
+		return nil, exception.New(enums.CodegenTableNotExists)
+	}
+	columnList, err := selectColumns(ctx, s.db, tableID)
+	if err != nil {
+		return nil, err
+	}
+	if len(columnList) == 0 {
+		return nil, exception.New(enums.CodegenColumnNotExists)
+	}
+	var subTables []model.CodegenTable
+	var subColumnsList [][]model.CodegenColumn
+	if isMasterTemplate(table.TemplateType) {
+		if err := tables(ctx, s.db).Where("template_type = ? AND master_table_id = ?", templateSub, tableID).
+			Order("id").Find(&subTables).Error; err != nil {
+			return nil, err
+		}
+		if len(subTables) == 0 {
+			return nil, exception.New(enums.CodegenMasterGenerationFailNoSub)
+		}
+		for _, sub := range subTables {
+			subColumns, err := selectColumns(ctx, s.db, sub.ID)
+			if err != nil {
+				return nil, err
+			}
+			found := false
+			for _, column := range subColumns {
+				found = found || (sub.SubJoinColumnID != nil && column.ID == *sub.SubJoinColumnID)
+			}
+			if !found {
+				return nil, exception.New(enums.CodegenSubColumnNotExists, sub.ID)
+			}
+			subColumnsList = append(subColumnsList, subColumns)
+		}
+	}
+	config, err := s.dataSources.GetDataSourceConfig(ctx, table.DataSourceConfigID)
+	if err != nil {
+		return nil, err
+	}
+	if config == nil {
+		return nil, fmt.Errorf("数据源(%d) 不存在，无法取数据库类型", table.DataSourceConfigID)
+	}
+	if len(subTables) > 0 {
+		if err := validateMasterSymbols(*table, columnList, subTables); err != nil {
+			return nil, err
+		}
+	}
+	files, err := execute(dbTypeOfURL(config.URL), *table, columnList)
+	if errors.Is(err, errUnsupportedTemplate) {
+		return nil, exception.New(exception.NotImplemented)
+	}
+	return files, err
+}
+
+// validateMasterSymbols CodegenEngine#initBindingMap 对主子表的命名检查：子表规范化类名与主表、其它子表重复（013）；
+// MASTER_NORMAL、MASTER_INNER 时子表属性名与主表字段重复（014）。
+func validateMasterSymbols(table model.CodegenTable, columnList []model.CodegenColumn, subTables []model.CodegenTable) error {
+	simpleClassName := table.ClassName
+	if !equalsIgnoreCase(table.ClassName, table.ModuleName) {
+		simpleClassName = removePrefix(table.ClassName, upperFirst(table.ModuleName))
+	}
+	symbols := map[string]bool{simpleClassName: true}
+	merge := table.TemplateType == templateMasterNormal || table.TemplateType == templateMasterInner
+	fields := map[string]bool{}
+	if merge {
+		for _, column := range columnList {
+			fields[column.JavaField] = true
+		}
+	}
+	for _, sub := range subTables {
+		name := removePrefix(sub.ClassName, upperFirst(sub.ModuleName))
+		if symbols[name] {
+			return exception.New(enums.CodegenMasterTableNameDuplicate, name)
+		}
+		symbols[name] = true
+		field := lowerFirst(name)
+		if sub.SubJoinMany != nil && bool(*sub.SubJoinMany) {
+			field += "s"
+		}
+		if merge {
+			if fields[field] {
+				return exception.New(enums.CodegenMasterTableFieldDuplicate, field)
+			}
+			fields[field] = true
+		}
+	}
+	return nil
+}

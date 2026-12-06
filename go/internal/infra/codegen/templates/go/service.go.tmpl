@@ -1,0 +1,121 @@
+package {{.Go.Package}}
+
+import (
+	"context"
+
+	"gorm.io/gorm"
+
+	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/tenant"
+	"yudao-server-family/go/internal/framework/web"
+)
+
+// Service {{comment .Table.ClassComment}} Service。
+type Service struct {
+	db *gorm.DB
+}
+
+// NewService 构造{{comment .Table.ClassComment}} Service。
+func NewService(gdb *gorm.DB) *Service {
+	return &Service{db: gdb}
+}
+
+func query(ctx context.Context, gdb *gorm.DB, ts tenant.Scope) *gorm.DB {
+	return db.NotDeleted(ts.Table(gdb.WithContext(ctx), Table), Table)
+}
+
+func firstOf(q *gorm.DB) (*{{.Go.Struct}}, error) {
+	var rows []{{.Go.Struct}}
+	if err := q.Order({{quote .Go.PrimaryColumn}}).Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+// Create{{.Go.Struct}} 创建{{comment .Table.ClassComment}}：请求里的编号非 null 时照写。
+func (s *Service) Create{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, req *{{.Go.Struct}}SaveReqVO) (int64, error) {
+	tenantID, err := ts.InsertID()
+	if err != nil {
+		return 0, err
+	}
+	row := &{{.Go.Struct}}{TenantID: tenantID}
+	if req.{{.Go.PKField}} != nil {
+		row.ID = *req.{{.Go.PKField}}
+	}
+{{range .Go.SaveColumns}}
+	row.{{.Go.Field}} = {{.Go.ReqToModel}}
+{{end}}
+	if err := db.InsertRow(s.db.WithContext(ctx), Table, row, operator); err != nil {
+		return 0, err
+	}
+	return row.ID, nil
+}
+
+// Update{{.Go.Struct}} 更新{{comment .Table.ClassComment}}：只写非 null 的字段。
+func (s *Service) Update{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, req *{{.Go.Struct}}SaveReqVO) error {
+	if err := s.validate{{.Go.Struct}}Exists(ctx, ts, req.{{.Go.PKField}}); err != nil {
+		return err
+	}
+	values := map[string]any{}
+{{range .Go.SaveColumns}}
+	{{.Go.UpdateStmt}}
+{{end}}
+	_, err := db.Updates(query(ctx, s.db, ts).Where({{quote (print .Go.PrimaryColumn " = ?")}}, *req.{{.Go.PKField}}), values, operator)
+	return err
+}
+
+// Delete{{.Go.Struct}} 删除{{comment .Table.ClassComment}}。
+func (s *Service) Delete{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, id int64) error {
+	if err := s.validate{{.Go.Struct}}Exists(ctx, ts, &id); err != nil {
+		return err
+	}
+	_, err := db.MarkDeletedBy(query(ctx, s.db, ts).Where({{quote (print .Go.PrimaryColumn " = ?")}}, id), Table, operator)
+	return err
+}
+
+// Delete{{.Go.Struct}}List 批量删除{{comment .Table.ClassComment}}：不校验是否存在，空集合什么都不做。
+func (s *Service) Delete{{.Go.Struct}}List(ctx context.Context, ts tenant.Scope, operator *int64, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := db.MarkDeletedBy(query(ctx, s.db, ts).Where({{quote (print .Go.PrimaryColumn " IN ?")}}, ids), Table, operator)
+	return err
+}
+
+func (s *Service) validate{{.Go.Struct}}Exists(ctx context.Context, ts tenant.Scope, id *int64) error {
+	if id == nil {
+		return exception.New({{.Go.ErrNotExists}})
+	}
+	found, err := s.Get{{.Go.Struct}}(ctx, ts, *id)
+	if err != nil {
+		return err
+	}
+	if found == nil {
+		return exception.New({{.Go.ErrNotExists}})
+	}
+	return nil
+}
+
+// Get{{.Go.Struct}} 获得{{comment .Table.ClassComment}}。
+func (s *Service) Get{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, id int64) (*{{.Go.Struct}}, error) {
+	return firstOf(query(ctx, s.db, ts).Where({{quote (print .Go.PrimaryColumn " = ?")}}, id))
+}
+
+// Get{{.Go.Struct}}Page 获得{{comment .Table.ClassComment}}分页，按编号倒序。
+func (s *Service) Get{{.Go.Struct}}Page(ctx context.Context, ts tenant.Scope, req *{{.Go.Struct}}PageReqVO) (web.PageResult[{{.Go.Struct}}RespVO], error) {
+	var rows []{{.Go.Struct}}
+	total, err := web.Paginate(func() *gorm.DB {
+		q := query(ctx, s.db, ts)
+{{range .Go.PageColumns}}
+{{if .Go.Condition}}
+		{{.Go.Condition}}
+{{end}}
+{{end}}
+		return q
+	}, {{quote (print .Go.PrimaryColumn " DESC")}}, req.Page, &rows)
+	if err != nil {
+		return web.PageResult[{{.Go.Struct}}RespVO]{}, err
+	}
+	return web.MapPage(total, rows, RespOf), nil
+}

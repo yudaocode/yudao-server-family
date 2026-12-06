@@ -1,0 +1,9 @@
+package {{.Go.Package}}
+
+import "yudao-server-family/go/internal/framework/exception"
+
+// TODO 待办：请把下面的错误码移到本模块的 enums（对应 Java ErrorCodeConstants），并给「TODO 补充编号」设置错误码编号！！！
+// ========== {{comment .Table.ClassComment}} TODO 补充编号 ==========
+
+// {{.Go.ErrNotExists}} {{comment .Table.ClassComment}}不存在。
+var {{.Go.ErrNotExists}} = exception.ErrorCode{Code: 1_000_000_000 /* TODO 补充编号 */, Msg: {{quote (print .Table.ClassComment "不存在")}}}

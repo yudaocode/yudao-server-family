@@ -1,0 +1,188 @@
+package {{.Go.Package}}
+
+import (
+{{if .Go.HandlerJSON}}
+	"encoding/json"
+{{end}}
+	"net/http"
+{{if .Go.HandlerTime}}
+	"time"
+{{end}}
+
+	"github.com/gin-gonic/gin"
+
+	"yudao-server-family/go/internal/framework/web"
+)
+
+// {{.Go.Struct}}SaveReqVO {{comment .Table.ClassComment}}新增/修改 Request VO。
+type {{.Go.Struct}}SaveReqVO struct {
+	{{.Go.PKField}} *int64 `json:{{quote .Go.PKJSON}}`
+{{range .Go.SaveColumns}}
+	{{.Go.Field}} {{.Go.ReqType}} `json:{{quote .JavaField}}{{.Go.Validate}}` // {{comment .ColumnComment}}
+{{end}}
+}
+
+// {{.Go.Struct}}PageReqVO {{comment .Table.ClassComment}}分页 Request VO。
+type {{.Go.Struct}}PageReqVO struct {
+	Page web.PageParam
+{{range .Go.PageColumns}}
+	{{.Go.Field}} {{.Go.QueryType}} // {{comment .ColumnComment}}
+{{end}}
+}
+
+// {{.Go.Struct}}RespVO {{comment .Table.ClassComment}} Response VO。
+type {{.Go.Struct}}RespVO struct {
+{{range .Go.RespColumns}}
+{{if .Go.Primary}}
+	{{.Go.Field}} web.Long `json:{{quote .JavaField}}` // {{comment .ColumnComment}}
+{{else if .Go.Base}}
+	{{.Go.Field}} {{.BaseRespType}} `json:{{quote .JavaField}}` // {{comment .ColumnComment}}
+{{else}}
+	{{.Go.Field}} {{.Go.RespType}} `json:{{quote .JavaField}}` // {{comment .ColumnComment}}
+{{end}}
+{{end}}
+}
+
+// RespOf {{.Go.Struct}} 转 {{.Go.Struct}}RespVO。
+func RespOf(row {{.Go.Struct}}) {{.Go.Struct}}RespVO {
+	return {{.Go.Struct}}RespVO{
+{{range .Go.RespColumns}}
+{{if .Go.Primary}}
+		{{.Go.Field}}: web.Long(row.ID),
+{{else if .Go.Base}}
+		{{.Go.Field}}: {{.BaseRespValue}},
+{{else}}
+		{{.Go.Field}}: {{.Go.ModelToResp}},
+{{end}}
+{{end}}
+	}
+}
+{{if .Go.HasLongList}}
+
+func longsOf(values []int64) []web.Long {
+	if values == nil {
+		return nil
+	}
+	result := make([]web.Long, len(values))
+	for i, value := range values {
+		result[i] = web.Long(value)
+	}
+	return result
+}
+{{end}}
+
+// Handler {{comment .Table.ClassComment}}。
+type Handler struct {
+	service *Service
+}
+
+// NewHandler 构造{{comment .Table.ClassComment}} handler。
+func NewHandler(service *Service) *Handler {
+	return &Handler{service: service}
+}
+
+// Register 登记路由。导出 Excel（/export-excel）在 Excel 阶段补充。
+func (h *Handler) Register(routes web.RouteGroup) {
+	routes.Handle(http.MethodPost, {{quote (print .BaseURL "/create")}}, {{.Access "create"}}, h.create)
+	routes.Handle(http.MethodPut, {{quote (print .BaseURL "/update")}}, {{.Access "update"}}, h.update)
+	routes.Handle(http.MethodDelete, {{quote (print .BaseURL "/delete")}}, {{.Access "delete"}}, h.delete)
+	routes.Handle(http.MethodDelete, {{quote (print .BaseURL "/delete-list")}}, {{.Access "delete"}}, h.deleteList)
+	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/get")}}, {{.Access "query"}}, h.get)
+	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/page")}}, {{.Access "query"}}, h.page)
+}
+
+func (h *Handler) create(c *gin.Context) {
+	req, err := web.Bind[{{.Go.Struct}}SaveReqVO](c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	ts, err := web.TenantScope(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	id, err := h.service.Create{{.Go.Struct}}(c.Request.Context(), ts, web.Operator(c), req)
+	web.Respond(c, web.Long(id), err)
+}
+
+func (h *Handler) update(c *gin.Context) {
+	req, err := web.Bind[{{.Go.Struct}}SaveReqVO](c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	ts, err := web.TenantScope(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	web.RespondTrue(c, h.service.Update{{.Go.Struct}}(c.Request.Context(), ts, web.Operator(c), req))
+}
+
+func (h *Handler) delete(c *gin.Context) {
+	id, err := web.ID(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	ts, err := web.TenantScope(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	web.RespondTrue(c, h.service.Delete{{.Go.Struct}}(c.Request.Context(), ts, web.Operator(c), id))
+}
+
+func (h *Handler) deleteList(c *gin.Context) {
+	ids, err := web.IDs(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	ts, err := web.TenantScope(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	web.RespondTrue(c, h.service.Delete{{.Go.Struct}}List(c.Request.Context(), ts, web.Operator(c), ids.Values))
+}
+
+func (h *Handler) get(c *gin.Context) {
+	id, err := web.ID(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	ts, err := web.TenantScope(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	row, err := h.service.Get{{.Go.Struct}}(c.Request.Context(), ts, id)
+	if err != nil || row == nil {
+		web.Respond[*{{.Go.Struct}}RespVO](c, nil, err)
+		return
+	}
+	resp := RespOf(*row)
+	web.Respond(c, &resp, nil)
+}
+
+func (h *Handler) page(c *gin.Context) {
+	b := web.BindQuery(c)
+	req := &{{.Go.Struct}}PageReqVO{Page: b.Page(true)}
+{{range .Go.PageColumns}}
+	req.{{.Go.Field}} = {{.Go.QueryBind}}
+{{end}}
+	if err := b.Err(); err != nil {
+		web.Fail(c, err)
+		return
+	}
+	ts, err := web.TenantScope(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	resp, err := h.service.Get{{.Go.Struct}}Page(c.Request.Context(), ts, req)
+	web.Respond(c, resp, err)
+}

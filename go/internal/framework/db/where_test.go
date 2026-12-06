@@ -71,3 +71,84 @@ func TestLongSetScanBlankIsNil(t *testing.T) {
 		t.Error("非 JSON 文本应报错")
 	}
 }
+
+// 代码生成的查询条件：neIfPresent 与 eqIfPresent 一样跳过 null 与空串；gt/ge/lt/le 只跳过 null。
+func TestCompareConditions(t *testing.T) {
+	text := func(value string) *string { return &value }
+	number := int32(3)
+	cases := []struct {
+		query *gorm.DB
+		want  string
+		vars  []any
+	}{
+		{NeIfPresent(dryRun(t).Table("t"), "name", text("")), "SELECT * FROM `t`", nil},
+		{NeIfPresent(dryRun(t).Table("t"), "name", text("a")), "SELECT * FROM `t` WHERE name <> ?", []any{"a"}},
+		{CompareIfPresent(dryRun(t).Table("t"), "name", ">=", text("")), "SELECT * FROM `t` WHERE name >= ?", []any{""}},
+		{CompareIfPresent[int32](dryRun(t).Table("t"), "n", "<", nil), "SELECT * FROM `t`", nil},
+		{CompareIfPresent(dryRun(t).Table("t"), "n", "<", &number), "SELECT * FROM `t` WHERE n < ?", []any{int32(3)}},
+	}
+	for i, item := range cases {
+		var rows []map[string]any
+		stmt := item.query.Find(&rows).Statement
+		if stmt.SQL.String() != item.want || len(stmt.Vars) != len(item.vars) {
+			t.Errorf("%d: %s %v", i, stmt.SQL.String(), stmt.Vars)
+			continue
+		}
+		for j := range item.vars {
+			if stmt.Vars[j] != item.vars[j] {
+				t.Errorf("%d: %v", i, stmt.Vars)
+			}
+		}
+	}
+}
+
+// 生成代码 mapper 的 jsonArrayContains：元素按 Jackson 输出（不转义 HTML 字符），四种位置；!= 为 NULL 或不包含。
+func TestJSONArrayContainsIfPresent(t *testing.T) {
+	text := func(value string) *string { return &value }
+	var rows []map[string]any
+	stmt := JSONArrayContainsIfPresent(dryRun(t).Table("t"), "tags", text(`a<"b`), false).Find(&rows).Statement
+	if got := stmt.SQL.String(); got != "SELECT * FROM `t` WHERE (tags = ? OR tags LIKE ? OR tags LIKE ? OR tags LIKE ?)" {
+		t.Fatal(got)
+	}
+	want := []any{`["a<\"b"]`, `["a<\"b",%`, `%,"a<\"b",%`, `%,"a<\"b"]`}
+	for i := range want {
+		if stmt.Vars[i] != want[i] {
+			t.Fatalf("%v", stmt.Vars)
+		}
+	}
+	id := int64(9007199254740993)
+	stmt = JSONArrayContainsIfPresent(dryRun(t).Table("t"), "ids", &id, true).Find(&rows).Statement
+	if got := stmt.SQL.String(); got != "SELECT * FROM `t` WHERE (ids IS NULL OR NOT (ids = ? OR ids LIKE ? OR ids LIKE ? OR ids LIKE ?))" ||
+		stmt.Vars[0] != "[9007199254740993]" {
+		t.Fatal(got, stmt.Vars)
+	}
+	for _, value := range []*string{nil, text("")} {
+		if got := JSONArrayContainsIfPresent(dryRun(t).Table("t"), "tags", value, true).Find(&rows).Statement.SQL.String(); got != "SELECT * FROM `t`" {
+			t.Fatal(got)
+		}
+	}
+}
+
+// JSONList：NULL 与空白读成 nil，写入保持顺序、不转义 HTML 字符。
+func TestJSONList(t *testing.T) {
+	var list JSONList[int64]
+	if err := list.Scan([]byte("[3,1,3]")); err != nil || len(list) != 3 || list[0] != 3 || list[2] != 3 {
+		t.Fatal(list, err)
+	}
+	for _, value := range []any{nil, "", " \n"} {
+		list = JSONList[int64]{1}
+		if err := list.Scan(value); err != nil || list != nil {
+			t.Fatal(value, list, err)
+		}
+	}
+	if err := list.Scan("{"); err == nil {
+		t.Fatal("非 JSON 数组应报错")
+	}
+	value, err := JSONList[string]{"<a>", "b"}.Value()
+	if err != nil || value != `["<a>","b"]` {
+		t.Fatal(value, err)
+	}
+	if value, err := JSONList[string](nil).Value(); err != nil || value != nil {
+		t.Fatal(value, err)
+	}
+}
