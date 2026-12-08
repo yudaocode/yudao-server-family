@@ -8,6 +8,23 @@ export const ConfigType = {
   CUSTOM: 2,
 } as const;
 
+/** JobStatusEnum：定时任务的状态。 */
+export const JobStatus = {
+  /** 初始化（Java 创建过程中短暂出现）。 */
+  INIT: 0,
+  /** 开启。 */
+  NORMAL: 1,
+  /** 暂停。 */
+  STOP: 2,
+} as const;
+
+/** JobLogStatusEnum：执行日志的状态。 */
+export const JobLogStatus = {
+  RUNNING: 0,
+  SUCCESS: 1,
+  FAILURE: 2,
+} as const;
+
 /** ApiErrorLogProcessStatusEnum：API 错误日志的处理状态。 */
 export const ApiErrorLogProcessStatus = {
   /** 未处理。 */

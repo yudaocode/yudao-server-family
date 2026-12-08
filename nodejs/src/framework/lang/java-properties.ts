@@ -255,6 +255,12 @@ export function javaStringHashCode(text: string): number {
   return h;
 }
 
+/** Long#hashCode：(int) (value ^ (value >>> 32))，键为十进制文本。 */
+export function javaLongHashCode(text: string): number {
+  const value = BigInt.asUintN(64, BigInt(text));
+  return Number(BigInt.asIntN(32, value ^ (value >> 32n)));
+}
+
 /** ConcurrentHashMap#spread。 */
 function spread(h: number): number {
   return (h ^ (h >>> 16)) & HASH_BITS;
@@ -278,15 +284,25 @@ export class ChmTable {
   count = 0;
   sizeCtl: number;
 
-  /** ConcurrentHashMap(initialCapacity)：sizeCtl = tableSizeFor((long)(1.0 + initialCapacity / 0.75f))。 */
-  constructor(initialCapacity: number) {
+  /**
+   * ConcurrentHashMap(initialCapacity)：sizeCtl = tableSizeFor((long)(1.0 + initialCapacity / 0.75f))；initialCapacity 为
+   * null 时同无参构造（sizeCtl 为 0，建表时取 16）。hashCode 是键的 Java hashCode（默认 String#hashCode，键为文本形式）。
+   */
+  constructor(
+    initialCapacity: number | null,
+    private readonly hashCode: (key: string) => number = javaStringHashCode,
+  ) {
+    if (initialCapacity === null) {
+      this.sizeCtl = 0;
+      return;
+    }
     const size = Math.trunc(1.0 + Math.fround(Math.fround(initialCapacity) / LOAD_FACTOR));
     this.sizeCtl = size >= MAXIMUM_CAPACITY ? MAXIMUM_CAPACITY : tableSizeFor(size);
   }
 
   /** ConcurrentHashMap#putVal（onlyIfAbsent=false）。 */
   put(key: string, value: string): void {
-    const h = spread(javaStringHashCode(key));
+    const h = spread(this.hashCode(key));
     const bins = this.bins ?? this.initTable();
     const i = (bins.length - 1) & h;
     const b = bins[i] ?? null;

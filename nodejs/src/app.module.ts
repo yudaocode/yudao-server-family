@@ -12,6 +12,7 @@ import { REDIS_CLIENT, type RedisClient } from './framework/redis/redis.js';
 import { GlobalExceptionFilter, WireInterceptor } from './framework/web/exception-filter.js';
 import { PendingPermissionInterceptor, SecurityGuard } from './framework/web/security-guard.js';
 import { InfraModule } from './infra/infra.module.js';
+import { JobModule } from './infra/job/job.module.js';
 import { SseModule, type SseModuleConfig } from './infra/sse/sse.module.js';
 import { WebSocketModule, type WebSocketModuleConfig } from './infra/websocket/websocket.module.js';
 import { CAPTCHA_ENABLE } from './system/auth/auth.service.js';
@@ -52,6 +53,7 @@ export class AppModule {
         CoreModule.forRoot(resources),
         WebSocketModule.forRoot(resources.websocket),
         SseModule.forRoot(resources.sse),
+        JobModule,
         InfraModule,
         SystemModule,
       ],

@@ -10,6 +10,7 @@ import { exception, GlobalErrorCodes } from '../exception/service-exception.js';
 import type { OperateLogRequest } from '../operatelog/operate-log.js';
 import type { LoginUser } from '../security/login-user.js';
 import type { TenantScope } from '../tenant/tenant-scope.js';
+import { defaultInt } from './default-param.js';
 import { obtainRequestAuthorization } from './http-middleware.js';
 import { allParameters, allParameterValues, optionalStringParam, parameterValues, requiredStringParam } from './params.js';
 import {
@@ -155,6 +156,11 @@ export class WebContext {
   /** `@RequestParam(required = false) Integer name`。 */
   optionalInt(name: string): number | null {
     return optionalInt(this.params, name);
+  }
+
+  /** `@RequestParam(name = "name", defaultValue = "…") Integer name`（规则见 default-param.ts）。 */
+  defaultInt(name: string, defaultValue: number): number {
+    return defaultInt(this.params, name, defaultValue);
   }
 
   /** `@RequestParam(required = false) Boolean name`。 */

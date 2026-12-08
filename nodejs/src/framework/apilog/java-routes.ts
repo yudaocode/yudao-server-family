@@ -2,10 +2,12 @@
 // （Java yudao-boot-mini-jdk17 @ 9be291b8 的 @Tag、@Operation、@ApiAccessLog）取 Node 已登记路由的子集生成；不要手改。
 import type { RouteMeta } from './routes.js';
 
-/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 134 条。 */
+/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 146 条。 */
 export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'DELETE /admin-api/infra/config/delete': { module: '管理后台 - 参数配置', name: '删除参数配置', operateType: -1 },
   'DELETE /admin-api/infra/config/delete-list': { module: '管理后台 - 参数配置', name: '批量删除参数配置', operateType: -1 },
+  'DELETE /admin-api/infra/job/delete': { module: '管理后台 - 定时任务', name: '删除定时任务', operateType: -1 },
+  'DELETE /admin-api/infra/job/delete-list': { module: '管理后台 - 定时任务', name: '批量删除定时任务', operateType: -1 },
   'DELETE /admin-api/system/dept/delete': { module: '管理后台 - 部门', name: '删除部门', operateType: -1 },
   'DELETE /admin-api/system/dept/delete-list': { module: '管理后台 - 部门', name: '批量删除部门', operateType: -1 },
   'DELETE /admin-api/system/dict-data/delete': { module: '管理后台 - 字典数据', name: '删除字典数据', operateType: -1 },
@@ -35,6 +37,11 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/infra/config/get': { module: '管理后台 - 参数配置', name: '获得参数配置', operateType: -1 },
   'GET /admin-api/infra/config/get-value-by-key': { module: '管理后台 - 参数配置', name: '根据参数键名查询参数值', operateType: -1 },
   'GET /admin-api/infra/config/page': { module: '管理后台 - 参数配置', name: '获取参数配置分页', operateType: -1 },
+  'GET /admin-api/infra/job-log/get': { module: '管理后台 - 定时任务日志', name: '获得定时任务日志', operateType: -1 },
+  'GET /admin-api/infra/job-log/page': { module: '管理后台 - 定时任务日志', name: '获得定时任务日志分页', operateType: -1 },
+  'GET /admin-api/infra/job/get': { module: '管理后台 - 定时任务', name: '获得定时任务', operateType: -1 },
+  'GET /admin-api/infra/job/get_next_times': { module: '管理后台 - 定时任务', name: '获得定时任务的下 n 次执行时间', operateType: -1 },
+  'GET /admin-api/infra/job/page': { module: '管理后台 - 定时任务', name: '获得定时任务分页', operateType: -1 },
   'GET /admin-api/infra/redis/get-monitor-info': { module: '管理后台 - Redis 监控', name: '获得 Redis 监控信息', operateType: -1 },
   'GET /admin-api/infra/sse/get-config': { module: '管理后台 - SSE', name: '获得 SSE 配置', operateType: -1 },
   'GET /admin-api/system/auth/get-permission-info': { module: '管理后台 - 认证', name: '获取登录用户的权限信息', operateType: -1 },
@@ -97,6 +104,8 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/system/user/profile/get': { module: '管理后台 - 用户个人中心', name: '获得登录用户信息', operateType: -1 },
   'GET /admin-api/system/user/simple-list': { module: '管理后台 - 用户', name: '获取用户精简信息列表', operateType: -1 },
   'POST /admin-api/infra/config/create': { module: '管理后台 - 参数配置', name: '创建参数配置', operateType: -1 },
+  'POST /admin-api/infra/job/create': { module: '管理后台 - 定时任务', name: '创建定时任务', operateType: -1 },
+  'POST /admin-api/infra/job/sync': { module: '管理后台 - 定时任务', name: '同步定时任务', operateType: -1 },
   'POST /admin-api/infra/sse/send-demo': { module: '管理后台 - SSE', name: '发送 SSE 演示消息', operateType: -1 },
   'POST /admin-api/system/auth/login': { module: '管理后台 - 认证', name: '使用账号密码登录', operateType: -1 },
   'POST /admin-api/system/auth/logout': { module: '管理后台 - 认证', name: '登出系统', operateType: -1 },
@@ -121,6 +130,9 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'POST /admin-api/system/user/create': { module: '管理后台 - 用户', name: '新增用户', operateType: -1 },
   'PUT /admin-api/infra/api-error-log/update-status': { module: '管理后台 - API 错误日志', name: '更新 API 错误日志的状态', operateType: -1 },
   'PUT /admin-api/infra/config/update': { module: '管理后台 - 参数配置', name: '修改参数配置', operateType: -1 },
+  'PUT /admin-api/infra/job/trigger': { module: '管理后台 - 定时任务', name: '触发定时任务', operateType: -1 },
+  'PUT /admin-api/infra/job/update': { module: '管理后台 - 定时任务', name: '更新定时任务', operateType: -1 },
+  'PUT /admin-api/infra/job/update-status': { module: '管理后台 - 定时任务', name: '更新定时任务的状态', operateType: -1 },
   'PUT /admin-api/system/dept/update': { module: '管理后台 - 部门', name: '更新部门', operateType: -1 },
   'PUT /admin-api/system/dict-data/update': { module: '管理后台 - 字典数据', name: '修改字典数据', operateType: -1 },
   'PUT /admin-api/system/dict-type/update': { module: '管理后台 - 字典类型', name: '修改字典类型', operateType: -1 },

@@ -492,6 +492,25 @@ export class QueryBinder {
     return value;
   }
 
+  /**
+   * 单个 `LocalDateTime` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，同 Go `PropTime`）：多个值取第一个
+   * （ArrayToObjectConverter）；没有文本时为 null（ParserConverter 按 StringUtils#hasText）；有文本时不去首尾空白，格式不对
+   * 时回退 ISO，仍失败时报类型错误（单值的源类型为 String，多值为 String[]）。返回本地时间文本。
+   */
+  time(name: string): string | null {
+    const { values, rank } = this.field(name);
+    const first = values[0];
+    if (first === undefined) {
+      return null;
+    }
+    const value = convertDateTime(first);
+    if (value === undefined) {
+      this.record(name, timeElementMismatch(name, sourceTypeOf(values), first), rank);
+      return null;
+    }
+    return value;
+  }
+
   /** `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：Mapper 的 betweenIfPresent 只用前两项。 */
   timeRange(name: string): TimeRange {
     const values = this.timeValues(name);

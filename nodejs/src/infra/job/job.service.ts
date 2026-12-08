@@ -1,0 +1,496 @@
+/**
+ * 定时任务（JobServiceImpl），调度在 framework/job（本地模式，nodejs/AGENTS.md 第 9 节）。做法同 Go infra/job/service.go。
+ *
+ * 调度以 infra_job 为准。本地模式只有一个调度实例，任务的改动与调度对齐在同一把进程内的锁里串行：创建、修改（处理器名
+ * 查重 → 写库 → 替换调度）、改状态、删除、「执行一次」（确认存在 → 排队）、启动与「同步」（读库 → 对齐调度）。因此同一
+ * 处理器名的并发创建只有一个成功，修改的查重用同一约束；删除之后不会再有新的排队，已排队未开始的随删除取消。这把锁不是
+ * 持久认领，不约束其它进程或直接写库。
+ *
+ * 客户端断开不会取消处理函数（nodejs/AGENTS.md 第 7 节），写库成功后按写入的值（锁内与库一致）替换调度、不再读库。写库
+ * 返回 MySQL 自己的错误（如主键冲突）时语句没有写入，保持当前调度；其它错误（连接中断、超时，提交与否不确定）另读一次
+ * 本次请求涉及的任务、按库对齐调度：修改、删除按编号，创建只认与本次写入的各列一致的行。重读也失败时只记日志，由「同步」
+ * 对齐。
+ */
+import { Inject, Injectable } from '@nestjs/common';
+import { DataSource, type EntityManager } from 'typeorm';
+
+import { insertAudit, setIfNotNull, sqlValue, updateAudit } from '../../framework/db/columns.js';
+import { type PageResult, param } from '../../framework/db/where.js';
+import { ZoneClock } from '../../framework/db/zone-clock.js';
+import { exception, SystemError } from '../../framework/exception/service-exception.js';
+import { type Cron, InvalidCronError, parseCron, validCron } from '../../framework/job/cron.js';
+import { nextAfter, nextTimes } from '../../framework/job/cron-next.js';
+import { type JobDefinition, JobScheduler } from '../../framework/job/scheduler.js';
+import { getLogger } from '../../framework/log/logger.js';
+import { JobStatus } from '../enums.js';
+import { ErrorCodes } from '../error-code.js';
+import type { JobSaveReqVO } from './job.dto.js';
+import { byIds, type Job, type JobFilter, type JobPageQuery, JobRepository } from './job.repository.js';
+
+const logger = getLogger('job');
+
+/** get_next_times 的 count 上限。Java 按 count 预分配列表并逐个计算，没有上限；这里超过时按系统异常。 */
+const MAX_NEXT_TIMES = 10_000;
+
+/** 写库前算出的第一次触发，写库成功后按它调度（applyPlanned）。 */
+interface FirePlan {
+  expression: string;
+  first: number;
+}
+
+@Injectable()
+export class JobService {
+  /** 任务改动与调度对齐的锁（见文件注释）。 */
+  private tail: Promise<void> = Promise.resolve();
+
+  constructor(
+    @Inject(DataSource) private readonly dataSource: DataSource,
+    @Inject(JobRepository) private readonly repository: JobRepository,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+    @Inject(JobScheduler) private readonly scheduler: JobScheduler,
+  ) {}
+
+  private get manager(): EntityManager {
+    return this.dataSource.manager;
+  }
+
+  /** 在锁内依次执行 action。 */
+  private locked<T>(action: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(action);
+    this.tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /**
+   * 启动时加载开启的任务。处理器未登记的开启任务跳过并记警告：Java 启动只恢复 Quartz 存储（qrtz_*）里已有的任务，
+   * 全新的库什么都不跑，而根 SQL 的 infra_job 有四个开启的其它模块任务（如每 5 秒的 ai2IndexJob）。
+   */
+  async start(): Promise<void> {
+    const count = await this.reconcileAll(false);
+    logger.info({ count }, '定时任务调度已启动');
+  }
+
+  /** JobServiceImpl#syncJob：按库重建调度。开启的任务（含处理器未登记的，到点写失败日志）重新调度，暂停与已删除的停止调度。 */
+  async syncJob(): Promise<void> {
+    const count = await this.reconcileAll(true);
+    logger.info({ count }, '[syncJob][同步完成]');
+  }
+
+  /** 按 infra_job 全量对齐调度。读库失败时不改动当前调度、抛出错误。 */
+  private reconcileAll(scheduleUnknown: boolean): Promise<number> {
+    return this.locked(async () => {
+      const rows = await this.repository.selectList(this.manager, this.clock);
+      const present = new Set(rows.map((row) => row.id));
+      // 含只有排队中手动触发的任务：库里已删除（含直接写库）时取消这些排队
+      for (const id of this.scheduler.knownIds()) {
+        if (!present.has(id)) {
+          logger.info({ jobId: String(id) }, '定时任务已不在库中，停止调度');
+          this.scheduler.remove(id);
+        }
+      }
+      let count = 0;
+      for (const row of rows) {
+        if (this.apply(row, scheduleUnknown)) {
+          count++;
+        }
+      }
+      return count;
+    });
+  }
+
+  /** 按任务的当前状态替换调度：开启的调度，暂停的停止调度（排队中的手动触发保留）。调用方持有锁。 */
+  private apply(row: Job, scheduleUnknown: boolean): boolean {
+    if (row.status !== JobStatus.NORMAL) {
+      this.scheduler.unschedule(row.id);
+      return false;
+    }
+    if (!this.scheduler.hasHandler(row.handlerName)) {
+      if (!scheduleUnknown) {
+        logger.warn({ jobId: String(row.id), handler: row.handlerName }, '定时任务的处理器未登记，启动时跳过；「同步」后按 Java 调度');
+        this.scheduler.unschedule(row.id);
+        return false;
+      }
+      logger.warn({ jobId: String(row.id), handler: row.handlerName }, '定时任务的处理器未登记，到点将写失败日志');
+    }
+    return this.scheduler.schedule(definitionOf(row));
+  }
+
+  /** 创建、修改写库之后按写库前算好的第一次触发调度：已过时立即触发一次。其余情形同 apply。调用方持有锁。 */
+  private applyPlanned(row: Job, plan: FirePlan): boolean {
+    if (
+      row.status !== JobStatus.NORMAL ||
+      row.cronExpression !== plan.expression ||
+      !this.scheduler.hasHandler(row.handlerName)
+    ) {
+      return this.apply(row, true);
+    }
+    return this.scheduler.scheduleFirst(definitionOf(row), plan.first);
+  }
+
+  /**
+   * 写库出错后对齐调度。MySQL 自己的错误时没有写入，保持当前调度；其它错误（写入可能已提交）按库重读 filter 选中的任务：
+   * 未删除的按状态替换调度，ids 中已不在库中的停止调度并取消排队中的手动触发。重读失败时保留当前调度、记日志。
+   * plan 不为 null 时（创建、修改）重读到的行按写库前算好的第一次触发调度。调用方持有锁。
+   */
+  private async refresh(writeError: unknown, filter: JobFilter, ids: readonly bigint[], plan: FirePlan | null): Promise<void> {
+    if (notWritten(writeError)) {
+      return;
+    }
+    let rows: Job[];
+    try {
+      rows = await this.repository.selectList(this.manager, this.clock, filter);
+    } catch (error) {
+      logger.error(
+        { jobIds: ids.map(String), err: error },
+        '写库出错后重读定时任务失败，调度可能与库不一致，请执行「同步」',
+      );
+      return;
+    }
+    const present = new Set<bigint>();
+    for (const row of rows) {
+      present.add(row.id);
+      if (plan !== null) {
+        this.applyPlanned(row, plan);
+      } else {
+        this.apply(row, true);
+      }
+    }
+    for (const id of ids) {
+      if (!present.has(id)) {
+        this.scheduler.remove(id);
+      }
+    }
+  }
+
+  /**
+   * JobServiceImpl#createJob：校验 CRON、处理器名唯一（查重取第一行）、处理器已登记；Java 加入 Quartz 时表达式不再触发
+   * （如过去的年份）或计算出错会抛异常并回滚，这里先算下一次触发，失败时按系统异常、不写库。请求里的 id 照写；Java 先以
+   * INIT 插入、加入调度后改为 NORMAL，结果与直接写 NORMAL 相同。负数编号：Java 插入后回填生成键越界，createJob 有事务、
+   * 随之回滚，不留行；这里在写库前返回同样的系统异常（同 Go）。
+   */
+  async createJob(operator: bigint | null, req: JobSaveReqVO): Promise<bigint> {
+    const cronExpression = req.cronExpression ?? '';
+    const handlerName = req.handlerName ?? '';
+    validateCronExpression(cronExpression);
+    return this.locked(async () => {
+      const found = await this.repository.selectList(this.manager, this.clock, byHandlerName(handlerName), 1);
+      if (found.length > 0) {
+        throw exception(ErrorCodes.JOB_HANDLER_EXISTS);
+      }
+      this.validateJobHandlerExists(handlerName);
+      // Java 先插入（负数编号在这里失败）、再加入 Quartz（不再触发在这里失败）
+      checkGeneratedKey(req.id);
+      const plan = this.validateWillFire(cronExpression);
+      const now = new Date();
+      const values: Record<string, unknown> = {
+        name: req.name,
+        status: JobStatus.NORMAL,
+        handler_name: handlerName,
+        cron_expression: cronExpression,
+        retry_count: req.retryCount,
+        retry_interval: req.retryInterval,
+        monitor_timeout: req.monitorTimeout ?? 0,
+        ...insertAudit(this.clock.format(now), operator),
+      };
+      const explicitId = req.id !== null && req.id !== 0n ? req.id : null;
+      if (explicitId !== null) {
+        values.id = explicitId;
+      }
+      setIfNotNull(values, 'handler_param', req.handlerParam);
+      let id: bigint;
+      try {
+        const generated = await this.repository.insert(this.manager, values);
+        id = explicitId ?? generated;
+      } catch (error) {
+        await this.refresh(error, insertedRow(values, this.clock, now), [], plan);
+        throw error;
+      }
+      this.applyPlanned(
+        {
+          id,
+          name: req.name ?? '',
+          status: JobStatus.NORMAL,
+          handlerName,
+          handlerParam: req.handlerParam,
+          cronExpression,
+          retryCount: req.retryCount ?? 0,
+          retryInterval: req.retryInterval ?? 0,
+          monitorTimeout: req.monitorTimeout ?? 0,
+          createTime: now,
+        },
+        plan,
+      );
+      return id;
+    });
+  }
+
+  /**
+   * JobServiceImpl#updateJob：只有开启状态可以修改；handlerParam 为 null 时不改（updateById 跳过 null），monitorTimeout
+   * 为 null 时写 0。处理器名改成其它未删除任务在用的名字时报 1_001_001_001（Java 不校验，Quartz 仍按旧名执行；这里按任务
+   * 编号调度、执行新处理器，同 Go）。
+   */
+  async updateJob(operator: bigint | null, req: JobSaveReqVO): Promise<void> {
+    const cronExpression = req.cronExpression ?? '';
+    const handlerName = req.handlerName ?? '';
+    validateCronExpression(cronExpression);
+    await this.locked(async () => {
+      const job = await this.validateJobExists(req.id);
+      if (job.status !== JobStatus.NORMAL) {
+        throw exception(ErrorCodes.JOB_UPDATE_ONLY_NORMAL_STATUS);
+      }
+      this.validateJobHandlerExists(handlerName);
+      if (handlerName !== job.handlerName) {
+        const others = await this.repository.selectList(
+          this.manager,
+          this.clock,
+          (query) => {
+            const name = param();
+            return byHandlerName(handlerName)(query).andWhere(`j.id <> :${name}`, { [name]: sqlValue(job.id) });
+          },
+          1,
+        );
+        if (others.length > 0) {
+          throw exception(ErrorCodes.JOB_HANDLER_EXISTS);
+        }
+      }
+      const plan = this.validateWillFire(cronExpression);
+      const values: Record<string, unknown> = {
+        name: req.name,
+        handler_name: handlerName,
+        cron_expression: cronExpression,
+        retry_count: req.retryCount,
+        retry_interval: req.retryInterval,
+        monitor_timeout: req.monitorTimeout ?? 0,
+        ...updateAudit(this.clock.format(new Date()), operator),
+      };
+      setIfNotNull(values, 'handler_param', req.handlerParam);
+      try {
+        await this.repository.updateById(this.manager, job.id, values);
+      } catch (error) {
+        await this.refresh(error, byIds([job.id]), [job.id], plan);
+        throw error;
+      }
+      this.applyPlanned(
+        {
+          ...job,
+          name: req.name ?? '',
+          handlerName,
+          cronExpression,
+          retryCount: req.retryCount ?? 0,
+          retryInterval: req.retryInterval ?? 0,
+          monitorTimeout: req.monitorTimeout ?? 0,
+          handlerParam: req.handlerParam ?? job.handlerParam,
+        },
+        plan,
+      );
+    });
+  }
+
+  /** JobServiceImpl#updateJobStatus：只能改为开启或暂停，且与当前状态不同。 */
+  async updateJobStatus(operator: bigint | null, id: bigint, status: number): Promise<void> {
+    if (status !== JobStatus.NORMAL && status !== JobStatus.STOP) {
+      throw exception(ErrorCodes.JOB_CHANGE_STATUS_INVALID);
+    }
+    await this.locked(async () => {
+      const job = await this.validateJobExists(id);
+      if (job.status === status) {
+        throw exception(ErrorCodes.JOB_CHANGE_STATUS_EQUALS);
+      }
+      try {
+        await this.repository.updateById(this.manager, id, {
+          status,
+          ...updateAudit(this.clock.format(new Date()), operator),
+        });
+      } catch (error) {
+        await this.refresh(error, byIds([id]), [id], null);
+        throw error;
+      }
+      this.apply({ ...job, status }, true);
+    });
+  }
+
+  /** JobServiceImpl#triggerJob：校验存在后在后台执行一次，不等待结果、不重试，暂停的任务同样执行。 */
+  async triggerJob(id: bigint): Promise<void> {
+    await this.locked(async () => {
+      const job = await this.validateJobExists(id);
+      this.scheduler.trigger(definitionOf(job));
+    });
+  }
+
+  /** JobServiceImpl#deleteJob：逻辑删除（写 updater）后停止调度，并取消排队中、尚未开始的手动执行。 */
+  async deleteJob(operator: bigint | null, id: bigint): Promise<void> {
+    await this.locked(async () => {
+      await this.validateJobExists(id);
+      await this.deleteJobsLocked(operator, [id]);
+    });
+  }
+
+  /** JobServiceImpl#deleteJobList：先 selectByIds（空集合按系统异常），不校验存在，删除后同单个删除。 */
+  async deleteJobList(operator: bigint | null, ids: readonly bigint[], empty: boolean): Promise<void> {
+    if (empty) {
+      throw new SystemError('JobMapper#selectByIds 的编号集合为空（IN ()）');
+    }
+    await this.locked(() => this.deleteJobsLocked(operator, ids));
+  }
+
+  private async deleteJobsLocked(operator: bigint | null, ids: readonly bigint[]): Promise<void> {
+    try {
+      await this.repository.deleteByIds(this.manager, ids, updateAudit(this.clock.format(new Date()), operator));
+    } catch (error) {
+      await this.refresh(error, byIds(ids), ids, null);
+      throw error;
+    }
+    for (const id of ids) {
+      this.scheduler.remove(id);
+    }
+  }
+
+  /** JobServiceImpl#getJob。 */
+  getJob(id: bigint): Promise<Job | null> {
+    return this.repository.selectById(this.manager, this.clock, id);
+  }
+
+  /** JobServiceImpl#getJobPage。 */
+  getJobPage(req: JobPageQuery): Promise<PageResult<Job>> {
+    return this.repository.selectPage(this.manager, this.clock, req);
+  }
+
+  /**
+   * JobController#getJobNextTimes：任务不存在返回空列表；表达式不能解析时按系统异常（CronUtils 抛
+   * IllegalArgumentException），count 为负数同样（ArrayList 的容量不合法）。
+   */
+  async getJobNextTimes(id: bigint, count: number): Promise<Date[]> {
+    const job = await this.getJob(id);
+    if (job === null) {
+      return [];
+    }
+    let cron: Cron;
+    try {
+      cron = parseCron(job.cronExpression);
+    } catch (error) {
+      throw new SystemError(`CRON 表达式 ${JSON.stringify(job.cronExpression)} 不正确`, { cause: error });
+    }
+    if (count < 0) {
+      throw new SystemError(`Illegal Capacity: ${count}`);
+    }
+    if (count > MAX_NEXT_TIMES) {
+      throw new SystemError(`count ${count} 超过上限 ${MAX_NEXT_TIMES}`);
+    }
+    return nextTimes(cron, Date.now(), count, this.scheduler.zoneOffsets()).map((millis) => new Date(millis));
+  }
+
+  private async validateJobExists(id: bigint | null): Promise<Job> {
+    const job = id === null ? null : await this.getJob(id); // selectById(null) 返回 null
+    if (job === null) {
+      throw exception(ErrorCodes.JOB_NOT_EXISTS);
+    }
+    return job;
+  }
+
+  /** Java 按 Bean 名查找 JobHandler；这里只在登记的处理器里找，Java 的「Bean 类型不正确」（1_001_001_007）不会出现。 */
+  private validateJobHandlerExists(handlerName: string): void {
+    if (!this.scheduler.hasHandler(handlerName)) {
+      throw exception(ErrorCodes.JOB_HANDLER_BEAN_NOT_EXISTS);
+    }
+  }
+
+  /**
+   * Quartz scheduleJob/rescheduleJob 先计算第一次触发：没有时抛 SchedulerException（「will never fire」），计算出错时抛
+   * 运行时异常，都按系统异常。算出的第一次触发随后用于调度：写库期间这一时刻已过时同样触发一次（同 Go）。
+   */
+  private validateWillFire(expression: string): FirePlan {
+    let first: number | null;
+    try {
+      first = nextAfter(parseCron(expression), Date.now(), this.scheduler.zoneOffsets());
+    } catch (error) {
+      if (error instanceof InvalidCronError) {
+        throw exception(ErrorCodes.JOB_CRON_EXPRESSION_VALID);
+      }
+      throw new SystemError(`计算 CRON 表达式 ${JSON.stringify(expression)} 的第一次触发失败`, { cause: error });
+    }
+    if (first === null) {
+      throw new SystemError(`Based on configured schedule, the given trigger will never fire: ${JSON.stringify(expression)}`);
+    }
+    return { expression, first };
+  }
+}
+
+function validateCronExpression(expression: string): void {
+  if (!validCron(expression)) {
+    throw exception(ErrorCodes.JOB_CRON_EXPRESSION_VALID);
+  }
+}
+
+function definitionOf(row: Job): JobDefinition {
+  return {
+    id: row.id,
+    handlerName: row.handlerName,
+    handlerParam: row.handlerParam,
+    cronExpression: row.cronExpression,
+    retryCount: row.retryCount,
+    retryInterval: row.retryInterval,
+  };
+}
+
+function byHandlerName(handlerName: string): JobFilter {
+  return (query) => {
+    const name = param();
+    return query.andWhere(`j.handler_name = :${name}`, { [name]: handlerName });
+  };
+}
+
+/**
+ * 创建写库出错、提交与否不确定时，库里能归属本次写入的行：自增编号未知，按写入的各列与创建时间（前后 1 秒）匹配，
+ * 显式编号时再比较编号。锁内查重时没有同名处理器的未删除任务，同一进程不会另有匹配的行。
+ */
+function insertedRow(values: Record<string, unknown>, clock: ZoneClock, now: Date): JobFilter {
+  return (query) => {
+    let result = query;
+    for (const column of ['handler_name', 'name', 'status', 'cron_expression', 'retry_count', 'retry_interval', 'monitor_timeout', 'handler_param', 'creator', 'id']) {
+      const value = values[column];
+      if (value === undefined || value === null) {
+        continue;
+      }
+      const name = param();
+      result = result.andWhere(`j.${column} = :${name}`, { [name]: sqlValue(value) });
+    }
+    const from = param();
+    const to = param();
+    return result.andWhere(`j.create_time BETWEEN :${from} AND :${to}`, {
+      [from]: clock.format(new Date(now.getTime() - 1000)),
+      [to]: clock.format(new Date(now.getTime() + 1000)),
+    });
+  };
+}
+
+/**
+ * 写入成功后对照 Java 回填自增主键的结果（同 Go db.CheckGeneratedKey）：负数编号写入后，Connector/J 把生成键按
+ * BIGINT UNSIGNED 返回，MyBatis 以 Long 读取时越界抛异常。createJob 有事务、随之回滚，这里在写库前按系统异常返回。
+ */
+function checkGeneratedKey(id: bigint | null): void {
+  if (id !== null && id < 0n) {
+    throw new SystemError(
+      'Error getting generated key or setting result to parameter object. ' +
+        `Cause: java.sql.SQLDataException: Value '${BigInt.asUintN(64, id)}' is outside of valid range for type java.lang.Long`,
+    );
+  }
+}
+
+/**
+ * 写库返回 MySQL 自己的错误（如主键或唯一键冲突、锁等待超时）：没有事务，这条语句在自动提交下已在服务端失败、没有写入。
+ * 连接中断、超时等其它错误不能确定是否已提交。
+ */
+function notWritten(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+  const driverError = (error as { driverError?: unknown }).driverError ?? error;
+  if (typeof driverError !== 'object' || driverError === null) {
+    return false;
+  }
+  const { errno, sqlState, fatal } = driverError as { errno?: unknown; sqlState?: unknown; fatal?: unknown };
+  return typeof errno === 'number' && typeof sqlState === 'string' && fatal !== true;
+}

@@ -410,7 +410,7 @@ if [[ "$TEST_PATTERN" == "test_*.py" ]]; then
     || fail "主实例日志里没有 SyntaxError 引起的系统异常记录，日志脱敏检查没有覆盖到解析失败路径"
   log "日志脱敏已生效（三个实例的日志里没有请求体探针，解析失败按系统异常记录）"
 else
-  log "日志里没有请求体探针（只跑 $TEST_PATTERN，跳过 SyntaxError 记录检查）"
+  log "日志里没有请求体探针（只跑 ${TEST_PATTERN}，跳过 SyntaxError 记录检查）"
 fi
 
 # 日志级别生效：除固定输出的「开始监听」一行外，三个实例的日志里没有低于所选级别的记录（pino 数值级别）

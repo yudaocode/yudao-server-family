@@ -1,0 +1,550 @@
+/**
+ * 本地模式的调度器（对应 Java yudao-spring-boot-starter-job 的 SchedulerManager、JobHandlerInvoker；做法同 Go
+ * framework/job/scheduler.go）：只运行一个调度实例，不读写 qrtz_*，不需要额外的表。
+ *
+ * - 每个调度中的任务一个计时器，按 Cron 算出下一次触发，到点后异步执行处理器，计时不会被处理器卡住。停机期间
+ *   错过的触发不补跑，启动后从下一次有效触发开始。
+ * - 到点后先确认计时所属的 entry 仍是该任务当前的调度（未被替换、暂停或删除、未在停止），否则不执行；没有下一次
+ *   触发（自然耗尽）或计算出错时，计时结束并移出调度，已被替换的新 entry 不受影响。
+ * - 同一处理器同一时刻只执行一次（Java @DisallowConcurrentExecution）：到点时该处理器仍在执行（含重试）则跳过本次
+ *   触发；手动触发排队等待，与其它执行串行。删除任务（remove）时取消它排队中、尚未开始的手动触发。
+ * - 失败后按重试次数与间隔（毫秒）重试，每次尝试写一条执行日志，execute_index 从 1 递增；手动触发不重试。
+ * - 停止时不再触发、不再开始新的尝试（含已到点、尚未写日志的第一次），等正在执行的处理器结束；到期后中止处理器的
+ *   signal，再至多等 STOP_GRACE_MS 让响应中止的处理器写完结果。执行日志每次限时 LOG_WRITE_TIMEOUT_MS；
+ *   stop 返回后不再开始新的写库（调用方随后关库）。
+ *
+ * 处理器在事件循环上运行：同步的重计算会卡住全部计时与请求，这类处理器自己放到 worker_threads（nodejs/AGENTS.md
+ * 第 9 节）。
+ */
+
+import { getLogger } from '../log/logger.js';
+import { ZoneOffsets } from './calendar.js';
+import { type Cron, InvalidCronError, parseCron } from './cron.js';
+import { nextAfter } from './cron-next.js';
+
+const logger = getLogger('job');
+
+/** 任务处理器，对应 Java JobHandler。name 是 Java 的 Bean 名（infra_job.handler_name）。 */
+export interface JobHandler {
+  readonly name: string;
+  /**
+   * 执行一次。返回的结果写进执行日志；返回 null 时不写（Java updateById 跳过 null，列保持默认的空串）。
+   * 抛出的异常按失败记录；signal 在停机到期时中止，处理器应尽快结束。
+   */
+  execute(param: string | null, signal: AbortSignal): Promise<string | null>;
+}
+
+/** 执行日志的写入，对应 Java JobLogFrameworkService（由 infra 实现）。 */
+export interface JobLogWriter {
+  createJobLog(
+    jobId: bigint,
+    beginTime: Date,
+    handlerName: string,
+    handlerParam: string | null,
+    executeIndex: number,
+  ): Promise<bigint>;
+  updateJobLogResult(logId: bigint, endTime: Date, duration: number, success: boolean, result: string | null): Promise<void>;
+}
+
+/** 调度用到的任务定义（infra_job 一行）。 */
+export interface JobDefinition {
+  id: bigint;
+  handlerName: string;
+  handlerParam: string | null;
+  cronExpression: string;
+  retryCount: number;
+  /** 毫秒。 */
+  retryInterval: number;
+}
+
+/** 每次写执行日志（创建与记结果）的时限。 */
+const LOG_WRITE_TIMEOUT_MS = 10_000;
+/** stop 到期中止处理器之后，再等处理器结束、写完执行日志的时限。 */
+const STOP_GRACE_MS = 3_000;
+/** setTimeout 的最大延迟（2^31 - 1 毫秒），更远的触发分段等待。 */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+interface Entry {
+  definition: JobDefinition;
+  cron: Cron;
+  /** 第一次触发：schedule 时算出，或 scheduleFirst 传入（可能已过，立即触发）。 */
+  first: number;
+  timer: NodeJS.Timeout | null;
+  stopped: boolean;
+}
+
+interface PendingTrigger {
+  cancelled: boolean;
+}
+
+export class JobScheduler {
+  private readonly handlers = new Map<string, JobHandler>();
+  private readonly zone: ZoneOffsets;
+  private readonly entries = new Map<bigint, Entry>();
+  /** 正在执行（含重试）的处理器名。 */
+  private readonly busy = new Set<string>();
+  /** 按处理器名排队等待的手动触发：取得处理器时以 true 调用，停止时以 false 调用。 */
+  private readonly waiters = new Map<string, ((acquired: boolean) => void)[]>();
+  /** 按任务编号：排队中、尚未开始的手动触发。 */
+  private readonly pending = new Map<bigint, Set<PendingTrigger>>();
+  /** 执行中与排队中的手动触发。 */
+  private readonly running = new Set<Promise<void>>();
+  /** 处理器的 signal，stop 到期时中止。 */
+  private readonly handlerAbort = new AbortController();
+  /** standby 时中止：重试等待随即结束。 */
+  private readonly standbyAbort = new AbortController();
+  private stopping = false;
+  /** stop 返回后为 true：不再开始新的执行日志写入。 */
+  private closed = false;
+
+  /**
+   * @param timeZone Cron 换算的时区（YUDAO_TIME_ZONE）
+   */
+  constructor(
+    private readonly logs: JobLogWriter,
+    readonly timeZone: string,
+    handlers: readonly JobHandler[] = [],
+  ) {
+    this.zone = ZoneOffsets.of(timeZone);
+    this.register(...handlers);
+  }
+
+  /** 登记处理器（重名时后者覆盖）。只在装配阶段、开始调度之前调用。 */
+  register(...handlers: JobHandler[]): void {
+    for (const handler of handlers) {
+      this.handlers.set(handler.name, handler);
+    }
+  }
+
+  /** 处理器是否已登记（Java 按 Bean 名查找 JobHandler）。 */
+  hasHandler(name: string): boolean {
+    return this.handlers.has(name);
+  }
+
+  /** Cron 换算的时区偏移。 */
+  zoneOffsets(): ZoneOffsets {
+    return this.zone;
+  }
+
+  /**
+   * 按 definition 替换该任务的调度，返回是否在调度中：表达式不能解析、没有下一次触发或计算出错时只停止旧的调度、
+   * 不登记。正在执行的处理器与排队中的手动触发不受影响。
+   */
+  schedule(definition: JobDefinition): boolean {
+    let cron: Cron;
+    try {
+      cron = parseCron(definition.cronExpression);
+    } catch (error) {
+      if (!(error instanceof InvalidCronError)) {
+        throw error;
+      }
+      return this.replace(definition, null, null);
+    }
+    let first: number | null;
+    try {
+      first = nextAfter(cron, Date.now(), this.zone);
+    } catch (error) {
+      this.unschedule(definition.id);
+      logger.error({ jobId: String(definition.id), err: error }, '定时任务计算第一次触发时间失败，不调度');
+      return false;
+    }
+    return this.replace(definition, cron, first);
+  }
+
+  /**
+   * 同 schedule，但第一次触发用调用方先算好的 first（任务创建、修改在写库之前按同一表达式算出，对应 Quartz 加入调度
+   * 时存进触发器的下一次触发时间）：first 已过时立即触发一次（Cron 触发器默认的 misfire 策略 FIRE_ONCE_NOW），
+   * 之后从当前时刻起算。不会因为写库期间这一时刻已过而跳过一次性任务的最后一次触发。
+   */
+  scheduleFirst(definition: JobDefinition, first: number): boolean {
+    let cron: Cron | null = null;
+    try {
+      cron = parseCron(definition.cronExpression);
+    } catch (error) {
+      if (!(error instanceof InvalidCronError)) {
+        throw error;
+      }
+    }
+    return this.replace(definition, cron, first);
+  }
+
+  private replace(definition: JobDefinition, cron: Cron | null, first: number | null): boolean {
+    this.unschedule(definition.id);
+    if (this.stopping) {
+      return false;
+    }
+    if (cron === null) {
+      logger.warn({ jobId: String(definition.id), cron: definition.cronExpression }, '定时任务的 CRON 表达式不正确，不调度');
+      return false;
+    }
+    if (first === null) {
+      logger.info({ jobId: String(definition.id) }, '定时任务没有下一次触发时间，不调度');
+      return false;
+    }
+    const entry: Entry = { definition, cron, first, timer: null, stopped: false };
+    this.entries.set(definition.id, entry);
+    this.arm(entry, first);
+    return true;
+  }
+
+  /** 停止该任务的调度（暂停）；正在执行的处理器与排队中的手动触发不受影响。 */
+  unschedule(id: bigint): void {
+    const entry = this.entries.get(id);
+    if (entry) {
+      entry.stopped = true;
+      if (entry.timer) {
+        clearTimeout(entry.timer);
+      }
+      this.entries.delete(id);
+    }
+  }
+
+  /**
+   * 任务已删除：停止调度，并取消它排队中、尚未开始的手动触发（Java deleteJob 连同任务的触发器一起删除）。
+   * 正在执行的处理器不受影响。
+   */
+  remove(id: bigint): void {
+    this.unschedule(id);
+    for (const pending of this.pending.get(id) ?? []) {
+      pending.cancelled = true;
+    }
+    this.pending.delete(id);
+  }
+
+  /** 调度中的任务编号，升序。 */
+  scheduledIds(): bigint[] {
+    return [...this.entries.keys()].sort(compareBigInt);
+  }
+
+  /** 调度中或有排队中手动触发的任务编号，升序（「同步」据此找出库里已没有的任务）。 */
+  knownIds(): bigint[] {
+    return [...new Set([...this.entries.keys(), ...this.pending.keys()])].sort(compareBigInt);
+  }
+
+  /** 计时：到 at 时触发；超过 setTimeout 上限的分段等待。 */
+  private arm(entry: Entry, at: number): void {
+    const delay = at - Date.now();
+    if (delay > MAX_TIMER_DELAY_MS) {
+      entry.timer = setTimeout(() => this.arm(entry, at), MAX_TIMER_DELAY_MS);
+    } else {
+      entry.timer = setTimeout(() => this.onTimer(entry, at), Math.max(0, delay));
+    }
+    entry.timer.unref();
+  }
+
+  private onTimer(entry: Entry, at: number): void {
+    entry.timer = null;
+    if (entry.stopped || this.stopping || this.entries.get(entry.definition.id) !== entry) {
+      return;
+    }
+    this.fire(entry.definition);
+    let next: number | null;
+    try {
+      next = nextAfter(entry.cron, Math.max(Date.now(), at), this.zone);
+    } catch (error) {
+      logger.error({ jobId: String(entry.definition.id), err: error }, '定时任务计算下一次触发时间失败，停止调度');
+      this.unschedule(entry.definition.id);
+      return;
+    }
+    if (next === null) {
+      logger.info({ jobId: String(entry.definition.id) }, '定时任务没有下一次触发时间，停止调度');
+      this.unschedule(entry.definition.id);
+      return;
+    }
+    this.arm(entry, next);
+  }
+
+  /** Cron 到点：处理器空闲时执行，仍在执行时跳过本次。 */
+  private fire(definition: JobDefinition): void {
+    if (this.busy.has(definition.handlerName)) {
+      logger.info(
+        { jobId: String(definition.id), handler: definition.handlerName },
+        '定时任务的处理器仍在执行，跳过本次触发',
+      );
+      return;
+    }
+    this.busy.add(definition.handlerName);
+    this.track(
+      this.execute(definition, definition.retryCount, definition.retryInterval).finally(() =>
+        this.release(definition.handlerName),
+      ),
+    );
+  }
+
+  /**
+   * 「执行一次」：后台执行一次、不重试（SchedulerManager#triggerJob 不带重试参数），与同一处理器的其它执行串行；
+   * 立即返回，不等待结果。停止中时什么也不做；排队期间任务被 remove 或调度器停止时不再执行。
+   */
+  trigger(definition: JobDefinition): void {
+    if (this.stopping) {
+      return;
+    }
+    const pending: PendingTrigger = { cancelled: false };
+    let queued = this.pending.get(definition.id);
+    if (!queued) {
+      queued = new Set();
+      this.pending.set(definition.id, queued);
+    }
+    queued.add(pending);
+    this.track(this.runTriggered(definition, pending));
+  }
+
+  private async runTriggered(definition: JobDefinition, pending: PendingTrigger): Promise<void> {
+    const acquired = await this.acquire(definition.handlerName);
+    const startable = this.dequeue(definition.id, pending);
+    if (!acquired) {
+      return;
+    }
+    try {
+      if (startable) {
+        await this.execute(definition, 0, 0);
+      }
+    } finally {
+      this.release(definition.handlerName);
+    }
+  }
+
+  /** 取得处理器：空闲时立即取得，否则排队；停止时以 false 结束。 */
+  private acquire(handlerName: string): Promise<boolean> {
+    if (this.stopping) {
+      return Promise.resolve(false);
+    }
+    if (!this.busy.has(handlerName)) {
+      this.busy.add(handlerName);
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      let queue = this.waiters.get(handlerName);
+      if (!queue) {
+        queue = [];
+        this.waiters.set(handlerName, queue);
+      }
+      queue.push(resolve);
+    });
+  }
+
+  /** 释放处理器：有排队的手动触发时直接交给下一个。 */
+  private release(handlerName: string): void {
+    const queue = this.waiters.get(handlerName);
+    const next = queue?.shift();
+    if (queue && queue.length === 0) {
+      this.waiters.delete(handlerName);
+    }
+    if (next) {
+      next(true);
+    } else {
+      this.busy.delete(handlerName);
+    }
+  }
+
+  /** 排队结束（已取得处理器或调度器停止）：移出排队记录，返回是否仍可开始（未被 remove 取消、未在停止）。 */
+  private dequeue(id: bigint, pending: PendingTrigger): boolean {
+    const queued = this.pending.get(id);
+    if (queued) {
+      queued.delete(pending);
+      if (queued.size === 0) {
+        this.pending.delete(id);
+      }
+    }
+    return !pending.cancelled && !this.stopping;
+  }
+
+  private track(promise: Promise<void>): void {
+    const tracked = promise.catch((error: unknown) => {
+      logger.error({ err: error }, '定时任务执行出现未处理的异常');
+    });
+    this.running.add(tracked);
+    void tracked.finally(() => this.running.delete(tracked));
+  }
+
+  /**
+   * JobHandlerInvoker#executeInternal 与 handleException：每次尝试先写 RUNNING 日志再执行处理器，写日志失败时
+   * 不执行处理器、按失败处理（Java 的 createJobLog 在同一个 try 里）。停止开始后不再开始新的尝试。
+   */
+  private async execute(definition: JobDefinition, retryCount: number, retryInterval: number): Promise<void> {
+    for (let refireCount = 0; ; refireCount++) {
+      if (this.stopping) {
+        return;
+      }
+      const success = await this.attempt(definition, refireCount + 1);
+      if (success || refireCount >= retryCount) {
+        return;
+      }
+      if (retryInterval > 0 && !(await this.sleep(retryInterval))) {
+        return;
+      }
+    }
+  }
+
+  /** 等待 millis；standby 时提前以 false 结束。 */
+  private sleep(millis: number): Promise<boolean> {
+    const signal = this.standbyAbort.signal;
+    if (signal.aborted) {
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(true);
+      }, millis);
+      const onAbort = (): void => {
+        clearTimeout(timer);
+        resolve(false);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  private async attempt(definition: JobDefinition, executeIndex: number): Promise<boolean> {
+    const jobId = String(definition.id);
+    const begin = new Date();
+    let logId: bigint | null = null;
+    let result: string | null = null;
+    let failure: unknown = null;
+    try {
+      logId = await this.writeLog(() =>
+        this.logs.createJobLog(definition.id, begin, definition.handlerName, definition.handlerParam, executeIndex),
+      );
+    } catch (error) {
+      logger.error({ jobId, err: error }, '创建定时任务日志失败');
+      failure = error;
+    }
+    if (logId !== null) {
+      // 写日志期间停止已到期（处理器的 signal 已中止）：不再开始处理器，按失败记结果
+      if (this.handlerAbort.signal.aborted) {
+        failure = new Error('调度器已停止');
+      } else {
+        try {
+          result = await this.invoke(definition);
+        } catch (error) {
+          failure = error;
+        }
+      }
+    }
+    const end = new Date();
+    const success = failure === null;
+    if (!success) {
+      result = rootCauseMessage(failure);
+      // 根因文本只写进执行日志；运行日志的 err 经白名单序列化（nodejs/AGENTS.md 第 9 节），不另记原文
+      logger.warn({ jobId, handler: definition.handlerName, executeIndex, err: failure }, '定时任务执行失败');
+    }
+    if (logId !== null) {
+      const id = logId;
+      try {
+        await this.writeLog(() =>
+          this.logs.updateJobLogResult(id, end, end.getTime() - begin.getTime(), success, result),
+        );
+      } catch (error) {
+        logger.error({ jobId, logId: String(id), success, err: error }, '记录定时任务执行日志失败');
+      }
+    }
+    return success;
+  }
+
+  /** 写执行日志：限时 LOG_WRITE_TIMEOUT_MS（超时只是不再等待，语句可能仍会完成）；stop 返回后不再开始。 */
+  private async writeLog<T>(write: () => Promise<T>): Promise<T> {
+    if (this.closed) {
+      throw new Error('调度器已停止，不再写执行日志');
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('写执行日志超时')), LOG_WRITE_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([write(), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** 执行处理器；未登记时同 Java applicationContext.getBean 的异常。 */
+  private async invoke(definition: JobDefinition): Promise<string | null> {
+    const handler = this.handlers.get(definition.handlerName);
+    if (!handler) {
+      throw new Error(`NoSuchBeanDefinitionException: No bean named '${definition.handlerName}' available`);
+    }
+    return handler.execute(definition.handlerParam, this.handlerAbort.signal);
+  }
+
+  /**
+   * 停止接受触发（stop 的第一步，不等待）：此后不再触发、不再开始新的尝试，重试等待与排队的手动触发立即结束，调度
+   * 全部移除、schedule 不再登记；正在执行的处理器继续，由随后的 stop 等待。应用停机时先于 HTTP 排空调用，对应
+   * Spring 先停 SchedulerFactoryBean（Quartz standby）、再优雅关闭 Web 服务器的顺序。可重复调用。
+   */
+  standby(): void {
+    if (!this.stopping) {
+      this.stopping = true;
+      this.standbyAbort.abort();
+      for (const [handlerName, queue] of this.waiters) {
+        this.waiters.delete(handlerName);
+        for (const resolve of queue) {
+          resolve(false);
+        }
+      }
+    }
+    for (const id of [...this.entries.keys()]) {
+      this.unschedule(id);
+    }
+  }
+
+  /**
+   * 停止调度：standby 后等正在执行的处理器结束并返回 true。超过 timeoutMs 时中止处理器的 signal（协作取消），再至多
+   * 等 STOP_GRACE_MS 让响应中止的处理器写完执行日志，返回 false；仍不结束的处理器不再等待，之后不再开始新的写库。
+   */
+  async stop(timeoutMs: number): Promise<boolean> {
+    this.standby();
+    try {
+      if (await this.waitRunning(timeoutMs)) {
+        return true;
+      }
+      this.handlerAbort.abort();
+      if (!(await this.waitRunning(STOP_GRACE_MS))) {
+        logger.warn({}, '停止调度：中止后仍有处理器未结束，不再等待');
+      }
+      return false;
+    } finally {
+      this.handlerAbort.abort();
+      this.closed = true;
+    }
+  }
+
+  private async waitRunning(timeoutMs: number): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs);
+    });
+    try {
+      for (;;) {
+        if (this.running.size === 0) {
+          return true;
+        }
+        const done = await Promise.race([Promise.all([...this.running]).then(() => true), timeout]);
+        if (!done) {
+          return false;
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+/**
+ * 执行日志的结果：沿 cause 取最内层错误的消息（Java getRootCauseMessage 取根因异常的「类简称: 消息」，JS 的错误类名
+ * 与 Java 不对应，只取消息，同 Go）；完整的错误只进运行日志。
+ */
+export function rootCauseMessage(error: unknown): string {
+  let current = error;
+  for (let depth = 0; depth < 32; depth++) {
+    if (current instanceof Error && current.cause !== undefined && current.cause !== null) {
+      current = current.cause;
+    } else {
+      break;
+    }
+  }
+  return current instanceof Error ? current.message : String(current);
+}
+
+function compareBigInt(a: bigint, b: bigint): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}

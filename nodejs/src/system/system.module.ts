@@ -25,6 +25,7 @@ import { NotifyMessageService } from './notify/notify-message.service.js';
 import { NotifySendService } from './notify/notify-send.service.js';
 import { NotifyTemplateController } from './notify/notify-template.controller.js';
 import { NotifyTemplateRepository } from './notify/notify-template.repository.js';
+import { SystemJobHandlers } from './job/system-job.handlers.js';
 import { NotifyTemplateService } from './notify/notify-template.service.js';
 import { OAuth2ClientService } from './oauth2/oauth2-client.service.js';
 import { OAuth2TokenRepository } from './oauth2/oauth2-token.repository.js';
@@ -103,6 +104,7 @@ import { UserService } from './user/user.service.js';
     PostService,
     RoleRepository,
     RoleService,
+    SystemJobHandlers,
     SystemSecurityBackend,
     TenantAdminRepository,
     TenantAdminService,

@@ -7,6 +7,7 @@
 - 2026-12-06 按用户指令与其它语言并行开工（覆盖原先「Go 登录纵切通过、共用用例抽出后再开工」的条件）。当前是单包 NestJS 的 MySQL 登录纵切：租户按名查编号、精简列表、按域名查询，验证码三种模式的获取与校验，账号密码登录（含二次校验与登录日志）、刷新令牌、登出、权限信息与菜单树。命令见第 11 节，HTTP E2E 入口 `e2e/nodejs/run.sh --help`。
 - 2026-12-07 System/Infra 第一批（管理端）：部门、岗位、字典类型与数据、菜单、角色、授权（角色菜单、数据范围、用户角色）、用户与个人资料、租户与租户套餐（创建租户在一个事务里建角色与管理员）、操作日志查询（角色、用户共 7 处写入）、登录日志查询，Infra 参数配置。验收记录在 `output/family-six-system-infra.PUzvG2/nodejs/checkpoint.md`。
 - 2026-12-07 P1：API 访问与错误日志、通知公告、Redis 监控、站内信（模板、发送、我的站内信）；`/infra/ws`、`/infra/sse/*` 长连接与公告推送（`/system/notice/push`）。
+- 2026-12-09 P1：定时任务与执行日志（本地模式，第 9 节）：`/infra/job/*`、`/infra/job-log/*` 除两个导出 Excel（`infra/job`、`system/job`），Cron 与调度器在 `framework/job`。
 - 尚未实现：System/Infra 其余模块、社交登录绑定（登录带 `socialType` 时账号密码通过后返回 501）、短信登录、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Node.js 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 1（NestJS 按领域模块）。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：一个 Node.js 进程，不开 `cluster`，不起多副本。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -21,7 +22,7 @@
 | 数据访问 | TypeORM，只作查询构造 | `bigint`、`bit(1)`、时间时区；PostgreSQL 序列主键 |
 | Redis | node-redis（官方客户端），ioredis 备选 | — |
 | 令牌 | `crypto.randomUUID()` 去连字符 | BCrypt 库与 Java 哈希互认 |
-| 调度 | croner 计算触发时间 | Java Cron 样本对照 |
+| 调度 | 原选 croner；对照未通过，现为 Quartz 2.5.2 `CronExpression` 的 TypeScript 移植（同 Go，**待用户确认**，第 12 节） | 已对照 Java 样本（第 9 节） |
 | 推送 | 进程内 Hub，`ws` + SSE | — |
 | 验证码 | 服务端自实现，图像库先用 `@napi-rs/canvas` 做样板，sharp 备选 | 目标镜像安装与字形 |
 | 日志 | pino，winston 备选 | — |
@@ -129,7 +130,12 @@ nodejs/
 
 ## 9. 调度、推送、文件与日志
 
-- **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条，Node.js 用 croner 计算下一次触发时间。Quartz 的星期编号用 croner 的对应选项处理，以 Java 生成的样本实测为准。处理器里的同步重计算会卡住事件循环上的时钟和续租，这类处理器放到 `worker_threads`。不用 `@nestjs/schedule` 的代码内定义任务，也不用 BullMQ。默认本地模式只在一个进程里调度。
+- **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。处理器里的同步重计算会卡住事件循环上的时钟和续租，这类处理器放到 `worker_threads`。不用 `@nestjs/schedule` 的代码内定义任务，也不用 BullMQ。默认本地模式只在一个进程里调度。已实现本地模式，下面只写 Node 的落点：
+  - Cron（`framework/job/cron.ts`、`cron-next.ts`）：croner 用 Go 同一份 Quartz 样本试过，9740 条只有 6783 条一致（2894 条合法性判断不同、63 条下一次触发不同，记录在 `output/family-six-system-infra.PUzvG2/nodejs/job/croner-summary.json`），没有采用；改为逐行移植 Quartz 2.5.2 `CronExpression` 的解析与 `getTimeAfter`（同 Go `framework/job`，许可见该目录 `LICENSE`、`NOTICE`）。`calendar.ts` 用纯算术模拟 lenient `GregorianCalendar`：时区偏移取 `Intl.DateTimeFormat`（按时区与年份缓存、逐日采样后二分到秒），1600 年以前用 1600 年的偏移、2500 年以后按 400 年周期平移；墙上毫秒绝对值超过 2^52 时改用 BigInt 并按 int64 回绕，与 Java long 溢出一致（极端步长的年份上界样本依赖这一点）。`java-chars.ts` 是 JDK 17 `Character#toUpperCase`、`Character#digit` 的生成表（生成脚本在 `output/family-six-system-infra.PUzvG2/nodejs/job/gen-java-chars.mjs`）。`cron.spec.ts` 对照 Go 的 Java 实跑样本：`testdata/quartz_probe.tsv.gz` 9740 条（解析结果、错误文案、下一次触发，含 Africa/Casablanca 等时区）与 `year_bound_probe.tsv` 210 条全部一致；Node ICU 的时区数据（2026b）与 JDK 对照数据相同时成立，升级 Node 后重跑。
+  - 调度器（`framework/job/scheduler.ts`）照 Go `framework/job.Scheduler`：每个调度中的任务一个计时器（超过 2^31-1 毫秒分段重排，计时器 `unref`），同一处理器同一时刻只执行一次，到点时仍在执行则跳过、手动触发排队，删除取消排队、暂停不取消；执行日志的创建与记结果各自限时 10 秒（超时只放弃等待，不取消已发出的语句）。处理器签名 `execute(param, signal)`，停止时到期中止 `signal`。
+  - 生命周期：`onModuleInit` 登记处理器（infra 三个清理任务、system 的 `tokenCleanJob` 与 `demoJob`），`onApplicationBootstrap` 读库调度（跳过处理器未登记的开启任务），`beforeApplicationShutdown` 先 standby（不再触发、不开始新的尝试），`onApplicationShutdown` 至多等 10 秒、到期中止处理器后再等 3 秒。
+  - 任务改动（`infra/job/job.service.ts`）照 Go：一把进程内的 Promise 链锁串行查重、写库与替换调度；写库前按表达式算出第一次触发，写库成功后按它调度（写库期间已过时立即触发一次）。写库返回 MySQL 自己的错误（驱动错误带数字 `errno`、字符串 `sqlState`、非 fatal）时保持当前调度，其它错误重读涉及的任务再对齐。客户端断开不取消请求（第 7 节），写库照常提交、调度随之更新。
+  - `demoJob` 的结果按 `ConcurrentHashMap` 放入后的遍历顺序输出，复用 `framework/lang/java-properties.ts` 的 `ChmTable`（`new ConcurrentHashMap<>()` 的默认容量与 `Long#hashCode`）。
 - **推送**（`framework/websocket`、`framework/sse`，对应 Java 的 `framework.websocket`、`framework.sse`；装配在 `infra/websocket/websocket.module.ts`、`infra/sse/sse.module.ts`；发送入口 `infra/api/websocket-sender.api.ts`、`sse-sender.api.ts`；两者共用的连接用户与凭据复核在 `framework/security/connection-user.ts`）：进程内的会话管理，只有 local 发送者，依赖里不放 MQ 的 SDK，多进程部署时不成立。
   - WebSocket 路径 `/infra/ws`，用 `ws` 实现原生协议和 `{type, content}` JSON 消息，不用 socket.io。`http.Server#shouldUpgradeCallback` 只把路径恰为 `/infra/ws` 的升级请求交给 `upgrade` 事件，事件里为它建普通响应对象、交给 Express 走完同一条中间件链（CORS、认证，令牌取 `Authorization` 头或 `token` 参数），由 `WebSocketHub.middleware()` 按 Java 握手拦截器与 Spring 6.2.19 `AbstractHandshakeHandler` 的顺序判定，失败时用该响应对象写出，成功时交给 `ws` 升级。
   - SSE 照 Java `yudao.sse.enable`（`YUDAO_SSE_ENABLE`，默认 false）：开启时登记 `/infra/sse/connect`、`/infra/sse/close`，直接写响应流（不用 `@Sse()`）；关闭时这两条路由不登记（404），`get-config` 与 `send-demo` 照常登记。心跳、僵尸连接、`retry`、close 事件照 Java `SseHeartbeatScheduler`、`SseEmitterSessionManager`。
@@ -175,7 +181,7 @@ pnpm test:integration  # 真库集成：scripts/integration.sh 新建专用 MySQ
 - 待定，实现到对应模块时再定，定了补进本文件：
   - Node.js 取 v26 还是 v24，NestJS 的具体版本。ESM 已确认；所选 NestJS 版本或关键依赖在 ESM 下无法工作时，改 CommonJS（测试框架随之换 Jest）要先问用户。
   - BCrypt 库；验证码图像库（样板通过后锁定）；IP 库的读取方式。
-  - croner 是否最终采用，取决于与 Java 样本的对照。对照不通过时，换用哪种方案要问用户。
+  - croner 与 Java 样本对照未通过（第 9 节）。按 Go 已验收的做法改为移植 Quartz `CronExpression` 并已实现，**是否认可这一替代方案待用户确认**；不认可时 `framework/job` 的 Cron 部分需要重做。
   - Excel、S3、FTP、SFTP 的库；ESLint 依赖方向规则的具体写法；真库集成测试的运行入口；浏览器 E2E 工具。
 
 ## 13. 与 Java 的差异
@@ -256,9 +262,19 @@ WebSocket 与 SSE（`framework/websocket`、`framework/sse`）：握手、消息
 - SSE 路由：Express 对 GET 路由同样接受 HEAD，与 Spring `@GetMapping` 一致（建立一条收不到响应体的连接），与 Go 不同。`yudao.sse.path`、`sender-type` 不可配置；时长环境变量的写法见第 11 节，不接受 Spring 的 `PT25S`、`1d`（同 Go）。
 - Java 每次发送成功按 INFO 记下整条消息，Node 只按 DEBUG 记类型与事件编号，不记内容（同 Go）。
 
+定时任务与执行日志（P1，本地模式，同 Go 第 13 节的对应条目）：
+
+- 停机期间错过的触发直接跳过，重启后从下一次有效触发开始；Java 默认补跑一次。启动时只调度处理器已登记的开启任务（根 SQL 里 ai2、cms 等四个开启任务的处理器没有登记，Java 全新库同样不跑），「同步」后处理器未登记的开启任务也调度、到点写失败日志。集群模式没有实现，认领语义见 Go 第 9 节。
+- 修改时处理器名改成其它未删除任务在用的名字报 1_001_001_001（Java 不校验）；同一处理器名的并发创建或改名只有一个成功（Java 由 Quartz 的 JobKey 冲突回滚）。
+- 表达式合法但不再触发（如过去的年份）时创建、修改按系统异常且不写库（Java 在事务里加入 Quartz 时失败回滚，结果相同）。显式负数编号的创建在写库前按系统异常（Java 插入后回填生成键越界、回滚）。
+- `get_next_times` 的 `count` 上限 10000，超过按系统异常；负数按 `ArrayList` 的「Illegal Capacity」系统异常（同 Java）。
+- 执行结果只写根因的类名与消息（同 Java `ExceptionUtil.getRootCauseMessage` 的形式），处理器未登记时为「NoSuchBeanDefinitionException: No bean named '…' available」；应用日志不记根因原文。
+- 执行日志写库超过 10 秒只放弃等待、不取消已发出的语句，日志可能停在 RUNNING（同 Go 的边界）。
+- 清理任务的截止值是 `LocalDateTime.now().minusDays(14)` 的墙上值，精度到毫秒（Java 微秒），由 `framework/db/clean.spec.ts` 对照 JDK 实跑样本；夏令时跳过的墙上时刻照样保留。
+- `demoJob` 按租户编号顺序逐个统计（Java `@TenantJob` 并行），结果的键顺序按 `ConcurrentHashMap` 模拟，与 Java 相同。
+
 下面是已选定、待相应模块实现后验证的做法：
 
-- 调度停机期间错过的触发直接跳过，Java 默认补跑一次。集群模式的认领语义见 Go 第 9 节。
 - 多个字段同时校验失败时按 DTO 字段声明顺序取第一个（第 4 节），Java 不保证顺序。
 - 验证码的一级挑战与二级票据都用 `GETDEL` 原子取出（第 8 节），Java AJ-Captcha 先读后删，并发下可能多次通过。
 - 外置存储登记失败时补偿删除对象（第 9 节，照 Rust 第 7 节），Java 不补偿。

@@ -10,6 +10,7 @@ import {
   API_ERROR_LOG_TABLE,
   API_LOG_BASE_COLUMNS,
 } from './logger/api-log.repository.js';
+import { JOB_COLUMNS, JOB_LOG_COLUMNS, JOB_LOG_TABLE, JOB_TABLE } from './job/job.repository.js';
 
 const AUDIT = ['creator', 'create_time', 'updater', 'update_time', 'deleted'];
 
@@ -20,4 +21,6 @@ export const INFRA_SCHEMA: SchemaRequirements = {
   [CONFIG_TABLE]: ['id', 'category', 'type', 'name', 'config_key', 'value', 'visible', 'remark', ...AUDIT],
   [API_ACCESS_LOG_TABLE]: unique([...API_ACCESS_LOG_COLUMNS, ...API_LOG_BASE_COLUMNS]),
   [API_ERROR_LOG_TABLE]: unique([...API_ERROR_LOG_COLUMNS, ...API_LOG_BASE_COLUMNS]),
+  [JOB_TABLE]: unique([...JOB_COLUMNS, ...AUDIT]),
+  [JOB_LOG_TABLE]: unique([...JOB_LOG_COLUMNS, ...AUDIT]),
 };
