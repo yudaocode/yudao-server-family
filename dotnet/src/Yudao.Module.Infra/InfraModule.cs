@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Yudao.Framework.ApiLog;
 using Yudao.Framework.Push.WebSocket;
 using Yudao.Module.Infra.Api;
+using Yudao.Module.Infra.Codegen;
 using Yudao.Module.Infra.Config;
 using Yudao.Module.Infra.DataSource;
 using Yudao.Module.Infra.File;
@@ -38,6 +39,13 @@ public static class InfraModule
         ["infra_file_content"] = ["id", "config_id", "path", "content", "creator", "create_time", "updater", "update_time", "deleted"],
         ["infra_data_source_config"] = ["id", "name", "url", "username", "password", "creator", "create_time", "updater", "update_time",
             "deleted"],
+        ["infra_codegen_table"] = ["id", "data_source_config_id", "scene", "table_name", "table_comment", "remark", "module_name",
+            "business_name", "class_name", "class_comment", "author", "template_type", "front_type", "parent_menu_id", "master_table_id",
+            "sub_join_column_id", "sub_join_many", "tree_parent_column_id", "tree_name_column_id", "creator", "create_time", "updater",
+            "update_time", "deleted"],
+        ["infra_codegen_column"] = ["id", "table_id", "column_name", "data_type", "column_comment", "nullable", "primary_key",
+            "ordinal_position", "java_type", "java_field", "dict_type", "example", "create_operation", "update_operation", "list_operation",
+            "list_operation_condition", "list_operation_result", "html_type", "creator", "create_time", "updater", "update_time", "deleted"],
     };
 
     /// <param name="services">服务集合。</param>
@@ -62,6 +70,7 @@ public static class InfraModule
         services.AddSingleton(MasterDataSource.FromDatabaseUrl(databaseUrl));
         services.AddSingleton<DataSourceConfigService>();
         services.AddSingleton<IDataSourceConfigService>(provider => provider.GetRequiredService<DataSourceConfigService>());
+        services.AddSingleton<ICodegenService, CodegenService>();
         return services;
     }
 }

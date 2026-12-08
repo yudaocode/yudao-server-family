@@ -22,6 +22,8 @@
     <None Include="Redis\testdata\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- IPUtils#getAreaId 的 Java 实跑结果与 JDK 17 十进制数字表（与 Go internal/framework/ip/testdata 同一份） -->
     <None Include="Ip\testdata\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 代码生成的夹具与 Java 实跑基准（与 Go internal/infra/codegen/testdata 同一份） -->
+    <None Include="Codegen\testdata\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

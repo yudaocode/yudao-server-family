@@ -39,6 +39,11 @@ public sealed class DbFactory
     });
 
     /// <summary>
+    /// 新建一个未打开的主库 ADO 连接（同一连接池），供直接读取元数据（如代码生成读表结构）；由调用方打开与释放。
+    /// </summary>
+    public MySqlConnection CreateConnection() => new(_connectionString);
+
+    /// <summary>
     /// 在一个事务里执行：任一步抛出都整体回滚。事务句柄作为参数传给内层 Service 与 Repository，不放进环境上下文。
     /// 返回即表示已提交，调用方在这之后执行清缓存、日志、推送等提交后的副作用。
     /// </summary>

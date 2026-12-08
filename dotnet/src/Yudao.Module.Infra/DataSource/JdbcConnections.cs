@@ -216,6 +216,38 @@ internal static class JdbcConnections
         return false;
     }
 
+    /// <summary>
+    /// 打开数据源的连接供代码生成读取表结构（Java DatabaseTableServiceImpl 每次新建 JDBC 连接）。地址规则、多主机依次尝试与
+    /// 5 秒总超时同 <see cref="IsConnectionOkAsync"/>；地址不支持或都连不上时抛出（按系统异常），调用方负责释放连接。
+    /// </summary>
+    internal static async Task<(DbConnection Connection, string Kind)> OpenAsync(string rawUrl, string username, string password)
+    {
+        var parsed = Parse(rawUrl) ?? throw new InvalidOperationException("不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://）");
+        using var timeout = new CancellationTokenSource(ConnectTimeout);
+        Exception? last = null;
+        foreach (var host in parsed.Hosts)
+        {
+            var connection = Create(parsed, host, username, password);
+            try
+            {
+                await connection.OpenAsync(timeout.Token).ConfigureAwait(false);
+                return (connection, parsed.Kind);
+            }
+#pragma warning disable CA1031 // 依次尝试下一个主机，全部失败后抛出最后一个错误
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+                last = e;
+                if (timeout.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
+        }
+        throw new InvalidOperationException("连接数据源失败", last);
+    }
+
     private static DbConnection Create(JdbcUrl parsed, JdbcHost host, string username, string password) =>
         parsed.Kind == JdbcUrl.MySql
             ? new MySqlConnection(MySqlConnectionString(parsed, host, username, password))

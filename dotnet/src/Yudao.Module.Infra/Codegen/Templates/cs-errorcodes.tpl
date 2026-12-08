@@ -1,0 +1,12 @@
+using Yudao.Framework.Common;
+
+namespace <%Cs.Namespace%>;
+
+/// <summary>
+/// <%Cs.CommentXml%>的错误码。TODO 待办：请把下面的错误码移到本模块的 ErrorCodeConstants（对应 Java ErrorCodeConstants），并给「TODO 补充编号」设置错误码编号！！！
+/// </summary>
+internal static class <%Cs.Class%>ErrorCodes
+{
+    // ========== <%Cs.CommentXml%> TODO 补充编号 ==========
+    public static readonly ErrorCode <%Cs.Class%>NotExists = new(1_000_000_000 /* TODO 补充编号 */, <%Cs.NotExistsMessageLiteral%>);
+}

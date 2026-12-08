@@ -5,7 +5,7 @@
 ## 1. 现状
 
 - 2026-12-06 按用户指令开工，已有 MySQL 登录纵切：登录前租户接口（get-id-by-name、simple-list、get-by-website）、账号密码登录、权限信息与菜单、刷新、登出、三种验证码（获取、校验、登录二次校验）、跨域、认证与租户拒绝、参数校验响应。解决方案 `Yudao.sln` 有 Server、Framework、Module.System、Module.Infra 与两个测试项目。
-- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）、站内信模板、发送与「我的站内信」（`Module.System/Notify`，模板参数用 `Framework/Web/Json/JavaJsonValue`）、Redis 监控（`Module.Infra/Redis`，INFO 按 `Framework/Common/JavaProperties` 的 Properties#load 与 ConcurrentHashMap 遍历顺序输出，单测与 Go 同一份 JDK 17 探针逐条一致；StackExchange.Redis 把 INFO 算作管理命令，监控经 `Framework/Redis/RedisAdminConnection` 另建一条开启 `AllowAdmin` 的连接，共用连接不开管理模式；它默认走 RESP3，INFO 回的 verbatim string 转字符串带 `txt:` 前缀，解析前去掉），P2 的地区与 IP（第 9 节）、数据源配置（`Module.Infra/DataSource`，密码按 `Framework/Db/FieldEncryptor` 的 hutool AES 加密存储，连接校验见第 9 节）、OAuth2 管理（`Module.System/OAuth2`：客户端增删改查，列表列按 `Dal/JacksonStringList` 读写；访问令牌分页与强制退出，删除照 Java 走登出、登录日志 LOGOUT_DELETE 202、不更新最后登录信息）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
+- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）、站内信模板、发送与「我的站内信」（`Module.System/Notify`，模板参数用 `Framework/Web/Json/JavaJsonValue`）、Redis 监控（`Module.Infra/Redis`，INFO 按 `Framework/Common/JavaProperties` 的 Properties#load 与 ConcurrentHashMap 遍历顺序输出，单测与 Go 同一份 JDK 17 探针逐条一致；StackExchange.Redis 把 INFO 算作管理命令，监控经 `Framework/Redis/RedisAdminConnection` 另建一条开启 `AllowAdmin` 的连接，共用连接不开管理模式；它默认走 RESP3，INFO 回的 verbatim string 转字符串带 `txt:` 前缀，解析前去掉），P2 的地区与 IP（第 9 节）、数据源配置（`Module.Infra/DataSource`，密码按 `Framework/Db/FieldEncryptor` 的 hutool AES 加密存储，连接校验见第 9 节）、OAuth2 管理（`Module.System/OAuth2`：客户端增删改查，列表列按 `Dal/JacksonStringList` 读写；访问令牌分页与强制退出，删除照 Java 走登出、登录日志 LOGOUT_DELETE 202、不更新最后登录信息）、代码生成（`Module.Infra/Codegen`，表结构读取、表定义管理、预览与下载，Scriban 模板生成 C#、菜单 SQL 与 Vue3 Element Plus，见第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 .NET 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块。目录按「分层」一项确认的宿主加模块类库，即路线 1。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 开工条件：按需立项。有明确的使用方之后再开工，并且仓库根 `e2e/` 的共用用例至少覆盖登录、菜单、角色数据权限和租户隔离。在此之前不建解决方案和源码。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：单进程、单实例。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -141,6 +141,10 @@ dotnet/
 - **地区与 IP**：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`，原样内嵌进 `Yudao.Framework`（`Framework/Ip`，来源见同目录 `NOTICE`）。没有用官方 C# binding，照 Go 自己移植 ip2region 2.7.0 `Searcher` 的 `checkIP` 与二分查找；`Integer#parseInt` 的十进制数字按 JDK 17 的 37 段 BMP 数字表，不用 .NET 自带的 Unicode 数据（版本比 JDK 17 新）。`tests/Yudao.UnitTests/Ip` 与 Go 同一份 Java 实跑结果（196 条）逐条一致。管理端 `/admin-api/system/area/tree`、`get-by-ip` 在 `Module.System/Ip`（只要求登录），IP 不合法时按系统异常；用户 App 的地区树与 Go 一样首版不登记。部门子树每次查库。
 - **数据源配置**：照 Go `infra/db`。编号 0 是本服务的主库，由 `YUDAO_DATABASE_URL` 转成 `jdbc:mysql://主机:端口/库名`，只保留 `charset`、`timezone` 等白名单参数，不展示密码；保存的配置只用于展示与代码生成选择，本服务不切换数据源。密码按 Java `EncryptTypeHandler`（hutool AES/ECB/PKCS5Padding，写入标准 Base64，读取先认十六进制再按 hutool 宽松 Base64）加密，密钥 `YUDAO_ENCRYPTOR_PASSWORD`（默认同 Java，16、24、32 字节，启动时检查），`tests/Yudao.UnitTests/DataSource` 与 Go 同一组 hutool 实跑用例一致。连接校验（`DataSource/JdbcConnections`）只认 `jdbc:mysql://`（MySqlConnector）与 `jdbc:postgresql://`（Npgsql，为此新增的依赖），地址写法、`sslMode`/`useSSL` 与 `sslmode`/`ssl` 的换算、多主机依次尝试与 5 秒总超时同 Go；其它驱动的地址、连不上、认证失败一律「数据源配置不正确」。
 - **代码生成**（P2）：用 Scriban，备选是 Razor 或 C# 原始字符串。先迁一套前端模板和 C# 后端模板，生成物通过编译后再开放。
+  - 已实现（`Module.Infra/Codegen`，规则照 Go `internal/infra/codegen`）：11 个 `/admin-api/infra/codegen/*` 接口与权限同 Java。表结构经数据源配置读取，编号 0 用本服务主库的连接，其它数据源每次新建连接（`DataSource/JdbcConnections.OpenAsync`，MySQL 读 `information_schema`，PostgreSQL 读 `pg_catalog`），排除表、类型推导、`CodegenBuilder` 默认值同 Go。`infra_codegen_table`、`infra_codegen_column` 为 `@TenantIgnore`，用 `QueryableNoTenant`、`UpdateableNoTenant`。
+  - 模板（`Codegen/Templates/*.tpl`，嵌入资源）统一用 `<% %>` 分隔，加载时转成 Scriban：文字放进 `{%{ }%}` 原样块（紧挨块边界的 `-`、`~` 改成字符串表达式，否则被当作空白控制符），`<%x%>` 换成 `{{x}}`；只含控制语句的行（`if`、`else`、`end`、`for`、赋值、`#` 注释等）去掉行首尾空白与换行，模拟 Velocity 的指令行。渲染开 `StrictVariables`，成员名不改写（`MemberRenamer = m => m.Name`）。`sql.tpl`、`vue3-*.tpl` 由 Go 模板转换，与 Java 9be291b8 的 `codegen/sql/sql.vm`、`codegen/vue3/**` 连同 `prettyCode` 逐字节一致（单测 `Codegen/CodegenTests` 的 56 组夹具对照 Java 实跑 SHA-256，与 Go 同一份 testdata）。
+  - 生成的 C# 文件：`dotnet/src/Yudao.Module.{模块}/{业务}/{类名}DO.cs`、`Dtos.cs`、`Service.cs`、`Controller.cs`、`ErrorCodes.cs`，对应 Java 的 DO、VO、Mapper 与 Service、Controller、错误码，用本仓库的 `TenantQueries`、`PageQueries`、`RequestParam`、`PreAuthorize`，按租户读写，删除写删除人；错误码编号留 TODO，服务注册与 RequiredColumns 由使用者按注释接入。文件顺序：C# 五个文件、`sql/sql.sql`、`index.vue`、表单、API。`scripts/codegen-check.sh` 把 56 组夹具生成的全部 C# 放进只引用 Yudao.Framework 的独立项目，按本仓库的分析器与格式规则构建、格式检查（命名空间加 `.Cnn` 后缀）。
+  - 下载按预览的同一组文件打 ZIP（DEFLATE，不含目录项），文件名 `codegen.zip`，经 `FileAttachments.WriteAsync` 写出。
 
 ## 10. 测试
 
@@ -160,6 +164,7 @@ scripts/install-sdk.sh                                    # 首次
 scripts/dotnet.sh format Yudao.sln --verify-no-changes
 scripts/dotnet.sh build Yudao.sln                          # 警告视为错误，含异步分析器
 scripts/dotnet.sh test --project tests/Yudao.UnitTests     # 单测与依赖检查，不连库
+scripts/codegen-check.sh                                   # 代码生成的 C# 编译与格式检查（先 build；产物在 artifacts/codegen-check/）
 scripts/integration-test.sh                                # 真库集成：新建专用 MySQL、Redis 后运行 tests/Yudao.IntegrationTests
 ../e2e/dotnet/run.sh                                       # HTTP E2E：发布服务、新建专用库、三个验证码实例
 ```
@@ -180,6 +185,7 @@ scripts/integration-test.sh                                # 真库集成：新�
   - Quartz.NET 是否最终采用，取决于与 Java 样本的对照。对照不通过时，换用哪种方案要问用户。
   - 已定：IP 库自己读取（第 9 节「地区与 IP」）。
   - 已定：PostgreSQL 驱动用 Npgsql（先用于数据源配置的连接校验，第 9 节「数据源配置」）；`YUDAO_ENCRYPTOR_PASSWORD`（`mybatis-plus.encryptor.password`，默认同 Java）。
+  - 已定：代码生成模板引擎 Scriban 7.6.1（第 9 节「代码生成」）。
   - Excel、S3、FTP、SFTP 的库；静态分析器的规则集；浏览器 E2E 工具。
 
 ## 13. 与 Java 的差异
@@ -258,6 +264,14 @@ OAuth2 管理的差异（`e2e/dotnet/test_system_oauth2.py` 实跑覆盖，与 G
 - 客户端不缓存（Java 按 `oauth_client` 缓存、增删改时清除），登录、刷新时每次查库，修改立即生效；库里同一 `client_id` 有多行时取编号最小的一行（Java `selectOne` 报系统异常）。
 - 列表字段（`scopes` 等）含 `null` 成员时按第 13 节开头的通用约定以系统异常拒绝、不写库（Java、Go 照存 `null` 成员）；库里历史数据的 `null` 成员照常读出。E2E 在这一处改了 Go 的断言。
 - 请求体的多个字段同时校验失败时，`redirectUris` 的元素校验与 `additionalInformation` 的 JSON 校验排在各字段的注解校验之后（`IValidatableObject`），只在其余字段都通过时报出。
+
+代码生成的差异（单测 `Codegen/CodegenTests`、`scripts/codegen-check.sh` 与 `e2e/dotnet/test_infra_codegen.py` 实跑覆盖，与 Go 第 13 节「代码生成」一致）：
+
+- 表结构读取 MySQL 与 PostgreSQL，类型名按 MyBatis-Plus Generator 3.5.18.1 与 pgjdbc 42.7.14 的结果；MySQL 在 E2E 里逐项对照 Java 实测（`e2e/dotnet/fixtures/codegen_mysql_meta.json`，与 Go 同一份）。PostgreSQL 只有类型映射的单测，没有对真实 PostgreSQL 实跑，不声明支持。其它数据库与 Java 一样连不上时为系统异常。
+- 导入的表结构在事务开始前全部读取，读取失败的错误在该表的位置报出；事务只写本库。导入时 `tableNames` 含 null 成员、修改时 `columns` 含 null 成员按系统异常（第 13 节开头的通用约定）。
+- 预览与下载只支持前端 Vue3 Element Plus（20）与模板 ONE（1）、SUB（15）；其它前端、树表、主表（ERP、内嵌）返回 501，在表、字段、子表、关联字段、数据源与主子表命名的校验之后。后端生成 C# 而不是 Java，Java 的 `yudao.codegen` 配置固定为批量删除开、导入与单元测试关、VO 类型 10，不生成导出 Excel。
+- 生成的 C# 类型：Long 为 `long?`，Integer、Short、Byte 为 `int?`，Boolean 为 `bool?`，日期时间为 `DateTime?`，BigDecimal、Double、Float 为 `decimal?`（保存请求里是字符串、按不变区域解析，因为 `JavaJsonBody` 不读小数），集合为 JSON 列的 `List<T>?`；主键固定 `long`。非日期字段的 BETWEEN 按相等。字段名不是 ASCII 字母数字、或与 DO、VO 的固定成员重名时，该字段不进 C# 文件（SQL 与 Vue 照常）。
+- 预览的 SQL、Vue、TS 与 Java 逐字节一致，ZIP 的压缩字节、时间戳与 Java 不同。
 
 与 Java 行为相同、不改的已知问题（评审记录在案，修复需 Java 同步决定）：
 

@@ -1,0 +1,427 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using Scriban;
+using Scriban.Runtime;
+using Yudao.Framework.Common;
+using Yudao.Module.Infra.Dal;
+
+namespace Yudao.Module.Infra.Codegen;
+
+/// <summary>生成的一个文件；按 Java 的生成顺序排列。</summary>
+internal sealed record CodegenFile(string Path, string Code);
+
+/// <summary>
+/// 代码生成引擎，对应 Java CodegenEngine（Velocity 模板）。模板用 Scriban 改写，放在 <c>Codegen/Templates</c> 作为嵌入资源：
+/// 模板里的代码写在 <c>&lt;% %&gt;</c> 之间（避免与 Vue 的 <c>{{ }}</c>、C# 的大括号冲突），加载时转换成 Scriban 语法，其余文字原样
+/// 输出；只含控制语句（if、else、end、for、赋值、注释）的行连同行首空白与换行一起去掉，模拟 Velocity 的指令行（同 Go
+/// <c>gobbleDirectiveLines</c>）。首版只支持 Vue3 Element Plus（frontType 20）与单表（ONE）、子表单独生成（SUB）；Java 配置固定为
+/// deleteBatchEnable=true、importEnable=false、unitTestEnable=false、voType=VO（yudao-server 的 application.yaml）。后端生成本仓库
+/// 风格的 C# 代码代替 Java；sql/sql.sql 与三个 Vue 文件与 Java 逐字节一致（单测对照 Java 实跑）。
+/// </summary>
+internal static class CodegenEngine
+{
+    private const string Left = "<%";
+    private const string Right = "%>";
+
+    /// <summary>后端模板：C# 文件，然后是 sql/sql.sql（Java 先后端、后前端）。vmPath 为空的按 C# 处理，不做 prettyCode。</summary>
+    private static readonly (string Name, string VmPath, Func<CodegenContext, string> Path)[] ServerTemplates =
+    [
+        ("cs-do.tpl", "", ctx => ctx.Cs.Dir + ctx.Cs.Class + "DO.cs"),
+        ("cs-dtos.tpl", "", ctx => ctx.Cs.Dir + ctx.Cs.Class + "Dtos.cs"),
+        ("cs-service.tpl", "", ctx => ctx.Cs.Dir + ctx.Cs.Class + "Service.cs"),
+        ("cs-controller.tpl", "", ctx => ctx.Cs.Dir + ctx.Cs.Class + "Controller.cs"),
+        ("cs-errorcodes.tpl", "", ctx => ctx.Cs.Dir + ctx.Cs.Class + "ErrorCodes.cs"),
+        ("sql.tpl", "codegen/sql/sql.vm", _ => "sql/sql.sql"),
+    ];
+
+    private static readonly (string Name, string VmPath, Func<CodegenContext, string> Path)[] Vue3Templates =
+    [
+        ("vue3-index.tpl", "codegen/vue3/views/index.vue.vm",
+            ctx => ctx.Vue3Root + "views/" + ctx.Table.ModuleName + "/" + ctx.Table.BusinessName + "/index.vue"),
+        ("vue3-form.tpl", "codegen/vue3/views/form.vue.vm",
+            ctx => ctx.Vue3Root + "views/" + ctx.Table.ModuleName + "/" + ctx.Table.BusinessName + "/" + ctx.SimpleClassName + "Form.vue"),
+        ("vue3-api.tpl", "codegen/vue3/api/api.ts.vm",
+            ctx => ctx.Vue3Root + "api/" + ctx.Table.ModuleName + "/" + ctx.Table.BusinessName + "/index.ts"),
+    ];
+
+    private static readonly ConcurrentDictionary<string, Template> Templates = new(StringComparer.Ordinal);
+
+    /// <summary>首版支持的组合：Vue3 Element Plus，单表或子表单独生成。</summary>
+    internal static bool SupportsTemplate(CodegenTableDO table) =>
+        table.FrontType == CodegenBuilder.FrontTypeVue3ElementPlus
+        && table.TemplateType is CodegenBuilder.TemplateOne or CodegenBuilder.TemplateSub;
+
+    /// <summary>
+    /// CodegenEngine#execute：先后端（C# 代替 Java）与 sql/sql.sql，再前端。首版不支持的前端类型或模板类型按「功能未实现」返回
+    /// （调用方在 Java 的各项校验之后调用）。
+    /// </summary>
+    internal static List<CodegenFile> Execute(string dbType, CodegenTableDO table, IReadOnlyList<CodegenColumnDO> columns)
+    {
+        if (!SupportsTemplate(table))
+        {
+            throw ServiceException.Of(GlobalErrorCodes.NotImplemented);
+        }
+        var ctx = CodegenContext.Create(dbType, table, columns);
+        var files = new List<CodegenFile>();
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, vmPath, pathOf) in ServerTemplates.Concat(Vue3Templates))
+        {
+            var path = pathOf(ctx);
+            // CodegenEngine#registerGeneratedSource：路径重复时报错
+            if (!seen.TryAdd(path, name))
+            {
+                throw new InvalidOperationException($"生成文件路径重复：{path}，来源模板：{seen[path]}、{name}");
+            }
+            var code = Render(name, ctx);
+            files.Add(new CodegenFile(path, vmPath.Length == 0 ? code : PrettyCode(code, vmPath)));
+        }
+        return files;
+    }
+
+    private static string Render(string name, CodegenContext ctx)
+    {
+        var template = Templates.GetOrAdd(name, Load);
+        var globals = new ScriptObject();
+        globals.Import(ctx, renamer: member => member.Name);
+        var context = new TemplateContext
+        {
+            MemberRenamer = member => member.Name,
+            StrictVariables = true,
+            LoopLimit = 100_000,
+        };
+        context.PushGlobal(globals);
+        return template.Render(context);
+    }
+
+    private static Template Load(string name)
+    {
+        var resource = "Yudao.Module.Infra.Codegen.Templates." + name;
+        using var stream = typeof(CodegenEngine).Assembly.GetManifestResourceStream(resource)
+            ?? throw new InvalidOperationException("缺少代码生成模板 " + resource);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var template = Template.Parse(ToScriban(reader.ReadToEnd()), name);
+        if (template.HasErrors)
+        {
+            throw new InvalidOperationException($"代码生成模板 {name} 解析失败：{string.Join("; ", template.Messages)}");
+        }
+        return template;
+    }
+
+    /// <summary>
+    /// 模板转换成 Scriban：先去掉指令行（<see cref="GobbleDirectiveLines"/>），再把文字放进 Scriban 的原样输出块 <c>{%{ }%}</c>，
+    /// <c>&lt;% x %&gt;</c> 换成 <c>{{ x }}</c>。
+    /// </summary>
+    internal static string ToScriban(string source)
+    {
+        source = GobbleDirectiveLines(source);
+        var builder = new StringBuilder(source.Length + 256);
+        var index = 0;
+        while (index < source.Length)
+        {
+            var start = source.IndexOf(Left, index, StringComparison.Ordinal);
+            var text = start < 0 ? source[index..] : source[index..start];
+            if (text.Length > 0)
+            {
+                if (text.Contains("}%}", StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException("模板文字里不能出现 }%}");
+                }
+                AppendText(builder, text);
+            }
+            if (start < 0)
+            {
+                break;
+            }
+            var end = source.IndexOf(Right, start + Left.Length, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                throw new InvalidOperationException("模板缺少 %>");
+            }
+            builder.Append("{{").Append(source, start + Left.Length, end - start - Left.Length).Append("}}");
+            index = end + Right.Length;
+        }
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// 文字放进原样输出块。紧挨块开头、结尾的 <c>-</c>、<c>~</c> 会被 Scriban 当作空白控制符吃掉，这两处的字符改用字符串表达式输出。
+    /// </summary>
+    private static void AppendText(StringBuilder builder, string text)
+    {
+        var rest = text.TrimStart('-', '~');
+        var head = text[..^rest.Length];
+        var trimmed = rest.TrimEnd('-', '~');
+        var tail = rest[trimmed.Length..];
+        rest = trimmed;
+        if (head.Length > 0)
+        {
+            builder.Append("{{\"").Append(head).Append("\"}}");
+        }
+        if (rest.Length > 0)
+        {
+            builder.Append("{%{").Append(rest).Append("}%}");
+        }
+        if (tail.Length > 0)
+        {
+            builder.Append("{{\"").Append(tail).Append("\"}}");
+        }
+    }
+
+    /// <summary>
+    /// 模拟 Velocity 2 的 space gobbling（lines 模式）：一行里除首尾空白外只有控制语句时，去掉这一行的首尾空白与换行，只留语句本身。
+    /// 输出语句与文字所在的行原样保留。
+    /// </summary>
+    internal static string GobbleDirectiveLines(string source)
+    {
+        var builder = new StringBuilder(source.Length);
+        var index = 0;
+        while (index < source.Length)
+        {
+            var newline = source.IndexOf('\n', index);
+            var line = newline < 0 ? source[index..] : source[index..(newline + 1)];
+            index += line.Length;
+            builder.Append(DirectiveOnly(line) ?? line);
+        }
+        return builder.ToString();
+    }
+
+    private static string? DirectiveOnly(string line)
+    {
+        var body = line.TrimEnd('\n').TrimEnd('\r').Trim(' ', '\t');
+        if (body.Length == 0)
+        {
+            return null;
+        }
+        var actions = new StringBuilder();
+        while (body.Length > 0)
+        {
+            if (!body.StartsWith(Left, StringComparison.Ordinal))
+            {
+                return null;
+            }
+            var end = body.IndexOf(Right, Left.Length, StringComparison.Ordinal);
+            if (end < 0 || !IsControlStatement(body[Left.Length..end]))
+            {
+                return null;
+            }
+            actions.Append(body, 0, end + Right.Length);
+            body = body[(end + Right.Length)..].TrimStart(' ', '\t');
+        }
+        return actions.ToString();
+    }
+
+    private static readonly Regex Assignment = new(@"^[A-Za-z_$][\w.]*\s*=(?!=)", RegexOptions.CultureInvariant);
+
+    private static bool IsControlStatement(string inner)
+    {
+        var text = inner.Trim();
+        return text is "end" or "else" or "break" or "continue"
+            || text.StartsWith('#')
+            || Assignment.IsMatch(text)
+            || text.StartsWith("if ", StringComparison.Ordinal)
+            || text.StartsWith("else if ", StringComparison.Ordinal)
+            || text.StartsWith("for ", StringComparison.Ordinal);
+    }
+
+    private static readonly Regex TrailingCommaBrace = new(@",\r?\n}", RegexOptions.CultureInvariant);
+    private static readonly Regex TrailingCommaIndentBrace = new(@",\r?\n  }", RegexOptions.CultureInvariant);
+    private static readonly Regex BlankLineSpaces = new(@"^[\t ]+$", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+    /// <summary>CodegenEngine#prettyCode：去掉 Vue 里多余的逗号与未使用的导入。</summary>
+    internal static string PrettyCode(string content, string vmPath)
+    {
+        if (!vmPath.Contains("vben5", StringComparison.Ordinal) && !vmPath.Contains("vue3_admin_uniapp", StringComparison.Ordinal))
+        {
+            content = TrailingCommaBrace.Replace(content, "\n}");
+            content = TrailingCommaIndentBrace.Replace(content, "\n  }");
+        }
+        if (CodegenNaming.CountOf(content, "dateFormatter") == 1)
+        {
+            content = CodegenNaming.RemoveLineContains(content, "dateFormatter");
+        }
+        if (CodegenNaming.CountOf(content, "this.refs") >= 1)
+        {
+            content = content.Replace("this.refs", "this.$refs", StringComparison.Ordinal);
+        }
+        foreach (var name in new[] { "getIntDictOptions", "getStrDictOptions", "getBoolDictOptions" })
+        {
+            if (CodegenNaming.CountOf(content, name) == 1)
+            {
+                content = content.Replace(name + ", ", "", StringComparison.Ordinal);
+            }
+        }
+        if (CodegenNaming.CountOf(content, "DICT_TYPE.") == 0)
+        {
+            content = CodegenNaming.RemoveLineContains(content, "DICT_TYPE");
+        }
+        if (vmPath.Contains("vue3_admin_uniapp", StringComparison.Ordinal))
+        {
+            content = BlankLineSpaces.Replace(content, "");
+            if (!content.EndsWith('\n'))
+            {
+                content += "\n";
+            }
+        }
+        return content;
+    }
+}
+
+/// <summary>模板上下文，对应 Java CodegenEngine#initBindingMap 用到的变量（单表、子表单独生成）。属性名即模板里的变量名。</summary>
+internal sealed class CodegenContext
+{
+    public required CodegenGenTable Table { get; init; }
+
+    public required IReadOnlyList<CodegenGenColumn> Columns { get; init; }
+
+    public CodegenGenColumn? PrimaryColumn { get; private set; }
+
+    public required string SimpleClassName { get; init; }
+
+    public required string SimpleClassNameUnderlineCase { get; init; }
+
+    public required string ClassNameVar { get; init; }
+
+    public required string SimpleClassNameStrikeCase { get; init; }
+
+    public required string PermissionPrefix { get; init; }
+
+    public required string BaseURL { get; init; }
+
+    public required string DbType { get; init; }
+
+    /// <summary>sql 里的 <c>${table.parentMenuId}</c>：为 null 时 Velocity 原样输出引用文本。</summary>
+    public required string ParentMenuId { get; init; }
+
+    public required IReadOnlyList<CodegenGenFunction> Functions { get; init; }
+
+    /// <summary>CodegenEngine#vue3FilePath：<c>yudao-ui-${sceneEnum.basePackage}-vue3/src/</c>。</summary>
+    public string Vue3Root => Table.Scene == CodegenBuilder.SceneApp ? "yudao-ui-app-vue3/src/" : "yudao-ui-admin-vue3/src/";
+
+    public CodegenCsContext Cs { get; private set; } = null!;
+
+    internal static CodegenContext Create(string dbType, CodegenTableDO table, IReadOnlyList<CodegenColumnDO> columns)
+    {
+        var genColumns = new List<CodegenGenColumn>(columns.Count);
+        foreach (var column in columns)
+        {
+            var c = new CodegenGenColumn(column);
+            // Vue 模板对列表查询、列表展示与表单字段计算 $javaField.substring(0,1)，字段名为空串时 Java 抛
+            // StringIndexOutOfBoundsException（Velocity MethodInvocationException），整次生成失败
+            if (c.JavaField.Length == 0 && (c.ListOperation || c.ListOperationResult || c.CreateOperation || c.UpdateOperation))
+            {
+                throw new InvalidOperationException($"字段 {column.ColumnName} 的 Java 属性名为空，无法生成代码");
+            }
+            genColumns.Add(c);
+        }
+        // 去掉指定前缀，将 TestDictType 转换成 DictType（类名与模块名相同时保留）
+        var simpleClassName = CodegenNaming.EqualsIgnoreCase(table.ClassName, table.ModuleName)
+            ? table.ClassName
+            : CodegenNaming.RemovePrefix(table.ClassName, CodegenNaming.UpperFirst(table.ModuleName));
+        var strikeCase = CodegenNaming.ToSymbolCase(simpleClassName, '-');
+        string[] names = ["查询", "创建", "更新", "删除", "导出"];
+        string[] ops = ["query", "create", "update", "delete", "export"];
+        var ctx = new CodegenContext
+        {
+            Table = new CodegenGenTable(table.TableName, table.ModuleName, table.BusinessName, table.ClassName, table.ClassComment,
+                table.Scene, table.TemplateType),
+            Columns = genColumns,
+            DbType = dbType,
+            ParentMenuId = table.ParentMenuId?.ToString(CultureInfo.InvariantCulture) ?? "${table.parentMenuId}",
+            SimpleClassName = simpleClassName,
+            ClassNameVar = CodegenNaming.LowerFirst(simpleClassName),
+            SimpleClassNameUnderlineCase = CodegenNaming.ToSymbolCase(simpleClassName, '_'),
+            SimpleClassNameStrikeCase = strikeCase,
+            PermissionPrefix = table.ModuleName + ":" + strikeCase,
+            BaseURL = "/" + table.ModuleName + "/" + strikeCase,
+            // sql.vm：importEnable=false 时没有「导入」按钮
+            Functions = [.. names.Select((name, index) => new CodegenGenFunction(name, ops[index], index + 1))],
+        };
+        ctx.PrimaryColumn = genColumns.FirstOrDefault(column => column.PrimaryKey);
+        ctx.Cs = CodegenCsContext.Create(ctx);
+        return ctx;
+    }
+}
+
+internal sealed record CodegenGenTable(string TableName, string ModuleName, string BusinessName, string ClassName, string ClassComment,
+    int Scene, int TemplateType);
+
+internal sealed record CodegenGenFunction(string Name, string Op, int Count);
+
+/// <summary>字段与模板里由 CodegenHelper 计算的派生值。</summary>
+internal sealed class CodegenGenColumn
+{
+    public CodegenGenColumn(CodegenColumnDO column)
+    {
+        ColumnName = column.ColumnName;
+        ColumnComment = column.ColumnComment;
+        JavaType = column.JavaType;
+        JavaField = column.JavaField;
+        DictType = column.DictType ?? "";
+        HtmlType = column.HtmlType;
+        ListOperationCondition = column.ListOperationCondition;
+        PrimaryKey = column.PrimaryKey;
+        Nullable = column.Nullable;
+        CreateOperation = column.CreateOperation;
+        UpdateOperation = column.UpdateOperation;
+        ListOperation = column.ListOperation;
+        ListOperationResult = column.ListOperationResult;
+        // CodegenHelper#isCollection、isLongCollection、getCollectionTsType
+        IsCollection = HtmlType == "checkbox" && JavaType is "String" or "Integer" or "Long";
+        IsLongCollection = IsCollection && JavaType == "Long";
+        IsCollectionFormColumn = IsCollection && (CreateOperation || UpdateOperation);
+        CollectionTsType = JavaType == "String" ? "string[]" : IsLongCollection ? "(number | string)[]" : "number[]";
+        // 模板里计算 $dictMethod 的分支
+        DictMethod = IsLongCollection ? "getStrDictOptions"
+            : JavaType is "Integer" or "Long" or "Byte" or "Short" ? "getIntDictOptions"
+            : JavaType == "String" ? "getStrDictOptions"
+            : JavaType == "Boolean" ? "getBoolDictOptions"
+            : "getDictOptions";
+        DictTypeUpper = CodegenNaming.ToUpper(DictType);
+        JavaTypeLower = CodegenNaming.ToLower(JavaType);
+        OptionalInTs = UpdateOperation && !PrimaryKey && !Nullable;
+    }
+
+    public string ColumnName { get; }
+
+    public string ColumnComment { get; }
+
+    public string JavaType { get; }
+
+    public string JavaField { get; }
+
+    public string DictType { get; }
+
+    public string HtmlType { get; }
+
+    public string ListOperationCondition { get; }
+
+    public bool PrimaryKey { get; }
+
+    public bool Nullable { get; }
+
+    public bool CreateOperation { get; }
+
+    public bool UpdateOperation { get; }
+
+    public bool ListOperation { get; }
+
+    public bool ListOperationResult { get; }
+
+    public bool IsCollection { get; }
+
+    public bool IsLongCollection { get; }
+
+    public bool IsCollectionFormColumn { get; }
+
+    public string CollectionTsType { get; }
+
+    public string DictMethod { get; }
+
+    public string DictTypeUpper { get; }
+
+    public string JavaTypeLower { get; }
+
+    public bool OptionalInTs { get; }
+}

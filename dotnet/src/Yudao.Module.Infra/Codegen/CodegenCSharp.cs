@@ -1,0 +1,469 @@
+using System.Globalization;
+using System.Text;
+
+namespace Yudao.Module.Infra.Codegen;
+
+/// <summary>
+/// 生成 C# 后端代码时的包级信息，代替 Java 的 DO、VO、Mapper、Service、Controller 模板（同 Go <c>engine_go.go</c> 的分工）。
+/// 文件放在 <c>dotnet/src/Yudao.Module.{模块}/{业务}/</c>，命名空间同目录；生成的代码按本仓库的写法：DO 继承
+/// <c>TenantBaseDO</c>（假定表带 BaseDO 审计列与 tenant_id），Service 用 <c>TenantQueryable</c> 按租户读写，删除写删除人。
+/// 类型对应：Long → long；Integer、Short、Byte → int；Boolean → bool（库里 bit）；LocalDateTime、Date、LocalDate → DateTime；
+/// BigDecimal、Double、Float → decimal（请求里按数字原文的字符串接收）；String 与其它类型 → string；多选字段（CodegenHelper#isCollection）
+/// → List（JSON 数组文本，SqlSugar IsJson）。主键一律按 long 生成。所有可选值都可为 null。
+/// </summary>
+internal sealed class CodegenCsContext
+{
+    /// <summary>DO、VO 里固定的成员名，与字段生成的属性重名时该字段不进 C# 文件（同 Go 跳过与固定字段重名的列）。</summary>
+    private static readonly string[] FixedMembers = ["Id", "TenantId", "Creator", "CreateTime", "Updater", "UpdateTime", "Deleted", "Of",
+        "PageNo", "PageSize"];
+
+    public required string Namespace { get; init; }
+
+    /// <summary>以 <c>/</c> 结尾的目录。</summary>
+    public required string Dir { get; init; }
+
+    public required string Class { get; init; }
+
+    public required string ServiceVar { get; init; }
+
+    public required string TableLiteral { get; init; }
+
+    public required string CommentXml { get; init; }
+
+    public required string TableNameXml { get; init; }
+
+    public required string RouteLiteral { get; init; }
+
+    public required bool AdminScene { get; init; }
+
+    public required string PkColumnLiteral { get; init; }
+
+    public required string PkJsonLiteral { get; init; }
+
+    public required string PkCommentXml { get; init; }
+
+    public required string NotExistsMessageLiteral { get; init; }
+
+    public required IReadOnlyList<CodegenCsColumn> ModelColumns { get; init; }
+
+    public required IReadOnlyList<CodegenCsColumn> SaveColumns { get; init; }
+
+    public required IReadOnlyList<CodegenCsColumn> RespColumns { get; init; }
+
+    public required IReadOnlyList<CodegenCsColumn> PageColumns { get; init; }
+
+    public bool HasDecimalSave => SaveColumns.Any(column => column.Kind == "decimal" && !column.IsCollection);
+
+    public bool HasCollectionSave => SaveColumns.Any(column => column.IsCollection);
+
+    public bool HasRawQuery => PageColumns.Any(column => column.QueryRaw);
+
+    public bool HasJsonQuery => PageColumns.Any(column => column.IsCollection);
+
+    public bool HasLikeQuery => PageColumns.Any(column => column.QueryUsesJavaText);
+
+    /// <summary>Service 文件要不要 System.Globalization、System.Text.Json。</summary>
+    public bool NeedsGlobalization => HasDecimalSave || HasJsonQuery;
+
+    public bool NeedsJson => HasCollectionSave || HasJsonQuery;
+
+    /// <summary>页面查询前要先取出的时间范围。</summary>
+    public IEnumerable<CodegenCsColumn> RangeColumns => PageColumns.Where(column => column.QueryRange);
+
+    public required string PermissionCreate { get; init; }
+
+    public required string PermissionUpdate { get; init; }
+
+    public required string PermissionDelete { get; init; }
+
+    public required string PermissionQuery { get; init; }
+
+    internal static CodegenCsContext Create(CodegenContext ctx)
+    {
+        var table = ctx.Table;
+        var module = Identifier(CodegenNaming.UpperFirst(table.ModuleName));
+        var business = Identifier(CodegenNaming.UpperFirst(table.BusinessName));
+        var @class = Identifier(ctx.SimpleClassName);
+        if (module.Length == 0 || business.Length == 0 || @class.Length == 0)
+        {
+            throw new InvalidOperationException("模块名、业务名、类名转换后不是合法的 C# 标识符，无法生成 C# 代码");
+        }
+        var reserved = new HashSet<string>(FixedMembers, StringComparer.Ordinal)
+        {
+            @class + "DO", @class + "SaveReqVO", @class + "PageReqVO", @class + "RespVO",
+        };
+        var primary = ctx.PrimaryColumn;
+        var all = new List<CodegenCsColumn>();
+        foreach (var column in ctx.Columns)
+        {
+            var isPrimary = ReferenceEquals(column, primary);
+            var isBase = CodegenBuilder.BaseDOFields.Contains(column.JavaField);
+            var property = isPrimary ? "Id" : isBase ? CodegenNaming.UpperFirst(column.JavaField) : PropertyName(column.JavaField);
+            all.Add(new CodegenCsColumn(column, property, isPrimary, isBase));
+        }
+        // 模型字段：非主键、非 BaseDO，属性名合法且不与固定成员、已有字段重名
+        var modelColumns = new List<CodegenCsColumn>();
+        var modelNames = new HashSet<string>(reserved, StringComparer.Ordinal);
+        foreach (var column in all.Where(column => !column.Primary && !column.Base))
+        {
+            if (column.Property.Length > 0 && modelNames.Add(column.Property))
+            {
+                modelColumns.Add(column);
+            }
+        }
+        var inModel = modelColumns.ToHashSet();
+        bool Usable(CodegenCsColumn column) => column.Primary || column.Base || inModel.Contains(column);
+        static List<CodegenCsColumn> Distinct(IEnumerable<CodegenCsColumn> columns)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            return [.. columns.Where(column => names.Add(column.Property))];
+        }
+        var pageColumns = Distinct(all.Where(column => column.Source.ListOperation && Usable(column)));
+        for (var i = 0; i < pageColumns.Count; i++)
+        {
+            pageColumns[i].InitQuery(i);
+        }
+        var saveColumns = modelColumns.Where(column => column.Source.CreateOperation || column.Source.UpdateOperation).ToList();
+        for (var i = 0; i < saveColumns.Count; i++)
+        {
+            saveColumns[i].InitSave(i);
+        }
+        var prefix = table.Scene == CodegenBuilder.SceneApp ? "app-api" : "admin-api";
+        return new CodegenCsContext
+        {
+            Namespace = "Yudao.Module." + module + "." + business,
+            Dir = "dotnet/src/Yudao.Module." + module + "/" + business + "/",
+            Class = @class,
+            ServiceVar = CodegenNaming.LowerFirst(@class) + "Service",
+            TableLiteral = CsQuote(table.TableName),
+            CommentXml = CommentXmlOf(table.ClassComment),
+            TableNameXml = CommentXmlOf(table.TableName),
+            RouteLiteral = CsQuote(prefix + ctx.BaseURL),
+            AdminScene = table.Scene != CodegenBuilder.SceneApp,
+            PkColumnLiteral = CsQuote(primary?.ColumnName ?? "id"),
+            PkJsonLiteral = CsQuote(primary?.JavaField ?? "id"),
+            PkCommentXml = CommentXmlOf(primary?.ColumnComment ?? "编号"),
+            NotExistsMessageLiteral = CsQuote(table.ClassComment + "不存在"),
+            ModelColumns = modelColumns,
+            SaveColumns = saveColumns,
+            RespColumns = Distinct(all.Where(column => column.Source.ListOperationResult && Usable(column))),
+            PageColumns = pageColumns,
+            PermissionCreate = CsQuote(ctx.PermissionPrefix + ":create"),
+            PermissionUpdate = CsQuote(ctx.PermissionPrefix + ":update"),
+            PermissionDelete = CsQuote(ctx.PermissionPrefix + ":delete"),
+            PermissionQuery = CsQuote(ctx.PermissionPrefix + ":query"),
+        };
+    }
+
+    /// <summary>
+    /// Java 属性名转 C# 属性名：按 <c>_</c> 切分后各段首字母大写再拼接，以数字开头时加 <c>X</c>；含 ASCII 字母、数字、<c>_</c> 以外的字符时为空串
+    /// （该字段不进 C# 文件，SQL 与 Vue 照 Java 生成）。
+    /// </summary>
+    internal static string PropertyName(string javaField)
+    {
+        if (javaField.Length == 0 || !javaField.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+        {
+            return "";
+        }
+        var name = string.Concat(javaField.Split('_', StringSplitOptions.RemoveEmptyEntries).Select(CodegenNaming.UpperFirst));
+        return name.Length == 0 ? "" : char.IsAsciiDigit(name[0]) ? "X" + name : name;
+    }
+
+    /// <summary>类名、命名空间段：去掉 ASCII 字母与数字以外的字符，以数字开头时加 <c>X</c>（同 Go、PHP 的类名处理）。</summary>
+    internal static string Identifier(string text)
+    {
+        var name = new string([.. text.Where(char.IsAsciiLetterOrDigit)]);
+        return name.Length > 0 && char.IsAsciiDigit(name[0]) ? "X" + name : name;
+    }
+
+    /// <summary>C# 普通字符串字面量（含引号）。</summary>
+    internal static string CsQuote(string text)
+    {
+        var builder = new StringBuilder(text.Length + 2).Append('"');
+        foreach (var c in text)
+        {
+            switch (c)
+            {
+                case '"':
+                    builder.Append("\\\"");
+                    break;
+                case '\\':
+                    builder.Append("\\\\");
+                    break;
+                case '\n':
+                    builder.Append("\\n");
+                    break;
+                case '\r':
+                    builder.Append("\\r");
+                    break;
+                case '\t':
+                    builder.Append("\\t");
+                    break;
+                default:
+                    if (char.IsControl(c) || c is '\u2028' or '\u2029' or '\u0085')
+                    {
+                        builder.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                    }
+                    else
+                    {
+                        builder.Append(c);
+                    }
+                    break;
+            }
+        }
+        return builder.Append('"').ToString();
+    }
+
+    /// <summary>XML 文档注释里的单行文字：换行换成空格，转义 &amp;、&lt;、&gt;。</summary>
+    internal static string CommentXmlOf(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            builder.Append(c switch
+            {
+                '&' => "&amp;",
+                '<' => "&lt;",
+                '>' => "&gt;",
+                _ when char.IsControl(c) || c is '\u2028' or '\u2029' or '\u0085' => " ",
+                _ => c.ToString(),
+            });
+        }
+        return builder.ToString();
+    }
+}
+
+/// <summary>一个字段在 C# 文件里的类型与写法。</summary>
+internal sealed class CodegenCsColumn
+{
+    internal CodegenCsColumn(CodegenGenColumn source, string property, bool primary, bool @base)
+    {
+        Source = source;
+        Property = property;
+        Primary = primary;
+        Base = @base;
+        IsCollection = source.IsCollection && !primary && !@base;
+        Kind = primary ? "long" : KindOf(source.JavaType);
+        JsonLiteral = CodegenCsContext.CsQuote(source.JavaField);
+        ColumnLiteral = CodegenCsContext.CsQuote(source.ColumnName);
+        CommentXml = CodegenCsContext.CommentXmlOf(source.ColumnComment);
+        var element = Kind switch
+        {
+            "long" => "long",
+            "int" => "int",
+            _ => "string",
+        };
+        if (IsCollection)
+        {
+            DoType = "List<" + element + ">?";
+            SaveType = DoType;
+            RespType = DoType;
+        }
+        else if (primary)
+        {
+            DoType = "long";
+            SaveType = "long?";
+            RespType = "long";
+        }
+        else if (@base)
+        {
+            DoType = source.JavaField switch
+            {
+                "createTime" or "updateTime" => "DateTime",
+                "tenantId" => "long",
+                "deleted" => "bool",
+                _ => "string?",
+            };
+            SaveType = DoType;
+            RespType = DoType;
+        }
+        else
+        {
+            DoType = Kind switch
+            {
+                "long" => "long?",
+                "int" => "int?",
+                "bool" => "bool?",
+                "time" => "DateTime?",
+                "decimal" => "decimal?",
+                _ => "string?",
+            };
+            SaveType = Kind == "decimal" ? "string?" : DoType;
+            RespType = DoType;
+        }
+        RespValue = "row." + property;
+        // SaveReqVO：非空且非主键时，字符串与集合 @NotEmpty，其余 @NotNull
+        if (!source.Nullable && !source.PrimaryKey)
+        {
+            var attribute = source.JavaType == "String" || IsCollection ? "NotEmpty" : "NotNull";
+            Validation = "[" + attribute + "(" + CodegenCsContext.CsQuote(source.ColumnComment + "不能为空") + ")]";
+        }
+    }
+
+    public CodegenGenColumn Source { get; }
+
+    public string Property { get; }
+
+    public bool Primary { get; }
+
+    public bool Base { get; }
+
+    public bool IsCollection { get; }
+
+    /// <summary>long、int、bool、time、decimal、string；多选字段是元素的类型。</summary>
+    public string Kind { get; }
+
+    public string JsonLiteral { get; }
+
+    public string ColumnLiteral { get; }
+
+    public string CommentXml { get; }
+
+    public string DoType { get; }
+
+    public string SaveType { get; }
+
+    public string RespType { get; }
+
+    public string RespValue { get; }
+
+    /// <summary>SaveReqVO 上的校验特性，没有时为空串。</summary>
+    public string Validation { get; } = "";
+
+    /// <summary>DO 属性上的 SugarColumn 特性。</summary>
+    public string SugarColumn => "[SugarColumn(ColumnName = " + ColumnLiteral + (IsCollection ? ", IsJson = true" : "")
+        + (DoType.EndsWith('?') ? ", IsNullable = true" : "") + ")]";
+
+    /// <summary>创建时从请求取值的表达式。</summary>
+    public string SaveValue { get; private set; } = "";
+
+    /// <summary>更新时写入非 null 值的语句（缩进 8 个空格，多行）。</summary>
+    public string UpdateStatement { get; private set; } = "";
+
+    public string QueryType { get; private set; } = "";
+
+    /// <summary>查询条件是否写成原生 SQL 片段（查询值的类型与 DO 属性不同，或比较符不适用于该类型）。</summary>
+    public bool QueryRaw { get; private set; }
+
+    public bool QueryRange { get; private set; }
+
+    public bool QueryUsesJavaText { get; private set; }
+
+    /// <summary>分页查询里的 <c>.WhereIF(...)</c>（以换行开头，缩进 16 个空格）。</summary>
+    public string QueryWhere { get; private set; } = "";
+
+    /// <summary>时间范围的两个局部变量名前缀。</summary>
+    public string RangeVar { get; private set; } = "";
+
+    internal static string KindOf(string javaType) => javaType switch
+    {
+        "Long" => "long",
+        "Integer" or "Short" or "Byte" => "int",
+        "Boolean" => "bool",
+        "LocalDateTime" or "Date" or "LocalDate" => "time",
+        "BigDecimal" or "Double" or "Float" => "decimal",
+        _ => "string",
+    };
+
+    internal void InitSave(int index)
+    {
+        var request = "request." + Property;
+        if (IsCollection)
+        {
+            SaveValue = request;
+            // SqlSugar 的 IsJson 只在实体插入时序列化，按列更新时自己写 JSON 文本
+            UpdateStatement = $"        if ({request} is {{ }} value{index})\n        {{\n"
+                + $"            update = update.SetColumns({ColumnLiteral}, JsonSerializer.Serialize(value{index}, JsonOptions));\n        }}";
+            return;
+        }
+        if (Kind == "decimal")
+        {
+            SaveValue = "ParseDecimal(" + request + ")";
+            UpdateStatement = $"        if ({request} is {{ }} value{index})\n        {{\n"
+                + $"            var parsed{index} = decimal.Parse(value{index}, NumberStyles.Float, CultureInfo.InvariantCulture);\n"
+                + $"            update = update.SetColumns(it => it.{Property} == parsed{index});\n        }}";
+            return;
+        }
+        SaveValue = request;
+        UpdateStatement = $"        if ({request} is {{ }} value{index})\n        {{\n"
+            + $"            update = update.SetColumns(it => it.{Property} == value{index});\n        }}";
+    }
+
+    /// <summary>
+    /// 分页查询条件（Java mapper.vm 的 listCondition 宏与 LambdaQueryWrapperX）：集合字段按 JSON 数组包含（!= 为空或不包含）；时间字段
+    /// BETWEEN 按范围；其它字段的 BETWEEN 按相等（同 Go）；LIKE 按字符串；查询值与 DO 属性类型一致且比较符适用时写成表达式，否则写成
+    /// MySQL 的原生 SQL 片段（列名加反引号，值走参数）。
+    /// </summary>
+    internal void InitQuery(int index)
+    {
+        var request = "request." + Property;
+        var param = "p" + index.ToString(CultureInfo.InvariantCulture);
+        var column = "`" + Source.ColumnName.Replace("`", "``", StringComparison.Ordinal) + "`";
+        var condition = Source.ListOperationCondition;
+        if (IsCollection)
+        {
+            QueryType = Kind switch
+            {
+                "long" => "long?",
+                "int" => "int?",
+                _ => "string?",
+            };
+            QueryRaw = true;
+            var present = Kind == "string" ? $"!string.IsNullOrEmpty({request})" : $"{request} is not null";
+            var contains = $"({column} = @{param}_0 OR {column} LIKE @{param}_1 OR {column} LIKE @{param}_2 OR {column} LIKE @{param}_3)";
+            var sql = condition == "!=" ? $"({column} IS NULL OR NOT {contains})" : contains;
+            QueryWhere = $"\n                .WhereIF({present}, {CodegenCsContext.CsQuote(sql)}, JsonArrayContains({CodegenCsContext.CsQuote("@" + param)}, {request}))";
+            return;
+        }
+        if (condition == "BETWEEN" && Kind == "time")
+        {
+            QueryType = "DateTime?[]?";
+            QueryRange = true;
+            RangeVar = CodegenNaming.LowerFirst(Property);
+            QueryWhere = $"\n                .WhereIF({RangeVar}Begin is not null, it => it.{Property} >= {RangeVar}Begin)"
+                + $"\n                .WhereIF({RangeVar}End is not null, it => it.{Property} <= {RangeVar}End)";
+            return;
+        }
+        if (condition == "LIKE")
+        {
+            QueryType = "string?";
+            QueryUsesJavaText = true;
+            if (Kind == "string" && !IsCollection)
+            {
+                QueryWhere = $"\n                .WhereIF(JavaText.HasText({request}), it => it.{Property}!.Contains({request}!))";
+                return;
+            }
+            QueryRaw = true;
+            QueryWhere = $"\n                .WhereIF(JavaText.HasText({request}), {CodegenCsContext.CsQuote($"{column} LIKE CONCAT('%', @{param}, '%')")}, new {{ {param} = {request} }})";
+            return;
+        }
+        var op = condition switch
+        {
+            "!=" => "!=",
+            ">" or ">=" or "<" or "<=" => condition,
+            _ => "==",
+        };
+        QueryType = Kind switch
+        {
+            "long" => "long?",
+            "int" => "int?",
+            "bool" => "bool?",
+            _ => "string?",
+        };
+        var presentCheck = QueryType == "string?" ? $"!string.IsNullOrEmpty({request})" : $"{request} is not null";
+        var typed = Kind is "long" or "int" || (Kind is "string" or "bool" && op is "==" or "!=");
+        if (typed)
+        {
+            QueryWhere = $"\n                .WhereIF({presentCheck}, it => it.{Property} {op} {request})";
+            return;
+        }
+        QueryRaw = true;
+        var sqlOp = op switch
+        {
+            "==" => "=",
+            "!=" => "<>",
+            _ => op,
+        };
+        QueryWhere = $"\n                .WhereIF({presentCheck}, {CodegenCsContext.CsQuote($"{column} {sqlOp} @{param}")}, new {{ {param} = {request} }})";
+    }
+}

@@ -213,3 +213,98 @@ internal sealed class DataSourceConfigDO : BaseDO
     [SugarColumn(IsNullable = true)]
     public string? Password { get; set; }
 }
+
+/// <summary>
+/// 代码生成表定义 infra_codegen_table（Java @TenantIgnore 的 CodegenTableDO：表没有 tenant_id 列）。author 列 NOT NULL 且没有默认值，
+/// 导入时登录用户没有昵称则写库失败（与 Java 相同）。
+/// </summary>
+[SugarTable("infra_codegen_table")]
+internal sealed class CodegenTableDO : BaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public long DataSourceConfigId { get; set; }
+
+    public int Scene { get; set; }
+
+    public string TableName { get; set; } = "";
+
+    public string TableComment { get; set; } = "";
+
+    [SugarColumn(IsNullable = true)]
+    public string? Remark { get; set; }
+
+    public string ModuleName { get; set; } = "";
+
+    public string BusinessName { get; set; } = "";
+
+    public string ClassName { get; set; } = "";
+
+    public string ClassComment { get; set; } = "";
+
+    [SugarColumn(IsNullable = true)]
+    public string? Author { get; set; }
+
+    public int TemplateType { get; set; }
+
+    public int FrontType { get; set; }
+
+    public long? ParentMenuId { get; set; }
+
+    public long? MasterTableId { get; set; }
+
+    public long? SubJoinColumnId { get; set; }
+
+    public bool? SubJoinMany { get; set; }
+
+    public long? TreeParentColumnId { get; set; }
+
+    public long? TreeNameColumnId { get; set; }
+}
+
+/// <summary>
+/// 代码生成字段定义 infra_codegen_column（Java @TenantIgnore 的 CodegenColumnDO：表没有 tenant_id 列）。
+/// </summary>
+[SugarTable("infra_codegen_column")]
+internal sealed class CodegenColumnDO : BaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public long TableId { get; set; }
+
+    public string ColumnName { get; set; } = "";
+
+    public string DataType { get; set; } = "";
+
+    public string ColumnComment { get; set; } = "";
+
+    public bool Nullable { get; set; }
+
+    public bool PrimaryKey { get; set; }
+
+    public int OrdinalPosition { get; set; }
+
+    public string JavaType { get; set; } = "";
+
+    public string JavaField { get; set; } = "";
+
+    [SugarColumn(IsNullable = true)]
+    public string? DictType { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? Example { get; set; }
+
+    public bool CreateOperation { get; set; }
+
+    public bool UpdateOperation { get; set; }
+
+    public bool ListOperation { get; set; }
+
+    public string ListOperationCondition { get; set; } = "";
+
+    public bool ListOperationResult { get; set; }
+
+    public string HtmlType { get; set; } = "";
+}

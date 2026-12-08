@@ -1,0 +1,343 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Xunit;
+using Yudao.Framework.Common;
+using Yudao.Module.Infra.Codegen;
+using Yudao.Module.Infra.Dal;
+using Yudao.Module.Infra.Enums;
+
+namespace Yudao.UnitTests.Codegen;
+
+/// <summary>
+/// 代码生成的 Java 对照：夹具与基准同 Go <c>internal/infra/codegen/testdata</c>（Java 9be291b8 CodegenEngine 对夹具实跑，保留 sql/sql.sql 与
+/// Vue 文件的 SHA-256）；命名、类型映射的期望来自 hutool 5.8.48、MyBatis Plus 3.5.18.1、pgjdbc 42.7.14 的实际结果（与 Go 同一组用例）。
+/// </summary>
+public class CodegenTests
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private sealed record FixtureCase(string Name, string? DbType, CodegenTableDO Table, List<CodegenColumnDO> Columns);
+
+    private sealed record GoldenCase(string Case, bool Error, List<string[]> Files);
+
+    private static (List<FixtureCase> Fixtures, Dictionary<string, GoldenCase> Golden) Load()
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, "Codegen", "testdata");
+        using var fixtures = JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine(dir, "fixtures.json")));
+        using var golden = JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine(dir, "golden.json")));
+        var cases = fixtures.RootElement.GetProperty("cases").Deserialize<List<FixtureCase>>(Json)!;
+        var expected = golden.RootElement.GetProperty("cases").Deserialize<List<GoldenCase>>(Json)!;
+        Assert.Equal(expected.Count, cases.Count);
+        Assert.True(cases.Count >= 50, $"夹具只有 {cases.Count} 个");
+        return (cases, expected.ToDictionary(item => item.Case, StringComparer.Ordinal));
+    }
+
+    private static string DbTypeOf(FixtureCase c) => c.DbType ?? "MYSQL";
+
+    /// <summary>
+    /// sql/sql.sql 与 Vue3 Element Plus 的三个文件与 Java 实跑逐字节一致，Java 报错的夹具同样报错。设置 CODEGEN_DUMP 时把每个夹具生成的全部
+    /// 文件写到该目录下（scripts/codegen-check.sh 用来编译检查生成的 C#）。
+    /// </summary>
+    [Fact]
+    public void ExecuteMatchesJava()
+    {
+        var (fixtures, golden) = Load();
+        var dump = Environment.GetEnvironmentVariable("CODEGEN_DUMP");
+        var failures = new List<string>();
+        var compared = 0;
+        for (var index = 0; index < fixtures.Count; index++)
+        {
+            var c = fixtures[index];
+            var want = golden[c.Name];
+            List<CodegenFile> files;
+            try
+            {
+                files = CodegenEngine.Execute(DbTypeOf(c), c.Table, c.Columns);
+            }
+#pragma warning disable CA1031 // 记下每个夹具的结果后统一断言
+            catch (Exception e) when (want.Error)
+#pragma warning restore CA1031
+            {
+                _ = e;
+                continue;
+            }
+            if (want.Error)
+            {
+                failures.Add($"{c.Name}：Java 报错，.NET 没有报错");
+                continue;
+            }
+            var got = new List<string[]>();
+            foreach (var file in files)
+            {
+                if (!string.IsNullOrEmpty(dump))
+                {
+                    var target = Path.Combine(dump, $"c{index:00}", file.Path);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    System.IO.File.WriteAllText(target, file.Code, new UTF8Encoding(false));
+                }
+                if (file.Path == "sql/sql.sql" || file.Path.StartsWith("yudao-ui-", StringComparison.Ordinal))
+                {
+                    got.Add([file.Path, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(file.Code)))]);
+                }
+            }
+            if (got.Count != want.Files.Count)
+            {
+                failures.Add($"{c.Name}：文件 {string.Join(", ", got.Select(item => item[0]))}，Java {string.Join(", ", want.Files.Select(item => item[0]))}");
+                continue;
+            }
+            for (var i = 0; i < got.Count; i++)
+            {
+                if (!got[i].SequenceEqual(want.Files[i]))
+                {
+                    failures.Add($"{c.Name}：第 {i} 个文件 {string.Join(" ", got[i])}，Java {string.Join(" ", want.Files[i])}");
+                }
+            }
+            compared += got.Count;
+        }
+        Assert.Empty(failures);
+        Assert.True(compared >= 200, $"只对照了 {compared} 个文件");
+    }
+
+    /// <summary>后端文件在前、按 C# 五个文件 + SQL + Vue 的顺序；路径按模块与业务名放在本仓库 dotnet/src 下。</summary>
+    [Fact]
+    public void ExecuteFileLayout()
+    {
+        var (fixtures, _) = Load();
+        var one = fixtures.Single(c => c.Name == "one");
+        var paths = CodegenEngine.Execute("MYSQL", one.Table, one.Columns).Select(file => file.Path).ToList();
+        const string Dir = "dotnet/src/Yudao.Module.Infra/Demo01contact/";
+        Assert.Equal(
+        [
+            Dir + "Demo01ContactDO.cs", Dir + "Demo01ContactDtos.cs", Dir + "Demo01ContactService.cs", Dir + "Demo01ContactController.cs",
+            Dir + "Demo01ContactErrorCodes.cs", "sql/sql.sql",
+        ], paths.Take(6));
+        Assert.Equal(9, paths.Count);
+        Assert.All(paths.Skip(6), path => Assert.StartsWith("yudao-ui-admin-vue3/src/", path, StringComparison.Ordinal));
+    }
+
+    /// <summary>首版之外的前端类型与模板类型返回「功能未实现」。</summary>
+    [Fact]
+    public void UnsupportedTemplates()
+    {
+        var (fixtures, _) = Load();
+        var base0 = fixtures[0];
+        foreach (var (frontType, templateType) in new[] { (10, 1), (30, 1), (40, 1), (20, 2), (20, 10), (20, 11), (20, 12) })
+        {
+            var table = JsonSerializer.Deserialize<CodegenTableDO>(JsonSerializer.Serialize(base0.Table, Json), Json)!;
+            table.FrontType = frontType;
+            table.TemplateType = templateType;
+            var e = Assert.Throws<ServiceException>(() => CodegenEngine.Execute("MYSQL", table, base0.Columns));
+            Assert.Equal(GlobalErrorCodes.NotImplemented.Code, e.Code);
+        }
+    }
+
+    [Fact]
+    public void GobbleDirectiveLines()
+    {
+        const string Source = "a\n  <%if X%>\n  b\n<%end%>  \n  <%# 注释 %>\n <%Y%>\n<%v = 1%><%for z in Z%>\n";
+        const string Want = "a\n<%if X%>  b\n<%end%><%# 注释 %> <%Y%>\n<%v = 1%><%for z in Z%>";
+        Assert.Equal(Want, CodegenEngine.GobbleDirectiveLines(Source));
+        Assert.Equal("{%{a}%}{{x}}{%{b}%}", CodegenEngine.ToScriban("a<%x%>b"));
+        // 紧挨原样块边界的 - 与 ~ 是 Scriban 的空白控制符，改用字符串表达式
+        Assert.Equal("{{\"--\"}}{%{ a}%}{{\"~\"}}{{x}}{{\"-~\"}}", CodegenEngine.ToScriban("-- a~<%x%>-~"));
+    }
+
+    [Fact]
+    public void HutoolNaming()
+    {
+        (string Got, string Want)[] cases =
+        [
+            (CodegenNaming.ToSymbolCase("DictType", '_'), "dict_type"),
+            (CodegenNaming.ToSymbolCase("Demo01Contact", '_'), "demo01_contact"),
+            (CodegenNaming.ToSymbolCase("ABCDef", '_'), "ABC_def"),
+            (CodegenNaming.ToSymbolCase("ABC", '_'), "ABC"),
+            (CodegenNaming.ToSymbolCase("aBC", '-'), "a-BC"),
+            (CodegenNaming.ToSymbolCase("Demo03Student", '-'), "demo03-student"),
+            (CodegenNaming.ToSymbolCase("studentId", '-'), "student-id"),
+            (CodegenNaming.ToCamelCase("dict_type"), "dictType"),
+            (CodegenNaming.ToCamelCase("demo01_contact"), "demo01Contact"),
+            (CodegenNaming.ToCamelCase("Abc"), "Abc"),
+            (CodegenNaming.ToCamelCase("ab__CD_"), "abCd"),
+            (CodegenNaming.SubBefore("system_dict_type", "_"), "system"),
+            (CodegenNaming.SubBefore("dict", "_"), "dict"),
+            (CodegenNaming.SubBefore("_dict", "_"), ""),
+            (CodegenNaming.SubAfter("system_dict_type", "_"), "dict_type"),
+            (CodegenNaming.SubAfter("dict", "_"), ""),
+            (CodegenNaming.RemoveSuffixIgnoreCase("示例联系人表", "表"), "示例联系人"),
+            (CodegenNaming.RemoveSuffixIgnoreCase("Users TABLE", "table"), "Users "),
+            (CodegenNaming.RemovePrefix("SystemDept", "System"), "Dept"),
+            (CodegenNaming.RemovePrefix("Dept", "system"), "Dept"),
+            (CodegenNaming.SanitizeComment("a\"b'c"), "a“b‘c"),
+            (CodegenNaming.RemoveLineContains("a\nxb\nc\n\n", "x"), "a\nc"),
+            (CodegenNaming.RemoveLineContains("\nx\nb", "x"), "\nb"),
+            (CodegenNaming.UnderlineToCamel("create_time"), "createTime"),
+            (CodegenNaming.UnderlineToCamel("USER_ID"), "userId"),
+            (CodegenNaming.UnderlineToCamel("userName"), "userName"),
+            (CodegenNaming.UnderlineToCamel("Id"), "id"),
+            (CodegenNaming.UnderlineToCamel("_a__b_"), "aB"),
+            (CodegenNaming.UnderlineToCamel("c_int_unsigned"), "cIntUnsigned"),
+            (CodegenNaming.UnderlineToCamel("Mixed_Case"), "mixedCase"),
+        ];
+        Assert.Empty(cases.Select((c, i) => (c, i)).Where(item => item.c.Got != item.c.Want)
+            .Select(item => $"{item.i}：{item.c.Got}，期望 {item.c.Want}"));
+    }
+
+    [Fact]
+    public void Types()
+    {
+        foreach (var (jdbc, length, scale, want) in new[]
+                 {
+                     ("DECIMAL", 10L, 2L, "BigDecimal"), ("DECIMAL", 10L, 0L, "Long"), ("DECIMAL", 5L, 0L, "Integer"),
+                     ("DECIMAL", 4L, 0L, "Short"), ("DECIMAL", 19L, 0L, "BigDecimal"), ("BIT", 8L, 0L, "byte[]"), ("BIT", 1L, 0L, "Boolean"),
+                     ("OTHER", 0L, 0L, "Object"), ("TIMESTAMP", 0L, 0L, "LocalDateTime"), ("LONGVARCHAR", 0L, 0L, "String"),
+                     ("NUMERIC", 0L, 0L, "Short"), ("DISTINCT", 20L, 0L, "Object"),
+                 })
+        {
+            Assert.Equal(want, CodegenMetaReader.JavaTypeOf(jdbc, length, scale));
+        }
+        Assert.Equal("BIT", CodegenMetaReader.MySqlJdbcType("tinyint", "tinyint(1)"));
+        Assert.Equal("TINYINT", CodegenMetaReader.MySqlJdbcType("tinyint", "tinyint"));
+        Assert.Equal("", CodegenMetaReader.FormatComment("  "));
+        Assert.Equal("a\tb", CodegenMetaReader.FormatComment("a\r\nb"));
+        Assert.Equal("", CodegenMetaReader.FormatComment("　"));
+        Assert.Equal("", CodegenMetaReader.FormatComment(null));
+    }
+
+    [Fact]
+    public void PostgresTypes()
+    {
+        foreach (var (typeName, typtype, category, want) in new[]
+                 {
+                     ("int8", "b", "N", "BIGINT"), ("oid", "b", "N", "BIGINT"), ("bool", "b", "B", "BIT"), ("text", "b", "S", "VARCHAR"),
+                     ("timestamptz", "b", "D", "TIMESTAMP"), ("timetz", "b", "D", "TIME"), ("bytea", "b", "U", "BINARY"),
+                     ("money", "b", "N", "DOUBLE"), ("xml", "b", "U", "SQLXML"), ("jsonb", "b", "U", "OTHER"), ("varbit", "b", "V", "OTHER"),
+                     ("_int4", "b", "A", "ARRAY"), ("mood", "e", "E", "VARCHAR"), ("my_domain", "d", "S", "DISTINCT"),
+                     ("my_row", "c", "C", "STRUCT"), ("char", "b", "Z", "CHAR"), ("refcursor", "b", "U", "OTHER"), ("point", "b", "G", "OTHER"),
+                 })
+        {
+            Assert.Equal(want, CodegenMetaReader.PostgresJdbcType(typeName, typtype, category));
+        }
+        foreach (var (typeName, typmod, length, scale) in new[]
+                 {
+                     ("bool", -1L, 1L, 0L), ("bit", 8L, 8L, 0L), ("numeric", (10L << 16 | 2) + 4, 10L, 2L), ("numeric", -1L, 0L, 0L),
+                     ("int4", -1L, 0L, 0L),
+                 })
+        {
+            Assert.Equal((length, scale), CodegenMetaReader.PostgresLength(typeName, typmod));
+        }
+    }
+
+    [Fact]
+    public void DbTypeOfUrl()
+    {
+        var cases = new Dictionary<string, string>
+        {
+            ["jdbc:mysql://h/db"] = "MYSQL",
+            ["JDBC:MYSQL://H/DB"] = "MYSQL",
+            ["jdbc:mariadb://h"] = "MARIADB",
+            ["jdbc:oracle:thin:@h"] = "ORACLE",
+            ["jdbc:sqlserver2012://h"] = "OTHER",
+            ["jdbc:sqlserver://h"] = "SQL_SERVER",
+            ["jdbc:jtds:sqlserver://h"] = "SQL_SERVER2005",
+            ["jdbc:postgresql://h/db"] = "POSTGRE_SQL",
+            ["jdbc:dm8://h"] = "DM",
+            ["jdbc:kingbase8://h"] = "KINGBASE_ES",
+            ["jdbc:oscar://h"] = "OSCAR",
+            ["jdbc:oceanbase://h"] = "OCEAN_BASE",
+            ["jdbc:h2:mem:x"] = "H2",
+            ["jdbc:highgo://h"] = "POSTGRE_SQL",
+            ["jdbc:opengauss://h"] = "POSTGRE_SQL",
+            ["jdbc:gaussdb://h"] = "POSTGRE_SQL",
+            ["jdbc:greenplum://h"] = "OTHER",
+        };
+        foreach (var (url, want) in cases)
+        {
+            Assert.Equal(want, CodegenMetaReader.DbTypeOfUrl(url));
+        }
+    }
+
+    [Fact]
+    public void TableNameMatches()
+    {
+        var exclude = CodegenMetaReader.ExcludeTables;
+        foreach (var (pattern, table, want) in new[]
+                 {
+                     (exclude[0], "act_x", true), (exclude[0], "QRTZ_X", true), (exclude[0], "act_", false), (exclude[1], "hs_x", true),
+                     (exclude[2], "a$b", true), (exclude[2], "a$", true), (exclude[2], "$a", false), ("probe_types", "PROBE_TYPES", true),
+                     ("probe.types", "probe_types", true), ("probe", "probe_types", false),
+                 })
+        {
+            Assert.True(want == CodegenMetaReader.TableNameMatches(pattern, table), $"{pattern} / {table}");
+        }
+    }
+
+    [Fact]
+    public void Builder()
+    {
+        var table = CodegenBuilder.BuildTable(new DbTableInfo("yudao_demo01_contact", "示例\"联系人\"表", true, []));
+        Assert.Equal(("yudao", "demo01contact", "Demo01Contact", "示例“联系人“", "示例\"联系人\"表", CodegenBuilder.TemplateOne),
+            (table.ModuleName, table.BusinessName, table.ClassName, table.ClassComment, table.TableComment, table.TemplateType));
+        table = CodegenBuilder.BuildTable(new DbTableInfo("single", "", false, []));
+        Assert.Equal(("single", "", ""), (table.ModuleName, table.BusinessName, table.ClassName));
+
+        static DbField Field(string name, string property, string javaType, bool key) =>
+            new(name, "VARCHAR", javaType, property, true, key, "说明\"引号'");
+        var columns = CodegenBuilder.BuildColumns(7,
+        [
+            Field("id", "id", "Long", true), Field("user_name", "userName", "String", false), Field("status", "status", "Byte", false),
+            Field("create_time", "createTime", "LocalDateTime", false), Field("updater", "updater", "String", false),
+            Field("is_ok", "isOk", "Boolean", false), Field("avatar_url", "avatarUrl", "String", false),
+            Field("birth_date", "birthDate", "LocalDate", false),
+        ]);
+        (bool, bool, bool, bool) Ops(int i) =>
+            (columns[i].CreateOperation, columns[i].UpdateOperation, columns[i].ListOperation, columns[i].ListOperationResult);
+        Assert.Equal(1, columns[0].OrdinalPosition);
+        Assert.Equal((false, true, false, true), Ops(0));
+        Assert.Equal("input", columns[0].HtmlType);
+        var id = int.Parse(columns[0].Example!, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(id, 1, 32766);
+        Assert.Equal((true, true, true, true), Ops(1));
+        Assert.Equal("LIKE", columns[1].ListOperationCondition);
+        Assert.Equal(("Integer", "radio"), (columns[2].JavaType, columns[2].HtmlType));
+        Assert.Equal((false, false, true, true), Ops(3));
+        Assert.Equal(("BETWEEN", "datetime"), (columns[3].ListOperationCondition, columns[3].HtmlType));
+        Assert.Equal((false, false, false, false), Ops(4));
+        Assert.Equal("radio", columns[5].HtmlType);
+        Assert.Equal("https://www.iocoder.cn", columns[6].Example);
+        Assert.Equal(("datetime", "BETWEEN", 8, "说明“引号‘", 7L),
+            (columns[7].HtmlType, columns[7].ListOperationCondition, columns[7].OrdinalPosition, columns[7].ColumnComment, columns[7].TableId));
+    }
+
+    /// <summary>主子表命名检查：子表规范化类名重复（013）、MASTER_NORMAL 时子表属性名与主表字段重复（014），MASTER_ERP 不检查属性名。</summary>
+    [Fact]
+    public void MasterSymbols()
+    {
+        var master = new CodegenTableDO { Id = 1, ModuleName = "erp", ClassName = "ErpOrder", TemplateType = CodegenBuilder.TemplateMasterNormal };
+        var columns = new List<CodegenColumnDO> { new() { JavaField = "item" } };
+        CodegenTableDO Sub(long id, string className, bool many) =>
+            new() { Id = id, ModuleName = "erp", ClassName = className, SubJoinMany = many, TemplateType = CodegenBuilder.TemplateSub };
+
+        CodegenService.ValidateMasterSymbols(master, columns, [Sub(2, "ErpItems", false)]);
+        var e = Assert.Throws<ServiceException>(() => CodegenService.ValidateMasterSymbols(master, columns, [Sub(2, "ErpOrder", false)]));
+        Assert.Equal(ErrorCodeConstants.CodegenMasterTableNameDuplicate.Code, e.Code);
+        Assert.Contains("Order", e.Message, StringComparison.Ordinal);
+        e = Assert.Throws<ServiceException>(() => CodegenService.ValidateMasterSymbols(master, columns, [Sub(2, "ErpItem", false)]));
+        Assert.Equal(ErrorCodeConstants.CodegenMasterTableFieldDuplicate.Code, e.Code);
+        CodegenService.ValidateMasterSymbols(master, columns, [Sub(2, "ErpItem", true)]);
+        master.TemplateType = CodegenBuilder.TemplateMasterErp;
+        CodegenService.ValidateMasterSymbols(master, columns, [Sub(2, "ErpItem", false)]);
+    }
+
+    /// <summary>下载的 ZIP：按生成顺序的文件项（DEFLATE），没有目录项。</summary>
+    [Fact]
+    public void ZipEntries()
+    {
+        var bytes = CodegenService.Zip([new CodegenFile("a/b.cs", "类 A"), new CodegenFile("sql/sql.sql", "")], new DateTime(2026, 12, 8, 10, 0, 0));
+        using var archive = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+        Assert.Equal(["a/b.cs", "sql/sql.sql"], archive.Entries.Select(entry => entry.FullName));
+        using var reader = new StreamReader(archive.Entries[0].Open(), Encoding.UTF8);
+        Assert.Equal("类 A", reader.ReadToEnd());
+    }
+}

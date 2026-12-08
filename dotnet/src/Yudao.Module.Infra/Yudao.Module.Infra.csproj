@@ -15,6 +15,8 @@
   <ItemGroup>
     <!-- 数据源配置的连接校验：jdbc:postgresql:// 地址（jdbc:mysql:// 用 Framework 引入的 MySqlConnector） -->
     <PackageReference Include="Npgsql" />
+    <!-- 代码生成：Codegen/Templates 下的模板 -->
+    <PackageReference Include="Scriban" />
   </ItemGroup>
 
   <ItemGroup>
@@ -31,6 +33,11 @@
   <ItemGroup>
     <!-- 文件类型识别：Apache Tika 3.3.1 tika-core 的 tika-mimetypes.xml，原样内嵌（见 File/FileType/NOTICE） -->
     <EmbeddedResource Include="File\FileType\tika-mimetypes.xml" LogicalName="Yudao.Module.Infra.File.FileType.tika-mimetypes.xml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 代码生成的模板（第 9 节「代码生成」），按文件名取用 -->
+    <EmbeddedResource Include="Codegen\Templates\*.tpl" LogicalName="Yudao.Module.Infra.Codegen.Templates.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>
