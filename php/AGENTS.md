@@ -8,7 +8,7 @@
   - 实跑：单测 `unit` 套件；真库集成 `integration` 套件（本轮专用 MySQL 8.4、Redis 7.4）；HTTP E2E 经 nginx → 三个 FPM 容器（三种验证码各一）与网关容器，跑 `e2e/go` 的租户、登录、验证码、WebSocket、SSE 共用用例与 `e2e/php` 的路由加固、推送网关用例，SSE 关闭、开启各一轮。数量与命令见第 11 节，逐轮证据在 `output/family-six-languages.2tS6Q9/php-*`。
   - 推送已覆盖：真实 FPM → Channel → 网关 → nginx → 客户端；握手各分支、令牌参数与请求头、刷新令牌、两租户隔离、单发与群发、clientId 顶替（WS 4001、SSE REPLACED）、SSE 关闭接口、心跳、登出后 WS 4401 与 SSE TOKEN_INVALID。
   - 推送没有覆盖：Channel 不可用时 FPM 的发布失败路径、网关停机时的 SHUTDOWN、SSE 30 分钟上限、发送缓冲满时断开、禁用用户（复核只查令牌）、数据库或 Redis 故障时保留连接、多 Worker 与多实例、业务写入后的提交后推送（通知公告的推送是单独的接口，不随写入发生，目前没有这类用例）。
-  - 没有跑：PostgreSQL、Vue3 浏览器、`e2e/go` 中 PHP 尚未实现的模块的用例（定时任务、地区与 IP、邮件、短信、社交登录、代码生成）、`YUDAO_CAPTCHA_ENABLE=false` 一轮。
+  - 没有跑：PostgreSQL、Vue3 浏览器、`e2e/go` 中 PHP 尚未实现的模块的用例（定时任务、地区与 IP、邮件、短信、社交登录）、`YUDAO_CAPTCHA_ENABLE=false` 一轮。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 PHP 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 2（ThinkPHP 按模块，HTTP、定时和推送网关分进程）。架构参考 CRMEB v8.0（同一版本线和进程布局），Niushop V6 交叉参考，两者都只核对过依赖锁和目录，没有运行。
 - Workerman Channel 推送样板：2026-12-05 用独立样板连续两轮通过，各 26/26。样板不在 `php/` 下，没有芋道业务，也没有对照 Java 契约。
   - 环境：PHP 8.4 FPM、ThinkPHP 8.1、ThinkORM 4、Workerman 4.2 与 Channel 1.2、MySQL 8.4、Nginx 同源代理。`/admin-api/` 进 FPM，`/infra/ws`、`/infra/sse/` 分别进 WS、SSE 两个 Worker，Channel 只在内部网络监听。
@@ -160,6 +160,8 @@ php/
   - `JavaApiRoutes.php` 由 `php think yudao:apilog-routes <Java 根目录>` 从 Java 控制器生成（同 Go `gen_routes.go`），Java 基线变化时重新生成，不手改。开关 `YUDAO_ACCESS_LOG_ENABLE`（默认 true，错误日志没有开关）。
 - **地区与 IP**：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`。官方 PHP binding 能否读 v2 文件没有核对，先用 Java 生成的样本回归，再决定用 binding 还是自己写读取。部门子树每次查库。
 - **代码生成**（P2）：用原生 PHP 模板加输出缓冲，备选 Twig 或 Blade。先迁一套前端模板和 PHP 后端模板，生成物通过检查后再开放。
+  - 已实现（阶段 16）：`app/infra/codegen/`。模板是 `templates/{sql,vue3,php}/*.tpl`（扩展名不是 `.php`，代码检查工具不扫），`CodegenEngine` 在静态闭包里 `include` 加输出缓冲渲染，变量只有 `$ctx`（`engine/GenContext`，对应 Java Velocity 上下文的派生值；PHP 后端用的派生值在 `engine/PhpContext`、`engine/PhpColumn`），模板里的警告转成异常。换行约定：只有指令的行顶格写（PHP 吞掉 `?>` 后的换行），以输出标签结尾的行补 `<?= "\n" ?>`，PHP 模板第一行写 `<?= "<?php\n" ?>`。生成的 PHP 先经 `token_get_all(TOKEN_PARSE)` 检查语法，不通过按系统异常。
+  - 检查：单测 `CodegenEngineTest` 对 56 组 Java 实跑夹具（`tests/fixtures/infra/codegen/`，同 Go testdata）断言 SQL、Vue、TS 与 Java 逐字节一致（摘要对照）；生成的 PHP 由 `php/bin/dev composer codegen-check`（`tests/tools/codegen-check.php`）把 55 组的 440 个文件写到 `var/codegen-check/gen/`，再跑 PHPStan level 8 与 php-cs-fixer。这一步不在 `composer check` 里，改模板或 `engine/` 后要另跑。E2E `e2e/php/test_php_codegen.py` 断言 PHP 后端文件的路径与开头，其余同共用用例。
 
 ## 10. 测试
 
@@ -179,6 +181,7 @@ docker --context desktop-linux build -f php/docker/php.Dockerfile -t yudao-famil
 php/bin/dev composer install
 php/bin/dev composer check     # 依次：validate --strict、php-cs-fixer check（PER-CS 2.0）、
                                # phpstan（level 8）、deptrac（第 3 节的依赖方向）、phpunit --testsuite unit
+php/bin/dev composer codegen-check   # 代码生成的 PHP 生成物：落盘后跑 phpstan（level 8）与 php-cs-fixer（第 9 节）
 ```
 
 真库集成与 HTTP E2E 用 `e2e/php/run.sh`，每轮新建专用网络、MySQL、Redis（随机库名、账号、密码，不映射端口），nginx 只绑 `127.0.0.1` 的随机端口：
@@ -251,6 +254,7 @@ System / Infra 第一组（部门、岗位、字典、菜单、角色与授权�
 - Redis 监控（阶段 13）：`/infra/redis/get-monitor-info` 用 phpredis `rawCommand('INFO')` 取原文，按 `infra/redis/JavaProperties`（移植 Go `javaprops`：Properties#load 与 ConcurrentHashMap(8) 的遍历顺序）解析，info 的键顺序与 Java 相同（对照 JDK 17 探针，`tests/fixtures/infra/redis/javaprops/`）；commandStats 照 RedisConvert#build，calls、usec 解析失败按系统异常。与 Java 一致，没有记录的差异。
 - OAuth2 客户端与令牌管理（阶段 14）：`/system/oauth2-client/*`、`/system/oauth2-token/*`。客户端不缓存（Java `@Cacheable oauth_client`，增删改清空整个缓存），每次查库；同一 client_id 有多行未删除时查重取第一行（Java `selectOne` 按系统异常，同 Go）。六个列表列按 JacksonTypeHandler 读写（与站内信参数名列共用 `NotifyJson`：null 成员写 `null`，读库时数字、布尔成员取原文）；更新只写非 null 字段。`additionalInformation` 照 hutool `JSONUtil.isTypeJSON` 只看去空白后的首尾字符。令牌分页只列请求租户内未过期的访问令牌；删除、批量删除逐个走登出（不属于请求租户或不存在时什么都不做），登录日志类型 202，不更新最后登录信息，前面的删除不因后面的失败回滚（同 Java，没有事务）。
 - 数据源配置（阶段 15）：`/infra/data-source-config/*`。密码按 EncryptTypeHandler（hutool AES/ECB/PKCS5Padding，标准 Base64）加密存储，读取按 hutool 先认十六进制、否则宽松 Base64 解码（`framework/db/Encryptor`，对照 Go 转写的 hutool 实跑值）；密钥 `YUDAO_ENCRYPTOR_PASSWORD`（默认同 Java，只能 16、24、32 字节，启动时检查）。编号 0 的主库由 `YUDAO_DATABASE_URL` 转成 `jdbc:mysql://主机[:端口]/库名`（只保留 charset 等白名单参数，不含密码；不是 mysql:// 时列表不含主库，同 Go）。连接校验照 Go 只支持 `jdbc:mysql://`、`jdbc:postgresql://`（PDO），主机、库名含 `;` 或 NUL 时按连不上处理（避免拼进 PDO DSN 的其它参数）；MySQL 的 sslMode PREFERRED 按明文连接（Connector/J 先试 TLS，服务端强制 TLS 时 Java 能连上、这里连不上），REQUIRED、VERIFY_* 走 TLS 未经 E2E 验证；连接与读写各限 5 秒。E2E：共用用例按宿主机地址 127.0.0.1:映射端口写库地址，FPM 在容器里连不到，由 `e2e/php/test_php_datasource.py` 换成网络里的 MySQL 容器名:3306 原样执行（`run_tests.py` 排除项列出原因）。
+- 代码生成（阶段 16）：`/infra/codegen/*` 的 11 个接口。表定义管理的差异与 Go 第 13 节「代码生成（表定义管理）」相同：表结构只读 MySQL 的 `information_schema`（选中 PostgreSQL 数据源时系统异常）；导入先在事务外读完全部表结构，再在一个事务里写本库；`tableNames` 的 null 成员按系统异常；修改请求按文档顺序绑定 `table`、`columns`，报第一个类型错误（同 Jackson，与 Go 的先 `table` 后 `columns` 不同），`columns` 的 null 成员按系统异常。预览与下载只支持前端 Vue3 Element Plus（20）与模板 ONE（1）、SUB（15），其它组合在各项校验之后返回 501；SQL、Vue、TS 与 Java 逐字节一致（56 组夹具），ZIP 的压缩字节与时间戳不同（自写 ZIP：raw deflate、UTF-8 文件名标志，没有目录项）。后端生成本仓库风格的 PHP 而不是 Java：`php/app/{模块}/{业务}/` 下 DO、SaveReqVO、PageReqVO、Repository、Service、Controller、Routes、ErrorCode 8 个文件（类名以数字开头时加 `X` 前缀），Java 的 `yudao.codegen` 配置按其 `application.yaml` 固定（批量删除开、导入与单元测试关），不生成导出 Excel。生成的类型：Long、Integer、Short、Byte 为 int，Boolean 为 bool（库里 bit），日期时间为 `DateTimeImmutable`，BigDecimal、Double、Float 为数字文本（响应原样输出数字），集合为 JSON 数组（多选的查询条件用 MySQL `JSON_CONTAINS`）；非日期字段的 BETWEEN 条件按等于。字段的 Java 属性名为空时生成按系统异常；属性名不是合法 PHP 标识符或与已有属性重名的字段不进 PHP 后端文件（SQL、Vue 照 Java 生成）。生成的代码假定表带 BaseDO 的审计列与 `tenant_id`（同 Go）。生成的路由与错误码要手工并入 `route/app.php` 与模块的 `ErrorCode`。
 - 文件配置（阶段 9 接入管理接口）：请求 `config`（`Map<String, Object>`）按 hutool `JSONUtil.toBean` 的规则转成 storage 对应的配置类，库里的 `config` 按 `@class`（不认识时取最后一个 `.` 之后的类名兼容老包路径）解析，转换期望来自 Java 实跑探针（`php/tests/fixtures/infra/file/`，同 Go testdata）。修改时照 Java 用库里原有的 storage 解析、写入请求的 storage；库里 `config` 为空串或只含 `Character.isWhitespace` 字符时照 MyBatis-Plus 3.5.18.1 `AbstractJsonTypeHandler`（`StringUtils.isBlank(json) ? null : parse(json)`）读成 null，该行照常可查、可改、可删，响应的 `config` 为 null；非空白而解析不了的库里配置（含不换行空格这类不算 `isWhitespace` 的字符）让读到该行的查询、修改、删除都按系统异常。配置类校验多条违规时按字段声明顺序取第一条。字符串字段收到对象、数组时写紧凑 JSON，数字照原值写（同 Go；Java 经 Jackson 写出再由 hutool 读入，嵌套小数的写法未实跑对照）。一致性收紧同 Go：切换主配置、删除、批量删除在 READ COMMITTED 事务里先按编号锁住全部未删除的配置行，再在锁内判断存在与主配置，三者串行、始终恰好一条主配置（Java 在事务外判断，并发时可能没有主配置或删掉主配置）；批量删除只对请求编号里已锁住的行判定与删除，锁之后才提交的行（例如按请求编号显式新建的配置）不受这次批删影响，不存在的编号照 Java 忽略、含主配置照 Java 整批拒绝；不缓存文件客户端（Java Guava 缓存 10 秒刷新）。
 
 System / Infra 第一组里与 Java 同源的边界（行为与 Java 相同，不是 PHP 的增强，不据此声称更强的保证）：

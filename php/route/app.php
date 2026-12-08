@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 use app\framework\web\Access;
 use app\framework\web\RouteTable;
+use app\infra\codegen\CodegenController;
 use app\infra\config\ConfigController;
 use app\infra\datasource\DataSourceConfigController;
 use app\infra\file\FileConfigController;
@@ -215,6 +216,19 @@ $admin->delete('/infra/config/delete-list', [ConfigController::class, 'deleteCon
 $admin->get('/infra/config/get', [ConfigController::class, 'getConfig'], Access::permission('infra:config:query'));
 $admin->get('/infra/config/get-value-by-key', [ConfigController::class, 'getConfigKey'], Access::authenticated());
 $admin->get('/infra/config/page', [ConfigController::class, 'getConfigPage'], Access::permission('infra:config:query'));
+
+// infra/codegen：CodegenController（代码生成的表 @TenantIgnore，请求仍按普通接口校验租户）
+$admin->get('/infra/codegen/db/table/list', [CodegenController::class, 'getDatabaseTableList'], Access::permission('infra:codegen:query'));
+$admin->get('/infra/codegen/table/list', [CodegenController::class, 'getCodegenTableList'], Access::permission('infra:codegen:query'));
+$admin->get('/infra/codegen/table/page', [CodegenController::class, 'getCodegenTablePage'], Access::permission('infra:codegen:query'));
+$admin->get('/infra/codegen/detail', [CodegenController::class, 'getCodegenDetail'], Access::permission('infra:codegen:query'));
+$admin->post('/infra/codegen/create-list', [CodegenController::class, 'createCodegenList'], Access::permission('infra:codegen:create'));
+$admin->put('/infra/codegen/update', [CodegenController::class, 'updateCodegen'], Access::permission('infra:codegen:update'));
+$admin->put('/infra/codegen/sync-from-db', [CodegenController::class, 'syncCodegenFromDB'], Access::permission('infra:codegen:update'));
+$admin->delete('/infra/codegen/delete', [CodegenController::class, 'deleteCodegen'], Access::permission('infra:codegen:delete'));
+$admin->delete('/infra/codegen/delete-list', [CodegenController::class, 'deleteCodegenList'], Access::permission('infra:codegen:delete'));
+$admin->get('/infra/codegen/preview', [CodegenController::class, 'previewCodegen'], Access::permission('infra:codegen:preview'));
+$admin->get('/infra/codegen/download', [CodegenController::class, 'downloadCodegen'], Access::permission('infra:codegen:download'));
 
 // infra/data-source-config：DataSourceConfigController（配置 @TenantIgnore 表，请求仍按普通接口校验租户）
 $admin->post('/infra/data-source-config/create', [DataSourceConfigController::class, 'createDataSourceConfig'], Access::permission('infra:data-source-config:create'));

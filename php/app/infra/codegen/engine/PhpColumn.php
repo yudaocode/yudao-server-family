@@ -1,0 +1,221 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\infra\codegen\engine;
+
+/**
+ * PHP 后端模板里一个字段的写法（代替 Java 的 DO、VO、Mapper 模板；同 Go `engine_go.go` 的 goColumn）。类型对应：
+ *
+ * Long、Integer、Short、Byte → int；Boolean → bool（库里 bit(1)）；LocalDateTime、Date、LocalDate → DateTimeImmutable
+ * （响应为毫秒时间戳）；BigDecimal、Double、Float → 数字原文（库里读成文本，响应按 RawJson 原样输出数字）；String 与
+ * 其它类型 → string；多选字段（CodegenHelper#isCollection）→ 列表，库里是 JSON 数组文本。主键一律按 Long（int）。
+ *
+ * 各属性是生成代码的片段：字面量已转义，注释已去掉换行与会结束注释或 PHP 代码块的写法。
+ */
+final readonly class PhpColumn
+{
+    public const string ROLE_PRIMARY = 'primary';
+    public const string ROLE_BASE = 'base';
+    public const string ROLE_MODEL = 'model';
+
+    public function __construct(
+        public string $prop,
+        public string $columnLiteral,
+        public string $keyLiteral,
+        public string $comment,
+        public string $lineComment,
+        public string $kind,
+        public bool $collection,
+        public string $type,
+        public string $docType,
+        public string $jsonType,
+        public string $rule,
+        public string $bind,
+        public string $fromRow,
+        public string $toRow,
+        public string $respValue,
+        public string $queryType,
+        public string $queryDocType,
+        public string $queryBind,
+        public string $condition,
+    ) {}
+
+    public static function of(GenColumn $column, string $prop, string $role): self
+    {
+        $kind = self::kindOf($column->javaType);
+        if ($role === self::ROLE_BASE) {
+            $kind = match ($column->javaField) {
+                'createTime', 'updateTime' => 'time',
+                'tenantId' => 'long',
+                'deleted' => 'bool',
+                default => 'string',
+            };
+        }
+        $collection = $role === self::ROLE_MODEL && $column->isCollection;
+        $columnLiteral = self::literal($column->columnName);
+        $row = '$row[' . $columnLiteral . ']';
+        $req = '$req->' . $prop;
+        $own = '$this->' . $prop;
+        $message = self::literal($column->columnComment . '不能为空');
+
+        if ($collection) {
+            $docType = $kind === 'string' ? 'list<string|null>|null' : 'list<int>|null';
+            $type = '?array';
+            $jsonType = $kind === 'string' ? 'strings' : 'longs';
+            $bind = $kind === 'string'
+                ? '$data[' . self::literal($column->javaField) . ']'
+                : '$data[' . self::literal($column->javaField) . '] instanceof LongList ? $data[' . self::literal($column->javaField) . ']->values : null';
+            $fromRow = 'self::decodeList(' . $row . ')';
+            $toRow = $req . ' === null ? null : json_encode(' . $req . ', JSON_THROW_ON_ERROR)';
+            $respValue = $own;
+        } else {
+            $docType = '';
+            $type = match ($kind) {
+                'long', 'int' => '?int',
+                'bool' => '?bool',
+                'time' => '?\DateTimeImmutable',
+                default => '?string',
+            };
+            $jsonType = match ($kind) {
+                'long' => 'long',
+                'int' => 'int',
+                'bool' => 'bool',
+                'time' => 'datetime',
+                default => 'string',
+            };
+            $bind = '$data[' . self::literal($column->javaField) . ']';
+            $fromRow = match ($kind) {
+                'long', 'int' => $row . ' === null ? null : (int) ' . $row,
+                'bool' => $row . ' === null ? null : Db::bit(' . $row . ')',
+                'time' => 'Db::parseTime(' . $row . ' === null ? null : (string) ' . $row . ', $zone)',
+                default => $row . ' === null ? null : (string) ' . $row,
+            };
+            $toRow = match ($kind) {
+                'bool' => $req . ' === null ? null : (int) ' . $req,
+                'time' => $req . ' === null ? null : Db::formatTime(' . $req . ')',
+                default => $req,
+            };
+            $respValue = $kind === 'decimal' ? $own . ' === null ? null : new RawJson(' . $own . ')' : $own;
+        }
+        if ($role === self::ROLE_BASE) {
+            $respValue = $column->javaField === 'deleted' ? 'false' : '$this->' . $column->javaField;
+        }
+
+        $rule = '';
+        if ($role === self::ROLE_MODEL && !$column->nullable && !$column->primaryKey) {
+            $rule = match (true) {
+                $collection && $kind === 'string' => 'static fn(mixed $value): bool|string => $value === null || $value === [] ? ' . $message . ' : true',
+                $collection => 'static fn(mixed $value): bool|string => $value === null || $value === [] '
+                    . '|| ($value instanceof LongList && $value->values === [] && !$value->hasNull()) ? ' . $message . ' : true',
+                $kind === 'string' => 'Validation::notEmpty(' . $message . ')',
+                default => 'Validation::notNull(' . $message . ')',
+            };
+        }
+
+        [$queryType, $queryDocType, $queryBind, $condition] = self::query($column, $kind, $collection, $prop, $columnLiteral);
+
+        return new self(
+            $prop,
+            $columnLiteral,
+            self::literal($column->javaField),
+            self::comment($column->columnComment),
+            self::comment($column->columnComment) === '' ? '' : ' // ' . self::comment($column->columnComment),
+            $kind,
+            $collection,
+            $type,
+            $docType,
+            $jsonType,
+            $rule,
+            $bind,
+            $fromRow,
+            $toRow,
+            $respValue,
+            $queryType,
+            $queryDocType,
+            $queryBind,
+            $condition,
+        );
+    }
+
+    /**
+     * 分页查询条件（Java mapper.vm 的 listCondition 宏与 LambdaQueryWrapperX）。非时间字段的范围查询按相等处理；多选字段按
+     * JSON_CONTAINS（MySQL）匹配一个成员。
+     *
+     * @return array{0: string, 1: string, 2: string, 3: string}
+     */
+    private static function query(GenColumn $column, string $kind, bool $collection, string $prop, string $columnLiteral): array
+    {
+        $name = self::literal($column->javaField);
+        $field = '$req->' . $prop;
+        $condition = $column->listOperationCondition;
+        [$type, $method] = match ($kind) {
+            'int' => ['?int', 'int'],
+            'long' => ['?int', 'long'],
+            'bool' => ['?bool', 'bool'],
+            default => ['?string', 'string'],
+        };
+        if ($condition === 'LIKE') {
+            [$type, $method] = ['?string', 'string'];
+        }
+        $docType = '';
+        $indent = str_repeat(' ', 12);
+        if ($collection) {
+            $quoted = self::literal('`' . str_replace('`', '``', $column->columnName) . '`');
+            $function = $condition === '!=' ? 'NOT JSON_CONTAINS(' : 'JSON_CONTAINS(';
+            $code = 'if (' . $field . ' !== null) {' . "\n" . $indent . '    $query = $query->whereRaw('
+                . self::literal($function) . ' . ' . $quoted . " . ', ?)', [json_encode(" . $field . ', JSON_THROW_ON_ERROR)]);'
+                . "\n" . $indent . '}';
+        } elseif ($condition === 'BETWEEN' && $kind === 'time') {
+            [$type, $method] = ['array', 'timeRange'];
+            $docType = 'array{0: ?\DateTimeImmutable, 1: ?\DateTimeImmutable}';
+            $code = '$query = Db::betweenIfPresent($query, ' . $columnLiteral . ', ' . $field . '[0], ' . $field . '[1]);';
+        } elseif ($condition === 'LIKE') {
+            $code = '$query = Db::likeIfPresent($query, ' . $columnLiteral . ', ' . $field . ');';
+        } elseif (in_array($condition, ['!=', '>', '>=', '<', '<='], true)) {
+            $present = $field . ' !== null' . ($type === '?string' ? ' && ' . $field . " !== ''" : '');
+            $code = 'if (' . $present . ') {' . "\n" . $indent . '    $query = $query->where(' . $columnLiteral . ', '
+                . self::literal($condition) . ', ' . $field . ');' . "\n" . $indent . '}';
+        } else {
+            $code = '$query = Db::eqIfPresent($query, ' . $columnLiteral . ', ' . $field . ');';
+        }
+
+        return [$type, $docType, '$binder->' . $method . '(' . $name . ')', $code];
+    }
+
+    public static function kindOf(string $javaType): string
+    {
+        return match ($javaType) {
+            'Long' => 'long',
+            'Integer', 'Short', 'Byte' => 'int',
+            'Boolean' => 'bool',
+            'LocalDateTime', 'Date', 'LocalDate' => 'time',
+            'BigDecimal', 'Double', 'Float' => 'decimal',
+            default => 'string',
+        };
+    }
+
+    /**
+     * PHP 单引号字符串字面量。
+     */
+    public static function literal(string $text): string
+    {
+        return "'" . strtr($text, ['\\' => '\\\\', "'" => "\\'"]) . "'";
+    }
+
+    /**
+     * 单行注释的文案：换行换成空格，去掉会结束注释（`*` `/`）或 PHP 代码块（`?` `>`）的写法与首尾空白。
+     */
+    public static function comment(string $text): string
+    {
+        return trim(strtr($text, ["\r\n" => ' ', "\n" => ' ', "\r" => ' ', '*/' => '* /', '?>' => '? >']));
+    }
+
+    /**
+     * PHP 标识符（类名、属性名）：ASCII 字母或下划线开头。
+     */
+    public static function isIdentifier(string $text): bool
+    {
+        return preg_match('/^[A-Za-z_][A-Za-z0-9_]*\z/', $text) === 1;
+    }
+}

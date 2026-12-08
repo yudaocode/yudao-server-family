@@ -99,7 +99,7 @@ if [[ ${#MODULES[@]} -eq 0 ]]; then
     test_php_differences test_php_hardening test_php_push test_system_admin test_infra_config test_php_system_wire
     test_infra_apilog test_php_apilog test_php_review_fixes test_php_login_log test_infra_file test_php_file_config
     test_php_file test_auth_regressions.ParameterTokenTest test_system_notify test_system_oauth2 test_infra_datasource
-    test_php_datasource test_infra_redis)
+    test_php_datasource test_infra_redis test_infra_codegen test_php_codegen)
 fi
 
 unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL

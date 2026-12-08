@@ -45,6 +45,9 @@ EXCLUDED = [
      "整个请求体，连接一直等到超时。multipart 超限、格式错误与 Spring 文件名的部分由 e2e/php/test_php_hardening.py 断言"),
     (("test_infra_apilog.ErrorLogTest.test_system_error_written_with_access_log",),
      "异常列按语言取值（PHP 的异常类名、函数名与文件名，与 Go 的类型名不同），由 e2e/php/test_php_apilog.py 断言"),
+    (("test_infra_codegen.CodegenTest.test_preview_and_download",),
+     "按语言取值：后端生成的是 PHP 文件（php/app/{模块}/{业务}/ 下 8 个文件），不是 Go 的 go/internal/... 文件；SQL 与 Vue3 "
+     "文件、菜单 SQL 执行、zip 与错误分支的断言不变，由 e2e/php/test_php_codegen.py 断言"),
 ] + [
     ((f"test_infra_datasource.DataSourceConfigTest.{name}",),
      "测试环境差异：用例按服务跑在宿主机写库地址 127.0.0.1:映射端口（E2E_DB_PORT），PHP 的 FPM 在容器里，要用本轮网络里"

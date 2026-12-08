@@ -61,6 +61,71 @@ final class ErrorCode
         return new Code(1_001_003_004, '不支持的文件类型');
     }
 
+    public static function codegenTableExists(): Code
+    {
+        return new Code(1_001_004_002, '表定义已经存在');
+    }
+
+    public static function codegenImportTableNull(): Code
+    {
+        return new Code(1_001_004_001, '导入的表不存在');
+    }
+
+    public static function codegenImportColumnsNull(): Code
+    {
+        return new Code(1_001_004_002, '导入的字段不存在');
+    }
+
+    public static function codegenTableNotExists(): Code
+    {
+        return new Code(1_001_004_004, '表定义不存在');
+    }
+
+    public static function codegenColumnNotExists(): Code
+    {
+        return new Code(1_001_004_005, '字段义不存在');
+    }
+
+    public static function codegenSyncNoneChange(): Code
+    {
+        return new Code(1_001_004_007, '同步失败，不存在改变');
+    }
+
+    public static function codegenTableInfoTableCommentIsNull(): Code
+    {
+        return new Code(1_001_004_008, '数据库的表注释未填写');
+    }
+
+    public static function codegenTableInfoColumnCommentIsNull(): Code
+    {
+        return new Code(1_001_004_009, '数据库的表字段({})注释未填写');
+    }
+
+    public static function codegenMasterTableNotExists(): Code
+    {
+        return new Code(1_001_004_010, '主表(id={})定义不存在，请检查');
+    }
+
+    public static function codegenSubColumnNotExists(): Code
+    {
+        return new Code(1_001_004_011, '子表的字段(id={})不存在，请检查');
+    }
+
+    public static function codegenMasterGenerationFailNoSubTable(): Code
+    {
+        return new Code(1_001_004_012, '主表生成代码失败，原因：它没有子表');
+    }
+
+    public static function codegenMasterTableNameDuplicate(): Code
+    {
+        return new Code(1_001_004_013, '主子表规范化类名({})重复，请调整主表或子表类名');
+    }
+
+    public static function codegenMasterTableFieldDuplicate(): Code
+    {
+        return new Code(1_001_004_014, '主子表属性名({})重复，请调整主表字段、子表类名或关联关系');
+    }
+
     public static function fileConfigNotExists(): Code
     {
         return new Code(1_001_006_000, '文件配置不存在');

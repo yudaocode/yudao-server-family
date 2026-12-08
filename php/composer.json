@@ -41,6 +41,11 @@
             "phpstan analyse --no-progress",
             "deptrac analyse --no-progress",
             "phpunit --testsuite unit"
+        ],
+        "codegen-check": [
+            "php tests/tools/codegen-check.php",
+            "phpstan analyse --no-progress --memory-limit=1G -c tests/tools/codegen-phpstan.neon",
+            "php-cs-fixer check --config=.php-cs-fixer.dist.php var/codegen-check/gen"
         ]
     },
     "require-dev": {
