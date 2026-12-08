@@ -8,7 +8,8 @@
 - 2026-12-07 System/Infra 第一批（管理端）：部门、岗位、字典类型与数据、菜单、角色、授权（角色菜单、数据范围、用户角色）、用户与个人资料、租户与租户套餐（创建租户在一个事务里建角色与管理员）、操作日志查询（角色、用户共 7 处写入）、登录日志查询，Infra 参数配置。验收记录在 `output/family-six-system-infra.PUzvG2/nodejs/checkpoint.md`。
 - 2026-12-07 P1：API 访问与错误日志、通知公告、Redis 监控、站内信（模板、发送、我的站内信）；`/infra/ws`、`/infra/sse/*` 长连接与公告推送（`/system/notice/push`）。
 - 2026-12-09 P1：定时任务与执行日志（本地模式，第 9 节）：`/infra/job/*`、`/infra/job-log/*` 除两个导出 Excel（`infra/job`、`system/job`），Cron 与调度器在 `framework/job`。
-- 尚未实现：System/Infra 其余模块、社交登录绑定（登录带 `socialType` 时账号密码通过后返回 501）、短信登录、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
+- 2026-12-09 P0 文件：文件配置与文件（`/infra/file-config/*`、`/infra/file/*`，DB 与 LOCAL 存储器），multipart 解析（`framework/web/multipart.ts`，第 9 节），文件类型识别为 Tika 3.3.1 的移植（`infra/file/filetype`，同 Go）。
+- 尚未实现：S3、FTP、SFTP 存储器（配置可保存，读写按系统异常），System/Infra 其余模块、社交登录绑定（登录带 `socialType` 时账号密码通过后返回 501）、短信登录、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Node.js 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 1（NestJS 按领域模块）。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：一个 Node.js 进程，不开 `cluster`，不起多副本。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
 - 建立 `package.json`、验收命令或 E2E 入口时，在同一次变更里更新本文件。
@@ -24,6 +25,7 @@
 | 令牌 | `crypto.randomUUID()` 去连字符 | BCrypt 库与 Java 哈希互认 |
 | 调度 | 原选 croner；对照未通过，现为 Quartz 2.5.2 `CronExpression` 的 TypeScript 移植（同 Go，**待用户确认**，第 12 节） | 已对照 Java 样本（第 9 节） |
 | 推送 | 进程内 Hub，`ws` + SSE | — |
+| 上传 | 原选 Multer；无法照 Spring 取文件名，现为按 Tomcat、Spring 规则自写的 multipart 解析（同 Go，**待用户确认**，第 12 节） | 已对照 Java 样本（第 9 节） |
 | 验证码 | 服务端自实现，图像库先用 `@napi-rs/canvas` 做样板，sharp 备选 | 目标镜像安装与字形 |
 | 日志 | pino，winston 备选 | — |
 | 接口文档 | `@nestjs/swagger`（OpenAPI 3） | — |
@@ -140,7 +142,10 @@ nodejs/
   - WebSocket 路径 `/infra/ws`，用 `ws` 实现原生协议和 `{type, content}` JSON 消息，不用 socket.io。`http.Server#shouldUpgradeCallback` 只把路径恰为 `/infra/ws` 的升级请求交给 `upgrade` 事件，事件里为它建普通响应对象、交给 Express 走完同一条中间件链（CORS、认证，令牌取 `Authorization` 头或 `token` 参数），由 `WebSocketHub.middleware()` 按 Java 握手拦截器与 Spring 6.2.19 `AbstractHandshakeHandler` 的顺序判定，失败时用该响应对象写出，成功时交给 `ws` 升级。
   - SSE 照 Java `yudao.sse.enable`（`YUDAO_SSE_ENABLE`，默认 false）：开启时登记 `/infra/sse/connect`、`/infra/sse/close`，直接写响应流（不用 `@Sse()`）；关闭时这两条路由不登记（404），`get-config` 与 `send-demo` 照常登记。心跳、僵尸连接、`retry`、close 事件照 Java `SseHeartbeatScheduler`、`SseEmitterSessionManager`。
   - 发送一律带租户（`WebSocketSenderApi`、`SseSenderApi`，忽略租户的上下文调用按系统异常），按租户过滤、登出或禁用后断开、慢连接有界，照 Rust 第 9 节；与 Java 的差异见第 13 节「WebSocket 与 SSE」。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。
-- **文件**：`FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java。P0 先做 DB 和 LOCAL，上传在 Express 下用 Multer 并设大小上限。外置存储的一致性照 Rust 第 7 节：先写对象再登记，登记失败补偿删除，删除幂等。
+- **文件**（`infra/file`）：`FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java（`client-config.ts`，字段转换照 hutool `JSONUtil.toBean`）。P0 做 DB 和 LOCAL；S3、FTP、SFTP 的配置可以保存、查询，构造客户端时按系统异常。外置存储的一致性照 Rust 第 7 节：先写对象再登记，登记失败补偿删除，删除幂等（实现外置存储时落地）。
+  - 上传：原定 Multer，没有采用。busboy（Multer 的底层）只给出它自己解析的文件名，`filename*`、RFC 2047 编码字、参数名大小写、`filename =` 这些写法无法照 Spring `ContentDisposition#parse` 处理。改为同 Go `framework/web/multipart.go` 的自写解析（`framework/web/multipart.ts`、`content-disposition.ts`，不引入依赖）：请求体已由 `rawBodyMiddleware` 读入内存（上限 32 MiB），按 Tomcat 默认的上限解析（单个部件 16 MiB、最多 50 个部件、部件头 512 字节、普通字段合计 2 MiB），分界符规则照 Go `mime/multipart`；超限 400「上传文件过大，请调整后重试」，其它格式错误按系统异常，判定时机照 `DispatcherServlet#checkMultipart`（401、租户守卫之后，查找处理器之前）。文件名与部件分类对照 Go 的 Java 实跑样本（`framework/web/testdata/*`：`form_data_part_cases.json` 41 条、`spring_disposition_valid_cases.json` 69 条、`spring_filename_probe.jsonl` 54 条）。**是否认可这一替代方案待用户确认**（第 12 节）。
+  - 类型识别：`infra/file/filetype` 是 Go `filetype` 包（Tika 3.3.1 `tika-mimetypes.xml` 的魔数、根元素、文件名模式）的 TypeScript 移植，资源在 `resources/tika/`；对照 Go 的 Java 实跑样本（`detect_cases.tsv` 2210 条、`magic_samples.tsv.gz` 4235 条、`name_cases.tsv` 444 条、`ext_cases.tsv` 112 条、`xml_root_cases.tsv` 100 条）与内部模型转储的 SHA-256 全部一致。上传校验与下载响应头对照 `infra/file/testdata/upload_probe.tsv.gz`（377 份语料各配 59 个文件名，22243 条），路径、URL 与配置转换对照 `java_probe.jsonl` 452 条（`file.spec.ts`）。
+  - 下载 `/admin-api/infra/file/{configId}/get/**` 登记为 Express 的 `:configId/get/*path`；路径取原始 URI 第一个 `/get/` 之后的部分，照 `HttpUtils#decodeUrlPath` 解码。测试上传的图片 `resources/file/erweima.jpg` 取自 Java（MIT，许可见同目录）。
 - **Excel 与外置存储客户端**：候选是 exceljs、`@aws-sdk/client-s3` 或 minio、basic-ftp、ssh2-sftp-client，都没有选。是否进 P1、何时做，在 P1 开工前按 Rust 当时已验收的范围决定（用户已确认的做法），不是 P0、P1 的开工前提。导入时任何一张工作表损坏都整体失败，解压有大小上限。
 - **操作日志与 API 日志**：操作日志由 service 用普通函数生成，最外层在提交成功后入队，不用拦截器加装饰器（控制器层表达不了创建租户这类内层方法的日志）。API 访问日志用拦截器或中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。应用日志的 `err` 字段走 `framework/log/error-serializer.ts` 的白名单（类型、消息、错误码、调用帧、最多三层 cause），不用 pino 默认序列化器：TypeORM 的 QueryFailedError 会带出 SQL、绑定值和驱动错误，数据库错误只留 `code`、`errno`、`sqlState`；SyntaxError（请求体 `JSON.parse` 失败的原始 cause，V8 消息带出错位置前后的原文）只留出错位置；其它消息里引号内的字面量替换成 `?`；堆栈先去掉消息原文再取调用帧。`e2e/nodejs/run.sh` 用随机探针检查畸形请求体不进入三个实例的日志。
 - **地区与 IP**：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`。官方 javascript binding 能否读 v2 文件没有核对，先用 Java 生成的样本回归，再决定用 binding 还是自己写读取。部门子树每次查库。
@@ -182,6 +187,7 @@ pnpm test:integration  # 真库集成：scripts/integration.sh 新建专用 MySQ
   - Node.js 取 v26 还是 v24，NestJS 的具体版本。ESM 已确认；所选 NestJS 版本或关键依赖在 ESM 下无法工作时，改 CommonJS（测试框架随之换 Jest）要先问用户。
   - BCrypt 库；验证码图像库（样板通过后锁定）；IP 库的读取方式。
   - croner 与 Java 样本对照未通过（第 9 节）。按 Go 已验收的做法改为移植 Quartz `CronExpression` 并已实现，**是否认可这一替代方案待用户确认**；不认可时 `framework/job` 的 Cron 部分需要重做。
+  - Multer 取不到与 Spring 一致的原始文件名（第 9 节「文件」）。按 Go 的做法改为自写 multipart 解析并已实现，**是否认可这一替代方案待用户确认**；不认可时改回 Multer，`filename*`、编码字等写法的文件名会与 Java 不同。
   - Excel、S3、FTP、SFTP 的库；ESLint 依赖方向规则的具体写法；真库集成测试的运行入口；浏览器 E2E 工具。
 
 ## 13. 与 Java 的差异
@@ -272,6 +278,16 @@ WebSocket 与 SSE（`framework/websocket`、`framework/sse`）：握手、消息
 - 执行日志写库超过 10 秒只放弃等待、不取消已发出的语句，日志可能停在 RUNNING（同 Go 的边界）。
 - 清理任务的截止值是 `LocalDateTime.now().minusDays(14)` 的墙上值，精度到毫秒（Java 微秒），由 `framework/db/clean.spec.ts` 对照 JDK 实跑样本；夏令时跳过的墙上时刻照样保留。
 - `demoJob` 按租户编号顺序逐个统计（Java `@TenantJob` 并行），结果的键顺序按 `ConcurrentHashMap` 模拟，与 Java 相同。
+
+文件配置与文件（P0，`infra/file`，与 Go 第 13 节一致的已标出）：
+
+- 不缓存文件客户端，每次按库里的配置构造（同 Go）；Java 用 Guava 本地缓存（10 秒刷新），删除用过的配置后本进程仍能下载、删除，直到重启。Node 删除配置后该配置下文件的下载与删除立即按系统异常。
+- 主配置的切换与删除（单删、批删）在 READ COMMITTED 事务里按编号顺序锁住全部未删除的配置行，在锁内判断目标是否存在、是否主配置（同 Go），始终恰好一条主配置；Java 在事务外判断，并发时可能清掉所有主标记或删掉主配置。错误码与校验顺序不变。
+- DB 存储器的内容行与文件记录在同一事务里写入、删除（同 Go）；Java 分两次提交，登记失败时内容行留在库里。LOCAL 的磁盘内容与记录跨资源，没有原子性（同 Java）。批量删除先校验全部文件的路径与配置再删除，任一不通过时什么都不删（同 Go）；Java 逐个删到出错为止。
+- LOCAL 上传先写同目录的临时文件 `.upload.{随机}.tmp` 再改名替换（同 Go），写入失败不留半截文件；Java 直接截断原文件再写。Go 用 `os.Root` 拒绝经符号链接走出 basePath，Node 没有等价的 API：对已存在的各级目录与目标取 realpath，要求仍在 basePath 的 realpath 之内，越出时按系统异常；检查与使用之间仍有竞争窗口（basePath 下的目录被并发换成符号链接），basePath 不应交给不可信的写入方。
+- multipart 在内存里解析（请求体上限 32 MiB），不写临时文件；Tomcat 超过阈值时落盘。名为 `file` 的文件部件有多个时取第一个（同 Spring `getFile`）。普通字段不看部件的 charset，一律按 UTF-8 解码；Tomcat 按部件 charset 解码，非 UTF-8 的表单字段没有对照。解析失败时没有请求体参数（不保留半解析的字段）、其它 `multipart/*` 不解析、顶层 Content-Type 参数严格解析、嵌套的 `multipart/mixed` 部件跳过，均同 Go 第 13 节的 multipart 条目。
+- 下载整个读入内存后一次写出（带 `Content-Length`），Java、Go 流式输出（分块）；不支持 Range（同 Java）。`/{configId}/get` 与 `/{configId}/get/`（路径为空）不进下载处理器：Express 的 `*path` 至少匹配一个字符，按未匹配路由处理，Java 进处理器后按系统异常。
+- S3、FTP、SFTP 读写、测试上传、预签名按系统异常（未实现）；Java 实际连接对应服务。DB、LOCAL 的预签名按系统异常，同 Java。
 
 下面是已选定、待相应模块实现后验证的做法：
 

@@ -21,6 +21,7 @@ import { isVisiting, UserType, VISIT_TENANT_ID_HEADER, VISIT_TENANT_PERMISSION }
 import { TenantScope } from '../tenant/tenant-scope.js';
 import { markDispatched, markHandler } from './api-log.js';
 import { headerLong } from './http-middleware.js';
+import { multipartFailure } from './multipart.js';
 import { type RequestState, requestState } from './request-state.js';
 import { writeError } from './respond.js';
 import { ACCESS_METADATA, type Access, isTenantIgnorePath, routeMethodsFor } from './route.js';
@@ -120,6 +121,7 @@ export class SecurityGuard implements CanActivate {
     if (isApiPath(request.path)) {
       await checkTenant(request, state, access.tenantIgnore === true);
     }
+    checkMultipart(request);
     // 过滤器链走完、进入 Spring MVC（ApiAccessLogInterceptor 记下处理器）：之后的结果码与处理器信息记进访问日志
     markHandler(request, routePattern(request));
     await visitTenant(request, state);
@@ -244,6 +246,18 @@ export class PendingPermissionInterceptor implements NestInterceptor {
 }
 
 /**
+ * DispatcherServlet#checkMultipart：multipart/form-data 解析失败时，在查找处理器（405、404）、切换租户校验与处理器之前
+ * 报错（过滤器阶段的 401、租户守卫照常在前）；结果码记进访问日志，没有处理器信息。
+ */
+function checkMultipart(request: Request): void {
+  const failure = multipartFailure(request);
+  if (failure !== null) {
+    markDispatched(request);
+    throw failure;
+  }
+}
+
+/**
  * 未匹配的路由与方法不匹配（Go NoRoute、NoMethod 同一套顺序）：未登录 401；已登录时 API 路径先过
  * TenantSecurityWebFilter（是否忽略租户按路径判断）；路径存在但方法不对时 405（Java 在查找处理器时抛出，不经过
  * 切换租户的拦截器）；否则过切换租户的校验后 404。
@@ -257,6 +271,7 @@ export async function handleUnmatchedRoute(request: Request, response: Response)
     if (isApiPath(request.path)) {
       await checkTenant(request, state, isTenantIgnorePath(request.path));
     }
+    checkMultipart(request);
     // 进入 Spring MVC 后查找处理器失败（405、404）：结果码照记，没有处理器信息
     markDispatched(request);
     const methods = routeMethodsFor(request.path);

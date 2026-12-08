@@ -1,0 +1,181 @@
+import { Controller, Inject, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
+
+import type { PageResult } from '../../framework/db/where.js';
+import { invalidParam, SystemError } from '../../framework/exception/service-exception.js';
+import { getLogger } from '../../framework/log/logger.js';
+import { formFile } from '../../framework/web/multipart.js';
+import { JsonBody } from '../../framework/web/request-body.js';
+import { type ParamSource, requiredLong } from '../../framework/web/request-params.js';
+import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
+import { Ctx, type WebContext } from '../../framework/web/web-context.js';
+import { type CommonResult, success } from '../../framework/web/wire.js';
+import { FileCreateReqVO, type FilePresignedUrlRespVO, fileResp, type FileRespVO } from './file.dto.js';
+import { FileService } from './file.service.js';
+import { getName, isDirectoryValid } from './file-path.js';
+import { decodeUrlPath, encodeUrlPathSegment } from './file-url.js';
+import { DETECT_LIMIT, detect, isImage, isScriptable } from './filetype/filetype.js';
+
+const logger = getLogger('file');
+
+/** 路径变量按 `@PathVariable Long` 转换：失败时的文案与同名请求参数相同。 */
+function pathVariable(name: string, value: string | undefined): ParamSource {
+  const values = value === undefined ? [] : [value];
+  return { all: (key) => (key === name ? values : []), raw: (key) => (key === name ? values : []), names: () => [name] };
+}
+
+/**
+ * FileTypeUtils#buildFallbackFilename：空时为 download；逐个 UTF-16 字符处理，`"` 与 `\` 前加 `\`，可打印 ASCII 原样，
+ * 其余换成 `_`（增补平面字符是两个 `_`）。
+ */
+export function fallbackFilename(filename: string): string {
+  if (filename === '') {
+    return 'download';
+  }
+  let result = '';
+  for (let i = 0; i < filename.length; i++) {
+    const ch = filename.charCodeAt(i);
+    if (ch === 0x22 || ch === 0x5c) {
+      result += `\\${filename[i]}`;
+    } else if (ch >= 0x20 && ch <= 0x7e) {
+      result += filename[i];
+    } else {
+      result += '_';
+    }
+  }
+  return result;
+}
+
+/** FileTypeUtils#buildContentDisposition：`类型;filename="退化文件名";filename*=UTF-8''编码文件名`（分号后没有空格）。 */
+export function contentDisposition(dispositionType: string, filename: string): string {
+  return `${dispositionType};filename="${fallbackFilename(filename)}";filename*=UTF-8''${encodeUrlPathSegment(filename)}`;
+}
+
+/**
+ * FileTypeUtils#writeAttachment：类型按头部内容与文件名识别，内容本身是 SVG、HTML、XML 等可执行脚本的类型时以内容为准；
+ * 普通图片 inline，其它 attachment，可执行脚本的类型另加 `Content-Security-Policy: sandbox`。不设 Accept-Ranges，不支持
+ * Range（带 Range 也返回完整内容）。
+ */
+export function attachmentHeaders(filename: string, content: Buffer): Record<string, string> {
+  const head = content.subarray(0, DETECT_LIMIT);
+  let mimeType = detect(head, filename);
+  const contentType = detect(head, null);
+  if (!isScriptable(mimeType) && isScriptable(contentType)) {
+    mimeType = contentType;
+  }
+  const headers: Record<string, string> = { 'Content-Type': mimeType, 'X-Content-Type-Options': 'nosniff' };
+  if (isImage(mimeType) && !isScriptable(mimeType)) {
+    headers['Content-Disposition'] = contentDisposition('inline', filename);
+  } else {
+    headers['Content-Disposition'] = contentDisposition('attachment', filename);
+    if (isScriptable(mimeType)) {
+      headers['Content-Security-Policy'] = 'sandbox';
+    }
+  }
+  return headers;
+}
+
+/**
+ * /app-api/infra/file 的三个接口（上传、预签名、登记）需要会员令牌，首版没有会员登录，不登记：匿名 401、管理员令牌按用户
+ * 类型不符 403，与 Java 的响应相同。
+ */
+@Controller()
+export class FileController {
+  constructor(@Inject(FileService) private readonly files: FileService) {}
+
+  /** FileController#uploadFile：FileUploadReqVO 按表单绑定（file 必填，directory 须是合法目录）。 */
+  @Route('POST', '/infra/file/upload', AUTHENTICATED)
+  async uploadFile(@Ctx() ctx: WebContext, @Req() request: Request): Promise<CommonResult<string>> {
+    const directory = ctx.optionalString('directory') ?? '';
+    const file = formFile(request, 'file');
+    if (file === null) {
+      throw invalidParam('文件附件不能为空');
+    }
+    if (!isDirectoryValid(directory)) {
+      throw invalidParam('文件目录不正确');
+    }
+    return success(await this.files.createFile(ctx.client().operator, { name: file.filename, content: file.content }, directory));
+  }
+
+  @Route('GET', '/infra/file/presigned-url', AUTHENTICATED)
+  async getFilePresignedUrl(@Ctx() ctx: WebContext): Promise<CommonResult<FilePresignedUrlRespVO>> {
+    const name = ctx.requiredString('name');
+    const directory = ctx.optionalString('directory') ?? '';
+    return success(await this.files.presignPutUrl(name, directory));
+  }
+
+  @Route('POST', '/infra/file/create', AUTHENTICATED)
+  async createFile(@Ctx() ctx: WebContext, @JsonBody(FileCreateReqVO) req: FileCreateReqVO): Promise<CommonResult<bigint>> {
+    return success(await this.files.createFileRecord(ctx.client().operator, req));
+  }
+
+  @Route('GET', '/infra/file/get', requirePermission('infra:file:query'))
+  async getFile(@Ctx() ctx: WebContext): Promise<CommonResult<FileRespVO>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    return success(fileResp(await this.files.getFile(id)));
+  }
+
+  @Route('DELETE', '/infra/file/delete', requirePermission('infra:file:delete'))
+  async deleteFile(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    await this.files.deleteFile(ctx.client().operator, id);
+    return success(true);
+  }
+
+  @Route('DELETE', '/infra/file/delete-list', requirePermission('infra:file:delete'))
+  async deleteFileList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const ids = ctx.requiredLongList('ids');
+    await ctx.authorize();
+    await this.files.deleteFileList(ctx.client().operator, ids.values, ids.empty);
+    return success(true);
+  }
+
+  /**
+   * FileController#getFileContent：免登录、忽略租户，另由 Infra SecurityConfiguration 按路径 `/admin-api/infra/file/*\/get/**`
+   * 放行、不限方法（HEAD 同样免登录）。路径取原始请求 URI 里第一个 `/get/` 之后的部分，按 HttpUtils#decodeUrlPath 解码
+   * （`+` 保持字面）。路径不合法返回「文件路径不正确」；文件不存在返回 HTTP 404、空响应体；否则按 writeAttachment 输出。
+   *
+   * Express 的 `*path` 至少匹配一个字符：`/{configId}/get` 与 `/{configId}/get/` 不进这里（Java 按系统异常，这里 404）。
+   */
+  @Route('GET', '/infra/file/:configId/get/*path', { permitAll: true, pathPermitAll: true, tenantIgnore: true })
+  async getFileContent(@Req() request: Request, @Res() response: Response): Promise<void> {
+    const configId = requiredLong(pathVariable('configId', request.params.configId as string | undefined), 'configId');
+    const requestUri = request.originalUrl.split('?', 1)[0] ?? '';
+    const index = requestUri.indexOf('/get/');
+    const rawPath = index < 0 ? '' : requestUri.slice(index + '/get/'.length);
+    if (rawPath === '') {
+      throw new SystemError('结尾的 path 路径必须传递');
+    }
+    const path = decodeUrlPath(rawPath);
+    const content = await this.files.readFile(configId, path);
+    if (content === null) {
+      logger.warn({ configId: configId.toString(), path }, '文件不存在');
+      response.status(404).end();
+      return;
+    }
+    const file = await this.files.getFileByConfigIdAndPath(configId, path);
+    const filename = file?.name ? file.name : getName(path);
+    // 用 setHeader 原样写出：Express 的 res.set 会给 text 类型的 Content-Type 补上 charset
+    response.status(200);
+    for (const [name, value] of Object.entries(attachmentHeaders(filename, content))) {
+      response.setHeader(name, value);
+    }
+    response.end(content);
+  }
+
+  /** FilePageReqVO（@Valid）。 */
+  @Route('GET', '/infra/file/page', requirePermission('infra:file:query'))
+  async getFilePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<FileRespVO>>> {
+    const query = ctx.query();
+    const page = query.page(true);
+    const path = query.string('path');
+    const type = query.string('type');
+    const createTime = query.timeRange('createTime');
+    query.done();
+    await ctx.authorize();
+    const result = await this.files.getFilePage({ page, path, type, createTime });
+    return success({ list: result.list.map(fileResp), total: result.total });
+  }
+}

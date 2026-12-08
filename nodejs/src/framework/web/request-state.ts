@@ -5,6 +5,7 @@ import type { Request } from 'express';
 
 import type { LoginUser } from '../security/login-user.js';
 import type { SecurityBackend } from '../security/security-backend.js';
+import type { MultipartForm } from './multipart.js';
 
 /** 请求体：只读一次，原样保留字节，按需解码（JSON 在绑定时解析，表单体在取参数时解析）。 */
 export interface RawBody {
@@ -25,6 +26,8 @@ export interface RequestState {
   body: RawBody | null;
   /** application/x-www-form-urlencoded 表单体解析出的参数（POST），按出现顺序。 */
   formParams: Array<[string, string]> | null;
+  /** multipart/form-data 的解析结果；不是 multipart 时为 null，尚未解析时为 undefined。 */
+  multipart?: MultipartForm | null;
 }
 
 const STATE = Symbol('yudaoRequestState');

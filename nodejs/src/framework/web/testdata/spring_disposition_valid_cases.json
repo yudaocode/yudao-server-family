@@ -1,0 +1,347 @@
+[
+{
+"header": "form-data; name=\"a\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=a;",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\";; ",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"x.txt\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; foo",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; foo bar=1",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a;b\"; filename=\"x;y\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\\\"; foo\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"",
+"want": false,
+"java": "ERR StringIndexOutOfBoundsException"
+},
+{
+"header": "form-data; name=\"a\"; size=12",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; size=+12",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; size=x",
+"want": false,
+"java": "ERR NumberFormatException"
+},
+{
+"header": "form-data; name=\"a\"; size=",
+"want": false,
+"java": "ERR NumberFormatException"
+},
+{
+"header": "form-data; name=\"a\"; size=99999999999999999999",
+"want": false,
+"java": "ERR NumberFormatException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UTF-8''%E4%B8%AD.txt",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=utf8''a.txt",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=ISO-8859-1'en'a%E9.txt",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=latin1''a.txt",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=GBK''a.txt",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=US-ASCII''a.txt",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=x-unknown''a.txt",
+"want": false,
+"java": "ERR UnsupportedCharsetException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=''a.txt",
+"want": false,
+"java": "ERR IllegalCharsetNameException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UTF-8''a%zz",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UTF-8''a%+1",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UTF-8''a%-1",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UTF-8''a%2",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UTF-8''a%",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UTF-8''a b",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UTF-8''中",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=plain.txt",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=\"UTF-8''a.txt\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UTF-8'a.txt",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"x\"; filename*=GBK''a",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UTF-8''ok.txt; filename=\"=?UTF-8?B?5?=\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?B?5Lit?=\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?B?5L?=\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?B?5?=\"",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?B?5Lit==?=\"",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?B?5Li==?=\"",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?B?5Li=?=\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?B?5L==?=\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?B?5L=?=\"",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?GBK?B?1tA=?=\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?x-unknown?B?YQ==?=\"",
+"want": true,
+"java": "ERR UnsupportedCharsetException"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?-x?B?YQ==?=\"",
+"want": false,
+"java": "ERR IllegalCharsetNameException"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?Q?a=E4=B8=AD?=\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?Q?a=ZZ?=\"",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?Q?a=E?=\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?Q?a_b?=\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?bogus\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename=\"=?UTF-8?B?5Lit?= =?UTF-8?B?5?=\"",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-dataX; name=a",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data;name=a;filename=b",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=a; creation-date=\"bad\"",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=a; NAME=b; FileName=c",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=a; filename= x ",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=iso-ir-100''a.txt",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=819''a.txt",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=IBM-819''a.txt",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=ISO_8859-1:1987''a.txt",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=Iso-Ir-100''a.txt",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=iso-latin-1''a.txt",
+"want": false,
+"java": "ERR UnsupportedCharsetException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=latin-1''a.txt",
+"want": false,
+"java": "ERR UnsupportedCharsetException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UNICODE-1-1-UTF-8''a.txt",
+"want": true,
+"java": "OK"
+},
+{
+"header": "form-data; name=\"a\"; filename*=UTF_8''a.txt",
+"want": false,
+"java": "ERR UnsupportedCharsetException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=ascii7''a.txt",
+"want": false,
+"java": "ERR IllegalArgumentException"
+},
+{
+"header": "form-data; name=\"a\"; filename*=ANSI_X3.4-1968''a.txt",
+"want": false,
+"java": "ERR IllegalArgumentException"
+}
+]

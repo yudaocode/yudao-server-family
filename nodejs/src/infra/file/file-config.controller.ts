@@ -1,0 +1,86 @@
+import { Controller, Inject } from '@nestjs/common';
+
+import type { PageResult } from '../../framework/db/where.js';
+import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/java-map-body.js';
+import { requirePermission, Route } from '../../framework/web/route.js';
+import { Ctx, type WebContext } from '../../framework/web/web-context.js';
+import { type CommonResult, success } from '../../framework/web/wire.js';
+import { fileConfigResp, type FileConfigRespVO, FileConfigSaveReqVO } from './file.dto.js';
+import { FileConfigService } from './file-config.service.js';
+
+@Controller()
+export class FileConfigController {
+  constructor(@Inject(FileConfigService) private readonly configs: FileConfigService) {}
+
+  @Route('POST', '/infra/file-config/create', requirePermission('infra:file-config:create'))
+  async createFileConfig(
+    @Ctx() ctx: WebContext,
+    @JsonBodyWithJavaMap({ dto: FileConfigSaveReqVO, member: 'config' }) body: BoundWithMap<FileConfigSaveReqVO>,
+  ): Promise<CommonResult<bigint>> {
+    await ctx.authorize();
+    return success(await this.configs.createFileConfig(ctx.client().operator, body.dto, body.map));
+  }
+
+  @Route('PUT', '/infra/file-config/update', requirePermission('infra:file-config:update'))
+  async updateFileConfig(
+    @Ctx() ctx: WebContext,
+    @JsonBodyWithJavaMap({ dto: FileConfigSaveReqVO, member: 'config' }) body: BoundWithMap<FileConfigSaveReqVO>,
+  ): Promise<CommonResult<boolean>> {
+    await ctx.authorize();
+    await this.configs.updateFileConfig(ctx.client().operator, body.dto, body.map);
+    return success(true);
+  }
+
+  @Route('PUT', '/infra/file-config/update-master', requirePermission('infra:file-config:update'))
+  async updateFileConfigMaster(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    await this.configs.updateFileConfigMaster(ctx.client().operator, id);
+    return success(true);
+  }
+
+  @Route('DELETE', '/infra/file-config/delete', requirePermission('infra:file-config:delete'))
+  async deleteFileConfig(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    await this.configs.deleteFileConfig(ctx.client().operator, id);
+    return success(true);
+  }
+
+  @Route('DELETE', '/infra/file-config/delete-list', requirePermission('infra:file-config:delete'))
+  async deleteFileConfigList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const ids = ctx.requiredLongList('ids');
+    await ctx.authorize();
+    await this.configs.deleteFileConfigList(ctx.client().operator, ids.values, ids.empty);
+    return success(true);
+  }
+
+  @Route('GET', '/infra/file-config/get', requirePermission('infra:file-config:query'))
+  async getFileConfig(@Ctx() ctx: WebContext): Promise<CommonResult<FileConfigRespVO | null>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    const found = await this.configs.getFileConfig(id);
+    return success(found === null ? null : fileConfigResp(found));
+  }
+
+  /** FileConfigPageReqVO（@Valid）。 */
+  @Route('GET', '/infra/file-config/page', requirePermission('infra:file-config:query'))
+  async getFileConfigPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<FileConfigRespVO>>> {
+    const query = ctx.query();
+    const page = query.page(true);
+    const name = query.string('name');
+    const storage = query.int('storage');
+    const createTime = query.timeRange('createTime');
+    query.done();
+    await ctx.authorize();
+    const result = await this.configs.getFileConfigPage({ page, name, storage, createTime });
+    return success({ list: result.list.map(fileConfigResp), total: result.total });
+  }
+
+  @Route('GET', '/infra/file-config/test', requirePermission('infra:file-config:query'))
+  async testFileConfig(@Ctx() ctx: WebContext): Promise<CommonResult<string>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    return success(await this.configs.testFileConfig(ctx.client().operator, id));
+  }
+}

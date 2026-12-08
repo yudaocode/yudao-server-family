@@ -56,9 +56,13 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** 路由表的键。HEAD 由 GET 映射处理（Spring 没有单独的 HEAD 映射），元数据按 GET 查；operate_type 仍按实际方法推断。 */
+/**
+ * 路由表的键。HEAD 由 GET 映射处理（Spring 没有单独的 HEAD 映射），元数据按 GET 查；operate_type 仍按实际方法推断。
+ * Express 的路由模式换成 Spring 的写法：`:参数` 为 `{参数}`，末尾的 `*参数` 为 `**`。
+ */
 function routeKey(method: string, pattern: string): string {
-  return `${method === 'HEAD' ? 'GET' : method} ${pattern}`;
+  const spring = pattern.replace(/\/:([A-Za-z0-9_]+)/g, '/{$1}').replace(/\/\*[A-Za-z0-9_]*$/, '/**');
+  return `${method === 'HEAD' ? 'GET' : method} ${spring}`;
 }
 
 /** 按 HTTP 方法与路由模式（含 /admin-api 前缀）查元数据，合入有意多删的键；表里没有时为 null。 */

@@ -18,6 +18,15 @@ export const JobStatus = {
   STOP: 2,
 } as const;
 
+/** FileStorageEnum：文件存储器。 */
+export const FileStorage = {
+  DB: 1,
+  LOCAL: 10,
+  FTP: 11,
+  SFTP: 12,
+  S3: 20,
+} as const;
+
 /** JobLogStatusEnum：执行日志的状态。 */
 export const JobLogStatus = {
   RUNNING: 0,

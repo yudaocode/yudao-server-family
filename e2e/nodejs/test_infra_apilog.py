@@ -191,8 +191,8 @@ class AccessLogTest(unittest.TestCase):
             self.assertEqual(select_hex("infra_api_access_log", ["id"], f"user_agent = {sql_string(agent)}"), [])
 
     def test_family_keys_dropped_before_handler(self):
-        # 有意多删的键（参数配置的 value、文件登记的 url）在认证失败等过滤器提前结束、没有匹配到路由（Node 尚未实现的
-        # 文件登记、405）时同样不记，这些行没有处理器信息
+        # 有意多删的键（参数配置的 value、文件登记的 url）在认证失败等过滤器提前结束、没有匹配到路由（Node 没有登记的
+        # App 文件登记、405）时同样不记，这些行没有处理器信息；管理端文件登记匹配到处理器，按路由表记模块
         marker = "e2e-apilog-secret-" + tag()
         config = {"category": "e2e", "name": "e2e", "key": "e2e.apilog." + tag(), "value": marker, "visible": False}
         record = {"configId": 1, "path": f"e2e/apilog-{tag()}/a.png", "name": "a.png", "size": 3,
@@ -200,23 +200,40 @@ class AccessLogTest(unittest.TestCase):
         root = bearer(root_token(), self.tenant)
         invalid_token = {"Authorization": "Bearer e2e-invalid-" + tag()}
         cases = (
-            ("POST", "/admin-api/infra/config/create", invalid_token, config, UNAUTHORIZED),
-            ("PUT", "/admin-api/infra/config/update", invalid_token, {**config, "id": 1}, UNAUTHORIZED),
+            ("POST", "/admin-api/infra/config/create", invalid_token, config, UNAUTHORIZED, None),
+            ("PUT", "/admin-api/infra/config/update", invalid_token, {**config, "id": 1}, UNAUTHORIZED, None),
             ("PUT", "/admin-api/infra/config/create", root, config,
-             error(405, "请求方法不正确:Request method 'PUT' is not supported")),
-            ("POST", "/admin-api/infra/file/create", {}, record, UNAUTHORIZED),
-            ("POST", "/app-api/infra/file/create", {}, record, UNAUTHORIZED),
-            ("POST", "/admin-api/infra/file/create", root, record, error(404, "请求地址不存在:admin-api/infra/file/create")),
+             error(405, "请求方法不正确:Request method 'PUT' is not supported"), None),
+            ("POST", "/admin-api/infra/file/create", {}, record, UNAUTHORIZED, None),
+            ("POST", "/app-api/infra/file/create", {}, record, UNAUTHORIZED, None),
+            ("POST", "/admin-api/infra/file/create", root, record, None, "管理后台 - 文件存储"),
         )
-        for method, path, headers, body, want in cases:
+        for method, path, headers, body, want, module in cases:
             with self.subTest(method=method, path=path, headers=sorted(headers)):
                 agent = ua_marker()
                 out = request(method, path, headers={**tenant_headers(self.tenant), **headers, "User-Agent": agent}, body=body)
-                self.assertEqual(out, want)
+                if want is None:
+                    self.assertEqual(out["code"], 0, out)
+                else:
+                    self.assertEqual(out, want)
                 row = access_rows(agent)[0]
                 self.assertNotIn(marker, json.dumps(row, ensure_ascii=False))
                 self.assertIn('"path\\":\\"' if "url" in body else '"key\\":\\"', row["request_params"])
-                self.assertIsNone(row["operate_module"])
+                self.assertEqual(row["operate_module"], module)
+
+    def test_unparsable_file_url_error_hides_url(self):
+        # 按 Go url.Parse 的规则拒绝的地址按系统异常（nodejs/AGENTS.md 第 13 节），错误日志的消息是固定文案
+        marker = "e2e-apilog-secret-" + tag()
+        agent = ua_marker()
+        out = request("POST", "/admin-api/infra/file/create", headers={**bearer(root_token(), self.tenant), "User-Agent": agent},
+                      body={"configId": 1, "path": f"e2e/apilog-{tag()}/a.png", "name": "a.png", "size": 3,
+                            "url": f"https://[::1/a.png?sig={marker}"})
+        self.assertEqual(out, SYSTEM_ERROR)
+        row = error_rows(agent)[0]
+        self.assertEqual((row["exception_message"], row["exception_root_cause_message"]),
+                         ("SystemError: 文件 URL 无法解析", "SystemError: 文件 URL 无法解析"))
+        self.assertNotIn(marker, json.dumps(row, ensure_ascii=False))
+        self.assertNotIn(marker, json.dumps(access_rows(agent)[0], ensure_ascii=False))
 
     def test_route_table_covers_login_log(self):
         # 第六阶段的路由表漏了登录日志两条（app-routes.spec.ts 发现）：模块与操作名来自 Java @Tag、@Operation

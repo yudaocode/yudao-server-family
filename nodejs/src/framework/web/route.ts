@@ -109,10 +109,21 @@ export function routeMethodsFor(path: string): HttpMethodName[] {
   return registry.filter((route) => expressMatch(route.path, path)).map((route) => route.method);
 }
 
-/** Express 严格路由：分段逐个比较（区分大小写、不忽略尾随斜杠），`:参数` 匹配一个非空段。 */
+/**
+ * Express 严格路由：分段逐个比较（区分大小写、不忽略尾随斜杠），`:参数` 匹配一个非空段；末段 `*参数` 匹配其余部分
+ * （至少一个字符）。
+ */
 function expressMatch(pattern: string, path: string): boolean {
   const patternParts = pattern.split('/');
   const pathParts = path.split('/');
+  const last = patternParts.length - 1;
+  if (patternParts[last]?.startsWith('*') === true) {
+    return (
+      pathParts.length > last &&
+      pathParts.slice(last).join('/') !== '' &&
+      patternParts.slice(0, last).every((part, i) => (part.startsWith(':') ? (pathParts[i] ?? '') !== '' : part === pathParts[i]))
+    );
+  }
   if (patternParts.length !== pathParts.length) {
     return false;
   }

@@ -22,4 +22,14 @@ export const ErrorCodes = {
   // ========== API 错误日志 1-001-002-000 ==========
   API_ERROR_LOG_NOT_FOUND: { code: 1_001_002_000, msg: 'API 错误日志不存在' },
   API_ERROR_LOG_PROCESSED: { code: 1_001_002_001, msg: 'API 错误日志已处理' },
+
+  // ========== 文件 1-001-003-000 ==========
+  FILE_NOT_EXISTS: { code: 1_001_003_001, msg: '文件不存在' },
+  FILE_IS_EMPTY: { code: 1_001_003_002, msg: '文件为空' },
+  FILE_PATH_INVALID: { code: 1_001_003_003, msg: '文件路径不正确' },
+  FILE_TYPE_NOT_ALLOWED: { code: 1_001_003_004, msg: '不支持的文件类型' },
+
+  // ========== 文件配置 1-001-006-000 ==========
+  FILE_CONFIG_NOT_EXISTS: { code: 1_001_006_000, msg: '文件配置不存在' },
+  FILE_CONFIG_DELETE_FAIL_MASTER: { code: 1_001_006_001, msg: '该文件配置不允许删除，原因：它是主配置，删除会导致无法上传文件' },
 } as const satisfies Record<string, ErrorCode>;

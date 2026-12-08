@@ -8,6 +8,11 @@ import { ApiLogDispatcher } from '../framework/apilog/dispatcher.js';
 import { ConfigController } from './config/config.controller.js';
 import { ConfigRepository } from './config/config.repository.js';
 import { ConfigService } from './config/config.service.js';
+import { FileConfigController } from './file/file-config.controller.js';
+import { FileConfigService } from './file/file-config.service.js';
+import { FileController } from './file/file.controller.js';
+import { FileConfigRepository, FileContentRepository, FileRepository } from './file/file.repository.js';
+import { FileService } from './file/file.service.js';
 import { ApiAccessLogController } from './logger/api-access-log.controller.js';
 import { ApiErrorLogController } from './logger/api-error-log.controller.js';
 import { ApiLogRepository } from './logger/api-log.repository.js';
@@ -15,10 +20,15 @@ import { ApiLogService } from './logger/api-log.service.js';
 import { RedisController } from './redis/redis.controller.js';
 
 @Module({
-  controllers: [ConfigController, ApiAccessLogController, ApiErrorLogController, RedisController],
+  controllers: [ConfigController, FileConfigController, FileController, ApiAccessLogController, ApiErrorLogController, RedisController],
   providers: [
     ConfigRepository,
     ConfigService,
+    FileConfigRepository,
+    FileRepository,
+    FileContentRepository,
+    FileConfigService,
+    FileService,
     ApiLogRepository,
     ApiLogService,
     { provide: ApiLogDispatcher, useFactory: (service: ApiLogService) => new ApiLogDispatcher(service), inject: [ApiLogService] },

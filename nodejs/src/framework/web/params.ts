@@ -2,11 +2,13 @@
  * 请求参数，对应 Servlet `request.getParameterValues`：查询串在前，再接请求体里的参数。JSON 体不算参数。
  *
  * 请求体参数按 Tomcat Request#parseParameters：只在 POST 时读 `application/x-www-form-urlencoded` 表单体，
- * 上限是 Tomcat 默认 maxPostSize 2 MiB（超限时没有请求体参数，查询串照常）。multipart 在文件阶段实现。
+ * 上限是 Tomcat 默认 maxPostSize 2 MiB（超限时没有请求体参数，查询串照常）。multipart/form-data 的文本字段对任何方法
+ * 都是参数（multipart.ts）。
  */
 import type { Request } from 'express';
 
 import { missingParam } from '../exception/service-exception.js';
+import { isMultipartFormData, multipartFormOf } from './multipart.js';
 import { requestState, tryRequestState } from './request-state.js';
 
 /** Tomcat 默认 maxPostSize。 */
@@ -48,7 +50,10 @@ function formParams(request: Request): Array<[string, string]> {
   }
   let params: Array<[string, string]> = [];
   const contentType = (request.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase();
-  if (request.method === 'POST' && contentType === 'application/x-www-form-urlencoded' && state.body !== null) {
+  if (isMultipartFormData(request.headers['content-type'])) {
+    // Tomcat 先判 multipart、后判 parseBodyMethods：任何方法都解析；失败时没有请求体参数
+    params = (multipartFormOf(request)?.params ?? []).map(([name, value]) => [name, value]);
+  } else if (request.method === 'POST' && contentType === 'application/x-www-form-urlencoded' && state.body !== null) {
     if (!state.body.overflow && state.body.bytes.length <= FORM_MAX_POST_SIZE) {
       params = parseUrlEncoded(state.body.bytes.toString('utf8'));
     }

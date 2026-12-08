@@ -1,0 +1,289 @@
+[
+{
+"disposition": "form-data; name=\"token\"",
+"name": "token",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "FORM-DATA; NAME=\"token\"",
+"name": "token",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-dataX; name=a",
+"name": "a",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "attachment; name=\"a\"",
+"name": "",
+"filename": "",
+"isFile": false,
+"ok": false
+},
+{
+"disposition": "inline; name=\"a\"",
+"name": "",
+"filename": "",
+"isFile": false,
+"ok": false
+},
+{
+"disposition": "form-data",
+"name": "",
+"filename": "",
+"isFile": false,
+"ok": false
+},
+{
+"disposition": "form-data; name=",
+"name": "",
+"filename": "",
+"isFile": false,
+"ok": false
+},
+{
+"disposition": "form-data; name=\"\"",
+"name": "",
+"filename": "",
+"isFile": false,
+"ok": false
+},
+{
+"disposition": "form-data; name=\" a \"",
+"name": "a",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name = a b ",
+"name": "a b",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"a;b\"",
+"name": "a;b",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"a\\\"b\"",
+"name": "a\\\"b",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=a; name=b",
+"name": "b",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=a; filename",
+"name": "a",
+"filename": "",
+"isFile": true,
+"ok": true
+},
+{
+"disposition": "form-data; name=a; filename=",
+"name": "a",
+"filename": "",
+"isFile": true,
+"ok": true
+},
+{
+"disposition": "form-data; name=a; filename=\" x.txt \"",
+"name": "a",
+"filename": "x.txt",
+"isFile": true,
+"ok": true
+},
+{
+"disposition": "form-data; name*=UTF-8''%E4%B8%AD%E6%96%87",
+"name": "中文",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"=?UTF-8?B?5Lit5paH?=\"",
+"name": "中文",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"=?UTF-8?Q?a_b=3D?=\"",
+"name": "a b=",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"=?GBK?B?1tDOxA==?=\"",
+"name": "=?GBK?B?1tDOxA==?=",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"=?UTF-8?X?abc?=\"",
+"name": "=?UTF-8?X?abc?=",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"x =?UTF-8?B?5Lit?= =?UTF-8?B?5paH?= y\"",
+"name": "x 中文 y",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=a;filename=b.txt",
+"name": "a",
+"filename": "b.txt",
+"isFile": true,
+"ok": true
+},
+{
+"disposition": "form-data;name=a",
+"name": "a",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; Name=a; FileName=f",
+"name": "a",
+"filename": "f",
+"isFile": true,
+"ok": true
+},
+{
+"disposition": "form-data; name=a　",
+"name": "a",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name= a",
+"name": " a",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name*=UTF-8''%ZZ",
+"name": "",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name*=x-unknown''abc",
+"name": "x-unknown''abc",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name*=ISO-8859-1''%E9",
+"name": "é",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"a\"; filename=\"C:\\\\dir\\\\f.txt\"",
+"name": "a",
+"filename": "C:\\\\dir\\\\f.txt",
+"isFile": true,
+"ok": true
+},
+{
+"disposition": "form-data ; name=a",
+"name": "a",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=a b; filename=\"x;y\"",
+"name": "a b",
+"filename": "x;y",
+"isFile": true,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"=?utf-8?Q?=E4=B8?=\"",
+"name": "�",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"=?UTF-8?B?5Lit?=abc\"",
+"name": "中",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name*=UTF-8''a%2",
+"name": "a",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"=?us-ascii?Q?=E9?=\"",
+"name": "é",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"=?utf-8?B?!!?=\"",
+"name": "=?utf-8?B?!!?=",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"a",
+"name": "\"a",
+"filename": "",
+"isFile": false,
+"ok": true
+},
+{
+"disposition": "form-data; name=a; filename=\"b",
+"name": "a",
+"filename": "\"b",
+"isFile": true,
+"ok": true
+},
+{
+"disposition": "form-data; name=\"a\"b\"",
+"name": "a\"b",
+"filename": "",
+"isFile": false,
+"ok": true
+}
+]

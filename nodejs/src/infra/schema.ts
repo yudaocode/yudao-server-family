@@ -4,6 +4,14 @@
 import type { SchemaRequirements } from '../framework/db/schema-check.js';
 import { CONFIG_TABLE } from './config/config.repository.js';
 import {
+  FILE_COLUMNS,
+  FILE_CONFIG_COLUMNS,
+  FILE_CONFIG_TABLE,
+  FILE_CONTENT_COLUMNS,
+  FILE_CONTENT_TABLE,
+  FILE_TABLE,
+} from './file/file.repository.js';
+import {
   API_ACCESS_LOG_COLUMNS,
   API_ACCESS_LOG_TABLE,
   API_ERROR_LOG_COLUMNS,
@@ -23,4 +31,7 @@ export const INFRA_SCHEMA: SchemaRequirements = {
   [API_ERROR_LOG_TABLE]: unique([...API_ERROR_LOG_COLUMNS, ...API_LOG_BASE_COLUMNS]),
   [JOB_TABLE]: unique([...JOB_COLUMNS, ...AUDIT]),
   [JOB_LOG_TABLE]: unique([...JOB_LOG_COLUMNS, ...AUDIT]),
+  [FILE_CONFIG_TABLE]: unique([...FILE_CONFIG_COLUMNS, ...AUDIT]),
+  [FILE_TABLE]: unique([...FILE_COLUMNS, ...AUDIT]),
+  [FILE_CONTENT_TABLE]: unique([...FILE_CONTENT_COLUMNS, ...AUDIT]),
 };

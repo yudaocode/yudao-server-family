@@ -252,6 +252,12 @@ def sql_string(value):
     return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
 
 
+def json_long(value):
+    """Java JsonUtils 输出 Long：超出 JS 安全整数范围（±(2^53-1)）时为字符串，否则为数字。"""
+    number = int(value)
+    return number if -(2 ** 53 - 1) <= number <= 2 ** 53 - 1 else str(number)
+
+
 def bcrypt_hash(password):
     """BCrypt 哈希（强度 10），用本机 htpasswd 生成；$2y$ 与 Spring 的 $2a$ 算法相同，统一写成 $2a$。"""
     result = subprocess.run(["htpasswd", "-nbBC", "10", "e2e", password], capture_output=True, check=True, timeout=30)
