@@ -5,7 +5,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/excel"
+	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system/dict"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
 )
@@ -13,15 +16,17 @@ import (
 // Handler 管理后台 - 角色、菜单、权限。
 type Handler struct {
 	service *Service
+	dicts   excel.DictAPI
 }
 
-// NewHandler 构造角色、菜单、权限 handler。
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+// NewHandler 构造角色、菜单、权限 handler；dicts 是导出的字典列用的字典数据。
+func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+	return &Handler{service: service, dicts: dicts}
 }
 
-// Register 登记路由。角色导出 Excel 在 Excel 阶段实现。
+// Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/system/role/export-excel", web.RequirePermission("system:role:export"), h.exportRole)
 	routes.Handle(http.MethodPost, "/system/role/create", web.RequirePermission("system:role:create"), h.createRole)
 	routes.Handle(http.MethodPut, "/system/role/update", web.RequirePermission("system:role:update"), h.updateRole)
 	routes.Handle(http.MethodDelete, "/system/role/delete", web.RequirePermission("system:role:delete"), h.deleteRole)
@@ -126,23 +131,59 @@ func (h *Handler) getRole(c *gin.Context) {
 	web.Respond(c, &resp, nil)
 }
 
-func (h *Handler) rolePage(c *gin.Context) {
+// bindRolePage 绑定 RolePageReqVO，再判定权限、取租户。分页接口没有 @Valid（validate 为 false），导出有 @Validated。
+func bindRolePage(c *gin.Context, validate bool) (*RolePageReqVO, tenant.Scope, error) {
 	b := web.BindQuery(c)
 	req := &RolePageReqVO{
-		Page: b.Page(false), Name: b.String("name"), Code: b.String("code"), Status: b.Int("status"),
+		Page: b.Page(validate), Name: b.String("name"), Code: b.String("code"), Status: b.Int("status"),
 		CreateTime: b.TimeRange("createTime"),
 	}
 	if err := b.Err(); err != nil {
-		web.Fail(c, err)
-		return
+		return nil, tenant.Scope{}, err
 	}
 	ts, err := web.TenantScope(c)
+	return req, ts, err
+}
+
+func (h *Handler) rolePage(c *gin.Context) {
+	req, ts, err := bindRolePage(c, false)
 	if err != nil {
 		web.Fail(c, err)
 		return
 	}
 	resp, err := h.service.GetRolePage(c.Request.Context(), ts, req)
 	web.Respond(c, resp, err)
+}
+
+// exportRole RoleController#export：角色数据.xls，工作表「数据」。
+func (h *Handler) exportRole(c *gin.Context) {
+	req, ts, err := bindRolePage(c, true)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	req.Page.PageSize = web.PageSizeNone
+	page, err := h.service.GetRolePage(c.Request.Context(), ts, req)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	sheet := excel.NewSheet("数据", "角色序号", "角色名称", "角色标志", "角色排序", "角色状态", "数据范围")
+	for _, row := range page.List {
+		status, err := dicts.Cell(dict.TypeCommonStatus, row.Status)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		dataScope, err := dicts.Cell(dict.TypeDataScope, row.DataScope)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		sheet.Add(excel.Long(row.ID), excel.Text(row.Name), excel.Text(row.Code), excel.Int(row.Sort), status, dataScope)
+	}
+	excel.Write(c, "角色数据.xls", sheet)
 }
 
 func (h *Handler) simpleRoleList(c *gin.Context) {

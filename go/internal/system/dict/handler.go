@@ -114,8 +114,11 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// Register 登记路由。导出 Excel 在 Excel 阶段实现。
+// Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
+	// 字典类型的导出只要求 system:dict:query（DictTypeController#export）
+	routes.Handle(http.MethodGet, "/system/dict-type/export-excel", web.RequirePermission("system:dict:query"), h.exportType)
+	routes.Handle(http.MethodGet, "/system/dict-data/export-excel", web.RequirePermission("system:dict:export"), h.exportData)
 	routes.Handle(http.MethodPost, "/system/dict-type/create", web.RequirePermission("system:dict:create"), h.createType)
 	routes.Handle(http.MethodPut, "/system/dict-type/update", web.RequirePermission("system:dict:update"), h.updateType)
 	routes.Handle(http.MethodDelete, "/system/dict-type/delete", web.RequirePermission("system:dict:delete"), h.deleteType)
@@ -187,7 +190,8 @@ func (h *Handler) deleteTypeList(c *gin.Context) {
 	web.RespondTrue(c, h.service.DeleteDictTypeList(c.Request.Context(), ids.Values)) // null 成员按 id = NULL 匹配不到行
 }
 
-func (h *Handler) typePage(c *gin.Context) {
+// bindTypePage 绑定并校验 DictTypePageReqVO，再判定权限（分页与导出共用）。
+func bindTypePage(c *gin.Context) (*DictTypePageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &DictTypePageReqVO{
 		Page: b.Page(true), Name: b.String("name"), Type: b.String("type"), Status: b.Int("status"),
@@ -198,6 +202,11 @@ func (h *Handler) typePage(c *gin.Context) {
 	if err == nil {
 		err = web.Authorize(c)
 	}
+	return req, err
+}
+
+func (h *Handler) typePage(c *gin.Context) {
+	req, err := bindTypePage(c)
 	if err != nil {
 		web.Fail(c, err)
 		return
@@ -288,7 +297,8 @@ func (h *Handler) simpleDataList(c *gin.Context) {
 	}), err)
 }
 
-func (h *Handler) dataPage(c *gin.Context) {
+// bindDataPage 绑定并校验 DictDataPageReqVO，再判定权限（分页与导出共用）。
+func bindDataPage(c *gin.Context) (*DictDataPageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &DictDataPageReqVO{Page: b.Page(true), Label: b.String("label"), DictType: b.String("dictType"), Status: b.Int("status")}
 	b.Validate(func() error { return maxLength(req.Label, 100, "字典标签长度不能超过100个字符") })
@@ -303,6 +313,11 @@ func (h *Handler) dataPage(c *gin.Context) {
 	if err == nil {
 		err = web.Authorize(c)
 	}
+	return req, err
+}
+
+func (h *Handler) dataPage(c *gin.Context) {
+	req, err := bindDataPage(c)
 	if err != nil {
 		web.Fail(c, err)
 		return

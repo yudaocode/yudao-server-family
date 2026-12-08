@@ -65,7 +65,9 @@ func Run(ctx context.Context, config *Config) error {
 	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: config.CaptchaEnable,
 		Sms: sms.Config{Location: config.TimeZone, Code: config.SmsCode}, Mail: mail.Config{Location: config.TimeZone},
 		SocialAPIBaseOverride: config.SocialAPIBaseOverride},
-		system.InfraAPI{WebSocketSender: infraModule.WebSocketSenderAPI(), SseSender: infraModule.SseSenderAPI()})
+		system.InfraAPI{WebSocketSender: infraModule.WebSocketSenderAPI(), SseSender: infraModule.SseSenderAPI(),
+			Config: infraModule.ConfigAPI()})
+	infraModule.SetDictAPI(systemModule.DictAPI())
 	// API 访问日志与错误日志在请求之外异步写入，停止服务时等队列写完再关库
 	logs := apilog.NewDispatcher(infraModule.APILogWriter())
 	defer func() {

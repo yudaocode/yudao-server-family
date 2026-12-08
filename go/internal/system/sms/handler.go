@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/javajson"
 	"yudao-server-family/go/internal/framework/web"
@@ -237,14 +238,15 @@ func decodeTemplateParams(text *string) (javajson.Value, error) {
 type Handler struct {
 	service *Service
 	users   UserLookup
+	dicts   excel.DictAPI
 }
 
-// NewHandler 构造短信 handler；users 用于测试发送时按用户编号取手机号。
-func NewHandler(service *Service, users UserLookup) *Handler {
-	return &Handler{service: service, users: users}
+// NewHandler 构造短信 handler；users 用于测试发送时按用户编号取手机号，dicts 是导出的字典列用的字典数据。
+func NewHandler(service *Service, users UserLookup, dicts excel.DictAPI) *Handler {
+	return &Handler{service: service, users: users, dicts: dicts}
 }
 
-// Register 登记路由。精简列表另有 `simple-list` 别名；导出 Excel 随 Excel 阶段实现。
+// Register 登记路由。精简列表另有 `simple-list` 别名。
 func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodPost, "/system/sms-channel/create", web.RequirePermission("system:sms-channel:create"), h.createChannel)
 	routes.Handle(http.MethodPut, "/system/sms-channel/update", web.RequirePermission("system:sms-channel:update"), h.updateChannel)
@@ -261,12 +263,14 @@ func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodDelete, "/system/sms-template/delete-list", web.RequirePermission("system:sms-template:delete"), h.deleteTemplateList)
 	routes.Handle(http.MethodGet, "/system/sms-template/get", web.RequirePermission("system:sms-template:query"), h.getTemplate)
 	routes.Handle(http.MethodGet, "/system/sms-template/page", web.RequirePermission("system:sms-template:query"), h.templatePage)
+	routes.Handle(http.MethodGet, "/system/sms-template/export-excel", web.RequirePermission("system:sms-template:export"), h.exportTemplate)
 	routes.Handle(http.MethodGet, "/system/sms-template/list-all-simple", web.Authenticated, h.simpleTemplateList)
 	routes.Handle(http.MethodGet, "/system/sms-template/simple-list", web.Authenticated, h.simpleTemplateList)
 	routes.Handle(http.MethodPost, "/system/sms-template/send-sms", web.RequirePermission("system:sms-template:send-sms"), h.sendSms)
 
 	routes.Handle(http.MethodGet, "/system/sms-log/page", web.RequirePermission("system:sms-log:query"), h.logPage)
 	routes.Handle(http.MethodGet, "/system/sms-log/get", web.RequirePermission("system:sms-log:query"), h.getLog)
+	routes.Handle(http.MethodGet, "/system/sms-log/export-excel", web.RequirePermission("system:sms-log:export"), h.exportLog)
 
 	routes.Handle(http.MethodPost, "/system/sms/callback/aliyun", web.PermitAllTenantIgnore, h.callback(ChannelAliyun, false))
 	routes.Handle(http.MethodPost, "/system/sms/callback/tencent", web.PermitAllTenantIgnore, h.callback(ChannelTencent, false))
@@ -436,7 +440,8 @@ func (h *Handler) getTemplate(c *gin.Context) {
 	web.Respond(c, &resp, err)
 }
 
-func (h *Handler) templatePage(c *gin.Context) {
+// bindTemplatePage 绑定 SmsTemplatePageReqVO（@Valid），再做权限校验。
+func bindTemplatePage(c *gin.Context) (*SmsTemplatePageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &SmsTemplatePageReqVO{
 		Page: b.Page(true), Type: b.Int("type"), Status: b.Int("status"), Code: b.String("code"),
@@ -447,6 +452,11 @@ func (h *Handler) templatePage(c *gin.Context) {
 	if err == nil {
 		err = web.Authorize(c)
 	}
+	return req, err
+}
+
+func (h *Handler) templatePage(c *gin.Context) {
+	req, err := bindTemplatePage(c)
 	if err != nil {
 		web.Fail(c, err)
 		return
@@ -481,7 +491,8 @@ func (h *Handler) sendSms(c *gin.Context) {
 	web.Respond(c, web.Long(id), err)
 }
 
-func (h *Handler) logPage(c *gin.Context) {
+// bindLogPage 绑定 SmsLogPageReqVO（@Valid），再做权限校验。
+func bindLogPage(c *gin.Context) (*SmsLogPageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &SmsLogPageReqVO{
 		Page: b.Page(true), ChannelID: b.Long("channelId"), TemplateID: b.Long("templateId"), Mobile: b.String("mobile"),
@@ -492,6 +503,11 @@ func (h *Handler) logPage(c *gin.Context) {
 	if err == nil {
 		err = web.Authorize(c)
 	}
+	return req, err
+}
+
+func (h *Handler) logPage(c *gin.Context) {
+	req, err := bindLogPage(c)
 	if err != nil {
 		web.Fail(c, err)
 		return

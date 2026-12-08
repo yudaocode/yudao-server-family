@@ -5,8 +5,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system/dict"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
 )
@@ -14,15 +16,17 @@ import (
 // Handler 管理后台 - 租户、租户套餐。
 type Handler struct {
 	service *Service
+	dicts   excel.DictAPI
 }
 
-// NewHandler 构造租户 handler。
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+// NewHandler 构造租户 handler；dicts 是导出的字典列用的字典数据。
+func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+	return &Handler{service: service, dicts: dicts}
 }
 
-// Register 登记路由。登录前用到的三个接口在 Java 上是 @PermitAll + @TenantIgnore；导出 Excel 在 Excel 阶段实现。
+// Register 登记路由。登录前用到的三个接口在 Java 上是 @PermitAll + @TenantIgnore。
 func (h *Handler) Register(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/system/tenant/export-excel", web.RequirePermission("system:tenant:export"), h.exportTenant)
 	routes.Handle(http.MethodGet, "/system/tenant/get-id-by-name", web.PermitAllTenantIgnore, h.getTenantIDByName)
 	routes.Handle(http.MethodGet, "/system/tenant/simple-list", web.PermitAllTenantIgnore, h.getTenantSimpleList)
 	routes.Handle(http.MethodGet, "/system/tenant/get-by-website", web.PermitAllTenantIgnore, h.getTenantByWebsite)
@@ -159,17 +163,48 @@ func (h *Handler) getTenant(c *gin.Context) {
 	web.Respond(c, &resp, nil)
 }
 
-func (h *Handler) tenantPage(c *gin.Context) {
+func bindTenantPage(c *gin.Context) (*TenantPageReqVO, bool) {
 	b := web.BindQuery(c)
 	req := &TenantPageReqVO{
 		Page: b.Page(true), Name: b.String("name"), ContactName: b.String("contactName"),
 		ContactMobile: b.String("contactMobile"), Status: b.Int("status"), CreateTime: b.TimeRange("createTime"),
 	}
-	if !authorized(c, b.Err()) {
+	return req, authorized(c, b.Err())
+}
+
+func (h *Handler) tenantPage(c *gin.Context) {
+	req, ok := bindTenantPage(c)
+	if !ok {
 		return
 	}
 	resp, err := h.service.GetTenantPage(c.Request.Context(), req)
 	web.Respond(c, resp, err)
+}
+
+// exportTenant TenantController#exportTenantExcel：租户.xls，工作表「数据」。
+func (h *Handler) exportTenant(c *gin.Context) {
+	req, ok := bindTenantPage(c)
+	if !ok {
+		return
+	}
+	req.Page.PageSize = web.PageSizeNone
+	page, err := h.service.GetTenantPage(c.Request.Context(), req)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	sheet := excel.NewSheet("数据", "租户编号", "租户名", "联系人", "联系手机", "状态", "创建时间")
+	for _, row := range page.List {
+		status, err := dicts.Cell(dict.TypeCommonStatus, row.Status)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		sheet.Add(excel.Long(row.ID), excel.Text(row.Name), excel.TextOf(row.ContactName), excel.TextOf(row.ContactMobile),
+			status, excel.DateTimeOf(row.CreateTime))
+	}
+	excel.Write(c, "租户.xls", sheet)
 }
 
 func (h *Handler) createPackage(c *gin.Context) {

@@ -155,6 +155,9 @@ func FormPostBody(c *gin.Context) (body string, ok bool) {
 	return b.String(), true
 }
 
+// URLEncode java.net.URLEncoder#encode(s, UTF_8)，规则见 javaURLEncode（附件文件名等用）。
+func URLEncode(s string) string { return javaURLEncode(s) }
+
 // javaURLEncode java.net.URLEncoder#encode(s, UTF_8)：字母、数字与 `.-*_` 不变，空格为 `+`，其余按 UTF-8 字节写成大写
 // 的 %XX。
 func javaURLEncode(s string) string {

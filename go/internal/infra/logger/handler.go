@@ -5,7 +5,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/excel"
+	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/infra/enums"
 	"yudao-server-family/go/internal/infra/model"
 )
 
@@ -86,18 +89,21 @@ func errorRespOf(row model.APIErrorLog) ErrorLogRespVO {
 	}
 }
 
-// Handler 管理后台 - API 访问日志、API 错误日志。导出 Excel 在 Excel 阶段实现。
+// Handler 管理后台 - API 访问日志、API 错误日志。
 type Handler struct {
 	service *Service
+	dicts   excel.DictAPI
 }
 
-// NewHandler 构造 API 日志 handler。
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+// NewHandler 构造 API 日志 handler；dicts 是导出的字典列用的字典数据。
+func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+	return &Handler{service: service, dicts: dicts}
 }
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/infra/api-access-log/export-excel", web.RequirePermission("infra:api-access-log:export"), h.exportAccessLog)
+	routes.Handle(http.MethodGet, "/infra/api-error-log/export-excel", web.RequirePermission("infra:api-error-log:export"), h.exportErrorLog)
 	routes.Handle(http.MethodGet, "/infra/api-access-log/get", web.RequirePermission("infra:api-access-log:query"), h.getAccessLog)
 	routes.Handle(http.MethodGet, "/infra/api-access-log/page", web.RequirePermission("infra:api-access-log:query"), h.accessLogPage)
 	routes.Handle(http.MethodPut, "/infra/api-error-log/update-status", web.RequirePermission("infra:api-error-log:update-status"), h.updateErrorLogStatus)
@@ -120,7 +126,8 @@ func (h *Handler) getAccessLog(c *gin.Context) {
 	web.Respond(c, resp, err)
 }
 
-func (h *Handler) accessLogPage(c *gin.Context) {
+// bindAccessLogPage 绑定 ApiAccessLogPageReqVO（@Valid），再取租户作用域（先做权限校验）。
+func bindAccessLogPage(c *gin.Context) (*AccessLogPageReq, tenant.Scope, error) {
 	b := web.BindQuery(c)
 	req := &AccessLogPageReq{
 		Page: b.Page(true), UserID: b.Long("userId"), UserType: b.Int("userType"),
@@ -128,10 +135,14 @@ func (h *Handler) accessLogPage(c *gin.Context) {
 		BeginTime: b.TimeRange("beginTime"), Duration: b.Int("duration"), ResultCode: b.Int("resultCode"),
 	}
 	if err := b.Err(); err != nil {
-		web.Fail(c, err)
-		return
+		return nil, tenant.Scope{}, err
 	}
 	scope, err := web.TenantScope(c)
+	return req, scope, err
+}
+
+func (h *Handler) accessLogPage(c *gin.Context) {
+	req, scope, err := bindAccessLogPage(c)
 	if err != nil {
 		web.Fail(c, err)
 		return
@@ -175,7 +186,8 @@ func (h *Handler) getErrorLog(c *gin.Context) {
 	web.Respond(c, resp, err)
 }
 
-func (h *Handler) errorLogPage(c *gin.Context) {
+// bindErrorLogPage 绑定 ApiErrorLogPageReqVO（@Valid），再取租户作用域（先做权限校验）。
+func bindErrorLogPage(c *gin.Context) (*ErrorLogPageReq, tenant.Scope, error) {
 	b := web.BindQuery(c)
 	req := &ErrorLogPageReq{
 		Page: b.Page(true), UserID: b.Long("userId"), UserType: b.Int("userType"),
@@ -183,14 +195,98 @@ func (h *Handler) errorLogPage(c *gin.Context) {
 		ExceptionTime: b.TimeRange("exceptionTime"), ProcessStatus: b.Int("processStatus"),
 	}
 	if err := b.Err(); err != nil {
-		web.Fail(c, err)
-		return
+		return nil, tenant.Scope{}, err
 	}
 	scope, err := web.TenantScope(c)
+	return req, scope, err
+}
+
+func (h *Handler) errorLogPage(c *gin.Context) {
+	req, scope, err := bindErrorLogPage(c)
 	if err != nil {
 		web.Fail(c, err)
 		return
 	}
 	resp, err := h.service.GetErrorLogPage(c.Request.Context(), scope, req)
 	web.Respond(c, resp, err)
+}
+
+// exportAccessLog ApiAccessLogController#exportApiAccessLogExcel：API 访问日志.xls，工作表「数据」。
+func (h *Handler) exportAccessLog(c *gin.Context) {
+	req, scope, err := bindAccessLogPage(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	req.Page.PageSize = web.PageSizeNone
+	page, err := h.service.GetAccessLogPage(c.Request.Context(), scope, req)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	sheet := excel.NewSheet("数据", "日志主键", "链路追踪编号", "用户编号", "用户类型", "应用名", "请求方法名", "请求地址",
+		"请求参数", "响应结果", "用户 IP", "浏览器 UA", "操作模块", "操作名", "操作分类", "开始请求时间", "结束请求时间",
+		"执行时长", "结果码", "结果提示")
+	for _, row := range page.List {
+		userType, err := dicts.Cell(enums.DictTypeUserType, row.UserType)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		operateType, err := dicts.Cell(enums.DictTypeOperateType, row.OperateType)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		sheet.Add(excel.Long(row.ID), excel.Text(row.TraceID), excel.Long(row.UserID), userType,
+			excel.Text(row.ApplicationName), excel.Text(row.RequestMethod), excel.Text(row.RequestURL),
+			excel.TextOf(row.RequestParams), excel.TextOf(row.ResponseBody), excel.Text(row.UserIP),
+			excel.Text(row.UserAgent), excel.TextOf(row.OperateModule), excel.TextOf(row.OperateName), operateType,
+			excel.DateTime(row.BeginTime), excel.DateTime(row.EndTime), excel.Int(row.Duration), excel.Int(row.ResultCode),
+			excel.TextOf(row.ResultMsg))
+	}
+	excel.Write(c, "API 访问日志.xls", sheet)
+}
+
+// exportErrorLog ApiErrorLogController#exportApiErrorLogExcel：API 错误日志.xls，工作表「数据」。处理用户编号在 Java
+// VO 里是 Integer，写数值单元格。
+func (h *Handler) exportErrorLog(c *gin.Context) {
+	req, scope, err := bindErrorLogPage(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	req.Page.PageSize = web.PageSizeNone
+	page, err := h.service.GetErrorLogPage(c.Request.Context(), scope, req)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	sheet := excel.NewSheet("数据", "编号", "链路追踪编号", "用户编号", "用户类型", "应用名", "请求方法名", "请求地址",
+		"请求参数", "用户 IP", "浏览器 UA", "异常发生时间", "异常名", "异常导致的消息", "异常导致的根消息", "异常的栈轨迹",
+		"异常发生的类全名", "异常发生的类文件", "异常发生的方法名", "异常发生的方法所在行", "处理状态", "处理时间",
+		"处理用户编号", "创建时间")
+	for _, row := range page.List {
+		userType, err := dicts.Cell(enums.DictTypeUserType, row.UserType)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		processStatus, err := dicts.Cell(enums.DictTypeAPIErrorLogProcessStatus, row.ProcessStatus)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		sheet.Add(excel.Long(row.ID), excel.Text(row.TraceID), excel.Long(row.UserID), userType,
+			excel.Text(row.ApplicationName), excel.Text(row.RequestMethod), excel.Text(row.RequestURL),
+			excel.Text(row.RequestParams), excel.Text(row.UserIP), excel.Text(row.UserAgent),
+			excel.DateTime(row.ExceptionTime), excel.Text(row.ExceptionName), excel.Text(row.ExceptionMessage),
+			excel.Text(row.ExceptionRootCauseMessage), excel.Text(row.ExceptionStackTrace),
+			excel.Text(row.ExceptionClassName), excel.Text(row.ExceptionFileName), excel.Text(row.ExceptionMethodName),
+			excel.Int(row.ExceptionLineNumber), processStatus, excel.DateTimeOf(row.ProcessTime),
+			excel.IntOf(row.ProcessUserID), excel.DateTime(row.CreateTime))
+	}
+	excel.Write(c, "API 错误日志.xls", sheet)
 }

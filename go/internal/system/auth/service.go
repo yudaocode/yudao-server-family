@@ -41,6 +41,7 @@ type Service struct {
 	captchaEnable bool
 	smsDeps       SmsDeps
 	social        *social.Service
+	qrcodes       *QrcodeStore
 }
 
 // SetSocial 设置社交服务（社交登录、登录时绑定）。

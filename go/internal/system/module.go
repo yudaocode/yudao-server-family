@@ -10,6 +10,7 @@ import (
 
 	"yudao-server-family/go/internal/framework/captcha"
 	"yudao-server-family/go/internal/framework/datapermission"
+	"yudao-server-family/go/internal/framework/excel"
 	fwjob "yudao-server-family/go/internal/framework/job"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
@@ -55,6 +56,7 @@ type Config struct {
 type InfraAPI struct {
 	WebSocketSender api.WebSocketSenderAPI
 	SseSender       api.SseSenderAPI
+	Config          api.ConfigAPI
 }
 
 // Module system 模块。
@@ -64,8 +66,14 @@ type Module struct {
 	permissions *permission.Service
 	sms         *sms.Service
 	mail        *mail.Service
+	dicts       excel.DictAPI
 	jobs        []fwjob.Handler
 	handlers    []interface{ Register(web.RouteGroup) }
+}
+
+// DictAPI 给 infra 导出 Excel 的字典数据（Java DictDataApi#getDictDataList）。
+func (m *Module) DictAPI() excel.DictAPI {
+	return m.dicts
 }
 
 // JobHandlers system 的定时任务处理器（tokenCleanJob、demoJob），由 infra 的调度器登记。
@@ -85,12 +93,14 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 	depts := dept.NewService(gdb)
 	posts := post.NewService(gdb)
 	dicts := dict.NewService(gdb)
+	excelDicts := dict.NewExcelDicts(dicts)
 	permissions := permission.NewService(gdb, depts, operateLogs)
 	tenants := tenantapi.NewService(gdb)
 	users := user.NewService(gdb)
 	clients := client.NewService(gdb)
 	tokens := token.NewService(gdb, redis, users, clients)
-	users.SetDeps(user.Deps{Depts: depts, Posts: posts, Permissions: permissions, Dicts: dicts, Logs: operateLogs}, tokens)
+	users.SetDeps(user.Deps{Depts: depts, Posts: posts, Permissions: permissions, Dicts: dicts, Logs: operateLogs,
+		Configs: infra.Config}, tokens)
 	tenants.SetDeps(tenantapi.Deps{Users: users, Permissions: permissions, Logs: operateLogs})
 	loginLogs := loginlog.NewService(gdb)
 	authService := auth.NewService(users, tokens, loginLogs, permissions, engine, config.CaptchaEnable)
@@ -101,12 +111,14 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 		Redis: redis, BaseOverride: config.SocialAPIBaseOverride,
 	}))
 	authService.SetSocial(socialService)
+	authService.SetQrcodeStore(auth.NewQrcodeStore(redis))
 	return &Module{
 		tenants:     tenants,
 		tokens:      tokens,
 		permissions: permissions,
 		sms:         smsService,
 		mail:        mailService,
+		dicts:       excelDicts,
 		jobs:        job.Handlers(gdb, tokens),
 		handlers: []interface{ Register(web.RouteGroup) }{
 			auth.NewHandler(authService),
@@ -114,18 +126,18 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 			client.NewHandler(clients),
 			social.NewHandler(socialService),
 			captchaapi.NewHandler(engine),
-			tenantapi.NewHandler(tenants),
+			tenantapi.NewHandler(tenants, excelDicts),
 			dept.NewHandler(depts),
-			post.NewHandler(posts),
+			post.NewHandler(posts, excelDicts),
 			dict.NewHandler(dicts),
-			permission.NewHandler(permissions),
+			permission.NewHandler(permissions, excelDicts),
 			user.NewHandler(users),
-			loginlog.NewHandler(loginLogs),
+			loginlog.NewHandler(loginLogs, excelDicts),
 			operatelog.NewHandler(operateLogs),
 			notice.NewHandler(notice.NewService(gdb), infra.WebSocketSender, infra.SseSender),
 			notify.NewHandler(notify.NewService(gdb)),
 			ip.NewHandler(),
-			sms.NewHandler(smsService, nil),
+			sms.NewHandler(smsService, nil, excelDicts),
 			mail.NewHandler(mailService, func(ctx context.Context, scope tenant.Scope, id int64) (*model.AdminUser, error) {
 				return users.GetUser(ctx, nil, scope, id)
 			}),

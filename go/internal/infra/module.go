@@ -5,6 +5,7 @@ package infra
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -12,6 +13,7 @@ import (
 
 	"yudao-server-family/go/internal/framework/apilog"
 	fwdb "yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/excel"
 	fwjob "yudao-server-family/go/internal/framework/job"
 	frameworksse "yudao-server-family/go/internal/framework/sse"
 	"yudao-server-family/go/internal/framework/web"
@@ -31,6 +33,7 @@ import (
 
 // Module infra 模块。
 type Module struct {
+	configs   *config.Service
 	logs      *logger.Service
 	webSocket *frameworkws.Handler
 	sender    *frameworkws.Sender
@@ -39,7 +42,24 @@ type Module struct {
 	sseSender *frameworksse.Sender
 	scheduler *fwjob.Scheduler
 	jobs      *job.Service
+	dicts     *lateDicts
 	handlers  []interface{ Register(web.RouteGroup) }
+}
+
+// lateDicts 导出 Excel 的字典列用的字典数据（Java DictDataApi）：字典在 system 模块，system 在 infra 之后装配，
+// 由 app 在对外服务前经 SetDictAPI 注入。
+type lateDicts struct{ api excel.DictAPI }
+
+func (d *lateDicts) GetDictDataList(ctx context.Context, dictType string) ([]excel.DictData, error) {
+	if d.api == nil {
+		return nil, errors.New("infra 模块未注入字典数据接口")
+	}
+	return d.api.GetDictDataList(ctx, dictType)
+}
+
+// SetDictAPI 注入字典数据接口（system 的字典），只在对外服务之前调用。
+func (m *Module) SetDictAPI(api excel.DictAPI) {
+	m.dicts.api = api
 }
 
 // Config infra 模块的配置。
@@ -63,9 +83,11 @@ func New(gdb *gorm.DB, redisClient *goredis.Client, moduleConfig Config) *Module
 	sessions := frameworkws.NewSessionManager()
 	sender := frameworkws.NewSender(sessions)
 	m := &Module{
+		configs:   configs,
 		logs:      logs,
 		webSocket: frameworkws.NewHandler(sessions, websocket.NewDemoListener(sender)),
 		sender:    sender,
+		dicts:     &lateDicts{},
 	}
 	if sseConfig.Enable {
 		connections := frameworksse.NewManager(sseConfig.SendTimeout)
@@ -78,15 +100,15 @@ func New(gdb *gorm.DB, redisClient *goredis.Client, moduleConfig Config) *Module
 		moduleConfig.TimeZone)
 	m.jobs = job.NewService(gdb, m.scheduler)
 	m.handlers = []interface{ Register(web.RouteGroup) }{
-		config.NewHandler(configs),
-		logger.NewHandler(logs),
+		config.NewHandler(configs, m.dicts),
+		logger.NewHandler(logs, m.dicts),
 		file.NewConfigHandler(fileConfigs),
 		file.NewHandler(file.NewService(gdb, fileConfigs)),
 		sse.NewHandler(sseConfig, m.sseSender),
 		redis.NewHandler(redisClient),
 		db.NewHandler(dataSources),
 		codegen.NewHandler(codegen.NewService(gdb, dataSources)),
-		job.NewHandler(m.jobs, jobLogs),
+		job.NewHandler(m.jobs, jobLogs, m.dicts),
 	}
 	return m
 }
@@ -124,6 +146,11 @@ func (m *Module) WebSocketHandler() *frameworkws.Handler {
 // WebSocketSenderAPI 给 system 的 WebSocket 发送入口。
 func (m *Module) WebSocketSenderAPI() api.WebSocketSenderAPI {
 	return websocket.NewSenderAPI(m.sender)
+}
+
+// ConfigAPI 给 system 的参数配置读取（如 system.user.register-enabled）。
+func (m *Module) ConfigAPI() api.ConfigAPI {
+	return config.NewAPI(m.configs)
 }
 
 // SseSenderAPI 给 system 的 SSE 发送入口，SSE 关闭时不发送、不报错。

@@ -8,8 +8,10 @@ import (
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system/dict"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
 )
@@ -86,15 +88,17 @@ func (s *Service) GetLoginLog(ctx context.Context, scope tenant.Scope, id int64)
 // Handler 管理后台 - 登录日志。
 type Handler struct {
 	service *Service
+	dicts   excel.DictAPI
 }
 
-// NewHandler 构造登录日志 handler。
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+// NewHandler 构造登录日志 handler；dicts 是导出的字典列用的字典数据。
+func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+	return &Handler{service: service, dicts: dicts}
 }
 
-// Register 登记路由。导出 Excel 在 Excel 阶段实现。
+// Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/system/login-log/export-excel", web.RequirePermission("system:login-log:export"), h.export)
 	routes.Handle(http.MethodGet, "/system/login-log/get", web.RequirePermission("system:login-log:query"), h.get)
 	routes.Handle(http.MethodGet, "/system/login-log/page", web.RequirePermission("system:login-log:query"), h.page)
 }
@@ -148,4 +152,41 @@ func (h *Handler) page(c *gin.Context) {
 		return
 	}
 	web.Success(c, resp)
+}
+
+// export LoginLogController#exportLoginLog：登录日志.xls，工作表「数据列表」。
+func (h *Handler) export(c *gin.Context) {
+	req, err := BindPageReq(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	scope, err := web.TenantScope(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	req.Page.PageSize = web.PageSizeNone
+	page, err := h.service.GetLoginLogPage(c.Request.Context(), scope, req)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	sheet := excel.NewSheet("数据列表", "日志主键", "日志类型", "用户账号", "登录结果", "登录 IP", "浏览器 UA", "登录时间")
+	for _, row := range page.List {
+		logType, err := dicts.Cell(dict.TypeLoginType, row.LogType)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		result, err := dicts.Cell(dict.TypeLoginResult, row.Result)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		sheet.Add(excel.Long(row.ID), logType, excel.Text(row.Username), result, excel.Text(row.UserIP),
+			excel.Text(row.UserAgent), excel.DateTime(row.CreateTime))
+	}
+	excel.Write(c, "登录日志.xls", sheet)
 }

@@ -6,7 +6,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/infra/enums"
 	"yudao-server-family/go/internal/infra/model"
 )
 
@@ -96,15 +98,18 @@ func LogRespOf(row model.JobLog) JobLogRespVO {
 type Handler struct {
 	service *Service
 	logs    *LogService
+	dicts   excel.DictAPI
 }
 
-// NewHandler 构造定时任务 handler。
-func NewHandler(service *Service, logs *LogService) *Handler {
-	return &Handler{service: service, logs: logs}
+// NewHandler 构造定时任务 handler；dicts 是导出的字典列用的字典数据。
+func NewHandler(service *Service, logs *LogService, dicts excel.DictAPI) *Handler {
+	return &Handler{service: service, logs: logs, dicts: dicts}
 }
 
-// Register 登记路由。两个导出 Excel 在 Excel 阶段实现。
+// Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/infra/job/export-excel", web.RequirePermission("infra:job:export"), h.export)
+	routes.Handle(http.MethodGet, "/infra/job-log/export-excel", web.RequirePermission("infra:job:export"), h.exportLog)
 	routes.Handle(http.MethodPost, "/infra/job/create", web.RequirePermission("infra:job:create"), h.create)
 	routes.Handle(http.MethodPut, "/infra/job/update", web.RequirePermission("infra:job:update"), h.update)
 	routes.Handle(http.MethodPut, "/infra/job/update-status", web.RequirePermission("infra:job:update"), h.updateStatus)
@@ -226,7 +231,8 @@ func (h *Handler) get(c *gin.Context) {
 	web.Respond(c, &resp, nil)
 }
 
-func (h *Handler) page(c *gin.Context) {
+// bindPage 绑定 JobPageReqVO（@Valid），再做权限校验。
+func bindPage(c *gin.Context) (*JobPageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &JobPageReqVO{Page: b.Page(true), Name: b.String("name"), Status: b.Int("status"),
 		HandlerName: b.String("handlerName")}
@@ -234,6 +240,11 @@ func (h *Handler) page(c *gin.Context) {
 	if err == nil {
 		err = web.Authorize(c)
 	}
+	return req, err
+}
+
+func (h *Handler) page(c *gin.Context) {
+	req, err := bindPage(c)
 	if err != nil {
 		web.Fail(c, err)
 		return
@@ -287,7 +298,8 @@ func (h *Handler) getLog(c *gin.Context) {
 	web.Respond(c, &resp, nil)
 }
 
-func (h *Handler) logPage(c *gin.Context) {
+// bindLogPage 绑定 JobLogPageReqVO（@Valid），再做权限校验。
+func bindLogPage(c *gin.Context) (*JobLogPageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &JobLogPageReqVO{Page: b.Page(true), JobID: b.Long("jobId"), HandlerName: b.String("handlerName"),
 		BeginTime: b.Time("beginTime"), EndTime: b.Time("endTime"), Status: b.Int("status")}
@@ -295,10 +307,73 @@ func (h *Handler) logPage(c *gin.Context) {
 	if err == nil {
 		err = web.Authorize(c)
 	}
+	return req, err
+}
+
+func (h *Handler) logPage(c *gin.Context) {
+	req, err := bindLogPage(c)
 	if err != nil {
 		web.Fail(c, err)
 		return
 	}
 	resp, err := h.logs.GetJobLogPage(c.Request.Context(), req)
 	web.Respond(c, resp, err)
+}
+
+// export JobController#exportJobExcel：定时任务.xls，工作表「数据」。
+func (h *Handler) export(c *gin.Context) {
+	req, err := bindPage(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	req.Page.PageSize = web.PageSizeNone
+	page, err := h.service.GetJobPage(c.Request.Context(), req)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	sheet := excel.NewSheet("数据", "任务编号", "任务名称", "任务状态", "处理器的名字", "处理器的参数", "CRON 表达式",
+		"监控超时时间", "创建时间")
+	for _, row := range page.List {
+		status, err := dicts.Cell(enums.DictTypeJobStatus, row.Status)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		sheet.Add(excel.Long(row.ID), excel.Text(row.Name), status, excel.Text(row.HandlerName),
+			excel.TextOf(row.HandlerParam), excel.Text(row.CronExpression), excel.Int(row.MonitorTimeout),
+			excel.DateTime(row.CreateTime))
+	}
+	excel.Write(c, "定时任务.xls", sheet)
+}
+
+// exportLog JobLogController#exportJobLogExcel：任务日志.xls，工作表「数据」。
+func (h *Handler) exportLog(c *gin.Context) {
+	req, err := bindLogPage(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	req.Page.PageSize = web.PageSizeNone
+	page, err := h.logs.GetJobLogPage(c.Request.Context(), req)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	sheet := excel.NewSheet("数据", "日志编号", "任务编号", "处理器的名字", "处理器的参数", "第几次执行", "开始执行时间",
+		"结束执行时间", "执行时长", "任务状态", "结果数据", "创建时间")
+	for _, row := range page.List {
+		status, err := dicts.Cell(enums.DictTypeJobLogStatus, row.Status)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		sheet.Add(excel.Long(row.ID), excel.Long(row.JobID), excel.Text(row.HandlerName), excel.TextOf(row.HandlerParam),
+			excel.Int(row.ExecuteIndex), excel.DateTime(row.BeginTime), excel.DateTimeOf(row.EndTime),
+			excel.IntOf(row.Duration), status, excel.TextOf(row.Result), excel.DateTime(row.CreateTime))
+	}
+	excel.Write(c, "任务日志.xls", sheet)
 }

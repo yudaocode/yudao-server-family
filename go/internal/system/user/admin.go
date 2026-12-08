@@ -17,6 +17,7 @@ import (
 	"yudao-server-family/go/internal/framework/operatelog"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/infra/api"
 	"yudao-server-family/go/internal/system/dept"
 	"yudao-server-family/go/internal/system/dict"
 	"yudao-server-family/go/internal/system/enums"
@@ -41,6 +42,8 @@ type Deps struct {
 	Permissions *permission.Service
 	Dicts       *dict.Service
 	Logs        operatelog.Writer
+	// Configs 读参数配置（注册开关 system.user.register-enabled）。
+	Configs api.ConfigAPI
 }
 
 // validateIgnore AdminUserServiceImpl#validateUserForCreateOrUpdate 用 DataPermissionUtils.executeIgnore 包裹。

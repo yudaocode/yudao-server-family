@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/excel"
 	frameworklog "yudao-server-family/go/internal/framework/operatelog"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -191,8 +192,9 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// Register 登记路由。导出 Excel 在 Excel 阶段实现。
+// Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/system/operate-log/export-excel", web.RequirePermission("system:operate-log:export"), h.export)
 	routes.Handle(http.MethodGet, "/system/operate-log/get", web.RequirePermission("system:operate-log:query"), h.get)
 	routes.Handle(http.MethodGet, "/system/operate-log/page", web.RequirePermission("system:operate-log:query"), h.page)
 }
@@ -240,4 +242,31 @@ func (h *Handler) page(c *gin.Context) {
 		return
 	}
 	web.Success(c, resp)
+}
+
+// export OperateLogController#exportOperateLog：操作日志.xls，工作表「数据列表」，操作人按 @TransMethodResult 填昵称。
+// 「用户类型」只有 @DictFormat、没有 DictConvert 转换器，Java 照写整数。
+func (h *Handler) export(c *gin.Context) {
+	req, err := bindPageReq(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	scope, err := web.TenantScope(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	req.page.PageSize = web.PageSizeNone
+	page, err := h.service.PageOperateLog(c.Request.Context(), scope, req)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	sheet := excel.NewSheet("数据列表", "日志编号", "操作人", "用户类型", "操作模块类型", "操作名", "操作模块业务编号")
+	for _, row := range page.List {
+		sheet.Add(excel.Long(row.ID), excel.TextOf(row.UserName), excel.Int(row.UserType), excel.Text(row.Type),
+			excel.Text(row.SubType), excel.Long(row.BizID))
+	}
+	excel.Write(c, "操作日志.xls", sheet)
 }

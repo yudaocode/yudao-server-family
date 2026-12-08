@@ -11,6 +11,8 @@ var (
 	AuthThirdLoginNotBind        = exception.ErrorCode{Code: 1_002_000_005, Msg: "未绑定账号，需要进行绑定"}
 	AuthMobileNotExists          = exception.ErrorCode{Code: 1_002_000_007, Msg: "手机号不存在"}
 	AuthRegisterCaptchaCodeError = exception.ErrorCode{Code: 1_002_000_008, Msg: "验证码不正确，原因：{}"}
+	AuthQrcodeInvalid            = exception.ErrorCode{Code: 1_002_000_009, Msg: "二维码已失效或领取凭证不正确，请重新扫码"}
+	AuthQrcodeAlreadyConfirmed   = exception.ErrorCode{Code: 1_002_000_010, Msg: "二维码已被其他用户确认，请重新扫码"}
 
 	MenuNameDuplicate          = exception.ErrorCode{Code: 1_002_001_000, Msg: "已经存在该名字的菜单"}
 	MenuParentNotExists        = exception.ErrorCode{Code: 1_002_001_001, Msg: "父菜单不存在"}
@@ -37,6 +39,7 @@ var (
 	UserCountMax             = exception.ErrorCode{Code: 1_002_003_008, Msg: "创建用户失败，原因：超过租户最大租户配额({})！"}
 	UserImportInitPassword   = exception.ErrorCode{Code: 1_002_003_009, Msg: "初始密码不能为空"}
 	UserMobileNotExists      = exception.ErrorCode{Code: 1_002_003_010, Msg: "该手机号尚未注册"}
+	UserRegisterDisabled     = exception.ErrorCode{Code: 1_002_003_011, Msg: "注册功能已关闭"}
 	UserAdminNotAllowDisable = exception.ErrorCode{Code: 1_002_003_012, Msg: "超级管理员或租户管理员账号不能禁用"}
 	UserAdminNotAllowDelete  = exception.ErrorCode{Code: 1_002_003_013, Msg: "超级管理员或租户管理员账号不能删除"}
 
@@ -130,6 +133,12 @@ const (
 	StatusDisable = 1
 )
 
+// SexEnum。
+const (
+	SexMale   = 1
+	SexFemale = 2
+)
+
 // SmsSceneEnum：验证码发送场景对应的短信模板编码。
 var SmsSceneTemplateCodes = map[int32]string{
 	1: "user-sms-login", 2: "user-update-mobile", 3: "user-update-password", 4: "user-reset-password",
@@ -147,6 +156,7 @@ const (
 	LoginLogTypeUsername     = 100
 	LoginLogTypeSocial       = 101
 	LoginLogTypeMobile       = 103
+	LoginLogTypeQrcode       = 105
 	LoginLogTypeLogout       = 200
 	LoginLogTypeLogoutDelete = 202
 )

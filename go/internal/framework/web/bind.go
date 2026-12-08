@@ -825,6 +825,58 @@ func Validate(dst any) error {
 	return nil
 }
 
+// nullSafeRules 对 null 也执行的规则（@NotNull、@NotBlank、@NotEmpty）；其余规则对 null 视为通过。
+var nullSafeRules = map[string]bool{"required": true, "notblank": true, "notempty": true}
+
+// Violations 对应 ValidationUtils#validate 抛出的 ConstraintViolationException#getMessage：逐个规则校验，每条违规写成
+// `字段: 文案`，用 `, ` 连接，全部通过时为空串。字段按声明顺序（json 名）、同字段按 validate 标签里的顺序（Java 为
+// HashSet 顺序，不确定）。只支持一层结构体与逗号分隔的简单规则（不支持 dive、`|`），不含 Checker 的 @AssertTrue。
+func Violations(dst any) string {
+	value := reflect.Indirect(reflect.ValueOf(dst))
+	dstType := value.Type()
+	var parts []string
+	for i := 0; i < dstType.NumField(); i++ {
+		field := dstType.Field(i)
+		tag := field.Tag.Get("validate")
+		if tag == "" {
+			continue
+		}
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if name == "" {
+			name = field.Name
+		}
+		current := value.Field(i)
+		isNil := current.Kind() == reflect.Pointer && current.IsNil()
+		for _, rule := range strings.Split(tag, ",") {
+			ruleName, _, _ := strings.Cut(rule, "=")
+			if ruleName == "omitnil" || ruleName == "omitempty" || (isNil && !nullSafeRules[ruleName]) {
+				continue
+			}
+			err := validatorInstance().Var(current.Interface(), rule)
+			var errs validator.ValidationErrors
+			if err == nil {
+				continue
+			}
+			if !errors.As(err, &errs) || len(errs) == 0 {
+				panic(fmt.Sprintf("校验规则 %q 执行失败: %v", rule, err))
+			}
+			parts = append(parts, name+": "+ruleMessage(field, ruleName))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// ruleMessage 字段 msg 标签里某个规则的文案。
+func ruleMessage(field reflect.StructField, rule string) string {
+	for _, item := range strings.Split(field.Tag.Get("msg"), ";") {
+		tag, message, found := strings.Cut(item, "=")
+		if found && strings.TrimSpace(tag) == rule {
+			return message
+		}
+	}
+	return rule
+}
+
 func messageOf(dstType reflect.Type, fieldError validator.FieldError) string {
 	for dstType.Kind() == reflect.Pointer {
 		dstType = dstType.Elem()

@@ -21,8 +21,11 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// Register 登记路由。导出、导入 Excel 在 Excel 阶段实现。
+// Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/system/user/export-excel", web.RequirePermission("system:user:export"), h.export)
+	routes.Handle(http.MethodGet, "/system/user/get-import-template", web.Authenticated, h.importTemplate)
+	routes.Handle(http.MethodPost, "/system/user/import", web.RequirePermission("system:user:import"), h.importExcel)
 	routes.Handle(http.MethodPost, "/system/user/create", web.RequirePermission("system:user:create"), h.create)
 	routes.Handle(http.MethodPut, "/system/user/update", web.RequirePermission("system:user:update"), h.update)
 	routes.Handle(http.MethodDelete, "/system/user/delete", web.RequirePermission("system:user:delete"), h.delete)
@@ -131,13 +134,19 @@ func (h *Handler) updateStatus(c *gin.Context) {
 	web.RespondTrue(c, h.service.UpdateUserStatus(c.Request.Context(), web.Operator(c), ts, ds, *req.ID, *req.Status))
 }
 
-func (h *Handler) page(c *gin.Context) {
+// bindPage 绑定 UserPageReqVO（分页 @Valid、导出 @Validated）。
+func bindPage(c *gin.Context) (*UserPageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &UserPageReqVO{
 		Page: b.Page(true), Username: b.String("username"), Mobile: b.String("mobile"), Status: b.Int("status"),
 		CreateTime: b.TimeRange("createTime"), DeptID: b.Long("deptId"), RoleID: b.Long("roleId"),
 	}
-	if err := b.Err(); err != nil {
+	return req, b.Err()
+}
+
+func (h *Handler) page(c *gin.Context) {
+	req, err := bindPage(c)
+	if err != nil {
 		web.Fail(c, err)
 		return
 	}

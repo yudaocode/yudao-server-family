@@ -5,7 +5,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/excel"
+	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system/dict"
 	"yudao-server-family/go/internal/system/model"
 )
 
@@ -60,15 +63,17 @@ func SimpleOf(row model.Post) PostSimpleRespVO {
 // Handler 管理后台 - 岗位。
 type Handler struct {
 	service *Service
+	dicts   excel.DictAPI
 }
 
-// NewHandler 构造岗位 handler。
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+// NewHandler 构造岗位 handler；dicts 是导出的字典列用的字典数据。
+func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+	return &Handler{service: service, dicts: dicts}
 }
 
-// Register 登记路由。导出 Excel 在 Excel 阶段实现。
+// Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/system/post/export-excel", web.RequirePermission("system:post:export"), h.export)
 	routes.Handle(http.MethodPost, "/system/post/create", web.RequirePermission("system:post:create"), h.create)
 	routes.Handle(http.MethodPut, "/system/post/update", web.RequirePermission("system:post:update"), h.update)
 	routes.Handle(http.MethodDelete, "/system/post/delete", web.RequirePermission("system:post:delete"), h.delete)
@@ -166,18 +171,49 @@ func (h *Handler) simpleList(c *gin.Context) {
 	web.Respond(c, web.MapList(rows, SimpleOf), err)
 }
 
-func (h *Handler) page(c *gin.Context) {
+// bindPage 绑定并校验 PostPageReqVO，再判定权限、取租户（分页与导出共用）。
+func bindPage(c *gin.Context) (*PostPageReqVO, tenant.Scope, error) {
 	b := web.BindQuery(c)
 	req := &PostPageReqVO{Page: b.Page(true), Code: b.String("code"), Name: b.String("name"), Status: b.Int("status")}
 	if err := b.Err(); err != nil {
-		web.Fail(c, err)
-		return
+		return nil, tenant.Scope{}, err
 	}
 	ts, err := web.TenantScope(c)
+	return req, ts, err
+}
+
+func (h *Handler) page(c *gin.Context) {
+	req, ts, err := bindPage(c)
 	if err != nil {
 		web.Fail(c, err)
 		return
 	}
 	resp, err := h.service.GetPostPage(c.Request.Context(), ts, req)
 	web.Respond(c, resp, err)
+}
+
+// export PostController#export：岗位数据.xls，工作表「岗位列表」。
+func (h *Handler) export(c *gin.Context) {
+	req, ts, err := bindPage(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	req.Page.PageSize = web.PageSizeNone
+	page, err := h.service.GetPostPage(c.Request.Context(), ts, req)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	sheet := excel.NewSheet("岗位列表", "岗位序号", "岗位名称", "岗位编码", "岗位排序", "状态")
+	for _, row := range page.List {
+		status, err := dicts.Cell(dict.TypeCommonStatus, row.Status)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		sheet.Add(excel.Long(row.ID), excel.Text(row.Name), excel.Text(row.Code), excel.Int(row.Sort), status)
+	}
+	excel.Write(c, "岗位数据.xls", sheet)
 }

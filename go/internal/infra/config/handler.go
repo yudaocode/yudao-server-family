@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/enums"
@@ -55,15 +56,17 @@ func RespOf(row model.Config) ConfigRespVO {
 // Handler 管理后台 - 参数配置。
 type Handler struct {
 	service *Service
+	dicts   excel.DictAPI
 }
 
-// NewHandler 构造参数配置 handler。
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+// NewHandler 构造参数配置 handler；dicts 是导出的字典列用的字典数据。
+func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+	return &Handler{service: service, dicts: dicts}
 }
 
-// Register 登记路由。导出 Excel 在 Excel 阶段实现。
+// Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/infra/config/export-excel", web.RequirePermission("infra:config:export"), h.export)
 	routes.Handle(http.MethodPost, "/infra/config/create", web.RequirePermission("infra:config:create"), h.create)
 	routes.Handle(http.MethodPut, "/infra/config/update", web.RequirePermission("infra:config:update"), h.update)
 	routes.Handle(http.MethodDelete, "/infra/config/delete", web.RequirePermission("infra:config:delete"), h.delete)
@@ -162,20 +165,58 @@ func (h *Handler) getValueByKey(c *gin.Context) {
 	web.Respond(c, &row.Value, nil)
 }
 
-func (h *Handler) page(c *gin.Context) {
+// bindPage 绑定 ConfigPageReqVO（validate 对应接口参数上有没有 @Valid），再做权限校验。
+func bindPage(c *gin.Context, validate bool) (*ConfigPageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &ConfigPageReqVO{
-		Page: b.Page(true), Name: b.String("name"), Key: b.String("key"), Type: b.Int("type"),
+		Page: b.Page(validate), Name: b.String("name"), Key: b.String("key"), Type: b.Int("type"),
 		CreateTime: b.TimeRange("createTime"),
 	}
 	err := b.Err()
 	if err == nil {
 		err = web.Authorize(c)
 	}
+	return req, err
+}
+
+func (h *Handler) page(c *gin.Context) {
+	req, err := bindPage(c, true)
 	if err != nil {
 		web.Fail(c, err)
 		return
 	}
 	resp, err := h.service.GetConfigPage(c.Request.Context(), req)
 	web.Respond(c, resp, err)
+}
+
+// export ConfigController#exportConfig（参数没有 @Valid）：参数配置.xls，工作表「数据」。
+func (h *Handler) export(c *gin.Context) {
+	req, err := bindPage(c, false)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	req.Page.PageSize = web.PageSizeNone
+	page, err := h.service.GetConfigPage(c.Request.Context(), req)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	sheet := excel.NewSheet("数据", "参数配置序号", "参数分类", "参数名称", "参数键名", "参数键值", "参数类型", "是否可见", "备注", "创建时间")
+	for _, row := range page.List {
+		configType, err := dicts.Cell(enums.DictTypeConfigType, row.Type)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		visible, err := dicts.Cell(enums.DictTypeBooleanString, row.Visible)
+		if err != nil {
+			web.Fail(c, err)
+			return
+		}
+		sheet.Add(excel.Long(row.ID), excel.Text(row.Category), excel.Text(row.Name), excel.Text(row.Key),
+			excel.Text(row.Value), configType, visible, excel.TextOf(row.Remark), excel.DateTime(row.CreateTime))
+	}
+	excel.Write(c, "参数配置.xls", sheet)
 }
