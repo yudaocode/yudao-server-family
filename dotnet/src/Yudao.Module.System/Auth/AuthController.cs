@@ -74,6 +74,36 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     }
 
     /// <summary>
+    /// 发送手机验证码。Java：AuthController#sendLoginSmsCode，@PermitAll。
+    /// </summary>
+    [HttpPost("send-sms-code")]
+    [PermitAll]
+    public async Task<CommonResult<bool>> SendLoginSmsCodeAsync([FromBody] AuthSmsSendReqVO reqVO)
+    {
+        await authService.SendSmsCodeAsync(HttpContext.GetTenantScope(), ClientOf(), reqVO);
+        return CommonResult.Success(true);
+    }
+
+    /// <summary>
+    /// 使用短信验证码登录。Java：AuthController#smsLogin，@PermitAll。
+    /// </summary>
+    [HttpPost("sms-login")]
+    [PermitAll]
+    public async Task<CommonResult<AuthLoginRespVO>> SmsLoginAsync([FromBody] AuthSmsLoginReqVO reqVO) =>
+        CommonResult.Success(await authService.SmsLoginAsync(HttpContext.GetTenantScope(), ClientOf(), reqVO));
+
+    /// <summary>
+    /// 通过短信验证码重置密码。Java：AuthController#resetPassword，@PermitAll。
+    /// </summary>
+    [HttpPost("reset-password")]
+    [PermitAll]
+    public async Task<CommonResult<bool>> ResetPasswordAsync([FromBody] AuthResetPasswordReqVO reqVO)
+    {
+        await authService.ResetPasswordAsync(HttpContext.GetTenantScope(), ClientOf(), HttpContext.GetOperateLogRequest(), reqVO);
+        return CommonResult.Success(true);
+    }
+
+    /// <summary>
     /// 请求方信息；请求带有效令牌时记下登录用户，作为审计字段的操作人。
     /// </summary>
     private AuthClient ClientOf() =>

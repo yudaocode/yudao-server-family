@@ -231,6 +231,33 @@ public static class ServletParameters
         return names;
     }
 
+    /// <summary>
+    /// 表单 POST（<c>application/x-www-form-urlencoded</c>）的 <c>@RequestBody String</c>：请求体已按参数表读走（Java 的
+    /// ApiAccessLogFilter 先取参数），Spring 6.2 ServletServerHttpRequest#getBodyFromServletRequestParameters 按参数表（查询串在前）
+    /// 重新拼成 <c>名=值&amp;…</c>，名与值按 URLEncoder 编码。不是表单 POST 时返回 null。
+    /// </summary>
+    public static async Task<string?> FormPostBodyAsync(HttpContext context)
+    {
+        var request = context.Request;
+        if (!HttpMethods.IsPost(request.Method) || request.ContentType?.Contains("application/x-www-form-urlencoded", StringComparison.Ordinal) != true)
+        {
+            return null;
+        }
+        var builder = new System.Text.StringBuilder();
+        foreach (var name in await NamesAsync(context).ConfigureAwait(false))
+        {
+            foreach (var value in await ValuesAsync(context, name).ConfigureAwait(false))
+            {
+                if (builder.Length > 0)
+                {
+                    builder.Append('&');
+                }
+                builder.Append(JavaText.UrlEncode(name)).Append('=').Append(JavaText.UrlEncode(value));
+            }
+        }
+        return builder.ToString();
+    }
+
     private static async Task<IReadOnlyList<string>> ValuesAsync(HttpContext context, string name)
     {
         var request = context.Request;

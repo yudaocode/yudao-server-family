@@ -102,6 +102,26 @@ public sealed class JavaJsonValue
     /// <summary>布尔值；不是布尔时为 null。</summary>
     public bool? Bool => Kind == JavaJsonKind.Bool ? _bool : null;
 
+    /// <summary>java.lang.String 值。</summary>
+    public static JavaJsonValue OfString(string text) => new(JavaJsonKind.String, text);
+
+    /// <summary>
+    /// 把对象里已有键 key 的值换成 value 的副本（Map#put 已有键，位置不变）；不是对象或没有该键时返回自身。
+    /// </summary>
+    public JavaJsonValue With(string key, JavaJsonValue value)
+    {
+        var index = Kind == JavaJsonKind.Object ? _keys.IndexOf(key) : -1;
+        if (index < 0)
+        {
+            return this;
+        }
+        var copy = new JavaJsonValue(JavaJsonKind.Object);
+        copy._keys.AddRange(_keys);
+        copy._items.AddRange(_items);
+        copy._items[index] = value;
+        return copy;
+    }
+
     /// <summary>Map#get：不是对象或没有该键时返回 <see cref="Null"/>。</summary>
     public JavaJsonValue Get(string key)
     {

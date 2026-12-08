@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Yudao.Framework.OperateLog;
 using Yudao.Framework.Security;
+using Yudao.Framework.Time;
 using Yudao.Module.System.Auth;
 using Yudao.Module.System.Dept;
 using Yudao.Module.System.Dict;
@@ -14,6 +15,7 @@ using Yudao.Module.System.Notify;
 using Yudao.Module.System.OAuth2;
 using Yudao.Module.System.Permission;
 using Yudao.Module.System.Security;
+using Yudao.Module.System.Sms;
 using Yudao.Module.System.Social;
 using Yudao.Module.System.Social.Provider;
 using Yudao.Module.System.Tenant;
@@ -74,10 +76,23 @@ public static class SystemModule
             "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
         ["system_social_user_bind"] = ["id", "user_id", "user_type", "social_type", "social_user_id",
             "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_sms_channel"] = ["id", "signature", "code", "status", "remark", "api_key", "api_secret", "callback_url",
+            "creator", "create_time", "updater", "update_time", "deleted"],
+        ["system_sms_template"] = ["id", "type", "status", "code", "name", "content", "params", "remark", "api_template_id", "channel_id",
+            "channel_code", "creator", "create_time", "updater", "update_time", "deleted"],
+        ["system_sms_log"] = ["id", "channel_id", "channel_code", "template_id", "template_code", "template_type", "template_content",
+            "template_params", "api_template_id", "mobile", "user_id", "user_type", "send_status", "send_time", "api_send_code", "api_send_msg",
+            "api_request_id", "api_serial_no", "receive_status", "receive_time", "api_receive_code", "api_receive_msg",
+            "creator", "create_time", "updater", "update_time", "deleted"],
+        ["system_sms_code"] = ["id", "mobile", "code", "create_ip", "scene", "today_index", "used", "used_time", "used_ip",
+            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
     };
 
-    public static IServiceCollection AddSystemModule(this IServiceCollection services, CaptchaOptions captchaOptions, SocialOptions socialOptions)
+    public static IServiceCollection AddSystemModule(this IServiceCollection services, CaptchaOptions captchaOptions, SocialOptions socialOptions,
+        SmsCodeOptions? smsCodeOptions = null)
     {
+        var smsCode = smsCodeOptions ?? new SmsCodeOptions();
+        smsCode.Validate();
         services.AddSingleton(captchaOptions);
         services.AddSingleton(socialOptions);
         services.AddSingleton(provider => provider.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions);
@@ -135,6 +150,14 @@ public static class SystemModule
         services.AddSingleton<INotifyTemplateService, NotifyTemplateService>();
         services.AddSingleton<NotifyMessageRepository>();
         services.AddSingleton<INotifyMessageService, NotifyMessageService>();
+        services.AddSingleton(smsCode);
+        services.AddSingleton(provider => new SmsClientOptions(provider.GetRequiredService<AppClock>().TimeZone));
+        services.AddSingleton<SmsRepository>();
+        services.AddSingleton<SmsSendQueue>();
+        services.AddHostedService(provider => provider.GetRequiredService<SmsSendQueue>());
+        services.AddSingleton<SmsService>();
+        services.AddSingleton<ISmsService>(provider => provider.GetRequiredService<SmsService>());
+        services.AddSingleton<SmsCodeService>();
         return services;
     }
 }

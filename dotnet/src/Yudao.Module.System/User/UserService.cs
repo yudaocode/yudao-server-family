@@ -275,6 +275,24 @@ internal sealed class UserService(
     }
 
     /// <summary>
+    /// AdminUserServiceImpl#updateUserPassword(id, password) 在调用方事务里执行（短信找回密码的 @Transactional）：校验用户存在后更新密码，返回
+    /// 「重置用户密码」操作日志，由调用方提交后经 <see cref="DispatchOperateLogAsync"/> 写入。
+    /// </summary>
+    internal async Task<OperateLogRecord?> UpdateUserPasswordAsync(ISqlSugarClient tx, TenantScope tenant, DataPermissionScope dataScope,
+        long? operatorId, long id, string password)
+    {
+        var user = await ValidateUserExistsAsync(tx, tenant, dataScope, id).ConfigureAwait(false);
+        var encoded = Encoder.Encode(password);
+        await UpdateQuery(tx, tenant, dataScope).SetColumns(it => it.Password == encoded).UpdateFill(clock.Now(), operatorId)
+            .Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false);
+        return Record("重置用户密码", id, user.Nickname, $"重置了用户【{user.Nickname}】的密码");
+    }
+
+    /// <summary>事务提交后写操作日志（匿名请求不写）。</summary>
+    internal Task DispatchOperateLogAsync(TenantScope tenant, OperateLogRequest operation, OperateLogRecord? record) =>
+        DispatchAsync(tenant, operation, record);
+
+    /// <summary>
     /// AdminUserServiceImpl#updateUserStatus（READ COMMITTED）：禁用时校验不是管理员；更新匹配到用户行（MySQL 默认按匹配行计数，状态本来就是
     /// 禁用的请求同样匹配）且为禁用时，在同一事务里吊销该用户的令牌，提交后清缓存。UPDATE 持有用户行写锁，锁序先于令牌行。
     /// </summary>

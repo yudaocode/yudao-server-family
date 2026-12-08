@@ -1,6 +1,9 @@
 using Microsoft.Extensions.Logging;
 using Yudao.Framework.Captcha;
 using Yudao.Framework.Common;
+using Yudao.Framework.DataPermission;
+using Yudao.Framework.Db;
+using Yudao.Framework.OperateLog;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
@@ -8,6 +11,7 @@ using Yudao.Module.System.Enums;
 using Yudao.Module.System.Logger;
 using Yudao.Module.System.OAuth2;
 using Yudao.Module.System.Permission;
+using Yudao.Module.System.Sms;
 using Yudao.Module.System.Social;
 using Yudao.Module.System.User;
 
@@ -46,6 +50,23 @@ public interface IAuthService
 
     /// <summary>AuthController#getPermissionInfo（@DataPermission(enable = false)）。用户不存在时返回 null。</summary>
     Task<AuthPermissionInfoRespVO?> GetPermissionInfoAsync(TenantScope scope, long userId);
+
+    /// <summary>
+    /// AdminAuthServiceImpl#sendSmsCode：找回密码场景先做图形验证码校验（关闭验证码时跳过），再校验手机号对应的用户存在，然后发送验证码。
+    /// </summary>
+    Task SendSmsCodeAsync(TenantScope scope, AuthClient client, AuthSmsSendReqVO req);
+
+    /// <summary>
+    /// AdminAuthServiceImpl#smsLogin：使用验证码（不在事务里）→ 按手机号取用户（不存在报 1_002_003_003）→ 记录登录日志（类型 103，账号为
+    /// 手机号）并创建令牌。
+    /// </summary>
+    Task<AuthLoginRespVO> SmsLoginAsync(TenantScope scope, AuthClient client, AuthSmsLoginReqVO req);
+
+    /// <summary>
+    /// AdminAuthServiceImpl#resetPassword（@Transactional）：按手机号取用户（不存在报 1_002_003_010）→ 使用验证码 → 更新密码，三步在同一事务；
+    /// 改密码失败时验证码不被消费。已有的令牌不吊销（同 Java）。请求带有效令牌时提交后写「重置用户密码」操作日志，匿名时不写。
+    /// </summary>
+    Task ResetPasswordAsync(TenantScope scope, AuthClient client, OperateLogRequest operation, AuthResetPasswordReqVO req);
 }
 
 /// <summary>
@@ -64,8 +85,56 @@ internal sealed partial class AuthService(
     CaptchaEngine captcha,
     SocialService social,
     CaptchaOptions captchaOptions,
+    SmsCodeService smsCodes,
+    UserService userService,
+    DbFactory dbFactory,
     ILogger<AuthService> logger) : IAuthService
 {
+    /// <summary>免登录接口没有登录用户，数据权限规则不生效。</summary>
+    private static readonly DataPermissionScope ResetPasswordIgnore = DataPermissionScope.Ignore("AdminAuthServiceImpl#resetPassword 免登录");
+
+    public async Task SendSmsCodeAsync(TenantScope scope, AuthClient client, AuthSmsSendReqVO req)
+    {
+        if (req.Scene == SystemEnums.SmsSceneAdminResetPassword && captchaOptions.Enable)
+        {
+            if (string.IsNullOrEmpty(req.CaptchaVerification))
+            {
+                throw ServiceException.InvalidParam("验证码不能为空");
+            }
+            var (message, passed) = await captcha.VerificationAsync(req.CaptchaVerification, CancellationToken.None).ConfigureAwait(false);
+            if (!passed)
+            {
+                throw ServiceException.Of(ErrorCodeConstants.AuthRegisterCaptchaCodeError, message);
+            }
+        }
+        _ = await users.GetUserByMobileAsync(null, scope, req.Mobile!).ConfigureAwait(false)
+            ?? throw ServiceException.Of(ErrorCodeConstants.AuthMobileNotExists);
+        await smsCodes.SendSmsCodeAsync(scope, client.OperatorId, req.Mobile!, req.Scene!.Value, client.Ip).ConfigureAwait(false);
+    }
+
+    public async Task<AuthLoginRespVO> SmsLoginAsync(TenantScope scope, AuthClient client, AuthSmsLoginReqVO req)
+    {
+        await smsCodes.UseSmsCodeAsync(null, scope, client.OperatorId, req.Mobile!, req.Code!, SystemEnums.SmsSceneAdminLogin, client.Ip)
+            .ConfigureAwait(false);
+        var user = await users.GetUserByMobileAsync(null, scope, req.Mobile!).ConfigureAwait(false)
+            ?? throw ServiceException.Of(ErrorCodeConstants.UserNotExists);
+        return await CreateTokenAfterLoginSuccessAsync(scope, client, user, req.Mobile!, SystemEnums.LoginLogTypeMobile).ConfigureAwait(false);
+    }
+
+    public async Task ResetPasswordAsync(TenantScope scope, AuthClient client, OperateLogRequest operation, AuthResetPasswordReqVO req)
+    {
+        var record = await dbFactory.InTransactionAsync(async tx =>
+        {
+            var user = await users.GetUserByMobileAsync(tx, scope, req.Mobile!).ConfigureAwait(false)
+                ?? throw ServiceException.Of(ErrorCodeConstants.UserMobileNotExists);
+            await smsCodes.UseSmsCodeAsync(tx, scope, client.OperatorId, req.Mobile!, req.Code!, SystemEnums.SmsSceneAdminResetPassword, client.Ip)
+                .ConfigureAwait(false);
+            return await userService.UpdateUserPasswordAsync(tx, scope, ResetPasswordIgnore, operation.UserId, user.Id, req.Password!)
+                .ConfigureAwait(false);
+        }).ConfigureAwait(false);
+        await userService.DispatchOperateLogAsync(scope, operation, record).ConfigureAwait(false);
+    }
+
     public async Task<AuthLoginRespVO> LoginAsync(TenantScope scope, AuthClient client, AuthLoginReqVO req)
     {
         var username = req.Username ?? "";

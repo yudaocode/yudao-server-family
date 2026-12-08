@@ -30,6 +30,18 @@ internal sealed class AdminUserService(DbFactory dbFactory, AdminUserRepository 
         };
     }
 
+    /// <summary>AdminUserServiceImpl#getUserByMobile（selectOne：同手机号多行按系统异常）；db 为 null 时用新句柄。</summary>
+    public async Task<AdminUserDO?> GetUserByMobileAsync(ISqlSugarClient? db, TenantScope scope, string mobile)
+    {
+        var rows = await repository.SelectByMobileAsync(db ?? dbFactory.Create(), scope, mobile).ConfigureAwait(false);
+        return rows.Count switch
+        {
+            0 => null,
+            1 => rows[0],
+            _ => throw new InvalidOperationException($"{scope} 下有多个未删除的同手机号用户"),
+        };
+    }
+
     /// <summary>AdminUserServiceImpl#getUser；db 为 null 时用新句柄。</summary>
     public Task<AdminUserDO?> GetUserAsync(ISqlSugarClient? db, TenantScope scope, long id) =>
         repository.SelectByIdAsync(db ?? dbFactory.Create(), scope, id);
@@ -56,6 +68,9 @@ internal sealed class AdminUserRepository
 {
     public Task<List<AdminUserDO>> SelectByUsernameAsync(ISqlSugarClient db, TenantScope scope, string username) =>
         db.TenantQueryable<AdminUserDO>(scope).Where(it => it.Username == username).OrderBy(it => it.Id).Take(2).ToListAsync();
+
+    public Task<List<AdminUserDO>> SelectByMobileAsync(ISqlSugarClient db, TenantScope scope, string mobile) =>
+        db.TenantQueryable<AdminUserDO>(scope).Where(it => it.Mobile == mobile).OrderBy(it => it.Id).Take(2).ToListAsync();
 
     public async Task<AdminUserDO?> SelectByIdAsync(ISqlSugarClient db, TenantScope scope, long id)
     {

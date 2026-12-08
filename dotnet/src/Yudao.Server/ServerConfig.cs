@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Yudao.Framework.Captcha;
 using Yudao.Framework.Push.Sse;
+using Yudao.Module.System.Sms;
 
 namespace Yudao.Server;
 
@@ -12,7 +13,7 @@ namespace Yudao.Server;
 /// YUDAO_CAPTCHA_ENABLE（默认 true）、YUDAO_CAPTCHA_TYPE（blockPuzzle 默认、clickWord、pictureWord）、
 /// YUDAO_CAPTCHA_WATER_MARK（默认「芋道源码」）、YUDAO_LOG_LEVEL（debug/info/warn/error，默认 info）、
 /// YUDAO_DATABASE_MAX_OPEN_CONNS（连接池上限，默认 20）、YUDAO_ENCRYPTOR_PASSWORD（字段加密密钥，默认同 Java）、
-/// YUDAO_SOCIAL_API_BASE_OVERRIDE（仅供测试，默认空）。
+/// YUDAO_SOCIAL_API_BASE_OVERRIDE（仅供测试，默认空）、YUDAO_SMS_CODE_BEGIN / YUDAO_SMS_CODE_END（短信验证码范围，默认 100000、999999）。
 /// </summary>
 internal sealed record ServerConfig
 {
@@ -55,6 +56,12 @@ internal sealed record ServerConfig
     /// </summary>
     public string? SocialApiBaseOverride { get; init; }
 
+    /// <summary>
+    /// yudao.sms-code.*：验证码范围 YUDAO_SMS_CODE_BEGIN（默认 100000）、YUDAO_SMS_CODE_END（默认 999999），须为非负整数且
+    /// 0 ≤ begin ≤ end ≤ 999999；其余取 Java 默认值。
+    /// </summary>
+    public required SmsCodeOptions SmsCode { get; init; }
+
     public static ServerConfig FromEnvironment(Func<string, string?> env)
     {
         string Required(string name) =>
@@ -86,7 +93,37 @@ internal sealed record ServerConfig
             Sse = ParseSse(env),
             EncryptorPassword = Optional("YUDAO_ENCRYPTOR_PASSWORD", Yudao.Framework.Db.FieldEncryptor.DefaultPassword),
             SocialApiBaseOverride = ParseSocialApiBaseOverride(env("YUDAO_SOCIAL_API_BASE_OVERRIDE")),
+            SmsCode = ParseSmsCode(env),
         };
+    }
+
+    internal static SmsCodeOptions ParseSmsCode(Func<string, string?> env)
+    {
+        var defaults = new SmsCodeOptions();
+        int Code(string name, int fallback)
+        {
+            if (env(name) is not { Length: > 0 } text)
+            {
+                return fallback;
+            }
+            return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+                ? value
+                : throw new InvalidOperationException($"{name} 必须是非负整数");
+        }
+        var options = defaults with
+        {
+            BeginCode = Code("YUDAO_SMS_CODE_BEGIN", defaults.BeginCode),
+            EndCode = Code("YUDAO_SMS_CODE_END", defaults.EndCode),
+        };
+        try
+        {
+            options.Validate();
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new InvalidOperationException("YUDAO_SMS_CODE_BEGIN / YUDAO_SMS_CODE_END：" + exception.Message, exception);
+        }
+        return options;
     }
 
     /// <summary>见 <see cref="SocialApiBaseOverride"/>，与 Go loadSocialAPIBaseOverride 一致：允许末尾一个 /，端口按十进制规范化（如 080 为 80）。</summary>

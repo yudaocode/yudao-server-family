@@ -5,7 +5,7 @@
 ## 1. 现状
 
 - 2026-12-06 按用户指令开工，已有 MySQL 登录纵切：登录前租户接口（get-id-by-name、simple-list、get-by-website）、账号密码登录、权限信息与菜单、刷新、登出、三种验证码（获取、校验、登录二次校验）、跨域、认证与租户拒绝、参数校验响应。解决方案 `Yudao.sln` 有 Server、Framework、Module.System、Module.Infra 与两个测试项目。
-- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）、站内信模板、发送与「我的站内信」（`Module.System/Notify`，模板参数用 `Framework/Web/Json/JavaJsonValue`）、Redis 监控（`Module.Infra/Redis`，INFO 按 `Framework/Common/JavaProperties` 的 Properties#load 与 ConcurrentHashMap 遍历顺序输出，单测与 Go 同一份 JDK 17 探针逐条一致；StackExchange.Redis 把 INFO 算作管理命令，监控经 `Framework/Redis/RedisAdminConnection` 另建一条开启 `AllowAdmin` 的连接，共用连接不开管理模式；它默认走 RESP3，INFO 回的 verbatim string 转字符串带 `txt:` 前缀，解析前去掉），P2 的地区与 IP（第 9 节）、数据源配置（`Module.Infra/DataSource`，密码按 `Framework/Db/FieldEncryptor` 的 hutool AES 加密存储，连接校验见第 9 节）、OAuth2 管理（`Module.System/OAuth2`：客户端增删改查，列表列按 `Dal/JacksonStringList` 读写；访问令牌分页与强制退出，删除照 Java 走登出、登录日志 LOGOUT_DELETE 202、不更新最后登录信息）、代码生成（`Module.Infra/Codegen`，表结构读取、表定义管理、预览与下载，Scriban 模板生成 C#、菜单 SQL 与 Vue3 Element Plus，见第 9 节）、社交登录（`Module.System/Social`：社交客户端与社交用户管理、授权跳转、社交快捷登录、账号密码登录时绑定、个人中心绑定与解绑，平台请求只经 E2E 的本机钉钉替身验证，见第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
+- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）、站内信模板、发送与「我的站内信」（`Module.System/Notify`，模板参数用 `Framework/Web/Json/JavaJsonValue`）、Redis 监控（`Module.Infra/Redis`，INFO 按 `Framework/Common/JavaProperties` 的 Properties#load 与 ConcurrentHashMap 遍历顺序输出，单测与 Go 同一份 JDK 17 探针逐条一致；StackExchange.Redis 把 INFO 算作管理命令，监控经 `Framework/Redis/RedisAdminConnection` 另建一条开启 `AllowAdmin` 的连接，共用连接不开管理模式；它默认走 RESP3，INFO 回的 verbatim string 转字符串带 `txt:` 前缀，解析前去掉），P2 的地区与 IP（第 9 节）、数据源配置（`Module.Infra/DataSource`，密码按 `Framework/Db/FieldEncryptor` 的 hutool AES 加密存储，连接校验见第 9 节）、OAuth2 管理（`Module.System/OAuth2`：客户端增删改查，列表列按 `Dal/JacksonStringList` 读写；访问令牌分页与强制退出，删除照 Java 走登出、登录日志 LOGOUT_DELETE 202、不更新最后登录信息）、代码生成（`Module.Infra/Codegen`，表结构读取、表定义管理、预览与下载，Scriban 模板生成 C#、菜单 SQL 与 Vue3 Element Plus，见第 9 节）、社交登录（`Module.System/Social`：社交客户端与社交用户管理、授权跳转、社交快捷登录、账号密码登录时绑定、个人中心绑定与解绑，平台请求只经 E2E 的本机钉钉替身验证，见第 9 节）、短信（`Module.System/Sms`：渠道、模板、发送日志与四个渠道回调，发送验证码、短信登录与找回密码，五种渠道客户端只经本机回环的单测验证，见第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 .NET 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块。目录按「分层」一项确认的宿主加模块类库，即路线 1。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 开工条件：按需立项。有明确的使用方之后再开工，并且仓库根 `e2e/` 的共用用例至少覆盖登录、菜单、角色数据权限和租户隔离。在此之前不建解决方案和源码。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：单进程、单实例。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -152,6 +152,13 @@ dotnet/
   - 平台请求层 `Social/Provider`：移植 JustAuth 1.16.7 的授权地址（钉钉新版、企业微信扫码、微信开放平台、公众号、Gitee、QQ、微博）与钉钉新版、企业微信、公众号、小程序的换码取用户，不引入第三方 SDK，用 `HttpClient`（`SocketsHttpHandler`：不跟随重定向、不走代理，连接 10 秒、整体 30 秒，响应体上限 8 MiB）。错误、日志、凭据字段过滤与 Go 相同：平台错误只给本地文案与合法的平台错误码，网络错误日志只记固定分类，`raw_token_info`、`raw_user_info` 去掉凭据字段、键按字典序、超过 1024 个字符换成 `{"truncated":true}`。授权地址与 Go 同一份 JustAuth 实跑探针（`tests/Yudao.UnitTests/Social/testdata/authorize-probe.txt`）逐条一致，换码用内存 `HttpMessageHandler` 与本机回环端口的单测验证，没有连过真实平台。
   - 测试开关 `YUDAO_SOCIAL_API_BASE_OVERRIDE`（默认空）：平台请求改发到 `http://127.0.0.1:端口`（只接受这个形式，Host 头保留平台域名，启动时打一条 WARN）。E2E 的 `run.sh` 先启动本机替身 `e2e/dotnet/social_fake.py`（与 Go 同一份，只实现钉钉新版的换码与取用户，只绑 127.0.0.1 随机端口），再把地址传给服务并以 `E2E_SOCIAL_FAKE_URL` 传给用例。
 
+- **短信**（P2，`Module.System/Sms`，规则照 Go `internal/system/sms` 与 Go 第 9 节「短信」）：
+  - 管理端：渠道（`SmsChannelController`，删除前校验没有模板）、模板（校验渠道存在且开启、编码唯一、渠道侧模板，参数名按 `\{(.*?)}` 解析）、测试发送（`send-sms`）与发送日志；四个回调 `/admin-api/system/sms/callback/{aliyun,tencent,huawei,qiniu}` 免登录、忽略租户，请求体上限 2 MiB，华为云、七牛云照 `@RequestBody String` 空体报 400，表单 POST 的请求体按 Spring 先读参数表再重拼（`ServletParameters.FormPostBodyAsync`）。
+  - 发送照 `SmsSendServiceImpl`：模板 → 渠道 → 手机号 → 参数；模板或渠道关闭只记 IGNORE 日志；否则写 INIT 日志后由 `SmsSendQueue`（托管服务，停机时等待进行中的发送）在请求之外建客户端并发送，单次 2 分钟；建不出客户端时只记应用日志、日志停在 INIT（同 Java，异常在 try 之外）。渠道与模板每次查库、每次新建客户端。
+  - 渠道客户端 `SmsClients.cs`：阿里云（ACS3-HMAC-SHA256）、腾讯云（TC3-HMAC-SHA256）、华为云（SDK-HMAC-SHA256）、七牛云（Qiniu 签名）、钉钉调试机器人，不引入厂商 SDK，共用 `SmsTransport`（`SocketsHttpHandler`：连接 10 秒、整体 30 秒、不跟随重定向、按环境变量走代理，响应体上限 8 MiB）。请求与签名逐字节对照 Java 实测向量（与 Go 同一份）；Hutool JSON 的解析、输出与 getter 语义在 `HutoolJson.cs`，JDK 的 HashMap 顺序、字符串切分、数字与时间解析在 `SmsJava.cs`，`tests/Yudao.UnitTests/Sms` 与 Go 同一份 Java 探针（`testdata/javamap_probe.tsv`）逐条核对；渠道请求只经本机回环的假渠道服务验证，没有连过真实渠道。
+  - 验证码照 `SmsCodeServiceImpl`、`SmsCodeRedisDAO`：发送间隔按手机号 + 场景，当日条数、IP 每日与每小时额度用 Redis Lua 原子占用（小时额度不足时归还当日额度），同一手机号的签发经 10 秒的 Redis 锁 `sms_code_send_lock:{手机号}` 串行；验证码绑定签发租户，错误次数 5 次。认证接口 `send-sms-code`、`sms-login`（登录日志 103）、`reset-password` 在 `Auth`。范围由 `YUDAO_SMS_CODE_BEGIN`、`YUDAO_SMS_CODE_END` 配置（默认 100000～999999，见第 13 节），其余参数固定为 Java 默认值。
+  - 邮件不在本次范围，Excel 导出不登记。
+
 ## 10. 测试
 
 - 单测和第 3 节的依赖检查放在单测项目里，不连数据库。校验、数据范围计算、序列化、验证码判定这些纯逻辑在这里测。
@@ -186,7 +193,7 @@ scripts/integration-test.sh                                # 真库集成：新�
 - P2：地区与 IP、数据源配置、代码生成、邮件与短信、社交登录与 OAuth2 管理。
 - P0 不含 S3、FTP、SFTP、Excel、邮件、短信、社交登录和 MQ 广播。外置存储与 Excel 在 P1 开工前按 Rust 当时已验收的范围决定是否纳入。
 - 待定，实现到对应模块时再定，定了补进本文件：
-  - 已定（2026-12-06）：测试用 xUnit v3 + Microsoft.Testing.Platform；依赖检查用 NetArchTest.Rules（`tests/Yudao.UnitTests/ArchitectureTests.cs`）；异步分析器 Microsoft.VisualStudio.Threading.Analyzers 默认规则集，加 `AnalysisLevel` latest-recommended，例外写在 `.editorconfig`；专用库连接变量 `YUDAO_IT_DATABASE_URL`、`YUDAO_IT_REDIS_URL`；服务配置与 Go、Rust 同名（`YUDAO_DATABASE_URL`、`YUDAO_REDIS_URL`、`YUDAO_SERVER_ADDR`、`YUDAO_TIME_ZONE`、`YUDAO_CAPTCHA_*`、`YUDAO_LOG_LEVEL`、`YUDAO_DATABASE_MAX_OPEN_CONNS`、`YUDAO_ACCESS_LOG_ENABLE`（默认 true，只管 API 访问日志，错误日志总是记录）、`YUDAO_SSE_*`（第 9 节））。数据访问用 SqlSugarCoreNoDrive + MySqlConnector，不用 SqlSugarCore 自带的旧驱动。
+  - 已定（2026-12-06）：测试用 xUnit v3 + Microsoft.Testing.Platform；依赖检查用 NetArchTest.Rules（`tests/Yudao.UnitTests/ArchitectureTests.cs`）；异步分析器 Microsoft.VisualStudio.Threading.Analyzers 默认规则集，加 `AnalysisLevel` latest-recommended，例外写在 `.editorconfig`；专用库连接变量 `YUDAO_IT_DATABASE_URL`、`YUDAO_IT_REDIS_URL`；服务配置与 Go、Rust 同名（`YUDAO_DATABASE_URL`、`YUDAO_REDIS_URL`、`YUDAO_SERVER_ADDR`、`YUDAO_TIME_ZONE`、`YUDAO_CAPTCHA_*`、`YUDAO_LOG_LEVEL`、`YUDAO_DATABASE_MAX_OPEN_CONNS`、`YUDAO_ACCESS_LOG_ENABLE`（默认 true，只管 API 访问日志，错误日志总是记录）、`YUDAO_SSE_*`（第 9 节）、`YUDAO_SMS_CODE_BEGIN`、`YUDAO_SMS_CODE_END`（第 9 节「短信」））。数据访问用 SqlSugarCoreNoDrive + MySqlConnector，不用 SqlSugarCore 自带的旧驱动。
   - 租户是否例外采用 ORM 全局过滤器（默认不用，见第 6 节），需要单独问用户。
   - Quartz.NET 是否最终采用，取决于与 Java 样本的对照。对照不通过时，换用哪种方案要问用户。
   - 已定：IP 库自己读取（第 9 节「地区与 IP」）。
@@ -287,6 +294,22 @@ OAuth2 管理的差异（`e2e/dotnet/test_system_oauth2.py` 实跑覆盖，与 G
 - 绑定时在事务里锁定被绑定的用户，用户不存在或已停用时报 1_002_003_003、1_002_003_006；Java 不校验用户。账号密码登录的绑定在密码与状态校验之后，绑定失败时不签发令牌、不记成功日志（同 Java）。
 - 社交用户的昵称、头像超过列宽（32、255）时按字符截断，昵称为 null 时插入空串；Java 写库失败。社交客户端每次查库，不实现 Java 的缓存；库里同租户、平台、用户类型的社交客户端有多行时，授权按系统异常（Java `selectOne` 同样失败），唯一校验取编号最小的一行。
 - 社交登录、绑定的 API 日志不记 `code`、`state`、`socialCode`、`socialState`，社交客户端的写入不记密钥（第 13 节「API 日志」）。
+
+短信的差异（单测 `tests/Yudao.UnitTests/Sms` 与 `e2e/dotnet/test_system_sms.py` 实跑覆盖，与 Go 第 13 节「短信的差异」相同，.NET 另有的在最后三条）：
+
+- 不实现 Java 的渠道客户端缓存与模板、渠道的本地缓存：每次查库、每次新建客户端，改配置立即生效。
+- 渠道请求连接 10 秒、整体 30 秒超时，不跟随重定向（Hutool 默认不设超时）；传输失败只返回固定的阶段文案（「连接短信渠道失败」「请求短信渠道超时」「请求短信渠道失败」「读取短信渠道响应失败」「响应不是合法的 JSON」，不带请求地址与底层错误），模板校验时这段文案进 1_002_012_002 的原因，Java 是 Hutool 异常的根因消息。响应体与回调报文只按严格 JSON 解析（Hutool 还接受单引号、无引号键、尾逗号与 XML），响应体按 UTF-8 解码、上限 8 MiB；字符串转数字不接受千分位与指数写法；HashMap 的红黑树桶不模拟；空指针等 JDK 异常文案按 JDK 17 的写法重建，未逐条实测。
+- 照 Java 保留、与真实渠道可能不符的写法：钉钉的 `sign` 不做 URL 编码；七牛云模板查询把模板编号原样拼进路径；腾讯云模板查询的响应带 `Error` 时同 Java 按空指针处理；七牛云未知审核状态的文案照 Java 的 `%str` 多出 `tr`。
+- 验证码范围默认 100000～999999；Java `application.yaml` 配的是 9999～9999（为了测试方便），可用 `YUDAO_SMS_CODE_BEGIN`、`YUDAO_SMS_CODE_END` 改成相同的值（只认十进制非负整数）。启动时要求 0 ≤ 起始 ≤ 结束 ≤ 999999（`system_sms_code.code` 为 varchar(6)）；Java 不校验，起始大于结束时发送报 IllegalArgumentException，超过 6 位时写库失败。单测 `SmsCodeConfigTests` 覆盖。
+- 验证码绑定签发租户：`system_sms_code.tenant_id` 写入请求的租户（Java `SmsCodeDO` 为 `@TenantIgnore`，此列恒为 0，同一手机号在 A 租户收到的验证码可在 B 租户登录或找回密码）。租户不一致时报 1_002_014_000，不占错误次数、不认领；`tenant_id` 为 0 的旧行在任何租户都不通过；与 Java 共用一个库时，Java 发出的验证码 .NET 不认，.NET 发出的 Java 仍认。发送间隔、每日条数仍按手机号跨租户计算，IP 额度不变。
+- 同一手机号并发签发只有一个成功、其余报发送过快（Java 先查最新一条再插入，并发时都通过，当日序号重复）。
+- 短信日志不存认证验证码：新写的日志正文与参数是 `******`；管理端读出认证场景模板的日志时把参数里的 `code` 与正文里出现的该值换成 `******`（库里 Java 写入的旧日志），非认证模板原样。API 访问日志与错误日志不记 `sms-login`、`reset-password` 的 `code`（`ApiLogRoutes` 的家族敏感键），手机号照记。
+- 回调只更新该渠道发出的日志（日志编号与流水号都限定渠道编码），Java 一个渠道的回调可以改写其它渠道的日志。日志的渠道编码取实际渠道，Java 取模板上冗余的渠道编码。回调不验签（同 Java、Go）。
+- 匿名找回密码不写「重置用户密码」操作日志：Java 异步写入时 `user_id` 为 null，违反 NOT NULL 而丢失，这里直接跳过。
+- 待复核、未改：`create_ip` 列宽 15 放不下 IPv6，Java 同样写库失败；`X-Forwarded-For` 取值与代理部署边界未与 Java 对照。
+- .NET 另有：回调与响应里的时间按 `DateTime` 处理，小数秒截到 100 纳秒；年份超出 1～9999 的时间（如七牛云超大的 `delivrd_at`、华为云 `+12026-…` 的 `updateTime`）报 DateTimeException（Java 能解析，写 MySQL datetime 时同样失败）。单测按 Java 探针逐条核对时对这两类做了换算，其余逐条一致。
+- .NET 另有：发送失败记进日志的 `api_send_msg` 按 Java `getRootCauseMessage` 的「类名: 消息」只覆盖 Java 有确定文案的异常（JDK 解析、Hutool、断言）与上面的固定传输文案；其它 .NET 异常只记类型名，不记消息原文（第 13 节「API 日志的家族防御取舍」同一原则）。
+- .NET 另有：渠道请求超过 30 秒的整体时限记「请求短信渠道超时」；调用方的取消（单次后台发送的 2 分钟上限，含查库与回写）记「请求短信渠道失败」。
 
 与 Java 行为相同、不改的已知问题（评审记录在案，修复需 Java 同步决定）：
 

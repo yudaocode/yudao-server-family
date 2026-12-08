@@ -147,6 +147,32 @@ public static class JavaText
     }
 
     /// <summary>
+    /// java.net.URLEncoder#encode(text, UTF_8)：字母、数字与 <c>.-*_</c> 不变，空格为 <c>+</c>，其余按 UTF-8 字节写成大写的 %XX。
+    /// </summary>
+    public static string UrlEncode(string text)
+    {
+        const string Hex = "0123456789ABCDEF";
+        var builder = new System.Text.StringBuilder(text.Length);
+        foreach (var b in System.Text.Encoding.UTF8.GetBytes(text))
+        {
+            var ch = (char)b;
+            if (ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '.' or '-' or '*' or '_')
+            {
+                builder.Append(ch);
+            }
+            else if (ch == ' ')
+            {
+                builder.Append('+');
+            }
+            else
+            {
+                builder.Append('%').Append(Hex[b >> 4]).Append(Hex[b & 15]);
+            }
+        }
+        return builder.ToString();
+    }
+
+    /// <summary>
     /// 按 Unicode 码位截断到最多 limit 个字符（MySQL varchar 列宽按字符计），不拆开代理对。
     /// </summary>
     public static string Truncate(string? text, int limit)

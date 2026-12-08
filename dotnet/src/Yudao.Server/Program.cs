@@ -50,7 +50,7 @@ builder.Services.AddSingleton(new RedisAdminConnection(config.RedisUrl));
 builder.Services.AddSingleton(new FieldEncryptor(config.EncryptorPassword));
 builder.Services.AddSingleton(captcha);
 builder.Services.AddYudaoWeb(clock).AddApplicationPart(typeof(SystemModule).Assembly).AddApplicationPart(typeof(InfraModule).Assembly);
-builder.Services.AddSystemModule(new CaptchaOptions(config.CaptchaEnable), new SocialOptions(config.SocialApiBaseOverride));
+builder.Services.AddSystemModule(new CaptchaOptions(config.CaptchaEnable), new SocialOptions(config.SocialApiBaseOverride), config.SmsCode);
 builder.Services.AddInfraModule(config.DatabaseUrl);
 builder.Services.AddYudaoApiLog(config.AccessLogEnable);
 builder.Services.AddYudaoPush(config.Sse);
@@ -61,6 +61,7 @@ var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Yud
 logger.LogInformation("时区 timeZone={TimeZone}", config.TimeZone.Id);
 logger.LogInformation("验证码 enable={Enable} type={Type}", config.CaptchaEnable, CaptchaTypes.ToJavaName(config.CaptchaType));
 logger.LogInformation("API 访问日志 enable={Enable}", config.AccessLogEnable);
+logger.LogInformation("短信验证码范围 begin={Begin} end={End}", config.SmsCode.BeginCode, config.SmsCode.EndCode);
 logger.LogInformation(
     "SSE enable={Enable} heartbeatInterval={Heartbeat} emitterTimeout={EmitterTimeout} retryInterval={Retry} sendTimeout={SendTimeout} "
     + "maxSendFailures={MaxSendFailures}", config.Sse.Enable, config.Sse.HeartbeatInterval, config.Sse.EmitterTimeout, config.Sse.RetryInterval, config.Sse.SendTimeout,

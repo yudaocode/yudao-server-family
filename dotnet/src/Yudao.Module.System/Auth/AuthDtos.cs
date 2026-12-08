@@ -138,3 +138,40 @@ public sealed class AuthPermissionInfoRespVO
         public IReadOnlyList<MenuVO>? Children { get; set; }
     }
 }
+
+public sealed class AuthSmsSendReqVO
+{
+    public string? CaptchaVerification { get; set; }
+
+    [NotEmpty("手机号不能为空")]
+    [Mobile]
+    public string? Mobile { get; set; }
+
+    [NotNull("发送场景不能为空")]
+    [InEnum(1, 2, 3, 4, 5, 21, 22, 23)]
+    public int? Scene { get; set; }
+}
+
+public sealed class AuthSmsLoginReqVO
+{
+    [NotEmpty("手机号不能为空")]
+    [Mobile]
+    public string? Mobile { get; set; }
+
+    [NotEmpty("验证码不能为空")]
+    public string? Code { get; set; }
+}
+
+public sealed class AuthResetPasswordReqVO
+{
+    [NotEmpty("密码不能为空")]
+    [Length(4, 16, "密码长度为 4-16 位")]
+    public string? Password { get; set; }
+
+    [NotEmpty("手机号不能为空")]
+    [Mobile]
+    public string? Mobile { get; set; }
+
+    [NotEmpty("手机手机短信验证码不能为空")]
+    public string? Code { get; set; }
+}

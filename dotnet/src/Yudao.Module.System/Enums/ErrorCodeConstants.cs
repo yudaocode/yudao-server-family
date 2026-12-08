@@ -12,6 +12,8 @@ public static class ErrorCodeConstants
     public static readonly ErrorCode AuthLoginUserDisabled = new(1_002_000_001, "登录失败，账号被禁用");
     public static readonly ErrorCode AuthLoginCaptchaCodeError = new(1_002_000_004, "验证码不正确，原因：{}");
     public static readonly ErrorCode AuthThirdLoginNotBind = new(1_002_000_005, "未绑定账号，需要进行绑定");
+    public static readonly ErrorCode AuthMobileNotExists = new(1_002_000_007, "手机号不存在");
+    public static readonly ErrorCode AuthRegisterCaptchaCodeError = new(1_002_000_008, "验证码不正确，原因：{}");
 
     // ========== 菜单模块 1-002-001-000 ==========
     public static readonly ErrorCode MenuNameDuplicate = new(1_002_001_000, "已经存在该名字的菜单");
@@ -38,6 +40,7 @@ public static class ErrorCodeConstants
     public static readonly ErrorCode UserPasswordFailed = new(1_002_003_005, "用户密码校验失败");
     public static readonly ErrorCode UserIsDisable = new(1_002_003_006, "名字为【{}】的用户已被禁用");
     public static readonly ErrorCode UserCountMax = new(1_002_003_008, "创建用户失败，原因：超过租户最大租户配额({})！");
+    public static readonly ErrorCode UserMobileNotExists = new(1_002_003_010, "该手机号尚未注册");
     public static readonly ErrorCode UserAdminNotAllowDisable = new(1_002_003_012, "超级管理员或租户管理员账号不能禁用");
     public static readonly ErrorCode UserAdminNotAllowDelete = new(1_002_003_013, "超级管理员或租户管理员账号不能删除");
 
@@ -71,6 +74,34 @@ public static class ErrorCodeConstants
 
     // ========== 通知公告 1-002-008-000 ==========
     public static readonly ErrorCode NoticeNotFound = new(1_002_008_001, "当前通知公告不存在");
+
+    // ========== 短信渠道 1-002-011-000 ==========
+    public static readonly ErrorCode SmsChannelNotExists = new(1_002_011_000, "短信渠道不存在");
+    public static readonly ErrorCode SmsChannelDisable = new(1_002_011_001, "短信渠道不处于开启状态，不允许选择");
+    public static readonly ErrorCode SmsChannelHasChildren = new(1_002_011_002, "无法删除，该短信渠道还有短信模板");
+
+    // ========== 短信模板 1-002-012-000 ==========
+    public static readonly ErrorCode SmsTemplateNotExists = new(1_002_012_000, "短信模板不存在");
+    public static readonly ErrorCode SmsTemplateCodeDuplicate = new(1_002_012_001, "已经存在编码为【{}】的短信模板");
+    public static readonly ErrorCode SmsTemplateApiError = new(1_002_012_002, "短信 API 模板调用失败，原因是：{}");
+    public static readonly ErrorCode SmsTemplateApiAuditChecking = new(1_002_012_003, "短信 API 模版无法使用，原因：审批中");
+    public static readonly ErrorCode SmsTemplateApiAuditFail = new(1_002_012_004, "短信 API 模版无法使用，原因：审批不通过，{}");
+    public static readonly ErrorCode SmsTemplateApiNotFound = new(1_002_012_005, "短信 API 模版无法使用，原因：模版不存在");
+
+    // ========== 短信发送 1-002-013-000 ==========
+    public static readonly ErrorCode SmsSendMobileNotExists = new(1_002_013_000, "手机号不存在");
+    public static readonly ErrorCode SmsSendMobileTemplateParamMiss = new(1_002_013_001, "模板参数({})缺失");
+    public static readonly ErrorCode SmsSendTemplateNotExists = new(1_002_013_002, "短信模板不存在");
+
+    // ========== 短信验证码 1-002-014-000 ==========
+    public static readonly ErrorCode SmsCodeNotFound = new(1_002_014_000, "验证码不存在");
+    public static readonly ErrorCode SmsCodeExpired = new(1_002_014_001, "验证码已过期");
+    public static readonly ErrorCode SmsCodeUsed = new(1_002_014_002, "验证码已使用");
+    public static readonly ErrorCode SmsCodeExceedSendMaximumQuantityPerDay = new(1_002_014_004, "超过每日短信发送数量");
+    public static readonly ErrorCode SmsCodeSendTooFast = new(1_002_014_005, "短信发送过于频繁");
+    public static readonly ErrorCode SmsCodeExceedValidateMaximumQuantity = new(1_002_014_006, "验证码错误次数过多，请重新获取");
+    public static readonly ErrorCode SmsCodeExceedSendMaximumQuantityPerIpDay = new(1_002_014_007, "超过当前 IP 每日短信发送数量");
+    public static readonly ErrorCode SmsCodeExceedSendMaximumQuantityPerIpHour = new(1_002_014_008, "超过当前 IP 每小时短信发送数量");
 
     // ========== 租户信息 1-002-015-000 ==========
     public static readonly ErrorCode TenantNotExists = new(1_002_015_000, "租户不存在");
@@ -160,4 +191,21 @@ public static class SystemEnums
 
     /// <summary>SocialTypeEnum 的取值（AuthLoginReqVO.socialType 的 @InEnum）。</summary>
     public static readonly int[] SocialTypes = [10, 20, 30, 31, 32, 34, 40, 50, 60];
+
+    /// <summary>SmsSceneEnum：验证码发送场景对应的短信模板编码。</summary>
+    public static readonly IReadOnlyDictionary<int, string> SmsSceneTemplateCodes = new Dictionary<int, string>
+    {
+        [1] = "user-sms-login",
+        [2] = "user-update-mobile",
+        [3] = "user-update-password",
+        [4] = "user-reset-password",
+        [5] = "user-sms-register",
+        [21] = "admin-sms-login",
+        [22] = "admin-sms-register",
+        [23] = "admin-reset-password",
+    };
+
+    /// <summary>SmsSceneEnum 中管理端用到的场景。</summary>
+    public const int SmsSceneAdminLogin = 21;
+    public const int SmsSceneAdminResetPassword = 23;
 }
