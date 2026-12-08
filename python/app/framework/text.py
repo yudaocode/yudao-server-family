@@ -55,6 +55,15 @@ def trim_blank(value: str) -> str:
     return value[start:end]
 
 
+def is_type_json(value: str) -> bool:
+    """Hutool JSONUtil#isTypeJSON（yudao JsonUtils#isJson）：空白串为 false；否则去掉首尾空白（StrUtil#trim）后以 `{`
+    开头且 `}` 结尾，或以 `[` 开头且 `]` 结尾。只看首尾字符，不解析内容。"""
+    trimmed = trim_blank(value)
+    if len(trimmed) < 2:
+        return False
+    return (trimmed[0], trimmed[-1]) in (("{", "}"), ("[", "]"))
+
+
 def split_trim(value: str, separator: str) -> list[str]:
     """Hutool StrUtil#splitTrim：按分隔符拆分，各段去掉首尾空白，丢弃空段。"""
     return [part for part in (trim_blank(item) for item in value.split(separator)) if part]

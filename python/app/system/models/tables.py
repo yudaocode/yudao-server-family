@@ -71,9 +71,21 @@ oauth2_client = Table(
     metadata,
     Column("id", BigInteger, primary_key=True),
     Column("client_id", String(255)),
+    Column("secret", String(255)),
+    Column("name", String(255)),
+    Column("logo", String(255)),
+    Column("description", String(255)),
     Column("status", SmallInteger),
     Column("access_token_validity_seconds", Integer),
     Column("refresh_token_validity_seconds", Integer),
+    # 以下六个 List<String> 列按 JacksonTypeHandler 存成 JSON 数组
+    Column("redirect_uris", String(255)),
+    Column("authorized_grant_types", String(255)),
+    Column("scopes", String(255)),
+    Column("auto_approve_scopes", String(255)),
+    Column("authorities", String(255)),
+    Column("resource_ids", String(255)),
+    Column("additional_information", String(4096)),
     *_audit(),
 )
 

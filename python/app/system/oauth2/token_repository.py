@@ -4,17 +4,29 @@ OAuth2AccessTokenMapper#selectByAccessToken、OAuth2RefreshTokenMapper#selectByR
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, RowMapping, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.framework.db import audit_values, mark_deleted, not_deleted
+from app.framework.db import audit_values, eq_if_present, like_if_present, mark_deleted, not_deleted
+from app.framework.page import PageParam, PageResult, paginate
 from app.framework.tenant import TenantScope
 from app.system.models.tables import oauth2_access_token as access_table
 from app.system.models.tables import oauth2_code as code_table
 from app.system.models.tables import oauth2_refresh_token as refresh_table
+
+
+@dataclass(frozen=True, slots=True)
+class AccessTokenPageFilter:
+    """OAuth2AccessTokenPageReqVO 的筛选条件，None 为不筛选。"""
+
+    user_id: int | None = None
+    user_type: int | None = None
+    client_id: str | None = None
+
 
 GLOBAL_LOOKUP = TenantScope.ignore("按令牌值全局识别：Java selectByAccessToken/selectByRefreshToken 标注 @TenantIgnore")
 
@@ -159,3 +171,23 @@ async def delete_refresh_token(session: AsyncSession, scope: TenantScope, token:
         mark_deleted(refresh_table, scope.where(refresh_table), refresh_table.c.refresh_token == token)
     )
     return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def select_access_token_page(
+    session: AsyncSession,
+    scope: TenantScope,
+    page: PageParam,
+    filters: AccessTokenPageFilter,
+    now: datetime,
+) -> PageResult[RowMapping]:
+    """OAuth2AccessTokenMapper#selectPage：请求租户内 user_id、user_type 精确，client_id 模糊，只取未过期的
+    （expires_time 晚于当前时间），按 id 倒序。"""
+    stmt = select(access_table).where(
+        scope.where(access_table),
+        not_deleted(access_table),
+        eq_if_present(access_table.c.user_id, filters.user_id),
+        eq_if_present(access_table.c.user_type, filters.user_type),
+        like_if_present(access_table.c.client_id, filters.client_id),
+        access_table.c.expires_time > now,
+    )
+    return await paginate(session, stmt, [access_table.c.id.desc()], page)

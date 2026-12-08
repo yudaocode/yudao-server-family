@@ -184,8 +184,11 @@ class AdminAuthService:
         )
         return _login_resp(created)
 
-    async def logout(self, scope: TenantScope, client: Client, access_token: str) -> None:
-        """AdminAuthServiceImpl#logout：令牌不存在时什么都不做；删除成功后记录登出日志。"""
+    async def logout(
+        self, scope: TenantScope, client: Client, access_token: str, log_type: int = LOGIN_LOG_TYPE_LOGOUT
+    ) -> None:
+        """AdminAuthServiceImpl#logout(token, logType)：令牌不存在时什么都不做；删除成功后按 log_type 记录登出日志
+        （自己登出为 LOGOUT_SELF，管理后台删除令牌为 LOGOUT_DELETE），不更新用户的最后登录信息。"""
         removed = await self._tokens.remove_access_token(scope, access_token)
         if removed is None:
             return
@@ -195,7 +198,7 @@ class AdminAuthService:
             if user is not None:
                 username = user["username"]
         await self._create_login_log(
-            scope, client, removed.user_id, removed.user_type, username, LOGIN_LOG_TYPE_LOGOUT, LOGIN_RESULT_SUCCESS
+            scope, client, removed.user_id, removed.user_type, username, log_type, LOGIN_RESULT_SUCCESS
         )
 
     async def get_permission_info(self, scope: TenantScope, user_id: int) -> AuthPermissionInfoRespVO | None:

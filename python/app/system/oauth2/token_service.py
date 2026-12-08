@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.db import Database
 from app.framework.exception import ServiceException
+from app.framework.page import PageParam, PageResult
 from app.framework.security import USER_TYPE_ADMIN, LoginUser
 from app.framework.tasks import PostCommitTasks
 from app.framework.tenant import TenantScope
@@ -36,7 +37,7 @@ from app.framework.web.encoding import dumps
 from app.system.error_code import AUTH_LOGIN_USER_DISABLED, STATUS_ENABLE
 from app.system.oauth2 import token_repository as repository
 from app.system.oauth2.client_service import OAuth2ClientService
-from app.system.oauth2.token_repository import GLOBAL_LOOKUP
+from app.system.oauth2.token_repository import GLOBAL_LOOKUP, AccessTokenPageFilter
 from app.system.user.service import AdminUserService
 
 logger = logging.getLogger(__name__)
@@ -346,6 +347,13 @@ class OAuth2TokenService:
             for row in refresh_rows:
                 tokens.setdefault(row["refresh_token"], None)
         return list(tokens)
+
+    async def get_access_token_page(
+        self, scope: TenantScope, page: PageParam, filters: AccessTokenPageFilter
+    ) -> PageResult[RowMapping]:
+        """OAuth2TokenServiceImpl#getAccessTokenPage：请求租户内未过期的访问令牌。"""
+        async with self._db.session() as session:
+            return await repository.select_access_token_page(session, scope, page, filters, self._db.now())
 
     async def uncache_after_commit(self, tokens: Sequence[str]) -> None:
         """提交后清理令牌缓存：失败重试一次，仍失败只记日志（账号变更已提交）。"""

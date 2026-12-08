@@ -83,6 +83,7 @@ TENANT_PACKAGE_NAME_DUPLICATE = ErrorCode(1_002_016_003, "已经存在该名字�
 
 # ========== OAuth2 客户端 1-002-020-000 ==========
 OAUTH2_CLIENT_NOT_EXISTS = ErrorCode(1_002_020_000, "OAuth2 客户端不存在")
+OAUTH2_CLIENT_EXISTS = ErrorCode(1_002_020_001, "OAuth2 客户端编号已存在")
 OAUTH2_CLIENT_DISABLE = ErrorCode(1_002_020_002, "OAuth2 客户端已禁用")
 
 # ========== 站内信模版 1-002-026-000 ==========
@@ -135,6 +136,7 @@ DICT_TYPE_COMMON_STATUS = "common_status"
 # LoginLogTypeEnum
 LOGIN_LOG_TYPE_USERNAME = 100
 LOGIN_LOG_TYPE_LOGOUT = 200
+LOGIN_LOG_TYPE_LOGOUT_DELETE = 202  # 强制退出（管理后台删除访问令牌）
 
 # LoginResultEnum
 LOGIN_RESULT_SUCCESS = 0

@@ -16,6 +16,7 @@ from pydantic.alias_generators import to_camel
 from starlette.requests import Request
 
 from app.framework.exception import ServiceException, missing_param
+from app.framework.text import trim_control
 from app.framework.web.body import (
     MAX_BODY_BYTES,
     FieldType,
@@ -54,6 +55,8 @@ Int64List = FieldType.LONG_LIST
 DateTime = FieldType.DATE_TIME
 # List<String>：字段类型写 `list[str] | None`
 StringList = FieldType.STRING_LIST
+# List<String>，null 成员原位保留为 None：字段类型写 `list[str | None] | None`
+NullableStringList = FieldType.NULLABLE_STRING_LIST
 # Map<String, Object>：字段类型写 `dict[str, Any] | None`
 JavaMap = FieldType.MAP
 
@@ -203,6 +206,19 @@ class Params:
         if value is None:
             raise missing_param(name)
         return value
+
+    def required_string_list(self, name: str) -> list[str]:
+        """`@RequestParam("name") List<String>`：单个值按 `,` 拆分、各段按 String#trim 去掉首尾空白
+        （StringToCollectionConverter），空串为空集合；多个值逐个原样保留（ArrayToCollectionConverter）。缺参报
+        「请求参数缺失:name」。"""
+        values = self.all(name)
+        if not values:
+            raise missing_param(name)
+        if len(values) > 1:
+            return list(values)
+        if values[0] == "":
+            return []
+        return [trim_control(part) for part in values[0].split(",")]
 
 
 def reads_form_body(method: str, content_type: str | None, declared_length: str | None) -> bool:

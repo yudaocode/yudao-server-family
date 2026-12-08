@@ -276,6 +276,24 @@ class Url(Rule):
 
 
 @dataclass(frozen=True)
+class Each(Rule):
+    """集合成员上的约束（`List<@NotEmpty @URL String>`）：集合为 null 时合法；成员按顺序逐个检查，每个成员在第一个
+    不满足的约束处停下，返回第一个违规成员的文案（Java 不保证多个违规时取哪一条）。"""
+
+    rules: tuple[Rule, ...]
+
+    def check(self, value: Any) -> str | None:
+        if value is None:
+            return None
+        for item in value:
+            for rule in self.rules:
+                message = rule.check(item)
+                if message is not None:
+                    return message
+        return None
+
+
+@dataclass(frozen=True)
 class InEnum(Rule):
     """yudao @InEnum：null 视为合法；文案默认「必须在指定范围 {value}」，`{value}` 换成 `[取值, ...]`。"""
 

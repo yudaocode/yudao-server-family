@@ -3,8 +3,8 @@ TooManyResultsException，全局异常处理按系统异常返回，且不写入
 
 覆盖：DeptMapper#selectByParentIdAndName、PostMapper#selectByName、DictTypeMapper#selectByName、
 DictDataMapper#selectByDictTypeAndValue、RoleMapper#selectByName、MenuMapper#selectByParentIdAndName、
-AdminUserMapper#selectByMobile、TenantPackageMapper#selectByName、ConfigMapper#selectByKey。重复行只能由直接写库产生
-（这些列没有唯一索引）。
+AdminUserMapper#selectByMobile、TenantPackageMapper#selectByName、ConfigMapper#selectByKey、
+OAuth2ClientMapper#selectByClientId。重复行只能由直接写库产生（这些列没有唯一索引）。
 """
 
 from __future__ import annotations
@@ -129,4 +129,27 @@ async def test_global_table_duplicates(env: Env) -> None:
     await assert_rejected(admin, "POST", "/infra/config/create", config_body)
     await assert_rejected(admin, "PUT", "/infra/config/update", {**config_body, "id": config_id})
     rows = await env.sql("SELECT value FROM infra_config WHERE config_key = :k ORDER BY id", k="it.dup." + tag)
+    assert [row[0] for row in rows] == ["one", "two"]
+
+    client_sql = (
+        "INSERT INTO system_oauth2_client (client_id, secret, name, logo, status, access_token_validity_seconds, "
+        "refresh_token_validity_seconds, redirect_uris, authorized_grant_types) "
+        "VALUES (:c, 's', :n, 'https://a.example.com/l.png', 0, 1800, 43200, '[]', '[\"password\"]')"
+    )
+    client_row = await env.insert(client_sql, c="it-" + tag, n="one")
+    await env.insert(client_sql, c="it-" + tag, n="two")
+    client_body = {
+        "clientId": "it-" + tag,
+        "secret": "s",
+        "name": "three",
+        "logo": "https://a.example.com/l.png",
+        "status": 0,
+        "accessTokenValiditySeconds": 1800,
+        "refreshTokenValiditySeconds": 43200,
+        "redirectUris": [],
+        "authorizedGrantTypes": ["password"],
+    }
+    await assert_rejected(admin, "POST", "/system/oauth2-client/create", client_body)
+    await assert_rejected(admin, "PUT", "/system/oauth2-client/update", {**client_body, "id": client_row})
+    rows = await env.sql("SELECT name FROM system_oauth2_client WHERE client_id = :c ORDER BY id", c="it-" + tag)
     assert [row[0] for row in rows] == ["one", "two"]

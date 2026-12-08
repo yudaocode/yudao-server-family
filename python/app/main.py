@@ -68,6 +68,8 @@ from app.system.notice import router as notice_router
 from app.system.notice.service import NoticeService
 from app.system.notify import router as notify_router
 from app.system.notify.service import NotifyService
+from app.system.oauth2 import client_router as oauth2_client_router
+from app.system.oauth2 import token_router as oauth2_token_router
 from app.system.oauth2.client_service import OAuth2ClientService
 from app.system.oauth2.token_service import OAuth2TokenService
 from app.system.permission import router as permission_router
@@ -181,6 +183,8 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     routes = RouteGroup("/admin-api")
     tenant_router.register(routes, tenants, tenant_admin)
     auth_router.register(routes, auth)
+    oauth2_client_router.register(routes, clients)
+    oauth2_token_router.register(routes, tokens, auth)
     captcha_router.register(routes, captcha)
     dept_router.register(routes, depts)
     post_router.register(routes, posts)

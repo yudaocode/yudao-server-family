@@ -51,6 +51,8 @@ class FieldType(enum.Enum):
     LONG_LIST = "Collection<Long>"
     DATE_TIME = "LocalDateTime"
     STRING_LIST = "List<String>"
+    # List<String> 原样保留 null 成员（实体按 JacksonTypeHandler 存成 JSON 数组的字段，null 成员写成 null）
+    NULLABLE_STRING_LIST = "List<String>（保留 null 成员）"
     # Map<String, Object>：只接受 JSON 对象（成员保持 JSON 原值，数字为 int 或 Decimal），见 convert_map
     MAP = "Map<String, Object>"
 
@@ -104,6 +106,8 @@ def decode_object(body: bytes, fields: Mapping[str, FieldType], zone: tzinfo = U
             result[name] = convert_date_time(value, raw, name, zone)
         elif field_type is FieldType.STRING_LIST:
             result[name] = convert_string_list(value, name)
+        elif field_type is FieldType.NULLABLE_STRING_LIST:
+            result[name] = convert_string_list(value, name, keep_null=True)
         elif field_type is FieldType.MAP:
             result[name] = convert_map(value, name)
         else:
@@ -215,15 +219,19 @@ def convert_scalar(field_type: FieldType, value: Any, raw: str, path: str) -> An
     raise TypeError(f"不支持的字段类型 {field_type}")
 
 
-def convert_string_list(value: Any, path: str) -> list[str] | None:
-    """List<String>：Jackson StringCollectionDeserializer，成员为数字时取原文、布尔取文本。"""
+def convert_string_list(value: Any, path: str, *, keep_null: bool = False) -> list[Any] | None:
+    """List<String>：Jackson StringCollectionDeserializer，成员为数字时取原文、布尔取文本。null 成员在 keep_null 时
+    原位保留为 None，否则报错（按系统异常，用于不保存 null 成员的字段）。"""
     if value is None:
         return None
     if not isinstance(value, list):
         raise type_mismatch(path)
-    result: list[str] = []
+    result: list[str | None] = []
     for index, item in enumerate(value):
         if item is None:
+            if keep_null:
+                result.append(None)
+                continue
             raise ValueError(f"集合字段 {path} 含 null 成员（不保存 null 成员）")
         if isinstance(item, bool):
             result.append("true" if item else "false")
