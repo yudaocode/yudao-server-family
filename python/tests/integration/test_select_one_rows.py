@@ -153,3 +153,17 @@ async def test_global_table_duplicates(env: Env) -> None:
     await assert_rejected(admin, "PUT", "/system/oauth2-client/update", {**client_body, "id": client_row})
     rows = await env.sql("SELECT name FROM system_oauth2_client WHERE client_id = :c ORDER BY id", c="it-" + tag)
     assert [row[0] for row in rows] == ["one", "two"]
+
+    # 邮件模板编码（MailTemplateMapper#selectByCode）：创建与发送都按系统异常，不写模板与日志
+    mail_sql = (
+        "INSERT INTO system_mail_template (name, code, account_id, title, content, params, status) "
+        "VALUES (:n, :c, 1, 't', 'x', '[]', 0)"
+    )
+    await env.insert(mail_sql, n="one", c="it-" + tag)
+    await env.insert(mail_sql, n="two", c="it-" + tag)
+    mail_body = {"name": "three", "code": "it-" + tag, "accountId": 1, "title": "t", "content": "x", "status": 0}
+    await assert_rejected(admin, "POST", "/system/mail-template/create", mail_body)
+    send_body = {"toMails": ["to@example.com"], "templateCode": "it-" + tag, "templateParams": {}}
+    await assert_rejected(admin, "POST", "/system/mail-template/send-mail", send_body)
+    assert await count(env, "SELECT COUNT(*) FROM system_mail_template WHERE code = :c", c="it-" + tag) == 2
+    assert await count(env, "SELECT COUNT(*) FROM system_mail_log WHERE template_code = :c", c="it-" + tag) == 0

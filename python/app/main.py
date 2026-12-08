@@ -63,6 +63,8 @@ from app.system.ip import router as area_router
 from app.system.logger import login_log, operate_log
 from app.system.logger.login_log import LoginLogService
 from app.system.logger.operate_log import OperateLogService
+from app.system.mail import router as mail_router
+from app.system.mail.service import MailService
 from app.system.models.tables import required_columns
 from app.system.notice import router as notice_router
 from app.system.notice.service import NoticeService
@@ -143,6 +145,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     api_log_dispatcher = ApiLogDispatcher(api_logs)
     notices = NoticeService(database)
     notifies = NotifyService(database)
+    mails = MailService(database)
     redis_monitor = RedisMonitorService(redis)
     # yudao.sse.enable=false（默认）时没有连接路由，发送入口什么也不做
     sse_sender: SseSender | None = None
@@ -166,10 +169,12 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
             await ws_handler.shutdown()
 
     async def shutdown() -> None:
-        """先有界地等提交后的缓存写入、删除、操作日志与 API 日志写入结束，再关闭 Redis 和数据库。"""
+        """先有界地等提交后的缓存写入、删除、操作日志、后台邮件发送与 API 日志写入结束，再关闭 Redis 和数据库。"""
         try:
             await close_long_connections()
             await post_commit.drain(POST_COMMIT_DRAIN_SECONDS)
+            if not await mails.drain(POST_COMMIT_DRAIN_SECONDS):
+                logger.warning("停机时仍有邮件在发送，已取消，日志保持 INIT")
             await api_log_dispatcher.close(POST_COMMIT_DRAIN_SECONDS)
         finally:
             await resources.close()
@@ -208,6 +213,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     login_log.register(routes, login_logs)
     notice_router.register(routes, notices, ws_sender, sse_sender)
     notify_router.register(routes, notifies)
+    mail_router.register(routes, mails, users)
     config_router.register(routes, configs)
     data_source_config_router.register(routes, data_source_configs)
     file_router.register_config(routes, file_configs)

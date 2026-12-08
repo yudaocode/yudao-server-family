@@ -388,6 +388,61 @@ social_user_bind = Table(
     Column("tenant_id", BigInteger),
 )
 
+mail_account = Table(
+    "system_mail_account",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("mail", String(255)),
+    Column("username", String(255)),
+    Column("password", String(255)),
+    Column("host", String(255)),
+    Column("port", Integer),
+    Column("ssl_enable", Bit()),
+    Column("starttls_enable", Bit()),
+    Column("timeout", Integer),
+    *_audit(),
+)
+
+mail_template = Table(
+    "system_mail_template",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("name", String(63)),
+    Column("code", String(63)),
+    Column("account_id", BigInteger),
+    Column("nickname", String(255)),
+    Column("title", String(255)),
+    Column("content", String(10240)),
+    Column("params", String(255)),
+    Column("status", SmallInteger),
+    Column("remark", String(255)),
+    *_audit(),
+)
+
+mail_log = Table(
+    "system_mail_log",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("user_id", BigInteger),
+    Column("user_type", SmallInteger),
+    Column("to_mails", String(1024)),
+    Column("cc_mails", String(1024)),
+    Column("bcc_mails", String(1024)),
+    Column("account_id", BigInteger),
+    Column("from_mail", String(255)),
+    Column("template_id", BigInteger),
+    Column("template_code", String(63)),
+    Column("template_nickname", String(255)),
+    Column("template_title", String(255)),
+    Column("template_content", Text),
+    Column("template_params", String(255)),
+    Column("send_status", SmallInteger),
+    Column("send_time", LocalDateTime()),
+    Column("send_message_id", String(255)),
+    Column("send_exception", String(4096)),
+    *_audit(),
+)
+
 ALL_TABLES = (
     tenant,
     users,
@@ -413,6 +468,9 @@ ALL_TABLES = (
     social_client,
     social_user,
     social_user_bind,
+    mail_account,
+    mail_template,
+    mail_log,
 )
 
 

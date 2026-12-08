@@ -294,6 +294,28 @@ class Each(Rule):
 
 
 @dataclass(frozen=True)
+class Min(Rule):
+    """@Min(value)：null 视为合法，整数小于下限时违规。"""
+
+    value: int
+    message: str
+
+    def check(self, value: Any) -> str | None:
+        return self.message if value is not None and value < self.value else None
+
+
+@dataclass(frozen=True)
+class Max(Rule):
+    """@Max(value)：null 视为合法，整数大于上限时违规。"""
+
+    value: int
+    message: str
+
+    def check(self, value: Any) -> str | None:
+        return self.message if value is not None and value > self.value else None
+
+
+@dataclass(frozen=True)
 class InEnum(Rule):
     """yudao @InEnum：null 视为合法；文案默认「必须在指定范围 {value}」，`{value}` 换成 `[取值, ...]`。"""
 

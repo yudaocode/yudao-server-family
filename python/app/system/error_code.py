@@ -94,6 +94,18 @@ SOCIAL_USER_NOT_FOUND = ErrorCode(1_002_018_001, "社交授权失败，找不到
 SOCIAL_CLIENT_NOT_EXISTS = ErrorCode(1_002_018_210, "社交客户端不存在")
 SOCIAL_CLIENT_UNIQUE = ErrorCode(1_002_018_211, "社交客户端已存在配置")
 
+# ========== 邮箱账号 1-002-023-000 ==========
+MAIL_ACCOUNT_NOT_EXISTS = ErrorCode(1_002_023_000, "邮箱账号不存在")
+MAIL_ACCOUNT_RELATE_TEMPLATE_EXISTS = ErrorCode(1_002_023_001, "无法删除，该邮箱账号还有邮件模板")
+
+# ========== 邮件模版 1-002-024-000 ==========
+MAIL_TEMPLATE_NOT_EXISTS = ErrorCode(1_002_024_000, "邮件模版不存在")
+MAIL_TEMPLATE_CODE_EXISTS = ErrorCode(1_002_024_001, "邮件模版 code({}) 已存在")
+
+# ========== 邮件发送 1-002-025-000 ==========
+MAIL_SEND_TEMPLATE_PARAM_MISS = ErrorCode(1_002_025_000, "模板参数({})缺失")
+MAIL_SEND_MAIL_NOT_EXISTS = ErrorCode(1_002_025_001, "邮箱不存在")
+
 # ========== 站内信模版 1-002-026-000 ==========
 NOTIFY_TEMPLATE_NOT_EXISTS = ErrorCode(1_002_026_000, "站内信模版不存在")
 NOTIFY_TEMPLATE_CODE_DUPLICATE = ErrorCode(1_002_026_001, "已经存在编码为【{}】的站内信模板")

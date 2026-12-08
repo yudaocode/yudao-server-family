@@ -21,8 +21,9 @@ def has_text(value: str | None) -> bool:
     return value is not None and any(not is_whitespace(ch) for ch in value)
 
 
-# Hutool CharUtil#isBlankChar 额外认作空白的字符（BOM、左至右嵌入、NUL、韩文填充符、盲文空白、蒙古文元音分隔符）
-_EXTRA_BLANK = frozenset(chr(code) for code in (0xFEFF, 0x202A, 0x0000, 0x3164, 0x2800, 0x180E))
+# Hutool 5.8.48 CharUtil#isBlankChar 额外认作空白的字符（BOM、左至右嵌入、NUL、韩文填充符、盲文空白、零宽非连接符、
+# 蒙古文元音分隔符）
+_EXTRA_BLANK = frozenset(chr(code) for code in (0xFEFF, 0x202A, 0x0000, 0x3164, 0x2800, 0x200C, 0x180E))
 
 
 def is_blank_char(ch: str) -> bool:
