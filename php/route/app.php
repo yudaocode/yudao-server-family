@@ -12,6 +12,7 @@ use app\infra\file\FileConfigController;
 use app\infra\file\FileController;
 use app\infra\logger\ApiAccessLogController;
 use app\infra\logger\ApiErrorLogController;
+use app\infra\redis\RedisController;
 use app\infra\sse\SseController;
 use app\system\auth\AuthController;
 use app\system\captcha\CaptchaController;
@@ -21,6 +22,9 @@ use app\system\dict\DictDataController;
 use app\system\dict\DictTypeController;
 use app\system\logger\LoginLogController;
 use app\system\logger\OperateLogController;
+use app\system\notice\NoticeController;
+use app\system\notify\NotifyMessageController;
+use app\system\notify\NotifyTemplateController;
 use app\system\permission\MenuController;
 use app\system\permission\PermissionController;
 use app\system\permission\RoleController;
@@ -158,6 +162,35 @@ $admin->get('/system/login-log/page', [LoginLogController::class, 'pageLoginLog'
 $admin->get('/system/operate-log/get', [OperateLogController::class, 'getOperateLog'], Access::permission('system:operate-log:query'));
 $admin->get('/system/operate-log/page', [OperateLogController::class, 'pageOperateLog'], Access::permission('system:operate-log:query'));
 
+// system/notice：NoticeController（push 经 Channel 交给网关）
+$admin->post('/system/notice/create', [NoticeController::class, 'createNotice'], Access::permission('system:notice:create'));
+$admin->put('/system/notice/update', [NoticeController::class, 'updateNotice'], Access::permission('system:notice:update'));
+$admin->delete('/system/notice/delete', [NoticeController::class, 'deleteNotice'], Access::permission('system:notice:delete'));
+$admin->delete('/system/notice/delete-list', [NoticeController::class, 'deleteNoticeList'], Access::permission('system:notice:delete'));
+$admin->get('/system/notice/page', [NoticeController::class, 'getNoticePage'], Access::permission('system:notice:query'));
+$admin->get('/system/notice/get', [NoticeController::class, 'getNotice'], Access::permission('system:notice:query'));
+$admin->post('/system/notice/push', [NoticeController::class, 'push'], Access::permission('system:notice:update'));
+
+// system/notify-template：NotifyTemplateController（模板 @TenantIgnore 表，请求仍按普通接口校验租户）
+$admin->post('/system/notify-template/create', [NotifyTemplateController::class, 'createNotifyTemplate'], Access::permission('system:notify-template:create'));
+$admin->put('/system/notify-template/update', [NotifyTemplateController::class, 'updateNotifyTemplate'], Access::permission('system:notify-template:update'));
+$admin->delete('/system/notify-template/delete', [NotifyTemplateController::class, 'deleteNotifyTemplate'], Access::permission('system:notify-template:delete'));
+$admin->delete('/system/notify-template/delete-list', [NotifyTemplateController::class, 'deleteNotifyTemplateList'], Access::permission('system:notify-template:delete'));
+$admin->get('/system/notify-template/get', [NotifyTemplateController::class, 'getNotifyTemplate'], Access::permission('system:notify-template:query'));
+$admin->get('/system/notify-template/page', [NotifyTemplateController::class, 'getNotifyTemplatePage'], Access::permission('system:notify-template:query'));
+$admin->get('/system/notify-template/list-all-simple', [NotifyTemplateController::class, 'getSimpleNotifyTemplateList'], Access::authenticated());
+$admin->get('/system/notify-template/simple-list', [NotifyTemplateController::class, 'getSimpleNotifyTemplateList'], Access::authenticated());
+$admin->post('/system/notify-template/send-notify', [NotifyTemplateController::class, 'sendNotify'], Access::permission('system:notify-template:send-notify'));
+
+// system/notify-message：NotifyMessageController（「我的站内信」只要求登录）
+$admin->get('/system/notify-message/get', [NotifyMessageController::class, 'getNotifyMessage'], Access::permission('system:notify-message:query'));
+$admin->get('/system/notify-message/page', [NotifyMessageController::class, 'getNotifyMessagePage'], Access::permission('system:notify-message:query'));
+$admin->get('/system/notify-message/my-page', [NotifyMessageController::class, 'getMyNotifyMessagePage'], Access::authenticated());
+$admin->put('/system/notify-message/update-read', [NotifyMessageController::class, 'updateNotifyMessageRead'], Access::authenticated());
+$admin->put('/system/notify-message/update-all-read', [NotifyMessageController::class, 'updateAllNotifyMessageRead'], Access::authenticated());
+$admin->get('/system/notify-message/get-unread-list', [NotifyMessageController::class, 'getUnreadNotifyMessageList'], Access::authenticated());
+$admin->get('/system/notify-message/get-unread-count', [NotifyMessageController::class, 'getUnreadNotifyMessageCount'], Access::authenticated());
+
 // infra/config：ConfigController（get-value-by-key 只要求登录；导出 Excel 未实现）
 $admin->post('/infra/config/create', [ConfigController::class, 'createConfig'], Access::permission('infra:config:create'));
 $admin->put('/infra/config/update', [ConfigController::class, 'updateConfig'], Access::permission('infra:config:update'));
@@ -194,6 +227,9 @@ $admin->get('/infra/api-access-log/page', [ApiAccessLogController::class, 'getAp
 $admin->put('/infra/api-error-log/update-status', [ApiErrorLogController::class, 'updateApiErrorLogProcess'], Access::permission('infra:api-error-log:update-status'));
 $admin->get('/infra/api-error-log/get', [ApiErrorLogController::class, 'getApiErrorLog'], Access::permission('infra:api-error-log:query'));
 $admin->get('/infra/api-error-log/page', [ApiErrorLogController::class, 'getApiErrorLogPage'], Access::permission('infra:api-error-log:query'));
+
+// infra/redis：RedisController
+$admin->get('/infra/redis/get-monitor-info', [RedisController::class, 'getRedisMonitorInfo'], Access::permission('infra:redis:get-monitor-info'));
 
 // infra/sse：SseController（get-config 只要求登录）。/infra/ws、/infra/sse/connect、/infra/sse/close 在 Workerman 网关
 $admin->get('/infra/sse/get-config', [SseController::class, 'getConfig'], Access::authenticated());

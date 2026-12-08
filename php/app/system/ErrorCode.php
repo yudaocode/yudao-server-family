@@ -286,6 +286,26 @@ final class ErrorCode
         return new Code(1_002_016_003, '已经存在该名字的租户套餐');
     }
 
+    public static function noticeNotFound(): Code
+    {
+        return new Code(1_002_008_001, '当前通知公告不存在');
+    }
+
+    public static function notifyTemplateNotExists(): Code
+    {
+        return new Code(1_002_026_000, '站内信模版不存在');
+    }
+
+    public static function notifyTemplateCodeDuplicate(): Code
+    {
+        return new Code(1_002_026_001, '已经存在编码为【{}】的站内信模板');
+    }
+
+    public static function notifySendTemplateParamMiss(): Code
+    {
+        return new Code(1_002_028_000, '模板参数({})缺失');
+    }
+
     public static function oauth2ClientNotExists(): Code
     {
         return new Code(1_002_020_000, 'OAuth2 客户端不存在');

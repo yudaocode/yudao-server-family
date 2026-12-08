@@ -213,6 +213,29 @@ final class Params
     }
 
     /**
+     * `@RequestParam(defaultValue = …) Integer`（Spring 6.2.19 实跑，同 Go `DefaultInt`）：转换得到 null 时套用默认值。
+     * 缺参、只有一个值且去掉全部空白后为空、多个值且第一个是字面空串时取默认值；多个值且第一个只有空白时回退到逗号
+     * 拼接后的整串转换（报 String[] 类型错误）；其余同 requiredInt。
+     */
+    public function intOrDefault(string $name, int $default): int
+    {
+        $values = $this->requestValues($name);
+        if ($values === [] || (count($values) > 1 && $values[0] === '')) {
+            return $default;
+        }
+        if (count($values) > 1 && SpringNumbers::trimAllWhitespace($values[0]) === '') {
+            throw self::paramMismatch(
+                $name,
+                'java.lang.String[]',
+                'java.lang.Integer',
+                SpringNumbers::numberError(SpringNumbers::trimAllWhitespace(implode(',', $values))),
+            );
+        }
+
+        return self::convertInt($name, $values) ?? $default;
+    }
+
+    /**
      * `@RequestParam(required = false) Boolean`：去空白后为空视同缺失；失败时按 CustomBooleanEditor 的文案（原值不去空白，
      * 多个值用 `,` 连接）。
      */
