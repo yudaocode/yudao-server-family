@@ -23,6 +23,21 @@ export const ErrorCodes = {
   API_ERROR_LOG_NOT_FOUND: { code: 1_001_002_000, msg: 'API 错误日志不存在' },
   API_ERROR_LOG_PROCESSED: { code: 1_001_002_001, msg: 'API 错误日志已处理' },
 
+  // ========== 代码生成器 1-001-004-000 ==========
+  CODEGEN_TABLE_EXISTS: { code: 1_001_004_002, msg: '表定义已经存在' },
+  CODEGEN_IMPORT_TABLE_NULL: { code: 1_001_004_001, msg: '导入的表不存在' },
+  CODEGEN_IMPORT_COLUMNS_NULL: { code: 1_001_004_002, msg: '导入的字段不存在' },
+  CODEGEN_TABLE_NOT_EXISTS: { code: 1_001_004_004, msg: '表定义不存在' },
+  CODEGEN_COLUMN_NOT_EXISTS: { code: 1_001_004_005, msg: '字段义不存在' },
+  CODEGEN_SYNC_NONE_CHANGE: { code: 1_001_004_007, msg: '同步失败，不存在改变' },
+  CODEGEN_TABLE_INFO_TABLE_COMMENT_IS_NULL: { code: 1_001_004_008, msg: '数据库的表注释未填写' },
+  CODEGEN_TABLE_INFO_COLUMN_COMMENT_IS_NULL: { code: 1_001_004_009, msg: '数据库的表字段({})注释未填写' },
+  CODEGEN_MASTER_TABLE_NOT_EXISTS: { code: 1_001_004_010, msg: '主表(id={})定义不存在，请检查' },
+  CODEGEN_SUB_COLUMN_NOT_EXISTS: { code: 1_001_004_011, msg: '子表的字段(id={})不存在，请检查' },
+  CODEGEN_MASTER_GENERATION_FAIL_NO_SUB_TABLE: { code: 1_001_004_012, msg: '主表生成代码失败，原因：它没有子表' },
+  CODEGEN_MASTER_TABLE_NAME_DUPLICATE: { code: 1_001_004_013, msg: '主子表规范化类名({})重复，请调整主表或子表类名' },
+  CODEGEN_MASTER_TABLE_FIELD_DUPLICATE: { code: 1_001_004_014, msg: '主子表属性名({})重复，请调整主表字段、子表类名或关联关系' },
+
   // ========== 文件 1-001-003-000 ==========
   FILE_NOT_EXISTS: { code: 1_001_003_001, msg: '文件不存在' },
   FILE_IS_EMPTY: { code: 1_001_003_002, msg: '文件为空' },

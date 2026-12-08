@@ -5,9 +5,9 @@
 import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { exception0, GlobalErrorCodes } from '../exception/service-exception.js';
+import { exception0, GlobalErrorCodes, typeMismatch } from '../exception/service-exception.js';
 import { absentValue, dtoFields, validateDto } from './dto.js';
-import { bodyMissing, coerceField, decodeJsonBytes, requireObject } from './json-decode.js';
+import { bodyMissing, coerceField, decodeJsonBytes, JsonNumber, type JsonValue, requireObject } from './json-decode.js';
 import { requestState } from './request-state.js';
 
 /** MimeType#toString：type/subtype 小写，参数原样以 `;` 连接。 */
@@ -43,21 +43,51 @@ export function bindJsonBody<T extends object>(request: Request, dto: new () => 
   if (state.body?.overflow) {
     throw exception0(GlobalErrorCodes.BAD_REQUEST.code, '请求体过大，请调整后重试');
   }
-  const root = requireObject(decodeJsonBytes(bytes));
+  const instance = assignFields(dto, requireObject(decodeJsonBytes(bytes)), '');
+  validateDto(instance);
+  return instance;
+}
+
+/** 按成员在文档里的顺序逐个转换、赋值，遇到第一个错误即停；类型错误的路径带上 prefix。 */
+function assignFields<T extends object>(dto: new () => T, object: { [key: string]: JsonValue }, prefix: string): T {
   const instance = new dto();
   const target = instance as Record<string, unknown>;
   const fields = dtoFields(dto);
   for (const field of fields) {
     target[field.name] = absentValue(dto, field.name);
   }
-  for (const [key, value] of Object.entries(root)) {
+  for (const [key, value] of Object.entries(object)) {
     const field = fields.find((item) => item.name === key);
     if (field) {
-      target[field.name] = coerceField(field.kind, value, key);
+      target[field.name] = coerceField(field.kind, value, prefix + key);
     }
   }
-  validateDto(instance);
   return instance;
+}
+
+/**
+ * 嵌套对象（`@Valid` 的 POJO 字段，DTO 里登记为 `any`）按同样的规则转换，类型错误带完整路径（如 `table.scene`）。
+ * 不是对象时报「请求参数类型错误:路径」；JSON null 为 null。只转换不校验，由调用方按 Java 的顺序调用 validateDto。
+ */
+export function bindNestedObject<T extends object>(value: JsonValue, dto: new () => T, path: string): T | null {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== 'object' || Array.isArray(value) || value instanceof JsonNumber) {
+    throw typeMismatch(path);
+  }
+  return assignFields(dto, value, `${path}.`);
+}
+
+/** 嵌套的对象数组（`List<@Valid POJO>`）：不是数组时报「请求参数类型错误:路径」；成员下标从 0 开始，JSON null 成员为 null。 */
+export function bindNestedList<T extends object>(value: JsonValue, dto: new () => T, path: string): Array<T | null> | null {
+  if (value === null) {
+    return null;
+  }
+  if (!Array.isArray(value)) {
+    throw typeMismatch(path);
+  }
+  return value.map((item, index) => bindNestedObject(item, dto, `${path}[${index}]`));
 }
 
 /** 控制器参数装饰器：`@JsonBody(Dto) body: Dto`。 */

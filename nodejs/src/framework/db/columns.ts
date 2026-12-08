@@ -101,6 +101,59 @@ export function parseNullableLongSet(value: unknown): Array<bigint | null> | nul
   return [...new Set(ids)];
 }
 
+/** 可空列：值为 NULL 时为 null，否则按 convert 转换。 */
+export function nullableOf<T>(value: unknown, convert: (value: unknown) => T): T | null {
+  return value === null || value === undefined ? null : convert(value);
+}
+
+/**
+ * `List<X>` + JacksonTypeHandler 的列（代码生成的多选字段，库里存 JSON 数组文本）：NULL 与空白文本读成 null，不是 JSON
+ * 数组时抛错。成员按 convert 转换，数字另给出 JSON 原文（大整数不经 number 丢失精度）；不去重。
+ */
+function parseJsonList<T>(value: unknown, convert: (item: unknown, source: string | undefined) => T): T[] | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const text = Buffer.isBuffer(value) ? value.toString('utf8') : String(value);
+  if (text.trim() === '') {
+    return null;
+  }
+  const sources = new Map<number, string>();
+  const parsed: unknown = JSON.parse(text, function (this: unknown, key: string, item: unknown, context?: { source?: string }) {
+    if (Array.isArray(this) && typeof item === 'number' && context?.source !== undefined) {
+      sources.set(Number(key), context.source);
+    }
+    return item;
+  });
+  if (!Array.isArray(parsed)) {
+    throw new TypeError('JSON 列表列不是 JSON 数组');
+  }
+  return parsed.map((item: unknown, index) => convert(item, sources.get(index)));
+}
+
+/** `List<String>` 的 JSON 列：成员为 null 时保留。 */
+export function toStringListOrNull(value: unknown): Array<string | null> | null {
+  return parseJsonList(value, (item) => (item === null ? null : String(item)));
+}
+
+/** `List<Integer>` 的 JSON 列。 */
+export function toIntListOrNull(value: unknown): number[] | null {
+  return parseJsonList(value, (item) => toInt(item));
+}
+
+/** `List<Long>` 的 JSON 列：整数按 JSON 原文转成 bigint。 */
+export function toLongListOrNull(value: unknown): bigint[] | null {
+  return parseJsonList(value, (item, source) => toBigInt(source ?? item));
+}
+
+/** 多选字段写入库的 JSON 数组文本（bigint 按十进制数字写出）；null 仍为 null。 */
+export function jsonArrayText(values: ReadonlyArray<string | number | bigint | null> | null): string | null {
+  if (values === null) {
+    return null;
+  }
+  return `[${values.map((item) => (typeof item === 'bigint' ? item.toString() : JSON.stringify(item))).join(',')}]`;
+}
+
 /** 去掉 null 成员（历史 `Set<Long>` 里的 null 不对应任何编号，Java 的 IN 条件与 contains 也匹配不到）。 */
 export function nonNullIds(ids: ReadonlyArray<bigint | null> | null): bigint[] {
   return (ids ?? []).filter((id): id is bigint => id !== null);

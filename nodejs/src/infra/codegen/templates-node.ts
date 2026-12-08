@@ -1,0 +1,657 @@
+/**
+ * 生成本仓库风格的 NestJS 后端代码，代替 Java 的 DO、VO、Mapper、Service、Controller 模板（同 Go 生成 Go 代码）：
+ * repository（表访问）、service、dto、controller、module 与错误码，放在 `nodejs/src/{模块}/{业务}/`。
+ *
+ * 类型对应：Long → bigint；Integer、Short、Byte → number；String 与其它未知类型 → string；Boolean → boolean（库里
+ * bit(1)）；LocalDateTime、Date、LocalDate → Date（响应为毫秒时间戳）；BigDecimal、Double、Float → 库里读出的数字
+ * 原文（string），响应转成 number；多选字段（CodegenHelper#isCollection）→ 数组（库里存 JSON 数组文本）。表按
+ * BaseDO 与租户生成（creator、create_time、updater、update_time、deleted、tenant_id），主键一律按 Long。
+ */
+import { BASE_DO_FIELDS, Scene } from './builder.js';
+import type { GenColumn, GenContext, GenFile } from './engine.js';
+import { toUnderlineCase, upperFirst } from './naming.js';
+
+type Kind = 'long' | 'int' | 'string' | 'bool' | 'time' | 'decimal';
+
+function kindOf(javaType: string): Kind {
+  switch (javaType) {
+    case 'Long':
+      return 'long';
+    case 'Integer':
+    case 'Short':
+    case 'Byte':
+      return 'int';
+    case 'Boolean':
+      return 'bool';
+    case 'LocalDateTime':
+    case 'Date':
+    case 'LocalDate':
+      return 'time';
+    case 'BigDecimal':
+    case 'Double':
+    case 'Float':
+      return 'decimal';
+    default:
+      return 'string';
+  }
+}
+
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/** TypeScript 单引号字符串字面量。 */
+function str(text: string): string {
+  return `'${text
+    .replaceAll('\\', '\\\\')
+    .replaceAll("'", "\\'")
+    .replaceAll('\n', '\\n')
+    .replaceAll('\r', '\\r')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029')}'`;
+}
+
+/** 单行注释的文案：换行换成空格，避免提前结束块注释。 */
+function comment(text: string): string {
+  return text.replace(/\r\n|\r|\n|\u2028|\u2029/g, ' ').replaceAll('*/', '*\\/');
+}
+
+/** 属性名：合法标识符原样，否则写成字符串字面量。 */
+function key(name: string): string {
+  return IDENTIFIER.test(name) ? name : str(name);
+}
+
+/** 取属性：`obj.name` 或 `obj['name']`。 */
+function member(object: string, name: string): string {
+  return IDENTIFIER.test(name) ? `${object}.${name}` : `${object}[${str(name)}]`;
+}
+
+/** SQL 里的列：别名加反引号（列名里的反引号写两次）。 */
+function sqlColumn(column: string): string {
+  return `t.\`${column.replaceAll('`', '``')}\``;
+}
+
+/** 类型名：规范化类名去掉非标识符字符，首字符不是字母时加 X 前缀。 */
+function typeName(simpleClassName: string): string {
+  const cleaned = simpleClassName.replace(/[^A-Za-z0-9_$]/g, '_');
+  return /^[A-Za-z]/.test(cleaned) ? upperFirst(cleaned) : `X${cleaned}`;
+}
+
+interface NodeColumn {
+  readonly column: GenColumn;
+  readonly kind: Kind;
+  readonly collection: boolean;
+  /** 主键或 BaseDO 字段：模型里是固定属性。 */
+  readonly fixed: boolean;
+}
+
+/** 模型（repository 的行类型）里的属性类型。 */
+function modelType(c: NodeColumn): string {
+  if (c.collection) {
+    return { long: 'bigint[]', int: 'number[]' }[c.kind as 'long' | 'int'] ?? 'Array<string | null>';
+  }
+  return { long: 'bigint', int: 'number', string: 'string', bool: 'boolean', time: 'Date', decimal: 'string' }[c.kind];
+}
+
+/** 库里读出的值转成模型属性。 */
+function fromRow(c: NodeColumn): string {
+  const value = member('row', c.column.columnName);
+  if (c.collection) {
+    return `${{ long: 'toLongListOrNull', int: 'toIntListOrNull' }[c.kind as 'long' | 'int'] ?? 'toStringListOrNull'}(${value})`;
+  }
+  switch (c.kind) {
+    case 'long':
+      return `toBigIntOrNull(${value})`;
+    case 'int':
+      return `nullableOf(${value}, toInt)`;
+    case 'bool':
+      return `nullableOf(${value}, bitToBoolean)`;
+    case 'time':
+      return c.column.javaType === 'LocalDate'
+        ? `nullableOf(${value}, (value) => clock.parse(\`\${String(value)} 00:00:00\`))`
+        : `nullableOf(${value}, (value) => clock.parse(String(value)))`;
+    default:
+      return `toStringOrNull(${value})`;
+  }
+}
+
+/** 请求 DTO 的字段类型（json-decode 的 FieldKind）与 TypeScript 类型。 */
+function dtoField(c: NodeColumn): { kind: string; type: string } {
+  if (c.collection) {
+    return c.kind === 'string' ? { kind: 'stringList', type: 'Array<string | null>' } : { kind: 'longSet', type: 'Array<bigint | null>' };
+  }
+  switch (c.kind) {
+    case 'long':
+      return { kind: 'long', type: 'bigint' };
+    case 'int':
+      return { kind: 'integer', type: 'number' };
+    case 'bool':
+      return { kind: 'boolean', type: 'boolean' };
+    case 'time':
+      return { kind: 'dateTime', type: 'DateTimeInput' };
+    default:
+      // BigDecimal、Double、Float 按数字原文绑定
+      return { kind: 'string', type: 'string' };
+  }
+}
+
+/** 请求字段写入库的值。 */
+function toColumnValue(c: NodeColumn): string {
+  const value = member('req', c.column.javaField);
+  if (c.collection) {
+    return `jsonArrayText(${value})`;
+  }
+  switch (c.kind) {
+    case 'bool':
+      return `${value} === null ? null : Number(${value})`;
+    case 'time':
+      return `${value} === null ? null : localDateTimeText(${value}, this.clock)`;
+    default:
+      return value;
+  }
+}
+
+/** 响应字段的类型与取值。 */
+function respField(c: NodeColumn, primary: boolean): { type: string; value: string } {
+  if (primary) {
+    return { type: 'bigint', value: 'row.id' };
+  }
+  if (c.fixed) {
+    const base: Record<string, { type: string; value: string }> = {
+      createTime: { type: 'Date', value: 'row.createTime' },
+      updateTime: { type: 'Date', value: 'row.updateTime' },
+      tenantId: { type: 'bigint', value: 'row.tenantId' },
+      deleted: { type: 'boolean', value: 'row.deleted' },
+      creator: { type: 'string | null', value: 'row.creator' },
+    };
+    return base[c.column.javaField] ?? { type: 'string | null', value: 'row.updater' };
+  }
+  const value = member('row', c.column.javaField);
+  if (c.kind === 'decimal' && !c.collection) {
+    return { type: 'number | null', value: `${value} === null ? null : Number(${value})` };
+  }
+  return { type: `${modelType(c)} | null`, value };
+}
+
+/** 分页查询的参数绑定（QueryBinder）与条件（LambdaQueryWrapperX 的 xxxIfPresent）。 */
+function pageQuery(c: NodeColumn): { type: string; bind: string; condition: string } {
+  const name = str(c.column.javaField);
+  const column = str(sqlColumn(c.column.columnName));
+  const field = member('req', c.column.javaField);
+  const condition = c.column.listOperationCondition;
+  if (condition === 'BETWEEN' && c.kind === 'time' && !c.collection) {
+    return { type: 'TimeRange', bind: `query.timeRange(${name})`, condition: `betweenIfPresent(query, ${column}, ${field});` };
+  }
+  const binders: Partial<Record<Kind, [string, string]>> = { int: ['number', 'int'], long: ['bigint', 'long'], bool: ['boolean', 'bool'] };
+  const [type, method] = condition === 'LIKE' ? ['string', 'string'] : (binders[c.kind] ?? ['string', 'string']);
+  let where = '';
+  if (c.collection) {
+    where = `jsonContainsIfPresent(query, ${column}, ${field}, ${condition === '!=' ? 'true' : 'false'});`;
+  } else if (condition === '=' || condition === 'BETWEEN') {
+    // 非时间字段的范围查询首版按相等处理
+    where = `eqIfPresent(query, ${column}, ${field});`;
+  } else if (['!=', '>', '>=', '<', '<='].includes(condition)) {
+    where = `compareIfPresent(query, ${column}, ${str(condition === '!=' ? '<>' : condition)}, ${field});`;
+  } else if (condition === 'LIKE') {
+    where = `likeIfPresent(query, ${column}, ${field});`;
+  }
+  return { type: `${type} | null`, bind: `query.${method}(${name})`, condition: where };
+}
+
+/** 包内各文件共用的名字。 */
+interface Names {
+  readonly struct: string;
+  readonly business: string;
+  readonly errorCode: string;
+  readonly tableConst: string;
+  readonly pkColumn: string;
+  readonly pkField: string;
+  readonly model: readonly NodeColumn[];
+  readonly save: readonly NodeColumn[];
+  readonly resp: ReadonlyArray<readonly [NodeColumn, boolean]>;
+  readonly page: readonly NodeColumn[];
+}
+
+function namesOf(ctx: GenContext): Names {
+  const struct = typeName(ctx.simpleClassName);
+  const upper = toUnderlineCase(struct).toUpperCase();
+  const primary = ctx.primaryColumn;
+  const used = new Set(['id', 'tenantId', 'creator', 'createTime', 'updater', 'updateTime', 'deleted', primary?.javaField ?? 'id']);
+  const model: NodeColumn[] = [];
+  const resp: Array<[NodeColumn, boolean]> = [];
+  const page: NodeColumn[] = [];
+  for (const column of ctx.columns) {
+    const fixed = BASE_DO_FIELDS.has(column.javaField) || column === primary;
+    const c: NodeColumn = { column, kind: kindOf(column.javaType), collection: column.isCollection, fixed };
+    if (!fixed) {
+      if (used.has(column.javaField)) {
+        continue; // 与固定属性或前面的字段重名（如没有主键标记的 id 列）
+      }
+      used.add(column.javaField);
+      model.push(c);
+    }
+    if (column.listOperationResult) {
+      resp.push([c, column === primary]);
+    }
+    if (column.listOperation) {
+      page.push(c);
+    }
+  }
+  return {
+    struct,
+    business: ctx.table.businessName,
+    errorCode: `${upper}_NOT_EXISTS`,
+    tableConst: `${upper}_TABLE`,
+    pkColumn: primary?.columnName ?? 'id',
+    pkField: primary?.javaField ?? 'id',
+    model,
+    save: model.filter((c) => c.column.createOperation || c.column.updateOperation),
+    resp,
+    page,
+  };
+}
+
+/** 按正文用到的名字生成 import：names 里 `type ` 开头的是类型。 */
+function importLine(body: string, from: string, names: readonly string[]): string {
+  const used = names.filter((name) => new RegExp(`\\b${name.replace(/^type /, '').replaceAll('$', '\\$')}\\b`).test(body));
+  if (used.length === 0) {
+    return '';
+  }
+  if (used.every((name) => name.startsWith('type '))) {
+    return `import type { ${used.map((name) => name.slice(5)).join(', ')} } from '${from}';\n`;
+  }
+  return `import { ${used.join(', ')} } from '${from}';\n`;
+}
+
+function imports(body: string, groups: ReadonlyArray<readonly [string, readonly string[]]>): string {
+  const external = groups.filter(([from]) => !from.startsWith('.')).map(([from, names]) => importLine(body, from, names));
+  const local = groups.filter(([from]) => from.startsWith('.')).map(([from, names]) => importLine(body, from, names));
+  return `${external.join('')}\n${local.join('')}`;
+}
+
+const FRAMEWORK = '../../framework';
+
+function repositoryFile(ctx: GenContext, n: Names): string {
+  const s = n.struct;
+  const columns = [n.pkColumn, ...n.model.map((c) => c.column.columnName), 'tenant_id', 'creator', 'create_time', 'updater', 'update_time', 'deleted'];
+  const pageFields = n.page.map((c) => `  ${key(c.column.javaField)}: ${pageQuery(c).type};\n`).join('');
+  const conditions = n.page
+    .map((c) => pageQuery(c).condition)
+    .filter((condition) => condition !== '')
+    .map((condition) => `        ${condition}\n`)
+    .join('');
+  const body = `export const ${n.tableConst} = ${str(ctx.table.tableName)};
+
+type Row = Record<string, unknown>;
+
+/** ${comment(ctx.table.classComment)} DO：继承 BaseDO，按租户隔离。 */
+export interface ${s} {
+  id: bigint;
+${n.model.map((c) => `  /** ${comment(c.column.columnComment)} */\n  ${key(c.column.javaField)}: ${modelType(c)} | null;\n`).join('')}  tenantId: bigint;
+  creator: string | null;
+  createTime: Date;
+  updater: string | null;
+  updateTime: Date;
+  deleted: boolean;
+}
+
+const COLUMNS = [${columns.map((column) => str(`${sqlColumn(column)} AS \`${column.replaceAll('`', '``')}\``)).join(', ')}];
+
+function to${s}(row: Row, clock: ZoneClock): ${s} {
+  return {
+    id: toBigInt(${member('row', n.pkColumn)}),
+${n.model.map((c) => `    ${key(c.column.javaField)}: ${fromRow(c)},\n`).join('')}    tenantId: toBigInt(row.tenant_id),
+    creator: toStringOrNull(row.creator),
+    createTime: clock.parse(String(row.create_time)),
+    updater: toStringOrNull(row.updater),
+    updateTime: clock.parse(String(row.update_time)),
+    deleted: bitToBoolean(row.deleted),
+  };
+}
+
+/** ${comment(ctx.table.classComment)}分页查询条件。 */
+export interface ${s}PageQuery {
+  page: PageParam;
+${pageFields}}
+
+@Injectable()
+export class ${s}Repository {
+  private select(manager: EntityManager, ts: TenantScope): SelectQueryBuilder<ObjectLiteral> {
+    return notDeleted(applyTenant(manager.createQueryBuilder().from(${n.tableConst}, 't'), ts, 't'), 't');
+  }
+
+  async selectById(manager: EntityManager, clock: ZoneClock, ts: TenantScope, id: bigint): Promise<${s} | null> {
+    const rows = await this.select(manager, ts)
+      .select(COLUMNS)
+      .andWhere(${str(`${sqlColumn(n.pkColumn)} = :id`)}, { id: sqlValue(id) })
+      .limit(1)
+      .getRawMany<Row>();
+    const row = rows[0];
+    return row === undefined ? null : to${s}(row, clock);
+  }
+
+  /** 分页，按编号倒序。 */
+  selectPage(manager: EntityManager, clock: ZoneClock, ts: TenantScope, req: ${s}PageQuery): Promise<PageResult<${s}>> {
+    return selectPage(
+      () => {
+        const query = this.select(manager, ts);
+${conditions}        return query;
+      },
+      COLUMNS,
+      [[${str(sqlColumn(n.pkColumn))}, 'DESC']],
+      req.page,
+      (row) => to${s}(row, clock),
+    );
+  }
+
+  insert(manager: EntityManager, values: Record<string, unknown>): Promise<bigint> {
+    return insertRow(manager, ${n.tableConst}, values);
+  }
+
+  updateById(manager: EntityManager, ts: TenantScope, id: bigint, values: Record<string, unknown>): Promise<number> {
+    const query = applyTenant(notDeleted(manager.createQueryBuilder().update(${n.tableConst})), ts);
+    return executeUpdate(query.andWhere(${str(`\`${n.pkColumn.replaceAll('`', '``')}\` = :id`)}, { id: sqlValue(id) }), values);
+  }
+
+  /** deleteById / deleteByIds：逻辑删除并填充审计列（audit 为 updateAudit 的结果）；空集合不执行。 */
+  deleteByIds(manager: EntityManager, ts: TenantScope, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+    if (ids.length === 0) {
+      return Promise.resolve(0);
+    }
+    const query = applyTenant(manager.createQueryBuilder().update(${n.tableConst}), ts);
+    return markDeleted(query.andWhere(${str(`\`${n.pkColumn.replaceAll('`', '``')}\` IN (:...ids)`)}, { ids: sqlValue(ids) }), audit);
+  }
+}
+`;
+  return (
+    `/**\n * ${comment(ctx.table.classComment)}（${comment(ctx.table.tableName)}）表访问，由代码生成器生成。\n */\n` +
+    imports(body, [
+      ['@nestjs/common', ['Injectable']],
+      ['typeorm', ['type EntityManager', 'type ObjectLiteral', 'type SelectQueryBuilder']],
+      [
+        `${FRAMEWORK}/db/columns.js`,
+        [
+          'bitToBoolean',
+          'executeUpdate',
+          'insertRow',
+          'markDeleted',
+          'notDeleted',
+          'nullableOf',
+          'sqlValue',
+          'toBigInt',
+          'toBigIntOrNull',
+          'toInt',
+          'toIntListOrNull',
+          'toLongListOrNull',
+          'toStringListOrNull',
+          'toStringOrNull',
+        ],
+      ],
+      [
+        `${FRAMEWORK}/db/where.js`,
+        ['betweenIfPresent', 'compareIfPresent', 'eqIfPresent', 'jsonContainsIfPresent', 'likeIfPresent', 'type PageResult', 'selectPage'],
+      ],
+      [`${FRAMEWORK}/db/zone-clock.js`, ['type ZoneClock']],
+      [`${FRAMEWORK}/tenant/tenant-scope.js`, ['applyTenant', 'type TenantScope']],
+      [`${FRAMEWORK}/web/request-params.js`, ['type PageParam', 'type TimeRange']],
+    ]) +
+    '\n' +
+    body
+  );
+}
+
+function serviceFile(ctx: GenContext, n: Names): string {
+  const s = n.struct;
+  const pk = member('req', n.pkField);
+  const setValues = n.save.map((c) => `    setIfNotNull(values, ${str(c.column.columnName)}, ${toColumnValue(c)});\n`).join('');
+  const body = `@Injectable()
+export class ${s}Service {
+  constructor(
+    @Inject(DataSource) private readonly dataSource: DataSource,
+    @Inject(${s}Repository) private readonly repository: ${s}Repository,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+  ) {}
+
+  private get manager(): EntityManager {
+    return this.dataSource.manager;
+  }
+
+  /** 创建${comment(ctx.table.classComment)}：请求里的编号非 null、非 0 时照写；null 字段不写（取列默认值）。 */
+  async create${s}(ts: TenantScope, operator: bigint | null, req: ${s}SaveReqVO): Promise<bigint> {
+    const values: Record<string, unknown> = { tenant_id: ts.insertId(), ...insertAudit(this.clock.format(new Date()), operator) };
+    if (${pk} !== null && ${pk} !== 0n) {
+      values[${str(n.pkColumn)}] = ${pk};
+    }
+${setValues}    return insertedId(${pk}, await this.repository.insert(this.manager, values));
+  }
+
+  /** 更新${comment(ctx.table.classComment)}：只写非 null 的字段。 */
+  async update${s}(ts: TenantScope, operator: bigint | null, req: ${s}SaveReqVO): Promise<void> {
+    const id = await this.validate${s}Exists(ts, ${pk});
+    const values: Record<string, unknown> = { ...updateAudit(this.clock.format(new Date()), operator) };
+${setValues}    await this.repository.updateById(this.manager, ts, id, values);
+  }
+
+  /** 删除${comment(ctx.table.classComment)}。 */
+  async delete${s}(ts: TenantScope, operator: bigint | null, id: bigint): Promise<void> {
+    await this.validate${s}Exists(ts, id);
+    await this.repository.deleteByIds(this.manager, ts, [id], updateAudit(this.clock.format(new Date()), operator));
+  }
+
+  /** 批量删除${comment(ctx.table.classComment)}：不校验是否存在，空集合什么都不做。 */
+  async delete${s}List(ts: TenantScope, operator: bigint | null, ids: readonly bigint[]): Promise<void> {
+    await this.repository.deleteByIds(this.manager, ts, ids, updateAudit(this.clock.format(new Date()), operator));
+  }
+
+  /** 获得${comment(ctx.table.classComment)}。 */
+  get${s}(ts: TenantScope, id: bigint): Promise<${s} | null> {
+    return this.repository.selectById(this.manager, this.clock, ts, id);
+  }
+
+  /** 获得${comment(ctx.table.classComment)}分页，按编号倒序。 */
+  get${s}Page(ts: TenantScope, req: ${s}PageQuery): Promise<PageResult<${s}>> {
+    return this.repository.selectPage(this.manager, this.clock, ts, req);
+  }
+
+  private async validate${s}Exists(ts: TenantScope, id: bigint | null): Promise<bigint> {
+    if (id === null || (await this.get${s}(ts, id)) === null) {
+      throw exception(ErrorCodes.${n.errorCode});
+    }
+    return id;
+  }
+}
+`;
+  return (
+    `/**\n * ${comment(ctx.table.classComment)} Service，由代码生成器生成。\n */\n` +
+    imports(body, [
+      ['@nestjs/common', ['Inject', 'Injectable']],
+      ['typeorm', ['DataSource', 'type EntityManager']],
+      [`${FRAMEWORK}/db/columns.js`, ['insertAudit', 'insertedId', 'jsonArrayText', 'setIfNotNull', 'updateAudit']],
+      [`${FRAMEWORK}/db/where.js`, ['type PageResult']],
+      [`${FRAMEWORK}/db/zone-clock.js`, ['ZoneClock']],
+      [`${FRAMEWORK}/exception/service-exception.js`, ['exception']],
+      [`${FRAMEWORK}/tenant/tenant-scope.js`, ['type TenantScope']],
+      [`${FRAMEWORK}/web/json-decode.js`, ['localDateTimeText']],
+      [`./${n.business}.dto.js`, [`type ${s}SaveReqVO`]],
+      [`./${n.business}.error-code.js`, ['ErrorCodes']],
+      [`./${n.business}.repository.js`, [`type ${s}`, `type ${s}PageQuery`, `${s}Repository`]],
+    ]) +
+    '\n' +
+    body
+  );
+}
+
+function dtoFile(ctx: GenContext, n: Names): string {
+  const s = n.struct;
+  const fields = n.save
+    .map((c) => {
+      const { kind, type } = dtoField(c);
+      let rule = '';
+      // SaveReqVO：非空且非主键时，字符串与集合 @NotEmpty，其余 @NotNull
+      if (!c.column.nullable && !c.column.primaryKey) {
+        const message = str(`${c.column.columnComment}不能为空`);
+        if (c.collection) {
+          rule = `, { message: ${message}, test: (value: unknown) => Array.isArray(value) && value.length > 0 }`;
+        } else {
+          rule = c.column.javaType === 'String' ? `, notEmpty(${message})` : `, notNull(${message})`;
+        }
+      }
+      return `\n  /** ${comment(c.column.columnComment)} */\n  @Field(${str(kind)}${rule})\n  ${key(c.column.javaField)}!: ${type} | null;\n`;
+    })
+    .join('');
+  const respFields = n.resp
+    .map(([c, primary]) => `  /** ${comment(c.column.columnComment)} */\n  ${key(c.column.javaField)}: ${respField(c, primary).type};\n`)
+    .join('');
+  const respValues = n.resp.map(([c, primary]) => `    ${key(c.column.javaField)}: ${respField(c, primary).value},\n`).join('');
+  const body = `/** ${comment(ctx.table.classComment)}新增/修改 Request VO。 */
+export class ${s}SaveReqVO {
+  @Field('long')
+  ${key(n.pkField)}!: bigint | null;
+${fields}}
+
+/** ${comment(ctx.table.classComment)} Response VO。 */
+${respFields === '' ? `export type ${s}RespVO = Record<string, never>;` : `export interface ${s}RespVO {\n${respFields}}`}
+
+export function ${s.charAt(0).toLowerCase()}${s.slice(1)}Resp(${respFields === '' ? '_row' : 'row'}: ${s}): ${s}RespVO {
+  return {
+${respValues}  };
+}
+`;
+  return (
+    imports(body, [
+      [`${FRAMEWORK}/web/dto.js`, ['Field', 'notEmpty', 'notNull']],
+      [`${FRAMEWORK}/web/json-decode.js`, ['type DateTimeInput']],
+      [`./${n.business}.repository.js`, [`type ${s}`]],
+    ]).replace(/^\n/, '') +
+    '\n' +
+    body
+  );
+}
+
+function controllerFile(ctx: GenContext, n: Names): string {
+  const s = n.struct;
+  const resp = `${s.charAt(0).toLowerCase()}${s.slice(1)}Resp`;
+  const app = ctx.table.scene === Scene.APP;
+  const route = (method: string, path: string, op: string): string =>
+    app
+      ? `@Route(${str(method)}, ${str(`/app-api${ctx.baseUrl}${path}`)}, AUTHENTICATED, { api: false })`
+      : `@Route(${str(method)}, ${str(ctx.baseUrl + path)}, requirePermission(${str(`${ctx.permissionPrefix}:${op}`)}))`;
+  const binds = n.page.map((c) => `      ${key(c.column.javaField)}: ${pageQuery(c).bind},\n`).join('');
+  const body = `${app ? '/** 用户 App 的接口：只要求登录（Java app 控制器不带 @PreAuthorize）。 */\n' : ''}@Controller()
+export class ${s}Controller {
+  constructor(@Inject(${s}Service) private readonly service: ${s}Service) {}
+
+  ${route('POST', '/create', 'create')}
+  async create${s}(@Ctx() ctx: WebContext, @JsonBody(${s}SaveReqVO) req: ${s}SaveReqVO): Promise<CommonResult<bigint>> {
+    const ts = await ctx.tenantScope();
+    return success(await this.service.create${s}(ts, ctx.client().operator, req));
+  }
+
+  ${route('PUT', '/update', 'update')}
+  async update${s}(@Ctx() ctx: WebContext, @JsonBody(${s}SaveReqVO) req: ${s}SaveReqVO): Promise<CommonResult<boolean>> {
+    const ts = await ctx.tenantScope();
+    await this.service.update${s}(ts, ctx.client().operator, req);
+    return success(true);
+  }
+
+  ${route('DELETE', '/delete', 'delete')}
+  async delete${s}(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const id = ctx.requiredLong('id');
+    const ts = await ctx.tenantScope();
+    await this.service.delete${s}(ts, ctx.client().operator, id);
+    return success(true);
+  }
+
+  ${route('DELETE', '/delete-list', 'delete')}
+  async delete${s}List(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const ids = ctx.requiredLongList('ids');
+    const ts = await ctx.tenantScope();
+    await this.service.delete${s}List(ts, ctx.client().operator, ids.values);
+    return success(true);
+  }
+
+  ${route('GET', '/get', 'query')}
+  async get${s}(@Ctx() ctx: WebContext): Promise<CommonResult<${s}RespVO | null>> {
+    const id = ctx.requiredLong('id');
+    const ts = await ctx.tenantScope();
+    const row = await this.service.get${s}(ts, id);
+    return success(row === null ? null : ${resp}(row));
+  }
+
+  ${route('GET', '/page', 'query')}
+  async get${s}Page(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<${s}RespVO>>> {
+    const query = ctx.query();
+    const req: ${s}PageQuery = {
+      page: query.page(true),
+${binds}    };
+    query.done();
+    const ts = await ctx.tenantScope();
+    const result = await this.service.get${s}Page(ts, req);
+    return success({ list: result.list.map(${resp}), total: result.total });
+  }
+}
+`;
+  return (
+    `/** 导出 Excel（/export-excel）在 Excel 阶段补充。 */\n` +
+    imports(body, [
+      ['@nestjs/common', ['Controller', 'Inject']],
+      [`${FRAMEWORK}/db/where.js`, ['type PageResult']],
+      [`${FRAMEWORK}/web/request-body.js`, ['JsonBody']],
+      [`${FRAMEWORK}/web/route.js`, ['AUTHENTICATED', 'requirePermission', 'Route']],
+      [`${FRAMEWORK}/web/web-context.js`, ['Ctx', 'type WebContext']],
+      [`${FRAMEWORK}/web/wire.js`, ['type CommonResult', 'success']],
+      [`./${n.business}.dto.js`, [resp, `type ${s}RespVO`, `${s}SaveReqVO`]],
+      [`./${n.business}.repository.js`, [`type ${s}PageQuery`]],
+      [`./${n.business}.service.js`, [`${s}Service`]],
+    ]) +
+    '\n' +
+    body
+  );
+}
+
+function moduleFile(ctx: GenContext, n: Names): string {
+  const s = n.struct;
+  return `/**
+ * ${comment(ctx.table.classComment)}（${comment(ctx.table.tableName)}）的装配，由代码生成器生成。
+ *
+ * 接入：在 app.module 的 imports 里加上 ${s}Module${ctx.table.scene === Scene.APP ? '（用户 App 的接口需要会员登录）' : ''}；把 ${n.business}.error-code.ts 的错误码移到本模块的
+ * error-code.ts 并补充编号；在启动检查的表与列（schema.ts）里加上 ${comment(ctx.table.tableName)}。
+ */
+import { Module } from '@nestjs/common';
+
+import { ${s}Controller } from './${n.business}.controller.js';
+import { ${s}Repository } from './${n.business}.repository.js';
+import { ${s}Service } from './${n.business}.service.js';
+
+@Module({
+  controllers: [${s}Controller],
+  providers: [${s}Repository, ${s}Service],
+})
+export class ${s}Module {}
+`;
+}
+
+function errorCodeFile(ctx: GenContext, n: Names): string {
+  return `/**
+ * TODO 待办：请把下面的错误码移到本模块的 error-code.ts（对应 Java ErrorCodeConstants），并给「TODO 补充编号」设置错误码编号！！！
+ */
+import type { ErrorCode } from '${FRAMEWORK}/exception/service-exception.js';
+
+export const ErrorCodes = {
+  // ========== ${comment(ctx.table.classComment)} TODO 补充编号 ==========
+  ${n.errorCode}: { code: 1_000_000_000 /* TODO 补充编号 */, msg: ${str(`${ctx.table.classComment}不存在`)} },
+} as const satisfies Record<string, ErrorCode>;
+`;
+}
+
+/** 后端文件：repository、service、dto、controller、module、错误码。 */
+export function nodeFiles(ctx: GenContext): GenFile[] {
+  const n = namesOf(ctx);
+  const dir = `nodejs/src/${ctx.table.moduleName}/${n.business}/${n.business}`;
+  return [
+    { path: `${dir}.repository.ts`, code: repositoryFile(ctx, n) },
+    { path: `${dir}.service.ts`, code: serviceFile(ctx, n) },
+    { path: `${dir}.dto.ts`, code: dtoFile(ctx, n) },
+    { path: `${dir}.controller.ts`, code: controllerFile(ctx, n) },
+    { path: `${dir}.module.ts`, code: moduleFile(ctx, n) },
+    { path: `${dir}.error-code.ts`, code: errorCodeFile(ctx, n) },
+  ];
+}

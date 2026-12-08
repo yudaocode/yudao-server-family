@@ -5,6 +5,9 @@
 import { Module } from '@nestjs/common';
 
 import { ApiLogDispatcher } from '../framework/apilog/dispatcher.js';
+import { CodegenController } from './codegen/codegen.controller.js';
+import { CodegenRepository } from './codegen/codegen.repository.js';
+import { CodegenService } from './codegen/codegen.service.js';
 import { ConfigController } from './config/config.controller.js';
 import { ConfigRepository } from './config/config.repository.js';
 import { ConfigService } from './config/config.service.js';
@@ -31,6 +34,7 @@ import { RedisController } from './redis/redis.controller.js';
     ApiAccessLogController,
     ApiErrorLogController,
     RedisController,
+    CodegenController,
   ],
   providers: [
     ConfigRepository,
@@ -44,6 +48,8 @@ import { RedisController } from './redis/redis.controller.js';
     FileService,
     ApiLogRepository,
     ApiLogService,
+    CodegenRepository,
+    CodegenService,
     { provide: ApiLogDispatcher, useFactory: (service: ApiLogService) => new ApiLogDispatcher(service), inject: [ApiLogService] },
   ],
   exports: [ConfigService, ApiLogDispatcher],

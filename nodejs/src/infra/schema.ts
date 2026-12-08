@@ -2,6 +2,12 @@
  * Infra 模块启动时需要的表与列（只读检查，见 framework/db/schema-check.ts）。
  */
 import type { SchemaRequirements } from '../framework/db/schema-check.js';
+import {
+  CODEGEN_COLUMN_COLUMNS,
+  CODEGEN_COLUMN_TABLE,
+  CODEGEN_TABLE_COLUMNS,
+  CODEGEN_TABLE_TABLE,
+} from './codegen/codegen.repository.js';
 import { CONFIG_TABLE } from './config/config.repository.js';
 import { DATA_SOURCE_CONFIG_COLUMNS, DATA_SOURCE_CONFIG_TABLE } from './db/data-source-config.repository.js';
 import {
@@ -36,4 +42,6 @@ export const INFRA_SCHEMA: SchemaRequirements = {
   [FILE_CONFIG_TABLE]: unique([...FILE_CONFIG_COLUMNS, ...AUDIT]),
   [FILE_TABLE]: unique([...FILE_COLUMNS, ...AUDIT]),
   [FILE_CONTENT_TABLE]: unique([...FILE_CONTENT_COLUMNS, ...AUDIT]),
+  [CODEGEN_TABLE_TABLE]: unique([...CODEGEN_TABLE_COLUMNS, ...AUDIT]),
+  [CODEGEN_COLUMN_TABLE]: unique([...CODEGEN_COLUMN_COLUMNS, ...AUDIT]),
 };

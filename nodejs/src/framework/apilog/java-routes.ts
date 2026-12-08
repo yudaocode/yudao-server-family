@@ -2,8 +2,10 @@
 // （Java yudao-boot-mini-jdk17 @ 9be291b8 的 @Tag、@Operation、@ApiAccessLog）取 Node 已登记路由的子集生成；不要手改。
 import type { RouteMeta } from './routes.js';
 
-/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 192 条。 */
+/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 203 条。 */
 export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
+  'DELETE /admin-api/infra/codegen/delete': { module: '管理后台 - 代码生成器', name: '删除数据库的表和字段定义', operateType: -1 },
+  'DELETE /admin-api/infra/codegen/delete-list': { module: '管理后台 - 代码生成器', name: '批量删除数据库的表和字段定义', operateType: -1 },
   'DELETE /admin-api/infra/config/delete': { module: '管理后台 - 参数配置', name: '删除参数配置', operateType: -1 },
   'DELETE /admin-api/infra/config/delete-list': { module: '管理后台 - 参数配置', name: '批量删除参数配置', operateType: -1 },
   'DELETE /admin-api/infra/data-source-config/delete': { module: '管理后台 - 数据源配置', name: '删除数据源配置', operateType: -1 },
@@ -47,6 +49,12 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/infra/api-access-log/page': { module: '管理后台 - API 访问日志', name: '获得API 访问日志分页', operateType: -1 },
   'GET /admin-api/infra/api-error-log/get': { module: '管理后台 - API 错误日志', name: '获得 API 错误日志', operateType: -1 },
   'GET /admin-api/infra/api-error-log/page': { module: '管理后台 - API 错误日志', name: '获得 API 错误日志分页', operateType: -1 },
+  'GET /admin-api/infra/codegen/db/table/list': { module: '管理后台 - 代码生成器', name: '获得数据库自带的表定义列表', operateType: -1 },
+  'GET /admin-api/infra/codegen/detail': { module: '管理后台 - 代码生成器', name: '获得表和字段的明细', operateType: -1 },
+  'GET /admin-api/infra/codegen/download': { module: '管理后台 - 代码生成器', name: '下载生成代码', operateType: -1 },
+  'GET /admin-api/infra/codegen/preview': { module: '管理后台 - 代码生成器', name: '预览生成代码', operateType: -1 },
+  'GET /admin-api/infra/codegen/table/list': { module: '管理后台 - 代码生成器', name: '获得表定义列表', operateType: -1 },
+  'GET /admin-api/infra/codegen/table/page': { module: '管理后台 - 代码生成器', name: '获得表定义分页', operateType: -1 },
   'GET /admin-api/infra/config/get': { module: '管理后台 - 参数配置', name: '获得参数配置', operateType: -1 },
   'GET /admin-api/infra/config/get-value-by-key': { module: '管理后台 - 参数配置', name: '根据参数键名查询参数值', operateType: -1 },
   'GET /admin-api/infra/config/page': { module: '管理后台 - 参数配置', name: '获取参数配置分页', operateType: -1 },
@@ -136,6 +144,7 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/system/user/page': { module: '管理后台 - 用户', name: '获得用户分页列表', operateType: -1 },
   'GET /admin-api/system/user/profile/get': { module: '管理后台 - 用户个人中心', name: '获得登录用户信息', operateType: -1 },
   'GET /admin-api/system/user/simple-list': { module: '管理后台 - 用户', name: '获取用户精简信息列表', operateType: -1 },
+  'POST /admin-api/infra/codegen/create-list': { module: '管理后台 - 代码生成器', name: '基于数据库的表结构，创建代码生成器的表和字段定义', operateType: -1 },
   'POST /admin-api/infra/config/create': { module: '管理后台 - 参数配置', name: '创建参数配置', operateType: -1 },
   'POST /admin-api/infra/data-source-config/create': { module: '管理后台 - 数据源配置', name: '创建数据源配置', operateType: -1 },
   'POST /admin-api/infra/file-config/create': { module: '管理后台 - 文件配置', name: '创建文件配置', operateType: -1 },
@@ -170,6 +179,8 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'POST /admin-api/system/tenant/create': { module: '管理后台 - 租户', name: '创建租户', operateType: -1 },
   'POST /admin-api/system/user/create': { module: '管理后台 - 用户', name: '新增用户', operateType: -1 },
   'PUT /admin-api/infra/api-error-log/update-status': { module: '管理后台 - API 错误日志', name: '更新 API 错误日志的状态', operateType: -1 },
+  'PUT /admin-api/infra/codegen/sync-from-db': { module: '管理后台 - 代码生成器', name: '基于数据库的表结构，同步数据库的表和字段定义', operateType: -1 },
+  'PUT /admin-api/infra/codegen/update': { module: '管理后台 - 代码生成器', name: '更新数据库的表和字段定义', operateType: -1 },
   'PUT /admin-api/infra/config/update': { module: '管理后台 - 参数配置', name: '修改参数配置', operateType: -1 },
   'PUT /admin-api/infra/data-source-config/update': { module: '管理后台 - 数据源配置', name: '更新数据源配置', operateType: -1 },
   'PUT /admin-api/infra/file-config/update': { module: '管理后台 - 文件配置', name: '更新文件配置', operateType: -1 },

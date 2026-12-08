@@ -1,0 +1,99 @@
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { afterAll, describe, expect, it } from 'vitest';
+
+import { execute, type GenColumnInput, type GenTableInput } from './engine.js';
+
+interface FixtureCase {
+  name: string;
+  dbType?: string;
+  table: Omit<GenTableInput, 'parentMenuId'> & { parentMenuId: number | null };
+  columns: GenColumnInput[];
+}
+
+const NODE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const CHECK_NAME = `zz-codegen-check-${randomBytes(4).toString('hex')}`;
+const CHECK_DIR = join(NODE_ROOT, 'src', CHECK_NAME);
+const TSCONFIG = join(NODE_ROOT, `tsconfig.${CHECK_NAME}.json`);
+
+function fixtures(): FixtureCase[] {
+  const read = (name: string): { cases: unknown[] } =>
+    JSON.parse(readFileSync(new URL(`./testdata/${name}`, import.meta.url), 'utf8')) as { cases: unknown[] };
+  const errors = new Set((read('golden.json').cases as Array<{ case: string; error?: boolean }>).filter((c) => c.error).map((c) => c.case));
+  return (read('fixtures.json').cases as FixtureCase[]).filter((c) => !errors.has(c.name));
+}
+
+/** 不是合法标识符的属性名、类名与列名（导入后未经修改校验的表定义）。 */
+function oddCase(base: FixtureCase): FixtureCase {
+  const column = (javaField: string, columnName: string, javaType: string, htmlType: string, condition: string): GenColumnInput => ({
+    columnName,
+    columnComment: `奇怪的 */ 注释 '引号' \\ 反斜杠`,
+    javaType,
+    javaField,
+    dictType: '',
+    htmlType,
+    listOperationCondition: condition,
+    primaryKey: false,
+    nullable: false,
+    createOperation: true,
+    updateOperation: true,
+    listOperation: true,
+    listOperationResult: true,
+  });
+  return {
+    name: 'odd',
+    table: { ...base.table, className: '9奇怪', classComment: "奇怪'的\n表" },
+    columns: [
+      ...base.columns,
+      column('user-name', 'user-name', 'String', 'input', 'LIKE'),
+      column('中文', '中文', 'Long', 'checkbox', '!='),
+      column('class', 'class', 'Integer', 'checkbox', '='),
+      column('tags', 'tags', 'String', 'checkbox', '='),
+      column('birth', 'birth', 'LocalDate', 'datetime', 'BETWEEN'),
+      column('amount', 'amount', 'BigDecimal', 'input', '>='),
+      column('enabled', 'enabled', 'Boolean', 'radio', '='),
+    ],
+  };
+}
+
+afterAll(() => {
+  rmSync(CHECK_DIR, { recursive: true, force: true });
+  rmSync(TSCONFIG, { force: true });
+});
+
+describe('生成的 TypeScript 后端代码', () => {
+  // 每个夹具生成的代码写到 src 下的临时目录（相对路径引用 framework），经 tsc 与 ESLint 检查，结束后删除
+  it('能通过 tsc 与 ESLint', () => {
+    const cases = fixtures();
+    cases.push(oddCase(cases[0]!));
+    let count = 0;
+    cases.forEach((c, index) => {
+      const table: GenTableInput = { ...c.table, parentMenuId: c.table.parentMenuId === null ? null : BigInt(c.table.parentMenuId) };
+      for (const file of execute(c.dbType ?? 'MYSQL', table, c.columns)) {
+        if (!file.path.startsWith('nodejs/src/')) {
+          continue;
+        }
+        const target = join(CHECK_DIR, `c${String(index).padStart(2, '0')}`, file.path.split('/').slice(-2).join('/'));
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, file.code.replaceAll("from '../../framework/", "from '../../../framework/"));
+        count++;
+      }
+    });
+    expect(count).toBeGreaterThanOrEqual(6 * 50);
+    writeFileSync(TSCONFIG, JSON.stringify({ extends: './tsconfig.json', include: [`src/${CHECK_NAME}`] }));
+    const run = (bin: string, args: string[]): string => {
+      try {
+        return execFileSync(join(NODE_ROOT, 'node_modules', '.bin', bin), args, { cwd: NODE_ROOT, encoding: 'utf8', stdio: 'pipe' });
+      } catch (error) {
+        const failure = error as { stdout?: string; stderr?: string };
+        throw new Error(`${bin} 失败：\n${failure.stdout ?? ''}${failure.stderr ?? ''}`.slice(0, 20_000), { cause: error });
+      }
+    };
+    run('tsc', ['-p', TSCONFIG, '--noEmit']);
+    run('eslint', ['--max-warnings', '0', `src/${CHECK_NAME}`]);
+  }, 300_000);
+});

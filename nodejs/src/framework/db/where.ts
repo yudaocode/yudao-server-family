@@ -56,6 +56,41 @@ export function eqIfPresent<Q extends Query>(query: Q, column: string, value: st
   return whereEq(query, column, value);
 }
 
+/** neIfPresent、gtIfPresent、geIfPresent、ltIfPresent、leIfPresent：值非 null（字符串还要非空串）时加 `column 运算符 值`。 */
+export function compareIfPresent<Q extends Query>(
+  query: Q,
+  column: string,
+  operator: '<>' | '>' | '>=' | '<' | '<=',
+  value: string | number | bigint | boolean | null,
+): Q {
+  if (value === null || value === '') {
+    return query;
+  }
+  const name = param();
+  query.andWhere(`${column} ${operator} :${name}`, { [name]: sqlValue(value) });
+  return query;
+}
+
+/**
+ * 多选字段（JSON 数组列）的条件：值非 null（字符串还要非空串）时加 `JSON_CONTAINS(column, JSON_ARRAY(值))`，negate 时取反
+ * （代码生成的 `!=` 条件）。
+ */
+export function jsonContainsIfPresent<Q extends Query>(
+  query: Q,
+  column: string,
+  value: string | number | bigint | boolean | null,
+  negate: boolean,
+): Q {
+  if (value === null || value === '') {
+    return query;
+  }
+  const name = param();
+  // bigint 经 sqlValue 成为文本：按整数放进数组，JSON_CONTAINS 才能与数字成员相等
+  const item = typeof value === 'bigint' || typeof value === 'number' ? `CAST(:${name} AS SIGNED)` : `:${name}`;
+  query.andWhere(`${negate ? 'NOT ' : ''}JSON_CONTAINS(${column}, JSON_ARRAY(${item}))`, { [name]: sqlValue(value) });
+  return query;
+}
+
 /** inIfPresent：集合非空时加 `column IN (...)`。 */
 export function inIfPresent<Q extends Query>(query: Q, column: string, values: readonly unknown[] | null): Q {
   if (values === null || values.length === 0) {

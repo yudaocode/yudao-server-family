@@ -13,6 +13,7 @@
 - 2026-12-09 P2 OAuth2 管理：客户端的增删改查（`/system/oauth2-client/*`）、访问令牌的分页与强制退出（`/system/oauth2-token/*`，经登出流程，登录日志 `LOGOUT_DELETE`）。
 - 2026-12-09 P2 数据源配置：`/infra/data-source-config/*`，密码按 EncryptTypeHandler 加密（`framework/db/encryptor.ts`），连接校验只支持 MySQL（第 13 节）。
 - 2026-12-09 P2 社交登录：社交客户端、社交用户的管理接口，社交授权跳转、社交快捷登录、账号密码登录时绑定、个人中心绑定与解绑（`system/social`，平台请求在 `system/social/provider`，同 Go）。经 HTTP 只用 E2E 的本机钉钉替身验证，其它平台只有请求层的单元测试，没有连过真实平台（第 13 节）。
+- 2026-12-09 P2 代码生成：表定义管理（`/infra/codegen/db/table/list`、`create-list`、`update`、`sync-from-db`、`delete`、`delete-list`、`table/list`、`table/page`、`detail`）与预览、下载（`preview`、`download`），表结构只读 MySQL（`information_schema`）；只支持前端 Vue3 Element Plus 与单表（ONE）、主子表的子表（SUB）模板，后端生成 NestJS TypeScript（第 9 节），其它组合返回 501（`infra/codegen`，同 Go）。
 - 尚未实现：S3、FTP、SFTP 存储器（配置可保存，读写按系统异常），System/Infra 其余模块、短信登录、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Node.js 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 1（NestJS 按领域模块）。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：一个 Node.js 进程，不开 `cluster`，不起多副本。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -153,7 +154,11 @@ nodejs/
 - **Excel 与外置存储客户端**：候选是 exceljs、`@aws-sdk/client-s3` 或 minio、basic-ftp、ssh2-sftp-client，都没有选。是否进 P1、何时做，在 P1 开工前按 Rust 当时已验收的范围决定（用户已确认的做法），不是 P0、P1 的开工前提。导入时任何一张工作表损坏都整体失败，解压有大小上限。
 - **操作日志与 API 日志**：操作日志由 service 用普通函数生成，最外层在提交成功后入队，不用拦截器加装饰器（控制器层表达不了创建租户这类内层方法的日志）。API 访问日志用拦截器或中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。应用日志的 `err` 字段走 `framework/log/error-serializer.ts` 的白名单（类型、消息、错误码、调用帧、最多三层 cause），不用 pino 默认序列化器：TypeORM 的 QueryFailedError 会带出 SQL、绑定值和驱动错误，数据库错误只留 `code`、`errno`、`sqlState`；SyntaxError（请求体 `JSON.parse` 失败的原始 cause，V8 消息带出错位置前后的原文）只留出错位置；其它消息里引号内的字面量替换成 `?`；堆栈先去掉消息原文再取调用帧。`e2e/nodejs/run.sh` 用随机探针检查畸形请求体不进入三个实例的日志。
 - **地区与 IP**（`framework/ip`、`system/ip`）：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`（`resources/ip/`，来源与许可见同目录 `NOTICE`），第一次使用时整份读入内存。没有用官方 javascript binding，按 Go 的做法移植 ip2region 2.7.0 Java 绑定 `Searcher` 的 `checkIP` 与二分查找（`Integer#parseInt` 复用 `framework/web/json-decode.ts` 的 `javaParseInteger`，Unicode 十进制数字同 JDK 17）；`ip.spec.ts` 对照 Go 的 Java 实跑样本（`testdata/cases.tsv` 196 条，`IPUtils#getAreaId` 的结果与异常类型）全部一致。部门子树每次查库。
-- **代码生成**（P2）：模板写成 TypeScript 函数，velocity.js 只作备选试验。先迁一套前端模板和 Node.js 后端模板，生成物通过类型检查后再开放。
+- **代码生成**（P2，`infra/codegen`，照 Go `internal/infra/codegen`）：模板写成 TypeScript 函数（模板字符串拼接），没有用 velocity.js。
+  - 表结构读取（`meta.ts`）照 MyBatis-Plus Generator 3.5.x 的 MySQL 查询与类型转换；主库（编号 0）用本服务的 TypeORM 连接，其它数据源用 mysql2 现开现关的连接（数据源配置的地址转换同第 13 节「数据源配置」）。导入默认值（`builder.ts`）照 `CodegenBuilder`，命名工具（`naming.ts`）照 hutool 与 MyBatis-Plus。
+  - 菜单 SQL（`templates-sql.ts`，含各数据库分支）与 Vue3 Element Plus 的 `index.vue`、`{类名}Form.vue`、`api/.../index.ts`（`templates-vue3.ts`）照 Java Velocity 模板逐字移植，经 `prettyCode` 同 Java 收尾；`engine.spec.ts` 用 Go 的 56 组表定义（其中 40 组随机含特殊字符，`testdata/fixtures.json`）比对 Java 实跑输出的 SHA-256（`testdata/golden.json`，取自 Go），全部逐字节一致。Vue 输出与 Go 相同，Vue 类型检查沿用 Go 的实跑结论（Go `AGENTS.md`「测试」），Node 侧没有另跑。
+  - 后端生成本仓库风格的 NestJS 代码（`templates-node.ts`）：`nodejs/src/{模块}/{业务}/{业务}.repository.ts`、`service.ts`、`dto.ts`、`controller.ts`、`module.ts`、`error-code.ts`，排在 SQL 与 Vue 之前，共 10 个文件。`generated-compile.spec.ts` 把每组生成物（另加一组怪异标识符）写进 `src/` 下的临时目录，跑 `tsc --noEmit` 与 `eslint --max-warnings 0` 后删除（约 15 秒）。
+  - 下载的 ZIP（`zip.ts`）照 hutool `ZipUtil`：按预览顺序、DEFLATED、无目录项、UTF-8 文件名，时间为服务时区的 DOS 时间；压缩字节与 Java 不同。
 
 ## 10. 测试
 
@@ -310,6 +315,15 @@ OAuth2 管理（P2，`system/oauth2`）：
 - 连接超时 5 秒（同 Go），Connector/J 默认不限时。TLS 按 `sslMode`（或旧的 `useSSL`）：PREFERRED 先试 TLS（不校验证书），服务端不支持 TLS 时改用明文；REQUIRED 不校验证书；VERIFY_CA 与 VERIFY_IDENTITY 都校验证书链与主机名（比 VERIFY_CA 严格，同 Go）。其余 Connector/J 参数不转换；明文连接上的 caching_sha2_password 由 mysql2 自动取服务端公钥，不看 `allowPublicKeyRetrieval`（同 Go）。
 - 编号 0 的主库展示为本服务 `YUDAO_DATABASE_URL` 转成的 `jdbc:mysql://主机:端口/库名`，只保留 ssl-mode、charset、timezone 等白名单参数，不含密码（同 Go）；Java 展示 Spring 配置里的原始 JDBC 地址。
 - 加密密钥长度在启动时检查（同 Go），Java 在第一次读写加密字段时报错。
+
+代码生成（P2，`infra/codegen`，同 Go「代码生成（表定义管理）的差异」）：
+
+- 表结构只读 MySQL（`information_schema`，对应 MyBatis-Plus Generator 3.5.x 的查询与类型转换）；PostgreSQL 等其它数据源连不上，与 Java 连不上时一样为系统异常。导入的字段逐项对照 Java 实跑（E2E 的 `fixtures/codegen_mysql_meta.json`，取自 Go）。
+- 导入的表结构在事务开始前全部读取，读取失败的错误在该表的位置报出（与 Java 逐张读取时的第一个错误相同）；事务只写本库。`tableNames` 含 null 成员按系统异常拒绝（Java 的 `null` 名称让表名过滤不生效，导入按名称排序后的第一张表）。
+- 修改请求里 `table` 与 `columns` 的绑定先 `table` 后 `columns`，同时有类型错误时报 `table` 的（Jackson 按文档顺序报第一个）；校验先 `table` 后各个非 null 的字段，`columns` 的 null 成员在校验之后按系统异常（同 Go，Java 未实跑）。
+- 预览与下载只支持前端 Vue3 Element Plus（20）与模板 ONE（1）、SUB（15）；其它前端、树表、主表（ERP、内嵌）返回 501，在表、字段、子表、关联字段、数据源与主子表 `$` 符号的校验之后。后端生成 NestJS TypeScript 而不是 Java，Java 的 `yudao.codegen` 配置按其 `application.yaml` 的取值固定（批量删除开、导入与单元测试关、VO 类型 10），不生成导出 Excel。
+- 生成的类型：Long 为 `bigint`，Integer、Short、Byte 为 `number`，Boolean 为 `boolean`（库里 bit），日期时间为 `Date`（响应为毫秒时间戳），BigDecimal、Double、Float 在库里按数字原文（`string`）读出、响应转成 `number`，集合为数组（库里存 JSON 数组文本，`framework/db/columns.ts` 的 `jsonArrayText` 与 `to*ListOrNull`）；主键固定 `bigint`；非日期字段的 BETWEEN 条件按等于（同 Go）。
+- 模板里的 Velocity 写法按本次用到的情况移植：大小写转换用 JS 的 Unicode 映射（Java 按默认区域）；字典类型为 null 按空串；`#set` 赋 null 时保留旧值的行为没有模拟（56 组对照未出现差异）。预览的 SQL、Vue、TS 与 Java 逐字节一致，ZIP 的压缩字节、时间戳与 Java 不同。
 
 社交登录（P2，`system/social`，平台请求在 `system/social/provider`，同 Go「社交登录」与第 9 节）：
 
