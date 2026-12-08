@@ -42,9 +42,9 @@ func (r repo) selectListByStatus(ctx context.Context, gdb *gorm.DB, status int) 
 	return rows, err
 }
 
-// selectListByWebsite TenantMapper#selectListByWebsite：MyBatisUtils.findInSet("websites") 的 MySQL 形式。
+// selectListByWebsite TenantMapper#selectListByWebsite：MyBatisUtils.findInSet("websites")（db.FindInSet）。
 func (r repo) selectListByWebsite(ctx context.Context, gdb *gorm.DB, website string) ([]model.Tenant, error) {
 	var rows []model.Tenant
-	err := r.query(ctx, gdb).Where("FIND_IN_SET(?, websites) > 0", website).Order("id").Find(&rows).Error
+	err := r.query(ctx, gdb).Where(db.FindInSet(gdb, "websites"), website).Order("id").Find(&rows).Error
 	return rows, err
 }

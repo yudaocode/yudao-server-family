@@ -13,8 +13,8 @@ import (
 	"gorm.io/gorm/schema"
 )
 
-// InsertRow 按 MyBatis-Plus insert 写入一行并回填自增主键：值为 nil 的指针字段不写（取列默认值，对应默认的
-// NOT_NULL 字段策略）；审计字段按 yudao DefaultDBFieldHandler#insertFill 填充：CreateTime、UpdateTime 为零值时
+// InsertRow 按 MyBatis-Plus insert 写入一行并回填主键（PostgreSQL 先取序列值，见 assignSequenceID）：值为 nil 的
+// 指针字段不写（取列默认值，对应默认的 NOT_NULL 字段策略）；审计字段按 yudao DefaultDBFieldHandler#insertFill 填充：CreateTime、UpdateTime 为零值时
 // 取当前时间，Creator、Updater 为 nil 时取 operator（当前请求的登录用户，匿名为 nil 则不写）。
 func InsertRow(tx *gorm.DB, table string, row any, operator *int64) error {
 	value := reflect.ValueOf(row)
@@ -22,6 +22,11 @@ func InsertRow(tx *gorm.DB, table string, row any, operator *int64) error {
 		return fmt.Errorf("InsertRow 的 row 必须是结构体指针，实际是 %T", row)
 	}
 	fillInsert(value.Elem(), operator, time.Now())
+	if IsPostgres(tx) {
+		if err := assignSequenceID(tx, table, value.Elem()); err != nil {
+			return err
+		}
+	}
 	omit := nilColumns(value.Elem())
 	if len(omit) > 0 {
 		tx = tx.Omit(omit...)

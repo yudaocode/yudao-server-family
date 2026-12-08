@@ -9,8 +9,10 @@ usage() {
 运行 Go 服务的 HTTP E2E（当前只有 HTTP 用例，没有浏览器用例）。每次运行：
   1. 用本机 Go 构建 go/cmd/server（-mod=readonly，依赖以 go.sum 为准），产物放在本轮日志目录；
      传 --server-bin 时直接使用该文件、不构建；
-  2. 在指定的 Docker context 新建专用的 MySQL 与 Redis 容器，只绑定 127.0.0.1 的随机端口，
-     库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql（只读挂载，不复制、不改写）初始化；
+  2. 在指定的 Docker context 新建专用的数据库（MySQL 或 PostgreSQL，见 --db）与 Redis 容器，只绑定
+     127.0.0.1 的随机端口，库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或
+     sql/postgresql/ruoyi-vue-pro.sql（只读挂载，不复制、不改写）初始化；PostgreSQL 导入后把
+     system_tenant_seq 推过已用的最大租户编号（原样脚本从 167 开始，与种子角色的租户编号重叠）；
   3. 用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）在同一份库与 Redis
      上启动三个服务实例，验证码类型分别为 blockPuzzle（主实例）、clickWord、pictureWord；均监听
      127.0.0.1:0，由服务自己取随机端口，脚本从服务日志读出实际地址；不读取、不传递调用方的 YUDAO_* 变量；
@@ -22,7 +24,9 @@ usage() {
 选项：
   --server-bin PATH       已构建的服务可执行文件；不传时现场构建
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
+  --db KIND               数据库：mysql（默认）或 postgresql
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
+  --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
   --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
   --server-env KEY=VALUE  追加给三个服务实例的环境变量（只允许 YUDAO_ 开头的非连接串配置，
                           不能覆盖 YUDAO_CAPTCHA_TYPE、YUDAO_LOG_LEVEL），可重复；值可以含空格，
@@ -49,7 +53,9 @@ E2E_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$E2E_DIR/../.." && pwd)"
 SERVER_BIN=""
 DOCKER_CONTEXT_NAME="desktop-linux"
+DB_KIND="mysql"
 MYSQL_IMAGE="mysql:8.4"
+POSTGRES_IMAGE="postgres:17-alpine"
 REDIS_IMAGE="redis:7-alpine"
 SERVER_ENV=()
 SERVER_LOG_LEVEL="info"
@@ -66,7 +72,12 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --server-bin) SERVER_BIN="${2:?--server-bin 需要参数}"; shift 2 ;;
     --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
+    --db)
+      DB_KIND="${2:?--db 需要参数}"
+      [[ "$DB_KIND" == mysql || "$DB_KIND" == postgresql ]] || { echo "--db 只能是 mysql 或 postgresql" >&2; exit 2; }
+      shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
+    --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
     --redis-image) REDIS_IMAGE="${2:?--redis-image 需要参数}"; shift 2 ;;
     --server-env)
       entry="${2:?--server-env 需要参数}"
@@ -131,7 +142,13 @@ except Exception:
 PY
 }
 
-INIT_SQL="$REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql"
+if [[ "$DB_KIND" == postgresql ]]; then
+  INIT_SQL="$REPO_ROOT/sql/postgresql/ruoyi-vue-pro.sql"
+  DB_IMAGE="$POSTGRES_IMAGE"
+else
+  INIT_SQL="$REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql"
+  DB_IMAGE="$MYSQL_IMAGE"
+fi
 [[ -f "$INIT_SQL" ]] || fail "找不到初始化脚本 $INIT_SQL"
 command -v docker >/dev/null || fail "找不到 docker"
 command -v python3 >/dev/null || fail "找不到 python3"
@@ -167,12 +184,20 @@ REDIS_CONF="$RUN_DIR/redis.conf"
 )
 (
   umask 077
-  {
-    echo "MYSQL_ROOT_PASSWORD=$(rand_hex 16)"
-    echo "MYSQL_DATABASE=$DB_NAME"
-    echo "MYSQL_USER=$DB_USER"
-    echo "MYSQL_PASSWORD=$DB_PASSWORD"
-  } >"$ENV_FILE"
+  if [[ "$DB_KIND" == postgresql ]]; then
+    {
+      echo "POSTGRES_DB=$DB_NAME"
+      echo "POSTGRES_USER=$DB_USER"
+      echo "POSTGRES_PASSWORD=$DB_PASSWORD"
+    } >"$ENV_FILE"
+  else
+    {
+      echo "MYSQL_ROOT_PASSWORD=$(rand_hex 16)"
+      echo "MYSQL_DATABASE=$DB_NAME"
+      echo "MYSQL_USER=$DB_USER"
+      echo "MYSQL_PASSWORD=$DB_PASSWORD"
+    } >"$ENV_FILE"
+  fi
 )
 
 cleanup() {
@@ -241,7 +266,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME mysql=$MYSQL_IMAGE redis=$REDIS_IMAGE"
+log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME db=$DB_KIND image=$DB_IMAGE redis=$REDIS_IMAGE"
 
 if [[ -z "$SERVER_BIN" ]]; then
   GO_CMD="$(command -v go || true)"
@@ -256,19 +281,34 @@ fi
 # 用例进程在 e2e/go 下运行（test_app_shutdown.py 自己另起实例），传绝对路径
 SERVER_BIN="$(cd -- "$(dirname -- "$SERVER_BIN")" && pwd)/$(basename -- "$SERVER_BIN")"
 
-CONTAINER_ID="$(docker_cmd run -d \
-  --name "$CONTAINER_NAME" --label "$RUN_LABEL" \
-  --env-file "$ENV_FILE" \
-  -p 127.0.0.1::3306 \
-  -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
-  "$MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci)"
-DB_PORT="$(docker_cmd port "$CONTAINER_ID" 3306/tcp | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
+if [[ "$DB_KIND" == postgresql ]]; then
+  CONTAINER_ID="$(docker_cmd run -d \
+    --name "$CONTAINER_NAME" --label "$RUN_LABEL" \
+    --env-file "$ENV_FILE" \
+    -p 127.0.0.1::5432 \
+    -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
+    "$DB_IMAGE")"
+  DB_PORT="$(docker_cmd port "$CONTAINER_ID" 5432/tcp | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
+else
+  CONTAINER_ID="$(docker_cmd run -d \
+    --name "$CONTAINER_NAME" --label "$RUN_LABEL" \
+    --env-file "$ENV_FILE" \
+    -p 127.0.0.1::3306 \
+    -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
+    "$DB_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci)"
+  DB_PORT="$(docker_cmd port "$CONTAINER_ID" 3306/tcp | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
+fi
 [[ -n "$DB_PORT" ]] || fail "取不到数据库映射端口"
 log "数据库容器 ${CONTAINER_NAME} 已创建，端口 127.0.0.1:${DB_PORT}，等待初始化"
 
 db_query() {
-  (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "$CONTAINER_ID" \
-    mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
+  if [[ "$DB_KIND" == postgresql ]]; then
+    (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -e PGPASSWORD "$CONTAINER_ID" \
+      psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
+  else
+    (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "$CONTAINER_ID" \
+      mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
+  fi
 }
 
 # 初始化阶段的临时实例不开 TCP；能经 TCP 用本轮账号查到 system_tenant 才算就绪
@@ -284,9 +324,32 @@ until db_query "SELECT COUNT(*) FROM system_tenant" >/dev/null 2>&1; do
   fi
   sleep 1
 done
-DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
+if [[ "$DB_KIND" == postgresql ]]; then
+  DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
+else
+  DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
+fi
 log "$DB_VERSION 已就绪"
-DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+# 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的
+# 「租户管理员」角色，用例经接口新建的租户落到这些编号上会报 1_002_002_001。把序列推到 system_tenant 与所有带
+# tenant_id 列的表里已用的最大编号（只前移），根 SQL 不改（见 go/AGENTS.md 第 13 节）。
+if [[ "$DB_KIND" == postgresql ]]; then
+  db_query "DO \$\$ DECLARE t text; m bigint; used bigint; BEGIN
+    SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
+    FOR t IN SELECT DISTINCT CAST(table_name AS text) FROM information_schema.columns
+             WHERE table_schema = current_schema() AND column_name = 'tenant_id' LOOP
+      EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
+      used := GREATEST(used, m);
+    END LOOP;
+    IF (SELECT last_value FROM system_tenant_seq) <= used THEN
+      PERFORM setval('system_tenant_seq', used);
+    END IF;
+  END \$\$;" >/dev/null || fail "推进 system_tenant_seq 失败"
+  log "system_tenant_seq 已推到 $(db_query 'SELECT last_value FROM system_tenant_seq')"
+  DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+else
+  DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+fi
 
 REDIS_CONTAINER_ID="$(docker_cmd run -d \
   --name "$REDIS_CONTAINER_NAME" --label "$RUN_LABEL" \
@@ -457,6 +520,7 @@ set +e
     E2E_BASE_URL_CLICK_WORD="$BASE_URL_CLICK_WORD" \
     E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
     E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
+    E2E_DB_KIND="$DB_KIND" \
     E2E_DB_CONTAINER="$CONTAINER_ID" \
     E2E_DB_NAME="$DB_NAME" \
     E2E_DB_PORT="$DB_PORT" \

@@ -380,7 +380,7 @@ func (s *Service) GetMailLog(ctx context.Context, id int64) (*model.MailLog, err
 }
 
 // GetMailLogPage MailLogMapper#selectPage：toMail 按 Hutool StrUtil.isNotBlank（NBSP、U+3000、U+FEFF 等也算空白）非空白时
-// 按 `FIND_IN_SET(值, to_mails) <> 0` 精确匹配（值不去空白）。
+// 按 MyBatisUtils.findInSet（db.FindInSet）精确匹配（值不去空白）。
 func (s *Service) GetMailLogPage(ctx context.Context, req *MailLogPageReqVO) (web.PageResult[MailLogRespVO], error) {
 	var rows []model.MailLog
 	total, err := web.Paginate(func() *gorm.DB {
@@ -391,7 +391,7 @@ func (s *Service) GetMailLogPage(ctx context.Context, req *MailLogPageReqVO) (we
 		q = db.EqIfPresent(q, "send_status", req.SendStatus)
 		q = db.BetweenIfPresent(q, "send_time", req.SendTime[0], req.SendTime[1])
 		if req.ToMail != nil && !hutool.IsBlank(*req.ToMail) {
-			q = q.Where("FIND_IN_SET(?, to_mails) <> 0", *req.ToMail)
+			q = q.Where(db.FindInSet(s.db, "to_mails"), *req.ToMail)
 		}
 		return q
 	}, "id DESC", req.Page, &rows)

@@ -1,4 +1,4 @@
-"""部门、岗位、字典类型、字典数据的创建保留请求体里的显式 id（MySQL，主实例）。
+"""部门、岗位、字典类型、字典数据的创建请求体里的显式 id：MySQL 照写，PostgreSQL 取序列值（主实例）。
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
 - DeptServiceImpl#createDept、PostServiceImpl#createPost、DictTypeServiceImpl#createDictType、DictDataServiceImpl#createDictData：
@@ -9,12 +9,14 @@
 - 主键冲突抛 DuplicateKeyException，框架没有专门处理，GlobalExceptionHandler#defaultExceptionHandler 返回系统异常
 - 负数 id：照写后 Connector/J 9.7.0 按 BIGINT UNSIGNED 回填生成键，MyBatis 3.5.19 取 Long 越界抛异常，返回系统异常，
   四个创建方法没有事务、行保留（MyBatis-Plus 3.5.18.1 + MySQL 8.4 实跑，go/AGENTS.md 第 13 节）
+- PostgreSQL：id-type 适配为 INPUT，DO 上的 @KeySequence 经 MyBatis SelectKeyGenerator 在插入前无条件取
+  `<表名>_seq` 的 nextval 覆盖主键，请求里的 id（正数、负数、重复）都不生效
 """
 
 import random
 import unittest
 
-from e2e_support import create_admin, create_tenant, root_admin, run_sql
+from e2e_support import create_admin, create_tenant, is_postgres, root_admin, run_sql
 from test_system_admin import SYSTEM_ERROR, api, login_token, tag
 
 CASES = {
@@ -47,9 +49,32 @@ class ExplicitIdTest(unittest.TestCase):
     def create(self, path, payload, token=None, tenant_id=None):
         return api("POST", path, payload, token=token, tenant_id=tenant_id or self.tenant)
 
+    def check_sequence(self, table, path, body, requested, token=None, tenant_id=None):
+        """PostgreSQL：请求里的 id 被序列值覆盖，行落在序列值上、归属请求的租户。"""
+        created = self.create(path, {**body(tag()), "id": requested}, token, tenant_id)
+        self.assertEqual(created["code"], 0, created)
+        self.assertNotEqual(created["data"], requested)
+        self.assertEqual(stored(table, requested), [])
+        rows = stored(table, created["data"])
+        self.assertEqual(rows, [[str(created["data"]), str(tenant_id or self.tenant)]]
+                         if table in ("system_dept", "system_post") else [[str(created["data"])]])
+        return created["data"]
+
     def check_route(self, name, table, path, body):
         with self.subTest(route=name):
             requested = free_id(table)
+            if is_postgres():
+                first = self.check_sequence(table, path, body, requested)
+                # 同一编号再建照常成功，取下一个序列值
+                self.assertNotEqual(self.check_sequence(table, path, body, requested), first)
+                for value in ("omit", None, 0):
+                    payload = body(tag())
+                    if value != "omit":
+                        payload["id"] = value
+                    generated = self.create(path, payload)["data"]
+                    self.assertIsInstance(generated, int)
+                    self.assertEqual(len(stored(table, generated)), 1)
+                return requested
             created = self.create(path, {**body(tag()), "id": requested})
             self.assertEqual(created, {"code": 0, "msg": "", "data": requested})
             self.assertEqual(len(stored(table, requested)), 1)
@@ -91,6 +116,10 @@ class ExplicitIdTest(unittest.TestCase):
             table, path, body = CASES[name]
             with self.subTest(route=name):
                 requested = free_id(table)
+                if is_postgres():
+                    self.check_sequence(table, path, body, requested)
+                    self.check_sequence(table, path, body, requested, token, other)
+                    continue
                 self.assertEqual(self.create(path, {**body(tag()), "id": requested})["data"], requested)
                 self.assertEqual(self.create(path, {**body(tag()), "id": requested}, token, other), SYSTEM_ERROR)
                 self.assertEqual(stored(table, requested), [[str(requested), str(self.tenant)]])
@@ -112,6 +141,9 @@ class ExplicitIdTest(unittest.TestCase):
             for name, (table, path, body) in cases.items():
                 with self.subTest(route=name):
                     negative = -random.randint(1_000, 9_000_000)
+                    if is_postgres():
+                        self.check_sequence(table, path, body, negative)
+                        continue
                     written.append((table, negative))
                     self.assertEqual(self.create(path, {**body(tag()), "id": negative}), SYSTEM_ERROR)
                     rows = stored(table, negative)

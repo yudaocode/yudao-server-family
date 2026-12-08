@@ -45,7 +45,7 @@ type Service struct {
 }
 
 // NewService 构造数据源配置服务。masterURL 是本服务的 YUDAO_DATABASE_URL，转成 JDBC 形式作为编号 0 的主库展示；
-// 不是 mysql:// 或解析失败时主库为 nil（列表不含主库）。
+// 不是 mysql://、postgres://（postgresql://）或解析失败时主库为 nil（列表不含主库）。
 func NewService(gdb *gorm.DB, encryptor *fwdb.Encryptor, masterURL string) *Service {
 	return &Service{db: gdb, encryptor: encryptor, master: masterConfig(masterURL)}
 }
@@ -53,14 +53,23 @@ func NewService(gdb *gorm.DB, encryptor *fwdb.Encryptor, masterURL string) *Serv
 // masterParams 主库展示时保留的连接参数（不含证书、密钥路径等），其余参数与密码不展示。
 var masterParams = []string{"ssl-mode", "sslmode", "charset", "collation", "timezone", "application_name"}
 
-// masterConfig 本服务的 `mysql://用户:密码@主机:端口/库名?参数` 转成 `jdbc:mysql://主机:端口/库名[?白名单参数]` 与用户名。
+// masterConfig 本服务的 `mysql://用户:密码@主机:端口/库名?参数` 转成 `jdbc:mysql://主机:端口/库名[?白名单参数]` 与用户名，
+// `postgres://` 同样转成 `jdbc:postgresql://…`。
 // Java 展示 spring.datasource.dynamic 主库的原始 JDBC 地址与用户名。
 func masterConfig(raw string) *DataSourceConfig {
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme != "mysql" || parsed.Host == "" {
+	if err != nil || parsed.Host == "" {
 		return nil
 	}
-	jdbc := "jdbc:mysql://" + parsed.Host + parsed.EscapedPath()
+	var jdbc string
+	switch parsed.Scheme {
+	case "mysql":
+		jdbc = "jdbc:mysql://" + parsed.Host + parsed.EscapedPath()
+	case "postgres", "postgresql":
+		jdbc = "jdbc:postgresql://" + parsed.Host + parsed.EscapedPath()
+	default:
+		return nil
+	}
 	query := parsed.Query()
 	var kept []string
 	for _, key := range masterParams {

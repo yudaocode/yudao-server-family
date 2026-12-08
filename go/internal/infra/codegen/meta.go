@@ -16,8 +16,9 @@ import (
 //
 // MySQL 经 information_schema 读取当前库（DATABASE()）的普通表，JDBC 类型名与 Connector/J（useInformationSchema=true、
 // tinyInt1isBit=true、yearIsDateType=true）报告的一致，Java 类型按 Generator 的 TypeRegistry（DateType.TIME_PACK）换算；
-// 对照结果是 Java 读取同一批 MySQL 8.4 表的实测（e2e/go/fixtures/codegen_mysql_meta.json）。PostgreSQL 数据源的读取
-// 在双库阶段实跑验收后接入，在此之前按系统异常处理。
+// 对照结果是 Java 读取同一批 MySQL 8.4 表的实测（e2e/go/fixtures/codegen_mysql_meta.json）。PostgreSQL 经 pg_catalog
+// 读取当前 schema（current_schema()）的普通表与分区表，JDBC 类型名与 pgjdbc 42.7.14 getColumns 报告的一致（同 Rust
+// infra::codegen::meta 的 postgres_jdbc_type，其期望值来自 Java 读取同一批 PostgreSQL 17 表的实测）。
 
 // excludeTables 列表时排除的表名（Java StrategyConfig.addExclude）：工作流、定时任务、Oracle 系统表与带 `$` 的表。
 var excludeTables = []string{
@@ -170,10 +171,74 @@ type metaReader struct {
 }
 
 func (r metaReader) checkDialect() error {
-	if r.dialect != db.DialectMySQL {
-		return fmt.Errorf("代码生成暂只支持读取 MySQL 数据源的表结构（当前为 %s）", r.dialect)
+	if r.dialect != db.DialectMySQL && r.dialect != db.DialectPostgreSQL {
+		return fmt.Errorf("代码生成只支持读取 MySQL、PostgreSQL 数据源的表结构（当前为 %s）", r.dialect)
 	}
 	return nil
+}
+
+// postgresJDBCType PostgreSQL 列的 JDBC 类型名（pgjdbc getColumns 的 DATA_TYPE）：域、复合、枚举按 typtype 判断，
+// 数组按 typcategory，其余按内置类型名（TypeInfoCache），未知类型为 OTHER。
+func postgresJDBCType(typeName, typtype, category string) string {
+	switch typtype {
+	case "c":
+		return "STRUCT"
+	case "d":
+		return "DISTINCT"
+	case "e":
+		return "VARCHAR"
+	}
+	if category == "A" {
+		return "ARRAY"
+	}
+	switch typeName {
+	case "int2":
+		return "SMALLINT"
+	case "int4":
+		return "INTEGER"
+	case "int8", "oid":
+		return "BIGINT"
+	case "money", "float8":
+		return "DOUBLE"
+	case "numeric":
+		return "NUMERIC"
+	case "float4":
+		return "REAL"
+	case "char", "bpchar":
+		return "CHAR"
+	case "varchar", "text", "name":
+		return "VARCHAR"
+	case "bytea":
+		return "BINARY"
+	case "bool", "bit":
+		return "BIT"
+	case "date":
+		return "DATE"
+	case "time", "timetz":
+		return "TIME"
+	case "timestamp", "timestamptz":
+		return "TIMESTAMP"
+	case "xml":
+		return "SQLXML"
+	default:
+		return "OTHER"
+	}
+}
+
+// postgresLength pgjdbc 报告的 COLUMN_SIZE、DECIMAL_DIGITS 中代码生成用到的部分：bool 长度 1，bit(n) 长度 n，
+// numeric(p,s) 为 (p, s)，不带精度的 numeric 为 (0, 0)。其它类型的长度不影响 Java 类型，记为 0。
+func postgresLength(typeName string, typmod int64) (int64, int64) {
+	switch {
+	case typeName == "bool":
+		return 1, 0
+	case typeName == "bit":
+		return max(typmod, 0), 0
+	case typeName == "numeric" && typmod >= 4:
+		typmod -= 4
+		return (typmod >> 16) & 0xffff, typmod & 0xffff
+	default:
+		return 0, 0
+	}
 }
 
 // allTables 当前库的全部普通表，不排除任何表。
@@ -181,8 +246,14 @@ func (r metaReader) allTables(ctx context.Context) ([]dbTable, error) {
 	if err := r.checkDialect(); err != nil {
 		return nil, err
 	}
-	rows, err := r.conn.QueryContext(ctx, "SELECT CAST(TABLE_NAME AS CHAR), CAST(TABLE_COMMENT AS CHAR) "+
-		"FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'")
+	query := "SELECT CAST(TABLE_NAME AS CHAR), CAST(TABLE_COMMENT AS CHAR) " +
+		"FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'"
+	if r.dialect == db.DialectPostgreSQL {
+		query = "SELECT c.relname::text, obj_description(c.oid, 'pg_class') " +
+			"FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
+			"WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')"
+	}
+	rows, err := r.conn.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +339,11 @@ func (r metaReader) getTable(ctx context.Context, name string) (*dbTableInfo, er
 	}
 	sortByName(matched)
 	table := matched[0]
-	columns, err := r.mysqlFields(ctx, table.Name)
+	readFields := r.mysqlFields
+	if r.dialect == db.DialectPostgreSQL {
+		readFields = r.postgresFields
+	}
+	columns, err := readFields(ctx, table.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -337,6 +412,38 @@ func (r metaReader) mysqlFields(ctx context.Context, table string) ([]dbField, e
 			Name: name, JDBCType: jdbcType, JavaType: javaTypeOf(jdbcType, length, scale.Int64),
 			PropertyName: underlineToCamel(name), Nullable: nullable == "YES", KeyFlag: keys[name],
 			Comment: formatComment(comment),
+		})
+	}
+	return fields, rows.Err()
+}
+
+// postgresFields PostgreSQL 表（当前 schema）的字段，按列顺序；跳过已删除的列。非空包括域上的 NOT NULL（同 pgjdbc）。
+func (r metaReader) postgresFields(ctx context.Context, table string) ([]dbField, error) {
+	rows, err := r.conn.QueryContext(ctx, "SELECT a.attname::text, t.typname::text, t.typtype::text, t.typcategory::text, "+
+		"a.atttypmod, (a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)), col_description(c.oid, a.attnum), "+
+		"EXISTS (SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND i.indisprimary AND a.attnum = ANY (i.indkey)) "+
+		"FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "+
+		"JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid JOIN pg_catalog.pg_type t ON t.oid = a.atttypid "+
+		"WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attnum > 0 AND NOT a.attisdropped "+
+		"ORDER BY a.attnum", table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var fields []dbField
+	for rows.Next() {
+		var name, typeName, typtype, category string
+		var typmod int64
+		var notNull, keyFlag bool
+		var comment sql.NullString
+		if err := rows.Scan(&name, &typeName, &typtype, &category, &typmod, &notNull, &comment, &keyFlag); err != nil {
+			return nil, err
+		}
+		jdbcType := postgresJDBCType(typeName, typtype, category)
+		length, scale := postgresLength(typeName, typmod)
+		fields = append(fields, dbField{
+			Name: name, JDBCType: jdbcType, JavaType: javaTypeOf(jdbcType, length, scale),
+			PropertyName: underlineToCamel(name), Nullable: !notNull, KeyFlag: keyFlag, Comment: formatComment(comment),
 		})
 	}
 	return fields, rows.Err()

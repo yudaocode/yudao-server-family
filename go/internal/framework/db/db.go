@@ -9,6 +9,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -95,8 +96,17 @@ func MarkDeletedBy(query *gorm.DB, table string, operator *int64) (int64, error)
 	return Updates(NotDeleted(query, table), map[string]any{"deleted": 1}, operator)
 }
 
-// Insert 插入一行并回填自增主键。MySQL 用 AUTO_INCREMENT；PostgreSQL 的 `<表名>_seq` 在支持时接入这里。
+// Insert 插入一行并回填主键。MySQL 用 AUTO_INCREMENT；PostgreSQL 先取 `<表名>_seq` 的下一个值写入 ID（见 assignSequenceID）。
 func Insert(tx *gorm.DB, table string, row any) error {
+	if IsPostgres(tx) {
+		value := reflect.ValueOf(row)
+		if value.Kind() != reflect.Pointer || value.Elem().Kind() != reflect.Struct {
+			return fmt.Errorf("Insert 的 row 必须是结构体指针，实际是 %T", row)
+		}
+		if err := assignSequenceID(tx, table, value.Elem()); err != nil {
+			return err
+		}
+	}
 	return tx.Table(table).Create(row).Error
 }
 
@@ -120,12 +130,9 @@ func (b *Bit) Scan(value any) error {
 	return nil
 }
 
-// Value 写入时用整数 0/1，MySQL bit(1) 与 PostgreSQL int2/bool 的隐式转换都接受。
+// Value 写入布尔值：PostgreSQL bool 列只接受布尔参数；MySQL 驱动把布尔按整数 1/0 发送，bit(1) 列照常接受。
 func (b Bit) Value() (driver.Value, error) {
-	if b {
-		return int64(1), nil
-	}
-	return int64(0), nil
+	return bool(b), nil
 }
 
 // CheckColumns 启动时只读检查所需的表和列，缺失时返回错误（应用不建表、不改表）。
@@ -135,8 +142,12 @@ func CheckColumns(ctx context.Context, gdb *gorm.DB, required map[string][]strin
 		ColumnName string `gorm:"column:column_name"`
 	}
 	var rows []column
+	schema := "DATABASE()"
+	if IsPostgres(gdb) {
+		schema = "current_schema()"
+	}
 	err := gdb.WithContext(ctx).Raw(
-		"SELECT table_name AS table_name, column_name AS column_name FROM information_schema.columns WHERE table_schema = DATABASE()",
+		"SELECT table_name AS table_name, column_name AS column_name FROM information_schema.columns WHERE table_schema = " + schema,
 	).Scan(&rows).Error
 	if err != nil {
 		return fmt.Errorf("读取表结构失败: %w", err)

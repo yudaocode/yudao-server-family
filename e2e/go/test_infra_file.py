@@ -27,7 +27,7 @@ import time
 import unittest
 import urllib.parse
 
-from e2e_support import create_tenant, env, request, run_sql
+from e2e_support import create_tenant, env, is_postgres, json_long, request, run_sql
 from test_auth_login import UNAUTHORIZED, bearer
 from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, root_token, tag
 
@@ -244,6 +244,12 @@ class FileConfigTest(unittest.TestCase):
         # FileConfigConvert 同名映射 id：照用请求里的编号，主键冲突按系统异常
         explicit = int(run_sql("SELECT COALESCE(MAX(id), 0) FROM infra_file_config;")[-1][0]) + 1000 + int(tag(), 16) % 1000
         payload = {"name": "e2e 指定编号 " + tag(), "storage": 1, "config": {"domain": "http://a.example"}, "id": explicit}
+        if is_postgres():  # PostgreSQL 上 @KeySequence 取序列值覆盖请求里的编号，同一编号再建照常成功
+            first = config_call("POST", "/create", payload)["data"]
+            self.assertNotEqual(first, explicit)
+            self.assertEqual(config_call("GET", "/get", id=first)["data"]["name"], payload["name"])
+            self.assertGreater(config_call("POST", "/create", payload)["data"], first)
+            return
         self.assertEqual(config_call("POST", "/create", payload), ok(explicit))
         self.assertEqual(config_call("GET", "/get", id=explicit)["data"]["name"], payload["name"])
         self.assertEqual(config_call("POST", "/create", payload), SYSTEM_ERROR)
@@ -361,10 +367,10 @@ class FileUploadTest(unittest.TestCase):
         self.assert_download(url, PNG, "image/png", "inline;filename=\"a.png\";filename*=UTF-8''a.png")
         page = file_call("GET", "/page", pageNo=1, pageSize=10, path=directory, type="png")["data"]
         # 文件编号超出 JS 安全整数范围，按 Java JsonUtils 输出为字符串
-        self.assertEqual([item["id"] for item in page["list"]], [str(row[0])])
+        self.assertEqual([item["id"] for item in page["list"]], [json_long(row[0])])
         got = file_call("GET", "/get", id=row[0])["data"]
         self.assertEqual({k: v for k, v in got.items() if k != "createTime"}, {
-            "id": str(row[0]), "configId": _STATE["db"], "path": row[3], "name": "a.png", "url": url,
+            "id": json_long(row[0]), "configId": _STATE["db"], "path": row[3], "name": "a.png", "url": url,
             "type": "image/png", "size": len(PNG)})
 
     def test_type_detection_and_naming(self):

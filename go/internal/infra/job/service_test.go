@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
 
@@ -61,7 +62,7 @@ func TestWriteContext(t *testing.T) {
 	}
 }
 
-// MySQL 自己的错误表示语句没有写入；连接中断、超时等不能确定。
+// MySQL、PostgreSQL 服务端的错误表示语句没有写入；连接中断、超时等不能确定。
 func TestNotWritten(t *testing.T) {
 	duplicate := &mysql.MySQLError{Number: 1062, Message: "Duplicate entry"}
 	for _, c := range []struct {
@@ -70,6 +71,7 @@ func TestNotWritten(t *testing.T) {
 	}{
 		{duplicate, true},
 		{fmt.Errorf("insert: %w", duplicate), true},
+		{fmt.Errorf("insert: %w", &pgconn.PgError{Code: "23505", Message: "duplicate key"}), true},
 		{context.DeadlineExceeded, false},
 		{mysql.ErrInvalidConn, false},
 		{errors.New("driver: bad connection"), false},

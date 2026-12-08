@@ -4,12 +4,14 @@
 infra:data-source-config:create/update/delete/query）、DataSourceConfigServiceImpl（创建只校验连接；修改先校验存在再校验
 连接；批量删除直接 deleteByIds；编号 0 是主库，列表把主库放在最前）、DataSourceConfigSaveReqVO（四个字段 @NotNull）、
 DataSourceConfigRespVO（id、name、url、username、createTime，不含密码）、EncryptTypeHandler（hutool AES，即
-AES/ECB/PKCS5Padding，标准 Base64）。连接校验用本轮专用 MySQL 的真实账号；PostgreSQL 只验证连不上时的失败。
+AES/ECB/PKCS5Padding，标准 Base64）。连接校验用本轮专用库（MySQL 或 PostgreSQL，按 run.sh --db）的真实账号，
+另一种库只验证连不上时的失败。
 """
 
+import subprocess
 import unittest
 
-from e2e_support import create_tenant, env, request, run_sql
+from e2e_support import create_tenant, env, is_postgres, request, run_sql
 from test_auth_login import UNAUTHORIZED
 from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, tag
 
@@ -18,8 +20,25 @@ NOT_EXISTS = error(1_001_007_000, "数据源配置不存在")
 NOT_OK = error(1_001_007_001, "数据源配置不正确，无法进行连接")
 
 
-def jdbc_url(params="?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true"):
-    return f"jdbc:mysql://127.0.0.1:{env('E2E_DB_PORT')}/{env('E2E_DB_NAME')}{params}"
+def master_url():
+    scheme = "postgresql" if is_postgres() else "mysql"
+    return f"jdbc:{scheme}://127.0.0.1:{env('E2E_DB_PORT')}/{env('E2E_DB_NAME')}"
+
+
+def jdbc_url(params=None):
+    if params is None:
+        params = "?sslmode=disable" if is_postgres() else \
+            "?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true"
+    return master_url() + params
+
+
+def aes_decrypt(cipher_b64):
+    """按 hutool AES（AES/ECB/PKCS5Padding，密钥为口令的 UTF-8 字节）解出密码，用本机 openssl。"""
+    result = subprocess.run(
+        ["openssl", "enc", "-d", "-aes-128-ecb", "-K", ENCRYPTOR_PASSWORD.encode("utf-8").hex(), "-base64", "-A"],
+        input=cipher_b64.encode("ascii"), capture_output=True, check=True, timeout=30,
+    )
+    return result.stdout.decode("utf-8")
 
 
 def save_body(name, url=None, password=None, **extra):
@@ -30,7 +49,12 @@ def save_body(name, url=None, password=None, **extra):
 
 
 def stored_row(config_id):
-    """库里的行：名称、地址、用户名、按 MySQL AES_DECRYPT（默认 aes-128-ecb）解出的密码、deleted、creator、updater。"""
+    """库里的行：名称、地址、用户名、按 MySQL AES_DECRYPT（默认 aes-128-ecb）解出的密码、deleted、creator、updater；
+    PostgreSQL 取出密文后用 openssl 解密。"""
+    if is_postgres():
+        rows = run_sql("SELECT name, url, username, password, deleted, creator, updater FROM infra_data_source_config "
+                       f"WHERE id = {int(config_id)};")
+        return [*rows[0][:3], aes_decrypt(rows[0][3]), *rows[0][4:]] if rows else None
     rows = run_sql(
         "SELECT name, url, username, CAST(AES_DECRYPT(FROM_BASE64(password), '" + ENCRYPTOR_PASSWORD + "') AS CHAR), "
         f"deleted + 0, creator, updater FROM infra_data_source_config WHERE id = {int(config_id)};")
@@ -46,7 +70,7 @@ class DataSourceConfigTest(unittest.TestCase):
         return body["data"]
 
     def test_master(self):
-        master = {"id": 0, "name": "master", "url": f"jdbc:mysql://127.0.0.1:{env('E2E_DB_PORT')}/{env('E2E_DB_NAME')}",
+        master = {"id": 0, "name": "master", "url": master_url(),
                   "username": env("E2E_DB_USER"), "createTime": None}
         self.assertEqual(api("GET", "/infra/data-source-config/get", query={"id": 0}), ok(master))
         listed = api("GET", "/infra/data-source-config/list")
@@ -72,7 +96,7 @@ class DataSourceConfigTest(unittest.TestCase):
 
         # 修改：先校验存在再校验连接
         renamed = name + "-v2"
-        url2 = jdbc_url("?sslMode=DISABLED")
+        url2 = jdbc_url("?currentSchema=public" if is_postgres() else "?sslMode=DISABLED")
         self.assertEqual(api("PUT", "/infra/data-source-config/update",
                              body=save_body(renamed, url=url2, id=config_id)), ok(True))
         self.assertEqual(stored_row(config_id)[:4], [renamed, url2, env("E2E_DB_USER"), env("E2E_DB_PASSWORD")])

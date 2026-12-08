@@ -62,7 +62,11 @@ func TestMasterConfig(t *testing.T) {
 		config.URL != "jdbc:mysql://127.0.0.1:3306/yudao?charset=utf8mb4&timezone=Asia%2FShanghai" {
 		t.Fatalf("masterConfig = %+v", config)
 	}
-	for _, raw := range []string{"", "postgres://u:p@h/db", "mysql:///db", "::"} {
+	config = masterConfig("postgresql://u:secret-pw@127.0.0.1:5432/yudao?sslmode=disable&password=leak")
+	if config == nil || config.Username != "u" || config.URL != "jdbc:postgresql://127.0.0.1:5432/yudao?sslmode=disable" {
+		t.Fatalf("masterConfig(postgresql) = %+v", config)
+	}
+	for _, raw := range []string{"", "redis://u:p@h/0", "mysql:///db", "postgres:///db", "::"} {
 		if config := masterConfig(raw); config != nil {
 			t.Errorf("masterConfig(%q) = %+v，期望 nil", raw, config)
 		}

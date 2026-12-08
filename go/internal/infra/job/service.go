@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/db"
@@ -80,11 +81,12 @@ func writeContext(ctx context.Context) (context.Context, context.CancelFunc, err
 	return writeCtx, cancel, nil
 }
 
-// notWritten 写库返回 MySQL 自己的错误（如主键或唯一键冲突、锁等待超时）：GORM 不开默认事务，这条语句在自动
-// 提交下已在服务端失败、没有写入。连接中断、超时等其它错误不能确定是否已提交。
+// notWritten 写库返回数据库自己的错误（MySQL、PostgreSQL 服务端报的主键或唯一键冲突、锁等待超时等）：GORM 不开默认
+// 事务，这条语句在自动提交下已在服务端失败、没有写入。连接中断、超时等其它错误不能确定是否已提交。
 func notWritten(err error) bool {
 	var mysqlErr *mysql.MySQLError
-	return errors.As(err, &mysqlErr)
+	var pgErr *pgconn.PgError
+	return errors.As(err, &mysqlErr) || errors.As(err, &pgErr)
 }
 
 // refreshLocked 写库出错后对齐调度。writeErr 是 MySQL 自己的错误时没有写入，保持当前调度；其它错误（写入可能已
@@ -230,9 +232,11 @@ func (s *Service) CreateJob(ctx context.Context, operator *int64, req *JobSaveRe
 	if err := s.validateJobHandlerExists(*req.HandlerName); err != nil {
 		return 0, err
 	}
-	// Java 先插入（负数编号在这里失败）、再加入 Quartz（不再触发在这里失败）
-	if err := db.CheckGeneratedKey(explicitID(req.ID)); err != nil {
-		return 0, err
+	// Java 先插入（负数编号在这里失败）、再加入 Quartz（不再触发在这里失败）；PostgreSQL 的主键取序列值，请求编号不生效
+	if !db.IsPostgres(s.db) {
+		if err := db.CheckGeneratedKey(explicitID(req.ID)); err != nil {
+			return 0, err
+		}
 	}
 	plan, err := s.validateWillFire(*req.CronExpression)
 	if err != nil {
