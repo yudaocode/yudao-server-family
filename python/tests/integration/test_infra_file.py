@@ -3,8 +3,8 @@
 
 覆盖：DB 与 LOCAL 测试上传后免登录、免租户下载（GET 与 HEAD 的响应头一致、流式输出不写 Content-Length），
 逻辑删除按 MyBatis-Plus 3.5.18（文件记录、文件配置按编号删除写 updater 与 update_time，DB 内容行按条件删除只改
-deleted），批量删除同时清掉 DB 与
-LOCAL 两种存储里的内容，下载接口的访问日志按 `/get/**` 记处理器元数据（含不带路径的 `/get`）。
+deleted、updater 不变），批量删除同时清掉 DB 与 LOCAL 两种存储里的内容，下载接口的访问日志按 `/get/**` 记处理器
+元数据（含不带路径的 `/get`）。
 """
 
 from __future__ import annotations
@@ -45,7 +45,15 @@ async def config_test_upload(admin: Admin, config_id: int) -> tuple[str, str]:
 async def register(admin: Admin, config_id: int, path: str) -> int:
     return await admin.created(
         "/infra/file/create",
-        {"configId": config_id, "path": path, "name": path.rsplit("/", 1)[-1], "url": "http://it.example/" + path},
+        # size 不是必填，但 infra_file.size 列 NOT NULL：不传时插入失败按系统异常（与 Java 相同），这里照前端直传的
+        # 写法带上
+        {
+            "configId": config_id,
+            "path": path,
+            "name": path.rsplit("/", 1)[-1],
+            "url": "http://it.example/" + path,
+            "size": len(IMAGE),
+        },
     )
 
 
@@ -105,11 +113,12 @@ async def test_delete_marks_rows_and_removes_content(env: Env, tmp_path: Path) -
 
     assert await admin.call("DELETE", "/infra/file/delete-list", ids=f"{db_file},{local_file}") == ok(True)
     # 文件记录按编号删除（deleteById、deleteByIds）同时写 updater 与 update_time；DB 内容行按条件删除
-    # （delete(Wrapper)）只改 deleted（MyBatis-Plus 3.5.18 逻辑删除）
+    # （delete(Wrapper)）只改 deleted（MyBatis-Plus 3.5.18 逻辑删除），updater 不变；update_time 由列定义的
+    # ON UPDATE CURRENT_TIMESTAMP 刷新
     for file_id in (db_file, local_file):
         assert await deleted_rows(env, "infra_file", "id = :id", id=file_id) == [(1, str(admin.user_id), 1)]
     assert await deleted_rows(env, "infra_file_content", "config_id = :c AND path = :p", c=db, p=db_stored) == [
-        (1, "it-old", 0)
+        (1, "it-old", 1)
     ]
     assert not (tmp_path / local_stored).exists()
     for path in (db_path, local_path):
@@ -129,10 +138,11 @@ async def test_download_access_log_uses_tail_route(env: Env, tmp_path: Path) -> 
     await env.app.state.api_log_dispatcher.drain()
     rows = await env.sql(
         "SELECT request_url, operate_module, operate_name, result_code, user_id FROM infra_api_access_log "
-        "WHERE user_agent = :a ORDER BY id",
+        "WHERE user_agent = :a ORDER BY request_url",
         a=agent,
     )
+    # 访问日志异步写入（同 Java @Async），两条的写入顺序不固定，按地址排序比较
     assert [tuple(row) for row in rows] == [
-        (path, "管理后台 - 文件存储", "下载文件", 0, 0),
         (f"/admin-api/infra/file/{local}/get", "管理后台 - 文件存储", "下载文件", 500, 0),
+        (path, "管理后台 - 文件存储", "下载文件", 0, 0),
     ]

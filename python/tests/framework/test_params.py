@@ -12,6 +12,7 @@ from app.framework.web.params import (
     InvalidPropertyError,
     LongList,
     QueryBinder,
+    default_int,
     number_error,
     optional_long,
     parse_date_time,
@@ -90,6 +91,34 @@ def test_required_int_range() -> None:
     with pytest.raises(ServiceException) as error:
         required_int(params(("n", "2147483648")), "n")
     assert "java.lang.Integer" in message(error)
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ((), 10),
+        (("",), 10),
+        ((" ",), 10),
+        (("\t",), 10),
+        (("", "abc"), 10),
+        (("2", "abc"), 2),
+        ((" 0x10 ",), 16),
+        (("abc",), "java.lang.String' to required type 'java.lang.Integer'; For input string: \"abc\""),
+        ((" ", "5"), "java.lang.String[]' to required type 'java.lang.Integer'; For input string: \",5\""),
+        (("\t", " "), "java.lang.String[]' to required type 'java.lang.Integer'; For input string: \",\""),
+        (("abc", "1"), "java.lang.String[]' to required type 'java.lang.Integer'; For input string: \"abc,1\""),
+        (("2147483648",), "java.lang.String' to required type 'java.lang.Integer'; For input string: \"2147483648\""),
+    ],
+)
+def test_default_int(values: tuple[str, ...], expected: int | str) -> None:
+    """`@RequestParam(defaultValue = "10") Integer size`（Spring 6.2.19 实跑，同 Go 参照 Params.DefaultInt）。"""
+    pairs = params(*(("size", value) for value in values))
+    if isinstance(expected, int):
+        assert default_int(pairs, "size", 10) == expected
+        return
+    with pytest.raises(ServiceException) as error:
+        default_int(pairs, "size", 10)
+    assert message(error) == ("请求参数类型错误:Method parameter 'size': Failed to convert value of type '" + expected)
 
 
 def test_required_long_list() -> None:

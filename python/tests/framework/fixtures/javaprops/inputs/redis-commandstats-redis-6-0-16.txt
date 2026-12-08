@@ -1,0 +1,6 @@
+# Commandstats
+cmdstat_client:calls=1,usec=0,usec_per_call=0.00
+cmdstat_set:calls=1,usec=5,usec_per_call=5.00
+cmdstat_info:calls=1,usec=50,usec_per_call=50.00
+cmdstat_get:calls=1,usec=3,usec_per_call=3.00
+cmdstat_config:calls=1,usec=14,usec_per_call=14.00

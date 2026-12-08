@@ -40,6 +40,8 @@ from app.infra.file.service import FileService
 from app.infra.logger import router as api_log_router
 from app.infra.logger.service import ApiLogService
 from app.infra.models.tables import required_columns as infra_required_columns
+from app.infra.redis import router as redis_router
+from app.infra.redis.monitor import RedisMonitorService
 from app.system.auth import router as auth_router
 from app.system.auth.service import AdminAuthService
 from app.system.captcha import router as captcha_router
@@ -51,6 +53,10 @@ from app.system.logger import login_log, operate_log
 from app.system.logger.login_log import LoginLogService
 from app.system.logger.operate_log import OperateLogService
 from app.system.models.tables import required_columns
+from app.system.notice import router as notice_router
+from app.system.notice.service import NoticeService
+from app.system.notify import router as notify_router
+from app.system.notify.service import NotifyService
 from app.system.oauth2.client_service import OAuth2ClientService
 from app.system.oauth2.token_service import OAuth2TokenService
 from app.system.permission import router as permission_router
@@ -110,6 +116,9 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     tenant_admin = TenantAdminService(database, user_admin, roles, permissions, log_writer)
     api_logs = ApiLogService(database)
     api_log_dispatcher = ApiLogDispatcher(api_logs)
+    notices = NoticeService(database)
+    notifies = NotifyService(database)
+    redis_monitor = RedisMonitorService(redis)
 
     async def shutdown() -> None:
         """先有界地等提交后的缓存写入、删除、操作日志与 API 日志写入结束，再关闭 Redis 和数据库。"""
@@ -145,10 +154,13 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     user_router.register(routes, user_admin, dicts)
     operate_log.register(routes, operate_logs)
     login_log.register(routes, login_logs)
+    notice_router.register(routes, notices)
+    notify_router.register(routes, notifies)
     config_router.register(routes, configs)
     file_router.register_config(routes, file_configs)
     file_router.register_file(routes, files)
     api_log_router.register(routes, api_logs)
+    redis_router.register(routes, redis_monitor)
     app.include_router(routes.router)
     app.state.route_group = routes
     app.state.security_backend = SystemSecurityBackend(tokens, tenants, permissions)

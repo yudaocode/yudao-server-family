@@ -2,13 +2,17 @@
 
 - 整数严格落在 ±9007199254740991 之间输出数字，等于边界或超出时输出字符串（NumberSerializer）；
 - 带时区的 datetime 输出毫秒时间戳（TimestampLocalDateTimeSerializer），无时区的 datetime 视为缺陷直接报错；
-- 空值照常输出 null，不省略；Pydantic 模型按字段声明顺序、camelCase 别名输出。
+- 空值照常输出 null，不省略；Pydantic 模型按字段声明顺序、camelCase 别名输出；
+- `RawJson` 是已按 Java 侧类型写好的 JSON 片段（如 `Map<String, Object>` 的值，见 framework.json_value），原样嵌入。
 """
 
 from __future__ import annotations
 
 import json
+import re
+import secrets
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -18,10 +22,38 @@ from pydantic import BaseModel
 MAX_SAFE_INTEGER = 9007199254740991
 
 
-def to_jsonable(value: Any) -> Any:
-    """转成只含 dict/list/str/int/float/bool/None 的结构，按线格式规则处理整数与时间。"""
+@dataclass(frozen=True, slots=True)
+class RawJson:
+    """原样写进响应的 JSON 片段（调用方保证是合法 JSON）。"""
+
+    text: str
+
+
+@dataclass(slots=True)
+class _Fragments:
+    """一次序列化里的 RawJson：先以「随机标记 + 序号」的字符串占位，json.dumps 之后再换回原文。"""
+
+    token: str = field(default_factory=lambda: "rawjson" + secrets.token_hex(8))
+    items: list[str] = field(default_factory=list)
+
+    def hold(self, raw: RawJson) -> str:
+        self.items.append(raw.text)
+        return f"{self.token}{len(self.items) - 1}"
+
+    def restore(self, text: str) -> str:
+        if not self.items:
+            return text
+        return re.sub(f'"{self.token}([0-9]+)"', lambda match: self.items[int(match[1])], text)
+
+
+def to_jsonable(value: Any, fragments: _Fragments | None = None) -> Any:
+    """转成只含 dict/list/str/int/float/bool/None 的结构，按线格式规则处理整数与时间。RawJson 只在 dumps 里可用。"""
     if value is None or isinstance(value, bool | str | float):
         return value
+    if isinstance(value, RawJson):
+        if fragments is None:
+            raise TypeError("RawJson 只能经 dumps 序列化")
+        return fragments.hold(value)
     if isinstance(value, int):
         return value if -MAX_SAFE_INTEGER < value < MAX_SAFE_INTEGER else str(value)
     if isinstance(value, datetime):
@@ -29,11 +61,11 @@ def to_jsonable(value: Any) -> Any:
             raise ValueError("输出的 datetime 必须带时区")
         return epoch_millis(value)
     if isinstance(value, BaseModel):
-        return {key: to_jsonable(item) for key, item in _model_items(value)}
+        return {key: to_jsonable(item, fragments) for key, item in _model_items(value)}
     if isinstance(value, Mapping):
-        return {str(key): to_jsonable(item) for key, item in value.items()}
+        return {str(key): to_jsonable(item, fragments) for key, item in value.items()}
     if isinstance(value, list | tuple):
-        return [to_jsonable(item) for item in value]
+        return [to_jsonable(item, fragments) for item in value]
     if isinstance(value, Decimal):
         return float(value)
     raise TypeError(f"无法序列化 {type(value).__name__}")
@@ -58,4 +90,6 @@ def _model_items(model: BaseModel) -> list[tuple[str, Any]]:
 
 def dumps(value: Any) -> bytes:
     """紧凑 JSON（与 Jackson 默认输出一致，不转义非 ASCII 字符）。"""
-    return json.dumps(to_jsonable(value), ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    fragments = _Fragments()
+    text = json.dumps(to_jsonable(value, fragments), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return fragments.restore(text).encode("utf-8")

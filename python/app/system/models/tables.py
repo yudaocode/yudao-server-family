@@ -5,7 +5,8 @@
 - system_tenant_package：TenantPackageDO 标注 @TenantIgnore，套餐全局共享；
 - system_menu：MenuDO 标注 @TenantIgnore，菜单全局共享，按角色菜单授权到租户；
 - system_oauth2_client：OAuth2ClientDO 标注 @TenantIgnore，客户端全局共享；
-- system_dict_type、system_dict_data：DictTypeDO、DictDataDO 标注 @TenantIgnore，字典全局共享（接口仍要求租户）。
+- system_dict_type、system_dict_data：DictTypeDO、DictDataDO 标注 @TenantIgnore，字典全局共享（接口仍要求租户）；
+- system_notify_template：NotifyTemplateDO 标注 @TenantIgnore，站内信模板全局共享（发送的站内信按租户隔离）。
 其余表带 tenant_id，查询、更新、删除都经 TenantScope 加条件。
 """
 
@@ -285,6 +286,51 @@ dict_data = Table(
     *_audit(),
 )
 
+notice = Table(
+    "system_notice",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("title", String(50)),
+    Column("content", Text),
+    Column("type", SmallInteger),
+    Column("status", SmallInteger),
+    *_audit(),
+    Column("tenant_id", BigInteger),
+)
+
+notify_template = Table(
+    "system_notify_template",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("name", String(63)),
+    Column("code", String(64)),
+    Column("nickname", String(255)),
+    Column("content", String(1024)),
+    Column("type", SmallInteger),
+    Column("params", String(255)),
+    Column("status", SmallInteger),
+    Column("remark", String(255)),
+    *_audit(),
+)
+
+notify_message = Table(
+    "system_notify_message",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("user_id", BigInteger),
+    Column("user_type", SmallInteger),
+    Column("template_id", BigInteger),
+    Column("template_code", String(64)),
+    Column("template_nickname", String(63)),
+    Column("template_content", String(1024)),
+    Column("template_type", Integer),
+    Column("template_params", String(255)),
+    Column("read_status", Bit()),
+    Column("read_time", LocalDateTime()),
+    *_audit(),
+    Column("tenant_id", BigInteger),
+)
+
 ALL_TABLES = (
     tenant,
     users,
@@ -304,6 +350,9 @@ ALL_TABLES = (
     post,
     dict_type,
     dict_data,
+    notice,
+    notify_template,
+    notify_message,
 )
 
 

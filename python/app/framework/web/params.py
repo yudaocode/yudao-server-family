@@ -139,6 +139,26 @@ def required_int(params: Params, name: str) -> int:
     return value
 
 
+def default_int(params: Params, name: str, default: int) -> int:
+    """`@RequestParam(name = "name", defaultValue = "默认值") Integer name`（Spring 6.2.19 实跑，同 Go 参照
+    `Params.DefaultInt`）：转换得到 null 时套用默认值。
+
+    - 缺参，或只有一个值且去掉全部空白后为空：默认值（转换服务失败后回退到 CustomNumberEditor，空白按 null）；
+    - 多个值：第一个值是字面空串时默认值；第一个值能转换时取它、忽略其余；第一个值只有空白或转换失败时，按逗号拼接
+      后的整串转换，报 `String[]` 类型错误；
+    - 单个值转换失败同 required_int。
+    """
+    values = params.all(name)
+    if not values or (len(values) == 1 and not remove_whitespace(values[0])) or (len(values) > 1 and not values[0]):
+        return default
+    if len(values) > 1 and not remove_whitespace(values[0]):
+        detail = number_error(remove_whitespace(",".join(values)))
+        raise param_mismatch(name, "java.lang.String[]", "java.lang.Integer", detail)
+    value = _convert_number(params, name, INT32_RANGE, "java.lang.Integer")
+    assert value is not None
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class LongList:
     """`@RequestParam List<Long>` 的转换结果。去空白后为空的段是 null 成员，各接口在 Java 里对 null 成员的结果不同，

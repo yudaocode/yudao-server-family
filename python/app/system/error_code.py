@@ -64,6 +64,9 @@ DICT_DATA_NOT_EXISTS = ErrorCode(1_002_007_001, "当前字典数据不存在")
 DICT_DATA_NOT_ENABLE = ErrorCode(1_002_007_002, "字典数据({})不处于开启状态，不允许选择")
 DICT_DATA_VALUE_DUPLICATE = ErrorCode(1_002_007_003, "已经存在该值的字典数据")
 
+# ========== 通知公告 1-002-008-000 ==========
+NOTICE_NOT_FOUND = ErrorCode(1_002_008_001, "当前通知公告不存在")
+
 # ========== 租户信息 1-002-015-000 ==========
 TENANT_NOT_EXISTS = ErrorCode(1_002_015_000, "租户不存在")
 TENANT_DISABLE = ErrorCode(1_002_015_001, "名字为【{}】的租户已被禁用")
@@ -81,6 +84,13 @@ TENANT_PACKAGE_NAME_DUPLICATE = ErrorCode(1_002_016_003, "已经存在该名字�
 # ========== OAuth2 客户端 1-002-020-000 ==========
 OAUTH2_CLIENT_NOT_EXISTS = ErrorCode(1_002_020_000, "OAuth2 客户端不存在")
 OAUTH2_CLIENT_DISABLE = ErrorCode(1_002_020_002, "OAuth2 客户端已禁用")
+
+# ========== 站内信模版 1-002-026-000 ==========
+NOTIFY_TEMPLATE_NOT_EXISTS = ErrorCode(1_002_026_000, "站内信模版不存在")
+NOTIFY_TEMPLATE_CODE_DUPLICATE = ErrorCode(1_002_026_001, "已经存在编码为【{}】的站内信模板")
+
+# ========== 站内信发送 1-002-028-000 ==========
+NOTIFY_SEND_TEMPLATE_PARAM_MISS = ErrorCode(1_002_028_000, "模板参数({})缺失")
 
 # CommonStatusEnum
 STATUS_ENABLE = 0

@@ -3,8 +3,7 @@
 调整的地方：
 
 - 异常列按 python/AGENTS.md 第 13 节：exception_name 是 Python 异常类全名，class/file/method/line 取抛出处的帧；
-- Python 没有文件模块：`/admin-api/infra/file/create` 登录后返回 404（没有处理器信息），文件 URL 无法解析的用例不适用；
-  有意多删的 url 键按路径照样生效。
+- 文件 URL 无法解析时错误日志的异常类与消息是 Python 的 `FileUrlParseError`（固定文案，不带原地址）。
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
 - ApiAccessLogFilter（过滤器在 Spring Security 外层；common_result 只由 GlobalResponseBodyHandler 设置，过滤器直接写出的
@@ -188,7 +187,7 @@ class AccessLogTest(unittest.TestCase):
 
     def test_family_keys_dropped_before_handler(self):
         # 有意多删的键（参数配置的 value、文件登记的 url）在认证失败等过滤器提前结束、没有匹配到路由（Python 没有
-        # 文件模块、405）时同样不记，这些行没有处理器信息
+        # 登记的 App 文件登记、405）时同样不记，这些行没有处理器信息；登记成功的管理端文件登记同样不记 url
         marker = "e2e-apilog-secret-" + tag()
         config = {"category": "e2e", "name": "e2e", "key": "e2e.apilog." + tag(), "value": marker, "visible": False}
         record = {"configId": 1, "path": f"e2e/apilog-{tag()}/a.png", "name": "a.png", "size": 3,
@@ -196,23 +195,40 @@ class AccessLogTest(unittest.TestCase):
         root = bearer(root_token(), self.tenant)
         invalid_token = {"Authorization": "Bearer e2e-invalid-" + tag()}
         cases = (
-            ("POST", "/admin-api/infra/config/create", invalid_token, config, UNAUTHORIZED),
-            ("PUT", "/admin-api/infra/config/update", invalid_token, {**config, "id": 1}, UNAUTHORIZED),
+            ("POST", "/admin-api/infra/config/create", invalid_token, config, UNAUTHORIZED, None),
+            ("PUT", "/admin-api/infra/config/update", invalid_token, {**config, "id": 1}, UNAUTHORIZED, None),
             ("PUT", "/admin-api/infra/config/create", root, config,
-             error(405, "请求方法不正确:Request method 'PUT' is not supported")),
-            ("POST", "/admin-api/infra/file/create", {}, record, UNAUTHORIZED),
-            ("POST", "/app-api/infra/file/create", {}, record, UNAUTHORIZED),
-            ("POST", "/admin-api/infra/file/create", root, record, error(404, "请求地址不存在:admin-api/infra/file/create")),
+             error(405, "请求方法不正确:Request method 'PUT' is not supported"), None),
+            ("POST", "/admin-api/infra/file/create", {}, record, UNAUTHORIZED, None),
+            ("POST", "/app-api/infra/file/create", {}, record, UNAUTHORIZED, None),
+            ("POST", "/admin-api/infra/file/create", root, record, None, "管理后台 - 文件存储"),
         )
-        for method, path, headers, body, want in cases:
+        for method, path, headers, body, want, module in cases:
             with self.subTest(method=method, path=path, headers=sorted(headers)):
                 agent = ua_marker()
                 out = request(method, path, headers={**tenant_headers(self.tenant), **headers, "User-Agent": agent}, body=body)
-                self.assertEqual(out, want)
+                if want is None:
+                    self.assertEqual(out["code"], 0, out)
+                else:
+                    self.assertEqual(out, want)
                 row = access_rows(agent)[0]
                 self.assertNotIn(marker, json.dumps(row, ensure_ascii=False))
                 self.assertIn('"path\\":\\"' if "url" in body else '"key\\":\\"', row["request_params"])
-                self.assertIsNone(row["operate_module"])
+                self.assertEqual(row["operate_module"], module)
+
+    def test_unparsable_file_url_error_hides_url(self):
+        # 按 Go url.Parse 拒绝的地址按系统异常（与 Java 的差异见 python/AGENTS.md 第 13 节），错误日志的消息是固定文案
+        marker = "e2e-apilog-secret-" + tag()
+        agent = ua_marker()
+        out = request("POST", "/admin-api/infra/file/create", headers={**bearer(root_token(), self.tenant), "User-Agent": agent},
+                      body={"configId": 1, "path": f"e2e/apilog-{tag()}/a.png", "name": "a.png", "size": 3,
+                            "url": f"https://[::1/a.png?sig={marker}"})
+        self.assertEqual(out, SYSTEM_ERROR)
+        row = error_rows(agent)[0]
+        self.assertEqual((row["exception_name"], row["exception_message"]),
+                         ("app.infra.file.url.FileUrlParseError", "FileUrlParseError: 文件 URL 无法解析"))
+        self.assertNotIn(marker, json.dumps(row, ensure_ascii=False))
+        self.assertNotIn(marker, json.dumps(access_rows(agent)[0], ensure_ascii=False))
 
 
 class ErrorLogTest(unittest.TestCase):
