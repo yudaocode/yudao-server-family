@@ -70,4 +70,14 @@ final class ErrorCode
     {
         return new Code(1_001_006_001, '该文件配置不允许删除，原因：它是主配置，删除会导致无法上传文件');
     }
+
+    public static function dataSourceConfigNotExists(): Code
+    {
+        return new Code(1_001_007_000, '数据源配置不存在');
+    }
+
+    public static function dataSourceConfigNotOk(): Code
+    {
+        return new Code(1_001_007_001, '数据源配置不正确，无法进行连接');
+    }
 }

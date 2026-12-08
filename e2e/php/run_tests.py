@@ -45,6 +45,11 @@ EXCLUDED = [
      "整个请求体，连接一直等到超时。multipart 超限、格式错误与 Spring 文件名的部分由 e2e/php/test_php_hardening.py 断言"),
     (("test_infra_apilog.ErrorLogTest.test_system_error_written_with_access_log",),
      "异常列按语言取值（PHP 的异常类名、函数名与文件名，与 Go 的类型名不同），由 e2e/php/test_php_apilog.py 断言"),
+] + [
+    ((f"test_infra_datasource.DataSourceConfigTest.{name}",),
+     "测试环境差异：用例按服务跑在宿主机写库地址 127.0.0.1:映射端口（E2E_DB_PORT），PHP 的 FPM 在容器里，要用本轮网络里"
+     "的 MySQL 容器名:3306（主库展示同样是这个地址）；断言不变，由 e2e/php/test_php_datasource.py 换成该地址执行")
+    for name in ("test_master", "test_crud", "test_delete_list", "test_connection_failures", "test_validation_and_permission")
 ]
 
 

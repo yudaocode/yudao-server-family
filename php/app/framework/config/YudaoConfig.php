@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace app\framework\config;
 
+use app\framework\db\Encryptor;
+
 /**
  * 运行配置，全部来自 YUDAO_* 环境变量（变量名与 Rust、Go 一致）。连接串解析失败时只报格式说明，不回显原值。
  */
@@ -29,6 +31,8 @@ final readonly class YudaoConfig
         public string $gatewayListen = '127.0.0.1:9502',
         public string $channelListenHost = '127.0.0.1',
         public bool $accessLogEnable = true,
+        public string $databaseUrl = '',
+        public string $encryptorPassword = Encryptor::DEFAULT_PASSWORD,
     ) {}
 
     /**
@@ -81,6 +85,9 @@ final readonly class YudaoConfig
             channelListenHost: $get('YUDAO_CHANNEL_LISTEN_HOST', '127.0.0.1'),
             // yudao.access-log.enable：Java 缺省开启；错误日志没有开关
             accessLogEnable: self::parseBool('YUDAO_ACCESS_LOG_ENABLE', $get('YUDAO_ACCESS_LOG_ENABLE'), true),
+            // 原始连接串只用于数据源配置里编号 0 的主库展示（转成 JDBC 形式，不含密码）
+            databaseUrl: $databaseUrl,
+            encryptorPassword: self::parseEncryptorPassword($get('YUDAO_ENCRYPTOR_PASSWORD', Encryptor::DEFAULT_PASSWORD)),
         );
     }
 
@@ -119,6 +126,19 @@ final readonly class YudaoConfig
             throw new \RuntimeException($name . ' 格式应为 主机:端口');
         }
         self::parsePort($name, $matches[2]);
+
+        return $value;
+    }
+
+    /**
+     * mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认同 Java）：加密字段的 AES 密钥，只能是 16、24、32
+     * 字节，启动时检查（同 Go）。
+     */
+    private static function parseEncryptorPassword(string $value): string
+    {
+        if (!in_array(strlen($value), [16, 24, 32], true)) {
+            throw new \RuntimeException('YUDAO_ENCRYPTOR_PASSWORD 只能是 16、24、32 字节');
+        }
 
         return $value;
     }

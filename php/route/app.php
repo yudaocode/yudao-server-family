@@ -8,6 +8,7 @@ declare(strict_types=1);
 use app\framework\web\Access;
 use app\framework\web\RouteTable;
 use app\infra\config\ConfigController;
+use app\infra\datasource\DataSourceConfigController;
 use app\infra\file\FileConfigController;
 use app\infra\file\FileController;
 use app\infra\logger\ApiAccessLogController;
@@ -214,6 +215,14 @@ $admin->delete('/infra/config/delete-list', [ConfigController::class, 'deleteCon
 $admin->get('/infra/config/get', [ConfigController::class, 'getConfig'], Access::permission('infra:config:query'));
 $admin->get('/infra/config/get-value-by-key', [ConfigController::class, 'getConfigKey'], Access::authenticated());
 $admin->get('/infra/config/page', [ConfigController::class, 'getConfigPage'], Access::permission('infra:config:query'));
+
+// infra/data-source-config：DataSourceConfigController（配置 @TenantIgnore 表，请求仍按普通接口校验租户）
+$admin->post('/infra/data-source-config/create', [DataSourceConfigController::class, 'createDataSourceConfig'], Access::permission('infra:data-source-config:create'));
+$admin->put('/infra/data-source-config/update', [DataSourceConfigController::class, 'updateDataSourceConfig'], Access::permission('infra:data-source-config:update'));
+$admin->delete('/infra/data-source-config/delete', [DataSourceConfigController::class, 'deleteDataSourceConfig'], Access::permission('infra:data-source-config:delete'));
+$admin->delete('/infra/data-source-config/delete-list', [DataSourceConfigController::class, 'deleteDataSourceConfigList'], Access::permission('infra:data-source-config:delete'));
+$admin->get('/infra/data-source-config/get', [DataSourceConfigController::class, 'getDataSourceConfig'], Access::permission('infra:data-source-config:query'));
+$admin->get('/infra/data-source-config/list', [DataSourceConfigController::class, 'getDataSourceConfigList'], Access::permission('infra:data-source-config:query'));
 
 // infra/file-config：FileConfigController
 $admin->post('/infra/file-config/create', [FileConfigController::class, 'createFileConfig'], Access::permission('infra:file-config:create'));

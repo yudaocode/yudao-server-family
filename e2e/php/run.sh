@@ -98,7 +98,8 @@ if [[ ${#MODULES[@]} -eq 0 ]]; then
   MODULES=(test_tenant test_auth_login test_captcha_modes test_infra_websocket test_infra_sse test_php_routing
     test_php_differences test_php_hardening test_php_push test_system_admin test_infra_config test_php_system_wire
     test_infra_apilog test_php_apilog test_php_review_fixes test_php_login_log test_infra_file test_php_file_config
-    test_php_file test_auth_regressions.ParameterTokenTest test_system_notify test_system_oauth2 test_infra_redis)
+    test_php_file test_auth_regressions.ParameterTokenTest test_system_notify test_system_oauth2 test_infra_datasource
+    test_php_datasource test_infra_redis)
 fi
 
 unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL
@@ -374,6 +375,7 @@ set +e
     E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
     E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
     E2E_DB_CONTAINER="$DB_ID" \
+    E2E_DB_SERVER_HOST="$DB_CONTAINER" \
     E2E_DB_NAME="$DB_NAME" \
     E2E_DB_USER="$DB_USER" \
     E2E_DB_PASSWORD="$DB_PASSWORD" \
