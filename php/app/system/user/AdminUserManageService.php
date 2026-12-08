@@ -167,9 +167,28 @@ final class AdminUserManageService
      */
     public function updateUserPassword(OperateLogRequest $op, TenantScope $scope, DataPermissionScope $data, int $id, string $password): void
     {
-        $user = $this->validateUserExists($this->conn, $scope, $data, $id);
-        $this->repository->updateScoped($this->conn, $scope, $data, $id, ['password' => AdminUserService::encodePassword($password)], $op->operator());
-        $this->dispatch($scope, $op, self::record('重置用户密码', $id, $user->nickname, '重置了用户【' . $user->nickname . '】的密码'));
+        $record = $this->updateUserPasswordIn($this->conn, $op->operator(), $scope, $data, $id, $password);
+        $this->dispatch($scope, $op, $record);
+    }
+
+    /**
+     * AdminUserServiceImpl#updateUserPassword(id, password) 在调用方的连接（事务）上执行（找回密码），返回提交后要写的
+     * 「重置用户密码」日志，由调用方在提交后交给 dispatchLog。
+     */
+    public function updateUserPasswordIn(ConnectionInterface $conn, ?int $operator, TenantScope $scope, DataPermissionScope $data, int $id, string $password): ?OperateLogRecord
+    {
+        $user = $this->validateUserExists($conn, $scope, $data, $id);
+        $this->repository->updateScoped($conn, $scope, $data, $id, ['password' => AdminUserService::encodePassword($password)], $operator);
+
+        return self::record('重置用户密码', $id, $user->nickname, '重置了用户【' . $user->nickname . '】的密码');
+    }
+
+    /**
+     * 事务提交后写操作日志（匿名请求不写，见 OperateLogs::dispatch）。
+     */
+    public function dispatchLog(TenantScope $scope, OperateLogRequest $op, ?OperateLogRecord $record): void
+    {
+        $this->dispatch($scope, $op, $record);
     }
 
     /**

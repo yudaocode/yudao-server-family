@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\auth;
 
+use app\framework\operatelog\OperateLogRequest;
 use app\framework\web\ClientInfo;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
@@ -47,6 +48,39 @@ final class AuthController
         $scope = WebSecurity::tenantScope($request);
 
         return Responses::success($this->service->refreshToken($scope, self::clientOf($request), $refreshToken));
+    }
+
+    /**
+     * 发送手机验证码（@PermitAll）。
+     */
+    public function sendLoginSmsCode(HttpRequest $request): Response
+    {
+        $req = AuthSmsSendReqVO::fromJson($request->jsonBody());
+        $this->service->sendSmsCode(WebSecurity::tenantScope($request), self::clientOf($request), $req);
+
+        return Responses::success(true);
+    }
+
+    /**
+     * 使用短信验证码登录（@PermitAll）。
+     */
+    public function smsLogin(HttpRequest $request): Response
+    {
+        $req = AuthSmsLoginReqVO::fromJson($request->jsonBody());
+        $scope = WebSecurity::tenantScope($request);
+
+        return Responses::success($this->service->smsLogin($scope, self::clientOf($request), $req));
+    }
+
+    /**
+     * 通过短信验证码重置密码（@PermitAll）。
+     */
+    public function resetPassword(HttpRequest $request): Response
+    {
+        $req = AuthResetPasswordReqVO::fromJson($request->jsonBody());
+        $this->service->resetPassword(WebSecurity::tenantScope($request), self::clientOf($request), OperateLogRequest::of($request), $req);
+
+        return Responses::success(true);
     }
 
     /**

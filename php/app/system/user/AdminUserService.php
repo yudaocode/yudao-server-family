@@ -36,6 +36,20 @@ final class AdminUserService
     }
 
     /**
+     * AdminUserServiceImpl#getUserByMobile（selectByMobile 为 selectOne）：多于一行未删除的同手机号用户时按系统异常；$conn
+     * 为 null 时用本请求的连接（事务里传事务所在的连接）。
+     */
+    public function getUserByMobile(TenantScope $scope, string $mobile, ?ConnectionInterface $conn = null): ?AdminUserDO
+    {
+        $rows = $this->repository->selectByMobile($conn ?? $this->conn, $scope, $mobile);
+        if (count($rows) > 1) {
+            throw new \RuntimeException('租户 ' . $scope . ' 下有多个未删除的同手机号用户');
+        }
+
+        return $rows[0] ?? null;
+    }
+
+    /**
      * AdminUserServiceImpl#getUser；$conn 为 null 时用本请求的连接（事务里传事务所在的连接）。
      */
     public function getUser(TenantScope $scope, int $id, ?ConnectionInterface $conn = null): ?AdminUserDO

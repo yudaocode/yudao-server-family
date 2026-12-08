@@ -32,6 +32,10 @@ use app\system\oauth2\OAuth2ClientController;
 use app\system\permission\MenuController;
 use app\system\permission\PermissionController;
 use app\system\permission\RoleController;
+use app\system\sms\SmsCallbackController;
+use app\system\sms\SmsChannelController;
+use app\system\sms\SmsLogController;
+use app\system\sms\SmsTemplateController;
 use app\system\tenant\TenantController;
 use app\system\tenant\TenantPackageController;
 use app\system\user\UserController;
@@ -46,6 +50,9 @@ $admin->post('/system/auth/login', [AuthController::class, 'login'], Access::per
 $admin->post('/system/auth/logout', [AuthController::class, 'logout'], Access::permitAll());
 $admin->post('/system/auth/refresh-token', [AuthController::class, 'refreshToken'], Access::permitAll());
 $admin->get('/system/auth/get-permission-info', [AuthController::class, 'getPermissionInfo'], Access::authenticated());
+$admin->post('/system/auth/sms-login', [AuthController::class, 'smsLogin'], Access::permitAll());
+$admin->post('/system/auth/send-sms-code', [AuthController::class, 'sendLoginSmsCode'], Access::permitAll());
+$admin->post('/system/auth/reset-password', [AuthController::class, 'resetPassword'], Access::permitAll());
 
 // system/captcha：CaptchaController（@PermitAll + @TenantIgnore）
 $admin->post('/system/captcha/get', [CaptchaController::class, 'get'], Access::permitAllTenantIgnore());
@@ -185,6 +192,32 @@ $admin->get('/system/notify-template/page', [NotifyTemplateController::class, 'g
 $admin->get('/system/notify-template/list-all-simple', [NotifyTemplateController::class, 'getSimpleNotifyTemplateList'], Access::authenticated());
 $admin->get('/system/notify-template/simple-list', [NotifyTemplateController::class, 'getSimpleNotifyTemplateList'], Access::authenticated());
 $admin->post('/system/notify-template/send-notify', [NotifyTemplateController::class, 'sendNotify'], Access::permission('system:notify-template:send-notify'));
+
+// system/sms-channel、system/sms-template、system/sms-log：短信（四张表 @TenantIgnore，请求仍按普通接口校验租户；导出 Excel 未实现）
+$admin->post('/system/sms-channel/create', [SmsChannelController::class, 'createSmsChannel'], Access::permission('system:sms-channel:create'));
+$admin->put('/system/sms-channel/update', [SmsChannelController::class, 'updateSmsChannel'], Access::permission('system:sms-channel:update'));
+$admin->delete('/system/sms-channel/delete', [SmsChannelController::class, 'deleteSmsChannel'], Access::permission('system:sms-channel:delete'));
+$admin->delete('/system/sms-channel/delete-list', [SmsChannelController::class, 'deleteSmsChannelList'], Access::permission('system:sms-channel:delete'));
+$admin->get('/system/sms-channel/get', [SmsChannelController::class, 'getSmsChannel'], Access::permission('system:sms-channel:query'));
+$admin->get('/system/sms-channel/page', [SmsChannelController::class, 'getSmsChannelPage'], Access::permission('system:sms-channel:query'));
+$admin->get('/system/sms-channel/list-all-simple', [SmsChannelController::class, 'getSimpleSmsChannelList'], Access::authenticated());
+$admin->get('/system/sms-channel/simple-list', [SmsChannelController::class, 'getSimpleSmsChannelList'], Access::authenticated());
+$admin->post('/system/sms-template/create', [SmsTemplateController::class, 'createSmsTemplate'], Access::permission('system:sms-template:create'));
+$admin->put('/system/sms-template/update', [SmsTemplateController::class, 'updateSmsTemplate'], Access::permission('system:sms-template:update'));
+$admin->delete('/system/sms-template/delete', [SmsTemplateController::class, 'deleteSmsTemplate'], Access::permission('system:sms-template:delete'));
+$admin->delete('/system/sms-template/delete-list', [SmsTemplateController::class, 'deleteSmsTemplateList'], Access::permission('system:sms-template:delete'));
+$admin->get('/system/sms-template/get', [SmsTemplateController::class, 'getSmsTemplate'], Access::permission('system:sms-template:query'));
+$admin->get('/system/sms-template/page', [SmsTemplateController::class, 'getSmsTemplatePage'], Access::permission('system:sms-template:query'));
+$admin->get('/system/sms-template/list-all-simple', [SmsTemplateController::class, 'getSimpleSmsTemplateList'], Access::authenticated());
+$admin->get('/system/sms-template/simple-list', [SmsTemplateController::class, 'getSimpleSmsTemplateList'], Access::authenticated());
+$admin->post('/system/sms-template/send-sms', [SmsTemplateController::class, 'sendSms'], Access::permission('system:sms-template:send-sms'));
+$admin->get('/system/sms-log/page', [SmsLogController::class, 'getSmsLogPage'], Access::permission('system:sms-log:query'));
+$admin->get('/system/sms-log/get', [SmsLogController::class, 'getSmsLog'], Access::permission('system:sms-log:query'));
+// system/sms/callback：SmsCallbackController（@PermitAll + @TenantIgnore）
+$admin->post('/system/sms/callback/aliyun', [SmsCallbackController::class, 'receiveAliyunSmsStatus'], Access::permitAllTenantIgnore());
+$admin->post('/system/sms/callback/tencent', [SmsCallbackController::class, 'receiveTencentSmsStatus'], Access::permitAllTenantIgnore());
+$admin->post('/system/sms/callback/huawei', [SmsCallbackController::class, 'receiveHuaweiSmsStatus'], Access::permitAllTenantIgnore());
+$admin->post('/system/sms/callback/qiniu', [SmsCallbackController::class, 'receiveQiniuSmsStatus'], Access::permitAllTenantIgnore());
 
 // system/notify-message：NotifyMessageController（「我的站内信」只要求登录）
 $admin->get('/system/notify-message/get', [NotifyMessageController::class, 'getNotifyMessage'], Access::permission('system:notify-message:query'));

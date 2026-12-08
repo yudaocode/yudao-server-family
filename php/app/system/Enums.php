@@ -14,8 +14,13 @@ final class Enums
     public const int STATUS_DISABLE = 1;
 
     public const int LOGIN_LOG_TYPE_USERNAME = 100;
+    public const int LOGIN_LOG_TYPE_MOBILE = 103;
     public const int LOGIN_LOG_TYPE_LOGOUT = 200;
     public const int LOGIN_LOG_TYPE_LOGOUT_DELETE = 202;
+
+    /** SmsSceneEnum：管理后台短信登录、找回密码。 */
+    public const int SMS_SCENE_ADMIN_LOGIN = 21;
+    public const int SMS_SCENE_ADMIN_RESET_PASSWORD = 23;
 
     public const int LOGIN_RESULT_SUCCESS = 0;
     public const int LOGIN_RESULT_BAD_CREDENTIALS = 10;

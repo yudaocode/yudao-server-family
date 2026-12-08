@@ -33,6 +33,8 @@ final readonly class YudaoConfig
         public bool $accessLogEnable = true,
         public string $databaseUrl = '',
         public string $encryptorPassword = Encryptor::DEFAULT_PASSWORD,
+        public int $smsCodeBegin = 100000,
+        public int $smsCodeEnd = 999999,
     ) {}
 
     /**
@@ -63,6 +65,7 @@ final readonly class YudaoConfig
         if (!in_array($captchaType, ['blockPuzzle', 'clickWord', 'pictureWord'], true)) {
             throw new \RuntimeException('YUDAO_CAPTCHA_TYPE 只能是 blockPuzzle、clickWord、pictureWord');
         }
+        [$smsCodeBegin, $smsCodeEnd] = self::parseSmsCodeRange($get('YUDAO_SMS_CODE_BEGIN'), $get('YUDAO_SMS_CODE_END'));
         $logLevel = strtolower($get('YUDAO_LOG_LEVEL', 'info'));
         if (!in_array($logLevel, ['debug', 'info', 'warn', 'error'], true)) {
             throw new \RuntimeException('YUDAO_LOG_LEVEL 只能是 debug、info、warn、error');
@@ -88,7 +91,40 @@ final readonly class YudaoConfig
             // 原始连接串只用于数据源配置里编号 0 的主库展示（转成 JDBC 形式，不含密码）
             databaseUrl: $databaseUrl,
             encryptorPassword: self::parseEncryptorPassword($get('YUDAO_ENCRYPTOR_PASSWORD', Encryptor::DEFAULT_PASSWORD)),
+            smsCodeBegin: $smsCodeBegin,
+            smsCodeEnd: $smsCodeEnd,
         );
+    }
+
+    /**
+     * yudao.sms-code.begin-code、end-code（YUDAO_SMS_CODE_BEGIN、YUDAO_SMS_CODE_END，默认 100000、999999，同 Go）：非负整数，
+     * 0 ≤ 起始 ≤ 结束 ≤ 999999（system_sms_code.code 是 varchar(6)）。Java 不校验：起始大于结束时发送报
+     * IllegalArgumentException，超过 6 位时写库失败。
+     *
+     * @return array{0: int, 1: int}
+     */
+    public static function parseSmsCodeRange(string $begin, string $end): array
+    {
+        $range = [100000, 999999];
+        foreach (['YUDAO_SMS_CODE_BEGIN' => $begin, 'YUDAO_SMS_CODE_END' => $end] as $name => $value) {
+            if ($value === '') {
+                continue;
+            }
+            if (preg_match('/^\+?[0-9]{1,18}$/', $value) !== 1) {
+                throw new \RuntimeException($name . ' 只能是非负整数');
+            }
+            $range[$name === 'YUDAO_SMS_CODE_BEGIN' ? 0 : 1] = (int) $value;
+        }
+        $reason = match (true) {
+            $range[0] > $range[1] => '验证码范围的起始值不能大于结束值',
+            $range[1] > 999999 => '验证码范围的结束值不能超过 999999（验证码列宽 6）',
+            default => null,
+        };
+        if ($reason !== null) {
+            throw new \RuntimeException('YUDAO_SMS_CODE_BEGIN、YUDAO_SMS_CODE_END 不合法：' . $reason);
+        }
+
+        return $range;
     }
 
     /**

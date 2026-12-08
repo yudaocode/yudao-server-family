@@ -19,6 +19,7 @@ use app\framework\web\HttpRequest;
 use app\infra\logger\ApiLogService;
 use app\system\logger\OperateLogService;
 use app\system\security\SystemSecurityBackend;
+use app\system\sms\client\SmsClientOptions;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
 
@@ -38,6 +39,8 @@ return [
     SecurityBackend::class => SystemSecurityBackend::class,
     OperateLogWriter::class => OperateLogService::class,
     ApiLogWriter::class => ApiLogService::class,
+    // 短信渠道客户端：curl 传输、服务时区（回调里 Java LocalDateTime 的墙上时间）
+    SmsClientOptions::class => static fn(YudaoConfig $config): SmsClientOptions => SmsClientOptions::defaults($config->zone()),
     CaptchaEngine::class => static fn(YudaoConfig $config, RedisConnection $redis): CaptchaEngine => new CaptchaEngine(
         $config->captchaType,
         $config->captchaWaterMark,

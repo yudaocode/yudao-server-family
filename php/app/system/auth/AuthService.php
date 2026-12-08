@@ -6,8 +6,12 @@ namespace app\system\auth;
 
 use app\framework\captcha\CaptchaEngine;
 use app\framework\config\YudaoConfig;
+use app\framework\datapermission\DataPermissionScope;
+use app\framework\db\Transactions;
 use app\framework\exception\GlobalErrorCode;
 use app\framework\exception\ServiceException;
+use app\framework\operatelog\OperateLogRecord;
+use app\framework\operatelog\OperateLogRequest;
 use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
 use app\system\Enums;
@@ -18,9 +22,12 @@ use app\system\oauth2\OAuth2TokenService;
 use app\system\permission\MenuDO;
 use app\system\permission\PermissionService;
 use app\system\permission\RoleDO;
+use app\system\sms\SmsCodeService;
 use app\system\user\AdminUserDO;
+use app\system\user\AdminUserManageService;
 use app\system\user\AdminUserService;
 use Psr\Log\LoggerInterface;
+use think\db\ConnectionInterface;
 
 /**
  * 管理端认证（Java AdminAuthServiceImpl、AuthController#getPermissionInfo）。
@@ -37,6 +44,9 @@ final class AuthService
         private readonly CaptchaEngine $captcha,
         private readonly YudaoConfig $config,
         private readonly LoggerInterface $logger,
+        private readonly SmsCodeService $smsCodes,
+        private readonly AdminUserManageService $userManage,
+        private readonly ConnectionInterface $conn,
     ) {}
 
     /**
@@ -54,6 +64,65 @@ final class AuthService
         }
 
         return $this->createTokenAfterLoginSuccess($scope, $client, $user, $req->username, Enums::LOGIN_LOG_TYPE_USERNAME);
+    }
+
+    /**
+     * AdminAuthServiceImpl#sendSmsCode：找回密码场景先做图形验证码校验（关闭验证码时跳过），再校验手机号对应的用户存在，
+     * 然后发送验证码。
+     */
+    public function sendSmsCode(TenantScope $scope, LoginClient $client, AuthSmsSendReqVO $req): void
+    {
+        if ($req->scene === Enums::SMS_SCENE_ADMIN_RESET_PASSWORD && $this->config->captchaEnable) {
+            if ($req->captchaVerification === null || $req->captchaVerification === '') {
+                throw ServiceException::invalidParam('验证码不能为空');
+            }
+            $message = $this->captcha->verification($req->captchaVerification);
+            if ($message !== null) {
+                throw ServiceException::of(ErrorCode::authRegisterCaptchaCodeError(), $message);
+            }
+        }
+        if ($this->users->getUserByMobile($scope, $req->mobile) === null) {
+            throw ServiceException::of(ErrorCode::authMobileNotExists());
+        }
+        $this->smsCodes->sendSmsCode($scope, $client->operator, $req->mobile, $req->scene, $client->ip);
+    }
+
+    /**
+     * AdminAuthServiceImpl#smsLogin：使用验证码（不在事务里）→ 按手机号取用户（不存在报 1_002_003_003）→ 记录登录日志
+     * （类型 103，账号为手机号）并创建令牌。
+     *
+     * @return array<string, mixed>
+     */
+    public function smsLogin(TenantScope $scope, LoginClient $client, AuthSmsLoginReqVO $req): array
+    {
+        $this->smsCodes->useSmsCode(null, $scope, $client->operator, $req->mobile, $req->code, Enums::SMS_SCENE_ADMIN_LOGIN, $client->ip);
+        $user = $this->users->getUserByMobile($scope, $req->mobile);
+        if ($user === null) {
+            throw ServiceException::of(ErrorCode::userNotExists());
+        }
+
+        return $this->createTokenAfterLoginSuccess($scope, $client, $user, $req->mobile, Enums::LOGIN_LOG_TYPE_MOBILE);
+    }
+
+    /**
+     * AdminAuthServiceImpl#resetPassword（@Transactional）：按手机号取用户（不存在报 1_002_003_010）→ 使用验证码 → 更新
+     * 密码，三步在同一事务、同一连接上；改密码失败时验证码不被消费。已有的令牌不吊销（同 Java）。请求带有效令牌时提交后写
+     * 「重置用户密码」操作日志，匿名时不写。
+     */
+    public function resetPassword(TenantScope $scope, LoginClient $client, OperateLogRequest $op, AuthResetPasswordReqVO $req): void
+    {
+        /** @var ?OperateLogRecord $record */
+        $record = Transactions::run($this->conn, function (ConnectionInterface $conn) use ($scope, $client, $op, $req): ?OperateLogRecord {
+            $user = $this->users->getUserByMobile($scope, $req->mobile, $conn);
+            if ($user === null) {
+                throw ServiceException::of(ErrorCode::userMobileNotExists());
+            }
+            $this->smsCodes->useSmsCode($conn, $scope, $client->operator, $req->mobile, $req->code, Enums::SMS_SCENE_ADMIN_RESET_PASSWORD, $client->ip);
+
+            // 免登录接口没有登录用户，数据权限规则不生效
+            return $this->userManage->updateUserPasswordIn($conn, $op->operator(), $scope, DataPermissionScope::ignore('找回密码'), $user->id, $req->password);
+        });
+        $this->userManage->dispatchLog($scope, $op, $record);
     }
 
     /**

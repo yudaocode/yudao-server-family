@@ -26,6 +26,16 @@ final class ErrorCode
         return new Code(1_002_000_004, '验证码不正确，原因：{}');
     }
 
+    public static function authMobileNotExists(): Code
+    {
+        return new Code(1_002_000_007, '手机号不存在');
+    }
+
+    public static function authRegisterCaptchaCodeError(): Code
+    {
+        return new Code(1_002_000_008, '验证码不正确，原因：{}');
+    }
+
     public static function menuNameDuplicate(): Code
     {
         return new Code(1_002_001_000, '已经存在该名字的菜单');
@@ -124,6 +134,11 @@ final class ErrorCode
     public static function userCountMax(): Code
     {
         return new Code(1_002_003_008, '创建用户失败，原因：超过租户最大租户配额({})！');
+    }
+
+    public static function userMobileNotExists(): Code
+    {
+        return new Code(1_002_003_010, '该手机号尚未注册');
     }
 
     public static function userAdminNotAllowDisable(): Code
@@ -319,5 +334,105 @@ final class ErrorCode
     public static function oauth2ClientDisable(): Code
     {
         return new Code(1_002_020_002, 'OAuth2 客户端已禁用');
+    }
+
+    public static function smsChannelNotExists(): Code
+    {
+        return new Code(1_002_011_000, '短信渠道不存在');
+    }
+
+    public static function smsChannelDisable(): Code
+    {
+        return new Code(1_002_011_001, '短信渠道不处于开启状态，不允许选择');
+    }
+
+    public static function smsChannelHasChildren(): Code
+    {
+        return new Code(1_002_011_002, '无法删除，该短信渠道还有短信模板');
+    }
+
+    public static function smsTemplateNotExists(): Code
+    {
+        return new Code(1_002_012_000, '短信模板不存在');
+    }
+
+    public static function smsTemplateCodeDuplicate(): Code
+    {
+        return new Code(1_002_012_001, '已经存在编码为【{}】的短信模板');
+    }
+
+    public static function smsTemplateApiError(): Code
+    {
+        return new Code(1_002_012_002, '短信 API 模板调用失败，原因是：{}');
+    }
+
+    public static function smsTemplateApiAuditChecking(): Code
+    {
+        return new Code(1_002_012_003, '短信 API 模版无法使用，原因：审批中');
+    }
+
+    public static function smsTemplateApiAuditFail(): Code
+    {
+        return new Code(1_002_012_004, '短信 API 模版无法使用，原因：审批不通过，{}');
+    }
+
+    public static function smsTemplateApiNotFound(): Code
+    {
+        return new Code(1_002_012_005, '短信 API 模版无法使用，原因：模版不存在');
+    }
+
+    public static function smsSendMobileNotExists(): Code
+    {
+        return new Code(1_002_013_000, '手机号不存在');
+    }
+
+    public static function smsSendMobileTemplateParamMiss(): Code
+    {
+        return new Code(1_002_013_001, '模板参数({})缺失');
+    }
+
+    public static function smsSendTemplateNotExists(): Code
+    {
+        return new Code(1_002_013_002, '短信模板不存在');
+    }
+
+    public static function smsCodeNotFound(): Code
+    {
+        return new Code(1_002_014_000, '验证码不存在');
+    }
+
+    public static function smsCodeExpired(): Code
+    {
+        return new Code(1_002_014_001, '验证码已过期');
+    }
+
+    public static function smsCodeUsed(): Code
+    {
+        return new Code(1_002_014_002, '验证码已使用');
+    }
+
+    public static function smsCodeExceedSendMaximumQuantityPerDay(): Code
+    {
+        return new Code(1_002_014_004, '超过每日短信发送数量');
+    }
+
+    public static function smsCodeSendTooFast(): Code
+    {
+        return new Code(1_002_014_005, '短信发送过于频繁');
+    }
+
+    public static function smsCodeExceedValidateMaximumQuantity(): Code
+    {
+        return new Code(1_002_014_006, '验证码错误次数过多，请重新获取');
+    }
+
+    public static function smsCodeExceedSendMaximumQuantityPerIpDay(): Code
+    {
+        return new Code(1_002_014_007, '超过当前 IP 每日短信发送数量');
+    }
+
+    public static function smsCodeExceedSendMaximumQuantityPerIpHour(): Code
+    {
+        return new Code(1_002_014_008, '超过当前 IP 每小时短信发送数量');
     }
 }

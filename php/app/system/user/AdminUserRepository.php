@@ -43,6 +43,16 @@ final class AdminUserRepository
         return $this->rows($this->query($conn, $scope)->where('username', '=', $username)->order('id')->limit(2));
     }
 
+    /**
+     * AdminUserMapper#selectByMobile（selectOne）：最多取两行，由 Service 判断多行。
+     *
+     * @return list<AdminUserDO>
+     */
+    public function selectByMobile(ConnectionInterface $conn, TenantScope $scope, string $mobile): array
+    {
+        return $this->rows($this->query($conn, $scope)->where('mobile', '=', $mobile)->order('id')->limit(2));
+    }
+
     public function selectById(ConnectionInterface $conn, TenantScope $scope, int $id): ?AdminUserDO
     {
         return $this->rows($this->query($conn, $scope)->where('id', '=', $id)->limit(1))[0] ?? null;
