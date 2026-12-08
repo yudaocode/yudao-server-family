@@ -8,6 +8,7 @@ using Yudao.Module.System.Enums;
 using Yudao.Module.System.Logger;
 using Yudao.Module.System.OAuth2;
 using Yudao.Module.System.Permission;
+using Yudao.Module.System.Social;
 using Yudao.Module.System.User;
 
 namespace Yudao.Module.System.Auth;
@@ -22,8 +23,17 @@ public sealed record AuthClient(string Ip, string UserAgent, long? OperatorId);
 /// </summary>
 public interface IAuthService
 {
-    /// <summary>AdminAuthServiceImpl#login：验证码 → 账号密码 → 状态 → 记录日志并创建令牌。</summary>
+    /// <summary>AdminAuthServiceImpl#login：验证码 → 账号密码 → 状态 →（带社交参数时）绑定社交用户 → 记录日志并创建令牌。</summary>
     Task<AuthLoginRespVO> LoginAsync(TenantScope scope, AuthClient client, AuthLoginReqVO req);
+
+    /// <summary>社交授权的跳转地址（SocialClientService#getAuthorizeUrl，管理员类型的社交客户端）。</summary>
+    Task<string> GetSocialAuthorizeUrlAsync(TenantScope scope, int socialType, string redirectUri);
+
+    /// <summary>
+    /// AdminAuthServiceImpl#socialLogin：授权码换取社交用户 → 绑定的管理员（没有绑定报 1_002_000_005）→ 用户存在 → 状态 → 记录登录日志
+    /// （101，账号为用户名）并创建令牌。
+    /// </summary>
+    Task<AuthLoginRespVO> SocialLoginAsync(TenantScope scope, AuthClient client, AuthSocialLoginReqVO req);
 
     /// <summary>AdminAuthServiceImpl#refreshToken。</summary>
     Task<AuthLoginRespVO> RefreshTokenAsync(TenantScope scope, AuthClient client, string refreshToken);
@@ -52,6 +62,7 @@ internal sealed partial class AuthService(
     LoginLogService loginLogs,
     PermissionService permissions,
     CaptchaEngine captcha,
+    SocialService social,
     CaptchaOptions captchaOptions,
     ILogger<AuthService> logger) : IAuthService
 {
@@ -60,12 +71,25 @@ internal sealed partial class AuthService(
         var username = req.Username ?? "";
         await ValidateCaptchaAsync(scope, client, req.CaptchaVerification, username).ConfigureAwait(false);
         var user = await AuthenticateAsync(scope, client, username, req.Password ?? "").ConfigureAwait(false);
-        if (req.SocialType is not null)
+        if (req.SocialType is { } socialType)
         {
-            // 登录时绑定社交用户：社交登录不在本阶段范围（见「与 Java 的差异」）
-            throw ServiceException.Of(GlobalErrorCodes.NotImplemented);
+            // 密码通过后绑定社交用户；可取用同一 code、state 的社交登录留下的接续记录（dotnet/AGENTS.md「社交登录的差异」）
+            await social.BindSocialUserAsync(scope, client.OperatorId, user.Id, SecurityConstants.UserTypeAdmin, socialType, req.SocialCode!,
+                req.SocialState!, SocialBindPurpose.Login).ConfigureAwait(false);
         }
         return await CreateTokenAfterLoginSuccessAsync(scope, client, user, username, SystemEnums.LoginLogTypeUsername).ConfigureAwait(false);
+    }
+
+    public Task<string> GetSocialAuthorizeUrlAsync(TenantScope scope, int socialType, string redirectUri) =>
+        social.GetAuthorizeUrlAsync(scope, socialType, SecurityConstants.UserTypeAdmin, redirectUri);
+
+    public async Task<AuthLoginRespVO> SocialLoginAsync(TenantScope scope, AuthClient client, AuthSocialLoginReqVO req)
+    {
+        var userId = await social.GetSocialUserByCodeAsync(scope, SecurityConstants.UserTypeAdmin, req.Type!.Value, req.Code!, req.State!)
+            .ConfigureAwait(false) ?? throw ServiceException.Of(ErrorCodeConstants.AuthThirdLoginNotBind);
+        var user = await users.GetUserAsync(null, scope, userId).ConfigureAwait(false)
+            ?? throw ServiceException.Of(ErrorCodeConstants.UserNotExists);
+        return await CreateTokenAfterLoginSuccessAsync(scope, client, user, user.Username, SystemEnums.LoginLogTypeSocial).ConfigureAwait(false);
     }
 
     public async Task<AuthLoginRespVO> RefreshTokenAsync(TenantScope scope, AuthClient client, string refreshToken)

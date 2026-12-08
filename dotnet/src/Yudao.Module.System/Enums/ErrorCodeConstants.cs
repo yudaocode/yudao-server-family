@@ -11,6 +11,7 @@ public static class ErrorCodeConstants
     public static readonly ErrorCode AuthLoginBadCredentials = new(1_002_000_000, "登录失败，账号密码不正确");
     public static readonly ErrorCode AuthLoginUserDisabled = new(1_002_000_001, "登录失败，账号被禁用");
     public static readonly ErrorCode AuthLoginCaptchaCodeError = new(1_002_000_004, "验证码不正确，原因：{}");
+    public static readonly ErrorCode AuthThirdLoginNotBind = new(1_002_000_005, "未绑定账号，需要进行绑定");
 
     // ========== 菜单模块 1-002-001-000 ==========
     public static readonly ErrorCode MenuNameDuplicate = new(1_002_001_000, "已经存在该名字的菜单");
@@ -85,6 +86,12 @@ public static class ErrorCodeConstants
     public static readonly ErrorCode TenantPackageDisable = new(1_002_016_002, "名字为【{}】的租户套餐已被禁用");
     public static readonly ErrorCode TenantPackageNameDuplicate = new(1_002_016_003, "已经存在该名字的租户套餐");
 
+    // ========== 社交用户 1-002-018-000 ==========
+    public static readonly ErrorCode SocialUserAuthFailure = new(1_002_018_000, "社交授权失败，原因是：{}");
+    public static readonly ErrorCode SocialUserNotFound = new(1_002_018_001, "社交授权失败，找不到对应的用户");
+    public static readonly ErrorCode SocialClientNotExists = new(1_002_018_210, "社交客户端不存在");
+    public static readonly ErrorCode SocialClientUnique = new(1_002_018_211, "社交客户端已存在配置");
+
     // ========== OAuth2 客户端 1-002-020-000 ==========
     public static readonly ErrorCode OAuth2ClientNotExists = new(1_002_020_000, "OAuth2 客户端不存在");
     public static readonly ErrorCode OAuth2ClientExists = new(1_002_020_001, "OAuth2 客户端编号已存在");
@@ -120,6 +127,7 @@ public static class SystemEnums
     public const long DeptParentIdRoot = 0;
 
     public const long LoginLogTypeUsername = 100;
+    public const long LoginLogTypeSocial = 101;
     public const long LoginLogTypeMobile = 103;
     public const long LoginLogTypeLogout = 200;
     /// <summary>LoginLogTypeEnum.LOGOUT_DELETE：管理端强制退出（删除令牌）。</summary>

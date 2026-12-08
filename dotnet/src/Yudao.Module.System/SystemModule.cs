@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Yudao.Framework.OperateLog;
 using Yudao.Framework.Security;
@@ -13,8 +14,11 @@ using Yudao.Module.System.Notify;
 using Yudao.Module.System.OAuth2;
 using Yudao.Module.System.Permission;
 using Yudao.Module.System.Security;
+using Yudao.Module.System.Social;
+using Yudao.Module.System.Social.Provider;
 using Yudao.Module.System.Tenant;
 using Yudao.Module.System.User;
+using StackExchange.Redis;
 
 namespace Yudao.Module.System;
 
@@ -64,11 +68,18 @@ public static class SystemModule
         ["system_notify_message"] = ["id", "user_id", "user_type", "template_id", "template_code", "template_type", "template_nickname",
             "template_content", "template_params", "read_status", "read_time", "creator", "create_time", "updater", "update_time", "deleted",
             "tenant_id"],
+        ["system_social_client"] = ["id", "name", "social_type", "user_type", "client_id", "client_secret", "agent_id", "public_key", "status",
+            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_social_user"] = ["id", "type", "openid", "token", "raw_token_info", "nickname", "avatar", "raw_user_info", "code", "state",
+            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_social_user_bind"] = ["id", "user_id", "user_type", "social_type", "social_user_id",
+            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
     };
 
-    public static IServiceCollection AddSystemModule(this IServiceCollection services, CaptchaOptions captchaOptions)
+    public static IServiceCollection AddSystemModule(this IServiceCollection services, CaptchaOptions captchaOptions, SocialOptions socialOptions)
     {
         services.AddSingleton(captchaOptions);
+        services.AddSingleton(socialOptions);
         services.AddSingleton(provider => provider.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions);
         services.AddSingleton<TenantRepository>();
         services.AddSingleton<TenantService>();
@@ -110,6 +121,12 @@ public static class SystemModule
         services.AddSingleton<OAuth2TokenRepository>();
         services.AddSingleton<OAuth2TokenService>();
         services.AddSingleton<IOAuth2TokenService>(provider => provider.GetRequiredService<OAuth2TokenService>());
+        services.AddSingleton(provider => new SocialPlatformClient(null, socialOptions.ApiBaseOverride,
+            new RedisSocialStateStore(provider.GetRequiredService<IConnectionMultiplexer>()),
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger<SocialPlatformClient>()));
+        services.AddSingleton<SocialService>();
+        services.AddSingleton<ISocialClientService>(provider => provider.GetRequiredService<SocialService>());
+        services.AddSingleton<ISocialUserService>(provider => provider.GetRequiredService<SocialService>());
         services.AddSingleton<IAuthService, AuthService>();
         services.AddSingleton<ISecurityBackend, SystemSecurityBackend>();
         services.AddSingleton<NoticeRepository>();

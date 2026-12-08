@@ -11,7 +11,8 @@ usage() {
      dotnet/src/Yudao.Server，产物放在本轮日志目录；传 --server-dll 时直接使用该文件、不发布；
   2. 在指定的 Docker context 新建专用的 MySQL 与 Redis 容器（dotnet/scripts/testdb.sh），只绑定 127.0.0.1 的
      随机端口，库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql（只读挂载）初始化；
-  3. 用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）在同一份库与 Redis
+  3. 启动社交平台替身（social_fake.py，只绑 127.0.0.1 随机端口）；用白名单环境（env -i，只传 PATH、HOME、LANG、
+     本脚本构造的连接串、指向替身的 YUDAO_SOCIAL_API_BASE_OVERRIDE 和 --server-env）在同一份库与 Redis
      上启动三个服务实例，验证码类型分别为 blockPuzzle（主实例）、clickWord、pictureWord；均监听
      127.0.0.1:0，脚本从服务日志的「开始监听」一行读出实际地址；不读取、不传递调用方的 YUDAO_* 变量；
   4. 用 Python 标准库运行 e2e/dotnet/test_*.py，只通过 HTTP 访问服务，测试数据由用例现场写入；
@@ -34,7 +35,7 @@ usage() {
   （dotnet/scripts/install-sdk.sh），发布时使用 dotnet/.nuget 的包缓存。
 超时：数据库初始化 240 秒，服务启动 60 秒，超时即失败。
 日志：e2e/dotnet/target/runs/<run-id>/（publish.log、server-block-puzzle.log、server-click-word.log、
-  server-picture-word.log、unittest.log 与两个容器的日志）。
+  server-picture-word.log、social-fake.log、unittest.log 与两个容器的日志）。
 EOF
 }
 
@@ -61,7 +62,7 @@ while [[ $# -gt 0 ]]; do
       case "$entry" in
         *$'\n'*|*$'\r'*)
           echo "--server-env 的值不能含换行：${entry%%=*}" >&2; exit 2 ;;
-        YUDAO_DATABASE_URL=*|YUDAO_REDIS_URL=*|YUDAO_SERVER_ADDR=*|YUDAO_CAPTCHA_TYPE=*|YUDAO_IT_*|YUDAO_TEST_*)
+        YUDAO_DATABASE_URL=*|YUDAO_REDIS_URL=*|YUDAO_SERVER_ADDR=*|YUDAO_CAPTCHA_TYPE=*|YUDAO_SOCIAL_API_BASE_OVERRIDE=*|YUDAO_IT_*|YUDAO_TEST_*)
           echo "--server-env 不允许覆盖：${entry%%=*}" >&2; exit 2 ;;
         YUDAO_LOG_LEVEL=*)
           echo "--server-env 不接受 YUDAO_LOG_LEVEL，请用 --log-level" >&2; exit 2 ;;
@@ -168,6 +169,18 @@ fi
 
 testdb_start "$RUN_DIR" dotnet-e2e || fail "专用 MySQL、Redis 没有就绪"
 
+# 社交平台替身（只绑 127.0.0.1 随机端口）：服务经 YUDAO_SOCIAL_API_BASE_OVERRIDE 把平台请求改发到这里，不访问真实平台
+SOCIAL_FAKE_PORT_FILE="$RUN_DIR/social-fake.port"
+python3 -I -B "$E2E_DIR/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
+SERVER_PIDS+=("$!")
+deadline=$((SECONDS + 10))
+until [[ -s "$SOCIAL_FAKE_PORT_FILE" ]]; do
+  (( SECONDS < deadline )) || fail "社交平台替身在 10 秒内没有就绪"
+  sleep 0.2
+done
+SOCIAL_FAKE_URL="http://127.0.0.1:$(cat "$SOCIAL_FAKE_PORT_FILE")"
+log "社交平台替身 $SOCIAL_FAKE_URL"
+
 # 白名单环境：调用方的其它变量（YUDAO_*、代理等）不传给服务。
 # 用法：start_server <验证码类型> <日志文件>；设置 STARTED_PID
 start_server() {
@@ -177,6 +190,7 @@ start_server() {
     YUDAO_REDIS_URL="$TESTDB_REDIS_URL" \
     YUDAO_SERVER_ADDR="127.0.0.1:0" \
     YUDAO_LOG_LEVEL="$SERVER_LOG_LEVEL" \
+    YUDAO_SOCIAL_API_BASE_OVERRIDE="$SOCIAL_FAKE_URL" \
     "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}" \
     YUDAO_CAPTCHA_TYPE="$1" \
     "$DOTNET_DIR/scripts/dotnet.sh" "$SERVER_DLL" </dev/null >"$2" 2>&1 &
@@ -239,6 +253,7 @@ set +e
     E2E_REDIS_CONTAINER="$TESTDB_REDIS_CONTAINER_ID" \
     E2E_REDIS_PASSWORD="$TESTDB_REDIS_PASSWORD" \
     E2E_SERVER_ENV="$SERVER_ENV_LINES" \
+    E2E_SOCIAL_FAKE_URL="$SOCIAL_FAKE_URL" \
     python3 -I -B -m unittest discover -s "$E2E_DIR" -p 'test_*.py' -v
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
 TEST_STATUS=${PIPESTATUS[0]}

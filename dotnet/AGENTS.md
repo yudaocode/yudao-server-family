@@ -5,7 +5,7 @@
 ## 1. 现状
 
 - 2026-12-06 按用户指令开工，已有 MySQL 登录纵切：登录前租户接口（get-id-by-name、simple-list、get-by-website）、账号密码登录、权限信息与菜单、刷新、登出、三种验证码（获取、校验、登录二次校验）、跨域、认证与租户拒绝、参数校验响应。解决方案 `Yudao.sln` 有 Server、Framework、Module.System、Module.Infra 与两个测试项目。
-- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）、站内信模板、发送与「我的站内信」（`Module.System/Notify`，模板参数用 `Framework/Web/Json/JavaJsonValue`）、Redis 监控（`Module.Infra/Redis`，INFO 按 `Framework/Common/JavaProperties` 的 Properties#load 与 ConcurrentHashMap 遍历顺序输出，单测与 Go 同一份 JDK 17 探针逐条一致；StackExchange.Redis 把 INFO 算作管理命令，监控经 `Framework/Redis/RedisAdminConnection` 另建一条开启 `AllowAdmin` 的连接，共用连接不开管理模式；它默认走 RESP3，INFO 回的 verbatim string 转字符串带 `txt:` 前缀，解析前去掉），P2 的地区与 IP（第 9 节）、数据源配置（`Module.Infra/DataSource`，密码按 `Framework/Db/FieldEncryptor` 的 hutool AES 加密存储，连接校验见第 9 节）、OAuth2 管理（`Module.System/OAuth2`：客户端增删改查，列表列按 `Dal/JacksonStringList` 读写；访问令牌分页与强制退出，删除照 Java 走登出、登录日志 LOGOUT_DELETE 202、不更新最后登录信息）、代码生成（`Module.Infra/Codegen`，表结构读取、表定义管理、预览与下载，Scriban 模板生成 C#、菜单 SQL 与 Vue3 Element Plus，见第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
+- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）、站内信模板、发送与「我的站内信」（`Module.System/Notify`，模板参数用 `Framework/Web/Json/JavaJsonValue`）、Redis 监控（`Module.Infra/Redis`，INFO 按 `Framework/Common/JavaProperties` 的 Properties#load 与 ConcurrentHashMap 遍历顺序输出，单测与 Go 同一份 JDK 17 探针逐条一致；StackExchange.Redis 把 INFO 算作管理命令，监控经 `Framework/Redis/RedisAdminConnection` 另建一条开启 `AllowAdmin` 的连接，共用连接不开管理模式；它默认走 RESP3，INFO 回的 verbatim string 转字符串带 `txt:` 前缀，解析前去掉），P2 的地区与 IP（第 9 节）、数据源配置（`Module.Infra/DataSource`，密码按 `Framework/Db/FieldEncryptor` 的 hutool AES 加密存储，连接校验见第 9 节）、OAuth2 管理（`Module.System/OAuth2`：客户端增删改查，列表列按 `Dal/JacksonStringList` 读写；访问令牌分页与强制退出，删除照 Java 走登出、登录日志 LOGOUT_DELETE 202、不更新最后登录信息）、代码生成（`Module.Infra/Codegen`，表结构读取、表定义管理、预览与下载，Scriban 模板生成 C#、菜单 SQL 与 Vue3 Element Plus，见第 9 节）、社交登录（`Module.System/Social`：社交客户端与社交用户管理、授权跳转、社交快捷登录、账号密码登录时绑定、个人中心绑定与解绑，平台请求只经 E2E 的本机钉钉替身验证，见第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 .NET 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块。目录按「分层」一项确认的宿主加模块类库，即路线 1。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 开工条件：按需立项。有明确的使用方之后再开工，并且仓库根 `e2e/` 的共用用例至少覆盖登录、菜单、角色数据权限和租户隔离。在此之前不建解决方案和源码。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：单进程、单实例。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -145,6 +145,12 @@ dotnet/
   - 模板（`Codegen/Templates/*.tpl`，嵌入资源）统一用 `<% %>` 分隔，加载时转成 Scriban：文字放进 `{%{ }%}` 原样块（紧挨块边界的 `-`、`~` 改成字符串表达式，否则被当作空白控制符），`<%x%>` 换成 `{{x}}`；只含控制语句的行（`if`、`else`、`end`、`for`、赋值、`#` 注释等）去掉行首尾空白与换行，模拟 Velocity 的指令行。渲染开 `StrictVariables`，成员名不改写（`MemberRenamer = m => m.Name`）。`sql.tpl`、`vue3-*.tpl` 由 Go 模板转换，与 Java 9be291b8 的 `codegen/sql/sql.vm`、`codegen/vue3/**` 连同 `prettyCode` 逐字节一致（单测 `Codegen/CodegenTests` 的 56 组夹具对照 Java 实跑 SHA-256，与 Go 同一份 testdata）。
   - 生成的 C# 文件：`dotnet/src/Yudao.Module.{模块}/{业务}/{类名}DO.cs`、`Dtos.cs`、`Service.cs`、`Controller.cs`、`ErrorCodes.cs`，对应 Java 的 DO、VO、Mapper 与 Service、Controller、错误码，用本仓库的 `TenantQueries`、`PageQueries`、`RequestParam`、`PreAuthorize`，按租户读写，删除写删除人；错误码编号留 TODO，服务注册与 RequiredColumns 由使用者按注释接入。文件顺序：C# 五个文件、`sql/sql.sql`、`index.vue`、表单、API。`scripts/codegen-check.sh` 把 56 组夹具生成的全部 C# 放进只引用 Yudao.Framework 的独立项目，按本仓库的分析器与格式规则构建、格式检查（命名空间加 `.Cnn` 后缀）。
   - 下载按预览的同一组文件打 ZIP（DEFLATE，不含目录项），文件名 `codegen.zip`，经 `FileAttachments.WriteAsync` 写出。
+- **社交登录**（P2，`Module.System/Social`，规则照 Go `internal/system/social` 与 Go 第 9 节「社交登录」）：
+  - 社交客户端照 `SocialClientController`：按租户；同租户、平台、用户类型唯一（库里多行时取编号最小的一行）；企业微信要 agentId、支付宝小程序要 publicKey；与 Java 一样返回密钥。小程序订阅消息（`send-subscribe-message`）不在首版。
+  - 授权：`/admin-api/system/auth/social-auth-redirect`（免登录）只用本租户管理员类型、已启用的社交客户端，state 为 `Guid.ToString("N")`，存 Redis `social_auth_state:{state}` 24 小时，值为「租户:用户类型:平台:社交客户端编号」；`social-login`（免登录）比较一致才原子删除 state（Lua），向平台换码取用户并保存社交用户（按 type + openid 取编号最小的一行更新，否则插入），已绑定时签发令牌并记 101 登录日志，未绑定报 1_002_000_005，同时写 10 分钟的接续记录（`social_auth_continuation:{租户}:{用户类型}:{平台}:{sha256(code\nstate)}`，值为社交用户编号与客户端凭据指纹）。
+  - 绑定：账号密码登录带社交参数时，密码与状态通过后先 `GETDEL` 同一 code、state 的接续记录（凭据指纹不一致报授权失败），没有时再向平台换码；个人中心 `/system/social-user/bind` 只换码。平台请求在事务外，事务里锁定用户（本租户、未删除、未停用），删除该社交用户已有的绑定与该用户在同一平台的绑定后插入新绑定。`unbind` 照 Java 删本人在该平台的全部绑定；绑定、解绑、绑定列表按登录用户自己的租户（不随 visit-tenant-id 切换）。
+  - 平台请求层 `Social/Provider`：移植 JustAuth 1.16.7 的授权地址（钉钉新版、企业微信扫码、微信开放平台、公众号、Gitee、QQ、微博）与钉钉新版、企业微信、公众号、小程序的换码取用户，不引入第三方 SDK，用 `HttpClient`（`SocketsHttpHandler`：不跟随重定向、不走代理，连接 10 秒、整体 30 秒，响应体上限 8 MiB）。错误、日志、凭据字段过滤与 Go 相同：平台错误只给本地文案与合法的平台错误码，网络错误日志只记固定分类，`raw_token_info`、`raw_user_info` 去掉凭据字段、键按字典序、超过 1024 个字符换成 `{"truncated":true}`。授权地址与 Go 同一份 JustAuth 实跑探针（`tests/Yudao.UnitTests/Social/testdata/authorize-probe.txt`）逐条一致，换码用内存 `HttpMessageHandler` 与本机回环端口的单测验证，没有连过真实平台。
+  - 测试开关 `YUDAO_SOCIAL_API_BASE_OVERRIDE`（默认空）：平台请求改发到 `http://127.0.0.1:端口`（只接受这个形式，Host 头保留平台域名，启动时打一条 WARN）。E2E 的 `run.sh` 先启动本机替身 `e2e/dotnet/social_fake.py`（与 Go 同一份，只实现钉钉新版的换码与取用户，只绑 127.0.0.1 随机端口），再把地址传给服务并以 `E2E_SOCIAL_FAKE_URL` 传给用例。
 
 ## 10. 测试
 
@@ -171,7 +177,7 @@ scripts/integration-test.sh                                # 真库集成：新�
 
 - 测试运行器是 Microsoft.Testing.Platform（`global.json` 的 `test.runner`），所以 `dotnet test` 用 `--project` 指定项目。不在解决方案根直接跑 `dotnet test`，它会连带运行集成测试项目。
 - 集成测试只读 `YUDAO_IT_DATABASE_URL`、`YUDAO_IT_REDIS_URL`，缺少时失败，不回落到其它库；`scripts/integration-test.sh` 用 `scripts/testdb.sh` 新建随机端口、随机凭据的容器并在结束时删除，日志在 `artifacts/integration/<时间>-<随机后缀>/`（每轮唯一，可用 `YUDAO_IT_RUN_DIR` 指定）。集成测试类共用同一个库和种子账号，按程序集串行运行（`ServerFixture.cs` 的 `CollectionBehavior`）。
-- `e2e/dotnet/run.sh --help` 列出选项；`--server-env YUDAO_CAPTCHA_ENABLE=false` 时用例按关闭验证码断言。`test_infra_sse.py` 按服务是否开启 SSE 只跑对应的一组：默认跑关闭组，`--server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEARTBEAT_INTERVAL=1s` 跑开启组与心跳用例；改动推送时两轮都跑。
+- `e2e/dotnet/run.sh --help` 列出选项；每轮另起本机社交平台替身，服务经 `YUDAO_SOCIAL_API_BASE_OVERRIDE` 访问它（第 9 节「社交登录」），`--server-env` 不能覆盖这个变量；`--server-env YUDAO_CAPTCHA_ENABLE=false` 时用例按关闭验证码断言。`test_infra_sse.py` 按服务是否开启 SSE 只跑对应的一组：默认跑关闭组，`--server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEARTBEAT_INTERVAL=1s` 跑开启组与心跳用例；改动推送时两轮都跑。
 
 ## 12. 首版范围与待定事项
 
@@ -190,9 +196,8 @@ scripts/integration-test.sh                                # 真库集成：新�
 
 ## 13. 与 Java 的差异
 
-登录纵切已有的差异（第一条由 `e2e/dotnet/test_auth_login.py` 实跑覆盖，其余三条只按源码核对，没有实跑用例）：
+登录纵切已有的差异（各条注明了覆盖的测试，没有注明的只按源码核对；登录时绑定社交账号见下面「社交登录的差异」）：
 
-- `POST /admin-api/system/auth/login` 带社交参数时，账号密码通过后返回 `code` 501「功能未实现/未开启」，不签发令牌。社交登录在 P2，Java 会绑定社交用户。
 - JSON 请求体上限 32 MiB，超出返回 400「请求体过大，请调整后重试」（家族统一）；Java 没有同值的限制。
 - 请求体的集合字段含 `null` 成员时按系统异常（500）拒绝，Java 会保存 `null` 成员。`List<Long>` 一类的成员是 `""` 时 Jackson 同样得到 `null` 成员，.NET 也按这条拒绝。例外是 Java 对 `null` 成员有确定结果、不会存进库的字段，DTO 把元素声明为 `long?` 保留 `null` 成员、由接口照 Java 处理：`assign-role-menu` 的 `menuIds` 按租户菜单过滤时去掉 `null`，`assign-user-role` 的 `roleIds` 含 `null` 时整体按系统异常且不写库（Java 插入 `role_id` 为 NULL 失败后回滚）。`assign-role-data-scope` 的 `dataScopeDeptIds` 含 `null` 仍按系统异常拒绝（Java 会把 `null` 存进 JSON 列），但先照 Java 校验角色：角色不存在报 1002002000、内置角色报 1002002003，之后才拒绝 `null` 成员，不写库（`ReviewRegressionHttpTests.RoleDataScopeValidatesRoleBeforeNullMembers` 覆盖）。
 - 请求体的 `LocalDateTime` 字段（如租户 `expireTime`）照 yudao `TimestampLocalDateTimeDeserializer`：空白为 `null`，`-?\d+` 按配置时区的毫秒时间戳，含 `T` 按 ISO_DATE_TIME（带偏移时换算到配置时区）。其余文本只认 Hutool `DateUtil.parse` 的常用格式子集（与 Go 相同）：`yyyy-MM-dd HH:mm:ss`、`yyyy-MM-dd HH:mm`、`yyyy-MM-dd`、`yyyy/MM/dd HH:mm:ss`、`yyyy/MM/dd`；Hutool 能解析的其它写法（如带毫秒、中文日期）这里按系统异常。ISO 年份只认 4 位、不认 `[区域]` 后缀；小数秒截到 100 纳秒；超出 .NET 年份 1～9999 的时间戳按系统异常（Java 能解析，写库时同样失败）。单测 `JavaJsonBodyDateTimeTests` 覆盖。
@@ -272,6 +277,16 @@ OAuth2 管理的差异（`e2e/dotnet/test_system_oauth2.py` 实跑覆盖，与 G
 - 预览与下载只支持前端 Vue3 Element Plus（20）与模板 ONE（1）、SUB（15）；其它前端、树表、主表（ERP、内嵌）返回 501，在表、字段、子表、关联字段、数据源与主子表命名的校验之后。后端生成 C# 而不是 Java，Java 的 `yudao.codegen` 配置固定为批量删除开、导入与单元测试关、VO 类型 10，不生成导出 Excel。
 - 生成的 C# 类型：Long 为 `long?`，Integer、Short、Byte 为 `int?`，Boolean 为 `bool?`，日期时间为 `DateTime?`，BigDecimal、Double、Float 为 `decimal?`（保存请求里是字符串、按不变区域解析，因为 `JavaJsonBody` 不读小数），集合为 JSON 列的 `List<T>?`；主键固定 `long`。非日期字段的 BETWEEN 按相等。字段名不是 ASCII 字母数字、或与 DO、VO 的固定成员重名时，该字段不进 C# 文件（SQL 与 Vue 照常）。
 - 预览的 SQL、Vue、TS 与 Java 逐字节一致，ZIP 的压缩字节、时间戳与 Java 不同。
+
+社交登录的差异（单测 `tests/Yudao.UnitTests/Social`、集成测试 `SocialHttpTests` 与 `e2e/dotnet/test_system_social.py`、`test_auth_login.py` 的 `test_social_binding_after_password` 实跑覆盖，与 Go 第 13 节「社交登录与 OAuth2 管理端的差异」相同）：
+
+- 不保存可复用的授权材料：`system_social_user` 的 `token` 为 NULL、`code` 为空串、`state` 为 NULL，`raw_token_info` 去掉令牌字段；Java 原样保存，并在 `authSocialUser` 里先按 type + code + state 查库复用社交用户。这里用 Redis 接续记录代替这条查库（第 9 节），社交客户端的凭据在两步之间被改动时报「社交平台配置已变更，请重新授权」；个人中心绑定不取用接续记录。管理端详情与分页的 `token`、`code`、`state` 为 null，原始数据去掉凭据字段、不是合法 JSON 时为 null（库里 Java 写入的旧数据同样处理）。
+- state 一次性且绑定上下文：Java JustAuth 只检查 state 是否存在、不删除；这里绑定租户、用户类型、平台与社交客户端编号，一致才原子删除，不一致时不通过也不消耗；空值或超过 128 字节的 state 不查缓存，直接 `Illegal state`。
+- 授权码与 state 限 256 个字符（登录、社交登录、绑定，按请求参数不正确返回）；Java 不限制，超长值写库时失败。
+- 平台返回错误时只给本地文案与平台错误码（如「社交平台返回错误（错误码 invalidAuthCode） [DINGTALK_V2]」），网络错误、超过 8 MiB 与非 JSON 响应给固定文案；Java 的 JustAuth 把平台的 message 原文放进 1_002_018_000。平台请求不跟随重定向、不走代理。
+- 绑定时在事务里锁定被绑定的用户，用户不存在或已停用时报 1_002_003_003、1_002_003_006；Java 不校验用户。账号密码登录的绑定在密码与状态校验之后，绑定失败时不签发令牌、不记成功日志（同 Java）。
+- 社交用户的昵称、头像超过列宽（32、255）时按字符截断，昵称为 null 时插入空串；Java 写库失败。社交客户端每次查库，不实现 Java 的缓存；库里同租户、平台、用户类型的社交客户端有多行时，授权按系统异常（Java `selectOne` 同样失败），唯一校验取编号最小的一行。
+- 社交登录、绑定的 API 日志不记 `code`、`state`、`socialCode`、`socialState`，社交客户端的写入不记密钥（第 13 节「API 日志」）。
 
 与 Java 行为相同、不改的已知问题（评审记录在案，修复需 Java 同步决定）：
 

@@ -7,8 +7,8 @@
 断言来源（Java 基线 9be291b8）：AuthController、AdminAuthServiceImpl、OAuth2TokenServiceImpl（刷新不删除旧访问令牌，
 issue #1332）、CaptchaController（AJ-Captcha 2.0.0 blockPuzzle）、TenantSecurityWebFilter、TenantVisitContextInterceptor、
 GlobalExceptionHandler、YudaoWebAutoConfiguration#corsFilterBean；前端 yudao-ui-admin-vue3 登录页与 Verifition 组件的请求格式。
-除社交绑定外与 e2e/go/test_auth_login.py 的断言相同；刷新、退出只在令牌所属租户内进行，与 Rust、Go 同属家族约定
-（dotnet/AGENTS.md 第 8 节）。登录时带社交参数返回 501 是 .NET 本阶段的差异（dotnet/AGENTS.md「与 Java 的差异」）。
+与 e2e/go/test_auth_login.py 的断言相同；刷新、退出只在令牌所属租户内进行，与 Rust、Go 同属家族约定
+（dotnet/AGENTS.md 第 8 节）；登录时绑定社交账号的差异见 dotnet/AGENTS.md「社交登录的差异」。
 """
 
 import json
@@ -264,15 +264,20 @@ class AuthLoginTest(unittest.TestCase):
         self.assertEqual(request("POST", LOGIN, headers={**tenant_headers(), "Content-Type": "application/json"},
                                  data=b"{"), {"code": 500, "msg": "系统异常", "data": None})
 
-    def test_social_binding_not_implemented(self):
-        # .NET 本阶段差异：账号密码正确后遇到社交参数返回 501，不签发令牌；密码错误时照常先报账号密码错误
+    def test_social_binding_after_password(self):
+        # 登录时带社交参数：先校验账号密码，再绑定；本租户没有该平台的社交客户端时报授权失败、不签发令牌。
+        # 完整的绑定流程见 test_system_social.py
         body = login_body()
         body.update({"socialType": 10, "socialCode": "c", "socialState": "s"})
         self.assertEqual(request("POST", LOGIN, headers=tenant_headers(), body=body),
-                         {"code": 501, "msg": "功能未实现/未开启", "data": None})
+                         {"code": 1_002_018_000, "msg": "社交授权失败，原因是：社交平台未配置", "data": None})
         body = login_body(password="wrong-pass")
         body.update({"socialType": 10, "socialCode": "c", "socialState": "s"})
         self.assertEqual(request("POST", LOGIN, headers=tenant_headers(), body=body)["code"], 1_002_000_000)
+        body = login_body()
+        body.update({"socialType": 10, "socialCode": "c" * 257, "socialState": "s"})
+        self.assertEqual(request("POST", LOGIN, headers=tenant_headers(), body=body),
+                         {"code": 400, "msg": "请求参数不正确:授权码长度不能超过 256 个字符", "data": None})
 
     def test_cross_tenant_token_is_rejected(self):
         body = login()

@@ -11,7 +11,8 @@ namespace Yudao.Server;
 /// YUDAO_SERVER_ADDR（默认 127.0.0.1:48080，端口 0 取随机端口，实际地址见「开始监听」一行）、YUDAO_TIME_ZONE（默认 Asia/Shanghai）、
 /// YUDAO_CAPTCHA_ENABLE（默认 true）、YUDAO_CAPTCHA_TYPE（blockPuzzle 默认、clickWord、pictureWord）、
 /// YUDAO_CAPTCHA_WATER_MARK（默认「芋道源码」）、YUDAO_LOG_LEVEL（debug/info/warn/error，默认 info）、
-/// YUDAO_DATABASE_MAX_OPEN_CONNS（连接池上限，默认 20）、YUDAO_ENCRYPTOR_PASSWORD（字段加密密钥，默认同 Java）。
+/// YUDAO_DATABASE_MAX_OPEN_CONNS（连接池上限，默认 20）、YUDAO_ENCRYPTOR_PASSWORD（字段加密密钥，默认同 Java）、
+/// YUDAO_SOCIAL_API_BASE_OVERRIDE（仅供测试，默认空）。
 /// </summary>
 internal sealed record ServerConfig
 {
@@ -48,6 +49,12 @@ internal sealed record ServerConfig
     /// </summary>
     public required string EncryptorPassword { get; init; }
 
+    /// <summary>
+    /// 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE：社交平台的服务端请求改发到本机地址；默认 null。只接受 http://127.0.0.1:端口（不带路径、
+    /// 查询串与账号）：社交平台请求里带着社交客户端的密钥与授权码，不能借此转发到其它主机。
+    /// </summary>
+    public string? SocialApiBaseOverride { get; init; }
+
     public static ServerConfig FromEnvironment(Func<string, string?> env)
     {
         string Required(string name) =>
@@ -78,7 +85,28 @@ internal sealed record ServerConfig
             AccessLogEnable = ParseBool("YUDAO_ACCESS_LOG_ENABLE", env("YUDAO_ACCESS_LOG_ENABLE"), true),
             Sse = ParseSse(env),
             EncryptorPassword = Optional("YUDAO_ENCRYPTOR_PASSWORD", Yudao.Framework.Db.FieldEncryptor.DefaultPassword),
+            SocialApiBaseOverride = ParseSocialApiBaseOverride(env("YUDAO_SOCIAL_API_BASE_OVERRIDE")),
         };
+    }
+
+    /// <summary>见 <see cref="SocialApiBaseOverride"/>，与 Go loadSocialAPIBaseOverride 一致：允许末尾一个 /，端口按十进制规范化（如 080 为 80）。</summary>
+    internal static string? ParseSocialApiBaseOverride(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return null;
+        }
+        const string Prefix = "http://127.0.0.1:";
+        var rest = value.StartsWith(Prefix, StringComparison.Ordinal) ? value[Prefix.Length..] : "";
+        if (rest.EndsWith('/'))
+        {
+            rest = rest[..^1];
+        }
+        if (!int.TryParse(rest, NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
+        {
+            throw new InvalidOperationException("YUDAO_SOCIAL_API_BASE_OVERRIDE 只能是 http://127.0.0.1:端口（仅供测试）");
+        }
+        return Prefix + port.ToString(CultureInfo.InvariantCulture);
     }
 
     private static SseOptions ParseSse(Func<string, string?> env)

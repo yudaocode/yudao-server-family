@@ -24,6 +24,8 @@
     <None Include="Ip\testdata\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- 代码生成的夹具与 Java 实跑基准（与 Go internal/infra/codegen/testdata 同一份） -->
     <None Include="Codegen\testdata\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- JustAuth 1.16.7 授权地址的 Java 探针结果（与 Go internal/system/social/provider/testdata 同一份） -->
+    <None Include="Social\testdata\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -2,6 +2,7 @@ using ValidationContext = System.ComponentModel.DataAnnotations.ValidationContex
 using ValidationResult = System.ComponentModel.DataAnnotations.ValidationResult;
 using IValidatableObject = System.ComponentModel.DataAnnotations.IValidatableObject;
 using Yudao.Framework.Validation;
+using Yudao.Module.System.Social;
 
 namespace Yudao.Module.System.Auth;
 
@@ -30,7 +31,7 @@ public sealed class AuthLoginReqVO : IValidatableObject
     public string? SocialState { get; set; }
 
     /// <summary>
-    /// Java @AssertTrue 的 isSocialCodeValid、isSocialState。
+    /// Java @AssertTrue 的 isSocialCodeValid、isSocialState；另限制授权码、state 的长度（见 <see cref="SocialAuthParams"/>）。
     /// </summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
@@ -42,7 +43,26 @@ public sealed class AuthLoginReqVO : IValidatableObject
         {
             yield return new ValidationResult("授权 state 不能为空", ["socialStateValid"]);
         }
+        foreach (var result in SocialAuthParams.Validate(SocialCode, SocialState))
+        {
+            yield return result;
+        }
     }
+}
+
+public sealed class AuthSocialLoginReqVO : IValidatableObject
+{
+    [NotNull("社交平台的类型不能为空")]
+    [InEnum(10, 20, 30, 31, 32, 34, 40, 50, 60)]
+    public int? Type { get; set; }
+
+    [NotEmpty("授权码不能为空")]
+    public string? Code { get; set; }
+
+    [NotEmpty("state 不能为空")]
+    public string? State { get; set; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext) => SocialAuthParams.Validate(Code, State);
 }
 
 /// <summary>

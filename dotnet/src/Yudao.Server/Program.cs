@@ -11,6 +11,7 @@ using Yudao.Framework.Web;
 using Yudao.Module.Infra;
 using Yudao.Module.System;
 using Yudao.Module.System.Auth;
+using Yudao.Module.System.Social;
 using Yudao.Server;
 
 var config = ServerConfig.FromEnvironment(Environment.GetEnvironmentVariable);
@@ -49,7 +50,7 @@ builder.Services.AddSingleton(new RedisAdminConnection(config.RedisUrl));
 builder.Services.AddSingleton(new FieldEncryptor(config.EncryptorPassword));
 builder.Services.AddSingleton(captcha);
 builder.Services.AddYudaoWeb(clock).AddApplicationPart(typeof(SystemModule).Assembly).AddApplicationPart(typeof(InfraModule).Assembly);
-builder.Services.AddSystemModule(new CaptchaOptions(config.CaptchaEnable));
+builder.Services.AddSystemModule(new CaptchaOptions(config.CaptchaEnable), new SocialOptions(config.SocialApiBaseOverride));
 builder.Services.AddInfraModule(config.DatabaseUrl);
 builder.Services.AddYudaoApiLog(config.AccessLogEnable);
 builder.Services.AddYudaoPush(config.Sse);
@@ -67,6 +68,10 @@ logger.LogInformation(
 if (missingGlyphs.Count > 0)
 {
     logger.LogWarning("验证码水印含内置字体没有的字符，这些字符不会显示 missing={Missing}", new string([.. missingGlyphs]));
+}
+if (config.SocialApiBaseOverride is { } socialOverride)
+{
+    logger.LogWarning("社交平台请求改发到 {Override}（YUDAO_SOCIAL_API_BASE_OVERRIDE，只供测试）", socialOverride);
 }
 #pragma warning restore CA1848, CA1873
 

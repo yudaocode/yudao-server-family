@@ -48,6 +48,22 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     }
 
     /// <summary>
+    /// 社交授权的跳转地址，type、redirectUri 都必填。Java：AuthController#socialLogin，@PermitAll。
+    /// </summary>
+    [HttpGet("social-auth-redirect")]
+    [PermitAll]
+    public async Task<CommonResult<string>> SocialLoginAsync([RequestParam("type")] int type, [RequestParam("redirectUri")] string redirectUri) =>
+        CommonResult.Success(await authService.GetSocialAuthorizeUrlAsync(HttpContext.GetTenantScope(), type, redirectUri));
+
+    /// <summary>
+    /// 社交快捷登录，使用 code 授权码。Java：AuthController#socialQuickLogin，@PermitAll。
+    /// </summary>
+    [HttpPost("social-login")]
+    [PermitAll]
+    public async Task<CommonResult<AuthLoginRespVO>> SocialQuickLoginAsync([FromBody] AuthSocialLoginReqVO reqVO) =>
+        CommonResult.Success(await authService.SocialLoginAsync(HttpContext.GetTenantScope(), ClientOf(), reqVO));
+
+    /// <summary>
     /// 获取登录用户的权限信息，用户不存在时 data 为 null。Java：AuthController#getPermissionInfo。
     /// </summary>
     [HttpGet("get-permission-info")]
