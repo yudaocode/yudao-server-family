@@ -8,6 +8,8 @@
  *   - system_notify_template：NotifyTemplateDO 标注 @TenantIgnore，表里没有 tenant_id 列（见 notify/notify.schema.ts）。
  *   - system_sms_channel、system_sms_template、system_sms_log、system_sms_code：四个短信 DO 都标注 @TenantIgnore（见
  *     sms/sms.repository.ts；验证码行的 tenant_id 由应用显式写入并比对）。
+ *   - system_mail_account、system_mail_template、system_mail_log：三个邮件 DO 都标注 @TenantIgnore，表里没有 tenant_id
+ *     列（见 mail/mail.repository.ts）。
  * 按令牌值识别访问令牌、刷新令牌时显式忽略租户（Java selectByAccessToken / selectByRefreshToken 标注
  * @TenantIgnore），见 oauth2/token.repository.ts。
  */
@@ -43,6 +45,9 @@ export const Tables = {
   SMS_TEMPLATE: 'system_sms_template',
   SMS_LOG: 'system_sms_log',
   SMS_CODE: 'system_sms_code',
+  MAIL_ACCOUNT: 'system_mail_account',
+  MAIL_TEMPLATE: 'system_mail_template',
+  MAIL_LOG: 'system_mail_log',
 } as const;
 
 type Row = Record<string, unknown>;

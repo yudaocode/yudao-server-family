@@ -19,6 +19,9 @@ import { LoginLogController } from './logger/login-log.controller.js';
 import { LoginLogService } from './logger/login-log.service.js';
 import { OperateLogController } from './logger/operate-log.controller.js';
 import { OperateLogService } from './logger/operate-log.service.js';
+import { MailAccountController, MailLogController, MailTemplateController } from './mail/mail.controller.js';
+import { MailRepository } from './mail/mail.repository.js';
+import { MAIL_SMTP_OPTIONS, MailService } from './mail/mail.service.js';
 import { NoticeController } from './notice/notice.controller.js';
 import { NoticeRepository } from './notice/notice.repository.js';
 import { NoticeService } from './notice/notice.service.js';
@@ -80,6 +83,9 @@ import { UserService } from './user/user.service.js';
     DeptController,
     DictController,
     LoginLogController,
+    MailAccountController,
+    MailLogController,
+    MailTemplateController,
     MenuController,
     NoticeController,
     NotifyMessageController,
@@ -110,6 +116,10 @@ import { UserService } from './user/user.service.js';
     DictRepository,
     DictService,
     LoginLogService,
+    MailRepository,
+    MailService,
+    // SMTP 用生产配置（系统信任库、本机主机名）
+    { provide: MAIL_SMTP_OPTIONS, useValue: {} },
     MenuRepository,
     MenuService,
     NoticeRepository,

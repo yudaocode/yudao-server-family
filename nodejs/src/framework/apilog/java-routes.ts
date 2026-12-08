@@ -2,7 +2,7 @@
 // （Java yudao-boot-mini-jdk17 @ 9be291b8 的 @Tag、@Operation、@ApiAccessLog）取 Node 已登记路由的子集生成；不要手改。
 import type { RouteMeta } from './routes.js';
 
-/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 229 条。 */
+/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 248 条。 */
 export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'DELETE /admin-api/infra/codegen/delete': { module: '管理后台 - 代码生成器', name: '删除数据库的表和字段定义', operateType: -1 },
   'DELETE /admin-api/infra/codegen/delete-list': { module: '管理后台 - 代码生成器', name: '批量删除数据库的表和字段定义', operateType: -1 },
@@ -22,6 +22,10 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'DELETE /admin-api/system/dict-data/delete-list': { module: '管理后台 - 字典数据', name: '批量删除字典数据', operateType: -1 },
   'DELETE /admin-api/system/dict-type/delete': { module: '管理后台 - 字典类型', name: '删除字典类型', operateType: -1 },
   'DELETE /admin-api/system/dict-type/delete-list': { module: '管理后台 - 字典类型', name: '批量删除字典类型', operateType: -1 },
+  'DELETE /admin-api/system/mail-account/delete': { module: '管理后台 - 邮箱账号', name: '删除邮箱账号', operateType: -1 },
+  'DELETE /admin-api/system/mail-account/delete-list': { module: '管理后台 - 邮箱账号', name: '批量删除邮箱账号', operateType: -1 },
+  'DELETE /admin-api/system/mail-template/delete': { module: '管理后台 - 邮件模版', name: '删除邮件模版', operateType: -1 },
+  'DELETE /admin-api/system/mail-template/delete-list': { module: '管理后台 - 邮件模版', name: '批量删除邮件模版', operateType: -1 },
   'DELETE /admin-api/system/menu/delete': { module: '管理后台 - 菜单', name: '删除菜单', operateType: -1 },
   'DELETE /admin-api/system/menu/delete-list': { module: '管理后台 - 菜单', name: '批量删除菜单', operateType: -1 },
   'DELETE /admin-api/system/notice/delete': { module: '管理后台 - 通知公告', name: '删除通知公告', operateType: -1 },
@@ -96,6 +100,16 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/system/dict-type/simple-list': { module: '管理后台 - 字典类型', name: '获得全部字典类型列表', operateType: -1 },
   'GET /admin-api/system/login-log/get': { module: '管理后台 - 登录日志', name: '获得登录日志', operateType: -1 },
   'GET /admin-api/system/login-log/page': { module: '管理后台 - 登录日志', name: '获得登录日志分页列表', operateType: -1 },
+  'GET /admin-api/system/mail-account/get': { module: '管理后台 - 邮箱账号', name: '获得邮箱账号', operateType: -1 },
+  'GET /admin-api/system/mail-account/list-all-simple': { module: '管理后台 - 邮箱账号', name: '获得邮箱账号精简列表', operateType: -1 },
+  'GET /admin-api/system/mail-account/page': { module: '管理后台 - 邮箱账号', name: '获得邮箱账号分页', operateType: -1 },
+  'GET /admin-api/system/mail-account/simple-list': { module: '管理后台 - 邮箱账号', name: '获得邮箱账号精简列表', operateType: -1 },
+  'GET /admin-api/system/mail-log/get': { module: '管理后台 - 邮件日志', name: '获得邮箱日志', operateType: -1 },
+  'GET /admin-api/system/mail-log/page': { module: '管理后台 - 邮件日志', name: '获得邮箱日志分页', operateType: -1 },
+  'GET /admin-api/system/mail-template/get': { module: '管理后台 - 邮件模版', name: '获得邮件模版', operateType: -1 },
+  'GET /admin-api/system/mail-template/list-all-simple': { module: '管理后台 - 邮件模版', name: '获得邮件模版精简列表', operateType: -1 },
+  'GET /admin-api/system/mail-template/page': { module: '管理后台 - 邮件模版', name: '获得邮件模版分页', operateType: -1 },
+  'GET /admin-api/system/mail-template/simple-list': { module: '管理后台 - 邮件模版', name: '获得邮件模版精简列表', operateType: -1 },
   'GET /admin-api/system/menu/get': { module: '管理后台 - 菜单', name: '获取菜单信息', operateType: -1 },
   'GET /admin-api/system/menu/list': { module: '管理后台 - 菜单', name: '获取菜单列表', operateType: -1 },
   'GET /admin-api/system/menu/list-all-simple': { module: '管理后台 - 菜单', name: '获取菜单精简信息列表', operateType: -1 },
@@ -179,6 +193,9 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'POST /admin-api/system/dept/create': { module: '管理后台 - 部门', name: '创建部门', operateType: -1 },
   'POST /admin-api/system/dict-data/create': { module: '管理后台 - 字典数据', name: '新增字典数据', operateType: -1 },
   'POST /admin-api/system/dict-type/create': { module: '管理后台 - 字典类型', name: '创建字典类型', operateType: -1 },
+  'POST /admin-api/system/mail-account/create': { module: '管理后台 - 邮箱账号', name: '创建邮箱账号', operateType: -1 },
+  'POST /admin-api/system/mail-template/create': { module: '管理后台 - 邮件模版', name: '创建邮件模版', operateType: -1 },
+  'POST /admin-api/system/mail-template/send-mail': { module: '管理后台 - 邮件模版', name: '发送短信', operateType: -1 },
   'POST /admin-api/system/menu/create': { module: '管理后台 - 菜单', name: '创建菜单', operateType: -1 },
   'POST /admin-api/system/notice/create': { module: '管理后台 - 通知公告', name: '创建通知公告', operateType: -1 },
   'POST /admin-api/system/notice/push': { module: '管理后台 - 通知公告', name: '推送通知公告', operateType: -1 },
@@ -215,6 +232,8 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'PUT /admin-api/system/dept/update': { module: '管理后台 - 部门', name: '更新部门', operateType: -1 },
   'PUT /admin-api/system/dict-data/update': { module: '管理后台 - 字典数据', name: '修改字典数据', operateType: -1 },
   'PUT /admin-api/system/dict-type/update': { module: '管理后台 - 字典类型', name: '修改字典类型', operateType: -1 },
+  'PUT /admin-api/system/mail-account/update': { module: '管理后台 - 邮箱账号', name: '修改邮箱账号', operateType: -1 },
+  'PUT /admin-api/system/mail-template/update': { module: '管理后台 - 邮件模版', name: '修改邮件模版', operateType: -1 },
   'PUT /admin-api/system/menu/update': { module: '管理后台 - 菜单', name: '修改菜单', operateType: -1 },
   'PUT /admin-api/system/notice/update': { module: '管理后台 - 通知公告', name: '修改通知公告', operateType: -1 },
   'PUT /admin-api/system/notify-message/update-all-read': { module: '管理后台 - 我的站内信', name: '标记所有站内信为已读', operateType: -1 },

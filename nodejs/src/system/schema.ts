@@ -3,6 +3,7 @@
  */
 import type { SchemaRequirements } from '../framework/db/schema-check.js';
 import { ACCESS_TOKEN_COLUMNS, ADMIN_USER_COLUMNS, MENU_COLUMNS, REFRESH_TOKEN_COLUMNS, Tables } from './entity/tables.js';
+import { MAIL_ACCOUNT_COLUMNS, MAIL_LOG_COLUMNS, MAIL_TEMPLATE_COLUMNS } from './mail/mail.repository.js';
 import { OAUTH2_CLIENT_COLUMNS } from './oauth2/oauth2-client.repository.js';
 import { SOCIAL_CLIENT_COLUMNS, SOCIAL_USER_BIND_COLUMNS, SOCIAL_USER_COLUMNS } from './social/social.repository.js';
 import { SMS_CHANNEL_COLUMNS, SMS_CODE_COLUMNS, SMS_LOG_COLUMNS, SMS_TEMPLATE_COLUMNS } from './sms/sms.repository.js';
@@ -88,6 +89,9 @@ export const SYSTEM_SCHEMA: SchemaRequirements = {
   [Tables.SMS_TEMPLATE]: [...SMS_TEMPLATE_COLUMNS, ...AUDIT],
   [Tables.SMS_LOG]: [...SMS_LOG_COLUMNS, ...AUDIT],
   [Tables.SMS_CODE]: [...SMS_CODE_COLUMNS, ...AUDIT],
+  [Tables.MAIL_ACCOUNT]: [...MAIL_ACCOUNT_COLUMNS, ...AUDIT],
+  [Tables.MAIL_TEMPLATE]: [...MAIL_TEMPLATE_COLUMNS, ...AUDIT],
+  [Tables.MAIL_LOG]: [...MAIL_LOG_COLUMNS, ...AUDIT],
   [Tables.NOTIFY_MESSAGE]: [
     'id',
     'user_id',

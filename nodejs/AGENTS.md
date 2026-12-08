@@ -15,7 +15,8 @@
 - 2026-12-09 P2 社交登录：社交客户端、社交用户的管理接口，社交授权跳转、社交快捷登录、账号密码登录时绑定、个人中心绑定与解绑（`system/social`，平台请求在 `system/social/provider`，同 Go）。经 HTTP 只用 E2E 的本机钉钉替身验证，其它平台只有请求层的单元测试，没有连过真实平台（第 13 节）。
 - 2026-12-09 P2 代码生成：表定义管理（`/infra/codegen/db/table/list`、`create-list`、`update`、`sync-from-db`、`delete`、`delete-list`、`table/list`、`table/page`、`detail`）与预览、下载（`preview`、`download`），表结构只读 MySQL（`information_schema`）；只支持前端 Vue3 Element Plus 与单表（ONE）、主子表的子表（SUB）模板，后端生成 NestJS TypeScript（第 9 节），其它组合返回 501（`infra/codegen`，同 Go）。
 - 2026-12-09 P2 短信：渠道、模板、日志的管理接口（`/system/sms-channel/*`、`/system/sms-template/*` 含测试发送、`/system/sms-log/*`，两个导出 Excel 除外），阿里云、腾讯云、华为云、七牛云四个免登录回调，五个渠道客户端（另有钉钉调试渠道，`system/sms/sms-client.ts`），管理端发送验证码、短信登录、找回密码（`/system/auth/send-sms-code`、`sms-login`、`reset-password`）。渠道请求只做了单元测试对照 Java 实测样本，没有连过真实渠道（第 13 节）。
-- 尚未实现：S3、FTP、SFTP 存储器（配置可保存，读写按系统异常），System/Infra 其余模块（邮件等）、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
+- 2026-12-09 P2 邮件：账号、模板、日志的管理接口（`/system/mail-account/*`、`/system/mail-template/*` 含发送、`/system/mail-log/*`），后台经 SMTP 投递（`system/mail/smtp.ts`，`node:net`/`node:tls`，不引入依赖），正文按 Jsoup 1.24.1 的规则处理（`jsoup.ts` 经 Go 移植，8743 条实跑语料逐字节一致）。经 HTTP 的投递只用 E2E 进程内的明文 SMTP 验证，STARTTLS 与隐式 TLS 只有单元测试，没有连过真实邮箱（第 13 节）。
+- 尚未实现：S3、FTP、SFTP 存储器（配置可保存，读写按系统异常），System/Infra 其余接口（OAuth2 开放接口的授权、令牌、校验与用户信息，扫码登录与注册，社交订阅消息，用户导入与各模块的 Excel 导出，Infra 示例 demo01–03）、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Node.js 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 1（NestJS 按领域模块）。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：一个 Node.js 进程，不开 `cluster`，不起多副本。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
 - 建立 `package.json`、验收命令或 E2E 入口时，在同一次变更里更新本文件。
@@ -345,6 +346,14 @@ OAuth2 管理（P2，`system/oauth2`）：
 - 客户端与 Hutool 语义（HashMap 遍历顺序、Hutool JSON 读写与取值、`decodeParamMap`、JDK 时间与数字解析）在 `sms-client.ts`、`hutool.ts`，期望值来自 Go 附带的 Java 探针实测样本（`testdata/hutool-probe.txt`）与 Java 签名向量；渠道请求用社交登录的 `node:http` 传输：不读代理环境变量（Go 读 `ProxyFromEnvironment`）、不跟随重定向，连接 10 秒、整体 30 秒，响应体上限 8 MiB，传输失败只给固定阶段文案。华为云的 TLS SNI 取主机名（不带端口）。
 - 验证码照 `SmsCodeServiceImpl`、`SmsCodeRedisDAO`（两段 Lua 原样）：发送间隔按手机号加场景，当日条数按手机号，再占 IP 当日与当前小时额度（小时不足时归还当日）；同一手机号的签发用 Redis 锁 `sms_code_send_lock:{mobile}`（10 秒，比较删除）串行。验证码范围默认 100000～999999，`YUDAO_SMS_CODE_BEGIN`、`YUDAO_SMS_CODE_END` 可改，启动时要求 0 ≤ 起始 ≤ 结束 ≤ 999999。其余参数固定为 Java 默认值。
 - 与 Java 的差异同 Go：不缓存渠道客户端与模板；验证码绑定签发租户（别的租户报不存在、不占错误次数、不认领，租户 0 的旧行都不通过，发送间隔与当日条数仍跨租户）；同一手机号并发签发只有一个成功；短信日志与管理端读出遮蔽认证验证码，访问日志不记 `sms-login`、`reset-password` 的 `code`；回调只更新同一渠道的日志，日志的渠道编码取实际渠道。找回密码的查用户、用验证码、改密码在一个事务里，带有效令牌时提交后写「重置用户密码」操作日志，匿名不写（Java 写入时 user_id 为 null 而失败）。
+
+邮件（P2，`system/mail`，同 Go「邮件」与「邮件的差异」）：
+
+- 管理端照 Java 的 `MailAccountController`、`MailTemplateController`、`MailLogController`，精简列表另有 `simple-list` 别名；三张表忽略租户，账号密码明文存取（同 Java）。删除账号前校验没有模板，批量删除不校验存在；模板保存只校验编码唯一（`selectOne`，多行按系统异常），不校验账号，参数名取标题的（可重复）再接内容里标题没有的。日志的 `toMail` 按 Hutool `StrUtil.isNotBlank` 判断后用 `FIND_IN_SET(值, to_mails) <> 0` 精确匹配。
+- 发送照 `MailSendServiceImpl`：模板 → 账号 → 参数 → 收件人。当前管理员的邮箱（按请求租户读取、不套数据权限）排在收件人最前，非法地址按 Hutool `Validator.isEmail`（`mail-email.ts`，5039 条样本对照 Hutool 5.8.48 实跑）丢弃，收件、抄送、密送各自去重，没有收件人报 1_002_025_001，这些校验都在写日志之前。模板开启写 INIT 日志后在后台发送，关闭只写 IGNORE；后台读不到账号时只记日志、日志停在 INIT。日志的 `template_title` 是模板原标题；邮件标题替换参数后按 Java 的替换链依次反转义实体；正文替换参数后经 `formatHtml`（`<pre>` 改 `<div>`，完整文档输出整页）。
+- SMTP（`smtp.ts`，按 Go `smtp.go` 移植，对照 Hutool 6.0.0-M22 + Angus Mail 2.0.5 的可观察行为）：`sslEnable` 为隐式 TLS；只开 `starttlsEnable` 时服务端声明才升级；EHLO 失败时改用 HELO（没有扩展、不认证）；服务端声明 `AUTH` 时认证（明文连接同样认证）：LOGIN 优先、其次 PLAIN，`AUTH=LOGIN` 只在同时声明 `AUTH` 时让 LOGIN 可用，只声明 `AUTH=LOGIN` 时认证失败、不投递；PLAIN 收到额外的 334 时发 `*` 终止认证、不投递。用户名、主机按 Hutool `StrUtil.isBlank` 为空白时回退为发件邮箱、`smtp.` 加邮箱域名。RCPT 依次为收件、抄送、密送，密送不进邮件头；From、To、Cc、Subject 按 Java 实跑的宽度 76 折行（`mail-header.ts`，按 UTF-8 字节计宽，同 Go）。连接、STARTTLS、认证、投递每步按账号 `timeout`（毫秒，0 时 60 秒）限时，整次发送不超过 10 分钟，到时关闭连接；邮件被接收后 QUIT 最多等 5 秒。结果写回 SUCCESS 与 Message-ID，或 FAILURE 与「SMTP 阶段 + 归一化原因（+ 应答码）」，更新人为发起请求的管理员（同 Go）。停机时 HTTP 排空后等 10 秒，仍在进行的发送随即取消（关闭连接，日志保持 INIT，同 Java 进程退出），再最多等 1 秒。
+- 与 Java 的差异同 Go：不缓存账号与模板；每步限时与整次上限（Java 只有单次读超时，`timeout` 为 0 时不限制）；TLS 校验证书链与主机名（JavaMail 默认不校验主机名），用 Node 内置的信任库；`send_exception` 不含服务端回复原文与 Java 异常类名；只实现 LOGIN、PLAIN；Message-ID 为 `<32 位十六进制@本机名>`（本机名不是字母、数字、`-`、`.` 或总长超过 255 时用 localhost）；编码字一律 UTF-8 B 编码，正文为 multipart/mixed 里一段 Base64 的 HTML（Java 对 ASCII 正文用 7bit）；发件人名称直接与账号邮箱组成地址。与 Go 不同、与 Java 相同的两处：EHLO 扩展名不区分大小写（服务端写成小写 `auth` 时照常认证）；MAIL 命令不带 `BODY=8BITMIME`、`SMTPUTF8`（JavaMail 默认关闭这两个参数）。
+- 校验与测试：`smtp.spec.ts` 用进程内假服务端覆盖认证机制选择、PLAIN 额外挑战、STARTTLS 与隐式 TLS（自签名证书由 openssl 命令行临时生成，没有 openssl 时跳过）、证书不受信任、取消与 QUIT 收尾、各阶段失败、邮件头折行（To、Cc、From 与 ASCII 主题同 Java 实跑逐字节）；`jsoup.spec.ts` 逐字节比对 8743 条 Jsoup 1.24.1 实跑语料（`testdata/jsoup_cases.tsv.gz`，取自 Go）。正文按 JS 字符串（UTF-16）处理，孤立代理项与 Java 一致。
 
 下面是已选定、待相应模块实现后验证的做法：
 

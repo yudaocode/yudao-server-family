@@ -125,6 +125,18 @@ export const ErrorCodes = {
   OAUTH2_CLIENT_EXISTS: { code: 1_002_020_001, msg: 'OAuth2 客户端编号已存在' },
   OAUTH2_CLIENT_DISABLE: { code: 1_002_020_002, msg: 'OAuth2 客户端已禁用' },
 
+  // ========== 邮箱账号 1-002-023-000 ==========
+  MAIL_ACCOUNT_NOT_EXISTS: { code: 1_002_023_000, msg: '邮箱账号不存在' },
+  MAIL_ACCOUNT_RELATE_TEMPLATE_EXISTS: { code: 1_002_023_001, msg: '无法删除，该邮箱账号还有邮件模板' },
+
+  // ========== 邮件模版 1-002-024-000 ==========
+  MAIL_TEMPLATE_NOT_EXISTS: { code: 1_002_024_000, msg: '邮件模版不存在' },
+  MAIL_TEMPLATE_CODE_EXISTS: { code: 1_002_024_001, msg: '邮件模版 code({}) 已存在' },
+
+  // ========== 邮件发送 1-002-025-000 ==========
+  MAIL_SEND_TEMPLATE_PARAM_MISS: { code: 1_002_025_000, msg: '模板参数({})缺失' },
+  MAIL_SEND_MAIL_NOT_EXISTS: { code: 1_002_025_001, msg: '邮箱不存在' },
+
   // ========== 站内信模版 1-002-026-000 ==========
   NOTIFY_TEMPLATE_NOT_EXISTS: { code: 1_002_026_000, msg: '站内信模版不存在' },
   NOTIFY_TEMPLATE_CODE_DUPLICATE: { code: 1_002_026_001, msg: '已经存在编码为【{}】的站内信模板' },
