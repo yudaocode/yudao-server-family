@@ -41,6 +41,18 @@ impl Session {
         app.send(method, uri, &self.headers(), Some(&body)).await
     }
 
+    /// 原样发送 JSON 文本：保留 `serde_json::Value` 写不出的数字字面量（如小于 i64 下限的整数）。
+    async fn send_text(&self, app: &TestApp, method: Method, uri: &str, body: String) -> Json {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json");
+        for (name, value) in self.headers() {
+            request = request.header(name, value);
+        }
+        app.call(request.body(Body::from(body)).unwrap()).await
+    }
+
     async fn delete(&self, app: &TestApp, uri: &str) -> Json {
         app.send(Method::DELETE, uri, &self.headers(), None).await
     }
@@ -150,6 +162,13 @@ fn client_body(client_id: &str) -> Json {
         "resourceIds": ["1024"],
         "additionalInformation": " {\"yunai\": true} "
     })
+}
+
+/// `body` 的 `key` 换成原样的数字字面量后的 JSON 文本。
+fn with_literal(body: Json, key: &str, literal: &str) -> String {
+    serde_json::to_string(&with(body, key, json!("@literal@")))
+        .unwrap()
+        .replace("\"@literal@\"", literal)
 }
 
 fn with(mut body: Json, key: &str, value: Json) -> Json {
@@ -1118,6 +1137,20 @@ async fn oauth2_admin_order_form_and_audit_match_java() {
             "请求参数不正确:刷新令牌的有效期不能为空",
         ),
         ("status", json!(1e20), 500, "系统异常"),
+        // 文本 null 只认去空白后的小写 `null`；Unicode 数字按 `Integer.parseInt` 仍要在范围内
+        ("status", json!("NULL"), 400, "请求参数类型错误:NULL"),
+        (
+            "status",
+            json!(" null "),
+            400,
+            "请求参数不正确:状态不能为空",
+        ),
+        (
+            "accessTokenValiditySeconds",
+            json!("２１４７４８３６４８"),
+            400,
+            "请求参数类型错误:２１４７４８３６４８",
+        ),
         (
             "accessTokenValiditySeconds",
             json!(2_147_483_648_i64),
@@ -1204,6 +1237,59 @@ async fn oauth2_admin_order_form_and_audit_match_java() {
             &got["status"]
         ),
         (&json!(-1), &json!(43200), &json!(0))
+    );
+    // 编号小于 i64 下限：整数字面量是 Jackson 越界报错（500）；同值的浮点字面量舍入成 Long.MIN_VALUE，按不存在处理
+    assert_error(
+        &admin
+            .send_text(
+                &app,
+                Method::PUT,
+                &client_uri("update"),
+                with_literal(client_body(&c_bind), "id", "-9223372036854775809"),
+            )
+            .await,
+        500,
+        "系统异常",
+    );
+    assert_error(
+        &admin
+            .send_text(
+                &app,
+                Method::PUT,
+                &client_uri("update"),
+                with_literal(client_body(&c_bind), "id", "-9223372036854775809.0"),
+            )
+            .await,
+        1_002_020_000,
+        "OAuth2 客户端不存在",
+    );
+    // 文本数字按 `Integer.parseInt`：全角与阿拉伯-印度数字也收
+    ok(&admin
+        .send(
+            &app,
+            Method::PUT,
+            &client_uri("update"),
+            with(
+                with(
+                    with(client_body(&c_bind), "id", json!(bind_id.to_string())),
+                    "accessTokenValiditySeconds",
+                    json!("１８００"),
+                ),
+                "refreshTokenValiditySeconds",
+                json!(" ٦٠٠ "),
+            ),
+        )
+        .await);
+    let got = admin
+        .get(&app, &client_uri(&format!("get?id={bind_id}")))
+        .await;
+    let got = ok(&got);
+    assert_eq!(
+        (
+            &got["accessTokenValiditySeconds"],
+            &got["refreshTokenValiditySeconds"],
+        ),
+        (&json!(1800), &json!(600))
     );
 
     // 表单请求体：四个删除接口都收；查询串与表单同名时取查询串的值

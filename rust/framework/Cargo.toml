@@ -24,7 +24,8 @@ quick-xml.workspace = true
 rust_xlsxwriter.workspace = true
 sea-orm.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `raw_value`：`web::jackson` 按原文判定数字的词法类型（依赖图里已由其它依赖启用，不引入新包）
+serde_json = { workspace = true, features = ["raw_value"] }
 serde_path_to_error.workspace = true
 serde_urlencoded.workspace = true
 thiserror.workspace = true

@@ -112,6 +112,10 @@ class OAuth2AdminTest(unittest.TestCase):
             ("accessTokenValiditySeconds", "1800.0", (400, "请求参数类型错误:1800.0")),
             ("accessTokenValiditySeconds", 2_147_483_648, (500, "系统异常")),
             ("status", 40_000, (500, "系统异常")),
+            # 文本 null 只认去空白后的小写 null；文本数字按 Integer.parseInt（收 Unicode 数字，仍要在范围内）
+            ("status", "NULL", (400, "请求参数类型错误:NULL")),
+            ("status", " null ", (400, "请求参数不正确:状态不能为空")),
+            ("accessTokenValiditySeconds", "２１４７４８３６４８", (400, "请求参数类型错误:２１４７４８３６４８")),
         ]:
             result = request("POST", "/admin-api/system/oauth2-client/create", headers=self.headers,
                              body=dict(body, **{key: value}))
@@ -130,6 +134,17 @@ class OAuth2AdminTest(unittest.TestCase):
             self.assertEqual((result["code"], result["msg"]), (500, "系统异常"))
             status = "1"
         self.assertEqual(run_sql(f"SELECT status FROM system_oauth2_client WHERE id = {created};"), [[status]])
+        # 编号小于 Long 下限：整数字面量越界报错；同值的浮点字面量舍入成 Long.MIN_VALUE，按不存在处理
+        for value, expected in [(-9223372036854775809, (500, "系统异常")),
+                                (-9223372036854775809.0, (1_002_020_000, "OAuth2 客户端不存在"))]:
+            result = request("PUT", "/admin-api/system/oauth2-client/update", headers=self.headers,
+                             body=dict(body, id=value))
+            self.assertEqual((result["code"], result["msg"]), expected, value)
+        ok(request("PUT", "/admin-api/system/oauth2-client/update", headers=self.headers,
+                   body=dict(body, id=str(created), accessTokenValiditySeconds="１８００",
+                             refreshTokenValiditySeconds=" ٦٠٠ ", status=0)))
+        self.assertEqual(run_sql(f"SELECT access_token_validity_seconds, refresh_token_validity_seconds "
+                                 f"FROM system_oauth2_client WHERE id = {created};"), [["1800", "600"]])
         run_sql(f"DELETE FROM system_oauth2_client WHERE id = {created};")
 
     def test_token_page_and_force_logout(self):
