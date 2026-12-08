@@ -9,6 +9,7 @@ export const CommonStatus = {
 /** LoginLogTypeEnum。 */
 export const LoginLogType = {
   LOGIN_USERNAME: 100,
+  LOGIN_SOCIAL: 101,
   LOGIN_MOBILE: 103,
   LOGOUT_SELF: 200,
   LOGOUT_DELETE: 202,

@@ -3,6 +3,8 @@
  */
 import { Module } from '@nestjs/common';
 
+import { REDIS_CLIENT, type RedisClient } from '../framework/redis/redis.js';
+
 import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
 import { CaptchaController } from './captcha/captcha.controller.js';
@@ -47,6 +49,12 @@ import { PostController } from './post/post.controller.js';
 import { PostRepository } from './post/post.repository.js';
 import { PostService } from './post/post.service.js';
 import { SystemSecurityBackend } from './security/system-security.backend.js';
+import { SocialClient } from './social/provider/client.js';
+import { RedisStateStore } from './social/provider/state.js';
+import { SocialClientController } from './social/social-client.controller.js';
+import { SocialUserController } from './social/social-user.controller.js';
+import { SocialRepository } from './social/social.repository.js';
+import { SOCIAL_API_BASE_OVERRIDE, SOCIAL_PLATFORM, SocialService } from './social/social.service.js';
 import { TenantController } from './tenant/tenant.controller.js';
 import { TenantAdminRepository } from './tenant/tenant-admin.repository.js';
 import { TenantAdminService } from './tenant/tenant-admin.service.js';
@@ -78,6 +86,8 @@ import { UserService } from './user/user.service.js';
     PermissionController,
     PostController,
     RoleController,
+    SocialClientController,
+    SocialUserController,
     TenantController,
     TenantPackageController,
     UserController,
@@ -112,6 +122,14 @@ import { UserService } from './user/user.service.js';
     PostService,
     RoleRepository,
     RoleService,
+    SocialRepository,
+    SocialService,
+    {
+      provide: SOCIAL_PLATFORM,
+      useFactory: (redis: RedisClient, baseOverride: string) =>
+        new SocialClient({ state: new RedisStateStore(redis), baseOverride }),
+      inject: [REDIS_CLIENT, SOCIAL_API_BASE_OVERRIDE],
+    },
     SystemJobHandlers,
     SystemSecurityBackend,
     TenantAdminRepository,

@@ -5,6 +5,7 @@ import { JsonBody } from '../../framework/web/request-body.js';
 import { AUTHENTICATED, PERMIT_ALL, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
+import { AuthSocialLoginReqVO } from '../social/social.dto.js';
 import { AuthLoginReqVO, type AuthLoginRespVO, type AuthPermissionInfoRespVO } from './auth.dto.js';
 import { AuthService } from './auth.service.js';
 
@@ -40,6 +41,25 @@ export class AuthController {
     const refreshToken = ctx.requiredString('refreshToken');
     const scope = await ctx.tenantScope();
     return success(await this.auth.refreshToken(scope, ctx.client(), refreshToken));
+  }
+
+  /** 社交授权的跳转地址。Java：AuthController#socialLogin，@PermitAll；type、redirectUri 都必填。 */
+  @Route('GET', '/system/auth/social-auth-redirect', PERMIT_ALL)
+  async socialAuthRedirect(@Ctx() ctx: WebContext): Promise<CommonResult<string>> {
+    const type = ctx.requiredInt('type');
+    const redirectUri = ctx.requiredString('redirectUri');
+    const scope = await ctx.tenantScope();
+    return success(await this.auth.socialAuthorizeUrl(scope, type, redirectUri));
+  }
+
+  /** 社交快捷登录，使用 code 授权码。Java：AuthController#socialQuickLogin，@PermitAll。 */
+  @Route('POST', '/system/auth/social-login', PERMIT_ALL)
+  async socialLogin(
+    @Ctx() ctx: WebContext,
+    @JsonBody(AuthSocialLoginReqVO) body: AuthSocialLoginReqVO,
+  ): Promise<CommonResult<AuthLoginRespVO>> {
+    const scope = await ctx.tenantScope();
+    return success(await this.auth.socialLogin(scope, ctx.client(), body));
   }
 
   /** 获取登录用户的权限信息，用户不存在时 data 为 null。Java：AuthController#getPermissionInfo。 */

@@ -1,5 +1,6 @@
 import { Field, inEnum, length, notEmpty, pattern, type SelfChecking } from '../../framework/web/dto.js';
 import { SOCIAL_TYPES } from '../enums.js';
+import { checkAuthParamLen } from '../social/social.dto.js';
 
 /**
  * 校验注解与文案取自 Java AuthLoginReqVO（含父类 CaptchaVerificationReqVO；captchaVerification 只在开启验证码时
@@ -29,7 +30,7 @@ export class AuthLoginReqVO implements SelfChecking {
   @Field('string')
   socialState!: string | null;
 
-  /** Java @AssertTrue isSocialCodeValid、isSocialState。 */
+  /** Java @AssertTrue isSocialCodeValid、isSocialState，再加授权码与 state 的长度限制（同 Go）。 */
   check(): string | null {
     if (this.socialType !== null && (this.socialCode === null || this.socialCode === '')) {
       return '授权码不能为空';
@@ -37,7 +38,7 @@ export class AuthLoginReqVO implements SelfChecking {
     if (this.socialType !== null && (this.socialState === null || this.socialState === '')) {
       return '授权 state 不能为空';
     }
-    return null;
+    return checkAuthParamLen(this.socialCode, this.socialState);
   }
 }
 

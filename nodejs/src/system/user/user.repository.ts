@@ -50,6 +50,15 @@ export class UserRepository {
     return row ? toAdminUser(row) : null;
   }
 
+  /** 在事务里对用户行加排他锁（FOR UPDATE），社交绑定与禁用、删除用户串行。 */
+  async lockForUpdate(manager: EntityManager, scope: TenantScope, id: bigint): Promise<AdminUser | null> {
+    const row = await this.query(manager, scope)
+      .andWhere('u.id = :id', { id: sqlValue(id) })
+      .setLock('pessimistic_write')
+      .getRawOne<Record<string, unknown>>();
+    return row ? toAdminUser(row) : null;
+  }
+
   /**
    * AdminUserServiceImpl#updateUserLogin：写 login_ip、login_date、update_time；请求带有效登录令牌时
    * DefaultDBFieldHandler 还会写 updater。时间为服务端时区的本地时间文本。

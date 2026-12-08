@@ -18,6 +18,7 @@ import { JobModule } from './infra/job/job.module.js';
 import { SseModule, type SseModuleConfig } from './infra/sse/sse.module.js';
 import { WebSocketModule, type WebSocketModuleConfig } from './infra/websocket/websocket.module.js';
 import { CAPTCHA_ENABLE } from './system/auth/auth.service.js';
+import { SOCIAL_API_BASE_OVERRIDE } from './system/social/social.service.js';
 import { SystemModule } from './system/system.module.js';
 
 export interface AppResources {
@@ -30,6 +31,8 @@ export interface AppResources {
   readonly encryptor: Encryptor;
   /** 本服务的 YUDAO_DATABASE_URL，数据源配置把它展示为编号 0 的主库。 */
   readonly databaseUrl: string;
+  /** 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE，默认空串。 */
+  readonly socialApiBaseOverride: string;
   /** WebSocket 与 SSE 的开关和参数。 */
   readonly websocket: WebSocketModuleConfig;
   readonly sse: SseModuleConfig;
@@ -47,6 +50,7 @@ class CoreModule {
       { provide: CAPTCHA_ENABLE, useValue: resources.captchaEnable },
       { provide: Encryptor, useValue: resources.encryptor },
       { provide: MASTER_DATABASE_URL, useValue: resources.databaseUrl },
+      { provide: SOCIAL_API_BASE_OVERRIDE, useValue: resources.socialApiBaseOverride },
     ];
     return { module: CoreModule, providers, exports: providers.map((provider) => provider.provide) };
   }

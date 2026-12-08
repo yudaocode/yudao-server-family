@@ -2,7 +2,7 @@
 // （Java yudao-boot-mini-jdk17 @ 9be291b8 的 @Tag、@Operation、@ApiAccessLog）取 Node 已登记路由的子集生成；不要手改。
 import type { RouteMeta } from './routes.js';
 
-/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 179 条。 */
+/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 192 条。 */
 export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'DELETE /admin-api/infra/config/delete': { module: '管理后台 - 参数配置', name: '删除参数配置', operateType: -1 },
   'DELETE /admin-api/infra/config/delete-list': { module: '管理后台 - 参数配置', name: '批量删除参数配置', operateType: -1 },
@@ -34,6 +34,9 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'DELETE /admin-api/system/post/delete-list': { module: '管理后台 - 岗位', name: '批量删除岗位', operateType: -1 },
   'DELETE /admin-api/system/role/delete': { module: '管理后台 - 角色', name: '删除角色', operateType: -1 },
   'DELETE /admin-api/system/role/delete-list': { module: '管理后台 - 角色', name: '批量删除角色', operateType: -1 },
+  'DELETE /admin-api/system/social-client/delete': { module: '管理后台 - 社交客户端', name: '删除社交客户端', operateType: -1 },
+  'DELETE /admin-api/system/social-client/delete-list': { module: '管理后台 - 社交客户端', name: '批量删除社交客户端', operateType: -1 },
+  'DELETE /admin-api/system/social-user/unbind': { module: '管理后台 - 社交用户', name: '取消社交绑定', operateType: -1 },
   'DELETE /admin-api/system/tenant-package/delete': { module: '管理后台 - 租户套餐', name: '删除租户套餐', operateType: -1 },
   'DELETE /admin-api/system/tenant-package/delete-list': { module: '管理后台 - 租户套餐', name: '批量删除租户套餐', operateType: -1 },
   'DELETE /admin-api/system/tenant/delete': { module: '管理后台 - 租户', name: '删除租户', operateType: -1 },
@@ -66,6 +69,7 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/system/area/get-by-ip': { module: '管理后台 - 地区', name: '获得 IP 对应的地区名', operateType: -1 },
   'GET /admin-api/system/area/tree': { module: '管理后台 - 地区', name: '获得地区树', operateType: -1 },
   'GET /admin-api/system/auth/get-permission-info': { module: '管理后台 - 认证', name: '获取登录用户的权限信息', operateType: -1 },
+  'GET /admin-api/system/auth/social-auth-redirect': { module: '管理后台 - 认证', name: '社交授权的跳转', operateType: -1 },
   'GET /admin-api/system/dept/get': { module: '管理后台 - 部门', name: '获得部门信息', operateType: -1 },
   'GET /admin-api/system/dept/list': { module: '管理后台 - 部门', name: '获取部门列表', operateType: -1 },
   'GET /admin-api/system/dept/list-all-simple': { module: '管理后台 - 部门', name: '获取部门精简信息列表', operateType: -1 },
@@ -110,6 +114,11 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/system/role/list-all-simple': { module: '管理后台 - 角色', name: '获取角色精简信息列表', operateType: -1 },
   'GET /admin-api/system/role/page': { module: '管理后台 - 角色', name: '获得角色分页', operateType: -1 },
   'GET /admin-api/system/role/simple-list': { module: '管理后台 - 角色', name: '获取角色精简信息列表', operateType: -1 },
+  'GET /admin-api/system/social-client/get': { module: '管理后台 - 社交客户端', name: '获得社交客户端', operateType: -1 },
+  'GET /admin-api/system/social-client/page': { module: '管理后台 - 社交客户端', name: '获得社交客户端分页', operateType: -1 },
+  'GET /admin-api/system/social-user/get': { module: '管理后台 - 社交用户', name: '获得社交用户', operateType: -1 },
+  'GET /admin-api/system/social-user/get-bind-list': { module: '管理后台 - 社交用户', name: '获得绑定社交用户列表', operateType: -1 },
+  'GET /admin-api/system/social-user/page': { module: '管理后台 - 社交用户', name: '获得社交用户分页', operateType: -1 },
   'GET /admin-api/system/tenant-package/get': { module: '管理后台 - 租户套餐', name: '获得租户套餐', operateType: -1 },
   'GET /admin-api/system/tenant-package/get-simple-list': { module: '管理后台 - 租户套餐', name: '获取租户套餐精简信息列表', operateType: -1 },
   'GET /admin-api/system/tenant-package/page': { module: '管理后台 - 租户套餐', name: '获得租户套餐分页', operateType: -1 },
@@ -138,6 +147,7 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'POST /admin-api/system/auth/login': { module: '管理后台 - 认证', name: '使用账号密码登录', operateType: -1 },
   'POST /admin-api/system/auth/logout': { module: '管理后台 - 认证', name: '登出系统', operateType: -1 },
   'POST /admin-api/system/auth/refresh-token': { module: '管理后台 - 认证', name: '刷新令牌', operateType: -1 },
+  'POST /admin-api/system/auth/social-login': { module: '管理后台 - 认证', name: '社交快捷登录，使用 code 授权码', operateType: -1 },
   'POST /admin-api/system/captcha/check': { module: '管理后台 - 验证码', name: '校验验证码', operateType: -1 },
   'POST /admin-api/system/captcha/get': { module: '管理后台 - 验证码', name: '获得验证码', operateType: -1 },
   'POST /admin-api/system/dept/create': { module: '管理后台 - 部门', name: '创建部门', operateType: -1 },
@@ -154,6 +164,8 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'POST /admin-api/system/permission/assign-user-role': { module: '管理后台 - 权限', name: '赋予用户角色', operateType: -1 },
   'POST /admin-api/system/post/create': { module: '管理后台 - 岗位', name: '创建岗位', operateType: -1 },
   'POST /admin-api/system/role/create': { module: '管理后台 - 角色', name: '创建角色', operateType: -1 },
+  'POST /admin-api/system/social-client/create': { module: '管理后台 - 社交客户端', name: '创建社交客户端', operateType: -1 },
+  'POST /admin-api/system/social-user/bind': { module: '管理后台 - 社交用户', name: '社交绑定，使用 code 授权码', operateType: -1 },
   'POST /admin-api/system/tenant-package/create': { module: '管理后台 - 租户套餐', name: '创建租户套餐', operateType: -1 },
   'POST /admin-api/system/tenant/create': { module: '管理后台 - 租户', name: '创建租户', operateType: -1 },
   'POST /admin-api/system/user/create': { module: '管理后台 - 用户', name: '新增用户', operateType: -1 },
@@ -176,6 +188,7 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'PUT /admin-api/system/oauth2-client/update': { module: '管理后台 - OAuth2 客户端', name: '更新 OAuth2 客户端', operateType: -1 },
   'PUT /admin-api/system/post/update': { module: '管理后台 - 岗位', name: '修改岗位', operateType: -1 },
   'PUT /admin-api/system/role/update': { module: '管理后台 - 角色', name: '修改角色', operateType: -1 },
+  'PUT /admin-api/system/social-client/update': { module: '管理后台 - 社交客户端', name: '更新社交客户端', operateType: -1 },
   'PUT /admin-api/system/tenant-package/update': { module: '管理后台 - 租户套餐', name: '更新租户套餐', operateType: -1 },
   'PUT /admin-api/system/tenant/update': { module: '管理后台 - 租户', name: '更新租户', operateType: -1 },
   'PUT /admin-api/system/user/profile/update': { module: '管理后台 - 用户个人中心', name: '修改用户个人信息', operateType: -1 },

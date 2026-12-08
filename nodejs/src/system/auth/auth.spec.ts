@@ -45,6 +45,14 @@ describe('AuthLoginReqVO 校验', () => {
     );
     expect(validationMessage(loginReq({ socialType: 10 }))).toBe('请求参数不正确:授权码不能为空');
     expect(validationMessage(loginReq({ socialType: 10, socialCode: 'c' }))).toBe('请求参数不正确:授权 state 不能为空');
+    // 授权码与 state 的长度（同 Go 的额外限制，按字符计）
+    expect(validationMessage(loginReq({ socialType: 20, socialCode: '中'.repeat(256), socialState: 's'.repeat(256) }))).toBeNull();
+    expect(validationMessage(loginReq({ socialType: 20, socialCode: 'c'.repeat(257), socialState: 's' }))).toBe(
+      '请求参数不正确:授权码长度不能超过 256 个字符',
+    );
+    expect(validationMessage(loginReq({ socialType: 20, socialCode: 'c', socialState: 's'.repeat(257) }))).toBe(
+      '请求参数不正确:state 长度不能超过 256 个字符',
+    );
   });
 });
 

@@ -50,6 +50,10 @@ async function bootstrap(): Promise<void> {
     logger.warn({ chars: missingGlyphs.join('') }, '验证码水印字体缺少字形，这些字符会画成方框');
   }
 
+  if (config.socialApiBaseOverride !== '') {
+    logger.warn({ env: 'YUDAO_SOCIAL_API_BASE_OVERRIDE' }, '社交平台请求改发到本机测试地址，只用于测试');
+  }
+
   // 与 Spring 6 一致：路由区分大小写、不忽略尾随斜杠；请求体由自己的中间件读取，不用 body-parser
   const server = express();
   server.set('case sensitive routing', true);
@@ -64,6 +68,7 @@ async function bootstrap(): Promise<void> {
       captchaEnable: config.captchaEnable,
       encryptor: config.encryptor,
       databaseUrl: config.databaseUrl,
+      socialApiBaseOverride: config.socialApiBaseOverride,
       websocket: config.websocket,
       sse: config.sse,
     }),

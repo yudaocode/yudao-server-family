@@ -12,7 +12,8 @@
 - 2026-12-09 P2 地区与 IP：`/system/area/tree`、`/system/area/get-by-ip`（`framework/ip`，第 9 节）。
 - 2026-12-09 P2 OAuth2 管理：客户端的增删改查（`/system/oauth2-client/*`）、访问令牌的分页与强制退出（`/system/oauth2-token/*`，经登出流程，登录日志 `LOGOUT_DELETE`）。
 - 2026-12-09 P2 数据源配置：`/infra/data-source-config/*`，密码按 EncryptTypeHandler 加密（`framework/db/encryptor.ts`），连接校验只支持 MySQL（第 13 节）。
-- 尚未实现：S3、FTP、SFTP 存储器（配置可保存，读写按系统异常），System/Infra 其余模块、社交登录绑定（登录带 `socialType` 时账号密码通过后返回 501）、短信登录、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
+- 2026-12-09 P2 社交登录：社交客户端、社交用户的管理接口，社交授权跳转、社交快捷登录、账号密码登录时绑定、个人中心绑定与解绑（`system/social`，平台请求在 `system/social/provider`，同 Go）。经 HTTP 只用 E2E 的本机钉钉替身验证，其它平台只有请求层的单元测试，没有连过真实平台（第 13 节）。
+- 尚未实现：S3、FTP、SFTP 存储器（配置可保存，读写按系统异常），System/Infra 其余模块、短信登录、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Node.js 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 1（NestJS 按领域模块）。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：一个 Node.js 进程，不开 `cluster`，不起多副本。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
 - 建立 `package.json`、验收命令或 E2E 入口时，在同一次变更里更新本文件。
@@ -176,7 +177,7 @@ pnpm build             # tsc 输出到 dist/
 pnpm test:integration  # 真库集成：scripts/integration.sh 新建专用 MySQL 8.4 与 Redis 容器，跑 test/integration/*.it.ts
 ```
 
-- 服务入口 `node dist/main.js`，只读环境变量，变量名与 Go、Rust 一致：`YUDAO_DATABASE_URL`（必填，`mysql://`）、`YUDAO_REDIS_URL`、`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，端口 0 取随机端口，实际地址见 INFO 日志「开始监听」的 `addr`，这一行不受日志级别影响）、`YUDAO_DATABASE_MAX_OPEN_CONNS`（默认 20）、`YUDAO_TIME_ZONE`（默认 `Asia/Shanghai`）、`YUDAO_CAPTCHA_ENABLE`（默认 true，按 Spring 的布尔转换）、`YUDAO_CAPTCHA_TYPE`（`blockPuzzle` 默认、`clickWord`、`pictureWord`）、`YUDAO_CAPTCHA_WATER_MARK`（默认「芋道源码」）、`YUDAO_LOG_LEVEL`（debug/info/warn/error，不区分大小写）、`YUDAO_ACCESS_LOG_ENABLE`（`yudao.access-log.enable`，默认 true，按 Spring 的布尔转换；只控制 API 访问日志，错误日志没有开关）、`YUDAO_WEBSOCKET_ENABLE`（默认 true）、`YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL`（凭据复核间隔，默认 25s，Java 没有）、`YUDAO_SSE_ENABLE`（默认 false）、`YUDAO_SSE_HEARTBEAT_INTERVAL`（25s）、`YUDAO_SSE_EMITTER_TIMEOUT`（30m）、`YUDAO_SSE_RETRY_INTERVAL`（5s）、`YUDAO_SSE_SEND_TIMEOUT`（3s）、`YUDAO_SSE_MAX_SEND_FAILURES`（3）、`YUDAO_ENCRYPTOR_PASSWORD`（`mybatis-plus.encryptor.password`，默认同 Java，UTF-8 后须为 16、24、32 字节，启动时检查）。时长写毫秒整数或 Go 写法（`500ms`、`25s`、`1m30s`），范围 1 毫秒到 2147483647 毫秒。
+- 服务入口 `node dist/main.js`，只读环境变量，变量名与 Go、Rust 一致：`YUDAO_DATABASE_URL`（必填，`mysql://`）、`YUDAO_REDIS_URL`、`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，端口 0 取随机端口，实际地址见 INFO 日志「开始监听」的 `addr`，这一行不受日志级别影响）、`YUDAO_DATABASE_MAX_OPEN_CONNS`（默认 20）、`YUDAO_TIME_ZONE`（默认 `Asia/Shanghai`）、`YUDAO_CAPTCHA_ENABLE`（默认 true，按 Spring 的布尔转换）、`YUDAO_CAPTCHA_TYPE`（`blockPuzzle` 默认、`clickWord`、`pictureWord`）、`YUDAO_CAPTCHA_WATER_MARK`（默认「芋道源码」）、`YUDAO_LOG_LEVEL`（debug/info/warn/error，不区分大小写）、`YUDAO_ACCESS_LOG_ENABLE`（`yudao.access-log.enable`，默认 true，按 Spring 的布尔转换；只控制 API 访问日志，错误日志没有开关）、`YUDAO_WEBSOCKET_ENABLE`（默认 true）、`YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL`（凭据复核间隔，默认 25s，Java 没有）、`YUDAO_SSE_ENABLE`（默认 false）、`YUDAO_SSE_HEARTBEAT_INTERVAL`（25s）、`YUDAO_SSE_EMITTER_TIMEOUT`（30m）、`YUDAO_SSE_RETRY_INTERVAL`（5s）、`YUDAO_SSE_SEND_TIMEOUT`（3s）、`YUDAO_SSE_MAX_SEND_FAILURES`（3）、`YUDAO_ENCRYPTOR_PASSWORD`（`mybatis-plus.encryptor.password`，默认同 Java，UTF-8 后须为 16、24、32 字节，启动时检查）、`YUDAO_SOCIAL_API_BASE_OVERRIDE`（只供测试，默认空：社交平台的服务端请求改发到 `http://127.0.0.1:端口`，不接受其它主机，启动时打一条 WARN，同 Go）。时长写毫秒整数或 Go 写法（`500ms`、`25s`、`1m30s`），范围 1 毫秒到 2147483647 毫秒。
 - HTTP E2E：仓库根运行 `e2e/nodejs/run.sh`（选项见 `--help`）。它先 `pnpm build`，自建并清理专用 MySQL 与 Redis 容器，用白名单环境起三个实例（三种验证码），再跑 `e2e/nodejs/test_*.py`。这几条用例从 `e2e/go` 的同名用例复制，只改了运行入口和布尔配置的解析，共用部分抽到根 `e2e/` 后改为引用。
 - 真库集成与 E2E 都会起 Docker 容器，按根规范错开重型套件，先跑集成再跑 E2E。
 
@@ -199,7 +200,7 @@ pnpm test:integration  # 真库集成：scripts/integration.sh 新建专用 MySQ
 
 - 不缓存租户校验结果、OAuth2 客户端、用户角色、角色与权限菜单，每次查库，变更提交后立即生效（Java 分别缓存 1 分钟到 1 小时）。影响所有需要登录或租户的接口。
 - 刷新令牌、登出只作用于令牌所属租户（同 Rust 第 9 节、Go）：跨租户刷新返回 400「无效的刷新令牌」（Java 在构建用户信息处 NPE 成 500），跨租户登出什么都不做。签发与刷新时锁住用户行复核状态，用户已停用时刷新也返回「无效的刷新令牌」。
-- 登录带 `socialType` 时，账号密码通过后返回 501「功能未实现/未开启」，不绑定社交账号（同 Go 当前阶段）。
+- 登录带 `socialType` 时，账号密码通过后绑定社交用户，可取用同一 code、state 的社交登录留下的接续记录（下面「社交登录」，同 Go）。
 - 请求体里同名的 JSON 成员取最后一个，前一个的类型错误不报（`JSON.parse` 的行为）；Jackson 依次赋值，前一个类型不对时会报错。
 - 同一字段有多条校验规则同时违规时，按装饰器里的书写顺序取第一条；Java 不保证顺序。
 - 验证码二级票据用一次 `DEL` 的结果判断是否通过（Java AJ 先 `EXISTS` 再 `DEL`），并发重放只有一个请求通过。
@@ -309,6 +310,17 @@ OAuth2 管理（P2，`system/oauth2`）：
 - 连接超时 5 秒（同 Go），Connector/J 默认不限时。TLS 按 `sslMode`（或旧的 `useSSL`）：PREFERRED 先试 TLS（不校验证书），服务端不支持 TLS 时改用明文；REQUIRED 不校验证书；VERIFY_CA 与 VERIFY_IDENTITY 都校验证书链与主机名（比 VERIFY_CA 严格，同 Go）。其余 Connector/J 参数不转换；明文连接上的 caching_sha2_password 由 mysql2 自动取服务端公钥，不看 `allowPublicKeyRetrieval`（同 Go）。
 - 编号 0 的主库展示为本服务 `YUDAO_DATABASE_URL` 转成的 `jdbc:mysql://主机:端口/库名`，只保留 ssl-mode、charset、timezone 等白名单参数，不含密码（同 Go）；Java 展示 Spring 配置里的原始 JDBC 地址。
 - 加密密钥长度在启动时检查（同 Go），Java 在第一次读写加密字段时报错。
+
+社交登录（P2，`system/social`，平台请求在 `system/social/provider`，同 Go「社交登录」与第 9 节）：
+
+- 凭据只取本租户、该用户类型、已启用的社交客户端（`selectOne`，多行按系统异常），不合并 yaml 的全局配置，不内置示例密钥。社交客户端查重取主键最小的一行（见「管理侧唯一性校验」）。与 Java 一样返回密钥（编辑回显）。小程序订阅消息（`send-subscribe-message`）不在首版。
+- state 为去掉连字符的 UUID，存 Redis `social_auth_state:{state}` 24 小时，值绑定「租户:用户类型:平台:社交客户端编号」；登录、绑定时值一致才用 Lua 原子比较删除，上下文不符的请求不通过也不消耗；空值或超过 128 字节不查缓存，直接 `Illegal state`。每次登录、绑定都校验并消费 state、向平台换码，不按 type + code + state 复用历史社交用户（Java 复用）。
+- 社交用户按 type + openid（取编号最小的一条）更新或插入，不保存可复用的授权材料：`token` 为 NULL、`code` 为空串、`state` 为 NULL，原始令牌数据置空令牌类字段，原始用户数据递归删除凭据键（忽略大小写与下划线，键表同 Go、Rust），超过 1024 个字符存 `{"truncated":true}`；昵称、头像超过列宽按字符截断。管理端 `get`、`page` 的 token、code、state 为 null，原始数据再去一次凭据键，不是合法 JSON 时为 null（库里可能有 Java 写入的完整令牌）。原始用户数据的键按 UTF-8 字节序输出、数字保留原文（Go map 编码；Java fastjson 为 HashMap 顺序）。
+- 未绑定的社交登录报 1_002_000_005，同时写一条 10 分钟的接续记录（`social_auth_continuation:{租户}:{用户类型}:{平台}:{sha256(code\nstate)}`，值为社交用户编号与客户端凭据指纹）；账号密码登录带同一 code、state 时，密码通过后 GETDEL 取用，凭据指纹不一致报授权失败「社交平台配置已变更，请重新授权」，没有记录时再向平台换码。个人中心绑定只换码。
+- 绑定先在事务外向平台换码，再在一个事务里锁定被绑定的用户（本租户、未删除、未停用，`FOR UPDATE`；停用报 1_002_003_006）、保存社交用户、按条件删除（只改 `deleted`）该社交用户已有的绑定与该用户在同一平台的绑定后插入新绑定。解绑照 Java 删本人在该平台的全部绑定；绑定、解绑、绑定列表按登录用户自己的租户，不随 `visit-tenant-id` 切换。
+- 授权码与 state 限 256 个字符（Java 不限制，表里两列为 varchar(256)），超过报参数错误。
+- 平台请求用 `node:http`/`node:https` 与模块自己的 Agent：不读代理环境变量、不跟随重定向，连接 10 秒、整体 30 秒超时，响应体上限 8 MiB（超过报「社交平台响应过大」），非 2xx 只告警、仍按 JSON 解析（同 JustAuth）。平台错误只给本地文案与平台错误码（字母、数字与 `._-`，不超过 64），不带平台 message 原文；网络错误与非 JSON 响应只记固定分类、状态码与长度。授权地址里 `client_id`、`agentid` 按表单编码（Java 不编码，凭据里没有特殊字符时相同），公众号 `redirect_uri` 按 JustAuth `urlEncode`，由 `provider.spec.ts` 对照 JustAuth 1.16.7 实跑的 `testdata/authorize-probe.txt`。
+- E2E 用本机社交平台替身（`e2e/nodejs/social_fake.py`，取自 Go，只实现钉钉新版的换码与取用户，只绑 127.0.0.1 随机端口），经 `YUDAO_SOCIAL_API_BASE_OVERRIDE` 改发，Host 头保留平台域名。
 
 下面是已选定、待相应模块实现后验证的做法：
 

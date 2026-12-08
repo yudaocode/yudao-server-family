@@ -1,12 +1,13 @@
 /**
  * 管理端认证（AdminAuthServiceImpl）。登录流程不在事务里：每一步的登录日志立即落库，后续失败也保留（与 Java 一致）。
  *
- * 社交登录绑定（socialType 非空）属于后续阶段，当前返回 501「未实现」，切入点在 login 里的分支。
+ * 账号密码登录带 socialType 时，密码通过后绑定社交用户；可取用同一 code、state 的社交登录留下的接续记录（nodejs/AGENTS.md
+ * 「社交登录」）。
  */
 import { Inject, Injectable } from '@nestjs/common';
 
 import { CaptchaEngine } from '../../framework/captcha/captcha-engine.js';
-import { exception, GlobalErrorCodes, invalidParam } from '../../framework/exception/service-exception.js';
+import { exception, invalidParam } from '../../framework/exception/service-exception.js';
 import { getLogger } from '../../framework/log/logger.js';
 import { UserType } from '../../framework/security/login-user.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
@@ -17,6 +18,8 @@ import { ErrorCodes } from '../error-code.js';
 import { LoginLogService } from '../logger/login-log.service.js';
 import { OAuth2TokenService } from '../oauth2/oauth2-token.service.js';
 import { enableRoles, filterDisableMenus, PermissionService } from '../permission/permission.service.js';
+import type { AuthSocialLoginReqVO } from '../social/social.dto.js';
+import { BindPurpose, SocialService } from '../social/social.service.js';
 import { UserService } from '../user/user.service.js';
 import type { AuthLoginReqVO, AuthLoginRespVO, AuthPermissionInfoRespVO, MenuVO } from './auth.dto.js';
 
@@ -34,6 +37,7 @@ export class AuthService {
     @Inject(PermissionService) private readonly permissions: PermissionService,
     @Inject(CaptchaEngine) private readonly captcha: CaptchaEngine,
     @Inject(CAPTCHA_ENABLE) private readonly captchaEnable: boolean,
+    @Inject(SocialService) private readonly social: SocialService,
   ) {}
 
   private async createLoginLog(
@@ -70,10 +74,41 @@ export class AuthService {
     await this.validateCaptcha(scope, client, req.captchaVerification, username);
     const found = await this.authenticate(scope, client, username, password);
     if (req.socialType !== null) {
-      // 社交绑定在后续阶段实现；此处先拒绝，不签发令牌
-      throw exception(GlobalErrorCodes.NOT_IMPLEMENTED);
+      // 字段校验已保证 socialCode、socialState 非空
+      await this.social.bindSocialUser(
+        scope,
+        found.id,
+        UserType.ADMIN,
+        req.socialType,
+        req.socialCode ?? '',
+        req.socialState ?? '',
+        client.operator,
+        BindPurpose.FOR_LOGIN,
+      );
     }
     return this.createTokenAfterLoginSuccess(scope, client, found, username, LoginLogType.LOGIN_USERNAME);
+  }
+
+  /** AdminAuthServiceImpl 经 SocialClientService#getAuthorizeUrl：管理员类型的社交客户端。 */
+  socialAuthorizeUrl(scope: TenantScope, socialType: number, redirectUri: string): Promise<string> {
+    return this.social.getAuthorizeUrl(scope, socialType, UserType.ADMIN, redirectUri);
+  }
+
+  /**
+   * AdminAuthServiceImpl#socialLogin：授权码换取社交用户 → 绑定的管理员（没有绑定报 1_002_000_005）→ 用户存在 → 状态 →
+   * 记录登录日志（101，账号为用户名）并创建令牌。
+   */
+  async socialLogin(scope: TenantScope, client: ClientInfo, req: AuthSocialLoginReqVO): Promise<AuthLoginRespVO> {
+    // 字段校验已保证 type、code、state 非空
+    const userId = await this.social.getSocialUserByCode(scope, UserType.ADMIN, req.type ?? 0, req.code ?? '', req.state ?? '');
+    if (userId === null) {
+      throw exception(ErrorCodes.AUTH_THIRD_LOGIN_NOT_BIND);
+    }
+    const found = await this.users.getUser(scope, userId);
+    if (found === null) {
+      throw exception(ErrorCodes.USER_NOT_EXISTS);
+    }
+    return this.createTokenAfterLoginSuccess(scope, client, found, found.username, LoginLogType.LOGIN_SOCIAL);
   }
 
   /** 开启验证码时先按 CodeEnableGroup 校验非空，再做二次校验；不通过时记 CAPTCHA_CODE_ERROR 日志。 */

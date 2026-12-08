@@ -23,6 +23,8 @@ export interface AppConfig {
   readonly sse: SseConfig;
   /** mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认同 Java）：加密字段的 AES 密钥。 */
   readonly encryptor: Encryptor;
+  /** 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE：社交平台的服务端请求改发到这个本机地址；默认空串。 */
+  readonly socialApiBaseOverride: string;
 }
 
 /** yudao.websocket.*：路径固定 /infra/ws，发送者只有 local。 */
@@ -99,6 +101,22 @@ function parseAddr(raw: string): { host: string; port: number } {
   return { host: match[1] ?? match[2] ?? '', port };
 }
 
+/**
+ * 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE：只接受 http://127.0.0.1:端口（不带路径、查询串与账号），社交平台请求里带着
+ * 社交客户端的密钥与授权码，不能借此转发到其它主机。
+ */
+export function parseSocialApiBaseOverride(raw: string): string {
+  if (raw === '') {
+    return '';
+  }
+  const match = /^http:\/\/127\.0\.0\.1:(\d{1,5})\/?$/i.exec(raw);
+  const port = match ? Number(match[1]) : NaN;
+  if (!match || port < 1 || port > 65535) {
+    throw new Error('YUDAO_SOCIAL_API_BASE_OVERRIDE 只能是 http://127.0.0.1:端口（仅供测试）');
+  }
+  return `http://127.0.0.1:${port}`;
+}
+
 export function loadConfig(env: Env = process.env): AppConfig {
   const databaseUrl = env.YUDAO_DATABASE_URL;
   if (databaseUrl === undefined || databaseUrl === '') {
@@ -156,5 +174,6 @@ export function loadConfig(env: Env = process.env): AppConfig {
       maxSendFailures: parsePositiveInt('YUDAO_SSE_MAX_SEND_FAILURES', value(env, 'YUDAO_SSE_MAX_SEND_FAILURES', '3')),
     },
     encryptor,
+    socialApiBaseOverride: parseSocialApiBaseOverride(value(env, 'YUDAO_SOCIAL_API_BASE_OVERRIDE', '')),
   };
 }

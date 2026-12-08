@@ -34,6 +34,9 @@ export const Tables = {
   NOTICE: 'system_notice',
   NOTIFY_TEMPLATE: 'system_notify_template',
   NOTIFY_MESSAGE: 'system_notify_message',
+  SOCIAL_CLIENT: 'system_social_client',
+  SOCIAL_USER: 'system_social_user',
+  SOCIAL_USER_BIND: 'system_social_user_bind',
 } as const;
 
 type Row = Record<string, unknown>;

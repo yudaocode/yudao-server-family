@@ -8,6 +8,7 @@ export const ErrorCodes = {
   AUTH_LOGIN_BAD_CREDENTIALS: { code: 1_002_000_000, msg: '登录失败，账号密码不正确' },
   AUTH_LOGIN_USER_DISABLED: { code: 1_002_000_001, msg: '登录失败，账号被禁用' },
   AUTH_LOGIN_CAPTCHA_CODE_ERROR: { code: 1_002_000_004, msg: '验证码不正确，原因：{}' },
+  AUTH_THIRD_LOGIN_NOT_BIND: { code: 1_002_000_005, msg: '未绑定账号，需要进行绑定' },
 
   // ========== 菜单模块 1-002-001-000 ==========
   MENU_NAME_DUPLICATE: { code: 1_002_001_000, msg: '已经存在该名字的菜单' },
@@ -32,6 +33,7 @@ export const ErrorCodes = {
   USER_EMAIL_EXISTS: { code: 1_002_003_002, msg: '邮箱已经存在' },
   USER_NOT_EXISTS: { code: 1_002_003_003, msg: '用户不存在' },
   USER_PASSWORD_FAILED: { code: 1_002_003_005, msg: '用户密码校验失败' },
+  USER_IS_DISABLE: { code: 1_002_003_006, msg: '名字为【{}】的用户已被禁用' },
   USER_COUNT_MAX: { code: 1_002_003_008, msg: '创建用户失败，原因：超过租户最大租户配额({})！' },
   USER_ADMIN_NOT_ALLOW_DISABLE: { code: 1_002_003_012, msg: '超级管理员或租户管理员账号不能禁用' },
   USER_ADMIN_NOT_ALLOW_DELETE: { code: 1_002_003_013, msg: '超级管理员或租户管理员账号不能删除' },
@@ -80,6 +82,12 @@ export const ErrorCodes = {
   TENANT_PACKAGE_USED: { code: 1_002_016_001, msg: '租户正在使用该套餐，请给租户重新设置套餐后再尝试删除' },
   TENANT_PACKAGE_DISABLE: { code: 1_002_016_002, msg: '名字为【{}】的租户套餐已被禁用' },
   TENANT_PACKAGE_NAME_DUPLICATE: { code: 1_002_016_003, msg: '已经存在该名字的租户套餐' },
+
+  // ========== 社交用户 1-002-018-000 ==========
+  SOCIAL_USER_AUTH_FAILURE: { code: 1_002_018_000, msg: '社交授权失败，原因是：{}' },
+  SOCIAL_USER_NOT_FOUND: { code: 1_002_018_001, msg: '社交授权失败，找不到对应的用户' },
+  SOCIAL_CLIENT_NOT_EXISTS: { code: 1_002_018_210, msg: '社交客户端不存在' },
+  SOCIAL_CLIENT_UNIQUE: { code: 1_002_018_211, msg: '社交客户端已存在配置' },
 
   // ========== OAuth2 客户端 1-002-020-000 ==========
   OAUTH2_CLIENT_NOT_EXISTS: { code: 1_002_020_000, msg: 'OAuth2 客户端不存在' },

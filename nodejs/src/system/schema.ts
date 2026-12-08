@@ -4,6 +4,7 @@
 import type { SchemaRequirements } from '../framework/db/schema-check.js';
 import { ACCESS_TOKEN_COLUMNS, ADMIN_USER_COLUMNS, MENU_COLUMNS, REFRESH_TOKEN_COLUMNS, Tables } from './entity/tables.js';
 import { OAUTH2_CLIENT_COLUMNS } from './oauth2/oauth2-client.repository.js';
+import { SOCIAL_CLIENT_COLUMNS, SOCIAL_USER_BIND_COLUMNS, SOCIAL_USER_COLUMNS } from './social/social.repository.js';
 
 const AUDIT = ['creator', 'create_time', 'updater', 'update_time', 'deleted'];
 
@@ -77,6 +78,9 @@ export const SYSTEM_SCHEMA: SchemaRequirements = {
   [Tables.OAUTH2_ACCESS_TOKEN]: [...ACCESS_TOKEN_COLUMNS, ...AUDIT],
   [Tables.OAUTH2_REFRESH_TOKEN]: [...REFRESH_TOKEN_COLUMNS, ...AUDIT],
   [Tables.OAUTH2_CODE]: ['id', 'user_id', 'user_type', 'tenant_id', 'deleted'],
+  [Tables.SOCIAL_CLIENT]: [...SOCIAL_CLIENT_COLUMNS, 'tenant_id', ...AUDIT],
+  [Tables.SOCIAL_USER]: [...SOCIAL_USER_COLUMNS, 'tenant_id', ...AUDIT],
+  [Tables.SOCIAL_USER_BIND]: [...SOCIAL_USER_BIND_COLUMNS, 'tenant_id', ...AUDIT],
   [Tables.NOTICE]: ['id', 'title', 'content', 'type', 'status', 'tenant_id', ...AUDIT],
   [Tables.NOTIFY_TEMPLATE]: ['id', 'name', 'code', 'type', 'nickname', 'content', 'params', 'status', 'remark', ...AUDIT],
   [Tables.NOTIFY_MESSAGE]: [
