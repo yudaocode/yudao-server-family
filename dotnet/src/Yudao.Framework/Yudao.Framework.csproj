@@ -21,6 +21,13 @@
   <Import Project="Captcha/Captcha.props" />
 
   <ItemGroup>
+    <!-- 地区与 IP：原样取自 Java 基线 yudao-spring-boot-starter-biz-ip 的 resources（见 Ip/NOTICE） -->
+    <EmbeddedResource Include="Ip\area.csv" LogicalName="Yudao.Framework.Ip.area.csv" />
+    <EmbeddedResource Include="Ip\ip2region.xdb" LogicalName="Yudao.Framework.Ip.ip2region.xdb" />
+    <None Include="Ip\NOTICE" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Yudao.UnitTests" />
     <InternalsVisibleTo Include="Yudao.IntegrationTests" />
   </ItemGroup>

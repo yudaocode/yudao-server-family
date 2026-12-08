@@ -5,6 +5,7 @@ using Yudao.Module.Infra.Api;
 using Yudao.Module.Infra.Config;
 using Yudao.Module.Infra.File;
 using Yudao.Module.Infra.Logger;
+using Yudao.Module.Infra.Redis;
 using Yudao.Module.Infra.WebSocket;
 
 namespace Yudao.Module.Infra;
@@ -52,6 +53,7 @@ public static class InfraModule
         services.AddSingleton<IWebSocketSenderApi, WebSocketSenderApi>();
         services.AddSingleton<ISseSenderApi, SseSenderApi>();
         services.AddSingleton<IWebSocketMessageListener, DemoWebSocketMessageListener>();
+        services.AddSingleton<IRedisMonitorService, RedisMonitorService>();
         return services;
     }
 }

@@ -18,6 +18,10 @@
   <ItemGroup>
     <!-- 文件模块的 Java 探针用例（与 Go internal/infra/file/testdata 同一份） -->
     <None Include="File\testdata\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Properties#load 与遍历顺序的 JDK 17 探针结果（与 Go internal/framework/javaprops/testdata 同一份） -->
+    <None Include="Redis\testdata\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- IPUtils#getAreaId 的 Java 实跑结果与 JDK 17 十进制数字表（与 Go internal/framework/ip/testdata 同一份） -->
+    <None Include="Ip\testdata\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

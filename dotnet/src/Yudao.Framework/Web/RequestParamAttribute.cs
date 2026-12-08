@@ -25,7 +25,7 @@ public sealed class RequestParamAttribute : ModelBinderAttribute
     public bool Required { get; init; } = true;
 
     /// <summary>
-    /// 缺省值（Java <c>defaultValue</c>），设置后缺参与空串都取它。目前只用于 string。
+    /// 缺省值（Java <c>defaultValue</c>）：string 在缺参与空串时取它；int / int? 的规则见 <see cref="RequestParamBinder"/>。
     /// </summary>
     public string? DefaultValue { get; init; }
 }
@@ -85,11 +85,26 @@ internal sealed class RequestParamBinder : IModelBinder
             }
             return values.Count == 0 ? Missing.Value : string.Join(",", values);
         }
+        var underlying = Nullable.GetUnderlyingType(type) ?? type;
+        if (underlying == typeof(int) && attribute.DefaultValue is { } defaultValue)
+        {
+            // Integer 参数带 defaultValue（Spring 6.2.19 实跑，同 Go web.Params.DefaultInt）：缺参、单个空白值、多个值且第一个是
+            // 字面空串时取默认值；多个值且第一个只有空白时按逗号拼接后的整串报 String[] 类型错误；其余同不带默认值的转换
+            if (values.Count == 0 || (values.Count == 1 && SpringConversion.TrimAllWhitespace(values[0]).Length == 0)
+                || (values.Count > 1 && values[0].Length == 0))
+            {
+                values = [defaultValue];
+            }
+            else if (values.Count > 1 && SpringConversion.TrimAllWhitespace(values[0]).Length == 0)
+            {
+                throw SpringConversion.ParamMismatch(name, "java.lang.String[]", "java.lang.Integer",
+                    SpringConversion.NumberError(SpringConversion.TrimAllWhitespace(string.Join(",", values))));
+            }
+        }
         if (values.Count == 0)
         {
             return Missing.Value;
         }
-        var underlying = Nullable.GetUnderlyingType(type) ?? type;
         if (underlying == typeof(long) || underlying == typeof(int))
         {
             var bits = underlying == typeof(long) ? 64 : 32;

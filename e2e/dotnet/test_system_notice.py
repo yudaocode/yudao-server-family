@@ -1,4 +1,4 @@
-"""（自 e2e/go/test_system_notify.py 的 NoticeTest 移植，断言不变；站内信随后续阶段移植。）
+"""（自 e2e/go/test_system_notify.py 的 NoticeTest 移植，断言不变；站内信见 test_system_notify.py。）
 
 System 通知公告的 HTTP E2E（主实例）：公告的增删改查、删除人回填、校验与显式 id、两租户隔离与权限。推送见
 test_infra_websocket.py、test_infra_sse.py。

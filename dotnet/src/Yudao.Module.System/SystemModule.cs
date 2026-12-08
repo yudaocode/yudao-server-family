@@ -9,6 +9,7 @@ using Yudao.Module.System.Dept;
 using Yudao.Module.System.Dict;
 using Yudao.Module.System.Logger;
 using Yudao.Module.System.Notice;
+using Yudao.Module.System.Notify;
 using Yudao.Module.System.OAuth2;
 using Yudao.Module.System.Permission;
 using Yudao.Module.System.Security;
@@ -56,6 +57,11 @@ public static class SystemModule
             "creator", "create_time", "updater", "update_time", "deleted"],
         ["system_tenant_package"] = ["id", "name", "status", "remark", "menu_ids", "creator", "create_time", "updater", "update_time", "deleted"],
         ["system_notice"] = ["id", "title", "content", "type", "status", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_notify_template"] = ["id", "name", "code", "type", "nickname", "content", "params", "status", "remark",
+            "creator", "create_time", "updater", "update_time", "deleted"],
+        ["system_notify_message"] = ["id", "user_id", "user_type", "template_id", "template_code", "template_type", "template_nickname",
+            "template_content", "template_params", "read_status", "read_time", "creator", "create_time", "updater", "update_time", "deleted",
+            "tenant_id"],
     };
 
     public static IServiceCollection AddSystemModule(this IServiceCollection services, CaptchaOptions captchaOptions)
@@ -104,6 +110,10 @@ public static class SystemModule
         services.AddSingleton<ISecurityBackend, SystemSecurityBackend>();
         services.AddSingleton<NoticeRepository>();
         services.AddSingleton<INoticeService, NoticeService>();
+        services.AddSingleton<NotifyTemplateRepository>();
+        services.AddSingleton<INotifyTemplateService, NotifyTemplateService>();
+        services.AddSingleton<NotifyMessageRepository>();
+        services.AddSingleton<INotifyMessageService, NotifyMessageService>();
         return services;
     }
 }

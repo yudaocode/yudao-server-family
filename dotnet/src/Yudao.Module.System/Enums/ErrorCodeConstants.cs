@@ -88,6 +88,13 @@ public static class ErrorCodeConstants
     // ========== OAuth2 客户端 1-002-020-000 ==========
     public static readonly ErrorCode OAuth2ClientNotExists = new(1_002_020_000, "OAuth2 客户端不存在");
     public static readonly ErrorCode OAuth2ClientDisable = new(1_002_020_002, "OAuth2 客户端已禁用");
+
+    // ========== 站内信模版 1-002-026-000 ==========
+    public static readonly ErrorCode NotifyTemplateNotExists = new(1_002_026_000, "站内信模版不存在");
+    public static readonly ErrorCode NotifyTemplateCodeDuplicate = new(1_002_026_001, "已经存在编码为【{}】的站内信模板");
+
+    // ========== 站内信发送 1-002-028-000 ==========
+    public static readonly ErrorCode NotifySendTemplateParamMiss = new(1_002_028_000, "模板参数({})缺失");
 }
 
 /// <summary>

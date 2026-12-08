@@ -49,7 +49,12 @@ public static class JavaJsonBody
         {
             throw ServiceException.TypeMismatch(null);
         }
-        var reader = new Utf8JsonReader(body, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow });
+        // 嵌套上限同 Jackson StreamReadConstraints（1000 层），超出按系统异常
+        var reader = new Utf8JsonReader(body, new JsonReaderOptions
+        {
+            CommentHandling = JsonCommentHandling.Disallow,
+            MaxDepth = JavaJsonValue.MaxDepth,
+        });
         reader.Read();
         if (reader.TokenType == JsonTokenType.Null)
         {
@@ -165,11 +170,18 @@ public static class JavaJsonBody
         {
             // Map<String, Object>（如 FileConfigSaveReqVO.config）：只接受 JSON 对象，取原样的 JSON 交给调用方按 Jackson 读成 Map
             // 的规则处理（重复键取后一个）；字符串、数字、数组等按类型错误
-            if (reader.TokenType != JsonTokenType.StartObject)
-            {
-                throw ServiceException.TypeMismatch(path);
-            }
+            RequireMapObject(ref reader, path);
             return JsonElement.ParseValue(ref reader);
+        }
+        if (type == typeof(JavaJsonValue))
+        {
+            // 需要键顺序与值的 Java 类型的 Map<String, Object>（如站内信的 templateParams）
+            if (reader.TokenType == JsonTokenType.Null)
+            {
+                return null;
+            }
+            RequireMapObject(ref reader, path);
+            return JavaJsonValue.FromElement(JsonElement.ParseValue(ref reader));
         }
         if (TryGetElementType(type, out var elementType))
         {
@@ -268,6 +280,24 @@ public static class JavaJsonBody
             default:
                 throw ServiceException.TypeMismatch(path);
         }
+    }
+
+    /// <summary>
+    /// <c>Map&lt;String, Object&gt;</c> 字段收到的不是 JSON 对象（Jackson 2.21.4 实跑，见 Go <c>TestDecodeMapFieldsMatchJackson</c>）：
+    /// 空串与只含不大于 U+0020 字符的字符串报「请求参数类型错误:」（InvalidFormatException 的原值是空串），其它字符串、数字、
+    /// 布尔、数组报「请求参数类型错误:字段」。
+    /// </summary>
+    private static void RequireMapObject(ref Utf8JsonReader reader, string path)
+    {
+        if (reader.TokenType == JsonTokenType.StartObject)
+        {
+            return;
+        }
+        if (reader.TokenType == JsonTokenType.String && reader.GetString()!.All(c => c <= ' '))
+        {
+            throw ServiceException.TypeMismatch("");
+        }
+        throw ServiceException.TypeMismatch(path);
     }
 
     private static bool TryGetElementType(Type type, out Type elementType)

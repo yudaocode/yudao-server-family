@@ -5,7 +5,7 @@
 ## 1. 现状
 
 - 2026-12-06 按用户指令开工，已有 MySQL 登录纵切：登录前租户接口（get-id-by-name、simple-list、get-by-website）、账号密码登录、权限信息与菜单、刷新、登出、三种验证码（获取、校验、登录二次校验）、跨域、认证与租户拒绝、参数校验响应。解决方案 `Yudao.sln` 有 Server、Framework、Module.System、Module.Infra 与两个测试项目。
-- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
+- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）、站内信模板、发送与「我的站内信」（`Module.System/Notify`，模板参数用 `Framework/Web/Json/JavaJsonValue`）、Redis 监控（`Module.Infra/Redis`，INFO 按 `Framework/Common/JavaProperties` 的 Properties#load 与 ConcurrentHashMap 遍历顺序输出，单测与 Go 同一份 JDK 17 探针逐条一致；StackExchange.Redis 把 INFO 算作管理命令，监控经 `Framework/Redis/RedisAdminConnection` 另建一条开启 `AllowAdmin` 的连接，共用连接不开管理模式；它默认走 RESP3，INFO 回的 verbatim string 转字符串带 `txt:` 前缀，解析前去掉），P2 的地区与 IP（第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 .NET 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块。目录按「分层」一项确认的宿主加模块类库，即路线 1。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 开工条件：按需立项。有明确的使用方之后再开工，并且仓库根 `e2e/` 的共用用例至少覆盖登录、菜单、角色数据权限和租户隔离。在此之前不建解决方案和源码。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：单进程、单实例。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -73,7 +73,7 @@ dotnet/
 - 下列默认行为在 `Framework/Web` 统一处理，第一条纵切用真实请求逐项验证：
   - 模型校验失败默认返回 400 的 ProblemDetails。替换 `ApiBehaviorOptions.InvalidModelStateResponseFactory`，返回 HTTP 200，`code` 为 400，`msg` 是「请求参数不正确:」加首个字段的文案。文案写在 DataAnnotations 特性的 `ErrorMessage` 里，取自 Java VO 的注解。多个字段同时违规时按 DTO 属性声明顺序取第一个（同 Go 第 4 节）；Java 不保证这个顺序，记在第 13 节，共用 E2E 只断言单字段失败（根规范第 6 节）。
   - Vue3 用 qs 的 `allowDots` 发查询参数，数组是 `ids[0]=1` 形式。模型绑定支持下标写法，仍要用真实请求验证点号和下标两种形式，并设定集合下标与参数个数的上限。
-  - 标量转换按字段目标类型，以固定 Java DTO 的实际字段和 Jackson 2.21.4 的默认行为对照，不按类型大类统一推断。已核对的空串情形：`String` 字段保持空串；`Long` 字段视为 null（`UserSaveReqVO.deptId`）；`Set<Long>` 字段报「请求参数类型错误」，不转 null（`UserSaveReqVO.postIds`）；`byte[]`、`char[]` 得到空数组；`Object` 保留空串，所以 `NotifyTemplateSendReqVO.templateParams`、`FileConfigSaveReqVO.config`（`Map<String, Object>`）里的 `""` 值原样保留。其它类型按实际字段和反序列化器逐个对照。可空值类型 `int?`、`long?`、`bool?` 对应 Java 的盒装 `Integer`、`Long`、`Boolean`，空串、纯空白和字面 `"null"` 都得到 null；非空的 `int`、`long`、`bool` 对应基本类型，得到 0 / false（`Framework/Web/Json/JavaJsonBody.cs`，单测 `JavaJsonBodyBoxedTests`）。数字和布尔与字符串互转按 Jackson 默认：字符串字段收到数字或布尔转成字符串，数值、布尔字段收到对应的字符串转成该类型。实现可以像 Rust `framework::web` 的 `parse_json_body` 那样先按目标类型解析、出错再修正，但不照搬它对可空集合的放宽（Rust「与 Java 的差异」）。System.Text.Json 的 `NumberHandling` 只覆盖从字符串读数字，其余写成按目标类型生效的转换器。
+  - 标量转换按字段目标类型，以固定 Java DTO 的实际字段和 Jackson 2.21.4 的默认行为对照，不按类型大类统一推断。已核对的空串情形：`String` 字段保持空串；`Long` 字段视为 null（`UserSaveReqVO.deptId`）；`Set<Long>` 字段报「请求参数类型错误」，不转 null（`UserSaveReqVO.postIds`）；`byte[]`、`char[]` 得到空数组；`Object` 保留空串，所以 `NotifyTemplateSendReqVO.templateParams`、`FileConfigSaveReqVO.config`（`Map<String, Object>`）里的 `""` 值原样保留。`Map<String, Object>` 字段本身（同 Go 第 4 节）：`null` 为 null；空串和只含不大于 U+0020 字符的字符串报「请求参数类型错误:」，其它字符串、数字、布尔、数组报「请求参数类型错误:字段」。需要键顺序与值的 Java 类型时（站内信模板参数）字段声明为 `JavaJsonValue`：按 LinkedHashMap 读取（重复的键位置不变、取最后的值；整数按大小为 Integer、Long、BigInteger，小数为 Double），`ToJavaString` 是 Java `toString`，`ToJson` 按 yudao ObjectMapper 写回；读取上限同 Jackson `StreamReadConstraints`（嵌套 1000 层、数字 1000 位、属性名 50000 个 UTF-8 字节、字符串 20,000,000 个码元），超出按系统异常。请求体整体的嵌套上限也是 1000 层。其它类型按实际字段和反序列化器逐个对照。可空值类型 `int?`、`long?`、`bool?` 对应 Java 的盒装 `Integer`、`Long`、`Boolean`，空串、纯空白和字面 `"null"` 都得到 null；非空的 `int`、`long`、`bool` 对应基本类型，得到 0 / false（`Framework/Web/Json/JavaJsonBody.cs`，单测 `JavaJsonBodyBoxedTests`）。数字和布尔与字符串互转按 Jackson 默认：字符串字段收到数字或布尔转成字符串，数值、布尔字段收到对应的字符串转成该类型。实现可以像 Rust `framework::web` 的 `parse_json_body` 那样先按目标类型解析、出错再修正，但不照搬它对可空集合的放宽（Rust「与 Java 的差异」）。System.Text.Json 的 `NumberHandling` 只覆盖从字符串读数字，其余写成按目标类型生效的转换器。
   - 认证和授权的拒绝不经过异常：`AuthenticationHandler` 默认的 challenge、forbid 直接写 HTTP 401、403。重写 `HandleChallengeAsync`、`HandleForbiddenAsync`，权限过滤器的拒绝结果也一样，显式写出根规范第 4 节的响应（HTTP 200，`code` 401 / 403 与 Java 文案）。这一层的拒绝对下载、导出和 SSE 接口同样适用，见下一条。
   - 路由匹配按 Spring MVC：区分大小写、不容忍多余的尾部斜杠。ASP.NET Core 路由不区分大小写，`Framework/Security/RouteMatching.cs` 用匹配到的端点模板再按原始路径精确比对，比不上的按未匹配处理（未登录 401，否则 404「请求地址不存在」）；用户类型（`/admin-api` 管理员、`/app-api` 会员）取自实际匹配的端点，不取自原始路径，类型不符返回 403「没有该操作权限」。
   - 跨域头在响应开始写出时补上（`Response.OnStarting`），所以 401、403、400、业务错误和 500 等异常响应都带合法来源的跨域头，对应 Java 的 `CorsFilter` 在过滤器链最前写头。
@@ -138,7 +138,7 @@ dotnet/
   - HEAD：GET 动作同时接受 HEAD（`Web/HeadForGetConvention.cs`），同一处理器、同样的权限码与租户规则。`[PermitAll]` 不覆盖 HEAD（Java `getPermitAllUrlsFromAnnotations` 按映射登记的方法放行，GET 映射不含 HEAD），免登录的 GET 接口收到匿名 HEAD 返回未登录；`[PathPermitAll]`（Java 模块 `AuthorizeRequestsCustomizer` 按路径放行）不限方法。与 Go 第 4 节「HEAD」相同。
 - **Excel 与外置存储客户端**：候选是 MiniExcel 或 ClosedXML、AWSSDK.S3 或 Minio、FluentFTP、SSH.NET，都没有选。是否进 P1、何时做，在 P1 开工前按 Rust 当时已验收的范围决定（用户已确认的做法），不是 P0、P1 的开工前提。导入时任何一张工作表损坏都整体失败，解压有大小上限。
 - **操作日志与 API 日志**：操作日志由 Service 用普通方法生成（`Framework/OperateLog` 的记录与差异），最外层在提交成功后同步写入，不用特性加过滤器（Action 级过滤器表达不了内层方法的日志）。API 访问日志用中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。实现：`Framework/ApiLog`（记录、有界队列分发器、按 Jackson 规则的请求体脱敏、Java HashMap 顺序的参数表、入队前截断）与 `Web/ApiLogMiddleware.cs`（CORS 之后、异常处理之前；缓存 JSON 请求体，`/admin-api`、`/app-api` 请求结束后写访问日志）。安全守卫过了租户校验即视为进入 DispatcherServlet（`ApiLogState.EnterDispatcher`），之后经统一响应写出的 CommonResult 才记结果码；之前登录、租户错误按过滤器直接写出，结果码记 0 与空串、没有处理器信息。路由的模块、操作名与 `@ApiAccessLog` 配置来自 `ApiLog/JavaApiRoutes.g.cs`，由 `python3 dotnet/scripts/gen-apilog-routes.py <Java 根目录>` 从 Java 控制器生成（同 Go `gen_routes.go`），Java 基线变化时重新生成，不手改。系统异常由 `ExceptionMiddleware` 写错误日志（租户取当时的租户，切换租户后是访问的租户；访问日志记用户自己的租户）。写入方 `IApiLogWriter` 由 Infra 的 `Logger/ApiLogService.cs` 实现。
-- **地区与 IP**：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`。官方 C# binding 能否读 v2 文件没有核对，先用 Java 生成的样本回归，再决定用 binding 还是自己写读取。部门子树每次查库。
+- **地区与 IP**：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`，原样内嵌进 `Yudao.Framework`（`Framework/Ip`，来源见同目录 `NOTICE`）。没有用官方 C# binding，照 Go 自己移植 ip2region 2.7.0 `Searcher` 的 `checkIP` 与二分查找；`Integer#parseInt` 的十进制数字按 JDK 17 的 37 段 BMP 数字表，不用 .NET 自带的 Unicode 数据（版本比 JDK 17 新）。`tests/Yudao.UnitTests/Ip` 与 Go 同一份 Java 实跑结果（196 条）逐条一致。管理端 `/admin-api/system/area/tree`、`get-by-ip` 在 `Module.System/Ip`（只要求登录），IP 不合法时按系统异常；用户 App 的地区树与 Go 一样首版不登记。部门子树每次查库。
 - **代码生成**（P2）：用 Scriban，备选是 Razor 或 C# 原始字符串。先迁一套前端模板和 C# 后端模板，生成物通过编译后再开放。
 
 ## 10. 测试
@@ -177,7 +177,8 @@ scripts/integration-test.sh                                # 真库集成：新�
   - 已定（2026-12-06）：测试用 xUnit v3 + Microsoft.Testing.Platform；依赖检查用 NetArchTest.Rules（`tests/Yudao.UnitTests/ArchitectureTests.cs`）；异步分析器 Microsoft.VisualStudio.Threading.Analyzers 默认规则集，加 `AnalysisLevel` latest-recommended，例外写在 `.editorconfig`；专用库连接变量 `YUDAO_IT_DATABASE_URL`、`YUDAO_IT_REDIS_URL`；服务配置与 Go、Rust 同名（`YUDAO_DATABASE_URL`、`YUDAO_REDIS_URL`、`YUDAO_SERVER_ADDR`、`YUDAO_TIME_ZONE`、`YUDAO_CAPTCHA_*`、`YUDAO_LOG_LEVEL`、`YUDAO_DATABASE_MAX_OPEN_CONNS`、`YUDAO_ACCESS_LOG_ENABLE`（默认 true，只管 API 访问日志，错误日志总是记录）、`YUDAO_SSE_*`（第 9 节））。数据访问用 SqlSugarCoreNoDrive + MySqlConnector，不用 SqlSugarCore 自带的旧驱动。
   - 租户是否例外采用 ORM 全局过滤器（默认不用，见第 6 节），需要单独问用户。
   - Quartz.NET 是否最终采用，取决于与 Java 样本的对照。对照不通过时，换用哪种方案要问用户。
-  - IP 库的读取方式；Excel、S3、FTP、SFTP 的库；静态分析器的规则集；浏览器 E2E 工具。
+  - 已定：IP 库自己读取（第 9 节「地区与 IP」）。
+  - Excel、S3、FTP、SFTP 的库；静态分析器的规则集；浏览器 E2E 工具。
 
 ## 13. 与 Java 的差异
 
@@ -238,6 +239,12 @@ Infra 文件（DB、LOCAL）的差异（`tests/Yudao.IntegrationTests/FileHttpTe
 - WebSocket 握手：Spring 的方法、Upgrade、Connection、版本四项照原顺序先判，之后 ASP.NET Core 还要求 `Sec-WebSocket-Key` 是 16 字节的 Base64，不是时 400、无响应体（Tomcat 照常升级）；非 GET 的 `Allow` 固定 `GET,CONNECT`（Java 由 `Set.of` 迭代顺序决定）。permessage-deflate 由 ASP.NET Core 协商，参数没有与 Tomcat 逐项对照。
 - WebSocket 消息：超过 64 KiB（字节）以 1009 关闭、不带原因；64 KiB 之内按解码后的 UTF-16 码元数判断，超过 8192 时与 Tomcat 一样带原因关闭；文本帧不是合法 UTF-8 时由 `ManagedWebSocket` 以 1007 关闭、原因为空（Tomcat 的原因文案没有实跑）。同一会话的发送串行、单次 5 秒超时或失败即断开，没有 Java `ConcurrentWebSocketSessionDecorator` 的 100 KB 缓冲。服务不主动发 ping（Tomcat 默认也不发）。停止服务时对全部会话发 1001、不带原因。会话编号是进程内递增的十六进制，只出现在日志里；发送成功只按 Debug 记类型与事件编号，不记内容（Java 按 INFO 记内容）。
 - SSE：客户端断开由 `RequestAborted` 立即得知并移除连接，Java 要等下一次写出失败。connected 帧在登记之后、持有该连接的发送锁时写出，所以登记之后到达的业务事件仍排在它后面（Java 在响应返回前缓存早发的事件，结果相同）。关闭 SSE 时 `SseConnectController` 由 MVC 约定移除，`/infra/sse/*` 按未登记路由处理（已登录 404「请求地址不存在」、匿名 401），与 Java 不注册 Controller 相同。时长环境变量按 Go 的写法解析（第 9 节）。
+
+站内信的差异（`e2e/dotnet/test_system_notify.py` 实跑覆盖，单测 `Notify/NotifyProbeTests.cs` 逐条对照 Go 同一份 Java 实跑用例；与 Go 第 13 节「P1-C 通知公告与站内信」一致）：
+
+- 站内信发送按编码取模板时每次查库，不经 Java 的 Redis 缓存（`notify_template`）。Java 在模板修改、删除时清空整个缓存，经接口读写的结果相同；直接改库时 Java 在缓存失效前沿用旧模板，这里立即生效。按编码命中多个未删除的模板时与 Java 一样按系统异常；管理侧查重取第一行（见上文「System 管理面」第一条）。
+- 模板参数里的 Double 按最短十进制输出（`1e23` 与 JDK 17 不同，同 API 日志一条）。JSON 请求体字符串里落单的代理项（`\ud800` 这类转义）System.Text.Json 拒绝读取，按系统异常（Java 留下落单的代理项、写库时成为 `?`；Go 读成 U+FFFD），单测 `LoneSurrogateIsRejected` 覆盖；其它字符串字段走同一个 `Utf8JsonReader`，按源码推断相同，没有逐个实测。
+- `update-read` 的 `ids=` 空集合在 Java 生成 `IN ()`、数据库报语法错误，这里同样按系统异常，但不发出这条 SQL。
 
 与 Java 行为相同、不改的已知问题（评审记录在案，修复需 Java 同步决定）：
 
