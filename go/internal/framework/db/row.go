@@ -139,6 +139,9 @@ func (s LongSet) Value() (driver.Value, error) {
 	return string(data), err
 }
 
+// GormDataType 声明列是文本：否则 nil 的 Value 推断不出类型，gorm 把切片字段当关联解析，每次查询都报错且不缓存 schema。
+func (LongSet) GormDataType() string { return "string" }
+
 // Normalize 去重并按 Java HashSet 的遍历顺序排列，nil 保持 nil。
 func Normalize(ids []int64) LongSet {
 	if ids == nil {
@@ -183,6 +186,9 @@ func (l StringList) Value() (driver.Value, error) {
 	return strings.Join(l, ","), nil
 }
 
+// GormDataType 声明列是文本（见 LongSet.GormDataType）。
+func (StringList) GormDataType() string { return "string" }
+
 // JSONList 对应 Java `List<T>` + MyBatis-Plus JacksonTypeHandler（代码生成的多选字段）：库里存 JSON 数组文本，
 // NULL 与空白文本读成 nil，写入保持原顺序。
 type JSONList[T any] []T
@@ -226,3 +232,6 @@ func (l JSONList[T]) Value() (driver.Value, error) {
 	}
 	return strings.TrimSuffix(buf.String(), "\n"), nil
 }
+
+// GormDataType 声明列是文本（见 LongSet.GormDataType）。
+func (JSONList[T]) GormDataType() string { return "string" }

@@ -118,8 +118,12 @@ class ShutdownOrderTest(unittest.TestCase):
         self.assertEqual(run_sql(f"SELECT status FROM infra_job WHERE id = {blocked};")[-1], ["1"],
                          "排空期间完成的请求写库已提交")
         text = self.read(log_path)
-        self.assertEqual(text.count(TOKEN_CLEANED), settled, "停止后不应再执行")
-        self.assertEqual(len(job_logs(ticking)), settled, "执行日志与处理器的执行次数一致，停止后没有新的执行日志")
+        logs = job_logs(ticking)
+        self.assertTrue(all(log["ended"] for log in logs), logs)
+        self.assertEqual(text.count(TOKEN_CLEANED), len(logs), "执行日志与处理器的执行次数一致")
+        # 连接池只有 1 个连接时（YUDAO_DATABASE_MAX_OPEN_CONNS=1），信号前刚开始的那次执行要等阻塞的请求放锁才拿得到
+        # 连接，放锁后才写完，因此最多比排空前多 1 次；停止后若仍在触发，排队等连接的执行会不止 1 次
+        self.assertIn(len(logs) - settled, (0, 1), "停止后不应再执行")
         self.assertEqual(job_logs(blocked), [], "停止接受触发后改为开启的任务不调度")
         positions = [text.find(marker) for marker in ("收到停止信号", STANDBY, DRAINED, JOBS_STOPPED)]
         self.assertTrue(all(p >= 0 for p in positions) and positions == sorted(positions), (positions, text[-2000:]))

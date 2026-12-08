@@ -114,6 +114,7 @@ internal/system/permission/
 - 权限判定放在参数之后：Spring MVC 先解析、校验参数，再进 `@PreAuthorize` 的方法拦截，所以参数错误先返回 400，参数合法才轮到 403。`RequirePermission` 只登记待判定的权限码；handler 绑定、校验完参数后调用 `web.Authorize`，`web.Scopes`、`web.TenantScope`、`web.DataScope` 内部会先调用它。请求结束时权限码仍未判定，按缺陷记 ERROR 日志。
 - `web.BindQuery` 对应 Spring 绑定查询对象：首个绑定错误按参数名排序取（Spring 用 TreeMap），绑定错误先于 `@Valid` 的校验错误；`Page(true)` 表示接口参数带 `@Valid`，`Page(false)` 不校验分页范围（如角色分页）。不校验时 `web.Paginate` 按 MyBatis-Plus 分页插件与 `MyBatisUtils#buildPage`：`pageSize=-1` 查全部（`BaseMapperX#selectPage` 对 `PAGE_SIZE_NONE` 直接 `selectList`，`PageUtils#buildPageResult` 不切片；带 `@Valid` 的分页在此之前已被 `@Min(1)` 拒绝，是这条的例外）；显式传空值（`pageNo=`、`pageSize=`）按系统异常（拆箱 NPE）；其它负数的 `pageSize` 不统计、不加 LIMIT，返回全部行、总数 0；`pageSize=0` 列表为空。
 - `Set<Long>` 的响应和 JSON 列（`post_ids`、`menu_ids`、`data_scope_dept_ids`）按 Java `HashSet<Long>` 的迭代顺序输出与写入（`db.HashSetOrder`、`web.LongSet`）。同一个桶放到第 9 个元素时 Java 提前扩容（容量小于 64）或把该桶树化（容量达到 64），这两个分支不模拟（第 13 节）。JSON 列读到空白文本时按 MyBatis-Plus `AbstractJsonTypeHandler` 得到 null，不是空集合。
+- 存成文本列的切片类型（`db.LongSet`、`db.StringList`、`db.JSONList`）实现 `GormDataType()`。不实现时 nil 的 `Value` 推断不出列类型，gorm 把字段当关联解析失败，绕过配置的日志器向标准输出打印 `failed to parse field`，且每次查询重新解析 schema。新增同类类型照此处理。
 - 接口文档在第一条纵切通过后接入，用 swaggo/swag 的注释生成。只对照路径、方法和参数位置。
 
 ## 5. Service 与错误
