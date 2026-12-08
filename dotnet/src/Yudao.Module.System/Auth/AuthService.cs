@@ -28,8 +28,11 @@ public interface IAuthService
     /// <summary>AdminAuthServiceImpl#refreshToken。</summary>
     Task<AuthLoginRespVO> RefreshTokenAsync(TenantScope scope, AuthClient client, string refreshToken);
 
-    /// <summary>AdminAuthServiceImpl#logout：令牌不存在时什么都不做；删除成功后记录登出日志。</summary>
-    Task LogoutAsync(TenantScope scope, AuthClient client, string accessToken);
+    /// <summary>
+    /// AdminAuthServiceImpl#logout(token, logType)：令牌不存在时什么都不做；删除成功后记录登出日志（自行登出为 LOGOUT 200，
+    /// 管理端删除令牌为 LOGOUT_DELETE 202），不更新最后登录信息。
+    /// </summary>
+    Task LogoutAsync(TenantScope scope, AuthClient client, string accessToken, long logType);
 
     /// <summary>AuthController#getPermissionInfo（@DataPermission(enable = false)）。用户不存在时返回 null。</summary>
     Task<AuthPermissionInfoRespVO?> GetPermissionInfoAsync(TenantScope scope, long userId);
@@ -72,7 +75,7 @@ internal sealed partial class AuthService(
         return LoginResp(created);
     }
 
-    public async Task LogoutAsync(TenantScope scope, AuthClient client, string accessToken)
+    public async Task LogoutAsync(TenantScope scope, AuthClient client, string accessToken, long logType)
     {
         var removed = await tokens.RemoveAccessTokenAsync(scope, accessToken).ConfigureAwait(false);
         if (removed is null)
@@ -86,7 +89,7 @@ internal sealed partial class AuthService(
             username = user?.Username ?? "";
         }
         await CreateLoginLogAsync(scope, client, removed.UserId, removed.UserType, username,
-            SystemEnums.LoginLogTypeLogout, SystemEnums.LoginResultSuccess).ConfigureAwait(false);
+            logType, SystemEnums.LoginResultSuccess).ConfigureAwait(false);
     }
 
     public async Task<AuthPermissionInfoRespVO?> GetPermissionInfoAsync(TenantScope scope, long userId)
@@ -188,13 +191,14 @@ internal sealed partial class AuthService(
     }
 
     /// <summary>
-    /// 写登录日志；登录成功（非登出）时同时更新用户的最后登录 IP 与时间（AdminAuthServiceImpl#createLoginLog）。
+    /// 写登录日志；登录成功时同时更新用户的最后登录 IP 与时间（AdminAuthServiceImpl#createLoginLog），登出（createLogoutLog）不更新。
     /// </summary>
     private async Task CreateLoginLogAsync(TenantScope scope, AuthClient client, long? userId, int userType, string username, long logType, int result)
     {
         await loginLogs.CreateLoginLogAsync(scope, new LoginLogCreateReq(
             logType, userId, userType, username, result, client.Ip, client.UserAgent, client.OperatorId)).ConfigureAwait(false);
-        if (userId is { } id && result == SystemEnums.LoginResultSuccess && logType != SystemEnums.LoginLogTypeLogout)
+        if (userId is { } id && result == SystemEnums.LoginResultSuccess
+            && logType is not (SystemEnums.LoginLogTypeLogout or SystemEnums.LoginLogTypeLogoutDelete))
         {
             await users.UpdateUserLoginAsync(scope, id, client.Ip, client.OperatorId).ConfigureAwait(false);
         }

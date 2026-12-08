@@ -87,6 +87,7 @@ public static class ErrorCodeConstants
 
     // ========== OAuth2 客户端 1-002-020-000 ==========
     public static readonly ErrorCode OAuth2ClientNotExists = new(1_002_020_000, "OAuth2 客户端不存在");
+    public static readonly ErrorCode OAuth2ClientExists = new(1_002_020_001, "OAuth2 客户端编号已存在");
     public static readonly ErrorCode OAuth2ClientDisable = new(1_002_020_002, "OAuth2 客户端已禁用");
 
     // ========== 站内信模版 1-002-026-000 ==========
@@ -121,6 +122,8 @@ public static class SystemEnums
     public const long LoginLogTypeUsername = 100;
     public const long LoginLogTypeMobile = 103;
     public const long LoginLogTypeLogout = 200;
+    /// <summary>LoginLogTypeEnum.LOGOUT_DELETE：管理端强制退出（删除令牌）。</summary>
+    public const long LoginLogTypeLogoutDelete = 202;
 
     public const int LoginResultSuccess = 0;
     public const int LoginResultBadCredentials = 10;

@@ -34,7 +34,9 @@ public static class SystemModule
         ["system_oauth2_code"] = ["id", "user_id", "user_type", "code", "updater", "update_time", "deleted", "tenant_id"],
         ["system_tenant"] = ["id", "name", "contact_user_id", "contact_name", "contact_mobile", "status", "websites", "package_id", "expire_time",
             "account_count", "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_oauth2_client"] = ["id", "client_id", "status", "access_token_validity_seconds", "refresh_token_validity_seconds", "deleted"],
+        ["system_oauth2_client"] = ["id", "client_id", "secret", "name", "logo", "description", "status", "access_token_validity_seconds",
+            "refresh_token_validity_seconds", "redirect_uris", "authorized_grant_types", "scopes", "auto_approve_scopes", "authorities",
+            "resource_ids", "additional_information", "creator", "create_time", "updater", "update_time", "deleted"],
         ["system_oauth2_access_token"] = ["id", "user_id", "user_type", "user_info", "access_token", "refresh_token", "client_id", "scopes",
             "expires_time", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
         ["system_oauth2_refresh_token"] = ["id", "user_id", "refresh_token", "user_type", "client_id", "scopes", "expires_time",
@@ -104,8 +106,10 @@ public static class SystemModule
         services.AddSingleton<LoginLogService>();
         services.AddSingleton<ILoginLogService>(provider => provider.GetRequiredService<LoginLogService>());
         services.AddSingleton<OAuth2ClientService>();
+        services.AddSingleton<IOAuth2ClientService>(provider => provider.GetRequiredService<OAuth2ClientService>());
         services.AddSingleton<OAuth2TokenRepository>();
         services.AddSingleton<OAuth2TokenService>();
+        services.AddSingleton<IOAuth2TokenService>(provider => provider.GetRequiredService<OAuth2TokenService>());
         services.AddSingleton<IAuthService, AuthService>();
         services.AddSingleton<ISecurityBackend, SystemSecurityBackend>();
         services.AddSingleton<NoticeRepository>();

@@ -98,7 +98,8 @@ internal sealed class TenantPackageDO : BaseDO
 }
 
 /// <summary>
-/// OAuth2 客户端 system_oauth2_client（没有 tenant_id 列）。
+/// OAuth2 客户端 system_oauth2_client（没有 tenant_id 列）。列表列（redirect_uris 等）是 JacksonTypeHandler 的
+/// <c>List&lt;String&gt;</c>，读写见 <see cref="JacksonStringList"/>。
 /// </summary>
 [SugarTable("system_oauth2_client")]
 internal sealed class OAuth2ClientDO : BaseDO
@@ -108,11 +109,41 @@ internal sealed class OAuth2ClientDO : BaseDO
 
     public string ClientId { get; set; } = "";
 
+    public string Secret { get; set; } = "";
+
+    public string Name { get; set; } = "";
+
+    public string Logo { get; set; } = "";
+
+    [SugarColumn(IsNullable = true)]
+    public string? Description { get; set; }
+
     public int Status { get; set; }
 
     public int AccessTokenValiditySeconds { get; set; }
 
     public int RefreshTokenValiditySeconds { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? RedirectUris { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? AuthorizedGrantTypes { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? Scopes { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? AutoApproveScopes { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? Authorities { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? ResourceIds { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? AdditionalInformation { get; set; }
 }
 
 /// <summary>
