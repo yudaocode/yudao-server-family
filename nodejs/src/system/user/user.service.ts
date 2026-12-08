@@ -22,6 +22,11 @@ export class UserService {
     return this.users.selectByUsername(this.dataSource.manager, scope, username);
   }
 
+  /** AdminUserServiceImpl#getUserByMobile；传入事务时在事务里读。 */
+  getUserByMobile(scope: TenantScope, mobile: string, manager?: EntityManager): Promise<AdminUser | null> {
+    return this.users.selectByMobile(manager ?? this.dataSource.manager, scope, mobile);
+  }
+
   /** 按编号取用户；传入事务时在事务里读。 */
   getUser(scope: TenantScope, id: bigint, manager?: EntityManager): Promise<AdminUser | null> {
     return this.users.selectById(manager ?? this.dataSource.manager, scope, id);

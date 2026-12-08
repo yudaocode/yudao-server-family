@@ -49,6 +49,10 @@ import { PostController } from './post/post.controller.js';
 import { PostRepository } from './post/post.repository.js';
 import { PostService } from './post/post.service.js';
 import { SystemSecurityBackend } from './security/system-security.backend.js';
+import { SmsCallbackController, SmsChannelController, SmsLogController, SmsTemplateController } from './sms/sms.controller.js';
+import { SmsRepository } from './sms/sms.repository.js';
+import { SMS_CLIENT_OPTIONS, SmsService } from './sms/sms.service.js';
+import { SmsCodeService } from './sms/sms-code.service.js';
 import { SocialClient } from './social/provider/client.js';
 import { RedisStateStore } from './social/provider/state.js';
 import { SocialClientController } from './social/social-client.controller.js';
@@ -86,6 +90,10 @@ import { UserService } from './user/user.service.js';
     PermissionController,
     PostController,
     RoleController,
+    SmsCallbackController,
+    SmsChannelController,
+    SmsLogController,
+    SmsTemplateController,
     SocialClientController,
     SocialUserController,
     TenantController,
@@ -122,6 +130,11 @@ import { UserService } from './user/user.service.js';
     PostService,
     RoleRepository,
     RoleService,
+    SmsCodeService,
+    SmsRepository,
+    SmsService,
+    // 渠道客户端用生产配置（node:http 传输、真实地址），回调时间按服务时区
+    { provide: SMS_CLIENT_OPTIONS, useValue: {} },
     SocialRepository,
     SocialService,
     {

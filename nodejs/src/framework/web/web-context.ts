@@ -12,7 +12,14 @@ import type { LoginUser } from '../security/login-user.js';
 import type { TenantScope } from '../tenant/tenant-scope.js';
 import { defaultInt } from './default-param.js';
 import { obtainRequestAuthorization } from './http-middleware.js';
-import { allParameters, allParameterValues, optionalStringParam, parameterValues, requiredStringParam } from './params.js';
+import {
+  allParameters,
+  allParameterValues,
+  formPostBody,
+  optionalStringParam,
+  parameterValues,
+  requiredStringParam,
+} from './params.js';
 import {
   type LongList,
   optionalBool,
@@ -176,6 +183,16 @@ export class WebContext {
   /** `@RequestParam("name") List<String> name`。 */
   requiredStringList(name: string): string[] {
     return requiredStringList(this.params, name);
+  }
+
+  /** 原始请求体（未读到时为空字节）与是否超过全局上限。 */
+  rawBody(): { bytes: Buffer; overflow: boolean } {
+    return requestState(this.request).body ?? { bytes: Buffer.alloc(0), overflow: false };
+  }
+
+  /** 表单 POST 时 `@RequestBody String` 读到的重新拼接的参数串（见 params.ts formPostBody）；其它请求为 null。 */
+  formPostBody(): string | null {
+    return formPostBody(this.request);
   }
 
   /** 查询对象（`@ModelAttribute`）的数据绑定。 */

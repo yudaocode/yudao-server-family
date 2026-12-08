@@ -5,23 +5,37 @@
  * 「社交登录」）。
  */
 import { Inject, Injectable } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 
 import { CaptchaEngine } from '../../framework/captcha/captcha-engine.js';
+import { DataPermissionScope } from '../../framework/datapermission/data-permission.js';
+import { transaction } from '../../framework/db/database.js';
 import { exception, invalidParam } from '../../framework/exception/service-exception.js';
 import { getLogger } from '../../framework/log/logger.js';
+import type { OperateLogRecord, OperateLogRequest } from '../../framework/operatelog/operate-log.js';
 import { UserType } from '../../framework/security/login-user.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { ClientInfo } from '../../framework/web/web-context.js';
 import type { AdminUser, Menu, OAuth2AccessToken } from '../entity/tables.js';
-import { CommonStatus, LoginLogType, LoginResult, MENU_ID_ROOT, MenuType, OAUTH2_CLIENT_ID_DEFAULT } from '../enums.js';
+import { CommonStatus, LoginLogType, LoginResult, MENU_ID_ROOT, MenuType, OAUTH2_CLIENT_ID_DEFAULT, SmsScene } from '../enums.js';
 import { ErrorCodes } from '../error-code.js';
 import { LoginLogService } from '../logger/login-log.service.js';
 import { OAuth2TokenService } from '../oauth2/oauth2-token.service.js';
 import { enableRoles, filterDisableMenus, PermissionService } from '../permission/permission.service.js';
 import type { AuthSocialLoginReqVO } from '../social/social.dto.js';
+import { SmsCodeService } from '../sms/sms-code.service.js';
 import { BindPurpose, SocialService } from '../social/social.service.js';
+import { AdminUserService } from '../user/admin-user.service.js';
 import { UserService } from '../user/user.service.js';
-import type { AuthLoginReqVO, AuthLoginRespVO, AuthPermissionInfoRespVO, MenuVO } from './auth.dto.js';
+import type {
+  AuthLoginReqVO,
+  AuthLoginRespVO,
+  AuthPermissionInfoRespVO,
+  AuthResetPasswordReqVO,
+  AuthSmsLoginReqVO,
+  AuthSmsSendReqVO,
+  MenuVO,
+} from './auth.dto.js';
 
 const logger = getLogger('auth');
 
@@ -38,6 +52,9 @@ export class AuthService {
     @Inject(CaptchaEngine) private readonly captcha: CaptchaEngine,
     @Inject(CAPTCHA_ENABLE) private readonly captchaEnable: boolean,
     @Inject(SocialService) private readonly social: SocialService,
+    @Inject(SmsCodeService) private readonly smsCodes: SmsCodeService,
+    @Inject(AdminUserService) private readonly adminUsers: AdminUserService,
+    @Inject(DataSource) private readonly dataSource: DataSource,
   ) {}
 
   private async createLoginLog(
@@ -109,6 +126,70 @@ export class AuthService {
       throw exception(ErrorCodes.USER_NOT_EXISTS);
     }
     return this.createTokenAfterLoginSuccess(scope, client, found, found.username, LoginLogType.LOGIN_SOCIAL);
+  }
+
+  /**
+   * AdminAuthServiceImpl#sendSmsCode：找回密码场景先做图形验证码校验（关闭验证码时跳过），再校验手机号对应的用户存在，然后
+   * 发送验证码。
+   */
+  async sendSmsCode(scope: TenantScope, client: ClientInfo, req: AuthSmsSendReqVO): Promise<void> {
+    // 字段校验已保证 mobile、scene 非空
+    const mobile = req.mobile ?? '';
+    const scene = req.scene ?? 0;
+    if (scene === SmsScene.ADMIN_MEMBER_RESET_PASSWORD && this.captchaEnable) {
+      if (req.captchaVerification === null || req.captchaVerification === '') {
+        throw invalidParam('验证码不能为空');
+      }
+      const result = await this.captcha.verification(req.captchaVerification);
+      if (!result.passed) {
+        throw exception(ErrorCodes.AUTH_REGISTER_CAPTCHA_CODE_ERROR, result.message);
+      }
+    }
+    if ((await this.users.getUserByMobile(scope, mobile)) === null) {
+      throw exception(ErrorCodes.AUTH_MOBILE_NOT_EXISTS);
+    }
+    await this.smsCodes.sendSmsCode(scope, client.operator, mobile, scene, client.ip);
+  }
+
+  /**
+   * AdminAuthServiceImpl#smsLogin：使用验证码（不在事务里）→ 按手机号取用户（不存在报 1_002_003_003）→ 记录登录日志
+   * （类型 103，账号为手机号）并创建令牌。
+   */
+  async smsLogin(scope: TenantScope, client: ClientInfo, req: AuthSmsLoginReqVO): Promise<AuthLoginRespVO> {
+    const mobile = req.mobile ?? '';
+    await this.smsCodes.useSmsCode(scope, client.operator, mobile, req.code ?? '', SmsScene.ADMIN_MEMBER_LOGIN, client.ip);
+    const found = await this.users.getUserByMobile(scope, mobile);
+    if (found === null) {
+      throw exception(ErrorCodes.USER_NOT_EXISTS);
+    }
+    return this.createTokenAfterLoginSuccess(scope, client, found, mobile, LoginLogType.LOGIN_MOBILE);
+  }
+
+  /**
+   * AdminAuthServiceImpl#resetPassword（@Transactional）：按手机号取用户（不存在报 1_002_003_010）→ 使用验证码 → 更新密码，
+   * 三步在同一事务里；改密码失败时验证码不被消费。已有的令牌不吊销（同 Java）。请求带有效令牌时提交后写「重置用户密码」
+   * 操作日志，匿名时不写。
+   */
+  async resetPassword(scope: TenantScope, client: ClientInfo, op: OperateLogRequest, req: AuthResetPasswordReqVO): Promise<void> {
+    const mobile = req.mobile ?? '';
+    const record = await transaction(this.dataSource, async (manager): Promise<OperateLogRecord | null> => {
+      const found = await this.users.getUserByMobile(scope, mobile, manager);
+      if (found === null) {
+        throw exception(ErrorCodes.USER_MOBILE_NOT_EXISTS);
+      }
+      await this.smsCodes.useSmsCode(
+        scope,
+        client.operator,
+        mobile,
+        req.code ?? '',
+        SmsScene.ADMIN_MEMBER_RESET_PASSWORD,
+        client.ip,
+        manager,
+      );
+      // 免登录接口没有登录用户，数据权限规则不生效
+      return this.adminUsers.updateUserPasswordTx(manager, op, scope, DataPermissionScope.ignore('找回密码'), found.id, req.password ?? '');
+    });
+    await this.adminUsers.dispatchLog(scope, op, record);
   }
 
   /** 开启验证码时先按 CodeEnableGroup 校验非空，再做二次校验；不通过时记 CAPTCHA_CODE_ERROR 日志。 */

@@ -1,0 +1,277 @@
+import { Controller, Inject, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
+
+import type { PageResult } from '../../framework/db/where.js';
+import { exception0, GlobalErrorCodes } from '../../framework/exception/service-exception.js';
+import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/java-map-body.js';
+import { sendSuccessJson } from '../../framework/web/java-json-response.js';
+import { bodyMissing } from '../../framework/web/json-decode.js';
+import { JsonBody } from '../../framework/web/request-body.js';
+import { AUTHENTICATED, PERMIT_ALL_TENANT_IGNORE, requirePermission, Route } from '../../framework/web/route.js';
+import { Ctx, type WebContext } from '../../framework/web/web-context.js';
+import { type CommonResult, success } from '../../framework/web/wire.js';
+import { CommonStatus } from '../enums.js';
+import { SmsChannelCode } from './sms-client.js';
+import {
+  channelResp,
+  logResp,
+  type SmsChannelRespVO,
+  SmsChannelSaveReqVO,
+  type SmsChannelSimpleRespVO,
+  type SmsTemplateRespVO,
+  SmsTemplateSaveReqVO,
+  SmsTemplateSendReqVO,
+  type SmsTemplateSimpleRespVO,
+  templateResp,
+} from './sms.dto.js';
+import { SmsService } from './sms.service.js';
+
+@Controller()
+export class SmsChannelController {
+  constructor(@Inject(SmsService) private readonly sms: SmsService) {}
+
+  @Route('POST', '/system/sms-channel/create', requirePermission('system:sms-channel:create'))
+  async createSmsChannel(@Ctx() ctx: WebContext, @JsonBody(SmsChannelSaveReqVO) req: SmsChannelSaveReqVO): Promise<CommonResult<bigint>> {
+    await ctx.authorize();
+    return success(await this.sms.createSmsChannel(ctx.client().operator, req));
+  }
+
+  @Route('PUT', '/system/sms-channel/update', requirePermission('system:sms-channel:update'))
+  async updateSmsChannel(@Ctx() ctx: WebContext, @JsonBody(SmsChannelSaveReqVO) req: SmsChannelSaveReqVO): Promise<CommonResult<boolean>> {
+    await ctx.authorize();
+    await this.sms.updateSmsChannel(ctx.client().operator, req);
+    return success(true);
+  }
+
+  @Route('DELETE', '/system/sms-channel/delete', requirePermission('system:sms-channel:delete'))
+  async deleteSmsChannel(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    await this.sms.deleteSmsChannel(ctx.client().operator, id);
+    return success(true);
+  }
+
+  /** null 成员匹配不到行。 */
+  @Route('DELETE', '/system/sms-channel/delete-list', requirePermission('system:sms-channel:delete'))
+  async deleteSmsChannelList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const ids = ctx.requiredLongList('ids');
+    await ctx.authorize();
+    await this.sms.deleteSmsChannelList(ctx.client().operator, ids.values);
+    return success(true);
+  }
+
+  @Route('GET', '/system/sms-channel/get', requirePermission('system:sms-channel:query'))
+  async getSmsChannel(@Ctx() ctx: WebContext): Promise<CommonResult<SmsChannelRespVO | null>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    const channel = await this.sms.getSmsChannel(id);
+    return success(channel === null ? null : channelResp(channel));
+  }
+
+  /** SmsChannelPageReqVO（@Valid）。 */
+  @Route('GET', '/system/sms-channel/page', requirePermission('system:sms-channel:query'))
+  async getSmsChannelPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<SmsChannelRespVO>>> {
+    const query = ctx.query();
+    const page = query.page(true);
+    const status = query.int('status');
+    const signature = query.string('signature');
+    const createTime = query.timeRange('createTime');
+    query.done();
+    await ctx.authorize();
+    const result = await this.sms.getSmsChannelPage({ page, status, signature, createTime });
+    return success({ list: result.list.map(channelResp), total: result.total });
+  }
+
+  @Route('GET', '/system/sms-channel/list-all-simple', AUTHENTICATED)
+  getSimpleSmsChannelListAll(@Ctx() ctx: WebContext): Promise<CommonResult<SmsChannelSimpleRespVO[]>> {
+    return this.simpleList(ctx);
+  }
+
+  @Route('GET', '/system/sms-channel/simple-list', AUTHENTICATED)
+  getSimpleSmsChannelList(@Ctx() ctx: WebContext): Promise<CommonResult<SmsChannelSimpleRespVO[]>> {
+    return this.simpleList(ctx);
+  }
+
+  private async simpleList(ctx: WebContext): Promise<CommonResult<SmsChannelSimpleRespVO[]>> {
+    await ctx.authorize();
+    const channels = await this.sms.getSmsChannelList();
+    return success(channels.map((channel) => ({ id: channel.id, signature: channel.signature, code: channel.code })));
+  }
+}
+
+@Controller()
+export class SmsTemplateController {
+  constructor(@Inject(SmsService) private readonly sms: SmsService) {}
+
+  @Route('POST', '/system/sms-template/create', requirePermission('system:sms-template:create'))
+  async createSmsTemplate(@Ctx() ctx: WebContext, @JsonBody(SmsTemplateSaveReqVO) req: SmsTemplateSaveReqVO): Promise<CommonResult<bigint>> {
+    await ctx.authorize();
+    return success(await this.sms.createSmsTemplate(ctx.client().operator, req));
+  }
+
+  @Route('PUT', '/system/sms-template/update', requirePermission('system:sms-template:update'))
+  async updateSmsTemplate(@Ctx() ctx: WebContext, @JsonBody(SmsTemplateSaveReqVO) req: SmsTemplateSaveReqVO): Promise<CommonResult<boolean>> {
+    await ctx.authorize();
+    await this.sms.updateSmsTemplate(ctx.client().operator, req);
+    return success(true);
+  }
+
+  @Route('DELETE', '/system/sms-template/delete', requirePermission('system:sms-template:delete'))
+  async deleteSmsTemplate(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    await this.sms.deleteSmsTemplate(ctx.client().operator, id);
+    return success(true);
+  }
+
+  @Route('DELETE', '/system/sms-template/delete-list', requirePermission('system:sms-template:delete'))
+  async deleteSmsTemplateList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const ids = ctx.requiredLongList('ids');
+    await ctx.authorize();
+    await this.sms.deleteSmsTemplateList(ctx.client().operator, ids.values);
+    return success(true);
+  }
+
+  @Route('GET', '/system/sms-template/get', requirePermission('system:sms-template:query'))
+  async getSmsTemplate(@Ctx() ctx: WebContext): Promise<CommonResult<SmsTemplateRespVO | null>> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    const template = await this.sms.getSmsTemplate(id);
+    return success(template === null ? null : templateResp(template));
+  }
+
+  /** SmsTemplatePageReqVO（@Valid）。 */
+  @Route('GET', '/system/sms-template/page', requirePermission('system:sms-template:query'))
+  async getSmsTemplatePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<SmsTemplateRespVO>>> {
+    const query = ctx.query();
+    const page = query.page(true);
+    const type = query.int('type');
+    const status = query.int('status');
+    const code = query.string('code');
+    const content = query.string('content');
+    const apiTemplateId = query.string('apiTemplateId');
+    const channelId = query.long('channelId');
+    const createTime = query.timeRange('createTime');
+    query.done();
+    await ctx.authorize();
+    const result = await this.sms.getSmsTemplatePage({ page, type, status, code, content, apiTemplateId, channelId, createTime });
+    return success({ list: result.list.map(templateResp), total: result.total });
+  }
+
+  @Route('GET', '/system/sms-template/list-all-simple', AUTHENTICATED)
+  getSimpleSmsTemplateListAll(@Ctx() ctx: WebContext): Promise<CommonResult<SmsTemplateSimpleRespVO[]>> {
+    return this.simpleList(ctx);
+  }
+
+  @Route('GET', '/system/sms-template/simple-list', AUTHENTICATED)
+  getSimpleSmsTemplateList(@Ctx() ctx: WebContext): Promise<CommonResult<SmsTemplateSimpleRespVO[]>> {
+    return this.simpleList(ctx);
+  }
+
+  private async simpleList(ctx: WebContext): Promise<CommonResult<SmsTemplateSimpleRespVO[]>> {
+    await ctx.authorize();
+    const templates = await this.sms.getSmsTemplateListByStatus(CommonStatus.ENABLE);
+    return success(templates.map((template) => ({ id: template.id, name: template.name, code: template.code })));
+  }
+
+  /** SmsTemplateController#sendSms：按管理员发送，userId 为 null。 */
+  @Route('POST', '/system/sms-template/send-sms', requirePermission('system:sms-template:send-sms'))
+  async sendSms(
+    @Ctx() ctx: WebContext,
+    @JsonBodyWithJavaMap({ dto: SmsTemplateSendReqVO, member: 'templateParams' }) body: BoundWithMap<SmsTemplateSendReqVO>,
+  ): Promise<CommonResult<bigint>> {
+    const { dto, map } = body;
+    await ctx.authorize();
+    return success(await this.sms.sendSingleSmsToAdmin(ctx.client().operator, dto.mobile as string, dto.templateCode as string, map));
+  }
+}
+
+@Controller()
+export class SmsLogController {
+  constructor(@Inject(SmsService) private readonly sms: SmsService) {}
+
+  /**
+   * SmsLogPageReqVO（@Valid）。响应里的 templateParams 是 `Map<String, Object>`，按 Jackson 的文本写出，所以分页与详情用
+   * `@Res()` 直接写响应。
+   */
+  @Route('GET', '/system/sms-log/page', requirePermission('system:sms-log:query'))
+  async getSmsLogPage(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
+    const query = ctx.query();
+    const page = query.page(true);
+    const channelId = query.long('channelId');
+    const templateId = query.long('templateId');
+    const mobile = query.string('mobile');
+    const sendStatus = query.int('sendStatus');
+    const sendTime = query.timeRange('sendTime');
+    const receiveStatus = query.int('receiveStatus');
+    const receiveTime = query.timeRange('receiveTime');
+    query.done();
+    await ctx.authorize();
+    const result = await this.sms.getSmsLogPage({ page, channelId, templateId, mobile, sendStatus, sendTime, receiveStatus, receiveTime });
+    sendSuccessJson(request, response, { list: result.list.map(logResp), total: result.total });
+  }
+
+  @Route('GET', '/system/sms-log/get', requirePermission('system:sms-log:query'))
+  async getSmsLog(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
+    const id = ctx.requiredLong('id');
+    await ctx.authorize();
+    const log = await this.sms.getSmsLog(id);
+    sendSuccessJson(request, response, log === null ? null : logResp(log));
+  }
+}
+
+/** 回调请求体的上限。 */
+const CALLBACK_BODY_LIMIT = 2 * 1024 * 1024;
+
+@Controller()
+export class SmsCallbackController {
+  constructor(@Inject(SmsService) private readonly sms: SmsService) {}
+
+  /**
+   * SmsCallbackController（@TenantIgnore、@PermitAll）：阿里云、腾讯云用 ServletUtils.getBody（空请求体按空串交给解析，解析
+   * 失败为系统异常）；华为云、七牛云用 `@RequestBody String`（空请求体报「请求参数类型错误: request body 缺失」）。表单 POST
+   * 的请求体已由 API 日志按参数表读走（Java 的 ApiAccessLogFilter 同样先取参数）：`@RequestBody` 读到按参数表重新拼成的请求体，
+   * getBody 读到空串。
+   */
+  private async receive(ctx: WebContext, channelCode: string, requiredBody: boolean): Promise<CommonResult<boolean>> {
+    let text: string;
+    const form = ctx.formPostBody();
+    if (form !== null) {
+      if (requiredBody && form === '') {
+        throw bodyMissing();
+      }
+      text = requiredBody ? form : '';
+    } else {
+      const body = ctx.rawBody();
+      if (body.overflow || body.bytes.length > CALLBACK_BODY_LIMIT) {
+        throw exception0(GlobalErrorCodes.BAD_REQUEST.code, '请求体过大，请调整后重试');
+      }
+      if (requiredBody && body.bytes.length === 0) {
+        throw bodyMissing();
+      }
+      text = body.bytes.toString('utf8');
+    }
+    await this.sms.receiveSmsStatus(channelCode, text);
+    return success(true);
+  }
+
+  @Route('POST', '/system/sms/callback/aliyun', PERMIT_ALL_TENANT_IGNORE)
+  receiveAliyunSmsStatus(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    return this.receive(ctx, SmsChannelCode.ALIYUN, false);
+  }
+
+  @Route('POST', '/system/sms/callback/tencent', PERMIT_ALL_TENANT_IGNORE)
+  receiveTencentSmsStatus(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    return this.receive(ctx, SmsChannelCode.TENCENT, false);
+  }
+
+  @Route('POST', '/system/sms/callback/huawei', PERMIT_ALL_TENANT_IGNORE)
+  receiveHuaweiSmsStatus(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    return this.receive(ctx, SmsChannelCode.HUAWEI, true);
+  }
+
+  @Route('POST', '/system/sms/callback/qiniu', PERMIT_ALL_TENANT_IGNORE)
+  receiveQiniuSmsStatus(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    return this.receive(ctx, SmsChannelCode.QINIU, true);
+  }
+}

@@ -18,6 +18,7 @@ import { JobModule } from './infra/job/job.module.js';
 import { SseModule, type SseModuleConfig } from './infra/sse/sse.module.js';
 import { WebSocketModule, type WebSocketModuleConfig } from './infra/websocket/websocket.module.js';
 import { CAPTCHA_ENABLE } from './system/auth/auth.service.js';
+import { SMS_CODE_CONFIG, type SmsCodeConfig } from './system/sms/sms-code.config.js';
 import { SOCIAL_API_BASE_OVERRIDE } from './system/social/social.service.js';
 import { SystemModule } from './system/system.module.js';
 
@@ -33,6 +34,8 @@ export interface AppResources {
   readonly databaseUrl: string;
   /** 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE，默认空串。 */
   readonly socialApiBaseOverride: string;
+  /** yudao.sms-code.*。 */
+  readonly smsCode: SmsCodeConfig;
   /** WebSocket 与 SSE 的开关和参数。 */
   readonly websocket: WebSocketModuleConfig;
   readonly sse: SseModuleConfig;
@@ -51,6 +54,7 @@ class CoreModule {
       { provide: Encryptor, useValue: resources.encryptor },
       { provide: MASTER_DATABASE_URL, useValue: resources.databaseUrl },
       { provide: SOCIAL_API_BASE_OVERRIDE, useValue: resources.socialApiBaseOverride },
+      { provide: SMS_CODE_CONFIG, useValue: resources.smsCode },
     ];
     return { module: CoreModule, providers, exports: providers.map((provider) => provider.provide) };
   }

@@ -1,5 +1,5 @@
-import { Field, inEnum, length, notEmpty, pattern, type SelfChecking } from '../../framework/web/dto.js';
-import { SOCIAL_TYPES } from '../enums.js';
+import { Field, inEnum, length, mobile, notEmpty, notNull, pattern, type SelfChecking } from '../../framework/web/dto.js';
+import { SMS_SCENE_TEMPLATE_CODES, SOCIAL_TYPES } from '../enums.js';
 import { checkAuthParamLen } from '../social/social.dto.js';
 
 /**
@@ -40,6 +40,37 @@ export class AuthLoginReqVO implements SelfChecking {
     }
     return checkAuthParamLen(this.socialCode, this.socialState);
   }
+}
+
+export class AuthSmsSendReqVO {
+  /** 父类 CaptchaVerificationReqVO；只在找回密码场景、开启验证码时校验（AuthService#sendSmsCode）。 */
+  @Field('string')
+  captchaVerification!: string | null;
+
+  @Field('string', notEmpty('手机号不能为空'), mobile('手机号格式不正确'))
+  mobile!: string | null;
+
+  @Field('integer', notNull('发送场景不能为空'), inEnum([...SMS_SCENE_TEMPLATE_CODES.keys()]))
+  scene!: number | null;
+}
+
+export class AuthSmsLoginReqVO {
+  @Field('string', notEmpty('手机号不能为空'), mobile('手机号格式不正确'))
+  mobile!: string | null;
+
+  @Field('string', notEmpty('验证码不能为空'))
+  code!: string | null;
+}
+
+export class AuthResetPasswordReqVO {
+  @Field('string', notEmpty('密码不能为空'), length(4, 16, '密码长度为 4-16 位'))
+  password!: string | null;
+
+  @Field('string', notEmpty('手机号不能为空'), mobile('手机号格式不正确'))
+  mobile!: string | null;
+
+  @Field('string', notEmpty('手机手机短信验证码不能为空'))
+  code!: string | null;
 }
 
 export interface AuthLoginRespVO {

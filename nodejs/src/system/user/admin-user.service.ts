@@ -313,11 +313,28 @@ export class AdminUserService {
 
   /** AdminUserServiceImpl#updateUserPassword(id, password)：提交后写「重置用户密码」操作日志。 */
   async updateUserPassword(op: OperateLogRequest, ts: TenantScope, ds: DataPermissionScope, id: bigint, password: string): Promise<void> {
-    const manager = this.dataSource.manager;
+    const record = await this.updateUserPasswordTx(this.dataSource.manager, op, ts, ds, id, password);
+    await this.dispatch(ts, op, record);
+  }
+
+  /** 在调用方事务里执行 updateUserPassword 的校验与更新，返回提交后要写的操作日志（{@link dispatchLog}）。 */
+  async updateUserPasswordTx(
+    manager: EntityManager,
+    op: OperateLogRequest,
+    ts: TenantScope,
+    ds: DataPermissionScope,
+    id: bigint,
+    password: string,
+  ): Promise<OperateLogRecord | null> {
     const found = await this.validateUserExists(manager, ts, ds, id);
     const values = { password: await encodePassword(password), ...updateAudit(this.now(), op.userId) };
     await this.repository.updateById(manager, ts, ds, id, values);
-    await this.dispatch(ts, op, userRecord('重置用户密码', id, found.nickname, `重置了用户【${found.nickname}】的密码`));
+    return userRecord('重置用户密码', id, found.nickname, `重置了用户【${found.nickname}】的密码`);
+  }
+
+  /** 事务提交后写操作日志（匿名请求不写）。 */
+  dispatchLog(ts: TenantScope, op: OperateLogRequest, record: OperateLogRecord | null): Promise<void> {
+    return this.dispatch(ts, op, record);
   }
 
   private async validateUserExists(manager: EntityManager, ts: TenantScope, ds: DataPermissionScope, id: bigint): Promise<AdminUserRow> {

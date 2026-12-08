@@ -109,7 +109,8 @@ export const nodeTransport: HttpTransport = (request) =>
       method: request.method,
       agent: secure ? httpsAgent : httpAgent,
       headers,
-      ...(secure ? { servername: request.host } : {}),
+      // SNI 不带端口（华为云短信的 Host 头是「域名:443」）
+      ...(secure ? { servername: request.host.replace(/:\d+$/, '') } : {}),
     };
     const req = (secure ? https : http).request(target, options, (res) => {
       clearTimeout(timers.connect);

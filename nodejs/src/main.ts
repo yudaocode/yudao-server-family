@@ -29,6 +29,7 @@ import { INFRA_SCHEMA } from './infra/schema.js';
 import { WEBSOCKET_HUB } from './infra/websocket/websocket.module.js';
 import { SYSTEM_SCHEMA } from './system/schema.js';
 import { SystemSecurityBackend } from './system/security/system-security.backend.js';
+import { defaultSmsCodeConfig } from './system/sms/sms-code.config.js';
 
 const logger = getLogger('main');
 
@@ -69,6 +70,7 @@ async function bootstrap(): Promise<void> {
       encryptor: config.encryptor,
       databaseUrl: config.databaseUrl,
       socialApiBaseOverride: config.socialApiBaseOverride,
+      smsCode: defaultSmsCodeConfig(config.smsCode.beginCode, config.smsCode.endCode),
       websocket: config.websocket,
       sse: config.sse,
     }),

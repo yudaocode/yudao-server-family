@@ -14,7 +14,8 @@
 - 2026-12-09 P2 数据源配置：`/infra/data-source-config/*`，密码按 EncryptTypeHandler 加密（`framework/db/encryptor.ts`），连接校验只支持 MySQL（第 13 节）。
 - 2026-12-09 P2 社交登录：社交客户端、社交用户的管理接口，社交授权跳转、社交快捷登录、账号密码登录时绑定、个人中心绑定与解绑（`system/social`，平台请求在 `system/social/provider`，同 Go）。经 HTTP 只用 E2E 的本机钉钉替身验证，其它平台只有请求层的单元测试，没有连过真实平台（第 13 节）。
 - 2026-12-09 P2 代码生成：表定义管理（`/infra/codegen/db/table/list`、`create-list`、`update`、`sync-from-db`、`delete`、`delete-list`、`table/list`、`table/page`、`detail`）与预览、下载（`preview`、`download`），表结构只读 MySQL（`information_schema`）；只支持前端 Vue3 Element Plus 与单表（ONE）、主子表的子表（SUB）模板，后端生成 NestJS TypeScript（第 9 节），其它组合返回 501（`infra/codegen`，同 Go）。
-- 尚未实现：S3、FTP、SFTP 存储器（配置可保存，读写按系统异常），System/Infra 其余模块、短信登录、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
+- 2026-12-09 P2 短信：渠道、模板、日志的管理接口（`/system/sms-channel/*`、`/system/sms-template/*` 含测试发送、`/system/sms-log/*`，两个导出 Excel 除外），阿里云、腾讯云、华为云、七牛云四个免登录回调，五个渠道客户端（另有钉钉调试渠道，`system/sms/sms-client.ts`），管理端发送验证码、短信登录、找回密码（`/system/auth/send-sms-code`、`sms-login`、`reset-password`）。渠道请求只做了单元测试对照 Java 实测样本，没有连过真实渠道（第 13 节）。
+- 尚未实现：S3、FTP、SFTP 存储器（配置可保存，读写按系统异常），System/Infra 其余模块（邮件等）、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Node.js 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 1（NestJS 按领域模块）。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：一个 Node.js 进程，不开 `cluster`，不起多副本。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
 - 建立 `package.json`、验收命令或 E2E 入口时，在同一次变更里更新本文件。
@@ -335,6 +336,15 @@ OAuth2 管理（P2，`system/oauth2`）：
 - 授权码与 state 限 256 个字符（Java 不限制，表里两列为 varchar(256)），超过报参数错误。
 - 平台请求用 `node:http`/`node:https` 与模块自己的 Agent：不读代理环境变量、不跟随重定向，连接 10 秒、整体 30 秒超时，响应体上限 8 MiB（超过报「社交平台响应过大」），非 2xx 只告警、仍按 JSON 解析（同 JustAuth）。平台错误只给本地文案与平台错误码（字母、数字与 `._-`，不超过 64），不带平台 message 原文；网络错误与非 JSON 响应只记固定分类、状态码与长度。授权地址里 `client_id`、`agentid` 按表单编码（Java 不编码，凭据里没有特殊字符时相同），公众号 `redirect_uri` 按 JustAuth `urlEncode`，由 `provider.spec.ts` 对照 JustAuth 1.16.7 实跑的 `testdata/authorize-probe.txt`。
 - E2E 用本机社交平台替身（`e2e/nodejs/social_fake.py`，取自 Go，只实现钉钉新版的换码与取用户，只绑 127.0.0.1 随机端口），经 `YUDAO_SOCIAL_API_BASE_OVERRIDE` 改发，Host 头保留平台域名。
+
+短信（P2，`system/sms`，同 Go「短信」与「短信的差异」）：
+
+- 管理端照 Java 的 `SmsChannelController`、`SmsTemplateController`、`SmsLogController`，精简列表另有 `simple-list` 别名；导出 Excel 不在首版。模板保存前依次校验渠道存在且开启、编码唯一（`selectOne`，多行按系统异常，同 Go）、渠道侧模板（异常按 1_002_012_002 带「类名: 消息」根因，审核中、未通过各自报错），参数名按站内信的 `\{(.*?)}` 解析。删除渠道前校验没有模板，批量删除不校验存在。四张表都 `@TenantIgnore`。
+- 发送照 `SmsSendServiceImpl`：模板 → 渠道 → 手机号 → 参数；模板与渠道都开启时写 INIT 日志、在后台发送（Java 经 MQ 事件 `@Async`），否则写 IGNORE 日志。后台发送每条最多 2 分钟，建不出客户端时只记日志、日志停在 INIT（Java 的异常在 try 之外），发送出错写 FAILURE 与 `EXCEPTION`、根因文案；停机时 HTTP 排空后最多等 10 秒让进行中的发送写完结果。
+- 回调免登录、忽略租户；华为云、七牛云照 `@RequestBody String` 空请求体 400，阿里云、腾讯云读原始请求体，空串解析失败为系统异常；请求体超过 2 MiB 报 400「请求体过大」。表单 POST 时 `@RequestBody` 读到按参数表（查询串在前、名字按首次出现）重拼的 `名=值&…`（`framework/web/params.ts` 的 `formPostBody`，`URLEncoder` 编码，Content-Type 区分大小写地含表单类型才算），阿里云、腾讯云读到空串。不验签（同 Java）。
+- 客户端与 Hutool 语义（HashMap 遍历顺序、Hutool JSON 读写与取值、`decodeParamMap`、JDK 时间与数字解析）在 `sms-client.ts`、`hutool.ts`，期望值来自 Go 附带的 Java 探针实测样本（`testdata/hutool-probe.txt`）与 Java 签名向量；渠道请求用社交登录的 `node:http` 传输：不读代理环境变量（Go 读 `ProxyFromEnvironment`）、不跟随重定向，连接 10 秒、整体 30 秒，响应体上限 8 MiB，传输失败只给固定阶段文案。华为云的 TLS SNI 取主机名（不带端口）。
+- 验证码照 `SmsCodeServiceImpl`、`SmsCodeRedisDAO`（两段 Lua 原样）：发送间隔按手机号加场景，当日条数按手机号，再占 IP 当日与当前小时额度（小时不足时归还当日）；同一手机号的签发用 Redis 锁 `sms_code_send_lock:{mobile}`（10 秒，比较删除）串行。验证码范围默认 100000～999999，`YUDAO_SMS_CODE_BEGIN`、`YUDAO_SMS_CODE_END` 可改，启动时要求 0 ≤ 起始 ≤ 结束 ≤ 999999。其余参数固定为 Java 默认值。
+- 与 Java 的差异同 Go：不缓存渠道客户端与模板；验证码绑定签发租户（别的租户报不存在、不占错误次数、不认领，租户 0 的旧行都不通过，发送间隔与当日条数仍跨租户）；同一手机号并发签发只有一个成功；短信日志与管理端读出遮蔽认证验证码，访问日志不记 `sms-login`、`reset-password` 的 `code`；回调只更新同一渠道的日志，日志的渠道编码取实际渠道。找回密码的查用户、用验证码、改密码在一个事务里，带有效令牌时提交后写「重置用户密码」操作日志，匿名不写（Java 写入时 user_id 为 null 而失败）。
 
 下面是已选定、待相应模块实现后验证的做法：
 

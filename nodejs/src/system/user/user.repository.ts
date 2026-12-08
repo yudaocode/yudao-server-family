@@ -32,6 +32,22 @@ export class UserRepository {
     return rows[0] ? toAdminUser(rows[0]) : null;
   }
 
+  /**
+   * AdminUserMapper#selectByMobile（MyBatis-Plus selectOne）：同一租户下多于一行未删除的同手机号用户时按系统异常
+   * （Java TooManyResultsException）。
+   */
+  async selectByMobile(manager: EntityManager, scope: TenantScope, mobile: string): Promise<AdminUser | null> {
+    const rows = await this.query(manager, scope)
+      .andWhere('u.mobile = :mobile', { mobile })
+      .orderBy('u.id')
+      .limit(2)
+      .getRawMany<Record<string, unknown>>();
+    if (rows.length > 1) {
+      throw new SystemError(`租户 ${scope.toString()} 下有多个未删除的同手机号用户`);
+    }
+    return rows[0] ? toAdminUser(rows[0]) : null;
+  }
+
   /** AdminUserMapper#selectById。 */
   async selectById(manager: EntityManager, scope: TenantScope, id: bigint): Promise<AdminUser | null> {
     const row = await this.query(manager, scope)

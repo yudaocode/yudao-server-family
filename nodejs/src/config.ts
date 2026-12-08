@@ -5,6 +5,7 @@ import { type CaptchaType, parseCaptchaType } from './framework/captcha/captcha-
 import { DEFAULT_ENCRYPTOR_PASSWORD, Encryptor } from './framework/db/encryptor.js';
 import { ZoneClock } from './framework/db/zone-clock.js';
 import { LOG_LEVELS, type LogLevel } from './framework/log/logger.js';
+import { validateSmsCodeRange } from './system/sms/sms-code.config.js';
 
 export interface AppConfig {
   readonly databaseUrl: string;
@@ -25,6 +26,16 @@ export interface AppConfig {
   readonly encryptor: Encryptor;
   /** 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE：社交平台的服务端请求改发到这个本机地址；默认空串。 */
   readonly socialApiBaseOverride: string;
+  /**
+   * yudao.sms-code.*：只有验证码范围可配置（YUDAO_SMS_CODE_BEGIN、YUDAO_SMS_CODE_END，默认 100000、999999），其余用 Java
+   * 默认值。
+   */
+  readonly smsCode: SmsCodeRange;
+}
+
+export interface SmsCodeRange {
+  readonly beginCode: number;
+  readonly endCode: number;
 }
 
 /** yudao.websocket.*：路径固定 /infra/ws，发送者只有 local。 */
@@ -146,6 +157,14 @@ export function loadConfig(env: Env = process.env): AppConfig {
   } catch (error) {
     throw new Error(`YUDAO_ENCRYPTOR_PASSWORD 不正确：${(error as Error).message}`, { cause: error });
   }
+  const smsCode = {
+    beginCode: parseSmsCodeBound(env, 'YUDAO_SMS_CODE_BEGIN', 100_000),
+    endCode: parseSmsCodeBound(env, 'YUDAO_SMS_CODE_END', 999_999),
+  };
+  const smsCodeError = validateSmsCodeRange(smsCode.beginCode, smsCode.endCode);
+  if (smsCodeError !== null) {
+    throw new Error(`YUDAO_SMS_CODE_BEGIN、YUDAO_SMS_CODE_END 不合法：${smsCodeError}`);
+  }
   return {
     databaseUrl,
     databaseMaxOpenConns: maxOpen,
@@ -175,5 +194,19 @@ export function loadConfig(env: Env = process.env): AppConfig {
     },
     encryptor,
     socialApiBaseOverride: parseSocialApiBaseOverride(value(env, 'YUDAO_SOCIAL_API_BASE_OVERRIDE', '')),
+    smsCode,
   };
+}
+
+/** 验证码范围的一端：非负整数，空或未设置时取默认值（同 Go strconv.Atoi，允许前导符号）。 */
+function parseSmsCodeBound(env: Env, name: string, defaultValue: number): number {
+  const text = env[name];
+  if (text === undefined || text === '') {
+    return defaultValue;
+  }
+  const parsed = /^[+-]?\d{1,15}$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new Error(`${name} 只能是非负整数`);
+  }
+  return parsed === 0 ? 0 : parsed;
 }

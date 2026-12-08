@@ -6,7 +6,14 @@ import { AUTHENTICATED, PERMIT_ALL, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
 import { AuthSocialLoginReqVO } from '../social/social.dto.js';
-import { AuthLoginReqVO, type AuthLoginRespVO, type AuthPermissionInfoRespVO } from './auth.dto.js';
+import {
+  AuthLoginReqVO,
+  type AuthLoginRespVO,
+  type AuthPermissionInfoRespVO,
+  AuthResetPasswordReqVO,
+  AuthSmsLoginReqVO,
+  AuthSmsSendReqVO,
+} from './auth.dto.js';
 import { AuthService } from './auth.service.js';
 
 /** AuthController 类上没有 @TenantIgnore：免登录接口也要求租户。 */
@@ -60,6 +67,32 @@ export class AuthController {
   ): Promise<CommonResult<AuthLoginRespVO>> {
     const scope = await ctx.tenantScope();
     return success(await this.auth.socialLogin(scope, ctx.client(), body));
+  }
+
+  /** 使用短信验证码登录。Java：AuthController#smsLogin，@PermitAll。 */
+  @Route('POST', '/system/auth/sms-login', PERMIT_ALL)
+  async smsLogin(@Ctx() ctx: WebContext, @JsonBody(AuthSmsLoginReqVO) body: AuthSmsLoginReqVO): Promise<CommonResult<AuthLoginRespVO>> {
+    const scope = await ctx.tenantScope();
+    return success(await this.auth.smsLogin(scope, ctx.client(), body));
+  }
+
+  /** 发送手机验证码。Java：AuthController#sendLoginSmsCode，@PermitAll。 */
+  @Route('POST', '/system/auth/send-sms-code', PERMIT_ALL)
+  async sendSmsCode(@Ctx() ctx: WebContext, @JsonBody(AuthSmsSendReqVO) body: AuthSmsSendReqVO): Promise<CommonResult<boolean>> {
+    const scope = await ctx.tenantScope();
+    await this.auth.sendSmsCode(scope, ctx.client(), body);
+    return success(true);
+  }
+
+  /** 重置密码。Java：AuthController#resetPassword，@PermitAll。 */
+  @Route('POST', '/system/auth/reset-password', PERMIT_ALL)
+  async resetPassword(
+    @Ctx() ctx: WebContext,
+    @JsonBody(AuthResetPasswordReqVO) body: AuthResetPasswordReqVO,
+  ): Promise<CommonResult<boolean>> {
+    const scope = await ctx.tenantScope();
+    await this.auth.resetPassword(scope, ctx.client(), ctx.operateRequest(), body);
+    return success(true);
   }
 
   /** 获取登录用户的权限信息，用户不存在时 data 为 null。Java：AuthController#getPermissionInfo。 */

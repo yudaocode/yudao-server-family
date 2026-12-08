@@ -37,6 +37,31 @@ export function parseUrlEncoded(text: string): Array<[string, string]> {
   return result;
 }
 
+const HEX = '0123456789ABCDEF';
+
+/** URLEncoder.encode(text, UTF_8)：字母数字与 `.-*_` 原样，空格为 `+`，其余按 UTF-8 字节 %XX（大写）。 */
+export function javaUrlEncode(text: string): string {
+  let out = '';
+  for (const byte of Buffer.from(text, 'utf8')) {
+    if (
+      (byte >= 0x61 && byte <= 0x7a) ||
+      (byte >= 0x41 && byte <= 0x5a) ||
+      (byte >= 0x30 && byte <= 0x39) ||
+      byte === 0x2e ||
+      byte === 0x2d ||
+      byte === 0x2a ||
+      byte === 0x5f
+    ) {
+      out += String.fromCharCode(byte);
+    } else if (byte === 0x20) {
+      out += '+';
+    } else {
+      out += `%${HEX[byte >> 4]}${HEX[byte & 0xf]}`;
+    }
+  }
+  return out;
+}
+
 function queryParams(request: Request): Array<[string, string]> {
   const url = request.originalUrl;
   const index = url.indexOf('?');
@@ -115,4 +140,31 @@ export function requiredStringParam(request: Request, name: string): string {
     throw missingParam(name);
   }
   return value;
+}
+
+/**
+ * Spring ServletServerHttpRequest#getBody 对表单 POST 的处理：Content-Type 含 `application/x-www-form-urlencoded`
+ * （区分大小写）的 POST 请求，`@RequestBody String` 读到的是按参数表重新拼出的 `name=value&…`——名字按首次出现的顺序
+ * （查询串在前），每个名字依次写出它的全部值，名字与值都按 URLEncoder 编码。其它请求返回 null（调用方读原始请求体）。
+ */
+export function formPostBody(request: Request): string | null {
+  if (request.method !== 'POST' || !(request.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded')) {
+    return null;
+  }
+  const grouped = new Map<string, string[]>();
+  for (const [name, value] of allParameters(request)) {
+    const values = grouped.get(name);
+    if (values === undefined) {
+      grouped.set(name, [value]);
+    } else {
+      values.push(value);
+    }
+  }
+  const parts: string[] = [];
+  for (const [name, values] of grouped) {
+    for (const value of values) {
+      parts.push(`${javaUrlEncode(name)}=${javaUrlEncode(value)}`);
+    }
+  }
+  return parts.join('&');
 }
