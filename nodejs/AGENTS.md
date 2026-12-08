@@ -9,6 +9,7 @@
 - 2026-12-07 P1：API 访问与错误日志、通知公告、Redis 监控、站内信（模板、发送、我的站内信）；`/infra/ws`、`/infra/sse/*` 长连接与公告推送（`/system/notice/push`）。
 - 2026-12-09 P1：定时任务与执行日志（本地模式，第 9 节）：`/infra/job/*`、`/infra/job-log/*` 除两个导出 Excel（`infra/job`、`system/job`），Cron 与调度器在 `framework/job`。
 - 2026-12-09 P0 文件：文件配置与文件（`/infra/file-config/*`、`/infra/file/*`，DB 与 LOCAL 存储器），multipart 解析（`framework/web/multipart.ts`，第 9 节），文件类型识别为 Tika 3.3.1 的移植（`infra/file/filetype`，同 Go）。
+- 2026-12-09 P2 地区与 IP：`/system/area/tree`、`/system/area/get-by-ip`（`framework/ip`，第 9 节）。
 - 尚未实现：S3、FTP、SFTP 存储器（配置可保存，读写按系统异常），System/Infra 其余模块、社交登录绑定（登录带 `socialType` 时账号密码通过后返回 501）、短信登录、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Node.js 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 1（NestJS 按领域模块）。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：一个 Node.js 进程，不开 `cluster`，不起多副本。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -148,7 +149,7 @@ nodejs/
   - 下载 `/admin-api/infra/file/{configId}/get/**` 登记为 Express 的 `:configId/get/*path`；路径取原始 URI 第一个 `/get/` 之后的部分，照 `HttpUtils#decodeUrlPath` 解码。测试上传的图片 `resources/file/erweima.jpg` 取自 Java（MIT，许可见同目录）。
 - **Excel 与外置存储客户端**：候选是 exceljs、`@aws-sdk/client-s3` 或 minio、basic-ftp、ssh2-sftp-client，都没有选。是否进 P1、何时做，在 P1 开工前按 Rust 当时已验收的范围决定（用户已确认的做法），不是 P0、P1 的开工前提。导入时任何一张工作表损坏都整体失败，解压有大小上限。
 - **操作日志与 API 日志**：操作日志由 service 用普通函数生成，最外层在提交成功后入队，不用拦截器加装饰器（控制器层表达不了创建租户这类内层方法的日志）。API 访问日志用拦截器或中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。应用日志的 `err` 字段走 `framework/log/error-serializer.ts` 的白名单（类型、消息、错误码、调用帧、最多三层 cause），不用 pino 默认序列化器：TypeORM 的 QueryFailedError 会带出 SQL、绑定值和驱动错误，数据库错误只留 `code`、`errno`、`sqlState`；SyntaxError（请求体 `JSON.parse` 失败的原始 cause，V8 消息带出错位置前后的原文）只留出错位置；其它消息里引号内的字面量替换成 `?`；堆栈先去掉消息原文再取调用帧。`e2e/nodejs/run.sh` 用随机探针检查畸形请求体不进入三个实例的日志。
-- **地区与 IP**：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`。官方 javascript binding 能否读 v2 文件没有核对，先用 Java 生成的样本回归，再决定用 binding 还是自己写读取。部门子树每次查库。
+- **地区与 IP**（`framework/ip`、`system/ip`）：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`（`resources/ip/`，来源与许可见同目录 `NOTICE`），第一次使用时整份读入内存。没有用官方 javascript binding，按 Go 的做法移植 ip2region 2.7.0 Java 绑定 `Searcher` 的 `checkIP` 与二分查找（`Integer#parseInt` 复用 `framework/web/json-decode.ts` 的 `javaParseInteger`，Unicode 十进制数字同 JDK 17）；`ip.spec.ts` 对照 Go 的 Java 实跑样本（`testdata/cases.tsv` 196 条，`IPUtils#getAreaId` 的结果与异常类型）全部一致。部门子树每次查库。
 - **代码生成**（P2）：模板写成 TypeScript 函数，velocity.js 只作备选试验。先迁一套前端模板和 Node.js 后端模板，生成物通过类型检查后再开放。
 
 ## 10. 测试
@@ -288,6 +289,11 @@ WebSocket 与 SSE（`framework/websocket`、`framework/sse`）：握手、消息
 - multipart 在内存里解析（请求体上限 32 MiB），不写临时文件；Tomcat 超过阈值时落盘。名为 `file` 的文件部件有多个时取第一个（同 Spring `getFile`）。普通字段不看部件的 charset，一律按 UTF-8 解码；Tomcat 按部件 charset 解码，非 UTF-8 的表单字段没有对照。解析失败时没有请求体参数（不保留半解析的字段）、其它 `multipart/*` 不解析、顶层 Content-Type 参数严格解析、嵌套的 `multipart/mixed` 部件跳过，均同 Go 第 13 节的 multipart 条目。
 - 下载整个读入内存后一次写出（带 `Content-Length`），Java、Go 流式输出（分块）；不支持 Range（同 Java）。`/{configId}/get` 与 `/{configId}/get/`（路径为空）不进下载处理器：Express 的 `*path` 至少匹配一个字符，按未匹配路由处理，Java 进处理器后按系统异常。
 - S3、FTP、SFTP 读写、测试上传、预签名按系统异常（未实现）；Java 实际连接对应服务。DB、LOCAL 的预签名按系统异常，同 Java。
+
+地区与 IP（P2）：
+
+- 用户 App 的地区树 `/app-api/system/area/tree`（Java `@PermitAll`）不登记，匿名访问按未匹配路由返回 401（同 Go）。
+- IP 不合法（含 IPv6、首尾 U+00A0 等 `String#trim` 不去掉的字符）、查不到或区域不是整数时按系统异常，同 Java；错误日志的异常消息是 Java 对应异常的文案，类名为 Node 的 `IpLookupError`。
 
 下面是已选定、待相应模块实现后验证的做法：
 

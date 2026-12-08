@@ -12,6 +12,7 @@ import { DeptService } from './dept/dept.service.js';
 import { DictController } from './dict/dict.controller.js';
 import { DictRepository } from './dict/dict.repository.js';
 import { DictService } from './dict/dict.service.js';
+import { AreaController } from './ip/area.controller.js';
 import { LoginLogController } from './logger/login-log.controller.js';
 import { LoginLogService } from './logger/login-log.service.js';
 import { OperateLogController } from './logger/operate-log.controller.js';
@@ -58,6 +59,7 @@ import { UserService } from './user/user.service.js';
 
 @Module({
   controllers: [
+    AreaController,
     AuthController,
     CaptchaController,
     DeptController,

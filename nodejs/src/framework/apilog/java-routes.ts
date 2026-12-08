@@ -2,7 +2,7 @@
 // （Java yudao-boot-mini-jdk17 @ 9be291b8 的 @Tag、@Operation、@ApiAccessLog）取 Node 已登记路由的子集生成；不要手改。
 import type { RouteMeta } from './routes.js';
 
-/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 162 条。 */
+/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 164 条。 */
 export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'DELETE /admin-api/infra/config/delete': { module: '管理后台 - 参数配置', name: '删除参数配置', operateType: -1 },
   'DELETE /admin-api/infra/config/delete-list': { module: '管理后台 - 参数配置', name: '批量删除参数配置', operateType: -1 },
@@ -55,6 +55,8 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/infra/job/page': { module: '管理后台 - 定时任务', name: '获得定时任务分页', operateType: -1 },
   'GET /admin-api/infra/redis/get-monitor-info': { module: '管理后台 - Redis 监控', name: '获得 Redis 监控信息', operateType: -1 },
   'GET /admin-api/infra/sse/get-config': { module: '管理后台 - SSE', name: '获得 SSE 配置', operateType: -1 },
+  'GET /admin-api/system/area/get-by-ip': { module: '管理后台 - 地区', name: '获得 IP 对应的地区名', operateType: -1 },
+  'GET /admin-api/system/area/tree': { module: '管理后台 - 地区', name: '获得地区树', operateType: -1 },
   'GET /admin-api/system/auth/get-permission-info': { module: '管理后台 - 认证', name: '获取登录用户的权限信息', operateType: -1 },
   'GET /admin-api/system/dept/get': { module: '管理后台 - 部门', name: '获得部门信息', operateType: -1 },
   'GET /admin-api/system/dept/list': { module: '管理后台 - 部门', name: '获取部门列表', operateType: -1 },
