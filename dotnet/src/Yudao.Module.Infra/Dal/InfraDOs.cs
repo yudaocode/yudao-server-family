@@ -193,3 +193,23 @@ internal sealed class ApiErrorLogDO : TenantBaseDO
     [SugarColumn(IsNullable = true)]
     public long? ProcessUserId { get; set; }
 }
+
+/// <summary>
+/// 数据源配置 infra_data_source_config（Java @TenantIgnore 的 DataSourceConfigDO：表没有 tenant_id 列）。password 按
+/// EncryptTypeHandler 加密存储（<see cref="Yudao.Framework.Db.FieldEncryptor"/>），读出后由服务解密。
+/// </summary>
+[SugarTable("infra_data_source_config")]
+internal sealed class DataSourceConfigDO : BaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public string Url { get; set; } = "";
+
+    public string Username { get; set; } = "";
+
+    [SugarColumn(IsNullable = true)]
+    public string? Password { get; set; }
+}

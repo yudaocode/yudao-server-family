@@ -3,6 +3,7 @@ using Yudao.Framework.ApiLog;
 using Yudao.Framework.Push.WebSocket;
 using Yudao.Module.Infra.Api;
 using Yudao.Module.Infra.Config;
+using Yudao.Module.Infra.DataSource;
 using Yudao.Module.Infra.File;
 using Yudao.Module.Infra.Logger;
 using Yudao.Module.Infra.Redis;
@@ -35,9 +36,13 @@ public static class InfraModule
         ["infra_file"] = ["id", "config_id", "name", "path", "url", "type", "size", "creator", "create_time", "updater", "update_time",
             "deleted"],
         ["infra_file_content"] = ["id", "config_id", "path", "content", "creator", "create_time", "updater", "update_time", "deleted"],
+        ["infra_data_source_config"] = ["id", "name", "url", "username", "password", "creator", "create_time", "updater", "update_time",
+            "deleted"],
     };
 
-    public static IServiceCollection AddInfraModule(this IServiceCollection services)
+    /// <param name="services">服务集合。</param>
+    /// <param name="databaseUrl">本服务的 YUDAO_DATABASE_URL，数据源配置把它作为编号 0 的主库展示（不含密码）。</param>
+    public static IServiceCollection AddInfraModule(this IServiceCollection services, string databaseUrl)
     {
         services.AddSingleton<ConfigService>();
         services.AddSingleton<IConfigService>(provider => provider.GetRequiredService<ConfigService>());
@@ -54,6 +59,9 @@ public static class InfraModule
         services.AddSingleton<ISseSenderApi, SseSenderApi>();
         services.AddSingleton<IWebSocketMessageListener, DemoWebSocketMessageListener>();
         services.AddSingleton<IRedisMonitorService, RedisMonitorService>();
+        services.AddSingleton(MasterDataSource.FromDatabaseUrl(databaseUrl));
+        services.AddSingleton<DataSourceConfigService>();
+        services.AddSingleton<IDataSourceConfigService>(provider => provider.GetRequiredService<DataSourceConfigService>());
         return services;
     }
 }

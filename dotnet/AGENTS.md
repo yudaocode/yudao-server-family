@@ -5,7 +5,7 @@
 ## 1. 现状
 
 - 2026-12-06 按用户指令开工，已有 MySQL 登录纵切：登录前租户接口（get-id-by-name、simple-list、get-by-website）、账号密码登录、权限信息与菜单、刷新、登出、三种验证码（获取、校验、登录二次校验）、跨域、认证与租户拒绝、参数校验响应。解决方案 `Yudao.sln` 有 Server、Framework、Module.System、Module.Infra 与两个测试项目。
-- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）、站内信模板、发送与「我的站内信」（`Module.System/Notify`，模板参数用 `Framework/Web/Json/JavaJsonValue`）、Redis 监控（`Module.Infra/Redis`，INFO 按 `Framework/Common/JavaProperties` 的 Properties#load 与 ConcurrentHashMap 遍历顺序输出，单测与 Go 同一份 JDK 17 探针逐条一致；StackExchange.Redis 把 INFO 算作管理命令，监控经 `Framework/Redis/RedisAdminConnection` 另建一条开启 `AllowAdmin` 的连接，共用连接不开管理模式；它默认走 RESP3，INFO 回的 verbatim string 转字符串带 `txt:` 前缀，解析前去掉），P2 的地区与 IP（第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
+- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）、站内信模板、发送与「我的站内信」（`Module.System/Notify`，模板参数用 `Framework/Web/Json/JavaJsonValue`）、Redis 监控（`Module.Infra/Redis`，INFO 按 `Framework/Common/JavaProperties` 的 Properties#load 与 ConcurrentHashMap 遍历顺序输出，单测与 Go 同一份 JDK 17 探针逐条一致；StackExchange.Redis 把 INFO 算作管理命令，监控经 `Framework/Redis/RedisAdminConnection` 另建一条开启 `AllowAdmin` 的连接，共用连接不开管理模式；它默认走 RESP3，INFO 回的 verbatim string 转字符串带 `txt:` 前缀，解析前去掉），P2 的地区与 IP（第 9 节）、数据源配置（`Module.Infra/DataSource`，密码按 `Framework/Db/FieldEncryptor` 的 hutool AES 加密存储，连接校验见第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 .NET 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块。目录按「分层」一项确认的宿主加模块类库，即路线 1。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 开工条件：按需立项。有明确的使用方之后再开工，并且仓库根 `e2e/` 的共用用例至少覆盖登录、菜单、角色数据权限和租户隔离。在此之前不建解决方案和源码。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：单进程、单实例。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -139,6 +139,7 @@ dotnet/
 - **Excel 与外置存储客户端**：候选是 MiniExcel 或 ClosedXML、AWSSDK.S3 或 Minio、FluentFTP、SSH.NET，都没有选。是否进 P1、何时做，在 P1 开工前按 Rust 当时已验收的范围决定（用户已确认的做法），不是 P0、P1 的开工前提。导入时任何一张工作表损坏都整体失败，解压有大小上限。
 - **操作日志与 API 日志**：操作日志由 Service 用普通方法生成（`Framework/OperateLog` 的记录与差异），最外层在提交成功后同步写入，不用特性加过滤器（Action 级过滤器表达不了内层方法的日志）。API 访问日志用中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。实现：`Framework/ApiLog`（记录、有界队列分发器、按 Jackson 规则的请求体脱敏、Java HashMap 顺序的参数表、入队前截断）与 `Web/ApiLogMiddleware.cs`（CORS 之后、异常处理之前；缓存 JSON 请求体，`/admin-api`、`/app-api` 请求结束后写访问日志）。安全守卫过了租户校验即视为进入 DispatcherServlet（`ApiLogState.EnterDispatcher`），之后经统一响应写出的 CommonResult 才记结果码；之前登录、租户错误按过滤器直接写出，结果码记 0 与空串、没有处理器信息。路由的模块、操作名与 `@ApiAccessLog` 配置来自 `ApiLog/JavaApiRoutes.g.cs`，由 `python3 dotnet/scripts/gen-apilog-routes.py <Java 根目录>` 从 Java 控制器生成（同 Go `gen_routes.go`），Java 基线变化时重新生成，不手改。系统异常由 `ExceptionMiddleware` 写错误日志（租户取当时的租户，切换租户后是访问的租户；访问日志记用户自己的租户）。写入方 `IApiLogWriter` 由 Infra 的 `Logger/ApiLogService.cs` 实现。
 - **地区与 IP**：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`，原样内嵌进 `Yudao.Framework`（`Framework/Ip`，来源见同目录 `NOTICE`）。没有用官方 C# binding，照 Go 自己移植 ip2region 2.7.0 `Searcher` 的 `checkIP` 与二分查找；`Integer#parseInt` 的十进制数字按 JDK 17 的 37 段 BMP 数字表，不用 .NET 自带的 Unicode 数据（版本比 JDK 17 新）。`tests/Yudao.UnitTests/Ip` 与 Go 同一份 Java 实跑结果（196 条）逐条一致。管理端 `/admin-api/system/area/tree`、`get-by-ip` 在 `Module.System/Ip`（只要求登录），IP 不合法时按系统异常；用户 App 的地区树与 Go 一样首版不登记。部门子树每次查库。
+- **数据源配置**：照 Go `infra/db`。编号 0 是本服务的主库，由 `YUDAO_DATABASE_URL` 转成 `jdbc:mysql://主机:端口/库名`，只保留 `charset`、`timezone` 等白名单参数，不展示密码；保存的配置只用于展示与代码生成选择，本服务不切换数据源。密码按 Java `EncryptTypeHandler`（hutool AES/ECB/PKCS5Padding，写入标准 Base64，读取先认十六进制再按 hutool 宽松 Base64）加密，密钥 `YUDAO_ENCRYPTOR_PASSWORD`（默认同 Java，16、24、32 字节，启动时检查），`tests/Yudao.UnitTests/DataSource` 与 Go 同一组 hutool 实跑用例一致。连接校验（`DataSource/JdbcConnections`）只认 `jdbc:mysql://`（MySqlConnector）与 `jdbc:postgresql://`（Npgsql，为此新增的依赖），地址写法、`sslMode`/`useSSL` 与 `sslmode`/`ssl` 的换算、多主机依次尝试与 5 秒总超时同 Go；其它驱动的地址、连不上、认证失败一律「数据源配置不正确」。
 - **代码生成**（P2）：用 Scriban，备选是 Razor 或 C# 原始字符串。先迁一套前端模板和 C# 后端模板，生成物通过编译后再开放。
 
 ## 10. 测试
@@ -178,6 +179,7 @@ scripts/integration-test.sh                                # 真库集成：新�
   - 租户是否例外采用 ORM 全局过滤器（默认不用，见第 6 节），需要单独问用户。
   - Quartz.NET 是否最终采用，取决于与 Java 样本的对照。对照不通过时，换用哪种方案要问用户。
   - 已定：IP 库自己读取（第 9 节「地区与 IP」）。
+  - 已定：PostgreSQL 驱动用 Npgsql（先用于数据源配置的连接校验，第 9 节「数据源配置」）；`YUDAO_ENCRYPTOR_PASSWORD`（`mybatis-plus.encryptor.password`，默认同 Java）。
   - Excel、S3、FTP、SFTP 的库；静态分析器的规则集；浏览器 E2E 工具。
 
 ## 13. 与 Java 的差异
@@ -245,6 +247,11 @@ Infra 文件（DB、LOCAL）的差异（`tests/Yudao.IntegrationTests/FileHttpTe
 - 站内信发送按编码取模板时每次查库，不经 Java 的 Redis 缓存（`notify_template`）。Java 在模板修改、删除时清空整个缓存，经接口读写的结果相同；直接改库时 Java 在缓存失效前沿用旧模板，这里立即生效。按编码命中多个未删除的模板时与 Java 一样按系统异常；管理侧查重取第一行（见上文「System 管理面」第一条）。
 - 模板参数里的 Double 按最短十进制输出（`1e23` 与 JDK 17 不同，同 API 日志一条）。JSON 请求体字符串里落单的代理项（`\ud800` 这类转义）System.Text.Json 拒绝读取，按系统异常（Java 留下落单的代理项、写库时成为 `?`；Go 读成 U+FFFD），单测 `LoneSurrogateIsRejected` 覆盖；其它字符串字段走同一个 `Utf8JsonReader`，按源码推断相同，没有逐个实测。
 - `update-read` 的 `ids=` 空集合在 Java 生成 `IN ()`、数据库报语法错误，这里同样按系统异常，但不发出这条 SQL。
+
+数据源配置的差异（`e2e/dotnet/test_infra_datasource.py` 实跑覆盖，与 Go 相同）：
+
+- 连接校验最多 5 秒（Java 走驱动默认：Connector/J 不限时，pgjdbc 10 秒）；只带 MySQL、PostgreSQL 两种驱动，Java 按类路径上的驱动决定。MySQL 明文连接上总是允许向服务端取 RSA 公钥（Connector/J 要 `allowPublicKeyRetrieval=true`），其余 Connector/J、pgjdbc 参数除 SSL、`currentSchema`、`ApplicationName` 外不转换。PostgreSQL 只验证了连不上时的失败，没有对真实 PostgreSQL 实跑。
+- 列表按编号排序（Java `selectList` 不指定顺序）；主库展示的地址由 `YUDAO_DATABASE_URL` 换算，不是 Java 配置里的原始 JDBC 地址。
 
 与 Java 行为相同、不改的已知问题（评审记录在案，修复需 Java 同步决定）：
 

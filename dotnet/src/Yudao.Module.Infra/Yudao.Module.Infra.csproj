@@ -13,6 +13,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 数据源配置的连接校验：jdbc:postgresql:// 地址（jdbc:mysql:// 用 Framework 引入的 MySqlConnector） -->
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Yudao.UnitTests" />
     <InternalsVisibleTo Include="Yudao.IntegrationTests" />
   </ItemGroup>

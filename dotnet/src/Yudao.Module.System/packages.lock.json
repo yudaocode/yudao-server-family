@@ -214,6 +214,7 @@
       "yudao.module.infra": {
         "type": "Project",
         "dependencies": {
+          "Npgsql": "[10.0.4, )",
           "Yudao.Framework": "[1.0.0, )"
         }
       },
@@ -228,6 +229,12 @@
         "requested": "[2.6.2, )",
         "resolved": "2.6.2",
         "contentHash": "dlTc/tsBa42szdvpj4nrHvQVUb0gsMwR9HT6J0Zz2OSqfP0CdYlGw+qQPqCpbnO97idfvclSjKYtM6y5QaBQaQ=="
+      },
+      "Npgsql": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.4, )",
+        "resolved": "10.0.4",
+        "contentHash": "m2VCpcU9MKD8lLxTn+YaNIRWd+Gz3y/9wIaM+2ifDF24xZ2Kvvjx4CDB2BIgobr1Gj6a/gsdmfz1sQ+kmd7liw=="
       },
       "SkiaSharp": {
         "type": "CentralTransitive",

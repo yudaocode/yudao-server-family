@@ -11,7 +11,7 @@ namespace Yudao.Server;
 /// YUDAO_SERVER_ADDR（默认 127.0.0.1:48080，端口 0 取随机端口，实际地址见「开始监听」一行）、YUDAO_TIME_ZONE（默认 Asia/Shanghai）、
 /// YUDAO_CAPTCHA_ENABLE（默认 true）、YUDAO_CAPTCHA_TYPE（blockPuzzle 默认、clickWord、pictureWord）、
 /// YUDAO_CAPTCHA_WATER_MARK（默认「芋道源码」）、YUDAO_LOG_LEVEL（debug/info/warn/error，默认 info）、
-/// YUDAO_DATABASE_MAX_OPEN_CONNS（连接池上限，默认 20）。
+/// YUDAO_DATABASE_MAX_OPEN_CONNS（连接池上限，默认 20）、YUDAO_ENCRYPTOR_PASSWORD（字段加密密钥，默认同 Java）。
 /// </summary>
 internal sealed record ServerConfig
 {
@@ -42,6 +42,12 @@ internal sealed record ServerConfig
     /// </summary>
     public required SseOptions Sse { get; init; }
 
+    /// <summary>
+    /// mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认与 Java 相同）：加密字段（数据源配置的密码）的 AES 密钥，
+    /// 只能是 16、24、32 字节，启动时由 <see cref="Yudao.Framework.Db.FieldEncryptor"/> 检查。
+    /// </summary>
+    public required string EncryptorPassword { get; init; }
+
     public static ServerConfig FromEnvironment(Func<string, string?> env)
     {
         string Required(string name) =>
@@ -71,6 +77,7 @@ internal sealed record ServerConfig
             DatabaseMaxOpenConns = maxConns,
             AccessLogEnable = ParseBool("YUDAO_ACCESS_LOG_ENABLE", env("YUDAO_ACCESS_LOG_ENABLE"), true),
             Sse = ParseSse(env),
+            EncryptorPassword = Optional("YUDAO_ENCRYPTOR_PASSWORD", Yudao.Framework.Db.FieldEncryptor.DefaultPassword),
         };
     }
 
