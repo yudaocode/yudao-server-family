@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.framework.captcha.engine import CaptchaType
 from app.framework.db import DEFAULT_MAX_OPEN_CONNS, DatabaseUrlError, parse_mysql_url
+from app.framework.db_encryptor import DEFAULT_ENCRYPTOR_PASSWORD, Encryptor
 from app.framework.logging import parse_level
 from app.framework.redis import RedisUrlError
 from app.framework.redis import validate_url as validate_redis_url
@@ -38,6 +39,8 @@ class Config:
     access_log_enable: bool = True
     # yudao.sse.*：默认关闭（Java 基线 yudao.sse.enable=false）
     sse: SseConfig = field(default_factory=SseConfig)
+    # mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认同 Java）：加密字段的 AES 密钥，启动时检查长度
+    encryptor: Encryptor = field(default_factory=lambda: Encryptor(DEFAULT_ENCRYPTOR_PASSWORD))
 
     def __repr__(self) -> str:
         # 连接串可能含密码，不进日志与异常信息
@@ -96,6 +99,14 @@ def _sse_config(env: Mapping[str, str]) -> SseConfig:
     return config
 
 
+def _encryptor(env: Mapping[str, str]) -> Encryptor:
+    try:
+        return Encryptor(env.get("YUDAO_ENCRYPTOR_PASSWORD") or DEFAULT_ENCRYPTOR_PASSWORD)
+    except ValueError as error:
+        # 不回显密钥
+        raise ConfigError(f"YUDAO_ENCRYPTOR_PASSWORD 不正确：{error}") from None
+
+
 def load_config(env: Mapping[str, str]) -> Config:
     addr = env.get("YUDAO_SERVER_ADDR") or "127.0.0.1:48080"
     host, sep, port_text = addr.rpartition(":")
@@ -140,4 +151,5 @@ def load_config(env: Mapping[str, str]) -> Config:
         max_open_conns=int(conns_text),
         access_log_enable=_bool(env, "YUDAO_ACCESS_LOG_ENABLE", True),
         sse=_sse_config(env),
+        encryptor=_encryptor(env),
     )

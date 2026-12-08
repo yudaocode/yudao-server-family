@@ -23,6 +23,12 @@ def env(name):
     return value
 
 
+def is_postgres():
+    """本轮数据库是否为 PostgreSQL。Python 服务目前只支持 MySQL，run.sh 不导出 E2E_DB_KIND，恒为 False；
+    保留这个入口以便沿用 e2e/go 的同名用例。"""
+    return os.environ.get("E2E_DB_KIND") == "postgresql"
+
+
 def server_env():
     """run.sh --server-env 传给服务的配置，形如 {'YUDAO_CAPTCHA_ENABLE': 'false'}。
 

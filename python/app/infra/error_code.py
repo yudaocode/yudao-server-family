@@ -26,6 +26,10 @@ FILE_CONFIG_DELETE_FAIL_MASTER = ErrorCode(
     1_001_006_001, "该文件配置不允许删除，原因：它是主配置，删除会导致无法上传文件"
 )
 
+# ========== 数据源配置 1-001-007-000 ==========
+DATA_SOURCE_CONFIG_NOT_EXISTS = ErrorCode(1_001_007_000, "数据源配置不存在")
+DATA_SOURCE_CONFIG_NOT_OK = ErrorCode(1_001_007_001, "数据源配置不正确，无法进行连接")
+
 # ApiErrorLogProcessStatusEnum：未处理
 API_ERROR_LOG_PROCESS_INIT = 0
 

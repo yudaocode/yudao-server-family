@@ -40,6 +40,8 @@ from app.framework.websocket.sender import WebSocketSender
 from app.framework.websocket.session import SessionManager
 from app.infra.config import router as config_router
 from app.infra.config.service import ConfigService
+from app.infra.db import router as data_source_config_router
+from app.infra.db.service import DataSourceConfigService
 from app.infra.file import router as file_router
 from app.infra.file.config_service import FileConfigService
 from app.infra.file.service import FileService
@@ -57,6 +59,7 @@ from app.system.dept import router as dept_router
 from app.system.dept.service import DeptService
 from app.system.dict import router as dict_router
 from app.system.dict.service import DictService
+from app.system.ip import router as area_router
 from app.system.logger import login_log, operate_log
 from app.system.logger.login_log import LoginLogService
 from app.system.logger.operate_log import OperateLogService
@@ -106,6 +109,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     posts = PostService(database)
     dicts = DictService(database)
     configs = ConfigService(database)
+    data_source_configs = DataSourceConfigService(database, config.encryptor, config.database_url)
     file_configs = FileConfigService(database)
     files = FileService(database, file_configs)
     permissions = PermissionService(database, depts)
@@ -181,6 +185,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     dept_router.register(routes, depts)
     post_router.register(routes, posts)
     dict_router.register(routes, dicts)
+    area_router.register(routes)
     permission_router.register(routes, roles, menus, permissions)
     user_router.register(routes, user_admin, dicts)
     operate_log.register(routes, operate_logs)
@@ -188,6 +193,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     notice_router.register(routes, notices, ws_sender, sse_sender)
     notify_router.register(routes, notifies)
     config_router.register(routes, configs)
+    data_source_config_router.register(routes, data_source_configs)
     file_router.register_config(routes, file_configs)
     file_router.register_file(routes, files)
     api_log_router.register(routes, api_logs)

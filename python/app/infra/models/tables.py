@@ -1,7 +1,7 @@
 """infra 模块的表映射（SQLAlchemy Core，只列用到的列）。表结构以仓库根 sql/ 为准，应用不建表、不改表。
 
 忽略租户的表：infra_config（ConfigDO 标注 @TenantIgnore，参数配置全局共享，没有 tenant_id 列），
-infra_file_config、infra_file、infra_file_content（文件配置与文件，所有租户共用）。
+infra_file_config、infra_file、infra_file_content（文件配置与文件，所有租户共用），infra_data_source_config（数据源配置）。
 """
 
 from __future__ import annotations
@@ -131,7 +131,19 @@ file_content = Table(
     *_audit(),
 )
 
-ALL_TABLES = (config, api_access_log, api_error_log, file_config, file, file_content)
+# DataSourceConfigDO 标注 @TenantIgnore：没有 tenant_id 列；password 按 EncryptTypeHandler 加密存储
+data_source_config = Table(
+    "infra_data_source_config",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("name", String(100)),
+    Column("url", String(1024)),
+    Column("username", String(255)),
+    Column("password", String(255)),
+    *_audit(),
+)
+
+ALL_TABLES = (config, api_access_log, api_error_log, file_config, file, file_content, data_source_config)
 
 
 def required_columns() -> dict[str, list[str]]:
