@@ -28,6 +28,20 @@ class AdminUserService:
             raise TooManyResultsError("租户下有多个未删除的同名用户")
         return rows[0] if rows else None
 
+    async def get_user_by_mobile(
+        self, scope: TenantScope, mobile: str, session: AsyncSession | None = None
+    ) -> RowMapping | None:
+        """AdminUserServiceImpl#getUserByMobile（AdminUserMapper#selectByMobile 为 selectOne：多于一行未删除的同手机号
+        用户时按系统异常）；session 为 None 时从连接池取。"""
+        if session is not None:
+            rows = await repository.select_by_mobile(session, scope, mobile)
+        else:
+            async with self._db.session() as own:
+                rows = await repository.select_by_mobile(own, scope, mobile)
+        if len(rows) > 1:
+            raise TooManyResultsError("租户下有多个未删除的同手机号用户")
+        return rows[0] if rows else None
+
     async def get_user(
         self, scope: TenantScope, user_id: int, session: AsyncSession | None = None
     ) -> RowMapping | None:

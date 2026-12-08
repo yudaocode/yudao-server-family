@@ -6,7 +6,10 @@
 - system_menu：MenuDO 标注 @TenantIgnore，菜单全局共享，按角色菜单授权到租户；
 - system_oauth2_client：OAuth2ClientDO 标注 @TenantIgnore，客户端全局共享；
 - system_dict_type、system_dict_data：DictTypeDO、DictDataDO 标注 @TenantIgnore，字典全局共享（接口仍要求租户）；
-- system_notify_template：NotifyTemplateDO 标注 @TenantIgnore，站内信模板全局共享（发送的站内信按租户隔离）。
+- system_notify_template：NotifyTemplateDO 标注 @TenantIgnore，站内信模板全局共享（发送的站内信按租户隔离）；
+- system_sms_channel、system_sms_template、system_sms_log：标注 @TenantIgnore，短信渠道、模板、日志全局共享；
+- system_sms_code：SmsCodeDO 标注 @TenantIgnore，表里有 tenant_id 列，Java 不写（恒为 0）；这里与 Go 参照一样写入
+  签发时的请求租户，使用时须一致（python/AGENTS.md 第 13 节）。
 其余表带 tenant_id，查询、更新、删除都经 TenantScope 加条件。
 """
 
@@ -443,6 +446,81 @@ mail_log = Table(
     *_audit(),
 )
 
+sms_channel = Table(
+    "system_sms_channel",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("signature", String(12)),
+    Column("code", String(63)),
+    Column("status", SmallInteger),
+    Column("remark", String(255)),
+    Column("api_key", String(128)),
+    Column("api_secret", String(128)),
+    Column("callback_url", String(255)),
+    *_audit(),
+)
+
+sms_template = Table(
+    "system_sms_template",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("type", SmallInteger),
+    Column("status", SmallInteger),
+    Column("code", String(63)),
+    Column("name", String(63)),
+    Column("content", String(255)),
+    Column("params", String(255)),
+    Column("remark", String(255)),
+    Column("api_template_id", String(63)),
+    Column("channel_id", BigInteger),
+    Column("channel_code", String(63)),
+    *_audit(),
+)
+
+sms_log = Table(
+    "system_sms_log",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("channel_id", BigInteger),
+    Column("channel_code", String(63)),
+    Column("template_id", BigInteger),
+    Column("template_code", String(63)),
+    Column("template_type", SmallInteger),
+    Column("template_content", Text),
+    Column("template_params", Text),
+    Column("api_template_id", String(63)),
+    Column("mobile", String(11)),
+    Column("user_id", BigInteger),
+    Column("user_type", SmallInteger),
+    Column("send_status", SmallInteger),
+    Column("send_time", LocalDateTime()),
+    Column("api_send_code", String(63)),
+    Column("api_send_msg", String(255)),
+    Column("api_request_id", String(255)),
+    Column("api_serial_no", String(255)),
+    Column("receive_status", SmallInteger),
+    Column("receive_time", LocalDateTime()),
+    Column("api_receive_code", String(63)),
+    Column("api_receive_msg", String(255)),
+    *_audit(),
+)
+
+sms_code = Table(
+    "system_sms_code",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("mobile", String(11)),
+    Column("code", String(6)),
+    Column("create_ip", String(15)),
+    Column("scene", SmallInteger),
+    Column("today_index", SmallInteger),
+    Column("used", SmallInteger),
+    Column("used_time", LocalDateTime()),
+    Column("used_ip", String(255)),
+    Column("tenant_id", BigInteger),
+    *_audit(),
+)
+
 ALL_TABLES = (
     tenant,
     users,
@@ -471,6 +549,10 @@ ALL_TABLES = (
     mail_account,
     mail_template,
     mail_log,
+    sms_channel,
+    sms_template,
+    sms_log,
+    sms_code,
 )
 
 

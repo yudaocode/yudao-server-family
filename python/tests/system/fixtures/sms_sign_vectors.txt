@@ -1,0 +1,12 @@
+ALIYUN_QUERY=OutId=1024&PhoneNumbers=15601691300&SignName=%E8%8A%8B%E9%81%93%E6%BA%90%E7%A0%81&TemplateCode=SMS_207945135&TemplateParam=%7B%22code%22%3A9527%2C%22name%22%3A%22%E8%8A%8B%20%E9%81%93%2A~%22%7D
+ALIYUN_AUTH=ACS3-HMAC-SHA256 Credential=LTAIkey, SignedHeaders=host;x-acs-action;x-acs-content-sha256;x-acs-date;x-acs-signature-nonce;x-acs-version, Signature=9c2ad970ff680809f2670eac5ad4d997eb21eca66964f2ec303cb3c1aaba6251
+TENCENT_BODY={"PhoneNumberSet":["15601691300"],"SignName":"芋道源码","SmsSdkAppId":"1400000001","TemplateId":"1234567","TemplateParamSet":["9527","芋 道"]}
+TENCENT_AUTH=TC3-HMAC-SHA256 Credential=AKIDsecretId/2025-12-05/sms/tc3_request, SignedHeaders=content-type;host;x-tc-action, Signature=1d2d30911da5ad4013ce3d455fdd2dbfddaedbf1d56253a170157a9fa163580d
+TENCENT_TEMPLATE_BODY={"International":0,"TemplateIdSet":[1234567]}
+HUAWEI_BODY=from=8824000001&to=15601691300&templateId=tpl+id&templateParas=%5B%229527%22%2C%22%E8%8A%8B+%E9%81%93%22%5D&statusCallback=https%3A%2F%2Fexample.com%2Fcb%3Fa%3D1&extend=1024
+HUAWEI_AUTH=SDK-HMAC-SHA256 Access=hwAppKey, SignedHeaders=content-type;host;x-sdk-date, Signature=0cd72680354351f6c1006cc83d5144c190bf7a89e86d69dd2aa78db6ca6ca112
+QINIU_BODY={"template_id":"tpl-1","mobile":"15601691300","parameters":{"code":9527,"name":"芋 道"},"seq":"1024"}
+QINIU_AUTH=Qiniu qnAccess:alYPgdF97vugJbHqxmfOKbL-xZQ
+QINIU_GET_AUTH=Qiniu qnAccess:Gdk0qEf3sBXb-39-rEnUD_HxL-I
+DINGTALK_SIGN=rnI53A1TVzN+hVwpm7w9KhCQ3iP0DbTrq+FOlYYDsdI=
+DINGTALK_CONTENT=【模拟短信】\n手机号：15601691300\n短信日志编号：1024\n模板参数：{code=9527, name=芋 道}

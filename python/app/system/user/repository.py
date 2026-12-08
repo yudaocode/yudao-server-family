@@ -41,6 +41,17 @@ async def select_by_username(session: AsyncSession, scope: TenantScope, username
     return list((await session.execute(stmt)).mappings())
 
 
+async def select_by_mobile(session: AsyncSession, scope: TenantScope, mobile: str) -> list[RowMapping]:
+    """AdminUserMapper#selectByMobile（selectOne：取两行，多于一行由 service 报错）。"""
+    stmt = (
+        select(users)
+        .where(scope.where(users), not_deleted(users), users.c.mobile == mobile)
+        .order_by(users.c.id)
+        .limit(2)
+    )
+    return list((await session.execute(stmt)).mappings())
+
+
 async def select_by_id(session: AsyncSession, scope: TenantScope, user_id: int) -> RowMapping | None:
     stmt = select(users).where(scope.where(users), not_deleted(users), users.c.id == user_id).limit(1)
     return (await session.execute(stmt)).mappings().first()

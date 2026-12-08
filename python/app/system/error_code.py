@@ -9,6 +9,8 @@ AUTH_LOGIN_BAD_CREDENTIALS = ErrorCode(1_002_000_000, "登录失败，账号密�
 AUTH_LOGIN_USER_DISABLED = ErrorCode(1_002_000_001, "登录失败，账号被禁用")
 AUTH_LOGIN_CAPTCHA_CODE_ERROR = ErrorCode(1_002_000_004, "验证码不正确，原因：{}")
 AUTH_THIRD_LOGIN_NOT_BIND = ErrorCode(1_002_000_005, "未绑定账号，需要进行绑定")
+AUTH_MOBILE_NOT_EXISTS = ErrorCode(1_002_000_007, "手机号不存在")
+AUTH_REGISTER_CAPTCHA_CODE_ERROR = ErrorCode(1_002_000_008, "验证码不正确，原因：{}")
 
 # ========== 菜单模块 1-002-001-000 ==========
 MENU_NAME_DUPLICATE = ErrorCode(1_002_001_000, "已经存在该名字的菜单")
@@ -35,6 +37,7 @@ USER_NOT_EXISTS = ErrorCode(1_002_003_003, "用户不存在")
 USER_PASSWORD_FAILED = ErrorCode(1_002_003_005, "用户密码校验失败")
 USER_IS_DISABLE = ErrorCode(1_002_003_006, "名字为【{}】的用户已被禁用")
 USER_COUNT_MAX = ErrorCode(1_002_003_008, "创建用户失败，原因：超过租户最大租户配额({})！")
+USER_MOBILE_NOT_EXISTS = ErrorCode(1_002_003_010, "该手机号尚未注册")
 USER_ADMIN_NOT_ALLOW_DISABLE = ErrorCode(1_002_003_012, "超级管理员或租户管理员账号不能禁用")
 USER_ADMIN_NOT_ALLOW_DELETE = ErrorCode(1_002_003_013, "超级管理员或租户管理员账号不能删除")
 
@@ -68,6 +71,34 @@ DICT_DATA_VALUE_DUPLICATE = ErrorCode(1_002_007_003, "已经存在该值的字�
 
 # ========== 通知公告 1-002-008-000 ==========
 NOTICE_NOT_FOUND = ErrorCode(1_002_008_001, "当前通知公告不存在")
+
+# ========== 短信渠道 1-002-011-000 ==========
+SMS_CHANNEL_NOT_EXISTS = ErrorCode(1_002_011_000, "短信渠道不存在")
+SMS_CHANNEL_DISABLE = ErrorCode(1_002_011_001, "短信渠道不处于开启状态，不允许选择")
+SMS_CHANNEL_HAS_CHILDREN = ErrorCode(1_002_011_002, "无法删除，该短信渠道还有短信模板")
+
+# ========== 短信模板 1-002-012-000 ==========
+SMS_TEMPLATE_NOT_EXISTS = ErrorCode(1_002_012_000, "短信模板不存在")
+SMS_TEMPLATE_CODE_DUPLICATE = ErrorCode(1_002_012_001, "已经存在编码为【{}】的短信模板")
+SMS_TEMPLATE_API_ERROR = ErrorCode(1_002_012_002, "短信 API 模板调用失败，原因是：{}")
+SMS_TEMPLATE_API_AUDIT_CHECKING = ErrorCode(1_002_012_003, "短信 API 模版无法使用，原因：审批中")
+SMS_TEMPLATE_API_AUDIT_FAIL = ErrorCode(1_002_012_004, "短信 API 模版无法使用，原因：审批不通过，{}")
+SMS_TEMPLATE_API_NOT_FOUND = ErrorCode(1_002_012_005, "短信 API 模版无法使用，原因：模版不存在")
+
+# ========== 短信发送 1-002-013-000 ==========
+SMS_SEND_MOBILE_NOT_EXISTS = ErrorCode(1_002_013_000, "手机号不存在")
+SMS_SEND_MOBILE_TEMPLATE_PARAM_MISS = ErrorCode(1_002_013_001, "模板参数({})缺失")
+SMS_SEND_TEMPLATE_NOT_EXISTS = ErrorCode(1_002_013_002, "短信模板不存在")
+
+# ========== 短信验证码 1-002-014-000 ==========
+SMS_CODE_NOT_FOUND = ErrorCode(1_002_014_000, "验证码不存在")
+SMS_CODE_EXPIRED = ErrorCode(1_002_014_001, "验证码已过期")
+SMS_CODE_USED = ErrorCode(1_002_014_002, "验证码已使用")
+SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_DAY = ErrorCode(1_002_014_004, "超过每日短信发送数量")
+SMS_CODE_SEND_TOO_FAST = ErrorCode(1_002_014_005, "短信发送过于频繁")
+SMS_CODE_EXCEED_VALIDATE_MAXIMUM_QUANTITY = ErrorCode(1_002_014_006, "验证码错误次数过多，请重新获取")
+SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_IP_DAY = ErrorCode(1_002_014_007, "超过当前 IP 每日短信发送数量")
+SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_IP_HOUR = ErrorCode(1_002_014_008, "超过当前 IP 每小时短信发送数量")
 
 # ========== 租户信息 1-002-015-000 ==========
 TENANT_NOT_EXISTS = ErrorCode(1_002_015_000, "租户不存在")
@@ -156,6 +187,7 @@ DICT_TYPE_COMMON_STATUS = "common_status"
 # LoginLogTypeEnum
 LOGIN_LOG_TYPE_USERNAME = 100
 LOGIN_LOG_TYPE_SOCIAL = 101
+LOGIN_LOG_TYPE_MOBILE = 103
 LOGIN_LOG_TYPE_LOGOUT = 200
 LOGIN_LOG_TYPE_LOGOUT_DELETE = 202  # 强制退出（管理后台删除访问令牌）
 
@@ -181,3 +213,18 @@ OAUTH2_CLIENT_ID_DEFAULT = "default"
 
 # SocialTypeEnum 的取值（AuthLoginReqVO.socialType 的 @InEnum）
 SOCIAL_TYPES = (10, 20, 30, 31, 32, 34, 40, 50, 60)
+
+# SmsSceneEnum：验证码发送场景对应的短信模板编码
+SMS_SCENE_TEMPLATE_CODES = {
+    1: "user-sms-login",
+    2: "user-update-mobile",
+    3: "user-update-password",
+    4: "user-reset-password",
+    5: "user-sms-register",
+    21: "admin-sms-login",
+    22: "admin-sms-register",
+    23: "admin-reset-password",
+}
+SMS_SCENES = tuple(SMS_SCENE_TEMPLATE_CODES)
+SMS_SCENE_ADMIN_LOGIN = 21
+SMS_SCENE_ADMIN_RESET_PASSWORD = 23

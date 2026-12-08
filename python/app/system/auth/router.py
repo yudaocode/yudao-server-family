@@ -10,8 +10,15 @@ from app.framework.web.params import required_int
 from app.framework.web.request import Params, bind_json, client_ip, request_param, user_agent
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import AUTHENTICATED, PERMIT_ALL, login_user, obtain_token, tenant_scope
-from app.system.auth.schemas import AuthLoginReqVO
+from app.framework.web.security import (
+    AUTHENTICATED,
+    PERMIT_ALL,
+    login_user,
+    obtain_token,
+    operate_request,
+    tenant_scope,
+)
+from app.system.auth.schemas import AuthLoginReqVO, AuthResetPasswordReqVO, AuthSmsLoginReqVO, AuthSmsSendReqVO
 from app.system.auth.service import AdminAuthService, Client
 from app.system.social.schemas import AuthSocialLoginReqVO
 
@@ -61,6 +68,27 @@ def register(routes: RouteGroup, service: AdminAuthService) -> None:
         req = await bind_json(request, AuthSocialLoginReqVO)
         scope = await tenant_scope(request)
         return success(await service.social_login(scope, client_of(request), req))
+
+    @routes.route("POST", "/system/auth/send-sms-code", PERMIT_ALL, summary="发送手机验证码")
+    async def send_sms_code(request: Request) -> Response:
+        """AuthController#sendLoginSmsCode。"""
+        req = await bind_json(request, AuthSmsSendReqVO)
+        scope = await tenant_scope(request)
+        await service.send_sms_code(scope, client_of(request), req)
+        return success(True)
+
+    @routes.route("POST", "/system/auth/sms-login", PERMIT_ALL, summary="使用短信验证码登录")
+    async def sms_login(request: Request) -> Response:
+        req = await bind_json(request, AuthSmsLoginReqVO)
+        scope = await tenant_scope(request)
+        return success(await service.sms_login(scope, client_of(request), req))
+
+    @routes.route("POST", "/system/auth/reset-password", PERMIT_ALL, summary="重置密码")
+    async def reset_password(request: Request) -> Response:
+        req = await bind_json(request, AuthResetPasswordReqVO)
+        scope = await tenant_scope(request)
+        await service.reset_password(scope, client_of(request), operate_request(request), req)
+        return success(True)
 
     @routes.route("GET", "/system/auth/get-permission-info", AUTHENTICATED, summary="获取登录用户的权限信息")
     async def get_permission_info(request: Request) -> Response:

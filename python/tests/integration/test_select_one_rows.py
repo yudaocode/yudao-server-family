@@ -3,8 +3,9 @@ TooManyResultsException，全局异常处理按系统异常返回，且不写入
 
 覆盖：DeptMapper#selectByParentIdAndName、PostMapper#selectByName、DictTypeMapper#selectByName、
 DictDataMapper#selectByDictTypeAndValue、RoleMapper#selectByName、MenuMapper#selectByParentIdAndName、
-AdminUserMapper#selectByMobile、TenantPackageMapper#selectByName、ConfigMapper#selectByKey、
-OAuth2ClientMapper#selectByClientId。重复行只能由直接写库产生（这些列没有唯一索引）。
+AdminUserMapper#selectByMobile（含短信验证码的发送与找回密码）、TenantPackageMapper#selectByName、
+ConfigMapper#selectByKey、OAuth2ClientMapper#selectByClientId、MailTemplateMapper#selectByCode、
+SmsTemplateMapper#selectByCode。重复行只能由直接写库产生（这些列没有唯一索引）。
 """
 
 from __future__ import annotations
@@ -74,6 +75,11 @@ async def test_dept_post_role_user_duplicates(env: Env) -> None:
         {"username": "mc" + tag, "nickname": "测试", "password": "123456", "mobile": mobile},
     )
     assert await count(env, "SELECT COUNT(*) FROM system_users WHERE mobile = :m", m=mobile) == 2
+    # 短信验证码：发送前按手机号查用户、找回密码按手机号查用户，都按系统异常，不写验证码
+    await assert_rejected(admin, "POST", "/system/auth/send-sms-code", {"mobile": mobile, "scene": 21})
+    reset = {"mobile": mobile, "code": "123456", "password": "123456"}
+    await assert_rejected(admin, "POST", "/system/auth/reset-password", reset)
+    assert await count(env, "SELECT COUNT(*) FROM system_sms_code WHERE mobile = :m", m=mobile) == 0
 
 
 async def test_global_table_duplicates(env: Env) -> None:
@@ -167,3 +173,28 @@ async def test_global_table_duplicates(env: Env) -> None:
     await assert_rejected(admin, "POST", "/system/mail-template/send-mail", send_body)
     assert await count(env, "SELECT COUNT(*) FROM system_mail_template WHERE code = :c", c="it-" + tag) == 2
     assert await count(env, "SELECT COUNT(*) FROM system_mail_log WHERE template_code = :c", c="it-" + tag) == 0
+
+    # 短信模板编码（SmsTemplateMapper#selectByCode）：创建与发送都按系统异常，不写模板与日志
+    channel = await env.insert(
+        "INSERT INTO system_sms_channel (signature, code, status, api_key) VALUES ('it', 'DEBUG_DING_TALK', 0, 'k')"
+    )
+    sms_sql = (
+        "INSERT INTO system_sms_template (type, status, code, name, content, params, api_template_id, channel_id, "
+        "channel_code) VALUES (1, 0, :c, :n, 'x', '[]', 'tpl', :ch, 'DEBUG_DING_TALK')"
+    )
+    await env.insert(sms_sql, c="it-" + tag, n="one", ch=channel)
+    await env.insert(sms_sql, c="it-" + tag, n="two", ch=channel)
+    sms_body = {
+        "type": 1,
+        "status": 0,
+        "code": "it-" + tag,
+        "name": "three",
+        "content": "x",
+        "apiTemplateId": "tpl",
+        "channelId": channel,
+    }
+    await assert_rejected(admin, "POST", "/system/sms-template/create", sms_body)
+    sms_send = {"mobile": "13900000000", "templateCode": "it-" + tag, "templateParams": {}}
+    await assert_rejected(admin, "POST", "/system/sms-template/send-sms", sms_send)
+    assert await count(env, "SELECT COUNT(*) FROM system_sms_template WHERE code = :c", c="it-" + tag) == 2
+    assert await count(env, "SELECT COUNT(*) FROM system_sms_log WHERE template_code = :c", c="it-" + tag) == 0

@@ -81,6 +81,9 @@ from app.system.permission.service import PermissionService
 from app.system.post import router as post_router
 from app.system.post.service import PostService
 from app.system.security_backend import SystemSecurityBackend
+from app.system.sms import router as sms_router
+from app.system.sms.code import SmsCodeConfig, SmsCodeService
+from app.system.sms.service import SmsService
 from app.system.social import router as social_router
 from app.system.social.provider import RedisStateStore, SocialPlatform
 from app.system.social.service import SocialService
@@ -140,6 +143,11 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     socials = SocialService(database, redis, SocialPlatform(RedisStateStore(redis), config.social_api_base_override))
     auth.set_social(socials)
     user_admin = UserAdminService(database, users, depts, posts, permissions, dicts, tokens, log_writer)
+    sms = SmsService(database)
+    sms_codes = SmsCodeService(
+        database, redis, sms, SmsCodeConfig(begin_code=config.sms_code_begin, end_code=config.sms_code_end)
+    )
+    auth.set_sms(sms_codes, user_admin)
     tenant_admin = TenantAdminService(database, user_admin, roles, permissions, log_writer)
     api_logs = ApiLogService(database)
     api_log_dispatcher = ApiLogDispatcher(api_logs)
@@ -169,12 +177,14 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
             await ws_handler.shutdown()
 
     async def shutdown() -> None:
-        """先有界地等提交后的缓存写入、删除、操作日志、后台邮件发送与 API 日志写入结束，再关闭 Redis 和数据库。"""
+        """先有界地等提交后的缓存写入、删除、操作日志、后台邮件与短信发送、API 日志写入结束，再关闭 Redis 和数据库。"""
         try:
             await close_long_connections()
             await post_commit.drain(POST_COMMIT_DRAIN_SECONDS)
             if not await mails.drain(POST_COMMIT_DRAIN_SECONDS):
                 logger.warning("停机时仍有邮件在发送，已取消，日志保持 INIT")
+            if not await sms.drain(POST_COMMIT_DRAIN_SECONDS):
+                logger.warning("停机时仍有短信在发送，已取消")
             await api_log_dispatcher.close(POST_COMMIT_DRAIN_SECONDS)
         finally:
             await resources.close()
@@ -214,6 +224,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     notice_router.register(routes, notices, ws_sender, sse_sender)
     notify_router.register(routes, notifies)
     mail_router.register(routes, mails, users)
+    sms_router.register(routes, sms, users)
     config_router.register(routes, configs)
     data_source_config_router.register(routes, data_source_configs)
     file_router.register_config(routes, file_configs)

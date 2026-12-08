@@ -17,6 +17,10 @@ from app.framework.redis import validate_url as validate_redis_url
 from app.framework.sse.handler import SseConfig, parse_duration_millis
 
 _TRUE = ("true", "1", "yes", "on")
+SMS_CODE_DEFAULT_BEGIN = 100000
+SMS_CODE_DEFAULT_END = 999999
+# system_sms_code.code 在 MySQL、PostgreSQL 都是 varchar(6)
+SMS_CODE_MAX_END = 999999
 _FALSE = ("false", "0", "no", "off")
 
 
@@ -44,6 +48,9 @@ class Config:
     encryptor: Encryptor = field(default_factory=lambda: Encryptor(DEFAULT_ENCRYPTOR_PASSWORD))
     # 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE：社交平台的服务端请求改发到这个本机地址；默认空
     social_api_base_override: str = ""
+    # yudao.sms-code.begin-code、end-code（YUDAO_SMS_CODE_BEGIN、YUDAO_SMS_CODE_END，同 Go）
+    sms_code_begin: int = SMS_CODE_DEFAULT_BEGIN
+    sms_code_end: int = SMS_CODE_DEFAULT_END
 
     def __repr__(self) -> str:
         # 连接串可能含密码，不进日志与异常信息
@@ -136,6 +143,27 @@ def _social_api_base_override(env: Mapping[str, str]) -> str:
     return f"http://127.0.0.1:{port}"
 
 
+def _sms_code_range(env: Mapping[str, str]) -> tuple[int, int]:
+    """YUDAO_SMS_CODE_BEGIN、YUDAO_SMS_CODE_END（同 Go）：非负整数，默认 100000、999999；要求 0 ≤ 起始 ≤ 结束 ≤ 999999
+    （Java 不校验，起始大于结束时发送报 IllegalArgumentException，超过 6 位时写库失败）。"""
+    values = []
+    names = (("YUDAO_SMS_CODE_BEGIN", SMS_CODE_DEFAULT_BEGIN), ("YUDAO_SMS_CODE_END", SMS_CODE_DEFAULT_END))
+    for name, default in names:
+        text = env.get(name, "")
+        if not text:
+            values.append(default)
+            continue
+        if not (text.isascii() and text.isdigit()):
+            raise ConfigError(f"{name} 只能是非负整数")
+        values.append(int(text))
+    begin, end = values
+    if begin > end:
+        raise ConfigError("YUDAO_SMS_CODE_BEGIN 不能大于 YUDAO_SMS_CODE_END")
+    if end > SMS_CODE_MAX_END:
+        raise ConfigError(f"YUDAO_SMS_CODE_END 不能超过 {SMS_CODE_MAX_END}（验证码列宽 6）")
+    return begin, end
+
+
 def load_config(env: Mapping[str, str]) -> Config:
     addr = env.get("YUDAO_SERVER_ADDR") or "127.0.0.1:48080"
     host, sep, port_text = addr.rpartition(":")
@@ -167,6 +195,7 @@ def load_config(env: Mapping[str, str]) -> Config:
         validate_redis_url(redis_url)
     except RedisUrlError as error:
         raise ConfigError(f"YUDAO_REDIS_URL {error}") from None
+    sms_code_begin, sms_code_end = _sms_code_range(env)
     return Config(
         database_url=database_url,
         redis_url=redis_url,
@@ -182,4 +211,6 @@ def load_config(env: Mapping[str, str]) -> Config:
         sse=_sse_config(env),
         encryptor=_encryptor(env),
         social_api_base_override=_social_api_base_override(env),
+        sms_code_begin=sms_code_begin,
+        sms_code_end=sms_code_end,
     )

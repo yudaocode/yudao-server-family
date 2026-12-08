@@ -21,6 +21,10 @@ def test_defaults_and_overrides() -> None:
         }
     )
     assert config.port == 0 and not config.captcha_enable and config.captcha_type is CaptchaType.PICTURE_WORD
+    # 验证码范围（同 Go）：默认 100000-999999，可改成 Java application.yaml 的 9999-9999
+    assert (load_config(BASE).sms_code_begin, load_config(BASE).sms_code_end) == (100000, 999999)
+    config = load_config({**BASE, "YUDAO_SMS_CODE_BEGIN": "9999", "YUDAO_SMS_CODE_END": "9999"})
+    assert (config.sms_code_begin, config.sms_code_end) == (9999, 9999)
 
 
 @pytest.mark.parametrize(
@@ -38,6 +42,10 @@ def test_defaults_and_overrides() -> None:
         ({"YUDAO_REDIS_URL": "redis://:secret@h:6379/abc"}, "YUDAO_REDIS_URL"),
         ({"YUDAO_REDIS_URL": "redis://:secret@h:70000/0"}, "YUDAO_REDIS_URL"),
         ({"YUDAO_REDIS_URL": "redis://:secret@/0"}, "YUDAO_REDIS_URL"),
+        ({"YUDAO_SMS_CODE_BEGIN": "-1"}, "YUDAO_SMS_CODE_BEGIN 只能是非负整数"),
+        ({"YUDAO_SMS_CODE_END": "1e3"}, "YUDAO_SMS_CODE_END 只能是非负整数"),
+        ({"YUDAO_SMS_CODE_BEGIN": "5", "YUDAO_SMS_CODE_END": "4"}, "不能大于"),
+        ({"YUDAO_SMS_CODE_BEGIN": "0", "YUDAO_SMS_CODE_END": "1000000"}, "不能超过 999999"),
     ],
 )
 def test_invalid(override: dict[str, str], message: str) -> None:

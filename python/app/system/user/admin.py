@@ -339,15 +339,28 @@ class UserAdminService:
     ) -> None:
         """AdminUserServiceImpl#updateUserPassword(id, password)：提交后写「重置用户密码」操作日志。"""
         async with self._db.session() as session, session.begin():
-            found = await self._validate_user_exists(session, scope, data, user_id)
-            encoded = await encode_password_async(password)
-            await repository.scoped_update(
-                session, scope, data, user_id, {"password": encoded}, self._db.now(), request.user_id
-            )
-            nickname = found["nickname"]
-            record = _user_record(
-                LOG_USER_UPDATE_PASSWORD_SUB_TYPE, user_id, nickname, f"重置了用户【{nickname}】的密码"
-            )
+            record = await self.update_user_password_in(session, scope, data, request.user_id, user_id, password)
+        await self._dispatch(scope, request, record)
+
+    async def update_user_password_in(
+        self,
+        session: AsyncSession,
+        scope: TenantScope,
+        data: DataScope,
+        operator: int | None,
+        user_id: int,
+        password: str,
+    ) -> OperateRecord | None:
+        """updateUserPassword 的事务内部分（短信找回密码时在其事务里调用）：返回「重置用户密码」操作日志，由调用方
+        提交后经 dispatch_log 写入。"""
+        found = await self._validate_user_exists(session, scope, data, user_id)
+        encoded = await encode_password_async(password)
+        await repository.scoped_update(session, scope, data, user_id, {"password": encoded}, self._db.now(), operator)
+        nickname = found["nickname"]
+        return _user_record(LOG_USER_UPDATE_PASSWORD_SUB_TYPE, user_id, nickname, f"重置了用户【{nickname}】的密码")
+
+    async def dispatch_log(self, scope: TenantScope, request: OperateRequest, record: OperateRecord | None) -> None:
+        """事务提交后写操作日志（匿名请求不写）。"""
         await self._dispatch(scope, request, record)
 
     @staticmethod

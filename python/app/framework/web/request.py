@@ -275,6 +275,34 @@ async def _form_pairs(request: Request) -> list[tuple[str, str]]:
     return form_body_pairs(body, request.method, content_type)
 
 
+_URL_ENCODE_SAFE = frozenset(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-*_")
+
+
+def java_url_encode(text: str) -> str:
+    """java.net.URLEncoder#encode(s, UTF_8)：字母、数字与 `.-*_` 不变，空格为 `+`，其余按 UTF-8 字节写成大写的
+    %XX（单独的代理码元按 `?` 编码）。"""
+    parts: list[str] = []
+    for byte in text.encode("utf-8", "replace"):
+        if byte in _URL_ENCODE_SAFE:
+            parts.append(chr(byte))
+        elif byte == 0x20:
+            parts.append("+")
+        else:
+            parts.append(f"%{byte:02X}")
+    return "".join(parts)
+
+
+async def form_post_body(request: Request) -> str | None:
+    """Spring 6.2 `ServletServerHttpRequest#getBody` 对表单 POST 的处理（`@RequestBody String` 读到的请求体）：
+    Content-Type 含 `application/x-www-form-urlencoded`（区分大小写）的 POST 不读原始请求体，而是按参数表（查询串在前，
+    再接表单体）重新拼成 `名=值&…`，名与值按 java_url_encode 编码。不是表单 POST 时为 None，由调用方读原始请求体。"""
+    if request.method != "POST" or _FORM_CONTENT_TYPE not in (request.headers.get("content-type") or ""):
+        return None
+    params = await Params.of(request)
+    pairs = [(name, value) for name, values in params.items().items() for value in values]
+    return "&".join(f"{java_url_encode(name)}={java_url_encode(value)}" for name, value in pairs)
+
+
 async def request_param(request: Request, name: str) -> str:
     return (await Params.of(request)).required_string(name)
 

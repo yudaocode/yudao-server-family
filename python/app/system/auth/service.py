@@ -9,22 +9,37 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.captcha.engine import CaptchaEngine
+from app.framework.datapermission import DataScope
 from app.framework.db import Database
 from app.framework.exception import ServiceException, invalid_param
+from app.framework.operatelog import OperateRequest
 from app.framework.security import USER_TYPE_ADMIN
 from app.framework.tenant import TenantScope
-from app.system.auth.schemas import AuthLoginReqVO, AuthLoginRespVO, AuthPermissionInfoRespVO, MenuVO, UserVO
+from app.system.auth.schemas import (
+    AuthLoginReqVO,
+    AuthLoginRespVO,
+    AuthPermissionInfoRespVO,
+    AuthResetPasswordReqVO,
+    AuthSmsLoginReqVO,
+    AuthSmsSendReqVO,
+    MenuVO,
+    UserVO,
+)
 from app.system.error_code import (
     AUTH_LOGIN_BAD_CREDENTIALS,
     AUTH_LOGIN_CAPTCHA_CODE_ERROR,
     AUTH_LOGIN_USER_DISABLED,
+    AUTH_MOBILE_NOT_EXISTS,
+    AUTH_REGISTER_CAPTCHA_CODE_ERROR,
     AUTH_THIRD_LOGIN_NOT_BIND,
     LOGIN_LOG_TYPE_LOGOUT,
+    LOGIN_LOG_TYPE_MOBILE,
     LOGIN_LOG_TYPE_SOCIAL,
     LOGIN_LOG_TYPE_USERNAME,
     LOGIN_RESULT_BAD_CREDENTIALS,
@@ -34,7 +49,10 @@ from app.system.error_code import (
     MENU_ID_ROOT,
     MENU_TYPE_BUTTON,
     OAUTH2_CLIENT_ID_DEFAULT,
+    SMS_SCENE_ADMIN_LOGIN,
+    SMS_SCENE_ADMIN_RESET_PASSWORD,
     STATUS_DISABLE,
+    USER_MOBILE_NOT_EXISTS,
     USER_NOT_EXISTS,
 )
 from app.system.logger.login_log import LoginLogCreateReq, LoginLogService
@@ -43,6 +61,10 @@ from app.system.permission.service import PermissionService, enable_roles, filte
 from app.system.social.schemas import AuthSocialLoginReqVO
 from app.system.social.service import BindPurpose, SocialService
 from app.system.user.service import AdminUserService
+
+if TYPE_CHECKING:
+    from app.system.sms.code import SmsCodeService
+    from app.system.user.admin import UserAdminService
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +97,8 @@ class AdminAuthService:
         self._captcha = captcha
         self._captcha_enable = captcha_enable
         self._social: SocialService | None = None
+        self._sms_codes: SmsCodeService | None = None
+        self._user_admin: UserAdminService | None = None
 
     async def _create_login_log(
         self,
@@ -132,6 +156,78 @@ class AdminAuthService:
         if self._social is None:
             raise RuntimeError("社交服务未配置")
         return self._social
+
+    def set_sms(self, codes: SmsCodeService, user_admin: UserAdminService) -> None:
+        """短信验证码与用户管理（短信登录、找回密码）。"""
+        self._sms_codes = codes
+        self._user_admin = user_admin
+
+    def _sms(self) -> tuple[SmsCodeService, UserAdminService]:
+        if self._sms_codes is None or self._user_admin is None:
+            raise RuntimeError("短信验证码服务未配置")
+        return self._sms_codes, self._user_admin
+
+    async def send_sms_code(self, scope: TenantScope, client: Client, req: AuthSmsSendReqVO) -> None:
+        """AdminAuthServiceImpl#sendSmsCode：找回密码场景先做图形验证码校验（关闭验证码时跳过），再校验手机号对应的
+        用户存在，然后发送验证码。"""
+        assert req.mobile is not None and req.scene is not None
+        codes, _ = self._sms()
+        if req.scene == SMS_SCENE_ADMIN_RESET_PASSWORD and self._captcha_enable:
+            if not req.captcha_verification:
+                raise invalid_param("验证码不能为空")
+            message = await self._captcha.verification(req.captcha_verification)
+            if message is not None:
+                raise ServiceException.of(AUTH_REGISTER_CAPTCHA_CODE_ERROR, message)
+        if await self._users.get_user_by_mobile(scope, req.mobile) is None:
+            raise ServiceException.of(AUTH_MOBILE_NOT_EXISTS)
+        await codes.send_sms_code(scope, client.operator, req.mobile, req.scene, client.ip)
+
+    async def sms_login(self, scope: TenantScope, client: Client, req: AuthSmsLoginReqVO) -> AuthLoginRespVO:
+        """AdminAuthServiceImpl#smsLogin：使用验证码（单独提交，不随登录回滚）→ 按手机号取用户（不存在报
+        1_002_003_003）→ 记录登录日志（类型 103，账号为手机号）并创建令牌。"""
+        assert req.mobile is not None and req.code is not None
+        codes, _ = self._sms()
+        async with self._db.session() as session, session.begin():
+            await codes.use_sms_code(
+                session,
+                scope,
+                client.operator,
+                mobile=req.mobile,
+                code=req.code,
+                scene=SMS_SCENE_ADMIN_LOGIN,
+                used_ip=client.ip,
+            )
+        user = await self._users.get_user_by_mobile(scope, req.mobile)
+        if user is None:
+            raise ServiceException.of(USER_NOT_EXISTS)
+        return await self._create_token_after_login_success(scope, client, user, req.mobile, LOGIN_LOG_TYPE_MOBILE)
+
+    async def reset_password(
+        self, scope: TenantScope, client: Client, request: OperateRequest, req: AuthResetPasswordReqVO
+    ) -> None:
+        """AdminAuthServiceImpl#resetPassword（@Transactional）：按手机号取用户（不存在报 1_002_003_010）→ 使用验证码
+        → 更新密码，三步在同一事务；改密码失败时验证码不被消费。已有的令牌不吊销（同 Java）。请求带有效令牌时提交后写
+        「重置用户密码」操作日志，匿名时不写。"""
+        assert req.mobile is not None and req.code is not None and req.password is not None
+        codes, user_admin = self._sms()
+        async with self._db.session() as session, session.begin():
+            found = await self._users.get_user_by_mobile(scope, req.mobile, session)
+            if found is None:
+                raise ServiceException.of(USER_MOBILE_NOT_EXISTS)
+            await codes.use_sms_code(
+                session,
+                scope,
+                client.operator,
+                mobile=req.mobile,
+                code=req.code,
+                scene=SMS_SCENE_ADMIN_RESET_PASSWORD,
+                used_ip=client.ip,
+            )
+            # 免登录接口没有登录用户，数据权限规则不生效
+            record = await user_admin.update_user_password_in(
+                session, scope, DataScope.ignore("找回密码"), client.operator, found["id"], req.password
+            )
+        await user_admin.dispatch_log(scope, request, record)
 
     async def social_authorize_url(self, scope: TenantScope, social_type: int, redirect_uri: str) -> str:
         """AdminAuthServiceImpl 经 SocialClientService#getAuthorizeUrl：管理员类型的社交客户端。"""
