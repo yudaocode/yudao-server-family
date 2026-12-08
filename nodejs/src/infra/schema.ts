@@ -3,6 +3,7 @@
  */
 import type { SchemaRequirements } from '../framework/db/schema-check.js';
 import { CONFIG_TABLE } from './config/config.repository.js';
+import { DATA_SOURCE_CONFIG_COLUMNS, DATA_SOURCE_CONFIG_TABLE } from './db/data-source-config.repository.js';
 import {
   FILE_COLUMNS,
   FILE_CONFIG_COLUMNS,
@@ -26,6 +27,7 @@ const AUDIT = ['creator', 'create_time', 'updater', 'update_time', 'deleted'];
 const unique = (columns: string[]): string[] => [...new Set(columns)];
 
 export const INFRA_SCHEMA: SchemaRequirements = {
+  [DATA_SOURCE_CONFIG_TABLE]: unique([...DATA_SOURCE_CONFIG_COLUMNS, ...AUDIT]),
   [CONFIG_TABLE]: ['id', 'category', 'type', 'name', 'config_key', 'value', 'visible', 'remark', ...AUDIT],
   [API_ACCESS_LOG_TABLE]: unique([...API_ACCESS_LOG_COLUMNS, ...API_LOG_BASE_COLUMNS]),
   [API_ERROR_LOG_TABLE]: unique([...API_ERROR_LOG_COLUMNS, ...API_LOG_BASE_COLUMNS]),

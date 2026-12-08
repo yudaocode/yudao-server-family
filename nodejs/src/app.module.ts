@@ -7,10 +7,12 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { DataSource } from 'typeorm';
 
 import { CaptchaEngine } from './framework/captcha/captcha-engine.js';
+import { Encryptor } from './framework/db/encryptor.js';
 import { ZoneClock } from './framework/db/zone-clock.js';
 import { REDIS_CLIENT, type RedisClient } from './framework/redis/redis.js';
 import { GlobalExceptionFilter, WireInterceptor } from './framework/web/exception-filter.js';
 import { PendingPermissionInterceptor, SecurityGuard } from './framework/web/security-guard.js';
+import { MASTER_DATABASE_URL } from './infra/db/data-source-config.service.js';
 import { InfraModule } from './infra/infra.module.js';
 import { JobModule } from './infra/job/job.module.js';
 import { SseModule, type SseModuleConfig } from './infra/sse/sse.module.js';
@@ -24,6 +26,10 @@ export interface AppResources {
   readonly clock: ZoneClock;
   readonly captcha: CaptchaEngine;
   readonly captchaEnable: boolean;
+  /** 加密字段的 AES 密钥（EncryptTypeHandler）。 */
+  readonly encryptor: Encryptor;
+  /** 本服务的 YUDAO_DATABASE_URL，数据源配置把它展示为编号 0 的主库。 */
+  readonly databaseUrl: string;
   /** WebSocket 与 SSE 的开关和参数。 */
   readonly websocket: WebSocketModuleConfig;
   readonly sse: SseModuleConfig;
@@ -39,6 +45,8 @@ class CoreModule {
       { provide: ZoneClock, useValue: resources.clock },
       { provide: CaptchaEngine, useValue: resources.captcha },
       { provide: CAPTCHA_ENABLE, useValue: resources.captchaEnable },
+      { provide: Encryptor, useValue: resources.encryptor },
+      { provide: MASTER_DATABASE_URL, useValue: resources.databaseUrl },
     ];
     return { module: CoreModule, providers, exports: providers.map((provider) => provider.provide) };
   }

@@ -62,6 +62,8 @@ async function bootstrap(): Promise<void> {
       clock: new ZoneClock(config.timeZone),
       captcha: engine,
       captchaEnable: config.captchaEnable,
+      encryptor: config.encryptor,
+      databaseUrl: config.databaseUrl,
       websocket: config.websocket,
       sse: config.sse,
     }),

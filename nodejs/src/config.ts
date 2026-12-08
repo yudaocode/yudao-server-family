@@ -2,6 +2,7 @@
  * 启动配置：只读环境变量，变量名与 Go、Rust 实现一致（YUDAO_*）。非法取值启动失败。
  */
 import { type CaptchaType, parseCaptchaType } from './framework/captcha/captcha-engine.js';
+import { DEFAULT_ENCRYPTOR_PASSWORD, Encryptor } from './framework/db/encryptor.js';
 import { ZoneClock } from './framework/db/zone-clock.js';
 import { LOG_LEVELS, type LogLevel } from './framework/log/logger.js';
 
@@ -20,6 +21,8 @@ export interface AppConfig {
   readonly accessLogEnable: boolean;
   readonly websocket: WebSocketConfig;
   readonly sse: SseConfig;
+  /** mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认同 Java）：加密字段的 AES 密钥。 */
+  readonly encryptor: Encryptor;
 }
 
 /** yudao.websocket.*：路径固定 /infra/ws，发送者只有 local。 */
@@ -119,6 +122,12 @@ export function loadConfig(env: Env = process.env): AppConfig {
     throw new Error(`YUDAO_LOG_LEVEL 只能是 ${LOG_LEVELS.join('、')}：${logLevel}`);
   }
   const addr = parseAddr(value(env, 'YUDAO_SERVER_ADDR', '127.0.0.1:48080'));
+  let encryptor: Encryptor;
+  try {
+    encryptor = new Encryptor(value(env, 'YUDAO_ENCRYPTOR_PASSWORD', DEFAULT_ENCRYPTOR_PASSWORD));
+  } catch (error) {
+    throw new Error(`YUDAO_ENCRYPTOR_PASSWORD 不正确：${(error as Error).message}`, { cause: error });
+  }
   return {
     databaseUrl,
     databaseMaxOpenConns: maxOpen,
@@ -146,5 +155,6 @@ export function loadConfig(env: Env = process.env): AppConfig {
       sendTimeoutMs: parseDuration('YUDAO_SSE_SEND_TIMEOUT', value(env, 'YUDAO_SSE_SEND_TIMEOUT', '3s')),
       maxSendFailures: parsePositiveInt('YUDAO_SSE_MAX_SEND_FAILURES', value(env, 'YUDAO_SSE_MAX_SEND_FAILURES', '3')),
     },
+    encryptor,
   };
 }

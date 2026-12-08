@@ -8,6 +8,9 @@ import { ApiLogDispatcher } from '../framework/apilog/dispatcher.js';
 import { ConfigController } from './config/config.controller.js';
 import { ConfigRepository } from './config/config.repository.js';
 import { ConfigService } from './config/config.service.js';
+import { DataSourceConfigController } from './db/data-source-config.controller.js';
+import { DataSourceConfigRepository } from './db/data-source-config.repository.js';
+import { DataSourceConfigService } from './db/data-source-config.service.js';
 import { FileConfigController } from './file/file-config.controller.js';
 import { FileConfigService } from './file/file-config.service.js';
 import { FileController } from './file/file.controller.js';
@@ -20,10 +23,20 @@ import { ApiLogService } from './logger/api-log.service.js';
 import { RedisController } from './redis/redis.controller.js';
 
 @Module({
-  controllers: [ConfigController, FileConfigController, FileController, ApiAccessLogController, ApiErrorLogController, RedisController],
+  controllers: [
+    ConfigController,
+    DataSourceConfigController,
+    FileConfigController,
+    FileController,
+    ApiAccessLogController,
+    ApiErrorLogController,
+    RedisController,
+  ],
   providers: [
     ConfigRepository,
     ConfigService,
+    DataSourceConfigRepository,
+    DataSourceConfigService,
     FileConfigRepository,
     FileRepository,
     FileContentRepository,

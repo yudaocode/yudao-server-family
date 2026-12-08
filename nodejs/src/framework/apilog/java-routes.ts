@@ -2,10 +2,12 @@
 // （Java yudao-boot-mini-jdk17 @ 9be291b8 的 @Tag、@Operation、@ApiAccessLog）取 Node 已登记路由的子集生成；不要手改。
 import type { RouteMeta } from './routes.js';
 
-/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 173 条。 */
+/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 179 条。 */
 export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'DELETE /admin-api/infra/config/delete': { module: '管理后台 - 参数配置', name: '删除参数配置', operateType: -1 },
   'DELETE /admin-api/infra/config/delete-list': { module: '管理后台 - 参数配置', name: '批量删除参数配置', operateType: -1 },
+  'DELETE /admin-api/infra/data-source-config/delete': { module: '管理后台 - 数据源配置', name: '删除数据源配置', operateType: -1 },
+  'DELETE /admin-api/infra/data-source-config/delete-list': { module: '管理后台 - 数据源配置', name: '批量删除数据源配置', operateType: -1 },
   'DELETE /admin-api/infra/file-config/delete': { module: '管理后台 - 文件配置', name: '删除文件配置', operateType: -1 },
   'DELETE /admin-api/infra/file-config/delete-list': { module: '管理后台 - 文件配置', name: '批量删除文件配置', operateType: -1 },
   'DELETE /admin-api/infra/file/delete': { module: '管理后台 - 文件存储', name: '删除文件', operateType: -1 },
@@ -45,6 +47,8 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/infra/config/get': { module: '管理后台 - 参数配置', name: '获得参数配置', operateType: -1 },
   'GET /admin-api/infra/config/get-value-by-key': { module: '管理后台 - 参数配置', name: '根据参数键名查询参数值', operateType: -1 },
   'GET /admin-api/infra/config/page': { module: '管理后台 - 参数配置', name: '获取参数配置分页', operateType: -1 },
+  'GET /admin-api/infra/data-source-config/get': { module: '管理后台 - 数据源配置', name: '获得数据源配置', operateType: -1 },
+  'GET /admin-api/infra/data-source-config/list': { module: '管理后台 - 数据源配置', name: '获得数据源配置列表', operateType: -1 },
   'GET /admin-api/infra/file-config/get': { module: '管理后台 - 文件配置', name: '获得文件配置', operateType: -1 },
   'GET /admin-api/infra/file-config/page': { module: '管理后台 - 文件配置', name: '获得文件配置分页', operateType: -1 },
   'GET /admin-api/infra/file-config/test': { module: '管理后台 - 文件配置', name: '测试文件配置是否正确', operateType: -1 },
@@ -124,6 +128,7 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/system/user/profile/get': { module: '管理后台 - 用户个人中心', name: '获得登录用户信息', operateType: -1 },
   'GET /admin-api/system/user/simple-list': { module: '管理后台 - 用户', name: '获取用户精简信息列表', operateType: -1 },
   'POST /admin-api/infra/config/create': { module: '管理后台 - 参数配置', name: '创建参数配置', operateType: -1 },
+  'POST /admin-api/infra/data-source-config/create': { module: '管理后台 - 数据源配置', name: '创建数据源配置', operateType: -1 },
   'POST /admin-api/infra/file-config/create': { module: '管理后台 - 文件配置', name: '创建文件配置', operateType: -1 },
   'POST /admin-api/infra/file/create': { module: '管理后台 - 文件存储', name: '创建文件', operateType: -1 },
   'POST /admin-api/infra/file/upload': { module: '管理后台 - 文件存储', name: '上传文件', operateType: -1 },
@@ -154,6 +159,7 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'POST /admin-api/system/user/create': { module: '管理后台 - 用户', name: '新增用户', operateType: -1 },
   'PUT /admin-api/infra/api-error-log/update-status': { module: '管理后台 - API 错误日志', name: '更新 API 错误日志的状态', operateType: -1 },
   'PUT /admin-api/infra/config/update': { module: '管理后台 - 参数配置', name: '修改参数配置', operateType: -1 },
+  'PUT /admin-api/infra/data-source-config/update': { module: '管理后台 - 数据源配置', name: '更新数据源配置', operateType: -1 },
   'PUT /admin-api/infra/file-config/update': { module: '管理后台 - 文件配置', name: '更新文件配置', operateType: -1 },
   'PUT /admin-api/infra/file-config/update-master': { module: '管理后台 - 文件配置', name: '更新文件配置为 Master', operateType: -1 },
   'PUT /admin-api/infra/job/trigger': { module: '管理后台 - 定时任务', name: '触发定时任务', operateType: -1 },

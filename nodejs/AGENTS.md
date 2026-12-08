@@ -11,6 +11,7 @@
 - 2026-12-09 P0 文件：文件配置与文件（`/infra/file-config/*`、`/infra/file/*`，DB 与 LOCAL 存储器），multipart 解析（`framework/web/multipart.ts`，第 9 节），文件类型识别为 Tika 3.3.1 的移植（`infra/file/filetype`，同 Go）。
 - 2026-12-09 P2 地区与 IP：`/system/area/tree`、`/system/area/get-by-ip`（`framework/ip`，第 9 节）。
 - 2026-12-09 P2 OAuth2 管理：客户端的增删改查（`/system/oauth2-client/*`）、访问令牌的分页与强制退出（`/system/oauth2-token/*`，经登出流程，登录日志 `LOGOUT_DELETE`）。
+- 2026-12-09 P2 数据源配置：`/infra/data-source-config/*`，密码按 EncryptTypeHandler 加密（`framework/db/encryptor.ts`），连接校验只支持 MySQL（第 13 节）。
 - 尚未实现：S3、FTP、SFTP 存储器（配置可保存，读写按系统异常），System/Infra 其余模块、社交登录绑定（登录带 `socialType` 时账号密码通过后返回 501）、短信登录、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Node.js 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 1（NestJS 按领域模块）。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：一个 Node.js 进程，不开 `cluster`，不起多副本。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -175,7 +176,7 @@ pnpm build             # tsc 输出到 dist/
 pnpm test:integration  # 真库集成：scripts/integration.sh 新建专用 MySQL 8.4 与 Redis 容器，跑 test/integration/*.it.ts
 ```
 
-- 服务入口 `node dist/main.js`，只读环境变量，变量名与 Go、Rust 一致：`YUDAO_DATABASE_URL`（必填，`mysql://`）、`YUDAO_REDIS_URL`、`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，端口 0 取随机端口，实际地址见 INFO 日志「开始监听」的 `addr`，这一行不受日志级别影响）、`YUDAO_DATABASE_MAX_OPEN_CONNS`（默认 20）、`YUDAO_TIME_ZONE`（默认 `Asia/Shanghai`）、`YUDAO_CAPTCHA_ENABLE`（默认 true，按 Spring 的布尔转换）、`YUDAO_CAPTCHA_TYPE`（`blockPuzzle` 默认、`clickWord`、`pictureWord`）、`YUDAO_CAPTCHA_WATER_MARK`（默认「芋道源码」）、`YUDAO_LOG_LEVEL`（debug/info/warn/error，不区分大小写）、`YUDAO_ACCESS_LOG_ENABLE`（`yudao.access-log.enable`，默认 true，按 Spring 的布尔转换；只控制 API 访问日志，错误日志没有开关）、`YUDAO_WEBSOCKET_ENABLE`（默认 true）、`YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL`（凭据复核间隔，默认 25s，Java 没有）、`YUDAO_SSE_ENABLE`（默认 false）、`YUDAO_SSE_HEARTBEAT_INTERVAL`（25s）、`YUDAO_SSE_EMITTER_TIMEOUT`（30m）、`YUDAO_SSE_RETRY_INTERVAL`（5s）、`YUDAO_SSE_SEND_TIMEOUT`（3s）、`YUDAO_SSE_MAX_SEND_FAILURES`（3）。时长写毫秒整数或 Go 写法（`500ms`、`25s`、`1m30s`），范围 1 毫秒到 2147483647 毫秒。
+- 服务入口 `node dist/main.js`，只读环境变量，变量名与 Go、Rust 一致：`YUDAO_DATABASE_URL`（必填，`mysql://`）、`YUDAO_REDIS_URL`、`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，端口 0 取随机端口，实际地址见 INFO 日志「开始监听」的 `addr`，这一行不受日志级别影响）、`YUDAO_DATABASE_MAX_OPEN_CONNS`（默认 20）、`YUDAO_TIME_ZONE`（默认 `Asia/Shanghai`）、`YUDAO_CAPTCHA_ENABLE`（默认 true，按 Spring 的布尔转换）、`YUDAO_CAPTCHA_TYPE`（`blockPuzzle` 默认、`clickWord`、`pictureWord`）、`YUDAO_CAPTCHA_WATER_MARK`（默认「芋道源码」）、`YUDAO_LOG_LEVEL`（debug/info/warn/error，不区分大小写）、`YUDAO_ACCESS_LOG_ENABLE`（`yudao.access-log.enable`，默认 true，按 Spring 的布尔转换；只控制 API 访问日志，错误日志没有开关）、`YUDAO_WEBSOCKET_ENABLE`（默认 true）、`YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL`（凭据复核间隔，默认 25s，Java 没有）、`YUDAO_SSE_ENABLE`（默认 false）、`YUDAO_SSE_HEARTBEAT_INTERVAL`（25s）、`YUDAO_SSE_EMITTER_TIMEOUT`（30m）、`YUDAO_SSE_RETRY_INTERVAL`（5s）、`YUDAO_SSE_SEND_TIMEOUT`（3s）、`YUDAO_SSE_MAX_SEND_FAILURES`（3）、`YUDAO_ENCRYPTOR_PASSWORD`（`mybatis-plus.encryptor.password`，默认同 Java，UTF-8 后须为 16、24、32 字节，启动时检查）。时长写毫秒整数或 Go 写法（`500ms`、`25s`、`1m30s`），范围 1 毫秒到 2147483647 毫秒。
 - HTTP E2E：仓库根运行 `e2e/nodejs/run.sh`（选项见 `--help`）。它先 `pnpm build`，自建并清理专用 MySQL 与 Redis 容器，用白名单环境起三个实例（三种验证码），再跑 `e2e/nodejs/test_*.py`。这几条用例从 `e2e/go` 的同名用例复制，只改了运行入口和布尔配置的解析，共用部分抽到根 `e2e/` 后改为引用。
 - 真库集成与 E2E 都会起 Docker 容器，按根规范错开重型套件，先跑集成再跑 E2E。
 
@@ -301,6 +302,13 @@ OAuth2 管理（P2，`system/oauth2`）：
 - 客户端编号查重取主键最小的一行（同 Go，见「管理侧唯一性校验」），Java `selectOne` 遇到多行时报错。创建时请求里的 id 照写；更新时 id 为 null 报「OAuth2 客户端不存在」，列表与 description、additionalInformation 为 null 时不改。
 - 列表列的读写同 JacksonTypeHandler（同 Go）：写库时 null 成员写 `null`；读库时成员按 String 读取（数字取原文、布尔为 true/false），对象或数组成员按系统异常。`additionalInformation` 的校验同 hutool `JSONUtil.isTypeJSON`（去首尾空白后只看首尾字符）。
 - 强制退出逐个走登出流程，前面的删除不因后面的失败回滚（同 Java）；只删除请求租户内的令牌，其它租户的令牌照常返回成功、不删除（同登出，第 13 节开头）。
+
+数据源配置（P2，`infra/db`）：
+
+- 连接校验只认 `jdbc:mysql://`（mysql2），`jdbc:postgresql://` 能解析但按连不上处理（Node 没有 PostgreSQL 驱动，Go 用 pgx 实连）；其它写法同 Go：Connector/J 的 `address=(…)`、带 `用户@` 的主机不支持，多个主机依次尝试。Java 交给 DriverManager，凡是装了驱动的地址都会尝试。
+- 连接超时 5 秒（同 Go），Connector/J 默认不限时。TLS 按 `sslMode`（或旧的 `useSSL`）：PREFERRED 先试 TLS（不校验证书），服务端不支持 TLS 时改用明文；REQUIRED 不校验证书；VERIFY_CA 与 VERIFY_IDENTITY 都校验证书链与主机名（比 VERIFY_CA 严格，同 Go）。其余 Connector/J 参数不转换；明文连接上的 caching_sha2_password 由 mysql2 自动取服务端公钥，不看 `allowPublicKeyRetrieval`（同 Go）。
+- 编号 0 的主库展示为本服务 `YUDAO_DATABASE_URL` 转成的 `jdbc:mysql://主机:端口/库名`，只保留 ssl-mode、charset、timezone 等白名单参数，不含密码（同 Go）；Java 展示 Spring 配置里的原始 JDBC 地址。
+- 加密密钥长度在启动时检查（同 Go），Java 在第一次读写加密字段时报错。
 
 下面是已选定、待相应模块实现后验证的做法：
 
