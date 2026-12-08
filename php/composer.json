@@ -5,6 +5,7 @@
     "license": "MIT",
     "require": {
         "php": "~8.4.0",
+        "ext-curl": "*",
         "ext-gd": "*",
         "ext-json": "*",
         "ext-mbstring": "*",

@@ -1,0 +1,493 @@
+HUTOOL_JSON	{"a":1,"b":"x"}	{"a":1,"b":"x"}
+HUTOOL_JSON	{"d":1.0,"e":100.0,"f":1e20,"g":1.5e-7,"h":0.1,"i":123456789012345678,"j":12345678901234567890,"k":-0.0,"l":1E3,"m":1.25E7,"n":0.001,"o":1.10,"p":123456789.5,"q":0.0}	{"d":1,"e":100,"f":1.0E20,"g":1.5E-7,"h":0.1,"i":123456789012345678,"j":12345678901234567890,"k":-0,"l":1000,"m":1.25E7,"n":0.001,"o":1.1,"p":1.234567895E8,"q":0}
+HUTOOL_JSON	{"s":"a\\"b\\\\c\\/d\\u0001\\u001f\\u007f\\u0080\\u009f\\u00a0\\u00a1\\u1fff\\u2000\\u2010\\u2011\\u2027\\u2028\\u2029\\u202f\\u2030\\u2065\\u2066\\u206f\\u2070 </script> \\t\\n\\r\\b\\f \\ud83d\\ude00 \u82cb"}	{"s":"a\\"b\\\\c/d\\u0001\\u001f\u007f\\u0080\\u009f\\u00a0\u00a1\u1fff\\u2000\\u2010\u2011\u2027\\u2028\\u2029\\u202f\u2030\u2065\\u2066\\u206f\u2070 </script> \\t\\n\\r\\b\\f \U0001f600 \u82cb"}
+HUTOOL_JSON	{"n":null,"o":{"p":null,"q":1},"arr":[null,1,"x",[],{}]}	{"o":{"q":1},"arr":[1,"x",[],{}]}
+HUTOOL_JSON	{"a":true,"b":false}	{"a":true,"b":false}
+HUTOOL_JSON	{"x":{"y":{"z":[1,2,{"w":"v"}]}}}	{"x":{"y":{"z":[1,2,{"w":"v"}]}}}
+HUTOOL_JSON	{}	{}
+HUTOOL_JSON	{"":1}	{"":1}
+HUTOOL_JSON	{"a":9007199254740993,"b":-9007199254740993,"c":2147483648,"d":-2147483649}	{"a":9007199254740993,"b":-9007199254740993,"c":2147483648,"d":-2147483649}
+HUTOOL_JSON	{"a":1e999}	EXC JSONException: JSON does not allow non-finite numbers.
+HUTOOL_JSON	{"a":""}	{"a":""}
+QINIU_BODY	{"code":9527,"name":"x"}	{"template_id":"tpl","parameters":{"code":9527,"name":"x"},"seq":"1"}
+QINIU_BODY	{"a":null,"b":2}	{"template_id":"tpl","parameters":{"b":2},"seq":"1"}
+QINIU_BODY	{"p":{"z":1,"a":null},"q":[3,null,4]}	{"template_id":"tpl","parameters":{"p":{"z":1},"q":[3,4]},"seq":"1"}
+QINIU_BODY	<empty>	{"parameters":{}}
+HASHMAP_ORDER	code,name	code=0,name=1,
+HASHMAP_ORDER	name,code	code=1,name=0,
+HASHMAP_ORDER	msgtype,text	text=1,msgtype=0,
+HASHMAP_ORDER	content,text,msgtype	text=1,msgtype=2,content=0,
+HASHMAP_ORDER	a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z	a=0,b=1,c=2,d=3,e=4,f=5,g=6,h=7,i=8,j=9,k=10,l=11,m=12,n=13,o=14,p=15,q=16,r=17,s=18,t=19,u=20,v=21,w=22,x=23,y=24,z=25,
+HASHMAP_ORDER	Aa,BB,C#,Aa	Aa=3,BB=1,C#=2,
+HASHMAP_ORDER	\u9a8c\u8bc1\u7801,\u59d3\u540d,\u65f6\u95f4,code,\U0001f600,\u82cb\u9053	\u59d3\u540d=1,\u65f6\u95f4=2,code=3,\U0001f600=4,\u82cb\u9053=5,\u9a8c\u8bc1\u7801=0,
+HASHMAP_ORDER	p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25,p26,p27,p28,p29,p30,p31,p32,p33,p34,p35,p36,p37,p38,p39,p40	p0=0,p1=1,p2=2,p3=3,p4=4,p5=5,p6=6,p7=7,p8=8,p9=9,p30=30,p10=10,p32=32,p31=31,p12=12,p34=34,p11=11,p33=33,p14=14,p36=36,p13=13,p35=35,p16=16,p38=38,p15=15,p37=37,p18=18,p17=17,p39=39,p19=19,p40=40,p21=21,p20=20,p23=23,p22=22,p25=25,p24=24,p27=27,p26=26,p29=29,p28=28,
+HASHMAP_ORDER	,a,	=2,a=1,
+HASHMAP_ORDER	hello,world,hello,yudao,sms,code,mobile,name,age	world=1,code=5,sms=4,mobile=6,name=7,yudao=3,hello=2,age=8,
+GETSTR	true	true
+GETBOOL	true	true
+GETINT	true	1
+GETLONG	true	1
+GETSTR	false	false
+GETBOOL	false	false
+GETINT	false	0
+GETLONG	false	0
+GETSTR	"true"	true
+GETBOOL	"true"	true
+GETINT	"true"	<null>
+GETLONG	"true"	<null>
+GETSTR	"TRUE"	TRUE
+GETBOOL	"TRUE"	true
+GETINT	"TRUE"	<null>
+GETLONG	"TRUE"	<null>
+GETSTR	"yes"	yes
+GETBOOL	"yes"	true
+GETINT	"yes"	<null>
+GETLONG	"yes"	<null>
+GETSTR	"Y"	Y
+GETBOOL	"Y"	true
+GETINT	"Y"	<null>
+GETLONG	"Y"	<null>
+GETSTR	"T"	T
+GETBOOL	"T"	true
+GETINT	"T"	<null>
+GETLONG	"T"	<null>
+GETSTR	"ok"	ok
+GETBOOL	"ok"	true
+GETINT	"ok"	<null>
+GETLONG	"ok"	<null>
+GETSTR	"1"	1
+GETBOOL	"1"	true
+GETINT	"1"	1
+GETLONG	"1"	1
+GETSTR	"on"	on
+GETBOOL	"on"	true
+GETINT	"on"	<null>
+GETLONG	"on"	<null>
+GETSTR	"\u662f"	\u662f
+GETBOOL	"\u662f"	true
+GETINT	"\u662f"	<null>
+GETLONG	"\u662f"	<null>
+GETSTR	"\u5bf9"	\u5bf9
+GETBOOL	"\u5bf9"	true
+GETINT	"\u5bf9"	<null>
+GETLONG	"\u5bf9"	<null>
+GETSTR	"\u771f"	\u771f
+GETBOOL	"\u771f"	true
+GETINT	"\u771f"	<null>
+GETLONG	"\u771f"	<null>
+GETSTR	"\u5c0d"	\u5c0d
+GETBOOL	"\u5c0d"	true
+GETINT	"\u5c0d"	<null>
+GETLONG	"\u5c0d"	<null>
+GETSTR	"\u221a"	\u221a
+GETBOOL	"\u221a"	true
+GETINT	"\u221a"	<null>
+GETLONG	"\u221a"	<null>
+GETSTR	"abc"	abc
+GETBOOL	"abc"	false
+GETINT	"abc"	<null>
+GETLONG	"abc"	<null>
+GETSTR	""	
+GETBOOL	""	false
+GETINT	""	<null>
+GETLONG	""	<null>
+GETSTR	" "	 
+GETBOOL	" "	false
+GETINT	" "	<null>
+GETLONG	" "	<null>
+GETSTR	" true "	 true 
+GETBOOL	" true "	true
+GETINT	" true "	<null>
+GETLONG	" true "	<null>
+GETSTR	1	1
+GETBOOL	1	true
+GETINT	1	1
+GETLONG	1	1
+GETSTR	0	0
+GETBOOL	0	false
+GETINT	0	0
+GETLONG	0	0
+GETSTR	2	2
+GETBOOL	2	true
+GETINT	2	2
+GETLONG	2	2
+GETSTR	0.5	0.5
+GETBOOL	0.5	true
+GETINT	0.5	0
+GETLONG	0.5	0
+GETSTR	-1	-1
+GETBOOL	-1	true
+GETINT	-1	-1
+GETLONG	-1	-1
+GETSTR	null	<null>
+GETBOOL	null	<null>
+GETINT	null	<null>
+GETLONG	null	<null>
+GETSTR	"null"	null
+GETBOOL	"null"	false
+GETINT	"null"	<null>
+GETLONG	"null"	<null>
+GETSTR	{}	{}
+GETBOOL	{}	false
+GETINT	{}	<null>
+GETLONG	{}	<null>
+GETSTR	[]	[]
+GETBOOL	[]	false
+GETINT	[]	<null>
+GETLONG	[]	<null>
+GETSTR	{"a":1}	{"a":1}
+GETBOOL	{"a":1}	false
+GETINT	{"a":1}	<null>
+GETLONG	{"a":1}	<null>
+GETSTR	[1,"x"]	[1,"x"]
+GETBOOL	[1,"x"]	false
+GETINT	[1,"x"]	<null>
+GETLONG	[1,"x"]	<null>
+GETSTR	1.0	1.0
+GETBOOL	1.0	true
+GETINT	1.0	1
+GETLONG	1.0	1
+GETSTR	100.0	100.0
+GETBOOL	100.0	true
+GETINT	100.0	100
+GETLONG	100.0	100
+GETSTR	1e2	1E+2
+GETBOOL	1e2	true
+GETINT	1e2	100
+GETLONG	1e2	100
+GETSTR	12345678901234567890	12345678901234567890
+GETBOOL	12345678901234567890	false
+GETINT	12345678901234567890	-350287150
+GETLONG	12345678901234567890	-6101065172474983726
+GETSTR	"12"	12
+GETBOOL	"12"	false
+GETINT	"12"	12
+GETLONG	"12"	12
+GETSTR	" 12 "	 12 
+GETBOOL	" 12 "	false
+GETINT	" 12 "	12
+GETLONG	" 12 "	12
+GETSTR	"12.7"	12.7
+GETBOOL	"12.7"	false
+GETINT	"12.7"	12
+GETLONG	"12.7"	12
+GETSTR	"1e2"	1e2
+GETBOOL	"1e2"	false
+GETINT	"1e2"	<null>
+GETLONG	"1e2"	100
+GETSTR	"0x10"	0x10
+GETBOOL	"0x10"	false
+GETINT	"0x10"	16
+GETLONG	"0x10"	16
+GETSTR	"12abc"	12abc
+GETBOOL	"12abc"	false
+GETINT	"12abc"	12
+GETLONG	"12abc"	12
+GETSTR	"abc12"	abc12
+GETBOOL	"abc12"	false
+GETINT	"abc12"	<null>
+GETLONG	"abc12"	<null>
+GETSTR	"1,234"	1,234
+GETBOOL	"1,234"	false
+GETINT	"1,234"	1234
+GETLONG	"1,234"	1234
+GETSTR	12.9	12.9
+GETBOOL	12.9	true
+GETINT	12.9	12
+GETLONG	12.9	12
+GETSTR	-12.9	-12.9
+GETBOOL	-12.9	true
+GETINT	-12.9	-12
+GETLONG	-12.9	-12
+GETSTR	4294967297	4294967297
+GETBOOL	4294967297	true
+GETINT	4294967297	1
+GETLONG	4294967297	4294967297
+GETSTR	"4294967297"	4294967297
+GETBOOL	"4294967297"	false
+GETINT	"4294967297"	1
+GETLONG	"4294967297"	4294967297
+GETSTR	"9223372036854775808"	9223372036854775808
+GETBOOL	"9223372036854775808"	false
+GETINT	"9223372036854775808"	0
+GETLONG	"9223372036854775808"	-9223372036854775808
+GETSTR	"+5"	+5
+GETBOOL	"+5"	false
+GETINT	"+5"	5
+GETLONG	"+5"	5
+GETSTR	"\u00a05"	\u00a05
+GETBOOL	"\u00a05"	false
+GETINT	"\u00a05"	5
+GETLONG	"\u00a05"	5
+GETSTR	"5L"	5L
+GETBOOL	"5L"	false
+GETINT	"5L"	5
+GETLONG	"5L"	5
+GETSTR	"1_000"	1_000
+GETBOOL	"1_000"	false
+GETINT	"1_000"	1
+GETLONG	"1_000"	1
+GETSTR	2147483648	2147483648
+GETBOOL	2147483648	true
+GETINT	2147483648	-2147483648
+GETLONG	2147483648	2147483648
+GETSTR	1e30	1E+30
+GETBOOL	1e30	true
+GETINT	1e30	1073741824
+GETLONG	1e30	5076944270305263616
+GETLDT	"2026-12-05 04:05:06"	2026-12-05T04:05:06
+GETLDT	"2026-12-05T04:05:06"	2026-12-05T04:05:06
+GETLDT	"2026-12-05T04:05:06Z"	2026-12-05T04:05:06
+GETLDT	"2026-12-05T04:05:06.123Z"	2026-12-05T04:05:06.123
+GETLDT	"2026-12-05T04:05:06.123456Z"	2026-12-05T04:07:09.456
+GETLDT	"2026-12-05T04:05:06.123"	2026-12-05T04:05:06.123
+GETLDT	"2026-12-05T04:05:06+08:00"	2026-12-05T04:05:06
+GETLDT	"2026-12-05T04:05:06.123+08:00"	2026-12-05T04:05:06.123
+GETLDT	"2026-12-05T04:05:06+0800"	2026-12-05T04:05:06
+GETLDT	"2026-12-05 04:05:06.123"	2026-12-05T04:05:06.123
+GETLDT	"2026-12-05 04:05:06.123456"	2026-12-05T04:05:06.123
+GETLDT	"2026-12-05 04:05"	2026-12-05T04:05
+GETLDT	"2026-12-05"	2026-12-05T00:00
+GETLDT	"2026/12/05 04:05:06"	2026-12-05T04:05:06
+GETLDT	"2026.12.05 04:05:06"	2026-12-05T04:05:06
+GETLDT	"2026\u5e7412\u670805\u65e5 04\u65f605\u520606\u79d2"	2026-12-05T04:05:06
+GETLDT	"2026-1-5 4:5:6"	2026-01-05T04:05:06
+GETLDT	"20261205040506"	2026-12-05T04:05:06
+GETLDT	"20261205040506123"	2026-12-05T04:05:06.123
+GETLDT	"20261205"	2026-12-05T00:00
+GETLDT	"1764907506000"	2025-12-05T12:05:06
+GETLDT	1764907506000	2025-12-05T12:05:06
+GETLDT	1764907506	1970-01-21T18:15:07.506
+GETLDT	"1764907506"	null
+GETLDT	"abc"	null
+GETLDT	""	null
+GETLDT	" "	null
+GETLDT	null	null
+GETLDT	true	null
+GETLDT	{}	null
+GETLDT	[]	null
+GETLDT	"04:05:06"	2026-12-06T04:05:06
+GETLDT	"2026-13-45 25:61:61"	2027-02-15T02:02:01
+GETLDT	"2026-12-05 04:05:06 "	2026-12-05T04:05:06
+GETLDT	"  2026-12-05 04:05:06"	2026-12-05T04:05:06
+GETLDT	1.7649075E12	2025-12-05T12:05
+GETLDT	"2026-12-05  04:05:06"	2026-12-05T04:05:06
+GETLDT	"2026-12-05T04:05:06 +08:00"	2026-12-05T04:05:06
+GETLDT	"2026-12-05T04:05"	2026-12-05T04:05
+GETLDT	"2026-12-05T04:05:06.1"	2026-12-05T04:05:06.001
+GETLDT	"2026-12-05T04:05:06.12Z"	2026-12-05T04:05:06.012
+GETLDT	"Fri Dec 05 04:05:06 CST 2026"	2026-12-05T04:05:06
+GETLDT	"2026-12-05 04:05:06Z"	null
+GETLDT	"2026-12-05 04:05:06,123"	2026-12-05T04:05:06.123
+GETLDT	"0000-00-00 00:00:00"	-0001-11-28T00:05:43
+GETLDT	"99999-12-05 04:05:06"	null
+INTEGER_VALUEOF	1234567	OK 1234567
+LONG_VALUEOF	1234567	OK 1234567
+INTEGER_VALUEOF		EXC java.lang.NumberFormatException: For input string: ""
+LONG_VALUEOF		EXC java.lang.NumberFormatException: For input string: ""
+INTEGER_VALUEOF	 	EXC java.lang.NumberFormatException: For input string: " "
+LONG_VALUEOF	 	EXC java.lang.NumberFormatException: For input string: " "
+INTEGER_VALUEOF	 12	EXC java.lang.NumberFormatException: For input string: " 12"
+LONG_VALUEOF	 12	EXC java.lang.NumberFormatException: For input string: " 12"
+INTEGER_VALUEOF	12 	EXC java.lang.NumberFormatException: For input string: "12 "
+LONG_VALUEOF	12 	EXC java.lang.NumberFormatException: For input string: "12 "
+INTEGER_VALUEOF	abc	EXC java.lang.NumberFormatException: For input string: "abc"
+LONG_VALUEOF	abc	EXC java.lang.NumberFormatException: For input string: "abc"
+INTEGER_VALUEOF	+7	OK 7
+LONG_VALUEOF	+7	OK 7
+INTEGER_VALUEOF	-7	OK -7
+LONG_VALUEOF	-7	OK -7
+INTEGER_VALUEOF	2147483648	EXC java.lang.NumberFormatException: For input string: "2147483648"
+LONG_VALUEOF	2147483648	OK 2147483648
+INTEGER_VALUEOF	-2147483649	EXC java.lang.NumberFormatException: For input string: "-2147483649"
+LONG_VALUEOF	-2147483649	OK -2147483649
+INTEGER_VALUEOF	0x10	EXC java.lang.NumberFormatException: For input string: "0x10"
+LONG_VALUEOF	0x10	EXC java.lang.NumberFormatException: For input string: "0x10"
+INTEGER_VALUEOF	1.5	EXC java.lang.NumberFormatException: For input string: "1.5"
+LONG_VALUEOF	1.5	EXC java.lang.NumberFormatException: For input string: "1.5"
+INTEGER_VALUEOF	\u0661\u0662	OK 12
+LONG_VALUEOF	\u0661\u0662	OK 12
+INTEGER_VALUEOF	007	OK 7
+LONG_VALUEOF	007	OK 7
+INTEGER_VALUEOF	+	EXC java.lang.NumberFormatException: For input string: "+"
+LONG_VALUEOF	+	EXC java.lang.NumberFormatException: For input string: "+"
+INTEGER_VALUEOF	-	EXC java.lang.NumberFormatException: For input string: "-"
+LONG_VALUEOF	-	EXC java.lang.NumberFormatException: For input string: "-"
+INTEGER_VALUEOF	99999999999999999999	EXC java.lang.NumberFormatException: For input string: "99999999999999999999"
+LONG_VALUEOF	99999999999999999999	EXC java.lang.NumberFormatException: For input string: "99999999999999999999"
+LONG_VALUEOF_NULL	<null>	EXC java.lang.NumberFormatException: Cannot parse null string
+INTEGER_VALUEOF_NULL	<null>	EXC java.lang.NumberFormatException: Cannot parse null string
+SPLIT_TRIM	a b	2
+SPLIT_RAW	a b	2
+SPLIT_TRIM	 a b	2
+SPLIT_RAW	 a b	3
+SPLIT_TRIM	a b 	2
+SPLIT_RAW	a b 	2
+SPLIT_TRIM	a  b	3
+SPLIT_RAW	a  b	3
+SPLIT_TRIM	a b c	3
+SPLIT_RAW	a b c	3
+SPLIT_TRIM		1
+SPLIT_RAW		1
+SPLIT_TRIM	 	1
+SPLIT_RAW	 	0
+SPLIT_TRIM	a	1
+SPLIT_RAW	a	1
+SPLIT_TRIM	a\u0009b	1
+SPLIT_RAW	a\u0009b	1
+SPLIT_TRIM	 a b 	2
+SPLIT_RAW	 a b 	3
+SPLIT_TRIM	a b  	2
+SPLIT_RAW	a b  	2
+SPLIT_TRIM	\u3000a b	2
+SPLIT_RAW	\u3000a b	2
+SPLIT_TRIM	\u0009a b	2
+SPLIT_RAW	\u0009a b	2
+TENCENT_NULL_SIGN		{"PhoneNumberSet":["1"],"TemplateId":"7"}
+TENCENT_EMPTY_PARAMS		{"PhoneNumberSet":["1"],"TemplateId":"7","TemplateParamSet":[]}
+DECODE	status=DELIVRD&to=%2B8615601691300&smsMsgId=abc&updateTime=2026-12-05T04%3A05%3A06Z&extend=1024&statusDesc=ok	extend=1024;statusDesc=ok;updateTime=2026-12-05T04:05:06Z;to=+8615601691300;smsMsgId=abc;status=DELIVRD;
+DECODE	a=1&a=2&b=x+y&c=%E8%8A%8B&d=%zz&e=%4&f&=g&&h=1=2	=<null>;a=2;b=x+y;c=\u828b;d=%zz;e=%4;f=<null>;h=1=2;
+DECODE	x=1?status=DELIVRD&extend=5	extend=5;status=DELIVRD;
+DECODE	https://example.com/cb	
+DECODE	https://example.com/cb?status=DELIVRD	status=DELIVRD;
+DECODE	a=1&amp;b=2	a=1;b=2;
+DECODE	a=1&amp;amp;b=2	a=1;amp;b=2;
+DECODE	a=%F0%9F%98%80&b=%ff	a=\U0001f600;b=\ufffd;
+DECODE		
+DECODE	 	
+DECODE	a	a=<null>;
+DECODE	a=	a=;
+DECODE	?a=1	a=1;
+DECODE	a=1#frag	a=1#frag;
+DECODE	a%3D1=2	a=1=2;
+DECODEN	status=DELIVRD&to=%2B8615601691300&smsMsgId=abc&updateTime=2026-12-05T04%3A05%3A06Z&extend=1024&statusDesc=ok	6	extend	1024	statusDesc	ok	updateTime	2026-12-05T04:05:06Z	to	+8615601691300	smsMsgId	abc	status	DELIVRD
+DECODEN	a=1&a=2&b=x+y&c=%E8%8A%8B&d=%zz&e=%4&f&=g&&h=1=2	8		<null>	a	2	b	x+y	c	\u828b	d	%zz	e	%4	f	<null>	h	1\u003d2
+DECODEN	x=1?status=DELIVRD&extend=5	2	extend	5	status	DELIVRD
+DECODEN	https://example.com/cb	0
+DECODEN	https://example.com/cb?status=DELIVRD	1	status	DELIVRD
+DECODEN	a=1&amp;b=2	2	a	1	b	2
+DECODEN	a=1&amp;amp;b=2	2	a	1	amp\u003bb	2
+DECODEN	a=%F0%9F%98%80&b=%ff	2	a	\U0001f600	b	\ufffd
+DECODEN		0
+DECODEN	 	0
+DECODEN	a	1	a	<null>
+DECODEN	a=	1	a	
+DECODEN	?a=1	1	a	1
+DECODEN	a=1#frag	1	a	1#frag
+DECODEN	a%3D1=2	1	a\u003d1	2
+DECODEN	a=1;b=2	1	a	1\u003bb\u003d2
+DECODEN	a=1%26b=2	1	a	1&b\u003d2
+DECODEN	 a = 1 & b = 2 	2	 b 	 2 	 a 	 1 
+DECODEN	&a=1&&&b=2&	3		<null>	a	1	b	2
+DECODEN	a=%E8%8A	1	a	\ufffd
+DECODEN	status=DELIVRD\u000d\u000a&extend=1	2	extend	1	status	DELIVRD\u000d\u000a
+DECODEN	a=1?b=2&c=3	2	b	2	c	3
+DECODEN	a=1&AMP;b=2	2	a	1	AMP\u003bb	2
+INSTANT	2026-12-05T04:05:06Z	OK 2026-12-05T04:05:06
+INSTANT	2026-12-05T04:05:06.123Z	OK 2026-12-05T04:05:06.123
+INSTANT	2026-12-05T04:05:06.123456789Z	OK 2026-12-05T04:05:06.123456789
+INSTANT	2026-12-05T04:05:06.1234567891Z	EXC java.time.format.DateTimeParseException: Text '2026-12-05T04:05:06.1234567891Z' could not be parsed at index 29
+INSTANT	2026-12-05T04:05:06+08:00	OK 2026-12-04T20:05:06
+INSTANT	2026-12-05T04:05:06+0800	EXC java.time.format.DateTimeParseException: Text '2026-12-05T04:05:06+0800' could not be parsed at index 19
+INSTANT	2026-12-05T04:05Z	EXC java.time.format.DateTimeParseException: Text '2026-12-05T04:05Z' could not be parsed at index 16
+INSTANT	2026-12-05 04:05:06Z	EXC java.time.format.DateTimeParseException: Text '2026-12-05 04:05:06Z' could not be parsed at index 10
+INSTANT	2026-12-05T04:05:06	EXC java.time.format.DateTimeParseException: Text '2026-12-05T04:05:06' could not be parsed at index 19
+INSTANT	2026-12-05T23:59:60Z	OK 2026-12-05T23:59:59
+INSTANT	2026-12-05t04:05:06z	OK 2026-12-05T04:05:06
+INSTANT	 2026-12-05T04:05:06Z	EXC java.time.format.DateTimeParseException: Text ' 2026-12-05T04:05:06Z' could not be parsed at index 0
+INSTANT		EXC java.time.format.DateTimeParseException: Text '' could not be parsed at index 0
+INSTANT	abc	EXC java.time.format.DateTimeParseException: Text 'abc' could not be parsed at index 0
+INSTANT	2026-12-05T24:00:00Z	OK 2026-12-06T00:00
+INSTANT	2026-02-30T00:00:00Z	EXC java.time.format.DateTimeParseException: Text '2026-02-30T00:00:00Z' could not be parsed at index 0
+INSTANT	+12026-12-05T04:05:06Z	OK +12026-12-05T04:05:06
+INSTANT	-0001-12-05T04:05:06Z	OK -0001-12-05T04:05:06
+INSTANT	2026-12-05T04:05:06-05:00	OK 2026-12-05T09:05:06
+INSTANT	2026-12-05T04:05:06+08:00:30	OK 2026-12-04T20:04:36
+INSTANT	2026-12-05T04:05:06.Z	OK 2026-12-05T04:05:06
+INSTANT	2026-12-05T04:05:06,123Z	EXC java.time.format.DateTimeParseException: Text '2026-12-05T04:05:06,123Z' could not be parsed at index 19
+INSTANT	20261205T040506Z	EXC java.time.format.DateTimeParseException: Text '20261205T040506Z' could not be parsed at index 0
+INSTANT	<null>	EXC java.lang.NullPointerException: text
+NUM	-0	-0	String	{"v":"-0"}
+NUM	0	0	Integer	{"v":0}
+NUM	1E5	1E+5	BigDecimal	{"v":100000}
+NUM	1.5E-10	1.5E-10	BigDecimal	{"v":0.00000000015}
+NUM	0.0000001	1E-7	BigDecimal	{"v":0.0000001}
+NUM	0.000001	0.000001	BigDecimal	{"v":0.000001}
+NUM	123456789012	123456789012	Long	{"v":123456789012}
+NUM	-9223372036854775808	-9223372036854775808	Long	{"v":-9223372036854775808}
+NUM	9223372036854775807	9223372036854775807	Long	{"v":9223372036854775807}
+NUM	9223372036854775808	9223372036854775808	String	{"v":"9223372036854775808"}
+NUM	1.7976931348623157E309	1.7976931348623157E+309	BigDecimal	{"v":1797693134862315700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}
+NUM	-1.50e+3	-1.50E+3	BigDecimal	{"v":-1500}
+NUM	1.0	1.0	BigDecimal	{"v":1}
+NUM	0.10	0.10	BigDecimal	{"v":0.1}
+NUM	100	100	Integer	{"v":100}
+NUM	1e0	1	BigDecimal	{"v":1}
+NUM	2147483647	2147483647	Integer	{"v":2147483647}
+NUM	2147483648	2147483648	Long	{"v":2147483648}
+NUM	-2147483648	-2147483648	Integer	{"v":-2147483648}
+NUM	123456789012345678901234567890	123456789012345678901234567890	String	{"v":"123456789012345678901234567890"}
+NUM	0e5	0E+5	BigDecimal	{"v":0}
+NUM	0.0	0.0	BigDecimal	{"v":0}
+NUM	-0.0	0.0	BigDecimal	{"v":0}
+NUM	5E-1	0.5	BigDecimal	{"v":0.5}
+NUM	12345678.9	12345678.9	BigDecimal	{"v":12345678.9}
+NESTED	{"v":{"a":1.0,"b":null,"c":[1,null,"x\\u00a0y",{"d":1e2}],"e":"q\\"/"}}	{"a":1,"b":null,"c":[1,null,"x\\u00a0y",{"d":100}],"e":"q\\"/"}
+NESTED	{"v":[]}	[]
+NESTED	{"v":{}}	{}
+NESTED	{"v":[null]}	[null]
+NESTED	{"v":{"a":12345678901234567890}}	{"a":"12345678901234567890"}
+DUP		{"a":3,"b":2}
+ODD_OBJ	{"a":1} trailing	{"a":1}
+ODD_OBJ	[]	EXC JSONException: A JSONObject text must begin with '{' at 1 [character 2 line 1]
+ODD_OBJ	"x"	EXC JSONException: A JSONObject text must begin with '{' at 1 [character 2 line 1]
+ODD_OBJ	123	EXC JSONException: A JSONObject text must begin with '{' at 1 [character 2 line 1]
+ODD_OBJ		EXC JSONException: A JSONObject text must begin with '{' at 1 [character 2 line 1]
+ODD_OBJ	 	EXC JSONException: A JSONObject text must begin with '{' at 1 [character 2 line 1]
+ODD_OBJ	null	EXC JSONException: A JSONObject text must begin with '{' at 1 [character 2 line 1]
+ODD_OBJ	{"a":1	EXC JSONException: Expected a ',' or '}' at 7 [character 8 line 1]
+ODD_OBJ	{'a':'b'}	{"a":"b"}
+ODD_OBJ	{a:1}	{"a":1}
+ODD_OBJ	{"a":1,}	{"a":1}
+ODD_OBJ	<a>1</a>	{"a":1}
+ODD_OBJ	<html></html>	{"html":""}
+ODD_OBJ	{"a":NaN}	{"a":"NaN"}
+ODD_OBJ	{"a":01}	{"a":"01"}
+ODD_ARR	[{"a":1}]	[{"a":1}] JSONObject,
+ODD_ARR	{}	EXC JSONException: A JSONArray text must start with '[' at 1 [character 2 line 1]
+ODD_ARR		EXC JSONException: A JSONArray text must start with '[' at 1 [character 2 line 1]
+ODD_ARR	x	EXC JSONException: A JSONArray text must start with '[' at 1 [character 2 line 1]
+ODD_ARR	[1,null,{"a":1}]	[1,{"a":1}] Integer,JSONObject,
+ODD_ARR	[{"a":1}] x	[{"a":1}] JSONObject,
+ODD_ARR	[{"a":1},]	[{"a":1}] JSONObject,
+ODD_ARR	[]	[] 
+ODD_ARR	null	EXC JSONException: A JSONArray text must start with '[' at 1 [character 2 line 1]
+ODD_ARR	[[1]]	[[1]] JSONArray,
+GETJSONARRAY	{"items":[{"a":1}]}	[{"a":1}]
+GETJSONARRAY	{"items":null}	null
+GETJSONARRAY	{}	null
+GETJSONARRAY	{"items":"[{\\"a\\":1}]"}	[{"a":1}]
+GETJSONARRAY	{"items":"abc"}	EXC JSONException: A JSONArray text must start with '[' at 1 [character 2 line 1]
+GETJSONARRAY	{"items":5}	EXC JSONException: JSONArray initial value should be a string or collection or array.
+GETJSONARRAY	{"items":{"a":1}}	EXC ClassCastException: class cn.hutool.json.JSONObject cannot be cast to class cn.hutool.json.JSONArray (cn.hutool.json.JSONObject and cn.hutool.json.JSONArray are in unnamed module of loader 'app')
+GETJSONARRAY	{"items":true}	EXC JSONException: JSONArray initial value should be a string or collection or array.
+GETJSONOBJECT	{"v":{"a":1}}	{"a":1}
+GETJSONOBJECT	{"v":"{\\"a\\":1}"}	{"a":1}
+GETJSONOBJECT	{"v":"abc"}	EXC JSONException: A JSONObject text must begin with '{' at 1 [character 2 line 1]
+GETJSONOBJECT	{"v":5}	{}
+GETJSONOBJECT	{"v":true}	{}
+GETJSONOBJECT	{"v":[1]}	EXC ClassCastException: class cn.hutool.json.JSONArray cannot be cast to class cn.hutool.json.JSONObject (cn.hutool.json.JSONArray and cn.hutool.json.JSONObject are in unnamed module of loader 'app')
+GETJSONOBJECT	{"v":null}	null
+GETJSONOBJECT	{}	null
+GETJSONOBJECT	{"v":""}	EXC JSONException: A JSONObject text must begin with '{' at 1 [character 2 line 1]
+GETJSONOBJECT	{"v":1.5}	{}
+ARRAY0	{"v":[]}	null
+ARRAY0	{"v":[null]}	null
+ARRAY0	{"v":["abc"]}	EXC JSONException: A JSONObject text must begin with '{' at 1 [character 2 line 1]
+ARRAY0	{"v":["{\\"a\\":1}"]}	{"a":1}
+ARRAY0	{"v":[5]}	{}
+ARRAY0	{"v":[true]}	{}
+ARRAY0	{"v":[[1]]}	EXC ClassCastException: class cn.hutool.json.JSONArray cannot be cast to class cn.hutool.json.JSONObject (cn.hutool.json.JSONArray and cn.hutool.json.JSONObject are in unnamed module of loader 'app')
+ARRAY0	{"v":[{"a":1},{"a":2}]}	{"a":1}
+ARRAY0	{"v":[null,{"a":2}]}	null
+ARRAY0	{"v":[1.5]}	{}
