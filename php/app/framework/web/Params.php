@@ -297,6 +297,29 @@ final class Params
     }
 
     /**
+     * `@RequestParam List<String>`（同 Go `RequiredStringList`）：单个值按 `,` 拆分后各段按 Java String#trim 去掉首尾
+     * 空白（StringToCollectionConverter），空串得到空集合；多个值逐个原样保留（ArrayToCollectionConverter）。缺参报
+     * 「请求参数缺失:名」。
+     *
+     * @return list<string>
+     */
+    public function requiredStringList(string $name): array
+    {
+        $values = $this->requestValues($name);
+        if ($values === []) {
+            throw ServiceException::missingParam($name);
+        }
+        if (count($values) > 1) {
+            return $values;
+        }
+        if ($values[0] === '') {
+            return [];
+        }
+
+        return array_map(static fn(string $part): string => trim($part, "\x00..\x20"), explode(',', $values[0]));
+    }
+
+    /**
      * 查询对象的 String 字段（Spring 数据绑定）：不存在为 null；多个值用 `,` 连接；空串原样保留。
      */
     public function propString(string $name): ?string

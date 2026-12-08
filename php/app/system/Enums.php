@@ -15,6 +15,7 @@ final class Enums
 
     public const int LOGIN_LOG_TYPE_USERNAME = 100;
     public const int LOGIN_LOG_TYPE_LOGOUT = 200;
+    public const int LOGIN_LOG_TYPE_LOGOUT_DELETE = 202;
 
     public const int LOGIN_RESULT_SUCCESS = 0;
     public const int LOGIN_RESULT_BAD_CREDENTIALS = 10;

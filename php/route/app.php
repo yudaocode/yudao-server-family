@@ -15,6 +15,7 @@ use app\infra\logger\ApiErrorLogController;
 use app\infra\redis\RedisController;
 use app\infra\sse\SseController;
 use app\system\auth\AuthController;
+use app\system\auth\OAuth2TokenController;
 use app\system\captcha\CaptchaController;
 use app\system\dept\DeptController;
 use app\system\dept\PostController;
@@ -25,6 +26,7 @@ use app\system\logger\OperateLogController;
 use app\system\notice\NoticeController;
 use app\system\notify\NotifyMessageController;
 use app\system\notify\NotifyTemplateController;
+use app\system\oauth2\OAuth2ClientController;
 use app\system\permission\MenuController;
 use app\system\permission\PermissionController;
 use app\system\permission\RoleController;
@@ -190,6 +192,19 @@ $admin->put('/system/notify-message/update-read', [NotifyMessageController::clas
 $admin->put('/system/notify-message/update-all-read', [NotifyMessageController::class, 'updateAllNotifyMessageRead'], Access::authenticated());
 $admin->get('/system/notify-message/get-unread-list', [NotifyMessageController::class, 'getUnreadNotifyMessageList'], Access::authenticated());
 $admin->get('/system/notify-message/get-unread-count', [NotifyMessageController::class, 'getUnreadNotifyMessageCount'], Access::authenticated());
+
+// system/oauth2-client：OAuth2ClientController（客户端 @TenantIgnore 表，请求仍按普通接口校验租户）
+$admin->post('/system/oauth2-client/create', [OAuth2ClientController::class, 'createOAuth2Client'], Access::permission('system:oauth2-client:create'));
+$admin->put('/system/oauth2-client/update', [OAuth2ClientController::class, 'updateOAuth2Client'], Access::permission('system:oauth2-client:update'));
+$admin->delete('/system/oauth2-client/delete', [OAuth2ClientController::class, 'deleteOAuth2Client'], Access::permission('system:oauth2-client:delete'));
+$admin->delete('/system/oauth2-client/delete-list', [OAuth2ClientController::class, 'deleteOAuth2ClientList'], Access::permission('system:oauth2-client:delete'));
+$admin->get('/system/oauth2-client/get', [OAuth2ClientController::class, 'getOAuth2Client'], Access::permission('system:oauth2-client:query'));
+$admin->get('/system/oauth2-client/page', [OAuth2ClientController::class, 'getOAuth2ClientPage'], Access::permission('system:oauth2-client:query'));
+
+// system/oauth2-token：OAuth2TokenController（删除经 AdminAuthService#logout，登录日志 LOGOUT_DELETE）
+$admin->get('/system/oauth2-token/page', [OAuth2TokenController::class, 'getAccessTokenPage'], Access::permission('system:oauth2-token:page'));
+$admin->delete('/system/oauth2-token/delete', [OAuth2TokenController::class, 'deleteAccessToken'], Access::permission('system:oauth2-token:delete'));
+$admin->delete('/system/oauth2-token/delete-list', [OAuth2TokenController::class, 'deleteAccessTokenList'], Access::permission('system:oauth2-token:delete'));
 
 // infra/config：ConfigController（get-value-by-key 只要求登录；导出 Excel 未实现）
 $admin->post('/infra/config/create', [ConfigController::class, 'createConfig'], Access::permission('infra:config:create'));

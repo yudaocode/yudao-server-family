@@ -7,6 +7,7 @@ namespace app\system\oauth2;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\tenant\TenantScope;
+use app\framework\web\PageParam;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
 
@@ -69,6 +70,25 @@ final class OAuth2TokenRepository
         $rows = $this->accessQuery($conn, $scope)->where('refresh_token', '=', $refreshToken)->order('id')->lock(true)->select()->toArray();
 
         return array_values(array_map(static fn(array $row): OAuth2AccessTokenDO => OAuth2AccessTokenDO::fromRow($row, $zone), $rows));
+    }
+
+    /**
+     * OAuth2AccessTokenMapper#selectPage：请求租户内 user_id、user_type 精确，client_id 模糊，只取未过期的（expires_time
+     * 晚于当前时间），按 id 倒序。
+     *
+     * @return array{0: int, 1: list<array<string, mixed>>}
+     */
+    public function selectAccessTokenPage(ConnectionInterface $conn, TenantScope $scope, PageParam $page, ?int $userId, ?int $userType, ?string $clientId): array
+    {
+        $now = Db::formatTime($this->config->now());
+        [$total, $rows] = $page->paginate(function () use ($conn, $scope, $userId, $userType, $clientId, $now): BaseQuery {
+            $query = Db::eqIfPresent($this->accessQuery($conn, $scope), 'user_id', $userId);
+            $query = Db::eqIfPresent($query, 'user_type', $userType);
+
+            return Db::likeIfPresent($query, 'client_id', $clientId)->where('expires_time', '>', $now);
+        }, ['id' => 'desc']);
+
+        return [$total, array_values($rows)];
     }
 
     public function existsAccessToken(ConnectionInterface $conn, TenantScope $scope, int $id): bool

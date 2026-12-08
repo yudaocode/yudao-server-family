@@ -46,6 +46,18 @@ final class ParamsTest extends TestCase
         Params::parse('')->requiredString('refreshToken');
     }
 
+    public function testRequiredStringList(): void
+    {
+        // 同 Go TestRequiredStringList：单个值按逗号拆分并 String#trim，多个值原样
+        self::assertSame(['a', 'b', ''], Params::parse('t=+a+,b,')->requiredStringList('t'));
+        self::assertSame([], Params::parse('t=')->requiredStringList('t'));
+        self::assertSame([' a', 'b,c'], Params::parse('t=+a&t=b,c')->requiredStringList('t'));
+        self::assertSame(["x\u{3000}"], Params::parse('t=%09x%E3%80%80%00')->requiredStringList('t'));
+
+        $this->expectExceptionObject(ServiceException::missingParam('t'));
+        Params::parse('')->requiredStringList('t');
+    }
+
     public function testStringFallsBackToBracketName(): void
     {
         // Spring 6.2 RequestParamMethodArgumentResolver#resolveName：name 不存在时读 name[]，两者都有只用 name

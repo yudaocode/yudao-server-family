@@ -67,13 +67,13 @@ final class NotifyJson
     }
 
     /**
-     * 模板参数名列表写库（JacksonTypeHandler，`List<String>` 写成 JSON 数组）。
+     * 字符串列表写库（JacksonTypeHandler，`List<String>` 写成 JSON 数组，null 成员写 null）。
      *
-     * @param list<string> $params
+     * @param list<string|null> $params
      */
     public static function encodeParams(array $params): string
     {
-        return '[' . implode(',', array_map(static fn(string $param): string => JavaText::quote($param), $params)) . ']';
+        return '[' . implode(',', array_map(static fn(?string $param): string => $param === null ? 'null' : JavaText::quote($param), $params)) . ']';
     }
 
     /**

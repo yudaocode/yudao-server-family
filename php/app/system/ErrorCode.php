@@ -311,6 +311,11 @@ final class ErrorCode
         return new Code(1_002_020_000, 'OAuth2 客户端不存在');
     }
 
+    public static function oauth2ClientExists(): Code
+    {
+        return new Code(1_002_020_001, 'OAuth2 客户端编号已存在');
+    }
+
     public static function oauth2ClientDisable(): Code
     {
         return new Code(1_002_020_002, 'OAuth2 客户端已禁用');

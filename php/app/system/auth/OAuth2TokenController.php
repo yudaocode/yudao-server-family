@@ -1,0 +1,73 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\system\auth;
+
+use app\framework\config\YudaoConfig;
+use app\framework\web\ClientInfo;
+use app\framework\web\HttpRequest;
+use app\framework\web\PageResult;
+use app\framework\web\QueryBinder;
+use app\framework\web\Responses;
+use app\framework\web\WebSecurity;
+use app\system\Enums;
+use app\system\oauth2\OAuth2TokenService;
+use think\Response;
+
+final class OAuth2TokenController
+{
+    public function __construct(
+        private readonly OAuth2TokenService $tokens,
+        private readonly AuthService $auth,
+        private readonly YudaoConfig $config,
+    ) {}
+
+    /**
+     * OAuth2AccessTokenPageReqVO（@Valid）：userId、userType、clientId 与分页参数。
+     */
+    public function getAccessTokenPage(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $page = $binder->page(true);
+        $userId = $binder->long('userId');
+        $userType = $binder->int('userType');
+        $clientId = $binder->string('clientId');
+        $binder->check();
+        $scope = WebSecurity::tenantScope($request);
+        [$total, $rows] = $this->tokens->getAccessTokenPage($scope, $page, $userId, $userType, $clientId);
+
+        return Responses::success(PageResult::of($total, $rows, static fn(array $row): array => $row));
+    }
+
+    public function deleteAccessToken(HttpRequest $request): Response
+    {
+        $accessToken = $request->parameters()->requiredString('accessToken');
+
+        return $this->logout($request, [$accessToken]);
+    }
+
+    public function deleteAccessTokenList(HttpRequest $request): Response
+    {
+        $accessTokens = $request->parameters()->requiredStringList('accessTokens');
+
+        return $this->logout($request, $accessTokens);
+    }
+
+    /**
+     * 逐个按 AdminAuthService#logout(accessToken, LOGOUT_DELETE) 删除，前面的删除不因后面的失败回滚（同 Java，没有事务）。
+     * 令牌不存在或不属于请求租户时什么都不做。
+     *
+     * @param list<string> $accessTokens
+     */
+    private function logout(HttpRequest $request, array $accessTokens): Response
+    {
+        $scope = WebSecurity::tenantScope($request);
+        $client = new LoginClient(ClientInfo::ip($request), ClientInfo::userAgent($request), WebSecurity::loginUser($request)?->id);
+        foreach ($accessTokens as $accessToken) {
+            $this->auth->logout($scope, $client, $accessToken, Enums::LOGIN_LOG_TYPE_LOGOUT_DELETE);
+        }
+
+        return Responses::success(true);
+    }
+}

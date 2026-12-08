@@ -67,9 +67,10 @@ final class AuthService
     }
 
     /**
-     * AdminAuthServiceImpl#logout：令牌不存在时什么都不做；删除成功后记录登出日志。
+     * AdminAuthServiceImpl#logout(token, logType)：令牌不存在时什么都不做；删除成功后记录登出日志。主动登出为
+     * LOGOUT_SELF（200），管理端删除令牌为 LOGOUT_DELETE（202）。
      */
-    public function logout(TenantScope $scope, LoginClient $client, string $accessToken): void
+    public function logout(TenantScope $scope, LoginClient $client, string $accessToken, int $logType = Enums::LOGIN_LOG_TYPE_LOGOUT): void
     {
         $removed = $this->tokens->removeAccessToken($scope, $accessToken);
         if ($removed === null) {
@@ -79,7 +80,7 @@ final class AuthService
         if ($removed->userType === LoginUser::USER_TYPE_ADMIN) {
             $username = $this->users->getUser($scope, $removed->userId)->username ?? '';
         }
-        $this->createLoginLog($scope, $client, $removed->userId, $removed->userType, $username, Enums::LOGIN_LOG_TYPE_LOGOUT, Enums::LOGIN_RESULT_SUCCESS);
+        $this->createLoginLog($scope, $client, $removed->userId, $removed->userType, $username, $logType, Enums::LOGIN_RESULT_SUCCESS);
     }
 
     /**
@@ -175,7 +176,9 @@ final class AuthService
     private function createLoginLog(TenantScope $scope, LoginClient $client, ?int $userId, int $userType, string $username, int $logType, int $result): void
     {
         $this->loginLogs->createLoginLog($scope, $logType, $userId, $userType, $username, $result, $client->ip, $client->userAgent, $client->operator);
-        if ($userId !== null && $result === Enums::LOGIN_RESULT_SUCCESS && $logType !== Enums::LOGIN_LOG_TYPE_LOGOUT) {
+        // Java 登出日志走 createLogoutLog，不更新最后登录信息
+        if ($userId !== null && $result === Enums::LOGIN_RESULT_SUCCESS
+            && $logType !== Enums::LOGIN_LOG_TYPE_LOGOUT && $logType !== Enums::LOGIN_LOG_TYPE_LOGOUT_DELETE) {
             $this->users->updateUserLogin($scope, $userId, $client->ip, $client->operator);
         }
     }

@@ -12,6 +12,7 @@ use app\framework\redis\RedisConnection;
 use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
 use app\framework\web\JavaJson;
+use app\framework\web\PageParam;
 use app\system\Enums;
 use app\system\ErrorCode;
 use app\system\user\AdminUserService;
@@ -228,6 +229,28 @@ final class OAuth2TokenService
         $this->uncache($removed);
 
         return $found;
+    }
+
+    /**
+     * OAuth2TokenServiceImpl#getAccessTokenPage，转成 OAuth2AccessTokenRespVO（BeanUtils.toBean）。
+     *
+     * @return array{0: int, 1: list<array<string, mixed>>}
+     */
+    public function getAccessTokenPage(TenantScope $scope, PageParam $page, ?int $userId, ?int $userType, ?string $clientId): array
+    {
+        [$total, $rows] = $this->repository->selectAccessTokenPage($this->conn, $scope, $page, $userId, $userType, $clientId);
+        $zone = $this->config->zone();
+
+        return [$total, array_values(array_map(static fn(array $row): array => [
+            'id' => (int) $row['id'],
+            'accessToken' => (string) $row['access_token'],
+            'refreshToken' => (string) $row['refresh_token'],
+            'userId' => (int) $row['user_id'],
+            'userType' => (int) $row['user_type'],
+            'clientId' => (string) $row['client_id'],
+            'createTime' => Db::parseTime($row['create_time'] === null ? null : (string) $row['create_time'], $zone),
+            'expiresTime' => Db::parseTime((string) $row['expires_time'], $zone),
+        ], $rows))];
     }
 
     /**
