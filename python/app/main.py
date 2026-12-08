@@ -11,7 +11,7 @@ import logging
 import os
 import socket
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
@@ -26,12 +26,18 @@ from app.framework.captcha.engine import CaptchaEngine
 from app.framework.db import Database, SchemaCheckError, check_columns
 from app.framework.logging import STARTUP_LOGGER, setup_logging
 from app.framework.operatelog import PostCommitLogWriter
+from app.framework.sse.handler import SseHandler
+from app.framework.sse.manager import Manager as SseManager
+from app.framework.sse.sender import SseSender
 from app.framework.web.apilog import ApiLogConfig
 from app.framework.web.apilog_middleware import ApiLogMiddleware
 from app.framework.web.cors import CorsMiddleware
 from app.framework.web.errors import SystemExceptionMiddleware, install_exception_handlers
 from app.framework.web.multipart import MultipartMiddleware
 from app.framework.web.routing import RouteGroup
+from app.framework.websocket.handler import MAX_FRAME_BYTES, HandshakeH11Protocol, WebSocketHandler
+from app.framework.websocket.sender import WebSocketSender
+from app.framework.websocket.session import SessionManager
 from app.infra.config import router as config_router
 from app.infra.config.service import ConfigService
 from app.infra.file import router as file_router
@@ -42,6 +48,8 @@ from app.infra.logger.service import ApiLogService
 from app.infra.models.tables import required_columns as infra_required_columns
 from app.infra.redis import router as redis_router
 from app.infra.redis.monitor import RedisMonitorService
+from app.infra.sse import router as sse_router
+from app.infra.websocket.demo import DemoListener
 from app.system.auth import router as auth_router
 from app.system.auth.service import AdminAuthService
 from app.system.captcha import router as captcha_router
@@ -119,10 +127,31 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     notices = NoticeService(database)
     notifies = NotifyService(database)
     redis_monitor = RedisMonitorService(redis)
+    # yudao.sse.enable=false（默认）时没有连接路由，发送入口什么也不做
+    sse_sender: SseSender | None = None
+    sse_handler: SseHandler | None = None
+    if config.sse.enable:
+        sse_manager = SseManager(config.sse.send_timeout)
+        sse_sender = SseSender(sse_manager, config.sse.send_timeout, config.sse.max_send_failures)
+        sse_handler = SseHandler(sse_manager, config.sse, sse_sender)
+    # yudao.websocket.enable 默认开启，单节点（sender-type=local）
+    ws_sessions = SessionManager()
+    ws_sender = WebSocketSender(ws_sessions)
+    ws_handler = WebSocketHandler(ws_sessions, [DemoListener(ws_sender)])
+
+    async def close_long_connections() -> None:
+        """停机的第一步（先于 HTTP 服务等待在途请求）：向 SSE 长连接发 close SHUTDOWN 并结束响应，WebSocket 会话以
+        1001 关闭。"""
+        try:
+            if sse_handler is not None:
+                await sse_handler.shutdown()
+        finally:
+            await ws_handler.shutdown()
 
     async def shutdown() -> None:
         """先有界地等提交后的缓存写入、删除、操作日志与 API 日志写入结束，再关闭 Redis 和数据库。"""
         try:
+            await close_long_connections()
             await post_commit.drain(POST_COMMIT_DRAIN_SECONDS)
             await api_log_dispatcher.close(POST_COMMIT_DRAIN_SECONDS)
         finally:
@@ -130,6 +159,8 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if sse_handler is not None:
+            sse_handler.start()
         yield
         await shutdown()
 
@@ -154,14 +185,18 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     user_router.register(routes, user_admin, dicts)
     operate_log.register(routes, operate_logs)
     login_log.register(routes, login_logs)
-    notice_router.register(routes, notices)
+    notice_router.register(routes, notices, ws_sender, sse_sender)
     notify_router.register(routes, notifies)
     config_router.register(routes, configs)
     file_router.register_config(routes, file_configs)
     file_router.register_file(routes, files)
     api_log_router.register(routes, api_logs)
     redis_router.register(routes, redis_monitor)
+    sse_router.register(routes, config.sse, sse_sender)
     app.include_router(routes.router)
+    if sse_handler is not None:
+        sse_handler.register(app)
+    ws_handler.register(app)
     app.state.route_group = routes
     app.state.security_backend = SystemSecurityBackend(tokens, tenants, permissions)
     # 查询参数里不带时区的日期时间按服务端时区解析（与数据库连接、Java 服务端时区一致）
@@ -175,6 +210,9 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     app.add_middleware(MultipartMiddleware)
     app.add_middleware(CorsMiddleware)
     app.state.shutdown = shutdown
+    app.state.close_long_connections = close_long_connections
+    app.state.sse_handler = sse_handler
+    app.state.ws_handler = ws_handler
     return app
 
 
@@ -207,6 +245,22 @@ def _listen(host: str, port: int) -> socket.socket:
     return sock
 
 
+class _Server(uvicorn.Server):
+    """停机时先结束长连接，再按 uvicorn 的顺序停止接收、等待在途请求（timeout_graceful_shutdown）与应用关闭；
+    否则 SSE 长连接会一直占住优雅停机的等待（Java 的 SseHeartbeatScheduler 是 SmartLifecycle，先于 Web 服务停止）。"""
+
+    def __init__(self, config: uvicorn.Config, before_shutdown: Callable[[], Awaitable[None]]) -> None:
+        super().__init__(config)
+        self._before_shutdown = before_shutdown
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        try:
+            await self._before_shutdown()
+        except Exception:
+            logger.exception("停机时关闭长连接失败")
+        await super().shutdown(sockets)
+
+
 async def serve(config: Config) -> None:
     resources = await open_resources(config)
     try:
@@ -222,14 +276,18 @@ async def serve(config: Config) -> None:
         app,
         workers=1,
         loop="asyncio",
-        http="h11",
+        # 只把通过 Spring 握手校验的升级请求交给 wsproto，其余由 /infra/ws 的 HTTP 路由按 Spring 的状态码回应
+        http=HandshakeH11Protocol,
+        ws="wsproto",
+        ws_max_size=MAX_FRAME_BYTES,
+        ws_per_message_deflate=True,
         lifespan="on",
         access_log=False,
         log_config=None,
         server_header=False,
         timeout_graceful_shutdown=30,
     )
-    server = uvicorn.Server(uvicorn_config)
+    server = _Server(uvicorn_config, app.state.close_long_connections)
     logging.getLogger(STARTUP_LOGGER).info("开始监听", extra={"addr": addr})
     try:
         await server.serve(sockets=[sock])

@@ -13,6 +13,7 @@ dependencies = [
     "bcrypt>=4.2",
     "pillow>=11.0",
     "cryptography>=44.0",
+    "wsproto>=1.2",
 ]
 
 [dependency-groups]

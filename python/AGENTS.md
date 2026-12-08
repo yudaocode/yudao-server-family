@@ -4,7 +4,7 @@
 
 ## 1. 现状
 
-- 已开工（2026-12，用户要求六种语言同时开工，取代下面「按需立项」的开工时间，不改选型与范围）。第一条纵切已建：MySQL 上的租户查名（`get-id-by-name`、`simple-list`、`get-by-website`）、登录、权限信息、刷新、登出，自实现验证码三种模式（`/system/captcha/get`、`/check` 与登录二次校验），请求相容（Jackson 式请求体、首个违规、租户与切换租户、404/405/500、CORS）。单测、真库集成和 HTTP E2E 的命令与实跑结果见第 10、11 节。之后已实现 System 的部门、岗位、字典、菜单、角色与授权、操作日志、登录日志管理端（`/system/login-log/get`、`/page`）、用户与个人中心、租户与租户套餐，以及 Infra 参数配置、API 访问日志与错误日志（写入与管理端查询）、文件配置与文件管理（存储只验收 DB 与 LOCAL，S3、FTP、SFTP 只有配置的增删改查，文件读写返回系统异常；含 multipart 解析与 tika-core 类型识别的移植；各模块与 Java 的差异见第 13 节），System 通知公告（推送 `/system/notice/push` 随 WebSocket、SSE 实现，尚未登记）与站内信（模板、发送、我的站内信），Infra Redis 监控（`/infra/redis/get-monitor-info`）；System/Infra 其余模块未开始。
+- 已开工（2026-12，用户要求六种语言同时开工，取代下面「按需立项」的开工时间，不改选型与范围）。第一条纵切已建：MySQL 上的租户查名（`get-id-by-name`、`simple-list`、`get-by-website`）、登录、权限信息、刷新、登出，自实现验证码三种模式（`/system/captcha/get`、`/check` 与登录二次校验），请求相容（Jackson 式请求体、首个违规、租户与切换租户、404/405/500、CORS）。单测、真库集成和 HTTP E2E 的命令与实跑结果见第 10、11 节。之后已实现 System 的部门、岗位、字典、菜单、角色与授权、操作日志、登录日志管理端（`/system/login-log/get`、`/page`）、用户与个人中心、租户与租户套餐，以及 Infra 参数配置、API 访问日志与错误日志（写入与管理端查询）、文件配置与文件管理（存储只验收 DB 与 LOCAL，S3、FTP、SFTP 只有配置的增删改查，文件读写返回系统异常；含 multipart 解析与 tika-core 类型识别的移植；各模块与 Java 的差异见第 13 节），System 通知公告（含推送 `/system/notice/push`）与站内信（模板、发送、我的站内信），Infra Redis 监控（`/infra/redis/get-monitor-info`），Infra WebSocket（`/infra/ws`，演示消息监听）与 SSE（`/infra/sse/connect`、`/infra/sse/close`，管理端 `get-config`、`send-demo`；与 Java 一样默认关闭，`YUDAO_SSE_ENABLE=true` 打开，第 9 节）；System/Infra 其余模块未开始。
 - 未验证：PostgreSQL；Vue3 Element Plus 浏览器联调；OpenAPI 与 Java 的导出对照；bcrypt 与 Java 哈希双向互认（只验证了 `$2a$` 前缀的哈希能被本服务校验）。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Python 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块。目录按「分层」一项确认的单包 FastAPI，即路线 1。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 原定开工条件（按需立项、等共用 E2E 覆盖登录等四组）已被上面的同时开工要求取代；共用用例抽到仓库根 `e2e/` 后，`e2e/python/` 改为只放启动与 Python 专属用例。
@@ -21,7 +21,7 @@
 | Redis | redis-py 的 asyncio 客户端 | — |
 | 令牌 | `uuid.uuid4().hex`；密码用 bcrypt 包 | 与 Java 哈希双向互认（未实测） |
 | 调度 | croniter 计算触发时间，调度循环自己写；APScheduler 加表达式转换备选 | Java Cron 样本对照 |
-| 推送 | 进程内 Hub，Starlette 自带的 WebSocket 与流式响应 | — |
+| 推送 | 进程内发送；WebSocket 用 Starlette 的 WebSocket 加 Uvicorn 的 wsproto 协议实现（依赖 `wsproto`），SSE 是自写的 ASGI 流式响应 | — |
 | 验证码 | 服务端自实现，Pillow 出图；AES/ECB 与 PKCS#7 用 cryptography 包（AJ 票据与 `pointJson` 的编码） | — |
 | 日志 | 标准库 `logging` 输出 JSON，loguru 备选 | — |
 | 接口文档 | FastAPI 自带的 OpenAPI 3 | — |
@@ -45,7 +45,8 @@ python/
 │   └── infra/
 │       ├── config/ …       # 同上；models/、error_code.py 同 system
 │       ├── file/           # 文件配置、存储器（DB、LOCAL）、文件管理与下载；filetype/ 是 tika-core 类型识别的移植
-│       └── api/            # （待建）供 system 调用：参数配置、WebSocket 与 SSE 发送
+│       ├── redis/ sse/ websocket/ # Redis 监控；SSE 的 get-config、send-demo；WebSocket 演示消息监听
+│       └── api/            # （待建）供 system 调用：参数配置
 └── tests/                  # 单测与真库集成测试
 ```
 
@@ -56,7 +57,7 @@ python/
 | `app.infra` | framework |
 | `app.framework` | 无 |
 
-- framework 计划中的包有 web、security、tenant、datapermission、db、redis、captcha、ip、operatelog、push、job，用到时再建；已建 web（含 `multipart.py`、`disposition.py`）、security、tenant、datapermission、db、page、text、hashset、operatelog、apilog、redis、captcha、tasks、logging、json_value（任意 JSON 值在 Java 侧的对象模型：Jackson 读成 `Map<String, Object>`、yudao ObjectMapper 写回与 `Object#toString`，同 Go `framework/javajson`；响应里经 `web.encoding.RawJson` 原样嵌入）、javaprops（JDK 17 `Properties#load` 与底层 `ConcurrentHashMap` 的遍历顺序，同 Go `framework/javaprops`）。纯工具按类型和行为命名（如 `text.trim_control`、`text.utf16_length`、`web.params.parse_number`），不用 `java_` 一类的来源前缀，对应的 Java 方法写在 docstring 里。业务表、业务 schema 和业务流程留在 system 或 infra。
+- framework 计划中的包有 web、security、tenant、datapermission、db、redis、captcha、ip、operatelog、push、job，用到时再建；已建 web（含 `multipart.py`、`disposition.py`）、security、tenant、datapermission、db、page、text、hashset、operatelog、apilog、redis、captcha、tasks、logging、json_value（任意 JSON 值在 Java 侧的对象模型：Jackson 读成 `Map<String, Object>`、yudao ObjectMapper 写回与 `Object#toString`，同 Go `framework/javajson`；响应里经 `web.encoding.RawJson` 原样嵌入）、javaprops（JDK 17 `Properties#load` 与底层 `ConcurrentHashMap` 的遍历顺序，同 Go `framework/javaprops`）、websocket、sse（连接、会话与进程内发送器，第 9 节；system 的公告推送直接用 `framework.websocket.sender`、`framework.sse.sender`，不经 `app.infra.api`）。纯工具按类型和行为命名（如 `text.trim_control`、`text.utf16_length`、`web.params.parse_number`），不用 `java_` 一类的来源前缀，对应的 Java 方法写在 docstring 里。业务表、业务 schema 和业务流程留在 system 或 infra。
 - framework 需要业务能力时（令牌校验、权限判定、租户校验、字典、操作日志和 API 日志的写入），在 framework 定义 `Protocol`，由 system 或 infra 实现，`main.py` 装配注入。
 - Python 不拦循环导入，上表的方向用 import-linter 守住（`pyproject.toml` 的 `[tool.importlinter]`），纳入验收命令。现有三条契约：framework 不导入 system、infra、main、config；system 不导入 main、config、infra（`app.infra.api` 建立后改为只放行该包）；infra 不导入 system、main、config。
 - 不建 Alembic 目录，不预先建空文件或空层。函数名取 Java 方法名的 snake_case，方便对照。
@@ -119,7 +120,12 @@ python/
 ## 9. 调度、推送、文件与日志
 
 - **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。Python 用 croniter 计算下一次触发时间，调度循环自己写。处理器里的阻塞调用放线程池，不卡住事件循环上的时钟和续租。croniter 没有列出 Quartz 的 `?`，星期编号也与 Quartz 不同，转换放在 `framework/job` 一处，用 Java 生成的样本实测。APScheduler 是备选，需要一层表达式转换。默认本地模式只在单 worker 里调度。
-- **推送**：进程内 Hub 同时承载 WebSocket（`/infra/ws`）和 SSE（连接路径 `/infra/sse/connect`），用 Starlette 自带的 WebSocket 与流式响应，不加额外的库。握手用 `?token=`、按租户过滤、登出或禁用后断开、慢连接用有界队列，照 Rust 第 9 节。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。依赖里不放 MQ 的 SDK。
+- **推送**：按 Java 分成 `framework/websocket` 与 `framework/sse` 两个包（各自的会话、发送器），只有进程内发送（`sender-type=local`），依赖里不放 MQ 的 SDK。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。规则同 Go 参照第 9 节「推送」，下面只写 Python 的落点：
+  - WebSocket 的帧读写用 Uvicorn 的 wsproto 协议实现，`pyproject.toml` 加了 `wsproto`（Uvicorn 自带的另一种实现要 `websockets` 包，同样是额外的库；Starlette 只定义 ASGI 接口，不含协议实现）。Uvicorn 默认把带 `Upgrade: websocket` 的请求一律交给 WebSocket 协议、由 wsproto 按自己的规则拒绝，所以 `main.py` 用 `framework.websocket.handler.HandshakeH11Protocol`（h11 协议的子类）：只有通过 Spring 握手前置校验（方法、Upgrade、Connection、Key、版本）的请求才升级，其余照常作为 HTTP 请求到 `/infra/ws` 的 HTTP 路由，按 Spring 的状态码与文案回应。未登录的升级请求在 ASGI 里以 `websocket.http.response` 回 200、空响应体。`ws_max_size` 64 KiB，协商 permessage-deflate。
+  - 会话（`websocket/session.py`）的写入用一把锁串行，单次发送限时 5 秒，超时或失败标记关闭；关闭帧只发一次，发出后最多等 5 秒对端的关闭帧。`/infra/ws` 不经过租户守卫与 API 日志（中间件只处理 HTTP），令牌从 `Authorization` 头或第一个 `token` 参数取得后调 `SecurityBackend.check_access_token`，失败按匿名。演示监听在 `infra/websocket/demo.py`。
+  - SSE（`framework/sse`）：`/infra/sse/connect`、`/infra/sse/close` 登记在 FastAPI 应用上（不在 `/admin-api` 下），依赖 `web.security.NonApiGuard`（未登录 401 的统一结果，不过租户守卫，切换租户照常）。流式响应是自写的 ASGI `Response`：写出前持连接的发送锁，写出限时 `YUDAO_SSE_SEND_TIMEOUT`；心跳是 `asyncio` 后台任务，在应用 lifespan 里启动。`YUDAO_SSE_*` 的时长写成 Go 时长（`25s`、`500ms`）或毫秒整数，同 Go 参照。
+  - 停机：`main._Server` 重写 Uvicorn 的 `shutdown`，先调 `close_long_connections`（SSE 发 `close` SHUTDOWN 并结束响应，WebSocket 全部会话发 1001），再按 Uvicorn 的顺序等待在途请求；否则长连接会一直占住优雅停机的等待。
+  - 公告推送在 `system/notice/router.py`，直接用 framework 的两个发送器；SSE 关闭时 `main.py` 传入 None，经 SSE 推送不发送、仍返回 true。
 - **文件**：`FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java。P0 先做 DB 和 LOCAL，上传设大小上限。外置存储的一致性照 Rust 第 7 节：先写对象再登记，登记失败补偿删除，删除幂等。已实现（规则同 Go 参照 `internal/infra/file`，差异见第 13 节）：
   - `framework/web/multipart.py`、`disposition.py`：按 Tomcat 10.1.55 解析 `multipart/form-data`（上限取 Java 实际配置：整包 32 MiB、每个部件 16 MiB、部件数 50、部件头 512 字节、文本字段合计 2 MiB），文件部件写临时文件、请求结束删除；Spring `ContentDisposition` 取原始文件名；解析失败在过滤器之后、查找处理器之前报错（超限 400「上传文件过大，请调整后重试」，格式错误按系统异常）。
   - `infra/file/filetype/`：标准库移植 tika-core 3.3.1 的 `MimeTypes` 检测路径并内嵌同一份 `tika-mimetypes.xml`（Apache-2.0，见 `NOTICE`），用例表与 Go 参照共用（Java 探针生成）。
@@ -141,7 +147,7 @@ python/
 - PostgreSQL 用例用单独的标记运行，汇报写明是否实跑。没有实跑记录不声明支持。
 - E2E 按根规范第 6 节：共用的 HTTP 黑盒用例、断言和夹具在仓库根 `e2e/`（目前只有 `e2e/rust/`，共用部分尚未抽出），`e2e/python/` 只放启动、就绪检查和 Python 专属的用例或夹具，有需要时才建。每轮独立起库。服务要能监听 `127.0.0.1` 的随机端口，并在日志里输出实际地址。
 - 汇报按四层分开写：单测、真库集成、HTTP E2E、Vue3 浏览器，每层写明实际连接的数据库和配置。
-- 当前落点：单测在 `tests/framework`（含 `test_params.py`、`test_datapermission.py`）、`tests/system`、`tests/test_config.py`（不连库，路由守卫用内存 `SecurityBackend`）；真库集成在 `tests/integration/`（`@pytest.mark.integration`，夹具只读 `YUDAO_TEST_DATABASE_URL`、`YUDAO_TEST_REDIS_URL`，可选 `YUDAO_TEST_CAPTCHA_ENABLE`、`YUDAO_TEST_DATABASE_MAX_OPEN_CONNS`，缺少时以退出码 2 结束；进程内 ASGI 调用，覆盖第 6 节三处、两租户、刷新过期与用户停用、票据并发、提交后 Redis 失败、签发中途取消回滚；`test_system_admin.py` 覆盖部门、岗位、字典、参数配置的 CRUD、权限码、五种部门数据范围、两租户与参数位置；`test_system_permission.py` 覆盖角色、菜单、授权、角色操作日志、租户套餐过滤与 JSON 集合的 null 成员；`test_system_user.py` 覆盖用户 CRUD、用户岗位与 `post_ids` 顺序、用户操作日志、禁用删除吊销令牌（库与 Redis）、账号额度、分页筛选与数据范围、个人中心、两租户；`test_system_tenant.py` 覆盖套餐 CRUD 与校验、创建租户整体回滚与管理员开通、换套餐与改套餐的角色菜单传播、系统租户保护、权限码顺序；`test_select_one_rows.py` 覆盖各处查重遇到多行时按系统异常且不写库；`test_post_commit_logs.py` 覆盖提交后取消请求时操作日志恰好写一次与停机排空；`test_role_legacy_dept_ids.py` 覆盖 Java 写入的含 null 自定义数据范围旧行；`test_infra_apilog.py` 覆盖访问与错误日志落库的列、请求体脱敏与有意多删的键、MySQL strict 下超宽列的丢失与截空白、`request_params` 截断、管理端查询与处理状态、两租户隔离、权限码与参数先于权限；`test_infra_file.py` 覆盖 DB 与 LOCAL 测试上传后的匿名下载与 HEAD、匿名 POST 405、逻辑删除写入的审计列、批删同时清两种存储、下载接口访问日志的处理器元数据；`test_system_notify.py` 覆盖公告 CRUD、列默认值与 NOT NULL、两租户隔离、删除补审计列，站内信模板忽略租户、参数名写库、同编码多行按系统异常，发送的写库 JSON 与响应原文，我的站内信未读与标记已读只改自己的，参数校验先于权限；`test_infra_redis.py` 覆盖 Redis 监控的键与遍历顺序、命令统计、权限码与未登录）。Redis 监控的单测：`tests/framework/test_javaprops.py` 用 Go 参照 JDK 17.0.17 实跑的 28 个输入（`tests/framework/fixtures/javaprops`，原样复制自 `go/internal/framework/javaprops/testdata`：Redis 7.4、6.0 的 INFO 原文、语法边界、桶冲突与树化）逐条比对键值与遍历顺序；`tests/infra/test_redis_monitor.py` 测命令统计的换算、`Long#valueOf` 的边界与响应格式。站内信的单测：`tests/system/test_notify_params.py` 用 Go 参照 NotifyProbe 的 55 条实跑结果（`tests/system/fixtures/notify_send_probe.jsonl`，由 `go/internal/system/notify/probe_test.go` 逐条转换）比对请求体读取与报错、参数名、缺失校验、格式化、写库与读回的 JSON，另测 params 列的读取规则；`tests/framework/test_json_value.py` 测 Java 对象模型的数字类型、写出边界、toString、读取上限与 `RawJson`。文件模块的单测：`tests/infra/filetype/`（与 Go 参照共用的 Tika 探针表：detect 2210 条、magic 4235 条、文件名 444 条、扩展名 112 条、XML 根元素 100 条与模型转储 SHA-256；差分模糊测试按 `TIKA_FUZZ_DIR` 开启，默认跳过），`tests/infra/file/test_probe.py`（`java_probe.jsonl` 452 条工具函数、`config_number_probe.tsv` 39 条、`upload_probe.tsv.gz` 377 份语料 × 59 个文件名的上传与下载响应头，原样复制自 Go 参照 `go/internal/infra/file/testdata`），`test_local.py`（LOCAL 读写删、255 字节文件名、写入失败保留原内容、符号链接不跟随、命名管道不阻塞、没有权限照常报错），`test_client_config.py`；`tests/framework/test_multipart.py`（Tomcat 上限与部件取舍、Spring 文件名探针 `spring_filename_probe.jsonl`）。`tests/framework/test_apilog.py` 用 Go 参照在 JDK 17 + Jackson 2.21.4 上实跑的 125 条结果（`tests/framework/fixtures/apilog_jackson_probe.tsv`，原样复制自 `output/go/apilog-probe/result.log`）校验脱敏、两种 `request_params` 与截断，并用内存写入器验证中间件的结果码来源、处理器元数据、HEAD、405/404、表单参数、切换租户与访问日志开关，以及每条已登记的路由都有 Java 元数据。HTTP E2E 入口是 `e2e/python/run.sh`：每轮新建带标签的 MySQL 8.4 与 Redis 7 容器（127.0.0.1 随机端口、随机库名与凭据，根 SQL 只读挂载），`--suite integration|e2e|all`，E2E 用白名单环境起三个验证码模式的服务并从 JSON 日志的「开始监听」读出地址，用例只用标准库；结束时停服务、删本轮容器。`e2e/python/test_*.py` 目前沿用 `e2e/go` 的同名用例（同一 Java 基线），共用部分抽到根 `e2e/` 后改为引用。
+- 当前落点：单测在 `tests/framework`（含 `test_params.py`、`test_datapermission.py`）、`tests/system`、`tests/test_config.py`（不连库，路由守卫用内存 `SecurityBackend`）；真库集成在 `tests/integration/`（`@pytest.mark.integration`，夹具只读 `YUDAO_TEST_DATABASE_URL`、`YUDAO_TEST_REDIS_URL`，可选 `YUDAO_TEST_CAPTCHA_ENABLE`、`YUDAO_TEST_DATABASE_MAX_OPEN_CONNS`，缺少时以退出码 2 结束；进程内 ASGI 调用，覆盖第 6 节三处、两租户、刷新过期与用户停用、票据并发、提交后 Redis 失败、签发中途取消回滚；`test_system_admin.py` 覆盖部门、岗位、字典、参数配置的 CRUD、权限码、五种部门数据范围、两租户与参数位置；`test_system_permission.py` 覆盖角色、菜单、授权、角色操作日志、租户套餐过滤与 JSON 集合的 null 成员；`test_system_user.py` 覆盖用户 CRUD、用户岗位与 `post_ids` 顺序、用户操作日志、禁用删除吊销令牌（库与 Redis）、账号额度、分页筛选与数据范围、个人中心、两租户；`test_system_tenant.py` 覆盖套餐 CRUD 与校验、创建租户整体回滚与管理员开通、换套餐与改套餐的角色菜单传播、系统租户保护、权限码顺序；`test_select_one_rows.py` 覆盖各处查重遇到多行时按系统异常且不写库；`test_post_commit_logs.py` 覆盖提交后取消请求时操作日志恰好写一次与停机排空；`test_role_legacy_dept_ids.py` 覆盖 Java 写入的含 null 自定义数据范围旧行；`test_infra_apilog.py` 覆盖访问与错误日志落库的列、请求体脱敏与有意多删的键、MySQL strict 下超宽列的丢失与截空白、`request_params` 截断、管理端查询与处理状态、两租户隔离、权限码与参数先于权限；`test_infra_file.py` 覆盖 DB 与 LOCAL 测试上传后的匿名下载与 HEAD、匿名 POST 405、逻辑删除写入的审计列、批删同时清两种存储、下载接口访问日志的处理器元数据；`test_system_notify.py` 覆盖公告 CRUD、列默认值与 NOT NULL、两租户隔离、删除补审计列，站内信模板忽略租户、参数名写库、同编码多行按系统异常，发送的写库 JSON 与响应原文，我的站内信未读与标记已读只改自己的，参数校验先于权限；`test_infra_redis.py` 覆盖 Redis 监控的键与遍历顺序、命令统计、权限码与未登录）。Redis 监控的单测：`tests/framework/test_javaprops.py` 用 Go 参照 JDK 17.0.17 实跑的 28 个输入（`tests/framework/fixtures/javaprops`，原样复制自 `go/internal/framework/javaprops/testdata`：Redis 7.4、6.0 的 INFO 原文、语法边界、桶冲突与树化）逐条比对键值与遍历顺序；`tests/infra/test_redis_monitor.py` 测命令统计的换算、`Long#valueOf` 的边界与响应格式。站内信的单测：`tests/system/test_notify_params.py` 用 Go 参照 NotifyProbe 的 55 条实跑结果（`tests/system/fixtures/notify_send_probe.jsonl`，由 `go/internal/system/notify/probe_test.go` 逐条转换）比对请求体读取与报错、参数名、缺失校验、格式化、写库与读回的 JSON，另测 params 列的读取规则；`tests/framework/test_json_value.py` 测 Java 对象模型的数字类型、写出边界、toString、读取上限与 `RawJson`。文件模块的单测：`tests/infra/filetype/`（与 Go 参照共用的 Tika 探针表：detect 2210 条、magic 4235 条、文件名 444 条、扩展名 112 条、XML 根元素 100 条与模型转储 SHA-256；差分模糊测试按 `TIKA_FUZZ_DIR` 开启，默认跳过），`tests/infra/file/test_probe.py`（`java_probe.jsonl` 452 条工具函数、`config_number_probe.tsv` 39 条、`upload_probe.tsv.gz` 377 份语料 × 59 个文件名的上传与下载响应头，原样复制自 Go 参照 `go/internal/infra/file/testdata`），`test_local.py`（LOCAL 读写删、255 字节文件名、写入失败保留原内容、符号链接不跟随、命名管道不阻塞、没有权限照常报错），`test_client_config.py`；`tests/framework/test_multipart.py`（Tomcat 上限与部件取舍、Spring 文件名探针 `spring_filename_probe.jsonl`）。`tests/framework/test_apilog.py` 用 Go 参照在 JDK 17 + Jackson 2.21.4 上实跑的 125 条结果（`tests/framework/fixtures/apilog_jackson_probe.tsv`，原样复制自 `output/go/apilog-probe/result.log`）校验脱敏、两种 `request_params` 与截断，并用内存写入器验证中间件的结果码来源、处理器元数据、HEAD、405/404、表单参数、切换租户与访问日志开关，以及每条已登记的路由都有 Java 元数据。推送的单测：`tests/framework/test_websocket.py`（握手前置校验的顺序、状态码与文案，会话登记，按租户投递与发送失败后跳过，ping/pong 与 `{type, content}` 分发，二进制 1003、超过 8192 个 UTF-16 码元 1009，clientId 顶替，演示监听的单发、群发与租户），`tests/framework/test_sse.py`（帧的写法与 hutool 空白、时长配置与报错文案、连接登记与顶替、按租户投递、等锁超时与失败上限、关闭与停机、心跳的令牌到期与僵尸连接、流式响应的结束与客户端断开）。HTTP E2E 入口是 `e2e/python/run.sh`：每轮新建带标签的 MySQL 8.4 与 Redis 7 容器（127.0.0.1 随机端口、随机库名与凭据，根 SQL 只读挂载），`--suite integration|e2e|all`，E2E 用白名单环境起三个验证码模式的服务并从 JSON 日志的「开始监听」读出地址，用例只用标准库；结束时停服务、删本轮容器。`e2e/python/test_*.py` 目前沿用 `e2e/go` 的同名用例（同一 Java 基线），共用部分抽到根 `e2e/` 后改为引用。
 
 ## 11. 验收命令
 
@@ -161,11 +167,14 @@ uv run pytest -m "not integration"    # 单测
 e2e/python/run.sh --suite integration   # 只跑 pytest -m integration
 e2e/python/run.sh --suite e2e           # 三个验证码模式的服务 + HTTP 用例（默认）
 e2e/python/run.sh --suite all           # 同一套容器上先集成后 E2E
+e2e/python/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEARTBEAT_INTERVAL=1s  # SSE 开启组
 ```
 
-也可以对自备的专用库直接运行 `YUDAO_TEST_DATABASE_URL=mysql://… YUDAO_TEST_REDIS_URL=redis://… uv run pytest -m integration`。服务入口 `python -m app.main`（在 `python/` 下），配置见 `app/config.py`：`YUDAO_DATABASE_URL`、`YUDAO_REDIS_URL` 必填，`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，端口 0 取随机端口）、`YUDAO_TIME_ZONE`、`YUDAO_LOG_LEVEL`、`YUDAO_DATABASE_MAX_OPEN_CONNS` 与验证码三项可选；配置错误退出码 2，启动失败（库表缺列、Redis 不通）退出码 1。
+`test_infra_sse.py` 按服务是否开启 SSE 只跑对应的一组（默认跑关闭组），改动推送时两组都要跑。
 
-最近一次实跑（2026-12-09，通知公告、站内信与 Redis 监控提交前）：ruff、mypy、lint-imports 通过，单测 656 个通过（3 个 Tika 差分模糊测试默认跳过）；`run.sh --suite all` 在 MySQL 8.4.13、Redis 7.4.11 上集成 57 个、HTTP E2E 120 个全部通过。只验证了 MySQL、验证码开启的配置。
+也可以对自备的专用库直接运行 `YUDAO_TEST_DATABASE_URL=mysql://… YUDAO_TEST_REDIS_URL=redis://… uv run pytest -m integration`。服务入口 `python -m app.main`（在 `python/` 下），配置见 `app/config.py`：`YUDAO_DATABASE_URL`、`YUDAO_REDIS_URL` 必填，`YUDAO_SERVER_ADDR`（默认 `127.0.0.1:48080`，端口 0 取随机端口）、`YUDAO_TIME_ZONE`、`YUDAO_LOG_LEVEL`、`YUDAO_DATABASE_MAX_OPEN_CONNS`、验证码三项与 SSE 六项（`YUDAO_SSE_ENABLE` 默认 false，`YUDAO_SSE_HEARTBEAT_INTERVAL`、`_EMITTER_TIMEOUT`、`_RETRY_INTERVAL`、`_SEND_TIMEOUT`、`_MAX_SEND_FAILURES`，第 9 节）可选；配置错误退出码 2，启动失败（库表缺列、Redis 不通）退出码 1。
+
+最近一次实跑（2026-12-09，WebSocket、SSE 与公告推送提交前）：ruff、mypy、lint-imports 通过，单测 699 个通过（3 个 Tika 差分模糊测试默认跳过）；`run.sh --suite all` 在 MySQL 8.4.13、Redis 7.4.11 上集成 57 个通过，HTTP E2E 共 138 个、130 个通过（SSE 开启组 8 个按默认配置跳过）；`run.sh --suite e2e --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEARTBEAT_INTERVAL=1s` 的 HTTP E2E 共 138 个、136 个通过（SSE 关闭组 2 个跳过）。只验证了 MySQL、验证码开启的配置。
 
 ## 12. 首版范围与待定事项
 
@@ -268,12 +277,21 @@ System 通知公告与站内信（已实现并验证，规则同 Go 参照 `inte
 - 发送时 `templateParams` 的读取、写库与响应照 Jackson 2.21.4 + yudao ObjectMapper（`framework/json_value`，NotifyProbe 55 条实跑）：重复的键保留第一次出现的位置、取最后的值；超出 JS 安全整数范围的 Long 写成字符串，BigInteger 照写数字；小数按 Java `Double#toString`，`1e23` 这类 JDK 17 不是最短十进制的值与 Java 不同（同第 13 节 API 日志一条）。内容按 hutool `StrUtil.format` 依次替换，值为 null 的键跳过。
 - 历史或导入的 `params` 列按 Jackson `List<String>` 读取：数字取原文、布尔转文本、null 成员保留（发送时报「模板参数(null)缺失」），成员是对象或数组时按系统异常；只读第一个根值，其后的内容忽略。
 - `get-unread-list` 的 `size` 按 Spring 6.2.19 `defaultValue = "10"` 的实跑规则（`web.params.default_int`，同 Go `Params.DefaultInt`）；负数按系统异常，0 返回空列表。`update-read` 的 `ids=`（空集合）按系统异常（Java 生成 `IN ()`）。
-- 未实现：公告推送 `/system/notice/push`（随 WebSocket、SSE 实现）。
+- 公告推送 `/system/notice/push` 同 Go 参照第 9 节：先查公告（不存在按系统异常），再判 `transport`（缺参或空串为 WEBSOCKET，区分大小写，其它值 400）；内容按 NoticeDO 的 Jackson 属性顺序，发给请求租户的全部在线管理员；不开事务。
 
 Infra Redis 监控（已实现并验证，规则同 Go 参照 `internal/infra/redis`）：
 
 - INFO、INFO commandstats 的原文按 `framework.javaprops` 解析，`info` 的键序与 Java 的 `Properties` 序列化一致；`dbSize`、`calls`、`usec` 是 Long（超出 JS 安全整数范围写字符串）。统计值取不到或不是整数时按系统异常（Java `NumberFormatException`）；`Long#valueOf` 只认 ASCII 数字（Java 还接受其它文字的数字，Redis 的统计不会出现）。
 - redis-py 按严格 UTF-8 解码 INFO 原文，遇到非法字节按系统异常（Lettuce 替换为 U+FFFD）；Redis 的 INFO 是 ASCII，不涉及。
+
+Infra WebSocket 的差异（规则同 Go 参照 `framework/websocket`，Go 第 13 节「WebSocket 与公告推送的差异」中与库无关的几条同样适用：`Allow` 固定为 `GET,CONNECT`，同一会话串行发送、单次超过 5 秒或失败时断开、没有 100 KB 缓冲上限，停机 1001 不带原因，会话编号从 0 递增的十六进制只出现在日志里，发送成功只按 DEBUG 记类型与事件编号）：
+
+- 文本消息超过 64 KiB（UTF-8 字节，`ws_max_size`）时由 Uvicorn 以 1009 关闭，原因是 Uvicorn 的「Message exceeds the maximum size (65536 bytes)」；64 KiB 之内按 UTF-16 码元数判断，超过 8192 时与 Tomcat 一样带原因关闭。无效 UTF-8 由 wsproto 以 1007 关闭，原因是 Python 解码错误的文本（Go 为 Tomcat 的文案）。
+- 通过 Spring 前置校验后由 wsproto 完成握手：Key 只要求存在、不校验格式（同 Tomcat）。同名握手头出现多次时前置校验取第一个值、wsproto 取最后一个，两者不一致时由 wsproto 拒绝（400 或 426，带 wsproto 的文案），Spring 的取值规则没有逐项对照。
+- permessage-deflate 由 wsproto 协商，参数没有与 Tomcat 逐项对照，只影响帧的压缩方式。
+- 连接建立后不再复核凭据（同 Java）：登出、禁用、令牌失效后已建立的 WebSocket 会话保持到断开；SSE 只在心跳时按登录令牌的过期时间发 `close` TOKEN_INVALID（同 Java）。第 9 节「推送」原计划照 Rust 定期复核，未实现，见下面「已选定、待实现」。
+
+Infra SSE 的差异：规则同 Go 参照 `framework/sse`，Go 第 13 节「SSE 的差异」各条同样适用（客户端断开时由 ASGI 的 `http.disconnect` 立即移除连接，写出限时为发送超时，只登记 GET，`path`、`sender-type` 不可配置、时长用 Go 写法或毫秒整数，先注册、持发送锁写出响应头与 connected）。
 
 与 Java 相同、记录在案的行为（不改）：
 
@@ -290,7 +308,7 @@ Infra Redis 监控（已实现并验证，规则同 Go 参照 `internal/infra/re
 - 调度停机期间错过的触发直接跳过，Java 默认补跑一次。集群模式的认领语义见 Go 第 9 节。
 - 多个字段同时校验失败时按 schema 字段声明顺序取第一个（第 4 节），Java 不保证顺序。
 - 验证码的一级挑战与二级票据都用 `GETDEL` 原子取出（第 8 节），Java AJ-Captcha 先读后删，并发下可能多次通过。
-- WebSocket 与 SSE 连接定期复核凭据，登出、禁用、令牌失效后由服务端断开（第 9 节，照 Rust 第 9 节）。Java 的 WebSocket 只在握手时校验；Java 的 SSE 在心跳时断开令牌已到期的连接，但不感知登出、禁用和撤销。这几种情形逐一对照 Java 验收。
+- WebSocket 与 SSE 连接定期复核凭据，登出、禁用、令牌失效后由服务端断开（照 Rust 第 9 节）。Java 的 WebSocket 只在握手时校验；Java 的 SSE 在心跳时断开令牌已到期的连接，但不感知登出、禁用和撤销。这几种情形逐一对照 Java 验收。现状同 Java、未实现复核（Go 参照同样未实现），是否实现与家族其它语言一起定。
 - 外置存储登记失败时补偿删除对象（第 9 节，照 Rust 第 7 节），Java 不补偿。
 
 未决（首轮评审记录，未改）：

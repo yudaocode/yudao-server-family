@@ -213,6 +213,19 @@ class Guard:
             context.pending_permissions = self.access.permissions
 
 
+class NonApiGuard:
+    """不在 `/admin-api`、`/app-api` 下、要求登录的路由（如 `/infra/sse/connect`）：未登录 401；不经过
+    TenantSecurityWebFilter（ApiRequestFilter 只处理 API 前缀），当前租户只来自 tenant-id 请求头；之后同样经过
+    multipart 解析失败的判定与 TenantVisitContextInterceptor（切换租户）。没有 API 访问日志。"""
+
+    async def __call__(self, request: Request) -> None:
+        context = await authenticate(request)
+        if context.user is None:
+            raise ServiceException.of(UNAUTHORIZED)
+        check_multipart(request)
+        await visit_tenant(request, context)
+
+
 def security_context(request: Request) -> SecurityContext:
     context: SecurityContext | None = getattr(request.state, "yudao_security", None)
     if context is None:

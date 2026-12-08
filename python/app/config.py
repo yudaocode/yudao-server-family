@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.framework.captcha.engine import CaptchaType
@@ -11,6 +12,7 @@ from app.framework.db import DEFAULT_MAX_OPEN_CONNS, DatabaseUrlError, parse_mys
 from app.framework.logging import parse_level
 from app.framework.redis import RedisUrlError
 from app.framework.redis import validate_url as validate_redis_url
+from app.framework.sse.handler import SseConfig, parse_duration_millis
 
 _TRUE = ("true", "1", "yes", "on")
 _FALSE = ("false", "0", "no", "off")
@@ -34,6 +36,8 @@ class Config:
     max_open_conns: int
     # yudao.access-log.enable：默认开启（Java 缺省开启；固定 Java 的 local profile 关闭）；错误日志没有开关
     access_log_enable: bool = True
+    # yudao.sse.*：默认关闭（Java 基线 yudao.sse.enable=false）
+    sse: SseConfig = field(default_factory=SseConfig)
 
     def __repr__(self) -> str:
         # 连接串可能含密码，不进日志与异常信息
@@ -59,6 +63,37 @@ def _required(env: Mapping[str, str], name: str) -> str:
     if not value:
         raise ConfigError(f"缺少环境变量 {name}")
     return value
+
+
+def _sse_config(env: Mapping[str, str]) -> SseConfig:
+    """YUDAO_SSE_*（同 Go），未设置的取 SseProperties 的默认值。时长为毫秒整数或带单位的写法（如 25s、500ms）。"""
+    defaults = SseConfig()
+
+    def duration(name: str, default: int) -> int:
+        text = env.get(name, "")
+        if not text:
+            return default
+        try:
+            return parse_duration_millis(text)
+        except ValueError:
+            raise ConfigError(f"{name} 不是有效的时长（如 25s、500ms 或毫秒整数）") from None
+
+    failures_text = env.get("YUDAO_SSE_MAX_SEND_FAILURES", "")
+    if failures_text and not re.fullmatch(r"[+-]?[0-9]+", failures_text):
+        raise ConfigError("YUDAO_SSE_MAX_SEND_FAILURES 只能是整数")
+    config = SseConfig(
+        enable=_bool(env, "YUDAO_SSE_ENABLE", False),
+        heartbeat_interval_ms=duration("YUDAO_SSE_HEARTBEAT_INTERVAL", defaults.heartbeat_interval_ms),
+        emitter_timeout_ms=duration("YUDAO_SSE_EMITTER_TIMEOUT", defaults.emitter_timeout_ms),
+        retry_interval_ms=duration("YUDAO_SSE_RETRY_INTERVAL", defaults.retry_interval_ms),
+        send_timeout_ms=duration("YUDAO_SSE_SEND_TIMEOUT", defaults.send_timeout_ms),
+        max_send_failures=int(failures_text) if failures_text else defaults.max_send_failures,
+    )
+    try:
+        config.validate()
+    except ValueError as error:
+        raise ConfigError(str(error)) from None
+    return config
 
 
 def load_config(env: Mapping[str, str]) -> Config:
@@ -104,4 +139,5 @@ def load_config(env: Mapping[str, str]) -> Config:
         log_level=log_level,
         max_open_conns=int(conns_text),
         access_log_enable=_bool(env, "YUDAO_ACCESS_LOG_ENABLE", True),
+        sse=_sse_config(env),
     )

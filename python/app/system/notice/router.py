@@ -1,20 +1,78 @@
-"""管理后台 - 通知公告，对应 Java NoticeController。推送（`/system/notice/push`）随 WebSocket、SSE 实现，尚未登记。"""
+"""管理后台 - 通知公告，对应 Java NoticeController。"""
 
 from __future__ import annotations
 
+from typing import Any
+
+from sqlalchemy import RowMapping
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.exception import BAD_REQUEST, ServiceException
+from app.framework.security import USER_TYPE_ADMIN
+from app.framework.sse.sender import SseSender
 from app.framework.web.params import QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import operator, require_permission, tenant_scope
+from app.framework.websocket.sender import WebSocketSender
 from app.system.notice.schemas import NoticeRespVO, NoticeSaveReqVO
 from app.system.notice.service import NoticeService
 
+# 推送方式（NoticeController.TRANSPORT_WEBSOCKET、TRANSPORT_SSE），区分大小写
+TRANSPORT_WEBSOCKET = "WEBSOCKET"
+TRANSPORT_SSE = "SSE"
+TRANSPORT_INVALID = "推送方式必须是 WEBSOCKET 或 SSE"
+NOTICE_PUSH = "notice-push"
 
-def register(routes: RouteGroup, service: NoticeService) -> None:
+
+class NoticeNullError(ValueError):
+    """hutool `Assert.notNull` 抛出的 IllegalArgumentException，按系统异常返回。"""
+
+
+def push_content(row: RowMapping) -> dict[str, Any]:
+    """推送的公告：NoticeDO 经 Spring ObjectMapper 序列化，Jackson 先输出父类 BaseDO 的字段（属性顺序同 Go 参照
+    noticePushContent）。查到的行都未删除，deleted 恒为 false。"""
+    return {
+        "createTime": row["create_time"],
+        "updateTime": row["update_time"],
+        "creator": row["creator"],
+        "updater": row["updater"],
+        "deleted": False,
+        "id": row["id"],
+        "title": row["title"],
+        "type": row["type"],
+        "content": row["content"],
+        "status": row["status"],
+    }
+
+
+def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSender, sse: SseSender | None) -> None:
+    """sse 为 None 表示 SSE 关闭（yudao.sse.enable=false）：经 SSE 推送时不发送，仍返回成功。"""
+
+    @routes.route("POST", "/system/notice/push", require_permission("system:notice:update"), summary="推送通知公告")
+    async def push(request: Request) -> Response:
+        """NoticeController#push：按 transport 经 WebSocket 或 SSE 发给当前租户全部在线的管理员。先查公告（不存在按
+        系统异常），再判断推送方式；没有事务，查到即同步发送。"""
+        params = await Params.of(request)
+        notice_id = required_long(params, "id")
+        # @RequestParam(defaultValue = "WEBSOCKET")：缺参或空串取默认值；多个值按逗号连接
+        transport = params.string("transport") or TRANSPORT_WEBSOCKET
+        scope = await tenant_scope(request)
+        row = await service.get_notice(scope, notice_id)
+        if row is None:
+            raise NoticeNullError("公告不能为空")
+        # 发送时的租户即请求的租户（TenantContextHolder）
+        if transport == TRANSPORT_SSE:
+            if sse is not None:
+                await sse.send_object_to_user_type(scope.tenant_id, USER_TYPE_ADMIN, NOTICE_PUSH, push_content(row))
+        elif transport == TRANSPORT_WEBSOCKET:
+            await websocket.send_object_to_user_type(scope.tenant_id, USER_TYPE_ADMIN, NOTICE_PUSH, push_content(row))
+        else:
+            raise ServiceException(BAD_REQUEST.code, TRANSPORT_INVALID)
+        return success(True)
+
     @routes.route("POST", "/system/notice/create", require_permission("system:notice:create"), summary="创建通知公告")
     async def create_notice(request: Request) -> Response:
         req = await bind_json(request, NoticeSaveReqVO)
