@@ -8,6 +8,7 @@ import type { DataSource } from 'typeorm';
 import { ServiceException } from '../../src/framework/exception/service-exception.js';
 import type { RedisClient } from '../../src/framework/redis/redis.js';
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
+import { OAuth2ClientRepository } from '../../src/system/oauth2/oauth2-client.repository.js';
 import { OAuth2ClientService } from '../../src/system/oauth2/oauth2-client.service.js';
 import { OAuth2TokenRepository } from '../../src/system/oauth2/oauth2-token.repository.js';
 import { OAuth2TokenService } from '../../src/system/oauth2/oauth2-token.service.js';
@@ -25,7 +26,7 @@ beforeAll(async () => {
     dataSource,
     redis,
     new UserService(dataSource, clock, new UserRepository()),
-    new OAuth2ClientService(dataSource),
+    new OAuth2ClientService(dataSource, new OAuth2ClientRepository(), clock),
     new OAuth2TokenRepository(clock),
   );
 });

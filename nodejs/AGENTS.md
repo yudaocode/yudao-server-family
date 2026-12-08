@@ -10,6 +10,7 @@
 - 2026-12-09 P1：定时任务与执行日志（本地模式，第 9 节）：`/infra/job/*`、`/infra/job-log/*` 除两个导出 Excel（`infra/job`、`system/job`），Cron 与调度器在 `framework/job`。
 - 2026-12-09 P0 文件：文件配置与文件（`/infra/file-config/*`、`/infra/file/*`，DB 与 LOCAL 存储器），multipart 解析（`framework/web/multipart.ts`，第 9 节），文件类型识别为 Tika 3.3.1 的移植（`infra/file/filetype`，同 Go）。
 - 2026-12-09 P2 地区与 IP：`/system/area/tree`、`/system/area/get-by-ip`（`framework/ip`，第 9 节）。
+- 2026-12-09 P2 OAuth2 管理：客户端的增删改查（`/system/oauth2-client/*`）、访问令牌的分页与强制退出（`/system/oauth2-token/*`，经登出流程，登录日志 `LOGOUT_DELETE`）。
 - 尚未实现：S3、FTP、SFTP 存储器（配置可保存，读写按系统异常），System/Infra 其余模块、社交登录绑定（登录带 `socialType` 时账号密码通过后返回 501）、短信登录、查询串 qs 解析（第 4 节，纵切接口不用嵌套参数）、PostgreSQL。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 Node.js 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 1（NestJS 按领域模块）。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：一个 Node.js 进程，不开 `cluster`，不起多副本。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -294,6 +295,12 @@ WebSocket 与 SSE（`framework/websocket`、`framework/sse`）：握手、消息
 
 - 用户 App 的地区树 `/app-api/system/area/tree`（Java `@PermitAll`）不登记，匿名访问按未匹配路由返回 401（同 Go）。
 - IP 不合法（含 IPv6、首尾 U+00A0 等 `String#trim` 不去掉的字符）、查不到或区域不是整数时按系统异常，同 Java；错误日志的异常消息是 Java 对应异常的文案，类名为 Node 的 `IpLookupError`。
+
+OAuth2 管理（P2，`system/oauth2`）：
+
+- 客户端编号查重取主键最小的一行（同 Go，见「管理侧唯一性校验」），Java `selectOne` 遇到多行时报错。创建时请求里的 id 照写；更新时 id 为 null 报「OAuth2 客户端不存在」，列表与 description、additionalInformation 为 null 时不改。
+- 列表列的读写同 JacksonTypeHandler（同 Go）：写库时 null 成员写 `null`；读库时成员按 String 读取（数字取原文、布尔为 true/false），对象或数组成员按系统异常。`additionalInformation` 的校验同 hutool `JSONUtil.isTypeJSON`（去首尾空白后只看首尾字符）。
+- 强制退出逐个走登出流程，前面的删除不因后面的失败回滚（同 Java）；只删除请求租户内的令牌，其它租户的令牌照常返回成功、不删除（同登出，第 13 节开头）。
 
 下面是已选定、待相应模块实现后验证的做法：
 

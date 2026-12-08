@@ -19,7 +19,7 @@ function isSpaceChar(codePoint: number): boolean {
   return /^[\p{Zs}\p{Zl}\p{Zp}]$/u.test(String.fromCodePoint(codePoint));
 }
 
-/** Hutool CharUtil#isBlankChar。 */
+/** Hutool CharUtil#isBlankChar（5.8.48，含零宽不连字 U+200C）。 */
 export function isBlankChar(codePoint: number): boolean {
   return (
     isJavaWhitespace(codePoint) ||
@@ -29,8 +29,34 @@ export function isBlankChar(codePoint: number): boolean {
     codePoint === 0x0000 ||
     codePoint === 0x3164 ||
     codePoint === 0x2800 ||
+    codePoint === 0x200c ||
     codePoint === 0x180e
   );
+}
+
+/** Hutool StrUtil#trim：去掉首尾的 CharUtil#isBlankChar 字符。 */
+export function hutoolTrim(value: string): string {
+  const chars = Array.from(value);
+  let start = 0;
+  let end = chars.length;
+  while (start < end && isBlankChar(chars[start]!.codePointAt(0)!)) {
+    start++;
+  }
+  while (end > start && isBlankChar(chars[end - 1]!.codePointAt(0)!)) {
+    end--;
+  }
+  return chars.slice(start, end).join('');
+}
+
+/** Hutool JSONUtil#isTypeJSON：StrUtil.trim 后以 `{`、`}` 或 `[`、`]` 包裹（只看首尾字符，不解析），空白串为 false。 */
+export function isTypeJson(value: string): boolean {
+  const trimmed = hutoolTrim(value);
+  if (trimmed.length < 2) {
+    return false;
+  }
+  const first = trimmed[0];
+  const last = trimmed[trimmed.length - 1];
+  return (first === '{' && last === '}') || (first === '[' && last === ']');
 }
 
 /** Spring StringUtils#hasText：至少有一个非 Character#isWhitespace 的字符。 */

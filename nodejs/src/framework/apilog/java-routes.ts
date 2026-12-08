@@ -2,7 +2,7 @@
 // （Java yudao-boot-mini-jdk17 @ 9be291b8 的 @Tag、@Operation、@ApiAccessLog）取 Node 已登记路由的子集生成；不要手改。
 import type { RouteMeta } from './routes.js';
 
-/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 164 条。 */
+/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 173 条。 */
 export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'DELETE /admin-api/infra/config/delete': { module: '管理后台 - 参数配置', name: '删除参数配置', operateType: -1 },
   'DELETE /admin-api/infra/config/delete-list': { module: '管理后台 - 参数配置', name: '批量删除参数配置', operateType: -1 },
@@ -24,6 +24,10 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'DELETE /admin-api/system/notice/delete-list': { module: '管理后台 - 通知公告', name: '批量删除通知公告', operateType: -1 },
   'DELETE /admin-api/system/notify-template/delete': { module: '管理后台 - 站内信模版', name: '删除站内信模版', operateType: -1 },
   'DELETE /admin-api/system/notify-template/delete-list': { module: '管理后台 - 站内信模版', name: '批量删除站内信模版', operateType: -1 },
+  'DELETE /admin-api/system/oauth2-client/delete': { module: '管理后台 - OAuth2 客户端', name: '删除 OAuth2 客户端', operateType: -1 },
+  'DELETE /admin-api/system/oauth2-client/delete-list': { module: '管理后台 - OAuth2 客户端', name: '批量删除 OAuth2 客户端', operateType: -1 },
+  'DELETE /admin-api/system/oauth2-token/delete': { module: '管理后台 - OAuth2.0 令牌', name: '删除访问令牌', operateType: -1 },
+  'DELETE /admin-api/system/oauth2-token/delete-list': { module: '管理后台 - OAuth2.0 令牌', name: '批量删除访问令牌', operateType: -1 },
   'DELETE /admin-api/system/post/delete': { module: '管理后台 - 岗位', name: '删除岗位', operateType: -1 },
   'DELETE /admin-api/system/post/delete-list': { module: '管理后台 - 岗位', name: '批量删除岗位', operateType: -1 },
   'DELETE /admin-api/system/role/delete': { module: '管理后台 - 角色', name: '删除角色', operateType: -1 },
@@ -87,6 +91,9 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/system/notify-template/list-all-simple': { module: '管理后台 - 站内信模版', name: '获得站内信模版精简列表', operateType: -1 },
   'GET /admin-api/system/notify-template/page': { module: '管理后台 - 站内信模版', name: '获得站内信模版分页', operateType: -1 },
   'GET /admin-api/system/notify-template/simple-list': { module: '管理后台 - 站内信模版', name: '获得站内信模版精简列表', operateType: -1 },
+  'GET /admin-api/system/oauth2-client/get': { module: '管理后台 - OAuth2 客户端', name: '获得 OAuth2 客户端', operateType: -1 },
+  'GET /admin-api/system/oauth2-client/page': { module: '管理后台 - OAuth2 客户端', name: '获得 OAuth2 客户端分页', operateType: -1 },
+  'GET /admin-api/system/oauth2-token/page': { module: '管理后台 - OAuth2.0 令牌', name: '获得访问令牌分页', operateType: -1 },
   'GET /admin-api/system/operate-log/get': { module: '管理后台 - 操作日志', name: '查看操作日志', operateType: -1 },
   'GET /admin-api/system/operate-log/page': { module: '管理后台 - 操作日志', name: '查看操作日志分页列表', operateType: -1 },
   'GET /admin-api/system/permission/list-role-menus': { module: '管理后台 - 权限', name: '获得角色拥有的菜单编号', operateType: -1 },
@@ -136,6 +143,7 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'POST /admin-api/system/notice/push': { module: '管理后台 - 通知公告', name: '推送通知公告', operateType: -1 },
   'POST /admin-api/system/notify-template/create': { module: '管理后台 - 站内信模版', name: '创建站内信模版', operateType: -1 },
   'POST /admin-api/system/notify-template/send-notify': { module: '管理后台 - 站内信模版', name: '发送站内信', operateType: -1 },
+  'POST /admin-api/system/oauth2-client/create': { module: '管理后台 - OAuth2 客户端', name: '创建 OAuth2 客户端', operateType: -1 },
   'POST /admin-api/system/permission/assign-role-data-scope': { module: '管理后台 - 权限', name: '赋予角色数据权限', operateType: -1 },
   'POST /admin-api/system/permission/assign-role-menu': { module: '管理后台 - 权限', name: '赋予角色菜单', operateType: -1 },
   'POST /admin-api/system/permission/assign-user-role': { module: '管理后台 - 权限', name: '赋予用户角色', operateType: -1 },
@@ -159,6 +167,7 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'PUT /admin-api/system/notify-message/update-all-read': { module: '管理后台 - 我的站内信', name: '标记所有站内信为已读', operateType: -1 },
   'PUT /admin-api/system/notify-message/update-read': { module: '管理后台 - 我的站内信', name: '标记站内信为已读', operateType: -1 },
   'PUT /admin-api/system/notify-template/update': { module: '管理后台 - 站内信模版', name: '更新站内信模版', operateType: -1 },
+  'PUT /admin-api/system/oauth2-client/update': { module: '管理后台 - OAuth2 客户端', name: '更新 OAuth2 客户端', operateType: -1 },
   'PUT /admin-api/system/post/update': { module: '管理后台 - 岗位', name: '修改岗位', operateType: -1 },
   'PUT /admin-api/system/role/update': { module: '管理后台 - 角色', name: '修改角色', operateType: -1 },
   'PUT /admin-api/system/tenant-package/update': { module: '管理后台 - 租户套餐', name: '更新租户套餐', operateType: -1 },

@@ -83,6 +83,7 @@ export const ErrorCodes = {
 
   // ========== OAuth2 客户端 1-002-020-000 ==========
   OAUTH2_CLIENT_NOT_EXISTS: { code: 1_002_020_000, msg: 'OAuth2 客户端不存在' },
+  OAUTH2_CLIENT_EXISTS: { code: 1_002_020_001, msg: 'OAuth2 客户端编号已存在' },
   OAUTH2_CLIENT_DISABLE: { code: 1_002_020_002, msg: 'OAuth2 客户端已禁用' },
 
   // ========== 站内信模版 1-002-026-000 ==========

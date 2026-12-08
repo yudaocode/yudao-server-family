@@ -5,7 +5,7 @@
 import { quoteJson, javaDoubleString } from '../../framework/apilog/java-json.js';
 import { invalidParam, SystemError } from '../../framework/exception/service-exception.js';
 import { javaDigitOf } from '../../framework/job/java-chars.js';
-import { isBlankChar } from '../../framework/lang/java-string.js';
+import { hutoolTrim } from '../../framework/lang/java-string.js';
 import { isParsableUrl } from '../../framework/lang/url-spec.js';
 import { JavaJsonLimitError, JavaJsonSyntaxError, type JavaValue, parseJavaJson } from '../../framework/javajson/java-value.js';
 import { javaParseInteger } from '../../framework/web/json-decode.js';
@@ -495,18 +495,4 @@ function convertBool(value: JavaValue): boolean {
     default:
       return false;
   }
-}
-
-/** hutool StrUtil.trim：去掉首尾的空白字符（CharUtil.isBlankChar）。 */
-function hutoolTrim(text: string): string {
-  const chars = Array.from(text);
-  let start = 0;
-  let end = chars.length;
-  while (start < end && isBlankChar(chars[start]!.codePointAt(0)!)) {
-    start++;
-  }
-  while (end > start && isBlankChar(chars[end - 1]!.codePointAt(0)!)) {
-    end--;
-  }
-  return chars.slice(start, end).join('');
 }

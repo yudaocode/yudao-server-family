@@ -12,6 +12,7 @@ import { DeptService } from '../../src/system/dept/dept.service.js';
 import { DictRepository } from '../../src/system/dict/dict.repository.js';
 import { DictService } from '../../src/system/dict/dict.service.js';
 import { OperateLogService } from '../../src/system/logger/operate-log.service.js';
+import { OAuth2ClientRepository } from '../../src/system/oauth2/oauth2-client.repository.js';
 import { OAuth2ClientService } from '../../src/system/oauth2/oauth2-client.service.js';
 import { OAuth2TokenRepository } from '../../src/system/oauth2/oauth2-token.repository.js';
 import { OAuth2TokenService } from '../../src/system/oauth2/oauth2-token.service.js';
@@ -98,7 +99,7 @@ beforeAll(async () => {
   const logs = new OperateLogService(db, clock);
   const roles = new RoleService(db, new RoleRepository(), permissions, logs, clock);
   const userService = new UserService(db, clock, new UserRepository());
-  const tokens = new OAuth2TokenService(db, resources.redis, userService, new OAuth2ClientService(db), new OAuth2TokenRepository(clock));
+  const tokens = new OAuth2TokenService(db, resources.redis, userService, new OAuth2ClientService(db, new OAuth2ClientRepository(), clock), new OAuth2TokenRepository(clock));
   const users = new AdminUserService(
     db,
     clock,

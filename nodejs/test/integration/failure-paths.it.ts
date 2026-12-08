@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createRootLogger } from '../../src/framework/log/logger.js';
 import { connectRedis, REDIS_COMMAND_TIMEOUT_MS, type RedisClient } from '../../src/framework/redis/redis.js';
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
+import { OAuth2ClientRepository } from '../../src/system/oauth2/oauth2-client.repository.js';
 import { OAuth2ClientService } from '../../src/system/oauth2/oauth2-client.service.js';
 import { OAuth2TokenRepository } from '../../src/system/oauth2/oauth2-token.repository.js';
 import { OAuth2TokenService } from '../../src/system/oauth2/oauth2-token.service.js';
@@ -33,7 +34,7 @@ function tokenService(redis: RedisClient): OAuth2TokenService {
     dataSource,
     redis,
     new UserService(dataSource, clock, new UserRepository()),
-    new OAuth2ClientService(dataSource),
+    new OAuth2ClientService(dataSource, new OAuth2ClientRepository(), clock),
     new OAuth2TokenRepository(clock),
   );
 }

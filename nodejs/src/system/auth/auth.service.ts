@@ -55,7 +55,9 @@ export class AuthService {
       userAgent: client.userAgent,
       operator: client.operator,
     });
-    if (userId !== null && result === LoginResult.SUCCESS && logType !== LoginLogType.LOGOUT_SELF) {
+    // 登出日志（AdminAuthServiceImpl#createLogoutLog）不更新最后登录信息
+    const logout = logType === LoginLogType.LOGOUT_SELF || logType === LoginLogType.LOGOUT_DELETE;
+    if (userId !== null && result === LoginResult.SUCCESS && !logout) {
       await this.users.updateUserLogin(scope, userId, client.ip, client.operator);
     }
   }
@@ -173,8 +175,16 @@ export class AuthService {
     return loginResp(created);
   }
 
-  /** AdminAuthServiceImpl#logout：令牌不存在时什么都不做；删除成功后记录登出日志。 */
-  async logout(scope: TenantScope, client: ClientInfo, accessToken: string): Promise<void> {
+  /**
+   * AdminAuthServiceImpl#logout(token, logType)：令牌不存在时什么都不做；删除成功后记录登出日志。主动登出为 LOGOUT_SELF，
+   * 管理端删除令牌为 LOGOUT_DELETE。
+   */
+  async logout(
+    scope: TenantScope,
+    client: ClientInfo,
+    accessToken: string,
+    logType: number = LoginLogType.LOGOUT_SELF,
+  ): Promise<void> {
     const removed = await this.tokens.removeAccessToken(scope, accessToken, client.operator);
     if (removed === null) {
       return;
@@ -192,7 +202,7 @@ export class AuthService {
       removed.userId,
       removed.userType,
       username,
-      LoginLogType.LOGOUT_SELF,
+      logType,
       LoginResult.SUCCESS,
     );
   }

@@ -18,6 +18,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import { transaction } from '../../framework/db/database.js';
+import type { PageResult } from '../../framework/db/where.js';
 import { exception, exception0, SystemError } from '../../framework/exception/service-exception.js';
 import { getLogger } from '../../framework/log/logger.js';
 import { REDIS_CLIENT, type RedisClient } from '../../framework/redis/redis.js';
@@ -29,7 +30,7 @@ import { CommonStatus } from '../enums.js';
 import { ErrorCodes } from '../error-code.js';
 import { UserService } from '../user/user.service.js';
 import { OAuth2ClientService } from './oauth2-client.service.js';
-import { GLOBAL_LOOKUP, OAuth2TokenRepository } from './oauth2-token.repository.js';
+import { type AccessTokenPageQuery, type AccessTokenPageRow, GLOBAL_LOOKUP, OAuth2TokenRepository } from './oauth2-token.repository.js';
 
 const logger = getLogger('oauth2-token');
 
@@ -263,6 +264,11 @@ export class OAuth2TokenService {
       }
     }
     return removed;
+  }
+
+  /** OAuth2TokenServiceImpl#getAccessTokenPage：请求租户内未过期的访问令牌。 */
+  getAccessTokenPage(scope: TenantScope, req: AccessTokenPageQuery): Promise<PageResult<AccessTokenPageRow>> {
+    return this.repository.selectAccessTokenPage(this.dataSource.manager, scope, req);
   }
 
   /**

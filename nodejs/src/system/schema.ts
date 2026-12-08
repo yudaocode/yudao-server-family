@@ -3,6 +3,7 @@
  */
 import type { SchemaRequirements } from '../framework/db/schema-check.js';
 import { ACCESS_TOKEN_COLUMNS, ADMIN_USER_COLUMNS, MENU_COLUMNS, REFRESH_TOKEN_COLUMNS, Tables } from './entity/tables.js';
+import { OAUTH2_CLIENT_COLUMNS } from './oauth2/oauth2-client.repository.js';
 
 const AUDIT = ['creator', 'create_time', 'updater', 'update_time', 'deleted'];
 
@@ -72,13 +73,7 @@ export const SYSTEM_SCHEMA: SchemaRequirements = {
     'tenant_id',
     ...AUDIT,
   ],
-  [Tables.OAUTH2_CLIENT]: [
-    'client_id',
-    'status',
-    'access_token_validity_seconds',
-    'refresh_token_validity_seconds',
-    'deleted',
-  ],
+  [Tables.OAUTH2_CLIENT]: [...OAUTH2_CLIENT_COLUMNS, ...AUDIT],
   [Tables.OAUTH2_ACCESS_TOKEN]: [...ACCESS_TOKEN_COLUMNS, ...AUDIT],
   [Tables.OAUTH2_REFRESH_TOKEN]: [...REFRESH_TOKEN_COLUMNS, ...AUDIT],
   [Tables.OAUTH2_CODE]: ['id', 'user_id', 'user_type', 'tenant_id', 'deleted'],

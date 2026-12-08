@@ -28,7 +28,10 @@ import { NotifyTemplateController } from './notify/notify-template.controller.js
 import { NotifyTemplateRepository } from './notify/notify-template.repository.js';
 import { SystemJobHandlers } from './job/system-job.handlers.js';
 import { NotifyTemplateService } from './notify/notify-template.service.js';
+import { OAuth2ClientController } from './oauth2/oauth2-client.controller.js';
+import { OAuth2ClientRepository } from './oauth2/oauth2-client.repository.js';
 import { OAuth2ClientService } from './oauth2/oauth2-client.service.js';
+import { OAuth2TokenController } from './oauth2/oauth2-token.controller.js';
 import { OAuth2TokenRepository } from './oauth2/oauth2-token.repository.js';
 import { OAuth2TokenService } from './oauth2/oauth2-token.service.js';
 import { MenuController } from './permission/menu.controller.js';
@@ -69,6 +72,8 @@ import { UserService } from './user/user.service.js';
     NoticeController,
     NotifyMessageController,
     NotifyTemplateController,
+    OAuth2ClientController,
+    OAuth2TokenController,
     OperateLogController,
     PermissionController,
     PostController,
@@ -96,6 +101,7 @@ import { UserService } from './user/user.service.js';
     NotifySendService,
     NotifyTemplateRepository,
     NotifyTemplateService,
+    OAuth2ClientRepository,
     OAuth2ClientService,
     OAuth2TokenRepository,
     OAuth2TokenService,

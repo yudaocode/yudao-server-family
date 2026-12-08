@@ -15,11 +15,15 @@ import {
   markDeleted,
   notDeleted,
   sqlValue,
+  toBigInt,
+  toInt,
   updateAudit,
 } from '../../framework/db/columns.js';
+import { eqIfPresent, likeIfPresent, type PageResult, param, selectPage } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { UserType } from '../../framework/security/login-user.js';
 import { applyTenant, TenantScope } from '../../framework/tenant/tenant-scope.js';
+import type { PageParam } from '../../framework/web/request-params.js';
 import {
   ACCESS_TOKEN_COLUMNS,
   type OAuth2AccessToken,
@@ -36,6 +40,28 @@ export const GLOBAL_LOOKUP = TenantScope.ignore(
 );
 
 type Row = Record<string, unknown>;
+
+/** OAuth2AccessTokenPageReqVO。 */
+export interface AccessTokenPageQuery {
+  page: PageParam;
+  userId: bigint | null;
+  userType: number | null;
+  clientId: string | null;
+}
+
+/** 分页列出的访问令牌（OAuth2AccessTokenRespVO 用到的列）。 */
+export interface AccessTokenPageRow {
+  id: bigint;
+  accessToken: string;
+  refreshToken: string;
+  userId: bigint;
+  userType: number;
+  clientId: string;
+  createTime: Date;
+  expiresTime: Date;
+}
+
+const ACCESS_TOKEN_PAGE_COLUMNS = ['id', 'access_token', 'refresh_token', 'user_id', 'user_type', 'client_id', 'create_time', 'expires_time'];
 
 @Injectable()
 export class OAuth2TokenRepository {
@@ -94,6 +120,37 @@ export class OAuth2TokenRepository {
       .setLock('pessimistic_write')
       .getRawMany<Row>();
     return rows.map((row) => toAccessToken(row, this.clock));
+  }
+
+  /** OAuth2AccessTokenMapper#selectPage：user_id、user_type 相等，client_id 模糊，只列未过期的（expires_time > now），按 id 倒序。 */
+  selectAccessTokenPage(
+    manager: EntityManager,
+    scope: TenantScope,
+    req: AccessTokenPageQuery,
+  ): Promise<PageResult<AccessTokenPageRow>> {
+    const now = this.clock.format(new Date());
+    return selectPage(
+      () => {
+        const query = eqIfPresent(this.accessQuery(manager, scope), 'a.user_id', req.userId);
+        eqIfPresent(query, 'a.user_type', req.userType);
+        likeIfPresent(query, 'a.client_id', req.clientId);
+        const name = param();
+        return query.andWhere(`a.expires_time > :${name}`, { [name]: now });
+      },
+      selectColumns('a', ACCESS_TOKEN_PAGE_COLUMNS),
+      [['a.id', 'DESC']],
+      req.page,
+      (row) => ({
+        id: toBigInt(row.id),
+        accessToken: String(row.access_token),
+        refreshToken: String(row.refresh_token),
+        userId: toBigInt(row.user_id),
+        userType: toInt(row.user_type),
+        clientId: String(row.client_id),
+        createTime: this.clock.parse(String(row.create_time)),
+        expiresTime: this.clock.parse(String(row.expires_time)),
+      }),
+    );
   }
 
   /** 令牌行是否仍在（未删除）。 */
