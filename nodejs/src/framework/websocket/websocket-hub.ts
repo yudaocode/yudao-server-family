@@ -15,11 +15,11 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { type RawData, type WebSocket, WebSocketServer } from 'ws';
 
 import { getLogger } from '../log/logger.js';
+import { type ConnectionCredential, connectionUserOf, isValidClientId, recheckCredential } from '../security/connection-user.js';
 import { coerceField, decodeJsonBytes, requireObject } from '../web/json-decode.js';
 import { obtainRequestAuthorization } from '../web/http-middleware.js';
 import { parameter } from '../web/params.js';
 import { requestState } from '../web/request-state.js';
-import { isValidClientId, type PushCredential, pushUserOf, recheckCredential } from './push-common.js';
 import { WebSocketSession, type WebSocketSessionManager } from './websocket-session.js';
 
 const logger = getLogger('websocket');
@@ -163,7 +163,7 @@ export class WebSocketHub {
       return;
     }
     const clientId = parameter(request, CLIENT_ID_PARAMETER);
-    const credential: PushCredential = { token: obtainRequestAuthorization(request), backend: state.backend };
+    const credential: ConnectionCredential = { token: obtainRequestAuthorization(request), backend: state.backend };
     this.extraHeaders.set(request, headerLines(response));
     context.upgraded = true;
     response.detachSocket(context.socket as Socket);
@@ -171,7 +171,7 @@ export class WebSocketHub {
       this.open(socket, new WebSocketSession(
         (this.nextId++).toString(16),
         socket,
-        pushUserOf(user),
+        connectionUserOf(user),
         credential,
         isValidClientId(clientId) ? clientId : null,
       ));

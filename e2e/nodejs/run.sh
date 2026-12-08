@@ -29,6 +29,8 @@ usage() {
                           不能含换行。例如 --server-env YUDAO_CAPTCHA_ENABLE=false 时用例按关闭验证码断言
   --log-level LEVEL       服务日志级别 debug/info/warn/error（不区分大小写），默认 info；
                           服务的「开始监听」一行固定输出，任何级别都能发现随机端口
+  --pattern GLOB          只跑匹配的用例文件（unittest discover 的 -p），默认 test_*.py；不是默认值时跳过
+                          「主实例记过 SyntaxError 系统异常」这项只有全量用例才能满足的后置检查
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
   -h, --help              显示本说明
 
@@ -50,6 +52,7 @@ REDIS_IMAGE="redis:7-alpine"
 SERVER_ENV=()
 SERVER_LOG_LEVEL="info"
 KEEP_LOGS=0
+TEST_PATTERN="test_*.py"
 DB_TIMEOUT_SECONDS=180
 SERVER_TIMEOUT_SECONDS=120
 
@@ -79,6 +82,10 @@ while [[ $# -gt 0 ]]; do
         debug|info|warn|error) ;;
         *) echo "--log-level 只能是 debug、info、warn、error：$2" >&2; exit 2 ;;
       esac
+      shift 2 ;;
+    --pattern)
+      TEST_PATTERN="${2:?--pattern 需要参数}"
+      [[ "$TEST_PATTERN" == test_*.py ]] || { echo "--pattern 须形如 test_*.py：$TEST_PATTERN" >&2; exit 2; }
       shift 2 ;;
     --keep-logs) KEEP_LOGS=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -376,21 +383,35 @@ set +e
     E2E_LOG_PROBE="$LOG_PROBE" \
     E2E_SERVER_ENV="$SERVER_ENV_LINES" \
     E2E_SERVER_ENV_COUNT="${#SERVER_ENV[@]}" \
-    python3 -I -B -m unittest discover -s "$E2E_DIR" -p 'test_*.py' -v
+    python3 -I -B -m unittest discover -s "$E2E_DIR" -p "$TEST_PATTERN" -v
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
 TEST_STATUS=${PIPESTATUS[0]}
 set -e
 [[ $TEST_STATUS -eq 0 ]] || fail "用例未全部通过（见 $RUN_DIR/unittest.log）"
 
-# 日志脱敏：畸形请求体里的探针不进入任何实例的日志；主实例确实记过 SyntaxError 引起的系统异常（error 级别，任何日志级别都输出）
+# 权限码漏判：处理函数没有调用 authorize、tenantScope、dataScope 时兜底拦截器记一条 ERROR（任何日志级别都输出），
+# 兜底只防结果泄露、不防写入，出现即失败
+for server_log in "$RUN_DIR"/server-*.log; do
+  if grep -F '处理函数没有判定权限码' "$server_log" >/dev/null; then
+    fail "权限码漏判：$server_log 有「处理函数没有判定权限码」记录"
+  fi
+done
+log "权限码判定齐全（三个实例的日志里没有「处理函数没有判定权限码」）"
+
+# 日志脱敏：畸形请求体里的探针不进入任何实例的日志；全量运行时主实例确实记过 SyntaxError 引起的系统异常
+# （error 级别，任何日志级别都输出）
 for server_log in "$RUN_DIR"/server-*.log; do
   if grep -F "$LOG_PROBE" "$server_log" >/dev/null; then
     fail "日志脱敏未生效：$server_log 出现了请求体探针"
   fi
 done
-grep -F '"msg":"系统异常"' "$RUN_DIR/server-block-puzzle.log" | grep -F '"type":"SyntaxError"' >/dev/null \
-  || fail "主实例日志里没有 SyntaxError 引起的系统异常记录，日志脱敏检查没有覆盖到解析失败路径"
-log "日志脱敏已生效（三个实例的日志里没有请求体探针，解析失败按系统异常记录）"
+if [[ "$TEST_PATTERN" == "test_*.py" ]]; then
+  grep -F '"msg":"系统异常"' "$RUN_DIR/server-block-puzzle.log" | grep -F '"type":"SyntaxError"' >/dev/null \
+    || fail "主实例日志里没有 SyntaxError 引起的系统异常记录，日志脱敏检查没有覆盖到解析失败路径"
+  log "日志脱敏已生效（三个实例的日志里没有请求体探针，解析失败按系统异常记录）"
+else
+  log "日志里没有请求体探针（只跑 $TEST_PATTERN，跳过 SyntaxError 记录检查）"
+fi
 
 # 日志级别生效：除固定输出的「开始监听」一行外，三个实例的日志里没有低于所选级别的记录（pino 数值级别）
 case "$SERVER_LOG_LEVEL" in
@@ -407,14 +428,5 @@ if [[ -n "$BLOCKED_LEVELS" ]]; then
   done
   log "日志级别 $SERVER_LOG_LEVEL 已生效（三个实例的日志里没有更低级别的记录）"
 fi
-
-# 权限码漏判：处理函数没有调用 authorize、tenantScope、dataScope 时兜底拦截器记一条 ERROR（任何日志级别都输出），
-# 兜底只防结果泄露、不防写入，出现即失败
-for server_log in "$RUN_DIR"/server-*.log; do
-  if grep -F '处理函数没有判定权限码' "$server_log" >/dev/null; then
-    fail "权限码漏判：$server_log 有「处理函数没有判定权限码」记录"
-  fi
-done
-log "权限码判定齐全（三个实例的日志里没有「处理函数没有判定权限码」）"
 SUCCEEDED=1
 log "全部用例通过（${DB_VERSION}，Redis ${REDIS_VERSION}）"

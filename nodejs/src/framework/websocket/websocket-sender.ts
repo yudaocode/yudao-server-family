@@ -2,9 +2,9 @@
  * WebSocket 消息发送（AbstractWebSocketMessageSender + LocalWebSocketMessageSender）：只投递本进程的会话。
  * 多实例广播（Redis、MQ 发送器）不实现，依赖里不放 MQ 的 SDK。
  */
+import { fastSimpleUuid } from '../lang/uuid.js';
 import { getLogger } from '../log/logger.js';
 import { toJacksonJson } from '../web/java-json-response.js';
-import { fastSimpleUuid } from './push-common.js';
 import type { WebSocketSession, WebSocketSessionManager } from './websocket-session.js';
 
 const logger = getLogger('websocket');

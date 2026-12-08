@@ -4,7 +4,7 @@
 import { WebSocket } from 'ws';
 
 import { getLogger } from '../log/logger.js';
-import type { PushCredential, PushUser } from './push-common.js';
+import type { ConnectionCredential, ConnectionUser } from '../security/connection-user.js';
 
 const logger = getLogger('websocket');
 
@@ -29,8 +29,8 @@ export class WebSocketSession {
     /** 会话编号：按 Tomcat 的方式从 0 递增、十六进制，只用于日志与按会话发送。 */
     readonly id: string,
     readonly socket: WebSocket,
-    readonly user: PushUser,
-    readonly credential: PushCredential,
+    readonly user: ConnectionUser,
+    readonly credential: ConnectionCredential,
     /** 合法的 clientId，没有或不合法时为 null。 */
     readonly clientId: string | null,
   ) {}

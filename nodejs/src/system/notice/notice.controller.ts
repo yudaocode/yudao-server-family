@@ -7,7 +7,8 @@ import { JsonBody } from '../../framework/web/request-body.js';
 import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
-import { SseSenderApi, WebSocketSenderApi } from '../../infra/api/push-sender.api.js';
+import { SseSenderApi } from '../../infra/api/sse-sender.api.js';
+import { WebSocketSenderApi } from '../../infra/api/websocket-sender.api.js';
 import { noticePushContent, noticeResp, type NoticeRespVO, NoticeSaveReqVO } from './notice.dto.js';
 import { NoticeService } from './notice.service.js';
 

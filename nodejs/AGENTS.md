@@ -63,7 +63,7 @@ nodejs/
 | `src/infra` | framework |
 | `src/framework` | 无 |
 
-- framework 计划中的目录有 web、security、tenant、datascope、db、redis、captcha、ip、operatelog、push、job，用到时再建。业务表、业务 DTO 和业务流程留在 system 或 infra。
+- framework 计划中的目录有 web、security、tenant、datascope、db、redis、captcha、ip、operatelog、websocket、sse、job，用到时再建（领域名照根规范第 5 节对齐 Java starter 的子包）。业务表、业务 DTO 和业务流程留在 system 或 infra。
 - framework 需要业务能力时（令牌校验、权限判定、租户校验、字典、操作日志和 API 日志的写入），在 framework 定义接口和注入令牌，由 system 或 infra 提供实现，`app.module.ts` 装配。
 - 单包。Node.js 运行时不拦循环引用，上表的方向用 ESLint 的路径限制规则守住，建仓时配好并纳入 lint 命令。规则守不住时再提出拆 pnpm 工作区。
 - 不建 `migrations/`，不预先建空文件或空层。
@@ -130,7 +130,7 @@ nodejs/
 ## 9. 调度、推送、文件与日志
 
 - **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条，Node.js 用 croner 计算下一次触发时间。Quartz 的星期编号用 croner 的对应选项处理，以 Java 生成的样本实测为准。处理器里的同步重计算会卡住事件循环上的时钟和续租，这类处理器放到 `worker_threads`。不用 `@nestjs/schedule` 的代码内定义任务，也不用 BullMQ。默认本地模式只在一个进程里调度。
-- **推送**（`framework/push`，装配在 `infra/push/push.module.ts`）：进程内 Hub 同时承载 WebSocket 和 SSE，只有 local 发送者，依赖里不放 MQ 的 SDK，多进程部署时 Hub 不成立。
+- **推送**（`framework/websocket`、`framework/sse`，对应 Java 的 `framework.websocket`、`framework.sse`；装配在 `infra/websocket/websocket.module.ts`、`infra/sse/sse.module.ts`；发送入口 `infra/api/websocket-sender.api.ts`、`sse-sender.api.ts`；两者共用的连接用户与凭据复核在 `framework/security/connection-user.ts`）：进程内的会话管理，只有 local 发送者，依赖里不放 MQ 的 SDK，多进程部署时不成立。
   - WebSocket 路径 `/infra/ws`，用 `ws` 实现原生协议和 `{type, content}` JSON 消息，不用 socket.io。`http.Server#shouldUpgradeCallback` 只把路径恰为 `/infra/ws` 的升级请求交给 `upgrade` 事件，事件里为它建普通响应对象、交给 Express 走完同一条中间件链（CORS、认证，令牌取 `Authorization` 头或 `token` 参数），由 `WebSocketHub.middleware()` 按 Java 握手拦截器与 Spring 6.2.19 `AbstractHandshakeHandler` 的顺序判定，失败时用该响应对象写出，成功时交给 `ws` 升级。
   - SSE 照 Java `yudao.sse.enable`（`YUDAO_SSE_ENABLE`，默认 false）：开启时登记 `/infra/sse/connect`、`/infra/sse/close`，直接写响应流（不用 `@Sse()`）；关闭时这两条路由不登记（404），`get-config` 与 `send-demo` 照常登记。心跳、僵尸连接、`retry`、close 事件照 Java `SseHeartbeatScheduler`、`SseEmitterSessionManager`。
   - 发送一律带租户（`WebSocketSenderApi`、`SseSenderApi`，忽略租户的上下文调用按系统异常），按租户过滤、登出或禁用后断开、慢连接有界，照 Rust 第 9 节；与 Java 的差异见第 13 节「WebSocket 与 SSE」。公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。
@@ -245,7 +245,7 @@ API 访问日志与错误日志已实现的差异（`framework/apilog`、`framew
 - 模板的单删、批删同「主键逻辑删除」条目填充 `updater` 与 `update_time`；批删不校验存在，空集合与 null 成员什么都不删。
 - 请求体里的未配对代理项（`\ud800`）写进 `template_params` 时为 `?`（同 API 日志的既有约定），与 Java 经 JDBC 写入 MySQL 的结果未单独对照。
 
-WebSocket 与 SSE（`framework/push`）：握手、消息、帧格式、连接索引、心跳与 `send-demo` 照 Go 第 9 节「推送」（已对照 Spring 6.2.19、Tomcat 10.1.55），下面只写 Node 的不同之处。
+WebSocket 与 SSE（`framework/websocket`、`framework/sse`）：握手、消息、帧格式、连接索引、心跳与 `send-demo` 照 Go 第 9 节「推送」（已对照 Spring 6.2.19、Tomcat 10.1.55），下面只写 Node 的不同之处。
 
 - 凭据复核（Java 没有，照 Rust）：按 `YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL`（默认 25 秒）复核每个 WebSocket 会话握手时的令牌，按 SSE 心跳间隔复核每个 SSE 连接。令牌已删除、过期（登出、禁用、删除用户都会删令牌）或属于别的用户时，WebSocket 先移出索引再以 4401 `TOKEN_INVALID` 关闭，SSE 发 `close` TOKEN_INVALID 后结束；数据库或 Redis 故障只记警告、保留连接。Java 的 WebSocket 只在握手时校验；Java 的 SSE 只在心跳时比较握手时记下的过期时间（Node 同样保留这一步）。
 - WebSocket 握手：Spring 顺序的校验之后，`ws` 还要求 `Sec-WebSocket-Key` 是 16 字节的 Base64（`^[+/0-9A-Za-z]{22}==$`），`Sec-WebSocket-Protocol`、`Sec-WebSocket-Extensions` 能解析，不满足时直接在套接字上写 400（`Content-Type: text/html`，正文为原因）；Tomcat 不校验 Key 的格式，照常升级。CORS 等中间件写在响应对象上的头随 101 响应带出。

@@ -7,8 +7,9 @@
  */
 import type { Response } from 'express';
 
+import { fastSimpleUuid } from '../lang/uuid.js';
 import { getLogger } from '../log/logger.js';
-import { fastSimpleUuid, type PushCredential, type PushUser } from './push-common.js';
+import type { ConnectionCredential, ConnectionUser } from '../security/connection-user.js';
 import { encodeClose, type SseCloseReason, SseCloseReason as Reasons } from './sse-encoder.js';
 
 const logger = getLogger('sse');
@@ -35,10 +36,10 @@ export class SseConnection {
 
   constructor(
     readonly response: Response,
-    readonly user: PushUser,
+    readonly user: ConnectionUser,
     /** 合法的 clientId；没有时为 null（空串按没有）。 */
     readonly clientId: string | null,
-    readonly credential: PushCredential,
+    readonly credential: ConnectionCredential,
     private readonly sendTimeoutMs: number,
   ) {
     response.on('drain', () => {

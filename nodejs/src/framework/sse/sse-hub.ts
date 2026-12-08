@@ -5,13 +5,14 @@
 import type { Request, Response } from 'express';
 
 import { exception, GlobalErrorCodes } from '../exception/service-exception.js';
+import { fastSimpleUuid } from '../lang/uuid.js';
 import { getLogger } from '../log/logger.js';
+import { connectionUserOf, isValidClientId, recheckCredential } from '../security/connection-user.js';
 import type { LoginUser } from '../security/login-user.js';
 import { obtainRequestAuthorization } from '../web/http-middleware.js';
 import { toJacksonJson } from '../web/java-json-response.js';
 import { optionalStringParam } from '../web/params.js';
 import { requestState } from '../web/request-state.js';
-import { fastSimpleUuid, isValidClientId, pushUserOf, recheckCredential } from './push-common.js';
 import {
   encodeConnected,
   encodeHeartbeat,
@@ -79,7 +80,7 @@ export class SseHub {
     }
     const connection = new SseConnection(
       response,
-      pushUserOf(user),
+      connectionUserOf(user),
       clientIdParam === '' ? null : clientIdParam,
       { token: obtainRequestAuthorization(request), backend: state.backend },
       this.options.sendTimeoutMs,

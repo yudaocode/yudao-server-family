@@ -1,6 +1,6 @@
 """Infra WebSocket 与通知公告推送的 HTTP/WebSocket E2E：/infra/ws 的握手、ping/pong、演示消息的单发与群发、
 clientId 替换、二进制消息、非法 UTF-8 与超长文本的关闭、登出后的凭据复核，以及 /system/notice/push 经 WebSocket
-推送给本租户的管理员。用例移植自 e2e/go/test_infra_websocket.py，断言以 nodejs/src/framework/push 为准。
+推送给本租户的管理员。用例移植自 e2e/go/test_infra_websocket.py，断言以 nodejs/src/framework/websocket 为准。
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8，Spring 6.2.19 / Tomcat 10.1.55）：
 - WebSocketAuthorizeRequestsCustomizer（/infra/ws 按路径放行、不限方法）、LoginUserHandshakeInterceptor（没有登录用户时

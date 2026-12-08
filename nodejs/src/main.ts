@@ -18,14 +18,15 @@ import { createDataSource } from './framework/db/database.js';
 import { findMissingSchema } from './framework/db/schema-check.js';
 import { ZoneClock } from './framework/db/zone-clock.js';
 import { configureLogger, getLogger, logListening, NestPinoLogger } from './framework/log/logger.js';
-import type { WebSocketHub } from './framework/push/websocket-hub.js';
 import { RedisCaptchaStore } from './framework/redis/captcha-store.js';
 import { connectRedis } from './framework/redis/redis.js';
+import type { SseHub } from './framework/sse/sse-hub.js';
 import { apiLogMiddleware } from './framework/web/api-log.js';
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from './framework/web/http-middleware.js';
-import { PUSH_SENDERS, type PushSenders } from './infra/api/push-sender.api.js';
-import { WEBSOCKET_HUB } from './infra/push/push.module.js';
+import type { WebSocketHub } from './framework/websocket/websocket-hub.js';
+import { SSE_HUB } from './infra/api/sse-sender.api.js';
 import { INFRA_SCHEMA } from './infra/schema.js';
+import { WEBSOCKET_HUB } from './infra/websocket/websocket.module.js';
 import { SYSTEM_SCHEMA } from './system/schema.js';
 import { SystemSecurityBackend } from './system/security/system-security.backend.js';
 
@@ -61,7 +62,8 @@ async function bootstrap(): Promise<void> {
       clock: new ZoneClock(config.timeZone),
       captcha: engine,
       captchaEnable: config.captchaEnable,
-      push: { websocket: config.websocket, sse: config.sse },
+      websocket: config.websocket,
+      sse: config.sse,
     }),
     new ExpressAdapter(server),
     { bodyParser: false, logger: new NestPinoLogger() },
@@ -76,7 +78,7 @@ async function bootstrap(): Promise<void> {
     app.use(webSocketHub.middleware());
     webSocketHub.attach(app.getHttpServer() as Server, server);
   }
-  app.get<PushSenders>(PUSH_SENDERS).sse?.start();
+  app.get<SseHub | null>(SSE_HUB)?.start();
   app.enableShutdownHooks();
 
   await app.listen(config.port, config.host);

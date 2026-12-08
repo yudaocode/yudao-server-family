@@ -1,5 +1,5 @@
 """Infra SSE 的 HTTP E2E：/infra/sse/connect、/infra/sse/close 的长连接与关闭，/admin-api/infra/sse/get-config、
-send-demo，以及 /system/notice/push 经 SSE 推送。用例移植自 e2e/go/test_infra_sse.py，断言以 nodejs/src/framework/push
+send-demo，以及 /system/notice/push 经 SSE 推送。用例移植自 e2e/go/test_infra_sse.py，断言以 nodejs/src/framework/sse
 与 nodejs/src/infra/sse 为准。
 
 服务按 Java 默认不开 SSE（YUDAO_SSE_ENABLE=false），这时只跑「关闭」一组；用 run.sh --server-env YUDAO_SSE_ENABLE=true

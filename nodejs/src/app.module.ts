@@ -12,7 +12,8 @@ import { REDIS_CLIENT, type RedisClient } from './framework/redis/redis.js';
 import { GlobalExceptionFilter, WireInterceptor } from './framework/web/exception-filter.js';
 import { PendingPermissionInterceptor, SecurityGuard } from './framework/web/security-guard.js';
 import { InfraModule } from './infra/infra.module.js';
-import { type PushConfig, PushModule } from './infra/push/push.module.js';
+import { SseModule, type SseModuleConfig } from './infra/sse/sse.module.js';
+import { WebSocketModule, type WebSocketModuleConfig } from './infra/websocket/websocket.module.js';
 import { CAPTCHA_ENABLE } from './system/auth/auth.service.js';
 import { SystemModule } from './system/system.module.js';
 
@@ -23,7 +24,8 @@ export interface AppResources {
   readonly captcha: CaptchaEngine;
   readonly captchaEnable: boolean;
   /** WebSocket 与 SSE 的开关和参数。 */
-  readonly push: PushConfig;
+  readonly websocket: WebSocketModuleConfig;
+  readonly sse: SseModuleConfig;
 }
 
 @Global()
@@ -46,7 +48,13 @@ export class AppModule {
   static forRoot(resources: AppResources): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forRoot(resources), PushModule.forRoot(resources.push), InfraModule, SystemModule],
+      imports: [
+        CoreModule.forRoot(resources),
+        WebSocketModule.forRoot(resources.websocket),
+        SseModule.forRoot(resources.sse),
+        InfraModule,
+        SystemModule,
+      ],
       providers: [
         { provide: APP_GUARD, useClass: SecurityGuard },
         { provide: APP_FILTER, useClass: GlobalExceptionFilter },

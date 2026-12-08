@@ -1,9 +1,9 @@
 /**
  * WebSocket 示例：单发与群发消息（DemoWebSocketMessageListener）。
  */
-import type { WebSocketListener } from '../../framework/push/websocket-hub.js';
-import type { WebSocketMessageSender } from '../../framework/push/websocket-sender.js';
-import type { WebSocketSession } from '../../framework/push/websocket-session.js';
+import type { WebSocketListener } from '../../framework/websocket/websocket-hub.js';
+import type { WebSocketMessageSender } from '../../framework/websocket/websocket-sender.js';
+import type { WebSocketSession } from '../../framework/websocket/websocket-session.js';
 import { UserType } from '../../framework/security/login-user.js';
 import { coerceField, decodeJsonBytes, requireObject } from '../../framework/web/json-decode.js';
 

@@ -2,14 +2,16 @@ import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
 import { exception0, GlobalErrorCodes } from '../../framework/exception/service-exception.js';
-import { SSE_PATH, type SseHub } from '../../framework/push/sse-hub.js';
+import { SSE_PATH, type SseHub } from '../../framework/sse/sse-hub.js';
 import { UserType } from '../../framework/security/login-user.js';
 import { Field, length, notEmpty } from '../../framework/web/dto.js';
 import { JsonBody } from '../../framework/web/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
-import { PUSH_SENDERS, type PushSenders } from '../api/push-sender.api.js';
+import type { WebSocketMessageSender } from '../../framework/websocket/websocket-sender.js';
+import { SSE_HUB } from '../api/sse-sender.api.js';
+import { WEBSOCKET_SENDER } from '../api/websocket-sender.api.js';
 
 /** 演示消息的类型（SseController.DEMO_MESSAGE_TYPE）。 */
 const DEMO_MESSAGE_TYPE = 'demo-sse-test';
@@ -35,18 +37,21 @@ export interface SseConfigRespVO {
 /** infra 的 SseController：管理后台 - SSE 配置与演示（/admin-api/infra/sse/*），不论 SSE 是否开启都登记。 */
 @Controller()
 export class SseController {
-  constructor(@Inject(PUSH_SENDERS) private readonly senders: PushSenders) {}
+  constructor(
+    @Inject(SSE_HUB) private readonly hub: SseHub | null,
+    @Inject(WEBSOCKET_SENDER) private readonly webSocketSender: WebSocketMessageSender | null,
+  ) {}
 
   /** 只要求登录（没有 @PreAuthorize）；SSE 关闭时路径与间隔为 null。 */
   @Route('GET', '/infra/sse/get-config', AUTHENTICATED)
   getSseConfig(): CommonResult<SseConfigRespVO> {
-    const hub = this.senders.sse;
+    const hub = this.hub;
     return success({
       sseEnabled: hub !== null,
       ssePath: hub === null ? null : SSE_PATH,
       sseHeartbeatInterval: hub === null ? null : hub.options.heartbeatIntervalMs,
       sseRetryInterval: hub === null ? null : hub.options.retryIntervalMs,
-      websocketEnabled: this.senders.webSocket !== null,
+      websocketEnabled: this.webSocketSender !== null,
     });
   }
 
@@ -54,7 +59,7 @@ export class SseController {
   @Route('POST', '/infra/sse/send-demo', requirePermission('infra:sse:send'))
   async sendDemoMessage(@Ctx() ctx: WebContext, @JsonBody(SseDemoSendReqVO) req: SseDemoSendReqVO): Promise<CommonResult<string>> {
     const ts = await ctx.tenantScope();
-    const hub = this.senders.sse;
+    const hub = this.hub;
     if (hub === null) {
       throw exception0(GlobalErrorCodes.NOT_IMPLEMENTED.code, 'SSE 未开启，请配置 yudao.sse.enable=true');
     }
@@ -70,10 +75,10 @@ export class SseController {
  */
 @Controller()
 export class SseConnectController {
-  constructor(@Inject(PUSH_SENDERS) private readonly senders: PushSenders) {}
+  constructor(@Inject(SSE_HUB) private readonly sseHub: SseHub | null) {}
 
   private get hub(): SseHub {
-    const hub = this.senders.sse;
+    const hub = this.sseHub;
     if (hub === null) {
       throw new Error('SSE 未开启时不应登记连接接口');
     }
