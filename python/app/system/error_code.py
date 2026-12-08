@@ -8,6 +8,7 @@ from app.framework.exception import ErrorCode
 AUTH_LOGIN_BAD_CREDENTIALS = ErrorCode(1_002_000_000, "登录失败，账号密码不正确")
 AUTH_LOGIN_USER_DISABLED = ErrorCode(1_002_000_001, "登录失败，账号被禁用")
 AUTH_LOGIN_CAPTCHA_CODE_ERROR = ErrorCode(1_002_000_004, "验证码不正确，原因：{}")
+AUTH_THIRD_LOGIN_NOT_BIND = ErrorCode(1_002_000_005, "未绑定账号，需要进行绑定")
 
 # ========== 菜单模块 1-002-001-000 ==========
 MENU_NAME_DUPLICATE = ErrorCode(1_002_001_000, "已经存在该名字的菜单")
@@ -32,6 +33,7 @@ USER_MOBILE_EXISTS = ErrorCode(1_002_003_001, "手机号已经存在")
 USER_EMAIL_EXISTS = ErrorCode(1_002_003_002, "邮箱已经存在")
 USER_NOT_EXISTS = ErrorCode(1_002_003_003, "用户不存在")
 USER_PASSWORD_FAILED = ErrorCode(1_002_003_005, "用户密码校验失败")
+USER_IS_DISABLE = ErrorCode(1_002_003_006, "名字为【{}】的用户已被禁用")
 USER_COUNT_MAX = ErrorCode(1_002_003_008, "创建用户失败，原因：超过租户最大租户配额({})！")
 USER_ADMIN_NOT_ALLOW_DISABLE = ErrorCode(1_002_003_012, "超级管理员或租户管理员账号不能禁用")
 USER_ADMIN_NOT_ALLOW_DELETE = ErrorCode(1_002_003_013, "超级管理员或租户管理员账号不能删除")
@@ -86,6 +88,12 @@ OAUTH2_CLIENT_NOT_EXISTS = ErrorCode(1_002_020_000, "OAuth2 客户端不存在")
 OAUTH2_CLIENT_EXISTS = ErrorCode(1_002_020_001, "OAuth2 客户端编号已存在")
 OAUTH2_CLIENT_DISABLE = ErrorCode(1_002_020_002, "OAuth2 客户端已禁用")
 
+# ========== 社交用户 1-002-018-000 ==========
+SOCIAL_USER_AUTH_FAILURE = ErrorCode(1_002_018_000, "社交授权失败，原因是：{}")
+SOCIAL_USER_NOT_FOUND = ErrorCode(1_002_018_001, "社交授权失败，找不到对应的用户")
+SOCIAL_CLIENT_NOT_EXISTS = ErrorCode(1_002_018_210, "社交客户端不存在")
+SOCIAL_CLIENT_UNIQUE = ErrorCode(1_002_018_211, "社交客户端已存在配置")
+
 # ========== 站内信模版 1-002-026-000 ==========
 NOTIFY_TEMPLATE_NOT_EXISTS = ErrorCode(1_002_026_000, "站内信模版不存在")
 NOTIFY_TEMPLATE_CODE_DUPLICATE = ErrorCode(1_002_026_001, "已经存在编码为【{}】的站内信模板")
@@ -135,6 +143,7 @@ DICT_TYPE_COMMON_STATUS = "common_status"
 
 # LoginLogTypeEnum
 LOGIN_LOG_TYPE_USERNAME = 100
+LOGIN_LOG_TYPE_SOCIAL = 101
 LOGIN_LOG_TYPE_LOGOUT = 200
 LOGIN_LOG_TYPE_LOGOUT_DELETE = 202  # 强制退出（管理后台删除访问令牌）
 

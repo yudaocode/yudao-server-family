@@ -45,3 +45,34 @@ def test_invalid(override: dict[str, str], message: str) -> None:
         load_config({**BASE, **override})
     # 连接串错误只写固定格式说明，不回显密码
     assert "secret" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", ""), ("http://127.0.0.1:8080", "http://127.0.0.1:8080"), ("http://127.0.0.1:0080/", "http://127.0.0.1:80")],
+)
+def test_social_api_base_override(value: str, expected: str) -> None:
+    """测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE（同 Go）：只接受 http://127.0.0.1:端口。"""
+    assert load_config({**BASE, "YUDAO_SOCIAL_API_BASE_OVERRIDE": value}).social_api_base_override == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://127.0.0.1:8080",
+        "http://localhost:8080",
+        "http://10.0.0.1:8080",
+        "http://127.0.0.1",
+        "http://127.0.0.1:0",
+        "http://127.0.0.1:70000",
+        "http://127.0.0.1:8080/api",
+        "http://127.0.0.1:8080?x=1",
+        "http://127.0.0.1:8080#f",
+        "http://u:p@127.0.0.1:8080",
+        "http://127.0.0.1:abc",
+        "127.0.0.1:8080",
+    ],
+)
+def test_social_api_base_override_invalid(value: str) -> None:
+    with pytest.raises(ConfigError, match="YUDAO_SOCIAL_API_BASE_OVERRIDE 只能是"):
+        load_config({**BASE, "YUDAO_SOCIAL_API_BASE_OVERRIDE": value})

@@ -6,12 +6,14 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.text import has_text
-from app.framework.web.request import bind_json, client_ip, request_param, user_agent
+from app.framework.web.params import required_int
+from app.framework.web.request import Params, bind_json, client_ip, request_param, user_agent
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import AUTHENTICATED, PERMIT_ALL, login_user, obtain_token, tenant_scope
 from app.system.auth.schemas import AuthLoginReqVO
 from app.system.auth.service import AdminAuthService, Client
+from app.system.social.schemas import AuthSocialLoginReqVO
 
 
 def client_of(request: Request) -> Client:
@@ -43,6 +45,22 @@ def register(routes: RouteGroup, service: AdminAuthService) -> None:
         refresh = await request_param(request, "refreshToken")
         scope = await tenant_scope(request)
         return success(await service.refresh_token(scope, client_of(request), refresh))
+
+    @routes.route("GET", "/system/auth/social-auth-redirect", PERMIT_ALL, summary="社交授权的跳转")
+    async def social_auth_redirect(request: Request) -> Response:
+        """AuthController#socialLogin：type、redirectUri 都必填。"""
+        params = await Params.of(request)
+        social_type = required_int(params, "type")
+        redirect_uri = params.required_string("redirectUri")
+        scope = await tenant_scope(request)
+        return success(await service.social_authorize_url(scope, social_type, redirect_uri))
+
+    @routes.route("POST", "/system/auth/social-login", PERMIT_ALL, summary="社交快捷登录，使用 code 授权码")
+    async def social_login(request: Request) -> Response:
+        """AuthController#socialQuickLogin。"""
+        req = await bind_json(request, AuthSocialLoginReqVO)
+        scope = await tenant_scope(request)
+        return success(await service.social_login(scope, client_of(request), req))
 
     @routes.route("GET", "/system/auth/get-permission-info", AUTHENTICATED, summary="获取登录用户的权限信息")
     async def get_permission_info(request: Request) -> Response:

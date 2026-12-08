@@ -79,6 +79,9 @@ from app.system.permission.service import PermissionService
 from app.system.post import router as post_router
 from app.system.post.service import PostService
 from app.system.security_backend import SystemSecurityBackend
+from app.system.social import router as social_router
+from app.system.social.provider import RedisStateStore, SocialPlatform
+from app.system.social.service import SocialService
 from app.system.tenant import router as tenant_router
 from app.system.tenant.admin import TenantAdminService
 from app.system.tenant.service import TenantService
@@ -126,6 +129,14 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     login_logs = LoginLogService(database)
     captcha = CaptchaEngine(config.captcha_type, config.captcha_water_mark, redis_support.RedisCaptchaStore(redis))
     auth = AdminAuthService(users, tokens, login_logs, permissions, captcha, config.captcha_enable, database)
+    # 社交平台请求的 state 存 Redis；测试时可改发到本机的假平台（YUDAO_SOCIAL_API_BASE_OVERRIDE）
+    if config.social_api_base_override:
+        logger.warning(
+            "社交平台请求改发到测试地址（YUDAO_SOCIAL_API_BASE_OVERRIDE，仅供测试）",
+            extra={"addr": config.social_api_base_override},
+        )
+    socials = SocialService(database, redis, SocialPlatform(RedisStateStore(redis), config.social_api_base_override))
+    auth.set_social(socials)
     user_admin = UserAdminService(database, users, depts, posts, permissions, dicts, tokens, log_writer)
     tenant_admin = TenantAdminService(database, user_admin, roles, permissions, log_writer)
     api_logs = ApiLogService(database)
@@ -185,6 +196,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     auth_router.register(routes, auth)
     oauth2_client_router.register(routes, clients)
     oauth2_token_router.register(routes, tokens, auth)
+    social_router.register(routes, socials)
     captcha_router.register(routes, captcha)
     dept_router.register(routes, depts)
     post_router.register(routes, posts)

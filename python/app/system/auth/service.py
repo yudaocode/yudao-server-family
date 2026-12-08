@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.captcha.engine import CaptchaEngine
 from app.framework.db import Database
-from app.framework.exception import NOT_IMPLEMENTED, ServiceException, invalid_param
+from app.framework.exception import ServiceException, invalid_param
 from app.framework.security import USER_TYPE_ADMIN
 from app.framework.tenant import TenantScope
 from app.system.auth.schemas import AuthLoginReqVO, AuthLoginRespVO, AuthPermissionInfoRespVO, MenuVO, UserVO
@@ -23,7 +23,9 @@ from app.system.error_code import (
     AUTH_LOGIN_BAD_CREDENTIALS,
     AUTH_LOGIN_CAPTCHA_CODE_ERROR,
     AUTH_LOGIN_USER_DISABLED,
+    AUTH_THIRD_LOGIN_NOT_BIND,
     LOGIN_LOG_TYPE_LOGOUT,
+    LOGIN_LOG_TYPE_SOCIAL,
     LOGIN_LOG_TYPE_USERNAME,
     LOGIN_RESULT_BAD_CREDENTIALS,
     LOGIN_RESULT_CAPTCHA_CODE_ERROR,
@@ -33,10 +35,13 @@ from app.system.error_code import (
     MENU_TYPE_BUTTON,
     OAUTH2_CLIENT_ID_DEFAULT,
     STATUS_DISABLE,
+    USER_NOT_EXISTS,
 )
 from app.system.logger.login_log import LoginLogCreateReq, LoginLogService
 from app.system.oauth2.token_service import AccessToken, OAuth2TokenService
 from app.system.permission.service import PermissionService, enable_roles, filter_disable_menus
+from app.system.social.schemas import AuthSocialLoginReqVO
+from app.system.social.service import BindPurpose, SocialService
 from app.system.user.service import AdminUserService
 
 logger = logging.getLogger(__name__)
@@ -69,6 +74,7 @@ class AdminAuthService:
         self._permissions = permissions
         self._captcha = captcha
         self._captcha_enable = captcha_enable
+        self._social: SocialService | None = None
 
     async def _create_login_log(
         self,
@@ -103,9 +109,49 @@ class AdminAuthService:
         await self._validate_captcha(scope, client, req, username)
         user = await self._authenticate(scope, client, username, req.password or "")
         if req.social_type is not None:
-            # 登录时绑定社交用户：社交登录不在本阶段范围（python/AGENTS.md「与 Java 的差异」）
-            raise ServiceException.of(NOT_IMPLEMENTED)
+            # 密码通过后绑定社交用户；可取用同一 code、state 的社交登录留下的接续记录
+            # （python/AGENTS.md「社交登录的差异」）
+            assert req.social_code is not None and req.social_state is not None
+            await self._social_service().bind_social_user(
+                scope,
+                user["id"],
+                USER_TYPE_ADMIN,
+                req.social_type,
+                req.social_code,
+                req.social_state,
+                client.operator,
+                BindPurpose.LOGIN,
+            )
         return await self._create_token_after_login_success(scope, client, user, username, LOGIN_LOG_TYPE_USERNAME)
+
+    def set_social(self, social: SocialService) -> None:
+        """社交服务（社交登录、登录时绑定）。"""
+        self._social = social
+
+    def _social_service(self) -> SocialService:
+        if self._social is None:
+            raise RuntimeError("社交服务未配置")
+        return self._social
+
+    async def social_authorize_url(self, scope: TenantScope, social_type: int, redirect_uri: str) -> str:
+        """AdminAuthServiceImpl 经 SocialClientService#getAuthorizeUrl：管理员类型的社交客户端。"""
+        return await self._social_service().get_authorize_url(scope, social_type, USER_TYPE_ADMIN, redirect_uri)
+
+    async def social_login(self, scope: TenantScope, client: Client, req: AuthSocialLoginReqVO) -> AuthLoginRespVO:
+        """AdminAuthServiceImpl#socialLogin：授权码换取社交用户 → 绑定的管理员（没有绑定报 1_002_000_005）→ 用户存在
+        → 状态 → 记录登录日志（101，账号为用户名）并创建令牌。"""
+        assert req.type is not None and req.code is not None and req.state is not None
+        user_id = await self._social_service().get_social_user_by_code(
+            scope, USER_TYPE_ADMIN, req.type, req.code, req.state
+        )
+        if user_id is None:
+            raise ServiceException.of(AUTH_THIRD_LOGIN_NOT_BIND)
+        user = await self._users.get_user(scope, user_id)
+        if user is None:
+            raise ServiceException.of(USER_NOT_EXISTS)
+        return await self._create_token_after_login_success(
+            scope, client, user, user["username"], LOGIN_LOG_TYPE_SOCIAL
+        )
 
     async def _validate_captcha(self, scope: TenantScope, client: Client, req: AuthLoginReqVO, username: str) -> None:
         """开启验证码时先按 CodeEnableGroup 校验非空，再做二次校验；不通过时记 CAPTCHA_CODE_ERROR 日志。"""

@@ -7,6 +7,7 @@ from app.framework.web.request import Int32, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import InEnum, Length, NotEmpty, Pattern, assert_true
 from app.system.error_code import SOCIAL_TYPES
+from app.system.social.schemas import AUTH_CODE_TOO_LONG, AUTH_STATE_TOO_LONG, within_auth_param_len
 
 
 class AuthLoginReqVO(ReqModel):
@@ -32,6 +33,15 @@ class AuthLoginReqVO(ReqModel):
     @assert_true("授权 state 不能为空")
     def is_social_state(self) -> bool:
         return self.social_type is None or bool(self.social_state)
+
+    @assert_true(AUTH_CODE_TOO_LONG)
+    def is_social_code_within_limit(self) -> bool:
+        """授权码与 state 的长度（Python 与 Go、Rust 一样额外限制，见 python/AGENTS.md 第 13 节）。"""
+        return within_auth_param_len(self.social_code)
+
+    @assert_true(AUTH_STATE_TOO_LONG)
+    def is_social_state_within_limit(self) -> bool:
+        return within_auth_param_len(self.social_state)
 
 
 class AuthLoginRespVO(RespModel):

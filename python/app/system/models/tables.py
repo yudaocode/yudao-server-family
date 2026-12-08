@@ -343,6 +343,51 @@ notify_message = Table(
     Column("tenant_id", BigInteger),
 )
 
+social_client = Table(
+    "system_social_client",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("name", String(255)),
+    Column("social_type", SmallInteger),
+    Column("user_type", SmallInteger),
+    Column("client_id", String(255)),
+    Column("client_secret", String(255)),
+    Column("agent_id", String(255)),
+    Column("public_key", String(2048)),
+    Column("status", SmallInteger),
+    *_audit(),
+    Column("tenant_id", BigInteger),
+)
+
+social_user = Table(
+    "system_social_user",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("type", SmallInteger),
+    Column("openid", String(32)),
+    Column("token", String(256)),
+    Column("raw_token_info", String(1024)),
+    Column("nickname", String(32)),
+    Column("avatar", String(255)),
+    Column("raw_user_info", String(1024)),
+    Column("code", String(256)),
+    Column("state", String(256)),
+    *_audit(),
+    Column("tenant_id", BigInteger),
+)
+
+social_user_bind = Table(
+    "system_social_user_bind",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("user_id", BigInteger),
+    Column("user_type", SmallInteger),
+    Column("social_type", SmallInteger),
+    Column("social_user_id", BigInteger),
+    *_audit(),
+    Column("tenant_id", BigInteger),
+)
+
 ALL_TABLES = (
     tenant,
     users,
@@ -365,6 +410,9 @@ ALL_TABLES = (
     notice,
     notify_template,
     notify_message,
+    social_client,
+    social_user,
+    social_user_bind,
 )
 
 

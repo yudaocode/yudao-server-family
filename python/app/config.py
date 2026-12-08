@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.framework.captcha.engine import CaptchaType
@@ -41,6 +42,8 @@ class Config:
     sse: SseConfig = field(default_factory=SseConfig)
     # mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认同 Java）：加密字段的 AES 密钥，启动时检查长度
     encryptor: Encryptor = field(default_factory=lambda: Encryptor(DEFAULT_ENCRYPTOR_PASSWORD))
+    # 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE：社交平台的服务端请求改发到这个本机地址；默认空
+    social_api_base_override: str = ""
 
     def __repr__(self) -> str:
         # 连接串可能含密码，不进日志与异常信息
@@ -107,6 +110,32 @@ def _encryptor(env: Mapping[str, str]) -> Encryptor:
         raise ConfigError(f"YUDAO_ENCRYPTOR_PASSWORD 不正确：{error}") from None
 
 
+def _social_api_base_override(env: Mapping[str, str]) -> str:
+    """测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE（同 Go）：只接受 http://127.0.0.1:端口（不带路径、查询串与账号），
+    社交平台请求里带着社交客户端的密钥与授权码，不能借此转发到其它主机。"""
+    text = env.get("YUDAO_SOCIAL_API_BASE_OVERRIDE", "")
+    if not text:
+        return ""
+    invalid = ConfigError("YUDAO_SOCIAL_API_BASE_OVERRIDE 只能是 http://127.0.0.1:端口（仅供测试）")
+    try:
+        parsed = urlsplit(text)
+        port = parsed.port
+    except ValueError:
+        raise invalid from None
+    if (
+        parsed.scheme != "http"
+        or parsed.hostname != "127.0.0.1"
+        or parsed.username is not None
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+        or port is None
+        or not 1 <= port <= 65535
+    ):
+        raise invalid
+    return f"http://127.0.0.1:{port}"
+
+
 def load_config(env: Mapping[str, str]) -> Config:
     addr = env.get("YUDAO_SERVER_ADDR") or "127.0.0.1:48080"
     host, sep, port_text = addr.rpartition(":")
@@ -152,4 +181,5 @@ def load_config(env: Mapping[str, str]) -> Config:
         access_log_enable=_bool(env, "YUDAO_ACCESS_LOG_ENABLE", True),
         sse=_sse_config(env),
         encryptor=_encryptor(env),
+        social_api_base_override=_social_api_base_override(env),
     )
