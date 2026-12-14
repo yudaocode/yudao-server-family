@@ -13,6 +13,9 @@ SecurityBackend 与真实登录的管理员令牌），两个时区下经 HTTP �
   默认 b'0'，PostgreSQL int2 默认 0）；删除写 deleted = 1，查询带 deleted = 0
 - LocalDate 字段的响应按 JavaTimeModule LocalDateSerializer 输出 [年,月,日]（固定 Java Spring MVC 在上海与 UTC 实跑
   `{"birthDate":[2000,1,2]}`，YudaoJacksonAutoConfiguration 只把 LocalDateTime 改成毫秒时间戳）；LocalDateTime 为毫秒时间戳
+- 新增请求里的编号：serviceImpl.vm 单表的 create 为 BeanUtils.toBean + mapper.insert、没有事务，DO 的 @TableId 在 MySQL
+  适配为 AUTO（正数照写；负数照写后 Connector/J 回填生成键越界、按系统异常且行保留，同部门等手写创建的实跑），PostgreSQL
+  为 INPUT + @KeySequence（取序列值覆盖请求编号）
 - LocalDate 请求按 LocalDateDeserializer：[2000,1,2] 与 "2000-01-02" 都绑定为 2000-01-02、null 为 null（固定 Java Spring MVC
   在上海与 UTC 实跑）；空数组为 null，[2000,2,30] 为 JsonMappingException、按系统异常（Jackson 源码与 Java 探针）
 """
@@ -45,6 +48,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -266,6 +270,67 @@ func TestGeneratedHTTP(t *testing.T) {
 	}
 }
 
+// TestGeneratedExplicitID 新增请求里的编号（Java BeanUtils.toBean 带进 DO、mapper.insert、没有事务；@TableId 在 MySQL
+// 适配为 AUTO，PostgreSQL 为 INPUT + @KeySequence）：MySQL 正数照写，负数照写后按系统异常、行保留（Connector/J 回填生成键
+// 越界），同一负数再建为主键冲突；PostgreSQL 一律取序列值，请求里的编号不生效。
+func TestGeneratedExplicitID(t *testing.T) {
+	ctx := context.Background()
+	ts := tenant.Of(1)
+	operator := int64(1)
+	gdb, err := db.Open(os.Getenv("CODEGEN_RUN_DB"), time.UTC, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		sqlDB, _ := gdb.DB()
+		_ = sqlDB.Close()
+	}()
+	s := NewService(gdb)
+	name := "显式编号"
+	create := func(id int64) (int64, error) {
+		return s.CreateTYP(ctx, ts, &operator, &TYPSaveReqVO{PKFIELD: &id, Name: &name})
+	}
+	count := func(id int64) int64 {
+		var n int64
+		if err := gdb.Raw("SELECT COUNT(*) FROM "+Table+" WHERE PKCOLUMN = ?", id).Scan(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	const positive, negative = int64(900001), int64(-900001)
+	if db.IsPostgres(gdb) {
+		for _, id := range []int64{positive, negative} {
+			got, err := create(id)
+			if err != nil || got <= 0 || got == id || count(id) != 0 || count(got) != 1 {
+				t.Fatalf("PostgreSQL 编号 %d 应取序列值：%d %v", id, got, err)
+			}
+			t.Logf("EVIDENCE explicit-id request=%d stored=%d", id, got)
+			if err := s.DeleteTYP(ctx, ts, &operator, got); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return
+	}
+	got, err := create(positive)
+	if err != nil || got != positive || count(positive) != 1 {
+		t.Fatalf("正数编号应照写：%d %v", got, err)
+	}
+	if err := s.DeleteTYP(ctx, ts, &operator, positive); err != nil {
+		t.Fatal(err)
+	}
+	_, err = create(negative)
+	if err == nil || !strings.Contains(err.Error(), "outside of valid range for type java.lang.Long") || count(negative) != 1 {
+		t.Fatalf("负数编号应照写后按系统异常、行保留：%v，行数 %d", err, count(negative))
+	}
+	t.Logf("EVIDENCE explicit-id negative=%d error=%q rows=%d", negative, err.Error(), count(negative))
+	if _, err = create(negative); err == nil || count(negative) != 1 {
+		t.Fatalf("同一负数再建应为主键冲突：%v，行数 %d", err, count(negative))
+	}
+	if err := s.DeleteTYP(ctx, ts, &operator, negative); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func wire(t *testing.T, value any) map[string]any {
 	body, err := web.Marshal(value)
 	if err != nil {
@@ -368,22 +433,25 @@ class GeneratedGoTest(unittest.TestCase):
         go_env.update(GOTOOLCHAIN="local", GOFLAGS="-mod=readonly -buildvcs=false", CODEGEN_RUN_DB=database_url(),
                       CODEGEN_RUN_TOKEN=root_token(), CODEGEN_RUN_TENANT=str(root_admin()["tenant_id"]),
                       PATH=os.path.dirname(go_binary()) + os.pathsep + os.environ.get("PATH", ""))
-        result = subprocess.run([go_binary(), "test", "-count=1", "-v", "-run", "^TestGenerated(Runs|HTTP)$",
+        result = subprocess.run([go_binary(), "test", "-count=1", "-v", "-run", "^TestGenerated(Runs|HTTP|ExplicitID)$",
                                  "./" + target.relative_to(GO_MODULE).as_posix()],
                                 cwd=GO_MODULE, env=go_env, capture_output=True, text=True, timeout=600)
         output = (result.stdout + result.stderr).replace(env("E2E_DB_PASSWORD"), "***").replace(root_token(), "***")
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("--- PASS: TestGeneratedHTTP", output)
+        self.assertIn("--- PASS: TestGeneratedExplicitID", output)
         for line in output.splitlines():
             if "EVIDENCE" in line:
                 print(f"[evidence] {pk} {line.strip()}", file=sys.stderr)
         rows = run_sql(f"SELECT {pk}, deleted + 0, updater FROM {name} ORDER BY {pk};")
-        # Service 两个时区各 2 行，HTTP 两个时区各新增 4 行（不存在的日期没有写入），都已逻辑删除
-        self.assertEqual(len(rows), 4 + 8)
-        self.assertEqual([row[1] for row in rows], ["1"] * 12)
-        self.assertEqual([row[2] for row in rows[:4]], ["1"] * 4)
+        # Service 两个时区各 2 行，HTTP 两个时区各新增 4 行（不存在的日期没有写入），显式编号 2 行，都已逻辑删除
+        self.assertEqual(len(rows), 4 + 8 + 2)
+        self.assertEqual([row[1] for row in rows], ["1"] * 14)
+        self.assertEqual([row[2] for row in rows if int(row[0]) > 0][:4], ["1"] * 4)
         if is_postgres():
-            self.assertEqual([row[0] for row in rows], [str(405 + i) for i in range(12)])
+            self.assertEqual([row[0] for row in rows], [str(405 + i) for i in range(14)])
+        else:
+            self.assertEqual([row[0] for row in rows if row[0] in ("900001", "-900001")], ["-900001", "900001"])
         print(f"[evidence] {pk} rows={rows}", file=sys.stderr)
 
     def test_business_primary_key(self):
