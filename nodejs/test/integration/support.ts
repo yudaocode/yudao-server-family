@@ -28,6 +28,11 @@ export async function connect(): Promise<{ dataSource: DataSource; redis: RedisC
   return { dataSource, redis };
 }
 
+/** 同一 MySQL 服务器上的另一个空库（scripts/integration.sh 建的 `<库名>_peer`）。 */
+export function connectPeerDatabase(): Promise<DataSource> {
+  return createDataSource({ url: required('YUDAO_TEST_PEER_DATABASE_URL'), poolSize: 2 });
+}
+
 export async function disconnect(resources: { dataSource: DataSource; redis: RedisClient }): Promise<void> {
   await resources.redis.close();
   await resources.dataSource.destroy();

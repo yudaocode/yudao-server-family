@@ -66,6 +66,14 @@ export const SMS_LOG_COLUMNS = [
   'api_receive_code',
   'api_receive_msg',
 ];
+
+/**
+ * 同一手机号签发的 MySQL 命名锁名，由服务端按当前会话计算：前缀加「库名:手机号」的 SHA-1，共 60 个字符（上限 64）。命名锁在整个
+ * MySQL 服务器上共享，带上库名后，共用一台服务器的不同应用库互不影响，同一个库的同一手机号仍然互斥（同 PHP SmsCodeRepository）。
+ * 绑定参数是手机号。
+ */
+export const SMS_SEND_LOCK_NAME_SQL = "CONCAT('yudao:sms_code_send:', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', ?)))";
+
 export const SMS_CODE_COLUMNS = ['id', 'mobile', 'code', 'scene', 'create_ip', 'today_index', 'used', 'used_time', 'used_ip', 'tenant_id'];
 
 /** SmsChannelDO。 */
@@ -486,5 +494,33 @@ export class SmsRepository {
       .andWhere('mobile = :mobile', { mobile: claim.mobile })
       .andWhere('scene = :scene', { scene: claim.scene });
     return executeUpdate(query, values);
+  }
+
+  /**
+   * 取同一手机号的签发锁（GET_LOCK，不等待）：1 取到返回 true，0 被其它会话持有返回 false。NULL 是服务端出错（内存不足、语句被
+   * KILL 等），与其它意外的返回值一样按系统异常抛出，不当成被占用。manager 须绑定独占的会话（DbSession），锁随这个会话持有。
+   */
+  async tryLockMobile(manager: EntityManager, mobile: string): Promise<boolean> {
+    const rows = (await manager.query(`SELECT GET_LOCK(${SMS_SEND_LOCK_NAME_SQL}, 0) AS locked`, [mobile])) as Row[];
+    const locked = rows[0]?.locked;
+    // mysql2 按列类型给出数字或（bigNumberStrings）数字文本
+    const text = locked === null || locked === undefined ? null : String(locked);
+    if (text === '1') {
+      return true;
+    }
+    if (text === '0') {
+      return false;
+    }
+    throw new SystemError(`获取短信签发锁失败：GET_LOCK 返回 ${text === null ? 'NULL' : '意外的结果'}`);
+  }
+
+  /**
+   * 释放会话持有的全部命名锁（RELEASE_ALL_LOCKS），返回释放的个数；结果不是整数时返回 null。持锁会话只取过一次签发锁，恰好为 1
+   * 才说明锁已释放、会话里没有残留（同一会话重复 GET_LOCK 会累加次数，RELEASE_LOCK 返回 1 不代表已放开）。
+   */
+  async releaseSessionLocks(manager: EntityManager): Promise<number | null> {
+    const rows = (await manager.query('SELECT RELEASE_ALL_LOCKS() AS released')) as Row[];
+    const text = String(rows[0]?.released);
+    return /^\d+$/.test(text) ? Number(text) : null;
   }
 }

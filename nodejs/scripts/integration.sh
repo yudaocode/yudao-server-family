@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Node.js 真库集成测试：新建本轮专用的 MySQL 与 Redis 容器（随机端口、随机库名与凭据），用仓库根
-# sql/mysql/ruoyi-vue-pro.sql 初始化，运行 test/integration/*.it.ts，结束后删除容器。
+# sql/mysql/ruoyi-vue-pro.sql 初始化（另建一个同一用户可访问的空库 <库名>_peer），运行 test/integration/*.it.ts，结束后删除容器。
 # 用法：pnpm test:integration [-- vitest 参数]；环境变量 DOCKER_CONTEXT_NAME（默认 desktop-linux）、
 # MYSQL_IMAGE（默认 mysql:8.4）、REDIS_IMAGE（默认 redis:7-alpine）。
 set -euo pipefail
@@ -29,6 +29,7 @@ LABEL="yudao-server-family.it-run=nodejs-$RUN_HEX"
 DB_CONTAINER="yudao-family-it-nodejs-$RUN_HEX"
 REDIS_CONTAINER="yudao-family-it-nodejs-redis-$RUN_HEX"
 DB_NAME="yudao_it_$(rand_hex 4)"
+PEER_DB_NAME="${DB_NAME}_peer"
 DB_USER="it_$(rand_hex 4)"
 DB_PASSWORD="$(rand_hex 16)"
 REDIS_PASSWORD="$(rand_hex 16)"
@@ -65,11 +66,13 @@ trap 'exit 143' TERM
 (
   umask 022
   printf 'requirepass %s\nsave ""\nappendonly no\n' "$REDIS_PASSWORD" >"$RUN_DIR/redis.conf"
+  # 同一服务器上的另一个应用库（空库，同一用户可访问）：核对命名锁按库隔离
+  printf 'CREATE DATABASE `%s`;\nGRANT ALL PRIVILEGES ON `%s`.* TO `%s`@`%%`;\n' "$PEER_DB_NAME" "$PEER_DB_NAME" "$DB_USER" >"$RUN_DIR/zz-peer.sql"
 )
 chmod 755 "$RUN_DIR"
 
 docker_cmd run -d --name "$DB_CONTAINER" --label "$LABEL" --env-file "$RUN_DIR/db.env" -p 127.0.0.1::3306 \
-  -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
+  -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" -v "$RUN_DIR/zz-peer.sql:/docker-entrypoint-initdb.d/zz-peer.sql:ro" \
   "$MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci >/dev/null
 rm -f "$RUN_DIR/db.env"
 docker_cmd run -d --name "$REDIS_CONTAINER" --label "$LABEL" -p 127.0.0.1::6379 \
@@ -91,6 +94,7 @@ DB_VERSION="$( (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "$
 log "MySQL $DB_VERSION 已就绪（127.0.0.1:${DB_PORT}），Redis 端口 127.0.0.1:$REDIS_PORT"
 
 export YUDAO_TEST_DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+export YUDAO_TEST_PEER_DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$PEER_DB_NAME"
 export YUDAO_TEST_REDIS_URL="redis://:$REDIS_PASSWORD@127.0.0.1:$REDIS_PORT/0"
 cd -- "$NODE_DIR"
 node node_modules/vitest/vitest.mjs run -c vitest.integration.config.ts "$@"

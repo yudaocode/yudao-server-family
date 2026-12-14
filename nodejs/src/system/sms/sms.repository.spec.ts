@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+import type { EntityManager } from 'typeorm';
+
+import { SystemError } from '../../framework/exception/service-exception.js';
+import { SMS_SEND_LOCK_NAME_SQL, SmsRepository } from './sms.repository.js';
+
+/** 只回放一行结果的 manager，记下语句与参数。 */
+function manager(row: Record<string, unknown> | undefined) {
+  const calls: { sql: string; parameters: unknown[] | undefined }[] = [];
+  const fake = {
+    query: async (sql: string, parameters?: unknown[]) => {
+      calls.push({ sql, parameters });
+      return row === undefined ? [] : [row];
+    },
+  } as unknown as EntityManager;
+  return { fake, calls };
+}
+
+describe('短信签发锁的语句与结果', () => {
+  it('锁名由服务端按库名与手机号计算，手机号作为绑定参数', async () => {
+    const { fake, calls } = manager({ locked: 1 });
+    await new SmsRepository().tryLockMobile(fake, '13800138000');
+    expect(calls).toEqual([{ sql: `SELECT GET_LOCK(${SMS_SEND_LOCK_NAME_SQL}, 0) AS locked`, parameters: ['13800138000'] }]);
+    expect(SMS_SEND_LOCK_NAME_SQL).toContain('DATABASE()');
+  });
+
+  it.each([
+    [1, true],
+    ['1', true],
+    [1n, true],
+    [0, false],
+    ['0', false],
+  ])('GET_LOCK 返回 %s：%s', async (value, expected) => {
+    expect(await new SmsRepository().tryLockMobile(manager({ locked: value }).fake, '13800138000')).toBe(expected);
+  });
+
+  it.each([null, undefined, 2, 'x'])('GET_LOCK 返回 %s：系统异常，消息不带手机号', async (value) => {
+    const row = value === undefined ? undefined : { locked: value };
+    const error = await new SmsRepository().tryLockMobile(manager(row).fake, '13800138000').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SystemError);
+    expect((error as Error).message).not.toContain('13800138000');
+  });
+
+  it.each([
+    [1, 1],
+    ['1', 1],
+    ['0', 0],
+    [2, 2],
+    [null, null],
+    ['x', null],
+    [undefined, null],
+  ])('RELEASE_ALL_LOCKS 返回 %s：%s', async (value, expected) => {
+    const { fake, calls } = manager(value === undefined ? undefined : { released: value });
+    expect(await new SmsRepository().releaseSessionLocks(fake)).toBe(expected);
+    expect(calls[0].sql).toBe('SELECT RELEASE_ALL_LOCKS() AS released');
+  });
+});

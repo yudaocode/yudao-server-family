@@ -1,15 +1,16 @@
 /**
  * 短信验证码（SmsCodeServiceImpl、SmsCodeRedisDAO），按 Go system/sms/code.go 移植。
  *
- * 与 Java 的差异（nodejs/AGENTS.md「短信」）：同一手机号的签发经 Redis 锁与同名 MySQL 会话锁串行（Java 先查最新一条再插入，并发签发都通过）；
- * 验证码绑定签发时的租户，校验时租户不一致报不存在；短信日志里的验证码遮蔽。
+ * 与 Java 的差异（nodejs/AGENTS.md「短信」）：同一手机号的签发经 Redis 锁与 MySQL 命名锁（锁名带库名）串行（Java 先查最新一条再插入，
+ * 并发签发都通过）；验证码绑定签发时的租户，校验时租户不一致报不存在；短信日志里的验证码遮蔽。
  */
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
-import { DataSource, type EntityManager, type QueryRunner } from 'typeorm';
+import { DataSource, type EntityManager } from 'typeorm';
 
 import { insertAudit, updateAudit } from '../../framework/db/columns.js';
+import { DbSession } from '../../framework/db/session.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/exception/service-exception.js';
 import { parseJavaJson } from '../../framework/javajson/java-value.js';
@@ -34,20 +35,10 @@ const keySendLock = (mobile: string): string => `sms_code_send_lock:${mobile}`;
 /** 签发锁的有效期：远小于发送间隔（默认 1 分钟），进程中途退出时最多影响这段时间。 */
 const SEND_LOCK_TTL_MS = 10_000;
 
-/** MySQL GET_LOCK 的锁名上限。 */
-const MYSQL_LOCK_NAME_MAX = 64;
-
-/** 签发的数据库会话锁名：与 Redis 键同名，超过 64 个字符时为 `sha256:` 加摘要前 57 位十六进制（共 64 个字符）。 */
-export function sendLockDbName(mobile: string): string {
-  const name = keySendLock(mobile);
-  if (name.length <= MYSQL_LOCK_NAME_MAX) {
-    return name;
-  }
-  const prefix = 'sha256:';
-  return prefix + createHash('sha256').update(name, 'utf8').digest('hex').slice(0, MYSQL_LOCK_NAME_MAX - prefix.length);
-}
-
-/** 持有中的签发锁：manager 绑定持锁的数据库会话，签发的读与写都经它执行；unlock 依次释放数据库锁、归还连接、删除 Redis 键。 */
+/**
+ * 持有中的签发锁：manager 绑定持锁的数据库会话，签发的读与写都经它执行；unlock 依次释放数据库锁、归还或废弃连接、删除 Redis 键，
+ * 不抛错（失败只记警告），已写入的验证码照常发送。
+ */
 interface MobileLock {
   readonly manager: EntityManager;
   unlock(): Promise<void>;
@@ -113,9 +104,12 @@ export class SmsCodeService {
    * 同一手机号的签发串行：发送间隔与当日条数是「先查最新一条、再插入」，并发签发时 Java 会都通过。没拿到锁说明同一手机号
    * 正在签发，返回 null（按发送过快处理）。
    *
-   * Redis 锁 10 秒过期，读、判断、写库排队超过租期时后来者能拿到它，所以再取同名的 MySQL 会话锁 `GET_LOCK(名称, 0)`：
-   * 占用连接池的一条连接，不按时间过期，取不到立即按发送过快处理。签发的读与写都在这个会话上执行，写入自动提交后才释放；
-   * 会话中断时锁随之收回，这个会话上的写入也失败，失去锁的持有者不会再写入。
+   * Redis 锁 10 秒过期，读、判断、写库排队超过租期时后来者能拿到它，所以再取 MySQL 命名锁（`SmsRepository#tryLockMobile`，
+   * 锁名带库名）：独占连接池的一条连接，不按时间过期，被占用时立即按发送过快处理。签发的读与写都在这个会话上执行，写入自动提交后
+   * 才释放；会话中断时锁随之收回，这个会话上的写入也失败，失去锁的持有者不会再写入。
+   *
+   * 连接只在确认会话里没有命名锁时归还连接池（GET_LOCK 返回 0，或 RELEASE_ALL_LOCKS 恰好释放 1 个）；GET_LOCK 报错、返回 NULL、
+   * 释放报错或个数不对时废弃连接，服务端随会话结束收回锁，不会让池里的连接带着锁被别的请求借走。
    */
   private async lockMobile(mobile: string): Promise<MobileLock | null> {
     const key = keySendLock(mobile);
@@ -131,39 +125,57 @@ export class SmsCodeService {
         logger.warn({ err: error }, '[createSmsCode][释放签发锁失败]');
       }
     };
-    const dbName = sendLockDbName(mobile);
-    const session: QueryRunner = this.dataSource.createQueryRunner();
-    let acquired = false;
+    let session: DbSession;
     try {
-      // GET_LOCK：1 取到、0 已被其它会话持有、NULL 出错
-      const rows = (await session.query('SELECT GET_LOCK(?, 0) AS locked', [dbName])) as { locked: unknown }[];
-      acquired = Number(rows[0]?.locked) === 1;
-    } finally {
-      if (!acquired) {
-        try {
-          await session.release();
-        } finally {
-          await unlockRedis();
-        }
-      }
+      session = await DbSession.open(this.dataSource);
+    } catch (error) {
+      await unlockRedis();
+      throw error;
+    }
+    let acquired: boolean;
+    try {
+      acquired = await this.repository.tryLockMobile(session.manager, mobile);
+    } catch (error) {
+      // 语句报错、连接中断时服务端可能已经取到锁而响应丢失；NULL 是服务端出错。都不把连接还给连接池，原错误照常抛出（系统异常）
+      await this.closeSession(session, false);
+      await unlockRedis();
+      throw error;
     }
     if (!acquired) {
+      await this.closeSession(session, true);
+      await unlockRedis();
       return null;
     }
     return {
       manager: session.manager,
       unlock: async () => {
-        try {
-          await session.query('SELECT RELEASE_LOCK(?)', [dbName]);
-        } catch (error) {
-          // 只在连接已断开时失败：mysql2 把出错的连接移出连接池，服务端随会话收回锁
-          logger.warn({ err: error }, '[createSmsCode][释放签发的数据库锁失败]');
-        } finally {
-          await session.release();
-        }
+        await this.closeSession(session, await this.releaseSessionLocks(session));
         await unlockRedis();
       },
     };
+  }
+
+  /** 释放持锁会话上的命名锁，恰好释放 1 个时返回 true；报错或个数不对只记警告（不带手机号与锁名），由调用方废弃连接。 */
+  private async releaseSessionLocks(session: DbSession): Promise<boolean> {
+    try {
+      const released = await this.repository.releaseSessionLocks(session.manager);
+      if (released === 1) {
+        return true;
+      }
+      logger.warn({ released }, '[createSmsCode][释放签发的数据库锁个数异常，废弃连接]');
+    } catch (error) {
+      logger.warn({ err: error }, '[createSmsCode][释放签发的数据库锁失败，废弃连接]');
+    }
+    return false;
+  }
+
+  /** 会话干净时归还连接，否则废弃；不抛错，已写入的验证码不因此不发送。 */
+  private async closeSession(session: DbSession, clean: boolean): Promise<void> {
+    try {
+      await (clean ? session.release() : session.discard());
+    } catch (error) {
+      logger.warn({ err: error }, clean ? '[createSmsCode][归还数据库连接失败]' : '[createSmsCode][废弃数据库连接失败]');
+    }
   }
 
   /**
