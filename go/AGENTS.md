@@ -6,7 +6,7 @@
 
 - MySQL P0 第一阶段（登录纵切）已实现：单 module 装配 Gin、GORM、go-redis 与启动；登录前三个租户接口（`get-id-by-name`、`simple-list`、`get-by-website`）；三种自实现验证码（`/system/captcha/get`、`/check`）；账号密码登录、权限信息、刷新令牌、登出；租户与令牌隔离按第 8 节。注册（`/system/auth/register`，参数 `system.user.register-enabled` 经 `infra/api.ConfigAPI` 读取）与扫码登录（`create-qrcode`、`confirm-qrcode`、`qrcode-login`，Redis 键与三段 Lua 同 `AdminAuthQrcodeRedisDAO`，`internal/system/auth/qrcode.go`）已实现。
 - P1-A（System 管理端第一组）已实现：部门、岗位、字典类型与数据、角色、菜单、授权（角色菜单、数据范围、用户角色）、用户与个人中心、租户与租户套餐的管理接口，登录日志、操作日志查询，五种数据范围，操作日志写入。
-- P1-B 已实现：参数配置的管理接口；API 访问日志与 API 错误日志的写入（`web.APILog` 中间件、`framework/apilog`）与管理端查询、错误日志处理状态（`internal/infra/logger`）；文件配置与文件的管理端接口（`internal/infra/file`），DB、LOCAL、FTP、SFTP、S3 五种存储都已实现；FTP、SFTP、S3 在本轮专用的 FTP、SFTP、MinIO 容器上验收（`e2e/go/run.sh --file-storage`），没有连过云厂商的对象存储（第 9 节）。
+- P1-B 已实现：参数配置的管理接口；API 访问日志与 API 错误日志的写入（`web.APILog` 中间件、`framework/apilog`）与管理端查询、错误日志处理状态（`internal/infra/logger`）；文件配置与文件的管理端接口（`internal/infra/file`），DB、LOCAL、FTP、SFTP、S3 五种存储都已实现；FTP、SFTP、S3 在本轮专用的 FTP、SFTP、MinIO 容器上验收（`e2e/go/run.sh --file-storage`，主库为 MySQL 与 PostgreSQL 各跑过），没有连过云厂商的对象存储（第 9 节）。
 - P1-C 已实现：通知公告的管理接口与推送（`internal/system/notice`）；站内信模板、发送与「我的站内信」（`internal/system/notify`，模板参数用 `framework/javajson`）。
 - 短信已实现（`internal/system/sms`，第 9 节）：渠道、模板、日志的管理接口，测试发送，阿里云、腾讯云、华为云、七牛云四个免登录回调，五个渠道客户端（另有钉钉调试渠道）；管理端发送验证码、短信登录、找回密码（`internal/system/auth/sms.go`）。渠道请求只做了单元测试对照，没有连过真实渠道。
 - 邮件已实现（`internal/system/mail`，第 9 节）：账号、模板、日志的管理接口与发送；SMTP 用标准库 `net/smtp`，正文按 Jsoup 1.24.1 的规则处理（`jsoup.go` 移植 Jsoup 的分词、建树与输出，实体表用标准库 `html`，不引入依赖）。经 HTTP 的投递只用 E2E 进程内的明文 SMTP 验证，STARTTLS 与隐式 TLS 只有单元测试。

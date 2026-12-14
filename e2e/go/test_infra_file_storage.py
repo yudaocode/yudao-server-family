@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 
 import e2e_support
-from e2e_support import env, request
+from e2e_support import env, json_long, request
 from test_infra_file import (FILE_PATH_INVALID, PNG, SVG, SYSTEM_ERROR, TEXT, config_call, create_config, download,
                              file_call, file_rows, master_ids, unique_dir, upload)
 from test_system_admin import ok, root_token, tag
@@ -468,7 +468,7 @@ class SftpTest(StorageCase):
             full = os.environ.get("E2E_FILE_SFTP_CONTAINER_ROOT", "") + self.base_path + "/" + row[3]
             container_exec("rm", "-f", full)
             self.assertEqual(file_call("DELETE", "/delete", id=row[0]), SYSTEM_ERROR)
-            self.assertEqual(file_call("GET", "/get", id=row[0])["data"]["id"], str(row[0]))
+            self.assertEqual(file_call("GET", "/get", id=row[0])["data"]["id"], json_long(row[0]))
 
     def test_special_names(self):
         directory = unique_dir()

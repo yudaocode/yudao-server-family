@@ -371,9 +371,9 @@ def sql_string(value):
 
 
 def json_long(value):
-    """Java JsonUtils 输出 Long：超出 JS 安全整数范围（±(2^53-1)）时为字符串，否则为数字。"""
+    """Java JsonUtils 输出 Long：严格落在 ±(2^53-1) 之间时为数字，等于边界或超出时为字符串（根规范第 4 节）。"""
     number = int(value)
-    return number if -(2 ** 53 - 1) <= number <= 2 ** 53 - 1 else str(number)
+    return number if -(2 ** 53 - 1) < number < 2 ** 53 - 1 else str(number)
 
 
 def bcrypt_hash(password):

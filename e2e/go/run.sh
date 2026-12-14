@@ -458,6 +458,8 @@ fi
 # 白名单环境：调用方的其它变量（YUDAO_*、代理等）不传给服务。
 # 用法：start_server <验证码类型> <日志文件>；设置 STARTED_PID
 start_server() {
+  # 先建好日志文件：后台进程的重定向可能晚于 wait_server 第一次读取，set -e 下 sed 读不到文件会让脚本退出
+  : >"$2"
   env -i \
     PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$RUN_DIR" LANG="${LANG:-C.UTF-8}" \
     YUDAO_DATABASE_URL="$DATABASE_URL" \
