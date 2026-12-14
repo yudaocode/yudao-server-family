@@ -23,6 +23,22 @@ func TestSMTPAccountOfDefaults(t *testing.T) {
 	}
 }
 
+// TestWaitExpiredWithoutPending 停止时共用的预算已被 HTTP 排空用完（ctx 已结束）而没有在途的发送：Wait 返回 true，
+// 不误报「仍有邮件在后台发送」，也不取消之后的发送。修订前 select 随机选中已结束的 ctx，约一半返回 false。
+func TestWaitExpiredWithoutPending(t *testing.T) {
+	s := NewService(nil, Config{})
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 1000; i++ {
+		if !s.Wait(expired) {
+			t.Fatalf("第 %d 次：没有在途发送时 Wait 应返回 true", i)
+		}
+	}
+	if s.stopped.Err() != nil {
+		t.Fatal("没有在途发送时不应取消后台发送")
+	}
+}
+
 // TestBackgroundRecoversAndStops 后台发送 panic 不影响进程、Wait 照常返回；停止服务时取消仍在进行的发送。
 func TestBackgroundRecoversAndStops(t *testing.T) {
 	s := NewService(nil, Config{})

@@ -155,10 +155,10 @@ func (s *Service) SendSmsCode(ctx context.Context, scope tenant.Scope, operator 
 // 经 runBackground 计入 s.sending（停止服务时等待），send 只执行这一次。
 //
 // send 的结果在互斥锁下交接，只归一方：
-//   - 请求尚未取消，或取消时 send 已有结果：返回该结果（模板不存在等校验错误照常返回）。此时请求已取消且结果是错误
-//     的，再记一条 WARN，客户端收不到响应也能按日志定位；
+//   - 请求尚未取消，或取消时 send 已有结果：返回该结果（模板不存在等校验错误照常返回），由 HTTP 层记录（业务错误进
+//     访问日志的结果码，其它错误按系统异常写应用日志与 API 错误日志），这里不另记 WARN；
 //   - 请求取消时 send 还没有结果：立即返回 errCommittedCanceled（包装取消原因，HTTP 层的系统异常日志据此可知验证码
-//     已提交、短信在后台继续），之后 send 出错由后台记 WARN。
+//     已提交、短信在后台继续），之后 send 出错只由后台记 WARN。
 //
 // 提交前的取消由签发事务回滚，不会走到这里。send panic 时 runBackground 记录栈（logId 为 0），交接的结果为
 // 「发送验证码短信 panic」。
@@ -198,12 +198,8 @@ func (s *Service) afterCommit(ctx context.Context, templateCode string, send fun
 		mu.Unlock()
 	}
 	mu.Lock()
-	err := result
-	mu.Unlock()
-	if err != nil && ctx.Err() != nil {
-		slog.Warn("[SendSmsCode][请求已取消，验证码短信发送失败]", "templateCode", templateCode, "error", err)
-	}
-	return err
+	defer mu.Unlock()
+	return result
 }
 
 // errCommittedCanceled 验证码已提交、发送准备尚未结束时请求被取消（客户端断开）。

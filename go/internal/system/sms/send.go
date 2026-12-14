@@ -115,8 +115,10 @@ func (s *Service) sendSingleSms(ctx context.Context, operator *int64, mobile str
 // 中间件：panic 只记录类型与栈（不带值，可能含参数），不拖垮进程，日志停在 INIT。
 func (s *Service) runBackground(logID int64, send func()) {
 	s.sending.Add(1)
+	s.pending.Add(1)
 	go func() {
 		defer s.sending.Done()
+		defer s.pending.Add(-1)
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("[doSendSms][后台发送 panic]", "logId", logID, "panic", fmt.Sprintf("%T", r), "stack", string(debug.Stack()))

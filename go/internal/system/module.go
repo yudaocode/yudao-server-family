@@ -81,7 +81,7 @@ func (m *Module) JobHandlers() []fwjob.Handler {
 	return m.jobs
 }
 
-// WaitBackground 停止服务时等待后台的短信、邮件发送结束，ctx 结束时放弃等待并返回 false。
+// WaitBackground 停止服务时等待后台的短信、邮件发送结束，ctx 结束时放弃等待，仍有在途发送才返回 false。
 func (m *Module) WaitBackground(ctx context.Context) bool {
 	smsDone := m.sms.Wait(ctx)
 	return m.mail.Wait(ctx) && smsDone

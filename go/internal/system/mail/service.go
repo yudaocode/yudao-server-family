@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -51,6 +52,8 @@ type Service struct {
 	db      *gorm.DB
 	config  Config
 	sending sync.WaitGroup
+	// pending 在途的后台发送数（同 sending 增减），Wait 的 ctx 已结束时据此判断是否真的还有发送
+	pending atomic.Int64
 	// stopped 停止服务时取消，正在进行的后台发送随之关闭连接
 	stopped context.Context
 	stop    context.CancelFunc
@@ -69,7 +72,8 @@ func NewService(gdb *gorm.DB, config Config) *Service {
 const stopGrace = time.Second
 
 // Wait 等待进行中的后台发送结束（停止服务时用）。ctx 结束时取消仍在进行的发送（关闭 SMTP 连接，日志保持 INIT，与 Java
-// 进程退出时一样），再最多等 stopGrace 让它们退出，返回 false。
+// 进程退出时一样），再最多等 stopGrace 让它们退出，返回 false。ctx 已经结束而没有在途发送时（select 可能先选中 ctx）
+// 返回 true，不误报。
 func (s *Service) Wait(ctx context.Context) bool {
 	done := make(chan struct{})
 	go func() {
@@ -80,6 +84,9 @@ func (s *Service) Wait(ctx context.Context) bool {
 	case <-done:
 		return true
 	case <-ctx.Done():
+	}
+	if s.pending.Load() == 0 {
+		return true
 	}
 	s.stop()
 	select {
@@ -479,8 +486,10 @@ func (s *Service) SendSingleMail(ctx context.Context, operator *int64, toMails, 
 // 不让进程退出（Java 在 MQ 消费线程里，异常不影响服务），邮件日志保持当时的状态。
 func (s *Service) background(ctx context.Context, logID int64, send func(context.Context)) {
 	s.sending.Add(1)
+	s.pending.Add(1)
 	go func() {
 		defer s.sending.Done()
+		defer s.pending.Add(-1)
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				slog.Error("后台发送邮件异常", "logId", logID, "panic", fmt.Sprintf("%T", recovered), "stack", string(debug.Stack()))

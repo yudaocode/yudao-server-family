@@ -14,7 +14,7 @@ import (
 
 // TestAfterCommit 验证码提交后的发送：未取消时返回 send 的结果；请求取消时立即返回「已提交、后台继续」，send 拿到不会
 // 被取消的 ctx 照常执行完、只执行一次，Wait 等它结束；send panic 时请求得到错误而不是一直等待；send 的错误与请求取消
-// 几乎同时发生时，具体错误只由一方交出：要么返回给请求，要么由后台记 WARN，不会两边都没有。
+// 几乎同时发生时，具体错误恰好由一方交出：要么返回给请求（不记 WARN），要么由后台记一条 WARN，不会两边都没有或都有。
 func TestAfterCommit(t *testing.T) {
 	t.Run("未取消返回原结果", func(t *testing.T) {
 		logs := captureWarn(t)
@@ -114,16 +114,17 @@ func TestAfterCommit(t *testing.T) {
 				return want
 			})
 			s.Wait(context.Background())
-			warns := strings.Count(logs.String(), "写入短信日志失败")
+			warns, wantWarns := strings.Count(logs.String(), "写入短信日志失败"), 0
 			switch {
 			case err == want:
-				returned++
+				returned++ // 返回给请求，由 HTTP 层记录，不另记 WARN
 			case errors.Is(err, errCommittedCanceled):
 				background++
+				wantWarns = 1
 			default:
 				t.Fatalf("第 %d 次：err = %v", i, err)
 			}
-			if calls.Load() != 1 || warns != 1 {
+			if calls.Load() != 1 || warns != wantWarns {
 				t.Fatalf("第 %d 次：err = %v，calls = %d，WARN %d 条：%s", i, err, calls.Load(), warns, logs.String())
 			}
 		}
@@ -148,9 +149,34 @@ func TestAfterCommit(t *testing.T) {
 			s.Wait(context.Background())
 			cancel()
 			warns := strings.Count(logs.String(), "写入短信日志失败")
-			if warns > 1 || (err != want && warns != 1) {
+			if (err == want && warns != 0) || (err != want && (!errors.Is(err, errCommittedCanceled) || warns != 1)) {
 				t.Fatalf("第 %d 次：err = %v，WARN %d 条：%s", i, err, warns, logs.String())
 			}
+		}
+	})
+
+	t.Run("预算用完而没有在途发送不误报", func(t *testing.T) {
+		// 停止时 HTTP 排空用完共用的 10 秒，Wait 拿到已结束的 ctx：修订前 select 随机选中 ctx，约一半返回 false
+		s := &Service{}
+		if err := s.afterCommit(context.Background(), "t", func(context.Context) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		s.Wait(context.Background()) // 交出结果之后后台 goroutine 还要收尾
+		expired, cancel := context.WithCancel(context.Background())
+		cancel()
+		for i := 0; i < 1000; i++ {
+			if !s.Wait(expired) {
+				t.Fatalf("第 %d 次：没有在途发送时 Wait 应返回 true", i)
+			}
+		}
+		release := make(chan struct{})
+		s.runBackground(0, func() { <-release })
+		if s.Wait(expired) {
+			t.Fatal("仍有在途发送时 Wait 应返回 false")
+		}
+		close(release)
+		if !s.Wait(context.Background()) {
+			t.Fatal("Wait 应等到发送结束")
 		}
 	})
 

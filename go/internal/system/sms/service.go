@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -38,6 +39,8 @@ type Service struct {
 	config  Config
 	options ClientOptions
 	sending sync.WaitGroup
+	// pending 在途的后台发送数（同 sending 增减），Wait 的 ctx 已结束时据此判断是否真的还有发送
+	pending atomic.Int64
 }
 
 // NewService 构造短信服务。
@@ -55,7 +58,8 @@ func NewService(gdb *gorm.DB, redis *goredis.Client, config Config) *Service {
 	return &Service{db: gdb, redis: redis, config: config, options: options}
 }
 
-// Wait 等待进行中的后台发送结束（停止服务时用），ctx 结束时不再等待并返回 false。
+// Wait 等待进行中的后台发送结束（停止服务时用），ctx 结束时不再等待：仍有在途的发送返回 false。ctx 已经结束（HTTP 排空
+// 用完了共用的预算）而没有在途发送时，select 可能先选中 ctx，按在途数返回 true，不误报「仍有短信在后台发送」。
 func (s *Service) Wait(ctx context.Context) bool {
 	done := make(chan struct{})
 	go func() {
@@ -66,7 +70,7 @@ func (s *Service) Wait(ctx context.Context) bool {
 	case <-done:
 		return true
 	case <-ctx.Done():
-		return false
+		return s.pending.Load() == 0
 	}
 }
 
