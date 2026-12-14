@@ -1,4 +1,4 @@
-// 生成边界与损坏样例到 out/cases：良构的用 ExcelJS 写，损坏的在 Java 原版样例上用 jszip 改写。
+// 生成边界与损坏样例到本轮目录的 cases/：良构的用 ExcelJS 写，损坏的在 Java 原版样例上用 jszip 改写。
 // 同一批文件交给 Java 基线（JavaExcel read）与 ExcelJS 读取器，比较结果。
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import zlib from 'node:zlib';
@@ -6,12 +6,13 @@ import zlib from 'node:zlib';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 
-const OUT = new URL('./out/cases/', import.meta.url);
+import { outPath } from './harness.mjs';
+
 const SAMPLE = `${process.env.EXCEL_SAMPLES}/user-template.xlsx`;
 const HEAD = ['登录名称', '用户名称', '部门编号', '用户邮箱', '手机号码', '用户性别', '账号状态'];
 
-mkdirSync(OUT, { recursive: true });
-const save = (name, buf) => writeFileSync(new URL(name, OUT), buf);
+mkdirSync(outPath('cases'), { recursive: true });
+const save = (name, buf) => writeFileSync(outPath('cases', name), buf, { flag: 'wx' });
 
 async function book(sheets, options) {
   const wb = new ExcelJS.Workbook();
@@ -177,6 +178,97 @@ save('c19-users.csv', Buffer.from(`${HEAD.join(',')}\nk1,K1,1,k@l.cn,15601691300
   }
   save('c18-total-only.xlsx', await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } }));
 }
+
+// ========== 部门编号（Java Long）的精确值：正常工作簿，与导出编号分开 ==========
+// Fesod：文本单元格 new BigDecimal(文本).longValue()，数值单元格 BigDecimal(<v> 原文).longValue()。
+// 每行的输入记到 long-cases.json（在 cases/ 之外，不作为读取样例），compare.mjs 据此逐行列出输入、Java、ExcelJS
+const longInputs = {};
+const longRows = (file, prefix, values, cell) =>
+  values.map((v, i) => {
+    const username = `${prefix}${String(i + 1).padStart(2, '0')}`;
+    // cell 为「类型 原文」时（c24 先写占位值再改 <v>），记录改后的原文
+    const [type, literal] = cell ? cell.split(' ') : [typeof v, String(v)];
+    (longInputs[file] ??= []).push({ username, cell: type, input: literal });
+    return row(username, `${prefix}${i + 1}`, v, null, null, '男', '开启');
+  });
+// c21 文本：安全整数边界 ±(2^53-1)、±2^53 及相邻值、Long 上下限，以及 Java 同样接受的写法（正号、前导零、全角数字、小数截断、指数）；
+// 另有登录名带全角空格、不换行空格（Java String#trim 不去）
+save(
+  'c21-dept-long-text.xlsx',
+  await book([
+    {
+      name: '用户列表',
+      rows: [
+        HEAD,
+        ...longRows('c21-dept-long-text.xlsx', 't', [
+          '-9223372036854775808', '-9223372036854775807', '-9007199254740994', '-9007199254740993', '-9007199254740992',
+          '-9007199254740991', '-1', '0', '1', '9007199254740990', '9007199254740991', '9007199254740992', '9007199254740993',
+          '9007199254740994', '9007199254740995', '9007199254740996', '9223372036854775806', '9223372036854775807',
+          '+9007199254740993', '0009007199254740993', '\uff19\uff10\uff10\uff17\uff11\uff19\uff19\uff12\uff15\uff14\uff17\uff14\uff10\uff19\uff19\uff13', '9007199254740993.9', '-9007199254740993.9',
+          '9.007199254740993E15', '9007199254740993e0', '1e-3', '-0', '.5', '5.',
+        ]),
+        row('\u3000全角\u3000', '\u00a0不换行\u00a0', '1', null, null, '男', '开启'),
+      ],
+    },
+  ]),
+);
+// c22 文本超出 Long：Java 取低 64 位（不报错），例如 2^63 读成 -2^63
+save(
+  'c22-dept-long-overflow.xlsx',
+  await book([
+    {
+      name: '用户列表',
+      rows: [
+        HEAD,
+        ...longRows('c22-dept-long-overflow.xlsx', 'o', ['9223372036854775808', '-9223372036854775809', '18446744073709551616', '18446744073709551617', '1e19', '1e64', '-1.5e70', '9.223372036854775807E18']),
+      ],
+    },
+  ]),
+);
+// c23 数值单元格（ExcelJS 写 double 的最短表示）：安全整数边界、2^53 以上可表示的值、小数、指数、2^63（Long 上限 +1 的 double）、布尔
+save(
+  'c23-dept-long-numeric.xlsx',
+  await book([
+    {
+      name: '用户列表',
+      rows: [
+        HEAD,
+        ...longRows('c23-dept-long-numeric.xlsx', 'n', [9007199254740991, 9007199254740992, -9007199254740992, 9007199254740994, 1.5, -1.5, 1e21, 1.2345678901234568e20, 2 ** 63, true, false]),
+      ],
+    },
+  ]),
+);
+// c24 数值单元格的 <v> 原文超出 double 精度（Excel 不会这样写，按整数原文写数值的写入方会）：Fesod 用原文舍入到 15 位有效数字，
+// ExcelJS 先 parseFloat，对最短表示同样舍入后结果相同
+{
+  const literal = 'c24-dept-numeric-literal.xlsx';
+  const rows = [...longRows(literal, 'r', [111111], 'number<v> 9007199254740993'), ...longRows(literal, 's', [222222], 'number<v> 9223372036854775807')];
+  const zip = await JSZip.loadAsync(await book([{ name: '用户列表', rows: [HEAD, ...rows] }]));
+  const name = 'xl/worksheets/sheet1.xml';
+  const xml = await zip.file(name).async('string');
+  if (!xml.includes('<v>111111</v>') || !xml.includes('<v>222222</v>')) {
+    throw new Error('c24 占位值没有按 <v> 原文写出');
+  }
+  zip.file(name, xml.replace('<v>111111</v>', '<v>9007199254740993</v>').replace('<v>222222</v>', '<v>9223372036854775807</v>'));
+  save('c24-dept-numeric-literal.xlsx', await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+}
+// c27 数值 <v> 原文 18 位有效数字、第 16 位起正好落在舍入边界附近：Fesod 按原文舍入为 900719925474099000，
+// double 的最短表示是 900719925474099500，舍入后为 900719925474100000（已知差异，Excel 不写超过 17 位有效数字）
+{
+  const file = 'c27-dept-numeric-18-digits.xlsx';
+  const zip = await JSZip.loadAsync(await book([{ name: '用户列表', rows: [HEAD, ...longRows(file, 'q', [333333], 'number<v> 900719925474099499')] }]));
+  const name = 'xl/worksheets/sheet1.xml';
+  const xml = await zip.file(name).async('string');
+  if (!xml.includes('<v>333333</v>')) {
+    throw new Error('c27 占位值没有按 <v> 原文写出');
+  }
+  zip.file(name, xml.replace('<v>333333</v>', '<v>900719925474099499</v>'));
+  save(file, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+}
+// c25 部门编号首尾是全角空格：String#trim 不去，BigDecimal 报错；c26 指数没有数字
+save('c25-dept-fullwidth-space.xlsx', await book([{ name: '用户列表', rows: [HEAD, row('u1', 'U1', '1', null, null, '男', '开启'), row('u2', 'U2', '\u30002\u3000', null, null, '男', '开启')] }]));
+save('c26-dept-bad-exponent.xlsx', await book([{ name: '用户列表', rows: [HEAD, row('x1', 'X1', '12e', null, null, '男', '开启')] }]));
+writeFileSync(outPath('long-cases.json'), JSON.stringify(longInputs, null, 2), { flag: 'wx' });
 
 /** 给 .bin 登记内容类型，否则 POI 先以「没有内容类型」拒绝，测不到限额。 */
 async function registerBin(zip) {

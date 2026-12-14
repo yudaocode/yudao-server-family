@@ -4,45 +4,77 @@
 #   EXCEL_SAMPLES     固定的 Java 用户导入模板、空值样例与预期 JSON 目录（默认 ../yudao-all-in-vben/project_duibiao/server-family/test/excel）
 #   JAVA_SERVER_JAR   Java 基线 9be291b8 构建的 yudao-server.jar（默认 /Users/yunai/Java/yudao-boot-mini-jdk17/yudao-server/target/yudao-server.jar）
 #   JAVA_HOME         JDK 17+
-# 步骤：从 fat jar 取出 Fesod、POI 与 yudao 模块 → 编译 JavaExcel → 生成边界样例 → ExcelJS 读共享样例并写模板/导出 →
-# Java 逐格检查两边的模板/导出、读取全部样例 → ExcelJS 逐个读取（带与不带 zip 检查，单独进程测峰值内存）→ compare.mjs 汇总。
+# 每次运行新建 out/run-<时间>-<进程号>/：从本次的 jar 取出 Fesod、POI 与 yudao 模块（classpath 只含这些）→ 编译 JavaExcel →
+# 生成边界样例 → ExcelJS 读共享样例并写模板、导出、日期样例（失败即中止）→ Java 真实 ExcelUtils.write 写同样三份与 BIFF →
+# 模板按 Vue 下载名改名 .xls → Java 逐格检查、读取全部样例 → ExcelJS 逐个读取（带与不带 zip 检查，单独进程测峰值内存）→
+# compare.mjs 汇总（compare.md、result.json）。输入的校验和记在 inputs.txt。
 set -euo pipefail
 cd -- "$(dirname "$0")"
 EXCEL_SAMPLES=${EXCEL_SAMPLES:-/Users/yunai/Java/yudao-all-in-vben/project_duibiao/server-family/test/excel}
 JAVA_SERVER_JAR=${JAVA_SERVER_JAR:-/Users/yunai/Java/yudao-boot-mini-jdk17/yudao-server/target/yudao-server.jar}
 JAVA_HOME=${JAVA_HOME:?需要 JDK 17+}
 export EXCEL_SAMPLES
+# exceljs-user.mjs 直接引用 src 的 .ts（Node 24 去类型执行），不打印实验特性警告
+export NODE_OPTIONS="${NODE_OPTIONS:-} --disable-warning=ExperimentalWarning"
 
-mkdir -p out/java-lib out/classes
-(cd out && rm -rf cases && unzip -q -o -j "$JAVA_SERVER_JAR" \
+mkdir -p out
+OUT="$PWD/out/run-$(date +%Y%m%d-%H%M%S)-$$"
+mkdir "$OUT" "$OUT/java-lib" "$OUT/classes"
+export EXCEL_COMPAT_OUT="$OUT"
+echo "本轮输出：$OUT"
+
+{
+  echo "jar: $JAVA_SERVER_JAR"
+  echo "jar sha256: $(shasum -a 256 "$JAVA_SERVER_JAR" | cut -d ' ' -f 1)"
+  echo "samples: $EXCEL_SAMPLES"
+  (cd -- "$EXCEL_SAMPLES" && shasum -a 256 user-template.xlsx user-template.json user-optional-empty.xlsx user-optional-empty.json)
+  echo "java: $("$JAVA_HOME/bin/java" -version 2>&1 | head -n 1)"
+  echo "node: $(node --version)"
+  echo "exceljs: $(node -p "JSON.parse(require('fs').readFileSync('node_modules/exceljs/package.json', 'utf8')).version")"
+  echo "harness: $(git rev-parse HEAD)，本目录未提交改动 $(git status --porcelain -- . | wc -l | tr -d ' ') 个文件"
+} >"$OUT/inputs.txt"
+
+(cd -- "$OUT" && unzip -q -j "$JAVA_SERVER_JAR" \
   'BOOT-INF/lib/fesod-*' 'BOOT-INF/lib/poi-*' 'BOOT-INF/lib/xmlbeans-*' 'BOOT-INF/lib/commons-*' 'BOOT-INF/lib/curvesapi-*' \
   'BOOT-INF/lib/SparseBitSet-*' 'BOOT-INF/lib/log4j-api-*' 'BOOT-INF/lib/slf4j-api-*' 'BOOT-INF/lib/yudao-common-*' \
   'BOOT-INF/lib/yudao-module-system-*' 'BOOT-INF/lib/yudao-spring-boot-starter-excel-*' 'BOOT-INF/lib/hutool-all-*' \
   'BOOT-INF/lib/guava-*' 'BOOT-INF/lib/failureaccess-*' 'BOOT-INF/lib/jackson-*' 'BOOT-INF/lib/spring-*' \
   'BOOT-INF/lib/tomcat-embed-core-*' 'BOOT-INF/lib/swagger-annotations-*' 'BOOT-INF/lib/transmittable-thread-local-*' \
   'BOOT-INF/lib/ehcache-*' -d java-lib)
-CP=$(ls out/java-lib/*.jar | tr '\n' ':')
-"$JAVA_HOME/bin/javac" -encoding UTF-8 -proc:none -nowarn -d out/classes -cp "$CP" JavaExcel.java
-java() { "$JAVA_HOME/bin/java" -Xmx1g -cp "out/classes:$CP" JavaExcel "$@" 2>>out/java-stderr.log; }
-: >out/java-stderr.log
+(cd -- "$OUT/java-lib" && shasum -a 256 -- *.jar) >"$OUT/java-lib.sha256"
+CP=$(ls "$OUT"/java-lib/*.jar | tr '\n' ':')
+"$JAVA_HOME/bin/javac" -encoding UTF-8 -proc:none -nowarn -d "$OUT/classes" -cp "$CP" JavaExcel.java
+java() { "$JAVA_HOME/bin/java" -Xmx1g -cp "$OUT/classes:$CP" JavaExcel "$@" 2>>"$OUT/java-stderr.log"; }
+: >"$OUT/java-stderr.log"
 
 node cases.mjs
-node samples.mjs || true
-java write-template out/java-template.xlsx
-java write-export out/java-export.xlsx
-java write-xls out/cases/c20-biff.xls
-java inspect out/inspect-compare.json out/java-template.xlsx out/exceljs-template.xlsx out/java-export.xlsx out/exceljs-export.xlsx
-java read out/java-read-cases.json out/exceljs-template.xlsx out/cases/*
+rc=0
+node samples.mjs || rc=$?
+case $rc in
+  0) ;;
+  3) echo "共享样例或 ExcelJS 自身回读与预期不一致（结果已写出：$OUT/exceljs-samples.json）" >&2; exit 1 ;;
+  *) echo "samples.mjs 未完成（退出码 $rc），中止" >&2; exit 1 ;;
+esac
+java write-template "$OUT/java-template.xlsx" "$OUT/java-template.headers.json"
+java write-export "$OUT/java-export.xlsx" "$OUT/java-export.headers.json"
+java write-dates "$OUT/java-dates.xlsx" "$OUT/java-dates.headers.json"
+java write-xls "$OUT/cases/c20-biff.xls"
+# Vue 管理端把下载的模板固定存成「用户导入模版.xls」：内容不变（仍是 OOXML），只改名
+cp "$OUT/java-template.xlsx" "$OUT/cases/用户导入模版.xls"
+cp "$OUT/exceljs-template.xlsx" "$OUT/cases/用户导入模版-exceljs.xls"
+java inspect "$OUT/inspect-compare.json" "$OUT/java-template.xlsx" "$OUT/exceljs-template.xlsx" \
+  "$OUT/java-export.xlsx" "$OUT/exceljs-export.xlsx" "$OUT/java-dates.xlsx" "$OUT/exceljs-dates.xlsx"
+java read "$OUT/java-read-cases.json" "$OUT/exceljs-template.xlsx" "$OUT"/cases/*
 
-: >out/exceljs-read-cases.jsonl
-for f in out/exceljs-template.xlsx out/cases/*; do
+: >"$OUT/exceljs-read-cases.jsonl"
+for f in "$OUT/exceljs-template.xlsx" "$OUT"/cases/*; do
   for mode in guard noguard; do
     line=$(node --max-old-space-size=2048 read-one.mjs "$f" "$mode" 2>&1 | tail -n 1 || true)
     case "$line" in
       \{*) ;;
       *) line=$(node -e 'console.log(JSON.stringify({crash: process.argv[1]}))' "$line") ;;
     esac
-    printf '{"file":"%s","mode":"%s","result":%s}\n' "$(basename "$f")" "$mode" "$line" >>out/exceljs-read-cases.jsonl
+    printf '{"file":"%s","mode":"%s","result":%s}\n' "$(basename "$f")" "$mode" "$line" >>"$OUT/exceljs-read-cases.jsonl"
   done
 done
 node compare.mjs

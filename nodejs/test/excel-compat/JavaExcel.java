@@ -1,11 +1,16 @@
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -22,10 +27,16 @@ import cn.iocoder.yudao.module.system.controller.admin.user.vo.user.UserImportEx
 import cn.iocoder.yudao.module.system.controller.admin.user.vo.user.UserRespVO;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import jakarta.servlet.ServletOutputStream;
+import jakarta.servlet.WriteListener;
+import jakarta.servlet.http.HttpServletResponse;
 import org.apache.fesod.sheet.FesodSheet;
 import org.apache.fesod.sheet.converters.Converter;
 import org.apache.fesod.sheet.converters.longconverter.LongStringConverter;
 import org.apache.fesod.sheet.enums.CellDataTypeEnum;
+import org.apache.fesod.sheet.exception.ExcelDataConvertException;
 import org.apache.fesod.sheet.support.ExcelTypeEnum;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -43,15 +54,17 @@ import org.springframework.web.multipart.MultipartFile;
 /**
  * Java 基线（yudao-boot-mini-jdk17 @9be291b8 的 Fesod 2.1.0 + POI 5.5.1，取自其构建产物）的 Excel 对照：
  * read：经真实的 ExcelUtils.read(MultipartFile, UserImportExcelVO.class) 读取，字典替身返回初始化 SQL 的男女、开启关闭；
- * write-template / write-export：与 ExcelUtils.write 相同的 Fesod 写入链（列宽、下拉框处理器与 Long 转文本），写到文件；
- * write-xls：同一模板写成 Excel 97-2003（BIFF）；
+ * Long 按十进制文本写进 JSON（不经 JSON 数字，避免对照端解析时丢精度），转换失败时带 Fesod 的行、列下标；
+ * write-template / write-export / write-dates：调用真实的 ExcelUtils.write(HttpServletResponse, ...)，参数同
+ * UserController 的导入模板与导出，响应体写到文件、响应头写到 JSON；
+ * write-xls：同一模板用 Fesod 写成 Excel 97-2003（BIFF），代表用户在 Excel 里另存为 .xls 的文件；
  * inspect：用 POI 列出工作表、单元格类型与值、样式、列宽，供与 ExcelJS 写出的文件逐格比较。输出 JSON。
  *
- * @author HUIHUI
+ * @author 芋道源码
  */
 public class JavaExcel {
 
-    /** 与 ExcelUtils.LONG_STRING_CONVERTER 相同（该字段为私有）。 */
+    /** 与 ExcelUtils.LONG_STRING_CONVERTER 相同（该字段为私有），只用于 write-xls。 */
     private static final Converter<Long> LONG_STRING_CONVERTER = new LongStringConverter() {
         @Override
         public CellDataTypeEnum supportExcelTypeKey() {
@@ -61,6 +74,9 @@ public class JavaExcel {
 
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .findAndRegisterModules()
+            .registerModule(new SimpleModule()
+                    .addSerializer(Long.class, ToStringSerializer.instance)
+                    .addSerializer(Long.TYPE, ToStringSerializer.instance))
             .enable(SerializationFeature.INDENT_OUTPUT);
 
     public static void main(String[] args) throws Exception {
@@ -73,10 +89,16 @@ public class JavaExcel {
                 }
                 Files.writeString(Path.of(args[1]), MAPPER.writeValueAsString(out));
             }
-            case "write-template" -> write(Path.of(args[1]), "用户列表", UserImportExcelVO.class, templateRows(), ExcelTypeEnum.XLSX);
+            // UserController#importTemplate
+            case "write-template" -> writeResponse(Path.of(args[1]), Path.of(args[2]), "用户导入模板.xls", "用户列表",
+                    UserImportExcelVO.class, templateRows());
+            // UserController#exportUserList 的写入调用
+            case "write-export" -> writeResponse(Path.of(args[1]), Path.of(args[2]), "用户数据.xls", "数据",
+                    UserRespVO.class, exportRows());
+            case "write-dates" -> writeResponse(Path.of(args[1]), Path.of(args[2]), "用户数据.xls", "数据",
+                    UserRespVO.class, dateRows());
             // 真正的 Excel 97-2003（BIFF）文件：Java 导入同样接受
             case "write-xls" -> write(Path.of(args[1]), "用户列表", UserImportExcelVO.class, templateRows(), ExcelTypeEnum.XLS);
-            case "write-export" -> write(Path.of(args[1]), "数据", UserRespVO.class, exportRows(), ExcelTypeEnum.XLSX);
             case "inspect" -> {
                 Map<String, Object> out = new LinkedHashMap<>();
                 for (int i = 2; i < args.length; i++) {
@@ -96,14 +118,61 @@ public class JavaExcel {
             result.put("rows", rows);
         } catch (Throwable e) {
             Throwable root = e;
-            while (root.getCause() != null && root.getCause() != root) {
-                root = root.getCause();
+            for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+                root = t;
+                if (t instanceof ExcelDataConvertException convert) {
+                    // 0 起的行、列下标（行含表头），对照 ExcelJS 读取器报错的位置
+                    result.put("rowIndex", convert.getRowIndex());
+                    result.put("columnIndex", convert.getColumnIndex());
+                }
             }
             result.put("error", e.getClass().getName());
             result.put("message", String.valueOf(e.getMessage()).lines().findFirst().orElse(""));
             result.put("root", root.getClass().getName() + ": " + String.valueOf(root.getMessage()).lines().findFirst().orElse(""));
         }
         return result;
+    }
+
+    /** 真实的 ExcelUtils.write：响应体写到 file，Content-Disposition 与 Content-Type 写到 headersFile。 */
+    private static <T> void writeResponse(Path file, Path headersFile, String filename, String sheet, Class<T> head,
+                                          List<T> data) throws Exception {
+        CapturedResponse response = new CapturedResponse();
+        ExcelUtils.write(response.proxy(), filename, sheet, head, data);
+        Files.write(file, response.body.toByteArray());
+        Map<String, Object> headers = new LinkedHashMap<>(response.headers);
+        headers.put("contentType", response.contentType);
+        Files.writeString(headersFile, MAPPER.writeValueAsString(headers));
+    }
+
+    /**
+     * 日期契约样例：1900 年前后与闰日、1970、DST 曾经调整过的上海墙上时间、2038、9999 年，另加 200 个 1900-03-01 至 2100-01-01
+     * 之间按固定步长取的秒级时刻（数据库 datetime 为秒精度，不含毫秒）。与 exceljs-user.mjs 的 DATE_ROWS 相同。
+     */
+    private static List<UserRespVO> dateRows() {
+        List<LocalDateTime> dates = new ArrayList<>(List.of(
+                LocalDateTime.of(1000, 1, 1, 0, 0, 0), LocalDateTime.of(1899, 12, 30, 12, 0, 0),
+                LocalDateTime.of(1899, 12, 31, 23, 59, 59), LocalDateTime.of(1900, 1, 1, 0, 0, 0),
+                LocalDateTime.of(1900, 2, 28, 23, 59, 59), LocalDateTime.of(1900, 3, 1, 0, 0, 0),
+                LocalDateTime.of(1904, 1, 1, 0, 0, 0), LocalDateTime.of(1970, 1, 1, 0, 0, 0),
+                LocalDateTime.of(1988, 4, 10, 2, 30, 0), LocalDateTime.of(2000, 2, 29, 12, 30, 45),
+                LocalDateTime.of(2026, 12, 14, 23, 59, 58), LocalDateTime.of(2038, 1, 19, 3, 14, 8),
+                LocalDateTime.of(9999, 12, 31, 23, 59, 59)));
+        long base = LocalDateTime.of(1900, 3, 1, 0, 0).toEpochSecond(ZoneOffset.UTC);
+        long range = LocalDateTime.of(2100, 1, 1, 0, 0).toEpochSecond(ZoneOffset.UTC) - base;
+        for (long i = 1; i <= 200; i++) {
+            dates.add(LocalDateTime.ofEpochSecond(base + (i * 2654435761L) % range, 0, ZoneOffset.UTC));
+        }
+        List<UserRespVO> rows = new ArrayList<>();
+        for (int i = 0; i < dates.size(); i++) {
+            UserRespVO row = new UserRespVO();
+            row.setId(i + 1L);
+            row.setUsername("d" + (i + 1));
+            row.setSex(1);
+            row.setStatus(0);
+            row.setLoginDate(dates.get(i));
+            rows.add(row);
+        }
+        return rows;
     }
 
     private static List<UserImportExcelVO> templateRows() {
@@ -248,6 +317,59 @@ public class JavaExcel {
             dto.setValue(value);
             dto.setStatus(0);
             return dto;
+        }
+    }
+
+    /** 只实现 ExcelUtils.write 用到的 HttpServletResponse 方法（输出流、加响应头、内容类型），调到其它方法即失败。 */
+    private static final class CapturedResponse implements InvocationHandler {
+
+        private final ByteArrayOutputStream body = new ByteArrayOutputStream();
+        private final Map<String, String> headers = new LinkedHashMap<>();
+        private String contentType;
+
+        private final ServletOutputStream stream = new ServletOutputStream() {
+            @Override
+            public boolean isReady() {
+                return true;
+            }
+
+            @Override
+            public void setWriteListener(WriteListener listener) {
+            }
+
+            @Override
+            public void write(int b) {
+                body.write(b);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) {
+                body.write(b, off, len);
+            }
+        };
+
+        HttpServletResponse proxy() {
+            return (HttpServletResponse) Proxy.newProxyInstance(JavaExcel.class.getClassLoader(),
+                    new Class<?>[]{HttpServletResponse.class}, this);
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] args) {
+            return switch (method.getName()) {
+                case "getOutputStream" -> stream;
+                case "addHeader", "setHeader" -> {
+                    headers.put((String) args[0], (String) args[1]);
+                    yield null;
+                }
+                case "setContentType" -> {
+                    contentType = (String) args[0];
+                    yield null;
+                }
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "equals" -> proxy == args[0];
+                case "toString" -> "CapturedResponse";
+                default -> throw new UnsupportedOperationException("HttpServletResponse#" + method.getName());
+            };
         }
     }
 

@@ -1,10 +1,12 @@
 // 用 ExcelJS 4.4.0 复现 Java 基线 ExcelUtils 的用户导入读取与模板、导出写入（选型兼容性测试用，不是 src/ 的实现）。
-// 读取：按表头文字（去首尾空白）匹配列、读全部工作表、跳过全空行、文本去首尾空白（Fesod autoTrim），字典按标签取值、
-// 取不到为 null；Long 列按十进制整数解析。写入：表头宋体 14 号加粗、25% 灰（indexed 22）、居中换行、细边框；Long 写文本，
-// Integer 写数值，LocalDateTime 写 yyyy-MM-dd HH:mm:ss 的日期序列值，null 写空单元格，字典值找不到写空串；
-// 列宽为最长 UTF-8 字节数加 2，上限 255。
+// 读取：按表头文字（去首尾 <= U+0020 的字符，同 Java String#trim）匹配列、读全部工作表、跳过全空行、文本同样去首尾
+// （Fesod autoTrim），字典按标签取值、取不到为 null；Long 列同 Fesod 的 new BigDecimal(文本).longValue()，读成 bigint
+// （同本仓库 Long 标识用 bigint 的规范，不经 number）。写入：表头宋体 14 号加粗、25% 灰（indexed 22）、居中换行、细边框；
+// Long 写文本，Integer 写数值，LocalDateTime 写 yyyy-MM-dd HH:mm:ss 的日期序列值（POI DateUtil.getExcelDate），null 写空
+// 单元格，字典值找不到写空串；列宽为最长 UTF-8 字节数加 2（日期按 LocalDateTime#toString），上限 255。
 import ExcelJS from 'exceljs';
 
+import { javaDigitOf } from '../../src/framework/job/java-chars.ts';
 import { checkZip } from './zip-guard.mjs';
 
 export const DICTS = {
@@ -85,17 +87,168 @@ function numberText(n) {
   return String(n);
 }
 
+/** Java String#trim：只去首尾 <= U+0020 的字符（JS trim 还会去全角空格、不换行空格）。 */
+function javaTrim(text) {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text.charCodeAt(start) <= 0x20) {
+    start++;
+  }
+  while (end > start && text.charCodeAt(end - 1) <= 0x20) {
+    end--;
+  }
+  return text.slice(start, end);
+}
+
 function emptyToNull(text) {
   if (text === null) {
     return null;
   }
-  const trimmed = text.trim();
+  const trimmed = javaTrim(text);
   return trimmed === '' ? null : trimmed;
 }
 
-export class ExcelReadError extends Error {}
+/** 转换失败：rowIndex、columnIndex 为 0 起的下标（行含表头），同 Fesod ExcelDataConvertException。 */
+export class ExcelReadError extends Error {
+  constructor(message, rowIndex, columnIndex) {
+    super(message);
+    this.rowIndex = rowIndex;
+    this.columnIndex = columnIndex;
+  }
+}
 
-function convert(field, value) {
+const INT_MIN = -(2n ** 31n);
+const INT_MAX = 2n ** 31n - 1n;
+
+/**
+ * JDK 17 new BigDecimal(text).longValue()：可选正负号，数字（Character#digit 认的各种十进制数字，含全角）中至多一个小数点，
+ * 可选 e/E 指数（指数去前导零后不超过 10 位、标度在 int 范围内）；舍去小数部分，超出 Long 时取低 64 位（不报错）。
+ * 不符合时抛错，对应 NumberFormatException。
+ */
+export function javaLongValue(text) {
+  let i = 0;
+  let negative = false;
+  if (text[0] === '-' || text[0] === '+') {
+    negative = text[0] === '-';
+    i = 1;
+  }
+  let digits = '';
+  let fractionDigits = 0;
+  let dot = false;
+  let exponent = 0n;
+  for (; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    const digit = javaDigitOf(c);
+    if (digit >= 0) {
+      digits += digit;
+      if (dot) {
+        fractionDigits++;
+      }
+    } else if (c === 0x2e) {
+      if (dot) {
+        throw new Error('多个小数点');
+      }
+      dot = true;
+    } else if (c === 0x65 || c === 0x45) {
+      exponent = javaExponent(text.slice(i + 1));
+      break;
+    } else {
+      throw new Error(`字符 ${text[i]} 不是数字、小数点或指数符号`);
+    }
+  }
+  if (digits === '') {
+    throw new Error('没有数字');
+  }
+  const scale = BigInt(fractionDigits) - exponent;
+  if (scale > INT_MAX || scale < INT_MIN) {
+    throw new Error('标度超出范围');
+  }
+  if (scale <= -64n) {
+    // 至少乘 10^64，低 64 位全为 0（JDK 同样走这条快路径）
+    return 0n;
+  }
+  let magnitude;
+  if (scale >= 0n) {
+    const keep = digits.length - Number(scale);
+    magnitude = keep <= 0 ? 0n : BigInt(digits.slice(0, keep));
+  } else {
+    magnitude = BigInt(digits) * 10n ** -scale;
+  }
+  return BigInt.asIntN(64, negative ? -magnitude : magnitude);
+}
+
+/** BigDecimal#parseExp：可选正负号、至少一位数字，去前导零后不超过 10 位。 */
+function javaExponent(text) {
+  let i = 0;
+  let negative = false;
+  if (text[0] === '-' || text[0] === '+') {
+    negative = text[0] === '-';
+    i = 1;
+  }
+  let rest = text.slice(i);
+  if (rest === '') {
+    throw new Error('指数没有数字');
+  }
+  while (rest.length > 10 && javaDigitOf(rest.charCodeAt(0)) === 0) {
+    rest = rest.slice(1);
+  }
+  if (rest.length > 10) {
+    throw new Error('指数位数过多');
+  }
+  let value = 0n;
+  for (let j = 0; j < rest.length; j++) {
+    const digit = javaDigitOf(rest.charCodeAt(j));
+    if (digit < 0) {
+      throw new Error('指数含非数字');
+    }
+    value = value * 10n + BigInt(digit);
+  }
+  return negative ? -value : value;
+}
+
+/**
+ * Fesod CellTagHandler 对数值单元格：new BigDecimal(<v> 原文).round(new MathContext(15, HALF_UP))，即先按 Excel 精度舍入到
+ * 15 位有效数字（逢 5 进位、远离 0），再交给转换器。返回 BigDecimal 语法的文本。
+ */
+function roundExcelPrecision(text) {
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(text);
+  if (!match) {
+    throw new Error(`数值 ${text} 无法解析`);
+  }
+  const [, sign, int, frac = '', exp = '0'] = match;
+  const all = `${int}${frac}`;
+  let digits = all.replace(/^0+/, '');
+  if (digits === '') {
+    return '0';
+  }
+  // 数值 = 0.digits × 10^point（去掉的每个前导零使小数点左移一位）
+  let point = int.length + Number(exp) - (all.length - digits.length);
+  if (digits.length > 15) {
+    const up = digits.charCodeAt(15) >= 0x35;
+    digits = digits.slice(0, 15);
+    if (up) {
+      const bumped = (BigInt(digits) + 1n).toString();
+      if (bumped.length > 15) {
+        point++;
+      }
+      digits = bumped.slice(0, 15);
+    }
+  }
+  return `${sign}0.${digits}e${point}`;
+}
+
+/** Long 列：文本单元格经 LongStringConverter（不舍入），数值经 LongNumberConverter，布尔经 LongBooleanConverter。 */
+function convertLong(value, text) {
+  const raw = value !== null && typeof value === 'object' && ('formula' in value || 'sharedFormula' in value) ? value.result : value;
+  if (typeof raw === 'boolean') {
+    return raw ? 1n : 0n;
+  }
+  // 数值单元格：Fesod 用 <v> 原文舍入到 15 位有效数字；ExcelJS 已 parseFloat 成 double，这里对其最短十进制表示做同样舍入。
+  // 原文不超过 17 位有效数字（Excel 与按 double 写出的写入方）时两者相同；更长的原文在舍入边界附近会差（已知差异，见 c27）
+  return javaLongValue(typeof raw === 'number' ? roundExcelPrecision(String(raw)) : text);
+}
+
+function convert(field, value, rowIndex, columnIndex) {
   if (field.type === 'dict') {
     // DictConvert：readCellData.getStringValue()，数值单元格没有字符串值
     const label = typeof value === 'string' || value?.richText ? emptyToNull(cellText(value)) : null;
@@ -110,13 +263,11 @@ function convert(field, value) {
     return null;
   }
   if (field.type === 'long') {
-    if (typeof value === 'number') {
-      return Math.trunc(value);
+    try {
+      return convertLong(value, text);
+    } catch (error) {
+      throw new ExcelReadError(`第 ${rowIndex + 1} 行「${field.head}」列不是数字：${text}（${error.message}）`, rowIndex, columnIndex);
     }
-    if (!/^[+-]?\d+$/.test(text)) {
-      throw new ExcelReadError(`第 ${field.head} 列不是整数：${text}`);
-    }
-    return Number(text);
   }
   return text;
 }
@@ -158,7 +309,7 @@ export async function readUserImport(buffer, { guard = true } = {}) {
       const item = {};
       for (const field of USER_IMPORT_FIELDS) {
         const col = columns.get(field.head);
-        item[field.key] = col === undefined ? null : convert(field, row.getCell(col).value);
+        item[field.key] = col === undefined ? null : convert(field, row.getCell(col).value, r - 1, col - 1);
       }
       rows.push(item);
     }
@@ -197,13 +348,22 @@ function cellFor(field, row) {
     return { value: text, width: utf8Length(text) };
   }
   if (field.type === 'datetime') {
-    // value 为 [年, 月, 日, 时, 分, 秒] 的本地时间。直接写序列值，算法同 POI DateUtil.getExcelDate（整天数 + 当天毫秒 / 86400000），
-    // 与 Java 逐位相同；传 Date 时 ExcelJS 用 毫秒 / 86400000 + 25569，末位会差（显示相同）
+    // value 为 [年, 月, 日, 时, 分, 秒] 的 LocalDateTime（秒精度，年份 1000–9999）。Fesod 把 LocalDateTime 直接交给 POI
+    // XSSFCell#setCellValue(LocalDateTime)，与时区无关；这里逐步照 POI 5.5.1 DateUtil.getExcelDate（1900 日期系统）：
+    // 1900 年以前（1899-12-31 除外）为 -1；否则 当天毫秒 / 86400000 + 自 1899-12-31 起的天数，结果不小于 60 再加 1（1900-02-29），
+    // 运算顺序相同才逐位相同。传 Date 时 ExcelJS 用 毫秒 / 86400000 + 25569，末位会差。列宽同 LocalDateTime#toString（秒为 0 时不带秒）
     const [y, mo, d, h, mi, s] = value;
-    const iso = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}T${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-    const days = (Date.UTC(y, mo - 1, d) - Date.UTC(1899, 11, 30)) / 86_400_000;
-    const fraction = (((h * 60.0 + mi) * 60.0 + s) * 1000.0) / 86_400_000;
-    return { value: fraction + days, numFmt: 'yyyy-MM-dd HH:mm:ss', width: utf8Length(iso) };
+    const pad = (n) => String(n).padStart(2, '0');
+    const text = `${y}-${pad(mo)}-${pad(d)}T${pad(h)}:${pad(mi)}${s > 0 ? `:${pad(s)}` : ''}`;
+    let serial = -1;
+    if (y >= 1900 || (y === 1899 && mo === 12 && d === 31)) {
+      const fraction = (((h * 60.0 + mi) * 60.0 + s) * 1000.0) / 86_400_000;
+      serial = fraction + (Date.UTC(y, mo - 1, d) - Date.UTC(1899, 11, 31)) / 86_400_000;
+      if (serial >= 60) {
+        serial += 1;
+      }
+    }
+    return { value: serial, numFmt: 'yyyy-MM-dd HH:mm:ss', width: utf8Length(text) };
   }
   const text = String(value);
   return { value: text, width: utf8Length(text) };
@@ -264,3 +424,29 @@ export const EXPORT_ROWS = [
   },
   { id: 9007199254740993n, username: 'big', nickname: '大编号', sex: 9, status: 1 },
 ];
+
+/** 日期契约样例，与 JavaExcel#dateRows 相同：固定的边界时刻，加 200 个 1900-03-01 至 2100-01-01 之间按固定步长取的秒级时刻。 */
+export const DATE_ROWS = (() => {
+  const dates = [
+    [1000, 1, 1, 0, 0, 0],
+    [1899, 12, 30, 12, 0, 0],
+    [1899, 12, 31, 23, 59, 59],
+    [1900, 1, 1, 0, 0, 0],
+    [1900, 2, 28, 23, 59, 59],
+    [1900, 3, 1, 0, 0, 0],
+    [1904, 1, 1, 0, 0, 0],
+    [1970, 1, 1, 0, 0, 0],
+    [1988, 4, 10, 2, 30, 0],
+    [2000, 2, 29, 12, 30, 45],
+    [2026, 12, 14, 23, 59, 58],
+    [2038, 1, 19, 3, 14, 8],
+    [9999, 12, 31, 23, 59, 59],
+  ];
+  const base = Date.UTC(1900, 2, 1) / 1000;
+  const range = Date.UTC(2100, 0, 1) / 1000 - base;
+  for (let i = 1; i <= 200; i++) {
+    const t = new Date((base + ((i * 2654435761) % range)) * 1000);
+    dates.push([t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), t.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds()]);
+  }
+  return dates.map((loginDate, i) => ({ id: BigInt(i + 1), username: `d${i + 1}`, sex: 1, status: 0, loginDate }));
+})();
