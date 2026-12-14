@@ -22,4 +22,15 @@ public class ExplicitIdInsertTests
         Assert.DoesNotContain("`remark`", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("`creator`", sql, StringComparison.Ordinal);
     }
+
+    /// <summary>PostgreSQL 主键序列照 Java 9be291b 的 @KeySequence：刷新令牌与访问令牌共用 system_oauth2_access_token_seq，其它表按表名。</summary>
+    [Fact]
+    public void SequenceNameFollowsJavaKeySequence()
+    {
+        Assert.Equal("system_oauth2_access_token_seq", TenantQueries.SequenceName("system_oauth2_refresh_token"));
+        Assert.Equal("system_oauth2_access_token_seq", TenantQueries.SequenceName("system_oauth2_access_token"));
+        Assert.Equal("system_users_seq", TenantQueries.SequenceName("system_users"));
+        Assert.Equal("system_sms_code_seq", TenantQueries.SequenceName("system_sms_code"));
+        Assert.Equal("infra_api_access_log_seq", TenantQueries.SequenceName("infra_api_access_log"));
+    }
 }

@@ -81,7 +81,7 @@ public static class TenantQueries
     /// <summary>
     /// 插入一行并返回主键：写 create_time、update_time；operatorId 为本次请求的登录用户时写 creator、updater。
     /// 值为 null 的列不写（取列默认值，对应 MyBatis-Plus 默认的 NOT_NULL 插入策略），所以匿名请求不写 creator、updater。
-    /// 带租户的表由调用方先写好 TenantId。MySQL 用自增列；PostgreSQL 的表没有默认值，先取 <c>&lt;表名&gt;_seq</c> 的 nextval
+    /// 带租户的表由调用方先写好 TenantId。MySQL 用自增列；PostgreSQL 的表没有默认值，先取序列（<see cref="SequenceName"/>）的 nextval
     /// 写进主键再插入（Java 在 PostgreSQL 上的 <c>IdType.INPUT</c> + <c>@KeySequence</c>）。
     /// </summary>
     public static async Task<long> InsertAsync<T>(this ISqlSugarClient db, T row, DateTime now, long? operatorId) where T : BaseDO, new()
@@ -120,11 +120,24 @@ public static class TenantQueries
         row.Creator = row.Updater = operatorId?.ToString(CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// PostgreSQL 主键序列：<c>&lt;表名&gt;_seq</c>，Java <c>@KeySequence</c> 不同名的照原样登记。9be291b 只有刷新令牌：<c>OAuth2RefreshTokenDO</c> 与
+    /// <c>OAuth2AccessTokenDO</c> 都是 <c>system_oauth2_access_token_seq</c>，两张表共用，<c>system_oauth2_refresh_token_seq</c> 不用
+    /// （修订前 Family 写过的库按 dotnet/AGENTS.md 第 13 节执行一次 postgresql-after-import.sql）。
+    /// </summary>
+    internal static string SequenceName(string table) =>
+        SequenceOverrides.TryGetValue(table, out var sequence) ? sequence : table + "_seq";
+
+    private static readonly Dictionary<string, string> SequenceOverrides = new(StringComparer.Ordinal)
+    {
+        ["system_oauth2_refresh_token"] = "system_oauth2_access_token_seq",
+    };
+
     private static async Task<long> InsertWithSequenceAsync<T>(ISqlSugarClient db, T row) where T : BaseDO, new()
     {
         var entity = db.EntityMaintenance.GetEntityInfo<T>();
         var key = entity.Columns.Single(column => column.IsPrimarykey);
-        var id = await db.Ado.GetLongAsync("SELECT nextval('" + entity.DbTableName + "_seq')").ConfigureAwait(false);
+        var id = await db.Ado.GetLongAsync("SELECT nextval('" + SequenceName(entity.DbTableName) + "')").ConfigureAwait(false);
         var keyType = Nullable.GetUnderlyingType(key.PropertyInfo.PropertyType) ?? key.PropertyInfo.PropertyType;
         key.PropertyInfo.SetValue(row, Convert.ChangeType(id, keyType, CultureInfo.InvariantCulture));
         await ExplicitIdInsertable(db, row).ExecuteCommandAsync().ConfigureAwait(false);

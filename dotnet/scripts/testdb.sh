@@ -4,7 +4,8 @@
 # testdb_start <运行目录> <标签前缀>：在 Docker context（默认 desktop-linux，忽略 DOCKER_HOST 等变量）新建数据库
 #   （TESTDB_DB_KIND=mysql 时 mysql:8.4，postgresql 时 postgres:17-alpine）与 redis:7-alpine，库名、账号、密码随机生成，
 #   只绑定 127.0.0.1 的随机端口，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或 sql/postgresql/ruoyi-vue-pro.sql 只读挂载初始化；
-#   PostgreSQL 导入后执行 postgresql-after-import.sql，把 system_tenant_seq 推过已用的最大租户编号（见 dotnet/AGENTS.md 第 13 节）。就绪后设置
+#   PostgreSQL 导入后执行 postgresql-after-import.sql，把 system_tenant_seq 推过已用的最大租户编号、访问令牌序列推过两张令牌表的
+#   最大编号（见 dotnet/AGENTS.md 第 13 节）。就绪后设置
 #   TESTDB_DATABASE_URL、TESTDB_REDIS_URL、TESTDB_DB_*、TESTDB_REDIS_* 与 TESTDB_DB_VERSION（同时写 TESTDB_MYSQL_VERSION，
 #   兼容旧引用）、TESTDB_REDIS_VERSION。
 # testdb_stop：按本轮唯一的名称与标签删除这两个容器及匿名卷，不碰其它容器。
@@ -114,7 +115,8 @@ testdb_start() {
     TESTDB_DB_VERSION="PostgreSQL $(testdb_db_query 'SHOW server_version')"
     # 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」角色，
     # 经接口新建的租户落到这些编号上会报 1_002_002_001。执行部署方同样要执行的 postgresql-after-import.sql：把序列推到
-    # system_tenant 与所有带 tenant_id 列的表里已用的最大编号（只前移），根 SQL 不改（与 Go run.sh 相同）。
+    # system_tenant 与所有带 tenant_id 列的表里已用的最大编号（只前移），根 SQL 不改（与 Go run.sh 相同）。同一脚本的第二段推进
+    # OAuth2 访问令牌序列，原样导入时不改动（见 dotnet/AGENTS.md 第 13 节「PostgreSQL 主库的差异」）。
     local seq_state
     seq_state="$(testdb_db_query "$(cat "$TESTDB_SCRIPT_DIR/postgresql-after-import.sql")")" \
       || { testdb_log "推进 system_tenant_seq 失败"; return 1; }

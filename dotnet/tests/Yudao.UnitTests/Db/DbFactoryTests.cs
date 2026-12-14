@@ -81,15 +81,36 @@ public class DbFactoryTests
         Assert.Equal(("db.local", 5433, "yudao", false), (postgres.Host, postgres.Port, postgres.Database, postgres.Pooling));
     }
 
+    /// <summary>
+    /// 取锁结果三分：MySqlConnector 读 GET_LOCK 为 long 1 / 0 / DBNull（NULL 是数据库出错，不是锁忙），Npgsql 读 pg_try_advisory_xact_lock 为 bool；
+    /// 其它整数类型照值判断，0、1 以外的值与非数值都按出错。
+    /// </summary>
     [Fact]
-    public void MySqlLockNameFitsSixtyFourCharacters()
+    public void NamedLockResultDistinguishesAcquiredBusyAndError()
     {
-        Assert.Equal("sms_code_send_lock:13900000000", DbNamedLock.MySqlName("sms_code_send_lock:13900000000"));
-        var exact = new string('a', 64);
-        Assert.Equal(exact, DbNamedLock.MySqlName(exact));
-        var hashed = DbNamedLock.MySqlName(new string('a', 65));
-        Assert.Equal(64, hashed.Length);
-        Assert.StartsWith("sha256:", hashed, StringComparison.Ordinal);
-        Assert.NotEqual(hashed, DbNamedLock.MySqlName(new string('b', 65)));
+        foreach (var acquired in new object[] { 1L, 1, (short)1, (sbyte)1, (byte)1, 1UL, 1u, (ushort)1, 1m, true })
+        {
+            Assert.True(DbNamedLock.Interpret(acquired), acquired.GetType().Name);
+        }
+        foreach (var busy in new object[] { 0L, 0, (short)0, (sbyte)0, (byte)0, 0UL, 0u, (ushort)0, 0m, false })
+        {
+            Assert.False(DbNamedLock.Interpret(busy), busy.GetType().Name);
+        }
+        foreach (var error in new object?[] { null, DBNull.Value, 2L, -1L, 0.5m, "1", "0", 1.0d })
+        {
+            Assert.Null(DbNamedLock.Interpret(error));
+        }
+
+        static Exception Busy() => new TimeoutException("busy");
+        DbNamedLock.EnsureAcquired(1L, Busy);
+        DbNamedLock.EnsureAcquired(true, Busy);
+        Assert.Throws<TimeoutException>(() => DbNamedLock.EnsureAcquired(0L, Busy));
+        Assert.Throws<TimeoutException>(() => DbNamedLock.EnsureAcquired(false, Busy));
+        Assert.Equal("数据库命名锁取锁失败：数据库返回 NULL",
+            Assert.Throws<InvalidOperationException>(() => DbNamedLock.EnsureAcquired(DBNull.Value, Busy)).Message);
+        Assert.Equal("数据库命名锁取锁失败：数据库返回 NULL",
+            Assert.Throws<InvalidOperationException>(() => DbNamedLock.EnsureAcquired(null, Busy)).Message);
+        Assert.Equal("数据库命名锁取锁失败：数据库返回 Int64 2",
+            Assert.Throws<InvalidOperationException>(() => DbNamedLock.EnsureAcquired(2L, Busy)).Message);
     }
 }

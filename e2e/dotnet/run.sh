@@ -11,7 +11,8 @@ usage() {
      dotnet/src/Yudao.Server，产物放在本轮日志目录；传 --server-dll 时直接使用该文件、不发布；
   2. 在指定的 Docker context 新建专用的数据库（MySQL 或 PostgreSQL，见 --db）与 Redis 容器（dotnet/scripts/testdb.sh），
      只绑定 127.0.0.1 的随机端口，库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或
-     sql/postgresql/ruoyi-vue-pro.sql（只读挂载）初始化；PostgreSQL 导入后把 system_tenant_seq 推过已用的最大租户编号；
+     sql/postgresql/ruoyi-vue-pro.sql（只读挂载）初始化；PostgreSQL 导入后执行 dotnet/scripts/postgresql-after-import.sql
+     （把 system_tenant_seq 推过已用的最大租户编号，访问令牌序列推过两张令牌表的最大编号）；
   3. 启动社交平台替身（social_fake.py，只绑 127.0.0.1 随机端口）；用白名单环境（env -i，只传 PATH、HOME、LANG、
      本脚本构造的连接串、指向替身的 YUDAO_SOCIAL_API_BASE_OVERRIDE 和 --server-env）在同一份库与 Redis
      上启动三个服务实例，验证码类型分别为 blockPuzzle（主实例）、clickWord、pictureWord；均监听

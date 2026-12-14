@@ -6,10 +6,10 @@ using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using MySqlConnector;
 using StackExchange.Redis;
 using Xunit;
 using Yudao.Framework.Common;
+using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Enums;
 using Yudao.Module.System.Sms;
@@ -17,8 +17,8 @@ using Yudao.Module.System.Sms;
 namespace Yudao.IntegrationTests;
 
 /// <summary>
-/// 验证码签发的两道锁（Redis 租约与数据库命名锁）与提交后的发送：在真库上直接调用 <see cref="SmsCodeService"/>。场景用种子模板
-/// admin-sms-login（渠道 4，钉钉调试）；用例期间把渠道 4 关闭，发送只写 IGNORE 日志、不访问外部渠道，结束后恢复。
+/// 验证码签发的两道锁（Redis 租约与数据库命名锁）与提交后的发送：在真库上直接调用 <see cref="SmsCodeService"/>，MySQL 与 PostgreSQL 都跑。场景用种子
+/// 模板 admin-sms-login（渠道 4，钉钉调试）；用例期间把渠道 4 关闭，发送只写 IGNORE 日志、不访问外部渠道，结束后恢复。
 /// </summary>
 public sealed class SmsCodeIssueTests(ServerFixture fixture)
 {
@@ -95,40 +95,124 @@ public sealed class SmsCodeIssueTests(ServerFixture fixture)
         var service = NewService(fixture.Redis, new CapturingLogger());
         await WithDebugChannelDisabledAsync(async () =>
         {
-            var blocker = (MySqlConnection)fixture.Db.CreateConnection();
-            await using (blocker)
+            var blocker = await NamedLockProbe.BlockTableAsync(fixture.Db, "system_sms_code");
+            Task first;
+            Task second;
+            bool secondDoneBeforeUnlock;
+            try
             {
-                await blocker.OpenAsync(Ct);
-                await ExecuteAsync(blocker, "LOCK TABLES system_sms_code WRITE");
-                Task first;
-                Task second;
-                bool secondDoneBeforeUnlock;
-                try
-                {
-                    first = Task.Run(() => service.SendSmsCodeAsync(TenantScope.Of(1), null, mobile, AdminSmsLoginScene, NewIp()), Ct);
-                    await WaitUntilAsync(() => DbLockHeldAsync(mobile), first);
-                    await fixture.Redis.GetDatabase().KeyDeleteAsync(SmsCodeService.SendLockKey(mobile));
-                    second = Task.Run(() => service.SendSmsCodeAsync(TenantScope.Of(1), null, mobile, AdminSmsLoginScene, NewIp()), Ct);
-                    await Task.WhenAny(second, Task.Delay(TimeSpan.FromSeconds(15), Ct));
-                    secondDoneBeforeUnlock = second.IsCompleted;
-                    Assert.False(first.IsCompleted);
-                }
-                finally
-                {
-                    await ExecuteAsync(blocker, "UNLOCK TABLES");
-                }
-#pragma warning disable VSTHRD003 // first、second 是本测试用 Task.Run 启动的签发，不涉及同步上下文
-                await first;
-                var error = await Assert.ThrowsAsync<ServiceException>(() => second);
-#pragma warning restore VSTHRD003
-                Assert.True(secondDoneBeforeUnlock);
-                Assert.Equal(ErrorCodeConstants.SmsCodeSendTooFast.Code, error.Code);
+                first = Task.Run(() => service.SendSmsCodeAsync(TenantScope.Of(1), null, mobile, AdminSmsLoginScene, NewIp()), Ct);
+                await WaitUntilAsync(() => DbLockHeldAsync(mobile), first);
+                await fixture.Redis.GetDatabase().KeyDeleteAsync(SmsCodeService.SendLockKey(mobile));
+                second = Task.Run(() => service.SendSmsCodeAsync(TenantScope.Of(1), null, mobile, AdminSmsLoginScene, NewIp()), Ct);
+                await Task.WhenAny(second, Task.Delay(TimeSpan.FromSeconds(15), Ct));
+                secondDoneBeforeUnlock = second.IsCompleted;
+                Assert.False(first.IsCompleted);
             }
+            finally
+            {
+                await NamedLockProbe.UnblockAsync(fixture.Db, blocker);
+            }
+#pragma warning disable VSTHRD003 // first、second 是本测试用 Task.Run 启动的签发，不涉及同步上下文
+            await first;
+            var error = await Assert.ThrowsAsync<ServiceException>(() => second);
+#pragma warning restore VSTHRD003
+            Assert.True(secondDoneBeforeUnlock);
+            Assert.Equal(ErrorCodeConstants.SmsCodeSendTooFast.Code, error.Code);
         });
 
         Assert.Equal(1, await CodeCountAsync(mobile));
         Assert.Equal(1, await IgnoredLogCountAsync(mobile));
         Assert.False(await DbLockHeldAsync(mobile));
+    }
+
+    /// <summary>
+    /// 签发持有数据库锁、卡在读最新记录时，持锁会话被强制断开（MySQL KILL，PostgreSQL pg_terminate_backend，模拟连接中断）：本次签发以数据库错误失败
+    /// （不是发送过快），不写验证码、不发送，Redis 锁照常释放；库恢复后立即重试，签发并发送一条。
+    /// </summary>
+    [Fact]
+    public async Task LockSessionLostFailsWithoutCodeAndRetryIssuesOnce()
+    {
+        var mobile = NewMobile();
+        var service = NewService(fixture.Redis, new CapturingLogger());
+        await WithDebugChannelDisabledAsync(async () =>
+        {
+            var blocker = await NamedLockProbe.BlockTableAsync(fixture.Db, "system_sms_code");
+            Task issuing;
+            try
+            {
+                issuing = Task.Run(() => service.SendSmsCodeAsync(TenantScope.Of(1), null, mobile, AdminSmsLoginScene, NewIp()), Ct);
+                await WaitUntilAsync(() => DbLockHeldAsync(mobile), issuing);
+                var holder = await NamedLockProbe.HolderAsync(fixture.Db, SmsCodeService.SendLockKey(mobile));
+                await NamedLockProbe.KillAsync(fixture.Db, holder!.Value);
+#pragma warning disable VSTHRD003 // issuing 是本测试用 Task.Run 启动的签发
+                var error = await Assert.ThrowsAnyAsync<Exception>(() => issuing);
+#pragma warning restore VSTHRD003
+                Assert.IsNotType<ServiceException>(error);
+            }
+            finally
+            {
+                await NamedLockProbe.UnblockAsync(fixture.Db, blocker);
+            }
+            Assert.Equal(0, await CodeCountAsync(mobile));
+            Assert.False(await fixture.Redis.GetDatabase().KeyExistsAsync(SmsCodeService.SendLockKey(mobile)));
+            await NamedLockProbe.WaitReleasedAsync(fixture.Db, SmsCodeService.SendLockKey(mobile));
+
+            await service.SendSmsCodeAsync(TenantScope.Of(1), null, mobile, AdminSmsLoginScene, NewIp());
+        });
+
+        Assert.Equal(1, await CodeCountAsync(mobile));
+        Assert.Equal(1, await IgnoredLogCountAsync(mobile));
+        Assert.False(await DbLockHeldAsync(mobile));
+    }
+
+    /// <summary>
+    /// 本库另一会话持有同一手机号的数据库锁：签发报发送过快、不写入，Redis 锁照常释放。MySQL 的 GET_LOCK 属于整个服务器，同一服务器上其它应用库的
+    /// 同名签发（锁名按 SHA1(库名:名称) 换成别的库名，以及修订前不带库名的原名）不挡本库签发。
+    /// </summary>
+    [Fact]
+    public async Task SameDatabaseLockIsBusyAndOtherDatabaseNamesDoNot()
+    {
+        var mobile = NewMobile();
+        var lockKey = SmsCodeService.SendLockKey(mobile);
+        var service = NewService(fixture.Redis, new CapturingLogger());
+        var owner = fixture.Db.CreateUnpooledConnection();
+        await using (owner)
+        {
+            await owner.OpenAsync(Ct);
+            if (fixture.Db.Dialect == DbDialect.PostgreSql)
+            {
+                await NamedLockProbe.ScalarAsync(owner, "SELECT pg_advisory_lock(hashtextextended(@name, 0))", lockKey);
+            }
+            else
+            {
+                Assert.Equal(1L, await NamedLockProbe.ScalarAsync(owner, "SELECT GET_LOCK(" + DbNamedLock.MySqlLockNameSql + ", 0)", lockKey));
+            }
+            await WithDebugChannelDisabledAsync(async () =>
+            {
+                var error = await Assert.ThrowsAsync<ServiceException>(() =>
+                    service.SendSmsCodeAsync(TenantScope.Of(1), null, mobile, AdminSmsLoginScene, NewIp()));
+                Assert.Equal(ErrorCodeConstants.SmsCodeSendTooFast.Code, error.Code);
+            });
+            Assert.Equal(0, await CodeCountAsync(mobile));
+            Assert.False(await fixture.Redis.GetDatabase().KeyExistsAsync(lockKey));
+        }
+        await NamedLockProbe.WaitReleasedAsync(fixture.Db, lockKey);
+
+        if (fixture.Db.Dialect == DbDialect.MySql)
+        {
+            var other = fixture.Db.CreateUnpooledConnection();
+            await using (other)
+            {
+                await other.OpenAsync(Ct);
+                Assert.Equal(1L, await NamedLockProbe.ScalarAsync(other, "SELECT GET_LOCK(SHA1(CONCAT('yudao_other_app', ':', @name)), 0)", lockKey));
+                Assert.Equal(1L, await NamedLockProbe.ScalarAsync(other, "SELECT GET_LOCK(@name, 0)", lockKey));
+                await WithDebugChannelDisabledAsync(() =>
+                    service.SendSmsCodeAsync(TenantScope.Of(1), null, mobile, AdminSmsLoginScene, NewIp()));
+            }
+            Assert.Equal(1, await CodeCountAsync(mobile));
+            Assert.Equal(1, await IgnoredLogCountAsync(mobile));
+        }
     }
 
     private SmsCodeService NewService(IConnectionMultiplexer redis, ILogger<SmsCodeService> logger) => new(
@@ -157,12 +241,9 @@ public sealed class SmsCodeIssueTests(ServerFixture fixture)
             "SELECT COUNT(*) FROM system_sms_log WHERE mobile = @mobile AND template_code = 'admin-sms-login' AND send_status = @status",
             new { mobile, status = SmsStatus.SendIgnore });
 
-    /// <summary>该手机号的数据库签发锁是否被某个会话持有（MySQL IS_USED_LOCK）。</summary>
-    private async Task<bool> DbLockHeldAsync(string mobile)
-    {
-        var holder = await fixture.Db.Create().Ado.GetScalarAsync("SELECT IS_USED_LOCK(@name)", new { name = SmsCodeService.SendLockKey(mobile) });
-        return holder is not null and not DBNull;
-    }
+    /// <summary>该手机号的数据库签发锁是否被某个会话持有（MySQL IS_USED_LOCK，PostgreSQL pg_locks）。</summary>
+    private async Task<bool> DbLockHeldAsync(string mobile) =>
+        await NamedLockProbe.HolderAsync(fixture.Db, SmsCodeService.SendLockKey(mobile)) is not null;
 
     private static async Task WaitUntilAsync(Func<Task<bool>> condition, Task running)
     {
@@ -178,15 +259,6 @@ public sealed class SmsCodeIssueTests(ServerFixture fixture)
             }
             Assert.True(DateTime.UtcNow < deadline, "等待签发取得数据库锁超时");
             await Task.Delay(50, Ct);
-        }
-    }
-
-    private static async Task ExecuteAsync(MySqlConnection connection, string sql)
-    {
-        var command = new MySqlCommand(sql, connection);
-        await using (command)
-        {
-            await command.ExecuteNonQueryAsync(Ct);
         }
     }
 

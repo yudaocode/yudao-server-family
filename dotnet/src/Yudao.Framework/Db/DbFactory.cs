@@ -39,11 +39,19 @@ public sealed class DbFactory
     /// <summary>
     /// 新建一个数据库句柄。不在事务里时每条语句各取池中连接；在事务里由 <see cref="InTransactionAsync{T}"/> 管理。
     /// </summary>
-    public ISqlSugarClient Create() => new SqlSugarClient(new ConnectionConfig
+    public ISqlSugarClient Create() => NewClient(_connectionString, autoClose: true);
+
+    /// <summary>
+    /// 新建一个独占一条不进连接池连接的句柄（<see cref="CreateUnpooledConnection"/> 同一连接串）：语句之间不关闭连接，由调用方释放句柄时关闭、
+    /// 结束数据库会话。供 <see cref="DbNamedLock"/> 在同一会话里持有 MySQL GET_LOCK 并执行事务。
+    /// </summary>
+    internal ISqlSugarClient CreateUnpooled() => NewClient(UnpooledConnectionString(), autoClose: false);
+
+    private SqlSugarClient NewClient(string connectionString, bool autoClose) => new(new ConnectionConfig
     {
         DbType = Dialect == DbDialect.PostgreSql ? SqlSugar.DbType.PostgreSQL : SqlSugar.DbType.MySql,
-        ConnectionString = _connectionString,
-        IsAutoCloseConnection = true,
+        ConnectionString = connectionString,
+        IsAutoCloseConnection = autoClose,
         InitKeyType = InitKeyType.Attribute,
         ConfigureExternalServices = new ConfigureExternalServices
         {
@@ -67,9 +75,12 @@ public sealed class DbFactory
     /// MySqlConnector 归还池中连接时不立即重置会话，池里的空闲连接会继续持有 GET_LOCK，所以这类连接不能进池。
     /// </summary>
     public DbConnection CreateUnpooledConnection() =>
+        Dialect == DbDialect.PostgreSql ? new NpgsqlConnection(UnpooledConnectionString()) : new MySqlConnection(UnpooledConnectionString());
+
+    private string UnpooledConnectionString() =>
         Dialect == DbDialect.PostgreSql
-            ? new NpgsqlConnection(new NpgsqlConnectionStringBuilder(_connectionString) { Pooling = false }.ConnectionString)
-            : new MySqlConnection(new MySqlConnectionStringBuilder(_connectionString) { Pooling = false }.ConnectionString);
+            ? new NpgsqlConnectionStringBuilder(_connectionString) { Pooling = false }.ConnectionString
+            : new MySqlConnectionStringBuilder(_connectionString) { Pooling = false }.ConnectionString;
 
     /// <summary>
     /// 在一个事务里执行：任一步抛出都整体回滚。事务句柄作为参数传给内层 Service 与 Repository，不放进环境上下文。

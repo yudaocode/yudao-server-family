@@ -137,12 +137,9 @@ internal sealed partial class SmsCodeService(
         }
         try
         {
-            var sendLock = await DbNamedLock.TryAcquireAsync(dbFactory, lockKey).ConfigureAwait(false)
-                           ?? throw ServiceException.Of(ErrorCodeConstants.SmsCodeSendTooFast);
-            await using (sendLock.ConfigureAwait(false))
-            {
-                return await CreateSmsCodeLockedAsync(database, operatorId, tenantId, mobile, scene, ip).ConfigureAwait(false);
-            }
+            return await DbNamedLock.InLockedTransactionAsync(dbFactory, lockKey,
+                db => CreateSmsCodeLockedAsync(db, database, operatorId, tenantId, mobile, scene, ip),
+                () => ServiceException.Of(ErrorCodeConstants.SmsCodeSendTooFast)).ConfigureAwait(false);
         }
         finally
         {
@@ -169,10 +166,10 @@ internal sealed partial class SmsCodeService(
         }
     }
 
-    /// <summary>持有两道签发锁时的判断与写入。</summary>
-    private async Task<string> CreateSmsCodeLockedAsync(IDatabase database, long? operatorId, long tenantId, string mobile, int scene, string ip)
+    /// <summary>持有两道签发锁时的判断与写入：读最新记录与插入都用持锁事务的句柄 db。</summary>
+    private async Task<string> CreateSmsCodeLockedAsync(ISqlSugarClient db, IDatabase database, long? operatorId, long tenantId, string mobile,
+        int scene, string ip)
     {
-        var db = dbFactory.Create();
         var last = await repository.SelectLastCodeAsync(db, mobile, null).ConfigureAwait(false);
         var lastScene = last;
         if (last is not null && last.Scene != scene)
