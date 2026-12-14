@@ -135,6 +135,48 @@ final class JsonBodyTest extends TestCase
         self::assertSame(['username' => 'u', 'password' => null], JsonBody::bind(JsonBody::decode('application/json', '{"x":1,"username":"u"}'), $types));
     }
 
+    /**
+     * JsonBody::bind 与 CodegenUpdateReqVO 共用的成员契约（JsonBody::eachMember，复核 f12cbfe）：同一组请求体在两条路径上
+     * 按文档顺序报第一个错误；残缺请求体先转换出错前的成员，再判定正在读的容器，都通过时报原语法错误。
+     */
+    public function testBindAndCodegenShareMemberContract(): void
+    {
+        // 期望：类型错误的字段名，或 PARSE（原语法错误）。bind 的 a、b 是 String（不收对象、数组）；codegen 的 table 收对象、
+        // columns 收数组
+        $paths = [
+            'bind' => [
+                static fn(\stdClass $body): mixed => JsonBody::bind($body, ['a' => 'string', 'b' => 'string']),
+                ['{"b":[1],"a":{}}' => 'b', '{"a":{},"b":[1]}' => 'a', '{"a":{},"b":[' => 'a', '{"x":1,"b":[' => 'b', '{"x":1,"y":[' => 'PARSE'],
+            ],
+            'codegen' => [
+                static fn(\stdClass $body): mixed => \app\infra\codegen\CodegenUpdateReqVO::fromJson($body),
+                ['{"columns":{},"table":[]}' => 'columns', '{"table":[],"columns":{}}' => 'table', '{"table":[],"columns":{' => 'table',
+                    '{"x":1,"table":[' => 'table', '{"x":1,"y":[' => 'PARSE', '{"x":1,"columns":[' => 'PARSE'],
+            ],
+        ];
+        foreach ($paths as $path => [$bind, $cases]) {
+            foreach ($cases as $body => $want) {
+                try {
+                    $bind(JsonBody::decode('application/json', $body));
+                    self::fail($path . ' 应当失败：' . $body);
+                } catch (ServiceException $e) {
+                    self::assertSame('请求参数类型错误:' . $want, $e->errorMsg, $path . ' ' . $body);
+                } catch (\RuntimeException $e) {
+                    self::assertSame('PARSE', $want, $path . ' ' . $body . ' ' . $e->getMessage());
+                    self::assertSame('请求体不是合法的 JSON', $e->getMessage());
+                }
+            }
+        }
+    }
+
+    public function testDecodeWithoutRecoveryThrowsSyntaxError(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('请求体不是合法的 JSON');
+
+        JsonBody::decode('application/json', '{"a":1,"b":[', false);
+    }
+
     public function testBomAndLastDuplicateWins(): void
     {
         $object = JsonBody::decode('application/json', "\xEF\xBB\xBF" . '{"a":"1","a":"2"}');

@@ -13,9 +13,13 @@ namespace app\framework\web;
  * 读；目标类型收这种值、或之前的成员都正常时才遇到语法错误（系统异常）。之前完整的成员同样按顺序先转换，转换失败
  * （如 Integer 收到 "abc"）先报。实跑证据见 e2e/php/test_php_json_root.py 的 JAVA_CONTAINER。
  *
- * 只在 JsonBody::bind（以及按文档顺序自行转换的 CodegenUpdateReqVO）里使用：bind 按类型转换已读出的成员，再判定
- * pending，都没有出错时抛出原来的语法错误。其它读法一律按语法错误：读、判断、写任何属性都抛原错误，不会把残缺的请求体
- * 当成空对象或部分对象使用。
+ * 只经 JsonBody::eachMember 读取（JsonBody::bind 与自行转换嵌套结构的 CodegenUpdateReqVO 共用这一个入口）：按文档顺序
+ * 交出已读出的成员，再交出 pending，调用方转换都没有出错时抛出原来的语法错误。只有 HTTP 请求体的 DTO 绑定会拿到它
+ * （HttpRequest::jsonBody）；读库里 JSON 等其它调用方用 JsonBody::decode 的 $recover = false，残缺时直接抛语法错误。
+ *
+ * 继承 stdClass 是为了不改动 DTO 的 `fromJson(\stdClass)` 签名（f12cbfe 复核指出的可维护性问题，按此限定范围）：读、
+ * 判断、写任何属性都抛原错误；但 get_object_vars、property_exists、foreach、json_encode 看到的是空对象而不报错，所以
+ * 请求体的成员只能经 JsonBody::eachMember / bind 读取，不要直接遍历。
  */
 final class IncompleteJsonObject extends \stdClass
 {
@@ -87,28 +91,25 @@ final class IncompleteJsonObject extends \stdClass
     }
 
     /**
-     * JsonBody::bind：按文档顺序转换已读出的成员，再按目标类型判定 pending（不收这种容器时报类型错误），都通过时抛出原来的
-     * 语法错误。
+     * JsonBody::eachMember：按文档顺序交出已读出的成员，再交出 pending（调用方按目标类型判定，不收这种容器时报类型错误），
+     * 都通过时抛出原来的语法错误。
      *
-     * @param array<string, string> $types
-     * @return never
+     * @param \Closure(string, mixed): void $visit
      */
-    public function bind(array $types): never
+    public function visit(\Closure $visit): never
     {
         foreach ($this->members as $name => $value) {
-            if (isset($types[$name])) {
-                JsonBody::convert((string) $name, $types[$name], $value);
-            }
+            $visit((string) $name, $value);
         }
-        if ($this->pending !== null && isset($types[$this->pending[0]])) {
-            JsonBody::convert($this->pending[0], $types[$this->pending[0]], $this->pending[1]);
+        if ($this->pending !== null) {
+            $visit($this->pending[0], $this->pending[1]);
         }
 
         throw $this->error;
     }
 
     /**
-     * 出错前已完整读出的成员，按文档顺序（供按文档顺序自行转换的调用方，如 CodegenUpdateReqVO）。
+     * 出错前已完整读出的成员，按文档顺序（单测核对扫描结果用；绑定一律经 JsonBody::eachMember）。
      *
      * @return array<string, mixed>
      */

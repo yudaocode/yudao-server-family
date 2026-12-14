@@ -32,9 +32,10 @@ final class JsonBody
     private const int INT_MAX = 2147483647;
 
     /**
-     * 校验 Content-Type 并解析请求体为对象（stdClass）。
+     * 校验 Content-Type 并解析请求体为对象（stdClass）。$recover 为 true（HTTP 请求体的 DTO 绑定）时，根对象残缺返回
+     * IncompleteJsonObject，成员只能经 eachMember / bind 读取；为 false 时残缺直接抛语法错误。
      */
-    public static function decode(string $contentType, string $body): \stdClass
+    public static function decode(string $contentType, string $body, bool $recover = true): \stdClass
     {
         if (!self::isJson($contentType)) {
             $shown = $contentType === '' ? 'application/octet-stream' : $contentType;
@@ -64,7 +65,7 @@ final class JsonBody
         } catch (\JsonException $e) {
             $error = new \RuntimeException('请求体不是合法的 JSON', 0, $e);
 
-            return IncompleteJsonObject::recover($body, $error) ?? throw $error;
+            return ($recover ? IncompleteJsonObject::recover($body, $error) : null) ?? throw $error;
         }
         if ($value === null) {
             throw ServiceException::typeMismatch(' request body 缺失');
@@ -239,27 +240,45 @@ final class JsonBody
      * 按字段类型取值，没有的字段为 null。类型：string、int、long、bool、longs（LongList）、strings（list<string>）、
      * datetime（LocalDateTime）、date（LocalDate）、raw（原样保留）、map。
      *
-     * 按成员在请求体里的先后转换（Jackson BeanDeserializer 边读边绑定，报文档里第一个转换错误；独立验收 f12cbfe 的
-     * `{"password":{…},"username":[…]}` Java 报 password），未知成员忽略。同名成员只转换最后一个（json_decode 只留最后
-     * 的值，Jackson 逐个转换）。
+     * 成员的先后与残缺请求体的处理见 eachMember；未知成员忽略。
      *
      * @param array<string, string> $types 字段名 → 类型（结果按这个顺序）
      * @return array<string, mixed>
      */
     public static function bind(\stdClass $object, array $types): array
     {
-        if ($object instanceof IncompleteJsonObject) {
-            $object->bind($types);
-        }
         $result = array_fill_keys(array_keys($types), null);
-        foreach (get_object_vars($object) as $name => $value) {
-            $name = (string) $name;
+        self::eachMember($object, static function (string $name, mixed $value) use ($types, &$result): void {
             if (isset($types[$name])) {
                 $result[$name] = self::convert($name, $types[$name], $value);
             }
-        }
+        });
 
         return $result;
+    }
+
+    /**
+     * DTO 绑定读取请求体成员的唯一入口（bind 与自行转换嵌套结构的 CodegenUpdateReqVO 共用）：按成员在请求体里的先后交给
+     * $visit（Jackson BeanDeserializer 边读边绑定，报文档里第一个转换错误；独立验收 f12cbfe 的
+     * `{"password":{…},"username":[…]}` Java 报 password）。请求体残缺（IncompleteJsonObject）时依次交出出错前完整的
+     * 成员与正在读的容器成员（空容器，只表示种类），都没有出错时抛原来的语法错误。
+     *
+     * 范围（复核 f12cbfe）：这里的「文档顺序」只对成员互不重名的 JSON 对象成立；正常请求体（前端 JSON.stringify 生成）
+     * 不会重名。同名成员只交出最后一个值、位置在第一次出现处（json_decode 与残缺扫描相同），Jackson
+     * 逐个转换，前面的值转换失败时 Java 先报——已知差异，只出现在重名的请求体上。残缺请求体里正在读的容器只看起始记号，
+     * 容器里已读出的元素不逐个转换（如 `{"menuIds":["abc",` PHP 报语法错误，Jackson 应先报该元素的转换错误，未实跑），
+     * 只出现在本身有语法错误的请求体上，两边都是失败，差在先报哪一个错误。
+     *
+     * @param \Closure(string, mixed): void $visit
+     */
+    public static function eachMember(\stdClass $object, \Closure $visit): void
+    {
+        if ($object instanceof IncompleteJsonObject) {
+            $object->visit($visit);
+        }
+        foreach (get_object_vars($object) as $name => $value) {
+            $visit((string) $name, $value);
+        }
     }
 
     public static function convert(string $field, string $type, mixed $value): mixed

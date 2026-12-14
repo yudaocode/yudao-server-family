@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace app\infra\codegen;
 
 use app\framework\exception\ServiceException;
-use app\framework\web\IncompleteJsonObject;
 use app\framework\web\JsonBody;
 
 final readonly class CodegenUpdateReqVO
@@ -28,26 +27,14 @@ final readonly class CodegenUpdateReqVO
     {
         $table = null;
         $columns = null;
-        // 请求体残缺时（IncompleteJsonObject）按同样的顺序转换出错前的成员与正在读的成员，都通过时报原来的语法错误
-        $bind = static function (string $name, mixed $value) use (&$table, &$columns): void {
+        // 与 JsonBody::bind 共用成员顺序与残缺请求体的处理（JsonBody::eachMember）
+        JsonBody::eachMember($body, static function (string $name, mixed $value) use (&$table, &$columns): void {
             if ($name === 'table') {
                 $table = $value === null ? null : new CodegenTableSaveReqVO(self::bindObject($value, CodegenTableSaveReqVO::TYPES, 'table'));
             } elseif ($name === 'columns') {
                 $columns = $value === null ? null : self::bindColumns($value);
             }
-        };
-        $incomplete = $body instanceof IncompleteJsonObject ? $body : null;
-        foreach ($incomplete === null ? get_object_vars($body) : $incomplete->members() as $name => $value) {
-            $bind((string) $name, $value);
-        }
-        if ($incomplete !== null) {
-            $pending = $incomplete->pending();
-            if ($pending !== null) {
-                $bind(...$pending);
-            }
-
-            throw $incomplete->error();
-        }
+        });
         if ($table === null) {
             throw ServiceException::invalidParam('表定义不能为空');
         }
