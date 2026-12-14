@@ -10,7 +10,7 @@ import (
 //
 //	Long → int64；Integer、Short、Byte → int32；String 与其它未知类型 → string；Boolean → bool（库里 db.Bit）；
 //	LocalDateTime、Date、LocalDate → time.Time（响应：LocalDate 为 [年,月,日] 的 web.LocalDate，其余为毫秒时间戳
-//	web.Time）；BigDecimal、Double、Float →
+//	web.Time；请求：LocalDate 为 web.LocalDate，另接受 [年,月,日]）；BigDecimal、Double、Float →
 //	json.Number（按数字原文读写）；多选字段（CodegenHelper#isCollection）→ db.JSONList（JSON 数组文本）。
 //
 // 主键一律按 Long（int64）生成，与 web.ID、web.IDs 一致。
@@ -116,6 +116,9 @@ func newGoColumn(c *genColumn) goColumn {
 		case "time":
 			g.RespType, g.ModelToResp = "*web.Time", "web.TimePtr(row."+g.Field+")"
 			if c.JavaType == "LocalDate" {
+				// 请求也按 web.LocalDate 绑定：接受响应的 [年,月,日]，标量同 LocalDateTime 的入口
+				g.ReqType, g.ReqToModel = "*web.LocalDate", "req."+g.Field+".TimePtr()"
+				g.UpdateStmt = "db.SetIfNotNil(values, " + quoteGo(c.ColumnName) + ", " + g.ReqToModel + ")"
 				g.RespType, g.ModelToResp = "*web.LocalDate", "web.LocalDatePtr(row."+g.Field+")"
 			}
 		}
@@ -216,7 +219,7 @@ func newGoContext(ctx *genContext) goContext {
 		}
 	}
 	for _, c := range g.SaveColumns {
-		if c.Go.Kind == "time" && !c.IsCollection {
+		if strings.HasPrefix(c.Go.ReqType, "*time.") {
 			g.HandlerTime = true
 		}
 	}

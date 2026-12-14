@@ -3,7 +3,9 @@
 经 HTTP 在本轮专用库导入、预览两张表（业务主键 inventory_no、普通主键 id，其余字段相同），把预览给出的 Go 文件原样放进
 本仓库 go 模块的临时包（go/internal/infra/codegen/testdata/run-*，用例结束删除），再用 go test 驱动生成的 Service 连同一个
 库：新增、查询、分页、修改、逻辑删除、批量删除，按服务时区 Asia/Shanghai 与 UTC 各跑一遍，并用生成的 RespVO 与 HTTP 框架
-同一个 JSON 序列化（web.Marshal）取响应体。--db mysql、--db postgresql 各跑一次。
+同一个 JSON 序列化（web.Marshal）取响应体。另把生成的 handler 登记到回环 HTTP 监听（认证用同库 System 的
+SecurityBackend 与真实登录的管理员令牌），两个时区下经 HTTP 新增、修改、详情、删除，核对 LocalDate 请求：详情返回的
+[年,月,日]（含把详情原样提交回去）、原有的日期字符串、null 与空数组。--db mysql、--db postgresql 各跑一次。
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
 - do.vm 按 column.primaryKey 标 @TableId，PostgreSQL 上 IdType.INPUT + @KeySequence 取 `<表名>_seq`
@@ -11,6 +13,8 @@
   默认 b'0'，PostgreSQL int2 默认 0）；删除写 deleted = 1，查询带 deleted = 0
 - LocalDate 字段的响应按 JavaTimeModule LocalDateSerializer 输出 [年,月,日]（固定 Java Spring MVC 在上海与 UTC 实跑
   `{"birthDate":[2000,1,2]}`，YudaoJacksonAutoConfiguration 只把 LocalDateTime 改成毫秒时间戳）；LocalDateTime 为毫秒时间戳
+- LocalDate 请求按 LocalDateDeserializer：[2000,1,2] 与 "2000-01-02" 都绑定为 2000-01-02、null 为 null（固定 Java Spring MVC
+  在上海与 UTC 实跑）；空数组为 null，[2000,2,30] 为 JsonMappingException、按系统异常（Jackson 源码与 Java 探针）
 """
 
 import os
@@ -21,9 +25,9 @@ import sys
 import unittest
 from pathlib import Path
 
-from e2e_support import env, is_postgres, run_sql
+from e2e_support import env, is_postgres, root_admin, run_sql
 from test_infra_codegen import api, detail, import_one, update_body
-from test_system_admin import ok, tag
+from test_system_admin import ok, root_token, tag
 
 GO_MODULE = Path(__file__).resolve().parents[2] / "go"
 RUN_ROOT = GO_MODULE / "internal" / "infra" / "codegen" / "testdata"
@@ -31,16 +35,26 @@ RUN_ROOT = GO_MODULE / "internal" / "infra" / "codegen" / "testdata"
 PROOF = r'''package PKG
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"yudao-server-family/go/internal/framework/db"
+	yredis "yudao-server-family/go/internal/framework/redis"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system"
 )
 
 func TestGeneratedRuns(t *testing.T) {
@@ -56,11 +70,17 @@ func TestGeneratedRuns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		web.SetTimeZone(loc) // 同 app.Run：请求绑定与连接池用同一个服务时区
 		s := NewService(gdb)
-		name, enabled := "生成-"+zone, true
-		birth := time.Date(2000, 1, 2, 0, 0, 0, 0, loc)
+		name := "生成-" + zone
 		happen := time.Date(2024, 5, 6, 7, 8, 9, 0, loc)
-		id, err := s.CreateTYP(ctx, ts, &operator, &TYPSaveReqVO{Name: &name, Enabled: &enabled, BirthDate: &birth, HappenTime: &happen})
+		// 请求按 HTTP 的绑定规则解析（生成的请求类型改动时这里不用跟着改）
+		var create TYPSaveReqVO
+		if err := web.DecodeJSON([]byte(fmt.Sprintf(`{"name":%q,"enabled":true,"birthDate":"2000-01-02","happenTime":%d}`,
+			name, happen.UnixMilli())), &create); err != nil {
+			t.Fatal(err)
+		}
+		id, err := s.CreateTYP(ctx, ts, &operator, &create)
 		if err != nil {
 			t.Fatalf("%s 新增失败：%v", zone, err)
 		}
@@ -119,6 +139,128 @@ func TestGeneratedRuns(t *testing.T) {
 			t.Fatalf("%s 批量删除后应查不到：%+v %v", zone, row, err)
 		}
 		t.Logf("EVIDENCE zone=%s id=%d other=%d detail=%s page=%s", zone, id, other, compact(t, detail), compact(t, first))
+		sqlDB, _ := gdb.DB()
+		_ = sqlDB.Close()
+	}
+}
+
+// TestGeneratedHTTP 生成的 handler 登记到回环 HTTP 监听上（认证用同库 System 的 SecurityBackend 与真实登录的管理员
+// 令牌），按两种服务时区各跑一遍：LocalDate 请求接受详情返回的 [年,月,日]（含把详情原样提交回去）、原有的日期字符串，
+// null 与空数组为 null（修改时不改这一列），不存在的日期 [2000,2,30] 为系统异常（Java 为 JsonMappingException）。
+func TestGeneratedHTTP(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	rc, err := yredis.Open(ctx, os.Getenv("E2E_SERVER_REDIS_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	saved := web.TimeZone()
+	defer web.SetTimeZone(saved)
+	for _, zone := range []string{"Asia/Shanghai", "UTC"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		web.SetTimeZone(loc)
+		gdb, err := db.Open(os.Getenv("CODEGEN_RUN_DB"), loc, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		module := system.New(gdb, rc, nil, system.Config{}, system.InfraAPI{})
+		router := gin.New()
+		router.Use(web.Authenticate(module.SecurityBackend()))
+		NewHandler(NewService(gdb)).Register(web.NewRouteGroup(router.Group("/admin-api")))
+		server := httptest.NewServer(router)
+		paths := map[string]string{}
+		for _, route := range router.Routes() {
+			paths[path.Base(route.Path)] = route.Path
+		}
+		call := func(method, op, query string, body any) map[string]any {
+			var payload []byte
+			if body != nil {
+				if payload, err = json.Marshal(body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			req, err := http.NewRequest(method, server.URL+paths[op]+query, bytes.NewReader(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+os.Getenv("CODEGEN_RUN_TOKEN"))
+			req.Header.Set("tenant-id", os.Getenv("CODEGEN_RUN_TENANT"))
+			res, err := server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			raw, _ := io.ReadAll(res.Body)
+			var result map[string]any
+			if res.StatusCode != http.StatusOK || json.Unmarshal(raw, &result) != nil {
+				t.Fatalf("%s %s %s：%d %s", zone, method, op, res.StatusCode, raw)
+			}
+			t.Logf("EVIDENCE http zone=%s %s %s%s %s => %s", zone, method, op, query, payload, raw)
+			return result
+		}
+		okData := func(result map[string]any) any {
+			if result["code"] != float64(0) {
+				t.Fatalf("%s 应成功：%v", zone, result)
+			}
+			return result["data"]
+		}
+		detail := func(id any) map[string]any {
+			return okData(call(http.MethodGet, "get", fmt.Sprintf("?id=%v", id), nil)).(map[string]any)
+		}
+		checkBirth := func(id any, want any, step string) map[string]any {
+			got := detail(id)
+			if !reflect.DeepEqual(got["birthDate"], want) {
+				t.Fatalf("%s %s：birthDate = %#v，应为 %#v；%v", zone, step, got["birthDate"], want, got)
+			}
+			return got
+		}
+		name := "HTTP-" + zone
+		happen := time.Date(2024, 5, 6, 7, 8, 9, 0, loc).UnixMilli()
+		jan2, mar4 := []any{2000.0, 1.0, 2.0}, []any{2000.0, 3.0, 4.0}
+		form := func(birth any, id any) map[string]any {
+			body := map[string]any{"name": name, "enabled": true, "birthDate": birth}
+			if id != nil {
+				body["PKJSON"] = id
+			}
+			return body
+		}
+		created := []any{}
+		first := okData(call(http.MethodPost, "create", "", map[string]any{"name": name, "enabled": true,
+			"birthDate": []int{2000, 1, 2}, "happenTime": happen}))
+		created = append(created, first)
+		if got := checkBirth(first, jan2, "数组新增"); got["happenTime"] != float64(happen) {
+			t.Fatalf("%s happenTime：%v", zone, got)
+		}
+		okData(call(http.MethodPut, "update", "", form("2000-03-04", first)))
+		checkBirth(first, mar4, "字符串修改")
+		okData(call(http.MethodPut, "update", "", form([]int{2000, 1, 2}, first)))
+		echoed := checkBirth(first, jan2, "数组修改")
+		okData(call(http.MethodPut, "update", "", echoed)) // 详情原样提交回去
+		checkBirth(first, jan2, "详情回传")
+		okData(call(http.MethodPut, "update", "", form(nil, first)))
+		checkBirth(first, jan2, "null 修改不改")
+		okData(call(http.MethodPut, "update", "", form([]int{}, first)))
+		checkBirth(first, jan2, "空数组修改不改")
+		for _, c := range []struct {
+			birth any
+			want  any
+		}{{"2000-01-02", jan2}, {nil, nil}, {[]int{}, nil}} {
+			id := okData(call(http.MethodPost, "create", "", form(c.birth, nil)))
+			created = append(created, id)
+			checkBirth(id, c.want, fmt.Sprintf("新增 %v", c.birth))
+		}
+		if bad := call(http.MethodPost, "create", "", form([]int{2000, 2, 30}, nil)); bad["code"] != float64(500) {
+			t.Fatalf("%s 不存在的日期应为系统异常：%v", zone, bad)
+		}
+		for _, id := range created {
+			okData(call(http.MethodDelete, "delete", fmt.Sprintf("?id=%v", id), nil))
+		}
+		server.Close()
 		sqlDB, _ := gdb.DB()
 		_ = sqlDB.Close()
 	}
@@ -224,20 +366,24 @@ class GeneratedGoTest(unittest.TestCase):
 
         go_env = {key: value for key, value in os.environ.items() if key != "GOROOT"}
         go_env.update(GOTOOLCHAIN="local", GOFLAGS="-mod=readonly -buildvcs=false", CODEGEN_RUN_DB=database_url(),
+                      CODEGEN_RUN_TOKEN=root_token(), CODEGEN_RUN_TENANT=str(root_admin()["tenant_id"]),
                       PATH=os.path.dirname(go_binary()) + os.pathsep + os.environ.get("PATH", ""))
-        result = subprocess.run([go_binary(), "test", "-count=1", "-v", "-run", "TestGeneratedRuns",
+        result = subprocess.run([go_binary(), "test", "-count=1", "-v", "-run", "^TestGenerated(Runs|HTTP)$",
                                  "./" + target.relative_to(GO_MODULE).as_posix()],
                                 cwd=GO_MODULE, env=go_env, capture_output=True, text=True, timeout=600)
-        output = (result.stdout + result.stderr).replace(env("E2E_DB_PASSWORD"), "***")
+        output = (result.stdout + result.stderr).replace(env("E2E_DB_PASSWORD"), "***").replace(root_token(), "***")
         self.assertEqual(result.returncode, 0, output)
+        self.assertIn("--- PASS: TestGeneratedHTTP", output)
         for line in output.splitlines():
             if "EVIDENCE" in line:
                 print(f"[evidence] {pk} {line.strip()}", file=sys.stderr)
         rows = run_sql(f"SELECT {pk}, deleted + 0, updater FROM {name} ORDER BY {pk};")
-        self.assertEqual(len(rows), 4)
-        self.assertEqual([(row[1], row[2]) for row in rows], [("1", "1")] * 4)
+        # Service 两个时区各 2 行，HTTP 两个时区各新增 4 行（不存在的日期没有写入），都已逻辑删除
+        self.assertEqual(len(rows), 4 + 8)
+        self.assertEqual([row[1] for row in rows], ["1"] * 12)
+        self.assertEqual([row[2] for row in rows[:4]], ["1"] * 4)
         if is_postgres():
-            self.assertEqual([row[0] for row in rows], ["405", "406", "407", "408"])
+            self.assertEqual([row[0] for row in rows], [str(405 + i) for i in range(12)])
         print(f"[evidence] {pk} rows={rows}", file=sys.stderr)
 
     def test_business_primary_key(self):

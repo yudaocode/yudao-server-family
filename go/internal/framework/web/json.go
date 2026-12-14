@@ -59,6 +59,11 @@ func (d LocalDate) MarshalJSON() ([]byte, error) {
 	return []byte("[" + strconv.Itoa(year) + "," + strconv.Itoa(int(month)) + "," + strconv.Itoa(day) + "]"), nil
 }
 
+// TimePtr 请求里绑定的 LocalDate 转成写库的 *time.Time（nil 仍为 nil）。
+func (d *LocalDate) TimePtr() *time.Time {
+	return (*time.Time)(d)
+}
+
 // LocalDatePtr 把可空日期转成可空 LocalDate。
 func LocalDatePtr(t *time.Time) *LocalDate {
 	if t == nil {

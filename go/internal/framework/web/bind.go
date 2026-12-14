@@ -230,12 +230,18 @@ func jsonName(field reflect.StructField) string {
 	return name
 }
 
-var timeType = reflect.TypeOf(time.Time{})
+var (
+	timeType      = reflect.TypeOf(time.Time{})
+	localDateType = reflect.TypeOf(LocalDate{})
+)
 
 // assign 按目标类型转换一个 JSON 值。
 func assign(field reflect.Value, value any, path string) error {
 	if field.Type() == reflect.PointerTo(timeType) {
 		return assignDateTime(field, value, path)
+	}
+	if field.Type() == reflect.PointerTo(localDateType) {
+		return assignLocalDate(field, value, path)
 	}
 	if field.Kind() == reflect.Slice {
 		_, err := assignSlice(field, value, path)
@@ -505,6 +511,50 @@ func assignDateTime(field reflect.Value, value any, path string) error {
 		return fmt.Errorf("字段 %s 的日期时间无法解析: %w", path, err)
 	}
 	field.Set(reflect.ValueOf(&parsed))
+	return nil
+}
+
+// assignLocalDate LocalDate 字段（代码生成的 DATE 列）。数组照 Jackson LocalDateDeserializer：空数组为 null，否则须为
+// 三个整数 [年,月,日]（详情与分页返回的格式，见 LocalDate），取服务时区那一天的零点；元素不是 JSON 整数、个数不对、
+// 超出 int 或日期不存在时 Java 抛的不是 InvalidFormatException，同样按系统异常。标量沿用 assignDateTime 的入口（空白
+// 为 null，整数串为毫秒时间戳，其余按日期格式），与 Java 的差异见 go/AGENTS.md 第 13 节。
+func assignLocalDate(field reflect.Value, value any, path string) error {
+	items, isArray := value.([]any)
+	if !isArray {
+		var parsed *time.Time
+		if err := assignDateTime(reflect.ValueOf(&parsed).Elem(), value, path); err != nil {
+			return err
+		}
+		field.Set(reflect.ValueOf((*LocalDate)(parsed)))
+		return nil
+	}
+	if len(items) == 0 {
+		field.Set(reflect.Zero(field.Type()))
+		return nil
+	}
+	if len(items) != 3 {
+		return fmt.Errorf("字段 %s 的日期数组不是 [年,月,日]", path)
+	}
+	var parts [3]int
+	for i, item := range items {
+		number, ok := item.(json.Number)
+		if !ok || !timestampPattern.MatchString(number.String()) {
+			return fmt.Errorf("字段 %s 的日期数组第 %d 个元素不是整数", path, i+1)
+		}
+		n, err := strconv.ParseInt(number.String(), 10, 32)
+		if err != nil {
+			return fmt.Errorf("字段 %s 的日期数组第 %d 个元素超出 int 范围", path, i+1)
+		}
+		parts[i] = int(n)
+	}
+	year, month, day := parts[0], parts[1], parts[2]
+	date := time.Date(year, time.Month(month), day, 0, 0, 0, 0, TimeZone())
+	if year < -999_999_999 || year > 999_999_999 || month < 1 || month > 12 ||
+		date.Year() != year || int(date.Month()) != month || date.Day() != day {
+		return fmt.Errorf("字段 %s 的日期不存在", path)
+	}
+	local := LocalDate(date)
+	field.Set(reflect.ValueOf(&local))
 	return nil
 }
 
