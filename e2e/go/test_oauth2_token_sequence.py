@@ -10,6 +10,10 @@ PostgreSQL 的三种库状态（序列先推过已用的最大编号，只前移
 - Family 修订前写入：刷新令牌取自刷新令牌序列、可能超过访问令牌序列；需先执行 go/AGENTS.md 第 13 节的序列初始化，
   未执行时签发与已有主键冲突、整笔回滚
 - 同一事务内访问令牌主键冲突：已插入的刷新令牌随之回滚
+
+序列初始化（停服切换时执行）只在两张表的最大编号已达到序列的下一个可用号时前移（setval 第三个参数为 true，下一个是
+最大编号 + 1），否则保持原状：Java 写入的库不变；从未取过号的序列（is_called = false，下一个就是 last_value，新库为
+START 1）不被改成已调用。各种序列状态在独立 schema 里对两张表的同结构副本原样执行（test_sequence_init_states）。
 """
 
 import secrets
@@ -24,9 +28,9 @@ ACCESS_SEQ = "system_oauth2_access_token_seq"
 REFRESH_SEQ = "system_oauth2_refresh_token_seq"
 
 # go/AGENTS.md 第 13 节「OAuth2 令牌序列」的初始化语句（原样）
-SEQUENCE_INIT = (f"SELECT setval('{ACCESS_SEQ}', GREATEST((SELECT last_value FROM {ACCESS_SEQ}), "
-                 "(SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token), "
-                 "(SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token)));")
+SEQUENCE_INIT = (f"SELECT setval('{ACCESS_SEQ}', GREATEST(s.last_value, t.high), s.is_called OR t.high >= s.last_value) "
+                 f"FROM {ACCESS_SEQ} s, (SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token), "
+                 "(SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token)) AS high) t;")
 
 
 def evidence(name, **values):
@@ -103,6 +107,11 @@ class TokenSequenceTest(unittest.TestCase):
         self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(data["accessToken"]))["code"], 0)
         return int(refresh_id[0][0]), int(access_id[0][0])
 
+    def sequence_state(self, sequence=ACCESS_SEQ):
+        """(last_value, is_called 为 1/0)。"""
+        row = pg(f"SELECT last_value, is_called::int FROM {sequence};")[-1]
+        return int(row[0]), int(row[1])
+
     def token_count(self):
         return run_sql("SELECT (SELECT COUNT(*) FROM system_oauth2_refresh_token), "
                        "(SELECT COUNT(*) FROM system_oauth2_access_token);")[0]
@@ -119,6 +128,10 @@ class TokenSequenceTest(unittest.TestCase):
         self.assertEqual([int(row[0]) for row in before], [x + 1, x + 2, x + 3, x + 4])
         # 刷新令牌序列的下一个值 x + 1 正是 Java 写入的刷新令牌主键
         self.assertEqual(scalar(f"SELECT last_value FROM {REFRESH_SEQ};"), x)
+        # 停服切换时照文档执行初始化：Java 写入的库序列已领先，两次执行都不改变
+        for _ in range(2):
+            pg(SEQUENCE_INIT)
+            self.assertEqual(self.sequence_state(), (x + 4, 1))
 
         logged_in = login()
         self.assertEqual(logged_in["code"], 0, logged_in)
@@ -152,8 +165,11 @@ class TokenSequenceTest(unittest.TestCase):
         self.assertEqual(self.token_count(), counts)
         self.assertEqual(self.legacy_rows(), before)
 
-        pg(SEQUENCE_INIT)
-        self.assertEqual(scalar(f"SELECT last_value FROM {ACCESS_SEQ};"), x + 4)
+        # 初始化前访问令牌序列停在失败签发取走的 x + 3（已调用）；推到最大编号 x + 4，再执行一次不变
+        self.assertEqual(self.sequence_state(), (x + 3, 1))
+        for _ in range(2):
+            pg(SEQUENCE_INIT)
+            self.assertEqual(self.sequence_state(), (x + 4, 1))
         logged_in = login()
         self.assertEqual(logged_in["code"], 0, logged_in)
         self.tokens.append(logged_in["data"]["refreshToken"])
@@ -164,6 +180,53 @@ class TokenSequenceTest(unittest.TestCase):
         self.assertEqual([row for row in self.legacy_rows() if row in before], before)
         evidence("family", base=x, legacy=[row[0] for row in before], failed_login="23505@x+3", init_to=x + 4,
                  login=(x + 5, x + 6), refresh=x + 7)
+
+    @unittest.skipUnless(is_postgres(), "PostgreSQL 的序列")
+    def test_sequence_init_states(self):
+        """独立 schema 里建两张表的同结构副本与同名序列，按 search_path 原样执行初始化语句：
+        (序列 START、是否先取过号、刷新令牌编号、访问令牌编号) → 执行后的 (last_value, is_called) 与下一个号。"""
+        schema = "e2e_seq_" + secrets.token_hex(4)
+        self.addCleanup(pg, f"DROP SCHEMA IF EXISTS {schema} CASCADE;")
+        cases = [
+            # 新库：空表、从未取号的序列保持 1/false，第一个号仍是 1
+            ("empty_fresh", 1, False, [], [], (1, 0), 1),
+            # 从未取号、两表编号都在下一个可用号之前：不变
+            ("fresh_rows_below", 100, False, [98], [99], (100, 0), 100),
+            # 从未取号、已有行恰好占着下一个可用号：前移到最大编号
+            ("fresh_row_at_next", 100, False, [100], [], (100, 1), 101),
+            ("fresh_rows_above", 100, False, [120], [150], (150, 1), 151),
+            # 已取号（Java 写入或修订后的 Go）：最大编号不超过 last_value 时不变
+            ("called_rows_below", 100, True, [80], [100], (100, 1), 101),
+            # 修订前 Family：刷新令牌编号超过访问令牌序列
+            ("called_refresh_ahead", 100, True, [130], [100], (130, 1), 131),
+            ("called_empty", 100, True, [], [], (100, 1), 101),
+        ]
+        results = {}
+        for name, start, called, refresh_ids, access_ids, want_state, want_next in cases:
+            with self.subTest(name):
+                setup = [f"DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}; SET search_path TO {schema};",
+                         "CREATE TABLE system_oauth2_refresh_token (LIKE public.system_oauth2_refresh_token INCLUDING ALL);",
+                         "CREATE TABLE system_oauth2_access_token (LIKE public.system_oauth2_access_token INCLUDING ALL);",
+                         f"CREATE SEQUENCE {ACCESS_SEQ} START {start};"]
+                if called:
+                    setup.append(f"SELECT setval('{ACCESS_SEQ}', {start});")
+                for row_id in refresh_ids:
+                    setup.append(self.refresh_row_sql(row_id)[1])
+                for row_id in access_ids:
+                    setup.append(self.access_row_sql(row_id, new_token()))
+                pg("\n".join(setup))
+                in_schema = f"SET search_path TO {schema}; "
+                states = []
+                for _ in range(2):  # 重复执行结果相同
+                    pg(in_schema + SEQUENCE_INIT)
+                    row = pg(in_schema + f"SELECT last_value, is_called::int FROM {ACCESS_SEQ};")[-1]
+                    states.append((int(row[0]), int(row[1])))
+                self.assertEqual(states, [want_state, want_state])
+                self.assertEqual(scalar(in_schema + f"SELECT nextval('{ACCESS_SEQ}');"), want_next)
+                results[name] = f"{want_state[0]}/{bool(want_state[1])}->next{want_next}"
+        # 公共 schema 的序列与令牌表没有被动到
+        self.assertEqual(pg("SELECT current_schema();"), [["public"]])
+        evidence("init_states", **results)
 
     @unittest.skipUnless(is_postgres(), "PostgreSQL 的序列")
     def test_access_conflict_rolls_back_refresh(self):

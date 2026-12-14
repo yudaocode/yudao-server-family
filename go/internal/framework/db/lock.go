@@ -2,9 +2,12 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"log/slog"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -12,12 +15,19 @@ import (
 // ErrLockBusy 命名锁正被其它会话持有（WithNamedLock 不等待）。
 var ErrLockBusy = errors.New("命名锁正被占用")
 
+// namedLockReleaseTimeout MySQL RELEASE_LOCK 的等待上限。释放不随请求取消，但服务端一直不应答时不能无限期占着连接、
+// 拖住调用方提交之后的步骤（如短信在锁外发送）；超时即丢弃连接，会话结束时服务端释放锁。测试里改短。
+var namedLockReleaseTimeout = 3 * time.Second
+
 // WithNamedLock 持有命名锁 name 时在一个事务（读已提交）里执行 fn：拿不到锁立即返回 ErrLockBusy，不执行 fn。锁跟随
 // 数据库会话而不是租约，fn 再慢也不会中途失效；释放在事务结束之后，下一个持锁者一定看得到本次提交的行。fn 内只应
-// 使用传入的 tx（连接池只有 1 个连接时，事务占着唯一的连接）。
+// 使用传入的 tx（连接池只有 1 个连接时，事务占着唯一的连接）。返回值只反映取锁与事务（fn 与提交）的结果：释放失败
+// 不改变已经提交或回滚的结论，只记 WARN 并丢弃连接。
 //
 // MySQL 用 GET_LOCK：锁属于整个服务器，锁名为 SHA1(库名:name)（不超过 64 个字符、不同库互不影响）；在独占连接上
-// 先取锁、再开事务，提交或回滚后 RELEASE_LOCK，释放失败时丢弃该连接（会话结束，锁随之释放）。PostgreSQL 用事务级
+// 先取锁、再开事务，提交或回滚后 RELEASE_LOCK。GET_LOCK 只有返回 0 才是被占用（ErrLockBusy）；返回 NULL（服务端出错）
+// 或其它值按数据库错误返回；查询本身出错时服务端可能已经取得锁，同样按错误返回。这几种情况和释放失败、超过
+// namedLockReleaseTimeout 一样丢弃该连接（会话结束，可能取得的锁随之释放），不放回连接池。PostgreSQL 用事务级
 // pg_try_advisory_xact_lock(hashtextextended(name, 0))：锁按库隔离，事务结束自动释放。
 func WithNamedLock(ctx context.Context, gdb *gorm.DB, name string, fn func(tx *gorm.DB) error) error {
 	if IsPostgres(gdb) {
@@ -41,22 +51,52 @@ func WithNamedLock(ctx context.Context, gdb *gorm.DB, name string, fn func(tx *g
 		return err
 	}
 	defer conn.Close()
-	var locked *int64
+	var locked sql.NullInt64
 	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(SHA1(CONCAT(DATABASE(), ':', ?)), 0)", name).Scan(&locked); err != nil {
-		return err
+		discardConn(conn)
+		return fmt.Errorf("取命名锁失败: %w", err)
 	}
-	if locked == nil || *locked != 1 {
+	switch {
+	case locked.Valid && locked.Int64 == 0:
 		return ErrLockBusy
+	case !locked.Valid:
+		discardConn(conn)
+		return errors.New("取命名锁失败: GET_LOCK 返回 NULL")
+	case locked.Int64 != 1:
+		discardConn(conn)
+		return fmt.Errorf("取命名锁失败: GET_LOCK 返回 %d", locked.Int64)
 	}
-	defer func() {
-		var released *int64
-		err := conn.QueryRowContext(context.WithoutCancel(ctx), "SELECT RELEASE_LOCK(SHA1(CONCAT(DATABASE(), ':', ?)))", name).Scan(&released)
-		if err != nil || released == nil || *released != 1 {
-			slog.Warn("[WithNamedLock][释放命名锁失败，丢弃该连接]", "error", err)
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		}
-	}()
+	defer releaseNamedLock(ctx, conn, name)
 	tx := gdb.WithContext(ctx)
 	tx.Statement.ConnPool = conn
 	return tx.Transaction(fn, ReadCommitted)
+}
+
+// releaseNamedLock 在 conn 上释放 GET_LOCK 取得的锁：不随调用方取消，最多等 namedLockReleaseTimeout。出错、超时、
+// 返回值不是 1（0 为不归本会话持有，NULL 为锁不存在）时结果不确定，丢弃连接让服务端结束会话。
+func releaseNamedLock(ctx context.Context, conn *sql.Conn, name string) {
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), namedLockReleaseTimeout)
+	defer cancel()
+	var released sql.NullInt64
+	err := conn.QueryRowContext(releaseCtx, "SELECT RELEASE_LOCK(SHA1(CONCAT(DATABASE(), ':', ?)))", name).Scan(&released)
+	if err == nil && released.Valid && released.Int64 == 1 {
+		return
+	}
+	if err == nil {
+		err = fmt.Errorf("RELEASE_LOCK 返回 %v", nullInt64Text(released))
+	}
+	slog.Warn("[WithNamedLock][释放命名锁失败，已丢弃该连接，事务结果不受影响]", "error", err)
+	discardConn(conn)
+}
+
+// discardConn 让 database/sql 关闭 conn 底层的物理连接而不是放回连接池。
+func discardConn(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+}
+
+func nullInt64Text(v sql.NullInt64) string {
+	if !v.Valid {
+		return "NULL"
+	}
+	return fmt.Sprint(v.Int64)
 }
