@@ -30,7 +30,7 @@
 | 进程间通道 | Workerman Channel：提交事务的进程（FPM，或运行定时任务处理器的执行进程）把业务事件直接发给网关；是否兼作 FPM 到调度进程的手动触发命令（需另加应用层回执），开工时定（第 3 节） | FPM 到网关的业务事件，提交、回滚的派发时机已由独立样板验证（第 1 节）；执行进程方向、控制命令与回执、鉴权、多 Worker、重连等未覆盖 |
 | Redis | phpredis 扩展 | 常驻进程断线重连 |
 | 令牌 | `random_bytes` 按 v4 生成或 ramsey/uuid；密码用 `password_hash` / `password_verify` | `$2y$` 与 Java `$2a$` 互认 |
-| 调度 | Workerman 进程内调度；Cron 解析库待定 | Quartz 语法与 Java 样本对照 |
+| 调度 | Workerman 进程内调度；Cron 解析照 Go 移植 Quartz 2.5.2（`app/framework/job/quartz/`，2026-12-15） | 解析器已对照 Java 9740 条样本（第 9 节）；调度进程未实现 |
 | 验证码 | 服务端自实现，GD 出图 | — |
 | 文件 | Flysystem（本地、S3、FTP、SFTP 适配器），预签名用 S3 SDK | 落地（阶段 19）：FTP、SFTP 用 Flysystem 适配器；S3 的读写也直接用 AWS SDK（第 13 节说明原因）；LOCAL 自写（阶段 11） |
 | 日志 | Monolog | — |
@@ -151,7 +151,9 @@ php/
 
 ## 9. 调度、推送、文件与日志
 
-- **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。PHP 在独立的 Workerman 调度进程里实现时钟循环、认领和续租，处理器在单独的执行进程里，控制链路见第 3 节，这几项都要用调度样板验证，推送样板不能代替。可借鉴 CRMEB、Niushop 的 workerman/crontab 进程管理。Cron 解析库待定：workerman/crontab 的文档只展示 6 字段秒级写法，没有列特殊字符；dragonmantank/cron-expression 支持 `?`、`L`、`W`、`#` 但只有 5 个字段、没有秒。可能要自己补秒字段和星期编号的转换，用 Java 生成的样本实测后再定。
+- **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。PHP 在独立的 Workerman 调度进程里实现时钟循环、认领和续租，处理器在单独的执行进程里，控制链路见第 3 节，这几项都要用调度样板验证，推送样板不能代替。可借鉴 CRMEB、Niushop 的 workerman/crontab 进程管理。
+  - Cron 解析（2026-12-15，按用户指示：保留 Workerman 时钟、独立执行进程与数据库认领方案，解析器照 Go 移植）：两个 PHP 候选（workerman/crontab 1.0.7、dragonmantank/cron-expression 3.6.1）对固定 Java 语料原样拒绝 Java 接受的全部 4265 条（独立差分 `test/php/42299bf-Quartz语料与调度候选独立差分.md`），不采用。照 Go 版移植 Quartz 2.5.2 `CronExpression`，放在 `app/framework/job/quartz/`（Apache-2.0：同目录 `LICENSE` 为许可全文，`NOTICE` 写明 Terracotta、IBM 两项原版权、原作者、改写声明与分发要求；`CronExpression.php` 文件头带原版权、许可与改写声明）。行为与 Go 第 9 节一致：名称后多余字符被忽略、99/98 标记、`Integer.parseInt` 认 Unicode 数字、`toUpperCase(Locale.US)` 的特殊大小写（`JavaChars.php` 由 `tests/tools/gen-quartz-javachars.py` 从 Go 的 `javachars_gen.go` 生成）、int 运算按 32 位回绕、`MAX_YEAR` 为当年加 100（进程内首次解析时取）、64 KiB 长度上限、整个表达式展开合计 2^20 次上限、年份大于 2999 记为哨兵；`JavaCalendar` 模拟宽松 `GregorianCalendar` 与 ZoneInfo 的墙上时间换算，时区切换取自 PHP 自带时区库，毫秒换算超出 long 时按补码回绕。非法表达式抛 `InvalidCronException`（「CRON 表达式不正确」，Quartz 原因在 `getReason()`），计算时 Java 的运行时异常抛 `CronComputeException`，没有下一次触发返回 null（END）；`nextTimes` 对应 `CronUtils#getNextTimes`。
+  - 解析器验收：`tests/Unit/framework/job/CronExpressionTest.php` 读 `tests/fixtures/framework/job/quartz_probe.tsv.gz`（复制自 Go testdata，SHA-256 `f805da25…efbf` 在测试里校验，Quartz 2.5.2、JDK 17.0.17 实跑 9740 条，11 个时区、259 个起点，含 DST），有效性与连续 5 次触发（或 END、异常）9605 条逐条一致；跳过 Africa/Casablanca 135 条（同 Go 的条件：PHP 时区库 2026.6 在 2026-11 为 +00、JDK 为 +01，照跑时 47 条一致、88 条整 1 小时偏差，均为时区库差异）；`year_bound_probe.tsv` 210 条逐条一致，另有展开预算、长度上限与怪癖用例。未覆盖：调度进程、数据库认领、启停与重试、错过触发、Workerman 时钟与任务管理接口（解析器之外的部分，另行实现与验收）。
 - **推送**：真实 PHP-FPM 请求经 ThinkORM 写库，最外层确认提交成功后，由 Channel 把应用事件发给网关，网关向已连接的 WebSocket 和 SSE 客户端推送。派发时机已由独立样板证明（第 1 节）：事务进行中收不到，提交后两端收到同一事件，回滚和外层回滚都收不到。以下仍是设计，没有样板验证：握手用 `?token=`、按租户过滤、登出或禁用后断开、慢连接用有界缓冲，照 Rust 第 9 节；公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。依赖里不放 MQ 的 SDK。Channel 只覆盖单机，多实例推送不在首版。
 - **文件**：`FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java。P0 先做 DB 和 LOCAL，上传设大小上限。外置存储的一致性照 Rust 第 7 节：先写对象再登记，登记失败补偿删除，删除幂等。S3、FTP、SFTP 用 Flysystem 的适配器，预签名地址另用 S3 的 SDK。是否进 P1、何时做，在 P1 开工前按 Rust 当时已验收的范围决定（用户已确认的做法），不是 P0、P1 的开工前提。
   - 已实现（阶段 19，2026-12-14；Rust 已验收 FTP、SFTP、S3，`rust/AGENTS.md` 第 9 节）：`app/infra/file/` 的 `FtpFileClient`（league/flysystem-ftp，ext-ftp）、`SftpFileClient`（league/flysystem-sftp-v3，phpseclib 3）、`S3FileClient`（aws/aws-sdk-php）。每次操作新建连接，构造只解析配置、不访问网络。只有 S3 支持预签名（`/infra/file/presigned-url`，PUT 与 GET 各 24 小时），其它存储器同 Java 抛「不支持的操作」，按系统异常。DB 以外的存储器登记失败时补偿删除刚写入的对象，同一配置、同一路径仍有在用记录时保留，补偿失败不掩盖登记错误（`FileService::compensateUpload`，集成测试 `FileServiceTest::testUploadCompensatesWhenRecordInsertFails`）。删除幂等：S3、FTP、SFTP 删除不存在的对象都成功。与 Java 的差异见第 13 节。
@@ -239,7 +241,7 @@ e2e/php/run.sh --file-storage test_infra_file_storage test_php_file_storage
 - 待定，实现到对应模块时再定，定了补进本文件：
   - 任务定义变更用通知还是短周期对账；手动触发命令的通道；处理器执行进程的形式。
   - Channel 在第 1 节未覆盖的项上（鉴权、多 Worker、重连等）不通过时，换用哪种通道要问用户。
-  - Cron 解析库，取决于与 Java 样本的对照。
+  - Cron 解析：已定（2026-12-15），照 Go 移植 Quartz 解析器，见第 9 节「调度」。
   - BCrypt 写入时用的前缀：读取已实测，`password_verify` 能校验 Java 写入的 `$2a$` 和 PHP 的 `$2y$`；写入到用户模块时再定。
   - 已定（2026-12-06）：令牌用 `random_bytes` 按 v4 生成后去掉连字符；代码风格用 php-cs-fixer（PER-CS 2.0）；依赖方向用 Deptrac；专用库连接配置用 `YUDAO_TEST_DATABASE_URL`、`YUDAO_TEST_REDIS_URL`。
   - IP 库的读取方式；Excel 库；浏览器 E2E 工具。
