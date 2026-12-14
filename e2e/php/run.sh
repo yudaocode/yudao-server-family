@@ -284,10 +284,11 @@ log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME php=$PHP_IMAGE mysql=$MY
 docker_cmd network create --label "$RUN_LABEL" "$NETWORK" >/dev/null
 NETWORK_CREATED=1
 
+# 本轮专用库：集成测试用触发器固定并发顺序（FileServiceTest），普通账号建触发器需要 log_bin_trust_function_creators
 DB_ID="$(docker_cmd run -d --name "$DB_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
   --env-file "$DB_ENV_FILE" \
   -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
-  "$MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci)"
+  "$MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --log-bin-trust-function-creators=1)"
 log "数据库容器 $DB_CONTAINER 已创建，等待初始化"
 
 REDIS_ID="$(docker_cmd run -d --name "$REDIS_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \

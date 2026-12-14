@@ -17,16 +17,18 @@ use think\db\ConnectionInterface;
 /**
  * 文件（Java FileServiceImpl）：上传、前端直传登记、预签名、下载与文件记录的查询、删除。
  *
- * 上传的一致性（php/AGENTS.md 第 9、13 节）：DB 存储器的内容行与文件记录在同一事务里写入，登记失败时不留内容行
- * （Java 分两次提交，同 Go）；其它存储器（LOCAL、FTP、SFTP、S3）先写对象再登记，登记失败时补偿删除对象，同一路径
- * 仍有在用记录时保留（同 Rust；Java 留下对象）。跨资源没有原子性，补偿失败只留下孤儿对象。
+ * 上传的一致性（php/AGENTS.md 第 9、13 节）：DB 存储器的内容行与文件记录在同一事务里写入，登记失败时回滚的只是本次
+ * 插入的内容行（Java 分两次提交，同 Go）；其它存储器（LOCAL、FTP、SFTP、S3）先写对象再登记，登记失败时保留对象
+ * （同 Java）。同一配置下同一天同名上传共用一个对象路径，登记失败时无法确认该路径上的对象仍属于本次请求：别的请求
+ * 可能已覆盖写入、尚未登记（其它 FPM 进程、其它实例，或 S3 预签名直传），按路径删除会让它登记成功的记录失效。所以
+ * 不做补偿删除，留下的孤儿对象可由同名上传覆盖或按记录对账回收。
  *
  * 删除的一致性收紧（同 Go，php/AGENTS.md 第 13 节）：
  * - 先按顺序校验全部文件的路径与配置、取得各自的存储器，任一不通过时什么都不删；错误与 Java 逐个删除时第一个出错的
  *   文件相同。Java 逐个删到出错为止，已删的存储内容不恢复，记录全部保留。
- * - 在一个事务里逻辑删除记录：DB 存储器的内容行同在事务里，一起提交或回滚（Java 两者分开提交）；其它存储器（LOCAL）
- *   的内容在库里的部分都成功后、提交前逐个删除，删除失败时库里的改动回滚、已删的磁盘文件不恢复；提交失败时磁盘文件
- *   已删而记录保留（跨资源，没有原子性）。
+ * - 在一个事务里逻辑删除记录：DB 存储器的内容行同在事务里，一起提交或回滚（Java 两者分开提交）；其它存储器（LOCAL、
+ *   FTP、SFTP、S3）的内容在库里的部分都成功后、提交前逐个删除，删除失败时库里的改动回滚、已删的对象不恢复；提交失败
+ *   时对象已删而记录保留（跨资源，没有原子性）。
  */
 final class FileService
 {
@@ -239,7 +241,7 @@ final class FileService
 
     /**
      * 写入内容并登记文件记录，返回存储器给出的访问 URL：DB 存储器的内容与记录在同一事务里插入；其它存储器先写入对象
-     * 再登记，登记失败时补偿（见类注释）。
+     * 再登记，登记失败时对象保留（见类注释）。
      *
      * @param array<string, mixed> $row
      */
@@ -253,31 +255,10 @@ final class FileService
                 return $row['url'];
             });
         }
-        $path = (string) $row['path'];
-        $row['url'] = $client->upload($content, $path, (string) $row['type'], $operator);
-        try {
-            $this->files->insert($this->conn, $row, $operator);
-        } catch (\Throwable $e) {
-            $this->compensateUpload($client, $path);
-            throw $e;
-        }
+        $row['url'] = $client->upload($content, (string) $row['path'], (string) $row['type'], $operator);
+        $this->files->insert($this->conn, $row, $operator);
 
         return $row['url'];
-    }
-
-    /**
-     * 外置存储登记失败的补偿（php/AGENTS.md 第 9 节，同 Rust）：同一配置、同一路径没有在用的文件记录时删除刚写入的对象；
-     * 有时保留（同一天同名上传覆盖的是共用的对象）。补偿失败只留下孤儿对象，不掩盖登记的错误。
-     */
-    private function compensateUpload(FileClient $client, string $path): void
-    {
-        try {
-            if ($this->files->selectLatestByConfigIdAndPath($this->conn, $client->id(), $path) === null) {
-                $client->delete($path);
-            }
-        } catch (\Throwable) {
-            // 登记的错误照常抛出
-        }
     }
 
     /**

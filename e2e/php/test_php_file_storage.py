@@ -5,9 +5,13 @@ FTP 容器（run.sh --file-storage），不使用 mock；没有提供 E2E_FILE_*
   连不上仍按系统异常。
 - 删除幂等（同 Rust）：SFTP 上文件已被别处删掉时删除记录成功（Java 的 rm 抛异常、记录保留）；记录的路径是目录时
   按系统异常，目录与其中的文件都不删（phpseclib 的 delete 默认递归）。
+- 登记失败保留对象（同 Java FileServiceImpl#doCreateFile 先 upload 后 insert、不删对象）：S3、FTP、SFTP 各用两份指向
+  同一位置的配置，域名超长的配置上传后 URL 超出 infra_file.url 长度，按系统异常、没有记录；对象仍在，经正常配置的
+  下载接口（各存储器真实的读取路径，S3 即 bodyResource）读回原内容。同日同名并发上传的顺序由集成测试
+  FileServiceTest 固定验证。
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：FtpFileClient#doInit（hutool FtpMode.valueOf）、
-FtpFileClient#upload、#getStream，SftpFileClient#delete（JSch rm）。
+FtpFileClient#upload、#getStream，SftpFileClient#delete（JSch rm），FileServiceImpl#doCreateFile。
 """
 
 import hashlib
@@ -18,6 +22,7 @@ import e2e_support
 from e2e_support import env, json_long, run_sql, sql_string
 from test_infra_file import (PNG, SYSTEM_ERROR, config_call, create_config, download, file_call, file_rows, master_ids,
                              unique_dir, upload)
+from test_infra_file_storage import S3_VARS, make_bucket, s3_config, server_get
 from test_system_admin import ok, root_token, tag
 
 SFTP_VARS = ("E2E_FILE_SFTP_HOST", "E2E_FILE_SFTP_PORT", "E2E_FILE_SFTP_USER", "E2E_FILE_SFTP_PASSWORD",
@@ -142,3 +147,47 @@ class SftpDeleteTest(unittest.TestCase):
         self.assertEqual(file_call("DELETE", "/delete", id=record), SYSTEM_ERROR)
         self.assertEqual(file_call("GET", "/get", id=record)["data"]["id"], json_long(record))
         self.assertEqual(self.md5(path), hashlib.md5(PNG).hexdigest())
+
+
+LONG_DOMAIN = "http://a.example/" + "d" * 1100
+
+
+def sftp_config(base_path, **overrides):
+    return {"basePath": base_path, "domain": env("E2E_BASE_URL"), "host": os.environ["E2E_FILE_SFTP_HOST"],
+            "port": int(os.environ["E2E_FILE_SFTP_PORT"]), "username": os.environ["E2E_FILE_SFTP_USER"],
+            "password": os.environ["E2E_FILE_SFTP_PASSWORD"], **overrides}
+
+
+class RegistrationFailureKeepsObjectTest(unittest.TestCase):
+    """域名超长的配置让登记失败；对象保留，经同一位置的正常配置读回。"""
+
+    maxDiff = None
+
+    def check(self, storage, normal_config, long_config):
+        normal = new_config(f"{storage} 正常", storage, normal_config)
+        failing = new_config(f"{storage} 超长域名", storage, long_config)
+        directory = unique_dir()
+        use_master(normal)
+        seed = file_rows(upload_ok("seed.png", PNG, directory))[0][3]
+        path = seed.rsplit("/", 1)[0] + "/kept.png"
+        use_master(failing)
+        self.assertEqual(upload("kept.png", PNG, directory, token=_STATE["token"]), SYSTEM_ERROR)
+        self.assertEqual(run_sql(f"SELECT COUNT(*) FROM infra_file WHERE path = {sql_string(path)};")[0][0], "0")
+        status, _, body = server_get(normal, path)
+        self.assertEqual((status, body), (200, PNG))
+
+    @unittest.skipIf(*skip_reason(S3_VARS))
+    def test_s3(self):
+        bucket = "e2e-php-keep-" + tag()
+        make_bucket(bucket, False)
+        self.check(20, s3_config(bucket, False), s3_config(bucket, True, domain=LONG_DOMAIN))
+
+    @unittest.skipIf(*skip_reason(FTP_VARS))
+    def test_ftp(self):
+        base_path = os.environ["E2E_FILE_FTP_BASE_PATH"].rstrip("/") + "/e2e-php-keep-" + tag()
+        self.check(11, ftp_config(base_path), ftp_config(base_path, domain=LONG_DOMAIN))
+
+    @unittest.skipIf(*skip_reason(SFTP_VARS))
+    def test_sftp(self):
+        base_path = os.environ["E2E_FILE_SFTP_BASE_PATH"].rstrip("/") + "/e2e-php-keep-" + tag()
+        self.check(12, sftp_config(base_path), sftp_config(base_path, domain=LONG_DOMAIN))

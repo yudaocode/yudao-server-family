@@ -7,6 +7,8 @@ namespace app\infra\file;
 use app\framework\web\HttpUtils;
 use app\infra\file\filetype\FileTypes;
 use Aws\S3\S3Client;
+use GuzzleHttp\Psr7\Stream;
+use Psr\Http\Message\StreamInterface;
 
 /**
  * Java S3FileClient：基于 S3 协议的存储器（MinIO、RustFS、阿里云、腾讯云、七牛云、华为云等），客户端是 AWS SDK for PHP。
@@ -111,22 +113,78 @@ final readonly class S3FileClient implements FileClient
 
     /**
      * S3FileClient#getStream：对象不存在时 SDK 抛 NoSuchKey（Java 同样抛异常、不返回 null），按系统异常，不是 404。
+     * 响应体已由 SDK 完整接收（curl 按 Content-Length 校验长度），见 {@see self::bodyResource()}。
      *
      * @return resource
      */
     public function open(string $path): mixed
     {
-        $result = $this->client->getObject(['Bucket' => $this->bucket, 'Key' => $path]);
-        $body = $result['Body'];
-        $stream = fopen('php://temp', 'w+b');
-        if ($stream === false || !$body instanceof \Psr\Http\Message\StreamInterface) {
-            throw new \RuntimeException('读取 S3 对象失败');
+        $body = $this->client->getObject(['Bucket' => $this->bucket, 'Key' => $path])['Body'];
+        if (!$body instanceof StreamInterface) {
+            throw new \RuntimeException('读取 S3 对象失败：响应体不是流');
         }
-        while (!$body->eof()) {
-            fwrite($stream, $body->read(1 << 16));
+
+        return self::bodyResource($body);
+    }
+
+    /**
+     * 把 SDK 的响应体交给调用方，返回位于开头、可读的 resource，调用方负责 fclose（FileService 在 finally 里关闭）：
+     * - 普通的 Guzzle Stream（SDK 默认把响应写进 php://temp）：取出底层 resource 直接交出，不再复制；
+     * - 其它流（解码、校验等装饰流，取不出底层 resource）：逐块复制到 php://temp，读失败抛出，写入不足或失败、回到开头
+     *   失败都按读取失败抛出，不交出截断的内容。
+     * 失败时关闭已打开的临时流与响应体，不泄漏也不交出半成品；成功时响应体的所有权随 resource 交给调用方。
+     *
+     * @param resource|null $target 复制的目标（测试传入受控的流），null 时新建 php://temp
+     * @return resource
+     */
+    public static function bodyResource(StreamInterface $body, mixed $target = null): mixed
+    {
+        if ($body instanceof Stream && $target === null) {
+            $resource = $body->detach();
+            if (is_resource($resource)) {
+                // 不可定位的流（未开启的 stream 选项下不会出现）尚未读过，原样交出
+                if (stream_get_meta_data($resource)['seekable'] && !rewind($resource)) {
+                    fclose($resource);
+                    throw new \RuntimeException('读取 S3 对象失败：响应体无法回到开头');
+                }
+
+                return $resource;
+            }
         }
-        $body->close();
-        rewind($stream);
+        $stream = $target ?? fopen('php://temp', 'w+b');
+        try {
+            if (!is_resource($stream)) {
+                throw new \RuntimeException('读取 S3 对象失败：无法创建临时流');
+            }
+            if ($body->isSeekable()) {
+                $body->rewind();
+            }
+            while (true) {
+                $chunk = $body->read(1 << 16);
+                if ($chunk === '') {
+                    if ($body->eof()) {
+                        break;
+                    }
+                    throw new \RuntimeException('读取 S3 对象失败：响应体读取中断');
+                }
+                for ($offset = 0, $length = strlen($chunk); $offset < $length; $offset += $written) {
+                    $written = fwrite($stream, substr($chunk, $offset));
+                    if ($written === false || $written === 0) {
+                        throw new \RuntimeException('读取 S3 对象失败：写入临时流失败');
+                    }
+                }
+            }
+            if (!rewind($stream)) {
+                throw new \RuntimeException('读取 S3 对象失败：临时流无法回到开头');
+            }
+        } catch (\Throwable $e) {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+            throw $e;
+        } finally {
+            $body->close();
+        }
 
         return $stream;
     }
