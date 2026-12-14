@@ -18,7 +18,8 @@ SecurityBackend 与真实登录的管理员令牌），两个时区下经 HTTP �
   适配为 AUTO（正数照写；负数照写后 Connector/J 回填生成键越界、按系统异常且行保留，同部门等手写创建的实跑），PostgreSQL
   为 INPUT + @KeySequence（取序列值覆盖请求编号）
 - LocalDate 请求按 LocalDateDeserializer：[2000,1,2] 与 "2000-01-02" 都绑定为 2000-01-02、null 为 null（固定 Java Spring MVC
-  在上海与 UTC 实跑）；空数组为 null，[2000,2,30] 为 JsonMappingException、按系统异常（Jackson 源码与 Java 探针）
+  在上海与 UTC 实跑）；空数组为 null；["2000","1","2"]、[2000,1,2,3] 为 MismatchedInputException，GlobalExceptionHandler
+  返回 400「请求参数类型错误:birthDate」；[2000,2,30] 为 JsonMappingException、按系统异常（Jackson 2.21.4 探针）
 """
 
 import os
@@ -151,7 +152,8 @@ func TestGeneratedRuns(t *testing.T) {
 
 // TestGeneratedHTTP 生成的 handler 登记到回环 HTTP 监听上（认证用同库 System 的 SecurityBackend 与真实登录的管理员
 // 令牌），按两种服务时区各跑一遍：LocalDate 请求接受详情返回的 [年,月,日]（含把详情原样提交回去）、原有的日期字符串，
-// null 与空数组为 null（修改时不改这一列），不存在的日期 [2000,2,30] 为系统异常（Java 为 JsonMappingException）。
+// null 与空数组为 null（修改时不改这一列）；新增与修改收到首个元素不是整数、合法三项后多一项为 400（Java
+// MismatchedInputException），不存在的日期 [2000,2,30] 为系统异常（JsonMappingException），修改失败时不写库。
 func TestGeneratedHTTP(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := context.Background()
@@ -259,8 +261,27 @@ func TestGeneratedHTTP(t *testing.T) {
 			created = append(created, id)
 			checkBirth(id, c.want, fmt.Sprintf("新增 %v", c.birth))
 		}
-		if bad := call(http.MethodPost, "create", "", form([]int{2000, 2, 30}, nil)); bad["code"] != float64(500) {
-			t.Fatalf("%s 不存在的日期应为系统异常：%v", zone, bad)
+		// 错误分类照 Jackson 异常类型（Java 探针行号见 json_localdate_test.go）：首个元素不是整数、合法三项后多一项为
+		// MismatchedInputException → 400「请求参数类型错误:birthDate」；日期不存在为 JsonMappingException → 系统异常
+		for _, c := range []struct {
+			birth any
+			code  float64
+			msg   string
+		}{
+			{[]any{"2000", "1", "2"}, 400, "请求参数类型错误:birthDate"},
+			{[]int{2000, 1, 2, 3}, 400, "请求参数类型错误:birthDate"},
+			{[]int{2000, 2, 30}, 500, "系统异常"},
+		} {
+			for _, op := range []struct {
+				method, name string
+				id           any
+			}{{http.MethodPost, "create", nil}, {http.MethodPut, "update", first}} {
+				bad := call(op.method, op.name, "", form(c.birth, op.id))
+				if bad["code"] != c.code || bad["msg"] != c.msg {
+					t.Fatalf("%s %s %v：%v，应为 %v「%s」", zone, op.name, c.birth, bad, c.code, c.msg)
+				}
+			}
+			checkBirth(first, jan2, fmt.Sprintf("错误的修改 %v 不写库", c.birth))
 		}
 		for _, id := range created {
 			okData(call(http.MethodDelete, "delete", fmt.Sprintf("?id=%v", id), nil))

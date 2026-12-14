@@ -514,13 +514,24 @@ func assignDateTime(field reflect.Value, value any, path string) error {
 	return nil
 }
 
-// assignLocalDate LocalDate 字段（代码生成的 DATE 列）。数组照 Jackson LocalDateDeserializer：空数组为 null，否则须为
-// 三个整数 [年,月,日]（详情与分页返回的格式，见 LocalDate），取服务时区那一天的零点；元素不是 JSON 整数、个数不对、
-// 超出 int 或日期不存在时 Java 抛的不是 InvalidFormatException，同样按系统异常。标量沿用 assignDateTime 的入口（空白
-// 为 null，整数串为毫秒时间戳，其余按日期格式），与 Java 的差异见 go/AGENTS.md 第 13 节。
+// assignLocalDate LocalDate 字段（代码生成的 DATE 列），错误类型照 Jackson 2.21.4 LocalDateDeserializer（逐条对照
+// Java 实跑的探针，见 json_localdate_test.go）：MismatchedInputException 由 GlobalExceptionHandler 转成 400「请求参数
+// 类型错误:字段路径」（exception.TypeMismatch），其余 JsonMappingException（超出 int、日期不存在）按系统异常。
+//   - 数组：空数组为 null；否则按 localDateArray 重放 Jackson 读取的记号序列，得到 [年,月,日] 时取服务时区那一天的零点
+//     （详情与分页返回的格式，见 LocalDate）。
+//   - 标量：JSON 浮点、布尔、对象是「Expected array or string」，400；字符串、JSON 整数与 null 沿用 assignDateTime
+//     的入口（空白为 null，整数串为毫秒时间戳，其余按日期格式），与 Java 的差异见 go/AGENTS.md 第 13 节。
 func assignLocalDate(field reflect.Value, value any, path string) error {
 	items, isArray := value.([]any)
 	if !isArray {
+		switch v := value.(type) {
+		case bool, map[string]any:
+			return exception.TypeMismatch(path)
+		case json.Number:
+			if !isJSONInteger(v) {
+				return exception.TypeMismatch(path)
+			}
+		}
 		var parsed *time.Time
 		if err := assignDateTime(reflect.ValueOf(&parsed).Elem(), value, path); err != nil {
 			return err
@@ -532,22 +543,10 @@ func assignLocalDate(field reflect.Value, value any, path string) error {
 		field.Set(reflect.Zero(field.Type()))
 		return nil
 	}
-	if len(items) != 3 {
-		return fmt.Errorf("字段 %s 的日期数组不是 [年,月,日]", path)
+	year, month, day, err := localDateArray(items, path)
+	if err != nil {
+		return err
 	}
-	var parts [3]int
-	for i, item := range items {
-		number, ok := item.(json.Number)
-		if !ok || !timestampPattern.MatchString(number.String()) {
-			return fmt.Errorf("字段 %s 的日期数组第 %d 个元素不是整数", path, i+1)
-		}
-		n, err := strconv.ParseInt(number.String(), 10, 32)
-		if err != nil {
-			return fmt.Errorf("字段 %s 的日期数组第 %d 个元素超出 int 范围", path, i+1)
-		}
-		parts[i] = int(n)
-	}
-	year, month, day := parts[0], parts[1], parts[2]
 	date := time.Date(year, time.Month(month), day, 0, 0, 0, 0, TimeZone())
 	if year < -999_999_999 || year > 999_999_999 || month < 1 || month > 12 ||
 		date.Year() != year || int(date.Month()) != month || date.Day() != day {
@@ -556,6 +555,92 @@ func assignLocalDate(field reflect.Value, value any, path string) error {
 	local := LocalDate(date)
 	field.Set(reflect.ValueOf(&local))
 	return nil
+}
+
+// localDateArray 重放 LocalDateDeserializer 对非空数组读取的记号：首个记号不是整数为 MismatchedInputException（400）；
+// 是整数时 year = getIntValue()，month、day 各取 nextIntValue(-1)（下一个记号是整数才取值，否则为 -1，不回退），再要求
+// 下一个记号是 END_ARRAY，不是为 MismatchedInputException（400，例如 [2000,1,2,3]、[2000,1]）；整数超出 int 为
+// InputCoercionException（系统异常）。之后的年月日由调用方按 LocalDate.of 校验（系统异常）。
+//
+// 元素不足三个时 Jackson 会读过数组的结尾：字段在对象里，结尾之后是下一个成员名或 END_OBJECT（根对象之后为 EOF），
+// 都不是整数也不是 END_ARRAY，按此处理（Java 实跑 [2000,1] 为「Unexpected token (END_OBJECT), expected END_ARRAY」）。
+// 嵌套的数组、对象按 Jackson 的记号展开（[2000,[]] 的 month、day 分别读到内层的 START_ARRAY、END_ARRAY，再读到外层
+// END_ARRAY，按 LocalDate.of(2000,-1,-1) 为系统异常）。
+func localDateArray(items []any, path string) (year, month, day int, err error) {
+	tokens := jsonTokens(items, nil)
+	tokens = append(tokens, jsonToken{kind: tokenEndArray}, jsonToken{kind: tokenOther}, jsonToken{kind: tokenOther})
+	intValue := func(t jsonToken) (int, error) {
+		n, err := strconv.ParseInt(t.number.String(), 10, 32)
+		if err != nil {
+			return 0, fmt.Errorf("字段 %s 的日期数组元素超出 int 范围", path)
+		}
+		return int(n), nil
+	}
+	if tokens[0].kind != tokenInt {
+		return 0, 0, 0, exception.TypeMismatch(path)
+	}
+	if year, err = intValue(tokens[0]); err != nil {
+		return 0, 0, 0, err
+	}
+	next := func(t jsonToken) (int, error) {
+		if t.kind != tokenInt {
+			return -1, nil
+		}
+		return intValue(t)
+	}
+	if month, err = next(tokens[1]); err != nil {
+		return 0, 0, 0, err
+	}
+	if day, err = next(tokens[2]); err != nil {
+		return 0, 0, 0, err
+	}
+	if tokens[3].kind != tokenEndArray {
+		return 0, 0, 0, exception.TypeMismatch(path)
+	}
+	return year, month, day, nil
+}
+
+type tokenKind int
+
+const (
+	tokenOther    tokenKind = iota // 不是整数也不是 END_ARRAY 的记号
+	tokenInt                       // VALUE_NUMBER_INT（没有小数点和指数的数字）
+	tokenEndArray                  // END_ARRAY
+)
+
+type jsonToken struct {
+	kind   tokenKind
+	number json.Number
+}
+
+// jsonTokens 把解码后的 JSON 值按 Jackson 的记号顺序展开到 out：数组为 START_ARRAY、成员、END_ARRAY，对象为
+// START_OBJECT、（成员名、值）…、END_OBJECT。对象成员的顺序不影响 localDateArray 的结果（它只看前四个记号，对象之后
+// 紧跟的是成员名或 END_OBJECT，都不是整数或 END_ARRAY），所以按 map 的任意顺序展开。
+func jsonTokens(values []any, out []jsonToken) []jsonToken {
+	for _, value := range values {
+		switch v := value.(type) {
+		case json.Number:
+			if isJSONInteger(v) {
+				out = append(out, jsonToken{kind: tokenInt, number: v})
+			} else {
+				out = append(out, jsonToken{kind: tokenOther})
+			}
+		case []any:
+			out = append(out, jsonToken{kind: tokenOther})
+			out = jsonTokens(v, out)
+			out = append(out, jsonToken{kind: tokenEndArray})
+		case map[string]any:
+			out = append(out, jsonToken{kind: tokenOther})
+			for _, member := range v {
+				out = append(out, jsonToken{kind: tokenOther})
+				out = jsonTokens([]any{member}, out)
+			}
+			out = append(out, jsonToken{kind: tokenOther})
+		default: // 字符串、布尔、null
+			out = append(out, jsonToken{kind: tokenOther})
+		}
+	}
+	return out
 }
 
 var timestampPattern = regexp.MustCompile(`^-?\d+$`)
