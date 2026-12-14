@@ -172,6 +172,27 @@ final class SocialPlatformClientTest extends TestCase
         self::assertSame('', $client->login(SocialSource::DingTalkV2, new SocialCredentials('cid', 'sec'), '', 'c', 'st', self::BINDING)->uuid);
     }
 
+    /**
+     * 第二步取用户返回错误对象（如缺少通讯录权限的 403）：按平台错误码归类（同换令牌，不带平台原文），并标记为没有用户标识，
+     * service 照 Java 报「未获取到用户标识」；不再先当作成功（2000）。
+     */
+    public function testDingTalkUserInfoErrorIsClassifiedAsPlatformError(): void
+    {
+        [$client, $http] = self::client(static fn(string $path): array => $path === '/v1.0/oauth2/userAccessToken'
+            ? self::json('{"accessToken":"AT"}')
+            : self::json('{"code":"Forbidden.AccessDenied.AccessTokenPermissionDenied","message":"secret detail","requestid":"r"}', 403));
+        $e = self::authError(static fn() => $client->login(SocialSource::DingTalkV2, new SocialCredentials('cid', 'sec'), '', 'c', 'st', self::BINDING));
+        self::assertSame(
+            [SocialAuthException::FAILURE, '社交平台返回错误（错误码 Forbidden.AccessDenied.AccessTokenPermissionDenied） [DINGTALK_V2]', true],
+            [$e->status, $e->getMessage(), $e->userIdentityMissing],
+        );
+        self::assertCount(2, $http->calls);
+
+        // 换令牌的错误不带这个标记，原因照常返回
+        [$client] = self::client(static fn(): array => self::json('{"code":"InvalidAuthenticationCode"}', 400));
+        self::assertFalse(self::authError(static fn() => $client->login(SocialSource::DingTalkV2, new SocialCredentials('cid', 'sec'), '', 'c', 'st', self::BINDING))->userIdentityMissing);
+    }
+
     public function testWeComLogin(): void
     {
         foreach ([false, true] as $withTicket) {

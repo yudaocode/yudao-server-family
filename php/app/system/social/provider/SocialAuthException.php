@@ -18,9 +18,21 @@ final class SocialAuthException extends \RuntimeException
     public const int ILLEGAL_CODE = 5008;
     public const int ILLEGAL_STATE = 5009;
 
-    public function __construct(public readonly int $status, string $message)
+    /**
+     * @param bool $userIdentityMissing 取用户信息这一步平台返回了错误对象、没有用户标识：日志按平台错误记，返回给调用方的
+     *                                  原因仍是 Java 的「未获取到用户标识」（JustAuth 不校验这一步，Java 先记 2000 再拒绝）
+     */
+    public function __construct(public readonly int $status, string $message, public readonly bool $userIdentityMissing = false)
     {
         parent::__construct($message);
+    }
+
+    /**
+     * 取用户信息的响应是平台错误对象：message 为本地文案与平台错误码（加平台后缀），status 为 FAILURE。
+     */
+    public static function userInfoFailure(string $message, SocialSource $source): self
+    {
+        return new self(self::FAILURE, $message . ' [' . $source->sourceName() . ']', true);
     }
 
     /**

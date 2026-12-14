@@ -185,7 +185,7 @@ final class SocialClientService
         } catch (SocialAuthException $e) {
             $this->logger->info('[getAuthUser][请求社交平台]', ['socialType' => $socialType, 'code' => $e->status, 'msg' => $e->getMessage()]);
 
-            throw self::authFailure($e->getMessage());
+            throw self::authFailure($e->userIdentityMissing ? '未获取到用户标识' : $e->getMessage());
         }
         $this->logger->info('[getAuthUser][请求社交平台]', ['socialType' => $socialType, 'code' => 2000]);
         if (SocialCredentials::isBlank($user->uuid)) {

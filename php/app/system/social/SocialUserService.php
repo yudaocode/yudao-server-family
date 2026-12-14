@@ -23,7 +23,8 @@ use think\db\ConnectionInterface;
  * - 每次登录、绑定都校验并一次性消费 state、向平台换码，不按 type + code + state 复用历史社交用户；未绑定的社交登录留一条
  *   10 分钟的接续记录，供随后带同一 code、state 的账号密码登录绑定；
  * - 不保存、不返回可复用的授权材料（令牌、授权码、state）；
- * - 绑定先在事务外向平台换码，再在一个事务里锁定被绑定的用户、保存社交用户、替换绑定。
+ * - 绑定先在事务外向平台换码，再在一个事务里锁定被绑定的用户、保存社交用户、替换绑定；
+ * - 保存社交用户时持有同一身份（平台 + openid）的命名锁，并发的首次保存只得到一行（Java 先查后插，可能重复）。
  */
 final class SocialUserService
 {
@@ -56,7 +57,7 @@ final class SocialUserService
     {
         [$request, $client] = $this->clients->buildAuthRequest($tenant, $socialType, $userType, null);
         $user = $this->clients->getAuthUser($tenant, $userType, $socialType, $request, $client, $code, $state);
-        $saved = $this->saveSocialUser($this->conn, $tenant, $socialType, $user, null);
+        $saved = $this->saveAuthUser($tenant, $socialType, $user);
         $bound = $this->repository->selectBindUserIds($this->conn, $tenant, $userType, $saved->id);
         if (count($bound) > 1) {
             throw new \RuntimeException('社交绑定有多行');
@@ -103,8 +104,8 @@ final class SocialUserService
         $fetched = $continuedId === null
             ? $this->clients->getAuthUser($tenant, $userType, $socialType, $request, $client, $code, $state)
             : null;
-
-        return Transactions::run($this->conn, function (ConnectionInterface $conn) use ($tenant, $userId, $userType, $socialType, $operator, $continuedId, $fetched): string {
+        // 要保存社交用户时，身份锁持有到事务提交或回滚之后；READ COMMITTED 让事务里的查找看到锁的上一个持有者已提交的行
+        $bind = fn(): string => Transactions::run($this->conn, function (ConnectionInterface $conn) use ($tenant, $userId, $userType, $socialType, $operator, $continuedId, $fetched): string {
             $user = $this->users->lockForUpdate($conn, $tenant, $userId) ?? throw ServiceException::of(ErrorCode::userNotExists());
             if ($user->status === Enums::STATUS_DISABLE) {
                 throw ServiceException::of(ErrorCode::userIsDisable(), $user->nickname);
@@ -121,7 +122,45 @@ final class SocialUserService
             $this->repository->insertBind($conn, $tenant, $userId, $userType, $socialUser->type, $socialUser->id, $operator);
 
             return $socialUser->openid;
-        });
+        }, Transactions::READ_COMMITTED);
+
+        return $fetched === null ? $bind() : $this->withIdentityLock($socialType, $fetched->uuid, $bind);
+    }
+
+    /**
+     * 社交登录（不在事务里）保存平台返回的社交用户：持有身份锁时查找并更新或插入，插入自动提交后才放锁，同一身份并发的
+     * 首次保存只得到一行（见 saveSocialUser）。
+     */
+    public function saveAuthUser(TenantScope $tenant, int $socialType, AuthUser $user): SocialUserDO
+    {
+        return $this->withIdentityLock($socialType, $user->uuid, fn(): SocialUserDO => $this->saveSocialUser($this->conn, $tenant, $socialType, $user, null));
+    }
+
+    /**
+     * 持有同一社交身份（平台 + openid）的命名锁执行（SocialUserRepository#lockIdentity），结束后释放。锁在本服务的连接上，
+     * 调用方的写入要在 action 返回前提交。
+     *
+     * @template T
+     * @param \Closure(): T $action
+     * @return T
+     */
+    private function withIdentityLock(int $socialType, string $openid, \Closure $action): mixed
+    {
+        $this->repository->lockIdentity($this->conn, $socialType, $openid);
+        try {
+            $result = $action();
+        } catch (\Throwable $e) {
+            try {
+                $this->repository->unlockIdentity($this->conn, $socialType, $openid);
+            } catch (\Throwable) {
+                // 释放失败时锁随连接关闭释放，保留原异常
+            }
+
+            throw $e;
+        }
+        $this->repository->unlockIdentity($this->conn, $socialType, $openid);
+
+        return $result;
     }
 
     /**
@@ -161,6 +200,10 @@ final class SocialUserService
      * Java authSocialUser 的保存部分：按 type + openid（取编号最小的一条）更新，否则插入。不保存可复用的授权材料：token 为
      * NULL、code 为空串、state 为 NULL，原始数据去掉凭据字段；昵称、头像超过列宽时按字符截断，昵称为 null 时插入空串（Java
      * 写库失败）。
+     *
+     * 调用方持有该身份的命名锁（saveAuthUser、bindSocialUser）：idx_type_openid 是普通索引，Java 同样先查后插，两个请求首次
+     * 遇到同一身份时会各插一行，之后按最低编号查找的绑定、解绑就对不上另一行。锁让「查找 → 插入」串行，后到的请求查到前者
+     * 已提交的行并更新它。
      */
     private function saveSocialUser(ConnectionInterface $conn, TenantScope $tenant, int $socialType, AuthUser $user, ?int $operator): SocialUserDO
     {

@@ -173,6 +173,11 @@ final class SocialPlatformClient
         $token->expireIn = SocialJson::getInt($object, 'expireIn');
         $token->corpId = SocialJson::getString($object, 'corpId');
         $user = $this->send($source, 'GET', $host, '/v1.0/contact/users/me', [['x-acs-dingtalk-access-token', $token->accessToken ?? '']], null);
+        // JustAuth 不校验这一步：缺少权限等错误时钉钉返回 {code, message}、没有 unionId。日志按平台错误码记（同换令牌），
+        // 调用方仍按 Java 报「未获取到用户标识」
+        if (SocialCredentials::isBlank(SocialJson::getString($user, 'unionId') ?? '') && $user->has('code')) {
+            throw SocialAuthException::userInfoFailure(self::platformError(SocialJson::getString($user, 'code')), $source);
+        }
         $token->openId = SocialJson::getString($user, 'openId');
         $token->unionId = SocialJson::getString($user, 'unionId');
 
