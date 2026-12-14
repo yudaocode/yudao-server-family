@@ -7,6 +7,7 @@ using StackExchange.Redis;
 using Yudao.Framework.ApiLog;
 using Yudao.Framework.Common;
 using Yudao.Framework.Db;
+using Yudao.Framework.Redis;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Time;
@@ -501,10 +502,9 @@ internal sealed partial class OAuth2TokenService(
     }
 
     /// <summary>
-    /// Redis 不可用：连接、服务端错误（<see cref="RedisException"/> 及其子类）与命令超时。<see cref="RedisTimeoutException"/> 继承
-    /// <see cref="TimeoutException"/>，不是 RedisException，需要单列，否则 Redis 停顿时登录按系统异常返回。
+    /// Redis 不可用（<see cref="RedisFailures.IsRedisFailure"/>）：连接、服务端错误与命令超时。命令超时漏判时 Redis 停顿会让登录按系统异常返回。
     /// </summary>
-    internal static bool IsRedisFailure(Exception exception) => exception is RedisException or RedisTimeoutException;
+    internal static bool IsRedisFailure(Exception exception) => RedisFailures.IsRedisFailure(exception);
 
     /// <summary>
     /// 应用日志只记异常的安全文本：StackExchange.Redis 默认（IncludeDetailInExceptions）在超时等消息里带上命令的键，

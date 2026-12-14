@@ -6,6 +6,7 @@ using StackExchange.Redis;
 using Yudao.Framework.ApiLog;
 using Yudao.Framework.Common;
 using Yudao.Framework.Db;
+using Yudao.Framework.Redis;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Time;
 using Yudao.Framework.Web.Json;
@@ -62,7 +63,7 @@ public sealed record SmsCodeOptions
 
 /// <summary>
 /// 短信验证码，对应 Java SmsCodeServiceImpl 与 SmsCodeRedisDAO。验证码绑定签发时的请求租户（Java @TenantIgnore 不写 tenant_id），同一手机号的
-/// 签发经 Redis 锁串行（Java 并发签发时发送间隔与当日条数都会通过），见 dotnet/AGENTS.md 第 13 节。
+/// 签发经 Redis 锁与数据库命名锁串行（Java 并发签发时发送间隔与当日条数都会通过），见 dotnet/AGENTS.md 第 13 节。
 /// </summary>
 internal sealed partial class SmsCodeService(
     DbFactory dbFactory,
@@ -73,7 +74,7 @@ internal sealed partial class SmsCodeService(
     AppClock clock,
     ILogger<SmsCodeService> logger)
 {
-    /// <summary>签发锁的有效期：远小于发送间隔（默认 1 分钟），进程中途退出时最多影响这段时间。</summary>
+    /// <summary>Redis 签发锁的有效期：远小于发送间隔（默认 1 分钟），进程中途退出时最多影响这段时间。互斥的正确性由数据库命名锁保证，不依赖它。</summary>
     private static readonly TimeSpan SendLockTtl = TimeSpan.FromSeconds(10);
 
     /// <summary>SmsCodeRedisDAO 的额度预占脚本（原样）。</summary>
@@ -118,12 +119,17 @@ internal sealed partial class SmsCodeService(
 
     /// <summary>
     /// SmsCodeServiceImpl#createSmsCode：发送间隔按手机号 + 场景，当日条数按手机号（都跨租户，不因租户绑定放宽），再依次占用 IP 当日与当前小时的
-    /// 额度（小时额度不足时归还当日额度）。同一手机号的签发串行。
+    /// 额度（小时额度不足时归还当日额度）。同一手机号的签发串行，两道锁：
+    /// <list type="number">
+    /// <item>Redis 锁 <c>sms_code_send_lock:{手机号}</c>（10 秒）先挡住同一手机号的并发请求，不为它们占数据库连接；</item>
+    /// <item>「读最新记录 → 判断间隔与条数 → 写入」整段再持有同名的数据库会话锁（<see cref="DbNamedLock"/>），它不按时间过期：库端排队或慢查询
+    /// 超过 Redis 租期、后来者拿到 Redis 锁时，取不到数据库锁同样报发送过快，不会两人都按同一条旧记录签发。写入在释放数据库锁之前已提交。</item>
+    /// </list>
     /// </summary>
     private async Task<string> CreateSmsCodeAsync(long? operatorId, long tenantId, string mobile, int scene, string ip)
     {
         var database = redis.GetDatabase();
-        var lockKey = "sms_code_send_lock:" + mobile;
+        var lockKey = SendLockKey(mobile);
         var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         if (!await database.StringSetAsync(lockKey, token, SendLockTtl, When.NotExists).ConfigureAwait(false))
         {
@@ -131,62 +137,85 @@ internal sealed partial class SmsCodeService(
         }
         try
         {
-            var db = dbFactory.Create();
-            var last = await repository.SelectLastCodeAsync(db, mobile, null).ConfigureAwait(false);
-            var lastScene = last;
-            if (last is not null && last.Scene != scene)
+            var sendLock = await DbNamedLock.TryAcquireAsync(dbFactory, lockKey).ConfigureAwait(false)
+                           ?? throw ServiceException.Of(ErrorCodeConstants.SmsCodeSendTooFast);
+            await using (sendLock.ConfigureAwait(false))
             {
-                lastScene = await repository.SelectLastCodeAsync(db, mobile, scene).ConfigureAwait(false);
+                return await CreateSmsCodeLockedAsync(database, operatorId, tenantId, mobile, scene, ip).ConfigureAwait(false);
             }
-            var now = clock.Now();
-            if (lastScene is not null && now - lastScene.CreateTime < options.SendFrequency)
-            {
-                throw ServiceException.Of(ErrorCodeConstants.SmsCodeSendTooFast);
-            }
-            var lastToday = last is not null && last.CreateTime.Date == now.Date;
-            if (lastToday && last!.TodayIndex >= options.SendMaximumPerDay)
-            {
-                throw ServiceException.Of(ErrorCodeConstants.SmsCodeExceedSendMaximumQuantityPerDay);
-            }
-            var dayKey = "sms_code_send_ip_count:" + now.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ":" + ip;
-            if (!await TryReserveAsync(database, dayKey, options.SendMaximumPerIpPerDay, TimeSpan.FromHours(24)).ConfigureAwait(false))
-            {
-                throw ServiceException.Of(ErrorCodeConstants.SmsCodeExceedSendMaximumQuantityPerIpDay);
-            }
-            var hourKey = "sms_code_send_ip_hour_count:" + now.ToString("yyyyMMddHH", CultureInfo.InvariantCulture) + ":" + ip;
-            if (!await TryReserveAsync(database, hourKey, options.SendMaximumPerIpPerHour, TimeSpan.FromHours(1)).ConfigureAwait(false))
-            {
-                await ReleaseAsync(database, dayKey).ConfigureAwait(false);
-                throw ServiceException.Of(ErrorCodeConstants.SmsCodeExceedSendMaximumQuantityPerIpHour);
-            }
-            // String.format("%0" + endCode 的位数 + "d", randomInt(beginCode, endCode + 1))
-            var width = options.EndCode.ToString(CultureInfo.InvariantCulture).Length;
-            var code = RandomNumberGenerator.GetInt32(options.BeginCode, options.EndCode + 1).ToString("D" + width.ToString(CultureInfo.InvariantCulture),
-                CultureInfo.InvariantCulture);
-            var row = new SmsCodeDO
-            {
-                Mobile = mobile,
-                Code = code,
-                Scene = scene,
-                TodayIndex = lastToday ? last!.TodayIndex + 1 : 1,
-                CreateIp = ip,
-                Used = 0,
-                TenantId = tenantId,
-            };
-            await db.InsertAsync(row, now, operatorId).ConfigureAwait(false);
-            return code;
         }
         finally
         {
-            try
-            {
-                await database.ScriptEvaluateAsync(UnlockScript, [(RedisKey)lockKey], [(RedisValue)token]).ConfigureAwait(false);
-            }
-            catch (RedisException exception)
-            {
-                LogUnlockFailed(logger, exception.GetType().Name);
-            }
+            await ReleaseSendLockAsync(database, lockKey, token).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>同一手机号的签发锁名（Redis 键与数据库命名锁同名）。</summary>
+    internal static string SendLockKey(string mobile) => "sms_code_send_lock:" + mobile;
+
+    /// <summary>
+    /// 释放 Redis 签发锁（只删自己持有的）。这一步在验证码已经写入之后：Redis 故障（含命令超时 <see cref="RedisTimeoutException"/>，它不是
+    /// RedisException）只记警告、不抛出，调用方照常发送；没删掉的锁 10 秒后自然过期。
+    /// </summary>
+    private async Task ReleaseSendLockAsync(IDatabase database, string lockKey, string token)
+    {
+        try
+        {
+            await database.ScriptEvaluateAsync(UnlockScript, [(RedisKey)lockKey], [(RedisValue)token]).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (RedisFailures.IsRedisFailure(exception))
+        {
+            LogUnlockFailed(logger, exception.GetType().Name);
+        }
+    }
+
+    /// <summary>持有两道签发锁时的判断与写入。</summary>
+    private async Task<string> CreateSmsCodeLockedAsync(IDatabase database, long? operatorId, long tenantId, string mobile, int scene, string ip)
+    {
+        var db = dbFactory.Create();
+        var last = await repository.SelectLastCodeAsync(db, mobile, null).ConfigureAwait(false);
+        var lastScene = last;
+        if (last is not null && last.Scene != scene)
+        {
+            lastScene = await repository.SelectLastCodeAsync(db, mobile, scene).ConfigureAwait(false);
+        }
+        var now = clock.Now();
+        if (lastScene is not null && now - lastScene.CreateTime < options.SendFrequency)
+        {
+            throw ServiceException.Of(ErrorCodeConstants.SmsCodeSendTooFast);
+        }
+        var lastToday = last is not null && last.CreateTime.Date == now.Date;
+        if (lastToday && last!.TodayIndex >= options.SendMaximumPerDay)
+        {
+            throw ServiceException.Of(ErrorCodeConstants.SmsCodeExceedSendMaximumQuantityPerDay);
+        }
+        var dayKey = "sms_code_send_ip_count:" + now.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ":" + ip;
+        if (!await TryReserveAsync(database, dayKey, options.SendMaximumPerIpPerDay, TimeSpan.FromHours(24)).ConfigureAwait(false))
+        {
+            throw ServiceException.Of(ErrorCodeConstants.SmsCodeExceedSendMaximumQuantityPerIpDay);
+        }
+        var hourKey = "sms_code_send_ip_hour_count:" + now.ToString("yyyyMMddHH", CultureInfo.InvariantCulture) + ":" + ip;
+        if (!await TryReserveAsync(database, hourKey, options.SendMaximumPerIpPerHour, TimeSpan.FromHours(1)).ConfigureAwait(false))
+        {
+            await ReleaseAsync(database, dayKey).ConfigureAwait(false);
+            throw ServiceException.Of(ErrorCodeConstants.SmsCodeExceedSendMaximumQuantityPerIpHour);
+        }
+        // String.format("%0" + endCode 的位数 + "d", randomInt(beginCode, endCode + 1))
+        var width = options.EndCode.ToString(CultureInfo.InvariantCulture).Length;
+        var code = RandomNumberGenerator.GetInt32(options.BeginCode, options.EndCode + 1).ToString("D" + width.ToString(CultureInfo.InvariantCulture),
+            CultureInfo.InvariantCulture);
+        var row = new SmsCodeDO
+        {
+            Mobile = mobile,
+            Code = code,
+            Scene = scene,
+            TodayIndex = lastToday ? last!.TodayIndex + 1 : 1,
+            CreateIp = ip,
+            Used = 0,
+            TenantId = tenantId,
+        };
+        await db.InsertAsync(row, now, operatorId).ConfigureAwait(false);
+        return code;
     }
 
     /// <summary>

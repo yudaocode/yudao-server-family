@@ -63,6 +63,15 @@ public sealed class DbFactory
         Dialect == DbDialect.PostgreSql ? new NpgsqlConnection(_connectionString) : new MySqlConnection(_connectionString);
 
     /// <summary>
+    /// 新建一个未打开、不进连接池的主库 ADO 连接：关闭即结束数据库会话，会话级的锁随之释放（<see cref="DbNamedLock"/>）。
+    /// MySqlConnector 归还池中连接时不立即重置会话，池里的空闲连接会继续持有 GET_LOCK，所以这类连接不能进池。
+    /// </summary>
+    public DbConnection CreateUnpooledConnection() =>
+        Dialect == DbDialect.PostgreSql
+            ? new NpgsqlConnection(new NpgsqlConnectionStringBuilder(_connectionString) { Pooling = false }.ConnectionString)
+            : new MySqlConnection(new MySqlConnectionStringBuilder(_connectionString) { Pooling = false }.ConnectionString);
+
+    /// <summary>
     /// 在一个事务里执行：任一步抛出都整体回滚。事务句柄作为参数传给内层 Service 与 Repository，不放进环境上下文。
     /// 返回即表示已提交，调用方在这之后执行清缓存、日志、推送等提交后的副作用。
     /// </summary>

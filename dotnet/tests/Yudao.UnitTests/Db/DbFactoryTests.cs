@@ -69,4 +69,27 @@ public class DbFactoryTests
         Assert.Equal("POSITION(',' || CAST(@w AS VARCHAR) || ',' IN ',' || websites || ',') > 0",
             DbFactory.FromUrl("postgres://u:p@h/db", 1).Create().FindInSet("@w", "websites"));
     }
+
+    [Fact]
+    public void UnpooledConnectionKeepsTargetWithoutPooling()
+    {
+        using var mysqlConnection = DbFactory.FromUrl("mysql://u:p@db.local:3307/yudao", 4).CreateUnpooledConnection();
+        var mysql = new MySqlConnectionStringBuilder(mysqlConnection.ConnectionString);
+        Assert.Equal(("db.local", 3307u, "yudao", false), (mysql.Server, mysql.Port, mysql.Database, mysql.Pooling));
+        using var postgresConnection = DbFactory.FromUrl("postgres://u:p@db.local:5433/yudao", 4).CreateUnpooledConnection();
+        var postgres = new NpgsqlConnectionStringBuilder(postgresConnection.ConnectionString);
+        Assert.Equal(("db.local", 5433, "yudao", false), (postgres.Host, postgres.Port, postgres.Database, postgres.Pooling));
+    }
+
+    [Fact]
+    public void MySqlLockNameFitsSixtyFourCharacters()
+    {
+        Assert.Equal("sms_code_send_lock:13900000000", DbNamedLock.MySqlName("sms_code_send_lock:13900000000"));
+        var exact = new string('a', 64);
+        Assert.Equal(exact, DbNamedLock.MySqlName(exact));
+        var hashed = DbNamedLock.MySqlName(new string('a', 65));
+        Assert.Equal(64, hashed.Length);
+        Assert.StartsWith("sha256:", hashed, StringComparison.Ordinal);
+        Assert.NotEqual(hashed, DbNamedLock.MySqlName(new string('b', 65)));
+    }
 }

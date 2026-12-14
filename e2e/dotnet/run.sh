@@ -198,6 +198,8 @@ log "社交平台替身 $SOCIAL_FAKE_URL"
 # 白名单环境：调用方的其它变量（YUDAO_*、代理等）不传给服务。
 # 用法：start_server <验证码类型> <日志文件>；设置 STARTED_PID
 start_server() {
+  # 先在本进程建好日志文件：重定向在后台子进程里才执行，负载高时 wait_server 的 sed 可能先读到不存在的文件而让脚本退出
+  : >"$2"
   env -i \
     PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$RUN_DIR" LANG="${LANG:-C.UTF-8}" \
     YUDAO_DATABASE_URL="$TESTDB_DATABASE_URL" \

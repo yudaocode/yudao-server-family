@@ -161,7 +161,7 @@ dotnet/
   - 管理端：渠道（`SmsChannelController`，删除前校验没有模板）、模板（校验渠道存在且开启、编码唯一、渠道侧模板，参数名按 `\{(.*?)}` 解析）、测试发送（`send-sms`）与发送日志；四个回调 `/admin-api/system/sms/callback/{aliyun,tencent,huawei,qiniu}` 免登录、忽略租户，请求体上限 2 MiB，华为云、七牛云照 `@RequestBody String` 空体报 400，表单 POST 的请求体按 Spring 先读参数表再重拼（`ServletParameters.FormPostBodyAsync`）。
   - 发送照 `SmsSendServiceImpl`：模板 → 渠道 → 手机号 → 参数；模板或渠道关闭只记 IGNORE 日志；否则写 INIT 日志后由 `SmsSendQueue`（托管服务，停机时等待进行中的发送）在请求之外建客户端并发送，单次 2 分钟；建不出客户端时只记应用日志、日志停在 INIT（同 Java，异常在 try 之外）。渠道与模板每次查库、每次新建客户端。
   - 渠道客户端 `SmsClients.cs`：阿里云（ACS3-HMAC-SHA256）、腾讯云（TC3-HMAC-SHA256）、华为云（SDK-HMAC-SHA256）、七牛云（Qiniu 签名）、钉钉调试机器人，不引入厂商 SDK，共用 `SmsTransport`（`SocketsHttpHandler`：连接 10 秒、整体 30 秒、不跟随重定向、按环境变量走代理，响应体上限 8 MiB）。请求与签名逐字节对照 Java 实测向量（与 Go 同一份）；Hutool JSON 的解析、输出与 getter 语义在 `HutoolJson.cs`，JDK 的 HashMap 顺序、字符串切分、数字与时间解析在 `SmsJava.cs`，`tests/Yudao.UnitTests/Sms` 与 Go 同一份 Java 探针（`testdata/javamap_probe.tsv`）逐条核对；渠道请求只经本机回环的假渠道服务验证，没有连过真实渠道。
-  - 验证码照 `SmsCodeServiceImpl`、`SmsCodeRedisDAO`：发送间隔按手机号 + 场景，当日条数、IP 每日与每小时额度用 Redis Lua 原子占用（小时额度不足时归还当日额度），同一手机号的签发经 10 秒的 Redis 锁 `sms_code_send_lock:{手机号}` 串行；验证码绑定签发租户，错误次数 5 次。认证接口 `send-sms-code`、`sms-login`（登录日志 103）、`reset-password` 在 `Auth`。范围由 `YUDAO_SMS_CODE_BEGIN`、`YUDAO_SMS_CODE_END` 配置（默认 100000～999999，见第 13 节），其余参数固定为 Java 默认值。
+  - 验证码照 `SmsCodeServiceImpl`、`SmsCodeRedisDAO`：发送间隔按手机号 + 场景，当日条数、IP 每日与每小时额度用 Redis Lua 原子占用（小时额度不足时归还当日额度），同一手机号的签发串行：10 秒的 Redis 锁 `sms_code_send_lock:{手机号}` 先挡住并发请求，「读最新记录 → 判断间隔与条数 → 写入」整段再持有同名的数据库会话锁（`Framework/Db/DbNamedLock`：MySQL `GET_LOCK(名称, 0)`、PostgreSQL `pg_try_advisory_lock`，占一条不进连接池的专用连接，关闭连接即释放），它不按时间过期，库端排队或慢查询超过 Redis 租期时后来者取不到它同样报发送过快；写入在释放之前已提交。Redis 解锁在写入之后，Redis 故障与命令超时（`RedisTimeoutException` 不是 `RedisException`，按 `Framework/Redis/RedisFailures` 判定）只记警告、照常发送，没删掉的锁由 TTL 收回（`tests/Yudao.IntegrationTests/SmsCodeIssueTests.cs`）；验证码绑定签发租户，错误次数 5 次。认证接口 `send-sms-code`、`sms-login`（登录日志 103）、`reset-password` 在 `Auth`。范围由 `YUDAO_SMS_CODE_BEGIN`、`YUDAO_SMS_CODE_END` 配置（默认 100000～999999，见第 13 节），其余参数固定为 Java 默认值。
   - 邮件不在本次范围，Excel 导出不登记。
 
 ## 10. 测试
@@ -308,7 +308,7 @@ OAuth2 管理的差异（`e2e/dotnet/test_system_oauth2.py` 实跑覆盖，与 G
 - 照 Java 保留、与真实渠道可能不符的写法：钉钉的 `sign` 不做 URL 编码；七牛云模板查询把模板编号原样拼进路径；腾讯云模板查询的响应带 `Error` 时同 Java 按空指针处理；七牛云未知审核状态的文案照 Java 的 `%str` 多出 `tr`。
 - 验证码范围默认 100000～999999；Java `application.yaml` 配的是 9999～9999（为了测试方便），可用 `YUDAO_SMS_CODE_BEGIN`、`YUDAO_SMS_CODE_END` 改成相同的值（只认十进制非负整数）。启动时要求 0 ≤ 起始 ≤ 结束 ≤ 999999（`system_sms_code.code` 为 varchar(6)）；Java 不校验，起始大于结束时发送报 IllegalArgumentException，超过 6 位时写库失败。单测 `SmsCodeConfigTests` 覆盖。
 - 验证码绑定签发租户：`system_sms_code.tenant_id` 写入请求的租户（Java `SmsCodeDO` 为 `@TenantIgnore`，此列恒为 0，同一手机号在 A 租户收到的验证码可在 B 租户登录或找回密码）。租户不一致时报 1_002_014_000，不占错误次数、不认领；`tenant_id` 为 0 的旧行在任何租户都不通过；与 Java 共用一个库时，Java 发出的验证码 .NET 不认，.NET 发出的 Java 仍认。发送间隔、每日条数仍按手机号跨租户计算，IP 额度不变。
-- 同一手机号并发签发只有一个成功、其余报发送过快（Java 先查最新一条再插入，并发时都通过，当日序号重复）。
+- 同一手机号并发签发只有一个成功、其余报发送过快（Java 先查最新一条再插入，并发时都通过，当日序号重复）。互斥由数据库会话锁保证、不依赖 Redis 租期：先到的签发卡在库里超过 10 秒时，后到的也报发送过快，只写一条（`SmsCodeIssueTests.SlowIssueBeyondRedisLeaseIssuesOnce` 以 MySQL `LOCK TABLES` 挡住读取、删 Redis 键模拟租约过期实跑；PostgreSQL 的 advisory 锁只经 E2E 的正常签发路径执行）。每次签发多开一条不进池的连接。
 - 短信日志不存认证验证码：新写的日志正文与参数是 `******`；管理端读出认证场景模板的日志时把参数里的 `code` 与正文里出现的该值换成 `******`（库里 Java 写入的旧日志），非认证模板原样。API 访问日志与错误日志不记 `sms-login`、`reset-password` 的 `code`（`ApiLogRoutes` 的家族敏感键），手机号照记。
 - 回调只更新该渠道发出的日志（日志编号与流水号都限定渠道编码），Java 一个渠道的回调可以改写其它渠道的日志。日志的渠道编码取实际渠道，Java 取模板上冗余的渠道编码。回调不验签（同 Java、Go）。
 - 匿名找回密码不写「重置用户密码」操作日志：Java 异步写入时 `user_id` 为 null，违反 NOT NULL 而丢失，这里直接跳过。
