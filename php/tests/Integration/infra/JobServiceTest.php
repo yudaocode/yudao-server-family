@@ -98,13 +98,17 @@ final class JobServiceTest extends IntegrationTestCase
         $service->deleteJobList(9, new LongList([]));
     }
 
-    public function testTriggerAndSyncAreNotImplemented(): void
+    public function testTriggerAndSyncFailWithoutScheduler(): void
     {
+        // 本套件没有 Channel 服务（默认 127.0.0.1:2206 没人监听）：先校验存在，存在时因没有调度进程的回执按系统异常失败，
+        // 不伪造成功；真实的 Channel 与调度进程回执由 E2E（e2e/php/test_php_job_schedule.py）覆盖
         $service = self::make(JobService::class);
         self::assertSame(1_001_001_000, $this->code(fn() => $service->triggerJob(999_999_999)));
         $id = $service->createJob(7, $this->req());
-        self::assertSame(501, $this->code(fn() => $service->triggerJob($id)));
-        self::assertSame(501, $this->code($service->syncJob(...)));
+        $before = (int) Db::table(self::conn(), 'infra_job_log')->where('job_id', '=', $id)->count();
+        self::assertSame(500, $this->code(fn() => $service->triggerJob($id)));
+        self::assertSame(500, $this->code($service->syncJob(...)));
+        self::assertSame($before, (int) Db::table(self::conn(), 'infra_job_log')->where('job_id', '=', $id)->count(), '没有回执时不写执行日志');
     }
 
     public function testHandlerNameLockIsExclusiveAcrossConnections(): void

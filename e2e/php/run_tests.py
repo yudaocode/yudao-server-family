@@ -64,17 +64,23 @@ EXCLUDED = [
      "处理器未登记：用例用 system 的 tokenCleanJob 与 demoJob 建任务、改处理器名，PHP 只登记 infra 的三个清理任务（php/AGENTS.md "
      "第 9 节），按 1_001_001_006 拒绝；创建、修改、状态切换、分页、下次触发时间、删除与负数编号回滚由 "
      "e2e/php/test_php_job.py 换用 PHP 已登记的处理器断言"),
-    (("test_infra_job.JobExecutionTest.test_trigger_demo_job",
-      "test_infra_job.JobExecutionTest.test_trigger_job_log_clean",
-      "test_infra_job.JobExecutionTest.test_clean_jobs_cutoff_on_five_tables",
-      "test_infra_job.JobExecutionTest.test_trigger_does_not_retry",
-      "test_infra_job.JobExecutionTest.test_startup_skip_and_sync_schedules_unknown_handlers"),
-     "依赖调度进程：「执行一次」与「同步」需要调度进程与触发通道（php/AGENTS.md 第 3 节，都还没有实现），PHP 在校验之后返回"
-     "501「功能未实现/未开启」，不伪造成功；这两个接口的实际行为由 e2e/php/test_php_job.py 断言，清理处理器的截止值与删除"
-     "由集成测试 JobLogServiceTest 在真库上验证"),
-    (("test_infra_job.JobConcurrencyTest",),
-     "依赖调度进程：用例经「执行一次」、「同步」与调度的触发时刻断言，且用 tokenCleanJob 建任务；处理器名并发创建串行由 "
-     "e2e/php/test_php_job.py 与集成测试 JobServiceTest（MySQL 命名锁）断言"),
+    (("test_infra_job.JobExecutionTest.test_trigger_demo_job",),
+     "处理器未登记：用例触发 system 的 demoJob（每个未删除租户一项「用户数量：N」），PHP 只登记 infra 的三个清理任务（php/AGENTS.md "
+     "第 9 节），触发时按 NoSuchBeanDefinitionException 写失败日志"),
+    (("test_infra_job.JobExecutionTest.test_clean_jobs_cutoff_on_five_tables",),
+     "处理器未登记：用例用 system 的 tokenCleanJob 与五张表（含 system 的令牌表）断言清理截止值，PHP 没有登记 tokenCleanJob；"
+     "infra 三个清理处理器的截止值与删除由集成测试 JobLogServiceTest 与 JobExecutionTest 在真库上验证"),
+    (("test_infra_job.JobConcurrencyTest.test_concurrent_create_and_rename_same_handler",
+      "test_infra_job.JobConcurrencyTest.test_one_shot_fires_when_last_time_passes_during_write"),
+     "处理器未登记：用例用 system 的 tokenCleanJob 建任务，PHP 没有登记；处理器名并发创建串行由 e2e/php/test_php_job.py 与"
+     "集成测试 JobServiceTest（MySQL 命名锁）断言，一次性表达式的触发由 e2e/php/test_php_job_schedule.py 断言"),
+    (("test_infra_job.JobConcurrencyTest.test_pause_and_delete_commit_when_client_disconnects",
+      "test_infra_job.JobConcurrencyTest.test_delete_cancels_queued_trigger",
+      "test_infra_job.JobConcurrencyTest.test_sync_cancels_queued_trigger_of_removed_job"),
+     "调度语义差异（php/AGENTS.md 第 13 节）：用例把未登记处理器的任务直接写库后经「状态切换」开启并期望按 Cron 触发、写失败"
+     "日志；PHP 的对齐只调度处理器已登记的开启任务（「同步」才调度未登记的），该任务不会触发。写库被锁阻塞时客户端断开、"
+     "删除取消排队的手动触发在 PHP 里是另一个模型：FPM 不持有调度状态，由 e2e/php/test_php_job_schedule.py 换用已登记"
+     "的处理器断言占用、跳过与排队"),
 ] + [
     ((f"test_infra_datasource.DataSourceConfigTest.{name}",),
      "测试环境差异：用例按服务跑在宿主机写库地址 127.0.0.1:映射端口（E2E_DB_PORT），PHP 的 FPM 在容器里，要用本轮网络里"

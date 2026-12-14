@@ -15,15 +15,18 @@ usage() {
      以 /var/yudao-e2e-files 读写挂载进三个容器，供本地磁盘文件存储的用例使用，结束时删除；
   3. 起一个 Workerman 推送网关容器（php think yudao:gateway：Channel 服务与 /infra/ws、/infra/sse/* 网关，
      只在本轮网络内监听），三个 FPM 经 Channel 把推送交给它；
-  4. 起一个 nginx 容器，三个端口分别转给三个 FPM，/infra/ws、/infra/sse/connect、/infra/sse/close 转给网关，
+  4. 起一个定时任务调度进程容器（php think yudao:job：时钟、对账、Channel 控制命令，处理器在它拉起的执行进程里运行，
+     连本轮的 MySQL 与网关里的 Channel 服务，不监听端口，docker stop 的等待期 30 秒）；对账间隔默认 250ms
+     （YUDAO_JOB_RECONCILE_INTERVAL，--server-env 可改，服务默认是 1 秒），让用例不必久等；
+  5. 起一个 nginx 容器，三个端口分别转给三个 FPM，/infra/ws、/infra/sse/connect、/infra/sse/close 转给网关，
      只绑定 127.0.0.1 的随机端口；
-  5. 在宿主机起社交平台替身（e2e/go/social_fake.py，只绑 127.0.0.1 随机端口，只实现钉钉新版的换码与取用户）：
+  6. 在宿主机起社交平台替身（e2e/go/social_fake.py，只绑 127.0.0.1 随机端口，只实现钉钉新版的换码与取用户）：
      FPM 经测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE=http://host.docker.internal:端口 把平台请求改发到它，
      用例经 E2E_SOCIAL_FAKE_URL 读它的调用记录；不访问真实平台；邮件用例的 SMTP 接收端在用例进程里（只绑
      127.0.0.1），账号地址由 e2e/php/mail_hosts.py 改成 E2E_MAIL_SMTP_HOST=host.docker.internal；
-  6. 用 Python 标准库运行用例（e2e/php/run_tests.py）：默认是 e2e/go 的租户、登录、验证码三种模式、
+  7. 用 Python 标准库运行用例（e2e/php/run_tests.py）：默认是 e2e/go 的租户、登录、验证码三种模式、
      WebSocket 与 SSE（只读引用）与 e2e/php 的 PHP 专属用例；也可以在命令行列出模块名；
-  7. 无论成功失败，删除本轮创建的容器与网络（按本轮唯一名称与标签查找），停止社交平台替身。
+  8. 无论成功失败，删除本轮创建的容器与网络（按本轮唯一名称与标签查找），停止社交平台替身。
 
 选项：
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
@@ -46,7 +49,7 @@ usage() {
   -h, --help              显示本说明
 
 依赖：bash、docker、python3（3.9 及以上）、openssl、htpasswd；php/vendor 已由 php/bin/dev composer install 安装。
-日志：e2e/php/target/runs/<run-id>/（fpm-*.log、gateway.log、nginx.log、mysql.log、redis.log、
+日志：e2e/php/target/runs/<run-id>/（fpm-*.log、gateway.log、scheduler.log、nginx.log、mysql.log、redis.log、
   phpunit-integration.log、social-fake.log、unittest.log）。nginx 访问日志不记查询串。
 EOF
 }
@@ -114,7 +117,7 @@ if [[ ${#MODULES[@]} -eq 0 ]]; then
     test_php_file test_auth_regressions test_system_notify test_system_oauth2 test_infra_datasource
     test_php_datasource test_infra_redis test_infra_codegen test_php_codegen test_system_sms test_auth_register_qrcode
     test_system_explicit_id test_php_sms_lease test_php_json_root test_system_ip test_php_area test_system_social
-    test_system_mail test_infra_job test_php_job test_php_sms_disconnect)
+    test_system_mail test_infra_job test_php_job test_php_job_schedule test_php_sms_disconnect)
   if [[ $FILE_STORAGE -eq 1 ]]; then
     MODULES+=(test_infra_file_storage test_php_file_storage)
   fi
@@ -174,6 +177,7 @@ FPM_BLOCK="$NAME_PREFIX-fpm-block"
 FPM_CLICK="$NAME_PREFIX-fpm-click"
 FPM_PICTURE="$NAME_PREFIX-fpm-picture"
 GATEWAY_CONTAINER="$NAME_PREFIX-gateway"
+SCHEDULER_CONTAINER="$NAME_PREFIX-scheduler"
 NGINX_CONTAINER="$NAME_PREFIX-nginx"
 MINIO_CONTAINER="$NAME_PREFIX-minio"
 SFTP_CONTAINER="$NAME_PREFIX-sftp"
@@ -233,7 +237,7 @@ NGINX_CONF="$RUN_DIR/nginx.conf"
 # 容器内的 www-data 需要读取 env-file 以外的挂载文件
 chmod 644 "$REDIS_CONF" "$NGINX_CONF"
 
-ALL_CONTAINERS=("$NAME_PREFIX-phpunit" "$NGINX_CONTAINER" "$GATEWAY_CONTAINER" "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE"
+ALL_CONTAINERS=("$NAME_PREFIX-phpunit" "$NGINX_CONTAINER" "$SCHEDULER_CONTAINER" "$GATEWAY_CONTAINER" "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE"
   "$REDIS_CONTAINER" "$DB_CONTAINER" "$MINIO_CONTAINER" "$SFTP_CONTAINER" "$FTP_CONTAINER")
 
 cleanup() {
@@ -463,6 +467,18 @@ docker_cmd run -d --name "$GATEWAY_CONTAINER" --label "$RUN_LABEL" --network "$N
   -v "$PHP_DIR:/app:ro" -w /app --tmpfs /tmp:rw,mode=1777 --user www-data \
   "$PHP_IMAGE" php think yudao:gateway >/dev/null
 
+# 调度进程：时钟、对账、Channel 控制命令；处理器在它拉起的执行进程（php think yudao:job-run）里运行。连本轮 MySQL 与网关里
+# 的 Channel 服务，不监听端口。对账间隔默认 250ms（服务默认 1 秒），--server-env YUDAO_JOB_RECONCILE_INTERVAL=… 可改；
+# docker stop 等 30 秒：调度进程停止时最多等执行进程 10 + 3 秒（php/AGENTS.md 第 9 节）
+JOB_RECONCILE_INTERVAL="250ms"
+for entry in "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}"; do
+  case "$entry" in YUDAO_JOB_RECONCILE_INTERVAL=*) JOB_RECONCILE_INTERVAL="${entry#YUDAO_JOB_RECONCILE_INTERVAL=}" ;; esac
+done
+docker_cmd run -d --name "$SCHEDULER_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
+  --env-file "$FPM_ENV_FILE" -e "YUDAO_JOB_RECONCILE_INTERVAL=$JOB_RECONCILE_INTERVAL" \
+  -v "$PHP_DIR:/app:ro" -w /app --tmpfs /tmp:rw,mode=1777 --user www-data --stop-timeout 30 \
+  "$PHP_IMAGE" php think yudao:job >/dev/null
+
 NGINX_ID="$(docker_cmd run -d --name "$NGINX_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
   -p 127.0.0.1::8081 -p 127.0.0.1::8082 -p 127.0.0.1::8083 \
   -v "$NGINX_CONF:/etc/nginx/nginx.conf:ro" \
@@ -495,6 +511,20 @@ until [[ "$(http_status "$BASE_URL/infra/ws")" == "200" ]]; do
   sleep 0.5
 done
 log "推送网关就绪 $BASE_URL/infra/ws"
+# 调度进程就绪：已连上 Channel、订阅了控制频道（启动日志里有这一行；调度进程没起来时手动触发与同步按系统异常失败）
+deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
+until [[ "$(docker_cmd logs "$SCHEDULER_CONTAINER" 2>&1)" == *'控制频道已订阅'* ]]; do
+  if [[ "$(docker_cmd inspect -f '{{.State.Running}}' "$SCHEDULER_CONTAINER" 2>/dev/null)" != "true" ]]; then
+    docker_cmd logs --tail 30 "$SCHEDULER_CONTAINER" >&2 || true
+    fail "调度进程容器已退出"
+  fi
+  if (( SECONDS >= deadline )); then
+    docker_cmd logs --tail 30 "$SCHEDULER_CONTAINER" >&2 || true
+    fail "调度进程在 ${SERVER_TIMEOUT_SECONDS} 秒内没有就绪"
+  fi
+  sleep 0.5
+done
+log "调度进程就绪（容器 ${SCHEDULER_CONTAINER}，对账间隔 ${JOB_RECONCILE_INTERVAL}）"
 
 SERVER_ENV_LINES=""
 if [[ ${#SERVER_ENV[@]} -gt 0 ]]; then
@@ -522,6 +552,8 @@ set +e
     E2E_LOCAL_FILE_SERVER_DIR="$LOCAL_FILE_SERVER_DIR" \
     E2E_SOCIAL_FAKE_URL="$SOCIAL_FAKE_URL" \
     E2E_MAIL_SMTP_HOST=host.docker.internal \
+    E2E_JOB_SCHEDULER_CONTAINER="$SCHEDULER_CONTAINER" \
+    E2E_JOB_RECONCILE_INTERVAL="$JOB_RECONCILE_INTERVAL" \
     "${FILE_STORAGE_ENV[@]+"${FILE_STORAGE_ENV[@]}"}" \
     python3 -I -B "$E2E_DIR/run_tests.py" "${MODULES[@]}"
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2

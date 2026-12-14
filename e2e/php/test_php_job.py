@@ -1,12 +1,12 @@
-"""定时任务管理与执行日志（JobController、JobLogController，PHP 阶段 20：FPM 只写 infra_job，调度进程尚未实现）。
+"""定时任务管理与执行日志（JobController、JobLogController：FPM 只写 infra_job，调度进程 yudao:job 按库对齐）。
 
-e2e/go/test_infra_job.py 里依赖 system 处理器（tokenCleanJob、demoJob）与调度进程的用例按 run_tests.py 的 EXCLUDED
-排除，这里补 PHP 的实际行为：
+e2e/go/test_infra_job.py 里依赖 system 处理器（tokenCleanJob、demoJob）的用例按 run_tests.py 的 EXCLUDED 排除，这里补 PHP
+的实际行为；调度、手动触发、同步与停止的行为在 test_php_job_schedule.py：
 
 - 处理器：PHP 只登记 infra 的 jobLogCleanJob、accessLogCleanJob、errorLogCleanJob（php/AGENTS.md 第 9 节），
   用例借用这三个处理器的种子行（编号 25、26、27）：开始前把种子行逻辑删除，结束时恢复。
-- 创建、修改、状态切换、删除只写库（调度进程按库对齐）：断言库里的列，不断言任何调度结果。
-- 「执行一次」与「同步」：校验之后返回 501「功能未实现/未开启」（不伪造成功），不写执行日志。
+- 创建、修改、状态切换、删除只写库（调度进程按库对齐）：本模块断言库里的列，不断言调度结果。
+- 「执行一次」与「同步」：这里只断言不需要调度进程的部分（校验与权限的先后）；经调度进程回执的成功与失败在 test_php_job_schedule.py。
 - 同一处理器名的并发创建串行（MySQL 命名锁）：只有一个成功，其余报 1_001_001_001。
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
@@ -31,7 +31,6 @@ STATUS_EQUALS = error(1_001_001_003, "定时任务已经处于该状态，无需
 ONLY_NORMAL = error(1_001_001_004, "只有开启状态的任务，才可以修改")
 CRON_INVALID = error(1_001_001_005, "CRON 表达式不正确")
 BEAN_NOT_EXISTS = error(1_001_001_006, "定时任务的处理器 Bean 不存在，注意 Bean 默认首字母小写")
-NOT_IMPLEMENTED = error(501, "功能未实现/未开启")
 
 REGISTERED = ("accessLogCleanJob", "errorLogCleanJob", "jobLogCleanJob")
 UNREGISTERED = "tokenCleanJob"  # system 的处理器，PHP 没有登记
@@ -204,14 +203,12 @@ class JobWriteTest(unittest.TestCase):
 class JobTriggerSyncTest(unittest.TestCase):
     maxDiff = None
 
-    def test_trigger_and_sync_not_implemented(self):
-        # 种子 jobLogCleanJob 编号 27：先校验存在，存在时按「功能未实现」拒绝，不写执行日志
-        before = run_sql("SELECT COUNT(*) FROM infra_job_log;")[-1][0]
+    def test_trigger_validation_before_scheduler(self):
+        # 先校验参数与任务存在，再经调度进程回执（成功与调度进程不可用的分支在 test_php_job_schedule.py）
+        before = run_sql("SELECT COUNT(*) FROM infra_job_log WHERE job_id = 999999999;")[-1][0]
         self.assertEqual(call("PUT", "/infra/job/trigger", id=999_999_999), NOT_EXISTS)
-        self.assertEqual(call("PUT", "/infra/job/trigger", id=27), NOT_IMPLEMENTED)
         self.assertEqual(call("PUT", "/infra/job/trigger"), error(400, "请求参数缺失:id"))
-        self.assertEqual(call("POST", "/infra/job/sync"), NOT_IMPLEMENTED)
-        self.assertEqual(run_sql("SELECT COUNT(*) FROM infra_job_log;")[-1][0], before)
+        self.assertEqual(run_sql("SELECT COUNT(*) FROM infra_job_log WHERE job_id = 999999999;")[-1][0], before)
 
     def test_permissions(self):
         tenant_id = create_tenant("e2e-phpjob-" + tag())
@@ -221,7 +218,7 @@ class JobTriggerSyncTest(unittest.TestCase):
         def as_user(method, path, payload=None, **query):
             return api(method, path, payload, token, tenant_id, query or None)
 
-        # 校验先于权限；权限先于存在与未实现
+        # 校验先于权限；权限先于存在与调度进程
         self.assertEqual(as_user("POST", "/infra/job/create", job_body(name="")), invalid("任务名称不能为空"))
         self.assertEqual(as_user("POST", "/infra/job/create", job_body()), FORBIDDEN)
         self.assertEqual(as_user("PUT", "/infra/job/trigger", id=27), FORBIDDEN)

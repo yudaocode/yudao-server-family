@@ -6,8 +6,8 @@ namespace app\infra\job;
 
 use app\framework\config\YudaoConfig;
 use app\framework\db\Transactions;
-use app\framework\exception\GlobalErrorCode;
 use app\framework\exception\ServiceException;
+use app\framework\job\JobControlClient;
 use app\framework\job\JobHandlerRegistry;
 use app\framework\job\quartz\CronExpression;
 use app\framework\job\quartz\InvalidCronException;
@@ -17,9 +17,9 @@ use app\infra\ErrorCode;
 use think\db\ConnectionInterface;
 
 /**
- * 定时任务管理（Java JobServiceImpl）。FPM 只写 infra_job（校验、落库）；Quartz 里的调度由调度进程按库对齐
- * （php/AGENTS.md 第 3 节），所以这里没有 schedulerManager 的调用：创建直接以开启状态写入，暂停、恢复、删除只改库。
- * 需要调度进程回执的「执行一次」与「同步」在调度进程和触发通道落地之前按「功能未实现」拒绝，不伪造成功。
+ * 定时任务管理（Java JobServiceImpl）。FPM 只写 infra_job（校验、落库）；Quartz 里的调度由调度进程（`yudao:job`）按库对齐
+ * （php/AGENTS.md 第 3 节、第 9 节），所以这里没有 schedulerManager 的调用：创建直接以开启状态写入，暂停、恢复、删除只改库。
+ * 需要调度进程回执的「执行一次」与「同步」经 JobControlClient 发 Channel 控制消息，收到确认才返回成功。
  */
 final class JobService
 {
@@ -31,6 +31,7 @@ final class JobService
         private readonly JobRepository $repository,
         private readonly JobHandlerRegistry $handlers,
         private readonly YudaoConfig $config,
+        private readonly JobControlClient $control,
     ) {}
 
     /**
@@ -121,22 +122,23 @@ final class JobService
     }
 
     /**
-     * JobServiceImpl#triggerJob：校验存在后，Java 立即在 Quartz 里触发一次。手动触发不改 infra_job，对账看不见它，要经
-     * 独立、可观察的命令交给调度进程（第 3 节）；通道与调度进程都还没有，所以只做存在校验，随后按「功能未实现」拒绝。
+     * JobServiceImpl#triggerJob：校验存在后，Java 立即在 Quartz 里触发一次（后台执行、不重试，暂停的任务同样执行）。手动触发
+     * 不改 infra_job，对账看不见它，所以经 Channel 控制消息交给调度进程（第 3 节），等调度进程把它排进队列后的回执才返回；
+     * 没有回执（调度进程没起、Channel 不通、3 秒内没有确认）按系统异常，不伪造成功。
      */
     public function triggerJob(int $id): void
     {
-        $this->validateJobExists($id);
-
-        throw ServiceException::of(GlobalErrorCode::notImplemented());
+        $job = $this->validateJobExists($id);
+        $this->control->trigger($job->id, $job->handlerName, $job->handlerParam);
     }
 
     /**
-     * JobServiceImpl#syncJob：Java 按库重建 Quartz。PHP 的对齐由调度进程负责，这里没有可以回执的对象，不伪造成功。
+     * JobServiceImpl#syncJob：Java 按库重建 Quartz。调度进程立即读库、全量对齐调度（开启的任务含处理器未登记的，暂停的与已删除
+     * 的停止调度）之后回执；没有回执同 triggerJob 按系统异常。
      */
     public function syncJob(): void
     {
-        throw ServiceException::of(GlobalErrorCode::notImplemented());
+        $this->control->sync();
     }
 
     /**
