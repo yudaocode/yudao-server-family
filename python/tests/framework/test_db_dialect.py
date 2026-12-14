@@ -15,6 +15,8 @@ from app.framework.db import (
     DatabaseUrlError,
     Deleted,
     NumericId,
+    _advisory_lock_key,
+    _mysql_lock_name,
     find_in_set,
     not_deleted,
     parse_database_url,
@@ -97,6 +99,20 @@ def test_numeric_id_reads_int() -> None:
     assert type(NumericId().process_result_value(Decimal("12"), PG)) is int
     assert NumericId().process_result_value(None, PG) is None
     assert NumericId().process_result_value(7, MY) == 7
+
+
+def test_named_lock_names() -> None:
+    # MySQL GET_LOCK 名称最长 64 个字符：不超长时原样，超长时换成固定长度的摘要
+    assert _mysql_lock_name("sms_code_send_lock:13900000000") == "sms_code_send_lock:13900000000"
+    long_name = "x" * 65
+    assert _mysql_lock_name(long_name).startswith("yudao:")
+    assert len(_mysql_lock_name(long_name)) == 64
+    assert _mysql_lock_name(long_name) != _mysql_lock_name("y" * 65)
+    # PostgreSQL 咨询锁键：同名稳定、落在 bigint 范围内
+    key = _advisory_lock_key("sms_code_send_lock:13900000000")
+    assert key == _advisory_lock_key("sms_code_send_lock:13900000000")
+    assert key != _advisory_lock_key("sms_code_send_lock:13900000001")
+    assert -(2**63) <= key < 2**63
 
 
 def _sql(dialect: Dialect, stmt: Any) -> str:

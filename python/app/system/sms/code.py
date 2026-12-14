@@ -3,13 +3,13 @@
 与 Java 的差异（python/AGENTS.md 第 13 节）：
 - 验证码绑定签发时的请求租户（Java SmsCodeDO 为 @TenantIgnore，租户列恒为 0，A 租户收到的验证码可在 B 租户使用）；
   使用时租户不一致报不存在，且不占错误次数；租户为 0 的旧行在任何租户都不通过。
-- 同一手机号的签发经 Redis 锁串行（Java 先查最新一条再插入，并发签发时都通过），没拿到锁按发送过快处理。
+- 同一手机号的签发经数据库命名锁串行（Java 先查最新一条再插入，并发签发时都通过），没拿到锁按发送过快处理；
+  锁与查询、插入在同一事务与连接上，没有租期（Go 参照用 10 秒的 Redis 锁，事务慢过租期时会失去互斥）。
 - 认领按「未使用」条件更新，并发使用时只有一个成功、其余报已使用。
 """
 
 from __future__ import annotations
 
-import logging
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -18,7 +18,7 @@ from redis.asyncio import Redis
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.framework.db import Database
+from app.framework.db import Database, NamedLockBusyError
 from app.framework.exception import ServiceException
 from app.framework.tenant import TenantScope
 from app.system.error_code import (
@@ -36,19 +36,16 @@ from app.system.sms import repository
 from app.system.sms.schemas import CODE_PARAM
 from app.system.sms.service import SmsService
 
-logger = logging.getLogger(__name__)
-
 # 验证码上限：system_sms_code.code 在 MySQL 与 PostgreSQL 都是 varchar(6)
 MAX_END_CODE = 999999
 
-# Redis 键（RedisKeyConstants）。KEY_SEND_LOCK 是 Go 参照增加的签发锁
+# Redis 键（RedisKeyConstants）
 KEY_VALIDATE_COUNT = "sms_code_validate_count:{}"
 KEY_SEND_IP_COUNT = "sms_code_send_ip_count:{}:{}"
 KEY_SEND_IP_HOUR_COUNT = "sms_code_send_ip_hour_count:{}:{}"
-KEY_SEND_LOCK = "sms_code_send_lock:{}"
 
-# 签发锁的有效期：远小于发送间隔（默认 1 分钟），进程中途退出时最多影响这段时间
-SEND_LOCK_TTL_SECONDS = 10
+# 同一手机号签发的数据库命名锁（Database.locked_transaction）
+SEND_LOCK_NAME = "sms_code_send_lock:{}"
 
 # SmsCodeRedisDAO 的两段 Lua 脚本（原样）
 RESERVE_SCRIPT = (
@@ -65,8 +62,6 @@ RESERVE_SCRIPT = (
 RELEASE_SCRIPT = (
     "if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then\n    return redis.call('DECR', KEYS[1])\nend\nreturn 0\n"
 )
-# 只删除自己持有的签发锁
-UNLOCK_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then\n    return redis.call('DEL', KEYS[1])\nend\nreturn 0\n"
 
 
 class SmsCodeConfigError(ValueError):
@@ -151,26 +146,23 @@ class SmsCodeService:
 
     async def _create_sms_code(self, operator: int | None, tenant_id: int, mobile: str, scene: int, ip: str) -> str:
         """SmsCodeServiceImpl#createSmsCode：发送间隔按手机号 + 场景，当日条数按手机号（都跨租户），再依次占用 IP 当日
-        与当前小时的额度（小时额度不足时归还当日额度）。同一手机号的签发串行。"""
-        key = KEY_SEND_LOCK.format(mobile)
-        token = secrets.token_urlsafe(16)
-        if not await self._redis.set(key, token, nx=True, ex=SEND_LOCK_TTL_SECONDS):
-            raise ServiceException.of(SMS_CODE_SEND_TOO_FAST)
+        与当前小时的额度（小时额度不足时归还当日额度）。同一手机号的签发串行：查最新记录、判断与插入在同一个持有数据库
+        命名锁 `sms_code_send_lock:{mobile}` 的事务里（锁与写入同一连接，没有租期，慢事务也不会让两次签发都通过），
+        没拿到锁按发送过快处理。"""
         try:
-            return await self._create_locked(operator, tenant_id, mobile, scene, ip)
-        finally:
-            try:
-                await self._redis.eval(UNLOCK_SCRIPT, 1, key, token)
-            except Exception as error:  # 锁到期自动释放
-                logger.warning("释放短信验证码签发锁失败", extra={"error": type(error).__name__})
+            async with self._db.locked_transaction(SEND_LOCK_NAME.format(mobile)) as session:
+                return await self._create_locked(session, operator, tenant_id, mobile, scene, ip)
+        except NamedLockBusyError:
+            raise ServiceException.of(SMS_CODE_SEND_TOO_FAST) from None
 
-    async def _create_locked(self, operator: int | None, tenant_id: int, mobile: str, scene: int, ip: str) -> str:
+    async def _create_locked(
+        self, session: AsyncSession, operator: int | None, tenant_id: int, mobile: str, scene: int, ip: str
+    ) -> str:
         config = self._config
-        async with self._db.session() as session:
-            last = await repository.select_last_code_by_mobile(session, mobile, None)
-            last_scene = last
-            if last is not None and last["scene"] != scene:
-                last_scene = await repository.select_last_code_by_mobile(session, mobile, scene)
+        last = await repository.select_last_code_by_mobile(session, mobile, None)
+        last_scene = last
+        if last is not None and last["scene"] != scene:
+            last_scene = await repository.select_last_code_by_mobile(session, mobile, scene)
         now = self._db.now()
         if last_scene is not None and now - last_scene["create_time"] < config.send_frequency:
             raise ServiceException.of(SMS_CODE_SEND_TOO_FAST)
@@ -194,8 +186,7 @@ class SmsCodeService:
             "used": 0,
             "tenant_id": tenant_id,
         }
-        async with self._db.session() as session, session.begin():
-            await repository.insert_code(session, values, now, operator)
+        await repository.insert_code(session, values, now, operator)
         return code
 
     async def use_sms_code(

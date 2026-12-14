@@ -7,6 +7,8 @@ SQLAlchemy 只当查询构造用：Core 的 `Table`、`select()`、显式列出�
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import logging
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
@@ -41,6 +43,8 @@ from sqlalchemy.types import DateTime, TypeEngine
 
 from app.framework.text import has_text
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_MAX_OPEN_CONNS = 20
 _TIME_ZONE_ATTR = "yudao_time_zone"
 
@@ -51,6 +55,10 @@ class TooManyResultsError(RuntimeError):
 
 class SchemaCheckError(RuntimeError):
     """启动检查发现缺表或缺列。信息只含表名、列名，可以写进启动日志。"""
+
+
+class NamedLockBusyError(RuntimeError):
+    """`Database.locked_transaction` 的命名锁正被别的连接持有。"""
 
 
 class DatabaseUrlError(ValueError):
@@ -106,6 +114,18 @@ def parse_database_url(raw_url: str) -> DatabaseUrl:
         else:
             raise DatabaseUrlError("PostgreSQL 地址只支持 sslmode、application_name 参数")
     return DatabaseUrl(POSTGRESQL, params)
+
+
+def _mysql_lock_name(name: str) -> str:
+    """GET_LOCK 的名称最长 64 个字符，超长时换成带前缀的 SHA-256 摘要。"""
+    if len(name) <= 64:
+        return name
+    return "yudao:" + hashlib.sha256(name.encode()).hexdigest()[:58]
+
+
+def _advisory_lock_key(name: str) -> int:
+    """PostgreSQL 咨询锁的 bigint 键：名称 SHA-256 的前 8 字节（有符号）。"""
+    return int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big", signed=True)
 
 
 def parse_mysql_url(raw_url: str) -> dict[str, Any]:
@@ -246,6 +266,50 @@ class Database:
     async def session(self) -> AsyncIterator[AsyncSession]:
         async with self._sessions() as session:
             yield session
+
+    @contextlib.asynccontextmanager
+    async def locked_transaction(self, name: str) -> AsyncIterator[AsyncSession]:
+        """在一个事务里持有数据库命名锁（不等待），产出这个事务的会话，正常结束时提交、异常时回滚。
+
+        锁与事务在同一条连接上，没有租期：持有者没提交前别人拿不到锁；持有者的连接断开时写入回滚、锁同时释放，不会出现
+        锁已到期而旧持有者照常提交的情况。MySQL 用 `GET_LOCK(名称, 0)`，提交或回滚之后才 `RELEASE_LOCK`，释放失败或
+        中途被取消时作废这条连接，不把仍持锁的连接还回连接池；PostgreSQL 用 `pg_try_advisory_xact_lock`，事务结束时
+        自动释放。拿不到锁时抛 NamedLockBusyError。"""
+        async with self.engine.connect() as conn:
+            if self.kind == POSTGRESQL:
+                async with conn.begin():
+                    key = {"key": _advisory_lock_key(name)}
+                    if not (await conn.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), key)).scalar_one():
+                        raise NamedLockBusyError(name)
+                    async with self._sessions(bind=conn) as session:
+                        yield session
+                return
+            lock = {"name": _mysql_lock_name(name)}
+            try:
+                acquired = (await conn.execute(text("SELECT GET_LOCK(:name, 0)"), lock)).scalar_one()
+                await conn.commit()
+            except BaseException:
+                # 不确定服务端是否已经给了锁：作废连接，锁随连接关闭释放
+                await conn.invalidate()
+                raise
+            if acquired is None:
+                raise RuntimeError("GET_LOCK 返回 NULL（服务端出错）")
+            if acquired != 1:
+                raise NamedLockBusyError(name)
+            try:
+                async with conn.begin(), self._sessions(bind=conn) as session:
+                    yield session
+            finally:
+                try:
+                    await conn.execute(text("SELECT RELEASE_LOCK(:name)"), lock)
+                    await conn.commit()
+                except Exception as error:
+                    # 事务已经提交或回滚：释放失败不覆盖业务结果，作废连接让锁随连接关闭释放
+                    logger.warning("释放数据库命名锁失败，作废该连接", extra={"error": type(error).__name__})
+                    await conn.invalidate()
+                except BaseException:
+                    await conn.invalidate()
+                    raise
 
     async def dispose(self) -> None:
         await self.engine.dispose()

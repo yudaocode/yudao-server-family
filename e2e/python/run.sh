@@ -36,10 +36,12 @@ usage() {
   --log-level LEVEL       服务日志级别 debug/info/warn/error（不区分大小写），默认 info；
                           服务的「开始监听」一行固定输出，任何级别都能发现随机端口
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
+  --server-timeout SEC    每个服务实例从启动到就绪的时限（正整数秒），默认 30；本机磁盘繁忙时
+                          导入模块可能超过 30 秒
   -h, --help              显示本说明
 
 依赖：bash、docker、uv、python3（3.9 及以上，运行 HTTP 用例）、openssl、htpasswd。
-超时：数据库初始化 180 秒，服务启动 30 秒，超时即失败。
+超时：数据库初始化 180 秒，服务启动默认 30 秒（--server-timeout），超时即失败。
 日志：e2e/python/target/runs/<run-id>/（uv-sync.log、pytest.log、server-block-puzzle.log、
   server-click-word.log、server-picture-word.log、unittest.log、db.log、redis.log）。
 EOF
@@ -104,6 +106,11 @@ while [[ $# -gt 0 ]]; do
       esac
       shift 2 ;;
     --keep-logs) KEEP_LOGS=1; shift ;;
+    --server-timeout)
+      SERVER_TIMEOUT_SECONDS="${2:?--server-timeout 需要参数}"
+      [[ "$SERVER_TIMEOUT_SECONDS" =~ ^[1-9][0-9]{0,3}$ ]] \
+        || { echo "--server-timeout 须为 1–9999 的整数秒：$SERVER_TIMEOUT_SECONDS" >&2; exit 2; }
+      shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
   esac
