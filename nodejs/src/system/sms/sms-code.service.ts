@@ -1,13 +1,13 @@
 /**
  * 短信验证码（SmsCodeServiceImpl、SmsCodeRedisDAO），按 Go system/sms/code.go 移植。
  *
- * 与 Java 的差异（nodejs/AGENTS.md「短信」）：同一手机号的签发经 Redis 锁串行（Java 先查最新一条再插入，并发签发都通过）；
+ * 与 Java 的差异（nodejs/AGENTS.md「短信」）：同一手机号的签发经 Redis 锁与同名 MySQL 会话锁串行（Java 先查最新一条再插入，并发签发都通过）；
  * 验证码绑定签发时的租户，校验时租户不一致报不存在；短信日志里的验证码遮蔽。
  */
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
-import { DataSource, type EntityManager } from 'typeorm';
+import { DataSource, type EntityManager, type QueryRunner } from 'typeorm';
 
 import { insertAudit, updateAudit } from '../../framework/db/columns.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
@@ -33,6 +33,25 @@ const keySendLock = (mobile: string): string => `sms_code_send_lock:${mobile}`;
 
 /** 签发锁的有效期：远小于发送间隔（默认 1 分钟），进程中途退出时最多影响这段时间。 */
 const SEND_LOCK_TTL_MS = 10_000;
+
+/** MySQL GET_LOCK 的锁名上限。 */
+const MYSQL_LOCK_NAME_MAX = 64;
+
+/** 签发的数据库会话锁名：与 Redis 键同名，超过 64 个字符时为 `sha256:` 加摘要前 57 位十六进制（共 64 个字符）。 */
+export function sendLockDbName(mobile: string): string {
+  const name = keySendLock(mobile);
+  if (name.length <= MYSQL_LOCK_NAME_MAX) {
+    return name;
+  }
+  const prefix = 'sha256:';
+  return prefix + createHash('sha256').update(name, 'utf8').digest('hex').slice(0, MYSQL_LOCK_NAME_MAX - prefix.length);
+}
+
+/** 持有中的签发锁：manager 绑定持锁的数据库会话，签发的读与写都经它执行；unlock 依次释放数据库锁、归还连接、删除 Redis 键。 */
+interface MobileLock {
+  readonly manager: EntityManager;
+  unlock(): Promise<void>;
+}
 
 /** SmsCodeRedisDAO 的两段 Lua 脚本（原样）。 */
 export const RESERVE_SCRIPT =
@@ -93,20 +112,57 @@ export class SmsCodeService {
   /**
    * 同一手机号的签发串行：发送间隔与当日条数是「先查最新一条、再插入」，并发签发时 Java 会都通过。没拿到锁说明同一手机号
    * 正在签发，返回 null（按发送过快处理）。
+   *
+   * Redis 锁 10 秒过期，读、判断、写库排队超过租期时后来者能拿到它，所以再取同名的 MySQL 会话锁 `GET_LOCK(名称, 0)`：
+   * 占用连接池的一条连接，不按时间过期，取不到立即按发送过快处理。签发的读与写都在这个会话上执行，写入自动提交后才释放；
+   * 会话中断时锁随之收回，这个会话上的写入也失败，失去锁的持有者不会再写入。
    */
-  private async lockMobile(mobile: string): Promise<(() => Promise<void>) | null> {
+  private async lockMobile(mobile: string): Promise<MobileLock | null> {
     const key = keySendLock(mobile);
     const token = randomBytes(16).toString('hex');
     const locked = await this.redis.set(key, token, { condition: 'NX', expiration: { type: 'PX', value: SEND_LOCK_TTL_MS } });
     if (locked === null) {
       return null;
     }
-    return async () => {
+    const unlockRedis = async (): Promise<void> => {
       try {
         await this.redis.eval(UNLOCK_SCRIPT, { keys: [key], arguments: [token] });
       } catch (error) {
         logger.warn({ err: error }, '[createSmsCode][释放签发锁失败]');
       }
+    };
+    const dbName = sendLockDbName(mobile);
+    const session: QueryRunner = this.dataSource.createQueryRunner();
+    let acquired = false;
+    try {
+      // GET_LOCK：1 取到、0 已被其它会话持有、NULL 出错
+      const rows = (await session.query('SELECT GET_LOCK(?, 0) AS locked', [dbName])) as { locked: unknown }[];
+      acquired = Number(rows[0]?.locked) === 1;
+    } finally {
+      if (!acquired) {
+        try {
+          await session.release();
+        } finally {
+          await unlockRedis();
+        }
+      }
+    }
+    if (!acquired) {
+      return null;
+    }
+    return {
+      manager: session.manager,
+      unlock: async () => {
+        try {
+          await session.query('SELECT RELEASE_LOCK(?)', [dbName]);
+        } catch (error) {
+          // 只在连接已断开时失败：mysql2 把出错的连接移出连接池，服务端随会话收回锁
+          logger.warn({ err: error }, '[createSmsCode][释放签发的数据库锁失败]');
+        } finally {
+          await session.release();
+        }
+        await unlockRedis();
+      },
     };
   }
 
@@ -131,12 +187,12 @@ export class SmsCodeService {
    */
   private async createSmsCode(operator: bigint | null, tenantId: bigint, mobile: string, scene: number, ip: string): Promise<string> {
     const cfg = this.config;
-    const unlock = await this.lockMobile(mobile);
-    if (unlock === null) {
+    const lock = await this.lockMobile(mobile);
+    if (lock === null) {
       throw exception(ErrorCodes.SMS_CODE_SEND_TOO_FAST);
     }
     try {
-      const manager = this.dataSource.manager;
+      const manager = lock.manager;
       const last = await this.repository.selectLastCode(manager, this.clock, mobile, null);
       const lastScene = last !== null && last.scene !== scene ? await this.repository.selectLastCode(manager, this.clock, mobile, scene) : last;
       const now = new Date();
@@ -171,7 +227,7 @@ export class SmsCodeService {
       });
       return code;
     } finally {
-      await unlock();
+      await lock.unlock();
     }
   }
 
