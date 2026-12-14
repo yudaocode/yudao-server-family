@@ -30,6 +30,9 @@ REFRESH_SEQ = "system_oauth2_refresh_token_seq"
 # dotnet/AGENTS.md 第 13 节：部署方导入后（以及升级到本修订时）显式执行的脚本，原样执行
 AFTER_IMPORT_SQL = (pathlib.Path(__file__).resolve().parents[2] / "dotnet" / "scripts" / "postgresql-after-import.sql").read_text(
     encoding="utf-8")
+# 同节：回切到修订前的版本（刷新令牌取 system_oauth2_refresh_token_seq）之前执行的脚本，原样执行
+BEFORE_ROLLBACK_SQL = (pathlib.Path(__file__).resolve().parents[2] / "dotnet" / "scripts" / "postgresql-before-rollback.sql").read_text(
+    encoding="utf-8")
 
 
 def evidence(name, **values):
@@ -224,6 +227,27 @@ class TokenSequenceTest(unittest.TestCase):
         self.tokens.append(logged_in["data"]["refreshToken"])
         self.assertEqual(self.issued_ids(logged_in), (x + 3, x + 4))
         evidence("rollback", base=x, conflict_access=x + 2, rolled_back_refresh=x + 1, login=(x + 3, x + 4))
+
+    @unittest.skipUnless(is_postgres(), "PostgreSQL 的序列")
+    def test_before_rollback_syncs_legacy_refresh_seq(self):
+        # 本版本签发后，不再使用的刷新令牌序列停在 x，下一次取号 x + 1 正是本版本写入的刷新令牌主键（回切后的旧版本会冲突）
+        x = self.push_sequences(0)
+        logged_in = login()
+        self.assertEqual(logged_in["code"], 0, logged_in)
+        self.tokens.append(logged_in["data"]["refreshToken"])
+        self.assertEqual(self.issued_ids(logged_in), (x + 1, x + 2))
+        self.assertEqual(tuple(pg(f"SELECT last_value, is_called FROM {REFRESH_SEQ};")[-1]), (str(x), "1"))
+
+        output = pg(BEFORE_ROLLBACK_SQL)
+        self.assertEqual(output[-1], [str(x + 1), "1", str(x + 1)])
+        self.assertEqual(pg(BEFORE_ROLLBACK_SQL)[-1], output[-1])  # 可重复执行，不再改动
+        self.assertEqual(access_seq_state(), (str(x + 2), "1"))
+        # 旧版本的签发：刷新令牌取刷新令牌序列，取到 x + 2，不与已有刷新令牌冲突
+        token, sql = self.refresh_row_sql(f"nextval('{REFRESH_SEQ}')")
+        pg(sql)
+        self.assertEqual(run_sql(f"SELECT id FROM system_oauth2_refresh_token WHERE refresh_token = {sql_string(token)};"),
+                         [[str(x + 2)]])
+        evidence("before_rollback", base=x, login=(x + 1, x + 2), refresh_seq=f"{x}->{x + 1}", legacy_refresh=x + 2)
 
     @unittest.skipIf(is_postgres(), "MySQL 自增")
     def test_mysql_after_existing_rows(self):

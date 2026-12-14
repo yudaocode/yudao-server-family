@@ -61,7 +61,10 @@ public sealed class DbNamedLockTests(ServerFixture fixture)
         Assert.Null(await NamedLockProbe.HolderAsync(Db, name));
     }
 
-    /// <summary>持锁期间同名再取不执行 work、抛出 busy 生成的异常，不同名照常；work 抛出时回滚写入、原样抛出，返回后锁都已释放。</summary>
+    /// <summary>
+    /// 持锁期间同名再取不执行 work、抛出 busy 生成的异常，不同名照常；work 抛出时回滚写入、原样抛出，返回后锁都已释放：MySQL 提交与回滚成功后都显式
+    /// RELEASE_LOCK，PostgreSQL 事务结束即释放，所以返回后紧接着查持有者为空。会话被断开的情形锁由库端异步收回，那些用例用 WaitReleasedAsync 等待。
+    /// </summary>
     [Fact]
     public async Task BusySkipsWorkAndFailureRollsBack()
     {

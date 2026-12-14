@@ -56,7 +56,11 @@ public static class DbNamedLock
             }
             catch
             {
-                await RollbackQuietlyAsync(db).ConfigureAwait(false);
+                // 回滚成功时同样显式释放：返回时同名锁已可再取，不依赖服务器异步处理断开。回滚失败时连接多半已断开，锁随会话结束由服务器收回
+                if (await DbFactory.RollbackQuietlyAsync(db).ConfigureAwait(false))
+                {
+                    await ReleaseQuietlyAsync(db, name).ConfigureAwait(false);
+                }
                 throw;
             }
             await db.Ado.CommitTranAsync().ConfigureAwait(false);
@@ -74,8 +78,8 @@ public static class DbNamedLock
     }
 
     /// <summary>
-    /// 提交后显式释放 GET_LOCK：关闭连接同样会释放，但服务器处理断开是异步的，显式释放后返回时同名锁已可再取。写入已提交，释放失败不抛出，
-    /// 随后关闭连接、结束会话时锁照样收回。
+    /// 提交或回滚成功后显式释放 GET_LOCK：关闭连接同样会释放，但服务器处理断开是异步的，显式释放后返回时同名锁已可再取。释放失败不抛出
+    /// （提交后写入已生效；回滚后要抛出的是 work 的原始异常），随后关闭连接、结束会话时锁照样收回。
     /// </summary>
     private static async Task ReleaseQuietlyAsync(ISqlSugarClient db, string name)
     {
@@ -125,18 +129,4 @@ public static class DbNamedLock
     private static string Describe(object? result) => result is null or DBNull
         ? "NULL"
         : result.GetType().Name + " " + Convert.ToString(result, CultureInfo.InvariantCulture);
-
-    /// <summary>回滚失败（多半是连接已断开）时不覆盖 work 的原始异常：随后关闭连接，未提交的事务由数据库回滚。</summary>
-    private static async Task RollbackQuietlyAsync(ISqlSugarClient db)
-    {
-        try
-        {
-            await db.Ado.RollbackTranAsync().ConfigureAwait(false);
-        }
-#pragma warning disable CA1031 // 回滚失败只能是连接或会话已不可用，原始异常更能说明问题；关闭连接后数据库照样回滚
-        catch (Exception)
-#pragma warning restore CA1031
-        {
-        }
-    }
 }

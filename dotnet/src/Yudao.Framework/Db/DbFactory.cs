@@ -84,31 +84,69 @@ public sealed class DbFactory
 
     /// <summary>
     /// 在一个事务里执行：任一步抛出都整体回滚。事务句柄作为参数传给内层 Service 与 Repository，不放进环境上下文。
-    /// 返回即表示已提交，调用方在这之后执行清缓存、日志、推送等提交后的副作用。
+    /// 返回即表示已提交，调用方在这之后执行清缓存、日志、推送等提交后的副作用。work 抛出时回滚后原样抛出；回滚本身失败（多半是连接已断开）时
+    /// 仍抛出 work 的原始异常，未提交的写入由数据库随会话结束回滚。
     /// </summary>
     public async Task<T> InTransactionAsync<T>(Func<ISqlSugarClient, Task<T>> work, IsolationLevel isolationLevel = IsolationLevel.Unspecified)
     {
-        using var db = Create();
-        if (isolationLevel == IsolationLevel.Unspecified)
-        {
-            await db.Ado.BeginTranAsync().ConfigureAwait(false);
-        }
-        else
-        {
-            await db.Ado.BeginTranAsync(isolationLevel).ConfigureAwait(false);
-        }
-        T result;
+        var db = Create();
         try
         {
-            result = await work(db).ConfigureAwait(false);
+            if (isolationLevel == IsolationLevel.Unspecified)
+            {
+                await db.Ado.BeginTranAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                await db.Ado.BeginTranAsync(isolationLevel).ConfigureAwait(false);
+            }
+            T result;
+            try
+            {
+                result = await work(db).ConfigureAwait(false);
+            }
+            catch
+            {
+                await RollbackQuietlyAsync(db).ConfigureAwait(false);
+                throw;
+            }
+            await db.Ado.CommitTranAsync().ConfigureAwait(false);
+            return result;
         }
-        catch
+        finally
+        {
+            Release(db);
+        }
+    }
+
+    /// <summary>
+    /// 回滚 db 上的事务，成功返回 true。失败（连接或会话已不可用）时不抛出、返回 false：调用方随后抛出原始异常，释放句柄时连接被丢弃，
+    /// 未提交的事务由数据库随会话结束回滚。
+    /// </summary>
+    internal static async Task<bool> RollbackQuietlyAsync(ISqlSugarClient db)
+    {
+        try
         {
             await db.Ado.RollbackTranAsync().ConfigureAwait(false);
-            throw;
+            return true;
         }
-        await db.Ado.CommitTranAsync().ConfigureAwait(false);
-        return result;
+#pragma warning disable CA1031 // 回滚失败只能是连接或会话已不可用，原始异常更能说明问题；会话结束时数据库照样回滚
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 释放事务句柄、归还连接。提交或回滚失败时 SqlSugar 仍挂着事务对象，它的 Dispose 会先在（多半已断开的）连接上再回滚一次：抛出的异常盖住原始错误，
+    /// 而且抛出后不再释放连接，MySqlConnector 的这个池位要等 GC 才收回（单连接池时后续取连接全部超时）。先摘掉事务对象再释放：正常结束的连接回到池里，
+    /// 已断开的被驱动丢弃；连接完好而事务未结束时，驱动在归还时回滚。
+    /// </summary>
+    internal static void Release(ISqlSugarClient db)
+    {
+        db.Ado.Transaction = null;
+        db.Dispose();
     }
 
     private static void MapColumn(System.Reflection.PropertyInfo property, EntityColumnInfo column)
