@@ -71,6 +71,21 @@ func (b *QueryBinder) Time(name string) *time.Time {
 	return value
 }
 
+// LocalDate `LocalDate` 字段（不带 `@DateTimeFormat`，规则见 Params.PropLocalDate）。
+func (b *QueryBinder) LocalDate(name string) *time.Time {
+	value, err := b.params.PropLocalDate(name)
+	b.record(name, err)
+	return value
+}
+
+// LocalDateRange `LocalDate[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，规则见
+// Params.PropLocalDateRange），出错时按出错的属性名（`name` 或 `name[i]`）登记。
+func (b *QueryBinder) LocalDateRange(name string) TimeRange {
+	value, property, err := b.params.PropLocalDateRange(name)
+	b.record(property, err)
+	return value
+}
+
 // Page 继承的 PageParam：转换失败按绑定错误记录；validate 为 true（接口参数带 @Valid/@Validated）时登记校验。
 func (b *QueryBinder) Page(validate bool) PageParam {
 	page := PageParam{PageNo: 1, PageSize: 10}

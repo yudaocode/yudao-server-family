@@ -10,7 +10,8 @@ import (
 //
 //	Long → int64；Integer、Short、Byte → int32；String 与其它未知类型 → string；Boolean → bool（库里 db.Bit）；
 //	LocalDateTime、Date、LocalDate → time.Time（响应：LocalDate 为 [年,月,日] 的 web.LocalDate，其余为毫秒时间戳
-//	web.Time；请求：LocalDate 为 web.LocalDate，另接受 [年,月,日]）；BigDecimal、Double、Float →
+//	web.Time；请求：LocalDate 为 web.LocalDate，另接受 [年,月,日]；分页查询：LocalDate 的 BETWEEN 为 LocalDate[]、其余条件为
+//	LocalDate，见 goQuery）；BigDecimal、Double、Float →
 //	json.Number（按数字原文读写）；多选字段（CodegenHelper#isCollection）→ db.JSONList（JSON 数组文本）。
 //
 // 主键一律按 Long（int64）生成，与 web.ID、web.IDs 一致。
@@ -146,12 +147,21 @@ func goQuery(c *genColumn, g goColumn) (queryType, bind, condition string) {
 		binder = [2]string{"*string", "String"}
 	}
 	queryType, bind = binder[0], "b."+binder[1]+"("+name+")"
+	// pageReqVO.vm：DATE 列（LocalDate）的 BETWEEN 为带 @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") 的 LocalDate[]，
+	// 其它条件（LIKE 除外）为不带注解的 LocalDate
+	localDate := c.JavaType == "LocalDate" && !c.IsCollection && c.ListOperationCondition != "LIKE"
+	if localDate && c.ListOperationCondition != "BETWEEN" {
+		queryType, bind = "*time.Time", "b.LocalDate("+name+")"
+	}
 	switch {
 	case c.IsCollection:
 		condition = "q = db.JSONArrayContainsIfPresent(q, " + column + ", " + field + ", " +
 			map[bool]string{true: "true", false: "false"}[c.ListOperationCondition == "!="] + ")"
 	case c.ListOperationCondition == "BETWEEN" && g.Kind == "time":
 		queryType, bind = "web.TimeRange", "b.TimeRange("+name+")"
+		if localDate {
+			bind = "b.LocalDateRange(" + name + ")"
+		}
 		condition = "q = db.BetweenIfPresent(q, " + column + ", " + field + "[0], " + field + "[1])"
 	case c.ListOperationCondition == "=" || c.ListOperationCondition == "BETWEEN":
 		// 非时间字段的范围查询首版按相等处理
@@ -220,6 +230,11 @@ func newGoContext(ctx *genContext) goContext {
 	}
 	for _, c := range g.SaveColumns {
 		if strings.HasPrefix(c.Go.ReqType, "*time.") {
+			g.HandlerTime = true
+		}
+	}
+	for _, c := range g.PageColumns {
+		if strings.HasPrefix(c.Go.QueryType, "*time.") {
 			g.HandlerTime = true
 		}
 	}

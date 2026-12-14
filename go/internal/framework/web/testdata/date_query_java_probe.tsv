@@ -1,0 +1,186 @@
+EQ	-	birthDate=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	-	birthDate=2000-01-02%2000:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02 00:00:00]","data":null}
+EQ	-	birthDate=2000-01-02+00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02+00:00:00]","data":null}
+EQ	-	birthDate=2000-01-02T00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+EQ	-	birthDate=2000-01-02T12:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T12:00]","data":null}
+EQ	-	birthDate=2000-01-02T00:00:00Z	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00Z]","data":null}
+EQ	-	birthDate=2000-01-02T00:00:00%2B08:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00+08:00]","data":null}
+EQ	-	birthDate=	200 {"code":0,"msg":"","data":{"birthDate":null,"pageNo":1}}
+EQ	-	birthDate=%20%20	200 {"code":0,"msg":"","data":{"birthDate":null,"pageNo":1}}
+EQ	-	birthDate=%202000-01-02	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [ 2000-01-02]","data":null}
+EQ	-	birthDate=2000-01-02%20	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02 ]","data":null}
+EQ	-	birthDate=2000-1-2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-1-2]","data":null}
+EQ	-	birthDate=2000/1/2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000/1/2]","data":null}
+EQ	-	birthDate=2000/01/02	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000/01/02]","data":null}
+EQ	-	birthDate=1/2/00	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	-	birthDate=2000-02-30	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-02-30]","data":null}
+EQ	-	birthDate=2001-02-29	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2001-02-29]","data":null}
+EQ	-	birthDate=2000-02-29	200 {"code":0,"msg":"","data":{"birthDate":"2000-02-29","pageNo":1}}
+EQ	-	birthDate=2000-01-02Z	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02Z]","data":null}
+EQ	-	birthDate=20000102	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [20000102]","data":null}
+EQ	-	birthDate=%2B12000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"+12000-01-02","pageNo":1}}
+EQ	-	birthDate=-0001-01-01	200 {"code":0,"msg":"","data":{"birthDate":"-0001-01-01","pageNo":1}}
+EQ	-	birthDate=0000-01-01	200 {"code":0,"msg":"","data":{"birthDate":"0000-01-01","pageNo":1}}
+EQ	-	birthDate=9999-12-31	200 {"code":0,"msg":"","data":{"birthDate":"9999-12-31","pageNo":1}}
+EQ	-	birthDate=2000-01-02&birthDate=2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	-	birthDate=bad&birthDate=2000-01-02	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [bad]","data":null}
+EQ	-	birthDate=2000-01-02&birthDate=bad	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	-	birthDate=2000-01-02,2000-01-03	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02,2000-01-03]","data":null}
+EQ	-	birthDate[0]=2000-01-02	200 {"code":500,"msg":"系统异常","data":null}
+EQ	-	birthDate[]=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	-	_birthDate=x	200 {"code":0,"msg":"","data":{"birthDate":null,"pageNo":1}}
+EQ	-	!birthDate=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	-	!birthDate=bad	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [bad]","data":null}
+EQ	-	birthDate=bad&pageNo=0	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [bad]","data":null}
+EQ	-	birthDate=2000-01-02&pageNo=0	200 {"code":400,"msg":"请求参数不正确:页码最小值为 1","data":null}
+EQ	-	birthDate=2000-01-02&pageNo=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'pageNo'; For input string: \"x\"","data":null}
+EQ	-	birthDate=x&pageNo=y	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [x]","data":null}
+BETWEEN	-	birthDate=2000-01-02,2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	-	birthDate=2000-01-02&birthDate=2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	-	birthDate=2000-01-02%2000:00:00,2000-01-03%2023:59:59	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	-	birthDate=2000-01-02%2000:00:00&birthDate=2000-01-03%2023:59:59	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	-	birthDate=2000-01-02T00:00:00,2000-01-03T23:59:59	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00,2000-01-03T23:59:59]","data":null}
+BETWEEN	-	birthDate=2000-01-02T00:00:00&birthDate=2000-01-03T23:59:59	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+BETWEEN	-	birthDate%5B0%5D=2000-01-02%2012:00:00&birthDate%5B1%5D=2000-01-02%2023:59:59	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-02"]}}
+BETWEEN	-	birthDate%5B0%5D=2000-01-02&birthDate%5B1%5D=2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	-	birthDate%5B0%5D=2000-01-02T00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate[0]'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+BETWEEN	-	birthDate=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02"]}}
+BETWEEN	-	birthDate=2000-01-02%2000:00:00	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02"]}}
+BETWEEN	-	birthDate=2000-01-02T00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+BETWEEN	-	birthDate=	200 {"code":0,"msg":"","data":{"birthDate":[]}}
+BETWEEN	-	birthDate=,2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":[null,"2000-01-03"]}}
+BETWEEN	-	birthDate=2000-01-02+00:00:00,2000-01-03+23:59:59	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02+00:00:00,2000-01-03+23:59:59]","data":null}
+BETWEEN	-	birthDate=2000/1/2,2000/1/3	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000/1/2,2000/1/3]","data":null}
+BODY	-	{"birthDate":"2000-01-02"}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	-	{"birthDate":"2000-01-02 00:00:00"}	200 {"code":400,"msg":"请求参数类型错误:2000-01-02 00:00:00","data":null}
+BODY	-	{"birthDate":"2000-01-02T12:00:00"}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	-	{"birthDate":"2000-01-02T12:00:00Z"}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	-	{"birthDate":"2000/1/2"}	200 {"code":400,"msg":"请求参数类型错误:2000/1/2","data":null}
+BODY	-	{"birthDate":""}	200 {"code":0,"msg":"","data":{"birthDate":null}}
+BODY	-	{"birthDate":null}	200 {"code":0,"msg":"","data":{"birthDate":null}}
+BODY	-	{"birthDate":[2000,1,2]}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	-	{}	200 {"code":0,"msg":"","data":{"birthDate":null}}
+EQ	zh-CN	birthDate=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	zh-CN	birthDate=2000-01-02%2000:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02 00:00:00]","data":null}
+EQ	zh-CN	birthDate=2000-01-02+00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02+00:00:00]","data":null}
+EQ	zh-CN	birthDate=2000-01-02T00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+EQ	zh-CN	birthDate=2000-01-02T12:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T12:00]","data":null}
+EQ	zh-CN	birthDate=2000-01-02T00:00:00Z	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00Z]","data":null}
+EQ	zh-CN	birthDate=2000-01-02T00:00:00%2B08:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00+08:00]","data":null}
+EQ	zh-CN	birthDate=	200 {"code":0,"msg":"","data":{"birthDate":null,"pageNo":1}}
+EQ	zh-CN	birthDate=%20%20	200 {"code":0,"msg":"","data":{"birthDate":null,"pageNo":1}}
+EQ	zh-CN	birthDate=%202000-01-02	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [ 2000-01-02]","data":null}
+EQ	zh-CN	birthDate=2000-01-02%20	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02 ]","data":null}
+EQ	zh-CN	birthDate=2000-1-2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-1-2]","data":null}
+EQ	zh-CN	birthDate=2000/1/2	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	zh-CN	birthDate=2000/01/02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	zh-CN	birthDate=1/2/00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [1/2/00]","data":null}
+EQ	zh-CN	birthDate=2000-02-30	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-02-30]","data":null}
+EQ	zh-CN	birthDate=2001-02-29	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2001-02-29]","data":null}
+EQ	zh-CN	birthDate=2000-02-29	200 {"code":0,"msg":"","data":{"birthDate":"2000-02-29","pageNo":1}}
+EQ	zh-CN	birthDate=2000-01-02Z	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02Z]","data":null}
+EQ	zh-CN	birthDate=20000102	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [20000102]","data":null}
+EQ	zh-CN	birthDate=%2B12000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"+12000-01-02","pageNo":1}}
+EQ	zh-CN	birthDate=-0001-01-01	200 {"code":0,"msg":"","data":{"birthDate":"-0001-01-01","pageNo":1}}
+EQ	zh-CN	birthDate=0000-01-01	200 {"code":0,"msg":"","data":{"birthDate":"0000-01-01","pageNo":1}}
+EQ	zh-CN	birthDate=9999-12-31	200 {"code":0,"msg":"","data":{"birthDate":"9999-12-31","pageNo":1}}
+EQ	zh-CN	birthDate=2000-01-02&birthDate=2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	zh-CN	birthDate=bad&birthDate=2000-01-02	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [bad]","data":null}
+EQ	zh-CN	birthDate=2000-01-02&birthDate=bad	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	zh-CN	birthDate=2000-01-02,2000-01-03	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02,2000-01-03]","data":null}
+EQ	zh-CN	birthDate[0]=2000-01-02	200 {"code":500,"msg":"系统异常","data":null}
+EQ	zh-CN	birthDate[]=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	zh-CN	_birthDate=x	200 {"code":0,"msg":"","data":{"birthDate":null,"pageNo":1}}
+EQ	zh-CN	!birthDate=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	zh-CN	!birthDate=bad	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [bad]","data":null}
+EQ	zh-CN	birthDate=bad&pageNo=0	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [bad]","data":null}
+EQ	zh-CN	birthDate=2000-01-02&pageNo=0	200 {"code":400,"msg":"请求参数不正确:页码最小值为 1","data":null}
+EQ	zh-CN	birthDate=2000-01-02&pageNo=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'pageNo'; For input string: \"x\"","data":null}
+EQ	zh-CN	birthDate=x&pageNo=y	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [x]","data":null}
+BETWEEN	zh-CN	birthDate=2000-01-02,2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	zh-CN	birthDate=2000-01-02&birthDate=2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	zh-CN	birthDate=2000-01-02%2000:00:00,2000-01-03%2023:59:59	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	zh-CN	birthDate=2000-01-02%2000:00:00&birthDate=2000-01-03%2023:59:59	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	zh-CN	birthDate=2000-01-02T00:00:00,2000-01-03T23:59:59	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00,2000-01-03T23:59:59]","data":null}
+BETWEEN	zh-CN	birthDate=2000-01-02T00:00:00&birthDate=2000-01-03T23:59:59	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+BETWEEN	zh-CN	birthDate%5B0%5D=2000-01-02%2012:00:00&birthDate%5B1%5D=2000-01-02%2023:59:59	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-02"]}}
+BETWEEN	zh-CN	birthDate%5B0%5D=2000-01-02&birthDate%5B1%5D=2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	zh-CN	birthDate%5B0%5D=2000-01-02T00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate[0]'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+BETWEEN	zh-CN	birthDate=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02"]}}
+BETWEEN	zh-CN	birthDate=2000-01-02%2000:00:00	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02"]}}
+BETWEEN	zh-CN	birthDate=2000-01-02T00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+BETWEEN	zh-CN	birthDate=	200 {"code":0,"msg":"","data":{"birthDate":[]}}
+BETWEEN	zh-CN	birthDate=,2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":[null,"2000-01-03"]}}
+BETWEEN	zh-CN	birthDate=2000-01-02+00:00:00,2000-01-03+23:59:59	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02+00:00:00,2000-01-03+23:59:59]","data":null}
+BETWEEN	zh-CN	birthDate=2000/1/2,2000/1/3	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000/1/2,2000/1/3]","data":null}
+BODY	zh-CN	{"birthDate":"2000-01-02"}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	zh-CN	{"birthDate":"2000-01-02 00:00:00"}	200 {"code":400,"msg":"请求参数类型错误:2000-01-02 00:00:00","data":null}
+BODY	zh-CN	{"birthDate":"2000-01-02T12:00:00"}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	zh-CN	{"birthDate":"2000-01-02T12:00:00Z"}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	zh-CN	{"birthDate":"2000/1/2"}	200 {"code":400,"msg":"请求参数类型错误:2000/1/2","data":null}
+BODY	zh-CN	{"birthDate":""}	200 {"code":0,"msg":"","data":{"birthDate":null}}
+BODY	zh-CN	{"birthDate":null}	200 {"code":0,"msg":"","data":{"birthDate":null}}
+BODY	zh-CN	{"birthDate":[2000,1,2]}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	zh-CN	{}	200 {"code":0,"msg":"","data":{"birthDate":null}}
+EQ	en-US	birthDate=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	en-US	birthDate=2000-01-02%2000:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02 00:00:00]","data":null}
+EQ	en-US	birthDate=2000-01-02+00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02+00:00:00]","data":null}
+EQ	en-US	birthDate=2000-01-02T00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+EQ	en-US	birthDate=2000-01-02T12:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T12:00]","data":null}
+EQ	en-US	birthDate=2000-01-02T00:00:00Z	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00Z]","data":null}
+EQ	en-US	birthDate=2000-01-02T00:00:00%2B08:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00+08:00]","data":null}
+EQ	en-US	birthDate=	200 {"code":0,"msg":"","data":{"birthDate":null,"pageNo":1}}
+EQ	en-US	birthDate=%20%20	200 {"code":0,"msg":"","data":{"birthDate":null,"pageNo":1}}
+EQ	en-US	birthDate=%202000-01-02	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [ 2000-01-02]","data":null}
+EQ	en-US	birthDate=2000-01-02%20	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02 ]","data":null}
+EQ	en-US	birthDate=2000-1-2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-1-2]","data":null}
+EQ	en-US	birthDate=2000/1/2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000/1/2]","data":null}
+EQ	en-US	birthDate=2000/01/02	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000/01/02]","data":null}
+EQ	en-US	birthDate=1/2/00	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	en-US	birthDate=2000-02-30	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-02-30]","data":null}
+EQ	en-US	birthDate=2001-02-29	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2001-02-29]","data":null}
+EQ	en-US	birthDate=2000-02-29	200 {"code":0,"msg":"","data":{"birthDate":"2000-02-29","pageNo":1}}
+EQ	en-US	birthDate=2000-01-02Z	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02Z]","data":null}
+EQ	en-US	birthDate=20000102	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [20000102]","data":null}
+EQ	en-US	birthDate=%2B12000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"+12000-01-02","pageNo":1}}
+EQ	en-US	birthDate=-0001-01-01	200 {"code":0,"msg":"","data":{"birthDate":"-0001-01-01","pageNo":1}}
+EQ	en-US	birthDate=0000-01-01	200 {"code":0,"msg":"","data":{"birthDate":"0000-01-01","pageNo":1}}
+EQ	en-US	birthDate=9999-12-31	200 {"code":0,"msg":"","data":{"birthDate":"9999-12-31","pageNo":1}}
+EQ	en-US	birthDate=2000-01-02&birthDate=2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	en-US	birthDate=bad&birthDate=2000-01-02	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [bad]","data":null}
+EQ	en-US	birthDate=2000-01-02&birthDate=bad	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	en-US	birthDate=2000-01-02,2000-01-03	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02,2000-01-03]","data":null}
+EQ	en-US	birthDate[0]=2000-01-02	200 {"code":500,"msg":"系统异常","data":null}
+EQ	en-US	birthDate[]=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	en-US	_birthDate=x	200 {"code":0,"msg":"","data":{"birthDate":null,"pageNo":1}}
+EQ	en-US	!birthDate=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
+EQ	en-US	!birthDate=bad	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [bad]","data":null}
+EQ	en-US	birthDate=bad&pageNo=0	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [bad]","data":null}
+EQ	en-US	birthDate=2000-01-02&pageNo=0	200 {"code":400,"msg":"请求参数不正确:页码最小值为 1","data":null}
+EQ	en-US	birthDate=2000-01-02&pageNo=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'pageNo'; For input string: \"x\"","data":null}
+EQ	en-US	birthDate=x&pageNo=y	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [x]","data":null}
+BETWEEN	en-US	birthDate=2000-01-02,2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	en-US	birthDate=2000-01-02&birthDate=2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	en-US	birthDate=2000-01-02%2000:00:00,2000-01-03%2023:59:59	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	en-US	birthDate=2000-01-02%2000:00:00&birthDate=2000-01-03%2023:59:59	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	en-US	birthDate=2000-01-02T00:00:00,2000-01-03T23:59:59	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00,2000-01-03T23:59:59]","data":null}
+BETWEEN	en-US	birthDate=2000-01-02T00:00:00&birthDate=2000-01-03T23:59:59	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+BETWEEN	en-US	birthDate%5B0%5D=2000-01-02%2012:00:00&birthDate%5B1%5D=2000-01-02%2023:59:59	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-02"]}}
+BETWEEN	en-US	birthDate%5B0%5D=2000-01-02&birthDate%5B1%5D=2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02","2000-01-03"]}}
+BETWEEN	en-US	birthDate%5B0%5D=2000-01-02T00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate[0]'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+BETWEEN	en-US	birthDate=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02"]}}
+BETWEEN	en-US	birthDate=2000-01-02%2000:00:00	200 {"code":0,"msg":"","data":{"birthDate":["2000-01-02"]}}
+BETWEEN	en-US	birthDate=2000-01-02T00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+BETWEEN	en-US	birthDate=	200 {"code":0,"msg":"","data":{"birthDate":[]}}
+BETWEEN	en-US	birthDate=,2000-01-03	200 {"code":0,"msg":"","data":{"birthDate":[null,"2000-01-03"]}}
+BETWEEN	en-US	birthDate=2000-01-02+00:00:00,2000-01-03+23:59:59	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02+00:00:00,2000-01-03+23:59:59]","data":null}
+BETWEEN	en-US	birthDate=2000/1/2,2000/1/3	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000/1/2,2000/1/3]","data":null}
+BODY	en-US	{"birthDate":"2000-01-02"}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	en-US	{"birthDate":"2000-01-02 00:00:00"}	200 {"code":400,"msg":"请求参数类型错误:2000-01-02 00:00:00","data":null}
+BODY	en-US	{"birthDate":"2000-01-02T12:00:00"}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	en-US	{"birthDate":"2000-01-02T12:00:00Z"}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	en-US	{"birthDate":"2000/1/2"}	200 {"code":400,"msg":"请求参数类型错误:2000/1/2","data":null}
+BODY	en-US	{"birthDate":""}	200 {"code":0,"msg":"","data":{"birthDate":null}}
+BODY	en-US	{"birthDate":null}	200 {"code":0,"msg":"","data":{"birthDate":null}}
+BODY	en-US	{"birthDate":[2000,1,2]}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
+BODY	en-US	{}	200 {"code":0,"msg":"","data":{"birthDate":null}}

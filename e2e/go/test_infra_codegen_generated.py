@@ -47,6 +47,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path"
 	"reflect"
@@ -425,6 +426,163 @@ func TestGeneratedDeletedWithoutDefault(t *testing.T) {
 	}
 }
 
+// TestGeneratedDateQuery 分页查询的 DATE 条件（导入后把 birth_date 的查询条件改成 CODEGEN_DATE_CONDITION，= 或 BETWEEN）：
+// 生成的 handler 登记到回环 HTTP 监听（同 TestGeneratedHTTP），两个服务时区下经 HTTP 新增 2000-01-02 两行、2000-01-03 与
+// 没有日期各一行，另一个租户直接写库一行 2000-01-02，再按名称（LIKE）与日期分页。期望照 Java pageReqVO.vm：= 为不带注解的
+// LocalDate，只认 yyyy-MM-dd；BETWEEN 为带 @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") 的 LocalDate[]，接受纯日期与
+// 带空格的日期时间、取日期，拒绝 T；mapper 的 betweenIfPresent 只有一端时为 >= 或 <=，按 id 倒序。业务码与文案对照固定
+// Java 实跑（web/testdata/date_query_java_probe.tsv）。
+func TestGeneratedDateQuery(t *testing.T) {
+	condition := os.Getenv("CODEGEN_DATE_CONDITION")
+	if condition == "" {
+		t.Skip("没有指定 CODEGEN_DATE_CONDITION")
+	}
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	rc, err := yredis.Open(ctx, os.Getenv("E2E_SERVER_REDIS_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	saved := web.TimeZone()
+	defer web.SetTimeZone(saved)
+	mismatch := func(source, required, property, target, value string) string {
+		return fmt.Sprintf("请求参数不正确:Failed to convert property value of type '%s' to required type '%s' for property '%s'; "+
+			"Failed to convert from type [java.lang.String] to type [%s] for value [%s]", source, required, property, target, value)
+	}
+	query := func(pairs ...string) string {
+		parts := make([]string, 0, len(pairs)/2)
+		for i := 0; i+1 < len(pairs); i += 2 {
+			parts = append(parts, url.QueryEscape(pairs[i])+"="+url.QueryEscape(pairs[i+1]))
+		}
+		return strings.Join(parts, "&")
+	}
+	for zoneIndex, zone := range []string{"Asia/Shanghai", "UTC"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		web.SetTimeZone(loc)
+		gdb, err := db.Open(os.Getenv("CODEGEN_RUN_DB"), loc, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		module := system.New(gdb, rc, nil, system.Config{}, system.InfraAPI{})
+		router := gin.New()
+		router.Use(web.Authenticate(module.SecurityBackend()))
+		NewHandler(NewService(gdb)).Register(web.NewRouteGroup(router.Group("/admin-api")))
+		server := httptest.NewServer(router)
+		paths := map[string]string{}
+		for _, route := range router.Routes() {
+			paths[path.Base(route.Path)] = route.Path
+		}
+		call := func(method, op, rawQuery string, body any) map[string]any {
+			var payload []byte
+			if body != nil {
+				if payload, err = json.Marshal(body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			req, err := http.NewRequest(method, server.URL+paths[op]+rawQuery, bytes.NewReader(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+os.Getenv("CODEGEN_RUN_TOKEN"))
+			req.Header.Set("tenant-id", os.Getenv("CODEGEN_RUN_TENANT"))
+			res, err := server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			raw, _ := io.ReadAll(res.Body)
+			var result map[string]any
+			if res.StatusCode != http.StatusOK || json.Unmarshal(raw, &result) != nil {
+				t.Fatalf("%s %s %s：%d %s", zone, method, op, res.StatusCode, raw)
+			}
+			t.Logf("EVIDENCE date-query zone=%s condition=%s %s %s%s %s => %s", zone, condition, method, op, rawQuery, payload, raw)
+			return result
+		}
+		name := fmt.Sprintf("DQ%d", zoneIndex)
+		var own []any
+		for _, birth := range []any{"2000-01-02", "2000-01-02", "2000-01-03", nil} {
+			res := call(http.MethodPost, "create", "", map[string]any{"name": name, "enabled": true, "birthDate": birth})
+			if res["code"] != float64(0) {
+				t.Fatalf("%s 新增 %v：%v", zone, birth, res)
+			}
+			own = append(own, res["data"])
+		}
+		other := 101 + zoneIndex // 另一个租户的同名同日期行，不能出现在结果里
+		if err := gdb.Exec("INSERT INTO "+Table+" (PKCOLUMN, name, birth_date, tenant_id) VALUES (?, ?, ?, ?)",
+			other, name, "2000-01-02", 999999).Error; err != nil {
+			t.Fatal(err)
+		}
+		jan2, jan3, all := []any{own[1], own[0]}, []any{own[2]}, []any{own[3], own[2], own[1], own[0]}
+		type dateCase struct {
+			query string
+			want  []any
+			msg   string
+		}
+		var cases []dateCase
+		if condition == "=" {
+			eq := func(value string) string { return mismatch("java.lang.String", "java.time.LocalDate", "birthDate", "java.time.LocalDate", value) }
+			cases = []dateCase{
+				{query("birthDate", "2000-01-02"), jan2, ""},
+				{query("birthDate", "2000-01-02 12:00:00"), nil, eq("2000-01-02 12:00:00")},
+				{query("birthDate", "2000-01-02T12:00:00"), nil, eq("2000-01-02T12:00:00")},
+				{query("birthDate", "2000-01-03"), jan3, ""},
+				{query("birthDate", ""), all, ""},
+				{query("birthDate", "bad", "birthDate", "2000-01-02"), nil,
+					mismatch("java.lang.String[]", "java.time.LocalDate", "birthDate", "java.time.LocalDate", "bad")},
+			}
+		} else {
+			cases = []dateCase{
+				{query("birthDate", "2000-01-02,2000-01-02"), jan2, ""},
+				{query("birthDate", "2000-01-02 00:00:00,2000-01-02 23:59:59"), jan2, ""},
+				{query("birthDate", "2000-01-02T00:00:00,2000-01-02T23:59:59"), nil, mismatch("java.lang.String",
+					"java.time.LocalDate[]", "birthDate", "java.time.LocalDate", "2000-01-02T00:00:00,2000-01-02T23:59:59")},
+				{query("birthDate[0]", "2000-01-02 00:00:00", "birthDate[1]", "2000-01-02 23:59:59"), jan2, ""},
+				{query("birthDate[0]", "2000-01-02T00:00:00"), nil, mismatch("java.lang.String", "java.time.LocalDate", "birthDate[0]",
+					"@org.springframework.format.annotation.DateTimeFormat java.time.LocalDate", "2000-01-02T00:00:00")},
+				{query("birthDate", "2000-01-02", "birthDate", "2000-01-03"), []any{own[2], own[1], own[0]}, ""},
+				{query("birthDate", "2000-01-03"), jan3, ""},
+				{query("birthDate", ",2000-01-02"), jan2, ""},
+				{query("birthDate", ""), all, ""},
+			}
+		}
+		for _, c := range cases {
+			res := call(http.MethodGet, "page", "?"+query("pageNo", "1", "pageSize", "10", "name", name)+"&"+c.query, nil)
+			// 逐条报告（Errorf），一次运行看到全部不符的写法
+			if c.msg != "" {
+				if res["code"] != float64(400) || res["msg"] != c.msg {
+					t.Errorf("%s %s：%v，应为 400「%s」", zone, c.query, res, c.msg)
+				}
+				continue
+			}
+			if res["code"] != float64(0) {
+				t.Errorf("%s %s 应成功：%v", zone, c.query, res)
+				continue
+			}
+			data := res["data"].(map[string]any)
+			got := []any{}
+			for _, item := range data["list"].([]any) {
+				got = append(got, item.(map[string]any)["PKJSON"])
+			}
+			if !reflect.DeepEqual(got, c.want) || data["total"] != float64(len(c.want)) {
+				t.Errorf("%s %s：编号 %v（total %v），应为 %v", zone, c.query, got, data["total"], c.want)
+			}
+		}
+		for _, id := range own {
+			if res := call(http.MethodDelete, "delete", fmt.Sprintf("?id=%v", id), nil); res["code"] != float64(0) {
+				t.Fatalf("%s 删除 %v：%v", zone, id, res)
+			}
+		}
+		server.Close()
+		sqlDB, _ := gdb.DB()
+		_ = sqlDB.Close()
+	}
+}
+
 func wire(t *testing.T, value any) map[string]any {
 	body, err := web.Marshal(value)
 	if err != nil {
@@ -489,19 +647,28 @@ def go_binary():
 class GeneratedGoTest(unittest.TestCase):
     maxDiff = None
 
-    def generate_and_run(self, pk):
+    def generate_and_run(self, pk, date_condition=None):
+        """date_condition 为 = 或 BETWEEN 时把 birth_date 的查询条件改成它，只跑 TestGeneratedDateQuery。"""
         name = f"gen_inv_{pk}_{tag()}"
         run_sql(ddl(name, pk), rewrite=False)
         table_id = import_one(name)
         data = detail(table_id)
         self.assertEqual([column["columnName"] for column in data["columns"] if column["primaryKey"]], [pk])
-        self.assertEqual(next(c["javaType"] for c in data["columns"] if c["columnName"] == "birth_date"), "LocalDate")
+        birth = next(c for c in data["columns"] if c["columnName"] == "birth_date")
+        self.assertEqual(birth["javaType"], "LocalDate")
+        # CodegenBuilder 按属性名后缀 Date 默认 BETWEEN、参与查询
+        self.assertEqual((birth["listOperation"], birth["listOperationCondition"]), (True, "BETWEEN"))
         # 响应里加上 deleted（BaseDO 字段默认不在响应里），核对读出的逻辑删除值
         body = update_body(data)
         for column in body["columns"]:
             if column["columnName"] == "deleted":
                 column["listOperationResult"] = True
+            if column["columnName"] == "birth_date" and date_condition:
+                column["listOperationCondition"] = date_condition
         self.assertEqual(api("PUT", "/infra/codegen/update", body=body), ok(True))
+        if date_condition:
+            saved = next(c for c in detail(table_id)["columns"] if c["columnName"] == "birth_date")
+            self.assertEqual(saved["listOperationCondition"], date_condition)
         preview = api("GET", "/infra/codegen/preview", query={"tableId": table_id})
         self.assertEqual(preview["code"], 0, preview)
         go_files = [entry for entry in preview["data"] if entry["filePath"].endswith(".go")]
@@ -523,15 +690,34 @@ class GeneratedGoTest(unittest.TestCase):
                  .replace("PKCOLUMN", pk).replace("PKJSON", "id" if pk == "id" else "inventoryNo"))
         (target / "generated_run_test.go").write_text(proof, encoding="utf-8")
 
+        # pageReqVO.vm：BETWEEN 为 LocalDate[]，其它条件为 LocalDate
+        bind = 'b.LocalDate("birthDate")' if date_condition == "=" else 'b.LocalDateRange("birthDate")'
+        self.assertIn(f"req.BirthDate = {bind}", source["handler.go"])
+
         go_env = {key: value for key, value in os.environ.items() if key != "GOROOT"}
         go_env.update(GOTOOLCHAIN="local", GOFLAGS="-mod=readonly -buildvcs=false", CODEGEN_RUN_DB=database_url(),
                       CODEGEN_RUN_TOKEN=root_token(), CODEGEN_RUN_TENANT=str(root_admin()["tenant_id"]),
+                      CODEGEN_DATE_CONDITION=date_condition or "",
                       PATH=os.path.dirname(go_binary()) + os.pathsep + os.environ.get("PATH", ""))
-        result = subprocess.run([go_binary(), "test", "-count=1", "-v", "-run", "^TestGenerated(Runs|HTTP|ExplicitID|DeletedWithoutDefault)$",
+        pattern = ("^TestGeneratedDateQuery$" if date_condition
+                   else "^TestGenerated(Runs|HTTP|ExplicitID|DeletedWithoutDefault)$")
+        result = subprocess.run([go_binary(), "test", "-count=1", "-v", "-run", pattern,
                                  "./" + target.relative_to(GO_MODULE).as_posix()],
                                 cwd=GO_MODULE, env=go_env, capture_output=True, text=True, timeout=600)
         output = (result.stdout + result.stderr).replace(env("E2E_DB_PASSWORD"), "***").replace(root_token(), "***")
         self.assertEqual(result.returncode, 0, output)
+        if date_condition:
+            self.assertIn("--- PASS: TestGeneratedDateQuery", output)
+            for line in output.splitlines():
+                if "EVIDENCE" in line:
+                    print(f"[evidence] {pk} {line.strip()}", file=sys.stderr)
+            # 两个时区各新增 4 行（已逻辑删除），另一个租户的 2 行不动
+            rows = run_sql(f"SELECT {pk}, tenant_id, deleted + 0, birth_date FROM {name} ORDER BY {pk};")
+            self.assertEqual(len(rows), 10, rows)
+            self.assertEqual([row[1:3] for row in rows if row[1] == "999999"], [["999999", "0"]] * 2)
+            self.assertEqual([row[2] for row in rows if row[1] != "999999"], ["1"] * 8)
+            print(f"[evidence] {pk} {date_condition} rows={rows}", file=sys.stderr)
+            return
         self.assertIn("--- PASS: TestGeneratedHTTP", output)
         self.assertIn("--- PASS: TestGeneratedExplicitID", output)
         self.assertIn("--- PASS: TestGeneratedDeletedWithoutDefault", output)
@@ -554,6 +740,14 @@ class GeneratedGoTest(unittest.TestCase):
 
     def test_id_primary_key(self):
         self.generate_and_run("id")
+
+    def test_date_query_eq(self):
+        self.generate_and_run("inventory_no", "=")
+        self.generate_and_run("id", "=")
+
+    def test_date_query_between(self):
+        self.generate_and_run("inventory_no", "BETWEEN")
+        self.generate_and_run("id", "BETWEEN")
 
 
 if __name__ == "__main__":

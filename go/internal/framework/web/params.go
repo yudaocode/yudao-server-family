@@ -656,6 +656,129 @@ func (p Params) PropTime(name string) (*time.Time, error) {
 	return &parsed, nil
 }
 
+// PropLocalDate 查询对象的单个 `LocalDate` 字段，不带 `@DateTimeFormat`（代码生成 pageReqVO.vm 里 DATE 列的非 BETWEEN
+// 条件）。Spring 6.2.19 的 TemporalAccessorParser 先按请求语言的 SHORT 本地化格式解析，失败回退 ISO `LocalDate.parse`：
+// 这里只接受 ISO 的 `yyyy-MM-dd`（本地化格式与 4 位以外的年份见 go/AGENTS.md 第 13 节）。多个值取第一个，没有文本时为 nil，
+// 有文本时不去首尾空白；失败报类型错误（单值的源类型为 String，多值为 String[]）。结果为服务时区那一天的零点，与新增请求的
+// LocalDate 写库同一个取值。对照固定 Java 实跑（testdata/date_query_java_probe.tsv 的 EQ 行）。
+func (p Params) PropLocalDate(name string) (*time.Time, error) {
+	values := p.All(name)
+	if len(values) == 0 || !hasText(values[0]) {
+		return nil, nil
+	}
+	parsed, ok := parseISOLocalDate(values[0])
+	if !ok {
+		source := "java.lang.String"
+		if len(values) > 1 {
+			source = "java.lang.String[]"
+		}
+		return nil, localDateMismatch(source, "java.time.LocalDate", name, "java.time.LocalDate", values[0])
+	}
+	return &parsed, nil
+}
+
+// PropLocalDateRange 查询对象的 `LocalDate[]` 字段，带 `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`（代码生成
+// pageReqVO.vm 里 DATE 列的 BETWEEN 条件）。每个元素先按严格的 `yyyy-MM-dd HH:mm:ss` 解析、只取日期，失败回退 ISO
+// `LocalDate.parse`（`yyyy-MM-dd`）；带 `T` 的日期时间两者都不接受。取值规则对照 Spring 6.2.19 DataBinder 实跑：
+//   - 单个 `name`（或只有 `name[]`）：空串为空数组；否则按 `,` 拆分、各段按 String#trim 去空白，空段为 null；
+//     失败时报整个原值，源类型 String；
+//   - 多个 `name`：逐个转换、不拆分不去空白，没有文本的为 null；失败时报第一个值，源类型 String[]；
+//   - `name[0]`、`name[1]`（Vue3 qs 的写法）在上面之后逐个覆盖对应元素，同一下标多个值取第一个；失败时属性为 `name[i]`，
+//     目标类型带注解。
+//
+// 返回的 property 是出错的属性名（供按参数名排序取第一个错误）。只读下标 0、1：mapper 的 betweenIfPresent 只用前两个元素，
+// Java 会转换并校验更多的元素（见 go/AGENTS.md 第 13 节）。
+func (p Params) PropLocalDateRange(name string) (result TimeRange, property string, err error) {
+	if plain := p.All(name); len(plain) == 1 {
+		if plain[0] != "" {
+			for index, part := range strings.Split(plain[0], ",") {
+				value, ok := rangeLocalDate(javaTrim(part))
+				if !ok {
+					return TimeRange{}, name, localDateMismatch("java.lang.String", "java.time.LocalDate[]", name,
+						"java.time.LocalDate", plain[0])
+				}
+				if index < 2 {
+					result[index] = value
+				}
+			}
+		}
+	} else if len(plain) > 1 {
+		for index, part := range plain {
+			value, ok := rangeLocalDate(part)
+			if !ok {
+				return TimeRange{}, name, localDateMismatch("java.lang.String[]", "java.time.LocalDate[]", name,
+					"java.time.LocalDate", plain[0])
+			}
+			if index < 2 {
+				result[index] = value
+			}
+		}
+	}
+	for index := range result {
+		element := fmt.Sprintf("%s[%d]", name, index)
+		found := p.valuesOf(element)
+		if len(found) == 0 {
+			continue
+		}
+		value, ok := rangeLocalDate(found[0])
+		if !ok {
+			source := "java.lang.String"
+			if len(found) > 1 {
+				source = "java.lang.String[]"
+			}
+			return TimeRange{}, element, localDateMismatch(source, "java.time.LocalDate", element,
+				"@org.springframework.format.annotation.DateTimeFormat java.time.LocalDate", found[0])
+		}
+		result[index] = value
+	}
+	return result, "", nil
+}
+
+// rangeLocalDate PropLocalDateRange 的单个元素：没有文本为 nil（ok 为 true）。
+func rangeLocalDate(text string) (*time.Time, bool) {
+	if !hasText(text) {
+		return nil, true
+	}
+	if patternDateTime.MatchString(text) {
+		parsed, ok := ParseDateTime(text)
+		if !ok {
+			return nil, false
+		}
+		day := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, TimeZone())
+		return &day, true
+	}
+	parsed, ok := parseISOLocalDate(text)
+	return &parsed, ok
+}
+
+// parseISOLocalDate ISO `LocalDate.parse`（ResolverStyle.STRICT）：`yyyy-MM-dd`，年份只接受 4 位。结果为服务时区的零点。
+func parseISOLocalDate(text string) (time.Time, bool) {
+	match := isoLocalDate.FindStringSubmatch(text)
+	if match == nil {
+		return time.Time{}, false
+	}
+	year, _ := strconv.Atoi(match[1])
+	month, _ := strconv.Atoi(match[2])
+	day, _ := strconv.Atoi(match[3])
+	if month < 1 || month > 12 || day < 1 || day > daysIn(year, time.Month(month)) {
+		return time.Time{}, false
+	}
+	return time.Date(year, time.Month(month), day, 0, 0, 0, 0, TimeZone()), true
+}
+
+// hasText Spring StringUtils.hasText：含有 Character.isWhitespace 以外的字符。
+func hasText(text string) bool {
+	return strings.IndexFunc(text, func(r rune) bool { return !javaWhitespace(r) }) >= 0
+}
+
+// localDateMismatch LocalDate 查询字段转换失败（BindException → 请求参数不正确:{默认文案}）。
+func localDateMismatch(source, required, property, target, value string) error {
+	return exception.InvalidParam(fmt.Sprintf(
+		"Failed to convert property value of type '%s' to required type '%s' for property '%s'; "+
+			"Failed to convert from type [java.lang.String] to type [%s] for value [%s]",
+		source, required, property, target, value))
+}
+
 var (
 	timeZoneMu sync.RWMutex
 	timeZone   = time.Local
@@ -680,6 +803,8 @@ var (
 	patternDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$`)
 	// isoLocalDateTime ISO_LOCAL_DATE_TIME（不区分大小写，`T` 可以是 `t`）：秒可省略，小数 1–9 位、只用 `.`
 	isoLocalDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,9}))?)?$`)
+	// isoLocalDate ISO_LOCAL_DATE（只接受 4 位年份）
+	isoLocalDate = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})$`)
 )
 
 // ParseDateTime `yyyy-MM-dd HH:mm:ss`（严格），失败时回退 ISO `LocalDateTime.parse`（`yyyy-MM-ddTHH:mm[:ss[.f…]]`，

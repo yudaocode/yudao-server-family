@@ -1,0 +1,172 @@
+package web
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"yudao-server-family/go/internal/framework/exception"
+)
+
+// dateQueryCases testdata/date_query_java_probe.tsv 里 EQ 与 BETWEEN 的行数（三种 Accept-Language 各 37 + 16）：文件被截短时
+// 失败，而不是少比对几条。
+const dateQueryCases = 3 * (37 + 16)
+
+// dateQueryKnown 已登记的差异（go/AGENTS.md 第 13 节），值为 Go 的结果：Spring 不带注解的 LocalDate 先按随 Accept-Language
+// 变化的 SHORT 风格解析（不带语言头与 en-US 时 `1/2/00`，zh-CN 时 `2000/1/2`），Go 只认 ISO；带符号或超过 4 位的年份
+// Go 按格式错误；`!name` 默认值、`name[0]` 落到非数组属性（Java 系统异常）是 Spring DataBinder 的通用写法，Go 的查询绑定
+// 都不认这两种参数名。
+var dateQueryKnown = map[string]string{
+	"birthDate=1/2/00":         "400",
+	"birthDate=2000/1/2":       "400",
+	"birthDate=2000/01/02":     "400",
+	"birthDate=%2B12000-01-02": "400",
+	"birthDate=-0001-01-01":    "400",
+	"!birthDate=2000-01-02":    "null",
+	"!birthDate=bad":           "null",
+	"birthDate[0]=2000-01-02":  "null",
+}
+
+// TestLocalDateQueryMatchesJava 期望来自 Node.js 车道 d3630c9 的 Java 基线 9be291b8 实跑（探针
+// output/family-six-system-infra.PUzvG2/nodejs/codegen-date-query/DateQueryProbe.java，yudao-server.jar 的 Spring 6.2.19
+// MockMvc 与 yudao 的 GlobalExceptionHandler）：EQ 为 pageReqVO.vm 非 BETWEEN 条件的 `LocalDate birthDate`（不带注解），
+// BETWEEN 为 `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDate[] birthDate`，各带 `@Valid` 的 PageParam。
+// 每行 [类别, Accept-Language, 查询串, HTTP 状态 + 响应体]。MockMvc 按 URI 解码，`+` 不当空格，这里改写成 `%2B` 再解析。
+func TestLocalDateQueryMatchesJava(t *testing.T) {
+	saved := TimeZone()
+	defer SetTimeZone(saved)
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetTimeZone(shanghai)
+	file, err := os.Open(filepath.Join("testdata", "date_query_java_probe.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	cases := 0
+	for scanner.Scan() {
+		cols := strings.SplitN(scanner.Text(), "\t", 4)
+		if len(cols) != 4 {
+			t.Fatalf("格式不对: %q", scanner.Text())
+		}
+		mode, query := cols[0], cols[2]
+		if mode == "BODY" {
+			continue
+		}
+		cases++
+		var java struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+			Data *struct {
+				BirthDate json.RawMessage `json:"birthDate"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(cols[3], "200 ")), &java); err != nil {
+			t.Fatalf("%s: %v", cols[3], err)
+		}
+		b := &QueryBinder{params: ParamsFromQuery(strings.ReplaceAll(query, "+", "%2B")), bindErrors: map[string]error{}}
+		b.Page(true)
+		var got string
+		if mode == "EQ" {
+			got = formatDates(b.LocalDate("birthDate"))
+		} else {
+			value := b.LocalDateRange("birthDate")
+			got = formatDates(value[0], value[1])
+		}
+		var goMsg string
+		if err := b.Err(); err != nil {
+			goMsg = err.(*exception.ServiceError).Msg
+			got = "400"
+		}
+		if known, ok := dateQueryKnown[query]; ok {
+			if got != known {
+				t.Errorf("%s %s %s：已登记差异的 Go 结果应为 %s，得到 %s %s", mode, cols[1], query, known, got, goMsg)
+			}
+			continue
+		}
+		switch java.Code {
+		case 0:
+			if want := javaDates(t, mode, java.Data.BirthDate); got != want {
+				t.Errorf("%s %s %s：Java %s，Go %s %s", mode, cols[1], query, want, got, goMsg)
+			}
+		case 400:
+			if goMsg != java.Msg {
+				t.Errorf("%s %s %s：消息不同\nJava %s\nGo   %s（%s）", mode, cols[1], query, java.Msg, goMsg, got)
+			}
+		default:
+			t.Errorf("%s %s %s：Java %d 没有登记", mode, cols[1], query, java.Code)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if cases != dateQueryCases {
+		t.Fatalf("比对了 %d 行，应为 %d", cases, dateQueryCases)
+	}
+}
+
+// TestLocalDateQueryZone 查询得到的日期是服务时区那一天的零点（与新增请求的 LocalDate 写库同一个取值），带空格的日期时间
+// 只取日期。
+func TestLocalDateQueryZone(t *testing.T) {
+	saved := TimeZone()
+	defer SetTimeZone(saved)
+	for _, zone := range []string{"Asia/Shanghai", "UTC"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		SetTimeZone(loc)
+		want := time.Date(2000, 1, 2, 0, 0, 0, 0, loc)
+		eq, err := ParamsFromQuery("birthDate=2000-01-02").PropLocalDate("birthDate")
+		if err != nil || !eq.Equal(want) || eq.Location() != loc {
+			t.Fatalf("%s EQ：%v %v", zone, eq, err)
+		}
+		between, _, err := ParamsFromQuery("birthDate=2000-01-02 23:59:59,2000-01-02").PropLocalDateRange("birthDate")
+		if err != nil || !between[0].Equal(want) || !between[1].Equal(want) || between[0].Location() != loc {
+			t.Fatalf("%s BETWEEN：%v %v", zone, between, err)
+		}
+	}
+}
+
+func formatDates(values ...*time.Time) string {
+	parts := make([]string, len(values))
+	for i, value := range values {
+		parts[i] = "null"
+		if value != nil {
+			parts[i] = value.Format(time.DateOnly)
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// javaDates Java 响应的 birthDate：EQ 为日期或 null，BETWEEN 为数组（只比较 mapper 用到的前两个元素，不足补 null）。
+func javaDates(t *testing.T, mode string, raw json.RawMessage) string {
+	if mode == "EQ" {
+		var value *string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			t.Fatal(err)
+		}
+		if value == nil {
+			return "null"
+		}
+		return *value
+	}
+	var values []*string
+	if err := json.Unmarshal(raw, &values); err != nil {
+		t.Fatal(err)
+	}
+	parts := []string{"null", "null"}
+	for i := 0; i < len(values) && i < 2; i++ {
+		if values[i] != nil {
+			parts[i] = *values[i]
+		}
+	}
+	return strings.Join(parts, ",")
+}
