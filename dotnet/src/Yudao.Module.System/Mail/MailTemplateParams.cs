@@ -92,9 +92,20 @@ internal static partial class MailTemplateParams
     /// 与租户 websites 列同一个 TypeHandler。
     /// </summary>
     public static List<string>? SplitMails(string? text) => Tenant.TenantWebsites.Parse(text);
+}
 
-    /// <summary>LinkedHashSet&lt;String&gt;：保持首次出现的顺序，只收 Validator.isEmail 合法的地址。</summary>
-    public static void AddValid(List<string> target, IEnumerable<string?>? mails)
+/// <summary>
+/// 一组收件人（MailSendServiceImpl 的 LinkedHashSet&lt;String&gt;）：只收 Validator.isEmail 合法的地址，按 String#equals（逐字符）去重，
+/// 保持首次出现的顺序。列表记顺序、哈希集合判重，n 个地址整体 O(n)（修订前用 List.Contains 逐个扫描，为 O(n²)）。
+/// </summary>
+internal sealed class MailAddressSet
+{
+    private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+
+    /// <summary>按首次出现顺序的地址。</summary>
+    public List<string> Items { get; } = [];
+
+    public void AddValid(IEnumerable<string?>? mails)
     {
         if (mails is null)
         {
@@ -102,9 +113,9 @@ internal static partial class MailTemplateParams
         }
         foreach (var mail in mails)
         {
-            if (IsEmail(mail) && !target.Contains(mail!))
+            if (MailTemplateParams.IsEmail(mail) && _seen.Add(mail!))
             {
-                target.Add(mail!);
+                Items.Add(mail!);
             }
         }
     }

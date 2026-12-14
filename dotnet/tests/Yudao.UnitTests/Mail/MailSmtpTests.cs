@@ -316,6 +316,136 @@ public sealed class MailSmtpTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
     }
 
+    /// <summary>
+    /// 单步的截止时间在该步开始时定下，步内读到数据不重新计时（可控时钟、本机正常 SMTP）。单步时限 1000 毫秒，MAIL 的应答分三行、每行之前
+    /// 推进 gap：间隔 300 时整条应答在 900 毫秒内到齐，照常投递；间隔 600 时每段都短于单步时限，但第二段之后累计 1200 毫秒，按单步超时失败，不再
+    /// RCPT。Java mail.smtp.timeout 是每次读取的 SO_TIMEOUT，后一种情形在 Java 里能投递。计时器按创建顺序：1 整体、2 TCP 连接、3 问候、
+    /// 4 EHLO 写出、5 EHLO 应答、6 MAIL 写出，7 起是 MAIL 应答的各次读取；每次读取都在客户端读完上一段之后才创建，它们的到期时刻都是 MAIL 这一步
+    /// 开始时（时钟 0）加 1000 毫秒，而不是创建时刻加 1000 毫秒。
+    /// </summary>
+    [Theory]
+    [InlineData(300, "", 3)]
+    [InlineData(600, "SMTP 投递超时（1000 毫秒）", 2)]
+    public async Task StepDeadlineDoesNotRestartOnRead(int gapMillis, string want, int reads)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var clock = new ManualTime();
+        using var lineGate = new SemaphoreSlim(0);
+        await using var server = FakeSmtpServer.Start(s =>
+        {
+            s.Ehlo = [];
+            s.Reject["MAIL"] = "250-a\n250-b\n250 c";
+            s.BeforeReplyLine = (_, _) => lineGate.WaitAsync(token);
+        });
+        var send = SendAsync(Account(server.Port, 1000), new MailSmtpOptions { LocalName = "test", Time = clock });
+        var dues = new List<TimeSpan?>();
+        for (var i = 0; i < 3 && !send.IsCompleted; i++)
+        {
+            var timer = clock.WaitForTimerAsync(7 + i, token);
+            if (await Task.WhenAny(send, timer) == send)
+            {
+                break;
+            }
+            dues.Add(await timer);
+            clock.Advance(TimeSpan.FromMilliseconds(gapMillis));
+            lineGate.Release();
+        }
+        var error = await OutcomeAsync(send);
+        // 失败时服务端还停在下一行之前，放行后它写给已关闭的连接并结束
+        lineGate.Release(3);
+        Assert.Equal(want, error?.Message ?? "");
+        Assert.Equal(Enumerable.Repeat<TimeSpan?>(TimeSpan.FromMilliseconds(1000), reads), dues);
+        Assert.Equal(want.Length == 0, server.Snapshot().Commands.Any(c => c.StartsWith("RCPT", StringComparison.Ordinal)));
+    }
+
+    /// <summary>
+    /// 账号 timeout 的取值（可控时钟）：问候迟迟不来时，0 按 60 秒、管理端上限 65535 按 65535 毫秒超时，差 1 毫秒照常投递；库里直接写入的
+    /// 20 分钟大于 10 分钟总时限，总时限随之取 20 分钟，问候等了 700 秒仍照常投递。第 3 个计时器是问候这一步的读取，它创建后再推进。
+    /// </summary>
+    [Theory]
+    [InlineData(0, 60_000, "SMTP 连接超时（60000 毫秒）")]
+    [InlineData(65535, 65_535, "SMTP 连接超时（65535 毫秒）")]
+    [InlineData(65535, 65_534, "")]
+    [InlineData(1_200_000, 700_000, "")]
+    public async Task AccountTimeoutBoundsGreeting(int timeoutMillis, int waitMillis, string want)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var clock = new ManualTime();
+        using var gate = new SemaphoreSlim(0);
+        await using var server = FakeSmtpServer.Start(s =>
+        {
+            s.Ehlo = [];
+            s.OnCommand = line => line == "(greeting)" ? gate.WaitAsync(token) : Task.CompletedTask;
+        });
+        var send = SendAsync(Account(server.Port, timeoutMillis), new MailSmtpOptions { LocalName = "test", Time = clock });
+        var step = TimeSpan.FromMilliseconds(timeoutMillis > 0 ? timeoutMillis : 60_000);
+        Assert.Equal(step, await clock.WaitForTimerAsync(3, token));
+        clock.Advance(TimeSpan.FromMilliseconds(waitMillis));
+        gate.Release();
+        var error = await OutcomeAsync(send);
+        Assert.Equal(want, error?.Message ?? "");
+        Assert.Equal(TimeSpan.FromMilliseconds(waitMillis), clock.Elapsed);
+    }
+
+    /// <summary>
+    /// 整次发送的总时限（可控时钟）：timeout 为管理端上限 65535 毫秒时总时限是 10 分钟。服务端对问候与每条命令都等 60 秒才应答，每一步都在单步
+    /// 时限内，第 10 步（第 7 个 RCPT）等到 600 秒时按整体超时失败，不再 DATA。Java 没有总时限。
+    /// </summary>
+    [Fact]
+    public async Task OverallLimitWithMaximumAccountTimeout()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var clock = new ManualTime();
+        var arrivals = System.Threading.Channels.Channel.CreateUnbounded<string>();
+        using var gate = new SemaphoreSlim(0);
+        await using var server = FakeSmtpServer.Start(s =>
+        {
+            s.Ehlo = [];
+            s.OnCommand = async line =>
+            {
+                await arrivals.Writer.WriteAsync(line, token);
+                await gate.WaitAsync(token);
+            };
+        });
+        var recipients = Enumerable.Range(1, 10).Select(i => $"r{i}@example.com").ToList();
+        var envelope = TestEnvelope() with { To = recipients, Cc = [], Bcc = [] };
+        var send = MailSmtp.SendAsync(new MailSmtpOptions { LocalName = "test", Time = clock }, Account(server.Port, 65535), envelope, token);
+        var waited = new List<string>();
+        while (true)
+        {
+            var arrival = arrivals.Reader.ReadAsync(token).AsTask();
+            if (await Task.WhenAny(send, arrival) == send)
+            {
+                break;
+            }
+            waited.Add(await arrival);
+            clock.Advance(TimeSpan.FromSeconds(60));
+            gate.Release();
+        }
+        var error = await OutcomeAsync(send);
+        Assert.Equal("SMTP 投递超时（整体超过 600000 毫秒）", error?.Message);
+        Assert.Equal(TimeSpan.FromMinutes(10), clock.Elapsed);
+        Assert.Equal(10, waited.Count);
+        Assert.Equal("RCPT TO:<r7@example.com>", waited[^1]);
+        Assert.DoesNotContain("DATA", server.Snapshot().Commands);
+    }
+
+    /// <summary>等发送结束：成功为 null，失败为它的 <see cref="MailSendException"/>。</summary>
+    private static async Task<MailSendException?> OutcomeAsync(Task<string> send)
+    {
+        try
+        {
+#pragma warning disable VSTHRD003 // 发送由调用方在本用例里启动，这里只等它结束
+            await send;
+#pragma warning restore VSTHRD003
+            return null;
+        }
+        catch (MailSendException exception)
+        {
+            return exception;
+        }
+    }
+
     /// <summary>为 127.0.0.1 与 localhost 签一张自签名证书（带私钥，供服务端用），root 为只含公钥的同一张证书。</summary>
     private static X509Certificate2 SelfSigned(out X509Certificate2 root)
     {
@@ -421,6 +551,12 @@ public sealed class MailSmtpTests
 
         public bool CloseAfterGreeting { get; set; }
 
+        /// <summary>写问候前（参数为 <c>(greeting)</c>）与收到每条命令后、应答之前等待它完成，用例借此在服务端应答前推进时钟。</summary>
+        public Func<string, Task>? OnCommand { get; set; }
+
+        /// <summary><see cref="Reject"/> 里多行应答的每一行写出前等待它完成（参数为动词与行号），用来把一条应答分段发出。</summary>
+        public Func<string, int, Task>? BeforeReplyLine { get; set; }
+
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
 
         public static FakeSmtpServer Start(Action<FakeSmtpServer>? configure = null)
@@ -495,6 +631,10 @@ public sealed class MailSmtpTests
             {
                 await FloodAsync("220");
             }
+            if (OnCommand is not null)
+            {
+                await OnCommand("(greeting)");
+            }
             foreach (var greeting in Greeting)
             {
                 await WriteAsync(greeting);
@@ -507,6 +647,10 @@ public sealed class MailSmtpTests
             {
                 Record(line);
                 var verb = line.Split(' ', 2)[0].ToUpperInvariant();
+                if (OnCommand is not null)
+                {
+                    await OnCommand(line);
+                }
                 if (Stall is not null && line.StartsWith(Stall, StringComparison.OrdinalIgnoreCase))
                 {
                     await Task.Delay(5000, token);
@@ -522,9 +666,14 @@ public sealed class MailSmtpTests
                 }
                 if (Reject.TryGetValue(verb, out var reply))
                 {
-                    foreach (var replyLine in reply.Split('\n'))
+                    var replyLines = reply.Split('\n');
+                    for (var i = 0; i < replyLines.Length; i++)
                     {
-                        await WriteAsync(replyLine);
+                        if (BeforeReplyLine is not null)
+                        {
+                            await BeforeReplyLine(verb, i);
+                        }
+                        await WriteAsync(replyLines[i]);
                     }
                     continue;
                 }

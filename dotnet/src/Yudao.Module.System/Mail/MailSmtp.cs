@@ -24,12 +24,15 @@ internal sealed class MailSmtpOptions
 
     /// <summary>一条应答累计的字节数上限（含各行的换行），超出按应答无法解析并关闭连接。</summary>
     public int MaxReplyBytes { get; init; } = 64 * 1024;
+
+    /// <summary>单步、整次与 QUIT 时限用的时钟（测试换成可控时钟）。</summary>
+    public TimeProvider Time { get; init; } = TimeProvider.System;
 }
 
 /// <summary>发件账号（MailSendServiceImpl#buildMailAccount：总是开启认证）。</summary>
 /// <param name="Ssl">隐式 TLS（mail.smtp.ssl.enable）。</param>
 /// <param name="StartTls">服务端声明时升级（mail.smtp.starttls.enable，不强制）。</param>
-/// <param name="TimeoutMillis">每一步的时限（毫秒），0 时 60 秒。</param>
+/// <param name="TimeoutMillis">每一步的时限（毫秒），不大于 0 时 60 秒；管理端接口只收 0～65535（同 Java <c>@Max(65535)</c>）。</param>
 internal sealed record MailSmtpAccount(string Host, int Port, string Username, string Password, bool Ssl, bool StartTls, int TimeoutMillis);
 
 /// <summary>发送失败：只有本地阶段、归一化的原因与数值应答码，不含服务端回复原文与底层异常链。</summary>
@@ -38,15 +41,19 @@ internal sealed class MailSendException(string stage, string reason) : Exception
 /// <summary>
 /// SMTP 投递（照 Go <c>system/mail/smtp.go</c>，Go 对照 Hutool 6.0.0-M22 + Angus Mail 2.0.5 实跑）：连接（隐式 TLS 时握手）→ EHLO（失败时
 /// HELO）→ 服务端声明时 STARTTLS → 服务端声明 AUTH 或 AUTH=LOGIN 时认证（LOGIN 优先、其次 PLAIN）→ MAIL、RCPT（收件、抄送、密送）、DATA →
-/// QUIT（失败不影响结果）。每一步按账号 timeout 限时，整次发送不超过 10 分钟（不小于单步时限）；到时或取消时关闭连接。没有引入 SMTP 库：
-/// System.Net.Mail.SmtpClient 不支持隐式 TLS，也给不出这里要的分步时限与失败分类。
+/// QUIT（失败不影响结果）。每一步按账号 timeout 限时（截止时间在该步开始时定下，见 <see cref="Session.BeginStep"/>），整次发送不超过 10 分钟
+/// （单步时限更大时取单步时限）；到时或取消时关闭连接。没有引入 SMTP 库：System.Net.Mail.SmtpClient 不支持隐式 TLS，也给不出这里要的分步时限与
+/// 失败分类。
 /// </summary>
 internal static class MailSmtp
 {
     /// <summary>账号 timeout 为 0 时每一步的时限（Java 不限制，服务端不响应时后台线程一直挂起）。</summary>
     private static readonly TimeSpan DefaultStepTimeout = TimeSpan.FromSeconds(60);
 
-    /// <summary>一次发送（连接到 DATA 结束）的总时限，不小于单步时限。</summary>
+    /// <summary>
+    /// 一次发送（连接到 DATA 结束）的总时限。账号 timeout 经管理端最大 65535 毫秒，总时限即 10 分钟；库里直接写入更大的值时取该值（同 Go
+    /// <c>max(maxSendDuration, step)</c>），这时单独一步就能用满总时限。
+    /// </summary>
     private static readonly TimeSpan MaxSendDuration = TimeSpan.FromMinutes(10);
 
     /// <summary>邮件已被接收后等 QUIT 应答的上限（不超过单步时限）。</summary>
@@ -64,8 +71,8 @@ internal static class MailSmtp
     {
         var step = account.TimeoutMillis > 0 ? TimeSpan.FromMilliseconds(account.TimeoutMillis) : DefaultStepTimeout;
         var total = step > MaxSendDuration ? step : MaxSendDuration;
-        using var overall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        overall.CancelAfter(total);
+        using var overallTimer = new CancellationTokenSource(total, options.Time);
+        using var overall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, overallTimer.Token);
         var session = new Session(options, account, step, overall.Token);
         var stage = "连接";
         try
@@ -217,7 +224,7 @@ internal static class MailSmtp
         throw new SmtpAuthException("服务器没有声明 LOGIN 或 PLAIN 认证");
     }
 
-    /// <summary>一次 SMTP 会话：逐行读应答，每次读写按单步时限与整体令牌取消，取消后关闭连接。</summary>
+    /// <summary>一次 SMTP 会话：逐行读应答，每次读写按所在步骤的截止时间与整体令牌取消，取消后关闭连接。</summary>
     private sealed class Session(MailSmtpOptions options, MailSmtpAccount account, TimeSpan step, CancellationToken overall) : IDisposable
     {
         private TcpClient? _client;
@@ -227,10 +234,19 @@ internal static class MailSmtp
         private int _end;
         private Dictionary<string, string> _extensions = new(StringComparer.Ordinal);
         private bool _certificateRejected;
+        private long _stepStarted;
+
+        /// <summary>
+        /// 开始一步：TCP 连接、TLS 握手、问候、一条命令（写出与它的整条应答，含多行续行）、正文（写出与结束应答）各算一步。截止时间是开始时刻加单步
+        /// 时限，步内的每次底层读写只用剩下的时间，读到数据不重新计时（Java mail.smtp.timeout 是每次读取的 SO_TIMEOUT，读到数据即重新计时；
+        /// Go 按每步设一次连接 deadline，与这里相同）。所以服务端把一条应答拆成多段慢慢发时，整条应答仍在单步时限内结束。
+        /// </summary>
+        public void BeginStep() => _stepStarted = options.Time.GetTimestamp();
 
         public async Task ConnectAsync()
         {
             _client = new TcpClient();
+            BeginStep();
             try
             {
                 await RunStepAsync(token => _client.ConnectAsync(account.Host, account.Port, token)).ConfigureAwait(false);
@@ -244,6 +260,7 @@ internal static class MailSmtp
             {
                 await UpgradeTlsAsync().ConfigureAwait(false);
             }
+            BeginStep();
             var greeting = await ReadReplyAsync().ConfigureAwait(false);
             if (greeting.Code != 220)
             {
@@ -359,6 +376,7 @@ internal static class MailSmtp
                 throw new SmtpProtocolException();
             }
             var bytes = Encoding.UTF8.GetBytes(line + "\r\n");
+            BeginStep();
             await RunStepAsync(token => _stream!.WriteAsync(bytes, token).AsTask()).ConfigureAwait(false);
             return await ReadReplyAsync(keepLines, null).ConfigureAwait(false);
         }
@@ -379,6 +397,7 @@ internal static class MailSmtp
             }
             output.AddRange(lineStart ? ".\r\n"u8 : "\r\n.\r\n"u8);
             var payload = output.ToArray();
+            BeginStep();
             await RunStepAsync(token => _stream!.WriteAsync(payload, token).AsTask()).ConfigureAwait(false);
             var reply = await ReadReplyAsync().ConfigureAwait(false);
             if (reply.Code != 250)
@@ -393,8 +412,8 @@ internal static class MailSmtp
             try
             {
                 var bytes = "QUIT\r\n"u8.ToArray();
-                using var quit = CancellationTokenSource.CreateLinkedTokenSource(overall);
-                quit.CancelAfter(timeout);
+                using var quitTimer = new CancellationTokenSource(timeout, options.Time);
+                using var quit = CancellationTokenSource.CreateLinkedTokenSource(overall, quitTimer.Token);
                 await _stream!.WriteAsync(bytes, quit.Token).ConfigureAwait(false);
                 await ReadReplyAsync(keepLines: false, quit.Token).ConfigureAwait(false);
             }
@@ -411,6 +430,7 @@ internal static class MailSmtp
             var ssl = new SslStream(_stream!, leaveInnerStreamOpen: false, ValidateCertificate);
             _stream = ssl;
             _start = _end = 0;
+            BeginStep();
             try
             {
                 await RunStepAsync(token => ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
@@ -511,11 +531,19 @@ internal static class MailSmtp
             }
         }
 
-        /// <summary>按单步时限与整体令牌执行一次读写；单步到时抛 <see cref="StepTimeoutException"/>（随后关闭连接）。</summary>
+        /// <summary>
+        /// 在当前步骤剩下的时间内执行一次底层读写（同时受整体令牌约束）；步骤已到截止时间或执行中到时抛 <see cref="StepTimeoutException"/>（随后
+        /// 关闭连接）。
+        /// </summary>
         private async Task<T> RunStepAsync<T>(Func<CancellationToken, Task<T>> operation)
         {
-            using var stepSource = CancellationTokenSource.CreateLinkedTokenSource(overall);
-            stepSource.CancelAfter(step);
+            var remaining = step - options.Time.GetElapsedTime(_stepStarted);
+            if (remaining <= TimeSpan.Zero)
+            {
+                throw new StepTimeoutException();
+            }
+            using var deadline = new CancellationTokenSource(remaining, options.Time);
+            using var stepSource = CancellationTokenSource.CreateLinkedTokenSource(overall, deadline.Token);
             try
             {
                 return await operation(stepSource.Token).ConfigureAwait(false);

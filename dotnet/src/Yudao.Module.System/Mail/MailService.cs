@@ -246,13 +246,14 @@ internal sealed partial class MailService(
             // MailSendServiceImpl#getUserMail：会员不在首版范围内
             userMail = (await users.GetUserAsync(db, tenant, uid).ConfigureAwait(false))?.Email;
         }
-        var to = new List<string>();
-        MailTemplateParams.AddValid(to, [userMail]);
-        MailTemplateParams.AddValid(to, toMails);
-        var cc = new List<string>();
-        MailTemplateParams.AddValid(cc, ccMails);
-        var bcc = new List<string>();
-        MailTemplateParams.AddValid(bcc, bccMails);
+        var toSet = new MailAddressSet();
+        toSet.AddValid([userMail]);
+        toSet.AddValid(toMails);
+        var ccSet = new MailAddressSet();
+        ccSet.AddValid(ccMails);
+        var bccSet = new MailAddressSet();
+        bccSet.AddValid(bccMails);
+        var (to, cc, bcc) = (toSet.Items, ccSet.Items, bccSet.Items);
         if (to.Count == 0)
         {
             throw ServiceException.Of(ErrorCodeConstants.MailSendMailNotExists);

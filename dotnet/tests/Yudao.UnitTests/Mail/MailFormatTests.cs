@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
@@ -136,10 +137,29 @@ public class MailFormatTests
     [Fact]
     public void AddValidKeepsFirstOrderAndDropsInvalid()
     {
-        var target = new List<string>();
-        MailTemplateParams.AddValid(target, ["b@x.com", null, "bad", "a@x.com", "b@x.com", ""]);
-        MailTemplateParams.AddValid(target, null);
-        Assert.Equal(["b@x.com", "a@x.com"], target);
+        var target = new MailAddressSet();
+        // 去重按 String#equals：大小写不同算两个地址（Java LinkedHashSet<String> 相同）
+        target.AddValid(["b@x.com", null, "bad", "a@x.com", "b@x.com", "", "A@x.com"]);
+        target.AddValid(null);
+        target.AddValid(["a@x.com", "c@x.com"]);
+        Assert.Equal(["b@x.com", "a@x.com", "A@x.com", "c@x.com"], target.Items);
+    }
+
+    /// <summary>
+    /// 名单很长时去重保持线性：10 万个不同地址各出现两次（第二遍倒序），结果是第一遍的顺序。按 List.Contains 去重要比较约 150 亿次，
+    /// 这里在几十毫秒内完成；时限留足余量，只为挡住回到平方复杂度。
+    /// </summary>
+    [Fact]
+    public void AddValidIsLinearForLongLists()
+    {
+        var mails = Enumerable.Range(0, 100_000).Select(i => "u" + i.ToString(CultureInfo.InvariantCulture) + "@x.com").ToList();
+        var target = new MailAddressSet();
+        var watch = Stopwatch.StartNew();
+        target.AddValid(mails);
+        target.AddValid(Enumerable.Reverse(mails).Select(m => (string?)m));
+        watch.Stop();
+        Assert.Equal(mails, target.Items);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), watch.Elapsed.ToString());
     }
 
     [Fact]
