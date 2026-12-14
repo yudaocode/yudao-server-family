@@ -4,6 +4,7 @@
 
 mod client;
 pub mod jackson;
+mod json_bind;
 mod page;
 mod params;
 mod response;

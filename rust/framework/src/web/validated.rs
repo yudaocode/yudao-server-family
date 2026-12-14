@@ -10,7 +10,7 @@ use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 use validator::{Validate, ValidationErrors, ValidationErrorsKind};
 
-use super::jackson::{self, Failure};
+use super::json_bind;
 use super::params::RequestParams;
 use crate::error::{Error, Result, global};
 
@@ -90,133 +90,13 @@ fn is_json(content_type: &str) -> bool {
     mime == "application/json" || mime.ends_with("+json")
 }
 
-/// 解析 JSON 请求体，错误映射见 Java `methodArgumentTypeInvalidFormatExceptionHandler`。
+/// 解析 JSON 请求体：按 Jackson 默认配置绑定（`web::json_bind`），错误映射见 Java
+/// `methodArgumentTypeInvalidFormatExceptionHandler`。
 pub fn parse_json_body<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
     if body.iter().all(u8::is_ascii_whitespace) {
-        return Err(Error::bad_request(
-            "请求参数类型错误: request body 缺失".to_owned(),
-        ));
+        return Err(Error::bad_request(json_bind::MISSING_BODY.to_owned()));
     }
-    // JSON 语法错误在 Java 落入兜底的系统异常
-    let mut value: serde_json::Value = serde_json::from_slice(body).map_err(Error::internal)?;
-    // 先按原文直接反序列化：`web::jackson` 字段看得到数字的原始写法
-    match from_text::<T>(body) {
-        Ok(parsed) => return Ok(parsed),
-        Err((path, message)) => {
-            if let Some(failure) = jackson::classify(&message) {
-                return Err(jackson_error(failure, &path));
-            }
-        }
-    }
-    // 每轮至多修正一个值；上限防止类型来回转换
-    for _ in 0..64 {
-        let error = match serde_path_to_error::deserialize::<_, T>(&value) {
-            Ok(parsed) => {
-                // 修正后的文档按原始数字写回再解析一次，`web::jackson` 字段按原文定论
-                let literals = std::str::from_utf8(body)
-                    .map(jackson::number_literals)
-                    .unwrap_or_default();
-                let text = jackson::render(&value, &literals);
-                return match from_text::<T>(text.as_bytes()) {
-                    Ok(parsed) => Ok(parsed),
-                    Err((path, message)) => match jackson::classify(&message) {
-                        Some(failure) => Err(jackson_error(failure, &path)),
-                        None => Ok(parsed),
-                    },
-                };
-            }
-            Err(error) => error,
-        };
-        let path = error.path().to_string();
-        let message = error.inner().to_string();
-        // 选用 `web::jackson` 逐值绑定的字段已按 Jackson 判定，不再回退
-        if let Some(failure) = jackson::classify(&message) {
-            return Err(jackson_error(failure, &path));
-        }
-        // 按 Jackson 默认的标量转换修正出错的那个值后重试；修不了就按类型错误返回
-        let coerced =
-            node_at(&mut value, error.path()).and_then(|node| coerce_scalar(node, &message));
-        if coerced.is_none() {
-            if path.is_empty() || path == "." {
-                return Err(Error::bad_request("请求参数类型错误".to_owned()));
-            }
-            return Err(Error::bad_request(format!("请求参数类型错误:{path}")));
-        }
-    }
-    Err(Error::bad_request("请求参数类型错误".to_owned()))
-}
-
-/// 直接按 JSON 原文反序列化；失败时返回字段路径与错误文本（去掉 `serde_json` 追加的位置，与按 `Value`
-/// 反序列化时的文本一致）。
-fn from_text<T: DeserializeOwned>(text: &[u8]) -> std::result::Result<T, (String, String)> {
-    let mut deserializer = serde_json::Deserializer::from_slice(text);
-    serde_path_to_error::deserialize(&mut deserializer).map_err(|error| {
-        let inner = error.inner();
-        let mut message = inner.to_string();
-        if inner.line() > 0 {
-            let position = format!(" at line {} column {}", inner.line(), inner.column());
-            if message.ends_with(&position) {
-                message.truncate(message.len() - position.len());
-            }
-        }
-        (error.path().to_string(), message)
-    })
-}
-
-fn jackson_error(failure: Failure<'_>, path: &str) -> Error {
-    match failure {
-        Failure::InvalidFormat(value) => Error::bad_request(format!("请求参数类型错误:{value}")),
-        Failure::MismatchedInput(suffix) => {
-            Error::bad_request(format!("请求参数类型错误:{path}{suffix}"))
-        }
-        Failure::InputCoercion => Error::internal(format!("JSON 数值超出 Java 类型范围：{path}")),
-    }
-}
-
-fn node_at<'a>(
-    value: &'a mut serde_json::Value,
-    path: &serde_path_to_error::Path,
-) -> Option<&'a mut serde_json::Value> {
-    use serde_path_to_error::Segment;
-    let mut node = value;
-    for segment in path.iter() {
-        node = match segment {
-            Segment::Seq { index } => node.get_mut(*index)?,
-            Segment::Map { key } => node.get_mut(key.as_str())?,
-            Segment::Enum { .. } | Segment::Unknown => return None,
-        };
-    }
-    Some(node)
-}
-
-/// Jackson 默认允许的标量转换：`""` → null，数字/布尔字符串 → 数字/布尔，数字/布尔 → 字符串。
-/// 成功修改时返回 `Some(())`。
-fn coerce_scalar(node: &mut serde_json::Value, message: &str) -> Option<()> {
-    use serde_json::Value;
-    let replacement = match node {
-        Value::String(text) if text.is_empty() => Value::Null,
-        Value::String(text) if message.contains("expected a boolean") => match text.as_str() {
-            "true" => Value::Bool(true),
-            "false" => Value::Bool(false),
-            _ => return None,
-        },
-        Value::String(text) => {
-            if let Ok(number) = text.trim().parse::<i64>() {
-                Value::from(number)
-            } else {
-                serde_json::Number::from_f64(text.trim().parse::<f64>().ok()?).map(Value::Number)?
-            }
-        }
-        Value::Number(number) if message.contains("expected a string") => {
-            Value::String(number.to_string())
-        }
-        Value::Bool(flag) if message.contains("expected a string") => {
-            Value::String(flag.to_string())
-        }
-        _ => return None,
-    };
-    *node = replacement;
-    Some(())
+    json_bind::bind(body)
 }
 
 /// `@Valid` 查询对象：把查询参数绑定到结构体后校验。
@@ -280,7 +160,7 @@ mod tests {
         );
         assert_eq!(
             message(parse_json_body::<Login>(br#"{"username":"abcd","status":"x"}"#).unwrap_err()),
-            "请求参数类型错误:status"
+            "请求参数类型错误:x"
         );
         assert!(message(parse_json_body::<Login>(b"{").unwrap_err()).starts_with("internal"));
     }
@@ -312,7 +192,7 @@ mod tests {
         );
         assert_eq!(
             message(parse_json_body::<Form>(br#"{"sort":"x"}"#).unwrap_err()),
-            "请求参数类型错误:sort"
+            "请求参数类型错误:x"
         );
     }
 }

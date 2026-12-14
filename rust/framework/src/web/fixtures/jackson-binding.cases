@@ -1,0 +1,170 @@
+# Jackson 2.21.4 请求体绑定对照用例：标签<TAB>请求体；{D:n}、{A:n}、{O:n}、{C:n} 展开为 n 个 1、a、[、]。
+# Java 结果见 jackson-binding.java.out（JacksonBindingProbe 生成），json_bind 的单测逐条对照。
+# 1A. 重复键
+dup-plain-then-bad	{"name":12,"deptId":"x","deptId":1}
+dup-bad-then-ok	{"deptId":"x","deptId":1}
+dup-ok-then-bad	{"deptId":1,"deptId":"x"}
+dup-coercible	{"deptId":"1","deptId":2}
+dup-first-error-wins	{"sort":"x","name":{},"sort":1}
+dup-second-occurrence-first	{"sort":1,"sort":"y","deptId":"x"}
+dup-nested-member	{"child":{"sort":"x","sort":1}}
+dup-nested-object	{"child":{"sort":"x"},"child":{"sort":1}}
+dup-nested-object-ok	{"child":{"sort":"1","name":2},"child":{"sort":3}}
+dup-in-array-element	{"children":[{"sort":1},{"sort":"x","sort":2}]}
+dup-list	{"ids":["x"],"ids":[1]}
+dup-unknown	{"other":"x","other":{},"sort":1}
+# 1B. 多个错误的先后（文档顺序）
+order-doc	{"name":12,"sort":"x","deptId":"y"}
+order-doc-2	{"sort":true,"deptId":"y"}
+order-nested	{"child":{"sort":"x"},"deptId":"y"}
+# 1C. 通用字段的错误类型
+type-int-string	{"sort":"x"}
+type-int-string-trim	{"sort":" x "}
+type-int-float	{"sort":1.5}
+type-int-float-string	{"sort":"1.5"}
+type-int-bool	{"sort":true}
+type-int-object	{"sort":{}}
+type-int-array	{"sort":[1]}
+type-long-big	{"deptId":9223372036854775808}
+type-long-big-string	{"deptId":"9223372036854775808"}
+type-bool-int	{"enabled":1}
+type-bool-int0	{"enabled":0}
+type-bool-string	{"enabled":"x"}
+type-bool-string-true	{"enabled":"True"}
+type-string-object	{"name":{}}
+type-string-array	{"name":["a"]}
+type-string-bool	{"name":true}
+type-list-single	{"ids":"1"}
+type-list-member-bad	{"ids":[1,"x"]}
+type-empty-int	{"sort":""}
+type-empty-list	{"ids":""}
+# 1D. 数字原文
+text-name-decimal	{"name":1.50}
+text-name-exp	{"name":1e3}
+text-name-big	{"name":123456789012345678901234567890}
+text-name-negzero	{"name":-0}
+text-tags	{"tags":[1.50,1e3,-0,true]}
+# 1E. 数字长度上限（Jackson 默认 1000 位）
+len-name-1000	{"name":{D:1000}}
+len-name-1001	{"name":{D:1001}}
+len-unknown-1001	{"other":{D:1001}}
+len-unknown-400	{"other":{D:400}}
+len-name-400	{"name":{D:400}}
+len-long-400	{"deptId":{D:400}}
+len-long-string-1000	{"deptId":"{D:1000}"}
+len-long-string-1001	{"deptId":"{D:1001}"}
+len-int-string-1001	{"sort":"{D:1001}"}
+len-float-1001	{"name":1.{D:1001}}
+len-float-1000	{"name":1.{D:998}}
+len-exp-big	{"name":1e400}
+len-unknown-exp-big	{"other":1e400}
+# 2A. 根值之后的内容（FAIL_ON_TRAILING_TOKENS 默认关闭）
+trail-garbage	{"sort":1} xyz
+trail-brace	{"sort":1}}
+trail-open	{"sort":"x"} {
+trail-second-object	{"sort":1}{"sort":"x"}
+# 2B. 语法错误与绑定错误的先后
+syntax-after-bad	{"sort":"x",
+syntax-after-bad-2	{"sort":"x" "a":1}
+syntax-before-bad	{"other":01,"sort":"x"}
+syntax-after-ok	{"sort":1,
+syntax-leading-zero-after-bad	{"sort":"x","other":01}
+syntax-dup-truncated	{"sort":"x","sort":
+syntax-in-unknown	{"other":[1,}],"sort":"x"}
+syntax-bad-literal	{"sort":tru}
+syntax-control-char	{"name":"a	b"}
+root-number-garbage	123abc
+root-array	[1]
+root-string	"x"
+root-number	1
+# 2C. 数字长度：整数位 + 小数位 + 指数位
+len-int-neg-1000	{"name":-{D:1000}}
+len-int-neg-1001	{"name":-{D:1001}}
+len-frac-999	{"name":1.{D:999}}
+len-frac-1000	{"name":1.{D:1000}}
+len-exp-997-2	{"name":1.{D:997}e10}
+len-exp-998-2	{"name":1.{D:998}e10}
+len-exp-sign-997	{"name":1.{D:997}e+10}
+len-exp-sign-998	{"name":1.{D:998}e+10}
+len-int-exp	{"name":{D:999}e1}
+len-int-exp-2	{"name":{D:1000}e1}
+len-order-bad-first	{"sort":"x","other":{D:1001}}
+len-order-long-first	{"other":{D:1001},"sort":"x"}
+len-in-list	{"tags":[{D:1001}]}
+# 2D. Boolean
+bool-float	{"enabled":1.5}
+bool-big-int	{"enabled":{D:30}}
+bool-neg-zero	{"enabled":-0}
+bool-upper	{"enabled":"FALSE"}
+bool-mixed	{"enabled":"tRue"}
+bool-trim	{"enabled":" true "}
+bool-null-text	{"enabled":"null"}
+bool-blank	{"enabled":" "}
+bool-empty	{"enabled":""}
+bool-one-text	{"enabled":"1"}
+bool-array	{"enabled":[true]}
+bool-object	{"enabled":{}}
+# 2E. Integer/Long
+int-blank	{"sort":" "}
+int-null-text	{"sort":" null "}
+int-neg-float	{"sort":-1.9}
+int-exp	{"sort":1e2}
+long-exp-big	{"deptId":1e400}
+long-plus-text	{"deptId":"+5"}
+list-float	{"ids":[1.5]}
+list-bool	{"ids":[true]}
+list-empty-member	{"ids":[""]}
+list-null-member	{"ids":[null]}
+list-object	{"ids":{}}
+# 2F. String
+string-neg-zero-float	{"name":-0.0}
+string-exp	{"name":1.0E+5}
+string-null	{"name":null}
+string-false	{"name":false}
+tags-object-member	{"tags":[{}]}
+# 2G. 对象字段
+child-empty	{"child":""}
+child-blank	{"child":" "}
+child-string	{"child":"x"}
+child-number	{"child":1}
+child-array	{"child":[]}
+child-bool	{"child":true}
+children-empty	{"children":""}
+children-member-number	{"children":[1]}
+# 2H. Map<String,Object>
+map-dup	{"m":{"a":1,"a":2}}
+map-dup-object	{"m":{"a":"x"},"m":{"b":1}}
+map-big	{"m":{"a":{D:30}}}
+map-string	{"m":"x"}
+map-empty	{"m":""}
+# 2I. 重复键补充
+dup-three	{"sort":1,"sort":"x","sort":"y"}
+dup-last-bad	{"sort":"1","sort":"2","sort":"z"}
+dup-nested-last-wins	{"child":{"sort":1,"sort":2}}
+dup-array-elements	{"children":[{"sort":"a","sort":1},{"sort":"b","sort":2}]}
+dup-order-across	{"sort":1,"deptId":"x","sort":"y"}
+dup-unknown-then-bad	{"other":1,"other":2,"sort":"x"}
+dup-list-member	{"tags":["a"],"tags":[{}]}
+# 3. 字符串转数字的长度、空白串、嵌套深度与其它
+len-long-string-signed	{"deptId":"-{D:1000}"}
+len-long-string-trim	{"deptId":" {D:1000} "}
+len-int-string-letters	{"sort":"{A:1001}"}
+blank-ids	{"ids":" "}
+blank-children	{"children":" "}
+blank-map	{"m":" "}
+tags-empty	{"tags":""}
+tags-blank	{"tags":" "}
+depth-127	{"other":{O:127}{C:127}}
+depth-128	{"other":{O:128}{C:128}}
+depth-999	{"other":{O:999}{C:999}}
+depth-1000	{"other":{O:1000}{C:1000}}
+root-null	null
+root-empty-string	""
+string-escape	{"name":"a\u0041\"\\\/\u00e9"}
+key-escape	{"n\u0061me":"x"}
+lone-surrogate	{"name":"\ud800"}
+dup-then-null	{"sort":"x","sort":null}
+nested-coerce	{"children":[{"sort":"2","name":3}]}
+trailing-comma	{"sort":1,}
+trailing-comma-after-bad	{"sort":"x",}
+single-quote	{'sort':1}

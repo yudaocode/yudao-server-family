@@ -33,11 +33,14 @@ def server_env():
 
 
 def request(method, path, headers=None, body=None, raw=False, base_url=None):
-    """调用服务，断言 HTTP 200；`raw` 为真时返回 (状态, 响应头, 字节)。`base_url` 默认 E2E_BASE_URL。"""
+    """调用服务，断言 HTTP 200；`raw` 为真时返回 (状态, 响应头, 字节)。`base_url` 默认 E2E_BASE_URL。
+
+    `body` 为 bytes 时按原样作为 JSON 请求体发送（保留数字原文、重复的键），否则用 `json.dumps` 序列化。
+    """
     data = None
     headers = dict(headers or {})
     if body is not None:
-        data = json.dumps(body).encode("utf-8")
+        data = bytes(body) if isinstance(body, (bytes, bytearray)) else json.dumps(body).encode("utf-8")
         headers.setdefault("Content-Type", "application/json")
     req = urllib.request.Request((base_url or env("E2E_BASE_URL")) + path, data=data, headers=headers, method=method)
     try:

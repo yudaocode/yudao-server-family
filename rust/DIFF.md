@@ -23,7 +23,11 @@
 - `@URL` 校验按协议前缀近似。`AdminUserProfileUpdateMessage` 事件没有发布。删除用户时不删除其 OAuth2 授权码。
 - 文件类型识别用 `infer`（魔数）、少量 HTML/SVG/XML 文本嗅探和 `mime_guess`（文件名）近似 Apache Tika，类型名归一到 Tika 的规范名；少见格式可能与 Java 不同。上传整体读入内存（上限 32 MB），Java 边读边写。
 - 多个校验同时失败时，按字段名排序取第一个（Java 顺序不确定）。`framework::validation::Violations` 保留同一字段的全部违规；HTTP 校验失败只返回一条（按字段名排序的第一个字段的第一条）。用户导入的逐行原因列出全部违规，按 `UserSaveReqVO` 字段声明顺序、同字段按注解顺序拼接（Java 为 `HashSet` 顺序，不确定）。
-- JSON 请求体的空串回退比 Java 宽松：`parse_json_body` 把类型不匹配字段上的 `""` 一律改成 null 再试，可空的集合、数组字段（如 `Option<Vec<i64>>`）收到 `""` 会被当成 null 接受；Java（Jackson 2.21.4 默认）对 `Set<Long>`（`UserSaveReqVO.postIds`）收到的 `""` 报类型错误；其它集合、数组类型的 Java 行为没有逐一核对（`byte[]`、`char[]` 在 Java 里得到空数组）。当前实现保持不变，其它语言不照搬；OAuth2 客户端保存请求的列表、数值字段已按 Jackson 逐值绑定（见上文 OAuth2 管理端）。
+- JSON 请求体（`parse_json_body`，`web::json_bind`）按 Jackson 2.21.4 默认配置绑定，与 Java 的差异只有下面几处；其余（重复的键、错误先后、标量转换与错误类型、数字原文与长度上限、根值后的内容、嵌套上限）与 JDK 17.0.17 实测逐条一致，用例与 Java 结果见 `framework/src/web/fixtures/jackson-binding.{cases,java.out}`（`JacksonBindingProbe.java` 生成），单测 `json_bind::tests::matches_jackson_probe` 逐条比较，下面的差异也在其中列明并确认与 Java 不同：
+  - 可空的集合、数组、对象、`Map` 字段（如 `Option<Vec<i64>>`）收到 `""` 按 null 接受。Java 对集合报 `请求参数类型错误:{字段}`（如 `UserSaveReqVO.postIds` 的 `Set<Long>`；字符串集合为 `请求参数类型错误:`），对对象、`Map` 报 `请求参数类型错误:`。当前实现保持不变，其它语言不照搬；不可空的同类字段、空白串（`" "`）与 Java 相同。
+  - 通用 JSON 值字段（`serde_json::Value`，Java `Object`、`Map<String, Object>`）里超出 `long` 的整数按 f64 保存（Java 为 `BigInteger`），超出 f64 范围的数字报系统异常。
+  - 字符串里单独的代理项转义（如 `"\ud800"`）报系统异常，Java 照收。
+  - Rust 字段比 Java 窄（如 `u8`）放不下、必填（非 `Option`）字段缺失或为 null 时报 `请求参数类型错误:{字段}`，Java 照收或得到 null。
 - Excel 导入：解压总量 256 MB 上限是 Rust 额外加的（Java 只有 POI 压缩比检查）；`docProps` 等非工作表的 XML 条目损坏也整体失败。
 - 用户导入：缺少 `file` 部件报 400「请求参数缺失:file」（Java `MissingServletRequestPartException` 落到默认处理，返回 500）。Java 按数据权限查同名账号，查不到就插入，可能在数据权限外造出重名账号；Rust 在数据权限内查不到时再忽略数据权限查一次，存在则记该行「用户账号已经存在」、不插入也不越权更新。
 - 验证码：一级挑战与二级票据都用 `GETDEL` 原子取出（Java AJ-Captcha 先读后删，并发下可能多次通过）；坐标越界、点数不符、非生成格式的 token 直接判失败；字体内嵌 Noto 子集（Java 用 JDK 自带字体与 AJ-Captcha 资源）。

@@ -1,26 +1,30 @@
 //! 按 Jackson 2.21.4 默认配置（Spring Boot 3.5 的 `ObjectMapper`）绑定单个请求体字段，供需要与 Java 逐值对齐的
-//! DTO 字段用 `#[serde(default, deserialize_with = "…")]` 选用。未选用的字段仍走 [`super::parse_json_body`] 的通用回退。
+//! DTO 字段用 `#[serde(default, deserialize_with = "…")]` 选用。其余字段由 [`super::parse_json_body`] 的通用绑定
+//! （`web::json_bind`）按目标类型转换，整数规则与这里的 [`whole_number`] 相同。
 //!
 //! 字段按原始 JSON 文本（`RawValue`）判定，数字保留词法类型：整数字面量按整数范围判断（Jackson 读成
 //! `BIG_INTEGER` 的一律越界），带小数点或指数的按浮点转换后截断；列表成员里的数字保留原文（Jackson
-//! `getText`）。[`super::parse_json_body`] 先直接按请求体原文反序列化，需要通用回退时把修正后的
-//! 文档按 [`number_literals`] 记下的原始数字写回再解析一次，所以回退路径同样看得到原文。
+//! `getText`）。通用绑定把这些字段所在值的请求体原文交给它们，重复的键逐次交一遍。
 //!
 //! 失败经 [`super::parse_json_body`] 按 Java `GlobalExceptionHandler` 映射：
 //! - `InvalidFormatException`：`请求参数类型错误:{值}`（值为去掉首尾空白后的原文，集合收到空白串时为空）；
 //! - `MismatchedInputException`：`请求参数类型错误:{字段路径}`；
-//! - 数值超出 Java 类型范围（`InputCoercionException` 被包成普通 `JsonMappingException`）：系统异常。
+//! - 数值超出 Java 类型范围（`InputCoercionException` 被包成普通 `JsonMappingException`）、字符串转数字时长度
+//!   超过 1000（`StreamReadConstraints`）：系统异常。
 
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
 
 use serde::Deserialize;
 use serde::de::{Deserializer, Error};
 use serde_json::value::RawValue;
-use serde_json::{Number, Value};
 
 const INVALID_FORMAT: &str = "\u{0}jackson:invalid-format:";
 const MISMATCHED_INPUT: &str = "\u{0}jackson:mismatched-input:";
 const INPUT_COERCION: &str = "\u{0}jackson:input-coercion";
+const NUMBER_LENGTH: &str = "\u{0}jackson:number-length";
+
+/// Jackson `StreamReadConstraints` 默认的数字长度上限（字符数）。
+pub(super) const MAX_NUMBER_LENGTH: usize = 1000;
 
 /// Java 17（Unicode 13）`Character.digit(char, 10)` 认的十进制数字：BMP 内 37 段，每段从这里的「0」起连续
 /// 10 个码位，共 370 个（JDK 17.0.17 逐码位实测）。补充平面的数字在 Java 字符串里是代理对，不算数字。
@@ -38,6 +42,7 @@ pub(super) enum Failure<'a> {
     /// 追加在字段路径后的下标，如 `[0]`。
     MismatchedInput(&'a str),
     InputCoercion,
+    NumberLength,
 }
 
 pub(super) fn classify(message: &str) -> Option<Failure<'_>> {
@@ -47,16 +52,18 @@ pub(super) fn classify(message: &str) -> Option<Failure<'_>> {
         Some(Failure::MismatchedInput(suffix))
     } else if message.starts_with(INPUT_COERCION) {
         Some(Failure::InputCoercion)
+    } else if message.starts_with(NUMBER_LENGTH) {
+        Some(Failure::NumberLength)
     } else {
         None
     }
 }
 
-fn invalid_format<E: Error>(value: &str) -> E {
+pub(super) fn invalid_format<E: Error>(value: &str) -> E {
     E::custom(format_args!("{INVALID_FORMAT}{value}"))
 }
 
-fn mismatched_input<E: Error>(suffix: &str) -> E {
+pub(super) fn mismatched_input<E: Error>(suffix: &str) -> E {
     E::custom(format_args!("{MISMATCHED_INPUT}{suffix}"))
 }
 
@@ -64,9 +71,24 @@ fn input_coercion<E: Error>() -> E {
     E::custom(INPUT_COERCION)
 }
 
+/// 字符串转数字前的长度检查（Jackson `validateIntegerLength`/`validateFPLength`，按 Java `String.length`
+/// 即 UTF-16 码元计）。
+pub(super) fn check_number_length<E: Error>(text: &str) -> Result<(), E> {
+    if text.len() > MAX_NUMBER_LENGTH && text.encode_utf16().count() > MAX_NUMBER_LENGTH {
+        return Err(E::custom(NUMBER_LENGTH));
+    }
+    Ok(())
+}
+
 /// Java `String.trim`：去掉首尾不大于 U+0020 的字符（Jackson 的空白判断同此）。
-fn java_trim(text: &str) -> &str {
+pub(super) fn java_trim(text: &str) -> &str {
     text.trim_matches(|c: char| c <= ' ')
+}
+
+/// 去首尾空白后为空或正好是 `null`：Jackson 对数值、布尔包装类型按 null 处理（`_checkTextualNull`）。
+pub(super) fn is_null_text(text: &str) -> bool {
+    let text = java_trim(text);
+    text.is_empty() || text == "null"
 }
 
 /// Java `Character.digit(ch, 10)`。
@@ -100,10 +122,10 @@ fn java_parse_long(text: &str) -> Option<i64> {
 }
 
 /// 一个 JSON 值的词法类型。
-enum Token<'a> {
+pub(super) enum Token<'a> {
     Null,
     Bool,
-    String(String),
+    String(Cow<'a, str>),
     /// 没有小数点和指数的数字原文。
     Integer(&'a str),
     /// 带小数点或指数的数字原文。
@@ -117,7 +139,7 @@ fn token<E: Error>(raw: &RawValue) -> Result<Token<'_>, E> {
     Ok(match text.as_bytes().first() {
         Some(b'n') => Token::Null,
         Some(b't' | b'f') => Token::Bool,
-        Some(b'"') => Token::String(serde_json::from_str(text).map_err(E::custom)?),
+        Some(b'"') => Token::String(Cow::Owned(serde_json::from_str(text).map_err(E::custom)?)),
         Some(b'[') => Token::Array,
         Some(b'{') => Token::Object,
         _ if text.contains(['.', 'e', 'E']) => Token::Float(text),
@@ -126,25 +148,26 @@ fn token<E: Error>(raw: &RawValue) -> Result<Token<'_>, E> {
 }
 
 /// `Integer`：整数字面量照收（越界为系统异常）；小数按 `ACCEPT_FLOAT_AS_INT` 向零截断（`1800.5` 得 1800，超出
-/// `int` 范围为系统异常）；字符串去首尾空白后为空或为 `null` 得 null，否则按 `Long.parseLong` 解析（允许
-/// `+`、Unicode 十进制数字）后再看 `int` 范围，不是整数（`"1800.0"`、`"1e3"`）或越界为
+/// `int` 范围为系统异常）；字符串去首尾空白后为空或为 `null` 得 null，长度超过 1000 为系统异常，否则按
+/// `Long.parseLong` 解析（允许 `+`、Unicode 十进制数字）后再看 `int` 范围，不是整数（`"1800.0"`、`"1e3"`）或越界为
 /// `InvalidFormatException`；布尔、数组、对象为 `MismatchedInputException`。
 pub fn integer<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i32>, D::Error> {
-    whole_number(&Box::<RawValue>::deserialize(deserializer)?)
+    whole_number(token(&Box::<RawValue>::deserialize(deserializer)?)?)
 }
 
 /// `Long`：规则同 [`integer`]，范围为 `long`。整数字面量小于 `long` 最小值时越界，同值的浮点写法
 /// （`-9223372036854775809.0`）按浮点舍入后可以接受。
 pub fn long<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
-    whole_number(&Box::<RawValue>::deserialize(deserializer)?)
+    whole_number(token(&Box::<RawValue>::deserialize(deserializer)?)?)
 }
 
-fn whole_number<T, E>(raw: &RawValue) -> Result<Option<T>, E>
+/// [`integer`]、[`long`] 共用的转换，通用绑定的整数字段也用它；null 与按 null 处理的文本得 `None`。
+pub(super) fn whole_number<T, E>(token: Token<'_>) -> Result<Option<T>, E>
 where
     T: TryFrom<i64> + Bounded,
     E: Error,
 {
-    match token(raw)? {
+    match token {
         Token::Null => Ok(None),
         Token::Integer(text) => text
             .parse::<i64>()
@@ -164,11 +187,12 @@ where
                 .map_err(|_| input_coercion())
         }
         Token::String(text) => {
-            let text = java_trim(&text);
             // `_checkTextualNull`：去空白后正好是 `null` 时得 null
-            if text.is_empty() || text == "null" {
+            if is_null_text(&text) {
                 return Ok(None);
             }
+            let text = java_trim(&text);
+            check_number_length(text)?;
             java_parse_long(text)
                 .and_then(|value| T::try_from(value).ok())
                 .map(Some)
@@ -179,7 +203,7 @@ where
 }
 
 /// 绑定目标的浮点范围（Java `MIN_INT_D`/`MAX_INT_D`、`MIN_LONG_D`/`MAX_LONG_D`）。
-trait Bounded {
+pub(super) trait Bounded {
     const MIN: f64;
     const MAX: f64;
 }
@@ -210,7 +234,7 @@ pub fn string_list<'de, D: Deserializer<'de>>(
             .enumerate()
             .map(|(index, item)| match token(item)? {
                 Token::Null => Ok(None),
-                Token::String(text) => Ok(Some(text)),
+                Token::String(text) => Ok(Some(text.into_owned())),
                 Token::Integer(text) | Token::Float(text) => Ok(Some(text.to_owned())),
                 Token::Bool => Ok(Some(item.get().trim().to_owned())),
                 Token::Array | Token::Object => Err(mismatched_input(&format!("[{index}]"))),
@@ -222,188 +246,6 @@ pub fn string_list<'de, D: Deserializer<'de>>(
     }
 }
 
-/// JSON 文档里一个值的位置。
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Segment {
-    Key(String),
-    Index(usize),
-}
-
-/// 记下文档里每个数字的原文，键为它的位置；同一对象里重复的键以最后一次为准（同 `Value`）。
-/// 只处理已由 `serde_json` 解析通过的文本，遇到意外内容时返回已记下的部分。
-pub(super) fn number_literals(text: &str) -> HashMap<Vec<Segment>, &str> {
-    let mut literals = HashMap::new();
-    let mut scanner = Scanner { text, pos: 0 };
-    scanner.value(&mut Vec::new(), &mut literals);
-    literals
-}
-
-struct Scanner<'a> {
-    text: &'a str,
-    pos: usize,
-}
-
-impl<'a> Scanner<'a> {
-    fn peek(&self) -> Option<u8> {
-        self.text.as_bytes().get(self.pos).copied()
-    }
-
-    fn skip_whitespace(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.pos += 1;
-        }
-    }
-
-    /// 读一个字符串，返回含引号的原文。
-    fn string(&mut self) -> Option<&'a str> {
-        let start = self.pos;
-        self.pos += 1;
-        loop {
-            match self.peek()? {
-                b'\\' => self.pos += 2,
-                b'"' => {
-                    self.pos += 1;
-                    return self.text.get(start..self.pos);
-                }
-                _ => self.pos += 1,
-            }
-        }
-    }
-
-    /// 读一组用 `,` 分隔、以 `close` 结束的成员，`member` 读一个成员（含其前导空白）。
-    fn members(
-        &mut self,
-        close: u8,
-        mut member: impl FnMut(&mut Self, usize) -> Option<()>,
-    ) -> Option<()> {
-        self.pos += 1;
-        self.skip_whitespace();
-        if self.peek()? == close {
-            self.pos += 1;
-            return Some(());
-        }
-        for index in 0.. {
-            member(self, index)?;
-            self.skip_whitespace();
-            match self.peek()? {
-                b',' => self.pos += 1,
-                byte if byte == close => {
-                    self.pos += 1;
-                    return Some(());
-                }
-                _ => return None,
-            }
-        }
-        None
-    }
-
-    fn value(
-        &mut self,
-        path: &mut Vec<Segment>,
-        literals: &mut HashMap<Vec<Segment>, &'a str>,
-    ) -> Option<()> {
-        self.skip_whitespace();
-        match self.peek()? {
-            b'{' => {
-                let mut seen = HashSet::new();
-                self.members(b'}', |scanner, _| {
-                    scanner.skip_whitespace();
-                    let key: String = serde_json::from_str(scanner.string()?).ok()?;
-                    scanner.skip_whitespace();
-                    scanner.pos += 1; // `:`
-                    if !seen.insert(key.clone()) {
-                        // 重复的键：先丢掉前一次留下的数字
-                        path.push(Segment::Key(key.clone()));
-                        literals.retain(|position, _| !position.starts_with(path));
-                        path.pop();
-                    }
-                    path.push(Segment::Key(key));
-                    let result = scanner.value(path, literals);
-                    path.pop();
-                    result
-                })
-            }
-            b'[' => self.members(b']', |scanner, index| {
-                path.push(Segment::Index(index));
-                let result = scanner.value(path, literals);
-                path.pop();
-                result
-            }),
-            b'"' => self.string().map(|_| ()),
-            b'-' | b'0'..=b'9' => {
-                let start = self.pos;
-                while matches!(
-                    self.peek(),
-                    Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
-                ) {
-                    self.pos += 1;
-                }
-                literals.insert(path.clone(), self.text.get(start..self.pos)?);
-                Some(())
-            }
-            _ => {
-                // true、false、null
-                while matches!(self.peek(), Some(b'a'..=b'z')) {
-                    self.pos += 1;
-                }
-                Some(())
-            }
-        }
-    }
-}
-
-/// 把（通用回退修正过的）文档写回 JSON 文本，数字在 `literals` 里有同值原文时写原文，保留词法类型。
-pub(super) fn render(value: &Value, literals: &HashMap<Vec<Segment>, &str>) -> String {
-    let mut out = String::new();
-    write_value(value, &mut Vec::new(), literals, &mut out);
-    out
-}
-
-fn write_value(
-    value: &Value,
-    path: &mut Vec<Segment>,
-    literals: &HashMap<Vec<Segment>, &str>,
-    out: &mut String,
-) {
-    match value {
-        Value::Number(number) => match literals.get(path.as_slice()) {
-            Some(&literal)
-                if serde_json::from_str::<Number>(literal).ok().as_ref() == Some(number) =>
-            {
-                out.push_str(literal);
-            }
-            _ => out.push_str(&number.to_string()),
-        },
-        Value::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                path.push(Segment::Index(index));
-                write_value(item, path, literals, out);
-                path.pop();
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            out.push('{');
-            for (index, (key, item)) in map.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                out.push_str(&Value::String(key.clone()).to_string());
-                out.push(':');
-                path.push(Segment::Key(key.clone()));
-                write_value(item, path, literals, out);
-                path.pop();
-            }
-            out.push('}');
-        }
-        other => out.push_str(&other.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
@@ -412,7 +254,7 @@ mod tests {
     use crate::web::parse_json_body;
 
     /// 字段类型对照 Java `OAuth2ClientSaveReqVO`；期望值来自 Jackson 2.21.4 的实测（JDK 17、默认 `ObjectMapper`
-    /// 关闭 `FAIL_ON_UNKNOWN_PROPERTIES`）。`name` 是普通字段，用来触发通用回退。
+    /// 关闭 `FAIL_ON_UNKNOWN_PROPERTIES`）。`name` 是普通字段，走通用绑定。
     #[derive(Debug, Deserialize, PartialEq)]
     #[serde(rename_all = "camelCase")]
     struct Form {
@@ -593,11 +435,11 @@ mod tests {
         }
     }
 
-    /// 通用回退（普通字段需要修正）与重复的键：修正后的文档按原始数字写回再解析，词法类型不丢。
+    /// 普通字段需要转换时与重复的键：逐值字段拿到的仍是请求体原文，词法类型不丢。
     #[test]
-    fn fallback_keeps_number_literals() {
+    fn generic_fields_keep_number_literals() {
         let form = |body: &str| parse(body).map(|form| (form.id, form.name, form.uris));
-        // `name` 收到数字要按 Jackson 转成文本，先走通用回退
+        // `name` 收到数字要按 Jackson 转成文本
         assert_eq!(
             form(r#"{"name":12,"id":-9223372036854775809}"#),
             Err("500".to_owned())
@@ -686,25 +528,26 @@ mod tests {
         }
     }
 
+    /// 字符串转数字先查长度（Jackson `validateIntegerLength`，r7/probe7.out 的 len-long-string-*）：去首尾空白后
+    /// 超过 1000 个字符为系统异常，正好 1000 个按普通字符串转换。
     #[test]
-    fn number_literals_follow_document() {
-        let literals = super::number_literals(
-            r#" {"a":[1, {"b":-0.50}],"c":"9","a\u0041":2e3,"d":{"e":1},"d":{"f":7}} "#,
-        );
-        let key = |name: &str| super::Segment::Key(name.to_owned());
-        let mut found: Vec<_> = literals
-            .iter()
-            .map(|(path, literal)| (path.clone(), *literal))
-            .collect();
-        found.sort_by_key(|(_, literal)| *literal);
+    fn string_number_length_follows_jackson() {
+        let digits = |count: usize| "1".repeat(count);
+        let id = |input: String| parse(&format!(r#"{{"id":"{input}"}}"#)).map(|form| form.id);
         assert_eq!(
-            found,
-            vec![
-                (vec![key("a"), super::Segment::Index(1), key("b")], "-0.50"),
-                (vec![key("a"), super::Segment::Index(0)], "1"),
-                (vec![key("aA")], "2e3"),
-                (vec![key("d"), key("f")], "7"),
-            ]
+            id(digits(1000)),
+            Err(format!("400 请求参数类型错误:{}", digits(1000)))
+        );
+        assert_eq!(id(digits(1001)), Err("500".to_owned()));
+        assert_eq!(
+            id(format!(" {} ", digits(1000))),
+            Err(format!("400 请求参数类型错误:{}", digits(1000)))
+        );
+        // 符号也计入长度；不是数字的长串同样先报长度
+        assert_eq!(id(format!("-{}", digits(1000))), Err("500".to_owned()));
+        assert_eq!(
+            seconds(&format!(r#"{{"seconds":"{}"}}"#, "a".repeat(1001))),
+            Err("500".to_owned())
         );
     }
 }

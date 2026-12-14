@@ -37,6 +37,14 @@ def delete_form(path, headers, form):
         return json.loads(response.read().decode("utf-8"))
 
 
+def json_with_literal(body, marker, literal):
+    """把 body 序列化后，用原文 literal 替换值为 marker 的字符串（含引号），返回 bytes。"""
+    text = json.dumps(body)
+    quoted = json.dumps(marker)
+    assert text.count(quoted) == 1, text
+    return text.replace(quoted, literal).encode("utf-8")
+
+
 def access_log_params(marker, at_least):
     """访问日志异步写入：等到请求参数含 marker 的记录不少于 at_least 条。"""
     rows = []
@@ -134,17 +142,56 @@ class OAuth2AdminTest(unittest.TestCase):
             self.assertEqual((result["code"], result["msg"]), (500, "系统异常"))
             status = "1"
         self.assertEqual(run_sql(f"SELECT status FROM system_oauth2_client WHERE id = {created};"), [[status]])
-        # 编号小于 Long 下限：整数字面量越界报错；同值的浮点字面量舍入成 Long.MIN_VALUE，按不存在处理
-        for value, expected in [(-9223372036854775809, (500, "系统异常")),
-                                (-9223372036854775809.0, (1_002_020_000, "OAuth2 客户端不存在"))]:
+        # 编号小于 Long 下限：整数字面量越界报错；同值的浮点字面量舍入成 Long.MIN_VALUE，按不存在处理。
+        # 请求体按原文发送（json.dumps 会把浮点写成 -9.223372036854776e+18）
+        for literal, expected in [("-9223372036854775809", (500, "系统异常")),
+                                  ("-9223372036854775809.0", (1_002_020_000, "OAuth2 客户端不存在")),
+                                  ("-92233720368547758090e-1", (1_002_020_000, "OAuth2 客户端不存在"))]:
             result = request("PUT", "/admin-api/system/oauth2-client/update", headers=self.headers,
-                             body=dict(body, id=value))
-            self.assertEqual((result["code"], result["msg"]), expected, value)
+                             body=json_with_literal(dict(body, id="@id"), "@id", literal))
+            self.assertEqual((result["code"], result["msg"]), expected, literal)
         ok(request("PUT", "/admin-api/system/oauth2-client/update", headers=self.headers,
                    body=dict(body, id=str(created), accessTokenValiditySeconds="１８００",
                              refreshTokenValiditySeconds=" ٦٠٠ ", status=0)))
         self.assertEqual(run_sql(f"SELECT access_token_validity_seconds, refresh_token_validity_seconds "
                                  f"FROM system_oauth2_client WHERE id = {created};"), [["1800", "600"]])
+        run_sql(f"DELETE FROM system_oauth2_client WHERE id = {created};")
+
+    def test_client_json_duplicate_keys_and_order(self):
+        """请求体原文：重复的键逐次绑定、错误按出现先后、数字原文与长度上限、根值后的内容不读
+        （Jackson 2.21.4 实测，rust/framework/src/web/fixtures/jackson-binding.java.out）。"""
+        client_id = "e2e-o2d-" + self.suffix
+        head = (f'{{"clientId":{json.dumps(client_id)},"secret":"e2e-secret","logo":"https://example.com/a.png",'
+                f'"redirectUris":["https://example.com/cb"],"authorizedGrantTypes":["password"],'
+                f'"refreshTokenValiditySeconds":43200')
+        rows = f"SELECT COUNT(*) FROM system_oauth2_client WHERE client_id = {sql_string(client_id)};"
+        digits = "1" * 1001
+        for tail, expected in [
+            # 先出现的那次绑定失败，最后一次能绑定也报错；最后一次失败同样报错
+            ('"name":"n","status":"x","accessTokenValiditySeconds":1800,"status":0}', (400, "请求参数类型错误:x")),
+            ('"name":"n","status":0,"accessTokenValiditySeconds":1800,"status":"y"}', (400, "请求参数类型错误:y")),
+            # 普通字段（name）需要转换时也一样
+            ('"name":12,"accessTokenValiditySeconds":"z","accessTokenValiditySeconds":1800,"status":0}',
+             (400, "请求参数类型错误:z")),
+            # 多个错误报请求体里先出现的
+            ('"name":"n","status":"b","accessTokenValiditySeconds":"a"}', (400, "请求参数类型错误:b")),
+            ('"name":"n","accessTokenValiditySeconds":"a","status":"b"}', (400, "请求参数类型错误:a")),
+            # 数字长度超过 1000（未知字段同样）报系统异常；先出现的绑定错误优先
+            (f'"name":"n","status":0,"accessTokenValiditySeconds":1800,"other":{digits}}}', (500, "系统异常")),
+            (f'"name":"n","status":"c","other":{digits},"accessTokenValiditySeconds":1800}}',
+             (400, "请求参数类型错误:c")),
+        ]:
+            result = request("POST", "/admin-api/system/oauth2-client/create", headers=self.headers,
+                             body=(head + "," + tail).encode("utf-8"))
+            self.assertEqual((result["code"], result["msg"]), expected, tail[:80])
+            self.assertEqual(run_sql(rows), [["0"]], tail[:80])
+        # 数字转成字符串字段时取原文；根值之后的内容不读
+        created = int(ok(request(
+            "POST", "/admin-api/system/oauth2-client/create", headers=self.headers,
+            body=(head + ',"name":-9223372036854775809.50,"status":"1","status":0,"accessTokenValiditySeconds":1800}'
+                  ' 这之后不读 {').encode("utf-8"))))
+        self.assertEqual(run_sql(f"SELECT name, status FROM system_oauth2_client WHERE id = {created};"),
+                         [["-9223372036854775809.50", "0"]])
         run_sql(f"DELETE FROM system_oauth2_client WHERE id = {created};")
 
     def test_token_page_and_force_logout(self):

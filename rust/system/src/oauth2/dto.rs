@@ -12,7 +12,7 @@ use crate::entity::{oauth2_access_token, oauth2_client};
 /// Java `OAuth2ClientSaveReqVO`。含密钥，不派生 `Debug`。列表的 null 成员原样保留（JacksonTypeHandler 照写 `null`）。
 ///
 /// 数值与列表字段按 Jackson 2.21.4 逐值绑定（`web::jackson`）：数值收小数时截断、越界为系统异常，列表收空白串时报
-/// `请求参数类型错误:`，与 Java 实测一致；字符串字段仍走通用回退。
+/// `请求参数类型错误:`，与 Java 实测一致；其余字段走通用绑定（`web::parse_json_body`）。
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct OAuth2ClientSaveReqVo {
