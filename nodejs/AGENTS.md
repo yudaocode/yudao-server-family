@@ -170,6 +170,7 @@ nodejs/
 - 真库集成测试放在 `nodejs/` 里，连接专用的 MySQL 和 Redis，用单独的脚本运行。默认测试命令不跑它们，这时不报告它们通过。数据库不用内存替身，不指向开发库或生产库。Testcontainers 是备选。
 - 覆盖要求同 Go 第 10 节：带租户的表至少一个两租户用例；数据范围覆盖五种取值；handler 测试断言 HTTP 状态、`code` 和 `msg`，至少包含一个单字段校验失败和一个无权限；事务测试覆盖提交后才派发、回滚时没有成功日志和推送。
 - PostgreSQL 用例用单独的开关运行，汇报写明是否实跑。没有实跑记录不声明支持。
+- PostgreSQL 现状的实跑记录（2026-12-14，与 @0d0194a 源码相同的构建，专用 PostgreSQL 17.12 容器导入原样 `sql/postgresql/ruoyi-vue-pro.sql`、开 `log_connections`）：主库 `YUDAO_DATABASE_URL` 写成 `postgres://` 或 `postgresql://` 时启动报「暂不支持的数据库协议」、退出码 1，拒绝在建连之前，指向这台库时库端没有记录连接；数据源连接校验对这台库的 `jdbc:postgresql://` 地址返回 false，`openJdbc` 报「只支持 jdbc:mysql://」，库端同样没有连接；地址识别为 `POSTGRE_SQL`。代码生成的 PostgreSQL 菜单 SQL（与 Java `sql.vm` 逐字相同）在原样库上执行报 `system_menu.id` 非空约束：PG 脚本的 `id` 没有默认值，Java 运行时靠 MyBatis-Plus `@KeySequence` 取序列，这段手工执行的 SQL 与生成方无关；把 `id` 默认值设为 `nextval('system_menu_seq')` 后执行成功，5 个按钮的 `parent_id` 等于菜单编号（`lastval()`）。结论：支持范围只有 MySQL，PostgreSQL 主库与 PostgreSQL 数据源（连接校验、表结构导入）都不支持，首版不扩大。
 - E2E 按根规范第 6 节：共用的 HTTP 黑盒用例、断言和夹具在仓库根 `e2e/`（目前只有 `e2e/rust/`，共用部分尚未抽出），`e2e/nodejs/` 只放构建、白名单环境启动、就绪检查和 Node.js 专属的用例或夹具，有需要时才建。每轮独立起库。服务要能监听 `127.0.0.1` 的随机端口，并在日志里输出实际地址。
 - 汇报按四层分开写：单测、真库集成、HTTP E2E、Vue3 浏览器，每层写明实际连接的数据库和配置。
 
@@ -315,7 +316,7 @@ OAuth2 管理（P2，`system/oauth2`）：
 
 数据源配置（P2，`infra/db`）：
 
-- 连接校验只认 `jdbc:mysql://`（mysql2），`jdbc:postgresql://` 能解析但按连不上处理（Node 没有 PostgreSQL 驱动，Go 用 pgx 实连）；其它写法同 Go：Connector/J 的 `address=(…)`、带 `用户@` 的主机不支持，多个主机依次尝试。Java 交给 DriverManager，凡是装了驱动的地址都会尝试。
+- 连接校验只认 `jdbc:mysql://`（mysql2），`jdbc:postgresql://` 能解析但按连不上处理（Node 没有 PostgreSQL 驱动，Go 用 pgx 实连；对真实 PostgreSQL 17 的实跑见第 10 节）；其它写法同 Go：Connector/J 的 `address=(…)`、带 `用户@` 的主机不支持，多个主机依次尝试。Java 交给 DriverManager，凡是装了驱动的地址都会尝试。
 - 连接超时 5 秒（同 Go），Connector/J 默认不限时。TLS 按 `sslMode`（或旧的 `useSSL`）：PREFERRED 先试 TLS（不校验证书），服务端不支持 TLS 时改用明文；REQUIRED 不校验证书；VERIFY_CA 与 VERIFY_IDENTITY 都校验证书链与主机名（比 VERIFY_CA 严格，同 Go）。其余 Connector/J 参数不转换；明文连接上的 caching_sha2_password 由 mysql2 自动取服务端公钥，不看 `allowPublicKeyRetrieval`（同 Go）。
 - 编号 0 的主库展示为本服务 `YUDAO_DATABASE_URL` 转成的 `jdbc:mysql://主机:端口/库名`，只保留 ssl-mode、charset、timezone 等白名单参数，不含密码（同 Go）；Java 展示 Spring 配置里的原始 JDBC 地址。
 - 加密密钥长度在启动时检查（同 Go），Java 在第一次读写加密字段时报错。
