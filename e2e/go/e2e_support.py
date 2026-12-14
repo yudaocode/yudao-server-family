@@ -382,35 +382,69 @@ class RowLock:
             pass
 
     def release(self):
-        """KILL 该会话（可重复调用），等它结束。"""
+        """KILL 该会话（可重复调用），等它结束。会话已自行结束（持锁 50 秒到期）时 MySQL 的 KILL 报连接不存在，照样
+        等线程结束；线程仍在时才抛出 KILL 的错误。"""
         if not self.released:
             self.released = True
-            run_sql(f"KILL {self.connection};")
+            try:
+                run_sql(f"KILL {self.connection};")
+            except RuntimeError:
+                self.thread.join(timeout=60)
+                if self.thread.is_alive():
+                    raise
         self.thread.join(timeout=60)
 
 
-def wait_blocked_update(table, timeout=30, statement="UPDATE"):
+def _mysql_root(sql):
+    """在本轮专用 MySQL 容器里以 root 执行只读诊断查询（performance_schema 的锁等待表需要全局权限，用例账号只有
+    本库权限）；root 口令只在容器内的环境变量里展开。"""
+    output = _docker("exec", "-i", env("E2E_DB_CONTAINER"), "sh", "-c",
+                     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --protocol=TCP -h127.0.0.1 -uroot -N -B',
+                     input_bytes=sql.encode("utf-8"))
+    return [line.split("\t") for line in output.splitlines()]
+
+
+def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None):
     """等到另一个会话的语句阻塞在该表（另一个会话持有行锁、间隙锁、表锁）。
 
     statement 为语句开头：UPDATE、INSERT INTO（GORM 写法，表名带引号）、DELETE FROM（表名带不带引号都认）；为 SELECT
     时认对该表加锁的查询（SELECT … FROM 表 … FOR SHARE / FOR UPDATE）。PostgreSQL 只认正在等锁（wait_event_type 为
     Lock）的会话；MySQL 的 PROCESSLIST 没有等锁标志，按语句仍在执行判断，调用方要保证此时确有会话持有冲突的锁。
+
+    holder 为持锁会话的连接编号（MySQL 的 CONNECTION_ID、PostgreSQL 的 pid）时只认被它挡住的语句：PostgreSQL 要求
+    pg_blocking_pids 含 holder；MySQL 按 performance_schema.data_lock_waits 要求该语句在等 holder 持有的 InnoDB
+    该表的锁（行锁、间隙锁；LOCK TABLES 的表锁不在其中）。同表别的会话挡住的语句、执行中尚未等锁的语句都不算。
     """
     q = '"' if is_postgres() else "`"
     if statement == "SELECT":
         patterns = [f"SELECT %FROM {q}{table}{q}%FOR %"]
     else:
         patterns = [f"{statement} {q}{table}{q}%", f"{statement} {table} %"]
-    like = " OR ".join(f"{'query' if is_postgres() else 'INFO'} LIKE '{pattern}'" for pattern in patterns)
+    column = "query" if is_postgres() else ("r.PROCESSLIST_INFO" if holder is not None else "INFO")
+    like = " OR ".join(f"{column} LIKE '{pattern}'" for pattern in patterns)
+
+    def query(sql):
+        return run_sql(sql, rewrite=False)
+
     if is_postgres():
+        blocked_by = f"AND {int(holder)} = ANY(pg_blocking_pids(pid)) " if holder is not None else ""
         sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
-               f"AND wait_event_type = 'Lock' AND ({like});")
+               f"AND wait_event_type = 'Lock' {blocked_by}AND ({like});")
+    elif holder is not None:
+        sql = ("SELECT COUNT(*) FROM performance_schema.data_lock_waits w "
+               "JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID "
+               "JOIN performance_schema.threads r ON r.THREAD_ID = w.REQUESTING_THREAD_ID "
+               "JOIN performance_schema.threads b ON b.THREAD_ID = w.BLOCKING_THREAD_ID "
+               f"WHERE b.PROCESSLIST_ID = {int(holder)} AND l.OBJECT_SCHEMA = '{env('E2E_DB_NAME')}' "
+               f"AND l.OBJECT_NAME = '{table}' AND ({like});")
+        query = _mysql_root
     else:
         sql = f"SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND ({like});"
     deadline = time.monotonic() + timeout
-    while int(run_sql(sql, rewrite=False)[-1][0]) == 0:
+    while int(query(sql)[-1][0]) == 0:
         if time.monotonic() > deadline:
-            raise AssertionError(f"没有观察到阻塞在 {table} 的 {statement}")
+            raise AssertionError(f"没有观察到阻塞在 {table} 的 {statement}"
+                                 + (f"（被连接 {holder} 挡住）" if holder is not None else ""))
         time.sleep(0.05)
 
 

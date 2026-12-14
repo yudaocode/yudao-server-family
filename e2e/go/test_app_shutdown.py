@@ -16,6 +16,9 @@ go/AGENTS.md 第 9 节）；Boot 默认优雅停机，进行中的请求照常�
 - 边界之后观察 3 秒：在途执行仍未结束（处理器一直被占），此时还在到点的触发必然各留一行跳过，而这里至多 1 行
   （停止前已通过检查、停止后才输出的那次）——新触发不再开始。
 - 放锁后：恰好多出 1 次执行完成，即那次在途的旧执行收尾；处理器空出之后也没有再开始执行。
+- 基线（发信号前）按执行日志计：已结束的条数之外至多一条未结束（在途的那次）。单连接池时在途执行停在哪一步取决于
+  请求何时占住连接，可能已输出清理日志、只差写执行结果，所以不按清理日志计数；它在基线之后才输出的清理日志
+  必须出现在 STANDBY 与「处理器已全部结束」之间。
 """
 
 import os
@@ -34,7 +37,8 @@ from test_system_admin import ok, root_token, tag
 STANDBY = "定时任务已停止接受触发"
 DRAINED = "HTTP 请求已排空"
 JOBS_STOPPED = "定时任务的处理器已全部结束"
-TOKEN_CLEANED = "定时执行清理刷新令牌数量"  # tokenCleanJob 每次执行输出一行
+# tokenCleanJob 每次执行先删刷新令牌、输出第一行，再删访问令牌、输出第二行，最后由调度器写执行结果
+CLEANED = ("定时执行清理刷新令牌数量", "定时执行清理访问令牌数量")
 DRAIN_TIMEOUT = 10  # app.Run 的 HTTP 排空时限（秒）
 WAIT_CONNECTION = 10  # 调度器写执行日志的时限（job.logWriteTimeout）：单连接池时在途执行等连接的上限
 
@@ -92,6 +96,19 @@ class ShutdownOrderTest(unittest.TestCase):
             time.sleep(0.05)
 
     def test_sigterm_stops_scheduling_before_http_drain(self):
+        self.shutdown_with_job_in_flight("system_oauth2_refresh_token")
+
+    def test_old_cleanup_logged_before_signal(self):
+        """在途执行已输出刷新令牌的清理日志、卡在删除访问令牌（单连接池时请求晚于这行日志占住连接的同一相位，那里
+        相位不可控，这里用表锁固定）：基线时刷新令牌清理日志已含在途执行，仍判定旧执行恰好收尾一次。"""
+        if server_env().get("YUDAO_DATABASE_MAX_OPEN_CONNS") == "1":
+            self.skipTest("单连接池时在途执行等请求放出连接，不能再用表锁固定它停在哪一步")
+        completed, before = self.shutdown_with_job_in_flight("system_oauth2_access_token")
+        self.assertEqual(before, {CLEANED[0]: completed + 1, CLEANED[1]: completed}, "在途执行应已输出刷新令牌清理日志")
+
+    def shutdown_with_job_in_flight(self, token_table):
+        """多连接池时锁住 token_table 让 tokenCleanJob 停在删除该表这一步；返回基线时已结束的执行数与两种清理日志
+        的行数。"""
         log_path = os.path.join(env("E2E_RUN_DIR"), f"shutdown-{tag()}.log")
         run_sql("UPDATE infra_job SET deleted = 1 WHERE handler_name = 'tokenCleanJob';")
         ticking = insert_job("tokenCleanJob", 1, "* * * * * ?")  # 只有临时实例在启动时调度它
@@ -118,17 +135,24 @@ class ShutdownOrderTest(unittest.TestCase):
         wait_blocked_update("infra_job")
         locks = [lock]
         if not single_connection:
-            # 连接池还有空闲连接：请求占住一个连接之后再锁刷新令牌表，挡住 tokenCleanJob 的删除，让执行停在途中。
+            # 连接池还有空闲连接：请求占住一个连接之后再锁令牌表，挡住 tokenCleanJob 的删除，让执行停在途中。
             # 单连接池不加（执行等请求放出连接已停在途中；先锁表时执行会先拿到唯一的连接卡在这里，请求反而等不到连接）
-            table_lock = ("LOCK TABLE system_oauth2_refresh_token IN SHARE MODE" if is_postgres()
-                          else "LOCK TABLES system_oauth2_refresh_token READ")
+            table_lock = (f"LOCK TABLE {token_table} IN SHARE MODE" if is_postgres()
+                          else f"LOCK TABLES {token_table} READ")
             tokens = RowLock(None, None, table_lock)
             self.addCleanup(tokens.release)
             locks.append(tokens)
         # 在途执行：此后出现的跳过说明处理器被一次未结束的执行占着
         mark = len(self.read(log_path))
         text = self.wait_text(log_path, lambda t: skip_line.search(t, mark), 5, "没有观察到停在途中的执行")
-        before = text.count(TOKEN_CLEANED)
+        # 基线按执行日志而不是清理日志：单连接池时请求可能在在途执行输出清理日志之后、写完执行结果之前占住连接，
+        # 这时它的清理日志已在基线里。在途执行拿不到连接（或卡在锁住的表上），此刻的执行日志与清理日志都不会再变
+        baseline = job_logs(ticking)
+        completed = sum(log["ended"] for log in baseline)
+        self.assertLessEqual(len(baseline) - completed, 1, f"未结束的执行日志至多 1 条（在途的那次）：{baseline}")
+        before = {marker: text.count(marker) for marker in CLEANED}
+        for marker, count in before.items():
+            self.assertIn(count - completed, (0, 1), f"{marker}：在途执行至多已输出一行（{count}，已结束 {completed}）")
 
         process.send_signal(signal.SIGTERM)
         text = self.wait_text(log_path, lambda t: STANDBY in t, 5, "收到 SIGTERM 后没有进入 STANDBY")
@@ -139,7 +163,8 @@ class ShutdownOrderTest(unittest.TestCase):
         text = self.read(log_path)
         boundary = text.find(STANDBY)
         self.assertNotIn(DRAINED, text)
-        self.assertEqual(text.count(TOKEN_CLEANED), before, "观察窗口内在途执行应仍未结束（处理器一直被占）")
+        self.assertEqual({marker: text.count(marker) for marker in CLEANED}, before,
+                         "观察窗口内在途执行应仍未结束（处理器一直被占）")
         skipped = skip_line.findall(text, boundary)
         self.assertLessEqual(len(skipped), 1, "STANDBY 之后不应再有触发：处理器被占时每次到点都会留下一行跳过")
         # 所有锁用一条批量 KILL 放开
@@ -161,18 +186,23 @@ class ShutdownOrderTest(unittest.TestCase):
         self.assertEqual(run_sql(f"SELECT status FROM infra_job WHERE id = {blocked};")[-1], ["1"],
                          "排空期间完成的请求写库已提交")
         text = self.read(log_path)
-        boundary = text.find(STANDBY)
-        # 旧执行收尾：恰好多 1 次完成，输出在 STANDBY 之后；之后（处理器已空出）没有再开始执行
-        self.assertEqual(text.count(TOKEN_CLEANED), before + 1, "在途的旧执行应收尾，且只有它")
-        self.assertGreater(text.rfind(TOKEN_CLEANED), boundary)
+        positions = [text.find(marker) for marker in ("收到停止信号", STANDBY, DRAINED, JOBS_STOPPED)]
+        self.assertTrue(all(p >= 0 for p in positions) and positions == sorted(positions), (positions, text[-2000:]))
+        boundary, stopped = positions[1], positions[3]
+        # 旧执行收尾：基线时已结束的执行之外恰好多 1 次完成（在途的那次，基线时未结束的日志就是它），之后（处理器
+        # 已空出）没有再开始执行；每次执行各输出一行刷新令牌、访问令牌清理日志
         self.assertLessEqual(len(skip_line.findall(text, boundary)), 1, "STANDBY 之后不应再有触发")
         logs = job_logs(ticking)
         self.assertTrue(all(log["ended"] for log in logs), logs)
-        self.assertEqual(len(logs), before + 1, "执行日志与处理器的执行次数一致")
+        self.assertEqual(len(logs), completed + 1, f"在途的旧执行应收尾，且只有它：基线 {baseline}，结束后 {logs}")
+        self.assertEqual([log["id"] for log in logs[:len(baseline)]], [log["id"] for log in baseline])
         self.assertEqual(logs[-1]["status"], 1, logs[-1])  # 收尾的那次执行成功
+        for marker, count in before.items():
+            self.assertEqual(text.count(marker), len(logs), f"{marker}：每次执行各一行")
+            # 在途执行基线之后才输出的清理日志在 STANDBY 与「处理器已全部结束」之间（基线时已输出的不再出现）
+            self.assertEqual(text.count(marker, boundary, stopped), len(logs) - count, marker)
         self.assertEqual(job_logs(blocked), [], "停止接受触发后改为开启的任务不调度")
-        positions = [text.find(marker) for marker in ("收到停止信号", STANDBY, DRAINED, JOBS_STOPPED)]
-        self.assertTrue(all(p >= 0 for p in positions) and positions == sorted(positions), (positions, text[-2000:]))
+        return completed, before
 
 
 if __name__ == "__main__":

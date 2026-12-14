@@ -436,7 +436,8 @@ class GatedSession(HeldSession):
       GET_LOCK 等它（PostgreSQL 为事务级 advisory 锁，lock_timeout 60 秒），open 即 KILL 闸门会话。没有 open 时至多
       等 50 秒，之后照常执行 after 并提交（用例此时已失败）。
     - wait_at_gate：按本次随机的锁名只认这个会话，看到它在等闸门（MySQL 的 State 为 User lock，PostgreSQL 在等
-      advisory 锁）说明 before 都已成功；它在此之前结束（before 出错）时抛出该异常。
+      advisory 锁）说明 before 都已成功，并记下它的连接编号 connection（持锁方，供 wait_blocked_update 的 holder
+      关联等待者）；它在此之前结束（before 出错）时抛出该异常。sleeping 为假即闸门已放开（open 或 50 秒到期）。
     - join 同 HeldSession，后台异常在主线程抛出；close 供 addCleanup 兜底：放行并等事务结束，不留会话。
     """
 
@@ -444,24 +445,33 @@ class GatedSession(HeldSession):
         self.gate = RowLock(None, None, lock_sql="SELECT 1")
         self.statement = f"DO GET_LOCK('{self.gate.name}', 60)"
         self.sql = f"BEGIN; {before}; {self.statement}; " + (f"{after}; " if after else "") + "COMMIT;"
-        self.rows, self.error = None, None
+        self.rows, self.error, self.connection = None, None, None
         self.thread = threading.Thread(target=self._run)
         self.thread.start()
 
-    def sleeping(self):
-        """事务此刻是否在等闸门。"""
+    def waiters(self):
+        """此刻在等闸门的会话的连接编号。"""
         if is_postgres():
-            probe = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
+            probe = ("SELECT pid FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
                      "AND wait_event_type = 'Lock' AND wait_event = 'advisory' "
                      f"AND query LIKE '%pg_advisory_xact_lock(0, {lock_key(self.gate.name)})%';")
         else:
-            probe = ("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
+            probe = ("SELECT ID FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
                      f"AND STATE = 'User lock' AND INFO LIKE '%GET_LOCK(%{self.gate.name}%';")
-        return run_sql(probe, rewrite=False)[-1][0] != "0"
+        return [int(row[0]) for row in run_sql(probe, rewrite=False) if row and row[0]]
+
+    def sleeping(self):
+        """事务此刻是否在等闸门（wait_at_gate 之后要求仍是记下的那个连接）。"""
+        waiters = self.waiters()
+        return self.connection in waiters if self.connection is not None else bool(waiters)
 
     def wait_at_gate(self, timeout=60):
         if not self.wait_locked(timeout):
             raise AssertionError("持锁事务没有停在闸门处就已结束")
+        waiters = self.waiters()
+        if len(waiters) != 1:
+            raise AssertionError(f"在等闸门的会话应恰好一个：{waiters}")
+        self.connection = waiters[0]
 
     def open(self):
         self.gate.release()
@@ -487,21 +497,35 @@ class PackageConsistencyTest(unittest.TestCase):
         return gated
 
     def contend(self, gated, send):
-        """持锁事务停在闸门处时在后台发出被测请求：观察到请求阻塞在套餐行的加锁查询上、尚未返回，且持锁事务仍未提交，
-        再放行；返回请求结果。"""
-        results = []
-        thread = threading.Thread(target=lambda: results.append(send()), daemon=True)
+        """持锁事务停在闸门处时在后台发出被测请求：观察到请求的套餐行加锁查询正被这个持锁事务挡住（holder 关联到
+        gated.connection，先读的其它未被持锁的套餐行、别的会话的同类语句都不算）、请求尚未返回，且持锁事务仍在等闸门
+        （闸门没有到期自行放开），再放行；返回请求结果，请求出错时在主线程抛出该异常。"""
+        outcome = {}
+
+        def run():
+            try:
+                outcome["result"] = send()
+            except BaseException as error:  # 交给主线程重新抛出
+                outcome["error"] = error
+
+        thread = threading.Thread(target=run, daemon=True)
         thread.start()
         try:
-            wait_blocked_update("system_tenant_package", statement="SELECT")
+            wait_blocked_update("system_tenant_package", statement="SELECT", holder=gated.connection)
             self.assertTrue(thread.is_alive(), "请求应在等锁，不应已返回")
-            self.assertTrue(gated.thread.is_alive(), "持锁事务应仍停在闸门处")
+            self.assertTrue(gated.sleeping(), "持锁事务应仍停在闸门处")
+        except AssertionError as failure:
+            if "error" in outcome:
+                raise failure from outcome["error"]
+            raise
         finally:
             gated.open()
         thread.join(30)
         self.assertFalse(thread.is_alive(), "放行后请求应返回")
         gated.join()
-        return results[0]
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["result"]
 
     def package_fixture(self):
         root_tenant, suffix = root_admin()["tenant_id"], tag()
@@ -752,6 +776,44 @@ class GatedSessionTest(DeptLockCase):
         self.assertFalse(gated.thread.is_alive())
         self.assertEqual(run_sql(f"SELECT IFNULL(IS_USED_LOCK('{gated.gate.name}'), 0);")[-1], ["0"])
         self.assertFalse(self.row_locked())
+
+    def test_close_after_gate_session_gone(self):
+        """闸门会话已自己结束（同 50 秒到期）后再 close：KILL 不存在的连接不影响等事务结束。"""
+        gated = GatedSession(self.lock, f"UPDATE system_dept SET sort = 5 WHERE id = {self.dept}")
+        gated.wait_at_gate()
+        run_sql(f"KILL {gated.gate.connection};")
+        gated.gate.thread.join(60)
+        self.assertFalse(gated.gate.thread.is_alive())
+        gated.close()
+        self.assertFalse(gated.thread.is_alive())
+        self.assertEqual(gated.join(), [[self.dept]])
+        self.assertEqual(self.sort(), "5")
+        self.assertFalse(gated.sleeping())
+
+    def test_blocked_probe_bound_to_holder(self):
+        """等锁的观察关联持锁方：同表另一个会话挡住的同类写入不算被持锁事务挡住；不传 holder 时会被误认。"""
+        other = create_dept(root_admin()["tenant_id"], "e2e 持锁夹具 " + tag())
+        self.addCleanup(run_sql, f"DELETE FROM system_dept WHERE id = {other};")
+        gated = self.gated(self.lock, f"UPDATE system_dept SET sort = 7 WHERE id = {self.dept}")
+        gated.wait_at_gate()
+        other_holder = HeldSession(f"BEGIN; SELECT id FROM system_dept WHERE id = {other} FOR UPDATE; DO SLEEP(12); "
+                                   "COMMIT;")
+        self.assertTrue(other_holder.wait_locked())
+        decoy = HeldSession(f"BEGIN; UPDATE system_dept SET sort = 3 WHERE id = {other}; DO SLEEP(0); COMMIT;")
+        wait_blocked_update("system_dept")
+        with self.assertRaisesRegex(AssertionError, "没有观察到阻塞"):
+            wait_blocked_update("system_dept", timeout=2, holder=gated.connection)
+        contender = HeldSession(f"BEGIN; UPDATE system_dept SET sort = sort * 10 WHERE id = {self.dept}; "
+                                "DO SLEEP(0); COMMIT;")
+        wait_blocked_update("system_dept", holder=gated.connection)
+        self.assertTrue(gated.sleeping())
+        gated.open()
+        self.assertEqual(gated.join(), [[self.dept]])
+        contender.join()
+        self.assertEqual(self.sort(), "70")
+        self.assertEqual(other_holder.join(), [[other]])
+        decoy.join()
+        self.assertEqual(run_sql(f"SELECT sort FROM system_dept WHERE id = {other};"), [["3"]])
 
 
 class CrudTest(unittest.TestCase):
