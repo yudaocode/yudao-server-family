@@ -40,7 +40,7 @@ async def test_zero_value_update_is_written(env: Env) -> None:
 
 
 async def test_datetime_round_trip_uses_configured_zone(env: Env) -> None:
-    tenant_id = await env.create_tenant(expire="2030-05-06 07:08:09")
+    tenant_id = await env.create_tenant(expire=datetime(2030, 5, 6, 7, 8, 9))
     async with env.db.session() as session:
         row = await tenant_repository.select_by_id(session, tenant_id)
     assert row is not None

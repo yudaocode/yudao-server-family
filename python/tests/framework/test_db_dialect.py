@@ -2,21 +2,24 @@
 
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import BigInteger, Column, MetaData, String, Table, select
 from sqlalchemy.dialects import mysql, postgresql
 from sqlalchemy.engine import Dialect
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.framework.db import (
     MYSQL,
+    MYSQL_LOCK_NAME_SQL,
     POSTGRESQL,
     Bit,
+    Database,
     DatabaseUrlError,
     Deleted,
     NumericId,
     _advisory_lock_key,
-    _mysql_lock_name,
     find_in_set,
     not_deleted,
     parse_database_url,
@@ -124,17 +127,25 @@ def test_numeric_id_reads_int() -> None:
 
 
 def test_named_lock_names() -> None:
-    # MySQL GET_LOCK 名称最长 64 个字符：不超长时原样，超长时换成固定长度的摘要
-    assert _mysql_lock_name("sms_code_send_lock:13900000000") == "sms_code_send_lock:13900000000"
-    long_name = "x" * 65
-    assert _mysql_lock_name(long_name).startswith("yudao:")
-    assert len(_mysql_lock_name(long_name)) == 64
-    assert _mysql_lock_name(long_name) != _mysql_lock_name("y" * 65)
+    # MySQL 锁名在服务端拼上库名再取 SHA-1，与 PHP、Node.js 的短信签发锁同一写法；最长 'yudao:' + 17 + ':' + 40 = 64
+    assert MYSQL_LOCK_NAME_SQL == (
+        "CONCAT('yudao:', :namespace, ':', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', :key)))"
+    )
     # PostgreSQL 咨询锁键：同名稳定、落在 bigint 范围内
     key = _advisory_lock_key("sms_code_send_lock:13900000000")
     assert key == _advisory_lock_key("sms_code_send_lock:13900000000")
     assert key != _advisory_lock_key("sms_code_send_lock:13900000001")
     assert -(2**63) <= key < 2**63
+
+
+async def test_named_lock_namespace_length() -> None:
+    # 命名空间超过 17 个字符时 MySQL 锁名会超过 64 个字符：进入前就拒绝，不连库
+    db = Database(create_async_engine("mysql+asyncmy://u:p@127.0.0.1:1/d"), ZoneInfo("Asia/Shanghai"))
+    for namespace in ("", "x" * 18):
+        with pytest.raises(ValueError, match="命名空间"):
+            async with db.locked_transaction(namespace, "13900000000"):
+                pass
+    await db.dispose()
 
 
 def _sql(dialect: Dialect, stmt: Any) -> str:

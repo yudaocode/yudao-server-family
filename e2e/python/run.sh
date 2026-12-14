@@ -13,7 +13,8 @@ usage() {
      （只读挂载，不复制、不改写）初始化；PostgreSQL 导入后把 system_tenant_seq 推过已用的最大租户编号
      （同 e2e/go/run.sh，见 python/AGENTS.md 第 13 节）；
   3. 按 --suite 运行：
-     integration：在 python/ 下运行 pytest -m integration（进程内 ASGI 调用 + 真库，只支持 MySQL），只传本轮连接串；
+     integration：在 python/ 下运行 pytest -m integration（进程内 ASGI 调用 + 真库），只传本轮连接串；
+       --db postgresql 时只运行同时标了 postgresql 的用例（pytest -m "integration and postgresql"）；
      e2e：用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）启动三个服务实例，
        验证码类型分别为 blockPuzzle（主实例）、clickWord、pictureWord，均监听 127.0.0.1:0，脚本从服务的 JSON
        日志「开始监听」一行读出实际地址；再用 Python 标准库运行 e2e/python/test_*.py，只经 HTTP 访问服务；
@@ -23,7 +24,7 @@ usage() {
 
 选项：
   --suite NAME            integration、e2e 或 all，默认 e2e
-  --db KIND               数据库：mysql（默认）或 postgresql（只能配 --suite e2e）
+  --db KIND               数据库：mysql（默认）或 postgresql（integration 只跑标了 postgresql 的用例）
   --pattern GLOB          只运行匹配的 HTTP 用例文件，默认 test_*.py
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
@@ -116,10 +117,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$DB_KIND" == postgresql && "$SUITE" != e2e ]]; then
-  echo "--db postgresql 只能配 --suite e2e（真库集成测试按 MySQL 写）" >&2
-  exit 2
-fi
+# 真库集成测试大多按 MySQL 写；PostgreSQL 只跑两种库通用、标了 postgresql 的用例
+PYTEST_MARK="integration"
+[[ "$DB_KIND" == postgresql ]] && PYTEST_MARK="integration and postgresql"
 
 # 强隔离：本轮只使用自己构造的库连接
 unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL
@@ -384,7 +384,7 @@ for entry in "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}"; do
 done
 
 run_integration() {
-  log "运行真库集成测试（pytest -m integration）"
+  log "运行真库集成测试（pytest -m \"$PYTEST_MARK\"）"
   set +e
   (
     cd -- "$PY_DIR"
@@ -392,7 +392,7 @@ run_integration() {
       YUDAO_TEST_DATABASE_URL="$DATABASE_URL" \
       YUDAO_TEST_REDIS_URL="$REDIS_URL" \
       YUDAO_TEST_CAPTCHA_ENABLE="$CAPTCHA_ENABLE" \
-      "$SERVER_PYTHON" -B -m pytest -m integration -p no:cacheprovider -v
+      "$SERVER_PYTHON" -B -m pytest -m "$PYTEST_MARK" -p no:cacheprovider -v
   ) 2>&1 | tee "$RUN_DIR/pytest.log" >&2
   local status=${PIPESTATUS[0]}
   set -e

@@ -62,6 +62,38 @@ async def test_failure_seen_by_caller_is_not_logged_twice(caplog: pytest.LogCapt
     assert "提交后的任务失败" not in caplog.text
 
 
+async def test_started_task_survives_caller_cancel_before_wait(caplog: pytest.LogCaptureFixture) -> None:
+    # start 不让出事件循环：之后的等待（如释放命名锁）被取消时，调用方 detach，任务照常执行完、失败只记日志
+    tasks = PostCommitTasks()
+    gate, other = asyncio.Event(), asyncio.Event()
+    ran: list[str] = []
+
+    async def work() -> None:
+        await gate.wait()
+        ran.append("sent")
+        raise RuntimeError("PLACEHOLDER")
+
+    async def caller() -> None:
+        task = tasks.start(work())
+        try:
+            await other.wait()  # 提交之后的其它等待
+        except asyncio.CancelledError:
+            tasks.detach(task)
+            raise
+        await tasks.wait(task)
+
+    running = asyncio.create_task(caller())
+    await asyncio.sleep(0)
+    assert tasks.pending_count == 1
+    running.cancel()
+    await asyncio.wait([running])
+    assert running.cancelled() and ran == []
+    gate.set()
+    await tasks.drain(1)
+    assert ran == ["sent"] and tasks.pending_count == 0
+    assert [item.getMessage() for item in caplog.records].count("提交后的任务失败") == 1
+
+
 async def test_drain_cancels_unfinished_after_limit() -> None:
     tasks = PostCommitTasks()
     cancelled = asyncio.Event()

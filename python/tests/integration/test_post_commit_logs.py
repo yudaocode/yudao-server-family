@@ -1,5 +1,6 @@
 """操作日志经 PostCommitTasks 写入的真库集成：业务事务提交后请求被取消（客户端断开），已提交的数据保留，操作日志照常
-写入且只写一次；停机排空时等在途的写入结束。经 ASGI 进程内调用路由，取消的是承载该请求的任务。"""
+写入且只写一次；停机排空时等在途的写入结束。经 ASGI 进程内调用路由，取消的是承载该请求的任务。MySQL 与 PostgreSQL
+都运行（postgresql 标记）。"""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from .conftest import Env
 from .test_auth_flow import bearer
 from .test_system_admin import suffix, super_admin
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 
 class Gate:
@@ -125,7 +126,9 @@ async def test_user_delete_log_written_when_cancelled_during_cache_cleanup(
         "SELECT sub_type, action FROM system_operate_log WHERE tenant_id = :t AND biz_id = :b "
         "AND type = 'SYSTEM 用户' ORDER BY id"
     )
-    assert await env.sql("SELECT deleted FROM system_users WHERE id = :id", id=user_id) == [(b"\x01",)]
+    # deleted：MySQL bit(1) 读成字节，PostgreSQL 是 int2
+    deleted = 1 if env.db.kind == "postgresql" else b"\x01"
+    assert await env.sql("SELECT deleted FROM system_users WHERE id = :id", id=user_id) == [(deleted,)]
     assert await env.sql(query, t=admin.tenant_id, b=user_id) == []
     release.set()
     await env.app.state.post_commit.drain(10)

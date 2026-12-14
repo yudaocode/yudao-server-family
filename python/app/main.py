@@ -149,7 +149,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     user_admin = UserAdminService(database, users, depts, posts, permissions, dicts, tokens, log_writer)
     sms = SmsService(database)
     sms_codes = SmsCodeService(
-        database, redis, sms, SmsCodeConfig(begin_code=config.sms_code_begin, end_code=config.sms_code_end)
+        database, redis, sms, SmsCodeConfig(begin_code=config.sms_code_begin, end_code=config.sms_code_end), post_commit
     )
     auth.set_sms(sms_codes, user_admin)
     auth.set_qrcode(AuthQrcodeService(redis))

@@ -24,14 +24,28 @@ class PostCommitTasks:
 
     async def run(self, coro: Coroutine[Any, Any, None]) -> None:
         """启动任务并等待它结束；调用方被取消时任务照常执行完，之后的异常由这里取回并记日志。"""
+        await self.wait(self.start(coro))
+
+    def start(self, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        """只启动任务（保留强引用，结束时移除），不让出事件循环；之后由调用方 wait 或 detach。用在提交后还要等待别的
+        步骤（如释放命名锁）的地方：确认提交后立即 start，后面的等待被取消也不会漏掉这个任务。"""
         task = asyncio.ensure_future(coro)
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
+        return task
+
+    async def wait(self, task: asyncio.Task[None]) -> None:
+        """等待 start 启动的任务；调用方被取消时任务照常执行完，之后的异常由这里取回并记日志。"""
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError:
-            task.add_done_callback(_log_unobserved_failure)
+            self.detach(task)
             raise
+
+    @staticmethod
+    def detach(task: asyncio.Task[None]) -> None:
+        """调用方不再等待 start 启动的任务：任务照常执行完，异常取回后记日志。"""
+        task.add_done_callback(_log_unobserved_failure)
 
     async def drain(self, limit_seconds: float) -> None:
         """等待仍在执行的任务，最多 limit_seconds 秒；到时仍未结束的取消并等其退出（不取消已完成的）。"""

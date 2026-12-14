@@ -1,6 +1,8 @@
 """真库集成测试的夹具：只读取显式提供的专用库连接（YUDAO_TEST_DATABASE_URL、YUDAO_TEST_REDIS_URL），缺少时报错退出，
-不回退到其它库。库须是用仓库根 sql/mysql/ruoyi-vue-pro.sql 新建的专用库（e2e/python/run.sh --suite integration 会建）。
-测试数据在用例里现场创建，名字带随机后缀，互不影响。"""
+不回退到其它库。库须是用仓库根 sql/mysql/ruoyi-vue-pro.sql（或 sql/postgresql/ruoyi-vue-pro.sql）新建的专用库
+（e2e/python/run.sh --suite integration [--db postgresql] 会建；PostgreSQL 只跑标了 postgresql 的用例）。
+测试数据在用例里现场创建，名字带随机后缀，互不影响。夹具的 SQL 两种库都能执行，参数按列的类型传（时间列传
+datetime）。"""
 
 from __future__ import annotations
 
@@ -8,6 +10,7 @@ import os
 import secrets
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -18,7 +21,7 @@ from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.config import load_config
-from app.framework.db import Database
+from app.framework.db import POSTGRESQL, Database, sequence_name
 from app.main import Resources, create_app, open_resources
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -48,20 +51,31 @@ class Env:
             return list(result.fetchall()) if result.returns_rows else []
 
     async def insert(self, statement: str, **params: Any) -> int:
+        """执行一条 `INSERT INTO 表 (列…) VALUES (…)`，返回主键：MySQL 取自增值；PostgreSQL 的表没有默认值，先取该表
+        序列（`sequence_name`）的 nextval 补上 id 列（同 `framework.db.insert_returning_id`）。"""
         async with self.db.session() as session, session.begin():
+            if self.db.kind == POSTGRESQL:
+                table = statement.split()[2]
+                new_id = int((await session.execute(text(f"SELECT nextval('{sequence_name(table)}')"))).scalar_one())
+                with_id = statement.replace(f"INSERT INTO {table} (", f"INSERT INTO {table} (id, ", 1)
+                with_id = with_id.replace(" VALUES (", " VALUES (:_id, ", 1)
+                assert with_id.count(":_id") == 1 and "(id, " in with_id, statement
+                await session.execute(text(with_id), {**params, "_id": new_id})
+                return new_id
             await session.execute(text(statement), params)
             return int((await session.execute(text("SELECT LAST_INSERT_ID()"))).scalar_one())
 
     async def create_tenant(
-        self, name: str | None = None, status: int = 0, expire: str = "2099-01-01 00:00:00", website: str = ""
+        self, name: str | None = None, status: int = 0, expire: datetime | None = None, website: str = ""
     ) -> int:
+        """expire_time 是 datetime 列（MySQL datetime、PostgreSQL timestamp）：传 datetime，asyncpg 不接受字符串。"""
         return await self.insert(
             "INSERT INTO system_tenant (name, contact_name, status, websites, package_id, expire_time, account_count)"
             " VALUES (:name, 'it', :status, :website, 0, :expire, 100)",
             name=name or "it-" + secrets.token_hex(4),
             status=status,
             website=website,
-            expire=expire,
+            expire=expire or datetime(2099, 1, 1),
         )
 
     async def create_user(self, tenant_id: int, username: str, password: str, status: int = 0) -> int:

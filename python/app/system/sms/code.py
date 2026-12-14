@@ -5,12 +5,15 @@
   使用时租户不一致报不存在，且不占错误次数；租户为 0 的旧行在任何租户都不通过。
 - 同一手机号的签发经数据库命名锁串行（Java 先查最新一条再插入，并发签发时都通过），没拿到锁按发送过快处理；
   锁与查询、插入在同一事务与连接上，没有租期（Go 参照用 10 秒的 Redis 锁，事务慢过租期时会失去互斥）。
+- 签发确认提交后立即把发送交给 PostCommitTasks：之后请求被取消，发送照常执行一次（Java 同步执行，没有取消）。
 - 认领按「未使用」条件更新，并发使用时只有一个成功、其余报已使用。
 """
 
 from __future__ import annotations
 
+import asyncio
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -18,8 +21,9 @@ from redis.asyncio import Redis
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.framework.db import Database, NamedLockBusyError
+from app.framework.db import Database, NamedLockBusyError, after_commit
 from app.framework.exception import ServiceException
+from app.framework.tasks import PostCommitTasks
 from app.framework.tenant import TenantScope
 from app.system.error_code import (
     SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_DAY,
@@ -44,8 +48,9 @@ KEY_VALIDATE_COUNT = "sms_code_validate_count:{}"
 KEY_SEND_IP_COUNT = "sms_code_send_ip_count:{}:{}"
 KEY_SEND_IP_HOUR_COUNT = "sms_code_send_ip_hour_count:{}:{}"
 
-# 同一手机号签发的数据库命名锁（Database.locked_transaction）
-SEND_LOCK_NAME = "sms_code_send_lock:{}"
+# 同一手机号签发的数据库命名锁（Database.locked_transaction 的命名空间，键为手机号）：MySQL 锁名为
+# `yudao:sms_code_send:SHA-1(库名:手机号)`，与 PHP、Node.js 相同
+SEND_LOCK_NAMESPACE = "sms_code_send"
 
 # SmsCodeRedisDAO 的两段 Lua 脚本（原样）
 RESERVE_SCRIPT = (
@@ -112,12 +117,15 @@ def generate_code(config: SmsCodeConfig) -> str:
 
 
 class SmsCodeService:
-    def __init__(self, database: Database, redis: Redis, sms: SmsService, config: SmsCodeConfig) -> None:
+    def __init__(
+        self, database: Database, redis: Redis, sms: SmsService, config: SmsCodeConfig, tasks: PostCommitTasks
+    ) -> None:
         config.validate()
         self._db = database
         self._redis = redis
         self._sms = sms
         self._config = config
+        self._tasks = tasks
 
     async def _try_reserve(self, key: str, limit: int, ttl: timedelta) -> bool:
         result = await self._redis.eval(RESERVE_SCRIPT, 1, key, str(limit), str(int(ttl.total_seconds())))
@@ -128,12 +136,30 @@ class SmsCodeService:
 
     async def send_sms_code(self, scope: TenantScope, operator: int | None, mobile: str, scene: int, ip: str) -> None:
         """SmsCodeServiceImpl#sendSmsCode：创建验证码记录后按场景的模板发送（参数 code，短信日志里遮蔽）。不在事务里：
-        发送失败时验证码记录与 IP 额度保留（同 Java）。"""
+        发送失败时验证码记录与 IP 额度保留（同 Java）。
+
+        签发事务确认提交后立即把整个发送（查模板与渠道、写发送日志、启动后台发送）交给 PostCommitTasks：之后释放命名锁、
+        归还连接或发送准备时请求被取消，发送照常执行且只执行一次；提交前被取消时事务回滚、不发送。请求没被取消时等这次
+        发送准备结束，模板、渠道、手机号等校验错误照常返回（同 Java）。"""
         template_code = SMS_SCENE_TEMPLATE_CODES.get(scene)
         if template_code is None:
             raise RuntimeError(f"验证码场景({scene}) 查找不到配置")
         tenant_id = code_tenant_id(scope)
-        code = await self._create_sms_code(operator, tenant_id, mobile, scene, ip)
+        dispatched: list[asyncio.Task[None]] = []
+
+        def dispatch(code: str) -> None:
+            dispatched.append(self._tasks.start(self._send_code(operator, mobile, template_code, code)))
+
+        try:
+            await self._create_sms_code(operator, tenant_id, mobile, scene, ip, dispatch)
+        except BaseException:
+            for task in dispatched:
+                self._tasks.detach(task)
+            raise
+        for task in dispatched:
+            await self._tasks.wait(task)
+
+    async def _send_code(self, operator: int | None, mobile: str, template_code: str, code: str) -> None:
         await self._sms.send_single_sms(
             operator,
             mobile=mobile,
@@ -144,14 +170,17 @@ class SmsCodeService:
             mask_key=CODE_PARAM,
         )
 
-    async def _create_sms_code(self, operator: int | None, tenant_id: int, mobile: str, scene: int, ip: str) -> str:
+    async def _create_sms_code(
+        self, operator: int | None, tenant_id: int, mobile: str, scene: int, ip: str, dispatch: Callable[[str], None]
+    ) -> None:
         """SmsCodeServiceImpl#createSmsCode：发送间隔按手机号 + 场景，当日条数按手机号（都跨租户），再依次占用 IP 当日
         与当前小时的额度（小时额度不足时归还当日额度）。同一手机号的签发串行：查最新记录、判断与插入在同一个持有数据库
-        命名锁 `sms_code_send_lock:{mobile}` 的事务里（锁与写入同一连接，没有租期，慢事务也不会让两次签发都通过），
-        没拿到锁按发送过快处理。"""
+        命名锁（命名空间 `SEND_LOCK_NAMESPACE`、键为手机号）的 READ COMMITTED 事务里（锁与写入同一连接，没有租期，慢事务
+        也不会让两次签发都通过），没拿到锁按发送过快处理。事务确认提交后立即以新验证码调用 dispatch。"""
         try:
-            async with self._db.locked_transaction(SEND_LOCK_NAME.format(mobile)) as session:
-                return await self._create_locked(session, operator, tenant_id, mobile, scene, ip)
+            async with self._db.locked_transaction(SEND_LOCK_NAMESPACE, mobile) as session:
+                code = await self._create_locked(session, operator, tenant_id, mobile, scene, ip)
+                after_commit(session, lambda: dispatch(code))
         except NamedLockBusyError:
             raise ServiceException.of(SMS_CODE_SEND_TOO_FAST) from None
 

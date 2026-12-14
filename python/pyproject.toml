@@ -56,8 +56,8 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "--strict-markers"
 markers = [
-    "integration: 连接本轮专用 MySQL 与 Redis 的真库集成测试（需 YUDAO_TEST_DATABASE_URL、YUDAO_TEST_REDIS_URL）",
-    "postgresql: 连接本轮专用 PostgreSQL 的集成测试（尚未实现）",
+    "integration: 连接本轮专用数据库与 Redis 的真库集成测试（需 YUDAO_TEST_DATABASE_URL、YUDAO_TEST_REDIS_URL）",
+    "postgresql: 两种库通用、也在本轮专用 PostgreSQL 上运行的集成测试（run.sh --suite integration --db postgresql 只跑这些）",
 ]
 
 [tool.importlinter]
