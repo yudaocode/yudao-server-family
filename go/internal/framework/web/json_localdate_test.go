@@ -1,9 +1,13 @@
 package web
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,8 +47,9 @@ func TestLocalDateMarshal(t *testing.T) {
 	}
 }
 
-// TestLocalDateBind 请求里的 LocalDate：数组照 Jackson LocalDateDeserializer（[年,月,日]，空数组为 null），标量的字符串
-// 与整数沿用 LocalDateTime 的入口；都取服务时区的零点。错误分类见 TestLocalDateBindErrors。
+// TestLocalDateBind 请求里的 LocalDate：数组照 Jackson LocalDateDeserializer（[年,月,日]，空数组为 null），字符串照它的
+// 字符串分支（TestLocalDateStringMatchesJava 逐条对照），JSON 整数按毫秒时间戳取服务时区的那一天；都是服务时区的零点。
+// 错误分类见 TestLocalDateBindErrors。
 func TestLocalDateBind(t *testing.T) {
 	saved := TimeZone()
 	t.Cleanup(func() { SetTimeZone(saved) })
@@ -59,16 +64,18 @@ func TestLocalDateBind(t *testing.T) {
 			Name      *string    `json:"name"`
 		}
 		for body, want := range map[string]*time.Time{
-			`{"birthDate":[2000,1,2]}`:            ptrTime(time.Date(2000, 1, 2, 0, 0, 0, 0, loc)),
-			`{"birthDate":[ 2024 , 2 , 29 ]}`:     ptrTime(time.Date(2024, 2, 29, 0, 0, 0, 0, loc)),
-			`{"birthDate":[-5,1,2]}`:              ptrTime(time.Date(-5, 1, 2, 0, 0, 0, 0, loc)),
-			`{"birthDate":[]}`:                    nil,
-			`{"birthDate":null}`:                  nil,
-			`{"birthDate":"2000-01-02"}`:          ptrTime(time.Date(2000, 1, 2, 0, 0, 0, 0, loc)),
-			`{"birthDate":" "}`:                   nil,
-			`{"birthDate":"946742400000"}`:        ptrTime(time.UnixMilli(946742400000).In(loc)),
-			`{"birthDate":946742400000}`:          ptrTime(time.UnixMilli(946742400000).In(loc)),
-			`{"birthDate":[2000,1,2],"name":"x"}`: ptrTime(time.Date(2000, 1, 2, 0, 0, 0, 0, loc)),
+			`{"birthDate":[2000,1,2]}`:             ptrTime(time.Date(2000, 1, 2, 0, 0, 0, 0, loc)),
+			`{"birthDate":[ 2024 , 2 , 29 ]}`:      ptrTime(time.Date(2024, 2, 29, 0, 0, 0, 0, loc)),
+			`{"birthDate":[-5,1,2]}`:               ptrTime(time.Date(-5, 1, 2, 0, 0, 0, 0, loc)),
+			`{"birthDate":[]}`:                     nil,
+			`{"birthDate":null}`:                   nil,
+			`{"birthDate":"2000-01-02"}`:           ptrTime(time.Date(2000, 1, 2, 0, 0, 0, 0, loc)),
+			`{"birthDate":" "}`:                    nil,
+			`{"birthDate":946742400000}`:           midnight(time.UnixMilli(946742400000).In(loc)),
+			`{"birthDate":946742400123}`:           midnight(time.UnixMilli(946742400123).In(loc)),
+			`{"birthDate":"2000-01-02T23:00:00Z"}`: ptrTime(time.Date(2000, 1, 2, 0, 0, 0, 0, loc)),
+			`{"birthDate":"2000-01-02T10:20:30"}`:  ptrTime(time.Date(2000, 1, 2, 0, 0, 0, 0, loc)),
+			`{"birthDate":[2000,1,2],"name":"x"}`:  ptrTime(time.Date(2000, 1, 2, 0, 0, 0, 0, loc)),
 		} {
 			var got req
 			if err := DecodeJSON([]byte(body), &got); err != nil {
@@ -146,8 +153,13 @@ func TestLocalDateBindErrors(t *testing.T) {
 		{`[2000,99999999999,2]`, "", ""},
 		{`[2000,[99999999999]]`, "", ""},    // day 读到内层的越界整数
 		{`[2000,[1,99999999999]]`, bad, ""}, // 越界整数是第四个记号，只比较是否 END_ARRAY、不取值
-		// 标量字符串的解析失败沿用 LocalDateTime 的入口（Java 为 400，差异见 go/AGENTS.md 第 13 节）
-		{`"2000-02-30"`, "", ""},
+		// 标量字符串不合法：InvalidFormatException，400「请求参数类型错误:{去掉空白后的原文}」
+		{`"2000-02-30"`, "请求参数类型错误:2000-02-30", "InvalidFormatException（35）"},
+		{`"946742400000"`, "请求参数类型错误:946742400000", "InvalidFormatException（23 为 \"10958\"）"},
+		{`" 2000-1-2 "`, "请求参数类型错误:2000-1-2", "InvalidFormatException（59）"},
+		// 带符号的年份 Java 接受，Go 按系统异常（go/AGENTS.md 第 13 节）
+		{`"-0001-01-01"`, "", "Java 接受（34）"},
+		{`"+12000-01-02"`, "", "Java 接受（32）"},
 	} {
 		for _, body := range []string{
 			`{"birthDate":` + c.value + `}`,
@@ -182,4 +194,133 @@ func TestLocalDateBindErrors(t *testing.T) {
 	}
 }
 
+// TestLocalDateWithoutMidnight 服务时区跳过整天时（Pacific/Apia 在 2011-12-29 之后直接到 12-31），该日没有当地零点：
+// 数组与字符串都按日期不存在（系统异常，Java 的 LocalDate 接受，go/AGENTS.md 第 13 节），不挪到相邻的日期；前后两天照常。
+func TestLocalDateWithoutMidnight(t *testing.T) {
+	apia, err := time.LoadLocation("Pacific/Apia")
+	if err != nil {
+		t.Skip("本机没有 Pacific/Apia 时区数据：", err)
+	}
+	saved := TimeZone()
+	t.Cleanup(func() { SetTimeZone(saved) })
+	SetTimeZone(apia)
+	for _, value := range []string{`[2011,12,30]`, `"2011-12-30"`, `"2011-12-30T12:00:00"`} {
+		var got struct {
+			BirthDate *LocalDate `json:"birthDate"`
+		}
+		err := DecodeJSON([]byte(`{"birthDate":`+value+`}`), &got)
+		var coded *exception.ServiceError
+		if err == nil || errors.As(err, &coded) {
+			t.Errorf("%s：%v %v，应为系统异常", value, got.BirthDate.TimePtr(), err)
+		}
+	}
+	for value, want := range map[string]string{`"2011-12-29"`: "2011-12-29", `"2011-12-31"`: "2011-12-31", `[2011,12,31]`: "2011-12-31"} {
+		var got struct {
+			BirthDate *LocalDate `json:"birthDate"`
+		}
+		if err := DecodeJSON([]byte(`{"birthDate":`+value+`}`), &got); err != nil || got.BirthDate.TimePtr().Format(time.DateOnly) != want {
+			t.Errorf("%s：%v %v，应为 %s", value, got.BirthDate.TimePtr(), err, want)
+		}
+	}
+}
+
 func ptrTime(t time.Time) *time.Time { return &t }
+
+// midnight t 所在那一天在服务时区的零点。
+func midnight(t time.Time) *time.Time {
+	year, month, day := t.Date()
+	return ptrTime(time.Date(year, month, day, 0, 0, 0, 0, TimeZone()))
+}
+
+// TestLocalDateStringMatchesJava 标量 LocalDate 逐条对照 Jackson 2.21.4 LocalDateDeserializer 实跑的探针
+// （testdata/local_date_java_probe.tsv 的 DESER 行，复制自 Node.js 车道 c5323d9 的 local-date-java-probe.tsv；第 2 列
+// 是 JSON 值，第 3、4 列是 Java 的结果或异常）。按异常类型对应 GlobalExceptionHandler：InvalidFormatException 为 400
+// 「请求参数类型错误:{值}」，其余 MismatchedInputException 为 400「请求参数类型错误:{字段路径}」，其余
+// JsonMappingException 为系统异常。已知差异（go/AGENTS.md 第 13 节）：JSON 整数 Java 为纪元日、Go 为毫秒时间戳；带符号
+// 年份 Java 接受、Go 为系统异常。
+func TestLocalDateStringMatchesJava(t *testing.T) {
+	saved := TimeZone()
+	t.Cleanup(func() { SetTimeZone(saved) })
+	file, err := os.Open("testdata/local_date_java_probe.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	type row struct {
+		line                    int
+		value, outcome, javaOut string
+	}
+	var rows []row
+	scanner := bufio.NewScanner(file)
+	for line := 1; scanner.Scan(); line++ {
+		cols := strings.Split(scanner.Text(), "\t")
+		if cols[0] == "DESER" {
+			rows = append(rows, row{line, cols[1], cols[2], strings.TrimSpace(cols[3])})
+		}
+	}
+	if err := scanner.Err(); err != nil || len(rows) != 81 {
+		t.Fatalf("DESER 行 %d 条，%v", len(rows), err)
+	}
+	integer := regexp.MustCompile(`^-?[0-9]+$`)
+	invalidValue := regexp.MustCompile(`^InvalidFormatException: Cannot deserialize value of type ` + "`java.time.LocalDate`" + ` from String "(.*?)": `)
+	differences := 0
+	for _, zone := range []string{"Asia/Shanghai", "UTC"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		SetTimeZone(loc)
+		for _, r := range rows {
+			var got struct {
+				BirthDate *LocalDate `json:"birthDate"`
+			}
+			err := DecodeJSON([]byte(`{"birthDate":`+r.value+`}`), &got)
+			var coded *exception.ServiceError
+			isCoded := errors.As(err, &coded)
+			// want：日期文本、"null"、400 文案，或 "" 表示系统异常
+			want := r.javaOut
+			switch {
+			case integer.MatchString(r.value) && !strings.Contains(r.javaOut, "out of range of long"):
+				var millis int64
+				fmt.Sscan(r.value, &millis)
+				want = midnight(time.UnixMilli(millis).In(loc)).Format(time.DateOnly)
+				differences++
+			case r.outcome == "OK" && (strings.HasPrefix(want, "+") || strings.HasPrefix(want, "-")):
+				want = ""
+				differences++
+			case r.outcome == "ERR" && strings.HasPrefix(want, "InvalidFormatException"):
+				match := invalidValue.FindStringSubmatch(want)
+				if match == nil {
+					t.Fatalf("第 %d 行：无法取出值 %s", r.line, want)
+				}
+				want = "请求参数类型错误:" + match[1]
+			case r.outcome == "ERR" && strings.HasPrefix(want, "MismatchedInputException"):
+				want = "请求参数类型错误:birthDate"
+			case r.outcome == "ERR":
+				want = ""
+			}
+			var actual string
+			switch {
+			case err == nil && got.BirthDate == nil:
+				actual = "null"
+			case err == nil:
+				value := time.Time(*got.BirthDate)
+				if value.Location() != loc || value.Hour() != 0 || value.Minute() != 0 || value.Second() != 0 || value.Nanosecond() != 0 {
+					t.Errorf("%s 第 %d 行 %s：%v 不是服务时区的零点", zone, r.line, r.value, value)
+				}
+				actual = value.Format(time.DateOnly)
+			case isCoded && coded.Code == exception.BadRequest.Code:
+				actual = coded.Msg
+			case isCoded:
+				actual = fmt.Sprintf("业务码 %d", coded.Code)
+			}
+			if actual != want {
+				t.Errorf("%s 第 %d 行 %s：Go %q，应为 %q（Java %s %s）", zone, r.line, r.value, actual, want, r.outcome, r.javaOut)
+			}
+		}
+	}
+	// 每个时区：JSON 整数 11 行（不含超出 long 的第 68 行）+ 带符号年份 2 行（第 32、34 行）
+	if differences != 2*13 {
+		t.Errorf("已知差异 %d 条", differences)
+	}
+}

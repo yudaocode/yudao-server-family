@@ -20,6 +20,9 @@ SecurityBackend 与真实登录的管理员令牌），两个时区下经 HTTP �
 - LocalDate 请求按 LocalDateDeserializer：[2000,1,2] 与 "2000-01-02" 都绑定为 2000-01-02、null 为 null（固定 Java Spring MVC
   在上海与 UTC 实跑）；空数组为 null；["2000","1","2"]、[2000,1,2,3] 为 MismatchedInputException，GlobalExceptionHandler
   返回 400「请求参数类型错误:birthDate」；[2000,2,30] 为 JsonMappingException、按系统异常（Jackson 2.21.4 探针）
+- LocalDate 字符串照 LocalDateDeserializer 的字符串分支（同一探针的 DESER 行）：去掉首尾空白、空白为 null，带 T 的取日期
+  （带 Z 的不换时区），不合法为 InvalidFormatException → 400「请求参数类型错误:{去掉空白后的原文}」；JSON 整数 Java 为
+  纪元日，Go 保留毫秒时间戳（已登记的差异），取服务时区的那一天
 """
 
 import os
@@ -254,10 +257,17 @@ func TestGeneratedHTTP(t *testing.T) {
 		checkBirth(first, jan2, "null 修改不改")
 		okData(call(http.MethodPut, "update", "", form([]int{}, first)))
 		checkBirth(first, jan2, "空数组修改不改")
+		// 标量照 LocalDateDeserializer 的字符串分支（json_localdate_test.go 逐条对照 Java 探针）：去掉首尾空白；第 11 个
+		// 字符是 T 的取日期，带 Z 的直接取文本里的日期、不换时区（修订前上海时区的 23:00Z 存成次日）；JSON 整数按毫秒
+		// 时间戳取服务时区的那一天（Java 为纪元日，已登记的差异）
+		millis := int64(946742400000)
+		y, m, d := time.UnixMilli(millis).In(loc).Date()
 		for _, c := range []struct {
 			birth any
 			want  any
-		}{{"2000-01-02", jan2}, {nil, nil}, {[]int{}, nil}} {
+		}{{"2000-01-02", jan2}, {nil, nil}, {[]int{}, nil}, {"2000-01-02T23:00:00Z", jan2},
+			{" 2000-01-02T10:20:30. ", jan2}, {"\t2000-01-02\n", jan2}, {"   ", nil},
+			{millis, []any{float64(y), float64(m), float64(d)}}} {
 			id := okData(call(http.MethodPost, "create", "", form(c.birth, nil)))
 			created = append(created, id)
 			checkBirth(id, c.want, fmt.Sprintf("新增 %v", c.birth))
@@ -272,6 +282,12 @@ func TestGeneratedHTTP(t *testing.T) {
 			{[]any{"2000", "1", "2"}, 400, "请求参数类型错误:birthDate"},
 			{[]int{2000, 1, 2, 3}, 400, "请求参数类型错误:birthDate"},
 			{[]int{2000, 2, 30}, 500, "系统异常"},
+			// 字符串不合法：InvalidFormatException → 400「请求参数类型错误:{去掉空白后的原文}」（修订前日期不存在为系统
+			// 异常，整数串与带空格的时刻被接受）
+			{"2000-02-30", 400, "请求参数类型错误:2000-02-30"},
+			{" 946742400000 ", 400, "请求参数类型错误:946742400000"},
+			{"2000-01-02 00:00:00", 400, "请求参数类型错误:2000-01-02 00:00:00"},
+			{"2000-01-02T00:00:00+08:00", 400, "请求参数类型错误:2000-01-02T00:00:00+08:00"},
 		} {
 			for _, op := range []struct {
 				method, name string
@@ -725,12 +741,12 @@ class GeneratedGoTest(unittest.TestCase):
             if "EVIDENCE" in line:
                 print(f"[evidence] {pk} {line.strip()}", file=sys.stderr)
         rows = run_sql(f"SELECT {pk}, deleted + 0, updater FROM {name} ORDER BY {pk};")
-        # Service 两个时区各 2 行，HTTP 两个时区各新增 4 行（不存在的日期没有写入），显式编号 2 行，都已逻辑删除
-        self.assertEqual(len(rows), 4 + 8 + 2)
-        self.assertEqual([row[1] for row in rows], ["1"] * 14)
+        # Service 两个时区各 2 行，HTTP 两个时区各新增 9 行（400 与系统异常的请求都没有写入），显式编号 2 行，都已逻辑删除
+        self.assertEqual(len(rows), 4 + 18 + 2)
+        self.assertEqual([row[1] for row in rows], ["1"] * 24)
         self.assertEqual([row[2] for row in rows if int(row[0]) > 0][:4], ["1"] * 4)
         if is_postgres():
-            self.assertEqual([row[0] for row in rows], [str(405 + i) for i in range(14)])
+            self.assertEqual([row[0] for row in rows], [str(405 + i) for i in range(24)])
         else:
             self.assertEqual([row[0] for row in rows if row[0] in ("900001", "-900001")], ["-900001", "900001"])
         print(f"[evidence] {pk} rows={rows}", file=sys.stderr)

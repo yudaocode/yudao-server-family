@@ -519,22 +519,33 @@ func assignDateTime(field reflect.Value, value any, path string) error {
 // 类型错误:字段路径」（exception.TypeMismatch），其余 JsonMappingException（超出 int、日期不存在）按系统异常。
 //   - 数组：空数组为 null；否则按 localDateArray 重放 Jackson 读取的记号序列，得到 [年,月,日] 时取服务时区那一天的零点
 //     （详情与分页返回的格式，见 LocalDate）。
-//   - 标量：JSON 浮点、布尔、对象是「Expected array or string」，400；字符串、JSON 整数与 null 沿用 assignDateTime
-//     的入口（空白为 null，整数串为毫秒时间戳，其余按日期格式），与 Java 的差异见 go/AGENTS.md 第 13 节。
+//   - 标量：JSON 浮点、布尔、对象是「Expected array or string」，400；字符串照 localDateString；JSON 整数保留毫秒
+//     时间戳（Java 为纪元日，差异见 go/AGENTS.md 第 13 节），取它在服务时区的那一天的零点。
 func assignLocalDate(field reflect.Value, value any, path string) error {
 	items, isArray := value.([]any)
 	if !isArray {
+		var parsed *time.Time
 		switch v := value.(type) {
-		case bool, map[string]any:
-			return exception.TypeMismatch(path)
+		case nil:
+		case string:
+			date, err := localDateString(v, path)
+			if err != nil {
+				return err
+			}
+			parsed = date
 		case json.Number:
 			if !isJSONInteger(v) {
 				return exception.TypeMismatch(path)
 			}
-		}
-		var parsed *time.Time
-		if err := assignDateTime(reflect.ValueOf(&parsed).Elem(), value, path); err != nil {
-			return err
+			millis, err := strconv.ParseInt(v.String(), 10, 64)
+			if err != nil {
+				return fmt.Errorf("字段 %s 的毫秒时间戳超出 Long 范围", path)
+			}
+			year, month, day := time.UnixMilli(millis).In(TimeZone()).Date()
+			date := time.Date(year, month, day, 0, 0, 0, 0, TimeZone())
+			parsed = &date
+		default: // 布尔、对象
+			return exception.TypeMismatch(path)
 		}
 		field.Set(reflect.ValueOf((*LocalDate)(parsed)))
 		return nil
@@ -556,6 +567,60 @@ func assignLocalDate(field reflect.Value, value any, path string) error {
 	field.Set(reflect.ValueOf(&local))
 	return nil
 }
+
+// localDateString LocalDateDeserializer（Jackson 2.21.4）的字符串分支，逐条对照 Java 探针（json_localdate_test.go 的
+// TestLocalDateStringMatchesJava）：先按 String.trim 去掉首尾 U+0020 及以下的字符（全角空格不算），为空时为 null；
+// 长度超过 10 且第 11 个字符是 `T` 时按 ISO 日期时间取日期（以 `Z` 结尾的按 Instant.parse 在 UTC 取日期，日期即文本里
+// 的日期），时刻可省略秒、小数 0–9 位，时分秒按 STRICT 校验（24 时、60 秒不合法），不接受数字时区；其余按
+// ISO_LOCAL_DATE（4 位年份，月日两位，2 月 30 日等不存在的日期不合法）。不合法时 Jackson 为 InvalidFormatException，
+// GlobalExceptionHandler 返回 400「请求参数类型错误:{去掉空白后的原文}」。结果是该日期在服务时区的零点。
+//
+// 带符号的年份（`-0001-01-01`、`+12000-01-02`）Java 接受，超出 MySQL DATE 的范围，这里按系统异常（不当作客户端
+// 格式错误）。
+func localDateString(text, path string) (*time.Time, error) {
+	text = strings.TrimFunc(text, func(r rune) bool { return r <= ' ' })
+	if text == "" {
+		return nil, nil
+	}
+	var match []string
+	if len(text) > 10 && text[10] == 'T' {
+		match = jacksonLocalDateTime.FindStringSubmatch(strings.TrimSuffix(text, "Z"))
+	} else {
+		match = isoLocalDate.FindStringSubmatch(text)
+		if match == nil && signedYearDate.MatchString(text) {
+			return nil, fmt.Errorf("字段 %s 的日期年份带符号，不支持", path)
+		}
+	}
+	if match == nil {
+		return nil, exception.TypeMismatch(text)
+	}
+	number := func(i int) int {
+		n, _ := strconv.Atoi(match[i])
+		return n
+	}
+	year, month, day := number(1), number(2), number(3)
+	if month < 1 || month > 12 || day < 1 || day > daysIn(year, time.Month(month)) {
+		return nil, exception.TypeMismatch(text)
+	}
+	if len(match) > 4 && (number(4) > 23 || number(5) > 59 || number(6) > 59) {
+		return nil, exception.TypeMismatch(text)
+	}
+	date := time.Date(year, time.Month(month), day, 0, 0, 0, 0, TimeZone())
+	if date.Year() != year || int(date.Month()) != month || date.Day() != day {
+		// 服务时区跳过整天（如 Pacific/Apia 的 2011-12-30）时没有当地零点：同数组路径按日期不存在（Java 接受），
+		// 不挪到别的日期
+		return nil, fmt.Errorf("字段 %s 的日期在服务时区没有零点", path)
+	}
+	return &date, nil
+}
+
+var (
+	// jacksonLocalDateTime ISO_LOCAL_DATE_TIME（LocalDateDeserializer 已确认第 11 个字符是大写 `T`）：秒可省略，
+	// 小数 0–9 位（`10:20:30.` 合法，探针第 45、49 行）
+	jacksonLocalDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.[0-9]{0,9})?)?$`)
+	// signedYearDate ISO_LOCAL_DATE 接受的带符号年份（EXCEEDS_PAD：负号任意位数，正号须超过 4 位）
+	signedYearDate = regexp.MustCompile(`^(-[0-9]{4,10}|\+[0-9]{5,10})-[0-9]{2}-[0-9]{2}$`)
+)
 
 // localDateArray 重放 LocalDateDeserializer 对非空数组读取的记号：首个记号不是整数为 MismatchedInputException（400）；
 // 是整数时 year = getIntValue()，month、day 各取 nextIntValue(-1)（下一个记号是整数才取值，否则为 -1，不回退），再要求
