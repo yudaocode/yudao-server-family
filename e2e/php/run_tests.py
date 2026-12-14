@@ -57,7 +57,7 @@ EXCLUDED = [
      "地区树由 e2e/php/test_php_area.py 断言"),
     (("test_system_sms.SmsCodeTest.test_disconnect_before_commit_sends_nothing",),
      "运行模型差异（php/AGENTS.md 第 7 节）：Go 的请求 ctx 随连接关闭取消、签发回滚；经 nginx 转发时客户端断开不中止 FPM "
-     "脚本，放行后签发照常提交并发送（实跑验证码、发送日志各 1 条）。PHP 的结果由 e2e/php/test_php_sms_disconnect.py "
+     "脚本，放行后签发照常提交，关闭渠道写一条 IGNORE 发送日志（实跑验证码、发送日志各 1 条）。PHP 的结果由 e2e/php/test_php_sms_disconnect.py "
      "断言，Java 的行为没有实测"),
     (("test_system_sms.SmsCodeTest.test_disconnect_after_commit_still_sends_once",),
      "运行模型差异（php/AGENTS.md 第 7 节）：计数断言与 PHP 相同（断开时验证码 1、发送日志 0，放行后各 1，实跑通过），"

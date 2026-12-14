@@ -2,16 +2,17 @@
 
 共用用例 e2e/go/test_system_sms.SmsCodeTest.test_disconnect_before_commit_sends_nothing 断言 Go 的做法：请求的 ctx
 随连接关闭取消，签发事务回滚，不留验证码、不发送。PHP-FPM 没有这条取消链路：经 nginx 转发时客户端断开不会中止 FPM
-脚本，等锁的 INSERT 放行后签发照常提交，提交后照常写发送日志（第 7 节的第一条分支）。2026-12-15 在 6762eee 之后的
-HEAD 干净归档与工作区各实跑一次，共用用例都得到验证码 1 条、发送日志 1 条。
+脚本，等锁的 INSERT 放行后签发照常提交，提交后照常走发送流程（第 7 节的第一条分支）。提交 4dff38d 的独立验收里，
+共用用例得到验证码 1 条、发送日志 1 条。
 
-共用用例 test_disconnect_after_commit_still_sends_once 在 Go 44d7463 之后另断言请求按取消结束、API 错误日志写
+共用用例 test_disconnect_after_commit_still_sends_once 另断言 Go 的请求按取消结束、API 错误日志写
 「验证码已提交，请求已取消，短信在后台继续发送: context canceled」。PHP 的计数部分与 Go 相同，但请求不会被取消，
-2026-12-15 全量回归实跑该用例的错误日志为 0 条。
+错误日志为 0 条；提交 e039b24 的独立验收（默认全量）里本文件两个用例各运行一次并通过。
 
 这里用共用用例的同一套挡锁与断开步骤，断言 PHP 的结果：提交前断开时签发还在等锁、什么都没写，提交后断开时验证码
-已在库里、发送日志尚未写入；放行后都是验证码一条、发送日志一条（渠道关闭，IGNORE），且不写 API 错误日志。Java 在
-这种情形下的行为没有实测，不据此声称与 Java 一致。
+已在库里、发送日志尚未写入；放行后都是验证码一条、发送日志一条，且不写 API 错误日志。验证码模板所在的渠道是关闭的，
+发送日志是 IGNORE（send_status 30），正式代码照常提交、写这一条日志，没有对外投递短信。固定 Java 9be291b8 在真实
+Tomcat、同样关闭渠道时两种断开的最终计数相同（验证码 1、IGNORE 发送日志 1、API 错误日志 0）；启用渠道后的投递没有实测。
 """
 
 import time
@@ -43,7 +44,7 @@ class SmsDisconnectTest(unittest.TestCase):
         rows = wait_rows("system_sms_log", ["template_code", "send_status"], f"mobile = '{mobile}'")
         self.assertEqual(rows, [{"template_code": "admin-sms-login", "send_status": "30"}])
         time.sleep(1)
-        self.assertEqual(self.counts(mobile), ("1", "1"), "FPM 脚本没有因断开中止：验证码提交、只发送一次")
+        self.assertEqual(self.counts(mobile), ("1", "1"), "FPM 脚本没有因断开中止：验证码提交、只写一条 IGNORE 发送日志")
         self.assertEqual(self.error_log_count(mobile), "0", "请求没有被取消，不写 API 错误日志")
 
     def test_disconnect_after_commit_still_sends_once(self):
@@ -55,7 +56,7 @@ class SmsDisconnectTest(unittest.TestCase):
         rows = wait_rows("system_sms_log", ["template_code", "send_status"], f"mobile = '{mobile}'")
         self.assertEqual(rows, [{"template_code": "admin-sms-login", "send_status": "30"}])
         time.sleep(1)
-        self.assertEqual(self.counts(mobile), ("1", "1"), "只发送一次")
+        self.assertEqual(self.counts(mobile), ("1", "1"), "只写一条 IGNORE 发送日志")
         self.assertEqual(self.error_log_count(mobile), "0", "请求没有被取消，不写 API 错误日志")
 
     @staticmethod
