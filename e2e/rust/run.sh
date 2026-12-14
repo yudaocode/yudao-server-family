@@ -347,7 +347,8 @@ wait_server() {
   local deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
   READY_URL=""
   until [[ -n "$READY_URL" && "$(http_status "$READY_URL/admin-api/system/tenant/get-id-by-name?name=")" == "200" ]]; do
-    if [[ -z "$READY_URL" ]]; then
+    # 日志文件由后台子进程的重定向创建，负载高时可能晚于这里出现；没有时下一轮再读
+    if [[ -z "$READY_URL" && -f "$server_log" ]]; then
       app_addr="$(sed -n 's/.*开始监听.*addr=\(127\.0\.0\.1:[0-9][0-9]*\).*/\1/p' "$server_log" | head -n 1)"
       [[ -n "$app_addr" ]] && READY_URL="http://$app_addr" && log "服务 pid=$pid 监听 $READY_URL"
     fi
