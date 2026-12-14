@@ -23,11 +23,11 @@ use chrono::NaiveDateTime;
 use redis::AsyncCommands;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, TransactionTrait,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityName, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, TransactionTrait,
 };
 use serde::Serialize;
-use yudao_framework::db::{mark_deleted, not_deleted};
+use yudao_framework::db::{SequenceTables, mark_deleted, not_deleted};
 use yudao_framework::error::global;
 use yudao_framework::security::{LoginUser, user_type};
 use yudao_framework::tenant::TenantCtx;
@@ -191,6 +191,22 @@ async fn lock_active_user<C: ConnectionTrait>(
         .is_some_and(|user| user.status == common_status::ENABLE))
 }
 
+/// 刷新令牌与访问令牌在 PostgreSQL 下共用的主键序列：Java 9be291b8 的 `OAuth2RefreshTokenDO` 与
+/// `OAuth2AccessTokenDO` 都写 `@KeySequence("system_oauth2_access_token_seq")`，同库与 Java 交替运行时
+/// 两边给刷新令牌取的主键来自同一序列，不会撞上对方已写的行。`system_oauth2_refresh_token_seq` 不用。
+///
+/// 早先 Rust 按表名从 `system_oauth2_refresh_token_seq` 给刷新令牌取主键；这类库的刷新令牌主键可能已越过
+/// 共用序列，启动时由 [`required_sequences`] 只读检查，需要时按报错先执行一次 `setval`（rust/DIFF.md）。
+pub(crate) const TOKEN_SEQUENCE: &str = "system_oauth2_access_token_seq";
+
+/// 从 [`TOKEN_SEQUENCE`] 取主键的表，供 server 启动时只读检查序列已越过各表已用的主键。
+pub(crate) fn required_sequences() -> Vec<SequenceTables> {
+    vec![SequenceTables {
+        sequence: TOKEN_SEQUENCE,
+        tables: vec![access::Entity.table_name(), refresh::Entity.table_name()],
+    }]
+}
+
 /// Java `createAccessToken`：同一事务内先插入刷新令牌再插入访问令牌，提交后写 Redis。
 ///
 /// 事务内锁住用户行复核状态，与并发的禁用、删除串行；此时用户已被禁用则返回「用户已被禁用」。
@@ -220,10 +236,11 @@ pub(crate) async fn create_access_token(
         tenant_id: Set(tenant.insert_id()?),
         ..Default::default()
     };
-    let refresh_token = yudao_framework::db::insert(&txn, refresh_model)
-        .await?
-        .exec_with_returning(&txn)
-        .await?;
+    let refresh_token =
+        yudao_framework::db::insert_with_sequence(&txn, refresh_model, TOKEN_SEQUENCE)
+            .await?
+            .exec_with_returning(&txn)
+            .await?;
     let token = insert_access_token(&txn, &refresh_token, &client).await?;
     txn.commit().await?;
     redis_set(ctx, &token).await;

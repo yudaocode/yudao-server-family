@@ -9,7 +9,7 @@ use sea_orm::DatabaseConnection;
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 use yudao_framework::apilog::{ApiLog, api_log};
-use yudao_framework::db::{SchemaCheckError, check_columns};
+use yudao_framework::db::{SchemaCheckError, check_columns, check_sequences};
 use yudao_framework::security;
 use yudao_framework::sse::{SseConfig, SseMessageSender};
 use yudao_framework::web::MAX_REQUEST_BODY_BYTES;
@@ -138,9 +138,10 @@ fn cors() -> CorsLayer {
         .allow_headers(AllowHeaders::mirror_request())
 }
 
-/// 启动时只读检查各模块所需的表和列。
+/// 启动时只读检查各模块所需的表和列，以及 PostgreSQL 共用主键序列已越过各表已用的主键。
 pub async fn check_schema(db: &DatabaseConnection) -> Result<(), SchemaCheckError> {
     let mut tables = yudao_module_system::required_tables();
     tables.extend(yudao_module_infra::required_tables());
-    check_columns(db, &tables).await
+    check_columns(db, &tables).await?;
+    check_sequences(db, &yudao_module_system::required_sequences()).await
 }

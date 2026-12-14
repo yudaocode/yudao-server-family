@@ -1,6 +1,8 @@
 //! 插入的统一入口。MySQL 由自增列生成主键；PostgreSQL 的表没有自增默认值，先取 `<表名>_seq`
 //! 的下一个值写入主键，对应 Java 实体的 `@KeySequence("<表名>_seq")` 与 MyBatis-Plus
-//! `PostgreKeyGenerator`。业务代码不直接写 `nextval`，也不给表加默认值。
+//! `PostgreKeyGenerator`。业务代码不直接写 `nextval`，也不给表加默认值。Java 实体的序列名不是
+//! `<表名>_seq` 时（9be291b8 只有 `OAuth2RefreshTokenDO` 用 `system_oauth2_access_token_seq`）用
+//! [`insert_with_sequence`] 显式给出。
 //!
 //! 工作区的 `clippy.toml` 禁止在别处直接调用 sea-orm 的 `insert`/`insert_many`，只有这里放行。
 #![allow(clippy::disallowed_methods)]
@@ -20,7 +22,19 @@ where
     C: ConnectionTrait,
 {
     let mut models = vec![model];
-    assign_ids(db, &mut models).await?;
+    assign_ids(db, &mut models, None).await?;
+    let model = models.pop().expect("一行");
+    Ok(<A::Entity as EntityTrait>::insert(model))
+}
+
+/// 同 [`insert`]，PostgreSQL 下从指定的序列取主键，对应 Java `@KeySequence` 写的序列名与表名不一致的实体。
+pub async fn insert_with_sequence<A, C>(db: &C, model: A, sequence: &str) -> Result<Insert<A>>
+where
+    A: ActiveModelTrait,
+    C: ConnectionTrait,
+{
+    let mut models = vec![model];
+    assign_ids(db, &mut models, Some(sequence)).await?;
     let model = models.pop().expect("一行");
     Ok(<A::Entity as EntityTrait>::insert(model))
 }
@@ -32,7 +46,7 @@ where
     C: ConnectionTrait,
 {
     let mut models: Vec<A> = models.into_iter().collect();
-    assign_ids(db, &mut models).await?;
+    assign_ids(db, &mut models, None).await?;
     Ok(<A::Entity as EntityTrait>::insert_many(models))
 }
 
@@ -46,7 +60,7 @@ where
 {
     let column = single_primary_key::<A::Entity>()?;
     let mut models = vec![model];
-    assign_ids(db, &mut models).await?;
+    assign_ids(db, &mut models, None).await?;
     let model = models.pop().expect("一行");
     if db.get_database_backend() == DbBackend::Postgres {
         let id = match model.get(column).into_value() {
@@ -79,8 +93,8 @@ pub fn request_id(backend: DbBackend, id: Option<i64>) -> ActiveValue<i64> {
     }
 }
 
-/// PostgreSQL 下给未设置主键的行取 `<表名>_seq` 的下一个值；已显式设置主键的行不变。
-async fn assign_ids<A, C>(db: &C, models: &mut [A]) -> Result<()>
+/// PostgreSQL 下给未设置主键的行取序列（`sequence`，默认 `<表名>_seq`）的下一个值；已显式设置主键的行不变。
+async fn assign_ids<A, C>(db: &C, models: &mut [A], sequence: Option<&str>) -> Result<()>
 where
     A: ActiveModelTrait,
     C: ConnectionTrait,
@@ -98,19 +112,22 @@ where
     if pending.is_empty() {
         return Ok(());
     }
-    let table = <A::Entity as Default>::default().table_name().to_owned();
+    let sequence = match sequence {
+        Some(sequence) => sequence.to_owned(),
+        None => format!("{}_seq", <A::Entity as Default>::default().table_name()),
+    };
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "SELECT nextval($1::regclass) AS id FROM generate_series(1, $2)",
             [
-                Value::from(format!("{table}_seq")),
+                Value::from(sequence.as_str()),
                 Value::from(pending.len() as i64),
             ],
         ))
         .await?;
     if rows.len() != pending.len() {
-        return Err(Error::internal(format!("{table}_seq 取到的主键数量不对")));
+        return Err(Error::internal(format!("{sequence} 取到的主键数量不对")));
     }
     let big = matches!(
         column.def().get_column_type(),
@@ -123,7 +140,7 @@ where
         } else {
             Value::from(
                 i32::try_from(id)
-                    .map_err(|_| Error::internal(format!("{table}_seq 的值超出主键类型")))?,
+                    .map_err(|_| Error::internal(format!("{sequence} 的值超出主键类型")))?,
             )
         };
         models[index].set(column, value);

@@ -18,6 +18,7 @@
 - 参数与权限的先后：Spring MVC 先绑定、校验参数，`@PreAuthorize` 在之后判权限码，无权限的用户缺参或参数错误时 Java 报 400。OAuth2 管理端按 Java 顺序（handler 取完参数后经 `security::Authorize` 判权限）；其它既有接口仍由 `permission()` 路由层在绑定之前判权限，同样情况报 403。两者只在「无权限且参数有误」时响应不同，均不执行业务。
 - 跨租户访问（`visit-tenant-id`）：与 Java `TenantVisitContextInterceptor` 相同，要求本人有 `system:tenant:visit` 权限（否则 403「您无权切换租户」），访问期间跳过功能权限与数据权限判定。Rust 额外校验目标租户：不存在、禁用、过期分别按 `validTenant` 报 1_002_015_000/001/002，Java 不校验目标。Vue3 选中无效租户后，除 `/system/auth/**`、`/system/user/profile/**` 外的请求（含租户下拉列表）都会报错；点下拉框的清除按钮或退出登录即可恢复（2026-12-05 用 Vue3 实测：过期租户 121 被拒，清除后选有效租户 166 正常列出其用户）。
 - 跨租户刷新令牌：Java 在 `buildUserInfo` 取不到用户而 NPE（500），Rust 报 400「无效的刷新令牌」且不改动令牌。
+- 令牌主键的启动检查：PostgreSQL 下刷新令牌与访问令牌同 Java 一样从 `system_oauth2_access_token_seq` 取主键（`OAuth2RefreshTokenDO`、`OAuth2AccessTokenDO` 的 `@KeySequence`）。早先 Rust 按表名从 `system_oauth2_refresh_token_seq` 给刷新令牌取主键，这样写过的库里刷新令牌的主键可能越过共用序列；启动时只读比较共用序列的下一个值与两张表已用的最大主键（含逻辑删除的行），不大于时报错退出并给出要执行的 `SELECT setval('system_oauth2_access_token_seq', <已用最大主键>)`（只前移序列，不改数据，Java 与 Rust 交替使用同一个库时同样需要），不自动改序列。Java 不检查，同样的库在签发时主键冲突、登录报 500。验证见 `server/tests/oauth2_token_sequence.rs`。
 - 操作日志的差异字段按 Java 属性名排序输出，Java 的实际顺序未逐一对照。
 - API 日志：`operate_module`、`operate_name` 为空（Java 取 `@Operation` 注解）；错误日志没有 Java 的异常类、文件、方法、行号，只记录异常名、消息、根因和 Rust 错误链；`trace_id` 为空。
 - `@URL` 校验按协议前缀近似。`AdminUserProfileUpdateMessage` 事件没有发布。删除用户时不删除其 OAuth2 授权码。
@@ -64,7 +65,7 @@
   SSE 默认关闭，与 Java 一致。Rust 每 25 秒复核连接凭据，登出、禁用、令牌过期后主动断开。Java 的 WebSocket 只在握手时校验；Java 的 SSE 握手时记下令牌到期时间，心跳时到期即发 `TOKEN_INVALID` 断开（`SseHeartbeatScheduler`），但不感知登出、禁用和撤销；慢连接按 256 条有界队列判定后移除（Java WebSocket 用 `ConcurrentWebSocketSessionDecorator` 5 秒发送超时、100 KB 缓冲）。
 - 文件存储：
   - LOCAL 在 Java 词法检查之上解析符号链接，读写删都不能经链接逃出基础目录（越界报 1_001_003_003），写入先写临时文件再改名，目标是符号链接时替换链接本身；Java 只做 `normalize` + `startsWith`，会跟随链接。基础路径本身由持有 `infra:file-config:*` 权限的管理员配置，与 Java 相同。
-  - 元数据一致性见 [AGENTS.md](AGENTS.md) 第 7 节「事务」：DB 存储器的内容与记录同事务（Java 不在事务里）；外置存储登记失败会补偿删除对象；删除时同 `(configId, path)` 还有在用记录（同日同名重复上传会覆盖同一对象）则只删记录、保留对象，Java 直接删对象；批量删除逐个提交，Java 先删全部对象再一次删记录。
+  - 元数据一致性见 [AGENTS.md](AGENTS.md) 第 7 节「事务」：DB 存储器的内容与记录同事务（Java 不在事务里）；外置存储登记失败会补偿删除对象（同一对象还有本进程进行中的同日同名上传或在用记录时保留；只协调本进程，多实例同时上传同日同名文件时一个实例的补偿仍可能删掉另一实例刚写入、尚未登记的对象，Java 不补偿、只留孤儿对象）；删除时同 `(configId, path)` 还有在用记录（同日同名重复上传会覆盖同一对象）则只删记录、保留对象，Java 直接删对象；批量删除逐个提交，Java 先删全部对象再一次删记录。
   - 删除幂等：SFTP 文件不存在视为成功（Java `rm` 报 500），S3 404 视为成功。下载不存在的文件：LOCAL、FTP、DB 为 404，SFTP、S3 与 Java 一样为 500。
   - FTP、SFTP 每次操作新建连接（Java 上传复用长连接）；超时为连接 3 秒、单步 10 秒、传输整体 300 秒（Java 为 SO 超时 10 秒）。SFTP 不支持 Java 额外开启的 `ssh-dss` 主机密钥算法。FTP 主动模式按 suppaftp 实现，未在容器网络下验证。
   - S3 服务端上传、删除、下载用查询串签名（15 分钟，`UNSIGNED-PAYLOAD`），Java SDK 用请求头签名；预签名 URL（24 小时）、domain、region、预签名节点的推导与 Java 一致。只验证了 MinIO 路径风格（公开与私有桶）和公网 HTTPS 握手；阿里云、腾讯云、七牛、AWS 等真实账号的虚拟主机风格未验证。

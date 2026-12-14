@@ -37,6 +37,16 @@ pub enum SchemaCheckError {
     Missing(Vec<String>),
     #[error("暂不支持的数据库：{0:?}")]
     UnsupportedBackend(DbBackend),
+    #[error(
+        "主键序列 {sequence} 的下一个值 {next} 不大于 {table} 已用的主键 {used}，新写入会主键冲突；\
+         请先执行 SELECT setval('{sequence}', {used}) 再启动（只前移序列，不改数据）"
+    )]
+    SequenceBehind {
+        sequence: String,
+        next: i64,
+        table: String,
+        used: i64,
+    },
     #[error(transparent)]
     Db(#[from] DbErr),
 }
@@ -92,6 +102,68 @@ pub async fn check_columns<C: ConnectionTrait>(
     } else {
         Err(SchemaCheckError::Missing(missing))
     }
+}
+
+/// 一个主键序列与从它取主键的表（PostgreSQL）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SequenceTables {
+    pub sequence: &'static str,
+    pub tables: Vec<&'static str>,
+}
+
+/// 启动时只读检查 PostgreSQL 主键序列的下一个值大于各表已用的最大主键（含逻辑删除的行），否则新写入
+/// 会主键冲突，例如早先按别的序列写入过的表改从共用序列取值。只读，不推进序列；MySQL 用自增列，不检查。
+pub async fn check_sequences<C: ConnectionTrait>(
+    db: &C,
+    required: &[SequenceTables],
+) -> Result<(), SchemaCheckError> {
+    if db.get_database_backend() != DbBackend::Postgres {
+        return Ok(());
+    }
+    for item in required {
+        // 序列名、表名都是代码里的常量，不来自外部输入
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                format!(
+                    "SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END AS next \
+                     FROM \"{}\"",
+                    item.sequence
+                ),
+            ))
+            .await?
+            .ok_or_else(|| DbErr::RecordNotFound(item.sequence.to_owned()))?;
+        let next: i64 = row.try_get("", "next")?;
+        let mut used: Option<(&str, i64)> = None;
+        for table in &item.tables {
+            let row = db
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    format!("SELECT CAST(MAX(id) AS BIGINT) AS used FROM \"{table}\""),
+                ))
+                .await?;
+            let max = match row {
+                Some(row) => row.try_get::<Option<i64>>("", "used")?,
+                None => None,
+            };
+            if let Some(max) = max
+                && used.is_none_or(|(_, current)| max > current)
+            {
+                used = Some((table, max));
+            }
+        }
+        if let Some((table, used)) = used
+            && used >= next
+        {
+            return Err(SchemaCheckError::SequenceBehind {
+                sequence: item.sequence.to_owned(),
+                next,
+                table: table.to_owned(),
+                used,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn missing_columns(

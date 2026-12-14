@@ -23,7 +23,7 @@ import java.util.stream.Collectors;
  * java -cp $CP:/tmp/probe JacksonBindingProbe jackson-binding.cases > jackson-binding.java.out
  * </pre>
  *
- * @author HUIHUI
+ * @author 芋道源码
  */
 public class JacksonBindingProbe {
 

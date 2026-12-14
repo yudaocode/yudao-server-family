@@ -50,7 +50,7 @@ use std::time::Duration;
 
 use axum::Router;
 use sea_orm::DatabaseConnection;
-use yudao_framework::db::TableColumns;
+use yudao_framework::db::{SequenceTables, TableColumns};
 use yudao_framework::dict::Dicts;
 use yudao_framework::redis::RedisConnection;
 use yudao_framework::security::Security;
@@ -266,4 +266,9 @@ pub fn required_tables() -> Vec<TableColumns> {
         TableColumns::of(social_user::Entity).with_soft_delete(),
         TableColumns::of(social_user_bind::Entity).with_soft_delete(),
     ]
+}
+
+/// 本模块在 PostgreSQL 下与表名不一致的主键序列及从它取主键的表，供 server 启动时只读检查。
+pub fn required_sequences() -> Vec<SequenceTables> {
+    oauth2::token::required_sequences()
 }
