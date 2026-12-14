@@ -102,17 +102,14 @@ export class CodegenService {
   private async withReader<T>(dataSourceConfigId: bigint, read: (reader: MetaReader) => Promise<T>): Promise<T> {
     const connection = await this.dataSources.openDataSource(dataSourceConfigId);
     if (connection === null) {
-      return read(new MetaReader((sql, params) => this.dataSource.query<Array<Record<string, unknown>>>(sql, [...params])));
+      // 主库可以是 PostgreSQL（经 pg_catalog 读取）；其它数据源只支持 MySQL
+      const dialect = this.dataSource.options.type === 'postgres' ? 'postgresql' : 'mysql';
+      return read(new MetaReader((sql, params) => this.dataSource.query<Array<Record<string, unknown>>>(sql, [...params]), dialect));
     }
     try {
-      return await read(
-        new MetaReader(async (sql, params) => {
-          const [rows] = await connection.query(sql, [...params]);
-          return rows as Array<Record<string, unknown>>;
-        }),
-      );
+      return await read(new MetaReader((sql, params) => connection.query(sql, params), connection.dialect));
     } finally {
-      await connection.end().catch(() => connection.destroy());
+      await connection.close();
     }
   }
 

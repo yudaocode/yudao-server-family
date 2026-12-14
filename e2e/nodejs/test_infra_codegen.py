@@ -5,17 +5,20 @@ update/delete）、CodegenServiceImpl（导入整体事务与校验顺序、upda
 全部重建、批量删除不校验存在）、DatabaseTableServiceImpl（排除工作流、定时任务、Oracle 系统表与带 `$` 的表，按表名
 排序，名称与注释区分大小写过滤）、CodegenBuilder（默认值）。在本轮专用库建探测表，字段推导对照
 fixtures/codegen_mysql_meta.json（MyBatis Plus Generator 3.5.18.1 + Connector/J + CodegenBuilder 读取同一批 MySQL 8.4
-表的 Java 实测结果，与 Go、Rust 侧共用同一份数据）。Node 只支持 MySQL；预览与下载的后端文件为 NestJS TypeScript。
+表的 Java 实测结果，与 Go、Rust 侧共用同一份数据）。run.sh --db postgresql 时改建 PostgreSQL 探测表（含枚举、域、数组、
+已删除的列、分区表、物化视图），对照 fixtures/codegen_postgres_meta.json（同版本 Generator + pgjdbc 42.7.14 读取同一批
+PostgreSQL 17 表的 Java 实测结果，取自 e2e/go/fixtures 的同名文件）。预览与下载的后端文件为 NestJS TypeScript。
 """
 
 import io
+import datetime
 import json
 import os
 import unittest
 import urllib.parse
 import zipfile
 
-from e2e_support import create_tenant, request, root_admin, run_sql
+from e2e_support import create_tenant, is_postgres, request, root_admin, run_sql
 from test_auth_login import UNAUTHORIZED, bearer
 from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, root_token, tag
 
@@ -93,7 +96,109 @@ PROBE_DDL = [
     "CREATE VIEW probe_view AS SELECT id FROM probe_types",
 ]
 
-FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "codegen_mysql_meta.json")
+# 表、字段与 Rust 侧 PROBE_DDL_POSTGRES 一致（字段推导对照同一份 Java 结果）；名称改成 Node 专用前缀
+PROBE_DDL_POSTGRES = [
+    "CREATE TYPE node_e2e_cg_mood AS ENUM ('a', 'b')",
+    "CREATE DOMAIN node_e2e_cg_domain AS varchar(16) NOT NULL",
+    """CREATE TABLE probe_types (
+      id bigint NOT NULL,
+      c_int int NOT NULL,
+      c_smallint smallint NULL,
+      c_dropped int NULL,
+      c_bool bool NULL,
+      c_bit1 bit(1) NOT NULL DEFAULT B'0',
+      c_bit8 bit(8) NULL,
+      c_varbit varbit(8) NULL,
+      c_dec102 numeric(10,2) NULL,
+      c_dec100 numeric(10,0) NULL,
+      c_dec50 numeric(5,0) NULL,
+      c_dec40 numeric(4,0) NULL,
+      c_dec190 numeric(19,0) NULL,
+      c_numeric numeric NULL,
+      c_real real NULL,
+      c_double double precision NULL,
+      c_money money NULL,
+      c_char char(10) NULL,
+      c_varchar varchar(255) NOT NULL DEFAULT '',
+      c_text text NULL,
+      c_json json NULL,
+      c_jsonb jsonb NULL,
+      c_uuid uuid NULL,
+      c_xml xml NULL,
+      c_inet inet NULL,
+      c_date date NULL,
+      c_timestamp timestamp NOT NULL,
+      c_timestamp3 timestamp(3) NULL,
+      c_timestamptz timestamptz NULL,
+      c_time time NULL,
+      c_timetz timetz NULL,
+      c_bytea bytea NULL,
+      c_int_array int[] NULL,
+      c_enum node_e2e_cg_mood NULL,
+      c_domain node_e2e_cg_domain,
+      c_oid oid NULL,
+      c_name name NULL,
+      "USER_ID" bigint NULL,
+      "userName" varchar(30) NULL,
+      avatar_url varchar(255) NULL,
+      cancel_reason varchar(255) NULL,
+      memo varchar(255) NULL,
+      creator varchar(64) NULL DEFAULT '',
+      create_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updater varchar(64) NULL DEFAULT '',
+      update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      deleted int2 NOT NULL DEFAULT 0,
+      tenant_id int8 NOT NULL DEFAULT 0,
+      PRIMARY KEY (id)
+    )""",
+    "ALTER TABLE probe_types DROP COLUMN c_dropped",
+    "COMMENT ON TABLE probe_types IS '类型探测表'",
+    *(f"COMMENT ON COLUMN probe_types.{column} IS '{comment}'" for column, comment in (
+        ("id", "编号"), ("c_int", "整数"), ("c_smallint", "小整数"), ("c_bool", "布尔"), ("c_bit1", "是否"),
+        ("c_bit8", "位串"), ("c_varbit", "变长位串"), ("c_dec102", "金额 price"), ("c_dec100", "十位"),
+        ("c_dec50", "五位"), ("c_dec40", "四位"), ("c_dec190", "十九位"), ("c_numeric", "数值"), ("c_real", "单精度"),
+        ("c_double", "双精度"), ("c_money", "货币"), ("c_char", "定长"), ("c_varchar", "名字 \"双引号\" ''单引号''"),
+        ("c_text", "内容 content"), ("c_json", "JSON"), ("c_jsonb", "JSONB"), ("c_uuid", "UUID"), ("c_xml", "XML"),
+        ("c_inet", "地址"), ("c_date", "日期"), ("c_timestamp", "创建时间"), ("c_timestamp3", "毫秒时间"),
+        ("c_timestamptz", "时区时间"), ("c_time", "时刻"), ("c_timetz", "时区时刻"), ("c_bytea", "二进制"),
+        ("c_int_array", "数组"), ("c_enum", "枚举 type"), ("c_domain", "域"), ("c_oid", "对象编号"), ("c_name", "名称"),
+        ('"USER_ID"', "用户编号"), ('"userName"', "用户名"), ("avatar_url", "头像地址"), ("cancel_reason", "原因"),
+        ("memo", "备注 memo"), ("creator", "创建者"), ("create_time", "创建时间"), ("updater", "更新者"),
+        ("update_time", "更新时间"), ("deleted", "是否删除"), ("tenant_id", "租户编号"))),
+    "CREATE TABLE probe_nopk (name varchar(20) NOT NULL, sort int NULL)",
+    "COMMENT ON TABLE probe_nopk IS E'无主键\\r\\n两行'",
+    "COMMENT ON COLUMN probe_nopk.name IS '名称'",
+    "COMMENT ON COLUMN probe_nopk.sort IS '排序'",
+    "CREATE TABLE probe_nocomment (id bigint NOT NULL PRIMARY KEY)",
+    "COMMENT ON COLUMN probe_nocomment.id IS '编号'",
+    "CREATE TABLE probe_blank (id bigint NOT NULL PRIMARY KEY)",
+    "COMMENT ON TABLE probe_blank IS '  '",
+    "COMMENT ON COLUMN probe_blank.id IS '  '",
+    "CREATE TABLE probe_colnull (id bigint NOT NULL PRIMARY KEY, x int NULL)",
+    "COMMENT ON TABLE probe_colnull IS '字段缺注释'",
+    "COMMENT ON COLUMN probe_colnull.id IS '编号'",
+    "CREATE TABLE probe_multipk (a int NOT NULL, b int NOT NULL, PRIMARY KEY (b, a))",
+    "COMMENT ON TABLE probe_multipk IS '联合主键'",
+    "COMMENT ON COLUMN probe_multipk.a IS 'A'",
+    "COMMENT ON COLUMN probe_multipk.b IS 'B'",
+    'CREATE TABLE "Probe_Upper" ("Id" bigint NOT NULL PRIMARY KEY)',
+    """COMMENT ON TABLE "Probe_Upper" IS '大写表名'""",
+    """COMMENT ON COLUMN "Probe_Upper"."Id" IS '编号'""",
+    # 分区表与分区都列出
+    "CREATE TABLE probe_part (id bigint NOT NULL, d date NOT NULL) PARTITION BY RANGE (d)",
+    "COMMENT ON TABLE probe_part IS '分区表'",
+    "CREATE TABLE probe_part_2026 PARTITION OF probe_part FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+    # 列表时按名排除的表；视图、物化视图不列出
+    "CREATE TABLE act_node_e2e_cg (id int PRIMARY KEY)",
+    'CREATE TABLE "QRTZ_NODE_E2E_CG" (id int PRIMARY KEY)',
+    "CREATE TABLE hs_node_e2e_cg (id int PRIMARY KEY)",
+    'CREATE TABLE "node_e2e_cg$x" (id int PRIMARY KEY)',
+    "CREATE VIEW probe_view AS SELECT id FROM probe_types",
+    "CREATE MATERIALIZED VIEW probe_mview AS SELECT id FROM probe_types",
+]
+
+FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures",
+                       "codegen_postgres_meta.json" if is_postgres() else "codegen_mysql_meta.json")
 COLUMN_KEYS = ["columnName", "dataType", "columnComment", "nullable", "primaryKey", "ordinalPosition", "javaType",
                "javaField", "createOperation", "updateOperation", "listOperation", "listOperationCondition",
                "listOperationResult", "htmlType"]
@@ -112,7 +217,10 @@ def setup_probes():
     """本轮库建一次探测表（各用例共用，导入后的修改都在本轮新建的表上做）。"""
     global _PROBES
     if not _PROBES:
-        run_sql(";\n".join(PROBE_DDL) + ";")
+        if is_postgres():
+            run_sql(";\n".join(PROBE_DDL_POSTGRES) + ";", rewrite=False)
+        else:
+            run_sql(";\n".join(PROBE_DDL) + ";")
         _PROBES = True
 
 
@@ -141,6 +249,12 @@ def table_list():
 def new_table(comment="新表"):
     """建一张本用例专用的表（名字带随机后缀），返回表名。"""
     name = "probe_e2e_" + tag()
+    if is_postgres():
+        run_sql(f"CREATE TABLE {name} (id bigint NOT NULL PRIMARY KEY, user_name varchar(30) NOT NULL, "
+                f"status smallint NULL); COMMENT ON TABLE {name} IS '{comment}'; "
+                f"COMMENT ON COLUMN {name}.id IS '编号'; COMMENT ON COLUMN {name}.user_name IS '名字'; "
+                f"COMMENT ON COLUMN {name}.status IS '状态';", rewrite=False)
+        return name
     run_sql(f"CREATE TABLE {name} (id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '编号', "
             f"user_name varchar(30) NOT NULL COMMENT '名字', status tinyint NULL COMMENT '状态') COMMENT = '{comment}';")
     return name
@@ -148,6 +262,12 @@ def new_table(comment="新表"):
 
 def add_column(name, column, definition, comment=None):
     """给表加一列（comment 为 None 时不写注释）。"""
+    if is_postgres():
+        sql = f"ALTER TABLE {name} ADD COLUMN {column} {definition};"
+        if comment is not None:
+            sql += f" COMMENT ON COLUMN {name}.{column} IS '{comment}';"
+        run_sql(sql, rewrite=False)
+        return
     run_sql(f"ALTER TABLE {name} ADD COLUMN {column} {definition}" +
             ("" if comment is None else f" COMMENT '{comment}'") + ";")
 
@@ -181,6 +301,9 @@ class CodegenTest(unittest.TestCase):
         names = [item["name"] for item in body["data"]]
         expected = ["Probe_Upper", "probe_blank", "probe_colnull", "probe_multipk", "probe_nocomment", "probe_nopk",
                     "probe_types"]
+        if is_postgres():
+            # 分区表（relkind p）与分区都列出
+            expected = expected[:6] + ["probe_part", "probe_part_2026"] + expected[6:]
         self.assertEqual([name for name in names if not name.startswith("probe_e2e_")], expected)
         self.assertEqual(names, sorted(names))  # String#compareTo：大写在前
         by_name = {item["name"]: item for item in body["data"]}
@@ -196,7 +319,7 @@ class CodegenTest(unittest.TestCase):
         self.assertEqual(commented, ok([{"name": "probe_nopk", "comment": "无主键\t两行"}]))
         everything = [item["name"] for item in api("GET", "/infra/codegen/db/table/list",
                                                   query={"dataSourceConfigId": 0})["data"]]
-        for excluded in ("act_node_e2e_cg", "QRTZ_NODE_E2E_CG", "hs_node_e2e_cg", "node_e2e_cg$x", "probe_view"):
+        for excluded in ("act_node_e2e_cg", "QRTZ_NODE_E2E_CG", "hs_node_e2e_cg", "node_e2e_cg$x", "probe_view", "probe_mview"):
             self.assertNotIn(excluded, everything)
         self.assertIn("system_users", everything)
         self.assertIn("infra_codegen_table", everything)
@@ -339,7 +462,11 @@ class CodegenTest(unittest.TestCase):
         self.assertEqual(list(page["data"]["list"][0]), TABLE_KEYS)
         created = run_sql(f"SELECT DATE_FORMAT(create_time, '%Y-%m-%d %H:%i:%s') FROM infra_codegen_table "
                           f"WHERE id = {table_id};")[0][0]
-        upper = created  # MySQL datetime 只到秒
+        # MySQL datetime 只到秒；PostgreSQL timestamp 存到微秒（Java 同样写入带小数的当前时间），上界放宽一秒
+        upper = created
+        if is_postgres():
+            upper = (datetime.datetime.strptime(created, "%Y-%m-%d %H:%M:%S") +
+                     datetime.timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")
         ranged = api("GET", "/infra/codegen/table/page",
                      query={"tableName": name, "createTime[0]": created, "createTime[1]": upper})
         self.assertEqual(ranged["data"]["total"], 1, ranged)
@@ -459,7 +586,14 @@ class CodegenTest(unittest.TestCase):
         # 生成的菜单 SQL 能执行：一个菜单与五个按钮挂在上级菜单 1 下
         sql = codes["sql/sql.sql"]
         self.assertTrue(sql.startswith("-- 菜单 SQL\nINSERT INTO system_menu("), sql)
-        run_sql(sql)
+        if is_postgres():
+            # PostgreSQL 分支按 lastval() 取菜单编号，要求 system_menu.id 默认取 system_menu_seq；根 SQL 的表没有默认值，
+            # 在同一事务里临时加上默认值执行、再去掉（同 e2e/go）
+            self.assertIn("v_parent_id := lastval();", sql)
+            run_sql("BEGIN; ALTER TABLE system_menu ALTER COLUMN id SET DEFAULT nextval('system_menu_seq');\n" + sql +
+                    "\nALTER TABLE system_menu ALTER COLUMN id DROP DEFAULT; COMMIT;", rewrite=False)
+        else:
+            run_sql(sql)
         menu = run_sql(f"SELECT id, parent_id, component, component_name FROM system_menu "
                        f"WHERE name = '{comment}管理' AND deleted = 0;")
         self.assertEqual(len(menu), 1, menu)

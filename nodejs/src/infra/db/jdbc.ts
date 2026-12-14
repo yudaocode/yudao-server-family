@@ -1,9 +1,10 @@
 /**
- * 数据源配置的 JDBC 地址：解析、连接校验（JdbcUtils#isConnectionOK）与主库展示。按 Go 的做法解析 Connector/J 与
- * pgjdbc 的常见写法；Node 只带 MySQL 驱动（mysql2），`jdbc:postgresql://` 能解析但按连不上处理（nodejs/AGENTS.md
+ * 数据源配置的 JDBC 地址：解析、连接校验（JdbcUtils#isConnectionOK）、打开连接（代码生成读取表结构）与主库展示。按 Go 的
+ * 做法解析 Connector/J 与 pgjdbc 的常见写法：`jdbc:mysql://` 用 mysql2，`jdbc:postgresql://` 用 pg（nodejs/AGENTS.md
  * 第 13 节）。
  */
 import { createConnection, type Connection, type ConnectionOptions } from 'mysql2/promise';
+import pg from 'pg';
 
 /** 连接校验的超时（Java 走 JDBC 驱动的默认值：Connector/J 不限时，pgjdbc 10 秒；同 Go 取 5 秒）。 */
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -259,16 +260,113 @@ async function openMySql(url: JdbcUrl, host: JdbcHost, username: string, passwor
   }
 }
 
+type PgSsl = false | { rejectUnauthorized: boolean; checkServerIdentity?: () => undefined };
+
+/**
+ * pgjdbc 的 sslmode（默认 prefer；只写 ssl=true 时为 verify-full，同 Go）换成 pg 的 ssl 选项，按尝试顺序给出：prefer 先 TLS
+ * （不校验证书）、服务端不支持 TLS 时改用明文，allow 先明文、被拒再 TLS；require 不校验证书；verify-ca 只校验证书链，
+ * verify-full 还校验主机名。其它取值为 null（连不上，pgx 同样拒绝）。
+ */
+export function pgSslAttempts(params: ReadonlyMap<string, string>): PgSsl[] | null {
+  let mode = params.get('sslmode') ?? '';
+  if (mode === '') {
+    mode = (params.get('ssl') ?? '').toLowerCase() === 'true' ? 'verify-full' : 'prefer';
+  }
+  switch (mode) {
+    case 'disable':
+      return [false];
+    case 'allow':
+      return [false, { rejectUnauthorized: false }];
+    case 'prefer':
+      return [{ rejectUnauthorized: false }, false];
+    case 'require':
+      return [{ rejectUnauthorized: false }];
+    case 'verify-ca':
+      return [{ rejectUnauthorized: true, checkServerIdentity: () => undefined }];
+    case 'verify-full':
+      return [{ rejectUnauthorized: true }];
+    default:
+      return null;
+  }
+}
+
+/**
+ * 连接一个 PostgreSQL 主机并执行 `SELECT 1`：currentSchema 作为 search_path、ApplicationName 作为 application_name 随启动参数
+ * 发送，其余参数不转换（同 Go）；库名为空时与 pgjdbc 一样用用户名。
+ */
+async function openPostgres(url: JdbcUrl, host: JdbcHost, username: string, password: string): Promise<pg.Client> {
+  const attempts = pgSslAttempts(url.params);
+  if (attempts === null) {
+    throw new Error('不支持的 sslmode');
+  }
+  const schema = url.params.get('currentSchema') ?? '';
+  const applicationName = url.params.get('ApplicationName') ?? '';
+  let lastError: unknown = null;
+  for (const ssl of attempts) {
+    const client = new pg.Client({
+      host: host.host,
+      port: host.port,
+      user: username,
+      password,
+      database: url.database === '' ? username : url.database,
+      ssl,
+      connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+      ...(schema === '' ? {} : { options: `-c search_path=${schema.replace(/[\\ ]/g, '\\$&')}` }),
+      ...(applicationName === '' ? {} : { application_name: applicationName }),
+    });
+    // 连接建立后的意外错误（如服务端断开）只让后续语句失败，不成为进程级的未处理事件
+    client.on('error', () => undefined);
+    try {
+      await withTimeout(client.connect(), CONNECT_TIMEOUT_MS, () => void client.end().catch(() => undefined));
+      await withTimeout(client.query('SELECT 1'), CONNECT_TIMEOUT_MS, () => void client.end().catch(() => undefined));
+      return client;
+    } catch (error) {
+      await client.end().catch(() => undefined);
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('连接 PostgreSQL 失败');
+}
+
+/** 外部数据源的连接（代码生成读取表结构用）：按列别名取值的查询与关闭。 */
+export interface JdbcConnection {
+  readonly dialect: 'mysql' | 'postgresql';
+  /** 执行查询；MySQL 用 `?` 占位，PostgreSQL 用 `$n`。 */
+  query(sql: string, params: readonly unknown[]): Promise<Array<Record<string, unknown>>>;
+  /** 关闭连接，不抛错。 */
+  close(): Promise<void>;
+}
+
+async function openHost(url: JdbcUrl, host: JdbcHost, username: string, password: string): Promise<JdbcConnection> {
+  if (url.kind === 'postgresql') {
+    const client = await openPostgres(url, host, username, password);
+    return {
+      dialect: 'postgresql',
+      query: async (sql, params) => (await client.query(sql, [...params])).rows as Array<Record<string, unknown>>,
+      close: () => client.end().catch(() => undefined),
+    };
+  }
+  const connection: Connection = await openMySql(url, host, username, password);
+  return {
+    dialect: 'mysql',
+    query: async (sql, params) => {
+      const [rows] = await connection.query(sql, [...params]);
+      return rows as Array<Record<string, unknown>>;
+    },
+    close: () => connection.end().catch(() => connection.destroy()),
+  };
+}
+
 /** JdbcUtils#isConnectionOK：能建立连接即为成功，任何错误都按失败。多个主机依次尝试。 */
 export async function isConnectionOk(rawUrl: string, username: string, password: string): Promise<boolean> {
   const url = parseJdbcUrl(rawUrl);
-  if (url === null || url.kind !== 'mysql') {
+  if (url === null) {
     return false;
   }
   for (const host of url.hosts) {
     try {
-      const connection = await openMySql(url, host, username, password);
-      await connection.end().catch(() => connection.destroy());
+      const connection = await openHost(url, host, username, password);
+      await connection.close();
       return true;
     } catch {
       // 下一个主机
@@ -278,18 +376,18 @@ export async function isConnectionOk(rawUrl: string, username: string, password:
 }
 
 /**
- * 按 JDBC 地址打开一个外部 MySQL 数据源的连接（代码生成读取表结构用，用完由调用方关闭）。多个主机依次尝试，第一个能连上的
+ * 按 JDBC 地址打开一个外部数据源的连接（代码生成读取表结构用，用完由调用方关闭）。多个主机依次尝试，第一个能连上的
  * 为准；地址不支持或都连不上时抛错（Java 由 MyBatis Plus Generator 建连失败，按系统异常处理）。
  */
-export async function openJdbc(rawUrl: string, username: string, password: string): Promise<Connection> {
+export async function openJdbc(rawUrl: string, username: string, password: string): Promise<JdbcConnection> {
   const url = parseJdbcUrl(rawUrl);
-  if (url === null || url.kind !== 'mysql') {
-    throw new Error('不支持的 JDBC 地址（只支持 jdbc:mysql://）');
+  if (url === null) {
+    throw new Error('不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://）');
   }
   let lastError: unknown = null;
   for (const host of url.hosts) {
     try {
-      return await openMySql(url, host, username, password);
+      return await openHost(url, host, username, password);
     } catch (error) {
       lastError = error;
     }
@@ -323,8 +421,8 @@ export interface MasterDataSource {
 }
 
 /**
- * 本服务的 `mysql://用户:密码@主机:端口/库名?参数` 转成 `jdbc:mysql://主机:端口/库名[?白名单参数]` 与用户名（同 Go）。
- * 不是 mysql:// 或解析失败时为 null（列表不含主库）。
+ * 本服务的 `mysql://用户:密码@主机:端口/库名?参数` 转成 `jdbc:mysql://主机:端口/库名[?白名单参数]` 与用户名（同 Go），
+ * `postgres://`、`postgresql://` 同样转成 `jdbc:postgresql://…`。其它协议或解析失败时为 null（列表不含主库）。
  */
 export function masterDataSource(raw: string): MasterDataSource | null {
   let parsed: URL;
@@ -333,10 +431,11 @@ export function masterDataSource(raw: string): MasterDataSource | null {
   } catch {
     return null;
   }
-  if (parsed.protocol !== 'mysql:' || parsed.host === '') {
+  const kind = { 'mysql:': 'mysql', 'postgres:': 'postgresql', 'postgresql:': 'postgresql' }[parsed.protocol];
+  if (kind === undefined || parsed.host === '') {
     return null;
   }
-  let url = `jdbc:mysql://${parsed.host}${parsed.pathname}`;
+  let url = `jdbc:${kind}://${parsed.host}${parsed.pathname}`;
   const kept: string[] = [];
   for (const key of MASTER_PARAMS) {
     for (const value of parsed.searchParams.getAll(key)) {

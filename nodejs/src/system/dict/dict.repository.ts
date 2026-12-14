@@ -154,7 +154,13 @@ export class DictRepository {
 
   /** DictTypeMapper#updateToDelete 的原生 SQL：不带逻辑删除条件，也不填 updater。 */
   async updateTypeToDelete(manager: EntityManager, id: bigint, deletedTime: string): Promise<void> {
-    await manager.query(`UPDATE ${Tables.DICT_TYPE} SET deleted = 1, deleted_time = ? WHERE id = ?`, [deletedTime, id.toString()]);
+    // 只改这两列、不经审计填充；用查询构造器生成方言对应的占位符（MySQL `?`、PostgreSQL `$n`）
+    await manager
+      .createQueryBuilder()
+      .update(Tables.DICT_TYPE)
+      .set({ deleted: 1, deleted_time: deletedTime })
+      .where('id = :id', { id: id.toString() })
+      .execute();
   }
 
   // ---------- 字典数据 ----------

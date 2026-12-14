@@ -27,7 +27,8 @@ import unittest
 import urllib.parse
 import zoneinfo
 
-from e2e_support import create_tenant, env, request, root_admin, run_sql, server_env, sql_string
+from e2e_support import (RowLock, create_tenant, env, is_postgres, request, root_admin, run_sql, server_env, sql_string,
+                          wait_blocked_update)
 from test_auth_login import UNAUTHORIZED, bearer, tenant_headers
 from test_system_admin import (FORBIDDEN, SYSTEM_ERROR, api, error, granted_user, invalid, login_token, ok,
                                root_token, tag)
@@ -98,50 +99,6 @@ def paused_seeds():
         yield
     finally:
         run_sql(f"UPDATE infra_job SET status = 1 WHERE handler_name IN ({seeds}) AND deleted = 0;")
-
-
-class RowLock:
-    """另一个 MySQL 会话锁住一行，直到 release：KILL 该会话，事务回滚、行锁释放。
-
-    拿到行锁后再取一把命名锁作为「已持锁」的信号，IS_USED_LOCK 同时给出该会话的连接编号。
-    """
-
-    def __init__(self, table, row_id):
-        self.name = "e2e_job_hold_" + tag()
-        sql = (f"BEGIN; SELECT id FROM {table} WHERE id = {row_id} FOR UPDATE; DO GET_LOCK('{self.name}', 0); "
-               "DO SLEEP(50); COMMIT;")
-        self.thread = threading.Thread(target=self._run, args=(sql,), daemon=True)
-        self.thread.start()
-        deadline = time.monotonic() + 30
-        while True:
-            holder = run_sql(f"SELECT IFNULL(IS_USED_LOCK('{self.name}'), 0);")[-1][0]
-            if holder != "0":
-                self.connection = int(holder)
-                return
-            if time.monotonic() > deadline or not self.thread.is_alive():
-                raise AssertionError("后台会话没有拿到行锁")
-            time.sleep(0.05)
-
-    @staticmethod
-    def _run(sql):
-        try:
-            run_sql(sql)
-        except Exception:  # release 时 KILL 了该会话
-            pass
-
-    def release(self):
-        run_sql(f"KILL {self.connection};")
-        self.thread.join(timeout=60)
-
-
-def wait_blocked_update(table, timeout=30, statement="UPDATE"):
-    """等到有请求的 UPDATE（或 statement 指定的 INSERT INTO）阻塞在该表（另一个会话持有行锁或间隙锁）。"""
-    deadline = time.monotonic() + timeout
-    while count("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
-                f"AND INFO LIKE '{statement} `{table}`%';") == 0:
-        if time.monotonic() > deadline:
-            raise AssertionError(f"请求没有阻塞在 {table} 的写库")
-        time.sleep(0.05)
 
 
 def one_shot_cron(seconds_ahead):
@@ -258,6 +215,15 @@ class JobCrudTest(unittest.TestCase):
         # 相同，test_system_explicit_id.py），异常随之回滚，不留行；部门等创建没有事务、行保留
         run_sql("UPDATE infra_job SET deleted = 1 WHERE handler_name = 'tokenCleanJob';")
         job_id = -(700_000 + int(tag(), 16) % 100_000)
+        if is_postgres():  # PostgreSQL 上 @KeySequence 取序列值覆盖请求里的编号，负数编号不生效、照常创建（同 e2e/go）
+            created = call("POST", "/infra/job/create", job_body(id=job_id))
+            try:
+                self.assertEqual(created["code"], 0, created)
+                self.assertGreater(created["data"], 0)
+                self.assertEqual(count(f"SELECT COUNT(*) FROM infra_job WHERE id = {job_id};"), 0)
+            finally:
+                run_sql("UPDATE infra_job SET deleted = 1 WHERE handler_name = 'tokenCleanJob';")
+            return
         self.assertEqual(call("POST", "/infra/job/create", job_body(id=job_id)), SYSTEM_ERROR)
         # 不再触发的表达式同样先在插入处失败（Java 先插入、再加入 Quartz）
         self.assertEqual(call("POST", "/infra/job/create", job_body(id=job_id, cronExpression="0 0 0 1 1 ? 2000")),
@@ -583,7 +549,11 @@ class JobConcurrencyTest(unittest.TestCase):
                     created = call("POST", "/infra/job/create", job_body())
                     self.assertEqual(created["code"], 0, created)
                     job_id = created["data"]
-                lock = RowLock("infra_job", job_id)
+                if action == "create" and is_postgres():
+                    # PostgreSQL 没有间隙锁，主键也取序列值：另一会话以 SHARE 模式锁表，挡住插入（同 e2e/go）
+                    lock = RowLock("infra_job", None, "LOCK TABLE infra_job IN SHARE MODE")
+                else:
+                    lock = RowLock("infra_job", job_id)
                 released = False
                 try:
                     cron, at = one_shot_cron(4)
@@ -603,7 +573,12 @@ class JobConcurrencyTest(unittest.TestCase):
                     lock.release()
                     released = True
                     thread.join(timeout=30)
-                    self.assertEqual(results, [want])
+                    if action == "create" and is_postgres():
+                        # PostgreSQL 上 @KeySequence 取序列值，请求里的编号不生效
+                        self.assertEqual(results[0]["code"], 0, results)
+                        job_id = results[0]["data"]
+                    else:
+                        self.assertEqual(results, [want])
                     logs = wait_logs(job_id, lambda rows: len(rows) == 1 and rows[0]["ended"], timeout=10)
                     self.assertEqual([(log["executeIndex"], log["status"]) for log in logs], [(1, 1)])
                     time.sleep(2)

@@ -28,18 +28,20 @@ export async function findMissingSchema(dataSource: DataSource, requirements: Sc
   if (tables.length === 0) {
     return [];
   }
-  const rows: Array<{ tableName: string; columnName: string }> = await dataSource
+  // PostgreSQL 查当前 search_path 的首个模式（current_schema()），未加引号的别名会被转成小写，这里统一用小写别名
+  const postgres = dataSource.options.type === 'postgres';
+  const rows: Array<{ table_name: string; column_name: string }> = await dataSource
     .createQueryBuilder()
-    .select(['c.TABLE_NAME AS tableName', 'c.COLUMN_NAME AS columnName'])
-    .from('information_schema.COLUMNS', 'c')
-    .where('c.TABLE_SCHEMA = DATABASE()')
-    .andWhere('c.TABLE_NAME IN (:...tables)', { tables })
+    .select(['c.table_name AS table_name', 'c.column_name AS column_name'])
+    .from('information_schema.columns', 'c')
+    .where(postgres ? 'c.table_schema = current_schema()' : 'c.table_schema = DATABASE()')
+    .andWhere('c.table_name IN (:...tables)', { tables })
     .getRawMany();
   const present = new Map<string, Set<string>>();
   for (const row of rows) {
-    const columns = present.get(row.tableName) ?? new Set<string>();
-    columns.add(row.columnName.toLowerCase());
-    present.set(row.tableName, columns);
+    const columns = present.get(row.table_name) ?? new Set<string>();
+    columns.add(row.column_name.toLowerCase());
+    present.set(row.table_name, columns);
   }
   const missing: string[] = [];
   for (const [table, columns] of Object.entries(requirements)) {

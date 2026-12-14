@@ -3,7 +3,6 @@
  * 连接的主库，不落库。保存的配置只用于展示与代码生成选择，本服务不会切换到这些数据源。
  */
 import { Inject, Injectable } from '@nestjs/common';
-import type { Connection } from 'mysql2/promise';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import { insertAudit, insertedId, putRequestedId, updateAudit } from '../../framework/db/columns.js';
@@ -13,7 +12,7 @@ import { exception, SystemError } from '../../framework/exception/service-except
 import { ErrorCodes } from '../error-code.js';
 import { DataSourceConfigRepository, type DataSourceConfigRow } from './data-source-config.repository.js';
 import type { DataSourceConfigSaveReqVO } from './data-source-config.dto.js';
-import { isConnectionOk, masterDataSource, openJdbc } from './jdbc.js';
+import { isConnectionOk, type JdbcConnection, masterDataSource, openJdbc } from './jdbc.js';
 
 /** 本服务的 YUDAO_DATABASE_URL（字符串），由 app.module 提供。 */
 export const MASTER_DATABASE_URL = Symbol('MASTER_DATABASE_URL');
@@ -142,7 +141,7 @@ export class DataSourceConfigService {
    * （hutool Assert.notNull 的 IllegalArgumentException）。主库返回 null，由调用方使用本服务的数据源；其它数据源新建连接，
    * 用完由调用方关闭。
    */
-  async openDataSource(id: bigint): Promise<Connection | null> {
+  async openDataSource(id: bigint): Promise<JdbcConnection | null> {
     const config = await this.getDataSourceConfig(id);
     if (config === null) {
       throw new SystemError(`数据源(${id}) 不存在！`);

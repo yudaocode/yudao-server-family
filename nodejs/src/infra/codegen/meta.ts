@@ -4,7 +4,10 @@
  * 经 information_schema 读取当前库（DATABASE()）的普通表，JDBC 类型名与 Connector/J（useInformationSchema=true、
  * tinyInt1isBit=true、yearIsDateType=true）报告的一致，Java 类型按 Generator 的 TypeRegistry（DateType.TIME_PACK）换算；
  * 对照结果是 Java 读取同一批 MySQL 8.4 表的实测（e2e/nodejs/fixtures/codegen_mysql_meta.json，与 Go、Rust 共用）。
- * Node 只带 MySQL 驱动，不读取 PostgreSQL（nodejs/AGENTS.md 第 13 节）。
+ *
+ * PostgreSQL 主库（编号 0）经 pg_catalog 读取当前 schema（current_schema()）的普通表与分区表，JDBC 类型名与 pgjdbc 42.7.14
+ * getColumns 报告的一致（照 Go internal/infra/codegen/meta.go 的 postgresJDBCType、postgresLength）。其它数据源仍只支持 MySQL
+ * （nodejs/AGENTS.md 第 13 节）。
  */
 import { isJavaWhitespace } from '../../framework/lang/java-string.js';
 import { underlineToCamel } from './naming.js';
@@ -190,20 +193,106 @@ export function javaTypeOf(jdbcType: string, length: number, scale: number): str
   }
 }
 
+/**
+ * PostgreSQL 列的 JDBC 类型名（pgjdbc getColumns 的 DATA_TYPE）：域、复合、枚举按 typtype 判断，数组按 typcategory，其余按
+ * 内置类型名（TypeInfoCache），未知类型为 OTHER。
+ */
+export function postgresJdbcType(typeName: string, typtype: string, category: string): string {
+  switch (typtype) {
+    case 'c':
+      return 'STRUCT';
+    case 'd':
+      return 'DISTINCT';
+    case 'e':
+      return 'VARCHAR';
+  }
+  if (category === 'A') {
+    return 'ARRAY';
+  }
+  switch (typeName) {
+    case 'int2':
+      return 'SMALLINT';
+    case 'int4':
+      return 'INTEGER';
+    case 'int8':
+    case 'oid':
+      return 'BIGINT';
+    case 'money':
+    case 'float8':
+      return 'DOUBLE';
+    case 'numeric':
+      return 'NUMERIC';
+    case 'float4':
+      return 'REAL';
+    case 'char':
+    case 'bpchar':
+      return 'CHAR';
+    case 'varchar':
+    case 'text':
+    case 'name':
+      return 'VARCHAR';
+    case 'bytea':
+      return 'BINARY';
+    case 'bool':
+    case 'bit':
+      return 'BIT';
+    case 'date':
+      return 'DATE';
+    case 'time':
+    case 'timetz':
+      return 'TIME';
+    case 'timestamp':
+    case 'timestamptz':
+      return 'TIMESTAMP';
+    case 'xml':
+      return 'SQLXML';
+    default:
+      return 'OTHER';
+  }
+}
+
+/**
+ * pgjdbc 报告的 COLUMN_SIZE、DECIMAL_DIGITS 中代码生成用到的部分：bool 长度 1，bit(n) 长度 n，numeric(p,s) 为 (p, s)，
+ * 不带精度的 numeric 为 (0, 0)。其它类型的长度不影响 Java 类型，记为 0。
+ */
+export function postgresLength(typeName: string, typmod: number): [number, number] {
+  if (typeName === 'bool') {
+    return [1, 0];
+  }
+  if (typeName === 'bit') {
+    return [Math.max(typmod, 0), 0];
+  }
+  if (typeName === 'numeric' && typmod >= 4) {
+    const mod = typmod - 4;
+    return [(mod >> 16) & 0xffff, mod & 0xffff];
+  }
+  return [0, 0];
+}
+
 /** Java Comparator.comparing(TableInfo::getName)：String#compareTo 按 UTF-16 码元比较，与 JavaScript 的字符串比较相同。 */
 export function sortByName<T extends { name: string }>(tables: T[]): T[] {
   return tables.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-/** 一个数据源连接上的表结构读取（MySQL）。 */
+/** 表结构读取的方言。 */
+export type MetaDialect = 'mysql' | 'postgresql';
+
+/** 一个数据源连接上的表结构读取（MySQL 或 PostgreSQL）。 */
 export class MetaReader {
-  constructor(private readonly query: MetaQuery) {}
+  constructor(
+    private readonly query: MetaQuery,
+    private readonly dialect: MetaDialect = 'mysql',
+  ) {}
 
   /** 当前库的全部普通表，不排除任何表。 */
   async allTables(): Promise<DbTable[]> {
     const rows = await this.query(
-      'SELECT CAST(TABLE_NAME AS CHAR) AS name, CAST(TABLE_COMMENT AS CHAR) AS comment ' +
-        "FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'",
+      this.dialect === 'postgresql'
+        ? "SELECT c.relname::text AS name, obj_description(c.oid, 'pg_class') AS comment " +
+            'FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace ' +
+            "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')"
+        : 'SELECT CAST(TABLE_NAME AS CHAR) AS name, CAST(TABLE_COMMENT AS CHAR) AS comment ' +
+            "FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'",
       [],
     );
     return rows.map((row) => ({ name: text(row.name) ?? '', comment: formatComment(text(row.comment)) }));
@@ -224,7 +313,8 @@ export class MetaReader {
     }
     // Generator 以小写列名为键收集字段，忽略大小写重名时后一列覆盖前一列（位置不变）
     const fields: DbField[] = [];
-    for (const field of await this.mysqlFields(table.name)) {
+    const columns = this.dialect === 'postgresql' ? await this.postgresFields(table.name) : await this.mysqlFields(table.name);
+    for (const field of columns) {
       const index = fields.findIndex((item) => item.name.toLowerCase() === field.name.toLowerCase());
       if (index >= 0) {
         fields[index] = field;
@@ -263,6 +353,36 @@ export class MetaReader {
         propertyName: underlineToCamel(name),
         nullable: text(row.nullable) === 'YES',
         keyFlag: keys.has(name),
+        comment: formatComment(text(row.comment)),
+      };
+    });
+  }
+
+  /** PostgreSQL 表（当前 schema）的字段，按列顺序；跳过已删除的列。非空包括域上的 NOT NULL（同 pgjdbc）。 */
+  private async postgresFields(table: string): Promise<DbField[]> {
+    const rows = await this.query(
+      'SELECT a.attname::text AS name, t.typname::text AS type_name, t.typtype::text AS typtype, t.typcategory::text AS category, ' +
+        "a.atttypmod AS typmod, (a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)) AS not_null, " +
+        'col_description(c.oid, a.attnum) AS comment, ' +
+        'EXISTS (SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND i.indisprimary AND a.attnum = ANY (i.indkey)) AS key_flag ' +
+        'FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace ' +
+        'JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid JOIN pg_catalog.pg_type t ON t.oid = a.atttypid ' +
+        'WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attnum > 0 AND NOT a.attisdropped ' +
+        'ORDER BY a.attnum',
+      [table],
+    );
+    return rows.map((row) => {
+      const name = text(row.name) ?? '';
+      const typeName = text(row.type_name) ?? '';
+      const jdbcType = postgresJdbcType(typeName, text(row.typtype) ?? '', text(row.category) ?? '');
+      const [length, scale] = postgresLength(typeName, Number(text(row.typmod) ?? -1));
+      return {
+        name,
+        jdbcType,
+        javaType: javaTypeOf(jdbcType, length, scale),
+        propertyName: underlineToCamel(name),
+        nullable: row.not_null !== true,
+        keyFlag: row.key_flag === true,
         comment: formatComment(text(row.comment)),
       };
     });

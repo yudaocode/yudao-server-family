@@ -1,5 +1,6 @@
 /**
- * 独占连接池里一条物理连接的数据库会话，给 MySQL 的会话级状态用（如 GET_LOCK 命名锁）：manager 上的语句都在这条连接上执行。
+ * 独占连接池里一条物理连接的数据库会话，给会话级状态用（MySQL 的 GET_LOCK 命名锁、PostgreSQL 的会话级 advisory 锁）：manager 上的
+ * 语句都在这条连接上执行。
  *
  * 归还前要确认会话状态已经清理干净。TypeORM 1.1.4 的 MysqlQueryRunner#release 只调用 mysql2 PoolConnection#release，
  * 连接原样回到池里，下一个借用者接着用同一个服务端会话（数据源没有开 mysql2 的 resetOnRelease，归还时不发 COM_RESET_CONNECTION）；
@@ -9,6 +10,10 @@
  * mysql2 3.26.1 的 destroy 只是 close：置 `_closing` 后 `stream.end()` 半关闭，对端不应答时 socket 一直不关；socket 关闭时因为
  * `_closing` 直接返回，进行中的语句不会收到错误，它的 Promise 永不结束。所以 discard 另外 `stream.destroy()` 立即关闭 socket，
  * 限时的语句（within）到期后不再等它。
+ *
+ * PostgreSQL（pg 8.23 的 Client）用于会话级 advisory 锁：归还时 pg-pool 同样原样放回池里；废弃时带错误释放（pg-pool 移出池并
+ * `client.end()`），再 `connection.stream.destroy()` 立即关闭 socket，服务端随会话结束收回 advisory 锁。`client.end()` 只在有
+ * 进行中的语句时关闭 socket，空闲时是 Terminate 加半关闭，对端不应答时 socket 不关（test/integration/db-session.it.ts 实测）。
  */
 import type { DataSource, EntityManager, QueryRunner } from 'typeorm';
 
@@ -23,6 +28,20 @@ interface PhysicalConnection {
 
 function isPhysicalConnection(value: unknown): value is PhysicalConnection {
   return typeof (value as { destroy?: unknown } | null)?.destroy === 'function';
+}
+
+/** pg Client 里用到的部分：`connection.stream` 为底层 socket。 */
+interface PgClient {
+  readonly connection?: { readonly stream?: { destroy(): void } | null } | null;
+}
+
+/** TypeORM PostgresQueryRunner 带错误释放连接（pg-pool 收到错误时移出池并关闭连接）。 */
+interface PgQueryRunner {
+  releasePostgresConnection(err?: Error): Promise<void>;
+}
+
+function isPgQueryRunner(value: unknown): value is PgQueryRunner {
+  return typeof (value as { releasePostgresConnection?: unknown } | null)?.releasePostgresConnection === 'function';
 }
 
 /** 会话上的限时语句到期：会话已废弃（物理连接已关闭、不回连接池）。 */
@@ -40,7 +59,8 @@ export class DbSession {
 
   private constructor(
     private readonly runner: QueryRunner,
-    private readonly connection: PhysicalConnection,
+    /** 废弃连接：移出连接池并立即关闭 socket，之后 runner 不再归还它。 */
+    private readonly destroy: () => Promise<void>,
   ) {}
 
   /** 从连接池取一条连接；取不到时抛出原错误，这时没有占用连接。 */
@@ -53,11 +73,32 @@ export class DbSession {
       await runner.release();
       throw error;
     }
+    if (dataSource.options.type === 'postgres' && isPgQueryRunner(runner)) {
+      const client = connection as PgClient;
+      return new DbSession(runner, async () => {
+        try {
+          await runner.releasePostgresConnection(new Error('废弃独占会话'));
+        } finally {
+          client.connection?.stream?.destroy();
+        }
+      });
+    }
     if (!isPhysicalConnection(connection)) {
       await runner.release();
       throw new SystemError('数据库驱动的连接不能废弃，不能用作独占会话');
     }
-    return new DbSession(runner, connection);
+    const physical = connection;
+    return new DbSession(runner, async () => {
+      try {
+        try {
+          physical.destroy();
+        } finally {
+          physical.stream?.destroy();
+        }
+      } finally {
+        await runner.release();
+      }
+    });
   }
 
   get manager(): EntityManager {
@@ -102,15 +143,7 @@ export class DbSession {
   /** 会话状态不确定：移出连接池并立即关闭 socket，不归还连接池。 */
   async discard(): Promise<void> {
     if (this.markClosed()) {
-      try {
-        try {
-          this.connection.destroy();
-        } finally {
-          this.connection.stream?.destroy();
-        }
-      } finally {
-        await this.runner.release();
-      }
+      await this.destroy();
     }
   }
 

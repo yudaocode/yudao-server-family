@@ -33,7 +33,7 @@ import { AdminUserRepository } from '../../src/system/user/admin-user.repository
 import { AdminUserService } from '../../src/system/user/admin-user.service.js';
 import { UserRepository } from '../../src/system/user/user.repository.js';
 import { UserService } from '../../src/system/user/user.service.js';
-import { clock, connect, disconnect, suffix } from './support.js';
+import { clock, connect, disconnect, exec, insertId, suffix } from './support.js';
 
 type Resources = Awaited<ReturnType<typeof connect>>;
 
@@ -44,7 +44,7 @@ let admin: TenantAdminService;
 const op: OperateLogRequest = { userId: 1n, userType: 2, method: 'POST', url: '/admin-api/system/tenant/create', userIp: '127.0.0.1', userAgent: 'it' };
 
 async function rows(sql: string, parameters: unknown[] = []): Promise<Array<Record<string, unknown>>> {
-  return (await db.query(sql, parameters)) as Array<Record<string, unknown>>;
+  return exec<Array<Record<string, unknown>>>(db, sql, parameters);
 }
 
 async function codeOf(action: Promise<unknown>): Promise<number | 'ok'> {
@@ -60,12 +60,12 @@ async function codeOf(action: Promise<unknown>): Promise<number | 'ok'> {
 }
 
 async function createMenu(name: string): Promise<bigint> {
-  const result = (await db.query(
+  return insertId(
+    db,
     'INSERT INTO system_menu (name, permission, type, sort, parent_id, path, icon, status, visible, keep_alive, always_show) ' +
       "VALUES (?, ?, 3, 0, 0, '', '#', 0, b'1', b'1', b'1')",
     [name, `it:${name}`],
-  )) as { insertId: number };
-  return BigInt(result.insertId);
+  );
 }
 
 async function roleMenus(roleId: unknown): Promise<bigint[]> {
@@ -153,7 +153,7 @@ describe('创建租户', () => {
 
   it('账号额度为 0 时整体回滚：不留租户、角色、用户与日志', async () => {
     const packageId = await admin.createTenantPackage(null, packageReq(null, `it-pkg-${suffix()}`, []));
-    const [{ maxRole }] = (await rows('SELECT COALESCE(MAX(id), 0) AS maxRole FROM system_role')) as [{ maxRole: unknown }];
+    const [{ max_role: maxRole }] = (await rows('SELECT COALESCE(MAX(id), 0) AS max_role FROM system_role')) as [{ max_role: unknown }];
     const req = tenantReq({ packageId, accountCount: 0 });
     expect(await codeOf(admin.createTenant(op, req))).toBe(1_002_003_008);
     expect(await rows('SELECT id FROM system_tenant WHERE name = ?', [req.name])).toEqual([]);
@@ -169,17 +169,18 @@ describe('套餐变更传播', () => {
     const packageId = await admin.createTenantPackage(1n, packageReq(null, pkgName, [m1, m2]));
     const tenantId = await admin.createTenant(op, tenantReq({ packageId }));
     const [adminRole] = await rows("SELECT id FROM system_role WHERE tenant_id = ? AND code = 'tenant_admin'", [String(tenantId)]);
-    const ordinary = (await db.query(
+    const ordinary = await insertId(
+      db,
       "INSERT INTO system_role (name, code, sort, data_scope, data_scope_dept_ids, status, type, tenant_id) VALUES ('it', ?, 0, 1, '', 0, 2, ?)",
       [`it_ord_${suffix()}`, String(tenantId)],
-    )) as { insertId: number };
+    );
     for (const menu of [m1, m2]) {
-      await db.query('INSERT INTO system_role_menu (role_id, menu_id, tenant_id) VALUES (?, ?, ?)', [ordinary.insertId, String(menu), String(tenantId)]);
+      await insertId(db, 'INSERT INTO system_role_menu (role_id, menu_id, tenant_id) VALUES (?, ?, ?)', [String(ordinary), String(menu), String(tenantId)]);
     }
 
     await admin.updateTenantPackage(1n, packageReq(packageId, pkgName, [m1, m3]));
     expect(await roleMenus(adminRole!.id)).toEqual([m1, m3]);
-    expect(await roleMenus(ordinary.insertId)).toEqual([m1]);
+    expect(await roleMenus(ordinary)).toEqual([m1]);
     expect(await codeOf(admin.deleteTenantPackage(null, packageId))).toBe(1_002_016_001);
 
     // 换到只有 m2 的套餐
@@ -187,7 +188,7 @@ describe('套餐变更传播', () => {
     const [tenant] = await rows('SELECT name FROM system_tenant WHERE id = ?', [String(tenantId)]);
     await admin.updateTenant(1n, tenantReq({ id: tenantId, name: String(tenant!.name), packageId: other, username: null, password: null }));
     expect(await roleMenus(adminRole!.id)).toEqual([m2]);
-    expect(await roleMenus(ordinary.insertId)).toEqual([]);
+    expect(await roleMenus(ordinary)).toEqual([]);
     expect(await codeOf(admin.deleteTenantPackage(null, packageId))).toBe('ok');
   });
 });

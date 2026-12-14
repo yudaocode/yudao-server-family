@@ -17,6 +17,7 @@ import {
   toInt,
   toStringOrNull,
 } from '../../framework/db/columns.js';
+import { findInSet } from '../../framework/db/dialect.js';
 import { betweenIfPresent, eqIfPresent, likeIfPresent, type PageResult, selectCount, selectPage, whereIn } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import { SystemError } from '../../framework/exception/service-exception.js';
@@ -357,7 +358,7 @@ export class MailRepository {
         eqIfPresent(query, `${LOG}.send_status`, req.sendStatus);
         betweenIfPresent(query, `${LOG}.send_time`, req.sendTime);
         if (req.toMail !== null && !isBlank(req.toMail)) {
-          query.andWhere(`FIND_IN_SET(:toMail, ${LOG}.to_mails) <> 0`, { toMail: req.toMail });
+          query.andWhere(findInSet(manager, 'toMail', `${LOG}.to_mails`), { toMail: req.toMail });
         }
         return query;
       },

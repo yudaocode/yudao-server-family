@@ -205,7 +205,7 @@ export class OAuth2TokenRepository {
     const query = manager
       .createQueryBuilder()
       .update(Tables.OAUTH2_ACCESS_TOKEN)
-      .set({ deleted: true, ...this.deleteAudit(operator) })
+      .set({ deleted: 1, ...this.deleteAudit(operator) })
       .where('id = :id', { id: sqlValue(id) });
     return affectedRows(await notDeleted(applyTenant(query, scope)).execute()) > 0;
   }
@@ -249,7 +249,7 @@ export class OAuth2TokenRepository {
     const query = manager
       .createQueryBuilder()
       .update(Tables.OAUTH2_REFRESH_TOKEN)
-      .set({ deleted: true, ...this.deleteAudit(operator) })
+      .set({ deleted: 1, ...this.deleteAudit(operator) })
       .where('id = :id', { id: sqlValue(id) });
     return affectedRows(await notDeleted(applyTenant(query, scope)).execute()) > 0;
   }
@@ -274,7 +274,7 @@ export class OAuth2TokenRepository {
     const query = manager
       .createQueryBuilder()
       .update(Tables.OAUTH2_REFRESH_TOKEN)
-      .set({ deleted: true })
+      .set({ deleted: 1 })
       .where('refresh_token = :token', { token });
     return affectedRows(await notDeleted(applyTenant(query, scope)).execute()) > 0;
   }

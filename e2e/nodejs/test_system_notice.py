@@ -14,7 +14,7 @@ test_infra_sse；Node 的推送实现在 nodejs/src/system/notice/notice.control
 import json
 import unittest
 
-from e2e_support import create_tenant, run_sql
+from e2e_support import create_tenant, is_postgres, run_sql
 from test_system_admin import FORBIDDEN, SYSTEM_ERROR, api, count, error, granted_user, invalid, login_token, ok, tag
 from ws_support import connect, new_admin, websocket_enabled
 
@@ -87,6 +87,13 @@ class NoticeTest(unittest.TestCase):
 
     def test_create_with_id_and_null_content(self):
         wanted = int(run_sql("SELECT COALESCE(MAX(id), 0) + 1000 FROM system_notice;")[0][0])
+        if is_postgres():  # PostgreSQL 上 @KeySequence 取序列值覆盖请求里的编号，同一编号再建照常成功（同 e2e/go）
+            for _ in range(2):
+                created = self.call("POST", "/create", {"id": wanted, "title": "指定编号", "type": 1, "content": "c"})
+                self.assertEqual(created["code"], 0, created)
+                self.assertNotEqual(created["data"], wanted)
+            self.assertEqual(self.call("POST", "/create", {"title": "无正文" + tag(), "type": 1}), SYSTEM_ERROR)
+            return
         self.assertEqual(self.call("POST", "/create", {"id": wanted, "title": "指定编号", "type": 1, "content": "c"}), ok(wanted))
         # 主键冲突、content 为 null（列没有默认值）都按系统异常
         self.assertEqual(self.call("POST", "/create", {"id": wanted, "title": "重复编号", "type": 1, "content": "c"}),

@@ -8,6 +8,7 @@ import type { EntityManager, ObjectLiteral, SelectQueryBuilder, UpdateQueryBuild
 import {
   executeUpdate,
   insertRow,
+  isPostgres,
   markDeleted,
   notDeleted,
   sqlValue,
@@ -72,6 +73,8 @@ export const SMS_LOG_COLUMNS = [
  * MySQL 服务器上共享，带上库名后，共用一台服务器的不同应用库互不影响，同一个库的同一手机号仍然互斥（同 PHP SmsCodeRepository）。
  * 绑定参数是手机号。
  */
+/** PostgreSQL 的签发锁键：advisory 锁本身按库隔离，键为锁名的 64 位哈希。 */
+export const SMS_SEND_LOCK_KEY_PG = "hashtextextended('yudao:sms_code_send:' || CAST($1 AS VARCHAR), 0)";
 export const SMS_SEND_LOCK_NAME_SQL = "CONCAT('yudao:sms_code_send:', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', ?)))";
 
 export const SMS_CODE_COLUMNS = ['id', 'mobile', 'code', 'scene', 'create_ip', 'today_index', 'used', 'used_time', 'used_ip', 'tenant_id'];
@@ -501,6 +504,15 @@ export class SmsRepository {
    * KILL 等），与其它意外的返回值一样按系统异常抛出，不当成被占用。manager 须绑定独占的会话（DbSession），锁随这个会话持有。
    */
   async tryLockMobile(manager: EntityManager, mobile: string): Promise<boolean> {
+    if (isPostgres(manager)) {
+      // 会话级 advisory 锁（同 Go framework/db/lock.go 的 hashtextextended 键）：锁按库隔离，pg 返回 boolean，不会是 NULL
+      const pgRows = (await manager.query(`SELECT pg_try_advisory_lock(${SMS_SEND_LOCK_KEY_PG}) AS locked`, [mobile])) as Row[];
+      const pgLocked = pgRows[0]?.locked;
+      if (typeof pgLocked === 'boolean') {
+        return pgLocked;
+      }
+      throw new SystemError('获取短信签发锁失败：pg_try_advisory_lock 返回意外的结果');
+    }
     const rows = (await manager.query(`SELECT GET_LOCK(${SMS_SEND_LOCK_NAME_SQL}, 0) AS locked`, [mobile])) as Row[];
     const locked = rows[0]?.locked;
     // mysql2 按列类型给出数字或（bigNumberStrings）数字文本
@@ -519,6 +531,16 @@ export class SmsRepository {
    * 才说明锁已释放、会话里没有残留（同一会话重复 GET_LOCK 会累加次数，RELEASE_LOCK 返回 1 不代表已放开）。
    */
   async releaseSessionLocks(manager: EntityManager): Promise<number | null> {
+    if (isPostgres(manager)) {
+      // 先数会话持有的 advisory 锁，再全部释放（pg_advisory_unlock_all 不返回个数）；同一会话重复取锁在 pg_locks 里仍是一行，
+      // 持锁会话只取过一次，恰为 1 才说明锁已放开、会话里没有别的残留
+      const held = (await manager.query(
+        "SELECT COUNT(*) AS held FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted",
+      )) as Row[];
+      await manager.query('SELECT pg_advisory_unlock_all()');
+      const count = String(held[0]?.held);
+      return /^\d+$/.test(count) ? Number(count) : null;
+    }
     const rows = (await manager.query('SELECT RELEASE_ALL_LOCKS() AS released')) as Row[];
     const text = String(rows[0]?.released);
     return /^\d+$/.test(text) ? Number(text) : null;

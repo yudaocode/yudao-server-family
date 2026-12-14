@@ -73,7 +73,7 @@ export function compareIfPresent<Q extends Query>(
 
 /**
  * 多选字段（JSON 数组列）的条件：值非 null（字符串还要非空串）时加 `JSON_CONTAINS(column, JSON_ARRAY(值))`，negate 时取反
- * （代码生成的 `!=` 条件）。
+ * （代码生成的 `!=` 条件）。PostgreSQL 为 `CAST(column AS jsonb) @> 单元素数组`。
  */
 export function jsonContainsIfPresent<Q extends Query>(
   query: Q,
@@ -85,8 +85,18 @@ export function jsonContainsIfPresent<Q extends Query>(
     return query;
   }
   const name = param();
+  const numeric = typeof value === 'bigint' || typeof value === 'number';
+  if (query.connection.options.type === 'postgres') {
+    // 数值同 SqlDialectUtils#jsonArrayContains 的 PostgreSQL 片段（参数先转 BIGINT，拼成单元素 JSON 数组按数字匹配）；
+    // 文本、布尔按 jsonb_build_array 拼成同类型的单元素数组（对应 MySQL 的 JSON_ARRAY(值)）
+    const item = numeric
+      ? `CAST(CONCAT('[', CAST(CAST(:${name} AS BIGINT) AS TEXT), ']') AS jsonb)`
+      : `jsonb_build_array(CAST(:${name} AS ${typeof value === 'boolean' ? 'BOOLEAN' : 'TEXT'}))`;
+    query.andWhere(`${negate ? 'NOT ' : ''}(CAST(${column} AS jsonb) @> ${item})`, { [name]: sqlValue(value) });
+    return query;
+  }
   // bigint 经 sqlValue 成为文本：按整数放进数组，JSON_CONTAINS 才能与数字成员相等
-  const item = typeof value === 'bigint' || typeof value === 'number' ? `CAST(:${name} AS SIGNED)` : `:${name}`;
+  const item = numeric ? `CAST(:${name} AS SIGNED)` : `:${name}`;
   query.andWhere(`${negate ? 'NOT ' : ''}JSON_CONTAINS(${column}, JSON_ARRAY(${item}))`, { [name]: sqlValue(value) });
   return query;
 }

@@ -15,6 +15,7 @@ import {
   toInt,
   toStringOrNull,
 } from '../../framework/db/columns.js';
+import { findInSet } from '../../framework/db/dialect.js';
 import { betweenIfPresent, eqIfPresent, likeIfPresent, type PageResult, selectPage } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import { SystemError } from '../../framework/exception/service-exception.js';
@@ -201,9 +202,9 @@ export class TenantAdminRepository {
     return selectOne(await this.tenantList(this.tenants(manager).andWhere('t.name = :name', { name }).limit(2), clock), '租户名', name);
   }
 
-  /** TenantMapper#selectListByWebsite：FIND_IN_SET；website 为 null 时 FIND_IN_SET 为 NULL，匹配不到。 */
+  /** TenantMapper#selectListByWebsite：MyBatisUtils.findInSet；website 为 null 时条件为 NULL，匹配不到。 */
   selectTenantsByWebsite(manager: EntityManager, clock: ZoneClock, website: string | null): Promise<TenantRow[]> {
-    return this.tenantList(this.tenants(manager).andWhere('FIND_IN_SET(:website, t.websites) > 0', { website }), clock);
+    return this.tenantList(this.tenants(manager).andWhere(findInSet(manager, 'website', 't.websites'), { website }), clock);
   }
 
   selectTenantsByPackageId(manager: EntityManager, clock: ZoneClock, packageId: bigint): Promise<TenantRow[]> {

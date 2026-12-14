@@ -20,7 +20,7 @@ import { PermissionService } from '../../src/system/permission/permission.servic
 import { RoleRepository } from '../../src/system/permission/role.repository.js';
 import { RoleService } from '../../src/system/permission/role.service.js';
 import { UserRepository } from '../../src/system/user/user.repository.js';
-import { clock, connect, createTenant, createUser, disconnect, suffix } from './support.js';
+import { clock, connect, createTenant, createUser, disconnect, exec, insertId, suffix } from './support.js';
 
 type Resources = Awaited<ReturnType<typeof connect>>;
 
@@ -49,7 +49,7 @@ async function codeOf(action: Promise<unknown>): Promise<number | 'system' | 'ok
 }
 
 async function rows(sql: string, parameters: unknown[]): Promise<Array<Record<string, unknown>>> {
-  return (await db.query(sql, parameters)) as Array<Record<string, unknown>>;
+  return exec<Array<Record<string, unknown>>>(db, sql, parameters);
 }
 
 function operator(userId: bigint): OperateLogRequest {
@@ -145,11 +145,11 @@ describe('角色', () => {
     expect((await roles.getRole(tenantA, id))?.dataScopeDeptIds).toEqual([33n, 17n, 1n, 2n]);
     expect(await codeOf(roles.updateRoleDataScope(1n, tenantA, id, 2, [null]))).toBe('system');
 
-    const system = await rows(
+    const systemId = await insertId(
+      db,
       "INSERT INTO system_role (name, code, sort, data_scope, data_scope_dept_ids, status, type, tenant_id) VALUES (?, ?, 0, 1, '', 0, 1, ?)",
       [`s${tag}`, `s${tag}`, String(tenantA.id)],
     );
-    const systemId = BigInt((system as unknown as { insertId: number }).insertId);
     expect(await codeOf(roles.updateRoleDataScope(1n, tenantA, systemId, 2, [null]))).toBe(1_002_002_003);
     expect(await codeOf(roles.deleteRoleList(null, tenantA, new LongList([id, systemId], -1)))).toBe(1_002_002_003);
     expect(await codeOf(roles.deleteRoleList(null, tenantA, new LongList([id], 1)))).toBe(1_002_002_000);
@@ -169,11 +169,11 @@ describe('菜单与授权', () => {
     expect(await codeOf(menus.deleteMenu(null, tenantA, dir))).toBe(1_002_001_004);
 
     // 租户 B 换成只含 dir、button 的套餐
-    const pkg = (await db.query("INSERT INTO system_tenant_package (name, status, menu_ids) VALUES (?, 0, ?)", [
+    const pkg = await insertId(db, 'INSERT INTO system_tenant_package (name, status, menu_ids) VALUES (?, 0, ?)', [
       `it ${tag}`,
       `[${dir},${button}]`,
-    ])) as { insertId: number };
-    await db.query('UPDATE system_tenant SET package_id = ? WHERE id = ?', [pkg.insertId, String(tenantB.id)]);
+    ]);
+    await exec(db, 'UPDATE system_tenant SET package_id = ? WHERE id = ?', [String(pkg), String(tenantB.id)]);
 
     const roleB = await roles.createAdminRole(operator(1n), tenantB, roleReq(`m${tag}`, `m${tag}`));
     await permissions.assignRoleMenuInTenant(tenantB, 1n, roleB, [dir, null, button, outside]);

@@ -5,40 +5,100 @@
  *   - bigint：mysql2 以 `supportBigNumbers` + `bigNumberStrings` 读成字符串，repository 用 `toBigInt` 转成 bigint；
  *   - bit(1)：读成 Buffer，用 `bitToBoolean` 判断；写入用 `true`/`false`（mysql2 转成 1/0，MySQL 存入 b'1'/b'0'）；
  *   - datetime：以 `dateStrings` 读出原文，经 ZoneClock 按配置的时区换算，写入同样先格式化成该时区的本地时间文本。
+ *
+ * PostgreSQL（`postgres://`、`postgresql://`，驱动 pg）上对应的映射（同 Go 第 6 节）：
+ *   - int8：pg 默认读成字符串；int2、int4 读成 number；numeric 读成字符串；
+ *   - `bit(1)` 列在 PostgreSQL 脚本里是 bool（`deleted` 是 int2）：读成 boolean，写入 `true`/`false`；
+ *   - timestamp（不带时区）与 date：本连接池把类型解析器换成原文（不经 pg 默认按进程时区转成 Date），同 MySQL 的
+ *     `dateStrings`，再经 ZoneClock 换算；写入同样是服务端时区的本地时间文本。
  */
+import pg from 'pg';
 import { DataSource, type EntityManager } from 'typeorm';
 
 export interface DatabaseOptions {
-  /** mysql://用户:密码@主机:端口/库名 */
+  /** mysql://用户:密码@主机:端口/库名，或 postgres://（postgresql://）用户:密码@主机:端口/库名[?sslmode=…] */
   url: string;
   /** 连接池上限。 */
   poolSize: number;
 }
 
-/** 创建并连接数据源；URL 只支持 mysql。PostgreSQL 在实跑通过之前不开放。 */
+/** PostgreSQL 的类型编号：timestamp、date 原样读出文本。 */
+const PG_TEXT_TYPES = new Set([1114, 1082]);
+
+/** 本连接池的类型解析器：timestamp、date 为原文，其余用 pg 默认。不改 pg 的全局解析器。 */
+const PG_TYPES = {
+  getTypeParser(oid: number, format?: 'text' | 'binary'): (value: string) => unknown {
+    if (PG_TEXT_TYPES.has(oid) && format !== 'binary') {
+      return (value: string) => value;
+    }
+    return (format === 'binary' ? pg.types.getTypeParser(oid, 'binary') : pg.types.getTypeParser(oid, 'text')) as (
+      value: string,
+    ) => unknown;
+  },
+};
+
+/**
+ * PostgreSQL 地址的 `sslmode`（libpq 写法）：缺省与 disable 为明文；require 加密但不校验证书；verify-ca、verify-full
+ * 校验证书链与主机名（Node 只能两者都校验，同 MySQL 的 VERIFY_IDENTITY）。其它参数或取值拒绝启动，不静默忽略。
+ */
+function pgSsl(url: URL): false | { rejectUnauthorized: boolean } {
+  for (const key of url.searchParams.keys()) {
+    if (key !== 'sslmode') {
+      throw new Error(`PostgreSQL 地址不支持的参数 ${key}（只支持 sslmode）`);
+    }
+  }
+  const mode = url.searchParams.get('sslmode');
+  switch (mode) {
+    case null:
+    case 'disable':
+      return false;
+    case 'require':
+      return { rejectUnauthorized: false };
+    case 'verify-ca':
+    case 'verify-full':
+      return { rejectUnauthorized: true };
+    default:
+      throw new Error(`PostgreSQL 地址不支持的 sslmode=${mode}（只支持 disable、require、verify-ca、verify-full）`);
+  }
+}
+
+/** 创建并连接数据源；URL 支持 mysql:// 与 postgres://（postgresql://）。 */
 export async function createDataSource(options: DatabaseOptions): Promise<DataSource> {
   const url = new URL(options.url);
-  if (url.protocol !== 'mysql:') {
-    throw new Error(`暂不支持的数据库协议 ${url.protocol}（当前只支持 mysql://）`);
-  }
-  const dataSource = new DataSource({
-    type: 'mysql',
+  const common = {
     host: url.hostname,
-    port: url.port === '' ? 3306 : Number(url.port),
     username: decodeURIComponent(url.username),
     password: decodeURIComponent(url.password),
     database: decodeURIComponent(url.pathname.replace(/^\//, '')),
-    charset: 'utf8mb4_unicode_ci',
-    supportBigNumbers: true,
-    bigNumberStrings: true,
-    dateStrings: true,
     synchronize: false,
     migrationsRun: false,
     entities: [],
     subscribers: [],
     logging: false,
     poolSize: options.poolSize,
-  });
+  };
+  let dataSource: DataSource;
+  if (url.protocol === 'mysql:') {
+    dataSource = new DataSource({
+      ...common,
+      type: 'mysql',
+      port: url.port === '' ? 3306 : Number(url.port),
+      charset: 'utf8mb4_unicode_ci',
+      supportBigNumbers: true,
+      bigNumberStrings: true,
+      dateStrings: true,
+    });
+  } else if (url.protocol === 'postgres:' || url.protocol === 'postgresql:') {
+    dataSource = new DataSource({
+      ...common,
+      type: 'postgres',
+      port: url.port === '' ? 5432 : Number(url.port),
+      ssl: pgSsl(url),
+      extra: { types: PG_TYPES },
+    });
+  } else {
+    throw new Error(`暂不支持的数据库协议 ${url.protocol}（只支持 mysql://、postgres://、postgresql://）`);
+  }
   await dataSource.initialize();
   return dataSource;
 }

@@ -21,8 +21,8 @@ DateTimeFormatter.ISO_DATE_TIME）；TenantServiceImpl、TenantPackageServiceImp
 import secrets
 import unittest
 
-from e2e_support import create_admin, create_menu, create_role, create_user, grant_menu, hold_transaction, request, \
-    root_admin, run_sql, sql_string
+from e2e_support import create_admin, create_menu, create_role, create_user, grant_menu, hold_transaction, \
+    is_postgres, request, root_admin, run_sql, sql_string
 from test_auth_login import PERMISSION_INFO, bearer, login
 from test_system_admin import SYSTEM_ERROR, api, count, create_dept, error, granted_user, invalid, login_token, \
     new_package, ok, role_menus, set_dept, tag, tenant_on_package
@@ -48,9 +48,28 @@ def roomy_root_tenant():
 CLOCK_LAG_RANGE = range(-60, 300)
 
 
+def app_lag(column):
+    """column 距应用时钟（Asia/Shanghai，+08:00）此刻的秒数的 SQL 表达式。PostgreSQL 的 NOW() 会被 run_sql 改写成
+    LOCALTIMESTAMP，这里用 CURRENT_TIMESTAMP（timestamptz）换成 UTC 墙上时间再加 8 小时。"""
+    if is_postgres():
+        return f"CAST(EXTRACT(EPOCH FROM ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + INTERVAL '8 hours' - {column})) AS INTEGER)"
+    return f"TIMESTAMPDIFF(SECOND, {column}, CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00'))"
+
+
+def db_lag(column):
+    """column 距库会话时钟此刻的秒数的 SQL 表达式。"""
+    if is_postgres():
+        return f"CAST(EXTRACT(EPOCH FROM (LOCALTIMESTAMP - {column})) AS INTEGER)"
+    return f"TIMESTAMPDIFF(SECOND, {column}, NOW())"
+
+
 def assert_db_zone_differs(test):
     """删除审计断言的前提：库会话时区不是服务端时区（+08:00），否则「应用显式写入」与「列的 ON UPDATE」无法区分。"""
-    offset = int(run_sql("SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW());")[0][0])
+    if is_postgres():
+        sql = "SELECT CAST(EXTRACT(EPOCH FROM (LOCALTIMESTAMP - (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))) AS INTEGER);"
+    else:
+        sql = "SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW());"
+    offset = int(run_sql(sql)[0][0])
     test.assertGreater(abs(offset - 8 * 3600), 600, offset)
 
 
@@ -159,7 +178,8 @@ class HistoricalNullSetTest(unittest.TestCase):
 
 
 class ExplicitIdTest(unittest.TestCase):
-    """请求里的 id 照写；同一编号再建（业务键不同）主键冲突按系统异常；不带 id 时自增。"""
+    """请求里的 id 照写；同一编号再建（业务键不同）主键冲突按系统异常；不带 id 时自增。PostgreSQL 上 Java 为
+    IdType.INPUT + @KeySequence：序列值覆盖请求里的编号，同一编号再建照常成功（同 e2e/go test_system_explicit_id.py）。"""
     maxDiff = None
 
     def test_create_keeps_requested_id(self):
@@ -194,6 +214,19 @@ class ExplicitIdTest(unittest.TestCase):
             with self.subTest(table=table):
                 wanted = count(f"SELECT COALESCE(MAX(id), 0) FROM {table};") + 1000 + secrets.randbelow(1000)
                 first = body(suffix + "a")
+                if is_postgres():
+                    generated = []
+                    for item, requested in ((first, wanted), (body(suffix + "b"), wanted), (body(suffix + "c"), None),
+                                            (body(suffix + "d"), 0)):
+                        payload = dict(item) if requested is None else {**item, "id": requested}
+                        created = api("POST", base + "/create", payload, tenant_id=tenant_id)
+                        self.assertEqual(created["code"], 0, created)
+                        self.assertNotIn(created["data"], (0, wanted))
+                        self.assertEqual(count(f"SELECT COUNT(*) FROM {table} WHERE id = {created['data']};"), 1)
+                        generated.append(created["data"])
+                    self.assertEqual(len(set(generated)), 4, generated)
+                    self.assertEqual(count(f"SELECT COUNT(*) FROM {table} WHERE id = {wanted};"), 0)
+                    continue
                 self.assertEqual(api("POST", base + "/create", {**first, "id": wanted}, tenant_id=tenant_id), ok(wanted))
                 got = api("GET", base + "/get", query={"id": wanted}, tenant_id=tenant_id)["data"]
                 self.assertEqual(got["id"], wanted)
@@ -243,8 +276,7 @@ class DeleteAuditTest(unittest.TestCase):
 
     def assert_deleted_by_deleter(self, table, row_id):
         creator, updater, deleted, lag = run_sql(
-            f"SELECT creator, updater, deleted + 0, TIMESTAMPDIFF(SECOND, update_time, "
-            f"CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00')) FROM {table} WHERE id = {row_id};")[0]
+            f"SELECT creator, updater, deleted + 0, {app_lag('update_time')} FROM {table} WHERE id = {row_id};")[0]
         self.assertEqual((creator, updater, deleted), (str(self.creator), str(self.deleter), "1"), table)
         # update_time 是删除时应用时钟（Asia/Shanghai）的当前时间：比此刻早不超过 5 分钟，不在未来（容差见 CLOCK_LAG_RANGE）
         self.assertIn(int(lag), CLOCK_LAG_RANGE, table)
@@ -339,8 +371,7 @@ class OAuth2DeleteAuditTest(unittest.TestCase):
     @staticmethod
     def audit(table, column, token):
         """(updater, deleted, 距应用时钟的秒数, 距库时钟的秒数)。"""
-        return run_sql(f"SELECT updater, deleted + 0, TIMESTAMPDIFF(SECOND, update_time, "
-                       f"CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00')), TIMESTAMPDIFF(SECOND, update_time, NOW()) "
+        return run_sql(f"SELECT updater, deleted + 0, {app_lag('update_time')}, {db_lag('update_time')} "
                        f"FROM {table} WHERE {column} = {sql_string(token)};")[0]
 
     def assert_filled(self, table, column, token, updater):
@@ -356,10 +387,15 @@ class OAuth2DeleteAuditTest(unittest.TestCase):
         self.assertEqual(request("POST", "/admin-api/system/auth/logout", headers=bearer(access, tenant_id)), ok(True))
         # 访问令牌：deleteById，updater 为登出的用户（请求带着它的令牌）
         self.assert_filled("system_oauth2_access_token", "access_token", access, str(user_id))
-        # 刷新令牌：delete(Wrapper)，updater 不变，update_time 是库时钟（与应用时钟相差时区差）
-        updater, deleted, _, db_lag = self.audit("system_oauth2_refresh_token", "refresh_token", refresh)
+        # 刷新令牌：delete(Wrapper)，updater 不变，update_time 是库时钟（与应用时钟相差时区差）。PostgreSQL 的
+        # update_time 没有 ON UPDATE，delete(Wrapper) 不改它，保持回拨的 2000 年（Java 在 PostgreSQL 上同样不填充）
+        updater, deleted, _, lag = self.audit("system_oauth2_refresh_token", "refresh_token", refresh)
         self.assertEqual((updater, deleted), ("e2e-before", "1"))
-        self.assertIn(int(db_lag), CLOCK_LAG_RANGE)
+        if is_postgres():
+            self.assertEqual(run_sql("SELECT update_time FROM system_oauth2_refresh_token "
+                                     f"WHERE refresh_token = {sql_string(refresh)};")[0][0], "2000-01-01 00:00:00")
+        else:
+            self.assertIn(int(lag), CLOCK_LAG_RANGE)
 
     def test_disable_user(self):
         tenant_id, suffix = roomy_root_tenant(), tag()
@@ -681,7 +717,7 @@ class PackageDeleteConsistencyTest(unittest.TestCase):
         menu = int(create_menu("e2e 先删 " + suffix, f"e2e:{suffix}:first", menu_type=3))
         package_id = new_package(root_tenant, "e2e 先删套餐 " + suffix, [menu])
         thread = hold(f"SELECT id FROM system_tenant_package WHERE id = {package_id} FOR UPDATE; "
-                      f"UPDATE system_tenant_package SET deleted = b'1' WHERE id = {package_id}", "DO 0")
+                      f"UPDATE system_tenant_package SET deleted = b'1' WHERE id = {package_id}", "SELECT 0")
         name = "e2e-先删-" + suffix
         body = api("POST", "/system/tenant/create",
                    {"name": name, "contactName": "c", "status": 0, "packageId": package_id,

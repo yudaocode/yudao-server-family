@@ -25,7 +25,7 @@ import type { PostSaveReqVO } from '../../src/system/post/post.dto.js';
 import { PostRepository } from '../../src/system/post/post.repository.js';
 import { PostService } from '../../src/system/post/post.service.js';
 import { UserRepository } from '../../src/system/user/user.repository.js';
-import { clock, connect, createTenant, createUser, disconnect, suffix } from './support.js';
+import { bitSql, clock, connect, createTenant, createUser, disconnect, exec, insertId, isPostgres, suffix } from './support.js';
 
 type Resources = Awaited<ReturnType<typeof connect>>;
 
@@ -60,20 +60,20 @@ function deptReq(name: string, parentId: bigint | null, extra: Partial<DeptSaveR
 }
 
 async function row(sql: string, parameters: unknown[]): Promise<Record<string, unknown>> {
-  const rows = (await db.query(sql, parameters)) as Array<Record<string, unknown>>;
+  const rows = await exec<Array<Record<string, unknown>>>(db, sql, parameters);
   return rows[0] ?? {};
 }
 
 async function createRole(tenant: TenantScope, dataScope: number, deptIds: string | null): Promise<bigint> {
-  const result = (await db.query(
+  return insertId(
+    db,
     'INSERT INTO system_role (name, code, sort, data_scope, data_scope_dept_ids, status, type, tenant_id) VALUES (?, ?, 1, ?, ?, 0, 2, ?)',
     [`it-${suffix()}`, `it_${suffix()}`, dataScope, deptIds ?? '', String(tenant.id)],
-  )) as { insertId: number };
-  return BigInt(result.insertId);
+  );
 }
 
 async function grant(tenant: TenantScope, userId: bigint, roleId: bigint): Promise<void> {
-  await db.query('INSERT INTO system_user_role (user_id, role_id, tenant_id) VALUES (?, ?, ?)', [
+  await insertId(db, 'INSERT INTO system_user_role (user_id, role_id, tenant_id) VALUES (?, ?, ?)', [
     String(userId),
     String(roleId),
     String(tenant.id),
@@ -130,7 +130,7 @@ describe('部门', () => {
 
     await depts.deleteDeptList(tenantA, ALL, null, new LongList([grandchild], -1));
     expect(await depts.getDept(tenantA, ALL, grandchild)).toBeNull();
-    expect(await row('SELECT deleted + 0 AS deleted FROM system_dept WHERE id = ?', [String(grandchild)])).toMatchObject({ deleted: '1' });
+    expect(String((await row(`SELECT ${bitSql('deleted')} AS deleted FROM system_dept WHERE id = ?`, [String(grandchild)])).deleted)).toBe('1');
   });
 
   it('getDeptDataPermission 与数据范围过滤', async () => {
@@ -139,7 +139,7 @@ describe('部门', () => {
     const grandchild = await depts.createDept(tenantA, ALL, null, deptReq(`范围孙-${suffix()}`, child));
     const other = await depts.createDept(tenantA, ALL, null, deptReq(`范围外-${suffix()}`, 0n));
     const userId = await createUser(db, tenantA.id ?? 0n, `it${suffix()}`, 'pass123');
-    await db.query('UPDATE system_users SET dept_id = ? WHERE id = ?', [String(child), String(userId)]);
+    await exec(db, 'UPDATE system_users SET dept_id = ? WHERE id = ?', [String(child), String(userId)]);
 
     // 没有角色：只看本人
     expect(await permissions.getDeptDataPermission(tenantA, userId)).toEqual({ all: false, self: true, deptIds: [] });
@@ -279,8 +279,8 @@ describe('字典', () => {
 
     await dicts.deleteDictDataList(null, [dataId]);
     await dicts.deleteDictType(typeId);
-    const deleted = await row('SELECT deleted + 0 AS deleted, deleted_time, updater FROM system_dict_type WHERE id = ?', [String(typeId)]);
-    expect(deleted.deleted).toBe('1');
+    const deleted = await row(`SELECT ${bitSql('deleted')} AS deleted, deleted_time, updater FROM system_dict_type WHERE id = ?`, [String(typeId)]);
+    expect(String(deleted.deleted)).toBe('1');
     expect(deleted.deleted_time).not.toBe('1970-01-01 00:00:00');
     expect(deleted.updater).toBe('1');
     expect(await codeOf(dicts.deleteDictTypeList([], true))).toBe('system');
@@ -310,16 +310,23 @@ describe('参数配置', () => {
     ...extra,
   });
 
-  it('创建固定为自定义类型、可写显式编号、bit 列、系统内置不可删', async () => {
+  it('创建固定为自定义类型、可写显式编号（PostgreSQL 由序列覆盖）、bit 列、系统内置不可删', async () => {
     const key = `it.${suffix()}`;
     const id = await configs.createConfig(1n, configReq(key, { visible: false }));
-    const created = await row('SELECT type, visible + 0 AS visible FROM infra_config WHERE id = ?', [String(id)]);
-    expect(created).toMatchObject({ type: 2, visible: '0' });
+    const created = await row(`SELECT type, ${bitSql('visible')} AS visible FROM infra_config WHERE id = ?`, [String(id)]);
+    expect([created.type, String(created.visible)]).toEqual([2, '0']);
     expect((await configs.getConfigByKey(key))?.visible).toBe(false);
     expect(await codeOf(configs.createConfig(1n, configReq(key)))).toBe(1_001_000_002);
 
     const explicit = 900_000_000n + BigInt(Number.parseInt(suffix(), 16) % 1_000_000);
-    expect(await configs.createConfig(1n, configReq(`it.${suffix()}`, { id: explicit }))).toBe(explicit);
+    const explicitId = await configs.createConfig(1n, configReq(`it.${suffix()}`, { id: explicit }));
+    if (isPostgres()) {
+      // PostgreSQL 同 Java IdType.INPUT + @KeySequence：插入前取序列值覆盖请求里的编号
+      expect(explicitId).not.toBe(explicit);
+      expect(await configs.getConfig(explicit)).toBeNull();
+    } else {
+      expect(explicitId).toBe(explicit);
+    }
 
     expect(await codeOf(configs.deleteConfig(null, 2n))).toBe(1_001_000_003);
     expect(await codeOf(configs.deleteConfigList(null, [2n, id], false))).toBe(1_001_000_003);
@@ -331,7 +338,8 @@ describe('参数配置', () => {
   it('get-value-by-key 的重复 key 按系统异常；分页按创建时间区间', async () => {
     const key = `it.dup.${suffix()}`;
     await configs.createConfig(1n, configReq(key));
-    await db.query(
+    await insertId(
+      db,
       "INSERT INTO infra_config (category, type, name, config_key, value, visible) VALUES ('it', 2, 'dup', ?, 'v', b'1')",
       [key],
     );

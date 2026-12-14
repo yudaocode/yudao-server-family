@@ -98,6 +98,8 @@ class FakeDb {
   releaseResult: unknown = undefined;
   destroyError: Error | null = null;
 
+  readonly options = { type: 'mysql' };
+
   createQueryRunner(): FakeSession {
     const session = new FakeSession(this, this.sessions.length + 1);
     this.sessions.push(session);
@@ -134,7 +136,11 @@ class FakeSession {
     readonly db: FakeDb,
     readonly id: number,
   ) {
-    this.manager = { session: id, query: (sql: string, parameters?: unknown[]) => this.query(sql, parameters ?? []) } as unknown as EntityManager;
+    this.manager = {
+      session: id,
+      connection: { options: { type: 'mysql' } },
+      query: (sql: string, parameters?: unknown[]) => this.query(sql, parameters ?? []),
+    } as unknown as EntityManager;
   }
 
   async connect(): Promise<unknown> {

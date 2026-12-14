@@ -14,7 +14,7 @@ import { OAuth2TokenRepository } from '../../src/system/oauth2/oauth2-token.repo
 import { OAuth2TokenService } from '../../src/system/oauth2/oauth2-token.service.js';
 import { UserRepository } from '../../src/system/user/user.repository.js';
 import { UserService } from '../../src/system/user/user.service.js';
-import { clock, connect, createTenant, createUser, disconnect, suffix } from './support.js';
+import { clock, connect, createTenant, createUser, disconnect, exec, suffix } from './support.js';
 
 let resources: { dataSource: DataSource; redis: RedisClient };
 let tokens: OAuth2TokenService;
@@ -124,14 +124,15 @@ describe('OAuth2TokenService', () => {
   it('用户停用后不能签发与刷新；刷新令牌过期时删除该组令牌并返回 401', async () => {
     const { userId, scope } = await fixture();
     const created = await tokens.createAccessToken(scope, userId, 2, 'default', null);
-    await resources.dataSource.query('UPDATE system_users SET status = 1 WHERE id = ?', [userId.toString()]);
+    await exec(resources.dataSource, 'UPDATE system_users SET status = 1 WHERE id = ?', [userId.toString()]);
     expect(await serviceError(tokens.refreshAccessToken(scope, created.refreshToken, 'default', null))).toBe(
       '400:无效的刷新令牌',
     );
     expect(await serviceError(tokens.createAccessToken(scope, userId, 2, 'default', null))).toBe(
       '1002000001:登录失败，账号被禁用',
     );
-    await resources.dataSource.query(
+    await exec(
+      resources.dataSource,
       "UPDATE system_oauth2_refresh_token SET expires_time = '2000-01-01 00:00:00' WHERE refresh_token = ?",
       [created.refreshToken],
     );

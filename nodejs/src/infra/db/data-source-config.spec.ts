@@ -108,7 +108,9 @@ describe('JDBC 地址', () => {
       url: 'jdbc:mysql://127.0.0.1:3306/yudao?charset=utf8mb4&timezone=Asia%2FShanghai',
       username: 'ro ot',
     });
-    for (const raw of ['', 'redis://u:p@h/0', 'mysql:///db', 'postgresql://u:p@h/db', '::']) {
+    expect(masterDataSource('postgresql://u:p@h/db?sslmode=require&password=leak')).toEqual({ url: 'jdbc:postgresql://h/db?sslmode=require', username: 'u' });
+    expect(masterDataSource('postgres://u%40x:p@h:5433/db')).toEqual({ url: 'jdbc:postgresql://h:5433/db', username: 'u@x' });
+    for (const raw of ['', 'redis://u:p@h/0', 'mysql:///db', 'postgres:///db', '::']) {
       expect(masterDataSource(raw), raw).toBeNull();
     }
   });

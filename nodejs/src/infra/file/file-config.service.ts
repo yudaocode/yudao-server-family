@@ -81,8 +81,7 @@ export class FileConfigService {
       values.id = req.id;
     }
     setIfNotNull(values, 'remark', req.remark);
-    const id = await this.repository.insert(this.manager, values);
-    return req.id !== null && req.id !== 0n ? req.id : id;
+    return this.repository.insert(this.manager, values);
   }
 
   /**

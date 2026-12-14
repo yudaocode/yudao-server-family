@@ -21,7 +21,8 @@ import time
 import unittest
 import urllib.parse
 
-from e2e_support import create_admin, create_menu, create_tenant, env, request, root_admin, run_sql, sql_string
+from e2e_support import (create_admin, create_menu, create_tenant, env, is_postgres, request, root_admin, run_sql,
+                          sql_string, wait_query_running)
 from test_auth_login import LOGIN, PERMISSION_INFO, UNAUTHORIZED, bearer, tenant_headers
 from test_system_admin import SYSTEM_ERROR, api, count, error, invalid, login_token, new_package, ok, root_token, tag
 from test_system_compat import hold
@@ -38,9 +39,16 @@ ERROR_COLUMNS = ["id", "user_id", "user_type", "application_name", "request_meth
                  "exception_stack_trace", "process_status", "process_user_id", "creator", "tenant_id"]
 
 
+def _scalar(column):
+    """比较表达式在 PostgreSQL 是布尔值（转文本为 true/false），先转成整数，与 MySQL 的 1/0 一致（同 e2e/go）。"""
+    if is_postgres() and any(op in column for op in (" >= ", " > ", " <= ", " < ", " = ", " IS ")):
+        return f"CAST(({column}) AS INTEGER)"
+    return f"({column})"
+
+
 def select_hex(table, columns, where):
     """按列读出一行行字典：文本列用 HEX 取回，避免 mysql -B 转义反斜杠与换行。"""
-    exprs = [f"IF(({c}) IS NULL, 'NULL', HEX(CAST(({c}) AS CHAR)))" for c in columns]
+    exprs = [f"IF(({c}) IS NULL, 'NULL', HEX(CAST({_scalar(c)} AS CHAR)))" for c in columns]
     rows = run_sql(f"SELECT {', '.join(exprs)} FROM {table} WHERE {where} ORDER BY id;")
     result = []
     for row in rows:
@@ -68,16 +76,6 @@ def access_rows(agent, count=1):
 
 def error_rows(agent, count=1):
     return wait_rows("infra_api_error_log", ERROR_COLUMNS, f"user_agent = {sql_string(agent)}", count)
-
-
-def wait_query_running(pattern, timeout=10):
-    """轮询 PROCESSLIST，直到有别的会话正在执行 LIKE pattern 的语句（服务与 run_sql 用同一个库用户，不需要 PROCESS 权限）。"""
-    deadline = time.time() + timeout
-    while run_sql("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
-                  f"AND COMMAND = 'Query' AND INFO LIKE {sql_string(pattern)};")[0][0] == "0":
-        if time.time() > deadline:
-            raise AssertionError(f"{timeout} 秒内没有会话执行 {pattern}")
-        time.sleep(0.05)
 
 
 class AccessLogTest(unittest.TestCase):

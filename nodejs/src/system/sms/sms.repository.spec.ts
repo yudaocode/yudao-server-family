@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { EntityManager } from 'typeorm';
 
 import { SystemError } from '../../framework/exception/service-exception.js';
-import { SMS_SEND_LOCK_NAME_SQL, SmsRepository } from './sms.repository.js';
+import { SMS_SEND_LOCK_KEY_PG, SMS_SEND_LOCK_NAME_SQL, SmsRepository } from './sms.repository.js';
 
 /** 只回放一行结果的 manager，记下语句与参数。 */
 function manager(row: Record<string, unknown> | undefined) {
   const calls: { sql: string; parameters: unknown[] | undefined }[] = [];
   const fake = {
+    connection: { options: { type: 'mysql' } },
     query: async (sql: string, parameters?: unknown[]) => {
       calls.push({ sql, parameters });
       return row === undefined ? [] : [row];
@@ -53,5 +54,50 @@ describe('短信签发锁的语句与结果', () => {
     const { fake, calls } = manager(value === undefined ? undefined : { released: value });
     expect(await new SmsRepository().releaseSessionLocks(fake)).toBe(expected);
     expect(calls[0].sql).toBe('SELECT RELEASE_ALL_LOCKS() AS released');
+  });
+});
+
+/** PostgreSQL 连接的 manager：按顺序回放每条语句的结果行。 */
+function pgManager(results: unknown[][]) {
+  const calls: { sql: string; parameters: unknown[] | undefined }[] = [];
+  const fake = {
+    connection: { options: { type: 'postgres' } },
+    query: async (sql: string, parameters?: unknown[]) => {
+      calls.push({ sql, parameters });
+      return results[calls.length - 1] ?? [];
+    },
+  } as unknown as EntityManager;
+  return { fake, calls };
+}
+
+describe('PostgreSQL 的短信签发锁（会话级 advisory 锁）', () => {
+  it('锁键为锁名的 64 位哈希，手机号作为绑定参数；pg 返回 boolean', async () => {
+    for (const locked of [true, false]) {
+      const { fake, calls } = pgManager([[{ locked }]]);
+      expect(await new SmsRepository().tryLockMobile(fake, '13800138000')).toBe(locked);
+      expect(calls).toEqual([{ sql: `SELECT pg_try_advisory_lock(${SMS_SEND_LOCK_KEY_PG}) AS locked`, parameters: ['13800138000'] }]);
+    }
+    expect(SMS_SEND_LOCK_KEY_PG).toContain('hashtextextended');
+  });
+
+  it.each([null, 1, 't', undefined])('返回 %s：系统异常，消息不带手机号', async (value) => {
+    const { fake } = pgManager([value === undefined ? [] : [{ locked: value }]]);
+    const error = await new SmsRepository().tryLockMobile(fake, '13800138000').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SystemError);
+    expect((error as Error).message).not.toContain('13800138000');
+  });
+
+  it.each([
+    ['1', 1],
+    ['0', 0],
+    ['2', 2],
+    [null, null],
+  ])('先数会话持有的 advisory 锁（%s）再全部释放：%s', async (held, expected) => {
+    const { fake, calls } = pgManager([[{ held }], [{}]]);
+    expect(await new SmsRepository().releaseSessionLocks(fake)).toBe(expected);
+    expect(calls.map((call) => call.sql)).toEqual([
+      "SELECT COUNT(*) AS held FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted",
+      'SELECT pg_advisory_unlock_all()',
+    ]);
   });
 });

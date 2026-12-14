@@ -27,11 +27,12 @@ describe('Set<Long> JSON 列', () => {
 });
 
 describe('创建时请求里的 id', () => {
-  it('非 null、非 0 时写入并作为新编号；null 与 0 时取自增值', () => {
+  it('非 null、非 0 时写入；null 与 0 时不写。新编号取 insertRow 返回的实际主键（PostgreSQL 为序列值，请求的 id 不生效）', () => {
     const values: Record<string, unknown> = {};
     putRequestedId(values, 1341n);
     expect(values).toEqual({ id: 1341n });
-    expect(insertedId(1341n, 99n)).toBe(1341n);
+    expect(insertedId(1341n, 1341n)).toBe(1341n);
+    expect(insertedId(1341n, 99n)).toBe(99n);
     for (const requested of [null, 0n]) {
       const empty: Record<string, unknown> = {};
       putRequestedId(empty, requested);

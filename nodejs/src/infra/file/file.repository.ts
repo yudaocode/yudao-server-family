@@ -121,7 +121,8 @@ export class FileConfigRepository {
   /** FileConfigMapper#selectByMaster：主配置，最多取两行（调用方判断没有或多于一行）。 */
   async selectMasters(manager: EntityManager, clock: ZoneClock): Promise<FileConfigRow[]> {
     const rows = await this.select(manager)
-      .andWhere('c.master = 1')
+      // master 在 MySQL 为 bit(1)、PostgreSQL 为 bool（不能与整数字面量比较），值绑定为 true
+      .andWhere('c.master = :master', { master: true })
       .select(columnsOf('c', FILE_CONFIG_COLUMNS))
       .orderBy('c.id')
       .limit(2)

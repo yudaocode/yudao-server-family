@@ -13,7 +13,7 @@
 import time
 import unittest
 
-from e2e_support import create_tenant, request, root_admin, run_sql, sql_string
+from e2e_support import create_tenant, is_postgres, request, root_admin, run_sql, sql_string
 from test_auth_login import UNAUTHORIZED, bearer, tenant_headers
 from test_infra_apilog import access_rows, select_hex, ua_marker
 from test_system_admin import (FORBIDDEN, SYSTEM_ERROR, api, count, error, granted_user, invalid, login_token, ok,
@@ -156,6 +156,12 @@ class NotifyTemplateTest(unittest.TestCase):
 
         explicit = int(run_sql("SELECT COALESCE(MAX(id), 0) FROM system_notify_template;")[-1][0]) + 1000 + \
             int(tag(), 16) % 1000
+        if is_postgres():  # PostgreSQL 上 @KeySequence 取序列值覆盖请求里的编号，同一编号再建照常成功（同 e2e/go）
+            for template_code in (code, "e2e_tpl_" + tag()):
+                created = self.call("POST", "/create", template_body(template_code, "c", id=explicit))
+                self.assertEqual(created["code"], 0, created)
+                self.assertNotEqual(created["data"], explicit)
+            return
         self.assertEqual(self.call("POST", "/create", template_body(code, "c", id=explicit)), ok(explicit))
         self.assertEqual(self.call("POST", "/create", template_body("e2e_tpl_" + tag(), "c", id=explicit)),
                          SYSTEM_ERROR)

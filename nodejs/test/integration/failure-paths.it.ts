@@ -1,5 +1,5 @@
 /**
- * 故障路径：真实 MySQL 错误写日志时不带 SQL 与绑定值；Redis 暂停应答或断线时，访问令牌缓存尽力写入与删除，
+ * 故障路径：真实数据库（MySQL 或 PostgreSQL）错误写日志时不带 SQL 与绑定值；Redis 暂停应答或断线时，访问令牌缓存尽力写入与删除，
  * 已提交数据库事务的签发、刷新、登出在有限时间内完成，结果以数据库为准。
  */
 import { createConnection, createServer, type Server, type Socket } from 'node:net';
@@ -16,7 +16,7 @@ import { OAuth2TokenRepository } from '../../src/system/oauth2/oauth2-token.repo
 import { OAuth2TokenService } from '../../src/system/oauth2/oauth2-token.service.js';
 import { UserRepository } from '../../src/system/user/user.repository.js';
 import { UserService } from '../../src/system/user/user.service.js';
-import { clock, connect, createTenant, createUser, disconnect, suffix } from './support.js';
+import { clock, connect, createTenant, createUser, disconnect, exec, isPostgres, suffix } from './support.js';
 
 let resources: { dataSource: DataSource; redis: RedisClient };
 
@@ -94,11 +94,12 @@ function createConnectionTo(target: URL): Socket {
 }
 
 describe('数据库错误日志', () => {
-  it('真实 MySQL 错误经日志输出时不带 SQL、绑定值与驱动错误原文', async () => {
+  it('真实数据库错误经日志输出时不带 SQL、绑定值与驱动错误原文', async () => {
     const secret = `secret-${suffix()}`;
     let caught: unknown;
     try {
-      await resources.dataSource.query(
+      await exec(
+        resources.dataSource,
         'INSERT INTO system_tenant (name, contact_name, status, websites, package_id, expire_time, account_count) ' +
           "VALUES (?, 'it', ?, '', 0, '2099-01-01 00:00:00', 100)",
         [`${secret}-name`, `${secret}-status`],
@@ -119,7 +120,13 @@ describe('数据库错误日志', () => {
     expect(output).not.toContain(secret);
     expect(output).not.toContain('INSERT');
     const err = (JSON.parse(output) as { err: Record<string, unknown> }).err;
-    expect(err).toMatchObject({ type: 'QueryFailedError', code: 'ER_TRUNCATED_WRONG_VALUE_FOR_FIELD', errno: 1366 });
+    if (isPostgres()) {
+      // invalid_text_representation；pg 的错误没有 errno
+      expect(err).toMatchObject({ type: 'QueryFailedError', code: '22P02' });
+      expect(err).not.toHaveProperty('errno');
+    } else {
+      expect(err).toMatchObject({ type: 'QueryFailedError', code: 'ER_TRUNCATED_WRONG_VALUE_FOR_FIELD', errno: 1366 });
+    }
   });
 });
 

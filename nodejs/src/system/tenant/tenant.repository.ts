@@ -5,6 +5,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
 import { notDeleted, sqlValue, toInt } from '../../framework/db/columns.js';
+import { findInSet } from '../../framework/db/dialect.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { selectColumns, Tables, type Tenant, TENANT_COLUMNS, toTenant } from '../entity/tables.js';
 
@@ -50,11 +51,11 @@ export class TenantRepository {
     return this.rows(await this.query(manager).andWhere('t.status = :status', { status }).orderBy('t.id').getRawMany());
   }
 
-  /** TenantMapper#selectListByWebsite：MyBatisUtils.findInSet("websites") 的 MySQL 形式。 */
+  /** TenantMapper#selectListByWebsite：MyBatisUtils.findInSet("websites")。 */
   async selectListByWebsite(manager: EntityManager, website: string): Promise<Tenant[]> {
     return this.rows(
       await this.query(manager)
-        .andWhere('FIND_IN_SET(:website, t.websites) > 0', { website })
+        .andWhere(findInSet(manager, 'website', 't.websites'), { website })
         .orderBy('t.id')
         .getRawMany(),
     );

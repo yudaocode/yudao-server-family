@@ -52,7 +52,8 @@ describe('NotifyTemplateService', () => {
       selectByCode: async (_m: EntityManager, _c: ZoneClock, code: string, limit: number) => rows.filter((row) => row.code === code).slice(0, limit),
       insert: async (_m: EntityManager, values: Record<string, unknown>) => {
         calls.insert.push(values);
-        return 100n;
+        // 同 MySQL 上的 insertRow：请求指定了 id 时返回该值，否则为自增值
+        return (values.id as bigint | undefined) ?? 100n;
       },
       updateById: async (_m: EntityManager, id: bigint, values: Record<string, unknown>) => {
         calls.update.push([id, values]);

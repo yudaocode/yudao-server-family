@@ -33,7 +33,7 @@ function dataSource(options: { connectError?: Error; connection?: unknown; destr
       events.push('release');
     },
   };
-  return { source: { createQueryRunner: () => runner } as unknown as DataSource, events, runner };
+  return { source: { options: { type: 'mysql' }, createQueryRunner: () => runner } as unknown as DataSource, events, runner };
 }
 
 describe('独占连接的数据库会话', () => {
@@ -121,5 +121,39 @@ describe('会话上的限时语句（受控替身、小时限）', () => {
     expect(error).toBeInstanceOf(DbSessionTimeoutError);
     expect((error as Error).cause).toBe(destroyError);
     expect(events).toEqual(['connect', 'destroy', 'socket', 'release']);
+  });
+});
+
+describe('PostgreSQL 的独占会话', () => {
+  function pgSource() {
+    const events: string[] = [];
+    const client = { connection: { stream: { destroy: () => events.push('socket') } } };
+    const runner = {
+      manager: { runner: true },
+      connect: async () => client,
+      release: async () => {
+        events.push('release');
+      },
+      releasePostgresConnection: async (err?: Error) => {
+        events.push(err === undefined ? 'release' : `release-with-error:${err.message}`);
+      },
+    };
+    return { source: { options: { type: 'postgres' }, createQueryRunner: () => runner } as unknown as DataSource, events };
+  }
+
+  it('release 原样归还连接池', async () => {
+    const { source, events } = pgSource();
+    const session = await DbSession.open(source);
+    await session.release();
+    await session.discard();
+    expect(events).toEqual(['release']);
+  });
+
+  it('discard 带错误释放（pg-pool 移出池并关闭连接），再立即关闭 socket；重复关闭不再操作', async () => {
+    const { source, events } = pgSource();
+    const session = await DbSession.open(source);
+    await session.discard();
+    await session.release();
+    expect(events).toEqual(['release-with-error:废弃独占会话', 'socket']);
   });
 });

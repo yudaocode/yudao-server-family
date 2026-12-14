@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import type { EntityManager } from 'typeorm';
+
+import { cleanBefore } from './clean.js';
+import { findInSet } from './dialect.js';
+import { jsonContainsIfPresent } from './where.js';
+import { ZoneClock } from './zone-clock.js';
+
+function fakeManager(type: string, results: unknown[] = []) {
+  const calls: { sql: string; parameters: unknown[] | undefined }[] = [];
+  const manager = {
+    connection: { options: { type } },
+    query: async (sql: string, parameters?: unknown[]) => {
+      calls.push({ sql, parameters });
+      return results[calls.length - 1];
+    },
+  } as unknown as EntityManager;
+  return { manager, calls };
+}
+
+describe('findInSet（MyBatisUtils#findInSet 的方言片段）', () => {
+  it('MySQL 为 FIND_IN_SET，PostgreSQL 为 DbTypeEnum.POSTGRE_SQL 的 POSITION 模板', () => {
+    expect(findInSet(fakeManager('mysql').manager, 'website', 't.websites')).toBe('FIND_IN_SET(:website, t.websites) <> 0');
+    expect(findInSet(fakeManager('postgres').manager, 'website', 't.websites')).toBe(
+      "POSITION(',' || CAST(:website AS VARCHAR) || ',' IN ',' || t.websites || ',') > 0",
+    );
+  });
+});
+
+describe('cleanBefore（SqlDialectUtils#deleteBatchByLessThan）', () => {
+  it('MySQL 按 DELETE … LIMIT 分批，affectedRows 不足一批时结束', async () => {
+    const { manager, calls } = fakeManager('mysql', [{ affectedRows: 2 }, { affectedRows: 1 }]);
+    expect(await cleanBefore(manager, new ZoneClock('Asia/Shanghai'), 'infra_job_log', 'create_time', 14, 2)).toBe(3);
+    expect(calls.map((call) => call.sql)).toEqual([
+      'DELETE FROM infra_job_log WHERE create_time < ? LIMIT ?',
+      'DELETE FROM infra_job_log WHERE create_time < ? LIMIT ?',
+    ]);
+    expect(calls[0]?.parameters?.[1]).toBe(2);
+  });
+
+  it('PostgreSQL 的 DELETE 不支持 LIMIT：按主键 id 的子查询选一批，行数取原生结果的 [rows, rowCount]', async () => {
+    const { manager, calls } = fakeManager('postgres', [[[], 2], [[], 0]]);
+    expect(await cleanBefore(manager, new ZoneClock('Asia/Shanghai'), 'infra_job_log', 'create_time', 14, 2)).toBe(2);
+    expect(calls[0]?.sql).toBe('DELETE FROM infra_job_log WHERE id IN (SELECT id FROM infra_job_log WHERE create_time < $1 LIMIT $2)');
+    expect(calls).toHaveLength(2);
+  });
+});
+
+describe('jsonContainsIfPresent（代码生成物的多选条件）', () => {
+  function query(type: string) {
+    const wheres: Array<[string, Record<string, unknown>]> = [];
+    const q = {
+      connection: { options: { type } },
+      andWhere: (sql: string, params: Record<string, unknown>) => {
+        wheres.push([sql, params]);
+        return q;
+      },
+    };
+    return { q: q as never, wheres };
+  }
+
+  it('MySQL 为 JSON_CONTAINS(列, JSON_ARRAY(值))，数值先转整数', () => {
+    const { q, wheres } = query('mysql');
+    jsonContainsIfPresent(q, 't.ids', 5n, false);
+    jsonContainsIfPresent(q, 't.tags', 'a', true);
+    expect(wheres.map(([sql]) => sql.replace(/:p\w+/g, ':p'))).toEqual([
+      'JSON_CONTAINS(t.ids, JSON_ARRAY(CAST(:p AS SIGNED)))',
+      'NOT JSON_CONTAINS(t.tags, JSON_ARRAY(:p))',
+    ]);
+  });
+
+  it('PostgreSQL 为 jsonb 的 @>：数值同 SqlDialectUtils#jsonArrayContains，文本、布尔用 jsonb_build_array；null 与空串不加条件', () => {
+    const { q, wheres } = query('postgres');
+    jsonContainsIfPresent(q, 't.ids', 5n, false);
+    jsonContainsIfPresent(q, 't.tags', 'a', true);
+    jsonContainsIfPresent(q, 't.flags', true, false);
+    jsonContainsIfPresent(q, 't.tags', null, false);
+    jsonContainsIfPresent(q, 't.tags', '', false);
+    expect(wheres.map(([sql]) => sql.replace(/:p\w+/g, ':p'))).toEqual([
+      "(CAST(t.ids AS jsonb) @> CAST(CONCAT('[', CAST(CAST(:p AS BIGINT) AS TEXT), ']') AS jsonb))",
+      'NOT (CAST(t.tags AS jsonb) @> jsonb_build_array(CAST(:p AS TEXT)))',
+      '(CAST(t.flags AS jsonb) @> jsonb_build_array(CAST(:p AS BOOLEAN)))',
+    ]);
+    expect(Object.values(wheres[0]?.[1] ?? {})).toEqual(['5']);
+  });
+});
