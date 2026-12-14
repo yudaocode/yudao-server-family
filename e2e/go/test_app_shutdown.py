@@ -184,7 +184,7 @@ class ShutdownOrderTest(unittest.TestCase):
         self.assertEqual(results, [ok(True)], "进行中的请求应照常完成")
         self.assertEqual(process.wait(timeout=20), 0)
         for held in locks:
-            held.thread.join(timeout=60)
+            held.release()  # 已批量 KILL：只等持锁线程结束，60 秒内没结束时失败
 
         self.assertEqual(run_sql(f"SELECT status FROM infra_job WHERE id = {blocked};")[-1], ["1"],
                          "排空期间完成的请求写库已提交")
@@ -219,9 +219,16 @@ class ShutdownOrderTest(unittest.TestCase):
         lock = RowLock("infra_job", blocked)
         self.addCleanup(lock.release)
         headers = bearer(root_token(), root_admin()["tenant_id"])
-        thread = threading.Thread(target=lambda: request(
-            "PUT", f"/admin-api/infra/job/update-status?id={blocked}&status=1", headers=headers,
-            base_url=base_url), daemon=True)
+        outcome = []
+
+        def blocked_request():
+            try:
+                outcome.append(request("PUT", f"/admin-api/infra/job/update-status?id={blocked}&status=1",
+                                       headers=headers, base_url=base_url))
+            except Exception as error:  # 进程超时退出，连接没有应答就被关闭
+                outcome.append(error)
+
+        thread = threading.Thread(target=blocked_request, daemon=True)
         thread.start()
         wait_blocked_update("infra_job")
         process.send_signal(signal.SIGTERM)
@@ -230,6 +237,10 @@ class ShutdownOrderTest(unittest.TestCase):
         lock.release()
         self.assertEqual(process.wait(timeout=30), 1, "HTTP 排空超时，进程应以 1 退出")
         thread.join(timeout=30)
+        self.assertFalse(thread.is_alive(), "被挡住的请求应随进程退出而结束")
+        self.assertEqual(len(outcome), 1, outcome)
+        # RemoteDisconnected（没有应答即关闭）是 ConnectionResetError 的子类，被重置同样算
+        self.assertIsInstance(outcome[0], ConnectionResetError, f"排空超时后请求应没有应答、连接被关闭：{outcome[0]!r}")
         text = self.read(log_path)
         drained = next(line for line in text.splitlines() if DRAINED in line)
         self.assertIn("context deadline exceeded", drained)

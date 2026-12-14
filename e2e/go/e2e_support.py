@@ -382,20 +382,20 @@ class RowLock:
             pass
 
     def release(self):
-        """KILL 该会话（可重复调用），等它结束。会话已自行结束（持锁 50 秒到期）时 MySQL 的 KILL 报连接不存在
-        （ERROR 1094 Unknown thread id），照样等线程结束，线程仍在时抛出；Docker 或数据库的其它失败直接抛出，不因后台
-        线程恰好结束而被吞掉。"""
+        """KILL 该会话（可重复调用），等它结束，60 秒内线程仍在时抛出。会话已自行结束（持锁 50 秒到期）时 MySQL 的
+        KILL 报连接不存在（ERROR 1094 Unknown thread id），照样等线程结束；Docker 或数据库的其它失败直接抛出、released
+        保持 False（再调用会重试 KILL），不因后台线程恰好结束而被吞掉。调用方自己批量 KILL 后把 released 置 True，再调用
+        release 只等线程并核对。"""
         if not self.released:
-            self.released = True
             try:
                 run_sql(f"KILL {self.connection};")
             except RuntimeError as error:
                 if "Unknown thread id" not in str(error):
                     raise
-                self.thread.join(timeout=60)
-                if self.thread.is_alive():
-                    raise
+            self.released = True
         self.thread.join(timeout=60)
+        if self.thread.is_alive():
+            raise AssertionError(f"持锁会话 {self.connection} 在 60 秒内没有结束")
 
 
 def _mysql_root(sql):
