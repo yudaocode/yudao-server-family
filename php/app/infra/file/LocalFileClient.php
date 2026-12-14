@@ -14,6 +14,8 @@ namespace app\infra\file;
  */
 final readonly class LocalFileClient implements FileClient
 {
+    use NoPresign;
+
     public function __construct(
         private int $configId,
         private string $basePath,

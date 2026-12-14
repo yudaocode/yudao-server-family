@@ -1,6 +1,6 @@
 """文件客户端（DB、LOCAL）、测试上传与文件记录的查询、删除（PHP 阶段 11），上传、下载、前端直传登记与预签名（阶段 12）。
-共用契约在 e2e/go/test_infra_file.py；其中 S3 读写按系统异常、LOCAL 用宿主机临时目录的用例在 run_tests.py 排除，
-PHP 的对应行为在这里断言。
+共用契约在 e2e/go/test_infra_file.py；其中 LOCAL 用宿主机临时目录的用例在 run_tests.py 排除，PHP 的对应行为在这里断言。
+S3、FTP、SFTP 的真实读写见 e2e/go/test_infra_file_storage.py 与 test_php_file_storage.py（run.sh --file-storage）。
 
 文件记录在这里直接写库（模拟上传后的登记），存储内容由 /infra/file-config/test 或上传经真实客户端写入，或直接写库、写盘。
 LOCAL 存储的 basePath 指向 run.sh 挂进 FPM 容器的本轮目录（E2E_LOCAL_FILE_SERVER_DIR），用例在宿主机的同一目录
@@ -19,9 +19,8 @@ LOCAL 存储的 basePath 指向 run.sh 挂进 FPM 容器的本轮目录（E2E_LO
   空响应体）、FileServiceImpl#createFile、#presignPutUrl（DB、LOCAL 的 presignPutUrl 抛 UnsupportedOperationException）、
   FileTypeUtils#writeAttachment
 
-PHP 专属（php/AGENTS.md 第 13 节）：FTP、SFTP、S3 客户端未实现，取客户端时返回 501（上传、下载、删除、预签名都一样）；
-删除先校验全部文件再删（同 Go）；`/get` 之后没有 `/` 时不匹配路由（同 Go）。multipart 正文由框架自己解析，要求
-public/.user.ini 关闭 enable_post_data_reading，上传成功即说明设置在 FPM 里生效。
+PHP 专属（php/AGENTS.md 第 13 节）：删除先校验全部文件再删（同 Go）；`/get` 之后没有 `/` 时不匹配路由（同 Go）。
+multipart 正文由框架自己解析，要求 public/.user.ini 关闭 enable_post_data_reading，上传成功即说明设置在 FPM 里生效。
 """
 
 import hashlib
@@ -35,7 +34,6 @@ from test_auth_login import UNAUTHORIZED, bearer
 from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, root_token, tag
 
 SYSTEM_ERROR = error(500, "系统异常")
-NOT_IMPLEMENTED = error(501, "功能未实现/未开启")
 FILE_NOT_EXISTS = error(1_001_003_001, "文件不存在")
 FILE_PATH_INVALID = error(1_001_003_003, "文件路径不正确")
 CONFIG_NOT_EXISTS = error(1_001_006_000, "文件配置不存在")
@@ -206,7 +204,8 @@ class FileConfigTestUploadTest(unittest.TestCase):
 
     def test_errors(self):
         self.assertEqual(config_call("GET", "/test", id=999_999_999), CONFIG_NOT_EXISTS)
-        self.assertEqual(config_call("GET", "/test", id=_STATE["s3"]), NOT_IMPLEMENTED)
+        # S3 连不上服务：系统异常
+        self.assertEqual(config_call("GET", "/test", id=_STATE["s3"]), SYSTEM_ERROR)
         # 空白的历史配置读成 null、库里 storage 与 @class 不一致：构造客户端失败（系统异常）
         blank = insert_raw_config("e2e-php 空白 " + tag(), 1, "")
         mismatched = insert_raw_config("e2e-php 不一致 " + tag(), 1, '{"@class":"%s","basePath":"/tmp","domain":"%s"}'
@@ -324,7 +323,7 @@ class FileRecordTest(unittest.TestCase):
         on_gone = insert_file(gone_config, "e2e-php/" + tag() + "/a.png")
         self.assertEqual(config_call("DELETE", "/delete", id=gone_config), ok(True))
         self.assertEqual(file_call("DELETE", "/delete", id=no_config), SYSTEM_ERROR)
-        self.assertEqual(file_call("DELETE", "/delete", id=on_s3), NOT_IMPLEMENTED)
+        self.assertEqual(file_call("DELETE", "/delete", id=on_s3), SYSTEM_ERROR)
         self.assertEqual(file_call("DELETE", "/delete", id=on_gone), SYSTEM_ERROR)
         self.assertEqual([file_row(file_id)[0] for file_id in (no_config, on_s3, on_gone)], ["0", "0", "0"])
 
@@ -393,13 +392,18 @@ class FileUploadDownloadTest(unittest.TestCase):
         finally:
             use_master(_STATE["db"])
 
-    def test_s3_not_implemented(self):
-        # S3 客户端未实现：取客户端时 501，上传、预签名、下载都一样（Go 连不上服务按系统异常）
-        self.assertEqual(request("GET", f"/admin-api/infra/file/{_STATE['s3']}/get/a.png"), NOT_IMPLEMENTED)
+    def test_s3_unreachable(self):
+        # S3 连不上服务：下载、上传按系统异常；预签名只在本地计算，照常返回地址（同 Java、Go）
+        self.assertEqual(request("GET", f"/admin-api/infra/file/{_STATE['s3']}/get/a.png"), SYSTEM_ERROR)
         try:
             use_master(_STATE["s3"])
-            self.assertEqual(upload("a.txt", TEXT, "e2e/" + tag()), NOT_IMPLEMENTED)
-            self.assertEqual(file_call("GET", "/presigned-url", name="a.png"), NOT_IMPLEMENTED)
+            self.assertEqual(upload("a.txt", TEXT, "e2e/" + tag()), SYSTEM_ERROR)
+            directory = "e2e/" + tag()
+            data = file_call("GET", "/presigned-url", name="a.png", directory=directory)["data"]
+            self.assertEqual((data["configId"], list(data)), (wire(_STATE["s3"]), ["configId", "uploadUrl", "url", "path"]))
+            self.assertRegex(data["path"], "^" + re.escape(directory) + r"/\d{8}/a\.png$")
+            for key in ("uploadUrl", "url"):
+                self.assertTrue(data[key].startswith(f"http://127.0.0.1:1/e2e/{data['path']}?X-Amz-"), data[key])
             # 类型与路径的校验在取客户端之前
             self.assertEqual(upload("a.exe", bytes(range(256)), "e2e/" + tag()), error(1_001_003_004, "不支持的文件类型"))
         finally:

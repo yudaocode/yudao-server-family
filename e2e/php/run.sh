@@ -9,7 +9,7 @@ usage() {
 运行 PHP 服务的 HTTP E2E。每次运行：
   1. 在指定的 Docker context 新建本轮专用的网络、MySQL、Redis 容器；库名、账号、密码随机生成，
      用仓库根 sql/mysql/ruoyi-vue-pro.sql（只读挂载）初始化；数据库与 Redis 不映射到宿主机；
-  2. 起三个 PHP-FPM 容器（镜像 yudao-family-php:8.4，php/ 只读挂载，php/docker/php.ini 只读挂载覆盖镜像里的
+  2. 起三个 PHP-FPM 容器（镜像 yudao-family-php:8.4-ftp，php/ 只读挂载，php/docker/php.ini 只读挂载覆盖镜像里的
      同一份，改了 php.ini 不必重建镜像），验证码类型分别为 blockPuzzle、
      clickWord、pictureWord，只传本脚本构造的 YUDAO_* 配置与 --server-env；本轮日志目录下的 local-files/
      以 /var/yudao-e2e-files 读写挂载进三个容器，供本地磁盘文件存储的用例使用，结束时删除；
@@ -23,7 +23,7 @@ usage() {
 
 选项：
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
-  --php-image IMAGE       PHP-FPM 镜像，默认 yudao-family-php:8.4（php/docker/php.Dockerfile）
+  --php-image IMAGE       PHP-FPM 镜像，默认 yudao-family-php:8.4-ftp（php/docker/php.Dockerfile）
   --mysql-image IMAGE     默认 mysql:8.4
   --redis-image IMAGE     默认 redis:7-alpine
   --nginx-image IMAGE     默认 nginx:1.28-alpine
@@ -33,6 +33,10 @@ usage() {
   --log-level LEVEL       服务日志级别 debug/info/warn/error，默认 info
   --integration           先在本轮专用库上运行 PHPUnit integration 套件（php/tests/Integration），再跑 HTTP 用例
   --skip-http             不起 FPM 与 nginx、不跑 HTTP 用例（与 --integration 一起只跑集成套件）
+  --file-storage          另在本轮网络里起专用的 MinIO（S3）、SFTP、FTP 容器（凭据随机、经 --env-file 与只读挂载传入，
+                          端口只绑 127.0.0.1，FTP 被动端口与宿主同号映射），并把 test_infra_file_storage、
+                          test_php_file_storage 加入用例；服务写容器名地址（E2E_FILE_*），用例进程经映射端口访问
+                          （E2E_FILE_HOST_MAP，见 e2e/php/storage_hosts.py）；结束时随其它容器删除
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
   --log-dir DIR           日志的上级目录，默认 e2e/php/target/runs（已被 .gitignore 忽略）；本轮写到 DIR/<run-id>/
   -h, --help              显示本说明
@@ -47,7 +51,7 @@ E2E_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$E2E_DIR/../.." && pwd)"
 PHP_DIR="$REPO_ROOT/php"
 DOCKER_CONTEXT_NAME="desktop-linux"
-PHP_IMAGE="yudao-family-php:8.4"
+PHP_IMAGE="yudao-family-php:8.4-ftp"
 MYSQL_IMAGE="mysql:8.4"
 REDIS_IMAGE="redis:7-alpine"
 NGINX_IMAGE="nginx:1.28-alpine"
@@ -56,6 +60,10 @@ SERVER_LOG_LEVEL="info"
 KEEP_LOGS=0
 RUN_INTEGRATION=0
 SKIP_HTTP=0
+FILE_STORAGE=0
+MINIO_IMAGE="minio/minio:RELEASE.2024-05-28T17-19-04Z"
+SFTP_IMAGE="atmoz/sftp:latest"
+FTP_IMAGE="delfer/alpine-ftp-server:latest"
 MODULES=()
 LOG_BASE=""
 DB_TIMEOUT_SECONDS=240
@@ -89,6 +97,7 @@ while [[ $# -gt 0 ]]; do
     --log-dir) LOG_BASE="${2:?--log-dir 需要参数}"; shift 2 ;;
     --integration) RUN_INTEGRATION=1; shift ;;
     --skip-http) SKIP_HTTP=1; shift ;;
+    --file-storage) FILE_STORAGE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
     *) MODULES+=("$1"); shift ;;
@@ -101,6 +110,9 @@ if [[ ${#MODULES[@]} -eq 0 ]]; then
     test_php_file test_auth_regressions test_system_notify test_system_oauth2 test_infra_datasource
     test_php_datasource test_infra_redis test_infra_codegen test_php_codegen test_system_sms test_auth_register_qrcode
     test_system_explicit_id)
+  if [[ $FILE_STORAGE -eq 1 ]]; then
+    MODULES+=(test_infra_file_storage test_php_file_storage)
+  fi
 fi
 
 unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL
@@ -158,6 +170,13 @@ FPM_CLICK="$NAME_PREFIX-fpm-click"
 FPM_PICTURE="$NAME_PREFIX-fpm-picture"
 GATEWAY_CONTAINER="$NAME_PREFIX-gateway"
 NGINX_CONTAINER="$NAME_PREFIX-nginx"
+MINIO_CONTAINER="$NAME_PREFIX-minio"
+SFTP_CONTAINER="$NAME_PREFIX-sftp"
+FTP_CONTAINER="$NAME_PREFIX-ftp"
+# S3 虚拟主机风格：桶名.MinIO 容器名 要能在 FPM 里解析。用例建好桶后把 MinIO 以「桶名.容器名」为别名接入这个网络，
+# FPM 启动后接入同一网络（storage_hosts.py）
+VHOST_NETWORK="$NAME_PREFIX-s3vhost"
+VHOST_NETWORK_CREATED=0
 DB_NAME="yudao_e2e_$(rand_hex 4)"
 DB_USER="e2e_$(rand_hex 4)"
 DB_PASSWORD="$(rand_hex 16)"
@@ -207,7 +226,7 @@ NGINX_CONF="$RUN_DIR/nginx.conf"
 chmod 644 "$REDIS_CONF" "$NGINX_CONF"
 
 ALL_CONTAINERS=("$NAME_PREFIX-phpunit" "$NGINX_CONTAINER" "$GATEWAY_CONTAINER" "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE"
-  "$REDIS_CONTAINER" "$DB_CONTAINER")
+  "$REDIS_CONTAINER" "$DB_CONTAINER" "$MINIO_CONTAINER" "$SFTP_CONTAINER" "$FTP_CONTAINER")
 
 cleanup() {
   local status=$?
@@ -226,11 +245,16 @@ cleanup() {
       log "警告：删除容器 $name 失败，请手动处理"
     fi
   done
+  if [[ $VHOST_NETWORK_CREATED -eq 1 ]]; then
+    docker_cmd network rm "$VHOST_NETWORK" >/dev/null 2>&1 && log "已删除网络 $VHOST_NETWORK" \
+      || log "警告：删除网络 $VHOST_NETWORK 失败，请手动处理"
+  fi
   if [[ $NETWORK_CREATED -eq 1 ]]; then
     docker_cmd network rm "$NETWORK" >/dev/null 2>&1 && log "已删除网络 $NETWORK" \
       || log "警告：删除网络 $NETWORK 失败，请手动处理"
   fi
-  rm -f "$DB_ENV_FILE" "$FPM_ENV_FILE" "$REDIS_CONF" "$RUN_DIR/integration.env"
+  rm -f "$DB_ENV_FILE" "$FPM_ENV_FILE" "$REDIS_CONF" "$RUN_DIR/integration.env" "$RUN_DIR/storage-minio.env" \
+    "$RUN_DIR/storage-ftp.env" "$RUN_DIR/sftp-users.conf"
   rm -rf "$LOCAL_FILE_DIR" || log "警告：删除本地文件存储目录 $LOCAL_FILE_DIR 失败，请手动处理"
   if [[ $status -eq 0 && $KEEP_LOGS -eq 0 ]]; then
     rm -rf "$RUN_DIR"
@@ -313,6 +337,83 @@ if [[ $SKIP_HTTP -eq 1 ]]; then
   exit 0
 fi
 
+# 文件存储（--file-storage）：本轮网络里的 MinIO、SFTP、FTP。服务用容器名访问；用例进程用映射到 127.0.0.1 的端口
+FILE_STORAGE_ENV=()
+free_port() {
+  python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
+}
+mapped_port() { docker_cmd port "$1" "$2" | sed -n 's/^127\.0\.0\.1://p' | head -n 1; }
+wait_tcp() {
+  python3 -I - "$1" <<'PY'
+import socket
+import sys
+socket.create_connection(("127.0.0.1", int(sys.argv[1])), 2).close()
+PY
+}
+start_file_storage() {
+  local minio_user minio_pass sftp_pass ftp_pass sftp_id minio_port sftp_port ftp_port pasv_min pasv_max port
+  minio_user="ak$(rand_hex 4)"; minio_pass="$(rand_hex 16)"; sftp_pass="$(rand_hex 12)"; ftp_pass="$(rand_hex 12)"
+  (
+    umask 077
+    # MINIO_DOMAIN：Host 为「桶名.容器名」时按虚拟主机风格解析（Host 为容器名本身时仍是路径风格）
+    printf 'MINIO_ROOT_USER=%s\nMINIO_ROOT_PASSWORD=%s\nMINIO_DOMAIN=%s\n' "$minio_user" "$minio_pass" "$MINIO_CONTAINER" \
+      >"$RUN_DIR/storage-minio.env"
+    printf 'sftpuser:%s:::upload\n' "$sftp_pass" >"$RUN_DIR/sftp-users.conf"
+  )
+  chmod 644 "$RUN_DIR/sftp-users.conf"
+  docker_cmd network create --label "$RUN_LABEL" "$VHOST_NETWORK" >/dev/null
+  VHOST_NETWORK_CREATED=1
+  docker_cmd run -d --name "$MINIO_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
+    --env-file "$RUN_DIR/storage-minio.env" -p 127.0.0.1::9000 "$MINIO_IMAGE" server /data >/dev/null
+  # SFTP：用户 sftpuser，chroot 后可写目录是 /upload（容器里的 /home/sftpuser/upload）
+  # （映射端口只用于等待就绪）
+  sftp_id="$(docker_cmd run -d --name "$SFTP_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
+    -v "$RUN_DIR/sftp-users.conf:/etc/sftp/users.conf:ro" -p 127.0.0.1::22 "$SFTP_IMAGE")"
+  # FTP：被动端口与宿主同号映射、应答地址 127.0.0.1（宿主机上的 ftplib 用）；服务不用应答里的地址，连容器名
+  ftp_port="$(free_port)"; pasv_min="$(free_port)"; pasv_max=$((pasv_min + 4))
+  (
+    umask 077
+    printf 'USERS=ftpuser|%s\nADDRESS=127.0.0.1\nMIN_PORT=%s\nMAX_PORT=%s\n' "$ftp_pass" "$pasv_min" "$pasv_max" \
+      >"$RUN_DIR/storage-ftp.env"
+  )
+  docker_cmd run -d --name "$FTP_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
+    --env-file "$RUN_DIR/storage-ftp.env" -p "127.0.0.1:$ftp_port:21" \
+    -p "127.0.0.1:$pasv_min-$pasv_max:$pasv_min-$pasv_max" "$FTP_IMAGE" >/dev/null
+  minio_port="$(mapped_port "$MINIO_CONTAINER" 9000/tcp)"; sftp_port="$(mapped_port "$sftp_id" 22/tcp)"
+  [[ -n "$minio_port" && -n "$sftp_port" ]] || fail "取不到文件存储容器的映射端口"
+  local deadline=$((SECONDS + 90))
+  until [[ "$(http_status "http://127.0.0.1:$minio_port/minio/health/live")" == "200" ]]; do
+    (( SECONDS < deadline )) || fail "MinIO 在 90 秒内没有就绪"
+    sleep 1
+  done
+  for port in "$sftp_port" "$ftp_port"; do
+    until wait_tcp "$port" 2>/dev/null; do
+      (( SECONDS < deadline )) || fail "文件存储端口 $port 在 90 秒内没有就绪"
+      sleep 1
+    done
+  done
+  # 端口可连后 sshd、vsftpd 还要几秒完成初始化（建用户）
+  sleep 3
+  FILE_STORAGE_ENV=(
+    E2E_FILE_S3_ENDPOINT="http://$MINIO_CONTAINER:9000"
+    E2E_FILE_S3_ACCESS_KEY="$minio_user" E2E_FILE_S3_SECRET_KEY="$minio_pass"
+    E2E_FILE_S3_VHOST_ENDPOINT="http://$MINIO_CONTAINER:9000" E2E_FILE_S3_VHOST_NETWORK="$VHOST_NETWORK"
+    E2E_FILE_S3_CONTAINER="$MINIO_CONTAINER"
+    E2E_FILE_SFTP_HOST="$SFTP_CONTAINER" E2E_FILE_SFTP_PORT=22 E2E_FILE_SFTP_USER=sftpuser
+    E2E_FILE_SFTP_PASSWORD="$sftp_pass" E2E_FILE_SFTP_BASE_PATH=/upload
+    E2E_FILE_SFTP_CONTAINER="$sftp_id" E2E_FILE_SFTP_CONTAINER_ROOT=/home/sftpuser
+    E2E_FILE_FTP_HOST="$FTP_CONTAINER" E2E_FILE_FTP_PORT=21 E2E_FILE_FTP_USER=ftpuser
+    E2E_FILE_FTP_PASSWORD="$ftp_pass" E2E_FILE_FTP_BASE_PATH=/ftp/ftpuser/e2e-abs E2E_FILE_FTP_RELATIVE_BASE_PATH=e2e-rel
+    E2E_FILE_HOST_MAP="$MINIO_CONTAINER:9000=127.0.0.1:$minio_port $FTP_CONTAINER:21=127.0.0.1:$ftp_port"
+  )
+  log "文件存储容器已就绪：MinIO ${MINIO_CONTAINER}:9000（宿主 ${minio_port}），SFTP ${SFTP_CONTAINER}:22，" \
+    "FTP ${FTP_CONTAINER}:21（宿主 ${ftp_port}，被动 ${pasv_min}-${pasv_max}）"
+}
+if [[ $FILE_STORAGE -eq 1 ]]; then
+  log "文件存储镜像：${MINIO_IMAGE}、${SFTP_IMAGE}、${FTP_IMAGE}"
+  start_file_storage
+fi
+
 start_fpm() {
   docker_cmd run -d --name "$1" --label "$RUN_LABEL" --network "$NETWORK" \
     --env-file "$FPM_ENV_FILE" -e "YUDAO_CAPTCHA_TYPE=$2" \
@@ -323,6 +424,11 @@ start_fpm() {
 start_fpm "$FPM_BLOCK" blockPuzzle
 start_fpm "$FPM_CLICK" clickWord
 start_fpm "$FPM_PICTURE" pictureWord
+if [[ $FILE_STORAGE -eq 1 ]]; then
+  for name in "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE"; do
+    docker_cmd network connect "$VHOST_NETWORK" "$name"
+  done
+fi
 # 网关：Channel 服务与网关 Worker 都只在本轮网络内监听，不映射到宿主机；以 www-data 运行
 docker_cmd run -d --name "$GATEWAY_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
   --env-file "$FPM_ENV_FILE" -e YUDAO_GATEWAY_LISTEN=0.0.0.0:9502 -e YUDAO_CHANNEL_LISTEN_HOST=0.0.0.0 \
@@ -386,6 +492,7 @@ set +e
     E2E_SERVER_ENV_COUNT="${#SERVER_ENV[@]}" \
     E2E_LOCAL_FILE_HOST_DIR="$LOCAL_FILE_DIR" \
     E2E_LOCAL_FILE_SERVER_DIR="$LOCAL_FILE_SERVER_DIR" \
+    "${FILE_STORAGE_ENV[@]+"${FILE_STORAGE_ENV[@]}"}" \
     python3 -I -B "$E2E_DIR/run_tests.py" "${MODULES[@]}"
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
 TEST_STATUS=${PIPESTATUS[0]}

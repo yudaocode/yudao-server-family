@@ -5,7 +5,7 @@
 set -euo pipefail
 
 PHP_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE="${YUDAO_PHP_IMAGE:-yudao-family-php:8.4}"
+IMAGE="${YUDAO_PHP_IMAGE:-yudao-family-php:8.4-ftp}"
 DOCKER_CONTEXT_NAME="${YUDAO_DOCKER_CONTEXT:-desktop-linux}"
 
 mkdir -p "$PHP_DIR/var/composer-cache"

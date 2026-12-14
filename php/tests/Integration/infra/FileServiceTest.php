@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Integration\infra;
 
+use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\exception\ServiceException;
 use app\framework\web\LongList;
@@ -145,6 +146,35 @@ final class FileServiceTest extends IntegrationTestCase
         }
     }
 
+    /**
+     * 外置存储登记失败的补偿（php/AGENTS.md 第 9 节）：URL 超出 infra_file.url 的长度让登记失败，刚写入的 LOCAL 文件被
+     * 删除；同一路径已有在用记录时保留。临时把本用例的 LOCAL 配置设为主配置，结束时恢复。
+     */
+    public function testUploadCompensatesWhenRecordInsertFails(): void
+    {
+        $conn = self::conn();
+        $configId = $this->localConfig($this->temp . '/base', 'http://a.example/' . str_repeat('d', 1100));
+        $masters = array_map(static fn(mixed $id): int => (int) $id, Db::table($conn, FileConfigRepository::TABLE)
+            ->where('master', '=', 1)->where('deleted', '=', 0)->column('id'));
+        Db::table($conn, FileConfigRepository::TABLE)->whereIn('id', $masters)->update(['master' => 0]);
+        Db::table($conn, FileConfigRepository::TABLE)->where('id', '=', $configId)->update(['master' => 1]);
+        try {
+            $service = self::make(FileService::class);
+            $directory = 'it-comp-' . self::suffix();
+            self::assertNotInstanceOf(ServiceException::class, self::failure(static fn() => $service->createFile(7, 'a.txt', 'one', $directory)));
+            self::assertSame([], glob($this->temp . '/base/' . $directory . '/*/a.txt'));
+
+            // 同一路径已有在用记录：覆盖写入的对象是共用的，登记失败时保留
+            $path = $directory . '/' . self::make(YudaoConfig::class)->now()->format('Ymd') . '/a.txt';
+            $this->insertFile($configId, $path);
+            self::assertNotInstanceOf(ServiceException::class, self::failure(static fn() => $service->createFile(7, 'a.txt', 'two', $directory)));
+            self::assertSame('two', file_get_contents($this->temp . '/base/' . $path));
+        } finally {
+            Db::table($conn, FileConfigRepository::TABLE)->where('id', '=', $configId)->update(['master' => 0]);
+            Db::table($conn, FileConfigRepository::TABLE)->whereIn('id', $masters)->update(['master' => 1]);
+        }
+    }
+
     public function testDeleteListEmptyAndNullOnly(): void
     {
         $service = self::make(FileService::class);
@@ -160,11 +190,24 @@ final class FileServiceTest extends IntegrationTestCase
         return $this->insertConfig(1, '{"@class":"' . self::CLASS_PREFIX . 'db.DBFileClientConfig","domain":"http://a.example"}');
     }
 
-    private function localConfig(string $basePath): int
+    private function localConfig(string $basePath, string $domain = 'http://a.example'): int
     {
         return $this->insertConfig(10, (string) json_encode([
-            '@class' => self::CLASS_PREFIX . 'local.LocalFileClientConfig', 'basePath' => $basePath, 'domain' => 'http://a.example',
+            '@class' => self::CLASS_PREFIX . 'local.LocalFileClientConfig', 'basePath' => $basePath, 'domain' => $domain,
         ], JSON_UNESCAPED_SLASHES));
+    }
+
+    /**
+     * @param \Closure(): mixed $action
+     */
+    private static function failure(\Closure $action): \Throwable
+    {
+        try {
+            $action();
+        } catch (\Throwable $e) {
+            return $e;
+        }
+        self::fail('应抛出异常');
     }
 
     private function insertConfig(int $storage, string $config): int

@@ -17,8 +17,9 @@ use think\db\ConnectionInterface;
 /**
  * 文件（Java FileServiceImpl）：上传、前端直传登记、预签名、下载与文件记录的查询、删除。
  *
- * 上传的一致性（同 Go，php/AGENTS.md 第 13 节）：DB 存储器的内容行与文件记录在同一事务里写入，登记失败时不留内容行
- * （Java 分两次提交）；LOCAL 先把内容发布到存储目录再登记，跨资源没有原子性，登记失败时新内容留在磁盘上（同 Java）。
+ * 上传的一致性（php/AGENTS.md 第 9、13 节）：DB 存储器的内容行与文件记录在同一事务里写入，登记失败时不留内容行
+ * （Java 分两次提交，同 Go）；其它存储器（LOCAL、FTP、SFTP、S3）先写对象再登记，登记失败时补偿删除对象，同一路径
+ * 仍有在用记录时保留（同 Rust；Java 留下对象）。跨资源没有原子性，补偿失败只留下孤儿对象。
  *
  * 删除的一致性收紧（同 Go，php/AGENTS.md 第 13 节）：
  * - 先按顺序校验全部文件的路径与配置、取得各自的存储器，任一不通过时什么都不删；错误与 Java 逐个删除时第一个出错的
@@ -83,17 +84,20 @@ final class FileService
     }
 
     /**
-     * FileServiceImpl#presignPutUrl：校验路径与文件名类型后取主配置的预签名上传地址。DB、LOCAL 不支持预签名
-     * （AbstractFileClient#presignPutUrl 抛 UnsupportedOperationException），按系统异常；FTP、SFTP、S3 在 PHP 首版取
-     * 客户端时返回 501（php/AGENTS.md 第 12 节）。
+     * FileServiceImpl#presignPutUrl：校验路径与文件名类型后，取主配置的预签名上传地址与访问地址（FilePresignedUrlRespVO）。
+     * 只有 S3 支持预签名，其它存储器同 Java 抛 UnsupportedOperationException，按系统异常。
+     *
+     * @return array{configId: int, uploadUrl: string, url: string, path: string}
      */
-    public function presignPutUrl(string $name, ?string $directory): never
+    public function presignPutUrl(string $name, ?string $directory): array
     {
-        $this->generateUploadPath($name, $directory);
+        $path = $this->generateUploadPath($name, $directory);
         self::validateFileType($name);
         $client = $this->configs->getMasterFileClient();
+        $uploadUrl = $client->presignPutUrl($path);
+        $url = $client->presignGetUrl($path, null);
 
-        throw new \RuntimeException('文件配置 ' . $client->id() . ' 的存储器不支持预签名上传地址');
+        return ['configId' => $client->id(), 'uploadUrl' => $uploadUrl, 'url' => $url, 'path' => $path];
     }
 
     /**
@@ -234,8 +238,8 @@ final class FileService
     }
 
     /**
-     * 写入内容并登记文件记录，返回存储器给出的访问 URL：DB 存储器的内容与记录在同一事务里插入；其它存储器（LOCAL）
-     * 先发布内容再登记（见类注释）。
+     * 写入内容并登记文件记录，返回存储器给出的访问 URL：DB 存储器的内容与记录在同一事务里插入；其它存储器先写入对象
+     * 再登记，登记失败时补偿（见类注释）。
      *
      * @param array<string, mixed> $row
      */
@@ -249,10 +253,31 @@ final class FileService
                 return $row['url'];
             });
         }
-        $row['url'] = $client->upload($content, (string) $row['path'], (string) $row['type'], $operator);
-        $this->files->insert($this->conn, $row, $operator);
+        $path = (string) $row['path'];
+        $row['url'] = $client->upload($content, $path, (string) $row['type'], $operator);
+        try {
+            $this->files->insert($this->conn, $row, $operator);
+        } catch (\Throwable $e) {
+            $this->compensateUpload($client, $path);
+            throw $e;
+        }
 
         return $row['url'];
+    }
+
+    /**
+     * 外置存储登记失败的补偿（php/AGENTS.md 第 9 节，同 Rust）：同一配置、同一路径没有在用的文件记录时删除刚写入的对象；
+     * 有时保留（同一天同名上传覆盖的是共用的对象）。补偿失败只留下孤儿对象，不掩盖登记的错误。
+     */
+    private function compensateUpload(FileClient $client, string $path): void
+    {
+        try {
+            if ($this->files->selectLatestByConfigIdAndPath($this->conn, $client->id(), $path) === null) {
+                $client->delete($path);
+            }
+        } catch (\Throwable) {
+            // 登记的错误照常抛出
+        }
     }
 
     /**

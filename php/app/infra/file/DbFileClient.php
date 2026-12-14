@@ -11,6 +11,8 @@ use think\db\ConnectionInterface;
  */
 final readonly class DbFileClient implements FileClient
 {
+    use NoPresign;
+
     public function __construct(
         private int $configId,
         private ?string $domain,

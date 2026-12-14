@@ -5,8 +5,7 @@ declare(strict_types=1);
 namespace app\infra\file;
 
 /**
- * 文件存储器（Java FileClient）。PHP 首版只实现 DB、LOCAL 两种（php/AGENTS.md 第 9、12 节），FTP、SFTP、S3 见
- * FileConfigService::clientOf。
+ * 文件存储器（Java FileClient）：DB、LOCAL、FTP、SFTP、S3，由 FileConfigService::clientOf 按配置构造。
  */
 interface FileClient
 {
@@ -26,9 +25,22 @@ interface FileClient
     public function delete(string $path): void;
 
     /**
-     * 打开文件内容（FileClient#getStream），不存在时返回 null；返回的流由调用方关闭。
+     * 打开文件内容（FileClient#getStream），不存在时返回 null（S3、SFTP 同 Java 抛异常，按系统异常）；返回的流由调用方
+     * 关闭。
      *
      * @return resource|null
      */
     public function open(string $path): mixed;
+
+    /**
+     * 前端直传的预签名上传地址（FileClient#presignPutUrl）。只有 S3 支持，其它存储器同 AbstractFileClient 抛
+     * UnsupportedOperationException（按系统异常）。
+     */
+    public function presignPutUrl(string $path): string;
+
+    /**
+     * 访问地址（FileClient#presignGetUrl）：url 是完整地址或对象路径，expirationSeconds 为 null 时取默认有效期。只有 S3
+     * 支持，其它存储器同上抛异常。
+     */
+    public function presignGetUrl(string $url, ?int $expirationSeconds): string;
 }

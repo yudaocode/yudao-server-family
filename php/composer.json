@@ -6,6 +6,7 @@
     "require": {
         "php": "~8.4.0",
         "ext-curl": "*",
+        "ext-ftp": "*",
         "ext-gd": "*",
         "ext-json": "*",
         "ext-mbstring": "*",
@@ -14,6 +15,9 @@
         "ext-pdo": "*",
         "ext-posix": "*",
         "ext-redis": "*",
+        "aws/aws-sdk-php": "^3.413",
+        "league/flysystem-ftp": "^3.36",
+        "league/flysystem-sftp-v3": "^3.36",
         "monolog/monolog": "^3.9",
         "topthink/framework": "^8.1",
         "topthink/think-orm": "^4.0",

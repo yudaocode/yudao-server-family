@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace app\infra\file;
 
 use app\framework\db\Transactions;
-use app\framework\exception\GlobalErrorCode;
 use app\framework\exception\ServiceException;
 use app\framework\web\LongList;
 use app\framework\web\PageParam;
@@ -198,7 +197,7 @@ final class FileConfigService
     /**
      * FileClientFactoryImpl#createOrUpdateFileClient：按库里的 storage 选客户端类，以 `@class` 解析出的配置构造。两者
      * 不一致、或配置为空白历史值（读成 null）时，hutool ReflectUtil.newInstance 找不到匹配的构造器，按系统异常。
-     * FTP、SFTP、S3 在 PHP 首版没有实现（php/AGENTS.md 第 12 节），返回 501「功能未实现/未开启」。
+     * 构造只解析配置、不访问网络（FTP、SFTP 每次操作才连接）。
      */
     private function clientOf(FileConfigDO $found): FileClient
     {
@@ -214,8 +213,9 @@ final class FileConfigService
                 $config->string('basePath') ?? throw new \RuntimeException('文件配置 ' . $found->id . ' 没有 basePath'),
                 $config->string('domain'),
             ),
-            FileClientConfig::STORAGE_FTP, FileClientConfig::STORAGE_SFTP, FileClientConfig::STORAGE_S3
-                => throw ServiceException::of(GlobalErrorCode::notImplemented()),
+            FileClientConfig::STORAGE_FTP => new FtpFileClient($found->id, $config),
+            FileClientConfig::STORAGE_SFTP => new SftpFileClient($found->id, $config),
+            FileClientConfig::STORAGE_S3 => new S3FileClient($found->id, $config),
             default => throw new \RuntimeException('未知的文件存储器 ' . $found->storage),
         };
     }

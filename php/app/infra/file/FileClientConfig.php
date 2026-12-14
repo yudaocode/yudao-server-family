@@ -131,6 +131,20 @@ final readonly class FileClientConfig
         return is_string($value) ? $value : null;
     }
 
+    public function int(string $name): ?int
+    {
+        $value = $this->values[$name] ?? null;
+
+        return is_int($value) ? $value : null;
+    }
+
+    public function bool(string $name): ?bool
+    {
+        $value = $this->values[$name] ?? null;
+
+        return is_bool($value) ? $value : null;
+    }
+
     /**
      * Jackson 输出（写库）：`@class` 在前，其余字段按声明顺序，null 照常输出。
      */

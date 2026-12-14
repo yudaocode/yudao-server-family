@@ -6,6 +6,8 @@ e2e/go 的用例随 Go 的实现演进；其中断言了 PHP 本阶段没有实�
 PHP 的实际行为由 e2e/php 的用例断言。
 e2e/go 并发用例的持锁夹具（test_system_admin.PackageConsistencyTest.hold，起后台会话后固定等 1 秒）在加载后换成
 held_lock.hold：确认后台会话已持锁再发被测请求，并断言被测请求确实等过行锁；断言与 SQL 语义不变。
+e2e/go 文件存储用例（test_infra_file_storage）的配置写本轮网络里的容器名地址，用例进程自己的访问由 storage_hosts 改连
+宿主机映射端口（run.sh --file-storage）。
 用法：python3 -I -B run_tests.py <模块名>...（模块在 e2e/go 或 e2e/php 下）
 """
 
@@ -32,12 +34,15 @@ EXCLUDED = [
     (("test_infra_apilog.AccessLogTest.test_unparsable_file_url_error_hides_url",),
      "异常列按语言取值（Go 的 errorString 类型名）；固定文案、不带原 URL 由 e2e/php/test_php_apilog.py 断言"),
     (("test_infra_file.FileConfigTest.test_test_upload",),
-     "S3 配置的试连在 PHP 首版返回 501，LOCAL 的 basePath 是宿主机临时目录（容器里没有挂载）；DB、LOCAL 试连写入、"
-     "下载读回与错误由 e2e/php/test_php_file.py 断言"),
-    (("test_infra_file.FileUploadTest.test_download_errors",),
-     "S3 配置的下载在 PHP 首版返回 501（Go 按系统异常）；其余下载错误由 e2e/php/test_php_file.py 断言"),
-    (("test_infra_file.FileRecordTest.test_delete_removes_content",),
-     "S3 配置的删除在 PHP 首版返回 501；DB、LOCAL 的删除由 e2e/php/test_php_file.py 断言"),
+     "测试环境差异：LOCAL 的 basePath 是宿主机临时目录（容器里没有挂载）；DB、LOCAL 试连写入、下载读回与 S3 连不上时的"
+     "系统异常由 e2e/php/test_php_file.py 断言"),
+    (("test_infra_file_storage.FtpTest.test_modes_and_credentials",
+      "test_infra_file_storage.FtpRelativeTest.test_modes_and_credentials"),
+     "契约差异（PHP 照 Java）：Active 用主动模式读写，Go 没有实现主动模式按系统异常；主动模式读写与非法模式、错误密码、"
+     "连不上的系统异常由 e2e/php/test_php_file_storage.py 断言"),
+    (("test_infra_file_storage.SftpTest.test_missing_file_and_delete_missing",),
+     "契约差异（php/AGENTS.md 第 9 节，同 Rust）：SFTP 删除幂等，文件已被别处删掉时删除记录成功（Java 的 rm 抛异常）；"
+     "由 e2e/php/test_php_file_storage.py 断言，读取不存在的文件按系统异常由 SftpTest.test_upload_download_delete 覆盖"),
     (("test_infra_file.FileRecordTest.test_local_storage",),
      "LOCAL 的 basePath 是宿主机临时目录（容器里没有挂载）；LOCAL 上传、下载、删除由 e2e/php/test_php_file.py 断言"),
     (("test_auth_regressions.ParameterTokenTest.test_body_parameter_limits",),
@@ -79,6 +84,7 @@ def main(names):
     # e2e/php 在前：PHP 专属模块优先；e2e_support 只存在于 e2e/go
     sys.path[:0] = [HERE, GO_DIR]
     import held_lock  # 依赖上面的路径（e2e_support 在 e2e/go）
+    import storage_hosts
     loaded = unittest.defaultTestLoader.loadTestsFromNames(names)
     suite = unittest.TestSuite()
     excluded = []
@@ -103,6 +109,9 @@ def main(names):
     patched = held_lock.install(sys.modules)
     if patched:
         print(f"夹具替换 {patched}：后台会话确认持锁后再发被测请求（e2e/php/held_lock.py）", file=sys.stderr)
+    patched = storage_hosts.install(sys.modules)
+    if patched:
+        print(f"夹具替换 {patched}：容器名地址改连宿主机映射端口、Host 头不变（e2e/php/storage_hosts.py）", file=sys.stderr)
     result = unittest.TextTestRunner(verbosity=2, stream=sys.stderr).run(suite)
     print(f"运行 {result.testsRun} 个，排除 {len(excluded)} 个", file=sys.stderr)
     return 0 if result.wasSuccessful() else 1

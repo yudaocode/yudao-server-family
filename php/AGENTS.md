@@ -32,7 +32,7 @@
 | 令牌 | `random_bytes` 按 v4 生成或 ramsey/uuid；密码用 `password_hash` / `password_verify` | `$2y$` 与 Java `$2a$` 互认 |
 | 调度 | Workerman 进程内调度；Cron 解析库待定 | Quartz 语法与 Java 样本对照 |
 | 验证码 | 服务端自实现，GD 出图 | — |
-| 文件 | Flysystem（本地、S3、FTP、SFTP 适配器），预签名用 S3 SDK | — |
+| 文件 | Flysystem（本地、S3、FTP、SFTP 适配器），预签名用 S3 SDK | 落地（阶段 19）：FTP、SFTP 用 Flysystem 适配器；S3 的读写也直接用 AWS SDK（第 13 节说明原因）；LOCAL 自写（阶段 11） |
 | 日志 | Monolog | — |
 | 接口文档 | swagger-php 属性生成 OpenAPI 3 | 在 ThinkPHP 下的用法 |
 | 测试 | PHPUnit、PHPStan、代码风格检查；FPM 上的 HTTP 接口测试与 Workerman 网关、调度进程的常驻进程测试分开写 | FPM 接口测试经真实 FPM 还是框架内模拟请求；网关和调度进程起真实进程测的方式 |
@@ -154,6 +154,7 @@ php/
 - **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。PHP 在独立的 Workerman 调度进程里实现时钟循环、认领和续租，处理器在单独的执行进程里，控制链路见第 3 节，这几项都要用调度样板验证，推送样板不能代替。可借鉴 CRMEB、Niushop 的 workerman/crontab 进程管理。Cron 解析库待定：workerman/crontab 的文档只展示 6 字段秒级写法，没有列特殊字符；dragonmantank/cron-expression 支持 `?`、`L`、`W`、`#` 但只有 5 个字段、没有秒。可能要自己补秒字段和星期编号的转换，用 Java 生成的样本实测后再定。
 - **推送**：真实 PHP-FPM 请求经 ThinkORM 写库，最外层确认提交成功后，由 Channel 把应用事件发给网关，网关向已连接的 WebSocket 和 SSE 客户端推送。派发时机已由独立样板证明（第 1 节）：事务进行中收不到，提交后两端收到同一事件，回滚和外层回滚都收不到。以下仍是设计，没有样板验证：握手用 `?token=`、按租户过滤、登出或禁用后断开、慢连接用有界缓冲，照 Rust 第 9 节；公告推送按 Java 的 `transport` 参数选择，两套连接分别验收。依赖里不放 MQ 的 SDK。Channel 只覆盖单机，多实例推送不在首版。
 - **文件**：`FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java。P0 先做 DB 和 LOCAL，上传设大小上限。外置存储的一致性照 Rust 第 7 节：先写对象再登记，登记失败补偿删除，删除幂等。S3、FTP、SFTP 用 Flysystem 的适配器，预签名地址另用 S3 的 SDK。是否进 P1、何时做，在 P1 开工前按 Rust 当时已验收的范围决定（用户已确认的做法），不是 P0、P1 的开工前提。
+  - 已实现（阶段 19，2026-12-14；Rust 已验收 FTP、SFTP、S3，`rust/AGENTS.md` 第 9 节）：`app/infra/file/` 的 `FtpFileClient`（league/flysystem-ftp，ext-ftp）、`SftpFileClient`（league/flysystem-sftp-v3，phpseclib 3）、`S3FileClient`（aws/aws-sdk-php）。每次操作新建连接，构造只解析配置、不访问网络。只有 S3 支持预签名（`/infra/file/presigned-url`，PUT 与 GET 各 24 小时），其它存储器同 Java 抛「不支持的操作」，按系统异常。DB 以外的存储器登记失败时补偿删除刚写入的对象，同一配置、同一路径仍有在用记录时保留，补偿失败不掩盖登记错误（`FileService::compensateUpload`，集成测试 `FileServiceTest::testUploadCompensatesWhenRecordInsertFails`）。删除幂等：S3、FTP、SFTP 删除不存在的对象都成功。与 Java 的差异见第 13 节。
 - **Excel**：候选是 PhpSpreadsheet 或 OpenSpout，没有选，何时做的决定方式同上。导入时任何一张工作表损坏都整体失败，解压有大小上限。
 - **操作日志与 API 日志**：操作日志由 Service 用普通函数生成，最外层在提交成功后入队，不用属性加中间件（控制器层表达不了内层方法的日志）。API 访问日志用中间件，不改写原请求体，敏感字段按 Java `ApiAccessLogFilter#SANITIZE_KEYS` 递归脱敏，应用日志只记路径，不带查询串。应用日志用 Monolog。
   - 已实现（2026-12-07）：`app/framework/apilog/`（请求参数的 HashMap 顺序、Jackson 脱敏与 `Double.toString`、UTF-16 截断、异常列、Java 路由元数据 `JavaApiRoutes.php`），全局中间件 `framework/web/middleware/ApiAccessLog.php`（Cors 之后、Authenticate 之前），系统异常的错误日志由 `ExceptionHandle` 记下、同一中间件写入；写入在 `end` 阶段，FPM 已发出响应。`app/infra/logger/` 实现 `ApiLogWriter` 与五个管理接口。
@@ -180,10 +181,10 @@ php/
 
 ## 11. 验收命令
 
-工具链只在容器里运行，不用本机 PHP：镜像 `yudao-family-php:8.4` 由 `php/docker/php.Dockerfile` 构建（PHP 8.4 FPM、gd、pdo_mysql、pdo_pgsql、pcntl、phpredis 6.3），`php/bin/dev <命令>` 以当前用户在容器里执行，Composer 缓存放在 `php/var/`。`php/docker/php.ini` 改动后，部署要重建镜像；E2E 的 FPM 容器只读挂载仓库里的这一份，不必重建。unit 套件里上传与下载响应头的 Java 探针（`FileUploadProbeTest`，22243 条）约占 50 秒。
+工具链只在容器里运行，不用本机 PHP：镜像 `yudao-family-php:8.4-ftp` 由 `php/docker/php.Dockerfile` 构建（PHP 8.4 FPM、gd、pdo_mysql、pdo_pgsql、pcntl、ftp、phpredis 6.3；2026-12-14 加 ftp 扩展时改了标签，旧的 `yudao-family-php:8.4` 没有 ftp，`composer` 的平台检查不通过），`php/bin/dev <命令>` 以当前用户在容器里执行，Composer 缓存放在 `php/var/`。`php/docker/php.ini` 改动后，部署要重建镜像；E2E 的 FPM 容器只读挂载仓库里的这一份，不必重建。unit 套件里上传与下载响应头的 Java 探针（`FileUploadProbeTest`，22243 条）约占 50 秒。
 
 ```bash
-docker --context desktop-linux build -f php/docker/php.Dockerfile -t yudao-family-php:8.4 php/docker
+docker --context desktop-linux build -f php/docker/php.Dockerfile -t yudao-family-php:8.4-ftp php/docker
 php/bin/dev composer install
 php/bin/dev composer check     # 依次：validate --strict、php-cs-fixer check（PER-CS 2.0）、
                                # phpstan（level 8）、deptrac（第 3 节的依赖方向）、phpunit --testsuite unit
@@ -201,7 +202,12 @@ e2e/php/run.sh test_tenant     # 只跑指定模块（e2e/go 或 e2e/php 下）
 e2e/php/run.sh --server-env YUDAO_PUSH_RECHECK_INTERVAL=1s
 e2e/php/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEARTBEAT_INTERVAL=1s \
   --server-env YUDAO_PUSH_RECHECK_INTERVAL=1s
+# 外置文件存储：另起本轮专用的 MinIO、SFTP、FTP 容器，默认模块之外再跑 test_infra_file_storage、test_php_file_storage
+e2e/php/run.sh --file-storage
+e2e/php/run.sh --file-storage test_infra_file_storage test_php_file_storage
 ```
+
+`--file-storage` 的容器都在本轮网络里，服务的配置写容器名地址（`E2E_FILE_*`）；用例进程在宿主机上，经只绑 `127.0.0.1` 的映射端口访问，由 `e2e/php/storage_hosts.py` 把共用用例里的容器名地址改连映射端口、`Host` 头不变（SigV4 签名含 Host）。FTP 被动端口与宿主同号映射。S3 虚拟主机风格：MinIO 以 `MINIO_DOMAIN=容器名` 启动，用例建桶后把 MinIO 以「桶名.容器名」为别名接入另一个本轮网络，三个 FPM 也接入该网络。
 
 推送网关的配置：`YUDAO_SSE_ENABLE`（默认 false）、`YUDAO_SSE_HEARTBEAT_INTERVAL`（默认 25s）、`YUDAO_PUSH_RECHECK_INTERVAL`（凭据复核间隔，默认 25s）、`YUDAO_GATEWAY_LISTEN`（默认 `127.0.0.1:9502`）、`YUDAO_CHANNEL_LISTEN_HOST`（Channel 服务的监听地址，默认 `127.0.0.1`）；FPM 用 `YUDAO_CHANNEL_HOST`、`YUDAO_CHANNEL_PORT`（默认 `127.0.0.1:2206`）连 Channel。Channel 服务端用 `unserialize` 解析，端口只能在内部网络监听。
 
@@ -254,8 +260,8 @@ System / Infra 第一组（部门、岗位、字典、菜单、角色与授权�
 - 参数配置的创建、修改不把 `value` 写进 API 日志（有意差异，同 Go）；社交授权码、客户端密钥等有意多删的键见 `apilog/SanitizeKeys.php`。
 - API 日志：Java 异步线程写入，PHP 在响应发出后的同一 FPM 进程里同步写入，失败只记日志；超出列宽时 MySQL 拒绝、这条丢失（与 Java 一致）。错误日志的异常列按 PHP 取值：`exception_name` 是类全名（如 `RuntimeException`），类名与方法名取抛出位置的函数，文件只记文件名；栈按 `\tat 类.函数(文件:行)` 的写法、截到 3000 个 UTF-16 码元。trace_id 为空串。
 - 多数 datetime 按秒截断写入；租户过期时间、API 日志的时间列带小数秒写入，由 MySQL 按 JDBC 写法舍入。
-- 文件客户端与文件记录（阶段 11）：接入 DB、LOCAL 客户端，`/infra/file-config/test`（上传 Java 的 `erweima.jpg` 到 `public/{32 位十六进制}.jpg`，不登记 `infra_file`），文件记录的 get、page、delete、delete-list。FTP、SFTP、S3 客户端未实现，取客户端时（试连、上传、预签名、下载、删除该配置下的文件）返回 501「功能未实现/未开启」（Java 按各自协议实际读写）。配置为 null 或库里 storage 与 `@class` 不一致时照 Java（`ReflectUtil.newInstance` 找不到构造器）按系统异常。不缓存客户端，每次查库新建。删除的收紧同 Go：先按顺序校验全部文件的路径、配置并取得存储器，任一不通过时什么都不删（Java 逐个删到出错为止）；记录与 DB 存储内容在同一事务逻辑删除，LOCAL 内容在库里的部分成功后、提交前删除，失败时库里回滚（已删的磁盘文件不恢复）。LOCAL 收紧：写入先写同目录临时文件再改名（Java 直接截断原文件再写）；读写删前按 realpath 确认实际落点在 basePath 之内，经符号链接走出时按系统异常拒绝，建目录前先检查最近一级已存在的祖先；PHP 没有 openat，检查与打开之间的竞态不在防护范围内（Go 用 os.Root）。
-- 上传、前端直传登记、预签名与下载（阶段 12）：类型识别移植 Go 的 `filetype` 包（`app/infra/file/filetype`，内嵌 tika-core 3.3.1 的 `tika-mimetypes.xml`，对照 Java 实跑用例表与模型转储 sha256 一致；已知局限见 `FileTypes` 类注释）。上传照 `FileServiceImpl#createFile(InputStream…)`：不信任客户端类型，按内容头部 256 KB 与文件名识别，白名单、图片与 `.bin` 扩展名一致性、补扩展名、空文件名按 SHA-256 命名，路径 `[目录/]yyyyMMdd/文件名`（服务时区，不加时间戳后缀，同日同名覆盖）；内容整体在内存里（单部件 16 MiB 内）。DB 存储器的内容行与记录在同一事务里写入（同 Go，Java 分两次提交、登记失败时留下内容行）；LOCAL 先发布再登记（同 Java）。DB、LOCAL 不支持预签名，按系统异常。前端直传登记的 URL 去用户信息、查询串与片段，Go `url.Parse` 拒绝的地址按系统异常、固定文案不带原 URL（同 Go；Java hutool 能处理的部分写法不同，用例见 `tests/fixtures/infra/file/java_probe.jsonl`）。下载 `/admin-api/infra/file/{configId}/get/**` 免登录、忽略租户、按路径放行（匿名 HEAD 同样放行）：路径取原始 `REQUEST_URI` 里第一个 `/get/` 之后的部分；内容整体读入后输出，不设 `Content-Length`、不支持 Range；文件不存在 HTTP 404 空响应体。`/get` 之后没有 `/` 时不匹配路由（未登录 401、登录后 404，同 Go；Java 匹配后因路径为空按系统异常），匿名的非 GET、HEAD 方法按未登录（同 Go，Java 405）。路由里的 `{x}`、结尾 `/**` 由 `RouteTable` 转成 ThinkPHP 变量规则；路径不是合法 UTF-8 时 ThinkPHP 的路由正则匹配不到（按未匹配路由）。
+- 文件客户端与文件记录（阶段 11）：接入 DB、LOCAL 客户端，`/infra/file-config/test`（上传 Java 的 `erweima.jpg` 到 `public/{32 位十六进制}.jpg`，不登记 `infra_file`），文件记录的 get、page、delete、delete-list。FTP、SFTP、S3 客户端在阶段 19 接入（见本节「外置文件存储」）。配置为 null 或库里 storage 与 `@class` 不一致时照 Java（`ReflectUtil.newInstance` 找不到构造器）按系统异常。不缓存客户端，每次查库新建。删除的收紧同 Go：先按顺序校验全部文件的路径、配置并取得存储器，任一不通过时什么都不删（Java 逐个删到出错为止）；记录与 DB 存储内容在同一事务逻辑删除，LOCAL 内容在库里的部分成功后、提交前删除，失败时库里回滚（已删的磁盘文件不恢复）。LOCAL 收紧：写入先写同目录临时文件再改名（Java 直接截断原文件再写）；读写删前按 realpath 确认实际落点在 basePath 之内，经符号链接走出时按系统异常拒绝，建目录前先检查最近一级已存在的祖先；PHP 没有 openat，检查与打开之间的竞态不在防护范围内（Go 用 os.Root）。
+- 上传、前端直传登记、预签名与下载（阶段 12）：类型识别移植 Go 的 `filetype` 包（`app/infra/file/filetype`，内嵌 tika-core 3.3.1 的 `tika-mimetypes.xml`，对照 Java 实跑用例表与模型转储 sha256 一致；已知局限见 `FileTypes` 类注释）。上传照 `FileServiceImpl#createFile(InputStream…)`：不信任客户端类型，按内容头部 256 KB 与文件名识别，白名单、图片与 `.bin` 扩展名一致性、补扩展名、空文件名按 SHA-256 命名，路径 `[目录/]yyyyMMdd/文件名`（服务时区，不加时间戳后缀，同日同名覆盖）；内容整体在内存里（单部件 16 MiB 内）。DB 存储器的内容行与记录在同一事务里写入（同 Go，Java 分两次提交、登记失败时留下内容行）；LOCAL 先发布再登记，登记失败时补偿删除（阶段 19 起，见「外置文件存储」；Java 留下文件）。DB、LOCAL 不支持预签名，按系统异常。前端直传登记的 URL 去用户信息、查询串与片段，Go `url.Parse` 拒绝的地址按系统异常、固定文案不带原 URL（同 Go；Java hutool 能处理的部分写法不同，用例见 `tests/fixtures/infra/file/java_probe.jsonl`）。下载 `/admin-api/infra/file/{configId}/get/**` 免登录、忽略租户、按路径放行（匿名 HEAD 同样放行）：路径取原始 `REQUEST_URI` 里第一个 `/get/` 之后的部分；内容整体读入后输出，不设 `Content-Length`、不支持 Range；文件不存在 HTTP 404 空响应体。`/get` 之后没有 `/` 时不匹配路由（未登录 401、登录后 404，同 Go；Java 匹配后因路径为空按系统异常），匿名的非 GET、HEAD 方法按未登录（同 Go，Java 405）。路由里的 `{x}`、结尾 `/**` 由 `RouteTable` 转成 ThinkPHP 变量规则；路径不是合法 UTF-8 时 ThinkPHP 的路由正则匹配不到（按未匹配路由）。
 - 通知公告与站内信（阶段 13）：`/system/notice/*`、`/system/notify-template/*`、`/system/notify-message/*`。站内信模板按编码取时不缓存（Java `@Cacheable notify_template`，改删时清空整个缓存），每次查库，经接口的读写结果相同；同编码有多行未删除模板时发送按系统异常（Java `selectOne` 的 TooManyResultsException）。模板参数（`Map<String, Object>`）与参数名列（`List<String>`）的读写在 `system/notify/NotifyJson`：写出照 yudao ObjectMapper（超出 ±(2^53-1) 的 Long 写成字符串、BigInteger 写数字、Double 按 `Double#toString`、非有限值写带引号的 `Infinity`），读库只取第一个根值、其后忽略；对照 Go 转写的 Java 实跑探针（`tests/fixtures/system/notify/send_probe.jsonl`，55 条）。已知差异：请求体里的小数由 PHP 精确解析，Jackson 对少数写法（如 `1e23` 读成 `9.999999999999999E22`）取值不同，格式化后的文本与写库的数字随之不同（探针里标 knownDouble 的用例，Go 同样）。公告推送（`/system/notice/push`）不在事务里，查到公告即经 Channel 发布，发布失败只记日志、接口照常返回 true；SSE 关闭时不发布（Java SseSenderApi 不发送）。
 - Redis 监控（阶段 13）：`/infra/redis/get-monitor-info` 用 phpredis `rawCommand('INFO')` 取原文，按 `infra/redis/JavaProperties`（移植 Go `javaprops`：Properties#load 与 ConcurrentHashMap(8) 的遍历顺序）解析，info 的键顺序与 Java 相同（对照 JDK 17 探针，`tests/fixtures/infra/redis/javaprops/`）；commandStats 照 RedisConvert#build，calls、usec 解析失败按系统异常。与 Java 一致，没有记录的差异。
 - OAuth2 客户端与令牌管理（阶段 14）：`/system/oauth2-client/*`、`/system/oauth2-token/*`。客户端不缓存（Java `@Cacheable oauth_client`，增删改清空整个缓存），每次查库；同一 client_id 有多行未删除时查重取第一行（Java `selectOne` 按系统异常，同 Go）。六个列表列按 JacksonTypeHandler 读写（与站内信参数名列共用 `NotifyJson`：null 成员写 `null`，读库时数字、布尔成员取原文）；更新只写非 null 字段。`additionalInformation` 照 hutool `JSONUtil.isTypeJSON` 只看去空白后的首尾字符。令牌分页只列请求租户内未过期的访问令牌；删除、批量删除逐个走登出（不属于请求租户或不存在时什么都不做），登录日志类型 202，不更新最后登录信息，前面的删除不因后面的失败回滚（同 Java，没有事务）。
@@ -265,6 +271,12 @@ System / Infra 第一组（部门、岗位、字典、菜单、角色与授权�
 
 - 短信（阶段 17）：差异与 Go 第 13 节「短信的差异」相同——不缓存渠道客户端与模板、渠道，每次查库新建；渠道请求的超时、不跟随重定向与固定错误文案；验证码绑定签发租户（`tenant_id` 为 0 的旧行不通过）；同一手机号并发签发只有一个成功；日志不存认证验证码（写入为 `******`，读出认证场景模板的旧日志时遮蔽）；回调只更新该渠道发出的日志、不验签；验证码范围默认 100000～999999 并在启动时校验；匿名找回密码不写操作日志。PHP 另有：后台发送在同一 FPM 进程响应之后执行（第 9 节），没有 Go 停止服务时的等待；Hutool 的 `Instant` 纳秒精度按微秒（PHP 的 DateTime 精度），回调时间写库时带小数秒、由 MySQL 舍入。短信日志的 Excel 导出没有实现（Excel 库待定，第 12 节）。E2E 共用 `e2e/go/test_system_sms.py` 全部 10 个用例，没有排除项。
 - 注册与扫码登录（2026-12-14）：`/system/auth/register`、`create-qrcode`、`confirm-qrcode`、`qrcode-login`，行为同 Go（`system/auth/AuthQrcodeStore` 的三段 Lua 与 Java `AdminAuthQrcodeRedisDAO` 逐字相同，键 `auth_qrcode:{id}:{tenantId}`、180 秒，Redis 只存领取凭证的 SHA-256 摘要；注册开关 `system.user.register-enabled` 的值必须恰好是 `true`，经 `infra/api/ConfigApi` 读取；注册不在事务里）。注册账号的校验在同一字段多条违规时按「非空 → 长度 → 字符」取第一条（同 Go，Java 不保证顺序）。与 Java 一致，没有其它差异；E2E 共用 `e2e/go/test_auth_register_qrcode.py`，三段 Lua 另由集成测试 `AuthQrcodeStoreTest` 在真 Redis 上验证。
+- 外置文件存储（阶段 19，2026-12-14）：FTP、SFTP、S3 照 Java 各客户端读写，行为对照 Go 第 13 节逐项移植；共用 `e2e/go/test_infra_file_storage.py` 在真实 MinIO、SFTP、FTP 容器上运行（`run.sh --file-storage`）。与 Java 的差异：
+  - 登记失败的补偿与删除幂等见第 9 节（同 Rust）。SFTP 删除不存在的文件成功（Java 的 rm 抛异常、记录保留），路径是目录时按系统异常、不递归删除（phpseclib 的 delete 默认递归，先检查）；FTP 文件所在目录不存在时删除也成功（Java 进不去目录时报错）。共用用例 `SftpTest.test_missing_file_and_delete_missing` 排除，由 `e2e/php/test_php_file_storage.py` 断言。
+  - FTP 的 Active 照 Java 用主动模式（ext-ftp 发 PORT），Go、Rust 只支持被动模式而按系统异常；共用用例 `FtpTest.test_modes_and_credentials` 排除，主动模式读写与其余模式、凭据错误由 `test_php_file_storage.py` 断言。被动模式不用 PASV 应答里的地址，数据连接连控制连接的主机（同 Go，Java commons-net 只在应答是内网地址时换成控制连接的主机）。并发上传同时建同一目录时，Flysystem 建目录失败即报错，这时再写一次（hutool 以随后能否进入目录为准）。
+  - 超时：Java 连接 3 秒、每次读写 10 秒；ext-ftp、phpseclib 只有一个超时，连接与每次读写都是 10 秒。SFTP 连接失败不重试（Flysystem 默认重试 4 次）。S3 连接 2 秒、连续 30 秒每秒不足 1 字节即中止（AWS SDK for Java v2 同步客户端默认连接 2 秒、每次读 30 秒，curl 没有逐次读的时限），重试 3 次。
+  - S3 的读写、删除不经 Flysystem 的 S3 适配器，直接调用 AWS SDK：适配器写入固定带 `x-amz-acl`（Java 不带，关闭了 ACL 的桶会拒绝），读取失败也不区分原因。请求与响应只在协议要求时计算校验和、不用分块编码（Java 关闭了 chunkedEncoding），不读取本机的 AWS 配置文件。桶名不满足虚拟主机命名（如少于 3 个字符）时 SDK 改用路径风格（AWS SDK for Java v2 的端点规则同样如此，未实跑对照）。
+  - 预签名地址的查询参数顺序、`X-Amz-Date` 等按 AWS SDK for PHP 生成，与 Java SDK 的字符串不同，签名规则相同（共用用例以 MinIO 实际校验）。
 - JSON 请求体只解析根值，其后的内容忽略（同 Jackson 默认的 `FAIL_ON_TRAILING_TOKENS` 关闭、Go `json.Decoder`），`JsonBody::firstRootValue` 按括号与字符串配对截取；根值没有配对完整时仍按语法错误（系统异常）。E2E `test_auth_regressions.LoginJSONTest`。
 
 System / Infra 第一组里与 Java 同源的边界（行为与 Java 相同，不是 PHP 的增强，不据此声称更强的保证）：
@@ -288,4 +300,3 @@ WS/SSE 样板已实现、已验证的差异：
 - 多个字段同时校验失败时按规则声明顺序取第一个（第 4 节），Java 不保证顺序。
 - 验证码的一级挑战与二级票据都用 `GETDEL` 原子取出（第 8 节），Java AJ-Captcha 先读后删，并发下可能多次通过。
 - WebSocket 与 SSE 连接在用户禁用、删除后由服务端断开（第 9 节，照 Rust 第 9 节）；令牌失效的部分已实现，见上。
-- 外置存储登记失败时补偿删除对象（第 9 节，照 Rust 第 7 节），Java 不补偿。

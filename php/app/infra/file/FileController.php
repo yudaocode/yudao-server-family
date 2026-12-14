@@ -47,7 +47,7 @@ final class FileController
         $params = $request->parameters();
         $name = $params->requiredString('name');
 
-        $this->service->presignPutUrl($name, $params->optionalString('directory'));
+        return Responses::success($this->service->presignPutUrl($name, $params->optionalString('directory')));
     }
 
     public function createFile(HttpRequest $request): Response
