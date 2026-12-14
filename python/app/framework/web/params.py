@@ -211,11 +211,14 @@ def required_long_list(params: Params, name: str) -> LongList:
 
 
 _DATE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})", re.ASCII)
-_ISO_DATE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?", re.ASCII)
+_ISO_DATE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?", re.ASCII)
 
 
 def parse_date_time(text: str, zone: tzinfo) -> datetime | None:
-    """`yyyy-MM-dd HH:mm:ss`（严格），失败时回退 ISO `LocalDateTime.parse`（`yyyy-MM-ddTHH:mm[:ss[.fffffffff]]`）。"""
+    """`yyyy-MM-dd HH:mm:ss`（严格），失败时回退 ISO `LocalDateTime.parse`（`yyyy-MM-ddTHH:mm[:ss[.fffffffff]]`，
+    ISO_LOCAL_DATE_TIME 不区分大小写，`T` 可以写成 `t`；Spring 6.2.19 实跑见
+    `tests/framework/test_pattern_date_time.py`）。
+    年份只认 4 位：Java 还接受带 `+` 的 5 位以上年份，超出 datetime 的范围，按格式错误（第 13 节）。"""
     match = _DATE_TIME.fullmatch(text)
     fraction = "0"
     if match is None:
@@ -259,8 +262,9 @@ def parse_iso_time(text: str) -> time | None:
 
 
 def parse_iso_date_time(text: str, zone: tzinfo) -> datetime | None:
-    """`LocalDateTime.parse`（ISO_LOCAL_DATE_TIME，`yyyy-MM-ddTHH:mm[:ss[.fffffffff]]`），按服务时区。"""
-    day, sep, clock = text.partition("T")
+    """`LocalDateTime.parse`（ISO_LOCAL_DATE_TIME，`yyyy-MM-ddTHH:mm[:ss[.fffffffff]]`，`T` 不区分大小写），
+    按服务时区。"""
+    day, sep, clock = text.replace("t", "T", 1).partition("T")
     if not sep:
         return None
     parsed_day, parsed_clock = parse_iso_date(day), parse_iso_time(clock)
@@ -401,6 +405,30 @@ class QueryBinder:
             name, "java.time.LocalDateTime", lambda text: parse_iso_date_time(text, self.zone)
         )
         return result
+
+    def pattern_date_time(self, name: str) -> datetime | None:
+        """单个 `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime` 字段（JobLogPageReqVO 的 beginTime、
+        endTime）：多个值取第一个（ArrayToObjectConverter）；没有文本为 null（StringUtils#hasText，按
+        Character#isWhitespace，全角空格算空白，不间断空格、U+0085、U+FEFF 不算）；有文本时不去首尾空白，按模式解析、
+        失败回退 ISO（见 `parse_date_time`），仍失败时记一条类型错误，源类型单个值为 String、多个值为 String[]。
+        对照 Spring 6.2.19 DataBinder 实跑（`tests/framework/fixtures/datetime_format_probe.tsv`）。"""
+        values = self.params.all(name)
+        if not values or not has_text(values[0]):
+            return None
+        text = values[0]
+        parsed = parse_date_time(text, self.zone)
+        if parsed is None:
+            source = "java.lang.String" if len(values) == 1 else "java.lang.String[]"
+            self._record(
+                name,
+                invalid_param(
+                    f"Failed to convert property value of type '{source}' to required type "
+                    f"'java.time.LocalDateTime' for property '{name}'; Failed to convert from type [java.lang.String] "
+                    f"to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] "
+                    f"for value [{text}]"
+                ),
+            )
+        return parsed
 
     def decimal(self, name: str) -> Decimal | None:
         """`BigDecimal` 字段：去掉全部空白后为空得到 null，否则按 `new BigDecimal` 的写法（只认 ASCII 数字）。"""

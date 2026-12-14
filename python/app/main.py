@@ -47,6 +47,8 @@ from app.infra.db.service import DataSourceConfigService
 from app.infra.file import router as file_router
 from app.infra.file.config_service import FileConfigService
 from app.infra.file.service import FileService
+from app.infra.job import log as job_log_router
+from app.infra.job.log import JobLogService
 from app.infra.logger import router as api_log_router
 from app.infra.logger.service import ApiLogService
 from app.infra.models.tables import required_columns as infra_required_columns
@@ -162,6 +164,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     user_admin.set_config_value(config_value)
     tenant_admin = TenantAdminService(database, user_admin, roles, permissions, log_writer)
     api_logs = ApiLogService(database)
+    job_logs = JobLogService(database)
     api_log_dispatcher = ApiLogDispatcher(api_logs)
     notices = NoticeService(database)
     notifies = NotifyService(database)
@@ -243,6 +246,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     file_router.register_config(routes, file_configs)
     file_router.register_file(routes, files)
     api_log_router.register(routes, api_logs)
+    job_log_router.register(routes, job_logs)
     redis_router.register(routes, redis_monitor)
     sse_router.register(routes, config.sse, sse_sender)
     app.include_router(routes.router)
