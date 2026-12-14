@@ -1,23 +1,29 @@
-"""客户端在签发事务提交前断开时 PHP 的实际行为（php/AGENTS.md 第 7 节「客户端断开」）。
+"""客户端在签发事务提交前、提交后断开时 PHP 的实际行为（php/AGENTS.md 第 7 节「客户端断开」）。
 
 共用用例 e2e/go/test_system_sms.SmsCodeTest.test_disconnect_before_commit_sends_nothing 断言 Go 的做法：请求的 ctx
 随连接关闭取消，签发事务回滚，不留验证码、不发送。PHP-FPM 没有这条取消链路：经 nginx 转发时客户端断开不会中止 FPM
 脚本，等锁的 INSERT 放行后签发照常提交，提交后照常写发送日志（第 7 节的第一条分支）。2026-12-15 在 6762eee 之后的
 HEAD 干净归档与工作区各实跑一次，共用用例都得到验证码 1 条、发送日志 1 条。
 
-这里用共用用例的同一套挡锁与断开步骤，断言 PHP 的结果：断开时签发还在等锁、什么都没写；放行后验证码一条、
-发送日志一条（渠道关闭，IGNORE）。Java 在这种情形下的行为没有实测，不据此声称与 Java 一致。
+共用用例 test_disconnect_after_commit_still_sends_once 在 Go 44d7463 之后另断言请求按取消结束、API 错误日志写
+「验证码已提交，请求已取消，短信在后台继续发送: context canceled」。PHP 的计数部分与 Go 相同，但请求不会被取消，
+2026-12-15 全量回归实跑该用例的错误日志为 0 条。
+
+这里用共用用例的同一套挡锁与断开步骤，断言 PHP 的结果：提交前断开时签发还在等锁、什么都没写，提交后断开时验证码
+已在库里、发送日志尚未写入；放行后都是验证码一条、发送日志一条（渠道关闭，IGNORE），且不写 API 错误日志。Java 在
+这种情形下的行为没有实测，不据此声称与 Java 一致。
 """
 
 import time
 import unittest
 
 import test_system_sms
+from e2e_support import run_sql
 from test_infra_apilog import wait_rows
 from test_system_admin import HeldSession
 
 
-class SmsDisconnectBeforeCommitTest(unittest.TestCase):
+class SmsDisconnectTest(unittest.TestCase):
     maxDiff = None
 
     # 关闭验证码模板所在的渠道、建带手机号的用户、挡锁后断开、计数，都沿用共用用例的实现。按模块引用：共用的 TestCase
@@ -38,6 +44,25 @@ class SmsDisconnectBeforeCommitTest(unittest.TestCase):
         self.assertEqual(rows, [{"template_code": "admin-sms-login", "send_status": "30"}])
         time.sleep(1)
         self.assertEqual(self.counts(mobile), ("1", "1"), "FPM 脚本没有因断开中止：验证码提交、只发送一次")
+        self.assertEqual(self.error_log_count(mobile), "0", "请求没有被取消，不写 API 错误日志")
+
+    def test_disconnect_after_commit_still_sends_once(self):
+        _, _, mobile = self.user_with_mobile()
+        blocker = HeldSession("LOCK TABLES system_sms_template WRITE; DO SLEEP(10); UNLOCK TABLES;")
+        self.disconnected_send(mobile, blocker, "system_sms_template", "SELECT * FROM")
+        self.assertEqual(self.counts(mobile), ("1", "0"), "断开时验证码已提交、发送日志尚未写入")
+        blocker.join()
+        rows = wait_rows("system_sms_log", ["template_code", "send_status"], f"mobile = '{mobile}'")
+        self.assertEqual(rows, [{"template_code": "admin-sms-login", "send_status": "30"}])
+        time.sleep(1)
+        self.assertEqual(self.counts(mobile), ("1", "1"), "只发送一次")
+        self.assertEqual(self.error_log_count(mobile), "0", "请求没有被取消，不写 API 错误日志")
+
+    @staticmethod
+    def error_log_count(mobile):
+        return run_sql("SELECT COUNT(*) FROM infra_api_error_log "
+                       "WHERE request_url = '/admin-api/system/auth/send-sms-code' "
+                       f"AND request_params LIKE '%{mobile}%';")[-1][0]
 
 
 if __name__ == "__main__":
