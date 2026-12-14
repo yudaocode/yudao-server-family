@@ -1,11 +1,13 @@
 """路由在 API 访问日志里的元数据：Java 控制器类上的 @Tag(name)、方法上的 @Operation(summary) 与 @ApiAccessLog
-（ApiAccessLogFilter#buildApiAccessLog）。表由 `tools/gen_apilog_routes.py` 从固定 Java 源码生成（`route_table.py`）。
+（ApiAccessLogFilter#buildApiAccessLog）。表由 `tools/gen_apilog_routes.py` 从固定 Java 源码生成（`route_table.py`）；
+固定 Java 源码以外的路由（代码生成器生成的模块）在装配时经 `register_routes` 登记。
 """
 
 from __future__ import annotations
 
 import posixpath
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 # 操作分类，对应 Java OperateTypeEnum
@@ -80,12 +82,28 @@ def route_key(method: str, pattern: str) -> str:
     return ("GET" if method == "HEAD" else method) + " " + pattern
 
 
+# 经 register_routes 登记的路由元数据（键的写法同 route_table.ROUTES）
+_REGISTERED: dict[str, Route] = {}
+
+
+def register_routes(routes: Mapping[str, Route]) -> None:
+    """登记 route_table 以外的路由元数据，如代码生成包 router.py 的 `API_ROUTES`（Java 控制器的 @Tag 与 @Operation
+    文案），在 main.py 装配路由时调用。键已在 route_table 里或登记过不同的值时报错，避免覆盖 Java 元数据。"""
+    from app.framework.apilog.route_table import ROUTES
+
+    for key, route in routes.items():
+        if key in ROUTES or _REGISTERED.get(key, route) != route:
+            raise ValueError(f"路由元数据重复登记：{key}")
+        _REGISTERED[key] = route
+
+
 def lookup_route(method: str, pattern: str) -> Route | None:
-    """按 HTTP 方法与路由路径查 Java 路由的元数据，并合入 FAMILY_SANITIZE_KEYS。"""
+    """按 HTTP 方法与路由路径查 Java 路由的元数据（route_table，其次经 register_routes 登记的），并合入
+    FAMILY_SANITIZE_KEYS。"""
     from app.framework.apilog.route_table import ROUTES
 
     key = route_key(method, pattern)
-    route = ROUTES.get(key)
+    route = ROUTES.get(key) or _REGISTERED.get(key)
     if route is None:
         return None
     extra = FAMILY_SANITIZE_KEYS.get(key, ())

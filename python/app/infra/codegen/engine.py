@@ -218,6 +218,8 @@ class GenContext:
     # sql 里的 ${table.parentMenuId}：为 null 时 Velocity 原样输出引用文本
     parent_menu_id: str
     functions: list[GenFunction]
+    # Vue3 列表的行主键（row-key、编辑、删除与多选取的属性）：Java 模板写死 id，主键属性不是 id 的表改用主键的属性名
+    primary_java_field: str = "id"
     py: PyContext | None = field(default=None)
 
     def variables(self) -> dict[str, Any]:
@@ -258,6 +260,7 @@ def new_context(db_type: str, table: Mapping[str, Any], columns: Sequence[Mappin
         db_type=db_type,
         parent_menu_id="${table.parentMenuId}" if parent_menu_id is None else str(parent_menu_id),
         functions=functions,
+        primary_java_field=primary.java_field if primary is not None and primary.java_field else "id",
     )
     ctx.py = new_py_context(ctx)
     return ctx
@@ -276,7 +279,11 @@ class _GenTemplate:
         table = ctx.table
         module, business = table["module_name"], table["business_name"]
         if self.name.startswith("python/"):
-            return f"python/app/{module}/{business}/{self.name.removeprefix('python/').removesuffix('.j2')}"
+            # Python 包路径按合法化后的模块名、业务名（关键字加下划线后缀，空业务名取类名），与生成代码的导入一致
+            if ctx.py is None:
+                raise RuntimeError("生成上下文缺少 Python 包信息")
+            name = self.name.removeprefix("python/").removesuffix(".j2")
+            return f"python/app/{ctx.py.module_dir}/{ctx.py.business_dir}/{name}"
         if self.name == "sql/sql.sql.j2":
             return "sql/sql.sql"
         # CodegenEngine#vue3FilePath：`yudao-ui-${sceneEnum.basePackage}-vue3/src/`（admin 或 app）

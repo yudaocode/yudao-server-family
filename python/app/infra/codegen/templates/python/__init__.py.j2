@@ -1,6 +1,11 @@
 """<%= py_comment(table.class_comment) %>（<%= py_comment(table.table_name) %>），由代码生成器生成。
 
-接入：把 error_code.py 的错误码移到本模块的 error_code.py 并补充编号，models.py 的表移到本模块的 models/tables.py；
-在 main.py 装配时登记 `router.register(routes, service.<%= py.klass %>Service(database))`<% if not py.admin_scene %>（用户 App 的路由组）<% endif %>，
-并在启动检查的表与列里加上该表。导出 Excel（/export-excel）在 Excel 阶段补充。
+接入（本包整体放在 <%= py.package %>，repository、service、router 从本包的 models 导入表与转换函数，models.py 不要移走）：
+1. 把 error_code.py 的错误码编号换成模块分配的编号；
+2. 在 main.py 装配时<% if py.admin_scene %>向管理后台路由组 routes（/admin-api）<% else %>向用户 App 路由组（/app-api；本仓库只有管理后台路由组，需先新建）<% endif %>登记
+   `router.register(routes, service.<%= py.klass %>Service(database))`；
+3. 同时登记 API 访问日志的路由元数据 `app.framework.apilog.routes.register_routes(router.API_ROUTES)`，否则访问日志
+   没有模块与操作名，tests/framework/test_apilog.py 的 test_every_registered_route_has_java_metadata 也不通过；
+4. 在启动检查的表与列里加上该表。
+导出 Excel（/export-excel）未生成，见 router.py。
 """

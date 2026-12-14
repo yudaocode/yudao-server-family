@@ -53,6 +53,9 @@ Int64 = FieldType.LONG
 Int64List = FieldType.LONG_LIST
 # LocalDateTime：字段类型写 `datetime | None`（服务时区的带时区时间）
 DateTime = FieldType.DATE_TIME
+# LocalDate、LocalTime：字段类型写 `date | None`、`time | None`（响应分别输出 [年,月,日]、[时,分(,秒(,纳秒))]）
+LocalDate = FieldType.LOCAL_DATE
+LocalTime = FieldType.LOCAL_TIME
 # List<String>：字段类型写 `list[str] | None`
 StringList = FieldType.STRING_LIST
 # List<String>，null 成员原位保留为 None：字段类型写 `list[str | None] | None`

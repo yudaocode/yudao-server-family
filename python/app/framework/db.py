@@ -382,8 +382,8 @@ def eq_if_present(column: Any, value: object) -> ColumnElement[bool]:
     return condition
 
 
-def between_if_present(column: Any, start: datetime | None, end: datetime | None) -> ColumnElement[bool]:
-    """betweenIfPresent：两端都有时 BETWEEN，只有一端时 >= 或 <=。"""
+def between_if_present(column: Any, start: object, end: object) -> ColumnElement[bool]:
+    """betweenIfPresent：两端都有时 BETWEEN，只有一端时 >= 或 <=（日期时间、日期、时间的区间都用它）。"""
     if start is not None and end is not None:
         condition: ColumnElement[bool] = column.between(start, end)
         return condition
@@ -440,15 +440,15 @@ def sequence_name(table: str) -> str:
     return SEQUENCE_OVERRIDES.get(table, table + "_seq")
 
 
-async def insert_returning_id(session: AsyncSession, stmt: Insert) -> int:
+async def insert_returning_id(session: AsyncSession, stmt: Insert, *, pk: str = "id") -> int:
     """执行插入，返回主键。MySQL 取 OK 包的 insert id（显式写入非 0 主键时就是该值；写 0 时照常自增，与 MyBatis
-    useGeneratedKeys 回填一致）。PostgreSQL 的表没有默认值：先取 `sequence_name(表名)` 的 nextval 写入 id 再插入，
+    useGeneratedKeys 回填一致）。PostgreSQL 的表没有默认值：先取 `sequence_name(表名)` 的 nextval 写入主键列再插入，
     对应 Java 在 PostgreSQL 上的 `IdType.INPUT` + `@KeySequence`（SelectKeyGenerator 插入前无条件覆盖主键，请求里带的
-    id 不生效）。所有插入都经这里。"""
+    主键不生效）。主键列默认为 `id`，代码生成的表按 @TableId 所在的列传 pk。所有插入都经这里。"""
     if session.get_bind().dialect.name == POSTGRESQL:
         table = cast(Table, stmt.table)
         next_id = int((await session.execute(text(f"SELECT nextval('{sequence_name(table.name)}')"))).scalar_one())
-        await session.execute(stmt.values(id=next_id))
+        await session.execute(stmt.values({pk: next_id}))
         return next_id
     result = cast(CursorResult[Any], await session.execute(stmt))
     if result.lastrowid:

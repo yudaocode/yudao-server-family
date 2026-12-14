@@ -597,11 +597,22 @@ class CodegenTest(unittest.TestCase):
         sql = codes["sql/sql.sql"]
         self.assertTrue(sql.startswith("-- 菜单 SQL\nINSERT INTO system_menu("), sql)
         if is_postgres():
-            # PostgreSQL 分支按 lastval() 取菜单编号，要求 system_menu.id 默认取 system_menu_seq；根 SQL 的表没有默认值，
-            # 在同一事务里临时加上默认值执行、再去掉
+            # PostgreSQL 分支省略 id、按 lastval() 取菜单编号（与 Java 9be291b8 sql.vm 逐字节相同，Java 产物有同样前提）：
+            # 要求 system_menu.id 默认取 system_menu_seq。根 SQL 的表没有默认值，原样执行在第一条 INSERT 报 23502、
+            # 整块回滚；按 python/AGENTS.md 第 9 节的部署前提执行一次 ALTER 后，同一份 SQL 原样执行成功。用例结束时
+            # 去掉默认值，库恢复为根 SQL 的状态
             self.assertIn("v_parent_id := lastval();", sql)
-            run_sql("BEGIN; ALTER TABLE system_menu ALTER COLUMN id SET DEFAULT nextval('system_menu_seq');\n" + sql +
-                    "\nALTER TABLE system_menu ALTER COLUMN id DROP DEFAULT; COMMIT;", rewrite=False)
+            count = "SELECT COUNT(*) FROM system_menu;"
+            before = run_sql(count, rewrite=False)
+            with self.assertRaises(RuntimeError) as caught:
+                run_sql(sql, rewrite=False)
+            self.assertIn('null value in column "id"', str(caught.exception))
+            self.assertEqual(run_sql(count, rewrite=False), before)
+            run_sql("ALTER TABLE system_menu ALTER COLUMN id SET DEFAULT nextval('system_menu_seq');", rewrite=False)
+            try:
+                run_sql(sql, rewrite=False)
+            finally:
+                run_sql("ALTER TABLE system_menu ALTER COLUMN id DROP DEFAULT;", rewrite=False)
         else:
             run_sql(sql)
         menu = run_sql(f"SELECT id, parent_id, component, component_name FROM system_menu "

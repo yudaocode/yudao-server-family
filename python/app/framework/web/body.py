@@ -18,6 +18,8 @@
 - List<String> 字段：只接受 JSON 数组，成员按 String 规则转换；null 成员按系统异常拒绝（与 Go 参照一致不保存
   null 成员）。
 - Map<String, Object> 字段：只接受 JSON 对象，空白字符串与其它值的文案见 convert_map。
+- LocalDate、LocalTime 字段（芋道配置的 jsr310 LocalDateDeserializer、LocalTimeDeserializer，Jackson 2.21.4 实跑见
+  convert_local_date、convert_local_time）。
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import Decimal
 from typing import Any
 
@@ -51,6 +53,8 @@ class FieldType(enum.Enum):
     # 原位保留为 None，由各接口按 Java 的结果处理
     LONG_LIST = "Collection<Long>"
     DATE_TIME = "LocalDateTime"
+    LOCAL_DATE = "LocalDate"
+    LOCAL_TIME = "LocalTime"
     STRING_LIST = "List<String>"
     # List<String> 原样保留 null 成员（实体按 JacksonTypeHandler 存成 JSON 数组的字段，null 成员写成 null）
     NULLABLE_STRING_LIST = "List<String>（保留 null 成员）"
@@ -159,6 +163,10 @@ def _decode_items(text: str, fields: Mapping[str, FieldType], zone: tzinfo, pref
         path = prefix + name
         if field_type is FieldType.DATE_TIME:
             yield name, convert_date_time(value, raw, path, zone)
+        elif field_type is FieldType.LOCAL_DATE:
+            yield name, convert_local_date(value, path)
+        elif field_type is FieldType.LOCAL_TIME:
+            yield name, convert_local_time(value, path)
         elif field_type is FieldType.STRING_LIST:
             yield name, convert_string_list(value, path)
         elif field_type is FieldType.NULLABLE_STRING_LIST:
@@ -349,6 +357,108 @@ def convert_date_time(value: Any, raw: str, path: str, zone: tzinfo) -> datetime
     if parsed is None:
         raise ValueError(f"字段 {path} 的日期时间无法解析")
     return parsed
+
+
+_LOCAL_DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
+_LOCAL_TIME = re.compile(r"([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{0,9}))?)?")
+# String#trim 去掉的字符：不大于 U+0020
+_JAVA_TRIM = "".join(chr(code) for code in range(0x21))
+
+
+def _local_date(text: str) -> date | None:
+    """ISO_LOCAL_DATE。日期不存在（2 月 30 日）与格式不符一样按 None（Java 都是 DateTimeParseException）。"""
+    match = _LOCAL_DATE.fullmatch(text)
+    if match is None:
+        return None
+    try:
+        return date(int(match[1]), int(match[2]), int(match[3]))
+    except ValueError:
+        return None
+
+
+def _local_time(text: str) -> time | None:
+    """ISO_LOCAL_TIME（`HH:mm[:ss[.fffffffff]]`），纳秒截到微秒。"""
+    match = _LOCAL_TIME.fullmatch(text)
+    if match is None:
+        return None
+    hour, minute, second = int(match[1]), int(match[2]), int(match[3] or 0)
+    if hour > 23 or minute > 59 or second > 59:
+        return None
+    return time(hour, minute, second, int((match[4] or "").ljust(9, "0")[:6]))
+
+
+def _int_array(value: list[Any], path: str, sizes: tuple[int, ...]) -> list[int]:
+    if len(value) not in sizes or not all(isinstance(item, int) and not isinstance(item, bool) for item in value):
+        raise type_mismatch(path)
+    return list(value)
+
+
+def convert_local_date(value: Any, path: str) -> date | None:
+    """jsr310 LocalDateDeserializer（芋道配置，Jackson 2.21.4 实跑 `output/.../r12/java/type-probe.tsv`）：
+
+    - 字符串按 String#trim，空串为 null；第 11 个字符是 T 时按 ISO 日期时间取日期（以 Z 结尾时按 UTC 的时刻），否则
+      按 ISO `yyyy-MM-dd`；不符合时 InvalidFormatException，报「请求参数类型错误:原值」；
+    - `[年, 月, 日]` 数组；JSON 整数按 epoch 天数（宽松模式）；日期不存在或超出范围是 DateTimeException（系统异常，
+      Python 只能表示 1–9999 年）；
+    - 布尔、小数、对象、长度不对的数组是 MismatchedInputException，报「请求参数类型错误:字段」。
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip(_JAVA_TRIM)
+        if text == "":
+            return None
+        if len(text) > 10 and text[10] == "T":
+            day = _local_date(text[:10])
+            clock = text[11:-1] if text.endswith("Z") else text[11:]
+            if day is not None and _local_time(clock) is not None:
+                return day
+            raise type_mismatch(text)
+        parsed = _local_date(text)
+        if parsed is None:
+            raise type_mismatch(text)
+        return parsed
+    if isinstance(value, bool):
+        raise type_mismatch(path)
+    if isinstance(value, int):
+        try:
+            return date(1970, 1, 1) + timedelta(days=value)
+        except OverflowError as error:
+            raise ValueError(f"字段 {path} 的 epoch 天数超出日期范围") from error
+    if isinstance(value, list):
+        year, month, day_of_month = _int_array(value, path, (3,))
+        try:
+            return date(year, month, day_of_month)
+        except ValueError as error:
+            raise ValueError(f"字段 {path} 的日期不存在") from error
+    raise type_mismatch(path)
+
+
+def convert_local_time(value: Any, path: str) -> time | None:
+    """jsr310 LocalTimeDeserializer（同上实跑）：字符串按 String#trim，空串为 null，含 T 时按 ISO 日期时间取时间，否则按
+    ISO `HH:mm[:ss[.fffffffff]]`，不符合报「请求参数类型错误:原值」；`[时, 分]`、`[时, 分, 秒]`、`[时, 分, 秒, 纳秒]`
+    数组（取值越界是 DateTimeException，系统异常）；整数、小数、布尔、对象报「请求参数类型错误:字段」。纳秒截到微秒。"""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip(_JAVA_TRIM)
+        if text == "":
+            return None
+        if "T" in text:
+            day, _, clock = text.partition("T")
+            parsed = _local_time(clock) if _local_date(day) is not None else None
+        else:
+            parsed = _local_time(text)
+        if parsed is None:
+            raise type_mismatch(text)
+        return parsed
+    if isinstance(value, list):
+        parts = _int_array(value, path, (2, 3, 4))
+        hour, minute, second, nano = [*parts, 0, 0][:4]
+        if not (0 <= hour <= 23 and 0 <= minute <= 59 and 0 <= second <= 59 and 0 <= nano <= 999_999_999):
+            raise ValueError(f"字段 {path} 的时间取值越界")
+        return time(hour, minute, second, nano // 1000)
+    raise type_mismatch(path)
 
 
 def _parse_text_date_time(text: str, zone: tzinfo) -> datetime | None:

@@ -2,6 +2,10 @@
 
 - 整数严格落在 ±9007199254740991 之间输出数字，等于边界或超出时输出字符串（NumberSerializer）；
 - 带时区的 datetime 输出毫秒时间戳（TimestampLocalDateTimeSerializer），无时区的 datetime 视为缺陷直接报错；
+- date（LocalDate）输出 `[年,月,日]`，time（LocalTime）输出 `[时,分]`，秒或纳秒非 0 时依次加上秒、纳秒（jsr310 的
+  LocalDateSerializer、LocalTimeSerializer，芋道 application.yaml 开着 write-dates-as-timestamps，
+  Jackson 2.21.4 实跑）；
+- Decimal（BigDecimal）按 `BigDecimal#toString` 的文本原样输出数字（如 `12.30`、`1E+3`），不经浮点；
 - 空值照常输出 null，不省略；Pydantic 模型按字段声明顺序、camelCase 别名输出；
 - `RawJson` 是已按 Java 侧类型写好的 JSON 片段（如 `Map<String, Object>` 的值，见 framework.json_value），原样嵌入。
 """
@@ -13,7 +17,7 @@ import re
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Any
 
@@ -60,6 +64,10 @@ def to_jsonable(value: Any, fragments: _Fragments | None = None) -> Any:
         if value.tzinfo is None:
             raise ValueError("输出的 datetime 必须带时区")
         return epoch_millis(value)
+    if isinstance(value, date):
+        return [value.year, value.month, value.day]
+    if isinstance(value, time):
+        return local_time_array(value)
     if isinstance(value, BaseModel):
         return {key: to_jsonable(item, fragments) for key, item in _model_items(value)}
     if isinstance(value, Mapping):
@@ -67,11 +75,33 @@ def to_jsonable(value: Any, fragments: _Fragments | None = None) -> Any:
     if isinstance(value, list | tuple):
         return [to_jsonable(item, fragments) for item in value]
     if isinstance(value, Decimal):
-        return float(value)
+        if fragments is None:
+            raise TypeError("Decimal 只能经 dumps 序列化")
+        return fragments.hold(RawJson(big_decimal_text(value)))
     raise TypeError(f"无法序列化 {type(value).__name__}")
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def local_time_array(value: time) -> list[int]:
+    """LocalTimeSerializer（时间戳形式）：时、分；秒或纳秒非 0 时加秒；纳秒非 0 时再加纳秒。"""
+    parts = [value.hour, value.minute]
+    if value.second or value.microsecond:
+        parts.append(value.second)
+        if value.microsecond:
+            parts.append(value.microsecond * 1000)
+    return parts
+
+
+def big_decimal_text(value: Decimal) -> str:
+    """BigDecimal#toString：与 Python 的科学计数规则相同（指数为正或调整后指数小于 -6 时用 E 写法）；
+    BigDecimal 没有负零，负零按零输出。不是有限数时报错。"""
+    if not value.is_finite():
+        raise ValueError("输出的 Decimal 必须是有限数")
+    if value.is_zero() and value.is_signed():
+        value = value.copy_abs()
+    return str(value)
 
 
 def epoch_millis(value: datetime) -> int:

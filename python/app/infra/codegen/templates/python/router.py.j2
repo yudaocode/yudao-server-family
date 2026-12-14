@@ -1,8 +1,24 @@
-"""<%= py_comment(("管理后台 - " if py.admin_scene else "用户 App - ") + table.class_comment) %>，对应 Java <%= py.klass %>Controller。"""
+"""<%= py_comment(("管理后台 - " if py.admin_scene else "用户 App - ") + table.class_comment) %>，对应 Java <%= py.klass %>Controller。
+
+生成创建、更新、删除、批量删除、详情、分页六个接口。导出 Excel（GET /export-excel）未生成：同一次生成的 Vue3 页面、
+API 与菜单 SQL 仍带导出按钮、exportXxx 请求与 export 权限（与 Java 模板相同），Excel 阶段补齐前该操作不可用，部署时
+请隐藏按钮或不分配 export 权限。API_ROUTES 是这些接口在 API 访问日志里的 Java 元数据（@Tag、@Operation）。
+"""
 
 from __future__ import annotations
 
 <%= py.router_imports %>
+
+_TAG = <%= py_str(("管理后台 - " if py.admin_scene else "用户 App - ") + table.class_comment) %>
+_PREFIX = <%= py_str(("/admin-api" if py.admin_scene else "/app-api") + base_url) %>
+API_ROUTES = {
+    f"POST {_PREFIX}/create": Route(_TAG, <%= py_str("创建" + table.class_comment) %>),
+    f"PUT {_PREFIX}/update": Route(_TAG, <%= py_str("更新" + table.class_comment) %>),
+    f"DELETE {_PREFIX}/delete": Route(_TAG, <%= py_str("删除" + table.class_comment) %>),
+    f"DELETE {_PREFIX}/delete-list": Route(_TAG, <%= py_str("批量删除" + table.class_comment) %>),
+    f"GET {_PREFIX}/get": Route(_TAG, <%= py_str("获得" + table.class_comment) %>),
+    f"GET {_PREFIX}/page": Route(_TAG, <%= py_str("获得" + table.class_comment + "分页") %>),
+}
 
 
 def register(routes: RouteGroup, service: <%= py.klass %>Service) -> None:

@@ -1,4 +1,4 @@
-"""<%= py_comment(table.class_comment + "的读写（带 tenant_id）。") %>"""
+"""<%= py_comment(table.class_comment + ("的读写（带 tenant_id）。" if py.has_tenant else "的读写（表没有 tenant_id 列，不按租户过滤）。")) %>"""
 
 from __future__ import annotations
 
@@ -7,8 +7,26 @@ from __future__ import annotations
 _PK = table.c[<%= py_str(py.pk_column) %>]
 
 
+def _scope(scope: TenantScope) -> list[ColumnElement[bool]]:
+    """<% if py.has_tenant %>租户条件<% else %>表没有 tenant_id 列，没有租户条件<% endif %>；<% if py.has_deleted %>只查未删除的行<% else %>没有 deleted 列，不加逻辑删除条件<% endif %>。"""
+<% if py.has_tenant and py.has_deleted %>
+    return [scope.where(table), not_deleted(table)]
+<% elif py.has_tenant %>
+    return [scope.where(table)]
+<% elif py.has_deleted %>
+    return [not_deleted(table)]
+<% else %>
+    return []
+<% endif %>
+
+
+def _audit(now: datetime, operator: int | None, *, insert: bool) -> dict[str, Any]:
+    """DefaultDBFieldHandler 填充的审计字段，只写表里有的列。"""
+    return {key: value for key, value in audit_values(now, operator, insert=insert).items() if key in table.c}
+
+
 def _select(scope: TenantScope, *conditions: ColumnElement[bool]) -> Select[Any]:
-    return select(table).where(scope.where(table), not_deleted(table), *conditions)
+    return select(table).where(*_scope(scope), *conditions)
 <% if "ne_if_present" in py.repository_helpers %>
 
 
@@ -80,19 +98,21 @@ async def select_page(
 async def insert_row(
     session: AsyncSession, scope: TenantScope, values: dict[str, Any], now: datetime, operator: int | None
 ) -> int:
-    row = {**values, "tenant_id": scope.insert_id(), **audit_values(now, operator, insert=True)}
-    return await insert_returning_id(session, insert(table).values(row))
+<% if py.has_tenant %>
+    row = {**values, "tenant_id": scope.insert_id(), **_audit(now, operator, insert=True)}
+<% else %>
+    row = {**values, **_audit(now, operator, insert=True)}
+<% endif %>
+    return await insert_returning_id(session, insert(table).values(row), pk=_PK.name)
 
 
 async def update_by_id(
     session: AsyncSession, scope: TenantScope, row_id: int, values: dict[str, Any], now: datetime, operator: int | None
 ) -> None:
-    stmt = (
-        update(table)
-        .where(scope.where(table), not_deleted(table), _PK == row_id)
-        .values({**values, **audit_values(now, operator, insert=False)})
-    )
-    await session.execute(stmt)
+    row = {**values, **_audit(now, operator, insert=False)}
+    if not row:
+        return  # 没有要写的列
+    await session.execute(update(table).where(*_scope(scope), _PK == row_id).values(row))
 
 
 async def delete_by_ids(
@@ -100,4 +120,11 @@ async def delete_by_ids(
 ) -> None:
     if not ids:
         return
-    await session.execute(mark_deleted_by(table, now, operator, scope.where(table), _PK.in_(list(ids))))
+<% if py.has_deleted %>
+    # 逻辑删除：同 MyBatis-Plus 对继承 BaseDO 的实体生成的 `SET updater=?, update_time=?, deleted=1`
+    row = {"deleted": 1, **_audit(now, operator, insert=False)}
+    await session.execute(update(table).where(*_scope(scope), _PK.in_(list(ids))).values(row))
+<% else %>
+    # 表没有 deleted 列：物理删除
+    await session.execute(delete(table).where(*_scope(scope), _PK.in_(list(ids))))
+<% endif %>

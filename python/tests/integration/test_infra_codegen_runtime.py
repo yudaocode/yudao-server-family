@@ -1,0 +1,347 @@
+"""代码生成的生成物经真实 HTTP 运行（MySQL 与 PostgreSQL）：在本轮专用库建普通业务表，经 CodegenService 导入与生成，
+把生成的包挂到 app 包下，按包说明登记路由与 API 日志元数据，再用超级管理员调用生成的六个接口。
+
+- 业务主键 inventory_no、没有租户、审计与 deleted 列的表：新增（PostgreSQL 取 `<表名>_seq`）、详情、分页、修改、物理
+  删除与批量删除；原生 DATE、TIME 的响应为 `[年,月,日]`、`[时,分,秒]`，DECIMAL 的 JSON 数字原文保留末尾零；日期区间、
+  时间与日期时间的非区间比较、Decimal 与 Double 条件、空的 Decimal 条件忽略、字符串多选的 null 成员、以下划线开头的
+  属性名；Vue3 页面的行主键用 inventoryNo；导出接口未生成。
+- id 主键、带租户、审计与 deleted 列的表：DATE 相等、TIME 区间与日期时间相等的条件，跨租户不可见，逻辑删除写删除人。
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import secrets
+import sys
+from collections.abc import Iterator
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import app
+from app.framework.apilog.routes import lookup_route, register_routes
+from app.framework.db import POSTGRESQL
+from app.framework.web.routing import RouteGroup
+
+from .conftest import SHANGHAI, Env
+from .test_infra_codegen_generated import _codegen
+from .test_system_admin import Admin, super_admin
+
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
+
+MODULE = "pyrun"
+
+
+@pytest.fixture
+def generated_root(tmp_path: Path) -> Iterator[Path]:
+    """临时目录挂到 app.__path__，结束后摘掉并清理导入过的生成模块。"""
+    root = tmp_path / "ext"
+    (root / MODULE).mkdir(parents=True)
+    (root / MODULE / "__init__.py").write_text("")
+    app.__path__.append(str(root))
+    try:
+        yield root
+    finally:
+        app.__path__.remove(str(root))
+        for name in [name for name in sys.modules if name == f"app.{MODULE}" or name.startswith(f"app.{MODULE}.")]:
+            del sys.modules[name]
+
+
+# (列名, MySQL 类型, PostgreSQL 类型, 注释)
+Column = tuple[str, str, str, str]
+BASE: list[Column] = [
+    ("creator", "varchar(64) DEFAULT ''", "varchar(64) DEFAULT ''", "创建者"),
+    ("create_time", "datetime NOT NULL DEFAULT CURRENT_TIMESTAMP", "timestamp NOT NULL DEFAULT now()", "创建时间"),
+    ("updater", "varchar(64) DEFAULT ''", "varchar(64) DEFAULT ''", "更新者"),
+    ("update_time", "datetime NOT NULL DEFAULT CURRENT_TIMESTAMP", "timestamp NOT NULL DEFAULT now()", "更新时间"),
+    ("deleted", "bit(1) NOT NULL DEFAULT b'0'", "int2 NOT NULL DEFAULT 0", "是否删除"),
+    ("tenant_id", "bigint NOT NULL DEFAULT 0", "int8 NOT NULL DEFAULT 0", "租户编号"),
+]
+
+
+async def _create_table(env: Env, name: str, pk: str, columns: list[Column]) -> None:
+    """建表（PostgreSQL 另建 `<表名>_seq` 序列、写表与列注释，主键没有默认值，同 yudao 的 PostgreSQL 脚本）。"""
+    if env.db.kind == POSTGRESQL:
+        defs = ", ".join(f"{column} {pg}" for column, _, pg, _ in columns)
+        await env.sql(f"CREATE TABLE {name} ({pk} int8 NOT NULL, {defs}, PRIMARY KEY ({pk}))")
+        await env.sql(f"CREATE SEQUENCE {name}_seq START 1")
+        await env.sql(f"COMMENT ON TABLE {name} IS '生成物运行'")
+        await env.sql(f"COMMENT ON COLUMN {name}.{pk} IS '编号'")
+        for column, _, _, comment in columns:
+            await env.sql(f"COMMENT ON COLUMN {name}.{column} IS '{comment}'")
+        return
+    defs = ", ".join(f"{column} {mysql} COMMENT '{comment}'" for column, mysql, _, comment in columns)
+    await env.sql(
+        f"CREATE TABLE {name} ({pk} bigint NOT NULL AUTO_INCREMENT COMMENT '编号', {defs}, PRIMARY KEY ({pk}))"
+        " COMMENT = '生成物运行'"
+    )
+
+
+async def _drop_table(env: Env, name: str) -> None:
+    await env.sql(f"DROP TABLE IF EXISTS {name}")
+    if env.db.kind == POSTGRESQL:
+        await env.sql(f"DROP SEQUENCE IF EXISTS {name}_seq")
+    await env.sql("UPDATE infra_codegen_table SET deleted = :d WHERE table_name = :n", d=1, n=name)
+
+
+async def _generate(
+    env: Env, root: Path, table_name: str, business: str, columns: dict[str, dict[str, Any]]
+) -> tuple[Any, dict[str, str]]:
+    """导入并生成：按 columns 改字段的查询条件、显示类型与 Java 属性名，生成的包写进临时目录后按包说明挂载。"""
+    codegen = _codegen(env)
+    [table_id] = await codegen.create_codegen_list(1, "it", 0, [table_name])
+    await env.sql(
+        "UPDATE infra_codegen_table SET module_name = :m, business_name = :b, class_name = :c WHERE id = :id",
+        m=MODULE,
+        b=business,
+        c="Pyrun" + business.capitalize(),
+        id=table_id,
+    )
+    for column_name, changes in columns.items():
+        sets = ", ".join(f"{key} = :{key}" for key in changes)
+        await env.sql(
+            f"UPDATE infra_codegen_column SET {sets} WHERE table_id = :t AND column_name = :n",
+            **changes,
+            t=table_id,
+            n=column_name,
+        )
+    files = {file.path: file.code for file in await codegen.generation_codes(table_id)}
+    package = root / MODULE / business
+    package.mkdir()
+    for path, code in files.items():
+        if path.startswith(f"python/app/{MODULE}/{business}/"):
+            (package / Path(path).name).write_text(code, encoding="utf-8")
+    router = importlib.import_module(f"app.{MODULE}.{business}.router")
+    service = importlib.import_module(f"app.{MODULE}.{business}.service")
+    routes = RouteGroup()
+    klass = "Pyrun" + business.capitalize()
+    klass = klass.removeprefix("Pyrun")  # 类名去掉模块名前缀（CodegenEngine 的 simpleClassName）
+    router.register(routes, getattr(service, klass + "Service")(env.db))
+    register_routes(router.API_ROUTES)
+    env.app.include_router(routes.router)
+    return router, files
+
+
+def _listed(condition: str, **extra: Any) -> dict[str, Any]:
+    return {"list_operation": True, "list_operation_condition": condition, **extra}
+
+
+async def _call(admin: Admin, method: str, path: str, body: str | None = None, **params: Any) -> tuple[str, Any]:
+    """调用接口，返回响应原文与解析结果（小数按 Decimal 解析，保留 JSON 里的数字写法）。"""
+    headers = {"Authorization": "Bearer " + admin.token, "tenant-id": str(admin.tenant_id)}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    response = await admin.env.client.request(
+        method, "/admin-api" + path, params=params or None, content=body, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    return response.text, json.loads(response.text, parse_float=Decimal)
+
+
+async def _ok(admin: Admin, method: str, path: str, body: str | None = None, **params: Any) -> tuple[str, Any]:
+    text, result = await _call(admin, method, path, body, **params)
+    assert result["code"] == 0, text
+    return text, result["data"]
+
+
+async def test_generated_business_key_table_over_http(env: Env, generated_root: Path) -> None:
+    table_name = "pyrun_inv_" + secrets.token_hex(4)
+    business = "inv" + secrets.token_hex(3)
+    double = "double precision" if env.db.kind == POSTGRESQL else "double"
+    await _create_table(
+        env,
+        table_name,
+        "inventory_no",
+        [
+            ("name", "varchar(64) NOT NULL", "varchar(64) NOT NULL", "名字"),
+            ("birthday", "date NULL", "date NULL", "生日"),
+            ("alarm", "time NULL", "time NULL", "提醒时间"),
+            ("amount", "decimal(12, 2) NULL", "numeric(12, 2) NULL", "金额"),
+            ("ratio", f"{double} NULL", f"{double} NULL", "比例"),
+            ("checked_at", "datetime NULL", "timestamp NULL", "盘点时间"),
+            ("tags", "varchar(255) NULL", "varchar(255) NULL", "标签"),
+            ("secret_note", "varchar(64) NULL", "varchar(64) NULL", "备注"),
+        ],
+    )
+    try:
+        router, files = await _generate(
+            env,
+            generated_root,
+            table_name,
+            business,
+            {
+                "name": _listed("LIKE"),
+                "birthday": _listed("BETWEEN"),
+                "alarm": _listed(">="),
+                "amount": _listed("="),
+                "ratio": _listed(">="),
+                "checked_at": _listed("<="),
+                "tags": _listed("=", html_type="checkbox"),
+                "secret_note": {"java_field": "_secret"},
+            },
+        )
+        base = f"/{MODULE}/{business}"
+        vue = files[next(path for path in files if path.endswith("/index.vue"))]
+        # Vue3 列表的行主键、编辑、删除与多选都取 inventoryNo；详情与删除的请求参数仍是 id（同 Java 控制器）
+        assert 'row-key="inventoryNo"' in vue and "scope.row.inventoryNo)" in vue
+        assert "item.inventoryNo!)" in vue and "scope.row.id" not in vue
+        api = files[next(path for path in files if path.endswith(f"/api/{MODULE}/{business}/index.ts"))]
+        assert "inventoryNo: number" in api and "/get?id=" in api
+        models = files[f"python/app/{MODULE}/{business}/models.py"]
+        assert all(f'Column("{name}"' not in models for name in ("tenant_id", "deleted", "creator", "update_time"))
+        # API 日志元数据已登记；导出未生成：元数据与路由都没有 export-excel
+        assert lookup_route("GET", f"/admin-api{base}/page") == router.API_ROUTES[f"GET /admin-api{base}/page"]
+        assert lookup_route("GET", f"/admin-api{base}/export-excel") is None
+
+        admin = await super_admin(env)
+        exported = await env.client.get(
+            f"/admin-api{base}/export-excel",
+            headers={"Authorization": "Bearer " + admin.token, "tenant-id": str(admin.tenant_id)},
+        )
+        assert exported.status_code == 404 or exported.json()["code"] == 404, exported.text
+        checked_at = datetime(2000, 1, 2, 3, 4, 5, tzinfo=SHANGHAI)
+        millis = int(checked_at.timestamp() * 1000)
+        body = (
+            '{"name":"张三","birthday":"2000-01-02","alarm":"03:04:05","amount":12.30,"ratio":0.5,'
+            f'"checkedAt":{millis},"tags":["a",null,"b"],"_secret":"s1"}}'
+        )
+        _, row_id = await _ok(admin, "POST", base + "/create", body)
+        raw = await env.sql(
+            f"SELECT name, birthday, alarm, amount, tags, secret_note FROM {table_name} WHERE inventory_no = :id",
+            id=row_id,
+        )
+        assert len(raw) == 1 and raw[0][0] == "张三" and raw[0][3] == Decimal("12.30")
+        assert str(raw[0][1]) == "2000-01-02" and str(raw[0][2]) in ("03:04:05", "3:04:05")
+        assert (raw[0][4], raw[0][5]) == ('["a",null,"b"]', "s1")
+        if env.db.kind == POSTGRESQL:
+            assert row_id == (await env.sql(f"SELECT last_value FROM {table_name}_seq"))[0][0]
+
+        text, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert data == {
+            "inventoryNo": row_id,
+            "name": "张三",
+            "birthday": [2000, 1, 2],
+            "alarm": [3, 4, 5],
+            "amount": Decimal("12.30"),
+            "ratio": Decimal("0.5"),
+            "checkedAt": millis,
+            "tags": ["a", None, "b"],
+            "_secret": "s1",
+        }
+        assert '"amount":12.30,' in text and '"birthday":[2000,1,2],' in text and '"alarm":[3,4,5],' in text
+
+        hit = {
+            "name": "张",
+            "birthday": "2000-01-01 00:00:00,2000-01-31 23:59:59",
+            "alarm": "03:04",
+            "amount": "12.3",
+            "ratio": " 0.5 ",
+            "checkedAt": "2000-01-02T03:04:05",
+            "tags": "b",
+        }
+        text, data = await _ok(admin, "GET", base + "/page", **hit)
+        assert data["total"] == 1 and [item["inventoryNo"] for item in data["list"]] == [row_id]
+        assert '"amount":12.30,' in text
+        _, data = await _ok(admin, "GET", base + "/page", **{**hit, "amount": ""})
+        assert data["total"] == 1  # 清空的 Decimal 条件按 null 忽略
+        for miss in (
+            {"birthday": "2001-01-01 00:00:00,2001-01-31 23:59:59"},
+            {"alarm": "03:04:06"},
+            {"amount": "12.31"},
+            {"ratio": "0.6"},
+            {"checkedAt": "2000-01-02T03:04:04"},
+            {"tags": "c"},
+        ):
+            _, data = await _ok(admin, "GET", base + "/page", **{**hit, **miss})
+            assert data["total"] == 0, miss
+        # 非区间的 LocalDateTime 没有 @DateTimeFormat：只认 ISO（Spring 6.2.19 实测），BigDecimal 按 new BigDecimal
+        _, result = await _call(admin, "GET", base + "/page", checkedAt="2000-01-02 03:04:05")
+        assert result["code"] == 400
+        assert "to type [java.time.LocalDateTime] for value [2000-01-02 03:04:05]" in result["msg"]
+        _, result = await _call(admin, "GET", base + "/page", amount="abc")
+        assert result == {
+            "code": 400,
+            "data": None,
+            "msg": "请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type "
+            "'java.math.BigDecimal' for property 'amount'; Character a is neither a decimal digit number, decimal "
+            'point, nor "e" notation exponential mark.',
+        }
+        _, result = await _call(admin, "POST", base + "/create", '{"name":"x","birthday":"2000/01/02"}')
+        assert (result["code"], result["msg"]) == (400, "请求参数类型错误:2000/01/02")
+
+        # 修改只写非 null 字段（name 有 @NotEmpty，同 Java）；没有审计列也能更新；数组写法的日期与时间
+        update = f'{{"inventoryNo":{row_id},"name":"王五","amount":"1e1","birthday":[2000,2,3],"alarm":[23,59]}}'
+        await _ok(admin, "PUT", base + "/update", update)
+        text, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert (data["name"], data["birthday"], data["alarm"]) == ("王五", [2000, 2, 3], [23, 59])
+        assert (data["tags"], data["_secret"], data["checkedAt"]) == (["a", None, "b"], "s1", millis)
+        assert '"amount":10.00,' in text
+
+        # 没有 deleted 列：物理删除
+        _, second = await _ok(admin, "POST", base + "/create", '{"name":"李四"}')
+        await _ok(admin, "DELETE", base + "/delete", id=row_id)
+        await _ok(admin, "DELETE", base + "/delete-list", ids=f"{second},{second + 1000}")
+        assert await env.sql(f"SELECT COUNT(*) FROM {table_name}") == [(0,)]
+        _, result = await _call(admin, "DELETE", base + "/delete", id=row_id)
+        assert result["code"] != 0
+    finally:
+        await _drop_table(env, table_name)
+
+
+async def test_generated_tenant_table_over_http(env: Env, generated_root: Path) -> None:
+    table_name = "pyrun_ten_" + secrets.token_hex(4)
+    business = "ten" + secrets.token_hex(3)
+    await _create_table(
+        env,
+        table_name,
+        "id",
+        [
+            ("name", "varchar(64) NOT NULL", "varchar(64) NOT NULL", "名字"),
+            ("ship_day", "date NULL", "date NULL", "发货日"),
+            ("open_at", "time NULL", "time NULL", "开门时间"),
+            ("checked_at", "datetime NULL", "timestamp NULL", "盘点时间"),
+            *BASE,
+        ],
+    )
+    try:
+        await _generate(
+            env,
+            generated_root,
+            table_name,
+            business,
+            {"ship_day": _listed("="), "open_at": _listed("BETWEEN"), "checked_at": _listed("=")},
+        )
+        base = f"/{MODULE}/{business}"
+        admin, other = await super_admin(env), await super_admin(env)
+        millis = int(datetime(2000, 1, 2, 3, 4, 5, tzinfo=SHANGHAI).timestamp() * 1000)
+        body = f'{{"name":"甲","shipDay":"2000-01-02","openAt":"08:30","checkedAt":{millis}}}'
+        _, row_id = await _ok(admin, "POST", base + "/create", body)
+        assert await env.sql(f"SELECT tenant_id, creator FROM {table_name} WHERE id = :id", id=row_id) == [
+            (admin.tenant_id, str(admin.user_id))
+        ]
+        _, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert (data["shipDay"], data["openAt"], data["checkedAt"]) == ([2000, 1, 2], [8, 30], millis)
+        hit = {"shipDay": "2000-01-02", "openAt": "2000-01-01 08:00:00,2000-01-01 09:00:00"}
+        hit["checkedAt"] = "2000-01-02T03:04:05"
+        _, data = await _ok(admin, "GET", base + "/page", **hit)
+        assert data["total"] == 1
+        for miss in ({"shipDay": "2000-01-03"}, {"openAt": "2000-01-01 09:00:00,2000-01-01 10:00:00"}):
+            _, data = await _ok(admin, "GET", base + "/page", **{**hit, **miss})
+            assert data["total"] == 0, miss
+        # 跨租户不可见
+        _, data = await _ok(other, "GET", base + "/get", id=row_id)
+        assert data is None
+        _, data = await _ok(other, "GET", base + "/page")
+        assert data["total"] == 0
+        # 逻辑删除写删除人
+        await _ok(admin, "DELETE", base + "/delete", id=row_id)
+        deleted = await env.sql(f"SELECT deleted + 0, updater FROM {table_name} WHERE id = :id", id=row_id)
+        assert deleted == [(1, str(admin.user_id))]
+        _, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert data is None
+    finally:
+        await _drop_table(env, table_name)
