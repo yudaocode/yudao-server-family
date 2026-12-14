@@ -5,6 +5,7 @@ import { Module } from '@nestjs/common';
 
 import { REDIS_CLIENT, type RedisClient } from '../framework/redis/redis.js';
 
+import { AuthQrcodeService } from './auth/auth-qrcode.service.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
 import { CaptchaController } from './captcha/captcha.controller.js';
@@ -110,6 +111,7 @@ import { UserService } from './user/user.service.js';
   providers: [
     AdminUserRepository,
     AdminUserService,
+    AuthQrcodeService,
     AuthService,
     DeptRepository,
     DeptService,

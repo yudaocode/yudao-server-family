@@ -7,6 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ServiceException } from '../../src/framework/exception/service-exception.js';
 import type { OperateLogRequest } from '../../src/framework/operatelog/operate-log.js';
+import { ConfigApi } from '../../src/infra/api/config.api.js';
+import { ConfigRepository } from '../../src/infra/config/config.repository.js';
+import { ConfigService } from '../../src/infra/config/config.service.js';
 import { DeptRepository } from '../../src/system/dept/dept.repository.js';
 import { DeptService } from '../../src/system/dept/dept.service.js';
 import { DictRepository } from '../../src/system/dict/dict.repository.js';
@@ -113,6 +116,7 @@ beforeAll(async () => {
     logs,
     tokens,
     userService,
+    new ConfigApi(new ConfigService(db, new ConfigRepository(), clock)),
   );
   admin = new TenantAdminService(db, new TenantAdminRepository(), roles, permissions, users, logs, clock);
 });

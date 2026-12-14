@@ -2,7 +2,7 @@
 // （Java yudao-boot-mini-jdk17 @ 9be291b8 的 @Tag、@Operation、@ApiAccessLog）取 Node 已登记路由的子集生成；不要手改。
 import type { RouteMeta } from './routes.js';
 
-/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 248 条。 */
+/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 252 条。 */
 export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'DELETE /admin-api/infra/codegen/delete': { module: '管理后台 - 代码生成器', name: '删除数据库的表和字段定义', operateType: -1 },
   'DELETE /admin-api/infra/codegen/delete-list': { module: '管理后台 - 代码生成器', name: '批量删除数据库的表和字段定义', operateType: -1 },
@@ -181,9 +181,13 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'POST /admin-api/infra/job/create': { module: '管理后台 - 定时任务', name: '创建定时任务', operateType: -1 },
   'POST /admin-api/infra/job/sync': { module: '管理后台 - 定时任务', name: '同步定时任务', operateType: -1 },
   'POST /admin-api/infra/sse/send-demo': { module: '管理后台 - SSE', name: '发送 SSE 演示消息', operateType: -1 },
+  'POST /admin-api/system/auth/confirm-qrcode': { module: '管理后台 - 认证', name: '手机确认扫码登录', operateType: -1 },
+  'POST /admin-api/system/auth/create-qrcode': { module: '管理后台 - 认证', name: '生成扫码登录二维码', operateType: -1, requestDisabled: true },
   'POST /admin-api/system/auth/login': { module: '管理后台 - 认证', name: '使用账号密码登录', operateType: -1 },
   'POST /admin-api/system/auth/logout': { module: '管理后台 - 认证', name: '登出系统', operateType: -1 },
+  'POST /admin-api/system/auth/qrcode-login': { module: '管理后台 - 认证', name: '电脑轮询领取扫码登录结果', operateType: -1, requestDisabled: true },
   'POST /admin-api/system/auth/refresh-token': { module: '管理后台 - 认证', name: '刷新令牌', operateType: -1 },
+  'POST /admin-api/system/auth/register': { module: '管理后台 - 认证', name: '注册用户', operateType: -1 },
   'POST /admin-api/system/auth/reset-password': { module: '管理后台 - 认证', name: '重置密码', operateType: -1 },
   'POST /admin-api/system/auth/send-sms-code': { module: '管理后台 - 认证', name: '发送手机验证码', operateType: -1 },
   'POST /admin-api/system/auth/sms-login': { module: '管理后台 - 认证', name: '使用短信验证码登录', operateType: -1 },

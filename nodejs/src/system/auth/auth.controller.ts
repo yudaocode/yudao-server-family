@@ -6,10 +6,15 @@ import { AUTHENTICATED, PERMIT_ALL, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
 import { AuthSocialLoginReqVO } from '../social/social.dto.js';
+import { type AuthQrcodeCreateRespVO, AuthQrcodeService } from './auth-qrcode.service.js';
 import {
   AuthLoginReqVO,
   type AuthLoginRespVO,
   type AuthPermissionInfoRespVO,
+  AuthQrcodeConfirmReqVO,
+  AuthQrcodePollReqVO,
+  type AuthQrcodePollRespVO,
+  AuthRegisterReqVO,
   AuthResetPasswordReqVO,
   AuthSmsLoginReqVO,
   AuthSmsSendReqVO,
@@ -19,7 +24,10 @@ import { AuthService } from './auth.service.js';
 /** AuthController 类上没有 @TenantIgnore：免登录接口也要求租户。 */
 @Controller()
 export class AuthController {
-  constructor(@Inject(AuthService) private readonly auth: AuthService) {}
+  constructor(
+    @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(AuthQrcodeService) private readonly qrcodes: AuthQrcodeService,
+  ) {}
 
   /** 使用账号密码登录。Java：AuthController#login，@PermitAll。 */
   @Route('POST', '/system/auth/login', PERMIT_ALL)
@@ -93,6 +101,43 @@ export class AuthController {
     const scope = await ctx.tenantScope();
     await this.auth.resetPassword(scope, ctx.client(), ctx.operateRequest(), body);
     return success(true);
+  }
+
+  /** 注册用户。Java：AuthController#register，@PermitAll；请求带有效令牌时，审计字段记该用户。 */
+  @Route('POST', '/system/auth/register', PERMIT_ALL)
+  async register(@Ctx() ctx: WebContext, @JsonBody(AuthRegisterReqVO) body: AuthRegisterReqVO): Promise<CommonResult<AuthLoginRespVO>> {
+    const ts = await ctx.tenantScope();
+    const ds = await ctx.dataScope();
+    return success(await this.auth.register(ts, ds, ctx.client(), body));
+  }
+
+  /** 生成扫码登录二维码。Java：AuthController#createAuthQrcode，@PermitAll，访问日志不记请求与响应。 */
+  @Route('POST', '/system/auth/create-qrcode', PERMIT_ALL)
+  async createQrcode(@Ctx() ctx: WebContext): Promise<CommonResult<AuthQrcodeCreateRespVO>> {
+    const scope = await ctx.tenantScope();
+    return success(await this.qrcodes.createAuthQrcode(scope));
+  }
+
+  /** 手机确认扫码登录，要求登录。Java：AuthController#confirmAuthQrcode。 */
+  @Route('POST', '/system/auth/confirm-qrcode', AUTHENTICATED)
+  async confirmQrcode(
+    @Ctx() ctx: WebContext,
+    @JsonBody(AuthQrcodeConfirmReqVO) body: AuthQrcodeConfirmReqVO,
+  ): Promise<CommonResult<boolean>> {
+    const scope = await ctx.tenantScope();
+    // 字段校验已保证 qrcodeId 非空
+    await this.qrcodes.confirmAuthQrcode(scope, body.qrcodeId ?? '', ctx.requireLoginUser().id);
+    return success(true);
+  }
+
+  /** 电脑轮询领取扫码登录结果。Java：AuthController#qrcodeLogin，@PermitAll，访问日志不记请求与响应。 */
+  @Route('POST', '/system/auth/qrcode-login', PERMIT_ALL)
+  async qrcodeLogin(
+    @Ctx() ctx: WebContext,
+    @JsonBody(AuthQrcodePollReqVO) body: AuthQrcodePollReqVO,
+  ): Promise<CommonResult<AuthQrcodePollRespVO>> {
+    const scope = await ctx.tenantScope();
+    return success(await this.auth.qrcodeLogin(scope, ctx.client(), body));
   }
 
   /** 获取登录用户的权限信息，用户不存在时 data 为 null。Java：AuthController#getPermissionInfo。 */

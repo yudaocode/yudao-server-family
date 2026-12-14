@@ -25,9 +25,11 @@ import {
 } from '../../framework/operatelog/operate-log.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { LongList } from '../../framework/web/request-params.js';
+import { ConfigApi } from '../../infra/api/config.api.js';
 import type { Dept } from '../dept/dept.repository.js';
 import { DeptService } from '../dept/dept.service.js';
 import { DictService } from '../dict/dict.service.js';
+import type { AdminUser } from '../entity/tables.js';
 import { CommonStatus, DictTypes, LogRecordType, ROLE_CODE_SUPER_ADMIN, ROLE_CODE_TENANT_ADMIN } from '../enums.js';
 import { ErrorCodes } from '../error-code.js';
 import { OperateLogService } from '../logger/operate-log.service.js';
@@ -64,8 +66,14 @@ function userRecord(subType: string, bizId: bigint, nickname: string, action: st
   return { type: LogRecordType.USER, subType, bizId, action };
 }
 
+/** validateUserForCreateOrUpdate 校验的字段。 */
+type UniqueFields = Pick<UserSaveReqVO, 'username' | 'mobile' | 'email' | 'deptId' | 'postIds'>;
+
+/** AdminUserServiceImpl.USER_REGISTER_ENABLED_KEY。 */
+const USER_REGISTER_ENABLED_KEY = 'system.user.register-enabled';
+
 /** 请求里的岗位：去掉 null 成员（null 成员由 validateUserForCreateOrUpdate 先报错）。 */
-function postIdsOf(req: UserSaveReqVO): bigint[] | null {
+function postIdsOf(req: UniqueFields): bigint[] | null {
   return req.postIds === null ? null : req.postIds.filter((id): id is bigint => id !== null);
 }
 
@@ -84,6 +92,7 @@ export class AdminUserService {
     @Inject(OperateLogService) private readonly logs: OperateLogService,
     @Inject(OAuth2TokenService) private readonly tokens: OAuth2TokenService,
     @Inject(UserService) private readonly users: UserService,
+    @Inject(ConfigApi) private readonly configs: ConfigApi,
   ) {}
 
   private now(): string {
@@ -155,6 +164,42 @@ export class AdminUserService {
     return [id, userRecord('创建用户', id, req.nickname, `创建了用户【${req.nickname}】`)];
   }
 
+  /**
+   * AdminUserServiceImpl#registerUser（不在事务里）：参数 system.user.register-enabled 恰为 "true" 才开放（删除参数同关闭）
+   * → 租户账号额度 → 账号唯一 → 插入启用的用户（审计字段的操作人为请求带有效令牌时的用户）。返回签发令牌用的用户。
+   */
+  async registerUser(
+    ts: TenantScope,
+    ds: DataPermissionScope,
+    operator: bigint | null,
+    username: string,
+    nickname: string,
+    password: string,
+  ): Promise<AdminUser> {
+    if ((await this.configs.getConfigValueByKey(USER_REGISTER_ENABLED_KEY)) !== 'true') {
+      throw exception(ErrorCodes.USER_REGISTER_DISABLED);
+    }
+    const manager = this.dataSource.manager;
+    // 忽略租户的上下文在这里按系统异常（同创建用户）
+    await this.validateAccountCount(manager, ts, ds);
+    const tenantId = ts.id as bigint;
+    await this.validateUserForCreateOrUpdate(manager, ts, null, { username, mobile: null, email: null, deptId: null, postIds: null });
+    const encoded = await encodePassword(password);
+    const values = { username, password: encoded, nickname, status: CommonStatus.ENABLE, ...insertAudit(this.now(), operator) };
+    const id = insertedId(null, await this.repository.insert(manager, ts, values));
+    return {
+      id,
+      username,
+      password: encoded,
+      nickname,
+      deptId: null,
+      email: null,
+      avatar: null,
+      status: CommonStatus.ENABLE,
+      tenantId,
+    };
+  }
+
   /** TenantServiceImpl#handleTenantInfo + userMapper.selectCount()：租户内（受数据权限约束的）用户数达到账号额度时拒绝。 */
   private async validateAccountCount(manager: EntityManager, ts: TenantScope, ds: DataPermissionScope): Promise<void> {
     if (ts.id === null) {
@@ -174,7 +219,7 @@ export class AdminUserService {
     manager: EntityManager,
     ts: TenantScope,
     id: bigint | null,
-    req: UserSaveReqVO,
+    req: UniqueFields,
   ): Promise<AdminUserRow | null> {
     let old: AdminUserRow | null = null;
     if (id !== null) {

@@ -27,10 +27,14 @@ import { SmsCodeService } from '../sms/sms-code.service.js';
 import { BindPurpose, SocialService } from '../social/social.service.js';
 import { AdminUserService } from '../user/admin-user.service.js';
 import { UserService } from '../user/user.service.js';
+import { AuthQrcodeService } from './auth-qrcode.service.js';
 import type {
   AuthLoginReqVO,
   AuthLoginRespVO,
   AuthPermissionInfoRespVO,
+  AuthQrcodePollReqVO,
+  AuthQrcodePollRespVO,
+  AuthRegisterReqVO,
   AuthResetPasswordReqVO,
   AuthSmsLoginReqVO,
   AuthSmsSendReqVO,
@@ -55,6 +59,7 @@ export class AuthService {
     @Inject(SmsCodeService) private readonly smsCodes: SmsCodeService,
     @Inject(AdminUserService) private readonly adminUsers: AdminUserService,
     @Inject(DataSource) private readonly dataSource: DataSource,
+    @Inject(AuthQrcodeService) private readonly qrcodes: AuthQrcodeService,
   ) {}
 
   private async createLoginLog(
@@ -190,6 +195,50 @@ export class AuthService {
       return this.adminUsers.updateUserPasswordTx(manager, op, scope, DataPermissionScope.ignore('找回密码'), found.id, req.password ?? '');
     });
     await this.adminUsers.dispatchLog(scope, op, record);
+  }
+
+  /**
+   * AdminAuthServiceImpl#register：图形验证码（不通过报 1_002_000_008，不写登录日志）→ 注册用户 → 记录登录日志
+   * （类型 100，账号为请求的账号）并创建令牌。
+   */
+  async register(ts: TenantScope, ds: DataPermissionScope, client: ClientInfo, req: AuthRegisterReqVO): Promise<AuthLoginRespVO> {
+    await this.validateRegisterCaptcha(req.captchaVerification);
+    // 字段校验已保证 username、nickname、password 非空
+    const username = req.username ?? '';
+    const created = await this.adminUsers.registerUser(ts, ds, client.operator, username, req.nickname ?? '', req.password ?? '');
+    return this.createTokenAfterLoginSuccess(ts, client, created, username, LoginLogType.LOGIN_USERNAME);
+  }
+
+  /** AdminAuthServiceImpl#validateCaptcha(AuthRegisterReqVO)：关闭验证码时跳过；开启时先按 CodeEnableGroup 校验非空。 */
+  private async validateRegisterCaptcha(captchaVerification: string | null): Promise<void> {
+    if (!this.captchaEnable) {
+      return;
+    }
+    if (captchaVerification === null || captchaVerification === '') {
+      throw invalidParam('验证码不能为空');
+    }
+    const result = await this.captcha.verification(captchaVerification);
+    if (!result.passed) {
+      throw exception(ErrorCodes.AUTH_REGISTER_CAPTCHA_CODE_ERROR, result.message);
+    }
+  }
+
+  /**
+   * AdminAuthServiceImpl#qrcodeLogin（@DataPermission(enable = false)）：等待确认时只返回状态；已确认时二维码随领取删除，
+   * 用户不存在报 1_002_003_003，否则记录登录日志（类型 105，账号为用户的账号）并创建令牌。
+   */
+  async qrcodeLogin(scope: TenantScope, client: ClientInfo, req: AuthQrcodePollReqVO): Promise<AuthQrcodePollRespVO> {
+    // 字段校验已保证 qrcodeId、secret 非空
+    const polled = await this.qrcodes.pollAuthQrcode(scope, req.qrcodeId ?? '', req.secret ?? '');
+    if (polled.userId === null) {
+      return { status: polled.status, login: null };
+    }
+    const found = await this.users.getUser(scope, polled.userId);
+    if (found === null) {
+      throw exception(ErrorCodes.USER_NOT_EXISTS);
+    }
+    const login = await this.createTokenAfterLoginSuccess(scope, client, found, found.username, LoginLogType.LOGIN_QRCODE);
+    return { status: polled.status, login };
   }
 
   /** 开启验证码时先按 CodeEnableGroup 校验非空，再做二次校验；不通过时记 CAPTCHA_CODE_ERROR 日志。 */

@@ -1,4 +1,4 @@
-import { Field, inEnum, length, mobile, notEmpty, notNull, pattern, type SelfChecking } from '../../framework/web/dto.js';
+import { Field, inEnum, length, mobile, notBlank, notEmpty, notNull, pattern, type SelfChecking } from '../../framework/web/dto.js';
 import { SMS_SCENE_TEMPLATE_CODES, SOCIAL_TYPES } from '../enums.js';
 import { checkAuthParamLen } from '../social/social.dto.js';
 
@@ -71,6 +71,47 @@ export class AuthResetPasswordReqVO {
 
   @Field('string', notEmpty('手机手机短信验证码不能为空'))
   code!: string | null;
+}
+
+/** AuthRegisterReqVO（含父类 CaptchaVerificationReqVO，captchaVerification 见 AuthService#validateRegisterCaptcha）。 */
+export class AuthRegisterReqVO {
+  @Field('string')
+  captchaVerification!: string | null;
+
+  // 同一字段多条违规时取长度先于格式（同 Go；Hibernate 不保证注解间的顺序，第 13 节）
+  @Field(
+    'string',
+    notBlank('用户账号不能为空'),
+    length(4, 30, '用户账号长度为 4-30 个字符'),
+    pattern(/[a-zA-Z0-9]{4,30}/, '用户账号由 数字、字母 组成'),
+  )
+  username!: string | null;
+
+  @Field('string', notBlank('用户昵称不能为空'), length(0, 30, '用户昵称长度不能超过 30 个字符'))
+  nickname!: string | null;
+
+  @Field('string', notEmpty('密码不能为空'), length(4, 16, '密码长度为 4-16 位'))
+  password!: string | null;
+}
+
+export class AuthQrcodeConfirmReqVO {
+  @Field('string', notEmpty('二维码编号不能为空'), pattern(/[a-f0-9]{32}/, '二维码编号格式不正确'))
+  qrcodeId!: string | null;
+}
+
+/** AuthQrcodePollReqVO（继承 AuthQrcodeConfirmReqVO，父类字段在前）。 */
+export class AuthQrcodePollReqVO {
+  @Field('string', notEmpty('二维码编号不能为空'), pattern(/[a-f0-9]{32}/, '二维码编号格式不正确'))
+  qrcodeId!: string | null;
+
+  @Field('string', notEmpty('领取凭证不能为空'), pattern(/[a-f0-9]{32}/, '领取凭证格式不正确'))
+  secret!: string | null;
+}
+
+/** 扫码登录结果：login 只在确认成功时返回，等待时为 null。 */
+export interface AuthQrcodePollRespVO {
+  status: number;
+  login: AuthLoginRespVO | null;
 }
 
 export interface AuthLoginRespVO {

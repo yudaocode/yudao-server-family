@@ -11,6 +11,8 @@ export const ErrorCodes = {
   AUTH_THIRD_LOGIN_NOT_BIND: { code: 1_002_000_005, msg: '未绑定账号，需要进行绑定' },
   AUTH_MOBILE_NOT_EXISTS: { code: 1_002_000_007, msg: '手机号不存在' },
   AUTH_REGISTER_CAPTCHA_CODE_ERROR: { code: 1_002_000_008, msg: '验证码不正确，原因：{}' },
+  AUTH_QRCODE_INVALID: { code: 1_002_000_009, msg: '二维码已失效或领取凭证不正确，请重新扫码' },
+  AUTH_QRCODE_ALREADY_CONFIRMED: { code: 1_002_000_010, msg: '二维码已被其他用户确认，请重新扫码' },
 
   // ========== 菜单模块 1-002-001-000 ==========
   MENU_NAME_DUPLICATE: { code: 1_002_001_000, msg: '已经存在该名字的菜单' },
@@ -38,6 +40,7 @@ export const ErrorCodes = {
   USER_IS_DISABLE: { code: 1_002_003_006, msg: '名字为【{}】的用户已被禁用' },
   USER_COUNT_MAX: { code: 1_002_003_008, msg: '创建用户失败，原因：超过租户最大租户配额({})！' },
   USER_MOBILE_NOT_EXISTS: { code: 1_002_003_010, msg: '该手机号尚未注册' },
+  USER_REGISTER_DISABLED: { code: 1_002_003_011, msg: '注册功能已关闭' },
   USER_ADMIN_NOT_ALLOW_DISABLE: { code: 1_002_003_012, msg: '超级管理员或租户管理员账号不能禁用' },
   USER_ADMIN_NOT_ALLOW_DELETE: { code: 1_002_003_013, msg: '超级管理员或租户管理员账号不能删除' },
 
