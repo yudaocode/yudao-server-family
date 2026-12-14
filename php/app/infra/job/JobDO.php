@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\infra\job;
 
 use app\framework\db\Db;
+use app\framework\job\JobDefinition;
 
 /**
  * infra_job 的一行（Java JobDO，@TenantIgnore，没有 tenant_id，所有租户共用）。
@@ -31,6 +32,7 @@ final readonly class JobDO
         public int $retryInterval,
         public int $monitorTimeout,
         public ?\DateTimeImmutable $createTime,
+        public ?\DateTimeImmutable $updateTime = null,
     ) {}
 
     /**
@@ -49,6 +51,24 @@ final readonly class JobDO
             (int) $row['retry_interval'],
             (int) $row['monitor_timeout'],
             Db::parseTime($row['create_time'] === null ? null : (string) $row['create_time'], $zone),
+            Db::parseTime(isset($row['update_time']) ? (string) $row['update_time'] : null, $zone),
+        );
+    }
+
+    /**
+     * 调度用的定义：只有开启状态的任务参与调度；update_time 是对账判断「刚写入」的依据（FirstFire）。
+     */
+    public function toDefinition(): JobDefinition
+    {
+        return new JobDefinition(
+            $this->id,
+            $this->handlerName,
+            $this->handlerParam,
+            $this->cronExpression,
+            $this->retryCount,
+            $this->retryInterval,
+            $this->status === self::STATUS_NORMAL,
+            $this->updateTime,
         );
     }
 

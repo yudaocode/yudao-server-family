@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace app\infra\job;
 
 use app\framework\db\Db;
+use app\framework\job\JobLogRecorder;
 use app\framework\web\PageParam;
 use think\db\ConnectionInterface;
 
 /**
  * 定时任务执行日志（Java JobLogServiceImpl）。createJobLog、updateJobLogResult 是执行进程写日志的入口，管理端只读。
  */
-final class JobLogService
+final class JobLogService implements JobLogRecorder
 {
     public function __construct(
         private readonly ConnectionInterface $conn,

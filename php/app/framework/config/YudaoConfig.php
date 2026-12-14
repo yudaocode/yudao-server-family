@@ -36,6 +36,7 @@ final readonly class YudaoConfig
         public int $smsCodeBegin = 100000,
         public int $smsCodeEnd = 999999,
         public string $socialApiBaseOverride = '',
+        public int $jobReconcileIntervalMillis = 1000,
     ) {}
 
     /**
@@ -95,6 +96,8 @@ final readonly class YudaoConfig
             smsCodeBegin: $smsCodeBegin,
             smsCodeEnd: $smsCodeEnd,
             socialApiBaseOverride: self::parseSocialApiBaseOverride($get('YUDAO_SOCIAL_API_BASE_OVERRIDE')),
+            // 调度进程对账 infra_job 的间隔（第 9 节「调度」），默认 1 秒
+            jobReconcileIntervalMillis: self::parseDurationMillis('YUDAO_JOB_RECONCILE_INTERVAL', $get('YUDAO_JOB_RECONCILE_INTERVAL'), 1000),
         );
     }
 

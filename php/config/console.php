@@ -7,5 +7,7 @@ return [
     'commands' => [
         app\command\GatewayCommand::class,
         app\command\ApiRoutesCommand::class,
+        app\command\JobCommand::class,
+        app\command\JobRunCommand::class,
     ],
 ];

@@ -96,6 +96,21 @@ final class JobRepository
     }
 
     /**
+     * 全部未删除的任务，按 id 升序（调度进程对账用，JobMapper#selectList）。
+     *
+     * @return list<JobDO>
+     */
+    public function selectAll(ConnectionInterface $conn): array
+    {
+        $zone = $this->config->zone();
+
+        return array_values(array_map(
+            static fn(array $row): JobDO => JobDO::fromRow($row, $zone),
+            $this->query($conn)->order('id')->select()->toArray(),
+        ));
+    }
+
+    /**
      * JobMapper#selectPage：name、handler_name 模糊，status 精确，按 id 倒序。
      *
      * @return array{0: int, 1: list<JobDO>}
