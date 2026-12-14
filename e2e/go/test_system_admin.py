@@ -18,8 +18,8 @@ import time
 import unittest
 import urllib.parse
 
-from e2e_support import (create_menu, create_role, create_tenant, create_user, grant_menu, grant_role, is_postgres,
-                         request, root_admin, run_sql, sql_string)
+from e2e_support import (RowLock, create_menu, create_role, create_tenant, create_user, grant_menu, grant_role,
+                         is_postgres, lock_key, request, root_admin, run_sql, sql_string, wait_blocked_update)
 from test_auth_login import PERMISSION_INFO, UNAUTHORIZED, bearer, login, tenant_headers
 
 FORBIDDEN = {"code": 403, "msg": "没有该操作权限", "data": None}
@@ -428,24 +428,82 @@ class HeldSession:
         return self.rows
 
 
+class GatedSession(HeldSession):
+    """后台事务先执行 before（加锁、写入），停在闸门处，直到 open 才执行 after 并提交：主测试在这期间发出被测请求、
+    观察到它在等锁之后再放行，证明请求与持锁事务确实重叠，而不是先后到达。
+
+    - 闸门是另一个会话持有的命名锁（e2e_support.RowLock，只持这把锁，50 秒后自行退出）；事务在 before 之后用阻塞的
+      GET_LOCK 等它（PostgreSQL 为事务级 advisory 锁，lock_timeout 60 秒），open 即 KILL 闸门会话。没有 open 时至多
+      等 50 秒，之后照常执行 after 并提交（用例此时已失败）。
+    - wait_at_gate：按本次随机的锁名只认这个会话，看到它在等闸门（MySQL 的 State 为 User lock，PostgreSQL 在等
+      advisory 锁）说明 before 都已成功；它在此之前结束（before 出错）时抛出该异常。
+    - join 同 HeldSession，后台异常在主线程抛出；close 供 addCleanup 兜底：放行并等事务结束，不留会话。
+    """
+
+    def __init__(self, before, after=None):
+        self.gate = RowLock(None, None, lock_sql="SELECT 1")
+        self.statement = f"DO GET_LOCK('{self.gate.name}', 60)"
+        self.sql = f"BEGIN; {before}; {self.statement}; " + (f"{after}; " if after else "") + "COMMIT;"
+        self.rows, self.error = None, None
+        self.thread = threading.Thread(target=self._run)
+        self.thread.start()
+
+    def sleeping(self):
+        """事务此刻是否在等闸门。"""
+        if is_postgres():
+            probe = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
+                     "AND wait_event_type = 'Lock' AND wait_event = 'advisory' "
+                     f"AND query LIKE '%pg_advisory_xact_lock(0, {lock_key(self.gate.name)})%';")
+        else:
+            probe = ("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
+                     f"AND STATE = 'User lock' AND INFO LIKE '%GET_LOCK(%{self.gate.name}%';")
+        return run_sql(probe, rewrite=False)[-1][0] != "0"
+
+    def wait_at_gate(self, timeout=60):
+        if not self.wait_locked(timeout):
+            raise AssertionError("持锁事务没有停在闸门处就已结束")
+
+    def open(self):
+        self.gate.release()
+
+    def close(self):
+        self.gate.release()
+        self.thread.join(timeout=90)
+
+
 class PackageConsistencyTest(unittest.TestCase):
     """套餐缩减与角色菜单分配并发（Go 增强：分配在事务里对租户行、套餐行加共享锁后过滤，套餐更新先锁套餐行、
-    READ_COMMITTED）。另一个 MySQL 会话在事务里持锁数秒，模拟正在进行的套餐改动或角色菜单分配。"""
+    READ_COMMITTED）。另一个会话（MySQL / PostgreSQL）的事务持锁后停在闸门处，模拟正在进行的套餐改动或角色菜单分配；
+    被测请求发出后，观察到它阻塞在套餐行的加锁查询上（GatedSession、wait_blocked_update）且尚未返回，才放行该事务
+    提交。并发用例以这一观察为前提，没观察到等锁即失败，不会退化成先后到达；先后到达的结果另由
+    test_serial_order_same_result 断言。"""
     maxDiff = None
 
-    @staticmethod
-    def hold(sql):
-        """后台会话执行（先加锁、再 DO SLEEP 的）事务，等它进入 SLEEP（已持锁）或已经提交后返回 HeldSession，
-        后台出错时抛出。
+    def hold(self, before, after=None):
+        """后台事务执行 before 后停在闸门处，返回 GatedSession；用例结束时兜底放行。"""
+        gated = GatedSession(before, after)
+        self.addCleanup(gated.close)
+        gated.wait_at_gate()
+        return gated
 
-        不按固定时长等待：机器负载高时 docker exec 起会话要好几秒，请求会先于持锁到达。没看到持锁就已提交时，请求在
-        提交之后到达，是另一种合法顺序，下面每组断言在两种顺序下相同。
-        """
-        held = HeldSession(sql)
-        held.wait_locked()
-        return held
+    def contend(self, gated, send):
+        """持锁事务停在闸门处时在后台发出被测请求：观察到请求阻塞在套餐行的加锁查询上、尚未返回，且持锁事务仍未提交，
+        再放行；返回请求结果。"""
+        results = []
+        thread = threading.Thread(target=lambda: results.append(send()), daemon=True)
+        thread.start()
+        try:
+            wait_blocked_update("system_tenant_package", statement="SELECT")
+            self.assertTrue(thread.is_alive(), "请求应在等锁，不应已返回")
+            self.assertTrue(gated.thread.is_alive(), "持锁事务应仍停在闸门处")
+        finally:
+            gated.open()
+        thread.join(30)
+        self.assertFalse(thread.is_alive(), "放行后请求应返回")
+        gated.join()
+        return results[0]
 
-    def test_assign_and_shrink_serialize(self):
+    def package_fixture(self):
         root_tenant, suffix = root_admin()["tenant_id"], tag()
         menu_1 = int(create_menu("e2e 并发 1 " + suffix, f"e2e:{suffix}:c1", menu_type=3))
         menu_2 = int(create_menu("e2e 并发 2 " + suffix, f"e2e:{suffix}:c2", menu_type=3))
@@ -460,28 +518,43 @@ class PackageConsistencyTest(unittest.TestCase):
         token = login_token(tenant_id, username, password)
         role_id = create_role(tenant_id, "e2e_cc_" + suffix)
 
+        def assign():
+            return api("POST", "/system/permission/assign-role-menu", {"roleId": int(role_id), "menuIds": [menu_1, menu_2]},
+                       token=token, tenant_id=tenant_id)
+
+        def update_package(menu_ids):
+            return api("PUT", "/system/tenant-package/update", {"id": package_id, "name": package_name, "status": 0,
+                                                                "menuIds": menu_ids}, tenant_id=root_tenant)
+
+        return menu_1, menu_2, package_id, tenant_id, role_id, assign, update_package
+
+    def test_assign_and_shrink_serialize(self):
+        menu_1, menu_2, package_id, tenant_id, role_id, assign, update_package = self.package_fixture()
+
         # 1. 套餐缩减先持有套餐行写锁：分配等它提交，按缩减后的菜单过滤
-        held = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {package_id} FOR UPDATE; "
-                         f"DO SLEEP(3); UPDATE system_tenant_package SET menu_ids = '[{menu_1}]' "
-                         f"WHERE id = {package_id}; COMMIT;")
-        body = api("POST", "/system/permission/assign-role-menu", {"roleId": int(role_id), "menuIds": [menu_1, menu_2]},
-                   token=token, tenant_id=tenant_id)
-        held.join()
-        self.assertEqual(body, ok(True))
+        held = self.hold(f"SELECT id FROM system_tenant_package WHERE id = {package_id} FOR UPDATE",
+                         f"UPDATE system_tenant_package SET menu_ids = '[{menu_1}]' WHERE id = {package_id}")
+        self.assertEqual(self.contend(held, assign), ok(True))
         self.assertEqual(role_menus(role_id), [menu_1])
 
         # 2. 分配先持有租户行、套餐行共享锁并写入授权：套餐更新等它提交后读到这条授权并按新菜单收回
-        self.assertEqual(api("PUT", "/system/tenant-package/update", {"id": package_id, "name": package_name,
-                                                                       "status": 0, "menuIds": [menu_1, menu_2]},
-                             tenant_id=root_tenant), ok(True))
-        held = self.hold(f"BEGIN; SELECT id FROM system_tenant WHERE id = {tenant_id} FOR SHARE; "
+        self.assertEqual(update_package([menu_1, menu_2]), ok(True))
+        held = self.hold(f"SELECT id FROM system_tenant WHERE id = {tenant_id} FOR SHARE; "
                          f"SELECT id FROM system_tenant_package WHERE id = {package_id} FOR SHARE; "
                          "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
-                         f"VALUES ({role_id}, {menu_2}, {tenant_id}); DO SLEEP(3); COMMIT;")
-        body = api("PUT", "/system/tenant-package/update", {"id": package_id, "name": package_name, "status": 0,
-                                                            "menuIds": [menu_1]}, tenant_id=root_tenant)
-        held.join()
-        self.assertEqual(body, ok(True))
+                         f"VALUES ({role_id}, {menu_2}, {tenant_id})")
+        self.assertEqual(self.contend(held, lambda: update_package([menu_1])), ok(True))
+        self.assertEqual(role_menus(role_id), [menu_1])
+
+    def test_serial_order_same_result(self):
+        """先后到达（另一事务已提交后才发请求）时结果与上面的并发顺序相同：并发用例的意义在于等锁的观察，不在终态。"""
+        menu_1, menu_2, package_id, tenant_id, role_id, assign, update_package = self.package_fixture()
+        run_sql(f"UPDATE system_tenant_package SET menu_ids = '[{menu_1}]' WHERE id = {package_id};")
+        self.assertEqual(assign(), ok(True))
+        self.assertEqual(role_menus(role_id), [menu_1])
+        self.assertEqual(update_package([menu_1, menu_2]), ok(True))
+        run_sql(f"INSERT INTO system_role_menu (role_id, menu_id, tenant_id) VALUES ({role_id}, {menu_2}, {tenant_id});")
+        self.assertEqual(update_package([menu_1]), ok(True))
         self.assertEqual(role_menus(role_id), [menu_1])
 
     def test_switch_package_and_old_package_update_serialize(self):
@@ -507,56 +580,50 @@ class PackageConsistencyTest(unittest.TestCase):
             return tenant_id, admin_role
 
         def switch(tenant_id, name, package_id):
-            return api("PUT", "/system/tenant/update",
-                       {"id": int(tenant_id), "name": name, "contactName": "e2e", "status": 0, "websites": [],
-                        "packageId": package_id, "expireTime": 4070908800000, "accountCount": 100},
-                       tenant_id=root_tenant)
+            return lambda: api("PUT", "/system/tenant/update",
+                               {"id": int(tenant_id), "name": name, "contactName": "e2e", "status": 0, "websites": [],
+                                "packageId": package_id, "expireTime": 4070908800000, "accountCount": 100},
+                               tenant_id=root_tenant)
 
         # 1. 原套餐加菜单先持有套餐行写锁，按换套餐之前的枚举给该租户管理员写入新菜单：换套餐等它提交，
         #    再整体换成新套餐的菜单（不加原套餐锁时换套餐先提交，迟到的 menu_4 会留在管理员上）
         name = "e2e-换套餐1-" + suffix
         tenant_id, admin_role = tenant_on(old_id, name)
-        held = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {old_id} FOR UPDATE; "
-                         f"SELECT id FROM system_tenant WHERE package_id = {old_id}; DO SLEEP(3); "
+        held = self.hold(f"SELECT id FROM system_tenant_package WHERE id = {old_id} FOR UPDATE; "
+                         f"SELECT id FROM system_tenant WHERE package_id = {old_id}",
                          "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
-                         f"VALUES ({admin_role}, {menu_4}, {tenant_id}); COMMIT;")
-        body = switch(tenant_id, name, new_id)
-        held.join()
-        self.assertEqual(body, ok(True))
+                         f"VALUES ({admin_role}, {menu_4}, {tenant_id})")
+        self.assertEqual(self.contend(held, switch(tenant_id, name, new_id)), ok(True))
         self.assertEqual(role_menus(admin_role), [menu_3])
 
         # 2. 换套餐先持有租户行写锁与两个套餐行共享锁：原套餐改菜单等它提交后重新枚举，已不包含该租户
         name = "e2e-换套餐2-" + suffix
         tenant_id, admin_role = tenant_on(old_id, name)
-        held = self.hold(f"BEGIN; SELECT id FROM system_tenant WHERE id = {tenant_id} FOR UPDATE; "
+        held = self.hold(f"SELECT id FROM system_tenant WHERE id = {tenant_id} FOR UPDATE; "
                          f"SELECT id FROM system_tenant_package WHERE id IN ({old_id}, {new_id}) ORDER BY id "
                          f"FOR SHARE; UPDATE system_tenant SET package_id = {new_id} WHERE id = {tenant_id}; "
                          f"UPDATE system_role_menu SET deleted = b'1' WHERE role_id = {admin_role}; "
                          "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
-                         f"VALUES ({admin_role}, {menu_3}, {tenant_id}); DO SLEEP(3); COMMIT;")
-        body = api("PUT", "/system/tenant-package/update",
-                   {"id": old_id, "name": old_name, "status": 0, "menuIds": [menu_1]}, tenant_id=root_tenant)
-        held.join()
-        self.assertEqual(body, ok(True))
+                         f"VALUES ({admin_role}, {menu_3}, {tenant_id})")
+        self.assertEqual(self.contend(held, lambda: api(
+            "PUT", "/system/tenant-package/update", {"id": old_id, "name": old_name, "status": 0, "menuIds": [menu_1]},
+            tenant_id=root_tenant)), ok(True))
         self.assertEqual(role_menus(admin_role), [menu_3])
         self.assertEqual(run_sql(f"SELECT package_id FROM system_tenant WHERE id = {tenant_id};"), [[str(new_id)]])
 
         # 3. 原套餐编号更大（先锁新套餐、再锁原套餐）：同样等原套餐的改菜单提交后再换成新套餐（此时为 [menu_1]）
         name = "e2e-换套餐3-" + suffix
         tenant_id, admin_role = tenant_on(new_id, name)
-        held = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {new_id} FOR UPDATE; "
-                         f"SELECT id FROM system_tenant WHERE package_id = {new_id}; DO SLEEP(3); "
+        held = self.hold(f"SELECT id FROM system_tenant_package WHERE id = {new_id} FOR UPDATE; "
+                         f"SELECT id FROM system_tenant WHERE package_id = {new_id}",
                          "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
-                         f"VALUES ({admin_role}, {menu_4}, {tenant_id}); COMMIT;")
-        body = switch(tenant_id, name, old_id)
-        held.join()
-        self.assertEqual(body, ok(True))
+                         f"VALUES ({admin_role}, {menu_4}, {tenant_id})")
+        self.assertEqual(self.contend(held, switch(tenant_id, name, old_id)), ok(True))
         self.assertEqual(role_menus(admin_role), [menu_1])
 
 
-class HeldSessionTest(unittest.TestCase):
-    """HeldSession 夹具本身（本轮专用库上的可控并发）：持锁、正常提交与后台异常三种结果分开，同库另一事务的
-    SLEEP 不被认作目标会话。每个用例锁自己新建的一行部门，用完删除。"""
+class DeptLockCase(unittest.TestCase):
+    """持锁夹具用例的公共部分：每个用例锁自己新建的一行部门，用完删除。"""
 
     def setUp(self):
         self.dept = create_dept(root_admin()["tenant_id"], "e2e 持锁夹具 " + tag())
@@ -571,6 +638,14 @@ class HeldSessionTest(unittest.TestCase):
             self.assertRegex(str(error), "3572|could not obtain lock")
             return True
         return False
+
+    def sort(self):
+        return run_sql(f"SELECT sort FROM system_dept WHERE id = {self.dept};")[-1][0]
+
+
+class HeldSessionTest(DeptLockCase):
+    """HeldSession 夹具本身（本轮专用库上的可控并发）：持锁、正常提交与后台异常三种结果分开，同库另一事务的
+    SLEEP 不被认作目标会话。"""
 
     def test_target_lock_not_confused_with_other_sleep(self):
         # 挡锁的会话先持有这一行再 SLEEP；同库另有一个只 SLEEP、语句与用例写法相同的事务
@@ -614,6 +689,69 @@ class HeldSessionTest(unittest.TestCase):
         # 会话出错退出，事务回滚：锁已释放，sort 未改
         self.assertFalse(self.row_locked())
         self.assertEqual(run_sql(f"SELECT sort FROM system_dept WHERE id = {self.dept};"), [["0"]])
+
+
+class GatedSessionTest(DeptLockCase):
+    """GatedSession 夹具本身：另一个会话的写入观察到在等锁后才放行、按放行顺序生效，不放行时事务停在闸门处不提交；
+    没有竞争者时放行即正常提交（串行路径）；闸门前后的后台异常分别由 wait_at_gate、join 在主线程抛出；close 兜底
+    放行后不留会话与锁。"""
+
+    def gated(self, before, after=None):
+        gated = GatedSession(before, after)
+        self.addCleanup(gated.close)
+        return gated
+
+    def test_contender_waits_until_open(self):
+        gated = self.gated(self.lock, f"UPDATE system_dept SET sort = 7 WHERE id = {self.dept}")
+        gated.wait_at_gate()
+        contender = HeldSession(f"BEGIN; UPDATE system_dept SET sort = sort * 10 WHERE id = {self.dept}; "
+                                "DO SLEEP(0); COMMIT;")
+        wait_blocked_update("system_dept")
+        time.sleep(1)
+        self.assertTrue(contender.thread.is_alive(), "竞争的写入应在等锁")
+        self.assertTrue(gated.sleeping(), "没有放行时事务应停在闸门处")
+        self.assertEqual(self.sort(), "0", "没有放行时不应提交")
+        gated.open()
+        self.assertEqual(gated.join(), [[self.dept]])
+        contender.join()
+        # 竞争者在持锁事务提交之后才执行：7 * 10（先后到达时为 0 * 10 再改成 7）
+        self.assertEqual(self.sort(), "70")
+        self.assertFalse(self.row_locked())
+
+    def test_open_without_contender_commits(self):
+        gated = self.gated(self.lock, f"UPDATE system_dept SET sort = 8 WHERE id = {self.dept}")
+        gated.wait_at_gate()
+        self.assertTrue(self.row_locked(), "停在闸门处时应持有行锁")
+        gated.open()
+        self.assertEqual(gated.join(), [[self.dept]])
+        self.assertFalse(self.row_locked())
+        self.assertEqual(self.sort(), "8")
+
+    def test_error_before_gate_raised_by_wait(self):
+        gated = self.gated("SELECT id FROM e2e_no_such_table FOR UPDATE")
+        with self.assertRaisesRegex(RuntimeError, "e2e_no_such_table"):
+            gated.wait_at_gate()
+        with self.assertRaisesRegex(RuntimeError, "e2e_no_such_table"):
+            gated.join()
+
+    def test_error_after_gate_raised_by_join(self):
+        gated = self.gated(f"{self.lock}; UPDATE system_dept SET sort = 9 WHERE id = {self.dept}",
+                           "SELECT id FROM e2e_no_such_table")
+        gated.wait_at_gate()
+        gated.open()
+        with self.assertRaisesRegex(RuntimeError, "e2e_no_such_table"):
+            gated.join()
+        # 会话出错退出，事务回滚：锁已释放，sort 未改
+        self.assertFalse(self.row_locked())
+        self.assertEqual(self.sort(), "0")
+
+    def test_close_releases_without_open(self):
+        gated = GatedSession(self.lock, f"UPDATE system_dept SET sort = 6 WHERE id = {self.dept}")
+        gated.wait_at_gate()
+        gated.close()
+        self.assertFalse(gated.thread.is_alive())
+        self.assertEqual(run_sql(f"SELECT IFNULL(IS_USED_LOCK('{gated.gate.name}'), 0);")[-1], ["0"])
+        self.assertFalse(self.row_locked())
 
 
 class CrudTest(unittest.TestCase):

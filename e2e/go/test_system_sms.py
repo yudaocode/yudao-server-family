@@ -25,10 +25,10 @@ import zoneinfo
 
 import threading
 
-from e2e_support import captcha_enabled, create_tenant, is_postgres, redis_get, request, root_admin, run_sql, sql_string
+from e2e_support import (captcha_enabled, create_tenant, is_postgres, redis_get, request, root_admin, run_sql, sql_string,
+                          wait_blocked_update)
 from test_auth_login import UNAUTHORIZED, login, tenant_headers
 from test_infra_apilog import wait_rows
-from test_infra_job import wait_blocked_update
 from test_system_admin import FORBIDDEN, SYSTEM_ERROR, HeldSession, api, error, granted_user, invalid, login_token, ok, tag
 
 CHANNEL_NOT_EXISTS = error(1_002_011_000, "短信渠道不存在")

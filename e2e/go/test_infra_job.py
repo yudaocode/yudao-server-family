@@ -27,7 +27,8 @@ import unittest
 import urllib.parse
 import zoneinfo
 
-from e2e_support import create_tenant, env, is_postgres, request, root_admin, run_sql, server_env, sql_string
+from e2e_support import (RowLock, create_tenant, env, is_postgres, request, root_admin, run_sql, server_env, sql_string,
+                          wait_blocked_update)
 from test_auth_login import UNAUTHORIZED, bearer, tenant_headers
 from test_system_admin import (FORBIDDEN, SYSTEM_ERROR, api, error, granted_user, invalid, login_token, ok,
                                root_token, tag)
@@ -98,55 +99,6 @@ def paused_seeds():
         yield
     finally:
         run_sql(f"UPDATE infra_job SET status = 1 WHERE handler_name IN ({seeds}) AND deleted = 0;")
-
-
-class RowLock:
-    """另一个 MySQL 会话锁住一行，直到 release：KILL 该会话，事务回滚、行锁释放。
-
-    拿到行锁后再取一把命名锁作为「已持锁」的信号，IS_USED_LOCK 同时给出该会话的连接编号。
-    """
-
-    def __init__(self, table, row_id, lock_sql=None):
-        self.name = "e2e_job_hold_" + tag()
-        lock_sql = lock_sql or f"SELECT id FROM {table} WHERE id = {row_id} FOR UPDATE"
-        sql = f"BEGIN; {lock_sql}; DO GET_LOCK('{self.name}', 0); DO SLEEP(50); COMMIT;"
-        self.thread = threading.Thread(target=self._run, args=(sql,), daemon=True)
-        self.thread.start()
-        deadline = time.monotonic() + 30
-        while True:
-            holder = run_sql(f"SELECT IFNULL(IS_USED_LOCK('{self.name}'), 0);")[-1][0]
-            if holder != "0":
-                self.connection = int(holder)
-                return
-            if time.monotonic() > deadline or not self.thread.is_alive():
-                raise AssertionError("后台会话没有拿到行锁")
-            time.sleep(0.05)
-
-    @staticmethod
-    def _run(sql):
-        try:
-            run_sql(sql)
-        except Exception:  # release 时 KILL 了该会话
-            pass
-
-    def release(self):
-        run_sql(f"KILL {self.connection};")
-        self.thread.join(timeout=60)
-
-
-def wait_blocked_update(table, timeout=30, statement="UPDATE"):
-    """等到有请求的 UPDATE（或 statement 指定的 INSERT INTO）阻塞在该表（另一个会话持有行锁、间隙锁或表锁）。"""
-    deadline = time.monotonic() + timeout
-    if is_postgres():
-        sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
-               f"AND wait_event_type = 'Lock' AND query LIKE '{statement} \"{table}\"%';")
-    else:
-        sql = ("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
-               f"AND INFO LIKE '{statement} `{table}`%';")
-    while count(sql) == 0:
-        if time.monotonic() > deadline:
-            raise AssertionError(f"请求没有阻塞在 {table} 的写库")
-        time.sleep(0.05)
 
 
 def one_shot_cron(seconds_ahead):

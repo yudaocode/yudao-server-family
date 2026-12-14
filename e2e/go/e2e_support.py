@@ -10,6 +10,8 @@ import os
 import re
 import secrets
 import subprocess
+import threading
+import time
 import urllib.error
 import urllib.request
 import zlib
@@ -221,13 +223,20 @@ def _rewrite_calls(text):
 
 
 def _rewrite_statement(statement):
-    """整条语句的改写：DO SLEEP、DO GET_LOCK（立即返回的取锁）与 KILL。"""
+    """整条语句的改写：DO SLEEP、DO GET_LOCK 与 KILL。
+
+    GET_LOCK 超时为 0 时立即返回（会话级 advisory 锁）；超时为 n 秒时阻塞等锁，换成事务级 advisory 锁并把本事务的
+    lock_timeout 设为 n 秒（MySQL 超时返回 0、PostgreSQL 超时报错）。两种写法的锁互相冲突。
+    """
     sleep = re.fullmatch(r"DO SLEEP\((\d+(?:\.\d+)?)\)", statement)
     if sleep:
         return f"DO 'BEGIN PERFORM pg_sleep({sleep.group(1)}); END'"
-    lock = re.fullmatch(r"DO GET_LOCK\('([^']+)', 0\)", statement)
-    if lock:
+    lock = re.fullmatch(r"DO GET_LOCK\('([^']+)', (\d+)\)", statement)
+    if lock and lock.group(2) == "0":
         return f"DO 'BEGIN PERFORM pg_try_advisory_lock(0, {lock_key(lock.group(1))}); END'"
+    if lock:
+        return (f"DO 'BEGIN PERFORM set_config(''lock_timeout'', ''{lock.group(2)}s'', true); "
+                f"PERFORM pg_advisory_xact_lock(0, {lock_key(lock.group(1))}); END'")
     kill = re.fullmatch(r"KILL (\d+)", statement)
     if kill:
         return f"SELECT pg_terminate_backend({kill.group(1)})"
@@ -339,6 +348,70 @@ def run_sql(sql, rewrite=True):
             input_bytes=sql.encode("utf-8"), extra_env={"MYSQL_PWD": env("E2E_DB_PASSWORD")},
         )
     return [line.split("\t") for line in output.splitlines()]
+
+
+class RowLock:
+    """另一个会话加锁（默认锁住一行），直到 release：KILL 该会话，事务回滚、锁释放。
+
+    lock_sql 成功后再取一把命名锁作为「已持锁」的信号，IS_USED_LOCK 同时给出该会话的连接编号；该会话持锁至多 50 秒
+    （之后自行提交退出）。lock_sql 为 "SELECT 1" 时只持有这把命名锁，可作闸门（test_system_admin.GatedSession）。
+    """
+
+    def __init__(self, table, row_id, lock_sql=None):
+        self.name = "e2e_hold_" + secrets.token_hex(4)
+        lock_sql = lock_sql or f"SELECT id FROM {table} WHERE id = {row_id} FOR UPDATE"
+        sql = f"BEGIN; {lock_sql}; DO GET_LOCK('{self.name}', 0); DO SLEEP(50); COMMIT;"
+        self.thread = threading.Thread(target=self._run, args=(sql,), daemon=True)
+        self.thread.start()
+        self.released = False
+        deadline = time.monotonic() + 30
+        while True:
+            holder = run_sql(f"SELECT IFNULL(IS_USED_LOCK('{self.name}'), 0);")[-1][0]
+            if holder != "0":
+                self.connection = int(holder)
+                return
+            if time.monotonic() > deadline or not self.thread.is_alive():
+                raise AssertionError("后台会话没有拿到锁")
+            time.sleep(0.05)
+
+    @staticmethod
+    def _run(sql):
+        try:
+            run_sql(sql)
+        except Exception:  # release 时 KILL 了该会话
+            pass
+
+    def release(self):
+        """KILL 该会话（可重复调用），等它结束。"""
+        if not self.released:
+            self.released = True
+            run_sql(f"KILL {self.connection};")
+        self.thread.join(timeout=60)
+
+
+def wait_blocked_update(table, timeout=30, statement="UPDATE"):
+    """等到另一个会话的语句阻塞在该表（另一个会话持有行锁、间隙锁、表锁）。
+
+    statement 为语句开头：UPDATE、INSERT INTO（GORM 写法，表名带引号）、DELETE FROM（表名带不带引号都认）；为 SELECT
+    时认对该表加锁的查询（SELECT … FROM 表 … FOR SHARE / FOR UPDATE）。PostgreSQL 只认正在等锁（wait_event_type 为
+    Lock）的会话；MySQL 的 PROCESSLIST 没有等锁标志，按语句仍在执行判断，调用方要保证此时确有会话持有冲突的锁。
+    """
+    q = '"' if is_postgres() else "`"
+    if statement == "SELECT":
+        patterns = [f"SELECT %FROM {q}{table}{q}%FOR %"]
+    else:
+        patterns = [f"{statement} {q}{table}{q}%", f"{statement} {table} %"]
+    like = " OR ".join(f"{'query' if is_postgres() else 'INFO'} LIKE '{pattern}'" for pattern in patterns)
+    if is_postgres():
+        sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
+               f"AND wait_event_type = 'Lock' AND ({like});")
+    else:
+        sql = f"SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND ({like});"
+    deadline = time.monotonic() + timeout
+    while int(run_sql(sql, rewrite=False)[-1][0]) == 0:
+        if time.monotonic() > deadline:
+            raise AssertionError(f"没有观察到阻塞在 {table} 的 {statement}")
+        time.sleep(0.05)
 
 
 def redis_get(key):
