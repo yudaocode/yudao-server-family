@@ -6,6 +6,13 @@
 -- system_oauth2_refresh_token_seq，写过刷新令牌的库里刷新令牌编号可能超过访问令牌序列；修订后两者共用访问令牌序列，未推进时签发与已有
 -- 主键冲突（23505，登录整笔回滚）。把访问令牌序列推到两张令牌表已用的最大编号，只前移、可重复执行；原样导入或只由 Java 写过的库不变。
 -- 升级到该修订时，修订前 .NET 写过令牌的库在停服或无签发时执行一次同一文件（第一段对已推进的租户序列不再改动）。
+-- 执行前提（必须同时满足，否则「只前移」不成立）：导入或升级已提交；本服务所有实例、其它部署实例、迁移任务及任何会建租户、签发令牌、
+-- 写带 tenant_id 表的程序都已停止，执行期间没有并发写入与取号。脚本先读各表最大编号、再单独 setval，两步之间不加锁、不是原子的
+-- 比较并更新，setval 立即生效且不随事务回滚；执行期间若有其它会话取号或写入，序列可能落后于新写入的编号或被推回。
+-- 用部署的业务 schema 作为 current_schema（search_path 指向导入的 schema），以能读取 system_tenant、两张令牌表及全部带 tenant_id
+-- 的业务表、能对两条序列执行 setval 的部署账号执行；读不到的表会让脚本报错退出（ON_ERROR_STOP），不会跳过。
+-- 只扫描当前 schema 的普通表（BASE TABLE，不含视图）里整数类型（bigint、integer、smallint）的 tenant_id 列；自定义表的同名列若不是租户
+-- 编号或不是整数，不参与比较。末尾的核对只列租户与角色两张表，部署到含自定义表的 schema 时按需另行核对。
 -- 执行：psql -X -At -v ON_ERROR_STOP=1 -d <库名> -f dotnet/scripts/postgresql-after-import.sql（scripts/testdb.sh 导入后执行同一文件）。
 DO $$
 DECLARE
@@ -14,8 +21,10 @@ DECLARE
   used bigint;
 BEGIN
   SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
-  FOR t IN SELECT DISTINCT CAST(table_name AS text) FROM information_schema.columns
-           WHERE table_schema = current_schema() AND column_name = 'tenant_id' LOOP
+  FOR t IN SELECT DISTINCT CAST(c.table_name AS text) FROM information_schema.columns c
+           JOIN information_schema.tables tb ON tb.table_schema = c.table_schema AND tb.table_name = c.table_name
+           WHERE c.table_schema = current_schema() AND c.column_name = 'tenant_id' AND tb.table_type = 'BASE TABLE'
+             AND c.data_type IN ('bigint', 'integer', 'smallint') LOOP
     EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
     used := GREATEST(used, m);
   END LOOP;

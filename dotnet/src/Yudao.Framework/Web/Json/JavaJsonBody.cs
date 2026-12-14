@@ -21,6 +21,7 @@ namespace Yudao.Framework.Web.Json;
 /// <item>Boolean：布尔；JSON 整数非 0 为 true；浮点报「请求参数类型错误:字段」；字符串 trim 后 true/True/TRUE、
 /// false/False/FALSE，空串与 "null" 为 null，其它报「请求参数类型错误:去空白后的原值」。</item>
 /// <item>LocalDateTime（<c>DateTime?</c>）：按 yudao TimestampLocalDateTimeDeserializer，规则见 <see cref="JavaLocalDateTime"/>。</item>
+/// <item>LocalDate（<c>DateOnly?</c>）：按 jsr310 LocalDateDeserializer，规则见 <c>ReadLocalDate</c>。</item>
 /// <item>成员按文档顺序处理，第一个错误即返回、之后的输入不再看；同名成员最后一个生效；未知成员跳过；根对象之后的输入不解析。</item>
 /// <item>开头的 UTF-8 BOM 跳过。空请求体与 null：「请求参数类型错误: request body 缺失」；只有空白：「请求参数类型错误」；
 /// 根值不是对象：「请求参数类型错误」；语法错误抛 <see cref="JsonException"/>，按系统异常。</item>
@@ -153,6 +154,10 @@ public static class JavaJsonBody
             {
                 return ReadDateTime(ref reader, path, timeZone);
             }
+            if (underlying == typeof(DateOnly))
+            {
+                return ReadLocalDate(ref reader, path);
+            }
             return ReadValue(underlying, ref reader, path, timeZone);
         }
         if (type == typeof(string))
@@ -213,6 +218,75 @@ public static class JavaJsonBody
             _ => throw new InvalidOperationException($"请求体字段 {path} 不是可解析的时间"),
         };
         return JavaLocalDateTime.Parse(text, zone, path);
+    }
+
+    /// <summary>
+    /// LocalDate 字段（声明为 <c>DateOnly?</c>，代码生成的原生 DATE 列）：按 jsr310 <c>LocalDateDeserializer</c>（yudao 注册的 INSTANCE，宽松）。
+    /// 字符串按 Java String#trim，空串为 null，其余规则见 <see cref="JavaLocalDateConverter.TryParseText"/>，解析失败报「请求参数类型错误:去空白后的原值」
+    /// （InvalidFormatException）；整数按纪元日；数组 <c>[]</c> 为 null，<c>[年,月,日]</c> 后须结束，首项不是整数或没有结束报「请求参数类型错误:字段」
+    /// （MismatchedInputException）；月、日不是整数（Jackson 取 -1）或日期无效、纪元日越界按系统异常；布尔、对象、小数报「请求参数类型错误:字段」。
+    /// </summary>
+    private static DateOnly? ReadLocalDate(ref Utf8JsonReader reader, string path)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonTokenType.String:
+                var text = JavaText.Trim(reader.GetString()!);
+                if (text.Length == 0)
+                {
+                    return null;
+                }
+                return JavaLocalDateConverter.TryParseText(text, out var parsed) ? parsed : throw ServiceException.TypeMismatch(text);
+            case JsonTokenType.Number when reader.TryGetInt64(out var epochDay):
+                return JavaLocalDateConverter.TryFromEpochDay(epochDay, out var fromEpoch)
+                    ? fromEpoch
+                    : throw new InvalidOperationException($"请求体字段 {path} 的纪元日超出日期范围");
+            case JsonTokenType.StartArray:
+                reader.Read();
+                if (reader.TokenType == JsonTokenType.EndArray)
+                {
+                    return null;
+                }
+                if (reader.TokenType != JsonTokenType.Number || !reader.TryGetInt32(out var year))
+                {
+                    throw ServiceException.TypeMismatch(path);
+                }
+                var month = NextIntOrMinusOne(ref reader, path);
+                var day = NextIntOrMinusOne(ref reader, path);
+                reader.Read();
+                if (reader.TokenType != JsonTokenType.EndArray)
+                {
+                    throw ServiceException.TypeMismatch(path);
+                }
+                try
+                {
+                    return new DateOnly(year, month, day);
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    throw new InvalidOperationException($"请求体字段 {path} 不是有效日期");
+                }
+            default:
+                throw ServiceException.TypeMismatch(path);
+        }
+    }
+
+    /// <summary>
+    /// Jackson <c>nextIntValue(-1)</c>：下一个记号是 int 范围的整数时取它，否则 -1。数组提前结束时 Jackson 最终报「Expected array to end」
+    /// （MismatchedInputException），这里直接报「请求参数类型错误:字段」；嵌套的对象、数组按系统异常，不再往下解析。
+    /// </summary>
+    private static int NextIntOrMinusOne(ref Utf8JsonReader reader, string path)
+    {
+        reader.Read();
+        if (reader.TokenType == JsonTokenType.EndArray)
+        {
+            throw ServiceException.TypeMismatch(path);
+        }
+        if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+        {
+            throw new InvalidOperationException($"请求体字段 {path} 的 LocalDate 数组应为 [年,月,日]");
+        }
+        return reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var value) ? value : -1;
     }
 
     /// <summary>

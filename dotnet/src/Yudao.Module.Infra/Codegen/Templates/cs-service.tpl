@@ -100,8 +100,8 @@ internal sealed class <%Cs.Class%>Service(DbFactory dbFactory, AppClock clock) :
         var db = dbFactory.Create();
 <%for c in Cs.RangeColumns%>
         var <%c.RangeVar%>Range = request.<%c.Property%> ?? [];
-        var <%c.RangeVar%>Begin = <%c.RangeVar%>Range.Length > 0 ? <%c.RangeVar%>Range[0] : null;
-        var <%c.RangeVar%>End = <%c.RangeVar%>Range.Length > 1 ? <%c.RangeVar%>Range[1] : null;
+        var <%c.RangeVar%>Begin = <%c.RangeVar%>Range.Length > 0 ? <%c.RangeVar%>Range[0]<%c.RangeElement%> : null;
+        var <%c.RangeVar%>End = <%c.RangeVar%>Range.Length > 1 ? <%c.RangeVar%>Range[1]<%c.RangeElement%> : null;
 <%end%>
         var page = await PageQueries.SelectPageAsync(
             () => db.TenantQueryable<<%Cs.Class%>DO>(tenant)<%for c in Cs.PageColumns%><%c.QueryWhere%><%end%>,

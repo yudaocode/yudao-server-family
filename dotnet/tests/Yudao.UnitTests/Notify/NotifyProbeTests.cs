@@ -196,6 +196,9 @@ public class NotifyProbeTests
         Assert.Null(NotifyTemplateParams.DecodeTemplateParams(" "));
         Assert.Null(NotifyTemplateParams.DecodeTemplateParams("null"));
         Assert.Equal("{\"a\":[1,{\"b\":null}]}", NotifyTemplateParams.DecodeTemplateParams("{\"a\":[1,{\"b\":null}]} x")!.ToJson());
-        Assert.Throws<InvalidOperationException>(() => NotifyTemplateParams.DecodeTemplateParams("[1]"));
+        Assert.Equal("system_notify_message.template_params 不是 JSON 对象",
+            Assert.Throws<InvalidOperationException>(() => NotifyTemplateParams.DecodeTemplateParams("[1]")).Message);
+        Assert.Equal("system_mail_log.template_params 不是 JSON 对象",
+            Assert.Throws<InvalidOperationException>(() => NotifyTemplateParams.DecodeTemplateParams("1", "system_mail_log.template_params")).Message);
     }
 }

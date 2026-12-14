@@ -272,7 +272,7 @@ public sealed class MailLogRespVO
         TemplateNickname = row.TemplateNickname,
         TemplateTitle = row.TemplateTitle,
         TemplateContent = row.TemplateContent,
-        TemplateParams = NotifyTemplateParams.DecodeTemplateParams(row.TemplateParams),
+        TemplateParams = NotifyTemplateParams.DecodeTemplateParams(row.TemplateParams, "system_mail_log.template_params"),
         SendStatus = row.SendStatus,
         SendTime = row.SendTime,
         SendMessageId = row.SendMessageId,

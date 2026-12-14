@@ -7,7 +7,8 @@
 
 PostgreSQL 的三种库状态（序列先推过已用的最大编号，只前移、不回退，合成行用完删除）：
 - Java 写入：两张表的行都取访问令牌序列，刷新令牌序列停在原处（修订前的 .NET 取它，与已有的刷新令牌主键冲突）；
-  执行 dotnet/scripts/postgresql-after-import.sql 不改动访问令牌序列
+  执行 dotnet/scripts/postgresql-after-import.sql 不改动访问令牌序列；这是已有业务数据（无并发写入）上执行脚本的证据，
+  两种库状态下租户序列只前移、下一次取号大于已用的租户编号，复跑不变（全新导入后的执行与复跑由 dotnet/scripts/testdb.sh 核对）
 - .NET 修订前写入：刷新令牌取自刷新令牌序列、可能超过访问令牌序列；需先执行 dotnet/AGENTS.md 第 13 节的初始化
   （同一脚本的第二段），未执行时签发与已有主键冲突、整笔回滚；脚本可重复执行
 - 同一事务内访问令牌主键冲突：已插入的刷新令牌随之回滚
@@ -55,8 +56,27 @@ def access_seq_state():
     return tuple(pg(f"SELECT last_value, is_called FROM {ACCESS_SEQ};")[-1])
 
 
+def tenant_seq_state():
+    return tuple(pg("SELECT last_value, is_called FROM system_tenant_seq;")[-1])
+
+
+def tenant_seq_next():
+    """租户序列的下一次取号（is_called 为 t 时 last_value + 1）。"""
+    return scalar("SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM system_tenant_seq;")
+
+
 class TokenSequenceTest(unittest.TestCase):
     maxDiff = None
+
+    def assert_tenant_seq_after_script(self, before_next):
+        """已有业务数据上执行脚本后：租户序列只前移，下一次取号大于租户与角色所属租户已用的最大编号（其它用例留下的大编号
+        tenant_id 也会把它推上去）。"""
+        after_next = tenant_seq_next()
+        self.assertGreaterEqual(after_next, before_next)
+        used = scalar("SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_tenant), "
+                      "(SELECT COALESCE(MAX(tenant_id), 0) FROM system_role));")
+        self.assertGreater(after_next, used)
+        return after_next
 
     def setUp(self):
         self.root = root_admin()
@@ -125,9 +145,11 @@ class TokenSequenceTest(unittest.TestCase):
         self.assertEqual([int(row[0]) for row in before], [x + 1, x + 2, x + 3, x + 4])
         # 刷新令牌序列的下一个值 x + 1 正是 Java 写入的刷新令牌主键
         self.assertEqual(scalar(f"SELECT last_value FROM {REFRESH_SEQ};"), x)
-        # 只由 Java 写过的库：初始化脚本不改动访问令牌序列
+        # 只由 Java 写过的库：初始化脚本不改动访问令牌序列；已有业务数据、无并发写入时租户序列只前移
+        tenant_before = tenant_seq_next()
         pg(AFTER_IMPORT_SQL)
         self.assertEqual(access_seq_state(), (str(x + 4), "1"))
+        tenant_after = self.assert_tenant_seq_after_script(tenant_before)
 
         logged_in = login()
         self.assertEqual(logged_in["code"], 0, logged_in)
@@ -142,7 +164,8 @@ class TokenSequenceTest(unittest.TestCase):
         self.assertEqual(self.issued_ids(from_java), (x + 1, x + 8))
         self.assertEqual(scalar(f"SELECT last_value FROM {REFRESH_SEQ};"), x)
         self.assertEqual([row for row in self.legacy_rows() if row in before], before)
-        evidence("java", base=x, legacy=[row[0] for row in before], login=(x + 5, x + 6), refresh=x + 7, java_refresh=x + 8)
+        evidence("java", base=x, legacy=[row[0] for row in before], login=(x + 5, x + 6), refresh=x + 7, java_refresh=x + 8,
+                 tenant_next=f"{tenant_before}->{tenant_after}")
 
     @unittest.skipUnless(is_postgres(), "PostgreSQL 的序列")
     def test_after_family_rows_requires_sequence_init(self):
@@ -161,10 +184,14 @@ class TokenSequenceTest(unittest.TestCase):
         self.assertEqual(self.token_count(), counts)
         self.assertEqual(self.legacy_rows(), before)
 
+        tenant_before = tenant_seq_next()
         pg(AFTER_IMPORT_SQL)
         self.assertEqual(access_seq_state(), (str(x + 4), "1"))
-        pg(AFTER_IMPORT_SQL)  # 可重复执行：不再改动
+        tenant_after = self.assert_tenant_seq_after_script(tenant_before)
+        tenant_state = tenant_seq_state()
+        pg(AFTER_IMPORT_SQL)  # 可重复执行：两条序列都不再改动
         self.assertEqual(access_seq_state(), (str(x + 4), "1"))
+        self.assertEqual(tenant_seq_state(), tenant_state)
         logged_in = login()
         self.assertEqual(logged_in["code"], 0, logged_in)
         self.tokens.append(logged_in["data"]["refreshToken"])
@@ -179,7 +206,7 @@ class TokenSequenceTest(unittest.TestCase):
         self.assertEqual(self.issued_ids(from_legacy), (int(legacy_refresh[0]), x + 8))
         self.assertEqual([row for row in self.legacy_rows() if row in before], before)
         evidence("family", base=x, legacy=[row[0] for row in before], failed_login="23505@x+3", init_to=x + 4,
-                 login=(x + 5, x + 6), refresh=x + 7, legacy_refresh=x + 8)
+                 login=(x + 5, x + 6), refresh=x + 7, legacy_refresh=x + 8, tenant_next=f"{tenant_before}->{tenant_after}")
 
     @unittest.skipUnless(is_postgres(), "PostgreSQL 的序列")
     def test_access_conflict_rolls_back_refresh(self):

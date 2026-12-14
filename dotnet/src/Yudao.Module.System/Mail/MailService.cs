@@ -384,6 +384,7 @@ internal sealed partial class MailService(
 /// <summary>
 /// 邮件的后台发送（Java MailProducer → MailSendConsumer 的 @Async）：每封一个任务，不随请求取消。停止服务时等待进行中的发送；停止时限到了
 /// 就取消它们（关闭 SMTP 连接，日志保持 INIT，与 Java 进程退出时一样），再最多等 1 秒收尾。后台任务的异常只记录类型，不拖垮进程。
+/// 停止（或释放）时先封闭入队：HTTP 排空超过宿主停止期限、请求在停止之后才写完日志时，迟到的发送不再派发，记一条警告，日志保持 INIT。
 /// </summary>
 internal sealed partial class MailSendQueue(ILogger<MailSendQueue> logger) : Microsoft.Extensions.Hosting.IHostedService, IDisposable
 {
@@ -393,25 +394,33 @@ internal sealed partial class MailSendQueue(ILogger<MailSendQueue> logger) : Mic
     private readonly Lock _lock = new();
     private readonly HashSet<Task> _running = [];
     private readonly CancellationTokenSource _stopping = new();
+    private bool _closed;
 
+    /// <summary>派发一封邮件的后台发送；队列已停止时不派发（返回前记警告）。</summary>
     public void Run(long logId, Func<CancellationToken, Task> send)
     {
-        var token = _stopping.Token;
-        var task = Task.Run(async () =>
-        {
-            try
-            {
-                await send(token).ConfigureAwait(false);
-            }
-#pragma warning disable CA1031 // 后台任务不拖垮进程
-            catch (Exception exception)
-#pragma warning restore CA1031
-            {
-                LogUnexpected(logger, logId, exception.GetType().Name);
-            }
-        }, CancellationToken.None);
+        Task task;
         lock (_lock)
         {
+            if (_closed)
+            {
+                LogRejected(logger, logId);
+                return;
+            }
+            var token = _stopping.Token;
+            task = Task.Run(async () =>
+            {
+                try
+                {
+                    await send(token).ConfigureAwait(false);
+                }
+#pragma warning disable CA1031 // 后台任务不拖垮进程
+                catch (Exception exception)
+#pragma warning restore CA1031
+                {
+                    LogUnexpected(logger, logId, exception.GetType().Name);
+                }
+            }, CancellationToken.None);
             _running.Add(task);
         }
         _ = task.ContinueWith(done =>
@@ -454,10 +463,30 @@ internal sealed partial class MailSendQueue(ILogger<MailSendQueue> logger) : Mic
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public Task StopAsync(CancellationToken cancellationToken) => WaitAsync(cancellationToken);
+    /// <summary>先封闭入队，再等待进行中的发送（见 <see cref="WaitAsync"/>）。</summary>
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        Close();
+        return WaitAsync(cancellationToken);
+    }
 
-    public void Dispose() => _stopping.Dispose();
+    public void Dispose()
+    {
+        Close();
+        _stopping.Dispose();
+    }
+
+    private void Close()
+    {
+        lock (_lock)
+        {
+            _closed = true;
+        }
+    }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "[doSendMail][后台发送异常] logId={LogId} type={Type}")]
     private static partial void LogUnexpected(ILogger logger, long logId, string type);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "[doSendMail][服务停止后不再派发，日志保持 INIT] logId={LogId}")]
+    private static partial void LogRejected(ILogger logger, long logId);
 }

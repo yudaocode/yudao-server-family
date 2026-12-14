@@ -167,8 +167,8 @@ dotnet/
 - **邮件**（P2，`Module.System/Mail`，规则照 Go `internal/system/mail` 与 Go 第 9 节「邮件」）：
   - 管理端照 Java 的 `MailAccountController`、`MailTemplateController`、`MailLogController`，路由与权限码同 Go；三张表忽略租户（`QueryableNoTenant`），账号密码明文存取（同 Java）。删除账号前校验没有模板，批量删除不校验存在；模板保存只校验编码唯一（不校验账号），参数名取标题的（可重复）再接内容里标题没有的。日志的 `toMail` 按 Hutool `StrUtil.isNotBlank`（`JavaText.IsBlank`）决定是否加条件，按 `db.FindInSet` 精确匹配。收件人列按 `StringListTypeHandler` 读取（与租户 `websites` 同一个 `TenantWebsites.Parse`）。
   - 发送照 `MailSendServiceImpl`：模板 → 账号 → 参数 → 收件人。当前管理员的邮箱（按请求租户经 `AdminUserService.GetUserAsync` 读取、不套数据权限）排在收件人最前，非法地址按 Hutool `Validator.isEmail`（`MailTemplateParams.IsEmail`，`[GeneratedRegex]` 非回溯）丢弃，收件、抄送、密送各自去重，没有收件人报 1_002_025_001，这些校验都在写日志之前。`toMails`、`ccMails`、`bccMails` 的 null 成员按 `[KeepNullMembers]` 保留后被当作非法地址丢弃（第 13 节开头的通用约定之外的例外）。模板开启写 INIT 日志后交给 `MailSendQueue`（托管服务）在请求之外发送，关闭只写 IGNORE；后台读不到账号时只记日志、日志停在 INIT。标题替换参数后按 Java 的替换链反转义实体；正文替换参数后经 `Jsoup.FormatHtml`。
-  - SMTP（`MailSmtp.cs`、`MailMessages.cs`，按 Go `smtp.go`、`header.go` 记录的 Hutool 6.0.0-M22 + Angus Mail 2.0.5 实跑行为独立实现）：`TcpClient` + `SslStream`，不引入 SMTP 库（`System.Net.Mail.SmtpClient` 不支持隐式 TLS，也给不出分步时限与失败分类；MailKit 未引入）。`sslEnable` 为隐式 TLS，只开 `starttlsEnable` 时服务端声明才升级，TLS 1.2 起、校验证书链与主机名（系统信任库；测试经 `MailSmtpOptions.TrustedRoots` 指定根证书）。认证、账号回退、RCPT 顺序、折行宽度 76、每步按账号 `timeout`（0 时 60 秒）限时、整次 10 分钟上限、QUIT 最多等 5 秒、Message-ID 与 `send_exception` 的写法都同 Go。停止服务时 `MailSendQueue` 先等后台发送，到主机停止时限后取消仍在进行的发送（关闭连接，日志保持 INIT），再最多等 1 秒。
-  - `Jsoup*.cs` 由 Go `jsoup.go` 翻译（Jsoup 1.24.1，MIT），实体表来自 Go 标准库 `html`（BSD），邮箱正则取自 Hutool 5.8.48（木兰宽松许可证第 2 版），来源与许可全文在 `Mail/NOTICE`。单测 `tests/Yudao.UnitTests/Mail`：Jsoup 8743 条与 Hutool `isEmail` 5039 条 Java 实跑样本（与 Go 同一份 testdata）逐条一致，SMTP 对进程内假服务端覆盖认证机制、STARTTLS、隐式 TLS、证书校验、各阶段失败、超时、取消与 QUIT 收尾。
+  - SMTP（`MailSmtp.cs`、`MailMessages.cs`，按 Go `smtp.go`、`header.go` 记录的 Hutool 6.0.0-M22 + Angus Mail 2.0.5 实跑行为独立实现）：`TcpClient` + `SslStream`，不引入 SMTP 库（`System.Net.Mail.SmtpClient` 不支持隐式 TLS，也给不出分步时限与失败分类；MailKit 未引入）。`sslEnable` 为隐式 TLS，只开 `starttlsEnable` 时服务端声明才升级，TLS 1.2 起、校验证书链与主机名（系统信任库；测试经 `MailSmtpOptions.TrustedRoots` 指定根证书）。认证、账号回退、RCPT 顺序、折行宽度 76、每步按账号 `timeout`（0 时 60 秒）限时、整次 10 分钟上限、QUIT 最多等 5 秒、Message-ID 与 `send_exception` 的写法都同 Go。应答逐行读：单行不超过 4096 字节，一条应答（含多行续行）最多 100 行、累计 64 KiB（`MailSmtpOptions.MaxReplyLines`、`MaxReplyBytes`，单测用小限额），超出时不再读后续的行，按「服务器应答无法解析」失败并关闭连接；只有 EHLO 保留各行文字（解析扩展），其它命令与 QUIT 只留应答码。停止服务时 `MailSendQueue` 先封闭入队（之后的 `Run` 不派发，记警告，日志保持 INIT；释放后同样），再等后台发送，到主机停止时限后取消仍在进行的发送（关闭连接，日志保持 INIT），再最多等 1 秒。
+  - `Jsoup*.cs` 由 Go `jsoup.go` 翻译（Jsoup 1.24.1，MIT），实体表来自 Go 标准库 `html`（BSD），邮箱正则取自 Hutool 5.8.48（木兰宽松许可证第 2 版），来源与许可全文在 `Mail/NOTICE`。单测 `tests/Yudao.UnitTests/Mail`：Jsoup 8743 条与 Hutool `isEmail` 5039 条 Java 实跑样本（与 Go 同一份 testdata）逐条一致，SMTP 对进程内假服务端覆盖认证机制、STARTTLS、隐式 TLS、证书校验、各阶段失败、超时、取消与 QUIT 收尾，以及多行应答在小限额下恰好到达上限通过、多 1 行或 1 字节失败，无休止续行（问候、EHLO、MAIL 短行与长行）按默认上限很快失败、QUIT 超限不影响结果，停止与释放后的派发不执行（`MultiLineReplyLimits`、`EndlessContinuationFailsFast`、`SendQueueClosedAfterStop`）。
 
 ## 10. 测试
 
@@ -189,6 +189,7 @@ scripts/dotnet.sh format Yudao.sln --verify-no-changes
 scripts/dotnet.sh build Yudao.sln                          # 警告视为错误，含异步分析器
 scripts/dotnet.sh test --project tests/Yudao.UnitTests     # 单测与依赖检查，不连库
 scripts/codegen-check.sh                                   # 代码生成的 C# 编译与格式检查（先 build；产物在 artifacts/codegen-check/）
+scripts/testdb-selftest.sh                                 # testdb.sh 导入后脚本的读取与核对（替身查询，不启动容器）
 scripts/integration-test.sh                                # 真库集成：新建专用 MySQL、Redis 后运行 tests/Yudao.IntegrationTests
 TESTDB_DB_KIND=postgresql scripts/integration-test.sh \
   --filter-class Yudao.IntegrationTests.SmsCodeIssueTests --filter-class Yudao.IntegrationTests.DbNamedLockTests
@@ -298,7 +299,7 @@ OAuth2 管理的差异（`e2e/dotnet/test_system_oauth2.py` 实跑覆盖，与 G
 - 表结构读取 MySQL 与 PostgreSQL，类型名按 MyBatis-Plus Generator 3.5.18.1 与 pgjdbc 42.7.14 的结果；MySQL 与 PostgreSQL 17 在 E2E 里逐项对照 Java 实测（`e2e/dotnet/fixtures/codegen_mysql_meta.json`、`codegen_postgres_meta.json`，与 Go 同一份；PostgreSQL 探测表含枚举、域、数组、已删除的列、分区表与物化视图）。生成的菜单 SQL 的 PostgreSQL 分支按 `lastval()` 取上级菜单编号，要求 `system_menu.id` 默认取序列；根 SQL 的表没有这个默认值，E2E 在事务里临时加上后执行（同 Go）。其它数据库与 Java 一样连不上时为系统异常。
 - 导入的表结构在事务开始前全部读取，读取失败的错误在该表的位置报出；事务只写本库。导入时 `tableNames` 含 null 成员、修改时 `columns` 含 null 成员按系统异常（第 13 节开头的通用约定）。
 - 预览与下载只支持前端 Vue3 Element Plus（20）与模板 ONE（1）、SUB（15）；其它前端、树表、主表（ERP、内嵌）返回 501，在表、字段、子表、关联字段、数据源与主子表命名的校验之后。后端生成 C# 而不是 Java，Java 的 `yudao.codegen` 配置固定为批量删除开、导入与单元测试关、VO 类型 10，不生成导出 Excel。
-- 生成的 C# 类型：Long 为 `long?`，Integer、Short、Byte 为 `int?`，Boolean 为 `bool?`，日期时间为 `DateTime?`，BigDecimal、Double、Float 为 `decimal?`（保存请求里是字符串、按不变区域解析，因为 `JavaJsonBody` 不读小数），集合为 JSON 列的 `List<T>?`；主键固定 `long`。非日期字段的 BETWEEN 按相等。字段名不是 ASCII 字母数字、或与 DO、VO 的固定成员重名时，该字段不进 C# 文件（SQL 与 Vue 照常）。
+- 生成的 C# 类型：Long 为 `long?`，Integer、Short、Byte 为 `int?`，Boolean 为 `bool?`，日期时间（LocalDateTime、Date）为 `DateTime?`、响应为毫秒时间戳；LocalDate（MySQL、PostgreSQL 原生 DATE）的 DO 仍为 `DateTime?`（读写库同 LocalDateTime），保存请求与响应为 `DateOnly?`，响应经 `JsonWire` 的 `JavaLocalDateConverter` 输出整数数组 `[年,月,日]`、与配置时区无关（同固定 Java `respVO.vm` 的 LocalDate 与 yudao 注册的 jsr310 `LocalDateSerializer`；修订前输出毫秒时间戳，上海与 UTC 配置相差 8 小时，见独立验收 `project_duibiao/server-family/test/dotnet/51f8972-PostgreSQL原生日期与Java响应.md`），请求接受同样的数组、`yyyy-MM-dd`、ISO 日期时间与纪元日；LocalDate 的 BETWEEN 范围仍按 `yyyy-MM-dd HH:mm:ss` 绑定（同 Java 的 `@DateTimeFormat`），取日期部分比较。单测 `CodegenTests.LocalDateColumn`、`JavaLocalDateConverterTests`，`codegen-check.sh` 另编译一组 LocalDate 夹具；BigDecimal、Double、Float 为 `decimal?`（保存请求里是字符串、按不变区域解析，因为 `JavaJsonBody` 不读小数），集合为 JSON 列的 `List<T>?`；主键固定 `long`。非日期字段的 BETWEEN 按相等。字段名不是 ASCII 字母数字、或与 DO、VO 的固定成员重名时，该字段不进 C# 文件（SQL 与 Vue 照常）。
 - 预览的 SQL、Vue、TS 与 Java 逐字节一致，ZIP 的压缩字节、时间戳与 Java 不同。
 
 社交登录的差异（单测 `tests/Yudao.UnitTests/Social`、集成测试 `SocialHttpTests` 与 `e2e/dotnet/test_system_social.py`、`test_auth_login.py` 的 `test_social_binding_after_password` 实跑覆盖，与 Go 第 13 节「社交登录与 OAuth2 管理端的差异」相同）：
@@ -327,7 +328,7 @@ OAuth2 管理的差异（`e2e/dotnet/test_system_oauth2.py` 实跑覆盖，与 G
 - .NET 另有：发送失败记进日志的 `api_send_msg` 按 Java `getRootCauseMessage` 的「类名: 消息」只覆盖 Java 有确定文案的异常（JDK 解析、Hutool、断言）与上面的固定传输文案；其它 .NET 异常只记类型名，不记消息原文（第 13 节「API 日志的家族防御取舍」同一原则）。
 - .NET 另有：渠道请求超过 30 秒的整体时限记「请求短信渠道超时」；调用方的取消（单次后台发送的 2 分钟上限，含查库与回写）记「请求短信渠道失败」。
 
-邮件的差异（单测 `tests/Yudao.UnitTests/Mail` 与 `e2e/dotnet/test_system_mail.py` 实跑覆盖，与 Go 第 13 节「邮件的差异」相同，.NET 另有的在最后两条）：
+邮件的差异（单测 `tests/Yudao.UnitTests/Mail` 与 `e2e/dotnet/test_system_mail.py` 实跑覆盖，与 Go 第 13 节「邮件的差异」相同，.NET 另有的在最后三条）：
 
 - 不实现 Java 的 `mail_account`、`mail_template` 缓存：每次查库，修改立即生效。
 - 每步限时（Java `mail.smtp.timeout` 是单次读超时、连接不限时，`timeout` 为 0 时不限制），整次发送另有 10 分钟上限（Java 没有），QUIT 最多等 5 秒；停止服务超过主机停止时限时取消仍在进行的发送；TLS 校验证书链与主机名（JavaMail 默认不校验主机名），系统信任库。
@@ -335,7 +336,8 @@ OAuth2 管理的差异（`e2e/dotnet/test_system_oauth2.py` 实跑覆盖，与 G
 - `Message-ID` 为 `<32 位十六进制@本机名>`（JavaMail 为 `<哈希.序号.毫秒@本机名>`）；本机名不是字母、数字、`-`、`.` 或总长超过 255 时用 localhost。MIME 结构（multipart/mixed 里一段 Base64 的 UTF-8 HTML）与编码字不逐字节对照 JavaMail：编码字一律 B 编码，折行位置按 Java 的规则（To、Cc、ASCII 主题与纯中文发件人名称与 Java 实跑逐字节相同）。没有名称时 From 只有邮箱（同 Java）。
 - 正文的 Jsoup 处理与 Jsoup 1.24.1 实跑逐字节一致（8743 条样本）。C# 字符串是 UTF-16，孤立代理项原样保留、输出为 `&#x..;`，与 Java 一致；Go 版对非法 UTF-8 字节的差异在 .NET 不存在。
 - .NET 另有：Hutool `CharUtil.isBlankChar` 的 U+200C 此前漏掉（核对 hutool-all 5.8.48 字节码与 Go 实跑后补上），`JavaText.IsBlank` 的所有调用方（各处 `StrUtil.isBlank` 的判断）随之与 Java 一致（单测 `HutoolBlankCharTests`）。
-- .NET 另有：停止服务时先等后台发送到主机停止时限（Go 为固定 10 秒），取消后再最多等 1 秒收尾。
+- .NET 另有：停止服务时先等后台发送到主机停止时限（Go 为固定 10 秒），取消后再最多等 1 秒收尾。停止开始即封闭入队：HTTP 排空超过主机停止时限、请求在停止之后才写完日志时，这封邮件不再发送，日志保持 INIT（Java 进程退出时 `@Async` 队列里未执行的同样留在 INIT），应用日志记一条警告；正常停机时请求在时限内结束，不受影响。
+- .NET 另有：一条 SMTP 应答最多 100 行、累计 64 KiB（单行 4096 字节），超出按「服务器应答无法解析」失败并关闭连接（JavaMail 不限制多行应答的累计长度）；该阶段的 `send_exception` 不含应答原文。
 
 PostgreSQL 主库的差异（`e2e/dotnet/run.sh --db postgresql` 实跑覆盖，单测 `Db/DbFactoryTests`；与 Go 第 13 节的 PostgreSQL 取舍相同）：
 
@@ -345,6 +347,8 @@ PostgreSQL 主库的差异（`e2e/dotnet/run.sh --db postgresql` 实跑覆盖，
   - 共享的上游种子问题，不是 .NET 实现：根 `sql/postgresql/ruoyi-vue-pro.sql`（从 ruoyi-vue-pro 复制）的 `system_tenant_seq` 从 167 开始，而种子 `system_role` 有 `tenant_id` 为 167～172 的六个「租户管理员」角色，对应的租户不在 `system_tenant` 里。同一份 MySQL 脚本的 `system_tenant` 是 `AUTO_INCREMENT = 173`，不冲突；Java 契约基线 Boot Mini 的 PostgreSQL 脚本从 123 开始、角色只到 122，也不冲突。Go、Rust、Python 用同一份脚本，登记的现象相同。
   - .NET 的行为照 Java：建租户取 `nextval('system_tenant_seq')`（`@KeySequence`），在新租户下按名称查重角色，冲突时整个事务回滚、报 1_002_002_001；序列不随事务回滚，每次失败前移 1（raw 探索轮的 168 同样失败），按此推算连续六次失败（167～172）后第七次取到 173 才成功，没有实跑到第七次。Java 用同一脚本时按源码推断相同，没有实跑。
   - 根 SQL 保持原样，服务启动只读检查、不改库。部署方在导入后、首次建租户前显式执行一次 `psql -X -At -v ON_ERROR_STOP=1 -d <库名> -f dotnet/scripts/postgresql-after-import.sql`：把序列推到 `system_tenant` 与各表 `tenant_id` 已用的最大编号（只前移、可重复执行），先输出 DO 块的「DO」，最后一行是末尾查询的 `last_value|is_called|租户最大编号|角色所属租户最大编号`：原样导入为 `167|f|166|172`（独立验收 raw-first 的值），执行后为 `172|t|166|172`（下一次取号 173，2026-12-15 `run.sh --db postgresql` 的 testdb 日志实得）。`scripts/testdb.sh` 导入后执行同一文件并在日志里打出这一行，所以集成测试与 E2E 测的是执行过该脚本的部署；原样导入的失败只有上面的独立验收实跑过。各表序列的起点都大于种子数据的最大主键（按根 SQL 逐表核对），只有租户编号与其它表的 `tenant_id` 引用冲突。
+  - 执行前提（写在脚本开头）：导入或升级已提交；本服务所有实例、其它部署实例、迁移任务和任何会建租户、签发令牌、写带 `tenant_id` 表的程序都已停止，执行期间没有并发写入与取号；以部署的业务 schema 为 `current_schema`、用能读取全部相关表并对两条序列 `setval` 的账号执行。脚本先读各表最大编号、再单独 `setval`，两步之间不加锁、不是原子的比较并更新，`setval` 立即生效且不随事务回滚，有并发写入时「只前移」不成立。只扫描当前 schema 普通表（不含视图）里整数类型的 `tenant_id` 列；末尾核对只列租户与角色两张表，含自定义表的 schema 按需另行核对。
+  - 证据分两类：全新导入（无业务写入）由 `scripts/testdb.sh` 每轮核对：文件缺失、不可读或为空，执行失败，输出为空或最后一行不是核对行，租户序列的下一次取号不大于租户与角色所属租户的最大编号，或访问令牌序列的下一次取号不大于两张令牌表的最大编号时明确失败；通过后再复跑一次，要求核对行不变（自测 `scripts/testdb-selftest.sh` 用替身查询覆盖这些失败与正常复跑）。已有业务数据（停服、无并发写入）由 E2E `test_oauth2_token_sequence.py` 覆盖：库里已有 Java 或修订前 .NET 写入的令牌行、已建过租户时执行脚本（一次或两次），访问令牌序列按场景推进或不变，租户序列只前移、下一次取号大于租户与角色所属租户的最大编号（库里其它表留下的大编号 `tenant_id` 同样把它推上去，2026-12-15 PostgreSQL E2E 实测从下一次 194 推到 987654322），复跑两条序列都不变，并输出 `[evidence]` 行。带并发写入的部署没有测试，按上面的前提排除。
 - 时间列存到微秒（Java 在 PostgreSQL 上同样写入带小数的当前时间），MySQL `datetime` 只到秒；按时间区间查询时上界要覆盖小数部分。
 - 错误日志与应用日志里的 PostgreSQL 驱动异常只记 SQLSTATE（`PostgresException: PostgreSQL SQLSTATE 23505`），不记消息与详情（`Detail` 会带冲突的键值），同「API 日志的家族防御取舍」。
 - 字符串比较、`LIKE` 大小写与排序规则、NULL 排序位置按 PostgreSQL 语义（与 Java 连 PostgreSQL 相同），与 MySQL `utf8mb4` 默认排序规则的结果可能不同；E2E 用例没有依赖这些差异。加锁读等锁的时长按 PostgreSQL `lock_timeout`（默认不限），不是上文 MySQL 的 `innodb_lock_wait_timeout` 50 秒。

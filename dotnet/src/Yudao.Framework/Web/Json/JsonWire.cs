@@ -1,13 +1,15 @@
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Yudao.Framework.Common;
 using Yudao.Framework.Time;
 
 namespace Yudao.Framework.Web.Json;
 
 /// <summary>
 /// 统一的响应线格式（根规范第 4 节）：camelCase，空值输出 null，long 按 JS 安全整数边界输出数字或字符串，
-/// 时间输出配置时区下的毫秒时间戳。各 DTO 不各写一套。
+/// 时间（DateTime，对应 LocalDateTime）输出配置时区下的毫秒时间戳，日期（DateOnly，对应 LocalDate）输出 <c>[年,月,日]</c>。各 DTO 不各写一套。
 /// </summary>
 public static class JsonWire
 {
@@ -25,6 +27,8 @@ public static class JsonWire
         options.NumberHandling = JsonNumberHandling.Strict;
         options.Converters.Add(new JavaLongConverter());
         options.Converters.Add(new JavaDateTimeConverter(clock));
+        options.Converters.Add(new JavaLocalDateConverter());
+        options.Converters.Add(new JavaNullableLocalDateConverter());
     }
 
     public static JsonSerializerOptions Create(AppClock clock)
@@ -70,4 +74,134 @@ public sealed class JavaDateTimeConverter(AppClock clock) : JsonConverter<DateTi
 
     public override void Write(Utf8JsonWriter writer, DateTime value, JsonSerializerOptions options) =>
         writer.WriteNumberValue(clock.ToEpochMilli(value));
+}
+
+/// <summary>
+/// LocalDate（<c>DateOnly</c>）对应 yudao 注册的 jsr310 <c>LocalDateSerializer</c> / <c>LocalDateDeserializer</c>：输出整数数组
+/// <c>[年,月,日]</c>，与时区无关。读取接受同样的数组、<c>yyyy-MM-dd</c>（按 Java String#trim）、第 11 位为 <c>T</c> 的 ISO 本地日期时间
+/// 取日期部分（以 <c>Z</c> 结尾时按 UTC 时刻取日期）、整数按纪元日；其它输入抛 <see cref="JsonException"/>。
+/// </summary>
+public sealed class JavaLocalDateConverter : JsonConverter<DateOnly>
+{
+    private static readonly string[] LocalDateTimeFormats =
+    [
+        "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF",
+    ];
+
+    private static readonly int UnixEpochDay = new DateOnly(1970, 1, 1).DayNumber;
+
+    public override DateOnly Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        ReadValue(ref reader) ?? throw new JsonException("LocalDate 不能为空串");
+
+    public override void Write(Utf8JsonWriter writer, DateOnly value, JsonSerializerOptions options)
+    {
+        writer.WriteStartArray();
+        writer.WriteNumberValue(value.Year);
+        writer.WriteNumberValue(value.Month);
+        writer.WriteNumberValue(value.Day);
+        writer.WriteEndArray();
+    }
+
+    /// <summary>空白字符串得到 null（Jackson 宽松模式的空串）。</summary>
+    internal static DateOnly? ReadValue(ref Utf8JsonReader reader)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonTokenType.String:
+                return Parse(reader.GetString()!);
+            case JsonTokenType.Number when reader.TryGetInt64(out var epochDay) && TryFromEpochDay(epochDay, out var fromEpoch):
+                return fromEpoch;
+            case JsonTokenType.StartArray:
+                var parts = new int[3];
+                for (var i = 0; i < 3; i++)
+                {
+                    if (!reader.Read() || reader.TokenType != JsonTokenType.Number || !reader.TryGetInt32(out parts[i]))
+                    {
+                        throw new JsonException("LocalDate 数组应为 [年,月,日]");
+                    }
+                }
+                if (!reader.Read() || reader.TokenType != JsonTokenType.EndArray)
+                {
+                    throw new JsonException("LocalDate 数组应为 [年,月,日]");
+                }
+                try
+                {
+                    return new DateOnly(parts[0], parts[1], parts[2]);
+                }
+                catch (ArgumentOutOfRangeException e)
+                {
+                    throw new JsonException("LocalDate 数组不是有效日期", e);
+                }
+            default:
+                throw new JsonException("LocalDate 应为 [年,月,日]、yyyy-MM-dd 或纪元日");
+        }
+    }
+
+    private static DateOnly? Parse(string text)
+    {
+        text = JavaText.Trim(text);
+        if (text.Length == 0)
+        {
+            return null;
+        }
+        return TryParseText(text, out var date) ? date : throw new JsonException("LocalDate 不是 yyyy-MM-dd 或 ISO 日期时间");
+    }
+
+    /// <summary>
+    /// 已按 Java String#trim 去空白的非空文本（LocalDateDeserializer#_fromString）：第 11 位为 <c>T</c> 时以 <c>Z</c> 结尾按 UTC 时刻取日期、
+    /// 否则按 ISO 本地日期时间取日期部分；其余按 <c>yyyy-MM-dd</c>。
+    /// </summary>
+    internal static bool TryParseText(string text, out DateOnly date)
+    {
+        if (text.Length > 10 && text[10] == 'T')
+        {
+            if (text.EndsWith('Z')
+                && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant))
+            {
+                date = DateOnly.FromDateTime(instant.UtcDateTime);
+                return true;
+            }
+            if (DateTime.TryParseExact(text, LocalDateTimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+            {
+                date = DateOnly.FromDateTime(local);
+                return true;
+            }
+            date = default;
+            return false;
+        }
+        return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+    }
+
+    /// <summary>纪元日（LocalDate.ofEpochDay）落在 .NET 日期范围内时换算。</summary>
+    internal static bool TryFromEpochDay(long epochDay, out DateOnly date)
+    {
+        if (epochDay >= DateOnly.MinValue.DayNumber - UnixEpochDay && epochDay <= DateOnly.MaxValue.DayNumber - UnixEpochDay)
+        {
+            date = DateOnly.FromDayNumber((int)(epochDay + UnixEpochDay));
+            return true;
+        }
+        date = default;
+        return false;
+    }
+}
+
+/// <summary><c>DateOnly?</c>：JSON null 与空白字符串为 null，其余同 <see cref="JavaLocalDateConverter"/>。</summary>
+public sealed class JavaNullableLocalDateConverter : JsonConverter<DateOnly?>
+{
+    private static readonly JavaLocalDateConverter Inner = new();
+
+    public override DateOnly? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        JavaLocalDateConverter.ReadValue(ref reader);
+
+    public override void Write(Utf8JsonWriter writer, DateOnly? value, JsonSerializerOptions options)
+    {
+        if (value is { } date)
+        {
+            Inner.Write(writer, date, options);
+        }
+        else
+        {
+            writer.WriteNullValue();
+        }
+    }
 }

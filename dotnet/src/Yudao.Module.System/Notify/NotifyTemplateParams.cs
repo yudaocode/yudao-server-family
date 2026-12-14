@@ -31,8 +31,11 @@ internal static partial class NotifyTemplateParams
     /// </summary>
     public static List<string?>? Decode(string? text) => JacksonStringList.Decode(text, "站内信模板的 params");
 
-    /// <summary>读取站内信的模板参数（JacksonTypeHandler，<c>Map&lt;String, Object&gt;</c>）：NULL 与空白文本为 null。</summary>
-    public static JavaJsonValue? DecodeTemplateParams(string? text)
+    /// <summary>
+    /// 读取日志、消息里的模板参数（JacksonTypeHandler，<c>Map&lt;String, Object&gt;</c>）：NULL 与空白文本为 null；不是 JSON 对象时的内部
+    /// 诊断带上来源列（column，默认站内信表）。
+    /// </summary>
+    public static JavaJsonValue? DecodeTemplateParams(string? text, string column = "system_notify_message.template_params")
     {
         if (!JavaText.HasText(text))
         {
@@ -45,7 +48,7 @@ internal static partial class NotifyTemplateParams
         }
         if (value.Kind != JavaJsonKind.Object)
         {
-            throw new InvalidOperationException("system_notify_message.template_params 不是 JSON 对象");
+            throw new InvalidOperationException(column + " 不是 JSON 对象");
         }
         return value;
     }

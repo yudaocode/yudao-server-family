@@ -7,7 +7,8 @@ namespace Yudao.Module.Infra.Codegen;
 /// 生成 C# 后端代码时的包级信息，代替 Java 的 DO、VO、Mapper、Service、Controller 模板（同 Go <c>engine_go.go</c> 的分工）。
 /// 文件放在 <c>dotnet/src/Yudao.Module.{模块}/{业务}/</c>，命名空间同目录；生成的代码按本仓库的写法：DO 继承
 /// <c>TenantBaseDO</c>（假定表带 BaseDO 审计列与 tenant_id），Service 用 <c>TenantQueryable</c> 按租户读写，删除写删除人。
-/// 类型对应：Long → long；Integer、Short、Byte → int；Boolean → bool（库里 bit）；LocalDateTime、Date、LocalDate → DateTime；
+/// 类型对应：Long → long；Integer、Short、Byte → int；Boolean → bool（库里 bit）；LocalDateTime、Date → DateTime（响应为毫秒时间戳）；
+/// LocalDate → DO 仍为 DateTime（读写库同 LocalDateTime），保存请求与响应为 DateOnly（响应同 Java LocalDateSerializer 输出 [年,月,日]）；
 /// BigDecimal、Double、Float → decimal（请求里按数字原文的字符串接收）；String 与其它类型 → string；多选字段（CodegenHelper#isCollection）
 /// → List（JSON 数组文本，SqlSugar IsJson）。主键一律按 long 生成。所有可选值都可为 null。
 /// </summary>
@@ -284,14 +285,21 @@ internal sealed class CodegenCsColumn
                 "long" => "long?",
                 "int" => "int?",
                 "bool" => "bool?",
-                "time" => "DateTime?",
+                "time" or "date" => "DateTime?",
                 "decimal" => "decimal?",
                 _ => "string?",
             };
-            SaveType = Kind == "decimal" ? "string?" : DoType;
-            RespType = DoType;
+            SaveType = Kind switch
+            {
+                "decimal" => "string?",
+                "date" => "DateOnly?",
+                _ => DoType,
+            };
+            RespType = Kind == "date" ? "DateOnly?" : DoType;
         }
-        RespValue = "row." + property;
+        RespValue = RespType == "DateOnly?"
+            ? $"row.{property}.HasValue ? DateOnly.FromDateTime(row.{property}.Value) : null"
+            : "row." + property;
         // SaveReqVO：非空且非主键时，字符串与集合 @NotEmpty，其余 @NotNull
         if (!source.Nullable && !source.PrimaryKey)
         {
@@ -310,7 +318,7 @@ internal sealed class CodegenCsColumn
 
     public bool IsCollection { get; }
 
-    /// <summary>long、int、bool、time、decimal、string；多选字段是元素的类型。</summary>
+    /// <summary>long、int、bool、time（LocalDateTime、Date）、date（LocalDate）、decimal、string；多选字段是元素的类型。</summary>
     public string Kind { get; }
 
     public string JsonLiteral { get; }
@@ -355,12 +363,16 @@ internal sealed class CodegenCsColumn
     /// <summary>时间范围的两个局部变量名前缀。</summary>
     public string RangeVar { get; private set; } = "";
 
+    /// <summary>取范围两端时追加的表达式（LocalDate 为 <c>?.Date</c>）。</summary>
+    public string RangeElement { get; private set; } = "";
+
     internal static string KindOf(string javaType) => javaType switch
     {
         "Long" => "long",
         "Integer" or "Short" or "Byte" => "int",
         "Boolean" => "bool",
-        "LocalDateTime" or "Date" or "LocalDate" => "time",
+        "LocalDateTime" or "Date" => "time",
+        "LocalDate" => "date",
         "BigDecimal" or "Double" or "Float" => "decimal",
         _ => "string",
     };
@@ -382,6 +394,14 @@ internal sealed class CodegenCsColumn
             UpdateStatement = $"        if ({request} is {{ }} value{index})\n        {{\n"
                 + $"            var parsed{index} = decimal.Parse(value{index}, NumberStyles.Float, CultureInfo.InvariantCulture);\n"
                 + $"            update = update.SetColumns(it => it.{Property} == parsed{index});\n        }}";
+            return;
+        }
+        if (Kind == "date")
+        {
+            SaveValue = request + "?.ToDateTime(TimeOnly.MinValue)";
+            UpdateStatement = $"        if ({request} is {{ }} value{index})\n        {{\n"
+                + $"            var date{index} = value{index}.ToDateTime(TimeOnly.MinValue);\n"
+                + $"            update = update.SetColumns(it => it.{Property} == date{index});\n        }}";
             return;
         }
         SaveValue = request;
@@ -415,11 +435,13 @@ internal sealed class CodegenCsColumn
             QueryWhere = $"\n                .WhereIF({present}, {CodegenCsContext.CsQuote(sql)}, JsonArrayContains({CodegenCsContext.CsQuote("@" + param)}, {request}))";
             return;
         }
-        if (condition == "BETWEEN" && Kind == "time")
+        if (condition == "BETWEEN" && Kind is "time" or "date")
         {
+            // Java 的范围同为 yyyy-MM-dd HH:mm:ss；LocalDate[] 解析后只留日期，这里同样取 .Date
             QueryType = "DateTime?[]?";
             QueryRange = true;
             RangeVar = CodegenNaming.LowerFirst(Property);
+            RangeElement = Kind == "date" ? "?.Date" : "";
             QueryWhere = $"\n                .WhereIF({RangeVar}Begin is not null, it => it.{Property} >= {RangeVar}Begin)"
                 + $"\n                .WhereIF({RangeVar}End is not null, it => it.{Property} <= {RangeVar}End)";
             return;

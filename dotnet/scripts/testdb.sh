@@ -5,7 +5,8 @@
 #   （TESTDB_DB_KIND=mysql 时 mysql:8.4，postgresql 时 postgres:17-alpine）与 redis:7-alpine，库名、账号、密码随机生成，
 #   只绑定 127.0.0.1 的随机端口，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或 sql/postgresql/ruoyi-vue-pro.sql 只读挂载初始化；
 #   PostgreSQL 导入后执行 postgresql-after-import.sql，把 system_tenant_seq 推过已用的最大租户编号、访问令牌序列推过两张令牌表的
-#   最大编号（见 dotnet/AGENTS.md 第 13 节）。就绪后设置
+#   最大编号（见 dotnet/AGENTS.md 第 13 节）；文件读取失败或为空、序列核对结果为空或不满足时明确失败，正常初始化后复跑一次并要求
+#   核对行不变（testdb_pg_after_import，自测见 testdb-selftest.sh）。就绪后设置
 #   TESTDB_DATABASE_URL、TESTDB_REDIS_URL、TESTDB_DB_*、TESTDB_REDIS_* 与 TESTDB_DB_VERSION（同时写 TESTDB_MYSQL_VERSION，
 #   兼容旧引用）、TESTDB_REDIS_VERSION。
 # testdb_stop：按本轮唯一的名称与标签删除这两个容器及匿名卷，不碰其它容器。
@@ -44,6 +45,34 @@ testdb_db_query() {
     (export MYSQL_PWD="$TESTDB_DB_PASSWORD"; testdb_docker exec -e MYSQL_PWD "$TESTDB_DB_CONTAINER_ID" \
       mysql --protocol=TCP -h127.0.0.1 -u"$TESTDB_DB_USER" -N -e "$1" "$TESTDB_DB_NAME")
   fi
+}
+
+# PostgreSQL 导入后执行 postgresql-after-import.sql（TESTDB_PG_AFTER_IMPORT_SQL 可替换路径，供 testdb-selftest.sh 使用）并核对结果：
+# 文件缺失、不可读或只有空白，执行失败，输出为空或最后一行不是 last_value|is_called|租户最大编号|角色所属租户最大编号，租户序列的下一次
+# 取号（is_called 为 t 时 last_value + 1，否则 last_value）不大于后两列，或访问令牌序列的下一次取号不大于两张令牌表的最大编号时返回 1。
+# 成功时 TESTDB_PG_SEQ_STATE 为核对行。
+testdb_pg_after_import() {
+  local file="${TESTDB_PG_AFTER_IMPORT_SQL:-$TESTDB_SCRIPT_DIR/postgresql-after-import.sql}" sql output state token
+  TESTDB_PG_SEQ_STATE=""
+  [[ -f "$file" && -r "$file" ]] || { testdb_log "找不到或无法读取 $file"; return 1; }
+  sql="$(cat -- "$file")" || { testdb_log "读取 $file 失败"; return 1; }
+  [[ -n "${sql//[[:space:]]/}" ]] || { testdb_log "$file 是空文件"; return 1; }
+  output="$(testdb_db_query "$sql")" || { testdb_log "执行 $file 失败"; return 1; }
+  # psql 先输出 DO 块的命令标签「DO」，最后一行才是核对行
+  state="${output##*$'\n'}"
+  if [[ ! "$state" =~ ^([0-9]+)\|([tf])\|([0-9]*)\|([0-9]*)$ ]]; then
+    testdb_log "执行 $file 后没有得到序列核对行（实得：${state:-空}）"; return 1
+  fi
+  local next=${BASH_REMATCH[1]} tenant_max=${BASH_REMATCH[3]:-0} role_max=${BASH_REMATCH[4]:-0}
+  [[ "${BASH_REMATCH[2]}" == t ]] && next=$((next + 1))
+  if (( next <= tenant_max || next <= role_max )); then
+    testdb_log "system_tenant_seq 下一次取号 ${next} 不大于已用的租户编号（${state}）"; return 1
+  fi
+  token="$(testdb_db_query "SELECT (CASE WHEN s.is_called THEN s.last_value + 1 ELSE s.last_value END)
+      > GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token), (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token))
+    FROM system_oauth2_access_token_seq s")" || { testdb_log "核对 system_oauth2_access_token_seq 失败"; return 1; }
+  [[ "$token" == t ]] || { testdb_log "system_oauth2_access_token_seq 下一次取号不大于令牌表已用的编号（实得：${token:-空}）"; return 1; }
+  TESTDB_PG_SEQ_STATE="$state"
 }
 
 testdb_start() {
@@ -117,12 +146,13 @@ testdb_start() {
     # 经接口新建的租户落到这些编号上会报 1_002_002_001。执行部署方同样要执行的 postgresql-after-import.sql：把序列推到
     # system_tenant 与所有带 tenant_id 列的表里已用的最大编号（只前移），根 SQL 不改（与 Go run.sh 相同）。同一脚本的第二段推进
     # OAuth2 访问令牌序列，原样导入时不改动（见 dotnet/AGENTS.md 第 13 节「PostgreSQL 主库的差异」）。
-    local seq_state
-    seq_state="$(testdb_db_query "$(cat "$TESTDB_SCRIPT_DIR/postgresql-after-import.sql")")" \
-      || { testdb_log "推进 system_tenant_seq 失败"; return 1; }
-    # psql 先输出 DO 块的命令标签「DO」，最后一行才是 last_value|is_called|租户最大编号|角色所属租户最大编号
-    seq_state="${seq_state##*$'\n'}"
-    testdb_log "system_tenant_seq 已推到 ${seq_state%%|*}（${seq_state}）"
+    # 全新导入、尚无业务写入，满足脚本「无并发写入」的前提；正常初始化后再复跑一次，核对行必须不变（只前移、可重复执行）
+    testdb_pg_after_import || return 1
+    local first="$TESTDB_PG_SEQ_STATE"
+    testdb_pg_after_import || return 1
+    [[ "$TESTDB_PG_SEQ_STATE" == "$first" ]] \
+      || { testdb_log "复跑 postgresql-after-import.sql 后核对行改变（${first} → ${TESTDB_PG_SEQ_STATE}）"; return 1; }
+    testdb_log "system_tenant_seq 已推到 ${first%%|*}（${first}），复跑不变"
   else
     TESTDB_DB_VERSION="MySQL $(testdb_db_query 'SELECT VERSION()')"
   fi

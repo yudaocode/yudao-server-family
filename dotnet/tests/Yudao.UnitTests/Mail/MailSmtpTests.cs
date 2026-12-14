@@ -244,6 +244,78 @@ public sealed class MailSmtpTests
         Assert.True(await queue.WaitAsync(CancellationToken.None));
     }
 
+    /// <summary>停止或释放后封闭入队：迟到的发送不再执行（日志保持 INIT），释放后的派发也不抛异常。</summary>
+    [Fact]
+    public async Task SendQueueClosedAfterStop()
+    {
+        var ran = 0;
+        using (var queue = new MailSendQueue(NullLogger<MailSendQueue>.Instance))
+        {
+            await queue.StopAsync(TestContext.Current.CancellationToken);
+            queue.Run(1, _ =>
+            {
+                Interlocked.Increment(ref ran);
+                return Task.CompletedTask;
+            });
+            Assert.True(await queue.WaitAsync(CancellationToken.None));
+        }
+        var disposed = new MailSendQueue(NullLogger<MailSendQueue>.Instance);
+        disposed.Dispose();
+        disposed.Run(2, _ =>
+        {
+            Interlocked.Increment(ref ran);
+            return Task.CompletedTask;
+        });
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Equal(0, Volatile.Read(ref ran));
+    }
+
+    /// <summary>
+    /// 正常的多行应答（问候、EHLO、MAIL）在小限额内照常投递；行数、累计字节恰好到达上限时通过，多 1 行或 1 字节即按应答无法解析失败，
+    /// 失败原因不含服务端原文。
+    /// </summary>
+    [Theory]
+    [InlineData(3, 4096, 3, 0, "")]
+    [InlineData(3, 4096, 4, 0, "SMTP 投递失败：服务器应答无法解析")]
+    [InlineData(100, 64, 2, 26, "")]
+    [InlineData(100, 64, 2, 27, "SMTP 投递失败：服务器应答无法解析")]
+    public async Task MultiLineReplyLimits(int maxLines, int maxBytes, int mailLines, int textLength, string want)
+    {
+        var text = new string('x', textLength);
+        await using var server = FakeSmtpServer.Start(s =>
+        {
+            s.Greeting = ["220-fake", "220 ESMTP"];
+            s.Reject["MAIL"] = string.Join('\n', Enumerable.Range(0, mailLines).Select(i => "250" + (i == mailLines - 1 ? " " : "-") + text));
+        });
+        var options = new MailSmtpOptions { LocalName = "test", MaxReplyLines = maxLines, MaxReplyBytes = maxBytes };
+        var error = await Record.ExceptionAsync(() => SendAsync(Account(server.Port), options));
+        Assert.Equal(want, error?.Message ?? "");
+        Assert.Equal(want.Length == 0, server.Snapshot().Commands.Contains("DATA"));
+    }
+
+    /// <summary>
+    /// 服务端无休止地发续行：按默认上限（100 行、64 KiB）很快失败并关闭连接，不等单步超时；短行先到行数上限，长行先到字节上限。
+    /// 问候阶段同样受限；QUIT 应答超限不影响已投递的结果。
+    /// </summary>
+    [Theory]
+    [InlineData("MAIL", 60, "SMTP 投递失败：服务器应答无法解析")]
+    [InlineData("MAIL", 4000, "SMTP 投递失败：服务器应答无法解析")]
+    [InlineData("greeting", 60, "SMTP 连接失败：服务器应答无法解析")]
+    [InlineData("EHLO", 4000, "SMTP 连接失败：服务器应答无法解析")]
+    [InlineData("QUIT", 60, "")]
+    public async Task EndlessContinuationFailsFast(string flood, int lineLength, string want)
+    {
+        await using var server = FakeSmtpServer.Start(s =>
+        {
+            s.Flood = flood;
+            s.FloodLineLength = lineLength;
+        });
+        var watch = Stopwatch.StartNew();
+        var error = await Record.ExceptionAsync(() => SendAsync(Account(server.Port, 10000)));
+        Assert.Equal(want, error?.Message ?? "");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
+    }
+
     /// <summary>为 127.0.0.1 与 localhost 签一张自签名证书（带私钥，供服务端用），root 为只含公钥的同一张证书。</summary>
     private static X509Certificate2 SelfSigned(out X509Certificate2 root)
     {
@@ -329,8 +401,17 @@ public sealed class MailSmtpTests
         /// <summary>EHLO 的扩展行。</summary>
         public List<string> Ehlo { get; set; } = ["AUTH LOGIN PLAIN"];
 
-        /// <summary>命令动词 → 应答（如 RCPT → 550 no such user）。</summary>
+        /// <summary>命令动词 → 应答（如 RCPT → 550 no such user），多行应答用 <c>\n</c> 分隔。</summary>
         public Dictionary<string, string> Reject { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>问候的各行。</summary>
+        public List<string> Greeting { get; set; } = ["220 fake ESMTP"];
+
+        /// <summary>在问候（greeting）或收到该动词后不停地发续行，直到客户端断开。</summary>
+        public string? Flood { get; set; }
+
+        /// <summary>续行中应答码之后的文字长度。</summary>
+        public int FloodLineLength { get; set; } = 60;
 
         /// <summary>收到以它开头的命令后不应答，5 秒后断开（模拟超时）。</summary>
         public string? Stall { get; set; }
@@ -402,7 +483,22 @@ public sealed class MailSmtpTests
             }
             var reader = new StreamReader(stream, Encoding.UTF8, false, 1024, leaveOpen: true);
             async Task WriteAsync(string line) => await stream.WriteAsync(Encoding.UTF8.GetBytes(line + "\r\n"), token);
-            await WriteAsync("220 fake ESMTP");
+            async Task FloodAsync(string code)
+            {
+                var continuation = Encoding.UTF8.GetBytes(code + "-" + new string('x', FloodLineLength) + "\r\n");
+                while (true)
+                {
+                    await stream.WriteAsync(continuation, token);
+                }
+            }
+            if (Flood == "greeting")
+            {
+                await FloodAsync("220");
+            }
+            foreach (var greeting in Greeting)
+            {
+                await WriteAsync(greeting);
+            }
             if (CloseAfterGreeting)
             {
                 return;
@@ -416,9 +512,20 @@ public sealed class MailSmtpTests
                     await Task.Delay(5000, token);
                     return;
                 }
+                if (Flood == verb)
+                {
+                    await FloodAsync(verb switch
+                    {
+                        "QUIT" => "221",
+                        _ => "250",
+                    });
+                }
                 if (Reject.TryGetValue(verb, out var reply))
                 {
-                    await WriteAsync(reply);
+                    foreach (var replyLine in reply.Split('\n'))
+                    {
+                        await WriteAsync(replyLine);
+                    }
                     continue;
                 }
                 switch (verb)

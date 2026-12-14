@@ -18,6 +18,12 @@ internal sealed class MailSmtpOptions
 
     /// <summary>EHLO 与 Message-ID 用的本机名，null 时取主机名（取不到或不合法时为 localhost）。</summary>
     public string? LocalName { get; init; }
+
+    /// <summary>一条应答（含多行应答的全部续行）最多的行数，超出按应答无法解析并关闭连接。</summary>
+    public int MaxReplyLines { get; init; } = 100;
+
+    /// <summary>一条应答累计的字节数上限（含各行的换行），超出按应答无法解析并关闭连接。</summary>
+    public int MaxReplyBytes { get; init; } = 64 * 1024;
 }
 
 /// <summary>发件账号（MailSendServiceImpl#buildMailAccount：总是开启认证）。</summary>
@@ -266,7 +272,7 @@ internal static class MailSmtp
         private async Task HelloAsync()
         {
             var localName = LocalName(options);
-            var reply = await SendAsync("EHLO " + localName).ConfigureAwait(false);
+            var reply = await SendAsync("EHLO " + localName, keepLines: true).ConfigureAwait(false);
             _extensions = new Dictionary<string, string>(StringComparer.Ordinal);
             if (reply.Code == 250)
             {
@@ -346,7 +352,7 @@ internal static class MailSmtp
             return ok ? reply : throw new SmtpReplyException(reply.Code);
         }
 
-        private async Task<Reply> SendAsync(string line)
+        private async Task<Reply> SendAsync(string line, bool keepLines = false)
         {
             if (line.AsSpan().IndexOfAny('\r', '\n') >= 0)
             {
@@ -354,7 +360,7 @@ internal static class MailSmtp
             }
             var bytes = Encoding.UTF8.GetBytes(line + "\r\n");
             await RunStepAsync(token => _stream!.WriteAsync(bytes, token).AsTask()).ConfigureAwait(false);
-            return await ReadReplyAsync().ConfigureAwait(false);
+            return await ReadReplyAsync(keepLines, null).ConfigureAwait(false);
         }
 
         /// <summary>写出正文（行首的点加倍）与结束标记，要求 250。</summary>
@@ -390,7 +396,7 @@ internal static class MailSmtp
                 using var quit = CancellationTokenSource.CreateLinkedTokenSource(overall);
                 quit.CancelAfter(timeout);
                 await _stream!.WriteAsync(bytes, quit.Token).ConfigureAwait(false);
-                await ReadReplyAsync(quit.Token).ConfigureAwait(false);
+                await ReadReplyAsync(keepLines: false, quit.Token).ConfigureAwait(false);
             }
 #pragma warning disable CA1031 // QUIT 的失败不影响已投递的结果
             catch (Exception)
@@ -436,31 +442,42 @@ internal static class MailSmtp
             return ok;
         }
 
-        private Task<Reply> ReadReplyAsync() => ReadReplyAsync(null);
+        private Task<Reply> ReadReplyAsync() => ReadReplyAsync(keepLines: false, null);
 
-        /// <summary>读一条应答（多行时直到「码 + 空格」的一行），各行码必须一致。</summary>
-        private async Task<Reply> ReadReplyAsync(CancellationToken? token)
+        /// <summary>
+        /// 读一条应答（多行时直到「码 + 空格」的一行），各行码必须一致。单行不超过 <see cref="MaxReplyLine"/>，整条应答的行数与累计字节数
+        /// 不超过 <see cref="MailSmtpOptions.MaxReplyLines"/>、<see cref="MailSmtpOptions.MaxReplyBytes"/>，超出时不再读后续的行，按应答无法解析
+        /// （调用方随后关闭连接，失败原因不含应答原文）。只有 EHLO（keepLines）保留各行文字，其它应答只留应答码。
+        /// </summary>
+        private async Task<Reply> ReadReplyAsync(bool keepLines, CancellationToken? token)
         {
-            var lines = new List<string>();
+            var lines = keepLines ? new List<string>() : null;
             var code = -1;
-            while (true)
+            var remaining = options.MaxReplyBytes;
+            for (var count = 1; ; count++)
             {
-                var line = await ReadLineAsync(token).ConfigureAwait(false);
+                if (count > options.MaxReplyLines || remaining <= 0)
+                {
+                    throw new SmtpProtocolException();
+                }
+                var (line, consumed) = await ReadLineAsync(remaining, token).ConfigureAwait(false);
+                remaining -= consumed;
                 if (line.Length < 3 || !int.TryParse(line.AsSpan(0, 3), NumberStyles.None, CultureInfo.InvariantCulture, out var lineCode)
                     || (line.Length > 3 && line[3] is not (' ' or '-')) || (code >= 0 && lineCode != code))
                 {
                     throw new SmtpProtocolException();
                 }
                 code = lineCode;
-                lines.Add(line.Length > 4 ? line[4..] : "");
+                lines?.Add(line.Length > 4 ? line[4..] : "");
                 if (line.Length == 3 || line[3] == ' ')
                 {
-                    return new Reply(code, lines);
+                    return new Reply(code, lines ?? []);
                 }
             }
         }
 
-        private async Task<string> ReadLineAsync(CancellationToken? token)
+        /// <summary>读一行（去掉行尾 CR），返回文字与连同换行消耗的字节数；超过单行上限或本条应答剩余的字节数（budget）时抛出。</summary>
+        private async Task<(string Text, int Consumed)> ReadLineAsync(int budget, CancellationToken? token)
         {
             var line = new List<byte>();
             while (true)
@@ -479,7 +496,8 @@ internal static class MailSmtp
                 var newline = Array.IndexOf(_buffer, (byte)'\n', _start, _end - _start);
                 var stop = newline < 0 ? _end : newline;
                 line.AddRange(_buffer.AsSpan(_start, stop - _start));
-                if (line.Count > MaxReplyLine)
+                // 连同还没读到的换行一起计入，尚未结束的行到达余量即失败，不等服务端写完
+                if (line.Count > MaxReplyLine || line.Count + 1 > budget)
                 {
                     throw new SmtpProtocolException();
                 }
@@ -487,7 +505,7 @@ internal static class MailSmtp
                 {
                     _start = newline + 1;
                     var text = Encoding.UTF8.GetString(CollectionsMarshal.AsSpan(line));
-                    return text.EndsWith('\r') ? text[..^1] : text;
+                    return (text.EndsWith('\r') ? text[..^1] : text, line.Count + 1);
                 }
                 _start = _end;
             }

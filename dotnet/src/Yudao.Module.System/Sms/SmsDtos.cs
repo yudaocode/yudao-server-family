@@ -264,7 +264,7 @@ public sealed class SmsLogRespVO
     internal static SmsLogRespVO Of(SmsLogDO row)
     {
         var (parameters, content) = SmsTemplateParams.MaskStoredCode(row.TemplateCode,
-            NotifyTemplateParams.DecodeTemplateParams(row.TemplateParams), row.TemplateContent);
+            NotifyTemplateParams.DecodeTemplateParams(row.TemplateParams, "system_sms_log.template_params"), row.TemplateContent);
         return new SmsLogRespVO
         {
             Id = row.Id,

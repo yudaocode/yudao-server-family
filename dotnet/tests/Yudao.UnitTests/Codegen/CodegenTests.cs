@@ -98,6 +98,54 @@ public class CodegenTests
         }
         Assert.Empty(failures);
         Assert.True(compared >= 200, $"只对照了 {compared} 个文件");
+        if (!string.IsNullOrEmpty(dump))
+        {
+            // Java 基准夹具没有 LocalDate 字段，另把 one 的 birthday 改成原生 DATE 一并交给 codegen-check 编译
+            var (table, columns) = LocalDateVariant(fixtures);
+            foreach (var file in CodegenEngine.Execute("MYSQL", table, columns))
+            {
+                var target = Path.Combine(dump, $"c{fixtures.Count:00}", file.Path);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                System.IO.File.WriteAllText(target, file.Code, new UTF8Encoding(false));
+            }
+        }
+    }
+
+    /// <summary>夹具 one 的 birthday 改为 PostgreSQL / MySQL 原生 DATE（javaType LocalDate），其余不变。</summary>
+    private static (CodegenTableDO Table, List<CodegenColumnDO> Columns) LocalDateVariant(List<FixtureCase> fixtures)
+    {
+        var one = fixtures.Single(c => c.Name == "one");
+        var columns = JsonSerializer.Deserialize<List<CodegenColumnDO>>(JsonSerializer.Serialize(one.Columns, Json), Json)!;
+        var birthday = columns.Single(column => column.JavaField == "birthday");
+        birthday.DataType = "DATE";
+        birthday.JavaType = "LocalDate";
+        birthday.Nullable = true;
+        return (one.Table, columns);
+    }
+
+    /// <summary>
+    /// LocalDate 字段：DO 仍按 DateTime 读写库；保存请求与响应为 DateOnly，响应经 JsonWire 输出 Java LocalDateSerializer 的
+    /// [年,月,日]；BETWEEN 范围取日期部分。LocalDateTime 字段（createTime）不变。
+    /// </summary>
+    [Fact]
+    public void LocalDateColumn()
+    {
+        var (fixtures, _) = Load();
+        var (table, columns) = LocalDateVariant(fixtures);
+        var files = CodegenEngine.Execute("MYSQL", table, columns).ToDictionary(file => Path.GetFileName(file.Path), file => file.Code);
+        var model = files["Demo01ContactDO.cs"];
+        var dtos = files["Demo01ContactDtos.cs"];
+        var service = files["Demo01ContactService.cs"];
+        Assert.Contains("public DateTime? Birthday { get; set; }", model, StringComparison.Ordinal);
+        Assert.Contains("public DateOnly? Birthday { get; set; }", dtos, StringComparison.Ordinal);
+        Assert.Contains("public DateTime?[]? Birthday { get; set; }", dtos, StringComparison.Ordinal);
+        Assert.Contains("public DateOnly? Birthday { get; init; }", dtos, StringComparison.Ordinal);
+        Assert.Contains("Birthday = row.Birthday.HasValue ? DateOnly.FromDateTime(row.Birthday.Value) : null,", dtos, StringComparison.Ordinal);
+        Assert.Contains("public DateTime CreateTime { get; init; }", dtos, StringComparison.Ordinal);
+        Assert.Contains("Birthday = request.Birthday?.ToDateTime(TimeOnly.MinValue),", service, StringComparison.Ordinal);
+        Assert.Contains("var date", service, StringComparison.Ordinal);
+        Assert.Contains("birthdayRange[0]?.Date : null;", service, StringComparison.Ordinal);
+        Assert.Contains("createTimeRange[0] : null;", service, StringComparison.Ordinal);
     }
 
     /// <summary>后端文件在前、按 C# 五个文件 + SQL + Vue 的顺序；路径按模块与业务名放在本仓库 dotnet/src 下。</summary>
