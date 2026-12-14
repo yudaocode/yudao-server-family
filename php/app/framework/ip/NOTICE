@@ -4,4 +4,16 @@
     yudao-framework/yudao-spring-boot-starter-biz-ip/src/main/resources/area.csv，未做任何修改（MIT 许可），
     SHA-256 9dc101f0b4a0358b77d2d318e7b953426eb8693a7020f099ab508a732e068c1a。
 
-IP 查询需要的 ip2region.xdb 与读取方式待定（php/AGENTS.md 第 12 节），这里没有放入。
+  - ip2region.xdb：原样取自同一基线同一目录的 ip2region.xdb（git blob 58596a591515e1f4b1f0831c5d8f0ee3fc0f9b55），
+    未做任何修改（随 Java 项目以 MIT 许可分发），4177309 字节，
+    SHA-256 9c9252d3640a37ce3a88070c0e21368bf98b17629177d593a4490055187dfda6。
+    ip2region v2 格式，只含 IPv4；区域字段是 area.csv 的地区编号。
+
+本目录的第三方代码：
+
+  - XdbSearcher.php：移植自 ip2region（https://github.com/lionsoul2014/ip2region）官方 PHP 绑定
+    binding/php/XdbSearcher.class.php（提交 d0c41b6），Copyright 2022 The Ip2Region Authors，
+    按 Apache License 2.0 使用，许可证全文见 LICENSE.ip2region；改动说明写在该文件头部。
+
+IPUtils.php 是本项目自己的代码：按 Java String#trim、ip2region 2.7.0 Java 绑定 Searcher#checkIP 与
+JDK 17 Integer#parseInt 的规则把字符串转成整数 IP，再调用 XdbSearcher#search(int)。

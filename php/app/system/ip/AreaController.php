@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace app\system\ip;
 
-use app\framework\exception\GlobalErrorCode;
-use app\framework\exception\ServiceException;
 use app\framework\ip\Area;
 use app\framework\ip\AreaUtils;
+use app\framework\ip\IPUtils;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
@@ -31,22 +30,26 @@ final class AreaController
     }
 
     /**
-     * 获得 IP 对应的地区名（AreaController#getAreaByIp）：IP 库的读取方式待定（php/AGENTS.md 第 12 节），先照 Java
-     * 校验必填的 ip，再返回 501。
+     * 获得 IP 对应的地区名（AreaController#getAreaByIp）：IP 查到的地区编号不在 area.csv 里时返回「未知」，否则返回
+     * AreaUtils#format 的名称。IP 不合法（含 IPv6、空串）或 ip2region 区域不是整数时 IPUtils 抛异常，按系统异常返回
+     * （同 Java）。只要求登录。
      */
     public function getAreaByIp(HttpRequest $request): Response
     {
-        $request->parameters()->requiredString('ip');
+        $ip = $request->parameters()->requiredString('ip');
         WebSecurity::authorize($request);
+        $area = IPUtils::getArea($ip);
 
-        throw ServiceException::of(GlobalErrorCode::notImplemented());
+        return Responses::success($area === null ? '未知' : AreaUtils::format($area->id));
     }
 
     /**
+     * 地区节点（AreaNodeRespVO、AppAreaNodeRespVO 的字段相同）。
+     *
      * @param list<Area> $areas
      * @return list<array{id: int, name: string, children: list<mixed>}>
      */
-    private static function toNodes(array $areas): array
+    public static function toNodes(array $areas): array
     {
         return array_map(static fn(Area $area): array => [
             'id' => $area->id,

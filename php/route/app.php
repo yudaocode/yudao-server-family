@@ -23,6 +23,7 @@ use app\system\dept\DeptController;
 use app\system\dept\PostController;
 use app\system\dict\DictDataController;
 use app\system\dict\DictTypeController;
+use app\system\ip\AppAreaController;
 use app\system\ip\AreaController;
 use app\system\logger\LoginLogController;
 use app\system\logger\OperateLogController;
@@ -252,9 +253,12 @@ $admin->post('/system/sms/callback/tencent', [SmsCallbackController::class, 'rec
 $admin->post('/system/sms/callback/huawei', [SmsCallbackController::class, 'receiveHuaweiSmsStatus'], Access::permitAllTenantIgnore());
 $admin->post('/system/sms/callback/qiniu', [SmsCallbackController::class, 'receiveQiniuSmsStatus'], Access::permitAllTenantIgnore());
 
-// system/area：AreaController（只要求登录）；get-by-ip 在 IP 库的读取方式定下之前返回 501。用户 App 的地区树不登记
+// system/area：AreaController（只要求登录）；用户 App 的地区树 AppAreaController（@PermitAll，不忽略租户）登记在
+// $app，见文件末尾
 $admin->get('/system/area/tree', [AreaController::class, 'getAreaTree'], Access::authenticated());
 $admin->get('/system/area/get-by-ip', [AreaController::class, 'getAreaByIp'], Access::authenticated());
+$app = new RouteTable('/app-api');
+$app->get('/system/area/tree', [AppAreaController::class, 'getAreaTree'], Access::permitAll());
 
 // system/notify-message：NotifyMessageController（「我的站内信」只要求登录）
 $admin->get('/system/notify-message/get', [NotifyMessageController::class, 'getNotifyMessage'], Access::permission('system:notify-message:query'));
@@ -360,4 +364,6 @@ $admin->post('/infra/sse/send-demo', [SseController::class, 'sendDemo'], Access:
 
 $route = Container::getInstance()->make(Route::class);
 assert($route instanceof Route);
+// 未匹配路由的处理只有一个：$app 并入 $admin 后一起登记，404、405 按两张表的全部路由判断
+$admin->addAll($app);
 $admin->register($route);

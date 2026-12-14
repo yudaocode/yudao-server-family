@@ -61,6 +61,14 @@ final class RouteTable
     }
 
     /**
+     * 并入另一张表（另一个前缀，如 `/app-api`）的路由：未匹配路由的处理只有一个，404、405 与忽略租户要按全部路由判断。
+     */
+    public function addAll(self $other): void
+    {
+        array_push($this->routes, ...$other->routes);
+    }
+
+    /**
      * @return list<array{method: string, path: string, access: Access, handler: array{class-string, string}}>
      */
     public function routes(): array

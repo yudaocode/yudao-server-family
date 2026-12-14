@@ -11,12 +11,37 @@ namespace app\framework\ip;
  */
 final class AreaUtils
 {
+    /** AreaTypeEnum 的个数（国家、省份、城市、地区） */
+    private const int AREA_TYPE_COUNT = 4;
+
     /** @var array<int, Area>|null */
     private static ?array $areas = null;
 
     public static function getArea(int $id): ?Area
     {
         return self::areas()[$id] ?? null;
+    }
+
+    /**
+     * AreaUtils#format(Integer)：从该地区往上拼名称（空格分隔），最多 4 级（AreaTypeEnum 的个数），遇到全球、中国或没有
+     * 父节点时停止，例如「上海市 上海市 静安区」「美国」；编号不存在时为 null。
+     */
+    public static function format(int $id): ?string
+    {
+        $area = self::getArea($id);
+        if ($area === null) {
+            return null;
+        }
+        $names = [];
+        for ($i = 0; $i < self::AREA_TYPE_COUNT; ++$i) {
+            array_unshift($names, $area->name);
+            $area = $area->parent;
+            if ($area === null || $area->id === Area::ID_GLOBAL || $area->id === Area::ID_CHINA) {
+                break;
+            }
+        }
+
+        return implode(' ', $names);
     }
 
     /**
