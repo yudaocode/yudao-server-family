@@ -61,9 +61,16 @@ final class SocialUserRepository
         }
     }
 
+    /**
+     * 释放 lockIdentity 取得的锁。RELEASE_LOCK 不是 1（0：锁被别的连接持有；NULL：本连接已不持有）时抛出，查询失败照常抛出。
+     */
     public function unlockIdentity(ConnectionInterface $conn, int $type, string $openid): void
     {
-        self::pdo($conn)->query('SELECT RELEASE_LOCK(' . self::IDENTITY_LOCK_NAME . ') AS released', [$type, $openid]);
+        $rows = self::pdo($conn)->query('SELECT RELEASE_LOCK(' . self::IDENTITY_LOCK_NAME . ') AS released', [$type, $openid]);
+        $released = $rows[0]['released'] ?? null;
+        if ($released === null || (int) $released !== 1) {
+            throw new \RuntimeException('释放社交用户保存锁失败（RELEASE_LOCK 返回 ' . ($released === null ? 'NULL' : (string) $released) . '）');
+        }
     }
 
     private static function pdo(ConnectionInterface $conn): PDOConnection

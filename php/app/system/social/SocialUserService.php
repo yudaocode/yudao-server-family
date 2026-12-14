@@ -14,6 +14,7 @@ use app\system\ErrorCode;
 use app\system\social\provider\AuthUser;
 use app\system\social\provider\SocialSanitize;
 use app\system\user\AdminUserRepository;
+use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
 
 /**
@@ -42,6 +43,7 @@ final class SocialUserService
         private readonly SocialClientService $clients,
         private readonly AdminUserRepository $users,
         private readonly RedisConnection $redis,
+        private readonly LoggerInterface $logger,
     ) {}
 
     public function getSocialUser(TenantScope $tenant, int $id): ?SocialUserDO
@@ -140,6 +142,10 @@ final class SocialUserService
      * 持有同一社交身份（平台 + openid）的命名锁执行（SocialUserRepository#lockIdentity），结束后释放。锁在本服务的连接上，
      * 调用方的写入要在 action 返回前提交。
      *
+     * action 正常返回即写入已提交（社交登录的保存是自动提交，绑定由 Transactions::run 提交后才返回），这时释放失败（查询
+     * 出错，或 RELEASE_LOCK 报告没有释放）不改变结果：只记警告、照常返回，不把已登记的保存或绑定报成失败；锁随连接关闭
+     * 释放（FPM 每个请求新建连接，请求结束时关闭）。action 抛出时释放失败同样不掩盖原异常。
+     *
      * @template T
      * @param \Closure(): T $action
      * @return T
@@ -158,7 +164,11 @@ final class SocialUserService
 
             throw $e;
         }
-        $this->repository->unlockIdentity($this->conn, $socialType, $openid);
+        try {
+            $this->repository->unlockIdentity($this->conn, $socialType, $openid);
+        } catch (\Throwable $e) {
+            $this->logger->warning('社交用户已保存，释放身份锁失败，锁随连接关闭释放', ['type' => $socialType, 'exception' => $e::class]);
+        }
 
         return $result;
     }

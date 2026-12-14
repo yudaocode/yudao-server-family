@@ -4,10 +4,22 @@ declare(strict_types=1);
 
 namespace tests\Integration\system;
 
+use app\framework\config\YudaoConfig;
+use app\framework\db\ConnectionFactory;
 use app\framework\db\Db;
+use app\framework\redis\RedisConnection;
 use app\framework\tenant\TenantScope;
+use app\system\social\provider\CurlSocialHttp;
+use app\system\social\provider\RedisSocialStateStore;
+use app\system\social\provider\SocialPlatformClient;
+use app\system\social\SocialClientService;
 use app\system\social\SocialUserRepository;
+use app\system\social\SocialUserService;
+use app\system\user\AdminUserRepository;
+use Psr\Log\AbstractLogger;
+use Psr\Log\NullLogger;
 use tests\Integration\IntegrationTestCase;
+use think\db\ConnectionInterface;
 use think\db\PDOConnection;
 
 /**
@@ -103,6 +115,117 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
         }
         self::assertSame(['id' => $id], $this->finishChild($child));
         self::assertSame([[(string) $id, 'waiter']], $this->rows($tenantId));
+    }
+
+    /**
+     * 保存已提交之后释放身份锁失败：照常返回已保存的结果、记警告，行已提交、锁已不在；保存本身失败时仍抛原异常。
+     * 释放失败用两种真实情形制造：本连接已不持有锁（RELEASE_LOCK 返回 NULL），以及连接被服务端断开（释放查询出错）。
+     */
+    public function testUnlockFailureAfterCommitKeepsResult(): void
+    {
+        $tenantId = self::createTenant('it-social-lock-' . self::suffix());
+        $tenant = TenantScope::of($tenantId);
+        $repository = self::make(SocialUserRepository::class);
+        $insert = fn(ConnectionInterface $conn, string $nickname): int => $repository->insert($conn, $tenant, [
+            'type' => self::TYPE, 'openid' => $this->openid, 'raw_token_info' => '{}', 'nickname' => $nickname, 'avatar' => null,
+            'raw_user_info' => '{}', 'code' => '',
+        ], null);
+        $kill = static function (ConnectionInterface $conn): void {
+            self::assertInstanceOf(PDOConnection::class, $conn);
+            $id = (int) $conn->query('SELECT CONNECTION_ID() AS id')[0]['id'];
+            self::pdo()->execute('KILL ' . $id);
+        };
+
+        // 本连接在 action 里已放掉锁：RELEASE_LOCK 返回 NULL
+        [$service, $conn, $logger] = $this->isolatedService();
+        $id = $this->withIdentityLock($service, function () use ($insert, $conn, $repository): int {
+            $id = $insert($conn, 'released');
+            $repository->unlockIdentity($conn, self::TYPE, $this->openid);
+
+            return $id;
+        });
+        self::assertSame([[(string) $id, 'released']], $this->rows($tenantId));
+        self::assertSame([['warning', '社交用户已保存，释放身份锁失败，锁随连接关闭释放', \RuntimeException::class]], $logger->records);
+
+        // 写入自动提交后连接被断开：释放查询出错，结果照常返回，锁随连接关闭释放
+        [$service, $conn, $logger] = $this->isolatedService();
+        $second = $this->withIdentityLock($service, function () use ($insert, $conn, $kill): int {
+            $id = $insert($conn, 'killed');
+            $kill($conn);
+
+            return $id;
+        });
+        self::assertSame([[(string) $id, 'released'], [(string) $second, 'killed']], $this->rows($tenantId));
+        self::assertCount(1, $logger->records);
+        self::assertSame('warning', $logger->records[0][0]);
+        self::assertNotSame(\RuntimeException::class, $logger->records[0][2], '连接断开时是查询异常，不是 RELEASE_LOCK 的返回值');
+        self::assertSame(0, $this->identityLockHolder());
+
+        // action 自身失败、连接也已断开：抛原异常，不被释放失败掩盖
+        [$service, $conn, $logger] = $this->isolatedService();
+        try {
+            $this->withIdentityLock($service, static function () use ($conn, $kill): int {
+                $kill($conn);
+                if ($conn instanceof PDOConnection) {
+                    throw new \DomainException('保存失败');
+                }
+
+                return 0;
+            });
+            self::fail('应抛出原异常');
+        } catch (\DomainException $e) {
+            self::assertSame('保存失败', $e->getMessage());
+        }
+        self::assertSame([], $logger->records);
+        self::assertSame(0, $this->identityLockHolder());
+    }
+
+    /**
+     * 用独立连接与记录日志的 logger 装配一个 SocialUserService（同 app/provider.php；保存社交用户不发平台请求）。
+     *
+     * @return array{0: SocialUserService, 1: ConnectionInterface, 2: object{records: list<array{0: mixed, 1: string, 2: string}>}}
+     */
+    private function isolatedService(): array
+    {
+        self::container()->instance(SocialPlatformClient::class, new SocialPlatformClient(
+            new CurlSocialHttp(),
+            new RedisSocialStateStore(self::make(RedisConnection::class)),
+            new NullLogger(),
+            '',
+        ));
+        $conn = ConnectionFactory::connect(self::make(YudaoConfig::class));
+        $logger = new class extends AbstractLogger {
+            /** @var list<array{0: mixed, 1: string, 2: string}> */
+            public array $records = [];
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                $exception = $context['exception'] ?? '';
+                $this->records[] = [$level, (string) $message, is_string($exception) ? $exception : ''];
+            }
+        };
+        $service = new SocialUserService(
+            $conn,
+            self::make(SocialUserRepository::class),
+            self::make(SocialClientService::class),
+            self::make(AdminUserRepository::class),
+            self::make(RedisConnection::class),
+            $logger,
+        );
+
+        return [$service, $conn, $logger];
+    }
+
+    /**
+     * 调用 SocialUserService 私有的 withIdentityLock（锁本用例的 openid）。
+     *
+     * @template T
+     * @param \Closure(): T $action
+     * @return T
+     */
+    private function withIdentityLock(SocialUserService $service, \Closure $action): mixed
+    {
+        return (new \ReflectionMethod(SocialUserService::class, 'withIdentityLock'))->invoke($service, self::TYPE, $this->openid, $action);
     }
 
     private static function pdo(): PDOConnection
