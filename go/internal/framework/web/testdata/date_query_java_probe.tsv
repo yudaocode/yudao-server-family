@@ -80,6 +80,24 @@ BODY	-	{"birthDate":""}	200 {"code":0,"msg":"","data":{"birthDate":null}}
 BODY	-	{"birthDate":null}	200 {"code":0,"msg":"","data":{"birthDate":null}}
 BODY	-	{"birthDate":[2000,1,2]}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
 BODY	-	{}	200 {"code":0,"msg":"","data":{"birthDate":null}}
+BODY	-	{"birthDate":"-0001-13-01"}	200 {"code":400,"msg":"请求参数类型错误:-0001-13-01","data":null}
+BODY	-	{"birthDate":"-0001-02-29"}	200 {"code":400,"msg":"请求参数类型错误:-0001-02-29","data":null}
+BODY	-	{"birthDate":"-0004-02-29"}	200 {"code":0,"msg":"","data":{"birthDate":"-0004-02-29"}}
+BODY	-	{"birthDate":"+12000-02-30"}	200 {"code":400,"msg":"请求参数类型错误:+12000-02-30","data":null}
+BODY	-	{"birthDate":"+12000-02-29"}	200 {"code":0,"msg":"","data":{"birthDate":"+12000-02-29"}}
+BODY	-	{"birthDate":"-0000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:-0000-01-01","data":null}
+BODY	-	{"birthDate":"+1000000000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:+1000000000-01-01","data":null}
+BODY	-	{"birthDate":"-1000000000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:-1000000000-01-01","data":null}
+BODY	-	{"birthDate":"+999999999-12-31"}	200 {"code":0,"msg":"","data":{"birthDate":"+999999999-12-31"}}
+BODY	-	{"birthDate":"-999999999-01-01"}	200 {"code":0,"msg":"","data":{"birthDate":"-999999999-01-01"}}
+BODY	-	{"birthDate":"+2000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:+2000-01-01","data":null}
+BODY	-	{"birthDate":"-00001-01-01"}	200 {"code":0,"msg":"","data":{"birthDate":"-0001-01-01"}}
+BODY	-	{"birthDate":"-0001-01-32"}	200 {"code":400,"msg":"请求参数类型错误:-0001-01-32","data":null}
+BODY	-	{"birthDate":"+12000-00-01"}	200 {"code":400,"msg":"请求参数类型错误:+12000-00-01","data":null}
+BODY	-	{"birthDate":"-12345678901-01-01"}	200 {"code":400,"msg":"请求参数类型错误:-12345678901-01-01","data":null}
+BODY	-	{"birthDate":"+0000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:+0000-01-01","data":null}
+BODY	-	{"birthDate":"-0001-1-01"}	200 {"code":400,"msg":"请求参数类型错误:-0001-1-01","data":null}
+BODY	-	{"birthDate":" -0001-13-01 "}	200 {"code":400,"msg":"请求参数类型错误:-0001-13-01","data":null}
 EQ	zh-CN	birthDate=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
 EQ	zh-CN	birthDate=2000-01-02%2000:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02 00:00:00]","data":null}
 EQ	zh-CN	birthDate=2000-01-02+00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02+00:00:00]","data":null}
@@ -162,6 +180,24 @@ BODY	zh-CN	{"birthDate":""}	200 {"code":0,"msg":"","data":{"birthDate":null}}
 BODY	zh-CN	{"birthDate":null}	200 {"code":0,"msg":"","data":{"birthDate":null}}
 BODY	zh-CN	{"birthDate":[2000,1,2]}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
 BODY	zh-CN	{}	200 {"code":0,"msg":"","data":{"birthDate":null}}
+BODY	zh-CN	{"birthDate":"-0001-13-01"}	200 {"code":400,"msg":"请求参数类型错误:-0001-13-01","data":null}
+BODY	zh-CN	{"birthDate":"-0001-02-29"}	200 {"code":400,"msg":"请求参数类型错误:-0001-02-29","data":null}
+BODY	zh-CN	{"birthDate":"-0004-02-29"}	200 {"code":0,"msg":"","data":{"birthDate":"-0004-02-29"}}
+BODY	zh-CN	{"birthDate":"+12000-02-30"}	200 {"code":400,"msg":"请求参数类型错误:+12000-02-30","data":null}
+BODY	zh-CN	{"birthDate":"+12000-02-29"}	200 {"code":0,"msg":"","data":{"birthDate":"+12000-02-29"}}
+BODY	zh-CN	{"birthDate":"-0000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:-0000-01-01","data":null}
+BODY	zh-CN	{"birthDate":"+1000000000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:+1000000000-01-01","data":null}
+BODY	zh-CN	{"birthDate":"-1000000000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:-1000000000-01-01","data":null}
+BODY	zh-CN	{"birthDate":"+999999999-12-31"}	200 {"code":0,"msg":"","data":{"birthDate":"+999999999-12-31"}}
+BODY	zh-CN	{"birthDate":"-999999999-01-01"}	200 {"code":0,"msg":"","data":{"birthDate":"-999999999-01-01"}}
+BODY	zh-CN	{"birthDate":"+2000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:+2000-01-01","data":null}
+BODY	zh-CN	{"birthDate":"-00001-01-01"}	200 {"code":0,"msg":"","data":{"birthDate":"-0001-01-01"}}
+BODY	zh-CN	{"birthDate":"-0001-01-32"}	200 {"code":400,"msg":"请求参数类型错误:-0001-01-32","data":null}
+BODY	zh-CN	{"birthDate":"+12000-00-01"}	200 {"code":400,"msg":"请求参数类型错误:+12000-00-01","data":null}
+BODY	zh-CN	{"birthDate":"-12345678901-01-01"}	200 {"code":400,"msg":"请求参数类型错误:-12345678901-01-01","data":null}
+BODY	zh-CN	{"birthDate":"+0000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:+0000-01-01","data":null}
+BODY	zh-CN	{"birthDate":"-0001-1-01"}	200 {"code":400,"msg":"请求参数类型错误:-0001-1-01","data":null}
+BODY	zh-CN	{"birthDate":" -0001-13-01 "}	200 {"code":400,"msg":"请求参数类型错误:-0001-13-01","data":null}
 EQ	en-US	birthDate=2000-01-02	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02","pageNo":1}}
 EQ	en-US	birthDate=2000-01-02%2000:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02 00:00:00]","data":null}
 EQ	en-US	birthDate=2000-01-02+00:00:00	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02+00:00:00]","data":null}
@@ -244,3 +280,21 @@ BODY	en-US	{"birthDate":""}	200 {"code":0,"msg":"","data":{"birthDate":null}}
 BODY	en-US	{"birthDate":null}	200 {"code":0,"msg":"","data":{"birthDate":null}}
 BODY	en-US	{"birthDate":[2000,1,2]}	200 {"code":0,"msg":"","data":{"birthDate":"2000-01-02"}}
 BODY	en-US	{}	200 {"code":0,"msg":"","data":{"birthDate":null}}
+BODY	en-US	{"birthDate":"-0001-13-01"}	200 {"code":400,"msg":"请求参数类型错误:-0001-13-01","data":null}
+BODY	en-US	{"birthDate":"-0001-02-29"}	200 {"code":400,"msg":"请求参数类型错误:-0001-02-29","data":null}
+BODY	en-US	{"birthDate":"-0004-02-29"}	200 {"code":0,"msg":"","data":{"birthDate":"-0004-02-29"}}
+BODY	en-US	{"birthDate":"+12000-02-30"}	200 {"code":400,"msg":"请求参数类型错误:+12000-02-30","data":null}
+BODY	en-US	{"birthDate":"+12000-02-29"}	200 {"code":0,"msg":"","data":{"birthDate":"+12000-02-29"}}
+BODY	en-US	{"birthDate":"-0000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:-0000-01-01","data":null}
+BODY	en-US	{"birthDate":"+1000000000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:+1000000000-01-01","data":null}
+BODY	en-US	{"birthDate":"-1000000000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:-1000000000-01-01","data":null}
+BODY	en-US	{"birthDate":"+999999999-12-31"}	200 {"code":0,"msg":"","data":{"birthDate":"+999999999-12-31"}}
+BODY	en-US	{"birthDate":"-999999999-01-01"}	200 {"code":0,"msg":"","data":{"birthDate":"-999999999-01-01"}}
+BODY	en-US	{"birthDate":"+2000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:+2000-01-01","data":null}
+BODY	en-US	{"birthDate":"-00001-01-01"}	200 {"code":0,"msg":"","data":{"birthDate":"-0001-01-01"}}
+BODY	en-US	{"birthDate":"-0001-01-32"}	200 {"code":400,"msg":"请求参数类型错误:-0001-01-32","data":null}
+BODY	en-US	{"birthDate":"+12000-00-01"}	200 {"code":400,"msg":"请求参数类型错误:+12000-00-01","data":null}
+BODY	en-US	{"birthDate":"-12345678901-01-01"}	200 {"code":400,"msg":"请求参数类型错误:-12345678901-01-01","data":null}
+BODY	en-US	{"birthDate":"+0000-01-01"}	200 {"code":400,"msg":"请求参数类型错误:+0000-01-01","data":null}
+BODY	en-US	{"birthDate":"-0001-1-01"}	200 {"code":400,"msg":"请求参数类型错误:-0001-1-01","data":null}
+BODY	en-US	{"birthDate":" -0001-13-01 "}	200 {"code":400,"msg":"请求参数类型错误:-0001-13-01","data":null}

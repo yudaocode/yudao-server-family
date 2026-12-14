@@ -542,7 +542,7 @@ func assignLocalDate(field reflect.Value, value any, path string) error {
 				return fmt.Errorf("字段 %s 的毫秒时间戳超出 Long 范围", path)
 			}
 			year, month, day := time.UnixMilli(millis).In(TimeZone()).Date()
-			date := time.Date(year, month, day, 0, 0, 0, 0, TimeZone())
+			date, _ := startOfDay(year, month, day, TimeZone()) // 时间戳本身落在这一天，总有开始时刻
 			parsed = &date
 		default: // 布尔、对象
 			return exception.TypeMismatch(path)
@@ -558,10 +558,13 @@ func assignLocalDate(field reflect.Value, value any, path string) error {
 	if err != nil {
 		return err
 	}
-	date := time.Date(year, time.Month(month), day, 0, 0, 0, 0, TimeZone())
-	if year < -999_999_999 || year > 999_999_999 || month < 1 || month > 12 ||
-		date.Year() != year || int(date.Month()) != month || date.Day() != day {
+	if year < -999_999_999 || year > 999_999_999 || month < 1 || month > 12 || day < 1 ||
+		day > daysIn(year, time.Month(month)) {
 		return fmt.Errorf("字段 %s 的日期不存在", path)
+	}
+	date, ok := startOfDay(year, time.Month(month), day, TimeZone())
+	if !ok {
+		return fmt.Errorf("字段 %s 的日期在服务时区不存在", path)
 	}
 	local := LocalDate(date)
 	field.Set(reflect.ValueOf(&local))
@@ -569,13 +572,16 @@ func assignLocalDate(field reflect.Value, value any, path string) error {
 }
 
 // localDateString LocalDateDeserializer（Jackson 2.21.4）的字符串分支，逐条对照 Java 探针（json_localdate_test.go 的
-// TestLocalDateStringMatchesJava）：先按 String.trim 去掉首尾 U+0020 及以下的字符（全角空格不算），为空时为 null；
-// 长度超过 10 且第 11 个字符是 `T` 时按 ISO 日期时间取日期（以 `Z` 结尾的按 Instant.parse 在 UTC 取日期，日期即文本里
-// 的日期），时刻可省略秒、小数 0–9 位，时分秒按 STRICT 校验（24 时、60 秒不合法），不接受数字时区；其余按
-// ISO_LOCAL_DATE（4 位年份，月日两位，2 月 30 日等不存在的日期不合法）。不合法时 Jackson 为 InvalidFormatException，
-// GlobalExceptionHandler 返回 400「请求参数类型错误:{去掉空白后的原文}」。结果是该日期在服务时区的零点。
+// TestLocalDateStringMatchesJava、date_query_test.go 的 TestLocalDateBodyMatchesJava）：先按 String.trim 去掉首尾
+// U+0020 及以下的字符（全角空格不算），为空时为 null；长度超过 10 且第 11 个字符是 `T` 时按 ISO_LOCAL_DATE_TIME 取日期
+// （默认的宽松模式下末尾的 `Z` 直接去掉、不换时区，日期即文本里的日期；只有开了 USE_TIME_ZONE_FOR_LENIENT_DATE_PARSING
+// 才按 Instant.parse 换到上下文时区，yudao 没有开），时刻可省略秒、小数 0–9 位，时分秒按 STRICT 校验（24 时、60 秒
+// 不合法），不接受数字时区；其余按 ISO_LOCAL_DATE（4 位年份，月日两位，2 月 30 日等不存在的日期不合法）。不合法时
+// Jackson 为 InvalidFormatException，GlobalExceptionHandler 返回 400「请求参数类型错误:{去掉空白后的原文}」。结果是
+// 该日期在服务时区的开始时刻（startOfDay：通常是零点，零点拨快的日子是跳变后的首个时刻）。
 //
-// 带符号的年份（`-0001-01-01`、`+12000-01-02`）Java 接受，超出 MySQL DATE 的范围，这里按系统异常（不当作客户端
+// 带符号的年份照 ISO_LOCAL_DATE 的 EXCEEDS_PAD 与 STRICT 校验：不合法（月日不存在、`-0000`、超出 ±999999999）同为
+// 400；合法的（`-0001-01-01`、`+12000-01-02`）Java 接受，超出 MySQL DATE 的范围，这里按系统异常（不当作客户端
 // 格式错误）。
 func localDateString(text, path string) (*time.Time, error) {
 	text = strings.TrimFunc(text, func(r rune) bool { return r <= ' ' })
@@ -587,7 +593,17 @@ func localDateString(text, path string) (*time.Time, error) {
 		match = jacksonLocalDateTime.FindStringSubmatch(strings.TrimSuffix(text, "Z"))
 	} else {
 		match = isoLocalDate.FindStringSubmatch(text)
-		if match == nil && signedYearDate.MatchString(text) {
+		if signed := signedYearDate.FindStringSubmatch(text); match == nil && signed != nil {
+			year, _ := strconv.Atoi(signed[2])
+			month, _ := strconv.Atoi(signed[3])
+			day, _ := strconv.Atoi(signed[4])
+			if signed[1] == "-" {
+				year = -year
+			}
+			if (signed[1] == "+" && len(signed[2]) == 4) || (signed[1] == "-" && year == 0) || year < -999_999_999 ||
+				year > 999_999_999 || month < 1 || month > 12 || day < 1 || day > daysIn(year, time.Month(month)) {
+				return nil, exception.TypeMismatch(text)
+			}
 			return nil, fmt.Errorf("字段 %s 的日期年份带符号，不支持", path)
 		}
 	}
@@ -605,11 +621,11 @@ func localDateString(text, path string) (*time.Time, error) {
 	if len(match) > 4 && (number(4) > 23 || number(5) > 59 || number(6) > 59) {
 		return nil, exception.TypeMismatch(text)
 	}
-	date := time.Date(year, time.Month(month), day, 0, 0, 0, 0, TimeZone())
-	if date.Year() != year || int(date.Month()) != month || date.Day() != day {
-		// 服务时区跳过整天（如 Pacific/Apia 的 2011-12-30）时没有当地零点：同数组路径按日期不存在（Java 接受），
-		// 不挪到别的日期
-		return nil, fmt.Errorf("字段 %s 的日期在服务时区没有零点", path)
+	date, ok := startOfDay(year, time.Month(month), day, TimeZone())
+	if !ok {
+		// 服务时区跳过整天（如 Pacific/Apia 的 2011-12-30）时没有这一天：同数组路径按系统异常（Java 接受），不挪到
+		// 别的日期
+		return nil, fmt.Errorf("字段 %s 的日期在服务时区不存在", path)
 	}
 	return &date, nil
 }
@@ -618,8 +634,9 @@ var (
 	// jacksonLocalDateTime ISO_LOCAL_DATE_TIME（LocalDateDeserializer 已确认第 11 个字符是大写 `T`）：秒可省略，
 	// 小数 0–9 位（`10:20:30.` 合法，探针第 45、49 行）
 	jacksonLocalDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.[0-9]{0,9})?)?$`)
-	// signedYearDate ISO_LOCAL_DATE 接受的带符号年份（EXCEEDS_PAD：负号任意位数，正号须超过 4 位）
-	signedYearDate = regexp.MustCompile(`^(-[0-9]{4,10}|\+[0-9]{5,10})-[0-9]{2}-[0-9]{2}$`)
+	// signedYearDate 带符号的 4–10 位年份；EXCEEDS_PAD（正号须超过 4 位）、`-0000`、年份范围与月日由 localDateString
+	// 校验
+	signedYearDate = regexp.MustCompile(`^([-+])([0-9]{4,10})-([0-9]{2})-([0-9]{2})$`)
 )
 
 // localDateArray 重放 LocalDateDeserializer 对非空数组读取的记号：首个记号不是整数为 MismatchedInputException（400）；

@@ -3,6 +3,7 @@ package web
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,6 +115,82 @@ func TestLocalDateQueryMatchesJava(t *testing.T) {
 	}
 	if cases != dateQueryCases {
 		t.Fatalf("比对了 %d 行，应为 %d", cases, dateQueryCases)
+	}
+}
+
+// dateBodyCases 同一探针里 BODY 的行数（三种 Accept-Language 各 27，后 18 条为 Go r17 追加的带符号年份）。
+const dateBodyCases = 3 * 27
+
+// TestLocalDateBodyMatchesJava 同一探针的 BODY 行：saveReqVO.vm 的 `LocalDate birthDate` 经 @RequestBody（Jackson 2.21.4
+// LocalDateDeserializer）读回。带符号年份不合法（月日不存在、`-0000`、超出 ±999999999、`+` 只带 4 位）与其它格式错误
+// 同为 InvalidFormatException → 400「请求参数类型错误:{去掉空白后的原文}」；合法的带符号年份 Java 接受，Go 按系统异常
+// （已登记的差异，go/AGENTS.md 第 13 节）。
+func TestLocalDateBodyMatchesJava(t *testing.T) {
+	saved := TimeZone()
+	defer SetTimeZone(saved)
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetTimeZone(shanghai)
+	file, err := os.Open(filepath.Join("testdata", "date_query_java_probe.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	cases := 0
+	for scanner.Scan() {
+		cols := strings.SplitN(scanner.Text(), "\t", 4)
+		if len(cols) != 4 || cols[0] != "BODY" {
+			continue
+		}
+		cases++
+		var java struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+			Data *struct {
+				BirthDate *string `json:"birthDate"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(cols[3], "200 ")), &java); err != nil {
+			t.Fatalf("%s: %v", cols[3], err)
+		}
+		var got struct {
+			BirthDate *LocalDate `json:"birthDate"`
+		}
+		err := DecodeJSON([]byte(cols[2]), &got)
+		var coded *exception.ServiceError
+		isCoded := errors.As(err, &coded)
+		switch {
+		case java.Code == 400:
+			if !isCoded || coded.Msg != java.Msg {
+				t.Errorf("%s %s：Java %s，Go %v", cols[1], cols[2], java.Msg, err)
+			}
+		case java.Code != 0:
+			t.Errorf("%s %s：Java %d 没有登记", cols[1], cols[2], java.Code)
+		case java.Data.BirthDate != nil && strings.ContainsAny((*java.Data.BirthDate)[:1], "+-"):
+			if err == nil || isCoded {
+				t.Errorf("%s %s：合法的带符号年份应为系统异常，得到 %v %v", cols[1], cols[2], got.BirthDate.TimePtr(), err)
+			}
+		default:
+			want, have := "null", "null"
+			if java.Data.BirthDate != nil {
+				want = *java.Data.BirthDate
+			}
+			if got.BirthDate != nil {
+				have = got.BirthDate.TimePtr().Format(time.DateOnly)
+			}
+			if err != nil || have != want {
+				t.Errorf("%s %s：Java %s，Go %s %v", cols[1], cols[2], want, have, err)
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if cases != dateBodyCases {
+		t.Fatalf("比对了 %d 行，应为 %d", cases, dateBodyCases)
 	}
 }
 

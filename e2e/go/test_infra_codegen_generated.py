@@ -4,8 +4,9 @@
 本仓库 go 模块的临时包（go/internal/infra/codegen/testdata/run-*，用例结束删除），再用 go test 驱动生成的 Service 连同一个
 库：新增、查询、分页、修改、逻辑删除、批量删除，按服务时区 Asia/Shanghai 与 UTC 各跑一遍，并用生成的 RespVO 与 HTTP 框架
 同一个 JSON 序列化（web.Marshal）取响应体。另把生成的 handler 登记到回环 HTTP 监听（认证用同库 System 的
-SecurityBackend 与真实登录的管理员令牌），两个时区下经 HTTP 新增、修改、详情、删除，核对 LocalDate 请求：详情返回的
-[年,月,日]（含把详情原样提交回去）、原有的日期字符串、null 与空数组。--db mysql、--db postgresql 各跑一次。
+SecurityBackend 与真实登录的管理员令牌），上海、UTC 与零点拨快的 Havana、Beirut 四个时区下经 HTTP 新增、修改、详情、
+删除，核对 LocalDate 请求：详情返回的 [年,月,日]（含把详情原样提交回去）、原有的日期字符串、null 与空数组，零点拨快那天
+直接 SQL 读回写库的日期。--db mysql、--db postgresql 各跑一次。
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
 - do.vm 按 column.primaryKey 标 @TableId，PostgreSQL 上 IdType.INPUT + @KeySequence 取 `<表名>_seq`
@@ -155,9 +156,10 @@ func TestGeneratedRuns(t *testing.T) {
 }
 
 // TestGeneratedHTTP 生成的 handler 登记到回环 HTTP 监听上（认证用同库 System 的 SecurityBackend 与真实登录的管理员
-// 令牌），按两种服务时区各跑一遍：LocalDate 请求接受详情返回的 [年,月,日]（含把详情原样提交回去）、原有的日期字符串，
-// null 与空数组为 null（修改时不改这一列）；新增与修改收到首个元素不是整数、合法三项后多一项为 400（Java
-// MismatchedInputException），不存在的日期 [2000,2,30] 为系统异常（JsonMappingException），修改失败时不写库。
+// 令牌），按四种服务时区各跑一遍（上海、UTC，以及零点拨快的 America/Havana、Asia/Beirut）：LocalDate 请求接受详情返回的
+// [年,月,日]（含把详情原样提交回去）、原有的日期字符串，null 与空数组为 null（修改时不改这一列）；新增与修改收到首个元素
+// 不是整数、合法三项后多一项为 400（Java MismatchedInputException），不存在的日期 [2000,2,30] 为系统异常
+// （JsonMappingException），修改失败时不写库；零点拨快的那天写库仍是这一天。
 func TestGeneratedHTTP(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := context.Background()
@@ -168,7 +170,9 @@ func TestGeneratedHTTP(t *testing.T) {
 	defer rc.Close()
 	saved := web.TimeZone()
 	defer web.SetTimeZone(saved)
-	for _, zone := range []string{"Asia/Shanghai", "UTC"} {
+	// 零点拨快的时区与日子（当地 00:00 直接到 01:00）
+	dstDays := map[string]string{"America/Havana": "2024-03-10", "Asia/Beirut": "2024-03-31"}
+	for _, zone := range []string{"Asia/Shanghai", "UTC", "America/Havana", "Asia/Beirut"} {
 		loc, err := time.LoadLocation(zone)
 		if err != nil {
 			t.Fatal(err)
@@ -288,6 +292,12 @@ func TestGeneratedHTTP(t *testing.T) {
 			{" 946742400000 ", 400, "请求参数类型错误:946742400000"},
 			{"2000-01-02 00:00:00", 400, "请求参数类型错误:2000-01-02 00:00:00"},
 			{"2000-01-02T00:00:00+08:00", 400, "请求参数类型错误:2000-01-02T00:00:00+08:00"},
+			// 带符号年份不合法同为 400（r17 修订前为系统异常）；合法的 Java 接受，Go 按系统异常（已登记的差异）
+			{"-0001-13-01", 400, "请求参数类型错误:-0001-13-01"},
+			{" -0000-01-01 ", 400, "请求参数类型错误:-0000-01-01"},
+			{"+2000-01-01", 400, "请求参数类型错误:+2000-01-01"},
+			{"+1000000000-01-01", 400, "请求参数类型错误:+1000000000-01-01"},
+			{"-0004-02-29", 500, "系统异常"},
 		} {
 			for _, op := range []struct {
 				method, name string
@@ -299,6 +309,32 @@ func TestGeneratedHTTP(t *testing.T) {
 				}
 			}
 			checkBirth(first, jan2, fmt.Sprintf("错误的修改 %v 不写库", c.birth))
+		}
+		// 零点拨快的日子：字符串、数组、带 T 的字符串与当天的毫秒时间戳都写成这一天（r17 修订前 Havana 的前三种为系统
+		// 异常、毫秒时间戳写成前一天）。直接 SQL 读列的文本核对写库；详情 GET 在 PostgreSQL 与 Beirut 读回这一天，MySQL
+		// 驱动按服务时区的零点读 DATE（time.Date），Havana 这天零点不存在、归一化到前一晚，读回前一天（已登记的驱动边界）
+		if day, ok := dstDays[zone]; ok {
+			date, _ := time.Parse(time.DateOnly, day)
+			year, month, dom := date.Date()
+			noon := time.Date(year, month, dom, 12, 0, 0, 0, loc).UnixMilli()
+			readBack := []any{float64(year), float64(month), float64(dom)}
+			stored := "SELECT DATE_FORMAT(birth_date, '%Y-%m-%d') FROM " + Table + " WHERE PKCOLUMN = ?"
+			if db.IsPostgres(gdb) {
+				stored = "SELECT to_char(birth_date, 'YYYY-MM-DD') FROM " + Table + " WHERE PKCOLUMN = ?"
+			} else if zone == "America/Havana" {
+				prev := date.AddDate(0, 0, -1)
+				readBack = []any{float64(prev.Year()), float64(prev.Month()), float64(prev.Day())}
+			}
+			for _, birth := range []any{day, []int{year, int(month), dom}, day + "T00:30:00", noon} {
+				id := okData(call(http.MethodPost, "create", "", form(birth, nil)))
+				created = append(created, id)
+				var text string
+				if err := gdb.Raw(stored, int64(id.(float64))).Scan(&text).Error; err != nil || text != day {
+					t.Fatalf("%s 新增 %v：库里 birth_date = %q，应为 %s；%v", zone, birth, text, day, err)
+				}
+				got := checkBirth(id, readBack, fmt.Sprintf("零点拨快 %v", birth))
+				t.Logf("EVIDENCE dst zone=%s birth=%v stored=%s detail=%v", zone, birth, text, got["birthDate"])
+			}
 		}
 		for _, id := range created {
 			okData(call(http.MethodDelete, "delete", fmt.Sprintf("?id=%v", id), nil))
@@ -761,12 +797,14 @@ class GeneratedGoTest(unittest.TestCase):
             if "EVIDENCE" in line:
                 print(f"[evidence] {pk} {line.strip()}", file=sys.stderr)
         rows = run_sql(f"SELECT {pk}, deleted + 0, updater FROM {name} ORDER BY {pk};")
-        # Service 两个时区各 2 行，HTTP 两个时区各新增 9 行（400 与系统异常的请求都没有写入），显式编号 2 行，都已逻辑删除
-        self.assertEqual(len(rows), 4 + 18 + 2)
-        self.assertEqual([row[1] for row in rows], ["1"] * 24)
+        # Service 两个时区各 2 行，HTTP 四个时区各新增 9 行（400 与系统异常的请求都没有写入）、两个零点拨快的时区各另加
+        # 4 行，显式编号 2 行，都已逻辑删除
+        total = 2 * 2 + 4 * 9 + 2 * 4 + 2
+        self.assertEqual(len(rows), total, rows)
+        self.assertEqual([row[1] for row in rows], ["1"] * total)
         self.assertEqual([row[2] for row in rows if int(row[0]) > 0][:4], ["1"] * 4)
         if is_postgres():
-            self.assertEqual([row[0] for row in rows], [str(405 + i) for i in range(24)])
+            self.assertEqual([row[0] for row in rows], [str(405 + i) for i in range(total)])
         else:
             self.assertEqual([row[0] for row in rows if row[0] in ("900001", "-900001")], ["-900001", "900001"])
         print(f"[evidence] {pk} rows={rows}", file=sys.stderr)

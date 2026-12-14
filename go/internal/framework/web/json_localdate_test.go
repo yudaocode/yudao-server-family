@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -220,6 +221,84 @@ func TestLocalDateWithoutMidnight(t *testing.T) {
 		}
 		if err := DecodeJSON([]byte(`{"birthDate":`+value+`}`), &got); err != nil || got.BirthDate.TimePtr().Format(time.DateOnly) != want {
 			t.Errorf("%s：%v %v，应为 %s", value, got.BirthDate.TimePtr(), err, want)
+		}
+	}
+}
+
+// TestLocalDateMidnightDST 服务时区在零点拨快（America/Havana 2024-03-10、Asia/Beirut 2024-03-31，当地 00:00 直接到
+// 01:00）：该日的字符串、数组、带 T 的字符串与当天的毫秒时间戳都绑定为这一天（java.time atStartOfDay：跳变后的首个时刻
+// 01:00），不落到前一晚（修订前字符串与数组为系统异常，毫秒时间戳写成前一天）；前后两天仍是零点。
+func TestLocalDateMidnightDST(t *testing.T) {
+	saved := TimeZone()
+	t.Cleanup(func() { SetTimeZone(saved) })
+	for zone, day := range map[string]string{"America/Havana": "2024-03-10", "Asia/Beirut": "2024-03-31"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Skip("本机没有时区数据：", err)
+		}
+		SetTimeZone(loc)
+		date, _ := time.Parse(time.DateOnly, day)
+		year, month, dom := date.Date()
+		noon := time.Date(year, month, dom, 12, 0, 0, 0, loc).UnixMilli()
+		for _, value := range []string{`"` + day + `"`, fmt.Sprintf("[%d,%d,%d]", year, month, dom),
+			`" ` + day + `T00:30:00 "`, `"` + day + `T12:00:00Z"`, strconv.FormatInt(noon, 10)} {
+			var got struct {
+				BirthDate *LocalDate `json:"birthDate"`
+			}
+			err := DecodeJSON([]byte(`{"birthDate":`+value+`}`), &got)
+			if err != nil || got.BirthDate == nil {
+				t.Errorf("%s %s：%v", zone, value, err)
+				continue
+			}
+			at := got.BirthDate.TimePtr()
+			if at.Format(time.DateOnly) != day || at.Hour() != 1 || at.Minute() != 0 || at.Location() != loc {
+				t.Errorf("%s %s：%v，应为 %s 01:00", zone, value, at, day)
+			}
+		}
+		for _, other := range []time.Time{date.AddDate(0, 0, -1), date.AddDate(0, 0, 1)} {
+			text := other.Format(time.DateOnly)
+			var got struct {
+				BirthDate *LocalDate `json:"birthDate"`
+			}
+			if err := DecodeJSON([]byte(`{"birthDate":"`+text+`"}`), &got); err != nil ||
+				!got.BirthDate.TimePtr().Equal(time.Date(other.Year(), other.Month(), other.Day(), 0, 0, 0, 0, loc)) {
+				t.Errorf("%s %s：%v %v，应为零点", zone, text, got.BirthDate.TimePtr(), err)
+			}
+		}
+	}
+}
+
+// TestStartOfDay 时区的一天开始时刻：通常是零点；零点落在跳变间隙里取跳变后的首个时刻；整天被跳过时没有这一天。
+func TestStartOfDay(t *testing.T) {
+	load := func(name string) *time.Location {
+		loc, err := time.LoadLocation(name)
+		if err != nil {
+			t.Skip("本机没有时区数据：", err)
+		}
+		return loc
+	}
+	havana, beirut, apia := load("America/Havana"), load("Asia/Beirut"), load("Pacific/Apia")
+	for _, c := range []struct {
+		loc   *time.Location
+		year  int
+		month time.Month
+		day   int
+		want  string
+		ok    bool
+	}{
+		{time.UTC, 2000, 1, 2, "2000-01-02T00:00:00Z", true},
+		{havana, 2024, 3, 9, "2024-03-09T00:00:00-05:00", true},
+		{havana, 2024, 3, 10, "2024-03-10T01:00:00-04:00", true},
+		{havana, 2024, 11, 3, "2024-11-03T00:00:00-04:00", true}, // 01:00 拨回 00:00，零点出现两次，取较早的（同 atStartOfDay）
+		{beirut, 2024, 3, 31, "2024-03-31T01:00:00+03:00", true},
+		{beirut, 2024, 10, 27, "2024-10-27T00:00:00+02:00", true}, // 零点拨回前一晚 23:00，当天零点只出现一次
+		{apia, 2011, 12, 29, "2011-12-29T00:00:00-10:00", true},
+		{apia, 2011, 12, 30, "", false},
+		{apia, 2011, 12, 31, "2011-12-31T00:00:00+14:00", true},
+	} {
+		got, ok := startOfDay(c.year, c.month, c.day, c.loc)
+		if ok != c.ok || (ok && got.Format(time.RFC3339) != c.want) {
+			t.Errorf("%s %d-%d-%d：%s %v，应为 %s %v", c.loc, c.year, c.month, c.day, got.Format(time.RFC3339), ok, c.want, c.ok)
 		}
 	}
 }

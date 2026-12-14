@@ -808,6 +808,22 @@ func TimeZone() *time.Location {
 	return timeZone
 }
 
+// startOfDay 该日期在 loc 里的开始时刻（java.time LocalDate.atStartOfDay(zone)）：通常是零点；零点出现两次时取较早的；
+// 零点落在夏令时跳变的间隙里（America/Havana 2024-03-10、Asia/Beirut 2024-03-31 在零点拨快到 01:00）时取跳变后的首个
+// 时刻——time.Date 对不存在的时刻可能归一化到前一晚，这里按所在时区段的结束时刻改到跳变处。整天被跳过（Pacific/Apia
+// 2011-12-30）时这个时区没有这一天，ok 为 false。年月日须已校验。
+func startOfDay(year int, month time.Month, day int, loc *time.Location) (time.Time, bool) {
+	t := time.Date(year, month, day, 0, 0, 0, 0, loc)
+	target := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	if y, m, d := t.Date(); time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Before(target) {
+		if _, end := t.ZoneBounds(); !end.IsZero() {
+			t = end
+		}
+	}
+	y, m, d := t.Date()
+	return t, y == year && m == month && d == day
+}
+
 var (
 	// patternDateTime Spring 的 `yyyy-MM-dd HH:mm:ss`（严格解析：ASCII 数字、位数固定，不接受秒的小数）
 	patternDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$`)
