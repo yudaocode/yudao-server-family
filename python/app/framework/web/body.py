@@ -20,6 +20,8 @@
 - Map<String, Object> 字段：只接受 JSON 对象，空白字符串与其它值的文案见 convert_map。
 - LocalDate、LocalTime 字段（芋道配置的 jsr310 LocalDateDeserializer、LocalTimeDeserializer，Jackson 2.21.4 实跑见
   convert_local_date、convert_local_time）。
+- BigDecimal 字段（Jackson BigDecimalDeserializer，实跑见 convert_decimal）：在绑定时转成 Decimal，空白与 "null" 为
+  null，之后的 @NotNull 校验看到的是转换后的值。
 """
 
 from __future__ import annotations
@@ -55,6 +57,8 @@ class FieldType(enum.Enum):
     DATE_TIME = "LocalDateTime"
     LOCAL_DATE = "LocalDate"
     LOCAL_TIME = "LocalTime"
+    # BigDecimal（生成代码的 Double、Float 同用）：转换成 Decimal，见 convert_decimal
+    DECIMAL = "BigDecimal"
     STRING_LIST = "List<String>"
     # List<String> 原样保留 null 成员（实体按 JacksonTypeHandler 存成 JSON 数组的字段，null 成员写成 null）
     NULLABLE_STRING_LIST = "List<String>（保留 null 成员）"
@@ -167,6 +171,8 @@ def _decode_items(text: str, fields: Mapping[str, FieldType], zone: tzinfo, pref
             yield name, convert_local_date(value, path)
         elif field_type is FieldType.LOCAL_TIME:
             yield name, convert_local_time(value, path)
+        elif field_type is FieldType.DECIMAL:
+            yield name, convert_decimal(value, raw, path)
         elif field_type is FieldType.STRING_LIST:
             yield name, convert_string_list(value, path)
         elif field_type is FieldType.NULLABLE_STRING_LIST:
@@ -281,6 +287,31 @@ def convert_scalar(field_type: FieldType, value: Any, raw: str, path: str) -> An
             raise type_mismatch(text)
         raise type_mismatch(path)
     raise TypeError(f"不支持的字段类型 {field_type}")
+
+
+_BIG_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def convert_decimal(value: Any, raw: str, path: str) -> Decimal | None:
+    """Jackson BigDecimalDeserializer（corretto 17.0.17 + Jackson 2.21.4 经 MockMvc 实跑，
+    `tests/framework/fixtures/decimal_notnull_java_probe.tsv`）：JSON 数字按原文（`1.50` 保留末尾零）；字符串按
+    String#trim 后为空或为 `null`（区分大小写）得到 null，其余按 `new BigDecimal` 的十进制写法（只认 ASCII 数字，不接受
+    NaN、Infinity、下划线、十六进制与 `1.5d`），失败报「请求参数类型错误:去空白后的原值」；布尔、对象、数组报「请求参数
+    类型错误:字段」。"""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise type_mismatch(path)
+    if isinstance(value, int | Decimal):
+        return Decimal(raw)
+    if isinstance(value, str):
+        text = trim_control(value)
+        if text in ("", "null"):
+            return None
+        if _BIG_DECIMAL.fullmatch(text) is None:
+            raise type_mismatch(text)
+        return Decimal(text)
+    raise type_mismatch(path)
 
 
 def convert_string_list(value: Any, path: str, *, keep_null: bool = False) -> list[Any] | None:

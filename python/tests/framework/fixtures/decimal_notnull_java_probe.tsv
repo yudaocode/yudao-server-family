@@ -1,0 +1,90 @@
+price	absent	{"rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:价格不能为空","data":null}
+price	null	{"price":null,"rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:价格不能为空","data":null}
+price	""	{"price":"","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:价格不能为空","data":null}
+price	" "	{"price":" ","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:价格不能为空","data":null}
+price	"\t"	{"price":"\t","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:价格不能为空","data":null}
+price	" 1.5 "	{"price":" 1.5 ","rate":2.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.5","rate":"2.5","ratio":"3.5"}}
+price	"abc"	{"price":"abc","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:abc","data":null}
+price	"1e1"	{"price":"1e1","rate":2.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"10","rate":"2.5","ratio":"3.5"}}
+price	1.5	{"price":1.5,"rate":2.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.5","rate":"2.5","ratio":"3.5"}}
+price	true	{"price":true,"rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:price","data":null}
+price	[]	{"price":[],"rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:price","data":null}
+price	{}	{"price":{},"rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:price","data":null}
+price	"null"	{"price":"null","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:价格不能为空","data":null}
+price	" null "	{"price":" null ","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:价格不能为空","data":null}
+price	"NULL"	{"price":"NULL","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:NULL","data":null}
+price	"NaN"	{"price":"NaN","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:NaN","data":null}
+price	"Infinity"	{"price":"Infinity","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:Infinity","data":null}
+price	"1.5d"	{"price":"1.5d","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:1.5d","data":null}
+price	"0x1p3"	{"price":"0x1p3","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:0x1p3","data":null}
+price	"+1"	{"price":"+1","rate":2.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1","rate":"2.5","ratio":"3.5"}}
+price	".5"	{"price":".5","rate":2.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"0.5","rate":"2.5","ratio":"3.5"}}
+price	"5."	{"price":"5.","rate":2.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"5","rate":"2.5","ratio":"3.5"}}
+price	"1_000"	{"price":"1_000","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:1_000","data":null}
+price	"１"	{"price":"１","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:１","data":null}
+price	" abc "	{"price":" abc ","rate":2.5,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:abc","data":null}
+price	1.50	{"price":1.50,"rate":2.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"3.5"}}
+price	1E+2	{"price":1E+2,"rate":2.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"100","rate":"2.5","ratio":"3.5"}}
+price	-0	{"price":-0,"rate":2.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"0","rate":"2.5","ratio":"3.5"}}
+price	12345678901234567890.123456789	{"price":12345678901234567890.123456789,"rate":2.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"12345678901234567890.123456789","rate":"2.5","ratio":"3.5"}}
+rate	absent	{"price":"1.50","ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:比率不能为空","data":null}
+rate	null	{"price":"1.50","rate":null,"ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:比率不能为空","data":null}
+rate	""	{"price":"1.50","rate":"","ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:比率不能为空","data":null}
+rate	" "	{"price":"1.50","rate":" ","ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:比率不能为空","data":null}
+rate	"\t"	{"price":"1.50","rate":"\t","ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:比率不能为空","data":null}
+rate	" 1.5 "	{"price":"1.50","rate":" 1.5 ","ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"1.5","ratio":"3.5"}}
+rate	"abc"	{"price":"1.50","rate":"abc","ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:abc","data":null}
+rate	"1e1"	{"price":"1.50","rate":"1e1","ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"10.0","ratio":"3.5"}}
+rate	1.5	{"price":"1.50","rate":1.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"1.5","ratio":"3.5"}}
+rate	true	{"price":"1.50","rate":true,"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:rate","data":null}
+rate	[]	{"price":"1.50","rate":[],"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:rate","data":null}
+rate	{}	{"price":"1.50","rate":{},"ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:rate","data":null}
+rate	"null"	{"price":"1.50","rate":"null","ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:比率不能为空","data":null}
+rate	" null "	{"price":"1.50","rate":" null ","ratio":3.5}	200 {"code":400,"msg":"请求参数不正确:比率不能为空","data":null}
+rate	"NULL"	{"price":"1.50","rate":"NULL","ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:NULL","data":null}
+rate	"NaN"	{"price":"1.50","rate":"NaN","ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"NaN","ratio":"3.5"}}
+rate	"Infinity"	{"price":"1.50","rate":"Infinity","ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"Infinity","ratio":"3.5"}}
+rate	"1.5d"	{"price":"1.50","rate":"1.5d","ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:1.5d","data":null}
+rate	"0x1p3"	{"price":"1.50","rate":"0x1p3","ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:0x1p3","data":null}
+rate	"+1"	{"price":"1.50","rate":"+1","ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"1.0","ratio":"3.5"}}
+rate	".5"	{"price":"1.50","rate":".5","ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"0.5","ratio":"3.5"}}
+rate	"5."	{"price":"1.50","rate":"5.","ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"5.0","ratio":"3.5"}}
+rate	"1_000"	{"price":"1.50","rate":"1_000","ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:1_000","data":null}
+rate	"１"	{"price":"1.50","rate":"１","ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:１","data":null}
+rate	" abc "	{"price":"1.50","rate":" abc ","ratio":3.5}	200 {"code":400,"msg":"请求参数类型错误:abc","data":null}
+rate	1.50	{"price":"1.50","rate":1.50,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"1.5","ratio":"3.5"}}
+rate	1E+2	{"price":"1.50","rate":1E+2,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"100.0","ratio":"3.5"}}
+rate	-0	{"price":"1.50","rate":-0,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"0.0","ratio":"3.5"}}
+rate	12345678901234567890.123456789	{"price":"1.50","rate":12345678901234567890.123456789,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"1.2345678901234567E19","ratio":"3.5"}}
+ratio	absent	{"price":"1.50","rate":2.5}	200 {"code":400,"msg":"请求参数不正确:系数不能为空","data":null}
+ratio	null	{"price":"1.50","rate":2.5,"ratio":null}	200 {"code":400,"msg":"请求参数不正确:系数不能为空","data":null}
+ratio	""	{"price":"1.50","rate":2.5,"ratio":""}	200 {"code":400,"msg":"请求参数不正确:系数不能为空","data":null}
+ratio	" "	{"price":"1.50","rate":2.5,"ratio":" "}	200 {"code":400,"msg":"请求参数不正确:系数不能为空","data":null}
+ratio	"\t"	{"price":"1.50","rate":2.5,"ratio":"\t"}	200 {"code":400,"msg":"请求参数不正确:系数不能为空","data":null}
+ratio	" 1.5 "	{"price":"1.50","rate":2.5,"ratio":" 1.5 "}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"1.5"}}
+ratio	"abc"	{"price":"1.50","rate":2.5,"ratio":"abc"}	200 {"code":400,"msg":"请求参数类型错误:abc","data":null}
+ratio	"1e1"	{"price":"1.50","rate":2.5,"ratio":"1e1"}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"10.0"}}
+ratio	1.5	{"price":"1.50","rate":2.5,"ratio":1.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"1.5"}}
+ratio	true	{"price":"1.50","rate":2.5,"ratio":true}	200 {"code":400,"msg":"请求参数类型错误:ratio","data":null}
+ratio	[]	{"price":"1.50","rate":2.5,"ratio":[]}	200 {"code":400,"msg":"请求参数类型错误:ratio","data":null}
+ratio	{}	{"price":"1.50","rate":2.5,"ratio":{}}	200 {"code":400,"msg":"请求参数类型错误:ratio","data":null}
+ratio	"null"	{"price":"1.50","rate":2.5,"ratio":"null"}	200 {"code":400,"msg":"请求参数不正确:系数不能为空","data":null}
+ratio	" null "	{"price":"1.50","rate":2.5,"ratio":" null "}	200 {"code":400,"msg":"请求参数不正确:系数不能为空","data":null}
+ratio	"NULL"	{"price":"1.50","rate":2.5,"ratio":"NULL"}	200 {"code":400,"msg":"请求参数类型错误:NULL","data":null}
+ratio	"NaN"	{"price":"1.50","rate":2.5,"ratio":"NaN"}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"NaN"}}
+ratio	"Infinity"	{"price":"1.50","rate":2.5,"ratio":"Infinity"}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"Infinity"}}
+ratio	"1.5d"	{"price":"1.50","rate":2.5,"ratio":"1.5d"}	200 {"code":400,"msg":"请求参数类型错误:1.5d","data":null}
+ratio	"0x1p3"	{"price":"1.50","rate":2.5,"ratio":"0x1p3"}	200 {"code":400,"msg":"请求参数类型错误:0x1p3","data":null}
+ratio	"+1"	{"price":"1.50","rate":2.5,"ratio":"+1"}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"1.0"}}
+ratio	".5"	{"price":"1.50","rate":2.5,"ratio":".5"}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"0.5"}}
+ratio	"5."	{"price":"1.50","rate":2.5,"ratio":"5."}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"5.0"}}
+ratio	"1_000"	{"price":"1.50","rate":2.5,"ratio":"1_000"}	200 {"code":400,"msg":"请求参数类型错误:1_000","data":null}
+ratio	"１"	{"price":"1.50","rate":2.5,"ratio":"１"}	200 {"code":400,"msg":"请求参数类型错误:１","data":null}
+ratio	" abc "	{"price":"1.50","rate":2.5,"ratio":" abc "}	200 {"code":400,"msg":"请求参数类型错误:abc","data":null}
+ratio	1.50	{"price":"1.50","rate":2.5,"ratio":1.50}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"1.5"}}
+ratio	1E+2	{"price":"1.50","rate":2.5,"ratio":1E+2}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"100.0"}}
+ratio	-0	{"price":"1.50","rate":2.5,"ratio":-0}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"0.0"}}
+ratio	12345678901234567890.123456789	{"price":"1.50","rate":2.5,"ratio":12345678901234567890.123456789}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"1.2345679E19"}}
+all	blank	{"price":"","rate":"","ratio":""}	200 {"code":400,"msg":"请求参数不正确:价格不能为空","data":null}
+all	absent	{}	200 {"code":400,"msg":"请求参数不正确:系数不能为空","data":null}
+all	ok	{"price":"1.50","rate":2.5,"ratio":3.5}	200 {"code":0,"msg":"","data":{"price":"1.50","rate":"2.5","ratio":"3.5"}}

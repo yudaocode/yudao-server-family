@@ -161,8 +161,9 @@ _SCALARS = {
     "time": ("datetime | None", "DateTime", "datetime | None", "LocalDateTime()"),
     "date": ("date | None", "LocalDate", "date | None", "Date"),
     "clock": ("time | None", "LocalTime", "time | None", "Time"),
-    "decimal": ("str | None", "", "Decimal | None", "Numeric()"),
-    "double": ("str | None", "", "float | None", "Numeric()"),
+    # BigDecimal、Double、Float 的请求在绑定时转成 Decimal（空白为 null，@NotNull 看转换后的值，同 Jackson）
+    "decimal": ("Decimal | None", "JavaDecimal", "Decimal | None", "Numeric()"),
+    "double": ("Decimal | None", "JavaDecimal", "float | None", "Numeric()"),
     "string": ("str | None", "", "str | None", "Text"),
 }
 # 区间（BETWEEN）查询：kind → (查询的类型, QueryBinder 方法)
@@ -225,8 +226,6 @@ def new_py_column(c: GenColumn, attr: str) -> PyColumn:
         base, marker, column.resp_type, column.model_type = _SCALARS[kind]
         if marker:
             meta.append(marker)
-        if kind in ("decimal", "double"):
-            column.to_model = f"decimal_of(req.{attr})"
     # SaveReqVO：非空且非主键时，字符串与集合 @NotEmpty，其余 @NotNull
     if not c.nullable and not c.primary_key:
         rule = "NotEmpty" if c.java_type == "String" or c.is_collection else "NotNull"
@@ -356,10 +355,6 @@ class PyContext:
     def has_collection(self) -> bool:
         return any(c.is_collection for c in self.model_columns)
 
-    @property
-    def has_decimal(self) -> bool:
-        return self.uses(self.save_columns, "decimal_of(", "to_model")
-
     # ---------- 各文件的导入 ----------
 
     @property
@@ -374,9 +369,6 @@ class PyContext:
             first["app.framework.db"] = db
         if self.has_collection:
             stdlib |= {"json": set(), "typing": {"Any"}}
-        if self.has_decimal:
-            stdlib |= {"re": set(), "decimal": {"Decimal"}}
-            first["app.framework.exception"] = {"type_mismatch"}
         sqlalchemy = {"BigInteger", "Column", "MetaData", "Table"}
         sqlalchemy |= types & {"Date", "Integer", "Numeric", "String", "Text", "Time"}
         return import_section(stdlib, {"sqlalchemy": sqlalchemy}, first)
@@ -391,14 +383,22 @@ class PyContext:
         temporal = {name for name in ("date", "datetime", "time") if any(re.search(rf"\b{name}\b", t) for t in texts)}
         if temporal:
             stdlib["datetime"] = temporal
-        if any("Decimal" in text for text in resp + query):
+        if any("Decimal" in text for text in texts):
             stdlib["decimal"] = {"Decimal"}
         third: dict[str, set[str]] = {"sqlalchemy": {"RowMapping"}}
         if self.pk_alias is not None or any("Field(" in text for text in save + resp):
             third["pydantic"] = {"Field"}
         markers = {"Int64"} | {
             name
-            for name in ("DateTime", "Int32", "Int64List", "LocalDate", "LocalTime", "NullableStringList")
+            for name in (
+                "DateTime",
+                "Int32",
+                "Int64List",
+                "JavaDecimal",
+                "LocalDate",
+                "LocalTime",
+                "NullableStringList",
+            )
             if any(name in text for text in save)
         }
         first: dict[str, set[str]] = {
@@ -467,11 +467,8 @@ class PyContext:
             self.package + ".error_code": {self.error_not_exists},
             self.package + ".schemas": {self.klass + "PageReqVO", self.klass + "SaveReqVO"},
         }
-        models = {
-            name for name in ("encode_list", "decimal_of") if self.uses(self.save_columns, name + "(", "to_model")
-        }
-        if models:
-            first[self.package + ".models"] = models
+        if self.uses(self.save_columns, "encode_list(", "to_model"):
+            first[self.package + ".models"] = {"encode_list"}
         stdlib: dict[str, set[str]] = {"collections.abc": {"Sequence"}, "typing": {"Any"}}
         third: dict[str, set[str]] = {"sqlalchemy": {"RowMapping"}, "sqlalchemy.ext.asyncio": {"AsyncSession"}}
         return import_section(stdlib, third, first)

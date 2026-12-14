@@ -345,3 +345,54 @@ async def test_generated_tenant_table_over_http(env: Env, generated_root: Path) 
         assert data is None
     finally:
         await _drop_table(env, table_name)
+
+
+async def test_generated_required_decimal_fields_over_http(env: Env, generated_root: Path) -> None:
+    """必填（NOT NULL）的 BigDecimal、Double、Float：请求体里缺省、null、空白与 "null" 在绑定时成为 null，按 @NotNull 报
+    「请求参数不正确:xx不能为空」，不写库（同 Java 9be291b8 生成的 saveReqVO 经 MockMvc 实跑，
+    tests/framework/fixtures/decimal_notnull_java_probe.tsv）；修订前空白通过校验、到 service 才成为 None 被丢掉，新增
+    按库的 NOT NULL 失败。非法写法与布尔按「请求参数类型错误」，正常值写库。"""
+    table_name = "pyrun_req_" + secrets.token_hex(4)
+    business = "req" + secrets.token_hex(3)
+    double, single = ("double precision", "real") if env.db.kind == POSTGRESQL else ("double", "float")
+    await _create_table(
+        env,
+        table_name,
+        "id",
+        [
+            ("price", "decimal(10, 2) NOT NULL", "numeric(10, 2) NOT NULL", "价格"),
+            ("rate", f"{double} NOT NULL", f"{double} NOT NULL", "比率"),
+            ("ratio", f"{single} NOT NULL", f"{single} NOT NULL", "系数"),
+        ],
+    )
+    try:
+        _, files = await _generate(env, generated_root, table_name, business, {})
+        schemas = files[f"python/app/{MODULE}/{business}/schemas.py"]
+        assert 'price: Annotated[Decimal | None, JavaDecimal, NotNull("价格不能为空")] = None' in schemas
+        base = f"/{MODULE}/{business}"
+        admin = await super_admin(env)
+        valid = {"price": '"1.50"', "rate": "2.5", "ratio": "3.5"}
+
+        def body(**changes: str | None) -> str:
+            members = {**valid, **changes}
+            return "{" + ",".join(f'"{k}":{v}' for k, v in members.items() if v is not None) + "}"
+
+        not_null = {"price": "价格不能为空", "rate": "比率不能为空", "ratio": "系数不能为空"}
+        for field, message in not_null.items():
+            for value in (None, "null", '""', '" "', '"\\t"', '"null"', '" null "'):
+                _, result = await _call(admin, "POST", base + "/create", body(**{field: value}))
+                assert (result["code"], result["msg"]) == (400, "请求参数不正确:" + message), (field, value)
+        for value, message in (('"abc"', "abc"), ('" abc "', "abc"), ('"NULL"', "NULL"), ("true", "price")):
+            _, result = await _call(admin, "POST", base + "/create", body(price=value))
+            assert (result["code"], result["msg"]) == (400, "请求参数类型错误:" + message), value
+        assert await env.sql(f"SELECT COUNT(*) FROM {table_name}") == [(0,)]
+
+        _, row_id = await _ok(admin, "POST", base + "/create", body(price='" 1.50 "', rate='"1e1"', ratio="2.5"))
+        rows = await env.sql(f"SELECT price, rate, ratio FROM {table_name} WHERE id = :id", id=row_id)
+        assert [(Decimal(str(a)), float(b), float(c)) for a, b, c in rows] == [(Decimal("1.50"), 10.0, 2.5)]
+        _, result = await _call(admin, "PUT", base + "/update", body(id=str(row_id), price='""'))
+        assert (result["code"], result["msg"]) == (400, "请求参数不正确:价格不能为空")
+        await _ok(admin, "PUT", base + "/update", body(id=str(row_id), price="12.30"))
+        assert await env.sql(f"SELECT price FROM {table_name} WHERE id = :id", id=row_id) == [(Decimal("12.30"),)]
+    finally:
+        await _drop_table(env, table_name)

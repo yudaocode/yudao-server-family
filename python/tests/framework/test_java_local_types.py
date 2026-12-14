@@ -4,8 +4,12 @@
 
 from __future__ import annotations
 
+import json
+import struct
 from datetime import date, datetime, time
 from decimal import Decimal
+from pathlib import Path
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -15,10 +19,12 @@ from app.framework.exception import ServiceException
 from app.framework.web.body import FieldType, decode_object
 from app.framework.web.encoding import dumps
 from app.framework.web.params import QueryBinder
-from app.framework.web.request import Params
+from app.framework.web.request import JavaDecimal, Params, ReqModel, field_types
 from app.framework.web.result import RespModel
+from app.framework.web.validation import NotNull, validate
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+FIXTURES = Path(__file__).parent / "fixtures"
 FIELDS = {"day": FieldType.LOCAL_DATE, "clock": FieldType.LOCAL_TIME}
 
 
@@ -163,3 +169,61 @@ def test_registered_route_metadata() -> None:
         register_routes({key: Route("管理后台 - 样例", "别的")})
     with pytest.raises(ValueError):
         register_routes({"GET /admin-api/infra/config/page": route})
+
+
+class DecimalSaveReq(ReqModel):
+    """生成的 saveReqVO 里必填的 BigDecimal、Double、Float（同 fixtures/DecimalNotNullProbe.java 的 SaveReqVO）。"""
+
+    price: Annotated[Decimal | None, JavaDecimal, NotNull("价格不能为空")] = None
+    rate: Annotated[Decimal | None, JavaDecimal, NotNull("比率不能为空")] = None
+    ratio: Annotated[Decimal | None, JavaDecimal, NotNull("系数不能为空")] = None
+
+
+def _single(value: float) -> float:
+    """舍入到单精度（Java Float）。"""
+    result: float = struct.unpack("f", struct.pack("f", value))[0]
+    return result
+
+
+def _bind_decimal(body: str) -> tuple[int, str, DecimalSaveReq | None]:
+    """decode → model_validate → validate，同 bind_json。"""
+    try:
+        values = decode_object(body.encode("utf-8"), field_types(DecimalSaveReq), SHANGHAI)
+        instance = DecimalSaveReq.model_validate(values)
+        validate(instance)
+    except ServiceException as error:
+        return error.code, error.msg, None
+    return 0, "", instance
+
+
+def test_decimal_not_null_matches_java_mvc() -> None:
+    """必填 BigDecimal、Double、Float 经 @Valid @RequestBody：空白、"null"、缺省与 null 都在绑定时成为 null，按 @NotNull
+    报「请求参数不正确:xx不能为空」，不进 service。期望值是 corretto 17.0.17 + Spring 6.2.19 MockMvc + 芋道
+    GlobalExceptionHandler 的实跑（fixtures/decimal_notnull_java_probe.tsv，DecimalNotNullProbe.java）。
+
+    Double、Float 的 "NaN"、"Infinity" 只核对 Python 的结果（Java 读成非数值，Python 按 BigDecimal 写法报类型错误，库里
+    decimal 列也存不下，已登记差异）；多个字段同时为空的行不比较（Java 报哪一个随校验器的集合顺序变化，Python 按声明
+    顺序报第一个）。成功时数值按 Java 类型比较：Float 先舍入到单精度（Python 写库仍是请求原文的 Decimal）。"""
+    rows = (FIXTURES / "decimal_notnull_java_probe.tsv").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 90
+    compared = 0
+    for row in rows:
+        field, value, body, result = row.split("\t")
+        if field == "all" and value != "ok":
+            continue
+        if field in ("rate", "ratio") and value in ('"NaN"', '"Infinity"'):
+            assert _bind_decimal(body)[:2] == (400, f"请求参数类型错误:{value.strip(chr(34))}")
+            continue
+        status, _, payload = result.partition(" ")
+        assert status == "200"
+        want = json.loads(payload)
+        code, msg, instance = _bind_decimal(body)
+        assert (code, msg) == (want["code"], want["msg"]), row
+        if code == 0:
+            assert instance is not None
+            data = want["data"]
+            assert instance.price == Decimal(data["price"]), row
+            assert float(instance.rate or 0) == float(data["rate"]), row
+            assert _single(float(instance.ratio or 0)) == _single(float(data["ratio"])), row
+        compared += 1
+    assert compared == 84  # 90 行减去多个字段同时为空的 2 行与非数值的 4 行

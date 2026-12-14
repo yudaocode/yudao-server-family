@@ -30,23 +30,3 @@ def decode_list(text: str | None) -> list[Any] | None:
     """读出多选字段的 JSON 数组文本。"""
     return None if text is None or text == "" else list(json.loads(text))
 <% endif %>
-<% if py.has_decimal %>
-
-
-_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
-# String#trim 去掉的字符：不大于 U+0020
-_TRIM = "".join(chr(code) for code in range(0x21))
-
-
-def decimal_of(value: str | None) -> Decimal | None:
-    """BigDecimal 等字段（Jackson 读 JSON 字符串时先 trim）：去掉首尾不大于空格的字符后为空得到 null；不是十进制数字
-    写法时按请求参数类型错误（不接受 NaN、Infinity、下划线与全角数字）。"""
-    if value is None:
-        return None
-    text = value.strip(_TRIM)
-    if text == "":
-        return None
-    if _DECIMAL.fullmatch(text) is None:
-        raise type_mismatch(text)
-    return Decimal(text)
-<% endif %>

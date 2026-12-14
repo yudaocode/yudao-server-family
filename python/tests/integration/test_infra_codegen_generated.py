@@ -25,6 +25,8 @@ from app.framework.db import POSTGRESQL
 from app.framework.exception import ServiceException
 from app.framework.page import PageParam
 from app.framework.tenant import TenantScope
+from app.framework.web.body import decode_object
+from app.framework.web.request import field_types
 from app.infra.codegen.service import CodegenService
 from app.infra.db.service import DataSourceConfigService
 
@@ -245,8 +247,9 @@ async def _run(env: Env, generated_root: Path, table_name: str, business: str) -
     with pytest.raises(ServiceException) as caught:
         await service.update_item(scope, 8, save.model_validate({"id": row_id + 1000, "name": "x"}))
     assert caught.value.msg == "生成物验收不存在"
+    # 非法的 BigDecimal 在请求体绑定时报错（JavaDecimal），不进 service
     with pytest.raises(ServiceException) as caught:
-        await service.update_item(scope, 8, save.model_validate({"id": row_id, "name": "x", "score": "abc"}))
+        decode_object(f'{{"id":{row_id},"name":"x","score":"abc"}}'.encode(), field_types(save), SHANGHAI)
     assert caught.value.msg == "请求参数类型错误:abc"
     await service.delete_item_list(scope, 9, [row_id])
     assert await env.sql(f"SELECT deleted + 0, updater FROM {table_name} WHERE id = :id", id=row_id) == [(1, "9")]

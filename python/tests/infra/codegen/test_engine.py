@@ -196,6 +196,10 @@ def test_python_business_key_and_types() -> None:
     assert "tags: Annotated[list[str | None] | None, NullableStringList] = None" in schemas
     assert 'secret_: Annotated[str | None, Field(alias="_secret")] = None' in schemas
     assert "amount: Decimal | None" in schemas and "ratio: float | None" in schemas
+    # 请求在绑定时转成 Decimal（同 Jackson，空白为 null 后再校验 @NotNull），不再到 service 里转换
+    assert "amount: Annotated[Decimal | None, JavaDecimal] = None" in schemas
+    assert "weight: Annotated[Decimal | None, JavaDecimal] = None" in schemas
+    assert not any("decimal_of" in code for code in files.values())
     router = files[root + "router.py"]
     assert 'birthday=binder.date_range("birthday")' in router
     assert 'checked_at=binder.local_date_time("checkedAt")' in router
