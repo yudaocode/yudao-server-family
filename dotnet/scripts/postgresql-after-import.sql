@@ -11,10 +11,14 @@
 -- 迁移任务及任何会建租户、签发令牌、调用这两条序列或写带 tenant_id 表的程序都已停止、数据库连接已关闭，执行期间没有并发写入与取号
 -- （序列定制为 CACHE 大于 1 时，旧会话手里预取的编号在 setval 之后仍会发出；根 SQL 的序列是默认的 CACHE 1）。
 -- 脚本先读各表最大编号、再单独 setval，两步之间不加锁、不是原子的比较并更新，setval 立即生效且不随事务回滚；执行期间若有其它会话取号或写入，序列可能落后于新写入的编号或被推回。
--- 用部署的业务 schema 作为 current_schema（search_path 指向导入的 schema），以能读取 system_tenant、两张令牌表及全部带 tenant_id
--- 的业务表、能对两条序列执行 setval 的部署账号执行；读不到的表会让脚本报错退出（ON_ERROR_STOP），不会跳过。
--- 只扫描当前 schema 的普通表（BASE TABLE，不含视图）里整数类型（bigint、integer、smallint）的 tenant_id 列；自定义表的同名列若不是租户
--- 编号或不是整数，不参与比较。末尾的核对只列租户与角色两张表，部署到含自定义表的 schema 时按需另行核对。
+-- 用部署的业务 schema 作为 current_schema（search_path 指向导入的 schema）执行。执行账号是部署（运维）角色，要有：system_tenant、两张
+-- 令牌表与当前 schema 里全部带整数 tenant_id 的表的 SELECT，system_tenant_seq 与 system_oauth2_access_token_seq 的 SELECT（读 last_value、
+-- is_called）与 UPDATE（setval）。服务运行用的业务账号只需要表的读写与序列的 USAGE（取号），不需要也不应为本脚本另授这些权限。
+-- 候选表从 pg_catalog 枚举（pg_class、pg_attribute 对所有角色可见，不按表权限裁剪；information_schema 会隐去当前角色没有任何权限的表），
+-- 所以执行账号对其中某张表没有 SELECT 时，读取它的最大编号报 permission denied，脚本随 ON_ERROR_STOP 退出、序列不改，不会静默跳过。
+-- 扫描范围：current_schema() 里的普通表与分区表（relkind r、p，不含视图、物化视图、外部表），列名恰为 tenant_id、类型为 bigint、integer、
+-- smallint 且未删除的列；其它 schema（包括 search_path 里的其它 schema）不扫描，同名列不是整数的表不参与比较（自定义表的同名列若不是租户编号，
+-- 只要是整数仍会参与，按需排除）。末尾的核对行只列租户与角色两张表，自定义表是否被推过要另行查询。
 -- 执行：psql -X -At -v ON_ERROR_STOP=1 -d <库名> -f dotnet/scripts/postgresql-after-import.sql（scripts/testdb.sh 导入后执行同一文件）。
 DO $$
 DECLARE
@@ -23,10 +27,12 @@ DECLARE
   used bigint;
 BEGIN
   SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
-  FOR t IN SELECT DISTINCT CAST(c.table_name AS text) FROM information_schema.columns c
-           JOIN information_schema.tables tb ON tb.table_schema = c.table_schema AND tb.table_name = c.table_name
-           WHERE c.table_schema = current_schema() AND c.column_name = 'tenant_id' AND tb.table_type = 'BASE TABLE'
-             AND c.data_type IN ('bigint', 'integer', 'smallint') LOOP
+  FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
+           JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND a.attname = 'tenant_id' AND a.attnum > 0
+             AND NOT a.attisdropped AND a.atttypid IN ('bigint'::regtype, 'integer'::regtype, 'smallint'::regtype)
+           ORDER BY c.relname LOOP
     EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
     used := GREATEST(used, m);
   END LOOP;

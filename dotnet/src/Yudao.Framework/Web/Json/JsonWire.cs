@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Yudao.Framework.Common;
 using Yudao.Framework.Time;
 
@@ -79,15 +80,10 @@ public sealed class JavaDateTimeConverter(AppClock clock) : JsonConverter<DateTi
 /// <summary>
 /// LocalDate（<c>DateOnly</c>）对应 yudao 注册的 jsr310 <c>LocalDateSerializer</c> / <c>LocalDateDeserializer</c>：输出整数数组
 /// <c>[年,月,日]</c>，与时区无关。读取接受同样的数组、<c>yyyy-MM-dd</c>（按 Java String#trim）、第 11 位为 <c>T</c> 的 ISO 本地日期时间
-/// 取日期部分（以 <c>Z</c> 结尾时按 UTC 时刻取日期）、整数按纪元日；其它输入抛 <see cref="JsonException"/>。
+/// 取日期部分（以 <c>Z</c> 结尾时去掉 <c>Z</c> 再解析）、整数按纪元日；其它输入抛 <see cref="JsonException"/>。
 /// </summary>
-public sealed class JavaLocalDateConverter : JsonConverter<DateOnly>
+public sealed partial class JavaLocalDateConverter : JsonConverter<DateOnly>
 {
-    private static readonly string[] LocalDateTimeFormats =
-    [
-        "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF",
-    ];
-
     private static readonly int UnixEpochDay = new DateOnly(1970, 1, 1).DayNumber;
 
     public override DateOnly Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
@@ -148,22 +144,18 @@ public sealed class JavaLocalDateConverter : JsonConverter<DateOnly>
     }
 
     /// <summary>
-    /// 已按 Java String#trim 去空白的非空文本（LocalDateDeserializer#_fromString）：第 11 位为 <c>T</c> 时以 <c>Z</c> 结尾按 UTC 时刻取日期、
-    /// 否则按 ISO 本地日期时间取日期部分；其余按 <c>yyyy-MM-dd</c>。
+    /// 已按 Java String#trim 去空白的非空文本（Jackson 2.21.4 LocalDateDeserializer#_fromString）：第 11 位为 <c>T</c> 时去掉末尾的一个
+    /// <c>Z</c>，按 JDK 17 <c>ISO_LOCAL_DATE_TIME</c> 解析后取日期部分（<see cref="TryParseIsoLocalDateTime"/>）；其余按 <c>yyyy-MM-dd</c>。
+    /// 与 Java 实跑探针（nodejs <c>local-date-java-probe.tsv</c>）逐条对照见单测 <c>JavaLocalDateConverterTests</c>。
     /// </summary>
     internal static bool TryParseText(string text, out DateOnly date)
     {
         if (text.Length > 10 && text[10] == 'T')
         {
-            if (text.EndsWith('Z')
-                && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant))
+            var local = text.EndsWith('Z') ? text[..^1] : text;
+            if (TryParseIsoLocalDateTime(local, out var value))
             {
-                date = DateOnly.FromDateTime(instant.UtcDateTime);
-                return true;
-            }
-            if (DateTime.TryParseExact(text, LocalDateTimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
-            {
-                date = DateOnly.FromDateTime(local);
+                date = DateOnly.FromDateTime(value);
                 return true;
             }
             date = default;
@@ -171,6 +163,35 @@ public sealed class JavaLocalDateConverter : JsonConverter<DateOnly>
         }
         return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
     }
+
+    /// <summary>
+    /// JDK 17 <c>DateTimeFormatter.ISO_LOCAL_DATE_TIME</c>（STRICT）：<c>yyyy-MM-dd'T'HH:mm</c>，可接 <c>:ss</c>，秒之后可接小数点与 0～9 位
+    /// 小数（小数点后可以没有数字，第 10 位起整体失败）；时 0～23、分秒 0～59，日期须有效。.NET 的时间只到 100 纳秒，第 8、9 位小数截掉；
+    /// 年份只认 4 位的 0001～9999（Java 还接受 0000 与带符号的更宽年份，见 dotnet/AGENTS.md 第 13 节「代码生成」）。
+    /// </summary>
+    internal static bool TryParseIsoLocalDateTime(string text, out DateTime value)
+    {
+        value = default;
+        var match = IsoLocalDateTime().Match(text);
+        if (!match.Success)
+        {
+            return false;
+        }
+        int Part(int group) => int.Parse(match.Groups[group].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture);
+        var (year, month, day, hour, minute) = (Part(1), Part(2), Part(3), Part(4), Part(5));
+        var second = match.Groups[6].Success ? Part(6) : 0;
+        if (year < 1 || month is < 1 or > 12 || day < 1 || day > DateTime.DaysInMonth(year, month) || hour > 23 || minute > 59 || second > 59)
+        {
+            return false;
+        }
+        var fraction = match.Groups[7].Value;
+        var ticks = fraction.Length == 0 ? 0 : long.Parse(fraction.PadRight(7, '0').AsSpan(0, 7), NumberStyles.None, CultureInfo.InvariantCulture);
+        value = new DateTime(year, month, day, hour, minute, second, DateTimeKind.Unspecified).AddTicks(ticks);
+        return true;
+    }
+
+    [GeneratedRegex(@"\A([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{0,9}))?)?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex IsoLocalDateTime();
 
     /// <summary>纪元日（LocalDate.ofEpochDay）落在 .NET 日期范围内时换算。</summary>
     internal static bool TryFromEpochDay(long epochDay, out DateOnly date)

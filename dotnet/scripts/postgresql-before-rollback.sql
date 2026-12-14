@@ -4,7 +4,10 @@
 -- 刷新令牌主键冲突（23505，登录整笔回滚）。访问令牌序列两代都用，不用改。
 -- 做法：把 system_oauth2_refresh_token_seq 推到刷新令牌表已用的最大编号，只前移、可重复执行；从未写过刷新令牌的库不变。
 -- 执行前提：本版本与其它会签发或刷新令牌的进程（含 Java 与其它语言实现）全部停止、连接已关闭，执行期间没有并发取号与写入；脚本先读最大编号
--- 再单独 setval，不是原子操作，setval 立即生效且不随事务回滚。以部署的业务 schema 为 current_schema、用能读取刷新令牌表并对该序列 setval 的账号执行。
+-- 再单独 setval，不是原子操作，setval 立即生效且不随事务回滚。以部署的业务 schema 为 current_schema，用部署（运维）角色执行，它需要：
+-- system_oauth2_refresh_token 的 SELECT（读最大编号），system_oauth2_refresh_token_seq 的 SELECT（脚本直接查询序列关系读 last_value、is_called，
+-- 只有 UPDATE 时这一步报 permission denied 并整体退出）与 UPDATE（setval）。服务运行用的业务账号取号只需要序列的 USAGE（nextval），
+-- 它读不了序列关系、也不能 setval，不要为本脚本给业务账号加这些权限。
 -- 执行：psql -X -At -v ON_ERROR_STOP=1 -d <库名> -f dotnet/scripts/postgresql-before-rollback.sql，随后再启动旧版本。
 DO $$
 DECLARE
