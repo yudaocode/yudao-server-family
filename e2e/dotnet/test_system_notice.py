@@ -11,7 +11,7 @@ test_infra_websocket.py、test_infra_sse.py。
 
 import unittest
 
-from e2e_support import create_tenant, root_admin, run_sql
+from e2e_support import create_tenant, is_postgres, root_admin, run_sql
 from test_system_admin import FORBIDDEN, SYSTEM_ERROR, api, error, granted_user, invalid, login_token, ok, tag
 
 NOTICE_NOT_FOUND = error(1_002_008_001, "当前通知公告不存在")
@@ -99,6 +99,12 @@ class NoticeTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/create", {"title": "t", "type": 1}), SYSTEM_ERROR)
 
         explicit = int(run_sql("SELECT COALESCE(MAX(id), 0) FROM system_notice;")[-1][0]) + 1000 + int(tag(), 16) % 1000
+        if is_postgres():  # PostgreSQL 上 @KeySequence 取序列值覆盖请求里的编号，同一编号再建照常成功
+            for _ in range(2):
+                created = self.call("POST", "/create", {"id": explicit, "title": "t", "type": 1, "content": "c"})
+                self.assertEqual(created["code"], 0, created)
+                self.assertNotEqual(created["data"], explicit)
+            return
         self.assertEqual(self.call("POST", "/create", {"id": explicit, "title": "t", "type": 1, "content": "c"}),
                          ok(explicit))
         self.assertEqual(self.call("POST", "/create", {"id": explicit, "title": "t", "type": 1, "content": "c"}),

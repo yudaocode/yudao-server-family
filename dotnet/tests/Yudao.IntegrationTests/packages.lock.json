@@ -633,6 +633,7 @@
         "dependencies": {
           "BCrypt.Net-Next": "[4.2.1, )",
           "MySqlConnector": "[2.6.2, )",
+          "Npgsql": "[10.0.4, )",
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.NativeAssets.Linux.NoDependencies": "[4.159.0, )",
           "SqlSugarCoreNoDrive": "[5.1.4.222, )",

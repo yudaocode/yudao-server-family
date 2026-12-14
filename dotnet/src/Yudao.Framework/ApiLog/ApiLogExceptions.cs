@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using MySqlConnector;
+using Npgsql;
 
 namespace Yudao.Framework.ApiLog;
 
@@ -42,12 +43,14 @@ internal static class ApiLogExceptions
 
     /// <summary>
     /// 安全摘要：异常类型简称；数据库驱动异常另带错误号、错误名与 SQLSTATE（都是驱动的固定代码，不含数据），
-    /// 如 <c>MySqlException: MySQL 1406 DataTooLong SQLSTATE 22001</c>。
+    /// 如 <c>MySqlException: MySQL 1406 DataTooLong SQLSTATE 22001</c>、<c>PostgresException: PostgreSQL SQLSTATE 22001</c>
+    /// （PostgreSQL 的消息、详情与约束名可能带出数据，只取 SQLSTATE）。
     /// </summary>
     public static string Summary(Exception exception) => exception switch
     {
         MySqlException mysql => string.Create(CultureInfo.InvariantCulture,
             $"{nameof(MySqlException)}: MySQL {mysql.Number} {mysql.ErrorCode} SQLSTATE {mysql.SqlState ?? ""}"),
+        PostgresException postgres => $"{nameof(PostgresException)}: PostgreSQL SQLSTATE {postgres.SqlState}",
         _ => exception.GetType().Name,
     };
 

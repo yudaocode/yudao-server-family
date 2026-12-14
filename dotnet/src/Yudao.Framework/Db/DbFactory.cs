@@ -1,21 +1,39 @@
 using System.Data;
+using System.Data.Common;
 using System.Text;
 using MySqlConnector;
+using Npgsql;
 using SqlSugar;
 
 namespace Yudao.Framework.Db;
 
 /// <summary>
-/// 数据库句柄工厂：每次调用新建一个 SqlSugarClient（底层连接由 MySqlConnector 连接池复用）。
+/// 数据库句柄工厂：每次调用新建一个 SqlSugarClient（底层连接由 MySqlConnector 或 Npgsql 的连接池复用）。
 /// SqlSugar 只当查询构造用：不用 CodeFirst、全局过滤器与 AOP 改写；实体属性按 snake_case 映射列名。
+/// 方言由主库地址决定（<see cref="FromUrl"/>），业务代码不写方言分支，差异收在 Framework/Db 与 Framework/Tenant 的统一入口。
 /// </summary>
 public sealed class DbFactory
 {
     private readonly string _connectionString;
 
-    public DbFactory(string connectionString)
+    public DbFactory(string connectionString, DbDialect dialect = DbDialect.MySql)
     {
         _connectionString = connectionString;
+        Dialect = dialect;
+    }
+
+    /// <summary>主库方言。</summary>
+    public DbDialect Dialect { get; }
+
+    /// <summary>
+    /// 按 <c>YUDAO_DATABASE_URL</c> 建工厂：<c>mysql://</c> 用 MySqlConnector，<c>postgres://</c> 或 <c>postgresql://</c> 用 Npgsql。
+    /// </summary>
+    public static DbFactory FromUrl(string url, int maxPoolSize)
+    {
+        var scheme = Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Scheme : "";
+        return scheme is "postgres" or "postgresql"
+            ? new DbFactory(PostgreSqlConnectionString(url, maxPoolSize), DbDialect.PostgreSql)
+            : new DbFactory(MySqlConnectionString(url, maxPoolSize), DbDialect.MySql);
     }
 
     /// <summary>
@@ -23,13 +41,13 @@ public sealed class DbFactory
     /// </summary>
     public ISqlSugarClient Create() => new SqlSugarClient(new ConnectionConfig
     {
-        DbType = SqlSugar.DbType.MySql,
+        DbType = Dialect == DbDialect.PostgreSql ? SqlSugar.DbType.PostgreSQL : SqlSugar.DbType.MySql,
         ConnectionString = _connectionString,
         IsAutoCloseConnection = true,
         InitKeyType = InitKeyType.Attribute,
         ConfigureExternalServices = new ConfigureExternalServices
         {
-            EntityService = MapColumn,
+            EntityService = Dialect == DbDialect.PostgreSql ? MapColumnPostgreSql : MapColumn,
         },
         MoreSettings = new ConnMoreSettings
         {
@@ -41,7 +59,8 @@ public sealed class DbFactory
     /// <summary>
     /// 新建一个未打开的主库 ADO 连接（同一连接池），供直接读取元数据（如代码生成读表结构）；由调用方打开与释放。
     /// </summary>
-    public MySqlConnection CreateConnection() => new(_connectionString);
+    public DbConnection CreateConnection() =>
+        Dialect == DbDialect.PostgreSql ? new NpgsqlConnection(_connectionString) : new MySqlConnection(_connectionString);
 
     /// <summary>
     /// 在一个事务里执行：任一步抛出都整体回滚。事务句柄作为参数传给内层 Service 与 Repository，不放进环境上下文。
@@ -84,6 +103,20 @@ public sealed class DbFactory
         }
     }
 
+    /// <summary>
+    /// PostgreSQL 的映射：<c>deleted</c> 在 MySQL 是 <c>bit(1)</c>、在 PostgreSQL 是 <c>int2</c>，实体里统一是 bool，读写与条件经
+    /// <see cref="PostgreSqlDeletedConverter"/> 换成 0/1。其余 <c>bit(1)</c> 列在 PostgreSQL 是 <c>bool</c>，<c>tinyint</c> 是 <c>int2</c>，
+    /// 驱动直接读写。
+    /// </summary>
+    private static void MapColumnPostgreSql(System.Reflection.PropertyInfo property, EntityColumnInfo column)
+    {
+        MapColumn(property, column);
+        if (column.DbColumnName == "deleted" && property.PropertyType == typeof(bool))
+        {
+            column.SqlParameterDbType = typeof(PostgreSqlDeletedConverter);
+        }
+    }
+
     internal static string ToSnakeCase(string name)
     {
         var builder = new StringBuilder(name.Length + 8);
@@ -115,7 +148,7 @@ public sealed class DbFactory
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "mysql"
             || string.IsNullOrEmpty(uri.Host) || uri.AbsolutePath.Length <= 1)
         {
-            throw new FormatException("YUDAO_DATABASE_URL 格式应为 mysql://用户:密码@主机:端口/库名");
+            throw new FormatException(UrlFormatMessage);
         }
         var userInfo = uri.UserInfo.Split(':', 2);
         var builder = new MySqlConnectionStringBuilder
@@ -139,4 +172,87 @@ public sealed class DbFactory
         };
         return builder.ConnectionString;
     }
+
+    /// <summary>
+    /// 把 <c>postgres://</c>（或 <c>postgresql://</c>）<c>用户:密码@主机:端口/库名[?参数]</c> 转成 Npgsql 连接串。参数只认
+    /// <c>sslmode</c>（libpq 的取值，默认 prefer）与 <c>application_name</c>，其它参数启动失败、不静默忽略。
+    /// PostgreSQL 的 UPDATE 本来就返回匹配的行数（值不变也算），与 MySQL 侧的 found rows 一致。
+    /// </summary>
+    public static string PostgreSqlConnectionString(string url, int maxPoolSize)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("postgres" or "postgresql")
+            || string.IsNullOrEmpty(uri.Host) || uri.AbsolutePath.Length <= 1)
+        {
+            throw new FormatException(UrlFormatMessage);
+        }
+        var userInfo = uri.UserInfo.Split(':', 2);
+        var builder = new NpgsqlConnectionStringBuilder
+        {
+            Host = uri.Host,
+            Port = uri.IsDefaultPort || uri.Port < 0 ? 5432 : uri.Port,
+            Database = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/')),
+            Username = Uri.UnescapeDataString(userInfo[0]),
+            Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : "",
+            Pooling = true,
+            MaxPoolSize = maxPoolSize,
+            MinPoolSize = 0,
+            SslMode = SslMode.Prefer,
+        };
+        foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = pair.IndexOf('=', StringComparison.Ordinal);
+            var name = Uri.UnescapeDataString(eq < 0 ? pair : pair[..eq]);
+            var value = eq < 0 ? "" : Uri.UnescapeDataString(pair[(eq + 1)..].Replace('+', ' '));
+            switch (name)
+            {
+                case "sslmode":
+                    builder.SslMode = value switch
+                    {
+                        "disable" => SslMode.Disable,
+                        "allow" => SslMode.Allow,
+                        "prefer" => SslMode.Prefer,
+                        "require" => SslMode.Require,
+                        "verify-ca" => SslMode.VerifyCA,
+                        "verify-full" => SslMode.VerifyFull,
+                        _ => throw new FormatException("YUDAO_DATABASE_URL 的 sslmode 只能是 disable、allow、prefer、require、verify-ca、verify-full"),
+                    };
+                    break;
+                case "application_name":
+                    builder.ApplicationName = value;
+                    break;
+                default:
+                    throw new FormatException("YUDAO_DATABASE_URL 的 PostgreSQL 参数只支持 sslmode、application_name");
+            }
+        }
+        return builder.ConnectionString;
+    }
+
+    private const string UrlFormatMessage =
+        "YUDAO_DATABASE_URL 格式应为 mysql://用户:密码@主机:端口/库名 或 postgres://用户:密码@主机:端口/库名[?sslmode=…]";
+}
+
+/// <summary>主库方言。</summary>
+public enum DbDialect
+{
+    MySql,
+    PostgreSql,
+}
+
+/// <summary>
+/// PostgreSQL 的 <c>deleted</c>（int2）与实体 bool 互转：写入、条件参数为 0/1，读取非 0 为 true。参数名带进程内递增序号，
+/// 同一语句里多次出现（如逻辑删除的 SET 与 WHERE）也不重名。
+/// </summary>
+internal sealed class PostgreSqlDeletedConverter : ISugarDataConverter
+{
+    private static long _sequence;
+
+    public SugarParameter ParameterConverter<T>(object columnValue, int columnIndex)
+    {
+        var value = columnValue is bool flag ? (short)(flag ? 1 : 0) : columnValue;
+        var name = "@DeletedPg" + Interlocked.Increment(ref _sequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return new SugarParameter(name, value) { DbType = System.Data.DbType.Int16 };
+    }
+
+    public T QueryConverter<T>(IDataRecord dr, int i) =>
+        (T)(object)(!dr.IsDBNull(i) && Convert.ToInt64(dr.GetValue(i), System.Globalization.CultureInfo.InvariantCulture) != 0);
 }

@@ -565,7 +565,7 @@ internal sealed class CodegenService(DbFactory dbFactory, AppClock clock, DataSo
         if (dataSourceConfigId == MasterDataSource.IdMaster)
         {
             connection = dbFactory.CreateConnection();
-            kind = JdbcUrl.MySql;
+            kind = dbFactory.Dialect == DbDialect.PostgreSql ? JdbcUrl.PostgreSql : JdbcUrl.MySql;
             try
             {
                 await connection.OpenAsync().ConfigureAwait(false);

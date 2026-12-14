@@ -5,7 +5,7 @@
 ## 1. 现状
 
 - 2026-12-06 按用户指令开工，已有 MySQL 登录纵切：登录前租户接口（get-id-by-name、simple-list、get-by-website）、账号密码登录、权限信息与菜单、刷新、登出、三种验证码（获取、校验、登录二次校验）、跨域、认证与租户拒绝、参数校验响应。解决方案 `Yudao.sln` 有 Server、Framework、Module.System、Module.Infra 与两个测试项目。
-- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）、站内信模板、发送与「我的站内信」（`Module.System/Notify`，模板参数用 `Framework/Web/Json/JavaJsonValue`）、Redis 监控（`Module.Infra/Redis`，INFO 按 `Framework/Common/JavaProperties` 的 Properties#load 与 ConcurrentHashMap 遍历顺序输出，单测与 Go 同一份 JDK 17 探针逐条一致；StackExchange.Redis 把 INFO 算作管理命令，监控经 `Framework/Redis/RedisAdminConnection` 另建一条开启 `AllowAdmin` 的连接，共用连接不开管理模式；它默认走 RESP3，INFO 回的 verbatim string 转字符串带 `txt:` 前缀，解析前去掉），P2 的地区与 IP（第 9 节）、数据源配置（`Module.Infra/DataSource`，密码按 `Framework/Db/FieldEncryptor` 的 hutool AES 加密存储，连接校验见第 9 节）、OAuth2 管理（`Module.System/OAuth2`：客户端增删改查，列表列按 `Dal/JacksonStringList` 读写；访问令牌分页与强制退出，删除照 Java 走登出、登录日志 LOGOUT_DELETE 202、不更新最后登录信息）、代码生成（`Module.Infra/Codegen`，表结构读取、表定义管理、预览与下载，Scriban 模板生成 C#、菜单 SQL 与 Vue3 Element Plus，见第 9 节）、社交登录（`Module.System/Social`：社交客户端与社交用户管理、授权跳转、社交快捷登录、账号密码登录时绑定、个人中心绑定与解绑，平台请求只经 E2E 的本机钉钉替身验证，见第 9 节）、短信（`Module.System/Sms`：渠道、模板、发送日志与四个渠道回调，发送验证码、短信登录与找回密码，五种渠道客户端只经本机回环的单测验证，见第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节；PostgreSQL、Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
+- 同日续做 System 与 Infra 管理面：部门、岗位、字典类型与数据、菜单、角色与授权（角色菜单、用户角色、数据范围）、用户管理与个人中心（禁用、删除时吊销令牌）、租户与租户套餐（创建租户在一个事务里，套餐改菜单与换套餐传播到角色菜单）、操作日志（角色与用户的创建、更新、删除、重置密码，提交后写）、登录日志（登录、登出写入，管理端分页与详情）、Infra 参数配置、API 访问日志与错误日志（写入、查询、错误日志处理状态）、文件配置与文件（DB、LOCAL 两种存储，见第 9 节），以及 P1 的通知公告与推送、`/infra/ws` WebSocket、SSE（`/infra/sse/*` 与管理端配置、演示发送，默认关闭，见第 9 节）、站内信模板、发送与「我的站内信」（`Module.System/Notify`，模板参数用 `Framework/Web/Json/JavaJsonValue`）、Redis 监控（`Module.Infra/Redis`，INFO 按 `Framework/Common/JavaProperties` 的 Properties#load 与 ConcurrentHashMap 遍历顺序输出，单测与 Go 同一份 JDK 17 探针逐条一致；StackExchange.Redis 把 INFO 算作管理命令，监控经 `Framework/Redis/RedisAdminConnection` 另建一条开启 `AllowAdmin` 的连接，共用连接不开管理模式；它默认走 RESP3，INFO 回的 verbatim string 转字符串带 `txt:` 前缀，解析前去掉），P2 的地区与 IP（第 9 节）、数据源配置（`Module.Infra/DataSource`，密码按 `Framework/Db/FieldEncryptor` 的 hutool AES 加密存储，连接校验见第 9 节）、OAuth2 管理（`Module.System/OAuth2`：客户端增删改查，列表列按 `Dal/JacksonStringList` 读写；访问令牌分页与强制退出，删除照 Java 走登出、登录日志 LOGOUT_DELETE 202、不更新最后登录信息）、代码生成（`Module.Infra/Codegen`，表结构读取、表定义管理、预览与下载，Scriban 模板生成 C#、菜单 SQL 与 Vue3 Element Plus，见第 9 节）、社交登录（`Module.System/Social`：社交客户端与社交用户管理、授权跳转、社交快捷登录、账号密码登录时绑定、个人中心绑定与解绑，平台请求只经 E2E 的本机钉钉替身验证，见第 9 节）、短信（`Module.System/Sms`：渠道、模板、发送日志与四个渠道回调，发送验证码、短信登录与找回密码，五种渠道客户端只经本机回环的单测验证，见第 9 节）；五种部门数据范围接在部门与用户的查询、修改上。单测、真库集成与 HTTP E2E（`e2e/dotnet/`）都在 MySQL 8.4 + Redis 7 上实跑通过，命令见第 11 节。2026-12-14 起主库也可以是 PostgreSQL（`YUDAO_DATABASE_URL=postgres://…`，方言处理见第 6 节）：同一批 HTTP E2E 用 `run.sh --db postgresql` 在 PostgreSQL 17 + Redis 7 上实跑通过（SSE 关闭、开启两轮）；真库集成测试只连 MySQL。Vue3 浏览器联调、BCrypt 由 .NET 写入后 Java 校验这一方向都没有验证。下文其余条目是已确认的约定，纵切以外的部分还没有实现。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 .NET 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块。目录按「分层」一项确认的宿主加模块类库，即路线 1。页上标为「尚未实测」的，本文件写在第 2 节表格的「落地前要验证」列或对应章节的待验项里。
 - 开工条件：按需立项。有明确的使用方之后再开工，并且仓库根 `e2e/` 的共用用例至少覆盖登录、菜单、角色数据权限和租户隔离。在此之前不建解决方案和源码。
 - 范围是芋道 Java 后端的 System + Infra，固定基线见根 `README.md`。独立运行，首发单节点：单进程、单实例。先验 Vue3 Element Plus。MySQL 先交付，PostgreSQL 用同一批用例实跑通过后再声明支持。
@@ -101,6 +101,11 @@ dotnet/
 - 每个业务模块一份忽略租户的表清单，对应 Java 的 `@TenantIgnore` 实体，逐项写依据。临时忽略租户显式构造并写明原因。
 - 数据范围只在 `system_users`、`system_dept` 两个 Repository 里显式拼条件，规则同 Go 第 6 节，不用过滤器或管道改写。缺少登录用户上下文时拒绝请求，关闭数据范围用显式参数并写明原因。
 - 业务 SQL 留在所属功能的 Repository 里。`Framework/Db` 只放与业务表无关的方言辅助。
+- PostgreSQL 主库（`Framework/Db/DbFactory.FromUrl` 按 URL 的 scheme 选 MySqlConnector 或 Npgsql 与 SqlSugar 的 DbType，根 `sql/postgresql/ruoyi-vue-pro.sql` 建表）：
+  - `deleted` 在 PostgreSQL 是 `int2`，其余 `bit(1)` 是 `bool`。实体保持 `bool`，`DbFactory` 的 EntityService 给名为 `deleted` 的 `bool` 列挂 `PostgreSqlDeletedConverter`，条件、插入、更新都按 `smallint` 传参（SqlSugar 默认按 boolean 传参，`smallint = boolean` 报错）。
+  - 主键照 Java `@KeySequence`：插入前取 `nextval('<表名>_seq')` 写入主键（`TenantQueries.InsertAsync`）。请求里带的编号在 PostgreSQL 上不生效，同 Java（`SelectKeyGenerator` 覆盖）与 Go。
+  - 方言辅助在 `Framework/Db/SqlDialects`：标识符引号（`LockingReads` 的列别名）、`FIND_IN_SET` 换成 Java `DbTypeEnum` 的 PostgreSQL 模板 `POSITION(',' || CAST(x AS VARCHAR) || ',' IN ',' || col || ',') > 0`（租户按域名查询）。启动时的表结构检查读 `current_schema()`。
+  - 时间列是 `timestamp without time zone`，读写都按服务时区的本地时间，存到微秒（MySQL `datetime` 到秒）。
 
 ## 7. 事务与提交后的副作用
 
@@ -164,7 +169,7 @@ dotnet/
 - 单测和第 3 节的依赖检查放在单测项目里，不连数据库。校验、数据范围计算、序列化、验证码判定这些纯逻辑在这里测。
 - 真库集成测试放在独立的集成测试项目里，HTTP 层用 `WebApplicationFactory`，连接专用的 MySQL 和 Redis。只读取显式提供的专用库连接配置，缺少时报错退出，不回退到其它库。只跑单测项目时不报告集成测试通过。数据库不用内存替身，不指向开发库或生产库。
 - 覆盖要求同 Go 第 10 节：带租户的表至少一个两租户用例；数据范围覆盖五种取值；Controller 测试断言 HTTP 状态、`code` 和 `msg`，至少包含一个单字段校验失败和一个无权限；事务测试覆盖提交后才派发、回滚时没有成功日志和推送。
-- PostgreSQL 用例在集成测试项目里用单独的分类（trait 或 category）运行，汇报写明是否实跑。没有实跑记录不声明支持。
+- PostgreSQL 与 Go 一样由 HTTP E2E 验收：`e2e/dotnet/run.sh --db postgresql` 新建专用 PostgreSQL 容器跑同一批用例，用例里按 MySQL 写的 SQL 由 `e2e_support.run_sql` 改写（规则同 `e2e/go`），只在记录的方言差异处（第 13 节「PostgreSQL 主库的差异」）按 `is_postgres()` 分支断言。真库集成测试项目只连 MySQL。汇报写明是否实跑；没有实跑记录不声明支持。
 - E2E 按根规范第 6 节：共用的 HTTP 黑盒用例、断言和夹具在仓库根 `e2e/`（目前只有 `e2e/rust/`，共用部分尚未抽出），`e2e/dotnet/` 只放发布、启动、就绪检查和 .NET 专属的用例或夹具，有需要时才建。每轮独立起库。服务要能监听 `127.0.0.1` 的随机端口，并在日志里输出实际地址。
 - 汇报按四层分开写：单测、真库集成、HTTP E2E、Vue3 浏览器，每层写明实际连接的数据库和配置。
 
@@ -180,6 +185,7 @@ scripts/dotnet.sh test --project tests/Yudao.UnitTests     # 单测与依赖检�
 scripts/codegen-check.sh                                   # 代码生成的 C# 编译与格式检查（先 build；产物在 artifacts/codegen-check/）
 scripts/integration-test.sh                                # 真库集成：新建专用 MySQL、Redis 后运行 tests/Yudao.IntegrationTests
 ../e2e/dotnet/run.sh                                       # HTTP E2E：发布服务、新建专用库、三个验证码实例
+../e2e/dotnet/run.sh --db postgresql                       # 同一批 HTTP E2E，主库换成专用 PostgreSQL 17
 ```
 
 - 测试运行器是 Microsoft.Testing.Platform（`global.json` 的 `test.runner`），所以 `dotnet test` 用 `--project` 指定项目。不在解决方案根直接跑 `dotnet test`，它会连带运行集成测试项目。
@@ -197,7 +203,7 @@ scripts/integration-test.sh                                # 真库集成：新�
   - 租户是否例外采用 ORM 全局过滤器（默认不用，见第 6 节），需要单独问用户。
   - Quartz.NET 是否最终采用，取决于与 Java 样本的对照。对照不通过时，换用哪种方案要问用户。
   - 已定：IP 库自己读取（第 9 节「地区与 IP」）。
-  - 已定：PostgreSQL 驱动用 Npgsql（先用于数据源配置的连接校验，第 9 节「数据源配置」）；`YUDAO_ENCRYPTOR_PASSWORD`（`mybatis-plus.encryptor.password`，默认同 Java）。
+  - 已定：PostgreSQL 驱动用 Npgsql（数据源配置的连接校验，第 9 节「数据源配置」；2026-12-14 起也用于主库）。主库 URL 写成 `postgres://用户:密码@主机:端口/库名`（或 `postgresql://`），查询参数只认 `sslmode`（disable、allow、prefer、require、verify-ca、verify-full，默认 prefer）与 `application_name`，其它参数启动失败；`YUDAO_ENCRYPTOR_PASSWORD`（`mybatis-plus.encryptor.password`，默认同 Java）。
   - 已定：代码生成模板引擎 Scriban 7.6.1（第 9 节「代码生成」）。
   - Excel、S3、FTP、SFTP 的库；静态分析器的规则集；浏览器 E2E 工具。
 
@@ -268,7 +274,7 @@ Infra 文件（DB、LOCAL）的差异（`tests/Yudao.IntegrationTests/FileHttpTe
 
 数据源配置的差异（`e2e/dotnet/test_infra_datasource.py` 实跑覆盖，与 Go 相同）：
 
-- 连接校验最多 5 秒（Java 走驱动默认：Connector/J 不限时，pgjdbc 10 秒）；只带 MySQL、PostgreSQL 两种驱动，Java 按类路径上的驱动决定。MySQL 明文连接上总是允许向服务端取 RSA 公钥（Connector/J 要 `allowPublicKeyRetrieval=true`），其余 Connector/J、pgjdbc 参数除 SSL、`currentSchema`、`ApplicationName` 外不转换。PostgreSQL 只验证了连不上时的失败，没有对真实 PostgreSQL 实跑。
+- 连接校验最多 5 秒（Java 走驱动默认：Connector/J 不限时，pgjdbc 10 秒）；只带 MySQL、PostgreSQL 两种驱动，Java 按类路径上的驱动决定。MySQL 明文连接上总是允许向服务端取 RSA 公钥（Connector/J 要 `allowPublicKeyRetrieval=true`），其余 Connector/J、pgjdbc 参数除 SSL、`currentSchema`、`ApplicationName` 外不转换。`run.sh --db postgresql` 轮次以本轮专用 PostgreSQL 17 的真实账号实跑连接校验（含 `sslmode=disable`、`currentSchema`），主库展示为 `jdbc:postgresql://主机:端口/库名`。
 - 列表按编号排序（Java `selectList` 不指定顺序）；主库展示的地址由 `YUDAO_DATABASE_URL` 换算，不是 Java 配置里的原始 JDBC 地址。
 
 OAuth2 管理的差异（`e2e/dotnet/test_system_oauth2.py` 实跑覆盖，与 Go 相同）：
@@ -279,7 +285,7 @@ OAuth2 管理的差异（`e2e/dotnet/test_system_oauth2.py` 实跑覆盖，与 G
 
 代码生成的差异（单测 `Codegen/CodegenTests`、`scripts/codegen-check.sh` 与 `e2e/dotnet/test_infra_codegen.py` 实跑覆盖，与 Go 第 13 节「代码生成」一致）：
 
-- 表结构读取 MySQL 与 PostgreSQL，类型名按 MyBatis-Plus Generator 3.5.18.1 与 pgjdbc 42.7.14 的结果；MySQL 在 E2E 里逐项对照 Java 实测（`e2e/dotnet/fixtures/codegen_mysql_meta.json`，与 Go 同一份）。PostgreSQL 只有类型映射的单测，没有对真实 PostgreSQL 实跑，不声明支持。其它数据库与 Java 一样连不上时为系统异常。
+- 表结构读取 MySQL 与 PostgreSQL，类型名按 MyBatis-Plus Generator 3.5.18.1 与 pgjdbc 42.7.14 的结果；MySQL 与 PostgreSQL 17 在 E2E 里逐项对照 Java 实测（`e2e/dotnet/fixtures/codegen_mysql_meta.json`、`codegen_postgres_meta.json`，与 Go 同一份；PostgreSQL 探测表含枚举、域、数组、已删除的列、分区表与物化视图）。生成的菜单 SQL 的 PostgreSQL 分支按 `lastval()` 取上级菜单编号，要求 `system_menu.id` 默认取序列；根 SQL 的表没有这个默认值，E2E 在事务里临时加上后执行（同 Go）。其它数据库与 Java 一样连不上时为系统异常。
 - 导入的表结构在事务开始前全部读取，读取失败的错误在该表的位置报出；事务只写本库。导入时 `tableNames` 含 null 成员、修改时 `columns` 含 null 成员按系统异常（第 13 节开头的通用约定）。
 - 预览与下载只支持前端 Vue3 Element Plus（20）与模板 ONE（1）、SUB（15）；其它前端、树表、主表（ERP、内嵌）返回 501，在表、字段、子表、关联字段、数据源与主子表命名的校验之后。后端生成 C# 而不是 Java，Java 的 `yudao.codegen` 配置固定为批量删除开、导入与单元测试关、VO 类型 10，不生成导出 Excel。
 - 生成的 C# 类型：Long 为 `long?`，Integer、Short、Byte 为 `int?`，Boolean 为 `bool?`，日期时间为 `DateTime?`，BigDecimal、Double、Float 为 `decimal?`（保存请求里是字符串、按不变区域解析，因为 `JavaJsonBody` 不读小数），集合为 JSON 列的 `List<T>?`；主键固定 `long`。非日期字段的 BETWEEN 按相等。字段名不是 ASCII 字母数字、或与 DO、VO 的固定成员重名时，该字段不进 C# 文件（SQL 与 Vue 照常）。
@@ -310,6 +316,14 @@ OAuth2 管理的差异（`e2e/dotnet/test_system_oauth2.py` 实跑覆盖，与 G
 - .NET 另有：回调与响应里的时间按 `DateTime` 处理，小数秒截到 100 纳秒；年份超出 1～9999 的时间（如七牛云超大的 `delivrd_at`、华为云 `+12026-…` 的 `updateTime`）报 DateTimeException（Java 能解析，写 MySQL datetime 时同样失败）。单测按 Java 探针逐条核对时对这两类做了换算，其余逐条一致。
 - .NET 另有：发送失败记进日志的 `api_send_msg` 按 Java `getRootCauseMessage` 的「类名: 消息」只覆盖 Java 有确定文案的异常（JDK 解析、Hutool、断言）与上面的固定传输文案；其它 .NET 异常只记类型名，不记消息原文（第 13 节「API 日志的家族防御取舍」同一原则）。
 - .NET 另有：渠道请求超过 30 秒的整体时限记「请求短信渠道超时」；调用方的取消（单次后台发送的 2 分钟上限，含查库与回写）记「请求短信渠道失败」。
+
+PostgreSQL 主库的差异（`e2e/dotnet/run.sh --db postgresql` 实跑覆盖，单测 `Db/DbFactoryTests`；与 Go 第 13 节的 PostgreSQL 取舍相同）：
+
+- 请求体带 `id` 的创建在 PostgreSQL 上照 Java `@KeySequence` 取序列值，忽略请求里的编号，同一编号再建照常成功；MySQL 上照用请求编号、冲突按系统异常。E2E 对参数配置、文件配置、通知公告、站内信模板按 `is_postgres()` 分别断言；上文「绑定约定」里的部门、岗位、字典、菜单走同一个 `TenantQueries` 入口，PostgreSQL 上只按源码核对（集成测试只连 MySQL）。
+- 根 `sql/postgresql/ruoyi-vue-pro.sql` 的 `system_tenant_seq` 从 167 开始，而种子 `system_role` 已有 `tenant_id` 为 167～172 的「租户管理员」角色：经接口新建的租户取到这些编号时报 1_002_002_001，直到序列越过 172（Java 同一脚本用同一序列，按源码推断相同；与 Go、Rust 的登记一致）。根 SQL 与服务都不改库：`scripts/testdb.sh` 导入后把序列推到 `system_tenant` 与各表 `tenant_id` 已用的最大编号（只前移），部署时可同样处理。各表序列的起点都大于种子数据的最大主键（按根 SQL 逐表核对）。
+- 时间列存到微秒（Java 在 PostgreSQL 上同样写入带小数的当前时间），MySQL `datetime` 只到秒；按时间区间查询时上界要覆盖小数部分。
+- 错误日志与应用日志里的 PostgreSQL 驱动异常只记 SQLSTATE（`PostgresException: PostgreSQL SQLSTATE 23505`），不记消息与详情（`Detail` 会带冲突的键值），同「API 日志的家族防御取舍」。
+- 字符串比较、`LIKE` 大小写与排序规则、NULL 排序位置按 PostgreSQL 语义（与 Java 连 PostgreSQL 相同），与 MySQL `utf8mb4` 默认排序规则的结果可能不同；E2E 用例没有依赖这些差异。加锁读等锁的时长按 PostgreSQL `lock_timeout`（默认不限），不是上文 MySQL 的 `innodb_lock_wait_timeout` 50 秒。
 
 与 Java 行为相同、不改的已知问题（评审记录在案，修复需 Java 同步决定）：
 

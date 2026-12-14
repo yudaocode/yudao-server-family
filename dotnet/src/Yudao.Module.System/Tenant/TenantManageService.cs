@@ -291,7 +291,7 @@ internal sealed class TenantManageService(
             {
                 continue;
             }
-            var rows = await db.QueryableNoTenant<TenantDO>().Where("FIND_IN_SET(@website, websites) > 0", new { website })
+            var rows = await db.QueryableNoTenant<TenantDO>().Where(db.FindInSet("@website", "websites"), new { website })
                 .OrderBy(it => it.Id).ToListAsync().ConfigureAwait(false);
             if (rows.Any(row => excludeId is null || row.Id != excludeId))
             {

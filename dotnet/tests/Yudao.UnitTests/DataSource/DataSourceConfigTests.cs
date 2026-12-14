@@ -136,7 +136,11 @@ public class DataSourceConfigTests
             (config.Id, config.Name, config.Username, config.Password, config.CreateTime));
         Assert.Equal("jdbc:mysql://127.0.0.1:3306/yudao?charset=utf8mb4&timezone=Asia%2FShanghai", config.Url);
         Assert.Equal("jdbc:mysql://h/db", MasterDataSource.FromDatabaseUrl("mysql://u:p@h/db").Config!.Url);
-        foreach (var raw in new[] { "", "postgres://u:p@h/db", "mysql:///db", "::" })
+        // PostgreSQL 主库：postgres:// 与 postgresql:// 都转成 jdbc:postgresql://，参数同一份白名单
+        var postgres = MasterDataSource.FromDatabaseUrl("postgres://pg:secret-pw@127.0.0.1:5432/yudao?sslmode=disable&password=leak").Config!;
+        Assert.Equal(("jdbc:postgresql://127.0.0.1:5432/yudao?sslmode=disable", "pg"), (postgres.Url, postgres.Username));
+        Assert.Equal("jdbc:postgresql://h/db", MasterDataSource.FromDatabaseUrl("postgresql://u:p@h/db").Config!.Url);
+        foreach (var raw in new[] { "", "oracle://u:p@h/db", "mysql:///db", "::" })
         {
             Assert.Null(MasterDataSource.FromDatabaseUrl(raw).Config);
         }

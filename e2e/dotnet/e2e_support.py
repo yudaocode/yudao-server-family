@@ -2,17 +2,20 @@
 
 只通过 e2e/dotnet/run.sh 导出的 E2E_* 环境变量访问本轮自建的容器与服务。变量名、辅助函数与 e2e/go 保持一致，
 便于协调方把共用的租户与登录断言抽到仓库根 e2e/；在那之前本目录保留一份副本，不引用其它语言目录。
-当前只覆盖 MySQL。
+用例里的 SQL 按 MySQL 写；run.sh --db postgresql 时 run_sql 先改写成 PostgreSQL 可执行的语句（见 postgres_sql，
+改写规则与 e2e/go 相同）。
 """
 
 import json
 import os
+import re
 import secrets
 import subprocess
 import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _DOCKER_ENV_BLOCKLIST = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
@@ -100,20 +103,243 @@ def _docker(*args, input_bytes=None, extra_env=None):
     return result.stdout.decode("utf-8")
 
 
-def run_sql(sql):
-    """在本轮专用库执行 SQL，返回以制表符分隔的结果行（NULL 输出为 NULL）。"""
-    output = _docker(
-        "exec", "-i", "-e", "MYSQL_PWD", env("E2E_DB_CONTAINER"), "mysql", "--protocol=TCP", "-h127.0.0.1",
-        "-u" + env("E2E_DB_USER"), "--default-character-set=utf8mb4", "-N", "-B", env("E2E_DB_NAME"),
-        input_bytes=sql.encode("utf-8"), extra_env={"MYSQL_PWD": env("E2E_DB_PASSWORD")},
-    )
+def is_postgres():
+    """本轮数据库是否为 PostgreSQL（run.sh --db postgresql）。"""
+    return os.environ.get("E2E_DB_KIND") == "postgresql"
+
+
+def _split_statements(sql):
+    """按字符串外的分号切分语句。"""
+    statements, current, in_string = [], [], False
+    for char in sql:
+        if char == "'":
+            in_string = not in_string
+        if char == ";" and not in_string:
+            statements.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    statements.append("".join(current))
+    return [statement.strip() for statement in statements if statement.strip()]
+
+
+_TOKEN_REWRITES = (
+    (" AS SIGNED)", " AS BIGINT)"), (" AS UNSIGNED)", " AS BIGINT)"), (" AS CHAR)", " AS VARCHAR)"),
+    ("LAST_INSERT_ID()", "lastval()"), ("NOW()", "LOCALTIMESTAMP"), ("CONNECTION_ID()", "pg_backend_pid()"),
+)
+
+
+def lock_key(name):
+    """MySQL 命名锁（GET_LOCK）在 PostgreSQL 上换成 advisory 锁 (0, key)：key 由名称确定。"""
+    return zlib.crc32(name.encode("utf-8")) & 0x7FFFFFFF
+
+
+def _call_args(text, open_at):
+    """text[open_at] 是左括号：返回顶层逗号分隔的参数与右括号之后的位置（跳过字符串与嵌套括号）。"""
+    args, current, depth, in_string, index = [], [], 0, False, open_at + 1
+    while index < len(text):
+        char = text[index]
+        if in_string:
+            in_string = char != "'"
+        elif char == "'":
+            in_string = True
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                args.append("".join(current).strip())
+                return args, index + 1
+            depth -= 1
+        elif char == "," and depth == 0:
+            args.append("".join(current).strip())
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    raise ValueError("括号不配对：" + text)
+
+
+def _hex(args):
+    return f"UPPER(encode(convert_to(CAST({args[0]} AS VARCHAR), 'UTF8'), 'hex'))"
+
+
+def _ifnull(args):
+    # 第二个参数是字符串字面量（如 'NULL'）时，第一个参数先转成文本，COALESCE 两边类型一致
+    if args[1].startswith("'"):
+        return f"COALESCE(CAST({args[0]} AS VARCHAR), {args[1]})"
+    return f"COALESCE({args[0]}, {args[1]})"
+
+
+def _is_used_lock(args):
+    return ("(SELECT MAX(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0 "
+            f"AND objid = {lock_key(args[0].strip(chr(39)))} AND objsubid = 2)")
+
+
+def _date_format(args):
+    if args[1] != "'%Y-%m-%d %H:%i:%s'":
+        raise ValueError("只改写 DATE_FORMAT(列, '%Y-%m-%d %H:%i:%s')：" + args[1])
+    return f"to_char({args[0]}, 'YYYY-MM-DD HH24:MI:SS')"
+
+
+_CALL_REWRITES = {
+    "HEX": _hex,
+    "IFNULL": _ifnull,
+    "IF": lambda args: f"CASE WHEN {args[0]} THEN {args[1]} ELSE {args[2]} END",
+    "IS_USED_LOCK": _is_used_lock,
+    "DATE_FORMAT": _date_format,
+}
+
+
+def _rewrite_calls(text):
+    """字符串外的 MySQL 函数调用（_CALL_REWRITES，名称大写、前面不是标识符字符）换成 PostgreSQL 写法，参数里的
+    调用一并改写。"""
+    out, index, in_string = [], 0, False
+    while index < len(text):
+        char = text[index]
+        if in_string:
+            in_string = char != "'"
+            out.append(char)
+            index += 1
+            continue
+        if char == "'":
+            in_string = True
+        elif not (index > 0 and (text[index - 1].isalnum() or text[index - 1] in "_.")):
+            for name, rewrite in _CALL_REWRITES.items():
+                if text.startswith(name + "(", index):
+                    args, end = _call_args(text, index + len(name))
+                    out.append(rewrite([_rewrite_calls(arg) for arg in args]))
+                    index = end
+                    break
+            else:
+                out.append(char)
+                index += 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def _rewrite_statement(statement):
+    """整条语句的改写：DO SLEEP、DO GET_LOCK（立即返回的取锁）与 KILL。"""
+    sleep = re.fullmatch(r"DO SLEEP\((\d+(?:\.\d+)?)\)", statement)
+    if sleep:
+        return f"DO 'BEGIN PERFORM pg_sleep({sleep.group(1)}); END'"
+    lock = re.fullmatch(r"DO GET_LOCK\('([^']+)', 0\)", statement)
+    if lock:
+        return f"DO 'BEGIN PERFORM pg_try_advisory_lock(0, {lock_key(lock.group(1))}); END'"
+    kill = re.fullmatch(r"KILL (\d+)", statement)
+    if kill:
+        return f"SELECT pg_terminate_backend({kill.group(1)})"
+    return statement
+
+
+def _rewrite_tokens(statement):
+    """字符串外：反引号换双引号，b'0' / b'1' 换成未定类型的字符串 '0' / '1'（int2 与 bool 列都接受）。"""
+    out, index, in_string = [], 0, False
+    while index < len(statement):
+        char = statement[index]
+        if in_string:
+            out.append(char)
+            if char == "'":
+                in_string = False
+        elif (char == "b" and statement[index + 1:index + 2] == "'" and statement[index + 2:index + 3] in ("0", "1")
+              and statement[index + 3:index + 4] == "'"
+              and not (index > 0 and (statement[index - 1].isalnum() or statement[index - 1] == "_"))):
+            out.append("'" + statement[index + 2] + "'")
+            index += 3
+        elif char == "'":
+            in_string = True
+            out.append(char)
+        elif char == "`":
+            out.append('"')
+        else:
+            out.append(char)
+        index += 1
+    text = "".join(out)
+    for old, new in _TOKEN_REWRITES:
+        text = text.replace(old, new)
+    # MySQL `列 + 0` 把 bit(1) 读成整数；PostgreSQL 的 bool 不能与整数相加，改成转换
+    text = re.sub(r"\b([a-z_]+) \+ 0\b", r"CAST(\1 AS INTEGER)", text)
+    # INTERVAL 1 MINUTE → INTERVAL '1 MINUTE'
+    text = re.sub(r"\bINTERVAL (\d+) ([A-Z]+)\b", r"INTERVAL '\1 \2'", text)
+    return _rewrite_calls(text)
+
+
+def _add_sequence_id(statement):
+    """`INSERT INTO t (cols) VALUES (..), (..)` 且 cols 不含 id 时，按 `<表名>_seq` 补主键。"""
+    upper = statement.upper()
+    if not upper.startswith("INSERT INTO "):
+        return statement
+    open_at = statement.find("(")
+    close_at = statement.find(")", open_at)
+    if open_at < 0 or close_at < 0:
+        return statement
+    table = statement[len("INSERT INTO "):open_at].strip().strip('"')
+    columns = statement[open_at + 1:close_at]
+    if any(column.strip().strip('"').lower() == "id" for column in columns.split(",")):
+        return statement
+    after = statement[close_at + 1:]
+    values_at = after.upper().find("VALUES")
+    if values_at < 0 or after[:values_at].strip():
+        return statement
+    out, depth, in_string = [], 0, False
+    for char in after[values_at + len("VALUES"):]:
+        if in_string:
+            in_string = char != "'"
+            out.append(char)
+            continue
+        if char == "'":
+            in_string = True
+        out.append(char)
+        if char == "(":
+            if depth == 0:
+                out.append(f"nextval('{table}_seq'), ")
+            depth += 1
+        elif char == ")":
+            depth -= 1
+    return f"{statement[:open_at].rstrip()} (id, {columns}) VALUES{''.join(out)}"
+
+
+def postgres_sql(sql):
+    """按 MySQL 写的用例 SQL 改写成 PostgreSQL 可执行的语句。"""
+    return ";\n".join(_add_sequence_id(_rewrite_tokens(_rewrite_statement(statement)))
+                      for statement in _split_statements(sql)) + ";"
+
+
+def _bool_cell(value):
+    """psql 把布尔值输出为 t/f；按 MySQL 客户端的 1/0 返回（用例不会选出内容恰为 t、f 的文本列）。"""
+    return {"t": "1", "f": "0"}.get(value, value)
+
+
+def run_sql(sql, rewrite=True):
+    """在本轮专用库执行 SQL，返回以制表符分隔的结果行（NULL 输出为 NULL）。
+
+    PostgreSQL 上先把按 MySQL 写的 SQL 改写（postgres_sql）；rewrite=False 时原样执行（用例给出的 PostgreSQL 语句）。
+    """
+    if is_postgres():
+        output = _docker(
+            "exec", "-i", "-e", "PGPASSWORD", env("E2E_DB_CONTAINER"), "psql", "-X", "-q", "-A", "-t",
+            "-F", "\t", "-P", "null=NULL", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
+            "-U", env("E2E_DB_USER"), "-d", env("E2E_DB_NAME"),
+            input_bytes=(postgres_sql(sql) if rewrite else sql).encode("utf-8"),
+            extra_env={"PGPASSWORD": env("E2E_DB_PASSWORD")},
+        )
+        return [[_bool_cell(value) for value in line.split("\t")] for line in output.splitlines()]
+    else:
+        output = _docker(
+            "exec", "-i", "-e", "MYSQL_PWD", env("E2E_DB_CONTAINER"), "mysql", "--protocol=TCP", "-h127.0.0.1",
+            "-u" + env("E2E_DB_USER"), "--default-character-set=utf8mb4", "-N", "-B", env("E2E_DB_NAME"),
+            input_bytes=sql.encode("utf-8"), extra_env={"MYSQL_PWD": env("E2E_DB_PASSWORD")},
+        )
     return [line.split("\t") for line in output.splitlines()]
 
 
 def hold_sql(sql):
-    """在后台 MySQL 会话执行（含 DO SLEEP 的）事务，等它拿到锁后返回线程。
+    """在后台数据库会话执行（含 DO SLEEP 的）事务，等它拿到锁后返回线程。
 
-    在第一个 DO SLEEP 之前取一把命名锁作为「已持锁」的信号（IS_USED_LOCK 不需要额外权限），
+    在第一个 DO SLEEP 之前取一把命名锁作为「已持锁」的信号（IS_USED_LOCK 不需要额外权限；PostgreSQL 上经
+    run_sql 改写成 advisory 锁与 pg_locks 查询），
     机器繁忙时 docker exec 启动慢，固定等待不够。要先持有的行锁须写在第一个 DO SLEEP 之前。
     """
     name = "e2e_hold_" + secrets.token_hex(6)
@@ -155,8 +381,16 @@ def aes_encrypt(plain, key):
 
 
 def sql_string(value):
-    """MySQL 字符串字面量（默认把反斜杠当转义符）。"""
+    """字符串字面量：MySQL 默认把反斜杠当转义符；PostgreSQL（standard_conforming_strings）不转义反斜杠。"""
+    if is_postgres():
+        return "'" + value.replace("'", "''") + "'"
     return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def json_long(value):
+    """Java JsonUtils 输出 Long：超出 JS 安全整数范围（±(2^53-1)）时为字符串，否则为数字。"""
+    number = int(value)
+    return number if -(2 ** 53 - 1) <= number <= 2 ** 53 - 1 else str(number)
 
 
 def bcrypt_hash(password):

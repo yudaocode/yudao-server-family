@@ -11,6 +11,8 @@
   <ItemGroup>
     <PackageReference Include="SqlSugarCoreNoDrive" />
     <PackageReference Include="MySqlConnector" />
+    <!-- 主库为 PostgreSQL 时的驱动（第 12 节已定 Npgsql） -->
+    <PackageReference Include="Npgsql" />
     <PackageReference Include="StackExchange.Redis" />
     <PackageReference Include="BCrypt.Net-Next" />
     <PackageReference Include="SkiaSharp" />

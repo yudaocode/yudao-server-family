@@ -13,7 +13,7 @@
 
 import unittest
 
-from e2e_support import create_tenant, request, root_admin, run_sql, sql_string
+from e2e_support import create_tenant, is_postgres, request, root_admin, run_sql, sql_string
 from test_auth_login import UNAUTHORIZED, tenant_headers
 from test_system_admin import FORBIDDEN, SYSTEM_ERROR, api, error, granted_user, invalid, login_token, ok, tag
 
@@ -126,6 +126,13 @@ class ConfigCrudTest(unittest.TestCase):
         # ConfigConvert 同名映射 id，MyBatis-Plus 自增主键非 null 时写入该列：照用请求里的编号，主键冲突按系统异常
         explicit = int(run_sql("SELECT COALESCE(MAX(id), 0) FROM infra_config;")[-1][0]) + 1000 + int(tag(), 16) % 1000
         key = "e2e.explicit." + tag()
+        if is_postgres():  # PostgreSQL 上 @KeySequence 取序列值覆盖请求里的编号，同一编号再建照常成功
+            first = self.call("POST", "/create", body(key, id=explicit))["data"]
+            self.assertNotEqual(first, explicit)
+            self.assertEqual(self.call("GET", "/get", id=first)["data"]["key"], key)
+            second = self.call("POST", "/create", body("e2e.explicit." + tag(), id=explicit))["data"]
+            self.assertGreater(second, first)
+            return
         self.assertEqual(self.call("POST", "/create", body(key, id=explicit)), ok(explicit))
         self.assertEqual(self.call("GET", "/get", id=explicit)["data"]["key"], key)
         self.assertEqual(self.call("POST", "/create", body("e2e.explicit." + tag(), id=explicit)), SYSTEM_ERROR)

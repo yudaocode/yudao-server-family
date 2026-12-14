@@ -8,7 +8,8 @@ namespace Yudao.Server;
 
 /// <summary>
 /// 服务配置，环境变量与 Go、Rust 一致：
-/// YUDAO_DATABASE_URL（必填，mysql://用户:密码@主机:端口/库名）、YUDAO_REDIS_URL（必填）、
+/// YUDAO_DATABASE_URL（必填，mysql://用户:密码@主机:端口/库名，或 postgres://（postgresql://）用户:密码@主机:端口/库名[?sslmode=…]）、
+/// YUDAO_REDIS_URL（必填）、
 /// YUDAO_SERVER_ADDR（默认 127.0.0.1:48080，端口 0 取随机端口，实际地址见「开始监听」一行）、YUDAO_TIME_ZONE（默认 Asia/Shanghai）、
 /// YUDAO_CAPTCHA_ENABLE（默认 true）、YUDAO_CAPTCHA_TYPE（blockPuzzle 默认、clickWord、pictureWord）、
 /// YUDAO_CAPTCHA_WATER_MARK（默认「芋道源码」）、YUDAO_LOG_LEVEL（debug/info/warn/error，默认 info）、

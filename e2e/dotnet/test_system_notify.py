@@ -14,7 +14,7 @@ System 站内信的 HTTP E2E（主实例）：模板的增删改查、参数名�
 
 import unittest
 
-from e2e_support import create_tenant, request, root_admin, run_sql, sql_string
+from e2e_support import create_tenant, is_postgres, request, root_admin, run_sql, sql_string
 from test_auth_login import bearer
 from test_system_admin import (FORBIDDEN, SYSTEM_ERROR, api, error, granted_user, invalid, login_token, ok, root_token,
                                tag)
@@ -36,9 +36,16 @@ def template_body(code, content, status=0, **overrides):
             "status": status, **overrides}
 
 
+def _scalar(column):
+    if is_postgres() and any(op in column for op in (" >= ", " > ", " <= ", " < ", " = ", " IS ")):
+        return f"CAST(({column}) AS INTEGER)"
+    return f"({column})"
+
+
 def select_hex(table, columns, where):
-    """按列读出一行行字典：文本列用 HEX 取回，避免 mysql -B 转义反斜杠与换行。"""
-    exprs = [f"IF(({c}) IS NULL, 'NULL', HEX(CAST(({c}) AS CHAR)))" for c in columns]
+    """按列读出一行行字典：文本列用 HEX 取回，避免 mysql -B 转义反斜杠与换行。
+    比较表达式在 PostgreSQL 是布尔值（转文本为 true/false），先转成整数，与 MySQL 的 1/0 一致（同 e2e/go）。"""
+    exprs = [f"IF(({c}) IS NULL, 'NULL', HEX(CAST({_scalar(c)} AS CHAR)))" for c in columns]
     rows = run_sql(f"SELECT {', '.join(exprs)} FROM {table} WHERE {where} ORDER BY id;")
     return [{c: None if v == "NULL" else bytes.fromhex(v).decode("utf-8") for c, v in zip(columns, row)} for row in rows]
 
@@ -148,6 +155,12 @@ class NotifyTemplateTest(unittest.TestCase):
 
         explicit = int(run_sql("SELECT COALESCE(MAX(id), 0) FROM system_notify_template;")[-1][0]) + 1000 + \
             int(tag(), 16) % 1000
+        if is_postgres():  # PostgreSQL 上 @KeySequence 取序列值覆盖请求里的编号，同一编号再建照常成功
+            for template_code in (code, "e2e_tpl_" + tag()):
+                created = self.call("POST", "/create", template_body(template_code, "c", id=explicit))
+                self.assertEqual(created["code"], 0, created)
+                self.assertNotEqual(created["data"], explicit)
+            return
         self.assertEqual(self.call("POST", "/create", template_body(code, "c", id=explicit)), ok(explicit))
         self.assertEqual(self.call("POST", "/create", template_body("e2e_tpl_" + tag(), "c", id=explicit)),
                          SYSTEM_ERROR)

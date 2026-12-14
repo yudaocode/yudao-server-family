@@ -48,16 +48,27 @@ internal sealed record MasterDataSource(DataSourceConfig? Config)
     private static readonly string[] MasterParams = ["ssl-mode", "sslmode", "charset", "collation", "timezone", "application_name"];
 
     /// <summary>
-    /// <c>mysql://用户:密码@主机:端口/库名?参数</c> 转成 <c>jdbc:mysql://主机:端口/库名[?白名单参数]</c> 与用户名（与 Go masterConfig
-    /// 相同）。Java 展示 spring.datasource.dynamic 主库的原始 JDBC 地址与用户名。
+    /// <c>mysql://用户:密码@主机:端口/库名?参数</c> 转成 <c>jdbc:mysql://主机:端口/库名[?白名单参数]</c> 与用户名，
+    /// <c>postgres://</c>、<c>postgresql://</c> 转成 <c>jdbc:postgresql://…</c>（与 Go masterConfig 相同）。
+    /// Java 展示 spring.datasource.dynamic 主库的原始 JDBC 地址与用户名。
     /// </summary>
     public static MasterDataSource FromDatabaseUrl(string raw)
     {
-        if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) || uri.Scheme != "mysql" || uri.Authority.Length == 0)
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) || uri.Authority.Length == 0)
         {
             return new MasterDataSource((DataSourceConfig?)null);
         }
-        var jdbc = "jdbc:mysql://" + uri.Authority + uri.AbsolutePath;
+        var kind = uri.Scheme switch
+        {
+            "mysql" => "mysql",
+            "postgres" or "postgresql" => "postgresql",
+            _ => null,
+        };
+        if (kind is null)
+        {
+            return new MasterDataSource((DataSourceConfig?)null);
+        }
+        var jdbc = "jdbc:" + kind + "://" + uri.Authority + uri.AbsolutePath;
         var query = QueryParams(uri.Query.TrimStart('?'));
         var kept = new List<string>();
         foreach (var key in MasterParams)

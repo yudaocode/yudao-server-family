@@ -38,7 +38,7 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 
 var clock = new AppClock(config.TimeZone);
-var dbFactory = new DbFactory(DbFactory.MySqlConnectionString(config.DatabaseUrl, config.DatabaseMaxOpenConns));
+var dbFactory = DbFactory.FromUrl(config.DatabaseUrl, config.DatabaseMaxOpenConns);
 await SchemaCheck.CheckColumnsAsync(dbFactory.Create(), SystemModule.RequiredColumns);
 await SchemaCheck.CheckColumnsAsync(dbFactory.Create(), InfraModule.RequiredColumns);
 var redis = await RedisConnections.ConnectAsync(config.RedisUrl);
@@ -59,6 +59,7 @@ var app = builder.Build();
 var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Yudao.Server");
 #pragma warning disable CA1848, CA1873 // 启动时的几条日志不在热路径
 logger.LogInformation("时区 timeZone={TimeZone}", config.TimeZone.Id);
+logger.LogInformation("主库 dialect={Dialect}", dbFactory.Dialect);
 logger.LogInformation("验证码 enable={Enable} type={Type}", config.CaptchaEnable, CaptchaTypes.ToJavaName(config.CaptchaType));
 logger.LogInformation("API 访问日志 enable={Enable}", config.AccessLogEnable);
 logger.LogInformation("短信验证码范围 begin={Begin} end={End}", config.SmsCode.BeginCode, config.SmsCode.EndCode);

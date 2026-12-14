@@ -87,10 +87,10 @@ internal sealed class TenantRepository
         db.QueryableNoTenant<TenantDO>().Where(it => it.Status == status).OrderBy(it => it.Id).ToListAsync();
 
     /// <summary>
-    /// TenantMapper#selectListByWebsite：MyBatisUtils.findInSet("websites") 的 MySQL 形式。
+    /// TenantMapper#selectListByWebsite：MyBatisUtils.findInSet("websites")，按主库方言（<see cref="SqlDialects.FindInSet"/>）。
     /// </summary>
     public Task<List<TenantDO>> SelectListByWebsiteAsync(ISqlSugarClient db, string website) =>
-        db.QueryableNoTenant<TenantDO>().Where("FIND_IN_SET(@website, websites) > 0", new { website })
+        db.QueryableNoTenant<TenantDO>().Where(db.FindInSet("@website", "websites"), new { website })
             .OrderBy(it => it.Id).ToListAsync();
 
     private static async Task<TenantDO?> FirstAsync(ISugarQueryable<TenantDO> query)
