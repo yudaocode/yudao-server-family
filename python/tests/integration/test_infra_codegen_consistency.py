@@ -1,6 +1,7 @@
 """代码生成表定义与字段的一致性在真库上（MySQL 与 PostgreSQL）：同步在写事务里重新锁定并核对父表定义，删除、批量
 删除、修改按同一顺序先锁父表定义行。用普通的同步、删除操作，在读取表结构之后或持锁期间暂停，核对已删除的表不留下
-活动字段、并发同步不产生重复字段、读取期间改了表名时按新定义重读。另含导入表名契约（字面比较、逗号拆分、空串）、
+活动字段、并发同步不产生重复字段、读取期间改了表名时按新定义重读（读取失败时同样先复核）、同步后旧编辑页保存（同
+Java）。另含导入表名契约（字面比较、逗号拆分、空串、Java equalsIgnoreCase 的逐字符大小写）、
 PostgreSQL 主键 INCLUDE 附带列不算主键，以及更新接口 columns 的 null 成员与顶层重复字段的响应顺序。"""
 
 from __future__ import annotations
@@ -14,11 +15,11 @@ from typing import Any
 import pytest
 
 from app.framework.db import POSTGRESQL
-from app.framework.exception import ServiceException
+from app.framework.exception import NOT_IMPLEMENTED, ServiceException
 from app.framework.web.params import LongList
 from app.infra.codegen import repository
 from app.infra.codegen.meta import DbTableInfo, MetaReader
-from app.infra.error_code import CODEGEN_IMPORT_TABLE_NULL, CODEGEN_TABLE_NOT_EXISTS
+from app.infra.error_code import CODEGEN_IMPORT_TABLE_NULL, CODEGEN_SUB_COLUMN_NOT_EXISTS, CODEGEN_TABLE_NOT_EXISTS
 
 from .conftest import Env
 from .test_infra_codegen_generated import _codegen
@@ -211,6 +212,119 @@ async def test_sync_rereads_when_definition_renamed(
     gate.release.set()
     await asyncio.wait_for(sync, WAIT)
     assert sorted(await active_columns(env, table_id)) == ["id", "name", "title"]
+
+
+def pause_before_read(monkeypatch: pytest.MonkeyPatch, table_name: str, gate: Gate) -> None:
+    """读取指定表的表结构之前暂停一次。"""
+    original = MetaReader.get_table
+    paused = False
+
+    async def get_table(self: MetaReader, name: str) -> DbTableInfo | None:
+        nonlocal paused
+        if name == table_name and not paused:
+            paused = True
+            await gate.pause()
+        return await original(self, name)
+
+    monkeypatch.setattr(MetaReader, "get_table", get_table)
+
+
+@pytest.mark.parametrize("change", ["rename", "delete", "none"])
+async def test_sync_rechecks_definition_when_old_read_fails(
+    env: Env, tables: Callable[..., Awaitable[str]], monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """按旧表名读取失败（旧表已删）时先锁住复核表定义：读取期间已改名则按新表名重读并同步，已删除报表定义不存在，
+    未变才报导入的表不存在。"""
+    codegen = _codegen(env)
+    old = await tables()
+    renamed = await tables([*BASE_COLUMNS, ("title", "varchar(64)", "varchar(64)", True)])
+    [table_id] = await codegen.create_codegen_list(1, "it", 0, [old])
+    await env.sql(f"DROP TABLE {old}")
+    gate = Gate()
+    pause_before_read(monkeypatch, old, gate)
+    sync = asyncio.create_task(codegen.sync_codegen_from_db(1, table_id))
+    await asyncio.wait_for(gate.reached.wait(), WAIT)
+    if change == "rename":
+        await env.sql("UPDATE infra_codegen_table SET table_name = :n WHERE id = :t", n=renamed, t=table_id)
+    elif change == "delete":
+        await codegen.delete_codegen(1, table_id)
+    gate.release.set()
+    if change == "rename":
+        await asyncio.wait_for(sync, WAIT)
+        assert sorted(await active_columns(env, table_id)) == ["id", "name", "title"]
+        return
+    with pytest.raises(ServiceException) as caught:
+        await asyncio.wait_for(sync, WAIT)
+    want = CODEGEN_TABLE_NOT_EXISTS if change == "delete" else CODEGEN_IMPORT_TABLE_NULL
+    assert error_code(caught) == want.code
+    assert await active_columns(env, table_id) == ([] if change == "delete" else ["id", "name"])
+
+
+async def test_import_table_name_unicode_case_like_java(env: Env, tables: Callable[..., Awaitable[str]]) -> None:
+    """导入表名按 String#equalsIgnoreCase 逐字符比较：表 …_ı 可用 …_I 导入、表 …_i 可用 …_İ 导入、表 …_ß 可用 …_ẞ
+    导入（修订前按 str.lower 三处都判不等）；ß 与 SS 不等。"""
+    codegen = _codegen(env)
+    bases = ["cg_it_" + secrets.token_hex(4) for _ in range(3)]
+    dotless, plain, sharp = (
+        await tables(name=bases[0] + "_ı"),
+        await tables(name=bases[1] + "_i"),
+        await tables(name=bases[2] + "_ß"),
+    )
+    with pytest.raises(ServiceException) as caught:
+        await codegen.create_codegen_list(1, "it", 0, [bases[2].upper() + "_SS"])
+    assert error_code(caught) == CODEGEN_IMPORT_TABLE_NULL.code
+    names = [bases[0].upper() + "_I", bases[1] + "_İ", bases[2] + "_ẞ"]
+    ids = await codegen.create_codegen_list(1, "it", 0, names)
+    stored = []
+    for table_id in ids:
+        [[name]] = await env.sql("SELECT table_name FROM infra_codegen_table WHERE id = :t", t=table_id)
+        stored.append(name)
+    assert stored == [dotless, plain, sharp]
+
+
+async def test_stale_editor_save_after_sync_like_java(env: Env, tables: Callable[..., Awaitable[str]]) -> None:
+    """同步把字段删除重建（编号全换）后，用同步前打开的编辑页保存：与 Java updateCodegen 相同——子表关联字段只在请求的
+    columns 里找（旧编号在请求里，校验通过），表与字段按 updateById 带 deleted = 0 更新，旧编号的字段已删除、更新 0 行
+    不报错，返回成功且 sub_join_column_id 保留旧编号；之后生成主表时按子表关联字段不存在报错。重新打开编辑页（取新
+    编号）保存后可以生成。"""
+    codegen = _codegen(env)
+    master, sub = await tables(), await tables([*BASE_COLUMNS, ("master_id", "bigint", "int8", False)])
+    [master_id, sub_id] = await codegen.create_codegen_list(1, "it", 0, [master, sub])
+    await env.sql("UPDATE infra_codegen_table SET template_type = 10 WHERE id = :t", t=master_id)
+    admin = await super_admin(env)
+
+    async def editor() -> tuple[dict[str, Any], list[dict[str, Any]], int]:
+        detail = (await admin.call("GET", "/infra/codegen/detail", tableId=sub_id))["data"]
+        join = next(column["id"] for column in detail["columns"] if column["columnName"] == "master_id")
+        table = {**detail["table"], "parentMenuId": 1, "templateType": 15, "masterTableId": master_id}
+        return {**table, "subJoinColumnId": join}, detail["columns"], join
+
+    stale_table, stale_columns, stale_join = await editor()
+    await codegen.sync_codegen_from_db(1, sub_id)
+    _, _, active_join = await editor()
+    assert active_join != stale_join
+    saved = await admin.call(
+        "PUT",
+        "/infra/codegen/update",
+        {"table": stale_table, "columns": [{**c, "columnComment": "旧编辑页"} for c in stale_columns]},
+    )
+    assert saved == {"code": 0, "data": True, "msg": ""}
+    [[join]] = await env.sql("SELECT sub_join_column_id FROM infra_codegen_table WHERE id = :t", t=sub_id)
+    assert join == stale_join
+    # 活动字段与已删除的旧编号字段都没有被这次保存改动（updateById 带 deleted = 0）
+    comments = await env.sql("SELECT column_comment FROM infra_codegen_column WHERE table_id = :t", t=sub_id)
+    assert len(comments) == 2 * len(stale_columns)
+    assert all(row[0] != "旧编辑页" for row in comments)
+    with pytest.raises(ServiceException) as caught:
+        await codegen.generation_codes(master_id)
+    assert error_code(caught) == CODEGEN_SUB_COLUMN_NOT_EXISTS.code
+
+    fresh_table, fresh_columns, _ = await editor()
+    saved = await admin.call("PUT", "/infra/codegen/update", {"table": fresh_table, "columns": fresh_columns})
+    assert saved["code"] == 0, saved
+    with pytest.raises(ServiceException) as caught:
+        await codegen.generation_codes(master_id)
+    assert error_code(caught) == NOT_IMPLEMENTED.code  # 主子表校验已通过，到首版未实现的主表模板
 
 
 async def test_import_table_name_contract(env: Env, tables: Callable[..., Awaitable[str]]) -> None:

@@ -23,13 +23,15 @@ from test_system_admin import SYSTEM_ERROR
 ACCESS_SEQ = "system_oauth2_access_token_seq"
 REFRESH_SEQ = "system_oauth2_refresh_token_seq"
 
-# python/AGENTS.md 第 13 节「OAuth2 令牌序列」的初始化语句（原样）
-SEQUENCE_INIT = (f"SELECT setval('{ACCESS_SEQ}', GREATEST((SELECT last_value FROM {ACCESS_SEQ}), "
+# python/AGENTS.md 第 13 节「OAuth2 令牌序列」的初始化语句（原样）。三参数 setval：没有编号达到 last_value 时保留
+# is_called（未取过号的空库下一个仍是 last_value，不跳号），否则推到已用的最大编号并标记已取
+SEQUENCE_INIT = (f"SELECT setval('{ACCESS_SEQ}', GREATEST(s.last_value, m.id), s.is_called OR m.id >= s.last_value) "
+                 f"FROM {ACCESS_SEQ} s, (SELECT GREATEST("
                  "(SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token), "
-                 "(SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token)));")
+                 "(SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token)) AS id) m;")
 # 同节回切到按表名取刷新序列的旧版本前的对齐语句（原样）
-ROLLBACK_INIT = (f"SELECT setval('{REFRESH_SEQ}', GREATEST((SELECT last_value FROM {REFRESH_SEQ}), "
-                 "(SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token)));")
+ROLLBACK_INIT = (f"SELECT setval('{REFRESH_SEQ}', GREATEST(s.last_value, m.id), s.is_called OR m.id >= s.last_value) "
+                 f"FROM {REFRESH_SEQ} s, (SELECT COALESCE(MAX(id), 0) AS id FROM system_oauth2_refresh_token) m;")
 
 
 def evidence(name, **values):
@@ -205,6 +207,50 @@ class TokenSequenceTest(unittest.TestCase):
         self.assertEqual(run_sql(f"SELECT id FROM system_oauth2_refresh_token WHERE refresh_token = {sql_string(token)};"),
                          [[str(x + 2)]])
         evidence("rollback_realign", base=x, login=(x + 1, x + 2), realigned_to=x + 1, old_version_refresh=x + 2)
+
+    @unittest.skipUnless(is_postgres(), "PostgreSQL 的序列")
+    def test_sequence_statements_keep_unused_sequence(self):
+        """两条语句换到本用例新建的序列与表上原样执行（只替换对象名）：未取过号的空序列、表里没有行时下一个仍取 1，
+        重复执行不变；表里已有 1 时下一个取 2；已取到 5、表里最大 3 时不动（下一个 6）；表里最大 9 时推到 9（下一个
+        10）。修订前的两参数 setval 在空库上把序列标记为已取，第一个编号从 2 开始。"""
+        suffix = secrets.token_hex(4)
+        seq, refresh_table, access_table = f"e2e_seq_{suffix}", f"e2e_refresh_{suffix}", f"e2e_access_{suffix}"
+        self.addCleanup(pg, f"DROP SEQUENCE IF EXISTS {seq}; DROP TABLE IF EXISTS {refresh_table}, {access_table};")
+        init = (SEQUENCE_INIT.replace(ACCESS_SEQ, seq).replace("system_oauth2_refresh_token", refresh_table)
+                .replace("system_oauth2_access_token", access_table))
+        realign = ROLLBACK_INIT.replace(REFRESH_SEQ, seq).replace("system_oauth2_refresh_token", refresh_table)
+        self.assertNotIn("system_oauth2", init + realign)
+
+        def fresh(*ids):
+            pg(f"DROP SEQUENCE IF EXISTS {seq}; DROP TABLE IF EXISTS {refresh_table}, {access_table}; "
+               f"CREATE SEQUENCE {seq} START 1; CREATE TABLE {refresh_table} (id int8 PRIMARY KEY); "
+               f"CREATE TABLE {access_table} (id int8 PRIMARY KEY);"
+               + "".join(f" INSERT INTO {refresh_table} VALUES ({i});" for i in ids))
+
+        def next_after(*statements):
+            for statement in statements:
+                pg(statement)
+            return scalar(f"SELECT nextval('{seq}');")
+
+        results = {}
+        for name, statement in (("init", init), ("realign", realign)):
+            fresh()
+            results[(name, "empty")] = next_after(statement, statement)
+            fresh(1)
+            results[(name, "row_1")] = next_after(statement)
+            fresh(3)
+            results[(name, "called_5_max_3")] = next_after(f"SELECT setval('{seq}', 5);", statement, statement)
+            fresh(9)
+            results[(name, "called_5_max_9")] = next_after(f"SELECT setval('{seq}', 5);", statement, statement)
+        for name in ("init", "realign"):
+            self.assertEqual([results[(name, case)] for case in ("empty", "row_1", "called_5_max_3", "called_5_max_9")],
+                             [1, 2, 6, 10], name)
+        # 对照：修订前的两参数写法在同一空库上跳过 1
+        fresh()
+        results[("two_arg", "empty")] = next_after(f"SELECT setval('{seq}', GREATEST((SELECT last_value FROM {seq}), "
+                                                   f"(SELECT COALESCE(MAX(id), 0) FROM {refresh_table})));")
+        self.assertEqual(results[("two_arg", "empty")], 2)
+        evidence("sequence_is_called", **{f"{name}_{case}": value for (name, case), value in results.items()})
 
     @unittest.skipIf(is_postgres(), "MySQL 自增")
     def test_mysql_after_existing_rows(self):

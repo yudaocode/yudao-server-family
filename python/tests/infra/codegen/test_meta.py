@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from app.infra.codegen import naming
 from app.infra.codegen.builder import TEMPLATE_ONE, build_columns, build_table
 from app.infra.codegen.meta import (
     EXCLUDE_TABLES,
@@ -24,6 +27,8 @@ from app.infra.codegen.meta import (
     table_name_matches,
 )
 from app.infra.codegen.naming import (
+    ends_with_ignore_case,
+    equals_ignore_case,
     remove_line_contains,
     remove_prefix,
     remove_suffix_ignore_case,
@@ -35,6 +40,8 @@ from app.infra.codegen.naming import (
     to_underline_case,
     underline_to_camel,
 )
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.mark.parametrize(
@@ -206,6 +213,61 @@ def test_include_matches_is_literal() -> None:
     assert not include_matches(["probe_.*"], "probe_types")
     assert not include_matches(["(a+)+$"], "a" * 40 + "!")
     assert not include_matches([], "probe_types")
+
+
+def test_character_case_matches_java17() -> None:
+    """单码点大小写同 Java 17 Character.toUpperCase/toLowerCase(int)：fixtures/java17-character-case.tsv 是 corretto
+    17.0.17 对全部码位（除代理项）实测导出的非恒等映射（码点、大写、小写，十六进制），表外码点两者都不变。"""
+    mapped: dict[int, tuple[int, int]] = {}
+    for line in (FIXTURES / "java17-character-case.tsv").read_text().splitlines():
+        cp, upper, lower = (int(part, 16) for part in line.split("\t"))
+        mapped[cp] = (upper, lower)
+    assert len(mapped) == 2799
+    for cp in range(0x110000):
+        if 0xD800 <= cp <= 0xDFFF:
+            continue
+        upper, lower = mapped.get(cp, (cp, cp))
+        assert (ord(naming._upper(chr(cp))), ord(naming._lower(chr(cp)))) == (upper, lower), hex(cp)
+
+
+# corretto 17.0.17 实跑 String#equalsIgnoreCase 与 regionMatches(true, ...) 的结果（两者对每对都相同）
+JAVA_EQUALS_IGNORE_CASE = [
+    ("İ", "i", True),
+    ("İ", "I", True),
+    ("ı", "i", True),
+    ("ı", "I", True),
+    ("PROBE_İ", "probe_i", True),
+    ("probe_ı", "PROBE_I", True),
+    ("ß", "SS", False),
+    ("ß", "ẞ", True),
+    ("ᾳ", "ᾼ", True),
+    ("Σ", "ς", True),
+    ("σ", "ς", True),
+    ("K", "k", True),
+    ("Ω", "ω", True),
+    ("\U00010400", "\U00010428", True),
+    ("ǅ", "Ǆ", True),
+    ("ǅ", "ǆ", True),
+    ("µ", "Μ", True),
+    ("ÿ", "Ÿ", True),
+    ("probe_types", "PROBE_TYPES", True),
+]
+
+
+@pytest.mark.parametrize(("a", "b", "want"), JAVA_EQUALS_IGNORE_CASE)
+def test_equals_ignore_case_matches_java(a: str, b: str, want: bool) -> None:
+    assert equals_ignore_case(a, b) is want
+    assert ends_with_ignore_case("x" + a, b) is want
+    assert include_matches([b], a) is want
+    assert table_name_matches(b, a) is want
+
+
+def test_equals_ignore_case_utf16_length() -> None:
+    """长度按 UTF-16 码元：补充平面字符与两个普通字符不等，只看码点个数也不能判等。"""
+    assert not equals_ignore_case("\U00010400", "ab")
+    assert not equals_ignore_case("\U00010400a", "a\U00010400")
+    assert not ends_with_ignore_case("a", "\U00010400")
+    assert ends_with_ignore_case("x\U00010428", "\U00010400")
 
 
 async def test_get_table_by_comma_names_and_empty() -> None:

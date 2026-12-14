@@ -49,10 +49,11 @@ KEY_SEND_IP_COUNT = "sms_code_send_ip_count:{}:{}"
 KEY_SEND_IP_HOUR_COUNT = "sms_code_send_ip_hour_count:{}:{}"
 
 # 同一手机号签发的数据库命名锁（Database.locked_transaction 的命名空间，键为手机号）：MySQL 锁名为
-# `yudao:sms_code_send:SHA-1(库名:手机号)`，与 PHP、Node.js 相同（与 b90cf6d 的锁名不同，混版切换先排空旧版签发，见
-# python/AGENTS.md 第 13 节）
+# `yudao:sms_code_send:SHA-1(库名:手机号)`，与 PHP、Node.js、115d495 相同（与 b90cf6d 的原样短名不同，从 b90cf6d 切换先
+# 排空旧版签发，见 python/AGENTS.md 第 13 节的切换矩阵）
 SEND_LOCK_NAMESPACE = "sms_code_send"
-# PostgreSQL 咨询锁沿用 b90cf6d 的名称（键为它的 SHA-256 前 8 字节），共用一个业务库的新旧版本交叉签发时仍互斥
+# PostgreSQL 咨询锁沿用 b90cf6d 的名称（键为它的 SHA-256 前 8 字节），与 b90cf6d 交叉签发时仍互斥；115d495 的键取
+# `sms_code_send:手机号`，与本版不同，从 115d495 切换先排空旧版签发
 SEND_ADVISORY_LOCK_NAME = "sms_code_send_lock:{}"
 
 # SmsCodeRedisDAO 的两段 Lua 脚本（原样）

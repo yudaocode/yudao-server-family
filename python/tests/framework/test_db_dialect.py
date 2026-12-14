@@ -1,5 +1,6 @@
 """数据库方言差异（同 Go 参照 db 包）：连接串、bit(1)/bool、deleted int2、FIND_IN_SET。"""
 
+import hashlib
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -25,6 +26,7 @@ from app.framework.db import (
     parse_database_url,
     parse_mysql_url,
 )
+from app.system.sms.code import SEND_ADVISORY_LOCK_NAME, SEND_LOCK_NAMESPACE
 
 MY = mysql.dialect()
 PG = postgresql.dialect()
@@ -131,11 +133,30 @@ def test_named_lock_names() -> None:
     assert MYSQL_LOCK_NAME_SQL == (
         "CONCAT('yudao:', :namespace, ':', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', :key)))"
     )
-    # PostgreSQL 咨询锁键：同名稳定、落在 bigint 范围内（短信签发沿用 b90cf6d 的名称 sms_code_send_lock:手机号）
+    # PostgreSQL 咨询锁键：同名稳定、落在 bigint 范围内
     key = _advisory_lock_key("sms_code_send_lock:13900000000")
     assert key == _advisory_lock_key("sms_code_send_lock:13900000000")
     assert key != _advisory_lock_key("sms_code_send_lock:13900000001")
     assert -(2**63) <= key < 2**63
+
+
+# 两个前代对手机号 13900000000 实际使用的签发锁：用各自提交里的 `_mysql_lock_name`、`_advisory_lock_key` 原函数算出后
+# 写成字面量（output/family-six-system-infra.PUzvG2/python/r13/sms/vectors.py），不随当前哈希函数变化
+B90CF6D_PG_KEY = 8778982280397403946  # SHA-256("sms_code_send_lock:13900000000") 前 8 字节
+B90CF6D_MYSQL_NAME = "sms_code_send_lock:13900000000"  # 不超过 64 个字符时原样作为 GET_LOCK 名称
+P115D495_PG_KEY = 9019380467038286230  # SHA-256("sms_code_send:13900000000") 前 8 字节
+
+
+def test_sms_send_lock_against_previous_versions() -> None:
+    """当前签发锁与两个前代的对应关系（python/AGENTS.md 第 13 节的切换矩阵）：PostgreSQL 与 b90cf6d 同键、与 115d495
+    不同；MySQL 与 b90cf6d 的原样短名不同，与 115d495 是同一个服务端表达式（MYSQL_LOCK_NAME_SQL 原文见上）。"""
+    current_pg = _advisory_lock_key(SEND_ADVISORY_LOCK_NAME.format("13900000000"))
+    assert current_pg == B90CF6D_PG_KEY
+    assert current_pg != P115D495_PG_KEY
+    assert _advisory_lock_key(f"{SEND_LOCK_NAMESPACE}:13900000000") == P115D495_PG_KEY  # 不传 advisory_name 时的默认键
+    current_mysql = "yudao:sms_code_send:" + hashlib.sha1(b"ruoyi-vue-pro:13900000000").hexdigest()
+    assert current_mysql == "yudao:sms_code_send:c05f9da867f0825ba94ff0a74a7ed68fea9b6915"
+    assert current_mysql != B90CF6D_MYSQL_NAME
 
 
 async def test_named_lock_namespace_length() -> None:

@@ -1,17 +1,56 @@
 """代码生成用到的 hutool 5.8.48 字符串工具（CharSequenceUtil、NamingCase）与 MyBatis Plus NamingStrategy，规则同 Go
-参照 `internal/infra/codegen/naming.go`。大小写转换按 Java Character 的单字符映射（映射成多个字符时保持原样）。"""
+参照 `internal/infra/codegen/naming.go`。大小写转换按 Java 17 Character 的单码点映射（UnicodeData 简单映射）。"""
 
 from __future__ import annotations
 
+# Python 3.12（Unicode 15）str.upper/lower 取单字符结果与 Java 17 Character.toUpperCase/toLowerCase（Unicode 13）不同的
+# 码位，由 Java 17 对全部码位实测导出后逐一核对：带下标 iota 的希腊字母大写为标题形式（Python 完整映射是两个字符）、
+# U+0130 小写为 i（Python 为 i 加组合点）、Unicode 14/15 新增的字母 Java 17 不转换
+_UPPER_EXTRA = {0x1FB3: 0x1FBC, 0x1FC3: 0x1FCC, 0x1FF3: 0x1FFC} | {
+    cp: cp + 8 for base in (0x1F80, 0x1F90, 0x1FA0) for cp in range(base, base + 8)
+}
+_LOWER_EXTRA = {0x130: 0x69}
+_UNMAPPED_IN_JAVA17 = frozenset(
+    (0x2C2F, 0x2C5F, 0xA7C0, 0xA7C1, 0xA7D0, 0xA7D1, *range(0xA7D6, 0xA7DA), *range(0x10570, 0x105BD))
+)
+
 
 def _upper(ch: str) -> str:
+    """Character.toUpperCase(int)。"""
+    cp = ord(ch)
+    if cp < 0x80:
+        return ch.upper()
+    if cp in _UNMAPPED_IN_JAVA17:
+        return ch
+    if cp in _UPPER_EXTRA:
+        return chr(_UPPER_EXTRA[cp])
     mapped = ch.upper()
     return mapped if len(mapped) == 1 else ch
 
 
 def _lower(ch: str) -> str:
+    """Character.toLowerCase(int)。"""
+    cp = ord(ch)
+    if cp < 0x80:
+        return ch.lower()
+    if cp in _UNMAPPED_IN_JAVA17:
+        return ch
+    if cp in _LOWER_EXTRA:
+        return chr(_LOWER_EXTRA[cp])
     mapped = ch.lower()
     return mapped if len(mapped) == 1 else ch
+
+
+def _char_equals_ignore_case(a: str, b: str) -> bool:
+    """String#regionMatches(true, ...) 对一对字符的判断：相同，或转大写后相同，或大写再转小写后相同。"""
+    if a == b:
+        return True
+    upper_a, upper_b = _upper(a), _upper(b)
+    return upper_a == upper_b or _lower(upper_a) == _lower(upper_b)
+
+
+def _utf16_length(text: str) -> int:
+    return len(text) if text.isascii() else len(text) + sum(1 for ch in text if ord(ch) > 0xFFFF)
 
 
 def upper_first(text: str) -> str:
@@ -29,16 +68,19 @@ def remove_prefix(text: str, prefix: str) -> str:
     return text[len(prefix) :] if prefix and text.startswith(prefix) else text
 
 
-def _fold(text: str) -> str:
-    return "".join(_lower(ch) for ch in text)
-
-
 def equals_ignore_case(a: str, b: str) -> bool:
-    return _fold(a) == _fold(b)
+    """String#equalsIgnoreCase（JDK 17）：UTF-16 长度相同且逐字符（补充平面字符按码点）忽略大小写相等。码点个数不同而
+    UTF-16 长度相同时必有代理项与普通字符相对，Java 也判为不等。"""
+    if len(a) != len(b) or _utf16_length(a) != _utf16_length(b):
+        return False
+    return all(_char_equals_ignore_case(x, y) for x, y in zip(a, b, strict=True))
 
 
 def ends_with_ignore_case(text: str, suffix: str) -> bool:
-    return _fold(text).endswith(_fold(suffix))
+    """hutool endWithIgnoreCase → String#regionMatches(true, 末尾对齐, suffix, 0, suffix.length())。"""
+    if len(suffix) > len(text):
+        return False
+    return equals_ignore_case(text[len(text) - len(suffix) :], suffix)
 
 
 def remove_suffix_ignore_case(text: str, suffix: str) -> str:

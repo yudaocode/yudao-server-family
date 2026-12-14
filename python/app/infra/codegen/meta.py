@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from app.infra.codegen.naming import underline_to_camel
+from app.infra.codegen.naming import equals_ignore_case, underline_to_camel
 
 MYSQL = "mysql"
 POSTGRESQL = "postgresql"
@@ -66,7 +66,7 @@ def format_comment(comment: str | None) -> str:
 def table_name_matches(pattern: str, table: str) -> bool:
     """StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配（无法编译时不匹配）。只用于
     固定的排除规则 EXCLUDE_TABLES；用户提交的表名按 include_names、include_matches 只做字面比较。"""
-    if pattern.lower() == table.lower():
+    if equals_ignore_case(pattern, table):
         return True
     try:
         return re.fullmatch(pattern, table) is not None
@@ -85,10 +85,10 @@ def include_names(name: str) -> list[str]:
 
 
 def include_matches(names: Sequence[str], table: str) -> bool:
-    """拆开后的任一名字与表名忽略大小写相等（Java tableNameMatches 的 equalsIgnoreCase 分支）。不把用户提交的名字当
-    正则（有意差异：Java 还按正则全匹配，回溯开销高的模式会阻塞本进程的事件循环），匹配成本与表数、名字数成正比。"""
-    lowered = table.lower()
-    return any(name.lower() == lowered for name in names)
+    """拆开后的任一名字与表名忽略大小写相等（Java tableNameMatches 的 String#equalsIgnoreCase 分支，逐字符按 Java 17
+    Character 映射比较：PROBE_İ 与 probe_i、probe_ı 与 PROBE_I 都相等，ß 与 SS 不等）。不把用户提交的名字当正则（有意
+    差异：Java 还按正则全匹配，回溯开销高的模式会阻塞本进程的事件循环），匹配成本与表数、名字数成正比。"""
+    return any(equals_ignore_case(name, table) for name in names)
 
 
 def mysql_jdbc_type(data_type: str, column_type: str) -> str:

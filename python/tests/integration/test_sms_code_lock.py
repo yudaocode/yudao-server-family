@@ -15,6 +15,7 @@ COMMITTED 事务与连接上（`Database.locked_transaction`）。短信服务�
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import secrets
 from typing import Any
 
@@ -280,9 +281,13 @@ async def test_mysql_lock_name_scoped_to_database(env: Env, monkeypatch: pytest.
     await asyncio.wait_for(paused.entered.wait(), timeout=30)
 
     lock = {"namespace": SEND_LOCK_NAMESPACE, "key": mobile}
-    legacy = {"n": "sms_code_send_lock:" + mobile}  # 对照：不带库名的锁名
+    legacy = {"n": "sms_code_send_lock:" + mobile}  # 对照：b90cf6d 的原样短名（不带库名）
     async with env.db.engine.connect() as mine, env.db.engine.connect() as peer:
         try:
+            # 服务端拼出的锁名同 115d495 与 PHP、Node.js：yudao:sms_code_send:SHA-1(库名:手机号)
+            database = (await mine.execute(text("SELECT DATABASE()"))).scalar_one()
+            expected = "yudao:sms_code_send:" + hashlib.sha1(f"{database}:{mobile}".encode()).hexdigest()
+            assert (await mine.execute(text(f"SELECT {MYSQL_LOCK_NAME_SQL}"), lock)).scalar_one() == expected
             # 同一实例上的另一个库（information_schema 人人可用）：同一手机号的锁名不同，立即拿到
             await peer.exec_driver_sql("USE information_schema")
             assert (await peer.execute(text(f"SELECT GET_LOCK({MYSQL_LOCK_NAME_SQL}, 0)"), lock)).scalar_one() == 1
@@ -313,7 +318,9 @@ async def test_postgres_advisory_lock_shared_with_previous_version(env: Env) -> 
     sms = RecordingSms()
     codes_service = service(env, sms)
     mobile = new_mobile()
-    legacy_key = _advisory_lock_key("sms_code_send_lock:" + mobile)
+    # 按 b90cf6d 的公式独立计算（不经当前的 _advisory_lock_key，固定向量见 test_db_dialect.py）
+    digest = hashlib.sha256(("sms_code_send_lock:" + mobile).encode()).digest()
+    legacy_key = int.from_bytes(digest[:8], "big", signed=True)
     async with env.db.engine.connect() as old_version, old_version.begin():
         held = await old_version.execute(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": legacy_key})
         assert held.scalar_one() is True

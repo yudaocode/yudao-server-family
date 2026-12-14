@@ -227,17 +227,23 @@ class CodegenService:
         从 1 起，所以已有字段每次都判为修改（全部删除后按库重建），与 Java 相同。
 
         表结构在写事务之外读取（外部数据源与主库连接池都不在持锁期间占用），写事务里先锁住并重新核对父表定义：读取期间
-        表定义被删除时报不存在、不写字段（不会给已删除的表留下活动字段）；表名或数据源被修改时按新定义重读。同一表定义的
-        并发同步、删除在锁上串行，字段按最新提交的版本比较。"""
+        表定义被删除时报不存在、不写字段（不会给已删除的表留下活动字段）；表名或数据源被修改时按新定义重读。按旧表名或
+        旧数据源读取失败（连不上、表不存在、注释为空等）时同样先锁住复核：表定义已删除报不存在，已改名或换数据源按新定义
+        重读，未变才报这次读取的错误。同一表定义的并发同步、删除在锁上串行，字段按最新提交的版本比较。"""
         for _ in range(_SYNC_ATTEMPTS):
             async with self._db.session() as session:
                 table = await repository.select_table(session, table_id)
             if table is None:
                 raise ServiceException.of(CODEGEN_TABLE_NOT_EXISTS)
             source = (table["table_name"], table["data_source_config_id"])
-            async with self._reader(table["data_source_config_id"]) as reader:
-                read = await reader.get_table(table["table_name"])
-            info = validate_table_info(read)
+            info: DbTableInfo | None = None
+            failure: Exception | None = None
+            try:
+                async with self._reader(table["data_source_config_id"]) as reader:
+                    read = await reader.get_table(table["table_name"])
+                info = validate_table_info(read)
+            except Exception as error:
+                failure = error
             async with self._db.session() as session, session.begin():
                 await session.connection(execution_options=_READ_COMMITTED)
                 locked = await repository.lock_table(session, table_id)
@@ -245,6 +251,9 @@ class CodegenService:
                     raise ServiceException.of(CODEGEN_TABLE_NOT_EXISTS)
                 if (locked["table_name"], locked["data_source_config_id"]) != source:
                     continue  # 读取期间改了表名或数据源：本事务未写入，按新定义重读
+                if failure is not None:
+                    raise failure
+                assert info is not None
                 await self._sync_columns(session, operator, table_id, info)
                 return
         raise SyncDefinitionChangedError(f"表定义({table_id})在同步期间反复变更表名或数据源")
