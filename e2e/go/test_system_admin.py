@@ -11,6 +11,7 @@
 - ErrorCodeConstants 的业务码与文案；Spring MVC 在 @PreAuthorize 之前完成参数绑定与 @Valid 校验
 """
 
+import re
 import secrets
 import threading
 import time
@@ -368,6 +369,65 @@ class TenantAdminTest(unittest.TestCase):
                          ok(True))
 
 
+class HeldSession:
+    """后台会话执行一段「先加锁、再 DO SLEEP(n)、之后提交」的事务，供主测试在它持锁期间发请求。
+
+    - 只认这一个会话：把事务里唯一的 DO SLEEP(n) 改成带本次随机尾数的 DO SLEEP(n.000xxxxxx)（多睡不到 1 毫秒），
+      按这条语句查 PROCESSLIST / pg_stat_activity；同库其它事务的 SLEEP（包括用例自己挡锁的会话）语句不同，不会被认作目标。
+      看到它在执行，说明前面的加锁语句都已成功（mysql 批处理与 psql ON_ERROR_STOP 遇错即停）；
+    - 后台 run_sql 的异常在主线程里由 wait_locked 或 join 重新抛出，不会被当成「已经提交」。
+    """
+
+    def __init__(self, sql):
+        sleeps = re.findall(r"DO SLEEP\((\d+)\)", sql)
+        if len(sleeps) != 1:
+            raise ValueError("事务里要有且只有一条 DO SLEEP(整数秒)：" + sql)
+        self.statement = f"DO SLEEP({sleeps[0]}.000{secrets.randbelow(10 ** 6):06d})"
+        self.sql = sql.replace(f"DO SLEEP({sleeps[0]})", self.statement)
+        self.rows, self.error = None, None
+        self.thread = threading.Thread(target=self._run)
+        self.thread.start()
+
+    def _run(self):
+        try:
+            self.rows = run_sql(self.sql)
+        except BaseException as error:  # 交给主线程重新抛出
+            self.error = error
+
+    def sleeping(self):
+        """目标会话此刻是否正在执行它的 SLEEP。"""
+        if is_postgres():
+            seconds = self.statement[len("DO SLEEP("):-1]
+            probe = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
+                     f"AND query LIKE '%pg_sleep({seconds})%';")
+        else:
+            probe = ("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
+                     f"AND INFO LIKE '%{self.statement}%';")
+        return run_sql(probe, rewrite=False)[-1][0] != "0"
+
+    def wait_locked(self, timeout=60):
+        """看到目标会话进入 SLEEP（已持锁）返回 True；没看到它就已正常结束（事务已提交）返回 False；后台出错时抛出该异常。"""
+        deadline = time.monotonic() + timeout
+        while True:
+            if not self.thread.is_alive():
+                self.join()
+                return False
+            if self.sleeping():
+                return True
+            if time.monotonic() > deadline:
+                raise AssertionError(f"后台会话 {timeout} 秒内没有持锁")
+            time.sleep(0.05)
+
+    def join(self, timeout=90):
+        """等后台会话结束，返回结果行；后台出错时抛出该异常。"""
+        self.thread.join(timeout)
+        if self.thread.is_alive():
+            raise AssertionError(f"后台会话 {timeout} 秒内没有结束")
+        if self.error is not None:
+            raise self.error
+        return self.rows
+
+
 class PackageConsistencyTest(unittest.TestCase):
     """套餐缩减与角色菜单分配并发（Go 增强：分配在事务里对租户行、套餐行加共享锁后过滤，套餐更新先锁套餐行、
     READ_COMMITTED）。另一个 MySQL 会话在事务里持锁数秒，模拟正在进行的套餐改动或角色菜单分配。"""
@@ -375,24 +435,15 @@ class PackageConsistencyTest(unittest.TestCase):
 
     @staticmethod
     def hold(sql):
-        """在后台会话执行（先加锁、再 DO SLEEP 的）事务，等它进入 SLEEP（已持锁）或已经提交后返回线程。
+        """后台会话执行（先加锁、再 DO SLEEP 的）事务，等它进入 SLEEP（已持锁）或已经提交后返回 HeldSession，
+        后台出错时抛出。
 
-        不按固定时长等待：机器负载高时 docker exec 起会话要好几秒，请求会先于持锁到达，测到的是另一种合法顺序。
+        不按固定时长等待：机器负载高时 docker exec 起会话要好几秒，请求会先于持锁到达。没看到持锁就已提交时，请求在
+        提交之后到达，是另一种合法顺序，下面每组断言在两种顺序下相同。
         """
-        thread = threading.Thread(target=run_sql, args=(sql,))
-        thread.start()
-        if is_postgres():
-            sleeping = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
-                        "AND query LIKE 'DO ''BEGIN PERFORM pg_sleep(%';")
-        else:
-            sleeping = ("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
-                        "AND INFO LIKE 'DO SLEEP(%';")
-        deadline = time.monotonic() + 60
-        while thread.is_alive() and run_sql(sleeping, rewrite=False)[-1][0] == "0":
-            if time.monotonic() > deadline:
-                raise AssertionError("后台会话 60 秒内没有持锁")
-            time.sleep(0.05)
-        return thread
+        held = HeldSession(sql)
+        held.wait_locked()
+        return held
 
     def test_assign_and_shrink_serialize(self):
         root_tenant, suffix = root_admin()["tenant_id"], tag()
@@ -410,12 +461,12 @@ class PackageConsistencyTest(unittest.TestCase):
         role_id = create_role(tenant_id, "e2e_cc_" + suffix)
 
         # 1. 套餐缩减先持有套餐行写锁：分配等它提交，按缩减后的菜单过滤
-        thread = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {package_id} FOR UPDATE; "
-                           f"DO SLEEP(3); UPDATE system_tenant_package SET menu_ids = '[{menu_1}]' "
-                           f"WHERE id = {package_id}; COMMIT;")
+        held = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {package_id} FOR UPDATE; "
+                         f"DO SLEEP(3); UPDATE system_tenant_package SET menu_ids = '[{menu_1}]' "
+                         f"WHERE id = {package_id}; COMMIT;")
         body = api("POST", "/system/permission/assign-role-menu", {"roleId": int(role_id), "menuIds": [menu_1, menu_2]},
                    token=token, tenant_id=tenant_id)
-        thread.join()
+        held.join()
         self.assertEqual(body, ok(True))
         self.assertEqual(role_menus(role_id), [menu_1])
 
@@ -423,13 +474,13 @@ class PackageConsistencyTest(unittest.TestCase):
         self.assertEqual(api("PUT", "/system/tenant-package/update", {"id": package_id, "name": package_name,
                                                                        "status": 0, "menuIds": [menu_1, menu_2]},
                              tenant_id=root_tenant), ok(True))
-        thread = self.hold(f"BEGIN; SELECT id FROM system_tenant WHERE id = {tenant_id} FOR SHARE; "
-                           f"SELECT id FROM system_tenant_package WHERE id = {package_id} FOR SHARE; "
-                           "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
-                           f"VALUES ({role_id}, {menu_2}, {tenant_id}); DO SLEEP(3); COMMIT;")
+        held = self.hold(f"BEGIN; SELECT id FROM system_tenant WHERE id = {tenant_id} FOR SHARE; "
+                         f"SELECT id FROM system_tenant_package WHERE id = {package_id} FOR SHARE; "
+                         "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
+                         f"VALUES ({role_id}, {menu_2}, {tenant_id}); DO SLEEP(3); COMMIT;")
         body = api("PUT", "/system/tenant-package/update", {"id": package_id, "name": package_name, "status": 0,
                                                             "menuIds": [menu_1]}, tenant_id=root_tenant)
-        thread.join()
+        held.join()
         self.assertEqual(body, ok(True))
         self.assertEqual(role_menus(role_id), [menu_1])
 
@@ -465,27 +516,27 @@ class PackageConsistencyTest(unittest.TestCase):
         #    再整体换成新套餐的菜单（不加原套餐锁时换套餐先提交，迟到的 menu_4 会留在管理员上）
         name = "e2e-换套餐1-" + suffix
         tenant_id, admin_role = tenant_on(old_id, name)
-        thread = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {old_id} FOR UPDATE; "
-                           f"SELECT id FROM system_tenant WHERE package_id = {old_id}; DO SLEEP(3); "
-                           "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
-                           f"VALUES ({admin_role}, {menu_4}, {tenant_id}); COMMIT;")
+        held = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {old_id} FOR UPDATE; "
+                         f"SELECT id FROM system_tenant WHERE package_id = {old_id}; DO SLEEP(3); "
+                         "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
+                         f"VALUES ({admin_role}, {menu_4}, {tenant_id}); COMMIT;")
         body = switch(tenant_id, name, new_id)
-        thread.join()
+        held.join()
         self.assertEqual(body, ok(True))
         self.assertEqual(role_menus(admin_role), [menu_3])
 
         # 2. 换套餐先持有租户行写锁与两个套餐行共享锁：原套餐改菜单等它提交后重新枚举，已不包含该租户
         name = "e2e-换套餐2-" + suffix
         tenant_id, admin_role = tenant_on(old_id, name)
-        thread = self.hold(f"BEGIN; SELECT id FROM system_tenant WHERE id = {tenant_id} FOR UPDATE; "
-                           f"SELECT id FROM system_tenant_package WHERE id IN ({old_id}, {new_id}) ORDER BY id "
-                           f"FOR SHARE; UPDATE system_tenant SET package_id = {new_id} WHERE id = {tenant_id}; "
-                           f"UPDATE system_role_menu SET deleted = b'1' WHERE role_id = {admin_role}; "
-                           "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
-                           f"VALUES ({admin_role}, {menu_3}, {tenant_id}); DO SLEEP(3); COMMIT;")
+        held = self.hold(f"BEGIN; SELECT id FROM system_tenant WHERE id = {tenant_id} FOR UPDATE; "
+                         f"SELECT id FROM system_tenant_package WHERE id IN ({old_id}, {new_id}) ORDER BY id "
+                         f"FOR SHARE; UPDATE system_tenant SET package_id = {new_id} WHERE id = {tenant_id}; "
+                         f"UPDATE system_role_menu SET deleted = b'1' WHERE role_id = {admin_role}; "
+                         "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
+                         f"VALUES ({admin_role}, {menu_3}, {tenant_id}); DO SLEEP(3); COMMIT;")
         body = api("PUT", "/system/tenant-package/update",
                    {"id": old_id, "name": old_name, "status": 0, "menuIds": [menu_1]}, tenant_id=root_tenant)
-        thread.join()
+        held.join()
         self.assertEqual(body, ok(True))
         self.assertEqual(role_menus(admin_role), [menu_3])
         self.assertEqual(run_sql(f"SELECT package_id FROM system_tenant WHERE id = {tenant_id};"), [[str(new_id)]])
@@ -493,14 +544,76 @@ class PackageConsistencyTest(unittest.TestCase):
         # 3. 原套餐编号更大（先锁新套餐、再锁原套餐）：同样等原套餐的改菜单提交后再换成新套餐（此时为 [menu_1]）
         name = "e2e-换套餐3-" + suffix
         tenant_id, admin_role = tenant_on(new_id, name)
-        thread = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {new_id} FOR UPDATE; "
-                           f"SELECT id FROM system_tenant WHERE package_id = {new_id}; DO SLEEP(3); "
-                           "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
-                           f"VALUES ({admin_role}, {menu_4}, {tenant_id}); COMMIT;")
+        held = self.hold(f"BEGIN; SELECT id FROM system_tenant_package WHERE id = {new_id} FOR UPDATE; "
+                         f"SELECT id FROM system_tenant WHERE package_id = {new_id}; DO SLEEP(3); "
+                         "INSERT INTO system_role_menu (role_id, menu_id, tenant_id) "
+                         f"VALUES ({admin_role}, {menu_4}, {tenant_id}); COMMIT;")
         body = switch(tenant_id, name, old_id)
-        thread.join()
+        held.join()
         self.assertEqual(body, ok(True))
         self.assertEqual(role_menus(admin_role), [menu_1])
+
+
+class HeldSessionTest(unittest.TestCase):
+    """HeldSession 夹具本身（本轮专用库上的可控并发）：持锁、正常提交与后台异常三种结果分开，同库另一事务的
+    SLEEP 不被认作目标会话。每个用例锁自己新建的一行部门，用完删除。"""
+
+    def setUp(self):
+        self.dept = create_dept(root_admin()["tenant_id"], "e2e 持锁夹具 " + tag())
+        self.addCleanup(run_sql, f"DELETE FROM system_dept WHERE id = {self.dept};")
+        self.lock = f"SELECT id FROM system_dept WHERE id = {self.dept} FOR UPDATE"
+
+    def row_locked(self):
+        """另一个会话 NOWAIT 取这一行的写锁：取不到（MySQL 3572，PostgreSQL 55P03）为 True。"""
+        try:
+            run_sql(f"BEGIN; {self.lock} NOWAIT; COMMIT;")
+        except RuntimeError as error:
+            self.assertRegex(str(error), "3572|could not obtain lock")
+            return True
+        return False
+
+    def test_target_lock_not_confused_with_other_sleep(self):
+        # 挡锁的会话先持有这一行再 SLEEP；同库另有一个只 SLEEP、语句与用例写法相同的事务
+        decoy = threading.Thread(target=run_sql, args=("BEGIN; DO SLEEP(6); COMMIT;",))
+        decoy.start()
+        self.addCleanup(decoy.join)
+        blocker = HeldSession(f"BEGIN; {self.lock}; DO SLEEP(6); COMMIT;")
+        self.assertTrue(blocker.wait_locked())
+        target = HeldSession(f"BEGIN; {self.lock}; DO SLEEP(6); UPDATE system_dept SET sort = 7 "
+                             f"WHERE id = {self.dept}; COMMIT;")
+        # 目标会话要等挡锁会话提交才拿到行锁、才执行到 SLEEP：返回时挡锁会话的 SLEEP 一定已经结束
+        self.assertTrue(target.wait_locked())
+        self.assertTrue(self.row_locked(), "目标会话进入 SLEEP 时应已持有行锁")
+        self.assertFalse(blocker.sleeping(), "等到的是挡锁会话的 SLEEP，不是目标会话")
+        self.assertEqual(blocker.join(), [[self.dept]])
+        self.assertEqual(target.join(), [[self.dept]])
+        self.assertFalse(self.row_locked())
+        self.assertEqual(run_sql(f"SELECT sort FROM system_dept WHERE id = {self.dept};"), [["7"]])
+
+    def test_commit_without_lock_observed(self):
+        held = HeldSession(f"BEGIN; {self.lock}; DO SLEEP(0); UPDATE system_dept SET sort = 8 "
+                           f"WHERE id = {self.dept}; COMMIT;")
+        self.assertFalse(held.wait_locked(), "SLEEP 不到 1 毫秒，应在提交之后才被发现结束")
+        self.assertEqual(held.join(), [[self.dept]])
+        self.assertFalse(self.row_locked())
+        self.assertEqual(run_sql(f"SELECT sort FROM system_dept WHERE id = {self.dept};"), [["8"]])
+
+    def test_error_before_lock_raised_by_wait(self):
+        held = HeldSession("BEGIN; SELECT id FROM e2e_no_such_table FOR UPDATE; DO SLEEP(3); COMMIT;")
+        with self.assertRaisesRegex(RuntimeError, "e2e_no_such_table"):
+            held.wait_locked()
+        with self.assertRaisesRegex(RuntimeError, "e2e_no_such_table"):
+            held.join()
+
+    def test_error_after_lock_raised_by_join(self):
+        held = HeldSession(f"BEGIN; {self.lock}; DO SLEEP(3); UPDATE system_dept SET sort = 9 "
+                           f"WHERE id = {self.dept}; SELECT id FROM e2e_no_such_table; COMMIT;")
+        self.assertTrue(held.wait_locked())
+        with self.assertRaisesRegex(RuntimeError, "e2e_no_such_table"):
+            held.join()
+        # 会话出错退出，事务回滚：锁已释放，sort 未改
+        self.assertFalse(self.row_locked())
+        self.assertEqual(run_sql(f"SELECT sort FROM system_dept WHERE id = {self.dept};"), [["0"]])
 
 
 class CrudTest(unittest.TestCase):

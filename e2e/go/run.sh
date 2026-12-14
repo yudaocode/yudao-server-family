@@ -380,8 +380,33 @@ log "社交平台替身 $SOCIAL_FAKE_URL"
 
 # 文件存储（--file-storage）：本轮专用的 MinIO、SFTP、FTP 容器，地址与凭据以 E2E_FILE_* 传给用例进程
 FILE_STORAGE_ENV=()
-free_port() {
-  python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
+# FTP 的控制端口与 5 个连续被动端口：6 个端口同时绑住确认都可用、互不重叠后放开，输出「控制端口 被动起点 被动终点」。
+# 在 20000–32767 里随机取：低于 macOS 的临时端口（49152 起）与 Docker 随机映射分到的端口（本机实测在 6 万上下）
+ftp_ports() {
+  python3 -I - <<'PY'
+import random
+import socket
+
+for _ in range(200):
+    control, start = random.randrange(20000, 32768), random.randrange(20000, 32768 - 4)
+    ports = [control, *range(start, start + 5)]
+    if control in ports[1:]:
+        continue
+    held = []
+    try:
+        for port in ports:
+            held.append(socket.socket())
+            held[-1].bind(("127.0.0.1", port))
+    except OSError:
+        continue
+    finally:
+        for sock in held:
+            sock.close()
+    print(control, start, start + 4)
+    break
+else:
+    raise SystemExit("200 次都没有找到可用的端口组合")
+PY
 }
 mapped_port() { docker_cmd port "$1" "$2" | sed -n 's/^127\.0\.0\.1://p' | head -n 1; }
 # 用法：storage_run <名称后缀> <docker run 的其余参数>；设置 STARTED_NAME。名称与标签都按本轮唯一，结束时由 cleanup
@@ -415,15 +440,34 @@ start_file_storage() {
   # SFTP：用户 sftpuser，chroot 后可写目录是 /upload（宿主上的 /home/sftpuser/upload）
   storage_run sftp -v "$RUN_DIR/sftp-users.conf:/etc/sftp/users.conf:ro" -p 127.0.0.1::22 "$SFTP_IMAGE"
   sftp=$STARTED_NAME
-  # FTP：被动端口与宿主同号映射，ADDRESS=127.0.0.1
-  ftp_port="$(free_port)"; pasv_min="$(free_port)"; pasv_max=$((pasv_min + 4))
-  (
-    umask 077
-    printf 'USERS=ftpuser|%s\nADDRESS=127.0.0.1\nMIN_PORT=%s\nMAX_PORT=%s\n' "$ftp_pass" "$pasv_min" "$pasv_max" \
-      >"$RUN_DIR/storage-ftp.env"
-  )
-  storage_run ftp --env-file "$RUN_DIR/storage-ftp.env" -p "127.0.0.1:$ftp_port:21" \
-    -p "127.0.0.1:$pasv_min-$pasv_max:$pasv_min-$pasv_max" "$FTP_IMAGE"
+  # FTP：被动端口与宿主同号映射，ADDRESS=127.0.0.1。端口选好到 docker 绑定之间仍可能被别的进程占用：docker run 在
+  # 绑定阶段失败（address already in use、port is already allocated）时删除这次建出的容器，换一组端口重试；
+  # 其它启动错误与重试用尽都直接失败，日志写明是夹具端口分配失败，用例还没开始
+  local ftp attempt ports ftp_id ftp_err="$RUN_DIR/ftp-run.err"
+  ftp="yudao-family-e2e-go-ftp-$RUN_HEX"
+  STORAGE_CONTAINERS+=("$ftp")
+  for attempt in 1 2 3 4 5; do
+    ports="$(ftp_ports)" || fail "FTP 夹具端口分配失败：找不到互不重叠且都可用的控制端口与 5 个连续被动端口"
+    read -r ftp_port pasv_min pasv_max <<<"$ports"
+    (
+      umask 077
+      printf 'USERS=ftpuser|%s\nADDRESS=127.0.0.1\nMIN_PORT=%s\nMAX_PORT=%s\n' "$ftp_pass" "$pasv_min" "$pasv_max" \
+        >"$RUN_DIR/storage-ftp.env"
+    )
+    if docker_cmd run -d --name "$ftp" --label "$RUN_LABEL" --env-file "$RUN_DIR/storage-ftp.env" \
+      -p "127.0.0.1:$ftp_port:21" -p "127.0.0.1:$pasv_min-$pasv_max:$pasv_min-$pasv_max" "$FTP_IMAGE" \
+      >/dev/null 2>"$ftp_err"; then
+      break
+    fi
+    if ! grep -qE 'address already in use|port is already allocated' "$ftp_err"; then
+      cat "$ftp_err" >&2
+      fail "FTP 容器启动失败（不是端口冲突）"
+    fi
+    ftp_id="$(docker_cmd ps -aq --filter "name=^/${ftp}$" --filter "label=$RUN_LABEL")"
+    [[ -z "$ftp_id" ]] || docker_cmd rm -f -v "$ftp_id" >/dev/null
+    log "FTP 端口 ${ftp_port}、${pasv_min}-${pasv_max} 绑定冲突（第 ${attempt} 次），已删除该次容器：$(tail -n 1 "$ftp_err")"
+    (( attempt < 5 )) || fail "FTP 夹具端口分配失败：连续 5 次端口绑定冲突，用例未开始"
+  done
   minio_port="$(mapped_port "$minio" 9000/tcp)"; sftp_port="$(mapped_port "$sftp" 22/tcp)"
   [[ -n "$minio_port" && -n "$sftp_port" ]] || fail "取不到文件存储容器的映射端口"
   local deadline=$((SECONDS + 90))

@@ -121,8 +121,14 @@ class ShutdownOrderTest(unittest.TestCase):
         logs = job_logs(ticking)
         self.assertTrue(all(log["ended"] for log in logs), logs)
         self.assertEqual(text.count(TOKEN_CLEANED), len(logs), "执行日志与处理器的执行次数一致")
-        # 连接池只有 1 个连接时（YUDAO_DATABASE_MAX_OPEN_CONNS=1），信号前刚开始的那次执行要等阻塞的请求放锁才拿得到
-        # 连接，放锁后才写完，因此最多比排空前多 1 次；停止后若仍在触发，排队等连接的执行会不止 1 次
+        # 停止之后每一次到点的触发都会留下记录：处理器空闲时执行（执行日志与处理器的一行输出），仍在执行时跳过（一行
+        # 「处理器仍在执行，跳过本次触发」）。只数执行次数不够：连接池只有 1 个连接时（YUDAO_DATABASE_MAX_OPEN_CONNS=1），
+        # 停止前后开始的那次执行要等阻塞的请求放锁才拿得到连接，一直占着处理器，排空期间仍在触发也只会表现为跳过。
+        # 排空窗口至少 4 秒，仍在触发时至少 3 行跳过；至多容许 1 行：与停止同时到点的那次触发在停止前通过检查、停止后
+        # 才写出日志
+        skipped = re.findall(rf"跳过本次触发 jobId={ticking} ", text[text.find(STANDBY):])
+        self.assertLessEqual(len(skipped), 1, "停止接受触发后不应再有触发（含跳过）")
+        # 执行次数：信号前刚开始的那次执行在单连接池时放锁后才写完，最多比排空前多 1 次
         self.assertIn(len(logs) - settled, (0, 1), "停止后不应再执行")
         self.assertEqual(job_logs(blocked), [], "停止接受触发后改为开启的任务不调度")
         positions = [text.find(marker) for marker in ("收到停止信号", STANDBY, DRAINED, JOBS_STOPPED)]
