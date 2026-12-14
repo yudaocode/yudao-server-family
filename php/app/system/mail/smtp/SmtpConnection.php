@@ -5,30 +5,43 @@ declare(strict_types=1);
 namespace app\system\mail\smtp;
 
 /**
- * 一条 SMTP 连接（PHP 流）：按行读写、应答解析照 Go `net/textproto` 的 ReadResponse（多行应答、期望码按位数前缀匹配），
- * 每次读写前把流的时限设为单步时限与整体截止时间中较早的一个。错误一律转成 SmtpFailure（归一化原因，不含服务端原文）。
+ * 一条 SMTP 连接（PHP 流）：按行读写、应答解析照 Go `net/textproto` 的 ReadResponse（多行应答、期望码按位数前缀匹配）。
+ *
+ * 时限照 Go `mail/smtp.go`：整封截止（deadline）与当前步骤截止（beginStep 起算）都是同一单调时钟上的绝对时刻，每一次
+ * fread、fwrite、TLS 握手之前都按两者中较早的一个重新计算剩余时间并设给流；剩余不足时不再发起 I/O、直接按超时结束。
+ * 多行应答、分块读取与部分写入的循环因此不会超过截止。错误一律转成 SmtpFailure（归一化原因，不含服务端原文）。
  */
 final class SmtpConnection
 {
     /** 一行应答的上限，超过按应答无法解析。 */
     private const int MAX_LINE = 1 << 20;
 
+    /** 剩余时间不足 1 微秒（stream_set_timeout 的精度）按已到截止。 */
+    private const float MIN_WAIT = 0.000_001;
+
     private string $buffer = '';
+
+    /** 当前步骤的截止（时钟上的绝对时刻）。 */
+    private float $stepEnd;
 
     /**
      * @param resource $stream
      */
     private function __construct(
         private $stream,
-        private float $stepSeconds,
+        private readonly SmtpClock $clock,
+        private readonly float $stepSeconds,
         private readonly float $deadline,
-    ) {}
+    ) {
+        $this->stepEnd = $clock->now() + $stepSeconds;
+    }
 
     /**
-     * 建立 TCP 连接（连接本身限时一步）。TLS 的校验项（证书链与主机名、系统信任库或 caFile、TLS 1.2 起）放在流的上下文里，
-     * 隐式 TLS 与 STARTTLS 共用。
+     * 建立 TCP 连接（限时为单步时限与整封剩余时间中较小的一个；整封已到截止时不连接）。连接后开始第一步（隐式 TLS
+     * 握手与问候语）。TLS 的校验项（证书链与主机名、系统信任库或 caFile、TLS 1.2 起）放在流的上下文里，隐式 TLS 与
+     * STARTTLS 共用。
      */
-    public static function open(string $host, int $port, float $stepSeconds, float $deadline, string $caFile): self
+    public static function open(string $host, int $port, float $stepSeconds, float $deadline, string $caFile, SmtpClock $clock): self
     {
         $ssl = [
             'verify_peer' => true, 'verify_peer_name' => true, 'allow_self_signed' => false, 'peer_name' => $host,
@@ -41,13 +54,26 @@ final class SmtpConnection
         $target = 'tcp://' . (str_contains($host, ':') ? '[' . $host . ']' : $host) . ':' . $port;
         $errno = 0;
         $error = '';
-        $timeout = max(0.001, min($stepSeconds, $deadline - microtime(true)));
+        $timeout = min($stepSeconds, $deadline - $clock->now());
+        if ($timeout < self::MIN_WAIT) {
+            throw SmtpFailure::timeout();
+        }
         $stream = @stream_socket_client($target, $errno, $error, $timeout, STREAM_CLIENT_CONNECT, $context);
         if ($stream === false) {
             throw self::connectFailure((int) $errno, (string) $error);
         }
 
-        return new self($stream, $stepSeconds, $deadline);
+        return new self($stream, $clock, $stepSeconds, $deadline);
+    }
+
+    /**
+     * 包装已建立的流并开始第一步（open 内部与单元测试的受控流使用）。
+     *
+     * @param resource $stream
+     */
+    public static function wrap($stream, SmtpClock $clock, float $stepSeconds, float $deadline): self
+    {
+        return new self($stream, $clock, $stepSeconds, $deadline);
     }
 
     private static function connectFailure(int $errno, string $error): SmtpFailure
@@ -62,26 +88,51 @@ final class SmtpConnection
     }
 
     /**
-     * 后续每一步的时限（QUIT 收尾时调短）。
+     * 开始下一步（同 Go 每条命令前的 SetDeadline）：步骤截止为此刻加步骤时限（默认账号的单步时限，QUIT 收尾时传较短的
+     * 时限）；仍受整封截止约束。
      */
-    public function setStep(float $stepSeconds): void
+    public function beginStep(?float $stepSeconds = null): void
     {
-        $this->stepSeconds = $stepSeconds;
+        $this->stepEnd = $this->clock->now() + ($stepSeconds ?? $this->stepSeconds);
     }
 
-    private function arm(): void
+    /**
+     * 一次 I/O 之前：按步骤截止与整封截止中较早的一个计算剩余时间设给流，返回这个截止；已到截止时不发起 I/O、按超时结束。
+     */
+    private function arm(): float
     {
-        $limit = max(0.001, min($this->stepSeconds, $this->deadline - microtime(true)));
+        $end = min($this->stepEnd, $this->deadline);
+        $limit = $end - $this->clock->now();
+        if ($limit < self::MIN_WAIT) {
+            throw SmtpFailure::timeout();
+        }
         $seconds = (int) floor($limit);
         stream_set_timeout($this->stream, $seconds, (int) (($limit - $seconds) * 1_000_000));
+
+        return $end;
+    }
+
+    /**
+     * I/O 没有进展时是否因到时：流报告超时，或时钟已过本次截止。
+     */
+    private function timedOut(float $end): bool
+    {
+        return stream_get_meta_data($this->stream)['timed_out'] || $this->clock->now() >= $end;
     }
 
     /**
      * TLS 握手（隐式 TLS 连接后、STARTTLS 应答后）。证书链或主机名校验失败、超时、其它握手失败分别归类。
+     *
+     * 握手前本连接不能有已收到而未处理的明文：STARTTLS 的 220 之后服务端不应再发数据，留到握手之后会被当成加密通道里的
+     * 应答（明文注入，CVE-2011-0411 一类）。readLine 每次 fread 最多取 8192 字节，220 之后同一批到达的字节会留在本对象的
+     * 缓冲里；流自身的读缓冲另看 unread_bytes。两处有剩余时按应答无法解析终止（net/smtp 换用新的读取器、丢弃旧缓冲）。
      */
     public function startTls(): void
     {
-        $this->arm();
+        if ($this->buffer !== '' || stream_get_meta_data($this->stream)['unread_bytes'] > 0) {
+            throw new SmtpFailure(SmtpFailure::PROTOCOL);
+        }
+        $end = $this->arm();
         $messages = [];
         set_error_handler(static function (int $level, string $message) use (&$messages): bool {
             $messages[] = $message;
@@ -97,7 +148,7 @@ final class SmtpConnection
             return;
         }
         $text = implode("\n", $messages);
-        if (stream_get_meta_data($this->stream)['timed_out']) {
+        if ($this->timedOut($end)) {
             throw SmtpFailure::timeout();
         }
         if (str_contains($text, 'certificate verify failed') || str_contains($text, 'did not match expected')) {
@@ -127,7 +178,6 @@ final class SmtpConnection
      */
     public function readResponse(int $expectCode): array
     {
-        $this->arm();
         [$code, $continued, $message, $mismatch] = self::parseCodeLine($this->readLine(), $expectCode);
         while ($continued) {
             $line = $this->readLine();
@@ -174,7 +224,8 @@ final class SmtpConnection
     }
 
     /**
-     * 读一行（去掉结尾的 CRLF 或 LF）；连接关闭时末尾不完整的一行照样返回，之后报连接被关闭。
+     * 读一行（去掉结尾的 CRLF 或 LF）；连接关闭时末尾不完整的一行照样返回，之后报连接被关闭。每次 fread 前重新按剩余
+     * 时间设流的时限。
      */
     private function readLine(): string
     {
@@ -189,9 +240,10 @@ final class SmtpConnection
             if (strlen($this->buffer) > self::MAX_LINE) {
                 throw new SmtpFailure(SmtpFailure::PROTOCOL);
             }
+            $end = $this->arm();
             $chunk = @fread($this->stream, 8192);
             if ($chunk === false || $chunk === '') {
-                if (stream_get_meta_data($this->stream)['timed_out']) {
+                if ($this->timedOut($end)) {
                     throw SmtpFailure::timeout();
                 }
                 if (feof($this->stream)) {
@@ -212,17 +264,17 @@ final class SmtpConnection
     }
 
     /**
-     * 写入全部数据；超时或写失败时报错。
+     * 写入全部数据；超时或写失败时报错。部分写入时每次 fwrite 前重新按剩余时间设流的时限。
      */
     public function write(string $data): void
     {
-        $this->arm();
         $length = strlen($data);
         $written = 0;
         while ($written < $length) {
+            $end = $this->arm();
             $n = @fwrite($this->stream, substr($data, $written));
             if ($n === false || $n === 0) {
-                if (stream_get_meta_data($this->stream)['timed_out']) {
+                if ($this->timedOut($end)) {
                     throw SmtpFailure::timeout();
                 }
 

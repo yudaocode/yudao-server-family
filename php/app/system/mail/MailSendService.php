@@ -36,6 +36,9 @@ final class MailSendService
     public const int SEND_STATUS_FAILURE = 20;
     public const int SEND_STATUS_IGNORE = 30;
 
+    /** 投递中预期之外的错误（不在 SmtpSender 里，如账号转换、信封构造）写进 send_exception 的原因，不带异常原文。 */
+    public const string SEND_INTERNAL_ERROR = '邮件发送失败：内部错误';
+
     public function __construct(
         private readonly ConnectionInterface $conn,
         private readonly MailTemplateRepository $templates,
@@ -182,8 +185,29 @@ final class MailSendService
     }
 
     /**
+     * 一次投递写回邮件日志的列（MailSendServiceImpl#doSendMail 的 try / catch Exception → updateMailSendResult）：成功为
+     * SUCCESS 与 Message-ID；失败为 FAILURE 与受控的原因——SmtpSendException 的「SMTP 阶段 + 归一化原因」，其它异常为
+     * SEND_INTERNAL_ERROR（Java 写 getRootCauseMessage，可能带服务端原文与本地细节，这里不写）。第二项是失败的异常（成功时
+     * 为 null），只用来记录类名。
+     *
+     * @param \Closure(): string $send
+     * @return array{0: array{send_status: int, send_message_id?: string, send_exception?: string}, 1: ?\Throwable}
+     */
+    public static function deliveryResult(\Closure $send): array
+    {
+        try {
+            return [['send_status' => self::SEND_STATUS_SUCCESS, 'send_message_id' => $send()], null];
+        } catch (SmtpSendException $e) {
+            return [['send_status' => self::SEND_STATUS_FAILURE, 'send_exception' => $e->getMessage()], $e];
+        } catch (\Throwable $e) {
+            return [['send_status' => self::SEND_STATUS_FAILURE, 'send_exception' => self::SEND_INTERNAL_ERROR], $e];
+        }
+    }
+
+    /**
      * MailSendServiceImpl#doSendMail（MailSendConsumer 异步执行）：重新读取账号（读不到时 Java 在 try 之外抛出，日志停在
-     * INIT）；发送成功写 SUCCESS 与 Message-ID，失败写 FAILURE 与「SMTP 阶段 + 归一化原因」。
+     * INIT）；发送成功写 SUCCESS 与 Message-ID，失败（含预期之外的异常）写 FAILURE 与受控原因（deliveryResult）。投递失败与
+     * 「结果写回日志失败」分开记录：后者的应用日志注明要写的是成功还是失败结果，邮件日志此时仍为 INIT。
      *
      * @param list<string> $to
      * @param list<string> $cc
@@ -203,22 +227,26 @@ final class MailSendService
 
             return;
         }
-        $envelope = new SmtpEnvelope($nickname ?? '', $account->mail, $to, $cc, $bcc, $title, $content, $this->config->now());
-        $values = [];
-        try {
-            $messageId = SmtpSender::send($this->smtpOptions, $account->smtpAccount(), $envelope);
-            $values['send_status'] = self::SEND_STATUS_SUCCESS;
-            $values['send_message_id'] = $messageId;
-        } catch (SmtpSendException $e) {
-            $this->logger->warning('[doSendMail][发送邮件失败]', ['logId' => $logId, 'error' => $e->getMessage()]);
-            $values['send_status'] = self::SEND_STATUS_FAILURE;
-            $values['send_exception'] = $e->getMessage();
+        [$values, $error] = self::deliveryResult(fn(): string => SmtpSender::send(
+            $this->smtpOptions,
+            $account->smtpAccount(),
+            new SmtpEnvelope($nickname ?? '', $account->mail, $to, $cc, $bcc, $title, $content, $this->config->now()),
+        ));
+        if ($error !== null) {
+            // SmtpSendException 的消息已是受控原因；预期之外的异常只记类名
+            $cause = $error instanceof SmtpSendException ? $error->getPrevious() : $error;
+            if ($cause === null) {
+                $this->logger->warning('[doSendMail][发送邮件失败]', ['logId' => $logId, 'error' => $values['send_exception'] ?? '']);
+            } else {
+                $this->logger->error('[doSendMail][发送邮件异常]', ['logId' => $logId, 'error' => $values['send_exception'] ?? '', 'exception' => $cause::class]);
+            }
         }
         $values['send_time'] = Db::formatTime($this->config->now());
         try {
             $this->logs->updateById($this->conn, $logId, $values, $operator);
         } catch (\Throwable $e) {
-            $this->logger->error('[doSendMail][更新邮件日志失败]', ['logId' => $logId, 'exception' => $e::class]);
+            $message = $values['send_status'] === self::SEND_STATUS_SUCCESS ? '[doSendMail][邮件已发送，写入发送成功结果失败]' : '[doSendMail][邮件发送失败，写入发送失败结果失败]';
+            $this->logger->error($message, ['logId' => $logId, 'sendStatus' => $values['send_status'], 'exception' => $e::class]);
         }
     }
 

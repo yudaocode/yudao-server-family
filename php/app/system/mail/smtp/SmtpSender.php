@@ -7,43 +7,72 @@ namespace app\system\mail\smtp;
 /**
  * 按 Hutool MailUtil.send（Angus Mail SMTPTransport）的流程投递一封 HTML 邮件，命令与应答的处理照 Go `mail/smtp.go`
  * （net/smtp）：连接（隐式 TLS 时握手）→ EHLO（失败时 HELO）→ 服务端支持时 STARTTLS → 服务端声明 AUTH 或 AUTH=LOGIN 时
- * 认证（见 pickAuth）→ MAIL、RCPT（收件、抄送、密送）、DATA → QUIT（失败不影响结果）。每一步按账号的 timeout 限时，整次
- * 发送不超过 10 分钟（不小于单步时限）。用 PHP 流，不引入依赖。
+ * 认证（见 pickAuth）→ MAIL、RCPT（收件、抄送、密送）、DATA → QUIT（失败不影响结果）。用 PHP 流，不引入依赖。
+ *
+ * 时限：每一步（连接后的问候、EHLO/HELO、STARTTLS 连同握手与重新 EHLO、整个认证、MAIL、每个 RCPT、DATA 连同正文与
+ * 应答、QUIT）按账号的 timeout 限时，步骤划分同 Go；整封发送不超过 10 分钟。两者都是同一单调时钟上的绝对截止，约束
+ * 每一次读写（SmtpConnection）。Java（Angus Mail）只有每次读写的空闲时限、没有整封上限；这里与 Go 一样另设上限，避免
+ * 服务端持续慢速应答时一直占用响应之后执行投递的 FPM worker。与 Go 不同，账号 timeout 超过 10 分钟（管理接口限 0～65535，
+ * 只可能是库里已有或直接导入的值）时整封上限仍是 10 分钟（Go 取两者较大值）。
  */
 final class SmtpSender
 {
     /** 账号 timeout 为 0 时每一步的时限（毫秒；Java 不限制）。 */
     public const int DEFAULT_STEP_MILLIS = 60_000;
 
-    /** 一次发送的总时限（毫秒），不小于单步时限。 */
+    /** 一次发送的总时限（毫秒），与账号 timeout 无关。 */
     public const int MAX_SEND_MILLIS = 600_000;
 
-    /** 邮件已被接收后等 QUIT 应答的上限（毫秒，不超过单步时限）。 */
+    /** 邮件已被接收后等 QUIT 应答的上限（毫秒，不超过单步时限，也不超过整封剩余时间）。 */
     public const int QUIT_MILLIS = 5_000;
 
     /** 邮件日志 send_message_id 列的宽度。 */
     public const int MESSAGE_ID_LIMIT = 255;
+
+    /** 投递中预期之外的错误（不是 SMTP 读写、应答或校验的失败）写进日志的原因，不带异常原文。 */
+    public const string INTERNAL_ERROR = '内部错误';
 
     /**
      * 投递一封邮件，返回 Message-ID；失败时抛 SmtpSendException（「SMTP 阶段 + 归一化原因」）。
      */
     public static function send(SmtpOptions $options, SmtpAccount $account, SmtpEnvelope $envelope): string
     {
+        return self::deliver(
+            $options,
+            $account,
+            $envelope,
+            new SmtpMonotonicClock(),
+            static fn(float $step, float $deadline, SmtpClock $clock): SmtpConnection => SmtpConnection::open($account->host, $account->port, $step, $deadline, $options->caFile, $clock),
+        );
+    }
+
+    /**
+     * send 的实现，时钟与建立连接可替换（单元测试用受控时钟与受控流）。$connect 收单步时限（秒）、整封截止与时钟。
+     *
+     * 失败的归类：超时且时钟已过整封截止时报「整体超过 N 毫秒」，其它超时报单步时限；其余按 SmtpFailure 的原因。已经得到
+     * 的明确失败（如认证被拒）不会因为随后的收尾越过截止而改报整体超时。预期之外的异常报「内部错误」，原异常放在
+     * previous 里，只供调用方记录类名。
+     *
+     * @param \Closure(float, float, SmtpClock): SmtpConnection $connect
+     */
+    public static function deliver(SmtpOptions $options, SmtpAccount $account, SmtpEnvelope $envelope, SmtpClock $clock, \Closure $connect): string
+    {
         $step = $account->timeoutMillis > 0 ? $account->timeoutMillis : self::DEFAULT_STEP_MILLIS;
-        $total = max(self::MAX_SEND_MILLIS, $step);
-        $deadline = microtime(true) + $total / 1000;
+        $deadline = $clock->now() + self::MAX_SEND_MILLIS / 1000;
         $stage = '连接';
         $conn = null;
         try {
-            $conn = SmtpConnection::open($account->host, $account->port, $step / 1000, $deadline, $options->caFile);
+            $conn = $connect($step / 1000, $deadline, $clock);
             if ($account->ssl) {
                 $conn->startTls();
             }
             $conn->readResponse(220);
             $localName = self::localName($options);
+            $conn->beginStep();
             $ext = self::hello($conn, $localName);
             if (!$account->ssl && $account->startTls && $ext !== null && array_key_exists('STARTTLS', $ext)) {
                 $stage = 'STARTTLS ';
+                $conn->beginStep();
                 $conn->cmd(220, 'STARTTLS');
                 $conn->startTls();
                 $ext = self::ehlo($conn, $localName);
@@ -53,6 +82,7 @@ final class SmtpSender
             if ($hasAuth || $loginHack) {
                 $stage = '认证';
                 $mechanism = self::pickAuth($hasAuth, $ext['AUTH'] ?? '', $loginHack);
+                $conn->beginStep();
                 self::authenticate($conn, $mechanism, $account->username, $account->password);
             }
             $stage = '投递';
@@ -66,18 +96,21 @@ final class SmtpSender
                 $mailFrom .= ' SMTPUTF8';
             }
             self::validateLine($envelope->from);
+            $conn->beginStep();
             $conn->cmd(250, $mailFrom);
             foreach ([$envelope->to, $envelope->cc, $envelope->bcc] as $list) {
                 foreach ($list as $rcpt) {
                     self::validateLine($rcpt);
+                    $conn->beginStep();
                     $conn->cmd(25, 'RCPT TO:<' . $rcpt . '>');
                 }
             }
+            $conn->beginStep();
             $conn->cmd(354, 'DATA');
             $conn->write(self::dotEncode($data));
             $conn->readResponse(250);
-            // 邮件已被接收：QUIT 只短暂等待，失败不影响结果
-            $conn->setStep(min($step, self::QUIT_MILLIS) / 1000);
+            // 邮件已被接收：QUIT 只短暂等待（仍受整封截止约束），失败或超时不影响结果
+            $conn->beginStep(min($step, self::QUIT_MILLIS) / 1000);
             try {
                 $conn->cmd(221, 'QUIT');
             } catch (SmtpFailure) {
@@ -85,11 +118,13 @@ final class SmtpSender
 
             return $messageId;
         } catch (SmtpFailure $e) {
-            if (microtime(true) >= $deadline) {
-                throw new SmtpSendException('SMTP ' . $stage . '超时（整体超过 ' . $total . ' 毫秒）');
+            if ($e->timeout && $clock->now() >= $deadline) {
+                throw new SmtpSendException('SMTP ' . $stage . '超时（整体超过 ' . self::MAX_SEND_MILLIS . ' 毫秒）');
             }
 
             throw new SmtpSendException('SMTP ' . $stage . ($e->timeout ? '超时（' . $step . ' 毫秒）' : '失败：' . $e->reason));
+        } catch (\Throwable $e) {
+            throw new SmtpSendException('SMTP ' . $stage . '失败：' . self::INTERNAL_ERROR, 0, $e);
         } finally {
             $conn?->close();
         }
@@ -215,7 +250,8 @@ final class SmtpSender
     }
 
     /**
-     * 取消认证并结束会话（net/smtp：cmd(501, "*") 后 Quit），失败不影响报告的原因。
+     * 取消认证并结束会话（net/smtp：cmd(501, "*") 后 Quit），仍在认证这一步的截止内（已到截止时不再发送）；失败或超时
+     * 都不影响报告的原因：调用方随后抛出的是先得到的认证失败。
      */
     private static function abortAuth(SmtpConnection $conn): void
     {
