@@ -43,7 +43,8 @@ final readonly class LocalDate implements \JsonSerializable
         if ($epochDay < self::MIN_EPOCH_DAY || $epochDay > self::MAX_EPOCH_DAY) {
             return null;
         }
-        // 公历外推的日序换算（与 LocalDate#ofEpochDay 结果相同）：以 0000-03-01 为起点、400 年为一个周期
+        // 公历外推的日序换算（与 LocalDate#ofEpochDay 结果相同）：以 0000-03-01 为起点、400 年为一个周期；按 Howard Hinnant 的
+        // civil_from_days 改写（https://howardhinnant.github.io/date_algorithms.html，作者声明捐入公有领域）
         $z = $epochDay + 719_468;
         $era = intdiv($z >= 0 ? $z : $z - 146_096, 146_097);
         $dayOfEra = $z - $era * 146_097;

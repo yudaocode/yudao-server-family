@@ -28,6 +28,9 @@
 
   - JavaCalendar.php：照 Go 版 calendar.go 移植，按 OpenJDK 17 的 java.util.GregorianCalendar 宽松换算与
     sun.util.calendar.ZoneInfo 的墙上时间偏移的可观察行为独立实现，不含 JDK 源码；时区切换取自 PHP 自带的时区库。
+    其中 civilFromDays（1970-01-01 起的天数换算成公历年月日）按 Howard Hinnant 的 civil_from_days 算法改写
+    （chrono-Compatible Low-Level Date Algorithms，https://howardhinnant.github.io/date_algorithms.html），作者声明
+    「Consider these donated to the public domain.」，没有许可条件；保留出处以便核对。
   - JavaChars.php：JDK 17.0.17 的 String#toUpperCase(Locale.US) 与 Character#digit 的实跑结果（数据），不含 JDK 源码，
     由 tests/tools/gen-quartz-javachars.py 从 Go 版 javachars_gen.go 生成。
 
