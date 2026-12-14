@@ -159,6 +159,8 @@ final readonly class PhpColumn
             'int' => ['?int', 'int'],
             'long' => ['?int', 'long'],
             'bool' => ['?bool', 'bool'],
+            // 非 BETWEEN 条件照 Java 的 LocalDate 字段（不带 @DateTimeFormat）绑定，只接受 yyyy-MM-dd
+            'date' => $collection ? ['?string', 'string'] : ['?LocalDate', 'date'],
             default => ['?string', 'string'],
         };
         if ($condition === 'LIKE') {
@@ -166,26 +168,31 @@ final readonly class PhpColumn
         }
         $docType = '';
         $indent = str_repeat(' ', 12);
+        $value = $type === '?LocalDate' ? $field . '?->toString()' : $field;
         if ($collection) {
             $quoted = self::literal('`' . str_replace('`', '``', $column->columnName) . '`');
             $function = $condition === '!=' ? 'NOT JSON_CONTAINS(' : 'JSON_CONTAINS(';
             $code = 'if (' . $field . ' !== null) {' . "\n" . $indent . '    $query = $query->whereRaw('
                 . self::literal($function) . ' . ' . $quoted . " . ', ?)', [json_encode(" . $field . ', JSON_THROW_ON_ERROR)]);'
                 . "\n" . $indent . '}';
-        } elseif ($condition === 'BETWEEN' && ($kind === 'time' || $kind === 'date')) {
-            // 两端同为 yyyy-MM-dd HH:mm:ss（@DateTimeFormat）；LocalDate[] 解析后只留日期，这里同样截到当天 0 点
+        } elseif ($condition === 'BETWEEN' && $kind === 'time') {
+            // 两端同为 yyyy-MM-dd HH:mm:ss（@DateTimeFormat）
             [$type, $method] = ['array', 'timeRange'];
             $docType = 'array{0: ?\DateTimeImmutable, 1: ?\DateTimeImmutable}';
-            $suffix = $kind === 'date' ? '?->setTime(0, 0)' : '';
-            $code = '$query = Db::betweenIfPresent($query, ' . $columnLiteral . ', ' . $field . '[0]' . $suffix . ', ' . $field . '[1]' . $suffix . ');';
+            $code = '$query = Db::betweenIfPresent($query, ' . $columnLiteral . ', ' . $field . '[0], ' . $field . '[1]);';
+        } elseif ($condition === 'BETWEEN' && $kind === 'date') {
+            // LocalDate[] 加 @DateTimeFormat(yyyy-MM-dd HH:mm:ss)：按格式解析后只留日期，失败回退 ISO 日期
+            [$type, $method] = ['array', 'dateRange'];
+            $docType = 'array{0: ?LocalDate, 1: ?LocalDate}';
+            $code = '$query = Db::betweenDatesIfPresent($query, ' . $columnLiteral . ', ' . $field . '[0], ' . $field . '[1]);';
         } elseif ($condition === 'LIKE') {
             $code = '$query = Db::likeIfPresent($query, ' . $columnLiteral . ', ' . $field . ');';
         } elseif (in_array($condition, ['!=', '>', '>=', '<', '<='], true)) {
             $present = $field . ' !== null' . ($type === '?string' ? ' && ' . $field . " !== ''" : '');
             $code = 'if (' . $present . ') {' . "\n" . $indent . '    $query = $query->where(' . $columnLiteral . ', '
-                . self::literal($condition) . ', ' . $field . ');' . "\n" . $indent . '}';
+                . self::literal($condition) . ', ' . ($value === $field ? $field : $field . '->toString()') . ');' . "\n" . $indent . '}';
         } else {
-            $code = '$query = Db::eqIfPresent($query, ' . $columnLiteral . ', ' . $field . ');';
+            $code = '$query = Db::eqIfPresent($query, ' . $columnLiteral . ', ' . $value . ');';
         }
 
         return [$type, $docType, '$binder->' . $method . '(' . $name . ')', $code];

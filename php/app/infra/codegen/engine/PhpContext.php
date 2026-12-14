@@ -51,6 +51,7 @@ final class PhpContext
     public bool $saveHasTime = false;
     public bool $modelHasDate = false;
     public bool $saveHasDate = false;
+    public bool $pageHasDate = false;
 
     public function __construct(
         GenContext $ctx,
@@ -124,6 +125,9 @@ final class PhpContext
         foreach ($this->pageColumns as $column) {
             if ($column->php !== null && $column->php->queryDocType !== '') {
                 $this->pageTimeRanges[] = $column;
+            }
+            if ($column->php !== null && str_contains($column->php->queryType . $column->php->queryDocType, 'LocalDate')) {
+                $this->pageHasDate = true;
             }
         }
     }

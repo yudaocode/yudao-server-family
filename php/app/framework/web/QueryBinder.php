@@ -64,6 +64,19 @@ final class QueryBinder
         return $this->capture($name, fn(): array => $this->params->propTimeRange($name, $this->zone)) ?? [null, null];
     }
 
+    public function date(string $name): ?LocalDate
+    {
+        return $this->capture($name, fn(): ?LocalDate => $this->params->propDate($name));
+    }
+
+    /**
+     * @return array{0: ?LocalDate, 1: ?LocalDate}
+     */
+    public function dateRange(string $name): array
+    {
+        return $this->capture($name, fn(): array => $this->params->propDateRange($name)) ?? [null, null];
+    }
+
     /**
      * 继承的 PageParam：转换失败按绑定错误记录；validate 为 true（接口参数带 @Valid / @Validated）时登记校验：
      * 传了空值按 null 触发 @NotNull，最小值 1，pageSize 最大 200。

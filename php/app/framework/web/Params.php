@@ -398,23 +398,8 @@ final class Params
      */
     public function propTimeRange(string $name, \DateTimeZone $zone): array
     {
-        $texts = [];
-        $prefix = $name . '[';
-        foreach ($this->values as $key => $items) {
-            if (str_starts_with($key, $prefix) && preg_match('/^\[(\d+)\]\z/', substr($key, strlen($name)), $m) === 1) {
-                $texts[(int) $m[1]] = $items[0];
-            }
-        }
-        if ($texts !== []) {
-            ksort($texts);
-        } else {
-            $texts = $this->requestValues($name);
-            if (count($texts) === 1) {
-                $texts = explode(',', $texts[0]);
-            }
-        }
         $result = [null, null];
-        foreach ($texts as $index => $text) {
+        foreach ($this->rangeTexts($name) as $index => $text) {
             if (trim($text) === '') {
                 continue;
             }
@@ -435,15 +420,64 @@ final class Params
     }
 
     /**
+     * 查询对象的单个 `LocalDate` 字段（代码生成非 BETWEEN 条件，不带 `@DateTimeFormat`）：取值规则同 propTime（不存在或
+     * 全是空白按 null、不去首尾空白、多个值取第一个），文本按 ISO `LocalDate.parse` 严格解析，只接受 `yyyy-MM-dd`；带时间
+     * 的写法（空格或 `T` 分隔）都按类型错误（固定 Java MVC 实测两者均 400）。Spring 默认格式化器先按请求区域的 SHORT
+     * 日期样式解析、失败才回退 ISO，区域样式的写法（如 en-US 的 `1/2/00`）这里不支持。
+     */
+    public function propDate(string $name): ?LocalDate
+    {
+        $values = $this->requestValues($name);
+        if ($values === [] || SpringNumbers::trimAllWhitespace($values[0]) === '') {
+            return null;
+        }
+
+        return LocalDate::parse($values[0]) ?? throw ServiceException::invalidParam('Failed to convert property value of type '
+            . "'java.lang.String' to required type 'java.time.LocalDate' for property '" . $name . "'; Failed to convert from type "
+            . '[java.lang.String] to type [java.time.LocalDate] for value [' . $values[0] . ']');
+    }
+
+    /**
+     * 查询对象的 `LocalDate[]` 字段（代码生成 BETWEEN 条件，`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：参数的
+     * 收集同 propTimeRange；每一项先按该格式严格解析、只留日期，失败时照 Spring TemporalAccessorParser 回退 ISO
+     * `LocalDate.parse`。所以纯日期与空格分隔的日期时间可以，`T` 分隔的写法按类型错误（固定 Java MVC 实测）。
+     *
+     * @return array{0: ?LocalDate, 1: ?LocalDate}
+     */
+    public function propDateRange(string $name): array
+    {
+        $result = [null, null];
+        foreach ($this->rangeTexts($name) as $index => $text) {
+            if (trim($text) === '') {
+                continue;
+            }
+            $text = trim($text);
+            $parsed = self::parsePattern($text, new \DateTimeZone('UTC'));
+            $date = $parsed !== null
+                ? LocalDate::of((int) $parsed->format('Y'), (int) $parsed->format('n'), (int) $parsed->format('j'))
+                : LocalDate::parse($text);
+            if ($date === null) {
+                throw ServiceException::invalidParam("Failed to convert property value of type 'java.lang.String[]' to required "
+                    . "type 'java.time.LocalDate[]' for property '" . $name . "'; Failed to convert from type "
+                    . '[java.lang.String] to type [java.time.LocalDate] for value [' . $text . ']');
+            }
+            if ($index === 0 || $index === 1) {
+                $result[$index] = $date;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
      * `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`（严格），失败时照 Spring 6.2.19 TemporalAccessorParser 回退
      * `LocalDateTime.parse`（ISO_LOCAL_DATE_TIME，STRICT）：`yyyy-MM-ddTHH:mm[:ss[.0~9 位小数]]`，`T` 不区分大小写，
      * 小数点后可以没有数字，不带偏移与区域。年份只支持 4 位；小数超过微秒的部分截掉。
      */
     public static function parseDateTime(string $text, \DateTimeZone $zone): ?\DateTimeImmutable
     {
-        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $text, $zone);
-        $errors = \DateTimeImmutable::getLastErrors();
-        if ($parsed !== false && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0))) {
+        $parsed = self::parsePattern($text, $zone);
+        if ($parsed !== null) {
             return $parsed;
         }
         if (preg_match('/^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}(?::\d{2}(?:\.\d{0,9})?)?\z/', $text) !== 1) {
@@ -451,6 +485,43 @@ final class Params
         }
 
         return JsonBody::parseIsoDateTime($text, $zone);
+    }
+
+    /**
+     * 只按 `yyyy-MM-dd HH:mm:ss` 严格解析（不回退 ISO）。
+     */
+    private static function parsePattern(string $text, \DateTimeZone $zone): ?\DateTimeImmutable
+    {
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $text, $zone);
+        $errors = \DateTimeImmutable::getLastErrors();
+
+        return $parsed !== false && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0))
+            ? $parsed
+            : null;
+    }
+
+    /**
+     * 数组字段的各项文本：Vue3 qs 的 `name[下标]` 优先（按下标排序），否则取重复的 `name`，只有一个值时按 `,` 拆分。
+     *
+     * @return array<int, string>
+     */
+    private function rangeTexts(string $name): array
+    {
+        $texts = [];
+        $prefix = $name . '[';
+        foreach ($this->values as $key => $items) {
+            if (str_starts_with($key, $prefix) && preg_match('/^\[(\d+)\]\z/', substr($key, strlen($name)), $m) === 1) {
+                $texts[(int) $m[1]] = $items[0];
+            }
+        }
+        if ($texts !== []) {
+            ksort($texts);
+
+            return $texts;
+        }
+        $texts = $this->requestValues($name);
+
+        return count($texts) === 1 ? explode(',', $texts[0]) : $texts;
     }
 
     /**

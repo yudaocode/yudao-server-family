@@ -189,6 +189,24 @@ final class Db
     }
 
     /**
+     * DATE 列的 betweenIfPresent（LocalDate[] 条件）：两端按 `yyyy-MM-dd` 比较。
+     */
+    public static function betweenDatesIfPresent(BaseQuery $query, string $column, ?LocalDate $from, ?LocalDate $to): BaseQuery
+    {
+        if ($from !== null && $to !== null) {
+            return $query->whereBetween($column, [$from->toString(), $to->toString()]);
+        }
+        if ($from !== null) {
+            return $query->where($column, '>=', $from->toString());
+        }
+        if ($to !== null) {
+            return $query->where($column, '<=', $to->toString());
+        }
+
+        return $query;
+    }
+
+    /**
      * Spring StringUtils.hasText：含有任一不是 Character.isWhitespace 的字符。
      */
     public static function hasText(string $value): bool

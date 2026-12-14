@@ -119,6 +119,51 @@ final class ParamsTest extends TestCase
         }
     }
 
+    /**
+     * 代码生成 DATE 列的查询（16bb5e2，固定 Java MVC 实测）：单个 LocalDate 只接受 yyyy-MM-dd；LocalDate[] 带
+     * yyyy-MM-dd HH:mm:ss 格式，纯日期与空格分隔的日期时间可以，T 分隔不行。
+     */
+    public function testDateMatchesSpringLocalDateBinding(): void
+    {
+        self::assertSame('2000-01-02', Params::parse('d=2000-01-02')->propDate('d')?->toString());
+        self::assertNull(Params::parse('d=%20')->propDate('d'));
+        self::assertNull(Params::parse('')->propDate('d'));
+        foreach (['2000-01-02 12:00:00', '2000-01-02T12:00:00', '2000-02-30', ' 2000-01-02'] as $text) {
+            try {
+                Params::parse('d=' . rawurlencode($text))->propDate('d');
+                self::fail('应当抛出绑定错误：' . $text);
+            } catch (ServiceException $e) {
+                self::assertSame(400, $e->errorCode);
+                self::assertSame("请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type "
+                    . "'java.time.LocalDate' for property 'd'; Failed to convert from type [java.lang.String] to type "
+                    . '[java.time.LocalDate] for value [' . $text . ']', $e->errorMsg);
+            }
+        }
+    }
+
+    public function testDateRangeMatchesSpringLocalDateArrayBinding(): void
+    {
+        foreach (['2000-01-02', '2000-01-02 12:00:00', '2000-01-02 23:59:59'] as $text) {
+            [$from, $to] = Params::parse('d=' . rawurlencode($text) . '&d=' . rawurlencode($text))->propDateRange('d');
+            self::assertSame('2000-01-02', $from?->toString(), $text);
+            self::assertSame('2000-01-02', $to?->toString(), $text);
+        }
+        [$from, $to] = Params::parse('d[1]=2000-01-03&d[0]=2000-01-01%2000:00:00')->propDateRange('d');
+        self::assertSame(['2000-01-01', '2000-01-03'], [$from?->toString(), $to?->toString()]);
+        self::assertSame([null, null], Params::parse('d=,')->propDateRange('d'));
+        foreach (['2000-01-02T12:00:00', '2000-02-30', '2000-01-02 24:00:00'] as $text) {
+            try {
+                Params::parse('d=2000-01-01&d=' . rawurlencode($text))->propDateRange('d');
+                self::fail('应当抛出绑定错误：' . $text);
+            } catch (ServiceException $e) {
+                self::assertSame(400, $e->errorCode);
+                self::assertSame("请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type "
+                    . "'java.time.LocalDate[]' for property 'd'; Failed to convert from type [java.lang.String] to type "
+                    . '[java.time.LocalDate] for value [' . $text . ']', $e->errorMsg);
+            }
+        }
+    }
+
     public function testRequiredLong(): void
     {
         self::assertSame(9223372036854775807, Params::parse('id=9223372036854775807')->requiredLong('id'));

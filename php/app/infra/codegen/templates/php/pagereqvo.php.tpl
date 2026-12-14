@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace <?= $ctx->php->namespace ?>;
 
+<?php if ($ctx->php->pageHasDate): ?>
+use app\framework\web\LocalDate;
+<?php endif ?>
 use app\framework\web\PageParam;
 use app\framework\web\QueryBinder;
 
