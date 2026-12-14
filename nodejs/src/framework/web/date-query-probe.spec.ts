@@ -46,13 +46,26 @@ function outcome(run: () => unknown): string {
   }
 }
 
-/** Java 响应体（CommonResult）对应的 Node 结果：成功取 data.birthDate，400 取文案，500 为系统异常。 */
-function expected(result: string): string {
-  const body = JSON.parse(result.slice(result.indexOf(' ') + 1)) as { code: number; msg: string; data: { birthDate: unknown } | null };
+/** Java 响应体（CommonResult）对应的 Node 结果：成功取 data 的该字段，400 取文案，500 为系统异常。 */
+function expected(result: string, field = 'birthDate'): string {
+  const body = JSON.parse(result.slice(result.indexOf(' ') + 1)) as { code: number; msg: string; data: Record<string, unknown> | null };
   if (body.code === 0) {
-    return `OK ${JSON.stringify(body.data?.birthDate ?? null)}`;
+    return `OK ${JSON.stringify(body.data?.[field] ?? null)}`;
   }
   return body.code === 500 ? 'SYSTEM' : `BAD ${body.msg}`;
+}
+
+/** 本地时间文本 `yyyy-MM-dd HH:mm:ss[.f]` 按 LocalDateTime#toString：秒与纳秒为零时省略秒，纳秒按 3、6、9 位输出。 */
+function javaDateTimeString(value: string): string {
+  const [date = '', time = ''] = value.split(' ');
+  const [hms = '', fraction = ''] = time.split('.');
+  const [hour, minute, second] = hms.split(':');
+  const nanos = fraction.padEnd(9, '0');
+  if (Number(nanos) === 0) {
+    return `${date}T${hour}:${minute}${second === '00' ? '' : `:${second}`}`;
+  }
+  const digits = nanos.endsWith('000000') ? 3 : nanos.endsWith('000') ? 6 : 9;
+  return `${date}T${hour}:${minute}:${second}.${nanos.slice(0, digits)}`;
 }
 
 function rejected(type: string, value: string): string {
@@ -121,6 +134,48 @@ describe('代码生成 DATE 列与 Java MVC 实跑对照', () => {
         const items = JSON.parse(want.slice(3)) as Array<string | null>;
         want = `OK ${JSON.stringify([items[0] ?? null, items[1] ?? null])}`;
       }
+      expect(actual, input).toBe(want);
+    }
+  });
+
+  /**
+   * testdata/datetime-query-java-probe.tsv 由 `output/family-six-system-infra.PUzvG2/nodejs/codegen-datetime-query/DateTimeQueryProbe.java`
+   * 得到（同上的 MockMvc），每行「Accept-Language<TAB>查询串<TAB>状态 响应体」，data.createTime 是 LocalDateTime#toString。
+   * 有意不同同 LocalDate：SHORT 风格（不带语言头与 en-US 的 `1/2/00, 12:00 AM`）与带符号的扩展年份 Node 按类型错误拒绝。
+   */
+  it('EQ：不带注解的 LocalDateTime，只认 ISO 的 T 写法', () => {
+    const lines = readFileSync(new URL('./testdata/datetime-query-java-probe.tsv', import.meta.url), 'utf8')
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => line.split('\t') as [string, string, string]);
+    expect(lines).toHaveLength(135);
+    const deviations = new Map([
+      ['createTime=1/2/00,%2012:00%20AM', '1/2/00, 12:00 AM'],
+      ['createTime=%2B12000-01-02T00:00:00', '+12000-01-02T00:00:00'],
+      ['createTime=-0001-01-01T00:00:00', '-0001-01-01T00:00:00'],
+    ]);
+    const plain = new Map(lines.filter(([locale]) => locale === '-').map(([, input, result]) => [input, result]));
+    for (const [locale, input, result] of lines) {
+      if (locale !== '-') {
+        // 语言只影响 SHORT 风格的写法
+        if (!deviations.has(input)) {
+          expect(result, `${locale} ${input}`).toBe(plain.get(input));
+        }
+        continue;
+      }
+      const actual = outcome(() => {
+        const query = new QueryBinder(source(input));
+        query.page(true);
+        const value = query.localDateTime('createTime');
+        query.done();
+        return value === null ? null : javaDateTimeString(value);
+      });
+      const shown = deviations.get(input);
+      const want =
+        shown === undefined
+          ? expected(result, 'createTime')
+          : `BAD 请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'createTime'; ` +
+            `Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [${shown}]`;
       expect(actual, input).toBe(want);
     }
   });

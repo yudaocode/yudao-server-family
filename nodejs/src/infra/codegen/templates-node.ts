@@ -198,7 +198,9 @@ function pageQuery(c: NodeColumn): { type: string; bind: string; condition: stri
     bool: ['boolean', 'bool'],
     date: ['string', 'localDate'],
   };
-  const [type, method] = condition === 'LIKE' ? ['string', 'string'] : (binders[c.kind] ?? ['string', 'string']);
+  // 非 BETWEEN 的 LocalDateTime：不带注解，只认 ISO（T 写法），值为本地时间文本（QueryBinder#localDateTime）
+  const localDateTime = c.column.javaType === 'LocalDateTime' && !c.collection ? (['string', 'localDateTime'] as const) : undefined;
+  const [type, method] = condition === 'LIKE' ? ['string', 'string'] : (localDateTime ?? binders[c.kind] ?? ['string', 'string']);
   let where = '';
   if (c.collection) {
     where = `jsonContainsIfPresent(query, ${column}, ${field}, ${condition === '!=' ? 'true' : 'false'});`;

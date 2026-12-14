@@ -552,6 +552,27 @@ export class QueryBinder {
    * 返回 `yyyy-MM-dd`。Spring 6.2.19 实跑见 testdata/date-query-java-probe.tsv（EQ 行）。
    */
   localDate(name: string): string | null {
+    return this.isoScalar(name, 'java.time.LocalDate', (text) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(text) ? (LocalDate.parse(text)?.toString() ?? null) : null,
+    );
+  }
+
+  /**
+   * 单个不带注解的 `LocalDateTime` 字段（代码生成 pageReqVO.vm 非 BETWEEN 条件的 datetime 列）：同 {@link localDate}，只按 ISO
+   * `LocalDateTime.parse`（`ISO_LOCAL_DATE_TIME`：`T` 不区分大小写，`HH:mm[:ss[.f]]`，小数点后 0～9 位），带空格的写法、只有日期、
+   * 带偏移或时区的都是类型错误。返回可直接比较 datetime 列的本地时间文本（同 {@link parseLocalDateTime}）。Spring 6.2.19 实跑见
+   * testdata/datetime-query-java-probe.tsv。
+   */
+  localDateTime(name: string): string | null {
+    return this.isoScalar(name, 'java.time.LocalDateTime', (text) => (/^[^ ]*$/.test(text) ? parseLocalDateTime(text) : null));
+  }
+
+  /**
+   * 不带注解的单个 java.time 字段：Spring 默认格式化（SHORT 风格，随 Accept-Language）失败后回退 ISO 解析，这里只实现 ISO。
+   * 多个值取第一个（ArrayToObjectConverter）；没有文本为 null；不去首尾空白；`name[下标]` 因属性不是数组抛
+   * InvalidPropertyException（系统异常，不是绑定错误）。
+   */
+  private isoScalar(name: string, javaType: string, parse: (text: string) => string | null): string | null {
     const prefix = `${name}[`;
     for (const key of new Set(this.source.names())) {
       if (key.startsWith(prefix) && key !== `${name}[]` && propertyKeyEnd(key, prefix.length) >= 0) {
@@ -565,13 +586,13 @@ export class QueryBinder {
     if (first === undefined || !hasText(first)) {
       return null;
     }
-    const value = /^\d{4}-\d{2}-\d{2}$/.test(first) ? (LocalDate.parse(first)?.toString() ?? null) : null;
+    const value = parse(first);
     if (value === null) {
       this.record(
         name,
         invalidParam(
-          `Failed to convert property value of type '${sourceTypeOf(values)}' to required type 'java.time.LocalDate' for property '${name}'; ` +
-            `Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [${first}]`,
+          `Failed to convert property value of type '${sourceTypeOf(values)}' to required type '${javaType}' for property '${name}'; ` +
+            `Failed to convert from type [java.lang.String] to type [${javaType}] for value [${first}]`,
         ),
         rank,
       );

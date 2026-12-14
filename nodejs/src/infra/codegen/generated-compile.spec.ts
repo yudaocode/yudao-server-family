@@ -56,6 +56,7 @@ function oddCase(base: FixtureCase): FixtureCase {
       column('birth', 'birth', 'LocalDate', 'datetime', 'BETWEEN'),
       column('hired', 'hired', 'LocalDate', 'datetime', '='),
       column('until', 'until', 'LocalDate', 'datetime', '<='),
+      column('seen', 'seen', 'LocalDateTime', 'datetime', '>='),
       column('amount', 'amount', 'BigDecimal', 'input', '>='),
       column('enabled', 'enabled', 'Boolean', 'radio', '='),
     ],
@@ -92,6 +93,10 @@ describe('生成的 TypeScript 后端代码', () => {
     expect(repository).toContain("compareIfPresent(query, 't.`until`', '<=', req.until);");
     expect(files.get('controller.ts')).toContain(`hired: query.localDate('hired'),`);
     expect(files.get('controller.ts')).toContain(`until: query.localDate('until'),`);
+    // 非 BETWEEN 的 datetime 条件：不带注解的 LocalDateTime，只认 ISO 的 T 写法，按本地时间文本比较
+    expect(repository).toContain('  seen: string | null;');
+    expect(repository).toContain("compareIfPresent(query, 't.`seen`', '>=', req.seen);");
+    expect(files.get('controller.ts')).toContain(`seen: query.localDateTime('seen'),`);
   });
 
   // 每个夹具生成的代码写到 src 下的临时目录（相对路径引用 framework），经 tsc 与 ESLint 检查，结束后删除
