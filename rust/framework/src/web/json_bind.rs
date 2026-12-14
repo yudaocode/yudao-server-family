@@ -1,20 +1,35 @@
 //! JSON 请求体按 Jackson 2.21.4 默认配置（Spring Boot 3.5 的 `ObjectMapper`，关闭 `FAIL_ON_UNKNOWN_PROPERTIES`）
 //! 绑定，错误按 Java `GlobalExceptionHandler#methodArgumentTypeInvalidFormatExceptionHandler` 映射。
 //!
-//! 请求体先按 Jackson 的词法读成文档树（保留成员顺序、重复的键与数字原文），再由 [`NodeDeserializer`] 按目标类型
-//! 逐值转换，一遍绑定、遇错即停，所以先出现的错误先报（Jackson 边读边绑定）：
+//! 请求体先按 Jackson 的词法读成保序的文档树（保留成员顺序、重复的键与数字原文），再由 [`NodeDeserializer`] 按
+//! 目标类型逐值转换。结果与错误按 Jackson 边读边绑定的语义（先出现的错误先报）；做法与 Jackson 不同，额外开销
+//! 见下面「工作量与内存」：
 //! - 只读到根值结束，之后的内容不看（`FAIL_ON_TRAILING_TOKENS` 默认关闭）。语法错误、数字长度超过 1000（整数、
 //!   小数、指数三部分的位数之和，不计符号）、嵌套超过 1000 层（`StreamReadConstraints` 默认值）在读到该处时报
 //!   系统异常，它之前的值照常绑定，先出现的绑定错误优先；
-//! - 重复的键：Jackson 逐次绑定，任一次失败即失败，全部成功取最后一次。这里先按各键最后一次出现的位置绑定一遍，
-//!   被覆盖的每次出现再逐个判定：所在位置已知绑定成标量时按同样的转换直接判定，否则只保留通向它的路径再绑定
-//!   一遍；取请求体里最先出现的错误；
+//! - 重复的键：Jackson 逐次绑定，任一次失败即失败，全部成功取最后一次。`Map` 与通用 JSON 值的成员按出现顺序逐个
+//!   交给目标类型（值取最后一次）；结构体不收重复字段，先按各键最后一次出现的位置绑定一遍，被覆盖的每次出现再
+//!   单独判定：所在位置已记下绑定成标量时按同样的转换直接判定，复合值从根值起只保留通向它的路径重新绑定一遍
+//!   （它里面再被覆盖的成员同样单独判定）；取请求体里最先出现的错误；
+//! - `web::jackson` 按原文判定的字段（`RawValue`）：值里其后才出现语法错误时，只把已读到的部分交给它（对象为
+//!   `{}`，数组为已读完的成员），它按起始记号或成员报的错误先于语法错误，都通过时再报语法错误（Jackson 按起始
+//!   记号判定 `Integer`、`Long`，`List<String>` 逐个成员判定）；
 //! - 标量转换同 Jackson 各类型的反序列化器：整数见 [`jackson::whole_number`]；布尔收 `true`/`True`/`TRUE`
 //!   等文本（去首尾空白）和整数（非 0 为 true），小数为类型错误；字符串收数字原文与 `true`/`false`；浮点按
 //!   `Double.parseDouble`。去首尾空白后为空或为 `null` 的文本对数值、布尔按 null 处理；
 //! - 字符串转集合、对象：空白串转对象、`Map`、字符串集合为 `InvalidFormatException`（值为空），其它为类型错误；
 //!   可空的集合、对象字段收到 `""` 按 null 接受（比 Java 宽松，见 `DIFF.md`）；
 //! - 根值为 `null` 时同 Spring 报「request body 缺失」。
+//!
+//! 工作量与内存（下面是按源码推出的上界，不是性能实测；普通业务请求的实测是各遍访问值的次数与值的个数之比，
+//! 见 `tests::work_is_linear_for_business_bodies`）：
+//! - 文档树最多 [`MAX_NODES`] 个值，超出时在读到该处报系统异常（处理同嵌套上限，Jackson 默认不限个数）。节点、
+//!   成员表、带转义的字符串解码结果都随值的个数和请求体长度线性增长，请求体另有 32 MiB 上限；
+//! - 不算下面的整遍重来，每个值只被访问一次：主绑定访问未被覆盖的部分，被覆盖的结构体成员的子树只在它自己那一遍
+//!   里访问，那一遍另外从根值走到它，路径长度不超过目标类型的嵌套深度（请求 DTO 都不递归，通用 JSON 值里没有
+//!   结构体）；`Map` 与通用 JSON 值的重复成员在主绑定里逐个交出，不另起一遍；
+//! - 可空字段收到按 null 处理的文本时记下该类型位置后整遍重来，每个类型位置（数组下标、`Map` 的键不区分）最多
+//!   一次，遍数上限由目标类型决定、与请求体无关。
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -32,6 +47,10 @@ use crate::error::{Error, Result};
 pub(super) const MISSING_BODY: &str = "请求参数类型错误: request body 缺失";
 /// 嵌套层数上限（Jackson `StreamReadConstraints` 默认的 1000，根值算第 1 层）。
 const MAX_DEPTH: usize = 1000;
+/// 文档树的值个数上限（Rust 额外加的，Jackson 的 `maxTokenCount` 默认不限）。普通业务请求最多几千个值（单测语料里
+/// 代码生成保存 400 列约 6400 个、给角色分配 8000 个菜单约 8000 个），留出一个数量级以上的余量；按节点与成员的
+/// 大小，树本身不超过约 25 MB（`tests::node_sizes` 核对）。
+pub(super) const MAX_NODES: usize = 200_000;
 /// `serde_json` 识别 `RawValue` 的类型名（`serde_json::raw::TOKEN`）。
 const RAW_VALUE_TOKEN: &str = "$serde_json::private::RawValue";
 const ROOT: Id = 0;
@@ -42,20 +61,35 @@ pub(super) fn bind<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
     if matches!(doc.nodes[ROOT].kind, Kind::Null) {
         return Err(Error::bad_request(MISSING_BODY.to_owned()));
     }
-    let shared = Shared::default();
-    let (mut value, mut first) = match doc.run::<T>(&shared, HashMap::new()) {
+    let shared = Shared::new(doc.nodes.len());
+    let (value, first) = bind_doc::<T>(&doc, &shared);
+    match (value, first) {
+        (_, Some(error)) => Err(doc.to_error(error)),
+        (Some(value), None) => Ok(value),
+        (None, None) => Err(Error::bad_request("请求参数类型错误".to_owned())),
+    }
+}
+
+/// 主绑定之后逐个判定结构体里被覆盖的重复键，返回绑定结果与请求体里最先出现的错误。
+fn bind_doc<T: DeserializeOwned>(doc: &Doc<'_>, shared: &Shared) -> (Option<T>, Option<BindError>) {
+    let (mut value, mut first) = match doc.run::<T>(shared, HashMap::new()) {
         Ok(value) => (Some(value), None),
         Err(error) => (None, Some(error)),
     };
-    // 被覆盖的重复键：按出现位置逐个绑定，只取它自己范围里、比已知错误更早的错误。同一位置已知绑定成标量时
-    // 按同样的转换直接判定，否则只保留通向它的路径再绑定一遍
+    // 结构体里被覆盖的重复键（`Map`、通用 JSON 值的已在绑定时逐个交过）：按出现位置逐个绑定，只取它自己范围里、
+    // 比已知错误更早的错误。同一位置已知绑定成标量时按同样的转换直接判定，否则只保留通向它的路径再绑定一遍。
+    // 所在的对象在之前某一遍里当作结构体绑定过才需要判定：没有绑定到的（未知字段跳过的子树、在已知错误之后）
+    // 不影响结果；按出现先后处理，外层被覆盖成员的那一遍先于它里面的成员
     let checker = Pass {
-        doc: &doc,
+        doc,
         forced: HashMap::new(),
         cursor: Cell::new(0),
-        shared: &shared,
+        shared,
     };
-    for id in doc.shadowed() {
+    for id in 0..doc.nodes.len() {
+        if !doc.shadowed_in_struct(shared, id) {
+            continue;
+        }
         let node = &doc.nodes[id];
         if first
             .as_ref()
@@ -63,14 +97,14 @@ pub(super) fn bind<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
         {
             break;
         }
-        let result = match doc.scalar_of(&shared, id) {
+        let result = match doc.scalar_of(shared, id) {
             Some((scalar, in_option)) => NodeDeserializer {
                 pass: &checker,
                 id,
                 in_option,
             }
             .check(scalar),
-            None => doc.run::<T>(&shared, doc.chain(id)).map(drop),
+            None => doc.run::<T>(shared, doc.chain(id)).map(drop),
         };
         if let Err(error) = result
             && (node.start..=node.end).contains(&error.time())
@@ -79,11 +113,7 @@ pub(super) fn bind<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
             value = None;
         }
     }
-    match (value, first) {
-        (_, Some(error)) => Err(doc.to_error(error)),
-        (Some(value), None) => Ok(value),
-        (None, None) => Err(Error::bad_request("请求参数类型错误".to_owned())),
-    }
+    (value, first)
 }
 
 type Id = usize;
@@ -195,12 +225,11 @@ impl<'a> Doc<'a> {
         }
     }
 
-    /// 被覆盖的重复键的值，按出现先后。
-    fn shadowed(&self) -> impl Iterator<Item = Id> + '_ {
-        (0..self.nodes.len()).filter(|&id| {
-            self.nodes[id].parent.is_some_and(|(parent, index)| {
-                matches!(&self.nodes[parent].kind, Kind::Object(members) if members[index].shadowed)
-            })
+    /// 被覆盖的重复键的值，且所在对象已当作结构体绑定过。
+    fn shadowed_in_struct(&self, shared: &Shared, id: Id) -> bool {
+        self.nodes[id].parent.is_some_and(|(parent, index)| {
+            matches!(&self.nodes[parent].kind, Kind::Object(members) if members[index].shadowed)
+                && shared.is_struct(parent)
         })
     }
 
@@ -210,7 +239,7 @@ impl<'a> Doc<'a> {
         if scalars.is_empty() {
             return None;
         }
-        scalars.get(&self.path(id, true)).copied()
+        scalars.get(&self.path(id, Some(shared))).copied()
     }
 
     /// 从根到 `id` 的路径：每个容器只绑定通向它的那个成员。
@@ -224,8 +253,9 @@ impl<'a> Doc<'a> {
         forced
     }
 
-    /// Jackson 的字段路径（`a.b[0].c`）；`schema` 时下标写成 `[]`，同一类型位置共用一个键。
-    fn path(&self, id: Id, schema: bool) -> String {
+    /// Jackson 的字段路径（`a.b[0].c`）。给出 `schema` 时是类型位置的键：下标写成 `[]`，结构体以外的对象（`Map`、
+    /// 通用 JSON 值、未绑定的）的键写成 `{}`，同一类型位置共用一个键，个数只取决于目标类型。
+    fn path(&self, id: Id, schema: Option<&Shared>) -> String {
         let mut segments = Vec::new();
         let mut current = id;
         while let Some((parent, index)) = self.nodes[current].parent {
@@ -235,13 +265,16 @@ impl<'a> Doc<'a> {
         let mut path = String::new();
         for &(parent, index) in segments.iter().rev() {
             match &self.nodes[parent].kind {
+                Kind::Object(_) if schema.is_some_and(|shared| !shared.is_struct(parent)) => {
+                    path.push_str(".{}");
+                }
                 Kind::Object(members) => {
                     if !path.is_empty() {
                         path.push('.');
                     }
                     path.push_str(&members[index].key);
                 }
-                _ if schema => path.push_str("[]"),
+                _ if schema.is_some() => path.push_str("[]"),
                 _ => {
                     let _ = write!(path, "[{index}]");
                 }
@@ -256,8 +289,11 @@ impl<'a> Doc<'a> {
         }
         let path = error
             .at
-            .map(|(_, id)| self.path(id, false))
+            .map(|(_, id)| self.path(id, None))
             .unwrap_or_default();
+        if matches!(error.kind, ErrorKind::Unrepresentable) {
+            return Error::internal(format!("{}：{path}", error.message));
+        }
         match jackson::classify(&error.message) {
             Some(Failure::InvalidFormat(value)) => {
                 Error::bad_request(format!("请求参数类型错误:{value}"))
@@ -334,6 +370,9 @@ impl<'a> Parser<'a> {
     fn value(&mut self, parent: Option<(Id, usize)>, depth: usize) -> Id {
         self.skip_whitespace();
         let start = self.pos;
+        if self.nodes.len() >= MAX_NODES {
+            return self.broken(start, parent, "值的个数超过 200000");
+        }
         match self.peek() {
             Some(b'{' | b'[') if depth >= MAX_DEPTH => {
                 self.broken(start, parent, "嵌套超过 1000 层")
@@ -570,13 +609,31 @@ enum Scalar {
     Ignored,
 }
 
-/// 各遍绑定共用的、按类型位置（[`Doc::path`] 的 `schema` 形式）记下的信息。
-#[derive(Default)]
+/// 各遍绑定共用的信息：按类型位置（[`Doc::path`] 的 `schema` 形式）记下的转换，以及当作结构体绑定过的对象。
 struct Shared {
     /// 可空字段按 null 处理的位置。
     learned: RefCell<HashMap<String, Target>>,
     /// 重复的键绑定成标量的位置，以及是否在 `Option` 里。
     scalars: RefCell<HashMap<String, (Scalar, bool)>>,
+    /// 按节点编号：当作结构体绑定过的对象（重复的键要单独判定，类型位置的键用字段名）。
+    structs: RefCell<Vec<bool>>,
+    /// 各遍绑定进入值的次数合计，单测据此核对工作量。
+    visits: Cell<usize>,
+}
+
+impl Shared {
+    fn new(nodes: usize) -> Self {
+        Self {
+            learned: RefCell::default(),
+            scalars: RefCell::default(),
+            structs: RefCell::new(vec![false; nodes]),
+            visits: Cell::new(0),
+        }
+    }
+
+    fn is_struct(&self, id: Id) -> bool {
+        self.structs.borrow()[id]
+    }
 }
 
 /// 一遍绑定的状态。
@@ -615,6 +672,8 @@ pub(super) struct BindError {
 enum ErrorKind {
     Binding,
     Stream,
+    /// Rust 的目标类型放不下（Java 照收），按系统异常报，带字段路径。
+    Unrepresentable,
     /// 可空字段收到按 null 处理的文本：记下位置后重来。
     Retry(String, Target),
 }
@@ -685,6 +744,8 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
         if matches!(node.kind, Kind::Broken) {
             return Err(self.pass.stream_error(self.id));
         }
+        let visits = &self.pass.shared.visits;
+        visits.set(visits.get() + 1);
         self.pass.cursor.set(node.start);
         f(self).map_err(|error| self.locate(error))
     }
@@ -716,7 +777,7 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
         if self.in_option && matches!(self.node().kind, Kind::String(_)) {
             BindError {
                 message: String::new(),
-                kind: ErrorKind::Retry(self.pass.doc.path(self.id, true), target),
+                kind: ErrorKind::Retry(self.pass.doc.path(self.id, Some(self.pass.shared)), target),
                 at: None,
             }
         } else {
@@ -730,7 +791,7 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
         if learned.is_empty() {
             return false;
         }
-        match learned.get(&self.pass.doc.path(self.id, true)) {
+        match learned.get(&self.pass.doc.path(self.id, Some(self.pass.shared))) {
             Some(Target::Scalar) => jackson::is_null_text(text),
             Some(Target::Container) => text.is_empty(),
             None => false,
@@ -778,7 +839,7 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
             matches!(&self.pass.doc.nodes[parent].kind, Kind::Object(members) if members[index].repeated)
         });
         if repeated {
-            let path = self.pass.doc.path(self.id, true);
+            let path = self.pass.doc.path(self.id, Some(self.pass.shared));
             self.pass
                 .shared
                 .scalars
@@ -794,6 +855,8 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
         if self.in_option && matches!(node.kind, Kind::Null) {
             return Ok(());
         }
+        let visits = &self.pass.shared.visits;
+        visits.set(visits.get() + 1);
         self.pass.cursor.set(node.start);
         let result = match scalar {
             Scalar::Int => self.whole::<i32>().map(drop),
@@ -830,13 +893,44 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
         }
     }
 
-    /// 用 `serde_json` 按这个值的请求体原文反序列化（`RawValue`、枚举）。
+    /// 用 `serde_json` 按这个值的请求体原文反序列化（枚举）。
     fn json_text(&self) -> std::result::Result<&'a [u8], BindError> {
         let node = self.node();
         if node.broken {
             return Err(self.pass.stream_error(self.id));
         }
         Ok(&self.pass.doc.body[node.start..node.end])
+    }
+
+    /// 其中出现流错误的容器在出错前已读到的部分，交给按原文判定的字段（`web::jackson`）：对象为 `{}`（这些字段
+    /// 按起始记号判定对象），数组为出错前读完的成员，出错的成员是容器时以空的同类容器结尾。
+    fn read_prefix(&self) -> String {
+        let doc = self.pass.doc;
+        let Kind::Array(items) = &self.node().kind else {
+            return "{}".to_owned();
+        };
+        let mut text = String::from("[");
+        for (index, &item) in items.iter().enumerate() {
+            let child = &doc.nodes[item];
+            let piece = match &child.kind {
+                Kind::Broken => break,
+                Kind::Object(_) if child.broken => "{}",
+                Kind::Array(_) if child.broken => "[]",
+                _ => match std::str::from_utf8(&doc.body[child.start..child.end]) {
+                    Ok(piece) => piece,
+                    Err(_) => break,
+                },
+            };
+            if index > 0 {
+                text.push(',');
+            }
+            text.push_str(piece);
+            if child.broken {
+                break;
+            }
+        }
+        text.push(']');
+        text
     }
 
     /// 容器读完：其后出现的流错误此时报出，否则读到容器结尾。
@@ -849,15 +943,87 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
         Ok(())
     }
 
-    /// 这个容器要绑定的成员下标：被强制时只有一个，否则对象跳过被覆盖的键。
+    /// 这个容器要绑定的成员下标：被强制时只有一个；结构体跳过被覆盖的键（之后单独判定），`Map`、通用 JSON 值
+    /// 与数组按出现顺序全部交出。
     fn view(&self, len: usize) -> Vec<usize> {
         if let Some(&index) = self.pass.forced.get(&self.id) {
             return vec![index];
         }
         match &self.node().kind {
-            Kind::Object(members) => (0..len).filter(|&i| !members[i].shadowed).collect(),
+            Kind::Object(members) if self.pass.shared.is_struct(self.id) => {
+                (0..len).filter(|&i| !members[i].shadowed).collect()
+            }
             _ => (0..len).collect(),
         }
+    }
+
+    /// 对象、`Map`（`deserialize_map`）与结构体（`deserialize_struct`）。结构体记下所在对象，它里面重复的键之后
+    /// 单独判定，类型位置的键用字段名；`Map` 的成员全部交出。
+    fn object<V: Visitor<'a>>(
+        self,
+        visitor: V,
+        is_struct: bool,
+    ) -> std::result::Result<V::Value, BindError> {
+        self.enter(|de| match &de.node().kind {
+            Kind::Object(members) => {
+                if is_struct {
+                    de.pass.shared.structs.borrow_mut()[de.id] = true;
+                }
+                visitor.visit_map(Map::new(de, members))
+            }
+            Kind::String(text) if text.is_empty() && de.in_option => {
+                Err(de.null_text(Target::Container))
+            }
+            // Jackson：空白串转对象、`Map` 为 `InvalidFormatException`（值为空），其它字符串为类型错误
+            Kind::String(text) if jackson::java_trim(text).is_empty() => {
+                Err(jackson::invalid_format(""))
+            }
+            _ => Err(jackson::mismatched_input("")),
+        })
+    }
+
+    /// 成员绑定的结果：失败时标上这个成员；成功但其中仍有流错误时报出（按原文判定的字段只拿到出错前的部分，
+    /// 见 `deserialize_newtype_struct`）。
+    ///
+    /// 不内联：调用方随嵌套递归，合并在这里能少占每一层的栈帧（未优化构建下尤其明显）。
+    #[inline(never)]
+    fn settle<T>(
+        &self,
+        result: std::result::Result<T, BindError>,
+    ) -> std::result::Result<T, BindError> {
+        match result {
+            Ok(_) if self.node().broken => Err(self.locate(self.pass.stream_error(self.id))),
+            Ok(value) => Ok(value),
+            Err(error) => Err(self.locate(error)),
+        }
+    }
+}
+
+/// 通用 JSON 值里的数字。与 `serde_json::Value` 相同：`i64`、`u64` 以内的整数精确保存，其余按 f64；超出 f64
+/// 范围的放不下，报系统异常（Java 为 `BigInteger` 或 `Double` 无穷大，照收，见 `DIFF.md`）。
+///
+/// 单独成函数、不内联：`deserialize_any` 随数组、对象嵌套递归，分支里的局部变量会加大每一层的栈帧。
+#[inline(never)]
+fn any_number<'a, V: Visitor<'a>>(
+    text: &str,
+    float: bool,
+    visitor: V,
+) -> std::result::Result<V::Value, BindError> {
+    if !float {
+        if let Ok(value) = text.parse::<i64>() {
+            return visitor.visit_i64(value);
+        }
+        if let Ok(value) = text.parse::<u64>() {
+            return visitor.visit_u64(value);
+        }
+    }
+    match text.parse::<f64>() {
+        Ok(value) if value.is_finite() => visitor.visit_f64(value),
+        _ => Err(BindError {
+            message: "JSON 数字超出 f64 范围".to_owned(),
+            kind: ErrorKind::Unrepresentable,
+            at: None,
+        }),
     }
 }
 
@@ -928,24 +1094,9 @@ impl<'a> Deserializer<'a> for NodeDeserializer<'_, 'a> {
         self.enter(|de| match &de.node().kind {
             Kind::Bool(flag) => visitor.visit_bool(*flag),
             Kind::String(text) => visitor.visit_str(text),
-            Kind::Number { text, float } => {
-                if !float {
-                    if let Ok(value) = text.parse::<i64>() {
-                        return visitor.visit_i64(value);
-                    }
-                    if let Ok(value) = text.parse::<u64>() {
-                        return visitor.visit_u64(value);
-                    }
-                }
-                // 与 `serde_json::Value` 相同：超出 f64 范围的数字放不下
-                match text.parse::<f64>() {
-                    Ok(value) if value.is_finite() => visitor.visit_f64(value),
-                    _ => Err(de::Error::custom(format_args!(
-                        "JSON 数字超出 f64 范围：{text}"
-                    ))),
-                }
-            }
+            Kind::Number { text, float } => any_number(text, *float, visitor),
             Kind::Array(items) => visitor.visit_seq(Seq::new(de, items)),
+            // 通用 JSON 值：重复的键逐个交出，值取最后一次
             Kind::Object(members) => visitor.visit_map(Map::new(de, members)),
             Kind::Null | Kind::Broken => visitor.visit_unit(),
         })
@@ -1056,10 +1207,18 @@ impl<'a> Deserializer<'a> for NodeDeserializer<'_, 'a> {
         if name == RAW_VALUE_TOKEN {
             // `web::jackson` 的逐值字段：交给 serde_json 按原文读
             return self.enter(|de| {
-                let mut json = serde_json::Deserializer::from_slice(de.json_text()?);
-                (&mut json)
-                    .deserialize_newtype_struct(name, visitor)
-                    .map_err(|error| json_error(&error))
+                if !de.node().broken {
+                    let mut json = serde_json::Deserializer::from_slice(de.json_text()?);
+                    return (&mut json)
+                        .deserialize_newtype_struct(name, visitor)
+                        .map_err(|error| json_error(&error));
+                }
+                // 值里其后出现流错误：只交出错前读到的部分（按 serde_json 私有的 `RawValue` 协议，单键映射，
+                // 值为原文），字段据此报的错误先于流错误；字段通过时由所在容器的 `settle` 报流错误
+                visitor.visit_map(de::value::MapDeserializer::new(std::iter::once((
+                    RAW_VALUE_TOKEN,
+                    de.read_prefix(),
+                ))))
             });
         }
         self.enter(|de| visitor.visit_newtype_struct(de))
@@ -1108,17 +1267,7 @@ impl<'a> Deserializer<'a> for NodeDeserializer<'_, 'a> {
         self,
         visitor: V,
     ) -> std::result::Result<V::Value, BindError> {
-        self.enter(|de| match &de.node().kind {
-            Kind::Object(members) => visitor.visit_map(Map::new(de, members)),
-            Kind::String(text) if text.is_empty() && de.in_option => {
-                Err(de.null_text(Target::Container))
-            }
-            // Jackson：空白串转对象、`Map` 为 `InvalidFormatException`（值为空），其它字符串为类型错误
-            Kind::String(text) if jackson::java_trim(text).is_empty() => {
-                Err(jackson::invalid_format(""))
-            }
-            _ => Err(jackson::mismatched_input("")),
-        })
+        self.object(visitor, false)
     }
 
     fn deserialize_struct<V: Visitor<'a>>(
@@ -1127,7 +1276,7 @@ impl<'a> Deserializer<'a> for NodeDeserializer<'_, 'a> {
         _fields: &'static [&'static str],
         visitor: V,
     ) -> std::result::Result<V::Value, BindError> {
-        self.deserialize_map(visitor)
+        self.object(visitor, true)
     }
 
     fn deserialize_enum<V: Visitor<'a>>(
@@ -1249,9 +1398,7 @@ impl<'a> SeqAccess<'a> for Seq<'_, 'a> {
         match self.view.next() {
             Some(index) => {
                 let child = self.de.child(self.items[index]);
-                seed.deserialize(child)
-                    .map(Some)
-                    .map_err(|error| child.locate(error))
+                child.settle(seed.deserialize(child)).map(Some)
             }
             None => self.de.finish().map(|()| None),
         }
@@ -1306,7 +1453,7 @@ impl<'a> MapAccess<'a> for Map<'_, 'a> {
             .take()
             .ok_or_else(|| <BindError as de::Error>::custom("读取值之前没有读取键"))?;
         let child = self.de.child(id);
-        seed.deserialize(child).map_err(|error| child.locate(error))
+        child.settle(seed.deserialize(child))
     }
 
     fn size_hint(&self) -> Option<usize> {
@@ -1340,6 +1487,21 @@ mod tests {
             "map-big",
             "200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null m={a=1.111111111111111e+29}",
             "通用 JSON 值放不下 BigInteger，按 f64 保存",
+        ),
+        (
+            "map-huge-int",
+            "500",
+            "通用 JSON 值放不下超出 f64 范围的整数（Java BigInteger）",
+        ),
+        (
+            "map-huge-float",
+            "500",
+            "通用 JSON 值放不下超出 f64 范围的小数（Java Double 无穷大）",
+        ),
+        (
+            "map-dup-order",
+            "200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null m={a=2, b=3}",
+            "通用 JSON 对象按键名排序（Java LinkedHashMap 按首次出现），值同为最后一次",
         ),
         (
             "lone-surrogate",
@@ -1630,4 +1792,207 @@ mod tests {
         );
         assert_eq!(parse(&body), "500");
     }
+
+    /// 值的个数上限：正好 `MAX_NODES` 个照常绑定，再多一个在读到该处时报系统异常，之前的绑定错误优先。
+    #[test]
+    fn node_limit() {
+        let ones = |count: usize| vec!["1"; count].join(",");
+        // 根对象、数组各算一个值
+        let fits = format!(r#"{{"other":[{}]}}"#, ones(super::MAX_NODES - 2));
+        assert!(parse(&fits).starts_with("200 "));
+        let over = format!(r#"{{"other":[{}]}}"#, ones(super::MAX_NODES - 1));
+        assert_eq!(parse(&over), "500");
+        let over = format!(r#"{{"sort":"x","other":[{}]}}"#, ones(super::MAX_NODES));
+        assert_eq!(parse(&over), "400 请求参数类型错误:x");
+    }
+
+    /// 树的内存上界：节点加成员不超过 128 字节，`MAX_NODES` 个值约 25 MB（另加带转义字符串的解码结果，
+    /// 不超过请求体长度）。
+    #[test]
+    fn node_sizes() {
+        let node = std::mem::size_of::<super::Node<'_>>();
+        let member = std::mem::size_of::<super::Member<'_>>();
+        assert!(node + member <= 128, "node {node} member {member}");
+    }
+
+    /// 绑定一次，返回是否成功、值的个数与各遍进入值的次数合计。
+    fn stats<T: serde::de::DeserializeOwned>(body: &str) -> (bool, usize, usize) {
+        let doc = super::Doc::parse(body.as_bytes());
+        let shared = super::Shared::new(doc.nodes.len());
+        let (value, error) = super::bind_doc::<T>(&doc, &shared);
+        (
+            value.is_some() && error.is_none(),
+            doc.nodes.len(),
+            shared.visits.get(),
+        )
+    }
+
+    /// 字段对照 Java `CodegenUpdateReqVO`（只取绑定用到的形状）。
+    #[allow(dead_code)]
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct CodegenForm {
+        table: Option<CodegenTable>,
+        columns: Option<Vec<CodegenColumn>>,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct CodegenTable {
+        id: Option<i64>,
+        table_name: Option<String>,
+        table_comment: Option<String>,
+        module_name: Option<String>,
+        business_name: Option<String>,
+        class_name: Option<String>,
+        author: Option<String>,
+        template_type: Option<i32>,
+        front_type: Option<i32>,
+        scene: Option<i32>,
+        parent_menu_id: Option<i64>,
+        master_table_id: Option<i64>,
+        sub_join_many: Option<bool>,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct CodegenColumn {
+        id: Option<i64>,
+        table_id: Option<i64>,
+        column_name: Option<String>,
+        data_type: Option<String>,
+        column_comment: Option<String>,
+        nullable: Option<bool>,
+        primary_key: Option<bool>,
+        ordinal_position: Option<i32>,
+        java_type: Option<String>,
+        java_field: Option<String>,
+        dict_type: Option<String>,
+        example: Option<String>,
+        create_operation: Option<bool>,
+        list_operation_condition: Option<String>,
+        html_type: Option<String>,
+    }
+
+    /// Java `PermissionAssignRoleMenuReqVO`。
+    #[allow(dead_code)]
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct AssignMenuForm {
+        role_id: Option<i64>,
+        menu_ids: Option<Vec<i64>>,
+    }
+
+    /// Java `SmsTemplateSendReqVO`。
+    #[allow(dead_code)]
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct TemplateSendForm {
+        mobile: Option<String>,
+        template_code: Option<String>,
+        template_params: Option<BTreeMap<String, Value>>,
+    }
+
+    /// 代码生成保存：管理端表单把未选的编号提交成 `""`（按 null 处理，每个类型位置重来一次）；`duplicated` 时每列
+    /// 带一个重复的标量键与一个重复的未知对象，表定义整体重复一次（客户端合并配置时可能出现）。
+    fn codegen_body(columns: usize, duplicated: bool) -> String {
+        let table = r#"{"id":1,"tableName":"demo","tableComment":"示例","moduleName":"infra","businessName":"demo","className":"Demo","author":"芋道源码","templateType":1,"frontType":20,"scene":1,"parentMenuId":"","masterTableId":"","subJoinMany":false}"#;
+        let column = |index: usize| {
+            let extra = if duplicated {
+                r#","columnComment":"重复","ext":{"a":1},"ext":{"a":[1,2]}"#
+            } else {
+                ""
+            };
+            format!(
+                r#"{{"id":{index},"tableId":1,"columnName":"col_{index}","dataType":"varchar","columnComment":"字段{index}","nullable":true,"primaryKey":false,"ordinalPosition":{index},"javaType":"String","javaField":"col{index}","dictType":"","example":"","createOperation":true,"listOperationCondition":"=","htmlType":"input"{extra}}}"#
+            )
+        };
+        let columns = (0..columns).map(column).collect::<Vec<_>>().join(",");
+        if duplicated {
+            format!(r#"{{"table":{table},"columns":[{columns}],"table":{table}}}"#)
+        } else {
+            format!(r#"{{"table":{table},"columns":[{columns}]}}"#)
+        }
+    }
+
+    fn assign_menu_body(menus: usize) -> String {
+        let ids = (1..=menus).map(|id| id.to_string()).collect::<Vec<_>>();
+        format!(r#"{{"roleId":3,"menuIds":[{}]}}"#, ids.join(","))
+    }
+
+    /// 模板参数里有字符串、数字、数组与对象，末尾重复几个键（取最后一次）。
+    fn template_send_body(params: usize) -> String {
+        let mut members = (0..params)
+            .map(|index| match index % 4 {
+                0 => format!(r#""p{index}":"值{index}""#),
+                1 => format!(r#""p{index}":{index}"#),
+                2 => format!(r#""p{index}":[{index},"{index}"]"#),
+                _ => format!(r#""p{index}":{{"k":{index},"v":"x"}}"#),
+            })
+            .collect::<Vec<_>>();
+        members.extend((0..3).map(|index| format!(r#""p{index}":"覆盖""#)));
+        format!(
+            r#"{{"mobile":"15601691300","templateCode":"demo","templateParams":{{{}}}}}"#,
+            members.join(",")
+        )
+    }
+
+    /// 普通业务请求的工作量：各遍进入值的次数合计与值的个数之比不随请求变大而增长（实测，同时打印比值与耗时）。
+    #[test]
+    fn work_is_linear_for_business_bodies() {
+        let mut report = Vec::new();
+        let mut check = |name: &str,
+                         sizes: &[usize],
+                         run: &dyn Fn(usize) -> (bool, usize, usize)| {
+            let mut ratios = Vec::new();
+            for &size in sizes {
+                let started = std::time::Instant::now();
+                let (ok, nodes, visits) = run(size);
+                let elapsed = started.elapsed();
+                assert!(ok, "{name} {size}");
+                let ratio = visits as f64 / nodes as f64;
+                report.push(format!(
+                    "{name} size={size} nodes={nodes} visits={visits} ratio={ratio:.3} elapsed={elapsed:?}"
+                ));
+                ratios.push(ratio);
+            }
+            // 比值约为遍数：主遍加每个收到 `""` 的可空类型位置重来一遍（代码生成语料有 2 个），重复的复合成员
+            // 只沿路径重绑自己的子树，摊到每个值上是常数
+            let (first, last) = (ratios[0], ratios[ratios.len() - 1]);
+            assert!(last <= 6.0, "{name}: {ratios:?}");
+            assert!(last <= first + 0.05, "{name} 比值随请求增长：{ratios:?}");
+        };
+        check("codegen", &[50, 100, 200, 400], &|size| {
+            stats::<CodegenForm>(&codegen_body(size, false))
+        });
+        check("codegen-duplicated", &[50, 100, 200, 400], &|size| {
+            stats::<CodegenForm>(&codegen_body(size, true))
+        });
+        check("assign-menu", &[1000, 2000, 4000, 8000], &|size| {
+            stats::<AssignMenuForm>(&assign_menu_body(size))
+        });
+        check("template-send", &[10, 100, 1000], &|size| {
+            stats::<TemplateSendForm>(&template_send_body(size))
+        });
+        eprintln!("{}", report.join("\n"));
+    }
+
+    /// `Map` 与通用 JSON 值里的重复键逐个交给目标类型：先出现的那次出错照报，值取最后一次，不再单独重绑。
+    #[test]
+    fn map_duplicates_bind_in_order() {
+        assert_eq!(
+            parse(r#"{"m":{"a":{"x":1,"x":[2]},"a":3}}"#),
+            format!("{ALL_NULL_PREFIX}m={{a=3}}")
+        );
+        assert_eq!(parse(r#"{"m":{"a":1e400,"a":1}}"#), "500");
+        let (ok, nodes, visits) = stats::<TemplateSendForm>(
+            r#"{"templateParams":{"a":{"k":1,"k":2},"a":{"k":3},"b":[1,{"c":1,"c":2}]}}"#,
+        );
+        assert!(ok);
+        assert!(visits <= 2 * nodes, "nodes {nodes} visits {visits}");
+    }
+
+    const ALL_NULL_PREFIX: &str = "200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null ";
 }

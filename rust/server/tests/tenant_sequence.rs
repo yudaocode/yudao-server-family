@@ -1,0 +1,223 @@
+//! 原样导入根 SQL 后的第一次创建租户，以及部署脚本 `rust/deploy/postgresql-after-import.sql`。
+//!
+//! PostgreSQL 的 `system_tenant_seq` 从 167 开始，而种子 `system_role` 已有 `tenant_id` 为 167～172 的「租户管理员」
+//! 角色：不执行部署脚本时，首次经接口创建租户取到 167，报 1_002_002_001 并整体回滚（同 Java）；执行后第一次即可
+//! 创建，种子角色不变，脚本重复执行不再改动序列，也不回退已超前的序列。MySQL 的 `AUTO_INCREMENT` 为 173，直接
+//! 验证第一次创建与种子角色不变。
+//!
+//! 本文件只有一个用例：它把租户序列摆回原样导入时的状态，不能与其它建租户的用例并发（各测试二进制依次运行）。
+
+mod common;
+
+use axum::http::Method;
+use common::{AFTER_IMPORT_SQL, Fixture, SEED_ADMIN, SEED_TENANT_ID, TestApp, query};
+use sea_orm::{ConnectionTrait, DatabaseConnection};
+use serde_json::{Value as Json, json};
+
+const TENANT_SEQUENCE: &str = "system_tenant_seq";
+const TOKEN_SEQUENCE: &str = "system_oauth2_access_token_seq";
+
+async fn admin_token(app: &TestApp) -> String {
+    let tenant = SEED_TENANT_ID.to_string();
+    let body = app
+        .post_json(
+            "/admin-api/system/auth/login",
+            &[("tenant-id", tenant.as_str())],
+            &json!({"username": SEED_ADMIN.0, "password": SEED_ADMIN.1}),
+        )
+        .await;
+    assert_eq!(body["code"], 0, "登录失败: {body}");
+    format!("Bearer {}", body["data"]["accessToken"].as_str().unwrap())
+}
+
+async fn create_tenant(app: &TestApp, auth: &str, name: &str, username: &str) -> Json {
+    let tenant = SEED_TENANT_ID.to_string();
+    app.send(
+        Method::POST,
+        "/admin-api/system/tenant/create",
+        &[("tenant-id", tenant.as_str()), ("Authorization", auth)],
+        Some(&json!({
+            "name": name,
+            "contactName": "rust-it",
+            "status": 0,
+            "websites": [],
+            "packageId": 111,
+            "expireTime": 4_102_416_000_000_i64,
+            "accountCount": 10,
+            "username": username,
+            "password": "pass1234",
+        })),
+    )
+    .await
+}
+
+/// 序列的 `(last_value, is_called)`。
+async fn sequence_state(db: &DatabaseConnection, sequence: &str) -> (i64, bool) {
+    let rows = query(
+        db,
+        &format!("SELECT last_value, is_called FROM {sequence}"),
+        vec![],
+    )
+    .await;
+    (
+        common::get_int(&rows[0], "last_value").unwrap(),
+        rows[0].try_get::<bool>("", "is_called").unwrap(),
+    )
+}
+
+/// 种子里租户 167～172 的角色，逐列拼成文本比较（含逻辑删除与更新时间）。
+async fn seeded_roles(db: &DatabaseConnection) -> Vec<String> {
+    query(
+        db,
+        "SELECT id, tenant_id, name, code, status, CAST(deleted AS SIGNED) AS deleted, updater, update_time \
+         FROM system_role WHERE tenant_id BETWEEN 167 AND 172 ORDER BY id",
+        vec![],
+    )
+    .await
+    .iter()
+    .map(|row| {
+        format!(
+            "{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+            common::get_int(row, "id"),
+            common::get_int(row, "tenant_id"),
+            row.try_get::<String>("", "name").unwrap(),
+            row.try_get::<String>("", "code").unwrap(),
+            common::get_int(row, "status"),
+            common::get_int(row, "deleted"),
+            row.try_get::<Option<String>>("", "updater").unwrap(),
+            row.try_get::<chrono::NaiveDateTime>("", "update_time").unwrap(),
+        )
+    })
+    .collect()
+}
+
+async fn count(db: &DatabaseConnection, sql: &str, values: Vec<sea_orm::Value>) -> i64 {
+    query(db, sql, values).await[0]
+        .try_get_by_index::<i64>(0)
+        .unwrap()
+}
+
+async fn run_script(db: &DatabaseConnection) {
+    db.execute_unprepared(AFTER_IMPORT_SQL)
+        .await
+        .expect("执行部署脚本失败");
+}
+
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 或 PostgreSQL 与 Redis"]
+async fn tenant_sequence_after_import() {
+    let app = TestApp::new().await;
+    let db = &app.db;
+    let postgres = common::is_postgres(db);
+    let fixture = Fixture::new("tenant-seq");
+    fixture.cleanup(db).await;
+    let roles_before = seeded_roles(db).await;
+    assert!(!roles_before.is_empty(), "种子应有租户 167～172 的角色");
+    let auth = admin_token(&app).await;
+
+    if postgres {
+        // 1. 原样导入的状态：序列下一个值 167（测试进程连接时已按部署步骤执行过脚本，这里摆回去）
+        assert_eq!(
+            count(
+                db,
+                "SELECT COUNT(*) FROM system_tenant WHERE id >= 167 AND id <= 172",
+                vec![]
+            )
+            .await,
+            0,
+            "专用测试库里租户 167～172 不应存在"
+        );
+        query(
+            db,
+            &format!("SELECT setval('{TENANT_SEQUENCE}', 167, false) AS n"),
+            vec![],
+        )
+        .await;
+        yudao_server::check_schema(db)
+            .await
+            .expect("租户序列落后只记警告，照常启动");
+        let failed = create_tenant(&app, &auth, "rust-it-tenant-seq-raw", "rusttenantseqraw").await;
+        assert_eq!(failed["code"], 1_002_002_001, "{failed}");
+        assert_eq!(
+            failed["msg"], "已经存在名为【租户管理员】的角色",
+            "{failed}"
+        );
+        assert_eq!(
+            count(
+                db,
+                "SELECT COUNT(*) FROM system_tenant WHERE name LIKE 'rust-it-tenant-seq%'",
+                vec![]
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            count(
+                db,
+                "SELECT COUNT(*) FROM system_users WHERE username = 'rusttenantseqraw'",
+                vec![]
+            )
+            .await,
+            0
+        );
+        assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, (167, true));
+
+        // 2. 执行部署脚本：序列推到已用的最大租户编号（含种子角色的 172）
+        run_script(db).await;
+        let (last, called) = sequence_state(db, TENANT_SEQUENCE).await;
+        assert!(called && last >= 172, "({last}, {called})");
+    }
+
+    // 3. 第一次创建即成功，编号越过种子角色的租户编号
+    let created = create_tenant(&app, &auth, "rust-it-tenant-seq-a", "rusttenantseqa").await;
+    assert_eq!(created["code"], 0, "{created}");
+    let tenant = created["data"].as_i64().unwrap();
+    assert!(tenant > 172, "{tenant}");
+    assert_eq!(seeded_roles(db).await, roles_before, "种子角色应保持不变");
+    assert_eq!(
+        count(
+            db,
+            "SELECT COUNT(*) FROM system_role WHERE tenant_id = ? AND code = 'tenant_admin'",
+            vec![tenant.into()]
+        )
+        .await,
+        1
+    );
+
+    if postgres {
+        // 4. 重复执行：序列已越过已用编号，不再改动
+        let tenant_state = sequence_state(db, TENANT_SEQUENCE).await;
+        let token_state = sequence_state(db, TOKEN_SEQUENCE).await;
+        assert_eq!(tenant_state, (tenant, true));
+        run_script(db).await;
+        assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, tenant_state);
+        assert_eq!(sequence_state(db, TOKEN_SEQUENCE).await, token_state);
+
+        // 5. 序列已超前（如其它实例取过号）时不回退
+        let ahead = tenant + 50;
+        query(
+            db,
+            &format!("SELECT setval('{TENANT_SEQUENCE}', {ahead}) AS n"),
+            vec![],
+        )
+        .await;
+        let token_ahead = token_state.0 + 50;
+        query(
+            db,
+            &format!("SELECT setval('{TOKEN_SEQUENCE}', {token_ahead}) AS n"),
+            vec![],
+        )
+        .await;
+        run_script(db).await;
+        assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, (ahead, true));
+        assert_eq!(
+            sequence_state(db, TOKEN_SEQUENCE).await,
+            (token_ahead, true)
+        );
+        let next = create_tenant(&app, &auth, "rust-it-tenant-seq-b", "rusttenantseqb").await;
+        assert_eq!(next["code"], 0, "{next}");
+        assert_eq!(next["data"].as_i64(), Some(ahead + 1), "{next}");
+    }
+    assert_eq!(seeded_roles(db).await, roles_before, "种子角色应保持不变");
+    fixture.cleanup(db).await;
+}

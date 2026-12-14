@@ -168,3 +168,21 @@ nested-coerce	{"children":[{"sort":"2","name":3}]}
 trailing-comma	{"sort":1,}
 trailing-comma-after-bad	{"sort":"x",}
 single-quote	{'sort':1}
+# 4A. 值开始后才出现的语法错误：标量、字符串集合按起始记号或已读的成员先判定
+broken-int-object	{"sort":{"a":1,
+broken-int-array	{"sort":[1,
+broken-long-object	{"deptId":{"a":
+broken-tags-object	{"tags":{"a":
+broken-tags-member-object	{"tags":["a",{"b":1},
+broken-tags-member-array	{"tags":["a",[1,
+broken-tags-later	{"tags":["a",1,
+broken-tags-member-bad	{"tags":["a",01]}
+broken-tags-member-ok-object	{"tags":["a"],"x":{
+# 4B. 通用 JSON 值的数字范围
+map-u64-max	{"m":{"a":18446744073709551615}}
+map-long-min	{"m":{"a":-9223372036854775808}}
+map-huge-int	{"m":{"a":{D:400}}}
+map-huge-float	{"m":{"a":1e400}}
+# 4C. Map 里的重复键
+map-dup-nested	{"m":{"a":{"x":1,"x":2},"a":3}}
+map-dup-order	{"m":{"b":1,"a":2,"b":3}}

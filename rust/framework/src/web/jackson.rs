@@ -550,4 +550,28 @@ mod tests {
             Err("500".to_owned())
         );
     }
+
+    /// 值开始后才出现语法错误：期望值取自 `fixtures/jackson-binding.java.out` 的 `broken-*`（同类型的 `Integer`、
+    /// `Long`、`List<String>` 字段，Jackson 2.21.4 实测）。`Integer`、`Long` 遇到对象、数组的起始记号即报类型错误，
+    /// 字符串集合逐个成员判定，读完的成员都通过时才报语法错误。
+    #[test]
+    fn later_syntax_error_follows_jackson() {
+        for (body, expected) in [
+            (r#"{"seconds":{"a":1,"#, "400 请求参数类型错误:seconds"),
+            (r#"{"seconds":[1,"#, "400 请求参数类型错误:seconds"),
+            (r#"{"id":{"a":"#, "400 请求参数类型错误:id"),
+            (r#"{"uris":{"a":"#, "400 请求参数类型错误:uris"),
+            (r#"{"uris":["a",{"b":1},"#, "400 请求参数类型错误:uris[1]"),
+            (r#"{"uris":["a",[1,"#, "400 请求参数类型错误:uris[1]"),
+            (r#"{"uris":["a",1,"#, "500"),
+            (r#"{"uris":["a",01]}"#, "500"),
+            (r#"{"uris":["a"],"x":{"#, "500"),
+            (
+                r#"{"name":"x","seconds":{"a":"#,
+                "400 请求参数类型错误:seconds",
+            ),
+        ] {
+            assert_eq!(parse(body).map(|_| ()), Err(expected.to_owned()), "{body}");
+        }
+    }
 }

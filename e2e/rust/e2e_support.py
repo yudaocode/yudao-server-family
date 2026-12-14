@@ -114,8 +114,12 @@ def _rewrite_tokens(statement):
     return "".join(out).replace(" AS SIGNED)", " AS BIGINT)").replace("LAST_INSERT_ID()", "lastval()")
 
 
+# Java `@KeySequence` 与表名不一致的表（同 rust/framework/src/db/insert.rs）：刷新令牌与访问令牌共用一个序列
+_SEQUENCE_OVERRIDES = {"system_oauth2_refresh_token": "system_oauth2_access_token_seq"}
+
+
 def _add_sequence_id(statement):
-    """`INSERT INTO t (cols) VALUES (..), (..)` 且 cols 不含 id 时，按 `<表名>_seq` 补主键。"""
+    """`INSERT INTO t (cols) VALUES (..), (..)` 且 cols 不含 id 时，按应用取的序列（默认 `<表名>_seq`）补主键。"""
     upper = statement.upper()
     if not upper.startswith("INSERT INTO "):
         return statement
@@ -131,6 +135,7 @@ def _add_sequence_id(statement):
     values_at = after.upper().find("VALUES")
     if values_at < 0 or after[:values_at].strip():
         return statement
+    sequence = _SEQUENCE_OVERRIDES.get(table, f"{table}_seq")
     out, depth, in_string = [], 0, False
     for char in after[values_at + len("VALUES"):]:
         if in_string:
@@ -142,7 +147,7 @@ def _add_sequence_id(statement):
         out.append(char)
         if char == "(":
             if depth == 0:
-                out.append(f"nextval('{table}_seq'), ")
+                out.append(f"nextval('{sequence}'), ")
             depth += 1
         elif char == ")":
             depth -= 1

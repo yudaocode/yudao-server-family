@@ -9,7 +9,10 @@ mod soft_delete;
 
 pub use dialect::{find_in_set, signed_id_select};
 pub use insert::{insert, insert_get_id, insert_many, insert_with_sequence, request_id};
-pub use schema::{SchemaCheckError, SequenceTables, TableColumns, check_columns, check_sequences};
+pub use schema::{
+    AFTER_IMPORT_SCRIPT, SchemaCheckError, SequenceTables, TableColumns, check_columns,
+    check_sequences,
+};
 pub use soft_delete::{mark_deleted, not_deleted};
 
 use chrono::NaiveDateTime;

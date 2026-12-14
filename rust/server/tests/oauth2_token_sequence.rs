@@ -1,6 +1,6 @@
 //! 令牌主键：PostgreSQL 下刷新令牌与访问令牌都从 `system_oauth2_access_token_seq` 取主键（Java 9be291b8
 //! 两个 DO 的 `@KeySequence`），与 Java 交替使用同一个库时互不冲突；早先 Rust 按表名从
-//! `system_oauth2_refresh_token_seq` 写入的刷新令牌由启动检查报出，按提示 `setval` 后照常签发。MySQL 用
+//! `system_oauth2_refresh_token_seq` 写入的刷新令牌由启动检查报出，按提示执行部署脚本后照常签发。MySQL 用
 //! 各表的自增列，同一组断言验证签发、刷新与回滚。
 //!
 //! 令牌行都是本用例合成的占位值（不是真实令牌），写在现场创建的租户下，结束时随租户删除。
@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use axum::http::Method;
 use common::{Fixture, TestApp, execute, query};
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serde_json::{Value as Json, json};
 
 const SHARED_SEQUENCE: &str = "system_oauth2_access_token_seq";
@@ -315,15 +315,20 @@ async fn token_ids_share_java_sequence() {
             .await
             .expect_err("共用序列落后于刷新令牌主键时启动检查应失败")
             .to_string();
-        let step = format!("SELECT setval('{SHARED_SEQUENCE}', {ahead})");
         assert!(
-            error.contains(&step) && error.contains("system_oauth2_refresh_token"),
+            error.contains(yudao_framework::db::AFTER_IMPORT_SCRIPT)
+                && error.contains(&format!(
+                    "system_oauth2_refresh_token.id 已用的编号 {ahead}"
+                )),
             "{error}"
         );
-        query(db, &format!("{step} AS n"), vec![]).await;
+        // 部署脚本：本用例此时没有其它写入方
+        db.execute_unprepared(common::AFTER_IMPORT_SQL)
+            .await
+            .unwrap();
         yudao_server::check_schema(db)
             .await
-            .expect("执行 setval 后启动检查应通过");
+            .expect("执行部署脚本后启动检查应通过");
         let after = login_ok(&app, tenant, "rusttokseq").await;
         assert_eq!(after.0, ahead + 1, "{after:?}");
         assert_eq!(

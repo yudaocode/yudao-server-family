@@ -196,14 +196,19 @@ async fn lock_active_user<C: ConnectionTrait>(
 /// 两边给刷新令牌取的主键来自同一序列，不会撞上对方已写的行。`system_oauth2_refresh_token_seq` 不用。
 ///
 /// 早先 Rust 按表名从 `system_oauth2_refresh_token_seq` 给刷新令牌取主键；这类库的刷新令牌主键可能已越过
-/// 共用序列，启动时由 [`required_sequences`] 只读检查，需要时按报错先执行一次 `setval`（rust/DIFF.md）。
+/// 共用序列，启动时由 [`required_sequences`] 只读检查，落后时拒绝启动，停掉写入方后执行一次
+/// `rust/deploy/postgresql-after-import.sql`（rust/DIFF.md）。
 pub(crate) const TOKEN_SEQUENCE: &str = "system_oauth2_access_token_seq";
 
 /// 从 [`TOKEN_SEQUENCE`] 取主键的表，供 server 启动时只读检查序列已越过各表已用的主键。
 pub(crate) fn required_sequences() -> Vec<SequenceTables> {
     vec![SequenceTables {
         sequence: TOKEN_SEQUENCE,
-        tables: vec![access::Entity.table_name(), refresh::Entity.table_name()],
+        columns: vec![
+            (access::Entity.table_name(), "id"),
+            (refresh::Entity.table_name(), "id"),
+        ],
+        warn_only: false,
     }]
 }
 

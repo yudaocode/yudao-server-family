@@ -151,4 +151,19 @@ nested-coerce	200 deptId=null sort=null enabled=null name=null ids=null tags=nul
 trailing-comma	500 JsonParseException  [JsonParseException: Unexpected character ('}' (code 125)): was expecting double-quote to start field name]
 trailing-comma-after-bad	400 请求参数类型错误:x  [InvalidFormatException: Cannot deserialize value of type `java.lang.Integer` from String "x": not a valid `java.lang.Integer` value]
 single-quote	500 JsonParseException  [JsonParseException: Unexpected character (''' (code 39)): was expecting double-quote to start field name]
+broken-int-object	400 请求参数类型错误:sort  [MismatchedInputException: Cannot deserialize value of type `java.lang.Integer` from Object value (token `JsonToken.START_OBJECT`)]
+broken-int-array	400 请求参数类型错误:sort  [MismatchedInputException: Cannot deserialize value of type `java.lang.Integer` from Array value (token `JsonToken.START_ARRAY`)]
+broken-long-object	400 请求参数类型错误:deptId  [MismatchedInputException: Cannot deserialize value of type `java.lang.Long` from Object value (token `JsonToken.START_OBJECT`)]
+broken-tags-object	400 请求参数类型错误:tags  [MismatchedInputException: Cannot deserialize value of type `java.util.ArrayList<java.lang.String>` from Object value (token `JsonToken.START_OBJECT`)]
+broken-tags-member-object	400 请求参数类型错误:tags[1]  [MismatchedInputException: Cannot deserialize value of type `java.lang.String` from Object value (token `JsonToken.START_OBJECT`)]
+broken-tags-member-array	400 请求参数类型错误:tags[1]  [MismatchedInputException: Cannot deserialize value of type `java.lang.String` from Array value (token `JsonToken.START_ARRAY`)]
+broken-tags-later	500 JsonMappingException  [JsonMappingException: Unexpected end-of-input within/between Array entries]
+broken-tags-member-bad	500 JsonMappingException  [JsonMappingException: Invalid numeric value: Leading zeroes not allowed]
+broken-tags-member-ok-object	500 JsonEOFException  [JsonEOFException: Unexpected end-of-input: expected close marker for Object (start marker at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION`…]
+map-u64-max	200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null m={a=18446744073709551615}
+map-long-min	200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null m={a=-9223372036854775808}
+map-huge-int	200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null m={a=1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111}
+map-huge-float	200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null m={a=Infinity}
+map-dup-nested	200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null m={a=3}
+map-dup-order	200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null m={b=3, a=2}
 # java 17.0.17, jackson-databind 2.21.4

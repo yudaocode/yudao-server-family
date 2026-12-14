@@ -268,7 +268,22 @@ pub fn required_tables() -> Vec<TableColumns> {
     ]
 }
 
-/// 本模块在 PostgreSQL 下与表名不一致的主键序列及从它取主键的表，供 server 启动时只读检查。
+/// 本模块在 PostgreSQL 下需要启动时只读检查的序列：令牌共用序列（落后时拒绝启动），以及租户序列。
+///
+/// 原样导入根 SQL 后 `system_tenant_seq` 从 167 开始，而种子 `system_role` 已有 `tenant_id` 为 167～172
+/// 的角色（`system_tenant` 只到 166），首次创建租户报「已经存在名为【租户管理员】的角色」，同 Java；这里只记警告、
+/// 照常启动，提示部署方执行 `rust/deploy/postgresql-after-import.sql`（rust/AGENTS.md 第 8 节）。
 pub fn required_sequences() -> Vec<SequenceTables> {
-    oauth2::token::required_sequences()
+    use entity::{role, tenant};
+    use sea_orm::EntityName;
+    let mut sequences = oauth2::token::required_sequences();
+    sequences.push(SequenceTables {
+        sequence: "system_tenant_seq",
+        columns: vec![
+            (tenant::Entity.table_name(), "id"),
+            (role::Entity.table_name(), "tenant_id"),
+        ],
+        warn_only: true,
+    });
+    sequences
 }

@@ -18,7 +18,9 @@
 - 参数与权限的先后：Spring MVC 先绑定、校验参数，`@PreAuthorize` 在之后判权限码，无权限的用户缺参或参数错误时 Java 报 400。OAuth2 管理端按 Java 顺序（handler 取完参数后经 `security::Authorize` 判权限）；其它既有接口仍由 `permission()` 路由层在绑定之前判权限，同样情况报 403。两者只在「无权限且参数有误」时响应不同，均不执行业务。
 - 跨租户访问（`visit-tenant-id`）：与 Java `TenantVisitContextInterceptor` 相同，要求本人有 `system:tenant:visit` 权限（否则 403「您无权切换租户」），访问期间跳过功能权限与数据权限判定。Rust 额外校验目标租户：不存在、禁用、过期分别按 `validTenant` 报 1_002_015_000/001/002，Java 不校验目标。Vue3 选中无效租户后，除 `/system/auth/**`、`/system/user/profile/**` 外的请求（含租户下拉列表）都会报错；点下拉框的清除按钮或退出登录即可恢复（2026-12-05 用 Vue3 实测：过期租户 121 被拒，清除后选有效租户 166 正常列出其用户）。
 - 跨租户刷新令牌：Java 在 `buildUserInfo` 取不到用户而 NPE（500），Rust 报 400「无效的刷新令牌」且不改动令牌。
-- 令牌主键的启动检查：PostgreSQL 下刷新令牌与访问令牌同 Java 一样从 `system_oauth2_access_token_seq` 取主键（`OAuth2RefreshTokenDO`、`OAuth2AccessTokenDO` 的 `@KeySequence`）。早先 Rust 按表名从 `system_oauth2_refresh_token_seq` 给刷新令牌取主键，这样写过的库里刷新令牌的主键可能越过共用序列；启动时只读比较共用序列的下一个值与两张表已用的最大主键（含逻辑删除的行），不大于时报错退出并给出要执行的 `SELECT setval('system_oauth2_access_token_seq', <已用最大主键>)`（只前移序列，不改数据，Java 与 Rust 交替使用同一个库时同样需要），不自动改序列。Java 不检查，同样的库在签发时主键冲突、登录报 500。验证见 `server/tests/oauth2_token_sequence.rs`。
+- 序列的启动检查（PostgreSQL，Java 不检查）：启动时只读比较序列的下一个值与取自它的各列已用的最大编号（含逻辑删除的行），不改序列。先读各表的最大编号、再读序列，其它实例（新旧版本或 Java）在检查期间照常签发不会误报；有序列的 `SELECT` 权限时读 `last_value`、`is_called`，只授予 `USAGE`（`nextval` 的最小权限）时读 `pg_sequences`，此时序列未取过号（或被 `setval(.., false)`）读不到下一个值，记警告后跳过。需要前移时由部署方停掉所有从该序列取号的程序后执行 `rust/deploy/postgresql-after-import.sql`（按执行时各表的最大编号只前移、不回退当前值、不改数据，可重复执行）。验证见 `server/tests/{oauth2_token_sequence,sequence_check,tenant_sequence}.rs`。
+  - 令牌：刷新令牌与访问令牌同 Java 一样从 `system_oauth2_access_token_seq` 取主键（`OAuth2RefreshTokenDO`、`OAuth2AccessTokenDO` 的 `@KeySequence`）。早先 Rust 按表名从 `system_oauth2_refresh_token_seq` 给刷新令牌取主键，这样写过的库里刷新令牌的主键可能越过共用序列；落后时报错退出（Java 同样的库在签发时主键冲突、登录报 500）。回退到这类旧版本前，停掉现版写入方后执行 `rust/deploy/postgresql-before-rollback.sql`，把不再使用的 `system_oauth2_refresh_token_seq` 推过刷新令牌表的最大编号。
+  - 租户：原样导入根 SQL 后 `system_tenant_seq` 从 167 开始，而种子 `system_role` 已有 `tenant_id` 为 167～172 的角色，首次创建租户报「已经存在名为【租户管理员】的角色」，与 Java 相同；Rust 启动时只记警告、照常启动，部署方导入后执行上述脚本即可第一次创建成功（种子角色不变）。
 - 操作日志的差异字段按 Java 属性名排序输出，Java 的实际顺序未逐一对照。
 - API 日志：`operate_module`、`operate_name` 为空（Java 取 `@Operation` 注解）；错误日志没有 Java 的异常类、文件、方法、行号，只记录异常名、消息、根因和 Rust 错误链；`trace_id` 为空。
 - `@URL` 校验按协议前缀近似。`AdminUserProfileUpdateMessage` 事件没有发布。删除用户时不删除其 OAuth2 授权码。
@@ -26,7 +28,9 @@
 - 多个校验同时失败时，按字段名排序取第一个（Java 顺序不确定）。`framework::validation::Violations` 保留同一字段的全部违规；HTTP 校验失败只返回一条（按字段名排序的第一个字段的第一条）。用户导入的逐行原因列出全部违规，按 `UserSaveReqVO` 字段声明顺序、同字段按注解顺序拼接（Java 为 `HashSet` 顺序，不确定）。
 - JSON 请求体（`parse_json_body`，`web::json_bind`）按 Jackson 2.21.4 默认配置绑定，与 Java 的差异只有下面几处；其余（重复的键、错误先后、标量转换与错误类型、数字原文与长度上限、根值后的内容、嵌套上限）与 JDK 17.0.17 实测逐条一致，用例与 Java 结果见 `framework/src/web/fixtures/jackson-binding.{cases,java.out}`（`JacksonBindingProbe.java` 生成），单测 `json_bind::tests::matches_jackson_probe` 逐条比较，下面的差异也在其中列明并确认与 Java 不同：
   - 可空的集合、数组、对象、`Map` 字段（如 `Option<Vec<i64>>`）收到 `""` 按 null 接受。Java 对集合报 `请求参数类型错误:{字段}`（如 `UserSaveReqVO.postIds` 的 `Set<Long>`；字符串集合为 `请求参数类型错误:`），对对象、`Map` 报 `请求参数类型错误:`。当前实现保持不变，其它语言不照搬；不可空的同类字段、空白串（`" "`）与 Java 相同。
-  - 通用 JSON 值字段（`serde_json::Value`，Java `Object`、`Map<String, Object>`）里超出 `long` 的整数按 f64 保存（Java 为 `BigInteger`），超出 f64 范围的数字报系统异常。
+  - 通用 JSON 值字段（`serde_json::Value`，Java `Object`、`Map<String, Object>`）里 `long` 与 `u64` 范围内的整数精确保存（如 `18446744073709551615`、`-9223372036854775808`，与 Java 相同）；超出 `u64` 的整数按 f64 保存（Java 为 `BigInteger`，如 `1.111111111111111e+29`）；超出 f64 范围的数字（400 位整数、`1e400`）报系统异常（HTTP 200、业务码 500），Java 分别得到 `BigInteger` 与 `Infinity` 照收。bfc2971 曾把后者报成 400，已改回系统异常（与其父提交相同）。
+  - 通用 JSON 值里的对象（`BTreeMap`）按键排序，Java `LinkedHashMap` 按首次出现的顺序（重复的键两边都取最后一次的值，Java 保留首次的位置）：`{"b":1,"a":2,"b":3}` Java 为 `{b=3, a=2}`、Rust 为 `{a=2, b=3}`。只影响按原样保存的 JSON（如短信模板参数）里键的先后，内容相同。
+  - 文档树的值个数上限 200000（Rust 额外加的，Jackson `maxTokenCount` 默认不限），超出时报系统异常；其前已有的绑定错误先报。普通业务请求远小于此（单测语料里代码生成保存 400 列约 6400 个值）。这一条不在 Java 探针用例里，见 `json_bind::tests::node_limit`。
   - 字符串里单独的代理项转义（如 `"\ud800"`）报系统异常，Java 照收。
   - Rust 字段比 Java 窄（如 `u8`）放不下、必填（非 `Option`）字段缺失或为 null 时报 `请求参数类型错误:{字段}`，Java 照收或得到 null。
 - Excel 导入：解压总量 256 MB 上限是 Rust 额外加的（Java 只有 POI 压缩比检查）；`docProps` 等非工作表的 XML 条目损坏也整体失败。
