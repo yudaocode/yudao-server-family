@@ -45,9 +45,16 @@ final class JobRepository
         }
     }
 
+    /**
+     * 释放 lockHandlerName 取得的锁。RELEASE_LOCK 不是 1（0：锁被别的连接持有；NULL：本连接已不持有）时抛出，查询失败照常抛出。
+     */
     public function unlockHandlerName(ConnectionInterface $conn, string $handlerName): void
     {
-        self::pdo($conn)->query('SELECT RELEASE_LOCK(' . self::HANDLER_LOCK_NAME . ') AS released', [$handlerName]);
+        $rows = self::pdo($conn)->query('SELECT RELEASE_LOCK(' . self::HANDLER_LOCK_NAME . ') AS released', [$handlerName]);
+        $released = $rows[0]['released'] ?? null;
+        if ($released === null || (int) $released !== 1) {
+            throw new \RuntimeException('释放定时任务处理器名锁失败（RELEASE_LOCK 返回 ' . ($released === null ? 'NULL' : (string) $released) . '）');
+        }
     }
 
     private static function pdo(ConnectionInterface $conn): PDOConnection

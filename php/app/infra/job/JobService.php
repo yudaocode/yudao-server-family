@@ -14,6 +14,7 @@ use app\framework\job\quartz\InvalidCronException;
 use app\framework\web\LongList;
 use app\framework\web\PageParam;
 use app\infra\ErrorCode;
+use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
 
 /**
@@ -32,6 +33,7 @@ final class JobService
         private readonly JobHandlerRegistry $handlers,
         private readonly YudaoConfig $config,
         private readonly JobControlClient $control,
+        private readonly LoggerInterface $logger,
     ) {}
 
     /**
@@ -206,7 +208,11 @@ final class JobService
     }
 
     /**
-     * 持有处理器名的命名锁执行（JobRepository#lockHandlerName），结束后释放；释放失败不掩盖原异常。
+     * 持有处理器名的命名锁执行（JobRepository#lockHandlerName），结束后释放。
+     *
+     * callback 正常返回即写入已提交（创建由 Transactions::run 提交后才返回，修改是自动提交的单条更新），这时释放失败（查询
+     * 出错，或 RELEASE_LOCK 报告没有释放）不改变结果：只记警告、照常返回，不把已保存的任务报成失败；锁随连接关闭释放（FPM
+     * 每个请求新建连接、不断线重连，请求结束时关闭）。callback 抛出时释放失败同样不掩盖原异常。同社交用户的身份锁。
      *
      * @template T
      * @param \Closure(): T $callback
@@ -226,7 +232,11 @@ final class JobService
 
             throw $e;
         }
-        $this->repository->unlockHandlerName($this->conn, $handlerName);
+        try {
+            $this->repository->unlockHandlerName($this->conn, $handlerName);
+        } catch (\Throwable $e) {
+            $this->logger->warning('定时任务已保存，释放处理器名锁失败，锁随连接关闭释放', ['handlerName' => $handlerName, 'exception' => $e::class]);
+        }
 
         return $result;
     }
