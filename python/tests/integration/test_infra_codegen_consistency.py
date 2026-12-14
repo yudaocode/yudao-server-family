@@ -1,16 +1,19 @@
 """代码生成表定义与字段的一致性在真库上（MySQL 与 PostgreSQL）：同步在写事务里重新锁定并核对父表定义，删除、批量
 删除、修改按同一顺序先锁父表定义行。用普通的同步、删除操作，在读取表结构之后或持锁期间暂停，核对已删除的表不留下
-活动字段、并发同步不产生重复字段、读取期间改了表名时按新定义重读（读取失败时同样先复核）、同步后旧编辑页保存（同
-Java）。另含导入表名契约（字面比较、逗号拆分、空串、Java equalsIgnoreCase 的逐字符大小写）、
-PostgreSQL 主键 INCLUDE 附带列不算主键，以及更新接口 columns 的 null 成员与顶层重复字段的响应顺序。"""
+活动字段、并发同步不产生重复字段、读取期间改了表名时按新定义重读（读取失败时同样先复核）、同一编号的外部数据源被
+原地修改或删除时按最新配置重读、同步后旧编辑页保存（同 Java）。另含导入表名契约（字面比较、逗号拆分、空串、Java
+equalsIgnoreCase 的逐字符大小写）、PostgreSQL 主键 INCLUDE 附带列不算主键，以及更新接口 columns 的 null 成员与
+顶层重复字段的响应顺序。"""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import pytest
 
@@ -19,6 +22,9 @@ from app.framework.exception import NOT_IMPLEMENTED, ServiceException
 from app.framework.web.params import LongList
 from app.infra.codegen import repository
 from app.infra.codegen.meta import DbTableInfo, MetaReader
+from app.infra.codegen.service import DataSourceNotFoundError
+from app.infra.db.schemas import DataSourceConfigSaveReqVO
+from app.infra.db.service import master_config
 from app.infra.error_code import CODEGEN_IMPORT_TABLE_NULL, CODEGEN_SUB_COLUMN_NOT_EXISTS, CODEGEN_TABLE_NOT_EXISTS
 
 from .conftest import Env
@@ -258,6 +264,54 @@ async def test_sync_rechecks_definition_when_old_read_fails(
     want = CODEGEN_TABLE_NOT_EXISTS if change == "delete" else CODEGEN_IMPORT_TABLE_NULL
     assert error_code(caught) == want.code
     assert await active_columns(env, table_id) == ([] if change == "delete" else ["id", "name"])
+
+
+@pytest.mark.parametrize("change", ["update", "delete"])
+async def test_sync_rereads_when_same_id_data_source_changed(
+    env: Env, tables: Callable[..., Awaitable[str]], monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """外部数据源（指向本轮测试库）读完表结构后，同一编号的配置被原地修改连接内容或被删除：锁住复核时发现连接内容与
+    读取时不同，本次不写入，按最新配置重读。修改后重读到读取期间新增的列；删除后按数据源配置不存在报错、字段不变。
+    修订前只比表名与数据源编号，两种情况都按旧读取结果写入（不含新增列）。"""
+    codegen = _codegen(env)
+    raw = os.environ["YUDAO_TEST_DATABASE_URL"]
+    master = master_config(raw)
+    assert master is not None
+    password = unquote(urlsplit(raw).password or "")
+    config_id = await codegen._data_sources.create_data_source_config(
+        1,
+        DataSourceConfigSaveReqVO(
+            id=None, name="cg-it-" + secrets.token_hex(4), url=master.url, username=master.username, password=password
+        ),
+    )
+    table = await tables()
+    [table_id] = await codegen.create_codegen_list(1, "it", config_id, [table])
+    gate = Gate()
+    pause_after_read(monkeypatch, table, [gate])
+    sync = asyncio.create_task(codegen.sync_codegen_from_db(1, table_id))
+    await asyncio.wait_for(gate.reached.wait(), WAIT)
+    if env.db.kind == POSTGRESQL:
+        await env.sql(f"ALTER TABLE {table} ADD COLUMN remark varchar(32) NULL")
+        await env.sql(f"COMMENT ON COLUMN {table}.remark IS '备注'")
+    else:
+        await env.sql(f"ALTER TABLE {table} ADD COLUMN remark varchar(32) NULL COMMENT '备注'")
+    if change == "update":
+        # 同一库换一种地址写法（多一个不影响连接的参数），编号不变
+        url = master.url + ("&" if "?" in master.url else "?") + "cgIt=1"
+        await env.sql("UPDATE infra_data_source_config SET url = :u WHERE id = :i", u=url, i=config_id)
+    else:
+        await codegen._data_sources.delete_data_source_config(1, config_id)
+    gate.release.set()
+    try:
+        if change == "update":
+            await asyncio.wait_for(sync, WAIT)
+            assert sorted(await active_columns(env, table_id)) == ["id", "name", "remark"]
+            return
+        with pytest.raises(DataSourceNotFoundError):
+            await asyncio.wait_for(sync, WAIT)
+        assert await active_columns(env, table_id) == ["id", "name"]
+    finally:
+        await env.sql("DELETE FROM infra_data_source_config WHERE id = :i", i=config_id)
 
 
 async def test_import_table_name_unicode_case_like_java(env: Env, tables: Callable[..., Awaitable[str]]) -> None:

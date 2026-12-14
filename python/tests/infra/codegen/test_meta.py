@@ -29,6 +29,7 @@ from app.infra.codegen.meta import (
 from app.infra.codegen.naming import (
     ends_with_ignore_case,
     equals_ignore_case,
+    lower_first,
     remove_line_contains,
     remove_prefix,
     remove_suffix_ignore_case,
@@ -39,6 +40,7 @@ from app.infra.codegen.naming import (
     to_symbol_case,
     to_underline_case,
     underline_to_camel,
+    upper_first,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -228,6 +230,43 @@ def test_character_case_matches_java17() -> None:
             continue
         upper, lower = mapped.get(cp, (cp, cp))
         assert (ord(naming._upper(chr(cp))), ord(naming._lower(chr(cp)))) == (upper, lower), hex(cp)
+
+
+def test_hutool_upper_lower_first_matches_java() -> None:
+    """hutool 5.8.48 upperFirst、lowerFirst 只看首个 UTF-16 码元。fixtures/hutool-first-case.tsv 是
+    HutoolFirstProbe.java 在 corretto 17.0.17 上对全部 BMP 码元（代理项除外）实跑、结果与输入不同的 2318 行
+    （码位、upperFirst、lowerFirst，`-` 为不变），表外两者都不变；补充平面首字符原样保留（charAt(0) 是高代理项），
+    toCamelCase 逐个 char 转换同样不动补充平面字符（探针末尾几行）。"""
+    lines = (FIXTURES / "hutool-first-case.tsv").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "# java 17.0.17 Amazon.com Inc."
+    mapped: dict[int, tuple[str, str]] = {}
+    for line in lines[1:]:
+        if "=" in line:
+            continue
+        cp, upper, lower = line.split("\t")
+        mapped[int(cp, 16)] = (upper, lower)
+    assert len(mapped) == 2318
+    for cp in range(0x10000):
+        if 0xD800 <= cp <= 0xDFFF:
+            continue
+        ch = chr(cp)
+        upper, lower = mapped.get(cp, ("-", "-"))
+        assert upper_first(ch + "x") == (ch if upper == "-" else chr(int(upper, 16))) + "x", hex(cp)
+        assert lower_first(ch + "x") == (ch if lower == "-" else chr(int(lower, 16))) + "x", hex(cp)
+    tail = [line for line in lines if "=" in line]
+    assert tail == [
+        "supplementary-upperFirst-preserve=true",
+        "supplementary-lowerFirst-preserve=true",
+        "codepoint-toUpperCase=10400",
+        "toCamelCase(a_U+10428)=61 10428",
+        "toCamelCase(U+10400_x)=10400 58",
+        "toCamelCase(A_ǅb)=61 1c4 62",
+    ]
+    assert upper_first("\U00010428x") == "\U00010428x" and lower_first("\U00010400x") == "\U00010400x"
+    assert upper_first("ǅb") == "ǅb" and lower_first("ǅb") == "ǅb"
+    assert to_camel_case("a_\U00010428") == "a\U00010428" and to_camel_case("\U00010400_x") == "\U00010400X"
+    assert to_camel_case("A_ǅb") == "aǄb"
+    assert upper_first("") == lower_first("") == ""
 
 
 # corretto 17.0.17 实跑 String#equalsIgnoreCase 与 regionMatches(true, ...) 的结果（两者对每对都相同）

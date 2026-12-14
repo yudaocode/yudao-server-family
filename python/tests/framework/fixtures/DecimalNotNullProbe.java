@@ -20,7 +20,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 生成的 saveReqVO 里必填 BigDecimal、Double、Float（@NotNull(message = "xx不能为空")）经 @Valid @RequestBody 的绑定与校验。 */
+/**
+ * 生成的 saveReqVO 里必填 BigDecimal、Double、Float（@NotNull(message = "xx不能为空")）经 @Valid @RequestBody 的绑定与校验。
+ *
+ * @author 芋道源码
+ */
 public class DecimalNotNullProbe {
 
     public static class SaveReqVO {

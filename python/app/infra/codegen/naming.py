@@ -53,14 +53,30 @@ def _utf16_length(text: str) -> int:
     return len(text) if text.isascii() else len(text) + sum(1 for ch in text if ord(ch) > 0xFFFF)
 
 
+def _upper_char(ch: str) -> str:
+    """Character.toUpperCase(char)：补充平面字符在 Java 里是两个代理项，逐个 char 转换时都不变。"""
+    return ch if ord(ch) > 0xFFFF else _upper(ch)
+
+
+def _lower_char(ch: str) -> str:
+    """Character.toLowerCase(char)，补充平面字符同上不变。"""
+    return ch if ord(ch) > 0xFFFF else _lower(ch)
+
+
 def upper_first(text: str) -> str:
-    """hutool upperFirst：首字符转大写。"""
-    return _upper(text[0]) + text[1:] if text else ""
+    """hutool 5.8.48 upperFirst：取首个 UTF-16 码元，`Character.isLowerCase(char)` 时转大写，否则原样（标题字母 ǅ
+    不变；补充平面首字符的 charAt(0) 是高代理项，原样保留）。Python `str.islower` 与 Java 17 对全部 BMP 码元的判断
+    一致，见 `tests/infra/codegen/fixtures/hutool-first-case.tsv`。"""
+    if not text or ord(text[0]) > 0xFFFF or not text[0].islower():
+        return text
+    return _upper(text[0]) + text[1:]
 
 
 def lower_first(text: str) -> str:
-    """hutool lowerFirst：首字符转小写。"""
-    return _lower(text[0]) + text[1:] if text else ""
+    """hutool 5.8.48 lowerFirst：首个 UTF-16 码元 `Character.isUpperCase(char)` 时转小写，否则原样（同上）。"""
+    if not text or ord(text[0]) > 0xFFFF or not text[0].isupper():
+        return text
+    return _lower(text[0]) + text[1:]
 
 
 def remove_prefix(text: str, prefix: str) -> str:
@@ -100,7 +116,8 @@ def sub_after(text: str, separator: str) -> str:
 
 
 def to_camel_case(text: str) -> str:
-    """hutool toCamelCase(text, '_')：不含 `_` 时原样返回；否则 `_` 之后的字符大写，其余小写，丢弃 `_`。"""
+    """hutool toCamelCase(text, '_')：不含 `_` 时原样返回；否则 `_` 之后的字符大写，其余小写，丢弃 `_`。按 UTF-16 码元
+    逐个转换（`Character.toUpperCase(char)`），补充平面字符原样保留。"""
     if "_" not in text:
         return text
     out: list[str] = []
@@ -109,10 +126,10 @@ def to_camel_case(text: str) -> str:
         if ch == "_":
             upper = True
         elif upper:
-            out.append(_upper(ch))
+            out.append(_upper_char(ch))
             upper = False
         else:
-            out.append(_lower(ch))
+            out.append(_lower_char(ch))
     return "".join(out)
 
 
@@ -181,5 +198,6 @@ def underline_to_camel(name: str) -> str:
     for part in name.split("_"):
         if not part.strip():
             continue
-        out.append(upper_first(part) if out else lower_first(part))
+        # 首字符按单码点映射转换（与本次修订前相同；MyBatis-Plus 用 String 的整体映射，补充平面与标题字母的差异未对齐）
+        out.append((_upper(part[0]) if out else _lower(part[0])) + part[1:])
     return "".join(out)

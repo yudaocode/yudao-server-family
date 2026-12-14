@@ -1,0 +1,441 @@
+{
+  "get_running": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "id": 47000001,
+      "jobId": 71001,
+      "handlerName": "fixedJobContractAlpha",
+      "handlerParam": null,
+      "executeIndex": 1,
+      "beginTime": 1738544400000,
+      "endTime": null,
+      "duration": null,
+      "status": 0,
+      "result": null,
+      "createTime": 1738555200000
+    }
+  },
+  "get_success": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "id": 47000002,
+      "jobId": 71001,
+      "handlerName": "fixedJobContractAlpha",
+      "handlerParam": "fixed=1",
+      "executeIndex": 2,
+      "beginTime": 1738548000000,
+      "endTime": 1738548002000,
+      "duration": 2000,
+      "status": 1,
+      "result": "完成",
+      "createTime": 1738555200000
+    }
+  },
+  "get_failure": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "id": 47000003,
+      "jobId": 71002,
+      "handlerName": "fixedJobContractBeta",
+      "handlerParam": "retry",
+      "executeIndex": 3,
+      "beginTime": 1738551600000,
+      "endTime": 1738551603000,
+      "duration": 3000,
+      "status": 2,
+      "result": "失败样本",
+      "createTime": 1738555200000
+    }
+  },
+  "get_missing": {
+    "code": 0,
+    "msg": "",
+    "data": null
+  },
+  "page_all": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 3,
+      "list": [
+        {
+          "id": 47000003,
+          "jobId": 71002,
+          "handlerName": "fixedJobContractBeta",
+          "handlerParam": "retry",
+          "executeIndex": 3,
+          "beginTime": 1738551600000,
+          "endTime": 1738551603000,
+          "duration": 3000,
+          "status": 2,
+          "result": "失败样本",
+          "createTime": 1738555200000
+        },
+        {
+          "id": 47000002,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": "fixed=1",
+          "executeIndex": 2,
+          "beginTime": 1738548000000,
+          "endTime": 1738548002000,
+          "duration": 2000,
+          "status": 1,
+          "result": "完成",
+          "createTime": 1738555200000
+        },
+        {
+          "id": 47000001,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": null,
+          "executeIndex": 1,
+          "beginTime": 1738544400000,
+          "endTime": null,
+          "duration": null,
+          "status": 0,
+          "result": null,
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_p1": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 3,
+      "list": [
+        {
+          "id": 47000003,
+          "jobId": 71002,
+          "handlerName": "fixedJobContractBeta",
+          "handlerParam": "retry",
+          "executeIndex": 3,
+          "beginTime": 1738551600000,
+          "endTime": 1738551603000,
+          "duration": 3000,
+          "status": 2,
+          "result": "失败样本",
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_p2": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 3,
+      "list": [
+        {
+          "id": 47000002,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": "fixed=1",
+          "executeIndex": 2,
+          "beginTime": 1738548000000,
+          "endTime": 1738548002000,
+          "duration": 2000,
+          "status": 1,
+          "result": "完成",
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_p3": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 3,
+      "list": [
+        {
+          "id": 47000001,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": null,
+          "executeIndex": 1,
+          "beginTime": 1738544400000,
+          "endTime": null,
+          "duration": null,
+          "status": 0,
+          "result": null,
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_beyond": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 3,
+      "list": []
+    }
+  },
+  "page_jobA": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 2,
+      "list": [
+        {
+          "id": 47000002,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": "fixed=1",
+          "executeIndex": 2,
+          "beginTime": 1738548000000,
+          "endTime": 1738548002000,
+          "duration": 2000,
+          "status": 1,
+          "result": "完成",
+          "createTime": 1738555200000
+        },
+        {
+          "id": 47000001,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": null,
+          "executeIndex": 1,
+          "beginTime": 1738544400000,
+          "endTime": null,
+          "duration": null,
+          "status": 0,
+          "result": null,
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_jobB": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 1,
+      "list": [
+        {
+          "id": 47000003,
+          "jobId": 71002,
+          "handlerName": "fixedJobContractBeta",
+          "handlerParam": "retry",
+          "executeIndex": 3,
+          "beginTime": 1738551600000,
+          "endTime": 1738551603000,
+          "duration": 3000,
+          "status": 2,
+          "result": "失败样本",
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_jobMissing": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 0,
+      "list": []
+    }
+  },
+  "page_s0": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 1,
+      "list": [
+        {
+          "id": 47000001,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": null,
+          "executeIndex": 1,
+          "beginTime": 1738544400000,
+          "endTime": null,
+          "duration": null,
+          "status": 0,
+          "result": null,
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_s1": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 1,
+      "list": [
+        {
+          "id": 47000002,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": "fixed=1",
+          "executeIndex": 2,
+          "beginTime": 1738548000000,
+          "endTime": 1738548002000,
+          "duration": 2000,
+          "status": 1,
+          "result": "完成",
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_s2": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 1,
+      "list": [
+        {
+          "id": 47000003,
+          "jobId": 71002,
+          "handlerName": "fixedJobContractBeta",
+          "handlerParam": "retry",
+          "executeIndex": 3,
+          "beginTime": 1738551600000,
+          "endTime": 1738551603000,
+          "duration": 3000,
+          "status": 2,
+          "result": "失败样本",
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_handlerLike": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 2,
+      "list": [
+        {
+          "id": 47000002,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": "fixed=1",
+          "executeIndex": 2,
+          "beginTime": 1738548000000,
+          "endTime": 1738548002000,
+          "duration": 2000,
+          "status": 1,
+          "result": "完成",
+          "createTime": 1738555200000
+        },
+        {
+          "id": 47000001,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": null,
+          "executeIndex": 1,
+          "beginTime": 1738544400000,
+          "endTime": null,
+          "duration": null,
+          "status": 0,
+          "result": null,
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_begin": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 2,
+      "list": [
+        {
+          "id": 47000003,
+          "jobId": 71002,
+          "handlerName": "fixedJobContractBeta",
+          "handlerParam": "retry",
+          "executeIndex": 3,
+          "beginTime": 1738551600000,
+          "endTime": 1738551603000,
+          "duration": 3000,
+          "status": 2,
+          "result": "失败样本",
+          "createTime": 1738555200000
+        },
+        {
+          "id": 47000002,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": "fixed=1",
+          "executeIndex": 2,
+          "beginTime": 1738548000000,
+          "endTime": 1738548002000,
+          "duration": 2000,
+          "status": 1,
+          "result": "完成",
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_end": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 1,
+      "list": [
+        {
+          "id": 47000002,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": "fixed=1",
+          "executeIndex": 2,
+          "beginTime": 1738548000000,
+          "endTime": 1738548002000,
+          "duration": 2000,
+          "status": 1,
+          "result": "完成",
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_beginEnd": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 1,
+      "list": [
+        {
+          "id": 47000002,
+          "jobId": 71001,
+          "handlerName": "fixedJobContractAlpha",
+          "handlerParam": "fixed=1",
+          "executeIndex": 2,
+          "beginTime": 1738548000000,
+          "endTime": 1738548002000,
+          "duration": 2000,
+          "status": 1,
+          "result": "完成",
+          "createTime": 1738555200000
+        }
+      ]
+    }
+  },
+  "page_mixed": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 0,
+      "list": []
+    }
+  },
+  "page_early": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 0,
+      "list": []
+    }
+  }
+}

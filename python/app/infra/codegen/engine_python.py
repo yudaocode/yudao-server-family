@@ -7,9 +7,12 @@
 响应为 float；String 与其它类型 → str；多选字段（CodegenHelper#isCollection）→ JSON 数组文本（Long、Integer 的请求按
 `Int64List` 读取，String 按 `NullableStringList`，null 成员原位保留）。主键一律按 Long 生成。
 
-BaseDO 与租户的列（tenant_id、creator、create_time、updater、update_time、deleted）只在表里有同名列时生成：没有
-tenant_id 的表不按租户过滤（相当于 Java 把表配进 yudao.tenant.ignore-tables），没有 deleted 的表物理删除，审计列只写
-表里有的。生成的代码按本仓库的分层：models（表与列的转换）、schemas（VO）、repository、service、router 与
+BaseDO 与租户的列（tenant_id、creator、create_time、updater、update_time、deleted）按表里的物理列名识别，只在表里
+有这些列时生成：没有 tenant_id 的表不按租户过滤（相当于 Java 把表配进 yudao.tenant.ignore-tables），没有 deleted 的
+表物理删除，审计列只写表里有的。字段编辑里改了这些列的 Java 属性名（如 tenantId 改成 tenantNo）只影响 VO 的 JSON 名，
+租户条件、逻辑删除与审计写入照旧（Java 生成的 DO 固定继承 BaseDO，租户拦截器按表名加条件，同样不随属性名变化）。
+
+生成的代码按本仓库的分层：models（表与列的转换）、schemas（VO）、repository、service、router 与
 error_code；导入语句由这里按 ruff isort 的规则排好。
 """
 
@@ -24,7 +27,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel
 from pydantic.alias_generators import to_camel
 
-from app.infra.codegen.builder import BASE_DO_FIELDS, SCENE_APP
+from app.infra.codegen.builder import SCENE_APP
 from app.infra.codegen.naming import to_underline_case, upper_first
 
 if TYPE_CHECKING:
@@ -201,8 +204,9 @@ class PyColumn:
 
 
 def is_base_column(c: GenColumn) -> bool:
-    """BaseDO 与租户字段：Java 属性名在 BASE_DO_FIELDS 里，且列名是它的下划线写法（其余同名属性按普通字段生成）。"""
-    return c.java_field in BASE_DO_FIELDS and c.column_name == to_underline_case(c.java_field)
+    """BaseDO 与租户字段按物理列名判定（列名与 BASE_COLUMNS 完全相同），不看可编辑的 Java 属性名：属性名只决定 VO 的
+    JSON 名，租户条件与逻辑删除跟着表里实际的列走。此前要求属性名也是标准写法，改名后会丢掉租户条件、改成物理删除。"""
+    return c.column_name in BASE_COLUMN_TYPES
 
 
 def new_py_column(c: GenColumn, attr: str) -> PyColumn:
@@ -278,13 +282,13 @@ def _query(c: GenColumn, column: PyColumn) -> None:
         column.condition = f"like_if_present({target}, {value})"
 
 
-def base_resp_type(java_field: str) -> str:
-    """BaseDO 与租户字段在 RespVO 里的类型。"""
-    if java_field in ("createTime", "updateTime"):
+def base_resp_type(column_name: str) -> str:
+    """BaseDO 与租户字段在 RespVO 里的类型（按物理列名）。"""
+    if column_name in ("create_time", "update_time"):
         return "datetime | None"
-    if java_field == "tenantId":
+    if column_name == "tenant_id":
         return "int"
-    if java_field == "deleted":
+    if column_name == "deleted":
         return "bool"
     return "str | None"
 
@@ -337,7 +341,8 @@ class PyContext:
         if column.primary:
             return "int" if self.pk_alias is None else f"Annotated[int, Field(alias={py_str(self.pk_alias)})]"
         if column.base:
-            return base_resp_type(c.java_field)
+            base = base_resp_type(c.column_name)
+            return base if column.alias is None else f"Annotated[{base}, Field(alias={py_str(column.alias)})]"
         return column.resp_annotation
 
     def resp_value(self, c: GenColumn) -> str:
@@ -345,7 +350,7 @@ class PyContext:
         if column.primary:
             return f"row[{py_str(self.pk_column)}]"
         if column.base:
-            return f"row[{py_str(to_underline_case(c.java_field))}]"
+            return f"row[{py_str(c.column_name)}]"
         return column.from_row
 
     def uses(self, columns: Iterable[GenColumn], text: str, attr: str = "condition") -> bool:
@@ -529,6 +534,8 @@ def new_py_context(ctx: GenContext) -> PyContext:
     present = {c.column_name for c in ctx.columns if py.col(c).base and c is not ctx.primary_column}
     py.base_columns = [name for name in BASE_COLUMNS if name in present]
     used = {"id", *py.base_columns}
+    # 改过属性名的固定列：属性名也占住，后面的普通字段不能再用
+    used |= {py.col(c).attr for c in ctx.columns if py.col(c).base and c is not ctx.primary_column}
     primary = ctx.primary_column
     if primary is not None:
         column = py.col(primary)

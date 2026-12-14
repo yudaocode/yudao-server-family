@@ -6,6 +6,8 @@
   时间与日期时间的非区间比较、Decimal 与 Double 条件、空的 Decimal 条件忽略、字符串多选的 null 成员、以下划线开头的
   属性名；Vue3 页面的行主键用 inventoryNo；导出接口未生成。
 - id 主键、带租户、审计与 deleted 列的表：DATE 相等、TIME 区间与日期时间相等的条件，跨租户不可见，逻辑删除写删除人。
+- 同样的表在字段编辑里改了 tenant_id、deleted、create_time 的 Java 属性名：仍按物理列带租户条件、逻辑删除。
+- 必填 DECIMAL、DOUBLE、FLOAT：缺省、null、空白（含两个空格）按「不能为空」，不写库。
 """
 
 from __future__ import annotations
@@ -347,6 +349,54 @@ async def test_generated_tenant_table_over_http(env: Env, generated_root: Path) 
         await _drop_table(env, table_name)
 
 
+async def test_generated_renamed_base_fields_keep_tenant_over_http(env: Env, generated_root: Path) -> None:
+    """字段编辑里把 tenant_id、deleted、create_time 的 Java 属性名改成 tenantNo、removed、createdAt：生成物仍按物理列
+    带租户条件（跨租户不可见、不能改删别的租户的行）、逻辑删除写删除人，响应用改过的 JSON 名。修订前按属性名判定，
+    这张表生成的代码不按租户过滤、删除是物理删除。"""
+    table_name = "pyrun_ren_" + secrets.token_hex(4)
+    business = "ren" + secrets.token_hex(3)
+    await _create_table(
+        env, table_name, "id", [("name", "varchar(64) NOT NULL", "varchar(64) NOT NULL", "名字"), *BASE]
+    )
+    try:
+        # tenant_id、deleted 默认不在响应里（同 Java 的 listOperationResult 默认值），这里打开以核对改过的 JSON 名
+        renamed = {
+            "tenant_id": {"java_field": "tenantNo", "list_operation_result": True},
+            "deleted": {"java_field": "removed", "list_operation_result": True},
+            "create_time": {"java_field": "createdAt"},
+        }
+        _, files = await _generate(env, generated_root, table_name, business, renamed)
+        repository = files[f"python/app/{MODULE}/{business}/repository.py"]
+        assert "return [scope.where(table), not_deleted(table)]" in repository
+        base = f"/{MODULE}/{business}"
+        admin, other = await super_admin(env), await super_admin(env)
+        _, row_id = await _ok(admin, "POST", base + "/create", '{"name":"甲"}')
+        _, other_id = await _ok(other, "POST", base + "/create", '{"name":"乙"}')
+        rows = await env.sql(f"SELECT id, tenant_id FROM {table_name} ORDER BY id")
+        assert rows == [(row_id, admin.tenant_id), (other_id, other.tenant_id)]
+        _, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert (data["tenantNo"], data["removed"], isinstance(data["createdAt"], int)) == (admin.tenant_id, False, True)
+        # 跨租户：看不到、改不到、删不到
+        _, data = await _ok(admin, "GET", base + "/get", id=other_id)
+        assert data is None
+        _, data = await _ok(admin, "GET", base + "/page")
+        assert [item["id"] for item in data["list"]] == [row_id]
+        _, result = await _call(admin, "PUT", base + "/update", f'{{"id":{other_id},"name":"改"}}')
+        assert result["code"] != 0
+        await _ok(admin, "DELETE", base + "/delete-list", ids=f"{row_id},{other_id}")
+        assert await env.sql(f"SELECT id, deleted + 0, name FROM {table_name} ORDER BY id") == [
+            (row_id, 1, "甲"),
+            (other_id, 0, "乙"),
+        ]
+        assert await env.sql(f"SELECT updater FROM {table_name} WHERE id = :id", id=row_id) == [(str(admin.user_id),)]
+        _, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert data is None
+        _, data = await _ok(other, "GET", base + "/get", id=other_id)
+        assert data["name"] == "乙"
+    finally:
+        await _drop_table(env, table_name)
+
+
 async def test_generated_required_decimal_fields_over_http(env: Env, generated_root: Path) -> None:
     """必填（NOT NULL）的 BigDecimal、Double、Float：请求体里缺省、null、空白与 "null" 在绑定时成为 null，按 @NotNull 报
     「请求参数不正确:xx不能为空」，不写库（同 Java 9be291b8 生成的 saveReqVO 经 MockMvc 实跑，
@@ -379,7 +429,8 @@ async def test_generated_required_decimal_fields_over_http(env: Env, generated_r
 
         not_null = {"price": "价格不能为空", "rate": "比率不能为空", "ratio": "系数不能为空"}
         for field, message in not_null.items():
-            for value in (None, "null", '""', '" "', '"\\t"', '"null"', '" null "'):
+            # 两个空格：37e1a72 复核实测 Java MVC 400、生成模块 500（当时请求按 str 校验后才转换）
+            for value in (None, "null", '""', '" "', '"  "', '"\\t"', '"null"', '" null "'):
                 _, result = await _call(admin, "POST", base + "/create", body(**{field: value}))
                 assert (result["code"], result["msg"]) == (400, "请求参数不正确:" + message), (field, value)
         for value, message in (('"abc"', "abc"), ('" abc "', "abc"), ('"NULL"', "NULL"), ("true", "price")):

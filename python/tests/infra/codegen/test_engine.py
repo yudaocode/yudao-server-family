@@ -19,7 +19,6 @@ from typing import Any
 import pytest
 
 from app.infra.codegen import engine
-from app.infra.codegen.builder import BASE_DO_FIELDS
 from app.infra.codegen.engine_python import (
     BASE_COLUMNS,
     line_comment,
@@ -87,9 +86,10 @@ def _column(position: int, name: str, java_type: str, **overrides: Any) -> dict[
     return {**column, **overrides}
 
 
-def _extra_case(name: str, base: tuple[str, ...]) -> dict[str, Any]:
+def _extra_case(name: str, base: tuple[str, ...], fields: dict[str, str] | None = None) -> dict[str, Any]:
     """夹具以外的 Python 用例（没有 Java 摘要）：业务主键 inventory_no、原生 DATE 与 TIME、BigDecimal、Double、各种
-    时间条件、字符串多选、以下划线开头的属性名，BaseDO 与租户列只带 base 里的。"""
+    时间条件、字符串多选、以下划线开头的属性名，BaseDO 与租户列只带 base 里的；fields 按列名改 Java 属性名（字段编辑
+    里改名）。"""
     columns = [
         _column(1, "inventory_no", "Long", primary_key=True, nullable=False, create_operation=False),
         _column(2, "name", "String", nullable=False, list_operation=True, list_operation_condition="LIKE"),
@@ -108,7 +108,10 @@ def _extra_case(name: str, base: tuple[str, ...]) -> dict[str, Any]:
     types = {"tenant_id": "Long", "creator": "String", "create_time": "LocalDateTime", "updater": "String"}
     types |= {"update_time": "LocalDateTime", "deleted": "Boolean"}
     for index, column_name in enumerate(base):
-        columns.append(_column(20 + index, column_name, types[column_name], create_operation=False))
+        overrides: dict[str, Any] = {"create_operation": False, "list_operation": column_name == "tenant_id"}
+        if fields and column_name in fields:
+            overrides["java_field"] = fields[column_name]
+        columns.append(_column(20 + index, column_name, types[column_name], **overrides))
     table = {**CASES[0]["table"], "id": 900, "table_name": "py_" + name, "module_name": "pyextra"}
     table |= {"business_name": name, "class_name": "Pyextra" + name.capitalize(), "class_comment": "库存" + name}
     return {"name": "python-" + name, "db_type": "MYSQL", "table": table, "columns": columns, "error": False}
@@ -118,6 +121,12 @@ EXTRA_CASES = [
     _extra_case("bare", ()),
     _extra_case("half", ("tenant_id", "deleted")),
     _extra_case("full", BASE_COLUMNS),
+    # 字段编辑里改了固定列的 Java 属性名：租户条件、逻辑删除与审计写入仍按物理列
+    _extra_case(
+        "renamed",
+        BASE_COLUMNS,
+        {"tenant_id": "tenantNo", "deleted": "removed", "create_time": "createdAt", "creator": "_creator"},
+    ),
 ]
 
 
@@ -210,22 +219,43 @@ def test_python_business_key_and_types() -> None:
     assert 'row-key="inventoryNo"' in vue and "item.inventoryNo!" in vue
 
 
+def test_python_renamed_base_fields_keep_tenant_and_soft_delete() -> None:
+    """字段编辑里改了 tenant_id、deleted、create_time、creator 的 Java 属性名：固定列仍按物理列识别，查询与修改、删除
+    带租户条件，删除是逻辑删除并补审计列，新增写租户；改过的属性名只体现在 VO 的 JSON 名（以下划线开头的仍带别名）。
+    修订前按属性名判定，这张表生成的 repository 没有租户条件、删除是物理删除。"""
+    case = EXTRA_CASES[3]
+    files = {file.path: file.code for file in engine.execute("MYSQL", case["table"], case["columns"])}
+    root = "python/app/pyextra/renamed/"
+    models, schemas, repository = files[root + "models.py"], files[root + "schemas.py"], files[root + "repository.py"]
+    assert models.count('Column("tenant_id", BigInteger)') == 1 and models.count('Column("deleted", Deleted())') == 1
+    assert "return [scope.where(table), not_deleted(table)]" in repository
+    assert 'row = {"deleted": 1, **_audit(now, operator, insert=False)}' in repository
+    assert '"tenant_id": scope.insert_id()' in repository and "delete(table)" not in repository
+    assert "tenant_no: int  #" in schemas and "removed: bool  #" in schemas
+    assert "created_at: datetime | None  #" in schemas
+    assert 'creator_: Annotated[str | None, Field(alias="_creator")]' in schemas
+    assert 'tenant_no=row["tenant_id"],' in schemas and 'removed=row["deleted"],' in schemas
+    # 改名的固定列不进 SaveReqVO（同标准属性名）
+    save = schemas.partition("SaveReqVO(ReqModel):")[2].partition("class ")[0]
+    assert "tenant_no" not in save and "removed" not in save
+    assert 'tenant_no=binder.int64("tenantNo")' in files[root + "router.py"]
+
+
 def _expected(case: dict[str, Any]) -> dict[str, Any]:
     """按同一张表的字段算出生成的代码应有的列、JSON 名与路由（BaseDO 与租户字段只在表里有同名列时生成；属性名重复的
     字段跳过，以下划线开头的属性名去掉前导下划线后重名时加下划线后缀）。"""
     table, columns = case["table"], case["columns"]
     primary = next((column for column in columns if column["primary_key"]), None)
     pk_column = primary["column_name"] if primary else "id"
-    base = {
-        column["column_name"]
-        for column in columns
-        if column is not primary
-        and column["java_field"] in BASE_DO_FIELDS
-        and column["column_name"] == to_underline_case(column["java_field"])
-    }
+    # 固定列按物理列名（不看可编辑的 Java 属性名）
+    base = {c["column_name"] for c in columns if c is not primary and c["column_name"] in BASE_COLUMNS}
     base_columns = [name for name in BASE_COLUMNS if name in base]
     natural = {to_underline_case(c["java_field"]) for c in columns if not c["java_field"].startswith("_")}
     used = {"id", *base_columns}
+    for column in columns:
+        if column["column_name"] in base:
+            attr = py_identifier(to_underline_case(column["java_field"]))
+            used.add(py_identifier(attr.lstrip("_")) if column["java_field"].startswith("_") else attr)
     if primary is not None:
         used.add(to_underline_case(primary["java_field"]))
     model, save, resp = [], [primary["java_field"] if primary else "id"], []
@@ -245,20 +275,38 @@ def _expected(case: dict[str, Any]) -> dict[str, Any]:
                 save.append(column["java_field"])
         if column["list_operation_result"]:
             resp.append(column["java_field"])
+    tenant = "tenant_id" in base
     return {
         "table": table["table_name"],
         "columns": [pk_column, *model, *base_columns],
         "save": save,
         "resp": resp,
         "admin": table["scene"] != 2,
+        # [查询带租户条件, 查询带逻辑删除条件, 删除语句的类型, 删除带租户条件]
+        "sql": [tenant, "deleted" in base, "Update" if "deleted" in base else "Delete", tenant],
     }
 
 
 _CHECK = textwrap.dedent(
     """
-    import importlib, json, sys
+    import asyncio, importlib, json, sys
+    from datetime import datetime
+    from sqlalchemy.dialects import mysql
+    from app.framework.tenant import TenantScope
     from app.framework.web.request import field_types
     from app.framework.web.routing import RouteGroup
+
+    class Capture:
+        # 记下 repository 发出的语句，不连库
+
+        def __init__(self):
+            self.statements = []
+
+        async def execute(self, statement, *args, **kwargs):
+            self.statements.append(statement)
+
+    def where(statement):
+        return str(statement.compile(dialect=mysql.dialect())).partition("WHERE")[2]
 
     failures = []
     for item in json.loads(sys.stdin.read()):
@@ -288,7 +336,18 @@ _CHECK = textwrap.dedent(
             for route in routes.router.routes
             if "HEAD" not in route.methods
         ]
-        for key in ("table", "columns", "save", "resp", "routes"):
+        repository = importlib.import_module(package + ".repository")
+        query = where(repository._select(TenantScope.of(7)))
+        capture = Capture()
+        asyncio.run(repository.delete_by_ids(capture, TenantScope.of(7), [1], datetime(2000, 1, 2), 9))
+        [statement] = capture.statements
+        got["sql"] = [
+            "tenant_id = " in query,
+            "deleted = " in query,
+            type(statement).__name__,
+            "tenant_id = " in where(statement),
+        ]
+        for key in ("table", "columns", "save", "resp", "routes", "sql"):
             if got[key] != want[key]:
                 failures.append([item["case"], key, got[key], want[key]])
     print(json.dumps(failures, ensure_ascii=False))

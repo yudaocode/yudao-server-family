@@ -129,7 +129,13 @@ class DataSourceConfigService:
         if config_id == ID_MASTER:
             return self._master
         async with self._db.session() as session:
-            row = await repository.select_by_id(session, config_id)
+            return await self.get_data_source_config_in(session, config_id)
+
+    async def get_data_source_config_in(self, session: AsyncSession, config_id: int) -> DataSourceConfig | None:
+        """同 get_data_source_config，在调用方已持有的会话里读取（持锁事务里不再向连接池取第二条连接）。"""
+        if config_id == ID_MASTER:
+            return self._master
+        row = await repository.select_by_id(session, config_id)
         return None if row is None else self._decrypt(row)
 
     async def get_data_source_config_list(self) -> list[DataSourceConfig]:
