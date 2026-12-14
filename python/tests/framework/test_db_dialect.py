@@ -52,8 +52,30 @@ def test_parse_postgres_url(scheme: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("url", "port"),
+    [
+        ("postgres://u:p@h/d", 5432),
+        ("postgres://u:p@h:/d", 5432),
+        ("postgresql://u:p@h:1/d", 1),
+        ("postgres://u:p@h:5433/d", 5433),
+        ("postgres://u:p@h:65535/d", 65535),
+        ("postgres://u:p@[::1]:6543/d", 6543),
+        ("mysql://u:p@h/d", 3306),
+        ("mysql://u:p@h:/d", 3306),
+        ("mysql://u:p@h:3307/d", 3307),
+        # MySQL 保留既有行为：显式 0 取 3306
+        ("mysql://u:p@h:0/d", 3306),
+    ],
+)
+def test_parse_url_port(url: str, port: int) -> None:
+    assert parse_database_url(url).params["port"] == port
+
+
+@pytest.mark.parametrize(
     "url",
     [
+        "postgres://u:secret@h:0/d",
+        "postgresql://u:secret@h:00/d",
         "postgres://u:secret@h/d?sslmode=bogus",
         "postgres://u:secret@h/d?search_path=x",
         "postgres://u:secret@h/d?broken",

@@ -100,8 +100,12 @@ def parse_database_url(raw_url: str) -> DatabaseUrl:
         "database": unquote(database),
     }
     if parts.scheme == "mysql":
+        # MySQL 保留既有行为：未写端口与显式 0 都取 3306
         return DatabaseUrl(MYSQL, {**params, "port": port or 3306})
-    params["port"] = port or 5432
+    if port == 0:
+        # 只有未写端口才取默认 5432；显式 0 是配置错误，不改连默认端口上的另一个实例
+        raise DatabaseUrlError("PostgreSQL 地址的端口不能为 0")
+    params["port"] = 5432 if port is None else port
     try:
         query = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=bool(parts.query))
     except ValueError as error:
@@ -396,14 +400,24 @@ async def one_mapping(session: AsyncSession, stmt: Select[Any]) -> RowMapping | 
     return rows[0] if rows else None
 
 
+# 实体的 `@KeySequence` 不是「<表名>_seq」的表。Java 9be291b 只有 OAuth2RefreshTokenDO：与 OAuth2AccessTokenDO 共用
+# system_oauth2_access_token_seq，system_oauth2_refresh_token_seq 不被 Java 使用（同 Go 参照 db.sequenceOverrides）
+SEQUENCE_OVERRIDES = {"system_oauth2_refresh_token": "system_oauth2_access_token_seq"}
+
+
+def sequence_name(table: str) -> str:
+    """PostgreSQL 上表的主键序列：`SEQUENCE_OVERRIDES` 登记的取登记值，其余为 `<表名>_seq`。"""
+    return SEQUENCE_OVERRIDES.get(table, table + "_seq")
+
+
 async def insert_returning_id(session: AsyncSession, stmt: Insert) -> int:
     """执行插入，返回主键。MySQL 取 OK 包的 insert id（显式写入非 0 主键时就是该值；写 0 时照常自增，与 MyBatis
-    useGeneratedKeys 回填一致）。PostgreSQL 的表没有默认值：先取 `<表名>_seq` 的 nextval 写入 id 再插入，对应 Java
-    在 PostgreSQL 上的 `IdType.INPUT` + `@KeySequence`（SelectKeyGenerator 插入前无条件覆盖主键，请求里带的 id
-    不生效）。所有插入都经这里。"""
+    useGeneratedKeys 回填一致）。PostgreSQL 的表没有默认值：先取 `sequence_name(表名)` 的 nextval 写入 id 再插入，
+    对应 Java 在 PostgreSQL 上的 `IdType.INPUT` + `@KeySequence`（SelectKeyGenerator 插入前无条件覆盖主键，请求里带的
+    id 不生效）。所有插入都经这里。"""
     if session.get_bind().dialect.name == POSTGRESQL:
         table = cast(Table, stmt.table)
-        next_id = int((await session.execute(text(f"SELECT nextval('{table.name}_seq')"))).scalar_one())
+        next_id = int((await session.execute(text(f"SELECT nextval('{sequence_name(table.name)}')"))).scalar_one())
         await session.execute(stmt.values(id=next_id))
         return next_id
     result = cast(CursorResult[Any], await session.execute(stmt))

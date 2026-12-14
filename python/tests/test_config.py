@@ -41,6 +41,7 @@ def test_defaults_and_overrides() -> None:
         ({"YUDAO_DATABASE_URL": "sqlite://u:secret@h/db"}, "YUDAO_DATABASE_URL"),
         ({"YUDAO_DATABASE_URL": "postgres://u:secret@h/db?sslmode=bogus"}, "YUDAO_DATABASE_URL"),
         ({"YUDAO_DATABASE_URL": "postgres://u:secret@h/db?connect_timeout=5"}, "YUDAO_DATABASE_URL"),
+        ({"YUDAO_DATABASE_URL": "postgres://u:secret@h:0/db"}, "端口不能为 0"),
         ({"YUDAO_DATABASE_URL": "mysql://u:secret@h:99999/db"}, "YUDAO_DATABASE_URL"),
         ({"YUDAO_DATABASE_URL": "mysql://u:secret@h:3306/"}, "YUDAO_DATABASE_URL"),
         ({"YUDAO_REDIS_URL": "http://:secret@h:6379/0"}, "YUDAO_REDIS_URL"),
