@@ -1,0 +1,14 @@
+{
+    "name": "yudao/php-excel-compat",
+    "description": "Excel 选型证据：PhpSpreadsheet 与 OpenSpout 读取固定的 Java 用户导入样例（不进主工程依赖）",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.4",
+        "openspout/openspout": "^5.16",
+        "phpoffice/phpspreadsheet": "^5.13"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

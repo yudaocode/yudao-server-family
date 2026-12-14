@@ -11,6 +11,7 @@ e2e/go 的 hold 起后台会话后固定等 1 秒就发被测请求：后台会�
 - 每次在标准错误输出标记就绪耗时，并注明是否超过原夹具的 1 秒，作为原夹具时序是否成立的观测记录。
 """
 
+import inspect
 import sys
 import threading
 import time
@@ -68,12 +69,23 @@ def hold(sql):
 
 
 def install(modules):
-    """test_system_admin 已加载时替换 PackageConsistencyTest.hold；找不到替换目标时报错（e2e/go 改名后不悄悄失效）。"""
+    """test_system_admin 已加载时替换 PackageConsistencyTest.hold；找不到替换目标时报错（e2e/go 改名后不悄悄失效）。
+
+    e2e/go 已改为闸门式 hold(before, after)（后台事务停在闸门处、确认被测请求阻塞在加锁查询上再放行）时，原夹具本身
+    就是显式同步，不再替换；只接受这两种签名，其余报错。
+    """
     module = modules.get("test_system_admin")
     if module is None:
         return None
     target = getattr(module, "PackageConsistencyTest", None)
     if target is None or not callable(getattr(target, "hold", None)):
         raise RuntimeError("test_system_admin.PackageConsistencyTest.hold 不存在（e2e/go 可能改了名称）")
+    params = [name for name in inspect.signature(target.hold).parameters if name != "self"]
+    if params[:2] == ["before", "after"]:
+        print("夹具不替换 test_system_admin.PackageConsistencyTest.hold：e2e/go 已是闸门式同步（hold(before, after)）",
+              file=sys.stderr)
+        return None
+    if len(params) != 1:
+        raise RuntimeError(f"test_system_admin.PackageConsistencyTest.hold 的参数 {params} 无法识别（e2e/go 可能改了夹具）")
     target.hold = staticmethod(hold)
     return "test_system_admin.PackageConsistencyTest.hold"
