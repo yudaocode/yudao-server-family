@@ -60,6 +60,19 @@ final class JsonBodyTest extends TestCase
         JsonBody::decode('application/json', '{"a":');
     }
 
+    public function testTrailingContentAfterRootIgnored(): void
+    {
+        // Jackson 默认不开 FAIL_ON_TRAILING_TOKENS：根对象之后的内容不解析
+        $object = JsonBody::decode('application/json', ' {"a":"}{\\"","b":[1,{"c":"]"}]} trailing garbage {');
+        self::assertSame('}{"', $object->a);
+        self::assertSame('{"x":1}', JsonBody::firstRootValue('{"x":1}}'));
+        self::assertSame('[1,[2]]', JsonBody::firstRootValue('[1,[2]] ['));
+        self::assertSame('{"a":"\\\\"}', JsonBody::firstRootValue('{"a":"\\\\"}x'));
+        // 没有配对完整、或根值不是对象数组时原样交给 json_decode
+        self::assertSame('{"a":', JsonBody::firstRootValue('{"a":'));
+        self::assertSame('1 x', JsonBody::firstRootValue('1 x'));
+    }
+
     public function testBomAndLastDuplicateWins(): void
     {
         $object = JsonBody::decode('application/json', "\xEF\xBB\xBF" . '{"a":"1","a":"2"}');

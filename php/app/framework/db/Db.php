@@ -70,6 +70,8 @@ final class Db
      * 主键（IdType.AUTO）：row 带非 null 的 id 时照写（Service 由 BeanUtils 从请求 VO 拷来），主键冲突按写库失败抛出，
      * 由调用方事务回滚。id 非 0 时返回该值本身，不用 insertGetId 的返回值（那是驱动的 last insert id，不作为落盘主键的
      * 依据）；id 为 null 或 0 时由 MySQL 自增（未开 NO_AUTO_VALUE_ON_ZERO），返回生成的主键，同 MyBatis-Plus 回填。
+     * id 为负数时照写后按系统异常：Connector/J 9.7.0 按 BIGINT UNSIGNED 回填生成键，MyBatis 3.5.19 取 Long 越界抛
+     * ExecutorException，Java 没有事务的创建方法行已提交、有事务的回滚（Go 对基线依赖的实跑，go/AGENTS.md 第 13 节）。
      *
      * @param array<string, mixed> $row
      */
@@ -80,6 +82,10 @@ final class Db
         $row['update_time'] ??= self::formatTime($now);
         $explicit = isset($row['id']) && (int) $row['id'] !== 0 ? (int) $row['id'] : null;
         $generated = self::insert($conn, $table, $row, $operator);
+        if ($explicit !== null && $explicit < 0) {
+            // 行已写入：调用方没有事务时保留，有事务时随之回滚（同 Java）
+            throw new \RuntimeException('负数主键 ' . $explicit . ' 的回填生成键超出 Long 范围');
+        }
 
         return $explicit ?? $generated;
     }

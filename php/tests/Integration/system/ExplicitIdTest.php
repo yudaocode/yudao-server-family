@@ -6,11 +6,13 @@ namespace tests\Integration\system;
 
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
+use app\framework\db\Transactions;
 use app\framework\operatelog\OperateLogRequest;
 use app\system\tenant\TenantManageService;
 use app\system\tenant\TenantPackageRepository;
 use app\system\tenant\TenantSaveReqVO;
 use tests\Integration\IntegrationTestCase;
+use think\db\ConnectionInterface;
 use think\db\exception\DbException;
 use think\db\PDOConnection;
 
@@ -69,6 +71,26 @@ final class ExplicitIdTest extends IntegrationTestCase
         }
         self::assertNull(self::idByCode($duplicate['code']));
         self::assertSame($requested, self::idByCode($row['code']));
+
+        // 负数编号：照写后按系统异常（Java 回填生成键越界）；不在事务里时行保留，在事务里随之回滚
+        $negative = -random_int(1_000, 9_000_000);
+        $kept = self::post();
+        try {
+            Db::insertRow($conn, self::TABLE, ['id' => $negative] + $kept, null, $now);
+            self::fail('负数编号应按系统异常');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('负数主键', $e->getMessage());
+        }
+        self::assertSame($negative, self::idByCode($kept['code']));
+        Db::table($conn, self::TABLE)->where('id', '=', $negative)->delete();
+        $rolledBack = self::post();
+        try {
+            Transactions::run($conn, static fn(ConnectionInterface $tx): int => Db::insertRow($tx, self::TABLE, ['id' => $negative] + $rolledBack, null, $now));
+            self::fail('负数编号应按系统异常');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('负数主键', $e->getMessage());
+        }
+        self::assertNull(self::idByCode($rolledBack['code']));
     }
 
     public function testExplicitTenantIdOwnsAdminRowsAndRollsBack(): void

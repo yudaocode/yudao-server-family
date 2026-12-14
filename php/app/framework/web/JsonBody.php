@@ -20,7 +20,7 @@ use app\framework\exception\ServiceException;
  *   数字），不合法报「请求参数类型错误:去空白后的原值」；JSON 整数越界、小数越界按系统异常，小数在范围内向零截断；
  *   布尔、对象、数组报「请求参数类型错误:字段」。
  * - bool：整数非 0 为 true，小数报「请求参数类型错误:字段」；字符串 trim 后只认 true/True/TRUE、false/False/FALSE。
- * - 同名成员最后一个生效；未知成员忽略。
+ * - 同名成员最后一个生效；未知成员忽略；根对象（数组）之后的内容不解析（firstRootValue）。
  */
 final class JsonBody
 {
@@ -52,6 +52,7 @@ final class JsonBody
         if (trim($body, " \t\r\n") === '') {
             throw ServiceException::typeMismatch();
         }
+        $body = self::firstRootValue($body);
         try {
             $value = json_decode($body, false, 1001, JSON_THROW_ON_ERROR);
         } catch (\JsonException $e) {
@@ -70,6 +71,43 @@ final class JsonBody
         }
 
         return $value;
+    }
+
+    /**
+     * Jackson 只读根值（Spring 的 ObjectMapper 没有开 FAIL_ON_TRAILING_TOKENS），其后的内容不解析：根值是对象或数组时，按
+     * 括号与字符串配对截到第一个完整的根值（同 Go `json.Decoder#Decode`）；没有配对完整、或根值是标量时原样返回，由
+     * json_decode 判定。
+     */
+    public static function firstRootValue(string $body): string
+    {
+        $length = strlen($body);
+        $start = strspn($body, " \t\r\n");
+        if ($start >= $length || ($body[$start] !== '{' && $body[$start] !== '[')) {
+            return $body;
+        }
+        $depth = 0;
+        for ($i = $start; $i < $length; $i++) {
+            $char = $body[$i];
+            if ($char === '"') {
+                // 跳过字符串：反斜杠转义下一个字节
+                for ($i++; $i < $length && $body[$i] !== '"'; $i++) {
+                    if ($body[$i] === '\\') {
+                        $i++;
+                    }
+                }
+                continue;
+            }
+            if ($char === '{' || $char === '[') {
+                $depth++;
+            } elseif ($char === '}' || $char === ']') {
+                $depth--;
+                if ($depth === 0) {
+                    return substr($body, 0, $i + 1);
+                }
+            }
+        }
+
+        return $body;
     }
 
     /**

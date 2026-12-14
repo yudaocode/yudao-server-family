@@ -36,6 +36,16 @@ final class ErrorCode
         return new Code(1_002_000_008, '验证码不正确，原因：{}');
     }
 
+    public static function authQrcodeInvalid(): Code
+    {
+        return new Code(1_002_000_009, '二维码已失效或领取凭证不正确，请重新扫码');
+    }
+
+    public static function authQrcodeAlreadyConfirmed(): Code
+    {
+        return new Code(1_002_000_010, '二维码已被其他用户确认，请重新扫码');
+    }
+
     public static function menuNameDuplicate(): Code
     {
         return new Code(1_002_001_000, '已经存在该名字的菜单');
@@ -139,6 +149,11 @@ final class ErrorCode
     public static function userMobileNotExists(): Code
     {
         return new Code(1_002_003_010, '该手机号尚未注册');
+    }
+
+    public static function userRegisterDisabled(): Code
+    {
+        return new Code(1_002_003_011, '注册功能已关闭');
     }
 
     public static function userAdminNotAllowDisable(): Code

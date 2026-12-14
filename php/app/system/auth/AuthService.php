@@ -36,6 +36,9 @@ use think\db\ConnectionInterface;
  */
 final class AuthService
 {
+    /** AdminAuthQrcodeServiceImpl.QRCODE_PREFIX：手机端识别登录二维码的前缀，不含领取凭证。 */
+    private const string QRCODE_PREFIX = 'YuDaoLogin:';
+
     public function __construct(
         private readonly AdminUserService $users,
         private readonly OAuth2TokenService $tokens,
@@ -47,6 +50,7 @@ final class AuthService
         private readonly SmsCodeService $smsCodes,
         private readonly AdminUserManageService $userManage,
         private readonly ConnectionInterface $conn,
+        private readonly AuthQrcodeStore $qrcodes,
     ) {}
 
     /**
@@ -64,6 +68,74 @@ final class AuthService
         }
 
         return $this->createTokenAfterLoginSuccess($scope, $client, $user, $req->username, Enums::LOGIN_LOG_TYPE_USERNAME);
+    }
+
+    /**
+     * AdminAuthServiceImpl#register：图形验证码（不通过报 1_002_000_008，不写登录日志）→ 注册用户 → 记录登录日志（类型
+     * 100，账号为请求的账号）并创建令牌。
+     *
+     * @return array<string, mixed>
+     */
+    public function register(TenantScope $scope, DataPermissionScope $data, LoginClient $client, AuthRegisterReqVO $req): array
+    {
+        if ($this->config->captchaEnable) {
+            if ($req->captchaVerification === null || $req->captchaVerification === '') {
+                throw ServiceException::invalidParam('验证码不能为空');
+            }
+            $message = $this->captcha->verification($req->captchaVerification);
+            if ($message !== null) {
+                throw ServiceException::of(ErrorCode::authRegisterCaptchaCodeError(), $message);
+            }
+        }
+        $user = $this->userManage->registerUser($scope, $data, $client->operator, $req->username, $req->nickname, $req->password);
+
+        return $this->createTokenAfterLoginSuccess($scope, $client, $user, $req->username, Enums::LOGIN_LOG_TYPE_USERNAME);
+    }
+
+    /**
+     * AdminAuthQrcodeServiceImpl#createAuthQrcode：编号与领取凭证各是一个 simpleUUID，Redis 只存凭证的 SHA-256 摘要；
+     * 二维码内容不含凭证。
+     *
+     * @return array<string, mixed>
+     */
+    public function createAuthQrcode(TenantScope $scope): array
+    {
+        $qrcodeId = OAuth2TokenService::generateToken();
+        $secret = OAuth2TokenService::generateToken();
+        $this->qrcodes->create($scope, $qrcodeId, hash('sha256', $secret));
+
+        return [
+            'qrcodeId' => $qrcodeId,
+            'secret' => $secret,
+            'qrContent' => self::QRCODE_PREFIX . $qrcodeId,
+            'expiresIn' => AuthQrcodeStore::EXPIRE_SECONDS,
+        ];
+    }
+
+    /**
+     * AdminAuthQrcodeServiceImpl#confirmAuthQrcode：登录用户确认；过期或已领取报 1_002_000_009，已被别的用户确认报
+     * 1_002_000_010，同一用户重复确认照常成功。
+     */
+    public function confirmAuthQrcode(TenantScope $scope, string $qrcodeId, int $userId): void
+    {
+        $this->qrcodes->confirm($scope, $qrcodeId, $userId);
+    }
+
+    /**
+     * AdminAuthServiceImpl#qrcodeLogin（@DataPermission(enable = false)）：等待确认时只返回状态；已确认时二维码随领取删除，
+     * 用户不存在报 1_002_003_003，否则记录登录日志（类型 105，账号为用户的账号）并创建令牌。
+     *
+     * @return array{status: int, login: array<string, mixed>|null}
+     */
+    public function qrcodeLogin(TenantScope $scope, LoginClient $client, AuthQrcodePollReqVO $req): array
+    {
+        [$status, $userId] = $this->qrcodes->poll($scope, $req->qrcodeId, hash('sha256', $req->secret));
+        if ($userId === null) {
+            return ['status' => $status, 'login' => null];
+        }
+        $user = $this->users->getUser($scope, $userId) ?? throw ServiceException::of(ErrorCode::userNotExists());
+
+        return ['status' => $status, 'login' => $this->createTokenAfterLoginSuccess($scope, $client, $user, $user->username, Enums::LOGIN_LOG_TYPE_QRCODE)];
     }
 
     /**

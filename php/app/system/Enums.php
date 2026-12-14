@@ -15,6 +15,7 @@ final class Enums
 
     public const int LOGIN_LOG_TYPE_USERNAME = 100;
     public const int LOGIN_LOG_TYPE_MOBILE = 103;
+    public const int LOGIN_LOG_TYPE_QRCODE = 105;
     public const int LOGIN_LOG_TYPE_LOGOUT = 200;
     public const int LOGIN_LOG_TYPE_LOGOUT_DELETE = 202;
 

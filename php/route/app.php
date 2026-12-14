@@ -53,6 +53,10 @@ $admin->get('/system/auth/get-permission-info', [AuthController::class, 'getPerm
 $admin->post('/system/auth/sms-login', [AuthController::class, 'smsLogin'], Access::permitAll());
 $admin->post('/system/auth/send-sms-code', [AuthController::class, 'sendLoginSmsCode'], Access::permitAll());
 $admin->post('/system/auth/reset-password', [AuthController::class, 'resetPassword'], Access::permitAll());
+$admin->post('/system/auth/register', [AuthController::class, 'register'], Access::permitAll());
+$admin->post('/system/auth/create-qrcode', [AuthController::class, 'createAuthQrcode'], Access::permitAll());
+$admin->post('/system/auth/confirm-qrcode', [AuthController::class, 'confirmAuthQrcode'], Access::authenticated());
+$admin->post('/system/auth/qrcode-login', [AuthController::class, 'qrcodeLogin'], Access::permitAll());
 
 // system/captcha：CaptchaController（@PermitAll + @TenantIgnore）
 $admin->post('/system/captcha/get', [CaptchaController::class, 'get'], Access::permitAllTenantIgnore());

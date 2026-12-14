@@ -51,6 +51,50 @@ final class AuthController
     }
 
     /**
+     * 注册用户（@PermitAll）。
+     */
+    public function register(HttpRequest $request): Response
+    {
+        $req = AuthRegisterReqVO::fromJson($request->jsonBody());
+        $scope = WebSecurity::tenantScope($request);
+
+        return Responses::success($this->service->register($scope, WebSecurity::dataPermission($request), self::clientOf($request), $req));
+    }
+
+    /**
+     * 生成扫码登录二维码（@PermitAll，API 日志不记请求与响应）。
+     */
+    public function createAuthQrcode(HttpRequest $request): Response
+    {
+        return Responses::success($this->service->createAuthQrcode(WebSecurity::tenantScope($request)));
+    }
+
+    /**
+     * 手机确认扫码登录，要求登录。
+     */
+    public function confirmAuthQrcode(HttpRequest $request): Response
+    {
+        $req = AuthQrcodeConfirmReqVO::fromJson($request->jsonBody());
+        $scope = WebSecurity::tenantScope($request);
+        $user = WebSecurity::loginUser($request);
+        assert($user !== null);
+        $this->service->confirmAuthQrcode($scope, $req->qrcodeId, $user->id);
+
+        return Responses::success(true);
+    }
+
+    /**
+     * 电脑轮询领取扫码登录结果（@PermitAll，API 日志不记请求与响应）。
+     */
+    public function qrcodeLogin(HttpRequest $request): Response
+    {
+        $req = AuthQrcodePollReqVO::fromJson($request->jsonBody());
+        $scope = WebSecurity::tenantScope($request);
+
+        return Responses::success($this->service->qrcodeLogin($scope, self::clientOf($request), $req));
+    }
+
+    /**
      * 发送手机验证码（@PermitAll）。
      */
     public function sendLoginSmsCode(HttpRequest $request): Response

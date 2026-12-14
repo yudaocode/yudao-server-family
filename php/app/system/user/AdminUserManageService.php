@@ -18,6 +18,7 @@ use app\framework\tenant\TenantScope;
 use app\framework\web\LongList;
 use app\framework\web\PageParam;
 use app\framework\web\Validation;
+use app\infra\api\ConfigApi;
 use app\system\dept\DeptDO;
 use app\system\dept\DeptService;
 use app\system\dept\PostDO;
@@ -48,6 +49,8 @@ use think\db\ConnectionInterface;
 final class AdminUserManageService
 {
     public const string LOG_TYPE = 'SYSTEM 用户';
+    /** AdminUserServiceImpl.USER_REGISTER_ENABLED_KEY。 */
+    public const string USER_REGISTER_ENABLED_KEY = 'system.user.register-enabled';
     private const string DICT_TYPE_USER_SEX = 'system_user_sex';
 
     public function __construct(
@@ -64,6 +67,7 @@ final class AdminUserManageService
         private readonly OAuth2TokenService $tokens,
         private readonly OperateLogWriter $logs,
         private readonly LoggerInterface $logger,
+        private readonly ConfigApi $configs,
     ) {}
 
     private static function validateIgnore(): DataPermissionScope
@@ -124,6 +128,28 @@ final class AdminUserManageService
         }
 
         return [$id, self::record('创建用户', $id, $req->nickname, '创建了用户【' . $req->nickname . '】')];
+    }
+
+    /**
+     * AdminUserServiceImpl#registerUser（不在事务里，每条语句各自提交）：注册开关的值不是 "true" 时拒绝 → 租户账号额度
+     * （计数受数据权限约束：匿名注册没有登录用户，不限范围）→ 账号唯一（validateUserForCreateOrUpdate 只带账号）→ 插入
+     * 开启状态的用户。operator 为请求携带的有效令牌对应的用户（审计字段），匿名为 null。
+     */
+    public function registerUser(TenantScope $scope, DataPermissionScope $data, ?int $operator, string $username, string $nickname, string $password): AdminUserDO
+    {
+        if ($this->configs->getConfigValueByKey(self::USER_REGISTER_ENABLED_KEY) !== 'true') {
+            throw ServiceException::of(ErrorCode::userRegisterDisabled());
+        }
+        $this->validateAccountCount($this->conn, $scope, $data);
+        $this->validateUnique($this->conn, $scope, self::validateIgnore(), null, 'username', $username, ErrorCode::userUsernameExists());
+        $id = $this->repository->insert($this->conn, $scope, [
+            'username' => $username,
+            'password' => AdminUserService::encodePassword($password),
+            'nickname' => $nickname,
+            'status' => Enums::STATUS_ENABLE,
+        ], $operator);
+
+        return $this->repository->selectById($this->conn, $scope, $id) ?? throw new \RuntimeException('注册的用户 ' . $id . ' 读不到');
     }
 
     /**
