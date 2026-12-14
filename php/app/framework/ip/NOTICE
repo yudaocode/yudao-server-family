@@ -12,8 +12,14 @@
 本目录的第三方代码：
 
   - XdbSearcher.php：移植自 ip2region（https://github.com/lionsoul2014/ip2region）官方 PHP 绑定
-    binding/php/XdbSearcher.class.php（提交 d0c41b6），Copyright 2022 The Ip2Region Authors，
+    binding/php/XdbSearcher.class.php，Copyright 2022 The Ip2Region Authors（@Author Lion），
     按 Apache License 2.0 使用，许可证全文见 LICENSE.ip2region；改动说明写在该文件头部。
+    来源固定为公开提交 fd0a6e09f4b0d38de77c19226392c33b2a69077a（2022-07-20）：
+    https://github.com/lionsoul2014/ip2region/blob/fd0a6e09f4b0d38de77c19226392c33b2a69077a/binding/php/XdbSearcher.class.php
+    原文件 SHA-256 21f61d96aab99818c52376a506376f9114a92593af08c4937ecbc7d865c63699；同一提交的仓库根 LICENSE
+    与 LICENSE.ip2region 逐字节相同（SHA-256 4416735adc725546aea1d352879eac20932e76bc3050a4c81ec9fa6a3a3a125c）。
+    两项 SHA-256 均于 2026-12-15 从上述公开地址取回原文独立核对。原先记的短提交 d0c41b6 取自本机克隆，在公开仓库
+    无法解析（GitHub 提交接口 422），文件内容与上述提交相同。
 
 IPUtils.php 是本项目自己的代码：按 Java String#trim、ip2region 2.7.0 Java 绑定 Searcher#checkIP 与
 JDK 17 Integer#parseInt 的规则把字符串转成整数 IP，再调用 XdbSearcher#search(int)。

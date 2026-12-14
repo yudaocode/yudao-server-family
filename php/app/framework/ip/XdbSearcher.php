@@ -7,8 +7,9 @@
 // @Author Lion <chenxin619315@gmail.com>
 // @Date   2022/06/21
 //
-// 改写说明（Apache License 2.0 第 4 条）：移植自 ip2region 仓库 d0c41b6（v2.10.0-73）的
-// binding/php/XdbSearcher.class.php（SHA-256 21f61d96aab99818c52376a506376f9114a92593af08c4937ecbc7d865c63699）。
+// 改写说明（Apache License 2.0 第 4 条）：移植自 ip2region 公开提交 fd0a6e09f4b0d38de77c19226392c33b2a69077a 的
+// binding/php/XdbSearcher.class.php（SHA-256 21f61d96aab99818c52376a506376f9114a92593af08c4937ecbc7d865c63699，
+// https://github.com/lionsoul2014/ip2region/blob/fd0a6e09f4b0d38de77c19226392c33b2a69077a/binding/php/XdbSearcher.class.php）。
 // 保留按整数 IP 查询的向量索引定位与段索引二分查找；改动为：加命名空间与类型声明（同时去掉 PHP 8.4 弃用的 `${var}`
 // 字符串插值）；只保留 newWithFileOnly、newWithBuffer 两种构造；去掉字符串入口（PHP ip2long 的规则与 Java 绑定的
 // checkIP 不同，字符串在 IPUtils 里按 Java 规则转成整数）与 32 位平台分支；读取失败、找不到时抛 RuntimeException
