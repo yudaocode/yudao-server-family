@@ -166,8 +166,10 @@ public sealed partial class JavaLocalDateConverter : JsonConverter<DateOnly>
 
     /// <summary>
     /// JDK 17 <c>DateTimeFormatter.ISO_LOCAL_DATE_TIME</c>（STRICT）：<c>yyyy-MM-dd'T'HH:mm</c>，可接 <c>:ss</c>，秒之后可接小数点与 0～9 位
-    /// 小数（小数点后可以没有数字，第 10 位起整体失败）；时 0～23、分秒 0～59，日期须有效。.NET 的时间只到 100 纳秒，第 8、9 位小数截掉；
-    /// 年份只认 4 位的 0001～9999（Java 还接受 0000 与带符号的更宽年份，见 dotnet/AGENTS.md 第 13 节「代码生成」）。
+    /// 小数（小数点后可以没有数字，第 10 位起整体失败）；时 0～23、分秒 0～59，日期须有效；分隔的 <c>T</c> 不区分大小写（该格式
+    /// <c>parseCaseInsensitive</c>，查询参数的 <c>LocalDateTime</c> 照此接受小写 t；Jackson 的 LocalDate 只在第 11 位为大写 T 时才走到这里）。
+    /// .NET 的时间只到 100 纳秒，第 8、9 位小数截掉；年份只认 4 位的 0001～9999（Java 还接受 0000 与带符号的更宽年份，见 dotnet/AGENTS.md
+    /// 第 13 节「代码生成」）。
     /// </summary>
     internal static bool TryParseIsoLocalDateTime(string text, out DateTime value)
     {
@@ -190,7 +192,7 @@ public sealed partial class JavaLocalDateConverter : JsonConverter<DateOnly>
         return true;
     }
 
-    [GeneratedRegex(@"\A([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{0,9}))?)?\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{0,9}))?)?\z", RegexOptions.CultureInvariant)]
     private static partial Regex IsoLocalDateTime();
 
     /// <summary>纪元日（LocalDate.ofEpochDay）落在 .NET 日期范围内时换算。</summary>

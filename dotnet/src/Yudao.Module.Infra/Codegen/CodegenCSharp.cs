@@ -71,6 +71,9 @@ internal sealed class CodegenCsContext
     /// <summary>页面查询前要先取出的时间范围。</summary>
     public IEnumerable<CodegenCsColumn> RangeColumns => PageColumns.Where(column => column.QueryRange);
 
+    /// <summary>页面查询前要先换成 DateTime 的日期条件。</summary>
+    public IEnumerable<CodegenCsColumn> DateValueColumns => PageColumns.Where(column => column.QueryValueVar.Length > 0);
+
     public required string PermissionCreate { get; init; }
 
     public required string PermissionUpdate { get; init; }
@@ -363,8 +366,11 @@ internal sealed class CodegenCsColumn
     /// <summary>时间范围的两个局部变量名前缀。</summary>
     public string RangeVar { get; private set; } = "";
 
-    /// <summary>取范围两端时追加的表达式（LocalDate 为 <c>?.Date</c>）。</summary>
+    /// <summary>取范围两端时追加的表达式（LocalDate 为 <c>?.ToDateTime(TimeOnly.MinValue)</c>）。</summary>
     public string RangeElement { get; private set; } = "";
+
+    /// <summary>日期（LocalDate）非 BETWEEN 条件先换成 DateTime 的局部变量名，其它字段为空串。</summary>
+    public string QueryValueVar { get; private set; } = "";
 
     internal static string KindOf(string javaType) => javaType switch
     {
@@ -410,15 +416,16 @@ internal sealed class CodegenCsColumn
     }
 
     /// <summary>
-    /// 分页查询条件（Java mapper.vm 的 listCondition 宏与 LambdaQueryWrapperX）：集合字段按 JSON 数组包含（!= 为空或不包含）；时间字段
+    /// 分页查询条件（Java mapper.vm 的 listCondition 宏与 LambdaQueryWrapperX）：集合字段按 JSON 数组包含（!= 为空或不包含）；时间、日期字段
     /// BETWEEN 按范围；其它字段的 BETWEEN 按相等（同 Go）；LIKE 按字符串；查询值与 DO 属性类型一致且比较符适用时写成表达式，否则写成
-    /// MySQL 的原生 SQL 片段（列名加反引号，值走参数）。
+    /// 原生 SQL 片段（列名按运行时的库加引号：<c>db.QuoteName</c>，MySQL 反引号、PostgreSQL 双引号；值走参数）。
+    /// 日期（LocalDate）的非 BETWEEN 条件同 Java pageReqVO.vm 的不带注解 LocalDate，请求为 <c>DateOnly?</c>，先换成当日零点再按 DO 属性比较；
+    /// 日期时间（LocalDateTime）的非 BETWEEN 条件为不带注解的 <c>DateTime?</c>，按表达式比较。
     /// </summary>
     internal void InitQuery(int index)
     {
         var request = "request." + Property;
         var param = "p" + index.ToString(CultureInfo.InvariantCulture);
-        var column = "`" + Source.ColumnName.Replace("`", "``", StringComparison.Ordinal) + "`";
         var condition = Source.ListOperationCondition;
         if (IsCollection)
         {
@@ -430,18 +437,18 @@ internal sealed class CodegenCsColumn
             };
             QueryRaw = true;
             var present = Kind == "string" ? $"!string.IsNullOrEmpty({request})" : $"{request} is not null";
-            var contains = $"({column} = @{param}_0 OR {column} LIKE @{param}_1 OR {column} LIKE @{param}_2 OR {column} LIKE @{param}_3)";
-            var sql = condition == "!=" ? $"({column} IS NULL OR NOT {contains})" : contains;
-            QueryWhere = $"\n                .WhereIF({present}, {CodegenCsContext.CsQuote(sql)}, JsonArrayContains({CodegenCsContext.CsQuote("@" + param)}, {request}))";
+            var contains = $"({{c}} = @{param}_0 OR {{c}} LIKE @{param}_1 OR {{c}} LIKE @{param}_2 OR {{c}} LIKE @{param}_3)";
+            var sql = condition == "!=" ? $"({{c}} IS NULL OR NOT {contains})" : contains;
+            QueryWhere = $"\n                .WhereIF({present}, {RawSql(sql)}, JsonArrayContains({CodegenCsContext.CsQuote("@" + param)}, {request}))";
             return;
         }
         if (condition == "BETWEEN" && Kind is "time" or "date")
         {
-            // Java 的范围同为 yyyy-MM-dd HH:mm:ss；LocalDate[] 解析后只留日期，这里同样取 .Date
-            QueryType = "DateTime?[]?";
+            // Java 的范围同为 @DateTimeFormat(yyyy-MM-dd HH:mm:ss)；LocalDate[] 由绑定器按 LocalDate 转换，这里换成当日零点
+            QueryType = Kind == "date" ? "DateOnly?[]?" : "DateTime?[]?";
             QueryRange = true;
             RangeVar = CodegenNaming.LowerFirst(Property);
-            RangeElement = Kind == "date" ? "?.Date" : "";
+            RangeElement = Kind == "date" ? "?.ToDateTime(TimeOnly.MinValue)" : "";
             QueryWhere = $"\n                .WhereIF({RangeVar}Begin is not null, it => it.{Property} >= {RangeVar}Begin)"
                 + $"\n                .WhereIF({RangeVar}End is not null, it => it.{Property} <= {RangeVar}End)";
             return;
@@ -456,7 +463,7 @@ internal sealed class CodegenCsColumn
                 return;
             }
             QueryRaw = true;
-            QueryWhere = $"\n                .WhereIF(JavaText.HasText({request}), {CodegenCsContext.CsQuote($"{column} LIKE CONCAT('%', @{param}, '%')")}, new {{ {param} = {request} }})";
+            QueryWhere = $"\n                .WhereIF(JavaText.HasText({request}), {RawSql($"{{c}} LIKE CONCAT('%', @{param}, '%')")}, new {{ {param} = {request} }})";
             return;
         }
         var op = condition switch
@@ -470,10 +477,18 @@ internal sealed class CodegenCsColumn
             "long" => "long?",
             "int" => "int?",
             "bool" => "bool?",
+            "date" => "DateOnly?",
+            "time" => "DateTime?",
             _ => "string?",
         };
+        if (Kind == "date")
+        {
+            QueryValueVar = CodegenNaming.LowerFirst(Property) + "Value";
+            QueryWhere = $"\n                .WhereIF({QueryValueVar} is not null, it => it.{Property} {op} {QueryValueVar})";
+            return;
+        }
         var presentCheck = QueryType == "string?" ? $"!string.IsNullOrEmpty({request})" : $"{request} is not null";
-        var typed = Kind is "long" or "int" || (Kind is "string" or "bool" && op is "==" or "!=");
+        var typed = Kind is "long" or "int" or "time" || (Kind is "string" or "bool" && op is "==" or "!=");
         if (typed)
         {
             QueryWhere = $"\n                .WhereIF({presentCheck}, it => it.{Property} {op} {request})";
@@ -486,6 +501,29 @@ internal sealed class CodegenCsColumn
             "!=" => "<>",
             _ => op,
         };
-        QueryWhere = $"\n                .WhereIF({presentCheck}, {CodegenCsContext.CsQuote($"{column} {sqlOp} @{param}")}, new {{ {param} = {request} }})";
+        QueryWhere = $"\n                .WhereIF({presentCheck}, {RawSql($"{{c}} {sqlOp} @{param}")}, new {{ {param} = {request} }})";
+    }
+
+    /// <summary>
+    /// 原生 SQL 片段的 C# 表达式：<paramref name="template"/> 里的 <c>{c}</c> 换成运行时按库加引号的列名 <c>db.QuoteName("列名")</c>，
+    /// 其余部分为字符串字面量，用 + 连接。
+    /// </summary>
+    private string RawSql(string template)
+    {
+        var column = "db.QuoteName(" + CodegenCsContext.CsQuote(Source.ColumnName) + ")";
+        var parts = template.Split("{c}");
+        var pieces = new List<string>();
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (parts[i].Length > 0)
+            {
+                pieces.Add(CodegenCsContext.CsQuote(parts[i]));
+            }
+            if (i < parts.Length - 1)
+            {
+                pieces.Add(column);
+            }
+        }
+        return string.Join(" + ", pieces);
     }
 }

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.ModelBinding.Metadata;
 using Microsoft.AspNetCore.Mvc.ModelBinding.Validation;
 using Yudao.Framework.Common;
+using Yudao.Framework.Web.Json;
 
 namespace Yudao.Framework.Web;
 
@@ -29,7 +30,8 @@ public sealed class FromQueryObjectAttribute : ModelBinderAttribute
 
 /// <summary>
 /// <see cref="FromQueryObjectAttribute"/> 的绑定器。支持的属性类型：string（多个值用 <c>,</c> 连接）、int?、long?、bool?、
-/// <c>DateTime?[]</c>（<c>LocalDateTime[]</c> + <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c>）。
+/// <c>DateTime?[]</c>、<c>DateOnly?[]</c>（<c>LocalDateTime[]</c>、<c>LocalDate[]</c> + <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c>），
+/// 以及不带注解的 <c>DateOnly?</c>、<c>DateTime?</c>（<c>LocalDate</c>、<c>LocalDateTime</c>，代码生成的非 BETWEEN 条件）。
 /// 没有出现的参数保持属性初值（PageParam 的 1 / 10）。
 /// </summary>
 internal sealed class QueryObjectBinder : IModelBinder
@@ -74,9 +76,9 @@ internal sealed class QueryObjectBinder : IModelBinder
     private static async Task<(bool Present, object? Value)> ConvertAsync(ModelBindingContext context, Type type, string name)
     {
         var http = context.HttpContext;
-        if (type == typeof(DateTime?[]))
+        if (type == typeof(DateTime?[]) || type == typeof(DateOnly?[]))
         {
-            return await TimeRangeAsync(http, name).ConfigureAwait(false);
+            return await RangeAsync(http, name, type == typeof(DateOnly?[])).ConfigureAwait(false);
         }
         var values = await ServletParameters.GetAllAsync(http, name).ConfigureAwait(false);
         if (values.Count == 0)
@@ -86,6 +88,14 @@ internal sealed class QueryObjectBinder : IModelBinder
         if (type == typeof(string))
         {
             return (true, string.Join(",", values));
+        }
+        if (type == typeof(DateOnly?))
+        {
+            return (true, ConvertScalar(name, values, LocalDate));
+        }
+        if (type == typeof(DateTime?))
+        {
+            return (true, ConvertScalar(name, values, LocalDateTime));
         }
         if (type == typeof(int?) || type == typeof(long?))
         {
@@ -113,13 +123,51 @@ internal sealed class QueryObjectBinder : IModelBinder
     /// <summary>Spring DataBinder 默认的 autoGrowCollectionLimit：下标达到它时 BeanWrapper 报 InvalidPropertyException。</summary>
     private const int AutoGrowCollectionLimit = 256;
 
+    internal delegate bool TryParse<T>(string text, out T value);
+
     /// <summary>
-    /// 时间范围（<c>LocalDateTime[]</c> + <c>@DateTimeFormat</c>），照 Spring 6.2 WebDataBinder 的实测行为：参数名按 TreeMap 顺序处理，
-    /// 先整体设置 <c>name</c>（不存在时用 <c>name[]</c>），再逐个设置 <c>name[i]</c>（数组按下标自动扩容）。数组的每一项都要转换成功，
-    /// 任一项失败即绑定错误（400）；下标为负、不是数字或不小于 256 时是 BeanWrapper 的非绑定异常（系统异常）。
+    /// 一种 java.time 类型的转换：<see cref="JavaType"/> 用于错误文案；<see cref="Annotated"/> 是带
+    /// <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c> 的转换（Spring TemporalAccessorParser：先按格式，失败回退 ISO 的默认解析）；
+    /// <see cref="Iso"/> 是不带注解的转换（默认的 FormatStyle.SHORT 本地化格式随区域变化，不对照，只认 ISO 回退）。都不 trim。
+    /// </summary>
+    internal sealed record TemporalKind<T>(string JavaType, TryParse<T> Annotated, TryParse<T> Iso)
+        where T : struct;
+
+    /// <summary>LocalDateTime：ISO 为 <c>LocalDateTime.parse</c>（ISO_LOCAL_DATE_TIME，T 不区分大小写，小数 0～9 位）。</summary>
+    internal static readonly TemporalKind<DateTime> LocalDateTime = new("java.time.LocalDateTime", TryParseDateTime, JavaLocalDateConverter.TryParseIsoLocalDateTime);
+
+    /// <summary>LocalDate：带注解按格式解析后取日期；ISO 为 <c>LocalDate.parse</c>（ISO_LOCAL_DATE，只有 yyyy-MM-dd）。</summary>
+    internal static readonly TemporalKind<DateOnly> LocalDate = new("java.time.LocalDate", TryParseAnnotatedDate, TryParseIsoDate);
+
+    /// <summary>
+    /// 不带注解的 <c>LocalDate</c>、<c>LocalDateTime</c> 标量（照 Spring 6.2 WebDataBinder 的实测，nodejs
+    /// <c>date-query-java-probe.tsv</c>、<c>datetime-query-java-probe.tsv</c>）：多个值时只转换第一个（ArrayToObjectConverter），
+    /// 空白为 null，其余按 ISO 转换、不 trim；失败时文案的来源类型多值为 <c>java.lang.String[]</c>，报出的是第一个值。
+    /// </summary>
+    internal static T? ConvertScalar<T>(string name, IReadOnlyList<string> values, TemporalKind<T> kind)
+        where T : struct
+    {
+        var text = values[0];
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+        if (kind.Iso(text, out var value))
+        {
+            return value;
+        }
+        throw ServiceException.InvalidParam(
+            $"Failed to convert property value of type '{(values.Count > 1 ? "java.lang.String[]" : "java.lang.String")}' to required type '{kind.JavaType}' for property '{name}'; "
+            + $"Failed to convert from type [java.lang.String] to type [{kind.JavaType}] for value [{text}]");
+    }
+
+    /// <summary>
+    /// 时间范围（<c>LocalDateTime[]</c>、<c>LocalDate[]</c> + <c>@DateTimeFormat</c>），照 Spring 6.2 WebDataBinder 的实测行为：参数名按
+    /// TreeMap 顺序处理，先整体设置 <c>name</c>（不存在时用 <c>name[]</c>），再逐个设置 <c>name[i]</c>（数组按下标自动扩容）。数组的每一项都要
+    /// 转换成功，任一项失败即绑定错误（400）；下标为负、不是数字或不小于 256 时是 BeanWrapper 的非绑定异常（系统异常）。
     /// 过滤只用前两项（Mapper 的 betweenIfPresent 取 values[0]、values[1]），这里返回长度为 2 的数组，缺的为 null。
     /// </summary>
-    private static async Task<(bool Present, object? Value)> TimeRangeAsync(Microsoft.AspNetCore.Http.HttpContext http, string name)
+    private static async Task<(bool Present, object? Value)> RangeAsync(Microsoft.AspNetCore.Http.HttpContext http, string name, bool date)
     {
         var plain = await ServletParameters.GetAllAsync(http, name).ConfigureAwait(false);
         var prefix = name + "[";
@@ -131,22 +179,30 @@ internal sealed class QueryObjectBinder : IModelBinder
                 indexed.Add(new(key, await ServletParameters.GetAsync(http, key).ConfigureAwait(false)));
             }
         }
-        var range = BindTimeRange(name, plain, indexed);
+        object? range = date ? BindDateRange(name, plain, indexed) : BindTimeRange(name, plain, indexed);
         return range is null ? (false, null) : (true, range);
     }
 
     /// <summary>
-    /// <see cref="TimeRangeAsync"/> 的转换部分：<paramref name="plain"/> 是 <c>name</c>（或回退的 <c>name[]</c>）的全部值，
+    /// <see cref="RangeAsync"/> 的转换部分（<c>LocalDateTime[]</c>）：<paramref name="plain"/> 是 <c>name</c>（或回退的 <c>name[]</c>）的全部值，
     /// <paramref name="indexed"/> 是以 <c>name[</c> 开头的参数及其第一个值。都没有时返回 null。
     /// </summary>
-    internal static DateTime?[]? BindTimeRange(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed)
+    internal static DateTime?[]? BindTimeRange(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed) =>
+        BindRange(name, plain, indexed, LocalDateTime);
+
+    /// <summary>同 <see cref="BindTimeRange"/>，元素为 <c>LocalDate</c>：纯日期、带空格的时分秒可以，含 T 的日期时间报错。</summary>
+    internal static DateOnly?[]? BindDateRange(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed) =>
+        BindRange(name, plain, indexed, LocalDate);
+
+    private static T?[]? BindRange<T>(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed, TemporalKind<T> kind)
+        where T : struct
     {
-        var elements = new List<DateTime?>();
+        var elements = new List<T?>();
         var present = false;
         if (plain.Count > 0)
         {
             present = true;
-            elements.AddRange(ConvertWholeArray(name, plain));
+            elements.AddRange(ConvertWholeArray(name, plain, kind));
         }
         var prefix = name + "[";
         var indexedNames = indexed
@@ -155,14 +211,14 @@ internal sealed class QueryObjectBinder : IModelBinder
         foreach (var (key, text) in indexedNames)
         {
             var index = ParseIndex(key, prefix.Length);
-            DateTime? value = null;
+            T? value = null;
             if (!string.IsNullOrWhiteSpace(text))
             {
-                if (!TryParseDateTime(text, out var parsed))
+                if (!kind.Annotated(text, out var parsed))
                 {
                     throw ServiceException.InvalidParam(
-                        $"Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property '{key}'; "
-                        + $"Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [{text}]");
+                        $"Failed to convert property value of type 'java.lang.String' to required type '{kind.JavaType}' for property '{key}'; "
+                        + $"Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat {kind.JavaType}] for value [{text}]");
                 }
                 value = parsed;
             }
@@ -181,11 +237,12 @@ internal sealed class QueryObjectBinder : IModelBinder
     /// 空白项为 null。带注解的转换失败后，Spring 的 TypeConverterDelegate 会改用不带注解的逐项转换（单个 String 整体作一项），
     /// 报出的是这次回退中第一个失败的值，目标类型也不带注解。
     /// </summary>
-    private static List<DateTime?> ConvertWholeArray(string name, IReadOnlyList<string> values)
+    private static List<T?> ConvertWholeArray<T>(string name, IReadOnlyList<string> values, TemporalKind<T> kind)
+        where T : struct
     {
         var single = values.Count == 1;
         var items = single ? values[0].Split(',').Select(item => item.Trim()).ToList() : values.ToList();
-        var result = new List<DateTime?>(items.Count);
+        var result = new List<T?>(items.Count);
         foreach (var item in items)
         {
             if (string.IsNullOrWhiteSpace(item))
@@ -193,13 +250,13 @@ internal sealed class QueryObjectBinder : IModelBinder
                 result.Add(null);
                 continue;
             }
-            if (!TryParseDateTime(item, out var parsed))
+            if (!kind.Annotated(item, out var parsed))
             {
                 var fallback = single ? values : items;
-                var failed = fallback.FirstOrDefault(text => !string.IsNullOrWhiteSpace(text) && !TryParseIsoDateTime(text)) ?? item;
+                var failed = fallback.FirstOrDefault(text => !string.IsNullOrWhiteSpace(text) && !kind.Iso(text, out _)) ?? item;
                 throw ServiceException.InvalidParam(
-                    $"Failed to convert property value of type '{(single ? "java.lang.String" : "java.lang.String[]")}' to required type 'java.time.LocalDateTime[]' for property '{name}'; "
-                    + $"Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [{failed}]");
+                    $"Failed to convert property value of type '{(single ? "java.lang.String" : "java.lang.String[]")}' to required type '{kind.JavaType}[]' for property '{name}'; "
+                    + $"Failed to convert from type [java.lang.String] to type [{kind.JavaType}] for value [{failed}]");
             }
             result.Add(parsed);
         }
@@ -227,16 +284,25 @@ internal sealed class QueryObjectBinder : IModelBinder
         return index;
     }
 
-    private static readonly string[] DateTimeFormats = ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", "yyyy-MM-dd'T'HH:mm"];
+    private const string AnnotatedPattern = "yyyy-MM-dd HH:mm:ss";
 
-    /// <summary>ISO LocalDateTime.parse 的常用写法（TemporalAccessorParser 在格式不对时的回退）。</summary>
-    private static readonly string[] IsoDateTimeFormats = ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", "yyyy-MM-dd'T'HH:mm"];
-
-    /// <summary>带 <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c> 的转换：先按格式，失败回退 ISO。不 trim。</summary>
+    /// <summary>带 <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c> 的 LocalDateTime：先按格式，失败回退 ISO。不 trim。</summary>
     internal static bool TryParseDateTime(string text, out DateTime value) =>
-        DateTime.TryParseExact(text, DateTimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
+        DateTime.TryParseExact(text, AnnotatedPattern, CultureInfo.InvariantCulture, DateTimeStyles.None, out value)
+        || JavaLocalDateConverter.TryParseIsoLocalDateTime(text, out value);
 
-    /// <summary>不带注解的转换（默认 FormatStyle.SHORT 不对照，只认 ISO）。</summary>
-    private static bool TryParseIsoDateTime(string text) =>
-        DateTime.TryParseExact(text, IsoDateTimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+    /// <summary>带同一注解的 LocalDate：按格式解析后取日期（LocalDate.from），失败回退 ISO 日期。</summary>
+    private static bool TryParseAnnotatedDate(string text, out DateOnly value)
+    {
+        if (DateTime.TryParseExact(text, AnnotatedPattern, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+        {
+            value = DateOnly.FromDateTime(time);
+            return true;
+        }
+        return TryParseIsoDate(text, out value);
+    }
+
+    /// <summary>ISO_LOCAL_DATE 的 4 位年份写法（Java 另接受 0000 与带符号的更宽年份，超出 .NET 范围）。</summary>
+    private static bool TryParseIsoDate(string text, out DateOnly value) =>
+        DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
 }

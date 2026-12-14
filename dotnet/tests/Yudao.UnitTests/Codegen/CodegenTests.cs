@@ -100,13 +100,22 @@ public class CodegenTests
         Assert.True(compared >= 200, $"只对照了 {compared} 个文件");
         if (!string.IsNullOrEmpty(dump))
         {
-            // Java 基准夹具没有 LocalDate 字段，另把 one 的 birthday 改成原生 DATE 一并交给 codegen-check 编译
+            // Java 基准夹具没有 LocalDate 字段，另把 one 的 birthday 改成原生 DATE 一并交给 codegen-check 编译：一份 BETWEEN，
+            // 一份 birthday 相等、createTime 不小于（日期与日期时间的非 BETWEEN 条件）
             var (table, columns) = LocalDateVariant(fixtures);
-            foreach (var file in CodegenEngine.Execute("MYSQL", table, columns))
+            var (scalarTable, scalarColumns) = LocalDateVariant(fixtures);
+            scalarColumns.Single(column => column.JavaField == "birthday").ListOperationCondition = "=";
+            var createTime = scalarColumns.Single(column => column.JavaField == "createTime");
+            createTime.ListOperation = true;
+            createTime.ListOperationCondition = ">=";
+            foreach (var (offset, files) in new[] { (0, CodegenEngine.Execute("MYSQL", table, columns)), (1, CodegenEngine.Execute("MYSQL", scalarTable, scalarColumns)) })
             {
-                var target = Path.Combine(dump, $"c{fixtures.Count:00}", file.Path);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                System.IO.File.WriteAllText(target, file.Code, new UTF8Encoding(false));
+                foreach (var file in files)
+                {
+                    var target = Path.Combine(dump, $"c{fixtures.Count + offset:00}", file.Path);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    System.IO.File.WriteAllText(target, file.Code, new UTF8Encoding(false));
+                }
             }
         }
     }
@@ -125,27 +134,73 @@ public class CodegenTests
 
     /// <summary>
     /// LocalDate 字段：DO 仍按 DateTime 读写库；保存请求与响应为 DateOnly，响应经 JsonWire 输出 Java LocalDateSerializer 的
-    /// [年,月,日]；BETWEEN 范围取日期部分。LocalDateTime 字段（createTime）不变。
+    /// [年,月,日]；BETWEEN 范围的请求为 <c>DateOnly?[]?</c>（Java <c>LocalDate[]</c>），两端换成当日零点。LocalDateTime 字段（createTime）不变。
     /// </summary>
     [Fact]
     public void LocalDateColumn()
     {
         var (fixtures, _) = Load();
         var (table, columns) = LocalDateVariant(fixtures);
+        Assert.Equal("BETWEEN", columns.Single(column => column.JavaField == "birthday").ListOperationCondition);
         var files = CodegenEngine.Execute("MYSQL", table, columns).ToDictionary(file => Path.GetFileName(file.Path), file => file.Code);
         var model = files["Demo01ContactDO.cs"];
         var dtos = files["Demo01ContactDtos.cs"];
         var service = files["Demo01ContactService.cs"];
         Assert.Contains("public DateTime? Birthday { get; set; }", model, StringComparison.Ordinal);
         Assert.Contains("public DateOnly? Birthday { get; set; }", dtos, StringComparison.Ordinal);
-        Assert.Contains("public DateTime?[]? Birthday { get; set; }", dtos, StringComparison.Ordinal);
+        Assert.Contains("public DateOnly?[]? Birthday { get; set; }", dtos, StringComparison.Ordinal);
         Assert.Contains("public DateOnly? Birthday { get; init; }", dtos, StringComparison.Ordinal);
         Assert.Contains("Birthday = row.Birthday.HasValue ? DateOnly.FromDateTime(row.Birthday.Value) : null,", dtos, StringComparison.Ordinal);
         Assert.Contains("public DateTime CreateTime { get; init; }", dtos, StringComparison.Ordinal);
         Assert.Contains("Birthday = request.Birthday?.ToDateTime(TimeOnly.MinValue),", service, StringComparison.Ordinal);
         Assert.Contains("var date", service, StringComparison.Ordinal);
-        Assert.Contains("birthdayRange[0]?.Date : null;", service, StringComparison.Ordinal);
+        Assert.Contains("birthdayRange[0]?.ToDateTime(TimeOnly.MinValue) : null;", service, StringComparison.Ordinal);
         Assert.Contains("createTimeRange[0] : null;", service, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// LocalDate、LocalDateTime 的非 BETWEEN 条件（Java pageReqVO.vm 的不带注解字段）：日期请求为 <c>DateOnly?</c>、换成当日零点后按表达式比较，
+    /// 日期时间请求为 <c>DateTime?</c>、按表达式比较；都不再写成 MySQL 原生 SQL（修订前为 string 与反引号列名，PostgreSQL 报 42601）。
+    /// </summary>
+    [Theory]
+    [InlineData("=", "==")]
+    [InlineData("!=", "!=")]
+    [InlineData(">=", ">=")]
+    [InlineData("<", "<")]
+    public void LocalDateAndTimeScalarConditions(string condition, string op)
+    {
+        var (fixtures, _) = Load();
+        var (table, columns) = LocalDateVariant(fixtures);
+        columns.Single(column => column.JavaField == "birthday").ListOperationCondition = condition;
+        var createTime = columns.Single(column => column.JavaField == "createTime");
+        createTime.ListOperation = true;
+        createTime.ListOperationCondition = condition;
+        var files = CodegenEngine.Execute("MYSQL", table, columns).ToDictionary(file => Path.GetFileName(file.Path), file => file.Code);
+        var dtos = files["Demo01ContactDtos.cs"];
+        var service = files["Demo01ContactService.cs"];
+        Assert.DoesNotContain("[]? Birthday", dtos, StringComparison.Ordinal);
+        Assert.Contains("public DateTime? CreateTime { get; set; }", dtos, StringComparison.Ordinal);
+        Assert.Contains("        var birthdayValue = request.Birthday?.ToDateTime(TimeOnly.MinValue);\n", service, StringComparison.Ordinal);
+        Assert.Contains($".WhereIF(birthdayValue is not null, it => it.Birthday {op} birthdayValue)", service, StringComparison.Ordinal);
+        Assert.Contains($".WhereIF(request.CreateTime is not null, it => it.CreateTime {op} request.CreateTime)", service, StringComparison.Ordinal);
+        Assert.DoesNotContain("birthdayRange", service, StringComparison.Ordinal);
+    }
+
+    /// <summary>原生 SQL 片段的列名按运行时的库加引号（<c>db.QuoteName</c>），生成的 C# 里不出现 MySQL 反引号。</summary>
+    [Fact]
+    public void RawConditionsQuoteByRuntimeDialect()
+    {
+        var (fixtures, golden) = Load();
+        var raw = 0;
+        foreach (var c in fixtures.Where(c => !golden[c.Name].Error))
+        {
+            foreach (var file in CodegenEngine.Execute(DbTypeOf(c), c.Table, c.Columns).Where(file => file.Path.EndsWith("Service.cs", StringComparison.Ordinal)))
+            {
+                Assert.DoesNotContain("`", file.Code, StringComparison.Ordinal);
+                raw += file.Code.Contains("db.QuoteName(", StringComparison.Ordinal) ? 1 : 0;
+            }
+        }
+        Assert.True(raw > 0, "夹具里没有原生 SQL 条件");
     }
 
     /// <summary>后端文件在前、按 C# 五个文件 + SQL + Vue 的顺序；路径按模块与业务名放在本仓库 dotnet/src 下。</summary>

@@ -103,6 +103,9 @@ internal sealed class <%Cs.Class%>Service(DbFactory dbFactory, AppClock clock) :
         var <%c.RangeVar%>Begin = <%c.RangeVar%>Range.Length > 0 ? <%c.RangeVar%>Range[0]<%c.RangeElement%> : null;
         var <%c.RangeVar%>End = <%c.RangeVar%>Range.Length > 1 ? <%c.RangeVar%>Range[1]<%c.RangeElement%> : null;
 <%end%>
+<%for c in Cs.DateValueColumns%>
+        var <%c.QueryValueVar%> = request.<%c.Property%>?.ToDateTime(TimeOnly.MinValue);
+<%end%>
         var page = await PageQueries.SelectPageAsync(
             () => db.TenantQueryable<<%Cs.Class%>DO>(tenant)<%for c in Cs.PageColumns%><%c.QueryWhere%><%end%>,
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc)).ConfigureAwait(false);

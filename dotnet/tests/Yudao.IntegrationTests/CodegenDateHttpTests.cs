@@ -1,0 +1,168 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+using Yudao.Module.Infra.Itdate;
+
+namespace Yudao.IntegrationTests;
+
+/// <summary>
+/// 代码生成的原生 DATE、DATETIME 查询条件在两种库上的真实链路：经 HTTP 导入专用表 <c>it_codegen_date</c>、改字段条件、预览，预览出的 C# 与
+/// 入库的 <c>CodegenDate/</c> 逐字节一致（两种库导入得到同一份代码），再把这份生成的控制器挂进进程内服务，按 Java pageReqVO.vm 的类型发真实请求。
+/// birthday 为相等（不带注解的 LocalDate），visit_date 为 BETWEEN（<c>@DateTimeFormat</c> 的 LocalDate[]），visit_time 为不小于（不带注解的
+/// LocalDateTime）。修订前 birthday 的条件写成反引号列名的原生 SQL，PostgreSQL 报 42601（业务 500）；visit_date 按 LocalDateTime 绑定，
+/// 纯日期报 400、含 T 的日期时间却通过。
+/// </summary>
+public sealed class CodegenDateHttpTests(ServerFixture fixture)
+{
+    private const string Table = "it_codegen_date";
+
+    private static readonly string[] CsFiles = ["ItDateDO.cs", "ItDateDtos.cs", "ItDateService.cs", "ItDateController.cs", "ItDateErrorCodes.cs"];
+
+    private Task<JsonElement> CallAsync(HttpMethod method, string url, string token, object? json = null) =>
+        AdminSeed.CallAsync(fixture, method, url, token, json);
+
+    private async Task CreateTableAsync()
+    {
+        var db = fixture.Db.Create();
+        await db.Ado.ExecuteCommandAsync($"DROP TABLE IF EXISTS {Table}");
+        if (fixture.IsPostgres)
+        {
+            await db.Ado.ExecuteCommandAsync($"DROP SEQUENCE IF EXISTS {Table}_seq");
+            await db.Ado.ExecuteCommandAsync(
+                $"CREATE TABLE {Table} (id int8 NOT NULL, name varchar(64) NOT NULL, birthday date NULL, visit_date date NULL, visit_time timestamp NULL, "
+                + "creator varchar(64) NULL DEFAULT '', create_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP, updater varchar(64) NULL DEFAULT '', "
+                + "update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP, deleted int2 NOT NULL DEFAULT 0, tenant_id int8 NOT NULL DEFAULT 0, PRIMARY KEY (id)); "
+                + $"COMMENT ON TABLE {Table} IS '日期查询演示'; COMMENT ON COLUMN {Table}.id IS '编号'; COMMENT ON COLUMN {Table}.name IS '名字'; "
+                + $"COMMENT ON COLUMN {Table}.birthday IS '出生日期'; COMMENT ON COLUMN {Table}.visit_date IS '到访日期'; "
+                + $"COMMENT ON COLUMN {Table}.visit_time IS '到访时间'; COMMENT ON COLUMN {Table}.creator IS '创建者'; "
+                + $"COMMENT ON COLUMN {Table}.create_time IS '创建时间'; COMMENT ON COLUMN {Table}.updater IS '更新者'; "
+                + $"COMMENT ON COLUMN {Table}.update_time IS '更新时间'; COMMENT ON COLUMN {Table}.deleted IS '是否删除'; "
+                + $"COMMENT ON COLUMN {Table}.tenant_id IS '租户编号'; CREATE SEQUENCE {Table}_seq START 1");
+            return;
+        }
+        await db.Ado.ExecuteCommandAsync(
+            $"CREATE TABLE {Table} (id bigint NOT NULL AUTO_INCREMENT COMMENT '编号', name varchar(64) NOT NULL COMMENT '名字', "
+            + "birthday date NULL COMMENT '出生日期', visit_date date NULL COMMENT '到访日期', visit_time datetime NULL COMMENT '到访时间', "
+            + "creator varchar(64) NULL DEFAULT '' COMMENT '创建者', create_time datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间', "
+            + "updater varchar(64) NULL DEFAULT '' COMMENT '更新者', "
+            + "update_time datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间', "
+            + "deleted bit(1) NOT NULL DEFAULT b'0' COMMENT '是否删除', tenant_id bigint NOT NULL DEFAULT 0 COMMENT '租户编号', "
+            + "PRIMARY KEY (id)) COMMENT = '日期查询演示'");
+    }
+
+    /// <summary>导入、按本用例改表与字段的条件、预览，返回 C# 文件名到内容。</summary>
+    private async Task<Dictionary<string, string>> ImportAndPreviewAsync(string token)
+    {
+        await CreateTableAsync();
+        var tableId = Http.AssertSuccess(await CallAsync(HttpMethod.Post, "/infra/codegen/create-list", token,
+            new { dataSourceConfigId = 0, tableNames = new[] { Table } }))[0].GetInt64();
+        var detail = JsonNode.Parse(Http.AssertSuccess(await CallAsync(HttpMethod.Get, $"/infra/codegen/detail?tableId={tableId}", token)).GetRawText())!;
+        var table = detail["table"]!.AsObject();
+        table["moduleName"] = "infra";
+        table["businessName"] = "itdate";
+        table["className"] = "ItDate";
+        table["classComment"] = "日期查询演示";
+        table["parentMenuId"] = 1;
+        var conditions = new Dictionary<string, (bool List, string Condition)>
+        {
+            ["name"] = (true, "LIKE"),
+            ["birthday"] = (true, "="),
+            ["visit_date"] = (true, "BETWEEN"),
+            ["visit_time"] = (true, ">="),
+            ["create_time"] = (false, "BETWEEN"),
+        };
+        foreach (var column in detail["columns"]!.AsArray().Select(node => node!.AsObject()))
+        {
+            if (conditions.TryGetValue(column["columnName"]!.GetValue<string>(), out var setting))
+            {
+                column["listOperation"] = setting.List;
+                column["listOperationCondition"] = setting.Condition;
+            }
+        }
+        Http.AssertSuccess(await CallAsync(HttpMethod.Put, "/infra/codegen/update", token,
+            new StringContent(detail.ToJsonString(), Encoding.UTF8, "application/json")));
+        var files = Http.AssertSuccess(await CallAsync(HttpMethod.Get, $"/infra/codegen/preview?tableId={tableId}", token));
+        return files.EnumerateArray()
+            .Where(file => file.GetProperty("filePath").GetString()!.EndsWith(".cs", StringComparison.Ordinal))
+            .ToDictionary(file => Path.GetFileName(file.GetProperty("filePath").GetString()!), file => file.GetProperty("code").GetString()!);
+    }
+
+    /// <summary>
+    /// 预览出的 C# 与入库的生成文件一致；不一致时把本轮预览写到运行目录的 codegen-date/（YUDAO_IT_RUN_DIR），核对后覆盖 CodegenDate/。
+    /// </summary>
+    private static void AssertCheckedIn(Dictionary<string, string> preview)
+    {
+        Assert.Equal(CsFiles.Order(StringComparer.Ordinal), preview.Keys.Order(StringComparer.Ordinal));
+        var dir = Path.Combine(AppContext.BaseDirectory, "CodegenDate");
+        var diff = CsFiles.Where(name => !System.IO.File.Exists(Path.Combine(dir, name)) || System.IO.File.ReadAllText(Path.Combine(dir, name)) != preview[name]).ToList();
+        if (diff.Count > 0 && Environment.GetEnvironmentVariable("YUDAO_IT_RUN_DIR") is { Length: > 0 } run)
+        {
+            var target = Path.Combine(run, "codegen-date");
+            Directory.CreateDirectory(target);
+            foreach (var (name, code) in preview)
+            {
+                System.IO.File.WriteAllText(Path.Combine(target, name), code, new UTF8Encoding(false));
+            }
+        }
+        Assert.Empty(diff);
+    }
+
+    private static string LocalDateMismatch(string type, string value) =>
+        $"Failed to convert property value of type 'java.lang.String' to required type '{type}' for property '{(type.EndsWith("[]", StringComparison.Ordinal) ? "visitDate" : "birthday")}'; "
+        + $"Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [{value}]";
+
+    [Fact]
+    public async Task GeneratedDateQueriesOnRealController()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        AssertCheckedIn(await ImportAndPreviewAsync(token));
+
+        // 入库的生成代码挂进进程内服务（环境变量沿用 ServerFixture 设好的专用库与 Redis）
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddItDate();
+            services.AddControllers().AddApplicationPart(typeof(ItDateController).Assembly);
+        }));
+        using var client = factory.CreateClient();
+        Task<JsonElement> CallGeneratedAsync(HttpMethod method, string url, object? json = null) =>
+            Http.SendAsync(client, method, "/admin-api/infra/it-date" + url, json, 1, token);
+        Task<JsonElement> PageAsync(string query) => CallGeneratedAsync(HttpMethod.Get, "/page?pageNo=1&pageSize=10&" + query);
+        static string Q(string name, string value) => name + "=" + Uri.EscapeDataString(value);
+        async Task<long[]> IdsAsync(string query) =>
+            [.. Http.AssertSuccess(await PageAsync(query)).GetProperty("list").EnumerateArray().Select(row => AdminSeed.AssertJavaLong(row.GetProperty("id")))];
+
+        var first = AdminSeed.AssertJavaLong(Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Post, "/create",
+            new { name = "日期一", birthday = "2000-01-02", visitDate = "2000-01-02", visitTime = "2000-01-02 10:00:00" })));
+        var second = AdminSeed.AssertJavaLong(Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Post, "/create",
+            new { name = "日期二", birthday = "2000-01-03", visitDate = "2000-01-03", visitTime = "2000-01-03 10:00:00" })));
+        var got = Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Get, $"/get?id={first}"));
+        Assert.Equal("[2000,1,2]|[2000,1,2]", got.GetProperty("birthday").GetRawText() + "|" + got.GetProperty("visitDate").GetRawText());
+
+        // 相等（不带注解的 LocalDate）：修订前 PostgreSQL 上为反引号原生 SQL，业务 500（42601）
+        Assert.Equal([first], await IdsAsync(Q("birthday", "2000-01-02")));
+        Assert.Equal([second], await IdsAsync(Q("birthday", "2000-01-03")));
+        Assert.Empty(await IdsAsync(Q("birthday", "2000-01-04")));
+        AdminSeed.AssertInvalid(await PageAsync(Q("birthday", "2000-01-02T00:00:00")), LocalDateMismatch("java.time.LocalDate", "2000-01-02T00:00:00"));
+
+        // BETWEEN（@DateTimeFormat 的 LocalDate[]）三种写法：纯日期可以；含 T 的日期时间报绑定错误；带空格的时分秒可以
+        Assert.Equal([second], await IdsAsync(Q("visitDate", "2000-01-03,2000-01-03")));
+        Assert.Equal([second, first], await IdsAsync(Q("visitDate", "2000-01-02")));
+        AdminSeed.AssertInvalid(await PageAsync(Q("visitDate", "2000-01-02T00:00:00,2000-01-02T23:59:59")),
+            LocalDateMismatch("java.time.LocalDate[]", "2000-01-02T00:00:00,2000-01-02T23:59:59"));
+        Assert.Equal([first], await IdsAsync(Q("visitDate", "2000-01-02 00:00:00,2000-01-02 23:59:59")));
+        Assert.Equal([first], await IdsAsync($"{Q("visitDate[0]", "2000-01-02")}&{Q("visitDate[1]", "2000-01-02 12:00:00")}"));
+
+        // 不小于（不带注解的 LocalDateTime）：ISO 写法可以，带空格的写法报绑定错误
+        Assert.Equal([second], await IdsAsync(Q("visitTime", "2000-01-03T00:00:00")));
+        Assert.Equal([second, first], await IdsAsync(Q("visitTime", "2000-01-02t10:00")));
+        AdminSeed.AssertInvalid(await PageAsync(Q("visitTime", "2000-01-03 00:00:00")),
+            "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'visitTime'; "
+            + "Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [2000-01-03 00:00:00]");
+        Assert.Equal([first], await IdsAsync($"{Q("birthday", "2000-01-02")}&{Q("visitDate", "2000-01-01,2000-01-02")}&{Q("visitTime", "2000-01-02T10:00:00")}"));
+        AdminSeed.Evidence($"codegen-date {(fixture.IsPostgres ? "postgresql" : "mysql")}: ids {first},{second}; EQ/BETWEEN/>= 查询与绑定错误按 Java 断言通过");
+    }
+}

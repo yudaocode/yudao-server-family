@@ -30,6 +30,8 @@
     <None Include="Sms\testdata\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- Hutool Validator.isEmail 与 Jsoup 1.24.1 的 Java 实跑样本（与 Go internal/system/mail/testdata 同一份） -->
     <None Include="Mail\testdata\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 查询参数 LocalDate、LocalDate[]、LocalDateTime 的 Spring 6.2 实跑结果（与 nodejs src/framework/web/testdata 同一份） -->
+    <None Include="Web\testdata\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

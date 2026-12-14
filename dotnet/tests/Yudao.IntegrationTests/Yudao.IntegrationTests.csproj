@@ -15,4 +15,9 @@
     <ProjectReference Include="..\..\src\Yudao.Server\Yudao.Server.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 代码生成预览出的 C#（CodegenDateHttpTests）：照常编译，另复制到输出目录与本轮预览逐字节比较 -->
+    <None Include="CodegenDate\*.cs" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
