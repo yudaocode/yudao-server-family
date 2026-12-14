@@ -9,7 +9,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -51,9 +50,7 @@ type UserMailLookup func(ctx context.Context, userID int64, userType int) (*stri
 type Service struct {
 	db      *gorm.DB
 	config  Config
-	sending sync.WaitGroup
-	// pending 在途的后台发送数（同 sending 增减），Wait 的 ctx 已结束时据此判断是否真的还有发送
-	pending atomic.Int64
+	sending inflight
 	// stopped 停止服务时取消，正在进行的后台发送随之关闭连接
 	stopped context.Context
 	stop    context.CancelFunc
@@ -72,28 +69,68 @@ func NewService(gdb *gorm.DB, config Config) *Service {
 const stopGrace = time.Second
 
 // Wait 等待进行中的后台发送结束（停止服务时用）。ctx 结束时取消仍在进行的发送（关闭 SMTP 连接，日志保持 INIT，与 Java
-// 进程退出时一样），再最多等 stopGrace 让它们退出，返回 false。ctx 已经结束而没有在途发送时（select 可能先选中 ctx）
-// 返回 true，不误报。
+// 进程退出时一样），再最多等 stopGrace 让它们退出，返回 false。ctx 已经结束而没有在途发送时返回 true，不误报，也不取消
+// 之后的发送。不留下等待的协程（见 inflight）。
 func (s *Service) Wait(ctx context.Context) bool {
-	done := make(chan struct{})
-	go func() {
-		s.sending.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return true
-	case <-ctx.Done():
-	}
-	if s.pending.Load() == 0 {
+	if s.sending.wait(ctx) {
 		return true
 	}
 	s.stop()
-	select {
-	case <-done:
-	case <-time.After(stopGrace):
-	}
+	grace, cancel := context.WithTimeout(context.Background(), stopGrace)
+	defer cancel()
+	s.sending.wait(grace)
 	return false
+}
+
+// inflight 在途的后台发送数，计数归零时关闭 idle。不用 sync.WaitGroup：它要求计数从 0 增加的 Add 先于 Wait，而停机
+// 时 HTTP 排空超时之后仍在执行的请求可能在 Wait 期间或之后再发起发送；WaitGroup.Wait 也没法随 ctx 结束，只能另起协程
+// 等待，Wait 返回后协程仍在，与之后的 Add 构成数据竞争（同短信 sms.inflight）。
+type inflight struct {
+	mu    sync.Mutex
+	count int
+	idle  chan struct{} // count 从 0 变为 1 时新建，归零时关闭
+}
+
+func (f *inflight) add() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.count == 0 {
+		f.idle = make(chan struct{})
+	}
+	f.count++
+}
+
+func (f *inflight) done() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.count--
+	if f.count == 0 {
+		close(f.idle)
+	}
+}
+
+// wait 等到计数归零（返回 true）；ctx 先结束时，等待期间已归零或此刻为零也返回 true，否则 false。
+func (f *inflight) wait(ctx context.Context) bool {
+	f.mu.Lock()
+	if f.count == 0 {
+		f.mu.Unlock()
+		return true
+	}
+	idle := f.idle
+	f.mu.Unlock()
+	select {
+	case <-idle:
+		return true
+	case <-ctx.Done():
+	}
+	select {
+	case <-idle:
+		return true
+	default:
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.count == 0
 }
 
 func accountQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
@@ -485,11 +522,9 @@ func (s *Service) SendSingleMail(ctx context.Context, operator *int64, toMails, 
 // background 在后台执行一次发送：计入 Wait 等待的数量；不随请求取消，停止服务时取消；panic 只记日志（类型与调用栈），
 // 不让进程退出（Java 在 MQ 消费线程里，异常不影响服务），邮件日志保持当时的状态。
 func (s *Service) background(ctx context.Context, logID int64, send func(context.Context)) {
-	s.sending.Add(1)
-	s.pending.Add(1)
+	s.sending.add()
 	go func() {
-		defer s.sending.Done()
-		defer s.pending.Add(-1)
+		defer s.sending.done()
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				slog.Error("后台发送邮件异常", "logId", logID, "panic", fmt.Sprintf("%T", recovered), "stack", string(debug.Stack()))

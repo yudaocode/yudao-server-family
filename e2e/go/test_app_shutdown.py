@@ -7,7 +7,8 @@ go/AGENTS.md 第 9 节）；Boot 默认优雅停机，进行中的请求照常�
 用同样的白名单环境（run.sh 导出的 E2E_SERVER_*）在本轮专用库与 Redis 上另起一个临时实例：启动时它按库调度
 开启且处理器已登记的任务（本用例直接写库的每秒任务，其它测试实例不调度它）；另一个会话锁住任务行，让发给该实例
 的「改状态」请求阻塞在写库，此时发 SIGTERM。排空期间进程不退出；放锁后请求照常成功、写库提交，进程以 0 退出，
-日志按「停止接受触发 → HTTP 已排空 → 处理器已全部结束」的顺序出现。
+日志按「停止接受触发 → HTTP 已排空 → 处理器已全部结束」的顺序出现，没有在途的短信、邮件发送时不报后台等待超时。
+另一例让请求阻塞到排空时限之后：进程以 1 退出，后台等待拿到已结束的期限也不误报。
 
 旧执行与新触发分开证明（观察边界为调度器进入 STANDBY 之后服务输出的那一行）：
 - 发信号前先让每秒任务有一次执行停在途中：连接池只有 1 个连接时（YUDAO_DATABASE_MAX_OPEN_CONNS=1）它等阻塞的
@@ -36,6 +37,8 @@ from test_system_admin import ok, root_token, tag
 
 STANDBY = "定时任务已停止接受触发"
 DRAINED = "HTTP 请求已排空"
+# 后台短信、邮件的停机等待超时（app.Run）：没有在途发送时不应出现
+BACKGROUND_PENDING = "停止服务时仍有短信或邮件在后台发送"
 JOBS_STOPPED = "定时任务的处理器已全部结束"
 # tokenCleanJob 每次执行先删刷新令牌、输出第一行，再删访问令牌、输出第二行，最后由调度器写执行结果
 CLEANED = ("定时执行清理刷新令牌数量", "定时执行清理访问令牌数量")
@@ -202,7 +205,36 @@ class ShutdownOrderTest(unittest.TestCase):
             # 在途执行基线之后才输出的清理日志在 STANDBY 与「处理器已全部结束」之间（基线时已输出的不再出现）
             self.assertEqual(text.count(marker, boundary, stopped), len(logs) - count, marker)
         self.assertEqual(job_logs(blocked), [], "停止接受触发后改为开启的任务不调度")
+        self.assertNotIn(BACKGROUND_PENDING, text, "没有在途的短信、邮件发送，不应报后台等待超时")
         return completed, before
+
+    def test_drain_timeout_without_background_send(self):
+        """HTTP 排空用完 10 秒的共用预算（请求阻塞在被另一个会话锁住的任务行上）：server.Shutdown 超时，进程以 1 退出；
+        此时短信、邮件的后台等待拿到已结束的期限，但没有在途的发送，不报「停止服务时仍有短信或邮件在后台发送」
+        （730f2bf 之前 select 可能随机选中已结束的期限而误报，go/AGENTS.md 第 9 节短信条目）。"""
+        log_path = os.path.join(env("E2E_RUN_DIR"), f"shutdown-timeout-{tag()}.log")
+        blocked = insert_job("e2eMissing" + tag(), 2, "* * * * * ?")
+        self.addCleanup(soft_delete, blocked)
+        process, base_url = self.start_instance(log_path)
+        lock = RowLock("infra_job", blocked)
+        self.addCleanup(lock.release)
+        headers = bearer(root_token(), root_admin()["tenant_id"])
+        thread = threading.Thread(target=lambda: request(
+            "PUT", f"/admin-api/infra/job/update-status?id={blocked}&status=1", headers=headers,
+            base_url=base_url), daemon=True)
+        thread.start()
+        wait_blocked_update("infra_job")
+        process.send_signal(signal.SIGTERM)
+        # 锁一直不放：排空到时限才结束；之后才放锁（关库要等阻塞的查询结束），放锁不会产生短信或邮件
+        text = self.wait_text(log_path, lambda t: DRAINED in t, DRAIN_TIMEOUT + 15, "排空时限到期后应输出 HTTP 请求已排空")
+        lock.release()
+        self.assertEqual(process.wait(timeout=30), 1, "HTTP 排空超时，进程应以 1 退出")
+        thread.join(timeout=30)
+        text = self.read(log_path)
+        drained = next(line for line in text.splitlines() if DRAINED in line)
+        self.assertIn("context deadline exceeded", drained)
+        self.assertIn("服务异常退出", text)
+        self.assertNotIn(BACKGROUND_PENDING, text, "没有在途的短信、邮件发送，预算用完也不应报后台等待超时")
 
 
 if __name__ == "__main__":

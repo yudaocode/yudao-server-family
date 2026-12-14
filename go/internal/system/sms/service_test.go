@@ -1,8 +1,10 @@
 package sms
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -132,16 +134,68 @@ func TestReceiptFieldStringIsBounded(t *testing.T) {
 	}
 }
 
-// 后台发送 panic 时记录后结束，不拖垮进程；等待组照常归零，之后的发送照常执行。
+// 后台发送 panic 时记录后结束，不拖垮进程；在途计数照常归零，之后的发送照常执行。
 func TestRunBackgroundRecovers(t *testing.T) {
 	s := &Service{}
 	s.runBackground(1, func() { panic(errors.New("模拟渠道客户端故障")) })
 	s.runBackground(2, func() { var m map[string]int; m["x"] = 1 })
-	s.sending.Wait()
+	s.Wait(context.Background())
 	done := false
 	s.runBackground(3, func() { done = true })
-	s.sending.Wait()
+	s.Wait(context.Background())
 	if !done {
 		t.Error("panic 之后的后台发送应照常执行")
+	}
+}
+
+// TestWaitWhileSending 停机时 HTTP 排空超时，仍在执行的请求在 Wait 期间与之后继续发起后台发送（生产的真实时序；测试也会
+// 复用同一个 Service）：Wait 到截止仍有在途发送返回 false、不提前返回，没有在途时返回 true，不留下等待的协程，之后的
+// 发送与 Wait 照常。-race 下运行（修订前过期的 Wait 留下 WaitGroup.Wait 协程，与之后从零开始的 Add 实报数据竞争）。
+func TestWaitWhileSending(t *testing.T) {
+	s := &Service{}
+	release := make(chan struct{})
+	s.runBackground(1, func() { <-release })
+	deadline, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if s.Wait(deadline) {
+		t.Fatal("截止时仍有在途发送，Wait 应返回 false")
+	}
+	if elapsed := time.Since(started); elapsed < 40*time.Millisecond {
+		t.Fatalf("Wait 应等到截止，实际 %v", elapsed)
+	}
+	close(release)
+	if !s.Wait(context.Background()) {
+		t.Fatal("发送结束后 Wait 应返回 true")
+	}
+
+	expired, cancelExpired := context.WithCancel(context.Background())
+	cancelExpired()
+	var senders sync.WaitGroup
+	var sent sync.Map
+	for g := 0; g < 8; g++ {
+		senders.Add(1)
+		go func() {
+			defer senders.Done()
+			for i := 0; i < 200; i++ {
+				key := g*1000 + i
+				s.runBackground(int64(key), func() { sent.Store(key, true) })
+				s.Wait(expired) // 截止已过：按此刻的在途数返回，不阻塞
+			}
+		}()
+	}
+	senders.Wait()
+	if !s.Wait(context.Background()) {
+		t.Fatal("全部发送结束后 Wait 应返回 true")
+	}
+	count := 0
+	sent.Range(func(any, any) bool { count++; return true })
+	if count != 8*200 {
+		t.Fatalf("执行了 %d 次发送，应为 %d", count, 8*200)
+	}
+	s.sending.mu.Lock()
+	defer s.sending.mu.Unlock()
+	if s.sending.count != 0 {
+		t.Fatalf("在途计数 %d", s.sending.count)
 	}
 }

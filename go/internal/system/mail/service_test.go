@@ -2,6 +2,8 @@ package mail
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,5 +74,35 @@ func TestBackgroundRecoversAndStops(t *testing.T) {
 	}
 	if !<-canceled || time.Since(start) > 2*time.Second {
 		t.Fatalf("停止服务没有取消后台发送，用时 %v", time.Since(start))
+	}
+}
+
+// TestWaitWhileSending 停机时 HTTP 排空超时，仍在执行的请求在 Wait 期间与之后继续发起后台发送（测试也会复用同一个
+// Service）：没有在途时已过截止的 Wait 返回 true、不取消之后的发送；发送与 Wait 交错时不留下等待的协程（-race 下运行，
+// 修订前 Wait 另起的 WaitGroup.Wait 协程与之后从零开始的 Add 构成数据竞争）。
+func TestWaitWhileSending(t *testing.T) {
+	s := NewService(nil, Config{})
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	var senders sync.WaitGroup
+	var sent atomic.Int64
+	for g := 0; g < 8; g++ {
+		senders.Add(1)
+		go func() {
+			defer senders.Done()
+			for i := 0; i < 200; i++ {
+				s.background(context.Background(), int64(i), func(ctx context.Context) {
+					if ctx.Err() == nil {
+						sent.Add(1)
+					}
+				})
+				s.sending.wait(expired) // 截止已过：按此刻的在途数返回，不阻塞
+				s.Wait(context.Background())
+			}
+		}()
+	}
+	senders.Wait()
+	if !s.Wait(expired) || sent.Load() != 8*200 || s.stopped.Err() != nil {
+		t.Fatalf("发送 %d 次，应为 %d；stopped = %v", sent.Load(), 8*200, s.stopped.Err())
 	}
 }

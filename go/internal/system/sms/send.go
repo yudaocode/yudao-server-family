@@ -114,11 +114,9 @@ func (s *Service) sendSingleSms(ctx context.Context, operator *int64, mobile str
 // runBackground 在后台 goroutine 里执行 send，计入 s.sending（停止服务时等待）。后台 goroutine 不经过 HTTP 的恢复
 // 中间件：panic 只记录类型与栈（不带值，可能含参数），不拖垮进程，日志停在 INIT。
 func (s *Service) runBackground(logID int64, send func()) {
-	s.sending.Add(1)
-	s.pending.Add(1)
+	s.sending.add()
 	go func() {
-		defer s.sending.Done()
-		defer s.pending.Add(-1)
+		defer s.sending.done()
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("[doSendSms][后台发送 panic]", "logId", logID, "panic", fmt.Sprintf("%T", r), "stack", string(debug.Stack()))

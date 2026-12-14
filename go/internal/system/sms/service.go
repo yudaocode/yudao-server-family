@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -38,9 +37,7 @@ type Service struct {
 	redis   *goredis.Client
 	config  Config
 	options ClientOptions
-	sending sync.WaitGroup
-	// pending 在途的后台发送数（同 sending 增减），Wait 的 ctx 已结束时据此判断是否真的还有发送
-	pending atomic.Int64
+	sending inflight
 }
 
 // NewService 构造短信服务。
@@ -59,19 +56,63 @@ func NewService(gdb *gorm.DB, redis *goredis.Client, config Config) *Service {
 }
 
 // Wait 等待进行中的后台发送结束（停止服务时用），ctx 结束时不再等待：仍有在途的发送返回 false。ctx 已经结束（HTTP 排空
-// 用完了共用的预算）而没有在途发送时，select 可能先选中 ctx，按在途数返回 true，不误报「仍有短信在后台发送」。
+// 用完了共用的预算）而没有在途发送时返回 true，不误报「仍有短信在后台发送」。不留下等待的协程，可重复调用；之后照常
+// 可以发起后台发送。
 func (s *Service) Wait(ctx context.Context) bool {
-	done := make(chan struct{})
-	go func() {
-		s.sending.Wait()
-		close(done)
-	}()
+	return s.sending.wait(ctx)
+}
+
+// inflight 在途的后台发送数，计数归零时关闭 idle。不用 sync.WaitGroup：它要求计数从 0 增加的 Add 先于 Wait，而停机
+// 时 HTTP 排空超时（共用的预算用完）之后仍在执行的请求可能在 Wait 期间或之后再发起后台发送；WaitGroup.Wait 也没法
+// 随 ctx 结束，只能另起协程等待，Wait 返回后协程仍在，与之后的 Add 构成数据竞争（修订前测试里过期 Wait 之后再发送，
+// -race 实报）。
+type inflight struct {
+	mu    sync.Mutex
+	count int
+	idle  chan struct{} // count 从 0 变为 1 时新建，归零时关闭
+}
+
+func (f *inflight) add() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.count == 0 {
+		f.idle = make(chan struct{})
+	}
+	f.count++
+}
+
+func (f *inflight) done() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.count--
+	if f.count == 0 {
+		close(f.idle)
+	}
+}
+
+// wait 等到计数归零（返回 true）；ctx 先结束时，等待期间已归零或此刻为零也返回 true，否则 false。之后新发起的发送
+// 不影响已经归零的这一次等待（同 WaitGroup）。
+func (f *inflight) wait(ctx context.Context) bool {
+	f.mu.Lock()
+	if f.count == 0 {
+		f.mu.Unlock()
+		return true
+	}
+	idle := f.idle
+	f.mu.Unlock()
 	select {
-	case <-done:
+	case <-idle:
 		return true
 	case <-ctx.Done():
-		return s.pending.Load() == 0
 	}
+	select {
+	case <-idle:
+		return true
+	default:
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.count == 0
 }
 
 func (s *Service) now() time.Time {
