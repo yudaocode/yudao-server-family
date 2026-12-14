@@ -15,7 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.framework.db import Database, audit_values, between_if_present, first_mapping, like_if_present, not_deleted
+from app.framework.db import (
+    Database,
+    audit_values,
+    between_if_present,
+    first_mapping,
+    insert_returning_id,
+    like_if_present,
+    not_deleted,
+)
 from app.framework.page import PageParam, PageResult, paginate
 from app.framework.tenant import TenantScope
 from app.framework.web.params import QueryBinder, TimeRange, required_long
@@ -130,10 +138,10 @@ class LoginLogService:
         if req.user_id is not None:
             values["user_id"] = req.user_id
         if session is not None:
-            await session.execute(insert(login_log).values(values))
+            await insert_returning_id(session, insert(login_log).values(values))
             return
         async with self._db.session() as own, own.begin():
-            await own.execute(insert(login_log).values(values))
+            await insert_returning_id(own, insert(login_log).values(values))
 
 
 def register(routes: RouteGroup, service: LoginLogService) -> None:

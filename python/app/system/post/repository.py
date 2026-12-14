@@ -111,7 +111,7 @@ async def insert_user_posts(
             "tenant_id": tenant_id,
             **audit_values(now, operator, insert=True),
         }
-        await session.execute(insert(user_post).values(row))
+        await insert_returning_id(session, insert(user_post).values(row))
 
 
 async def delete_user_posts(

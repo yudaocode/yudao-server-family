@@ -8,16 +8,20 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Any, cast
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from sqlalchemy import (
+    BigInteger,
+    Boolean,
     Column,
     CursorResult,
     Insert,
     RowMapping,
     Select,
+    SmallInteger,
     Table,
     TypeDecorator,
     Update,
@@ -28,9 +32,12 @@ from sqlalchemy import (
 from sqlalchemy.dialects.mysql import BIT
 from sqlalchemy.engine import Dialect
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.compiler import SQLCompiler
 from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.operators import OperatorClass
-from sqlalchemy.types import DateTime
+from sqlalchemy.types import DateTime, TypeEngine
 
 from app.framework.text import has_text
 
@@ -50,37 +57,82 @@ class DatabaseUrlError(ValueError):
     """连接串格式错误。错误信息只写固定格式说明，不回显原地址（避免把密码写进日志）。"""
 
 
-def parse_mysql_url(raw_url: str) -> dict[str, Any]:
-    """解析 `mysql://用户:密码@主机:端口/库名`，返回 asyncmy 的连接参数。"""
+MYSQL = "mysql"
+POSTGRESQL = "postgresql"
+_URL_FORMAT = "数据库地址格式应为 mysql://用户:密码@主机:端口/库名 或 postgres://用户:密码@主机:端口/库名"
+# PostgreSQL 连接串接受的参数（同 libpq 写法）；sslmode 原样交给 asyncpg
+_PG_SSL_MODES = ("disable", "allow", "prefer", "require", "verify-ca", "verify-full")
+
+
+@dataclass(frozen=True)
+class DatabaseUrl:
+    """`YUDAO_DATABASE_URL` 解析结果：kind 为 mysql 或 postgresql，params 是驱动（asyncmy、asyncpg）的连接参数。"""
+
+    kind: str
+    params: dict[str, Any]
+
+
+def parse_database_url(raw_url: str) -> DatabaseUrl:
+    """解析 `mysql://用户:密码@主机:端口/库名`（查询参数不使用）或 `postgres://`（`postgresql://`）
+    `用户:密码@主机:端口/库名[?sslmode=…&application_name=…]`。"""
     try:
         parts = urlsplit(raw_url)
         port = parts.port
     except ValueError as error:
-        raise DatabaseUrlError("数据库地址格式应为 mysql://用户:密码@主机:端口/库名") from error
-    if parts.scheme != "mysql" or not parts.hostname:
-        raise DatabaseUrlError("数据库地址格式应为 mysql://用户:密码@主机:端口/库名")
+        raise DatabaseUrlError(_URL_FORMAT) from error
+    if parts.scheme not in ("mysql", "postgres", "postgresql") or not parts.hostname:
+        raise DatabaseUrlError(_URL_FORMAT)
     database = parts.path.lstrip("/")
     if not database:
         raise DatabaseUrlError("数据库地址缺少库名")
-    return {
+    params: dict[str, Any] = {
         "host": parts.hostname,
-        "port": port or 3306,
         "user": unquote(parts.username or ""),
         "password": unquote(parts.password or ""),
         "database": unquote(database),
     }
+    if parts.scheme == "mysql":
+        return DatabaseUrl(MYSQL, {**params, "port": port or 3306})
+    params["port"] = port or 5432
+    try:
+        query = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=bool(parts.query))
+    except ValueError as error:
+        raise DatabaseUrlError(_URL_FORMAT) from error
+    for key, value in query:
+        if key == "sslmode" and value in _PG_SSL_MODES:
+            params["ssl"] = value
+        elif key == "application_name":
+            params["server_settings"] = {"application_name": value}
+        else:
+            raise DatabaseUrlError("PostgreSQL 地址只支持 sslmode、application_name 参数")
+    return DatabaseUrl(POSTGRESQL, params)
+
+
+def parse_mysql_url(raw_url: str) -> dict[str, Any]:
+    """解析 `mysql://用户:密码@主机:端口/库名`，返回 asyncmy 的连接参数。"""
+    parsed = parse_database_url(raw_url)
+    if parsed.kind != MYSQL:
+        raise DatabaseUrlError("数据库地址格式应为 mysql://用户:密码@主机:端口/库名")
+    return parsed.params
 
 
 class Bit(TypeDecorator[bool]):
-    """MySQL bit(1)：驱动读出 b'\\x00' / b'\\x01'，写入用整数 0/1。"""
+    """MySQL bit(1) 与 PostgreSQL bool：MySQL 驱动读出 b'\\x00' / b'\\x01'，写入用整数 0/1；PostgreSQL 读写布尔。"""
 
     impl = BIT(1)
     cache_ok = True
     operator_classes = OperatorClass.BOOLEAN
 
-    def process_bind_param(self, value: bool | None, dialect: Dialect) -> int | None:
+    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
+        if dialect.name == POSTGRESQL:
+            return dialect.type_descriptor(Boolean())
+        return dialect.type_descriptor(BIT(1))
+
+    def process_bind_param(self, value: bool | int | None, dialect: Dialect) -> bool | int | None:
         if value is None:
             return None
+        if dialect.name == POSTGRESQL:
+            return bool(value)
         return 1 if value else 0
 
     def process_result_value(self, value: Any, dialect: Dialect) -> bool | None:
@@ -89,6 +141,33 @@ class Bit(TypeDecorator[bool]):
         if isinstance(value, bytes | bytearray):
             return any(value)
         return bool(value)
+
+
+class Deleted(Bit):
+    """逻辑删除列 `deleted`：MySQL bit(1)，PostgreSQL int2（yudao 的 PostgreSQL 脚本），条件与写入都用 0/1。"""
+
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
+        if dialect.name == POSTGRESQL:
+            return dialect.type_descriptor(SmallInteger())
+        return dialect.type_descriptor(BIT(1))
+
+    def process_bind_param(self, value: bool | int | None, dialect: Dialect) -> bool | int | None:
+        if value is None:
+            return None
+        return 1 if value else 0
+
+
+class NumericId(TypeDecorator[int]):
+    """主键在 yudao 的 PostgreSQL 脚本里是 numeric(20,0)（MySQL `bigint unsigned`，如 system_social_user、
+    system_social_user_bind）：asyncpg 读出 Decimal，这里统一转回 int，与其它 bigint 主键一致。"""
+
+    impl = BigInteger
+    cache_ok = True
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> int | None:
+        return None if value is None else int(value)
 
 
 class LocalDateTime(TypeDecorator[datetime]):
@@ -130,11 +209,16 @@ class Database:
         self._sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
 
     @classmethod
-    def connect_mysql(cls, raw_url: str, time_zone: tzinfo, max_open: int = DEFAULT_MAX_OPEN_CONNS) -> Database:
-        params = parse_mysql_url(raw_url)
+    def connect(cls, raw_url: str, time_zone: tzinfo, max_open: int = DEFAULT_MAX_OPEN_CONNS) -> Database:
+        """按协议连接 MySQL（asyncmy）或 PostgreSQL（asyncpg）。"""
+        parsed = parse_database_url(raw_url)
+        if parsed.kind == MYSQL:
+            url, connect_args = "mysql+asyncmy://", {**parsed.params, "charset": "utf8mb4"}
+        else:
+            url, connect_args = "postgresql+asyncpg://", parsed.params
         engine = create_async_engine(
-            "mysql+asyncmy://",
-            connect_args={**params, "charset": "utf8mb4"},
+            url,
+            connect_args=connect_args,
             pool_size=max_open,
             max_overflow=0,
             pool_recycle=1800,
@@ -143,6 +227,16 @@ class Database:
             hide_parameters=True,
         )
         return cls(engine, time_zone)
+
+    @classmethod
+    def connect_mysql(cls, raw_url: str, time_zone: tzinfo, max_open: int = DEFAULT_MAX_OPEN_CONNS) -> Database:
+        parse_mysql_url(raw_url)
+        return cls.connect(raw_url, time_zone, max_open)
+
+    @property
+    def kind(self) -> str:
+        """mysql 或 postgresql。"""
+        return self.engine.dialect.name
 
     def now(self) -> datetime:
         """当前时间（带配置的时区）。"""
@@ -239,8 +333,15 @@ async def one_mapping(session: AsyncSession, stmt: Select[Any]) -> RowMapping | 
 
 
 async def insert_returning_id(session: AsyncSession, stmt: Insert) -> int:
-    """执行插入，返回自增主键：MySQL 取 OK 包的 insert id（显式写入非 0 主键时就是该值；写 0 时照常自增，
-    与 MyBatis useGeneratedKeys 回填一致）。"""
+    """执行插入，返回主键。MySQL 取 OK 包的 insert id（显式写入非 0 主键时就是该值；写 0 时照常自增，与 MyBatis
+    useGeneratedKeys 回填一致）。PostgreSQL 的表没有默认值：先取 `<表名>_seq` 的 nextval 写入 id 再插入，对应 Java
+    在 PostgreSQL 上的 `IdType.INPUT` + `@KeySequence`（SelectKeyGenerator 插入前无条件覆盖主键，请求里带的 id
+    不生效）。所有插入都经这里。"""
+    if session.get_bind().dialect.name == POSTGRESQL:
+        table = cast(Table, stmt.table)
+        next_id = int((await session.execute(text(f"SELECT nextval('{table.name}_seq')"))).scalar_one())
+        await session.execute(stmt.values(id=next_id))
+        return next_id
     result = cast(CursorResult[Any], await session.execute(stmt))
     if result.lastrowid:
         return int(result.lastrowid)
@@ -250,14 +351,39 @@ async def insert_returning_id(session: AsyncSession, stmt: Insert) -> int:
     return int(key[0])
 
 
+class find_in_set(FunctionElement[bool]):
+    """yudao SqlDialectUtils 的 FIND_IN_SET：值在逗号分隔的列里。MySQL `FIND_IN_SET(?, 列) > 0`，PostgreSQL
+    `POSITION(',' || CAST(? AS VARCHAR) || ',' IN ',' || 列 || ',') > 0`（同 Go 参照 `db.FindInSet`）。"""
+
+    type = Boolean()
+    inherit_cache = True
+    name = "find_in_set"
+
+
+@compiles(find_in_set, MYSQL)
+def _find_in_set_mysql(element: find_in_set, compiler: SQLCompiler, **kw: Any) -> str:
+    value, column = list(element.clauses)
+    return f"FIND_IN_SET({compiler.process(value, **kw)}, {compiler.process(column, **kw)}) > 0"
+
+
+@compiles(find_in_set, POSTGRESQL)
+def _find_in_set_postgresql(element: find_in_set, compiler: SQLCompiler, **kw: Any) -> str:
+    value, column = list(element.clauses)
+    return (
+        f"POSITION(',' || CAST({compiler.process(value, **kw)} AS VARCHAR) || ',' IN ',' || "
+        f"{compiler.process(column, **kw)} || ',') > 0"
+    )
+
+
 def columns(table: Table, names: Sequence[str]) -> list[Column[Any]]:
     return [table.c[name] for name in names]
 
 
 async def check_columns(session: AsyncSession, required: Mapping[str, Sequence[str]]) -> None:
     """启动时只读检查所需的表和列，缺失时抛出 SchemaCheckError（应用不建表、不改表）。"""
+    schema = "current_schema()" if session.get_bind().dialect.name == POSTGRESQL else "DATABASE()"
     result = await session.execute(
-        text("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE()")
+        text(f"SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = {schema}")
     )
     # 按位置解包：SQLAlchemy 2 的 Row 自带 `t` 等属性，按列别名取值会被遮住
     present = {f"{str(table).lower()}.{str(column).lower()}" for table, column in result}

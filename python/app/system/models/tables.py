@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from sqlalchemy import BigInteger, Column, Integer, MetaData, SmallInteger, String, Table, Text
 
-from app.framework.db import Bit, LocalDateTime
+from app.framework.db import Bit, Deleted, LocalDateTime, NumericId
 
 metadata = MetaData()
 
@@ -28,7 +28,7 @@ def _audit() -> list[Column[object]]:
         Column("create_time", LocalDateTime()),
         Column("updater", String(64)),
         Column("update_time", LocalDateTime()),
-        Column("deleted", Bit()),
+        Column("deleted", Deleted()),
     ]
 
 
@@ -365,7 +365,7 @@ social_client = Table(
 social_user = Table(
     "system_social_user",
     metadata,
-    Column("id", BigInteger, primary_key=True),
+    Column("id", NumericId, primary_key=True),
     Column("type", SmallInteger),
     Column("openid", String(32)),
     Column("token", String(256)),
@@ -382,7 +382,7 @@ social_user = Table(
 social_user_bind = Table(
     "system_social_user_bind",
     metadata,
-    Column("id", BigInteger, primary_key=True),
+    Column("id", NumericId, primary_key=True),
     Column("user_id", BigInteger),
     Column("user_type", SmallInteger),
     Column("social_type", SmallInteger),

@@ -21,7 +21,7 @@ import json
 import time
 import unittest
 
-from e2e_support import create_admin, create_tenant, request, root_admin, run_sql, sql_string
+from e2e_support import create_admin, create_tenant, is_postgres, request, root_admin, run_sql, sql_string
 from test_auth_login import LOGIN, PERMISSION_INFO, UNAUTHORIZED, bearer, tenant_headers
 from test_system_admin import SYSTEM_ERROR, api, error, invalid, login_token, ok, root_token, tag
 
@@ -37,9 +37,16 @@ ERROR_COLUMNS = ["id", "user_id", "user_type", "application_name", "request_meth
                  "exception_stack_trace", "process_status", "process_user_id", "creator", "tenant_id"]
 
 
+def _scalar(column):
+    """比较表达式在 PostgreSQL 是布尔值（转文本为 true/false），先转成整数，与 MySQL 的 1/0 一致。"""
+    if is_postgres() and any(op in column for op in (" >= ", " > ", " <= ", " < ", " = ", " IS ")):
+        return f"CAST(({column}) AS INTEGER)"
+    return f"({column})"
+
+
 def select_hex(table, columns, where):
     """按列读出一行行字典：文本列用 HEX 取回，避免 mysql -B 转义反斜杠与换行。"""
-    exprs = [f"IF(({c}) IS NULL, 'NULL', HEX(CAST(({c}) AS CHAR)))" for c in columns]
+    exprs = [f"IF(({c}) IS NULL, 'NULL', HEX(CAST({_scalar(c)} AS CHAR)))" for c in columns]
     rows = run_sql(f"SELECT {', '.join(exprs)} FROM {table} WHERE {where} ORDER BY id;")
     result = []
     for row in rows:

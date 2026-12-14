@@ -14,6 +14,7 @@ from app.framework.db import (
     audit_values,
     between_if_present,
     eq_if_present,
+    find_in_set,
     first_mapping,
     insert_returning_id,
     like_if_present,
@@ -176,7 +177,7 @@ async def select_log_page(
     MyBatisUtils.findInSet 精确匹配（值不去空白）；按 id 倒序。"""
     to_mail_condition: ColumnElement[bool] = true()
     if to_mail is not None and not is_blank(to_mail):
-        to_mail_condition = func.find_in_set(to_mail, mail_log.c.to_mails) > 0
+        to_mail_condition = find_in_set(to_mail, mail_log.c.to_mails)
     stmt = _select(
         mail_log,
         eq_if_present(mail_log.c.user_id, user_id),

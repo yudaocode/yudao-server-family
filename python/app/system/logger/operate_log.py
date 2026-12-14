@@ -20,6 +20,7 @@ from app.framework.db import (
     between_if_present,
     eq_if_present,
     first_mapping,
+    insert_returning_id,
     like_if_present,
     not_deleted,
 )
@@ -104,7 +105,7 @@ class OperateLogService:
         ]
         async with self._db.session() as session, session.begin():
             for row in rows:
-                await session.execute(insert(operate_log).values(row))
+                await insert_returning_id(session, insert(operate_log).values(row))
 
     async def get_operate_log(self, scope: TenantScope, log_id: int) -> RowMapping | None:
         stmt = select(operate_log).where(scope.where(operate_log), not_deleted(operate_log), operate_log.c.id == log_id)

@@ -266,7 +266,7 @@ async def insert_role_menus(
             "tenant_id": scope.insert_id(),
             **audit_values(now, operator, insert=True),
         }
-        await session.execute(insert(role_menu).values(row))
+        await insert_returning_id(session, insert(role_menu).values(row))
 
 
 async def delete_role_menus(session: AsyncSession, scope: TenantScope, role_id: int, menu_ids: Sequence[int]) -> None:
@@ -298,7 +298,7 @@ async def insert_user_roles(
             "tenant_id": scope.insert_id(),
             **audit_values(now, operator, insert=True),
         }
-        await session.execute(insert(user_role).values(row))
+        await insert_returning_id(session, insert(user_role).values(row))
 
 
 async def delete_user_roles(session: AsyncSession, scope: TenantScope, user_id: int, role_ids: Sequence[int]) -> None:

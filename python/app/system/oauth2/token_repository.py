@@ -6,12 +6,19 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, cast
+from typing import Any
 
-from sqlalchemy import CursorResult, RowMapping, insert, select
+from sqlalchemy import RowMapping, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.framework.db import audit_values, eq_if_present, like_if_present, mark_deleted, not_deleted
+from app.framework.db import (
+    audit_values,
+    eq_if_present,
+    insert_returning_id,
+    like_if_present,
+    mark_deleted,
+    not_deleted,
+)
 from app.framework.page import PageParam, PageResult, paginate
 from app.framework.tenant import TenantScope
 from app.system.models.tables import oauth2_access_token as access_table
@@ -83,20 +90,14 @@ async def insert_refresh_token(
 ) -> int:
     """插入刷新令牌，返回主键。operator 为本次请求的登录用户（写 creator、updater），匿名时两列取默认值。"""
     row = {**values, **audit_values(now, operator, insert=True)}
-    result = await session.execute(insert(refresh_table).values(row))
-    key = cast(CursorResult[Any], result).inserted_primary_key
-    assert key is not None
-    return int(key[0])
+    return await insert_returning_id(session, insert(refresh_table).values(row))
 
 
 async def insert_access_token(
     session: AsyncSession, values: dict[str, Any], now: datetime, operator: int | None
 ) -> int:
     row = {**values, **audit_values(now, operator, insert=True)}
-    result = await session.execute(insert(access_table).values(row))
-    key = cast(CursorResult[Any], result).inserted_primary_key
-    assert key is not None
-    return int(key[0])
+    return await insert_returning_id(session, insert(access_table).values(row))
 
 
 async def delete_access_token_by_id(session: AsyncSession, scope: TenantScope, token_id: int) -> bool:

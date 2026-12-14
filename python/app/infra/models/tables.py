@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from sqlalchemy import BigInteger, Column, Integer, LargeBinary, MetaData, SmallInteger, String, Table, Text
 
-from app.framework.db import Bit, LocalDateTime
+from app.framework.db import Bit, Deleted, LocalDateTime
 
 metadata = MetaData()
 
@@ -19,7 +19,7 @@ def _audit() -> list[Column[object]]:
         Column("create_time", LocalDateTime()),
         Column("updater", String(64)),
         Column("update_time", LocalDateTime()),
-        Column("deleted", Bit()),
+        Column("deleted", Deleted()),
     ]
 
 

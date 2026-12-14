@@ -14,6 +14,7 @@ from app.framework.db import (
     audit_values,
     between_if_present,
     eq_if_present,
+    find_in_set,
     first_mapping,
     insert_returning_id,
     like_if_present,
@@ -50,12 +51,8 @@ async def select_list_by_status(session: AsyncSession, status: int) -> list[RowM
 
 
 async def select_list_by_website(session: AsyncSession, website: str) -> list[RowMapping]:
-    """TenantMapper#selectListByWebsite：MyBatisUtils.findInSet("websites") 的 MySQL 形式。"""
-    stmt = (
-        select(tenant)
-        .where(not_deleted(tenant), func.find_in_set(website, tenant.c.websites) > 0)
-        .order_by(tenant.c.id)
-    )
+    """TenantMapper#selectListByWebsite：MyBatisUtils.findInSet("websites")（按方言，见 db.find_in_set）。"""
+    stmt = select(tenant).where(not_deleted(tenant), find_in_set(website, tenant.c.websites)).order_by(tenant.c.id)
     return list((await session.execute(stmt)).mappings())
 
 

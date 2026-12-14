@@ -25,6 +25,9 @@ def test_defaults_and_overrides() -> None:
     assert (load_config(BASE).sms_code_begin, load_config(BASE).sms_code_end) == (100000, 999999)
     config = load_config({**BASE, "YUDAO_SMS_CODE_BEGIN": "9999", "YUDAO_SMS_CODE_END": "9999"})
     assert (config.sms_code_begin, config.sms_code_end) == (9999, 9999)
+    # PostgreSQL 连接串（同 Go）：postgres:// 与 postgresql:// 都可以
+    pg_url = "postgres://u:secret@127.0.0.1:5432/db?sslmode=disable"
+    assert load_config({**BASE, "YUDAO_DATABASE_URL": pg_url}).database_url == pg_url
 
 
 @pytest.mark.parametrize(
@@ -35,7 +38,9 @@ def test_defaults_and_overrides() -> None:
         ({"YUDAO_CAPTCHA_TYPE": "both"}, "YUDAO_CAPTCHA_TYPE"),
         ({"YUDAO_CAPTCHA_ENABLE": "maybe"}, "YUDAO_CAPTCHA_ENABLE"),
         ({"YUDAO_DATABASE_MAX_OPEN_CONNS": "0"}, "YUDAO_DATABASE_MAX_OPEN_CONNS"),
-        ({"YUDAO_DATABASE_URL": "postgres://u:secret@h/db"}, "YUDAO_DATABASE_URL"),
+        ({"YUDAO_DATABASE_URL": "sqlite://u:secret@h/db"}, "YUDAO_DATABASE_URL"),
+        ({"YUDAO_DATABASE_URL": "postgres://u:secret@h/db?sslmode=bogus"}, "YUDAO_DATABASE_URL"),
+        ({"YUDAO_DATABASE_URL": "postgres://u:secret@h/db?connect_timeout=5"}, "YUDAO_DATABASE_URL"),
         ({"YUDAO_DATABASE_URL": "mysql://u:secret@h:99999/db"}, "YUDAO_DATABASE_URL"),
         ({"YUDAO_DATABASE_URL": "mysql://u:secret@h:3306/"}, "YUDAO_DATABASE_URL"),
         ({"YUDAO_REDIS_URL": "http://:secret@h:6379/0"}, "YUDAO_REDIS_URL"),

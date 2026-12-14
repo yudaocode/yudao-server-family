@@ -211,7 +211,7 @@ async def insert_bind(
     session: AsyncSession, scope: TenantScope, values: dict[str, Any], now: datetime, operator: int | None
 ) -> None:
     row = {**values, "tenant_id": scope.insert_id(), **audit_values(now, operator, insert=True)}
-    await session.execute(insert(bind_table).values(row))
+    await insert_returning_id(session, insert(bind_table).values(row))
 
 
 async def lock_user(session: AsyncSession, scope: TenantScope, user_id: int) -> RowMapping | None:

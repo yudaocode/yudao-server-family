@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.framework.captcha.engine import CaptchaType
-from app.framework.db import DEFAULT_MAX_OPEN_CONNS, DatabaseUrlError, parse_mysql_url
+from app.framework.db import DEFAULT_MAX_OPEN_CONNS, DatabaseUrlError, parse_database_url
 from app.framework.db_encryptor import DEFAULT_ENCRYPTOR_PASSWORD, Encryptor
 from app.framework.logging import parse_level
 from app.framework.redis import RedisUrlError
@@ -188,7 +188,7 @@ def load_config(env: Mapping[str, str]) -> Config:
     redis_url = _required(env, "YUDAO_REDIS_URL")
     # 连接串在配置阶段校验（退出码 2），错误信息只有固定格式说明，不回显原值
     try:
-        parse_mysql_url(database_url)
+        parse_database_url(database_url)
     except DatabaseUrlError as error:
         raise ConfigError(f"YUDAO_DATABASE_URL {error}") from None
     try:

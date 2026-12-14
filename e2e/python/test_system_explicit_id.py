@@ -1,5 +1,5 @@
-"""部门、岗位、字典类型、字典数据、角色、菜单、用户、租户套餐、租户的创建保留请求体里的显式 id（MySQL，主实例）。
-部门至字典数据的断言沿用 e2e/go/test_system_explicit_id.py（同一 Java 基线）。
+"""部门、岗位、字典类型、字典数据、角色、菜单、用户、租户套餐、租户的创建请求体里的显式 id：MySQL 照写，
+PostgreSQL 取序列值（主实例）。部门至字典数据的断言沿用 e2e/go/test_system_explicit_id.py（同一 Java 基线）。
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
 - DeptServiceImpl#createDept、PostServiceImpl#createPost、DictTypeServiceImpl#createDictType、DictDataServiceImpl#createDictData、
@@ -13,12 +13,14 @@
   MySQL 默认 sql_mode 下写入 0 同样自增
 - 主键冲突抛 DuplicateKeyException，框架没有专门处理，GlobalExceptionHandler#defaultExceptionHandler 返回系统异常
 - 与 Go 参照相同的差异（python/AGENTS.md）：负数 id 未实证 Java 的回填结果，按自增处理；只在本目录断言
+- PostgreSQL：id-type 适配为 INPUT，这些 DO 上的 @KeySequence 经 MyBatis SelectKeyGenerator 在插入前无条件取
+  `<表名>_seq` 的 nextval 覆盖主键，请求里的 id（正数、负数、重复）都不生效
 """
 
 import random
 import unittest
 
-from e2e_support import create_admin, create_tenant, root_admin, run_sql, sql_string
+from e2e_support import create_admin, create_tenant, is_postgres, root_admin, run_sql, sql_string
 from test_system_admin import SYSTEM_ERROR, api, login_token, operate_logs, tag
 
 CASES = {
@@ -60,9 +62,32 @@ class ExplicitIdTest(unittest.TestCase):
     def create(self, path, payload, token=None, tenant_id=None):
         return api("POST", path, payload, token=token, tenant_id=tenant_id or self.tenant)
 
+    def check_sequence(self, table, path, body, requested, token=None, tenant_id=None):
+        """PostgreSQL：请求里的 id 被序列值覆盖，行落在序列值上、归属请求的租户。"""
+        created = self.create(path, {**body(tag()), "id": requested}, token, tenant_id)
+        self.assertEqual(created["code"], 0, created)
+        self.assertNotEqual(created["data"], requested)
+        self.assertEqual(stored(table, requested), [])
+        rows = stored(table, created["data"])
+        self.assertEqual(rows, [[str(created["data"]), str(tenant_id or self.tenant)]]
+                         if table in TENANT_TABLES else [[str(created["data"])]])
+        return created["data"]
+
     def check_route(self, name, table, path, body):
         with self.subTest(route=name):
             requested = free_id(table)
+            if is_postgres():
+                first = self.check_sequence(table, path, body, requested)
+                # 同一编号再建照常成功，取下一个序列值
+                self.assertNotEqual(self.check_sequence(table, path, body, requested), first)
+                for value in ("omit", None, 0):
+                    payload = body(tag())
+                    if value != "omit":
+                        payload["id"] = value
+                    generated = self.create(path, payload)["data"]
+                    self.assertIsInstance(generated, int)
+                    self.assertEqual(len(stored(table, generated)), 1)
+                return requested
             created = self.create(path, {**body(tag()), "id": requested})
             self.assertEqual(created, {"code": 0, "msg": "", "data": requested})
             self.assertEqual(len(stored(table, requested)), 1)
@@ -87,16 +112,20 @@ class ExplicitIdTest(unittest.TestCase):
             self.check_route(name, table, path, body)
 
     def test_role_and_user_logs_use_explicit_id(self):
+        # PostgreSQL 取序列值：日志与关联都用写入后的编号
         table, path, body = CASES["role"]
-        role_id = free_id(table)
-        self.assertEqual(self.create(path, {**body(tag()), "id": role_id})["data"], role_id)
+        requested = free_id(table)
+        role_id = self.create(path, {**body(tag()), "id": requested})["data"]
+        self.assertEqual(role_id != requested, is_postgres())
         self.assertEqual([row[0] for row in operate_logs(self.tenant, "SYSTEM 角色", role_id)], ["创建角色"])
 
         post_id = self.create("/system/post/create", CASES["post"][2](tag()))["data"]
         table, path, body = CASES["user"]
-        user_id = free_id(table)
-        created = self.create(path, {**body(tag()), "id": user_id, "postIds": [post_id]})
-        self.assertEqual(created["data"], user_id, created)
+        requested = free_id(table)
+        created = self.create(path, {**body(tag()), "id": requested, "postIds": [post_id]})
+        self.assertEqual(created["code"], 0, created)
+        user_id = created["data"]
+        self.assertEqual(user_id != requested, is_postgres())
         self.assertEqual([row[0] for row in operate_logs(self.tenant, "SYSTEM 用户", user_id)], ["创建用户"])
         self.assertEqual(run_sql(f"SELECT user_id, post_id FROM system_user_post WHERE user_id = {user_id};"),
                          [[str(user_id), str(post_id)]])
@@ -113,23 +142,32 @@ class ExplicitIdTest(unittest.TestCase):
                     "expireTime": 4070908800000, "accountCount": 5, "username": user, "password": "pass1234",
                     "id": requested}
 
-        self.assertEqual(self.create("/system/tenant/create", tenant_body("eid-tenant-" + suffix, username)),
-                         {"code": 0, "msg": "", "data": requested})
+        created = self.create("/system/tenant/create", tenant_body("eid-tenant-" + suffix, username))
+        self.assertEqual(created["code"], 0, created)
+        tenant_id = created["data"]
+        # PostgreSQL 取序列值，请求里的编号不生效
+        self.assertEqual(tenant_id != requested, is_postgres())
         # 管理员角色与账号建在该编号的租户下（自增编号），联系人回写为该账号
         admin_id, contact_user = run_sql(
             "SELECT u.id, t.contact_user_id FROM system_users u JOIN system_tenant t ON t.id = u.tenant_id "
-            f"WHERE u.username = {sql_string(username)} AND u.tenant_id = {requested};")[0]
+            f"WHERE u.username = {sql_string(username)} AND u.tenant_id = {tenant_id};")[0]
         self.assertEqual(admin_id, contact_user)
-        self.assertNotEqual(int(admin_id), requested)
-        admin_role = run_sql(f"SELECT id FROM system_role WHERE tenant_id = {requested} AND code = 'tenant_admin';")
+        self.assertNotEqual(int(admin_id), tenant_id)
+        admin_role = run_sql(f"SELECT id FROM system_role WHERE tenant_id = {tenant_id} AND code = 'tenant_admin';")
         self.assertEqual(len(admin_role), 1)
-        self.assertEqual([row[0] for row in operate_logs(requested, "SYSTEM 角色", admin_role[0][0])], ["创建角色"])
-        self.assertTrue(login_token(requested, username, "pass1234"))
+        self.assertEqual([row[0] for row in operate_logs(tenant_id, "SYSTEM 角色", admin_role[0][0])], ["创建角色"])
+        self.assertTrue(login_token(tenant_id, username, "pass1234"))
 
-        # 同一编号再建：租户主键冲突按系统异常，整体回滚，不留下第二个管理员账号
         other_user = "eidadm" + tag()
-        self.assertEqual(self.create("/system/tenant/create", tenant_body("eid-tenant-" + tag(), other_user)),
-                         SYSTEM_ERROR)
+        again = self.create("/system/tenant/create", tenant_body("eid-tenant-" + tag(), other_user))
+        if is_postgres():
+            # 同一编号再建照常成功，取下一个序列值
+            self.assertEqual(again["code"], 0, again)
+            self.assertNotIn(again["data"], (requested, tenant_id))
+            self.assertEqual(run_sql(f"SELECT COUNT(*) FROM system_tenant WHERE id = {requested};"), [["0"]])
+            return
+        # 同一编号再建：租户主键冲突按系统异常，整体回滚，不留下第二个管理员账号
+        self.assertEqual(again, SYSTEM_ERROR)
         self.assertEqual(run_sql(f"SELECT COUNT(*) FROM system_users WHERE username = {sql_string(other_user)};"),
                          [["0"]])
 
@@ -151,6 +189,10 @@ class ExplicitIdTest(unittest.TestCase):
             table, path, body = CASES[name]
             with self.subTest(route=name):
                 requested = free_id(table)
+                if is_postgres():
+                    self.check_sequence(table, path, body, requested)
+                    self.check_sequence(table, path, body, requested, token, other)
+                    continue
                 self.assertEqual(self.create(path, {**body(tag()), "id": requested})["data"], requested)
                 self.assertEqual(self.create(path, {**body(tag()), "id": requested}, token, other), SYSTEM_ERROR)
                 self.assertEqual(stored(table, requested), [[str(requested), str(self.tenant)]])

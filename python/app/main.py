@@ -265,7 +265,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
 
 
 async def open_resources(config: Config) -> Resources:
-    database = Database.connect_mysql(config.database_url, config.time_zone, config.max_open_conns)
+    database = Database.connect(config.database_url, config.time_zone, config.max_open_conns)
     redis = redis_support.connect(config.redis_url)
     try:
         async with database.session() as session:

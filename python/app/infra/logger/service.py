@@ -18,6 +18,7 @@ from app.framework.db import (
     between_if_present,
     eq_if_present,
     first_mapping,
+    insert_returning_id,
     like_if_present,
     not_deleted,
 )
@@ -62,7 +63,7 @@ class ApiLogService:
         if log.operate_type is not None:
             values["operate_type"] = log.operate_type
         async with self._db.session() as session, session.begin():
-            await session.execute(insert(api_access_log).values(values))
+            await insert_returning_id(session, insert(api_access_log).values(values))
 
     async def create_api_error_log(self, log: ErrorLog) -> None:
         """ApiErrorLogServiceImpl#createApiErrorLog：处理状态为未处理（request_params 已在入队前截到 8000）；creator、
@@ -91,7 +92,7 @@ class ApiLogService:
             **audit_values(self._db.now(), log.operator, insert=True),
         }
         async with self._db.session() as session, session.begin():
-            await session.execute(insert(api_error_log).values(values))
+            await insert_returning_id(session, insert(api_error_log).values(values))
 
     async def get_api_access_log(self, scope: TenantScope, log_id: int) -> RowMapping | None:
         stmt = select(api_access_log).where(
