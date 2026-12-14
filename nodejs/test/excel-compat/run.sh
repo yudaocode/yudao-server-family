@@ -2,7 +2,9 @@
 # ExcelJS 候选与 Java 基线 ExcelUtils 的兼容性测试（Excel 选型证据，库仍待定，不进主工程依赖与默认测试）。
 # 用法：bash test/excel-compat/run.sh（在 nodejs/ 下）。需要：
 #   EXCEL_SAMPLES     固定的 Java 用户导入模板、空值样例与预期 JSON 目录（默认 ../yudao-all-in-vben/project_duibiao/server-family/test/excel）
-#   JAVA_SERVER_JAR   Java 基线 9be291b8 构建的 yudao-server.jar（默认 /Users/yunai/Java/yudao-boot-mini-jdk17/yudao-server/target/yudao-server.jar）
+#   JAVA_SERVER_JAR   Java 基线 9be291b8 构建的 yudao-server.jar（默认 /Users/yunai/Java/yudao-boot-mini-jdk17/yudao-server/target/yudao-server.jar）。
+#                     jar 内 yudao 模块的版本须是基线 pom 的 <revision>（2026.11-SNAPSHOT），否则中止：那里的旧构建是
+#                     2026.10-SNAPSHOT，需从 9be291b8 的干净归档重新构建后传入
 #   JAVA_HOME         JDK 17+
 # 每次运行新建 out/run-<时间>-<进程号>/：从本次的 jar 取出 Fesod、POI 与 yudao 模块（classpath 只含这些）→ 编译 JavaExcel →
 # 生成边界样例 → ExcelJS 读共享样例并写模板、导出、日期样例（失败即中止）→ Java 真实 ExcelUtils.write 写同样三份与 BIFF →
@@ -17,6 +19,16 @@ export EXCEL_SAMPLES
 # exceljs-user.mjs 直接引用 src 的 .ts（Node 24 去类型执行），不打印实验特性警告
 export NODE_OPTIONS="${NODE_OPTIONS:-} --disable-warning=ExperimentalWarning"
 
+# Java 基线 9be291b8 根 pom 的 <revision>；jar 的版本只能证明不是更早或更晚的快照，与提交的绑定靠构建记录（AGENTS 第 9 节）
+EXPECTED_YUDAO_VERSION=2026.11-SNAPSHOT
+YUDAO_JARS=$({ unzip -Z1 "$JAVA_SERVER_JAR" 'BOOT-INF/lib/yudao-*' || true; } | sed 's|^BOOT-INF/lib/||' | sort)
+if ! grep -qx "yudao-spring-boot-starter-excel-${EXPECTED_YUDAO_VERSION}.jar" <<<"$YUDAO_JARS" \
+  || grep -v -- "-${EXPECTED_YUDAO_VERSION}.jar\$" <<<"$YUDAO_JARS" | grep -q .; then
+  echo "${JAVA_SERVER_JAR} 的 yudao 模块不是 ${EXPECTED_YUDAO_VERSION}（Java 基线 9be291b8），请从基线重新构建：" >&2
+  echo "$YUDAO_JARS" >&2
+  exit 1
+fi
+
 mkdir -p out
 OUT="$PWD/out/run-$(date +%Y%m%d-%H%M%S)-$$"
 mkdir "$OUT" "$OUT/java-lib" "$OUT/classes"
@@ -26,6 +38,7 @@ echo "本轮输出：$OUT"
 {
   echo "jar: $JAVA_SERVER_JAR"
   echo "jar sha256: $(shasum -a 256 "$JAVA_SERVER_JAR" | cut -d ' ' -f 1)"
+  echo "yudao modules (${EXPECTED_YUDAO_VERSION}): $(tr '\n' ' ' <<<"$YUDAO_JARS")"
   echo "samples: $EXCEL_SAMPLES"
   (cd -- "$EXCEL_SAMPLES" && shasum -a 256 user-template.xlsx user-template.json user-optional-empty.xlsx user-optional-empty.json)
   echo "java: $("$JAVA_HOME/bin/java" -version 2>&1 | head -n 1)"
@@ -53,7 +66,7 @@ node samples.mjs || rc=$?
 case $rc in
   0) ;;
   3) echo "共享样例或 ExcelJS 自身回读与预期不一致（结果已写出：$OUT/exceljs-samples.json）" >&2; exit 1 ;;
-  *) echo "samples.mjs 未完成（退出码 $rc），中止" >&2; exit 1 ;;
+  *) echo "samples.mjs 未完成（退出码 ${rc}），中止" >&2; exit 1 ;;
 esac
 java write-template "$OUT/java-template.xlsx" "$OUT/java-template.headers.json"
 java write-export "$OUT/java-export.xlsx" "$OUT/java-export.headers.json"

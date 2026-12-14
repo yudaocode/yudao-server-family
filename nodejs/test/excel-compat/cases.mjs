@@ -180,14 +180,15 @@ save('c19-users.csv', Buffer.from(`${HEAD.join(',')}\nk1,K1,1,k@l.cn,15601691300
 }
 
 // ========== 部门编号（Java Long）的精确值：正常工作簿，与导出编号分开 ==========
-// Fesod：文本单元格 new BigDecimal(文本).longValue()，数值单元格 BigDecimal(<v> 原文).longValue()。
+// Fesod：文本单元格 new BigDecimal(文本).longValue()，数值单元格 new BigDecimal(<v> 原文).round(15 位, HALF_UP).longValue()。
 // 每行的输入记到 long-cases.json（在 cases/ 之外，不作为读取样例），compare.mjs 据此逐行列出输入、Java、ExcelJS
 const longInputs = {};
 const longRows = (file, prefix, values, cell) =>
   values.map((v, i) => {
     const username = `${prefix}${String(i + 1).padStart(2, '0')}`;
-    // cell 为「类型 原文」时（c24 先写占位值再改 <v>），记录改后的原文
-    const [type, literal] = cell ? cell.split(' ') : [typeof v, String(v)];
+    // cell 为「类型 原文」（或逐值的数组）时（先写占位值再改 <v>），记录改后的原文
+    const spec = Array.isArray(cell) ? cell[i] : cell;
+    const [type, literal] = spec ? spec.split(' ') : [typeof v, String(v)];
     (longInputs[file] ??= []).push({ username, cell: type, input: literal });
     return row(username, `${prefix}${i + 1}`, v, null, null, '男', '开启');
   });
@@ -238,8 +239,8 @@ save(
     },
   ]),
 );
-// c24 数值单元格的 <v> 原文超出 double 精度（Excel 不会这样写，按整数原文写数值的写入方会）：Fesod 用原文舍入到 15 位有效数字，
-// ExcelJS 先 parseFloat，对最短表示同样舍入后结果相同
+// c24 数值单元格的 <v> 原文超出 double 精度（按整数原文写数值的写入方会这样写）：Fesod 用原文舍入到 15 位有效数字，
+// 读取器同样取 parseFloat 之前的原文舍入
 {
   const literal = 'c24-dept-numeric-literal.xlsx';
   const rows = [...longRows(literal, 'r', [111111], 'number<v> 9007199254740993'), ...longRows(literal, 's', [222222], 'number<v> 9223372036854775807')];
@@ -252,8 +253,8 @@ save(
   zip.file(name, xml.replace('<v>111111</v>', '<v>9007199254740993</v>').replace('<v>222222</v>', '<v>9223372036854775807</v>'));
   save('c24-dept-numeric-literal.xlsx', await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
 }
-// c27 数值 <v> 原文 18 位有效数字、第 16 位起正好落在舍入边界附近：Fesod 按原文舍入为 900719925474099000，
-// double 的最短表示是 900719925474099500，舍入后为 900719925474100000（已知差异，Excel 不写超过 17 位有效数字）
+// c27 数值 <v> 原文 18 位有效数字、第 16 位起正好落在舍入边界附近：Fesod 按原文舍入为 900719925474099000；
+// 若按 double 的最短表示 900719925474099500 舍入则为 900719925474100000（修订前的读取器即如此）
 {
   const file = 'c27-dept-numeric-18-digits.xlsx';
   const zip = await JSZip.loadAsync(await book([{ name: '用户列表', rows: [HEAD, ...longRows(file, 'q', [333333], 'number<v> 900719925474099499')] }]));
@@ -263,6 +264,40 @@ save(
     throw new Error('c27 占位值没有按 <v> 原文写出');
   }
   zip.file(name, xml.replace('<v>333333</v>', '<v>900719925474099499</v>'));
+  save(file, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+}
+// c28 数值 <v> 原文 16、17 位有效数字（普通工作簿，只改部门编号的 <v>）：先转 double 再舍入会改动第 16 位——
+// 9123456789012345 的 double 是 9123456789012344（Java 9123456789012350，按 double 为 9123456789012340），
+// 31234567890123446 的 double 最短表示是 31234567890123450（Java 31234567890123400，按 double 为 31234567890123500）；
+// 另有负值（HALF_UP 远离 0）、Excel 的 E+ 写法、小数与指数写法、公式的数值缓存值、进位后超出 Long 的指数写法
+{
+  const file = 'c28-dept-numeric-16-17-digits.xlsx';
+  const entries = [
+    { literal: '9123456789012345' },
+    { literal: '-9123456789012345' },
+    { literal: '31234567890123446' },
+    { literal: '-31234567890123446' },
+    { literal: '9.123456789012345E+15' },
+    { literal: '0.9123456789012345e16' },
+    { literal: '9123456789012345.0' },
+    { literal: '3.1234567890123446E16' },
+    { literal: '1.2345678901234565E+20' },
+    { literal: '9123456789012345', formula: '9123456789012300+45' },
+  ];
+  const placeholders = entries.map((_, i) => 700001 + i);
+  const values = entries.map(({ formula }, i) => (formula ? { formula, result: placeholders[i] } : placeholders[i]));
+  const specs = entries.map(({ literal, formula }) => `${formula ? 'formula<v>' : 'number<v>'} ${literal}`);
+  const zip = await JSZip.loadAsync(await book([{ name: '用户列表', rows: [HEAD, ...longRows(file, 'm', values, specs)] }]));
+  const name = 'xl/worksheets/sheet1.xml';
+  let xml = await zip.file(name).async('string');
+  entries.forEach(({ literal }, i) => {
+    const placeholder = `<v>${placeholders[i]}</v>`;
+    if (xml.split(placeholder).length !== 2) {
+      throw new Error(`c28 占位值 ${placeholders[i]} 没有按 <v> 原文写出恰好一次`);
+    }
+    xml = xml.replace(placeholder, `<v>${literal}</v>`);
+  });
+  zip.file(name, xml);
   save(file, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
 }
 // c25 部门编号首尾是全角空格：String#trim 不去，BigDecimal 报错；c26 指数没有数字

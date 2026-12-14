@@ -1,9 +1,12 @@
 // 用 ExcelJS 4.4.0 复现 Java 基线 ExcelUtils 的用户导入读取与模板、导出写入（选型兼容性测试用，不是 src/ 的实现）。
 // 读取：按表头文字（去首尾 <= U+0020 的字符，同 Java String#trim）匹配列、读全部工作表、跳过全空行、文本同样去首尾
 // （Fesod autoTrim），字典按标签取值、取不到为 null；Long 列同 Fesod 的 new BigDecimal(文本).longValue()，读成 bigint
-// （同本仓库 Long 标识用 bigint 的规范，不经 number）。写入：表头宋体 14 号加粗、25% 灰（indexed 22）、居中换行、细边框；
+// （同本仓库 Long 标识用 bigint 的规范，不经 number），数值单元格用 <v> 原文（见「数值单元格的 <v> 原文」）。
+// 写入：表头宋体 14 号加粗、25% 灰（indexed 22）、居中换行、细边框；
 // Long 写文本，Integer 写数值，LocalDateTime 写 yyyy-MM-dd HH:mm:ss 的日期序列值（POI DateUtil.getExcelDate），null 写空
 // 单元格，字典值找不到写空串；列宽为最长 UTF-8 字节数加 2（日期按 LocalDateTime#toString），上限 255。
+import { createRequire } from 'node:module';
+
 import ExcelJS from 'exceljs';
 
 import { javaDigitOf } from '../../src/framework/job/java-chars.ts';
@@ -44,6 +47,50 @@ export const USER_EXPORT_FIELDS = [
   { key: 'loginIp', head: '最后登录IP', type: 'string' },
   { key: 'loginDate', head: '最后登录时间', type: 'datetime' },
 ];
+
+// ========== 数值单元格的 <v> 原文 ==========
+// Fesod 2.1.0 CellTagHandler#endElement 对数值单元格（t 缺省或为 n，含公式的数值缓存值）取 <v> 原文
+// new BigDecimal(原文).round(EXCEL_MATH_CONTEXT)（15 位有效数字、HALF_UP），再交给转换器。ExcelJS 4.4.0 在
+// CellXform#parseClose 里 parseFloat，公开 API 只给 double：第 16 位有效数字起，double 的舍入（9123456789012345 读成
+// 9123456789012344）或它的最短十进制表示（31234567890123446 的 double 打印为 31234567890123450）都可能改动舍入位，
+// 再舍入到 15 位就与 Java 不同。这里在 parseFloat 之前取下原文，随单元格模型经 Cell#model 记到该单元格上。
+// 依赖 4.4.0 的内部结构（package.json 固定版本），版本不符时直接报错，不退回 double。
+const require = createRequire(import.meta.url);
+const EXCELJS_VERSION = require('exceljs/package.json').version;
+if (EXCELJS_VERSION !== '4.4.0') {
+  throw new Error(`数值原文的读取依赖 ExcelJS 4.4.0 内部结构，当前是 ${EXCELJS_VERSION}`);
+}
+const CellXform = require('exceljs/lib/xlsx/xform/sheet/cell-xform.js');
+const Cell = require('exceljs/lib/doc/cell.js');
+const NUMBER_SOURCE = Symbol('numberSource');
+/** 单元格 → 读取时 <v> 的原文（只有 ExcelJS 按数值 parseFloat 的单元格才有）。 */
+const numberSources = new WeakMap();
+
+const parseClose = CellXform.prototype.parseClose;
+CellXform.prototype.parseClose = function parseCloseKeepingNumberText(name) {
+  // 进入 parseClose('c') 时 model.value 仍是 <v> 的原文（saxes 已解码实体）；t 缺省或为 n 时原实现按数值 parseFloat
+  const source = name === 'c' && (this.t === undefined || this.t === 'n') && typeof this.model.value === 'string' ? this.model.value : undefined;
+  const result = parseClose.call(this, name);
+  if (source !== undefined) {
+    this.model[NUMBER_SOURCE] = source;
+  }
+  return result;
+};
+const cellModel = Object.getOwnPropertyDescriptor(Cell.prototype, 'model');
+if (!cellModel?.set) {
+  throw new Error('ExcelJS Cell#model 不是访问器，无法记录数值原文');
+}
+Object.defineProperty(Cell.prototype, 'model', {
+  ...cellModel,
+  set(value) {
+    cellModel.set.call(this, value);
+    if (value?.[NUMBER_SOURCE] === undefined) {
+      numberSources.delete(this);
+    } else {
+      numberSources.set(this, value[NUMBER_SOURCE]);
+    }
+  },
+});
 
 // ========== 读取 ==========
 
@@ -126,6 +173,11 @@ const INT_MAX = 2n ** 31n - 1n;
  * 不符合时抛错，对应 NumberFormatException。
  */
 export function javaLongValue(text) {
+  return longValueOf(parseJavaDecimal(text));
+}
+
+/** new BigDecimal(text) 的语法：返回符号、去掉小数点后的数字串（ASCII 数字）与标度（数值 = 数字串 × 10^-标度）。 */
+function parseJavaDecimal(text) {
   let i = 0;
   let negative = false;
   if (text[0] === '-' || text[0] === '+') {
@@ -163,6 +215,11 @@ export function javaLongValue(text) {
   if (scale > INT_MAX || scale < INT_MIN) {
     throw new Error('标度超出范围');
   }
+  return { negative, digits, scale };
+}
+
+/** BigDecimal#longValue：舍去小数部分，超出 Long 时取低 64 位。 */
+function longValueOf({ negative, digits, scale }) {
   if (scale <= -64n) {
     // 至少乘 10^64，低 64 位全为 0（JDK 同样走这条快路径）
     return 0n;
@@ -207,48 +264,61 @@ function javaExponent(text) {
 }
 
 /**
- * Fesod CellTagHandler 对数值单元格：new BigDecimal(<v> 原文).round(new MathContext(15, HALF_UP))，即先按 Excel 精度舍入到
- * 15 位有效数字（逢 5 进位、远离 0），再交给转换器。返回 BigDecimal 语法的文本。
+ * BigDecimal#round(new MathContext(15, HALF_UP))（Fesod EXCEL_MATH_CONTEXT）：有效数字超过 15 位时保留前 15 位，
+ * 第 16 位不小于 5 则绝对值进 1（逢 5 远离 0），标度相应减小。进位成 10^15 时 BigDecimal 会再约去一位，数值不变。
  */
-function roundExcelPrecision(text) {
-  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(text);
-  if (!match) {
-    throw new Error(`数值 ${text} 无法解析`);
+function roundExcelPrecision({ negative, digits, scale }) {
+  const significant = digits.replace(/^0+/, '');
+  if (significant.length <= 15) {
+    return { negative, digits, scale };
   }
-  const [, sign, int, frac = '', exp = '0'] = match;
-  const all = `${int}${frac}`;
-  let digits = all.replace(/^0+/, '');
-  if (digits === '') {
-    return '0';
+  let unscaled = BigInt(significant.slice(0, 15));
+  if (significant.charCodeAt(15) >= 0x35) {
+    unscaled += 1n;
   }
-  // 数值 = 0.digits × 10^point（去掉的每个前导零使小数点左移一位）
-  let point = int.length + Number(exp) - (all.length - digits.length);
-  if (digits.length > 15) {
-    const up = digits.charCodeAt(15) >= 0x35;
-    digits = digits.slice(0, 15);
-    if (up) {
-      const bumped = (BigInt(digits) + 1n).toString();
-      if (bumped.length > 15) {
-        point++;
-      }
-      digits = bumped.slice(0, 15);
-    }
-  }
-  return `${sign}0.${digits}e${point}`;
+  return { negative, digits: unscaled.toString(), scale: scale - BigInt(significant.length - 15) };
 }
 
-/** Long 列：文本单元格经 LongStringConverter（不舍入），数值经 LongNumberConverter，布尔经 LongBooleanConverter。 */
-function convertLong(value, text) {
-  const raw = value !== null && typeof value === 'object' && ('formula' in value || 'sharedFormula' in value) ? value.result : value;
+const formulaResult = (value) =>
+  value !== null && typeof value === 'object' && ('formula' in value || 'sharedFormula' in value) ? value.result : value;
+
+/**
+ * 数值单元格（含公式的数值缓存值）的 <v> 原文；不是数值时为 undefined。ExcelJS 给出 number 却没有记到原文说明内部结构
+ * 与预期不符，直接报错（不是转换失败），不退回 double。
+ */
+function numberSourceOf(cell) {
+  if (typeof formulaResult(cell.value) !== 'number') {
+    return undefined;
+  }
+  const source = numberSources.get(cell);
+  if (source === undefined) {
+    throw new Error(`单元格 ${cell.address} 是数值，但没有取到 <v> 原文`);
+  }
+  return source;
+}
+
+/**
+ * Long 列：文本单元格经 LongStringConverter（new BigDecimal(文本).longValue()，不舍入）；数值经 LongNumberConverter，
+ * 取读取时已按原文舍入到 15 位的 BigDecimal 再 longValue；布尔经 LongBooleanConverter。
+ */
+function convertLong(cell, text) {
+  const raw = formulaResult(cell.value);
   if (typeof raw === 'boolean') {
     return raw ? 1n : 0n;
   }
-  // 数值单元格：Fesod 用 <v> 原文舍入到 15 位有效数字；ExcelJS 已 parseFloat 成 double，这里对其最短十进制表示做同样舍入。
-  // 原文不超过 17 位有效数字（Excel 与按 double 写出的写入方）时两者相同；更长的原文在舍入边界附近会差（已知差异，见 c27）
-  return javaLongValue(typeof raw === 'number' ? roundExcelPrecision(String(raw)) : text);
+  return javaLongValue(text);
 }
 
-function convert(field, value, rowIndex, columnIndex) {
+/**
+ * 数值单元格的 Long：原文在读取阶段就舍入（Fesod 在 SAX 处理里 new BigDecimal(原文)），原文不是 BigDecimal 语法时
+ * Java 整体读取失败而不是转换失败，所以解析原文的错误不包成 ExcelReadError。
+ */
+function numberLong(source) {
+  return longValueOf(roundExcelPrecision(parseJavaDecimal(source)));
+}
+
+function convert(field, cell, rowIndex, columnIndex) {
+  const value = cell.value;
   if (field.type === 'dict') {
     // DictConvert：readCellData.getStringValue()，数值单元格没有字符串值
     const label = typeof value === 'string' || value?.richText ? emptyToNull(cellText(value)) : null;
@@ -263,8 +333,12 @@ function convert(field, value, rowIndex, columnIndex) {
     return null;
   }
   if (field.type === 'long') {
+    const source = numberSourceOf(cell);
+    if (source !== undefined) {
+      return numberLong(source);
+    }
     try {
-      return convertLong(value, text);
+      return convertLong(cell, text);
     } catch (error) {
       throw new ExcelReadError(`第 ${rowIndex + 1} 行「${field.head}」列不是数字：${text}（${error.message}）`, rowIndex, columnIndex);
     }
@@ -309,7 +383,7 @@ export async function readUserImport(buffer, { guard = true } = {}) {
       const item = {};
       for (const field of USER_IMPORT_FIELDS) {
         const col = columns.get(field.head);
-        item[field.key] = col === undefined ? null : convert(field, row.getCell(col).value, r - 1, col - 1);
+        item[field.key] = col === undefined ? null : convert(field, row.getCell(col), r - 1, col - 1);
       }
       rows.push(item);
     }

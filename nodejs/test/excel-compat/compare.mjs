@@ -1,6 +1,8 @@
 // 汇总本轮目录的对照结果：Java inspect 下 ExcelJS 模板、导出、日期样例逐格相同；共享样例与 ExcelJS 自身回读相同；
 // 每个读取样例 ExcelJS（带 zip 检查）与 Java 结果同为相同行（Long 按十进制文本比较），或同为失败且失败类别相同
-// （转换失败还要求同一行、列）。写 compare.md（含耗时）与 result.json（不含耗时，两次运行可直接比较）。
+// （转换失败还要求同一行、列）；登记为已知差异的样例必须仍是登记的结论，否则也算意外（避免过时的豁免）。
+// 部门编号逐值比较，每个值都要与 Java 相同，不按文件整体豁免。
+// 写 compare.md（含耗时）与 result.json（不含耗时，两次运行可直接比较）。
 // 退出码：0 全部符合预期；1 有意外差异；2 产物不完整（生成未完成）。
 import { closeSync, existsSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
@@ -36,10 +38,6 @@ const EXPECTED_DIFF = {
     note: '真正的 Excel 97-2003（BIFF，OLE2 容器）：Java（POI HSSF）与 Rust（calamine）都读；ExcelJS 不支持，需另选库或明确拒绝',
   },
   'c18-total-only.xlsx': { outcome: 'node-rejects', note: '总解压量 256 MB 是 Rust 已验收的额外上限，POI 没有' },
-  'c27-dept-numeric-18-digits.xlsx': {
-    outcome: 'diff',
-    note: '数值单元格 <v> 原文 18 位有效数字且落在舍入边界：Fesod 用原文舍入到 15 位，ExcelJS 4.4.0 读取时已 parseFloat，只能对 double 的最短表示舍入（见下方部门编号表）；不超过 17 位有效数字的原文（Excel、按 double 写出的写入方）结果相同（c23、c24）',
-  },
 };
 
 const lines = ['# ExcelJS 4.4.0 与 Java 基线兼容性对照', ''];
@@ -195,7 +193,7 @@ for (const [file, j] of Object.entries(java)) {
     res = 'node-unexpected-rows';
   }
   const known = EXPECTED_DIFF[file]?.outcome === res;
-  const ok = res === 'same' || res.startsWith('both-reject:') || known;
+  const ok = EXPECTED_DIFF[file] ? known : res === 'same' || res.startsWith('both-reject:');
   failed ||= !ok;
   if (EXPECTED_DIFF[file] && !known) {
     notes.push(`- ${file}：**预期 ${EXPECTED_DIFF[file].outcome}，实际 ${res}**`);
@@ -220,8 +218,11 @@ for (const [file, inputs] of Object.entries(longCases)) {
   for (const { username, cell, input } of inputs) {
     const jv = jRows.find((r) => r.username === username)?.deptId ?? null;
     const gv = gRows.find((r) => r.username === username)?.deptId ?? null;
-    entries.push({ username, cell, input, java: jv, exceljs: gv, same: jv === gv });
-    lines.push(`| ${file} | ${username} | ${cell} | \`${input}\` | \`${jv}\` | \`${gv}\` | ${jv === gv ? '是' : '**否**'} |`);
+    // 逐值判定：Java 没有读出该行（null）也算不一致，不能靠两边都缺行而通过
+    const same = jv !== null && jv === gv;
+    failed ||= !same;
+    entries.push({ username, cell, input, java: jv, exceljs: gv, same });
+    lines.push(`| ${file} | ${username} | ${cell} | \`${input}\` | \`${jv}\` | \`${gv}\` | ${same ? '是' : '**否**'} |`);
   }
   result.deptId[file] = entries;
 }
