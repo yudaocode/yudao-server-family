@@ -120,6 +120,21 @@ final class JsonBodyTest extends TestCase
         self::assertSame($class, $actual);
     }
 
+    public function testFirstConversionErrorFollowsDocumentOrder(): void
+    {
+        // Java 9be291b8 MockMvc（独立验收 f12cbfe）：报请求体里第一个转换错误，与 VO 的字段声明顺序无关
+        $types = ['username' => 'string', 'password' => 'string'];
+        foreach (['{"username":["user"],"password":{"value":"example"}}' => 'username', '{"password":{"value":"example"},"username":["user"]}' => 'password'] as $body => $field) {
+            try {
+                JsonBody::bind(JsonBody::decode('application/json', $body), $types);
+                self::fail('应当失败：' . $body);
+            } catch (ServiceException $e) {
+                self::assertSame('请求参数类型错误:' . $field, $e->errorMsg, $body);
+            }
+        }
+        self::assertSame(['username' => 'u', 'password' => null], JsonBody::bind(JsonBody::decode('application/json', '{"x":1,"username":"u"}'), $types));
+    }
+
     public function testBomAndLastDuplicateWins(): void
     {
         $object = JsonBody::decode('application/json', "\xEF\xBB\xBF" . '{"a":"1","a":"2"}');

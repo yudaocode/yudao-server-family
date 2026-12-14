@@ -87,17 +87,17 @@ final class IncompleteJsonObject extends \stdClass
     }
 
     /**
-     * JsonBody::bind：按字段声明顺序转换已读出的成员，再按目标类型判定 pending（不收这种容器时报类型错误），都通过时
-     * 抛出原来的语法错误。
+     * JsonBody::bind：按文档顺序转换已读出的成员，再按目标类型判定 pending（不收这种容器时报类型错误），都通过时抛出原来的
+     * 语法错误。
      *
      * @param array<string, string> $types
      * @return never
      */
     public function bind(array $types): never
     {
-        foreach ($types as $name => $type) {
-            if (array_key_exists($name, $this->members)) {
-                JsonBody::convert($name, $type, $this->members[$name]);
+        foreach ($this->members as $name => $value) {
+            if (isset($types[$name])) {
+                JsonBody::convert((string) $name, $types[$name], $value);
             }
         }
         if ($this->pending !== null && isset($types[$this->pending[0]])) {

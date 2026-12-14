@@ -75,6 +75,12 @@ JAVA_CONTAINER = [
     ("{", SYSTEM_ERROR),
 ]
 
+# 成员转换按请求体里的先后（独立验收 f12cbfe：Java 9be291b8 MockMvc 对同一组值只换成员顺序，报的首个字段随之变化）
+JAVA_MEMBER_ORDER = [
+    ('{"username":["user"],"password":{"value":"example"}}', field_mismatch("username")),
+    ('{"password":{"value":"example"},"username":["user"]}', field_mismatch("password")),
+]
+
 
 def post(text):
     status, headers, payload = request("POST", LOGIN, headers={**tenant_headers(), "Content-Type": "application/json"},
@@ -101,6 +107,9 @@ class LoginJsonRootTest(unittest.TestCase):
 
     def test_container_mismatch_before_syntax_error(self):
         self.check(JAVA_CONTAINER)
+
+    def test_first_conversion_error_follows_member_order(self):
+        self.check(JAVA_MEMBER_ORDER)
 
 
 if __name__ == "__main__":

@@ -237,9 +237,13 @@ final class JsonBody
 
     /**
      * 按字段类型取值，没有的字段为 null。类型：string、int、long、bool、longs（LongList）、strings（list<string>）、
-     * datetime（LocalDateTime）、raw（原样保留）。
+     * datetime（LocalDateTime）、date（LocalDate）、raw（原样保留）、map。
      *
-     * @param array<string, string> $types 字段名 → 类型，按 DTO 的字段声明顺序
+     * 按成员在请求体里的先后转换（Jackson BeanDeserializer 边读边绑定，报文档里第一个转换错误；独立验收 f12cbfe 的
+     * `{"password":{…},"username":[…]}` Java 报 password），未知成员忽略。同名成员只转换最后一个（json_decode 只留最后
+     * 的值，Jackson 逐个转换）。
+     *
+     * @param array<string, string> $types 字段名 → 类型（结果按这个顺序）
      * @return array<string, mixed>
      */
     public static function bind(\stdClass $object, array $types): array
@@ -247,9 +251,12 @@ final class JsonBody
         if ($object instanceof IncompleteJsonObject) {
             $object->bind($types);
         }
-        $result = [];
-        foreach ($types as $name => $type) {
-            $result[$name] = property_exists($object, $name) ? self::convert($name, $type, $object->{$name}) : null;
+        $result = array_fill_keys(array_keys($types), null);
+        foreach (get_object_vars($object) as $name => $value) {
+            $name = (string) $name;
+            if (isset($types[$name])) {
+                $result[$name] = self::convert($name, $types[$name], $value);
+            }
         }
 
         return $result;

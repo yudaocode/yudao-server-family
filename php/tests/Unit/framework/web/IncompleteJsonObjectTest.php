@@ -100,7 +100,7 @@ final class IncompleteJsonObjectTest extends TestCase
         self::assertNull(IncompleteJsonObject::recover('{"a":1}', $error));
     }
 
-    public function testMembersConvertBeforePendingAndInDeclaredOrder(): void
+    public function testMembersConvertBeforePendingInDocumentOrder(): void
     {
         // 已读出的成员先于 pending 转换：age 的转换错误与完整请求体相同，不报 tags 的类型错误，也不报语法错误
         $types = ['tags' => 'longs', 'age' => 'int', 'name' => 'string'];
