@@ -17,7 +17,9 @@ use think\db\ConnectionInterface;
  * 每日 10 条、IP 每日 20 条与每小时 10 条、错误 5 次；验证码范围可配置（YUDAO_SMS_CODE_BEGIN、YUDAO_SMS_CODE_END）。
  *
  * 与 Java 的差异（同 Go）：验证码绑定签发租户（Java SmsCodeDO 为 @TenantIgnore，A 租户收到的验证码可在 B 租户使用）；
- * 同一手机号的签发用 Redis 锁串行（Java 先查最新一条再插入，并发签发时都通过）。
+ * 同一手机号的签发串行（Java 先查最新一条再插入，并发签发时都通过）。串行用 MySQL 命名锁（SmsCodeRepository#tryLockMobile），
+ * 不用带租期的 Redis 锁：读最新记录、检查间隔与条数、写库可能因数据库排队超过任何固定租期，租期到了后来的签发就会读到
+ * 同一条旧记录再插入；命名锁没有租期，持有到写库结束或连接关闭。
  */
 final class SmsCodeService
 {
@@ -27,9 +29,6 @@ final class SmsCodeService
     private const int SEND_MAXIMUM_PER_IP_PER_DAY = 20;
     private const int SEND_MAXIMUM_PER_IP_PER_HOUR = 10;
     private const int VALIDATE_MAXIMUM_QUANTITY = 5;
-
-    /** 签发锁的有效期：远小于发送间隔，进程中途退出时最多影响这段时间。 */
-    private const int SEND_LOCK_SECONDS = 10;
 
     /** SmsCodeRedisDAO 的 Lua 脚本（原样）：占用一次额度，超过上限时归还并返回 0。 */
     private const string RESERVE_SCRIPT = "local count = redis.call('INCR', KEYS[1])\n"
@@ -45,12 +44,6 @@ final class SmsCodeService
     /** SmsCodeRedisDAO 的 Lua 脚本（原样）：归还一次额度。 */
     private const string RELEASE_SCRIPT = "if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then\n"
         . "    return redis.call('DECR', KEYS[1])\n"
-        . "end\n"
-        . "return 0\n";
-
-    /** 只删除自己持有的签发锁。 */
-    private const string UNLOCK_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then\n"
-        . "    return redis.call('DEL', KEYS[1])\n"
         . "end\n"
         . "return 0\n";
 
@@ -109,22 +102,20 @@ final class SmsCodeService
 
     /**
      * SmsCodeServiceImpl#createSmsCode：发送间隔按手机号 + 场景，当日条数按手机号（都跨租户），再依次占用 IP 当日与当前
-     * 小时的额度（小时额度不足时归还当日额度）。同一手机号的签发串行。
+     * 小时的额度（小时额度不足时归还当日额度）。同一手机号的签发串行：拿不到命名锁时报发送过于频繁（不等待）。
      */
     private function createSmsCode(?int $operator, int $tenantId, string $mobile, int $scene, string $ip): string
     {
-        $lockKey = 'sms_code_send_lock:' . $mobile;
-        $token = bin2hex(random_bytes(16));
-        $locked = $this->redis->run(static fn(\Redis $redis): mixed => $redis->set($lockKey, $token, ['nx', 'ex' => self::SEND_LOCK_SECONDS]));
-        if ($locked !== true) {
+        if (!$this->repository->tryLockMobile($this->conn, $mobile)) {
             throw ServiceException::of(ErrorCode::smsCodeSendTooFast());
         }
         try {
             return $this->createSmsCodeLocked($operator, $tenantId, $mobile, $scene, $ip);
         } finally {
             try {
-                $this->redis->run(static fn(\Redis $redis): mixed => $redis->eval(self::UNLOCK_SCRIPT, [$lockKey, $token], 1));
+                $this->repository->unlockMobile($this->conn, $mobile);
             } catch (\Throwable $e) {
+                // 释放失败时锁随连接关闭（请求结束）释放；已写入的验证码照常发送
                 $this->logger->warning('[createSmsCode][释放签发锁失败]', ['exception' => $e::class]);
             }
         }

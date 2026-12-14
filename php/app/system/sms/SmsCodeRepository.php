@@ -8,6 +8,7 @@ use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
+use think\db\PDOConnection;
 
 /**
  * system_sms_code（SmsCodeMapper）：@TenantIgnore，查询不带租户条件；签发租户由 Service 写入 tenant_id 并在认领时比对。
@@ -15,6 +16,8 @@ use think\db\ConnectionInterface;
 final class SmsCodeRepository
 {
     public const string TABLE = 'system_sms_code';
+
+    private const string LOCK_NAME = "CONCAT('yudao:sms_code_send:', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', ?)))";
 
     public function __construct(private readonly YudaoConfig $config) {}
 
@@ -43,6 +46,37 @@ final class SmsCodeRepository
     public function insert(ConnectionInterface $conn, array $row, ?int $operator): int
     {
         return Db::insertRow($conn, self::TABLE, $row, $operator, $this->config->now());
+    }
+
+    /**
+     * 同一手机号签发的命名锁（MySQL GET_LOCK，不等待）：会话级，持有到 unlockMobile 或连接关闭为止，没有租期，数据库
+     * 再慢也不会被后来的签发抢走。锁名在整个 MySQL 服务器上共享，取「库名:手机号」的 SHA-1，同一服务器上的多个库互不
+     * 影响（锁名 60 个字符，上限 64）。FPM 的连接不断线重连（ConnectionFactory），连接断开后后续语句失败，不会在没有
+     * 锁的新会话上继续签发。
+     */
+    public function tryLockMobile(ConnectionInterface $conn, string $mobile): bool
+    {
+        $rows = self::pdo($conn)->query('SELECT GET_LOCK(' . self::LOCK_NAME . ', 0) AS locked', [$mobile]);
+        $locked = $rows[0]['locked'] ?? null;
+        if ($locked === null) {
+            throw new \RuntimeException('获取短信签发锁失败');
+        }
+
+        return (int) $locked === 1;
+    }
+
+    public function unlockMobile(ConnectionInterface $conn, string $mobile): void
+    {
+        self::pdo($conn)->query('SELECT RELEASE_LOCK(' . self::LOCK_NAME . ') AS released', [$mobile]);
+    }
+
+    private static function pdo(ConnectionInterface $conn): PDOConnection
+    {
+        if (!$conn instanceof PDOConnection) {
+            throw new \LogicException('短信签发锁需要 PDO 连接');
+        }
+
+        return $conn;
     }
 
     /**

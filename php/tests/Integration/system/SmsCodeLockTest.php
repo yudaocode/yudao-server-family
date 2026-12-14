@@ -1,0 +1,81 @@
+<?php
+
+declare(strict_types=1);
+
+namespace tests\Integration\system;
+
+use app\framework\config\YudaoConfig;
+use app\framework\db\ConnectionFactory;
+use app\system\sms\SmsCodeRepository;
+use tests\Integration\IntegrationTestCase;
+use think\db\PDOConnection;
+
+/**
+ * 短信签发的手机号命名锁（SmsCodeRepository#tryLockMobile）：两个连接互斥、释放后可再取、连接关闭即释放、锁名按库区分。
+ * 慢数据库下超过原先 10 秒租期的签发由 E2E `e2e/php/test_php_sms_lease.py` 经真实 FPM 验证。
+ */
+final class SmsCodeLockTest extends IntegrationTestCase
+{
+    public function testLockIsExclusiveAcrossConnectionsUntilReleased(): void
+    {
+        $repository = self::make(SmsCodeRepository::class);
+        $mobile = '139' . substr((string) random_int(100000000, 999999999), 0, 8);
+        $a = self::newConnection();
+        $b = self::newConnection();
+
+        self::assertTrue($repository->tryLockMobile($a, $mobile));
+        self::assertFalse($repository->tryLockMobile($b, $mobile));
+        self::assertTrue($repository->tryLockMobile($b, $mobile . '0'), '其它手机号不受影响');
+        $repository->unlockMobile($b, $mobile . '0');
+
+        $repository->unlockMobile($a, $mobile);
+        self::assertTrue($repository->tryLockMobile($b, $mobile));
+        self::assertFalse($repository->tryLockMobile($a, $mobile));
+        $repository->unlockMobile($b, $mobile);
+    }
+
+    public function testLockIsReleasedWhenConnectionCloses(): void
+    {
+        $repository = self::make(SmsCodeRepository::class);
+        $mobile = '138' . substr((string) random_int(100000000, 999999999), 0, 8);
+        $a = self::newConnection();
+        $b = self::newConnection();
+
+        self::assertTrue($repository->tryLockMobile($a, $mobile));
+        $a->close();
+        $deadline = microtime(true) + 5;
+        do {
+            $locked = $repository->tryLockMobile($b, $mobile);
+            if (!$locked) {
+                usleep(50_000);
+            }
+        } while (!$locked && microtime(true) < $deadline);
+        self::assertTrue($locked, '持有者的连接关闭后锁应释放');
+        $repository->unlockMobile($b, $mobile);
+    }
+
+    public function testLockNameIsScopedByDatabase(): void
+    {
+        $repository = self::make(SmsCodeRepository::class);
+        $mobile = '137' . substr((string) random_int(100000000, 999999999), 0, 8);
+        $a = self::newConnection();
+        self::assertTrue($repository->tryLockMobile($a, $mobile));
+        $used = static fn(string $database): mixed => $a->query(
+            "SELECT IS_USED_LOCK(CONCAT('yudao:sms_code_send:', SHA1(CONCAT(?, ':', ?)))) IS NOT NULL AS used",
+            [$database, $mobile],
+        )[0]['used'];
+        $current = $a->query('SELECT DATABASE() AS db')[0]['db'];
+        self::assertIsString($current);
+        self::assertSame(1, $used($current));
+        self::assertSame(0, $used($current . '_other'));
+        $repository->unlockMobile($a, $mobile);
+    }
+
+    private static function newConnection(): PDOConnection
+    {
+        $conn = ConnectionFactory::connect(self::make(YudaoConfig::class));
+        self::assertInstanceOf(PDOConnection::class, $conn);
+
+        return $conn;
+    }
+}
