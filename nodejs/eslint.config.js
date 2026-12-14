@@ -8,7 +8,7 @@ const restrict = (regex, message) => ({
 });
 
 export default tseslint.config(
-  { ignores: ['dist/', 'node_modules/', 'coverage/'] },
+  { ignores: ['dist/', 'node_modules/', 'coverage/', 'test/excel-compat/out/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -39,5 +39,12 @@ export default tseslint.config(
   {
     files: ['eslint.config.js'],
     ...tseslint.configs.disableTypeChecked,
+  },
+  {
+    // Excel 选型兼容性测试：独立 package.json 的 Node 脚本
+    files: ['test/excel-compat/**/*.mjs'],
+    languageOptions: {
+      globals: { Buffer: 'readonly', console: 'readonly', process: 'readonly', structuredClone: 'readonly', URL: 'readonly' },
+    },
   },
 );

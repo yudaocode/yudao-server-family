@@ -1,0 +1,14 @@
+{
+  "name": "yudao-nodejs-excel-compat",
+  "private": true,
+  "description": "ExcelJS 候选与 Java 基线 ExcelUtils 的兼容性测试（选型证据，不是 nodejs 主工程依赖）",
+  "type": "module",
+  "packageManager": "pnpm@11.5.2",
+  "engines": {
+    "node": ">=24.11.0 <25"
+  },
+  "dependencies": {
+    "exceljs": "4.4.0",
+    "jszip": "3.10.2"
+  }
+}
