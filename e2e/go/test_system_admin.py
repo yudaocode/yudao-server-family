@@ -17,8 +17,8 @@ import time
 import unittest
 import urllib.parse
 
-from e2e_support import (create_menu, create_role, create_tenant, create_user, grant_menu, grant_role, request,
-                         root_admin, run_sql, sql_string)
+from e2e_support import (create_menu, create_role, create_tenant, create_user, grant_menu, grant_role, is_postgres,
+                         request, root_admin, run_sql, sql_string)
 from test_auth_login import PERMISSION_INFO, UNAUTHORIZED, bearer, login, tenant_headers
 
 FORBIDDEN = {"code": 403, "msg": "没有该操作权限", "data": None}
@@ -375,10 +375,23 @@ class PackageConsistencyTest(unittest.TestCase):
 
     @staticmethod
     def hold(sql):
-        """在后台会话执行（含 DO SLEEP 的）事务，返回线程。"""
+        """在后台会话执行（先加锁、再 DO SLEEP 的）事务，等它进入 SLEEP（已持锁）或已经提交后返回线程。
+
+        不按固定时长等待：机器负载高时 docker exec 起会话要好几秒，请求会先于持锁到达，测到的是另一种合法顺序。
+        """
         thread = threading.Thread(target=run_sql, args=(sql,))
         thread.start()
-        time.sleep(1)
+        if is_postgres():
+            sleeping = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
+                        "AND query LIKE 'DO ''BEGIN PERFORM pg_sleep(%';")
+        else:
+            sleeping = ("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
+                        "AND INFO LIKE 'DO SLEEP(%';")
+        deadline = time.monotonic() + 60
+        while thread.is_alive() and run_sql(sleeping, rewrite=False)[-1][0] == "0":
+            if time.monotonic() > deadline:
+                raise AssertionError("后台会话 60 秒内没有持锁")
+            time.sleep(0.05)
         return thread
 
     def test_assign_and_shrink_serialize(self):
