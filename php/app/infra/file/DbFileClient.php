@@ -61,8 +61,13 @@ final readonly class DbFileClient implements FileClient
         if ($stream === false) {
             throw new \RuntimeException('无法创建内存流');
         }
-        fwrite($stream, $content);
-        rewind($stream);
+        // php://temp 超过 2 MiB 落到临时文件，磁盘满时可能短写；短写、回卷失败都关闭流按系统异常，不返回残缺内容
+        $written = fwrite($stream, $content);
+        if ($written !== strlen($content) || !rewind($stream)) {
+            fclose($stream);
+
+            throw new \RuntimeException('读取数据库文件内容失败：写入临时流不完整');
+        }
 
         return $stream;
     }
