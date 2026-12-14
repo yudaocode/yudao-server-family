@@ -1,0 +1,17 @@
+{
+  "name": "yudao-nodejs-storage-candidates",
+  "private": true,
+  "description": "S3、FTP、SFTP 客户端候选在本机替身上的读写与补偿验证（选型证据，不是 nodejs 主工程依赖）",
+  "type": "module",
+  "packageManager": "pnpm@11.5.2",
+  "engines": {
+    "node": ">=24.11.0 <25"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1185.0",
+    "@aws-sdk/s3-request-presigner": "3.1185.0",
+    "basic-ftp": "6.2.6",
+    "minio": "8.0.7",
+    "ssh2-sftp-client": "13.0.1"
+  }
+}

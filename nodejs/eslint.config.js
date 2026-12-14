@@ -8,7 +8,7 @@ const restrict = (regex, message) => ({
 });
 
 export default tseslint.config(
-  { ignores: ['dist/', 'node_modules/', 'coverage/', 'test/excel-compat/out/'] },
+  { ignores: ['dist/', 'node_modules/', 'coverage/', 'test/excel-compat/out/', 'test/storage-candidates/out/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -45,6 +45,22 @@ export default tseslint.config(
     files: ['test/excel-compat/**/*.mjs'],
     languageOptions: {
       globals: { Buffer: 'readonly', console: 'readonly', process: 'readonly', structuredClone: 'readonly', URL: 'readonly' },
+    },
+  },
+  {
+    // 外置存储客户端候选测试：独立 package.json 的 Node 脚本
+    files: ['test/storage-candidates/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        Buffer: 'readonly',
+        clearTimeout: 'readonly',
+        console: 'readonly',
+        fetch: 'readonly',
+        performance: 'readonly',
+        process: 'readonly',
+        setTimeout: 'readonly',
+        URL: 'readonly',
+      },
     },
   },
 );
