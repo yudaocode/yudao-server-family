@@ -40,12 +40,14 @@ final class JobProcessSupervisor
             return false;
         }
         $status = proc_get_status($process);
+        $json = $execution->toJson();
         try {
-            $written = @fwrite($pipes[0], $execution->toJson());
+            $written = @fwrite($pipes[0], $json);
         } finally {
             @fclose($pipes[0]);
         }
-        if ($written === false) {
+        // 阻塞管道上 fwrite 写不完只会是出错（子进程已退出等），短写同样按失败：执行进程读到的 JSON 不完整
+        if ($written !== strlen($json)) {
             $this->logger->error('向定时任务执行进程写入执行描述失败', ['jobId' => $execution->jobId, 'handler' => $execution->handlerName]);
             proc_terminate($process, SIGKILL);
             proc_close($process);

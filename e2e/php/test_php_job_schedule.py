@@ -6,8 +6,11 @@ Channel 一起启动，每次执行由调度进程另起 yudao:job-run 进程写
   只触发一次的表达式只执行一次，不补触发错过的时刻。
 - 手动触发：调度进程回执之后才返回 true；一条日志、execute_index 为 1、不重试；暂停的任务也能触发。
 - 同一处理器并发：执行占着处理器时 Cron 触发跳过（调度进程日志有记录）、手动触发排队，不阻塞别的处理器与时钟；放行后排队的执行一次。
-- 调度进程停止：「执行一次」「同步」按系统异常（500）拒绝，不写日志；停止期间的写库在重启后按启动规则调度，不补触发。
-- 同步：回执后返回 true。
+- 没有回执时结果未知：调度进程没在运行时「执行一次」「同步」返回 500 与「结果未知」的文案，命令没有订阅者、不写日志；调度进程被冻结
+  （docker pause）时同样 500 与「结果未知」，解冻后它收到这条命令、照常执行一次——所以文案不能说失败，盲目重试会再执行一次。
+  停止期间的写库在重启后按启动规则调度，不补触发。
+- 停止：镜像默认的停止信号（PHP 镜像的 StopSignal 是 SIGQUIT，docker stop 发它）与显式 SIGTERM 都让容器以 0 退出，停止后不再执行。
+- 同步：直接写库开启的未登记处理器任务，对账不调度，同步后按 Java 调度、到点写失败日志。
 
 没有可以确定性失败的已登记处理器，Cron 重试（execute_index 递增、间隔）由 test_infra_job.JobExecutionTest 的同步用例、集成测试
 JobExecutionTest 与单元测试覆盖。
@@ -25,8 +28,9 @@ from test_php_job import call, freed_handlers, job_body
 from test_system_admin import ok, tag
 
 SCHEDULER = os.environ.get("E2E_JOB_SCHEDULER_CONTAINER", "")
-SCHEDULER_DOWN_MESSAGE = "定时任务调度进程不可用，请稍后重试"
-SCHEDULER_NO_ACK_MESSAGE = "定时任务调度进程没有确认命令，请确认调度进程已启动后重试"
+# app/framework/job/JobControlClient 的 TRIGGER_UNKNOWN_MESSAGE、SYNC_UNKNOWN_MESSAGE
+TRIGGER_UNKNOWN_MESSAGE = "「执行一次」已发给调度进程，但没有收到确认，结果未知：任务可能已排队执行。请先查看调度日志，确认没有执行再重试，避免重复执行"
+SYNC_UNKNOWN_MESSAGE = "「同步」已发给调度进程，但没有收到确认，结果未知。请确认调度进程正在运行后重新同步（重复同步没有副作用）"
 
 
 def job_logs(job_id):
@@ -84,21 +88,52 @@ def one_shot_cron(seconds_ahead):
     return f"{at.second} {at.minute} {at.hour} {at.day} {at.month} ? {at.year}"
 
 
+def stop_scheduler(signal=None):
+    """停止调度进程容器并断言它自己以 0 退出（不是等到超时被 SIGKILL 的 137），返回 (退出码, 用时秒数)。signal 为 None 时
+    用 docker stop（发镜像的 StopSignal，PHP 镜像是 SIGQUIT），否则 docker kill 发该信号后等容器退出。"""
+    start = time.monotonic()
+    if signal is None:
+        _docker("stop", "-t", "30", SCHEDULER)
+    else:
+        _docker("kill", "--signal", signal, SCHEDULER)
+        _docker("wait", SCHEDULER)
+    elapsed = time.monotonic() - start
+    code = int(_docker("inspect", "-f", "{{.State.ExitCode}}", SCHEDULER).strip())
+    if code != 0 or elapsed >= 25:
+        raise AssertionError(f"调度进程容器停止异常：退出码 {code}，用时 {elapsed:.1f} 秒（信号 {signal or '镜像默认'}）")
+    return code, elapsed
+
+
+def start_scheduler():
+    """拉起调度进程容器并等到它能回执。"""
+    _docker("start", SCHEDULER)
+    deadline = time.monotonic() + 60
+    while True:
+        if call("POST", "/infra/job/sync") == ok(True):
+            return
+        if time.monotonic() > deadline:
+            raise AssertionError("调度进程重启后没有回执")
+        time.sleep(0.5)
+
+
 @contextlib.contextmanager
-def scheduler_stopped():
-    """停止调度进程容器（优雅停止），期间不运行任何调度；结束时一定拉起并等到它能回执。"""
-    _docker("stop", "-t", "30", SCHEDULER)
+def scheduler_stopped(signal=None):
+    """停止调度进程容器（断言以 0 退出），期间不运行任何调度；结束时一定拉起并等到它能回执。"""
+    stop_scheduler(signal)
     try:
         yield
     finally:
-        _docker("start", SCHEDULER)
-        deadline = time.monotonic() + 60
-        while True:
-            if call("POST", "/infra/job/sync") == ok(True):
-                break
-            if time.monotonic() > deadline:
-                raise AssertionError("调度进程重启后没有回执")
-            time.sleep(0.5)
+        start_scheduler()
+
+
+@contextlib.contextmanager
+def scheduler_paused():
+    """冻结调度进程容器（docker pause，进程还在、连接不断，只是不运行），结束时解冻。"""
+    _docker("pause", SCHEDULER)
+    try:
+        yield
+    finally:
+        _docker("unpause", SCHEDULER)
 
 
 class JobScheduleTest(unittest.TestCase):
@@ -171,8 +206,22 @@ class JobScheduleTest(unittest.TestCase):
             finally:
                 soft_delete(job_id)
 
-    def test_sync_returns_true(self):
-        self.assertEqual(call("POST", "/infra/job/sync"), ok(True))
+    def test_sync_schedules_unregistered_handler(self):
+        handler = "e2eUnregistered" + tag().replace("-", "")
+        run_sql("INSERT INTO infra_job (name, status, handler_name, handler_param, cron_expression, retry_count, "
+                "retry_interval, monitor_timeout, creator, create_time, updater, update_time, deleted) VALUES "
+                f"('e2e 未登记', 1, {sql_string(handler)}, NULL, '* * * * * ?', 0, 0, 0, '1', NOW(), '1', NOW(), 0);")
+        job_id = int(run_sql(f"SELECT id FROM infra_job WHERE handler_name = {sql_string(handler)};")[-1][0])
+        try:
+            time.sleep(1.5)
+            self.assertEqual(job_logs(job_id), [], "直接写库开启的未登记处理器任务，对账不调度")
+            self.assertEqual(call("POST", "/infra/job/sync"), ok(True))
+            logs = wait_logs(job_id, lambda rows: len(rows) >= 1 and rows[0]["ended"])
+            self.assertEqual((logs[0]["executeIndex"], logs[0]["status"]), (1, 2), "同步后按 Java 调度，到点写失败日志")
+            self.assertEqual(logs[0]["result"], f"NoSuchBeanDefinitionException: No bean named '{handler}' available")
+        finally:
+            soft_delete(job_id)
+        assert_quiet(self, job_id, seconds=2.0)
 
     def test_same_handler_skip_and_manual_queue(self):
         # 一行过期的错误日志被另一个会话锁住：errorLogCleanJob 的 DELETE 阻塞在它上面，执行进程占着处理器
@@ -233,17 +282,16 @@ class JobSchedulerStoppedTest(unittest.TestCase):
         if not SCHEDULER:
             self.skipTest("没有调度进程容器（E2E_JOB_SCHEDULER_CONTAINER 为空）")
 
-    def test_trigger_and_sync_fail_without_scheduler(self):
+    def test_trigger_and_sync_unknown_without_scheduler(self):
         with freed_handlers("accessLogCleanJob"):
             job_id = create_job(name="e2e 停止 " + tag())
             try:
                 with scheduler_stopped():
-                    for response in (call("PUT", "/infra/job/trigger", id=job_id), call("POST", "/infra/job/sync")):
-                        self.assertEqual(response["code"], 500, response)
-                        self.assertIsNone(response["data"])
-                        self.assertIn(response["msg"], (SCHEDULER_DOWN_MESSAGE, SCHEDULER_NO_ACK_MESSAGE))
+                    trigger, sync = call("PUT", "/infra/job/trigger", id=job_id), call("POST", "/infra/job/sync")
+                    self.assertEqual((trigger["code"], trigger["data"], trigger["msg"]), (500, None, TRIGGER_UNKNOWN_MESSAGE))
+                    self.assertEqual((sync["code"], sync["data"], sync["msg"]), (500, None, SYNC_UNKNOWN_MESSAGE))
                     time.sleep(1.0)
-                    self.assertEqual(job_logs(job_id), [], "调度进程不可用时不应写日志，也不伪造成功")
+                    self.assertEqual(job_logs(job_id), [], "调度进程没在运行时命令没有订阅者，不写日志，也不伪造成功")
                 # 拉起之后「执行一次」恢复正常
                 self.assertEqual(call("PUT", "/infra/job/trigger", id=job_id), ok(True))
                 logs = wait_logs(job_id, lambda rows: len(rows) >= 1 and rows[0]["ended"])
@@ -267,6 +315,44 @@ class JobSchedulerStoppedTest(unittest.TestCase):
                 self.assertEqual(logs[0]["executeIndex"], 1)
                 # 不补触发停止期间错过的时刻：第一条日志不早于重启
                 self.assertEqual(self._past_logs(job_id), 0)
+            finally:
+                soft_delete(job_id)
+
+    def test_trigger_unknown_while_frozen_still_executes(self):
+        """调度进程活着但没有在期限内回执（冻结）：FPM 返回结果未知；解冻后调度进程收到这条命令并执行一次。"""
+        with freed_handlers("accessLogCleanJob"):
+            job_id = create_job(name="e2e 冻结 " + tag())
+            try:
+                with scheduler_paused():
+                    start = time.monotonic()
+                    response = call("PUT", "/infra/job/trigger", id=job_id)
+                    elapsed = time.monotonic() - start
+                    self.assertEqual((response["code"], response["data"], response["msg"]), (500, None, TRIGGER_UNKNOWN_MESSAGE))
+                    self.assertTrue(2.5 <= elapsed < 6.0, f"等满 3 秒的回执期限，实际 {elapsed:.2f} 秒")
+                    self.assertEqual(job_logs(job_id), [])
+                logs = wait_logs(job_id, lambda rows: len(rows) >= 1 and rows[0]["ended"])
+                self.assertEqual([(log["executeIndex"], log["status"]) for log in logs], [(1, 1)],
+                                 "没有回执的命令解冻后照常执行，结果未知不等于失败")
+                assert_quiet(self, job_id, seconds=1.5)
+            finally:
+                soft_delete(job_id)
+
+    def test_stop_signals_exit_zero(self):
+        """镜像默认的停止信号与显式 SIGTERM：容器都以 0 退出（stop_scheduler 断言），停止期间不再执行，重启后恢复。"""
+        stop_signal = _docker("inspect", "-f", "{{.Config.StopSignal}}", SCHEDULER).strip()
+        self.assertEqual(stop_signal, "SIGQUIT", "PHP 镜像的默认停止信号")
+        with freed_handlers("accessLogCleanJob"):
+            job_id = create_job(name="e2e 停止信号 " + tag(), cronExpression="* * * * * ?")
+            try:
+                for signal in (None, "SIGTERM"):
+                    wait_logs(job_id, lambda rows: len(rows) >= 1 and rows[-1]["ended"])
+                    with scheduler_stopped(signal):
+                        count = len(job_logs(job_id))
+                        time.sleep(2.5)
+                        self.assertEqual(len(job_logs(job_id)), count, f"停止后（{signal or stop_signal}）不再执行")
+                        self.assertTrue(all(row["ended"] for row in job_logs(job_id)), "停止前开始的执行都已结束")
+                    log = scheduler_log()
+                    self.assertIn("定时任务调度进程已停止", log)
             finally:
                 soft_delete(job_id)
 

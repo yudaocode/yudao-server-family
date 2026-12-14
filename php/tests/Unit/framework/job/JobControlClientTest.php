@@ -12,7 +12,8 @@ use Psr\Log\NullLogger;
 
 /**
  * FPM 侧的控制命令：对本机假 Channel 服务端（tests/fixtures/framework/job/fake_channel.php，单独的进程）发 trigger、sync，
- * 只有收到本次请求的成功回执才返回；连不上、没有回执、被拒绝都是 code 500 的系统异常。
+ * 只有收到本次请求的成功回执才返回；其余都是 code 500 的系统异常：连不上是「没有发出」，发出后没有回执或连接断开是「结果未知」
+ * （调度进程可能已经收到），被拒绝用调度进程给的文案。
  */
 final class JobControlClientTest extends TestCase
 {
@@ -130,17 +131,32 @@ final class JobControlClientTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
-    public function testNoAckTimesOutAsSystemError(): void
+    public function testNoAckAfterPublishIsUnknown(): void
     {
-        [$port] = $this->startChannel(['mode' => 'silent']);
+        [$port, $logFile] = $this->startChannel(['mode' => 'silent']);
         $start = microtime(true);
 
         $error = $this->failure(fn() => $this->client($port, 0.6)->trigger(1, 'aJob', null));
 
         self::assertSame(500, $error->errorCode);
-        self::assertSame('定时任务调度进程没有确认命令，请确认调度进程已启动后重试', $error->errorMsg);
+        self::assertSame(JobControlClient::TRIGGER_UNKNOWN_MESSAGE, $error->errorMsg);
+        self::assertCount(1, json_decode((string) file_get_contents($logFile), true, 512, JSON_THROW_ON_ERROR), '命令已到达服务端');
         self::assertGreaterThanOrEqual(0.5, microtime(true) - $start);
         self::assertLessThan(2.0, microtime(true) - $start);
+    }
+
+    public function testConnectionClosedAfterPublishIsUnknown(): void
+    {
+        [$port, $logFile] = $this->startChannel(['mode' => 'close']);
+
+        $error = $this->failure(fn() => $this->client($port)->sync());
+
+        self::assertSame(500, $error->errorCode);
+        self::assertSame(JobControlClient::SYNC_UNKNOWN_MESSAGE, $error->errorMsg);
+        self::assertCount(1, json_decode((string) file_get_contents($logFile), true, 512, JSON_THROW_ON_ERROR), '命令已到达服务端');
+
+        $error = $this->failure(fn() => $this->client($port)->trigger(1, 'aJob', null));
+        self::assertSame(JobControlClient::TRIGGER_UNKNOWN_MESSAGE, $error->errorMsg);
     }
 
     public function testRejectedByScheduler(): void
@@ -164,6 +180,6 @@ final class JobControlClientTest extends TestCase
         $error = $this->failure(fn() => $this->client($port)->trigger(1, 'aJob', null));
 
         self::assertSame(500, $error->errorCode);
-        self::assertSame('定时任务调度进程不可用，请稍后重试', $error->errorMsg);
+        self::assertSame(JobControlClient::NOT_SENT_MESSAGE, $error->errorMsg);
     }
 }

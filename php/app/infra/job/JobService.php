@@ -126,7 +126,7 @@ final class JobService
     /**
      * JobServiceImpl#triggerJob：校验存在后，Java 立即在 Quartz 里触发一次（后台执行、不重试，暂停的任务同样执行）。手动触发
      * 不改 infra_job，对账看不见它，所以经 Channel 控制消息交给调度进程（第 3 节），等调度进程把它排进队列后的回执才返回；
-     * 没有回执（调度进程没起、Channel 不通、3 秒内没有确认）按系统异常，不伪造成功。
+     * 没有成功回执按系统异常，不伪造成功：命令没有发出、已发出而结果未知（可能已排队执行）、被拒绝三种文案见 JobControlClient。
      */
     public function triggerJob(int $id): void
     {

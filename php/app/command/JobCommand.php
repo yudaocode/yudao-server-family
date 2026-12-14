@@ -25,7 +25,8 @@ use Workerman\Worker;
  *
  * 一个 Workerman 主进程下一个工作进程，里面是时钟、对账与控制命令（JobSchedulerRuntime）；处理器在它拉起的独立执行进程
  * （`yudao:job-run`）里运行。控制命令走 Channel 服务（YUDAO_CHANNEL_HOST:YUDAO_CHANNEL_PORT，由推送网关进程承载），
- * 数据库连接断开后由 ThinkORM 重连（调度进程只读 infra_job，不开事务）。停止（SIGTERM、SIGINT）见 JobSchedulerRuntime::stop。
+ * 数据库连接断开后由 ThinkORM 重连（调度进程只读 infra_job，不开事务）。停止（SIGTERM、SIGINT、SIGQUIT）见 JobSchedulerRuntime::stop；
+ * 前台运行时 Workerman 主进程收到信号后延后 1 秒才转给工作进程，这 1 秒里到点的执行照常开始，随后按停止流程结束。
  */
 final class JobCommand extends Command
 {
@@ -73,6 +74,12 @@ final class JobCommand extends Command
         $worker->onWorkerStop = static function () use (&$scheduler): void {
             if ($scheduler instanceof JobSchedulerRuntime) {
                 $scheduler->stop();
+            }
+            // SIGQUIT 是 Workerman 的优雅停止（也是 PHP 镜像的默认 StopSignal，docker stop 发它）：工作进程要等本进程的连接数归零
+            // 才退出，而 Channel 客户端的连接断开后会自动重连、不会归零，进程就一直挂着直到被 SIGKILL（容器退出码 137）。
+            // 执行进程已在 stop() 里结束，这里直接退出，与 SIGTERM、SIGINT 相同
+            if (Worker::getGracefulStop()) {
+                exit(0);
             }
         };
 

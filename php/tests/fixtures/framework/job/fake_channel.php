@@ -7,7 +7,7 @@ declare(strict_types=1);
  * 处理 subscribe、publish，把收到的控制请求写进日志文件，并按场景扮演调度进程回执。
  *
  * 用法：php fake_channel.php <配置 JSON 文件>。配置：portFile、logFile、mode：
- * - ack：回 ok；reject：回 ok=false 与 message；silent：不回；foreign：先回一条别的请求的回执再回自己的；
+ * - ack：回 ok；reject：回 ok=false 与 message；silent：不回；close：收到请求后关闭连接；foreign：先回一条别的请求的回执再回自己的；
  * - slow：等 delayMs 毫秒再回 ok。
  */
 
@@ -90,6 +90,10 @@ while (is_resource($server)) {
                 switch ($config['mode']) {
                     case 'silent':
                         break;
+                    case 'close':
+                        fclose($stream);
+                        unset($clients[$key], $buffers[$key], $subscribed[$key]);
+                        continue 3;
                     case 'reject':
                         $send($stream, $ackChannel, $reply($request['requestId'], false, '定时任务调度进程正在停止'));
                         break;
