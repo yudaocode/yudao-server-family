@@ -27,13 +27,13 @@ internal sealed class ManualTime : TimeProvider
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
-        ManualTimer timer;
+        // 先在锁内定下到期时刻再登记：等待方（WaitForTimerAsync）与 Advance 都在同一把锁里读集合，看到的计时器已经初始化
+        var timer = new ManualTimer(this, callback, state);
         lock (_lock)
         {
-            timer = new ManualTimer(this, callback, state);
+            timer.SetLocked(dueTime, period);
             _timers.Add(timer);
         }
-        timer.Change(dueTime, period);
         return timer;
     }
 
@@ -92,14 +92,20 @@ internal sealed class ManualTime : TimeProvider
         {
             lock (owner._lock)
             {
-                DueTicks = dueTime == Timeout.InfiniteTimeSpan ? null : owner._ticks + dueTime.Ticks;
-                _period = period == Timeout.InfiniteTimeSpan ? -1 : period.Ticks;
-                if (FirstDue is null && DueTicks is { } due)
-                {
-                    FirstDue = TimeSpan.FromTicks(due);
-                }
+                SetLocked(dueTime, period);
             }
             return true;
+        }
+
+        /// <summary>在锁内调用：按当前时刻定下到期时刻与周期，第一次启动时记下 <see cref="FirstDue"/>。</summary>
+        public void SetLocked(TimeSpan dueTime, TimeSpan period)
+        {
+            DueTicks = dueTime == Timeout.InfiniteTimeSpan ? null : owner._ticks + dueTime.Ticks;
+            _period = period == Timeout.InfiniteTimeSpan ? -1 : period.Ticks;
+            if (FirstDue is null && DueTicks is { } due)
+            {
+                FirstDue = TimeSpan.FromTicks(due);
+            }
         }
 
         /// <summary>在锁内调用：周期计时器排下一次，否则停止。</summary>

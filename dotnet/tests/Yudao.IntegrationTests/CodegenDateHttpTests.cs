@@ -162,6 +162,11 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
         AdminSeed.AssertInvalid(await PageAsync(Q("visitTime", "2000-01-03 00:00:00")),
             "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'visitTime'; "
             + "Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [2000-01-03 00:00:00]");
+        // 生成的 index.vue 对非 BETWEEN 的 datetime 字段用 type="date"、value-format="YYYY-MM-DD" 的日期选择器（与 Java vue3 模板逐字节相同），
+        // 管理端经 qs 原样提交纯日期；固定 Java 对不带注解的 LocalDateTime 同样报绑定错误（datetime-query-java-probe.tsv 的 createTime=2000-01-02）
+        AdminSeed.AssertInvalid(await PageAsync(Q("visitTime", "2000-01-03")),
+            "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'visitTime'; "
+            + "Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [2000-01-03]");
         Assert.Equal([first], await IdsAsync($"{Q("birthday", "2000-01-02")}&{Q("visitDate", "2000-01-01,2000-01-02")}&{Q("visitTime", "2000-01-02T10:00:00")}"));
         AdminSeed.Evidence($"codegen-date {(fixture.IsPostgres ? "postgresql" : "mysql")}: ids {first},{second}; EQ/BETWEEN/>= 查询与绑定错误按 Java 断言通过");
     }

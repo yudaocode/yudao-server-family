@@ -237,9 +237,11 @@ internal static class MailSmtp
         private long _stepStarted;
 
         /// <summary>
-        /// 开始一步：TCP 连接、TLS 握手、问候、一条命令（写出与它的整条应答，含多行续行）、正文（写出与结束应答）各算一步。截止时间是开始时刻加单步
-        /// 时限，步内的每次底层读写只用剩下的时间，读到数据不重新计时（Java mail.smtp.timeout 是每次读取的 SO_TIMEOUT，读到数据即重新计时；
-        /// Go 按每步设一次连接 deadline，与这里相同）。所以服务端把一条应答拆成多段慢慢发时，整条应答仍在单步时限内结束。
+        /// 开始一步：TCP 连接、TLS 握手、问候、一条命令（写出与它的整条应答，含多行续行；AUTH LOGIN 的用户名、密码与 DATA 命令各算一条）、
+        /// 正文（写出与结束应答）各算一步。截止时间是开始时刻加单步时限，步内的每次底层读写只用剩下的时间，读到数据不重新计时（Java
+        /// mail.smtp.timeout 是每次读取的 SO_TIMEOUT，读到数据即重新计时）。所以服务端把一条应答拆成多段慢慢发时，整条应答仍在单步时限内结束。
+        /// Go 同样按步设连接 deadline，但按 net/smtp 的调用划分：认证的全部往返共用一步，DATA 命令到正文结束应答共用一步，见 dotnet/AGENTS.md
+        /// 第 9 节「邮件」。
         /// </summary>
         public void BeginStep() => _stepStarted = options.Time.GetTimestamp();
 
@@ -445,7 +447,11 @@ internal static class MailSmtp
             }
         }
 
-        /// <summary>校验证书链与主机名（JavaMail 默认不校验主机名）；配置了测试根证书时只信任它们。</summary>
+        /// <summary>
+        /// 校验证书链与主机名，同固定 Java：Angus Mail 2.0.5 <c>SocketFetcher#configureSSLSocket</c> 的
+        /// <c>mail.smtp.ssl.checkserveridentity</c> 默认 true（按 LDAPS 规则校验主机名，隐式 TLS 与 STARTTLS 都经它），yudao 的
+        /// <c>MailSendServiceImpl</c> 没有覆盖。信任库用系统信任库（Java 为 JDK 默认信任库）；配置了测试根证书时只信任它们。
+        /// </summary>
         private bool ValidateCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
         {
             var ok = errors == SslPolicyErrors.None;

@@ -12,6 +12,8 @@
 - JobLogDO 标注 @TenantIgnore
 """
 
+import json
+import os
 import secrets
 import unittest
 
@@ -109,6 +111,56 @@ class JobLogTest(unittest.TestCase):
         self.assertEqual(body["data"]["id"], self.failed, body)
         self.assertEqual(ids(api("GET", "/infra/job-log/page", token=token, tenant_id=tenant_id, query={"handlerName": self.tag})),
                          [self.failed, self.running, self.done])
+
+
+JAVA_CONTRACT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "job_log_java_9be291b8.json")
+CONTRACT_DAY = "2025-02-03 "
+# 与固定 Java 契约同一份种子（project_duibiao/server-family/test/多语言/Java-9be291b8-任务日志HTTP契约与PHP对照.md 的
+# common_joblog_seed.py）：(id, job_id, handler_name, handler_param, execute_index, 开始, 结束, duration, status, result)
+CONTRACT_ROWS = [(47000001, 71001, "fixedJobContractAlpha", None, 1, "09:00:00", None, None, 0, None),
+                 (47000002, 71001, "fixedJobContractAlpha", "fixed=1", 2, "10:00:00", "10:00:02", 2000, 1, "完成"),
+                 (47000003, 71002, "fixedJobContractBeta", "retry", 3, "11:00:00", "11:00:03", 3000, 2, "失败样本")]
+CONTRACT_GETS = [("running", 47000001), ("success", 47000002), ("failure", 47000003), ("missing", 47000009)]
+CONTRACT_PAGES = [("all", {}), ("p1", {"pageNo": 1, "pageSize": 1}), ("p2", {"pageNo": 2, "pageSize": 1}), ("p3", {"pageNo": 3, "pageSize": 1}),
+                  ("beyond", {"pageNo": 4, "pageSize": 1}), ("jobA", {"jobId": 71001}), ("jobB", {"jobId": 71002}), ("jobMissing", {"jobId": 71003}),
+                  ("s0", {"status": 0}), ("s1", {"status": 1}), ("s2", {"status": 2}), ("handlerLike", {"handlerName": "ContractAlp"}),
+                  ("begin", {"beginTime": CONTRACT_DAY + "10:00:00"}), ("end", {"endTime": CONTRACT_DAY + "10:00:02"}),
+                  ("beginEnd", {"beginTime": CONTRACT_DAY + "10:00:00", "endTime": CONTRACT_DAY + "10:00:02"}),
+                  ("mixed", {"jobId": 71002, "status": 1}), ("early", {"endTime": CONTRACT_DAY + "09:00:00"})]
+
+
+class JobLogJavaContractTest(unittest.TestCase):
+    """固定 Java 9be291b8 真实 Tomcat 的 21 份完整响应（fixtures/job_log_java_9be291b8.json，与 PHP 对照用的同一份，服务时区 Asia/Shanghai）：
+    同一份种子写库后，4 个 get 与 17 个 page 的 code、msg 与 data 逐个相等，data 按 JSON 文本比较（字段顺序、整数与 null 一致）。"""
+
+    maxDiff = None
+
+    def test_matches_java_responses(self):
+        with open(JAVA_CONTRACT, encoding="utf-8") as f:
+            expected = json.load(f)
+        self.assertEqual(len(expected), len(CONTRACT_GETS) + len(CONTRACT_PAGES))
+
+        def lit(value):
+            return "NULL" if value is None else sql_string(value) if isinstance(value, str) else str(value)
+
+        run_sql("DELETE FROM infra_job_log WHERE id IN (47000001, 47000002, 47000003, 47000009)")
+        for log_id, job_id, handler, param, index, begin, end, duration, status, result in CONTRACT_ROWS:
+            values = (log_id, job_id, handler, param, index, CONTRACT_DAY + begin, CONTRACT_DAY + end if end else None, duration, status, result,
+                      CONTRACT_DAY + "12:00:00")
+            run_sql("INSERT INTO infra_job_log (id, job_id, handler_name, handler_param, execute_index, begin_time, end_time, duration, status, "
+                    "result, create_time) VALUES (" + ", ".join(map(lit, values)) + ")")
+        actual = {}
+        for key, log_id in CONTRACT_GETS:
+            actual["get_" + key] = api("GET", "/infra/job-log/get", query={"id": log_id})
+        for key, extra in CONTRACT_PAGES:
+            actual["page_" + key] = api("GET", "/infra/job-log/page",
+                                        query={"pageNo": 1, "pageSize": 10, "handlerName": "fixedJobContract", **extra})
+        self.assertEqual(list(actual), list(expected))
+        for key, want in expected.items():
+            with self.subTest(key=key):
+                got = actual[key]
+                self.assertEqual((got["code"], got["msg"]), (want["code"], want["msg"]))
+                self.assertEqual(json.dumps(got["data"], ensure_ascii=False), json.dumps(want["data"], ensure_ascii=False))
 
 
 if __name__ == "__main__":

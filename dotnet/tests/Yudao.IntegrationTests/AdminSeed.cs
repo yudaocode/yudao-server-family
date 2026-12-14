@@ -52,7 +52,10 @@ internal static class AdminSeed
     public static Task<long> SequenceLastValueAsync(ServerFixture fixture, string table) =>
         ScalarAsync(fixture, $"SELECT last_value FROM {table}_seq");
 
-    /// <summary>把实际取到的值记到本轮运行目录的 evidence.log（YUDAO_IT_RUN_DIR，未设置时不记），供汇报引用。</summary>
+    /// <summary>
+    /// 把实际取到的值记到本轮运行目录的 evidence.log，供汇报引用。目录取 YUDAO_IT_RUN_DIR（scripts/integration-test.sh 以绝对路径传入；直接运行
+    /// dotnet test 时未设置则不记，相对路径会按测试运行器切换后的工作目录解析）。
+    /// </summary>
     public static void Evidence(string line)
     {
         var dir = Environment.GetEnvironmentVariable("YUDAO_IT_RUN_DIR");

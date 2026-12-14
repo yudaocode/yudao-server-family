@@ -11,14 +11,23 @@
 -- 迁移任务及任何会建租户、签发令牌、调用这两条序列或写带 tenant_id 表的程序都已停止、数据库连接已关闭，执行期间没有并发写入与取号
 -- （序列定制为 CACHE 大于 1 时，旧会话手里预取的编号在 setval 之后仍会发出；根 SQL 的序列是默认的 CACHE 1）。
 -- 脚本先读各表最大编号、再单独 setval，两步之间不加锁、不是原子的比较并更新，setval 立即生效且不随事务回滚；执行期间若有其它会话取号或写入，序列可能落后于新写入的编号或被推回。
--- 用部署的业务 schema 作为 current_schema（search_path 指向导入的 schema）执行。执行账号是部署（运维）角色，要有：system_tenant、两张
--- 令牌表与当前 schema 里全部带整数 tenant_id 的表的 SELECT，system_tenant_seq 与 system_oauth2_access_token_seq 的 SELECT（读 last_value、
--- is_called）与 UPDATE（setval）。服务运行用的业务账号只需要表的读写与序列的 USAGE（取号），不需要也不应为本脚本另授这些权限。
+-- 两段 DO 各自执行：第二段失败（如缺令牌表或令牌序列的权限）时，第一段已做的 setval 不会撤销；补齐权限后复跑，两段都按各自的只前移条件收敛。
+-- 新开 psql -X 会话执行，search_path 的第一个可用 schema 必须是导入的业务 schema（脚本里的表与序列都是不带 schema 的名称，按它解析）。
+-- 执行账号是部署（运维）角色，要有：
+--   业务 schema 的 USAGE（表与序列的权限不含 schema 权限；缺少时这个 schema 被 search_path 跳过、current_schema() 为空，报 relation
+--   "system_tenant" does not exist 退出；search_path 里排在后面的 schema 有同名对象时会改落到它们上）；
+--   system_tenant、两张令牌表与当前 schema 里全部带整数 tenant_id 的表的 SELECT；system_tenant_seq 与 system_oauth2_access_token_seq 的
+--   SELECT（读 last_value、is_called）与 UPDATE（setval）；
+--   这些表的全部行都可见：表开了行级安全时，部署角色要是没有 FORCE ROW LEVEL SECURITY 的表所有者、BYPASSRLS 角色或超级用户，否则
+--   MAX(tenant_id) 只按策略放行的行计算，脚本照常退出、序列可能停在看不见的行之下。根 SQL 没有开行级安全。
+-- 服务运行用的业务账号只需要它本来就有的 schema USAGE、表的读写与序列的 USAGE（取号），不需要也不应为本脚本另授上面的权限。
 -- 候选表从 pg_catalog 枚举（pg_class、pg_attribute 对所有角色可见，不按表权限裁剪；information_schema 会隐去当前角色没有任何权限的表），
 -- 所以执行账号对其中某张表没有 SELECT 时，读取它的最大编号报 permission denied，脚本随 ON_ERROR_STOP 退出、序列不改，不会静默跳过。
--- 扫描范围：current_schema() 里的普通表与分区表（relkind r、p，不含视图、物化视图、外部表），列名恰为 tenant_id、类型为 bigint、integer、
--- smallint 且未删除的列；其它 schema（包括 search_path 里的其它 schema）不扫描，同名列不是整数的表不参与比较（自定义表的同名列若不是租户编号，
--- 只要是整数仍会参与，按需排除）。末尾的核对行只列租户与角色两张表，自定义表是否被推过要另行查询。
+-- 扫描范围：候选表是 current_schema() 里的普通表与分区表（relkind r、p，不含视图、物化视图、外部表）中，列名恰为 tenant_id、类型直接是
+-- bigint、integer、smallint 且未删除的列（以这些类型为基础的域类型不算，这类表不参与）。读取不加 ONLY，候选表的继承子表与分区（包括建在
+-- 其它 schema 里的）经父表一并计入，只检查父表的权限；不是候选表子表的、其它 schema（包括 search_path 里的其它 schema）里的表不扫描。
+-- 同名列不是整数的表不参与比较（自定义表的同名列若不是租户编号，只要是整数仍会参与，按需排除）。末尾的核对行只列租户与角色两张表，
+-- 自定义表是否被推过要另行查询。
 -- 执行：psql -X -At -v ON_ERROR_STOP=1 -d <库名> -f dotnet/scripts/postgresql-after-import.sql（scripts/testdb.sh 导入后执行同一文件）。
 DO $$
 DECLARE

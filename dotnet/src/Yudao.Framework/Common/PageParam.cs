@@ -22,7 +22,8 @@ public class PageParam
 }
 
 /// <summary>
-/// Java PageResult：字段顺序与 Jackson 输出一致（list、total），空列表输出 []。
+/// Java PageResult：字段顺序与 Jackson 输出一致（按字段声明顺序 total、list，固定 Java 9be291b8 实跑响应为 <c>{"total":…,"list":[…]}</c>），
+/// 空列表输出 []。
 /// </summary>
 public sealed class PageResult<T>
 {
@@ -32,9 +33,9 @@ public sealed class PageResult<T>
         Total = total;
     }
 
-    public IReadOnlyList<T> List { get; }
-
     public long Total { get; }
+
+    public IReadOnlyList<T> List { get; }
 
     /// <summary>转换列表元素。</summary>
     public PageResult<TResult> Map<TResult>(Func<T, TResult> convert) => new(List.Select(convert).ToList(), Total);
