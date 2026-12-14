@@ -10,7 +10,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import { insertAudit, updateAudit } from '../../framework/db/columns.js';
-import { DbSession } from '../../framework/db/session.js';
+import { DbSession, DbSessionTimeoutError } from '../../framework/db/session.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/exception/service-exception.js';
 import { parseJavaJson } from '../../framework/javajson/java-value.js';
@@ -109,7 +109,8 @@ export class SmsCodeService {
    * 才释放；会话中断时锁随之收回，这个会话上的写入也失败，失去锁的持有者不会再写入。
    *
    * 连接只在确认会话里没有命名锁时归还连接池（GET_LOCK 返回 0，或 RELEASE_ALL_LOCKS 恰好释放 1 个）；GET_LOCK 报错、返回 NULL、
-   * 释放报错或个数不对时废弃连接，服务端随会话结束收回锁，不会让池里的连接带着锁被别的请求借走。
+   * 释放报错或个数不对时废弃连接，服务端随会话结束收回锁，不会让池里的连接带着锁被别的请求借走。GET_LOCK 与 RELEASE_ALL_LOCKS
+   * 各自限时（`lockStatementTimeoutMs`），连接无响应时到期废弃：取锁按系统异常失败，释放则照常发送已写入的验证码。
    */
   private async lockMobile(mobile: string): Promise<MobileLock | null> {
     const key = keySendLock(mobile);
@@ -134,9 +135,9 @@ export class SmsCodeService {
     }
     let acquired: boolean;
     try {
-      acquired = await this.repository.tryLockMobile(session.manager, mobile);
+      acquired = await session.within(this.config.lockStatementTimeoutMs, (manager) => this.repository.tryLockMobile(manager, mobile));
     } catch (error) {
-      // 语句报错、连接中断时服务端可能已经取到锁而响应丢失；NULL 是服务端出错。都不把连接还给连接池，原错误照常抛出（系统异常）
+      // 语句报错、连接中断、到期无响应时服务端可能已经取到锁而响应丢失；NULL 是服务端出错。都不把连接还给连接池，原错误照常抛出（系统异常）
       await this.closeSession(session, false);
       await unlockRedis();
       throw error;
@@ -155,16 +156,23 @@ export class SmsCodeService {
     };
   }
 
-  /** 释放持锁会话上的命名锁，恰好释放 1 个时返回 true；报错或个数不对只记警告（不带手机号与锁名），由调用方废弃连接。 */
+  /**
+   * 释放持锁会话上的命名锁，恰好释放 1 个时返回 true；报错、个数不对或到期无响应只记警告（不带手机号与锁名），由调用方废弃连接
+   * （到期时 within 已经废弃）。
+   */
   private async releaseSessionLocks(session: DbSession): Promise<boolean> {
     try {
-      const released = await this.repository.releaseSessionLocks(session.manager);
+      const released = await session.within(this.config.lockStatementTimeoutMs, (manager) => this.repository.releaseSessionLocks(manager));
       if (released === 1) {
         return true;
       }
       logger.warn({ released }, '[createSmsCode][释放签发的数据库锁个数异常，废弃连接]');
     } catch (error) {
-      logger.warn({ err: error }, '[createSmsCode][释放签发的数据库锁失败，废弃连接]');
+      if (error instanceof DbSessionTimeoutError) {
+        logger.warn({ err: error }, '[createSmsCode][释放签发的数据库锁超时，已废弃连接]');
+      } else {
+        logger.warn({ err: error }, '[createSmsCode][释放签发的数据库锁失败，废弃连接]');
+      }
     }
     return false;
   }

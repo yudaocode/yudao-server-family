@@ -12,6 +12,11 @@ export interface SmsCodeConfig {
   readonly validateMaximumQuantity: number;
   readonly beginCode: number;
   readonly endCode: number;
+  /**
+   * 签发锁的 GET_LOCK 与 RELEASE_ALL_LOCKS 各自的时限（Node 增加的，Java 没有命名锁，不对应配置项与环境变量）：到期废弃持锁连接，
+   * 取锁按系统异常失败，释放则继续发送已写入的验证码。须小于 Redis 签发锁的 10 秒租期。
+   */
+  readonly lockStatementTimeoutMs: number;
 }
 
 /** 验证码上限：system_sms_code.code 在 MySQL 与 PostgreSQL 都是 varchar(6)。 */
@@ -31,6 +36,7 @@ export function defaultSmsCodeConfig(beginCode = 100_000, endCode = MAX_END_CODE
     validateMaximumQuantity: 5,
     beginCode,
     endCode,
+    lockStatementTimeoutMs: 5_000,
   };
 }
 

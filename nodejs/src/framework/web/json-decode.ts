@@ -11,6 +11,7 @@
  */
 import { SystemError, typeMismatch } from '../exception/service-exception.js';
 import { isBlank, javaTrim } from '../lang/java-string.js';
+import { LocalDate } from '../lang/local-date.js';
 
 /** 保留原文的 JSON 数字。 */
 export class JsonNumber {
@@ -111,7 +112,7 @@ export function decodeJsonBytes(bytes: Buffer): JsonValue {
 }
 
 /** DTO 字段的 Java 类型。 */
-export type FieldKind = 'string' | 'integer' | 'long' | 'boolean' | 'longSet' | 'stringList' | 'dateTime' | 'any';
+export type FieldKind = 'string' | 'integer' | 'long' | 'boolean' | 'longSet' | 'stringList' | 'dateTime' | 'localDate' | 'any';
 
 /**
  * LocalDateTime 字段的绑定结果：毫秒时间戳与带偏移的 ISO 文本是时刻（Date），其余是服务端时区的本地时间文本
@@ -346,6 +347,89 @@ function coerceDateTime(value: JsonValue, path: string): DateTimeInput | null {
   return `${y}-${mo}-${d} ${h}:${mi}:${s ?? '00'}${fraction ? `.${fraction}` : ''}`;
 }
 
+/** ISO_LOCAL_DATE_TIME（年份四位）：`HH:mm[:ss[.f]]`，小数 0～9 位（小数点后可以没有数字）。 */
+const ISO_LOCAL_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{0,9})?)?$/;
+
+/** 整数 JSON 数字在 int 范围内的值；不是整数为 undefined，越界为 null。 */
+function intToken(value: JsonValue | undefined): number | null | undefined {
+  if (!(value instanceof JsonNumber) || !value.isInteger) {
+    return undefined;
+  }
+  const parsed = BigInt(value.source);
+  return parsed < INTEGER_MIN || parsed > INTEGER_MAX ? null : Number(parsed);
+}
+
+/**
+ * LocalDate 字段（Java 基线 9be291b8 注册的 jsr310 LocalDateDeserializer.INSTANCE，逐条对照 Jackson 2.21.4 实跑，探针在
+ * `output/family-six-system-infra.PUzvG2/nodejs/codegen-localdate/`）：
+ * - 字符串先 String#trim，空串为 null；第 11 个字符是 `T` 时去掉末尾的一个 `Z` 后按 ISO_LOCAL_DATE_TIME 解析、只取日期，
+ *   否则按 ISO_LOCAL_DATE；失败是 InvalidFormatException，「请求参数类型错误:去空白后的原文」。`yyyy-MM-dd HH:mm:ss`、
+ *   带偏移的写法都不接受。带符号的扩展年份 Java 接受，写库时数据库报错，这里按系统异常；
+ * - 整数是纪元日（LocalDate.ofEpochDay，毫秒时间戳超出范围），超出 long 或纪元日范围按系统异常；小数、布尔、对象是
+ *   MismatchedInputException，「请求参数类型错误:字段路径」；
+ * - 数组 `[年, 月, 日]`：空数组为 null；首项不是整数、项数不是 3 按 MismatchedInputException；月、日不是整数（Java 读成 -1）、
+ *   超出 int 或日期不合法按系统异常。
+ */
+function coerceLocalDate(value: JsonValue, path: string): LocalDate | null {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value === 'string') {
+    const text = javaTrim(value);
+    if (text === '') {
+      return null;
+    }
+    let date: LocalDate | null;
+    if (text.length > 10 && text[10] === 'T') {
+      const match = ISO_LOCAL_DATE_TIME.exec(text.endsWith('Z') ? text.slice(0, -1) : text);
+      date = match === null ? null : LocalDate.of(Number(match[1]), Number(match[2]), Number(match[3]));
+      if (date !== null && (Number(match?.[4]) > 23 || Number(match?.[5]) > 59 || Number(match?.[6] ?? 0) > 59)) {
+        date = null;
+      }
+    } else {
+      date = LocalDate.parse(text);
+      if (date !== null && (date.year < 0 || date.year > 9999)) {
+        throw new SystemError(`字段 ${path} 的日期超出数据库 DATE 的范围`);
+      }
+    }
+    if (date === null) {
+      throw typeMismatch(text);
+    }
+    return date;
+  }
+  if (value instanceof JsonNumber) {
+    if (!value.isInteger) {
+      throw typeMismatch(path);
+    }
+    const epochDay = BigInt(value.source);
+    if (epochDay < LONG_MIN || epochDay > LONG_MAX) {
+      throw new SystemError(`字段 ${path} 的纪元日超出 Long 范围`);
+    }
+    const date = LocalDate.ofEpochDay(Number(epochDay));
+    if (date === null) {
+      throw new SystemError(`字段 ${path} 的纪元日超出 LocalDate 的范围`);
+    }
+    return date;
+  }
+  if (!Array.isArray(value)) {
+    throw typeMismatch(path);
+  }
+  if (value.length === 0) {
+    return null;
+  }
+  const year = intToken(value[0]);
+  if (year === undefined || value.length !== 3) {
+    throw typeMismatch(path);
+  }
+  const month = intToken(value[1]);
+  const day = intToken(value[2]);
+  const date = year === null || month === null || day === null ? null : LocalDate.of(year, month ?? -1, day ?? -1);
+  if (date === null) {
+    throw new SystemError(`字段 ${path} 的日期不合法`);
+  }
+  return date;
+}
+
 /** 按字段的 Java 类型做 Jackson 默认的标量转换；类型不符时按 Java 的分支抛出。 */
 export function coerceField(kind: FieldKind, value: JsonValue, path: string): unknown {
   switch (kind) {
@@ -380,6 +464,8 @@ export function coerceField(kind: FieldKind, value: JsonValue, path: string): un
       return value.map((item, index) => coerceString(item, `${path}[${index}]`));
     case 'dateTime':
       return coerceDateTime(value, path);
+    case 'localDate':
+      return coerceLocalDate(value, path);
     case 'any':
       return value;
   }

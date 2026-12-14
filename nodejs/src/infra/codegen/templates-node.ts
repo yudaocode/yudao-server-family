@@ -3,15 +3,17 @@
  * repository（表访问）、service、dto、controller、module 与错误码，放在 `nodejs/src/{模块}/{业务}/`。
  *
  * 类型对应：Long → bigint；Integer、Short、Byte → number；String 与其它未知类型 → string；Boolean → boolean（库里
- * bit(1)）；LocalDateTime、Date、LocalDate → Date（响应为毫秒时间戳）；BigDecimal、Double、Float → 库里读出的数字
- * 原文（string），响应转成 number；多选字段（CodegenHelper#isCollection）→ 数组（库里存 JSON 数组文本）。表按
- * BaseDO 与租户生成（creator、create_time、updater、update_time、deleted、tenant_id），主键一律按 Long。
+ * bit(1)）；LocalDateTime、Date → Date（库里 datetime，按服务端时区换算，响应为毫秒时间戳）；LocalDate（库里 DATE）→
+ * framework/lang 的 LocalDate（只有年月日，不经时区，响应为 [年, 月, 日]，请求按 jsr310 LocalDateDeserializer，范围查询
+ * 按 `LocalDate[]` 绑定）；BigDecimal、Double、Float → 库里读出的数字原文（string），响应转成 number；多选字段
+ * （CodegenHelper#isCollection）→ 数组（库里存 JSON 数组文本）。表按 BaseDO 与租户生成（creator、create_time、updater、
+ * update_time、deleted、tenant_id），主键一律按 Long。
  */
 import { BASE_DO_FIELDS, Scene } from './builder.js';
 import type { GenColumn, GenContext, GenFile } from './engine.js';
 import { toUnderlineCase, upperFirst } from './naming.js';
 
-type Kind = 'long' | 'int' | 'string' | 'bool' | 'time' | 'decimal';
+type Kind = 'long' | 'int' | 'string' | 'bool' | 'time' | 'date' | 'decimal';
 
 function kindOf(javaType: string): Kind {
   switch (javaType) {
@@ -25,8 +27,9 @@ function kindOf(javaType: string): Kind {
       return 'bool';
     case 'LocalDateTime':
     case 'Date':
-    case 'LocalDate':
       return 'time';
+    case 'LocalDate':
+      return 'date';
     case 'BigDecimal':
     case 'Double':
     case 'Float':
@@ -88,7 +91,7 @@ function modelType(c: NodeColumn): string {
   if (c.collection) {
     return { long: 'bigint[]', int: 'number[]' }[c.kind as 'long' | 'int'] ?? 'Array<string | null>';
   }
-  return { long: 'bigint', int: 'number', string: 'string', bool: 'boolean', time: 'Date', decimal: 'string' }[c.kind];
+  return { long: 'bigint', int: 'number', string: 'string', bool: 'boolean', time: 'Date', date: 'LocalDate', decimal: 'string' }[c.kind];
 }
 
 /** 库里读出的值转成模型属性。 */
@@ -105,9 +108,10 @@ function fromRow(c: NodeColumn): string {
     case 'bool':
       return `nullableOf(${value}, bitToBoolean)`;
     case 'time':
-      return c.column.javaType === 'LocalDate'
-        ? `nullableOf(${value}, (value) => clock.parse(\`\${String(value)} 00:00:00\`))`
-        : `nullableOf(${value}, (value) => clock.parse(String(value)))`;
+      return `nullableOf(${value}, (value) => clock.parse(String(value)))`;
+    case 'date':
+      // 数据源开了 dateStrings，DATE 读出 `yyyy-MM-dd` 原文
+      return `nullableOf(${value}, toLocalDate)`;
     default:
       return `toStringOrNull(${value})`;
   }
@@ -127,6 +131,8 @@ function dtoField(c: NodeColumn): { kind: string; type: string } {
       return { kind: 'boolean', type: 'boolean' };
     case 'time':
       return { kind: 'dateTime', type: 'DateTimeInput' };
+    case 'date':
+      return { kind: 'localDate', type: 'LocalDate' };
     default:
       // BigDecimal、Double、Float 按数字原文绑定
       return { kind: 'string', type: 'string' };
@@ -144,6 +150,8 @@ function toColumnValue(c: NodeColumn): string {
       return `${value} === null ? null : Number(${value})`;
     case 'time':
       return `${value} === null ? null : localDateTimeText(${value}, this.clock)`;
+    case 'date':
+      return `${value} === null ? null : ${value}.toString()`;
     default:
       return value;
   }
@@ -179,6 +187,9 @@ function pageQuery(c: NodeColumn): { type: string; bind: string; condition: stri
   const condition = c.column.listOperationCondition;
   if (condition === 'BETWEEN' && c.kind === 'time' && !c.collection) {
     return { type: 'TimeRange', bind: `query.timeRange(${name})`, condition: `betweenIfPresent(query, ${column}, ${field});` };
+  }
+  if (condition === 'BETWEEN' && c.kind === 'date' && !c.collection) {
+    return { type: 'DateRange', bind: `query.dateRange(${name})`, condition: `betweenIfPresent(query, ${column}, ${field});` };
   }
   const binders: Partial<Record<Kind, [string, string]>> = { int: ['number', 'int'], long: ['bigint', 'long'], bool: ['boolean', 'bool'] };
   const [type, method] = condition === 'LIKE' ? ['string', 'string'] : (binders[c.kind] ?? ['string', 'string']);
@@ -380,6 +391,7 @@ ${conditions}        return query;
           'toBigIntOrNull',
           'toInt',
           'toIntListOrNull',
+          'toLocalDate',
           'toLongListOrNull',
           'toStringListOrNull',
           'toStringOrNull',
@@ -390,8 +402,9 @@ ${conditions}        return query;
         ['betweenIfPresent', 'compareIfPresent', 'eqIfPresent', 'jsonContainsIfPresent', 'likeIfPresent', 'type PageResult', 'selectPage'],
       ],
       [`${FRAMEWORK}/db/zone-clock.js`, ['type ZoneClock']],
+      [`${FRAMEWORK}/lang/local-date.js`, ['type LocalDate']],
       [`${FRAMEWORK}/tenant/tenant-scope.js`, ['applyTenant', 'type TenantScope']],
-      [`${FRAMEWORK}/web/request-params.js`, ['type PageParam', 'type TimeRange']],
+      [`${FRAMEWORK}/web/request-params.js`, ['type DateRange', 'type PageParam', 'type TimeRange']],
     ]) +
     '\n' +
     body
@@ -517,6 +530,7 @@ ${respValues}  };
 `;
   return (
     imports(body, [
+      [`${FRAMEWORK}/lang/local-date.js`, ['type LocalDate']],
       [`${FRAMEWORK}/web/dto.js`, ['Field', 'notEmpty', 'notNull']],
       [`${FRAMEWORK}/web/json-decode.js`, ['type DateTimeInput']],
       [`./${n.business}.repository.js`, [`type ${s}`]],

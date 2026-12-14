@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { DataSource } from 'typeorm';
 
 import { SystemError } from '../exception/service-exception.js';
-import { DbSession } from './session.js';
+import { DbSession, DbSessionTimeoutError } from './session.js';
 
-/** QueryRunner 替身：记录 connect、release 与物理连接的 destroy 顺序。 */
+/** QueryRunner 替身：记录 connect、release 与物理连接的 destroy、socket 关闭的顺序。 */
 function dataSource(options: { connectError?: Error; connection?: unknown; destroyError?: Error } = {}) {
   const events: string[] = [];
   const connection = options.connection ?? {
@@ -13,6 +13,11 @@ function dataSource(options: { connectError?: Error; connection?: unknown; destr
       if (options.destroyError !== undefined) {
         throw options.destroyError;
       }
+    },
+    stream: {
+      destroy: () => {
+        events.push('socket');
+      },
     },
   };
   const runner = {
@@ -53,18 +58,68 @@ describe('独占连接的数据库会话', () => {
     expect(events).toEqual(['connect', 'release']);
   });
 
-  it('discard 先关闭物理连接（移出连接池）再交还 QueryRunner', async () => {
+  it('discard 先关闭物理连接（移出连接池）、立即关闭 socket，再交还 QueryRunner', async () => {
     const { source, events } = dataSource();
     const session = await DbSession.open(source);
     await session.discard();
     await session.release();
-    expect(events).toEqual(['connect', 'destroy', 'release']);
+    expect(events).toEqual(['connect', 'destroy', 'socket', 'release']);
   });
 
-  it('关闭物理连接出错时仍交还 QueryRunner，并抛出该错误', async () => {
+  it('关闭物理连接出错时仍关闭 socket、交还 QueryRunner，并抛出该错误', async () => {
     const { source, events } = dataSource({ destroyError: new Error('socket already closed') });
     const session = await DbSession.open(source);
     await expect(session.discard()).rejects.toThrow('socket already closed');
-    expect(events).toEqual(['connect', 'destroy', 'release']);
+    expect(events).toEqual(['connect', 'destroy', 'socket', 'release']);
+  });
+});
+
+describe('会话上的限时语句（受控替身、小时限）', () => {
+  it('时限内完成：返回结果，会话照常可归还', async () => {
+    const { source, events, runner } = dataSource();
+    const session = await DbSession.open(source);
+    expect(await session.within(1_000, async (manager) => ((manager as unknown) === runner.manager ? 1 : 0))).toBe(1);
+    await session.release();
+    expect(events).toEqual(['connect', 'release']);
+  });
+
+  it('时限内报错：原错误抛出，不废弃（由调用方决定）', async () => {
+    const { source, events } = dataSource();
+    const session = await DbSession.open(source);
+    const error = new Error('ER_QUERY_INTERRUPTED');
+    await expect(session.within(1_000, () => Promise.reject(error))).rejects.toBe(error);
+    expect(events).toEqual(['connect']);
+  });
+
+  it('到期无响应：废弃会话（移出连接池、关闭 socket、交还 QueryRunner）并抛出超时；迟到的拒绝不成为未处理的拒绝', async () => {
+    const { source, events } = dataSource();
+    const session = await DbSession.open(source);
+    let rejectLate: (error: Error) => void = () => undefined;
+    const pending = new Promise<number>((_resolve, reject) => {
+      rejectLate = reject;
+    });
+    const started = Date.now();
+    const error = await session.within(30, () => pending).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(DbSessionTimeoutError);
+    expect(error).toBeInstanceOf(SystemError);
+    expect((error as Error).message).toBe('数据库会话的语句 30 毫秒内没有完成，已废弃连接');
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(events).toEqual(['connect', 'destroy', 'socket', 'release']);
+    // 之后的关闭不再操作
+    await session.release();
+    await session.discard();
+    expect(events).toEqual(['connect', 'destroy', 'socket', 'release']);
+    rejectLate(new Error('Connection lost'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  it('到期且废弃本身出错：仍抛超时，废弃的错误作为 cause', async () => {
+    const destroyError = new Error('socket already closed');
+    const { source, events } = dataSource({ destroyError });
+    const session = await DbSession.open(source);
+    const error = await session.within(10, () => new Promise<never>(() => undefined)).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(DbSessionTimeoutError);
+    expect((error as Error).cause).toBe(destroyError);
+    expect(events).toEqual(['connect', 'destroy', 'socket', 'release']);
   });
 });

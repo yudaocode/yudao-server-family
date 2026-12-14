@@ -66,6 +66,26 @@ afterAll(() => {
 });
 
 describe('生成的 TypeScript 后端代码', () => {
+  it('DATE（LocalDate）与 DATETIME（LocalDateTime）分开：DATE 读写 yyyy-MM-dd、响应 [年, 月, 日]，不经服务端时区', () => {
+    const base = fixtures()[0]!;
+    const odd = oddCase(base);
+    const table: GenTableInput = { ...odd.table, parentMenuId: odd.table.parentMenuId === null ? null : BigInt(odd.table.parentMenuId) };
+    const files = new Map(execute('MYSQL', table, odd.columns).map((file) => [file.path.split('.').slice(-2).join('.'), file.code]));
+    const repository = files.get('repository.ts') ?? '';
+    expect(repository).toContain('  birth: LocalDate | null;');
+    expect(repository).toContain('    birth: nullableOf(row.birth, toLocalDate),');
+    expect(repository).toContain('  birth: DateRange;');
+    expect(repository).not.toContain('00:00:00');
+    // DATETIME 的 create_time 仍按服务端时区换算
+    expect(repository).toContain('createTime: clock.parse(String(row.create_time)),');
+    const dto = files.get('dto.ts') ?? '';
+    expect(dto).toContain(`@Field('localDate', notNull(`);
+    expect(dto).toContain('  birth!: LocalDate | null;');
+    expect(dto).toContain('  birth: LocalDate | null;');
+    expect(files.get('service.ts')).toContain(`setIfNotNull(values, 'birth', req.birth === null ? null : req.birth.toString());`);
+    expect(files.get('controller.ts')).toContain(`birth: query.dateRange('birth'),`);
+  });
+
   // 每个夹具生成的代码写到 src 下的临时目录（相对路径引用 framework），经 tsc 与 ESLint 检查，结束后删除
   it('能通过 tsc 与 ESLint', () => {
     const cases = fixtures();

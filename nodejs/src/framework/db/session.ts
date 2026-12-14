@@ -4,7 +4,11 @@
  * 归还前要确认会话状态已经清理干净。TypeORM 1.1.4 的 MysqlQueryRunner#release 只调用 mysql2 PoolConnection#release，
  * 连接原样回到池里，下一个借用者接着用同一个服务端会话（数据源没有开 mysql2 的 resetOnRelease，归还时不发 COM_RESET_CONNECTION）；
  * mysql2 3.26 只在连接级错误（连接的 error、end 事件）时把连接移出池，语句报错不移出。清理结果不确定时用 discard：
- * PoolConnection#destroy 把连接移出池并关闭 socket，服务端随会话结束收回命名锁；之后 QueryRunner#release 对它不再归还。
+ * PoolConnection#destroy 把连接移出池，服务端随会话结束收回命名锁；之后 QueryRunner#release 对它不再归还。
+ *
+ * mysql2 3.26.1 的 destroy 只是 close：置 `_closing` 后 `stream.end()` 半关闭，对端不应答时 socket 一直不关；socket 关闭时因为
+ * `_closing` 直接返回，进行中的语句不会收到错误，它的 Promise 永不结束。所以 discard 另外 `stream.destroy()` 立即关闭 socket，
+ * 限时的语句（within）到期后不再等它。
  */
 import type { DataSource, EntityManager, QueryRunner } from 'typeorm';
 
@@ -13,11 +17,23 @@ import { SystemError } from '../exception/service-exception.js';
 /** mysql2 PoolConnection 里用到的部分。 */
 interface PhysicalConnection {
   destroy(): void;
+  /** 底层 socket（net.Socket 或 TLS socket）。 */
+  readonly stream?: { destroy(): void } | null;
 }
 
 function isPhysicalConnection(value: unknown): value is PhysicalConnection {
   return typeof (value as { destroy?: unknown } | null)?.destroy === 'function';
 }
+
+/** 会话上的限时语句到期：会话已废弃（物理连接已关闭、不回连接池）。 */
+export class DbSessionTimeoutError extends SystemError {
+  constructor(timeoutMs: number, options?: { cause?: unknown }) {
+    super(`数据库会话的语句 ${timeoutMs} 毫秒内没有完成，已废弃连接`, options);
+    this.name = 'DbSessionTimeoutError';
+  }
+}
+
+const EXPIRED: unique symbol = Symbol('expired');
 
 export class DbSession {
   private closed = false;
@@ -48,6 +64,34 @@ export class DbSession {
     return this.runner.manager;
   }
 
+  /**
+   * 在会话上执行 work，最多等 timeoutMs 毫秒。到期时废弃会话（关闭物理连接、不回连接池），抛出 DbSessionTimeoutError（废弃本身的
+   * 错误作为 cause）；work 之后的结果与错误都丢弃（Promise.race 已订阅，迟到的拒绝不成为未处理的拒绝）。这里不取消服务端的语句：
+   * 服务端在读到断开时结束会话、收回会话的命名锁，未提交的写入随之回滚。
+   */
+  async within<T>(timeoutMs: number, work: (manager: EntityManager) => Promise<T>): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<typeof EXPIRED>((resolve) => {
+      timer = setTimeout(() => resolve(EXPIRED), timeoutMs);
+    });
+    let result: T | typeof EXPIRED;
+    try {
+      result = await Promise.race([work(this.manager), expired]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (result !== EXPIRED) {
+      return result;
+    }
+    let cause: unknown;
+    try {
+      await this.discard();
+    } catch (error) {
+      cause = error;
+    }
+    throw new DbSessionTimeoutError(timeoutMs, cause === undefined ? undefined : { cause });
+  }
+
   /** 会话状态已确认清理：连接归还连接池。 */
   async release(): Promise<void> {
     if (this.markClosed()) {
@@ -55,11 +99,15 @@ export class DbSession {
     }
   }
 
-  /** 会话状态不确定：关闭物理连接，不归还连接池。 */
+  /** 会话状态不确定：移出连接池并立即关闭 socket，不归还连接池。 */
   async discard(): Promise<void> {
     if (this.markClosed()) {
       try {
-        this.connection.destroy();
+        try {
+          this.connection.destroy();
+        } finally {
+          this.connection.stream?.destroy();
+        }
       } finally {
         await this.runner.release();
       }

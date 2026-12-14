@@ -3,6 +3,8 @@
  */
 import type { EntityManager, ObjectLiteral, SelectQueryBuilder, UpdateQueryBuilder } from 'typeorm';
 
+import { LocalDate } from '../lang/local-date.js';
+
 /** mysql2 以字符串读出的 bigint（也接受 number、bigint）转成 bigint。 */
 export function toBigInt(value: unknown): bigint {
   if (typeof value === 'bigint') {
@@ -104,6 +106,18 @@ export function parseNullableLongSet(value: unknown): Array<bigint | null> | nul
 /** 可空列：值为 NULL 时为 null，否则按 convert 转换。 */
 export function nullableOf<T>(value: unknown, convert: (value: unknown) => T): T | null {
   return value === null || value === undefined ? null : convert(value);
+}
+
+/**
+ * DATE 列（Java LocalDate）：数据源开了 dateStrings，mysql2 读出 `yyyy-MM-dd` 原文，直接取年月日，不经时区换算。零日期等
+ * 不是合法日期的原文抛错。
+ */
+export function toLocalDate(value: unknown): LocalDate {
+  const date = typeof value === 'string' ? LocalDate.parse(value) : null;
+  if (date === null) {
+    throw new TypeError(`无法转成 LocalDate 的列值：${String(value)}`);
+  }
+  return date;
 }
 
 /**

@@ -88,6 +88,10 @@ class FakeDb {
   /** 服务端已经取到锁，响应丢失（语句报错返回）。 */
   getLockAcquiredBeforeError = false;
   getLockNull = false;
+  /** 服务端取到锁后连接不再应答（mysql2 关闭连接时也不通知进行中的语句，Promise 永不结束）。 */
+  getLockHang = false;
+  /** RELEASE_ALL_LOCKS 发出后连接不再应答，锁还在。 */
+  releaseHang = false;
   /** 非致命的语句错误：会话还在、锁还在。 */
   releaseError: Error | null = null;
   /** RELEASE_ALL_LOCKS 返回异常值且不释放。 */
@@ -173,6 +177,9 @@ class FakeSession {
         return [{ locked: db.result(0) }];
       }
       db.owners.set(name, { session: this, count: (owner?.count ?? 0) + 1 });
+      if (db.getLockHang) {
+        return new Promise<never>(() => undefined);
+      }
       if (db.getLockError !== null) {
         throw db.getLockError;
       }
@@ -180,6 +187,9 @@ class FakeSession {
     }
     if (sql === 'SELECT RELEASE_ALL_LOCKS() AS released') {
       this.statements.push('RELEASE_ALL_LOCKS');
+      if (db.releaseHang) {
+        return new Promise<never>(() => undefined);
+      }
       if (db.releaseError !== null) {
         throw db.releaseError;
       }
@@ -487,5 +497,51 @@ describe('短信验证码签发锁', () => {
       '[createSmsCode][释放签发锁失败]',
     ]);
     expect(renderedLogs()).not.toContain(MOBILE);
+  });
+});
+
+describe('短信验证码签发锁的语句时限（受控替身、小时限）', () => {
+  it('写入后释放语句无响应：到期废弃持锁连接，已写入的验证码照常发送，日志不带手机号；之后重试照常签发', async () => {
+    const { redis, db, repository, sent, send } = setup({ sendFrequencyMs: 0, lockStatementTimeoutMs: 20 });
+    db.releaseHang = true;
+    const started = Date.now();
+    await send();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(db.sessions[0].statements).toEqual(['GET_LOCK', 'RELEASE_ALL_LOCKS']);
+    expect(db.sessions[0].destroyed).toBe(true);
+    expectNoLockPooled(db);
+    expect(redis.values.has(LOCK_KEY)).toBe(false);
+    expect(repository.rows).toHaveLength(1);
+    expect(sent).toEqual([MOBILE]);
+    expect(logs.map((entry) => entry.message)).toEqual(['[createSmsCode][释放签发的数据库锁超时，已废弃连接]']);
+    expect(renderedLogs()).toContain('DbSessionTimeoutError');
+    expect(renderedLogs()).not.toContain(MOBILE);
+
+    db.releaseHang = false;
+    await send();
+    expect(repository.rows.map((row) => row.todayIndex)).toEqual([1, 2]);
+    expect(sent).toEqual([MOBILE, MOBILE]);
+    expect(db.sessions[1].destroyed).toBe(false);
+    expectNoLockPooled(db);
+  });
+
+  it('GET_LOCK 已在服务端取到而连接无响应：到期按系统异常失败（不是发送过快），废弃连接收回锁、删除 Redis 键，不读写', async () => {
+    const { redis, db, repository, sent, send } = setup({ lockStatementTimeoutMs: 20 });
+    db.getLockHang = true;
+    const error = await failure(send());
+    expect(error).toBeInstanceOf(SystemError);
+    expect(error).not.toBeInstanceOf(ServiceException);
+    expect((error as Error).name).toBe('DbSessionTimeoutError');
+    expect(db.sessions[0].destroyed).toBe(true);
+    expectNoLockPooled(db);
+    expect(redis.values.has(LOCK_KEY)).toBe(false);
+    expect(repository.reads).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+
+    db.getLockHang = false;
+    await send();
+    expect(repository.rows).toHaveLength(1);
+    expect(sent).toEqual([MOBILE]);
+    expectNoLockPooled(db);
   });
 });

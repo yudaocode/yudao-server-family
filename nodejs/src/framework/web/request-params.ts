@@ -9,6 +9,7 @@
  */
 import { invalidParam, missingParam, SystemError, typeMismatch } from '../exception/service-exception.js';
 import { hasText, javaTrim, trimAllWhitespace } from '../lang/java-string.js';
+import { LocalDate } from '../lang/local-date.js';
 import { javaParseInteger } from './json-decode.js';
 
 /**
@@ -252,25 +253,37 @@ export const PAGE_SIZE_NONE = -1;
 /** `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：两端都可能为空，值为本地时间文本。 */
 export type TimeRange = readonly [string | null, string | null];
 
+/**
+ * `LocalDate[]` 字段（同样 `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，代码生成的 DATE 列范围查询）：两端都可能为空，
+ * 值为 `yyyy-MM-dd`（时分秒丢弃）。
+ */
+export type DateRange = readonly [string | null, string | null];
+
 /** Spring DataBinder 的 autoGrowCollectionLimit：下标写法的数组最多扩到 256 项。 */
 const AUTO_GROW_COLLECTION_LIMIT = 256;
 
+/** 带 `@DateTimeFormat` 的时间数组的元素类型：Java 类名与单个值的转换（没有文本为 null，不合法为 undefined）。 */
+export interface TemporalType {
+  readonly javaType: string;
+  convert(text: string): string | null | undefined;
+}
+
 /**
- * 整个 `LocalDateTime[]` 赋值（`name` 或 `name[]`）有一项转换失败：Spring 6.2.19 实测，单个值回显整个原值，多个值回显
- * 第一个值，目标元素类型不带注解。
+ * 整个时间数组赋值（`name` 或 `name[]`）有一项转换失败：Spring 6.2.19 实测，单个值回显整个原值，多个值回显第一个值，
+ * 目标元素类型不带注解。
  */
-function timeArrayMismatch(name: string, sourceType: string, shown: string): Error {
+function timeArrayMismatch(name: string, sourceType: string, shown: string, type: TemporalType): Error {
   return invalidParam(
-    `Failed to convert property value of type '${sourceType}' to required type 'java.time.LocalDateTime[]' for property '${name}'; ` +
-      `Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [${shown}]`,
+    `Failed to convert property value of type '${sourceType}' to required type '${type.javaType}[]' for property '${name}'; ` +
+      `Failed to convert from type [java.lang.String] to type [${type.javaType}] for value [${shown}]`,
   );
 }
 
 /** `name[下标]` 一项转换失败：属性名带原样下标，回显第一个值（不去空白），目标类型带注解。 */
-function timeElementMismatch(key: string, sourceType: string, shown: string): Error {
+function timeElementMismatch(key: string, sourceType: string, shown: string, type: TemporalType): Error {
   return invalidParam(
-    `Failed to convert property value of type '${sourceType}' to required type 'java.time.LocalDateTime' for property '${key}'; ` +
-      `Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [${shown}]`,
+    `Failed to convert property value of type '${sourceType}' to required type '${type.javaType}' for property '${key}'; ` +
+      `Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat ${type.javaType}] for value [${shown}]`,
   );
 }
 
@@ -319,6 +332,27 @@ export function parseLocalDateTime(text: string): string | null {
   const nanos = fraction === undefined || fraction === '.' ? '' : fraction;
   return `${year}-${month}-${day} ${hour}:${minute}:${second ?? '00'}${nanos}`;
 }
+
+/**
+ * `LocalDate` 按 `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`：整段符合模式（STRICT）时取日期部分，否则回退 ISO
+ * `LocalDate.parse`（只认 `yyyy-MM-dd`，带 `T` 的写法不接受）；返回 `yyyy-MM-dd`，不合法时为 null。Spring 6.2.19 实跑见
+ * `output/family-six-system-infra.PUzvG2/nodejs/codegen-localdate/result.tsv`（QUERY 行）。年份只认四位（同 parseLocalDateTime）。
+ */
+export function parseLocalDate(text: string): string | null {
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text)) {
+    return parseLocalDateTime(text)?.slice(0, 10) ?? null;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    return LocalDate.parse(text)?.toString() ?? null;
+  }
+  return null;
+}
+
+const LOCAL_DATE_TIME: TemporalType = { javaType: 'java.time.LocalDateTime', convert: convertDateTime };
+const LOCAL_DATE: TemporalType = {
+  javaType: 'java.time.LocalDate',
+  convert: (text) => (hasText(text) ? (parseLocalDate(text) ?? undefined) : null),
+};
 
 /**
  * AbstractNestablePropertyAccessor#getPropertyNameKeyEnd：从 start 起找与前面 `[` 配对的 `]`（中间成对的 `[`、`]` 跳过），
@@ -505,7 +539,7 @@ export class QueryBinder {
     }
     const value = convertDateTime(first);
     if (value === undefined) {
-      this.record(name, timeElementMismatch(name, sourceTypeOf(values), first), rank);
+      this.record(name, timeElementMismatch(name, sourceTypeOf(values), first, LOCAL_DATE_TIME), rank);
       return null;
     }
     return value;
@@ -514,6 +548,15 @@ export class QueryBinder {
   /** `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：Mapper 的 betweenIfPresent 只用前两项。 */
   timeRange(name: string): TimeRange {
     const values = this.timeValues(name);
+    return [values[0] ?? null, values[1] ?? null];
+  }
+
+  /**
+   * `LocalDate[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，代码生成的 DATE 列）：数组的绑定规则同
+   * {@link timeValues}，元素按 {@link parseLocalDate} 转换，错误文案的类型为 `java.time.LocalDate`；只用前两项。
+   */
+  dateRange(name: string): DateRange {
+    const values = this.timeValues(name, LOCAL_DATE);
     return [values[0] ?? null, values[1] ?? null];
   }
 
@@ -534,9 +577,9 @@ export class QueryBinder {
    * 逐条结果与 Spring 实跑一致的用例见 testdata 下的 time-range-spring-probe.tsv、time-range-spring-probe-extra.tsv 与
    * time-range-spring-probe-r9.tsv。
    */
-  timeValues(name: string): Array<string | null> {
+  timeValues(name: string, type: TemporalType = LOCAL_DATE_TIME): Array<string | null> {
     const plain = this.source.raw(name);
-    let array = plain.length > 0 ? this.timeArray(name, plain, NAMED) : null;
+    let array = plain.length > 0 ? this.timeArray(name, plain, NAMED, type) : null;
     const prefix = `${name}[`;
     const keys = [...new Set(this.source.names())].filter((key) => key.startsWith(prefix) && key !== `${name}[]`).sort();
     for (const key of keys) {
@@ -547,7 +590,7 @@ export class QueryBinder {
       }
       if (isNestedKey(key, end)) {
         throw new SystemError(
-          `NullValueInNestedPathException: Invalid property '${name}': Could not instantiate property type [java.time.LocalDateTime] to auto-grow nested property path`,
+          `NullValueInNestedPathException: Invalid property '${name}': Could not instantiate property type [${type.javaType}] to auto-grow nested property path`,
         );
       }
       let text = key.slice(prefix.length, end);
@@ -561,9 +604,9 @@ export class QueryBinder {
       }
       const values = this.source.raw(key);
       const first = values[0] ?? '';
-      const value = convertDateTime(first);
+      const value = type.convert(first);
       if (value === undefined) {
-        this.record(key, timeElementMismatch(`${name}[${text}]`, sourceTypeOf(values), first));
+        this.record(key, timeElementMismatch(`${name}[${text}]`, sourceTypeOf(values), first, type));
         continue;
       }
       const index = Number(parsedIndex);
@@ -584,7 +627,7 @@ export class QueryBinder {
       if (rank === MARKED) {
         array = [];
       } else if (values.length > 0) {
-        array = this.timeArray(name, values, rank) ?? array;
+        array = this.timeArray(name, values, rank, type) ?? array;
       }
     }
     return array ?? [];
@@ -594,15 +637,15 @@ export class QueryBinder {
    * 整个数组赋值：单个值经 StringToArrayConverter 按 `,` 拆开、各段 String#trim（空串为零项）；多个值经
    * ArrayToArrayConverter 逐个转换、不去空白。失败时记一条参数错误并返回 null（字段不赋值）。
    */
-  private timeArray(name: string, values: readonly string[], rank: number): Array<string | null> | null {
+  private timeArray(name: string, values: readonly string[], rank: number, type: TemporalType): Array<string | null> | null {
     const single = values.length === 1;
     const raw = values[0] ?? '';
     const parts = single ? (raw === '' ? [] : raw.split(',').map((part) => javaTrim(part))) : values;
     const result: Array<string | null> = [];
     for (const part of parts) {
-      const value = convertDateTime(part);
+      const value = type.convert(part);
       if (value === undefined) {
-        this.record(name, timeArrayMismatch(name, sourceTypeOf(values), raw), rank);
+        this.record(name, timeArrayMismatch(name, sourceTypeOf(values), raw, type), rank);
         return null;
       }
       result.push(value);
