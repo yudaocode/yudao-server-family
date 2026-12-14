@@ -10,7 +10,8 @@ SecurityBackend 与真实登录的管理员令牌），两个时区下经 HTTP �
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
 - do.vm 按 column.primaryKey 标 @TableId，PostgreSQL 上 IdType.INPUT + @KeySequence 取 `<表名>_seq`
 - BaseDO.deleted 为 @TableLogic：插入时为 null，MyBatis-Plus 3.5.18.1 按 NOT_NULL 策略不写、取列默认值（MySQL bit(1)
-  默认 b'0'，PostgreSQL int2 默认 0）；删除写 deleted = 1，查询带 deleted = 0
+  默认 b'0'，PostgreSQL int2 默认 0）；删除写 deleted = 1，查询带 deleted = 0。列没有默认值时同样不写：NOT NULL 拒绝
+  插入，允许 NULL 时新行为 NULL、查不到
 - LocalDate 字段的响应按 JavaTimeModule LocalDateSerializer 输出 [年,月,日]（固定 Java Spring MVC 在上海与 UTC 实跑
   `{"birthDate":[2000,1,2]}`，YudaoJacksonAutoConfiguration 只把 LocalDateTime 改成毫秒时间戳）；LocalDateTime 为毫秒时间戳
 - 新增请求里的编号：serviceImpl.vm 单表的 create 为 BeanUtils.toBean + mapper.insert、没有事务，DO 的 @TableId 在 MySQL
@@ -331,6 +332,78 @@ func TestGeneratedExplicitID(t *testing.T) {
 	}
 }
 
+// TestGeneratedDeletedWithoutDefault 生成模型新增不写 deleted、取列默认值（同 MyBatis-Plus 插入时为 null 的 deleted 按
+// NOT_NULL 策略不写）的支持边界：列为 NOT NULL 且没有默认值时新增被数据库拒绝（MySQL 严格模式 1364、PostgreSQL 23502），
+// 允许 NULL 且没有默认值时新行为 NULL、查询带 deleted = 0 查不到；Java 的 INSERT 同样不写这一列，结果相同。结束时删掉
+// 这些行并恢复列定义（NOT NULL、默认 0）。
+func TestGeneratedDeletedWithoutDefault(t *testing.T) {
+	ctx := context.Background()
+	ts := tenant.Of(1)
+	operator := int64(1)
+	gdb, err := db.Open(os.Getenv("CODEGEN_RUN_DB"), time.UTC, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		sqlDB, _ := gdb.DB()
+		_ = sqlDB.Close()
+	}()
+	exec := func(sql string) {
+		if err := gdb.Exec(sql).Error; err != nil {
+			t.Fatalf("%s：%v", sql, err)
+		}
+	}
+	postgres := db.IsPostgres(gdb)
+	notNullNoDefault, nullableNoDefault := []string{"ALTER TABLE " + Table + " MODIFY deleted bit(1) NOT NULL"},
+		[]string{"ALTER TABLE " + Table + " MODIFY deleted bit(1) NULL"}
+	restore := []string{"ALTER TABLE " + Table + " MODIFY deleted bit(1) NOT NULL DEFAULT b'0'"}
+	if postgres {
+		notNullNoDefault = []string{"ALTER TABLE " + Table + " ALTER COLUMN deleted DROP DEFAULT"}
+		nullableNoDefault = []string{"ALTER TABLE " + Table + " ALTER COLUMN deleted DROP NOT NULL"}
+		restore = []string{"ALTER TABLE " + Table + " ALTER COLUMN deleted SET DEFAULT 0",
+			"ALTER TABLE " + Table + " ALTER COLUMN deleted SET NOT NULL"}
+	}
+	s := NewService(gdb)
+	name := "无默认值"
+	for _, sql := range notNullNoDefault {
+		exec(sql)
+	}
+	_, err = s.CreateTYP(ctx, ts, &operator, &TYPSaveReqVO{Name: &name})
+	if err == nil || !(strings.Contains(err.Error(), "1364") || strings.Contains(err.Error(), "23502")) {
+		t.Fatalf("NOT NULL 无默认值时新增应被拒绝：%v", err)
+	}
+	t.Logf("EVIDENCE deleted-not-null-no-default error=%q", err.Error())
+	for _, sql := range nullableNoDefault {
+		exec(sql)
+	}
+	id, err := s.CreateTYP(ctx, ts, &operator, &TYPSaveReqVO{Name: &name})
+	if err != nil {
+		t.Fatalf("允许 NULL 时新增应成功：%v", err)
+	}
+	var nulls int64
+	if err := gdb.Raw("SELECT COUNT(*) FROM "+Table+" WHERE PKCOLUMN = ? AND deleted IS NULL", id).Scan(&nulls).Error; err != nil {
+		t.Fatal(err)
+	}
+	row, err := s.GetTYP(ctx, ts, id)
+	if err != nil || row != nil || nulls != 1 {
+		t.Fatalf("允许 NULL 时新行 deleted 为 NULL、按编号查不到：NULL 行 %d，%+v %v", nulls, row, err)
+	}
+	page, err := s.GetTYPPage(ctx, ts, &TYPPageReqVO{Page: web.PageParam{PageNo: 1, PageSize: 100}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range page.List {
+		if item.PKFIELD == web.Long(id) {
+			t.Fatalf("deleted 为 NULL 的行不应出现在分页里：%v", item)
+		}
+	}
+	t.Logf("EVIDENCE deleted-nullable-no-default id=%d deleted=NULL get=nil page-total=%d", id, page.Total)
+	exec(fmt.Sprintf("DELETE FROM %s WHERE PKCOLUMN = %d", Table, id))
+	for _, sql := range restore {
+		exec(sql)
+	}
+}
+
 func wire(t *testing.T, value any) map[string]any {
 	body, err := web.Marshal(value)
 	if err != nil {
@@ -433,13 +506,14 @@ class GeneratedGoTest(unittest.TestCase):
         go_env.update(GOTOOLCHAIN="local", GOFLAGS="-mod=readonly -buildvcs=false", CODEGEN_RUN_DB=database_url(),
                       CODEGEN_RUN_TOKEN=root_token(), CODEGEN_RUN_TENANT=str(root_admin()["tenant_id"]),
                       PATH=os.path.dirname(go_binary()) + os.pathsep + os.environ.get("PATH", ""))
-        result = subprocess.run([go_binary(), "test", "-count=1", "-v", "-run", "^TestGenerated(Runs|HTTP|ExplicitID)$",
+        result = subprocess.run([go_binary(), "test", "-count=1", "-v", "-run", "^TestGenerated(Runs|HTTP|ExplicitID|DeletedWithoutDefault)$",
                                  "./" + target.relative_to(GO_MODULE).as_posix()],
                                 cwd=GO_MODULE, env=go_env, capture_output=True, text=True, timeout=600)
         output = (result.stdout + result.stderr).replace(env("E2E_DB_PASSWORD"), "***").replace(root_token(), "***")
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("--- PASS: TestGeneratedHTTP", output)
         self.assertIn("--- PASS: TestGeneratedExplicitID", output)
+        self.assertIn("--- PASS: TestGeneratedDeletedWithoutDefault", output)
         for line in output.splitlines():
             if "EVIDENCE" in line:
                 print(f"[evidence] {pk} {line.strip()}", file=sys.stderr)
