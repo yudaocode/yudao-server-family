@@ -23,6 +23,7 @@ use app\system\dept\DeptController;
 use app\system\dept\PostController;
 use app\system\dict\DictDataController;
 use app\system\dict\DictTypeController;
+use app\system\ip\AreaController;
 use app\system\logger\LoginLogController;
 use app\system\logger\OperateLogController;
 use app\system\notice\NoticeController;
@@ -222,6 +223,10 @@ $admin->post('/system/sms/callback/aliyun', [SmsCallbackController::class, 'rece
 $admin->post('/system/sms/callback/tencent', [SmsCallbackController::class, 'receiveTencentSmsStatus'], Access::permitAllTenantIgnore());
 $admin->post('/system/sms/callback/huawei', [SmsCallbackController::class, 'receiveHuaweiSmsStatus'], Access::permitAllTenantIgnore());
 $admin->post('/system/sms/callback/qiniu', [SmsCallbackController::class, 'receiveQiniuSmsStatus'], Access::permitAllTenantIgnore());
+
+// system/area：AreaController（只要求登录）；get-by-ip 在 IP 库的读取方式定下之前返回 501。用户 App 的地区树不登记
+$admin->get('/system/area/tree', [AreaController::class, 'getAreaTree'], Access::authenticated());
+$admin->get('/system/area/get-by-ip', [AreaController::class, 'getAreaByIp'], Access::authenticated());
 
 // system/notify-message：NotifyMessageController（「我的站内信」只要求登录）
 $admin->get('/system/notify-message/get', [NotifyMessageController::class, 'getNotifyMessage'], Access::permission('system:notify-message:query'));

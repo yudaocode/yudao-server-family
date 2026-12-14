@@ -8,7 +8,7 @@
   - 实跑：单测 `unit` 套件；真库集成 `integration` 套件（本轮专用 MySQL 8.4、Redis 7.4）；HTTP E2E 经 nginx → 三个 FPM 容器（三种验证码各一）与网关容器，跑 `e2e/go` 的租户、登录、验证码、WebSocket、SSE 共用用例与 `e2e/php` 的路由加固、推送网关用例，SSE 关闭、开启各一轮。数量与命令见第 11 节，逐轮证据在 `output/family-six-languages.2tS6Q9/php-*`。
   - 推送已覆盖：真实 FPM → Channel → 网关 → nginx → 客户端；握手各分支、令牌参数与请求头、刷新令牌、两租户隔离、单发与群发、clientId 顶替（WS 4001、SSE REPLACED）、SSE 关闭接口、心跳、登出后 WS 4401 与 SSE TOKEN_INVALID。
   - 推送没有覆盖：Channel 不可用时 FPM 的发布失败路径、网关停机时的 SHUTDOWN、SSE 30 分钟上限、发送缓冲满时断开、禁用用户（复核只查令牌）、数据库或 Redis 故障时保留连接、多 Worker 与多实例、业务写入后的提交后推送（通知公告的推送是单独的接口，不随写入发生，目前没有这类用例）。
-  - 没有跑：PostgreSQL、Vue3 浏览器、`e2e/go` 中 PHP 尚未实现的模块的用例（定时任务、地区与 IP、邮件、社交登录）、`YUDAO_CAPTCHA_ENABLE=false` 一轮。
+  - 没有跑：PostgreSQL、Vue3 浏览器、`e2e/go` 中 PHP 尚未实现的模块的用例（定时任务、IP 查询、邮件、社交登录）、`YUDAO_CAPTCHA_ENABLE=false` 一轮。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 PHP 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 2（ThinkPHP 按模块，HTTP、定时和推送网关分进程）。架构参考 CRMEB v8.0（同一版本线和进程布局），Niushop V6 交叉参考，两者都只核对过依赖锁和目录，没有运行。
 - Workerman Channel 推送样板：2026-12-05 用独立样板连续两轮通过，各 26/26。样板不在 `php/` 下，没有芋道业务，也没有对照 Java 契约。
   - 环境：PHP 8.4 FPM、ThinkPHP 8.1、ThinkORM 4、Workerman 4.2 与 Channel 1.2、MySQL 8.4、Nginx 同源代理。`/admin-api/` 进 FPM，`/infra/ws`、`/infra/sse/` 分别进 WS、SSE 两个 Worker，Channel 只在内部网络监听。
@@ -160,6 +160,7 @@ php/
   - 已实现（2026-12-07）：`app/framework/apilog/`（请求参数的 HashMap 顺序、Jackson 脱敏与 `Double.toString`、UTF-16 截断、异常列、Java 路由元数据 `JavaApiRoutes.php`），全局中间件 `framework/web/middleware/ApiAccessLog.php`（Cors 之后、Authenticate 之前），系统异常的错误日志由 `ExceptionHandle` 记下、同一中间件写入；写入在 `end` 阶段，FPM 已发出响应。`app/infra/logger/` 实现 `ApiLogWriter` 与五个管理接口。
   - `JavaApiRoutes.php` 由 `php think yudao:apilog-routes <Java 根目录>` 从 Java 控制器生成（同 Go `gen_routes.go`），Java 基线变化时重新生成，不手改。开关 `YUDAO_ACCESS_LOG_ENABLE`（默认 true，错误日志没有开关）。
 - **地区与 IP**：数据文件用 Java 同版本的 `area.csv` 和 IPv4 v2 `ip2region.xdb`。官方 PHP binding 能否读 v2 文件没有核对，先用 Java 生成的样本回归，再决定用 binding 还是自己写读取。部门子树每次查库。
+  - 已实现地区树（2026-12-15）：`app/framework/ip/`（`AreaUtils` 读同目录的 `area.csv`，与 Java 逐字节相同，来源见 `NOTICE`；进程内缓存只读数据），`app/system/ip/AreaController` 的 `/system/area/tree` 只要求登录。`/system/area/get-by-ip` 在 IP 读取方式定下之前校验必填的 `ip` 后返回 501（第 13 节），`ip2region.xdb` 没有放入。单测 `AreaUtilsTest`；E2E 共用 `e2e/go/test_system_ip.py` 的 `test_tree`，其余两个用例排除，由 `e2e/php/test_php_area.py` 断言。
 - **代码生成**（P2）：用原生 PHP 模板加输出缓冲，备选 Twig 或 Blade。先迁一套前端模板和 PHP 后端模板，生成物通过检查后再开放。
   - 已实现（阶段 16）：`app/infra/codegen/`。模板是 `templates/{sql,vue3,php}/*.tpl`（扩展名不是 `.php`，代码检查工具不扫），`CodegenEngine` 在静态闭包里 `include` 加输出缓冲渲染，变量只有 `$ctx`（`engine/GenContext`，对应 Java Velocity 上下文的派生值；PHP 后端用的派生值在 `engine/PhpContext`、`engine/PhpColumn`），模板里的警告转成异常。换行约定：只有指令的行顶格写（PHP 吞掉 `?>` 后的换行），以输出标签结尾的行补 `<?= "\n" ?>`，PHP 模板第一行写 `<?= "<?php\n" ?>`。生成的 PHP 先经 `token_get_all(TOKEN_PARSE)` 检查语法，不通过按系统异常。
   - 检查：单测 `CodegenEngineTest` 对 56 组 Java 实跑夹具（`tests/fixtures/infra/codegen/`，同 Go testdata）断言 SQL、Vue、TS 与 Java 逐字节一致（摘要对照）；生成的 PHP 由 `php/bin/dev composer codegen-check`（`tests/tools/codegen-check.php`）把 55 组的 440 个文件写到 `var/codegen-check/gen/`，再跑 PHPStan level 8 与 php-cs-fixer。这一步不在 `composer check` 里，改模板或 `engine/` 后要另跑。E2E `e2e/php/test_php_codegen.py` 断言 PHP 后端文件的路径与开头，其余同共用用例。
@@ -277,6 +278,7 @@ System / Infra 第一组（部门、岗位、字典、菜单、角色与授权�
   - 超时：Java 连接 3 秒、每次读写 10 秒；ext-ftp、phpseclib 只有一个超时，连接与每次读写都是 10 秒。SFTP 连接失败不重试（Flysystem 默认重试 4 次）。S3 连接 2 秒、连续 30 秒每秒不足 1 字节即中止（AWS SDK for Java v2 同步客户端默认连接 2 秒、每次读 30 秒，curl 没有逐次读的时限），重试 3 次。
   - S3 的读写、删除不经 Flysystem 的 S3 适配器，直接调用 AWS SDK：适配器写入固定带 `x-amz-acl`（Java 不带，关闭了 ACL 的桶会拒绝），读取失败也不区分原因。请求与响应只在协议要求时计算校验和、不用分块编码（Java 关闭了 chunkedEncoding），不读取本机的 AWS 配置文件。桶名不满足虚拟主机命名（如少于 3 个字符）时 SDK 改用路径风格（AWS SDK for Java v2 的端点规则同样如此，未实跑对照）。
   - 预签名地址的查询参数顺序、`X-Amz-Date` 等按 AWS SDK for PHP 生成，与 Java SDK 的字符串不同，签名规则相同（共用用例以 MinIO 实际校验）。
+- 地区（2026-12-15）：`/system/area/tree` 与 Java 相同（34 个省级节点、3798 个节点、叶子 `children` 为空数组）。`/system/area/get-by-ip` 返回 501「功能未实现/未开启」（缺少 `ip` 时照 Java 报「请求参数缺失:ip」），IP 库的读取方式待定（第 12 节）。用户 App 的 `/app-api/system/area/tree`（Java `@PermitAll`）不登记，同 Go。
 - JSON 请求体只解析根值，其后的内容忽略（同 Jackson 默认的 `FAIL_ON_TRAILING_TOKENS` 关闭、Go `json.Decoder`），`JsonBody::firstRootValue` 按括号与字符串配对截取；根值没有配对完整时仍按语法错误（系统异常）。E2E `test_auth_regressions.LoginJSONTest`。标量根值（2026-12-15 修，独立验收 770b07a 的十组里 `null {}`、`true {}`、`7 {}`、`"sample" {}` 四组原先是系统异常）照 Jackson 2.21.4 只读第一个记号：`null` 之后任何内容都报 request body 缺失，其它标量报「请求参数类型错误」；只含 U+0020 及以下字符的字符串报「请求参数类型错误:」（InvalidFormatException，值为空串）；根层数字之后不是空格、制表、回车、换行，字面量之后是字母、数字、`_`、DEL 或非 ASCII 字节时 Jackson 报语法错误，PHP 同样系统异常。依据是 Jackson 实跑的 81 组判定（`tests/fixtures/framework/web/jackson_root/`，单测 `JsonBodyTest::testRootValueMatchesJackson`），E2E `e2e/php/test_php_json_root.py` 经 Nginx、FPM 断言那十组与 9 组补充。已知差异：字符串里落单的 UTF-16 代理（如 `"\ud800"`）Jackson 照收，json_decode 拒绝、按系统异常（根值与成员相同）。
 
 System / Infra 第一组里与 Java 同源的边界（行为与 Java 相同，不是 PHP 的增强，不据此声称更强的保证）：

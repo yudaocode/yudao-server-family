@@ -1,0 +1,7 @@
+本目录的数据文件来源：
+
+  - area.csv：原样取自 Java 基线 yudao-boot-mini 9be291b8 的
+    yudao-framework/yudao-spring-boot-starter-biz-ip/src/main/resources/area.csv，未做任何修改（MIT 许可），
+    SHA-256 9dc101f0b4a0358b77d2d318e7b953426eb8693a7020f099ab508a732e068c1a。
+
+IP 查询需要的 ip2region.xdb 与读取方式待定（php/AGENTS.md 第 12 节），这里没有放入。

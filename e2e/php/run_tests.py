@@ -53,6 +53,9 @@ EXCLUDED = [
     (("test_infra_codegen.CodegenTest.test_preview_and_download",),
      "按语言取值：后端生成的是 PHP 文件（php/app/{模块}/{业务}/ 下 8 个文件），不是 Go 的 go/internal/... 文件；SQL 与 Vue3 "
      "文件、菜单 SQL 执行、zip 与错误分支的断言不变，由 e2e/php/test_php_codegen.py 断言"),
+    (("test_system_ip.AreaTest.test_get_by_ip", "test_system_ip.AreaTest.test_login_only"),
+     "待定事项（php/AGENTS.md 第 12 节）：IP 库的读取方式没有定，get-by-ip 校验必填参数后返回 501；地区树只要求登录、"
+     "两个接口未登录 401、App 地区树不登记由 e2e/php/test_php_area.py 断言"),
 ] + [
     ((f"test_infra_datasource.DataSourceConfigTest.{name}",),
      "测试环境差异：用例按服务跑在宿主机写库地址 127.0.0.1:映射端口（E2E_DB_PORT），PHP 的 FPM 在容器里，要用本轮网络里"
