@@ -26,11 +26,15 @@
         表达式不正确拒绝；年份字段大于 2999 的取值统一记为一个哨兵，不大于 0 的取值跳过。
     改写后的结果与 Quartz 2.5.2 实跑逐条对照（tests/fixtures/framework/job/quartz_probe.tsv.gz，复制自 Go 版 testdata）。
 
-  - JavaCalendar.php：照 Go 版 calendar.go 移植，按 OpenJDK 17 的 java.util.GregorianCalendar 宽松换算与
-    sun.util.calendar.ZoneInfo 的墙上时间偏移的可观察行为独立实现，不含 JDK 源码；时区切换取自 PHP 自带的时区库。
-    其中 civilFromDays（1970-01-01 起的天数换算成公历年月日）按 Howard Hinnant 的 civil_from_days 算法改写
-    （chrono-Compatible Low-Level Date Algorithms，https://howardhinnant.github.io/date_algorithms.html），作者声明
-    「Consider these donated to the public domain.」，没有许可条件；保留出处以便核对。
+  - JavaCalendar.php：按 OpenJDK 17 的 java.util.GregorianCalendar 宽松换算与 sun.util.calendar.ZoneInfo 的墙上时间
+    偏移的可观察行为独立实现，不含 JDK 源码。各部分的实际来源（2026-12-15 对照 Go 版 calendar.go 逐函数核对）：
+      * 宽松字段的进位、按墙上时间取偏移的规则、fixedDateOf（公历固定日公式，即 Reingold、Dershowitz
+        《Calendrical Calculations》的 fixed-from-gregorian）照 Go 版 calendar.go 移植；
+      * 时刻拆回字段：Go 版直接用 Go 标准库 time（time.UnixMilli(...).In(loc)），不是可移植的代码；PHP 版改为
+        自写，时区切换取自 PHP 自带的时区库（DateTimeZone::getTransitions），天数换算公历年月日的 civilFromDays
+        按 Howard Hinnant 的 civil_from_days 算法改写（chrono-Compatible Low-Level Date Algorithms，
+        https://howardhinnant.github.io/date_algorithms.html），作者声明「Consider these donated to the public
+        domain.」，没有许可条件；保留出处以便核对。Go 版没有这段代码，Go 的 NOTICE 因此不含这项出处。
   - JavaChars.php：JDK 17.0.17 的 String#toUpperCase(Locale.US) 与 Character#digit 的实跑结果（数据），不含 JDK 源码，
     由 tests/tools/gen-quartz-javachars.py 从 Go 版 javachars_gen.go 生成。
 

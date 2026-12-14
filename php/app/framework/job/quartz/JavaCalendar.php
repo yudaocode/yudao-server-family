@@ -10,9 +10,13 @@ namespace app\framework\job\quartz;
  * 切换后偏移 <= 墙上时间」的切换后偏移，所以夏令时开始时跳过的时刻按切换前的偏移解释（落到切换之后），回拨时
  * 重复的时刻取后一次。Quartz 计算的年份都在 1970 之后，不处理儒略历。
  *
- * 照 Go 版 go/internal/framework/job/calendar.go 移植（按 OpenJDK 17 的可观察行为独立实现，不含 JDK 源码）。
- * 时区的切换表取自 PHP 自带的时区库（DateTimeZone::getTransitions，含 POSIX 规则延伸的远期切换），每个时区
- * 每个进程算一次；字段换算全部用整数运算。
+ * 来源（按 OpenJDK 17 的可观察行为独立实现，不含 JDK 源码）：
+ * - 宽松字段的进位、墙上时间换算规则、fixedDateOf（公历固定日公式，即 Reingold、Dershowitz《Calendrical
+ *   Calculations》的 fixed-from-gregorian）照 Go 版 go/internal/framework/job/calendar.go 移植；
+ * - 时刻拆回字段：Go 版用标准库 time，PHP 没有对应物，改为本类自写——时区的切换表取自 PHP 自带的时区库
+ *   （DateTimeZone::getTransitions，含 POSIX 规则延伸的远期切换，每个时区每个进程算一次），天数换算年月日用
+ *   civilFromDays（Howard Hinnant 的 civil_from_days，作者声明捐入公有领域，出处见同目录 NOTICE）。
+ * 字段换算全部用整数运算。
  *
  * @internal 只供本目录使用
  */
