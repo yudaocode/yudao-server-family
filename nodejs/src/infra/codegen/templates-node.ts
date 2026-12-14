@@ -200,7 +200,10 @@ function pageQuery(c: NodeColumn): { type: string; bind: string; condition: stri
   };
   // 非 BETWEEN 的 LocalDateTime：不带注解，只认 ISO（T 写法），值为本地时间文本（QueryBinder#localDateTime）
   const localDateTime = c.column.javaType === 'LocalDateTime' && !c.collection ? (['string', 'localDateTime'] as const) : undefined;
-  const [type, method] = condition === 'LIKE' ? ['string', 'string'] : (localDateTime ?? binders[c.kind] ?? ['string', 'string']);
+  // LIKE 也一样：pageReqVO.vm 只有 BETWEEN 生成数组，LIKE 的 LocalDate、LocalDateTime 仍是标量 java.time 类型，绑定与 400 文案同上
+  const temporal = c.collection ? undefined : localDateTime !== undefined ? 'dateTime' : c.kind === 'date' ? 'date' : undefined;
+  const [type, method] =
+    condition === 'LIKE' && temporal === undefined ? ['string', 'string'] : (localDateTime ?? binders[c.kind] ?? ['string', 'string']);
   let where = '';
   if (c.collection) {
     where = `jsonContainsIfPresent(query, ${column}, ${field}, ${condition === '!=' ? 'true' : 'false'});`;
@@ -210,7 +213,9 @@ function pageQuery(c: NodeColumn): { type: string; bind: string; condition: stri
   } else if (['!=', '>', '>=', '<', '<='].includes(condition)) {
     where = `compareIfPresent(query, ${column}, ${str(condition === '!=' ? '<>' : condition)}, ${field});`;
   } else if (condition === 'LIKE') {
-    where = `likeIfPresent(query, ${column}, ${field});`;
+    // 日期的 LIKE 由 Node 自定（Java 生成的 Mapper 编译不过）：列按方言格式化成文本后与绑定的值比较，见 where.ts
+    const like = temporal === 'date' ? 'localDateLikeIfPresent' : temporal === 'dateTime' ? 'localDateTimeLikeIfPresent' : 'likeIfPresent';
+    where = `${like}(query, ${column}, ${field});`;
   }
   return { type: `${type} | null`, bind: `query.${method}(${name})`, condition: where };
 }
@@ -407,7 +412,17 @@ ${conditions}        return query;
       ],
       [
         `${FRAMEWORK}/db/where.js`,
-        ['betweenIfPresent', 'compareIfPresent', 'eqIfPresent', 'jsonContainsIfPresent', 'likeIfPresent', 'type PageResult', 'selectPage'],
+        [
+          'betweenIfPresent',
+          'compareIfPresent',
+          'eqIfPresent',
+          'jsonContainsIfPresent',
+          'likeIfPresent',
+          'localDateLikeIfPresent',
+          'localDateTimeLikeIfPresent',
+          'type PageResult',
+          'selectPage',
+        ],
       ],
       [`${FRAMEWORK}/db/zone-clock.js`, ['type ZoneClock']],
       [`${FRAMEWORK}/lang/local-date.js`, ['type LocalDate']],

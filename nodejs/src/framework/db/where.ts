@@ -48,6 +48,65 @@ export function likeIfPresent<Q extends Query>(query: Q, column: string, value: 
   return query;
 }
 
+/**
+ * 代码生成物里 DATE 列（`LocalDate`）的 LIKE 条件，由 Node 自己定义。
+ *
+ * 固定 Java 9be291b8 的 pageReqVO.vm 只给 BETWEEN 生成数组，LIKE 的字段仍是不带注解的 `LocalDate`。mapper.vm 生成的
+ * `likeIfPresent` 只收 String，生成物编译不过，所以 Java 没有可对照的数据库结果，Java 只对照到 MVC 绑定与 400 文案。
+ *
+ * 做法：值已由 `QueryBinder#localDate` 绑定成 `yyyy-MM-dd`。列按方言显式格式化成同样的文本，再做 `LIKE '%值%'`：
+ * MySQL 用 `DATE_FORMAT(列, '%Y-%m-%d')`，PostgreSQL 用 `to_char(列, 'YYYY-MM-DD')`。这样不受会话的日期样式影响。
+ * 绑定后的值只含数字和 `-`，没有 LIKE 通配符。效果等同按天相等；列为 NULL 时不命中。
+ */
+export function localDateLikeIfPresent<Q extends Query>(query: Q, column: string, value: string | null): Q {
+  if (value === null || value === '') {
+    return query;
+  }
+  const formatted = query.connection.options.type === 'postgres' ? `to_char(${column}, 'YYYY-MM-DD')` : `DATE_FORMAT(${column}, '%Y-%m-%d')`;
+  const name = param();
+  query.andWhere(`${formatted} LIKE :${name}`, { [name]: `%${value}%` });
+  return query;
+}
+
+/**
+ * 代码生成物里 datetime 列（`LocalDateTime`）的 LIKE 条件，由 Node 自己定义；Java 的边界同 {@link localDateLikeIfPresent}，
+ * 生成的 Mapper 同样编译不过（`likeIfPresent` 收不了 LocalDateTime）。
+ *
+ * 做法：值已由 `QueryBinder#localDateTime` 绑定成本地时间文本，再由 {@link localDateTimeLikeText} 规整，例如
+ * `2000-01-02 12:00:00` 或 `2000-01-02 12:00:00.5`。列按方言显式格式化到微秒：
+ * MySQL 用 `DATE_FORMAT(列, '%Y-%m-%d %H:%i:%s.%f')`，PostgreSQL 用 `to_char(列, 'YYYY-MM-DD HH24:MI:SS.US')`。
+ * 格式化不受列的小数位数和会话设置影响，按服务时区的墙上时间比较，不做时区换算，同 compareIfPresent 对 datetime 的处理。
+ *
+ * 文本包含即命中，所以：
+ * - `12:00:00` 命中这一秒内的任意小数；`12:00:00.5` 命中 `.5xxxxx`。
+ * - 超过微秒的非零小数不会命中，库里存不下那么高的精度。
+ */
+export function localDateTimeLikeIfPresent<Q extends Query>(query: Q, column: string, value: string | null): Q {
+  if (value === null || value === '') {
+    return query;
+  }
+  const formatted =
+    query.connection.options.type === 'postgres'
+      ? `to_char(${column}, 'YYYY-MM-DD HH24:MI:SS.US')`
+      : `DATE_FORMAT(${column}, '%Y-%m-%d %H:%i:%s.%f')`;
+  const name = param();
+  query.andWhere(`${formatted} LIKE :${name}`, { [name]: `%${localDateTimeLikeText(value)}%` });
+  return query;
+}
+
+/**
+ * {@link localDateTimeLikeIfPresent} 的值。小数部分去掉末尾的 0，全为 0 时连小数点一起去掉。
+ * 例：`2000-01-02 12:00:00.500` 得 `2000-01-02 12:00:00.5`，`2000-01-02 12:00:00.000` 得 `2000-01-02 12:00:00`。
+ */
+export function localDateTimeLikeText(value: string): string {
+  const dot = value.indexOf('.');
+  if (dot < 0) {
+    return value;
+  }
+  const fraction = value.slice(dot + 1).replace(/0+$/, '');
+  return fraction === '' ? value.slice(0, dot) : `${value.slice(0, dot)}.${fraction}`;
+}
+
 /** eqIfPresent：值非 null（字符串还要非空串）时加 `column = 值`。 */
 export function eqIfPresent<Q extends Query>(query: Q, column: string, value: string | number | bigint | boolean | null): Q {
   if (value === null || value === '') {

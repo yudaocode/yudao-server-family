@@ -57,6 +57,8 @@ function oddCase(base: FixtureCase): FixtureCase {
       column('hired', 'hired', 'LocalDate', 'datetime', '='),
       column('until', 'until', 'LocalDate', 'datetime', '<='),
       column('seen', 'seen', 'LocalDateTime', 'datetime', '>='),
+      column('dayLike', 'day_like', 'LocalDate', 'datetime', 'LIKE'),
+      column('seenLike', 'seen_like', 'LocalDateTime', 'datetime', 'LIKE'),
       column('amount', 'amount', 'BigDecimal', 'input', '>='),
       column('enabled', 'enabled', 'Boolean', 'radio', '='),
     ],
@@ -97,6 +99,15 @@ describe('生成的 TypeScript 后端代码', () => {
     expect(repository).toContain('  seen: string | null;');
     expect(repository).toContain("compareIfPresent(query, 't.`seen`', '>=', req.seen);");
     expect(files.get('controller.ts')).toContain(`seen: query.localDateTime('seen'),`);
+    // LIKE 同样是标量 java.time 类型（pageReqVO.vm 只有 BETWEEN 生成数组）：绑定同上，条件由 Node 按方言格式化列后比较
+    expect(repository).toContain('  dayLike: string | null;');
+    expect(repository).toContain("localDateLikeIfPresent(query, 't.`day_like`', req.dayLike);");
+    expect(files.get('controller.ts')).toContain(`dayLike: query.localDate('dayLike'),`);
+    expect(repository).toContain('  seenLike: string | null;');
+    expect(repository).toContain("localDateTimeLikeIfPresent(query, 't.`seen_like`', req.seenLike);");
+    expect(files.get('controller.ts')).toContain(`seenLike: query.localDateTime('seenLike'),`);
+    // 字符串列的 LIKE 不变
+    expect(repository).toContain("likeIfPresent(query, 't.`user-name`',");
   });
 
   // 每个夹具生成的代码写到 src 下的临时目录（相对路径引用 framework），经 tsc 与 ESLint 检查，结束后删除

@@ -3,7 +3,7 @@ import type { EntityManager } from 'typeorm';
 
 import { cleanBefore } from './clean.js';
 import { findInSet } from './dialect.js';
-import { jsonContainsIfPresent } from './where.js';
+import { jsonContainsIfPresent, localDateLikeIfPresent, localDateTimeLikeIfPresent, localDateTimeLikeText } from './where.js';
 import { ZoneClock } from './zone-clock.js';
 
 function fakeManager(type: string, results: unknown[] = []) {
@@ -82,5 +82,42 @@ describe('jsonContainsIfPresent（代码生成物的多选条件）', () => {
       '(CAST(t.flags AS jsonb) @> jsonb_build_array(CAST(:p AS BOOLEAN)))',
     ]);
     expect(Object.values(wheres[0]?.[1] ?? {})).toEqual(['5']);
+  });
+});
+
+describe('代码生成物日期列的 LIKE（Node 自定，Java 生成的 Mapper 编译不过）', () => {
+  function query(type: string) {
+    const wheres: Array<[string, Record<string, unknown>]> = [];
+    const q = {
+      connection: { options: { type } },
+      andWhere: (sql: string, params: Record<string, unknown>) => {
+        wheres.push([sql, params]);
+        return q;
+      },
+    };
+    return { q: q as never, wheres };
+  }
+
+  it('列按方言显式格式化成文本：MySQL DATE_FORMAT，PostgreSQL to_char（到微秒）；null 与空串不加条件', () => {
+    for (const [type, date, dateTime] of [
+      ['mysql', "DATE_FORMAT(t.d, '%Y-%m-%d') LIKE :p", "DATE_FORMAT(t.dt, '%Y-%m-%d %H:%i:%s.%f') LIKE :p"],
+      ['postgres', "to_char(t.d, 'YYYY-MM-DD') LIKE :p", "to_char(t.dt, 'YYYY-MM-DD HH24:MI:SS.US') LIKE :p"],
+    ] as const) {
+      const { q, wheres } = query(type);
+      localDateLikeIfPresent(q, 't.d', '2000-01-02');
+      localDateTimeLikeIfPresent(q, 't.dt', '2000-01-02 12:00:00.500');
+      localDateLikeIfPresent(q, 't.d', null);
+      localDateTimeLikeIfPresent(q, 't.dt', '');
+      expect(wheres.map(([sql]) => sql.replace(/:p\w+/g, ':p'))).toEqual([date, dateTime]);
+      expect(wheres.map(([, params]) => Object.values(params)[0])).toEqual(['%2000-01-02%', '%2000-01-02 12:00:00.5%']);
+    }
+  });
+
+  it('LocalDateTime 的值去掉小数末尾的 0，全为 0 时连小数点去掉', () => {
+    expect(localDateTimeLikeText('2000-01-02 12:00:00')).toBe('2000-01-02 12:00:00');
+    expect(localDateTimeLikeText('2000-01-02 12:00:00.000')).toBe('2000-01-02 12:00:00');
+    expect(localDateTimeLikeText('2000-01-02 12:00:00.')).toBe('2000-01-02 12:00:00');
+    expect(localDateTimeLikeText('2000-01-02 12:00:00.120')).toBe('2000-01-02 12:00:00.12');
+    expect(localDateTimeLikeText('2000-01-02 12:00:00.123456789')).toBe('2000-01-02 12:00:00.123456789');
   });
 });
