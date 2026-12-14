@@ -1,0 +1,267 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\infra\job;
+
+use app\framework\config\YudaoConfig;
+use app\framework\db\Transactions;
+use app\framework\exception\GlobalErrorCode;
+use app\framework\exception\ServiceException;
+use app\framework\job\JobHandlerRegistry;
+use app\framework\job\quartz\CronExpression;
+use app\framework\job\quartz\InvalidCronException;
+use app\framework\web\LongList;
+use app\framework\web\PageParam;
+use app\infra\ErrorCode;
+use think\db\ConnectionInterface;
+
+/**
+ * 定时任务管理（Java JobServiceImpl）。FPM 只写 infra_job（校验、落库）；Quartz 里的调度由调度进程按库对齐
+ * （php/AGENTS.md 第 3 节），所以这里没有 schedulerManager 的调用：创建直接以开启状态写入，暂停、恢复、删除只改库。
+ * 需要调度进程回执的「执行一次」与「同步」在调度进程和触发通道落地之前按「功能未实现」拒绝，不伪造成功。
+ */
+final class JobService
+{
+    /** get_next_times 的 count 上限（Java 没有上限，很大的值会长时间计算并占满内存，同 Go）。 */
+    public const int MAX_NEXT_TIMES = 10_000;
+
+    public function __construct(
+        private readonly ConnectionInterface $conn,
+        private readonly JobRepository $repository,
+        private readonly JobHandlerRegistry $handlers,
+        private readonly YudaoConfig $config,
+    ) {}
+
+    /**
+     * JobServiceImpl#createJob：校验 CRON、处理器名唯一（查重取第一行）、处理器已登记，插入。Java 先以 INIT 插入、加入
+     * Quartz 后改为 NORMAL，这里直接写 NORMAL，结果相同。插入后表达式不再触发（如过去的年份）或计算出错时按系统异常
+     * 回滚（Java 加入 Quartz 时抛 SchedulerException，事务随之回滚）；请求里的负数编号同样在插入后失败、不留行。
+     */
+    public function createJob(?int $operator, JobSaveReqVO $req): int
+    {
+        $this->validateCronExpression($req->cronExpression);
+
+        return $this->withHandlerLock($req->handlerName, function () use ($operator, $req): int {
+            if ($this->repository->selectFirstByHandlerName($this->conn, $req->handlerName) !== null) {
+                throw ServiceException::of(ErrorCode::jobHandlerExists());
+            }
+            $this->validateJobHandlerExists($req->handlerName);
+
+            return Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $req): int {
+                $id = $this->repository->insert($conn, [
+                    'id' => $req->id,
+                    'name' => $req->name,
+                    'status' => JobDO::STATUS_NORMAL,
+                    'handler_name' => $req->handlerName,
+                    'handler_param' => $req->handlerParam,
+                    'cron_expression' => $req->cronExpression,
+                    'retry_count' => $req->retryCount,
+                    'retry_interval' => $req->retryInterval,
+                    'monitor_timeout' => $req->monitorTimeout ?? 0,
+                ], $operator);
+                $this->validateWillFire($req->cronExpression);
+
+                return $id;
+            });
+        });
+    }
+
+    /**
+     * JobServiceImpl#updateJob：只有开启状态可以修改；handlerParam 为 null 时不改（updateById 跳过 null），monitorTimeout
+     * 为 null 时写 0。处理器名改成其它未删除任务在用的名字时报 1_001_001_001（Java 不校验，同 Go、Rust）。
+     */
+    public function updateJob(?int $operator, JobSaveReqVO $req): void
+    {
+        $this->validateCronExpression($req->cronExpression);
+        $job = $this->validateJobExists($req->id);
+        if ($job->status !== JobDO::STATUS_NORMAL) {
+            throw ServiceException::of(ErrorCode::jobUpdateOnlyNormalStatus());
+        }
+        $this->validateJobHandlerExists($req->handlerName);
+        $this->withHandlerLock($req->handlerName, function () use ($operator, $req, $job): void {
+            $this->updateLocked($operator, $req, $job);
+        });
+    }
+
+    private function updateLocked(?int $operator, JobSaveReqVO $req, JobDO $job): void
+    {
+        if ($req->handlerName !== $job->handlerName
+            && $this->repository->selectFirstByHandlerName($this->conn, $req->handlerName, $job->id) !== null) {
+            throw ServiceException::of(ErrorCode::jobHandlerExists());
+        }
+        $values = [
+            'name' => $req->name,
+            'handler_name' => $req->handlerName,
+            'cron_expression' => $req->cronExpression,
+            'retry_count' => $req->retryCount,
+            'retry_interval' => $req->retryInterval,
+            'monitor_timeout' => $req->monitorTimeout ?? 0,
+        ];
+        if ($req->handlerParam !== null) {
+            $values['handler_param'] = $req->handlerParam;
+        }
+        $this->validateWillFire($req->cronExpression);
+        $this->repository->updateById($this->conn, $job->id, $values, $operator);
+    }
+
+    /**
+     * JobServiceImpl#updateJobStatus：只能改为开启或暂停，且与当前状态不同；Quartz 的 resume、pause 由调度进程按库对齐。
+     */
+    public function updateJobStatus(?int $operator, int $id, int $status): void
+    {
+        if ($status !== JobDO::STATUS_NORMAL && $status !== JobDO::STATUS_STOP) {
+            throw ServiceException::of(ErrorCode::jobChangeStatusInvalid());
+        }
+        $job = $this->validateJobExists($id);
+        if ($job->status === $status) {
+            throw ServiceException::of(ErrorCode::jobChangeStatusEquals());
+        }
+        $this->repository->updateById($this->conn, $id, ['status' => $status], $operator);
+    }
+
+    /**
+     * JobServiceImpl#triggerJob：校验存在后，Java 立即在 Quartz 里触发一次。手动触发不改 infra_job，对账看不见它，要经
+     * 独立、可观察的命令交给调度进程（第 3 节）；通道与调度进程都还没有，所以只做存在校验，随后按「功能未实现」拒绝。
+     */
+    public function triggerJob(int $id): void
+    {
+        $this->validateJobExists($id);
+
+        throw ServiceException::of(GlobalErrorCode::notImplemented());
+    }
+
+    /**
+     * JobServiceImpl#syncJob：Java 按库重建 Quartz。PHP 的对齐由调度进程负责，这里没有可以回执的对象，不伪造成功。
+     */
+    public function syncJob(): void
+    {
+        throw ServiceException::of(GlobalErrorCode::notImplemented());
+    }
+
+    /**
+     * JobServiceImpl#deleteJob：逻辑删除（写 updater）；Quartz 里的删除由调度进程按库对齐。
+     */
+    public function deleteJob(?int $operator, int $id): void
+    {
+        $this->validateJobExists($id);
+        $this->repository->deleteByIds($this->conn, [$id], $operator);
+    }
+
+    /**
+     * JobServiceImpl#deleteJobList：先 selectByIds（空集合时 MyBatis 报错，按系统异常），不存在的编号忽略；null 成员按
+     * `IN (..., null)` 匹配不到行，没有任何成员（`ids=`）才报系统异常（同参数配置的批量删除）。
+     */
+    public function deleteJobList(?int $operator, LongList $ids): void
+    {
+        if ($ids->values === [] && !$ids->hasNull()) {
+            throw new \RuntimeException('selectByIds 的编号集合为空（MyBatis 拼出 IN ()）');
+        }
+        if ($ids->values === []) {
+            return;
+        }
+        $this->repository->deleteByIds($this->conn, $ids->values, $operator);
+    }
+
+    public function getJob(int $id): ?JobDO
+    {
+        return $this->repository->selectById($this->conn, $id);
+    }
+
+    /**
+     * @return array{0: int, 1: list<JobDO>}
+     */
+    public function getJobPage(PageParam $page, ?string $name, ?int $status, ?string $handlerName): array
+    {
+        return $this->repository->selectPage($this->conn, $page, $name, $status, $handlerName);
+    }
+
+    /**
+     * JobController#getJobNextTimes：任务不存在返回空列表；表达式不能解析、count 为负数（ArrayList 的容量不合法）与超过
+     * 上限时按系统异常。
+     *
+     * @return list<\DateTimeImmutable>
+     */
+    public function getJobNextTimes(int $id, int $count): array
+    {
+        $job = $this->getJob($id);
+        if ($job === null) {
+            return [];
+        }
+        try {
+            $cron = CronExpression::parse($job->cronExpression);
+        } catch (InvalidCronException $e) {
+            throw new \RuntimeException('CRON 表达式 ' . $job->cronExpression . ' 不正确：' . $e->getReason(), 0, $e);
+        }
+        if ($count < 0) {
+            throw new \RuntimeException('Illegal Capacity: ' . $count);
+        }
+        if ($count > self::MAX_NEXT_TIMES) {
+            throw new \RuntimeException('count ' . $count . ' 超过上限 ' . self::MAX_NEXT_TIMES);
+        }
+
+        return $cron->nextTimes($this->config->now(), $count, $this->config->zone());
+    }
+
+    /**
+     * 持有处理器名的命名锁执行（JobRepository#lockHandlerName），结束后释放；释放失败不掩盖原异常。
+     *
+     * @template T
+     * @param \Closure(): T $callback
+     * @return T
+     */
+    private function withHandlerLock(string $handlerName, \Closure $callback): mixed
+    {
+        $this->repository->lockHandlerName($this->conn, $handlerName);
+        try {
+            $result = $callback();
+        } catch (\Throwable $e) {
+            try {
+                $this->repository->unlockHandlerName($this->conn, $handlerName);
+            } catch (\Throwable) {
+                // 锁随连接关闭释放，保留原异常
+            }
+
+            throw $e;
+        }
+        $this->repository->unlockHandlerName($this->conn, $handlerName);
+
+        return $result;
+    }
+
+    private function validateJobExists(?int $id): JobDO
+    {
+        $job = $id === null ? null : $this->getJob($id);
+        if ($job === null) {
+            throw ServiceException::of(ErrorCode::jobNotExists());
+        }
+
+        return $job;
+    }
+
+    private function validateJobHandlerExists(string $handlerName): void
+    {
+        if (!$this->handlers->has($handlerName)) {
+            throw ServiceException::of(ErrorCode::jobHandlerBeanNotExists());
+        }
+    }
+
+    private function validateCronExpression(string $expression): void
+    {
+        if (!CronExpression::isValid($expression)) {
+            throw ServiceException::of(ErrorCode::jobCronExpressionValid());
+        }
+    }
+
+    /**
+     * Quartz scheduleJob、rescheduleJob 先计算第一次触发：没有时抛 SchedulerException（「will never fire」），计算出错时
+     * 抛运行时异常，都按系统异常。
+     */
+    private function validateWillFire(string $expression): void
+    {
+        $first = CronExpression::parse($expression)->nextValidTimeAfter($this->config->now(), $this->config->zone());
+        if ($first === null) {
+            throw new \RuntimeException('Based on configured schedule, the given trigger will never fire: ' . $expression);
+        }
+    }
+}

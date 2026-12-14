@@ -367,6 +367,28 @@ final class Params
     }
 
     /**
+     * 查询对象的单个 `LocalDateTime` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，Spring 6.2.19 DataBinder）：
+     * 不存在、或全是 `Character.isWhitespace` 的空白（含全角空格，不含不间断空格与 U+FEFF）按 null；有文本时不去首尾空白，
+     * 带空白的按类型错误；多个值取第一个；格式规则同 parseDateTime。
+     */
+    public function propTime(string $name, \DateTimeZone $zone): ?\DateTimeImmutable
+    {
+        $values = $this->requestValues($name);
+        if ($values === [] || SpringNumbers::trimAllWhitespace($values[0]) === '') {
+            return null;
+        }
+        $parsed = self::parseDateTime($values[0], $zone);
+        if ($parsed === null) {
+            throw ServiceException::invalidParam("Failed to convert property value of type 'java.lang.String' to required "
+                . "type 'java.time.LocalDateTime' for property '" . $name . "'; Failed to convert from type "
+                . '[java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat '
+                . 'java.time.LocalDateTime] for value [' . $values[0] . ']');
+        }
+
+        return $parsed;
+    }
+
+    /**
      * 查询对象的 `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：支持 Vue3 qs 的
      * `name[下标]`、重复的 `name`，以及单个值里用 `,` 分隔；按显式配置的时区解析，格式不对时回退 ISO
      * `LocalDateTime.parse`。Spring 绑定时转换数组的每一项（任一项格式不对都是绑定错误 400），Mapper 只用前两项，

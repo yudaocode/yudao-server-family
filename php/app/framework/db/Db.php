@@ -123,6 +123,29 @@ final class Db
     }
 
     /**
+     * 物理删除 column 早于「当前墙上时间减 exceedDay 天」的行（Java `LocalDateTime.now().minusDays(exceedDay)`，
+     * SqlDialectUtils#deleteBatchByLessThan 的批量删除）：每批最多 deleteLimit 行，一批不满即到底，最多循环 Short.MAX_VALUE
+     * 批。截止值按墙上日期时间做日历减法，不再经过时区规则（夏令时跳过的时刻照样保留），以文本与列的墙上值比较。
+     * 不带租户与逻辑删除条件（Java 的清理处理器是 @TenantIgnore，物理删除全部行）。返回删除的总行数。
+     */
+    public static function cleanBefore(ConnectionInterface $conn, string $table, string $column, \DateTimeInterface $now, int $exceedDay, int $deleteLimit): int
+    {
+        $cutoff = (new \DateTimeImmutable($now->format('Y-m-d H:i:s.u'), new \DateTimeZone('UTC')))
+            ->sub(new \DateInterval('P' . $exceedDay . 'D'))
+            ->format('Y-m-d H:i:s.u');
+        $count = 0;
+        for ($i = 0; $i < 32767; $i++) {
+            $deleted = (int) self::table($conn, $table)->where($column, '<', $cutoff)->limit($deleteLimit)->delete();
+            $count += $deleted;
+            if ($deleted < $deleteLimit) {
+                break;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
      * likeIfPresent：值有文字（Spring StringUtils.hasText）时加 `column LIKE '%值%'`，值原样匹配（与 MyBatis-Plus
      * 一样不转义 % 与 _）。
      */

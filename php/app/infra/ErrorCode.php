@@ -31,6 +31,41 @@ final class ErrorCode
         return new Code(1_001_000_004, '获取参数配置失败，原因：不允许获取不可见配置');
     }
 
+    public static function jobNotExists(): Code
+    {
+        return new Code(1_001_001_000, '定时任务不存在');
+    }
+
+    public static function jobHandlerExists(): Code
+    {
+        return new Code(1_001_001_001, '定时任务的处理器已经存在');
+    }
+
+    public static function jobChangeStatusInvalid(): Code
+    {
+        return new Code(1_001_001_002, '只允许修改为开启或者关闭状态');
+    }
+
+    public static function jobChangeStatusEquals(): Code
+    {
+        return new Code(1_001_001_003, '定时任务已经处于该状态，无需修改');
+    }
+
+    public static function jobUpdateOnlyNormalStatus(): Code
+    {
+        return new Code(1_001_001_004, '只有开启状态的任务，才可以修改');
+    }
+
+    public static function jobCronExpressionValid(): Code
+    {
+        return new Code(1_001_001_005, 'CRON 表达式不正确');
+    }
+
+    public static function jobHandlerBeanNotExists(): Code
+    {
+        return new Code(1_001_001_006, '定时任务的处理器 Bean 不存在，注意 Bean 默认首字母小写');
+    }
+
     public static function apiErrorLogNotFound(): Code
     {
         return new Code(1_001_002_000, 'API 错误日志不存在');

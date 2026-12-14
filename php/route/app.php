@@ -12,6 +12,8 @@ use app\infra\config\ConfigController;
 use app\infra\datasource\DataSourceConfigController;
 use app\infra\file\FileConfigController;
 use app\infra\file\FileController;
+use app\infra\job\JobController;
+use app\infra\job\JobLogController;
 use app\infra\logger\ApiAccessLogController;
 use app\infra\logger\ApiErrorLogController;
 use app\infra\redis\RedisController;
@@ -347,6 +349,21 @@ $admin->delete('/infra/file/delete', [FileController::class, 'deleteFile'], Acce
 $admin->delete('/infra/file/delete-list', [FileController::class, 'deleteFileList'], Access::permission('infra:file:delete'));
 $admin->get('/infra/file/{configId}/get/**', [FileController::class, 'getFileContent'], Access::pathPermitAllTenantIgnore());
 $admin->get('/infra/file/page', [FileController::class, 'getFilePage'], Access::permission('infra:file:query'));
+
+// infra/job、infra/job-log：JobController、JobLogController（两张表 @TenantIgnore，请求仍按普通接口校验租户；导出 Excel
+// 未实现；trigger、sync 需要调度进程，目前在校验之后返回「功能未实现」，见 JobService）
+$admin->post('/infra/job/create', [JobController::class, 'createJob'], Access::permission('infra:job:create'));
+$admin->put('/infra/job/update', [JobController::class, 'updateJob'], Access::permission('infra:job:update'));
+$admin->put('/infra/job/update-status', [JobController::class, 'updateJobStatus'], Access::permission('infra:job:update'));
+$admin->delete('/infra/job/delete', [JobController::class, 'deleteJob'], Access::permission('infra:job:delete'));
+$admin->delete('/infra/job/delete-list', [JobController::class, 'deleteJobList'], Access::permission('infra:job:delete'));
+$admin->put('/infra/job/trigger', [JobController::class, 'triggerJob'], Access::permission('infra:job:trigger'));
+$admin->post('/infra/job/sync', [JobController::class, 'syncJob'], Access::permission('infra:job:create'));
+$admin->get('/infra/job/get', [JobController::class, 'getJob'], Access::permission('infra:job:query'));
+$admin->get('/infra/job/page', [JobController::class, 'getJobPage'], Access::permission('infra:job:query'));
+$admin->get('/infra/job/get_next_times', [JobController::class, 'getJobNextTimes'], Access::permission('infra:job:query'));
+$admin->get('/infra/job-log/get', [JobLogController::class, 'getJobLog'], Access::permission('infra:job:query'));
+$admin->get('/infra/job-log/page', [JobLogController::class, 'getJobLogPage'], Access::permission('infra:job:query'));
 
 // infra/api-access-log、infra/api-error-log：ApiAccessLogController、ApiErrorLogController（导出 Excel 未实现）
 $admin->get('/infra/api-access-log/get', [ApiAccessLogController::class, 'getApiAccessLog'], Access::permission('infra:api-access-log:query'));

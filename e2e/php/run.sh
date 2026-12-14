@@ -114,7 +114,7 @@ if [[ ${#MODULES[@]} -eq 0 ]]; then
     test_php_file test_auth_regressions test_system_notify test_system_oauth2 test_infra_datasource
     test_php_datasource test_infra_redis test_infra_codegen test_php_codegen test_system_sms test_auth_register_qrcode
     test_system_explicit_id test_php_sms_lease test_php_json_root test_system_ip test_php_area test_system_social
-    test_system_mail test_php_sms_disconnect)
+    test_system_mail test_infra_job test_php_job test_php_sms_disconnect)
   if [[ $FILE_STORAGE -eq 1 ]]; then
     MODULES+=(test_infra_file_storage test_php_file_storage)
   fi

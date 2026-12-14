@@ -48,6 +48,22 @@ final class ApiLogService implements ApiLogWriter
         private readonly YudaoConfig $config,
     ) {}
 
+    /**
+     * ApiAccessLogServiceImpl#cleanAccessLog：物理删除 create_time 早于 exceedDay 天前的访问日志（忽略租户）。
+     */
+    public function cleanAccessLog(int $exceedDay, int $deleteLimit): int
+    {
+        return Db::cleanBefore($this->conn, self::ACCESS_TABLE, 'create_time', $this->config->now(), $exceedDay, $deleteLimit);
+    }
+
+    /**
+     * ApiErrorLogServiceImpl#cleanErrorLog：物理删除 create_time 早于 exceedDay 天前的错误日志（忽略租户）。
+     */
+    public function cleanErrorLog(int $exceedDay, int $deleteLimit): int
+    {
+        return Db::cleanBefore($this->conn, self::ERROR_TABLE, 'create_time', $this->config->now(), $exceedDay, $deleteLimit);
+    }
+
     public function createApiAccessLog(ApiAccessLogRecord $log): void
     {
         Db::insertRow($this->conn, self::ACCESS_TABLE, [

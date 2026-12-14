@@ -10,12 +10,16 @@ use app\framework\captcha\CaptchaEngine;
 use app\framework\captcha\CaptchaStore;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
+use app\framework\job\JobHandlerRegistry;
 use app\framework\log\LoggerFactory;
 use app\framework\operatelog\OperateLogWriter;
 use app\framework\redis\RedisConnection;
 use app\framework\security\SecurityBackend;
 use app\framework\web\ExceptionHandle;
 use app\framework\web\HttpRequest;
+use app\infra\job\AccessLogCleanJob;
+use app\infra\job\ErrorLogCleanJob;
+use app\infra\job\JobLogCleanJob;
 use app\infra\logger\ApiLogService;
 use app\system\logger\OperateLogService;
 use app\system\security\SystemSecurityBackend;
@@ -52,6 +56,13 @@ return [
 
         return new SocialPlatformClient(new CurlSocialHttp(), new RedisSocialStateStore($redis), $logger, $config->socialApiBaseOverride);
     },
+    // 定时任务处理器：对应 Java 里实现了 JobHandler 的 Spring Bean，按 Bean 名（infra_job.handler_name）登记。
+    // 只登记已实现的：infra 的三个清理任务；system 的 tokenCleanJob、demoJob 与其它模块的处理器没有实现，不登记
+    JobHandlerRegistry::class => static fn(JobLogCleanJob $jobLog, AccessLogCleanJob $accessLog, ErrorLogCleanJob $errorLog): JobHandlerRegistry => new JobHandlerRegistry([
+        $jobLog,
+        $accessLog,
+        $errorLog,
+    ]),
     CaptchaEngine::class => static fn(YudaoConfig $config, RedisConnection $redis): CaptchaEngine => new CaptchaEngine(
         $config->captchaType,
         $config->captchaWaterMark,

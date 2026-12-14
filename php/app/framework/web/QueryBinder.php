@@ -51,6 +51,11 @@ final class QueryBinder
         return $this->capture($name, fn(): ?bool => $this->params->propBool($name));
     }
 
+    public function time(string $name): ?\DateTimeImmutable
+    {
+        return $this->capture($name, fn(): ?\DateTimeImmutable => $this->params->propTime($name, $this->zone));
+    }
+
     /**
      * @return array{0: ?\DateTimeImmutable, 1: ?\DateTimeImmutable}
      */

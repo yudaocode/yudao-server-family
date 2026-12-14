@@ -8,10 +8,14 @@ use app\framework\apilog\ApiLogWriter;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
 use app\framework\db\Db;
+use app\framework\job\JobHandlerRegistry;
 use app\framework\operatelog\OperateLogWriter;
 use app\framework\redis\RedisConnection;
 use app\framework\redis\RedisFactory;
 use app\framework\security\SecurityBackend;
+use app\infra\job\AccessLogCleanJob;
+use app\infra\job\ErrorLogCleanJob;
+use app\infra\job\JobLogCleanJob;
 use app\infra\logger\ApiLogService;
 use app\system\logger\OperateLogService;
 use app\system\security\SystemSecurityBackend;
@@ -56,6 +60,11 @@ abstract class IntegrationTestCase extends TestCase
             SecurityBackend::class => SystemSecurityBackend::class,
             OperateLogWriter::class => OperateLogService::class,
             ApiLogWriter::class => ApiLogService::class,
+            JobHandlerRegistry::class => static fn(JobLogCleanJob $jobLog, AccessLogCleanJob $accessLog, ErrorLogCleanJob $errorLog): JobHandlerRegistry => new JobHandlerRegistry([
+                $jobLog,
+                $accessLog,
+                $errorLog,
+            ]),
         ]);
 
         return self::$container = $container;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\framework\web;
 
+use app\framework\exception\ServiceException;
 use app\framework\web\Params;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -61,5 +62,34 @@ final class ParamsDateTimeTest extends TestCase
     public function testRejected(string $text): void
     {
         self::assertNull(Params::parseDateTime($text, new \DateTimeZone('Asia/Shanghai')));
+    }
+
+    /**
+     * 单个 LocalDateTime 字段（执行日志分页的 beginTime、endTime）：全是 Character.isWhitespace 空白（含全角空格）按 null，
+     * 有文本时不去首尾空白（Go `TestPropTimeMatchesSpring` 的 Spring 6.2.19 实跑结论）。
+     */
+    public function testPropTime(): void
+    {
+        $zone = new \DateTimeZone('Asia/Shanghai');
+        $time = static fn(string ...$values): ?\DateTimeImmutable => (new Params(['t' => array_values($values)]))->propTime('t', $zone);
+
+        self::assertNull((new Params([]))->propTime('t', $zone));
+        foreach (['', ' ', "\u{3000}", " \t"] as $blank) {
+            self::assertNull($time($blank), bin2hex($blank));
+        }
+        $parsed = $time('2031-03-02 04:05:06', '2000-01-01 00:00:00');
+        self::assertNotNull($parsed);
+        self::assertSame('2031-03-02 04:05:06', $parsed->format('Y-m-d H:i:s'));
+        self::assertNotNull($time('2031-03-02t04:05'));
+        foreach ([' 2031-03-02 04:05:06', "2031-03-02 04:05:06\u{3000}", '2031-03-02 04:05:06.1', "\u{a0}", "\u{feff}", 'bad'] as $bad) {
+            try {
+                $time($bad);
+                self::fail(bin2hex($bad) . ' 应为类型错误');
+            } catch (ServiceException $e) {
+                self::assertSame(400, $e->errorCode);
+                self::assertStringContainsString("for property 't'", $e->errorMsg);
+                self::assertStringEndsWith('for value [' . $bad . ']', $e->errorMsg);
+            }
+        }
     }
 }

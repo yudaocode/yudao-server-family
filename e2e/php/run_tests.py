@@ -59,6 +59,22 @@ EXCLUDED = [
      "运行模型差异（php/AGENTS.md 第 7 节）：Go 的请求 ctx 随连接关闭取消、签发回滚；经 nginx 转发时客户端断开不中止 FPM "
      "脚本，放行后签发照常提交并发送（实跑验证码、发送日志各 1 条）。PHP 的结果由 e2e/php/test_php_sms_disconnect.py "
      "断言，Java 的行为没有实测"),
+    (("test_infra_job.JobCrudTest.test_create_get_update_status_delete",
+      "test_infra_job.JobCrudTest.test_negative_explicit_id_rolls_back"),
+     "处理器未登记：用例用 system 的 tokenCleanJob 与 demoJob 建任务、改处理器名，PHP 只登记 infra 的三个清理任务（php/AGENTS.md "
+     "第 9 节），按 1_001_001_006 拒绝；创建、修改、状态切换、分页、下次触发时间、删除与负数编号回滚由 "
+     "e2e/php/test_php_job.py 换用 PHP 已登记的处理器断言"),
+    (("test_infra_job.JobExecutionTest.test_trigger_demo_job",
+      "test_infra_job.JobExecutionTest.test_trigger_job_log_clean",
+      "test_infra_job.JobExecutionTest.test_clean_jobs_cutoff_on_five_tables",
+      "test_infra_job.JobExecutionTest.test_trigger_does_not_retry",
+      "test_infra_job.JobExecutionTest.test_startup_skip_and_sync_schedules_unknown_handlers"),
+     "依赖调度进程：「执行一次」与「同步」需要调度进程与触发通道（php/AGENTS.md 第 3 节，都还没有实现），PHP 在校验之后返回"
+     "501「功能未实现/未开启」，不伪造成功；这两个接口的实际行为由 e2e/php/test_php_job.py 断言，清理处理器的截止值与删除"
+     "由集成测试 JobLogServiceTest 在真库上验证"),
+    (("test_infra_job.JobConcurrencyTest",),
+     "依赖调度进程：用例经「执行一次」、「同步」与调度的触发时刻断言，且用 tokenCleanJob 建任务；处理器名并发创建串行由 "
+     "e2e/php/test_php_job.py 与集成测试 JobServiceTest（MySQL 命名锁）断言"),
 ] + [
     ((f"test_infra_datasource.DataSourceConfigTest.{name}",),
      "测试环境差异：用例按服务跑在宿主机写库地址 127.0.0.1:映射端口（E2E_DB_PORT），PHP 的 FPM 在容器里，要用本轮网络里"
