@@ -38,6 +38,8 @@ from app.framework.web.routing import RouteGroup
 from app.framework.websocket.handler import MAX_FRAME_BYTES, HandshakeH11Protocol, WebSocketHandler
 from app.framework.websocket.sender import WebSocketSender
 from app.framework.websocket.session import SessionManager
+from app.infra.codegen import router as codegen_router
+from app.infra.codegen.service import CodegenService
 from app.infra.config import router as config_router
 from app.infra.config.service import ConfigService
 from app.infra.db import router as data_source_config_router
@@ -121,6 +123,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     dicts = DictService(database)
     configs = ConfigService(database)
     data_source_configs = DataSourceConfigService(database, config.encryptor, config.database_url)
+    codegen = CodegenService(database, data_source_configs)
     file_configs = FileConfigService(database)
     files = FileService(database, file_configs)
     permissions = PermissionService(database, depts)
@@ -236,6 +239,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     sms_router.register(routes, sms, users)
     config_router.register(routes, configs)
     data_source_config_router.register(routes, data_source_configs)
+    codegen_router.register(routes, codegen)
     file_router.register_config(routes, file_configs)
     file_router.register_file(routes, files)
     api_log_router.register(routes, api_logs)

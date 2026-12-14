@@ -14,6 +14,23 @@ CONFIG_GET_VALUE_ERROR_IF_VISIBLE = ErrorCode(1_001_000_004, "获取参数配置
 API_ERROR_LOG_NOT_FOUND = ErrorCode(1_001_002_000, "API 错误日志不存在")
 API_ERROR_LOG_PROCESSED = ErrorCode(1_001_002_001, "API 错误日志已处理")
 
+# ========== 代码生成 1-001-004-000 ==========
+CODEGEN_IMPORT_TABLE_NULL = ErrorCode(1_001_004_001, "导入的表不存在")
+CODEGEN_TABLE_EXISTS = ErrorCode(1_001_004_002, "表定义已经存在")
+CODEGEN_IMPORT_COLUMNS_NULL = ErrorCode(1_001_004_002, "导入的字段不存在")
+CODEGEN_TABLE_NOT_EXISTS = ErrorCode(1_001_004_004, "表定义不存在")
+CODEGEN_COLUMN_NOT_EXISTS = ErrorCode(1_001_004_005, "字段义不存在")
+CODEGEN_SYNC_NONE_CHANGE = ErrorCode(1_001_004_007, "同步失败，不存在改变")
+CODEGEN_TABLE_INFO_TABLE_COMMENT_IS_NULL = ErrorCode(1_001_004_008, "数据库的表注释未填写")
+CODEGEN_TABLE_INFO_COLUMN_COMMENT_IS_NULL = ErrorCode(1_001_004_009, "数据库的表字段({})注释未填写")
+CODEGEN_MASTER_TABLE_NOT_EXISTS = ErrorCode(1_001_004_010, "主表(id={})定义不存在，请检查")
+CODEGEN_SUB_COLUMN_NOT_EXISTS = ErrorCode(1_001_004_011, "子表的字段(id={})不存在，请检查")
+CODEGEN_MASTER_GENERATION_FAIL_NO_SUB_TABLE = ErrorCode(1_001_004_012, "主表生成代码失败，原因：它没有子表")
+CODEGEN_MASTER_TABLE_NAME_DUPLICATE = ErrorCode(1_001_004_013, "主子表规范化类名({})重复，请调整主表或子表类名")
+CODEGEN_MASTER_TABLE_FIELD_DUPLICATE = ErrorCode(
+    1_001_004_014, "主子表属性名({})重复，请调整主表字段、子表类名或关联关系"
+)
+
 # ========== 文件 1-001-003-000 ==========
 FILE_NOT_EXISTS = ErrorCode(1_001_003_001, "文件不存在")
 FILE_IS_EMPTY = ErrorCode(1_001_003_002, "文件为空")

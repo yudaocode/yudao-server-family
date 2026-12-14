@@ -27,6 +27,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Any
@@ -55,6 +56,17 @@ class FieldType(enum.Enum):
     NULLABLE_STRING_LIST = "List<String>（保留 null 成员）"
     # Map<String, Object>：只接受 JSON 对象（成员保持 JSON 原值，数字为 int 或 Decimal），见 convert_map
     MAP = "Map<String, Object>"
+    # 嵌套的 VO 或 VO 数组：不转换，保留为 RawMember（解析后的值与原文），由接口用 decode_nested_object、
+    # array_elements 逐层按同样的规则转换（类型错误的路径带上外层字段，如 `columns[1].ordinalPosition`）
+    RAW = "嵌套对象"
+
+
+@dataclass(frozen=True, slots=True)
+class RawMember:
+    """未转换的 JSON 成员：解析后的值（数字为 int 或 Decimal）与它在请求体里的原文。"""
+
+    value: Any
+    raw: str
 
 
 class JsonSyntaxError(ValueError):
@@ -97,21 +109,56 @@ def decode_object(body: bytes, fields: Mapping[str, FieldType], zone: tzinfo = U
         raise JsonSyntaxError("请求体不是合法的 UTF-8") from error
     if not text.strip(_JSON_WHITESPACE):
         raise type_mismatch()
+    return _decode_members(text, fields, zone, "")
+
+
+def decode_nested_object(member: RawMember, fields: Mapping[str, FieldType], zone: tzinfo, path: str) -> dict[str, Any]:
+    """嵌套的 VO（Jackson BeanDeserializer）：值须是 JSON 对象，否则报「请求参数类型错误:路径」；成员按同样的规则
+    转换，类型错误的路径为「路径.字段」。"""
+    if not isinstance(member.value, dict):
+        raise type_mismatch(path)
+    return _decode_members(member.raw, fields, zone, path + ".")
+
+
+def array_elements(member: RawMember, path: str) -> list[RawMember]:
+    """VO 数组（Jackson CollectionDeserializer）：值须是 JSON 数组，否则报「请求参数类型错误:路径」；返回各成员的值
+    与原文（成员的路径为「路径[下标]」）。"""
+    if not isinstance(member.value, list):
+        raise type_mismatch(path)
+    text = member.raw
+    elements: list[RawMember] = []
+    index = _skip(text, 1)
+    if index < len(text) and text[index] == "]":
+        return elements
+    while True:
+        value, end = _value_at(text, index)
+        elements.append(RawMember(value, text[index:end]))
+        index = _skip(text, end)
+        if index < len(text) and text[index] == ",":
+            index = _skip(text, index + 1)
+            continue
+        return elements
+
+
+def _decode_members(text: str, fields: Mapping[str, FieldType], zone: tzinfo, prefix: str) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for name, value, raw in _members(text):
         field_type = fields.get(name)
         if field_type is None:
             continue
+        path = prefix + name
         if field_type is FieldType.DATE_TIME:
-            result[name] = convert_date_time(value, raw, name, zone)
+            result[name] = convert_date_time(value, raw, path, zone)
         elif field_type is FieldType.STRING_LIST:
-            result[name] = convert_string_list(value, name)
+            result[name] = convert_string_list(value, path)
         elif field_type is FieldType.NULLABLE_STRING_LIST:
-            result[name] = convert_string_list(value, name, keep_null=True)
+            result[name] = convert_string_list(value, path, keep_null=True)
         elif field_type is FieldType.MAP:
-            result[name] = convert_map(value, name)
+            result[name] = convert_map(value, path)
+        elif field_type is FieldType.RAW:
+            result[name] = RawMember(value, raw)
         else:
-            result[name] = convert_scalar(field_type, value, raw, name)
+            result[name] = convert_scalar(field_type, value, raw, path)
     return result
 
 

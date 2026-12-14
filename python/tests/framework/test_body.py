@@ -8,7 +8,15 @@ import pytest
 
 from app.framework.exception import ServiceException
 from app.framework.text import split_trim
-from app.framework.web.body import FieldType, JsonSyntaxError, decode_object, is_json_content_type, parse_decimal_int
+from app.framework.web.body import (
+    FieldType,
+    JsonSyntaxError,
+    array_elements,
+    decode_nested_object,
+    decode_object,
+    is_json_content_type,
+    parse_decimal_int,
+)
 
 FIELDS = {"name": FieldType.STRING, "count": FieldType.INTEGER, "id": FieldType.LONG, "flag": FieldType.BOOLEAN}
 
@@ -193,3 +201,40 @@ def test_string_list_field_rejects_null_members() -> None:
 def test_split_trim() -> None:
     assert split_trim("a.com, b.com ,, c ", ",") == ["a.com", "b.com", "c"]
     assert split_trim("", ",") == []
+
+
+def nested_error(call: object) -> str:
+    with pytest.raises(ServiceException) as caught:
+        assert callable(call)
+        call()
+    assert caught.value.code == 400
+    return caught.value.msg
+
+
+def test_nested_object_and_array_keep_raw_text_and_paths() -> None:
+    """嵌套 VO 与 VO 数组：成员原文保留（String 字段的数字取原文），类型错误的路径带上外层字段。"""
+    outer = decode_object(
+        b'{"table":{"name":1e2,"count":"7"},"columns":[{"id":"5"}, null ,{"flag":"abc"}],"x":1}',
+        {"table": FieldType.RAW, "columns": FieldType.RAW},
+    )
+    assert list(outer) == ["table", "columns"]
+    assert decode_nested_object(outer["table"], FIELDS, ZoneInfo("UTC"), "table") == {"name": "1e2", "count": 7}
+    elements = array_elements(outer["columns"], "columns")
+    assert [element.value for element in elements] == [{"id": "5"}, None, {"flag": "abc"}]
+    assert decode_nested_object(elements[0], FIELDS, ZoneInfo("UTC"), "columns[0]") == {"id": 5}
+    # 值无法转换时报原值，结构不匹配时报完整路径
+    assert nested_error(lambda: decode_nested_object(elements[2], FIELDS, ZoneInfo("UTC"), "columns[2]")) == (
+        "请求参数类型错误:abc"
+    )
+    bad = decode_object(b'{"columns":[{"count":{"x":1}}]}', {"columns": FieldType.RAW})["columns"]
+    first = array_elements(bad, "columns")[0]
+    assert nested_error(lambda: decode_nested_object(first, FIELDS, ZoneInfo("UTC"), "columns[0]")) == (
+        "请求参数类型错误:columns[0].count"
+    )
+    scalar = decode_object(b'{"table":"abc","columns":{}}', {"table": FieldType.RAW, "columns": FieldType.RAW})
+    assert nested_error(lambda: decode_nested_object(scalar["table"], FIELDS, ZoneInfo("UTC"), "table")) == (
+        "请求参数类型错误:table"
+    )
+    assert nested_error(lambda: array_elements(scalar["columns"], "columns")) == "请求参数类型错误:columns"
+    empty = decode_object(b'{"columns":[ ]}', {"columns": FieldType.RAW})["columns"]
+    assert array_elements(empty, "columns") == []

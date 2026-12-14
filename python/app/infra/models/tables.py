@@ -1,7 +1,8 @@
 """infra 模块的表映射（SQLAlchemy Core，只列用到的列）。表结构以仓库根 sql/ 为准，应用不建表、不改表。
 
 忽略租户的表：infra_config（ConfigDO 标注 @TenantIgnore，参数配置全局共享，没有 tenant_id 列），
-infra_file_config、infra_file、infra_file_content（文件配置与文件，所有租户共用），infra_data_source_config（数据源配置）。
+infra_file_config、infra_file、infra_file_content（文件配置与文件，所有租户共用），infra_data_source_config（数据源配置），
+infra_codegen_table、infra_codegen_column（代码生成的表与字段定义）。
 """
 
 from __future__ import annotations
@@ -143,7 +144,67 @@ data_source_config = Table(
     *_audit(),
 )
 
-ALL_TABLES = (config, api_access_log, api_error_log, file_config, file, file_content, data_source_config)
+# CodegenTableDO、CodegenColumnDO 标注 @TenantIgnore：没有 tenant_id 列，所有租户共用
+codegen_table = Table(
+    "infra_codegen_table",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("data_source_config_id", BigInteger),
+    Column("scene", SmallInteger),
+    Column("table_name", String(200)),
+    Column("table_comment", String(500)),
+    Column("remark", String(500)),
+    Column("module_name", String(30)),
+    Column("business_name", String(30)),
+    Column("class_name", String(100)),
+    Column("class_comment", String(50)),
+    Column("author", String(50)),
+    Column("template_type", SmallInteger),
+    Column("front_type", SmallInteger),
+    Column("parent_menu_id", BigInteger),
+    Column("master_table_id", BigInteger),
+    Column("sub_join_column_id", BigInteger),
+    Column("sub_join_many", Bit()),
+    Column("tree_parent_column_id", BigInteger),
+    Column("tree_name_column_id", BigInteger),
+    *_audit(),
+)
+
+codegen_column = Table(
+    "infra_codegen_column",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("table_id", BigInteger),
+    Column("column_name", String(200)),
+    Column("data_type", String(100)),
+    Column("column_comment", String(500)),
+    Column("nullable", Bit()),
+    Column("primary_key", Bit()),
+    Column("ordinal_position", Integer),
+    Column("java_type", String(32)),
+    Column("java_field", String(64)),
+    Column("dict_type", String(200)),
+    Column("example", String(64)),
+    Column("create_operation", Bit()),
+    Column("update_operation", Bit()),
+    Column("list_operation", Bit()),
+    Column("list_operation_condition", String(32)),
+    Column("list_operation_result", Bit()),
+    Column("html_type", String(32)),
+    *_audit(),
+)
+
+ALL_TABLES = (
+    config,
+    api_access_log,
+    api_error_log,
+    file_config,
+    file,
+    file_content,
+    data_source_config,
+    codegen_table,
+    codegen_column,
+)
 
 
 def required_columns() -> dict[str, list[str]]:
