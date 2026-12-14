@@ -426,6 +426,12 @@ class CodegenTest(unittest.TestCase):
         self.assertEqual(api("PUT", "/infra/codegen/update", body={"columns": []}), invalid("表定义不能为空"))
         self.assertEqual(api("PUT", "/infra/codegen/update", body={"table": update_body(updated)["table"]}),
                          invalid("字段定义不能为空"))
+        # columns 的 null 成员：@Valid 跳过，过了表存在性校验后在 service 里滤掉（成功）；表不存在时先报表不存在
+        body = update_body(updated)
+        body["columns"] = [None, *body["columns"], None]
+        self.assertEqual(api("PUT", "/infra/codegen/update", body=body), ok(True))
+        body["table"]["id"] = 987654321
+        self.assertEqual(api("PUT", "/infra/codegen/update", body=body), TABLE_NOT_EXISTS)
         # 类型错误：值无法转换时带原值，结构不匹配时带完整路径
         body = update_body(updated)
         body["columns"][0]["nullable"] = "abc"

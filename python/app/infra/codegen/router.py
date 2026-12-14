@@ -11,7 +11,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.exception import invalid_param
-from app.framework.web.body import FieldType, array_elements, decode_nested_object, decode_object
+from app.framework.web.body import FieldType, RawMember, array_elements, decode_nested_object, iter_object
 from app.framework.web.params import QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json, field_types, read_json_body
 from app.framework.web.result import success
@@ -36,33 +36,20 @@ _PREFIX = "/infra/codegen"
 _UPDATE_FIELDS = {"table": FieldType.RAW, "columns": FieldType.RAW}
 
 
-class NullColumnError(RuntimeError):
-    """字段定义含 null 成员：BeanUtils.toBean 后 updateById(null) 抛异常（系统异常）。"""
-
-
-async def bind_update(request: Request) -> tuple[CodegenTableSaveReqVO, list[CodegenColumnSaveReqVO]]:
-    """CodegenUpdateReqVO：先按 Jackson 读完整个请求体（嵌套对象按文档顺序逐层按同样的规则转换，类型错误带完整
-    路径），再按 @Valid 校验：table、columns 非 null，table 的各字段与 @AssertTrue，columns 每个非 null 成员的各字段
-    （多个违规时 Java 不保证取哪一条，这里按 table、columns 的顺序取第一条）。"""
+async def bind_update(request: Request) -> tuple[CodegenTableSaveReqVO, list[CodegenColumnSaveReqVO | None]]:
+    """CodegenUpdateReqVO：按 Jackson 流式读取请求体，顶层 table、columns 按文档顺序逐次出现立即转换（嵌套对象逐层按
+    同样的规则转换，类型错误带完整路径）：重复出现时前一次的类型错误先报出，后一次覆盖前一次（后一次为 null 时重置为
+    null）。再按 @Valid 校验：table、columns 非 null，table 的各字段与 @AssertTrue，columns 每个非 null 成员的各字段
+    （多个违规时 Java 不保证取哪一条，这里按 table、columns 的顺序取第一条）。columns 的 null 成员原样保留，交给权限、
+    表存在性校验之后的 service（Java 在 updateCodegen 里才处理到 null 成员）。"""
     zone: tzinfo = request.app.state.time_zone
-    members = decode_object(await read_json_body(request), _UPDATE_FIELDS, zone)
     table: CodegenTableSaveReqVO | None = None
     columns: list[CodegenColumnSaveReqVO | None] | None = None
-    for name, member in members.items():
-        if member.value is None:
-            continue
+    for name, member in iter_object(await read_json_body(request), _UPDATE_FIELDS, zone):
         if name == "table":
-            values = decode_nested_object(member, field_types(CodegenTableSaveReqVO), zone, "table")
-            table = CodegenTableSaveReqVO.model_validate(values)
-            continue
-        columns = []
-        for index, element in enumerate(array_elements(member, "columns")):
-            if element.value is None:
-                columns.append(None)
-                continue
-            path = f"columns[{index}]"
-            values = decode_nested_object(element, field_types(CodegenColumnSaveReqVO), zone, path)
-            columns.append(CodegenColumnSaveReqVO.model_validate(values))
+            table = None if member.value is None else _bind_table(member, zone)
+        else:
+            columns = None if member.value is None else _bind_columns(member, zone)
     if table is None:
         raise invalid_param("表定义不能为空")
     if columns is None:
@@ -71,10 +58,23 @@ async def bind_update(request: Request) -> tuple[CodegenTableSaveReqVO, list[Cod
     for column in columns:
         if column is not None:  # @Valid 跳过 null 成员
             validate(column)
-    checked = [column for column in columns if column is not None]
-    if len(checked) != len(columns):
-        raise NullColumnError("字段定义含 null 成员")
-    return table, checked
+    return table, columns
+
+
+def _bind_table(member: RawMember, zone: tzinfo) -> CodegenTableSaveReqVO:
+    values = decode_nested_object(member, field_types(CodegenTableSaveReqVO), zone, "table")
+    return CodegenTableSaveReqVO.model_validate(values)
+
+
+def _bind_columns(member: RawMember, zone: tzinfo) -> list[CodegenColumnSaveReqVO | None]:
+    columns: list[CodegenColumnSaveReqVO | None] = []
+    for index, element in enumerate(array_elements(member, "columns")):
+        if element.value is None:
+            columns.append(None)
+            continue
+        values = decode_nested_object(element, field_types(CodegenColumnSaveReqVO), zone, f"columns[{index}]")
+        columns.append(CodegenColumnSaveReqVO.model_validate(values))
+    return columns
 
 
 def register(routes: RouteGroup, service: CodegenService) -> None:

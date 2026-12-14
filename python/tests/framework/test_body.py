@@ -15,6 +15,7 @@ from app.framework.web.body import (
     decode_nested_object,
     decode_object,
     is_json_content_type,
+    iter_object,
     parse_decimal_int,
 )
 
@@ -238,3 +239,20 @@ def test_nested_object_and_array_keep_raw_text_and_paths() -> None:
     assert nested_error(lambda: array_elements(scalar["columns"], "columns")) == "请求参数类型错误:columns"
     empty = decode_object(b'{"columns":[ ]}', {"columns": FieldType.RAW})["columns"]
     assert array_elements(empty, "columns") == []
+
+
+def test_iter_object_yields_every_occurrence_lazily() -> None:
+    """逐次出现：重复的字段每次都产出（后一次覆盖前一次，含 null），只在取到时才读取后面的成员。"""
+    raw = {"table": FieldType.RAW, "columns": FieldType.RAW}
+    items = list(iter_object(b'{"table":"abc","x":1,"table":{"name":1},"table":null}', raw))
+    assert [(name, member.value) for name, member in items] == [
+        ("table", "abc"),
+        ("table", {"name": 1}),
+        ("table", None),
+    ]
+    # 前面的成员取到时，后面的语法错误还没有读取
+    lazy = iter_object(b'{"table":"abc","columns":[1,}', raw)
+    assert next(lazy)[1].value == "abc"
+    with pytest.raises(JsonSyntaxError):
+        next(lazy)
+    assert decode_object(b'{"count":1,"count":null}', FIELDS) == {"count": None}

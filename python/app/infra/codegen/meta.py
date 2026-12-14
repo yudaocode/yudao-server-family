@@ -64,13 +64,31 @@ def format_comment(comment: str | None) -> str:
 
 
 def table_name_matches(pattern: str, table: str) -> bool:
-    """StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配（无法编译时不匹配）。"""
+    """StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配（无法编译时不匹配）。只用于
+    固定的排除规则 EXCLUDE_TABLES；用户提交的表名按 include_names、include_matches 只做字面比较。"""
     if pattern.lower() == table.lower():
         return True
     try:
         return re.fullmatch(pattern, table) is not None
     except re.error:
         return False
+
+
+def include_names(name: str) -> list[str]:
+    """导入、同步时的表名 → StrategyConfig.Builder#addInclude(String)（MyBatis-Plus 3.5.18.1）：按逗号拆开，同 Java
+    `String#split(",")`（去掉末尾的空串，不去空白）。空串与只有逗号时得到空列表，调用方按表不存在处理（有意差异，见
+    python/AGENTS.md 第 13 节；Java 空串不加 include、导入排除规则过滤后排序的第一张表，只有逗号时不加任何过滤）。"""
+    parts = name.split(",")
+    while parts and parts[-1] == "":
+        parts.pop()
+    return [part for part in parts if part != ""]
+
+
+def include_matches(names: Sequence[str], table: str) -> bool:
+    """拆开后的任一名字与表名忽略大小写相等（Java tableNameMatches 的 equalsIgnoreCase 分支）。不把用户提交的名字当
+    正则（有意差异：Java 还按正则全匹配，回溯开销高的模式会阻塞本进程的事件循环），匹配成本与表数、名字数成正比。"""
+    lowered = table.lower()
+    return any(name.lower() == lowered for name in names)
 
 
 def mysql_jdbc_type(data_type: str, column_type: str) -> str:
@@ -248,12 +266,13 @@ _MYSQL_COLUMNS = (
     "CAST(NUMERIC_SCALE AS SIGNED) "
     "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s ORDER BY ORDINAL_POSITION"
 )
-# 非空包括域上的 NOT NULL（同 pgjdbc）；跳过已删除的列
+# 非空包括域上的 NOT NULL（同 pgjdbc）；跳过已删除的列。主键列按主键约束的 conkey（同 pgjdbc 42.7.14
+# getPrimaryKeys）：主键索引的 indkey 末尾还有 INCLUDE 附带列，它们不是主键
 _POSTGRES_COLUMNS = (
     "SELECT a.attname::text, t.typname::text, t.typtype::text, t.typcategory::text, a.atttypmod, "
     "(a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)), col_description(c.oid, a.attnum), "
-    "EXISTS (SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND i.indisprimary "
-    "AND a.attnum = ANY (i.indkey)) "
+    "EXISTS (SELECT 1 FROM pg_catalog.pg_constraint con WHERE con.conrelid = c.oid AND con.contype = 'p' "
+    "AND a.attnum = ANY (con.conkey)) "
     "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
     "JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid JOIN pg_catalog.pg_type t ON t.oid = a.atttypid "
     "WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attnum > 0 AND NOT a.attisdropped "
@@ -282,8 +301,12 @@ class MetaReader:
         return sort_by_name(kept)
 
     async def get_table(self, name: str) -> DbTableInfo | None:
-        """DatabaseTableServiceImpl#getTable：按名匹配（忽略大小写相等或正则全匹配）后排序取第一张，没有时为 None。"""
-        matched = [table for table in await self.all_tables() if table_name_matches(name, table.name)]
+        """DatabaseTableServiceImpl#getTable：表名按逗号拆开（include_names），与任一名字忽略大小写相等的表排序后取第一
+        张，没有（含空串、只有逗号）时为 None。"""
+        names = include_names(name)
+        if not names:
+            return None
+        matched = [table for table in await self.all_tables() if include_matches(names, table.name)]
         if not matched:
             return None
         table = sort_by_name(matched)[0]

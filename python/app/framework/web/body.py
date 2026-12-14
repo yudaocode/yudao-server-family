@@ -99,6 +99,13 @@ def unsupported_content_type(content_type: str | None) -> ServiceException:
 
 def decode_object(body: bytes, fields: Mapping[str, FieldType], zone: tzinfo = UTC) -> dict[str, Any]:
     """把 JSON 对象按字段类型转换，返回出现过的已知字段（null 为 None）。zone 为 LocalDateTime 字段的服务时区。"""
+    return dict(iter_object(body, fields, zone))
+
+
+def iter_object(body: bytes, fields: Mapping[str, FieldType], zone: tzinfo = UTC) -> Iterator[tuple[str, Any]]:
+    """decode_object 的逐次出现版本：按文档顺序逐个产出已知字段（重复的字段每次出现都产出），取到哪个成员才读取、
+    转换到哪里。对应 Jackson 流式反序列化：前面成员的类型错误先于后面的错误报出，后一次出现覆盖前一次（含 null）。
+    嵌套的 RAW 字段由调用方在取到时立即转换，才能保持这一顺序。"""
     if not body:
         raise request_body_missing()
     if body.startswith(b"\xef\xbb\xbf"):
@@ -109,7 +116,7 @@ def decode_object(body: bytes, fields: Mapping[str, FieldType], zone: tzinfo = U
         raise JsonSyntaxError("请求体不是合法的 UTF-8") from error
     if not text.strip(_JSON_WHITESPACE):
         raise type_mismatch()
-    return _decode_members(text, fields, zone, "")
+    yield from _decode_items(text, fields, zone, "")
 
 
 def decode_nested_object(member: RawMember, fields: Mapping[str, FieldType], zone: tzinfo, path: str) -> dict[str, Any]:
@@ -141,25 +148,27 @@ def array_elements(member: RawMember, path: str) -> list[RawMember]:
 
 
 def _decode_members(text: str, fields: Mapping[str, FieldType], zone: tzinfo, prefix: str) -> dict[str, Any]:
-    result: dict[str, Any] = {}
+    return dict(_decode_items(text, fields, zone, prefix))
+
+
+def _decode_items(text: str, fields: Mapping[str, FieldType], zone: tzinfo, prefix: str) -> Iterator[tuple[str, Any]]:
     for name, value, raw in _members(text):
         field_type = fields.get(name)
         if field_type is None:
             continue
         path = prefix + name
         if field_type is FieldType.DATE_TIME:
-            result[name] = convert_date_time(value, raw, path, zone)
+            yield name, convert_date_time(value, raw, path, zone)
         elif field_type is FieldType.STRING_LIST:
-            result[name] = convert_string_list(value, path)
+            yield name, convert_string_list(value, path)
         elif field_type is FieldType.NULLABLE_STRING_LIST:
-            result[name] = convert_string_list(value, path, keep_null=True)
+            yield name, convert_string_list(value, path, keep_null=True)
         elif field_type is FieldType.MAP:
-            result[name] = convert_map(value, path)
+            yield name, convert_map(value, path)
         elif field_type is FieldType.RAW:
-            result[name] = RawMember(value, raw)
+            yield name, RawMember(value, raw)
         else:
-            result[name] = convert_scalar(field_type, value, raw, path)
-    return result
+            yield name, convert_scalar(field_type, value, raw, path)
 
 
 def _skip(text: str, index: int) -> int:

@@ -54,6 +54,10 @@ from app.infra.error_code import (
 
 # yudao.codegen.front-type：新导入表的前端类型（20 Vue3 Element Plus）
 FRONT_TYPE_DEFAULT = 20
+# 同步、删除、修改的写事务：READ COMMITTED，先锁父表定义行（repository.lock_table），等到锁后看到最新提交的版本
+_READ_COMMITTED = {"isolation_level": "READ COMMITTED"}
+# 同步时表定义在读取表结构期间改了表名或数据源，按新定义重读的次数上限
+_SYNC_ATTEMPTS = 3
 
 
 class DataSourceNotFoundError(RuntimeError):
@@ -62,6 +66,10 @@ class DataSourceNotFoundError(RuntimeError):
 
 class DeleteListEmptyError(RuntimeError):
     """批量删除的编号集合为空：deleteByIds 不执行，随后按 table_id IN () 删除字段的 SQL 语法错误（系统异常）。"""
+
+
+class SyncDefinitionChangedError(RuntimeError):
+    """同步时表定义的表名或数据源在读取表结构期间反复变更（系统异常）。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,12 +192,15 @@ class CodegenService:
         return table_id
 
     async def update_codegen(
-        self, operator: int | None, table: CodegenTableSaveReqVO, columns: Sequence[CodegenColumnSaveReqVO]
+        self, operator: int | None, table: CodegenTableSaveReqVO, columns: Sequence[CodegenColumnSaveReqVO | None]
     ) -> None:
         """CodegenServiceImpl#updateCodegen：表不存在报错；子表模板时校验主表与关联字段；再按 updateById（null 字段不
-        更新）更新表与各字段。字段不校验是否属于该表，编号为 null 的字段不更新。"""
+        更新）更新表与各字段。字段不校验是否属于该表，编号为 null 的字段不更新；columns 的 null 成员跳过
+        （BeanUtils.toBean 把 null 转成 null，convertList 再滤掉），子表模板的关联字段校验先遇到 null 成员时按 NPE
+        （系统异常）。先锁表定义行（与同步、删除同一加锁顺序）。"""
         async with self._db.session() as session, session.begin():
-            if await repository.select_table(session, table.id) is None:
+            await session.connection(execution_options=_READ_COMMITTED)
+            if await repository.lock_table(session, table.id) is None:
                 raise ServiceException.of(CODEGEN_TABLE_NOT_EXISTS)
             assert table.id is not None
             if table.template_type == TEMPLATE_SUB:
@@ -197,9 +208,9 @@ class CodegenService:
                     raise ServiceException.of(CODEGEN_MASTER_TABLE_NOT_EXISTS, _java_nullable(table.master_table_id))
                 matched = False
                 for column in columns:
-                    if column.id is None:
-                        # column.getId().equals(...) 遇到 null 编号时 NPE
-                        raise RuntimeError("子表关联字段校验时字段编号为 null")
+                    if column is None or column.id is None:
+                        # CollUtil.findOne 里 column.getId().equals(...)：null 成员或 null 编号时 NPE
+                        raise RuntimeError("子表关联字段校验时字段或字段编号为 null")
                     if column.id == table.sub_join_column_id:
                         matched = True
                         break
@@ -208,71 +219,92 @@ class CodegenService:
             now = self._db.now()
             await repository.update_table(session, table.id, table.values(), now, operator)
             for column in columns:
-                if column.id is not None:
+                if column is not None and column.id is not None:
                     await repository.update_column(session, column.id, column.values(), now, operator)
 
     async def sync_codegen_from_db(self, operator: int | None, table_id: int) -> None:
         """CodegenServiceImpl#syncCodegenFromDB：按库里的字段重建发生变化的字段。比较排序时库字段从 0 起、已导入字段
-        从 1 起，所以已有字段每次都判为修改（全部删除后按库重建），与 Java 相同。"""
-        async with self._db.session() as session:
-            table = await repository.select_table(session, table_id)
-        if table is None:
-            raise ServiceException.of(CODEGEN_TABLE_NOT_EXISTS)
-        async with self._reader(table["data_source_config_id"]) as reader:
-            read = await reader.get_table(table["table_name"])
-        info = validate_table_info(read)
-        async with self._db.session() as session, session.begin():
-            existing = await repository.select_columns(session, table_id)
-            by_name: dict[str, RowMapping] = {}
-            for column in existing:
-                by_name.setdefault(column["column_name"], column)  # convertMap 重复键保留第一个
-            modified: set[str] = set()
-            for index, field in enumerate(info.fields):
-                found = by_name.get(field.name)
-                if found is None:
-                    continue
-                same = (
-                    field.jdbc_type == found["data_type"]
-                    and field.nullable == bool(found["nullable"])
-                    and field.key_flag == bool(found["primary_key"])
-                    and field.comment == found["column_comment"]
-                )
-                if not same or found["ordinal_position"] != index:
-                    modified.add(field.name)
-            db_names = {field.name for field in info.fields}
-            delete_ids = [
-                column["id"]
-                for column in existing
-                if column["column_name"] not in db_names or column["column_name"] in modified
-            ]
-            added: list[DbField] = [
-                field for field in info.fields if field.name not in by_name or field.name in modified
-            ]
-            if not added and not delete_ids:
-                raise ServiceException.of(CODEGEN_SYNC_NONE_CHANGE)
-            now = self._db.now()
-            for column_values in build_columns(table_id, added):
-                await repository.insert_column(session, column_values, now, operator)
-            if delete_ids:
-                await repository.delete_columns(session, delete_ids, now, operator)
+        从 1 起，所以已有字段每次都判为修改（全部删除后按库重建），与 Java 相同。
+
+        表结构在写事务之外读取（外部数据源与主库连接池都不在持锁期间占用），写事务里先锁住并重新核对父表定义：读取期间
+        表定义被删除时报不存在、不写字段（不会给已删除的表留下活动字段）；表名或数据源被修改时按新定义重读。同一表定义的
+        并发同步、删除在锁上串行，字段按最新提交的版本比较。"""
+        for _ in range(_SYNC_ATTEMPTS):
+            async with self._db.session() as session:
+                table = await repository.select_table(session, table_id)
+            if table is None:
+                raise ServiceException.of(CODEGEN_TABLE_NOT_EXISTS)
+            source = (table["table_name"], table["data_source_config_id"])
+            async with self._reader(table["data_source_config_id"]) as reader:
+                read = await reader.get_table(table["table_name"])
+            info = validate_table_info(read)
+            async with self._db.session() as session, session.begin():
+                await session.connection(execution_options=_READ_COMMITTED)
+                locked = await repository.lock_table(session, table_id)
+                if locked is None:
+                    raise ServiceException.of(CODEGEN_TABLE_NOT_EXISTS)
+                if (locked["table_name"], locked["data_source_config_id"]) != source:
+                    continue  # 读取期间改了表名或数据源：本事务未写入，按新定义重读
+                await self._sync_columns(session, operator, table_id, info)
+                return
+        raise SyncDefinitionChangedError(f"表定义({table_id})在同步期间反复变更表名或数据源")
+
+    async def _sync_columns(
+        self, session: AsyncSession, operator: int | None, table_id: int, info: DbTableInfo
+    ) -> None:
+        """在已锁住父表定义的事务里按表结构重建字段。"""
+        existing = await repository.select_columns(session, table_id)
+        by_name: dict[str, RowMapping] = {}
+        for column in existing:
+            by_name.setdefault(column["column_name"], column)  # convertMap 重复键保留第一个
+        modified: set[str] = set()
+        for index, field in enumerate(info.fields):
+            found = by_name.get(field.name)
+            if found is None:
+                continue
+            same = (
+                field.jdbc_type == found["data_type"]
+                and field.nullable == bool(found["nullable"])
+                and field.key_flag == bool(found["primary_key"])
+                and field.comment == found["column_comment"]
+            )
+            if not same or found["ordinal_position"] != index:
+                modified.add(field.name)
+        db_names = {field.name for field in info.fields}
+        delete_ids = [
+            column["id"]
+            for column in existing
+            if column["column_name"] not in db_names or column["column_name"] in modified
+        ]
+        added: list[DbField] = [field for field in info.fields if field.name not in by_name or field.name in modified]
+        if not added and not delete_ids:
+            raise ServiceException.of(CODEGEN_SYNC_NONE_CHANGE)
+        now = self._db.now()
+        for column_values in build_columns(table_id, added):
+            await repository.insert_column(session, column_values, now, operator)
+        if delete_ids:
+            await repository.delete_columns(session, delete_ids, now, operator)
 
     async def delete_codegen(self, operator: int | None, table_id: int) -> None:
         """CodegenServiceImpl#deleteCodegen：表定义 deleteById（写 updater、update_time），字段按 table_id 条件删除
-        （只改 deleted）。"""
+        （只改 deleted）。先锁表定义行，与同步同一加锁顺序：进行中的同步提交后再删，删除时一并删掉它新建的字段。"""
         async with self._db.session() as session, session.begin():
-            if await repository.select_table(session, table_id) is None:
+            await session.connection(execution_options=_READ_COMMITTED)
+            if await repository.lock_table(session, table_id) is None:
                 raise ServiceException.of(CODEGEN_TABLE_NOT_EXISTS)
             await repository.delete_tables(session, [table_id], self._db.now(), operator)
             await repository.delete_columns_by_table_ids(session, [table_id])
 
     async def delete_codegen_list(self, operator: int | None, ids: LongList) -> None:
         """CodegenServiceImpl#deleteCodegenList：不校验是否存在；null 成员匹配不到行；空集合（`tableIds=`）按系统
-        异常。"""
+        异常。先按编号升序锁住其中未删除的表定义行（与同步、单个删除同一加锁顺序）。"""
         if ids.empty:
             raise DeleteListEmptyError("代码生成批量删除的编号集合为空，删除字段时生成的 IN () 语法错误")
         if not ids.values:
             return  # 只有 null 成员：两条 SQL 都匹配不到行
         async with self._db.session() as session, session.begin():
+            await session.connection(execution_options=_READ_COMMITTED)
+            await repository.lock_tables(session, ids.values)
             await repository.delete_tables(session, ids.values, self._db.now(), operator)
             await repository.delete_columns_by_table_ids(session, ids.values)
 

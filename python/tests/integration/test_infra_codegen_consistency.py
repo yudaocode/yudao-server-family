@@ -1,0 +1,299 @@
+"""代码生成表定义与字段的一致性在真库上（MySQL 与 PostgreSQL）：同步在写事务里重新锁定并核对父表定义，删除、批量
+删除、修改按同一顺序先锁父表定义行。用普通的同步、删除操作，在读取表结构之后或持锁期间暂停，核对已删除的表不留下
+活动字段、并发同步不产生重复字段、读取期间改了表名时按新定义重读。另含导入表名契约（字面比较、逗号拆分、空串）、
+PostgreSQL 主键 INCLUDE 附带列不算主键，以及更新接口 columns 的 null 成员与顶层重复字段的响应顺序。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
+
+import pytest
+
+from app.framework.db import POSTGRESQL
+from app.framework.exception import ServiceException
+from app.framework.web.params import LongList
+from app.infra.codegen import repository
+from app.infra.codegen.meta import DbTableInfo, MetaReader
+from app.infra.error_code import CODEGEN_IMPORT_TABLE_NULL, CODEGEN_TABLE_NOT_EXISTS
+
+from .conftest import Env
+from .test_infra_codegen_generated import _codegen
+from .test_system_admin import granted_user, super_admin
+
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
+
+WAIT = 15
+
+
+class Gate:
+    """在某个点暂停：到达时置 reached，等 release 后继续。"""
+
+    def __init__(self) -> None:
+        self.reached = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def pause(self) -> None:
+        self.reached.set()
+        await asyncio.wait_for(self.release.wait(), WAIT)
+
+
+def pause_after_read(monkeypatch: pytest.MonkeyPatch, table_name: str, gates: list[Gate]) -> None:
+    """读完指定表的表结构后（写事务开始前）依次在 gates 上暂停，用完后不再暂停。"""
+    original = MetaReader.get_table
+
+    async def get_table(self: MetaReader, name: str) -> DbTableInfo | None:
+        info = await original(self, name)
+        if name == table_name and gates:
+            await gates.pop(0).pause()
+        return info
+
+    monkeypatch.setattr(MetaReader, "get_table", get_table)
+
+
+def pause_after_first_lock(monkeypatch: pytest.MonkeyPatch, gate: Gate) -> None:
+    """第一次锁住父表定义行之后（仍在该写事务里、持有行锁）暂停。"""
+    original = repository.lock_table
+    calls = 0
+
+    async def lock_table(session: Any, table_id: int | None) -> Any:
+        nonlocal calls
+        row = await original(session, table_id)
+        calls += 1
+        if calls == 1:
+            await gate.pause()
+        return row
+
+    monkeypatch.setattr(repository, "lock_table", lock_table)
+
+
+async def create_table(env: Env, name: str, columns: list[tuple[str, str, str, bool]], key: str = "id") -> None:
+    """columns 为（列名、MySQL 类型、PostgreSQL 类型、可空），带表与列注释；key 为主键子句的内容。"""
+    if env.db.kind == POSTGRESQL:
+        defs = ", ".join(f"{col} {pg} {'NULL' if nullable else 'NOT NULL'}" for col, _, pg, nullable in columns)
+        await env.sql(f"CREATE TABLE {name} ({defs}, CONSTRAINT pk_{name} PRIMARY KEY {key})")
+        await env.sql(f"COMMENT ON TABLE {name} IS '一致性'")
+        for col, *_ in columns:
+            await env.sql(f"COMMENT ON COLUMN {name}.{col} IS '字段{col}'")
+        return
+    defs = ", ".join(
+        f"{col} {my} {'NULL' if nullable else 'NOT NULL'} COMMENT '字段{col}'" for col, my, _, nullable in columns
+    )
+    await env.sql(f"CREATE TABLE {name} ({defs}, PRIMARY KEY {key}) COMMENT = '一致性'")
+
+
+BASE_COLUMNS = [("id", "bigint", "int8", False), ("name", "varchar(64)", "varchar(64)", False)]
+
+
+@pytest.fixture
+async def tables(env: Env) -> AsyncIterator[Callable[..., Awaitable[str]]]:
+    """建业务表（名字带随机后缀），结束后删除。"""
+    created: list[str] = []
+
+    async def make(columns: list[tuple[str, str, str, bool]] = BASE_COLUMNS, key: str = "(id)", name: str = "") -> str:
+        table = name or "cg_it_" + secrets.token_hex(4)
+        await create_table(env, table, columns, key)
+        created.append(table)
+        return table
+
+    try:
+        yield make
+    finally:
+        for table in created:
+            await env.sql(f"DROP TABLE IF EXISTS {table}")
+
+
+async def active_columns(env: Env, table_id: int) -> list[str]:
+    rows = await env.sql(
+        "SELECT column_name FROM infra_codegen_column WHERE table_id = :t AND deleted = 0 ORDER BY id", t=table_id
+    )
+    return [row[0] for row in rows]
+
+
+async def table_deleted(env: Env, table_id: int) -> bool:
+    [[deleted]] = await env.sql("SELECT deleted FROM infra_codegen_table WHERE id = :t", t=table_id)
+    return bool(deleted)
+
+
+def error_code(error: pytest.ExceptionInfo[ServiceException]) -> int:
+    return error.value.code
+
+
+async def test_delete_during_sync_read_leaves_no_active_columns(
+    env: Env, tables: Callable[..., Awaitable[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """同步读完表结构、尚未写入时表定义被删除：同步在写事务里锁住父表定义行时发现已删除，报不存在、不写字段。"""
+    codegen = _codegen(env)
+    table = await tables()
+    [table_id] = await codegen.create_codegen_list(1, "it", 0, [table])
+    gate = Gate()
+    pause_after_read(monkeypatch, table, [gate])
+    sync = asyncio.create_task(codegen.sync_codegen_from_db(1, table_id))
+    await asyncio.wait_for(gate.reached.wait(), WAIT)
+    await codegen.delete_codegen(1, table_id)  # 同步不在事务里，删除不等待
+    assert await active_columns(env, table_id) == []
+    gate.release.set()
+    with pytest.raises(ServiceException) as caught:
+        await sync
+    assert error_code(caught) == CODEGEN_TABLE_NOT_EXISTS.code
+    assert await table_deleted(env, table_id)
+    assert await active_columns(env, table_id) == []
+
+
+@pytest.mark.parametrize("batch", [False, True], ids=["delete", "delete-list"])
+async def test_delete_waits_for_sync_lock(
+    env: Env, tables: Callable[..., Awaitable[str]], monkeypatch: pytest.MonkeyPatch, batch: bool
+) -> None:
+    """同步持有父表定义行锁时，删除（单个与批量）先锁同一行而等待；同步提交后再删，连同步新建的字段一起删掉。"""
+    codegen = _codegen(env)
+    table, other = await tables(), await tables()
+    [table_id, other_id] = await codegen.create_codegen_list(1, "it", 0, [table, other])
+    gate = Gate()
+    pause_after_first_lock(monkeypatch, gate)
+    sync = asyncio.create_task(codegen.sync_codegen_from_db(1, table_id))
+    await asyncio.wait_for(gate.reached.wait(), WAIT)
+    if batch:
+        delete = asyncio.create_task(codegen.delete_codegen_list(1, LongList((other_id, table_id))))
+    else:
+        delete = asyncio.create_task(codegen.delete_codegen(1, table_id))
+    await asyncio.sleep(0.5)
+    assert not delete.done(), "删除应等待同步持有的父表定义行锁"
+    gate.release.set()
+    await asyncio.wait_for(sync, WAIT)
+    await asyncio.wait_for(delete, WAIT)
+    assert await table_deleted(env, table_id)
+    assert await active_columns(env, table_id) == []
+    if batch:
+        assert await table_deleted(env, other_id) and await active_columns(env, other_id) == []
+    else:
+        assert await active_columns(env, other_id) == ["id", "name"]
+
+
+async def test_concurrent_syncs_do_not_duplicate_columns(
+    env: Env, tables: Callable[..., Awaitable[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """两个同步都读完表结构后同时进入写事务：在父表定义行锁上串行，后一个按前一个提交后的字段比较，不留重复字段。"""
+    codegen = _codegen(env)
+    table = await tables()
+    [table_id] = await codegen.create_codegen_list(1, "it", 0, [table])
+    if env.db.kind == POSTGRESQL:
+        await env.sql(f"ALTER TABLE {table} ADD COLUMN remark varchar(32) NULL")
+        await env.sql(f"COMMENT ON COLUMN {table}.remark IS '备注'")
+    else:
+        await env.sql(f"ALTER TABLE {table} ADD COLUMN remark varchar(32) NULL COMMENT '备注'")
+    gates = [Gate(), Gate()]
+    pause_after_read(monkeypatch, table, list(gates))
+    first = asyncio.create_task(codegen.sync_codegen_from_db(1, table_id))
+    second = asyncio.create_task(codegen.sync_codegen_from_db(1, table_id))
+    await asyncio.wait_for(asyncio.gather(*(gate.reached.wait() for gate in gates)), WAIT)
+    for gate in gates:
+        gate.release.set()
+    await asyncio.wait_for(asyncio.gather(first, second), WAIT)
+    assert sorted(await active_columns(env, table_id)) == ["id", "name", "remark"]
+
+
+async def test_sync_rereads_when_definition_renamed(
+    env: Env, tables: Callable[..., Awaitable[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """读取期间表定义改了表名：锁住后发现与读取时不同，本次不写入，按新表名重读后同步。"""
+    codegen = _codegen(env)
+    table = await tables()
+    renamed = await tables([*BASE_COLUMNS, ("title", "varchar(64)", "varchar(64)", True)])
+    [table_id] = await codegen.create_codegen_list(1, "it", 0, [table])
+    gate = Gate()
+    pause_after_read(monkeypatch, table, [gate])
+    sync = asyncio.create_task(codegen.sync_codegen_from_db(1, table_id))
+    await asyncio.wait_for(gate.reached.wait(), WAIT)
+    await env.sql("UPDATE infra_codegen_table SET table_name = :n WHERE id = :t", n=renamed, t=table_id)
+    gate.release.set()
+    await asyncio.wait_for(sync, WAIT)
+    assert sorted(await active_columns(env, table_id)) == ["id", "name", "title"]
+
+
+async def test_import_table_name_contract(env: Env, tables: Callable[..., Awaitable[str]]) -> None:
+    """导入的表名按逗号拆开、忽略大小写字面比较（不当正则），多张匹配时取排序后的第一张；空串、只有逗号、前后带空白、
+    正则写法都按导入的表不存在。"""
+    codegen = _codegen(env)
+    base = "cg_it_" + secrets.token_hex(4)
+    first, second = await tables(name=base + "_a"), await tables(name=base + "_b")
+    for name in ["", ",", ",,", f" {first}", base + "_.*", base + "_[ab]"]:
+        with pytest.raises(ServiceException) as caught:
+            await codegen.create_codegen_list(1, "it", 0, [name])
+        assert error_code(caught) == CODEGEN_IMPORT_TABLE_NULL.code, name
+    [table_id] = await codegen.create_codegen_list(1, "it", 0, [f"{second.upper()},{first},"])
+    [[stored]] = await env.sql("SELECT table_name FROM infra_codegen_table WHERE id = :t", t=table_id)
+    assert stored == first
+
+
+async def test_postgres_primary_key_include_columns_are_not_keys(
+    env: Env, tables: Callable[..., Awaitable[str]]
+) -> None:
+    """PostgreSQL 主键索引 INCLUDE 的附带列不是主键成员（同 pgjdbc getPrimaryKeys 按 conkey）。"""
+    if env.db.kind != POSTGRESQL:
+        pytest.skip("INCLUDE 主键只有 PostgreSQL 支持")
+    codegen = _codegen(env)
+    single = await tables(
+        [("id", "", "int8", False), ("tenant_code", "", "varchar(32)", False), ("title", "", "varchar(64)", True)],
+        key="(id) INCLUDE (tenant_code, title)",
+    )
+    composite = await tables(
+        [("order_id", "", "int8", False), ("line_no", "", "int4", False), ("sku", "", "varchar(32)", True)],
+        key="(order_id, line_no) INCLUDE (sku)",
+    )
+    ids = await codegen.create_codegen_list(1, "it", 0, [single, composite])
+    flags = []
+    for table_id in ids:
+        rows = await env.sql(
+            "SELECT column_name, primary_key FROM infra_codegen_column WHERE table_id = :t ORDER BY ordinal_position",
+            t=table_id,
+        )
+        flags.append([(row[0], bool(row[1])) for row in rows])
+    assert flags == [
+        [("id", True), ("tenant_code", False), ("title", False)],
+        [("order_id", True), ("line_no", True), ("sku", False)],
+    ]
+
+
+async def test_update_null_column_members_follow_java_order(env: Env, tables: Callable[..., Awaitable[str]]) -> None:
+    """columns 的 null 成员：@Valid 跳过，先过权限、表存在性，再在 service 里随 BeanUtils.toBean 滤掉（成功）。顶层
+    重复的 table：前一次的类型错误先报出；后一次为 null 时重置为 null。"""
+    codegen = _codegen(env)
+    table = await tables()
+    [table_id] = await codegen.create_codegen_list(1, "it", 0, [table])
+    admin = await super_admin(env)
+    detail = (await admin.call("GET", "/infra/codegen/detail", tableId=table_id))["data"]
+    table_body = {**detail["table"], "parentMenuId": 1, "remark": "null 成员"}
+    columns = [None, *detail["columns"], None]
+
+    reader = await granted_user(env, admin.tenant_id, ("infra:codegen:query",))
+    denied = await reader.call("PUT", "/infra/codegen/update", {"table": table_body, "columns": columns})
+    assert (denied["code"], denied["msg"]) == (403, "没有该操作权限")
+    missing = await admin.call(
+        "PUT", "/infra/codegen/update", {"table": {**table_body, "id": 987654321}, "columns": columns}
+    )
+    assert missing["code"] == CODEGEN_TABLE_NOT_EXISTS.code, missing
+    assert await admin.call("PUT", "/infra/codegen/update", {"table": table_body, "columns": columns}) == {
+        "code": 0,
+        "data": True,
+        "msg": "",
+    }
+    [[remark]] = await env.sql("SELECT remark FROM infra_codegen_table WHERE id = :t", t=table_id)
+    assert remark == "null 成员"
+
+    async def raw(body: str) -> dict[str, Any]:
+        headers = {"Authorization": "Bearer " + admin.token, "tenant-id": str(admin.tenant_id)}
+        headers["Content-Type"] = "application/json"
+        response = await env.client.put("/admin-api/infra/codegen/update", content=body.encode(), headers=headers)
+        result: dict[str, Any] = response.json()
+        return result
+
+    valid_table = json.dumps(table_body, ensure_ascii=False)
+    duplicated = await raw(f'{{"table": "abc", "table": {valid_table}, "columns": []}}')
+    assert (duplicated["code"], duplicated["msg"]) == (400, "请求参数类型错误:table")
+    reset = await raw(f'{{"table": {valid_table}, "table": null, "columns": []}}')
+    assert (reset["code"], reset["msg"]) == (400, "请求参数不正确:表定义不能为空")
+    reset = await raw(f'{{"columns": [], "table": {valid_table}, "columns": null}}')
+    assert (reset["code"], reset["msg"]) == (400, "请求参数不正确:字段定义不能为空")

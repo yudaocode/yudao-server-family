@@ -11,8 +11,11 @@ from app.infra.codegen.meta import (
     DbField,
     DbTable,
     DbTableInfo,
+    MetaReader,
     db_type_of_url,
     format_comment,
+    include_matches,
+    include_names,
     java_type_of,
     mysql_jdbc_type,
     postgres_jdbc_type,
@@ -176,6 +179,56 @@ def test_table_name_matches_and_sort() -> None:
     # UTF-16 码元：BMP 之外的字符（代理项 0xD800 起）排在 U+E000 之前
     tables = sort_by_name([DbTable("\ue000", ""), DbTable("\U0001f600", "")])
     assert [table.name for table in tables] == ["\U0001f600", "\ue000"]
+
+
+@pytest.mark.parametrize(
+    ("name", "parts"),
+    [
+        ("probe_types", ["probe_types"]),
+        ("a,b", ["a", "b"]),
+        ("a, b", ["a", " b"]),  # 同 Java split：不去空白
+        ("a,,b,", ["a", "b"]),  # 中间的空串匹配不到任何表，末尾的空串 Java 本身就去掉
+        (",a", ["a"]),
+        ("", []),
+        (",", []),
+        (",,,", []),
+    ],
+)
+def test_include_names_split_like_java(name: str, parts: list[str]) -> None:
+    assert include_names(name) == parts
+
+
+def test_include_matches_is_literal() -> None:
+    assert include_matches(["probe_types"], "PROBE_TYPES")
+    assert include_matches(["x", "Probe_Upper"], "probe_upper")
+    # 用户提交的名字不当正则：Java 会按正则全匹配，这里只认字面（有意差异，成本与表数、名字数成正比）
+    assert not include_matches(["probe.types"], "probe_types")
+    assert not include_matches(["probe_.*"], "probe_types")
+    assert not include_matches(["(a+)+$"], "a" * 40 + "!")
+    assert not include_matches([], "probe_types")
+
+
+async def test_get_table_by_comma_names_and_empty() -> None:
+    tables = [("t_b", "B 表"), ("t_a", "A 表"), ("t_c", "C 表")]
+    queries: list[str] = []
+
+    async def fetch(sql: str, params: object) -> list[tuple[object, ...]]:
+        queries.append(sql)
+        if "information_schema.TABLES" in sql:
+            return list(tables)
+        if "KEY_COLUMN_USAGE" in sql:
+            return [("id",)]
+        return [("id", "bigint", "bigint", "NO", "编号", 19, 0)]
+
+    reader = MetaReader("mysql", fetch)
+    # 逗号拆开后任一名字匹配，按表名排序取第一张（同 Java getTable 的 CollUtil.getFirst）
+    info = await reader.get_table("t_c,T_A")
+    assert info is not None and info.name == "t_a"
+    queries.clear()
+    for name in ("", ",", "t_.*"):
+        assert await reader.get_table(name) is None
+    # 空串与只有逗号不查库；正则写法查表名后按字面匹配不到
+    assert len(queries) == 1
 
 
 def _field(name: str, prop: str, java_type: str, key: bool) -> DbField:

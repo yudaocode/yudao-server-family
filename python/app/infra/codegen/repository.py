@@ -32,6 +32,31 @@ async def select_table(session: AsyncSession, table_id: int | None) -> RowMappin
     return await first_mapping(session, stmt)
 
 
+async def lock_table(session: AsyncSession, table_id: int | None) -> RowMapping | None:
+    """在当前（READ COMMITTED）事务里锁住未删除的表定义行（FOR UPDATE），不存在或已删除时为 None。同步、删除、修改都先
+    锁父表定义再动字段：同一表定义的这些写入按同一顺序串行，等到锁时按最新提交的版本重新判断是否已删除。"""
+    if table_id is None:
+        return None
+    stmt = (
+        select(codegen_table)
+        .where(not_deleted(codegen_table), codegen_table.c.id == table_id)
+        .limit(1)
+        .with_for_update()
+    )
+    return await first_mapping(session, stmt)
+
+
+async def lock_tables(session: AsyncSession, ids: Sequence[int]) -> None:
+    """批量删除前按编号升序锁住其中未删除的表定义行（FOR UPDATE），与单个同步、删除的加锁顺序一致。"""
+    stmt = (
+        select(codegen_table.c.id)
+        .where(not_deleted(codegen_table), codegen_table.c.id.in_(sorted(set(ids))))
+        .order_by(codegen_table.c.id)
+        .with_for_update()
+    )
+    await session.execute(stmt)
+
+
 async def select_table_by_name(session: AsyncSession, table_name: str, data_source_config_id: int) -> RowMapping | None:
     """CodegenTableMapper#selectByTableNameAndDataSourceConfigId 是 selectOne：多行时 TooManyResultsError。"""
     stmt = select(codegen_table).where(
