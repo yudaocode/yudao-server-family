@@ -269,6 +269,7 @@ final class JsonBody
             'longs' => self::toLongList($field, $value),
             'strings' => self::toStringList($field, $value),
             'datetime' => self::toDateTime($field, $value),
+            'date' => self::toLocalDate($field, $value),
             'raw' => $value,
             'map' => self::toMap($field, $value),
             default => throw new \LogicException('未知的字段类型：' . $type),
@@ -331,6 +332,106 @@ final class JsonBody
         }
 
         return array_values(array_map(static fn(mixed $item): ?string => $item === null ? null : self::toString($field, $item), $value));
+    }
+
+    /**
+     * `LocalDate`（yudao ObjectMapper 注册的 jackson-datatype-jsr310 LocalDateDeserializer.INSTANCE，宽松模式）。Java 实跑
+     * （output/php-localdate.r1，单测 LocalDateTest）：
+     *
+     * - 字符串按 String#trim 后为空是 null；第 11 个字符是大写 `T` 时去掉一个结尾的 `Z`、按 ISO_LOCAL_DATE_TIME 取日期，
+     *   否则按 ISO_LOCAL_DATE；不合法报「请求参数类型错误:去空白后的文本」（InvalidFormatException）；
+     * - 整数按纪元日（LocalDate.ofEpochDay），超出范围按系统异常；小数、布尔、对象报「请求参数类型错误:字段」；
+     * - 数组见 arrayToLocalDate。
+     */
+    private static function toLocalDate(string $field, mixed $value): ?LocalDate
+    {
+        if (is_string($value)) {
+            $text = self::javaTrim($value);
+            if ($text === '') {
+                return null;
+            }
+            $date = strlen($text) > 10 && $text[10] === 'T'
+                ? LocalDate::parseDateTime(str_ends_with($text, 'Z') ? substr($text, 0, -1) : $text)
+                : LocalDate::parse($text);
+
+            return $date ?? throw ServiceException::typeMismatch($text);
+        }
+        if (is_int($value)) {
+            return LocalDate::ofEpochDay($value) ?? throw new \RuntimeException('字段 ' . $field . ' 的纪元日超出 LocalDate 范围');
+        }
+        if ($value instanceof JsonBigInteger) {
+            throw new \RuntimeException('字段 ' . $field . ' 的纪元日超出 Long 范围');
+        }
+        if (is_array($value)) {
+            return self::arrayToLocalDate($field, $value);
+        }
+
+        throw ServiceException::typeMismatch($field);
+    }
+
+    /**
+     * LocalDateDeserializer 的数组分支按记号读：`[]` 是 null；第一个记号不是整数时报「请求参数类型错误:字段」；否则年取它，
+     * 月、日各取下一个记号（是整数取值，不是整数记为 -1，嵌套的数组、对象只消耗起始记号）；再下一个记号不是数组结束时报
+     * 「请求参数类型错误:字段」；最后 LocalDate.of 不合法（含 -1）按系统异常。整数超出 int 按系统异常（getIntValue）。
+     *
+     * @param array<mixed> $value
+     */
+    private static function arrayToLocalDate(string $field, array $value): ?LocalDate
+    {
+        $tokens = self::tokens($value);
+        if ($tokens === []) {
+            return null;
+        }
+        $intValue = static function (mixed $token) use ($field): int {
+            if (!is_int($token) || $token < self::INT_MIN || $token > self::INT_MAX) {
+                throw new \RuntimeException('字段 ' . $field . ' 的日期数组成员超出 int 范围');
+            }
+
+            return $token;
+        };
+        $isInt = static fn(mixed $token): bool => is_int($token) || $token instanceof JsonBigInteger;
+        if (!$isInt($tokens[0])) {
+            throw ServiceException::typeMismatch($field);
+        }
+        $year = $intValue($tokens[0]);
+        $month = isset($tokens[1]) && $isInt($tokens[1]) ? $intValue($tokens[1]) : -1;
+        $day = isset($tokens[2]) && $isInt($tokens[2]) ? $intValue($tokens[2]) : -1;
+        // 数组之后的记号（外层对象的下一个成员名或结束）不是数组结束
+        if (($tokens[3] ?? '') !== ']') {
+            throw ServiceException::typeMismatch($field);
+        }
+
+        return LocalDate::of($year, $month, $day) ?? throw new \RuntimeException('字段 ' . $field . ' 的日期数组不是合法日期');
+    }
+
+    /**
+     * 数组成员展开成 Jackson 的记号序列（不含最外层的起止括号），之后补上外层的 `]`：整数原样，超出 64 位的整数是
+     * JsonBigInteger，嵌套的数组、对象以 `[`、`{` 开始、`]`、`}` 结束（对象的成员名记为 `:`），其它标量记为 `.`。
+     *
+     * @param array<mixed> $value
+     * @return list<mixed>
+     */
+    private static function tokens(array $value, bool $outer = true): array
+    {
+        $tokens = [];
+        foreach ($value as $item) {
+            if (is_array($item)) {
+                $tokens = [...$tokens, '[', ...self::tokens($item, false), ']'];
+            } elseif ($item instanceof \stdClass) {
+                $tokens[] = '{';
+                foreach (get_object_vars($item) as $member) {
+                    $tokens = [...$tokens, ':', ...self::tokens([$member], false)];
+                }
+                $tokens[] = '}';
+            } else {
+                $tokens[] = is_int($item) || $item instanceof JsonBigInteger ? $item : '.';
+            }
+        }
+        if ($outer && $tokens !== []) {
+            $tokens[] = ']';
+        }
+
+        return $tokens;
     }
 
     /**

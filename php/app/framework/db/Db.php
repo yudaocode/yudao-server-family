@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\framework\db;
 
+use app\framework\web\LocalDate;
 use think\db\BaseQuery;
 use think\db\Connection;
 use think\db\ConnectionInterface;
@@ -189,6 +190,18 @@ final class Db
     public static function formatTime(\DateTimeInterface $time): string
     {
         return $time->format(self::DATETIME_FORMAT);
+    }
+
+    /**
+     * 读取 date 列（LocalDate）：库里的 `YYYY-MM-DD`，没有时区。
+     */
+    public static function parseDate(?string $value): ?LocalDate
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        return LocalDate::parse($value) ?? throw new \UnexpectedValueException('无法解析的日期列');
     }
 
     /**

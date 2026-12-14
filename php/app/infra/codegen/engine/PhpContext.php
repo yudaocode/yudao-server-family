@@ -49,6 +49,8 @@ final class PhpContext
     public bool $respHasDecimal = false;
     public bool $saveHasLongList = false;
     public bool $saveHasTime = false;
+    public bool $modelHasDate = false;
+    public bool $saveHasDate = false;
 
     public function __construct(
         GenContext $ctx,
@@ -101,6 +103,8 @@ final class PhpContext
                 $this->modelCollections[] = $column;
             } elseif ($php->kind === 'decimal' && $column->listOperationResult) {
                 $this->respHasDecimal = true;
+            } elseif ($php->kind === 'date') {
+                $this->modelHasDate = true;
             }
         }
         foreach ($this->saveColumns as $column) {
@@ -113,6 +117,8 @@ final class PhpContext
                 $this->saveHasLongList = $this->saveHasLongList || $php->kind !== 'string';
             } elseif ($php->kind === 'time') {
                 $this->saveHasTime = true;
+            } elseif ($php->kind === 'date') {
+                $this->saveHasDate = true;
             }
         }
         foreach ($this->pageColumns as $column) {

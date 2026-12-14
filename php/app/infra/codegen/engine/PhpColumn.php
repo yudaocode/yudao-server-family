@@ -7,9 +7,11 @@ namespace app\infra\codegen\engine;
 /**
  * PHP 后端模板里一个字段的写法（代替 Java 的 DO、VO、Mapper 模板；同 Go `engine_go.go` 的 goColumn）。类型对应：
  *
- * Long、Integer、Short、Byte → int；Boolean → bool（库里 bit(1)）；LocalDateTime、Date、LocalDate → DateTimeImmutable
- * （响应为毫秒时间戳）；BigDecimal、Double、Float → 数字原文（库里读成文本，响应按 RawJson 原样输出数字）；String 与
- * 其它类型 → string；多选字段（CodegenHelper#isCollection）→ 列表，库里是 JSON 数组文本。主键一律按 Long（int）。
+ * Long、Integer、Short、Byte → int；Boolean → bool（库里 bit(1)）；LocalDateTime、Date → DateTimeImmutable（响应为毫秒
+ * 时间戳）；LocalDate → framework LocalDate（库里 date 列，读写 `YYYY-MM-DD`，请求照 LocalDateDeserializer，响应照
+ * LocalDateSerializer 输出 `[年,月,日]`）；BigDecimal、Double、Float → 数字原文（库里读成文本，响应按 RawJson 原样输出
+ * 数字）；String 与其它类型 → string；多选字段（CodegenHelper#isCollection）→ 列表，库里是 JSON 数组文本。主键一律按
+ * Long（int）。
  *
  * 各属性是生成代码的片段：字面量已转义，注释已去掉换行与会结束注释或 PHP 代码块的写法。
  */
@@ -75,6 +77,7 @@ final readonly class PhpColumn
                 'long', 'int' => '?int',
                 'bool' => '?bool',
                 'time' => '?\DateTimeImmutable',
+                'date' => '?LocalDate',
                 default => '?string',
             };
             $jsonType = match ($kind) {
@@ -82,6 +85,7 @@ final readonly class PhpColumn
                 'int' => 'int',
                 'bool' => 'bool',
                 'time' => 'datetime',
+                'date' => 'date',
                 default => 'string',
             };
             $bind = '$data[' . self::literal($column->javaField) . ']';
@@ -89,11 +93,13 @@ final readonly class PhpColumn
                 'long', 'int' => $row . ' === null ? null : (int) ' . $row,
                 'bool' => $row . ' === null ? null : Db::bit(' . $row . ')',
                 'time' => 'Db::parseTime(' . $row . ' === null ? null : (string) ' . $row . ', $zone)',
+                'date' => 'Db::parseDate(' . $row . ' === null ? null : (string) ' . $row . ')',
                 default => $row . ' === null ? null : (string) ' . $row,
             };
             $toRow = match ($kind) {
                 'bool' => $req . ' === null ? null : (int) ' . $req,
                 'time' => $req . ' === null ? null : Db::formatTime(' . $req . ')',
+                'date' => $req . '?->toString()',
                 default => $req,
             };
             $respValue = $kind === 'decimal' ? $own . ' === null ? null : new RawJson(' . $own . ')' : $own;
@@ -166,10 +172,12 @@ final readonly class PhpColumn
             $code = 'if (' . $field . ' !== null) {' . "\n" . $indent . '    $query = $query->whereRaw('
                 . self::literal($function) . ' . ' . $quoted . " . ', ?)', [json_encode(" . $field . ', JSON_THROW_ON_ERROR)]);'
                 . "\n" . $indent . '}';
-        } elseif ($condition === 'BETWEEN' && $kind === 'time') {
+        } elseif ($condition === 'BETWEEN' && ($kind === 'time' || $kind === 'date')) {
+            // 两端同为 yyyy-MM-dd HH:mm:ss（@DateTimeFormat）；LocalDate[] 解析后只留日期，这里同样截到当天 0 点
             [$type, $method] = ['array', 'timeRange'];
             $docType = 'array{0: ?\DateTimeImmutable, 1: ?\DateTimeImmutable}';
-            $code = '$query = Db::betweenIfPresent($query, ' . $columnLiteral . ', ' . $field . '[0], ' . $field . '[1]);';
+            $suffix = $kind === 'date' ? '?->setTime(0, 0)' : '';
+            $code = '$query = Db::betweenIfPresent($query, ' . $columnLiteral . ', ' . $field . '[0]' . $suffix . ', ' . $field . '[1]' . $suffix . ');';
         } elseif ($condition === 'LIKE') {
             $code = '$query = Db::likeIfPresent($query, ' . $columnLiteral . ', ' . $field . ');';
         } elseif (in_array($condition, ['!=', '>', '>=', '<', '<='], true)) {
@@ -189,7 +197,8 @@ final readonly class PhpColumn
             'Long' => 'long',
             'Integer', 'Short', 'Byte' => 'int',
             'Boolean' => 'bool',
-            'LocalDateTime', 'Date', 'LocalDate' => 'time',
+            'LocalDateTime', 'Date' => 'time',
+            'LocalDate' => 'date',
             'BigDecimal', 'Double', 'Float' => 'decimal',
             default => 'string',
         };

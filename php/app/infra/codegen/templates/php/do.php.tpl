@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace <?= $ctx->php->namespace ?>;
 
 use app\framework\db\Db;
+<?php if ($ctx->php->modelHasDate): ?>
+use app\framework\web\LocalDate;
+<?php endif ?>
 <?php if ($ctx->php->respHasDecimal): ?>
 use app\framework\web\RawJson;
 <?php endif ?>
