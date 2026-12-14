@@ -442,12 +442,14 @@ func TestGeneratedDeletedWithoutDefault(t *testing.T) {
 	}
 }
 
-// TestGeneratedDateQuery 分页查询的 DATE 条件（导入后把 birth_date 的查询条件改成 CODEGEN_DATE_CONDITION，= 或 BETWEEN）：
+// TestGeneratedDateQuery 分页查询的 DATE 条件（导入后把 birth_date 的查询条件改成 CODEGEN_DATE_CONDITION，=、BETWEEN 或 LIKE）：
 // 生成的 handler 登记到回环 HTTP 监听（同 TestGeneratedHTTP），两个服务时区下经 HTTP 新增 2000-01-02 两行、2000-01-03 与
 // 没有日期各一行，另一个租户直接写库一行 2000-01-02，再按名称（LIKE）与日期分页。期望照 Java pageReqVO.vm：= 为不带注解的
 // LocalDate，只认 yyyy-MM-dd；BETWEEN 为带 @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") 的 LocalDate[]，接受纯日期与
 // 带空格的日期时间、取日期，拒绝 T；mapper 的 betweenIfPresent 只有一端时为 >= 或 <=，按 id 倒序。业务码与文案对照固定
-// Java 实跑（web/testdata/date_query_java_probe.tsv）。
+// Java 实跑（web/testdata/date_query_java_probe.tsv）。LIKE：pageReqVO.vm 仍为 LocalDate、mapper 的 likeIfPresent 只收
+// String，固定 Java 生成的代码编译不过，没有 Java 结果；Go 按文本绑定、对日期列的文本形式 yyyy-MM-dd 做包含匹配，
+// MySQL、PostgreSQL 结果相同（各自实测）。
 func TestGeneratedDateQuery(t *testing.T) {
 	condition := os.Getenv("CODEGEN_DATE_CONDITION")
 	if condition == "" {
@@ -551,6 +553,15 @@ func TestGeneratedDateQuery(t *testing.T) {
 				{query("birthDate", "bad", "birthDate", "2000-01-02"), nil,
 					mismatch("java.lang.String[]", "java.time.LocalDate", "birthDate", "java.time.LocalDate", "bad")},
 			}
+		} else if condition == "LIKE" {
+			cases = []dateCase{
+				{query("birthDate", "2000-01-02"), jan2, ""},
+				{query("birthDate", "01-03"), jan3, ""},
+				{query("birthDate", "2000-01"), []any{own[2], own[1], own[0]}, ""},
+				{query("birthDate", "1999"), []any{}, ""},
+				{query("birthDate", " "), all, ""},
+				{query("birthDate", ""), all, ""},
+			}
 		} else {
 			cases = []dateCase{
 				{query("birthDate", "2000-01-02,2000-01-02"), jan2, ""},
@@ -561,6 +572,11 @@ func TestGeneratedDateQuery(t *testing.T) {
 				{query("birthDate[0]", "2000-01-02T00:00:00"), nil, mismatch("java.lang.String", "java.time.LocalDate", "birthDate[0]",
 					"@org.springframework.format.annotation.DateTimeFormat java.time.LocalDate", "2000-01-02T00:00:00")},
 				{query("birthDate", "2000-01-02", "birthDate", "2000-01-03"), []any{own[2], own[1], own[0]}, ""},
+				// 多个同名值有一个失败：Spring 回退为不带注解的逐元素转换，报其中第一个失败的值（Java 探针 Go r17 追加的行）
+				{query("birthDate", "2000-01-02", "birthDate", "bad"), nil, mismatch("java.lang.String[]",
+					"java.time.LocalDate[]", "birthDate", "java.time.LocalDate", "bad")},
+				{query("birthDate", "2000-01-02 00:00:00", "birthDate", "bad"), nil, mismatch("java.lang.String[]",
+					"java.time.LocalDate[]", "birthDate", "java.time.LocalDate", "2000-01-02 00:00:00")},
 				{query("birthDate", "2000-01-03"), jan3, ""},
 				{query("birthDate", ",2000-01-02"), jan2, ""},
 				{query("birthDate", ""), all, ""},
@@ -664,7 +680,7 @@ class GeneratedGoTest(unittest.TestCase):
     maxDiff = None
 
     def generate_and_run(self, pk, date_condition=None):
-        """date_condition 为 = 或 BETWEEN 时把 birth_date 的查询条件改成它，只跑 TestGeneratedDateQuery。"""
+        """date_condition 为 =、BETWEEN 或 LIKE 时把 birth_date 的查询条件改成它，只跑 TestGeneratedDateQuery。"""
         name = f"gen_inv_{pk}_{tag()}"
         run_sql(ddl(name, pk), rewrite=False)
         table_id = import_one(name)
@@ -706,9 +722,13 @@ class GeneratedGoTest(unittest.TestCase):
                  .replace("PKCOLUMN", pk).replace("PKJSON", "id" if pk == "id" else "inventoryNo"))
         (target / "generated_run_test.go").write_text(proof, encoding="utf-8")
 
-        # pageReqVO.vm：BETWEEN 为 LocalDate[]，其它条件为 LocalDate
-        bind = 'b.LocalDate("birthDate")' if date_condition == "=" else 'b.LocalDateRange("birthDate")'
+        # pageReqVO.vm：BETWEEN 为 LocalDate[]，其它条件为 LocalDate；LIKE 的 Java 生成代码编译不过，Go 按文本绑定
+        bind = {"=": 'b.LocalDate("birthDate")', "LIKE": 'b.String("birthDate")'}.get(date_condition,
+                                                                                   'b.LocalDateRange("birthDate")')
         self.assertIn(f"req.BirthDate = {bind}", source["handler.go"])
+        if date_condition == "LIKE":
+            # 日期列的 LIKE 按文本形式匹配，PostgreSQL 先转 text（修订前 date ~~ unknown，系统异常）
+            self.assertIn('db.LikeTextIfPresent(q, "birth_date", req.BirthDate)', "".join(source.values()))
 
         go_env = {key: value for key, value in os.environ.items() if key != "GOROOT"}
         go_env.update(GOTOOLCHAIN="local", GOFLAGS="-mod=readonly -buildvcs=false", CODEGEN_RUN_DB=database_url(),
@@ -764,6 +784,10 @@ class GeneratedGoTest(unittest.TestCase):
     def test_date_query_between(self):
         self.generate_and_run("inventory_no", "BETWEEN")
         self.generate_and_run("id", "BETWEEN")
+
+    def test_date_query_like(self):
+        self.generate_and_run("inventory_no", "LIKE")
+        self.generate_and_run("id", "LIKE")
 
 
 if __name__ == "__main__":

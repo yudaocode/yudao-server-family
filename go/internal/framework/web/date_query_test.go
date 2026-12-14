@@ -12,9 +12,9 @@ import (
 	"yudao-server-family/go/internal/framework/exception"
 )
 
-// dateQueryCases testdata/date_query_java_probe.tsv 里 EQ 与 BETWEEN 的行数（三种 Accept-Language 各 37 + 16）：文件被截短时
-// 失败，而不是少比对几条。
-const dateQueryCases = 3 * (37 + 16)
+// dateQueryCases testdata/date_query_java_probe.tsv 里 EQ 与 BETWEEN 的行数（三种 Accept-Language 各 37 + 36，其中 BETWEEN
+// 后 20 条为 Go r17 追加的多个同名值与下标用例）：文件被截短时失败，而不是少比对几条。
+const dateQueryCases = 3 * (37 + 36)
 
 // dateQueryKnown 已登记的差异（go/AGENTS.md 第 13 节），值为 Go 的结果：Spring 不带注解的 LocalDate 先按随 Accept-Language
 // 变化的 SHORT 风格解析（不带语言头与 en-US 时 `1/2/00`，zh-CN 时 `2000/1/2`），Go 只认 ISO；带符号或超过 4 位的年份
@@ -29,6 +29,11 @@ var dateQueryKnown = map[string]string{
 	"!birthDate=2000-01-02":    "null",
 	"!birthDate=bad":           "null",
 	"birthDate[0]=2000-01-02":  "null",
+	// BETWEEN 多个同名值：带注解的转换失败后 Spring 回退为不带注解的逐元素转换，en-US（与不带语言头）接受 `1/2/00`，
+	// 回退成功或改报后面那个 `yyyy-MM-dd HH:mm:ss` 的值；Go 只认 ISO，报 `1/2/00`（zh-CN 下与 Java 相同）
+	"birthDate=1/2/00&birthDate=2000-01-03":            "400",
+	"birthDate=2000-01-02&birthDate=1/3/00":            "400",
+	"birthDate=1/2/00&birthDate=2000-01-03%2000:00:00": "400",
 }
 
 // TestLocalDateQueryMatchesJava 期望来自 Node.js 车道 d3630c9 的 Java 基线 9be291b8 实跑（探针

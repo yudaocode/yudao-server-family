@@ -171,6 +171,10 @@ func goQuery(c *genColumn, g goColumn) (queryType, bind, condition string) {
 	case c.ListOperationCondition == ">" || c.ListOperationCondition == ">=" || c.ListOperationCondition == "<" ||
 		c.ListOperationCondition == "<=":
 		condition = "q = db.CompareIfPresent(q, " + column + ", " + quoteGo(c.ListOperationCondition) + ", " + field + ")"
+	case c.ListOperationCondition == "LIKE" && g.Kind == "time":
+		// 固定 Java 的 mapper 对 LocalDate、LocalDateTime 调 likeIfPresent(String) 编译不过，没有 Java 结果；Go 按文本
+		// 绑定，对列的文本形式包含匹配（PostgreSQL 先转 text）
+		condition = "q = db.LikeTextIfPresent(q, " + column + ", " + field + ")"
 	case c.ListOperationCondition == "LIKE":
 		condition = "q = db.LikeIfPresent(q, " + column + ", " + field + ")"
 	}

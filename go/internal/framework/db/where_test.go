@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -41,6 +42,34 @@ func TestLikeIfPresentHasText(t *testing.T) {
 		}
 		if item.like && stmt.Vars[0] != "%"+*item.value+"%" {
 			t.Errorf("%q: 参数 %v", *item.value, stmt.Vars)
+		}
+	}
+}
+
+// LikeTextIfPresent：日期列的 LIKE 在 PostgreSQL 先转 text（date ~~ unknown 不存在），MySQL 原样；空白不加条件。
+// 两库的实际结果见 e2e/go/test_infra_codegen_generated.py 的 test_date_query_like。
+func TestLikeTextIfPresent(t *testing.T) {
+	pg, err := gorm.Open(postgres.New(postgres.Config{DSN: "host=127.0.0.1 port=1 user=dry dbname=dry"}),
+		&gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, blank := "2000-01", " "
+	for _, c := range []struct {
+		gdb   *gorm.DB
+		value *string
+		want  string
+	}{
+		{dryRun(t), &value, "birth_date LIKE ?"},
+		{pg, &value, "CAST(birth_date AS TEXT) LIKE $1"},
+		{pg, &blank, ""},
+		{pg, nil, ""},
+	} {
+		var rows []map[string]any
+		stmt := LikeTextIfPresent(c.gdb.Table("t"), "birth_date", c.value).Find(&rows).Statement
+		sql := stmt.SQL.String()
+		if c.want == "" && strings.Contains(sql, "LIKE") || c.want != "" && (!strings.Contains(sql, c.want) || stmt.Vars[0] != "%2000-01%") {
+			t.Errorf("%s %q：%s %v", c.gdb.Dialector.Name(), deref(c.value), sql, stmt.Vars)
 		}
 	}
 }

@@ -20,6 +20,19 @@ func LikeIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
 	return query.Where(column+" LIKE ?", "%"+*value+"%")
 }
 
+// LikeTextIfPresent 日期、日期时间列的 likeIfPresent（代码生成里 DATE、DATETIME 列选了 LIKE 条件）：按列的文本形式
+// 包含匹配。MySQL 隐式转换为 `yyyy-MM-dd`、`yyyy-MM-dd HH:mm:ss` 再比较；PostgreSQL 没有 date、timestamp 到 text 的
+// 隐式转换（`date ~~ unknown`，42883，修订前系统异常），先 `CAST(列 AS TEXT)`，默认 DateStyle（ISO）下文本形式相同。
+func LikeTextIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
+	if value == nil || !hasText(*value) {
+		return query
+	}
+	if IsPostgres(query) {
+		return query.Where("CAST("+column+" AS TEXT) LIKE ?", "%"+*value+"%")
+	}
+	return query.Where(column+" LIKE ?", "%"+*value+"%")
+}
+
 // HasText Spring StringUtils.hasText（MyBatis-Plus StringUtils.isBlank 取反）：含有任一不是 Character.isWhitespace
 // 的字符。JacksonTypeHandler 等读取 JSON 列时按它判断空白文本。
 func HasText(value string) bool { return hasText(value) }

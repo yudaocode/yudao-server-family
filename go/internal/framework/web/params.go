@@ -682,7 +682,8 @@ func (p Params) PropLocalDate(name string) (*time.Time, error) {
 // `LocalDate.parse`（`yyyy-MM-dd`）；带 `T` 的日期时间两者都不接受。取值规则对照 Spring 6.2.19 DataBinder 实跑：
 //   - 单个 `name`（或只有 `name[]`）：空串为空数组；否则按 `,` 拆分、各段按 String#trim 去空白，空段为 null；
 //     失败时报整个原值，源类型 String；
-//   - 多个 `name`：逐个转换、不拆分不去空白，没有文本的为 null；失败时报第一个值，源类型 String[]；
+//   - 多个 `name`：逐个转换、不拆分不去空白，没有文本的为 null；有元素失败时照 Spring 回退为逐元素按不带注解的
+//     LocalDate 转换，报其中第一个不是 ISO 日期的值（`yyyy-MM-dd HH:mm:ss` 在回退里也失败），源类型 String[]；
 //   - `name[0]`、`name[1]`（Vue3 qs 的写法）在上面之后逐个覆盖对应元素，同一下标多个值取第一个；失败时属性为 `name[i]`，
 //     目标类型带注解。
 //
@@ -706,8 +707,17 @@ func (p Params) PropLocalDateRange(name string) (result TimeRange, property stri
 		for index, part := range plain {
 			value, ok := rangeLocalDate(part)
 			if !ok {
+				// 带注解的整体转换失败后，TypeConverterDelegate 回退为逐元素按不带注解的 LocalDate 转换（SHORT 本地化
+				// 格式，再 ISO），报回退中第一个失败的元素：`yyyy-MM-dd HH:mm:ss` 在这一步也失败。Go 只认 ISO，回退
+				// 不会成功（本地化格式见 go/AGENTS.md 第 13 节）
+				for _, element := range plain {
+					if _, ok := parseISOLocalDate(element); hasText(element) && !ok {
+						part = element
+						break
+					}
+				}
 				return TimeRange{}, name, localDateMismatch("java.lang.String[]", "java.time.LocalDate[]", name,
-					"java.time.LocalDate", plain[0])
+					"java.time.LocalDate", part)
 			}
 			if index < 2 {
 				result[index] = value
