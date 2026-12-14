@@ -37,6 +37,8 @@ use app\system\sms\SmsCallbackController;
 use app\system\sms\SmsChannelController;
 use app\system\sms\SmsLogController;
 use app\system\sms\SmsTemplateController;
+use app\system\social\SocialClientController;
+use app\system\social\SocialUserController;
 use app\system\tenant\TenantController;
 use app\system\tenant\TenantPackageController;
 use app\system\user\UserController;
@@ -58,6 +60,8 @@ $admin->post('/system/auth/register', [AuthController::class, 'register'], Acces
 $admin->post('/system/auth/create-qrcode', [AuthController::class, 'createAuthQrcode'], Access::permitAll());
 $admin->post('/system/auth/confirm-qrcode', [AuthController::class, 'confirmAuthQrcode'], Access::authenticated());
 $admin->post('/system/auth/qrcode-login', [AuthController::class, 'qrcodeLogin'], Access::permitAll());
+$admin->get('/system/auth/social-auth-redirect', [AuthController::class, 'socialAuthRedirect'], Access::permitAll());
+$admin->post('/system/auth/social-login', [AuthController::class, 'socialLogin'], Access::permitAll());
 
 // system/captcha：CaptchaController（@PermitAll + @TenantIgnore）
 $admin->post('/system/captcha/get', [CaptchaController::class, 'get'], Access::permitAllTenantIgnore());
@@ -244,6 +248,21 @@ $admin->delete('/system/oauth2-client/delete', [OAuth2ClientController::class, '
 $admin->delete('/system/oauth2-client/delete-list', [OAuth2ClientController::class, 'deleteOAuth2ClientList'], Access::permission('system:oauth2-client:delete'));
 $admin->get('/system/oauth2-client/get', [OAuth2ClientController::class, 'getOAuth2Client'], Access::permission('system:oauth2-client:query'));
 $admin->get('/system/oauth2-client/page', [OAuth2ClientController::class, 'getOAuth2ClientPage'], Access::permission('system:oauth2-client:query'));
+
+// system/social-client：SocialClientController（按租户；小程序订阅消息 send-subscribe-message 不登记，同 Go）
+$admin->post('/system/social-client/create', [SocialClientController::class, 'createSocialClient'], Access::permission('system:social-client:create'));
+$admin->put('/system/social-client/update', [SocialClientController::class, 'updateSocialClient'], Access::permission('system:social-client:update'));
+$admin->delete('/system/social-client/delete', [SocialClientController::class, 'deleteSocialClient'], Access::permission('system:social-client:delete'));
+$admin->delete('/system/social-client/delete-list', [SocialClientController::class, 'deleteSocialClientList'], Access::permission('system:social-client:delete'));
+$admin->get('/system/social-client/get', [SocialClientController::class, 'getSocialClient'], Access::permission('system:social-client:query'));
+$admin->get('/system/social-client/page', [SocialClientController::class, 'getSocialClientPage'], Access::permission('system:social-client:query'));
+
+// system/social-user：SocialUserController（本人的绑定、解绑与绑定列表只要求登录）
+$admin->post('/system/social-user/bind', [SocialUserController::class, 'bindSocialUser'], Access::authenticated());
+$admin->delete('/system/social-user/unbind', [SocialUserController::class, 'unbindSocialUser'], Access::authenticated());
+$admin->get('/system/social-user/get-bind-list', [SocialUserController::class, 'getSocialUserList'], Access::authenticated());
+$admin->get('/system/social-user/get', [SocialUserController::class, 'getSocialUser'], Access::permission('system:social-user:query'));
+$admin->get('/system/social-user/page', [SocialUserController::class, 'getSocialUserPage'], Access::permission('system:social-user:query'));
 
 // system/oauth2-token：OAuth2TokenController（删除经 AdminAuthService#logout，登录日志 LOGOUT_DELETE）
 $admin->get('/system/oauth2-token/page', [OAuth2TokenController::class, 'getAccessTokenPage'], Access::permission('system:oauth2-token:page'));

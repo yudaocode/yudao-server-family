@@ -32,6 +32,11 @@ final class AuthLoginReqVOTest extends TestCase
         yield '社交类型越界' => ['{"username":"admin","password":"admin123","socialType":11}', '请求参数不正确:必须在指定范围 [10, 20, 30, 31, 32, 34, 40, 50, 60]'];
         yield '缺授权码' => ['{"username":"admin","password":"admin123","socialType":10,"socialState":"s"}', '请求参数不正确:授权码不能为空'];
         yield '缺 state' => ['{"username":"admin","password":"admin123","socialType":10,"socialCode":"c"}', '请求参数不正确:授权 state 不能为空'];
+        // 授权码与 state 限 256 个字符（按字符数，Java 不限制，同 Go）；空值检查在长度之前
+        yield '授权码 256 字' => ['{"username":"admin","password":"admin123","socialType":10,"socialCode":"' . str_repeat('码', 256) . '","socialState":"s"}', null];
+        yield '授权码过长' => ['{"username":"admin","password":"admin123","socialType":10,"socialCode":"' . str_repeat('c', 257) . '","socialState":"s"}', '请求参数不正确:授权码长度不能超过 256 个字符'];
+        yield '授权码过长且缺 state' => ['{"username":"admin","password":"admin123","socialType":10,"socialCode":"' . str_repeat('c', 257) . '"}', '请求参数不正确:授权 state 不能为空'];
+        yield 'state 过长' => ['{"username":"admin","password":"admin123","socialType":10,"socialCode":"c","socialState":"' . str_repeat('s', 257) . '"}', '请求参数不正确:state 长度不能超过 256 个字符'];
         yield '社交类型字符串' => ['{"username":"admin","password":"admin123","socialType":"x"}', '请求参数类型错误:x'];
     }
 

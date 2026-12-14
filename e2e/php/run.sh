@@ -17,9 +17,12 @@ usage() {
      只在本轮网络内监听），三个 FPM 经 Channel 把推送交给它；
   4. 起一个 nginx 容器，三个端口分别转给三个 FPM，/infra/ws、/infra/sse/connect、/infra/sse/close 转给网关，
      只绑定 127.0.0.1 的随机端口；
-  5. 用 Python 标准库运行用例（e2e/php/run_tests.py）：默认是 e2e/go 的租户、登录、验证码三种模式、
+  5. 在宿主机起社交平台替身（e2e/go/social_fake.py，只绑 127.0.0.1 随机端口，只实现钉钉新版的换码与取用户）：
+     FPM 经测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE=http://host.docker.internal:端口 把平台请求改发到它，
+     用例经 E2E_SOCIAL_FAKE_URL 读它的调用记录；不访问真实平台；
+  6. 用 Python 标准库运行用例（e2e/php/run_tests.py）：默认是 e2e/go 的租户、登录、验证码三种模式、
      WebSocket 与 SSE（只读引用）与 e2e/php 的 PHP 专属用例；也可以在命令行列出模块名；
-  6. 无论成功失败，删除本轮创建的容器与网络（按本轮唯一名称与标签查找）。
+  7. 无论成功失败，删除本轮创建的容器与网络（按本轮唯一名称与标签查找），停止社交平台替身。
 
 选项：
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
@@ -28,7 +31,7 @@ usage() {
   --redis-image IMAGE     默认 redis:7-alpine
   --nginx-image IMAGE     默认 nginx:1.28-alpine
   --server-env KEY=VALUE  追加给三个 FPM 与网关的配置（只允许 YUDAO_ 开头、非连接串、非验证码类型、
-                          非网关与 Channel 地址），可重复；如 YUDAO_SSE_ENABLE=true、
+                          非网关与 Channel 地址、非社交平台替身地址），可重复；如 YUDAO_SSE_ENABLE=true、
                           YUDAO_SSE_HEARTBEAT_INTERVAL=1s、YUDAO_PUSH_RECHECK_INTERVAL=1s
   --log-level LEVEL       服务日志级别 debug/info/warn/error，默认 info
   --integration           先在本轮专用库上运行 PHPUnit integration 套件（php/tests/Integration），再跑 HTTP 用例
@@ -43,7 +46,7 @@ usage() {
 
 依赖：bash、docker、python3（3.9 及以上）、openssl、htpasswd；php/vendor 已由 php/bin/dev composer install 安装。
 日志：e2e/php/target/runs/<run-id>/（fpm-*.log、gateway.log、nginx.log、mysql.log、redis.log、
-  phpunit-integration.log、unittest.log）。nginx 访问日志不记查询串。
+  phpunit-integration.log、social-fake.log、unittest.log）。nginx 访问日志不记查询串。
 EOF
 }
 
@@ -80,7 +83,7 @@ while [[ $# -gt 0 ]]; do
       entry="${2:?--server-env 需要参数}"
       case "$entry" in
         *$'\n'*|*$'\r'*) echo "--server-env 的值不能含换行：${entry%%=*}" >&2; exit 2 ;;
-        YUDAO_DATABASE_URL=*|YUDAO_REDIS_URL=*|YUDAO_CAPTCHA_TYPE=*|YUDAO_LOG_LEVEL=*|YUDAO_TEST_*|YUDAO_GATEWAY_LISTEN=*|YUDAO_CHANNEL_*)
+        YUDAO_DATABASE_URL=*|YUDAO_REDIS_URL=*|YUDAO_CAPTCHA_TYPE=*|YUDAO_LOG_LEVEL=*|YUDAO_TEST_*|YUDAO_GATEWAY_LISTEN=*|YUDAO_CHANNEL_*|YUDAO_SOCIAL_API_BASE_OVERRIDE=*)
           echo "--server-env 不允许覆盖：${entry%%=*}" >&2; exit 2 ;;
         YUDAO_[A-Z0-9_]*=*) SERVER_ENV+=("$entry") ;;
         *) echo "--server-env 只接受 YUDAO_ 开头的 KEY=VALUE：${entry%%=*}" >&2; exit 2 ;;
@@ -105,11 +108,11 @@ while [[ $# -gt 0 ]]; do
 done
 if [[ ${#MODULES[@]} -eq 0 ]]; then
   MODULES=(test_tenant test_auth_login test_captcha_modes test_infra_websocket test_infra_sse test_php_routing
-    test_php_differences test_php_hardening test_php_push test_system_admin test_infra_config test_php_system_wire
+    test_php_hardening test_php_push test_system_admin test_infra_config test_php_system_wire
     test_infra_apilog test_php_apilog test_php_review_fixes test_php_login_log test_infra_file test_php_file_config
     test_php_file test_auth_regressions test_system_notify test_system_oauth2 test_infra_datasource
     test_php_datasource test_infra_redis test_infra_codegen test_php_codegen test_system_sms test_auth_register_qrcode
-    test_system_explicit_id test_php_sms_lease test_php_json_root test_system_ip test_php_area)
+    test_system_explicit_id test_php_sms_lease test_php_json_root test_system_ip test_php_area test_system_social)
   if [[ $FILE_STORAGE -eq 1 ]]; then
     MODULES+=(test_infra_file_storage test_php_file_storage)
   fi
@@ -183,6 +186,9 @@ DB_PASSWORD="$(rand_hex 16)"
 REDIS_PASSWORD="$(rand_hex 16)"
 NETWORK_CREATED=0
 SUCCEEDED=0
+SOCIAL_FAKE_PID=""
+SOCIAL_FAKE_URL=""
+SOCIAL_FAKE_SERVER_BASE=""
 
 mkdir -p "$RUN_DIR"
 chmod 700 "$RUN_DIR"
@@ -235,6 +241,10 @@ cleanup() {
     status=1
   fi
   local name id
+  if [[ -n "$SOCIAL_FAKE_PID" ]]; then
+    kill "$SOCIAL_FAKE_PID" 2>/dev/null || true
+    wait "$SOCIAL_FAKE_PID" 2>/dev/null || true
+  fi
   for name in "${ALL_CONTAINERS[@]}"; do
     id="$(docker_cmd ps -aq --filter "name=^/${name}$" --filter "label=$RUN_LABEL" 2>/dev/null || true)"
     [[ -n "$id" ]] || continue
@@ -254,7 +264,7 @@ cleanup() {
       || log "警告：删除网络 $NETWORK 失败，请手动处理"
   fi
   rm -f "$DB_ENV_FILE" "$FPM_ENV_FILE" "$REDIS_CONF" "$RUN_DIR/integration.env" "$RUN_DIR/storage-minio.env" \
-    "$RUN_DIR/storage-ftp.env" "$RUN_DIR/sftp-users.conf"
+    "$RUN_DIR/storage-ftp.env" "$RUN_DIR/sftp-users.conf" "$RUN_DIR/social-fake.port"
   rm -rf "$LOCAL_FILE_DIR" || log "警告：删除本地文件存储目录 $LOCAL_FILE_DIR 失败，请手动处理"
   if [[ $status -eq 0 && $KEEP_LOGS -eq 0 ]]; then
     rm -rf "$RUN_DIR"
@@ -414,6 +424,21 @@ if [[ $FILE_STORAGE -eq 1 ]]; then
   start_file_storage
 fi
 
+# 社交平台替身（只绑宿主 127.0.0.1 随机端口）：FPM 容器经 host.docker.internal 访问，
+# 服务经 YUDAO_SOCIAL_API_BASE_OVERRIDE 把平台请求改发到这里（Host 头保留平台域名），不访问真实平台
+SOCIAL_FAKE_PORT_FILE="$RUN_DIR/social-fake.port"
+python3 -I -B "$REPO_ROOT/e2e/go/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
+SOCIAL_FAKE_PID=$!
+deadline=$((SECONDS + 10))
+until [[ -s "$SOCIAL_FAKE_PORT_FILE" ]]; do
+  (( SECONDS < deadline )) || fail "社交平台替身在 10 秒内没有就绪"
+  sleep 0.2
+done
+SOCIAL_FAKE_URL="http://127.0.0.1:$(cat "$SOCIAL_FAKE_PORT_FILE")"
+SOCIAL_FAKE_SERVER_BASE="http://host.docker.internal:$(cat "$SOCIAL_FAKE_PORT_FILE")"
+echo "YUDAO_SOCIAL_API_BASE_OVERRIDE=$SOCIAL_FAKE_SERVER_BASE" >>"$FPM_ENV_FILE"
+log "社交平台替身 ${SOCIAL_FAKE_URL}（服务侧 ${SOCIAL_FAKE_SERVER_BASE}）"
+
 start_fpm() {
   docker_cmd run -d --name "$1" --label "$RUN_LABEL" --network "$NETWORK" \
     --env-file "$FPM_ENV_FILE" -e "YUDAO_CAPTCHA_TYPE=$2" \
@@ -492,6 +517,7 @@ set +e
     E2E_SERVER_ENV_COUNT="${#SERVER_ENV[@]}" \
     E2E_LOCAL_FILE_HOST_DIR="$LOCAL_FILE_DIR" \
     E2E_LOCAL_FILE_SERVER_DIR="$LOCAL_FILE_SERVER_DIR" \
+    E2E_SOCIAL_FAKE_URL="$SOCIAL_FAKE_URL" \
     "${FILE_STORAGE_ENV[@]+"${FILE_STORAGE_ENV[@]}"}" \
     python3 -I -B "$E2E_DIR/run_tests.py" "${MODULES[@]}"
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2

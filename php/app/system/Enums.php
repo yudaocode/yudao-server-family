@@ -14,6 +14,7 @@ final class Enums
     public const int STATUS_DISABLE = 1;
 
     public const int LOGIN_LOG_TYPE_USERNAME = 100;
+    public const int LOGIN_LOG_TYPE_SOCIAL = 101;
     public const int LOGIN_LOG_TYPE_MOBILE = 103;
     public const int LOGIN_LOG_TYPE_QRCODE = 105;
     public const int LOGIN_LOG_TYPE_LOGOUT = 200;
@@ -37,6 +38,12 @@ final class Enums
 
     public const string OAUTH2_CLIENT_ID_DEFAULT = 'default';
 
-    /** AuthLoginReqVO.socialType 的 @InEnum(SocialTypeEnum)。 */
+    /** SocialTypeEnum 的取值（@InEnum(SocialTypeEnum)）。 */
     public const array SOCIAL_TYPES = [10, 20, 30, 31, 32, 34, 40, 50, 60];
+
+    /** UserTypeEnum 的取值（@InEnum(UserTypeEnum)）：会员、管理员。 */
+    public const array USER_TYPES = [1, 2];
+
+    /** CommonStatusEnum 的取值。 */
+    public const array STATUSES = [0, 1];
 }

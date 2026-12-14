@@ -8,7 +8,7 @@
   - 实跑：单测 `unit` 套件；真库集成 `integration` 套件（本轮专用 MySQL 8.4、Redis 7.4）；HTTP E2E 经 nginx → 三个 FPM 容器（三种验证码各一）与网关容器，跑 `e2e/go` 的租户、登录、验证码、WebSocket、SSE 共用用例与 `e2e/php` 的路由加固、推送网关用例，SSE 关闭、开启各一轮。数量与命令见第 11 节，逐轮证据在 `output/family-six-languages.2tS6Q9/php-*`。
   - 推送已覆盖：真实 FPM → Channel → 网关 → nginx → 客户端；握手各分支、令牌参数与请求头、刷新令牌、两租户隔离、单发与群发、clientId 顶替（WS 4001、SSE REPLACED）、SSE 关闭接口、心跳、登出后 WS 4401 与 SSE TOKEN_INVALID。
   - 推送没有覆盖：Channel 不可用时 FPM 的发布失败路径、网关停机时的 SHUTDOWN、SSE 30 分钟上限、发送缓冲满时断开、禁用用户（复核只查令牌）、数据库或 Redis 故障时保留连接、多 Worker 与多实例、业务写入后的提交后推送（通知公告的推送是单独的接口，不随写入发生，目前没有这类用例）。
-  - 没有跑：PostgreSQL、Vue3 浏览器、`e2e/go` 中 PHP 尚未实现的模块的用例（定时任务、IP 查询、邮件、社交登录）、`YUDAO_CAPTCHA_ENABLE=false` 一轮。
+  - 没有跑：PostgreSQL、Vue3 浏览器、`e2e/go` 中 PHP 尚未实现的模块的用例（定时任务、IP 查询、邮件）、`YUDAO_CAPTCHA_ENABLE=false` 一轮。
 - 设计来源是后端调研页（`ruoyi-backend-survey.html`，不在本仓库）的 PHP 面板：用户已确认 49/49 项，即 3 个首版确认点、19 项技术选型、27 个模块，目录取路线 2（ThinkPHP 按模块，HTTP、定时和推送网关分进程）。架构参考 CRMEB v8.0（同一版本线和进程布局），Niushop V6 交叉参考，两者都只核对过依赖锁和目录，没有运行。
 - Workerman Channel 推送样板：2026-12-05 用独立样板连续两轮通过，各 26/26。样板不在 `php/` 下，没有芋道业务，也没有对照 Java 契约。
   - 环境：PHP 8.4 FPM、ThinkPHP 8.1、ThinkORM 4、Workerman 4.2 与 Channel 1.2、MySQL 8.4、Nginx 同源代理。`/admin-api/` 进 FPM，`/infra/ws`、`/infra/sse/` 分别进 WS、SSE 两个 Worker，Channel 只在内部网络监听。
@@ -170,6 +170,13 @@ php/
   - 渠道客户端（`sms/client/`，阶段 17a）：阿里云、腾讯云、华为云、七牛云、钉钉调试渠道自写签名请求，签名与请求体对照 Java 实测样本逐字节一致（`SmsClientTest`），Hutool JSON 与 JDK 行为按探针（`HutoolProbeTest`、`tests/fixtures/system/sms/hutool_probe.tsv`）；传输是 curl（`CurlSmsHttp`：连接 10 秒、整体 30 秒、不跟随重定向、只允许 http/https、响应上限 8 MiB，错误按阶段的固定文案，不带地址），由本机 `php -S` 实测（`CurlSmsHttpTest`）。没有连过真实渠道。
   - 回调的表单 POST 照 Go `web.FormPostBody` 按参数表重新拼成 `名=值&…`（`JavaLang::urlEncode`）；免登录、忽略租户。
   - 配置：`YUDAO_SMS_CODE_BEGIN`、`YUDAO_SMS_CODE_END`（默认 100000、999999，同 Go 第 13 节）。
+- **社交登录**（2026-12-15，`app/system/social/`，平台请求在 `social/provider/`，照 Go `internal/system/social` 移植）：
+  - 社交客户端照 `SocialClientController`：按租户；同租户、平台、用户类型唯一；企业微信要 agentId、支付宝小程序要 publicKey；与 Java 一样返回密钥（编辑回显）。小程序订阅消息（`send-subscribe-message`）不在首版。
+  - 授权：`/system/auth/social-auth-redirect`（免登录）只用本租户管理员类型、已启用的社交客户端，state 为去掉连字符的 UUID，存 Redis 24 小时并绑定租户、用户类型、平台与客户端编号（`RedisSocialStateStore`，Lua 比较一致才删除）；`social-login`（免登录）消费 state、向平台换码取用户并保存社交用户（按 type + openid 更新或插入，不保存令牌、授权码与 state），已绑定时签发令牌并记 101 登录日志，未绑定报 1_002_000_005，同时写一条 10 分钟的接续记录（`social_auth_continuation:{租户}:{用户类型}:{平台}:{sha256(code\nstate)}`，值为社交用户编号与客户端凭据指纹）。
+  - 绑定：账号密码登录带 `socialType`、`socialCode`、`socialState` 时，密码通过后先取同一 code、state 的接续记录（`GETDEL`，凭据指纹不一致时报授权失败），没有时再向平台换码；个人中心 `/system/social-user/bind` 只换码。绑定在一个事务里锁定用户（本租户、未删除、未停用），删除该社交用户已有的绑定与该用户在同一平台的绑定后插入新绑定。`unbind` 照 Java 删本人在该平台的全部绑定；绑定、解绑、绑定列表按登录用户自己的租户。
+  - 管理端 `social-user/get`、`page` 不返回令牌、授权码与 state，原始数据去掉凭据字段。
+  - 平台请求：授权地址的拼法照 JustAuth（Go testdata 的 `authorize-probe.txt`，单测 `SocialPlatformClientTest`）；换码与取用户实现钉钉新版、企业微信、微信公众号、微信小程序（同 Go），其它平台在换码时报授权失败。传输是 curl（`CurlSocialHttp`：连接 10 秒、整体 30 秒、不跟随重定向、不走代理、响应上限 8 MiB，错误按阶段的固定文案），由本机 `php -S` 实测（`CurlSocialHttpTest`）。JSON 按 fastjson 的取值规则（`SocialJson`，数字保留原文）。没有连过真实平台。
+  - 测试开关 `YUDAO_SOCIAL_API_BASE_OVERRIDE`：把平台请求改发到替身（Host 头保留平台域名），只接受 `http://127.0.0.1:端口` 与 `http://host.docker.internal:端口`，设置时启动日志记警告；生产不设。E2E 用本机社交平台替身（`e2e/go/social_fake.py`，只实现钉钉新版的换码与取用户，只绑宿主 127.0.0.1 随机端口）：`run.sh` 先启动它，FPM 容器经 `host.docker.internal:端口` 访问（Docker Desktop 把它转到宿主回环），用例以 `E2E_SOCIAL_FAKE_URL` 读替身的调用记录。其它平台的请求构造与响应解析只有单元测试。
 
 ## 10. 测试
 
@@ -235,7 +242,6 @@ e2e/php/run.sh --file-storage test_infra_file_storage test_php_file_storage
 
 第一条纵切已实现、已验证的差异：
 
-- 登录时绑定社交账号（`socialType` 等三个字段）不在本阶段：账号密码通过后返回 501「功能未实现/未开启」，与 Go 相同（`POST /admin-api/system/auth/login`）。
 - 验证码的 token 只接受本服务生成的 32 位小写十六进制；坐标限制在 310×155 内；文字点选的点数必须与挑战一致。Java AJ-Captcha 不做这些检查（`/admin-api/system/captcha/check`）。没有实现 AJ 的请求频率限制，Java 基线的配置也是关闭。
 - 刷新令牌、登出只在令牌所属租户内生效，别的租户请求时按无效令牌处理、不记日志，与 Go 相同。
 - 刷新令牌时用户已停用或删除：返回 400「无效的刷新令牌」，不签发（Java 停用用户照常签发、已删除时系统异常），与 Go 第 13 节相同（`POST /admin-api/system/auth/refresh-token`）。
@@ -279,6 +285,7 @@ System / Infra 第一组（部门、岗位、字典、菜单、角色与授权�
   - S3 的读写、删除不经 Flysystem 的 S3 适配器，直接调用 AWS SDK：适配器写入固定带 `x-amz-acl`（Java 不带，关闭了 ACL 的桶会拒绝），读取失败也不区分原因。请求与响应只在协议要求时计算校验和、不用分块编码（Java 关闭了 chunkedEncoding），不读取本机的 AWS 配置文件。桶名不满足虚拟主机命名（如少于 3 个字符）时 SDK 改用路径风格（AWS SDK for Java v2 的端点规则同样如此，未实跑对照）。
   - 预签名地址的查询参数顺序、`X-Amz-Date` 等按 AWS SDK for PHP 生成，与 Java SDK 的字符串不同，签名规则相同（共用用例以 MinIO 实际校验）。
 - 地区（2026-12-15）：`/system/area/tree` 与 Java 相同（34 个省级节点、3798 个节点、叶子 `children` 为空数组）。`/system/area/get-by-ip` 返回 501「功能未实现/未开启」（缺少 `ip` 时照 Java 报「请求参数缺失:ip」），IP 库的读取方式待定（第 12 节）。用户 App 的 `/app-api/system/area/tree`（Java `@PermitAll`）不登记，同 Go。
+- 社交登录与社交客户端（2026-12-15）：差异与 Go 第 13 节「社交登录与 OAuth2 管理端的差异」相同——不保存可复用的授权材料（`token` 为 NULL、`code` 为空串、`state` 为 NULL，`raw_token_info` 去掉令牌字段；未绑定的社交登录留下 10 分钟、只能取用一次的接续记录代替 Java 按 type + code + state 查库，凭据在两步之间被改动时报「社交平台配置已变更，请重新授权」；管理端详情与分页的 `token`、`code`、`state` 为 null，原始数据去掉凭据字段）；state 一次性且绑定租户、用户类型、平台与社交客户端编号，不一致时不通过也不消耗，第二次使用报 `Illegal state`；授权码与 state 限 256 个字符（登录、社交登录、绑定，按请求参数不正确）；平台返回错误时只给本地文案与平台错误码，网络错误与非 JSON 响应给固定文案，不跟随重定向、不走代理；绑定时在事务里锁定被绑定的用户，用户不存在或已停用时报 1_002_003_003、1_002_003_006；社交登录、绑定、社交客户端写入的 API 日志不记授权码、state 与密钥（`apilog/SanitizeKeys.php`）；昵称、头像超过列宽（32、255）时按字符截断。账号密码登录的绑定在密码与状态校验之后，绑定失败时不签发令牌、不记成功日志（同 Java）。社交客户端不缓存，每次查库。E2E 共用 `e2e/go/test_system_social.py` 全部用例与 `test_auth_login.test_social_binding_after_password`，没有排除项。
 - JSON 请求体只解析根值，其后的内容忽略（同 Jackson 默认的 `FAIL_ON_TRAILING_TOKENS` 关闭、Go `json.Decoder`），`JsonBody::firstRootValue` 按括号与字符串配对截取；根值没有配对完整时仍按语法错误（系统异常）。E2E `test_auth_regressions.LoginJSONTest`。标量根值（2026-12-15 修，独立验收 770b07a 的十组里 `null {}`、`true {}`、`7 {}`、`"sample" {}` 四组原先是系统异常）照 Jackson 2.21.4 只读第一个记号：`null` 之后任何内容都报 request body 缺失，其它标量报「请求参数类型错误」；只含 U+0020 及以下字符的字符串报「请求参数类型错误:」（InvalidFormatException，值为空串）；根层数字之后不是空格、制表、回车、换行，字面量之后是字母、数字、`_`、DEL 或非 ASCII 字节时 Jackson 报语法错误，PHP 同样系统异常。依据是 Jackson 实跑的 81 组判定（`tests/fixtures/framework/web/jackson_root/`，单测 `JsonBodyTest::testRootValueMatchesJackson`），E2E `e2e/php/test_php_json_root.py` 经 Nginx、FPM 断言那十组与 9 组补充。已知差异：字符串里落单的 UTF-16 代理（如 `"\ud800"`）Jackson 照收，json_decode 拒绝、按系统异常（根值与成员相同）。
 
 System / Infra 第一组里与 Java 同源的边界（行为与 Java 相同，不是 PHP 的增强，不据此声称更强的保证）：

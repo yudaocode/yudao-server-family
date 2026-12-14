@@ -26,6 +26,11 @@ final class ErrorCode
         return new Code(1_002_000_004, '验证码不正确，原因：{}');
     }
 
+    public static function authThirdLoginNotBind(): Code
+    {
+        return new Code(1_002_000_005, '未绑定账号，需要进行绑定');
+    }
+
     public static function authMobileNotExists(): Code
     {
         return new Code(1_002_000_007, '手机号不存在');
@@ -319,6 +324,26 @@ final class ErrorCode
     public static function noticeNotFound(): Code
     {
         return new Code(1_002_008_001, '当前通知公告不存在');
+    }
+
+    public static function socialUserAuthFailure(): Code
+    {
+        return new Code(1_002_018_000, '社交授权失败，原因是：{}');
+    }
+
+    public static function socialUserNotFound(): Code
+    {
+        return new Code(1_002_018_001, '社交授权失败，找不到对应的用户');
+    }
+
+    public static function socialClientNotExists(): Code
+    {
+        return new Code(1_002_018_210, '社交客户端不存在');
+    }
+
+    public static function socialClientUnique(): Code
+    {
+        return new Code(1_002_018_211, '社交客户端已存在配置');
     }
 
     public static function notifyTemplateNotExists(): Code

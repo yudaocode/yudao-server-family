@@ -35,6 +35,7 @@ final readonly class YudaoConfig
         public string $encryptorPassword = Encryptor::DEFAULT_PASSWORD,
         public int $smsCodeBegin = 100000,
         public int $smsCodeEnd = 999999,
+        public string $socialApiBaseOverride = '',
     ) {}
 
     /**
@@ -93,7 +94,26 @@ final readonly class YudaoConfig
             encryptorPassword: self::parseEncryptorPassword($get('YUDAO_ENCRYPTOR_PASSWORD', Encryptor::DEFAULT_PASSWORD)),
             smsCodeBegin: $smsCodeBegin,
             smsCodeEnd: $smsCodeEnd,
+            socialApiBaseOverride: self::parseSocialApiBaseOverride($get('YUDAO_SOCIAL_API_BASE_OVERRIDE')),
         );
+    }
+
+    /**
+     * YUDAO_SOCIAL_API_BASE_OVERRIDE（只供测试，默认空）：社交平台的服务端请求改发到本机替身，Host 头仍是平台域名。只接受
+     * `http://127.0.0.1:端口` 与 `http://host.docker.internal:端口`（Go 只接受前者；PHP 的 FPM 在容器里，经后者访问宿主机
+     * 上的替身），末尾的 `/` 去掉，不接受其它主机。
+     */
+    public static function parseSocialApiBaseOverride(string $value): string
+    {
+        if ($value === '') {
+            return '';
+        }
+        if (preg_match('#^http://(127\.0\.0\.1|host\.docker\.internal):(\d{1,5})/?\z#', $value, $matches) !== 1) {
+            throw new \RuntimeException('YUDAO_SOCIAL_API_BASE_OVERRIDE 只接受 http://127.0.0.1:端口 或 http://host.docker.internal:端口');
+        }
+        self::parsePort('YUDAO_SOCIAL_API_BASE_OVERRIDE', $matches[2]);
+
+        return 'http://' . $matches[1] . ':' . $matches[2];
     }
 
     /**

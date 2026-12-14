@@ -8,7 +8,6 @@ use app\framework\captcha\CaptchaEngine;
 use app\framework\config\YudaoConfig;
 use app\framework\datapermission\DataPermissionScope;
 use app\framework\db\Transactions;
-use app\framework\exception\GlobalErrorCode;
 use app\framework\exception\ServiceException;
 use app\framework\operatelog\OperateLogRecord;
 use app\framework\operatelog\OperateLogRequest;
@@ -23,6 +22,9 @@ use app\system\permission\MenuDO;
 use app\system\permission\PermissionService;
 use app\system\permission\RoleDO;
 use app\system\sms\SmsCodeService;
+use app\system\social\SocialClientService;
+use app\system\social\SocialUserBindReqVO;
+use app\system\social\SocialUserService;
 use app\system\user\AdminUserDO;
 use app\system\user\AdminUserManageService;
 use app\system\user\AdminUserService;
@@ -51,6 +53,8 @@ final class AuthService
         private readonly AdminUserManageService $userManage,
         private readonly ConnectionInterface $conn,
         private readonly AuthQrcodeStore $qrcodes,
+        private readonly SocialClientService $socialClients,
+        private readonly SocialUserService $socialUsers,
     ) {}
 
     /**
@@ -63,11 +67,38 @@ final class AuthService
         $this->validateCaptcha($scope, $client, $req);
         $user = $this->authenticate($scope, $client, $req->username, $req->password);
         if ($req->socialType !== null) {
-            // 登录时绑定社交用户：社交登录不在本阶段范围（php/AGENTS.md「与 Java 的差异」）
-            throw ServiceException::of(GlobalErrorCode::notImplemented());
+            // 密码通过后绑定社交用户；可取用同一 code、state 的社交登录留下的接续记录（php/AGENTS.md 第 13 节「社交登录」）
+            $code = (string) $req->socialCode;
+            $state = (string) $req->socialState;
+            $this->socialUsers->bindSocialUser($scope, $user->id, LoginUser::USER_TYPE_ADMIN, $req->socialType, $code, $state, $client->operator, true);
         }
 
         return $this->createTokenAfterLoginSuccess($scope, $client, $user, $req->username, Enums::LOGIN_LOG_TYPE_USERNAME);
+    }
+
+    /**
+     * AdminAuthServiceImpl 经 SocialClientService#getAuthorizeUrl：管理员类型的社交客户端。
+     */
+    public function socialAuthRedirect(TenantScope $scope, int $socialType, string $redirectUri): string
+    {
+        return $this->socialClients->getAuthorizeUrl($scope, $socialType, LoginUser::USER_TYPE_ADMIN, $redirectUri);
+    }
+
+    /**
+     * AdminAuthServiceImpl#socialLogin：授权码换取社交用户 → 绑定的管理员（没有绑定报 1_002_000_005）→ 用户存在 → 状态 →
+     * 记录登录日志（101，账号为用户名）并创建令牌。
+     *
+     * @return array<string, mixed>
+     */
+    public function socialLogin(TenantScope $scope, LoginClient $client, SocialUserBindReqVO $req): array
+    {
+        $userId = $this->socialUsers->getSocialUserByCode($scope, LoginUser::USER_TYPE_ADMIN, $req->type, $req->code, $req->state);
+        if ($userId === null) {
+            throw ServiceException::of(ErrorCode::authThirdLoginNotBind());
+        }
+        $user = $this->users->getUser($scope, $userId) ?? throw ServiceException::of(ErrorCode::userNotExists());
+
+        return $this->createTokenAfterLoginSuccess($scope, $client, $user, $user->username, Enums::LOGIN_LOG_TYPE_SOCIAL);
     }
 
     /**

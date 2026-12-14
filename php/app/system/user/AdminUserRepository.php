@@ -67,6 +67,14 @@ final class AdminUserRepository
     }
 
     /**
+     * 在调用方事务里对用户行加排他锁（FOR UPDATE），绑定社交用户时与停用、删除用户串行。
+     */
+    public function lockForUpdate(ConnectionInterface $conn, TenantScope $scope, int $id): ?AdminUserDO
+    {
+        return $this->rows($this->query($conn, $scope)->where('id', '=', $id)->limit(1)->lock(true))[0] ?? null;
+    }
+
+    /**
      * AdminUserServiceImpl#updateUserLogin：写 login_ip、login_date、update_time；请求带有效登录令牌时还写 updater。
      */
     public function updateLogin(ConnectionInterface $conn, TenantScope $scope, int $id, string $ip, ?int $operator, \DateTimeImmutable $now): void

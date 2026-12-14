@@ -7,6 +7,7 @@ namespace app\system\auth;
 use app\framework\web\JsonBody;
 use app\framework\web\Validation;
 use app\system\Enums;
+use app\system\social\SocialUserBindReqVO;
 
 final readonly class AuthLoginReqVO
 {
@@ -55,6 +56,13 @@ final readonly class AuthLoginReqVO
                     static fn(array $d): bool => $d['socialType'] === null || ($d['socialState'] ?? '') !== '',
                     '授权 state 不能为空',
                 ),
+            ],
+            // 授权码与 state 限 256 个字符（Java 不限制，同 Go）
+            'socialCodeLength' => [
+                Validation::assertTrue(static fn(array $d): bool => SocialUserBindReqVO::withinMaxChars($d['socialCode']), SocialUserBindReqVO::AUTH_CODE_TOO_LONG),
+            ],
+            'socialStateLength' => [
+                Validation::assertTrue(static fn(array $d): bool => SocialUserBindReqVO::withinMaxChars($d['socialState']), SocialUserBindReqVO::AUTH_STATE_TOO_LONG),
             ],
         ]);
 

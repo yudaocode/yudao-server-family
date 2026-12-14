@@ -22,9 +22,6 @@ GO_DIR = os.path.join(os.path.dirname(HERE), "go")
 # 同一项列出 e2e/go 已提交版本与工作区版本的不同名称，任一匹配即生效；所在模块已加载却一个都没匹配到时报错退出，
 # 防止 e2e/go 改名后排除项悄悄失效。
 EXCLUDED = [
-    (("test_auth_login.AuthLoginTest.test_social_binding_is_not_implemented",  # e2e/go 已提交：断言 501，与下面重复
-      "test_auth_login.AuthLoginTest.test_social_binding_after_password"),  # e2e/go 改为照 Java 断言社交平台未配置
-     "登录时绑定社交账号不在 PHP 本阶段，返回 501，由 e2e/php/test_php_differences.py 断言（不重复执行）"),
     (("test_system_admin.WireTest.test_null_members_in_json_sets",),
      "契约差异（PHP 照 Java）：内置角色的 dataScopeDeptIds 含 null 时 Java 先 validateRoleForUpdate 返回 1002002003，"
      "Go 在绑定阶段按系统异常拒绝；其余断言由 e2e/php/test_php_system_wire.py 覆盖"),

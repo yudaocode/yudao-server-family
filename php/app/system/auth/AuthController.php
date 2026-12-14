@@ -9,6 +9,7 @@ use app\framework\web\ClientInfo;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use app\system\social\SocialUserBindReqVO;
 use think\Response;
 
 final class AuthController
@@ -48,6 +49,30 @@ final class AuthController
         $scope = WebSecurity::tenantScope($request);
 
         return Responses::success($this->service->refreshToken($scope, self::clientOf($request), $refreshToken));
+    }
+
+    /**
+     * 社交授权的跳转地址（@PermitAll）：type、redirectUri 都必填，只用本租户管理员类型、已启用的社交客户端。
+     */
+    public function socialAuthRedirect(HttpRequest $request): Response
+    {
+        $params = $request->parameters();
+        $type = $params->requiredInt('type');
+        $redirectUri = $params->requiredString('redirectUri');
+        $scope = WebSecurity::tenantScope($request);
+
+        return Responses::success($this->service->socialAuthRedirect($scope, $type, $redirectUri));
+    }
+
+    /**
+     * 社交快捷登录，使用 code 授权码（@PermitAll）。
+     */
+    public function socialLogin(HttpRequest $request): Response
+    {
+        $req = SocialUserBindReqVO::fromJson($request->jsonBody());
+        $scope = WebSecurity::tenantScope($request);
+
+        return Responses::success($this->service->socialLogin($scope, self::clientOf($request), $req));
     }
 
     /**
