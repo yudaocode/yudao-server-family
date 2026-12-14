@@ -308,3 +308,35 @@ internal sealed class CodegenColumnDO : BaseDO
 
     public string HtmlType { get; set; } = "";
 }
+
+/// <summary>
+/// 定时任务日志 infra_job_log（Java JobLogDO，<c>@TenantIgnore</c>：表没有 tenant_id 列；PostgreSQL 主键取 infra_job_log_seq）。
+/// </summary>
+[SugarTable("infra_job_log")]
+internal sealed class JobLogDO : BaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public long JobId { get; set; }
+
+    public string HandlerName { get; set; } = "";
+
+    [SugarColumn(IsNullable = true)]
+    public string? HandlerParam { get; set; }
+
+    public int ExecuteIndex { get; set; }
+
+    public DateTime BeginTime { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public DateTime? EndTime { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public int? Duration { get; set; }
+
+    public int Status { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? Result { get; set; }
+}

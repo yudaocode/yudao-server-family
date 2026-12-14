@@ -118,6 +118,54 @@ public class QueryDateProbeTests
         Assert.Empty(failures);
     }
 
+    /// <summary>
+    /// 带 <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c> 的 LocalDateTime 标量（JobLogPageReqVO 的 beginTime、endTime）：与 Go
+    /// <c>internal/framework/web/testdata/datetime_format_probe.tsv</c> 同一份（JDK 17.0.17、Spring 6.2.19 的 DataBinder 实跑），每行
+    /// [输入（\uXXXX 转义，String[] 用 | 分隔）, 源类型, null / LocalDateTime#toString / ERROR 消息]。带符号的 5 位年份是差异（.NET 只到 9999），
+    /// 只断言报错。
+    /// </summary>
+    [Fact]
+    public void AnnotatedLocalDateTimeScalarMatchesJava()
+    {
+        var lines = System.IO.File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "Web", "testdata", "datetime_format_probe.tsv"));
+        Assert.Equal(43, lines.Length);
+        static string Unescape(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"\\u([0-9a-f]{4})",
+            match => ((char)Convert.ToInt32(match.Groups[1].Value, 16)).ToString());
+        static string? Iso(DateTime? value) => value?.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff", System.Globalization.CultureInfo.InvariantCulture);
+        var failures = new List<string>();
+        foreach (var line in lines)
+        {
+            var cols = line.Split('\t', 3);
+            IReadOnlyList<string> values = cols[1] == "String[]" ? Unescape(cols[0]).Split('|') : [Unescape(cols[0])];
+            var got = Outcome(() => QueryObjectBinder.ConvertAnnotatedScalar("beginTime", values, QueryObjectBinder.LocalDateTime), Iso);
+            var want = Unescape(cols[2]);
+            if (cols[0].StartsWith("+1", StringComparison.Ordinal))
+            {
+                Assert.StartsWith("ERR ", got, StringComparison.Ordinal);
+                continue;
+            }
+            string? expected;
+            if (want == "null")
+            {
+                expected = "OK ";
+            }
+            else if (want.StartsWith("ERROR ", StringComparison.Ordinal))
+            {
+                expected = "ERR 请求参数不正确:" + want["ERROR ".Length..];
+            }
+            else
+            {
+                Assert.True(JavaLocalDateConverter.TryParseIsoLocalDateTime(want, out var value), want);
+                expected = "OK " + Iso(value);
+            }
+            if (got != expected)
+            {
+                failures.Add($"{cols[0]}: {got} ≠ Java {expected}");
+            }
+        }
+        Assert.Empty(failures);
+    }
+
     /// <summary>值按 ISO 本地日期时间比较；Java 保留到纳秒，.NET 截到 100 纳秒，期望值同样截断后比较。</summary>
     [Fact]
     public void LocalDateTimeScalarMatchesJava()

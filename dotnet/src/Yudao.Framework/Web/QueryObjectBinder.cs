@@ -31,7 +31,8 @@ public sealed class FromQueryObjectAttribute : ModelBinderAttribute
 /// <summary>
 /// <see cref="FromQueryObjectAttribute"/> 的绑定器。支持的属性类型：string（多个值用 <c>,</c> 连接）、int?、long?、bool?、
 /// <c>DateTime?[]</c>、<c>DateOnly?[]</c>（<c>LocalDateTime[]</c>、<c>LocalDate[]</c> + <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c>），
-/// 以及不带注解的 <c>DateOnly?</c>、<c>DateTime?</c>（<c>LocalDate</c>、<c>LocalDateTime</c>，代码生成的非 BETWEEN 条件）。
+/// 不带注解的 <c>DateOnly?</c>、<c>DateTime?</c>（<c>LocalDate</c>、<c>LocalDateTime</c>，代码生成的非 BETWEEN 条件），以及带
+/// <see cref="DateTimeFormatAttribute"/> 的 <c>DateTime?</c>。
 /// 没有出现的参数保持属性初值（PageParam 的 1 / 10）。
 /// </summary>
 internal sealed class QueryObjectBinder : IModelBinder
@@ -48,7 +49,8 @@ internal sealed class QueryObjectBinder : IModelBinder
             var name = JsonNamingPolicy.CamelCase.ConvertName(property.Name);
             try
             {
-                var (present, value) = await ConvertAsync(bindingContext, property.PropertyType, name).ConfigureAwait(false);
+                var annotated = property.IsDefined(typeof(DateTimeFormatAttribute), inherit: false);
+                var (present, value) = await ConvertAsync(bindingContext, property.PropertyType, name, annotated).ConfigureAwait(false);
                 if (present)
                 {
                     property.SetValue(model, value);
@@ -73,7 +75,7 @@ internal sealed class QueryObjectBinder : IModelBinder
         bindingContext.Result = ModelBindingResult.Success(model);
     }
 
-    private static async Task<(bool Present, object? Value)> ConvertAsync(ModelBindingContext context, Type type, string name)
+    private static async Task<(bool Present, object? Value)> ConvertAsync(ModelBindingContext context, Type type, string name, bool annotated)
     {
         var http = context.HttpContext;
         if (type == typeof(DateTime?[]) || type == typeof(DateOnly?[]))
@@ -95,7 +97,7 @@ internal sealed class QueryObjectBinder : IModelBinder
         }
         if (type == typeof(DateTime?))
         {
-            return (true, ConvertScalar(name, values, LocalDateTime));
+            return (true, annotated ? ConvertAnnotatedScalar(name, values, LocalDateTime) : ConvertScalar(name, values, LocalDateTime));
         }
         if (type == typeof(int?) || type == typeof(long?))
         {
@@ -148,7 +150,7 @@ internal sealed class QueryObjectBinder : IModelBinder
         where T : struct
     {
         var text = values[0];
-        if (string.IsNullOrWhiteSpace(text))
+        if (!JavaText.HasText(text))
         {
             return null;
         }
@@ -159,6 +161,29 @@ internal sealed class QueryObjectBinder : IModelBinder
         throw ServiceException.InvalidParam(
             $"Failed to convert property value of type '{(values.Count > 1 ? "java.lang.String[]" : "java.lang.String")}' to required type '{kind.JavaType}' for property '{name}'; "
             + $"Failed to convert from type [java.lang.String] to type [{kind.JavaType}] for value [{text}]");
+    }
+
+    /// <summary>
+    /// 带 <see cref="DateTimeFormatAttribute"/> 的标量（<c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime</c>，如
+    /// JobLogPageReqVO 的 beginTime、endTime），照 Spring 6.2 的实测（与 Go 同一份 <c>datetime_format_probe.tsv</c>）：多个值时只转换第一个，
+    /// 按 Character.isWhitespace 判空白为 null（U+00A0、U+0085、U+FEFF 等不算空白，按格式错误），先按格式、失败回退 ISO，不 trim；失败时
+    /// 目标类型带注解。
+    /// </summary>
+    internal static T? ConvertAnnotatedScalar<T>(string name, IReadOnlyList<string> values, TemporalKind<T> kind)
+        where T : struct
+    {
+        var text = values[0];
+        if (!JavaText.HasText(text))
+        {
+            return null;
+        }
+        if (kind.Annotated(text, out var value))
+        {
+            return value;
+        }
+        throw ServiceException.InvalidParam(
+            $"Failed to convert property value of type '{(values.Count > 1 ? "java.lang.String[]" : "java.lang.String")}' to required type '{kind.JavaType}' for property '{name}'; "
+            + $"Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat {kind.JavaType}] for value [{text}]");
     }
 
     /// <summary>

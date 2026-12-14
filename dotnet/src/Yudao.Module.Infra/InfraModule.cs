@@ -6,6 +6,7 @@ using Yudao.Module.Infra.Codegen;
 using Yudao.Module.Infra.Config;
 using Yudao.Module.Infra.DataSource;
 using Yudao.Module.Infra.File;
+using Yudao.Module.Infra.Job;
 using Yudao.Module.Infra.Logger;
 using Yudao.Module.Infra.Redis;
 using Yudao.Module.Infra.WebSocket;
@@ -46,6 +47,8 @@ public static class InfraModule
         ["infra_codegen_column"] = ["id", "table_id", "column_name", "data_type", "column_comment", "nullable", "primary_key",
             "ordinal_position", "java_type", "java_field", "dict_type", "example", "create_operation", "update_operation", "list_operation",
             "list_operation_condition", "list_operation_result", "html_type", "creator", "create_time", "updater", "update_time", "deleted"],
+        ["infra_job_log"] = ["id", "job_id", "handler_name", "handler_param", "execute_index", "begin_time", "end_time", "duration", "status",
+            "result", "creator", "create_time", "updater", "update_time", "deleted"],
     };
 
     /// <param name="services">服务集合。</param>
@@ -71,6 +74,7 @@ public static class InfraModule
         services.AddSingleton<DataSourceConfigService>();
         services.AddSingleton<IDataSourceConfigService>(provider => provider.GetRequiredService<DataSourceConfigService>());
         services.AddSingleton<ICodegenService, CodegenService>();
+        services.AddSingleton<IJobLogService, JobLogService>();
         return services;
     }
 }
