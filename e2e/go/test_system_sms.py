@@ -25,10 +25,11 @@ import zoneinfo
 
 import threading
 
-from e2e_support import captcha_enabled, create_tenant, redis_get, request, root_admin, run_sql, sql_string
+from e2e_support import captcha_enabled, create_tenant, is_postgres, redis_get, request, root_admin, run_sql, sql_string
 from test_auth_login import UNAUTHORIZED, login, tenant_headers
 from test_infra_apilog import wait_rows
-from test_system_admin import FORBIDDEN, SYSTEM_ERROR, api, error, granted_user, invalid, login_token, ok, tag
+from test_infra_job import wait_blocked_update
+from test_system_admin import FORBIDDEN, SYSTEM_ERROR, HeldSession, api, error, granted_user, invalid, login_token, ok, tag
 
 CHANNEL_NOT_EXISTS = error(1_002_011_000, "短信渠道不存在")
 CHANNEL_DISABLE = error(1_002_011_001, "短信渠道不处于开启状态，不允许选择")
@@ -504,6 +505,32 @@ class SmsCodeTest(unittest.TestCase):
         self.assertEqual(sorted(result["code"] for result in results), [0] + [CODE_TOO_FAST["code"]] * 5, results)
         self.assertEqual(run_sql(f"SELECT COUNT(*), MAX(today_index) FROM system_sms_code WHERE mobile = '{mobile}';"),
                          [["1", "1"]])
+
+    def test_send_serialized_while_insert_is_slow(self):
+        """签发写库很慢（另一个会话挡住 system_sms_code 的插入 13 秒）时，同一手机号的第二个签发仍报发送过快：
+        修订前的 10 秒 Redis 租约在写库期间过期，第二个签发查不到第一条、等挡锁结束后两条都写入。"""
+        _, _, mobile = self.user_with_mobile()
+        if is_postgres():
+            blocker = HeldSession("BEGIN; LOCK TABLE system_sms_code IN SHARE MODE; DO SLEEP(13); COMMIT;")
+        else:
+            blocker = HeldSession("LOCK TABLES system_sms_code READ; DO SLEEP(13); UNLOCK TABLES;")
+        self.assertTrue(blocker.wait_locked())
+        first = []
+        sender = threading.Thread(target=lambda: first.append(
+            anonymous("POST", "/system/auth/send-sms-code", {"mobile": mobile, "scene": 21}, new_ip())))
+        sender.start()
+        wait_blocked_update("system_sms_code", statement="INSERT INTO")
+        # 第一个签发已等了 10.5 秒以上（用例请求的超时为 15 秒，挡锁 13 秒）
+        time.sleep(10.5)
+        second = anonymous("POST", "/system/auth/send-sms-code", {"mobile": mobile, "scene": 21}, new_ip())
+        blocker.join()
+        sender.join(30)
+        self.assertFalse(sender.is_alive())
+        self.assertEqual(first, [ok(True)])
+        self.assertEqual(second, CODE_TOO_FAST)
+        self.assertEqual(run_sql(f"SELECT COUNT(*), MAX(today_index) FROM system_sms_code WHERE mobile = '{mobile}';"),
+                         [["1", "1"]])
+        self.assertEqual(run_sql(f"SELECT COUNT(*) FROM system_sms_log WHERE mobile = '{mobile}';"), [["1"]])
 
 if __name__ == "__main__":
     unittest.main()

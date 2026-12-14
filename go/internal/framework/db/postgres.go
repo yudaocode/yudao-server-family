@@ -88,15 +88,30 @@ func FindInSet(gdb *gorm.DB, column string) string {
 	return "FIND_IN_SET(?, " + column + ") <> 0"
 }
 
-// assignSequenceID PostgreSQL 上 Java 实体为 `IdType.INPUT` + `@KeySequence("<表名>_seq")`：MyBatis
-// SelectKeyGenerator 在插入前无条件取 `nextval` 覆盖主键（请求里带的编号也被覆盖）。row 的 ID 字段写入取到的值。
+// sequenceOverrides `@KeySequence` 不是「<表名>_seq」的实体（9be291b 只有 OAuth2RefreshTokenDO：与访问令牌共用
+// system_oauth2_access_token_seq，system_oauth2_refresh_token_seq 不被 Java 使用）。
+var sequenceOverrides = map[string]string{
+	"system_oauth2_refresh_token": "system_oauth2_access_token_seq",
+}
+
+// sequenceName 表 table 主键取值的序列。
+func sequenceName(table string) string {
+	if name, ok := sequenceOverrides[table]; ok {
+		return name
+	}
+	return table + "_seq"
+}
+
+// assignSequenceID PostgreSQL 上 Java 实体为 `IdType.INPUT` + `@KeySequence`（除 sequenceOverrides 外都是
+// 「<表名>_seq」）：MyBatis SelectKeyGenerator 在插入前无条件取 `nextval` 覆盖主键（请求里带的编号也被覆盖）。row 的
+// ID 字段写入取到的值。
 func assignSequenceID(tx *gorm.DB, table string, row reflect.Value) error {
 	field := row.FieldByName("ID")
 	if !field.IsValid() || field.Kind() != reflect.Int64 || !field.CanSet() {
 		return fmt.Errorf("表 %s 的实体没有 int64 主键字段 ID", table)
 	}
 	var id int64
-	if err := tx.Session(&gorm.Session{NewDB: true}).Raw("SELECT nextval(?)", table+"_seq").Scan(&id).Error; err != nil {
+	if err := tx.Session(&gorm.Session{NewDB: true}).Raw("SELECT nextval(?)", sequenceName(table)).Scan(&id).Error; err != nil {
 		return err
 	}
 	field.SetInt(id)

@@ -2,10 +2,8 @@ package sms
 
 import (
 	"context"
-	crand "crypto/rand"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math/rand/v2"
 	"strconv"
 	"time"
@@ -60,16 +58,15 @@ func (c CodeConfig) Validate() error {
 	return nil
 }
 
-// Redis 键（RedisKeyConstants）。keySendLock 是 Go 增加的签发锁。
+// Redis 键（RedisKeyConstants）。
 const (
 	keyValidateCount   = "sms_code_validate_count:%d"
 	keySendIPCount     = "sms_code_send_ip_count:%s:%s"
 	keySendIPHourCount = "sms_code_send_ip_hour_count:%s:%s"
-	keySendLock        = "sms_code_send_lock:%s"
 )
 
-// sendLockTTL 签发锁的有效期：远小于发送间隔（默认 1 分钟），进程中途退出时最多影响这段时间。
-const sendLockTTL = 10 * time.Second
+// sendLockName 同一手机号签发的数据库命名锁（Go 增加，见 createSmsCode）。
+const sendLockName = "sms_code_send:%s"
 
 // reserveScript、releaseScript SmsCodeRedisDAO 的两段 Lua 脚本（原样）。
 var (
@@ -86,26 +83,7 @@ var (
 		"    return redis.call('DECR', KEYS[1])\n" +
 		"end\n" +
 		"return 0\n")
-	// unlockScript 只删除自己持有的签发锁。
-	unlockScript = goredis.NewScript("if redis.call('GET', KEYS[1]) == ARGV[1] then\n" +
-		"    return redis.call('DEL', KEYS[1])\n" +
-		"end\n" +
-		"return 0\n")
 )
-
-// lockMobile 同一手机号的签发串行：发送间隔与当日条数是「先查最新一条、再插入」，并发签发时 Java 会都通过。
-// 没拿到锁说明同一手机号正在签发，按发送过快处理。
-func (s *Service) lockMobile(ctx context.Context, mobile string) (unlock func(), locked bool, err error) {
-	key, token := fmt.Sprintf(keySendLock, mobile), crand.Text()
-	if locked, err = s.redis.SetNX(ctx, key, token, sendLockTTL).Result(); err != nil || !locked {
-		return nil, false, err
-	}
-	return func() {
-		if err := unlockScript.Run(context.WithoutCancel(ctx), s.redis, []string{key}, token).Err(); err != nil {
-			slog.Warn("[createSmsCode][释放签发锁失败]", "error", err)
-		}
-	}, true, nil
-}
 
 func (s *Service) tryReserve(ctx context.Context, key string, limit int, timeout time.Duration) (bool, error) {
 	result, err := reserveScript.Run(ctx, s.redis, []string{key}, strconv.Itoa(limit), strconv.FormatInt(int64(timeout/time.Second), 10)).Int64()
@@ -169,24 +147,33 @@ func (s *Service) SendSmsCode(ctx context.Context, scope tenant.Scope, operator 
 }
 
 // createSmsCode SmsCodeServiceImpl#createSmsCode：发送间隔按手机号 + 场景，当日条数按手机号（都跨租户，不因租户绑定
-// 放宽），再依次占用 IP 当日与当前小时的额度（小时额度不足时归还当日额度）。同一手机号的签发串行（lockMobile）。
+// 放宽），再依次占用 IP 当日与当前小时的额度（小时额度不足时归还当日额度）。
+//
+// 同一手机号的签发串行：发送间隔与当日条数是「先查最新一条、再插入」，并发签发时 Java 会都通过。查询到插入在持有
+// 数据库命名锁的事务里完成，提交后才释放，下一个签发一定看得到这一条；锁正被占用说明同一手机号正在签发，按发送过快
+// 处理。
 func (s *Service) createSmsCode(ctx context.Context, operator *int64, tenantID int64, mobile string, scene int, ip string) (string, error) {
-	cfg := s.config.Code
-	unlock, locked, err := s.lockMobile(ctx, mobile)
-	if err != nil {
-		return "", err
-	}
-	if !locked {
+	var code string
+	err := db.WithNamedLock(ctx, s.db, fmt.Sprintf(sendLockName, mobile), func(tx *gorm.DB) (err error) {
+		code, err = s.createSmsCodeLocked(ctx, tx, operator, tenantID, mobile, scene, ip)
+		return err
+	})
+	if errors.Is(err, db.ErrLockBusy) {
 		return "", exception.New(enums.SmsCodeSendTooFast)
 	}
-	defer unlock()
-	last, err := selectLastByMobile(ctx, s.db, mobile, nil)
+	return code, err
+}
+
+// createSmsCodeLocked 持锁事务 tx 内的检查与插入（只用 tx 与 Redis）。
+func (s *Service) createSmsCodeLocked(ctx context.Context, tx *gorm.DB, operator *int64, tenantID int64, mobile string, scene int, ip string) (string, error) {
+	cfg := s.config.Code
+	last, err := selectLastByMobile(ctx, tx, mobile, nil)
 	if err != nil {
 		return "", err
 	}
 	lastScene := last
 	if last != nil && last.Scene != scene {
-		if lastScene, err = selectLastByMobile(ctx, s.db, mobile, &scene); err != nil {
+		if lastScene, err = selectLastByMobile(ctx, tx, mobile, &scene); err != nil {
 			return "", err
 		}
 	}
@@ -224,7 +211,7 @@ func (s *Service) createSmsCode(ctx context.Context, operator *int64, tenantID i
 		todayIndex = last.TodayIndex + 1
 	}
 	row := &model.SmsCode{Mobile: mobile, Code: code, Scene: scene, TodayIndex: todayIndex, CreateIP: ip, Used: 0, TenantID: tenantID}
-	if err := db.InsertRow(s.db.WithContext(ctx), model.TableSmsCode, row, operator); err != nil {
+	if err := db.InsertRow(tx, model.TableSmsCode, row, operator); err != nil {
 		return "", err
 	}
 	return code, nil

@@ -266,8 +266,14 @@ def _rewrite_tokens(statement):
     return _rewrite_calls(text)
 
 
+# 实体的 @KeySequence 不是「<表名>_seq」的表（同 go/internal/framework/db 的 sequenceOverrides：Java 9be291b 的
+# OAuth2RefreshTokenDO 与访问令牌共用序列）
+SEQUENCE_OVERRIDES = {"system_oauth2_refresh_token": "system_oauth2_access_token_seq"}
+
+
 def _add_sequence_id(statement):
-    """`INSERT INTO t (cols) VALUES (..), (..)` 且 cols 不含 id 时，按 `<表名>_seq` 补主键。"""
+    """`INSERT INTO t (cols) VALUES (..), (..)` 且 cols 不含 id 时，按表的序列（`<表名>_seq`，SEQUENCE_OVERRIDES 除外）
+    补主键。"""
     upper = statement.upper()
     if not upper.startswith("INSERT INTO "):
         return statement
@@ -294,7 +300,7 @@ def _add_sequence_id(statement):
         out.append(char)
         if char == "(":
             if depth == 0:
-                out.append(f"nextval('{table}_seq'), ")
+                out.append(f"nextval('{SEQUENCE_OVERRIDES.get(table, table + '_seq')}'), ")
             depth += 1
         elif char == ")":
             depth -= 1
