@@ -68,9 +68,56 @@ final class JsonBodyTest extends TestCase
         self::assertSame('{"x":1}', JsonBody::firstRootValue('{"x":1}}'));
         self::assertSame('[1,[2]]', JsonBody::firstRootValue('[1,[2]] ['));
         self::assertSame('{"a":"\\\\"}', JsonBody::firstRootValue('{"a":"\\\\"}x'));
-        // 没有配对完整、或根值不是对象数组时原样交给 json_decode
+        // 没有配对完整时原样交给 json_decode；标量根值截到第一个记号
         self::assertSame('{"a":', JsonBody::firstRootValue('{"a":'));
-        self::assertSame('1 x', JsonBody::firstRootValue('1 x'));
+        self::assertSame('1', JsonBody::firstRootValue('1 x'));
+        self::assertSame('7x', JsonBody::firstRootValue('7x'));
+        self::assertSame(' "a\\"b"', JsonBody::firstRootValue(' "a\\"b" {}'));
+        self::assertSame('true', JsonBody::firstRootValue('true{}'));
+        self::assertSame('truex', JsonBody::firstRootValue('truex'));
+    }
+
+    /**
+     * Jackson 2.21.4 实跑的根值判定（tests/fixtures/framework/web/jackson_root/root_probe.tsv）。
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function jacksonRootCases(): iterable
+    {
+        $lines = file(__DIR__ . '/../../../fixtures/framework/web/jackson_root/root_probe.tsv', FILE_IGNORE_NEW_LINES);
+        self::assertIsArray($lines);
+        $seen = [];
+        foreach ($lines as $line) {
+            if ($line === '' || str_starts_with($line, '#')) {
+                continue;
+            }
+            [$input, $class] = explode("\t", $line, 2);
+            $key = $input . (isset($seen[$input]) ? ' #' . count($seen) : '');
+            $seen[$input] = true;
+            yield $key => [stripcslashes($input), $class];
+        }
+    }
+
+    #[DataProvider('jacksonRootCases')]
+    public function testRootValueMatchesJackson(string $body, string $class): void
+    {
+        try {
+            $object = JsonBody::decode('application/json', $body);
+            $actual = 'OBJECT';
+            self::assertInstanceOf(\stdClass::class, $object);
+        } catch (ServiceException $e) {
+            self::assertSame(400, $e->errorCode);
+            $actual = match ($e->errorMsg) {
+                '请求参数类型错误: request body 缺失' => 'NULL',
+                '请求参数类型错误' => 'MISMATCH',
+                '请求参数类型错误:' => 'INVALID_FORMAT',
+                default => 'ServiceException ' . $e->errorMsg,
+            };
+        } catch (\RuntimeException $e) {
+            self::assertSame('请求体不是合法的 JSON', $e->getMessage());
+            $actual = 'PARSE';
+        }
+        self::assertSame($class, $actual);
     }
 
     public function testBomAndLastDuplicateWins(): void

@@ -277,7 +277,7 @@ System / Infra 第一组（部门、岗位、字典、菜单、角色与授权�
   - 超时：Java 连接 3 秒、每次读写 10 秒；ext-ftp、phpseclib 只有一个超时，连接与每次读写都是 10 秒。SFTP 连接失败不重试（Flysystem 默认重试 4 次）。S3 连接 2 秒、连续 30 秒每秒不足 1 字节即中止（AWS SDK for Java v2 同步客户端默认连接 2 秒、每次读 30 秒，curl 没有逐次读的时限），重试 3 次。
   - S3 的读写、删除不经 Flysystem 的 S3 适配器，直接调用 AWS SDK：适配器写入固定带 `x-amz-acl`（Java 不带，关闭了 ACL 的桶会拒绝），读取失败也不区分原因。请求与响应只在协议要求时计算校验和、不用分块编码（Java 关闭了 chunkedEncoding），不读取本机的 AWS 配置文件。桶名不满足虚拟主机命名（如少于 3 个字符）时 SDK 改用路径风格（AWS SDK for Java v2 的端点规则同样如此，未实跑对照）。
   - 预签名地址的查询参数顺序、`X-Amz-Date` 等按 AWS SDK for PHP 生成，与 Java SDK 的字符串不同，签名规则相同（共用用例以 MinIO 实际校验）。
-- JSON 请求体只解析根值，其后的内容忽略（同 Jackson 默认的 `FAIL_ON_TRAILING_TOKENS` 关闭、Go `json.Decoder`），`JsonBody::firstRootValue` 按括号与字符串配对截取；根值没有配对完整时仍按语法错误（系统异常）。E2E `test_auth_regressions.LoginJSONTest`。
+- JSON 请求体只解析根值，其后的内容忽略（同 Jackson 默认的 `FAIL_ON_TRAILING_TOKENS` 关闭、Go `json.Decoder`），`JsonBody::firstRootValue` 按括号与字符串配对截取；根值没有配对完整时仍按语法错误（系统异常）。E2E `test_auth_regressions.LoginJSONTest`。标量根值（2026-12-15 修，独立验收 770b07a 的十组里 `null {}`、`true {}`、`7 {}`、`"sample" {}` 四组原先是系统异常）照 Jackson 2.21.4 只读第一个记号：`null` 之后任何内容都报 request body 缺失，其它标量报「请求参数类型错误」；只含 U+0020 及以下字符的字符串报「请求参数类型错误:」（InvalidFormatException，值为空串）；根层数字之后不是空格、制表、回车、换行，字面量之后是字母、数字、`_`、DEL 或非 ASCII 字节时 Jackson 报语法错误，PHP 同样系统异常。依据是 Jackson 实跑的 81 组判定（`tests/fixtures/framework/web/jackson_root/`，单测 `JsonBodyTest::testRootValueMatchesJackson`），E2E `e2e/php/test_php_json_root.py` 经 Nginx、FPM 断言那十组与 9 组补充。已知差异：字符串里落单的 UTF-16 代理（如 `"\ud800"`）Jackson 照收，json_decode 拒绝、按系统异常（根值与成员相同）。
 
 System / Infra 第一组里与 Java 同源的边界（行为与 Java 相同，不是 PHP 的增强，不据此声称更强的保证）：
 

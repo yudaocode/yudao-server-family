@@ -11,7 +11,8 @@ use app\framework\exception\ServiceException;
  *
  * 已实现的规则（与 Go `web.DecodeJSON` 已实跑的子集一致）：
  * - 开头的 UTF-8 BOM 跳过；空请求体与 `null`：「请求参数类型错误: request body 缺失」；只有 JSON 空白：
- *   「请求参数类型错误」；根值不是对象：「请求参数类型错误」；语法错误按系统异常。
+ *   「请求参数类型错误」；根值是空串或只含 U+0020 及以下字符的字符串：「请求参数类型错误:」；其它不是对象的根值：
+ *   「请求参数类型错误」；语法错误按系统异常。根值之后的内容不影响这些结果（firstRootValue）。
  * - string：数字、布尔转成文本（数字保留原文的写法由 json_decode 决定，见「与 Java 的差异」）；对象、数组报
  *   「请求参数类型错误:字段」。
  * - 超出 64 位的 JSON 整数字面量记为 JsonBigInteger（json_decode 会把它变成浮点）：int / long 字段按系统异常（Jackson
@@ -20,7 +21,7 @@ use app\framework\exception\ServiceException;
  *   数字），不合法报「请求参数类型错误:去空白后的原值」；JSON 整数越界、小数越界按系统异常，小数在范围内向零截断；
  *   布尔、对象、数组报「请求参数类型错误:字段」。
  * - bool：整数非 0 为 true，小数报「请求参数类型错误:字段」；字符串 trim 后只认 true/True/TRUE、false/False/FALSE。
- * - 同名成员最后一个生效；未知成员忽略；根对象（数组）之后的内容不解析（firstRootValue）。
+ * - 同名成员最后一个生效；未知成员忽略；根值之后的内容不解析（firstRootValue）。
  */
 final class JsonBody
 {
@@ -61,6 +62,10 @@ final class JsonBody
         if ($value === null) {
             throw ServiceException::typeMismatch(' request body 缺失');
         }
+        if (is_string($value) && preg_match('/^[\x00-\x20]*$/D', $value) === 1) {
+            // Jackson 把空串与只含 U+0020 及以下字符的字符串按空串强转处理，强转失败是 InvalidFormatException（值为空串）
+            throw ServiceException::raw(400, '请求参数类型错误:');
+        }
         if (!$value instanceof \stdClass) {
             throw ServiceException::typeMismatch();
         }
@@ -74,16 +79,34 @@ final class JsonBody
     }
 
     /**
-     * Jackson 只读根值（Spring 的 ObjectMapper 没有开 FAIL_ON_TRAILING_TOKENS），其后的内容不解析：根值是对象或数组时，按
-     * 括号与字符串配对截到第一个完整的根值（同 Go `json.Decoder#Decode`）；没有配对完整、或根值是标量时原样返回，由
-     * json_decode 判定。
+     * Jackson 只读根值（Spring 的 ObjectMapper 没有开 FAIL_ON_TRAILING_TOKENS），其后的内容不解析，截到第一个根值交给
+     * json_decode；Jackson 读第一个记号就报语法错误的写法原样返回，由 json_decode 失败（系统异常）。对照 Jackson 2.21.4
+     * 实跑（`tests/fixtures/framework/web/jackson_root/`）：
+     * - 对象、数组：按括号与字符串配对截到第一个完整的根值（同 Go `json.Decoder#Decode`），没有配对完整时原样返回。
+     * - 字符串：截到结束的引号，内容是否合法由 json_decode 判定。
+     * - `true`、`false`、`null`：其后是结尾、小于 `0` 的字节、`]`、`}`，或不是 Java 标识符字符的 ASCII 时截断
+     *   （UTF8StreamJsonParser#_matchToken2、#_checkMatchEnd）；字母、数字、`_`、DEL 与任何非 ASCII 字节报错（非 ASCII
+     *   时 `_decodeCharForError` 把首字节再读一次当后续字节，按非法 UTF-8 报错）。
+     * - 数字：照 JSON 语法（不允许前导零、`1.`、`1e`），其后只能是结尾或空格、制表、回车、换行（根层的
+     *   `_verifyRootSpace`），否则报错。
      */
     public static function firstRootValue(string $body): string
     {
         $length = strlen($body);
         $start = strspn($body, " \t\r\n");
-        if ($start >= $length || ($body[$start] !== '{' && $body[$start] !== '[')) {
+        if ($start >= $length) {
             return $body;
+        }
+        $first = $body[$start];
+        if ($first !== '{' && $first !== '[') {
+            $end = match (true) {
+                $first === '"' => self::stringEnd($body, $start),
+                $first === 't', $first === 'f', $first === 'n' => self::literalEnd($body, $start),
+                $first === '-', ctype_digit($first) => self::numberEnd($body, $start),
+                default => null,
+            };
+
+            return $end === null ? $body : substr($body, 0, $end);
         }
         $depth = 0;
         for ($i = $start; $i < $length; $i++) {
@@ -108,6 +131,67 @@ final class JsonBody
         }
 
         return $body;
+    }
+
+    /**
+     * 根字符串结束引号之后的位置；没有结束引号时为 null。
+     */
+    private static function stringEnd(string $body, int $start): ?int
+    {
+        $length = strlen($body);
+        for ($i = $start + 1; $i < $length; $i++) {
+            if ($body[$i] === '\\') {
+                $i++;
+            } elseif ($body[$i] === '"') {
+                return $i + 1;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * 根字面量 `true`、`false`、`null` 之后的位置；Jackson 会报错的写法为 null。
+     */
+    private static function literalEnd(string $body, int $start): ?int
+    {
+        foreach (['true', 'false', 'null'] as $literal) {
+            if (substr_compare($body, $literal, $start, strlen($literal)) !== 0) {
+                continue;
+            }
+            $end = $start + strlen($literal);
+            if ($end >= strlen($body)) {
+                return $end;
+            }
+            $next = ord($body[$end]);
+            if ($next < 0x30 || $next === 0x5D || $next === 0x7D) {
+                return $end;
+            }
+            // ASCII 里的 Java 标识符字符（字母、数字、_、可忽略的 DEL）与非 ASCII 字节报错
+            if ($next >= 0x7F || ctype_alnum($body[$end]) || $body[$end] === '_') {
+                return null;
+            }
+
+            return $end;
+        }
+
+        return null;
+    }
+
+    /**
+     * 根数字之后的位置；不合 JSON 数字语法，或其后不是结尾与四种空白时为 null。
+     */
+    private static function numberEnd(string $body, int $start): ?int
+    {
+        if (preg_match('/-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/A', $body, $match, 0, $start) !== 1) {
+            return null;
+        }
+        $end = $start + strlen($match[0]);
+        if ($end < strlen($body) && strspn($body, " \t\r\n", $end, 1) !== 1) {
+            return null;
+        }
+
+        return $end;
     }
 
     /**

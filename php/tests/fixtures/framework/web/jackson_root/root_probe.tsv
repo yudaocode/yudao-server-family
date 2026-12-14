@@ -1,0 +1,84 @@
+# Jackson 2.21.4（jackson-core、jackson-databind 2.21.4，jackson-annotations 2.21）对请求体根值的实跑判定，RootProbe.java 生成（OpenJDK 25.0.3）。
+# 列：输入（Java String#translateEscapes 写法；\\u 是 JSON 里的转义）、分类。字节输入走 UTF8StreamJsonParser，同 Spring 的 InputStream。
+# 分类：OBJECT 绑定成功；NULL 返回 null（Spring 报 Required request body is missing）；MISMATCH、INVALID_FORMAT 对应 GlobalExceptionHandler 的两种 400；PARSE 是 JsonParseException（默认分支，500）。
+null	NULL
+null {}	NULL
+true	MISMATCH
+true {}	MISMATCH
+7	MISMATCH
+7 {}	MISMATCH
+"sample"	MISMATCH
+"sample" {}	MISMATCH
+[]	MISMATCH
+[] {}	MISMATCH
+7{}	PARSE
+7\t{}	MISMATCH
+7\n{}	MISMATCH
+7\r{}	MISMATCH
+7\f{}	PARSE
+7/	PARSE
+7,	PARSE
+7]	PARSE
+7}	PARSE
+7 {}	PARSE
+-1 {}	MISMATCH
+-0 {}	MISMATCH
+01 {}	PARSE
+1.5 {}	MISMATCH
+1. {}	PARSE
+1.e5 {}	PARSE
+1e5 {}	MISMATCH
+1E+5 {}	MISMATCH
+1e {}	PARSE
+1.5e-3x	PARSE
+-	PARSE
+- 1	PARSE
+12345678901234567890 {}	MISMATCH
+NaN {}	PARSE
++1 {}	PARSE
+true{}	MISMATCH
+true}	MISMATCH
+true]	MISMATCH
+true:	MISMATCH
+true,	MISMATCH
+true$	MISMATCH
+true_	PARSE
+true1	PARSE
+truex	PARSE
+true中	PARSE
+trueé	PARSE
+true"x"	MISMATCH
+tru	PARSE
+nullx	PARSE
+null{}	NULL
+null]	NULL
+false {}	MISMATCH
+false {}	PARSE
+"a"{}	MISMATCH
+"a"x	MISMATCH
+"a\\q" {}	PARSE
+"a	PARSE
+""	INVALID_FORMAT
+"" {}	INVALID_FORMAT
+"\\u0041" {}	MISMATCH
+"a\tb" {}	PARSE
+  7 {}	MISMATCH
+\t"s" x	MISMATCH
+{}x	OBJECT
+{"username":"u"} trailing	OBJECT
+" "	INVALID_FORMAT
+"\\t "	INVALID_FORMAT
+"\\u0000"	INVALID_FORMAT
+"\\u00a0"	MISMATCH
+"\\u3000"	MISMATCH
+" x"	MISMATCH
+"\\u001f" {}	INVALID_FORMAT
+"" x	INVALID_FORMAT
+null$	NULL
+null\t{}	NULL
+true\177	PARSE
+1 {}	MISMATCH
+0 {}	MISMATCH
+-0.5e+10 {}	MISMATCH
+7\t	MISMATCH
+"\\"" {}	MISMATCH
