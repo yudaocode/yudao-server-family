@@ -28,7 +28,9 @@ type {{.Go.Struct}} struct {
 	CreateTime time.Time `gorm:"column:create_time"`
 	Updater    *string   `gorm:"column:updater"`
 	UpdateTime time.Time `gorm:"column:update_time"`
-	Deleted    db.Bit    `gorm:"column:deleted"`
+	// Deleted 只读：新增不写 deleted、取列默认值（MyBatis-Plus 插入时 null 的 deleted 按 NOT_NULL 策略不写，同手写模型），
+	// 过滤与删除经 db.NotDeleted、db.MarkDeletedBy 写 0/1，MySQL bit(1) 与 PostgreSQL int2 都接受；读取兼容两者。
+	Deleted db.Bit `gorm:"column:deleted;->"`
 }
 {{if .Go.HasBool}}
 
