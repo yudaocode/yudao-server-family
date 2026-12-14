@@ -55,6 +55,10 @@ EXCLUDED = [
      "契约差异（php/AGENTS.md 第 13 节）：PHP 照 Java 登记了用户 App 地区树（@PermitAll，不忽略租户），用例按 Go 首版"
      "不登记断言匿名 401；PHP 匿名不带租户 400、带租户返回地区树。其余断言（只要求登录、两个接口未登录 401）与 App "
      "地区树由 e2e/php/test_php_area.py 断言"),
+    (("test_system_sms.SmsCodeTest.test_disconnect_before_commit_sends_nothing",),
+     "运行模型差异（php/AGENTS.md 第 7 节）：Go 的请求 ctx 随连接关闭取消、签发回滚；经 nginx 转发时客户端断开不中止 FPM "
+     "脚本，放行后签发照常提交并发送（实跑验证码、发送日志各 1 条）。PHP 的结果由 e2e/php/test_php_sms_disconnect.py "
+     "断言，Java 的行为没有实测"),
 ] + [
     ((f"test_infra_datasource.DataSourceConfigTest.{name}",),
      "测试环境差异：用例按服务跑在宿主机写库地址 127.0.0.1:映射端口（E2E_DB_PORT），PHP 的 FPM 在容器里，要用本轮网络里"
