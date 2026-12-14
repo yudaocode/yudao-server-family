@@ -7,7 +7,8 @@ PHP 的实际行为由 e2e/php 的用例断言。
 e2e/go 并发用例的持锁夹具（test_system_admin.PackageConsistencyTest.hold，起后台会话后固定等 1 秒）在加载后换成
 held_lock.hold：确认后台会话已持锁再发被测请求，并断言被测请求确实等过行锁；断言与 SQL 语义不变。
 e2e/go 文件存储用例（test_infra_file_storage）的配置写本轮网络里的容器名地址，用例进程自己的访问由 storage_hosts 改连
-宿主机映射端口（run.sh --file-storage）。
+宿主机映射端口（run.sh --file-storage）。e2e/go 邮件用例（test_system_mail）的 SMTP 账号地址由 mail_hosts 改成 FPM 可达的
+宿主机地址（E2E_MAIL_SMTP_HOST）。
 用法：python3 -I -B run_tests.py <模块名>...（模块在 e2e/go 或 e2e/php 下）
 """
 
@@ -85,6 +86,7 @@ def main(names):
     sys.path[:0] = [HERE, GO_DIR]
     import held_lock  # 依赖上面的路径（e2e_support 在 e2e/go）
     import storage_hosts
+    import mail_hosts
     loaded = unittest.defaultTestLoader.loadTestsFromNames(names)
     suite = unittest.TestSuite()
     excluded = []
@@ -112,6 +114,9 @@ def main(names):
     patched = storage_hosts.install(sys.modules)
     if patched:
         print(f"夹具替换 {patched}：容器名地址改连宿主机映射端口、Host 头不变（e2e/php/storage_hosts.py）", file=sys.stderr)
+    patched = mail_hosts.install(sys.modules)
+    if patched:
+        print(f"夹具替换 {patched}：SMTP 账号的 127.0.0.1 改为 FPM 可达的宿主机地址（e2e/php/mail_hosts.py）", file=sys.stderr)
     result = unittest.TextTestRunner(verbosity=2, stream=sys.stderr).run(suite)
     print(f"运行 {result.testsRun} 个，排除 {len(excluded)} 个", file=sys.stderr)
     return 0 if result.wasSuccessful() else 1

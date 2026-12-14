@@ -376,6 +376,36 @@ final class ErrorCode
         return new Code(1_002_020_002, 'OAuth2 客户端已禁用');
     }
 
+    public static function mailAccountNotExists(): Code
+    {
+        return new Code(1_002_023_000, '邮箱账号不存在');
+    }
+
+    public static function mailAccountRelateTemplateExists(): Code
+    {
+        return new Code(1_002_023_001, '无法删除，该邮箱账号还有邮件模板');
+    }
+
+    public static function mailTemplateNotExists(): Code
+    {
+        return new Code(1_002_024_000, '邮件模版不存在');
+    }
+
+    public static function mailTemplateCodeExists(): Code
+    {
+        return new Code(1_002_024_001, '邮件模版 code({}) 已存在');
+    }
+
+    public static function mailSendTemplateParamMiss(): Code
+    {
+        return new Code(1_002_025_000, '模板参数({})缺失');
+    }
+
+    public static function mailSendMailNotExists(): Code
+    {
+        return new Code(1_002_025_001, '邮箱不存在');
+    }
+
     public static function smsChannelNotExists(): Code
     {
         return new Code(1_002_011_000, '短信渠道不存在');

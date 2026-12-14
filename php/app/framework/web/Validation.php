@@ -166,10 +166,10 @@ final class Validation
 
     /**
      * Hutool StrUtil.isBlank：每个字符都是 CharUtil.isBlankChar（Character.isWhitespace、Character.isSpaceChar、U+FEFF、
-     * U+202A、U+0000、U+3164、U+2800、U+180E）；空串为 true。不是合法 UTF-8 时按非空白。
+     * U+202A、U+0000、U+3164、U+2800、U+200C、U+180E）；空串为 true。不是合法 UTF-8 时按非空白。
      */
     public static function isHutoolBlank(string $value): bool
     {
-        return preg_match('/[^\t\n\x{0B}\f\r\x{1C}-\x{1F}\p{Z}\x{FEFF}\x{202A}\x{0000}\x{3164}\x{2800}\x{180E}]/u', $value) === 0;
+        return preg_match('/[^\t\n\x{0B}\f\r\x{1C}-\x{1F}\p{Z}\x{FEFF}\x{202A}\x{0000}\x{3164}\x{2800}\x{200C}\x{180E}]/u', $value) === 0;
     }
 }

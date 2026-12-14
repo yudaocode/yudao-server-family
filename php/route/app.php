@@ -26,6 +26,9 @@ use app\system\dict\DictTypeController;
 use app\system\ip\AreaController;
 use app\system\logger\LoginLogController;
 use app\system\logger\OperateLogController;
+use app\system\mail\MailAccountController;
+use app\system\mail\MailLogController;
+use app\system\mail\MailTemplateController;
 use app\system\notice\NoticeController;
 use app\system\notify\NotifyMessageController;
 use app\system\notify\NotifyTemplateController;
@@ -201,6 +204,27 @@ $admin->get('/system/notify-template/page', [NotifyTemplateController::class, 'g
 $admin->get('/system/notify-template/list-all-simple', [NotifyTemplateController::class, 'getSimpleNotifyTemplateList'], Access::authenticated());
 $admin->get('/system/notify-template/simple-list', [NotifyTemplateController::class, 'getSimpleNotifyTemplateList'], Access::authenticated());
 $admin->post('/system/notify-template/send-notify', [NotifyTemplateController::class, 'sendNotify'], Access::permission('system:notify-template:send-notify'));
+
+// system/mail-account、system/mail-template、system/mail-log：邮件（三张表不带租户，请求仍按普通接口校验租户；精简列表另有 simple-list 别名）
+$admin->post('/system/mail-account/create', [MailAccountController::class, 'createMailAccount'], Access::permission('system:mail-account:create'));
+$admin->put('/system/mail-account/update', [MailAccountController::class, 'updateMailAccount'], Access::permission('system:mail-account:update'));
+$admin->delete('/system/mail-account/delete', [MailAccountController::class, 'deleteMailAccount'], Access::permission('system:mail-account:delete'));
+$admin->delete('/system/mail-account/delete-list', [MailAccountController::class, 'deleteMailAccountList'], Access::permission('system:mail-account:delete'));
+$admin->get('/system/mail-account/get', [MailAccountController::class, 'getMailAccount'], Access::permission('system:mail-account:query'));
+$admin->get('/system/mail-account/page', [MailAccountController::class, 'getMailAccountPage'], Access::permission('system:mail-account:query'));
+$admin->get('/system/mail-account/list-all-simple', [MailAccountController::class, 'getSimpleMailAccountList'], Access::authenticated());
+$admin->get('/system/mail-account/simple-list', [MailAccountController::class, 'getSimpleMailAccountList'], Access::authenticated());
+$admin->post('/system/mail-template/create', [MailTemplateController::class, 'createMailTemplate'], Access::permission('system:mail-template:create'));
+$admin->put('/system/mail-template/update', [MailTemplateController::class, 'updateMailTemplate'], Access::permission('system:mail-template:update'));
+$admin->delete('/system/mail-template/delete', [MailTemplateController::class, 'deleteMailTemplate'], Access::permission('system:mail-template:delete'));
+$admin->delete('/system/mail-template/delete-list', [MailTemplateController::class, 'deleteMailTemplateList'], Access::permission('system:mail-template:delete'));
+$admin->get('/system/mail-template/get', [MailTemplateController::class, 'getMailTemplate'], Access::permission('system:mail-template:query'));
+$admin->get('/system/mail-template/page', [MailTemplateController::class, 'getMailTemplatePage'], Access::permission('system:mail-template:query'));
+$admin->get('/system/mail-template/list-all-simple', [MailTemplateController::class, 'getSimpleMailTemplateList'], Access::authenticated());
+$admin->get('/system/mail-template/simple-list', [MailTemplateController::class, 'getSimpleMailTemplateList'], Access::authenticated());
+$admin->post('/system/mail-template/send-mail', [MailTemplateController::class, 'sendMail'], Access::permission('system:mail-template:send-mail'));
+$admin->get('/system/mail-log/page', [MailLogController::class, 'getMailLogPage'], Access::permission('system:mail-log:query'));
+$admin->get('/system/mail-log/get', [MailLogController::class, 'getMailLog'], Access::permission('system:mail-log:query'));
 
 // system/sms-channel、system/sms-template、system/sms-log：短信（四张表 @TenantIgnore，请求仍按普通接口校验租户；导出 Excel 未实现）
 $admin->post('/system/sms-channel/create', [SmsChannelController::class, 'createSmsChannel'], Access::permission('system:sms-channel:create'));

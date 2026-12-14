@@ -19,7 +19,8 @@ usage() {
      只绑定 127.0.0.1 的随机端口；
   5. 在宿主机起社交平台替身（e2e/go/social_fake.py，只绑 127.0.0.1 随机端口，只实现钉钉新版的换码与取用户）：
      FPM 经测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE=http://host.docker.internal:端口 把平台请求改发到它，
-     用例经 E2E_SOCIAL_FAKE_URL 读它的调用记录；不访问真实平台；
+     用例经 E2E_SOCIAL_FAKE_URL 读它的调用记录；不访问真实平台；邮件用例的 SMTP 接收端在用例进程里（只绑
+     127.0.0.1），账号地址由 e2e/php/mail_hosts.py 改成 E2E_MAIL_SMTP_HOST=host.docker.internal；
   6. 用 Python 标准库运行用例（e2e/php/run_tests.py）：默认是 e2e/go 的租户、登录、验证码三种模式、
      WebSocket 与 SSE（只读引用）与 e2e/php 的 PHP 专属用例；也可以在命令行列出模块名；
   7. 无论成功失败，删除本轮创建的容器与网络（按本轮唯一名称与标签查找），停止社交平台替身。
@@ -112,7 +113,8 @@ if [[ ${#MODULES[@]} -eq 0 ]]; then
     test_infra_apilog test_php_apilog test_php_review_fixes test_php_login_log test_infra_file test_php_file_config
     test_php_file test_auth_regressions test_system_notify test_system_oauth2 test_infra_datasource
     test_php_datasource test_infra_redis test_infra_codegen test_php_codegen test_system_sms test_auth_register_qrcode
-    test_system_explicit_id test_php_sms_lease test_php_json_root test_system_ip test_php_area test_system_social)
+    test_system_explicit_id test_php_sms_lease test_php_json_root test_system_ip test_php_area test_system_social
+    test_system_mail)
   if [[ $FILE_STORAGE -eq 1 ]]; then
     MODULES+=(test_infra_file_storage test_php_file_storage)
   fi
@@ -518,6 +520,7 @@ set +e
     E2E_LOCAL_FILE_HOST_DIR="$LOCAL_FILE_DIR" \
     E2E_LOCAL_FILE_SERVER_DIR="$LOCAL_FILE_SERVER_DIR" \
     E2E_SOCIAL_FAKE_URL="$SOCIAL_FAKE_URL" \
+    E2E_MAIL_SMTP_HOST=host.docker.internal \
     "${FILE_STORAGE_ENV[@]+"${FILE_STORAGE_ENV[@]}"}" \
     python3 -I -B "$E2E_DIR/run_tests.py" "${MODULES[@]}"
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
