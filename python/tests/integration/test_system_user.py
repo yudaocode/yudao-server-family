@@ -1,4 +1,4 @@
-"""System 用户管理与个人中心的真库集成：真实 MySQL 与 Redis，经 ASGI 进程内调用路由。
+"""System 用户管理与个人中心的真库集成：真实 MySQL 或 PostgreSQL 与 Redis，经 ASGI 进程内调用路由。
 
 覆盖：用户 CRUD 与业务错误码、用户岗位关联与 post_ids 的 HashSet 顺序、操作日志（创建/更新差异/重置密码/删除）、
 禁用与删除时吊销令牌（数据库与 Redis 缓存）、管理员不能禁用删除、账号额度、分页筛选（部门含子部门、角色）、
@@ -27,7 +27,7 @@ from .test_system_admin import (
     super_admin,
 )
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 
 def user_body(username: str, **extra: Any) -> dict[str, Any]:
@@ -139,8 +139,8 @@ async def test_user_crud_posts_and_operate_logs(env: Env) -> None:
         ("删除用户", "删除了用户【测试2】"),
     ]
     # deleteById 补 updater；用户岗位按条件删除
-    assert await env.sql("SELECT deleted, updater FROM system_users WHERE id = :id", id=user_id) == [
-        (b"\x01", str(admin.user_id))
+    assert await env.sql("SELECT deleted + 0, updater FROM system_users WHERE id = :id", id=user_id) == [
+        (1, str(admin.user_id))
     ]
     assert await user_posts(env, user_id) == []
     assert await admin.call("GET", "/system/user/get", id=user_id) == ok(None)
@@ -177,8 +177,8 @@ async def test_status_delete_revoke_tokens_and_admin_guard(env: Env) -> None:
         400, "请求参数不正确:修改状态必须是 [0, 1]"
     )
     assert await admin.call("PUT", "/system/user/update-status", {"id": user_id, "status": 1}) == ok(True)
-    assert await env.sql("SELECT deleted FROM system_oauth2_access_token WHERE access_token = :t", t=token) == [
-        (b"\x01",)
+    assert await env.sql("SELECT deleted + 0 FROM system_oauth2_access_token WHERE access_token = :t", t=token) == [
+        (1,)
     ]
     assert not await redis.exists("oauth2_access_token:" + token)
     assert (await member.call("GET", "/system/user/profile/get"))["code"] == 401
@@ -204,15 +204,15 @@ async def test_status_delete_revoke_tokens_and_admin_guard(env: Env) -> None:
     token = body["data"]["accessToken"]
     other = await admin.created("/system/user/create", user_body("o" + tag))
     assert await admin.call("DELETE", "/system/user/delete-list", ids=f"{other},,{user_id}") == SYSTEM_ERROR
-    assert await env.sql("SELECT deleted FROM system_users WHERE id = :id", id=other) == [(b"\x00",)]
+    assert await env.sql("SELECT deleted + 0 FROM system_users WHERE id = :id", id=other) == [(0,)]
     assert await admin.call("DELETE", "/system/user/delete-list", ids=f"{user_id},{other},{user_id}") == ok(True)
     assert await env.sql(
         "SELECT COUNT(*) FROM system_users WHERE id IN (:a, :b) AND deleted = 1", a=user_id, b=other
     ) == [(2,)]
     assert not await redis.exists("oauth2_access_token:" + token)
     assert await env.sql(
-        "SELECT deleted FROM system_oauth2_refresh_token WHERE refresh_token = :t", t=body["data"]["refreshToken"]
-    ) == [(b"\x01",)]
+        "SELECT deleted + 0 FROM system_oauth2_refresh_token WHERE refresh_token = :t", t=body["data"]["refreshToken"]
+    ) == [(1,)]
 
 
 async def test_account_count_page_filters_and_data_scope(env: Env) -> None:

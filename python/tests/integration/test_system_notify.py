@@ -1,4 +1,4 @@
-"""System 通知公告与站内信的真库集成：真实 MySQL 与 Redis，经 ASGI 进程内调用路由。
+"""System 通知公告与站内信的真库集成：真实 MySQL 或 PostgreSQL 与 Redis，经 ASGI 进程内调用路由。
 
 覆盖：公告 CRUD、status 列默认值与 content NOT NULL、按编号删除补 updater/update_time、两租户隔离；站内信模板忽略租户、
 参数名解析与写库、编码查重遇到多行按系统异常；发送时 templateParams 的写库 JSON 与响应原文（Long 超出安全范围写字符串、
@@ -8,6 +8,7 @@ Double 按 Java 文本、BigInteger 写数字）、站内信按租户写入与�
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -16,10 +17,10 @@ from .conftest import Env
 from .test_auth_flow import bearer
 from .test_system_admin import FORBIDDEN, SYSTEM_ERROR, Admin, error, granted_user, ok, suffix, super_admin
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 NOTICE_NOT_FOUND = error(1_002_008_001, "当前通知公告不存在")
-OLD = "2000-01-01 00:00:00"
+OLD = datetime(2000, 1, 1)
 
 
 def template_body(code: str, content: str, **overrides: Any) -> dict[str, Any]:
@@ -103,7 +104,7 @@ async def test_send_wire_format_and_message_tenant(env: Env) -> None:
     assert sent["code"] == 0, sent
     stored = '{"a":"9007199254740991","b":1.5,"c":9223372036854775808,"d":{"x":[100.0,null]}}'
     assert await env.sql(
-        "SELECT user_id, user_type, template_type, template_content, template_params, read_status + 0, tenant_id "
+        "SELECT user_id, user_type, template_type, template_content, template_params, read_status = TRUE, tenant_id "
         "FROM system_notify_message WHERE id = :id",
         id=sent["data"],
     ) == [(42, 2, 7, "9007199254740991|1.5|9223372036854775808|{x=[100.0, null]}", stored, 0, admin.tenant_id)]
@@ -146,7 +147,7 @@ async def test_my_messages_unread_and_read(env: Env) -> None:
     assert await user.call("PUT", "/system/notify-message/update-read", ids=ids_param) == ok(True)
     assert await user.call("PUT", "/system/notify-message/update-read", ids="") == SYSTEM_ERROR
     rows = await env.sql(
-        "SELECT id, read_status + 0, read_time IS NOT NULL, updater FROM system_notify_message "
+        "SELECT id, read_status = TRUE, read_time IS NOT NULL, updater FROM system_notify_message "
         "WHERE id IN (:a, :b, :c) ORDER BY id",
         a=ids[0],
         b=member,

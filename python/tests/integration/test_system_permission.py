@@ -1,4 +1,4 @@
-"""System 角色、菜单与授权的真库集成：真实 MySQL 与 Redis，经 ASGI 进程内调用路由。
+"""System 角色、菜单与授权的真库集成：真实 MySQL 或 PostgreSQL 与 Redis，经 ASGI 进程内调用路由。
 
 覆盖：角色与菜单的 CRUD 与业务错误码、角色操作日志（提交后写入、差异文案）与操作日志查询、租户套餐对菜单列表和
 角色菜单分配的过滤、用户角色分配、JSON 集合的 null 成员、权限码与参数校验的先后、两租户隔离、逻辑删除补 updater。
@@ -13,7 +13,7 @@ import pytest
 from .conftest import Env
 from .test_system_admin import FORBIDDEN, SYSTEM_ERROR, error, granted_user, ok, suffix, super_admin
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 
 def role_body(name: str, code: str, **extra: Any) -> dict[str, Any]:
@@ -138,8 +138,8 @@ async def test_role_crud_operate_logs_and_data_scope(env: Env) -> None:
         t=admin.tenant_id,
     )
     assert await admin.call("DELETE", "/system/role/delete", id=role_id) == ok(True)
-    assert await env.sql("SELECT deleted, updater FROM system_role WHERE id = :id", id=role_id) == [
-        (b"\x01", str(admin.user_id))
+    assert await env.sql("SELECT deleted + 0, updater FROM system_role WHERE id = :id", id=role_id) == [
+        (1, str(admin.user_id))
     ]
     assert await live_ids(env, "system_user_role", "user_id", "role_id", role_id) == []
     assert await live_ids(env, "system_role_menu", "menu_id", "role_id", role_id) == []
@@ -280,8 +280,8 @@ async def test_menu_crud_and_validation(env: Env) -> None:
     assert await admin.call("DELETE", "/system/menu/delete-list", ids=f"{first_blank},{second_blank}") == ok(True)
     assert await admin.call("DELETE", "/system/menu/delete-list", ids="") == ok(True)
     assert await admin.call("DELETE", "/system/menu/delete", id=button) == ok(True)
-    assert await env.sql("SELECT deleted, updater FROM system_menu WHERE id = :id", id=button) == [
-        (b"\x01", str(admin.user_id))
+    assert await env.sql("SELECT deleted + 0, updater FROM system_menu WHERE id = :id", id=button) == [
+        (1, str(admin.user_id))
     ]
 
 

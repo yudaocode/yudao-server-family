@@ -12,7 +12,7 @@ from .conftest import Env
 from .test_auth_flow import login
 from .test_system_admin import FORBIDDEN, error, granted_user, ok, super_admin
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 
 def ids(page: dict[str, Any]) -> list[int]:

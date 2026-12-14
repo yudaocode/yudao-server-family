@@ -1,9 +1,9 @@
-"""Infra API 访问日志与错误日志的真库集成：真实 MySQL 与 Redis，经 ASGI 进程内调用路由，写入经 ApiLogDispatcher
-异步落库（用例里先 drain 再查表）。
+"""Infra API 访问日志与错误日志的真库集成：真实 MySQL 或 PostgreSQL 与 Redis，经 ASGI 进程内调用路由，写入经
+ApiLogDispatcher 异步落库（用例里先 drain 再查表）。
 
 覆盖：访问日志的列（处理器元数据、结果码、请求参数脱敏、租户、creator 不写）、系统异常写错误日志（异常列、操作人、
-处理状态），超出列宽的 user_ip 按 MySQL strict 规则丢失或截掉空白，request_params 截到 8000；管理端查询与处理状态
-（1_001_002_000、1_001_002_001、状态值不校验），两租户隔离，权限码与参数先于权限。
+处理状态），超出列宽的 user_ip 按 MySQL strict（PostgreSQL 同）规则丢失或截掉空白，request_params 截到 8000；
+管理端查询与处理状态（1_001_002_000、1_001_002_001、状态值不校验），两租户隔离，权限码与参数先于权限。
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from .conftest import Env
 from .test_auth_flow import INFO, bearer
 from .test_system_admin import FORBIDDEN, SYSTEM_ERROR, Admin, error, granted_user, ok, super_admin
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 NOT_FOUND = error(1_001_002_000, "API 错误日志不存在")
 PROCESSED = error(1_001_002_001, "API 错误日志已处理")
@@ -162,7 +162,8 @@ async def test_overlong_columns_follow_mysql_strict(env: Env) -> None:
         out = await request(env, admin, "GET", INFO, agent, headers={"X-Forwarded-For": ip})
         assert out["code"] == 0
     assert [row["user_ip"] for row in await rows(env, "infra_api_access_log", kept)] == ["1" * 50]
-    # 超出 varchar(50) 的部分只有空白：MySQL 截掉并告警、照常写入；有其它字符：写库失败、这条丢失（与 Java 一致）
+    # 超出 varchar(50) 的部分只有空白：MySQL strict 截掉并告警、PostgreSQL 按 SQL 标准截掉，照常写入；有其它字符：
+    # 两种库都写库失败、这条丢失（与 Java 一致）
     assert [row["user_ip"] for row in await rows(env, "infra_api_access_log", spaced)] == ["1" * 50]
     assert await rows(env, "infra_api_access_log", dropped) == []
     out = await request(

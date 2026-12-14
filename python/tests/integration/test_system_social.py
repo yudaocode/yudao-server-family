@@ -1,4 +1,4 @@
-"""社交登录的真库集成：本轮专用 MySQL 与 Redis，平台请求由 httpx.MockTransport 应答（钉钉接口形状）。
+"""社交登录的真库集成：本轮专用 MySQL 或 PostgreSQL 与 Redis，平台请求由 httpx.MockTransport 应答（钉钉接口形状）。
 
 覆盖：
 - RedisStateStore：24 小时 TTL、上下文不符不通过也不消耗、一次性、并发消费只通过一次；
@@ -26,7 +26,7 @@ from app.system.social.service import CONTINUATION_KEY_PREFIX, BindPurpose, Soci
 from .conftest import Env
 from .test_system_admin import SYSTEM_ERROR, suffix, super_admin
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 ADMIN = 2
 DINGTALK = 20

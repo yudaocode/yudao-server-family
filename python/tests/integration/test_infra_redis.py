@@ -18,7 +18,7 @@ from .conftest import Env
 from .test_auth_flow import UNAUTHORIZED
 from .test_system_admin import FORBIDDEN, granted_user, super_admin
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 PATH = "/infra/redis/get-monitor-info"
 

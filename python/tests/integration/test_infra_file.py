@@ -1,5 +1,5 @@
-"""Infra 文件模块的真库集成：真实 MySQL 与 Redis，经 ASGI 进程内调用路由。不切换主配置（用例按配置编号的测试上传与
-前端直传登记准备文件），HTTP 全流程（上传、主配置切换、并发持锁）由 e2e/python/test_infra_file.py 覆盖。
+"""Infra 文件模块的真库集成：真实 MySQL 或 PostgreSQL 与 Redis，经 ASGI 进程内调用路由。不切换主配置（用例按配置
+编号的测试上传与前端直传登记准备文件），HTTP 全流程（上传、主配置切换、并发持锁）由 e2e/python/test_infra_file.py 覆盖。
 
 覆盖：DB 与 LOCAL 测试上传后免登录、免租户下载（GET 与 HEAD 的响应头一致、流式输出不写 Content-Length），
 逻辑删除按 MyBatis-Plus 3.5.18（文件记录、文件配置按编号删除写 updater 与 update_time，DB 内容行按条件删除只改
@@ -10,20 +10,23 @@ deleted、updater 不变），批量删除同时清掉 DB 与 LOCAL 两种存储
 from __future__ import annotations
 
 import secrets
+from datetime import datetime
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from app.framework.db import POSTGRESQL
+
 from .conftest import Env
 from .test_system_admin import Admin, ok, super_admin
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 IMAGE = resources.files("app.infra.file").joinpath("assets/erweima.jpg").read_bytes()
 NAMES = ("Content-Type", "Content-Disposition", "X-Content-Type-Options")
-OLD = "2000-01-01 00:00:00"
+OLD = datetime(2000, 1, 1)
 
 
 async def create_config(admin: Admin, storage: int, config: dict[str, Any]) -> int:
@@ -113,12 +116,13 @@ async def test_delete_marks_rows_and_removes_content(env: Env, tmp_path: Path) -
 
     assert await admin.call("DELETE", "/infra/file/delete-list", ids=f"{db_file},{local_file}") == ok(True)
     # 文件记录按编号删除（deleteById、deleteByIds）同时写 updater 与 update_time；DB 内容行按条件删除
-    # （delete(Wrapper)）只改 deleted（MyBatis-Plus 3.5.18 逻辑删除），updater 不变；update_time 由列定义的
-    # ON UPDATE CURRENT_TIMESTAMP 刷新
+    # （delete(Wrapper)）只改 deleted（MyBatis-Plus 3.5.18 逻辑删除），updater 不变；update_time 在 MySQL 由列定义的
+    # ON UPDATE CURRENT_TIMESTAMP 刷新，PostgreSQL 根 SQL 没有对应触发器、保持原值（Java 在两种库上相同）
     for file_id in (db_file, local_file):
         assert await deleted_rows(env, "infra_file", "id = :id", id=file_id) == [(1, str(admin.user_id), 1)]
+    refreshed = 0 if env.db.kind == POSTGRESQL else 1
     assert await deleted_rows(env, "infra_file_content", "config_id = :c AND path = :p", c=db, p=db_stored) == [
-        (1, "it-old", 1)
+        (1, "it-old", refreshed)
     ]
     assert not (tmp_path / local_stored).exists()
     for path in (db_path, local_path):

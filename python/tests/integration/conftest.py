@@ -1,6 +1,7 @@
 """真库集成测试的夹具：只读取显式提供的专用库连接（YUDAO_TEST_DATABASE_URL、YUDAO_TEST_REDIS_URL），缺少时报错退出，
 不回退到其它库。库须是用仓库根 sql/mysql/ruoyi-vue-pro.sql（或 sql/postgresql/ruoyi-vue-pro.sql）新建的专用库
-（e2e/python/run.sh --suite integration [--db postgresql] 会建；PostgreSQL 只跑标了 postgresql 的用例）。
+（e2e/python/run.sh --suite integration [--db postgresql] 会建；PostgreSQL 只跑标了 postgresql 的用例，目前每个文件
+都标了，个别方言专属用例在用例里按库跳过）。
 测试数据在用例里现场创建，名字带随机后缀，互不影响。夹具的 SQL 两种库都能执行，参数按列的类型传（时间列传
 datetime）。"""
 

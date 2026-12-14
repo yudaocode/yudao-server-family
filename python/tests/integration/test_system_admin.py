@@ -1,4 +1,5 @@
-"""System 管理目录（部门、岗位、字典）与 Infra 参数配置的真库集成：真实 MySQL 与 Redis，经 ASGI 进程内调用路由。
+"""System 管理目录（部门、岗位、字典）与 Infra 参数配置的真库集成：真实 MySQL 或 PostgreSQL 与 Redis，经 ASGI 进程内
+调用路由。
 
 覆盖：CRUD 与业务错误码、权限码（无权 403、参数错误先于权限）、部门数据范围（本部门、本部门及以下、仅本人、自定义）、
 两租户隔离（部门、岗位带租户；字典、参数配置全局共享）、逻辑删除补 updater/update_time、HTTP 参数位置（查询串、
@@ -12,10 +13,12 @@ from typing import Any
 
 import pytest
 
+from app.framework.db import POSTGRESQL
+
 from .conftest import Env
 from .test_auth_flow import bearer, login
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 FORBIDDEN = {"code": 403, "data": None, "msg": "没有该操作权限"}
 SYSTEM_ERROR = {"code": 500, "data": None, "msg": "系统异常"}
@@ -158,14 +161,14 @@ async def test_dept_crud_tree_rules_and_delete_fill(env: Env) -> None:
 
     assert await admin.call("DELETE", "/system/dept/delete", id=child) == error(1002004003, "存在子部门，无法删除")
     assert await admin.call("DELETE", "/system/dept/delete", id=grandchild) == ok(True)
-    rows = await env.sql("SELECT deleted, updater FROM system_dept WHERE id = :id", id=grandchild)
-    assert rows == [(b"\x01", str(admin.user_id))]
+    rows = await env.sql("SELECT deleted + 0, updater FROM system_dept WHERE id = :id", id=grandchild)
+    assert rows == [(1, str(admin.user_id))]
     assert await admin.call("DELETE", "/system/dept/delete-list", ids=f"{child},{root}") == error(
         1002004003, "存在子部门，无法删除"
     )
     # 表单体里的 ids：Spring Boot 默认启用的 FormContentFilter 把 DELETE 的表单体读成参数（Tomcat 本身只解析 POST）
     assert await admin.call("DELETE", "/system/dept/delete-list", form={"ids": str(child)}) == ok(True)
-    assert await env.sql("SELECT deleted FROM system_dept WHERE id = :id", id=child) == [(b"\x01",)]
+    assert await env.sql("SELECT deleted + 0 FROM system_dept WHERE id = :id", id=child) == [(1,)]
     assert await admin.call("DELETE", "/system/dept/delete-list", **{"ids[]": [root]}) == ok(True)
     assert await admin.call("DELETE", "/system/dept/delete-list", ids="") == ok(True)
 
@@ -342,8 +345,10 @@ async def test_dict_type_and_data(env: Env) -> None:
     assert await admin.call("DELETE", "/system/dict-data/delete-list", ids=f"{d1},{d2}") == ok(True)
     assert await admin.call("DELETE", "/system/dict-type/delete-list", ids="") == SYSTEM_ERROR
     assert await admin.call("DELETE", "/system/dict-type/delete-list", ids=f"{type_id},") == ok(True)
-    rows = await env.sql("SELECT deleted, deleted_time > '2000-01-01' FROM system_dict_type WHERE id = :id", id=type_id)
-    assert rows == [(b"\x01", 1)]
+    rows = await env.sql(
+        "SELECT deleted + 0, deleted_time > '2000-01-01' FROM system_dict_type WHERE id = :id", id=type_id
+    )
+    assert rows == [(1, 1)]
 
 
 async def test_infra_config(env: Env) -> None:
@@ -370,8 +375,20 @@ async def test_infra_config(env: Env) -> None:
     )
     explicit = int((await env.sql("SELECT COALESCE(MAX(id), 0) FROM infra_config"))[0][0]) + 1000
     explicit += secrets.randbelow(1000)
-    assert await admin.call("POST", "/infra/config/create", body(key + ".e", id=explicit)) == ok(explicit)
-    assert await admin.call("POST", "/infra/config/create", body(key + ".f", id=explicit)) == SYSTEM_ERROR
+    if env.db.kind == POSTGRESQL:
+        # PostgreSQL 上 Java 为 IdType.INPUT + @KeySequence：插入前无条件取 infra_config_seq，请求里的 id 不生效
+        # （framework.db.insert_returning_id），同一个 id 再建也成功
+        created = (await admin.call("POST", "/infra/config/create", body(key + ".e", id=explicit)))["data"]
+        assert created != explicit
+        assert await env.sql("SELECT last_value FROM infra_config_seq") == [(created,)]
+        explicit = created
+        again = (await admin.call("POST", "/infra/config/create", body(key + ".f", id=explicit)))["data"]
+        assert again > explicit
+        assert await admin.call("DELETE", "/infra/config/delete", id=again) == ok(True)
+    else:
+        # MySQL 为 IdType.AUTO：正数的 id 照写，重复时主键冲突按系统异常
+        assert await admin.call("POST", "/infra/config/create", body(key + ".e", id=explicit)) == ok(explicit)
+        assert await admin.call("POST", "/infra/config/create", body(key + ".f", id=explicit)) == SYSTEM_ERROR
     zero = (await admin.call("POST", "/infra/config/create", body(key + ".z", id=0)))["data"]
     assert zero > explicit
     assert await admin.call("DELETE", "/infra/config/delete", id=zero) == ok(True)

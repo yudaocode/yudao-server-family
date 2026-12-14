@@ -1,4 +1,4 @@
-"""System 租户、租户套餐管理的真库集成：真实 MySQL 与 Redis，经 ASGI 进程内调用路由。
+"""System 租户、租户套餐管理的真库集成：真实 MySQL 或 PostgreSQL 与 Redis，经 ASGI 进程内调用路由。
 
 覆盖：套餐 CRUD 与校验（名称唯一、状态、menuIds 必填与 null 成员）、创建租户在一个事务里建租户管理员角色与账号（失败
 整体回滚、不写日志）、新租户管理员登录后的权限、租户名与域名唯一、过期时间按毫秒时间戳、租户换套餐与套餐改菜单
@@ -18,7 +18,7 @@ from .conftest import Env
 from .test_auth_flow import INFO, bearer, login
 from .test_system_admin import FORBIDDEN, SYSTEM_ERROR, Admin, error, granted_user, ok, suffix, super_admin
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 # 2099-01-01 00:00:00（Asia/Shanghai）的毫秒时间戳
 EXPIRE_MILLIS = 4070880000000
@@ -28,7 +28,7 @@ async def create_menu(env: Env, permission: str) -> int:
     return await env.insert(
         "INSERT INTO system_menu (name, permission, type, sort, parent_id, path, icon, component, component_name, "
         "status, visible, keep_alive, always_show) VALUES (:name, :permission, 3, 0, 0, '', '#', NULL, NULL, 0, "
-        "b'1', b'1', b'1')",
+        "TRUE, TRUE, TRUE)",
         name="it 菜单 " + permission,
         permission=permission,
     )
@@ -100,9 +100,7 @@ async def test_package_crud_and_validation(env: Env) -> None:
     ) == error(1_002_016_000, "租户套餐不存在")
     # 删除补 updater、update_time
     assert await admin.call("DELETE", "/system/tenant-package/delete", id=package_id) == ok(True)
-    rows = await env.sql(
-        "SELECT CAST(deleted AS SIGNED), updater FROM system_tenant_package WHERE id = :id", id=package_id
-    )
+    rows = await env.sql("SELECT deleted + 0, updater FROM system_tenant_package WHERE id = :id", id=package_id)
     assert [(int(row[0]), row[1]) for row in rows] == [(1, str(admin.user_id))]
     assert await admin.call("DELETE", "/system/tenant-package/delete", id=package_id) == error(
         1_002_016_000, "租户套餐不存在"
@@ -237,7 +235,7 @@ async def test_package_switch_and_menu_propagation(env: Env) -> None:
     page = await admin.call("GET", "/system/tenant/page", pageNo=1, pageSize=10, name=name)
     assert [item["id"] for item in page["data"]["list"]] == [tenant_id]
     assert await admin.call("DELETE", "/system/tenant/delete", id=tenant_id) == ok(True)
-    rows = await env.sql("SELECT CAST(deleted AS SIGNED), updater FROM system_tenant WHERE id = :id", id=tenant_id)
+    rows = await env.sql("SELECT deleted + 0, updater FROM system_tenant WHERE id = :id", id=tenant_id)
     assert [(int(row[0]), row[1]) for row in rows] == [(1, str(admin.user_id))]
     assert await admin.call("GET", "/system/tenant/get", id=tenant_id) == ok(None)
 

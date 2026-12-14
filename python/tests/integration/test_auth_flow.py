@@ -1,4 +1,4 @@
-"""登录纵切的真库集成：真实 MySQL 与 Redis，经 ASGI 进程内调用路由。
+"""登录纵切的真库集成：真实 MySQL 或 PostgreSQL 与 Redis，经 ASGI 进程内调用路由。
 
 覆盖：滑块验证码 → 登录 → 权限信息 → 刷新 → 登出；两租户互不可见；刷新令牌过期与用户停用；票据并发只用一次；
 提交后 Redis 写入失败不影响结果；签发事务被取消、客户端重复、签发前用户被停用时整体回滚（不留成功日志）；
@@ -16,12 +16,13 @@ import pytest
 
 from app.framework.captcha import engine as captcha_engine
 from app.framework.captcha.codec import encrypt
+from app.framework.db import POSTGRESQL
 from app.system.oauth2 import token_repository
 from app.system.user import repository as user_repository
 
 from .conftest import Env
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 LOGIN = "/admin-api/system/auth/login"
 INFO = "/admin-api/system/auth/get-permission-info"
@@ -163,9 +164,7 @@ async def test_refresh_expired_and_disabled_user(env: Env) -> None:
     assert (
         await env.client.post(f"{REFRESH}?refreshToken={refresh}", headers={"tenant-id": str(tenant_id)})
     ).json() == {"code": 401, "data": None, "msg": "刷新令牌已过期"}
-    rows = await env.sql(
-        "SELECT CAST(deleted AS SIGNED) FROM system_oauth2_access_token WHERE refresh_token = :r", r=refresh
-    )
+    rows = await env.sql("SELECT deleted + 0 FROM system_oauth2_access_token WHERE refresh_token = :r", r=refresh)
     assert rows == [(1,)]
     assert await env.resources.redis.get("oauth2_access_token:" + access) is None
 
@@ -249,18 +248,24 @@ async def test_duplicate_oauth_client_is_system_error_without_success_log(env: E
     签发失败时不留成功日志、不改最后登录时间。"""
     tenant_id = await env.create_tenant()
     user_id, username, password = await env.create_admin(tenant_id)
+    schema = "current_schema()" if env.db.kind == POSTGRESQL else "DATABASE()"
     columns = [
         row[0]
         for row in await env.sql(
-            "SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() "
+            f"SELECT column_name FROM information_schema.columns WHERE table_schema = {schema} "
             "AND table_name = 'system_oauth2_client' AND column_name <> 'id' ORDER BY ordinal_position"
         )
     ]
-    listed = ", ".join(f"`{name}`" for name in columns)
-    duplicate = await env.insert(
-        f"INSERT INTO system_oauth2_client ({listed}) SELECT {listed} FROM system_oauth2_client "
-        "WHERE client_id = 'default' AND deleted = 0 ORDER BY id LIMIT 1"
-    )
+    listed = ", ".join(columns)
+    source = "FROM system_oauth2_client WHERE client_id = 'default' AND deleted = 0 ORDER BY id LIMIT 1"
+    if env.db.kind == POSTGRESQL:
+        # 表的主键没有默认值：编号取 system_oauth2_client_seq（同 insert_returning_id）
+        [(duplicate,)] = await env.sql(
+            f"INSERT INTO system_oauth2_client (id, {listed}) "
+            f"SELECT nextval('system_oauth2_client_seq'), {listed} {source} RETURNING id"
+        )
+    else:
+        duplicate = await env.insert(f"INSERT INTO system_oauth2_client ({listed}) SELECT {listed} {source}")
     try:
         assert await login(env, tenant_id, username, password) == {"code": 500, "data": None, "msg": "系统异常"}
     finally:

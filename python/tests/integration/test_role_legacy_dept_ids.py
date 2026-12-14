@@ -8,7 +8,7 @@ import pytest
 from .conftest import Env
 from .test_system_admin import Admin, dept_body, granted_user, super_admin
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 PERMS = ("system:dept:query",)
 

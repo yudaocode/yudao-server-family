@@ -17,7 +17,7 @@ import pytest
 from .conftest import Env
 from .test_system_admin import SYSTEM_ERROR, Admin, suffix, super_admin
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 
 async def count(env: Env, statement: str, **params: Any) -> int:
@@ -127,7 +127,7 @@ async def test_global_table_duplicates(env: Env) -> None:
 
     config_sql = (
         "INSERT INTO infra_config (category, type, name, config_key, value, visible) "
-        "VALUES ('it', 2, 'it', :k, :v, b'1')"
+        "VALUES ('it', 2, 'it', :k, :v, TRUE)"
     )
     config_id = await env.insert(config_sql, k="it.dup." + tag, v="one")
     await env.insert(config_sql, k="it.dup." + tag, v="two")
