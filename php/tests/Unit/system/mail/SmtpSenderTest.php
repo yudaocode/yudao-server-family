@@ -6,7 +6,10 @@ namespace tests\Unit\system\mail;
 
 use app\system\mail\smtp\MailHeaders;
 use app\system\mail\smtp\SmtpAccount;
+use app\system\mail\smtp\SmtpConnection;
 use app\system\mail\smtp\SmtpEnvelope;
+use app\system\mail\smtp\SmtpFailure;
+use app\system\mail\smtp\SmtpMonotonicClock;
 use app\system\mail\smtp\SmtpOptions;
 use app\system\mail\smtp\SmtpSender;
 use app\system\mail\smtp\SmtpSendException;
@@ -305,6 +308,55 @@ final class SmtpSenderTest extends TestCase
         // STARTTLS 时不信任的证书
         [$port] = $this->server(['ehlo' => ['STARTTLS', 'AUTH PLAIN']]);
         self::assertSame('SMTP STARTTLS 失败：服务器证书校验失败', self::failure(static fn() => SmtpSender::send(new SmtpOptions(), self::account($port, 3000, startTls: true), self::envelope())));
+    }
+
+    public function testLowerCaseStartTlsFollowsConfiguredTlsPath(): void
+    {
+        // RFC 5321 第 2.4 节：EHLO 关键字不分大小写；Angus Mail 2.0.5 SMTPTransport 以 toUpperCase(Locale.ENGLISH) 作键
+        $trusted = new SmtpOptions(caFile: self::$caFile);
+        [$port, $logFile] = $this->server(['ehlo' => ['starttls', 'auth PLAIN']]);
+        SmtpSender::send($trusted, self::account($port, 3000, startTls: true), self::envelope());
+        $log = self::log($logFile);
+        self::assertTrue($log['tls'], '小写 starttls 仍升级为 TLS');
+        $commands = array_map(static fn(string $c): string => explode(' ', $c, 2)[0], $log['commands']);
+        self::assertSame(['EHLO', 'STARTTLS', 'EHLO', 'AUTH', 'MAIL', 'RCPT', 'RCPT', 'RCPT', 'RCPT', 'DATA', 'QUIT'], $commands);
+        self::assertSame('u', $log['user']);
+        self::assertNotSame('', $log['data']);
+        // 账号没开 starttlsEnable：小写声明同样不升级，认证照常
+        [$port, $logFile] = $this->server(['ehlo' => ['starttls', 'auth PLAIN']]);
+        SmtpSender::send($trusted, self::account($port, 3000), self::envelope());
+        $log = self::log($logFile);
+        self::assertFalse($log['tls']);
+        self::assertNotContains('STARTTLS', $log['commands']);
+        self::assertSame('u', $log['user']);
+    }
+
+    public function testStartTlsHandshakeStopsAtDeadline(): void
+    {
+        // 服务端只完成 TCP 连接、不回 TLS 握手：握手按步骤截止与整封截止中较早的一个结束，不按连接时的超时（5 秒）
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($server);
+        $name = (string) stream_socket_get_name($server, false);
+        $port = (int) substr($name, (int) strrpos($name, ':') + 1);
+        $clock = new SmtpMonotonicClock();
+        foreach (['整封截止' => [5.0, 0.4], '步骤截止' => [0.4, 600.0]] as $label => [$step, $total]) {
+            $client = stream_socket_client('tcp://127.0.0.1:' . $port, $errno, $error, 5);
+            self::assertIsResource($client);
+            $connection = SmtpConnection::wrap($client, $clock, $step, $clock->now() + $total);
+            $start = $clock->now();
+            try {
+                $connection->startTls();
+                self::fail('握手应超时');
+            } catch (SmtpFailure $e) {
+                self::assertTrue($e->timeout, $label);
+            } finally {
+                $connection->close();
+            }
+            $elapsed = $clock->now() - $start;
+            self::assertGreaterThanOrEqual(0.39, $elapsed, $label);
+            self::assertLessThan(1.4, $elapsed, $label);
+        }
+        fclose($server);
     }
 
     public function testFailures(): void

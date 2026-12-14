@@ -95,7 +95,7 @@ function handle($conn, array $config, array &$log, Closure $save): void
                 }
                 $log['tls'] = true;
                 $save();
-                $ehlo = array_values(array_filter($ehlo, static fn(string $item): bool => $item !== 'STARTTLS'));
+                $ehlo = array_values(array_filter($ehlo, static fn(string $item): bool => strcasecmp($item, 'STARTTLS') !== 0));
                 break;
             case 'AUTH':
                 $fields = preg_split('/\s+/', $line, -1, PREG_SPLIT_NO_EMPTY) ?: [];

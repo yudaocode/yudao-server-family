@@ -212,6 +212,15 @@ final class SmtpDeadlineTest extends TestCase
         $server = new ScriptedSmtpServer(greet: false);
         $server->queue('220 ' . str_repeat('a', (1 << 20) - 10) . 'bbbbbbbbbbbbbbbbbbbb' . "\r\n");
         self::assertSame('SMTP 连接失败：服务器应答无法解析', self::failure(static fn() => self::deliver($server, 10_000)));
+        // 每行都不到单行上限、累计超过 1 MiB（三行各 400 KiB）：同样拒绝；累计恰好 1 MiB 照常
+        $server = new ScriptedSmtpServer(greet: false);
+        $server->queue(str_repeat('220-' . str_repeat('a', 400 * 1024) . "\r\n", 2) . '220 ' . str_repeat('a', 400 * 1024) . "\r\n");
+        self::assertSame('SMTP 连接失败：服务器应答无法解析', self::failure(static fn() => self::deliver($server, 10_000)));
+        $server = new ScriptedSmtpServer(greet: false);
+        $line = '220-' . str_repeat('a', 512 * 1024 - 7) . "\r\n";
+        $server->queue($line . '220 ' . str_repeat('a', 512 * 1024 - 7) . "\r\n");
+        self::deliver($server, 10_000);
+        self::assertSame('EHLO test', $server->commands[0]);
         // 恰好 1000 行照常
         $server = new ScriptedSmtpServer(greet: false);
         $server->queue(str_repeat("220-fake\r\n", 999) . "220 fake\r\n");

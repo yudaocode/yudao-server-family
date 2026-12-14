@@ -8,8 +8,9 @@ namespace app\system\mail\smtp;
  * 一条 SMTP 连接（PHP 流）：按行读写、应答解析照 Go `net/textproto` 的 ReadResponse（多行应答、期望码按位数前缀匹配）。
  *
  * 时限照 Go `mail/smtp.go`：整封截止（deadline）与当前步骤截止（beginStep 起算）都是同一单调时钟上的绝对时刻，每一次
- * fread、fwrite、TLS 握手之前都按两者中较早的一个重新计算剩余时间并设给流；剩余不足时不再发起 I/O、直接按超时结束。
- * 多行应答、分块读取与部分写入的循环因此不会超过截止。错误一律转成 SmtpFailure（归一化原因，不含服务端原文）。
+ * fread、fwrite 之前都按两者中较早的一个重新计算剩余时间并设给流；剩余不足时不再发起 I/O、直接按超时结束。TLS 握手
+ * 在非阻塞模式下逐轮推进、每轮按同一截止等待（阻塞握手只认建连时的超时，见 startTls）。多行应答、分块读取、部分写入
+ * 与握手的循环因此不会超过截止。错误一律转成 SmtpFailure（归一化原因，不含服务端原文）。
  */
 final class SmtpConnection
 {
@@ -143,16 +144,41 @@ final class SmtpConnection
 
             return true;
         });
+        // 阻塞流上的握手不看 stream_set_timeout：ext/openssl 对客户端只按建连时传给 stream_socket_client 的超时等待
+        // （实测截止剩 0.4 秒时等满建连的 5 秒）。改成非阻塞逐轮推进，每轮最多等到本次截止，到时按超时结束
+        stream_set_blocking($this->stream, false);
         try {
-            $ok = stream_socket_enable_crypto($this->stream, true, STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT | STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT);
+            while (true) {
+                $ok = stream_socket_enable_crypto($this->stream, true, STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT | STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT);
+                if ($ok !== 0) {
+                    break;
+                }
+                $left = $end - $this->clock->now();
+                if ($left < self::MIN_WAIT) {
+                    break;
+                }
+                // 只等可读：握手的写入几乎总能立刻进入发送缓冲；万一要等可写，最多 0.1 秒后再推进一轮
+                $wait = min($left, 0.1);
+                $read = [$this->stream];
+                $write = null;
+                $except = null;
+                $seconds = (int) floor($wait);
+                if (@stream_select($read, $write, $except, $seconds, (int) (($wait - $seconds) * 1_000_000)) === false) {
+                    $ok = false;
+                    break;
+                }
+            }
         } finally {
             restore_error_handler();
+            if (is_resource($this->stream)) {
+                stream_set_blocking($this->stream, true);
+            }
         }
         if ($ok === true) {
             return;
         }
         $text = implode("\n", $messages);
-        if ($this->timedOut($end)) {
+        if ($ok === 0 || $this->timedOut($end)) {
             throw SmtpFailure::timeout();
         }
         if (str_contains($text, 'certificate verify failed') || str_contains($text, 'did not match expected')) {
