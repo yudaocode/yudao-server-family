@@ -6,6 +6,7 @@ namespace app\infra\file;
 
 use app\framework\apilog\JavaText;
 use app\framework\exception\ServiceException;
+use app\framework\web\IncompleteJsonObject;
 use app\framework\web\JavaJson;
 use app\framework\web\JsonBigInteger;
 use app\framework\web\JsonBody;
@@ -99,6 +100,9 @@ final readonly class FileClientConfig
         try {
             $raw = JsonBody::decode('application/json', $text);
         } catch (\Throwable) {
+            throw new \RuntimeException('文件配置 JSON 无法解析');
+        }
+        if ($raw instanceof IncompleteJsonObject) {
             throw new \RuntimeException('文件配置 JSON 无法解析');
         }
         $type = property_exists($raw, '@class') && is_string($raw->{'@class'}) ? $raw->{'@class'} : '';

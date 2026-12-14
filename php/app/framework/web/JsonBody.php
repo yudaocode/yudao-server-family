@@ -53,11 +53,18 @@ final class JsonBody
         if (trim($body, " \t\r\n") === '') {
             throw ServiceException::typeMismatch();
         }
+        if ($body[strspn($body, " \t\r\n")] === '[') {
+            // 根是数组：Jackson 的 BeanDeserializer 在起始记号上就报 MismatchedInputException（没有开启
+            // UNWRAP_SINGLE_VALUE_ARRAYS、ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT），不读其后的内容，残缺的数组同样如此
+            throw ServiceException::typeMismatch();
+        }
         $body = self::firstRootValue($body);
         try {
             $value = json_decode($body, false, 1001, JSON_THROW_ON_ERROR);
         } catch (\JsonException $e) {
-            throw new \RuntimeException('请求体不是合法的 JSON', 0, $e);
+            $error = new \RuntimeException('请求体不是合法的 JSON', 0, $e);
+
+            return IncompleteJsonObject::recover($body, $error) ?? throw $error;
         }
         if ($value === null) {
             throw ServiceException::typeMismatch(' request body 缺失');
@@ -136,7 +143,7 @@ final class JsonBody
     /**
      * 根字符串结束引号之后的位置；没有结束引号时为 null。
      */
-    private static function stringEnd(string $body, int $start): ?int
+    public static function stringEnd(string $body, int $start): ?int
     {
         $length = strlen($body);
         for ($i = $start + 1; $i < $length; $i++) {
@@ -197,7 +204,7 @@ final class JsonBody
     /**
      * 对照两次解析：普通解析得到浮点、按 JSON_BIGINT_AS_STRING 解析得到数字串的位置，是超出 64 位的整数字面量。
      */
-    private static function markBigIntegers(mixed $plain, mixed $exact): mixed
+    public static function markBigIntegers(mixed $plain, mixed $exact): mixed
     {
         if (is_float($plain) && is_string($exact)) {
             return new JsonBigInteger($exact);
@@ -237,6 +244,9 @@ final class JsonBody
      */
     public static function bind(\stdClass $object, array $types): array
     {
+        if ($object instanceof IncompleteJsonObject) {
+            $object->bind($types);
+        }
         $result = [];
         foreach ($types as $name => $type) {
             $result[$name] = property_exists($object, $name) ? self::convert($name, $type, $object->{$name}) : null;

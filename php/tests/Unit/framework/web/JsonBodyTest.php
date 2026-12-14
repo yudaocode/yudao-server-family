@@ -57,7 +57,7 @@ final class JsonBodyTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('请求体不是合法的 JSON');
 
-        JsonBody::decode('application/json', '{"a":');
+        JsonBody::bind(JsonBody::decode('application/json', '{"a":'), ['a' => 'string']);
     }
 
     public function testTrailingContentAfterRootIgnored(): void

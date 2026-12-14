@@ -12,6 +12,8 @@ import java.util.List;
  * Jackson 2.21.4 对请求体根值的判定（字节输入，同 Spring 的 InputStream 走 UTF8StreamJsonParser）。
  * 输入文件每行一个 JSON 字面量（Java 字符串转义写法），输出：输入 TAB 分类。
  * 分类：OBJECT（绑定成功）、NULL（readValue 返回 null，Spring 报 request body 缺失）、MISMATCH、INVALID_FORMAT、PARSE、OTHER。
+ *
+ * @author 芋道源码
  */
 public class RootProbe {
 

@@ -49,6 +49,33 @@ JACKSON_EXTRA = [
 ]
 
 
+def field_mismatch(field):
+    return {"code": 400, "msg": f"请求参数类型错误:{field}", "data": None}
+
+
+# 容器类型错误与语法错误的先后（复核 36a646b 的旧差异）：Jackson 逐个记号绑定，根是数组、或成员的值以 { [ 开始而目标
+# 类型不收时，在这个起始记号上就报 MismatchedInputException，不再往后读；之后才遇到的语法错误不报。Java 9be291b 用
+# MockMvc 对真实 AuthController.login 与 GlobalExceptionHandler 实跑（output/php-json-container.r1/java.json）
+JAVA_CONTAINER = [
+    ("[", TYPE_MISMATCH),
+    ('["sample"', TYPE_MISMATCH),
+    ("[{}", TYPE_MISMATCH),
+    ("[]]", TYPE_MISMATCH),
+    ('["sample"]', TYPE_MISMATCH),
+    ("[{}]", TYPE_MISMATCH),
+    ('{"username":[]', field_mismatch("username")),
+    ('{"username":["a"]', field_mismatch("username")),
+    ('{"username":{}', field_mismatch("username")),
+    ('{"username":[],"password":"x"', field_mismatch("username")),
+    ('{"username":[1,', field_mismatch("username")),
+    ('{"username":"a","password":[', field_mismatch("password")),
+    ('{"username":[]}', field_mismatch("username")),
+    ('{"username":{}}', field_mismatch("username")),
+    ('{"username":"a"', SYSTEM_ERROR),
+    ("{", SYSTEM_ERROR),
+]
+
+
 def post(text):
     status, headers, payload = request("POST", LOGIN, headers={**tenant_headers(), "Content-Type": "application/json"},
                                        data=text.encode("utf-8"), raw=True)
@@ -71,6 +98,9 @@ class LoginJsonRootTest(unittest.TestCase):
 
     def test_jackson_probe_extras(self):
         self.check(JACKSON_EXTRA)
+
+    def test_container_mismatch_before_syntax_error(self):
+        self.check(JAVA_CONTAINER)
 
 
 if __name__ == "__main__":
