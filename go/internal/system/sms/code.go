@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"strconv"
+	"sync"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -144,37 +145,69 @@ func (s *Service) SendSmsCode(ctx context.Context, scope tenant.Scope, operator 
 	if err != nil {
 		return err
 	}
-	return s.afterCommit(ctx, func(ctx context.Context) error {
+	return s.afterCommit(ctx, templateCode, func(ctx context.Context) error {
 		_, err := s.sendSingleSms(ctx, operator, mobile, nil, nil, templateCode, params, codeParam)
 		return err
 	})
 }
 
 // afterCommit 验证码已提交后执行 send（查模板与渠道、写发送日志、启动后台发送）：脱离请求的取消（限时 sendTimeout），
-// 经 runBackground 计入 s.sending（停止服务时等待）。请求在途时等它结束并返回原有结果（模板不存在等校验错误照常
-// 返回）；请求先被取消（客户端断开）时返回取消原因，send 在后台照常完成、只执行这一次，出错只记日志。提交前的取消
-// 由签发事务回滚，不会走到这里。send panic 时请求得到系统异常，panic 由 runBackground 记录（logId 为 0）。
-func (s *Service) afterCommit(ctx context.Context, send func(ctx context.Context) error) error {
-	done := make(chan error, 1)
+// 经 runBackground 计入 s.sending（停止服务时等待），send 只执行这一次。
+//
+// send 的结果在互斥锁下交接，只归一方：
+//   - 请求尚未取消，或取消时 send 已有结果：返回该结果（模板不存在等校验错误照常返回）。此时请求已取消且结果是错误
+//     的，再记一条 WARN，客户端收不到响应也能按日志定位；
+//   - 请求取消时 send 还没有结果：立即返回 errCommittedCanceled（包装取消原因，HTTP 层的系统异常日志据此可知验证码
+//     已提交、短信在后台继续），之后 send 出错由后台记 WARN。
+//
+// 提交前的取消由签发事务回滚，不会走到这里。send panic 时 runBackground 记录栈（logId 为 0），交接的结果为
+// 「发送验证码短信 panic」。
+func (s *Service) afterCommit(ctx context.Context, templateCode string, send func(ctx context.Context) error) error {
+	var (
+		mu        sync.Mutex
+		result    error
+		finished  bool // send 已有结果（result 已写入）
+		abandoned bool // 请求已按取消返回，send 的错误由后台记录
+	)
+	done := make(chan struct{})
 	s.runBackground(0, func() {
 		sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
 		defer cancel()
 		err := errors.New("发送验证码短信 panic")
 		defer func() {
-			if err != nil && ctx.Err() != nil {
-				slog.Warn("[SendSmsCode][请求已取消，验证码短信发送失败]", "error", err)
+			mu.Lock()
+			result, finished = err, true
+			report := abandoned
+			mu.Unlock()
+			if report && err != nil {
+				slog.Warn("[SendSmsCode][请求已取消，验证码短信发送失败]", "templateCode", templateCode, "error", err)
 			}
-			done <- err
+			close(done)
 		}()
 		err = send(sendCtx)
 	})
 	select {
-	case err := <-done:
-		return err
+	case <-done:
 	case <-ctx.Done():
-		return ctx.Err()
+		mu.Lock()
+		if !finished {
+			abandoned = true
+			mu.Unlock()
+			return fmt.Errorf("%w: %w", errCommittedCanceled, ctx.Err())
+		}
+		mu.Unlock()
 	}
+	mu.Lock()
+	err := result
+	mu.Unlock()
+	if err != nil && ctx.Err() != nil {
+		slog.Warn("[SendSmsCode][请求已取消，验证码短信发送失败]", "templateCode", templateCode, "error", err)
+	}
+	return err
 }
+
+// errCommittedCanceled 验证码已提交、发送准备尚未结束时请求被取消（客户端断开）。
+var errCommittedCanceled = errors.New("验证码已提交，请求已取消，短信在后台继续发送")
 
 // createSmsCode SmsCodeServiceImpl#createSmsCode：发送间隔按手机号 + 场景，当日条数按手机号（都跨租户，不因租户绑定
 // 放宽），再依次占用 IP 当日与当前小时的额度（小时额度不足时归还当日额度）。

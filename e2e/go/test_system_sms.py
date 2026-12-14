@@ -535,7 +535,9 @@ class SmsCodeTest(unittest.TestCase):
 
     def disconnected_send(self, mobile, blocker, table, statement):
         """另一个会话（blocker）挡住 table 时发出签发请求，观察到它的 statement 在等锁后关闭连接（客户端结束，服务端
-        读到连接关闭即取消请求的 ctx），再等 1 秒才放行；返回时 blocker 已结束。"""
+        读到连接关闭即取消请求的 ctx），再等 1 秒。返回时 blocker 仍持锁、到它自己的 SLEEP 结束才放行：调用方用
+        blocker.join() 等它；用例中途失败时由 addCleanup 等它结束，锁不会留给后面的用例。"""
+        self.addCleanup(blocker.join)
         self.assertTrue(blocker.wait_locked())
         base = urllib.parse.urlsplit(env("E2E_BASE_URL"))
         connection = http.client.HTTPConnection(base.hostname, base.port, timeout=30)
@@ -549,13 +551,21 @@ class SmsCodeTest(unittest.TestCase):
             connection.close()
         time.sleep(1)
 
+    def canceled_error_logs(self, mobile):
+        """该手机号签发请求的 API 错误日志（取消按系统异常写入）的 exception_message。"""
+        rows = wait_rows("infra_api_error_log", ["exception_message"],
+                         "request_url = '/admin-api/system/auth/send-sms-code' "
+                         f"AND request_params LIKE '%{mobile}%'")
+        return [row["exception_message"] for row in rows]
+
     def counts(self, mobile):
         return (run_sql(f"SELECT COUNT(*) FROM system_sms_code WHERE mobile = '{mobile}';")[-1][0],
                 run_sql(f"SELECT COUNT(*) FROM system_sms_log WHERE mobile = '{mobile}';")[-1][0])
 
     def test_disconnect_after_commit_still_sends_once(self):
         """签发事务已提交、发送准备（查模板）被挡住时客户端断开：验证码已在库里，放行后仍查模板、写发送日志一次。
-        修订前（e88ea48）发送准备用请求的 ctx，断开即取消查询，验证码留下而短信日志为 0。"""
+        修订前（e88ea48）发送准备用请求的 ctx，断开即取消查询，验证码留下而短信日志为 0。请求按取消结束时的错误
+        日志写明验证码已提交、短信在后台继续（修订前只有 context canceled，看不出已提交）。"""
         _, _, mobile = self.user_with_mobile()
         if is_postgres():
             blocker = HeldSession("BEGIN; LOCK TABLE system_sms_template IN ACCESS EXCLUSIVE MODE; DO SLEEP(10); "
@@ -569,6 +579,9 @@ class SmsCodeTest(unittest.TestCase):
         self.assertEqual(rows, [{"template_code": "admin-sms-login", "send_status": "30"}])
         time.sleep(1)
         self.assertEqual(self.counts(mobile), ("1", "1"), "只发送一次")
+        messages = self.canceled_error_logs(mobile)
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("验证码已提交，请求已取消，短信在后台继续发送: context canceled", messages[0])
 
     def test_disconnect_before_commit_sends_nothing(self):
         """签发写库被挡住（尚未提交）时客户端断开：事务回滚，不留验证码、不发送。"""
@@ -581,6 +594,9 @@ class SmsCodeTest(unittest.TestCase):
         blocker.join()
         time.sleep(2)
         self.assertEqual(self.counts(mobile), ("0", "0"))
+        messages = self.canceled_error_logs(mobile)
+        self.assertEqual(len(messages), 1, messages)
+        self.assertNotIn("验证码已提交", messages[0], "提交前取消已回滚，不应写成已提交")
 
 
 if __name__ == "__main__":
