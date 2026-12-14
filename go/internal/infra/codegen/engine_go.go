@@ -9,7 +9,8 @@ import (
 // 生成 Go 后端代码时每个字段的类型与转换，代替 Java 的 DO、VO、Mapper 模板。类型对应：
 //
 //	Long → int64；Integer、Short、Byte → int32；String 与其它未知类型 → string；Boolean → bool（库里 db.Bit）；
-//	LocalDateTime、Date、LocalDate → time.Time（响应为毫秒时间戳 web.Time）；BigDecimal、Double、Float →
+//	LocalDateTime、Date、LocalDate → time.Time（响应：LocalDate 为 [年,月,日] 的 web.LocalDate，其余为毫秒时间戳
+//	web.Time）；BigDecimal、Double、Float →
 //	json.Number（按数字原文读写）；多选字段（CodegenHelper#isCollection）→ db.JSONList（JSON 数组文本）。
 //
 // 主键一律按 Long（int64）生成，与 web.ID、web.IDs 一致。
@@ -114,6 +115,9 @@ func newGoColumn(c *genColumn) goColumn {
 			g.UpdateStmt = "db.SetIfNotNil(values, " + quoteGo(c.ColumnName) + ", bitOf(req." + g.Field + "))"
 		case "time":
 			g.RespType, g.ModelToResp = "*web.Time", "web.TimePtr(row."+g.Field+")"
+			if c.JavaType == "LocalDate" {
+				g.RespType, g.ModelToResp = "*web.LocalDate", "web.LocalDatePtr(row."+g.Field+")"
+			}
 		}
 	}
 	// SaveReqVO：非空且非主键时，字符串与集合 @NotEmpty，其余 @NotNull

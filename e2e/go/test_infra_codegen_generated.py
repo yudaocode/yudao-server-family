@@ -9,7 +9,8 @@
 - do.vm 按 column.primaryKey 标 @TableId，PostgreSQL 上 IdType.INPUT + @KeySequence 取 `<表名>_seq`
 - BaseDO.deleted 为 @TableLogic：插入时为 null，MyBatis-Plus 3.5.18.1 按 NOT_NULL 策略不写、取列默认值（MySQL bit(1)
   默认 b'0'，PostgreSQL int2 默认 0）；删除写 deleted = 1，查询带 deleted = 0
-- LocalDateTime 的响应为毫秒时间戳（TimestampLocalDateTimeSerializer）
+- LocalDate 字段的响应按 JavaTimeModule LocalDateSerializer 输出 [年,月,日]（固定 Java Spring MVC 在上海与 UTC 实跑
+  `{"birthDate":[2000,1,2]}`，YudaoJacksonAutoConfiguration 只把 LocalDateTime 改成毫秒时间戳）；LocalDateTime 为毫秒时间戳
 """
 
 import os
@@ -68,7 +69,7 @@ func TestGeneratedRuns(t *testing.T) {
 			t.Fatalf("%s 查询刚新增的 %d：%+v %v", zone, id, row, err)
 		}
 		detail := wire(t, RespOf(*row))
-		want := map[string]any{"PKJSON": float64(id), "name": name, "enabled": true,
+		want := map[string]any{"PKJSON": float64(id), "name": name, "enabled": true, "birthDate": []any{2000.0, 1.0, 2.0},
 			"happenTime": float64(happen.UnixMilli()), "deleted": false}
 		for key, value := range want {
 			if !reflect.DeepEqual(detail[key], value) {
@@ -81,7 +82,7 @@ func TestGeneratedRuns(t *testing.T) {
 		}
 		pageWire := wire(t, page)
 		first := pageWire["list"].([]any)[0].(map[string]any)
-		if first["PKJSON"] != float64(id) {
+		if first["PKJSON"] != float64(id) || !reflect.DeepEqual(first["birthDate"], want["birthDate"]) {
 			t.Fatalf("%s 分页第一行：%v", zone, first)
 		}
 		renamed := name + "-改"

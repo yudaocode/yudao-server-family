@@ -48,6 +48,26 @@ func TimePtr(t *time.Time) *Time {
 	return &v
 }
 
+// LocalDate 对应 Java LocalDate 的 JSON 线格式：yudao 的 ObjectMapper 只把 LocalDateTime 改成毫秒时间戳，LocalDate 用
+// JavaTimeModule 的 LocalDateSerializer，按默认的 WRITE_DATES_AS_TIMESTAMPS 输出 [年,月,日]（固定 Java 9be291b8 实跑
+// `{"birthDate":[2000,1,2]}`，上海与 UTC 相同）。取值本身的年月日、不换算时区：DATE 列由驱动读成当天零点（PostgreSQL 为
+// UTC，MySQL 为连接配置的时区），换到别的时区会差一天。
+type LocalDate time.Time
+
+func (d LocalDate) MarshalJSON() ([]byte, error) {
+	year, month, day := time.Time(d).Date()
+	return []byte("[" + strconv.Itoa(year) + "," + strconv.Itoa(int(month)) + "," + strconv.Itoa(day) + "]"), nil
+}
+
+// LocalDatePtr 把可空日期转成可空 LocalDate。
+func LocalDatePtr(t *time.Time) *LocalDate {
+	if t == nil {
+		return nil
+	}
+	v := LocalDate(*t)
+	return &v
+}
+
 // Marshal 按 Jackson 默认输出 JSON：不转义 HTML 字符，末尾不带换行。
 func Marshal(value any) ([]byte, error) {
 	var buf bytes.Buffer
