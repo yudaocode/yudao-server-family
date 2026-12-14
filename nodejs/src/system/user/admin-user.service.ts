@@ -41,7 +41,7 @@ import { PostService } from '../post/post.service.js';
 import { TenantRepository } from '../tenant/tenant.repository.js';
 import { AdminUserRepository, type AdminUserRow, type UserPageQuery } from './admin-user.repository.js';
 import { profileResp, type UserProfileRespVO, type UserProfileUpdatePasswordReqVO, type UserProfileUpdateReqVO, type UserSaveReqVO } from './user.dto.js';
-import { UserService } from './user.service.js';
+import { passwordBytes, UserService } from './user.service.js';
 
 /** AdminUserServiceImpl#validateUserForCreateOrUpdate 用 DataPermissionUtils.executeIgnore 包裹。 */
 const VALIDATE_IGNORE = DataPermissionScope.ignore('AdminUserServiceImpl#validateUserForCreateOrUpdate DataPermissionUtils.executeIgnore');
@@ -49,9 +49,9 @@ const VALIDATE_IGNORE = DataPermissionScope.ignore('AdminUserServiceImpl#validat
 /** UserProfileController#getUserProfile 标注 @DataPermission(enable = false)。 */
 const PROFILE_IGNORE = DataPermissionScope.ignore('UserProfileController#getUserProfile @DataPermission(enable = false)');
 
-/** BCryptPasswordEncoder#encode（强度 10）。 */
+/** BCryptPasswordEncoder#encode（强度 10），按 Java 的 UTF-8 字节哈希。 */
 export function encodePassword(raw: string): Promise<string> {
-  return hash(raw, { cost: 10, version: '2a' });
+  return hash(passwordBytes(raw), { cost: 10, version: '2a' });
 }
 
 function text(value: number | bigint | null): string | null {

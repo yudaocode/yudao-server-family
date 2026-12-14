@@ -10,6 +10,14 @@ import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { AdminUser } from '../entity/tables.js';
 import { UserRepository } from './user.repository.js';
 
+/**
+ * Spring BCrypt 取 `String#getBytes(UTF_8)`：孤立代理项编码成 `?`（0x3F）。直接传字符串时 napi 写成 U+FFFD（EF BF BD），
+ * 含孤立代理项的密码（JSON 的 `"\ud800"` 能产生）与 Java 互不认，所以先按 Java 换成字节（实跑对照见 nodejs/AGENTS.md 第 2 节）。
+ */
+export function passwordBytes(raw: string): Buffer {
+  return Buffer.from(raw.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '?'), 'utf8');
+}
+
 @Injectable()
 export class UserService {
   constructor(
@@ -46,7 +54,7 @@ export class UserService {
       return false;
     }
     try {
-      return await verify(raw, encoded);
+      return await verify(passwordBytes(raw), encoded);
     } catch {
       return false;
     }

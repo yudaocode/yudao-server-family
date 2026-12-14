@@ -44,7 +44,8 @@
 
 - HTTP 适配器按上表用 Express。派发文字里出现过「NestJS/Fastify」，与本表冲突，未改选型；要换 Fastify 先问用户。
 - 依赖注入一律写 `@Inject(类或令牌)`，不依赖 `emitDecoratorMetadata`，Vitest 的转译不保证输出装饰器元数据。
-- BCrypt 选 `@node-rs/bcrypt`（异步 API）。哈希前先按 Spring `BCRYPT_PATTERN` 判断，不符合时按不匹配处理。Java 校验 Node.js 写入的哈希这一方向还没有实测。
+- BCrypt 选 `@node-rs/bcrypt`（异步 API）。哈希前先按 Spring `BCRYPT_PATTERN` 判断，不符合时按不匹配处理。密码按 Java `String#getBytes(UTF_8)` 转成字节再交给库（`user.service.ts` 的 `passwordBytes`）：孤立代理项写成 `?`，直接传字符串时 napi 写成 U+FFFD，含孤立代理项的密码两边互不认。
+- 双向互认已用固定 Java 库实跑（spring-security-crypto 6.5.11，即 Java 基线 Spring Boot 3.5.16 锁定的版本，JDK 17，默认 `BCryptPasswordEncoder`）：14 个密码（ASCII、空格、中文、四字节字符、拉丁扩展、NUL、71～73 字节与 72 字节边界）Node.js 写入的 `$2a$10$` 哈希 Java 全部校验通过；Java 写入的 `$2a$`、`$2b$`、`$2y$` 哈希 Node.js 全部校验通过；错误密码两边都不通过。超过 72 字节时两边都只认前 72 字节（多一个字符的错误密码同样通过）；Java 6.5.11 的 `encode` 对超过 72 字节的密码抛 `IllegalArgumentException`，Node.js 照常写入，但各写入入口都限 4～16 个 UTF-16 码元（至多 48 字节），这一差异走不到。孤立代理项（`"\ud800abcd"`、`"abcd\udfff"`）修订前互不认、修订后两个方向都按 `?` 互认。夹具与结果在本次运行的输出目录 `nodejs/bcrypt-java/`，`user.service.spec.ts` 用其中 Java 写出的哈希回归。
 - 验证码图像用 `@napi-rs/canvas`，字体与素材随包放在 `resources/captcha/`（与 Go 相同的子集字体和 OFL 许可），本机 macOS 实跑通过，目标部署镜像上还没有验证。
 
 没有选定的依赖见第 12 节。
@@ -129,7 +130,7 @@ nodejs/
 ## 8. 认证、缓存与验证码
 
 - 令牌用 `crypto.randomUUID()` 去掉连字符，是 32 位小写十六进制。表、Redis 键和租户语义按 Rust 第 9 节：按令牌值识别是全局的，刷新、登出只在令牌所属租户内进行，签发与撤销按同一顺序加行锁。不用 Passport 加 JWT，守卫直接查令牌。
-- BCrypt 强度与 Java 一致。库在 bcryptjs、bcrypt、`@node-rs/bcrypt` 中选。选定的验收项是双向互认：能校验 Java 写入的 `$2a$` 哈希，Java 也能校验 Node.js 写入的哈希，目前没有实测。用异步 API，不阻塞事件循环。mock 登录只在开发配置里开启。
+- BCrypt 强度与 Java 一致。库在 bcryptjs、bcrypt、`@node-rs/bcrypt` 中选。选定的验收项是双向互认：能校验 Java 写入的 `$2a$` 哈希，Java 也能校验 Node.js 写入的哈希，两个方向都已实跑（第 2 节）。用异步 API，不阻塞事件循环。mock 登录只在开发配置里开启。
 - Redis 键名、TTL 和租户后缀照 Java。一次性消费用 `GETDEL`。
 - Redis 等待有上限（`framework/redis/redis.ts`）：关闭离线队列，断线期间命令立即失败；命令超时 1 秒并开启 `rejectInFlight`，已发出但收不到回复的命令也按时失败（该选项在 node-redis 6.4 标为实验性，升级时复核）；连接超时 2 秒。访问令牌缓存在事务提交后写入、删除，失败只记日志，签发、刷新、登出以数据库为准，Redis 故障时每条缓存命令最多多等 1 秒。守卫直接查库，不读这份缓存。验证码依赖 Redis 存取挑战，Redis 故障时验证码接口和开启验证码的登录直接失败。
 - 验证码按家族做法：
