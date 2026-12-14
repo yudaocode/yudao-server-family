@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"strconv"
 	"time"
@@ -124,7 +125,8 @@ func codeTenantID(scope tenant.Scope) (int64, error) {
 }
 
 // SendSmsCode SmsCodeServiceImpl#sendSmsCode：创建验证码记录后按场景的模板发送（参数 code，短信日志里遮蔽）。不在
-// 事务里：发送失败时验证码记录与 IP 额度保留（同 Java）。验证码绑定 scope 的租户。
+// 事务里：发送失败时验证码记录与 IP 额度保留（同 Java）。验证码绑定 scope 的租户。签发事务提交后的发送经 afterCommit
+// 脱离请求取消：客户端此后断开仍发送一次。
 func (s *Service) SendSmsCode(ctx context.Context, scope tenant.Scope, operator *int64, mobile string, scene int, ip string) error {
 	templateCode, ok := enums.SmsSceneTemplateCodes[int32(scene)]
 	if !ok {
@@ -142,8 +144,36 @@ func (s *Service) SendSmsCode(ctx context.Context, scope tenant.Scope, operator 
 	if err != nil {
 		return err
 	}
-	_, err = s.sendSingleSms(ctx, operator, mobile, nil, nil, templateCode, params, codeParam)
-	return err
+	return s.afterCommit(ctx, func(ctx context.Context) error {
+		_, err := s.sendSingleSms(ctx, operator, mobile, nil, nil, templateCode, params, codeParam)
+		return err
+	})
+}
+
+// afterCommit 验证码已提交后执行 send（查模板与渠道、写发送日志、启动后台发送）：脱离请求的取消（限时 sendTimeout），
+// 经 runBackground 计入 s.sending（停止服务时等待）。请求在途时等它结束并返回原有结果（模板不存在等校验错误照常
+// 返回）；请求先被取消（客户端断开）时返回取消原因，send 在后台照常完成、只执行这一次，出错只记日志。提交前的取消
+// 由签发事务回滚，不会走到这里。send panic 时请求得到系统异常，panic 由 runBackground 记录（logId 为 0）。
+func (s *Service) afterCommit(ctx context.Context, send func(ctx context.Context) error) error {
+	done := make(chan error, 1)
+	s.runBackground(0, func() {
+		sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
+		defer cancel()
+		err := errors.New("发送验证码短信 panic")
+		defer func() {
+			if err != nil && ctx.Err() != nil {
+				slog.Warn("[SendSmsCode][请求已取消，验证码短信发送失败]", "error", err)
+			}
+			done <- err
+		}()
+		err = send(sendCtx)
+	})
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // createSmsCode SmsCodeServiceImpl#createSmsCode：发送间隔按手机号 + 场景，当日条数按手机号（都跨租户，不因租户绑定

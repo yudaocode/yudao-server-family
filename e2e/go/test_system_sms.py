@@ -16,6 +16,7 @@ X-Forwarded-For，IP 额度互不影响。
 """
 
 import datetime
+import http.client
 import json
 import secrets
 import time
@@ -25,8 +26,8 @@ import zoneinfo
 
 import threading
 
-from e2e_support import (captcha_enabled, create_tenant, is_postgres, redis_get, request, root_admin, run_sql, sql_string,
-                          wait_blocked_update)
+from e2e_support import (captcha_enabled, create_tenant, env, is_postgres, redis_get, request, root_admin, run_sql,
+                          sql_string, wait_blocked_update)
 from test_auth_login import UNAUTHORIZED, login, tenant_headers
 from test_infra_apilog import wait_rows
 from test_system_admin import FORBIDDEN, SYSTEM_ERROR, HeldSession, api, error, granted_user, invalid, login_token, ok, tag
@@ -531,6 +532,56 @@ class SmsCodeTest(unittest.TestCase):
         self.assertEqual(run_sql(f"SELECT COUNT(*), MAX(today_index) FROM system_sms_code WHERE mobile = '{mobile}';"),
                          [["1", "1"]])
         self.assertEqual(run_sql(f"SELECT COUNT(*) FROM system_sms_log WHERE mobile = '{mobile}';"), [["1"]])
+
+    def disconnected_send(self, mobile, blocker, table, statement):
+        """另一个会话（blocker）挡住 table 时发出签发请求，观察到它的 statement 在等锁后关闭连接（客户端结束，服务端
+        读到连接关闭即取消请求的 ctx），再等 1 秒才放行；返回时 blocker 已结束。"""
+        self.assertTrue(blocker.wait_locked())
+        base = urllib.parse.urlsplit(env("E2E_BASE_URL"))
+        connection = http.client.HTTPConnection(base.hostname, base.port, timeout=30)
+        try:
+            connection.request("POST", "/admin-api/system/auth/send-sms-code",
+                               body=json.dumps({"mobile": mobile, "scene": 21}),
+                               headers={**tenant_headers(), "X-Forwarded-For": new_ip(),
+                                        "Content-Type": "application/json"})
+            wait_blocked_update(table, statement=statement)
+        finally:
+            connection.close()
+        time.sleep(1)
+
+    def counts(self, mobile):
+        return (run_sql(f"SELECT COUNT(*) FROM system_sms_code WHERE mobile = '{mobile}';")[-1][0],
+                run_sql(f"SELECT COUNT(*) FROM system_sms_log WHERE mobile = '{mobile}';")[-1][0])
+
+    def test_disconnect_after_commit_still_sends_once(self):
+        """签发事务已提交、发送准备（查模板）被挡住时客户端断开：验证码已在库里，放行后仍查模板、写发送日志一次。
+        修订前（e88ea48）发送准备用请求的 ctx，断开即取消查询，验证码留下而短信日志为 0。"""
+        _, _, mobile = self.user_with_mobile()
+        if is_postgres():
+            blocker = HeldSession("BEGIN; LOCK TABLE system_sms_template IN ACCESS EXCLUSIVE MODE; DO SLEEP(10); "
+                                  "COMMIT;")
+        else:
+            blocker = HeldSession("LOCK TABLES system_sms_template WRITE; DO SLEEP(10); UNLOCK TABLES;")
+        self.disconnected_send(mobile, blocker, "system_sms_template", "SELECT * FROM")
+        self.assertEqual(self.counts(mobile), ("1", "0"), "断开时验证码已提交、发送日志尚未写入")
+        blocker.join()
+        rows = wait_rows("system_sms_log", ["template_code", "send_status"], f"mobile = '{mobile}'")
+        self.assertEqual(rows, [{"template_code": "admin-sms-login", "send_status": "30"}])
+        time.sleep(1)
+        self.assertEqual(self.counts(mobile), ("1", "1"), "只发送一次")
+
+    def test_disconnect_before_commit_sends_nothing(self):
+        """签发写库被挡住（尚未提交）时客户端断开：事务回滚，不留验证码、不发送。"""
+        _, _, mobile = self.user_with_mobile()
+        if is_postgres():
+            blocker = HeldSession("BEGIN; LOCK TABLE system_sms_code IN SHARE MODE; DO SLEEP(10); COMMIT;")
+        else:
+            blocker = HeldSession("LOCK TABLES system_sms_code READ; DO SLEEP(10); UNLOCK TABLES;")
+        self.disconnected_send(mobile, blocker, "system_sms_code", "INSERT INTO")
+        blocker.join()
+        time.sleep(2)
+        self.assertEqual(self.counts(mobile), ("0", "0"))
+
 
 if __name__ == "__main__":
     unittest.main()
