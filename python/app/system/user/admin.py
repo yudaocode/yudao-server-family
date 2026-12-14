@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import bcrypt
@@ -49,6 +49,7 @@ from app.system.error_code import (
     USER_MOBILE_EXISTS,
     USER_NOT_EXISTS,
     USER_PASSWORD_FAILED,
+    USER_REGISTER_DISABLED,
     USER_USERNAME_EXISTS,
 )
 from app.system.models.tables import users
@@ -67,6 +68,12 @@ VALIDATE_IGNORE = DataScope.ignore(
     "AdminUserServiceImpl#validateUserForCreateOrUpdate DataPermissionUtils.executeIgnore"
 )
 PROFILE_IGNORE = DataScope.ignore("UserProfileController#getUserProfile @DataPermission(enable = false)")
+
+# AdminUserServiceImpl.USER_REGISTER_ENABLED_KEY
+REGISTER_ENABLED_KEY = "system.user.register-enabled"
+
+# 按参数键取参数值（ConfigApi#getConfigValueByKey），参数不存在时为 None；由装配方接到 infra 的参数配置
+ConfigValueLoader = Callable[[str], Awaitable[str | None]]
 
 
 class NullValueError(RuntimeError):
@@ -122,6 +129,7 @@ class UserAdminService:
         self._dicts = dicts
         self._tokens = tokens
         self._logs = logs
+        self._config_value: ConfigValueLoader | None = None
 
     async def _dispatch(self, scope: TenantScope, request: OperateRequest, record: OperateRecord | None) -> None:
         if record is not None:
@@ -177,6 +185,33 @@ class UserAdminService:
             await self._posts.insert_user_posts(session, scope, operator, user_id, hash_set_order(post_ids))
         record = _user_record(LOG_USER_CREATE_SUB_TYPE, user_id, req.nickname, f"创建了用户【{req.nickname}】")
         return user_id, record
+
+    def set_config_value(self, loader: ConfigValueLoader) -> None:
+        """参数配置的取值（ConfigApi#getConfigValueByKey），注册开关用。"""
+        self._config_value = loader
+
+    async def register_user(
+        self, scope: TenantScope, data: DataScope, operator: int | None, username: str, nickname: str, password: str
+    ) -> dict[str, Any]:
+        """AdminUserServiceImpl#registerUser：注册开关（参数 system.user.register-enabled）的值不是 "true" 时拒绝 →
+        租户账号额度（计数受数据权限约束，匿名注册没有登录用户、不限范围）→ 账号唯一 → 插入开启状态的用户，不写操作
+        日志。Java 不在事务里、每条语句各自提交；这里额度、唯一性与插入放在同一事务。返回的用户只带编号、账号、昵称与
+        状态，供随后的登录使用。operator 为请求携带的有效令牌对应的用户（审计字段），匿名为 None。"""
+        if self._config_value is None:
+            raise RuntimeError("参数配置的取值未配置")
+        if await self._config_value(REGISTER_ENABLED_KEY) != "true":
+            raise ServiceException.of(USER_REGISTER_DISABLED)
+        async with self._db.session() as session, session.begin():
+            await self._validate_account_count(session, scope, data)
+            await self._validate_for_create_or_update(session, scope, None, UserSaveReqVO(username=username))
+            values: dict[str, Any] = {
+                "username": username,
+                "password": await encode_password_async(password),
+                "nickname": nickname,
+                "status": STATUS_ENABLE,
+            }
+            user_id = await repository.insert_user(session, scope, values, self._db.now(), operator)
+        return {"id": user_id, "username": username, "nickname": nickname, "status": STATUS_ENABLE}
 
     async def _validate_account_count(self, session: AsyncSession, scope: TenantScope, data: DataScope) -> None:
         """TenantServiceImpl#handleTenantInfo + userMapper.selectCount()：租户内（受数据权限约束的）用户数达到账号额度

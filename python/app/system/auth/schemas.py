@@ -5,7 +5,17 @@ from typing import Annotated
 
 from app.framework.web.request import Int32, ReqModel
 from app.framework.web.result import RespModel
-from app.framework.web.validation import InEnum, Length, Mobile, NotEmpty, NotNull, Pattern, assert_true
+from app.framework.web.validation import (
+    InEnum,
+    Length,
+    Mobile,
+    NotBlank,
+    NotEmpty,
+    NotNull,
+    Pattern,
+    Size,
+    assert_true,
+)
 from app.system.error_code import SMS_SCENES, SOCIAL_TYPES
 from app.system.social.schemas import AUTH_CODE_TOO_LONG, AUTH_STATE_TOO_LONG, within_auth_param_len
 
@@ -68,11 +78,58 @@ class AuthResetPasswordReqVO(ReqModel):
     code: Annotated[str | None, NotEmpty("手机手机短信验证码不能为空")] = None
 
 
+class AuthRegisterReqVO(ReqModel):
+    """管理后台 - Register Request VO（含父类 CaptchaVerificationReqVO，captchaVerification 只在开启验证码时按
+    CodeEnableGroup 校验，由 service 判断）。"""
+
+    captcha_verification: str | None = None
+    username: Annotated[
+        str | None,
+        NotBlank("用户账号不能为空"),
+        Length(4, 30, "用户账号长度为 4-30 个字符"),
+        Pattern(r"^[a-zA-Z0-9]{4,30}$", "用户账号由 数字、字母 组成"),
+    ] = None
+    nickname: Annotated[str | None, NotBlank("用户昵称不能为空"), Size(30, "用户昵称长度不能超过 30 个字符")] = None
+    password: Annotated[str | None, NotEmpty("密码不能为空"), Length(4, 16, "密码长度为 4-16 位")] = None
+
+
+# AuthQrcodeConfirmReqVO、AuthQrcodePollReqVO 的 @Pattern
+QRCODE_PATTERN = r"[a-f0-9]{32}"
+
+
+class AuthQrcodeConfirmReqVO(ReqModel):
+    """管理后台 - 手机确认扫码登录 Request VO。"""
+
+    qrcode_id: Annotated[
+        str | None, NotEmpty("二维码编号不能为空"), Pattern(QRCODE_PATTERN, "二维码编号格式不正确")
+    ] = None
+
+
+class AuthQrcodePollReqVO(AuthQrcodeConfirmReqVO):
+    """管理后台 - 电脑轮询领取扫码登录结果 Request VO（继承 AuthQrcodeConfirmReqVO）。"""
+
+    secret: Annotated[str | None, NotEmpty("领取凭证不能为空"), Pattern(QRCODE_PATTERN, "领取凭证格式不正确")] = None
+
+
 class AuthLoginRespVO(RespModel):
     user_id: int
     access_token: str
     refresh_token: str
     expires_time: datetime
+
+
+class AuthQrcodeCreateRespVO(RespModel):
+    qrcode_id: str
+    secret: str
+    qr_content: str
+    expires_in: int
+
+
+class AuthQrcodePollRespVO(RespModel):
+    """login 只在确认成功时返回，等待时为 null。"""
+
+    status: int
+    login: AuthLoginRespVO | None = None
 
 
 class UserVO(RespModel):

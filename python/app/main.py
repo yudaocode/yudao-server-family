@@ -53,6 +53,7 @@ from app.infra.redis.monitor import RedisMonitorService
 from app.infra.sse import router as sse_router
 from app.infra.websocket.demo import DemoListener
 from app.system.auth import router as auth_router
+from app.system.auth.qrcode import AuthQrcodeService
 from app.system.auth.service import AdminAuthService
 from app.system.captcha import router as captcha_router
 from app.system.dept import router as dept_router
@@ -148,6 +149,14 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
         database, redis, sms, SmsCodeConfig(begin_code=config.sms_code_begin, end_code=config.sms_code_end)
     )
     auth.set_sms(sms_codes, user_admin)
+    auth.set_qrcode(AuthQrcodeService(redis))
+
+    async def config_value(key: str) -> str | None:
+        """ConfigApi#getConfigValueByKey：参数不存在时为 None。"""
+        found = await configs.get_config_by_key(key)
+        return None if found is None else found["value"]
+
+    user_admin.set_config_value(config_value)
     tenant_admin = TenantAdminService(database, user_admin, roles, permissions, log_writer)
     api_logs = ApiLogService(database)
     api_log_dispatcher = ApiLogDispatcher(api_logs)

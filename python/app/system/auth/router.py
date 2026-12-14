@@ -13,12 +13,21 @@ from app.framework.web.routing import RouteGroup
 from app.framework.web.security import (
     AUTHENTICATED,
     PERMIT_ALL,
+    data_scope,
     login_user,
     obtain_token,
     operate_request,
     tenant_scope,
 )
-from app.system.auth.schemas import AuthLoginReqVO, AuthResetPasswordReqVO, AuthSmsLoginReqVO, AuthSmsSendReqVO
+from app.system.auth.schemas import (
+    AuthLoginReqVO,
+    AuthQrcodeConfirmReqVO,
+    AuthQrcodePollReqVO,
+    AuthRegisterReqVO,
+    AuthResetPasswordReqVO,
+    AuthSmsLoginReqVO,
+    AuthSmsSendReqVO,
+)
 from app.system.auth.service import AdminAuthService, Client
 from app.system.social.schemas import AuthSocialLoginReqVO
 
@@ -89,6 +98,36 @@ def register(routes: RouteGroup, service: AdminAuthService) -> None:
         scope = await tenant_scope(request)
         await service.reset_password(scope, client_of(request), operate_request(request), req)
         return success(True)
+
+    @routes.route("POST", "/system/auth/register", PERMIT_ALL, summary="注册用户")
+    async def register_user(request: Request) -> Response:
+        """AuthController#register。请求带有效令牌时数据权限按该用户（影响租户账号额度的计数）。"""
+        req = await bind_json(request, AuthRegisterReqVO)
+        scope, data = await tenant_scope(request), await data_scope(request)
+        return success(await service.register(scope, data, client_of(request), req))
+
+    @routes.route("POST", "/system/auth/create-qrcode", PERMIT_ALL, summary="生成扫码登录二维码")
+    async def create_qrcode(request: Request) -> Response:
+        """AuthController#createAuthQrcode（访问日志不记请求与响应）。"""
+        scope = await tenant_scope(request)
+        return success(await service.create_auth_qrcode(scope))
+
+    @routes.route("POST", "/system/auth/confirm-qrcode", AUTHENTICATED, summary="手机确认扫码登录")
+    async def confirm_qrcode(request: Request) -> Response:
+        """AuthController#confirmAuthQrcode：未登录先于参数校验。"""
+        req = await bind_json(request, AuthQrcodeConfirmReqVO)
+        scope = await tenant_scope(request)
+        user = login_user(request)
+        assert user is not None and req.qrcode_id is not None
+        await service.confirm_auth_qrcode(scope, req.qrcode_id, user.id)
+        return success(True)
+
+    @routes.route("POST", "/system/auth/qrcode-login", PERMIT_ALL, summary="电脑轮询领取扫码登录结果")
+    async def qrcode_login(request: Request) -> Response:
+        """AuthController#qrcodeLogin（访问日志不记请求与响应）。"""
+        req = await bind_json(request, AuthQrcodePollReqVO)
+        scope = await tenant_scope(request)
+        return success(await service.qrcode_login(scope, client_of(request), req))
 
     @routes.route("GET", "/system/auth/get-permission-info", AUTHENTICATED, summary="获取登录用户的权限信息")
     async def get_permission_info(request: Request) -> Response:

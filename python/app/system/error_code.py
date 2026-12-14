@@ -11,6 +11,8 @@ AUTH_LOGIN_CAPTCHA_CODE_ERROR = ErrorCode(1_002_000_004, "验证码不正确，�
 AUTH_THIRD_LOGIN_NOT_BIND = ErrorCode(1_002_000_005, "未绑定账号，需要进行绑定")
 AUTH_MOBILE_NOT_EXISTS = ErrorCode(1_002_000_007, "手机号不存在")
 AUTH_REGISTER_CAPTCHA_CODE_ERROR = ErrorCode(1_002_000_008, "验证码不正确，原因：{}")
+AUTH_QRCODE_INVALID = ErrorCode(1_002_000_009, "二维码已失效或领取凭证不正确，请重新扫码")
+AUTH_QRCODE_ALREADY_CONFIRMED = ErrorCode(1_002_000_010, "二维码已被其他用户确认，请重新扫码")
 
 # ========== 菜单模块 1-002-001-000 ==========
 MENU_NAME_DUPLICATE = ErrorCode(1_002_001_000, "已经存在该名字的菜单")
@@ -38,6 +40,7 @@ USER_PASSWORD_FAILED = ErrorCode(1_002_003_005, "用户密码校验失败")
 USER_IS_DISABLE = ErrorCode(1_002_003_006, "名字为【{}】的用户已被禁用")
 USER_COUNT_MAX = ErrorCode(1_002_003_008, "创建用户失败，原因：超过租户最大租户配额({})！")
 USER_MOBILE_NOT_EXISTS = ErrorCode(1_002_003_010, "该手机号尚未注册")
+USER_REGISTER_DISABLED = ErrorCode(1_002_003_011, "注册功能已关闭")
 USER_ADMIN_NOT_ALLOW_DISABLE = ErrorCode(1_002_003_012, "超级管理员或租户管理员账号不能禁用")
 USER_ADMIN_NOT_ALLOW_DELETE = ErrorCode(1_002_003_013, "超级管理员或租户管理员账号不能删除")
 
@@ -188,6 +191,7 @@ DICT_TYPE_COMMON_STATUS = "common_status"
 LOGIN_LOG_TYPE_USERNAME = 100
 LOGIN_LOG_TYPE_SOCIAL = 101
 LOGIN_LOG_TYPE_MOBILE = 103
+LOGIN_LOG_TYPE_QRCODE = 105
 LOGIN_LOG_TYPE_LOGOUT = 200
 LOGIN_LOG_TYPE_LOGOUT_DELETE = 202  # 强制退出（管理后台删除访问令牌）
 

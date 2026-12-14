@@ -7,9 +7,9 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +25,10 @@ from app.system.auth.schemas import (
     AuthLoginReqVO,
     AuthLoginRespVO,
     AuthPermissionInfoRespVO,
+    AuthQrcodeCreateRespVO,
+    AuthQrcodePollReqVO,
+    AuthQrcodePollRespVO,
+    AuthRegisterReqVO,
     AuthResetPasswordReqVO,
     AuthSmsLoginReqVO,
     AuthSmsSendReqVO,
@@ -40,6 +44,7 @@ from app.system.error_code import (
     AUTH_THIRD_LOGIN_NOT_BIND,
     LOGIN_LOG_TYPE_LOGOUT,
     LOGIN_LOG_TYPE_MOBILE,
+    LOGIN_LOG_TYPE_QRCODE,
     LOGIN_LOG_TYPE_SOCIAL,
     LOGIN_LOG_TYPE_USERNAME,
     LOGIN_RESULT_BAD_CREDENTIALS,
@@ -63,6 +68,7 @@ from app.system.social.service import BindPurpose, SocialService
 from app.system.user.service import AdminUserService
 
 if TYPE_CHECKING:
+    from app.system.auth.qrcode import AuthQrcodeService
     from app.system.sms.code import SmsCodeService
     from app.system.user.admin import UserAdminService
 
@@ -99,6 +105,7 @@ class AdminAuthService:
         self._social: SocialService | None = None
         self._sms_codes: SmsCodeService | None = None
         self._user_admin: UserAdminService | None = None
+        self._qrcodes: AuthQrcodeService | None = None
 
     async def _create_login_log(
         self,
@@ -158,7 +165,7 @@ class AdminAuthService:
         return self._social
 
     def set_sms(self, codes: SmsCodeService, user_admin: UserAdminService) -> None:
-        """短信验证码与用户管理（短信登录、找回密码）。"""
+        """短信验证码与用户管理（短信登录、找回密码；用户管理也用于注册）。"""
         self._sms_codes = codes
         self._user_admin = user_admin
 
@@ -229,6 +236,71 @@ class AdminAuthService:
             )
         await user_admin.dispatch_log(scope, request, record)
 
+    async def register(
+        self, scope: TenantScope, data: DataScope, client: Client, req: AuthRegisterReqVO
+    ) -> AuthLoginRespVO:
+        """AdminAuthServiceImpl#register：图形验证码（不通过报 1_002_000_008，不写登录日志）→ 注册用户 → 记录登录日志
+        （类型 100，账号为请求的账号）并创建令牌。"""
+        assert req.username is not None and req.nickname is not None and req.password is not None
+        if self._user_admin is None:
+            raise RuntimeError("用户管理服务未配置")
+        await self._validate_register_captcha(req.captcha_verification)
+        created = await self._user_admin.register_user(
+            scope, data, client.operator, req.username, req.nickname, req.password
+        )
+        return await self._create_token_after_login_success(
+            scope, client, created, req.username, LOGIN_LOG_TYPE_USERNAME
+        )
+
+    async def _validate_register_captcha(self, captcha_verification: str | None) -> None:
+        """AdminAuthServiceImpl#validateCaptcha(AuthRegisterReqVO)：关闭验证码时跳过；开启时先按 CodeEnableGroup 校验
+        非空，再做二次校验。"""
+        if not self._captcha_enable:
+            return
+        if not captcha_verification:
+            raise invalid_param("验证码不能为空")
+        message = await self._captcha.verification(captcha_verification)
+        if message is not None:
+            raise ServiceException.of(AUTH_REGISTER_CAPTCHA_CODE_ERROR, message)
+
+    def set_qrcode(self, qrcodes: AuthQrcodeService) -> None:
+        """扫码登录的二维码存取。"""
+        self._qrcodes = qrcodes
+
+    def _qrcode_service(self) -> AuthQrcodeService:
+        if self._qrcodes is None:
+            raise RuntimeError("扫码登录服务未配置")
+        return self._qrcodes
+
+    async def create_auth_qrcode(self, scope: TenantScope) -> AuthQrcodeCreateRespVO:
+        """AdminAuthQrcodeServiceImpl#createAuthQrcode。"""
+        created = await self._qrcode_service().create_auth_qrcode(scope)
+        return AuthQrcodeCreateRespVO(
+            qrcode_id=created.qrcode_id,
+            secret=created.secret,
+            qr_content=created.qr_content,
+            expires_in=created.expires_in,
+        )
+
+    async def confirm_auth_qrcode(self, scope: TenantScope, qrcode_id: str, user_id: int) -> None:
+        """AdminAuthQrcodeServiceImpl#confirmAuthQrcode：登录用户确认。"""
+        await self._qrcode_service().confirm_auth_qrcode(scope, qrcode_id, user_id)
+
+    async def qrcode_login(self, scope: TenantScope, client: Client, req: AuthQrcodePollReqVO) -> AuthQrcodePollRespVO:
+        """AdminAuthServiceImpl#qrcodeLogin（@DataPermission(enable = false)）：等待确认时只返回状态；已确认时二维码
+        随领取删除，用户不存在报 1_002_003_003，否则记录登录日志（类型 105，账号为用户的账号）并创建令牌。"""
+        assert req.qrcode_id is not None and req.secret is not None
+        status, user_id = await self._qrcode_service().poll_auth_qrcode(scope, req.qrcode_id, req.secret)
+        if user_id is None:
+            return AuthQrcodePollRespVO(status=status)
+        user = await self._users.get_user(scope, user_id)
+        if user is None:
+            raise ServiceException.of(USER_NOT_EXISTS)
+        login = await self._create_token_after_login_success(
+            scope, client, user, user["username"], LOGIN_LOG_TYPE_QRCODE
+        )
+        return AuthQrcodePollRespVO(status=status, login=login)
+
     async def social_authorize_url(self, scope: TenantScope, social_type: int, redirect_uri: str) -> str:
         """AdminAuthServiceImpl 经 SocialClientService#getAuthorizeUrl：管理员类型的社交客户端。"""
         return await self._social_service().get_authorize_url(scope, social_type, USER_TYPE_ADMIN, redirect_uri)
@@ -285,7 +357,7 @@ class AdminAuthService:
         return user
 
     async def _validate_user_status(
-        self, scope: TenantScope, client: Client, user: RowMapping, username: str, log_type: int
+        self, scope: TenantScope, client: Client, user: Mapping[Any, Any], username: str, log_type: int
     ) -> None:
         if user["status"] != STATUS_DISABLE:
             return
@@ -295,7 +367,7 @@ class AdminAuthService:
         raise ServiceException.of(AUTH_LOGIN_USER_DISABLED)
 
     async def _create_token_after_login_success(
-        self, scope: TenantScope, client: Client, user: RowMapping, username: str, log_type: int
+        self, scope: TenantScope, client: Client, user: Mapping[Any, Any], username: str, log_type: int
     ) -> AuthLoginRespVO:
         """Java 先记成功日志（含更新最后登录信息）再签发令牌，签发失败时成功日志已落库。这里三步放进同一事务：先更新
         最后登录信息（排他锁锁住用户行），再签发（锁内复核状态），最后写成功日志；任何一步失败或请求被取消都整体
