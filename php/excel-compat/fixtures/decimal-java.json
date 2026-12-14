@@ -1,0 +1,46 @@
+{
+  "decimal16-numeric.xlsx": [
+    {
+      "username": "q01",
+      "nickname": "q1",
+      "deptId": "9123456789012350",
+      "email": null,
+      "mobile": null,
+      "sex": 1,
+      "status": 0
+    }
+  ],
+  "decimal16-text.xlsx": [
+    {
+      "username": "q01",
+      "nickname": "q1",
+      "deptId": "9123456789012345",
+      "email": null,
+      "mobile": null,
+      "sex": 1,
+      "status": 0
+    }
+  ],
+  "decimal17-numeric.xlsx": [
+    {
+      "username": "q01",
+      "nickname": "q1",
+      "deptId": "31234567890123400",
+      "email": null,
+      "mobile": null,
+      "sex": 1,
+      "status": 0
+    }
+  ],
+  "decimal17-text.xlsx": [
+    {
+      "username": "q01",
+      "nickname": "q1",
+      "deptId": "31234567890123446",
+      "email": null,
+      "mobile": null,
+      "sex": 1,
+      "status": 0
+    }
+  ]
+}
