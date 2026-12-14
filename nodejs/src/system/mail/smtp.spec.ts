@@ -9,16 +9,27 @@ import os from 'node:os';
 import path from 'node:path';
 import tls from 'node:tls';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { addressList, addressText, HEADER_LINE_LIMIT, subjectHeader } from './mail-header.js';
-import { buildMessage, type Envelope, MESSAGE_ID_LIMIT, newMessageId, sendMail, type SmtpAccount, type SmtpOptions } from './smtp.js';
+import {
+  buildMessage,
+  type Envelope,
+  MAX_SEND_DURATION_MS,
+  MESSAGE_ID_LIMIT,
+  newMessageId,
+  sendMail,
+  type SmtpAccount,
+  type SmtpOptions,
+} from './smtp.js';
 
 interface FakeConfig {
   implicit: boolean;
   ehlo: string[];
   reject: Map<string, string>;
   stall: string;
+  /** 收到以此开头的命令后不再应答，也不关闭连接（不用计时器，适合假时钟）。 */
+  hang: string;
   plainChallenge: boolean;
   credentials: { key: string; cert: string } | null;
 }
@@ -124,6 +135,11 @@ class FakeServer {
     return (this.server.address() as net.AddressInfo).port;
   }
 
+  /** 服务端仍打开的连接数。 */
+  get openSockets(): number {
+    return this.sockets.size;
+  }
+
   close(): void {
     for (const timer of this.timers) {
       clearTimeout(timer);
@@ -155,6 +171,9 @@ class FakeServer {
       if (config.stall !== '' && line.toUpperCase().startsWith(config.stall)) {
         const timer = setTimeout(() => conn.destroy(), 2000);
         this.timers.add(timer);
+        return;
+      }
+      if (config.hang !== '' && line.toUpperCase().startsWith(config.hang)) {
         return;
       }
       const rejected = config.reject.get(verb);
@@ -244,6 +263,8 @@ class FakeServer {
 const servers: FakeServer[] = [];
 
 afterEach(() => {
+  // 假时钟用例失败或超时时 finally 不一定执行，这里兜底恢复
+  vi.useRealTimers();
   for (const server of servers.splice(0)) {
     server.close();
   }
@@ -255,6 +276,7 @@ async function fakeServer(configure?: (config: FakeConfig) => void): Promise<Fak
     ehlo: ['AUTH LOGIN PLAIN'],
     reject: new Map(),
     stall: '',
+    hang: '',
     plainChallenge: false,
     credentials: null,
   };
@@ -396,8 +418,12 @@ describe('sendMail', () => {
       config.stall = 'DATA';
     });
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 100);
-    let start = Date.now();
+    // 服务端收到 DATA（客户端已在投递阶段等待）后再取消，不按固定延时，避免负载高时还停在认证阶段
+    let start = 0;
+    void vi.waitFor(() => expect(server.commands).toContain('DATA'), { timeout: 4000 }).then(() => {
+      start = Date.now();
+      controller.abort();
+    });
     expect(await errorOf(sendMail(controller.signal, {}, account(server.port, { timeoutMillis: 5000 }), testEnvelope()))).toBe(
       'SMTP 投递失败：发送已取消',
     );
@@ -408,6 +434,40 @@ describe('sendMail', () => {
     start = Date.now();
     expect(await errorOf(sendMail(undefined, {}, account(quit.port, { timeoutMillis: 300 }), testEnvelope()))).toBe('ok');
     expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  it('库里账号的单步时限超过 10 分钟时，整次发送仍在 10 分钟到期并关闭连接（假时钟）', async () => {
+    for (const timeoutMillis of [MAX_SEND_DURATION_MS + 100_000, 2_147_483_647]) {
+      const server = await fakeServer((config) => {
+        config.hang = 'DATA';
+      });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        let settled = false;
+        const work = errorOf(sendMail(undefined, {}, account(server.port, { timeoutMillis }), testEnvelope())).finally(() => {
+          settled = true;
+        });
+        await vi.waitFor(() => expect(server.commands).toContain('DATA'), { timeout: 10_000 });
+        await vi.advanceTimersByTimeAsync(MAX_SEND_DURATION_MS - 2_000);
+        expect({ timeoutMillis, settled }).toEqual({ timeoutMillis, settled: false });
+        await vi.advanceTimersByTimeAsync(2_000);
+        await vi.waitFor(() => expect(settled).toBe(true), { timeout: 5_000 });
+        expect(await work).toBe(`SMTP 投递超时（整体超过 ${MAX_SEND_DURATION_MS} 毫秒）`);
+        await vi.waitFor(() => expect(server.openSockets).toBe(0), { timeout: 5_000 });
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  }, 30_000);
+
+  it('单步时限短于剩余总时限时仍按单步超时报告', async () => {
+    const server = await fakeServer((config) => {
+      config.hang = 'DATA';
+    });
+    expect(await errorOf(sendMail(undefined, {}, account(server.port, { timeoutMillis: 300 }), testEnvelope()))).toBe(
+      'SMTP 投递超时（300 毫秒）',
+    );
+    await vi.waitFor(() => expect(server.openSockets).toBe(0), { timeout: 5_000 });
   });
 
   it('各阶段的失败归一成固定原因', async () => {

@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { DataSource } from 'typeorm';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ZoneClock } from '../../framework/db/zone-clock.js';
+import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { ServiceException } from '../../framework/exception/service-exception.js';
 import { JavaValue, parseJavaJson } from '../../framework/javajson/java-value.js';
 import { isHutoolEmail } from './mail-email.js';
@@ -13,12 +14,14 @@ import { decodeMailTemplateParams, splitMails } from './mail.dto.js';
 import type { MailAccount, MailRepository, MailTemplate } from './mail.repository.js';
 import {
   formatMailTitle,
+  MailSendStatus,
   MailService,
   MailSet,
   parseTitleAndContentParams,
   smtpAccountOf,
   validateTemplateParams,
 } from './mail.service.js';
+import { MAX_SEND_DURATION_MS } from './smtp.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -147,6 +150,11 @@ describe('邮件的纯函数', () => {
 });
 
 describe('MailService 后台发送', () => {
+  // 假时钟用例失败或超时时 finally 不一定执行，这里兜底恢复
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   function service(): MailService {
     return new MailService({} as DataSource, {} as MailRepository, {} as ZoneClock, {});
   }
@@ -156,6 +164,67 @@ describe('MailService 后台发送', () => {
     mail.runBackground(1n, () => Promise.reject(new Error('boom')));
     expect(await mail.waitIdle(1000)).toBe(true);
   });
+
+  it('库里账号 timeout 超过 10 分钟：后台发送在 10 分钟到期，写 FAILURE 与整体超时原因并关闭连接（假时钟）', async () => {
+    // 只接受连接、不发问候语的服务端
+    const sockets = new Set<net.Socket>();
+    const server = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+      socket.on('error', () => undefined);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as net.AddressInfo).port;
+    const account: MailAccount = {
+      id: 1n,
+      mail: 'sender@example.com',
+      username: 'u',
+      password: 'p',
+      host: '127.0.0.1',
+      port,
+      sslEnable: false,
+      starttlsEnable: false,
+      timeout: 2_147_483_647,
+      createTime: new Date(0),
+    };
+    const updates: Array<{ id: bigint; values: Record<string, unknown> }> = [];
+    const repository = {
+      selectAccount: () => Promise.resolve(account),
+      updateLog: (_manager: unknown, id: bigint, values: Record<string, unknown>) => {
+        updates.push({ id, values });
+        return Promise.resolve(1);
+      },
+    } as unknown as MailRepository;
+    const mail = new MailService({ manager: {} } as DataSource, repository, new ZoneClock('Asia/Shanghai'), { localName: 'test' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const sending = (
+        mail as unknown as { doSendMail(signal: AbortSignal, operator: bigint | null, message: unknown): Promise<void> }
+      ).doSendMail(new AbortController().signal, 9n, {
+        logId: 5n,
+        accountId: 1n,
+        nickname: null,
+        title: 't',
+        content: '<p>c</p>',
+        to: ['to@example.com'],
+        cc: [],
+        bcc: [],
+      });
+      await vi.waitFor(() => expect(sockets.size).toBe(1), { timeout: 10_000 });
+      await vi.advanceTimersByTimeAsync(MAX_SEND_DURATION_MS - 2_000);
+      expect(updates).toEqual([]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.waitFor(() => expect(updates).toHaveLength(1), { timeout: 5_000 });
+      await sending;
+      expect(updates.map(({ id, values }) => [id, values.send_status, values.send_exception, values.updater])).toEqual([
+        [5n, MailSendStatus.FAILURE, `SMTP 连接超时（整体超过 ${MAX_SEND_DURATION_MS} 毫秒）`, '9'],
+      ]);
+      await vi.waitFor(() => expect(sockets.size).toBe(0), { timeout: 5_000 });
+    } finally {
+      vi.useRealTimers();
+      server.close();
+    }
+  }, 30_000);
 
   it('停止服务时超时取消仍在进行的发送', async () => {
     const mail = service();

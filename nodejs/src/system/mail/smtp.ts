@@ -54,8 +54,9 @@ export interface Envelope {
 export const DEFAULT_STEP_TIMEOUT_MS = 60_000;
 
 /**
- * 一次发送（连接到 DATA 结束）的总时限，不小于单步时限。Java 只有每次读写的时限，收件人很多或服务端每步都慢时总时长按
- * 往返次数累加；这里给后台发送设上限，到时关闭连接。
+ * 一次发送（连接到 QUIT）的总时限，固定 10 分钟，不随账号 timeout 放大。Java 只有每次读写的时限，收件人很多或服务端每步
+ * 都慢时总时长按往返次数累加；这里给后台发送设上限，到时关闭连接。管理接口把 timeout 限在 65535 毫秒内，库里原有或导入的
+ * 账号可能更大，这时每一步的截止时间取单步时限与剩余总时限的较小值。
  */
 export const MAX_SEND_DURATION_MS = 10 * 60_000;
 
@@ -575,7 +576,7 @@ function parseExtensions(message: string): Map<string, string> {
  */
 export async function sendMail(signal: AbortSignal | undefined, options: SmtpOptions, account: SmtpAccount, env: Envelope): Promise<string> {
   const stepMs = account.timeoutMillis > 0 ? account.timeoutMillis : DEFAULT_STEP_TIMEOUT_MS;
-  const totalMs = Math.max(MAX_SEND_DURATION_MS, stepMs);
+  const totalMs = MAX_SEND_DURATION_MS;
   const overallEnd = Date.now() + totalMs;
   let expired = false;
   let connection: SmtpConnection | null = null;
@@ -676,7 +677,7 @@ export async function sendMail(signal: AbortSignal | undefined, options: SmtpOpt
       throw fail('投递', error);
     }
     // 邮件已被接收：QUIT 只短暂等待，失败不影响结果
-    conn.setDeadline(Date.now() + Math.min(stepMs, QUIT_TIMEOUT_MS));
+    conn.setDeadline(Math.min(Date.now() + Math.min(stepMs, QUIT_TIMEOUT_MS), overallEnd));
     try {
       await conn.command(221, 'QUIT');
     } catch {
