@@ -1,0 +1,151 @@
+<% if db_type in ("MYSQL", "OCEAN_BASE") %>
+-- 菜单 SQL
+INSERT INTO system_menu(
+    name, permission, type, sort, parent_id,
+    path, icon, component, status, component_name
+)
+VALUES (
+    '<%= table.class_comment %>管理', '', 2, 0, <%= parent_menu_id %>,
+    '<%= simple_class_name_strike_case %>', '', '<%= table.module_name %>/<%= table.business_name %>/index', 0, '<%= table.class_name %>'
+);
+
+-- 按钮父菜单ID
+SELECT @parentId := LAST_INSERT_ID();
+
+-- 按钮 SQL
+<% for function in functions %>
+INSERT INTO system_menu(
+    name, permission, type, sort, parent_id,
+    path, icon, component, status
+)
+VALUES (
+    '<%= table.class_comment %><%= function.name %>', '<%= permission_prefix %>:<%= function.op %>', 3, <%= function.count %>, @parentId,
+    '', '', '', 0
+);
+<% endfor %>
+<% elif db_type in ("ORACLE", "DM", "OSCAR") %>
+-- 菜单 SQL
+INSERT INTO system_menu(
+    name, permission, type, sort, parent_id,
+    path, icon, component, status, component_name
+)
+VALUES (
+    '<%= table.class_comment %>管理', '', 2, 0, <%= parent_menu_id %>,
+    '<%= simple_class_name_strike_case %>', '', '<%= table.module_name %>/<%= table.business_name %>/index', 0, '<%= table.class_name %>'
+);
+
+-- 按钮父菜单ID
+-- 说明：Oracle/达梦/神通 使用序列获取上一个插入的 ID
+<% if db_type == "OSCAR" %>
+-- 注意：神通需要 system_menu 的 id 默认使用 system_menu_seq 序列，参见 sql/tools/README.md 的神通部分
+<% endif %>
+DECLARE
+    v_parent_id NUMBER;
+BEGIN
+    SELECT system_menu_seq.CURRVAL INTO v_parent_id FROM DUAL;
+    -- 按钮 SQL
+<% for function in functions %>
+    INSERT INTO system_menu(
+        name, permission, type, sort, parent_id,
+        path, icon, component, status
+    )
+    VALUES (
+        '<%= table.class_comment %><%= function.name %>', '<%= permission_prefix %>:<%= function.op %>', 3, <%= function.count %>, v_parent_id,
+        '', '', '', 0
+    );
+<% endfor %>
+END;
+/
+<% elif db_type in ("POSTGRE_SQL", "KINGBASE_ES") %>
+-- 菜单 SQL
+INSERT INTO system_menu(
+    name, permission, type, sort, parent_id,
+    path, icon, component, status, component_name
+)
+VALUES (
+    '<%= table.class_comment %>管理', '', 2, 0, <%= parent_menu_id %>,
+    '<%= simple_class_name_strike_case %>', '', '<%= table.module_name %>/<%= table.business_name %>/index', 0, '<%= table.class_name %>'
+);
+
+-- 按钮父菜单ID
+-- 说明：PostgreSQL/KingbaseES 使用 lastval() 获取上一个插入的序列值
+DO $$
+DECLARE
+    v_parent_id BIGINT;
+BEGIN
+    v_parent_id := lastval();
+    -- 按钮 SQL
+<% for function in functions %>
+    INSERT INTO system_menu(
+        name, permission, type, sort, parent_id,
+        path, icon, component, status
+    )
+    VALUES (
+        '<%= table.class_comment %><%= function.name %>', '<%= permission_prefix %>:<%= function.op %>', 3, <%= function.count %>, v_parent_id,
+        '', '', '', 0
+    );
+<% endfor %>
+END $$;
+<% elif db_type in ("SQL_SERVER", "SQL_SERVER2005") %>
+-- 菜单 SQL
+INSERT INTO system_menu(
+    name, permission, type, sort, parent_id,
+    path, icon, component, status, component_name
+)
+VALUES (
+    '<%= table.class_comment %>管理', '', 2, 0, <%= parent_menu_id %>,
+    '<%= simple_class_name_strike_case %>', '', '<%= table.module_name %>/<%= table.business_name %>/index', 0, '<%= table.class_name %>'
+);
+
+-- 按钮父菜单ID
+-- 说明：SQL Server 使用 SCOPE_IDENTITY() 获取上一个插入的自增 ID
+DECLARE @parentId BIGINT;
+SET @parentId = SCOPE_IDENTITY();
+
+-- 按钮 SQL
+<% for function in functions %>
+INSERT INTO system_menu(
+    name, permission, type, sort, parent_id,
+    path, icon, component, status
+)
+VALUES (
+    '<%= table.class_comment %><%= function.name %>', '<%= permission_prefix %>:<%= function.op %>', 3, <%= function.count %>, @parentId,
+    '', '', '', 0
+);
+<% endfor %>
+<% else %>
+-- !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+-- 注意：当前数据库类型 <%= db_type %> 暂不支持自动生成菜单 SQL
+-- 请参考以下 MySQL 语法，手动修改为您的数据库对应的语法
+-- !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+-- 菜单 SQL
+INSERT INTO system_menu(
+    name, permission, type, sort, parent_id,
+    path, icon, component, status, component_name
+)
+VALUES (
+    '<%= table.class_comment %>管理', '', 2, 0, <%= parent_menu_id %>,
+    '<%= simple_class_name_strike_case %>', '', '<%= table.module_name %>/<%= table.business_name %>/index', 0, '<%= table.class_name %>'
+);
+
+-- 按钮父菜单ID
+-- TODO: 请根据您的数据库类型，修改获取上一个插入 ID 的方式
+-- MySQL: SELECT @parentId := LAST_INSERT_ID();
+-- Oracle: SELECT system_menu_seq.CURRVAL INTO v_parent_id FROM DUAL;
+-- PostgreSQL: SELECT lastval() INTO v_parent_id;
+-- SQL Server: SET @parentId = SCOPE_IDENTITY();
+SELECT @parentId := LAST_INSERT_ID();
+
+-- 按钮 SQL
+<% for function in functions %>
+INSERT INTO system_menu(
+    name, permission, type, sort, parent_id,
+    path, icon, component, status
+)
+VALUES (
+    '<%= table.class_comment %><%= function.name %>', '<%= permission_prefix %>:<%= function.op %>', 3, <%= function.count %>, @parentId,
+    '', '', '', 0
+);
+<% endfor %>
+<% endif %>

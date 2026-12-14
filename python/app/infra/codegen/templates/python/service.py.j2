@@ -1,0 +1,104 @@
+"""<%= py_comment(table.class_comment) %>，对应 Java <%= py.klass %>ServiceImpl。"""
+
+from __future__ import annotations
+
+<%= py.service_imports %>
+
+
+def _not_null(values: dict[str, Any]) -> dict[str, Any]:
+    """MyBatis-Plus 的 NOT_NULL 策略：null 字段不写（插入时取列默认值）。"""
+    return {key: value for key, value in values.items() if value is not None}
+
+
+class <%= py.klass %>Service:
+    def __init__(self, database: Database) -> None:
+        self._db = database
+
+    async def create_<%= py.method %>(
+        self,
+        scope: TenantScope,
+        operator: int | None,
+        req: <%= py.klass %>SaveReqVO,
+    ) -> int:
+        """创建<%= py_comment(table.class_comment) %>：请求里的编号为正数时照写。"""
+<% if py.save_columns %>
+        values = _not_null(
+            {
+<% for column in py.save_columns %>
+                <%= py_str(column.column_name) %>: <%= py.col(column).to_model %>,
+<% endfor %>
+            }
+        )
+<% else %>
+        values: dict[str, Any] = {}
+<% endif %>
+        if req.<%= py.pk_attr %> is not None and req.<%= py.pk_attr %> > 0:
+            values[<%= py_str(py.pk_column) %>] = req.<%= py.pk_attr %>
+        async with self._db.session() as session, session.begin():
+            return await repository.insert_row(session, scope, values, self._db.now(), operator)
+
+    async def update_<%= py.method %>(
+        self,
+        scope: TenantScope,
+        operator: int | None,
+        req: <%= py.klass %>SaveReqVO,
+    ) -> None:
+        """更新<%= py_comment(table.class_comment) %>：只写非 null 的字段。"""
+<% if py.save_columns %>
+        values = _not_null(
+            {
+<% for column in py.save_columns %>
+                <%= py_str(column.column_name) %>: <%= py.col(column).to_model %>,
+<% endfor %>
+            }
+        )
+<% else %>
+        values: dict[str, Any] = {}
+<% endif %>
+        async with self._db.session() as session, session.begin():
+            row_id = await self._validate_exists(session, scope, req.<%= py.pk_attr %>)
+            await repository.update_by_id(session, scope, row_id, values, self._db.now(), operator)
+
+    async def delete_<%= py.method %>(
+        self,
+        scope: TenantScope,
+        operator: int | None,
+        row_id: int,
+    ) -> None:
+        """删除<%= py_comment(table.class_comment) %>。"""
+        async with self._db.session() as session, session.begin():
+            await self._validate_exists(session, scope, row_id)
+            await repository.delete_by_ids(session, scope, [row_id], self._db.now(), operator)
+
+    async def delete_<%= py.method %>_list(
+        self,
+        scope: TenantScope,
+        operator: int | None,
+        ids: Sequence[int],
+    ) -> None:
+        """批量删除<%= py_comment(table.class_comment) %>：不校验是否存在，空集合什么都不做。"""
+        async with self._db.session() as session, session.begin():
+            await repository.delete_by_ids(session, scope, ids, self._db.now(), operator)
+
+    async def _validate_exists(self, session: AsyncSession, scope: TenantScope, row_id: int | None) -> int:
+        if row_id is None or await repository.select_by_id(session, scope, row_id) is None:
+            raise ServiceException.of(<%= py.error_not_exists %>)
+        return row_id
+
+    async def get_<%= py.method %>(
+        self,
+        scope: TenantScope,
+        row_id: int,
+    ) -> RowMapping | None:
+        """获得<%= py_comment(table.class_comment) %>。"""
+        async with self._db.session() as session:
+            return await repository.select_by_id(session, scope, row_id)
+
+    async def get_<%= py.method %>_page(
+        self,
+        scope: TenantScope,
+        req: <%= py.klass %>PageReqVO,
+    ) -> PageResult[RowMapping]:
+        """获得<%= py_comment(table.class_comment) %>分页。"""
+        async with self._db.session() as session:
+            return await repository.select_page(session, scope, req)

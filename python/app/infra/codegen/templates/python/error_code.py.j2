@@ -1,0 +1,12 @@
+"""<%= py_comment(table.class_comment + "的错误码。") %>
+
+TODO 待办：请把下面的错误码移到本模块的 error_code.py（对应 Java ErrorCodeConstants），并给「TODO 补充编号」设置
+错误码编号！！！
+"""
+
+from __future__ import annotations
+
+from app.framework.exception import ErrorCode
+
+# ========== <%= py_comment(table.class_comment + " TODO 补充编号") %> ==========
+<%= py.error_not_exists %> = ErrorCode(1_000_000_000, <%= py_str(table.class_comment + "不存在") %>)  # TODO 补充编号

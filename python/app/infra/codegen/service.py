@@ -17,18 +17,32 @@ from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.db import Database
-from app.framework.exception import ServiceException
+from app.framework.exception import NOT_IMPLEMENTED, ServiceException
 from app.framework.page import PageParam, PageResult
 from app.framework.web.params import LongList
 from app.infra.codegen import repository
-from app.infra.codegen.builder import SCENE_ADMIN, TEMPLATE_SUB, build_columns, build_table
-from app.infra.codegen.meta import DbField, DbTable, DbTableInfo, MetaReader
+from app.infra.codegen.builder import (
+    SCENE_ADMIN,
+    TEMPLATE_MASTER_INNER,
+    TEMPLATE_MASTER_NORMAL,
+    TEMPLATE_SUB,
+    build_columns,
+    build_table,
+    is_master_template,
+)
+from app.infra.codegen.engine import GenFile, UnsupportedTemplateError, execute
+from app.infra.codegen.meta import DbField, DbTable, DbTableInfo, MetaReader, db_type_of_url
+from app.infra.codegen.naming import equals_ignore_case, lower_first, remove_prefix, upper_first
 from app.infra.codegen.schemas import CodegenColumnSaveReqVO, CodegenTableSaveReqVO
 from app.infra.db.jdbc import open_connection
 from app.infra.db.service import ID_MASTER, DataSourceConfigService
 from app.infra.error_code import (
+    CODEGEN_COLUMN_NOT_EXISTS,
     CODEGEN_IMPORT_COLUMNS_NULL,
     CODEGEN_IMPORT_TABLE_NULL,
+    CODEGEN_MASTER_GENERATION_FAIL_NO_SUB_TABLE,
+    CODEGEN_MASTER_TABLE_FIELD_DUPLICATE,
+    CODEGEN_MASTER_TABLE_NAME_DUPLICATE,
     CODEGEN_MASTER_TABLE_NOT_EXISTS,
     CODEGEN_SUB_COLUMN_NOT_EXISTS,
     CODEGEN_SYNC_NONE_CHANGE,
@@ -282,3 +296,54 @@ class CodegenService:
         async with self._db.session() as session:
             table = await repository.select_table(session, table_id)
             return table, await repository.select_columns(session, table_id)
+
+    async def generation_codes(self, table_id: int) -> list[GenFile]:
+        """CodegenServiceImpl#generationCodes：校验表与字段存在、主表的子表与关联字段，取数据源的数据库类型，再生成
+        代码（engine.py）。数据源不存在时 Java 取 getUrl 空指针，按系统异常；首版不支持的前端与模板类型在这些校验之后
+        返回「功能未实现」。"""
+        async with self._db.session() as session:
+            table = await repository.select_table(session, table_id)
+            if table is None:
+                raise ServiceException.of(CODEGEN_TABLE_NOT_EXISTS)
+            columns = await repository.select_columns(session, table_id)
+            if not columns:
+                raise ServiceException.of(CODEGEN_COLUMN_NOT_EXISTS)
+            sub_tables: list[RowMapping] = []
+            if is_master_template(table["template_type"]):
+                sub_tables = await repository.select_sub_tables(session, table_id, TEMPLATE_SUB)
+                if not sub_tables:
+                    raise ServiceException.of(CODEGEN_MASTER_GENERATION_FAIL_NO_SUB_TABLE)
+                for sub in sub_tables:
+                    sub_columns = await repository.select_columns(session, sub["id"])
+                    if not any(column["id"] == sub["sub_join_column_id"] for column in sub_columns):
+                        raise ServiceException.of(CODEGEN_SUB_COLUMN_NOT_EXISTS, sub["id"])
+        config = await self._data_sources.get_data_source_config(table["data_source_config_id"])
+        if config is None:
+            raise DataSourceNotFoundError(f"数据源({table['data_source_config_id']}) 不存在，无法取数据库类型")
+        if sub_tables:
+            validate_master_symbols(table, columns, sub_tables)
+        try:
+            return execute(db_type_of_url(config.url), dict(table), [dict(column) for column in columns])
+        except UnsupportedTemplateError:
+            raise ServiceException.of(NOT_IMPLEMENTED) from None
+
+
+def validate_master_symbols(table: RowMapping, columns: Sequence[RowMapping], sub_tables: Sequence[RowMapping]) -> None:
+    """CodegenEngine#initBindingMap 对主子表的命名检查：子表规范化类名与主表、其它子表重复（013）；MASTER_NORMAL、
+    MASTER_INNER 时子表属性名与主表字段重复（014）。"""
+    simple = table["class_name"]
+    if not equals_ignore_case(table["class_name"], table["module_name"]):
+        simple = remove_prefix(table["class_name"], upper_first(table["module_name"]))
+    symbols = {simple}
+    merge = table["template_type"] in (TEMPLATE_MASTER_NORMAL, TEMPLATE_MASTER_INNER)
+    fields = {column["java_field"] for column in columns} if merge else set()
+    for sub in sub_tables:
+        name = remove_prefix(sub["class_name"], upper_first(sub["module_name"]))
+        if name in symbols:
+            raise ServiceException.of(CODEGEN_MASTER_TABLE_NAME_DUPLICATE, name)
+        symbols.add(name)
+        field = lower_first(name) + ("s" if sub["sub_join_many"] else "")
+        if merge:
+            if field in fields:
+                raise ServiceException.of(CODEGEN_MASTER_TABLE_FIELD_DUPLICATE, field)
+            fields.add(field)

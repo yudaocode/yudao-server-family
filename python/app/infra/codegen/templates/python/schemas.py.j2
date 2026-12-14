@@ -1,0 +1,45 @@
+"""<%= py_comment(table.class_comment + "的请求与响应 VO。") %>"""
+
+from __future__ import annotations
+
+<%= py.schemas_imports %>
+
+
+class <%= py.klass %>SaveReqVO(ReqModel):
+    """<%= py_comment(table.class_comment + "新增/修改 Request VO。") %>"""
+
+    <%= py.pk_attr %>: Annotated[int | None, <% if py.pk_alias is not none %>Field(alias=<%= py_str(py.pk_alias) %>), <% endif %>Int64] = None
+<% for column in py.save_columns %>
+    <%= py.col(column).attr %>: <%= py.col(column).req_annotation %> = None<%= line_comment(column.column_comment) %>
+<% endfor %>
+
+
+@dataclass(frozen=True, slots=True)
+class <%= py.klass %>PageReqVO:
+    """<%= py_comment(table.class_comment + "分页 Request VO。") %>"""
+
+    page: PageParam
+<% for column in py.page_columns %>
+    <%= py.col(column).attr %>: <%= py.col(column).query_type %><%= line_comment(column.column_comment) %>
+<% endfor %>
+
+
+class <%= py.klass %>RespVO(RespModel):
+    """<%= py_comment(table.class_comment + " Response VO。") %>"""
+<% for column in py.resp_columns %><% if loop.first %>
+
+<% endif %>
+    <%= py.col(column).attr %>: <%= py.resp_type(column) %><%= line_comment(column.column_comment) %>
+<% endfor %>
+
+    @classmethod
+    def of(cls, row: RowMapping) -> <%= py.klass %>RespVO:
+<% if py.resp_columns %>
+        return cls(
+<% for column in py.resp_columns %>
+            <%= py.col(column).attr %>=<%= py.resp_value(column) %>,
+<% endfor %>
+        )
+<% else %>
+        return cls()
+<% endif %>

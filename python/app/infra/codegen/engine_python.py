@@ -1,0 +1,455 @@
+"""生成 Python 后端代码时每个字段的类型与转换，代替 Java 的 DO、VO、Mapper 模板（取舍同 Go 参照 `engine_go.go`）。
+
+类型对应：Long → int（Int64）；Integer、Short、Byte → int（Int32）；Boolean → bool（库里 `Bit`）；LocalDateTime、Date、
+LocalDate → datetime（`DateTime`，响应为毫秒时间戳）；BigDecimal、Double、Float → 请求按数字原文读成 str、写库与查询前
+转成 Decimal（库里 `Numeric`）；String 与其它类型 → str；多选字段（CodegenHelper#isCollection）→ JSON 数组文本（Long、
+Integer 的请求按 `Int64List` 读取，String 按 `StringList`）。主键一律按 Long 生成。生成的代码按本仓库的分层：models
+（表与列的转换）、schemas（VO）、repository、service、router 与 error_code；导入语句由这里按 ruff isort 的规则排好。
+"""
+
+from __future__ import annotations
+
+import keyword
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel
+from pydantic.alias_generators import to_camel
+
+from app.infra.codegen.builder import BASE_DO_FIELDS, SCENE_APP
+from app.infra.codegen.naming import to_underline_case, upper_first
+
+if TYPE_CHECKING:
+    from app.infra.codegen.engine import GenColumn, GenContext
+
+LINE_LENGTH = 120
+# BaseDO 与租户字段在 models 里固定生成，属性名同列名
+BASE_COLUMNS = ("tenant_id", "creator", "create_time", "updater", "update_time", "deleted")
+_RESERVED = frozenset(dir(BaseModel)) | {"page", "metadata", "table"}
+
+
+def py_str(text: str) -> str:
+    """Python 字符串字面量：反斜杠、引号、控制字符、代理项与不可打印字符转义，其余原样保留。同 ruff format 用双引号，
+    双引号比单引号多时改用单引号。"""
+    quote = "'" if text.count('"') > text.count("'") else '"'
+    out = [quote]
+    for ch in text:
+        code = ord(ch)
+        if ch in (quote, "\\"):
+            out.append("\\" + ch)
+        elif ch in "\n\r\t":
+            out.append({"\n": "\\n", "\r": "\\r", "\t": "\\t"}[ch])
+        elif code < 0x20 or code == 0x7F:
+            out.append(f"\\x{code:02x}")
+        elif 0xD800 <= code <= 0xDFFF or not (ch.isprintable() or ch == " "):
+            out.append(f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}")
+        else:
+            out.append(ch)
+    out.append(quote)
+    return "".join(out)
+
+
+def py_comment(text: str) -> str:
+    """注释与文档字符串里的文案：换行换成空格，反斜杠与双引号换成全角，控制字符、代理项与不可打印字符换成 `?`。"""
+    out = []
+    for ch in text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ").replace("\t", " "):
+        if ch == "\\":
+            out.append("＼")
+        elif ch == '"':
+            out.append("＂")
+        elif 0xD800 <= ord(ch) <= 0xDFFF or not (ch.isprintable() or ch == " "):
+            out.append("?")
+        else:
+            out.append(ch)
+    return "".join(out).strip()
+
+
+def line_comment(text: str) -> str:
+    """行尾注释（文案为空时不写）。"""
+    comment = py_comment(text)
+    return f"  # {comment}" if comment else ""
+
+
+def py_identifier(name: str, *, reserved: frozenset[str] = frozenset()) -> str:
+    """合法、不与关键字和保留名冲突的 Python 标识符：非法字符换成下划线，冲突时加下划线后缀。"""
+    text = "".join(ch if ("a" + ch).isidentifier() else "_" for ch in name) or "_"
+    if not text.isidentifier():
+        text = "_" + text
+    if keyword.iskeyword(text) or keyword.issoftkeyword(text) or text in reserved:
+        text += "_"
+    return text
+
+
+def _name_type(name: str) -> int:
+    """ruff isort 的 order-by-type：常量（全大写）、类（首字母大写）、其余。"""
+    if len(name) > 1 and name.isupper():
+        return 0
+    return 1 if name[:1].isupper() else 2
+
+
+def from_import(module: str, names: Iterable[str]) -> str:
+    ordered = sorted(set(names), key=lambda name: (_name_type(name), name.lower(), name))
+    line = f"from {module} import {', '.join(ordered)}"
+    if len(line) <= LINE_LENGTH:
+        return line
+    return f"from {module} import (\n" + "".join(f"    {name},\n" for name in ordered) + ")"
+
+
+def import_section(*groups: dict[str, set[str]]) -> str:
+    """按标准库、第三方、本仓库分组，组间空一行；`import x`（名字集合为空）排在 `from x import` 之前。"""
+    blocks = []
+    for group in groups:
+        modules = [module for module, names in group.items() if names is not None]
+        plain = sorted(module for module in modules if not group[module])
+        froms = sorted((module for module in modules if group[module]), key=str.lower)
+        lines = [f"import {module}" for module in plain] + [from_import(module, group[module]) for module in froms]
+        if lines:
+            blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def _kind(java_type: str) -> str:
+    if java_type == "Long":
+        return "long"
+    if java_type in ("Integer", "Short", "Byte"):
+        return "int"
+    if java_type == "Boolean":
+        return "bool"
+    if java_type in ("LocalDateTime", "Date", "LocalDate"):
+        return "time"
+    if java_type in ("BigDecimal", "Double", "Float"):
+        return "decimal"
+    return "string"
+
+
+# kind → (请求的类型, Java 类型标记, 响应的类型, 列类型)
+_SCALARS = {
+    "long": ("int | None", "Int64", "int | None", "BigInteger"),
+    "int": ("int | None", "Int32", "int | None", "Integer"),
+    "bool": ("bool | None", "", "bool | None", "Bit()"),
+    "time": ("datetime | None", "DateTime", "datetime | None", "LocalDateTime()"),
+    "decimal": ("str | None", "", "Decimal | None", "Numeric()"),
+    "string": ("str | None", "", "str | None", "Text"),
+}
+
+
+@dataclass(slots=True)
+class PyColumn:
+    """一个字段在 Python 代码里的写法。"""
+
+    attr: str
+    # 属性名按 camelCase 推不出 Java 属性名时显式写 alias
+    alias: str | None
+    base: bool
+    kind: str
+    model_type: str
+    req_annotation: str
+    resp_type: str
+    to_model: str
+    from_row: str
+    query_type: str = ""
+    query_bind: str = ""
+    condition: str = ""
+    primary: bool = False
+
+    @property
+    def resp_annotation(self) -> str:
+        if self.alias is None:
+            return self.resp_type
+        return f"Annotated[{self.resp_type}, Field(alias={py_str(self.alias)})]"
+
+
+def new_py_column(c: GenColumn, attr: str) -> PyColumn:
+    kind = _kind(c.java_type)
+    alias = None if to_camel(attr) == c.java_field else c.java_field
+    key = py_str(c.column_name)
+    column = PyColumn(attr, alias, c.java_field in BASE_DO_FIELDS, kind, "", "", "", f"req.{attr}", f"row[{key}]")
+    meta = [] if alias is None else [f"Field(alias={py_str(alias)})"]
+    if c.is_collection:
+        column.model_type, column.to_model, column.from_row = (
+            "Text",
+            f"encode_list(req.{attr})",
+            f"decode_list(row[{key}])",
+        )
+        if kind == "string":
+            base, column.resp_type, meta = "list[str] | None", "list[str | None] | None", [*meta, "StringList"]
+        else:
+            base, column.resp_type, meta = "list[int | None] | None", "list[int | None] | None", [*meta, "Int64List"]
+    else:
+        base, marker, column.resp_type, column.model_type = _SCALARS[kind]
+        if marker:
+            meta.append(marker)
+        if kind == "decimal":
+            column.to_model = f"decimal_of(req.{attr})"
+    # SaveReqVO：非空且非主键时，字符串与集合 @NotEmpty，其余 @NotNull
+    if not c.nullable and not c.primary_key:
+        rule = "NotEmpty" if c.java_type == "String" or c.is_collection else "NotNull"
+        meta.append(f"{rule}({py_str(c.column_comment + '不能为空')})")
+    column.req_annotation = f"Annotated[{base}, {', '.join(meta)}]" if meta else base
+    _query(c, column)
+    return column
+
+
+def _query(c: GenColumn, column: PyColumn) -> None:
+    """分页查询条件（Java mapper.vm 的 listCondition 宏与 LambdaQueryWrapperX）。"""
+    name = py_str(c.java_field)
+    target = f"table.c[{py_str(c.column_name)}]"
+    value = f"req.{column.attr}"
+    binders = {"int": ("int | None", "int32"), "long": ("int | None", "int64"), "bool": ("bool | None", "boolean")}
+    query_type, method = binders.get(column.kind, ("str | None", "string"))
+    bind = f"binder.{method}({name})"
+    condition = c.list_operation_condition
+    if condition == "LIKE":
+        query_type, bind = "str | None", f"binder.string({name})"
+    elif column.kind == "decimal":
+        query_type, bind = "Decimal | None", f"decimal_of(binder.string({name}))"
+    column.query_type, column.query_bind = query_type, bind
+    if c.is_collection:
+        negate = "True" if condition == "!=" else "False"
+        column.condition = f"json_array_contains_if_present({target}, {value}, negate={negate})"
+    elif condition == "BETWEEN" and column.kind == "time":
+        column.query_type, column.query_bind = "TimeRange", f"binder.time_range({name})"
+        column.condition = f"between_if_present({target}, *{value})"
+    elif condition in ("=", "BETWEEN"):
+        # 非时间字段的范围查询首版按相等处理（同 Go 参照）
+        column.condition = f"eq_if_present({target}, {value})"
+    elif condition == "!=":
+        column.condition = f"ne_if_present({target}, {value})"
+    elif condition in (">", ">=", "<", "<="):
+        column.condition = f"compare_if_present({target}, {py_str(condition)}, {value})"
+    elif condition == "LIKE":
+        column.condition = f"like_if_present({target}, {value})"
+
+
+def base_resp_type(java_field: str) -> str:
+    """BaseDO 与租户字段在 RespVO 里的类型。"""
+    if java_field in ("createTime", "updateTime"):
+        return "datetime | None"
+    if java_field == "tenantId":
+        return "int"
+    if java_field == "deleted":
+        return "bool"
+    return "str | None"
+
+
+@dataclass(slots=True)
+class PyContext:
+    """Python 模板的包级信息与各文件的导入。"""
+
+    package: str
+    klass: str
+    method: str
+    error_not_exists: str
+    admin_scene: bool
+    pk_column: str = "id"
+    pk_attr: str = "id"
+    pk_alias: str | None = None
+    columns: dict[int, PyColumn] = field(default_factory=dict)
+    model_columns: list[GenColumn] = field(default_factory=list)
+    save_columns: list[GenColumn] = field(default_factory=list)
+    resp_columns: list[GenColumn] = field(default_factory=list)
+    page_columns: list[GenColumn] = field(default_factory=list)
+
+    def col(self, column: GenColumn) -> PyColumn:
+        return self.columns[id(column)]
+
+    def access(self, permission_prefix: str, op: str) -> str:
+        """管理后台按权限码，用户 App 只要求登录（Java app 控制器不带 @PreAuthorize）。"""
+        if self.admin_scene:
+            return f"require_permission({py_str(permission_prefix + ':' + op)})"
+        return "AUTHENTICATED"
+
+    def resp_type(self, c: GenColumn) -> str:
+        column = self.col(c)
+        if column.primary:
+            return "int" if self.pk_alias is None else f"Annotated[int, Field(alias={py_str(self.pk_alias)})]"
+        if column.base:
+            return base_resp_type(c.java_field)
+        return column.resp_annotation
+
+    def resp_value(self, c: GenColumn) -> str:
+        column = self.col(c)
+        if column.primary:
+            return f"row[{py_str(self.pk_column)}]"
+        if column.base:
+            return f"row[{py_str(to_underline_case(c.java_field))}]"
+        return column.from_row
+
+    def uses(self, columns: Iterable[GenColumn], text: str, attr: str = "condition") -> bool:
+        return any(text in getattr(self.col(c), attr) for c in columns)
+
+    @property
+    def has_collection(self) -> bool:
+        return any(c.is_collection for c in self.model_columns)
+
+    @property
+    def has_decimal(self) -> bool:
+        return self.uses(self.save_columns, "decimal_of(", "to_model") or self.uses(
+            self.page_columns, "decimal_of(", "query_bind"
+        )
+
+    # ---------- 各文件的导入 ----------
+
+    @property
+    def models_imports(self) -> str:
+        types = {self.col(c).model_type.removesuffix("()") for c in self.model_columns}
+        stdlib: dict[str, set[str]] = {}
+        first: dict[str, set[str]] = {"app.framework.db": {"Deleted", "LocalDateTime"} | (types & {"Bit"})}
+        if self.has_collection:
+            stdlib |= {"json": set(), "typing": {"Any"}}
+        if self.has_decimal:
+            stdlib["decimal"] = {"Decimal", "InvalidOperation"}
+            first["app.framework.exception"] = {"type_mismatch"}
+        sqlalchemy = {"BigInteger", "Column", "MetaData", "String", "Table"} | (types & {"Integer", "Numeric", "Text"})
+        return import_section(stdlib, {"sqlalchemy": sqlalchemy}, first)
+
+    @property
+    def schemas_imports(self) -> str:
+        save = [self.col(c).req_annotation for c in self.save_columns]
+        resp = [self.resp_type(c) for c in self.resp_columns]
+        query = [self.col(c).query_type for c in self.page_columns]
+        texts = save + resp + query
+        stdlib: dict[str, set[str]] = {"dataclasses": {"dataclass"}, "typing": {"Annotated"}}
+        if any("datetime" in text for text in texts):
+            stdlib["datetime"] = {"datetime"}
+        if any("Decimal" in text for text in resp + query):
+            stdlib["decimal"] = {"Decimal"}
+        third: dict[str, set[str]] = {"sqlalchemy": {"RowMapping"}}
+        if self.pk_alias is not None or any("Field(" in text for text in save + resp):
+            third["pydantic"] = {"Field"}
+        markers = {"Int64"} | {
+            name for name in ("DateTime", "Int32", "Int64List", "StringList") if any(name in text for text in save)
+        }
+        first: dict[str, set[str]] = {
+            "app.framework.page": {"PageParam"},
+            "app.framework.web.request": markers | {"ReqModel"},
+            "app.framework.web.result": {"RespModel"},
+        }
+        rules = {name for name in ("NotEmpty", "NotNull") if any(f"{name}(" in text for text in save)}
+        if rules:
+            first["app.framework.web.validation"] = rules
+        if "TimeRange" in query:
+            first["app.framework.web.params"] = {"TimeRange"}
+        if any("decode_list(" in self.resp_value(c) for c in self.resp_columns):
+            first[self.package + ".models"] = {"decode_list"}
+        return import_section(stdlib, third, first)
+
+    @property
+    def repository_helpers(self) -> list[str]:
+        return [
+            name
+            for name in ("ne_if_present", "compare_if_present", "json_array_contains_if_present")
+            if self.uses(self.page_columns, name + "(")
+        ]
+
+    @property
+    def repository_imports(self) -> str:
+        helpers = self.repository_helpers
+        stdlib: dict[str, set[str]] = {
+            "collections.abc": {"Sequence"},
+            "datetime": {"datetime"},
+            "typing": {"Any"},
+        }
+        if "json_array_contains_if_present" in helpers:
+            stdlib["json"] = set()
+        sqlalchemy = {"ColumnElement", "RowMapping", "Select", "insert", "select", "update"}
+        if helpers:
+            sqlalchemy.add("true")
+        if "json_array_contains_if_present" in helpers:
+            sqlalchemy |= {"not_", "or_"}
+        db = {"audit_values", "first_mapping", "insert_returning_id", "mark_deleted_by", "not_deleted"}
+        db |= {
+            name
+            for name in ("eq_if_present", "like_if_present", "between_if_present")
+            if self.uses(self.page_columns, name + "(")
+        }
+        first: dict[str, set[str]] = {
+            "app.framework.db": db,
+            "app.framework.page": {"PageResult", "paginate"},
+            "app.framework.tenant": {"TenantScope"},
+            self.package + ".models": {"table"},
+            self.package + ".schemas": {self.klass + "PageReqVO"},
+        }
+        return import_section(stdlib, {"sqlalchemy": sqlalchemy, "sqlalchemy.ext.asyncio": {"AsyncSession"}}, first)
+
+    @property
+    def service_imports(self) -> str:
+        first: dict[str, set[str]] = {
+            "app.framework.db": {"Database"},
+            "app.framework.exception": {"ServiceException"},
+            "app.framework.page": {"PageResult"},
+            "app.framework.tenant": {"TenantScope"},
+            self.package: {"repository"},
+            self.package + ".error_code": {self.error_not_exists},
+            self.package + ".schemas": {self.klass + "PageReqVO", self.klass + "SaveReqVO"},
+        }
+        models = {
+            name for name in ("encode_list", "decimal_of") if self.uses(self.save_columns, name + "(", "to_model")
+        }
+        if models:
+            first[self.package + ".models"] = models
+        stdlib: dict[str, set[str]] = {"collections.abc": {"Sequence"}, "typing": {"Any"}}
+        third: dict[str, set[str]] = {"sqlalchemy": {"RowMapping"}, "sqlalchemy.ext.asyncio": {"AsyncSession"}}
+        return import_section(stdlib, third, first)
+
+    @property
+    def router_imports(self) -> str:
+        security = {"operator", "tenant_scope", "require_permission" if self.admin_scene else "AUTHENTICATED"}
+        first: dict[str, set[str]] = {
+            "app.framework.web.params": {"QueryBinder", "required_long", "required_long_list"},
+            "app.framework.web.request": {"Params", "bind_json"},
+            "app.framework.web.result": {"success"},
+            "app.framework.web.routing": {"RouteGroup"},
+            "app.framework.web.security": security,
+            self.package + ".schemas": {self.klass + name for name in ("PageReqVO", "RespVO", "SaveReqVO")},
+            self.package + ".service": {self.klass + "Service"},
+        }
+        if self.uses(self.page_columns, "decimal_of(", "query_bind"):
+            first[self.package + ".models"] = {"decimal_of"}
+        third = {"starlette.requests": {"Request"}, "starlette.responses": {"Response"}}
+        return import_section({}, third, first)
+
+
+def new_py_context(ctx: GenContext) -> PyContext:
+    klass = upper_first(ctx.simple_class_name)
+    if not klass[:1].isupper():
+        klass = "X" + klass
+    py = PyContext(
+        package=f"app.{ctx.table['module_name']}.{ctx.table['business_name']}",
+        klass=py_identifier(klass),
+        method=py_identifier(ctx.simple_class_name_underline_case.lower()),
+        error_not_exists=py_identifier(ctx.simple_class_name_underline_case.upper() + "_NOT_EXISTS"),
+        admin_scene=ctx.table["scene"] != SCENE_APP,
+    )
+    for c in ctx.columns:
+        py.columns[id(c)] = new_py_column(c, py_identifier(to_underline_case(c.java_field), reserved=_RESERVED))
+    used = {"id", *BASE_COLUMNS}
+    primary = ctx.primary_column
+    if primary is not None:
+        column = py.col(primary)
+        column.primary = True
+        py.pk_column = primary.column_name
+        if column.attr not in BASE_COLUMNS:
+            py.pk_attr = column.attr
+        py.pk_alias = None if to_camel(py.pk_attr) == primary.java_field else primary.java_field
+        used.add(py.pk_attr)
+    for c in ctx.columns:
+        column = py.col(c)
+        if column.base or c is primary:
+            if c.list_operation_result:
+                py.resp_columns.append(c)
+            if c.list_operation:
+                py.page_columns.append(c)
+            continue
+        if column.attr in used:
+            continue  # 与固定字段或前面的字段重名（如没有主键标记的 id 列）
+        used.add(column.attr)
+        py.model_columns.append(c)
+        if c.create_operation or c.update_operation:
+            py.save_columns.append(c)
+        if c.list_operation_result:
+            py.resp_columns.append(c)
+        if c.list_operation:
+            py.page_columns.append(c)
+    return py

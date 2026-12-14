@@ -1,0 +1,57 @@
+import request from '@/config/axios'
+import type { Dayjs } from 'dayjs';
+
+/** <%= table.class_comment %>信息 */
+export interface <%= simple_class_name %> {
+  <% for column in columns %>
+    <% if column.create_operation or column.update_operation %>
+      <% if column.is_collection %>
+          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: <%= column.collection_ts_type %>; // <%= column.column_comment %>
+      <% elif column.java_type_lower in ("long", "integer", "short", "double", "bigdecimal") %>
+          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: number; // <%= column.column_comment %>
+      <% elif column.java_type_lower in ("date", "localdate", "localdatetime") %>
+          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: string | Dayjs; // <%= column.column_comment %>
+      <% else %>
+          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: <%= column.java_type_lower %>; // <%= column.column_comment %>
+      <% endif %>
+    <% endif %>
+  <% endfor %>
+  }
+
+// <%= table.class_comment %> API
+export const <%= simple_class_name %>Api = {
+  // 查询<%= table.class_comment %>分页
+  get<%= simple_class_name %>Page: async (params: any) => {
+    return await request.get({ url: `<%= base_url %>/page`, params })
+  },
+
+  // 查询<%= table.class_comment %>详情
+  get<%= simple_class_name %>: async (id: number) => {
+    return await request.get({ url: `<%= base_url %>/get?id=` + id })
+  },
+
+  // 新增<%= table.class_comment %>
+  create<%= simple_class_name %>: async (data: <%= simple_class_name %>) => {
+    return await request.post({ url: `<%= base_url %>/create`, data })
+  },
+
+  // 修改<%= table.class_comment %>
+  update<%= simple_class_name %>: async (data: <%= simple_class_name %>) => {
+    return await request.put({ url: `<%= base_url %>/update`, data })
+  },
+
+  // 删除<%= table.class_comment %>
+  delete<%= simple_class_name %>: async (id: number) => {
+    return await request.delete({ url: `<%= base_url %>/delete?id=` + id })
+  },
+
+  /** 批量删除<%= table.class_comment %> */
+  delete<%= simple_class_name %>List: async (ids: number[]) => {
+    return await request.delete({ url: `<%= base_url %>/delete-list?ids=${ids.join(',')}` })
+  },
+
+  // 导出<%= table.class_comment %> Excel
+  export<%= simple_class_name %>: async (params) => {
+    return await request.download({ url: `<%= base_url %>/export-excel`, params })
+  },
+}

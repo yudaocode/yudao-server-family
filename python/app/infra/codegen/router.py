@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import tzinfo
+import asyncio
+import io
+import zipfile
+from datetime import datetime, tzinfo
 
 from starlette.requests import Request
 from starlette.responses import Response
@@ -15,16 +18,19 @@ from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import authorize, login_user, operator, require_permission
 from app.framework.web.validation import validate
+from app.infra.codegen.engine import GenFile
 from app.infra.codegen.schemas import (
     CodegenColumnRespVO,
     CodegenColumnSaveReqVO,
     CodegenCreateListReqVO,
     CodegenDetailRespVO,
+    CodegenPreviewRespVO,
     CodegenTableRespVO,
     CodegenTableSaveReqVO,
     DatabaseTableRespVO,
 )
 from app.infra.codegen.service import CodegenService
+from app.infra.file.attachment import content_disposition
 
 _PREFIX = "/infra/codegen"
 _UPDATE_FIELDS = {"table": FieldType.RAW, "columns": FieldType.RAW}
@@ -174,3 +180,35 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         await authorize(request)
         await service.delete_codegen_list(operator(request), ids)
         return success(True)
+
+    @routes.route("GET", _PREFIX + "/preview", require_permission("infra:codegen:preview"), summary="预览生成代码")
+    async def preview_codegen(request: Request) -> Response:
+        table_id = required_long(await Params.of(request), "tableId")
+        await authorize(request)
+        files = await service.generation_codes(table_id)
+        return success([CodegenPreviewRespVO(file_path=file.path, code=file.code) for file in files])
+
+    @routes.route("GET", _PREFIX + "/download", require_permission("infra:codegen:download"), summary="下载生成代码")
+    async def download_codegen(request: Request) -> Response:
+        """CodegenController#downloadCodegen：hutool ZipUtil.zip 按生成顺序写入各文件（DEFLATED，不写目录项），经
+        FileTypeUtils#writeAttachment 以附件输出 codegen.zip。"""
+        table_id = required_long(await Params.of(request), "tableId")
+        await authorize(request)
+        files = await service.generation_codes(table_id)
+        modified = datetime.now(request.app.state.time_zone)
+        content = await asyncio.to_thread(zip_files, files, modified)
+        headers = {
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": content_disposition("attachment", "codegen.zip"),
+        }
+        return Response(content, media_type="application/zip", headers=headers)
+
+
+def zip_files(files: list[GenFile], modified: datetime) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for file in files:
+            entry = zipfile.ZipInfo(file.path, date_time=modified.timetuple()[:6])
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(entry, file.code.encode("utf-8"))
+    return buffer.getvalue()

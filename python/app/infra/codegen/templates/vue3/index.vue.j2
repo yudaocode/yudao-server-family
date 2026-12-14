@@ -1,0 +1,282 @@
+<template>
+  <ContentWrap>
+    <!-- 搜索工作栏 -->
+    <el-form
+      class="-mb-15px"
+      :model="queryParams"
+      ref="queryFormRef"
+      :inline="true"
+      label-width="68px"
+    >
+    <% for column in columns %>
+        <% if column.list_operation %>
+            <% if column.html_type == "input" %>
+      <el-form-item label="<%= column.column_comment %>" prop="<%= column.java_field %>">
+        <el-input
+          v-model="queryParams.<%= column.java_field %>"
+          placeholder="请输入<%= column.column_comment %>"
+          clearable
+          @keyup.enter="handleQuery"
+          class="!w-240px"
+        />
+      </el-form-item>
+            <% elif column.html_type in ("select", "radio") or column.is_collection %>
+      <el-form-item label="<%= column.column_comment %>" prop="<%= column.java_field %>">
+        <el-select
+          v-model="queryParams.<%= column.java_field %>"
+          placeholder="请选择<%= column.column_comment %>"
+          clearable
+          class="!w-240px"
+        >
+                <% if column.dict_type != "" %>
+          <el-option
+            v-for="dict in <%= column.dict_method %>(DICT_TYPE.<%= column.dict_type_upper %>)"
+            :key="<% if column.java_type == "Boolean" %>String(dict.value)<% else %>dict.value<% endif %>"
+            :label="dict.label"
+            :value="dict.value"
+          />
+                <% else %>
+          <el-option label="请选择字典生成" value="" />
+                <% endif %>
+        </el-select>
+      </el-form-item>
+    <% elif column.html_type == "datetime" %>
+      <% if column.list_operation_condition != "BETWEEN" %>
+      <el-form-item label="<%= column.column_comment %>" prop="<%= column.java_field %>">
+        <el-date-picker
+          v-model="queryParams.<%= column.java_field %>"
+          value-format="YYYY-MM-DD"
+          type="date"
+          placeholder="选择<%= column.column_comment %>"
+          clearable
+          class="!w-240px"
+        />
+      </el-form-item>
+      <% else %>
+      <el-form-item label="<%= column.column_comment %>" prop="<%= column.java_field %>">
+        <el-date-picker
+          v-model="queryParams.<%= column.java_field %>"
+          value-format="YYYY-MM-DD HH:mm:ss"
+          type="daterange"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          :default-time="[new Date('1 00:00:00'), new Date('1 23:59:59')]"
+          class="!w-220px"
+        />
+      </el-form-item>
+      <% endif %>
+    <% endif %>
+    <% endif %>
+    <% endfor %>
+      <el-form-item>
+        <el-button @click="handleQuery"><Icon icon="ep:search" class="mr-5px" /> 搜索</el-button>
+        <el-button @click="resetQuery"><Icon icon="ep:refresh" class="mr-5px" /> 重置</el-button>
+        <el-button
+          type="primary"
+          plain
+          @click="openForm('create')"
+          v-hasPermi="['<%= permission_prefix %>:create']"
+        >
+          <Icon icon="ep:plus" class="mr-5px" /> 新增
+        </el-button>
+        <el-button
+          type="success"
+          plain
+          @click="handleExport"
+          :loading="exportLoading"
+          v-hasPermi="['<%= permission_prefix %>:export']"
+        >
+          <Icon icon="ep:download" class="mr-5px" /> 导出
+        </el-button>
+        <el-button
+            type="danger"
+            plain
+            :disabled="isEmpty(checkedIds)"
+            @click="handleDeleteBatch"
+            v-hasPermi="['<%= table.module_name %>:<%= simple_class_name_strike_case %>:delete']"
+        >
+          <Icon icon="ep:delete" class="mr-5px" /> 批量删除
+        </el-button>
+      </el-form-item>
+    </el-form>
+  </ContentWrap>
+
+  <!-- 列表 -->
+  <ContentWrap>
+    <el-table
+        row-key="id"
+        v-loading="loading"
+        :data="list"
+        :stripe="true"
+        :show-overflow-tooltip="true"
+        @selection-change="handleRowCheckboxChange"
+    >
+    <el-table-column type="selection" width="55" />
+      <% for column in columns %>
+      <% if column.list_operation_result %>
+        <% if column.java_type == "LocalDateTime" %>
+      <el-table-column
+        label="<%= column.column_comment %>"
+        align="center"
+        prop="<%= column.java_field %>"
+        :formatter="dateFormatter"
+        width="180px"
+      />
+        <% elif column.dict_type != "" %>
+      <el-table-column label="<%= column.column_comment %>" align="center" prop="<%= column.java_field %>">
+        <template #default="scope">
+          <dict-tag :type="DICT_TYPE.<%= column.dict_type_upper %>" :value="scope.row.<%= column.java_field %>" />
+        </template>
+      </el-table-column>
+        <% else %>
+      <el-table-column label="<%= column.column_comment %>" align="center" prop="<%= column.java_field %>" />
+        <% endif %>
+      <% endif %>
+    <% endfor %>
+      <el-table-column label="操作" align="center" min-width="120px">
+        <template #default="scope">
+          <el-button
+            link
+            type="primary"
+            @click="openForm('update', scope.row.id)"
+            v-hasPermi="['<%= permission_prefix %>:update']"
+          >
+            编辑
+          </el-button>
+          <el-button
+            link
+            type="danger"
+            @click="handleDelete(scope.row.id)"
+            v-hasPermi="['<%= permission_prefix %>:delete']"
+          >
+            删除
+          </el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <!-- 分页 -->
+    <Pagination
+      :total="total"
+      v-model:page="queryParams.pageNo"
+      v-model:limit="queryParams.pageSize"
+      @pagination="getList"
+    />
+  </ContentWrap>
+
+  <!-- 表单弹窗：添加/修改 -->
+  <<%= simple_class_name %>Form ref="formRef" @success="getList" />
+</template>
+
+<script setup lang="ts">
+import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
+import { isEmpty } from '@/utils/is'
+import { dateFormatter } from '@/utils/formatTime'
+import download from '@/utils/download'
+import { <%= simple_class_name %>Api, <%= simple_class_name %> } from '@/api/<%= table.module_name %>/<%= table.business_name %>'
+import <%= simple_class_name %>Form from './<%= simple_class_name %>Form.vue'
+
+/** <%= table.class_comment %> 列表 */
+defineOptions({ name: '<%= table.class_name %>' })
+
+const message = useMessage() // 消息弹窗
+const { t } = useI18n() // 国际化
+
+const loading = ref(true) // 列表的加载中
+const list = ref<<%= simple_class_name %>[]>([]) // 列表的数据
+const total = ref(0) // 列表的总页数
+const queryParams = reactive({
+  pageNo: 1,
+  pageSize: 10,
+  <% for column in columns %>
+    <% if column.list_operation %>
+      <% if (column.list_operation_condition == "BETWEEN") and (not column.is_collection) %>
+  <%= column.java_field %>: [],
+      <% else %>
+  <%= column.java_field %>: undefined,
+      <% endif %>
+    <% endif %>
+  <% endfor %>
+})
+const queryFormRef = ref() // 搜索的表单
+const exportLoading = ref(false) // 导出的加载中
+
+/** 查询列表 */
+const getList = async () => {
+  loading.value = true
+  try {
+    const data = await <%= simple_class_name %>Api.get<%= simple_class_name %>Page(queryParams)
+    list.value = data.list
+    total.value = data.total
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 搜索按钮操作 */
+const handleQuery = () => {
+  queryParams.pageNo = 1
+  getList()
+}
+
+/** 重置按钮操作 */
+const resetQuery = () => {
+  queryFormRef.value.resetFields()
+  handleQuery()
+}
+
+/** 添加/修改操作 */
+const formRef = ref()
+const openForm = (type: string, id?: number) => {
+  formRef.value.open(type, id)
+}
+
+/** 删除按钮操作 */
+const handleDelete = async (id: number) => {
+  try {
+    // 删除的二次确认
+    await message.delConfirm()
+    // 发起删除
+    await <%= simple_class_name %>Api.delete<%= simple_class_name %>(id)
+    message.success(t('common.delSuccess'))
+    // 刷新列表
+    await getList()
+  } catch {}
+}
+
+/** 批量删除<%= table.class_comment %> */
+const handleDeleteBatch = async () => {
+  try {
+    // 删除的二次确认
+    await message.delConfirm()
+    await <%= simple_class_name %>Api.delete<%= simple_class_name %>List(checkedIds.value);
+    checkedIds.value = [];
+    message.success(t('common.delSuccess'))
+    await getList();
+  } catch {}
+}
+
+const checkedIds = ref<number[]>([])
+const handleRowCheckboxChange = (records: <%= simple_class_name %>[]) => {
+  checkedIds.value = records.map((item) => item.id!);
+}
+
+/** 导出按钮操作 */
+const handleExport = async () => {
+  try {
+    // 导出的二次确认
+    await message.exportConfirm()
+    // 发起导出
+    exportLoading.value = true
+    const data = await <%= simple_class_name %>Api.export<%= simple_class_name %>(queryParams)
+    download.excel(data, '<%= table.class_comment %>.xls')
+  } catch {
+  } finally {
+    exportLoading.value = false
+  }
+}
+
+/** 初始化 **/
+onMounted(() => {
+  getList()
+})
+</script>

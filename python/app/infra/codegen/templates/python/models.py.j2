@@ -1,0 +1,50 @@
+"""<%= py_comment(table.class_comment + "的表映射（SQLAlchemy Core）与列值的转换。") %>"""
+
+from __future__ import annotations
+
+<%= py.models_imports %>
+
+metadata = MetaData()
+
+# <%= py_comment(table.class_comment) %> DO：继承 BaseDO，按租户隔离
+table = Table(
+    <%= py_str(table.table_name) %>,
+    metadata,
+    Column(<%= py_str(py.pk_column) %>, BigInteger, primary_key=True),
+<% for column in py.model_columns %>
+    Column(<%= py_str(column.column_name) %>, <%= py.col(column).model_type %>),<%= line_comment(column.column_comment) %>
+<% endfor %>
+    Column("tenant_id", BigInteger),
+    Column("creator", String(64)),
+    Column("create_time", LocalDateTime()),
+    Column("updater", String(64)),
+    Column("update_time", LocalDateTime()),
+    Column("deleted", Deleted()),
+)
+<% if py.has_collection %>
+
+
+def encode_list(values: list[Any] | None) -> str | None:
+    """多选字段写成 JSON 数组文本（JacksonTypeHandler）。"""
+    return None if values is None else json.dumps(values, ensure_ascii=False, separators=(",", ":"))
+
+
+def decode_list(text: str | None) -> list[Any] | None:
+    """读出多选字段的 JSON 数组文本。"""
+    return None if text is None or text == "" else list(json.loads(text))
+<% endif %>
+<% if py.has_decimal %>
+
+
+def decimal_of(value: str | None) -> Decimal | None:
+    """BigDecimal 等字段：数字原文转成 Decimal，不是有限的数字时按请求参数类型错误。"""
+    if value is None:
+        return None
+    try:
+        number = Decimal(value)
+    except InvalidOperation:
+        raise type_mismatch(value) from None
+    if not number.is_finite():
+        raise type_mismatch(value)
+    return number
+<% endif %>

@@ -1,0 +1,6 @@
+"""<%= py_comment(table.class_comment) %>（<%= py_comment(table.table_name) %>），由代码生成器生成。
+
+接入：把 error_code.py 的错误码移到本模块的 error_code.py 并补充编号，models.py 的表移到本模块的 models/tables.py；
+在 main.py 装配时登记 `router.register(routes, service.<%= py.klass %>Service(database))`<% if not py.admin_scene %>（用户 App 的路由组）<% endif %>，
+并在启动检查的表与列里加上该表。导出 Excel（/export-excel）在 Excel 阶段补充。
+"""

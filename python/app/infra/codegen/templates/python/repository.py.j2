@@ -1,0 +1,103 @@
+"""<%= py_comment(table.class_comment + "的读写（带 tenant_id）。") %>"""
+
+from __future__ import annotations
+
+<%= py.repository_imports %>
+
+_PK = table.c[<%= py_str(py.pk_column) %>]
+
+
+def _select(scope: TenantScope, *conditions: ColumnElement[bool]) -> Select[Any]:
+    return select(table).where(scope.where(table), not_deleted(table), *conditions)
+<% if "ne_if_present" in py.repository_helpers %>
+
+
+def ne_if_present(column: Any, value: object) -> ColumnElement[bool]:
+    """neIfPresent：值非 null（字符串还要非空串）时 `column <> 值`。"""
+    if value is None or value == "":
+        return true()
+    condition: ColumnElement[bool] = column != value
+    return condition
+<% endif %>
+<% if "compare_if_present" in py.repository_helpers %>
+
+
+def compare_if_present(column: Any, op: str, value: object) -> ColumnElement[bool]:
+    """gtIfPresent、geIfPresent、ltIfPresent、leIfPresent：值非 null 时 `column op 值`。"""
+    if value is None:
+        return true()
+    if op == ">":
+        condition: ColumnElement[bool] = column > value
+    elif op == ">=":
+        condition = column >= value
+    elif op == "<":
+        condition = column < value
+    else:
+        condition = column <= value
+    return condition
+<% endif %>
+<% if "json_array_contains_if_present" in py.repository_helpers %>
+
+
+def json_array_contains_if_present(column: Any, value: object, *, negate: bool) -> ColumnElement[bool]:
+    """多选字段（JSON 数组文本）按「包含该元素」查询：值非空时匹配 `[值]`、`[值,…`、`…,值,…`、`…,值]` 四种位置（不转义
+    % 与 _，同 MyBatis-Plus）；negate 为 True 时（条件 !=）匹配「为 NULL 或不包含」。"""
+    if value is None or value == "":
+        return true()
+    element = json.dumps(value, ensure_ascii=False)
+    contains = or_(
+        column == f"[{element}]",
+        column.like(f"[{element},%"),
+        column.like(f"%,{element},%"),
+        column.like(f"%,{element}]"),
+    )
+    condition: ColumnElement[bool] = or_(column.is_(None), not_(contains)) if negate else contains
+    return condition
+<% endif %>
+
+
+async def select_by_id(session: AsyncSession, scope: TenantScope, row_id: int) -> RowMapping | None:
+    return await first_mapping(session, _select(scope, _PK == row_id).order_by(_PK))
+
+
+async def select_page(
+    session: AsyncSession,
+    scope: TenantScope,
+    req: <%= py.klass %>PageReqVO,
+) -> PageResult[RowMapping]:
+    """分页，按编号倒序。"""
+    stmt = _select(
+        scope,
+<% for column in py.page_columns %>
+<% if py.col(column).condition %>
+        <%= py.col(column).condition %>,
+<% endif %>
+<% endfor %>
+    )
+    return await paginate(session, stmt, [_PK.desc()], req.page)
+
+
+async def insert_row(
+    session: AsyncSession, scope: TenantScope, values: dict[str, Any], now: datetime, operator: int | None
+) -> int:
+    row = {**values, "tenant_id": scope.insert_id(), **audit_values(now, operator, insert=True)}
+    return await insert_returning_id(session, insert(table).values(row))
+
+
+async def update_by_id(
+    session: AsyncSession, scope: TenantScope, row_id: int, values: dict[str, Any], now: datetime, operator: int | None
+) -> None:
+    stmt = (
+        update(table)
+        .where(scope.where(table), not_deleted(table), _PK == row_id)
+        .values({**values, **audit_values(now, operator, insert=False)})
+    )
+    await session.execute(stmt)
+
+
+async def delete_by_ids(
+    session: AsyncSession, scope: TenantScope, ids: Sequence[int], now: datetime, operator: int | None
+) -> None:
+    if not ids:
+        return
+    await session.execute(mark_deleted_by(table, now, operator, scope.where(table), _PK.in_(list(ids))))
