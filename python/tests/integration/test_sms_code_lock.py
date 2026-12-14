@@ -8,7 +8,8 @@ COMMITTED 事务与连接上（`Database.locked_transaction`）。短信服务�
 - 提交前：持锁中途出错、被取消时事务回滚、锁随之释放、不发送，下一次签发照常成功；
 - 确认提交后请求被取消（两种库的发送准备阶段；MySQL 另有释放命名锁时）：验证码保留，发送照常调度且只调度一次，重试按
   发送间隔拒绝、不重复发送；
-- MySQL 的命名锁按实例共享：锁名带库名，同一实例上另一个库的同一手机号立即拿到锁，本库仍互斥。
+- MySQL 的命名锁按实例共享：锁名带库名，同一实例上另一个库的同一手机号立即拿到锁，本库仍互斥；
+- PostgreSQL 的咨询锁沿用 b90cf6d 的名称：模拟旧版本持有同一手机号的咨询锁时，新版本按发送过快拒绝。
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from app.framework.exception import ServiceException
 from app.framework.tenant import TenantScope
 from app.system.error_code import SMS_CODE_SEND_TOO_FAST
 from app.system.sms import repository
-from app.system.sms.code import SEND_LOCK_NAMESPACE, SmsCodeConfig, SmsCodeService
+from app.system.sms.code import SEND_ADVISORY_LOCK_NAME, SEND_LOCK_NAMESPACE, SmsCodeConfig, SmsCodeService
 
 from .conftest import Env
 
@@ -103,7 +104,7 @@ async def lock_free(env: Env, mobile: str) -> bool:
             )
             free = rows[0][0] is None
         else:
-            key = _advisory_lock_key(f"{SEND_LOCK_NAMESPACE}:{mobile}")
+            key = _advisory_lock_key(SEND_ADVISORY_LOCK_NAME.format(mobile))
             free = bool((await env.sql("SELECT pg_try_advisory_xact_lock(:k)", k=key))[0][0])
         if free:
             return True
@@ -279,7 +280,7 @@ async def test_mysql_lock_name_scoped_to_database(env: Env, monkeypatch: pytest.
     await asyncio.wait_for(paused.entered.wait(), timeout=30)
 
     lock = {"namespace": SEND_LOCK_NAMESPACE, "key": mobile}
-    legacy = {"n": "sms_code_send_lock:" + mobile}  # 修订前不带库名的锁名
+    legacy = {"n": "sms_code_send_lock:" + mobile}  # 对照：不带库名的锁名
     async with env.db.engine.connect() as mine, env.db.engine.connect() as peer:
         try:
             # 同一实例上的另一个库（information_schema 人人可用）：同一手机号的锁名不同，立即拿到
@@ -301,3 +302,26 @@ async def test_mysql_lock_name_scoped_to_database(env: Env, monkeypatch: pytest.
     assert await codes(env, mobile) == [(SCENE_LOGIN, 1)]
     assert sms.sent == [mobile]
     assert await lock_free(env, mobile)
+
+
+async def test_postgres_advisory_lock_shared_with_previous_version(env: Env) -> None:
+    """b90cf6d 的 PostgreSQL 签发锁是 `pg_try_advisory_xact_lock(SHA-256("sms_code_send_lock:手机号") 前 8 字节)`：另一
+    个事务按旧版本的写法持有该锁时，新版本同一手机号按发送过快拒绝、不写验证码；旧事务结束后照常签发。"""
+    if is_mysql(env):
+        pytest.skip("MySQL 锁名已改为带库名，混版切换按排空旧版签发处理（python/AGENTS.md 第 13 节）")
+    scope = TenantScope.of(await env.create_tenant())
+    sms = RecordingSms()
+    codes_service = service(env, sms)
+    mobile = new_mobile()
+    legacy_key = _advisory_lock_key("sms_code_send_lock:" + mobile)
+    async with env.db.engine.connect() as old_version, old_version.begin():
+        held = await old_version.execute(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": legacy_key})
+        assert held.scalar_one() is True
+        with pytest.raises(ServiceException) as caught:
+            await codes_service.send_sms_code(scope, None, mobile, SCENE_LOGIN, new_ip())
+        assert caught.value.code == SMS_CODE_SEND_TOO_FAST.code
+        assert await codes(env, mobile) == []
+    await codes_service.send_sms_code(scope, None, mobile, SCENE_LOGIN, new_ip())
+    await drain(env)
+    assert await codes(env, mobile) == [(SCENE_LOGIN, 1)]
+    assert sms.sent == [mobile]

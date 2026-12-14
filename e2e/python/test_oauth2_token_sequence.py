@@ -27,6 +27,9 @@ REFRESH_SEQ = "system_oauth2_refresh_token_seq"
 SEQUENCE_INIT = (f"SELECT setval('{ACCESS_SEQ}', GREATEST((SELECT last_value FROM {ACCESS_SEQ}), "
                  "(SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token), "
                  "(SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token)));")
+# 同节回切到按表名取刷新序列的旧版本前的对齐语句（原样）
+ROLLBACK_INIT = (f"SELECT setval('{REFRESH_SEQ}', GREATEST((SELECT last_value FROM {REFRESH_SEQ}), "
+                 "(SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token)));")
 
 
 def evidence(name, **values):
@@ -181,6 +184,27 @@ class TokenSequenceTest(unittest.TestCase):
         self.tokens.append(logged_in["data"]["refreshToken"])
         self.assertEqual(self.issued_ids(logged_in), (x + 3, x + 4))
         evidence("rollback", base=x, conflict_access=x + 2, rolled_back_refresh=x + 1, login=(x + 3, x + 4))
+
+    @unittest.skipUnless(is_postgres(), "PostgreSQL 的序列")
+    def test_rollback_realigns_refresh_sequence(self):
+        # 修订版签发后回切到按表名取刷新序列的旧版本：旧序列落后于修订版写入的刷新令牌主键，先按
+        # python/AGENTS.md 第 13 节的回切语句对齐，旧版本取号才不冲突
+        x = self.push_sequences(0)
+        logged_in = login()
+        self.assertEqual(logged_in["code"], 0, logged_in)
+        self.tokens.append(logged_in["data"]["refreshToken"])
+        self.assertEqual(self.issued_ids(logged_in), (x + 1, x + 2))
+        # 未对齐：旧版本的下一个刷新令牌编号 x + 1 已被修订版占用
+        self.assertEqual(scalar(f"SELECT last_value FROM {REFRESH_SEQ};"), x)
+        pg(ROLLBACK_INIT)
+        self.assertEqual(scalar(f"SELECT last_value FROM {REFRESH_SEQ};"), x + 1)
+        pg(ROLLBACK_INIT)  # 静止数据上重复执行结果相同
+        self.assertEqual(scalar(f"SELECT last_value FROM {REFRESH_SEQ};"), x + 1)
+        token, sql = self.refresh_row_sql(f"nextval('{REFRESH_SEQ}')")  # 旧版本的取号
+        pg(sql)
+        self.assertEqual(run_sql(f"SELECT id FROM system_oauth2_refresh_token WHERE refresh_token = {sql_string(token)};"),
+                         [[str(x + 2)]])
+        evidence("rollback_realign", base=x, login=(x + 1, x + 2), realigned_to=x + 1, old_version_refresh=x + 2)
 
     @unittest.skipIf(is_postgres(), "MySQL 自增")
     def test_mysql_after_existing_rows(self):

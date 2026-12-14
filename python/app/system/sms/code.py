@@ -49,8 +49,11 @@ KEY_SEND_IP_COUNT = "sms_code_send_ip_count:{}:{}"
 KEY_SEND_IP_HOUR_COUNT = "sms_code_send_ip_hour_count:{}:{}"
 
 # 同一手机号签发的数据库命名锁（Database.locked_transaction 的命名空间，键为手机号）：MySQL 锁名为
-# `yudao:sms_code_send:SHA-1(库名:手机号)`，与 PHP、Node.js 相同
+# `yudao:sms_code_send:SHA-1(库名:手机号)`，与 PHP、Node.js 相同（与 b90cf6d 的锁名不同，混版切换先排空旧版签发，见
+# python/AGENTS.md 第 13 节）
 SEND_LOCK_NAMESPACE = "sms_code_send"
+# PostgreSQL 咨询锁沿用 b90cf6d 的名称（键为它的 SHA-256 前 8 字节），共用一个业务库的新旧版本交叉签发时仍互斥
+SEND_ADVISORY_LOCK_NAME = "sms_code_send_lock:{}"
 
 # SmsCodeRedisDAO 的两段 Lua 脚本（原样）
 RESERVE_SCRIPT = (
@@ -178,7 +181,9 @@ class SmsCodeService:
         命名锁（命名空间 `SEND_LOCK_NAMESPACE`、键为手机号）的 READ COMMITTED 事务里（锁与写入同一连接，没有租期，慢事务
         也不会让两次签发都通过），没拿到锁按发送过快处理。事务确认提交后立即以新验证码调用 dispatch。"""
         try:
-            async with self._db.locked_transaction(SEND_LOCK_NAMESPACE, mobile) as session:
+            async with self._db.locked_transaction(
+                SEND_LOCK_NAMESPACE, mobile, advisory_name=SEND_ADVISORY_LOCK_NAME.format(mobile)
+            ) as session:
                 code = await self._create_locked(session, operator, tenant_id, mobile, scene, ip)
                 after_commit(session, lambda: dispatch(code))
         except NamedLockBusyError:

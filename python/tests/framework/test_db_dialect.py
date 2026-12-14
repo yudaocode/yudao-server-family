@@ -131,7 +131,7 @@ def test_named_lock_names() -> None:
     assert MYSQL_LOCK_NAME_SQL == (
         "CONCAT('yudao:', :namespace, ':', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', :key)))"
     )
-    # PostgreSQL 咨询锁键：同名稳定、落在 bigint 范围内
+    # PostgreSQL 咨询锁键：同名稳定、落在 bigint 范围内（短信签发沿用 b90cf6d 的名称 sms_code_send_lock:手机号）
     key = _advisory_lock_key("sms_code_send_lock:13900000000")
     assert key == _advisory_lock_key("sms_code_send_lock:13900000000")
     assert key != _advisory_lock_key("sms_code_send_lock:13900000001")

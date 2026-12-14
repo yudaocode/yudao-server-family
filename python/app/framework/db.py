@@ -285,13 +285,17 @@ class Database:
             yield session
 
     @contextlib.asynccontextmanager
-    async def locked_transaction(self, namespace: str, key: str) -> AsyncIterator[AsyncSession]:
+    async def locked_transaction(
+        self, namespace: str, key: str, *, advisory_name: str | None = None
+    ) -> AsyncIterator[AsyncSession]:
         """在一个 READ COMMITTED 事务里持有数据库命名锁（不等待），产出这个事务的会话，正常结束时提交、异常时回滚。
 
         锁由命名空间与键确定，与事务在同一条连接上，没有租期：持有者没提交前别人拿不到锁；持有者的连接断开时写入回滚、
         锁同时释放，不会出现锁已到期而旧持有者照常提交的情况。MySQL 用 `GET_LOCK(锁名, 0)`，锁名带当前库名
         （`MYSQL_LOCK_NAME_SQL`），提交或回滚之后才 `RELEASE_LOCK`，释放失败或中途被取消时作废这条连接，不把仍持锁的
-        连接还回连接池；PostgreSQL 用 `pg_try_advisory_xact_lock`（咨询锁本身按库区分），事务结束时自动释放。事务固定
+        连接还回连接池；PostgreSQL 用 `pg_try_advisory_xact_lock`（咨询锁本身按库区分），键取 `advisory_name`（默认
+        `命名空间:键`）的哈希，事务结束时自动释放；沿用旧版本的咨询锁名称时传入 `advisory_name`，新旧版本交叉运行时仍
+        互斥。事务固定
         READ COMMITTED：拿到锁之后的查询能看到上一个持有者已提交的写入（MySQL 默认的 REPEATABLE READ、部署把 PostgreSQL
         默认级别调高时，快照可能早于上一个持有者的提交）。拿不到锁时抛 NamedLockBusyError；`after_commit` 登记的回调在
         确认提交后立即调用。"""
@@ -301,7 +305,7 @@ class Database:
             await conn.execution_options(isolation_level="READ COMMITTED")
             if self.kind == POSTGRESQL:
                 async with conn.begin():
-                    lock_key = {"key": _advisory_lock_key(f"{namespace}:{key}")}
+                    lock_key = {"key": _advisory_lock_key(advisory_name or f"{namespace}:{key}")}
                     if not (await conn.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), lock_key)).scalar_one():
                         raise NamedLockBusyError(namespace)
                     async with self._sessions(bind=conn) as session:
