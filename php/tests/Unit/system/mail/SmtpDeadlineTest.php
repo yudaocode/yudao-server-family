@@ -194,6 +194,31 @@ final class SmtpDeadlineTest extends TestCase
         self::assertSame('SMTP STARTTLS 失败：TLS 握手失败', self::failure(static fn() => self::deliver($server, 10_000, true)));
     }
 
+    public function testExtensionNamesIgnoreCase(): void
+    {
+        // Angus Mail 以大写作键：服务端写成小写的 starttls 同样进入 STARTTLS（受控流不支持 TLS，握手失败），不会跳过加密
+        $server = new ScriptedSmtpServer(ehlo: ['starttls', 'Auth PLAIN']);
+        self::assertSame('SMTP STARTTLS 失败：TLS 握手失败', self::failure(static fn() => self::deliver($server, 10_000, true)));
+        self::assertSame(['EHLO test', 'STARTTLS'], $server->commands);
+    }
+
+    public function testReplySizeLimits(): void
+    {
+        // 多行应答超过 1000 行：不再读后续的行，按应答无法解析
+        $server = new ScriptedSmtpServer(greet: false);
+        $server->queue(str_repeat("220-fake\r\n", 1000) . "220 fake\r\n");
+        self::assertSame('SMTP 连接失败：服务器应答无法解析', self::failure(static fn() => self::deliver($server, 10_000)));
+        // 单行超过 1 MiB、换行落在后一块里：同样拒绝（原先只在没有换行时检查长度）
+        $server = new ScriptedSmtpServer(greet: false);
+        $server->queue('220 ' . str_repeat('a', (1 << 20) - 10) . 'bbbbbbbbbbbbbbbbbbbb' . "\r\n");
+        self::assertSame('SMTP 连接失败：服务器应答无法解析', self::failure(static fn() => self::deliver($server, 10_000)));
+        // 恰好 1000 行照常
+        $server = new ScriptedSmtpServer(greet: false);
+        $server->queue(str_repeat("220-fake\r\n", 999) . "220 fake\r\n");
+        self::deliver($server, 10_000);
+        self::assertSame('EHLO test', $server->commands[0]);
+    }
+
     public function testDeliveryResult(): void
     {
         self::assertSame([['send_status' => MailSendService::SEND_STATUS_SUCCESS, 'send_message_id' => '<id@test>'], null], MailSendService::deliveryResult(static fn(): string => '<id@test>'));

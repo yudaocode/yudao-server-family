@@ -164,7 +164,8 @@ final class SmtpSender
     }
 
     /**
-     * EHLO 的扩展：第一行之后每行按第一个空格拆成名称与参数，名称保持服务端的大小写（net/smtp 不折叠，查找时用大写名）。
+     * EHLO 的扩展：第一行之后每行按第一个空格拆成名称与参数，名称按 ASCII 转成大写（Angus Mail SMTPTransport#ehlo 以
+     * `toUpperCase(Locale.ENGLISH)` 作键，服务端写成 `starttls`、`Auth` 时照常 STARTTLS、认证；Go net/smtp 不折叠）。
      *
      * @return array<string, string>
      */
@@ -176,7 +177,7 @@ final class SmtpSender
         if (count($lines) > 1) {
             foreach (array_slice($lines, 1) as $line) {
                 $parts = explode(' ', $line, 2);
-                $ext[$parts[0]] = $parts[1] ?? '';
+                $ext[strtoupper($parts[0])] = $parts[1] ?? '';
             }
         }
 

@@ -16,6 +16,10 @@ final class SmtpConnection
     /** 一行应答的上限，超过按应答无法解析。 */
     private const int MAX_LINE = 1 << 20;
 
+    /** 一条应答（含多行应答的全部续行）最多的行数与累计字节（含各行的换行），超出按应答无法解析，不再读后续的行。 */
+    private const int MAX_REPLY_LINES = 1000;
+    private const int MAX_REPLY_BYTES = 1 << 20;
+
     /** 剩余时间不足 1 微秒（stream_set_timeout 的精度）按已到截止。 */
     private const float MIN_WAIT = 0.000_001;
 
@@ -178,9 +182,17 @@ final class SmtpConnection
      */
     public function readResponse(int $expectCode): array
     {
-        [$code, $continued, $message, $mismatch] = self::parseCodeLine($this->readLine(), $expectCode);
+        $first = $this->readLine();
+        $lines = 1;
+        $bytes = strlen($first) + 1;
+        [$code, $continued, $message, $mismatch] = self::parseCodeLine($first, $expectCode);
         while ($continued) {
             $line = $this->readLine();
+            $lines++;
+            $bytes += strlen($line) + 1;
+            if ($lines > self::MAX_REPLY_LINES || $bytes > self::MAX_REPLY_BYTES) {
+                throw new SmtpFailure(SmtpFailure::PROTOCOL);
+            }
             try {
                 [$code2, $continued, $more] = self::parseCodeLine($line, 0);
             } catch (SmtpFailure) {
@@ -232,6 +244,10 @@ final class SmtpConnection
         while (true) {
             $newline = strpos($this->buffer, "\n");
             if ($newline !== false) {
+                // 换行可能落在后一次读到的块里：整行同样不能超过上限
+                if ($newline > self::MAX_LINE) {
+                    throw new SmtpFailure(SmtpFailure::PROTOCOL);
+                }
                 $line = substr($this->buffer, 0, $newline);
                 $this->buffer = substr($this->buffer, $newline + 1);
 

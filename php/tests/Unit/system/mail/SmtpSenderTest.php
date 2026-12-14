@@ -188,8 +188,9 @@ final class SmtpSenderTest extends TestCase
             // 只声明 AUTH=LOGIN 时认证失败、不投递
             [['AUTH PLAIN', 'AUTH=LOGIN'], 'AUTH LOGIN', ''],
             [['AUTH=LOGIN'], '', 'SMTP 认证失败：服务器没有声明 LOGIN 或 PLAIN 认证'],
-            // 扩展名按服务端原样的大写匹配（net/smtp 不折叠大小写）
-            [['auth PLAIN'], '', ''],
+            // 扩展名不分大小写（Angus Mail SMTPTransport 以 toUpperCase(Locale.ENGLISH) 作键，javap 核对 2.0.5）
+            [['auth PLAIN'], 'AUTH PLAIN', ''],
+            [['Auth=Login', 'aUtH plain'], 'AUTH LOGIN', ''],
         ];
         foreach ($cases as [$ehlo, $want, $error]) {
             [$port, $logFile] = $this->server(['ehlo' => $ehlo]);
