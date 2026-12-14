@@ -1,0 +1,41 @@
+eq	birthDate=2000-01-02	{"code":0,"parsed":"2000-01-02"}
+eq	birthDate=2000-01	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDate] for value [2000-01]","data":null}
+eq	birthDate=	{"code":0,"parsed":"null"}
+eq	birthDate=2000-01-02&birthDate=2000-01-03	{"code":0,"parsed":"2000-01-02"}
+eq	birthDate=2000-01&birthDate=2000-01-03	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDate] for value [2000-01]","data":null}
+eq	birthDate=2000-01-02&birthDate=2000-01	{"code":0,"parsed":"2000-01-02"}
+eq	birthDate=2000-01-02&birthDate=	{"code":0,"parsed":"2000-01-02"}
+eq	birthDate=&birthDate=2000-01-02	{"code":0,"parsed":"null"}
+eq	birthDate%5B0%5D=2000-01-02	{"code":500,"msg":"系统异常","data":null}
+eq	birthDate%5B0%5D=	{"code":500,"msg":"系统异常","data":null}
+eq	birthDate%5B%5D=2000-01-02	{"code":0,"parsed":"2000-01-02"}
+eq	birthDate=2000-01-02,2000-01-03	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDate] for value [2000-01-02,2000-01-03]","data":null}
+eq	birthDate=2000-01-02&birthDate%5B0%5D=2000-01-03	{"code":500,"msg":"系统异常","data":null}
+between	birthDate=2000-01-02&birthDate=2000-01-03	{"code":0,"parsed":"[2000-01-02, 2000-01-03]"}
+between	birthDate=2000-01-02,2000-01-03	{"code":0,"parsed":"[2000-01-02, 2000-01-03]"}
+between	birthDate=2000-01-02	{"code":0,"parsed":"[2000-01-02]"}
+between	birthDate=2000-01-02%2012:00:00,2000-01-03%2000:00:00	{"code":0,"parsed":"[2000-01-02, 2000-01-03]"}
+between	birthDate=2000-01-02T00:00:00,2000-01-03	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00,2000-01-03]","data":null}
+between	birthDate=2000-01&birthDate=2000-01-03	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01]","data":null}
+between	birthDate=2000-01-02&birthDate=2000-01	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01]","data":null}
+between	birthDate=&birthDate=2000-01-03	{"code":0,"parsed":"[null, 2000-01-03]"}
+between	birthDate=	{"code":0,"parsed":"[]"}
+between	birthDate=2000-01-02&birthDate=2000-01-03&birthDate=2000-01-04	{"code":0,"parsed":"[2000-01-02, 2000-01-03, 2000-01-04]"}
+between	birthDate%5B0%5D=2000-01-02&birthDate%5B1%5D=2000-01-03	{"code":0,"parsed":"[2000-01-02, 2000-01-03]"}
+between	birthDate%5B1%5D=2000-01-03	{"code":0,"parsed":"[null, 2000-01-03]"}
+between	birthDate%5B0%5D=2000-01&birthDate%5B1%5D=2000-01-03	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate[0]'; Failed to convert from type [java.lang.String] to type [@io.swagger.v3.oas.annotations.media.Schema @org.springframework.format.annotation.DateTimeFormat java.time.LocalDate] for value [2000-01]","data":null}
+between	birthDate%5B%5D=2000-01-02&birthDate%5B%5D=2000-01-03	{"code":0,"parsed":"[2000-01-02, 2000-01-03]"}
+between	birthDate=2000-01-02&birthDate%5B1%5D=2000-01-04	{"code":0,"parsed":"[2000-01-02, 2000-01-04]"}
+between	birthDate=2000-01	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01]","data":null}
+between	birthDate=2000-01-02T00:00:00	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T00:00:00]","data":null}
+between	birthDate=2000-01-02,2000-01	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02,2000-01]","data":null}
+between	birthDate=%202000-01-02,2000-01-03%20	{"code":0,"parsed":"[2000-01-02, 2000-01-03]"}
+between	birthDate=%202000-01-02&birthDate=2000-01-03	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [ 2000-01-02]","data":null}
+between	birthDate=2000-01-02,	{"code":0,"parsed":"[2000-01-02, null]"}
+between	birthDate=,2000-01-03	{"code":0,"parsed":"[null, 2000-01-03]"}
+between	birthDate=%20	{"code":0,"parsed":"[null]"}
+between	birthDate%5B0%5D=%202000-01-02	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate[0]'; Failed to convert from type [java.lang.String] to type [@io.swagger.v3.oas.annotations.media.Schema @org.springframework.format.annotation.DateTimeFormat java.time.LocalDate] for value [ 2000-01-02]","data":null}
+between	birthDate%5B0%5D=	{"code":0,"parsed":"[null]"}
+eq	birthDate=%202000-01-02	{"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDate] for value [ 2000-01-02]","data":null}
+eq	birthDate=%20	{"code":0,"parsed":"null"}
+eq	birthDate%5Bx%5D=2000-01-02	{"code":500,"msg":"系统异常","data":null}

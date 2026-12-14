@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace tests\Unit\framework\web;
 
 use app\framework\exception\ServiceException;
+use app\framework\web\LocalDate;
 use app\framework\web\Params;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -136,7 +137,7 @@ final class ParamsTest extends TestCase
                 self::assertSame(400, $e->errorCode);
                 self::assertSame("请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type "
                     . "'java.time.LocalDate' for property 'd'; Failed to convert from type [java.lang.String] to type "
-                    . '[java.time.LocalDate] for value [' . $text . ']', $e->errorMsg);
+                    . '[@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDate] for value [' . $text . ']', $e->errorMsg);
             }
         }
     }
@@ -161,6 +162,44 @@ final class ParamsTest extends TestCase
                     . "'java.time.LocalDate[]' for property 'd'; Failed to convert from type [java.lang.String] to type "
                     . '[java.time.LocalDate] for value [' . $text . ']', $e->errorMsg);
             }
+        }
+    }
+
+    /**
+     * 固定 Java 9be291b8 生成的 PageReqVO（EQ 为 `@Schema LocalDate`，BETWEEN 为 `@Schema @DateTimeFormat LocalDate[]`）经 Spring
+     * MVC 6.2.19 实跑的 41 组查询（`tests/fixtures/framework/web/date_query/java_9be291b8.tsv`：条件、查询串、Java 的响应），
+     * 逐条比较业务码、文案与绑定结果（BETWEEN 只比前两项，Mapper 只用前两项）。
+     */
+    public function testDateQueryMatchesFixedJava(): void
+    {
+        $lines = file(__DIR__ . '/../../../fixtures/framework/web/date_query/java_9be291b8.tsv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        self::assertIsArray($lines);
+        self::assertCount(41, $lines);
+        foreach ($lines as $line) {
+            [$kind, $query, $json] = explode("\t", $line, 3);
+            /** @var array{code: int, msg?: string, parsed?: string} $java */
+            $java = json_decode($json, true, 8, JSON_THROW_ON_ERROR);
+            if ($java['code'] === 0) {
+                $parsed = $java['parsed'] ?? 'null';
+                if ($kind === 'between') {
+                    $items = $parsed === 'null' || $parsed === '[]' ? [] : explode(', ', substr($parsed, 1, -1));
+                    $parsed = array_map(static fn(?string $item): ?string => $item === 'null' ? null : $item, [$items[0] ?? null, $items[1] ?? null]);
+                }
+                $expected = ['code' => 0, 'parsed' => $parsed];
+            } else {
+                $expected = ['code' => $java['code'], 'msg' => $java['msg'] ?? ''];
+            }
+            $params = Params::parse($query);
+            try {
+                $actual = ['code' => 0, 'parsed' => $kind === 'eq'
+                    ? ($params->propDate('birthDate')?->toString() ?? 'null')
+                    : array_map(static fn(?LocalDate $date): ?string => $date?->toString(), $params->propDateRange('birthDate'))];
+            } catch (ServiceException $e) {
+                $actual = ['code' => $e->errorCode, 'msg' => $e->errorMsg];
+            } catch (\RuntimeException) {
+                $actual = ['code' => 500, 'msg' => '系统异常'];
+            }
+            self::assertSame($expected, $actual, $kind . ' ' . $query);
         }
     }
 

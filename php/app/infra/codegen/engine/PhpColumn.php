@@ -163,7 +163,10 @@ final readonly class PhpColumn
             'date' => $collection ? ['?string', 'string'] : ['?LocalDate', 'date'],
             default => ['?string', 'string'],
         };
-        if ($condition === 'LIKE') {
+        // LIKE 按文本绑定；DATE 字段除外：Java 的 PageReqVO 字段类型不随条件变（pageReqVO.vm 用 javaType），仍按 LocalDate 绑定，
+        // `2000-01` 这类文本 400、重复参数取第一个。Java 生成的 Mapper 此时 likeIfPresent(…, LocalDate) 编译不过，SQL 没有 Java
+        // 对照，这里按日期文本模糊匹配
+        if ($condition === 'LIKE' && !($kind === 'date' && !$collection)) {
             [$type, $method] = ['?string', 'string'];
         }
         $docType = '';
@@ -186,7 +189,7 @@ final readonly class PhpColumn
             $docType = 'array{0: ?LocalDate, 1: ?LocalDate}';
             $code = '$query = Db::betweenDatesIfPresent($query, ' . $columnLiteral . ', ' . $field . '[0], ' . $field . '[1]);';
         } elseif ($condition === 'LIKE') {
-            $code = '$query = Db::likeIfPresent($query, ' . $columnLiteral . ', ' . $field . ');';
+            $code = '$query = Db::likeIfPresent($query, ' . $columnLiteral . ', ' . $value . ');';
         } elseif (in_array($condition, ['!=', '>', '>=', '<', '<='], true)) {
             $present = $field . ' !== null' . ($type === '?string' ? ' && ' . $field . " !== ''" : '');
             $code = 'if (' . $present . ') {' . "\n" . $indent . '    $query = $query->where(' . $columnLiteral . ', '
