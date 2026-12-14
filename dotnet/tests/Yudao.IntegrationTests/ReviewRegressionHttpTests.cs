@@ -18,7 +18,7 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
     private Task<JsonElement> CallAsync(HttpMethod method, string url, string token, object? json = null, long tenantId = 1) =>
         AdminSeed.CallAsync(fixture, method, url, token, json, tenantId);
 
-    private Task<string> TextAsync(string sql, object parameters) => fixture.Db.Create().Ado.GetStringAsync(sql, parameters);
+    private Task<string> TextAsync(string sql, object parameters) => fixture.Db.Create().Ado.GetStringAsync(fixture.Sql(sql), parameters);
 
     private static string Q(string value) => Uri.EscapeDataString(value);
 
@@ -69,6 +69,25 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
         foreach (var (table, path, body, keyColumn, key) in cases)
         {
             var explicitId = await AdminSeed.ScalarAsync(fixture, $"SELECT COALESCE(MAX(id), 0) FROM {table}") + 1000 + Random.Shared.Next(1000);
+            if (fixture.IsPostgres)
+            {
+                // PostgreSQL：五个 DO 都是 @KeySequence("表_seq")（Java 9be291b8 DeptDO、PostDO、DictTypeDO、DictDataDO、MenuDO），插入前取序列值
+                // 覆盖请求里的 id；同一编号、不同业务键再建照常成功，两行都按各自的序列编号写入
+                var ids = new List<long>();
+                foreach (var n in new[] { 1, 2 })
+                {
+                    var id = Http.AssertSuccess(await CallAsync(HttpMethod.Post, path, token, body(n, explicitId))).GetInt64();
+                    Assert.Equal(await AdminSeed.SequenceLastValueAsync(fixture, table), id);
+                    Assert.Equal(key(n), await TextAsync($"SELECT {keyColumn} FROM {table} WHERE id = @id", new { id }));
+                    ids.Add(id);
+                }
+                Assert.Equal(ids[0] + 1, ids[1]);
+                Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, $"SELECT COUNT(*) FROM {table} WHERE id = @explicitId", new { explicitId }));
+                var generated = Http.AssertSuccess(await CallAsync(HttpMethod.Post, path, token, body(3, null))).GetInt64();
+                Assert.Equal(ids[1] + 1, generated);
+                AdminSeed.Evidence($"{table} explicit={explicitId} ids={ids[0]},{ids[1]} generated={generated}");
+                continue;
+            }
             Assert.Equal(explicitId, Http.AssertSuccess(await CallAsync(HttpMethod.Post, path, token, body(1, explicitId))).GetInt64());
             Assert.Equal(key(1), await TextAsync($"SELECT {keyColumn} FROM {table} WHERE id = @explicitId", new { explicitId }));
             // 同一编号、不同业务键：主键冲突按系统异常，不改原行、也不插入
@@ -170,9 +189,12 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
     private async Task WaitForBlockedStatementAsync(string sqlLike)
     {
         var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (await AdminSeed.ScalarAsync(fixture,
-            "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND COMMAND = 'Query' AND INFO LIKE @sqlLike",
-            new { sqlLike }) == 0)
+        // PostgreSQL 换成本库 pg_stat_activity 里正在等锁（wait_event_type = 'Lock'）的语句，同账号的会话不需要额外权限即可看到语句文本
+        var sql = fixture.IsPostgres
+            ? "SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = current_database() AND wait_event_type = 'Lock' "
+              + "AND query LIKE @sqlLike"
+            : "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND COMMAND = 'Query' AND INFO LIKE @sqlLike";
+        while (await AdminSeed.ScalarAsync(fixture, sql, new { sqlLike }) == 0)
         {
             Assert.True(DateTime.UtcNow < deadline, "服务端语句没有进入等锁：" + sqlLike);
             await Task.Delay(50, AdminSeed.Ct);
@@ -182,9 +204,9 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
     private static Task<List<long>> LockPackageSharedAsync(ISqlSugarClient tx, long packageId) =>
         tx.Ado.SqlQueryAsync<long>("SELECT id FROM system_tenant_package WHERE id = @packageId FOR SHARE", new { packageId });
 
-    private static Task<int> InsertTenantAsync(ISqlSugarClient tx, string name, long packageId) =>
-        tx.Ado.ExecuteCommandAsync("INSERT INTO system_tenant (name, contact_name, status, websites, package_id, expire_time, account_count) " +
-            "VALUES (@name, 'it', 0, '', @packageId, '2099-01-01 00:00:00', 1)", new { name, packageId });
+    private Task<int> InsertTenantAsync(ISqlSugarClient tx, string name, long packageId) =>
+        tx.Ado.ExecuteCommandAsync(fixture.Sql("INSERT INTO system_tenant (name, contact_name, status, websites, package_id, expire_time, account_count) " +
+            "VALUES (@name, 'it', 0, '', @packageId, '2099-01-01 00:00:00', 1)"), new { name, packageId });
 
     [Fact]
     public async Task PackageDeleteWaitsForInFlightTenantAndRechecksUsage()

@@ -22,7 +22,8 @@ public sealed class TenantHttpTests(ServerFixture fixture)
 
     private async Task<long[]> RoleMenusAsync(long roleId) =>
         [.. (await fixture.Db.Create().Ado.SqlQueryAsync<long>(
-            "SELECT menu_id FROM system_role_menu WHERE role_id = @roleId AND deleted = b'0' ORDER BY menu_id", new { roleId }, AdminSeed.Ct))];
+            fixture.Sql("SELECT menu_id FROM system_role_menu WHERE role_id = @roleId AND deleted = b'0' ORDER BY menu_id"), new { roleId },
+            AdminSeed.Ct))];
 
     private async Task<List<string>> OperateLogsAsync(long tenantId, string type, long bizId) =>
         await fixture.Db.Create().Ado.SqlQueryAsync<string>(

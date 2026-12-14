@@ -18,7 +18,7 @@ public sealed class AuthHttpTests(ServerFixture fixture)
     private HttpClient Client => fixture.Client;
 
     private async Task<long> CountAsync(string sql, object parameters) =>
-        await fixture.Db.Create().Ado.GetLongAsync(sql, parameters);
+        await fixture.Db.Create().Ado.GetLongAsync(fixture.Sql(sql), parameters);
 
     [Fact]
     public async Task TenantLookupByName()

@@ -134,6 +134,25 @@ public sealed class InfraConfigHttpTests(ServerFixture fixture)
         var token = await AdminSeed.AdminTokenAsync(fixture);
         var explicitId = await AdminSeed.ScalarAsync(fixture, "SELECT COALESCE(MAX(id), 0) FROM infra_config") + 1000 + Random.Shared.Next(1000);
         var key = "it.explicit." + AdminSeed.Tag();
+        if (fixture.IsPostgres)
+        {
+            // PostgreSQL：Java ConfigDO 为 @KeySequence("infra_config_seq")，MyBatis-Plus 插入前取序列值覆盖请求里的 id，同一编号再建照常成功
+            var keys = new[] { key, "it.explicit." + AdminSeed.Tag() };
+            var ids = new List<long>();
+            foreach (var each in keys)
+            {
+                var id = Http.AssertSuccess(await CallAsync(HttpMethod.Post, "/create", token, Body(each, ("id", explicitId)))).GetInt64();
+                Assert.Equal(await AdminSeed.SequenceLastValueAsync(fixture, "infra_config"), id);
+                Assert.Equal(each, Http.AssertSuccess(await CallAsync(HttpMethod.Get, $"/get?id={id}", token)).GetProperty("key").GetString());
+                ids.Add(id);
+            }
+            Assert.Equal(ids[0] + 1, ids[1]);
+            Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_config WHERE id = @explicitId", new { explicitId }));
+            var zero = Http.AssertSuccess(await CallAsync(HttpMethod.Post, "/create", token, Body("it.explicit." + AdminSeed.Tag(), ("id", 0)))).GetInt64();
+            Assert.Equal(ids[1] + 1, zero);
+            AdminSeed.Evidence($"infra_config explicit={explicitId} ids={ids[0]},{ids[1]} id0={zero}");
+            return;
+        }
         Assert.Equal(explicitId, Http.AssertSuccess(await CallAsync(HttpMethod.Post, "/create", token, Body(key, ("id", explicitId)))).GetInt64());
         Assert.Equal(key, Http.AssertSuccess(await CallAsync(HttpMethod.Get, $"/get?id={explicitId}", token)).GetProperty("key").GetString());
         // 主键冲突按系统异常

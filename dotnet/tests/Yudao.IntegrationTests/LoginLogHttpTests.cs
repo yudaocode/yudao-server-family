@@ -20,7 +20,8 @@ public sealed class LoginLogHttpTests(ServerFixture fixture)
         AdminSeed.InsertAsync(fixture,
             "INSERT INTO system_login_log (log_type, trace_id, user_id, user_type, username, result, user_ip, user_agent, create_time, tenant_id) " +
             "VALUES (100, '', 7, 2, @username, @result, @userIp, 'it-agent', @createTime, @tenantId)",
-            new { username, result, userIp, createTime, tenantId });
+            // 按时间类型传参：PostgreSQL 的 timestamp 列不接受 text 参数
+            new { username, result, userIp, createTime = DateTime.Parse(createTime, System.Globalization.CultureInfo.InvariantCulture), tenantId });
 
     private Task<string> UsernameAsync(long userId) =>
         fixture.Db.Create().Ado.GetStringAsync("SELECT username FROM system_users WHERE id = @userId", new { userId });

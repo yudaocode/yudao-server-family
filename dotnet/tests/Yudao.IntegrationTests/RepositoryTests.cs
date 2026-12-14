@@ -46,7 +46,7 @@ public sealed class RepositoryTests(ServerFixture fixture)
         Assert.StartsWith("$2a$04$", admin.Password, StringComparison.Ordinal);
 
         // 逻辑删除的行不会被入口查询带出：b'1' 必须映射为 true
-        var deletedCount = await db.Ado.GetIntAsync("SELECT COUNT(*) FROM system_users WHERE deleted = b'1'");
+        var deletedCount = await db.Ado.GetIntAsync(fixture.Sql("SELECT COUNT(*) FROM system_users WHERE deleted = b'1'"));
         var visibleCount = await db.QueryableNoTenant<AdminUserDO>().CountAsync(Ct);
         var totalCount = await db.Ado.GetIntAsync("SELECT COUNT(*) FROM system_users");
         Assert.Equal(totalCount - deletedCount, visibleCount);

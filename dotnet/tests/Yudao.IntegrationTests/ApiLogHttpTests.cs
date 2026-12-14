@@ -227,8 +227,11 @@ public sealed class ApiLogHttpTests(ServerFixture fixture)
             new { id = userId, username, nickname = username, remark }));
         var id = await WaitErrorAsync(marker);
         var texts = Assert.Single(await ErrorTextsAsync(id));
-        Assert.Equal("MySqlException: MySQL 1406 DataTooLong SQLSTATE 22001", texts.RootCause);
+        // 驱动异常的安全摘要按方言（dotnet/AGENTS.md 第 13 节）：MySQL 记错误号、错误名与 SQLSTATE，PostgreSQL 只记 SQLSTATE（varchar(500) 超长同为 22001）
+        Assert.Equal(fixture.IsPostgres ? "PostgresException: PostgreSQL SQLSTATE 22001" : "MySqlException: MySQL 1406 DataTooLong SQLSTATE 22001",
+            texts.RootCause);
         Assert.DoesNotContain("Data too long", texts.StackTrace, StringComparison.Ordinal);
+        Assert.DoesNotContain("value too long", texts.StackTrace, StringComparison.Ordinal);
         Assert.DoesNotContain(marker, texts.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(marker, texts.RootCause, StringComparison.Ordinal);
         Assert.DoesNotContain(marker, texts.StackTrace, StringComparison.Ordinal);

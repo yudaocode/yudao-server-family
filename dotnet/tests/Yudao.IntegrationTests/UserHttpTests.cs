@@ -98,7 +98,7 @@ public sealed class UserHttpTests(ServerFixture fixture)
             avatar = "",
         })).GetBoolean());
         Assert.Equal([postA, postC], (await fixture.Db.Create().Ado.SqlQueryAsync<long>(
-            "SELECT post_id FROM system_user_post WHERE user_id = @userId AND deleted = b'0' ORDER BY post_id", new { userId },
+            fixture.Sql("SELECT post_id FROM system_user_post WHERE user_id = @userId AND deleted = b'0' ORDER BY post_id"), new { userId },
             TestContext.Current.CancellationToken)).ToArray());
         Assert.Equal(1, await AdminSeed.ScalarAsync(fixture,
             "SELECT COUNT(*) FROM system_user_post WHERE user_id = @userId AND post_id = @postB AND deleted = b'1' AND updater = '1'", new { userId, postB }));
@@ -212,8 +212,8 @@ public sealed class UserHttpTests(ServerFixture fixture)
             new { code = "keep_" + AdminSeed.Tag(), tenantId });
         await AdminSeed.ExecuteAsync(fixture, "INSERT INTO system_user_role (user_id, role_id, tenant_id) VALUES (@inOther, @otherRole, @tenantId)", new { inOther, otherRole, tenantId });
         Task<string> RelationsAsync() => fixture.Db.Create().Ado.GetStringAsync(
-            "SELECT CONCAT((SELECT GROUP_CONCAT(post_id ORDER BY post_id) FROM system_user_post WHERE user_id = @inOther AND deleted = b'0'), '|', " +
-            "(SELECT GROUP_CONCAT(role_id ORDER BY role_id) FROM system_user_role WHERE user_id = @inOther AND deleted = b'0'))", new { inOther });
+            fixture.Sql("SELECT CONCAT((SELECT GROUP_CONCAT(post_id ORDER BY post_id) FROM system_user_post WHERE user_id = @inOther AND deleted = b'0'), '|', " +
+            "(SELECT GROUP_CONCAT(role_id ORDER BY role_id) FROM system_user_role WHERE user_id = @inOther AND deleted = b'0'))"), new { inOther });
         var relations = $"{postKeep}|{otherRole}";
         Assert.Equal(relations, await RelationsAsync());
         Http.AssertSuccess(await CallAsync(HttpMethod.Put, "/system/user/update", selfToken,

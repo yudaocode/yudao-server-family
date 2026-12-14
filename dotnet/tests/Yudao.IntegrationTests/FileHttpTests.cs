@@ -90,8 +90,25 @@ public sealed class FileHttpTests(ServerFixture fixture)
         Http.AssertError(await ConfigAsync(HttpMethod.Put, "/update", token, new { id = 999_999_999, name, storage = 1, config = new { domain = Domain } }),
             1_001_006_000, "文件配置不存在");
 
-        // 请求里的 id 照写
         var explicitId = 900_000_000L + Random.Shared.Next(1_000_000);
+        if (fixture.IsPostgres)
+        {
+            // PostgreSQL：Java FileConfigDO 为 @KeySequence("infra_file_config_seq")，插入前取序列值覆盖请求里的 id，同一编号再建照常成功
+            var ids = new List<long>();
+            foreach (var each in new[] { name, name + "-again" })
+            {
+                var created = Http.AssertSuccess(await ConfigAsync(HttpMethod.Post, "/create", token,
+                    new { id = explicitId, name = each, storage = 1, config = new { domain = Domain } })).GetInt64();
+                Assert.Equal(await AdminSeed.SequenceLastValueAsync(fixture, "infra_file_config"), created);
+                Assert.Equal(each, Http.AssertSuccess(await ConfigAsync(HttpMethod.Get, $"/get?id={created}", token)).GetProperty("name").GetString());
+                ids.Add(created);
+            }
+            Assert.Equal(ids[0] + 1, ids[1]);
+            Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_file_config WHERE id = @explicitId", new { explicitId }));
+            AdminSeed.Evidence($"infra_file_config explicit={explicitId} ids={ids[0]},{ids[1]}");
+            return;
+        }
+        // MySQL：请求里的 id 照写
         Assert.Equal(explicitId, Http.AssertSuccess(await ConfigAsync(HttpMethod.Post, "/create", token,
             new { id = explicitId, name, storage = 1, config = new { domain = Domain } })).GetInt64());
     }
@@ -105,7 +122,7 @@ public sealed class FileHttpTests(ServerFixture fixture)
             var a = await CreateDbConfigAsync(token, "it-master-a-" + AdminSeed.Tag());
             var b = await CreateDbConfigAsync(token, "it-master-b-" + AdminSeed.Tag());
             Http.AssertSuccess(await ConfigAsync(HttpMethod.Put, $"/update-master?id={a}", token));
-            Assert.Equal(1, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_file_config WHERE deleted = 0 AND master = 1"));
+            Assert.Equal(1, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_file_config WHERE deleted = 0 AND master = b'1'"));
             Http.AssertError(await ConfigAsync(HttpMethod.Delete, $"/delete?id={a}", token), 1_001_006_001,
                 "该文件配置不允许删除，原因：它是主配置，删除会导致无法上传文件");
             Http.AssertError(await ConfigAsync(HttpMethod.Delete, $"/delete-list?ids={b},{a}", token), 1_001_006_001,
@@ -116,7 +133,7 @@ public sealed class FileHttpTests(ServerFixture fixture)
             Http.AssertSuccess(await ConfigAsync(HttpMethod.Delete, $"/delete-list?ids={b},999999999", token));
             Assert.Equal(1, await AdminSeed.ScalarAsync(fixture,
                 "SELECT COUNT(*) FROM infra_file_config WHERE id = @b AND deleted = 1 AND updater = '1'", new { b }));
-            Assert.Equal(a, await AdminSeed.ScalarAsync(fixture, "SELECT id FROM infra_file_config WHERE deleted = 0 AND master = 1"));
+            Assert.Equal(a, await AdminSeed.ScalarAsync(fixture, "SELECT id FROM infra_file_config WHERE deleted = 0 AND master = b'1'"));
         }
         finally
         {
@@ -270,7 +287,8 @@ public sealed class FileHttpTests(ServerFixture fixture)
     {
         var token = await AdminSeed.AdminTokenAsync(fixture);
         var tag = AdminSeed.Tag();
-        // infra_file 的种子自增值超出 JS 安全整数，编号按 Java JsonUtils 输出为字符串
+        // 编号的 JSON 形式随值而定（Java NumberSerializer）：MySQL 种子的 infra_file 自增从 2125185328793284743 起、超出 JS 安全整数，输出字符串；
+        // PostgreSQL 照 Java FileDO 的 @KeySequence("infra_file_seq") 从序列取号（根 SQL 从 1 开始），安全范围内输出数字
         var created = Http.AssertSuccess(await FileAsync(HttpMethod.Post, "/create", token, new
         {
             configId = 22,
@@ -280,10 +298,19 @@ public sealed class FileHttpTests(ServerFixture fixture)
             size = 10,
             type = "text/html",
         }));
-        Assert.Equal(JsonValueKind.String, created.ValueKind);
-        var id = long.Parse(created.GetString()!, System.Globalization.CultureInfo.InvariantCulture);
+        var id = AdminSeed.AssertJavaLong(created);
+        if (fixture.IsPostgres)
+        {
+            Assert.Equal(await AdminSeed.SequenceLastValueAsync(fixture, "infra_file"), id);
+        }
+        else
+        {
+            Assert.Equal(JsonValueKind.String, created.ValueKind);
+        }
         var got = Http.AssertSuccess(await FileAsync(HttpMethod.Get, $"/get?id={id}", token));
-        Assert.Equal(created.GetString(), got.GetProperty("id").GetString());
+        Assert.Equal(id, AdminSeed.AssertJavaLong(got.GetProperty("id")));
+        Assert.Equal(created.ValueKind, got.GetProperty("id").ValueKind);
+        AdminSeed.Evidence($"infra_file id={id} json={created.ValueKind}");
         Assert.Equal(($"https://cdn.example.test/it/{tag}.png", "image/png"), (got.GetProperty("url").GetString(), got.GetProperty("type").GetString()));
         Http.AssertError(await FileAsync(HttpMethod.Post, "/create", token,
             new { configId = 22, path = $"it/{tag}.png", name = $"{tag}.jpg", url = "u", size = 1 }), 1_001_003_004, "不支持的文件类型");

@@ -37,6 +37,12 @@ public sealed class ServerFixture : IAsyncLifetime
 
     public DbFactory Db { get; private set; } = null!;
 
+    /// <summary>本轮库是否为 PostgreSQL（YUDAO_IT_DATABASE_URL 的方言）。</summary>
+    public bool IsPostgres => Db.Dialect == DbDialect.PostgreSql;
+
+    /// <summary>用例按 MySQL 写的造数、核对 SQL 换成本轮库可执行的写法（<see cref="TestSql"/>）。</summary>
+    public string Sql(string mysql) => TestSql.For(Db.Dialect, mysql);
+
     public IConnectionMultiplexer Redis { get; private set; } = null!;
 
     public AppClock Clock { get; private set; } = null!;

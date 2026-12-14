@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 真库集成测试：启动本轮专用的 MySQL 8.4 与 Redis 7（随机端口、随机库名与凭据，见 testdb.sh），
+# 真库集成测试：启动本轮专用的 MySQL 8.4（TESTDB_DB_KIND=postgresql 时为 PostgreSQL 17）与 Redis 7（随机端口、随机库名与凭据，见 testdb.sh），
 # 以 YUDAO_IT_DATABASE_URL、YUDAO_IT_REDIS_URL 运行 tests/Yudao.IntegrationTests，结束后只删除本轮容器。
-# 用法：scripts/integration-test.sh [传给 dotnet test 的其它参数]
+# 用法：[TESTDB_DB_KIND=postgresql] scripts/integration-test.sh [传给 dotnet test 的其它参数]
 # 运行目录（日志、容器日志）：dotnet/artifacts/integration/<时间戳>-<随机>（已忽略，每轮唯一），可用 YUDAO_IT_RUN_DIR 覆盖。
 set -euo pipefail
 
@@ -23,7 +23,7 @@ trap testdb_stop EXIT
 
 testdb_start "$run_dir" dotnet-it
 {
-  echo "MySQL: $TESTDB_MYSQL_VERSION"
+  echo "Database: $TESTDB_DB_VERSION"
   echo "Redis: $TESTDB_REDIS_VERSION"
 } | tee "$run_dir/versions.txt"
 

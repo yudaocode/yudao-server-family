@@ -11,18 +11,56 @@ internal static class AdminSeed
 
     public static string Tag() => Guid.NewGuid().ToString("N")[..8];
 
-    /// <summary>执行一条 INSERT 并返回自增编号。</summary>
+    /// <summary>
+    /// 执行一条不带 id 列的 INSERT（按 MySQL 写）并返回生成的编号：MySQL 取自增，PostgreSQL 按 Java @KeySequence 取 <c>表_seq</c>
+    /// （<see cref="TestSql"/> 补上 nextval）后 RETURNING。
+    /// </summary>
     public static Task<long> InsertAsync(ServerFixture fixture, string sql, object? parameters = null) =>
-        fixture.Db.Create().Ado.GetLongAsync(sql + "; SELECT LAST_INSERT_ID();", parameters);
+        fixture.Db.Create().Ado.GetLongAsync(fixture.IsPostgres ? fixture.Sql(sql) + " RETURNING id" : sql + "; SELECT LAST_INSERT_ID();",
+            parameters);
 
     public static Task<int> ExecuteAsync(ServerFixture fixture, string sql, object? parameters = null) =>
-        fixture.Db.Create().Ado.ExecuteCommandAsync(sql, parameters);
+        fixture.Db.Create().Ado.ExecuteCommandAsync(fixture.Sql(sql), parameters);
 
     public static Task<long> ScalarAsync(ServerFixture fixture, string sql, object? parameters = null) =>
-        fixture.Db.Create().Ado.GetLongAsync(sql, parameters);
+        fixture.Db.Create().Ado.GetLongAsync(fixture.Sql(sql), parameters);
 
     public static Task<string> ScalarTextAsync(ServerFixture fixture, string sql, object? parameters = null) =>
-        fixture.Db.Create().Ado.GetStringAsync(sql, parameters);
+        fixture.Db.Create().Ado.GetStringAsync(fixture.Sql(sql), parameters);
+
+    /// <summary>
+    /// Java Long 的 JSON 输出（yudao NumberSerializer，固定 9be291b8 第 31 行）：严格落在 ±9007199254740991 之间输出数字，否则输出字符串。
+    /// 编号由库生成时它的大小随方言与种子不同（如 MySQL 种子的 infra_file 自增从 2125185328793284743 起，PostgreSQL 的 infra_file_seq 从 1 起），
+    /// 断言按实际值判定输出形式。
+    /// </summary>
+    public static long AssertJavaLong(System.Text.Json.JsonElement value)
+    {
+        const long MaxSafe = 9007199254740991L;
+        if (value.ValueKind == System.Text.Json.JsonValueKind.String)
+        {
+            var parsed = long.Parse(value.GetString()!, System.Globalization.CultureInfo.InvariantCulture);
+            Assert.False(parsed is > -MaxSafe and < MaxSafe, $"安全范围内的 Long 应输出数字：{parsed}");
+            return parsed;
+        }
+        Assert.Equal(System.Text.Json.JsonValueKind.Number, value.ValueKind);
+        var number = value.GetInt64();
+        Assert.True(number is > -MaxSafe and < MaxSafe, $"超出安全范围的 Long 应输出字符串：{number}");
+        return number;
+    }
+
+    /// <summary>PostgreSQL 上表的主键序列（Java @KeySequence 的 <c>表_seq</c>）当前的 last_value。</summary>
+    public static Task<long> SequenceLastValueAsync(ServerFixture fixture, string table) =>
+        ScalarAsync(fixture, $"SELECT last_value FROM {table}_seq");
+
+    /// <summary>把实际取到的值记到本轮运行目录的 evidence.log（YUDAO_IT_RUN_DIR，未设置时不记），供汇报引用。</summary>
+    public static void Evidence(string line)
+    {
+        var dir = Environment.GetEnvironmentVariable("YUDAO_IT_RUN_DIR");
+        if (!string.IsNullOrEmpty(dir))
+        {
+            File.AppendAllText(Path.Combine(dir, "evidence.log"), "[evidence] " + line + Environment.NewLine);
+        }
+    }
 
     /// <summary>系统租户（套餐 0），开启且不过期。</summary>
     public static Task<long> CreateTenantAsync(ServerFixture fixture) =>
@@ -43,7 +81,12 @@ internal static class AdminSeed
         var username = "it" + suffix;
         var userId = await InsertAsync(fixture,
             "INSERT INTO system_users (username, password, nickname, dept_id, status, tenant_id) VALUES (@username, @password, @username, @deptId, 0, @tenantId)",
-            new { username, password = BCrypt.Net.BCrypt.HashPassword(Password, 4), deptId, tenantId });
+            // deptId 为 null 时按 bigint 传参：PostgreSQL 不把无类型的 text 参数写进 bigint 列
+            new SqlSugar.SugarParameter[]
+            {
+                new("@username", username), new("@password", BCrypt.Net.BCrypt.HashPassword(Password, 4)),
+                new("@deptId", deptId, System.Data.DbType.Int64), new("@tenantId", tenantId),
+            });
         var roleId = await InsertAsync(fixture,
             "INSERT INTO system_role (name, code, sort, data_scope, data_scope_dept_ids, status, type, tenant_id) " +
             "VALUES ('it 角色', @code, 0, @dataScope, '', 0, 2, @tenantId)", new { code = "it_" + suffix, dataScope, tenantId });
