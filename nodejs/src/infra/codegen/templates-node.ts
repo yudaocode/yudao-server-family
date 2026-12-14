@@ -191,7 +191,13 @@ function pageQuery(c: NodeColumn): { type: string; bind: string; condition: stri
   if (condition === 'BETWEEN' && c.kind === 'date' && !c.collection) {
     return { type: 'DateRange', bind: `query.dateRange(${name})`, condition: `betweenIfPresent(query, ${column}, ${field});` };
   }
-  const binders: Partial<Record<Kind, [string, string]>> = { int: ['number', 'int'], long: ['bigint', 'long'], bool: ['boolean', 'bool'] };
+  // 非 BETWEEN 的 DATE 列：pageReqVO.vm 生成不带注解的 LocalDate，只认 yyyy-MM-dd（QueryBinder#localDate）
+  const binders: Partial<Record<Kind, [string, string]>> = {
+    int: ['number', 'int'],
+    long: ['bigint', 'long'],
+    bool: ['boolean', 'bool'],
+    date: ['string', 'localDate'],
+  };
   const [type, method] = condition === 'LIKE' ? ['string', 'string'] : (binders[c.kind] ?? ['string', 'string']);
   let where = '';
   if (c.collection) {

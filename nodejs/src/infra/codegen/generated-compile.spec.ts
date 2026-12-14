@@ -54,6 +54,8 @@ function oddCase(base: FixtureCase): FixtureCase {
       column('class', 'class', 'Integer', 'checkbox', '='),
       column('tags', 'tags', 'String', 'checkbox', '='),
       column('birth', 'birth', 'LocalDate', 'datetime', 'BETWEEN'),
+      column('hired', 'hired', 'LocalDate', 'datetime', '='),
+      column('until', 'until', 'LocalDate', 'datetime', '<='),
       column('amount', 'amount', 'BigDecimal', 'input', '>='),
       column('enabled', 'enabled', 'Boolean', 'radio', '='),
     ],
@@ -84,6 +86,12 @@ describe('生成的 TypeScript 后端代码', () => {
     expect(dto).toContain('  birth: LocalDate | null;');
     expect(files.get('service.ts')).toContain(`setIfNotNull(values, 'birth', req.birth === null ? null : req.birth.toString());`);
     expect(files.get('controller.ts')).toContain(`birth: query.dateRange('birth'),`);
+    // 非 BETWEEN 的 DATE 条件：pageReqVO.vm 的 LocalDate 不带注解，只认 yyyy-MM-dd
+    expect(repository).toContain('  hired: string | null;');
+    expect(repository).toContain("eqIfPresent(query, 't.`hired`', req.hired);");
+    expect(repository).toContain("compareIfPresent(query, 't.`until`', '<=', req.until);");
+    expect(files.get('controller.ts')).toContain(`hired: query.localDate('hired'),`);
+    expect(files.get('controller.ts')).toContain(`until: query.localDate('until'),`);
   });
 
   // 每个夹具生成的代码写到 src 下的临时目录（相对路径引用 framework），经 tsc 与 ESLint 检查，结束后删除

@@ -545,6 +545,40 @@ export class QueryBinder {
     return value;
   }
 
+  /**
+   * 单个不带注解的 `LocalDate` 字段（代码生成 pageReqVO.vm 非 BETWEEN 条件的 DATE 列）：Spring 默认的 LocalDate 格式化
+   * （SHORT 风格，失败回退 ISO `LocalDate.parse`）只按 ISO 实现，即只认 `yyyy-MM-dd`，带空格或 `T` 的日期时间都是类型错误；
+   * 多个值取第一个；没有文本为 null；不去首尾空白；`name[下标]` 写法因属性不是数组抛 InvalidPropertyException（系统异常）。
+   * 返回 `yyyy-MM-dd`。Spring 6.2.19 实跑见 testdata/date-query-java-probe.tsv（EQ 行）。
+   */
+  localDate(name: string): string | null {
+    const prefix = `${name}[`;
+    for (const key of new Set(this.source.names())) {
+      if (key.startsWith(prefix) && key !== `${name}[]` && propertyKeyEnd(key, prefix.length) >= 0) {
+        throw new SystemError(
+          `InvalidPropertyException: Invalid property '${key}': Property referenced in indexed property path '${key}' is neither an array nor a List nor a Map`,
+        );
+      }
+    }
+    const { values, rank } = this.field(name);
+    const first = values[0];
+    if (first === undefined || !hasText(first)) {
+      return null;
+    }
+    const value = /^\d{4}-\d{2}-\d{2}$/.test(first) ? (LocalDate.parse(first)?.toString() ?? null) : null;
+    if (value === null) {
+      this.record(
+        name,
+        invalidParam(
+          `Failed to convert property value of type '${sourceTypeOf(values)}' to required type 'java.time.LocalDate' for property '${name}'; ` +
+            `Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [${first}]`,
+        ),
+        rank,
+      );
+    }
+    return value;
+  }
+
   /** `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：Mapper 的 betweenIfPresent 只用前两项。 */
   timeRange(name: string): TimeRange {
     const values = this.timeValues(name);

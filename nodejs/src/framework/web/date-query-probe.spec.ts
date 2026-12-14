@@ -1,0 +1,140 @@
+/**
+ * 代码生成 DATE 列的分页查询与请求体与 Java 基线 9be291b8 实跑逐条对照。testdata/date-query-java-probe.tsv 由
+ * `output/family-six-system-infra.PUzvG2/nodejs/codegen-date-query/DateQueryProbe.java` 用 yudao-server.jar 的 Spring 6.2.19
+ * MockMvc（WebConversionService、GlobalExceptionHandler）得到，每行「类别<TAB>Accept-Language（- 为不带）<TAB>输入<TAB>状态 响应体」：
+ * - EQ：pageReqVO.vm 非 BETWEEN 条件的 `LocalDate birthDate`（不带注解），控制器 `@Valid` 继承 PageParam；
+ * - BETWEEN：`@DateTimeFormat(pattern = FORMAT_YEAR_MONTH_DAY_HOUR_MINUTE_SECOND) LocalDate[] birthDate`；
+ * - BODY：saveReqVO 的 `LocalDate birthDate` 经 `@RequestBody`（Jackson LocalDateDeserializer）。
+ * 查询串按 `&`、第一个 `=` 拆分后各自 URL 解码；MockMvc 不把 `+` 解成空格（Tomcat 与 Node 都会），含 `+` 原文的行不比较。
+ */
+import { readFileSync } from 'node:fs';
+
+import { describe, expect, it } from 'vitest';
+
+import { ServiceException, SystemError } from '../exception/service-exception.js';
+import { coerceField, decodeJsonBytes } from './json-decode.js';
+import { type ParamSource, QueryBinder } from './request-params.js';
+
+const rows = readFileSync(new URL('./testdata/date-query-java-probe.tsv', import.meta.url), 'utf8')
+  .split('\n')
+  .filter((line) => line !== '')
+  .map((line) => {
+    const [kind = '', locale = '', input = '', result = ''] = line.split('\t');
+    return { kind, locale, input, result };
+  });
+
+function source(query: string): ParamSource {
+  const pairs = query.split('&').map((part): [string, string] => {
+    const at = part.indexOf('=');
+    return at < 0 ? [decodeURIComponent(part), ''] : [decodeURIComponent(part.slice(0, at)), decodeURIComponent(part.slice(at + 1))];
+  });
+  const raw = (name: string): string[] => pairs.filter(([key]) => key === name).map(([, value]) => value);
+  return { raw, all: raw, names: () => pairs.map(([key]) => key) };
+}
+
+function outcome(run: () => unknown): string {
+  try {
+    return `OK ${JSON.stringify(run())}`;
+  } catch (error) {
+    if (error instanceof ServiceException) {
+      return `BAD ${error.message}`;
+    }
+    if (error instanceof SystemError) {
+      return 'SYSTEM';
+    }
+    throw error;
+  }
+}
+
+/** Java 响应体（CommonResult）对应的 Node 结果：成功取 data.birthDate，400 取文案，500 为系统异常。 */
+function expected(result: string): string {
+  const body = JSON.parse(result.slice(result.indexOf(' ') + 1)) as { code: number; msg: string; data: { birthDate: unknown } | null };
+  if (body.code === 0) {
+    return `OK ${JSON.stringify(body.data?.birthDate ?? null)}`;
+  }
+  return body.code === 500 ? 'SYSTEM' : `BAD ${body.msg}`;
+}
+
+function rejected(type: string, value: string): string {
+  return (
+    `BAD 请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type '${type}' for property 'birthDate'; ` +
+    `Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [${value}]`
+  );
+}
+
+/**
+ * 有意不同（nodejs/AGENTS.md 第 13 节）：Spring 默认的 LocalDate 格式化先按 SHORT 风格（随 Accept-Language）解析，Node 只实现
+ * 与语言无关的 ISO 回退；年份只认 0000～9999 的四位数，Spring 的 ISO 回退还接受带符号的扩展年份。
+ */
+const SHORT_STYLE = new Set(['birthDate=1/2/00', 'birthDate=2000/1/2', 'birthDate=2000/01/02']);
+const SIGNED_YEARS = new Map([
+  ['birthDate=%2B12000-01-02', '+12000-01-02'],
+  ['birthDate=-0001-01-01', '-0001-01-01'],
+]);
+
+const compared = (kind: string) => rows.filter((row) => row.kind === kind && row.locale === '-' && !row.input.includes('+'));
+
+describe('代码生成 DATE 列与 Java MVC 实跑对照', () => {
+  it('EQ：不带注解的 LocalDate，只认 yyyy-MM-dd', () => {
+    const lines = compared('EQ');
+    expect(lines).toHaveLength(36);
+    for (const { input, result } of lines) {
+      const actual = outcome(() => {
+        const query = new QueryBinder(source(input));
+        query.page(true);
+        const birthDate = query.localDate('birthDate');
+        query.done();
+        return birthDate;
+      });
+      let want = expected(result);
+      if (SHORT_STYLE.has(input)) {
+        want = rejected('java.time.LocalDate', input.slice('birthDate='.length));
+      } else if (SIGNED_YEARS.has(input)) {
+        want = rejected('java.time.LocalDate', SIGNED_YEARS.get(input) ?? '');
+      }
+      expect(actual, input).toBe(want);
+    }
+  });
+
+  it('EQ：Accept-Language 只影响 SHORT 风格的写法', () => {
+    const plain = new Map(rows.filter((row) => row.locale === '-').map((row) => [`${row.kind}\t${row.input}`, row.result]));
+    for (const row of rows.filter((r) => r.locale !== '-')) {
+      if (!SHORT_STYLE.has(row.input)) {
+        expect(row.result, `${row.locale} ${row.input}`).toBe(plain.get(`${row.kind}\t${row.input}`));
+      }
+    }
+  });
+
+  it('BETWEEN：@DateTimeFormat 的 LocalDate[]，接受 yyyy-MM-dd 与带空格的日期时间，拒绝 T', () => {
+    const lines = compared('BETWEEN');
+    expect(lines).toHaveLength(15);
+    for (const { input, result } of lines) {
+      const actual = outcome(() => {
+        const query = new QueryBinder(source(input));
+        const range = query.dateRange('birthDate');
+        query.done();
+        return range;
+      });
+      let want = expected(result);
+      if (want.startsWith('OK ')) {
+        // Java 回显绑定后的整个数组（样本不超过两项），dateRange 只取前两项、不足补 null
+        const items = JSON.parse(want.slice(3)) as Array<string | null>;
+        want = `OK ${JSON.stringify([items[0] ?? null, items[1] ?? null])}`;
+      }
+      expect(actual, input).toBe(want);
+    }
+  });
+
+  it('请求体：LocalDateDeserializer，接受带 T 的日期时间，拒绝带空格的', () => {
+    const lines = rows.filter((row) => row.kind === 'BODY' && row.locale === '-');
+    expect(lines).toHaveLength(9);
+    for (const { input, result } of lines) {
+      const actual = outcome(() => {
+        const body = decodeJsonBytes(Buffer.from(input)) as Record<string, never>;
+        // 没有该字段时不赋值（DTO 字段保持 null），不经过反序列化
+        return 'birthDate' in body ? (coerceField('localDate', body.birthDate, 'birthDate')?.toString() ?? null) : null;
+      });
+      expect(actual, input).toBe(expected(result));
+    }
+  });
+});
