@@ -28,6 +28,8 @@
     <None Include="Social\testdata\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- 短信渠道客户端用到的 Hutool 与 JDK 语义的 Java 探针结果（与 Go internal/system/sms/javamap_test.go 的 probeData 同一份） -->
     <None Include="Sms\testdata\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Hutool Validator.isEmail 与 Jsoup 1.24.1 的 Java 实跑样本（与 Go internal/system/mail/testdata 同一份） -->
+    <None Include="Mail\testdata\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Yudao.Framework.OperateLog;
@@ -10,6 +11,7 @@ using Yudao.Module.System.Auth;
 using Yudao.Module.System.Dept;
 using Yudao.Module.System.Dict;
 using Yudao.Module.System.Logger;
+using Yudao.Module.System.Mail;
 using Yudao.Module.System.Notice;
 using Yudao.Module.System.Notify;
 using Yudao.Module.System.OAuth2;
@@ -86,6 +88,13 @@ public static class SystemModule
             "creator", "create_time", "updater", "update_time", "deleted"],
         ["system_sms_code"] = ["id", "mobile", "code", "create_ip", "scene", "today_index", "used", "used_time", "used_ip",
             "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
+        ["system_mail_account"] = ["id", "mail", "username", "password", "host", "port", "ssl_enable", "starttls_enable", "timeout",
+            "creator", "create_time", "updater", "update_time", "deleted"],
+        ["system_mail_template"] = ["id", "name", "code", "account_id", "nickname", "title", "content", "params", "status", "remark",
+            "creator", "create_time", "updater", "update_time", "deleted"],
+        ["system_mail_log"] = ["id", "user_id", "user_type", "to_mails", "cc_mails", "bcc_mails", "account_id", "from_mail", "template_id",
+            "template_code", "template_nickname", "template_title", "template_content", "template_params", "send_status", "send_time",
+            "send_message_id", "send_exception", "creator", "create_time", "updater", "update_time", "deleted"],
     };
 
     public static IServiceCollection AddSystemModule(this IServiceCollection services, CaptchaOptions captchaOptions, SocialOptions socialOptions,
@@ -158,6 +167,13 @@ public static class SystemModule
         services.AddSingleton<SmsService>();
         services.AddSingleton<ISmsService>(provider => provider.GetRequiredService<SmsService>());
         services.AddSingleton<SmsCodeService>();
+        // 测试可先注册带测试根证书的 MailSmtpOptions
+        services.TryAddSingleton(new MailSmtpOptions());
+        services.AddSingleton<MailRepository>();
+        services.AddSingleton<MailSendQueue>();
+        services.AddHostedService(provider => provider.GetRequiredService<MailSendQueue>());
+        services.AddSingleton<MailService>();
+        services.AddSingleton<IMailService>(provider => provider.GetRequiredService<MailService>());
         return services;
     }
 }

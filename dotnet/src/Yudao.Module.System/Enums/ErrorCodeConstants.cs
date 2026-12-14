@@ -128,6 +128,18 @@ public static class ErrorCodeConstants
     public static readonly ErrorCode OAuth2ClientExists = new(1_002_020_001, "OAuth2 客户端编号已存在");
     public static readonly ErrorCode OAuth2ClientDisable = new(1_002_020_002, "OAuth2 客户端已禁用");
 
+    // ========== 邮箱账号 1-002-023-000 ==========
+    public static readonly ErrorCode MailAccountNotExists = new(1_002_023_000, "邮箱账号不存在");
+    public static readonly ErrorCode MailAccountRelateTemplateExists = new(1_002_023_001, "无法删除，该邮箱账号还有邮件模板");
+
+    // ========== 邮件模版 1-002-024-000 ==========
+    public static readonly ErrorCode MailTemplateNotExists = new(1_002_024_000, "邮件模版不存在");
+    public static readonly ErrorCode MailTemplateCodeExists = new(1_002_024_001, "邮件模版 code({}) 已存在");
+
+    // ========== 邮件发送 1-002-025-000 ==========
+    public static readonly ErrorCode MailSendTemplateParamMiss = new(1_002_025_000, "模板参数({})缺失");
+    public static readonly ErrorCode MailSendMailNotExists = new(1_002_025_001, "邮箱不存在");
+
     // ========== 站内信模版 1-002-026-000 ==========
     public static readonly ErrorCode NotifyTemplateNotExists = new(1_002_026_000, "站内信模版不存在");
     public static readonly ErrorCode NotifyTemplateCodeDuplicate = new(1_002_026_001, "已经存在编码为【{}】的站内信模板");

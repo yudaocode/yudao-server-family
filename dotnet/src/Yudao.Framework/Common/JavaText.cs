@@ -45,12 +45,13 @@ public static class JavaText
     }
 
     /// <summary>
-    /// Hutool CharUtil.isBlankChar：Character.isWhitespace、Character.isSpaceChar，以及 U+FEFF、U+202A、U+0000、
-    /// U+3164（韩文填充）、U+2800（盲文空白）、U+180E（蒙古文元音分隔符）。
+    /// Hutool 5.8.48 CharUtil.isBlankChar：Character.isWhitespace、Character.isSpaceChar，以及 U+FEFF、U+202A、U+0000、
+    /// U+3164（韩文填充）、U+2800（盲文空白）、U+200C（零宽非连接符）、U+180E（蒙古文元音分隔符）。U+200B、U+0085 不算（核对 jar 字节码，
+    /// 同 Go hutool.IsBlankChar 的实跑）。
     /// </summary>
     public static bool IsBlankChar(char c) =>
         IsJavaWhitespace(c) || IsJavaSpaceChar(c)
-        || c is '\uFEFF' or '\u202A' or '\u0000' or '\u3164' or '\u2800' or '\u180E';
+        || c is '\uFEFF' or '\u202A' or '\u0000' or '\u3164' or '\u2800' or '\u200C' or '\u180E';
 
     /// <summary>
     /// Java Character.isWhitespace：Unicode 空白分隔符（不含不换行空格 U+00A0、U+2007、U+202F）与 U+0009–U+000D、U+001C–U+001F。

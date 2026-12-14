@@ -1,0 +1,68 @@
+本目录移植或借用的第三方内容：
+
+  - Jsoup*.cs（Jsoup.cs、JsoupDom.cs、JsoupTokenizer.cs、JsoupTreeBuilder.cs、JsoupTreeBuilderStates.cs、JsoupEntities.cs、
+    JsoupEntitiesData.cs）：逐段移植 Jsoup 1.24.1 的 Tokeniser、HtmlTreeBuilder、HtmlTreeBuilderState、Entities 与 Printer 的解析和输出规则
+    （org.jsoup:jsoup:1.24.1，固定 Java 基线 yudao-boot-mini 9be291b8 的依赖），经 Go 版（go/internal/system/mail/jsoup.go）翻译成 C#，
+    按下面的 MIT 许可保留原版权与许可全文。许可全文取自该版本 jar 内的 META-INF/jsoup/LICENSE。
+  - JsoupEntitiesData.cs：HTML5 命名实体表的名字与码点取自 Go 标准库 html 包的实体表（经 nodejs 版 jsoup-entities.ts 生成，与 Jsoup 的
+    2125 个实体名一一对应），按下面的 BSD 许可保留原版权与许可全文（取自 Go 1.27.4 发行包的 LICENSE）。
+  - MailTemplateParams.cs：邮箱格式的正则取自 Hutool 5.8.48 的 cn.hutool.core.lang.RegexPool#EMAIL（只按 .NET 正则语法改写了忽略大小写的
+    写法）。Hutool 以木兰宽松许可证第 2 版（Mulan PSL v2）授权：https://license.coscl.org.cn/MulanPSL2
+  - MailMessages.cs、MailSmtp.cs：邮件头的折行与 SMTP 对话按固定 Java 基线（Hutool 6.0.0-M22 + Angus Mail 2.0.5）实跑的可观察行为、经 Go
+    版（header.go、smtp.go）独立实现，没有复制 Jakarta Mail 或 Angus Mail 的源码。
+
+----------------------------------------------------------------------------------------------------------------
+Jsoup 1.24.1 的许可：
+
+The MIT License
+
+Copyright (c) 2009-2026 Jonathan Hedley <https://jsoup.org/>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----------------------------------------------------------------------------------------------------------------
+Go 标准库（html 包实体表）的许可：
+
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

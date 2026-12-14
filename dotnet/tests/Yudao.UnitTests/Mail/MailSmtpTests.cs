@@ -1,0 +1,539 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+using Yudao.Module.System.Mail;
+
+namespace Yudao.UnitTests.Mail;
+
+/// <summary>
+/// SMTP 投递对进程内的最小服务端：认证机制的选择、STARTTLS 与隐式 TLS、证书校验、失败分类、单步超时、取消与 QUIT 收尾。用例转写自 Go
+/// <c>system/mail/smtp_test.go</c>（期望的认证与失败行为按 Angus Mail 2.0.5 实跑，见 Go output/go/mail-smtp-probe）。
+/// </summary>
+public sealed class MailSmtpTests
+{
+    internal static MailEnvelope TestEnvelope() => new(
+        "芋道 测试", "from@example.com", ["a@example.com", "b@example.com"], ["c@example.com"], ["secret@example.com"], "标题 <b>&",
+        "<p>你好，" + string.Concat(Enumerable.Repeat("内容", 50)) + "</p>", new DateTimeOffset(2026, 12, 6, 10, 0, 0, TimeSpan.Zero));
+
+    private static MailSmtpAccount Account(int port, int timeout = 2000, bool ssl = false, bool startTls = false) =>
+        new("127.0.0.1", port, "u", "p@ss", ssl, startTls, timeout);
+
+    private static Task<string> SendAsync(MailSmtpAccount account, MailSmtpOptions? options = null) =>
+        SendWithTokenAsync(account, TestContext.Current.CancellationToken, options);
+
+    private static Task<string> SendWithTokenAsync(MailSmtpAccount account, CancellationToken token, MailSmtpOptions? options = null) =>
+        MailSmtp.SendAsync(options ?? new MailSmtpOptions { LocalName = "test" }, account, TestEnvelope(), token);
+
+    [Fact]
+    public async Task SendPlainWithLoginAuth()
+    {
+        await using var server = FakeSmtpServer.Start();
+        var id = await SendAsync(Account(server.Port));
+        Assert.Matches("^<[0-9a-f]{32}@test>$", id);
+        var snapshot = server.Snapshot();
+        Assert.Equal(("u", "p@ss", false), (snapshot.User, snapshot.Pass, snapshot.TlsUsed));
+        Assert.Equal(["RCPT TO:<a@example.com>", "RCPT TO:<b@example.com>", "RCPT TO:<c@example.com>", "RCPT TO:<secret@example.com>"],
+            snapshot.Commands.Where(c => c.StartsWith("RCPT TO:", StringComparison.Ordinal)));
+        Assert.Equal("EHLO test", snapshot.Commands[0]);
+        Assert.Contains("MAIL FROM:<from@example.com>", snapshot.Commands);
+        Assert.Equal("QUIT", snapshot.Commands[^1]);
+
+        var message = ParsedMessage.Parse(snapshot.Data);
+        Assert.Equal("标题 <b>&", MailFormatTests.DecodeEncodedWords(message.Header("Subject")!));
+        Assert.Equal("芋道 测试 <from@example.com>", MailFormatTests.DecodeEncodedWords(message.Header("From")!));
+        Assert.Equal("a@example.com, b@example.com", message.Header("To"));
+        Assert.Equal("c@example.com", message.Header("Cc"));
+        Assert.Null(message.Header("Bcc"));
+        Assert.Equal(id, message.Header("Message-ID"));
+        Assert.Equal("Sun, 06 Dec 2026 10:00:00 +0000", message.Header("Date"));
+        Assert.DoesNotContain("secret@", snapshot.Data, StringComparison.Ordinal);
+        Assert.Equal("text/html; charset=UTF-8", message.PartContentType);
+        Assert.Equal(TestEnvelope().Html, message.PartBody);
+    }
+
+    [Theory]
+    [InlineData("AUTH PLAIN", "AUTH PLAIN", null)]
+    [InlineData("AUTH=LOGIN|AUTH CRAM-MD5 LOGIN", "AUTH LOGIN", null)]
+    [InlineData("SIZE 100", null, null)] // 没有 AUTH 扩展：不认证
+    [InlineData("AUTH CRAM-MD5", null, "SMTP 认证失败：服务器没有声明 LOGIN 或 PLAIN 认证")]
+    // 同时声明 AUTH 时 AUTH=LOGIN 让 LOGIN 优先于 PLAIN；只声明 AUTH=LOGIN 时认证失败、不投递（Angus Mail 2.0.5 实跑）
+    [InlineData("AUTH PLAIN|AUTH=LOGIN", "AUTH LOGIN", null)]
+    [InlineData("AUTH=LOGIN", null, "SMTP 认证失败：服务器没有声明 LOGIN 或 PLAIN 认证")]
+    public async Task AuthMechanisms(string ehlo, string? wantAuth, string? wantError)
+    {
+        await using var server = FakeSmtpServer.Start(s => s.Ehlo = [.. ehlo.Split('|')]);
+        var error = await Record.ExceptionAsync(() => SendAsync(Account(server.Port)));
+        var commands = server.Snapshot().Commands;
+        var auth = commands.Where(c => c.StartsWith("AUTH", StringComparison.Ordinal))
+            .Select(c => string.Join(' ', c.Split(' ').Take(2))).LastOrDefault();
+        Assert.Equal(wantAuth, auth);
+        Assert.Equal(wantError, error?.Message);
+        Assert.Equal(wantError is null, commands.Any(c => c.StartsWith("MAIL", StringComparison.Ordinal)));
+    }
+
+    /// <summary>PLAIN 收到额外的 334 时终止认证、不投递（Java PlainAuthenticator#doAuth 抛「PLAIN asked for more」）。</summary>
+    [Fact]
+    public async Task PlainChallengeAborts()
+    {
+        await using var server = FakeSmtpServer.Start(s =>
+        {
+            s.Ehlo = ["AUTH PLAIN"];
+            s.PlainChallenge = true;
+        });
+        var error = await Assert.ThrowsAsync<MailSendException>(() => SendAsync(Account(server.Port)));
+        Assert.Equal("SMTP 认证失败：服务器对 PLAIN 认证要求继续应答", error.Message);
+        Assert.DoesNotContain(server.Snapshot().Commands, c => c.StartsWith("MAIL", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// 取消时立即关闭连接；QUIT 不应答时按较短的时限收尾，结果仍是成功。服务端 5 秒后才断开、单步时限 5 秒，3 秒内结束即说明取消与 QUIT
+    /// 时限生效（留出机器繁忙时的余量）。
+    /// </summary>
+    [Fact]
+    public async Task CancelAndQuit()
+    {
+        await using (var server = FakeSmtpServer.Start(s => s.Stall = "DATA"))
+        {
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            cancel.CancelAfter(TimeSpan.FromMilliseconds(100));
+            var watch = Stopwatch.StartNew();
+            var error = await Assert.ThrowsAsync<MailSendException>(() => SendWithTokenAsync(Account(server.Port, 5000), cancel.Token));
+            Assert.Equal("SMTP 投递失败：发送已取消", error.Message);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), watch.Elapsed.ToString());
+        }
+        await using (var quit = FakeSmtpServer.Start(s => s.Stall = "QUIT"))
+        {
+            var watch = Stopwatch.StartNew();
+            await SendAsync(Account(quit.Port, 300));
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), watch.Elapsed.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task StartTlsAndImplicitTls()
+    {
+        using var certificate = SelfSigned(out var root);
+        var options = new MailSmtpOptions { TrustedRoots = [root], LocalName = "test" };
+
+        await using (var starttls = FakeSmtpServer.Start(s =>
+                     {
+                         s.Certificate = certificate;
+                         s.Ehlo = ["STARTTLS", "AUTH PLAIN"];
+                     }))
+        {
+            await SendAsync(Account(starttls.Port, 3000, startTls: true), options);
+            var snapshot = starttls.Snapshot();
+            Assert.Equal((true, "u"), (snapshot.TlsUsed, snapshot.User));
+            // 升级后重新 EHLO
+            Assert.Equal(2, snapshot.Commands.Count(c => c.StartsWith("EHLO", StringComparison.Ordinal)));
+        }
+
+        // 没开 starttlsEnable：服务端支持也不升级
+        await using (var plain = FakeSmtpServer.Start(s =>
+                     {
+                         s.Certificate = certificate;
+                         s.Ehlo = ["STARTTLS", "AUTH PLAIN"];
+                     }))
+        {
+            await SendAsync(Account(plain.Port, 3000), options);
+            Assert.False(plain.Snapshot().TlsUsed);
+        }
+
+        await using (var implicitTls = FakeSmtpServer.Start(s =>
+                     {
+                         s.Certificate = certificate;
+                         s.Implicit = true;
+                     }))
+        {
+            await SendAsync(Account(implicitTls.Port, 3000, ssl: true), options);
+            Assert.True(implicitTls.Snapshot().TlsUsed);
+        }
+
+        // 不信任的证书：连接阶段失败
+        await using (var untrusted = FakeSmtpServer.Start(s =>
+                     {
+                         s.Certificate = certificate;
+                         s.Implicit = true;
+                     }))
+        {
+            var error = await Assert.ThrowsAsync<MailSendException>(() => SendAsync(Account(untrusted.Port, 3000, ssl: true)));
+            Assert.Equal("SMTP 连接失败：服务器证书校验失败", error.Message);
+        }
+    }
+
+    public static TheoryData<string, string> FailureCases => new()
+    {
+        { "AUTH=535 bad credentials", "SMTP 认证失败：服务器永久拒绝，应答码 535" },
+        { "RCPT=550 no such user", "SMTP 投递失败：服务器永久拒绝，应答码 550" },
+        { "MAIL=451 try later", "SMTP 投递失败：服务器暂时拒绝，应答码 451" },
+        { "EHLO=hello|HELO=hello", "SMTP 连接失败：服务器应答无法解析" },
+        { "EHLO=500 no|HELO=250 ok", "" }, // EHLO 被拒时改用 HELO，没有扩展即不认证
+        { "stall=DATA", "SMTP 投递超时（500 毫秒）" },
+        { "stall=EHLO", "SMTP 连接超时（500 毫秒）" },
+    };
+
+    [Theory]
+    [MemberData(nameof(FailureCases))]
+    public async Task Failures(string scenario, string want)
+    {
+        await using var server = FakeSmtpServer.Start(s =>
+        {
+            foreach (var item in scenario.Split('|'))
+            {
+                var (key, value) = (item[..item.IndexOf('=', StringComparison.Ordinal)], item[(item.IndexOf('=', StringComparison.Ordinal) + 1)..]);
+                if (key == "stall")
+                {
+                    s.Stall = value;
+                }
+                else
+                {
+                    s.Reject[key] = value;
+                }
+            }
+        });
+        var error = await Record.ExceptionAsync(() => SendAsync(Account(server.Port, 500)));
+        Assert.Equal(want, error?.Message ?? "");
+    }
+
+    [Fact]
+    public async Task ConnectionRefused()
+    {
+        var closed = new TcpListener(IPAddress.Loopback, 0);
+        closed.Start();
+        var port = ((IPEndPoint)closed.LocalEndpoint).Port;
+        closed.Stop();
+        var error = await Assert.ThrowsAsync<MailSendException>(() => SendAsync(Account(port, 500)));
+        Assert.Equal("SMTP 连接失败：服务器拒绝连接", error.Message);
+    }
+
+    [Fact]
+    public async Task ServerClosesAfterGreeting()
+    {
+        await using var server = FakeSmtpServer.Start(s => s.CloseAfterGreeting = true);
+        var error = await Assert.ThrowsAsync<MailSendException>(() => SendAsync(Account(server.Port, 500)));
+        Assert.Equal("SMTP 连接失败：连接被服务器关闭", error.Message);
+    }
+
+    /// <summary>停止服务时先等进行中的发送，时限到了取消它们（日志保持 INIT），后台异常不外抛。</summary>
+    [Fact]
+    public async Task SendQueueCancelsOnStop()
+    {
+        using var queue = new MailSendQueue(NullLogger<MailSendQueue>.Instance);
+        var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.Run(1, async token =>
+        {
+            try
+            {
+                await Task.Delay(Timeout.Infinite, token);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled.SetResult(true);
+            }
+        });
+        queue.Run(2, _ => throw new InvalidOperationException("后台异常"));
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        Assert.False(await queue.WaitAsync(stop.Token));
+        Assert.True(await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken));
+        Assert.True(await queue.WaitAsync(CancellationToken.None));
+    }
+
+    /// <summary>为 127.0.0.1 与 localhost 签一张自签名证书（带私钥，供服务端用），root 为只含公钥的同一张证书。</summary>
+    private static X509Certificate2 SelfSigned(out X509Certificate2 root)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=fake smtp", key, HashAlgorithmName.SHA256);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName("localhost");
+        san.AddIpAddress(IPAddress.Loopback);
+        request.CertificateExtensions.Add(san.Build());
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyCertSign, true));
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
+        using var created = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1));
+        root = X509CertificateLoader.LoadCertificate(created.RawData);
+        return X509CertificateLoader.LoadPkcs12(created.Export(X509ContentType.Pfx, "test"), "test");
+    }
+
+    /// <summary>解析投递的 DATA：邮件头（展开折行）与第一个 MIME 部分（base64 正文）。</summary>
+    private sealed class ParsedMessage
+    {
+        private readonly Dictionary<string, string> _headers = new(StringComparer.OrdinalIgnoreCase);
+
+        public string PartContentType { get; private set; } = "";
+
+        public string PartBody { get; private set; } = "";
+
+        public string? Header(string name) => _headers.GetValueOrDefault(name);
+
+        public static ParsedMessage Parse(string data)
+        {
+            var result = new ParsedMessage();
+            var split = data.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            foreach (var (name, value) in Headers(data[..split]))
+            {
+                result._headers[name] = value;
+            }
+            var contentType = result.Header("Content-Type")!;
+            var boundary = contentType[(contentType.IndexOf("boundary=\"", StringComparison.Ordinal) + 10)..].TrimEnd('"');
+            var body = data[(split + 4)..];
+            var start = body.IndexOf("--" + boundary + "\r\n", StringComparison.Ordinal) + boundary.Length + 4;
+            var end = body.IndexOf("\r\n--" + boundary, start, StringComparison.Ordinal);
+            var part = body[start..end];
+            var partSplit = part.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            var partHeaders = Headers(part[..partSplit]).ToDictionary(h => h.Name, h => h.Value, StringComparer.OrdinalIgnoreCase);
+            result.PartContentType = partHeaders["Content-Type"];
+            Assert.Equal("base64", partHeaders["Content-Transfer-Encoding"]);
+            result.PartBody = Encoding.UTF8.GetString(Convert.FromBase64String(part[(partSplit + 4)..].Replace("\r\n", "", StringComparison.Ordinal)));
+            return result;
+        }
+
+        private static IEnumerable<(string Name, string Value)> Headers(string block)
+        {
+            var unfolded = block.Replace("\r\n\t", "\t", StringComparison.Ordinal).Replace("\r\n ", " ", StringComparison.Ordinal);
+            foreach (var line in unfolded.Split("\r\n"))
+            {
+                var colon = line.IndexOf(':', StringComparison.Ordinal);
+                yield return (line[..colon], line[(colon + 1)..].Trim().Replace("\t", " ", StringComparison.Ordinal));
+            }
+        }
+    }
+
+    internal sealed record ServerSnapshot(IReadOnlyList<string> Commands, string Data, string? User, string? Pass, bool TlsUsed);
+
+    /// <summary>进程内的最小 SMTP 服务端，按场景应答并记录收到的命令与邮件。</summary>
+    private sealed class FakeSmtpServer : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Lock _lock = new();
+        private readonly List<string> _commands = [];
+        private readonly List<Task> _connections = [];
+        private Task _accept = Task.CompletedTask;
+        private string _data = "";
+        private string? _user;
+        private string? _pass;
+        private bool _tlsUsed;
+
+        public X509Certificate2? Certificate { get; set; }
+
+        /// <summary>隐式 TLS。</summary>
+        public bool Implicit { get; set; }
+
+        /// <summary>EHLO 的扩展行。</summary>
+        public List<string> Ehlo { get; set; } = ["AUTH LOGIN PLAIN"];
+
+        /// <summary>命令动词 → 应答（如 RCPT → 550 no such user）。</summary>
+        public Dictionary<string, string> Reject { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>收到以它开头的命令后不应答，5 秒后断开（模拟超时）。</summary>
+        public string? Stall { get; set; }
+
+        /// <summary>对 AUTH PLAIN 再回 334，之后的应答一律 535。</summary>
+        public bool PlainChallenge { get; set; }
+
+        public bool CloseAfterGreeting { get; set; }
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public static FakeSmtpServer Start(Action<FakeSmtpServer>? configure = null)
+        {
+            var server = new FakeSmtpServer();
+            configure?.Invoke(server);
+            server._listener.Start();
+            server._accept = server.AcceptAsync();
+            return server;
+        }
+
+        public ServerSnapshot Snapshot()
+        {
+            lock (_lock)
+            {
+                return new ServerSnapshot([.. _commands], _data, _user, _pass, _tlsUsed);
+            }
+        }
+
+        private async Task AcceptAsync()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                }
+                catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException)
+                {
+                    return;
+                }
+                lock (_lock)
+                {
+                    _connections.Add(HandleAsync(client));
+                }
+            }
+        }
+
+        private async Task HandleAsync(TcpClient client)
+        {
+            using var _ = client;
+            try
+            {
+                await ServeAsync(client.GetStream());
+            }
+            catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException
+                                          or System.Security.Authentication.AuthenticationException)
+            {
+                // 客户端断开或握手失败
+            }
+        }
+
+        private async Task ServeAsync(Stream stream)
+        {
+            var token = _stop.Token;
+            if (Implicit)
+            {
+                stream = await UpgradeAsync(stream, token);
+            }
+            var reader = new StreamReader(stream, Encoding.UTF8, false, 1024, leaveOpen: true);
+            async Task WriteAsync(string line) => await stream.WriteAsync(Encoding.UTF8.GetBytes(line + "\r\n"), token);
+            await WriteAsync("220 fake ESMTP");
+            if (CloseAfterGreeting)
+            {
+                return;
+            }
+            while (await reader.ReadLineAsync(token) is { } line)
+            {
+                Record(line);
+                var verb = line.Split(' ', 2)[0].ToUpperInvariant();
+                if (Stall is not null && line.StartsWith(Stall, StringComparison.OrdinalIgnoreCase))
+                {
+                    await Task.Delay(5000, token);
+                    return;
+                }
+                if (Reject.TryGetValue(verb, out var reply))
+                {
+                    await WriteAsync(reply);
+                    continue;
+                }
+                switch (verb)
+                {
+                    case "EHLO":
+                        var lines = new List<string> { "fake" };
+                        lines.AddRange(Ehlo);
+                        for (var i = 0; i < lines.Count; i++)
+                        {
+                            await WriteAsync("250" + (i == lines.Count - 1 ? " " : "-") + lines[i]);
+                        }
+                        break;
+                    case "HELO":
+                        await WriteAsync("250 fake");
+                        break;
+                    case "STARTTLS":
+                        await WriteAsync("220 ready");
+                        stream = await UpgradeAsync(stream, token);
+                        reader = new StreamReader(stream, Encoding.UTF8, false, 1024, leaveOpen: true);
+                        Ehlo = [.. Ehlo.Where(e => e != "STARTTLS")];
+                        break;
+                    case "AUTH":
+                        var fields = line.Split(' ');
+                        if (fields[1].Equals("PLAIN", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (PlainChallenge)
+                            {
+                                await WriteAsync("334 bW9yZQ==");
+                                if (await reader.ReadLineAsync(token) is { } more)
+                                {
+                                    Record(more);
+                                }
+                                await WriteAsync("535 rejected");
+                                continue;
+                            }
+                            var parts = Encoding.UTF8.GetString(Convert.FromBase64String(fields[2])).Split('\0');
+                            SetAuth(parts[1], parts[2]);
+                        }
+                        else
+                        {
+                            await WriteAsync("334 VXNlcm5hbWU6");
+                            var user = await reader.ReadLineAsync(token) ?? "";
+                            await WriteAsync("334 UGFzc3dvcmQ6");
+                            var pass = await reader.ReadLineAsync(token) ?? "";
+                            SetAuth(Encoding.UTF8.GetString(Convert.FromBase64String(user)), Encoding.UTF8.GetString(Convert.FromBase64String(pass)));
+                        }
+                        await WriteAsync("235 ok");
+                        break;
+                    case "MAIL" or "RCPT" or "RSET" or "NOOP":
+                        await WriteAsync("250 ok");
+                        break;
+                    case "DATA":
+                        await WriteAsync("354 go");
+                        var builder = new StringBuilder();
+                        while (await reader.ReadLineAsync(token) is { } dataLine && dataLine != ".")
+                        {
+                            builder.Append(dataLine).Append("\r\n");
+                        }
+                        lock (_lock)
+                        {
+                            _data = builder.ToString();
+                        }
+                        await WriteAsync("250 queued");
+                        break;
+                    case "QUIT":
+                        await WriteAsync("221 bye");
+                        return;
+                    default:
+                        await WriteAsync("502 unknown");
+                        break;
+                }
+            }
+        }
+
+        private async Task<Stream> UpgradeAsync(Stream stream, CancellationToken token)
+        {
+            var ssl = new SslStream(stream, leaveInnerStreamOpen: true);
+            await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = Certificate }, token);
+            lock (_lock)
+            {
+                _tlsUsed = true;
+            }
+            return ssl;
+        }
+
+        private void Record(string line)
+        {
+            lock (_lock)
+            {
+                _commands.Add(line);
+            }
+        }
+
+        private void SetAuth(string user, string pass)
+        {
+            lock (_lock)
+            {
+                (_user, _pass) = (user, pass);
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync();
+            _listener.Stop();
+#pragma warning disable VSTHRD003 // 接收循环由本对象启动，这里只等它退出
+            await _accept;
+#pragma warning restore VSTHRD003
+            Task[] connections;
+            lock (_lock)
+            {
+                connections = [.. _connections];
+            }
+            await Task.WhenAll(connections);
+            _stop.Dispose();
+        }
+    }
+}

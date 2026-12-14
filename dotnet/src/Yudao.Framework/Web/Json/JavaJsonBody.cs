@@ -26,11 +26,15 @@ namespace Yudao.Framework.Web.Json;
 /// 根值不是对象：「请求参数类型错误」；语法错误抛 <see cref="JsonException"/>，按系统异常。</item>
 /// </list>
 /// 集合字段只接受 JSON 数组，含 null 成员时按系统异常拒绝（不保存 null 成员，见 dotnet/AGENTS.md「与 Java 的差异」）；
-/// 元素类型声明为可空（如 <c>List&lt;long?&gt;</c>）的字段保留 null 成员，由接口按 Java 对 null 成员的结果处理。
+/// 元素类型声明为可空（如 <c>List&lt;long?&gt;</c>）或标注 <see cref="KeepNullMembersAttribute"/> 的字段保留 null 成员，由接口按 Java 对
+/// null 成员的结果处理。
 /// </summary>
 public static class JavaJsonBody
 {
     private static readonly ConcurrentDictionary<Type, Dictionary<string, PropertyInfo>> Properties = new();
+
+    /// <summary>字段是否标注 <see cref="KeepNullMembersAttribute"/>。</summary>
+    private static readonly ConcurrentDictionary<PropertyInfo, bool> KeepNullMembers = new();
 
     /// <param name="type">请求体 DTO 类型。</param>
     /// <param name="body">请求体字节。</param>
@@ -102,7 +106,8 @@ public static class JavaJsonBody
                 continue;
             }
             var path = prefix.Length == 0 ? name : prefix + "." + name;
-            property.SetValue(target, ReadValue(property.PropertyType, ref reader, path, timeZone));
+            var keepNullMembers = KeepNullMembers.GetOrAdd(property, static p => p.GetCustomAttribute<KeepNullMembersAttribute>() is not null);
+            property.SetValue(target, ReadValue(property.PropertyType, ref reader, path, timeZone, keepNullMembers));
         }
     }
 
@@ -122,7 +127,7 @@ public static class JavaJsonBody
         return result;
     }
 
-    private static object? ReadValue(Type type, ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone)
+    private static object? ReadValue(Type type, ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone, bool keepNullMembers = false)
     {
         var underlying = Nullable.GetUnderlyingType(type);
         if (underlying is not null)
@@ -185,7 +190,7 @@ public static class JavaJsonBody
         }
         if (TryGetElementType(type, out var elementType))
         {
-            return ReadCollection(type, elementType, ref reader, path, timeZone);
+            return ReadCollection(type, elementType, ref reader, path, timeZone, keepNullMembers);
         }
         if (type.IsClass && type.GetConstructor(Type.EmptyTypes) is not null)
         {
@@ -320,7 +325,8 @@ public static class JavaJsonBody
     /// <summary>
     /// 集合字段：只接受 JSON 数组（Jackson 默认不开 ACCEPT_SINGLE_VALUE_AS_ARRAY），元素按标量规则逐个转换，路径为「字段[下标]」。
     /// </summary>
-    private static object? ReadCollection(Type type, Type elementType, ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone)
+    private static object? ReadCollection(Type type, Type elementType, ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone,
+        bool keepNullMembers)
     {
         if (reader.TokenType == JsonTokenType.Null)
         {
@@ -336,8 +342,8 @@ public static class JavaJsonBody
             : typeof(List<>).MakeGenericType(elementType);
         var collection = Activator.CreateInstance(concrete)!;
         var add = concrete.GetMethod("Add")!;
-        // 元素类型本身可空（如 List<long?>）：保留 null 成员，由接口按 Java 的结果处理
-        var keepNull = Nullable.GetUnderlyingType(elementType) is not null;
+        // 元素类型本身可空（如 List<long?>）或字段标注了 KeepNullMembers：保留 null 成员，由接口按 Java 的结果处理
+        var keepNull = keepNullMembers || Nullable.GetUnderlyingType(elementType) is not null;
         var nullable = keepNull || !elementType.IsValueType ? elementType : typeof(Nullable<>).MakeGenericType(elementType);
         var index = 0;
         while (true)
