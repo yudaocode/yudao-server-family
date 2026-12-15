@@ -10,8 +10,9 @@ usage() {
   1. 在 python/ 下 uv sync --frozen（依赖以 uv.lock 为准，虚拟环境 python/.venv）；
   2. 在指定的 Docker context 新建专用的数据库与 Redis 容器，只绑定 127.0.0.1 的随机端口，
      库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或 sql/postgresql/ruoyi-vue-pro.sql
-     （只读挂载，不复制、不改写）初始化；PostgreSQL 导入后把 system_tenant_seq 推过已用的最大租户编号
-     （同 e2e/go/run.sh，见 python/AGENTS.md 第 13 节）；
+     （只读挂载，不复制、不改写）初始化；PostgreSQL 导入后按部署步骤执行 python/deploy/postgresql-after-import.sql，
+     把 system_tenant_seq 推过已用的最大租户编号（原样脚本从 167 开始，与种子角色的租户编号重叠；只前移、可重复执行，
+     见 python/AGENTS.md 第 13 节）；
   3. 按 --suite 运行：
      integration：在 python/ 下运行 pytest -m integration（进程内 ASGI 调用 + 真库），只传本轮连接串；
        --db postgresql 时只运行同时标了 postgresql 的用例（pytest -m "integration and postgresql"）；
@@ -36,6 +37,9 @@ usage() {
                           integration 套件只采用其中的 YUDAO_CAPTCHA_ENABLE
   --log-level LEVEL       服务日志级别 debug/info/warn/error（不区分大小写），默认 info；
                           服务的「开始监听」一行固定输出，任何级别都能发现随机端口
+  --raw-import            只用于 --db postgresql：导入后不执行 postgresql-after-import.sql，序列保持原样导入的状态，
+                          用例进程收到 E2E_RAW_IMPORT=1；配合 --pattern test_tenant_sequence.py 做原样导入对照
+                          （其它经接口建租户的用例在原样序列上会报 1_002_002_001）
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
   --server-timeout SEC    每个服务实例从启动到就绪的时限（正整数秒），默认 30；本机磁盘繁忙时
                           导入模块可能超过 30 秒
@@ -44,7 +48,8 @@ usage() {
 依赖：bash、docker、uv、python3（3.9 及以上，运行 HTTP 用例）、openssl、htpasswd。
 超时：数据库初始化 180 秒，服务启动默认 30 秒（--server-timeout），超时即失败。
 日志：e2e/python/target/runs/<run-id>/（uv-sync.log、pytest.log、server-block-puzzle.log、
-  server-click-word.log、server-picture-word.log、unittest.log、db.log、redis.log）。
+  server-click-word.log、server-picture-word.log、unittest.log、db.log、redis.log；PostgreSQL 另有
+  after-import.log，即部署脚本的 NOTICE 核对行）。
 EOF
 }
 
@@ -61,6 +66,7 @@ REDIS_IMAGE="redis:7-alpine"
 SERVER_ENV=()
 SERVER_LOG_LEVEL="info"
 KEEP_LOGS=0
+RAW_IMPORT=0
 DB_TIMEOUT_SECONDS=180
 SERVER_TIMEOUT_SECONDS=30
 
@@ -107,6 +113,7 @@ while [[ $# -gt 0 ]]; do
       esac
       shift 2 ;;
     --keep-logs) KEEP_LOGS=1; shift ;;
+    --raw-import) RAW_IMPORT=1; shift ;;
     --server-timeout)
       SERVER_TIMEOUT_SECONDS="${2:?--server-timeout 需要参数}"
       [[ "$SERVER_TIMEOUT_SECONDS" =~ ^[1-9][0-9]{0,3}$ ]] \
@@ -116,6 +123,7 @@ while [[ $# -gt 0 ]]; do
     *) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
   esac
 done
+[[ $RAW_IMPORT -eq 0 || "$DB_KIND" == postgresql ]] || { echo "--raw-import 只用于 --db postgresql" >&2; exit 2; }
 
 # 真库集成测试大多按 MySQL 写；PostgreSQL 只跑两种库通用、标了 postgresql 的用例
 PYTEST_MARK="integration"
@@ -326,22 +334,21 @@ else
   DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
 fi
 log "$DB_VERSION 已就绪"
-# 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的
-# 「租户管理员」角色，用例经接口新建的租户落到这些编号上会报 1_002_002_001。把序列推到 system_tenant 与所有带
-# tenant_id 列的表里已用的最大编号（只前移），根 SQL 不改（同 e2e/go/run.sh）。
+# 按部署步骤执行 python/deploy/postgresql-after-import.sql：原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，
+# 而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」角色，不执行时首次经接口新建租户报 1_002_002_001。
+# 脚本只前移序列、可重复执行，根 SQL 不改（见 python/AGENTS.md 第 13 节）；此时服务尚未启动，没有其它写入方。
+# --raw-import 时不执行，保留原样导入的序列，供 test_tenant_sequence.py 对照（其它建租户的用例会失败）。
 if [[ "$DB_KIND" == postgresql ]]; then
-  db_query "DO \$\$ DECLARE t text; m bigint; used bigint; BEGIN
-    SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
-    FOR t IN SELECT DISTINCT CAST(table_name AS text) FROM information_schema.columns
-             WHERE table_schema = current_schema() AND column_name = 'tenant_id' LOOP
-      EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
-      used := GREATEST(used, m);
-    END LOOP;
-    IF (SELECT last_value FROM system_tenant_seq) <= used THEN
-      PERFORM setval('system_tenant_seq', used);
-    END IF;
-  END \$\$;" >/dev/null || fail "推进 system_tenant_seq 失败"
-  log "system_tenant_seq 已推到 $(db_query 'SELECT last_value FROM system_tenant_seq')"
+  SEQ_BEFORE="$(db_query 'SELECT last_value, is_called FROM system_tenant_seq' | tr '|' ' ')"
+  if [[ $RAW_IMPORT -eq 1 ]]; then
+    log "--raw-import：不执行 postgresql-after-import.sql，system_tenant_seq 为 $SEQ_BEFORE"
+  else
+    (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -i -e PGPASSWORD "$CONTAINER_ID" \
+      psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -q -v ON_ERROR_STOP=1 -f - \
+      < "$PY_DIR/deploy/postgresql-after-import.sql") >"$RUN_DIR/after-import.log" 2>&1 \
+      || { cat "$RUN_DIR/after-import.log" >&2; fail "执行 postgresql-after-import.sql 失败"; }
+    log "已执行 postgresql-after-import.sql，system_tenant_seq 由 $SEQ_BEFORE 变为 $(db_query 'SELECT last_value, is_called FROM system_tenant_seq' | tr '|' ' ')（$(grep -o 'system_tenant_seq next=[0-9]* used=[0-9]*' "$RUN_DIR/after-import.log" || true)）"
+  fi
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 else
   DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
@@ -481,6 +488,7 @@ run_e2e() {
       E2E_REDIS_PASSWORD="$REDIS_PASSWORD" \
       E2E_SERVER_ENV="$server_env_lines" \
       E2E_SOCIAL_FAKE_URL="$SOCIAL_FAKE_URL" \
+      E2E_RAW_IMPORT="$RAW_IMPORT" \
       python3 -I -B -m unittest discover -s "$E2E_DIR" -p "$TEST_PATTERN" -v
   ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
   local status=${PIPESTATUS[0]}
