@@ -172,9 +172,24 @@ final class ParamsTest extends TestCase
      */
     public function testDateQueryMatchesFixedJava(): void
     {
-        $lines = file(__DIR__ . '/../../../fixtures/framework/web/date_query/java_9be291b8.tsv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        self::replayDateQueryFixture('java_9be291b8.tsv', 41);
+    }
+
+    /**
+     * BETWEEN 普通写法、`name[]` 与下标写法混用：Java 不看参数出现的先后（普通写法先设置、下标按参数名排序随后、回退的
+     * `name[]` 最后整体替换），非法下标（非整数、为负、256 及以上）按系统异常。同一份生成 PageReqVO 的 Spring MVC 实跑 30 组
+     * （`java_9be291b8_mixed.tsv`，含 5dd317b 复核的 `birthDate=2000-01-02` 与 `birthDate[1]=2000-01-02` 两种顺序）。
+     */
+    public function testDateRangeMixedOrderMatchesFixedJava(): void
+    {
+        self::replayDateQueryFixture('java_9be291b8_mixed.tsv', 30);
+    }
+
+    private static function replayDateQueryFixture(string $file, int $count): void
+    {
+        $lines = file(__DIR__ . '/../../../fixtures/framework/web/date_query/' . $file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
         self::assertIsArray($lines);
-        self::assertCount(41, $lines);
+        self::assertCount($count, $lines);
         foreach ($lines as $line) {
             [$kind, $query, $json] = explode("\t", $line, 3);
             /** @var array{code: int, msg?: string, parsed?: string} $java */

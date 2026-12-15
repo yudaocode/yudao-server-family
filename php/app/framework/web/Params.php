@@ -452,12 +452,19 @@ final class Params
      * 查询对象的 `LocalDate[]` 字段（代码生成 BETWEEN 条件，`@Schema`、`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`），
      * 照固定 Java 9be291b8 生成的 PageReqVO 经 Spring MVC 实测。每一项先按该格式严格解析、只留日期，失败时照 Spring
      * TemporalAccessorParser 回退 ISO `LocalDate.parse`，所以纯日期与空格分隔的日期时间可以，`T` 分隔的写法按类型错误；
-     * 空白项为 null。参数按出现顺序应用：
+     * 空白项为 null。
      *
      * - `name`（不存在时回退 `name[]`）只有一个值：按 `,` 拆分、每项去首尾空白（StringToArrayConverter）；任一项失败时来源类型
      *   是 `java.lang.String`，值是整个原文。
      * - 多个值：逐项转换、不去空白；失败时来源类型是 `java.lang.String[]`，值是出错的那一项。
-     * - `name[下标]`：设置数组的该项（不足时扩展），不去空白；失败时属性名带下标，目标类型带字段上的两个注解。
+     * - `name[下标]`：设置数组的该项（不足时扩展），不去空白；失败时属性名带下标，目标类型带字段上的两个注解。下标不是
+     *   Integer.parseInt 能解析的数、为负或不小于 256（DataBinder 的 autoGrowCollectionLimit）时，BeanWrapper 抛
+     *   InvalidPropertyException，系统异常（与别的参数的先后、别的绑定错误都无关）。
+     *
+     * 应用顺序不看参数在请求里出现的先后，照 Spring（ServletRequestParameterPropertyValues 按参数名排序，WebDataBinder
+     * 把没有 `name` 时的 `name[]` 改名后排到最后）：`name` 先整体设置，再按参数名的字典序设置各个下标；回退的 `name[]` 在下标
+     * 之后整体替换，`name` 存在时 `name[]` 不用。转换失败在这个顺序上的第一个报出（固定 Java 9be291b8 生成的 PageReqVO 经
+     * Spring MVC 实测，`tests/fixtures/framework/web/date_query/java_9be291b8_mixed.tsv`）。
      *
      * 任一项失败都是绑定错误 400；Mapper 只用前两项，所以返回前两项，两端都可能为 null。
      *
@@ -465,43 +472,63 @@ final class Params
      */
     public function propDateRange(string $name): array
     {
-        $plainName = isset($this->values[$name]) ? $name : $name . '[]';
         $indexed = $this->indexedKeys($name);
-        /** @var array<int, ?LocalDate> $dates */
-        $dates = [];
-        foreach ($this->values as $key => $items) {
-            if ($key === $plainName) {
-                $dates = [];
-                $single = count($items) === 1;
-                foreach ($single ? array_map('trim', explode(',', $items[0])) : $items as $position => $text) {
-                    $date = self::rangeDate($text);
-                    if ($date === false) {
-                        throw self::dateRangeMismatch(
-                            $single ? 'java.lang.String' : 'java.lang.String[]',
-                            'java.time.LocalDate[]',
-                            $name,
-                            'java.time.LocalDate',
-                            $single ? $items[0] : $text,
-                        );
-                    }
-                    $dates[$position] = $date;
-                }
-            } elseif (isset($indexed[$key])) {
-                $date = self::rangeDate($items[0]);
-                if ($date === false) {
-                    throw self::dateRangeMismatch(
-                        'java.lang.String',
-                        'java.time.LocalDate',
-                        $key,
-                        '@io.swagger.v3.oas.annotations.media.Schema @org.springframework.format.annotation.DateTimeFormat java.time.LocalDate',
-                        $items[0],
-                    );
-                }
-                $dates[$indexed[$key]] = $date;
+        foreach ($indexed as $key => $index) {
+            if ($index < 0) {
+                throw new \RuntimeException("Invalid property '" . $key . "': invalid array index");
             }
+        }
+        uksort($indexed, strcmp(...));
+        $hasPlain = isset($this->values[$name]);
+        $plain = $this->values[$hasPlain ? $name : $name . '[]'] ?? null;
+        /** @var array<int, ?LocalDate> $dates */
+        $dates = $hasPlain && $plain !== null ? $this->plainDates($name, $plain) : [];
+        foreach ($indexed as $key => $index) {
+            $text = $this->values[$key][0];
+            $date = self::rangeDate($text);
+            if ($date === false) {
+                throw self::dateRangeMismatch(
+                    'java.lang.String',
+                    'java.time.LocalDate',
+                    $key,
+                    '@io.swagger.v3.oas.annotations.media.Schema @org.springframework.format.annotation.DateTimeFormat java.time.LocalDate',
+                    $text,
+                );
+            }
+            $dates[$index] = $date;
+        }
+        if (!$hasPlain && $plain !== null) {
+            $dates = $this->plainDates($name, $plain);
         }
 
         return [$dates[0] ?? null, $dates[1] ?? null];
+    }
+
+    /**
+     * propDateRange 不带下标的写法（`name` 或回退的 `name[]`）整体设置的数组。
+     *
+     * @param list<string> $items
+     * @return array<int, ?LocalDate>
+     */
+    private function plainDates(string $name, array $items): array
+    {
+        $single = count($items) === 1;
+        $dates = [];
+        foreach ($single ? array_map('trim', explode(',', $items[0])) : $items as $position => $text) {
+            $date = self::rangeDate($text);
+            if ($date === false) {
+                throw self::dateRangeMismatch(
+                    $single ? 'java.lang.String' : 'java.lang.String[]',
+                    'java.time.LocalDate[]',
+                    $name,
+                    'java.time.LocalDate',
+                    $single ? $items[0] : $text,
+                );
+            }
+            $dates[$position] = $date;
+        }
+
+        return $dates;
     }
 
     /**
@@ -527,7 +554,8 @@ final class Params
     }
 
     /**
-     * 参数名里该字段带下标的写法（`name[0]`、`name[x]`，不含 `name[]`）：参数名 → 数字下标（不是数字时为 -1）。
+     * 参数名里该字段带下标的写法（`name[0]`、`name[x]`，不含 `name[]`）：参数名 → 数组下标。下标照 Integer.parseInt
+     * （可带 `+`、`-` 号与前导零），不是这样的整数、为负或不小于 256（DataBinder 默认的 autoGrowCollectionLimit）时为 -1。
      *
      * @return array<string, int>
      */
@@ -536,7 +564,11 @@ final class Params
         $keys = [];
         foreach ($this->values as $key => $items) {
             if (str_starts_with($key, $name . '[') && preg_match('/^\[([^\]]+)\]\z/', substr($key, strlen($name)), $m) === 1) {
-                $keys[$key] = ctype_digit($m[1]) ? (int) $m[1] : -1;
+                $keys[$key] = -1;
+                if (preg_match('/^([+-]?)0*(\d{1,3})\z/', $m[1], $n) === 1) {
+                    $index = (int) $n[2];
+                    $keys[$key] = $index === 0 || ($n[1] !== '-' && $index < 256) ? $index : -1;
+                }
             }
         }
 
