@@ -164,7 +164,22 @@ def test_date_time_field_follows_timestamp_deserializer() -> None:
     # ISO-8601：不带偏移按服务时区，带偏移换算到服务时区
     assert decode_time('{"expireTime":"2099-01-01T00:00"}') == expected
     assert decode_time('{"expireTime":"2098-12-31T16:00:00Z"}') == expected
-    assert decode_time('{"expireTime":"2098-12-31T17:00:00.123456789+01:00"}') == expected.replace(microsecond=123456)
+    # 纳秒按 Connector/J、pgjdbc 写库的规则四舍五入到微秒（第 7 位 ≥5 进位，可跨午夜；固定 Java 两库 HTTP + JDBC
+    # 实测，python/AGENTS.md 第 13 节）
+    assert decode_time('{"expireTime":"2098-12-31T17:00:00.123456789+01:00"}') == expected.replace(microsecond=123457)
+    assert decode_time('{"expireTime":"2099-01-01T00:00:00.1234564"}') == expected.replace(microsecond=123456)
+    assert decode_time('{"expireTime":"2098-12-31T23:59:59.9999995"}') == expected
+    assert decode_time('{"expireTime":"2098-12-31T15:59:59.9999995Z"}') == expected
+    assert decode_time('{"expireTime":"2099-01-01T00:00:00."}') == expected  # 小数点后可以没有数字
+    # 进位到 10000 年：Java 写 MySQL 报 22001、写 PostgreSQL 存成 +10000-01-01，Python 表示不了，按系统异常
+    with pytest.raises(ValueError, match="expireTime"):
+        decode_time('{"expireTime":"9999-12-31T23:59:59.9999995"}')
+    assert decode_time('{"expireTime":"9999-12-31T23:59:59.9999994"}') == datetime(
+        9999, 12, 31, 23, 59, 59, 999999, tzinfo=SHANGHAI
+    )
+    # 小写 t 不走 ISO（Java 按大写 T 判断，Hutool 也解析不了，系统异常）
+    with pytest.raises(ValueError, match="expireTime"):
+        decode_time('{"expireTime":"2099-01-01t00:00:00"}')
     # 常见日期格式
     for text in ("2099-01-01 00:00:00", "2099-01-01 00:00", "2099-01-01", "2099/01/01 00:00:00", "2099/01/01"):
         assert decode_time(f'{{"expireTime":"{text}"}}') == expected

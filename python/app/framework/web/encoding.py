@@ -6,6 +6,9 @@
   LocalDateSerializer、LocalTimeSerializer，芋道 application.yaml 开着 write-dates-as-timestamps，
   Jackson 2.21.4 实跑）；
 - Decimal（BigDecimal）按 `BigDecimal#toString` 的文本原样输出数字（如 `12.30`、`1E+3`），不经浮点；
+- float（Double、Float）有限值按 Java `Double#toString` 的写法输出数字（`2.5`、`1.0E100`、`1.5E-35`；Float 的值
+  先由 `JavaFloat` 换成单精度最短文本对应的 double，写法同 `Float#toString`；JDK 17 个别值如 1e23 不是最短十进制，
+  与 Java 不同，第 13 节），Infinity、-Infinity、NaN 输出同名字符串（Jackson WRITE_NAN_AS_STRINGS）；
 - 空值照常输出 null，不省略；Pydantic 模型按字段声明顺序、camelCase 别名输出；
 - `RawJson` 是已按 Java 侧类型写好的 JSON 片段（如 `Map<String, Object>` 的值，见 framework.json_value），原样嵌入。
 """
@@ -13,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import secrets
 from collections.abc import Mapping
@@ -22,6 +26,8 @@ from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel
+
+from app.framework.apilog.json_sanitize import double_text
 
 MAX_SAFE_INTEGER = 9007199254740991
 
@@ -52,8 +58,13 @@ class _Fragments:
 
 def to_jsonable(value: Any, fragments: _Fragments | None = None) -> Any:
     """转成只含 dict/list/str/int/float/bool/None 的结构，按线格式规则处理整数与时间。RawJson 只在 dumps 里可用。"""
-    if value is None or isinstance(value, bool | str | float):
+    if value is None or isinstance(value, bool | str):
         return value
+    if isinstance(value, float):
+        # Jackson 默认开着 WRITE_NAN_AS_STRINGS：非有限的 double、float 写成字符串
+        if not math.isfinite(value):
+            return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
+        return value if fragments is None else fragments.hold(RawJson(double_text(value)))
     if isinstance(value, RawJson):
         if fragments is None:
             raise TypeError("RawJson 只能经 dumps 序列化")

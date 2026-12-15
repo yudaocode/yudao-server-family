@@ -1,6 +1,7 @@
 """数据库方言差异（同 Go 参照 db 包）：连接串、bit(1)/bool、deleted int2、FIND_IN_SET。"""
 
 import hashlib
+import math
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -19,6 +20,8 @@ from app.framework.db import (
     Database,
     DatabaseUrlError,
     Deleted,
+    JavaDouble,
+    JavaFloat,
     NumericId,
     _advisory_lock_key,
     find_in_set,
@@ -26,6 +29,7 @@ from app.framework.db import (
     parse_database_url,
     parse_mysql_url,
 )
+from app.framework.javafloat import round_float32
 from app.system.sms.code import SEND_ADVISORY_LOCK_NAME, SEND_LOCK_NAMESPACE
 
 MY = mysql.dialect()
@@ -180,3 +184,29 @@ def test_find_in_set_per_dialect() -> None:
     compiled = select(table.c.id).where(not_deleted(table)).compile(dialect=PG)
     assert "t_demo.deleted = %(deleted_1)s" in str(compiled)
     assert compiled.construct_params() == {"deleted_1": 0}
+
+
+def test_java_double_and_float_bind() -> None:
+    """Double、Float 列（固定 Java 9be291b8 经 HTTP + JDBC 两库实测，python/AGENTS.md 第 13 节）：MySQL 拒绝非有限数
+    （Java 的 Connector/J 报 S1009、42S22，系统异常、不写库），PostgreSQL 照存；值按 float 传，不经 Decimal（asyncmy
+    把 Decimal 写成定点数字，MySQL 截成 1e65）；Float 在 MySQL 按单精度的最短十进制写法传，读出按单精度取最短写法。"""
+    double, single = JavaDouble(), JavaFloat()
+    for value in (math.inf, -math.inf, math.nan):
+        with pytest.raises(ValueError, match="not a valid numeric"):
+            double.process_bind_param(value, MY)
+        with pytest.raises(ValueError, match="not a valid numeric"):
+            single.process_bind_param(value, MY)
+        assert repr(double.process_bind_param(value, PG)) == repr(value)
+        assert repr(single.process_bind_param(value, PG)) == repr(value)
+    big = double.process_bind_param(1e100, MY)
+    assert big == 1e100 and type(big) is float
+    tenth = round_float32("0.1")
+    assert single.process_bind_param(tenth, MY) == 0.1  # Connector/J 的 setFloat 按文本 0.1 发送
+    assert single.process_bind_param(tenth, PG) == tenth  # pgjdbc 的 setFloat 传 float4
+    assert double.process_bind_param(None, MY) is None and single.process_bind_param(None, PG) is None
+    # 读出：PostgreSQL real 经 asyncpg 是单精度值的 double，double precision 列里是 setFloat 写入的同一值，都输出 0.1
+    assert single.process_result_value(tenth, PG) == 0.1
+    assert single.process_result_value(0.12345679104328156, PG) == 0.12345679
+    assert single.process_result_value(0.123457, MY) == 0.123457
+    assert math.isinf(single.process_result_value(math.inf, PG) or 0.0)
+    assert double.process_result_value(Decimal("2.5"), MY) == 2.5

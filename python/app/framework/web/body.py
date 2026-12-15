@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import enum
 import json
+import math
 import re
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping
@@ -37,6 +38,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.framework.exception import BAD_REQUEST, ServiceException, type_mismatch
+from app.framework.javafloat import round_float32
 from app.framework.text import is_blank, trim_control
 
 MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -57,8 +59,11 @@ class FieldType(enum.Enum):
     DATE_TIME = "LocalDateTime"
     LOCAL_DATE = "LocalDate"
     LOCAL_TIME = "LocalTime"
-    # BigDecimal（生成代码的 Double、Float 同用）：转换成 Decimal，见 convert_decimal
+    # BigDecimal：转换成 Decimal，见 convert_decimal
     DECIMAL = "BigDecimal"
+    # Double、Float（生成代码）：转换成 float（Float 舍入到单精度），见 convert_double
+    DOUBLE = "Double"
+    FLOAT = "Float"
     STRING_LIST = "List<String>"
     # List<String> 原样保留 null 成员（实体按 JacksonTypeHandler 存成 JSON 数组的字段，null 成员写成 null）
     NULLABLE_STRING_LIST = "List<String>（保留 null 成员）"
@@ -173,6 +178,8 @@ def _decode_items(text: str, fields: Mapping[str, FieldType], zone: tzinfo, pref
             yield name, convert_local_time(value, path)
         elif field_type is FieldType.DECIMAL:
             yield name, convert_decimal(value, raw, path)
+        elif field_type is FieldType.DOUBLE or field_type is FieldType.FLOAT:
+            yield name, convert_double(value, raw, path, single=field_type is FieldType.FLOAT)
         elif field_type is FieldType.STRING_LIST:
             yield name, convert_string_list(value, path)
         elif field_type is FieldType.NULLABLE_STRING_LIST:
@@ -317,8 +324,8 @@ def convert_decimal(value: Any, raw: str, path: str) -> Decimal | None:
     `tests/framework/fixtures/decimal_notnull_java_probe.tsv`）：JSON 数字按原文（`1.50` 保留末尾零）；字符串按
     String#trim 后为空或为 `null`（区分大小写）得到 null，其余先过 looksLikeValidNumber（只认 ASCII 数字，不接受
     NaN、Infinity、下划线、十六进制、`1.5d` 与 `1.e5`），再按 `new BigDecimal` 的指数与小数位数范围，失败报「请求参数
-    类型错误:去空白后的原值」；布尔、对象、数组报「请求参数类型错误:字段」。生成代码的 Double、Float 同用：Java 把超出
-    范围的指数读成 Infinity 或 0.0，这里同样报类型错误（已登记差异，第 13 节）。"""
+    类型错误:去空白后的原值」；布尔、对象、数组报「请求参数类型错误:字段」。两类越界的分类不同：字符串里的指数越界
+    是类型错误（400），JSON 数字的指数越界是系统异常（500）。Double、Float 见 convert_double。"""
     if value is None:
         return None
     if isinstance(value, bool):
@@ -337,6 +344,41 @@ def convert_decimal(value: Any, raw: str, path: str) -> Decimal | None:
             raise type_mismatch(text)
         return Decimal(text)
     raise type_mismatch(path)
+
+
+# Jackson NumberDeserializers 的 _checkDoubleSpecialValue、_checkFloatSpecialValue（区分大小写）
+_JACKSON_SPECIAL = {"NaN": math.nan, "Infinity": math.inf, "INF": math.inf, "-Infinity": -math.inf, "-INF": -math.inf}
+
+
+def convert_double(value: Any, raw: str, path: str, *, single: bool) -> float | None:
+    """Jackson DoubleDeserializer、FloatDeserializer（同上 MockMvc 实跑的 `rate`、`ratio` 两列）：
+    JSON 数字按原文读成 double（Float 从十进制直接舍入到单精度），超出范围不报错：上溢为 Infinity、下溢为 0.0（如
+    `1e400`、`1e2147483648`、Float 的 `3.4028236e38`）；字符串按 String#trim，空串与 `null` 为 null，`NaN`、
+    `Infinity`、`INF` 与带负号的两种按特殊值，其余须过 looksLikeValidNumber（`1.5d`、`0x1p3`、`1.e5` 报「请求参数
+    类型错误:去空白后的原值」），再同样读成 double 或 float；布尔、对象、数组报「请求参数类型错误:字段」。
+    不是有限数的值能否写库看数据库（`app.framework.db.JavaDouble`）。"""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise type_mismatch(path)
+    if isinstance(value, int):
+        # 整数记号先读成整数再转换（ParserBase#convertNumberToDouble/Float），`-0` 得到 0.0（同上实跑）；按十进制
+        # 文本转换，超出 double 的大整数为 Infinity（BigInteger#doubleValue），不抛 OverflowError
+        text = str(value)
+    elif isinstance(value, Decimal):
+        text = raw
+    elif isinstance(value, str):
+        text = trim_control(value)
+        if text in ("", "null"):
+            return None
+        special = _JACKSON_SPECIAL.get(text)
+        if special is not None:
+            return special
+        if _JACKSON_NUMBER.fullmatch(text) is None:
+            raise type_mismatch(text)
+    else:
+        raise type_mismatch(path)
+    return round_float32(text) if single else float(text)
 
 
 def convert_string_list(value: Any, path: str, *, keep_null: bool = False) -> list[Any] | None:
@@ -377,7 +419,7 @@ def convert_map(value: Any, path: str) -> dict[str, Any] | None:
 
 _TIMESTAMP = re.compile(r"-?[0-9]+")
 _ISO_DATE_TIME = re.compile(
-    r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,9}))?)?"
+    r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{0,9}))?)?"
     r"(Z|[+-][0-9]{2}:[0-9]{2})?"
 )
 _DATE_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d")
@@ -518,19 +560,29 @@ def convert_local_time(value: Any, path: str) -> time | None:
 
 
 def _parse_text_date_time(text: str, zone: tzinfo) -> datetime | None:
+    """含大写 T 时按 `ISO_DATE_TIME`（秒与小数可省，小数点后 0 到 9 位，可带 Z 或 ±HH:MM 偏移，带偏移时按时刻换到
+    服务时区）。Java 的 LocalDateTime 保留纳秒，写库时 Connector/J 9.7.0 与 pgjdbc 42.7.14 四舍五入到微秒（第 7 位
+    ≥5 进位，可进到下一秒、下一天；固定 Java 经真实 HTTP 与 JDBC 两库实测，见 python/AGENTS.md 第 13 节），这里在
+    绑定时同样舍入（同查询参数的 `params._date_time`）。
+    9999-12-31T23:59:59.9999995 这样进位到 10000 年的值按系统异常（返回 None）：固定 Java 两库实测，Connector/J
+    写 `+10000-01-01 00:00:00`，MySQL 报 22001（系统异常、不写库）；pgjdbc 写入 PostgreSQL 成功、存成
+    +10000-01-01T00:00，Python datetime 表示不了，这里不截成 .999999 静默改值（第 13 节已知差异）。"""
     if "T" in text:
         match = _ISO_DATE_TIME.fullmatch(text)
         if match is None:
             return None
         year, month, day, hour, minute = (int(match.group(index)) for index in range(1, 6))
-        second, fraction, offset = int(match.group(6) or 0), match.group(7) or "0", match.group(8)
+        second, offset = int(match.group(6) or 0), match.group(8)
+        micros, rest = divmod(int((match.group(7) or "").ljust(9, "0")), 1000)
         try:
-            parsed = datetime(year, month, day, hour, minute, second, int(fraction.ljust(9, "0")[:6]))
+            parsed = datetime(year, month, day, hour, minute, second, micros)
+            if rest >= 500:
+                parsed += timedelta(microseconds=1)
             if offset is None:
                 return parsed.replace(tzinfo=zone)
             aware = datetime.fromisoformat(parsed.isoformat() + ("+00:00" if offset == "Z" else offset))
             return aware.astimezone(zone)
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
     for layout in _DATE_FORMATS:
         try:

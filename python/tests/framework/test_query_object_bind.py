@@ -161,7 +161,9 @@ def test_query_object_bind_matches_java() -> None:
 
 
 def test_nanos_round_half_up_with_carry() -> None:
-    """Connector/J 9.7.0、pgjdbc 42.7.14 真库实测（第 13 节）：第 7 位 ≥5 进位，可进到下一秒与下一天。"""
+    """Connector/J 9.7.0、pgjdbc 42.7.14 真库实测（第 13 节）：第 7 位 ≥5 进位，可进到下一秒与下一天。最后一行（进位
+    到 10000 年，Python datetime 表示不了）保留 .999999 只是 Python 的取舍，Java 查询这个值没有实测（请求体写库两库
+    实测的结果不同：MySQL 22001、PostgreSQL 存成 +10000-01-01，见 test_body）。"""
     for text, want in (
         ("2025-02-03T10:00:01.9999995", datetime(2025, 2, 3, 10, 0, 2)),
         ("2025-02-03T10:00:01.9999994", datetime(2025, 2, 3, 10, 0, 1, 999999)),

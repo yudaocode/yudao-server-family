@@ -8,12 +8,15 @@
 - id 主键、带租户、审计与 deleted 列的表：DATE 相等、TIME 区间与日期时间相等的条件，跨租户不可见，逻辑删除写删除人。
 - 同样的表在字段编辑里改了 tenant_id、deleted、create_time 的 Java 属性名：仍按物理列带租户条件、逻辑删除。
 - 必填 DECIMAL、DOUBLE、FLOAT：缺省、null、空白（含两个空格）按「不能为空」，不写库。
+- LocalDateTime 的纳秒按 JDBC 四舍五入到微秒（含跨午夜），Double、Float 的上溢、NaN、Infinity、1e100 与单精度舍入，
+  POST、PUT 写库读回与详情响应对照固定 Java 两库实跑。
 """
 
 from __future__ import annotations
 
 import importlib
 import json
+import math
 import secrets
 import sys
 from collections.abc import Iterator
@@ -507,6 +510,170 @@ async def test_generated_required_decimal_fields_over_http(env: Env, generated_r
         await _drop_table(env, table_name)
 
 
+# 请求体时刻与 Double、Float 写库读回：(说明, stamp, rate, ratio 的 JSON 写法, MySQL 结果, PostgreSQL 结果)。结果为
+# None 表示系统异常、不写库（PUT 时原行不变），否则为读库的 (stamp, rate, ratio, ratio_d) 与详情响应里的数值片段。
+# 期望值是固定 Java 9be291b8 生成的同构 VO（LocalDateTime、Double、Float）经芋道 Jackson、全局异常处理与 JDBC
+# （Connector/J 9.7.0、pgjdbc 42.7.14）两库实跑的结果（python/AGENTS.md 第 13 节）。ratio_d 是 double 列、Java 类型
+# 为 Float（Java 用 setFloat 写）。
+_Row = tuple[datetime, float, float, float, str]
+_NOON = datetime(2025, 2, 3, 12, 0)
+_NEXT_DAY = datetime(2025, 2, 4)
+_PLAIN = '"rate":2.5,"ratio":3.5,"ratioD":3.5'
+_FLOAT_TENTH = 0.10000000149011612  # 0.1 舍入到单精度
+_FLOAT_PRECISE = 0.12345679104328156  # 0.123456789 舍入到单精度
+_NUMBER_CASES: list[tuple[str, str, str, str, _Row | None, _Row | None]] = [
+    (
+        "原样",
+        '"2025-02-03T12:34:56.123456"',
+        "2.5",
+        "3.5",
+        *[(datetime(2025, 2, 3, 12, 34, 56, 123456), 2.5, 3.5, 3.5, _PLAIN)] * 2,
+    ),
+    (
+        "第 7 位为 5 进位",
+        '"2025-02-03T12:34:56.1234565"',
+        "2.5",
+        "3.5",
+        *[(datetime(2025, 2, 3, 12, 34, 56, 123457), 2.5, 3.5, 3.5, _PLAIN)] * 2,
+    ),
+    (
+        "第 7 位为 4 舍去",
+        '"2025-02-03T23:59:59.9999994"',
+        "2.5",
+        "3.5",
+        *[(datetime(2025, 2, 3, 23, 59, 59, 999999), 2.5, 3.5, 3.5, _PLAIN)] * 2,
+    ),
+    ("跨午夜", '"2025-02-03T23:59:59.999999500"', "2.5", "3.5", *[(_NEXT_DAY, 2.5, 3.5, 3.5, _PLAIN)] * 2),
+    (
+        "带 Z 换到服务时区后跨午夜",
+        '"2025-02-03T15:59:59.9999995Z"',
+        "2.5",
+        "3.5",
+        *[(_NEXT_DAY, 2.5, 3.5, 3.5, _PLAIN)] * 2,
+    ),
+    (
+        "小数点后没有数字",
+        '"2025-02-03T12:34:56."',
+        "2.5",
+        "3.5",
+        *[(datetime(2025, 2, 3, 12, 34, 56), 2.5, 3.5, 3.5, _PLAIN)] * 2,
+    ),
+    ("小写 t", '"2025-02-03t12:34:56"', "2.5", "3.5", None, None),
+    # Java 进到 10000 年：MySQL 22001；PostgreSQL 存成 +10000-01-01T00:00、成功，Python 表示不了，按系统异常（已知差异）
+    ("进位到 10000 年", '"9999-12-31T23:59:59.9999995"', "2.5", "3.5", None, None),
+    (
+        "Float 上溢",
+        '"2025-02-03T12:00:00"',
+        "2.5",
+        "3.4028236e38",
+        None,
+        (_NOON, 2.5, math.inf, math.inf, '"ratio":"Infinity","ratioD":"Infinity"'),
+    ),
+    (
+        "Double 上溢",
+        '"2025-02-03T12:00:00"',
+        "1.8e308",
+        "3.5",
+        None,
+        (_NOON, math.inf, 3.5, 3.5, '"rate":"Infinity","ratio":3.5'),
+    ),
+    ("NaN", '"2025-02-03T12:00:00"', '"NaN"', "3.5", None, (_NOON, math.nan, 3.5, 3.5, '"rate":"NaN","ratio":3.5')),
+    (
+        "INF",
+        '"2025-02-03T12:00:00"',
+        '"INF"',
+        "3.5",
+        None,
+        (_NOON, math.inf, 3.5, 3.5, '"rate":"Infinity","ratio":3.5'),
+    ),
+    (
+        "-Infinity",
+        '"2025-02-03T12:00:00"',
+        '"-Infinity"',
+        "3.5",
+        None,
+        (_NOON, -math.inf, 3.5, 3.5, '"rate":"-Infinity"'),
+    ),
+    # 修订前 MySQL 写成 1e65 且成功
+    ("1e100", '"2025-02-03T12:00:00"', "1e100", "3.5", *[(_NOON, 1e100, 3.5, 3.5, '"rate":1.0E100,"ratio":3.5')] * 2),
+    (
+        "1.5e-35",
+        '"2025-02-03T12:00:00"',
+        "1.5e-35",
+        "3.5",
+        *[(_NOON, 1.5e-35, 3.5, 3.5, '"rate":1.5E-35,"ratio":3.5')] * 2,
+    ),
+    (
+        "Float 0.1",
+        '"2025-02-03T12:00:00"',
+        "2.5",
+        "0.1",
+        (_NOON, 2.5, 0.1, 0.1, '"ratio":0.1,"ratioD":0.1'),
+        (_NOON, 2.5, _FLOAT_TENTH, _FLOAT_TENTH, '"ratio":0.1,"ratioD":0.1'),
+    ),
+    (
+        "Float 0.123456789",
+        '"2025-02-03T12:00:00"',
+        "2.5",
+        "0.123456789",
+        (_NOON, 2.5, 0.123457, 0.12345679, '"ratio":0.123457,"ratioD":0.12345679'),
+        (_NOON, 2.5, _FLOAT_PRECISE, _FLOAT_PRECISE, '"ratio":0.12345679,"ratioD":0.12345679'),
+    ),
+]
+
+
+async def test_generated_timestamp_rounding_and_float_bounds_over_http(env: Env, generated_root: Path) -> None:
+    """生成接口的 LocalDateTime、Double、Float 写库（ab7c424 独立复核：修订前请求体的纳秒被截断、跨午夜的半微秒写成
+    前一天，MySQL 的 Double 1.8e308、1e100 静默写成 1e65 且成功，Float 不舍入到单精度）。每种写法经 POST 新增与 PUT
+    修改各一次，读库与详情响应逐项对照 `_NUMBER_CASES` 里 Java 的实跑结果。"""
+    pg = env.db.kind == POSTGRESQL
+    table_name = "pyrun_num_" + secrets.token_hex(4)
+    business = "num" + secrets.token_hex(3)
+    double, single, stamp = ("double precision", "real", "timestamp(6)") if pg else ("double", "float", "datetime(6)")
+    columns = [("stamp", stamp, stamp, "时刻"), ("rate", double, double, "双精度"), ("ratio", single, single, "单精度")]
+    await _create_table(env, table_name, "id", [*columns, ("ratio_d", double, double, "单精度写双精度列")])
+    try:
+        floats = {"ratio": {"java_type": "Float"}, "ratio_d": {"java_type": "Float"}}
+        _, files = await _generate(env, generated_root, table_name, business, floats)
+        schemas = files[f"python/app/{MODULE}/{business}/schemas.py"]
+        assert "rate: Annotated[float | None, JavaDouble] = None" in schemas
+        assert "ratio_d: Annotated[float | None, JavaFloat] = None" in schemas
+        admin = await super_admin(env)
+        base = f"/{MODULE}/{business}"
+        select_row = f"SELECT stamp, rate, ratio, ratio_d FROM {table_name} WHERE id = :id"
+        seed = '{"stamp":"2001-01-01T00:00:00","rate":1,"ratio":1,"ratioD":1}'
+        seeded = [repr(value) for value in (datetime(2001, 1, 1), 1.0, 1.0, 1.0)]
+        requests = 0
+        for name, stamp_json, rate, ratio, on_mysql, on_pg in _NUMBER_CASES:
+            want = on_pg if pg else on_mysql
+            fields = f'"stamp":{stamp_json},"rate":{rate},"ratio":{ratio},"ratioD":{ratio}'
+            for method in ("POST", "PUT"):
+                if method == "POST":
+                    [(before,)] = await env.sql(f"SELECT COUNT(*) FROM {table_name}")
+                    _, result = await _call(admin, "POST", base + "/create", "{" + fields + "}")
+                    row_id = result["data"] if result["code"] == 0 else None
+                else:
+                    _, row_id = await _ok(admin, "POST", base + "/create", seed)
+                    _, result = await _call(admin, "PUT", base + "/update", f'{{"id":{row_id},{fields}}}')
+                requests += 1
+                if want is None:
+                    assert (result["code"], result["msg"]) == (500, "系统异常"), (name, method)
+                    if method == "POST":
+                        assert await env.sql(f"SELECT COUNT(*) FROM {table_name}") == [(before,)], name
+                    else:
+                        rows = await env.sql(select_row, id=row_id)
+                        assert [[repr(value) for value in row] for row in rows] == [seeded], name
+                    continue
+                assert result["code"] == 0, (name, method, result)
+                rows = await env.sql(select_row, id=row_id)
+                assert [[repr(value) for value in row] for row in rows] == [[repr(v) for v in want[:4]]], (name, method)
+                text, _ = await _ok(admin, "GET", base + "/get", id=row_id)
+                assert want[4] in text, (name, method, text)
+        assert requests == 2 * len(_NUMBER_CASES)
+    finally:
+        await _drop_table(env, table_name)
+
+
 async def test_generated_upper_case_fixed_columns_over_http(env: Env, generated_root: Path) -> None:
     """MySQL 的大写、混合大小写固定列（TENANT_ID、Creator、CREATE_TIME、Updater、UPDATE_TIME、Deleted）与主键 ID：导入时
     javaField 按 MyBatis-Plus underlineToCamel 为标准写法、不进新增修改（同 Java），元数据经 HTTP 保存后生成；生成物照常
@@ -662,5 +829,57 @@ async def test_generated_attribute_collisions_over_http(env: Env, generated_root
         assert await env.sql(flags, n=order_no) == [(1, 1)]
         _, data = await _ok(admin, "GET", base + "/get", id=order_no)
         assert data is None
+    finally:
+        await _drop_table(env, table_name)
+
+
+async def test_generated_nfkc_attribute_names_over_http(env: Env, generated_root: Path) -> None:
+    """两个物理列 user_name、user_name2 经 HTTP 保存的 javaField 分别为 `ofﬁce`（U+FB01 连字）与 `office`：Python 按
+    NFKC 归一化标识符，两者是同一个名字。生成的属性名按归一化后的写法判重（office 留给 JSON 名为 office 的字段，
+    另一个为 office_、alias 保持 `ofﬁce`），两列各自写库、读出、查询与修改，不串值。修订前两库下载与生成都在编译
+    schemas.py 时报 keyword argument repeated: office（03ec584 独立验收，系统异常）。"""
+    table_name = "pyrun_nfkc_" + secrets.token_hex(4)
+    business = "nfkc" + secrets.token_hex(3)
+    await _create_table(
+        env,
+        table_name,
+        "id",
+        [
+            ("user_name", "varchar(64) NULL", "varchar(64) NULL", "连字名"),
+            ("user_name2", "varchar(64) NULL", "varchar(64) NULL", "普通名"),
+        ],
+    )
+    try:
+        admin = await super_admin(env)
+        changes: dict[str, dict[str, Any]] = {
+            "user_name": {"javaField": "ofﬁce", "listOperation": True, "listOperationCondition": "="},
+            "user_name2": {"javaField": "office", "listOperation": True, "listOperationCondition": "="},
+        }
+        _, files, _ = await _save_and_generate(env, admin, generated_root, table_name, business, changes)
+        for path, code in files.items():
+            if path.endswith(".py"):
+                compile(code, path, "exec")
+        schemas = files[f"python/app/{MODULE}/{business}/schemas.py"]
+        assert 'office_: Annotated[str | None, Field(alias="ofﬁce")] = None' in schemas
+        assert "office: str | None = None" in schemas
+        base = f"/{MODULE}/{business}"
+        _, row_id = await _ok(admin, "POST", base + "/create", '{"ofﬁce":"连字","office":"普通"}')
+        select = f"SELECT user_name, user_name2 FROM {table_name} WHERE id = :id"
+        assert await env.sql(select, id=row_id) == [("连字", "普通")]
+        text, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert (data["ofﬁce"], data["office"]) == ("连字", "普通"), text
+        for params, total in (
+            ({"ofﬁce": "连字"}, 1),
+            ({"ofﬁce": "普通"}, 0),
+            ({"office": "普通"}, 1),
+            ({"office": "连字"}, 0),
+        ):
+            _, data = await _ok(admin, "GET", base + "/page", **params)
+            assert data["total"] == total, params
+        # 修改时两个 JSON 名各自写自己的列
+        await _ok(admin, "PUT", base + "/update", f'{{"id":{row_id},"ofﬁce":"连字","office":"改过"}}')
+        assert await env.sql(select, id=row_id) == [("连字", "改过")]
+        await _ok(admin, "PUT", base + "/update", f'{{"id":{row_id},"ofﬁce":"连字二","office":"改过"}}')
+        assert await env.sql(select, id=row_id) == [("连字二", "改过")]
     finally:
         await _drop_table(env, table_name)

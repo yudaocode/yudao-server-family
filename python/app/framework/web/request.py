@@ -56,8 +56,11 @@ DateTime = FieldType.DATE_TIME
 # LocalDate、LocalTime：字段类型写 `date | None`、`time | None`（响应分别输出 [年,月,日]、[时,分(,秒(,纳秒))]）
 LocalDate = FieldType.LOCAL_DATE
 LocalTime = FieldType.LOCAL_TIME
-# BigDecimal（生成代码的 Double、Float 同用）：字段类型写 `Decimal | None`，绑定时按 Jackson 转换（空白为 null）
+# BigDecimal：字段类型写 `Decimal | None`，绑定时按 Jackson 转换（空白为 null）
 JavaDecimal = FieldType.DECIMAL
+# Double、Float：字段类型写 `float | None`，绑定时按 Jackson 转换（Float 舍入到单精度，越界为 Infinity）
+JavaDouble = FieldType.DOUBLE
+JavaFloat = FieldType.FLOAT
 # List<String>：字段类型写 `list[str] | None`
 StringList = FieldType.STRING_LIST
 # List<String>，null 成员原位保留为 None：字段类型写 `list[str | None] | None`

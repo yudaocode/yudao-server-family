@@ -20,7 +20,7 @@ from app.framework.exception import ServiceException
 from app.framework.web.body import FieldType, decode_object
 from app.framework.web.encoding import dumps
 from app.framework.web.params import QueryBinder
-from app.framework.web.request import JavaDecimal, Params, ReqModel, field_types
+from app.framework.web.request import JavaDecimal, JavaDouble, JavaFloat, Params, ReqModel, field_types
 from app.framework.web.result import RespModel
 from app.framework.web.validation import NotNull, validate
 
@@ -95,6 +95,19 @@ def test_response_wire_format() -> None:
         assert f'"amount":{text},' in wire(amount=Decimal(value))
     assert wire(amount=Decimal("123456789012345678901234567890.12")).count("123456789012345678901234567890.12") == 1
     assert '"ratio":0.5}' in wire(ratio=Decimal("0.5"))
+    # Double、Float 按 Java Double#toString 的写法；非有限值按 Jackson WRITE_NAN_AS_STRINGS 写成字符串（固定 Java
+    # 9be291b8 经 PostgreSQL 写库的回显同样是 1.0E100、1.5E-35、"Infinity"、"NaN"）
+    for number, text in (
+        (2.5, "2.5"),
+        (1e100, "1.0E100"),
+        (1.5e-35, "1.5E-35"),
+        (1e7, "1.0E7"),
+        (0.001, "0.001"),
+        (math.inf, '"Infinity"'),
+        (-math.inf, '"-Infinity"'),
+        (math.nan, '"NaN"'),
+    ):
+        assert f'"ratio":{text}}}' in wire(ratio=number), number
     with pytest.raises(ValueError):
         wire(amount=Decimal("NaN"))
 
@@ -177,8 +190,8 @@ class DecimalSaveReq(ReqModel):
     """生成的 saveReqVO 里必填的 BigDecimal、Double、Float（同 fixtures/DecimalNotNullProbe.java 的 SaveReqVO）。"""
 
     price: Annotated[Decimal | None, JavaDecimal, NotNull("价格不能为空")] = None
-    rate: Annotated[Decimal | None, JavaDecimal, NotNull("比率不能为空")] = None
-    ratio: Annotated[Decimal | None, JavaDecimal, NotNull("系数不能为空")] = None
+    rate: Annotated[float | None, JavaDouble, NotNull("比率不能为空")] = None
+    ratio: Annotated[float | None, JavaFloat, NotNull("系数不能为空")] = None
 
 
 def _single(value: float) -> float:
@@ -206,25 +219,16 @@ def test_decimal_not_null_matches_java_mvc() -> None:
     报「请求参数不正确:xx不能为空」，不进 service。期望值是 corretto 17.0.17 + Spring 6.2.19 MockMvc + 芋道
     GlobalExceptionHandler 的实跑（fixtures/decimal_notnull_java_probe.tsv，DecimalNotNullProbe.java）。
 
-    Double、Float 的 "NaN"、"Infinity" 与超出 BigDecimal 指数范围的写法只核对 Python 的结果（Java 读成 Infinity、NaN 或
-    0.0，Python 与 BigDecimal 一样报错，已登记差异）；价格 "1e2147483647" Java 绑定成功、探针回显 toPlainString 时内存
-    不足报 500，只核对 Python 绑定成功（写库时两边都报错，第 13 节）；多个字段同时为空的行不比较（Java 报哪一个随校验器
-    的集合顺序变化，Python 按声明顺序报第一个）。成功时数值按 Java 类型比较：Float 先舍入到单精度（Python 写库仍是请求
-    原文的 Decimal）。"""
+    Double、Float 的 "NaN"、"Infinity" 与超出指数范围的写法（字符串与 JSON 数字）同 Java 读成 NaN、Infinity 或 0.0，
+    逐行比较；价格 "1e2147483647" Java 绑定成功、探针回显 toPlainString 时内存不足报 500，只核对 Python 绑定成功（写库
+    时两边都报错，第 13 节）；多个字段同时为空的行不比较（Java 报哪一个随校验器的集合顺序变化，Python 按声明顺序报第
+    一个）。成功时数值按 Java 类型比较：Double 为双精度，Float 为舍入后的单精度。"""
     rows = (FIXTURES / "decimal_notnull_java_probe.tsv").read_text(encoding="utf-8").splitlines()
     assert len(rows) == 159
     compared = 0
-    beyond = ('"1e2147483648"', '"1e-2147483648"', '"1e-2147483649"', '"1e9999999999"')
     for row in rows:
         field, value, body, result = row.split("\t")
         if field == "all" and value != "ok":
-            continue
-        if field in ("rate", "ratio") and value in ('"NaN"', '"Infinity"', *beyond):
-            assert _bind_decimal(body)[:2] == (400, f"请求参数类型错误:{value.strip(chr(34))}")
-            continue
-        if field in ("rate", "ratio") and value == "1e2147483648":
-            with pytest.raises(ValueError, match="Exponent overflow"):
-                _bind_decimal(body)
             continue
         if field == "price" and value == '"1e2147483647"':
             assert _bind_decimal(body)[0] == 0
@@ -244,8 +248,15 @@ def test_decimal_not_null_matches_java_mvc() -> None:
             assert instance is not None
             data = want["data"]
             assert instance.price == Decimal(data["price"]), row
-            assert float(instance.rate or 0) == float(data["rate"]), row
-            assert _single(float(instance.ratio or 0)) == _single(float(data["ratio"])), row
+            assert _same(instance.rate, float(data["rate"])), row
+            assert _same(instance.ratio, _single(float(data["ratio"]))), row
         compared += 1
-    # 159 行减去多个字段同时为空的 2 行、非数值 4 行、超出指数范围的 Double 与 Float 10 行、回显失败的 1 行
-    assert compared == 142
+    # 159 行减去多个字段同时为空的 2 行、回显失败的 1 行
+    assert compared == 156
+
+
+def _same(actual: float | None, expected: float) -> bool:
+    """同一个 double（NaN 与 NaN 相同，0.0 与 -0.0 按符号区分）。"""
+    if actual is None:
+        return False
+    return struct.pack("d", actual) == struct.pack("d", expected) or (math.isnan(actual) and math.isnan(expected))

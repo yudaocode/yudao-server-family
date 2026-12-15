@@ -3,8 +3,9 @@
 类型对应：Long → int（Int64）；Integer、Short、Byte → int（Int32）；Boolean → bool（库里 `Bit`）；LocalDateTime、Date
 → datetime（`DateTime`，库里 `LocalDateTime()`，响应为毫秒时间戳）；LocalDate → date（`LocalDate`，库里 `Date`，响应
 `[年,月,日]`）；LocalTime → time（`LocalTime`，库里 `Time`，响应 `[时,分(,秒(,纳秒))]`）；BigDecimal → 请求在绑定时
-按 Jackson 转成 Decimal（`JavaDecimal`，库里 `Numeric`），响应按 BigDecimal#toString 的数字文本；Double、Float 写入同
-BigDecimal，响应为 float；String 与其它类型 → str；多选字段（CodegenHelper#isCollection）→ JSON 数组文本（Long、
+按 Jackson 转成 Decimal（`JavaDecimal`，库里 `Numeric`），响应按 BigDecimal#toString 的数字文本；Double、Float →
+float（`JavaDouble`、`JavaFloat`，Float 舍入到单精度，越界为 Infinity；库里同名列类型，MySQL 拒绝非有限数）；
+String 与其它类型 → str；多选字段（CodegenHelper#isCollection）→ JSON 数组文本（Long、
 Integer 的请求按 `Int64List` 读取，String 按 `NullableStringList`，null 成员原位保留）。主键一律按 Long 生成。
 
 BaseDO 与租户的列（tenant_id、creator、create_time、updater、update_time、deleted）按表里的物理列名识别，只在表里
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import keyword
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -96,22 +98,26 @@ def line_comment(text: str) -> str:
     return f"  # {comment}" if comment else ""
 
 
+def _identifier_text(name: str) -> str:
+    """按 Python 解析器实际使用的写法（标识符按 NFKC 归一化：`ofﬁce` 与 `office` 是同一个名字）得到合法标识符，非法
+    字符换成下划线。生成代码里直接写归一化后的名字，重名判断与解析器一致。"""
+    text = "".join(ch if ("a" + ch).isidentifier() else "_" for ch in unicodedata.normalize("NFKC", name))
+    text = unicodedata.normalize("NFKC", text) or "_"
+    return text if text.isidentifier() else "_" + text
+
+
 def py_identifier(name: str, *, reserved: frozenset[str] = frozenset()) -> str:
-    """合法、不与关键字和保留名冲突的 Python 标识符：非法字符换成下划线，冲突时加下划线后缀。"""
-    text = "".join(ch if ("a" + ch).isidentifier() else "_" for ch in name) or "_"
-    if not text.isidentifier():
-        text = "_" + text
+    """合法、不与关键字和保留名冲突的 Python 标识符（NFKC 归一化后的写法）：非法字符换成下划线，冲突时加下划线后缀。"""
+    text = _identifier_text(name)
     if keyword.iskeyword(text) or keyword.issoftkeyword(text) or text in reserved:
         text += "_"
     return text
 
 
 def py_package_segment(name: str, fallback: str) -> str:
-    """生成包路径的一段（模块名、业务名）：为空时用 fallback，非法字符换成下划线，关键字加下划线后缀（软关键字可作包名，
-    保留原样）。"""
-    text = "".join(ch if ("a" + ch).isidentifier() else "_" for ch in name or fallback)
-    if not text.isidentifier():
-        text = "_" + text
+    """生成包路径的一段（模块名、业务名）：为空时用 fallback，NFKC 归一化（import 语句按归一化后的名字找目录），非法
+    字符换成下划线，关键字加下划线后缀（软关键字可作包名，保留原样）。"""
+    text = _identifier_text(name or fallback)
     return text + "_" if keyword.iskeyword(text) else text
 
 
@@ -171,9 +177,10 @@ _SCALARS = {
     "time": ("datetime | None", "DateTime", "datetime | None", "LocalDateTime()"),
     "date": ("date | None", "LocalDate", "date | None", "Date"),
     "clock": ("time | None", "LocalTime", "time | None", "Time"),
-    # BigDecimal、Double、Float 的请求在绑定时转成 Decimal（空白为 null，@NotNull 看转换后的值，同 Jackson）
+    # BigDecimal 的请求在绑定时转成 Decimal，Double、Float 转成 float（空白为 null，@NotNull 看转换后的值，同
+    # Jackson）；Float 的标记与列类型见 new_py_column
     "decimal": ("Decimal | None", "JavaDecimal", "Decimal | None", "Numeric()"),
-    "double": ("Decimal | None", "JavaDecimal", "float | None", "Numeric()"),
+    "double": ("float | None", "JavaDouble", "float | None", "JavaDouble()"),
     "string": ("str | None", "", "str | None", "Text"),
 }
 # 区间（BETWEEN）查询：kind → (查询的类型, QueryBinder 方法)
@@ -245,6 +252,9 @@ def new_py_column(c: GenColumn, attr: str, base_name: str = "") -> PyColumn:
             base, column.resp_type, meta = "list[int | None] | None", "list[int | None] | None", [*meta, "Int64List"]
     else:
         base, marker, column.resp_type, column.model_type = _SCALARS[kind]
+        if c.java_type == "Float":
+            # 请求按 Float.parseFloat 舍入到单精度，写库与读出按单精度（app.framework.db.JavaFloat）
+            marker, column.model_type = "JavaFloat", "JavaFloat()"
         if marker:
             meta.append(marker)
     # SaveReqVO：非空且非主键时，字符串与集合 @NotEmpty，其余 @NotNull
@@ -271,7 +281,7 @@ def _query(c: GenColumn, column: PyColumn) -> None:
         "date": ("date | None", "local_date"),
         "clock": ("time | None", "local_time"),
         "decimal": ("Decimal | None", "decimal"),
-        "double": ("Decimal | None", "double"),
+        "double": ("float | None", "double"),
     }
     query_type, method = binders.get(column.kind, ("str | None", "string"))
     bind = f"binder.{method}({name})"
@@ -398,7 +408,7 @@ class PyContext:
         types = {text.partition("(")[0] for text in column_types}
         stdlib: dict[str, set[str]] = {}
         first: dict[str, set[str]] = {}
-        db = types & {"Bit", "Deleted", "LocalDateTime"}
+        db = types & {"Bit", "Deleted", "JavaDouble", "JavaFloat", "LocalDateTime"}
         if db:
             first["app.framework.db"] = db
         if self.has_collection:
@@ -429,6 +439,8 @@ class PyContext:
                 "Int32",
                 "Int64List",
                 "JavaDecimal",
+                "JavaDouble",
+                "JavaFloat",
                 "LocalDate",
                 "LocalTime",
                 "NullableStringList",

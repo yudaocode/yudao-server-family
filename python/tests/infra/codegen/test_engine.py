@@ -262,9 +262,12 @@ def test_python_business_key_and_types() -> None:
     assert "tags: Annotated[list[str | None] | None, NullableStringList] = None" in schemas
     assert 'secret_: Annotated[str | None, Field(alias="_secret")] = None' in schemas
     assert "amount: Decimal | None" in schemas and "ratio: float | None" in schemas
-    # 请求在绑定时转成 Decimal（同 Jackson，空白为 null 后再校验 @NotNull），不再到 service 里转换
+    # 请求在绑定时转换（同 Jackson，空白为 null 后再校验 @NotNull），不再到 service 里转换：BigDecimal 为 Decimal，
+    # Double、Float 为 float（Float 舍入到单精度）；表映射用同名列类型，不经 Decimal（MySQL 会把大数截成 1e65）
     assert "amount: Annotated[Decimal | None, JavaDecimal] = None" in schemas
-    assert "weight: Annotated[Decimal | None, JavaDecimal] = None" in schemas
+    assert "ratio: Annotated[float | None, JavaDouble] = None" in schemas
+    assert "weight: Annotated[float | None, JavaFloat] = None" in schemas
+    assert 'Column("ratio", JavaDouble())' in models and 'Column("weight", JavaFloat())' in models
     assert not any("decimal_of" in code for code in files.values())
     router = files[root + "router.py"]
     assert 'birthday=binder.date_range("birthday")' in router
@@ -355,6 +358,32 @@ def test_python_attribute_collisions_keep_every_column() -> None:
     assert "removed: bool  # deleted说明" in resp and 'deleted=row["del_flag"],' in resp
     router = files["router.py"]
     assert 'user_name=binder.string("user_name")' in router and 'user_name_=binder.string("userName")' in router
+
+
+def test_python_attribute_names_unique_after_nfkc() -> None:
+    """Python 按 NFKC 归一化标识符：javaField 为 `ofﬁce`（U+FB01 连字）与 `office` 的两个字段在解析器眼里同名。生成
+    的属性名按归一化后的写法判重，office 让给 JSON 名为 office 的字段，另一个加下划线后缀、alias 保持原 JSON 名，
+    表映射仍写各自的物理列。修订前两库下载都在编译 schemas.py 时报 keyword argument repeated: office（系统异常）。"""
+    case = _custom_case(
+        "nfkc",
+        "MYSQL",
+        [
+            _column(1, "id", "Long", primary_key=True, nullable=False, create_operation=False),
+            _column(2, "user_name", "String", java_field="ofﬁce", list_operation=True),
+            _column(3, "user_name2", "String", java_field="office", list_operation=True),
+        ],
+    )
+    files = _python_files(case)
+    for name, code in files.items():
+        if name.endswith(".py"):
+            compile(code, name, "exec")
+    save = files["schemas.py"].partition("SaveReqVO(ReqModel):")[2].partition("\nclass ")[0]
+    assert 'office_: Annotated[str | None, Field(alias="ofﬁce")] = None  # user_name说明' in save
+    assert "office: str | None = None  # user_name2说明" in save
+    assert 'Column("user_name", Text),' in files["models.py"] and 'Column("user_name2", Text),' in files["models.py"]
+    assert 'office_=row["user_name"],' in files["schemas.py"] and 'office=row["user_name2"],' in files["schemas.py"]
+    router = files["router.py"]
+    assert 'office_=binder.string("ofﬁce")' in router and 'office=binder.string("office")' in router
 
 
 def test_python_postgresql_short_deleted() -> None:

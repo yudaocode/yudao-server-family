@@ -21,6 +21,7 @@ from typing import Any
 from starlette.requests import Request
 
 from app.framework.exception import ServiceException, invalid_param, missing_param, type_mismatch
+from app.framework.javafloat import java_value_of
 from app.framework.page import PageParam
 from app.framework.text import has_text, remove_whitespace, trim_control, utf16_length
 from app.framework.web.body import big_decimal_range_error
@@ -219,7 +220,8 @@ _ISO_DATE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{
 def _date_time(match: re.Match[str], fraction: str, zone: tzinfo) -> datetime | None:
     """按匹配的年月日时分秒建 datetime。Java 的 LocalDateTime 保留纳秒，经 MyBatis 交给 Connector/J 9.7.0 与
     pgjdbc 42.7.14 绑定时四舍五入到微秒（第 7 位 ≥5 进位，可进到下一秒、下一天；真库实测见 python/AGENTS.md
-    第 13 节），这里在解析时同样处理，与库表列比较的结果一致。"""
+    第 13 节），这里在解析时同样处理，与库表列比较的结果一致。进位到 10000 年时 datetime 表示不了，保留 .999999
+    （Java 查询这个值没有实测；请求体写库的两库实测见 `body._parse_text_date_time`）。"""
     year, month, day, hour, minute = (int(match.group(index)) for index in range(1, 6))
     second = int(match.group(6) or 0)
     micros, rest = divmod(int(fraction.ljust(9, "0")), 1000)
@@ -557,22 +559,24 @@ class QueryBinder:
         value: Decimal | None = self._scalar(name, convert)[1]
         return value
 
-    def double(self, name: str, java_type: str = "java.lang.Double") -> Decimal | None:
-        """`Double`、`Float` 字段：去掉全部空白后按十进制写法读成 Decimal 供比较；失败文案按 `Double#valueOf` 的
-        NumberFormatException（`1.5d`、`NaN`、十六进制等 Java 能读的写法这里按失败）。"""
+    def double(self, name: str, java_type: str = "java.lang.Double") -> float | None:
+        """`Double`、`Float` 字段（Spring NumberUtils#parseNumber：去掉全部空白后 `Double.valueOf`、`Float.valueOf`）：
+        十进制与十六进制写法、`f`/`d` 后缀、`NaN`、`Infinity` 都能读，超出范围为 Infinity 或 0.0，Float 舍入到
+        单精度（`app.framework.javafloat`）；失败文案按 NumberFormatException。"""
+        single = java_type == "java.lang.Float"
 
-        def convert(values: list[str]) -> Decimal | None:
+        def convert(values: list[str]) -> float | None:
             if values[0] == "":
                 return None
-            trimmed = remove_whitespace(values[0])
-            if _BIG_DECIMAL.fullmatch(trimmed):
-                return Decimal(trimmed)
+            parsed = java_value_of(remove_whitespace(values[0]), single)
+            if parsed is not None:
+                return parsed
             text = remove_whitespace(_csv(values))
             if not text:
                 return None
             raise _Mismatch(property_mismatch(name, java_type, text, _source_type(values)))
 
-        value: Decimal | None = self._scalar(name, convert)[1]
+        value: float | None = self._scalar(name, convert)[1]
         return value
 
     def _element(self, text: str, parse: Callable[[str], Any]) -> tuple[bool, Any]:

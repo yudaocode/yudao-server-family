@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+import math
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
@@ -20,6 +21,7 @@ from sqlalchemy import (
     Boolean,
     Column,
     CursorResult,
+    Double,
     Insert,
     RowMapping,
     Select,
@@ -41,6 +43,7 @@ from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.operators import OperatorClass
 from sqlalchemy.types import DateTime, TypeEngine
 
+from app.framework.javafloat import float32_text, round_float32
 from app.framework.text import has_text
 
 logger = logging.getLogger(__name__)
@@ -194,6 +197,58 @@ class Deleted(Bit):
         if value is None:
             return None
         return 1 if value else 0
+
+
+class JavaDouble(TypeDecorator[float]):
+    """生成代码的 Double 字段（MySQL double、PostgreSQL double precision）：读写 float。
+
+    MySQL 不能存 Infinity、NaN：Connector/J 9.7.0 的 setDouble 在发送前报 S1009（固定 Java 经真实 HTTP 与 JDBC
+    实测，见 python/AGENTS.md 第 13 节），这里同样在执行前报错（系统异常，不写库）；PostgreSQL 照存（pgjdbc 同样
+    写入 Infinity）。不经 Decimal：asyncmy 把 Decimal 写成定点数字，MySQL 按最多 65 位的 DECIMAL 字面量截断，
+    1.8e308、1e100 会被静默写成 1e65。"""
+
+    impl = Double
+    cache_ok = True
+
+    def process_bind_param(self, value: float | None, dialect: Dialect) -> float | None:
+        if value is None:
+            return None
+        value = float(value)
+        if dialect.name != POSTGRESQL and not math.isfinite(value):
+            raise ValueError(f"'{_java_double_text(value)}' is not a valid numeric or approximate numeric value")
+        return value
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> float | None:
+        return None if value is None else float(value)
+
+
+class JavaFloat(JavaDouble):
+    """生成代码的 Float 字段（MySQL float、PostgreSQL real）：值已是单精度（请求绑定时舍入）。写入时 PostgreSQL 传
+    该单精度值本身（pgjdbc 的 setFloat 传 float4），MySQL 传它最短的十进制写法（Connector/J 按文本发送，同
+    `Float#toString` 的数字）；不是有限数时同 JavaDouble。读出按单精度取最短写法（Java DO 的 Float 经
+    `Float#toString` 输出）。"""
+
+    cache_ok = True
+
+    def process_bind_param(self, value: float | None, dialect: Dialect) -> float | None:
+        value = super().process_bind_param(value, dialect)
+        if value is None or dialect.name == POSTGRESQL or not math.isfinite(value):
+            return value
+        return float(float32_text(value))
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> float | None:
+        if value is None:
+            return None
+        number = float(value)
+        if not math.isfinite(number):
+            return number
+        return float(float32_text(round_float32(repr(number))))
+
+
+def _java_double_text(value: float) -> str:
+    if math.isnan(value):
+        return "NaN"
+    return "Infinity" if value > 0 else "-Infinity"
 
 
 class NumericId(TypeDecorator[int]):
