@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib
 import json
 import math
+import re
 import secrets
 import sys
 from collections.abc import Iterator
@@ -881,5 +882,51 @@ async def test_generated_nfkc_attribute_names_over_http(env: Env, generated_root
         assert await env.sql(select, id=row_id) == [("连字", "改过")]
         await _ok(admin, "PUT", base + "/update", f'{{"id":{row_id},"ofﬁce":"连字二","office":"改过"}}')
         assert await env.sql(select, id=row_id) == [("连字二", "改过")]
+    finally:
+        await _drop_table(env, table_name)
+
+
+async def test_generated_leading_underscore_attributes_over_http(env: Env, generated_root: Path) -> None:
+    """javaField 为 `_1`、`$price`（合法的 Java 属性名）的两列与普通的 `ordinaryPrice`：生成的 Python 属性名不以下划线
+    开头（field_1、price，alias 保持原 JSON 名，物理列不变），三列经真实 HTTP 创建、详情、修改都写库并原名输出。修订前
+    两者生成为 `_1`、`_price`，Pydantic 当私有属性，03ec584 两库实际下载后创建返回 0、列为 NULL、详情没有这两个字段
+    （bea278b 仍然如此）。"""
+    table_name = "pyrun_lead_" + secrets.token_hex(4)
+    business = "lead" + secrets.token_hex(3)
+    await _create_table(
+        env,
+        table_name,
+        "id",
+        [
+            ("c_one", "varchar(64) NULL", "varchar(64) NULL", "下划线数字"),
+            ("c_dollar", "varchar(64) NULL", "varchar(64) NULL", "美元符"),
+            ("ordinary_price", "varchar(64) NULL", "varchar(64) NULL", "普通"),
+        ],
+    )
+    try:
+        admin = await super_admin(env)
+        changes: dict[str, dict[str, Any]] = {
+            "c_one": {"javaField": "_1", "listOperation": True, "listOperationCondition": "="},
+            "c_dollar": {"javaField": "$price", "listOperation": True, "listOperationCondition": "="},
+        }
+        _, files, _ = await _save_and_generate(env, admin, generated_root, table_name, business, changes)
+        schemas = files[f"python/app/{MODULE}/{business}/schemas.py"]
+        assert 'field_1: Annotated[str | None, Field(alias="_1")] = None' in schemas
+        assert 'price: Annotated[str | None, Field(alias="$price")] = None' in schemas
+        assert not re.search(r"^\s+_\w*:", schemas, re.MULTILINE), schemas
+        base = f"/{MODULE}/{business}"
+        select = f"SELECT c_one, c_dollar, ordinary_price FROM {table_name} WHERE id = :id"
+        _, row_id = await _ok(admin, "POST", base + "/create", '{"_1":"一","$price":"9.9","ordinaryPrice":"普"}')
+        assert await env.sql(select, id=row_id) == [("一", "9.9", "普")]
+        text, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert (data["_1"], data["$price"], data["ordinaryPrice"]) == ("一", "9.9", "普"), text
+        assert not {"field_1", "price", "_price"} & data.keys(), text
+        for params, total in (({"_1": "一"}, 1), ({"_1": "二"}, 0), ({"$price": "9.9"}, 1), ({"$price": "1"}, 0)):
+            _, data = await _ok(admin, "GET", base + "/page", **params)
+            assert data["total"] == total, params
+        await _ok(admin, "PUT", base + "/update", f'{{"id":{row_id},"_1":"二","$price":"1.5","ordinaryPrice":"通"}}')
+        assert await env.sql(select, id=row_id) == [("二", "1.5", "通")]
+        text, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert (data["_1"], data["$price"], data["ordinaryPrice"]) == ("二", "1.5", "通"), text
     finally:
         await _drop_table(env, table_name)

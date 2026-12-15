@@ -536,21 +536,32 @@ class PyContext:
         return import_section({}, third, first)
 
 
+def _public_attr(java_field: str) -> tuple[str, bool]:
+    """Java 属性名对应的公开属性名与是否为普通写法。先按解析器的写法归一化（NFKC，非法字符换成下划线），再去掉前导
+    下划线：Pydantic 把 `_` 开头的名字当私有属性，不进 model_fields，不参与绑定与输出，写库为 NULL、响应缺字段。
+    `_1` 去掉后以数字开头、`__` 去掉后为空，补 `field_` 前缀（`field_1`、`field`）。归一化后本来就合法且不以下划线
+    开头的是普通写法；`$price`（归一化为 `_price`）与 `_1` 这类改写过的名字不算。"""
+    natural = py_identifier(to_underline_case(java_field), reserved=_RESERVED)
+    if not natural.startswith("_"):
+        return natural, True
+    text = natural.lstrip("_")
+    if not text.isidentifier():
+        text = _identifier_text("field_" + text) if text else "field"
+    return py_identifier(text, reserved=_RESERVED), False
+
+
 def _attrs(columns: list[GenColumn]) -> list[str]:
-    """各字段不重复的 Python 属性名：Java 属性名的下划线写法。以下划线开头的属性名去掉前导下划线（Pydantic 把它们当
-    私有属性，不参与绑定与输出），由显式 alias 对应 Java 属性名。普通写法的属性名按字段顺序先到先得，但不能等于别的
-    字段的 Java 属性名（VO 的 populate_by_name 会按名字把别的字段的 JSON 值填进来：`userName` 的属性 user_name 与
-    javaField 为 `user_name` 的字段同时出现时，前者让出 user_name）；重名或让出的字段与以下划线开头的字段一起加下划线
-    后缀，直到不与任何字段的普通写法、别的字段的 Java 属性名、`id` 和固定列名重复，JSON 名由 alias 保持原 Java 属性
-    名。此前重名的普通字段被静默丢掉，重名的固定列与主键在同一个 VO 里重复出现、生成的 schemas.py 编译失败（预览按
-    系统异常）。"""
-    wanted = [
-        py_identifier(to_underline_case(c.java_field).lstrip("_") or "field", reserved=_RESERVED)
-        if c.java_field.startswith("_")
-        else py_identifier(to_underline_case(c.java_field), reserved=_RESERVED)
-        for c in columns
-    ]
-    plain = [not c.java_field.startswith("_") for c in columns]
+    """各字段不重复的公开 Python 属性名：Java 属性名的下划线写法（NFKC 归一化，同解析器）。归一化后以下划线开头的名字
+    （`_1`、`$price`）去掉前导下划线，必要时补 `field_` 前缀（见 `_public_attr`），由显式 alias 对应 Java 属性名，物理
+    列不变。普通写法的属性名按字段顺序先到先得，但不能等于别的字段的 Java 属性名（VO 的 populate_by_name 会按名字把
+    别的字段的 JSON 值填进来：`userName` 的属性 user_name 与 javaField 为 `user_name` 的字段同时出现时，前者让出
+    user_name）；重名或让出的字段与改写过的字段一起加下划线后缀，直到不与任何字段的普通写法、别的字段的 Java 属性名、
+    `id` 和固定列名重复，JSON 名由 alias 保持原 Java 属性名。后缀只加在末尾，属性名不会以下划线开头。此前重名的普通
+    字段被静默丢掉，重名的固定列与主键在同一个 VO 里重复出现、生成的 schemas.py 编译失败（预览按系统异常）；`_1`、
+    `$price` 曾生成为私有属性，保存返回成功但列为 NULL、详情缺字段。"""
+    named = [_public_attr(c.java_field) for c in columns]
+    wanted = [attr for attr, _ in named]
+    plain = [ordinary for _, ordinary in named]
     fields = [c.java_field for c in columns]
 
     def foreign(index: int, attr: str) -> bool:

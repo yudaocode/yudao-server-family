@@ -386,6 +386,54 @@ def test_python_attribute_names_unique_after_nfkc() -> None:
     assert 'office_=binder.string("ofﬁce")' in router and 'office=binder.string("office")' in router
 
 
+def test_python_attribute_names_public(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_1`、`$price` 是合法的 Java 属性名，Python 属性名不能以下划线开头（Pydantic 当私有属性：不进 model_fields，
+    保存返回成功但列为 NULL，详情缺字段）。去掉前导下划线，数字开头补 `field_`，与普通写法（`field_1`、`price`）及
+    NFKC 等价写法（全角 `＿1` 归一化为 `_1`）重名时加下划线后缀；alias 与物理列保持原样。修订前 03ec584 的两库下载
+    生成 `_price: Annotated[..., Field(alias="$price")]`，只出现在 __private_attributes__ 里。"""
+    case = _custom_case(
+        "underscore",
+        "MYSQL",
+        [
+            _column(1, "id", "Long", primary_key=True, nullable=False, create_operation=False),
+            _column(2, "c_one", "String", java_field="_1", list_operation=True),
+            _column(3, "c_dollar", "String", java_field="$price", list_operation=True),
+            _column(4, "ordinary_price", "String", list_operation=True),
+            _column(5, "c_field", "String", java_field="field_1"),
+            _column(6, "c_price", "String", java_field="price"),
+            _column(7, "c_wide", "String", java_field="＿1"),
+            _column(8, "c_blank", "String", java_field="__"),
+        ],
+    )
+    files = _python_files(case)
+    module = type(sys)("generated_underscore_schemas")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    exec(compile(files["schemas.py"], "schemas.py", "exec"), module.__dict__)
+    want = {
+        "field_1_": "_1",
+        "price_": "$price",
+        "ordinary_price": "ordinaryPrice",
+        "field_1": "field_1",
+        "price": "price",
+        "field_1__": "＿1",
+        "field": "__",
+    }
+    for suffix in ("SaveReqVO", "RespVO"):
+        model = getattr(module, "Underscore" + suffix)
+        fields = {name: info.alias for name, info in model.model_fields.items() if name != "id"}
+        assert fields == want, suffix
+        assert model.__private_attributes__ == {}, suffix
+    body = {"_1": "a", "$price": "b", "ordinaryPrice": "c", "field_1": "d", "price": "e", "＿1": "f", "__": "g"}
+    save = module.UnderscoreSaveReqVO.model_validate(body)
+    assert save.model_dump(by_alias=True, exclude={"id"}) == body
+    models = files["models.py"]
+    for column in ("c_one", "c_dollar", "ordinary_price", "c_field", "c_price", "c_wide", "c_blank"):
+        assert f'Column("{column}", Text),' in models
+    assert 'field_1_=row["c_one"],' in files["schemas.py"] and 'price_=row["c_dollar"],' in files["schemas.py"]
+    router = files["router.py"]
+    assert 'field_1_=binder.string("_1")' in router and 'price_=binder.string("$price")' in router
+
+
 def test_python_postgresql_short_deleted() -> None:
     """PostgreSQL 的 deleted（int2）导入为 Short：查询按 Short 绑定（同 Java PageReqVO），响应照 Java 的 BeanUtils
     （Hutool 5.8.48 BeanUtil.toBean 把 DO 的 Boolean 转成 Short，实跑见 AGENTS 第 13 节）输出 0/1；MySQL 的 bit(1)
