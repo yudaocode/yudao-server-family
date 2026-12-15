@@ -1,0 +1,693 @@
+{
+ "c21-dept-long-text.xlsx": [
+  {
+   "username": "t01",
+   "nickname": "t1",
+   "deptId": "-9223372036854775808",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t02",
+   "nickname": "t2",
+   "deptId": "-9223372036854775807",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t03",
+   "nickname": "t3",
+   "deptId": "-9007199254740994",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t04",
+   "nickname": "t4",
+   "deptId": "-9007199254740993",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t05",
+   "nickname": "t5",
+   "deptId": "-9007199254740992",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t06",
+   "nickname": "t6",
+   "deptId": "-9007199254740991",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t07",
+   "nickname": "t7",
+   "deptId": "-1",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t08",
+   "nickname": "t8",
+   "deptId": "0",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t09",
+   "nickname": "t9",
+   "deptId": "1",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t10",
+   "nickname": "t10",
+   "deptId": "9007199254740990",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t11",
+   "nickname": "t11",
+   "deptId": "9007199254740991",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t12",
+   "nickname": "t12",
+   "deptId": "9007199254740992",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t13",
+   "nickname": "t13",
+   "deptId": "9007199254740993",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t14",
+   "nickname": "t14",
+   "deptId": "9007199254740994",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t15",
+   "nickname": "t15",
+   "deptId": "9007199254740995",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t16",
+   "nickname": "t16",
+   "deptId": "9007199254740996",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t17",
+   "nickname": "t17",
+   "deptId": "9223372036854775806",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t18",
+   "nickname": "t18",
+   "deptId": "9223372036854775807",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t19",
+   "nickname": "t19",
+   "deptId": "9007199254740993",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t20",
+   "nickname": "t20",
+   "deptId": "9007199254740993",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t21",
+   "nickname": "t21",
+   "deptId": "9007199254740993",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t22",
+   "nickname": "t22",
+   "deptId": "9007199254740993",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t23",
+   "nickname": "t23",
+   "deptId": "-9007199254740993",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t24",
+   "nickname": "t24",
+   "deptId": "9007199254740993",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t25",
+   "nickname": "t25",
+   "deptId": "9007199254740993",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t26",
+   "nickname": "t26",
+   "deptId": "0",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t27",
+   "nickname": "t27",
+   "deptId": "0",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t28",
+   "nickname": "t28",
+   "deptId": "0",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "t29",
+   "nickname": "t29",
+   "deptId": "5",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "　全角　",
+   "nickname": " 不换行 ",
+   "deptId": "1",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "c22-dept-long-overflow.xlsx": [
+  {
+   "username": "o01",
+   "nickname": "o1",
+   "deptId": "-9223372036854775808",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "o02",
+   "nickname": "o2",
+   "deptId": "9223372036854775807",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "o03",
+   "nickname": "o3",
+   "deptId": "0",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "o04",
+   "nickname": "o4",
+   "deptId": "1",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "o05",
+   "nickname": "o5",
+   "deptId": "-8446744073709551616",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "o06",
+   "nickname": "o6",
+   "deptId": "0",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "o07",
+   "nickname": "o7",
+   "deptId": "0",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "o08",
+   "nickname": "o8",
+   "deptId": "9223372036854775807",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "c23-dept-long-numeric.xlsx": [
+  {
+   "username": "n01",
+   "nickname": "n1",
+   "deptId": "9007199254740990",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "n02",
+   "nickname": "n2",
+   "deptId": "9007199254740990",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "n03",
+   "nickname": "n3",
+   "deptId": "-9007199254740990",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "n04",
+   "nickname": "n4",
+   "deptId": "9007199254740990",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "n05",
+   "nickname": "n5",
+   "deptId": "1",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "n06",
+   "nickname": "n6",
+   "deptId": "-1",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "n07",
+   "nickname": "n7",
+   "deptId": "3875820019684212736",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "n08",
+   "nickname": "n8",
+   "deptId": "-5670419503620861312",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "n09",
+   "nickname": "n9",
+   "deptId": "-9223372036854771616",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "n10",
+   "nickname": "n10",
+   "deptId": "1",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "n11",
+   "nickname": "n11",
+   "deptId": "0",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "c24-dept-numeric-literal.xlsx": [
+  {
+   "username": "r01",
+   "nickname": "r1",
+   "deptId": "9007199254740990",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "s01",
+   "nickname": "s1",
+   "deptId": "-9223372036854771616",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "c27-dept-numeric-18-digits.xlsx": [
+  {
+   "username": "q01",
+   "nickname": "q1",
+   "deptId": "900719925474099000",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "c28-dept-numeric-16-17-digits.xlsx": [
+  {
+   "username": "m01",
+   "nickname": "m1",
+   "deptId": "9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "m02",
+   "nickname": "m2",
+   "deptId": "-9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "m03",
+   "nickname": "m3",
+   "deptId": "31234567890123400",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "m04",
+   "nickname": "m4",
+   "deptId": "-31234567890123400",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "m05",
+   "nickname": "m5",
+   "deptId": "9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "m06",
+   "nickname": "m6",
+   "deptId": "9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "m07",
+   "nickname": "m7",
+   "deptId": "9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "m08",
+   "nickname": "m8",
+   "deptId": "31234567890123400",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "m09",
+   "nickname": "m9",
+   "deptId": "-5670419503620861312",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  },
+  {
+   "username": "m10",
+   "nickname": "m10",
+   "deptId": "9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "nocache-dept.xlsx": [
+  {
+   "username": "fx",
+   "nickname": "G1",
+   "deptId": null,
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "row-02.xlsx": [
+  {
+   "username": "m01",
+   "nickname": "m1",
+   "deptId": "9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "row-03.xlsx": [
+  {
+   "username": "m02",
+   "nickname": "m2",
+   "deptId": "-9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "row-04.xlsx": [
+  {
+   "username": "m03",
+   "nickname": "m3",
+   "deptId": "31234567890123400",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "row-05.xlsx": [
+  {
+   "username": "m04",
+   "nickname": "m4",
+   "deptId": "-31234567890123400",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "row-06.xlsx": [
+  {
+   "username": "m05",
+   "nickname": "m5",
+   "deptId": "9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "row-07.xlsx": [
+  {
+   "username": "m06",
+   "nickname": "m6",
+   "deptId": "9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "row-08.xlsx": [
+  {
+   "username": "m07",
+   "nickname": "m7",
+   "deptId": "9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "row-09.xlsx": [
+  {
+   "username": "m08",
+   "nickname": "m8",
+   "deptId": "31234567890123400",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "row-10.xlsx": [
+  {
+   "username": "m09",
+   "nickname": "m9",
+   "deptId": "-5670419503620861312",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ],
+ "row-11.xlsx": [
+  {
+   "username": "m10",
+   "nickname": "m10",
+   "deptId": "9123456789012350",
+   "email": null,
+   "mobile": null,
+   "sex": 1,
+   "status": 0
+  }
+ ]
+}
