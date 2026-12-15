@@ -6,6 +6,7 @@ namespace app\command;
 
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
+use app\framework\db\SequenceCheck;
 use app\framework\job\JobHandlerRegistry;
 use app\framework\job\JobProcessSupervisor;
 use app\framework\job\JobReconciler;
@@ -42,6 +43,7 @@ final class JobCommand extends Command
         $logger = LoggerFactory::create('job', $config->logLevel);
         $this->app->instance(LoggerInterface::class, $logger);
         $this->app->bind(ConnectionInterface::class, static fn(YudaoConfig $c): ConnectionInterface => ConnectionFactory::connect($c, true));
+        self::checkSequences($config, $logger);
 
         $runtime = sys_get_temp_dir() . DIRECTORY_SEPARATOR;
         Worker::$pidFile = $runtime . 'yudao-job.pid';
@@ -88,5 +90,24 @@ final class JobCommand extends Command
         Worker::runAll();
 
         return 0;
+    }
+
+    /**
+     * 启动诊断（只读）：PostgreSQL 序列落后于已用编号时记警告、照常启动（同 `yudao:db-check`，Java 用同一份数据也会在写入时
+     * 如实报错、不会写坏数据）；检查本身失败（库连不上等）只记警告，之后由对账按原样重试连接。
+     */
+    private static function checkSequences(YudaoConfig $config, LoggerInterface $logger): void
+    {
+        try {
+            $conn = ConnectionFactory::connect($config);
+            foreach (SequenceCheck::inspect($conn) as $item) {
+                if ($item['lagging'] || $item['next'] === null) {
+                    $logger->warning('[db] ' . SequenceCheck::describe($item));
+                }
+            }
+            $conn->close();
+        } catch (\Throwable $e) {
+            $logger->warning('[db] 启动时检查 PostgreSQL 序列失败，跳过', ['exception' => $e::class, 'message' => $e->getMessage()]);
+        }
     }
 }

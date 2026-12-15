@@ -518,7 +518,12 @@ final class JsonBody
      * parseCaseInsensitive 并延续到偏移，进入本方法后分隔符 `T`、偏移 `Z` 也认小写（调用方只在文本含大写 `T` 时才进来，
      * 例如区域名 `[Asia/Tokyo]` 带大写 T 时，分隔符可以是小写 t）；`[区域]` 前切回 parseCaseSensitive，区域名区分大小写
      * （JDK 25 实测，见 php/AGENTS.md §13）。带偏移时得到瞬间再换到系统时区（LocalDateTimeUtil.of(Instant)），不带偏移时
-     * 是墙上时间。年份只支持 4 位；小数超过微秒的部分截掉。
+     * 是墙上时间。年份只支持 4 位。
+     *
+     * 小数超过微秒时按微秒四舍五入（逢 5 进位，可进到下一秒、下一天）：Java 的 LocalDateTime 留着纳秒，写库与作查询参数时
+     * pgjdbc 42.7.14、Connector/J 都四舍五入到微秒（PostgreSQL 租户过期时间实测 `.123456789` 存 `.123457`、`.9999999` 进到
+     * 下一秒），PHP 只有微秒，解析时就按同样规则舍入，落库和比较与 Java 相同；Java 不经数据库直接回显请求时间的地方会差这
+     * 一点（php/AGENTS.md 第 13 节）。
      */
     public static function parseIsoDateTime(string $text, \DateTimeZone $zone): ?\DateTimeImmutable
     {
@@ -532,8 +537,16 @@ final class JsonBody
         if (!checkdate($month, $day, $year) || $hour > 23 || $minute > 59 || $second > 59) {
             return null;
         }
-        $micros = (int) substr(str_pad($m[7] ?? '', 9, '0'), 0, 6);
-        $wall = sprintf('%04d-%02d-%02d %02d:%02d:%02d.%06d', $year, $month, $day, $hour, $minute, $second, $micros);
+        $micros = intdiv((int) str_pad($m[7] ?? '', 9, '0') + 500, 1000);
+        $wall = sprintf('%04d-%02d-%02d %02d:%02d:%02d.%06d', $year, $month, $day, $hour, $minute, $second, $micros % 1_000_000);
+        if ($micros === 1_000_000) {
+            // 进位按墙上时间加一秒（LocalDateTime 的运算，不经时区）
+            $carried = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $wall, new \DateTimeZone('UTC'));
+            if ($carried === false) {
+                return null;
+            }
+            $wall = $carried->modify('+1 second')->format('Y-m-d H:i:s.u');
+        }
         $offset = $m[8] ?? null;
         if ($offset === null) {
             $time = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $wall, $zone);

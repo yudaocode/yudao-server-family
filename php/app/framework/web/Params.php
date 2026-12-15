@@ -578,7 +578,8 @@ final class Params
     /**
      * `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`（严格），失败时照 Spring 6.2.19 TemporalAccessorParser 回退
      * `LocalDateTime.parse`（ISO_LOCAL_DATE_TIME，STRICT）：`yyyy-MM-ddTHH:mm[:ss[.0~9 位小数]]`，`T` 不区分大小写，
-     * 小数点后可以没有数字，不带偏移与区域。年份只支持 4 位；小数超过微秒的部分截掉。
+     * 小数点后可以没有数字，不带偏移与区域。年份只支持 4 位；小数超过微秒时按微秒四舍五入（同 JsonBody::parseIsoDateTime，
+     * 照 JDBC 驱动写参数时的舍入）。
      */
     public static function parseDateTime(string $text, \DateTimeZone $zone): ?\DateTimeImmutable
     {

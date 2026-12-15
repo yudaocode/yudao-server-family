@@ -9,8 +9,8 @@ usage() {
 运行 PHP 服务的 HTTP E2E。每次运行：
   1. 在指定的 Docker context 新建本轮专用的网络、数据库（MySQL 或 PostgreSQL，见 --db）、Redis 容器；库名、账号、
      密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或 sql/postgresql/ruoyi-vue-pro.sql（只读挂载，不复制、不改写）
-     初始化；PostgreSQL 导入后把 system_tenant_seq 推过已用的最大租户编号（同 e2e/go/run.sh）；数据库与 Redis 不映射到
-     宿主机；
+     初始化；PostgreSQL 导入后按部署步骤执行 php/deploy/postgresql-after-import.sql 校准序列（--raw-import 时不执行）；
+     数据库与 Redis 不映射到宿主机；
   2. 起三个 PHP-FPM 容器（镜像 yudao-family-php:8.4-ftp，php/ 只读挂载，php/docker/php.ini 只读挂载覆盖镜像里的
      同一份，改了 php.ini 不必重建镜像），验证码类型分别为 blockPuzzle、
      clickWord、pictureWord，只传本脚本构造的 YUDAO_* 配置与 --server-env；本轮日志目录下的 local-files/
@@ -48,6 +48,8 @@ usage() {
                           端口只绑 127.0.0.1，FTP 被动端口与宿主同号映射），并把 test_infra_file_storage、
                           test_php_file_storage 加入用例；服务写容器名地址（E2E_FILE_*），用例进程经映射端口访问
                           （E2E_FILE_HOST_MAP，见 e2e/php/storage_hosts.py）；结束时随其它容器删除
+  --raw-import            PostgreSQL 导入后不执行校准脚本，保留原样导入的序列（只用来回归原样导入的部署前提，
+                          如单跑 test_php_pg_sequence；默认模块会在接口建租户时报 1_002_002_001）
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
   --log-dir DIR           日志的上级目录，默认 e2e/php/target/runs（已被 .gitignore 忽略）；本轮写到 DIR/<run-id>/
   -h, --help              显示本说明
@@ -74,6 +76,7 @@ KEEP_LOGS=0
 RUN_INTEGRATION=0
 SKIP_HTTP=0
 FILE_STORAGE=0
+PG_RAW_SEQUENCE=0
 MINIO_IMAGE="minio/minio:RELEASE.2024-05-28T17-19-04Z"
 SFTP_IMAGE="atmoz/sftp:latest"
 FTP_IMAGE="delfer/alpine-ftp-server:latest"
@@ -116,6 +119,7 @@ while [[ $# -gt 0 ]]; do
     --integration) RUN_INTEGRATION=1; shift ;;
     --skip-http) SKIP_HTTP=1; shift ;;
     --file-storage) FILE_STORAGE=1; shift ;;
+    --raw-import) PG_RAW_SEQUENCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
     *) MODULES+=("$1"); shift ;;
@@ -128,7 +132,8 @@ if [[ ${#MODULES[@]} -eq 0 ]]; then
     test_php_file test_auth_regressions test_system_notify test_system_oauth2 test_infra_datasource
     test_php_datasource test_infra_redis test_infra_codegen test_php_codegen test_system_sms test_auth_register_qrcode
     test_system_explicit_id test_php_sms_lease test_php_json_root test_system_ip test_php_area test_system_social
-    test_system_mail test_infra_job test_php_job test_php_job_schedule test_php_sms_disconnect)
+    test_system_mail test_infra_job test_php_job test_php_job_schedule test_php_sms_disconnect test_php_datetime_precision
+    test_php_pg_sequence)
   if [[ $FILE_STORAGE -eq 1 ]]; then
     MODULES+=(test_infra_file_storage test_php_file_storage)
   fi
@@ -365,21 +370,19 @@ else
 fi
 log "$DB_VERSION 已就绪"
 # 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」
-# 角色，用例经接口新建的租户落到这些编号上会报 1_002_002_001。把序列推到 system_tenant 与所有带 tenant_id 列的表里已用的
-# 最大编号（只前移），根 SQL 不改（同 e2e/go/run.sh，php/AGENTS.md 第 13 节）。
+# 角色，经接口新建的租户落到这些编号上会报 1_002_002_001（Java 同样如此，属于部署前提）。按部署步骤执行
+# php/deploy/postgresql-after-import.sql 校准（只前移，根 SQL 不改，php/AGENTS.md 第 13 节）；--raw-import 时不执行，
+# 保留原样导入的序列（test_php_pg_sequence 的原样一轮）。
 if [[ "$DB_KIND" == postgresql ]]; then
-  db_query "DO \$\$ DECLARE t text; m bigint; used bigint; BEGIN
-    SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
-    FOR t IN SELECT DISTINCT CAST(table_name AS text) FROM information_schema.columns
-             WHERE table_schema = current_schema() AND column_name = 'tenant_id' LOOP
-      EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
-      used := GREATEST(used, m);
-    END LOOP;
-    IF (SELECT last_value FROM system_tenant_seq) <= used THEN
-      PERFORM setval('system_tenant_seq', used);
-    END IF;
-  END \$\$;" >/dev/null || fail "推进 system_tenant_seq 失败"
-  log "system_tenant_seq 已推到 $(db_query 'SELECT last_value FROM system_tenant_seq')"
+  if [[ $PG_RAW_SEQUENCE -eq 1 ]]; then
+    log "保留原样导入的序列（--raw-import）：system_tenant_seq $(db_query 'SELECT last_value, is_called FROM system_tenant_seq')"
+  else
+    (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -i -e PGPASSWORD "$DB_ID" \
+      psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -q \
+      <"$PHP_DIR/deploy/postgresql-after-import.sql") >"$RUN_DIR/pg-after-import.log" 2>&1 \
+      || { cat "$RUN_DIR/pg-after-import.log" >&2; fail "执行 php/deploy/postgresql-after-import.sql 失败"; }
+    log "已按 php/deploy/postgresql-after-import.sql 校准序列：$(grep -o 'system_tenant_seq next=[0-9]* used=[0-9]*' "$RUN_DIR/pg-after-import.log")"
+  fi
 fi
 
 deadline=$((SECONDS + 30))
@@ -621,6 +624,7 @@ set +e
     E2E_SOCIAL_FAKE_URL="$SOCIAL_FAKE_URL" \
     E2E_MAIL_SMTP_HOST=host.docker.internal \
     E2E_JOB_SCHEDULER_CONTAINER="$SCHEDULER_CONTAINER" \
+    E2E_RAW_IMPORT="$PG_RAW_SEQUENCE" \
     E2E_JOB_RECONCILE_INTERVAL="$JOB_RECONCILE_INTERVAL" \
     "${FILE_STORAGE_ENV[@]+"${FILE_STORAGE_ENV[@]}"}" \
     python3 -I -B "$E2E_DIR/run_tests.py" "${MODULES[@]}"

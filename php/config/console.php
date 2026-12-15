@@ -9,5 +9,6 @@ return [
         app\command\ApiRoutesCommand::class,
         app\command\JobCommand::class,
         app\command\JobRunCommand::class,
+        app\command\DbCheckCommand::class,
     ],
 ];
