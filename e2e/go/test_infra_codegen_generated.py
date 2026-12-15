@@ -507,7 +507,10 @@ func TestGeneratedDeletedWithoutDefault(t *testing.T) {
 // DATE 列对 yyyy-MM-dd、DATETIME 列（happen_time 为 6 位小数，三行的小数为 .123456、.100000、.000000）对到微秒的
 // yyyy-MM-dd HH:mm:ss.ffffff 做包含匹配，两个时区下 MySQL、PostgreSQL 结果相同；PostgreSQL 在 UTC 那一轮把会话改成
 // DateStyle 'SQL, DMY'（单连接池，同一会话里 CAST 为 02/01/2000），结果不变（r18 之前 CAST 文本随会话变化、.100000 只在
-// MySQL 命中）。
+// MySQL 命中）。60afe45 起时区加 America/Havana、Asia/Hebron，每个时区另用名称 DD{i} 新增跳变日 D（Havana 2024-03-10
+// 零点拨快、Hebron 2021-10-29 零点出现两次，其余 2024-03-10）两行与 D-1 一行：= 与 BETWEEN 的各种写法只返回当天的行
+// （固定 Java 两库 JDBC [406,405]；修订前 Havana MySQL 为空、PostgreSQL 只返回前一天），BETWEEN 另核对 happenTime 的
+// ISO 尾点 `DT12:00:00.` 命中 12:00 那行、空格分隔的尾点 400。
 func TestGeneratedDateQuery(t *testing.T) {
 	condition := os.Getenv("CODEGEN_DATE_CONDITION")
 	if condition == "" {
@@ -533,7 +536,9 @@ func TestGeneratedDateQuery(t *testing.T) {
 		}
 		return strings.Join(parts, "&")
 	}
-	for zoneIndex, zone := range []string{"Asia/Shanghai", "UTC"} {
+	// 跳变日（60afe45 复验）：America/Havana 2024-03-10 零点拨快到 01:00，Asia/Hebron 2021-10-29 01:00 拨回零点
+	transition := map[string]string{"America/Havana": "2024-03-10", "Asia/Hebron": "2021-10-29"}
+	for zoneIndex, zone := range []string{"Asia/Shanghai", "UTC", "America/Havana", "Asia/Hebron"} {
 		loc, err := time.LoadLocation(zone)
 		if err != nil {
 			t.Fatal(err)
@@ -687,28 +692,73 @@ func TestGeneratedDateQuery(t *testing.T) {
 					schema+format+"java.time.LocalDateTime", "bad")},
 			}
 		}
-		for _, c := range cases {
-			res := call(http.MethodGet, "page", "?"+query("pageNo", "1", "pageSize", "10", "name", name)+"&"+c.query, nil)
-			// 逐条报告（Errorf），一次运行看到全部不符的写法
-			if c.msg != "" {
-				if res["code"] != float64(400) || res["msg"] != c.msg {
-					t.Errorf("%s %s：%v，应为 400「%s」", zone, c.query, res, c.msg)
+		check := func(rowName string, cases []dateCase) {
+			for _, c := range cases {
+				res := call(http.MethodGet, "page", "?"+query("pageNo", "1", "pageSize", "10", "name", rowName)+"&"+c.query, nil)
+				// 逐条报告（Errorf），一次运行看到全部不符的写法
+				if c.msg != "" {
+					if res["code"] != float64(400) || res["msg"] != c.msg {
+						t.Errorf("%s %s：%v，应为 400「%s」", zone, c.query, res, c.msg)
+					}
+					continue
 				}
-				continue
-			}
-			if res["code"] != float64(0) {
-				t.Errorf("%s %s 应成功：%v", zone, c.query, res)
-				continue
-			}
-			data := res["data"].(map[string]any)
-			got := []any{}
-			for _, item := range data["list"].([]any) {
-				got = append(got, item.(map[string]any)["PKJSON"])
-			}
-			if !reflect.DeepEqual(got, c.want) || data["total"] != float64(len(c.want)) {
-				t.Errorf("%s %s：编号 %v（total %v），应为 %v", zone, c.query, got, data["total"], c.want)
+				if res["code"] != float64(0) {
+					t.Errorf("%s %s 应成功：%v", zone, c.query, res)
+					continue
+				}
+				data := res["data"].(map[string]any)
+				got := []any{}
+				for _, item := range data["list"].([]any) {
+					got = append(got, item.(map[string]any)["PKJSON"])
+				}
+				if !reflect.DeepEqual(got, c.want) || data["total"] != float64(len(c.want)) {
+					t.Errorf("%s %s：编号 %v（total %v），应为 %v", zone, c.query, got, data["total"], c.want)
+				}
 			}
 		}
+		check(name, cases)
+
+		// 跳变日 D 两行、前一天一行（另一个名称）：60afe45 之前 Havana 的 D 解析成前一晚 23:00，MySQL 按日期时间文本比
+		// DATE 列为空，PostgreSQL 取前一天、只返回 D-1 那行；固定 Java（MyBatis 3.5.19 LocalDateTypeHandler 按日期绑定）
+		// 两库都是 D 的两行。Hebron 的 D 零点出现两次，作对照
+		day := transition[zone]
+		if day == "" {
+			day = "2024-03-10"
+		}
+		parsedDay, _ := time.Parse(time.DateOnly, day)
+		prev := parsedDay.AddDate(0, 0, -1).Format(time.DateOnly)
+		dayName := fmt.Sprintf("DD%d", zoneIndex) // 名称按 LIKE 匹配，不与 DQ 前缀重叠
+		var shift []any
+		for _, birth := range []string{day, day, prev} {
+			res := call(http.MethodPost, "create", "", map[string]any{"name": dayName, "enabled": true, "birthDate": birth})
+			if res["code"] != float64(0) {
+				t.Fatalf("%s 新增 %v：%v", zone, birth, res)
+			}
+			shift = append(shift, res["data"])
+		}
+		own = append(own, shift...)
+		onDay, before := []any{shift[1], shift[0]}, []any{shift[2]}
+		var dayCases []dateCase
+		switch condition {
+		case "=", "LIKE":
+			dayCases = []dateCase{{query("birthDate", day), onDay, ""}, {query("birthDate", prev), before, ""}}
+		default:
+			// DATETIME 尾点：ISO 回退的秒后只有小数点 Java 接受（整秒），空格分隔的同一写法两边都 400
+			if err := gdb.Exec("UPDATE "+Table+" SET happen_time = ? WHERE PKCOLUMN = ?", day+" 12:00:00", shift[0]).Error; err != nil {
+				t.Fatal(err)
+			}
+			dayCases = []dateCase{
+				{query("birthDate", day+","+day), onDay, ""},
+				{query("birthDate", prev+","+day), []any{shift[2], shift[1], shift[0]}, ""},
+				{query("birthDate[0]", day), onDay, ""},
+				{query("birthDate[1]", prev), before, ""},
+				{query("birthDate", day+" 00:00:00,"+day+" 23:59:59"), onDay, ""},
+				{query("happenTime", day+"T12:00:00.,"+day+"T12:00:00."), []any{shift[0]}, ""},
+				{query("happenTime", day+" 12:00:00.,"+day+" 12:00:00."), nil, mismatch("java.lang.String",
+					"java.time.LocalDateTime[]", "happenTime", "java.time.LocalDateTime", day+" 12:00:00.,"+day+" 12:00:00.")},
+			}
+		}
+		check(dayName, dayCases)
 		for _, id := range own {
 			if res := call(http.MethodDelete, "delete", fmt.Sprintf("?id=%v", id), nil); res["code"] != float64(0) {
 				t.Fatalf("%s 删除 %v：%v", zone, id, res)
@@ -839,6 +889,11 @@ class GeneratedGoTest(unittest.TestCase):
                                                                                    'b.LocalDateRange("birthDate")')
         self.assertIn(f"req.BirthDate = {bind}", source["handler.go"])
         code = "".join(source.values())
+        # DATE 列的 = 与 BETWEEN 按 yyyy-MM-dd 文本绑定（同 MyBatis LocalDateTypeHandler 的 setObject(LocalDate)，60afe45）
+        if date_condition == "=":
+            self.assertIn('db.EqIfPresent(q, "birth_date", db.LocalDateValue(req.BirthDate))', code)
+        if date_condition == "BETWEEN":
+            self.assertIn('db.BetweenLocalDateIfPresent(q, "birth_date", req.BirthDate[0], req.BirthDate[1])', code)
         if date_condition == "LIKE":
             # 日期列的 LIKE 对显式格式化的列文本匹配（b587b27 及之前 PostgreSQL 为 date ~~ unknown，f585f47 为 CAST 文本）
             self.assertIn('db.LikeDateIfPresent(q, "birth_date", req.BirthDate)', code)
@@ -864,11 +919,11 @@ class GeneratedGoTest(unittest.TestCase):
             for line in output.splitlines():
                 if "EVIDENCE" in line:
                     print(f"[evidence] {pk} {line.strip()}", file=sys.stderr)
-            # 两个时区各新增 4 行（已逻辑删除），另一个租户的 2 行不动
+            # 四个时区各新增 4 行与跳变日 3 行（已逻辑删除），另一个租户的 4 行不动
             rows = run_sql(f"SELECT {pk}, tenant_id, deleted + 0, birth_date FROM {name} ORDER BY {pk};")
-            self.assertEqual(len(rows), 10, rows)
-            self.assertEqual([row[1:3] for row in rows if row[1] == "999999"], [["999999", "0"]] * 2)
-            self.assertEqual([row[2] for row in rows if row[1] != "999999"], ["1"] * 8)
+            self.assertEqual(len(rows), 4 * 7 + 4, rows)
+            self.assertEqual([row[1:3] for row in rows if row[1] == "999999"], [["999999", "0"]] * 4)
+            self.assertEqual([row[2] for row in rows if row[1] != "999999"], ["1"] * 28)
             print(f"[evidence] {pk} {date_condition} rows={rows}", file=sys.stderr)
             return
         self.assertIn("--- PASS: TestGeneratedHTTP", output)

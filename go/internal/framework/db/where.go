@@ -115,6 +115,35 @@ func BetweenIfPresent(query *gorm.DB, column string, from, to *time.Time) *gorm.
 	return query
 }
 
+// LocalDateValue 代码生成里 DATE 列（Java LocalDate）查询条件的绑定值：t 在它自身时区里的日期，按 `yyyy-MM-dd` 文本
+// 绑定（nil 仍为 nil），与 MyBatis LocalDateTypeHandler 的 setObject(LocalDate) 一样只传日期、不经过时区换算。直接传
+// time.Time 时，MySQL 驱动按连接时区写成 `yyyy-MM-dd HH:mm:ss`、与 DATE 列按日期时间比较，PostgreSQL 驱动取它的日期：
+// 零点落在夏令时间隙的那天（America/Havana 2024-03-10），查询值不是零点，60afe45 的等值与 BETWEEN 在 MySQL 查不到这一天、
+// 在 PostgreSQL 查成前一天（固定 Java 两库 JDBC 实跑都是这一天的行）。查询值由 web.Params 的 LocalDate 系列给出，
+// 落在这一天之内。文本在 MySQL 与 DATE 列按日期比较，在 PostgreSQL 按参数推断的 date 类型解析。
+func LocalDateValue(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	text := t.Format(time.DateOnly)
+	return &text
+}
+
+// BetweenLocalDateIfPresent DATE 列的 betweenIfPresent（代码生成 pageReqVO.vm 的 LocalDate[]）：两端按 LocalDateValue
+// 绑定，其余同 BetweenIfPresent。
+func BetweenLocalDateIfPresent(query *gorm.DB, column string, from, to *time.Time) *gorm.DB {
+	low, high := LocalDateValue(from), LocalDateValue(to)
+	switch {
+	case low != nil && high != nil:
+		return query.Where(column+" BETWEEN ? AND ?", *low, *high)
+	case low != nil:
+		return query.Where(column+" >= ?", *low)
+	case high != nil:
+		return query.Where(column+" <= ?", *high)
+	}
+	return query
+}
+
 // NeIfPresent neIfPresent：与 EqIfPresent 相同的取值规则（ObjectUtil.isNotEmpty），加 `column <> 值`。
 func NeIfPresent[T comparable](query *gorm.DB, column string, value *T) *gorm.DB {
 	if value == nil {

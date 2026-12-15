@@ -3,6 +3,7 @@ package db
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
@@ -147,6 +148,47 @@ func TestCompareConditions(t *testing.T) {
 		{CompareIfPresent(dryRun(t).Table("t"), "name", ">=", text("")), "SELECT * FROM `t` WHERE name >= ?", []any{""}},
 		{CompareIfPresent[int32](dryRun(t).Table("t"), "n", "<", nil), "SELECT * FROM `t`", nil},
 		{CompareIfPresent(dryRun(t).Table("t"), "n", "<", &number), "SELECT * FROM `t` WHERE n < ?", []any{int32(3)}},
+	}
+	for i, item := range cases {
+		var rows []map[string]any
+		stmt := item.query.Find(&rows).Statement
+		if stmt.SQL.String() != item.want || len(stmt.Vars) != len(item.vars) {
+			t.Errorf("%d: %s %v", i, stmt.SQL.String(), stmt.Vars)
+			continue
+		}
+		for j := range item.vars {
+			if stmt.Vars[j] != item.vars[j] {
+				t.Errorf("%d: %v", i, stmt.Vars)
+			}
+		}
+	}
+}
+
+// TestLocalDateConditions 生成代码 DATE 列的条件按日期文本绑定（同 MyBatis LocalDateTypeHandler 的 setObject(LocalDate)）：
+// 取值自身时区的日期，不按连接时区换算；BETWEEN 只有一端时 >= 或 <=。
+func TestLocalDateConditions(t *testing.T) {
+	havana, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Havana 2024-03-10 零点不存在，这一天的开始时刻为 01:00（web.Params 给出的取值）
+	start := time.Date(2024, 3, 10, 1, 0, 0, 0, havana)
+	day := LocalDateValue(&start)
+	if day == nil || *day != "2024-03-10" || LocalDateValue(nil) != nil {
+		t.Fatalf("LocalDateValue：%v", day)
+	}
+	cases := []struct {
+		query *gorm.DB
+		want  string
+		vars  []any
+	}{
+		{EqIfPresent(dryRun(t).Table("t"), "d", LocalDateValue(&start)), "SELECT * FROM `t` WHERE d = ?", []any{"2024-03-10"}},
+		{EqIfPresent(dryRun(t).Table("t"), "d", LocalDateValue(nil)), "SELECT * FROM `t`", nil},
+		{BetweenLocalDateIfPresent(dryRun(t).Table("t"), "d", &start, &start), "SELECT * FROM `t` WHERE d BETWEEN ? AND ?",
+			[]any{"2024-03-10", "2024-03-10"}},
+		{BetweenLocalDateIfPresent(dryRun(t).Table("t"), "d", &start, nil), "SELECT * FROM `t` WHERE d >= ?", []any{"2024-03-10"}},
+		{BetweenLocalDateIfPresent(dryRun(t).Table("t"), "d", nil, &start), "SELECT * FROM `t` WHERE d <= ?", []any{"2024-03-10"}},
+		{BetweenLocalDateIfPresent(dryRun(t).Table("t"), "d", nil, nil), "SELECT * FROM `t`", nil},
 	}
 	for i, item := range cases {
 		var rows []map[string]any

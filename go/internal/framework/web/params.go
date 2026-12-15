@@ -831,12 +831,16 @@ func rangeLocalDate(text string) (*time.Time, bool) {
 	if !hasText(text) {
 		return nil, true
 	}
-	if patternDateTime.MatchString(text) {
-		parsed, ok := ParseDateTime(text)
-		if !ok {
+	if match := patternDateTime.FindStringSubmatch(text); match != nil {
+		if _, ok := ParseDateTime(text); !ok {
 			return nil, false
 		}
-		day := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, TimeZone())
+		// 日期取文本里的年月日（LocalDateTime 不带时区、toLocalDate 即墙上日期）：不取 ParseDateTime 的结果，零点落在
+		// 夏令时间隙里（America/Havana `2024-03-10 00:00:00`）time.Date 会归一化到前一晚（60afe45 复验）
+		year, _ := strconv.Atoi(match[1])
+		month, _ := strconv.Atoi(match[2])
+		dayOfMonth, _ := strconv.Atoi(match[3])
+		day := queryLocalDate(year, time.Month(month), dayOfMonth)
 		return &day, true
 	}
 	parsed, ok := parseISOLocalDate(text)
@@ -845,7 +849,7 @@ func rangeLocalDate(text string) (*time.Time, bool) {
 
 // parseISOLocalDate ISO `LocalDate.parse`（ResolverStyle.STRICT）：`yyyy-MM-dd`，或 `+` 加 5 位以上、在 1–9999 内的年份
 // （EXCEEDS_PAD：超过 4 位须带 `+`，`+02024-01-02` 即 2024-01-02，Java 实跑）；其余带符号的年份 Java 接受、超出库的
-// DATE 范围，这里不接受（go/AGENTS.md 第 13 节）。结果为服务时区的零点。
+// DATE 范围，这里不接受（go/AGENTS.md 第 13 节）。结果为这一天在服务时区的开始时刻（queryLocalDate）。
 func parseISOLocalDate(text string) (time.Time, bool) {
 	match := isoLocalDate.FindStringSubmatch(text)
 	if match == nil {
@@ -864,7 +868,20 @@ func parseISOLocalDate(text string) (time.Time, bool) {
 	if month < 1 || month > 12 || day < 1 || day > daysIn(year, time.Month(month)) {
 		return time.Time{}, false
 	}
-	return time.Date(year, time.Month(month), day, 0, 0, 0, 0, TimeZone()), true
+	return queryLocalDate(year, time.Month(month), day), true
+}
+
+// queryLocalDate 查询参数里 LocalDate 的取值：这一天在服务时区的开始时刻（startOfDay），日期总是这一天。60afe45 之前取
+// time.Date 的零点：零点落在夏令时间隙的那天（America/Havana 2024-03-10）会归一化到前一晚 23:00，日期成了前一天。
+// 整天被跳过的日期（Pacific/Apia 2011-12-30）在这个时区没有开始时刻，取同一日期、偏移为跳变前的固定时区零点——Java 的
+// LocalDate 照常是这一天，按日期绑定的查询（db.LocalDateValue）同样查这一天。
+func queryLocalDate(year int, month time.Month, day int) time.Time {
+	loc := TimeZone()
+	if t, ok := startOfDay(year, month, day, loc); ok {
+		return t
+	}
+	name, offset := time.Date(year, month, day, 0, 0, 0, 0, loc).Add(-48 * time.Hour).Zone()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.FixedZone(name, offset))
 }
 
 // hasText Spring StringUtils.hasText：含有 Character.isWhitespace 以外的字符。
@@ -931,8 +948,10 @@ func startOfDay(year int, month time.Month, day int, loc *time.Location) (time.T
 var (
 	// patternDateTime Spring 的 `yyyy-MM-dd HH:mm:ss`（严格解析：ASCII 数字、位数固定，不接受秒的小数）
 	patternDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$`)
-	// isoLocalDateTime ISO_LOCAL_DATE_TIME（不区分大小写，`T` 可以是 `t`）：秒可省略，小数 1–9 位、只用 `.`
-	isoLocalDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,9}))?)?$`)
+	// isoLocalDateTime ISO_LOCAL_DATE_TIME（不区分大小写，`T` 可以是 `t`）：秒可省略，小数只用 `.`、0–9 位——
+	// appendFraction(NANO_OF_SECOND, 0, 9, true) 的最小位数为 0，秒后只有小数点（`12:00:00.`）也接受、为整秒（固定 Java
+	// 实跑 `2024-03-10T12:00:00.` 成功、空格分隔的同一写法 400，60afe45 复验；之前要求至少 1 位）
+	isoLocalDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{0,9}))?)?$`)
 	// isoLocalDate ISO_LOCAL_DATE（只接受 4 位年份）
 	isoLocalDate = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})$`)
 )

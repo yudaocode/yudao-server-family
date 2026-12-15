@@ -150,8 +150,12 @@ func goQuery(c *genColumn, g goColumn) (queryType, bind, condition string) {
 	// pageReqVO.vm：DATE 列（LocalDate）的 BETWEEN 为带 @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") 的 LocalDate[]，
 	// 其它条件（LIKE 除外）为不带注解的 LocalDate
 	localDate := c.JavaType == "LocalDate" && !c.IsCollection && c.ListOperationCondition != "LIKE"
+	// DATE 列的条件值按日期文本绑定（db.LocalDateValue，同 MyBatis 的 setObject(LocalDate)），不直接传 time.Time：
+	// 零点落在夏令时间隙的那天，MySQL 按日期时间比较查不到、PostgreSQL 查成前一天（60afe45 复验）
+	value := field
 	if localDate && c.ListOperationCondition != "BETWEEN" {
 		queryType, bind = "*time.Time", "b.LocalDate("+name+")"
+		value = "db.LocalDateValue(" + field + ")"
 	}
 	switch {
 	case c.IsCollection:
@@ -161,18 +165,19 @@ func goQuery(c *genColumn, g goColumn) (queryType, bind, condition string) {
 		// 生成的字段带 @Schema 与 @DateTimeFormat：LocalDateTime[] 用 DateTimeRange（错误文案同生成的 VO），不用手写
 		// 模块的 TimeRange
 		queryType, bind = "web.TimeRange", "b.DateTimeRange("+name+")"
+		between := "BetweenIfPresent"
 		if localDate {
-			bind = "b.LocalDateRange(" + name + ")"
+			bind, between = "b.LocalDateRange("+name+")", "BetweenLocalDateIfPresent"
 		}
-		condition = "q = db.BetweenIfPresent(q, " + column + ", " + field + "[0], " + field + "[1])"
+		condition = "q = db." + between + "(q, " + column + ", " + field + "[0], " + field + "[1])"
 	case c.ListOperationCondition == "=" || c.ListOperationCondition == "BETWEEN":
 		// 非时间字段的范围查询首版按相等处理
-		condition = "q = db.EqIfPresent(q, " + column + ", " + field + ")"
+		condition = "q = db.EqIfPresent(q, " + column + ", " + value + ")"
 	case c.ListOperationCondition == "!=":
-		condition = "q = db.NeIfPresent(q, " + column + ", " + field + ")"
+		condition = "q = db.NeIfPresent(q, " + column + ", " + value + ")"
 	case c.ListOperationCondition == ">" || c.ListOperationCondition == ">=" || c.ListOperationCondition == "<" ||
 		c.ListOperationCondition == "<=":
-		condition = "q = db.CompareIfPresent(q, " + column + ", " + quoteGo(c.ListOperationCondition) + ", " + field + ")"
+		condition = "q = db.CompareIfPresent(q, " + column + ", " + quoteGo(c.ListOperationCondition) + ", " + value + ")"
 	case c.ListOperationCondition == "LIKE" && g.Kind == "time":
 		// 固定 Java 的 mapper 对 LocalDate、LocalDateTime 调 likeIfPresent(String) 编译不过，没有 Java 结果；Go 按文本
 		// 绑定，对列显式格式化的文本包含匹配（DATE 为 yyyy-MM-dd，DATETIME 到微秒，不随 PostgreSQL 的 DateStyle 变化）

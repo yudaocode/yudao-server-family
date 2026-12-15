@@ -245,6 +245,68 @@ func TestLocalDateQueryZone(t *testing.T) {
 	}
 }
 
+// TestLocalDateQueryZoneTransitions 60afe45 复验：零点拨快（America/Havana 2024-03-10、Asia/Beirut 2024-03-31）、零点
+// 拨回（Asia/Hebron 2021-10-29）与整天跳过（Pacific/Apia 2011-12-30）的那天，查询得到的 LocalDate 日期仍是这一天
+// （生成代码按日期文本绑定，db.LocalDateValue；固定 Java MVC 保持这一天，两库 JDBC 实跑 [406,405]）。修订前取 time.Date
+// 的零点，Havana、Beirut 归一化到前一晚 23:00，日期成了前一天。
+func TestLocalDateQueryZoneTransitions(t *testing.T) {
+	saved := TimeZone()
+	defer SetTimeZone(saved)
+	for _, c := range []struct{ zone, day string }{
+		{"America/Havana", "2024-03-10"}, {"Asia/Beirut", "2024-03-31"}, {"Asia/Hebron", "2021-10-29"},
+		{"Pacific/Apia", "2011-12-30"}, {"Asia/Shanghai", "2000-01-02"},
+	} {
+		loc, err := time.LoadLocation(c.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		SetTimeZone(loc)
+		eq, err := ParamsFromQuery("birthDate=" + c.day).PropLocalDate("birthDate")
+		if err != nil || eq.Format(time.DateOnly) != c.day {
+			t.Errorf("%s EQ：%v %v", c.zone, eq, err)
+		}
+		between, _, err := ParamsFromQuery("birthDate=" + c.day + "," + c.day + " 00:00:00").PropLocalDateRange("birthDate")
+		if err != nil || between[0].Format(time.DateOnly) != c.day || between[1].Format(time.DateOnly) != c.day {
+			t.Errorf("%s BETWEEN：%v %v", c.zone, between, err)
+		}
+	}
+}
+
+// TestDateTimeTrailingPoint 60afe45 复验：ISO 回退的秒后只有小数点（`appendFraction(NANO_OF_SECOND, 0, 9, true)` 最小 0 位）
+// 为整秒，固定 Java 的生成 LocalDateTime[] 实跑 `2024-03-10T12:00:00.,…` 成功；空格分隔先按 `yyyy-MM-dd HH:mm:ss` 失败、
+// ISO 也不认空格，Java 400，文案同 BETWEEN_DT 的逗号拆分行。修订前带 `T` 的写法 Go 也 400。
+func TestDateTimeTrailingPoint(t *testing.T) {
+	for _, c := range []struct {
+		text  string
+		ok    bool
+		nanos int
+	}{
+		{"2024-03-10T12:00:00.", true, 0},
+		{"2024-03-10t12:00:00.", true, 0},
+		{"2024-03-10T12:00:00.5", true, 500000000},
+		{"2024-03-10 12:00:00.", false, 0},
+		{"2024-03-10T12:00.", false, 0},
+		{"2024-03-10T12:00:00..", false, 0},
+		{"2024-03-10T12:00:00.1234567890", false, 0},
+	} {
+		got, ok := ParseDateTime(c.text)
+		if ok != c.ok || ok && (got.Format(time.DateTime) != "2024-03-10 12:00:00" || got.Nanosecond() != c.nanos) {
+			t.Errorf("%s：%v %v", c.text, got, ok)
+		}
+	}
+	value, _, err := ParamsFromQuery("happenTime=2024-03-10T12:00:00.,2024-03-10T12:00:00.").PropDateTimeRange("happenTime")
+	if err != nil || formatDateTimes(value[0], value[1]) != "2024-03-10T12:00,2024-03-10T12:00" {
+		t.Errorf("带 T：%v %v", value, err)
+	}
+	_, property, err := ParamsFromQuery("happenTime=2024-03-10%2012:00:00.,2024-03-10%2012:00:00.").PropDateTimeRange("happenTime")
+	want := "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime[]' for property " +
+		"'happenTime'; Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value " +
+		"[2024-03-10 12:00:00.,2024-03-10 12:00:00.]"
+	if err == nil || property != "happenTime" || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("空格分隔应 400：%v", err)
+	}
+}
+
 // formatDateTimes 照 Java LocalDateTime#toString：`yyyy-MM-ddTHH:mm`，秒或小数不为零时再带秒与小数。
 func formatDateTimes(values ...*time.Time) string {
 	parts := make([]string, len(values))
