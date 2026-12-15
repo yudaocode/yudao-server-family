@@ -130,3 +130,89 @@ async def test_raw_import_tenant_sequence_and_after_import_script(env: Env) -> N
     assert (await _sequences(env))[0] == (10, True)
     await _run_script(env)
     assert (await _sequences(env))[0] == (used, True)
+
+
+async def _run_as(env: Env, role: str, sql: str | None = None) -> None:
+    """以 role 的身份执行：同一连接上 SET ROLE、结束后 RESET ROLE，current_user 与 row_security_active 随之变化。"""
+    async with env.db.engine.connect() as conn:
+        raw = (await conn.get_raw_connection()).driver_connection
+        await raw.execute(f"SET ROLE {role}")  # type: ignore[union-attr]
+        try:
+            await raw.execute(SCRIPT.read_text(encoding="utf-8") if sql is None else sql)  # type: ignore[union-attr]
+        finally:
+            await raw.execute("RESET ROLE")  # type: ignore[union-attr]
+
+
+async def test_after_import_script_refuses_hidden_rows_and_partial_advance(env: Env) -> None:
+    """5cf1aca 的 Rust、.NET 离线实跑：部署账号对候选表有 SELECT，但行级安全只放出低位行（101），表所有者才看得到高位
+    的 9001；原脚本按看得到的行算出偏小的已用编号，退出 0。这里脚本发现行级安全对当前账号生效时报错，两条序列都不变，
+    不关闭行级安全；换表所有者（本轮账号）执行时推到高位。原脚本分两段，第一段推进租户序列后第二段因令牌序列没有
+    UPDATE 退出，租户序列已改；这里先查完再改，令牌序列没有 UPDATE 时两条序列都不变，补上权限后连续执行两次都成功、
+    第二次不改。部署账号用 SET ROLE 切换（同一连接，current_user 随之变化）。"""
+    if env.db.kind != POSTGRESQL:
+        pytest.skip("MySQL 没有序列与行级安全")
+    await super_admin(env)  # 登录留下令牌，令牌序列有可推进的编号
+    tag = suffix().lower()
+    role, probe = f"it_seq_deployer_{tag}", f"it_seq_rls_{tag}"
+    (schema,) = (await env.sql("SELECT current_schema()"))[0]
+    high = await _used_tenant_max(env) + 9001
+    try:
+        await _run_script(
+            env,
+            f"CREATE TABLE {probe} (id bigint PRIMARY KEY, tenant_id bigint NOT NULL);"
+            f" INSERT INTO {probe} VALUES (1, 101), (2, {high});"
+            f" CREATE ROLE {role} NOLOGIN; GRANT {role} TO CURRENT_USER;"
+            f' GRANT USAGE ON SCHEMA "{schema}" TO {role};'
+            f' GRANT SELECT ON ALL TABLES IN SCHEMA "{schema}" TO {role};'
+            f" GRANT SELECT, UPDATE ON SEQUENCE system_tenant_seq, system_oauth2_access_token_seq TO {role};"
+            f" ALTER TABLE {probe} ENABLE ROW LEVEL SECURITY;"
+            f" CREATE POLICY {probe}_low ON {probe} FOR SELECT TO {role} USING (tenant_id < 1000);",
+        )
+        # 部署账号看得到 101、看不到高位：报错，序列不变（摆到落后的位置，确认不是因为不需要推进才不变）
+        await env.sql("SELECT setval('system_tenant_seq', 10)")
+        await env.sql("SELECT setval('system_oauth2_access_token_seq', 1)")
+        before = await _sequences(env)
+        assert before == [(10, True), (1, True)]
+        with pytest.raises(asyncpg.exceptions.RaiseError, match=f"受行级安全限制.*{probe}"):
+            await _run_as(env, role)
+        assert await _sequences(env) == before
+        script = SCRIPT.read_text(encoding="utf-8")
+        with pytest.raises(asyncpg.exceptions.RaiseError, match=f"无法核对已用编号：{probe}"):
+            await _run_as(env, role, script[script.index("-- 核对") :])
+        assert await _sequences(env) == before
+        assert (await env.sql(f"SELECT relrowsecurity FROM pg_class WHERE relname = '{probe}'"))[0][0] is True
+        # 表所有者不受策略限制：推到高位
+        await _run_script(env)
+        assert (await _sequences(env))[0] == (high, True)
+
+        # 令牌序列没有 UPDATE：在任何 setval 之前报错，租户序列也不前移
+        revoke = f"REVOKE UPDATE ON SEQUENCE system_oauth2_access_token_seq FROM {role}"
+        await _run_script(env, f"DROP TABLE {probe}; {revoke}")
+        used = await _used_tenant_max(env)
+        (token_max,) = (
+            await env.sql(
+                "SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token),"
+                " (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token))"
+            )
+        )[0]
+        assert token_max > 1
+        await env.sql("SELECT setval('system_tenant_seq', 10)")
+        await env.sql("SELECT setval('system_oauth2_access_token_seq', 1)")
+        refused = rf"system_oauth2_access_token_seq 需要前移到 {token_max}，.*两条序列都未改"
+        with pytest.raises(asyncpg.exceptions.RaiseError, match=refused):
+            await _run_as(env, role)
+        assert await _sequences(env) == [(10, True), (1, True)]
+        # 补上权限：连续执行两次都成功，第二次不改
+        await _run_script(env, f"GRANT UPDATE ON SEQUENCE system_oauth2_access_token_seq TO {role}")
+        await _run_as(env, role)
+        settled = await _sequences(env)
+        assert settled == [(used, True), (token_max, True)]
+        await _run_as(env, role)
+        assert await _sequences(env) == settled
+    finally:
+        await _run_script(
+            env,
+            f"DROP TABLE IF EXISTS {probe}; DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}')"
+            f" THEN EXECUTE 'DROP OWNED BY {role}'; EXECUTE 'DROP ROLE {role}'; END IF; END $$;",
+        )
+        await _run_script(env)

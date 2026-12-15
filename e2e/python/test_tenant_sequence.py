@@ -236,6 +236,55 @@ class TenantSequenceTest(unittest.TestCase):
         self.assertTrue(ok, output)
         self.assertEqual(sequence_state(TENANT_SEQ), (str(used), "1"))
         evidence("tenant-seq restricted-deployer", probe_used=used)
+        self.row_security(password)
+        self.partial_privilege(password)
+
+    def row_security(self, password):
+        """部署账号对自定义表有 SELECT，但行级安全只放出低位的行（5cf1aca 的 Rust、.NET 实跑：只见 101，所有者可见
+        9001，原脚本退出 0、租户序列推得不够）。脚本报错、列出该表，两条序列都不变，行级安全保持开启；表所有者执行时
+        推到高位。"""
+        hidden = used_tenant_id() + 9001
+        pg(f"INSERT INTO {PROBE_TABLE} VALUES (2, 101), (3, {hidden}); "
+           f"ALTER TABLE {PROBE_TABLE} ENABLE ROW LEVEL SECURITY; "
+           f"CREATE POLICY e2e_py_seq_low ON {PROBE_TABLE} FOR SELECT TO {DEPLOYER} USING (tenant_id < {hidden});")
+        pg(f"SELECT setval('{TENANT_SEQ}', 10);")
+        before = (sequence_state(TENANT_SEQ), sequence_state(TOKEN_SEQ))
+        self.assertEqual(before[0], ("10", "1"))
+        visible = pg(f"SET ROLE {DEPLOYER}; SELECT MAX(tenant_id) FROM {PROBE_TABLE};")
+        self.assertLess(int(visible[-1][0]), hidden)
+        ok, output = run_script(user=DEPLOYER, password=password)
+        self.assertFalse(ok, output)
+        self.assertIn("受行级安全限制", output)
+        self.assertIn(PROBE_TABLE, output)
+        self.assertEqual((sequence_state(TENANT_SEQ), sequence_state(TOKEN_SEQ)), before)
+        self.assertEqual(pg(f"SELECT relrowsecurity FROM pg_class WHERE relname = '{PROBE_TABLE}';"), [["1"]])
+        ok, output = run_script()
+        self.assertTrue(ok, output)
+        self.assertEqual(sequence_state(TENANT_SEQ), (str(hidden), "1"))
+        evidence("tenant-seq row-security", visible=visible[-1][0], hidden=hidden, owner_after=hidden)
+        pg(f"DELETE FROM {PROBE_TABLE} WHERE id IN (2, 3); ALTER TABLE {PROBE_TABLE} DISABLE ROW LEVEL SECURITY; "
+           f"DROP POLICY e2e_py_seq_low ON {PROBE_TABLE};")
+
+    def partial_privilege(self, password):
+        """两条序列都落后、令牌序列没有 UPDATE：在任何 setval 之前报错，租户序列也不前移（原脚本分两段，租户序列先被
+        推进）；补上权限后连续执行两次都成功，第二次不改。"""
+        used = used_tenant_id()
+        token_used = int(pg("SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token), "
+                            "(SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token));")[0][0])
+        self.assertGreater(token_used, 1)
+        pg(f"REVOKE UPDATE ON SEQUENCE {TOKEN_SEQ} FROM {DEPLOYER}; "
+           f"SELECT setval('{TENANT_SEQ}', 10); SELECT setval('{TOKEN_SEQ}', 1);")
+        ok, output = run_script(user=DEPLOYER, password=password)
+        self.assertFalse(ok, output)
+        self.assertIn(f"{TOKEN_SEQ} 需要前移到 {token_used}", output)
+        self.assertEqual((sequence_state(TENANT_SEQ), sequence_state(TOKEN_SEQ)), (("10", "1"), ("1", "1")))
+        pg(f"GRANT UPDATE ON SEQUENCE {TOKEN_SEQ} TO {DEPLOYER};")
+        for _ in range(2):
+            ok, output = run_script(user=DEPLOYER, password=password)
+            self.assertTrue(ok, output)
+            self.assertEqual((sequence_state(TENANT_SEQ), sequence_state(TOKEN_SEQ)),
+                             ((str(used), "1"), (str(token_used), "1")))
+        evidence("tenant-seq partial-privilege", tenant_used=used, token_used=token_used)
 
 
 if __name__ == "__main__":

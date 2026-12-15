@@ -1,6 +1,8 @@
 -- Python 服务部署到 PostgreSQL 时由部署方执行的序列初始化（python/AGENTS.md 第 13 节「PostgreSQL 主库的部署步骤」）。
 -- 根 SQL 保持 Java 原样，服务启动不读写序列、不执行本脚本。只前移序列、不改数据，可重复执行：序列的下一个值已大于
--- 各表已用的编号时什么都不改，已超前的序列不回退。正文同已验证的 rust/deploy、go/deploy 的同名脚本。
+-- 各表已用的编号时什么都不改，已超前的序列不回退。取号规则同已验证的 rust/deploy、go/deploy 的同名脚本；另按 5cf1aca
+-- 的 Rust、.NET 离线实跑补了两处：受行级安全限制时报错（原脚本只读到策略允许的行，最大编号偏小却成功），两条序列在
+-- 同一段里先查完再改（原脚本第一段先推进租户序列，第二段没有权限时退出，租户序列已改）。
 --
 -- 何时执行：
 --   1. 导入根 sql/postgresql/ruoyi-vue-pro.sql 之后、首次经接口创建租户之前。原样脚本的 system_tenant_seq 从 167 开始
@@ -18,25 +20,61 @@
 --
 -- 账号与 schema：新开 psql -X 会话，search_path 的第一个可用 schema 是导入的业务 schema（脚本扫描 current_schema()
 -- 里的表，表与序列都是不带 schema 的名称）。执行账号是部署（运维）角色，要能读 system_tenant、两张令牌表及全部带
--- tenant_id 的业务表（开了行级安全的表要用表所有者、BYPASSRLS 角色或超级用户；根 SQL 没有开），对两条序列有 SELECT
--- 与 UPDATE；服务运行用的业务账号不需要这些权限。候选表从 pg_catalog 列出（对所有账号可见），不用 information_schema：
--- 后者只列出账号有权限的表与列，没有 SELECT 的自定义业务表会从候选里消失、被静默跳过。读不到的表在取最大编号时报
--- permission denied、脚本退出，不会跳过；末尾的核对按同一候选重扫，序列仍落后时报错。
+-- tenant_id 的业务表的全部行，对两条序列有 SELECT，对要前移的序列有 UPDATE；服务运行用的业务账号不需要这些权限。
+-- 候选表从 pg_catalog 列出（对所有账号可见），不用 information_schema：后者只列出账号有权限的表与列，没有 SELECT 的
+-- 自定义业务表会从候选里消失、被静默跳过。
+--
+-- 读不全时报错退出，不改序列（ON_ERROR_STOP）：
+--   - 行级安全：候选表里有对当前账号生效的行级安全（row_security_active：开了 RLS 且当前账号不是表所有者、没有
+--     BYPASSRLS、不是超级用户，或表设了 FORCE ROW LEVEL SECURITY）时报错，列出这些表。此时 MAX 只算策略允许的行，
+--     被隐藏的高位编号（如 9001）漏算，序列推不到位，之后建租户会撞上已用编号。脚本不关闭、不绕过行级安全，换用表
+--     所有者、BYPASSRLS 角色或超级用户执行。会话里 row_security 设为 off 时，受策略限制的查询本身报错，同样退出。
+--   - 权限：读不到的表在取最大编号时报 permission denied；要前移的序列没有 UPDATE 时在任何 setval 之前报错。
+-- 两条序列在同一个 DO 块里处理：先查可见性、读完全部最大编号与两条序列的状态、核对 UPDATE 权限，都通过后才 setval，
+-- 任一检查失败时两条序列都不变。setval 不随事务回滚，放进同一事务并不能撤销已执行的那条，所以靠先查后改；检查通过后
+-- 第二条 setval 仍可能因语句被取消、锁等待超时等失败，这时第一条已经生效，重新执行本脚本即可（只前移、可重复执行）。
+-- 末尾的核对按同一候选重扫（同样先查行级安全），序列仍落后时报错。
 --
 -- 执行：psql -X -v ON_ERROR_STOP=1 -d <库名> -f python/deploy/postgresql-after-import.sql
 -- （e2e/python/run.sh --db postgresql 在导入后、启动服务前执行同一文件；e2e/python/test_tenant_sequence.py 与
--- python/tests/integration/test_tenant_sequence.py 核对原样导入与执行后的结果。）
+-- python/tests/integration/test_tenant_sequence.py 核对原样导入、执行后、行级安全、序列权限不足与重复执行的结果。）
 
--- 租户序列：推到 system_tenant 与当前 schema 表里整数 tenant_id 列已用的最大编号。候选为普通表与分区表的父表
--- （分区随父表一起读），列未删除、类型为 int8/int4/int2；pg_catalog 不按账号权限过滤。
+-- 推进：租户序列推到 system_tenant 与当前 schema 表里整数 tenant_id 列已用的最大编号（候选为普通表与分区表的父表，
+-- 分区随父表一起读，列未删除、类型为 int8/int4/int2；pg_catalog 不按账号权限过滤）。令牌序列推到两张令牌表的最大
+-- 编号：刷新令牌与访问令牌都从 system_oauth2_access_token_seq 取主键（Java 9be291b8 两个 DO 的 @KeySequence），从未
+-- 取号且两张表为空时保持原状（下一次仍取 1，不跳号）。
 DO $$
 DECLARE
   t text;
   m bigint;
-  used bigint;
-  s record;
+  hidden text;
+  tenant_used bigint;
+  token_used bigint;
+  tenant_state record;
+  token_state record;
+  tenant_behind boolean;
+  token_behind boolean;
 BEGIN
-  SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
+  -- 1. 行级安全：对当前账号生效时 MAX 读不全
+  SELECT string_agg(name, ', ' ORDER BY name) INTO hidden FROM (
+    SELECT CAST(c.relname AS text) AS name FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+     WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+       AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
+       AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
+       AND row_security_active(c.oid)
+    UNION
+    SELECT name FROM unnest(ARRAY['system_tenant', 'system_oauth2_access_token', 'system_oauth2_refresh_token']) AS name
+     WHERE row_security_active(name)
+  ) h;
+  IF hidden IS NOT NULL THEN
+    RAISE EXCEPTION '当前账号 % 在这些表上受行级安全限制，读到的最大编号可能偏小，序列未改：%（用表所有者、BYPASSRLS 角色或超级用户执行，不要关闭行级安全）',
+      current_user, hidden;
+  END IF;
+
+  -- 2. 已用编号与两条序列的状态（读不到的表或序列在这里报 permission denied）
+  SELECT COALESCE(MAX(id), 0) INTO tenant_used FROM system_tenant;
   FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
@@ -45,28 +83,30 @@ BEGIN
              AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
            ORDER BY 1 LOOP
     EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
-    used := GREATEST(used, m);
+    tenant_used := GREATEST(tenant_used, m);
   END LOOP;
-  SELECT last_value, is_called INTO s FROM system_tenant_seq;
+  token_used := GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token),
+                         (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token));
+  SELECT last_value, is_called INTO tenant_state FROM system_tenant_seq;
+  SELECT last_value, is_called INTO token_state FROM system_oauth2_access_token_seq;
   -- 下一次取号：is_called 为真时 last_value + 1，否则 last_value 本身；不大于已用的编号时才推进
-  IF s.last_value < used OR (s.last_value = used AND NOT s.is_called) THEN
-    PERFORM setval('system_tenant_seq', used);
-  END IF;
-END
-$$;
+  tenant_behind := tenant_state.last_value < tenant_used OR (tenant_state.last_value = tenant_used AND NOT tenant_state.is_called);
+  token_behind := token_state.last_value < token_used OR (token_state.last_value = token_used AND NOT token_state.is_called);
 
--- 令牌序列：刷新令牌与访问令牌都从 system_oauth2_access_token_seq 取主键（Java 9be291b8 两个 DO 的 @KeySequence）。
--- 从未取号且两张表为空时保持原状（下一次仍取 1，不跳号）。
-DO $$
-DECLARE
-  used bigint;
-  s record;
-BEGIN
-  used := GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token),
-                   (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token));
-  SELECT last_value, is_called INTO s FROM system_oauth2_access_token_seq;
-  IF s.last_value < used OR (s.last_value = used AND NOT s.is_called) THEN
-    PERFORM setval('system_oauth2_access_token_seq', used);
+  -- 3. 要前移的序列先核对 UPDATE 权限，在任何 setval 之前失败
+  IF tenant_behind AND NOT has_sequence_privilege('system_tenant_seq', 'UPDATE') THEN
+    RAISE EXCEPTION 'system_tenant_seq 需要前移到 %，当前账号 % 没有该序列的 UPDATE 权限，两条序列都未改', tenant_used, current_user;
+  END IF;
+  IF token_behind AND NOT has_sequence_privilege('system_oauth2_access_token_seq', 'UPDATE') THEN
+    RAISE EXCEPTION 'system_oauth2_access_token_seq 需要前移到 %，当前账号 % 没有该序列的 UPDATE 权限，两条序列都未改', token_used, current_user;
+  END IF;
+
+  -- 4. 前移
+  IF tenant_behind THEN
+    PERFORM setval('system_tenant_seq', tenant_used);
+  END IF;
+  IF token_behind THEN
+    PERFORM setval('system_oauth2_access_token_seq', token_used);
   END IF;
 END
 $$;
@@ -77,10 +117,28 @@ DO $$
 DECLARE
   t text;
   m bigint;
+  hidden text;
   used bigint;
   next_value bigint;
   s record;
 BEGIN
+  SELECT string_agg(name, ', ' ORDER BY name) INTO hidden FROM (
+    SELECT CAST(c.relname AS text) AS name FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+     WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+       AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
+       AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
+       AND row_security_active(c.oid)
+    UNION
+    SELECT name FROM unnest(ARRAY['system_tenant', 'system_oauth2_access_token', 'system_oauth2_refresh_token']) AS name
+     WHERE row_security_active(name)
+  ) h;
+  IF hidden IS NOT NULL THEN
+    RAISE EXCEPTION '当前账号 % 在这些表上受行级安全限制，无法核对已用编号：%（用表所有者、BYPASSRLS 角色或超级用户执行，不要关闭行级安全）',
+      current_user, hidden;
+  END IF;
+
   SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
   FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
