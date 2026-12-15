@@ -24,9 +24,9 @@ _FLOAT_MIN_EXPONENT = -126
 
 # Double.valueOf / Float.valueOf（FloatingDecimal.readJavaFormatString）的写法，文本已去掉首尾空白：
 # 可带正负号；NaN、Infinity；十进制（`1.`、`.5`、指数）或十六进制（`0x1.8p1`，p 指数必填），末尾可带 f/F/d/D
-_JAVA_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?", re.ASCII)
-_JAVA_HEX = re.compile(r"([+-]?)0[xX]([0-9a-fA-F]*)(?:\.([0-9a-fA-F]*))?[pP]([+-]?[0-9]+)[fFdD]?", re.ASCII)
-_JAVA_SPECIAL = re.compile(r"([+-]?)(NaN|Infinity)", re.ASCII)
+_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?", re.ASCII)
+_HEX = re.compile(r"([+-]?)0[xX]([0-9a-fA-F]*)(?:\.([0-9a-fA-F]*))?[pP]([+-]?[0-9]+)[fFdD]?", re.ASCII)
+_SPECIAL = re.compile(r"([+-]?)(NaN|Infinity)", re.ASCII)
 
 
 def round_float32(text: str) -> float:
@@ -66,17 +66,17 @@ def float32_text(value: float) -> str:
     return repr(value)
 
 
-def java_value_of(text: str, single: bool) -> float | None:
+def parse_float(text: str, single: bool) -> float | None:
     """`Double.valueOf` / `Float.valueOf`（文本已去掉空白）；不是 Java 能读的写法时为 None。"""
-    special = _JAVA_SPECIAL.fullmatch(text)
+    special = _SPECIAL.fullmatch(text)
     if special is not None:
         if special[2] == "NaN":
             return math.nan
         return -math.inf if special[1] == "-" else math.inf
-    if _JAVA_DECIMAL.fullmatch(text) is not None:
+    if _DECIMAL.fullmatch(text) is not None:
         number = text[:-1] if text[-1] in "fFdD" else text
         return round_float32(number) if single else float(number)
-    hexa = _JAVA_HEX.fullmatch(text)
+    hexa = _HEX.fullmatch(text)
     if hexa is None or not (hexa[2] or hexa[3]):
         return None
     return _hex_value(hexa[1] == "-", hexa[2], hexa[3] or "", int(hexa[4]), single)

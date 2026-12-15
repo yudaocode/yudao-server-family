@@ -1,4 +1,4 @@
-"""Java double、float 的取值规则（app.framework.javafloat）。期望值来自固定 Java 9be291b8 的实跑：请求体
+"""Java double、float 的取值规则（app.framework.number）。期望值来自固定 Java 9be291b8 的实跑：请求体
 （fixtures/decimal_notnull_java_probe.tsv，Jackson 2.21.4）、生成接口写库读回（python/AGENTS.md 第 13 节），以及 JDK 17
 `Float.parseFloat`、`Double.valueOf` 的已知结果。"""
 
@@ -9,7 +9,7 @@ import struct
 
 import pytest
 
-from app.framework.javafloat import float32_text, java_value_of, round_float32
+from app.framework.number import float32_text, parse_float, round_float32
 
 
 def _single(value: float) -> float:
@@ -72,11 +72,11 @@ def test_float32_text_is_shortest() -> None:
         ("0.1", True, _single(0.1)),
     ],
 )
-def test_java_value_of(text: str, single: bool, expected: float) -> None:
-    assert java_value_of(text, single) == expected
+def test_parse_float(text: str, single: bool, expected: float) -> None:
+    assert parse_float(text, single) == expected
 
 
-def test_java_value_of_rejects() -> None:
-    assert math.isnan(java_value_of("NaN", single=False) or 0.0)
+def test_parse_float_rejects() -> None:
+    assert math.isnan(parse_float("NaN", single=False) or 0.0)
     for text in ("abc", "", "1,5", "0x1.8", "0x.p1", "1e", "INF", "nan", "1.5dd", "1_0"):
-        assert java_value_of(text, single=False) is None, text
+        assert parse_float(text, single=False) is None, text

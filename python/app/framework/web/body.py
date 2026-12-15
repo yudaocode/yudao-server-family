@@ -38,7 +38,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.framework.exception import BAD_REQUEST, ServiceException, type_mismatch
-from app.framework.javafloat import round_float32
+from app.framework.number import round_float32
 from app.framework.text import is_blank, trim_control
 
 MAX_BODY_BYTES = 32 * 1024 * 1024

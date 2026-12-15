@@ -21,7 +21,7 @@ from typing import Any
 from starlette.requests import Request
 
 from app.framework.exception import ServiceException, invalid_param, missing_param, type_mismatch
-from app.framework.javafloat import java_value_of
+from app.framework.number import parse_float
 from app.framework.page import PageParam
 from app.framework.text import has_text, remove_whitespace, trim_control, utf16_length
 from app.framework.web.body import big_decimal_range_error
@@ -562,13 +562,13 @@ class QueryBinder:
     def double(self, name: str, java_type: str = "java.lang.Double") -> float | None:
         """`Double`、`Float` 字段（Spring NumberUtils#parseNumber：去掉全部空白后 `Double.valueOf`、`Float.valueOf`）：
         十进制与十六进制写法、`f`/`d` 后缀、`NaN`、`Infinity` 都能读，超出范围为 Infinity 或 0.0，Float 舍入到
-        单精度（`app.framework.javafloat`）；失败文案按 NumberFormatException。"""
+        单精度（`app.framework.number`）；失败文案按 NumberFormatException。"""
         single = java_type == "java.lang.Float"
 
         def convert(values: list[str]) -> float | None:
             if values[0] == "":
                 return None
-            parsed = java_value_of(remove_whitespace(values[0]), single)
+            parsed = parse_float(remove_whitespace(values[0]), single)
             if parsed is not None:
                 return parsed
             text = remove_whitespace(_csv(values))

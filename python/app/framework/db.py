@@ -43,7 +43,7 @@ from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.operators import OperatorClass
 from sqlalchemy.types import DateTime, TypeEngine
 
-from app.framework.javafloat import float32_text, round_float32
+from app.framework.number import float32_text, round_float32
 from app.framework.text import has_text
 
 logger = logging.getLogger(__name__)
