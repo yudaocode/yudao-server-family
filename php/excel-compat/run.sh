@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Excel 选型取证（不进主工程依赖与默认检查）：在临时镜像 yudao-family-php:8.4-ftp-zip-probe（probe.Dockerfile，主镜像加
 # zip 扩展）里安装本目录 composer.lock 固定的 PhpSpreadsheet、OpenSpout，读取固定的 Java 用户导入样例，与样例目录里的
-# 预期 JSON（javaImportRows）比较；先核对样例的 SHA-256 与 README 一致。结果写到 out/（已忽略）。
+# 预期 JSON（javaImportRows）比较；先核对样例的 SHA-256 与 README 一致。另用两库写出登录日志导出的同一行，与 Java
+# 写出的 login-log.xlsx 的 POI 逐格结果、响应头比较（write.php、cells.py）。结果写到 out/（已忽略）。
 # 用法：bash php/excel-compat/run.sh；EXCEL_SAMPLES 可改样例目录。有差异时退出码 1。
 set -euo pipefail
 
@@ -18,6 +19,10 @@ expect_sha() {
 }
 expect_sha user-template.xlsx ceab6b291ae77d96a0baad1545f0332ba939d0606b69f69cb088936edf29f568
 expect_sha user-optional-empty.xlsx 8bce35436e21a03b8e8ae71bbeb6b43f2b86cacaf1f531dc5e75b16ab602ef79
+# 登录日志导出（README「登录日志导出」）：固定 Java 9be291b8 写出的工作簿、POI 逐格结果与响应头
+expect_sha login-log.xlsx bc1e0d5280828b21d4bcd92549835aa96da48ae9e0334ee5d7799f582a01b50d
+expect_sha login-log.cells.json 0159817646a3e2b3c634e1fdc7827e131fc769e97d8adb1474808bd53b7f7af2
+expect_sha login-log.headers.json f0535c2f5a12de1337b2936c22588b883732729f9b1214c9ecd9446d77fbee76
 fixture_sha() {
   local actual
   actual="$(shasum -a 256 "$HERE/fixtures/$1" | cut -d' ' -f1)"
@@ -124,5 +129,60 @@ sys.exit(0 if same else 1)
 PY
     then :; else status=1; fi
   done
+done
+
+# 登录日志导出的写出层：write.php 用各库写出与 Java 样例同一行，cells.py（标准库读 XML，不经被比较的库）转成 POI
+# 逐格结果的结构后逐字段比较；先确认 cells.py 对 Java 写出的 login-log.xlsx 得到与 login-log.cells.json 完全相同的结果
+python3 -I "$HERE/cells.py" dump "$EXCEL_SAMPLES/login-log.xlsx" >"$HERE/out/java-login-log.cells.json"
+if python3 -I - "$HERE/out/java-login-log.cells.json" "$EXCEL_SAMPLES/login-log.cells.json" <<'PY'
+import json
+import sys
+
+same = json.load(open(sys.argv[1], encoding="utf-8")) == json.load(open(sys.argv[2], encoding="utf-8"))
+print(f"cells.py 读 Java login-log.xlsx 与 POI 逐格结果: {'一致' if same else '不一致'}")
+sys.exit(0 if same else 1)
+PY
+then :; else status=1; fi
+# OpenSpout 拼接浮点按 ini precision：正式比较用 precision=-1；缺省 14 位另跑一次，只允许登录时间的值不同
+for variant in phpspreadsheet openspout openspout-precision14; do
+  library="${variant%%-*}"
+  php_args=(php)
+  [[ "$variant" == openspout ]] && php_args=(php -d precision=-1)
+  name="$variant-login-log"
+  if ! run "${php_args[@]}" write.php "$library" "/work/out/$name.xlsx" "/work/out/$name.headers.json" 2>"$HERE/out/$name.err"; then
+    echo "$variant login-log: 写出失败（$(tail -n 1 "$HERE/out/$name.err")）" >&2
+    status=1
+    continue
+  fi
+  python3 -I "$HERE/cells.py" dump "$HERE/out/$name.xlsx" >"$HERE/out/$name.cells.json"
+  compare_output="$(python3 -I "$HERE/cells.py" compare "$HERE/out/$name.cells.json" "$EXCEL_SAMPLES/login-log.cells.json" login-log.xlsx)" && same=1 || same=0
+  [[ -n "$compare_output" ]] && echo "$compare_output"
+  differences="$(grep -c '差异：' <<<"$compare_output" || true)"
+  if [[ "$variant" == openspout-precision14 ]]; then
+    if [[ "$differences" == 1 ]] && grep -q 'rows\[1\]\.cells\[6\]\.value' <<<"$compare_output"; then
+      echo "$variant login-log.xlsx: 只有登录时间的序列数不同（14 位）"
+    else
+      echo "$variant login-log.xlsx: 差异超出登录时间的序列数" >&2
+      status=1
+    fi
+    continue
+  fi
+  if python3 -I - "$HERE/out/$name.headers.json" "$EXCEL_SAMPLES/login-log.headers.json" <<'PY'
+import json
+import sys
+
+# 键序与值都比较
+got = list(json.load(open(sys.argv[1], encoding="utf-8")).items())
+want = list(json.load(open(sys.argv[2], encoding="utf-8")).items())
+print(f"  响应头: {'一致' if got == want else f'不一致 PHP {got} Java {want}'}")
+sys.exit(0 if got == want else 1)
+PY
+  then :; else status=1; fi
+  if [[ "$same" == 1 ]]; then
+    echo "$variant login-log.xlsx: 逐格一致"
+  else
+    echo "$variant login-log.xlsx: 逐格不一致" >&2
+    status=1
+  fi
 done
 exit "$status"
