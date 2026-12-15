@@ -19,3 +19,17 @@ pub fn mark_deleted<E: EntityTrait>(update: UpdateMany<E>) -> UpdateMany<E> {
         .col_expr(Alias::new(DELETED_COLUMN), Expr::value(DELETED))
         .filter(not_deleted(E::default()))
 }
+
+/// 布尔型逻辑删除列的未删除条件 `<table>.deleted = false`（代码生成的表：MySQL `bit(1)`、`tinyint(1)` 与
+/// PostgreSQL `boolean`）。PostgreSQL 的 `boolean` 不能与整数比较，`deleted = 0` 报 `boolean = integer`；
+/// MySQL 把布尔值当 0、1，两种库都按布尔绑定。
+pub fn not_deleted_bool<E: EntityTrait>(entity: E) -> Expr {
+    Expr::col((entity, Alias::new(DELETED_COLUMN))).eq(false)
+}
+
+/// 布尔型逻辑删除列的逻辑删除：`UPDATE ... SET deleted = true WHERE <条件> AND deleted = false`。
+pub fn mark_deleted_bool<E: EntityTrait>(update: UpdateMany<E>) -> UpdateMany<E> {
+    update
+        .col_expr(Alias::new(DELETED_COLUMN), Expr::value(true))
+        .filter(not_deleted_bool(E::default()))
+}

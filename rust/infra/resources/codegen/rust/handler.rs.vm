@@ -1,13 +1,24 @@
 //! ${rust.comment}的管理端接口，对应 Java `${rust.name}Controller`。
 //!
 //! 登录与租户由 [`Access`] 在路由前校验；参数先绑定、校验（400），再判权限码（403，[`Authorize`]）。
-//! 删除接口的参数取查询串与表单请求体（[`ServletParams`]）。
+//! 删除接口的参数取查询串与表单请求体（[`ServletParams`]）。导出 Excel 沿用分页的条件与排序查全部
+//! （`PAGE_SIZE_NONE`），访问日志的操作类型记为导出。
 
 use axum::Router;
 use axum::extract::{FromRef, State};
 use axum::routing::{delete, get, post, put};
 use sea_orm::DatabaseConnection;
+use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+#if ($rust.exportDict)
+use yudao_framework::dict::Dicts;
+#end
+use yudao_framework::excel::{ExcelFile, ExcelSheet};
+use yudao_framework::excel_row;
+#if ($rust.exportDict)
+use yudao_framework::{Error, Result};
+#else
 use yudao_framework::Result;
+#end
 #if ($rust.caller)
 use yudao_framework::security::{Access, Authorize, Caller};
 #else
@@ -24,6 +35,9 @@ pub(crate) fn admin_router<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
     DatabaseConnection: FromRef<S>,
+#if ($rust.exportDict)
+    Option<Dicts>: FromRef<S>,
+#end
 {
     Access::AUTHENTICATED.apply(
         Router::new()
@@ -34,7 +48,11 @@ where
             .route("${rust.routeBase}/delete-list", delete(delete_${rust.snake}_list))
 #end
             .route("${rust.routeBase}/get", get(get_${rust.snake}))
-            .route("${rust.routeBase}/page", get(get_${rust.snake}_page)),
+            .route("${rust.routeBase}/page", get(get_${rust.snake}_page))
+            .route(
+                "${rust.routeBase}/export-excel",
+                with_operate_type(get(export_${rust.snake}_excel), OPERATE_TYPE_EXPORT),
+            ),
     )
 }
 
@@ -122,13 +140,58 @@ async fn get_${rust.snake}_page(
     auth: Authorize,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<${rust.name}RespVo>>> {
-    let query = ${rust.name}PageReqVo {
+    let query = ${rust.snake}_page_query(&params)?;
+    auth.has_permission("${rust.permissionPrefix}:query").await?;
+    let result = service::get_${rust.snake}_page(&db#if ($rust.tenant), &caller.tenant#end, query).await?;
+    Ok(CommonResult::success(Some(result.map(Into::into))))
+}
+
+#[utoipa::path(get, path = "/admin-api${rust.routeBase}/export-excel", tag = ${rust.tag}, summary = ${rust.summaryExport})]
+async fn export_${rust.snake}_excel(
+    State(db): State<DatabaseConnection>,
+#if ($rust.exportDict)
+    State(dicts): State<Option<Dicts>>,
+#end
+#if ($rust.tenant)
+    caller: Caller,
+#end
+    auth: Authorize,
+    params: RequestParams,
+) -> Result<ExcelFile> {
+    let mut query = ${rust.snake}_page_query(&params)?;
+    auth.has_permission("${rust.permissionPrefix}:export").await?;
+    query.page = query.page.without_paging();
+    let list = service::get_${rust.snake}_page(&db#if ($rust.tenant), &caller.tenant#end, query).await?.list;
+#if ($rust.exportDict)
+    let dict = dicts
+        .ok_or_else(|| Error::internal("没有注入字典来源"))?
+        .load(&[${rust.dictTypes}])
+        .await?;
+#end
+    let mut sheet = ExcelSheet::new(
+        "数据",
+        &[
+#foreach ($column in $rust.responseColumns)
+            ${column.excelHeader},
+#end
+        ],
+    );
+    for ${rust.responseArg} in list {
+        sheet.push(excel_row![
+#foreach ($column in $rust.responseColumns)
+            ${column.excelValue},
+#end
+        ]);
+    }
+    ExcelFile::write(${rust.exportFile}, sheet).await
+}
+
+/// 分页与导出共用的查询条件（`@Valid` 的分页参数先校验）。
+fn ${rust.snake}_page_query(params: &RequestParams) -> Result<${rust.name}PageReqVo> {
+    Ok(${rust.name}PageReqVo {
         page: params.page_param()?,
 #foreach ($column in $rust.queryColumns)
         ${column.field}: ${column.queryParse},
 #end
-    };
-    auth.has_permission("${rust.permissionPrefix}:query").await?;
-    let result = service::get_${rust.snake}_page(&db#if ($rust.tenant), &caller.tenant#end, query).await?;
-    Ok(CommonResult::success(Some(result.map(Into::into))))
+    })
 }

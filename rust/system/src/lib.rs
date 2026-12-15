@@ -153,6 +153,13 @@ impl axum::extract::FromRef<Ctx> for DatabaseConnection {
     }
 }
 
+/// 代码生成的 Rust 业务模块导出 Excel 的字典列经 `State<Option<Dicts>>` 取字典来源（本模块的字典表）。
+impl axum::extract::FromRef<Ctx> for Option<Dicts> {
+    fn from_ref(ctx: &Ctx) -> Self {
+        Some(dicts(ctx))
+    }
+}
+
 impl Ctx {
     /// 数据库连接，供 server 组装其它模块共用。
     pub fn db(&self) -> &DatabaseConnection {

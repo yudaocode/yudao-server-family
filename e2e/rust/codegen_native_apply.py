@@ -12,8 +12,8 @@
 
 菜单 SQL 是 Java 原版模板（sql/sql.vm，两种后端设置下相同）的输出。它的 PostgreSQL 分支插入 system_menu 时不写 id、
 按 lastval() 取父菜单编号，依赖 id 列有序列默认值；根 PostgreSQL 脚本的 system_menu.id 没有默认值（应用按
-system_menu_seq 显式取号），原样执行报 NOT NULL。这里在执行前临时设默认值 nextval('system_menu_seq')、执行后移除，
-与部署方在 PostgreSQL 上执行 Java 生成的菜单 SQL 时需要的处理相同。
+system_menu_seq 显式取号），原样执行报 NOT NULL。第 4 步文档写了 PostgreSQL 要在同一会话里先设默认值、执行、再移除
+默认值，这里从文档取出这两条语句照做（run.sh 用一个 psql 会话执行初始化 SQL）。
 """
 
 import os
@@ -57,8 +57,10 @@ def main():
     lib, entity, errors = read(lib_path), read(entity_path), read(error_path)
     init = [read(os.path.join(E2E_DIR, "codegen_native", f"{db_kind}.sql"))]
     zips = sorted(name for name in os.listdir(output) if name.endswith(".zip"))
-    if len(zips) != 2:
-        raise SystemExit(f"{output} 里应有两个 zip：{zips}")
+    expected = ["infra_demo_flag.zip", "infra_demo_order.zip", "infra_demo_plain.zip"]
+    if zips != expected:
+        raise SystemExit(f"{output} 里应有 {expected}：{zips}")
+    menu_steps = set()
     for name in zips:
         with zipfile.ZipFile(os.path.join(output, name)) as archive:
             members = archive.namelist()
@@ -74,6 +76,11 @@ def main():
             if not table or f"`mod {business};`" not in doc or f"`pub(crate) mod {business};`" not in doc \
                     or "`cargo fmt`" not in doc:
                 raise SystemExit(f"{mod_rs} 的接入说明不完整：\n{doc}")
+            before = re.search(r"`(ALTER TABLE system_menu ALTER COLUMN id SET DEFAULT [^`]+;)`", doc)
+            after = re.search(r"`(ALTER TABLE system_menu ALTER COLUMN id DROP DEFAULT;)`", doc)
+            if not before or not after:
+                raise SystemExit(f"{mod_rs} 没写 PostgreSQL 执行菜单 SQL 的步骤：\n{doc}")
+            menu_steps.add((before.group(1), after.group(1)))
             manual = archive.read(MANUAL).decode("utf-8")
             init.append(archive.read("sql/sql.sql").decode("utf-8"))
         lib = add_mod_line(lib, f"mod {business};", "mod")
@@ -94,8 +101,9 @@ def main():
     write(error_path, errors)
     os.makedirs(os.path.join(output, "init"), exist_ok=True)
     if db_kind == "postgresql":
-        init.insert(1, "ALTER TABLE system_menu ALTER COLUMN id SET DEFAULT nextval('system_menu_seq');")
-        init.append("ALTER TABLE system_menu ALTER COLUMN id DROP DEFAULT;")
+        [(before, after)] = menu_steps
+        init.insert(1, before)
+        init.append(after)
     write(os.path.join(output, "init", f"{db_kind}.sql"), "\n".join(init))
 
 

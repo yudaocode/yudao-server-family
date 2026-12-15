@@ -69,6 +69,13 @@ impl axum::extract::FromRef<InfraCtx> for DatabaseConnection {
     }
 }
 
+/// 代码生成的 Rust 业务模块导出 Excel 的字典列经 `State<Option<Dicts>>` 取字典来源（没有注入时为 `None`）。
+impl axum::extract::FromRef<InfraCtx> for Option<Dicts> {
+    fn from_ref(ctx: &InfraCtx) -> Self {
+        ctx.dicts.clone()
+    }
+}
+
 impl InfraCtx {
     /// `handlers` 是其它模块提供的定时任务处理器；本模块的日志清理任务自动加入。
     pub fn new(

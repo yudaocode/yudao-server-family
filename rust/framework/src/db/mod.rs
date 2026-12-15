@@ -13,7 +13,7 @@ pub use schema::{
     AFTER_IMPORT_SCRIPT, SchemaCheckError, SequenceTables, TableColumns, check_columns,
     check_sequences,
 };
-pub use soft_delete::{mark_deleted, not_deleted};
+pub use soft_delete::{mark_deleted, mark_deleted_bool, not_deleted, not_deleted_bool};
 
 use chrono::NaiveDateTime;
 use sea_orm::{

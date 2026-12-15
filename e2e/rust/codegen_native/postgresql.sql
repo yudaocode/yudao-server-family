@@ -47,3 +47,42 @@ COMMENT ON COLUMN infra_demo_plain.name IS '名称';
 COMMENT ON COLUMN infra_demo_plain.visit_date IS '到访日期';
 COMMENT ON TABLE infra_demo_plain IS '演示到访表';
 CREATE SEQUENCE infra_demo_plain_seq START 1;
+
+-- 布尔型逻辑删除列 deleted boolean（元数据为 BIT），tenant_id、updater、update_time 的 javaField 在生成配置里改名，
+-- 物理列 updater、update_time 在 creator 之前
+CREATE TABLE infra_demo_flag (
+  id int8 NOT NULL,
+  name varchar(64) NOT NULL,
+  updater varchar(64) NULL DEFAULT '',
+  update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  creator varchar(64) NULL DEFAULT '',
+  create_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted bool NOT NULL DEFAULT false,
+  tenant_id int8 NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+);
+COMMENT ON COLUMN infra_demo_flag.id IS '编号';
+COMMENT ON COLUMN infra_demo_flag.name IS '名称';
+COMMENT ON COLUMN infra_demo_flag.creator IS '创建者';
+COMMENT ON COLUMN infra_demo_flag.create_time IS '创建时间';
+COMMENT ON COLUMN infra_demo_flag.updater IS '更新者';
+COMMENT ON COLUMN infra_demo_flag.update_time IS '更新时间';
+COMMENT ON COLUMN infra_demo_flag.deleted IS '是否删除';
+COMMENT ON COLUMN infra_demo_flag.tenant_id IS '租户编号';
+COMMENT ON TABLE infra_demo_flag IS '演示标记表';
+CREATE SEQUENCE infra_demo_flag_seq START 1;
+
+-- 只在 PostgreSQL：自定义枚举与 timestamptz 在导入的元数据里归为 VARCHAR、TIMESTAMP，Rust 生成按实际类型确认后
+-- 输出 Java 后端（第一段只核对预览，不接入）
+CREATE TYPE infra_demo_mood AS ENUM ('happy', 'sad');
+CREATE TABLE infra_demo_typed (
+  id int8 NOT NULL,
+  mood infra_demo_mood NULL,
+  happened_at timestamptz NULL,
+  PRIMARY KEY (id)
+);
+COMMENT ON COLUMN infra_demo_typed.id IS '编号';
+COMMENT ON COLUMN infra_demo_typed.mood IS '心情';
+COMMENT ON COLUMN infra_demo_typed.happened_at IS '发生时间';
+COMMENT ON TABLE infra_demo_typed IS '演示类型表';
+CREATE SEQUENCE infra_demo_typed_seq START 1;

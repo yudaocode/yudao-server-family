@@ -4,7 +4,7 @@ use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Select};
 use yudao_framework::Result;
 #if ($rust.softDelete)
-use yudao_framework::db::{mark_deleted, not_deleted};
+use yudao_framework::db::{${rust.markDeleted}, ${rust.notDeleted}};
 #end
 #if ($rust.tenant)
 use yudao_framework::tenant::TenantCtx;
@@ -17,10 +17,10 @@ use crate::entity::${rust.business}::{ActiveModel, Column, Entity, Model};
 fn scoped(#if ($rust.tenant)tenant: &TenantCtx#end) -> Select<Entity> {
     Entity::find()
 #if ($rust.tenant)
-        .filter(tenant.condition(Column::TenantId))
+        .filter(tenant.condition(Column::${rust.tenantColumn}))
 #end
 #if ($rust.softDelete)
-        .filter(not_deleted(Entity))
+        .filter(${rust.notDeleted}(Entity))
 #end
 }
 
@@ -65,11 +65,11 @@ pub(super) async fn update_by_id<C: ConnectionTrait>(
 #end
     let mut update = Entity::update_many();
 #if ($rust.updater)
-    update = update.col_expr(Column::Updater, Expr::value(${rust.updater}));
+    update = update.col_expr(Column::${rust.updaterColumn}, Expr::value(${rust.updater}));
 #end
 #if ($rust.updateTime)
     update = update.col_expr(
-        Column::UpdateTime,
+        Column::${rust.updateTimeColumn},
         Expr::value(yudao_framework::util::time::now()),
     );
 #end
@@ -79,10 +79,10 @@ pub(super) async fn update_by_id<C: ConnectionTrait>(
     update
         .filter(Column::${rust.pk.variant}.eq(id))
 #if ($rust.tenant)
-        .filter(tenant.condition(Column::TenantId))
+        .filter(tenant.condition(Column::${rust.tenantColumn}))
 #end
 #if ($rust.softDelete)
-        .filter(not_deleted(Entity))
+        .filter(${rust.notDeleted}(Entity))
 #end
         .exec(db)
         .await?;
@@ -100,13 +100,13 @@ pub(super) async fn delete_by_ids<C: ConnectionTrait>(
         return Ok(());
     }
 #if ($rust.softDelete)
-    mark_deleted(Entity::update_many())
+    ${rust.markDeleted}(Entity::update_many())
 #else
     Entity::delete_many()
 #end
         .filter(Column::${rust.pk.variant}.is_in(ids.iter().copied()))
 #if ($rust.tenant)
-        .filter(tenant.condition(Column::TenantId))
+        .filter(tenant.condition(Column::${rust.tenantColumn}))
 #end
         .exec(db)
         .await?;

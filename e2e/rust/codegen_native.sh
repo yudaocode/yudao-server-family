@@ -8,9 +8,10 @@ usage() {
 
 按库（默认 MySQL、PostgreSQL 各一遍）验收代码生成输出的 Rust 原生后端：
   1. run.sh（当前构建的服务）：探测表（e2e/rust/codegen_native/<库>.sql）在服务启动前建好，
-     codegen_native_generate.py 经 HTTP 导入、修改生成配置、预览，并把下载的 zip 写到本轮目录；
+     codegen_native_generate.py 经 HTTP 导入、修改生成配置、预览，并把下载的 zip 写到本轮目录
+     （PostgreSQL 另核对自定义枚举与 timestamptz 的表输出 Java 后端，不下载）；
   2. 把 rust/ 复制到本轮目录（不含 target），codegen_native_apply.py 按生成的 mod.rs 里的接入步骤
-     接入两张表的代码，cargo fmt 后检查整个工作区，cargo build -p yudao-server，并对 yudao-module-infra
+     接入三张表（订单、到访、布尔逻辑删除且改了租户与审计字段名的标记表）的代码，cargo fmt 后检查整个工作区，cargo build -p yudao-server，并对 yudao-module-infra
      跑 clippy -D warnings；
   3. run.sh --server-bin <副本编译的服务>：新的专用库在启动前执行探测表与生成的菜单 SQL，
      codegen_native_crud.py 经 HTTP 读写生成的接口并用 SQL 核对库内状态。
@@ -22,7 +23,9 @@ usage() {
   --db KIND             只跑一种库：mysql 或 postgresql（默认两种都跑）
   --server-bin PATH     第一段用的服务，默认 rust/target/debug/yudao-server
   --target-dir DIR      副本的 CARGO_TARGET_DIR，默认 <本轮目录>/target
-  --work-dir DIR        本轮目录，默认 e2e/rust/target/codegen-native/<时间>-<随机>
+  --work-dir DIR        父目录（不存在时创建），默认 e2e/rust/target/codegen-native；本轮目录是其中
+                        用 mktemp 新建的 run.XXXXXXXX，复制、同步与清理只作用于本轮目录，父目录里的
+                        其它文件不动
   --keep-work           成功时也保留本轮目录（失败时总是保留）
   -h, --help            显示本说明
 其余参数（如 --docker-context）原样传给两段 run.sh。
@@ -34,7 +37,7 @@ REPO_ROOT="$(cd -- "$E2E_DIR/../.." && pwd)"
 DBS=(mysql postgresql)
 SERVER_BIN="$REPO_ROOT/rust/target/debug/yudao-server"
 TARGET_DIR=""
-WORK_DIR=""
+WORK_PARENT=""
 KEEP_WORK=0
 RUN_ARGS=()
 
@@ -45,7 +48,7 @@ while [[ $# -gt 0 ]]; do
       DBS=("$2"); shift 2 ;;
     --server-bin) SERVER_BIN="${2:?--server-bin 需要参数}"; shift 2 ;;
     --target-dir) TARGET_DIR="${2:?--target-dir 需要参数}"; shift 2 ;;
-    --work-dir) WORK_DIR="${2:?--work-dir 需要参数}"; shift 2 ;;
+    --work-dir) WORK_PARENT="${2:?--work-dir 需要参数}"; shift 2 ;;
     --keep-work) KEEP_WORK=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) RUN_ARGS+=("$1"); shift ;;
@@ -56,9 +59,9 @@ log() { printf '[codegen-native] %s\n' "$*" >&2; }
 
 [[ -x "$SERVER_BIN" ]] || { log "找不到服务可执行文件 $SERVER_BIN"; exit 1; }
 command -v cargo >/dev/null || { log "找不到 cargo"; exit 1; }
-WORK_DIR="${WORK_DIR:-$E2E_DIR/target/codegen-native/$(date +%Y%m%d%H%M%S)-$(python3 -I -c 'import secrets; print(secrets.token_hex(4))')}"
-mkdir -p "$WORK_DIR"
-WORK_DIR="$(cd -- "$WORK_DIR" && pwd)"
+WORK_PARENT="${WORK_PARENT:-$E2E_DIR/target/codegen-native}"
+mkdir -p "$WORK_PARENT"
+WORK_DIR="$(mktemp -d "$(cd -- "$WORK_PARENT" && pwd)/run.XXXXXXXX")"
 TARGET_DIR="${TARGET_DIR:-$WORK_DIR/target}"
 SCRATCH="$WORK_DIR/workspace"
 # 副本与 --server-bin 可能共用 target 目录，先复制一份，第一段始终用未接入生成代码的服务
@@ -89,9 +92,12 @@ for db in "${DBS[@]}"; do
   rsync -a --delete --exclude target "$REPO_ROOT/rust/" "$SCRATCH/rust/"
   python3 -I "$E2E_DIR/codegen_native_apply.py" "$out" "$SCRATCH/rust" "$db"
   mkdir -p "$out/generated"
-  cp -R "$SCRATCH/rust/infra/src/demoorder" "$SCRATCH/rust/infra/src/demoplain" "$out/generated/"
-  cp "$SCRATCH/rust/infra/src/entity/demoorder.rs" "$out/generated/entity_demoorder.rs"
-  cp "$SCRATCH/rust/infra/src/entity/demoplain.rs" "$out/generated/entity_demoplain.rs"
+  for module in "$SCRATCH"/rust/infra/src/demo*/; do
+    module="${module%/}"
+    name="$(basename -- "$module")"
+    cp -R "$module" "$out/generated/$name"
+    cp "$SCRATCH/rust/infra/src/entity/$name.rs" "$out/generated/entity_$name.rs"
+  done
   (
     cd -- "$SCRATCH/rust"
     export CARGO_TARGET_DIR="$TARGET_DIR"

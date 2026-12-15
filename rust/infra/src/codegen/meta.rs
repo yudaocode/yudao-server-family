@@ -395,6 +395,36 @@ async fn postgres_fields<C: ConnectionTrait>(db: &C, table: &str) -> Result<Vec<
     Ok(fields)
 }
 
+/// PostgreSQL 表（当前 schema、精确表名）各列的实际类型：（小写列名，`typname`，`typtype`）。导入时的 JDBC 类型
+/// 把枚举归为 `VARCHAR`、`timestamptz` 归为 `TIMESTAMP`，Rust 原生生成按实际类型确认能否读写（`codegen::rust`）。
+pub(crate) async fn postgres_column_types<C: ConnectionTrait>(
+    db: &C,
+    table: &str,
+) -> Result<Vec<(String, String, String)>> {
+    let rows = db
+        .query_all_raw(postgres(
+            "SELECT lower(a.attname::text) AS name, t.typname::text AS type_name, t.typtype::text AS typtype \
+             FROM pg_catalog.pg_class c \
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid \
+             JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
+             WHERE n.nspname = current_schema() AND c.relname = $1 AND c.relkind IN ('r', 'p') \
+             AND a.attnum > 0 AND NOT a.attisdropped \
+             ORDER BY a.attnum",
+            vec![table.into()],
+        ))
+        .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok((
+                row.try_get("", "name")?,
+                row.try_get("", "type_name")?,
+                row.try_get("", "typtype")?,
+            ))
+        })
+        .collect()
+}
+
 /// yudao `JdbcUtils.getDbType`（MyBatis Plus 3.5.18 的识别顺序；HighGo、openGauss、GaussDB 归为 PostgreSQL）。
 /// 本服务的主库连接串没有 `jdbc:` 前缀，按 `jdbc:{scheme}:` 识别。
 pub(crate) fn db_type_of_url(url: &str) -> &'static str {

@@ -7,17 +7,59 @@
 - 逻辑删除：删除后 deleted = 1、查不到；没有 deleted 列的表物理删除。
 - 业务主键 order_no：响应字段 orderNo；MySQL 照写请求的主键，PostgreSQL 取 infra_demo_order_seq。
 - 原生 DATE：响应为 Java LocalDate 的 [2000,1,2]；请求收字符串、数组与纪元日；分页 BETWEEN 与等值查询。
+- 标记表（infra_demo_flag）：deleted 为布尔列（MySQL tinyint(1)、PostgreSQL boolean），tenant_id、updater、update_time
+  的 javaField 改了名、物理列 updater 在 creator 之前：新增写租户与两个审计人，修改写 updater、update_time，
+  查询与逻辑删除可用，别的租户的行不受影响。
+- 导出 Excel：分页参数先校验再判 export 权限码（只授查询按钮的 403、只授导出按钮的可导出），条件同分页、不分页，
+  只含本租户未删除的行，表头与单元格类型按 RespVO 的字段类型，访问日志操作类型为导出。
 """
 
+import io
 import secrets
+import time
 import unittest
-from urllib.parse import quote
+import zipfile
+from urllib.parse import quote, quote_plus
+from xml.etree import ElementTree
 
 from e2e_support import bcrypt_hash, create_tenant, is_postgres, request, root_admin, run_sql, sql_string
 from test_auth_login import login
+from test_excel import _column
+
+_NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+
+
+def read_export(content):
+    """解析导出的 xlsx：(sheet 名列表, 第一个 sheet 的行)。单元格为 {列下标: (类型, 值, 数字格式)}，类型 s 文本、
+    n 数值、b 布尔；没写的单元格（null）不出现。"""
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        names = [s.get("name") for s in ElementTree.fromstring(archive.read("xl/workbook.xml")).iter(f"{{{_NS['m']}}}sheet")]
+        shared = []
+        if "xl/sharedStrings.xml" in archive.namelist():
+            for item in ElementTree.fromstring(archive.read("xl/sharedStrings.xml")).findall("m:si", _NS):
+                shared.append("".join(t.text or "" for t in item.iter(f"{{{_NS['m']}}}t")))
+        styles = ElementTree.fromstring(archive.read("xl/styles.xml"))
+        codes = {f.get("numFmtId"): f.get("formatCode") for f in styles.iter(f"{{{_NS['m']}}}numFmt")}
+        xfs = [xf.get("numFmtId") for xf in styles.find("m:cellXfs", _NS).findall("m:xf", _NS)]
+        rows = []
+        for row in ElementTree.fromstring(archive.read("xl/worksheets/sheet1.xml")).findall("m:sheetData/m:row", _NS):
+            cells = {}
+            for cell in row.findall("m:c", _NS):
+                kind, value = cell.get("t", "n"), cell.find("m:v", _NS)
+                text = "".join(t.text or "" for t in cell.iter(f"{{{_NS['m']}}}t"))
+                fmt = codes.get(xfs[int(cell.get("s", "0"))], "General")
+                if kind == "s":
+                    cells[_column(cell.get("r"))] = ("s", shared[int(value.text)], fmt)
+                elif kind in ("inlineStr", "str"):
+                    cells[_column(cell.get("r"))] = ("s", text, fmt)
+                elif value is not None:
+                    cells[_column(cell.get("r"))] = (kind, value.text, fmt)
+            rows.append(cells)
+        return names, rows
 
 _ORDER = "/admin-api/infra/demo-order"
 _PLAIN = "/admin-api/infra/demo-plain"
+_FLAG = "/admin-api/infra/demo-flag"
 _NOT_EXISTS = 1_000_000_000
 
 
@@ -59,8 +101,10 @@ class CodegenNativeCrud(unittest.TestCase):
         # 普通角色：建好菜单授权后再登录、请求（权限缓存从第一次请求开始）
         none = create_user(cls.tenant_id, [])
         query = create_user(cls.tenant_id, ["infra:demo-order:query"])
+        export = create_user(cls.tenant_id, ["infra:demo-order:export"])
         cls.none_headers = cls.bearer(*none)
         cls.query_headers = cls.bearer(*query)
+        cls.export_headers = cls.bearer(*export)
         cls.other_tenant = create_tenant("e2e-cg-other-" + secrets.token_hex(4))
 
     @classmethod
@@ -187,6 +231,131 @@ class CodegenNativeCrud(unittest.TestCase):
         self.assertEqual([self.row(n)[6] for n in (second, third)], ["1", "1"])
         page = ok(self.call("GET", f"{_ORDER}/page?pageNo=1&pageSize=10&shipDate=2000-01-01%2000:00:00,2001-12-31%2000:00:00"))
         self.assertEqual(page["total"], 0)
+
+    def export(self, path, filename, headers=None):
+        status, response_headers, content = request("GET", path, headers=headers or self.headers, raw=True)
+        self.assertEqual(status, 200, content[:300])
+        self.assertEqual(response_headers["Content-Type"], "application/vnd.ms-excel;charset=UTF-8", content[:300])
+        self.assertEqual(response_headers["Content-Disposition"], "attachment;filename=" + quote_plus(filename))
+        names, rows = read_export(content)
+        self.assertEqual(names, ["数据"])
+        return rows
+
+    def test_order_export(self):
+        """导出 Excel（Java controller.vm exportXxxExcel + RespVO 的 @ExcelProperty）：参数先校验再判 export 权限码、
+        同分页条件不分页、按主键倒序、只含本租户未删除的行；单元格按字段类型（Fesod 2.1.0 实测，见 DIFF.md）。"""
+        marker = "导出" + secrets.token_hex(3)
+        first = int(ok(self.call("POST", f"{_ORDER}/create", {
+            "title": marker + "甲", "status": 1, "shipDate": "2000-01-02", "paid": True, "amount": 12.5,
+            "buyerId": 9007199254740993, "type": "A", "remark": "备注"})))
+        second = int(ok(self.call("POST", f"{_ORDER}/create", {"title": marker + "乙", "status": 0})))
+        ok(self.call("POST", f"{_ORDER}/create", {"title": "无关" + marker[::-1], "status": 0}))
+        run_sql("INSERT INTO infra_demo_order (order_no, title, status, tenant_id) "
+                f"SELECT 990101, {sql_string(marker + '别的租户')}, 0, {self.other_tenant};")
+        path = f"{_ORDER}/export-excel?pageNo=1&pageSize=1&title={quote(marker)}"
+
+        # 权限：分页参数先校验（400），再判 export 权限码；只有查询按钮的不能导出，只有导出按钮的可以
+        self.assertEqual(error(self.call("GET", f"{_ORDER}/export-excel?pageSize=0", headers=self.none_headers)),
+                         (400, "请求参数不正确:每页条数最小值为 1"))
+        self.assertEqual(error(self.call("GET", path, headers=self.none_headers)), (403, "没有该操作权限"))
+        self.assertEqual(error(self.call("GET", path, headers=self.query_headers)), (403, "没有该操作权限"))
+        self.assertEqual(error(self.call("GET", f"{_ORDER}/page?pageNo=1&pageSize=1", headers=self.export_headers)),
+                         (403, "没有该操作权限"))
+        self.assertEqual(error(self.call("GET", f"{_ORDER}/export-excel?pageSize=201")),
+                         (400, "请求参数不正确:每页条数最大值为 200"))
+
+        rows = self.export(path, "演示订单.xls", self.export_headers)
+        got = ok(self.call("GET", f"{_ORDER}/get?id={first}"))
+        comments = {"orderNo": "订单编号", "title": "订单标题", "status": "订单状态", "shipDate": "发货日期",
+                    "paid": "是否付款", "amount": "订单金额", "buyerId": "买家编号", "type": "订单类型", "remark": "备注",
+                    "createTime": "创建时间"}
+        # 表头：RespVO 字段（与详情响应同序）的列注释；pageSize 不生效，别的租户与不匹配的行不在
+        self.assertEqual([rows[0][i][1] for i in sorted(rows[0])], [comments[key] for key in got])
+        self.assertEqual([r[0][1] for r in rows[1:]], [str(second), str(first)])
+        column = {key: index for index, key in enumerate(got)}
+        full = rows[2]
+        self.assertEqual(full[column["orderNo"]][:2], ("s", str(first)))  # Long 写文本
+        self.assertEqual(full[column["title"]][:2], ("s", marker + "甲"))
+        self.assertEqual(full[column["status"]][:2], ("n", "1"))
+        self.assertEqual(full[column["shipDate"]], ("n", "36527", "yyyy-MM-dd"))
+        self.assertEqual(full[column["paid"]][:2], ("b", "1"))
+        self.assertEqual(full[column["amount"]][:2], ("n", "12.5"))
+        self.assertEqual(full[column["buyerId"]][:2], ("s", "9007199254740993"))
+        self.assertEqual(full[column["createTime"]][0], "n")
+        self.assertEqual(full[column["createTime"]][2], "yyyy-MM-dd HH:mm:ss")
+        # null 字段不写单元格
+        self.assertEqual(sorted(rows[1]), sorted(column[k] for k in ("orderNo", "title", "status", "createTime")))
+
+        # 条件：日期 BETWEEN、>= 与分页一致；逻辑删除后不导出
+        rows = self.export(f"{path}&shipDate=2000-01-02%2000:00:00,2000-01-02%2023:59:59&amount=12", "演示订单.xls")
+        self.assertEqual([r[0][1] for r in rows[1:]], [str(first)])
+        self.assertTrue(ok(self.call("DELETE", f"{_ORDER}/delete?id={first}")))
+        rows = self.export(path, "演示订单.xls")
+        self.assertEqual([r[0][1] for r in rows[1:]], [str(second)])
+
+        # 访问日志的操作类型为导出（5），异步写入
+        operate = None
+        for _ in range(50):
+            found = run_sql("SELECT operate_type FROM infra_api_access_log "
+                            f"WHERE request_url = '{_ORDER}/export-excel' AND result_code = 0 ORDER BY id DESC;")
+            if found:
+                operate = found[0][0]
+                break
+            time.sleep(0.2)
+        self.assertEqual(operate, "5")
+
+    def flag_row(self, flag_id):
+        # 布尔 deleted 两库都按条件读成 0/1（PostgreSQL boolean 不能 CAST 成整数比较）
+        rows = run_sql("SELECT name, tenant_id, creator, updater, update_time, CASE WHEN deleted THEN 1 ELSE 0 END "
+                       f"FROM infra_demo_flag WHERE id = {flag_id};")
+        return rows[0] if rows else None
+
+    def test_flag_crud(self):
+        root = root_admin()
+        user = str(root["user_id"])
+        self.assertEqual(error(self.call("POST", f"{_FLAG}/create", {})), (400, "请求参数不正确:名称不能为空"))
+        flag_id = int(ok(self.call("POST", f"{_FLAG}/create", {"name": "标记甲"})))
+        other_id = int(ok(self.call("POST", f"{_FLAG}/create", {"name": "标记乙"})))
+        row = self.flag_row(flag_id)
+        self.assertEqual(row[:4] + [row[5]], ["标记甲", str(self.tenant_id), user, user, "0"])
+        got = ok(self.call("GET", f"{_FLAG}/get?id={flag_id}"))
+        self.assertEqual((got["id"], got["name"]), (flag_id, "标记甲"))
+        self.assertIsInstance(got["createTime"], int)
+        for field in ("workspaceId", "changedBy", "changedAt", "tenantId", "deleted"):
+            self.assertNotIn(field, got)
+        page = ok(self.call("GET", f"{_FLAG}/page?pageNo=1&pageSize=10&name=%E6%A0%87%E8%AE%B0"))
+        self.assertEqual([item["id"] for item in page["list"]], [other_id, flag_id])
+
+        # 修改：updater、update_time 由服务写（先在库里摆成旧值）
+        run_sql(f"UPDATE infra_demo_flag SET updater = '', update_time = TIMESTAMP '2000-01-01 00:00:00' WHERE id = {flag_id};")
+        self.assertTrue(ok(self.call("PUT", f"{_FLAG}/update", {"id": flag_id, "name": "标记丙"})))
+        row = self.flag_row(flag_id)
+        self.assertEqual(row[:4], ["标记丙", str(self.tenant_id), user, user])
+        self.assertFalse(row[4].startswith("2000-01-01"), row)
+
+        # 别的租户的行：查不到，改删报不存在，批删不影响
+        run_sql(f"INSERT INTO infra_demo_flag (id, name, tenant_id) SELECT 990002, '别的租户', {self.other_tenant};")
+        self.assertIsNone(ok(self.call("GET", f"{_FLAG}/get?id=990002")))
+        self.assertEqual(error(self.call("PUT", f"{_FLAG}/update", {"id": 990002, "name": "越权"})),
+                         (_NOT_EXISTS, "演示标记不存在"))
+        self.assertEqual(error(self.call("DELETE", f"{_FLAG}/delete?id=990002")), (_NOT_EXISTS, "演示标记不存在"))
+        self.assertTrue(ok(self.call("DELETE", f"{_FLAG}/delete-list?ids=990002")))
+        self.assertEqual(self.flag_row(990002)[:2] + [self.flag_row(990002)[5]], ["别的租户", str(self.other_tenant), "0"])
+
+        # 逻辑删除：deleted 置为真、查不到，另一行照常
+        self.assertTrue(ok(self.call("DELETE", f"{_FLAG}/delete?id={flag_id}")))
+        self.assertEqual(self.flag_row(flag_id)[5], "1")
+        self.assertIsNone(ok(self.call("GET", f"{_FLAG}/get?id={flag_id}")))
+        self.assertEqual(error(self.call("DELETE", f"{_FLAG}/delete?id={flag_id}")), (_NOT_EXISTS, "演示标记不存在"))
+        page = ok(self.call("GET", f"{_FLAG}/page?pageNo=1&pageSize=10"))
+        self.assertEqual([item["id"] for item in page["list"]], [other_id])
+        # 导出：同样只含本租户未删除的行（布尔 deleted、改名后的租户字段）
+        rows = self.export(f"{_FLAG}/export-excel", "演示标记.xls")
+        self.assertEqual([rows[0][i][1] for i in sorted(rows[0])], ["编号", "名称", "创建时间"])
+        self.assertEqual([(r[0][1], r[1][1]) for r in rows[1:]], [(str(other_id), "标记乙")])
+        self.assertTrue(ok(self.call("DELETE", f"{_FLAG}/delete-list?ids={other_id}")))
+        self.assertEqual(self.flag_row(other_id)[5], "1")
+        self.assertEqual(ok(self.call("GET", f"{_FLAG}/page?pageNo=1&pageSize=10"))["total"], 0)
 
     def test_plain_crud(self):
         self.assertEqual(error(self.call("POST", f"{_PLAIN}/create", {"name": "无日期"})),

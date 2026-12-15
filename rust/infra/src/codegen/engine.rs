@@ -18,7 +18,7 @@ use super::naming::{
     count, equals_ignore_case, lower_first, remove_line_contains, remove_prefix, to_symbol_case,
     to_underline_case, upper_first,
 };
-use super::rust::{self as rust_backend, Names};
+use super::rust::{self as rust_backend, Names, SourceTypes};
 use super::velocity::{Engine, Object, Value};
 use crate::error_code::{
     CODEGEN_MASTER_TABLE_FIELD_DUPLICATE, CODEGEN_MASTER_TABLE_NAME_DUPLICATE,
@@ -460,6 +460,8 @@ pub(crate) struct GenerateInput<'a> {
     /// 主表的子表（非主子表时为空）。
     pub sub_tables: &'a [TableData],
     pub sub_columns_list: &'a [Vec<ColumnData>],
+    /// 数据源里表的实际列类型（Rust 原生后端按它确认能否读写）。
+    pub source_types: &'a SourceTypes,
 }
 
 static GLOBAL_CLASS_NAMES: &[(&str, &str)] = &[
@@ -962,7 +964,7 @@ pub(crate) fn execute(
     let mut bindings = init_bindings(settings, input, &columns, &sub_tables, &sub_columns_list)?;
     let table = input.table;
     let rust = settings.backend == CodegenBackend::Rust
-        && rust_table(&mut bindings, table, &columns, settings);
+        && rust_table(&mut bindings, table, &columns, settings, input.source_types);
     let template_type = table.template_type;
     let engine = velocity();
     let mut result: Vec<(String, String)> = Vec::new();
@@ -1044,7 +1046,16 @@ fn rust_table(
     table: &TableData,
     columns: &[Rc<ColumnData>],
     settings: &CodegenSettings,
+    source: &SourceTypes,
 ) -> bool {
+    // 开启导入时 Vue 页与菜单 SQL 带导入按钮，Rust 原生后端没有导入接口
+    if settings.import_enable {
+        tracing::info!(
+            table = table.table_name.as_deref().unwrap_or_default(),
+            "开启了导入（importEnable），后端输出 Java 文件"
+        );
+        return false;
+    }
     let text_of = |key: &str| {
         bindings
             .map
@@ -1060,7 +1071,7 @@ fn rust_table(
         strike_case: &strike_case,
         delete_batch: settings.delete_batch_enable,
     };
-    match rust_backend::build(table, columns, bindings.scene.as_deref(), &names) {
+    match rust_backend::build(table, columns, bindings.scene.as_deref(), &names, source) {
         Ok(rust) => {
             bindings
                 .map

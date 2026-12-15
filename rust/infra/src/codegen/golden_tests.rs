@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use super::engine::{CodegenBackend, CodegenSettings, GenerateError, GenerateInput, execute};
 use super::model::{ColumnData, TableData};
+use super::rust::SourceTypes;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +115,7 @@ fn generated_code_matches_java() {
                 columns: &case.columns,
                 sub_tables: &case.sub_tables,
                 sub_columns_list: &case.sub_columns_list,
+                source_types: &SourceTypes::Unchecked,
             };
             let label = format!("{}#{front_type}", case.name);
             match (execute(&settings, &input), &want.files, &want.error) {

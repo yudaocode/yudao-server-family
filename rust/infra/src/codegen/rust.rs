@@ -12,14 +12,23 @@
 //! 按 `getId` 排序，缺这些列或主键不叫 `id` 的表在 Java 侧执行或编译失败，差异见 rust/DIFF.md。
 //!
 //! 只覆盖已确认的单表范围，[`build`] 返回不支持的原因时引擎照旧输出 Java 后端文件：
-//! - 管理后台场景、单表模板（`templateType = 1`）；模块名、业务名是 Rust 模块名；
+//! - 管理后台场景、单表模板（`templateType = 1`）；模块名、业务名是 Rust 模块名；类名（去掉模块前缀后）以大写
+//!   英文字母开头、只含英文字母与数字（拼成结构体名）；
 //! - 只有一个主键列，且为 `BIGINT`（Java `Long`）；
 //! - 字段类型：`String`；`Integer`（`INTEGER`、`TINYINT`、`SMALLINT`）；`Short`（`TINYINT`、`SMALLINT`）；
 //!   `Long`（`BIGINT`）；`Boolean`（`BIT`、`BOOLEAN`）；`Double`（`DOUBLE`、`FLOAT`）；`LocalDateTime`（`TIMESTAMP`）；
 //!   `LocalDate`（`DATE`）。`BigDecimal`、`LocalTime`、`byte[]`、`REAL`、集合字段（多选框）等不在范围；
-//! - 查询条件：`BETWEEN` 只用于日期、日期时间字段，`LIKE` 只用于字符串字段。
+//! - PostgreSQL 数据源按表的实际列类型再确认（[`SourceTypes`]，导入的元数据只存 JDBC 类型）：只收基础类型
+//!   `varchar`/`text`/`bpchar`、`int2`、`int4`、`int8`、`bool`、`float8`、`timestamp`、`date`，`deleted` 为 `bool`
+//!   或 `int2`。自定义枚举（元数据为 `VARCHAR`）、`timestamptz`（`TIMESTAMP`）、`bit(n)`（`BIT`）、域、`money`
+//!   等按 Rust 类型读写会失败（sqlx 解码或运算符报错，PostgreSQL 17 实测），输出 Java 后端；MySQL 不做这项确认；
+//! - 查询条件：`BETWEEN` 只用于日期、日期时间字段，`LIKE` 只用于字符串字段；
+//! - 设了字典类型的响应字段，导出时按字典转 label（字段为字符串、整数或布尔）；
+//! - 没有开启导入（`importEnable`）：开启时 Vue 页与菜单 SQL 带导入按钮，Rust 不生成导入接口，由引擎直接
+//!   输出 Java 后端。
 //!
-//! 不生成 Java 的导出 Excel（`/export-excel`）与导入（`importEnable`）接口。
+//! 导出 Excel（`/export-excel`）照 `controller.vm`：同分页的条件与校验、`export` 权限码、不分页查全部、RespVO
+//! 字段按列顺序、表头取列注释。
 
 use std::any::Any;
 use std::collections::HashSet;
@@ -202,6 +211,9 @@ struct RustColumn {
     query_type: Option<String>,
     query_parse: Option<String>,
     condition: Option<String>,
+    /// 导出 Excel 的表头（`@ExcelProperty` 取列注释）与单元格表达式（`m` 为 entity，字典列经 `dict` 转 label）。
+    excel_header: String,
+    excel_value: String,
 }
 
 impl Object for RustColumn {
@@ -221,6 +233,8 @@ impl Object for RustColumn {
             "queryType" => opt(&self.query_type),
             "queryParse" => opt(&self.query_parse),
             "condition" => opt(&self.condition),
+            "excelHeader" => Value::str(&self.excel_header),
+            "excelValue" => Value::str(&self.excel_value),
             _ => return None,
         })
     }
@@ -314,6 +328,80 @@ fn check_special(columns: &[Rc<ColumnData>]) -> Result<(), String> {
             return Err(format!(
                 "列 {} 不是 Rust 生成支持的审计、租户或逻辑删除列",
                 describe(column)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 数据源里表的实际列类型（预览、下载时读取）。导入时存的是 JDBC 类型：PostgreSQL 的枚举归为 `VARCHAR`、
+/// `timestamptz` 归为 `TIMESTAMP`、`bit(n)` 与 `bool` 都是 `BIT`，按存下的类型生成的 `String`、`NaiveDateTime`、
+/// `bool` 读这些列时 sqlx 报类型不符，写入与比较也失败，所以要按实际类型确认。
+pub(crate) enum SourceTypes {
+    /// 不核对：Java 后端、非单表、MySQL 数据源（MySQL 按导入的类型生成，未逐列核对实际类型）。
+    Unchecked,
+    /// PostgreSQL 各列：（小写列名，`typname`，`typtype`）。
+    Postgres(Vec<(String, String, String)>),
+    /// 读取失败的原因。
+    Unavailable(String),
+}
+
+/// PostgreSQL 列的实际类型要在其中（只收基础类型 `typtype = 'b'`；域、枚举、复合都不收）。
+fn postgres_types(c: &ColumnData, kind: Option<Kind>) -> &'static [&'static str] {
+    let deleted = c
+        .column_name
+        .as_deref()
+        .is_some_and(|n| n.eq_ignore_ascii_case("deleted"));
+    if deleted {
+        return match c.data_type.as_deref() {
+            Some("BIT" | "BOOLEAN") => &["bool"],
+            _ => &["int2"],
+        };
+    }
+    match kind {
+        Some(Kind::Str) => &["varchar", "text", "bpchar"],
+        Some(Kind::Small) => &["int2"],
+        Some(Kind::Int) => &["int4"],
+        Some(Kind::Long) => &["int8"],
+        Some(Kind::Bool) => &["bool"],
+        Some(Kind::Double) => &["float8"],
+        Some(Kind::DateTime) => &["timestamp"],
+        Some(Kind::Date) => &["date"],
+        None => &[],
+    }
+}
+
+/// 按数据源的实际列类型确认生成的 Rust 类型能读写。
+fn check_source(columns: &[Rc<ColumnData>], source: &SourceTypes) -> Result<(), String> {
+    let actual = match source {
+        SourceTypes::Unchecked => return Ok(()),
+        SourceTypes::Unavailable(reason) => {
+            return Err(format!(
+                "读不到数据源里表的实际列类型，无法确认能否按 Rust 类型读写：{reason}"
+            ));
+        }
+        SourceTypes::Postgres(actual) => actual,
+    };
+    for c in columns {
+        let name = c.column_name.as_deref().unwrap_or_default().to_lowercase();
+        let Some((_, type_name, typtype)) = actual.iter().find(|(n, _, _)| *n == name) else {
+            return Err(format!(
+                "列 {name} 不在数据源的表里（生成配置与表结构不同步，可先同步）"
+            ));
+        };
+        let allowed = postgres_types(c, Kind::of(c));
+        if typtype != "b" || !allowed.contains(&type_name.as_str()) {
+            let shown = match typtype.as_str() {
+                "e" => format!("枚举 {type_name}"),
+                "d" => format!("域 {type_name}"),
+                "c" => format!("复合类型 {type_name}"),
+                _ => type_name.clone(),
+            };
+            return Err(format!(
+                "列 {} 在 PostgreSQL 的实际类型是 {shown}，Rust 生成按 {} 读写只支持 {}",
+                describe(c),
+                c.data_type.as_deref().unwrap_or_default(),
+                allowed.join("、")
             ));
         }
     }
@@ -444,6 +532,27 @@ fn field(c: &ColumnData, kind: Kind) -> Result<Field, String> {
     } else {
         (None, None, None)
     };
+    // 导出：RespVO 的 `@ExcelProperty`；设了字典类型的走 `DictConvert`（按 `String.valueOf` 找 label）
+    let dict_type = c.dict_type.as_deref().filter(|d| !d.is_empty());
+    let excel_value = match dict_type {
+        Some(dict) if c.list_operation_result == Some(true) => {
+            if !matches!(
+                kind,
+                Kind::Str | Kind::Small | Kind::Int | Kind::Long | Kind::Bool
+            ) {
+                return Err(format!(
+                    "字段 {} 的字典导出只支持字符串、整数与布尔",
+                    describe(c)
+                ));
+            }
+            if nullable {
+                format!("dict.cell({}, m.{field})", literal(dict))
+            } else {
+                format!("dict.cell({}, Some(m.{field}))", literal(dict))
+            }
+        }
+        _ => format!("m.{field}"),
+    };
     let rust = RustColumn {
         rename: (camel(&var, false) != json).then(|| literal(&json)),
         field,
@@ -459,6 +568,8 @@ fn field(c: &ColumnData, kind: Kind) -> Result<Field, String> {
         query_type,
         query_parse,
         condition,
+        excel_header: literal(c.column_comment.as_deref().unwrap_or_default()),
+        excel_value,
     };
     Ok(Field {
         column: Rc::new(rust),
@@ -490,8 +601,9 @@ fn check(c: &ColumnData, f: &Field) -> Option<String> {
 }
 
 /// 新增时一个字段的值（`BeanUtils.toBean` 复制请求里的字段，`DefaultDBFieldHandler` 填审计字段，租户拦截器写
-/// `tenant_id`；为空的字段不写，由列默认值决定）。
-fn create_value(f: &Field, has_updater: bool) -> String {
+/// `tenant_id`；为空的字段不写，由列默认值决定）。`clone_operator`：creator、updater 都有时按列顺序先出现的那个
+/// 取 `operator.clone()`，后出现的移走 `operator`。
+fn create_value(f: &Field, clone_operator: bool) -> String {
     let field = &f.column.field;
     let wrap = |value: &str| {
         if f.nullable {
@@ -506,8 +618,8 @@ fn create_value(f: &Field, has_updater: bool) -> String {
         }
         "tenant_id" => "Set(tenant.insert_id()?)".to_owned(),
         "create_time" | "update_time" => format!("Set({})", wrap("now")),
-        "creator" => {
-            let operator = if has_updater {
+        "creator" | "updater" => {
+            let operator = if clone_operator {
                 "operator.clone()"
             } else {
                 "operator"
@@ -518,8 +630,6 @@ fn create_value(f: &Field, has_updater: bool) -> String {
                 format!("Set({operator}.unwrap_or_default())")
             }
         }
-        "updater" if f.nullable => "Set(operator)".to_owned(),
-        "updater" => "Set(operator.unwrap_or_default())".to_owned(),
         _ if !f.in_save => "NotSet".to_owned(),
         _ => {
             let to_entity = f.kind.to_entity();
@@ -562,6 +672,7 @@ pub(crate) fn build(
     columns: &[Rc<ColumnData>],
     scene: Option<&SceneValue>,
     names: &Names<'_>,
+    source: &SourceTypes,
 ) -> Result<RustTable, String> {
     if table.template_type != Some(1) {
         return Err("只支持单表模板".into());
@@ -572,6 +683,15 @@ pub(crate) fn build(
     if !is_module_name(&module) || !is_module_name(&business) {
         return Err(format!(
             "模块名 {module}、业务名 {business} 要是 Rust 模块名"
+        ));
+    }
+    // 类名（去掉模块前缀后）拼成 DTO 结构体名、函数名与错误码常量：要以 ASCII 大写字母开头、只含字母数字
+    let class = names.simple_class_name;
+    if !class.starts_with(|c: char| c.is_ascii_uppercase())
+        || !class.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return Err(format!(
+            "类名 {class} 要以大写英文字母开头、只含英文字母与数字"
         ));
     }
     let primaries: Vec<&Rc<ColumnData>> = columns
@@ -599,6 +719,14 @@ pub(crate) fn build(
     let nullable = |name: &str| find(columns, name).is_some_and(|c| c.nullable == Some(true));
     let tenant = has("tenant_id");
     let soft_delete = has("deleted");
+    // 布尔型（BIT、BOOLEAN）的 `deleted` 按布尔比较与写入：PostgreSQL `boolean` 不能与整数比较
+    let bool_deleted = find(columns, "deleted")
+        .is_some_and(|c| matches!(c.data_type.as_deref(), Some("BIT" | "BOOLEAN")));
+    let (not_deleted, mark_deleted) = if bool_deleted {
+        ("not_deleted_bool", "mark_deleted_bool")
+    } else {
+        ("not_deleted", "mark_deleted")
+    };
     let has_updater = has("updater");
 
     let mut fields = Vec::new();
@@ -625,15 +753,36 @@ pub(crate) fn build(
         }
         fields.push(f);
     }
+    check_source(columns, source)?;
     let pk = fields
         .iter()
         .find(|f| f.primary)
         .map(|f| f.column.clone())
         .ok_or("没有主键字段")?;
+    // 租户与审计列在 repo 里按列名找到的字段引用：字段名随 javaField（可在生成配置里改），列名不变
+    let variant_of = |name: &str| {
+        fields
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| Value::str(&f.column.variant))
+            .unwrap_or(Value::Null)
+    };
 
+    // creator、updater 都有时两处都用 operator：先出现的列取 clone，字段保持物理列顺序
+    let first_operator = (has("creator") && has_updater)
+        .then(|| {
+            fields
+                .iter()
+                .find(|f| matches!(f.name.as_str(), "creator" | "updater"))
+        })
+        .flatten()
+        .map(|f| f.name.clone());
     let create_fields: Vec<String> = fields
         .iter()
-        .map(|f| format!("{}: {},", f.column.field, create_value(f, has_updater)))
+        .map(|f| {
+            let clone_operator = first_operator.as_deref() == Some(f.name.as_str());
+            format!("{}: {},", f.column.field, create_value(f, clone_operator))
+        })
         .collect();
     let update_values: Vec<String> = fields
         .iter()
@@ -745,6 +894,17 @@ pub(crate) fn build(
 
     let snake = to_underline_case(names.simple_class_name).to_lowercase();
     let comment = one_line(table.class_comment.as_deref());
+    // 导出用到的字典类型（响应字段里设了 dictType 的，按出现顺序去重）
+    let mut dict_types: Vec<String> = Vec::new();
+    for c in columns {
+        if c.list_operation_result == Some(true)
+            && let Some(dict) = c.dict_type.as_deref().filter(|d| !d.is_empty())
+            && !dict_types.iter().any(|d| d == dict)
+        {
+            dict_types.push(dict.to_owned());
+        }
+    }
+    let export_file = format!("{}.xls", table.class_comment.as_deref().unwrap_or_default());
     let table_name = table.table_name.clone().unwrap_or_default();
     let props: Vec<(&'static str, Value)> = vec![
         ("module", Value::str(&module)),
@@ -772,7 +932,12 @@ pub(crate) fn build(
         ),
         ("permissionPrefix", Value::str(names.permission_prefix)),
         ("tenant", Value::Bool(tenant)),
+        ("tenantColumn", variant_of("tenant_id")),
+        ("updaterColumn", variant_of("updater")),
+        ("updateTimeColumn", variant_of("update_time")),
         ("softDelete", Value::Bool(soft_delete)),
+        ("notDeleted", Value::str(not_deleted)),
+        ("markDeleted", Value::str(mark_deleted)),
         ("deleteBatch", Value::Bool(names.delete_batch)),
         ("pk", obj(&pk)),
         ("entityColumns", columns_where(&fields, |_| true)),
@@ -814,6 +979,22 @@ pub(crate) fn build(
         ),
         ("summaryGet", Value::str(literal(&format!("获得{comment}")))),
         (
+            "summaryExport",
+            Value::str(literal(&format!("导出{comment} Excel"))),
+        ),
+        ("exportFile", Value::str(literal(&export_file))),
+        ("exportDict", Value::Bool(!dict_types.is_empty())),
+        (
+            "dictTypes",
+            Value::str(
+                dict_types
+                    .iter()
+                    .map(|d| literal(d))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+        ),
+        (
             "summaryPage",
             Value::str(literal(&format!("获得{comment}分页"))),
         ),
@@ -835,6 +1016,7 @@ pub(crate) fn build(
 mod tests {
     use super::super::engine::{CodegenBackend, CodegenSettings, GenerateInput, execute};
     use super::super::model::{ColumnData, TableData};
+    use super::SourceTypes;
 
     struct Col {
         name: &'static str,
@@ -943,6 +1125,15 @@ mod tests {
         table: &TableData,
         columns: &[ColumnData],
     ) -> Vec<(String, String)> {
+        generate_with(backend, table, columns, &SourceTypes::Unchecked)
+    }
+
+    fn generate_with(
+        backend: CodegenBackend,
+        table: &TableData,
+        columns: &[ColumnData],
+        source_types: &SourceTypes,
+    ) -> Vec<(String, String)> {
         let settings = CodegenSettings {
             backend,
             ..CodegenSettings::default()
@@ -953,6 +1144,7 @@ mod tests {
             columns,
             sub_tables: &[],
             sub_columns_list: &[],
+            source_types,
         };
         execute(&settings, &input).unwrap_or_else(|error| panic!("{error:?}"))
     }
@@ -1029,9 +1221,22 @@ mod tests {
             "title: params.prop_string(\"title\"),",
             "amount: params.prop_f64(\"amount\")?,",
             "let id = params.required_long(\"id\")?;\n    auth.has_permission(\"infra:demo-order:delete\").await?;",
+            // 导出 Excel：同分页的条件（先校验）、导出权限码、不分页、RespVO 字段按列顺序、访问日志操作类型
+            "with_operate_type(get(export_demo_order_excel), OPERATE_TYPE_EXPORT)",
+            "\"/infra/demo-order/export-excel\"",
+            "let mut query = demo_order_page_query(&params)?;\n    auth.has_permission(\"infra:demo-order:export\").await?;\n    query.page = query.page.without_paging();",
+            "ExcelFile::write(\"演示订单.xls\", sheet).await",
+            "summary = \"导出演示订单 Excel\"",
+            "            \"order_no说明\",\n            \"title说明\",",
+            "            m.order_no,\n            m.title,\n            m.status,\n            m.ship_date,\n            m.paid,\n            m.amount,",
         ] {
             assert!(handler.contains(snippet), "{snippet}:\n{handler}");
         }
+        // 审计、租户列不在 RespVO 里，也不导出
+        assert!(
+            !handler.contains("m.tenant_id") && !handler.contains("Dicts"),
+            "{handler}"
+        );
         let service = file(&files, "demoorder/service.rs");
         for snippet in [
             "order_no: yudao_framework::db::request_id(db.get_database_backend(), req.order_no),",
@@ -1048,8 +1253,9 @@ mod tests {
         }
         let repo = file(&files, "demoorder/repo.rs");
         for snippet in [
-            ".filter(tenant.condition(Column::TenantId))\n        .filter(not_deleted(Entity))",
-            "mark_deleted(Entity::update_many())",
+            ".filter(tenant.condition(Column::TenantId))\n        .filter(not_deleted_bool(Entity))",
+            "mark_deleted_bool(Entity::update_many())",
+            "use yudao_framework::db::{mark_deleted_bool, not_deleted_bool};",
             "Column::ShipDate.between(begin, end)",
             "select.filter(Column::Title.contains(v))",
             "select.filter(Column::Amount.gte(v))",
@@ -1102,10 +1308,203 @@ mod tests {
         }
     }
 
+    /// 生成配置里改了租户与审计列的 javaField：entity 字段、列枚举随新名，repo 引用同一个列枚举（列名不变）。
+    #[test]
+    fn renamed_special_fields_share_column_variant() {
+        let table = table("infra_demo_order", "demoorder", "DemoOrder");
+        let mut list = columns(order_columns());
+        for (column, field) in [
+            ("updater", "changedBy"),
+            ("update_time", "changedAt"),
+            ("tenant_id", "workspaceId"),
+        ] {
+            let c = list
+                .iter_mut()
+                .find(|c| c.column_name.as_deref() == Some(column))
+                .unwrap();
+            c.java_field = Some(field.to_owned());
+        }
+        let files = generate(CodegenBackend::Rust, &table, &list);
+        let entity = file(&files, "entity/demoorder.rs");
+        for snippet in [
+            "    #[sea_orm(column_name = \"updater\")]\n    pub changed_by: Option<String>,",
+            "    #[sea_orm(column_name = \"update_time\")]\n    pub changed_at: DateTime,",
+            "    #[sea_orm(column_name = \"tenant_id\")]\n    pub workspace_id: i64,",
+        ] {
+            assert!(entity.contains(snippet), "{snippet}:\n{entity}");
+        }
+        let repo = file(&files, "demoorder/repo.rs");
+        for snippet in [
+            ".filter(tenant.condition(Column::WorkspaceId))",
+            "update = update.col_expr(Column::ChangedBy, Expr::value(operator));",
+            "        Column::ChangedAt,\n        Expr::value(yudao_framework::util::time::now()),",
+        ] {
+            assert!(repo.contains(snippet), "{snippet}:\n{repo}");
+        }
+        for stale in ["Column::TenantId", "Column::Updater", "Column::UpdateTime"] {
+            assert!(!repo.contains(stale), "{stale}:\n{repo}");
+        }
+        let service = file(&files, "demoorder/service.rs");
+        for snippet in [
+            "workspace_id: Set(tenant.insert_id()?),",
+            "changed_by: Set(operator),",
+            "changed_at: Set(now),",
+        ] {
+            assert!(service.contains(snippet), "{snippet}:\n{service}");
+        }
+    }
+
+    /// 物理列 updater 在 creator 之前：新增仍按列顺序写字段，先出现的 updater 取 clone，后面的 creator 移走
+    /// operator（只有一个时直接移走）。
+    #[test]
+    fn operator_clone_follows_column_order() {
+        let table = table("infra_demo_order", "demoorder", "DemoOrder");
+        let mut list = order_columns();
+        let creator = list.iter().position(|c| c.name == "creator").unwrap();
+        let updater = list.iter().position(|c| c.name == "updater").unwrap();
+        list.swap(creator, updater);
+        let files = generate(CodegenBackend::Rust, &table, &columns(list));
+        let service = file(&files, "demoorder/service.rs");
+        let clone = service
+            .find("updater: Set(operator.clone()),")
+            .unwrap_or_else(|| panic!("{service}"));
+        let moved = service
+            .find("creator: Set(operator),")
+            .unwrap_or_else(|| panic!("{service}"));
+        assert!(clone < moved, "{service}");
+
+        let mut only_updater = order_columns();
+        only_updater.retain(|c| c.name != "creator");
+        let files = generate(CodegenBackend::Rust, &table, &columns(only_updater));
+        let service = file(&files, "demoorder/service.rs");
+        assert!(service.contains("updater: Set(operator),"), "{service}");
+        assert!(!service.contains("operator.clone()"), "{service}");
+    }
+
+    /// 设了字典类型的响应字段导出 label（`DictConvert`）：路由要求 `Option<Dicts>`，一次加载用到的字典类型；
+    /// 字典列为 Double 时不在范围。
+    #[test]
+    fn export_dict_columns() {
+        let table = table("infra_demo_order", "demoorder", "DemoOrder");
+        let mut list = columns(order_columns());
+        for (column, dict) in [
+            ("status", "infra_status"),
+            ("type", "infra_type"),
+            ("buyer_id", "infra_status"),
+        ] {
+            list.iter_mut()
+                .find(|c| c.column_name.as_deref() == Some(column))
+                .unwrap()
+                .dict_type = Some(dict.to_owned());
+        }
+        let files = generate(CodegenBackend::Rust, &table, &list);
+        let handler = file(&files, "demoorder/handler.rs");
+        for snippet in [
+            "    Option<Dicts>: FromRef<S>,",
+            "    State(dicts): State<Option<Dicts>>,",
+            ".load(&[\"infra_status\", \"infra_type\"])",
+            "dict.cell(\"infra_status\", Some(m.status)),",
+            "dict.cell(\"infra_type\", m.r#type),",
+            "dict.cell(\"infra_status\", m.buyer_id),",
+            "use yudao_framework::{Error, Result};",
+        ] {
+            assert!(handler.contains(snippet), "{snippet}:\n{handler}");
+        }
+        assert!(file(&files, "demoorder/mod.rs").contains("`Option<Dicts>`"));
+        list.iter_mut()
+            .find(|c| c.column_name.as_deref() == Some("amount"))
+            .unwrap()
+            .dict_type = Some("infra_amount".to_owned());
+        assert!(java_backend(&generate(CodegenBackend::Rust, &table, &list)));
+    }
+
+    /// `deleted` 是整数列（PostgreSQL `int2`、MySQL `tinyint`）时按 0、1 比较与写入，布尔列（`BIT`）按布尔。
+    #[test]
+    fn deleted_flag_follows_column_type() {
+        let table = table("infra_demo_order", "demoorder", "DemoOrder");
+        let mut list = order_columns();
+        let deleted = list.iter_mut().find(|c| c.name == "deleted").unwrap();
+        deleted.data_type = "SMALLINT";
+        deleted.java_type = "Integer";
+        let files = generate(CodegenBackend::Rust, &table, &columns(list));
+        let repo = file(&files, "demoorder/repo.rs");
+        for snippet in [
+            "use yudao_framework::db::{mark_deleted, not_deleted};",
+            ".filter(not_deleted(Entity))",
+            "    mark_deleted(Entity::update_many())",
+        ] {
+            assert!(repo.contains(snippet), "{snippet}:\n{repo}");
+        }
+        assert!(!repo.contains("_bool"), "{repo}");
+    }
+
+    /// PostgreSQL 按实际列类型确认：与 Rust 类型相符时照常生成；枚举（元数据为 VARCHAR）、`timestamptz`（TIMESTAMP）、
+    /// `bit(1)`（BIT）、域、读不到类型、列已不在表里时输出 Java 后端。
+    #[test]
+    fn postgres_actual_types_gate_rust_backend() {
+        let table = table("infra_demo_order", "demoorder", "DemoOrder");
+        let cols = columns(order_columns());
+        let actual = |overrides: &[(&str, &str, &str)]| {
+            let mut list: Vec<(String, String, String)> = [
+                ("order_no", "int8"),
+                ("title", "varchar"),
+                ("status", "int2"),
+                ("ship_date", "date"),
+                ("paid", "bool"),
+                ("amount", "float8"),
+                ("type", "text"),
+                ("buyer_id", "int8"),
+                ("creator", "varchar"),
+                ("create_time", "timestamp"),
+                ("updater", "varchar"),
+                ("update_time", "timestamp"),
+                ("deleted", "bool"),
+                ("tenant_id", "int8"),
+            ]
+            .iter()
+            .map(|(n, t)| ((*n).to_owned(), (*t).to_owned(), "b".to_owned()))
+            .collect();
+            for (name, type_name, typtype) in overrides {
+                let entry = list.iter_mut().find(|(n, _, _)| n == name).unwrap();
+                *entry = ((*name).into(), (*type_name).into(), (*typtype).into());
+            }
+            list
+        };
+        let rust = |source: SourceTypes| {
+            !java_backend(&generate_with(CodegenBackend::Rust, &table, &cols, &source))
+        };
+        let pg = |overrides: &[(&str, &str, &str)]| SourceTypes::Postgres(actual(overrides));
+        assert!(rust(pg(&[])));
+        assert!(!rust(pg(&[("type", "order_kind", "e")])));
+        assert!(!rust(pg(&[("create_time", "timestamptz", "b")])));
+        assert!(!rust(pg(&[("paid", "bit", "b")])));
+        // 元数据为 BIT 的 deleted 按布尔比较，实际是 int2 时不符
+        assert!(!rust(pg(&[("deleted", "int2", "b")])));
+        assert!(!rust(pg(&[("title", "short_text", "d")])));
+        assert!(!rust(pg(&[("amount", "money", "b")])));
+        // 列已不在表里（生成配置未同步）
+        let mut missing = actual(&[]);
+        missing.retain(|(n, _, _)| n != "title");
+        assert!(!rust(SourceTypes::Postgres(missing)));
+        assert!(!rust(SourceTypes::Unavailable("连接失败".into())));
+        // 整数型 deleted（SMALLINT）对应 int2
+        let mut list = order_columns();
+        let deleted = list.iter_mut().find(|c| c.name == "deleted").unwrap();
+        deleted.data_type = "SMALLINT";
+        deleted.java_type = "Integer";
+        let files = generate_with(
+            CodegenBackend::Rust,
+            &table,
+            &columns(list),
+            &pg(&[("deleted", "int2", "b")]),
+        );
+        assert!(!java_backend(&files));
+    }
+
     fn java_backend(files: &[(String, String)]) -> bool {
         files
             .iter()
-            .any(|(path, _)| path.ends_with("DemoOrderServiceImpl.java"))
+            .any(|(path, _)| path.ends_with("ServiceImpl.java"))
             && !files.iter().any(|(path, _)| path.starts_with("rust/"))
     }
 
@@ -1118,6 +1517,29 @@ mod tests {
             &table,
             &columns(order_columns())
         )));
+        // 开启导入：Vue 页与菜单 SQL 带导入按钮，后端整体回到 Java
+        let settings = CodegenSettings {
+            backend: CodegenBackend::Rust,
+            import_enable: true,
+            ..CodegenSettings::default()
+        };
+        let order = columns(order_columns());
+        let input = GenerateInput {
+            db_type: "MYSQL",
+            table: &table,
+            columns: &order,
+            sub_tables: &[],
+            sub_columns_list: &[],
+            source_types: &SourceTypes::Unchecked,
+        };
+        let files = execute(&settings, &input).unwrap();
+        assert!(java_backend(&files));
+        assert!(file(&files, "index.vue").contains(":import']"));
+        assert!(
+            files
+                .iter()
+                .any(|(path, _)| path.ends_with("ImportExcelVO.java"))
+        );
         // 不支持的字段类型
         let mut list = order_columns();
         list.push(col("price", "DECIMAL", "BigDecimal", true));
@@ -1142,6 +1564,23 @@ mod tests {
             &table,
             &columns(list)
         )));
+        // 类名去掉模块前缀后以数字开头（结构体名不合法）、含非 ASCII 字符、小写开头；字母开头带数字的照常生成
+        for class_name in ["Infra3dOrder", "3dOrder", "Demo订单", "demoOrder"] {
+            let mut renamed = table.clone();
+            renamed.class_name = Some(class_name.to_owned());
+            assert!(
+                java_backend(&generate(
+                    CodegenBackend::Rust,
+                    &renamed,
+                    &columns(order_columns())
+                )),
+                "{class_name}"
+            );
+        }
+        let mut renamed = table.clone();
+        renamed.class_name = Some("InfraOrder3d".to_owned());
+        let files = generate(CodegenBackend::Rust, &renamed, &columns(order_columns()));
+        assert!(file(&files, "demoorder/dto.rs").contains("pub(super) struct Order3dSaveReqVo {"));
         // 用户 APP 场景
         let mut app = table.clone();
         app.scene = Some(2);

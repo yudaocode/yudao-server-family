@@ -2,7 +2,8 @@
 文件名不匹配 test_*.py，常规 run.sh 不运行）。
 
 探测表由 run.sh --init-sql-dir e2e/rust/codegen_native 在服务启动前建好。下载的 zip 写到 E2E_OUTPUT_DIR/<表名>.zip，
-由 codegen_native_apply.py 接入临时副本编译，再由 codegen_native_crud.py 经 HTTP 读写。
+由 codegen_native_apply.py 接入临时副本编译，再由 codegen_native_crud.py 经 HTTP 读写。PostgreSQL 的
+infra_demo_typed（自定义枚举、timestamptz）只核对预览输出 Java 后端，不下载、不接入。
 """
 
 import io
@@ -18,7 +19,13 @@ _CONDITIONS = {
     "infra_demo_order": {"title": "LIKE", "status": "=", "ship_date": "BETWEEN", "amount": ">=", "buyer_id": "=",
                          "create_time": "BETWEEN"},
     "infra_demo_plain": {"name": "LIKE", "visit_date": "="},
+    "infra_demo_flag": {"name": "LIKE"},
 }
+# 生成配置页改名的 javaField（列名不变）：租户、审计列的引用都要随字段名
+_RENAMES = {"infra_demo_flag": {"updater": "changedBy", "update_time": "changedAt", "tenant_id": "workspaceId"}}
+# 只核对预览：实际列类型（枚举、timestamptz）不是 Rust 能绑定的类型，输出 Java 后端
+_JAVA_FALLBACK = {"infra_demo_typed": {"mood": "=", "happened_at": "BETWEEN"}}
+_DATE_COLUMNS = {"infra_demo_order": "ship_date", "infra_demo_plain": "visit_date"}
 
 _RUST_FILES = ["mod.rs", "handler.rs", "dto.rs", "service.rs", "repo.rs"]
 
@@ -42,26 +49,39 @@ class CodegenNativeGenerate(unittest.TestCase):
     def send(self, method, path, body=None):
         return request(method, path, headers=self.headers, body=body)
 
+    def configure(self, table_id, conditions, renames):
+        """按 Java 生成配置页改查询条件与 javaField 后保存，返回保存的表配置与字段。"""
+        detail = ok(self.get(f"/admin-api/infra/codegen/detail?tableId={table_id}"))
+        table = dict(detail["table"], parentMenuId=2)
+        self.assertEqual((table["moduleName"], table["templateType"], table["scene"]), ("infra", 1, 1))
+        columns = []
+        for column in detail["columns"]:
+            name = column["columnName"]
+            condition = conditions.get(name)
+            columns.append(dict(column, listOperation=condition is not None, listOperationCondition=condition or "=",
+                                javaField=renames.get(name, column["javaField"])))
+        self.assertEqual(columns[0]["primaryKey"], True)
+        self.assertEqual(columns[0]["javaType"], "Long")
+        self.assertTrue(ok(self.send("PUT", "/admin-api/infra/codegen/update", {"table": table, "columns": columns})))
+        return table, columns
+
     def test_generate(self):
+        tables = dict(_CONDITIONS, **(_JAVA_FALLBACK if is_postgres() else {}))
         ids = ok(self.send("POST", "/admin-api/infra/codegen/create-list",
-                           {"dataSourceConfigId": 0, "tableNames": list(_CONDITIONS)}))
-        for table_id, (table_name, conditions) in zip(ids, _CONDITIONS.items()):
-            detail = ok(self.get(f"/admin-api/infra/codegen/detail?tableId={table_id}"))
-            table = dict(detail["table"], parentMenuId=2)
+                           {"dataSourceConfigId": 0, "tableNames": list(tables)}))
+        for table_id, (table_name, conditions) in zip(ids, tables.items()):
+            table, columns = self.configure(table_id, conditions, _RENAMES.get(table_name, {}))
             business = table["businessName"]
-            self.assertEqual((table["moduleName"], table["templateType"], table["scene"]), ("infra", 1, 1))
-            columns = []
-            for column in detail["columns"]:
-                condition = conditions.get(column["columnName"])
-                columns.append(dict(column, listOperation=condition is not None,
-                                    listOperationCondition=condition or "="))
-            # 主键与 DATE 列按 Java 推导：Long / LocalDate
             types = {c["columnName"]: (c["dataType"], c["javaType"]) for c in columns}
-            date_column = "ship_date" if table_name == "infra_demo_order" else "visit_date"
-            self.assertEqual(types[date_column], ("DATE", "LocalDate"))
-            self.assertEqual(columns[0]["primaryKey"], True)
-            self.assertEqual(columns[0]["javaType"], "Long")
-            self.assertTrue(ok(self.send("PUT", "/admin-api/infra/codegen/update", {"table": table, "columns": columns})))
+            if table_name in _JAVA_FALLBACK:
+                self.assert_java_fallback(table_id, table, types)
+                continue
+            # DATE 列按 Java 推导 LocalDate；布尔 deleted（tinyint(1)、boolean）的元数据为 BIT
+            if table_name in _DATE_COLUMNS:
+                self.assertEqual(types[_DATE_COLUMNS[table_name]], ("DATE", "LocalDate"))
+            if table_name == "infra_demo_flag":
+                self.assertEqual(types["deleted"], ("BIT", "Boolean"))
+                self.assertEqual([c["columnName"] for c in columns][2:5], ["updater", "update_time", "creator"])
 
             files = ok(self.get(f"/admin-api/infra/codegen/preview?tableId={table_id}"))
             paths = [f["filePath"] for f in files]
@@ -86,5 +106,22 @@ class CodegenNativeGenerate(unittest.TestCase):
                 self.assertEqual(archive.namelist(), paths)
                 for name in paths:
                     self.assertEqual(archive.read(name).decode("utf-8"), code[name])
+            if table_name in _RENAMES:
+                # 租户、审计列的 repo 引用随改名后的字段（列名不变）
+                repo = code[f"rust/infra/src/{business}/repo.rs"]
+                for variant in ("WorkspaceId", "ChangedBy", "ChangedAt"):
+                    self.assertIn(f"Column::{variant}", repo)
+                for stale in ("Column::TenantId", "Column::Updater", "Column::UpdateTime"):
+                    self.assertNotIn(stale, repo)
+                self.assertIn("not_deleted_bool(Entity)", repo)
             with open(os.path.join(self.output, f"{table_name}.zip"), "wb") as file:
                 file.write(payload)
+
+    def assert_java_fallback(self, table_id, table, types):
+        """自定义枚举、timestamptz 在元数据里归为 VARCHAR、TIMESTAMP（同 Java），按实际列类型输出 Java 后端。"""
+        self.assertEqual((types["mood"], types["happened_at"]), (("VARCHAR", "String"), ("TIMESTAMP", "LocalDateTime")))
+        files = ok(self.get(f"/admin-api/infra/codegen/preview?tableId={table_id}"))
+        paths = [f["filePath"] for f in files]
+        self.assertFalse([p for p in paths if p.startswith("rust/")], paths)
+        business, simple = table["businessName"], table["className"]
+        self.assertTrue([p for p in paths if p.endswith(f"/service/{business}/{simple}ServiceImpl.java")], paths)

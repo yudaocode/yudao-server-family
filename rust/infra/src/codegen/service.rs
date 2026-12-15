@@ -16,9 +16,10 @@ use yudao_framework::web::{PageParam, PageResult, paginate};
 use yudao_framework::{Error, Result};
 
 use super::builder::{self, ColumnDefault};
-use super::engine::{self, CodegenSettings, GenerateError, GenerateInput};
+use super::engine::{self, CodegenBackend, CodegenSettings, GenerateError, GenerateInput};
 use super::meta::{self, DbTable, DbTableInfo};
 use super::model::{ColumnData, TableData};
+use super::rust::SourceTypes;
 use crate::InfraCtx;
 use crate::datasource::{CONNECT_TIMEOUT, ID_MASTER, jdbc_to_driver_url};
 use crate::entity::codegen_column::{
@@ -735,6 +736,34 @@ pub(crate) fn column_data(model: &codegen_column::Model) -> ColumnData {
     }
 }
 
+/// Rust 原生后端要确认的实际列类型：只在 Rust 后端、单表、PostgreSQL 数据源时读取（导入时存的 JDBC 类型把枚举、
+/// `timestamptz` 等归一，见 [`SourceTypes`]）；读取失败时记警告，这张表输出 Java 后端。
+async fn source_types(
+    ctx: &InfraCtx,
+    settings: &CodegenSettings,
+    db_type: &str,
+    table: &codegen_table::Model,
+) -> SourceTypes {
+    if settings.backend != CodegenBackend::Rust
+        || db_type != "POSTGRE_SQL"
+        || table.template_type != 1
+    {
+        return SourceTypes::Unchecked;
+    }
+    let name = table.table_name.clone();
+    match with_source_db(ctx, table.data_source_config_id, async |db| {
+        meta::postgres_column_types(db, &name).await
+    })
+    .await
+    {
+        Ok(types) => SourceTypes::Postgres(types),
+        Err(error) => {
+            tracing::warn!(table = %name, %error, "读不到表的实际列类型，代码生成输出 Java 后端");
+            SourceTypes::Unavailable(error.to_string())
+        }
+    }
+}
+
 /// `generationCodes`：返回按输出顺序排列的（文件路径，代码）。
 pub(crate) async fn generation_codes(
     ctx: &InfraCtx,
@@ -777,6 +806,7 @@ pub(crate) async fn generation_codes(
         }
     }
     let db_type = db_type_of(ctx, table.data_source_config_id).await?;
+    let source_types = source_types(ctx, settings, db_type, &table).await;
     let table = table_data(&table);
     let columns: Vec<ColumnData> = columns.iter().map(column_data).collect();
     let settings = settings.clone();
@@ -790,6 +820,7 @@ pub(crate) async fn generation_codes(
                 columns: &columns,
                 sub_tables: &sub_tables,
                 sub_columns_list: &sub_columns_list,
+                source_types: &source_types,
             },
         )
     })

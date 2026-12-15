@@ -1,5 +1,5 @@
 //! ${rust.comment}管理：由代码生成器按表 `${rust.tableName}` 生成，对应 Java `${rust.name}Controller`、
-//! `${rust.name}ServiceImpl` 与 `${rust.name}Mapper`，不含导出 Excel 与导入接口。
+//! `${rust.name}ServiceImpl` 与 `${rust.name}Mapper`，含导出 Excel（`/export-excel`），不含导入接口。
 //!
 //! 接入 `rust/${rust.module}`：
 //!
@@ -7,10 +7,14 @@
 //!    `required_tables()` 加入 `TableColumns::of(entity::${rust.business}::Entity)#if ($rust.softDelete).with_soft_delete()#end`；
 //! 2. `src/entity/mod.rs` 声明 `pub(crate) mod ${rust.business};`；
 //! 3. 把 `src/error_code_手动操作.rs` 的错误码移入 `src/error_code.rs` 并补上编号；
-//! 4. 执行 `sql/sql.sql` 创建菜单与按钮权限；
+//! 4. 执行 `sql/sql.sql` 创建菜单与按钮权限（查询、创建、更新、删除、导出）。PostgreSQL：该 SQL 插入 `system_menu`
+//!    时不写 `id`、按 `lastval()` 取父菜单编号，而仓库根 `sql/postgresql/ruoyi-vue-pro.sql` 的 `system_menu.id`
+//!    没有默认值（应用按 `system_menu_seq` 取号），原样执行报 NOT NULL。在同一个会话里依次执行：
+//!    `ALTER TABLE system_menu ALTER COLUMN id SET DEFAULT nextval('system_menu_seq');`、`sql/sql.sql`、
+//!    `ALTER TABLE system_menu ALTER COLUMN id DROP DEFAULT;`（执行期间不要有其它程序写 `system_menu`）；
 //! 5. 在 `rust/` 执行 `cargo fmt`（生成的代码未按 rustfmt 的行宽换行）。
 //!
-//! 路由的状态类型要能经 `FromRef` 取出 `DatabaseConnection`（infra 的 `InfraCtx`、system 的 `Ctx` 已实现）。
+//! 路由的状态类型要能经 `FromRef` 取出 `DatabaseConnection`#if ($rust.exportDict)与导出字典列用的 `Option<Dicts>`#end（infra 的 `InfraCtx`、system 的 `Ctx` 已实现）。
 
 mod dto;
 mod handler;

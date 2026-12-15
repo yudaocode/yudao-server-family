@@ -4,10 +4,13 @@
 //! - 文件是 XLSX，文件名沿用 Java 的 `.xls` 后缀；只有一个 sheet，一行表头；
 //! - 表头样式同 Fesod `DefaultStyle`：宋体 14 号加粗、25% 灰实心填充、细边框、水平垂直居中、自动换行；
 //!   内容单元格无样式（日期除外）；
-//! - 单元格类型：`Long` 写文本（Java `LongStringConverter`，避免精度丢失）、`Integer` 写数值、
-//!   `LocalDateTime` 写日期（数字格式 `yyyy-MM-dd HH:mm:ss`）、`String` 写文本、null 写空单元格；
+//! - 单元格类型：`Long` 写文本（Java `LongStringConverter`，避免精度丢失）、`Integer` 与 `Double` 写数值、
+//!   `Boolean` 写布尔、`LocalDateTime` 写日期（数字格式 `yyyy-MM-dd HH:mm:ss`）、`LocalDate` 写日期（数字格式
+//!   `yyyy-MM-dd`，Fesod `LocalDateDateConverter`）、`String` 写文本、null 写空单元格；
 //! - 列宽同 Java `ColumnWidthMatchStyleStrategy`：表头与各单元格 UTF-8 字节数的最大值加 2，上限 255；
-//!   日期按 `LocalDateTime.toString()` 计长度；
+//!   日期按 `LocalDateTime.toString()` 计长度（`LocalDate` 按当天零点，如 `2000-01-02T00:00`），布尔按
+//!   `true`/`false`，`Double` 按 `BigDecimal.valueOf(value).toString()`（`Double.toString` 按最短表示近似）。
+//!   这几类的单元格类型、格式与列宽对照了 Fesod 2.1.0-incubating 的实际写出（rust/DIFF.md 代码生成一节）；
 //! - 响应头 `Content-Disposition: attachment;filename=<URLEncoder 编码>`（空格为 `+`）、
 //!   `Content-Type: application/vnd.ms-excel;charset=UTF-8`。整个文件在内存里生成后一次返回，
 //!   生成失败时返回 JSON `CommonResult`（前端按 `application/json` 识别失败）。
@@ -37,7 +40,7 @@ use axum::response::{IntoResponse, Response};
 use std::io::Read;
 
 use calamine::{Data, Reader, SheetType, open_workbook_auto_from_rs};
-use chrono::{NaiveDateTime, Timelike};
+use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, FormatPattern, Workbook};
 
 use crate::error::{Error, Result};
@@ -45,6 +48,7 @@ use crate::util::str::trim_space_and_c0_controls;
 
 const MAX_COLUMN_WIDTH: usize = 255;
 const DATE_TIME_FORMAT: &str = "yyyy-MM-dd HH:mm:ss";
+const DATE_FORMAT: &str = "yyyy-MM-dd";
 const CONTENT_TYPE: &str = "application/vnd.ms-excel;charset=UTF-8";
 
 /// 导入文件解压后的总字节上限。
@@ -59,8 +63,13 @@ const ZIP_MAX_INFLATE_RATIO: u64 = 100;
 pub enum Cell {
     Empty,
     Text(String),
+    /// Java `Integer` 等整数（列宽按整数文字）。
     Number(f64),
+    /// Java `Double`（列宽按 `BigDecimal.valueOf(value).toString()`）。
+    Double(f64),
+    Bool(bool),
     DateTime(NaiveDateTime),
+    Date(NaiveDate),
 }
 
 impl Cell {
@@ -70,9 +79,72 @@ impl Cell {
             Cell::Empty => None,
             Cell::Text(text) => Some(text.len()),
             Cell::Number(number) => Some(java_number_string(*number).len()),
+            Cell::Double(number) => Some(java_double_decimal_string(*number).len()),
+            Cell::Bool(value) => Some(if *value { 4 } else { 5 }),
             Cell::DateTime(value) => Some(java_local_date_time_string(value).len()),
+            Cell::Date(value) => {
+                Some(java_local_date_time_string(&value.and_time(chrono::NaiveTime::MIN)).len())
+            }
         }
     }
+}
+
+/// `BigDecimal.valueOf(value).toString()`：`Double.toString` 的文字（1e-3 ≤ |x| < 1e7 时为小数形式，至少一位
+/// 小数；其余为科学计数）再按 `BigDecimal#toString` 输出（指数为正或调整后的指数小于 -6 时用 `E+n`/`E-n`）。
+/// 有效数字取 Rust 的最短表示，JDK 17 `Double.toString` 个别值会多出位数，只影响列宽。
+fn java_double_decimal_string(value: f64) -> String {
+    if !value.is_finite() {
+        return if value.is_nan() {
+            "NaN".to_owned()
+        } else if value > 0.0 {
+            "Infinity".to_owned()
+        } else {
+            "-Infinity".to_owned()
+        };
+    }
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    let abs = value.abs();
+    if abs == 0.0 || (1e-3..1e7).contains(&abs) {
+        let text = abs.to_string();
+        let text = if text.contains('.') {
+            text
+        } else {
+            format!("{text}.0")
+        };
+        return format!("{sign}{text}");
+    }
+    // 科学计数：最短有效数字 d1.d2…×10^exp，Double.toString 至少写一位小数
+    let scientific = format!("{abs:e}");
+    let (mantissa, exp) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exp: i64 = exp.parse().unwrap_or(0);
+    let mut digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    if digits.len() == 1 {
+        digits.push('0');
+    }
+    let n = digits.len() as i64;
+    let scale = (n - 1) - exp;
+    let text = if scale >= 0 && exp >= -6 {
+        let scale = scale as usize;
+        if digits.len() > scale {
+            let (int, frac) = digits.split_at(digits.len() - scale);
+            if frac.is_empty() {
+                int.to_owned()
+            } else {
+                format!("{int}.{frac}")
+            }
+        } else {
+            format!("0.{}{digits}", "0".repeat(scale - digits.len()))
+        }
+    } else {
+        let (first, rest) = digits.split_at(1);
+        let point = if rest.is_empty() {
+            String::new()
+        } else {
+            format!(".{rest}")
+        };
+        format!("{first}{point}E{}{exp}", if exp >= 0 { "+" } else { "" })
+    };
+    format!("{sign}{text}")
 }
 
 /// `BigDecimal.toString()` 的常见情形：整数不带小数点。
@@ -153,6 +225,27 @@ impl IntoCell for NaiveDateTime {
     }
 }
 
+/// Java `LocalDate`：日期单元格（`yyyy-MM-dd`）。
+impl IntoCell for NaiveDate {
+    fn into_cell(self) -> Cell {
+        Cell::Date(self)
+    }
+}
+
+/// Java `Boolean`：布尔单元格。
+impl IntoCell for bool {
+    fn into_cell(self) -> Cell {
+        Cell::Bool(self)
+    }
+}
+
+/// Java `Double`：数值单元格。
+impl IntoCell for f64 {
+    fn into_cell(self) -> Cell {
+        Cell::Double(self)
+    }
+}
+
 impl<T: IntoCell> IntoCell for Option<T> {
     fn into_cell(self) -> Cell {
         self.map_or(Cell::Empty, IntoCell::into_cell)
@@ -202,7 +295,8 @@ impl ExcelSheet {
             .set_align(FormatAlign::VerticalCenter)
             .set_text_wrap()
             .set_locked();
-        let date_format = Format::new().set_num_format(DATE_TIME_FORMAT);
+        let date_time_format = Format::new().set_num_format(DATE_TIME_FORMAT);
+        let date_format = Format::new().set_num_format(DATE_FORMAT);
         let mut workbook = Workbook::new();
         let sheet = workbook.add_worksheet();
         sheet.set_name(&self.name).map_err(Error::internal)?;
@@ -224,12 +318,22 @@ impl ExcelSheet {
                             .write_string(row_no, col_no, text)
                             .map_err(Error::internal)?;
                     }
-                    Cell::Number(number) => {
+                    Cell::Number(number) | Cell::Double(number) => {
                         sheet
                             .write_number(row_no, col_no, *number)
                             .map_err(Error::internal)?;
                     }
+                    Cell::Bool(value) => {
+                        sheet
+                            .write_boolean(row_no, col_no, *value)
+                            .map_err(Error::internal)?;
+                    }
                     Cell::DateTime(value) => {
+                        sheet
+                            .write_datetime_with_format(row_no, col_no, value, &date_time_format)
+                            .map_err(Error::internal)?;
+                    }
+                    Cell::Date(value) => {
                         sheet
                             .write_datetime_with_format(row_no, col_no, value, &date_format)
                             .map_err(Error::internal)?;
@@ -556,6 +660,82 @@ mod tests {
             url_encode("API 访问日志.xls"),
             "API+%E8%AE%BF%E9%97%AE%E6%97%A5%E5%BF%97.xls"
         );
+    }
+
+    /// 与 Fesod 2.1.0-incubating 实际写出对照（ExcelUtils.write 的注册，生成 RespVO 的七种字段类型，三行：
+    /// 全有值、日期为 null、只有编号）：Java 读回的列宽为 18、14、8、8、8、18、21。
+    #[test]
+    fn generated_resp_cells_match_fesod_widths() {
+        let headers = [
+            "编号",
+            "名称",
+            "状态",
+            "已付",
+            "金额",
+            "发货日期",
+            "创建时间",
+        ];
+        let date = NaiveDate::from_ymd_opt(2000, 1, 2).unwrap();
+        let rows = [
+            excel_row![
+                9_007_199_254_740_993_i64,
+                "日期订单",
+                2_i32,
+                true,
+                12.5_f64,
+                date,
+                date.and_hms_opt(3, 4, 5).unwrap()
+            ],
+            excel_row![
+                7_i64,
+                "x",
+                0_i32,
+                false,
+                3.0_f64,
+                None::<NaiveDate>,
+                None::<NaiveDateTime>
+            ],
+            excel_row![
+                8_i64,
+                None::<String>,
+                None::<i32>,
+                None::<bool>,
+                None::<f64>,
+                None::<NaiveDate>,
+                None::<NaiveDateTime>
+            ],
+        ];
+        let widths: Vec<usize> = headers
+            .iter()
+            .enumerate()
+            .map(|(col, header)| {
+                rows.iter()
+                    .filter_map(|row| row[col].width())
+                    .fold(header.len(), usize::max)
+                    + 2
+            })
+            .collect();
+        assert_eq!(widths, [18, 14, 8, 8, 8, 18, 21]);
+        assert_eq!(rows[0][3], Cell::Bool(true));
+        assert_eq!(rows[0][5], Cell::Date(date));
+        assert_eq!(rows[0][4], Cell::Double(12.5));
+        for (value, text) in [
+            (3.0, "3.0"),
+            (12.5, "12.5"),
+            (0.0, "0.0"),
+            (-0.5, "-0.5"),
+            (1e7, "1.0E+7"),
+            (12_345_678.0, "12345678"),
+            (1.5e-5, "0.000015"),
+            (1e-7, "1.0E-7"),
+        ] {
+            assert_eq!(java_double_decimal_string(value), text, "{value}");
+        }
+        let mut sheet = ExcelSheet::new("数据", &headers);
+        for row in rows {
+            sheet.push(row);
+        }
+        assert!(sheet.to_xlsx().unwrap().starts_with(b"PK"));
     }
 
     #[tokio::test]
