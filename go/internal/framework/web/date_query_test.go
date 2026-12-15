@@ -307,6 +307,97 @@ func TestDateTimeTrailingPoint(t *testing.T) {
 	}
 }
 
+// dateRangeKnown testdata/date_range_java_probe.tsv 里已登记的差异（go/AGENTS.md 第 13 节）：BETWEEN_DT 合法而超出
+// 1–9999 的带符号年份 Java 接受，Go 按格式错误。
+var dateRangeKnown = map[string]bool{
+	"BETWEEN_DT happenTime=%2B12000-01-02T12:00:00": true,
+	"BETWEEN_DT happenTime=-0001-01-02T12:00:00":    true,
+	"BETWEEN_DT happenTime=%2B00000-01-02T12:00:00": true,
+}
+
+// TestDateRangeMatchesJava 60afe45 复核的两项，期望来自 Java 基线 9be291b8 实跑（探针
+// output/family-six-system-infra.PUzvG2/go/r22/java-date-probe，装配同 r18、服务时区 Asia/Shanghai，三种 Accept-Language
+// 各 40 条，复制为 testdata/date_range_java_probe.tsv）：BETWEEN_DT 为生成的 `@Schema @DateTimeFormat LocalDateTime[]`，
+// `+` 加 5 位以上、1–9999 内的年份在 `yyyy-MM-dd HH:mm:ss` 与 ISO 两种写法下都是这一年（r22 之前 Go 400），多个同名值的
+// 回退把它当作 ISO；BETWEEN_D 为自定义 javaType=Date 的 `Date[]`（SimpleDateFormat 非宽松：没有 ISO 回退、位数不限、
+// 秒之后的文本不看，目标类型 java.util.Date；r22 之前 Go 同 LocalDateTime[]）。Java 为 400 的行一律比较完整文案。
+func TestDateRangeMatchesJava(t *testing.T) {
+	saved := TimeZone()
+	defer SetTimeZone(saved)
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetTimeZone(shanghai)
+	data, err := os.ReadFile(filepath.Join("testdata", "date_range_java_probe.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) != 3*2*40 {
+		t.Fatalf("探针 %d 行，应为 240", len(lines))
+	}
+	for _, line := range lines {
+		cols := strings.SplitN(line, "\t", 4)
+		mode, query := cols[0], cols[2]
+		var java struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+			Data *struct {
+				HappenTime []*string `json:"happenTime"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(cols[3], "200 ")), &java); err != nil {
+			t.Fatalf("%s: %v", cols[3], err)
+		}
+		b := &QueryBinder{params: ParamsFromQuery(strings.ReplaceAll(query, "+", "%2B")), bindErrors: map[string]error{}}
+		b.Page(true)
+		var got string
+		if mode == "BETWEEN_DT" {
+			value := b.DateTimeRange("happenTime")
+			got = formatDateTimes(value[0], value[1])
+		} else {
+			value := b.DateRange("happenTime")
+			parts := []string{"null", "null"}
+			for i, v := range value {
+				if v != nil {
+					parts[i] = v.In(shanghai).Format("2006-01-02 15:04:05.000")
+				}
+			}
+			got = strings.Join(parts, ",")
+		}
+		var goMsg string
+		if err := b.Err(); err != nil {
+			goMsg = err.(*exception.ServiceError).Msg
+			got = "400"
+		}
+		if dateRangeKnown[mode+" "+query] {
+			if java.Code != 0 || got != "400" {
+				t.Errorf("%s %s %s：已登记差异应为 Java 成功、Go 400，得到 Java %d、Go %s", mode, cols[1], query, java.Code, got)
+			}
+			continue
+		}
+		switch java.Code {
+		case 0:
+			want := []string{"null", "null"}
+			for i := 0; i < len(java.Data.HappenTime) && i < 2; i++ {
+				if java.Data.HappenTime[i] != nil {
+					want[i] = *java.Data.HappenTime[i]
+				}
+			}
+			if got != strings.Join(want, ",") {
+				t.Errorf("%s %s %s：Java %v，Go %s %s", mode, cols[1], query, want, got, goMsg)
+			}
+		case 400:
+			if got != "400" || goMsg != java.Msg {
+				t.Errorf("%s %s %s：\nJava %s\nGo   %s（%s）", mode, cols[1], query, java.Msg, goMsg, got)
+			}
+		default:
+			t.Errorf("%s %s %s：Java %d 没有登记", mode, cols[1], query, java.Code)
+		}
+	}
+}
+
 // formatDateTimes 照 Java LocalDateTime#toString：`yyyy-MM-ddTHH:mm`，秒或小数不为零时再带秒与小数。
 func formatDateTimes(values ...*time.Time) string {
 	parts := make([]string, len(values))

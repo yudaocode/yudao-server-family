@@ -16,6 +16,7 @@ func TestGoQueryDateColumns(t *testing.T) {
 		{"LocalDate", "BETWEEN", `b.LocalDateRange("birthDate")`, `q = db.BetweenLocalDateIfPresent(q, "birth_date", req.BirthDate[0], req.BirthDate[1])`},
 		{"LocalDate", "LIKE", `b.String("birthDate")`, `q = db.LikeDateIfPresent(q, "birth_date", req.BirthDate)`},
 		{"LocalDateTime", "BETWEEN", `b.DateTimeRange("birthDate")`, `q = db.BetweenIfPresent(q, "birth_date", req.BirthDate[0], req.BirthDate[1])`},
+		{"Date", "BETWEEN", `b.DateRange("birthDate")`, `q = db.BetweenIfPresent(q, "birth_date", req.BirthDate[0], req.BirthDate[1])`},
 		{"LocalDateTime", "=", `b.String("birthDate")`, `q = db.EqIfPresent(q, "birth_date", req.BirthDate)`},
 		{"LocalDateTime", "LIKE", `b.String("birthDate")`, `q = db.LikeDateTimeIfPresent(q, "birth_date", req.BirthDate)`},
 		{"Date", "LIKE", `b.String("birthDate")`, `q = db.LikeDateTimeIfPresent(q, "birth_date", req.BirthDate)`},

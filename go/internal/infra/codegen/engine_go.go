@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
@@ -17,7 +18,11 @@ import (
 // 主键一律按 Long（int64）生成，与 web.ID、web.IDs 一致。
 
 type goColumn struct {
+	// Field 导出字段名（goFieldName 映射、assignGoFields 去重）；JSON 名照原 javaField，库列照 columnName。
 	Field string
+	// GormTag model 的 gorm 标签里列名之后的部分：字段名恰为 gorm 按名识别的 CreatedAt、UpdatedAt 时关掉自动填时间
+	// （gorm schema/field.go 对这两个名字的时间、整数字段默认 autoCreateTime、autoUpdateTime；Java 照写 null）。
+	GormTag string
 	// Base 是 BaseDO 与租户字段（createTime 等），model 里固定生成，不按字段单列。
 	Base bool
 	// Primary 是第一个主键字段，对应 model 的 ID。
@@ -72,23 +77,76 @@ func goKind(javaType string) string {
 	return "string"
 }
 
-// goFieldName 导出字段名：id 为 ID，其余首字母大写；首字符不是大写字母时加 X 前缀以保证导出。
+// goFieldName 导出字段名的映射（javaField 可以是任何合法的 Java 标识符，如 $price、_1，见 CodegenColumnSaveReqVO 只要求
+// 非空）：id 为 ID；Go 标识符不接受的字符（Go 只认字母、_ 与十进制数字，Java 另认 $ 等货币符号、连接标点、组合记号、
+// 字母数字等）按码点写成 U 加至少四位大写十六进制（$ 为 U0024）；再把首字符转大写，首字符不是大写字母（_、汉字等）时
+// 加 X 前缀以保证导出；空串为 X。映射可能重名（_1 与 x_1 都是 X_1），由 assignGoFields 去重。
 func goFieldName(javaField string) string {
 	if javaField == "id" {
 		return "ID"
 	}
-	name := upperFirst(javaField)
+	var b strings.Builder
+	for _, r := range javaField {
+		if r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "U%04X", r)
+		}
+	}
+	name := upperFirst(b.String())
 	for _, r := range name {
 		if !unicode.IsUpper(r) {
 			return "X" + name
 		}
-		break
+		return name
 	}
-	return name
+	return "X"
+}
+
+// goFixedModelFields model 里固定生成的字段（主键与 BaseDO、租户），普通列的字段名要避开。
+var goFixedModelFields = map[string]bool{"ID": true, "TenantID": true, "Creator": true, "CreateTime": true, "Updater": true,
+	"UpdateTime": true, "Deleted": true}
+
+// assignGoFields 给每一列定下唯一的导出字段名，不略过任何列：先主键与 BaseDO 列、再普通列，各按列顺序取 goFieldName；
+// 与已占用的名字（含 PageReqVO 的 Page，普通列另含 model 的固定字段）重名时依次加 _2、_3……（_1 与 x_1 为 X_1、X_1_2，
+// 业务主键表里普通的 id 列为 ID_2）。字段名变了的列重新生成各处表达式。
+func assignGoFields(columns []*genColumn, primary *genColumn) {
+	used := map[string]bool{"Page": true}
+	claim := func(c *genColumn, reserved map[string]bool) {
+		base := goFieldName(c.JavaField)
+		name := base
+		for n := 2; used[name] || reserved[name]; n++ {
+			name = base + "_" + strconv.Itoa(n)
+		}
+		used[name] = true
+		if name != c.Go.Field {
+			c.Go = newGoColumnNamed(c, name)
+		}
+	}
+	for _, c := range columns {
+		if c == primary || c.Go.Base {
+			claim(c, nil)
+		}
+	}
+	for _, c := range columns {
+		if c != primary && !c.Go.Base {
+			claim(c, goFixedModelFields)
+		}
+	}
 }
 
 func newGoColumn(c *genColumn) goColumn {
-	g := goColumn{Field: goFieldName(c.JavaField), Base: baseDOFields[c.JavaField], Kind: goKind(c.JavaType)}
+	return newGoColumnNamed(c, goFieldName(c.JavaField))
+}
+
+func newGoColumnNamed(c *genColumn, field string) goColumn {
+	g := goColumn{Field: field, Base: baseDOFields[c.JavaField], Kind: goKind(c.JavaType)}
+	switch field {
+	case "CreatedAt":
+		g.GormTag = ";autoCreateTime:false"
+	case "UpdatedAt":
+		g.GormTag = ";autoUpdateTime:false"
+	}
 	if c.IsCollection {
 		elem := map[string]string{"string": "string", "int": "int32", "long": "int64"}[g.Kind]
 		g.ModelType = "db.JSONList[" + elem + "]"
@@ -168,6 +226,10 @@ func goQuery(c *genColumn, g goColumn) (queryType, bind, condition string) {
 		between := "BetweenIfPresent"
 		if localDate {
 			bind, between = "b.LocalDateRange("+name+")", "BetweenLocalDateIfPresent"
+		} else if c.JavaType == "Date" {
+			// 自定义 javaType=Date：模板声明 Date[]，Spring 按 SimpleDateFormat 解析、没有 ISO 回退，错误的目标类型为
+			// java.util.Date（60afe45 之前同 LocalDateTime[]）
+			bind = "b.DateRange(" + name + ")"
 		}
 		condition = "q = db." + between + "(q, " + column + ", " + field + "[0], " + field + "[1])"
 	case c.ListOperationCondition == "=" || c.ListOperationCondition == "BETWEEN":
@@ -195,15 +257,25 @@ func goQuery(c *genColumn, g goColumn) (queryType, bind, condition string) {
 func newGoContext(ctx *genContext) goContext {
 	g := goContext{Package: ctx.Table.BusinessName, Struct: goFieldName(ctx.SimpleClassName), AdminScene: ctx.Table.Scene != sceneApp}
 	g.ErrNotExists = g.Struct + "NotExists"
-	g.PrimaryColumn, g.PKField, g.PKJSON = "id", "ID", "id"
-	if ctx.PrimaryColumn != nil {
-		ctx.PrimaryColumn.Go.Primary = true
-		g.PrimaryColumn, g.PKField, g.PKJSON = ctx.PrimaryColumn.ColumnName, ctx.PrimaryColumn.Go.Field, ctx.PrimaryColumn.JavaField
+	// 没有标主键的字段时 model 的 ID 固定对应 id 列；有 id 列时按主键生成（同 MyBatis-Plus 默认的 id 主键），不再另起一个
+	// 同列的字段（修订前按字段名重名略过，请求与详情里都没有这一列）
+	primary := ctx.PrimaryColumn
+	if primary == nil {
+		for _, c := range ctx.Columns {
+			if strings.EqualFold(c.ColumnName, "id") {
+				primary = c
+				break
+			}
+		}
 	}
-	fields := map[string]bool{"ID": true, "TenantID": true, "Creator": true, "CreateTime": true, "Updater": true,
-		"UpdateTime": true, "Deleted": true}
+	assignGoFields(ctx.Columns, primary)
+	g.PrimaryColumn, g.PKField, g.PKJSON = "id", "ID", "id"
+	if primary != nil {
+		primary.Go.Primary = true
+		g.PrimaryColumn, g.PKField, g.PKJSON = primary.ColumnName, primary.Go.Field, primary.JavaField
+	}
 	for _, c := range ctx.Columns {
-		if c.Go.Base || c == ctx.PrimaryColumn {
+		if c.Go.Base || c == primary {
 			if c.ListOperationResult {
 				g.RespColumns = append(g.RespColumns, c)
 			}
@@ -212,10 +284,6 @@ func newGoContext(ctx *genContext) goContext {
 			}
 			continue
 		}
-		if fields[c.Go.Field] {
-			continue // 与固定字段重名（如没有主键标记的 id 列）
-		}
-		fields[c.Go.Field] = true
 		g.ModelColumns = append(g.ModelColumns, c)
 		if c.CreateOperation || c.UpdateOperation {
 			g.SaveColumns = append(g.SaveColumns, c)
@@ -236,7 +304,7 @@ func newGoContext(ctx *genContext) goContext {
 		}
 	}
 	for _, c := range append(append([]*genColumn{}, g.SaveColumns...), g.RespColumns...) {
-		if c.Go.Kind == "decimal" && !c.IsCollection && !c.Go.Base && c != ctx.PrimaryColumn {
+		if c.Go.Kind == "decimal" && !c.IsCollection && !c.Go.Base && c != primary {
 			g.HandlerJSON = true
 		}
 		if c.IsLongCollection {

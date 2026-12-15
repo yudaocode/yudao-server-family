@@ -26,15 +26,18 @@ SecurityBackend 与真实登录的管理员令牌），上海、UTC、零点拨�
   纪元日，Go 保留毫秒时间戳（已登记的差异），取服务时区的那一天
 """
 
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 
-from e2e_support import env, is_postgres, root_admin, run_sql
+from e2e_support import env, is_postgres, request, root_admin, run_sql
+from test_auth_login import bearer
 from test_infra_codegen import api, detail, import_one, update_body
 from test_system_admin import ok, root_token, tag
 
@@ -818,6 +821,149 @@ def ddl(name, pk):
             f"PRIMARY KEY ({pk})) AUTO_INCREMENT = 405 COMMENT = '生成库存';")
 
 
+FIELD_PROOF = r'''package PKG
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"yudao-server-family/go/internal/framework/db"
+	yredis "yudao-server-family/go/internal/framework/redis"
+	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system"
+)
+
+// TestGeneratedFieldNames 管理端保存的属性名（$price、_1、x_1、普通的 id、page、createdAt）经下载的 ZIP 编译后，经 HTTP
+// 新增、修改与详情读回：每个 JSON 名都在、值都写进对应的列，修改只改非 null 的字段，createdAt 不被 gorm 自动填时间。
+func TestGeneratedFieldNames(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	saved := web.TimeZone()
+	defer web.SetTimeZone(saved)
+	web.SetTimeZone(time.UTC)
+	gdb, err := db.Open(os.Getenv("CODEGEN_RUN_DB"), time.UTC, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		sqlDB, _ := gdb.DB()
+		_ = sqlDB.Close()
+	}()
+	rc, err := yredis.Open(ctx, os.Getenv("E2E_SERVER_REDIS_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	module := system.New(gdb, rc, nil, system.Config{}, system.InfraAPI{})
+	router := gin.New()
+	router.Use(web.Authenticate(module.SecurityBackend()))
+	NewHandler(NewService(gdb)).Register(web.NewRouteGroup(router.Group("/admin-api")))
+	server := httptest.NewServer(router)
+	defer server.Close()
+	paths := map[string]string{}
+	for _, route := range router.Routes() {
+		paths[path.Base(route.Path)] = route.Path
+	}
+	call := func(method, op, query string, body any) any {
+		var payload []byte
+		if body != nil {
+			if payload, err = json.Marshal(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req, err := http.NewRequest(method, server.URL+paths[op]+query, bytes.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+os.Getenv("CODEGEN_RUN_TOKEN"))
+		req.Header.Set("tenant-id", os.Getenv("CODEGEN_RUN_TENANT"))
+		res, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		t.Logf("EVIDENCE field-names %s %s%s %s => %d %s", method, op, query, payload, res.StatusCode, raw)
+		var result map[string]any
+		if res.StatusCode != http.StatusOK || json.Unmarshal(raw, &result) != nil || result["code"] != float64(0) {
+			t.Fatalf("%s %s：%d %s", method, op, res.StatusCode, raw)
+		}
+		return result["data"]
+	}
+	check := func(id any, want map[string]any, step string) {
+		got := call(http.MethodGet, "get", fmt.Sprintf("?id=%v", id), nil).(map[string]any)
+		for key, value := range want {
+			if actual, ok := got[key]; !ok || !reflect.DeepEqual(actual, value) {
+				t.Fatalf("%s：详情 %q = %#v（存在 %v），应为 %#v；%v", step, key, actual, ok, value, got)
+			}
+		}
+	}
+	id := call(http.MethodPost, "create", "", map[string]any{"name": "字段名", "$price": "p-1", "_1": "u-1", "x_1": "x-1",
+		"id": 7001, "page": 3, "createdAt": nil})
+	check(id, map[string]any{"inventoryNo": id, "name": "字段名", "$price": "p-1", "_1": "u-1", "x_1": "x-1",
+		"id": float64(7001), "page": float64(3), "createdAt": nil}, "新增")
+	at := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC).UnixMilli()
+	call(http.MethodPut, "update", "", map[string]any{"inventoryNo": id, "name": "字段名-改", "$price": "p-2", "x_1": "x-2",
+		"id": 7002, "page": 4, "createdAt": at})
+	check(id, map[string]any{"inventoryNo": id, "name": "字段名-改", "$price": "p-2", "_1": "u-1", "x_1": "x-2",
+		"id": float64(7002), "page": float64(4), "createdAt": float64(at)}, "修改")
+	// 分页按第二个重名映射的列（x_1）与 page 过滤
+	page := call(http.MethodGet, "page", "?pageNo=1&pageSize=10&x_1=x-2&page=4", nil).(map[string]any)
+	list := page["list"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["inventoryNo"] != id {
+		t.Fatalf("分页 x_1=x-2&page=4：%v", page)
+	}
+	if empty := call(http.MethodGet, "page", "?pageNo=1&pageSize=10&x_1=x-1", nil).(map[string]any); empty["total"] != float64(0) {
+		t.Fatalf("分页 x_1=x-1 应为空：%v", empty)
+	}
+	fmt.Printf("FIELD_ROW_ID=%v\n", id)
+}
+'''
+
+
+def field_ddl(name):
+    """属性名用例的表：业务主键 inventory_no，普通列 price、u1、x1、id、page、created_at（属性名在管理端改）。"""
+    own = [("price", "varchar(60)", "价格"), ("u1", "varchar(60)", "下划线"), ("x1", "varchar(60)", "同名映射"),
+           ("id", "bigint", "外部编号"), ("page", "int", "页码"), ("created_at", "datetime", "外部创建时间")]
+    if is_postgres():
+        pg_kind = {"bigint": "int8", "int": "int4", "datetime": "timestamp"}
+        columns = (["inventory_no int8 NOT NULL", "name varchar(60) NOT NULL"]
+                   + [f"{column} {pg_kind.get(kind, kind)} NULL" for column, kind, _ in own]
+                   + ["creator varchar(64) NULL DEFAULT ''", "create_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                      "updater varchar(64) NULL DEFAULT ''", "update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                      "deleted int2 NOT NULL DEFAULT 0", "tenant_id int8 NOT NULL DEFAULT 0",
+                      f"CONSTRAINT pk_{name} PRIMARY KEY (inventory_no)"])
+        comments = {"inventory_no": "库存编号", "name": "名称", **{column: text for column, _, text in own},
+                    "creator": "创建者", "create_time": "创建时间", "updater": "更新者", "update_time": "更新时间",
+                    "deleted": "是否删除", "tenant_id": "租户编号"}
+        return (f"CREATE SEQUENCE {name}_seq START 405; CREATE TABLE {name} ({', '.join(columns)}); "
+                f"COMMENT ON TABLE {name} IS '字段名'; "
+                + " ".join(f"COMMENT ON COLUMN {name}.{column} IS '{text}';" for column, text in comments.items()))
+    return (f"CREATE TABLE {name} (inventory_no bigint NOT NULL AUTO_INCREMENT COMMENT '库存编号', "
+            "name varchar(60) NOT NULL COMMENT '名称', "
+            + "".join(f"{column} {kind} NULL COMMENT '{text}', " for column, kind, text in own)
+            + "creator varchar(64) NULL DEFAULT '' COMMENT '创建者', "
+            "create_time datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间', "
+            "updater varchar(64) NULL DEFAULT '' COMMENT '更新者', "
+            "update_time datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间', "
+            "deleted bit(1) NOT NULL DEFAULT b'0' COMMENT '是否删除', "
+            "tenant_id bigint NOT NULL DEFAULT 0 COMMENT '租户编号', "
+            "PRIMARY KEY (inventory_no)) AUTO_INCREMENT = 405 COMMENT = '字段名';")
+
+
 def database_url():
     scheme = "postgres" if is_postgres() else "mysql"
     query = "?sslmode=disable" if is_postgres() else ""
@@ -962,6 +1108,71 @@ class GeneratedGoTest(unittest.TestCase):
     def test_date_query_like(self):
         self.generate_and_run("inventory_no", "LIKE")
         self.generate_and_run("id", "LIKE")
+
+    def test_field_names(self):
+        """管理端把属性名改成 $price、_1、x_1（Java 只要求非空，三者都是合法且不同的属性），连同普通的 id 列、page 与
+        createdAt，下载 ZIP 编译后经 HTTP 新增、修改、详情与分页，直接 SQL 读回每一列。60afe45 复验：$price 生成
+        X$price、下载为业务码 500；_1 与 x_1 都是 X_1、第二列被略过，新增成功而库里为 NULL、详情缺字段。"""
+        name = f"gen_attr_{tag()}"
+        run_sql(field_ddl(name), rewrite=False)
+        table_id = import_one(name)
+        body = update_body(detail(table_id))
+        aliases = {"price": "$price", "u1": "_1", "x1": "x_1", "id": "id", "page": "page", "created_at": "createdAt"}
+        for column in body["columns"]:
+            if column["columnName"] in aliases:
+                column.update(javaField=aliases[column["columnName"]], createOperation=True, updateOperation=True,
+                              listOperationResult=True, listOperation=column["columnName"] in ("x1", "page"),
+                              listOperationCondition="=")
+        self.assertEqual(api("PUT", "/infra/codegen/update", body=body), ok(True))
+        stored = {c["columnName"]: c["javaField"] for c in detail(table_id)["columns"] if c["columnName"] in aliases}
+        self.assertEqual(stored, aliases)
+        status, _, data = request("GET", f"/admin-api/infra/codegen/download?tableId={table_id}",
+                                  headers=bearer(root_token()), raw=True)
+        self.assertTrue(data.startswith(b"PK"), (status, data[:300]))
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            source = {Path(entry).name: archive.read(entry).decode("utf-8") for entry in archive.namelist()
+                      if entry.endswith(".go")}
+        self.assertEqual(sorted(source), ["errorcode.go", "handler.go", "model.go", "service.go"])
+        model = " ".join(source["model.go"].split())
+        handler = " ".join(source["handler.go"].split())
+        for line in ['U0024price *string `gorm:"column:price"`', 'X_1 *string `gorm:"column:u1"`',
+                     'X_1_2 *string `gorm:"column:x1"`', 'ID_2 *int64 `gorm:"column:id"`',
+                     'Page_2 *int32 `gorm:"column:page"`',
+                     'CreatedAt *time.Time `gorm:"column:created_at;autoCreateTime:false"`']:
+            self.assertIn(line, model)
+        for line in ['U0024price *string `json:"$price"`', 'X_1 *string `json:"_1"`', 'X_1_2 *string `json:"x_1"`',
+                     'ID_2 *int64 `json:"id"`', 'Page_2 *int32 `json:"page"`', 'CreatedAt *time.Time `json:"createdAt"`']:
+            self.assertIn(line, handler)
+        print(f"[evidence] field-names model={[l.strip() for l in source['model.go'].splitlines() if 'gorm:' in l]}",
+              file=sys.stderr)
+
+        run_dir = RUN_ROOT / f"run-{tag()}"
+        self.addCleanup(shutil.rmtree, run_dir, True)
+        package = re.search(r"^package (\w+)", source["service.go"], re.M)[1]
+        target = run_dir / package
+        target.mkdir(parents=True)
+        for file_name, code in source.items():
+            (target / file_name).write_text(code, encoding="utf-8")
+        (target / "generated_field_test.go").write_text(FIELD_PROOF.replace("PKG", package), encoding="utf-8")
+        go_env = {key: value for key, value in os.environ.items() if key != "GOROOT"}
+        go_env.update(GOTOOLCHAIN="local", GOFLAGS="-mod=readonly -buildvcs=false", CODEGEN_RUN_DB=database_url(),
+                      CODEGEN_RUN_TOKEN=root_token(), CODEGEN_RUN_TENANT=str(root_admin()["tenant_id"]),
+                      PATH=os.path.dirname(go_binary()) + os.pathsep + os.environ.get("PATH", ""))
+        result = subprocess.run([go_binary(), "test", "-count=1", "-v", "-run", "^TestGeneratedFieldNames$",
+                                 "./" + target.relative_to(GO_MODULE).as_posix()],
+                                cwd=GO_MODULE, env=go_env, capture_output=True, text=True, timeout=600)
+        output = (result.stdout + result.stderr).replace(env("E2E_DB_PASSWORD"), "***").replace(root_token(), "***")
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("--- PASS: TestGeneratedFieldNames", output)
+        for line in output.splitlines():
+            if "EVIDENCE" in line:
+                print(f"[evidence] {line.strip()}", file=sys.stderr)
+        row_id = re.search(r"^FIELD_ROW_ID=(\d+)$", output, re.M)[1]
+        text = "CAST(created_at AS TEXT)" if is_postgres() else "CAST(created_at AS CHAR)"
+        rows = run_sql(f"SELECT name, price, u1, x1, id, page, {text} FROM {name} WHERE inventory_no = {row_id};",
+                       rewrite=False)
+        print(f"[evidence] field-names row {row_id}={rows}", file=sys.stderr)
+        self.assertEqual(rows, [["字段名-改", "p-2", "u-1", "x-2", "7002", "4", "2024-05-06 07:08:09"]])
 
 
 if __name__ == "__main__":

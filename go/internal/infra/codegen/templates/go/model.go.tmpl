@@ -21,7 +21,7 @@ const Table = {{quote .Table.TableName}}
 type {{.Go.Struct}} struct {
 	ID int64 `gorm:"column:{{.Go.PrimaryColumn}};primaryKey"`
 {{range .Go.ModelColumns}}
-	{{.Go.Field}} {{.Go.ModelType}} `gorm:"column:{{.ColumnName}}"` // {{comment .ColumnComment}}
+	{{.Go.Field}} {{.Go.ModelType}} `gorm:"column:{{.ColumnName}}{{.Go.GormTag}}"` // {{comment .ColumnComment}}
 {{end}}
 	TenantID   int64     `gorm:"column:tenant_id"`
 	Creator    *string   `gorm:"column:creator"`

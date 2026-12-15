@@ -94,6 +94,14 @@ func (b *QueryBinder) DateTimeRange(name string) TimeRange {
 	return value
 }
 
+// DateRange 代码生成的自定义 javaType=Date 列 `@Schema @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") Date[]` 字段（规则见
+// Params.PropDateRange），出错时按出错的属性名登记。
+func (b *QueryBinder) DateRange(name string) TimeRange {
+	value, property, err := b.params.PropDateRange(name)
+	b.record(property, err)
+	return value
+}
+
 // Page 继承的 PageParam：转换失败按绑定错误记录；validate 为 true（接口参数带 @Valid/@Validated）时登记校验。
 func (b *QueryBinder) Page(validate bool) PageParam {
 	page := PageParam{PageNo: 1, PageSize: 10}

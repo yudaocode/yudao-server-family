@@ -762,22 +762,43 @@ func (p Params) PropLocalDateRange(name string) (result TimeRange, property stri
 //   - `name[i]`：属性为 `name[i]`，目标类型带 `@Schema @DateTimeFormat`。
 //
 // 手写模块的 `LocalDateTime[]` 仍用 PropTimeRange（错误文案按旧的统一写法，见 go/AGENTS.md 第 13 节）。
-func (p Params) PropDateTimeRange(name string) (result TimeRange, property string, err error) {
+func (p Params) PropDateTimeRange(name string) (TimeRange, string, error) {
+	// 回退为不带注解的逐元素转换：只认 ISO（带 `T`，含 `+` 加 5 位以上的 1–9999 年；本地化格式见 go/AGENTS.md 第 13 节）
+	fallback := func(element string) bool {
+		_, ok := ParseDateTime(element)
+		return ok && isoLocalDateTime.MatchString(element)
+	}
+	return p.dateRange(name, ParseDateTime, "java.time.LocalDateTime", fallback)
+}
+
+// PropDateRange 代码生成 pageReqVO.vm 里自定义 javaType=Date 列的 BETWEEN 字段 `@Schema @DateTimeFormat(pattern =
+// "yyyy-MM-dd HH:mm:ss") Date[]`：Spring 的 DateFormatter 按 SimpleDateFormat（setLenient(false)）解析（parseJavaDate），
+// 没有 ISO 回退；取值、拆分与三种写法的错误同 PropDateTimeRange，目标类型为 java.util.Date。多个同名值有一个失败时，
+// 不带注解的逐元素回退（ObjectToObjectConverter 的 `Date(String)`）在固定 Java 实跑里对 `yyyy-MM-dd HH:mm:ss` 与 ISO
+// 都失败，报第一个有文本的值；`Date.parse` 认得的其它写法（如 `2000/01/02 12:00:00`）Java 可能回退成功，Go 不认（go/AGENTS.md
+// 第 13 节）。Java 对照：output/family-six-system-infra.PUzvG2/go/r22/java-date-probe 的 BETWEEN_D 行。
+func (p Params) PropDateRange(name string) (TimeRange, string, error) {
+	return p.dateRange(name, parseJavaDate, "java.util.Date", func(string) bool { return false })
+}
+
+// dateRange PropDateTimeRange、PropDateRange 共用的取值与错误：parse 解析带 @DateTimeFormat 的单个元素，target 为元素的
+// Java 类型，fallback 判断多个同名值逐元素回退（不带注解）时该元素能否转换。
+func (p Params) dateRange(name string, parse func(string) (time.Time, bool), target string,
+	fallback func(string) bool) (result TimeRange, property string, err error) {
 	mismatch := localDateMismatch
-	parse := func(text string) (*time.Time, bool) {
+	element := func(text string) (*time.Time, bool) {
 		if !hasText(text) {
 			return nil, true
 		}
-		parsed, ok := ParseDateTime(text)
+		parsed, ok := parse(text)
 		return &parsed, ok
 	}
 	if plain := p.All(name); len(plain) == 1 {
 		if plain[0] != "" {
 			for index, part := range strings.Split(plain[0], ",") {
-				value, ok := parse(javaTrim(part))
+				value, ok := element(javaTrim(part))
 				if !ok {
-					return TimeRange{}, name, mismatch("java.lang.String", "java.time.LocalDateTime[]", name,
-						"java.time.LocalDateTime", plain[0])
+					return TimeRange{}, name, mismatch("java.lang.String", target+"[]", name, target, plain[0])
 				}
 				if index < 2 {
 					result[index] = value
@@ -786,20 +807,15 @@ func (p Params) PropDateTimeRange(name string) (result TimeRange, property strin
 		}
 	} else if len(plain) > 1 {
 		for index, part := range plain {
-			value, ok := parse(part)
+			value, ok := element(part)
 			if !ok {
-				// 回退为不带注解的逐元素转换：只认 ISO（带 `T`；本地化格式见 go/AGENTS.md 第 13 节）
-				for _, element := range plain {
-					if !hasText(element) {
-						continue
-					}
-					if _, ok := ParseDateTime(element); !ok || !isoLocalDateTime.MatchString(element) {
-						part = element
+				for _, other := range plain {
+					if hasText(other) && !fallback(other) {
+						part = other
 						break
 					}
 				}
-				return TimeRange{}, name, mismatch("java.lang.String[]", "java.time.LocalDateTime[]", name,
-					"java.time.LocalDateTime", part)
+				return TimeRange{}, name, mismatch("java.lang.String[]", target+"[]", name, target, part)
 			}
 			if index < 2 {
 				result[index] = value
@@ -807,23 +823,52 @@ func (p Params) PropDateTimeRange(name string) (result TimeRange, property strin
 		}
 	}
 	for index := range result {
-		element := fmt.Sprintf("%s[%d]", name, index)
-		found := p.valuesOf(element)
+		key := fmt.Sprintf("%s[%d]", name, index)
+		found := p.valuesOf(key)
 		if len(found) == 0 {
 			continue
 		}
-		value, ok := parse(found[0])
+		value, ok := element(found[0])
 		if !ok {
 			source := "java.lang.String"
 			if len(found) > 1 {
 				source = "java.lang.String[]"
 			}
-			return TimeRange{}, element, mismatch(source, "java.time.LocalDateTime", element,
-				schemaAnnotation+dateTimeFormatAnnotation+"java.time.LocalDateTime", found[0])
+			return TimeRange{}, key, mismatch(source, target, key, schemaAnnotation+dateTimeFormatAnnotation+target, found[0])
 		}
 		result[index] = value
 	}
 	return result, "", nil
+}
+
+// parseJavaDate Spring DateFormatter 的 `yyyy-MM-dd HH:mm:ss`：SimpleDateFormat 加 setLenient(false)、DateFormat#parse(String)。
+// 每个数字段取连续的 ASCII 数字（位数不限：`2000-1-2 1:2:3` 合法），分隔符照写；解析到秒即止、之后的文本不看
+// （`12:00:00.5`、`12:00:00x` 都按 12:00:00，没有毫秒）；不认符号与 `T`。非宽松的 GregorianCalendar 要求年 ≥ 1、月日
+// 存在、时 0–23、分秒 0–59（固定 Java 实跑，r22 探针 BETWEEN_D 行）；按服务时区（JVM 默认时区）取时刻，墙上时间在这个
+// 时区不存在（夏令时拨快的间隙）时非宽松模式重算的字段对不上、解析失败（按 GregorianCalendar#computeTime 源码，未实跑）。
+func parseJavaDate(text string) (time.Time, bool) {
+	match := javaDatePrefix.FindStringSubmatch(text)
+	if match == nil {
+		return time.Time{}, false
+	}
+	fields := make([]int, 6)
+	for i := range fields {
+		n, err := strconv.Atoi(match[i+1])
+		if err != nil {
+			return time.Time{}, false
+		}
+		fields[i] = n
+	}
+	year, month, day, hour, minute, second := fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]
+	if year < 1 || month < 1 || month > 12 || day < 1 || day > daysIn(year, time.Month(month)) || hour > 23 || minute > 59 ||
+		second > 59 {
+		return time.Time{}, false
+	}
+	t := time.Date(year, time.Month(month), day, hour, minute, second, 0, TimeZone())
+	if y, m, d := t.Date(); y != year || int(m) != month || d != day || t.Hour() != hour || t.Minute() != minute {
+		return time.Time{}, false
+	}
+	return t, true
 }
 
 // rangeLocalDate PropLocalDateRange 的单个元素：没有文本为 nil（ok 为 true）。
@@ -946,20 +991,24 @@ func startOfDay(year int, month time.Month, day int, loc *time.Location) (time.T
 }
 
 var (
-	// patternDateTime Spring 的 `yyyy-MM-dd HH:mm:ss`（严格解析：ASCII 数字、位数固定，不接受秒的小数）
-	patternDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$`)
-	// isoLocalDateTime ISO_LOCAL_DATE_TIME（不区分大小写，`T` 可以是 `t`）：秒可省略，小数只用 `.`、0–9 位——
+	// patternDateTime Spring 的 `yyyy-MM-dd HH:mm:ss`（严格解析：ASCII 数字、月日时分秒固定 2 位，不接受秒的小数）。`yyyy`
+	// 为 EXCEEDS_PAD：4 位，或 `+` 加 5 位以上（`+02000-01-02 12:00:00` 即 2000 年，固定 Java 实跑，r22 探针 BETWEEN_DT 行）
+	patternDateTime = regexp.MustCompile(`^(\+[0-9]{5,}|[0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$`)
+	// isoLocalDateTime ISO_LOCAL_DATE_TIME（不区分大小写，`T` 可以是 `t`）：年份同上；秒可省略，小数只用 `.`、0–9 位——
 	// appendFraction(NANO_OF_SECOND, 0, 9, true) 的最小位数为 0，秒后只有小数点（`12:00:00.`）也接受、为整秒（固定 Java
 	// 实跑 `2024-03-10T12:00:00.` 成功、空格分隔的同一写法 400，60afe45 复验；之前要求至少 1 位）
-	isoLocalDateTime = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{0,9}))?)?$`)
+	isoLocalDateTime = regexp.MustCompile(`^(\+[0-9]{5,}|[0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{0,9}))?)?$`)
+	// javaDatePrefix parseJavaDate：SimpleDateFormat `yyyy-MM-dd HH:mm:ss` 从开头解析到秒，之后的文本不看
+	javaDatePrefix = regexp.MustCompile(`^([0-9]+)-([0-9]+)-([0-9]+) ([0-9]+):([0-9]+):([0-9]+)`)
 	// isoLocalDate ISO_LOCAL_DATE（只接受 4 位年份）
 	isoLocalDate = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})$`)
 )
 
 // ParseDateTime `yyyy-MM-dd HH:mm:ss`（严格），失败时回退 ISO `LocalDateTime.parse`（`yyyy-MM-ddTHH:mm[:ss[.f…]]`，
 // Spring TemporalAccessorParser 没有 fallbackPatterns 时的回退），按配置的时区解释；日期与时刻按 ResolverStyle.STRICT
-// 校验（2 月 30 日、24 时、60 秒都不合法）。年份只接受 4 位：Java 的 ISO 回退还接受带 `+` 的 5 位以上年份，
-// 超出 MySQL datetime 的范围，这里按格式错误（go/AGENTS.md 第 13 节）。
+// 校验（2 月 30 日、24 时、60 秒都不合法）。年份为 4 位，或 `+` 加 5 位以上而在 1–9999 内（`+02000` 即 2000 年，两种
+// 写法同 Java；60afe45 之前 Go 只认 4 位）；Java 还接受其余带符号的年份（`+12000`、`-0001`、`+00000`），超出 MySQL
+// datetime 的范围，这里按格式错误（go/AGENTS.md 第 13 节）。
 func ParseDateTime(text string) (time.Time, bool) {
 	match := patternDateTime.FindStringSubmatch(text)
 	if match == nil {
@@ -982,6 +1031,9 @@ func ParseDateTime(text string) (time.Time, bool) {
 		for range 9 - len(match[7]) {
 			nanos *= 10
 		}
+	}
+	if len(match[1]) > 4 && (year < 1 || year > 9999) {
+		return time.Time{}, false
 	}
 	if month < 1 || month > 12 || day < 1 || day > daysIn(year, time.Month(month)) || hour > 23 || minute > 59 || second > 59 {
 		return time.Time{}, false
