@@ -56,7 +56,8 @@ testdb_pg_after_import() {
   TESTDB_PG_SEQ_STATE=""
   [[ -f "$file" && -r "$file" ]] || { testdb_log "找不到或无法读取 $file"; return 1; }
   sql="$(cat -- "$file")" || { testdb_log "读取 $file 失败"; return 1; }
-  [[ -n "${sql//[[:space:]]/}" ]] || { testdb_log "$file 是空文件"; return 1; }
+  # 用 grep 判断有没有非空白字符：macOS 自带 bash 3.2 在 UTF-8 下对 ${sql//[[:space:]]/} 的替换随文件长度超线性变慢（7 KB 约 13 秒）
+  grep -q '[^[:space:]]' -- "$file" || { testdb_log "$file 是空文件"; return 1; }
   output="$(testdb_db_query "$sql")" || { testdb_log "执行 $file 失败"; return 1; }
   # psql 先输出 DO 块的命令标签「DO」，最后一行才是核对行
   state="${output##*$'\n'}"
