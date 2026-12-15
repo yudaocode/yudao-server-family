@@ -10,8 +10,10 @@ namespace app\infra\codegen;
  *
  * MySQL 经 information_schema 读取当前库（DATABASE()）的普通表，JDBC 类型名与 Connector/J（useInformationSchema=true、
  * tinyInt1isBit=true、yearIsDateType=true）报告的一致，Java 类型按 Generator 的 TypeRegistry（DateType.TIME_PACK）
- * 换算；对照是 Java 读取同一批 MySQL 8.4 表的实测（e2e/go/fixtures/codegen_mysql_meta.json）。PostgreSQL 数据源在双库
- * 阶段实跑验收后接入，在此之前按系统异常处理。
+ * 换算；对照是 Java 读取同一批 MySQL 8.4 表的实测（e2e/go/fixtures/codegen_mysql_meta.json）。PostgreSQL 经 pg_catalog
+ * 读取当前 schema（current_schema()）的普通表与分区表，JDBC 类型名按 pgjdbc 42.7 `getColumns`（同 Go
+ * `postgresJDBCType`，期望值来自 Rust 侧 Java 读取同一批 PostgreSQL 17 表的实测，e2e/go 的代码生成用例逐项比对）。
+ * 其它数据库按系统异常。
  */
 final class DatabaseTableReader
 {
@@ -67,7 +69,7 @@ final class DatabaseTableReader
         $table = self::sortByName($matched)[0];
         $fields = [];
         $positions = [];
-        foreach ($this->mysqlFields($table->name) as $field) {
+        foreach ($this->driver === 'pgsql' ? $this->postgresFields($table->name) : $this->mysqlFields($table->name) as $field) {
             $key = mb_strtolower($field->name, 'UTF-8');
             if (isset($positions[$key])) {
                 $fields[$positions[$key]] = $field;
@@ -92,8 +94,12 @@ final class DatabaseTableReader
     private function allTables(): array
     {
         $this->checkDriver();
-        $rows = ($this->query)('SELECT CAST(TABLE_NAME AS CHAR) AS name, CAST(TABLE_COMMENT AS CHAR) AS comment '
-            . "FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'", []);
+        $rows = $this->driver === 'pgsql'
+            ? ($this->query)("SELECT CAST(c.relname AS TEXT) AS name, obj_description(c.oid, 'pg_class') AS comment "
+                . 'FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace '
+                . "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')", [])
+            : ($this->query)('SELECT CAST(TABLE_NAME AS CHAR) AS name, CAST(TABLE_COMMENT AS CHAR) AS comment '
+                . "FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'", []);
 
         return array_map(static fn(array $row): DbTableInfo => new DbTableInfo(
             (string) $row['name'],
@@ -142,11 +148,106 @@ final class DatabaseTableReader
         return $fields;
     }
 
+    /**
+     * PostgreSQL 表（当前 schema）的字段，按列顺序；跳过已删除的列。非空包括域上的 NOT NULL（同 pgjdbc）。
+     *
+     * @return list<DbField>
+     */
+    private function postgresFields(string $table): array
+    {
+        $rows = ($this->query)('SELECT CAST(a.attname AS TEXT) AS name, CAST(t.typname AS TEXT) AS type_name, '
+            . 'CAST(t.typtype AS TEXT) AS typtype, CAST(t.typcategory AS TEXT) AS category, a.atttypmod AS typmod, '
+            . "(a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)) AS not_null, col_description(c.oid, a.attnum) AS comment, "
+            . 'EXISTS (SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND i.indisprimary AND a.attnum = ANY (i.indkey)) AS key_flag '
+            . 'FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace '
+            . 'JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid JOIN pg_catalog.pg_type t ON t.oid = a.atttypid '
+            . 'WHERE n.nspname = current_schema() AND c.relname = ? AND a.attnum > 0 AND NOT a.attisdropped '
+            . 'ORDER BY a.attnum', [$table]);
+        $fields = [];
+        foreach ($rows as $row) {
+            $name = (string) $row['name'];
+            $typeName = (string) $row['type_name'];
+            $jdbcType = self::postgresJdbcType($typeName, (string) $row['typtype'], (string) $row['category']);
+            [$length, $scale] = self::postgresLength($typeName, (int) $row['typmod']);
+            $fields[] = new DbField(
+                $name,
+                $jdbcType,
+                self::javaTypeOf($jdbcType, $length, $scale),
+                CodegenNaming::underlineToCamel($name),
+                !self::truthy($row['not_null']),
+                self::truthy($row['key_flag']),
+                self::formatComment($row['comment'] === null ? null : (string) $row['comment']),
+            );
+        }
+
+        return $fields;
+    }
+
+    /** PostgreSQL 布尔列：原生预处理读成 bool，模拟预处理时是 t / f。 */
+    private static function truthy(mixed $value): bool
+    {
+        return $value === true || $value === 1 || $value === 't' || $value === '1';
+    }
+
     private function checkDriver(): void
     {
-        if ($this->driver !== 'mysql') {
-            throw new \RuntimeException('代码生成暂只支持读取 MySQL 数据源的表结构（当前为 ' . $this->driver . '）');
+        if ($this->driver !== 'mysql' && $this->driver !== 'pgsql') {
+            throw new \RuntimeException('代码生成只支持读取 MySQL、PostgreSQL 数据源的表结构（当前为 ' . $this->driver . '）');
         }
+    }
+
+    /**
+     * PostgreSQL 列的 JDBC 类型名（pgjdbc getColumns 的 DATA_TYPE）：域、复合、枚举按 typtype 判断，数组按 typcategory，
+     * 其余按内置类型名（TypeInfoCache），未知类型为 OTHER（同 Go `postgresJDBCType`）。
+     */
+    public static function postgresJdbcType(string $typeName, string $typtype, string $category): string
+    {
+        return match (true) {
+            $typtype === 'c' => 'STRUCT',
+            $typtype === 'd' => 'DISTINCT',
+            $typtype === 'e' => 'VARCHAR',
+            $category === 'A' => 'ARRAY',
+            default => match ($typeName) {
+                'int2' => 'SMALLINT',
+                'int4' => 'INTEGER',
+                'int8', 'oid' => 'BIGINT',
+                'money', 'float8' => 'DOUBLE',
+                'numeric' => 'NUMERIC',
+                'float4' => 'REAL',
+                'char', 'bpchar' => 'CHAR',
+                'varchar', 'text', 'name' => 'VARCHAR',
+                'bytea' => 'BINARY',
+                'bool', 'bit' => 'BIT',
+                'date' => 'DATE',
+                'time', 'timetz' => 'TIME',
+                'timestamp', 'timestamptz' => 'TIMESTAMP',
+                'xml' => 'SQLXML',
+                default => 'OTHER',
+            },
+        };
+    }
+
+    /**
+     * pgjdbc 报告的 COLUMN_SIZE、DECIMAL_DIGITS 中代码生成用到的部分：bool 长度 1，bit(n) 长度 n，numeric(p,s) 为 (p, s)，
+     * 不带精度的 numeric 为 (0, 0)。其它类型的长度不影响 Java 类型，记为 0（同 Go `postgresLength`）。
+     *
+     * @return array{0: int, 1: int}
+     */
+    public static function postgresLength(string $typeName, int $typmod): array
+    {
+        if ($typeName === 'bool') {
+            return [1, 0];
+        }
+        if ($typeName === 'bit') {
+            return [max($typmod, 0), 0];
+        }
+        if ($typeName === 'numeric' && $typmod >= 4) {
+            $typmod -= 4;
+
+            return [($typmod >> 16) & 0xffff, $typmod & 0xffff];
+        }
+
+        return [0, 0];
     }
 
     /**

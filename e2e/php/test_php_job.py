@@ -21,7 +21,7 @@ import contextlib
 import threading
 import unittest
 
-from e2e_support import create_tenant, root_admin, run_sql, sql_string
+from e2e_support import create_tenant, is_postgres, root_admin, run_sql, sql_string
 from test_system_admin import FORBIDDEN, SYSTEM_ERROR, api, error, granted_user, invalid, login_token, ok, tag
 
 NOT_EXISTS = error(1_001_001_000, "定时任务不存在")
@@ -162,6 +162,8 @@ class JobWriteTest(unittest.TestCase):
             self.assertEqual(call("DELETE", "/infra/job/delete-list", ids=""), SYSTEM_ERROR)
 
     def test_negative_explicit_id_rolls_back(self):
+        if is_postgres():
+            self.skipTest("PostgreSQL 上请求体的 id 不生效（序列覆盖，同 Java），见 test_php_review_fixes.ExplicitIdTest")
         # Java createJob 有事务：负数编号插入后回填生成键越界，异常随之回滚、不留行（同 Go 第 13 节）
         with freed_handlers("accessLogCleanJob"):
             job_id = -(700_000 + int(tag(), 16) % 100_000)
@@ -171,6 +173,8 @@ class JobWriteTest(unittest.TestCase):
             self.assertEqual(created["code"], 0, created)
 
     def test_explicit_id_written(self):
+        if is_postgres():
+            self.skipTest("PostgreSQL 上请求体的 id 不生效（序列覆盖，同 Java），见 test_php_review_fixes.ExplicitIdTest")
         with freed_handlers("accessLogCleanJob", "jobLogCleanJob"):
             job_id = 880_000 + int(tag(), 16) % 100_000
             self.assertEqual(call("POST", "/infra/job/create", job_body(id=job_id)), ok(job_id))

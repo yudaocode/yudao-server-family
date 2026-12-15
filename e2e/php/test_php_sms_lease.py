@@ -20,9 +20,9 @@ import time
 import unittest
 import urllib.request
 
-from e2e_support import env, root_admin, run_sql, sql_string
+from e2e_support import env, is_postgres, root_admin, run_sql, sql_string, wait_blocked_update
 from test_auth_login import tenant_headers
-from test_system_admin import granted_user, ok
+from test_system_admin import HeldSession, granted_user, ok
 from test_system_sms import CODE_TOO_FAST, new_ip, new_mobile
 
 OLD_LEASE_SECONDS = 10
@@ -74,18 +74,24 @@ class SmsCodeSlowDatabaseTest(unittest.TestCase):
         run_sql(f"UPDATE system_users SET mobile = '{mobile}' WHERE username = {sql_string(username)};")
         marker = f"e2e-php-sms-gap-{time.time_ns()}"
         hold_seconds = OLD_LEASE_SECONDS + 4
-        if current_row_lock_waits() != 0:
-            self.skipTest("库里已有别的行锁等待，无法据此判断签发在等待")
-
-        # 后台会话：锁定读该手机号（没有行时锁住间隙），拿到命名锁作为就绪标记后保持 hold_seconds 秒再提交
-        holder = threading.Thread(target=run_sql, args=(
-            "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ; START TRANSACTION; "
-            f"SELECT COUNT(*) FROM system_sms_code WHERE mobile = '{mobile}' FOR UPDATE; "
-            f"DO GET_LOCK({sql_string(marker)}, 0); DO SLEEP({hold_seconds}); COMMIT; "
-            f"DO RELEASE_LOCK({sql_string(marker)});",))
-        holder.start()
-        wait_until(lambda: run_sql(f"SELECT IS_USED_LOCK({sql_string(marker)}) IS NOT NULL;")[0][0] == "1"
-                   or not holder.is_alive(), 30, "后台会话没有就绪")
+        if is_postgres():
+            # PostgreSQL 没有间隙锁：后台会话以 SHARE 模式锁表挡住 INSERT（同 e2e/go 的 test_send_serialized_while_insert_is_slow）
+            held = HeldSession(f"BEGIN; LOCK TABLE system_sms_code IN SHARE MODE; DO SLEEP({hold_seconds}); COMMIT;")
+            self.addCleanup(held.join)
+            self.assertTrue(held.wait_locked(), "后台会话没有就绪")
+            holder = held.thread
+        else:
+            if current_row_lock_waits() != 0:
+                self.skipTest("库里已有别的行锁等待，无法据此判断签发在等待")
+            # 后台会话：锁定读该手机号（没有行时锁住间隙），拿到命名锁作为就绪标记后保持 hold_seconds 秒再提交
+            holder = threading.Thread(target=run_sql, args=(
+                "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ; START TRANSACTION; "
+                f"SELECT COUNT(*) FROM system_sms_code WHERE mobile = '{mobile}' FOR UPDATE; "
+                f"DO GET_LOCK({sql_string(marker)}, 0); DO SLEEP({hold_seconds}); COMMIT; "
+                f"DO RELEASE_LOCK({sql_string(marker)});",))
+            holder.start()
+            wait_until(lambda: run_sql(f"SELECT IS_USED_LOCK({sql_string(marker)}) IS NOT NULL;")[0][0] == "1"
+                       or not holder.is_alive(), 30, "后台会话没有就绪")
         self.assertTrue(holder.is_alive(), "后台会话提前结束")
 
         first = {}
@@ -100,7 +106,10 @@ class SmsCodeSlowDatabaseTest(unittest.TestCase):
 
         sender = threading.Thread(target=first_send)
         sender.start()
-        wait_until(lambda: current_row_lock_waits() > 0 or not sender.is_alive(), 10, "第一次签发没有在 INSERT 处等待")
+        if is_postgres():
+            wait_blocked_update("system_sms_code", timeout=10, statement="INSERT INTO")
+        else:
+            wait_until(lambda: current_row_lock_waits() > 0 or not sender.is_alive(), 10, "第一次签发没有在 INSERT 处等待")
         self.assertTrue(sender.is_alive(), f"第一次签发没有等待后台会话：{first}")
         waiting_since = time.monotonic()
 

@@ -7,8 +7,10 @@ usage() {
 用法：e2e/php/run.sh [选项] [用例模块...]
 
 运行 PHP 服务的 HTTP E2E。每次运行：
-  1. 在指定的 Docker context 新建本轮专用的网络、MySQL、Redis 容器；库名、账号、密码随机生成，
-     用仓库根 sql/mysql/ruoyi-vue-pro.sql（只读挂载）初始化；数据库与 Redis 不映射到宿主机；
+  1. 在指定的 Docker context 新建本轮专用的网络、数据库（MySQL 或 PostgreSQL，见 --db）、Redis 容器；库名、账号、
+     密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或 sql/postgresql/ruoyi-vue-pro.sql（只读挂载，不复制、不改写）
+     初始化；PostgreSQL 导入后把 system_tenant_seq 推过已用的最大租户编号（同 e2e/go/run.sh）；数据库与 Redis 不映射到
+     宿主机；
   2. 起三个 PHP-FPM 容器（镜像 yudao-family-php:8.4-ftp，php/ 只读挂载，php/docker/php.ini 只读挂载覆盖镜像里的
      同一份，改了 php.ini 不必重建镜像），验证码类型分别为 blockPuzzle、
      clickWord、pictureWord，只传本脚本构造的 YUDAO_* 配置与 --server-env；本轮日志目录下的 local-files/
@@ -31,7 +33,9 @@ usage() {
 选项：
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
   --php-image IMAGE       PHP-FPM 镜像，默认 yudao-family-php:8.4-ftp（php/docker/php.Dockerfile）
+  --db KIND               数据库：mysql（默认）或 postgresql
   --mysql-image IMAGE     默认 mysql:8.4
+  --postgres-image IMAGE  默认 postgres:17-alpine
   --redis-image IMAGE     默认 redis:7-alpine
   --nginx-image IMAGE     默认 nginx:1.28-alpine
   --server-env KEY=VALUE  追加给三个 FPM 与网关的配置（只允许 YUDAO_ 开头、非连接串、非验证码类型、
@@ -49,7 +53,7 @@ usage() {
   -h, --help              显示本说明
 
 依赖：bash、docker、python3（3.9 及以上）、openssl、htpasswd；php/vendor 已由 php/bin/dev composer install 安装。
-日志：e2e/php/target/runs/<run-id>/（fpm-*.log、gateway.log、scheduler.log、nginx.log、mysql.log、redis.log、
+日志：e2e/php/target/runs/<run-id>/（fpm-*.log、gateway.log、scheduler.log、nginx.log、mysql.log 或 postgres.log、redis.log、
   phpunit-integration.log、social-fake.log、unittest.log）。nginx 访问日志不记查询串。
 EOF
 }
@@ -59,7 +63,9 @@ REPO_ROOT="$(cd -- "$E2E_DIR/../.." && pwd)"
 PHP_DIR="$REPO_ROOT/php"
 DOCKER_CONTEXT_NAME="desktop-linux"
 PHP_IMAGE="yudao-family-php:8.4-ftp"
+DB_KIND="mysql"
 MYSQL_IMAGE="mysql:8.4"
+POSTGRES_IMAGE="postgres:17-alpine"
 REDIS_IMAGE="redis:7-alpine"
 NGINX_IMAGE="nginx:1.28-alpine"
 SERVER_ENV=()
@@ -80,7 +86,12 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
     --php-image) PHP_IMAGE="${2:?--php-image 需要参数}"; shift 2 ;;
+    --db)
+      DB_KIND="${2:?--db 需要参数}"
+      [[ "$DB_KIND" == mysql || "$DB_KIND" == postgresql ]] || { echo "--db 只能是 mysql 或 postgresql" >&2; exit 2; }
+      shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
+    --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
     --redis-image) REDIS_IMAGE="${2:?--redis-image 需要参数}"; shift 2 ;;
     --nginx-image) NGINX_IMAGE="${2:?--nginx-image 需要参数}"; shift 2 ;;
     --server-env)
@@ -152,7 +163,17 @@ except Exception:
 PY
 }
 
-INIT_SQL="$REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql"
+if [[ "$DB_KIND" == postgresql ]]; then
+  INIT_SQL="$REPO_ROOT/sql/postgresql/ruoyi-vue-pro.sql"
+  DB_IMAGE="$POSTGRES_IMAGE"
+  DB_PORT=5432
+  DB_SCHEME=postgres
+else
+  INIT_SQL="$REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql"
+  DB_IMAGE="$MYSQL_IMAGE"
+  DB_PORT=3306
+  DB_SCHEME=mysql
+fi
 [[ -f "$INIT_SQL" ]] || fail "找不到初始化脚本 $INIT_SQL"
 [[ -f "$PHP_DIR/vendor/autoload.php" ]] || fail "php/vendor 未安装，先运行 php/bin/dev composer install"
 for tool in docker python3 openssl htpasswd; do
@@ -171,7 +192,11 @@ RUN_DIR="$(cd -- "$LOG_BASE" && pwd)/$RUN_ID"
 NAME_PREFIX="yudao-family-e2e-php-$RUN_HEX"
 NETWORK="$NAME_PREFIX"
 RUN_LABEL="yudao-server-family.e2e-run=php-$RUN_ID"
-DB_CONTAINER="$NAME_PREFIX-mysql"
+if [[ "$DB_KIND" == postgresql ]]; then
+  DB_CONTAINER="$NAME_PREFIX-postgres"
+else
+  DB_CONTAINER="$NAME_PREFIX-mysql"
+fi
 REDIS_CONTAINER="$NAME_PREFIX-redis"
 FPM_BLOCK="$NAME_PREFIX-fpm-block"
 FPM_CLICK="$NAME_PREFIX-fpm-click"
@@ -216,15 +241,23 @@ NGINX_CONF="$RUN_DIR/nginx.conf"
 )
 (
   umask 077
-  {
-    echo "MYSQL_ROOT_PASSWORD=$(rand_hex 16)"
-    echo "MYSQL_DATABASE=$DB_NAME"
-    echo "MYSQL_USER=$DB_USER"
-    echo "MYSQL_PASSWORD=$DB_PASSWORD"
-  } >"$DB_ENV_FILE"
+  if [[ "$DB_KIND" == postgresql ]]; then
+    {
+      echo "POSTGRES_DB=$DB_NAME"
+      echo "POSTGRES_USER=$DB_USER"
+      echo "POSTGRES_PASSWORD=$DB_PASSWORD"
+    } >"$DB_ENV_FILE"
+  else
+    {
+      echo "MYSQL_ROOT_PASSWORD=$(rand_hex 16)"
+      echo "MYSQL_DATABASE=$DB_NAME"
+      echo "MYSQL_USER=$DB_USER"
+      echo "MYSQL_PASSWORD=$DB_PASSWORD"
+    } >"$DB_ENV_FILE"
+  fi
   # 连接串只经 env-file 进入 FPM 容器，不出现在命令行
   {
-    echo "YUDAO_DATABASE_URL=mysql://$DB_USER:$DB_PASSWORD@$DB_CONTAINER:3306/$DB_NAME"
+    echo "YUDAO_DATABASE_URL=$DB_SCHEME://$DB_USER:$DB_PASSWORD@$DB_CONTAINER:$DB_PORT/$DB_NAME"
     echo "YUDAO_REDIS_URL=redis://:$REDIS_PASSWORD@$REDIS_CONTAINER:6379/0"
     echo "YUDAO_LOG_LEVEL=$SERVER_LOG_LEVEL"
     echo "YUDAO_CHANNEL_HOST=$GATEWAY_CONTAINER"
@@ -283,16 +316,23 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME php=$PHP_IMAGE mysql=$MYSQL_IMAGE redis=$REDIS_IMAGE nginx=$NGINX_IMAGE"
+log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME php=$PHP_IMAGE db=$DB_IMAGE redis=$REDIS_IMAGE nginx=$NGINX_IMAGE"
 
 docker_cmd network create --label "$RUN_LABEL" "$NETWORK" >/dev/null
 NETWORK_CREATED=1
 
-# 本轮专用库：集成测试用触发器固定并发顺序（FileServiceTest），普通账号建触发器需要 log_bin_trust_function_creators
-DB_ID="$(docker_cmd run -d --name "$DB_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
-  --env-file "$DB_ENV_FILE" \
-  -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
-  "$MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --log-bin-trust-function-creators=1)"
+if [[ "$DB_KIND" == postgresql ]]; then
+  DB_ID="$(docker_cmd run -d --name "$DB_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
+    --env-file "$DB_ENV_FILE" \
+    -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
+    "$DB_IMAGE")"
+else
+  # 本轮专用库：集成测试用触发器固定并发顺序（FileServiceTest），普通账号建触发器需要 log_bin_trust_function_creators
+  DB_ID="$(docker_cmd run -d --name "$DB_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
+    --env-file "$DB_ENV_FILE" \
+    -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
+    "$DB_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --log-bin-trust-function-creators=1)"
+fi
 log "数据库容器 $DB_CONTAINER 已创建，等待初始化"
 
 REDIS_ID="$(docker_cmd run -d --name "$REDIS_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
@@ -300,8 +340,13 @@ REDIS_ID="$(docker_cmd run -d --name "$REDIS_CONTAINER" --label "$RUN_LABEL" --n
   "$REDIS_IMAGE" redis-server /usr/local/etc/redis/redis.conf)"
 
 db_query() {
-  (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "$DB_ID" \
-    mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
+  if [[ "$DB_KIND" == postgresql ]]; then
+    (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -e PGPASSWORD "$DB_ID" \
+      psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
+  else
+    (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "$DB_ID" \
+      mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
+  fi
 }
 
 deadline=$((SECONDS + DB_TIMEOUT_SECONDS))
@@ -313,8 +358,29 @@ until db_query "SELECT COUNT(*) FROM system_tenant" >/dev/null 2>&1; do
   (( SECONDS < deadline )) || fail "数据库在 ${DB_TIMEOUT_SECONDS} 秒内没有就绪"
   sleep 1
 done
-DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
+if [[ "$DB_KIND" == postgresql ]]; then
+  DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
+else
+  DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
+fi
 log "$DB_VERSION 已就绪"
+# 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」
+# 角色，用例经接口新建的租户落到这些编号上会报 1_002_002_001。把序列推到 system_tenant 与所有带 tenant_id 列的表里已用的
+# 最大编号（只前移），根 SQL 不改（同 e2e/go/run.sh，php/AGENTS.md 第 13 节）。
+if [[ "$DB_KIND" == postgresql ]]; then
+  db_query "DO \$\$ DECLARE t text; m bigint; used bigint; BEGIN
+    SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
+    FOR t IN SELECT DISTINCT CAST(table_name AS text) FROM information_schema.columns
+             WHERE table_schema = current_schema() AND column_name = 'tenant_id' LOOP
+      EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
+      used := GREATEST(used, m);
+    END LOOP;
+    IF (SELECT last_value FROM system_tenant_seq) <= used THEN
+      PERFORM setval('system_tenant_seq', used);
+    END IF;
+  END \$\$;" >/dev/null || fail "推进 system_tenant_seq 失败"
+  log "system_tenant_seq 已推到 $(db_query 'SELECT last_value FROM system_tenant_seq')"
+fi
 
 deadline=$((SECONDS + 30))
 until [[ "$( (export REDISCLI_AUTH="$REDIS_PASSWORD"; docker_cmd exec -e REDISCLI_AUTH "$REDIS_ID" redis-cli ping) 2>/dev/null)" == "PONG" ]]; do
@@ -331,21 +397,22 @@ if [[ $RUN_INTEGRATION -eq 1 ]]; then
   (
     umask 077
     {
-      echo "YUDAO_TEST_DATABASE_URL=mysql://$DB_USER:$DB_PASSWORD@$DB_CONTAINER:3306/$DB_NAME"
+      echo "YUDAO_TEST_DATABASE_URL=$DB_SCHEME://$DB_USER:$DB_PASSWORD@$DB_CONTAINER:$DB_PORT/$DB_NAME"
       echo "YUDAO_TEST_REDIS_URL=redis://:$REDIS_PASSWORD@$REDIS_CONTAINER:6379/1"
     } >"$INTEGRATION_ENV_FILE"
   )
   set +e
   docker_cmd run --rm --name "$NAME_PREFIX-phpunit" --label "$RUN_LABEL" --network "$NETWORK" \
     --env-file "$INTEGRATION_ENV_FILE" -v "$PHP_DIR:/app:ro" -w /app --tmpfs /tmp:rw,mode=1777 \
-    "$PHP_IMAGE" php vendor/bin/phpunit --testsuite integration --do-not-cache-result --colors=never \
+    "$PHP_IMAGE" php vendor/bin/phpunit --testsuite integration --do-not-cache-result --colors=never --display-skipped \
     >"$RUN_DIR/phpunit-integration.log" 2>&1 </dev/null
   INTEGRATION_STATUS=$?
   set -e
   rm -f "$INTEGRATION_ENV_FILE"
   cat "$RUN_DIR/phpunit-integration.log" >&2
   [[ $INTEGRATION_STATUS -eq 0 ]] || fail "集成套件未通过（见 $RUN_DIR/phpunit-integration.log）"
-  INTEGRATION_SUMMARY="$(grep -E '^OK \(' "$RUN_DIR/phpunit-integration.log" | tail -n 1)"
+  # 有跳过时 PHPUnit 只打印「OK, but some tests were skipped!」与 Tests: 行；跳过原因见 --display-skipped 的输出
+  INTEGRATION_SUMMARY="$(grep -E '^(OK \(|Tests: )' "$RUN_DIR/phpunit-integration.log" | tail -n 1 || true)"
   log "集成套件通过：${INTEGRATION_SUMMARY}"
 fi
 if [[ $SKIP_HTTP -eq 1 ]]; then
@@ -539,6 +606,7 @@ set +e
     E2E_BASE_URL_CLICK_WORD="$BASE_URL_CLICK_WORD" \
     E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
     E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
+    E2E_DB_KIND="$DB_KIND" \
     E2E_DB_CONTAINER="$DB_ID" \
     E2E_DB_SERVER_HOST="$DB_CONTAINER" \
     E2E_DB_NAME="$DB_NAME" \

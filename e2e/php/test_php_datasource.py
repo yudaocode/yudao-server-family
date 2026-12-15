@@ -1,6 +1,6 @@
 """数据源配置的 HTTP E2E（PHP 测试环境适配）：e2e/go/test_infra_datasource.py 按服务跑在宿主机写库地址
-127.0.0.1:映射端口，PHP 的 FPM 在容器里，从服务看到的本轮 MySQL 是网络里的容器名:3306（E2E_DB_SERVER_HOST），
-主库展示的也是这个地址。
+127.0.0.1:映射端口，PHP 的 FPM 在容器里，从服务看到的本轮库是网络里的容器名:3306（PostgreSQL 为 5432，
+E2E_DB_SERVER_HOST），主库展示的也是这个地址。
 
 这里继承共用用例类，把共用模块的 jdbc_url 换成服务能连上的地址后原样执行 test_crud、test_delete_list、
 test_validation_and_permission（共用模块里的这几个由 run_tests.py 排除）；test_master、test_connection_failures 在共用
@@ -10,14 +10,17 @@ test_validation_and_permission（共用模块里的这几个由 run_tests.py 排
 import unittest
 
 import test_infra_datasource as shared
-from e2e_support import env
+from e2e_support import env, is_postgres
 from test_system_admin import api, ok, tag
 
-SERVER_PORT = 3306
+SCHEME = "postgresql" if is_postgres() else "mysql"
+SERVER_PORT = 5432 if is_postgres() else 3306
 
 
-def server_jdbc_url(params="?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true"):
-    return f"jdbc:mysql://{env('E2E_DB_SERVER_HOST')}:{SERVER_PORT}/{env('E2E_DB_NAME')}{params}"
+def server_jdbc_url(params=None):
+    if params is None:
+        params = "?sslmode=disable" if is_postgres() else "?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true"
+    return f"jdbc:{SCHEME}://{env('E2E_DB_SERVER_HOST')}:{SERVER_PORT}/{env('E2E_DB_NAME')}{params}"
 
 
 class PhpDataSourceConfigTest(shared.DataSourceConfigTest):
@@ -32,7 +35,7 @@ class PhpDataSourceConfigTest(shared.DataSourceConfigTest):
 
     def test_master(self):
         master = {"id": 0, "name": "master",
-                  "url": f"jdbc:mysql://{env('E2E_DB_SERVER_HOST')}:{SERVER_PORT}/{env('E2E_DB_NAME')}",
+                  "url": f"jdbc:{SCHEME}://{env('E2E_DB_SERVER_HOST')}:{SERVER_PORT}/{env('E2E_DB_NAME')}",
                   "username": env("E2E_DB_USER"), "createTime": None}
         self.assertEqual(api("GET", "/infra/data-source-config/get", query={"id": 0}), ok(master))
         listed = api("GET", "/infra/data-source-config/list")
@@ -46,7 +49,7 @@ class PhpDataSourceConfigTest(shared.DataSourceConfigTest):
                              shared.NOT_OK, url)
         self.assertEqual(api("POST", "/infra/data-source-config/create",
                              body=shared.save_body("x", password="wrong-" + tag())), shared.NOT_OK)
-        no_such_db = f"jdbc:mysql://{env('E2E_DB_SERVER_HOST')}:{SERVER_PORT}/no_such_db_{tag()}"
+        no_such_db = f"jdbc:{SCHEME}://{env('E2E_DB_SERVER_HOST')}:{SERVER_PORT}/no_such_db_{tag()}"
         self.assertEqual(api("POST", "/infra/data-source-config/create", body=shared.save_body("x", url=no_such_db)),
                          shared.NOT_OK)
         # 对照：同一账号与正确的库名能连上（上面的失败不是因为地址不可达）

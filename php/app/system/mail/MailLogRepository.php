@@ -50,7 +50,7 @@ final class MailLogRepository
             $query = Db::eqIfPresent($query, 'send_status', $filter['sendStatus']);
             $query = Db::betweenIfPresent($query, 'send_time', $filter['sendTime'][0], $filter['sendTime'][1]);
             if ($filter['toMail'] !== null && !Validation::isHutoolBlank($filter['toMail'])) {
-                $query = $query->whereRaw('FIND_IN_SET(?, to_mails) > 0', [$filter['toMail']]);
+                $query = Db::findInSet($query, 'to_mails', $filter['toMail']);
             }
 
             return $query;

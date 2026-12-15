@@ -66,7 +66,7 @@ final class OAuth2TokenServiceTest extends IntegrationTestCase
             }
         }
         $row = Db::table(self::conn(), 'system_oauth2_refresh_token')->where('refresh_token', '=', $created->refreshToken)
-            ->field(new Raw('CAST(deleted AS SIGNED) AS d'))->find();
+            ->field(new Raw(self::deletedAsInt() . ' AS d'))->find();
         self::assertSame(['d' => 1], $row);
     }
 

@@ -174,6 +174,7 @@ final class FileServiceTest extends IntegrationTestCase
      */
     public function testFailedUploadKeepsObjectOfSameNameUploadAwaitingRecord(): void
     {
+        self::skipOnPostgres('并发顺序靠 MySQL 触发器里的 GET_LOCK 闸门与 PROCESSLIST 的 User lock 固定；上传与登记的顺序与数据库方言无关');
         $conn = self::conn();
         self::assertInstanceOf(PDOConnection::class, $conn);
         $configId = $this->localConfig($this->temp . '/base');
@@ -349,7 +350,7 @@ final class FileServiceTest extends IntegrationTestCase
 
     private function insertFile(int $configId, string $path): int
     {
-        $id = (int) Db::table(self::conn(), FileRepository::TABLE)->insertGetId([
+        $id = Db::insert(self::conn(), FileRepository::TABLE, [
             'config_id' => $configId, 'name' => basename($path), 'path' => $path, 'url' => 'http://a.example/' . $path,
             'type' => 'text/plain', 'size' => 1,
         ]);
@@ -363,7 +364,7 @@ final class FileServiceTest extends IntegrationTestCase
      */
     private function fileRow(int $id): array
     {
-        $row = Db::table(self::conn(), FileRepository::TABLE)->where('id', '=', $id)->field(new Raw('CAST(deleted AS SIGNED) AS d, updater'))->find();
+        $row = Db::table(self::conn(), FileRepository::TABLE)->where('id', '=', $id)->field(new Raw(self::deletedAsInt() . ' AS d, updater'))->find();
         self::assertIsArray($row);
 
         return array_map(static fn(mixed $v): ?string => $v === null ? null : (string) $v, $row);
@@ -375,7 +376,8 @@ final class FileServiceTest extends IntegrationTestCase
     private function contentRows(int $configId, string $path): array
     {
         $rows = Db::table(self::conn(), FileContentRepository::TABLE)->where('config_id', '=', $configId)->where('path', '=', $path)
-            ->field(new Raw('CAST(deleted AS SIGNED) AS d, creator, updater, SHA2(content, 256) AS sha'))->order('id')->select()->toArray();
+            ->field(new Raw(self::deletedAsInt() . ' AS d, creator, updater, '
+                . (self::isPostgres() ? "encode(sha256(content), 'hex')" : 'SHA2(content, 256)') . ' AS sha'))->order('id')->select()->toArray();
 
         return array_values(array_map(
             static fn(array $row): array => array_map(static fn(mixed $v): ?string => $v === null ? null : (string) $v, $row),

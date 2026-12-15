@@ -87,8 +87,9 @@ final class DeptDataPermissionTest extends IntegrationTestCase
             return (string) preg_replace('/\s+/', ' ', $query->buildSql(false));
         };
         $both = DataPermissionScope::of(7, new DeptDataPermission(self: true, deptIds: [3, 4]));
+        $quote = self::isPostgres() ? '"' : '`';
         self::assertStringEndsWith(
-            "WHERE `tenant_id` = '1' AND ( `system_users`.`dept_id` IN ('3','4') OR `system_users`.`id` = '7' )",
+            str_replace('`', $quote, "WHERE `tenant_id` = '1' AND ( `system_users`.`dept_id` IN ('3','4') OR `system_users`.`id` = '7' )"),
             $sql($both->users($query()->where('tenant_id', '=', 1), 'system_users')),
         );
         self::assertStringContainsString('1 = 0', $sql(DataPermissionScope::of(7, new DeptDataPermission(self: true))
@@ -101,17 +102,17 @@ final class DeptDataPermissionTest extends IntegrationTestCase
 
     private function dept(int $tenant, string $name, int $parent): int
     {
-        return (int) Db::table(self::conn(), 'system_dept')->insertGetId([
+        return Db::insert(self::conn(), 'system_dept', [
             'name' => $name, 'parent_id' => $parent, 'sort' => 0, 'status' => 0, 'tenant_id' => $tenant,
         ]);
     }
 
     private function grant(int $tenant, int $user, int $dataScope, string $deptIds, int $status = 0): void
     {
-        $role = (int) Db::table(self::conn(), 'system_role')->insertGetId([
+        $role = Db::insert(self::conn(), 'system_role', [
             'name' => 'it', 'code' => 'it_' . self::suffix(), 'sort' => 0, 'data_scope' => $dataScope,
             'data_scope_dept_ids' => $deptIds, 'status' => $status, 'type' => 2, 'tenant_id' => $tenant,
         ]);
-        Db::table(self::conn(), 'system_user_role')->insert(['user_id' => $user, 'role_id' => $role, 'tenant_id' => $tenant]);
+        Db::insert(self::conn(), 'system_user_role', ['user_id' => $user, 'role_id' => $role, 'tenant_id' => $tenant]);
     }
 }

@@ -35,8 +35,8 @@ final class ApiLogServiceTest extends IntegrationTestCase
         // request_params 截到 8000、result_msg 截到 512 个 UTF-16 码元，以 ... 结尾
         self::assertSame(str_repeat('中', 7997) . '...', $row['request_params']);
         self::assertSame(str_repeat('m', 509) . '...', $row['result_msg']);
-        // 带小数秒写入，MySQL 按 datetime(0) 四舍五入
-        self::assertSame('2026-01-02 03:04:06', $row['begin_time']);
+        // 带小数秒写入，MySQL 按 datetime(0) 四舍五入；PostgreSQL timestamp 保留微秒（与 Java 写入一致）
+        self::assertSame(self::isPostgres() ? '2026-01-02 03:04:05.6' : '2026-01-02 03:04:06', $row['begin_time']);
         self::assertSame('', $row['trace_id']);
         self::assertSame('yudao-server', $row['application_name']);
         self::assertSame('', $row['creator']);

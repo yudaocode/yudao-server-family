@@ -77,7 +77,7 @@ final class CodegenService
     }
 
     /**
-     * 打开数据源读取表结构。数据源不存在、不是 MySQL 或连不上都按系统异常（Java 分别是 Assert.notNull 的
+     * 打开数据源读取表结构。数据源不存在、不是 MySQL 或 PostgreSQL、连不上都按系统异常（Java 分别是 Assert.notNull 的
      * IllegalArgumentException 与 Generator 建连失败）。
      */
     private function reader(int $dataSourceConfigId): DatabaseTableReader
@@ -90,7 +90,7 @@ final class CodegenService
 
             return new DatabaseTableReader(
                 static fn(string $sql, array $binds): array => array_values($conn->query($sql, $binds)),
-                (string) parse_url($this->config->databaseUrl, PHP_URL_SCHEME),
+                $this->config->database['scheme'],
             );
         }
         $config = $this->dataSources->getDataSourceConfig($dataSourceConfigId)

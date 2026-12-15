@@ -10,7 +10,7 @@ import urllib.parse
 import zipfile
 
 import test_infra_codegen as shared
-from e2e_support import request, run_sql
+from e2e_support import is_postgres, request, run_sql
 from test_auth_login import bearer
 from test_system_admin import api, error, ok, root_token, tag
 
@@ -59,10 +59,17 @@ class PhpCodegenPreviewTest(unittest.TestCase):
         self.assertIn(f"'/{module}/", codes[php_dir + php_name + "Routes.php"])
         self.assertIn("v-for=\"dict in getIntDictOptions(DICT_TYPE.COMMON_STATUS)\"",
                       codes[f"yudao-ui-admin-vue3/src/views/{module}/{business}/index.vue"])
-        # 生成的菜单 SQL 能在 MySQL 执行：一个菜单与五个按钮挂在上级菜单 1 下
+        # 生成的菜单 SQL 能执行：一个菜单与五个按钮挂在上级菜单 1 下
         sql = codes["sql/sql.sql"]
         self.assertTrue(sql.startswith("-- 菜单 SQL\nINSERT INTO system_menu("), sql)
-        run_sql(sql)
+        if is_postgres():
+            # 主库是 PostgreSQL 时按 Java 模板的 PostgreSQL 分支生成（lastval()），要求 system_menu.id 默认取序列；
+            # 根 SQL 的表没有默认值，同共用用例在一个事务里临时加上、执行后去掉
+            self.assertIn("v_parent_id := lastval();", sql)
+            run_sql("BEGIN; ALTER TABLE system_menu ALTER COLUMN id SET DEFAULT nextval('system_menu_seq');\n" + sql +
+                    "\nALTER TABLE system_menu ALTER COLUMN id DROP DEFAULT; COMMIT;", rewrite=False)
+        else:
+            run_sql(sql)
         menu = run_sql(f"SELECT id, parent_id, component, component_name FROM system_menu "
                        f"WHERE name = '{comment}管理' AND deleted = 0;")
         self.assertEqual(len(menu), 1, menu)

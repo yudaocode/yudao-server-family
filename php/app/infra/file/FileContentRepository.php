@@ -26,11 +26,12 @@ final class FileContentRepository
     }
 
     /**
-     * BaseMapper#insert：按 DefaultDBFieldHandler 填审计字段。同一路径可以有多行（不去重）。
+     * BaseMapper#insert：按 DefaultDBFieldHandler 填审计字段。同一路径可以有多行（不去重）。content 在 MySQL 是 mediumblob、
+     * 在 PostgreSQL 是 bytea（见 Db::binary）。
      */
     public function insert(ConnectionInterface $conn, int $configId, string $path, string $content, ?int $operator): int
     {
-        return Db::insertRow($conn, self::TABLE, ['config_id' => $configId, 'path' => $path, 'content' => $content], $operator, $this->config->now());
+        return Db::insertRow($conn, self::TABLE, ['config_id' => $configId, 'path' => $path, 'content' => Db::binary($conn, $content)], $operator, $this->config->now());
     }
 
     /**
@@ -47,8 +48,6 @@ final class FileContentRepository
      */
     public function selectLatestContent(ConnectionInterface $conn, int $configId, string $path): ?string
     {
-        $value = $this->query($conn, $configId, $path)->order('id', 'desc')->limit(1)->value('content');
-
-        return $value === null ? null : (string) $value;
+        return Db::readBinary($this->query($conn, $configId, $path)->order('id', 'desc')->limit(1)->value('content'));
     }
 }

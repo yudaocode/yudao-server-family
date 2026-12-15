@@ -27,18 +27,24 @@ final readonly class DataSourceConfigDO
     ) {}
 
     /**
-     * 本服务的 `mysql://用户:密码@主机[:端口]/库名?参数` 转成 `jdbc:mysql://主机[:端口]/库名[?白名单参数]` 与用户名（同 Go
-     * `masterConfig`；Java 展示 spring.datasource.dynamic 主库的原始 JDBC 地址与用户名）。不是 mysql:// 或解析失败时为
-     * null（列表不含主库）。主库名取 spring.datasource.dynamic.primary 的默认值 master。
+     * 本服务的 `mysql://用户:密码@主机[:端口]/库名?参数` 转成 `jdbc:mysql://主机[:端口]/库名[?白名单参数]` 与用户名，
+     * `postgres://`（`postgresql://`）转成 `jdbc:postgresql://…`（同 Go `masterConfig`；Java 展示 spring.datasource.dynamic
+     * 主库的原始 JDBC 地址与用户名）。其它协议或解析失败时为 null（列表不含主库）。主库名取
+     * spring.datasource.dynamic.primary 的默认值 master。
      */
     public static function master(string $databaseUrl): ?self
     {
         $parts = parse_url($databaseUrl);
-        if ($parts === false || ($parts['scheme'] ?? '') !== 'mysql' || ($parts['host'] ?? '') === '') {
+        $kind = match ($parts === false ? '' : ($parts['scheme'] ?? '')) {
+            'mysql' => 'mysql',
+            'postgres', 'postgresql' => 'postgresql',
+            default => null,
+        };
+        if ($parts === false || $kind === null || ($parts['host'] ?? '') === '') {
             return null;
         }
         $host = str_contains($parts['host'], ':') && !str_starts_with($parts['host'], '[') ? '[' . $parts['host'] . ']' : $parts['host'];
-        $jdbc = 'jdbc:mysql://' . $host . (isset($parts['port']) ? ':' . $parts['port'] : '') . ($parts['path'] ?? '');
+        $jdbc = 'jdbc:' . $kind . '://' . $host . (isset($parts['port']) ? ':' . $parts['port'] : '') . ($parts['path'] ?? '');
         $query = Params::parse($parts['query'] ?? '');
         $kept = [];
         foreach (self::MASTER_PARAMS as $key) {

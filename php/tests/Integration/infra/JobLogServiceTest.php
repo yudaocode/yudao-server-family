@@ -87,9 +87,9 @@ final class JobLogServiceTest extends IntegrationTestCase
         foreach ($rows as $table => $row) {
             $olds = [];
             for ($i = 0; $i < 3; $i++) {
-                $olds[] = (int) Db::table(self::conn(), $table)->insertGetId($row($old));
+                $olds[] = Db::insert(self::conn(), $table, $row($old));
             }
-            $keep = (int) Db::table(self::conn(), $table)->insertGetId($row($fresh));
+            $keep = Db::insert(self::conn(), $table, $row($fresh));
             $this->inserted[$table] = [...$olds, $keep];
             $ids[$table] = [$olds, $keep];
         }
@@ -112,7 +112,7 @@ final class JobLogServiceTest extends IntegrationTestCase
         $mark = 'it-batch-' . self::suffix();
         $old = '2000-01-01 00:00:00';
         for ($i = 0; $i < 7; $i++) {
-            $this->inserted[JobLogRepository::TABLE][] = (int) Db::table($conn, JobLogRepository::TABLE)->insertGetId([
+            $this->inserted[JobLogRepository::TABLE][] = Db::insert($conn, JobLogRepository::TABLE, [
                 'job_id' => 0, 'handler_name' => $mark, 'execute_index' => 1, 'begin_time' => $old, 'status' => 1, 'create_time' => $old,
             ]);
         }

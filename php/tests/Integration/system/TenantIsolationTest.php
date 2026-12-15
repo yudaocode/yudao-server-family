@@ -45,15 +45,13 @@ final class TenantIsolationTest extends IntegrationTestCase
         $tenantB = self::createTenant('it-role-b-' . $suffix);
         $user = self::createUser($tenantA, 'itrole' . $suffix, 'pass1234');
         $conn = self::conn();
-        $roleA = (int) Db::table($conn, 'system_role')->insertGetId([
+        $roleA = Db::insert($conn, 'system_role', [
             'name' => 'it', 'code' => 'it_a', 'sort' => 0, 'data_scope' => 1, 'data_scope_dept_ids' => '',
             'status' => 0, 'type' => 1, 'tenant_id' => $tenantA,
         ]);
         // 写成别的租户的映射：租户 A 看不到
-        Db::table($conn, 'system_user_role')->insertAll([
-            ['user_id' => $user, 'role_id' => $roleA, 'tenant_id' => $tenantA],
-            ['user_id' => $user, 'role_id' => $roleA + 100000, 'tenant_id' => $tenantB],
-        ]);
+        Db::insert($conn, 'system_user_role', ['user_id' => $user, 'role_id' => $roleA, 'tenant_id' => $tenantA]);
+        Db::insert($conn, 'system_user_role', ['user_id' => $user, 'role_id' => $roleA + 100000, 'tenant_id' => $tenantB]);
         $permissions = self::make(PermissionService::class);
 
         self::assertSame([$roleA], $permissions->getUserRoleIdListByUserId(TenantScope::of($tenantA), $user));

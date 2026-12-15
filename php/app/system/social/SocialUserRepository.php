@@ -6,11 +6,11 @@ namespace app\system\social;
 
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
+use app\framework\db\NamedLock;
 use app\framework\tenant\TenantScope;
 use app\framework\web\PageParam;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
-use think\db\PDOConnection;
 
 /**
  * system_social_user（SocialUserMapper）与 system_social_user_bind（SocialUserBindMapper），都按租户隔离。
@@ -21,7 +21,7 @@ final class SocialUserRepository
     public const string BIND_TABLE = 'system_social_user_bind';
 
     /** 社交身份保存锁的锁名表达式（参数：平台、openid）与等待秒数，见 lockIdentity。 */
-    public const string IDENTITY_LOCK_NAME = "CONCAT('yudao:social_user:', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', ?, ':', ?)))";
+    public const string IDENTITY_LOCK_PREFIX = 'yudao:social_user:';
     private const int IDENTITY_LOCK_WAIT_SECONDS = 10;
 
     public function __construct(private readonly YudaoConfig $config) {}
@@ -47,39 +47,35 @@ final class SocialUserRepository
     }
 
     /**
-     * 同一社交身份（平台 + openid）保存的命名锁（MySQL GET_LOCK，最多等 IDENTITY_LOCK_WAIT_SECONDS 秒）：会话级，与事务无关，
+     * 同一社交身份（平台 + openid）保存的命名锁（NamedLock，最多等 IDENTITY_LOCK_WAIT_SECONDS 秒）：会话级，与事务无关，
      * 持有到 unlockIdentity 或连接关闭为止。表上只有普通索引 idx_type_openid（Java 同样先查后插），靠它把「按 type + openid
-     * 查找 → 更新或插入」在所有进程、实例间串行化。锁名取「库名:平台:openid」的 SHA-1（58 个字符，上限 64），同一服务器
+     * 查找 → 更新或插入」在所有进程、实例间串行化。键取「库名:平台:openid」（MySQL 锁名 58 个字符，上限 64），同一服务器
      * 上的多个库互不影响；不含租户，不同租户的同一身份也串行（只多等，不影响结果）。等不到时按系统异常。
      */
     public function lockIdentity(ConnectionInterface $conn, int $type, string $openid): void
     {
-        $rows = self::pdo($conn)->query('SELECT GET_LOCK(' . self::IDENTITY_LOCK_NAME . ', ' . self::IDENTITY_LOCK_WAIT_SECONDS . ') AS locked', [$type, $openid]);
-        $locked = $rows[0]['locked'] ?? null;
-        if ($locked === null || (int) $locked !== 1) {
+        $locked = NamedLock::get($conn, self::IDENTITY_LOCK_PREFIX, self::identityKey($type, $openid), self::IDENTITY_LOCK_WAIT_SECONDS);
+        if ($locked !== 1) {
             throw new \RuntimeException($locked === null ? '获取社交用户保存锁失败' : '等待社交用户保存锁超时');
         }
     }
 
     /**
-     * 释放 lockIdentity 取得的锁。RELEASE_LOCK 不是 1（0：锁被别的连接持有；NULL：本连接已不持有）时抛出，查询失败照常抛出。
+     * 释放 lockIdentity 取得的锁。返回值（NamedLock::release，同 RELEASE_LOCK）不是 1（0：锁被别的连接持有；NULL：本连接
+     * 已不持有）时抛出，查询失败照常抛出。
      */
     public function unlockIdentity(ConnectionInterface $conn, int $type, string $openid): void
     {
-        $rows = self::pdo($conn)->query('SELECT RELEASE_LOCK(' . self::IDENTITY_LOCK_NAME . ') AS released', [$type, $openid]);
-        $released = $rows[0]['released'] ?? null;
-        if ($released === null || (int) $released !== 1) {
+        $released = NamedLock::release($conn, self::IDENTITY_LOCK_PREFIX, self::identityKey($type, $openid));
+        if ($released !== 1) {
             throw new \RuntimeException('释放社交用户保存锁失败（RELEASE_LOCK 返回 ' . ($released === null ? 'NULL' : (string) $released) . '）');
         }
     }
 
-    private static function pdo(ConnectionInterface $conn): PDOConnection
+    /** 身份锁的键「平台:openid」（与原先 MySQL 锁名里的 CONCAT(库名, ':', 平台, ':', openid) 相同）。 */
+    public static function identityKey(int $type, string $openid): string
     {
-        if (!$conn instanceof PDOConnection) {
-            throw new \LogicException('社交用户保存锁需要 PDO 连接');
-        }
-
-        return $conn;
+        return $type . ':' . $openid;
     }
 
     /**

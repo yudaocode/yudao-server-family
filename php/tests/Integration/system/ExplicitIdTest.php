@@ -26,6 +26,7 @@ final class ExplicitIdTest extends IntegrationTestCase
 
     public function testInsertRowReturnsPersistedKey(): void
     {
+        self::skipOnPostgres('显式编号照写是 MySQL 自增主键的行为；PostgreSQL 上序列覆盖请求的编号（同 Java），见 testPostgresSequenceOverridesRequestedId');
         $conn = self::conn();
         $now = self::make(YudaoConfig::class)->now();
 
@@ -93,8 +94,47 @@ final class ExplicitIdTest extends IntegrationTestCase
         self::assertNull(self::idByCode($rolledBack['code']));
     }
 
+    /**
+     * PostgreSQL：主键一律取 `表名_seq` 的 nextval（Java IdType.INPUT + @KeySequence，SelectKeyGenerator 插入前覆盖），
+     * 请求的编号、0、null、负数都不生效，返回值是落盘的序列值；刷新令牌取访问令牌的序列（@KeySequence 登记）。
+     */
+    public function testPostgresSequenceOverridesRequestedId(): void
+    {
+        if (!self::isPostgres()) {
+            self::markTestSkipped('MySQL 不运行：PostgreSQL 序列主键');
+        }
+        $conn = self::conn();
+        $now = self::make(YudaoConfig::class)->now();
+        foreach ([self::freeId(self::TABLE), 0, null, -random_int(1_000, 9_000_000)] as $requested) {
+            $row = self::post();
+            // 序列从未取过时 is_called 为假，下一个值就是 last_value
+            $before = (int) self::scalar('SELECT CASE WHEN is_called THEN last_value ELSE last_value - 1 END FROM system_post_seq');
+            $id = Db::insertRow($conn, self::TABLE, ['id' => $requested] + $row, null, $now);
+            self::assertSame($id, self::idByCode($row['code']), '返回值就是落盘的主键');
+            self::assertGreaterThan($before, $id, '取自序列');
+            self::assertNotSame($requested, $id);
+        }
+        // 事务回滚时行不在，序列值不回退（PostgreSQL 序列不随事务回滚）
+        $rolledBack = self::post();
+        $taken = 0;
+        try {
+            Transactions::run($conn, static function (ConnectionInterface $tx) use ($rolledBack, $now, &$taken): never {
+                $taken = Db::insertRow($tx, self::TABLE, $rolledBack, null, $now);
+                throw new \DomainException('回滚');
+            });
+        } catch (\DomainException) {
+        }
+        self::assertNull(self::idByCode($rolledBack['code']));
+        self::assertGreaterThanOrEqual($taken, (int) self::scalar('SELECT last_value FROM system_post_seq'));
+        // 刷新令牌与访问令牌共用 system_oauth2_access_token_seq
+        $access = (int) self::scalar('SELECT CASE WHEN is_called THEN last_value ELSE last_value - 1 END FROM system_oauth2_access_token_seq');
+        self::assertSame($access + 1, Db::nextId($conn, 'system_oauth2_refresh_token'));
+        self::assertSame($access + 1, (int) self::scalar('SELECT last_value FROM system_oauth2_access_token_seq'));
+    }
+
     public function testExplicitTenantIdOwnsAdminRowsAndRollsBack(): void
     {
+        self::skipOnPostgres('请求的租户编号在 PostgreSQL 上被序列覆盖（同 Java），用例按请求编号查回；序列主键见 testPostgresSequenceOverridesRequestedId，事务回滚见 DatabaseBehaviourTest');
         $conn = self::conn();
         $service = self::make(TenantManageService::class);
         $op = new OperateLogRequest(1, 2, 'POST', '/admin-api/system/tenant/create', '127.0.0.1', 'it');
@@ -136,6 +176,7 @@ final class ExplicitIdTest extends IntegrationTestCase
      */
     public function testRoleMenuNullIsRejectedByDatabase(): void
     {
+        self::skipOnPostgres('验证 MySQL 严格模式（sql_mode）下多行 INSERT 的 NULL；PostgreSQL 没有非严格模式');
         $conn = self::conn();
         self::assertSame('NO', self::scalar('SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() '
             . "AND TABLE_NAME = 'system_role_menu' AND COLUMN_NAME = 'menu_id'"));
@@ -188,7 +229,7 @@ final class ExplicitIdTest extends IntegrationTestCase
 
     private static function insertPackage(string $menuIds): int
     {
-        return (int) Db::table(self::conn(), 'system_tenant_package')->insertGetId([
+        return Db::insert(self::conn(), 'system_tenant_package', [
             'name' => 'it 套餐 ' . self::suffix(), 'status' => 0, 'remark' => '', 'menu_ids' => $menuIds,
         ]);
     }

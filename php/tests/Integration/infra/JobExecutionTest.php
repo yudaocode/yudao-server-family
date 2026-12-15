@@ -170,15 +170,15 @@ final class JobExecutionTest extends IntegrationTestCase
         $config = self::make(YudaoConfig::class);
         $name = 'it-exec-' . self::suffix();
         $now = $config->now()->format('Y-m-d H:i:s');
-        $kept = (int) Db::table(self::conn(), JobRepository::TABLE)->insertGetId([
+        $kept = Db::insert(self::conn(), JobRepository::TABLE, [
             'name' => $name . 'a', 'status' => 1, 'handler_name' => 'itDefJob', 'handler_param' => 'p', 'cron_expression' => '0 0 3 * * ?',
             'retry_count' => 2, 'retry_interval' => 300, 'monitor_timeout' => 0, 'create_time' => $now, 'update_time' => $now,
         ]);
-        $paused = (int) Db::table(self::conn(), JobRepository::TABLE)->insertGetId([
+        $paused = Db::insert(self::conn(), JobRepository::TABLE, [
             'name' => $name . 'b', 'status' => 2, 'handler_name' => 'itDefJob2', 'cron_expression' => '0 0 4 * * ?',
             'create_time' => $now, 'update_time' => $now,
         ]);
-        $deleted = (int) Db::table(self::conn(), JobRepository::TABLE)->insertGetId([
+        $deleted = Db::insert(self::conn(), JobRepository::TABLE, [
             'name' => $name . 'c', 'status' => 1, 'handler_name' => 'itDefJob3', 'cron_expression' => '0 0 5 * * ?',
             'create_time' => $now, 'update_time' => $now, 'deleted' => 1,
         ]);

@@ -7,6 +7,7 @@ namespace tests\Integration\system;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
 use app\framework\db\Db;
+use app\framework\db\NamedLock;
 use app\framework\redis\RedisConnection;
 use app\framework\tenant\TenantScope;
 use app\system\social\provider\CurlSocialHttp;
@@ -55,12 +56,15 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
             proc_close($child['process']);
         }
         $conn = self::pdo();
-        $conn->execute('DROP TRIGGER IF EXISTS `' . $this->trigger . '`');
+        if (!self::isPostgres()) {
+            $conn->execute('DROP TRIGGER IF EXISTS `' . $this->trigger . '`');
+        }
         Db::table($conn, SocialUserRepository::TABLE)->where('openid', '=', $this->openid)->update(['deleted' => 1]);
     }
 
     public function testConcurrentFirstSavesProduceOneRow(): void
     {
+        self::skipOnPostgres('子进程停在锁等待上的观测点是 MySQL PROCESSLIST 的 User lock（PostgreSQL 的等待是轮询 pg_try_advisory_lock，没有等待状态可查）；跨连接互斥、限时与释放返回值由 NamedLockTest 在两种库上覆盖');
         $conn = self::pdo();
         $tenantId = self::createTenant('it-social-lock-' . self::suffix());
         $gate = 'it-social-gate-' . self::suffix();
@@ -74,7 +78,7 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
             // 触发器里等闸门锁：语句文本是外层 INSERT（带 openid）或触发器里的 GET_LOCK（带闸门锁名）
             $firstThread = $this->waitLockWait($first, fn(string $info): bool => str_contains($info, $gate)
                 || (stripos(ltrim($info), 'INSERT') === 0 && str_contains($info, $this->openid)));
-            self::assertSame($firstThread, $this->identityLockHolder(), '第一个保存在 INSERT 时持有身份锁');
+            self::assertSame($firstThread, $this->mysqlIdentityLockHolder(), '第一个保存在 INSERT 时持有身份锁');
             $second = $this->startChild($tenantId, 'second');
             // 第二个查找前就在等身份锁（没有锁的旧实现此时查不到行，会插入第二行）
             $this->waitLockWait($second, $this->identityLockWait(...));
@@ -93,6 +97,7 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
      */
     public function testSaveWaitsForLockHeldUntilCommit(): void
     {
+        self::skipOnPostgres('子进程停在锁等待上的观测点是 MySQL PROCESSLIST 的 User lock（PostgreSQL 的等待是轮询 pg_try_advisory_lock，没有等待状态可查）；跨连接互斥、限时与释放返回值由 NamedLockTest 在两种库上覆盖');
         $conn = self::pdo();
         $tenantId = self::createTenant('it-social-lock-' . self::suffix());
         $repository = self::make(SocialUserRepository::class);
@@ -119,7 +124,8 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
 
     /**
      * 保存已提交之后释放身份锁失败：照常返回已保存的结果、记警告，行已提交、锁已不在；保存本身失败时仍抛原异常。
-     * 释放失败用两种真实情形制造：本连接已不持有锁（RELEASE_LOCK 返回 NULL），以及连接被服务端断开（释放查询出错）。
+     * 释放失败用两种真实情形制造：本连接已不持有锁（释放返回 NULL），以及连接被服务端断开（释放查询出错；MySQL KILL，
+     * PostgreSQL pg_terminate_backend）。
      */
     public function testUnlockFailureAfterCommitKeepsResult(): void
     {
@@ -132,8 +138,12 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
         ], null);
         $kill = static function (ConnectionInterface $conn): void {
             self::assertInstanceOf(PDOConnection::class, $conn);
-            $id = (int) $conn->query('SELECT CONNECTION_ID() AS id')[0]['id'];
-            self::pdo()->execute('KILL ' . $id);
+            if (self::isPostgres()) {
+                self::pdo()->query('SELECT pg_terminate_backend(?) AS killed', [(int) $conn->query('SELECT pg_backend_pid() AS id')[0]['id']]);
+            } else {
+                $id = (int) $conn->query('SELECT CONNECTION_ID() AS id')[0]['id'];
+                self::pdo()->execute('KILL ' . $id);
+            }
         };
 
         // 本连接在 action 里已放掉锁：RELEASE_LOCK 返回 NULL
@@ -159,7 +169,7 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
         self::assertCount(1, $logger->records);
         self::assertSame('warning', $logger->records[0][0]);
         self::assertNotSame(\RuntimeException::class, $logger->records[0][2], '连接断开时是查询异常，不是 RELEASE_LOCK 的返回值');
-        self::assertSame(0, $this->identityLockHolder());
+        self::assertFalse($this->identityLockHeld());
 
         // action 自身失败、连接也已断开：抛原异常，不被释放失败掩盖
         [$service, $conn, $logger] = $this->isolatedService();
@@ -177,7 +187,7 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
             self::assertSame('保存失败', $e->getMessage());
         }
         self::assertSame([], $logger->records);
-        self::assertSame(0, $this->identityLockHolder());
+        self::assertFalse($this->identityLockHeld());
     }
 
     /**
@@ -242,12 +252,21 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
         return stripos(ltrim($info), 'SELECT GET_LOCK') === 0 && str_contains($info, 'yudao:social_user:') && str_contains($info, $this->openid);
     }
 
-    /** 身份锁当前持有者的连接编号（未被持有时为 0）。 */
-    private function identityLockHolder(): int
+    /** MySQL：身份锁当前持有者的连接编号（未被持有时为 0）。 */
+    private function mysqlIdentityLockHolder(): int
     {
-        $rows = self::pdo()->query('SELECT IS_USED_LOCK(' . SocialUserRepository::IDENTITY_LOCK_NAME . ') AS holder', [self::TYPE, $this->openid]);
+        $rows = self::pdo()->query('SELECT IS_USED_LOCK(' . NamedLock::MYSQL_NAME . ') AS holder', [
+            SocialUserRepository::IDENTITY_LOCK_PREFIX,
+            SocialUserRepository::identityKey(self::TYPE, $this->openid),
+        ]);
 
         return (int) ($rows[0]['holder'] ?? 0);
+    }
+
+    /** 身份锁是否被某个连接持有。 */
+    private function identityLockHeld(): bool
+    {
+        return self::namedLockHeld(SocialUserRepository::IDENTITY_LOCK_PREFIX, SocialUserRepository::identityKey(self::TYPE, $this->openid));
     }
 
     /**

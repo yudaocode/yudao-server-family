@@ -7,6 +7,7 @@ namespace tests\Integration\infra;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
 use app\framework\db\Db;
+use app\framework\db\NamedLock;
 use app\framework\exception\ServiceException;
 use app\framework\job\JobControlClient;
 use app\framework\job\JobHandlerRegistry;
@@ -26,9 +27,6 @@ use think\db\PDOConnection;
 final class JobServiceTest extends IntegrationTestCase
 {
     private const array HANDLERS = ['accessLogCleanJob', 'jobLogCleanJob'];
-
-    /** 处理器名锁的锁名（参数：处理器名），同 JobRepository。 */
-    private const string LOCK_NAME = "CONCAT('yudao:job_handler:', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', ?)))";
 
     /** @var list<int> */
     private array $seedIds = [];
@@ -65,10 +63,17 @@ final class JobServiceTest extends IntegrationTestCase
             self::assertStringContainsString('will never fire', $e->getMessage());
         }
         $negative = -(500_000 + random_int(0, 99_999));
-        try {
-            $service->createJob(1, $this->req(id: $negative));
-            self::fail('负数编号应按系统异常失败');
-        } catch (\RuntimeException) {
+        if (self::isPostgres()) {
+            // PostgreSQL：主键取序列（Java @KeySequence 覆盖请求的编号），负数编号不生效、创建成功
+            $created = $service->createJob(1, $this->req(id: $negative));
+            self::assertGreaterThan(0, $created);
+            Db::table(self::conn(), JobRepository::TABLE)->where('id', '=', $created)->delete(); // 本用例按全表行数核对
+        } else {
+            try {
+                $service->createJob(1, $this->req(id: $negative));
+                self::fail('负数编号应按系统异常失败');
+            } catch (\RuntimeException) {
+            }
         }
         self::assertSame($before, $this->jobCount());
         self::assertSame(0, (int) Db::table(self::conn(), JobRepository::TABLE)->where('id', '=', $negative)->count());
@@ -126,14 +131,12 @@ final class JobServiceTest extends IntegrationTestCase
         $repository = self::make(JobRepository::class);
         $name = 'it-lock-' . self::suffix();
         $repository->lockHandlerName(self::conn(), $name);
-        $other = new \PDO(self::pdoDsn(), self::pdoUser(), self::pdoPassword());
-        $statement = $other->prepare('SELECT GET_LOCK(' . self::LOCK_NAME . ', 0)');
-        $statement->execute([$name]);
-        self::assertSame(0, (int) $statement->fetchColumn(), '持锁期间另一连接拿不到');
+        $other = self::newConnection();
+        self::assertSame(0, NamedLock::get($other, JobRepository::HANDLER_LOCK_PREFIX, $name, 0), '持锁期间另一连接拿不到');
         $repository->unlockHandlerName(self::conn(), $name);
-        $statement->execute([$name]);
-        self::assertSame(1, (int) $statement->fetchColumn(), '释放后另一连接可以拿到');
-        // 锁在另一连接手里时 RELEASE_LOCK 返回 0，本连接已不持有时返回 NULL：都按释放失败抛出
+        self::assertSame(1, NamedLock::get($other, JobRepository::HANDLER_LOCK_PREFIX, $name, 0), '释放后另一连接可以拿到');
+        // 锁在另一连接手里时释放返回 0，本连接已不持有时返回 NULL（PostgreSQL 由 pg_advisory_unlock 与 pg_locks 换算成
+        // 同样的值）：都按释放失败抛出
         foreach (['0', 'NULL'] as $expected) {
             try {
                 $repository->unlockHandlerName(self::conn(), $name);
@@ -141,21 +144,30 @@ final class JobServiceTest extends IntegrationTestCase
             } catch (\RuntimeException $e) {
                 self::assertStringContainsString('RELEASE_LOCK 返回 ' . $expected, $e->getMessage());
             }
-            $other->prepare('SELECT RELEASE_LOCK(' . self::LOCK_NAME . ')')->execute([$name]);
+            NamedLock::release($other, JobRepository::HANDLER_LOCK_PREFIX, $name);
         }
+        $other->close();
     }
 
     /**
      * 经正常的创建、修改入口：写入已提交之后释放处理器名锁失败，照常返回、记一条警告，行已提交，锁已不在，连接不在事务里、
      * 之后的创建照常；释放成功（RELEASE_LOCK 为 1）时不记警告。释放失败用触发器在写入里先放掉本连接的锁制造（之后的
-     * RELEASE_LOCK 返回 NULL）。
+     * 释放返回 NULL）：MySQL 触发器 `DO RELEASE_LOCK`，PostgreSQL 的 plpgsql 触发器 `pg_advisory_unlock`。
      */
     public function testUnlockFailureAfterCommitKeepsResult(): void
     {
         $trigger = 'it_job_unlock_' . self::suffix();
-        $release = 'DO RELEASE_LOCK(' . str_replace('?', 'NEW.handler_name', self::LOCK_NAME) . ')';
-        self::mysql()->execute('CREATE TRIGGER `' . $trigger . '_i` AFTER INSERT ON ' . JobRepository::TABLE . " FOR EACH ROW BEGIN IF NEW.name = 'it-job-unlock' THEN " . $release . '; END IF; END');
-        self::mysql()->execute('CREATE TRIGGER `' . $trigger . '_u` AFTER UPDATE ON ' . JobRepository::TABLE . " FOR EACH ROW BEGIN IF NEW.name = 'it-job-unlock-改' THEN " . $release . '; END IF; END');
+        if (self::isPostgres()) {
+            self::pdo()->execute('CREATE FUNCTION ' . $trigger . "() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN IF NEW.name IN ('it-job-unlock', 'it-job-unlock-改') THEN "
+                . "PERFORM pg_advisory_unlock(hashtextextended('yudao:job_handler:' || current_database() || ':' || NEW.handler_name, 0)); "
+                . 'END IF; RETURN NEW; END $$');
+            self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_i AFTER INSERT ON ' . JobRepository::TABLE . ' FOR EACH ROW EXECUTE FUNCTION ' . $trigger . '()');
+            self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_u AFTER UPDATE ON ' . JobRepository::TABLE . ' FOR EACH ROW EXECUTE FUNCTION ' . $trigger . '()');
+        } else {
+            $release = "DO RELEASE_LOCK(CONCAT('yudao:job_handler:', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', NEW.handler_name))))";
+            self::pdo()->execute('CREATE TRIGGER `' . $trigger . '_i` AFTER INSERT ON ' . JobRepository::TABLE . " FOR EACH ROW BEGIN IF NEW.name = 'it-job-unlock' THEN " . $release . '; END IF; END');
+            self::pdo()->execute('CREATE TRIGGER `' . $trigger . '_u` AFTER UPDATE ON ' . JobRepository::TABLE . " FOR EACH ROW BEGIN IF NEW.name = 'it-job-unlock-改' THEN " . $release . '; END IF; END');
+        }
         try {
             [$service, $conn, $logger] = $this->isolatedService();
             $warning = ['warning', '定时任务已保存，释放处理器名锁失败，锁随连接关闭释放', \RuntimeException::class];
@@ -163,23 +175,29 @@ final class JobServiceTest extends IntegrationTestCase
             $id = $service->createJob(7, $this->req(name: 'it-job-unlock'));
             self::assertSame('it-job-unlock', $this->committedName($id), '创建已提交，另一连接可见');
             self::assertSame([$warning], $logger->records);
-            self::assertNull($this->lockHolder('accessLogCleanJob'));
+            self::assertFalse($this->lockHeld('accessLogCleanJob'));
             self::assertFalse($this->inTransaction($conn));
 
             $service->updateJob(8, $this->req(id: $id, name: 'it-job-unlock-改'));
             self::assertSame('it-job-unlock-改', $this->committedName($id), '修改已提交，另一连接可见');
             self::assertSame([$warning, $warning], $logger->records);
-            self::assertNull($this->lockHolder('accessLogCleanJob'));
+            self::assertFalse($this->lockHeld('accessLogCleanJob'));
 
             // 同一连接上的正常创建：释放成功，不再记警告
             $normal = $service->createJob(7, $this->req(handler: 'jobLogCleanJob'));
             self::assertSame('it-job-任务', $this->committedName($normal));
             self::assertCount(2, $logger->records);
-            self::assertNull($this->lockHolder('jobLogCleanJob'));
+            self::assertFalse($this->lockHeld('jobLogCleanJob'));
             self::assertFalse($this->inTransaction($conn));
         } finally {
-            self::mysql()->execute('DROP TRIGGER IF EXISTS `' . $trigger . '_i`');
-            self::mysql()->execute('DROP TRIGGER IF EXISTS `' . $trigger . '_u`');
+            if (self::isPostgres()) {
+                self::pdo()->execute('DROP TRIGGER IF EXISTS ' . $trigger . '_i ON ' . JobRepository::TABLE);
+                self::pdo()->execute('DROP TRIGGER IF EXISTS ' . $trigger . '_u ON ' . JobRepository::TABLE);
+                self::pdo()->execute('DROP FUNCTION IF EXISTS ' . $trigger . '()');
+            } else {
+                self::pdo()->execute('DROP TRIGGER IF EXISTS `' . $trigger . '_i`');
+                self::pdo()->execute('DROP TRIGGER IF EXISTS `' . $trigger . '_u`');
+            }
         }
     }
 
@@ -191,8 +209,13 @@ final class JobServiceTest extends IntegrationTestCase
     {
         $kill = static function (ConnectionInterface $conn): void {
             self::assertInstanceOf(PDOConnection::class, $conn);
-            $id = (int) $conn->query('SELECT CONNECTION_ID() AS id')[0]['id'];
-            self::mysql()->execute('KILL ' . $id);
+            if (self::isPostgres()) {
+                $pid = (int) $conn->query('SELECT pg_backend_pid() AS id')[0]['id'];
+                self::pdo()->query('SELECT pg_terminate_backend(?) AS killed', [$pid]);
+            } else {
+                $id = (int) $conn->query('SELECT CONNECTION_ID() AS id')[0]['id'];
+                self::pdo()->execute('KILL ' . $id);
+            }
         };
         $repository = self::make(JobRepository::class);
 
@@ -210,7 +233,7 @@ final class JobServiceTest extends IntegrationTestCase
         self::assertCount(1, $logger->records);
         self::assertSame('warning', $logger->records[0][0]);
         self::assertNotSame(\RuntimeException::class, $logger->records[0][2], '连接断开时是查询异常，不是 RELEASE_LOCK 的返回值');
-        self::assertNull($this->lockHolder('accessLogCleanJob'));
+        self::assertFalse($this->lockHeld('accessLogCleanJob'));
 
         [$service, $conn, $logger] = $this->isolatedService();
         try {
@@ -227,7 +250,7 @@ final class JobServiceTest extends IntegrationTestCase
             self::assertSame('保存失败', $e->getMessage());
         }
         self::assertSame([], $logger->records);
-        self::assertNull($this->lockHolder('jobLogCleanJob'));
+        self::assertFalse($this->lockHeld('jobLogCleanJob'));
     }
 
     /**
@@ -279,15 +302,13 @@ final class JobServiceTest extends IntegrationTestCase
         return is_string($name) ? $name : null;
     }
 
-    /** 持有该处理器名锁的连接编号（没有人持有时为 null），在测试自己的连接上查。 */
-    private function lockHolder(string $handlerName): ?int
+    /** 是否有连接持有该处理器名锁，在测试自己的连接上查。 */
+    private function lockHeld(string $handlerName): bool
     {
-        $holder = self::mysql()->query('SELECT IS_USED_LOCK(' . self::LOCK_NAME . ') AS holder', [$handlerName])[0]['holder'] ?? null;
-
-        return $holder === null ? null : (int) $holder;
+        return self::namedLockHeld(JobRepository::HANDLER_LOCK_PREFIX, $handlerName);
     }
 
-    private static function mysql(): PDOConnection
+    private static function pdo(): PDOConnection
     {
         $conn = self::conn();
         self::assertInstanceOf(PDOConnection::class, $conn);
@@ -339,37 +360,5 @@ final class JobServiceTest extends IntegrationTestCase
             return $e->errorCode;
         }
         self::fail('应抛出业务异常');
-    }
-
-    private static function pdoDsn(): string
-    {
-        return self::testDatabase()['dsn'];
-    }
-
-    private static function pdoUser(): string
-    {
-        return self::testDatabase()['user'];
-    }
-
-    private static function pdoPassword(): string
-    {
-        return self::testDatabase()['password'];
-    }
-
-    /**
-     * @return array{dsn: string, user: string, password: string}
-     */
-    private static function testDatabase(): array
-    {
-        $url = parse_url((string) getenv('YUDAO_TEST_DATABASE_URL'));
-        if ($url === false || !isset($url['host'], $url['path'])) {
-            throw new \RuntimeException('YUDAO_TEST_DATABASE_URL 无法解析');
-        }
-
-        return [
-            'dsn' => 'mysql:host=' . $url['host'] . ';port=' . ($url['port'] ?? 3306) . ';dbname=' . ltrim($url['path'], '/') . ';charset=utf8mb4',
-            'user' => rawurldecode($url['user'] ?? ''),
-            'password' => rawurldecode($url['pass'] ?? ''),
-        ];
     }
 }

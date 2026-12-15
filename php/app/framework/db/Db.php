@@ -8,17 +8,34 @@ use app\framework\web\LocalDate;
 use think\db\BaseQuery;
 use think\db\Connection;
 use think\db\ConnectionInterface;
+use think\db\PDOConnection;
+use think\db\Raw;
 
 /**
  * ThinkORM 查询构造的统一入口：取表查询、逻辑删除条件、逻辑删除、插入与审计字段、时间格式。
  *
  * 只当查询构造器用，不用模型、全局查询范围与 SoftDelete（php/AGENTS.md 第 6 节）。
- * 芋道的 deleted 是 bit(1) 的 0 / 1 标志；ThinkORM 按列类型把 bit 绑定成整数。
+ * 芋道的 deleted 在 MySQL 是 bit(1)、在 PostgreSQL 是 int2，统一写 0 / 1；其余 bit(1) 列在 PostgreSQL 是 bool，
+ * ThinkORM 按列类型绑定（bit、int2 为整数，bool 为布尔），读取经 bit() 判断。
  */
 final class Db
 {
-    /** MySQL datetime 列的写入格式（不带小数秒，与读取的精度一致）。 */
+    /** datetime（PostgreSQL 为 timestamp）列的写入格式（不带小数秒，与读取的精度一致）。 */
     public const string DATETIME_FORMAT = 'Y-m-d H:i:s';
+
+    /**
+     * PostgreSQL 上 @KeySequence 与「表名_seq」不同的表（Java 9be291b8：OAuth2RefreshTokenDO 取访问令牌的序列，同 Go
+     * `db.sequenceOverrides`）。
+     */
+    private const array SEQUENCE_OVERRIDES = ['system_oauth2_refresh_token' => 'system_oauth2_access_token_seq'];
+
+    /**
+     * 连接是否为 PostgreSQL（YUDAO_DATABASE_URL 为 postgres://）。
+     */
+    public static function isPostgres(ConnectionInterface $conn): bool
+    {
+        return $conn instanceof Connection && $conn->getConfig('type') === 'pgsql';
+    }
 
     public static function table(ConnectionInterface $conn, string $table): BaseQuery
     {
@@ -48,8 +65,11 @@ final class Db
     }
 
     /**
-     * 插入一行并返回自增主键。create_time、update_time 由调用方写入；operator 不为 null 时写 creator、updater
+     * 插入一行并返回主键。create_time、update_time 由调用方写入；operator 不为 null 时写 creator、updater
      * （DefaultDBFieldHandler 取当前登录用户），为 null 时两列取库默认值。
+     *
+     * MySQL 由自增列生成主键。PostgreSQL 的表没有默认值，先取序列的 nextval 写入 id 再插入，对应 Java 在 PostgreSQL
+     * 上的 IdType.INPUT + @KeySequence（MyBatis SelectKeyGenerator 插入前无条件覆盖主键，row 里带的 id 不生效）。
      *
      * @param array<string, mixed> $row
      */
@@ -59,8 +79,27 @@ final class Db
             $row['creator'] = (string) $operator;
             $row['updater'] = (string) $operator;
         }
+        if (self::isPostgres($conn)) {
+            $row['id'] = self::nextId($conn, $table);
+            self::table($conn, $table)->insert($row);
+
+            return $row['id'];
+        }
 
         return (int) self::table($conn, $table)->insertGetId($row);
+    }
+
+    /**
+     * PostgreSQL：表的主键序列（`表名_seq`，SEQUENCE_OVERRIDES 另行登记）取下一个值。
+     */
+    public static function nextId(ConnectionInterface $conn, string $table): int
+    {
+        if (!$conn instanceof PDOConnection) {
+            throw new \LogicException('不支持的数据库连接类型：' . $conn::class);
+        }
+        $rows = $conn->query('SELECT nextval(?) AS id', [self::SEQUENCE_OVERRIDES[$table] ?? $table . '_seq']);
+
+        return (int) ($rows[0]['id'] ?? throw new \RuntimeException('取主键序列失败：' . $table));
     }
 
     /**
@@ -68,11 +107,12 @@ final class Db
      * 审计字段按 DefaultDBFieldHandler#insertFill 填充：create_time、update_time 没给时取 now，operator 不为 null 时
      * 写 creator、updater（匿名请求不写）。
      *
-     * 主键（IdType.AUTO）：row 带非 null 的 id 时照写（Service 由 BeanUtils 从请求 VO 拷来），主键冲突按写库失败抛出，
+     * 主键（MySQL 为 IdType.AUTO）：row 带非 null 的 id 时照写（Service 由 BeanUtils 从请求 VO 拷来），主键冲突按写库失败抛出，
      * 由调用方事务回滚。id 非 0 时返回该值本身，不用 insertGetId 的返回值（那是驱动的 last insert id，不作为落盘主键的
      * 依据）；id 为 null 或 0 时由 MySQL 自增（未开 NO_AUTO_VALUE_ON_ZERO），返回生成的主键，同 MyBatis-Plus 回填。
      * id 为负数时照写后按系统异常：Connector/J 9.7.0 按 BIGINT UNSIGNED 回填生成键，MyBatis 3.5.19 取 Long 越界抛
      * ExecutorException，Java 没有事务的创建方法行已提交、有事务的回滚（Go 对基线依赖的实跑，go/AGENTS.md 第 13 节）。
+     * PostgreSQL 一律取序列（见 insert），row 里的 id 不生效，返回序列值。
      *
      * @param array<string, mixed> $row
      */
@@ -81,6 +121,9 @@ final class Db
         $row = array_filter($row, static fn(mixed $value): bool => $value !== null);
         $row['create_time'] ??= self::formatTime($now);
         $row['update_time'] ??= self::formatTime($now);
+        if (self::isPostgres($conn)) {
+            return self::insert($conn, $table, $row, $operator);
+        }
         $explicit = isset($row['id']) && (int) $row['id'] !== 0 ? (int) $row['id'] : null;
         $generated = self::insert($conn, $table, $row, $operator);
         if ($explicit !== null && $explicit < 0) {
@@ -126,7 +169,9 @@ final class Db
      * 物理删除 column 早于「当前墙上时间减 exceedDay 天」的行（Java `LocalDateTime.now().minusDays(exceedDay)`，
      * SqlDialectUtils#deleteBatchByLessThan 的批量删除）：每批最多 deleteLimit 行，一批不满即到底，最多循环 Short.MAX_VALUE
      * 批。截止值按墙上日期时间做日历减法，不再经过时区规则（夏令时跳过的时刻照样保留），以文本与列的墙上值比较。
-     * 不带租户与逻辑删除条件（Java 的清理处理器是 @TenantIgnore，物理删除全部行）。返回删除的总行数。
+     * 不带租户与逻辑删除条件（Java 的清理处理器是 @TenantIgnore，物理删除全部行）。返回删除的总行数。PostgreSQL 的
+     * DELETE 不支持 LIMIT，按主键子查询加 LIMIT（SqlDialectUtils，同 Go `db.DeleteBatchByLessThan`）；table、column
+     * 是调用方的常量。
      */
     public static function cleanBefore(ConnectionInterface $conn, string $table, string $column, \DateTimeInterface $now, int $exceedDay, int $deleteLimit): int
     {
@@ -135,7 +180,10 @@ final class Db
             ->format('Y-m-d H:i:s.u');
         $count = 0;
         for ($i = 0; $i < 32767; $i++) {
-            $deleted = (int) self::table($conn, $table)->where($column, '<', $cutoff)->limit($deleteLimit)->delete();
+            $deleted = self::isPostgres($conn) && $conn instanceof PDOConnection
+                ? $conn->execute('DELETE FROM ' . $table . ' WHERE id IN (SELECT id FROM ' . $table . ' WHERE ' . $column
+                    . ' < ? LIMIT ' . $deleteLimit . ')', [$cutoff])
+                : (int) self::table($conn, $table)->where($column, '<', $cutoff)->limit($deleteLimit)->delete();
             $count += $deleted;
             if ($deleted < $deleteLimit) {
                 break;
@@ -207,6 +255,19 @@ final class Db
     }
 
     /**
+     * SqlDialectUtils 的 FIND_IN_SET：逗号分隔的列含有 value 这一项。MySQL `FIND_IN_SET(?, 列) > 0`，PostgreSQL
+     * `POSITION(',' || ? || ',' IN ',' || 列 || ',') > 0`（同 Go `db.FindInSet`）；column 是调用方的常量。
+     */
+    public static function findInSet(BaseQuery $query, string $column, string $value): BaseQuery
+    {
+        if (self::isPostgres($query->getConnection())) {
+            return $query->whereRaw("POSITION(',' || CAST(? AS VARCHAR) || ',' IN ',' || " . $column . " || ',') > 0", [$value]);
+        }
+
+        return $query->whereRaw('FIND_IN_SET(?, ' . $column . ') > 0', [$value]);
+    }
+
+    /**
      * Spring StringUtils.hasText：含有任一不是 Character.isWhitespace 的字符。
      */
     public static function hasText(string $value): bool
@@ -217,10 +278,42 @@ final class Db
     }
 
     /**
-     * 读取 bit(1) 列：原生预处理读成整数，模拟预处理时是单字节字符串，两种都按非零为真。
+     * 写入二进制列（MySQL blob、PostgreSQL bytea）的值。PostgreSQL 的原生预处理把字符串参数按文本发送，非 UTF-8 的字节
+     * 会被拒绝，改为 `decode(十六进制, 'hex')`；MySQL 照原样绑定。
+     */
+    public static function binary(ConnectionInterface $conn, string $bytes): string|Raw
+    {
+        return self::isPostgres($conn) ? new Raw("decode(?, 'hex')", [bin2hex($bytes)]) : $bytes;
+    }
+
+    /**
+     * 读取二进制列：pdo_pgsql 把 bytea 读成流，MySQL 读成字符串。
+     */
+    public static function readBinary(mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (is_resource($value)) {
+            $bytes = stream_get_contents($value);
+            if ($bytes === false) {
+                throw new \RuntimeException('读取二进制列失败');
+            }
+
+            return $bytes;
+        }
+
+        return is_scalar($value) ? (string) $value : throw new \UnexpectedValueException('无法读取的二进制列');
+    }
+
+    /**
+     * 读取 bit(1) 列：原生预处理读成整数，模拟预处理时是单字节字符串，两种都按非零为真；PostgreSQL 的 bool 列读成布尔。
      */
     public static function bit(mixed $value): bool
     {
+        if (is_bool($value)) {
+            return $value;
+        }
         if (is_string($value) && strlen($value) === 1 && !ctype_digit($value)) {
             return ord($value) !== 0;
         }
@@ -246,14 +339,18 @@ final class Db
     }
 
     /**
-     * 读取 datetime 列：按显式配置的时区解释库里的墙上时间。
+     * 读取 datetime（PostgreSQL 为 timestamp）列：按显式配置的时区解释库里的墙上时间。MySQL datetime 只到秒；PostgreSQL
+     * 存到微秒（Java 与请求给出的带小数时间原样写入），小数秒照读，响应的毫秒时间戳与 Java 读同一行相同。
      */
     public static function parseTime(?string $value, \DateTimeZone $zone): ?\DateTimeImmutable
     {
         if ($value === null) {
             return null;
         }
-        $time = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', substr($value, 0, 19), $zone);
+        if (preg_match('/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?/', $value, $parts) !== 1) {
+            throw new \UnexpectedValueException('无法解析的时间列');
+        }
+        $time = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $parts[1] . '.' . str_pad($parts[2] ?? '', 6, '0'), $zone);
         if ($time === false) {
             throw new \UnexpectedValueException('无法解析的时间列');
         }

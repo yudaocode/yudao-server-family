@@ -22,7 +22,8 @@ import urllib.parse
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from e2e_support import create_tenant, create_user, request, root_admin, run_sql, server_bool, server_env, sql_string
+from e2e_support import (create_tenant, create_user, is_postgres, request, root_admin, run_sql, server_bool, server_env,
+                          sql_string)
 from test_auth_login import bearer
 from test_infra_sse import Stream, compact, connected_id, new_admin
 from test_system_admin import (SYSTEM_ERROR, api, count, create_dept, error, granted_user, invalid, login_token, ok,
@@ -86,7 +87,31 @@ class Base(unittest.TestCase):
 
 
 class ExplicitIdTest(Base):
-    """请求体带 id 时照写；返回、物理主键、关联行与操作日志都是同一个编号；主键冲突整体回滚。"""
+    """请求体带 id 时照写；返回、物理主键、关联行与操作日志都是同一个编号；主键冲突整体回滚。
+
+    以上是 MySQL 自增主键的行为。PostgreSQL 上主键取 `表名_seq`（Java IdType.INPUT + @KeySequence，插入前覆盖），请求的
+    编号不生效：只运行 test_postgres_sequence_overrides_requested_id，其余按跳过记录。
+    """
+
+    def setUp(self):
+        postgres_case = self._testMethodName == "test_postgres_sequence_overrides_requested_id"
+        if is_postgres() != postgres_case:
+            self.skipTest("PostgreSQL 上请求体的 id 不生效（序列覆盖，同 Java）" if is_postgres()
+                          else "只在 PostgreSQL 上运行")
+        super().setUp()
+
+    def test_postgres_sequence_overrides_requested_id(self):
+        requested = free_id("system_post")
+        ids = []
+        for _ in range(2):
+            body = {"name": "编号岗位" + tag(), "code": "explicit_" + tag(), "sort": 1, "status": 0, "id": requested}
+            created = self.call("POST", "/system/post/create", body)
+            self.assertEqual(created["code"], 0, created)
+            self.assertNotEqual(created["data"], requested)
+            self.assertEqual(run_sql(f"SELECT code FROM system_post WHERE id = {created['data']};"), [[body["code"]]])
+            ids.append(created["data"])
+        self.assertLess(ids[0], ids[1], "两次都取序列，同一个请求编号不冲突")
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_post WHERE id = {requested};"), 0)
 
     def check_route(self, table, path, body, key_column, key_of):
         requested = free_id(table)
@@ -352,9 +377,11 @@ class BindingTest(Base):
             ("2099-01-01T10:20", "2099-01-01 10:20:00"),
             ("2099-01-01T10:20+08:00", server_wall(2099, 1, 1, 2, 20)),
             ("2099-01-01T02:20Z", server_wall(2099, 1, 1, 2, 20)),
-            ("2099-01-01T10:20:30.123456789+08:00", server_wall(2099, 1, 1, 2, 20, 30)),
-            # 毫秒 .5：由 MySQL 舍入到秒
-            ("2099-01-01T02:20:30.5Z", server_wall(2099, 1, 1, 2, 20, 31)),
+            # MySQL datetime 舍入到秒；PostgreSQL timestamp 存到微秒（纳秒部分 PHP 截断；pgjdbc 的取舍未与 Java 对照）
+            ("2099-01-01T10:20:30.123456789+08:00",
+             server_wall(2099, 1, 1, 2, 20, 30) + (".123456" if is_postgres() else "")),
+            ("2099-01-01T02:20:30.5Z", server_wall(2099, 1, 1, 2, 20, 30) + ".5" if is_postgres()
+             else server_wall(2099, 1, 1, 2, 20, 31)),
             ("2099-01-01T07:50:30+05:30[Asia/Kolkata]", server_wall(2099, 1, 1, 2, 20, 30)),
             # JDK 25 实测：进入 ISO 分支后偏移 Z 不区分大小写
             ("2099-01-01T02:20:30z", server_wall(2099, 1, 1, 2, 20, 30)),

@@ -31,7 +31,9 @@ final class DatabaseBehaviourTest extends IntegrationTestCase
 
         // 零值更新：true → false 能写进 bit(1)
         Db::table($conn, 'system_menu')->where('id', '=', $id)->update(['keep_alive' => false, 'visible' => true]);
-        $row = Db::table($conn, 'system_menu')->where('id', '=', $id)->field(new Raw('CAST(visible AS SIGNED) AS v, CAST(keep_alive AS SIGNED) AS k'))->find();
+        // MySQL bit(1) 与 PostgreSQL bool 各按库里的值转成整数核对
+        $cast = self::isPostgres() ? 'CAST(visible AS INTEGER) AS v, CAST(keep_alive AS INTEGER) AS k' : 'CAST(visible AS SIGNED) AS v, CAST(keep_alive AS SIGNED) AS k';
+        $row = Db::table($conn, 'system_menu')->where('id', '=', $id)->field(new Raw($cast))->find();
         self::assertSame(['v' => 1, 'k' => 0], $row);
         $raw = Db::table($conn, 'system_menu')->where('id', '=', $id)->field('visible, keep_alive')->find();
         self::assertIsArray($raw);
@@ -52,6 +54,13 @@ final class DatabaseBehaviourTest extends IntegrationTestCase
         self::assertSame($before->format('Y-m-d H:i:s'), $row['create_time']);
         $parsed = Db::parseTime((string) $row['create_time'], new \DateTimeZone('Asia/Shanghai'));
         self::assertSame($before->getTimestamp(), $parsed?->getTimestamp());
+        if (self::isPostgres()) {
+            // PostgreSQL timestamp 存到微秒（Java 写入带小数的当前时间）：读取按秒截断（与 MySQL datetime 的精度一致）
+            Db::table($conn, 'system_menu')->where('id', '=', $id)->update(['update_time' => $before->format('Y-m-d H:i:s') . '.654321']);
+            $updated = Db::table($conn, 'system_menu')->where('id', '=', $id)->value('update_time');
+            self::assertSame($before->format('Y-m-d H:i:s') . '.654321', $updated);
+            self::assertSame($before->getTimestamp(), Db::parseTime((string) $updated, new \DateTimeZone('Asia/Shanghai'))?->getTimestamp());
+        }
 
         // 逻辑删除：只改未删除的行，返回受影响行数
         self::assertSame(1, Db::markDeleted(Db::table($conn, 'system_menu')->where('id', '=', $id), 'system_menu'));

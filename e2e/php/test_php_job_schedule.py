@@ -23,7 +23,7 @@ import subprocess
 import time
 import unittest
 
-from e2e_support import RowLock, _docker, run_sql, sql_string, wait_blocked_update
+from e2e_support import RowLock, _docker, is_postgres, run_sql, sql_string, wait_blocked_update
 from test_php_job import call, freed_handlers, job_body
 from test_system_admin import ok, tag
 
@@ -34,8 +34,9 @@ SYNC_UNKNOWN_MESSAGE = "「同步」已发给调度进程，但没有收到确�
 
 
 def job_logs(job_id):
+    epoch = "EXTRACT(EPOCH FROM begin_time)" if is_postgres() else "UNIX_TIMESTAMP(begin_time)"
     rows = run_sql("SELECT id, execute_index, status, IFNULL(HEX(result), 'NULL'), IFNULL(handler_param, 'NULL'), "
-                   "end_time IS NOT NULL, UNIX_TIMESTAMP(begin_time) FROM infra_job_log "
+                   f"end_time IS NOT NULL, {epoch} FROM infra_job_log "
                    f"WHERE job_id = {job_id} ORDER BY id;")
     return [{"id": int(r[0]), "executeIndex": int(r[1]), "status": int(r[2]),
              "result": None if r[3] == "NULL" else bytes.fromhex(r[3]).decode("utf-8"),

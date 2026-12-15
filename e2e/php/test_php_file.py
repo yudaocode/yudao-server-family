@@ -29,7 +29,7 @@ import re
 import secrets
 import unittest
 
-from e2e_support import create_tenant, env, request, run_sql, sql_string
+from e2e_support import create_tenant, env, is_postgres, request, run_sql, sql_string
 from test_auth_login import UNAUTHORIZED, bearer
 from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, root_token, tag
 
@@ -88,10 +88,16 @@ def file_row(file_id):
     return tuple(run_sql(f"SELECT deleted + 0, updater FROM infra_file WHERE id = {file_id};")[0])
 
 
+def bytes_literal(hex_text):
+    """二进制字面量：MySQL X'..'（longblob），PostgreSQL bytea。"""
+    return f"decode('{hex_text}', 'hex')" if is_postgres() else f"X'{hex_text}'"
+
+
 def contents(config_id, path):
     """infra_file_content 里该配置、路径的 [(deleted, 字节数, SHA-256, creator, updater)]，按编号升序。"""
+    sha = "encode(sha256(content), 'hex')" if is_postgres() else "SHA2(content, 256)"
     return [(int(r[0]), int(r[1]), r[2], r[3], r[4]) for r in run_sql(
-        "SELECT deleted + 0, LENGTH(content), SHA2(content, 256), creator, updater FROM infra_file_content "
+        f"SELECT deleted + 0, LENGTH(content), {sha}, creator, updater FROM infra_file_content "
         f"WHERE config_id = {config_id} AND path = {sql_string(path)} ORDER BY id;")]
 
 
@@ -265,7 +271,8 @@ class FileRecordTest(unittest.TestCase):
         path = test_url_path(config_call("GET", "/test", id=_STATE["db"])["data"], _STATE["db"])
         # 同一路径的第二行内容（DB 存储器不去重），以及另一个配置下同一路径的内容
         run_sql("INSERT INTO infra_file_content (config_id, path, content) VALUES "
-                f"({_STATE['db']}, {sql_string(path)}, X'00'), ({_STATE['local']}, {sql_string(path)}, X'01');")
+                f"({_STATE['db']}, {sql_string(path)}, {bytes_literal('00')}), "
+                f"({_STATE['local']}, {sql_string(path)}, {bytes_literal('01')});")
         file_id = insert_file(_STATE["db"], path, name="erweima.jpg", file_type="image/jpeg", size=TEST_IMAGE_SIZE)
         before = contents(_STATE["db"], path)
         self.assertEqual(file_call("DELETE", "/delete", id=file_id), ok(True))

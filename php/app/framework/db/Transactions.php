@@ -18,7 +18,8 @@ final class Transactions
     public const string READ_COMMITTED = 'READ COMMITTED';
 
     /**
-     * isolation 不为 null 时只对本次事务设置隔离级别（`SET TRANSACTION ISOLATION LEVEL`，下一个事务生效一次）。
+     * isolation 不为 null 时只对本次事务设置隔离级别（`SET TRANSACTION ISOLATION LEVEL`）：MySQL 在开启前执行，对下一个
+     * 事务生效一次；PostgreSQL 只能在事务里执行，开启后、第一条查询前执行。
      *
      * @template T
      * @param \Closure(ConnectionInterface): T $callback
@@ -30,10 +31,15 @@ final class Transactions
             if ($isolation !== self::READ_COMMITTED || !$conn instanceof PDOConnection) {
                 throw new \LogicException('不支持的隔离级别或连接类型：' . $isolation);
             }
-            $conn->execute('SET TRANSACTION ISOLATION LEVEL ' . $isolation);
+            if (!Db::isPostgres($conn)) {
+                $conn->execute('SET TRANSACTION ISOLATION LEVEL ' . $isolation);
+            }
         }
         $conn->startTrans();
         try {
+            if ($isolation !== null && Db::isPostgres($conn) && $conn instanceof PDOConnection) {
+                $conn->execute('SET TRANSACTION ISOLATION LEVEL ' . $isolation);
+            }
             $result = $callback($conn);
         } catch (\Throwable $e) {
             try {

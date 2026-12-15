@@ -131,7 +131,7 @@ final class CodegenNamingTest extends TestCase
         ));
         self::assertNull($reader->getTable('none'));
         $this->expectException(\RuntimeException::class);
-        (new DatabaseTableReader(static fn(string $sql, array $binds): array => [], 'pgsql'))->listTables();
+        (new DatabaseTableReader(static fn(string $sql, array $binds): array => [], 'sqlsrv'))->listTables();
     }
 
     public function testBuilder(): void

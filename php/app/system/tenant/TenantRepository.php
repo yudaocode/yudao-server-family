@@ -64,7 +64,7 @@ final class TenantRepository
      */
     public function selectListByWebsite(ConnectionInterface $conn, string $website): array
     {
-        return $this->rows($this->query($conn)->whereRaw('FIND_IN_SET(?, websites) > 0', [$website])->order('id'));
+        return $this->rows(Db::findInSet($this->query($conn), 'websites', $website)->order('id'));
     }
 
     /**

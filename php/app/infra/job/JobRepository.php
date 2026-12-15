@@ -6,10 +6,10 @@ namespace app\infra\job;
 
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
+use app\framework\db\NamedLock;
 use app\framework\web\PageParam;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
-use think\db\PDOConnection;
 
 /**
  * infra_job 的查询与写入（JobMapper）。JobDO 是 @TenantIgnore 的实体（没有 tenant_id 列），不按租户过滤。
@@ -19,7 +19,7 @@ final class JobRepository
     public const string TABLE = 'infra_job';
 
     /** 处理器名锁的锁名表达式（参数：处理器名）与等待秒数，见 lockHandlerName。 */
-    private const string HANDLER_LOCK_NAME = "CONCAT('yudao:job_handler:', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', ?)))";
+    public const string HANDLER_LOCK_PREFIX = 'yudao:job_handler:';
     private const int HANDLER_LOCK_WAIT_SECONDS = 10;
 
     public function __construct(private readonly YudaoConfig $config) {}
@@ -30,40 +30,30 @@ final class JobRepository
     }
 
     /**
-     * 同一处理器名的命名锁（MySQL GET_LOCK，最多等 HANDLER_LOCK_WAIT_SECONDS 秒）：会话级，与事务无关，持有到
+     * 同一处理器名的命名锁（NamedLock，最多等 HANDLER_LOCK_WAIT_SECONDS 秒）：会话级，与事务无关，持有到
      * unlockHandlerName 或连接关闭为止。Java 靠 Quartz 的 JobKey（即处理器名）保证同名只有一个调度，并发的两个创建都通过
      * 查重时后到的在加入 Quartz 时失败并回滚；这里没有 Quartz，用它把「查重 → 写库」在所有进程、实例间串行化，
-     * 后到的读到先到的已提交行、报 1_001_001_001。锁名取「库名:处理器名」的 SHA-1，同一服务器上的多个库互不影响。
+     * 后到的读到先到的已提交行、报 1_001_001_001。键取「库名:处理器名」，同一服务器上的多个库互不影响。
      * 等不到时按系统异常。
      */
     public function lockHandlerName(ConnectionInterface $conn, string $handlerName): void
     {
-        $rows = self::pdo($conn)->query('SELECT GET_LOCK(' . self::HANDLER_LOCK_NAME . ', ' . self::HANDLER_LOCK_WAIT_SECONDS . ') AS locked', [$handlerName]);
-        $locked = $rows[0]['locked'] ?? null;
-        if ($locked === null || (int) $locked !== 1) {
+        $locked = NamedLock::get($conn, self::HANDLER_LOCK_PREFIX, $handlerName, self::HANDLER_LOCK_WAIT_SECONDS);
+        if ($locked !== 1) {
             throw new \RuntimeException($locked === null ? '获取定时任务处理器名锁失败' : '等待定时任务处理器名锁超时');
         }
     }
 
     /**
-     * 释放 lockHandlerName 取得的锁。RELEASE_LOCK 不是 1（0：锁被别的连接持有；NULL：本连接已不持有）时抛出，查询失败照常抛出。
+     * 释放 lockHandlerName 取得的锁。返回值（NamedLock::release，同 RELEASE_LOCK）不是 1（0：锁被别的连接持有；NULL：本连接
+     * 已不持有）时抛出，查询失败照常抛出。
      */
     public function unlockHandlerName(ConnectionInterface $conn, string $handlerName): void
     {
-        $rows = self::pdo($conn)->query('SELECT RELEASE_LOCK(' . self::HANDLER_LOCK_NAME . ') AS released', [$handlerName]);
-        $released = $rows[0]['released'] ?? null;
-        if ($released === null || (int) $released !== 1) {
+        $released = NamedLock::release($conn, self::HANDLER_LOCK_PREFIX, $handlerName);
+        if ($released !== 1) {
             throw new \RuntimeException('释放定时任务处理器名锁失败（RELEASE_LOCK 返回 ' . ($released === null ? 'NULL' : (string) $released) . '）');
         }
-    }
-
-    private static function pdo(ConnectionInterface $conn): PDOConnection
-    {
-        if (!$conn instanceof PDOConnection) {
-            throw new \LogicException('定时任务处理器名锁需要 PDO 连接');
-        }
-
-        return $conn;
     }
 
     public function selectById(ConnectionInterface $conn, int $id): ?JobDO

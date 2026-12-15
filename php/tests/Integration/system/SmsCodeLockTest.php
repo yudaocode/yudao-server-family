@@ -4,14 +4,12 @@ declare(strict_types=1);
 
 namespace tests\Integration\system;
 
-use app\framework\config\YudaoConfig;
-use app\framework\db\ConnectionFactory;
 use app\system\sms\SmsCodeRepository;
 use tests\Integration\IntegrationTestCase;
-use think\db\PDOConnection;
 
 /**
  * 短信签发的手机号命名锁（SmsCodeRepository#tryLockMobile）：两个连接互斥、释放后可再取、连接关闭即释放、锁名按库区分。
+ * MySQL 与 PostgreSQL（advisory 锁）都运行。
  * 慢数据库下超过原先 10 秒租期的签发由 E2E `e2e/php/test_php_sms_lease.py` 经真实 FPM 验证。
  */
 final class SmsCodeLockTest extends IntegrationTestCase
@@ -60,22 +58,31 @@ final class SmsCodeLockTest extends IntegrationTestCase
         $mobile = '137' . substr((string) random_int(100000000, 999999999), 0, 8);
         $a = self::newConnection();
         self::assertTrue($repository->tryLockMobile($a, $mobile));
-        $used = static fn(string $database): mixed => $a->query(
-            "SELECT IS_USED_LOCK(CONCAT('yudao:sms_code_send:', SHA1(CONCAT(?, ':', ?)))) IS NOT NULL AS used",
-            [$database, $mobile],
-        )[0]['used'];
-        $current = $a->query('SELECT DATABASE() AS db')[0]['db'];
-        self::assertIsString($current);
-        self::assertSame(1, $used($current));
-        self::assertSame(0, $used($current . '_other'));
+        if (self::isPostgres()) {
+            // advisory 锁的键 hashtextextended(前缀 || 库名 || ':' || 手机号)：换一个库名就是另一个键
+            $key = static fn(string $database): int => (int) $a->query(
+                "SELECT hashtextextended(CAST(? AS VARCHAR) || CAST(? AS VARCHAR) || ':' || CAST(? AS VARCHAR), 0) AS k",
+                ['yudao:sms_code_send:', $database, $mobile],
+            )[0]['k'];
+            $current = $a->query('SELECT current_database() AS db')[0]['db'];
+            self::assertIsString($current);
+            $held = static fn(int $k): int => (int) $a->query(
+                "SELECT COUNT(*) AS c FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 "
+                . 'AND CAST(classid AS BIGINT) = ((CAST(? AS BIGINT) >> 32) & 4294967295) AND CAST(objid AS BIGINT) = (CAST(? AS BIGINT) & 4294967295)',
+                [$k, $k],
+            )[0]['c'];
+            self::assertSame(1, $held($key($current)));
+            self::assertSame(0, $held($key($current . '_other')));
+        } else {
+            $used = static fn(string $database): mixed => $a->query(
+                "SELECT IS_USED_LOCK(CONCAT('yudao:sms_code_send:', SHA1(CONCAT(?, ':', ?)))) IS NOT NULL AS used",
+                [$database, $mobile],
+            )[0]['used'];
+            $current = $a->query('SELECT DATABASE() AS db')[0]['db'];
+            self::assertIsString($current);
+            self::assertSame(1, $used($current));
+            self::assertSame(0, $used($current . '_other'));
+        }
         $repository->unlockMobile($a, $mobile);
-    }
-
-    private static function newConnection(): PDOConnection
-    {
-        $conn = ConnectionFactory::connect(self::make(YudaoConfig::class));
-        self::assertInstanceOf(PDOConnection::class, $conn);
-
-        return $conn;
     }
 }

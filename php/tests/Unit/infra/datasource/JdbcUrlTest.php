@@ -70,7 +70,9 @@ final class JdbcUrlTest extends TestCase
         );
         self::assertNull($master->password);
         self::assertSame('jdbc:mysql://db/yudao', DataSourceConfigDO::master('mysql://u:p@db/yudao')?->url);
-        foreach (['', 'postgres://u:p@h/db', 'mysql:///db', '::'] as $raw) {
+        self::assertSame('jdbc:postgresql://h:5432/db?sslmode=disable', DataSourceConfigDO::master('postgres://u:p@h:5432/db?sslmode=disable&password=leak')?->url);
+        self::assertSame('jdbc:postgresql://h/db', DataSourceConfigDO::master('postgresql://u:p@h/db')?->url);
+        foreach (['', 'redis://u:p@h/db', 'mysql:///db', '::'] as $raw) {
             self::assertNull(DataSourceConfigDO::master($raw), $raw);
         }
     }

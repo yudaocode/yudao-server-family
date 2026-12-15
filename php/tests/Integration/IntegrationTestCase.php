@@ -8,6 +8,7 @@ use app\framework\apilog\ApiLogWriter;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
 use app\framework\db\Db;
+use app\framework\db\NamedLock;
 use app\framework\job\JobHandlerRegistry;
 use app\framework\operatelog\OperateLogWriter;
 use app\framework\redis\RedisConnection;
@@ -24,6 +25,7 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use think\Container;
 use think\db\ConnectionInterface;
+use think\db\PDOConnection;
 
 /**
  * 真库集成测试的基类：只读取 YUDAO_TEST_DATABASE_URL、YUDAO_TEST_REDIS_URL（本轮专用库），缺少时报错退出，
@@ -93,6 +95,54 @@ abstract class IntegrationTestCase extends TestCase
         return self::make(\Redis::class);
     }
 
+    protected static function isPostgres(): bool
+    {
+        return Db::isPostgres(self::conn());
+    }
+
+    /** 把 deleted 读成整数的 SQL 表达式：MySQL 为 bit(1)，PostgreSQL 为 int2。 */
+    protected static function deletedAsInt(): string
+    {
+        return self::isPostgres() ? 'CAST(deleted AS INTEGER)' : 'CAST(deleted AS SIGNED)';
+    }
+
+    /**
+     * 只在 MySQL 上运行的用例：PostgreSQL 上按跳过记录原因（汇报分别计数）。
+     */
+    protected static function skipOnPostgres(string $reason): void
+    {
+        if (self::isPostgres()) {
+            self::markTestSkipped('PostgreSQL 不运行：' . $reason);
+        }
+    }
+
+    /**
+     * 本轮专用库上的另一个连接（与 FPM 一样不断线重连）。
+     */
+    protected static function newConnection(): PDOConnection
+    {
+        $conn = ConnectionFactory::connect(self::make(YudaoConfig::class));
+        self::assertInstanceOf(PDOConnection::class, $conn);
+
+        return $conn;
+    }
+
+    /**
+     * 是否有连接持有该命名锁（NamedLock）：MySQL `IS_USED_LOCK`，PostgreSQL 查 pg_locks 里本库已授予的 advisory 锁。
+     */
+    protected static function namedLockHeld(string $prefix, string $key): bool
+    {
+        $conn = self::conn();
+        self::assertInstanceOf(PDOConnection::class, $conn);
+        $sql = self::isPostgres()
+            ? 'WITH k AS (SELECT ' . NamedLock::POSTGRES_KEY . " AS v) SELECT COUNT(*) AS held FROM pg_locks l, k WHERE l.locktype = 'advisory' "
+                . 'AND l.granted AND l.objsubid = 1 AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) '
+                . 'AND CAST(l.classid AS BIGINT) = ((k.v >> 32) & 4294967295) AND CAST(l.objid AS BIGINT) = (k.v & 4294967295)'
+            : 'SELECT IS_USED_LOCK(' . NamedLock::MYSQL_NAME . ') IS NOT NULL AS held';
+
+        return (int) ($conn->query($sql, [$prefix, $key])[0]['held'] ?? 0) > 0;
+    }
+
     protected static function suffix(): string
     {
         return bin2hex(random_bytes(4));
@@ -103,7 +153,7 @@ abstract class IntegrationTestCase extends TestCase
      */
     protected static function createTenant(string $name, int $status = 0): int
     {
-        return (int) Db::table(self::conn(), 'system_tenant')->insertGetId([
+        return Db::insert(self::conn(), 'system_tenant', [
             'name' => $name, 'contact_name' => 'it', 'status' => $status, 'websites' => '', 'package_id' => 0,
             'expire_time' => '2099-01-01 00:00:00', 'account_count' => 100,
         ]);
@@ -111,7 +161,7 @@ abstract class IntegrationTestCase extends TestCase
 
     protected static function createUser(int $tenantId, string $username, string $password, int $status = 0): int
     {
-        return (int) Db::table(self::conn(), 'system_users')->insertGetId([
+        return Db::insert(self::conn(), 'system_users', [
             'username' => $username, 'password' => password_hash($password, PASSWORD_BCRYPT, ['cost' => 4]),
             'nickname' => $username, 'status' => $status, 'tenant_id' => $tenantId,
         ]);
