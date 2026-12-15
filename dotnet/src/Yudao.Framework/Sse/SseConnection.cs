@@ -1,7 +1,8 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Http;
+using Yudao.Framework.Common;
 
-namespace Yudao.Framework.Push.Sse;
+namespace Yudao.Framework.Sse;
 
 /// <summary>
 /// 一条 SSE 连接（SseConnection）。同一连接的写出由发送锁串行化，等锁超过发送超时时间即跳过；每次写出带发送超时，写完立即刷出。
@@ -25,7 +26,7 @@ internal sealed class SseConnection
     public SseConnection(long tenantId, int userType, long userId, string? clientId, DateTime expiresTime, HttpResponse response,
         TimeSpan writeTimeout, long nowMillis)
     {
-        Id = ConnectionIdPrefix + PushIds.NewEventId();
+        Id = ConnectionIdPrefix + IdUtil.FastSimpleUuid();
         TenantId = tenantId;
         UserType = userType;
         UserId = userId;

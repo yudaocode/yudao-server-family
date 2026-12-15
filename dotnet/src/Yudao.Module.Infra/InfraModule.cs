@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Yudao.Framework.ApiLog;
-using Yudao.Framework.Push.WebSocket;
+using Yudao.Framework.WebSocket;
 using Yudao.Module.Infra.Api;
 using Yudao.Module.Infra.Codegen;
 using Yudao.Module.Infra.Config;

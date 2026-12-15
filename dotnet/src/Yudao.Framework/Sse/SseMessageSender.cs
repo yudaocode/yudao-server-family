@@ -1,8 +1,9 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using Yudao.Framework.Common;
 using Yudao.Framework.Time;
 
-namespace Yudao.Framework.Push.Sse;
+namespace Yudao.Framework.Sse;
 
 /// <summary>
 /// 进程内的发送（LocalSseMessageSender、SseMessageSender）。tenantId 对应 Java 发送时 TenantContextHolder 的租户：非 null 时只投递给
@@ -30,7 +31,7 @@ public sealed partial class SseMessageSender
     public async Task<string> SendAsync(long? tenantId, string? connectionId, int? userType, long? userId, string messageType, string? content)
     {
         var message = new SseMessage(string.IsNullOrEmpty(connectionId) ? null : connectionId, userType, userId, messageType, content,
-            PushIds.NewEventId(), tenantId, _clock.NowMillis());
+            IdUtil.FastSimpleUuid(), tenantId, _clock.NowMillis());
         await DeliverAsync(message).ConfigureAwait(false);
         return message.EventId;
     }

@@ -1,4 +1,4 @@
-namespace Yudao.Framework.Push.WebSocket;
+namespace Yudao.Framework.WebSocket;
 
 /// <summary>
 /// 本进程的在线会话（WebSocketSessionManagerImpl）：按会话编号，以及按用户类型、用户编号索引；一个用户可以有多个会话。

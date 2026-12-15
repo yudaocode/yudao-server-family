@@ -1,7 +1,7 @@
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Yudao.Framework.Captcha;
-using Yudao.Framework.Push.Sse;
+using Yudao.Framework.Sse;
 using Yudao.Module.System.Sms;
 
 namespace Yudao.Server;

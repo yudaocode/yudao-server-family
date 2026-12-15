@@ -1,15 +1,14 @@
 using System.Text;
 using System.Text.Json;
 using Xunit;
-using Yudao.Framework.Push.Sse;
-using Yudao.Framework.Push.WebSocket;
+using Yudao.Framework.Sse;
 
-namespace Yudao.UnitTests.Push;
+namespace Yudao.UnitTests.Sse;
 
 /// <summary>
-/// SSE 帧的写法（Spring 6.2.19 SseEventBuilderImpl、SseEventEncoder）、时长环境变量与 WebSocket 握手的 Connection 判断。
+/// SSE 帧的写法（Spring 6.2.19 SseEventBuilderImpl、SseEventEncoder）与时长环境变量。
 /// </summary>
-public class PushCodecTests
+public class SseCodecTests
 {
     private static readonly JsonSerializerOptions Json = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -73,14 +72,4 @@ public class PushCodecTests
         Assert.Throws<InvalidOperationException>(() => new SseOptions { MaxSendFailures = 0 }.Validate());
         new SseOptions().Validate();
     }
-
-    [Theory]
-    [InlineData(true, "Upgrade")]
-    [InlineData(true, "upgrade")]
-    [InlineData(true, "keep-alive, Upgrade")]
-    [InlineData(false, "UPGRADE")]
-    [InlineData(false, "keep-alive")]
-    [InlineData(false, null)]
-    public void ConnectionUpgradeIsCaseSensitive(bool expected, string? header) =>
-        Assert.Equal(expected, WebSocketHandler.ConnectionUpgrade([header]));
 }

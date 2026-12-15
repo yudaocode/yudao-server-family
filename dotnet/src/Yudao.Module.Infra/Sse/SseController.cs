@@ -3,8 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Yudao.Framework.Common;
-using Yudao.Framework.Push.Sse;
 using Yudao.Framework.Security;
+using Yudao.Framework.Sse;
 using Yudao.Framework.Web;
 
 namespace Yudao.Module.Infra.Sse;

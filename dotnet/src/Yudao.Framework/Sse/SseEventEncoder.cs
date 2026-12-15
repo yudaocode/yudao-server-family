@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Yudao.Framework.Push.Sse;
+namespace Yudao.Framework.Sse;
 
 /// <summary>
 /// SseCloseReasonEnum：关闭事件里的原因、是否建议重连与说明。

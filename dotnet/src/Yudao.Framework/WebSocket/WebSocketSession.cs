@@ -2,7 +2,7 @@ using System.Net.WebSockets;
 using System.Text;
 using Yudao.Framework.Security;
 
-namespace Yudao.Framework.Push.WebSocket;
+namespace Yudao.Framework.WebSocket;
 
 /// <summary>
 /// 一个已建立的 WebSocket 连接（Java WebSocketSession，属性里的登录用户与 clientId）。同一会话的写出串行（Java 用

@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Yudao.Framework.Push.Sse;
+namespace Yudao.Framework.Sse;
 
 /// <summary>
 /// 连接登记（SseEmitterSessionManager）：按连接编号与用户键索引，同一用户同一 clientId 的新连接顶替旧连接。

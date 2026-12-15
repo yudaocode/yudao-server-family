@@ -9,7 +9,7 @@ using Yudao.Framework.ApiLog;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Json;
 
-namespace Yudao.Framework.Push.WebSocket;
+namespace Yudao.Framework.WebSocket;
 
 /// <summary>
 /// 按消息类型处理客户端发来的消息（WebSocketMessageListener）。content 是信封里的 content 原文，为 null 或空串时 Java 解析得到 null。

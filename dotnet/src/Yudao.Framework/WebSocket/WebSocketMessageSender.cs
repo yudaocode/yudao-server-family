@@ -2,8 +2,9 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Yudao.Framework.Common;
 
-namespace Yudao.Framework.Push.WebSocket;
+namespace Yudao.Framework.WebSocket;
 
 /// <summary>
 /// 进程内的发送（LocalWebSocketMessageSender、AbstractWebSocketMessageSender）。tenantId 对应 Java 发送时 TenantContextHolder 的租户：
@@ -47,7 +48,7 @@ public sealed partial class WebSocketMessageSender(
     /// </summary>
     private async Task<string> DeliverAsync(List<WebSocketSession> sessions, string messageType, string? content)
     {
-        var eventId = PushIds.NewEventId();
+        var eventId = IdUtil.FastSimpleUuid();
         if (sessions.Count == 0)
         {
             LogNoSession(logger, messageType, eventId);

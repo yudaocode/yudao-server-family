@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace Yudao.Framework.Push.Sse;
+namespace Yudao.Framework.Sse;
 
 /// <summary>
 /// yudao.sse.*（SseProperties）。路径固定为默认值 <c>/infra/sse</c>，发送者只有 local。

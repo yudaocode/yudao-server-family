@@ -1,8 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common;
-using Yudao.Framework.Push;
-using Yudao.Framework.Push.Sse;
 using Yudao.Framework.Security;
+using Yudao.Framework.Sse;
 using Yudao.Framework.Web;
 
 namespace Yudao.Module.Infra.Sse;

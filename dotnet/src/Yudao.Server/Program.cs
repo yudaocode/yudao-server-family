@@ -4,10 +4,11 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Yudao.Framework.Captcha;
 using Yudao.Framework.Db;
-using Yudao.Framework.Push;
 using Yudao.Framework.Redis;
+using Yudao.Framework.Sse;
 using Yudao.Framework.Time;
 using Yudao.Framework.Web;
+using Yudao.Framework.WebSocket;
 using Yudao.Module.Infra;
 using Yudao.Module.System;
 using Yudao.Module.System.Auth;
@@ -53,7 +54,8 @@ builder.Services.AddYudaoWeb(clock).AddApplicationPart(typeof(SystemModule).Asse
 builder.Services.AddSystemModule(new CaptchaOptions(config.CaptchaEnable), new SocialOptions(config.SocialApiBaseOverride), config.SmsCode);
 builder.Services.AddInfraModule(config.DatabaseUrl);
 builder.Services.AddYudaoApiLog(config.AccessLogEnable);
-builder.Services.AddYudaoPush(config.Sse);
+builder.Services.AddYudaoWebSocket();
+builder.Services.AddYudaoSse(config.Sse);
 
 var app = builder.Build();
 var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Yudao.Server");

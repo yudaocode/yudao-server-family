@@ -9,7 +9,7 @@ using Yudao.Framework.Security;
 using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 
-namespace Yudao.Framework.Push.Sse;
+namespace Yudao.Framework.Sse;
 
 /// <summary>
 /// <c>/infra/sse/connect</c>、<c>/infra/sse/close</c>（framework.sse 的 SseController）。两条路由都要求登录，不过租户守卫；
