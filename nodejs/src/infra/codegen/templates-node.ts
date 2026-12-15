@@ -239,22 +239,47 @@ interface Names {
   readonly page: readonly NodeColumn[];
 }
 
+/**
+ * 生成物里不能分别表示的属性名：生成时报错，不略过某一列。属性名就是请求与响应的 JSON 键、DTO 与模型的属性，两列同名时
+ * 一个键只能带一个值，修订前静默略过后一列，创建、修改都报成功而该列一直不写。按 javaField 精确比较，只差大小写的
+ * （priceTag 与 PriceTag）是不同的属性，照常分别生成。
+ */
+export class UnrepresentableFieldError extends Error {
+  constructor(field: string, columnNames: readonly string[], conflict: string) {
+    super(`属性名(${field})${conflict}（字段 ${columnNames.join('、')}），NestJS 生成物无法分别读写，请调整字段的 Java 属性名`);
+  }
+}
+
 function namesOf(ctx: GenContext): Names {
   const struct = typeName(ctx.simpleClassName);
   const upper = toUnderlineCase(struct).toUpperCase();
   const primary = ctx.primaryColumn;
-  const used = new Set(['id', 'tenantId', 'creator', 'createTime', 'updater', 'updateTime', 'deleted', primary?.javaField ?? 'id']);
+  const owners = new Map<string, string[]>();
+  for (const column of ctx.columns) {
+    owners.set(column.javaField, [...(owners.get(column.javaField) ?? []), column.columnName]);
+  }
+  for (const [field, columnNames] of owners) {
+    if (columnNames.length > 1) {
+      throw new UnrepresentableFieldError(field, columnNames, '重复');
+    }
+  }
   const model: NodeColumn[] = [];
   const resp: Array<[NodeColumn, boolean]> = [];
   const page: NodeColumn[] = [];
   for (const column of ctx.columns) {
     const fixed = BASE_DO_FIELDS.has(column.javaField) || column === primary;
     const c: NodeColumn = { column, kind: kindOf(column.javaType), collection: column.isCollection, fixed };
+    if (column.listOperation && column.javaField === 'page') {
+      // 分页查询条件里 page 是分页参数（PageParam）
+      throw new UnrepresentableFieldError(column.javaField, [column.columnName], '与生成的分页参数重名');
+    }
     if (!fixed) {
-      if (used.has(column.javaField)) {
-        continue; // 与固定属性或前面的字段重名（如没有主键标记的 id 列）
+      if (column.javaField === 'id') {
+        if (primary === null) {
+          continue; // 没有主键标记的 id 列：按主键读写（模型的 id）
+        }
+        throw new UnrepresentableFieldError(column.javaField, [column.columnName], '与生成的主键属性重名');
       }
-      used.add(column.javaField);
       model.push(c);
     }
     if (column.listOperationResult) {

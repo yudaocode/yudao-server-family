@@ -8,7 +8,9 @@
  *
  * 按顺序验证：原样导入后首次创建租户撞种子角色并整体回滚、序列照样前移；应用账号执行脚本被拒、序列不变；部署账号执行后
  * 首次创建租户与首次签发令牌的编号；再执行不改；接续 Java 按同一序列写入的数据（含回退给 Java 后 Java 接着写）；已用编号
- * 越过序列（只导数据不带序列状态）时首次写入撞主键、事务回滚，执行脚本后接着写。
+ * 越过序列（只导数据不带序列状态）时首次写入撞主键、事务回滚，执行脚本后接着写；部署账号受行级安全限制、看不到高位编号时
+ * 报错退出、两条序列都不改（对照 test/多语言/5cf1aca 的 Rust、.NET 离线实跑：那两份脚本照样成功），令牌序列缺 UPDATE 时
+ * 租户序列也不前移，补齐后重复执行。
  */
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -287,10 +289,12 @@ describe.skipIf(!isPostgres())('PostgreSQL 部署脚本 postgresql-after-import.
     expect((await seq(TENANT_SEQ)).next).toBe(168n);
   });
 
-  it('应用账号执行部署脚本：读序列被拒（permission denied），序列不变', async () => {
+  it('应用账号执行部署脚本：缺少序列的 SELECT、UPDATE 被拒，序列不变', async () => {
     const before = await seq(TENANT_SEQ);
     const tokenBefore = await seq(TOKEN_SEQ);
-    await expect(runDeploy(appRole, appPassword)).rejects.toThrow(/permission denied for (sequence|table) system_tenant_seq/);
+    await expect(runDeploy(appRole, appPassword)).rejects.toThrow(
+      '当前账号对序列 system_tenant_seq、system_oauth2_access_token_seq 缺少 SELECT 或 UPDATE 权限（setval 要 UPDATE），没有改任何序列',
+    );
     expect(await seq(TENANT_SEQ)).toEqual(before);
     expect(await seq(TOKEN_SEQ)).toEqual(tokenBefore);
   });
@@ -385,5 +389,56 @@ describe.skipIf(!isPostgres())('PostgreSQL 部署脚本 postgresql-after-import.
     expect(tenantId).toBe(179n);
     const created = await tokens.createAccessToken(TenantScope.of(tenantId), await adminOf(tenantId), 2, 'default', null);
     expect([await refreshIdOf(created.refreshToken), created.id]).toEqual([11n, 12n]);
+  });
+
+  it('部署账号受行级安全限制、看不到高位编号：报错退出，两条序列都不改，也不改表的 RLS', async () => {
+    // 自定义业务表（所有者为导入用的账号）启用 RLS：部署账号只看得到租户 101，所有者看得到 9001
+    const table = `it_rls_orders_${tag}`;
+    await owner.query(`CREATE TABLE ${ident(table)} (id int8 NOT NULL PRIMARY KEY, tenant_id int8 NOT NULL)`);
+    await owner.query(`INSERT INTO ${ident(table)} VALUES (1, 101), (2, 9001)`);
+    await owner.query(`GRANT SELECT ON ${ident(table)} TO ${ident(deployRole)}`);
+    await owner.query(`ALTER TABLE ${ident(table)} ENABLE ROW LEVEL SECURITY`);
+    await owner.query(`CREATE POLICY only_101 ON ${ident(table)} FOR SELECT TO ${ident(deployRole)} USING (tenant_id = 101)`);
+    const deploy = clientOf(databaseName, deployRole, deployPassword);
+    await deploy.connect();
+    try {
+      expect((await deploy.query<{ v: string }>(`SELECT MAX(tenant_id) AS v FROM ${ident(table)}`)).rows[0].v).toBe('101');
+    } finally {
+      await deploy.end();
+    }
+    expect(await scalar(`SELECT MAX(tenant_id) AS v FROM ${ident(table)}`)).toBe(9001n);
+    const tenantBefore = await seq(TENANT_SEQ);
+    const tokenBefore = await seq(TOKEN_SEQ);
+    await expect(runDeploy(deployRole, deployPassword)).rejects.toThrow(
+      `当前账号读取 ${table} 时受行级安全策略限制，看不到全部行，已用的最大编号可能被隐藏，没有改任何序列`,
+    );
+    expect(await seq(TENANT_SEQ)).toEqual(tenantBefore);
+    expect(await seq(TOKEN_SEQ)).toEqual(tokenBefore);
+    expect(await scalar(`SELECT CAST(relrowsecurity AS int) AS v FROM pg_class WHERE relname = '${table}'`)).toBe(1n);
+
+    // DBA 解除这张表的 RLS 之后，另有令牌越过序列（63001），且部署账号的令牌序列 UPDATE 被撤回：先检查后推进，租户序列也不动
+    await owner.query(`ALTER TABLE ${ident(table)} DISABLE ROW LEVEL SECURITY`);
+    await owner.query(
+      'INSERT INTO system_oauth2_access_token (id, user_id, user_type, user_info, access_token, refresh_token, client_id, expires_time, tenant_id) ' +
+        `VALUES (63001, 1, 2, '{}', $1, $2, 'default', '2099-01-01 00:00:00', 1)`,
+      [randomBytes(16).toString('hex'), randomBytes(16).toString('hex')],
+    );
+    await owner.query(`REVOKE UPDATE ON SEQUENCE ${TOKEN_SEQ} FROM ${ident(deployRole)}`);
+    await expect(runDeploy(deployRole, deployPassword)).rejects.toThrow(
+      `当前账号对序列 ${TOKEN_SEQ} 缺少 SELECT 或 UPDATE 权限（setval 要 UPDATE），没有改任何序列`,
+    );
+    expect(await seq(TENANT_SEQ)).toEqual(tenantBefore);
+    expect(await seq(TOKEN_SEQ)).toEqual(tokenBefore);
+
+    // 补回权限后执行两次：两条序列一起推到位，第二次不改
+    await owner.query(`GRANT UPDATE ON SEQUENCE ${TOKEN_SEQ} TO ${ident(deployRole)}`);
+    const expected = ['system_tenant_seq next=9002 used=9001', 'system_oauth2_access_token_seq next=63002 used=63001'];
+    expect(await runDeploy(deployRole, deployPassword)).toEqual(expected);
+    const tenantAfter = await seq(TENANT_SEQ);
+    const tokenAfter = await seq(TOKEN_SEQ);
+    expect([tenantAfter.next, tokenAfter.next]).toEqual([9002n, 63002n]);
+    expect(await runDeploy(deployRole, deployPassword)).toEqual(expected);
+    expect(await seq(TENANT_SEQ)).toEqual(tenantAfter);
+    expect(await seq(TOKEN_SEQ)).toEqual(tokenAfter);
   });
 });

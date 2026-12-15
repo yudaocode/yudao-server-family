@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { hash } from '@node-rs/bcrypt';
 import type { DataSource } from 'typeorm';
 
+import { sequenceOf } from '../../src/framework/db/columns.js';
 import { createDataSource } from '../../src/framework/db/database.js';
 import { ZoneClock } from '../../src/framework/db/zone-clock.js';
 import { connectRedis, type RedisClient } from '../../src/framework/redis/redis.js';
@@ -89,8 +90,9 @@ export function exec<T = unknown>(dataSource: DataSource, sql: string, parameter
 }
 
 /**
- * 插入一行并返回主键：MySQL 取自增的 insertId；PostgreSQL 的表没有默认值，同应用（framework/db/columns.ts）先取
- * `<表名>_seq` 的 nextval 写入 id，再 RETURNING。sql 形如 `INSERT INTO 表 (列…) VALUES (…)`，没有写 id 列。
+ * 插入一行并返回主键：MySQL 取自增的 insertId；PostgreSQL 的表没有默认值，同应用（framework/db/columns.ts 的 sequenceOf）
+ * 先取表的主键序列（`<表名>_seq`，刷新令牌取 system_oauth2_access_token_seq）的 nextval 写入 id，再 RETURNING。sql 形如
+ * `INSERT INTO 表 (列…) VALUES (…)`，没有写 id 列。
  */
 export async function insertId(dataSource: DataSource, sql: string, parameters: unknown[]): Promise<bigint> {
   if (!isPostgres()) {
@@ -102,7 +104,7 @@ export async function insertId(dataSource: DataSource, sql: string, parameters: 
     throw new Error(`insertId 只接受 INSERT INTO 表 (列) VALUES (…)：${sql}`);
   }
   const [head, table] = match;
-  const rewritten = `INSERT INTO ${table} (id, ${match[2]}) VALUES (nextval('${table}_seq'), ${sql.slice(head.length)} RETURNING id`;
+  const rewritten = `INSERT INTO ${table} (id, ${match[2]}) VALUES (nextval('${sequenceOf(table)}'), ${sql.slice(head.length)} RETURNING id`;
   const [row] = (await dataSource.query(dialectSql(rewritten), parameters)) as Array<{ id: number | string }>;
   return BigInt(row.id);
 }

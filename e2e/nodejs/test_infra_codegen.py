@@ -648,6 +648,33 @@ class CodegenTest(unittest.TestCase):
         self.assertEqual(api("GET", "/infra/codegen/preview", query={"tableId": table_id}),
                          error(1_001_004_005, "字段义不存在"))
 
+    def test_preview_unrepresentable_fields(self):
+        # Node 专属（nodejs/AGENTS.md 第 13 节「代码生成」）：两列配置成同一个属性名时 Java 照常预览（生成的 DO 重复声明、
+        # 编译不过），NestJS 生成物一个 JSON 键带不了两个值，预览与下载返回 501 并写明冲突，不再略过第二列；只差大小写的
+        # 属性照常分别生成
+        name = new_table("别名" + tag() + "表")
+        for column, comment in (("v_first", "甲价"), ("v_second", "乙价"), ("v_small", "小写"), ("v_cap", "大写")):
+            add_column(name, column, "varchar(30) NULL", comment)
+        table_id = import_one(name)
+        body = update_body(detail(table_id))
+        fields = {"v_first": "sharedPrice", "v_second": "sharedPrice", "v_small": "priceTag", "v_cap": "PriceTag"}
+        for column in body["columns"]:
+            if column["columnName"] in fields:
+                column["javaField"] = fields[column["columnName"]]
+        self.assertEqual(api("PUT", "/infra/codegen/update", body=body), ok(True))
+        conflict = error(501, "属性名(sharedPrice)重复（字段 v_first、v_second），NestJS 生成物无法分别读写，请调整字段的 Java 属性名")
+        self.assertEqual(api("GET", "/infra/codegen/preview", query={"tableId": table_id}), conflict)
+        self.assertEqual(api("GET", "/infra/codegen/download", query={"tableId": table_id}), conflict)
+        for column in body["columns"]:
+            if column["columnName"] == "v_second":
+                column["javaField"] = "sharedPrice2"
+        self.assertEqual(api("PUT", "/infra/codegen/update", body=body), ok(True))
+        preview = api("GET", "/infra/codegen/preview", query={"tableId": table_id})
+        self.assertEqual(preview["code"], 0, preview)
+        dto = next(item["code"] for item in preview["data"] if item["filePath"].endswith(".dto.ts"))
+        for field in ("sharedPrice", "sharedPrice2", "priceTag", "PriceTag"):
+            self.assertIn(f"  {field}!: string | null;", dto)
+
     def test_preview_permission(self):
         tenant = create_tenant("e2e-cgp-" + tag())
         _, _, username, password = granted_user(tenant, ["infra:codegen:query"])

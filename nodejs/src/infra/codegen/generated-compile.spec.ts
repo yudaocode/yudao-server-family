@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { execute, type GenColumnInput, type GenTableInput } from './engine.js';
+import { execute, type GenColumnInput, type GenFile, type GenTableInput } from './engine.js';
+import { UnrepresentableFieldError } from './templates-node.js';
 
 interface FixtureCase {
   name: string;
@@ -52,7 +53,7 @@ function oddCase(base: FixtureCase): FixtureCase {
       column('user-name', 'user-name', 'String', 'input', 'LIKE'),
       column('中文', '中文', 'Long', 'checkbox', '!='),
       column('class', 'class', 'Integer', 'checkbox', '='),
-      column('tags', 'tags', 'String', 'checkbox', '='),
+      column('labels', 'labels', 'String', 'checkbox', '='),
       column('birth', 'birth', 'LocalDate', 'datetime', 'BETWEEN'),
       column('hired', 'hired', 'LocalDate', 'datetime', '='),
       column('until', 'until', 'LocalDate', 'datetime', '<='),
@@ -60,8 +61,31 @@ function oddCase(base: FixtureCase): FixtureCase {
       column('dayLike', 'day_like', 'LocalDate', 'datetime', 'LIKE'),
       column('seenLike', 'seen_like', 'LocalDateTime', 'datetime', 'LIKE'),
       column('amount', 'amount', 'BigDecimal', 'input', '>='),
-      column('enabled', 'enabled', 'Boolean', 'radio', '='),
+      column('active', 'active', 'Boolean', 'radio', '='),
+      // 属性名只差大小写是两个属性；`_1`、`$price` 是合法标识符
+      column('priceTag', 'v_small', 'String', 'input', '='),
+      column('PriceTag', 'v_cap', 'String', 'input', '='),
+      column('_1', 'v_one', 'Integer', 'input', '='),
+      column('$price', 'v_dollar', 'BigDecimal', 'input', '='),
     ],
+  };
+}
+
+function aliasColumn(javaField: string, columnName: string, listOperation = true): GenColumnInput {
+  return {
+    columnName,
+    columnComment: columnName,
+    javaType: 'String',
+    javaField,
+    dictType: '',
+    htmlType: 'input',
+    listOperationCondition: '=',
+    primaryKey: false,
+    nullable: true,
+    createOperation: true,
+    updateOperation: true,
+    listOperation,
+    listOperationResult: true,
   };
 }
 
@@ -114,6 +138,42 @@ describe('生成的 TypeScript 后端代码', () => {
     expect(repository).toContain("[[qualifiedColumn(manager, 't', 'id'), 'DESC']],");
     expect(repository).toContain('query.andWhere(`${quoteIdentifier(manager, \'id\')} = :id`, { id: sqlValue(id) })');
     expect(repository).toContain('query.andWhere(`${quoteIdentifier(manager, \'id\')} IN (:...ids)`, { ids: sqlValue(ids) })');
+    // 只差大小写的两个属性各自对应自己的列
+    expect(repository).toContain('    priceTag: toStringOrNull(row.v_small),');
+    expect(repository).toContain('    PriceTag: toStringOrNull(row.v_cap),');
+    expect(repository).toContain("'v_small', 'v_cap', 'v_one', 'v_dollar'");
+    const service = files.get('service.ts') ?? '';
+    expect(service).toContain("setIfNotNull(values, 'v_small', req.priceTag);");
+    expect(service).toContain("setIfNotNull(values, 'v_cap', req.PriceTag);");
+    expect(service).toContain("setIfNotNull(values, 'v_one', req._1);");
+    expect(service).toContain("setIfNotNull(values, 'v_dollar', req.$price);");
+    expect(dto).toContain('  priceTag!: string | null;');
+    expect(dto).toContain('  PriceTag!: string | null;');
+    expect(dto).toContain('    priceTag: row.priceTag,');
+    expect(dto).toContain('    PriceTag: row.PriceTag,');
+  });
+
+  it('表示不了的属性名在生成时报错，不略过任何一列', () => {
+    const base = fixtures()[0]!;
+    const table: GenTableInput = { ...base.table, parentMenuId: null };
+    const generate = (...extra: GenColumnInput[]): GenFile[] => execute('MYSQL', table, [...base.columns, ...extra]);
+    // 两列的属性名完全相同：一个 JSON 键带不了两个值（修订前略过第二列，创建、修改报成功而该列一直为 NULL）
+    expect(() => generate(aliasColumn('sharedPrice', 'v_first'), aliasColumn('sharedPrice', 'v_second'))).toThrow(
+      new UnrepresentableFieldError('sharedPrice', ['v_first', 'v_second'], '重复'),
+    );
+    expect(() => generate(aliasColumn('sharedPrice', 'v_first'), aliasColumn('sharedPrice', 'v_second'))).toThrow(
+      '属性名(sharedPrice)重复（字段 v_first、v_second），NestJS 生成物无法分别读写，请调整字段的 Java 属性名',
+    );
+    // 与主键同名的普通列（有主键时模型的 id 是主键）、BaseDO 字段重复
+    expect(() => generate(aliasColumn('id', 'v_id'))).toThrow('属性名(id)重复（字段 id、v_id）');
+    expect(() => generate(aliasColumn('createTime', 'v_created'))).toThrow('属性名(createTime)重复（字段 create_time、v_created）');
+    const keyed = base.columns.map((column) => (column.primaryKey ? { ...column, javaField: 'uid' } : column));
+    expect(() => execute('MYSQL', table, [...keyed, aliasColumn('id', 'v_id')])).toThrow('属性名(id)与生成的主键属性重名（字段 v_id）');
+    // 查询条件里的 page 是分页参数；不进查询条件时照常生成
+    expect(() => generate(aliasColumn('page', 'v_page'))).toThrow('属性名(page)与生成的分页参数重名（字段 v_page）');
+    expect(generate(aliasColumn('page', 'v_page', false)).length).toBe(10);
+    // 只差大小写照常生成
+    expect(generate(aliasColumn('priceTag', 'v_small'), aliasColumn('PriceTag', 'v_cap')).length).toBe(10);
   });
 
   // 每个夹具生成的代码写到 src 下的临时目录（相对路径引用 framework），经 tsc 与 ESLint 检查，结束后删除

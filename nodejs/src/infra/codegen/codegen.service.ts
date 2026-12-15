@@ -9,7 +9,7 @@ import { insertAudit, setIfNotNull, updateAudit } from '../../framework/db/colum
 import { transaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, GlobalErrorCodes, SystemError } from '../../framework/exception/service-exception.js';
+import { exception, exception0, GlobalErrorCodes, SystemError } from '../../framework/exception/service-exception.js';
 import type { LongList } from '../../framework/web/request-params.js';
 import { DataSourceConfigService } from '../db/data-source-config.service.js';
 import { ErrorCodes } from '../error-code.js';
@@ -19,6 +19,7 @@ import { type CodegenColumn, CodegenRepository, type CodegenTable, type CodegenT
 import { execute, FRONT_TYPE_VUE3_ELEMENT_PLUS, type GenFile, simpleClassNameOf, UnsupportedTemplateError } from './engine.js';
 import { dbTypeOfUrl, type DbTable, type DbTableInfo, MetaReader } from './meta.js';
 import { lowerFirst, removePrefix, upperFirst } from './naming.js';
+import { UnrepresentableFieldError } from './templates-node.js';
 
 /** bit(1) 列的写入值。 */
 function bit(value: boolean): number {
@@ -406,7 +407,7 @@ export class CodegenService {
   /**
    * CodegenServiceImpl#generationCodes：校验表与字段存在、主表的子表与关联字段，取数据源的数据库类型，再生成代码
    * （engine.ts）。数据源不存在时 Java 取 getUrl 空指针，按系统异常。首版不支持的前端与模板类型在这些校验之后返回
-   * 「功能未实现」。
+   * 「功能未实现」；NestJS 生成物表示不了的属性名（templates-node.ts 的 UnrepresentableFieldError）同样返回 501，文案写明冲突。
    */
   async generationCodes(tableId: bigint): Promise<GenFile[]> {
     const table = await this.getCodegenTable(tableId);
@@ -442,6 +443,10 @@ export class CodegenService {
     } catch (error) {
       if (error instanceof UnsupportedTemplateError) {
         throw exception(GlobalErrorCodes.NOT_IMPLEMENTED);
+      }
+      if (error instanceof UnrepresentableFieldError) {
+        // Java 照常生成（DO 里重复声明同名属性，编译不过）；NestJS 生成物表示不了，同样按功能未实现，文案写明冲突的属性与字段
+        throw exception0(GlobalErrorCodes.NOT_IMPLEMENTED.code, error.message);
       }
       throw error;
     }
