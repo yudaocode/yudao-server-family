@@ -77,6 +77,31 @@ func TestBackgroundRecoversAndStops(t *testing.T) {
 	}
 }
 
+// TestWaitSettledAcrossGenerations 同短信：等待开始时的那一批在 ctx 结束后、锁内判断之前归零且随即开始了新的一批，
+// 这一次等待算已结束；新的一批在途时以它开始的等待仍为未结束，归零后为结束。
+func TestWaitSettledAcrossGenerations(t *testing.T) {
+	var f inflight
+	f.add()
+	f.mu.Lock()
+	first := f.idle
+	f.mu.Unlock()
+	f.done()
+	f.add()
+	if !f.settled(first) {
+		t.Fatal("等待的那一批已归零，之后开始的发送不应让它返回 false")
+	}
+	f.mu.Lock()
+	second := f.idle
+	f.mu.Unlock()
+	if f.settled(second) {
+		t.Fatal("新的一批仍在途")
+	}
+	f.done()
+	if !f.settled(second) {
+		t.Fatal("新的一批已归零")
+	}
+}
+
 // TestWaitWhileSending 停机时 HTTP 排空超时，仍在执行的请求在 Wait 期间与之后继续发起后台发送（测试也会复用同一个
 // Service）：没有在途时已过截止的 Wait 返回 true、不取消之后的发送；发送与 Wait 交错时不留下等待的协程（-race 下运行，
 // 修订前 Wait 另起的 WaitGroup.Wait 协程与之后从零开始的 Add 构成数据竞争）。

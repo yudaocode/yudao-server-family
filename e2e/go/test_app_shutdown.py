@@ -9,6 +9,8 @@ go/AGENTS.md 第 9 节）；Boot 默认优雅停机，进行中的请求照常�
 的「改状态」请求阻塞在写库，此时发 SIGTERM。排空期间进程不退出；放锁后请求照常成功、写库提交，进程以 0 退出，
 日志按「停止接受触发 → HTTP 已排空 → 处理器已全部结束」的顺序出现，没有在途的短信、邮件发送时不报后台等待超时。
 另一例让请求阻塞到排空时限之后：进程以 1 退出，后台等待拿到已结束的期限也不误报。
+预算用完时的短信、邮件（经实际发送接口，渠道为本机替身、不外发，10 秒预算与发送时限不改）：渠道请求在途的短信与
+SMTP 会话在途的邮件各一例，记 WARN、以 0 退出、日志停在 INIT；排空超时后才写日志的晚到发送一例，以 1 退出、不报 WARN。
 
 旧执行与新触发分开证明（观察边界为调度器进入 STANDBY 之后服务输出的那一行）：
 - 发信号前先让每秒任务有一次执行停在途中：连接池只有 1 个连接时（YUDAO_DATABASE_MAX_OPEN_CONNS=1）它等阻塞的
@@ -25,6 +27,7 @@ go/AGENTS.md 第 9 节）；Boot 默认优雅停机，进行中的请求照常�
 import os
 import re
 import signal
+import socket
 import subprocess
 import threading
 import time
@@ -33,7 +36,10 @@ import unittest
 from e2e_support import RowLock, env, is_postgres, request, root_admin, run_sql, server_env, wait_blocked_update
 from test_auth_login import bearer
 from test_infra_job import insert_job, job_logs, soft_delete, wait_logs
-from test_system_admin import ok, root_token, tag
+from test_system_admin import api, ok, root_token, tag
+from test_system_mail import account_body, create
+from test_system_mail import template_body as mail_template_body
+from test_system_sms import create_channel, create_template, log_row, new_mobile
 
 STANDBY = "定时任务已停止接受触发"
 DRAINED = "HTTP 请求已排空"
@@ -44,18 +50,73 @@ JOBS_STOPPED = "定时任务的处理器已全部结束"
 CLEANED = ("定时执行清理刷新令牌数量", "定时执行清理访问令牌数量")
 DRAIN_TIMEOUT = 10  # app.Run 的 HTTP 排空时限（秒）
 WAIT_CONNECTION = 10  # 调度器写执行日志的时限（job.logWriteTimeout）：单连接池时在途执行等连接的上限
+MAIL_INTERRUPTED = "停止服务，邮件发送中断，日志保持 INIT"
+
+
+class HoldingPeer:
+    """本机渠道替身：接受连接后一个字节也不回（不转发、不应答），占着连接直到对端关闭。read_head 时先读到请求头结束
+    （空行）并记下第一行；作为 HTTPS_PROXY 时只会收到 CONNECT，请求不会离开本机。作为 SMTP 服务端时不发问候，客户端
+    停在等问候这一步。"""
+
+    def __init__(self, read_head):
+        self.server = socket.socket()
+        self.server.bind(("127.0.0.1", 0))
+        self.server.listen(8)
+        self.port = self.server.getsockname()[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.read_head = read_head
+        self.heads = []  # 每个连接一项：请求头第一行（不读请求头时为空串）
+        self.closed = 0  # 对端已关闭的连接数
+        self.condition = threading.Condition()
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                connection, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._hold, args=(connection,), daemon=True).start()
+
+    def _hold(self, connection):
+        with connection:
+            data = b""
+            try:
+                while self.read_head and b"\r\n\r\n" not in data:
+                    chunk = connection.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                with self.condition:
+                    self.heads.append(data.split(b"\r\n", 1)[0].decode("latin-1"))
+                    self.condition.notify_all()
+                while connection.recv(4096):
+                    pass
+            except OSError:
+                pass
+        with self.condition:
+            self.closed += 1
+            self.condition.notify_all()
+
+    def wait(self, predicate, timeout, message):
+        with self.condition:
+            if not self.condition.wait_for(lambda: predicate(self), timeout):
+                raise AssertionError(f"{message}：heads={self.heads} closed={self.closed}")
+
+    def close(self):
+        self.server.close()
 
 
 class ShutdownOrderTest(unittest.TestCase):
     maxDiff = None
 
-    def start_instance(self, log_path):
+    def start_instance(self, log_path, extra_env=None):
         environment = {
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": env("E2E_RUN_DIR"), "LANG": os.environ.get("LANG", "C.UTF-8"),
             "YUDAO_DATABASE_URL": env("E2E_SERVER_DATABASE_URL"), "YUDAO_REDIS_URL": env("E2E_SERVER_REDIS_URL"),
             "YUDAO_SERVER_ADDR": "127.0.0.1:0", "YUDAO_LOG_LEVEL": "info",
             "YUDAO_SOCIAL_API_BASE_OVERRIDE": env("E2E_SOCIAL_FAKE_URL"),
-            **server_env(), "YUDAO_CAPTCHA_TYPE": "blockPuzzle",
+            **server_env(), "YUDAO_CAPTCHA_TYPE": "blockPuzzle", **(extra_env or {}),
         }
         log = open(log_path, "wb")
         self.addCleanup(log.close)
@@ -232,7 +293,8 @@ class ShutdownOrderTest(unittest.TestCase):
         thread.start()
         wait_blocked_update("infra_job")
         process.send_signal(signal.SIGTERM)
-        # 锁一直不放：排空到时限才结束；之后才放锁（关库要等阻塞的查询结束），放锁不会产生短信或邮件
+        # 锁一直不放：排空到时限才结束；之后放锁结束持锁会话（进程退出不等被挡住的查询，见 test_sms_after_drain_timeout），
+        # 放锁不会产生短信或邮件
         text = self.wait_text(log_path, lambda t: DRAINED in t, DRAIN_TIMEOUT + 15, "排空时限到期后应输出 HTTP 请求已排空")
         lock.release()
         self.assertEqual(process.wait(timeout=30), 1, "HTTP 排空超时，进程应以 1 退出")
@@ -246,6 +308,147 @@ class ShutdownOrderTest(unittest.TestCase):
         self.assertIn("context deadline exceeded", drained)
         self.assertIn("服务异常退出", text)
         self.assertNotIn(BACKGROUND_PENDING, text, "没有在途的短信、邮件发送，预算用完也不应报后台等待超时")
+
+    # ========== 预算用完时在途与晚到的发送（本机渠道替身，不外发） ==========
+
+    def sms_template(self):
+        """开启的钉钉渠道（DEBUG_DING_TALK，地址固定为 oapi.dingtalk.com，临时实例经 HTTPS_PROXY 指向本机替身）与开启
+        的模板，返回模板编码；用例结束删除。"""
+        channel = create_channel(status=0)
+        self.addCleanup(api, "DELETE", "/system/sms-channel/delete", query={"id": channel})
+        code = "e2e_" + tag()
+        template = create_template(channel, code=code)
+        self.addCleanup(api, "DELETE", "/system/sms-template/delete", query={"id": template})
+        return code
+
+    def assert_order(self, text, markers):
+        positions = [text.find(marker) for marker in markers]
+        self.assertTrue(all(p >= 0 for p in positions) and positions == sorted(positions),
+                        (markers, positions, text[-3000:]))
+
+    def signal_and_wait(self, process):
+        """发 SIGTERM，返回退出码与发信号到退出的秒数。"""
+        signalled = time.monotonic()
+        process.send_signal(signal.SIGTERM)
+        code = process.wait(timeout=DRAIN_TIMEOUT + 30)
+        return code, time.monotonic() - signalled
+
+    def test_budget_spent_with_sms_in_flight(self):
+        """经实际业务接口发出的短信，渠道请求在途（本机代理替身收下 CONNECT 后不应答）时 SIGTERM：HTTP 立即排空，后台
+        等待用满 10 秒的共用预算后记 WARN、关库退出，退出码为 0（只看 HTTP 排空）；短信不取消在途的渠道请求，进程退出
+        时连接随之关闭，渠道没有应答，日志停在 INIT（0）、没有发送时间与结果，也不记发送异常。"""
+        proxy = HoldingPeer(read_head=True)
+        self.addCleanup(proxy.close)
+        code = self.sms_template()
+        log_path = os.path.join(env("E2E_RUN_DIR"), f"shutdown-sms-{tag()}.log")
+        process, base_url = self.start_instance(log_path, {"HTTPS_PROXY": proxy.url})
+        headers = bearer(root_token(), root_admin()["tenant_id"])
+        sent = request("POST", "/admin-api/system/sms-template/send-sms", headers=headers, base_url=base_url,
+                       body={"mobile": new_mobile(), "templateCode": code, "templateParams": {"code": "1234"}})
+        self.assertEqual(sent["code"], 0, sent)
+        log_id = sent["data"]
+        proxy.wait(lambda p: len(p.heads) >= 1, 15, "钉钉渠道请求没有到达本机代理替身")
+
+        exit_code, elapsed = self.signal_and_wait(process)
+        self.assertEqual(exit_code, 0, "HTTP 已排空，后台等待超时不改变退出码")
+        self.assertGreaterEqual(elapsed, DRAIN_TIMEOUT - 0.5, f"后台等待应用满共用预算（{elapsed:.1f} 秒）")
+        text = self.read(log_path)
+        self.assert_order(text, ("收到停止信号", STANDBY, DRAINED, BACKGROUND_PENDING))
+        drained = next(line for line in text.splitlines() if DRAINED in line)
+        self.assertIn("error=<nil>", drained)
+        self.assertNotIn("服务异常退出", text)
+        self.assertNotIn("[doSendSms]", text, "在途的渠道请求没有结果，不记发送异常")
+        proxy.wait(lambda p: p.closed >= 1, 10, "进程退出后代理替身应看到连接关闭")
+        self.assertEqual(proxy.heads, ["CONNECT oapi.dingtalk.com:443 HTTP/1.1"], "只有一次渠道请求，止于本机替身")
+        self.assertEqual(log_row(log_id, ["send_status", "send_time IS NULL", "api_send_code IS NULL",
+                                          "api_send_msg IS NULL"]), ["0", "1", "1", "1"])
+
+    def test_budget_spent_with_mail_in_flight(self):
+        """经实际业务接口发出的邮件，SMTP 会话在途（本机替身接受连接后不发问候；账号的单步超时 60 秒，长于预算）时
+        SIGTERM：后台等待用满预算后邮件取消在途发送（连接被关闭），发送方记「停止服务，邮件发送中断，日志保持 INIT」，
+        再记后台等待超时的 WARN，进程以 0 退出；邮件日志停在 INIT（0），没有发送时间、异常与 Message-ID。"""
+        smtp = HoldingPeer(read_head=False)
+        self.addCleanup(smtp.close)
+        account = create("/system/mail-account/create", account_body(smtp.port, timeout=60000))
+        self.addCleanup(api, "DELETE", "/system/mail-account/delete", query={"id": account})
+        code = "e2e_" + tag()
+        template = create("/system/mail-template/create", mail_template_body(account, code=code))
+        self.addCleanup(api, "DELETE", "/system/mail-template/delete", query={"id": template})
+        log_path = os.path.join(env("E2E_RUN_DIR"), f"shutdown-mail-{tag()}.log")
+        process, base_url = self.start_instance(log_path)
+        headers = bearer(root_token(), root_admin()["tenant_id"])
+        sent = request("POST", "/admin-api/system/mail-template/send-mail", headers=headers, base_url=base_url,
+                       body={"toMails": [f"to{tag()}@example.com"], "templateCode": code,
+                             "templateParams": {"name": "芋道", "code": "1234"}})
+        self.assertEqual(sent["code"], 0, sent)
+        log_id = sent["data"]
+        smtp.wait(lambda p: len(p.heads) >= 1, 15, "SMTP 连接没有到达本机替身")
+
+        exit_code, elapsed = self.signal_and_wait(process)
+        self.assertEqual(exit_code, 0, "HTTP 已排空，后台等待超时不改变退出码")
+        self.assertGreaterEqual(elapsed, DRAIN_TIMEOUT - 0.5, f"后台等待应用满共用预算（{elapsed:.1f} 秒）")
+        text = self.read(log_path)
+        self.assert_order(text, ("收到停止信号", STANDBY, DRAINED, MAIL_INTERRUPTED, BACKGROUND_PENDING))
+        self.assertNotIn("服务异常退出", text)
+        self.assertNotIn("发送邮件失败", text, "取消的发送不写失败结果")
+        smtp.wait(lambda p: p.closed >= 1, 10, "取消后 SMTP 替身应看到连接关闭")
+        self.assertEqual(len(smtp.heads), 1, "只有一次 SMTP 连接")
+        self.assertEqual(run_sql(f"SELECT send_status, send_time IS NULL, send_exception IS NULL, "
+                                 f"send_message_id IS NULL FROM system_mail_log WHERE id = {log_id};"),
+                         [["0", "1", "1", "1"]])
+
+    def test_sms_after_drain_timeout(self):
+        """晚到的发送：经实际业务接口的发送请求挡在写短信日志（另一个会话锁住 system_sms_log）上，直到 10 秒排空时限
+        之后仍未写入。server.Shutdown 超时，后台等待看到没有在途发送、不报 WARN，进程以 1 退出——不等这个被挡住的
+        请求（sql.DB.Close 不等借出的连接，退出时锁还在）。请求没有应答、连接被关闭，渠道没有收到请求；放锁后 MySQL
+        留下一条停在 INIT 的短信日志，PostgreSQL 没有。"""
+        proxy = HoldingPeer(read_head=True)
+        self.addCleanup(proxy.close)
+        code = self.sms_template()
+        log_path = os.path.join(env("E2E_RUN_DIR"), f"shutdown-sms-late-{tag()}.log")
+        process, base_url = self.start_instance(log_path, {"HTTPS_PROXY": proxy.url})
+        lock = RowLock(None, None, "LOCK TABLE system_sms_log IN SHARE MODE" if is_postgres()
+                       else "LOCK TABLES system_sms_log READ")
+        self.addCleanup(lock.release)
+        headers = bearer(root_token(), root_admin()["tenant_id"])
+        mobile = new_mobile()
+        outcome = []
+
+        def late_send():
+            try:
+                outcome.append(request("POST", "/admin-api/system/sms-template/send-sms", headers=headers,
+                                       base_url=base_url,
+                                       body={"mobile": mobile, "templateCode": code, "templateParams": {"code": "1"}}))
+            except Exception as error:  # 进程退出，连接没有应答就被关闭
+                outcome.append(error)
+
+        thread = threading.Thread(target=late_send, daemon=True)
+        thread.start()
+        wait_blocked_update("system_sms_log", statement="INSERT INTO")
+
+        exit_code, elapsed = self.signal_and_wait(process)
+        self.assertEqual(exit_code, 1, "HTTP 排空超时，进程应以 1 退出")
+        self.assertGreaterEqual(elapsed, DRAIN_TIMEOUT - 0.5, f"应等满排空时限（{elapsed:.1f} 秒）")
+        self.assertTrue(lock.thread.is_alive(), "进程退出时持锁会话应仍在（写日志仍被挡住）")
+        thread.join(timeout=30)
+        self.assertFalse(thread.is_alive(), "被挡住的请求应随进程退出而结束")
+        self.assertEqual(len(outcome), 1, outcome)
+        self.assertIsInstance(outcome[0], ConnectionResetError, f"请求应没有应答、连接被关闭：{outcome[0]!r}")
+        text = self.read(log_path)
+        drained = next(line for line in text.splitlines() if DRAINED in line)
+        self.assertIn("context deadline exceeded", drained)
+        self.assertIn("服务异常退出", text)
+        self.assertNotIn(BACKGROUND_PENDING, text, "后台等待时还没有发起发送，不报后台等待超时")
+        self.assertNotIn("[doSendSms]", text)
+
+        lock.release()
+        time.sleep(2)  # 放锁后给数据库处理孤立语句的时间
+        rows = run_sql(f"SELECT send_status, send_time IS NULL FROM system_sms_log WHERE mobile = '{mobile}';")
+        # 进程已退出，库里的结果取决于被挡住时语句走到了哪一步（实测，原因按协议推断）：MySQL 驱动已发出整条 INSERT，
+        # 放锁后服务端照常执行并自动提交，留下一条停在 INIT 且永远不会发送的日志；pgx 先发 Parse/Describe、等应答后才发
+        # Bind/Execute，解析阶段就在等表锁，进程退出后语句没有执行，不留日志
+        self.assertEqual(rows, [] if is_postgres() else [["0", "1"]], "放锁后的短信日志")
+        self.assertEqual(proxy.heads, [], "渠道不应收到请求")
 
 
 if __name__ == "__main__":

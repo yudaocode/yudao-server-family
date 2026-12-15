@@ -148,6 +148,32 @@ func TestRunBackgroundRecovers(t *testing.T) {
 	}
 }
 
+// TestWaitSettledAcrossGenerations 等待开始时的那一批在 ctx 结束后、锁内判断之前归零，且随即开始了新的一批（7e408d0
+// 独立复现的交错，output/late-review-tests.RCVclZ/go-wait-generation.t83y2256）：这一次等待算已结束；新的一批在途时，
+// 以它开始的等待仍为未结束，归零后为结束。
+func TestWaitSettledAcrossGenerations(t *testing.T) {
+	var f inflight
+	f.add()
+	f.mu.Lock()
+	first := f.idle
+	f.mu.Unlock()
+	f.done()
+	f.add()
+	if !f.settled(first) {
+		t.Fatal("等待的那一批已归零，之后开始的发送不应让它返回 false")
+	}
+	f.mu.Lock()
+	second := f.idle
+	f.mu.Unlock()
+	if f.settled(second) {
+		t.Fatal("新的一批仍在途")
+	}
+	f.done()
+	if !f.settled(second) {
+		t.Fatal("新的一批已归零")
+	}
+}
+
 // TestWaitWhileSending 停机时 HTTP 排空超时，仍在执行的请求在 Wait 期间与之后继续发起后台发送（生产的真实时序；测试也会
 // 复用同一个 Service）：Wait 到截止仍有在途发送返回 false、不提前返回，没有在途时返回 true，不留下等待的协程，之后的
 // 发送与 Wait 照常。-race 下运行（修订前过期的 Wait 留下 WaitGroup.Wait 协程，与之后从零开始的 Add 实报数据竞争）。

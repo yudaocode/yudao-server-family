@@ -109,7 +109,8 @@ func (f *inflight) done() {
 	}
 }
 
-// wait 等到计数归零（返回 true）；ctx 先结束时，等待期间已归零或此刻为零也返回 true，否则 false。
+// wait 等到计数归零（返回 true）；ctx 先结束时，等待开始时那一批已经结束（见 settled）也返回 true，否则 false。之后
+// 新发起的发送不影响已经归零的这一次等待（同 WaitGroup）。
 func (f *inflight) wait(ctx context.Context) bool {
 	f.mu.Lock()
 	if f.count == 0 {
@@ -123,14 +124,15 @@ func (f *inflight) wait(ctx context.Context) bool {
 		return true
 	case <-ctx.Done():
 	}
-	select {
-	case <-idle:
-		return true
-	default:
-	}
+	return f.settled(idle)
+}
+
+// settled 等待开始时那一批（idle）是否已经结束：计数此刻为零，或已开始新的一批（新的 idle 只在归零之后才建）。在锁内
+// 一次判断：7e408d0 先在锁外查 idle、再在锁内读计数，旧的一批恰在两步之间归零、新的一批随即开始时返回 false。
+func (f *inflight) settled(idle chan struct{}) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.count == 0
+	return f.count == 0 || f.idle != idle
 }
 
 func accountQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
