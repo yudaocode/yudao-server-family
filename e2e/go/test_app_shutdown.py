@@ -32,6 +32,7 @@ import subprocess
 import threading
 import time
 import unittest
+import urllib.error
 
 from e2e_support import RowLock, env, is_postgres, request, root_admin, run_sql, server_env, wait_blocked_update
 from test_auth_login import bearer
@@ -59,15 +60,34 @@ EXIT_MARGIN = 20
 BLOCKED_CLIENT_TIMEOUT = BLOCK_OBSERVE + DRAIN_TIMEOUT + EXIT_MARGIN
 
 
+def client_timeout(error):
+    """客户端读写超时：Python 3.10 起 socket.timeout 是 TimeoutError 的别名，3.9 不是它的子类；连接或发送请求阶段的
+    超时由 urllib 包成 URLError（reason 为超时）。"""
+    if isinstance(error, urllib.error.URLError) and not isinstance(error, urllib.error.HTTPError):
+        error = error.reason
+    return isinstance(error, (TimeoutError, socket.timeout))
+
+
+def connection_closed(error):
+    """连接没有应答就被关闭：RemoteDisconnected 是 ConnectionResetError 的子类，被重置同样算；发送请求阶段被关闭时
+    urllib 包成 URLError（reason 为 ConnectionResetError 或 BrokenPipeError）。"""
+    if isinstance(error, urllib.error.URLError) and not isinstance(error, urllib.error.HTTPError):
+        error = error.reason
+    return isinstance(error, (ConnectionResetError, BrokenPipeError))
+
+
 def wait_statement_gone(table, statement, timeout=20):
-    """放锁后等本库不再有执行中的该表语句（进程已退出，服务端的孤立语句执行完或随会话结束），代替固定的等待。"""
+    """放锁后等本库不再有执行中的该表语句（进程已退出，服务端的孤立语句执行完或随会话结束），代替固定的等待。表名
+    带引号（GORM）与不带引号的写法都认。"""
     q = '"' if is_postgres() else "`"
-    pattern = f"{statement} {q}{table}{q}%"
+    patterns = (f"{statement} {q}{table}{q}%", f"{statement} {table} %", f"{statement} {table}(%")
     if is_postgres():
+        like = " OR ".join(f"query LIKE '{pattern}'" for pattern in patterns)
         sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
-               f"AND query LIKE '{pattern}';")
+               f"AND ({like});")
     else:
-        sql = f"SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND INFO LIKE '{pattern}';"
+        like = " OR ".join(f"INFO LIKE '{pattern}'" for pattern in patterns)
+        sql = f"SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND ({like});"
     deadline = time.monotonic() + timeout
     while int(run_sql(sql, rewrite=False)[-1][0]) != 0:
         if time.monotonic() > deadline:
@@ -349,14 +369,14 @@ class ShutdownOrderTest(unittest.TestCase):
                         (markers, positions, text[-3000:]))
 
     def assert_blocked_outcome(self, thread, outcome):
-        """被挡住的请求随进程退出而结束：没有应答、连接被关闭（RemoteDisconnected 是 ConnectionResetError 的子类，被
-        重置同样算）。客户端读超时（TimeoutError）先到说明预算不够，单独报出，不与连接关闭混淆。"""
+        """被挡住的请求随进程退出而结束：没有应答、连接被关闭（connection_closed）。客户端超时（client_timeout，含
+        Python 3.9 的 socket.timeout 与包在 URLError 里的超时）先到说明预算不够，单独报出，不与连接关闭混淆。"""
         thread.join(timeout=BLOCKED_CLIENT_TIMEOUT)
         self.assertFalse(thread.is_alive(), "被挡住的请求应随进程退出而结束")
         self.assertEqual(len(outcome), 1, outcome)
-        self.assertNotIsInstance(outcome[0], TimeoutError,
-                                 f"客户端读超时（{BLOCKED_CLIENT_TIMEOUT} 秒）先于连接关闭：{outcome[0]!r}")
-        self.assertIsInstance(outcome[0], ConnectionResetError, f"请求应没有应答、连接被关闭：{outcome[0]!r}")
+        self.assertFalse(client_timeout(outcome[0]),
+                         f"客户端读超时（{BLOCKED_CLIENT_TIMEOUT} 秒）先于连接关闭：{outcome[0]!r}")
+        self.assertTrue(connection_closed(outcome[0]), f"请求应没有应答、连接被关闭：{outcome[0]!r}")
 
     def signal_and_wait(self, process):
         """发 SIGTERM，返回退出码与发信号到退出的秒数。"""
@@ -456,14 +476,11 @@ class ShutdownOrderTest(unittest.TestCase):
 
         thread = threading.Thread(target=late_send, daemon=True)
         thread.start()
-        # PostgreSQL 要求插入被持锁会话挡住（pg_blocking_pids）；MySQL 的 LOCK TABLES 是元数据锁，不在 InnoDB 的锁等待
-        # 表里，改为要求该插入正处在等元数据锁的状态
-        wait_blocked_update("system_sms_log", timeout=BLOCK_OBSERVE, statement="INSERT INTO",
-                            holder=lock.connection if is_postgres() else None)
-        if not is_postgres():
-            states = run_sql("SELECT STATE FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
-                             "AND INFO LIKE 'INSERT INTO `system_sms_log`%';", rewrite=False)
-            self.assertEqual(states, [["Waiting for table metadata lock"]], "插入应在等持锁会话的表锁")
+        # 轮询到插入被持锁会话挡住：PostgreSQL 按 pg_blocking_pids；MySQL 的 LOCK TABLES 是元数据锁、不在 InnoDB 的锁
+        # 等待表里，按 performance_schema.metadata_locks 要求插入在等这张表的元数据锁、持锁会话持有它（0813d7d 先见
+        # INSERT 再查一次状态，没有轮询，也不认挡住它的是谁）
+        wait_blocked_update("system_sms_log", timeout=BLOCK_OBSERVE, statement="INSERT INTO", holder=lock.connection,
+                            metadata=not is_postgres())
 
         exit_code, elapsed = self.signal_and_wait(process)
         self.assertEqual(exit_code, 1, "HTTP 排空超时，进程应以 1 退出")

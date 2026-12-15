@@ -408,7 +408,7 @@ def _mysql_root(sql):
     return [line.split("\t") for line in output.splitlines()]
 
 
-def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None):
+def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, metadata=False):
     """等到另一个会话的语句阻塞在该表（另一个会话持有行锁、间隙锁、表锁）。
 
     statement 为语句开头：UPDATE、INSERT INTO（GORM 写法，表名带引号）、DELETE FROM（表名带不带引号都认）；为 SELECT
@@ -418,7 +418,12 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None):
     holder 为持锁会话的连接编号（MySQL 的 CONNECTION_ID、PostgreSQL 的 pid）时只认被它挡住的语句：PostgreSQL 要求
     pg_blocking_pids 含 holder；MySQL 按 performance_schema.data_lock_waits 要求该语句在等 holder 持有的 InnoDB
     该表的锁（行锁、间隙锁；LOCK TABLES 的表锁不在其中）。同表别的会话挡住的语句、执行中尚未等锁的语句都不算。
+
+    metadata 为真（只用于 MySQL，须给 holder）时改认元数据锁（LOCK TABLES）：performance_schema.metadata_locks 里该语句
+    的线程对这张表的锁为 PENDING、状态为 Waiting for table metadata lock，且 holder 的线程持有（GRANTED）这张表的锁。
     """
+    if metadata and (is_postgres() or holder is None):
+        raise ValueError("metadata 只用于 MySQL，且要给出持锁会话 holder")
     q = '"' if is_postgres() else "`"
     if statement == "SELECT":
         patterns = [f"SELECT %FROM {q}{table}{q}%FOR %"]
@@ -434,6 +439,17 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None):
         blocked_by = f"AND {int(holder)} = ANY(pg_blocking_pids(pid)) " if holder is not None else ""
         sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
                f"AND wait_event_type = 'Lock' {blocked_by}AND ({like});")
+    elif metadata:
+        schema = env("E2E_DB_NAME")
+        sql = ("SELECT COUNT(*) FROM performance_schema.metadata_locks p "
+               "JOIN performance_schema.threads r ON r.THREAD_ID = p.OWNER_THREAD_ID "
+               "JOIN performance_schema.metadata_locks g ON g.OBJECT_TYPE = p.OBJECT_TYPE "
+               "AND g.OBJECT_SCHEMA = p.OBJECT_SCHEMA AND g.OBJECT_NAME = p.OBJECT_NAME AND g.LOCK_STATUS = 'GRANTED' "
+               "JOIN performance_schema.threads b ON b.THREAD_ID = g.OWNER_THREAD_ID "
+               f"WHERE p.OBJECT_TYPE = 'TABLE' AND p.OBJECT_SCHEMA = '{schema}' AND p.OBJECT_NAME = '{table}' "
+               f"AND p.LOCK_STATUS = 'PENDING' AND b.PROCESSLIST_ID = {int(holder)} "
+               f"AND r.PROCESSLIST_STATE = 'Waiting for table metadata lock' AND ({like});")
+        query = _mysql_root
     elif holder is not None:
         sql = ("SELECT COUNT(*) FROM performance_schema.data_lock_waits w "
                "JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID "

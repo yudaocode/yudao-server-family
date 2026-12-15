@@ -201,7 +201,7 @@ func TestWaitExpiredAcrossGenerations(t *testing.T) {
 				oldReleased = true
 				before := inflightCount(&s.sending)
 				close(releaseOld)
-				waitInflightCount(&s.sending, before-1)
+				waitInflightCount(t, &s.sending, before-1)
 			}
 			start := func() { s.runBackground(2, func() { <-releaseNew }) }
 			calls := 0
@@ -233,9 +233,14 @@ func inflightCount(f *inflight) int {
 	return f.count
 }
 
-// waitInflightCount 等在途数降到 n：发送协程在 send 返回之后才 done。
-func waitInflightCount(f *inflight, n int) {
-	for inflightCount(f) != n {
+// waitInflightCount 等在途数降到 n：发送协程在 send 返回之后才 done。10 秒内没到即失败（不无限等下去）。
+func waitInflightCount(t *testing.T, f *inflight, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for got := inflightCount(f); got != n; got = inflightCount(f) {
+		if time.Now().After(deadline) {
+			t.Fatalf("10 秒内在途数没有降到 %d，仍为 %d", n, got)
+		}
 		time.Sleep(time.Millisecond)
 	}
 }
