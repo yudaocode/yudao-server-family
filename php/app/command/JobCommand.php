@@ -93,7 +93,7 @@ final class JobCommand extends Command
     }
 
     /**
-     * 启动诊断（只读）：PostgreSQL 序列落后于已用编号时记警告、照常启动（同 `yudao:db-check`，Java 用同一份数据也会在写入时
+     * 启动诊断（只读）：PostgreSQL 序列落后于已用编号或判断不了时记警告、照常启动（同 `yudao:db-check`，Java 用同一份数据也会在写入时
      * 如实报错、不会写坏数据）；检查本身失败（库连不上等）只记警告，之后由对账按原样重试连接。
      */
     private static function checkSequences(YudaoConfig $config, LoggerInterface $logger): void
@@ -101,7 +101,7 @@ final class JobCommand extends Command
         try {
             $conn = ConnectionFactory::connect($config);
             foreach (SequenceCheck::inspect($conn) as $item) {
-                if ($item['lagging'] || $item['next'] === null) {
+                if ($item['lagging'] || SequenceCheck::undetermined($item)) {
                     $logger->warning('[db] ' . SequenceCheck::describe($item));
                 }
             }

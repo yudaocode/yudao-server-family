@@ -96,5 +96,15 @@ final class ParamsDateTimeTest extends TestCase
                 self::assertStringEndsWith('for value [' . $bad . ']', $e->errorMsg);
             }
         }
+        // 目标类型按 JobLogPageReqVO.beginTime 的注解声明顺序（先 @DateTimeFormat 后 @Schema），同 Spring TypeDescriptor#toString；
+        // 共用 E2E test_infra_job.test_job_log_date_binding 按固定 Java 绑定真实 VO 的实跑断言同一文案
+        try {
+            $time('bad');
+            self::fail('bad 应为类型错误');
+        } catch (ServiceException $e) {
+            self::assertSame("请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' "
+                . "for property 't'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat "
+                . '@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [bad]', $e->errorMsg);
+        }
     }
 }

@@ -377,9 +377,10 @@ class BindingTest(Base):
             ("2099-01-01T10:20", "2099-01-01 10:20:00"),
             ("2099-01-01T10:20+08:00", server_wall(2099, 1, 1, 2, 20)),
             ("2099-01-01T02:20Z", server_wall(2099, 1, 1, 2, 20)),
-            # MySQL datetime 舍入到秒；PostgreSQL timestamp 存到微秒（纳秒部分 PHP 截断；pgjdbc 的取舍未与 Java 对照）
+            # MySQL datetime 舍入到秒；PostgreSQL timestamp 存到微秒，超过微秒按微秒四舍五入
+            # （同 pgjdbc，固定 Java 实测 .123456789 存 .123457，见 test_php_datetime_precision）
             ("2099-01-01T10:20:30.123456789+08:00",
-             server_wall(2099, 1, 1, 2, 20, 30) + (".123456" if is_postgres() else "")),
+             server_wall(2099, 1, 1, 2, 20, 30) + (".123457" if is_postgres() else "")),
             ("2099-01-01T02:20:30.5Z", server_wall(2099, 1, 1, 2, 20, 30) + ".5" if is_postgres()
              else server_wall(2099, 1, 1, 2, 20, 31)),
             ("2099-01-01T07:50:30+05:30[Asia/Kolkata]", server_wall(2099, 1, 1, 2, 20, 30)),

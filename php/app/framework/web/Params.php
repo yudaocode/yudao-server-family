@@ -369,7 +369,8 @@ final class Params
     /**
      * 查询对象的单个 `LocalDateTime` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，Spring 6.2.19 DataBinder）：
      * 不存在、或全是 `Character.isWhitespace` 的空白（含全角空格，不含不间断空格与 U+FEFF）按 null；有文本时不去首尾空白，
-     * 带空白的按类型错误；多个值取第一个；格式规则同 parseDateTime。
+     * 带空白的按类型错误；多个值取第一个；格式规则同 parseDateTime。错误信息里的注解按字段声明顺序列出
+     * （唯一调用方任务日志分页的 beginTime、endTime 先 `@DateTimeFormat` 后 `@Schema`）。
      */
     public function propTime(string $name, \DateTimeZone $zone): ?\DateTimeImmutable
     {
@@ -382,7 +383,7 @@ final class Params
             throw ServiceException::invalidParam("Failed to convert property value of type 'java.lang.String' to required "
                 . "type 'java.time.LocalDateTime' for property '" . $name . "'; Failed to convert from type "
                 . '[java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat '
-                . 'java.time.LocalDateTime] for value [' . $values[0] . ']');
+                . '@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [' . $values[0] . ']');
         }
 
         return $parsed;

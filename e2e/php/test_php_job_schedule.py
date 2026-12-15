@@ -28,6 +28,8 @@ from test_php_job import call, freed_handlers, job_body
 from test_system_admin import ok, tag
 
 SCHEDULER = os.environ.get("E2E_JOB_SCHEDULER_CONTAINER", "")
+# 写库后到调度进程按库停止调度、且已开始的执行写出日志行的余量：run.sh 的对账间隔 250ms 加执行进程启动
+SETTLE_SECONDS = 1.0
 # app/framework/job/JobControlClient 的 TRIGGER_UNKNOWN_MESSAGE、SYNC_UNKNOWN_MESSAGE
 TRIGGER_UNKNOWN_MESSAGE = "「执行一次」已发给调度进程，但没有收到确认，结果未知：任务可能已排队执行。请先查看调度日志，确认没有执行再重试，避免重复执行"
 SYNC_UNKNOWN_MESSAGE = "「同步」已发给调度进程，但没有收到确认，结果未知。请确认调度进程正在运行后再同步（同步会按数据库重建各任务的调度）"
@@ -54,7 +56,14 @@ def wait_logs(job_id, predicate, timeout=15):
 
 
 def assert_quiet(test, job_id, seconds=3.0):
-    """等调度和执行安静下来（最后一条日志已结束），再确认之后不再产生日志。"""
+    """等调度和执行安静下来（最后一条日志已结束），再确认之后不再产生日志。
+
+    库里的暂停、删除要等一个对账间隔才生效（php/AGENTS.md 第 13 节），这段时间里到点的触发照常开始，执行进程起来后才写
+    日志行；所以先等 SETTLE_SECONDS（对账间隔加执行进程启动）再看「都已结束」，否则会把写库前一刻开始、日志行还没写出的
+    那次执行算成之后的新触发（实测 PostgreSQL 一轮：恢复与删除在同一秒，下一秒整点有一次到点执行，57 毫秒后对账才发现任务
+    已不在库中、停止调度）。
+    """
+    time.sleep(SETTLE_SECONDS)
     wait_logs(job_id, lambda rows: all(r["ended"] for r in rows), timeout=10)
     count = len(job_logs(job_id))
     time.sleep(seconds)
@@ -126,9 +135,10 @@ def start_scheduler():
 
 @contextlib.contextmanager
 def scheduler_stopped(signal=None):
-    """停止调度进程容器（断言以 0 退出），期间不运行任何调度；结束时一定拉起并等到它能回执。"""
-    stop_scheduler(signal)
+    """停止调度进程容器（断言以 0 退出），期间不运行任何调度；结束时一定拉起并等到它能回执。停止本身出错（退出码不是 0、
+    超时、docker 命令失败）时同样拉起，不把停着的调度进程留给后面的用例（复核 c75089e：原先停止在 try 之外）。"""
     try:
+        stop_scheduler(signal)
         yield
     finally:
         start_scheduler()

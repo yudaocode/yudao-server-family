@@ -1,6 +1,7 @@
 -- PHP 服务部署到 PostgreSQL 时由部署方执行的序列校准（php/AGENTS.md 第 13 节「PostgreSQL 主业务库」）。根 SQL 保持 Java
 -- 原样，服务不执行本脚本、不改序列（启动与 `php think yudao:db-check` 只读检查）。只前移序列、不改数据，可重复执行：
--- 序列的下一个值已大于已用的编号时什么都不改。本文件与 rust/deploy/postgresql-after-import.sql 的语句相同。
+-- 序列的下一个值已大于已用的编号时什么都不改。各段语句与 rust/deploy/postgresql-after-import.sql 相同；PHP 另在开头关闭
+-- row_security（2026-12-15，复核 5cf1aca，见下「账号与 schema」），Rust 的副本没有这一句。
 --
 -- 何时执行：
 --   1. 导入根 sql/postgresql/ruoyi-vue-pro.sql 之后、首次经接口创建租户之前。原样脚本的 system_tenant_seq 从 167 开始，
@@ -22,10 +23,17 @@
 -- SELECT 与 UPDATE（setval 要 UPDATE）。候选表从 pg_catalog 列出（对所有账号可见），不用 information_schema：后者只列出
 -- 账号有权限的表与列，没有 SELECT 的自定义业务表会被静默跳过。读不到的表在取最大编号时报 permission denied、脚本退出，
 -- 不会跳过；末尾的核对按同一候选重扫，序列仍落后时报错。
+-- 行级安全：候选表对执行账号启用了行级安全时，MAX 只看到策略放行的行，序列会被推到偏小的值、脚本却正常结束（复核 5cf1aca
+-- 实测：只见 101 的账号校准到 173，整库实际要 9002）。所以脚本开头 SET row_security = off：受策略影响的查询改为报错
+-- （query would be affected by row-level security policy），ON_ERROR_STOP 下脚本退出、序列不动；表的属主（没有 FORCE
+-- ROW LEVEL SECURITY 时）、BYPASSRLS 账号与超级用户不受影响，照常执行。报这个错时换用这类账号执行。
 --
 -- 执行：psql -X -v ON_ERROR_STOP=1 -d <库名> -f php/deploy/postgresql-after-import.sql
 -- 结果以 NOTICE 输出：原样导入执行后为 system_tenant_seq next=173 used=172。
 -- （e2e/php/run.sh --db postgresql 在导入后执行同一文件，--raw-import 时不执行、保留原样导入的序列。）
+
+-- 读不全的表直接报错，不按可见的行校准（见上「行级安全」）
+SET row_security = off;
 
 -- 租户序列：推到 system_tenant 与当前 schema 表里整数 tenant_id 列已用的最大编号。候选为普通表与分区表的父表
 -- （分区随父表一起读），列未删除、类型为 int8/int4/int2；pg_catalog 不按账号权限过滤。
