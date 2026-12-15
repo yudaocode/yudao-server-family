@@ -317,11 +317,13 @@ public sealed class MailSmtpTests
     }
 
     /// <summary>
-    /// 单步的截止时间在该步开始时定下，步内读到数据不重新计时（可控时钟、本机正常 SMTP）。单步时限 1000 毫秒，MAIL 的应答分三行、每行之前
-    /// 推进 gap：间隔 300 时整条应答在 900 毫秒内到齐，照常投递；间隔 600 时每段都短于单步时限，但第二段之后累计 1200 毫秒，按单步超时失败，不再
-    /// RCPT。Java mail.smtp.timeout 是每次读取的 SO_TIMEOUT，后一种情形在 Java 里能投递。计时器按创建顺序：1 整体、2 TCP 连接、3 问候、
-    /// 4 EHLO 写出、5 EHLO 应答、6 MAIL 写出，7 起是 MAIL 应答的各次读取；每次读取都在客户端读完上一段之后才创建，它们的到期时刻都是 MAIL 这一步
-    /// 开始时（时钟 0）加 1000 毫秒，而不是创建时刻加 1000 毫秒。
+    /// 单步的截止时间在该步开始时定下，步内读到数据不重新计时（可控时钟、本机正常 SMTP）。单步时限 1000 毫秒，MAIL 的应答分三行，服务端写每行之前
+    /// 停住，用例推进 gap 后放行：间隔 300 时整条应答在 900 毫秒内到齐，照常投递并以 QUIT 收尾；间隔 600 时每段都短于单步时限，但第二段之后累计
+    /// 1200 毫秒，按单步超时失败，不再 RCPT，也不发 QUIT（直接关闭连接）。Java mail.smtp.timeout 是每次读取的 SO_TIMEOUT，后一种情形在 Java 里能投递。
+    /// 每次推进前取的是服务端停在第 i 行之前时、客户端等待中的计时器（比上一次取到的更新，<see cref="ManualTime.WaitForPendingTimerAsync"/>），
+    /// 不按创建序号：被测代码每次底层读取各建一个计时器，EHLO 应答或 MAIL 的某一行被 TCP 分成几段读到时，后面的序号都会后移
+    /// （c9279e7 按序号 7 + i 选，依赖问候、EHLO 与 MAIL 各行都一次读完）。取到的计时器都在 MAIL 这一步（时钟 0 开始）里，到期时刻都是 1000 毫秒，
+    /// 推进之后新建的读取计时器也不是创建时刻加 1000 毫秒。
     /// </summary>
     [Theory]
     [InlineData(300, "", 3)]
@@ -330,23 +332,37 @@ public sealed class MailSmtpTests
     {
         var token = TestContext.Current.CancellationToken;
         var clock = new ManualTime();
+        var stopped = System.Threading.Channels.Channel.CreateUnbounded<int>();
         using var lineGate = new SemaphoreSlim(0);
         await using var server = FakeSmtpServer.Start(s =>
         {
             s.Ehlo = [];
             s.Reject["MAIL"] = "250-a\n250-b\n250 c";
-            s.BeforeReplyLine = (_, _) => lineGate.WaitAsync(token);
+            s.BeforeReplyLine = async (_, line) =>
+            {
+                await stopped.Writer.WriteAsync(line, token);
+                await lineGate.WaitAsync(token);
+            };
         });
         var send = SendAsync(Account(server.Port, 1000), new MailSmtpOptions { LocalName = "test", Time = clock });
         var dues = new List<TimeSpan?>();
-        for (var i = 0; i < 3 && !send.IsCompleted; i++)
+        // 计时器 1 是整体时限
+        var last = 1;
+        for (var i = 0; i < 3; i++)
         {
-            var timer = clock.WaitForTimerAsync(7 + i, token);
-            if (await Task.WhenAny(send, timer) == send)
+            var line = stopped.Reader.ReadAsync(token).AsTask();
+            if (await Task.WhenAny(send, line) == send)
             {
                 break;
             }
-            dues.Add(await timer);
+            Assert.Equal(i, await line);
+            var pending = clock.WaitForPendingTimerAsync(last, token);
+            if (await Task.WhenAny(send, pending) == send)
+            {
+                break;
+            }
+            (last, var due) = await pending;
+            dues.Add(due);
             clock.Advance(TimeSpan.FromMilliseconds(gapMillis));
             lineGate.Release();
         }
@@ -355,12 +371,16 @@ public sealed class MailSmtpTests
         lineGate.Release(3);
         Assert.Equal(want, error?.Message ?? "");
         Assert.Equal(Enumerable.Repeat<TimeSpan?>(TimeSpan.FromMilliseconds(1000), reads), dues);
-        Assert.Equal(want.Length == 0, server.Snapshot().Commands.Any(c => c.StartsWith("RCPT", StringComparison.Ordinal)));
+        var delivered = want.Length == 0;
+        var commands = server.Snapshot().Commands;
+        Assert.Equal(delivered, commands.Any(c => c.StartsWith("RCPT", StringComparison.Ordinal)));
+        Assert.Equal(delivered, commands.Contains("QUIT"));
     }
 
     /// <summary>
-    /// 账号 timeout 的取值（可控时钟）：问候迟迟不来时，0 按 60 秒、管理端上限 65535 按 65535 毫秒超时，差 1 毫秒照常投递；库里直接写入的
-    /// 20 分钟大于 10 分钟总时限，总时限随之取 20 分钟，问候等了 700 秒仍照常投递。第 3 个计时器是问候这一步的读取，它创建后再推进。
+    /// 账号 timeout 的取值（可控时钟）：问候迟迟不来时，0 按 60 秒、管理端上限 65535 按 65535 毫秒超时，差 1 毫秒照常投递并以 QUIT 收尾；库里直接
+    /// 写入的 20 分钟大于 10 分钟总时限，总时限随之取 20 分钟，问候等了 700 秒仍照常投递。服务端在写问候之前停住，用例等到客户端的问候读取（计时器 1
+    /// 整体时限、2 TCP 连接各只建一次，之后等待中的计时器；问候之前没有任何数据，不受 TCP 分段影响）再推进。超时后不发 QUIT。
     /// </summary>
     [Theory]
     [InlineData(0, 60_000, "SMTP 连接超时（60000 毫秒）")]
@@ -372,19 +392,30 @@ public sealed class MailSmtpTests
         var token = TestContext.Current.CancellationToken;
         var clock = new ManualTime();
         using var gate = new SemaphoreSlim(0);
+        var greeting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var server = FakeSmtpServer.Start(s =>
         {
             s.Ehlo = [];
-            s.OnCommand = line => line == "(greeting)" ? gate.WaitAsync(token) : Task.CompletedTask;
+            s.OnCommand = async line =>
+            {
+                if (line == "(greeting)")
+                {
+                    greeting.TrySetResult();
+                    await gate.WaitAsync(token);
+                }
+            };
         });
         var send = SendAsync(Account(server.Port, timeoutMillis), new MailSmtpOptions { LocalName = "test", Time = clock });
         var step = TimeSpan.FromMilliseconds(timeoutMillis > 0 ? timeoutMillis : 60_000);
-        Assert.Equal(step, await clock.WaitForTimerAsync(3, token));
+        await greeting.Task.WaitAsync(token);
+        var (_, due) = await clock.WaitForPendingTimerAsync(2, token);
+        Assert.Equal(step, due);
         clock.Advance(TimeSpan.FromMilliseconds(waitMillis));
         gate.Release();
         var error = await OutcomeAsync(send);
         Assert.Equal(want, error?.Message ?? "");
         Assert.Equal(TimeSpan.FromMilliseconds(waitMillis), clock.Elapsed);
+        Assert.Equal(want.Length == 0, server.Snapshot().Commands.Contains("QUIT"));
     }
 
     /// <summary>

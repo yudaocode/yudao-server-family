@@ -1,0 +1,308 @@
+amount=12.5	200 {"code":0,"msg":"","data":{"amount":"12.5"}}
+amount=12.50	200 {"code":0,"msg":"","data":{"amount":"12.50"}}
+amount=%2012.5%20	200 {"code":0,"msg":"","data":{"amount":"12.5"}}
+amount=1%202.5	200 {"code":0,"msg":"","data":{"amount":"12.5"}}
+amount=+12.5	200 {"code":0,"msg":"","data":{"amount":"12.5"}}
+amount=-12.5	200 {"code":0,"msg":"","data":{"amount":"-12.5"}}
+amount=-0	200 {"code":0,"msg":"","data":{"amount":"0"}}
+amount=0.0	200 {"code":0,"msg":"","data":{"amount":"0.0"}}
+amount=.5	200 {"code":0,"msg":"","data":{"amount":"0.5"}}
+amount=5.	200 {"code":0,"msg":"","data":{"amount":"5"}}
+amount=1e2	200 {"code":0,"msg":"","data":{"amount":"1E+2"}}
+amount=1E%2B2	200 {"code":0,"msg":"","data":{"amount":"1E+2"}}
+amount=1e-2	200 {"code":0,"msg":"","data":{"amount":"0.01"}}
+amount=1.25e1	200 {"code":0,"msg":"","data":{"amount":"12.5"}}
+amount=abc	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character a is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=1,5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character , is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=1.2.3	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character array contains more than one decimal point.","data":null}
+amount=0x10	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character x is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=%2310	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character # is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=1e	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; null","data":null}
+amount=e2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; No digits found.","data":null}
+amount=.	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; No digits found.","data":null}
+amount=-	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; No digits found.","data":null}
+amount=%2B	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; No digits found.","data":null}
+amount=	200 {"code":0,"msg":"","data":{}}
+amount=%20	200 {"code":0,"msg":"","data":{}}
+amount=%E3%80%80	200 {"code":0,"msg":"","data":{}}
+amount=%C2%A0	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character   is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=%EF%BC%91%EF%BC%92	200 {"code":0,"msg":"","data":{"amount":"12"}}
+amount=%D9%A1%D9%A2	200 {"code":0,"msg":"","data":{"amount":"12"}}
+amount=NaN	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character N is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=Infinity	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character I is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=-Infinity	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character I is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=1d	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character d is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=1f	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character f is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=1D	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character D is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=0x1p3	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character x is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=1_0	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character _ is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=1e400	200 {"code":0,"msg":"","data":{"amount":"1E+400"}}
+amount=1e-400	200 {"code":0,"msg":"","data":{"amount":"1E-400"}}
+amount=12345678901234567890123456789012.5	200 {"code":0,"msg":"","data":{"amount":"12345678901234567890123456789012.5"}}
+amount=0.0000000000000000000000000000001	200 {"code":0,"msg":"","data":{"amount":"1E-31"}}
+amount=1e2147483648	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Exponent overflow.","data":null}
+amount=99999999999999999999999999999	200 {"code":0,"msg":"","data":{"amount":"99999999999999999999999999999"}}
+amount=79228162514264337593543950336	200 {"code":0,"msg":"","data":{"amount":"79228162514264337593543950336"}}
+amount=12.5&amount=13.5	200 {"code":0,"msg":"","data":{"amount":"12.5"}}
+amount=abc&amount=12.5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.math.BigDecimal' for property 'amount'; Character a is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+amount=12.5&amount=abc	200 {"code":0,"msg":"","data":{"amount":"12.5"}}
+amount=%09	200 {"code":0,"msg":"","data":{}}
+amount=1%0A2	200 {"code":0,"msg":"","data":{"amount":"12"}}
+amount=%E2%80%8B12	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Character ​ is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+score=12.5	200 {"code":0,"msg":"","data":{"score":"12.5"}}
+score=12.50	200 {"code":0,"msg":"","data":{"score":"12.5"}}
+score=%2012.5%20	200 {"code":0,"msg":"","data":{"score":"12.5"}}
+score=1%202.5	200 {"code":0,"msg":"","data":{"score":"12.5"}}
+score=+12.5	200 {"code":0,"msg":"","data":{"score":"12.5"}}
+score=-12.5	200 {"code":0,"msg":"","data":{"score":"-12.5"}}
+score=-0	200 {"code":0,"msg":"","data":{"score":"-0.0"}}
+score=0.0	200 {"code":0,"msg":"","data":{"score":"0.0"}}
+score=.5	200 {"code":0,"msg":"","data":{"score":"0.5"}}
+score=5.	200 {"code":0,"msg":"","data":{"score":"5.0"}}
+score=1e2	200 {"code":0,"msg":"","data":{"score":"100.0"}}
+score=1E%2B2	200 {"code":0,"msg":"","data":{"score":"100.0"}}
+score=1e-2	200 {"code":0,"msg":"","data":{"score":"0.01"}}
+score=1.25e1	200 {"code":0,"msg":"","data":{"score":"12.5"}}
+score=abc	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"abc\"","data":null}
+score=1,5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"1,5\"","data":null}
+score=1.2.3	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; multiple points","data":null}
+score=0x10	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"0x10\"","data":null}
+score=%2310	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"#10\"","data":null}
+score=1e	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"1e\"","data":null}
+score=e2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"e2\"","data":null}
+score=.	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \".\"","data":null}
+score=-	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"-\"","data":null}
+score=%2B	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"+\"","data":null}
+score=	200 {"code":0,"msg":"","data":{}}
+score=%20	200 {"code":0,"msg":"","data":{}}
+score=%E3%80%80	200 {"code":0,"msg":"","data":{}}
+score=%C2%A0	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \" \"","data":null}
+score=%EF%BC%91%EF%BC%92	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"１２\"","data":null}
+score=%D9%A1%D9%A2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"١٢\"","data":null}
+score=NaN	200 {"code":0,"msg":"","data":{"score":"NaN"}}
+score=Infinity	200 {"code":0,"msg":"","data":{"score":"Infinity"}}
+score=-Infinity	200 {"code":0,"msg":"","data":{"score":"-Infinity"}}
+score=1d	200 {"code":0,"msg":"","data":{"score":"1.0"}}
+score=1f	200 {"code":0,"msg":"","data":{"score":"1.0"}}
+score=1D	200 {"code":0,"msg":"","data":{"score":"1.0"}}
+score=0x1p3	200 {"code":0,"msg":"","data":{"score":"8.0"}}
+score=1_0	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"1_0\"","data":null}
+score=1e400	200 {"code":0,"msg":"","data":{"score":"Infinity"}}
+score=1e-400	200 {"code":0,"msg":"","data":{"score":"0.0"}}
+score=12345678901234567890123456789012.5	200 {"code":0,"msg":"","data":{"score":"1.2345678901234567E31"}}
+score=0.0000000000000000000000000000001	200 {"code":0,"msg":"","data":{"score":"1.0E-31"}}
+score=1e2147483648	200 {"code":0,"msg":"","data":{"score":"Infinity"}}
+score=99999999999999999999999999999	200 {"code":0,"msg":"","data":{"score":"1.0E29"}}
+score=79228162514264337593543950336	200 {"code":0,"msg":"","data":{"score":"7.922816251426434E28"}}
+score=12.5&score=13.5	200 {"code":0,"msg":"","data":{"score":"12.5"}}
+score=abc&score=12.5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Double' for property 'score'; For input string: \"abc,12.5\"","data":null}
+score=12.5&score=abc	200 {"code":0,"msg":"","data":{"score":"12.5"}}
+score=%09	200 {"code":0,"msg":"","data":{}}
+score=1%0A2	200 {"code":0,"msg":"","data":{"score":"12.0"}}
+score=%E2%80%8B12	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"​12\"","data":null}
+ratio=12.5	200 {"code":0,"msg":"","data":{"ratio":"12.5"}}
+ratio=12.50	200 {"code":0,"msg":"","data":{"ratio":"12.5"}}
+ratio=%2012.5%20	200 {"code":0,"msg":"","data":{"ratio":"12.5"}}
+ratio=1%202.5	200 {"code":0,"msg":"","data":{"ratio":"12.5"}}
+ratio=+12.5	200 {"code":0,"msg":"","data":{"ratio":"12.5"}}
+ratio=-12.5	200 {"code":0,"msg":"","data":{"ratio":"-12.5"}}
+ratio=-0	200 {"code":0,"msg":"","data":{"ratio":"-0.0"}}
+ratio=0.0	200 {"code":0,"msg":"","data":{"ratio":"0.0"}}
+ratio=.5	200 {"code":0,"msg":"","data":{"ratio":"0.5"}}
+ratio=5.	200 {"code":0,"msg":"","data":{"ratio":"5.0"}}
+ratio=1e2	200 {"code":0,"msg":"","data":{"ratio":"100.0"}}
+ratio=1E%2B2	200 {"code":0,"msg":"","data":{"ratio":"100.0"}}
+ratio=1e-2	200 {"code":0,"msg":"","data":{"ratio":"0.01"}}
+ratio=1.25e1	200 {"code":0,"msg":"","data":{"ratio":"12.5"}}
+ratio=abc	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"abc\"","data":null}
+ratio=1,5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"1,5\"","data":null}
+ratio=1.2.3	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; multiple points","data":null}
+ratio=0x10	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"0x10\"","data":null}
+ratio=%2310	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"#10\"","data":null}
+ratio=1e	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"1e\"","data":null}
+ratio=e2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"e2\"","data":null}
+ratio=.	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \".\"","data":null}
+ratio=-	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"-\"","data":null}
+ratio=%2B	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"+\"","data":null}
+ratio=	200 {"code":0,"msg":"","data":{}}
+ratio=%20	200 {"code":0,"msg":"","data":{}}
+ratio=%E3%80%80	200 {"code":0,"msg":"","data":{}}
+ratio=%C2%A0	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \" \"","data":null}
+ratio=%EF%BC%91%EF%BC%92	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"１２\"","data":null}
+ratio=%D9%A1%D9%A2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"١٢\"","data":null}
+ratio=NaN	200 {"code":0,"msg":"","data":{"ratio":"NaN"}}
+ratio=Infinity	200 {"code":0,"msg":"","data":{"ratio":"Infinity"}}
+ratio=-Infinity	200 {"code":0,"msg":"","data":{"ratio":"-Infinity"}}
+ratio=1d	200 {"code":0,"msg":"","data":{"ratio":"1.0"}}
+ratio=1f	200 {"code":0,"msg":"","data":{"ratio":"1.0"}}
+ratio=1D	200 {"code":0,"msg":"","data":{"ratio":"1.0"}}
+ratio=0x1p3	200 {"code":0,"msg":"","data":{"ratio":"8.0"}}
+ratio=1_0	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"1_0\"","data":null}
+ratio=1e400	200 {"code":0,"msg":"","data":{"ratio":"Infinity"}}
+ratio=1e-400	200 {"code":0,"msg":"","data":{"ratio":"0.0"}}
+ratio=12345678901234567890123456789012.5	200 {"code":0,"msg":"","data":{"ratio":"1.2345679E31"}}
+ratio=0.0000000000000000000000000000001	200 {"code":0,"msg":"","data":{"ratio":"1.0E-31"}}
+ratio=1e2147483648	200 {"code":0,"msg":"","data":{"ratio":"Infinity"}}
+ratio=99999999999999999999999999999	200 {"code":0,"msg":"","data":{"ratio":"1.0E29"}}
+ratio=79228162514264337593543950336	200 {"code":0,"msg":"","data":{"ratio":"7.9228163E28"}}
+ratio=12.5&ratio=13.5	200 {"code":0,"msg":"","data":{"ratio":"12.5"}}
+ratio=abc&ratio=12.5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Float' for property 'ratio'; For input string: \"abc,12.5\"","data":null}
+ratio=12.5&ratio=abc	200 {"code":0,"msg":"","data":{"ratio":"12.5"}}
+ratio=%09	200 {"code":0,"msg":"","data":{}}
+ratio=1%0A2	200 {"code":0,"msg":"","data":{"ratio":"12.0"}}
+ratio=%E2%80%8B12	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'ratio'; For input string: \"​12\"","data":null}
+count=12	200 {"code":0,"msg":"","data":{"count":"12"}}
+count=%2012%20	200 {"code":0,"msg":"","data":{"count":"12"}}
+count=1%202	200 {"code":0,"msg":"","data":{"count":"12"}}
+count=+12	200 {"code":0,"msg":"","data":{"count":"12"}}
+count=-12	200 {"code":0,"msg":"","data":{"count":"-12"}}
+count=0x10	200 {"code":0,"msg":"","data":{"count":"16"}}
+count=%2310	200 {"code":0,"msg":"","data":{"count":"16"}}
+count=-0x10	200 {"code":0,"msg":"","data":{"count":"-16"}}
+count=12.0	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'count'; For input string: \"12.0\"","data":null}
+count=1e2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'count'; For input string: \"1e2\"","data":null}
+count=abc	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'count'; For input string: \"abc\"","data":null}
+count=	200 {"code":0,"msg":"","data":{}}
+count=%20	200 {"code":0,"msg":"","data":{}}
+count=2147483648	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'count'; For input string: \"2147483648\"","data":null}
+count=-2147483649	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'count'; For input string: \"-2147483649\"","data":null}
+count=12&count=13	200 {"code":0,"msg":"","data":{"count":"12"}}
+count=abc&count=12	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Integer' for property 'count'; For input string: \"abc,12\"","data":null}
+count=%EF%BC%91%EF%BC%92	200 {"code":0,"msg":"","data":{"count":"12"}}
+total=9007199254740993	200 {"code":0,"msg":"","data":{"total":"9007199254740993"}}
+total=9223372036854775808	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long' for property 'total'; For input string: \"9223372036854775808\"","data":null}
+total=-9223372036854775808	200 {"code":0,"msg":"","data":{"total":"-9223372036854775808"}}
+total=0X7fffffffffffffff	200 {"code":0,"msg":"","data":{"total":"9223372036854775807"}}
+total=1.5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long' for property 'total'; For input string: \"1.5\"","data":null}
+flag=true	200 {"code":0,"msg":"","data":{"flag":"true"}}
+flag=false	200 {"code":0,"msg":"","data":{"flag":"false"}}
+flag=1	200 {"code":0,"msg":"","data":{"flag":"true"}}
+flag=0	200 {"code":0,"msg":"","data":{"flag":"false"}}
+flag=yes	200 {"code":0,"msg":"","data":{"flag":"true"}}
+flag=no	200 {"code":0,"msg":"","data":{"flag":"false"}}
+flag=on	200 {"code":0,"msg":"","data":{"flag":"true"}}
+flag=off	200 {"code":0,"msg":"","data":{"flag":"false"}}
+flag=TRUE	200 {"code":0,"msg":"","data":{"flag":"true"}}
+flag=%20true%20	200 {"code":0,"msg":"","data":{"flag":"true"}}
+flag=2	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Boolean' for property 'flag'; Invalid boolean value [2]","data":null}
+flag=	200 {"code":0,"msg":"","data":{}}
+flag=%20	200 {"code":0,"msg":"","data":{}}
+flag=abc	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Boolean' for property 'flag'; Invalid boolean value [abc]","data":null}
+level=1&level=5	200 {"code":0,"msg":"","data":{"level":"[1, 5]"}}
+level=1,5	200 {"code":0,"msg":"","data":{"level":"[1, 5]"}}
+level=%201%20,%205%20	200 {"code":0,"msg":"","data":{"level":"[1, 5]"}}
+level=3	200 {"code":0,"msg":"","data":{"level":"[3]"}}
+level=1&level=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Integer[]' for property 'level'; For input string: \"x\"","data":null}
+level=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer[]' for property 'level'; For input string: \"x\"","data":null}
+level=	200 {"code":0,"msg":"","data":{"level":"[]"}}
+level=,5	200 {"code":0,"msg":"","data":{"level":"[null, 5]"}}
+level=1,	200 {"code":0,"msg":"","data":{"level":"[1, null]"}}
+level=1,,5	200 {"code":0,"msg":"","data":{"level":"[1, null, 5]"}}
+level=1&level=&level=5	200 {"code":0,"msg":"","data":{"level":"[1, null, 5]"}}
+level[0]=1&level[1]=5	200 {"code":0,"msg":"","data":{"level":"[1, 5]"}}
+level[1]=5	200 {"code":0,"msg":"","data":{"level":"[null, 5]"}}
+level[]=1&level[]=5	200 {"code":0,"msg":"","data":{"level":"[1, 5]"}}
+level=1,5,9	200 {"code":0,"msg":"","data":{"level":"[1, 5, 9]"}}
+level=2.5&level=7.5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Integer[]' for property 'level'; For input string: \"2.5\"","data":null}
+level=2.5,7.5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer[]' for property 'level'; For input string: \"2.5,7.5\"","data":null}
+level=1e1	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer[]' for property 'level'; For input string: \"1e1\"","data":null}
+level=0x10	200 {"code":0,"msg":"","data":{"level":"[16]"}}
+level=%201%202,5	200 {"code":0,"msg":"","data":{"level":"[12, 5]"}}
+serial=1&serial=5	200 {"code":0,"msg":"","data":{"serial":"[1, 5]"}}
+serial=1,5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long[]' for property 'serial'; For input string: \"1,5\"","data":null}
+serial=%201%20,%205%20	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long[]' for property 'serial'; For input string: \"1,5\"","data":null}
+serial=3	200 {"code":0,"msg":"","data":{"serial":"[3]"}}
+serial=1&serial=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Long[]' for property 'serial'; For input string: \"x\"","data":null}
+serial=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long[]' for property 'serial'; For input string: \"x\"","data":null}
+serial=	200 {"code":0,"msg":"","data":{"serial":"[]"}}
+serial=,5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long[]' for property 'serial'; For input string: \",5\"","data":null}
+serial=1,	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long[]' for property 'serial'; For input string: \"1,\"","data":null}
+serial=1,,5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long[]' for property 'serial'; For input string: \"1,,5\"","data":null}
+serial=1&serial=&serial=5	200 {"code":0,"msg":"","data":{"serial":"[1, null, 5]"}}
+serial[0]=1&serial[1]=5	200 {"code":0,"msg":"","data":{"serial":"[1, 5]"}}
+serial[1]=5	200 {"code":0,"msg":"","data":{"serial":"[null, 5]"}}
+serial[]=1&serial[]=5	200 {"code":0,"msg":"","data":{"serial":"[1, 5]"}}
+serial=1,5,9	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long[]' for property 'serial'; For input string: \"1,5,9\"","data":null}
+serial=2.5&serial=7.5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Long[]' for property 'serial'; For input string: \"2.5\"","data":null}
+serial=2.5,7.5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long[]' for property 'serial'; For input string: \"2.5,7.5\"","data":null}
+serial=1e1	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long[]' for property 'serial'; For input string: \"1e1\"","data":null}
+serial=0x10	200 {"code":0,"msg":"","data":{"serial":"[16]"}}
+serial=%201%202,5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long[]' for property 'serial'; For input string: \"12,5\"","data":null}
+price=1&price=5	200 {"code":0,"msg":"","data":{"price":"[1, 5]"}}
+price=1,5	200 {"code":0,"msg":"","data":{"price":"[1, 5]"}}
+price=%201%20,%205%20	200 {"code":0,"msg":"","data":{"price":"[1, 5]"}}
+price=3	200 {"code":0,"msg":"","data":{"price":"[3]"}}
+price=1&price=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.math.BigDecimal[]' for property 'price'; Character x is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+price=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal[]' for property 'price'; Character x is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+price=	200 {"code":0,"msg":"","data":{"price":"[]"}}
+price=,5	200 {"code":0,"msg":"","data":{"price":"[null, 5]"}}
+price=1,	200 {"code":0,"msg":"","data":{"price":"[1, null]"}}
+price=1,,5	200 {"code":0,"msg":"","data":{"price":"[1, null, 5]"}}
+price=1&price=&price=5	200 {"code":0,"msg":"","data":{"price":"[1, null, 5]"}}
+price[0]=1&price[1]=5	200 {"code":0,"msg":"","data":{"price":"[1, 5]"}}
+price[1]=5	200 {"code":0,"msg":"","data":{"price":"[null, 5]"}}
+price[]=1&price[]=5	200 {"code":0,"msg":"","data":{"price":"[1, 5]"}}
+price=1,5,9	200 {"code":0,"msg":"","data":{"price":"[1, 5, 9]"}}
+price=2.5&price=7.5	200 {"code":0,"msg":"","data":{"price":"[2.5, 7.5]"}}
+price=2.5,7.5	200 {"code":0,"msg":"","data":{"price":"[2.5, 7.5]"}}
+price=1e1	200 {"code":0,"msg":"","data":{"price":"[1E+1]"}}
+price=0x10	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal[]' for property 'price'; Character x is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+price=%201%202,5	200 {"code":0,"msg":"","data":{"price":"[12, 5]"}}
+weight=1&weight=5	200 {"code":0,"msg":"","data":{"weight":"[1.0, 5.0]"}}
+weight=1,5	200 {"code":0,"msg":"","data":{"weight":"[1.0, 5.0]"}}
+weight=%201%20,%205%20	200 {"code":0,"msg":"","data":{"weight":"[1.0, 5.0]"}}
+weight=3	200 {"code":0,"msg":"","data":{"weight":"[3.0]"}}
+weight=1&weight=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Double[]' for property 'weight'; For input string: \"x\"","data":null}
+weight=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double[]' for property 'weight'; For input string: \"x\"","data":null}
+weight=	200 {"code":0,"msg":"","data":{"weight":"[]"}}
+weight=,5	200 {"code":0,"msg":"","data":{"weight":"[null, 5.0]"}}
+weight=1,	200 {"code":0,"msg":"","data":{"weight":"[1.0, null]"}}
+weight=1,,5	200 {"code":0,"msg":"","data":{"weight":"[1.0, null, 5.0]"}}
+weight=1&weight=&weight=5	200 {"code":0,"msg":"","data":{"weight":"[1.0, null, 5.0]"}}
+weight[0]=1&weight[1]=5	200 {"code":0,"msg":"","data":{"weight":"[1.0, 5.0]"}}
+weight[1]=5	200 {"code":0,"msg":"","data":{"weight":"[null, 5.0]"}}
+weight[]=1&weight[]=5	200 {"code":0,"msg":"","data":{"weight":"[1.0, 5.0]"}}
+weight=1,5,9	200 {"code":0,"msg":"","data":{"weight":"[1.0, 5.0, 9.0]"}}
+weight=2.5&weight=7.5	200 {"code":0,"msg":"","data":{"weight":"[2.5, 7.5]"}}
+weight=2.5,7.5	200 {"code":0,"msg":"","data":{"weight":"[2.5, 7.5]"}}
+weight=1e1	200 {"code":0,"msg":"","data":{"weight":"[10.0]"}}
+weight=0x10	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double[]' for property 'weight'; For input string: \"0x10\"","data":null}
+weight=%201%202,5	200 {"code":0,"msg":"","data":{"weight":"[12.0, 5.0]"}}
+level[1]=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'level[1]'; For input string: \"x\"","data":null}
+price[0]=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'price[0]'; Character x is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+serial[0]=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long' for property 'serial[0]'; For input string: \"x\"","data":null}
+weight[1]=abc	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'weight[1]'; For input string: \"abc\"","data":null}
+rate[1]=abc	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Float' for property 'rate[1]'; For input string: \"abc\"","data":null}
+serial=2000-01-02%2000:00:00	200 {"code":0,"msg":"","data":{"serial":"[946742400000]"}}
+count=%20&count=12	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Integer' for property 'count'; For input string: \",12\"","data":null}
+amount=&amount=abc	200 {"code":0,"msg":"","data":{}}
+amount=%20&amount=12.5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.math.BigDecimal' for property 'amount'; Character , is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.","data":null}
+level=1&level=%202%20	200 {"code":0,"msg":"","data":{"level":"[1, 2]"}}
+price=1&price=%201%202%20	200 {"code":0,"msg":"","data":{"price":"[1, 12]"}}
+level=%E3%80%80	200 {"code":0,"msg":"","data":{"level":"[null]"}}
+level=%C2%A0	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer[]' for property 'level'; For input string: \" \"","data":null}
+rate=1,5	200 {"code":0,"msg":"","data":{"rate":"[1.0, 5.0]"}}
+rate=2.5&rate=x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Float[]' for property 'rate'; For input string: \"x\"","data":null}
+rate=0.1	200 {"code":0,"msg":"","data":{"rate":"[0.1]"}}
+score=0.1	200 {"code":0,"msg":"","data":{"score":"0.1"}}
+ratio=0.1	200 {"code":0,"msg":"","data":{"ratio":"0.1"}}
+level=1;5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer[]' for property 'level'; For input string: \"1;5\"","data":null}
+amount=1e%2B	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; null","data":null}
+amount=1e-x	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Not a digit.","data":null}
+amount=1e12345678901	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Too many nonzero exponent digits.","data":null}
+amount=1e-2147483648	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; Scale out of range.","data":null}
+amount=1e0000000000002	200 {"code":0,"msg":"","data":{"amount":"1E+2"}}
+amount=-.5	200 {"code":0,"msg":"","data":{"amount":"-0.5"}}
+amount=%2B.5e1	200 {"code":0,"msg":"","data":{"amount":"5"}}
+score=-.5	200 {"code":0,"msg":"","data":{"score":"-0.5"}}
+score=1.e2	200 {"code":0,"msg":"","data":{"score":"100.0"}}
+score=0x1.8p1	200 {"code":0,"msg":"","data":{"score":"3.0"}}
+score=infinity	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"infinity\"","data":null}
+score=nan	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"nan\"","data":null}
+score=%2BNaN	200 {"code":0,"msg":"","data":{"score":"NaN"}}
+score=-NaN	200 {"code":0,"msg":"","data":{"score":"NaN"}}
+score=1e%2B	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"1e+\"","data":null}
+score=..5	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; multiple points","data":null}
+score=1..	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; multiple points","data":null}
+score=1.5f%20	200 {"code":0,"msg":"","data":{"score":"1.5"}}
+score=1.5ff	200 {"code":400,"msg":"请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Double' for property 'score'; For input string: \"1.5ff\"","data":null}

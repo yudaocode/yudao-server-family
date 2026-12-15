@@ -416,9 +416,10 @@ internal sealed class CodegenCsColumn
     }
 
     /// <summary>
-    /// 分页查询条件（Java mapper.vm 的 listCondition 宏与 LambdaQueryWrapperX）：集合字段按 JSON 数组包含（!= 为空或不包含）；时间、日期字段
-    /// BETWEEN 按范围；其它字段的 BETWEEN 按相等（同 Go）；LIKE 按字符串；查询值与 DO 属性类型一致且比较符适用时写成表达式，否则写成
-    /// 原生 SQL 片段（列名按运行时的库加引号：<c>db.QuoteName</c>，MySQL 反引号、PostgreSQL 双引号；值走参数）。
+    /// 分页查询条件（Java mapper.vm 的 listCondition 宏与 LambdaQueryWrapperX）：集合字段按 JSON 数组包含（!= 为空或不包含）；时间、日期与
+    /// 数值字段 BETWEEN 按范围；字符串、布尔字段的 BETWEEN 按相等（同 Go）；LIKE 按字符串（非字符串字段的 LIKE 在 Java 生成的 Mapper 里编译不过：
+    /// likeIfPresent 的值是 String）；查询值与 DO 属性类型一致且比较符适用时写成表达式，否则写成
+    /// 原生 SQL 片段（列名按运行时的库加引号：<c>db.QuoteName</c>，MySQL 反引号、PostgreSQL 双引号；值走参数，数值参数带类型）。
     /// 日期（LocalDate）的非 BETWEEN 条件同 Java pageReqVO.vm 的不带注解 LocalDate，请求为 <c>DateOnly?</c>，先换成当日零点再按 DO 属性比较；
     /// 日期时间（LocalDateTime）的非 BETWEEN 条件为不带注解的 <c>DateTime?</c>，按表达式比较。
     /// </summary>
@@ -453,6 +454,25 @@ internal sealed class CodegenCsColumn
                 + $"\n                .WhereIF({RangeVar}End is not null, it => it.{Property} <= {RangeVar}End)";
             return;
         }
+        if (condition == "BETWEEN" && NumberQueryType is { } elementType)
+        {
+            // Java pageReqVO.vm 生成 @DateTimeFormat 的 Integer[]、Long[]、BigDecimal[] 等，Mapper 的 betweenIfPresent 取前两项：
+            // 两端都有为闭区间，只有一端为不小于或不大于
+            QueryType = elementType + "[]?";
+            QueryRange = true;
+            RangeVar = CodegenNaming.LowerFirst(Property);
+            RangeElement = "";
+            if (NumberQueryTyped)
+            {
+                QueryWhere = $"\n                .WhereIF({RangeVar}Begin is not null, it => it.{Property} >= {RangeVar}Begin)"
+                    + $"\n                .WhereIF({RangeVar}End is not null, it => it.{Property} <= {RangeVar}End)";
+                return;
+            }
+            QueryRaw = true;
+            QueryWhere = $"\n                .WhereIF({RangeVar}Begin is not null, {RawSql($"{{c}} >= @{param}_0")}, new {{ {param}_0 = {RangeVar}Begin }})"
+                + $"\n                .WhereIF({RangeVar}End is not null, {RawSql($"{{c}} <= @{param}_1")}, new {{ {param}_1 = {RangeVar}End }})";
+            return;
+        }
         if (condition == "LIKE")
         {
             QueryType = "string?";
@@ -472,10 +492,8 @@ internal sealed class CodegenCsColumn
             ">" or ">=" or "<" or "<=" => condition,
             _ => "==",
         };
-        QueryType = Kind switch
+        QueryType = NumberQueryType ?? Kind switch
         {
-            "long" => "long?",
-            "int" => "int?",
             "bool" => "bool?",
             "date" => "DateOnly?",
             "time" => "DateTime?",
@@ -488,7 +506,7 @@ internal sealed class CodegenCsColumn
             return;
         }
         var presentCheck = QueryType == "string?" ? $"!string.IsNullOrEmpty({request})" : $"{request} is not null";
-        var typed = Kind is "long" or "int" or "time" || (Kind is "string" or "bool" && op is "==" or "!=");
+        var typed = NumberQueryTyped || Kind == "time" || (Kind is "string" or "bool" && op is "==" or "!=");
         if (typed)
         {
             QueryWhere = $"\n                .WhereIF({presentCheck}, it => it.{Property} {op} {request})";
@@ -503,6 +521,27 @@ internal sealed class CodegenCsColumn
         };
         QueryWhere = $"\n                .WhereIF({presentCheck}, {RawSql($"{{c}} {sqlOp} @{param}")}, new {{ {param} = {request} }})";
     }
+
+    /// <summary>
+    /// 数值字段查询值的 C# 类型，照 Java pageReqVO.vm 的 javaType：Long 为 <c>long?</c>，Integer、Short、Byte 为 <c>int?</c>，BigDecimal 为
+    /// <c>decimal?</c>，Double 为 <c>double?</c>，Float 为 <c>float?</c>（绑定照 Spring 对各自类型的转换，参数类型同 MyBatis 的
+    /// setBigDecimal、setDouble、setFloat）；其它字段为 null。
+    /// </summary>
+    private string? NumberQueryType => Kind switch
+    {
+        "long" => "long?",
+        "int" => "int?",
+        "decimal" => Source.JavaType switch
+        {
+            "Double" => "double?",
+            "Float" => "float?",
+            _ => "decimal?",
+        },
+        _ => null,
+    };
+
+    /// <summary>数值查询值与 DO 属性的类型相同、可写成表达式（DO 的 Double、Float 也是 decimal?，所以它们写成带类型参数的原生 SQL）。</summary>
+    private bool NumberQueryTyped => NumberQueryType is "long?" or "int?" or "decimal?";
 
     /// <summary>
     /// 原生 SQL 片段的 C# 表达式：<paramref name="template"/> 里的 <c>{c}</c> 换成运行时按库加引号的列名 <c>db.QuoteName("列名")</c>，

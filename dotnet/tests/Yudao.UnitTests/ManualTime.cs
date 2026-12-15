@@ -27,7 +27,7 @@ internal sealed class ManualTime : TimeProvider
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
-        // 先在锁内定下到期时刻再登记：等待方（WaitForTimerAsync）与 Advance 都在同一把锁里读集合，看到的计时器已经初始化
+        // 先在锁内定下到期时刻再登记：等待方（WaitForPendingTimerAsync）与 Advance 都在同一把锁里读集合，看到的计时器已经初始化
         var timer = new ManualTimer(this, callback, state);
         lock (_lock)
         {
@@ -60,8 +60,12 @@ internal sealed class ManualTime : TimeProvider
         }
     }
 
-    /// <summary>等到第 index 个计时器（从 1 起）创建，返回它第一次定下的到期时刻（自时钟创建起）。</summary>
-    public async Task<TimeSpan?> WaitForTimerAsync(int index, CancellationToken cancellationToken)
+    /// <summary>
+    /// 等到序号（从 1 起，按创建顺序）大于 <paramref name="after"/> 的计时器里有仍在等待的（已启动、未触发、未释放），返回其中最新创建的一个的序号与
+    /// 第一次定下的到期时刻（自时钟创建起）。用例按状态而不是按序号选计时器：被测代码每次底层读写各建一个计时器，读几次取决于 TCP 把数据分成几段，
+    /// 序号因此不固定；而在服务端停住、被测代码等数据时，等待中的就是这次读取的计时器。
+    /// </summary>
+    public async Task<(int Index, TimeSpan? FirstDue)> WaitForPendingTimerAsync(int after, CancellationToken cancellationToken)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(TimeSpan.FromSeconds(10));
@@ -69,9 +73,12 @@ internal sealed class ManualTime : TimeProvider
         {
             lock (_lock)
             {
-                if (_timers.Count >= index)
+                for (var index = _timers.Count; index > after; index--)
                 {
-                    return _timers[index - 1].FirstDue;
+                    if (_timers[index - 1].DueTicks is not null)
+                    {
+                        return (index, _timers[index - 1].FirstDue);
+                    }
                 }
             }
             await Task.Delay(2, limit.Token);

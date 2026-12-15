@@ -16,8 +16,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 代码生成预览出的 C#（CodegenDateHttpTests）：照常编译，另复制到输出目录与本轮预览逐字节比较 -->
+    <!-- 代码生成预览出的 C#（CodegenDateHttpTests、CodegenNumHttpTests）：照常编译，另复制到输出目录与本轮预览逐字节比较 -->
     <None Include="CodegenDate\*.cs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="CodegenNum\*.cs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
