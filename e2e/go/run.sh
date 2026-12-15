@@ -11,8 +11,9 @@ usage() {
      传 --server-bin 时直接使用该文件、不构建；
   2. 在指定的 Docker context 新建专用的数据库（MySQL 或 PostgreSQL，见 --db）与 Redis 容器，只绑定
      127.0.0.1 的随机端口，库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或
-     sql/postgresql/ruoyi-vue-pro.sql（只读挂载，不复制、不改写）初始化；PostgreSQL 导入后把
-     system_tenant_seq 推过已用的最大租户编号（原样脚本从 167 开始，与种子角色的租户编号重叠）；
+     sql/postgresql/ruoyi-vue-pro.sql（只读挂载，不复制、不改写）初始化；PostgreSQL 导入后按部署步骤执行
+     go/deploy/postgresql-after-import.sql，把 system_tenant_seq 推过已用的最大租户编号（原样脚本从 167
+     开始，与种子角色的租户编号重叠；只前移、可重复执行）；
   3. 用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）在同一份库与 Redis
      上启动三个服务实例，验证码类型分别为 blockPuzzle（主实例）、clickWord、pictureWord；均监听
      127.0.0.1:0，由服务自己取随机端口，脚本从服务日志读出实际地址；不读取、不传递调用方的 YUDAO_* 变量；
@@ -38,6 +39,9 @@ usage() {
   --file-storage          另建本轮专用的 MinIO（S3）、SFTP、FTP（被动模式）容器（只绑 127.0.0.1 随机端口、
                           凭据随机、经 --env-file 与只读挂载传入），地址与凭据以 E2E_FILE_* 传给用例进程，
                           结束时与数据库容器一起删除；不传时 test_infra_file_storage.py 的用例跳过
+  --raw-import            只用于 --db postgresql：导入后不执行 postgresql-after-import.sql，序列保持原样导入的状态，
+                          用例进程收到 E2E_RAW_IMPORT=1；配合 --test-pattern test_tenant_sequence.py 做原样导入对照
+                          （其它经接口建租户的用例在原样序列上会报 1_002_002_001）
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
   -h, --help              显示本说明
 
@@ -65,6 +69,7 @@ MINIO_IMAGE="minio/minio:RELEASE.2024-05-28T17-19-04Z"
 SFTP_IMAGE="atmoz/sftp:latest"
 FTP_IMAGE="delfer/alpine-ftp-server:latest"
 KEEP_LOGS=0
+RAW_IMPORT=0
 DB_TIMEOUT_SECONDS=180
 SERVER_TIMEOUT_SECONDS=30
 
@@ -104,6 +109,7 @@ while [[ $# -gt 0 ]]; do
       [[ "$TEST_PATTERN" =~ ^test_[A-Za-z0-9_*]*\.py$ ]] || { echo "--test-pattern 不合法：$TEST_PATTERN" >&2; exit 2; }
       shift 2 ;;
     --file-storage) FILE_STORAGE=1; shift ;;
+    --raw-import) RAW_IMPORT=1; shift ;;
     --keep-logs) KEEP_LOGS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
@@ -142,6 +148,7 @@ except Exception:
 PY
 }
 
+[[ $RAW_IMPORT -eq 0 || "$DB_KIND" == postgresql ]] || { echo "--raw-import 只用于 --db postgresql" >&2; exit 2; }
 if [[ "$DB_KIND" == postgresql ]]; then
   INIT_SQL="$REPO_ROOT/sql/postgresql/ruoyi-vue-pro.sql"
   DB_IMAGE="$POSTGRES_IMAGE"
@@ -330,22 +337,19 @@ else
   DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
 fi
 log "$DB_VERSION 已就绪"
-# 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的
-# 「租户管理员」角色，用例经接口新建的租户落到这些编号上会报 1_002_002_001。把序列推到 system_tenant 与所有带
-# tenant_id 列的表里已用的最大编号（只前移），根 SQL 不改（见 go/AGENTS.md 第 13 节）。
+# 按部署步骤执行 go/deploy/postgresql-after-import.sql：原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，
+# 而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」角色，不执行时首次经接口新建租户报 1_002_002_001。
+# 脚本只前移序列、可重复执行，根 SQL 不改（见 go/AGENTS.md 第 13 节）；此时服务尚未启动，没有其它写入方。
+# --raw-import 时不执行，保留原样导入的序列，供 test_tenant_sequence.py 对照（其它建租户的用例会失败）。
 if [[ "$DB_KIND" == postgresql ]]; then
-  db_query "DO \$\$ DECLARE t text; m bigint; used bigint; BEGIN
-    SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
-    FOR t IN SELECT DISTINCT CAST(table_name AS text) FROM information_schema.columns
-             WHERE table_schema = current_schema() AND column_name = 'tenant_id' LOOP
-      EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
-      used := GREATEST(used, m);
-    END LOOP;
-    IF (SELECT last_value FROM system_tenant_seq) <= used THEN
-      PERFORM setval('system_tenant_seq', used);
-    END IF;
-  END \$\$;" >/dev/null || fail "推进 system_tenant_seq 失败"
-  log "system_tenant_seq 已推到 $(db_query 'SELECT last_value FROM system_tenant_seq')"
+  if [[ $RAW_IMPORT -eq 1 ]]; then
+    log "--raw-import：不执行 postgresql-after-import.sql，system_tenant_seq 为 $(db_query 'SELECT last_value, is_called FROM system_tenant_seq' | tr '|' ' ')"
+  else
+    (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -i -e PGPASSWORD "$CONTAINER_ID" \
+      psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -q -v ON_ERROR_STOP=1 -f - \
+      < "$REPO_ROOT/go/deploy/postgresql-after-import.sql") >/dev/null || fail "执行 postgresql-after-import.sql 失败"
+    log "已执行 postgresql-after-import.sql，system_tenant_seq 为 $(db_query 'SELECT last_value FROM system_tenant_seq')"
+  fi
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 else
   DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
@@ -581,6 +585,7 @@ set +e
     E2E_SERVER_DATABASE_URL="$DATABASE_URL" \
     E2E_SERVER_REDIS_URL="redis://:$REDIS_PASSWORD@127.0.0.1:$REDIS_PORT/0" \
     E2E_RUN_DIR="$RUN_DIR" \
+    E2E_RAW_IMPORT="$RAW_IMPORT" \
     "${FILE_STORAGE_ENV[@]+"${FILE_STORAGE_ENV[@]}"}" \
     python3 -I -B -m unittest discover -s "$E2E_DIR" -p "$TEST_PATTERN" -v
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
