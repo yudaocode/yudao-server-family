@@ -108,7 +108,13 @@ public class CodegenTests
             var createTime = scalarColumns.Single(column => column.JavaField == "createTime");
             createTime.ListOperation = true;
             createTime.ListOperationCondition = ">=";
-            foreach (var (offset, files) in new[] { (0, CodegenEngine.Execute("MYSQL", table, columns)), (1, CodegenEngine.Execute("MYSQL", scalarTable, scalarColumns)) })
+            // 第三份：javaField 转属性名后重名的字段（AliasVariant）
+            var (aliasTable, aliasColumns) = AliasVariant(fixtures);
+            foreach (var (offset, files) in new[]
+                     {
+                         (0, CodegenEngine.Execute("MYSQL", table, columns)), (1, CodegenEngine.Execute("MYSQL", scalarTable, scalarColumns)),
+                         (2, CodegenEngine.Execute("MYSQL", aliasTable, aliasColumns)),
+                     })
             {
                 foreach (var file in files)
                 {
@@ -130,6 +136,68 @@ public class CodegenTests
         birthday.JavaType = "LocalDate";
         birthday.Nullable = true;
         return (one.Table, columns);
+    }
+
+    /// <summary>
+    /// 夹具 one 在 price 之后加 6 个整数字段（复制 price），javaField 转属性名后与已有字段、固定成员重名或没有 ASCII 字母数字：
+    /// (javaField, 列名, 期望属性名)。x_1 用 BETWEEN，检查范围变量也按改后的属性名。
+    /// </summary>
+    private static readonly (string JavaField, string Column, string Property)[] AliasFields =
+    [
+        ("_1", "c_1", "X1"), ("$price", "c_price", "Price2"), ("x_1", "x_1", "X12"), ("creator_", "creator_x", "Creator2"),
+        ("of", "of_col", "Of2"), ("名字", "c_name_cn", "Field"),
+    ];
+
+    private static (CodegenTableDO Table, List<CodegenColumnDO> Columns) AliasVariant(List<FixtureCase> fixtures)
+    {
+        var one = fixtures.Single(c => c.Name == "one");
+        var columns = JsonSerializer.Deserialize<List<CodegenColumnDO>>(JsonSerializer.Serialize(one.Columns, Json), Json)!;
+        var price = columns.FindIndex(column => column.JavaField == "price");
+        for (var i = 0; i < AliasFields.Length; i++)
+        {
+            var copy = JsonSerializer.Deserialize<CodegenColumnDO>(JsonSerializer.Serialize(columns[price], Json), Json)!;
+            copy.JavaField = AliasFields[i].JavaField;
+            copy.ColumnName = AliasFields[i].Column;
+            copy.ColumnComment = "别名" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (copy.JavaField == "x_1")
+            {
+                copy.ListOperationCondition = "BETWEEN";
+            }
+            columns.Insert(price + 1 + i, copy);
+        }
+        return (one.Table, columns);
+    }
+
+    /// <summary>
+    /// 不同的 javaField 转属性名后重名（_1 与 x_1 都是 X1、$price 与 price 都是 Price、与 BaseDO、Of 重名）或没有 ASCII 字母数字时，
+    /// 每个字段仍有唯一的 C# 属性（后出现的加序号），JSON 名是原 javaField、列是原列名，保存、更新、响应、查询都带上（修订前这些字段不进 C# 文件，
+    /// 请求里的值被丢弃、库里为 NULL）。
+    /// </summary>
+    [Fact]
+    public void DistinctJavaFieldsGetDistinctProperties()
+    {
+        Assert.Equal(["X1", "Price", "X1", "Creator", "Of", "Field"], AliasFields.Select(field => CodegenCsContext.PropertyName(field.JavaField)));
+        var (fixtures, _) = Load();
+        var (table, columns) = AliasVariant(fixtures);
+        var files = CodegenEngine.Execute("MYSQL", table, columns).ToDictionary(file => Path.GetFileName(file.Path), file => file.Code);
+        var model = files["Demo01ContactDO.cs"];
+        var dtos = files["Demo01ContactDtos.cs"];
+        var service = files["Demo01ContactService.cs"];
+        var declared = System.Text.RegularExpressions.Regex.Matches(model, @"public \S+ (\w+) \{ get; set; \}").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(declared.Count, declared.Distinct(StringComparer.Ordinal).Count());
+        Assert.Contains("Price", declared);
+        foreach (var (javaField, column, property) in AliasFields)
+        {
+            Assert.Contains(property, declared);
+            Assert.Contains($"ColumnName = \"{column}\"", model, StringComparison.Ordinal);
+            Assert.Contains($"[JsonPropertyName(\"{javaField}\")]\n    public int? {property} {{ get; set; }}", dtos, StringComparison.Ordinal);
+            Assert.Contains($"[JsonPropertyName(\"{javaField}\")]\n    public int? {property} {{ get; init; }}", dtos, StringComparison.Ordinal);
+            Assert.Contains($"        {property} = row.{property},\n", dtos, StringComparison.Ordinal);
+            Assert.Contains($"            {property} = request.{property},\n", service, StringComparison.Ordinal);
+            Assert.Contains($"request.{property}", service[service.IndexOf("Task Update", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        }
+        Assert.Contains("var x12Begin = ", service, StringComparison.Ordinal);
+        Assert.Contains("[JsonPropertyName(\"x_1\")]\n    public int?[]? X12 { get; set; }", dtos, StringComparison.Ordinal);
     }
 
     /// <summary>

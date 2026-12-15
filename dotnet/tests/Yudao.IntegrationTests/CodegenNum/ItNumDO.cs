@@ -76,4 +76,24 @@ internal sealed class ItNumDO : TenantBaseDO
     /// <summary>到访时间</summary>
     [SugarColumn(ColumnName = "visit_time", IsNullable = true)]
     public DateTime? VisitTime { get; set; }
+
+    /// <summary>得分范围</summary>
+    [SugarColumn(ColumnName = "score_range", IsNullable = true)]
+    public decimal? ScoreRange { get; set; }
+
+    /// <summary>费率范围</summary>
+    [SugarColumn(ColumnName = "rate_range", IsNullable = true)]
+    public decimal? RateRange { get; set; }
+
+    /// <summary>别名一</summary>
+    [SugarColumn(ColumnName = "c_1", IsNullable = true)]
+    public int? X1 { get; set; }
+
+    /// <summary>别名价格</summary>
+    [SugarColumn(ColumnName = "c_price", IsNullable = true)]
+    public decimal? Price2 { get; set; }
+
+    /// <summary>别名X1</summary>
+    [SugarColumn(ColumnName = "x_1", IsNullable = true)]
+    public int? X12 { get; set; }
 }

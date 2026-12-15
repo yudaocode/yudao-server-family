@@ -38,7 +38,35 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
         ["rate"] = "=",
         ["birthday"] = "LIKE",
         ["visit_time"] = "LIKE",
+        ["score_range"] = "BETWEEN",
+        ["rate_range"] = "BETWEEN",
     };
+
+    /// <summary>
+    /// 管理端改的 javaField（e9d72ab 独立验收的写法）：转成 C# 属性名后 <c>_1</c> 与 <c>x_1</c> 都是 X1、<c>$price</c> 与 price 都是 Price，
+    /// 修订前后出现的字段不进 C# 文件，保存成功而库里为 NULL。
+    /// </summary>
+    private static readonly Dictionary<string, string> JavaFields = new()
+    {
+        ["c_1"] = "_1",
+        ["c_price"] = "$price",
+        ["x_1"] = "x_1",
+    };
+
+    /// <summary>管理端改的 javaType：float 列导入后为 Double，费率范围改成 Float（Java Float[]，setFloat）。</summary>
+    private static readonly Dictionary<string, string> JavaTypes = new() { ["rate_range"] = "Float" };
+
+    /// <summary>别名字段的列与对应的 JSON 名（核对库值与响应值的顺序），price 是未改名、不在更新请求里的对照列。</summary>
+    private static readonly string[] AliasColumns = ["c_1", "c_price", "x_1", "price"];
+
+    private static readonly string[] AliasJsonNames = ["_1", "$price", "x_1", "price"];
+
+    /// <summary>详情与分页行的字段，顺序同生成的 RespVO。</summary>
+    private static readonly string[] RespFields =
+    [
+        "id", "name", "qty", "stock", "serial", "level", "amount", "price", "cost", "discount", "fee", "score", "weight", "ratio", "rate",
+        "birthday", "visitTime", "scoreRange", "rateRange", "_1", "$price", "x_1", "createTime",
+    ];
 
     private Task<JsonElement> CallAsync(HttpMethod method, string url, string token, object? json = null) =>
         AdminSeed.CallAsync(fixture, method, url, token, json);
@@ -64,6 +92,11 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
             ("rate", "float", "float4", "费率"),
             ("birthday", "date", "date", "出生日期"),
             ("visit_time", "datetime", "timestamp", "到访时间"),
+            ("score_range", "double", "float8", "得分范围"),
+            ("rate_range", "float", "float4", "费率范围"),
+            ("c_1", "int", "int4", "别名一"),
+            ("c_price", "decimal(10,2)", "numeric(10,2)", "别名价格"),
+            ("x_1", "int", "int4", "别名X1"),
         ];
         if (fixture.IsPostgres)
         {
@@ -121,6 +154,14 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
             {
                 column["listOperationCondition"] = condition;
             }
+            if (JavaFields.TryGetValue(name, out var javaField))
+            {
+                column["javaField"] = javaField;
+            }
+            if (JavaTypes.TryGetValue(name, out var javaType))
+            {
+                column["javaType"] = javaType;
+            }
         }
         Http.AssertSuccess(await CallAsync(HttpMethod.Put, "/infra/codegen/update", token,
             new StringContent(detail.ToJsonString(), Encoding.UTF8, "application/json")));
@@ -175,45 +216,95 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
         Task<JsonElement> CallGeneratedAsync(HttpMethod method, string url, object? json = null) =>
             Http.SendAsync(client, method, "/admin-api/infra/it-num" + url, json, 1, token);
 
-        var first = AdminSeed.AssertJavaLong(Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Post, "/create", new
+        var first = AdminSeed.AssertJavaLong(Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Post, "/create", new Dictionary<string, object>
         {
-            name = "数值一",
-            qty = 5,
-            stock = 1234,
-            serial = 100,
-            level = 1,
-            amount = "12.50",
-            price = "12.50",
-            cost = "1.0000",
-            discount = "10.00",
-            fee = "12.50",
-            score = "0.5",
-            weight = "0.1",
-            ratio = "0.25",
-            rate = "0.1",
-            birthday = "2000-01-02",
-            visitTime = "2000-01-02 10:00:00",
+            ["name"] = "数值一",
+            ["qty"] = 5,
+            ["stock"] = 1234,
+            ["serial"] = 100,
+            ["level"] = 1,
+            ["amount"] = "12.50",
+            ["price"] = "12.50",
+            ["cost"] = "1.0000",
+            ["discount"] = "10.00",
+            ["fee"] = "12.50",
+            ["score"] = "0.5",
+            ["weight"] = "0.1",
+            ["ratio"] = "0.25",
+            ["rate"] = "0.1",
+            ["birthday"] = "2000-01-02",
+            ["visitTime"] = "2000-01-02 10:00:00",
+            ["scoreRange"] = "0.5",
+            ["rateRange"] = "0.1",
+            ["_1"] = 11,
+            ["$price"] = "7.25",
+            ["x_1"] = 21,
         })));
-        var second = AdminSeed.AssertJavaLong(Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Post, "/create", new
+        var second = AdminSeed.AssertJavaLong(Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Post, "/create", new Dictionary<string, object>
         {
-            name = "数值二",
-            qty = 10,
-            stock = 5678,
-            serial = 200,
-            level = 5,
-            amount = "13.00",
-            price = "99.99",
-            cost = "2.5000",
-            discount = "20.00",
-            fee = "99.99",
-            score = "1.5",
-            weight = "2.5",
-            ratio = "2.5",
-            rate = "2.5",
-            birthday = "2000-01-03",
-            visitTime = "2000-01-03 12:30:00",
+            ["name"] = "数值二",
+            ["qty"] = 10,
+            ["stock"] = 5678,
+            ["serial"] = 200,
+            ["level"] = 5,
+            ["amount"] = "13.00",
+            ["price"] = "99.99",
+            ["cost"] = "2.5000",
+            ["discount"] = "20.00",
+            ["fee"] = "99.99",
+            ["score"] = "1.5",
+            ["weight"] = "2.5",
+            ["ratio"] = "2.5",
+            ["rate"] = "2.5",
+            ["birthday"] = "2000-01-03",
+            ["visitTime"] = "2000-01-03 12:30:00",
+            ["scoreRange"] = "1.5",
+            ["rateRange"] = "2.5",
         })));
         var names = new Dictionary<long, string> { [first] = "A", [second] = "B" };
+        var failures = new List<string>();
+        var kind = fixture.IsPostgres ? "postgresql" : "mysql";
+
+        // javaField 转属性名后重名的三个字段：真实列值、详情与分页的字段集合与值，创建与更新都核对（修订前创建、更新返回成功而列为 NULL，
+        // 详情里没有这三个字段）
+        var text = fixture.IsPostgres ? "TEXT" : "CHAR";
+        async Task<string> StoredAliasAsync(long id) =>
+            await fixture.Db.Create().Ado.GetStringAsync(
+                "SELECT CONCAT(" + string.Join(", '|', ", AliasColumns.Select(column => $"COALESCE(CAST({column} AS {text}), 'NULL')"))
+                + ") FROM it_codegen_num WHERE id = @id", new { id });
+        async Task<string> DetailAliasAsync(long id)
+        {
+            var data = Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Get, $"/get?id={id}"));
+            var keys = data.EnumerateObject().Select(property => property.Name).ToList();
+            if (!keys.SequenceEqual(RespFields))
+            {
+                failures.Add($"get {id} 字段：{string.Join(",", keys)}");
+            }
+            return string.Join("|", AliasJsonNames.Select(name => data.TryGetProperty(name, out var value) ? value.GetRawText() : "缺"));
+        }
+        void Expect(string label, string got, string want)
+        {
+            AdminSeed.Evidence($"codegen-num {kind}: {label} → {got}");
+            if (got != want)
+            {
+                failures.Add($"{label}: {got} ≠ {want}");
+            }
+        }
+        Expect("A 创建后库值 c_1|c_price|x_1|price", await StoredAliasAsync(first), "11|7.25|21|12.50");
+        Expect("A 创建后详情 _1|$price|x_1|price", await DetailAliasAsync(first), "11|7.25|21|12.50");
+        Expect("B 创建后库值（别名字段未传）", await StoredAliasAsync(second), "NULL|NULL|NULL|99.99");
+        Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Put, "/update", new Dictionary<string, object>
+        {
+            ["id"] = first,
+            ["name"] = "数值一",
+            ["_1"] = 31,
+            ["$price"] = "9.75",
+            ["x_1"] = 41,
+        }));
+        Expect("A 更新后库值（price 未传不变）", await StoredAliasAsync(first), "31|9.75|41|12.50");
+        Expect("A 更新后详情", await DetailAliasAsync(first), "31|9.75|41|12.50");
+        var pageRow = Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Get, "/page?pageNo=1&pageSize=10&name=" + Uri.EscapeDataString("数值一"))).GetProperty("list")[0];
+        Expect("分页行字段", string.Join(",", pageRow.EnumerateObject().Select(property => property.Name)), string.Join(",", RespFields));
         async Task<string> OutcomeAsync(string query)
         {
             var result = await CallGeneratedAsync(HttpMethod.Get, "/page?pageNo=1&pageSize=10&" + query);
@@ -270,8 +361,27 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
             // 非字符串字段的 LIKE（Java 编译缺陷，只断言 .NET 现状）
             ("stock=23", mysql ? "[A]" : "500 系统异常"), ("fee=99", mysql ? "[B]" : "500 系统异常"),
             ("birthday=01-02", mysql ? "[A]" : "500 系统异常"), ("visitTime=12%3A30", mysql ? "[B]" : "500 系统异常"),
+            // Double[]、Float[] 的 BETWEEN（scoreRange、rateRange 的行值同 e9d72ab 独立验收的 score、rate：A=0.5/0.1，B=1.5/2.5）。期望取自该验收
+            // 的 Java 9be291b8 MVC 与 JDBC 两库实跑（responses-by-query.json 的 20 项，字段名换成本表的）：同一下标出现多次时 Spring 先转第一个值，
+            // 失败回退逗号连接的整串（来源类型 String[]）；e9d72ab .NET 只转第一个、文案为 String 与第一个值（01c3f95 修订）
+            ("scoreRange=0.5,1.5", "[B,A]"), ("scoreRange=1.5,1.5", "[B]"), ("scoreRange[1]=0.5", "[A]"), ("scoreRange=3,5", "[]"),
+            ("scoreRange[0]=1.5&scoreRange[0]=0.5", "[B]"),
+            ("scoreRange[0]=bad&scoreRange[0]=0.5",
+                NumberMismatch("java.lang.Double", "scoreRange[0]", "For input string: \"bad,0.5\"", "java.lang.String[]")),
+            ("scoreRange[0]=0.5&scoreRange[0]=bad", "[B,A]"), ("scoreRange[0]=&scoreRange[0]=1.5", "[B,A]"),
+            ("scoreRange[1]=bad", NumberMismatch("java.lang.Double", "scoreRange[1]", "For input string: \"bad\"")),
+            ("scoreRange[]=0.5&scoreRange[1]=1.5", "[B,A]"),
+            ("rateRange=0.1,2.5", "[B,A]"), ("rateRange=2.5,2.5", "[B]"), ("rateRange[1]=0.1", mysql ? "[]" : "[A]"), ("rateRange=3,5", "[]"),
+            ("rateRange[0]=2.5&rateRange[0]=0.1", "[B]"),
+            ("rateRange[0]=bad&rateRange[0]=0.1",
+                NumberMismatch("java.lang.Float", "rateRange[0]", "For input string: \"bad,0.1\"", "java.lang.String[]")),
+            ("rateRange[0]=0.1&rateRange[0]=bad", "[B,A]"), ("rateRange[0]=&rateRange[0]=2.5", "[B,A]"),
+            ("rateRange[1]=bad", NumberMismatch("java.lang.Float", "rateRange[1]", "For input string: \"bad\"")),
+            ("rateRange[]=0.1&rateRange[1]=2.5", "[B,A]"),
+            // 首项只有空白：没有 Java 实跑，按 Spring 的规则推断（NumberUtils.parseNumber 去掉全部空白后为空串而失败，回退整串 " ,1.5" 去空白后报错）
+            ("scoreRange[0]=%20&scoreRange[0]=1.5",
+                NumberMismatch("java.lang.Double", "scoreRange[0]", "For input string: \",1.5\"", "java.lang.String[]")),
         ];
-        var failures = new List<string>();
         var outcomes = new List<string>();
         foreach (var (query, want) in checks)
         {
@@ -282,7 +392,6 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
                 failures.Add($"{query}: {got} ≠ {want}");
             }
         }
-        var kind = fixture.IsPostgres ? "postgresql" : "mysql";
         AdminSeed.Evidence($"codegen-num {kind}: ids A={first},B={second}; {checks.Length} 项检查，{failures.Count} 项不符");
         foreach (var line in outcomes)
         {

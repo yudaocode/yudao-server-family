@@ -57,6 +57,11 @@ internal sealed class ItNumService(DbFactory dbFactory, AppClock clock) : IItNum
             Rate = ParseDecimal(request.Rate),
             Birthday = request.Birthday?.ToDateTime(TimeOnly.MinValue),
             VisitTime = request.VisitTime,
+            ScoreRange = ParseDecimal(request.ScoreRange),
+            RateRange = ParseDecimal(request.RateRange),
+            X1 = request.X1,
+            Price2 = ParseDecimal(request.Price2),
+            X12 = request.X12,
         };
         return await dbFactory.Create().InsertAsync(row, clock.Now(), operatorId, request.Id).ConfigureAwait(false);
     }
@@ -142,6 +147,29 @@ internal sealed class ItNumService(DbFactory dbFactory, AppClock clock) : IItNum
         {
             update = update.SetColumns(it => it.VisitTime == value15);
         }
+        if (request.ScoreRange is { } value16)
+        {
+            var parsed16 = decimal.Parse(value16, NumberStyles.Float, CultureInfo.InvariantCulture);
+            update = update.SetColumns(it => it.ScoreRange == parsed16);
+        }
+        if (request.RateRange is { } value17)
+        {
+            var parsed17 = decimal.Parse(value17, NumberStyles.Float, CultureInfo.InvariantCulture);
+            update = update.SetColumns(it => it.RateRange == parsed17);
+        }
+        if (request.X1 is { } value18)
+        {
+            update = update.SetColumns(it => it.X1 == value18);
+        }
+        if (request.Price2 is { } value19)
+        {
+            var parsed19 = decimal.Parse(value19, NumberStyles.Float, CultureInfo.InvariantCulture);
+            update = update.SetColumns(it => it.Price2 == parsed19);
+        }
+        if (request.X12 is { } value20)
+        {
+            update = update.SetColumns(it => it.X12 == value20);
+        }
         await update.UpdateFill(clock.Now(), operatorId).Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false);
     }
 
@@ -181,6 +209,12 @@ internal sealed class ItNumService(DbFactory dbFactory, AppClock clock) : IItNum
         var discountRange = request.Discount ?? [];
         var discountBegin = discountRange.Length > 0 ? discountRange[0] : null;
         var discountEnd = discountRange.Length > 1 ? discountRange[1] : null;
+        var scoreRangeRange = request.ScoreRange ?? [];
+        var scoreRangeBegin = scoreRangeRange.Length > 0 ? scoreRangeRange[0] : null;
+        var scoreRangeEnd = scoreRangeRange.Length > 1 ? scoreRangeRange[1] : null;
+        var rateRangeRange = request.RateRange ?? [];
+        var rateRangeBegin = rateRangeRange.Length > 0 ? rateRangeRange[0] : null;
+        var rateRangeEnd = rateRangeRange.Length > 1 ? rateRangeRange[1] : null;
         var page = await PageQueries.SelectPageAsync(
             () => db.TenantQueryable<ItNumDO>(tenant)
                 .WhereIF(JavaText.HasText(request.Name), it => it.Name!.Contains(request.Name!))
@@ -201,7 +235,11 @@ internal sealed class ItNumService(DbFactory dbFactory, AppClock clock) : IItNum
                 .WhereIF(request.Ratio is not null, db.QuoteName("ratio") + " < @p12", new { p12 = request.Ratio })
                 .WhereIF(request.Rate is not null, db.QuoteName("rate") + " = @p13", new { p13 = request.Rate })
                 .WhereIF(JavaText.HasText(request.Birthday), db.QuoteName("birthday") + " LIKE CONCAT('%', @p14, '%')", new { p14 = request.Birthday })
-                .WhereIF(JavaText.HasText(request.VisitTime), db.QuoteName("visit_time") + " LIKE CONCAT('%', @p15, '%')", new { p15 = request.VisitTime }),
+                .WhereIF(JavaText.HasText(request.VisitTime), db.QuoteName("visit_time") + " LIKE CONCAT('%', @p15, '%')", new { p15 = request.VisitTime })
+                .WhereIF(scoreRangeBegin is not null, db.QuoteName("score_range") + " >= @p16_0", new { p16_0 = scoreRangeBegin })
+                .WhereIF(scoreRangeEnd is not null, db.QuoteName("score_range") + " <= @p16_1", new { p16_1 = scoreRangeEnd })
+                .WhereIF(rateRangeBegin is not null, db.QuoteName("rate_range") + " >= @p17_0", new { p17_0 = rateRangeBegin })
+                .WhereIF(rateRangeEnd is not null, db.QuoteName("rate_range") + " <= @p17_1", new { p17_1 = rateRangeEnd }),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc)).ConfigureAwait(false);
         return page.Map(ItNumRespVO.Of);
     }

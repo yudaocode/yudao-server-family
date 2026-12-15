@@ -14,9 +14,11 @@ namespace Yudao.Module.Infra.Codegen;
 /// </summary>
 internal sealed class CodegenCsContext
 {
-    /// <summary>DO、VO 里固定的成员名，与字段生成的属性重名时该字段不进 C# 文件（同 Go 跳过与固定字段重名的列）。</summary>
+    /// <summary>
+    /// DO、VO 里固定的成员名（含 object 的公开与受保护方法），字段生成的属性与它们重名时改用带序号的名字（<see cref="Create"/>）。
+    /// </summary>
     private static readonly string[] FixedMembers = ["Id", "TenantId", "Creator", "CreateTime", "Updater", "UpdateTime", "Deleted", "Of",
-        "PageNo", "PageSize"];
+        "PageNo", "PageSize", "PageSizeNone", "Equals", "GetHashCode", "GetType", "ToString", "MemberwiseClone", "Finalize"];
 
     public required string Namespace { get; init; }
 
@@ -97,23 +99,48 @@ internal sealed class CodegenCsContext
             @class + "DO", @class + "SaveReqVO", @class + "PageReqVO", @class + "RespVO",
         };
         var primary = ctx.PrimaryColumn;
+        bool IsBase(CodegenGenColumn column) => !ReferenceEquals(column, primary) && CodegenBuilder.BaseDOFields.Contains(column.JavaField);
+        // 模型字段（非主键、非 BaseDO）：每个不同的 javaField 对应唯一的属性名，JSON 名仍是 javaField、列仍是原列。按 PropertyName 得到的名字
+        // 与固定成员或前面的字段重名时（_1 与 x_1 都是 X1，fooBar 与 foo_bar 都是 FooBar），后出现的加序号 2、3…，序号名避开所有字段的原名。
+        // javaField 与前面的字段（含主键、BaseDO）完全相同时 JSON 名冲突，Java 生成的类也编译不过，该字段不进 C# 文件。
+        var natural = ctx.Columns.Where(column => !ReferenceEquals(column, primary) && !IsBase(column))
+            .Select(column => PropertyName(column.JavaField)).ToHashSet(StringComparer.Ordinal);
+        var taken = new HashSet<string>(reserved, StringComparer.Ordinal);
+        var jsonNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var column in ctx.Columns.Where(column => ReferenceEquals(column, primary) || IsBase(column)))
+        {
+            jsonNames.Add(column.JavaField);
+        }
         var all = new List<CodegenCsColumn>();
+        var modelColumns = new List<CodegenCsColumn>();
         foreach (var column in ctx.Columns)
         {
-            var isPrimary = ReferenceEquals(column, primary);
-            var isBase = CodegenBuilder.BaseDOFields.Contains(column.JavaField);
-            var property = isPrimary ? "Id" : isBase ? CodegenNaming.UpperFirst(column.JavaField) : PropertyName(column.JavaField);
-            all.Add(new CodegenCsColumn(column, property, isPrimary, isBase));
-        }
-        // 模型字段：非主键、非 BaseDO，属性名合法且不与固定成员、已有字段重名
-        var modelColumns = new List<CodegenCsColumn>();
-        var modelNames = new HashSet<string>(reserved, StringComparer.Ordinal);
-        foreach (var column in all.Where(column => !column.Primary && !column.Base))
-        {
-            if (column.Property.Length > 0 && modelNames.Add(column.Property))
+            if (ReferenceEquals(column, primary) || IsBase(column))
             {
-                modelColumns.Add(column);
+                var fixedName = ReferenceEquals(column, primary) ? "Id" : CodegenNaming.UpperFirst(column.JavaField);
+                all.Add(new CodegenCsColumn(column, fixedName, ReferenceEquals(column, primary), !ReferenceEquals(column, primary)));
+                continue;
             }
+            if (!jsonNames.Add(column.JavaField))
+            {
+                continue;
+            }
+            var property = PropertyName(column.JavaField);
+            if (!taken.Add(property))
+            {
+                var stem = property;
+                for (var suffix = 2; ; suffix++)
+                {
+                    property = stem + suffix.ToString(CultureInfo.InvariantCulture);
+                    if (!natural.Contains(property) && taken.Add(property))
+                    {
+                        break;
+                    }
+                }
+            }
+            var model = new CodegenCsColumn(column, property, false, false);
+            all.Add(model);
+            modelColumns.Add(model);
         }
         var inModel = modelColumns.ToHashSet();
         bool Usable(CodegenCsColumn column) => column.Primary || column.Base || inModel.Contains(column);
@@ -160,17 +187,28 @@ internal sealed class CodegenCsContext
     }
 
     /// <summary>
-    /// Java 属性名转 C# 属性名：按 <c>_</c> 切分后各段首字母大写再拼接，以数字开头时加 <c>X</c>；含 ASCII 字母、数字、<c>_</c> 以外的字符时为空串
-    /// （该字段不进 C# 文件，SQL 与 Vue 照 Java 生成）。
+    /// Java 属性名转 C# 属性名（重名前的原名）：ASCII 字母、数字以外的字符（<c>_</c>、<c>$</c>、中文等）都作分隔，各段首字母大写再拼接，
+    /// 以数字开头时加 <c>X</c>，没有 ASCII 字母与数字时为 <c>Field</c>。例：<c>_1</c>、<c>x_1</c> 为 X1，<c>$price</c> 为 Price。
     /// </summary>
     internal static string PropertyName(string javaField)
     {
-        if (javaField.Length == 0 || !javaField.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+        var segments = new List<string>();
+        var start = -1;
+        for (var i = 0; i <= javaField.Length; i++)
         {
-            return "";
+            var letter = i < javaField.Length && char.IsAsciiLetterOrDigit(javaField[i]);
+            if (letter && start < 0)
+            {
+                start = i;
+            }
+            else if (!letter && start >= 0)
+            {
+                segments.Add(CodegenNaming.UpperFirst(javaField[start..i]));
+                start = -1;
+            }
         }
-        var name = string.Concat(javaField.Split('_', StringSplitOptions.RemoveEmptyEntries).Select(CodegenNaming.UpperFirst));
-        return name.Length == 0 ? "" : char.IsAsciiDigit(name[0]) ? "X" + name : name;
+        var name = string.Concat(segments);
+        return name.Length == 0 ? "Field" : char.IsAsciiDigit(name[0]) ? "X" + name : name;
     }
 
     /// <summary>类名、命名空间段：去掉 ASCII 字母与数字以外的字符，以数字开头时加 <c>X</c>（同 Go、PHP 的类名处理）。</summary>

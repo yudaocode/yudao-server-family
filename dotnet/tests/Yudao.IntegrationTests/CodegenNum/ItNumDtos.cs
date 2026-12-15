@@ -74,6 +74,26 @@ public sealed class ItNumSaveReqVO
     /// <summary>到访时间</summary>
     [JsonPropertyName("visitTime")]
     public DateTime? VisitTime { get; set; }
+
+    /// <summary>得分范围</summary>
+    [JsonPropertyName("scoreRange")]
+    public string? ScoreRange { get; set; }
+
+    /// <summary>费率范围</summary>
+    [JsonPropertyName("rateRange")]
+    public string? RateRange { get; set; }
+
+    /// <summary>别名一</summary>
+    [JsonPropertyName("_1")]
+    public int? X1 { get; set; }
+
+    /// <summary>别名价格</summary>
+    [JsonPropertyName("$price")]
+    public string? Price2 { get; set; }
+
+    /// <summary>别名X1</summary>
+    [JsonPropertyName("x_1")]
+    public int? X12 { get; set; }
 }
 
 public sealed class ItNumPageReqVO : PageParam
@@ -141,6 +161,14 @@ public sealed class ItNumPageReqVO : PageParam
     /// <summary>到访时间</summary>
     [JsonPropertyName("visitTime")]
     public string? VisitTime { get; set; }
+
+    /// <summary>得分范围</summary>
+    [JsonPropertyName("scoreRange")]
+    public double?[]? ScoreRange { get; set; }
+
+    /// <summary>费率范围</summary>
+    [JsonPropertyName("rateRange")]
+    public float?[]? RateRange { get; set; }
 }
 
 public sealed class ItNumRespVO
@@ -213,6 +241,26 @@ public sealed class ItNumRespVO
     [JsonPropertyName("visitTime")]
     public DateTime? VisitTime { get; init; }
 
+    /// <summary>得分范围</summary>
+    [JsonPropertyName("scoreRange")]
+    public decimal? ScoreRange { get; init; }
+
+    /// <summary>费率范围</summary>
+    [JsonPropertyName("rateRange")]
+    public decimal? RateRange { get; init; }
+
+    /// <summary>别名一</summary>
+    [JsonPropertyName("_1")]
+    public int? X1 { get; init; }
+
+    /// <summary>别名价格</summary>
+    [JsonPropertyName("$price")]
+    public decimal? Price2 { get; init; }
+
+    /// <summary>别名X1</summary>
+    [JsonPropertyName("x_1")]
+    public int? X12 { get; init; }
+
     /// <summary>创建时间</summary>
     [JsonPropertyName("createTime")]
     public DateTime CreateTime { get; init; }
@@ -236,6 +284,11 @@ public sealed class ItNumRespVO
         Rate = row.Rate,
         Birthday = row.Birthday.HasValue ? DateOnly.FromDateTime(row.Birthday.Value) : null,
         VisitTime = row.VisitTime,
+        ScoreRange = row.ScoreRange,
+        RateRange = row.RateRange,
+        X1 = row.X1,
+        Price2 = row.Price2,
+        X12 = row.X12,
         CreateTime = row.CreateTime,
     };
 }
