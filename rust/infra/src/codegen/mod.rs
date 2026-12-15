@@ -7,11 +7,12 @@ mod handler;
 mod meta;
 mod model;
 mod naming;
+mod rust;
 mod service;
 mod velocity;
 
 #[cfg(test)]
 mod golden_tests;
 
-pub use engine::CodegenSettings;
+pub use engine::{CodegenBackend, CodegenSettings};
 pub(crate) use handler::admin_router;

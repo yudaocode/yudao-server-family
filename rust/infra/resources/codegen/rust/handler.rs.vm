@@ -1,0 +1,134 @@
+//! ${rust.comment}的管理端接口，对应 Java `${rust.name}Controller`。
+//!
+//! 登录与租户由 [`Access`] 在路由前校验；参数先绑定、校验（400），再判权限码（403，[`Authorize`]）。
+//! 删除接口的参数取查询串与表单请求体（[`ServletParams`]）。
+
+use axum::Router;
+use axum::extract::{FromRef, State};
+use axum::routing::{delete, get, post, put};
+use sea_orm::DatabaseConnection;
+use yudao_framework::Result;
+#if ($rust.caller)
+use yudao_framework::security::{Access, Authorize, Caller};
+#else
+use yudao_framework::security::{Access, Authorize};
+#end
+use yudao_framework::util::json::JsonLong;
+use yudao_framework::web::{CommonResult, PageResult, RequestParams, ServletParams, ValidatedJson};
+
+use super::dto::{${rust.name}PageReqVo, ${rust.name}RespVo, ${rust.name}SaveReqVo};
+use super::service;
+
+/// 管理端路由，由所在模块合并进 `admin_router`。
+pub(crate) fn admin_router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    DatabaseConnection: FromRef<S>,
+{
+    Access::AUTHENTICATED.apply(
+        Router::new()
+            .route("${rust.routeBase}/create", post(create_${rust.snake}))
+            .route("${rust.routeBase}/update", put(update_${rust.snake}))
+            .route("${rust.routeBase}/delete", delete(delete_${rust.snake}))
+#if ($rust.deleteBatch)
+            .route("${rust.routeBase}/delete-list", delete(delete_${rust.snake}_list))
+#end
+            .route("${rust.routeBase}/get", get(get_${rust.snake}))
+            .route("${rust.routeBase}/page", get(get_${rust.snake}_page)),
+    )
+}
+
+#[utoipa::path(post, path = "/admin-api${rust.routeBase}/create", tag = ${rust.tag}, summary = ${rust.summaryCreate}, request_body = ${rust.name}SaveReqVo)]
+async fn create_${rust.snake}(
+    State(db): State<DatabaseConnection>,
+#if ($rust.caller)
+    caller: Caller,
+#end
+    auth: Authorize,
+    ValidatedJson(req): ValidatedJson<${rust.name}SaveReqVo>,
+) -> Result<CommonResult<JsonLong>> {
+    auth.has_permission("${rust.permissionPrefix}:create").await?;
+    let id = service::create_${rust.snake}(&db#if ($rust.tenant), &caller.tenant#end#if ($rust.createOperator), caller.operator()#end, req).await?;
+    Ok(CommonResult::success(Some(JsonLong(id))))
+}
+
+#[utoipa::path(put, path = "/admin-api${rust.routeBase}/update", tag = ${rust.tag}, summary = ${rust.summaryUpdate}, request_body = ${rust.name}SaveReqVo)]
+async fn update_${rust.snake}(
+    State(db): State<DatabaseConnection>,
+#if ($rust.tenant || $rust.updateOperator)
+    caller: Caller,
+#end
+    auth: Authorize,
+    ValidatedJson(req): ValidatedJson<${rust.name}SaveReqVo>,
+) -> Result<CommonResult<bool>> {
+    auth.has_permission("${rust.permissionPrefix}:update").await?;
+    service::update_${rust.snake}(&db#if ($rust.tenant), &caller.tenant#end#if ($rust.updateOperator), caller.operator()#end, req).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(delete, path = "/admin-api${rust.routeBase}/delete", tag = ${rust.tag}, summary = ${rust.summaryDelete}, params(("id" = i64, Query)))]
+async fn delete_${rust.snake}(
+    State(db): State<DatabaseConnection>,
+#if ($rust.tenant)
+    caller: Caller,
+#end
+    auth: Authorize,
+    ServletParams(params): ServletParams,
+) -> Result<CommonResult<bool>> {
+    let id = params.required_long("id")?;
+    auth.has_permission("${rust.permissionPrefix}:delete").await?;
+    service::delete_${rust.snake}(&db#if ($rust.tenant), &caller.tenant#end, id).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+#if ($rust.deleteBatch)
+
+#[utoipa::path(delete, path = "/admin-api${rust.routeBase}/delete-list", tag = ${rust.tag}, summary = ${rust.summaryDeleteList}, params(("ids" = Vec<i64>, Query)))]
+async fn delete_${rust.snake}_list(
+    State(db): State<DatabaseConnection>,
+#if ($rust.tenant)
+    caller: Caller,
+#end
+    auth: Authorize,
+    ServletParams(params): ServletParams,
+) -> Result<CommonResult<bool>> {
+    let ids = params.required_long_list("ids")?;
+    auth.has_permission("${rust.permissionPrefix}:delete").await?;
+    service::delete_${rust.snake}_list(&db#if ($rust.tenant), &caller.tenant#end, &ids).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+#end
+
+#[utoipa::path(get, path = "/admin-api${rust.routeBase}/get", tag = ${rust.tag}, summary = ${rust.summaryGet}, params(("id" = i64, Query)))]
+async fn get_${rust.snake}(
+    State(db): State<DatabaseConnection>,
+#if ($rust.tenant)
+    caller: Caller,
+#end
+    auth: Authorize,
+    params: RequestParams,
+) -> Result<CommonResult<${rust.name}RespVo>> {
+    let id = params.required_long("id")?;
+    auth.has_permission("${rust.permissionPrefix}:query").await?;
+    let model = service::get_${rust.snake}(&db#if ($rust.tenant), &caller.tenant#end, id).await?;
+    Ok(CommonResult::success(model.map(Into::into)))
+}
+
+#[utoipa::path(get, path = "/admin-api${rust.routeBase}/page", tag = ${rust.tag}, summary = ${rust.summaryPage})]
+async fn get_${rust.snake}_page(
+    State(db): State<DatabaseConnection>,
+#if ($rust.tenant)
+    caller: Caller,
+#end
+    auth: Authorize,
+    params: RequestParams,
+) -> Result<CommonResult<PageResult<${rust.name}RespVo>>> {
+    let query = ${rust.name}PageReqVo {
+        page: params.page_param()?,
+#foreach ($column in $rust.queryColumns)
+        ${column.field}: ${column.queryParse},
+#end
+    };
+    auth.has_permission("${rust.permissionPrefix}:query").await?;
+    let result = service::get_${rust.snake}_page(&db#if ($rust.tenant), &caller.tenant#end, query).await?;
+    Ok(CommonResult::success(Some(result.map(Into::into))))
+}

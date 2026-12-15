@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# 代码生成 Rust 原生后端的编译与 HTTP 验收。用法见 --help。
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+用法：e2e/rust/codegen_native.sh [选项]
+
+按库（默认 MySQL、PostgreSQL 各一遍）验收代码生成输出的 Rust 原生后端：
+  1. run.sh（当前构建的服务）：探测表（e2e/rust/codegen_native/<库>.sql）在服务启动前建好，
+     codegen_native_generate.py 经 HTTP 导入、修改生成配置、预览，并把下载的 zip 写到本轮目录；
+  2. 把 rust/ 复制到本轮目录（不含 target），codegen_native_apply.py 按生成的 mod.rs 里的接入步骤
+     接入两张表的代码，cargo fmt 后检查整个工作区，cargo build -p yudao-server，并对 yudao-module-infra
+     跑 clippy -D warnings；
+  3. run.sh --server-bin <副本编译的服务>：新的专用库在启动前执行探测表与生成的菜单 SQL，
+     codegen_native_crud.py 经 HTTP 读写生成的接口并用 SQL 核对库内状态。
+两段 run.sh 各自新建并清理数据库与 Redis 容器（见 run.sh --help）。
+
+先构建服务：(cd rust && cargo build -p yudao-server)
+
+选项：
+  --db KIND             只跑一种库：mysql 或 postgresql（默认两种都跑）
+  --server-bin PATH     第一段用的服务，默认 rust/target/debug/yudao-server
+  --target-dir DIR      副本的 CARGO_TARGET_DIR，默认 <本轮目录>/target
+  --work-dir DIR        本轮目录，默认 e2e/rust/target/codegen-native/<时间>-<随机>
+  --keep-work           成功时也保留本轮目录（失败时总是保留）
+  -h, --help            显示本说明
+其余参数（如 --docker-context）原样传给两段 run.sh。
+EOF
+}
+
+E2E_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "$E2E_DIR/../.." && pwd)"
+DBS=(mysql postgresql)
+SERVER_BIN="$REPO_ROOT/rust/target/debug/yudao-server"
+TARGET_DIR=""
+WORK_DIR=""
+KEEP_WORK=0
+RUN_ARGS=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --db)
+      [[ "${2:-}" == mysql || "${2:-}" == postgresql ]] || { echo "--db 只能是 mysql 或 postgresql" >&2; exit 2; }
+      DBS=("$2"); shift 2 ;;
+    --server-bin) SERVER_BIN="${2:?--server-bin 需要参数}"; shift 2 ;;
+    --target-dir) TARGET_DIR="${2:?--target-dir 需要参数}"; shift 2 ;;
+    --work-dir) WORK_DIR="${2:?--work-dir 需要参数}"; shift 2 ;;
+    --keep-work) KEEP_WORK=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) RUN_ARGS+=("$1"); shift ;;
+  esac
+done
+
+log() { printf '[codegen-native] %s\n' "$*" >&2; }
+
+[[ -x "$SERVER_BIN" ]] || { log "找不到服务可执行文件 $SERVER_BIN"; exit 1; }
+command -v cargo >/dev/null || { log "找不到 cargo"; exit 1; }
+WORK_DIR="${WORK_DIR:-$E2E_DIR/target/codegen-native/$(date +%Y%m%d%H%M%S)-$(python3 -I -c 'import secrets; print(secrets.token_hex(4))')}"
+mkdir -p "$WORK_DIR"
+WORK_DIR="$(cd -- "$WORK_DIR" && pwd)"
+TARGET_DIR="${TARGET_DIR:-$WORK_DIR/target}"
+SCRATCH="$WORK_DIR/workspace"
+# 副本与 --server-bin 可能共用 target 目录，先复制一份，第一段始终用未接入生成代码的服务
+cp "$SERVER_BIN" "$WORK_DIR/yudao-server-base"
+SERVER_BIN="$WORK_DIR/yudao-server-base"
+SUCCEEDED=0
+
+finish() {
+  local status=$?
+  if [[ $SUCCEEDED -eq 1 && $KEEP_WORK -eq 0 ]]; then
+    rm -rf "$WORK_DIR"
+  else
+    log "本轮目录保留在 $WORK_DIR"
+  fi
+  exit "$status"
+}
+trap finish EXIT
+
+for db in "${DBS[@]}"; do
+  out="$WORK_DIR/$db"
+  mkdir -p "$out"
+  log "[$db] 第一段：导入、预览与下载"
+  "$E2E_DIR/run.sh" --db "$db" --server-bin "$SERVER_BIN" --init-sql-dir "$E2E_DIR/codegen_native" \
+    --pattern 'codegen_native_generate.py' --output-dir "$out" "${RUN_ARGS[@]+"${RUN_ARGS[@]}"}"
+
+  log "[$db] 接入临时副本并编译"
+  mkdir -p "$SCRATCH"
+  rsync -a --delete --exclude target "$REPO_ROOT/rust/" "$SCRATCH/rust/"
+  python3 -I "$E2E_DIR/codegen_native_apply.py" "$out" "$SCRATCH/rust" "$db"
+  mkdir -p "$out/generated"
+  cp -R "$SCRATCH/rust/infra/src/demoorder" "$SCRATCH/rust/infra/src/demoplain" "$out/generated/"
+  cp "$SCRATCH/rust/infra/src/entity/demoorder.rs" "$out/generated/entity_demoorder.rs"
+  cp "$SCRATCH/rust/infra/src/entity/demoplain.rs" "$out/generated/entity_demoplain.rs"
+  (
+    cd -- "$SCRATCH/rust"
+    export CARGO_TARGET_DIR="$TARGET_DIR"
+    # 接入步骤 5：格式化后整个工作区应通过 fmt 检查
+    cargo fmt --all
+    cargo fmt --all -- --check
+    cargo build -p yudao-server
+    cargo clippy -p yudao-module-infra --all-targets -- -D warnings
+  )
+
+  log "[$db] 第二段：副本服务的增删改查"
+  "$E2E_DIR/run.sh" --db "$db" --server-bin "$TARGET_DIR/debug/yudao-server" --init-sql-dir "$out/init" \
+    --pattern 'codegen_native_crud.py' --output-dir "$out" "${RUN_ARGS[@]+"${RUN_ARGS[@]}"}"
+  log "[$db] 通过"
+done
+SUCCEEDED=1
+log "全部通过：${DBS[*]}"

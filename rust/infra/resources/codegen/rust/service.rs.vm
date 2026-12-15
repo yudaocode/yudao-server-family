@@ -1,0 +1,124 @@
+//! ${rust.comment}的业务规则，对应 Java `${rust.name}ServiceImpl`：没有事务、缓存和操作日志。
+
+#foreach ($line in $rust.serviceImports)
+${line}
+#end
+
+use super::dto::{${rust.name}PageReqVo, ${rust.name}SaveReqVo};
+use super::repo;
+use crate::entity::${rust.business}::{ActiveModel, Column, Model};
+use crate::error_code::${rust.errorConst};
+
+/// Java `create${rust.name}`：复制请求里的字段（为空的不写，由列默认值决定），返回主键。
+pub(super) async fn create_${rust.snake}<C: ConnectionTrait>(
+    db: &C,
+#if ($rust.tenant)
+    tenant: &TenantCtx,
+#end
+#if ($rust.createOperator)
+    operator: Option<String>,
+#end
+    req: ${rust.name}SaveReqVo,
+) -> Result<i64> {
+#if ($rust.createNow)
+    let now = yudao_framework::util::time::now();
+#end
+    let model = ActiveModel {
+#foreach ($line in $rust.createFields)
+        ${line}
+#end
+    };
+    repo::insert(db, model).await
+}
+
+/// Java `update${rust.name}`：先校验存在（主键为空同样报不存在），为空的字段不更新。
+pub(super) async fn update_${rust.snake}<C: ConnectionTrait>(
+    db: &C,
+#if ($rust.tenant)
+    tenant: &TenantCtx,
+#end
+#if ($rust.updateOperator)
+    operator: Option<String>,
+#end
+    req: ${rust.name}SaveReqVo,
+) -> Result<()> {
+    let id = validate_${rust.snake}_exists(db#if ($rust.tenant), tenant#end, req.${rust.pk.field}).await?;
+#if ($rust.updateValues)
+    let mut columns: Vec<(Column, sea_orm::Value)> = Vec::new();
+#foreach ($block in $rust.updateValues)
+    ${block}
+#end
+#else
+    let columns: Vec<(Column, sea_orm::Value)> = Vec::new();
+#end
+    repo::update_by_id(db#if ($rust.tenant), tenant#end, id, columns#if ($rust.updateOperator), operator#end).await
+}
+
+/// Java `delete${rust.name}`：先校验存在。
+pub(super) async fn delete_${rust.snake}<C: ConnectionTrait>(
+    db: &C,
+#if ($rust.tenant)
+    tenant: &TenantCtx,
+#end
+    id: i64,
+) -> Result<()> {
+    validate_${rust.snake}_exists(db#if ($rust.tenant), tenant#end, Some(id)).await?;
+    repo::delete_by_ids(db#if ($rust.tenant), tenant#end, &[id]).await
+}
+#if ($rust.deleteBatch)
+
+/// Java `delete${rust.name}ListByIds`：不校验存在。
+pub(super) async fn delete_${rust.snake}_list<C: ConnectionTrait>(
+    db: &C,
+#if ($rust.tenant)
+    tenant: &TenantCtx,
+#end
+    ids: &[i64],
+) -> Result<()> {
+    repo::delete_by_ids(db#if ($rust.tenant), tenant#end, ids).await
+}
+#end
+
+pub(super) async fn get_${rust.snake}<C: ConnectionTrait>(
+    db: &C,
+#if ($rust.tenant)
+    tenant: &TenantCtx,
+#end
+    id: i64,
+) -> Result<Option<Model>> {
+    repo::select_by_id(db#if ($rust.tenant), tenant#end, id).await
+}
+
+pub(super) async fn get_${rust.snake}_page<C: ConnectionTrait>(
+    db: &C,
+#if ($rust.tenant)
+    tenant: &TenantCtx,
+#end
+    query: ${rust.name}PageReqVo,
+) -> Result<PageResult<Model>> {
+    repo::select_page(db#if ($rust.tenant), tenant#end, query).await
+}
+
+/// Java `validate${rust.name}Exists`：`selectById` 查不到时报不存在。
+async fn validate_${rust.snake}_exists<C: ConnectionTrait>(
+    db: &C,
+#if ($rust.tenant)
+    tenant: &TenantCtx,
+#end
+    id: Option<i64>,
+) -> Result<i64> {
+    let Some(id) = id else {
+        return Err(Error::service(${rust.errorConst}));
+    };
+    if repo::select_by_id(db#if ($rust.tenant), tenant#end, id).await?.is_none() {
+        return Err(Error::service(${rust.errorConst}));
+    }
+    Ok(id)
+}
+#if ($rust.narrow)
+
+/// `TINYINT`、`SMALLINT` 列：超出 `i16` 的值按系统异常（Java 由数据库报越界）。
+fn narrow(value: i32) -> Result<i16> {
+    i16::try_from(value).map_err(|_| Error::internal(format!("数值 {value} 超出列的取值范围")))
+}
+#end

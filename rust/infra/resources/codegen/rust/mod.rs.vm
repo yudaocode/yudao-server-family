@@ -1,0 +1,20 @@
+//! ${rust.comment}管理：由代码生成器按表 `${rust.tableName}` 生成，对应 Java `${rust.name}Controller`、
+//! `${rust.name}ServiceImpl` 与 `${rust.name}Mapper`，不含导出 Excel 与导入接口。
+//!
+//! 接入 `rust/${rust.module}`：
+//!
+//! 1. `src/lib.rs` 声明 `mod ${rust.business};`，管理端路由合并 `${rust.business}::admin_router()`，
+//!    `required_tables()` 加入 `TableColumns::of(entity::${rust.business}::Entity)#if ($rust.softDelete).with_soft_delete()#end`；
+//! 2. `src/entity/mod.rs` 声明 `pub(crate) mod ${rust.business};`；
+//! 3. 把 `src/error_code_手动操作.rs` 的错误码移入 `src/error_code.rs` 并补上编号；
+//! 4. 执行 `sql/sql.sql` 创建菜单与按钮权限；
+//! 5. 在 `rust/` 执行 `cargo fmt`（生成的代码未按 rustfmt 的行宽换行）。
+//!
+//! 路由的状态类型要能经 `FromRef` 取出 `DatabaseConnection`（infra 的 `InfraCtx`、system 的 `Ctx` 已实现）。
+
+mod dto;
+mod handler;
+mod repo;
+mod service;
+
+pub(crate) use handler::admin_router;

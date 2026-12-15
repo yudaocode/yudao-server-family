@@ -14,6 +14,7 @@
 
 use std::borrow::Cow;
 
+use chrono::NaiveDate;
 use serde::Deserialize;
 use serde::de::{Deserializer, Error};
 use serde_json::value::RawValue;
@@ -22,6 +23,7 @@ const INVALID_FORMAT: &str = "\u{0}jackson:invalid-format:";
 const MISMATCHED_INPUT: &str = "\u{0}jackson:mismatched-input:";
 const INPUT_COERCION: &str = "\u{0}jackson:input-coercion";
 const NUMBER_LENGTH: &str = "\u{0}jackson:number-length";
+const MAPPING: &str = "\u{0}jackson:mapping:";
 
 /// Jackson `StreamReadConstraints` 默认的数字长度上限（字符数）。
 pub(super) const MAX_NUMBER_LENGTH: usize = 1000;
@@ -43,6 +45,8 @@ pub(super) enum Failure<'a> {
     MismatchedInput(&'a str),
     InputCoercion,
     NumberLength,
+    /// 其它 `JsonMappingException`（如 `LocalDate.of` 的 `DateTimeException`）：系统异常，带说明。
+    Mapping(&'a str),
 }
 
 pub(super) fn classify(message: &str) -> Option<Failure<'_>> {
@@ -50,6 +54,8 @@ pub(super) fn classify(message: &str) -> Option<Failure<'_>> {
         Some(Failure::InvalidFormat(value))
     } else if let Some(suffix) = message.strip_prefix(MISMATCHED_INPUT) {
         Some(Failure::MismatchedInput(suffix))
+    } else if let Some(detail) = message.strip_prefix(MAPPING) {
+        Some(Failure::Mapping(detail))
     } else if message.starts_with(INPUT_COERCION) {
         Some(Failure::InputCoercion)
     } else if message.starts_with(NUMBER_LENGTH) {
@@ -243,6 +249,336 @@ pub fn string_list<'de, D: Deserializer<'de>>(
             .map(Some),
         Token::String(text) if java_trim(&text).is_empty() => Err(invalid_format("")),
         _ => Err(mismatched_input("")),
+    }
+}
+
+fn mapping<E: Error>(detail: impl std::fmt::Display) -> E {
+    E::custom(format_args!("{MAPPING}{detail}"))
+}
+
+/// `LocalDate.ofEpochDay` 接受的纪元日范围（`EPOCH_DAY` 的 `ValueRange`）。
+const EPOCH_DAY_RANGE: std::ops::RangeInclusive<i64> = -365_243_219_162..=365_241_780_471;
+/// `LocalDate` 的年份范围（`Year.MIN_VALUE`..`Year.MAX_VALUE`）。
+const JAVA_YEAR_RANGE: std::ops::RangeInclusive<i64> = -999_999_999..=999_999_999;
+
+/// 公历日期（Java 年份范围内）；chrono 放不下的（年份超过 ±262143）返回 `Err(())`。
+fn naive_date(year: i64, month: u32, day: u32) -> Result<Option<NaiveDate>, ()> {
+    if !JAVA_YEAR_RANGE.contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Ok(None);
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if day > days {
+        return Ok(None);
+    }
+    let year = i32::try_from(year).map_err(|_| ())?;
+    NaiveDate::from_ymd_opt(year, month, day)
+        .map(Some)
+        .ok_or(())
+}
+
+/// 固定位数的 ASCII 数字（`DateTimeFormatter` 的 `DecimalStyle.STANDARD` 只认 `0`～`9`）。
+fn ascii_digits(text: &str, len: usize) -> Option<u32> {
+    (text.len() == len && text.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+/// Java `DateTimeFormatter.ISO_LOCAL_DATE`（`ResolverStyle.STRICT`）：年份 4 位，超过 4 位要带符号（`+12000`，
+/// 最多 10 位），负年份带 `-`；月、日各 2 位。返回 `Ok(None)` 表示解析失败，`Err(())` 表示合法但 chrono 放不下。
+pub(crate) fn parse_iso_local_date(text: &str) -> Result<Option<NaiveDate>, ()> {
+    let (negative, body) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let signed = body.len() != text.len();
+    let Some(year_len) = body.find('-') else {
+        return Ok(None);
+    };
+    let year_text = &body[..year_len];
+    let year_ok = year_text.bytes().all(|b| b.is_ascii_digit())
+        && match (signed, negative) {
+            (false, _) => year_len == 4,
+            (true, true) => (4..=10).contains(&year_len),
+            (true, false) => (5..=10).contains(&year_len),
+        };
+    if !year_ok {
+        return Ok(None);
+    }
+    let rest = &body[year_len + 1..];
+    let (Some(month), Some(day)) = (
+        rest.get(..2).and_then(|m| ascii_digits(m, 2)),
+        rest.get(3..).and_then(|d| ascii_digits(d, 2)),
+    ) else {
+        return Ok(None);
+    };
+    if rest.as_bytes().get(2) != Some(&b'-') {
+        return Ok(None);
+    }
+    let year: i64 = year_text.parse().map_err(|_| ())?;
+    naive_date(if negative { -year } else { year }, month, day)
+}
+
+/// Java `DateTimeFormatter.ISO_LOCAL_TIME`：`HH:mm[:ss[.f]]`，小数 0～9 位（可以只有小数点）。
+fn iso_local_time_ok(text: &str) -> bool {
+    let field = |part: Option<&str>, max: u32| {
+        part.and_then(|p| ascii_digits(p, 2))
+            .is_some_and(|value| value <= max)
+    };
+    let mut parts = text.splitn(3, ':');
+    if !field(parts.next(), 23) || !field(parts.next(), 59) {
+        return false;
+    }
+    let Some(seconds) = parts.next() else {
+        return true;
+    };
+    let (whole, fraction) = match seconds.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (seconds, None),
+    };
+    field(Some(whole), 59)
+        && fraction.is_none_or(|f| f.len() <= 9 && f.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Jackson `LocalDateDeserializer` 的字符串分支（默认格式）：长于 10 且第 11 个字符为 `T` 时去掉结尾的一个 `Z`，
+/// 按 `ISO_LOCAL_DATE_TIME` 解析后取日期；否则按 `ISO_LOCAL_DATE`。
+fn parse_local_date_text(text: &str) -> Result<Option<NaiveDate>, ()> {
+    if text.len() > 10 && text.as_bytes()[10] == b'T' {
+        let text = text.strip_suffix('Z').unwrap_or(text);
+        let (date, time) = (&text[..10], &text[11..]);
+        if !iso_local_time_ok(time) {
+            return Ok(None);
+        }
+        return parse_iso_local_date(date);
+    }
+    parse_iso_local_date(text)
+}
+
+/// 数组里的一个记号（只区分 `LocalDateDeserializer` 用到的几类）。
+#[derive(Debug, PartialEq)]
+enum ArrayToken<'a> {
+    Int(&'a str),
+    EndArray,
+    Other(&'static str),
+}
+
+/// 逐个读出数组原文里的记号（原文是合法 JSON；读完后为外层的记号，不会是数组结尾）。
+struct ArrayTokens<'a> {
+    text: &'a str,
+    position: usize,
+}
+
+impl<'a> ArrayTokens<'a> {
+    fn next(&mut self) -> ArrayToken<'a> {
+        let bytes = self.text.as_bytes();
+        while let Some(&b) = bytes.get(self.position) {
+            if matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b',' | b':') {
+                self.position += 1;
+            } else {
+                break;
+            }
+        }
+        let Some(&b) = bytes.get(self.position) else {
+            return ArrayToken::Other("END_OBJECT");
+        };
+        let start = self.position;
+        self.position += 1;
+        match b {
+            b'[' => ArrayToken::Other("START_ARRAY"),
+            b']' => ArrayToken::EndArray,
+            b'{' => ArrayToken::Other("START_OBJECT"),
+            b'}' => ArrayToken::Other("END_OBJECT"),
+            b'"' => {
+                while let Some(&c) = bytes.get(self.position) {
+                    self.position += 1;
+                    match c {
+                        b'\\' => self.position += 1,
+                        b'"' => break,
+                        _ => {}
+                    }
+                }
+                ArrayToken::Other("VALUE_STRING")
+            }
+            b't' | b'f' | b'n' => {
+                while bytes
+                    .get(self.position)
+                    .is_some_and(u8::is_ascii_alphabetic)
+                {
+                    self.position += 1;
+                }
+                ArrayToken::Other(match b {
+                    b't' => "VALUE_TRUE",
+                    b'f' => "VALUE_FALSE",
+                    _ => "VALUE_NULL",
+                })
+            }
+            _ => {
+                while bytes
+                    .get(self.position)
+                    .is_some_and(|c| matches!(c, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'))
+                {
+                    self.position += 1;
+                }
+                let number = &self.text[start..self.position];
+                if number.contains(['.', 'e', 'E']) {
+                    ArrayToken::Other("VALUE_NUMBER_FLOAT")
+                } else {
+                    ArrayToken::Int(number)
+                }
+            }
+        }
+    }
+}
+
+/// `p.getIntValue()`：超出 `int` 为 `InputCoercionException`（系统异常）。
+fn int_value<E: Error>(text: &str) -> Result<i32, E> {
+    text.parse::<i64>()
+        .ok()
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or_else(input_coercion)
+}
+
+/// `LocalDate`（Jackson 2.21.4 `LocalDateDeserializer`，默认宽松）。规则与错误按 Java 探针（JDK 17.0.17，
+/// `nodejs/src/framework/web/testdata/local-date-java-probe.tsv` 的 DESER 行）：
+/// - null、去首尾空白（`String.trim`）后为空的字符串、空数组得 null；
+/// - 字符串见 [`parse_local_date_text`]，失败为 `InvalidFormatException`（值为去空白后的原文）；
+/// - 整数为纪元日（`LocalDate.ofEpochDay`），超出 `long` 或纪元日范围为系统异常；
+/// - 数组：首个记号要是整数（否则 `MismatchedInputException`），年取 `getIntValue`，月、日各取
+///   `nextIntValue(-1)`（不是整数时为 -1，记号照样读过），再要求数组结尾（否则 `MismatchedInputException`），
+///   最后 `LocalDate.of` 不合法为系统异常；超出 `int` 为系统异常；
+/// - 小数、布尔、对象为 `MismatchedInputException`（「Expected array or string」）。
+///
+/// Java 合法而 chrono 放不下的日期（年份超过 ±262143）按系统异常（数据库的 DATE 同样存不下）。
+pub fn local_date<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<crate::util::time::JsonDate>, D::Error> {
+    let raw = Box::<RawValue>::deserialize(deserializer)?;
+    let unrepresentable = || mapping::<D::Error>("日期超出可表示的范围");
+    let date = match token(&raw)? {
+        Token::Null => return Ok(None),
+        Token::String(text) => {
+            let text = java_trim(&text);
+            if text.is_empty() {
+                return Ok(None);
+            }
+            parse_local_date_text(text)
+                .map_err(|()| unrepresentable())?
+                .ok_or_else(|| invalid_format(text))?
+        }
+        Token::Integer(text) => {
+            let day = text.parse::<i64>().map_err(|_| input_coercion())?;
+            if !EPOCH_DAY_RANGE.contains(&day) {
+                return Err(mapping(format!("Invalid value for EpochDay: {day}")));
+            }
+            NaiveDate::from_ymd_opt(1970, 1, 1)
+                .zip(chrono::TimeDelta::try_days(day))
+                .and_then(|(epoch, delta)| epoch.checked_add_signed(delta))
+                .ok_or_else(unrepresentable)?
+        }
+        Token::Array => {
+            let mut tokens = ArrayTokens {
+                text: raw.get().trim_matches([' ', '\t', '\n', '\r']),
+                position: 1,
+            };
+            let year = match tokens.next() {
+                ArrayToken::EndArray => return Ok(None),
+                ArrayToken::Int(text) => int_value::<D::Error>(text)?,
+                ArrayToken::Other(_) => return Err(mismatched_input("")),
+            };
+            let mut next_int = || match tokens.next() {
+                ArrayToken::Int(text) => int_value::<D::Error>(text),
+                _ => Ok(-1),
+            };
+            let month = next_int()?;
+            let day = next_int()?;
+            if tokens.next() != ArrayToken::EndArray {
+                return Err(mismatched_input(""));
+            }
+            let (Ok(month), Ok(day)) = (u32::try_from(month), u32::try_from(day)) else {
+                return Err(mapping(format!("Invalid date: [{year},{month},{day}]")));
+            };
+            naive_date(i64::from(year), month, day)
+                .map_err(|()| unrepresentable())?
+                .ok_or_else(|| mapping(format!("Invalid date: [{year},{month},{day}]")))?
+        }
+        Token::Float(_) | Token::Bool | Token::Object => return Err(mismatched_input("")),
+    };
+    Ok(Some(crate::util::time::JsonDate(date)))
+}
+
+#[cfg(test)]
+mod local_date_tests {
+    use serde::Deserialize;
+
+    use crate::error::Error;
+    use crate::util::time::JsonDate;
+    use crate::web::parse_json_body;
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Form {
+        #[serde(default, deserialize_with = "super::local_date")]
+        birth_date: Option<JsonDate>,
+    }
+
+    /// Node.js 车道的 Java 探针（JDK 17.0.17、Jackson 2.21.4，`LocalDateProbe$SaveReqVO.birthDate`）逐行对照：
+    /// 成功行比较日期，`InvalidFormatException`、`MismatchedInputException` 为 400，`JsonMappingException`
+    /// 为系统异常。`+999999999-12-31` 等 chrono 放不下的日期 Java 接受、Rust 为系统异常（单列）。
+    #[test]
+    fn matches_java_probe() {
+        let probe = include_str!("fixtures/local-date-java-probe.tsv");
+        let mut checked = 0;
+        for line in probe.lines().filter(|line| line.starts_with("DESER\t")) {
+            let mut fields = line.splitn(4, '\t').skip(1);
+            let (input, outcome, detail) = (
+                fields.next().unwrap(),
+                fields.next().unwrap(),
+                fields.next().unwrap_or_default(),
+            );
+            let body = format!("{{\"birthDate\":{input}}}");
+            let result = parse_json_body::<Form>(body.as_bytes());
+            match (outcome, result) {
+                ("OK", Ok(form)) => {
+                    // chrono 与 Java 都给超过 4 位的年份加 `+`，这里统一去掉再比
+                    let got = form
+                        .birth_date
+                        .map(|date| date.0.to_string().trim_start_matches('+').to_owned());
+                    let want =
+                        (detail != "null").then(|| detail.trim_start_matches('+').to_owned());
+                    assert_ne!(detail, "+999999999-12-31", "{input} 应超出 chrono 范围");
+                    assert_eq!(got, want, "{input}");
+                }
+                ("OK", Err(Error::Internal(_))) if detail == "+999999999-12-31" => {}
+                ("ERR", Err(error)) => {
+                    let internal = detail.starts_with("JsonMappingException");
+                    match error {
+                        Error::Internal(_) => assert!(internal, "{input} 应为 400：{detail}"),
+                        Error::Service { code, ref msg, .. } => {
+                            assert!(!internal && code == 400, "{input}：{code} {msg}");
+                            if detail.starts_with("InvalidFormatException") {
+                                let value = detail
+                                    .split_once("from String \"")
+                                    .and_then(|(_, rest)| rest.split_once("\":"))
+                                    .map(|(value, _)| value)
+                                    .unwrap();
+                                assert_eq!(msg, &format!("请求参数类型错误:{value}"), "{input}");
+                            } else {
+                                assert_eq!(msg, "请求参数类型错误:birthDate", "{input}");
+                            }
+                        }
+                    }
+                }
+                (outcome, result) => panic!("{input}：期望 {outcome} {detail}，实际 {result:?}"),
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 81);
     }
 }
 

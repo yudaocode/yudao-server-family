@@ -1,0 +1,98 @@
+# 来源：nodejs/src/framework/web/testdata/local-date-java-probe.tsv（Node.js 车道用 JDK 17.0.17、Jackson 2.21.4、Spring MVC 实跑的 LocalDate 探针），原样复制，供 web::jackson::local_date 与 web::page 的日期查询对照。
+SER	2000-01-02	[2000,1,2]
+SER	1000-01-01	[1000,1,1]
+SER	9999-12-31	[9999,12,31]
+SER	1970-01-01	[1970,1,1]
+DESER	"2000-01-02"	OK	2000-01-02
+DESER	" 2000-01-02 "	OK	2000-01-02
+DESER	"2000-1-2"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-1-2": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-1-2' could not be parsed at index 5 
+DESER	"2000-01-02 00:00:00"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02 00:00:00": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02 00:00:00' could not be parsed, unparsed text found at index 10 
+DESER	"2000-01-02T00:00:00"	OK	2000-01-02
+DESER	"2000-01-02T10:20:30"	OK	2000-01-02
+DESER	"2000-01-02T10:20:30.123"	OK	2000-01-02
+DESER	"2000-01-02T23:00:00Z"	OK	2000-01-02
+DESER	"2000-01-02T16:00:00.000Z"	OK	2000-01-02
+DESER	"2000-01-02T00:00:00+08:00"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02T00:00:00+08:00": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02T00:00:00+08:00' could not be parsed, unparsed text found at index 19 
+DESER	""	OK	null
+DESER	"   "	OK	null
+DESER	null	OK	null
+DESER	946742400000	ERR	JsonMappingException: Invalid value for EpochDay (valid values -365243219162 - 365241780471): 946742400000 (through reference chain: LocalDateProbe$SaveReqVO["birthDate"])
+DESER	10958	OK	2000-01-02
+DESER	-1	OK	1969-12-31
+DESER	0	OK	1970-01-01
+DESER	10958.5	ERR	MismatchedInputException: Expected array or string 
+DESER	"10958"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "10958": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '10958' could not be parsed at index 0 
+DESER	[2000,1,2]	OK	2000-01-02
+DESER	[2000,1,2,3]	ERR	MismatchedInputException: Unexpected token (VALUE_NUMBER_INT), expected END_ARRAY: Expected array to end 
+DESER	[2000,1]	ERR	MismatchedInputException: Unexpected token (END_OBJECT), expected END_ARRAY: Expected array to end 
+DESER	[]	OK	null
+DESER	["2000","1","2"]	ERR	MismatchedInputException: Unexpected token (VALUE_STRING) within Array, expected VALUE_NUMBER_INT 
+DESER	"20000102"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "20000102": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '20000102' could not be parsed at index 0 
+DESER	true	ERR	MismatchedInputException: Expected array or string 
+DESER	{}	ERR	MismatchedInputException: Expected array or string 
+DESER	"+12000-01-02"	OK	+12000-01-02
+DESER	"0000-01-01"	OK	0000-01-01
+DESER	"-0001-01-01"	OK	-0001-01-01
+DESER	"2000-02-30"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-02-30": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-02-30' could not be parsed: Invalid date 'FEBRUARY 30' 
+DESER	"2000-02-29"	OK	2000-02-29
+DESER	"1900-02-29"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "1900-02-29": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '1900-02-29' could not be parsed: Invalid date 'February 29' as '1900' is not a leap year 
+DESER	"2000-13-01"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-13-01": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-13-01' could not be parsed: Invalid value for MonthOfYear (valid values 1 - 12): 13 
+DESER	"２０００-01-02"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "２０００-01-02": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '２０００-01-02' could not be parsed at index 0 
+DESER	"2000/01/02"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000/01/02": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000/01/02' could not be parsed at index 4 
+DESER	"2000-01-02T"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02T": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02T' could not be parsed at index 11 
+DESER	"2000-01-02t00:00:00"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02t00:00:00": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02t00:00:00' could not be parsed, unparsed text found at index 10 
+DESER	"2000-01-02Z"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02Z": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02Z' could not be parsed, unparsed text found at index 10 
+DESER	"2000-01-02T10:20Z"	OK	2000-01-02
+DESER	"2000-01-02T10:20:30.Z"	OK	2000-01-02
+DESER	"2000-01-02T10:20:30.123456789Z"	OK	2000-01-02
+DESER	"2000-01-02T10:20:30.1234567891Z"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02T10:20:30.1234567891Z": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02T10:20:30.1234567891' could not be parsed, unparsed text found at index 29 
+DESER	"2000-01-02T10:20"	OK	2000-01-02
+DESER	"2000-01-02T10:20:30."	OK	2000-01-02
+DESER	"2000-01-02T10:20:30.1234567891"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02T10:20:30.1234567891": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02T10:20:30.1234567891' could not be parsed, unparsed text found at index 29 
+DESER	"2000-01-02T24:00:00"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02T24:00:00": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02T24:00:00' could not be parsed: Invalid value for HourOfDay (valid values 0 - 23): 24 
+DESER	"2000-01-02T24:00:00Z"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02T24:00:00Z": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02T24:00:00' could not be parsed: Invalid value for HourOfDay (valid values 0 - 23): 24 
+DESER	"2000-01-02T23:59:60Z"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02T23:59:60Z": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02T23:59:60' could not be parsed: Invalid value for SecondOfMinute (valid values 0 - 59): 60 
+DESER	"2000-01-02T25:00:00Z"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02T25:00:00Z": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02T25:00:00' could not be parsed: Invalid value for HourOfDay (valid values 0 - 23): 25 
+DESER	"2000-02-30T00:00:00Z"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-02-30T00:00:00Z": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-02-30T00:00:00' could not be parsed: Invalid date 'FEBRUARY 30' 
+DESER	"2000-02-30T00:00:00"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-02-30T00:00:00": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-02-30T00:00:00' could not be parsed: Invalid date 'FEBRUARY 30' 
+DESER	"2000-01-02T00:00:00z"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02T00:00:00z": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02T00:00:00z' could not be parsed, unparsed text found at index 19 
+DESER	" 2000-01-02T00:00:00 "	OK	2000-01-02
+DESER	" 2000-1-2 "	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-1-2": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-1-2' could not be parsed at index 5 
+DESER	"　2000-01-02"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "　2000-01-02": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '　2000-01-02' could not be parsed at index 0 
+DESER	"　"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "　": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '　' could not be parsed at index 0 
+DESER	"\t2000-01-02\n"	OK	2000-01-02
+DESER	"2000-01-02T00:00:00+00:00Z"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02T00:00:00+00:00Z": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02T00:00:00+00:00' could not be parsed, unparsed text found at index 19 
+DESER	"2000-01-02TZ"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "2000-01-02TZ": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '2000-01-02T' could not be parsed at index 11 
+DESER	"+12000-01-02T00:00:00"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "+12000-01-02T00:00:00": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '+12000-01-02T00:00:00' could not be parsed, unparsed text found at index 12 
+DESER	1e4	ERR	MismatchedInputException: Expected array or string 
+DESER	-0	OK	1970-01-01
+DESER	99999999999999999999	ERR	JsonMappingException: Numeric value (99999999999999999999) out of range of long (-9223372036854775808 - 9223372036854775807) 
+DESER	2932896	OK	9999-12-31
+DESER	2932897	OK	+10000-01-01
+DESER	-354285	OK	1000-01-01
+DESER	-354286	OK	0999-12-31
+DESER	365241780471	OK	+999999999-12-31
+DESER	365241780472	ERR	JsonMappingException: Invalid value for EpochDay (valid values -365243219162 - 365241780471): 365241780472 (through reference chain: LocalDateProbe$SaveReqVO["birthDate"])
+DESER	[2000,13,1]	ERR	JsonMappingException: Invalid value for MonthOfYear (valid values 1 - 12): 13 (through reference chain: LocalDateProbe$SaveReqVO["birthDate"])
+DESER	[2000,2,30]	ERR	JsonMappingException: Invalid date 'FEBRUARY 30' (through reference chain: LocalDateProbe$SaveReqVO["birthDate"])
+DESER	["a"]	ERR	MismatchedInputException: Unexpected token (VALUE_STRING) within Array, expected VALUE_NUMBER_INT 
+DESER	[2000,1,2.5]	ERR	JsonMappingException: Invalid value for DayOfMonth (valid values 1 - 28/31): -1 (through reference chain: LocalDateProbe$SaveReqVO["birthDate"])
+DESER	[null,1,2]	ERR	MismatchedInputException: Unexpected token (VALUE_NULL) within Array, expected VALUE_NUMBER_INT 
+DESER	[2000,1,null]	ERR	JsonMappingException: Invalid value for DayOfMonth (valid values 1 - 28/31): -1 (through reference chain: LocalDateProbe$SaveReqVO["birthDate"])
+DESER	[[2000],1,2]	ERR	MismatchedInputException: Unexpected token (START_ARRAY) within Array, expected VALUE_NUMBER_INT 
+DESER	[99999999999,1,2]	ERR	JsonMappingException: Numeric value (99999999999) out of range of int (-2147483648 - 2147483647) 
+DESER	[2000,1,2,"x"]	ERR	MismatchedInputException: Unexpected token (VALUE_STRING), expected END_ARRAY: Expected array to end 
+DESER	"0999-12-31"	OK	0999-12-31
+DESER	"10000-01-01"	ERR	InvalidFormatException: Cannot deserialize value of type `java.time.LocalDate` from String "10000-01-01": Failed to deserialize java.time.LocalDate: (java.time.format.DateTimeParseException) Text '10000-01-01' could not be parsed at index 0 
+QUERY	birthDate&2000-01-02 00:00:00,2000-01-03 23:59:59	OK	[2000-01-02, 2000-01-03]
+QUERY	birthDate&2000-01-02 12:34:56	OK	[2000-01-02]
+QUERY	birthDate&2000-01-02	OK	[2000-01-02]
+QUERY	birthDate&2000-01-02T10:00:00	ERR	Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02T10:00:00]
+QUERY	birthDate&2000-01-02 10:00	ERR	Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01-02 10:00]
+QUERY	birthDate&2000-02-30 00:00:00	ERR	Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-02-30 00:00:00]
+QUERY	birthDate&bad	ERR	Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate[]' for property 'birthDate'; Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [bad]
+QUERY	birthDate&	OK	[]
+QUERY	birthDate[0]&2000-01-02 00:00:00&birthDate[1]&2000-01-03 23:59:59	OK	[2000-01-02, 2000-01-03]
+QUERY	birthDate[0]&2000-01-02&birthDate[1]&bad	ERR	Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate[1]'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDate] for value [bad]
+QUERY	birthDate[0]&2000-01-02 24:00:00	ERR	Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate[0]'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDate] for value [2000-01-02 24:00:00]
+QUERY	birthDate[0]&0000-01-01 00:00:00	OK	[0000-01-01]

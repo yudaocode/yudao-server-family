@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 
-use super::engine::{CodegenSettings, GenerateError, GenerateInput, execute};
+use super::engine::{CodegenBackend, CodegenSettings, GenerateError, GenerateInput, execute};
 use super::model::{ColumnData, TableData};
 
 #[derive(Deserialize)]
@@ -91,6 +91,8 @@ fn generated_code_matches_java() {
     let mut index = 0;
     for case in &fixtures.cases {
         let settings = CodegenSettings {
+            // 对照 Java 原版输出
+            backend: CodegenBackend::Java,
             vo_type: case.props.vo_type.unwrap_or(10),
             delete_batch_enable: case.props.delete_batch_enable.unwrap_or(true),
             unit_test_enable: case.props.unit_test_enable.unwrap_or(false),

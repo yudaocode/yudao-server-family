@@ -73,6 +73,7 @@ async fn run(deadline: &mut Option<Instant>) -> Result<(), Box<dyn std::error::E
         sse: config.sse,
         database_url: Some(config.database_url),
         encryptor_password: config.encryptor_password,
+        codegen_backend: config.codegen_backend,
     };
     let app = yudao_server::assemble(ctx, options);
     app.websocket.start(&config.sender_brokers).await?;

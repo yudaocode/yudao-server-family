@@ -1,0 +1,22 @@
+//! `${rust.tableName}`：${rust.comment}#if ($rust.tenant)，按租户隔离#end#if ($rust.softDelete)。`deleted` 不映射，读写经 `yudao_framework::db`#end。
+
+use sea_orm::entity::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+#[sea_orm(table_name = ${rust.tableLiteral})]
+pub struct Model {
+#foreach ($column in $rust.entityColumns)
+#if ($column.comment)
+    /// ${column.comment}
+#end
+#if ($column.attr)
+    ${column.attr}
+#end
+    pub ${column.field}: ${column.entityType},
+#end
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}

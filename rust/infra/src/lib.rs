@@ -43,7 +43,7 @@ use yudao_framework::redis::RedisConnection;
 use yudao_framework::sse::SseMessageSender;
 use yudao_framework::websocket::WebSocketMessageSender;
 
-pub use codegen::CodegenSettings;
+pub use codegen::{CodegenBackend, CodegenSettings};
 pub use job::scheduler::JobScheduler;
 pub use websocket::listeners as websocket_listeners;
 
@@ -60,6 +60,13 @@ pub struct InfraCtx {
     pub(crate) codegen: std::sync::Arc<CodegenSettings>,
     /// 字典来源（Excel 导出的字典列），由 server 经 [`InfraCtx::with_dicts`] 注入 system 的实现。
     pub(crate) dicts: Option<Dicts>,
+}
+
+/// 代码生成的 Rust 业务模块经 `State<DatabaseConnection>` 取连接，不依赖具体的模块状态类型。
+impl axum::extract::FromRef<InfraCtx> for DatabaseConnection {
+    fn from_ref(ctx: &InfraCtx) -> Self {
+        ctx.db.clone()
+    }
 }
 
 impl InfraCtx {

@@ -16,12 +16,15 @@
 --
 -- 账号与 schema：search_path 指向导入的业务 schema（脚本扫描 current_schema() 里的表），账号能读 system_tenant、两张
 -- 令牌表及全部带 tenant_id 的业务表，对两条序列有 SELECT 与 UPDATE 权限（服务运行用的最小权限账号只需 USAGE，
--- 不必用它执行本脚本）。读不到的表直接报错退出，不会跳过。
+-- 不必用它执行本脚本）。候选表从 pg_catalog 列出（对所有账号可见），不用 information_schema：后者只列出账号
+-- 有权限的表与列，没有 SELECT 的自定义业务表会从候选里消失、被静默跳过。读不到的表在取最大编号时报
+-- permission denied、脚本退出，不会跳过；末尾的核对按同一候选重扫，序列仍落后时报错。
 --
 -- 执行：psql -X -v ON_ERROR_STOP=1 -d <库名> -f rust/deploy/postgresql-after-import.sql
 -- （e2e/rust/run.sh 与 rust/server/tests/common 在导入后执行同一文件。）
 
--- 租户序列：推到 system_tenant 与当前 schema 普通表里整数 tenant_id 列已用的最大编号
+-- 租户序列：推到 system_tenant 与当前 schema 表里整数 tenant_id 列已用的最大编号。候选为普通表与分区表的父表
+-- （分区随父表一起读），列未删除、类型为 int8/int4/int2；pg_catalog 不按账号权限过滤。
 DO $$
 DECLARE
   t text;
@@ -30,10 +33,13 @@ DECLARE
   s record;
 BEGIN
   SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
-  FOR t IN SELECT DISTINCT CAST(c.table_name AS text) FROM information_schema.columns c
-           JOIN information_schema.tables tb ON tb.table_schema = c.table_schema AND tb.table_name = c.table_name
-           WHERE c.table_schema = current_schema() AND c.column_name = 'tenant_id' AND tb.table_type = 'BASE TABLE'
-             AND c.data_type IN ('bigint', 'integer', 'smallint') LOOP
+  FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
+           JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+             AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
+             AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
+           ORDER BY 1 LOOP
     EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
     used := GREATEST(used, m);
   END LOOP;
@@ -60,14 +66,41 @@ BEGIN
 END
 $$;
 
--- 核对：两行的 next 都应大于 used。原样导入后执行前租户一行为 167|172，执行后为 173|172。
-SELECT 'system_tenant_seq' AS sequence,
-       CASE WHEN s.is_called THEN s.last_value + 1 ELSE s.last_value END AS next,
-       GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_tenant), (SELECT COALESCE(MAX(tenant_id), 0) FROM system_role)) AS used
-FROM system_tenant_seq s
-UNION ALL
-SELECT 'system_oauth2_access_token_seq',
-       CASE WHEN s.is_called THEN s.last_value + 1 ELSE s.last_value END,
-       GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token),
-                (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token))
-FROM system_oauth2_access_token_seq s;
+-- 核对：按与上面相同的候选重扫，两条序列的下一个值都应大于已用编号，否则报错退出（ON_ERROR_STOP）。
+-- 结果以 NOTICE 输出：原样导入执行后租户一行为 next=173 used=172。
+DO $$
+DECLARE
+  t text;
+  m bigint;
+  used bigint;
+  next_value bigint;
+  s record;
+BEGIN
+  SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
+  FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
+           JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+             AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
+             AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
+           ORDER BY 1 LOOP
+    EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
+    used := GREATEST(used, m);
+  END LOOP;
+  SELECT last_value, is_called INTO s FROM system_tenant_seq;
+  next_value := CASE WHEN s.is_called THEN s.last_value + 1 ELSE s.last_value END;
+  RAISE NOTICE 'system_tenant_seq next=% used=%', next_value, used;
+  IF next_value <= used THEN
+    RAISE EXCEPTION 'system_tenant_seq 的下一个值 % 不大于已用的租户编号 %', next_value, used;
+  END IF;
+
+  used := GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token),
+                   (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token));
+  SELECT last_value, is_called INTO s FROM system_oauth2_access_token_seq;
+  next_value := CASE WHEN s.is_called THEN s.last_value + 1 ELSE s.last_value END;
+  RAISE NOTICE 'system_oauth2_access_token_seq next=% used=%', next_value, used;
+  IF next_value <= used THEN
+    RAISE EXCEPTION 'system_oauth2_access_token_seq 的下一个值 % 不大于已用的令牌编号 %', next_value, used;
+  END IF;
+END
+$$;

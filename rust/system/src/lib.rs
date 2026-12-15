@@ -146,6 +146,13 @@ pub struct Ctx {
     pub(crate) social_http: social::SocialHttp,
 }
 
+/// 代码生成的 Rust 业务模块经 `State<DatabaseConnection>` 取连接，不依赖具体的模块状态类型。
+impl axum::extract::FromRef<Ctx> for DatabaseConnection {
+    fn from_ref(ctx: &Ctx) -> Self {
+        ctx.db.clone()
+    }
+}
+
 impl Ctx {
     /// 数据库连接，供 server 组装其它模块共用。
     pub fn db(&self) -> &DatabaseConnection {

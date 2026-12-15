@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use yudao_framework::sse::SseConfig;
 use yudao_framework::websocket::{SenderBrokers, SenderNames, SenderType, WebSocketConfig};
+use yudao_module_infra::CodegenBackend;
 use yudao_module_system::{CaptchaConfig, CaptchaMode, SmsCodeConfig, SystemConfig};
 
 /// 数据库连接串，必填，例如 `mysql://root:123456@127.0.0.1:3306/ruoyi-vue-pro`。
@@ -40,6 +41,9 @@ pub const WEBSOCKET_ENABLE_ENV: &str = "YUDAO_WEBSOCKET_ENABLE";
 pub const SSE_ENABLE_ENV: &str = "YUDAO_SSE_ENABLE";
 /// 字段加密（数据源密码等）的 AES 密钥，16 字节，默认与 Java `mybatis-plus.encryptor.password` 相同。
 pub const ENCRYPTOR_PASSWORD_ENV: &str = "YUDAO_ENCRYPTOR_PASSWORD";
+/// 代码生成的后端语言 `rust`（默认，Rust 原生代码，不在范围内的表照旧输出 Java）或 `java`（Java 原版文件），
+/// 大小写不敏感，见 `yudao_module_infra::CodegenBackend`。
+pub const CODEGEN_BACKEND_ENV: &str = "YUDAO_CODEGEN_BACKEND";
 
 /// WebSocket、SSE 的发送器 `local`（默认）、`redis`、`kafka`、`rabbitmq`、`rocketmq`（大小写不敏感），
 /// 对应 Java `yudao.websocket.sender-type`、`yudao.sse.sender-type`。`redis` 复用 [`REDIS_URL_ENV`]；
@@ -72,6 +76,7 @@ pub struct Config {
     /// WebSocket、SSE 总线发送器的消息服务地址（Redis 取 [`REDIS_URL_ENV`]）。
     pub sender_brokers: SenderBrokers,
     pub encryptor_password: String,
+    pub codegen_backend: CodegenBackend,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -206,6 +211,13 @@ impl Config {
             sender_brokers,
             encryptor_password: optional(ENCRYPTOR_PASSWORD_ENV)
                 .unwrap_or_else(|| yudao_framework::crypto::DEFAULT_ENCRYPTOR_PASSWORD.to_owned()),
+            codegen_backend: match optional(CODEGEN_BACKEND_ENV) {
+                None => CodegenBackend::default(),
+                Some(value) => CodegenBackend::parse(&value).ok_or(ConfigError::Invalid {
+                    name: CODEGEN_BACKEND_ENV,
+                    value,
+                })?,
+            },
         })
     }
 }

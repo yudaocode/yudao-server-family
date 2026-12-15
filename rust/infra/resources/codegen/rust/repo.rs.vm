@@ -1,0 +1,133 @@
+//! ${rust.comment}的 SeaORM 查询，对应 Java `${rust.name}Mapper`#if ($rust.tenant)，按租户过滤#end#if ($rust.softDelete)，逻辑删除#else，物理删除#end。
+
+use sea_orm::sea_query::Expr;
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Select};
+use yudao_framework::Result;
+#if ($rust.softDelete)
+use yudao_framework::db::{mark_deleted, not_deleted};
+#end
+#if ($rust.tenant)
+use yudao_framework::tenant::TenantCtx;
+#end
+use yudao_framework::web::{PageResult, paginate};
+
+use super::dto::${rust.name}PageReqVo;
+use crate::entity::${rust.business}::{ActiveModel, Column, Entity, Model};
+
+fn scoped(#if ($rust.tenant)tenant: &TenantCtx#end) -> Select<Entity> {
+    Entity::find()
+#if ($rust.tenant)
+        .filter(tenant.condition(Column::TenantId))
+#end
+#if ($rust.softDelete)
+        .filter(not_deleted(Entity))
+#end
+}
+
+pub(super) async fn select_by_id<C: ConnectionTrait>(
+    db: &C,
+#if ($rust.tenant)
+    tenant: &TenantCtx,
+#end
+    id: i64,
+) -> Result<Option<Model>> {
+    Ok(scoped(#if ($rust.tenant)tenant#end)
+        .filter(Column::${rust.pk.variant}.eq(id))
+        .one(db)
+        .await?)
+}
+
+/// 插入一行（PostgreSQL 下先从 `${rust.tableName}_seq` 取主键），返回主键。
+pub(super) async fn insert<C: ConnectionTrait>(db: &C, model: ActiveModel) -> Result<i64> {
+    Ok(yudao_framework::db::insert(db, model)
+        .await?
+        .exec_with_returning(db)
+        .await?
+        .${rust.pk.field})
+}
+
+/// `updateById`：只写给出的列#if ($rust.audited)，并填写审计字段#end。
+pub(super) async fn update_by_id<C: ConnectionTrait>(
+    db: &C,
+#if ($rust.tenant)
+    tenant: &TenantCtx,
+#end
+    id: i64,
+    columns: Vec<(Column, sea_orm::Value)>,
+#if ($rust.updater)
+    operator: Option<String>,
+#end
+) -> Result<()> {
+#if (!$rust.audited)
+    if columns.is_empty() {
+        return Ok(());
+    }
+#end
+    let mut update = Entity::update_many();
+#if ($rust.updater)
+    update = update.col_expr(Column::Updater, Expr::value(${rust.updater}));
+#end
+#if ($rust.updateTime)
+    update = update.col_expr(
+        Column::UpdateTime,
+        Expr::value(yudao_framework::util::time::now()),
+    );
+#end
+    for (column, value) in columns {
+        update = update.col_expr(column, Expr::value(value));
+    }
+    update
+        .filter(Column::${rust.pk.variant}.eq(id))
+#if ($rust.tenant)
+        .filter(tenant.condition(Column::TenantId))
+#end
+#if ($rust.softDelete)
+        .filter(not_deleted(Entity))
+#end
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn delete_by_ids<C: ConnectionTrait>(
+    db: &C,
+#if ($rust.tenant)
+    tenant: &TenantCtx,
+#end
+    ids: &[i64],
+) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+#if ($rust.softDelete)
+    mark_deleted(Entity::update_many())
+#else
+    Entity::delete_many()
+#end
+        .filter(Column::${rust.pk.variant}.is_in(ids.iter().copied()))
+#if ($rust.tenant)
+        .filter(tenant.condition(Column::TenantId))
+#end
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// `selectPage`：条件为空时跳过，按主键倒序。
+pub(super) async fn select_page<C: ConnectionTrait>(
+    db: &C,
+#if ($rust.tenant)
+    tenant: &TenantCtx,
+#end
+    query: ${rust.name}PageReqVo,
+) -> Result<PageResult<Model>> {
+#if ($rust.queryColumns)
+    let mut select = scoped(#if ($rust.tenant)tenant#end);
+#foreach ($column in $rust.queryColumns)
+    ${column.condition}
+#end
+#else
+    let select = scoped(#if ($rust.tenant)tenant#end);
+#end
+    paginate(select.order_by_desc(Column::${rust.pk.variant}), db, query.page).await
+}

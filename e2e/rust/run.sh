@@ -33,6 +33,10 @@ usage() {
   --instances N           服务实例数，1（默认）或 2
   --rust-log FILTER       服务的日志级别，默认 info（不继承调用方的 RUST_LOG）
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
+  --pattern GLOB          用例文件名模式，默认 test_*.py（代码生成原生后端验收用 codegen_native_*.py，见
+                          e2e/rust/codegen_native.sh）
+  --init-sql-dir DIR      导入根 SQL 后、启动服务前在本轮库执行 DIR/<mysql|postgresql>.sql（如探测表）
+  --output-dir DIR        用例产出的目录（已存在），以 E2E_OUTPUT_DIR 传给用例进程
   -h, --help              显示本说明
 
 外置文件存储（可选）：调用方环境里的 E2E_FTP_URL、E2E_SFTP_URL、E2E_S3_URL 原样传给用例进程（不传给服务），
@@ -60,6 +64,9 @@ KEEP_LOGS=0
 DB_TIMEOUT_SECONDS=180
 INSTANCES=1
 SERVER_TIMEOUT_SECONDS=30
+TEST_PATTERN="test_*.py"
+INIT_SQL_DIR=""
+OUTPUT_DIR=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -86,6 +93,9 @@ while [[ $# -gt 0 ]]; do
       [[ "$INSTANCES" == 1 || "$INSTANCES" == 2 ]] || { echo "--instances 只能是 1 或 2" >&2; exit 2; }
       shift 2 ;;
     --keep-logs) KEEP_LOGS=1; shift ;;
+    --pattern) TEST_PATTERN="${2:?--pattern 需要参数}"; shift 2 ;;
+    --init-sql-dir) INIT_SQL_DIR="${2:?--init-sql-dir 需要参数}"; shift 2 ;;
+    --output-dir) OUTPUT_DIR="${2:?--output-dir 需要参数}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
   esac
@@ -133,6 +143,14 @@ fi
 
 [[ -x "$SERVER_BIN" ]] || fail "找不到服务可执行文件 ${SERVER_BIN}，先执行 (cd rust && cargo build -p yudao-server)"
 [[ -f "$INIT_SQL" ]] || fail "找不到初始化脚本 $INIT_SQL"
+if [[ -n "$INIT_SQL_DIR" ]]; then
+  EXTRA_SQL="$(cd -- "$INIT_SQL_DIR" && pwd)/$DB_KIND.sql"
+  [[ -f "$EXTRA_SQL" ]] || fail "找不到 $EXTRA_SQL"
+fi
+if [[ -n "$OUTPUT_DIR" ]]; then
+  [[ -d "$OUTPUT_DIR" ]] || fail "--output-dir 不存在：$OUTPUT_DIR"
+  OUTPUT_DIR="$(cd -- "$OUTPUT_DIR" && pwd)"
+fi
 command -v docker >/dev/null || fail "找不到 docker"
 command -v python3 >/dev/null || fail "找不到 python3"
 docker_cmd version --format '{{.Server.Version}}' >/dev/null 2>&1 \
@@ -298,6 +316,18 @@ if [[ "$DB_KIND" == postgresql ]]; then
     < "$REPO_ROOT/rust/deploy/postgresql-after-import.sql") >/dev/null || fail "执行 postgresql-after-import.sql 失败"
   log "已执行 postgresql-after-import.sql，system_tenant_seq 为 $(db_query 'SELECT last_value FROM system_tenant_seq')，新建租户不落在种子记录的租户编号上"
 fi
+if [[ -n "$INIT_SQL_DIR" ]]; then
+  if [[ "$DB_KIND" == postgresql ]]; then
+    (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -i -e PGPASSWORD "$CONTAINER_ID" \
+      psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -q -v ON_ERROR_STOP=1 -f - \
+      < "$EXTRA_SQL") >/dev/null || fail "执行 $EXTRA_SQL 失败"
+  else
+    (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -i -e MYSQL_PWD "$CONTAINER_ID" \
+      mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" --default-character-set=utf8mb4 "$DB_NAME" \
+      < "$EXTRA_SQL") >/dev/null || fail "执行 $EXTRA_SQL 失败"
+  fi
+  log "已执行 $EXTRA_SQL"
+fi
 if [[ "$DB_KIND" == postgresql ]]; then
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 else
@@ -389,7 +419,9 @@ log "服务已就绪，开始运行用例"
     E2E_SFTP_URL="${E2E_SFTP_URL:-}" \
     E2E_S3_URL="${E2E_S3_URL:-}" \
     E2E_MAILPIT_URL="${E2E_MAILPIT_URL:-}" \
-    python3 -I -B -m unittest discover -s "$E2E_DIR" -p 'test_*.py' -v
+    E2E_OUTPUT_DIR="$OUTPUT_DIR" \
+    E2E_SERVER_BIN="$SERVER_BIN" \
+    python3 -I -B -m unittest discover -s "$E2E_DIR" -p "$TEST_PATTERN" -v
 )
 SUCCEEDED=1
 log "全部用例通过（${DB_VERSION}，Redis ${REDIS_VERSION}）"

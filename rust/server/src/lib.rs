@@ -15,7 +15,7 @@ use yudao_framework::sse::{SseConfig, SseMessageSender};
 use yudao_framework::web::MAX_REQUEST_BODY_BYTES;
 use yudao_framework::websocket::{WebSocketConfig, WebSocketMessageSender};
 use yudao_module_infra::api::{DbApiLogWriter, SseSenderApi, WebSocketSenderApi};
-use yudao_module_infra::{InfraCtx, JobScheduler};
+use yudao_module_infra::{CodegenBackend, CodegenSettings, InfraCtx, JobScheduler};
 use yudao_module_system::Ctx;
 
 /// 管理端接口前缀，对应 Java `yudao.web.admin-api.prefix`。
@@ -39,6 +39,8 @@ pub struct AppOptions {
     pub database_url: Option<String>,
     /// 字段加密密钥，对应 Java `mybatis-plus.encryptor.password`。
     pub encryptor_password: String,
+    /// 代码生成的后端语言（默认 Rust 原生代码）。
+    pub codegen_backend: CodegenBackend,
 }
 
 impl Default for AppOptions {
@@ -49,6 +51,7 @@ impl Default for AppOptions {
             sse: SseConfig::default(),
             database_url: None,
             encryptor_password: yudao_framework::crypto::DEFAULT_ENCRYPTOR_PASSWORD.to_owned(),
+            codegen_backend: CodegenBackend::default(),
         }
     }
 }
@@ -90,7 +93,11 @@ pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
         options.database_url.clone(),
         options.encryptor_password.clone(),
     )
-    .with_dicts(yudao_module_system::dicts(&ctx));
+    .with_dicts(yudao_module_system::dicts(&ctx))
+    .with_codegen(CodegenSettings {
+        backend: options.codegen_backend,
+        ..CodegenSettings::default()
+    });
     let scheduler = infra.scheduler().clone();
     let security = yudao_module_system::security(ctx.clone());
     let router = Router::new()

@@ -1,0 +1,2 @@
+// 并入 `rust/${rust.module}/src/error_code.rs`，按模块的错误码段补上编号（TODO 补充编号）。
+pub(crate) const ${rust.errorConst}: ErrorCode = ErrorCode::new(1_000_000_000, ${rust.notExists});

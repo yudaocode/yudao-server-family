@@ -2,6 +2,10 @@
 //!
 //! 模板清单与输出路径、模板过滤规则、绑定变量、`prettyCode` 后处理逐项对应 Java；输出顺序同 Java 的
 //! `LinkedHashMap`：后端模板在前，前端模板在后，子表模板按子表顺序展开。
+//!
+//! 后端默认输出 Rust 原生代码（[`CodegenBackend::Rust`]，`codegen/rust/*.vm`，范围与模板数据见
+//! `codegen::rust`）：表在范围内时用 Rust 文件替换 Java 后端文件，菜单 SQL 与前端文件不变；不在范围内的表
+//! （树表、主子表、`BigDecimal` 等字段）照旧输出 Java 后端文件。[`CodegenBackend::Java`] 只输出 Java 后端。
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -14,6 +18,7 @@ use super::naming::{
     count, equals_ignore_case, lower_first, remove_line_contains, remove_prefix, to_symbol_case,
     to_underline_case, upper_first,
 };
+use super::rust::{self as rust_backend, Names};
 use super::velocity::{Engine, Object, Value};
 use crate::error_code::{
     CODEGEN_MASTER_TABLE_FIELD_DUPLICATE, CODEGEN_MASTER_TABLE_NAME_DUPLICATE,
@@ -32,9 +37,32 @@ fn velocity() -> &'static Engine {
     })
 }
 
+/// 后端代码的语言。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CodegenBackend {
+    /// Rust 原生代码（Axum + SeaORM），不在 Rust 生成范围的表照旧输出 Java 后端文件。
+    #[default]
+    Rust,
+    /// Java 原版后端文件（与 Java `CodegenEngine` 逐字节一致）。
+    Java,
+}
+
+impl CodegenBackend {
+    /// 配置值 `rust`、`java`（大小写不敏感）。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "rust" => Some(Self::Rust),
+            "java" => Some(Self::Java),
+            _ => None,
+        }
+    }
+}
+
 /// 代码生成配置，对应 Java `yudao.codegen.*`（`CodegenProperties`）。
 #[derive(Debug, Clone)]
 pub struct CodegenSettings {
+    /// 后端代码的语言，默认 Rust。
+    pub backend: CodegenBackend,
     /// 生成代码的基础包名，Java 默认取 `yudao.info.base-package`（`cn.iocoder.yudao`）。
     pub base_package: String,
     /// 新导入表的前端类型，默认 20（Vue3 Element Plus）。
@@ -52,6 +80,7 @@ pub struct CodegenSettings {
 impl Default for CodegenSettings {
     fn default() -> Self {
         Self {
+            backend: CodegenBackend::Rust,
             base_package: "cn.iocoder.yudao".into(),
             front_type: 20,
             vo_type: 10,
@@ -143,6 +172,39 @@ const SERVER_TEMPLATES: &[(&str, &str)] = &[
     ),
     ("codegen/sql/sql.vm", "sql/sql.sql"),
     ("codegen/sql/h2.vm", "sql/h2.sql"),
+];
+
+/// Rust 原生后端模板，路径按 rust/AGENTS.md 第 3 节的功能目录。菜单 SQL（`codegen/sql/sql.vm`）随后输出。
+const RUST_SERVER_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "codegen/rust/mod.rs.vm",
+        "rust/${table.moduleName}/src/${table.businessName}/mod.rs",
+    ),
+    (
+        "codegen/rust/handler.rs.vm",
+        "rust/${table.moduleName}/src/${table.businessName}/handler.rs",
+    ),
+    (
+        "codegen/rust/dto.rs.vm",
+        "rust/${table.moduleName}/src/${table.businessName}/dto.rs",
+    ),
+    (
+        "codegen/rust/service.rs.vm",
+        "rust/${table.moduleName}/src/${table.businessName}/service.rs",
+    ),
+    (
+        "codegen/rust/repo.rs.vm",
+        "rust/${table.moduleName}/src/${table.businessName}/repo.rs",
+    ),
+    (
+        "codegen/rust/entity.rs.vm",
+        "rust/${table.moduleName}/src/entity/${table.businessName}.rs",
+    ),
+    (
+        "codegen/rust/error_code.rs.vm",
+        "rust/${table.moduleName}/src/error_code_手动操作.rs",
+    ),
+    ("codegen/sql/sql.vm", "sql/sql.sql"),
 ];
 
 const VUE2: &str = "yudao-ui-${sceneEnum.basePackage}-vue2/src/";
@@ -353,9 +415,18 @@ fn front_templates(front_type: i32) -> Vec<(String, String)> {
     }
 }
 
-/// `getTemplates`：后端 + 前端，按配置去掉单测、VO 模板。
-fn templates(settings: &CodegenSettings, front_type: Option<i32>) -> Vec<(String, String)> {
-    let mut list: Vec<(String, String)> = SERVER_TEMPLATES
+/// `getTemplates`：后端 + 前端，按配置去掉单测、VO 模板。`rust` 为真时后端用 Rust 原生模板。
+fn templates(
+    settings: &CodegenSettings,
+    front_type: Option<i32>,
+    rust: bool,
+) -> Vec<(String, String)> {
+    let server = if rust {
+        RUST_SERVER_TEMPLATES
+    } else {
+        SERVER_TEMPLATES
+    };
+    let mut list: Vec<(String, String)> = server
         .iter()
         .filter(|(template, _)| {
             settings.unit_test_enable
@@ -835,8 +906,11 @@ static TRAILING_COMMA_INDENT_BRACE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(",\r?\n  }").expect("正则"));
 static BLANK_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?m)^[\t ]+$").expect("正则"));
 
-/// `prettyCode`：生成后的统一格式处理。
+/// `prettyCode`：生成后的统一格式处理（Rust 原生模板不处理）。
 fn pretty_code(content: String, template: &str) -> String {
+    if template.starts_with("codegen/rust/") {
+        return content;
+    }
     let mut content = content;
     if !template.contains("vben5") && !template.contains("vue3_admin_uniapp") {
         content = TRAILING_COMMA_BRACE
@@ -887,6 +961,8 @@ pub(crate) fn execute(
         .collect();
     let mut bindings = init_bindings(settings, input, &columns, &sub_tables, &sub_columns_list)?;
     let table = input.table;
+    let rust = settings.backend == CodegenBackend::Rust
+        && rust_table(&mut bindings, table, &columns, settings);
     let template_type = table.template_type;
     let engine = velocity();
     let mut result: Vec<(String, String)> = Vec::new();
@@ -918,7 +994,7 @@ pub(crate) fn execute(
         Ok(())
     };
 
-    for (template, path) in templates(settings, table.front_type) {
+    for (template, path) in templates(settings, table.front_type, rust) {
         if template.contains("codegen/vue3_admin_uniapp/")
             && !match_uniapp_template(template_type, &template)
         {
@@ -962,6 +1038,46 @@ pub(crate) fn execute(
     Ok(result)
 }
 
+/// 推导 Rust 原生后端的 `$rust`；不在范围内时记下原因、返回假（照旧输出 Java 后端文件）。
+fn rust_table(
+    bindings: &mut Bindings,
+    table: &TableData,
+    columns: &[Rc<ColumnData>],
+    settings: &CodegenSettings,
+) -> bool {
+    let text_of = |key: &str| {
+        bindings
+            .map
+            .get(key)
+            .map(Value::to_java_string)
+            .unwrap_or_default()
+    };
+    let permission_prefix = text_of("permissionPrefix");
+    let strike_case = text_of("simpleClassName_strikeCase");
+    let names = Names {
+        simple_class_name: &bindings.simple_class_name,
+        permission_prefix: &permission_prefix,
+        strike_case: &strike_case,
+        delete_batch: settings.delete_batch_enable,
+    };
+    match rust_backend::build(table, columns, bindings.scene.as_deref(), &names) {
+        Ok(rust) => {
+            bindings
+                .map
+                .insert("rust".into(), Value::Obj(Rc::new(rust)));
+            true
+        }
+        Err(reason) => {
+            tracing::info!(
+                table = table.table_name.as_deref().unwrap_or_default(),
+                reason,
+                "表不在 Rust 生成范围，后端输出 Java 文件"
+            );
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -969,7 +1085,7 @@ mod tests {
     #[test]
     fn all_templates_parse() {
         let engine = velocity();
-        assert_eq!(templates::TEMPLATES.len(), 106);
+        assert_eq!(templates::TEMPLATES.len(), 113);
         for (name, _) in templates::TEMPLATES {
             assert!(engine.contains(name), "{name}");
         }

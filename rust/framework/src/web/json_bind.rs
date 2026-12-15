@@ -305,6 +305,7 @@ impl<'a> Doc<'a> {
             Some(Failure::NumberLength) => {
                 Error::internal(format!("JSON 数字长度超过 {MAX_NUMBER_LENGTH}：{path}"))
             }
+            Some(Failure::Mapping(detail)) => Error::internal(format!("{detail}：{path}")),
             // 其它反序列化错误（必填字段缺失、Rust 类型更窄等）按字段路径报类型错误
             None => type_error(&path),
         }

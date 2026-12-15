@@ -1,0 +1,73 @@
+//! ${rust.comment}的请求与响应类型，对应 Java `${rust.name}SaveReqVO`、`${rust.name}PageReqVO`、`${rust.name}RespVO`。
+
+#foreach ($line in $rust.dtoImports)
+${line}
+#end
+
+use crate::entity::${rust.business}::Model;
+
+/// 新增、修改${rust.comment}的请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ${rust.name}SaveReqVo {
+#foreach ($column in $rust.saveColumns)
+#if ($column.comment)
+    /// ${column.comment}
+#end
+#if ($column.requestAttr)
+    ${column.requestAttr}
+#end
+#if ($column.rename)
+    #[serde(rename = ${column.rename})]
+#end
+    pub ${column.field}: ${column.requestType},
+#end
+}
+
+impl Validate for ${rust.name}SaveReqVo {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+#if ($rust.checks)
+        let mut v = Violations::new();
+#foreach ($check in $rust.checks)
+        ${check}
+#end
+        v.finish()
+#else
+        Ok(())
+#end
+    }
+}
+
+/// ${rust.comment}的分页查询条件。
+#[derive(Debug)]
+pub(super) struct ${rust.name}PageReqVo {
+    pub page: PageParam,
+#foreach ($column in $rust.queryColumns)
+    pub ${column.field}: ${column.queryType},
+#end
+}
+
+/// ${rust.comment}的响应。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ${rust.name}RespVo {
+#foreach ($column in $rust.responseColumns)
+#if ($column.comment)
+    /// ${column.comment}
+#end
+#if ($column.rename)
+    #[serde(rename = ${column.rename})]
+#end
+    pub ${column.field}: ${column.responseType},
+#end
+}
+
+impl From<Model> for ${rust.name}RespVo {
+    fn from(${rust.responseArg}: Model) -> Self {
+        Self {
+#foreach ($column in $rust.responseColumns)
+            ${column.field}: ${column.responseValue},
+#end
+        }
+    }
+}

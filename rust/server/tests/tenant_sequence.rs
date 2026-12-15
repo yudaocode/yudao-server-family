@@ -103,6 +103,111 @@ async fn run_script(db: &DatabaseConnection) {
         .expect("执行部署脚本失败");
 }
 
+/// 现场生成的占位口令（不是真实凭据），只用于本用例的临时账号。
+fn synthetic_password() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    format!("{nanos:032x}")
+}
+
+const DEPLOYER: &str = "rust_it_seq_deployer";
+const PROBE_TABLE: &str = "rust_it_tenant_probe";
+
+async fn drop_deployer(db: &DatabaseConnection) {
+    db.execute_unprepared(&format!(
+        "DROP TABLE IF EXISTS {PROBE_TABLE}; \
+         DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{DEPLOYER}') THEN \
+         EXECUTE 'DROP OWNED BY {DEPLOYER}'; EXECUTE 'DROP ROLE {DEPLOYER}'; END IF; END $$"
+    ))
+    .await
+    .expect("清理临时部署账号失败");
+}
+
+/// 部署账号能读全部业务表、对两条序列有 SELECT 与 UPDATE，唯独读不到一张自定义表（整表或 `tenant_id` 列）。
+/// `information_schema` 不列出这张表，旧脚本会静默跳过它、核对也通过；现版从 `pg_catalog` 取候选，取最大编号时
+/// 报 permission denied。授权后脚本把租户序列推到这张表的最大编号；序列被推回时末尾核对报错。
+async fn restricted_deployer(db: &DatabaseConnection, tenant: i64) {
+    drop_deployer(db).await;
+    let used = tenant + 1000;
+    let password = synthetic_password();
+    let schema: String = query(db, "SELECT CAST(current_schema() AS text) AS s", vec![]).await[0]
+        .try_get("", "s")
+        .unwrap();
+    db.execute_unprepared(&format!(
+        "CREATE TABLE {PROBE_TABLE} (id bigint PRIMARY KEY, tenant_id bigint NOT NULL); \
+         INSERT INTO {PROBE_TABLE} VALUES (1, {used}); \
+         CREATE ROLE {DEPLOYER} LOGIN PASSWORD '{password}'; \
+         GRANT USAGE ON SCHEMA \"{schema}\" TO {DEPLOYER}; \
+         GRANT SELECT ON ALL TABLES IN SCHEMA \"{schema}\" TO {DEPLOYER}; \
+         REVOKE SELECT ON {PROBE_TABLE} FROM {DEPLOYER}; \
+         GRANT SELECT, UPDATE ON SEQUENCE {TENANT_SEQUENCE}, {TOKEN_SEQUENCE} TO {DEPLOYER}"
+    ))
+    .await
+    .expect("建临时部署账号失败");
+    let url = std::env::var(common::DATABASE_URL_ENV).unwrap();
+    let (scheme, rest) = url.split_once("://").unwrap();
+    let (_, host) = rest.rsplit_once('@').unwrap();
+    let deployer =
+        yudao_framework::db::connect(&format!("{scheme}://{DEPLOYER}:{password}@{host}"))
+            .await
+            .expect("临时部署账号连接失败");
+    let before = sequence_state(db, TENANT_SEQUENCE).await;
+
+    let denied = deployer.execute_unprepared(AFTER_IMPORT_SQL).await;
+    let message = format!("{denied:?}");
+    assert!(
+        message.contains("permission denied") && message.contains(PROBE_TABLE),
+        "整表无 SELECT 应报错：{message}"
+    );
+    assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, before);
+
+    db.execute_unprepared(&format!("GRANT SELECT (id) ON {PROBE_TABLE} TO {DEPLOYER}"))
+        .await
+        .unwrap();
+    let denied = deployer.execute_unprepared(AFTER_IMPORT_SQL).await;
+    let message = format!("{denied:?}");
+    assert!(
+        message.contains("permission denied") && message.contains(PROBE_TABLE),
+        "只授非 tenant_id 列时应报错：{message}"
+    );
+    assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, before);
+
+    db.execute_unprepared(&format!("GRANT SELECT ON {PROBE_TABLE} TO {DEPLOYER}"))
+        .await
+        .unwrap();
+    deployer
+        .execute_unprepared(AFTER_IMPORT_SQL)
+        .await
+        .expect("授权后执行部署脚本失败");
+    assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, (used, true));
+
+    // 末尾核对单独执行：序列被推回到已用编号之下时报错
+    let check = &AFTER_IMPORT_SQL[AFTER_IMPORT_SQL
+        .find("-- 核对")
+        .expect("部署脚本应有核对段")..];
+    query(
+        db,
+        &format!("SELECT setval('{TENANT_SEQUENCE}', 10) AS n"),
+        vec![],
+    )
+    .await;
+    let behind = deployer.execute_unprepared(check).await;
+    let message = format!("{behind:?}");
+    assert!(
+        message.contains("system_tenant_seq 的下一个值 11 不大于已用的租户编号"),
+        "核对应报错：{message}"
+    );
+    deployer
+        .execute_unprepared(AFTER_IMPORT_SQL)
+        .await
+        .expect("重新执行部署脚本失败");
+    assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, (used, true));
+    deployer.close().await.unwrap();
+    drop_deployer(db).await;
+}
+
 #[tokio::test]
 #[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 或 PostgreSQL 与 Redis"]
 async fn tenant_sequence_after_import() {
@@ -217,6 +322,9 @@ async fn tenant_sequence_after_import() {
         let next = create_tenant(&app, &auth, "rust-it-tenant-seq-b", "rusttenantseqb").await;
         assert_eq!(next["code"], 0, "{next}");
         assert_eq!(next["data"].as_i64(), Some(ahead + 1), "{next}");
+
+        // 6. 受限的部署账号读不到某张带 tenant_id 的自定义表：报错退出，不静默跳过
+        restricted_deployer(db, ahead + 1).await;
     }
     assert_eq!(seeded_roles(db).await, roles_before, "种子角色应保持不变");
     fixture.cleanup(db).await;

@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 
-use chrono::{DateTime, LocalResult, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -76,11 +76,58 @@ impl utoipa::PartialSchema for JsonDateTime {
 
 impl utoipa::ToSchema for JsonDateTime {}
 
+/// Java `LocalDate` 的 JSON 表示：`[年,月,日]`（JavaTimeModule `LocalDateSerializer`，`WRITE_DATES_AS_TIMESTAMPS`
+/// 默认开启；取日期本身的年月日，不按时区换算）。请求里的 `LocalDate` 字段用 `web::jackson::local_date` 绑定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct JsonDate(pub NaiveDate);
+
+impl From<NaiveDate> for JsonDate {
+    fn from(value: NaiveDate) -> Self {
+        Self(value)
+    }
+}
+
+impl Serialize for JsonDate {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeTuple;
+        let mut tuple = serializer.serialize_tuple(3)?;
+        tuple.serialize_element(&self.0.year())?;
+        tuple.serialize_element(&self.0.month())?;
+        tuple.serialize_element(&self.0.day())?;
+        tuple.end()
+    }
+}
+
+/// OpenAPI 里按 `[年,月,日]` 三个整数的数组描述。
+impl utoipa::PartialSchema for JsonDate {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        <Vec<i32> as utoipa::PartialSchema>::schema()
+    }
+}
+
+impl utoipa::ToSchema for JsonDate {}
+
 #[cfg(test)]
 mod tests {
     use chrono::NaiveDate;
 
-    use super::{JsonDateTime, from_epoch_millis, to_epoch_millis};
+    use super::{JsonDate, JsonDateTime, from_epoch_millis, to_epoch_millis};
+
+    /// JavaTimeModule `LocalDateSerializer` 的实测输出（Node.js 车道的 Java 探针 SER 行）。
+    #[test]
+    fn local_date_as_array() {
+        for (date, json) in [
+            ((2000, 1, 2), "[2000,1,2]"),
+            ((1000, 1, 1), "[1000,1,1]"),
+            ((9999, 12, 31), "[9999,12,31]"),
+            ((1970, 1, 1), "[1970,1,1]"),
+            ((12000, 1, 2), "[12000,1,2]"),
+            ((-1, 1, 1), "[-1,1,1]"),
+        ] {
+            let value = JsonDate(NaiveDate::from_ymd_opt(date.0, date.1, date.2).unwrap());
+            assert_eq!(serde_json::to_string(&value).unwrap(), json);
+        }
+    }
 
     #[test]
     fn shanghai_round_trip() {
