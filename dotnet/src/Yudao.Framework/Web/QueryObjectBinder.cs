@@ -30,7 +30,7 @@ public sealed class FromQueryObjectAttribute : ModelBinderAttribute
 
 /// <summary>
 /// <see cref="FromQueryObjectAttribute"/> 的绑定器。支持的属性类型：string（多个值用 <c>,</c> 连接）、int?、long?、bool?、
-/// decimal?、double?、float?（BigDecimal、Double、Float）与它们的数组 <c>int?[]</c> 等（代码生成 BETWEEN 的 <c>@DateTimeFormat Integer[]</c> 等）、
+/// JavaBigDecimal?、double?、float?（BigDecimal、Double、Float）与它们的数组 <c>int?[]</c> 等（代码生成 BETWEEN 的 <c>@DateTimeFormat Integer[]</c> 等）、
 /// <c>DateTime?[]</c>、<c>DateOnly?[]</c>（<c>LocalDateTime[]</c>、<c>LocalDate[]</c> + <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c>），
 /// 不带注解的 <c>DateOnly?</c>、<c>DateTime?</c>（<c>LocalDate</c>、<c>LocalDateTime</c>，代码生成的非 BETWEEN 条件），以及带
 /// <see cref="DateTimeFormatAttribute"/> 的 <c>DateTime?</c>。
@@ -87,7 +87,15 @@ internal sealed class QueryObjectBinder : IModelBinder
         if (NumberKind.OfArray(type) is { } arrayKind)
         {
             var (plainValues, indexedValues) = await RangeParametersAsync(http, name).ConfigureAwait(false);
-            var range = BindNumberRange(name, plainValues, indexedValues, arrayKind);
+            var repeated = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+            foreach (var (key, _) in indexedValues)
+            {
+                if (await ServletParameters.GetAllAsync(http, key).ConfigureAwait(false) is { Count: > 1 } all)
+                {
+                    repeated[key] = all;
+                }
+            }
+            var range = BindNumberRange(name, plainValues, indexedValues, arrayKind, repeated);
             return range is null ? (false, null) : (true, arrayKind.MakeRange(range[0], range[1]));
         }
         var values = await ServletParameters.GetAllAsync(http, name).ConfigureAwait(false);
@@ -232,18 +240,18 @@ internal sealed class QueryObjectBinder : IModelBinder
 
         public static readonly NumberKind Int64 = new("java.lang.Long", false, ParseInt64, (a, b) => new long?[] { (long?)a, (long?)b });
 
-        public static readonly NumberKind BigDecimal = new("java.math.BigDecimal", true, ParseBigDecimal, (a, b) => new decimal?[] { (decimal?)a, (decimal?)b });
+        public static readonly NumberKind BigDecimal = new("java.math.BigDecimal", true, ParseBigDecimal, (a, b) => new JavaBigDecimal?[] { (JavaBigDecimal?)a, (JavaBigDecimal?)b });
 
         public static readonly NumberKind Double = new("java.lang.Double", true, ParseDouble, (a, b) => new double?[] { (double?)a, (double?)b });
 
         public static readonly NumberKind Float = new("java.lang.Float", true, ParseFloat, (a, b) => new float?[] { (float?)a, (float?)b });
 
         public static NumberKind? OfScalar(Type type) =>
-            type == typeof(int?) ? Int32 : type == typeof(long?) ? Int64 : type == typeof(decimal?) ? BigDecimal
+            type == typeof(int?) ? Int32 : type == typeof(long?) ? Int64 : type == typeof(JavaBigDecimal?) ? BigDecimal
             : type == typeof(double?) ? Double : type == typeof(float?) ? Float : null;
 
         public static NumberKind? OfArray(Type type) =>
-            type == typeof(int?[]) ? Int32 : type == typeof(long?[]) ? Int64 : type == typeof(decimal?[]) ? BigDecimal
+            type == typeof(int?[]) ? Int32 : type == typeof(long?[]) ? Int64 : type == typeof(JavaBigDecimal?[]) ? BigDecimal
             : type == typeof(double?[]) ? Double : type == typeof(float?[]) ? Float : null;
 
         private static bool ParseInteger(string trimmed, int bits, out object? value, out string error)
@@ -259,20 +267,12 @@ internal sealed class QueryObjectBinder : IModelBinder
 
         private static bool ParseInt64(string trimmed, out object? value, out string error) => ParseInteger(trimmed, 64, out value, out error);
 
+        // 同 Java 没有范围限制：超出 .NET decimal 的值照常绑定，比较时由 Db/BigDecimalConditions 按精确值交给数据库
         private static bool ParseBigDecimal(string trimmed, out object? value, out string error)
         {
-            if (SpringConversion.TryParseBigDecimal(trimmed, out var parsed, out error, out var outOfRange))
-            {
-                value = parsed;
-                return true;
-            }
-            value = null;
-            if (outOfRange)
-            {
-                // Java 的 BigDecimal 没有范围限制，照常绑定；.NET decimal 放不下时不舍入，按参数错误拒绝（dotnet/AGENTS.md 第 13 节）
-                error = "Value was either too large or too small for a Decimal.";
-            }
-            return false;
+            var ok = SpringConversion.TryParseBigDecimal(trimmed, out var parsed, out error);
+            value = ok ? parsed : null;
+            return ok;
         }
 
         private static bool ParseDouble(string trimmed, out object? value, out string error)
@@ -340,9 +340,13 @@ internal sealed class QueryObjectBinder : IModelBinder
     /// 数值 BETWEEN 数组（代码生成的 <c>@DateTimeFormat Integer[]</c> 等），绑定顺序与下标规则同时间范围（<see cref="BindRange{T}"/>）：
     /// 整体设置 <c>name</c> 时，一个值按 <see cref="NumberKind.SplitSingle"/> 拆开（逐项 String#trim），多个值逐项转换；空白项为 null；
     /// 任一项失败时回退为不拆开的逐项转换（单个 String 整体一项），报回退中第一个失败的值。<c>name[i]</c> 失败时报该下标的属性名与元素类型。
+    /// 同一个 <c>name[i]</c> 出现多次（<paramref name="repeated"/> 里的全部值）时 Spring 按 String[] 转换元素，规则同不带注解的标量
+    /// （<see cref="ConvertNumberScalar"/>：先转第一个，失败回退逗号连接的整串，来源类型 <c>java.lang.String[]</c>；e9d72ab 独立验收的
+    /// Double[]、Float[] 与 Java 实跑对照）；Long 的元素受 <c>@DateTimeFormat</c> 影响，没有对照，仍只取第一个值。
     /// 返回前两项（Mapper 的 betweenIfPresent），都没有出现时为 null。
     /// </summary>
-    internal static object?[]? BindNumberRange(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed, NumberKind kind)
+    internal static object?[]? BindNumberRange(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed, NumberKind kind,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? repeated = null)
     {
         var elements = new List<object?>();
         var present = false;
@@ -381,7 +385,11 @@ internal sealed class QueryObjectBinder : IModelBinder
         {
             var index = ParseIndex(key, prefix.Length);
             object? value = null;
-            if (text is not null && !TryConvertNumber(kind, text, out value, out var error))
+            if (kind != NumberKind.Int64 && repeated is not null && repeated.TryGetValue(key, out var all) && all.Count > 1)
+            {
+                value = ConvertNumberScalar(key, all, kind);
+            }
+            else if (text is not null && !TryConvertNumber(kind, text, out value, out var error))
             {
                 throw NumberMismatch("java.lang.String", kind.JavaType, key, error);
             }

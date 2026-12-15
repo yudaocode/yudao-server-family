@@ -462,6 +462,13 @@ internal sealed class CodegenCsColumn
             QueryRange = true;
             RangeVar = CodegenNaming.LowerFirst(Property);
             RangeElement = "";
+            if (NumberQueryType == "JavaBigDecimal?")
+            {
+                QueryRaw = true;
+                QueryWhere = $"\n                .WhereBigDecimal(db, {ColumnLiteral}, \">=\", {RangeVar}Begin, \"{param}_0\")"
+                    + $"\n                .WhereBigDecimal(db, {ColumnLiteral}, \"<=\", {RangeVar}End, \"{param}_1\")";
+                return;
+            }
             if (NumberQueryTyped)
             {
                 QueryWhere = $"\n                .WhereIF({RangeVar}Begin is not null, it => it.{Property} >= {RangeVar}Begin)"
@@ -519,13 +526,19 @@ internal sealed class CodegenCsColumn
             "!=" => "<>",
             _ => op,
         };
+        if (QueryType == "JavaBigDecimal?")
+        {
+            QueryWhere = $"\n                .WhereBigDecimal(db, {ColumnLiteral}, \"{sqlOp}\", {request}, \"{param}\")";
+            return;
+        }
         QueryWhere = $"\n                .WhereIF({presentCheck}, {RawSql($"{{c}} {sqlOp} @{param}")}, new {{ {param} = {request} }})";
     }
 
     /// <summary>
     /// 数值字段查询值的 C# 类型，照 Java pageReqVO.vm 的 javaType：Long 为 <c>long?</c>，Integer、Short、Byte 为 <c>int?</c>，BigDecimal 为
-    /// <c>decimal?</c>，Double 为 <c>double?</c>，Float 为 <c>float?</c>（绑定照 Spring 对各自类型的转换，参数类型同 MyBatis 的
-    /// setBigDecimal、setDouble、setFloat）；其它字段为 null。
+    /// <c>JavaBigDecimal?</c>（同 Java 不受 decimal 范围限制，比较由 <c>Db/BigDecimalConditions.WhereBigDecimal</c> 按精确值交给数据库），
+    /// Double 为 <c>double?</c>，Float 为 <c>float?</c>（绑定照 Spring 对各自类型的转换，参数类型同 MyBatis 的 setBigDecimal、setDouble、
+    /// setFloat）；其它字段为 null。
     /// </summary>
     private string? NumberQueryType => Kind switch
     {
@@ -535,13 +548,16 @@ internal sealed class CodegenCsColumn
         {
             "Double" => "double?",
             "Float" => "float?",
-            _ => "decimal?",
+            _ => "JavaBigDecimal?",
         },
         _ => null,
     };
 
-    /// <summary>数值查询值与 DO 属性的类型相同、可写成表达式（DO 的 Double、Float 也是 decimal?，所以它们写成带类型参数的原生 SQL）。</summary>
-    private bool NumberQueryTyped => NumberQueryType is "long?" or "int?" or "decimal?";
+    /// <summary>
+    /// 数值查询值与 DO 属性的类型相同、可写成表达式（DO 的 BigDecimal、Double、Float 都是 decimal?：Double、Float 写成带类型参数的原生 SQL，
+    /// BigDecimal 写成 WhereBigDecimal）。
+    /// </summary>
+    private bool NumberQueryTyped => NumberQueryType is "long?" or "int?";
 
     /// <summary>
     /// 原生 SQL 片段的 C# 表达式：<paramref name="template"/> 里的 <c>{c}</c> 换成运行时按库加引号的列名 <c>db.QuoteName("列名")</c>，

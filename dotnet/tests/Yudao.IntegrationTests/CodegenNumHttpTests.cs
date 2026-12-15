@@ -248,9 +248,25 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
             ("score=0.5", "[B,A]"), ("score=1", "[B]"), ("score=2", "[]"), ("score=abc", NumberMismatch("java.lang.Double", "score", "For input string: \"abc\"")),
             ("weight=0.1", "[A]"), ("weight=2.5", "[B]"), ("weight=0.2", "[]"),
             ("ratio=1", "[A]"), ("ratio=0.25", "[]"), ("ratio=3", "[B,A]"),
-            // float 列的 0.1 存成单精度近似值，与双精度参数 0.1 不相等（Java 的 setDouble 同样如此）
+            // float 列的 0.1 存成单精度近似值，与双精度参数 0.1 不相等（Java 的 setDouble 同样如此）。费率改成 Float 重新生成后（setFloat）
+            // MySQL 仍为空、PostgreSQL 命中 A，两库各自与 Java 相同（e9d72ab 独立验收，见 dotnet/AGENTS.md 第 13 节）
             ("rate=2.5", "[B]"), ("rate=0.1", "[]"),
             ("amount=12.5&level=1,1&score=0.5", "[A]"),
+            // 十六进制浮点照 Double#valueOf（e9d72ab 及之前 400）
+            ("score=0x1p-1", "[B,A]"), ("weight=0x1.4p1", "[B]"), ("ratio=0x1p1", "[A]"),
+            ("score=0x10", NumberMismatch("java.lang.Double", "score", "For input string: \"0x10\"")),
+            // 超出 .NET decimal 的 BigDecimal 照常查询、按精确值比较（e9d72ab 及之前 400）；期望取自 Java 9be291b8 同驱动两库实跑
+            ("amount=100000000000000000000000000000", "[]"), ("amount=0.0000000000000000000000000000001", "[]"),
+            ("price=1e400", "[B,A]"), ("price=12.50000000000000000000000000001", "[B,A]"),
+            ("cost=-1e400", "[]"), ("cost=1e-400", "[]"), ("cost=2.50000000000000000000000000001", "[B,A]"),
+            ("discount=12.50000000000000000000000000001,1e400", "[B]"), ("discount=1e100000", "[]"), ("discount[1]=1e-400", "[]"),
+            // 标度 100000：MySQL 照常比较；PostgreSQL 超过 numeric 的 16383 位小数，Java（二进制 numeric）与 .NET（文本 CAST）都是数据库错误
+            ("discount[0]=1e-100000", mysql ? "[B,A]" : "500 系统异常"),
+            // .NET 的上限：MySQL 不展开超过 100 万个字符的 toPlainString，PostgreSQL 超出 numeric 范围，都按系统异常（已记录的差异）
+            ("amount=1e1000000", "500 系统异常"),
+            // 非有限 Double：MySQL Connector/J 的 setDouble 拒绝（系统异常），PostgreSQL 照常比较、没有命中（e9d72ab 独立验收的 Java 实跑）
+            ("score=NaN", mysql ? "500 系统异常" : "[]"), ("score=Infinity", mysql ? "500 系统异常" : "[]"),
+            ("weight=-Infinity", mysql ? "500 系统异常" : "[]"), ("score=1e400", mysql ? "500 系统异常" : "[]"),
             // 非字符串字段的 LIKE（Java 编译缺陷，只断言 .NET 现状）
             ("stock=23", mysql ? "[A]" : "500 系统异常"), ("fee=99", mysql ? "[B]" : "500 系统异常"),
             ("birthday=01-02", mysql ? "[A]" : "500 系统异常"), ("visitTime=12%3A30", mysql ? "[B]" : "500 系统异常"),
@@ -265,11 +281,6 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
             {
                 failures.Add($"{query}: {got} ≠ {want}");
             }
-        }
-        // 只记录不断言：Java 能绑定的非有限值，两边的数据库行为都没有对照
-        foreach (var query in new[] { "score=NaN", "score=Infinity", "weight=-Infinity", "score=1e400" })
-        {
-            outcomes.Add($"{query} → {await OutcomeAsync(query)}（只记录）");
         }
         var kind = fixture.IsPostgres ? "postgresql" : "mysql";
         AdminSeed.Evidence($"codegen-num {kind}: ids A={first},B={second}; {checks.Length} 项检查，{failures.Count} 项不符");

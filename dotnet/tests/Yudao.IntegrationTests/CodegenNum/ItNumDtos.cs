@@ -100,19 +100,19 @@ public sealed class ItNumPageReqVO : PageParam
 
     /// <summary>金额</summary>
     [JsonPropertyName("amount")]
-    public decimal? Amount { get; set; }
+    public JavaBigDecimal? Amount { get; set; }
 
     /// <summary>价格</summary>
     [JsonPropertyName("price")]
-    public decimal? Price { get; set; }
+    public JavaBigDecimal? Price { get; set; }
 
     /// <summary>成本</summary>
     [JsonPropertyName("cost")]
-    public decimal? Cost { get; set; }
+    public JavaBigDecimal? Cost { get; set; }
 
     /// <summary>折扣</summary>
     [JsonPropertyName("discount")]
-    public decimal?[]? Discount { get; set; }
+    public JavaBigDecimal?[]? Discount { get; set; }
 
     /// <summary>费用</summary>
     [JsonPropertyName("fee")]

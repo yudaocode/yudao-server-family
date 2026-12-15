@@ -11,10 +11,11 @@ namespace Yudao.UnitTests.Web;
 /// 查询对象的数值字段逐条对照 Java 实跑：代码生成 pageReqVO.vm 的不带注解 Integer、Long、BigDecimal、Double、Float 标量，与 BETWEEN 的
 /// <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c> Integer[]、Long[]、BigDecimal[]、Double[]、Float[]，在 Java 基线 9be291b8 的
 /// Spring 6.2.19 MockMvc（WebConversionService 与 yudao GlobalExceptionHandler，探针 <c>dotnet/artifacts/r54/numeric-query-probe/NumericQueryProbe.java</c>，
-/// 不入库）上的结果 <c>testdata/numeric-query-java-probe.tsv</c>。数值按值比较（BigDecimal 的 <c>1E+2</c> 与 100 相同），数组只比较过滤用到的前两项。
+/// 不入库）上的结果 <c>testdata/numeric-query-java-probe.tsv</c>。BigDecimal 按 Java <c>toString</c> 逐字比较（无标度整数与标度都要相同，
+/// <c>1E+2</c> 与 100 不同），整数与浮点按值比较，数组只比较过滤用到的前两项。
 /// MockMvc 按 URI 解码、保留字面 <c>+</c>，这里先换成 <c>%2B</c> 再按查询串解码。布尔字段的行不在这里比较。
-/// 已记录的差异（dotnet/AGENTS.md 第 13 节「代码生成」）单独断言 .NET 的结果：十六进制浮点 Java 接受、.NET 报错；Long[] 收到符合日期格式的文本时
-/// Java 转成毫秒、.NET 按数字报错；超出 .NET decimal 的 BigDecimal Java 照常绑定、.NET 报参数错误。
+/// 十六进制浮点与超出 .NET decimal 的 BigDecimal 同 Java 照常转换（e9d72ab 之前 .NET 报参数错误）。已记录的差异（dotnet/AGENTS.md 第 13 节
+/// 「代码生成」）单独断言 .NET 的结果：Long[] 收到符合日期格式的文本时 Java 转成毫秒、.NET 按数字报错。
 /// </summary>
 public class QueryNumberProbeTests
 {
@@ -31,14 +32,6 @@ public class QueryNumberProbeTests
         ["weight"] = (QueryObjectBinder.NumberKind.Double, true),
         ["rate"] = (QueryObjectBinder.NumberKind.Float, true),
     };
-
-    private static readonly HashSet<string> HexFloat = ["score=0x1p3", "ratio=0x1p3", "score=0x1.8p1"];
-
-    private static readonly HashSet<string> DecimalOutOfRange =
-    [
-        "amount=1e400", "amount=1e-400", "amount=12345678901234567890123456789012.5", "amount=0.0000000000000000000000000000001",
-        "amount=99999999999999999999999999999", "amount=79228162514264337593543950336",
-    ];
 
     private const string SerialDate = "serial=2000-01-02%2000:00:00";
 
@@ -73,7 +66,7 @@ public class QueryNumberProbeTests
     private static string Canonical(object? value) => value switch
     {
         null => "null",
-        decimal number => number.ToString("G29", CultureInfo.InvariantCulture),
+        JavaBigDecimal number => number.ToString(),
         double number => number.ToString("R", CultureInfo.InvariantCulture),
         float number => number.ToString("R", CultureInfo.InvariantCulture),
         IFormattable number => number.ToString(null, CultureInfo.InvariantCulture),
@@ -87,12 +80,16 @@ public class QueryNumberProbeTests
         {
             return "null";
         }
-        object value = kind.JavaType switch
+        if (kind.JavaType == "java.math.BigDecimal")
         {
-            "java.lang.Integer" or "java.lang.Long" => long.Parse(text, CultureInfo.InvariantCulture),
-            "java.math.BigDecimal" => decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture),
-            "java.lang.Double" => double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture),
-            _ => float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture),
+            return text;
+        }
+        // 各分支先装箱：否则 switch 表达式的类型是 double，float 会被放宽
+        var value = kind.JavaType switch
+        {
+            "java.lang.Integer" or "java.lang.Long" => (object)long.Parse(text, CultureInfo.InvariantCulture),
+            "java.lang.Double" => (object)double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture),
+            _ => (object)float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture),
         };
         return Canonical(value);
     }
@@ -144,19 +141,7 @@ public class QueryNumberProbeTests
             var (kind, array) = Fields[name];
             var got = Got(row.Query, name, kind, array);
             string want;
-            if (HexFloat.Contains(row.Query))
-            {
-                Assert.Equal(0, row.Result.GetProperty("code").GetInt32());
-                want = $"ERR 请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type '{kind.JavaType}' for property '{name}'; "
-                    + $"For input string: \"{row.Query[(name.Length + 1)..]}\"";
-            }
-            else if (DecimalOutOfRange.Contains(row.Query))
-            {
-                Assert.Equal(0, row.Result.GetProperty("code").GetInt32());
-                want = "ERR 请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.math.BigDecimal' for property 'amount'; "
-                    + "Value was either too large or too small for a Decimal.";
-            }
-            else if (row.Query == SerialDate)
+            if (row.Query == SerialDate)
             {
                 Assert.Equal("[946742400000]", row.Result.GetProperty("data").GetProperty("serial").GetString());
                 want = "ERR 请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long[]' for property 'serial'; "
@@ -173,6 +158,37 @@ public class QueryNumberProbeTests
             }
         }
         Assert.Empty(failures);
-        Assert.True(compared >= 270, $"只逐条对照了 {compared} 行");
+        Assert.Equal(rows.Count - 1, compared);
+    }
+
+    /// <summary>
+    /// 同一个下标出现多次：Spring 把 String[] 转成元素类型，先转第一个，失败回退逗号连接的整串（来源类型 String[]）。期望取自 e9d72ab 独立验收的
+    /// Java 9be291b8 MVC 实跑（Double[] score、Float[] rate 的 BETWEEN，两库相同；e9d72ab 及之前 .NET 只转第一个，失败文案为 String 与第一个值）。
+    /// </summary>
+    [Theory]
+    [InlineData("score", "1.5,0.5", "OK 1.5,null")]
+    [InlineData("score", "0.5,bad", "OK 0.5,null")]
+    [InlineData("score", ",1.5", "OK null,null")]
+    [InlineData("score", "bad,0.5", "ERR 请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Double' for property 'score[0]'; For input string: \"bad,0.5\"")]
+    [InlineData("rate", "2.5,0.1", "OK 2.5,null")]
+    [InlineData("rate", "0.1,bad", "OK 0.1,null")]
+    [InlineData("rate", ",2.5", "OK null,null")]
+    [InlineData("rate", "bad,0.1", "ERR 请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang.Float' for property 'rate[0]'; For input string: \"bad,0.1\"")]
+    public void RepeatedIndexMatchesJava(string name, string values, string want)
+    {
+        var kind = name == "score" ? QueryObjectBinder.NumberKind.Double : QueryObjectBinder.NumberKind.Float;
+        var all = values.Split(',');
+        var key = name + "[0]";
+        string got;
+        try
+        {
+            var range = QueryObjectBinder.BindNumberRange(name, [], [new(key, all[0])], kind, new Dictionary<string, IReadOnlyList<string>> { [key] = all });
+            got = $"OK {Canonical(range![0])},{Canonical(range[1])}";
+        }
+        catch (ServiceException e)
+        {
+            got = "ERR " + e.Message;
+        }
+        Assert.Equal(want, got);
     }
 }
