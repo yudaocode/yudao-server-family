@@ -18,6 +18,9 @@ const REQUIRED = [
   'java-template.headers.json',
   'java-export.headers.json',
   'long-cases.json',
+  'inspect-login-log.json',
+  'java-login-log.headers.json',
+  'exceljs-login-log.headers.json',
 ];
 const missing = REQUIRED.filter((name) => !existsSync(outPath(name)));
 if (missing.length > 0) {
@@ -41,7 +44,7 @@ const EXPECTED_DIFF = {
 };
 
 const lines = ['# ExcelJS 4.4.0 与 Java 基线兼容性对照', ''];
-const result = { write: {}, headers: {}, samples: {}, read: {}, deptId: {} };
+const result = { write: {}, headers: {}, loginLog: {}, samples: {}, read: {}, deptId: {} };
 let failed = false;
 
 // ========== 写入：模板、导出、日期 ==========
@@ -89,6 +92,41 @@ for (const [kind, [actual, expected]] of Object.entries(headerChecks)) {
   failed ||= !ok;
   result.headers[kind] = { ok, actual };
   lines.push(`- ${kind} 响应头：${ok ? '同预期' : '**不同**'} ${JSON.stringify(actual)}`);
+}
+
+// ========== 登录日志导出（LoginLogController#exportLoginLog）：共享样例、本轮 Java、ExcelJS 三份逐格 ==========
+// 共享样例的 POI 逐格结果（login-log.cells.json）由同一份 inspect 得到：先确认本轮 inspect 共享样例与它相同，再比较本轮
+// Java 真实 ExcelUtils.write 与 ExcelJS 写出的同一行。只覆盖写出层；Node 没有接入 Excel，没有 HTTP 路由、权限与分页。
+{
+  lines.push('', '## 登录日志导出（写出层：七列、字典标签、文本长编号、日期单元格、下载头）', '');
+  const inspected = JSON.parse(read('inspect-login-log.json'));
+  const sharedCells = JSON.parse(readFileSync(`${process.env.EXCEL_SAMPLES}/login-log.cells.json`, 'utf8'))['login-log.xlsx'];
+  const sharedHeaders = JSON.parse(readFileSync(`${process.env.EXCEL_SAMPLES}/login-log.headers.json`, 'utf8'));
+  const checks = [
+    ['共享样例 inspect 与 login-log.cells.json', sharedCells, inspected['login-log.xlsx']],
+    ['本轮 Java 与共享样例', inspected['login-log.xlsx'], inspected['java-login-log.xlsx']],
+    ['ExcelJS 与共享样例', inspected['login-log.xlsx'], inspected['exceljs-login-log.xlsx']],
+    ['本轮 Java 下载头与 login-log.headers.json', sharedHeaders, JSON.parse(read('java-login-log.headers.json'))],
+    ['ExcelJS 候选下载头（excelDownloadHeaders）与 login-log.headers.json', sharedHeaders, JSON.parse(read('exceljs-login-log.headers.json'))],
+  ];
+  for (const [label, expected, actual] of checks) {
+    const out = [];
+    if (!expected || !actual) {
+      out.push('缺少结果');
+    } else {
+      walk('loginLog', expected, actual, out);
+    }
+    failed ||= out.length > 0;
+    result.loginLog[label] = out;
+    lines.push(`- ${label}：${out.length === 0 ? '相同' : `${out.length} 处差异`}`, ...out.slice(0, 40).map((d) => `  - ${d}`));
+  }
+  const sheet = inspected['exceljs-login-log.xlsx']?.sheets?.[0];
+  const [head, row] = sheet?.rows ?? [];
+  const brief = (c) => `${c.ref} ${c.type} ${JSON.stringify(c.value)}${c.date ? ` 日期格式 ${c.format}` : ''}`;
+  lines.push(
+    `- ExcelJS 工作表「${sheet?.name}」，表头：${head?.cells.map((c) => c.value).join('、')}；列宽 ${JSON.stringify(sheet?.columnWidths)}`,
+    `- ExcelJS 数据行：${row?.cells.map(brief).join('；')}`,
+  );
 }
 
 // ========== 读取：共享样例与自身回读 ==========

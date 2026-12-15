@@ -5,9 +5,9 @@
  * tinyInt1isBit=true、yearIsDateType=true）报告的一致，Java 类型按 Generator 的 TypeRegistry（DateType.TIME_PACK）换算；
  * 对照结果是 Java 读取同一批 MySQL 8.4 表的实测（e2e/nodejs/fixtures/codegen_mysql_meta.json，与 Go、Rust 共用）。
  *
- * PostgreSQL 主库（编号 0）经 pg_catalog 读取当前 schema（current_schema()）的普通表与分区表，JDBC 类型名与 pgjdbc 42.7.14
- * getColumns 报告的一致（照 Go internal/infra/codegen/meta.go 的 postgresJDBCType、postgresLength）。其它数据源仍只支持 MySQL
- * （nodejs/AGENTS.md 第 13 节）。
+ * PostgreSQL（编号 0 的主库，或 `jdbc:postgresql://` 的其它数据源）经 pg_catalog 读取当前 schema（current_schema()，外部数据源
+ * 由 currentSchema 决定）的普通表与分区表，JDBC 类型名与 pgjdbc 42.7.14 getColumns 报告的一致（照 Go
+ * internal/infra/codegen/meta.go 的 postgresJDBCType、postgresLength）。其它 JDBC 地址连不上（nodejs/AGENTS.md 第 13 节）。
  */
 import { isJavaWhitespace } from '../../framework/lang/java-string.js';
 import { underlineToCamel } from './naming.js';

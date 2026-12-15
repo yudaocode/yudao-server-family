@@ -67,9 +67,12 @@ function member(object: string, name: string): string {
   return IDENTIFIER.test(name) ? `${object}.${name}` : `${object}[${str(name)}]`;
 }
 
-/** SQL 里的列：别名加反引号（列名里的反引号写两次）。 */
+/**
+ * 生成物里引用列的表达式：运行时按连接的方言加引号（framework/db/dialect.ts 的 qualifiedColumn，MySQL 反引号、PostgreSQL
+ * 双引号），列名可以是保留字或带特殊字符。生成物里的 `manager` 是当前的 EntityManager。
+ */
 function sqlColumn(column: string): string {
-  return `t.\`${column.replaceAll('`', '``')}\``;
+  return `qualifiedColumn(manager, 't', ${str(column)})`;
 }
 
 /** 类型名：规范化类名去掉非标识符字符，首字符不是字母时加 X 前缀。 */
@@ -182,7 +185,7 @@ function respField(c: NodeColumn, primary: boolean): { type: string; value: stri
 /** 分页查询的参数绑定（QueryBinder）与条件（LambdaQueryWrapperX 的 xxxIfPresent）。 */
 function pageQuery(c: NodeColumn): { type: string; bind: string; condition: string } {
   const name = str(c.column.javaField);
-  const column = str(sqlColumn(c.column.columnName));
+  const column = sqlColumn(c.column.columnName);
   const field = member('req', c.column.javaField);
   const condition = c.column.listOperationCondition;
   if (condition === 'BETWEEN' && c.kind === 'time' && !c.collection) {
@@ -217,7 +220,9 @@ function pageQuery(c: NodeColumn): { type: string; bind: string; condition: stri
     const like = temporal === 'date' ? 'localDateLikeIfPresent' : temporal === 'dateTime' ? 'localDateTimeLikeIfPresent' : 'likeIfPresent';
     where = `${like}(query, ${column}, ${field});`;
   }
-  return { type: `${type} | null`, bind: `query.${method}(${name})`, condition: where };
+  // LocalDate、LocalDateTime 标量：Java 的类型错误文案带字段上的 @Schema（pageReqVO.vm 每个字段都有）
+  const annotated = method === 'localDate' || method === 'localDateTime' ? ', PAGE_REQ_VO_ANNOTATIONS' : '';
+  return { type: `${type} | null`, bind: `query.${method}(${name}${annotated})`, condition: where };
 }
 
 /** 包内各文件共用的名字。 */
@@ -317,7 +322,8 @@ ${n.model.map((c) => `  /** ${comment(c.column.columnComment)} */\n  ${key(c.col
   deleted: boolean;
 }
 
-const COLUMNS = [${columns.map((column) => str(`${sqlColumn(column)} AS \`${column.replaceAll('`', '``')}\``)).join(', ')}];
+/** 读出的列（投影时按方言加引号，读出的键为原列名）。 */
+const COLUMNS = [${columns.map((column) => str(column)).join(', ')}];
 
 function to${s}(row: Row, clock: ZoneClock): ${s} {
   return {
@@ -344,8 +350,8 @@ export class ${s}Repository {
 
   async selectById(manager: EntityManager, clock: ZoneClock, ts: TenantScope, id: bigint): Promise<${s} | null> {
     const rows = await this.select(manager, ts)
-      .select(COLUMNS)
-      .andWhere(${str(`${sqlColumn(n.pkColumn)} = :id`)}, { id: sqlValue(id) })
+      .select(selectColumnsAs(manager, 't', COLUMNS))
+      .andWhere(\`\${${sqlColumn(n.pkColumn)}} = :id\`, { id: sqlValue(id) })
       .limit(1)
       .getRawMany<Row>();
     const row = rows[0];
@@ -359,8 +365,8 @@ export class ${s}Repository {
         const query = this.select(manager, ts);
 ${conditions}        return query;
       },
-      COLUMNS,
-      [[${str(sqlColumn(n.pkColumn))}, 'DESC']],
+      selectColumnsAs(manager, 't', COLUMNS),
+      [[${sqlColumn(n.pkColumn)}, 'DESC']],
       req.page,
       (row) => to${s}(row, clock),
     );
@@ -372,7 +378,7 @@ ${conditions}        return query;
 
   updateById(manager: EntityManager, ts: TenantScope, id: bigint, values: Record<string, unknown>): Promise<number> {
     const query = applyTenant(notDeleted(manager.createQueryBuilder().update(${n.tableConst})), ts);
-    return executeUpdate(query.andWhere(${str(`\`${n.pkColumn.replaceAll('`', '``')}\` = :id`)}, { id: sqlValue(id) }), values);
+    return executeUpdate(query.andWhere(\`\${quoteIdentifier(manager, ${str(n.pkColumn)})} = :id\`, { id: sqlValue(id) }), values);
   }
 
   /** deleteById / deleteByIds：逻辑删除并填充审计列（audit 为 updateAudit 的结果）；空集合不执行。 */
@@ -381,7 +387,7 @@ ${conditions}        return query;
       return Promise.resolve(0);
     }
     const query = applyTenant(manager.createQueryBuilder().update(${n.tableConst}), ts);
-    return markDeleted(query.andWhere(${str(`\`${n.pkColumn.replaceAll('`', '``')}\` IN (:...ids)`)}, { ids: sqlValue(ids) }), audit);
+    return markDeleted(query.andWhere(\`\${quoteIdentifier(manager, ${str(n.pkColumn)})} IN (:...ids)\`, { ids: sqlValue(ids) }), audit);
   }
 }
 `;
@@ -410,6 +416,7 @@ ${conditions}        return query;
           'toStringOrNull',
         ],
       ],
+      [`${FRAMEWORK}/db/dialect.js`, ['qualifiedColumn', 'quoteIdentifier', 'selectColumnsAs']],
       [
         `${FRAMEWORK}/db/where.js`,
         [
@@ -632,6 +639,7 @@ ${binds}    };
       ['@nestjs/common', ['Controller', 'Inject']],
       [`${FRAMEWORK}/db/where.js`, ['type PageResult']],
       [`${FRAMEWORK}/web/request-body.js`, ['JsonBody']],
+      [`${FRAMEWORK}/web/request-params.js`, ['PAGE_REQ_VO_ANNOTATIONS']],
       [`${FRAMEWORK}/web/route.js`, ['AUTHENTICATED', 'requirePermission', 'Route']],
       [`${FRAMEWORK}/web/web-context.js`, ['Ctx', 'type WebContext']],
       [`${FRAMEWORK}/web/wire.js`, ['type CommonResult', 'success']],

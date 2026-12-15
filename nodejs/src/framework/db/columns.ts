@@ -207,17 +207,26 @@ export function sqlValue(value: unknown): unknown {
   return value;
 }
 
+/** {@link insertRow} 在发出 INSERT 之前确定的主键，null 为还不知道（MySQL 自增，或取序列值之前就出错）。 */
+export interface InsertKey {
+  id: bigint | null;
+}
+
 /**
  * 插入一行，列出要写的列，返回这一行实际的主键。table 只能是代码里的常量。
  *
  * - MySQL：主键是自增列；values 带 id 时照写（Java 自增主键非 null 时写入该列）并返回它，否则返回自增值；
  * - PostgreSQL：表没有默认值，照 Java 在 PostgreSQL 上的 `IdType.INPUT` + `@KeySequence`（MyBatis SelectKeyGenerator 插入前
  *   无条件覆盖主键）先取序列的 nextval 写入 id，values 里的 id 不生效（同 Go `db.InsertRow`）。序列见 {@link sequenceOf}。
+ *
+ * key 不为空时，在发出 INSERT 之前写入这一行将用的主键（PostgreSQL 的序列值，MySQL 上 values 带的 id；MySQL 自增时为 null）。
+ * INSERT 出错而提交与否不确定时，调用方按它重读本次写入的行，不能按 values.id（PostgreSQL 上不是实际主键）。
  */
 export async function insertRow(
   manager: EntityManager,
   table: string,
   values: Record<string, unknown>,
+  key?: InsertKey,
 ): Promise<bigint> {
   const converted: Record<string, unknown> = {};
   for (const [column, value] of Object.entries(values)) {
@@ -228,6 +237,9 @@ export async function insertRow(
     const rows = (await manager.query('SELECT nextval($1::regclass) AS id', [sequenceOf(table)])) as Array<{ id: unknown }>;
     id = toBigInt(rows[0]?.id);
     converted.id = id.toString();
+  }
+  if (key !== undefined) {
+    key.id = id ?? (values.id !== undefined && values.id !== null ? toBigInt(values.id) : null);
   }
   const result = await manager
     .createQueryBuilder()

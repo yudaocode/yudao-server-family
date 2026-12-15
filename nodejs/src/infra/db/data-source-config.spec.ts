@@ -7,7 +7,7 @@ import type { ServiceException } from '../../framework/exception/service-excepti
 import { validateDto } from '../../framework/web/dto.js';
 import { registeredRoutes } from '../../framework/web/route.js';
 import { DataSourceConfigSaveReqVO } from './data-source-config.dto.js';
-import { isConnectionOk, masterDataSource, mysqlTls, parseJdbcUrl } from './jdbc.js';
+import { isConnectionOk, masterDataSource, mysqlTls, parseJdbcUrl, searchPathOption } from './jdbc.js';
 
 import './data-source-config.controller.js';
 
@@ -122,6 +122,17 @@ describe('JDBC 地址', () => {
     }
     expect(Date.now() - start).toBeLessThan(10_000);
   }, 20_000);
+});
+
+describe('currentSchema 的启动参数（pg_split_opts 按 isspace 切分、反斜杠转义）', () => {
+  it('反斜杠与各种空白都转义，整个值是一个 -c 参数', () => {
+    expect(searchPathOption('s1')).toBe('-c search_path=s1');
+    expect(searchPathOption('public, "销售 数据"')).toBe('-c search_path=public,\\ "销售\\ 数据"');
+    expect(searchPathOption('"a\tb"')).toBe('-c search_path="a\\\tb"');
+    expect(searchPathOption('"x\\y"\n\v\f\r')).toBe('-c search_path="x\\\\y"\\\n\\\v\\\f\\\r');
+    // 解析得到的值与 currentSchema 原文一致：%09 解码成制表符
+    expect(parseJdbcUrl('jdbc:postgresql://h/d?currentSchema=%22a%09b%22')?.params.get('currentSchema')).toBe('"a\tb"');
+  });
 });
 
 describe('数据源配置路由与校验', () => {

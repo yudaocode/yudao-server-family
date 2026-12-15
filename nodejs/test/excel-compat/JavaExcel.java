@@ -23,6 +23,7 @@ import cn.iocoder.yudao.framework.dict.core.DictFrameworkUtils;
 import cn.iocoder.yudao.framework.excel.core.handler.ColumnWidthMatchStyleStrategy;
 import cn.iocoder.yudao.framework.excel.core.handler.SelectSheetWriteHandler;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
+import cn.iocoder.yudao.module.system.controller.admin.logger.vo.loginlog.LoginLogRespVO;
 import cn.iocoder.yudao.module.system.controller.admin.user.vo.user.UserImportExcelVO;
 import cn.iocoder.yudao.module.system.controller.admin.user.vo.user.UserRespVO;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -57,6 +58,8 @@ import org.springframework.web.multipart.MultipartFile;
  * Long 按十进制文本写进 JSON（不经 JSON 数字，避免对照端解析时丢精度），转换失败时带 Fesod 的行、列下标；
  * write-template / write-export / write-dates：调用真实的 ExcelUtils.write(HttpServletResponse, ...)，参数同
  * UserController 的导入模板与导出，响应体写到文件、响应头写到 JSON；
+ * write-login-log：同 LoginLogController#exportLoginLog 的 ExcelUtils.write(response, "登录日志.xls", "数据列表",
+ * LoginLogRespVO.class, …)，一行与共享样例 login-log.xlsx 相同（字典替身给登录类型、登录结果各一项种子标签）；
  * write-xls：同一模板用 Fesod 写成 Excel 97-2003（BIFF），代表用户在 Excel 里另存为 .xls 的文件；
  * inspect：用 POI 列出工作表、单元格类型与值、样式、列宽，供与 ExcelJS 写出的文件逐格比较。输出 JSON。
  *
@@ -97,6 +100,9 @@ public class JavaExcel {
                     UserRespVO.class, exportRows());
             case "write-dates" -> writeResponse(Path.of(args[1]), Path.of(args[2]), "用户数据.xls", "数据",
                     UserRespVO.class, dateRows());
+            // LoginLogController#exportLoginLog 的写入调用
+            case "write-login-log" -> writeResponse(Path.of(args[1]), Path.of(args[2]), "登录日志.xls", "数据列表",
+                    LoginLogRespVO.class, loginLogRows());
             // 真正的 Excel 97-2003（BIFF）文件：Java 导入同样接受
             case "write-xls" -> write(Path.of(args[1]), "用户列表", UserImportExcelVO.class, templateRows(), ExcelTypeEnum.XLS);
             case "inspect" -> {
@@ -193,6 +199,19 @@ public class JavaExcel {
                     .registerConverter(LONG_STRING_CONVERTER)
                     .sheet(sheet).doWrite(data);
         }
+    }
+
+    /** 登录日志导出的一行：超出 JS 安全整数的编号、两项字典、闰日时间（与 exceljs-user.mjs 的 LOGIN_LOG_ROWS 相同）。 */
+    private static List<LoginLogRespVO> loginLogRows() {
+        LoginLogRespVO row = new LoginLogRespVO();
+        row.setId(9007199254740993L);
+        row.setLogType(100);
+        row.setUsername("excel-test");
+        row.setResult(10);
+        row.setUserIp("127.0.0.1");
+        row.setUserAgent("Family Excel Test");
+        row.setCreateTime(LocalDateTime.of(2024, 2, 29, 12, 34, 56));
+        return List.of(row);
     }
 
     /** 导出样例：Long 编号含超出 JS 安全整数的值，空值、字典值找不到、日期时间。 */
@@ -295,7 +314,7 @@ public class JavaExcel {
         return "index:" + style.getFillForegroundColor();
     }
 
-    /** 初始化 SQL 的 system_user_sex（男 1、女 2）与 common_status（开启 0、关闭 1）。 */
+    /** 初始化 SQL 的 system_user_sex（男 1、女 2）、common_status（开启 0、关闭 1），登录类型「账号登录」100、登录结果「账号或密码不正确」10。 */
     private static final class DictStub implements DictDataCommonApi {
         @Override
         public List<DictDataRespDTO> getDictDataList(String dictType) {
@@ -306,6 +325,10 @@ public class JavaExcel {
             } else if ("common_status".equals(dictType)) {
                 list.add(dict(dictType, "开启", "0"));
                 list.add(dict(dictType, "关闭", "1"));
+            } else if ("system_login_type".equals(dictType)) {
+                list.add(dict(dictType, "账号登录", "100"));
+            } else if ("system_login_result".equals(dictType)) {
+                list.add(dict(dictType, "账号或密码不正确", "10"));
             }
             return list;
         }

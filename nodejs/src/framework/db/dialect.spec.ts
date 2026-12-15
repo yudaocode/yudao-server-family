@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { EntityManager } from 'typeorm';
 
 import { cleanBefore } from './clean.js';
-import { findInSet } from './dialect.js';
+import { findInSet, qualifiedColumn, quoteIdentifier, selectColumnsAs } from './dialect.js';
 import { jsonContainsIfPresent, localDateLikeIfPresent, localDateTimeLikeIfPresent, localDateTimeLikeText } from './where.js';
 import { ZoneClock } from './zone-clock.js';
 
@@ -24,6 +24,19 @@ describe('findInSet（MyBatisUtils#findInSet 的方言片段）', () => {
     expect(findInSet(fakeManager('postgres').manager, 'website', 't.websites')).toBe(
       "POSITION(',' || CAST(:website AS VARCHAR) || ',' IN ',' || t.websites || ',') > 0",
     );
+  });
+});
+
+describe('quoteIdentifier、qualifiedColumn、selectColumnsAs（代码生成物的列名）', () => {
+  it('MySQL 反引号、PostgreSQL 双引号，名字里的同种引号写两次', () => {
+    const mysql = fakeManager('mysql').manager;
+    const postgres = fakeManager('postgres').manager;
+    expect(quoteIdentifier(mysql, 'a`b"c')).toBe('`a``b"c`');
+    expect(quoteIdentifier(postgres, 'a`b"c')).toBe('"a`b""c"');
+    expect(qualifiedColumn(mysql, 't', 'order')).toBe('t.`order`');
+    expect(qualifiedColumn(postgres, 't', 'Order')).toBe('t."Order"');
+    expect(selectColumnsAs(mysql, 't', ['id', 'ship_date'])).toEqual(['t.`id` AS `id`', 't.`ship_date` AS `ship_date`']);
+    expect(selectColumnsAs(postgres, 't', ['id', 'ship_date'])).toEqual(['t."id" AS "id"', 't."ship_date" AS "ship_date"']);
   });
 });
 

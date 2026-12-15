@@ -111,7 +111,10 @@ for attempt in 1 2 3 4 5; do
 done
 
 MINIO_PORT=$(mapped_port "$MINIO" 9000/tcp); SFTP_PORT=$(mapped_port "$SFTP" 22/tcp)
-until [[ "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' "http://127.0.0.1:$MINIO_PORT/minio/health/live")" == "200" ]]; do
+# 健康检查最多等 120 秒，超时即退出（cleanup 删除本轮容器）
+MINIO_DEADLINE=$((SECONDS + 120))
+until [[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' --noproxy '*' "http://127.0.0.1:$MINIO_PORT/minio/health/live")" == "200" ]]; do
+  [[ $SECONDS -lt $MINIO_DEADLINE ]] || { echo "MinIO 120 秒内没有通过健康检查" >&2; exit 1; }
   sleep 0.5
 done
 wait_tcp "$SFTP_PORT"; wait_tcp "$FTP_PORT"

@@ -16,3 +16,21 @@ export function findInSet(manager: EntityManager, valueParam: string, column: st
     ? `POSITION(',' || CAST(:${valueParam} AS VARCHAR) || ',' IN ',' || ${column} || ',') > 0`
     : `FIND_IN_SET(:${valueParam}, ${column}) <> 0`;
 }
+
+/**
+ * 标识符（代码生成物里取自表结构的列名，可能是保留字或带特殊字符）加引号：MySQL 反引号，PostgreSQL 双引号，名字里的
+ * 同一种引号写两次。PostgreSQL 加了引号就区分大小写，按表结构里的原名（导入表时从 information_schema 读到的名字）。
+ */
+export function quoteIdentifier(manager: EntityManager, name: string): string {
+  return isPostgres(manager) ? `"${name.replaceAll('"', '""')}"` : `\`${name.replaceAll('`', '``')}\``;
+}
+
+/** 别名限定的列：`别名.<加引号的列名>`。别名只能是代码里的常量。 */
+export function qualifiedColumn(manager: EntityManager, alias: string, column: string): string {
+  return `${alias}.${quoteIdentifier(manager, column)}`;
+}
+
+/** 投影：每列 `别名.<列> AS <列>`，getRawMany 读出的键为原列名。 */
+export function selectColumnsAs(manager: EntityManager, alias: string, columns: readonly string[]): string[] {
+  return columns.map((column) => `${qualifiedColumn(manager, alias, column)} AS ${quoteIdentifier(manager, column)}`);
+}

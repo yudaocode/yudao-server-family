@@ -21,6 +21,9 @@ export const DICTS = {
     ['开启', '0'],
     ['关闭', '1'],
   ]),
+  // 登录日志导出用到的两项（种子数据的标签，同共享样例 login-log.xlsx 的 Java 字典替身）
+  system_login_type: new Map([['账号登录', '100']]),
+  system_login_result: new Map([['账号或密码不正确', '10']]),
 };
 
 /** UserImportExcelVO 的字段：表头、类型、字典。 */
@@ -47,6 +50,42 @@ export const USER_EXPORT_FIELDS = [
   { key: 'loginIp', head: '最后登录IP', type: 'string' },
   { key: 'loginDate', head: '最后登录时间', type: 'datetime' },
 ];
+
+/** LoginLogRespVO 导出的列（@ExcelIgnoreUnannotated 下带 @ExcelProperty 的字段，声明顺序；userId、userType、traceId 不导出）。 */
+export const LOGIN_LOG_FIELDS = [
+  { key: 'id', head: '日志主键', type: 'long' },
+  { key: 'logType', head: '日志类型', type: 'dict', dict: 'system_login_type' },
+  { key: 'username', head: '用户账号', type: 'string' },
+  { key: 'result', head: '登录结果', type: 'dict', dict: 'system_login_result' },
+  { key: 'userIp', head: '登录 IP', type: 'string' },
+  { key: 'userAgent', head: '浏览器 UA', type: 'string' },
+  { key: 'createTime', head: '登录时间', type: 'datetime' },
+];
+
+/** 与共享样例 login-log.xlsx 及 JavaExcel#loginLogRows 相同的一行：超出 2^53 的编号、两项字典、闰日时间。 */
+export const LOGIN_LOG_ROWS = [
+  {
+    id: 9007199254740993n,
+    logType: 100,
+    username: 'excel-test',
+    result: 10,
+    userIp: '127.0.0.1',
+    userAgent: 'Family Excel Test',
+    createTime: [2024, 2, 29, 12, 34, 56],
+  },
+];
+
+/** java.net.URLEncoder#encode(文本, UTF-8)：空格为 `+`，只保留字母数字与 `.-*_`。 */
+export function javaUrlEncode(text) {
+  return encodeURIComponent(text)
+    .replace(/[!'()~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+    .replaceAll('%20', '+');
+}
+
+/** ExcelUtils#write 设置的两个响应头（Content-Disposition 用 URLEncoder 编码的文件名，Content-Type 固定）。 */
+export function excelDownloadHeaders(filename) {
+  return { 'Content-Disposition': `attachment;filename=${javaUrlEncode(filename)}`, contentType: 'application/vnd.ms-excel;charset=UTF-8' };
+}
 
 // ========== 数值单元格的 <v> 原文 ==========
 // Fesod 2.1.0 CellTagHandler#endElement 对数值单元格（t 缺省或为 n，含公式的数值缓存值）取 <v> 原文

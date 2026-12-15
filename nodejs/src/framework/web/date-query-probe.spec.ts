@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ServiceException, SystemError } from '../exception/service-exception.js';
 import { coerceField, decodeJsonBytes } from './json-decode.js';
-import { type ParamSource, QueryBinder } from './request-params.js';
+import { PAGE_REQ_VO_ANNOTATIONS, type ParamSource, QueryBinder } from './request-params.js';
 
 const rows = readFileSync(new URL('./testdata/date-query-java-probe.tsv', import.meta.url), 'utf8')
   .split('\n')
@@ -178,6 +178,44 @@ describe('代码生成 DATE 列与 Java MVC 实跑对照', () => {
             `Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [${shown}]`;
       expect(actual, input).toBe(want);
     }
+  });
+
+  /**
+   * 真实生成的 pageReqVO 每个字段带 `@Schema`（上面的探针 VO 不带注解）。Java 9be291b8 实际生成的 VO 经 MockMvc 的 400 文案，
+   * 取自 output/late-review-tests.RCVclZ/a716915-nodejs-mysql/date固定Java生成VO.log、datetime固定Java生成VO.log（属性 birthDate）。
+   */
+  it('生成的 VO 带 @Schema：类型错误文案的目标类型写出注解全名（与 Java 实际生成 VO 的六条 400 逐字一致）', () => {
+    const schema = (type: string, value: string): string =>
+      `BAD 请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.${type}' for property 'birthDate'; ` +
+      `Failed to convert from type [java.lang.String] to type [@io.swagger.v3.oas.annotations.media.Schema java.time.${type}] for value [${value}]`;
+    const bind = (type: 'LocalDate' | 'LocalDateTime', input: string): string =>
+      outcome(() => {
+        const query = new QueryBinder(source(input));
+        query.page(true);
+        const value =
+          type === 'LocalDate' ? query.localDate('birthDate', PAGE_REQ_VO_ANNOTATIONS) : query.localDateTime('birthDate', PAGE_REQ_VO_ANNOTATIONS);
+        query.done();
+        return value;
+      });
+    for (const value of ['2000-01-02 12:00:00', '2000-01-02T12:00:00', '2000-01']) {
+      expect(bind('LocalDate', `birthDate=${encodeURIComponent(value)}`), value).toBe(schema('LocalDate', value));
+    }
+    for (const value of ['2000-01-02 12:00:00', '2000-01-02', '2000-01']) {
+      expect(bind('LocalDateTime', `birthDate=${encodeURIComponent(value)}`), value).toBe(schema('LocalDateTime', value));
+    }
+    // 合法值与没有注解时不变
+    expect(bind('LocalDate', 'birthDate=2000-01-02')).toBe('OK "2000-01-02"');
+    expect(
+      outcome(() => {
+        const query = new QueryBinder(source('birthDate=2000-01'));
+        query.page(true);
+        query.localDate('birthDate');
+        query.done();
+      }),
+    ).toBe(
+      "BAD 请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDate' for property 'birthDate'; " +
+        'Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [2000-01]',
+    );
   });
 
   it('请求体：LocalDateDeserializer，接受带 T 的日期时间，拒绝带空格的', () => {

@@ -291,6 +291,17 @@ export function pgSslAttempts(params: ReadonlyMap<string, string>): PgSsl[] | nu
 }
 
 /**
+ * currentSchema 作为启动参数 `options` 里的 `-c search_path=值`（pg 只能经 options 带 search_path；Go 用 pgx 的 RuntimeParams
+ * 把整个值作为一个参数）。服务端 `pg_split_opts` 按 C `isspace`（空格、`\t`、`\n`、`\v`、`\f`、`\r`）切分 options、反斜杠
+ * 转义下一个字节，所以值里的反斜杠与各种空白都加反斜杠，整个值仍是一个参数，原样交给 search_path（如 `public, "销售 数据"`）。
+ * 修订前只转义反斜杠与空格，带制表符等空白的合法 schema 名在空白处被拆开，search_path 只拿到前半截（如 `"it`），
+ * 连接报 invalid value for parameter "search_path"（PostgreSQL 17 实测，test/integration/jdbc-current-schema.it.ts）。
+ */
+export function searchPathOption(schema: string): string {
+  return `-c search_path=${schema.replace(/[\\ \t\n\v\f\r]/g, '\\$&')}`;
+}
+
+/**
  * 连接一个 PostgreSQL 主机并执行 `SELECT 1`：currentSchema 作为 search_path、ApplicationName 作为 application_name 随启动参数
  * 发送，其余参数不转换（同 Go）；库名为空时与 pgjdbc 一样用用户名。
  */
@@ -311,7 +322,7 @@ async function openPostgres(url: JdbcUrl, host: JdbcHost, username: string, pass
       database: url.database === '' ? username : url.database,
       ssl,
       connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
-      ...(schema === '' ? {} : { options: `-c search_path=${schema.replace(/[\\ ]/g, '\\$&')}` }),
+      ...(schema === '' ? {} : { options: searchPathOption(schema) }),
       ...(applicationName === '' ? {} : { application_name: applicationName }),
     });
     // 连接建立后的意外错误（如服务端断开）只让后续语句失败，不成为进程级的未处理事件

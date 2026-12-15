@@ -12,6 +12,9 @@ import {
   TEMPLATE_ROWS,
   EXPORT_ROWS,
   DATE_ROWS,
+  LOGIN_LOG_FIELDS,
+  LOGIN_LOG_ROWS,
+  excelDownloadHeaders,
 } from './exceljs-user.mjs';
 import { exactRows, outPath, parseExact, stringifyExact } from './harness.mjs';
 
@@ -31,6 +34,9 @@ for (const name of ['user-template', 'user-optional-empty']) {
 writeFileSync(outPath('exceljs-template.xlsx'), await writeSheet('用户列表', USER_IMPORT_FIELDS, TEMPLATE_ROWS));
 writeFileSync(outPath('exceljs-export.xlsx'), await writeSheet('数据', USER_EXPORT_FIELDS, EXPORT_ROWS));
 writeFileSync(outPath('exceljs-dates.xlsx'), await writeSheet('数据', USER_EXPORT_FIELDS, DATE_ROWS));
+// LoginLogController#exportLoginLog：ExcelUtils.write(response, "登录日志.xls", "数据列表", LoginLogRespVO.class, …)
+writeFileSync(outPath('exceljs-login-log.xlsx'), await writeSheet('数据列表', LOGIN_LOG_FIELDS, LOGIN_LOG_ROWS));
+writeFileSync(outPath('exceljs-login-log.headers.json'), JSON.stringify(excelDownloadHeaders('登录日志.xls'), null, 2));
 // 自身回读模板：ExcelJS 写、ExcelJS 读，应等于写入的行（按导入 VO 的字段）
 const expectedTemplate = exactRows(
   TEMPLATE_ROWS.map((row) => Object.fromEntries(USER_IMPORT_FIELDS.map((f) => [f.key, row[f.key] ?? null]))),

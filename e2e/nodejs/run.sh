@@ -11,8 +11,9 @@ usage() {
      传 --skip-build 时直接使用已有的 nodejs/dist；
   2. 在指定的 Docker context 新建专用的数据库（MySQL 或 PostgreSQL，见 --db）与 Redis 容器，只绑定 127.0.0.1
      的随机端口，库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或
-     sql/postgresql/ruoyi-vue-pro.sql（只读挂载，不复制、不改写）初始化；PostgreSQL 导入后把
-     system_tenant_seq 推过已用的最大租户编号（原样脚本从 167 开始，与种子角色的租户编号重叠，同 Go）；
+     sql/postgresql/ruoyi-vue-pro.sql（只读挂载，不复制、不改写）初始化；PostgreSQL 导入后执行部署
+     步骤 nodejs/scripts/postgresql-after-import.sql，把租户与令牌序列推过已用的编号（原样脚本的租户序列从 167
+     开始，与种子角色的租户编号重叠）；
      MySQL 另建一个只给用例用的监控账号（PROCESS 与 performance_schema 锁表只读），用于确认并发用例确实等过锁
      （PostgreSQL 的 pg_blocking_pids、pg_stat_activity 对同一账号的会话可见，用例直接用本轮账号）；
   3. 用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）在同一份库与 Redis
@@ -323,21 +324,15 @@ else
 fi
 log "$DB_VERSION 已就绪"
 if [[ "$DB_KIND" == postgresql ]]; then
-  # 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的
-  # 「租户管理员」角色，用例经接口新建的租户落到这些编号上会报 1_002_002_001。把序列推到 system_tenant 与所有带
-  # tenant_id 列的表里已用的最大编号（只前移），根 SQL 不改（同 Go，见 nodejs/AGENTS.md 的 PostgreSQL 差异）。
-  db_query "DO \$\$ DECLARE t text; m bigint; used bigint; BEGIN
-    SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
-    FOR t IN SELECT DISTINCT CAST(table_name AS text) FROM information_schema.columns
-             WHERE table_schema = current_schema() AND column_name = 'tenant_id' LOOP
-      EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
-      used := GREATEST(used, m);
-    END LOOP;
-    IF (SELECT last_value FROM system_tenant_seq) <= used THEN
-      PERFORM setval('system_tenant_seq', used);
-    END IF;
-  END \$\$;" >/dev/null || fail "推进 system_tenant_seq 失败"
-  log "system_tenant_seq 已推到 $(db_query 'SELECT last_value FROM system_tenant_seq')"
+  # 部署步骤：原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为
+  # 167～172 的「租户管理员」角色，用例经接口新建的租户落到这些编号上会报 1_002_002_001。执行部署方的序列校准
+  # 脚本 nodejs/scripts/postgresql-after-import.sql（只前移，见 nodejs/AGENTS.md 第 6 节），根 SQL 不改。
+  # 本轮账号是镜像的初始超级用户，即部署账号。
+  (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -i -e PGPASSWORD "$CONTAINER_ID" \
+    psql -X -q -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - \
+    < "$NODE_DIR/scripts/postgresql-after-import.sql") >"$RUN_DIR/postgresql-after-import.log" 2>&1 \
+    || { cat "$RUN_DIR/postgresql-after-import.log" >&2; fail "执行 nodejs/scripts/postgresql-after-import.sql 失败"; }
+  log "序列校准：$(grep -o 'system_[a-z0-9_]*_seq next=[0-9]* used=[0-9]*' "$RUN_DIR/postgresql-after-import.log" | paste -sd ';' -)"
   # pg_blocking_pids、pg_stat_activity 对同一账号的会话可见，用例的锁观察直接用本轮账号
   DB_MONITOR_USER="$DB_USER"
   DB_MONITOR_PASSWORD="$DB_PASSWORD"

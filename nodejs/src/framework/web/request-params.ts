@@ -250,6 +250,12 @@ export interface PageParam {
 /** PageParam.PAGE_SIZE_NONE：不分页、查全部。 */
 export const PAGE_SIZE_NONE = -1;
 
+/**
+ * 代码生成 pageReqVO.vm 给每个字段加的注解（9be291b8 的模板：`@Schema(description = …)`）。Spring 的类型转换错误把字段注解
+ * 写进目标类型（TypeDescriptor#toString），生成物的 LocalDate、LocalDateTime 标量字段据此报错，见 {@link QueryBinder#localDate}。
+ */
+export const PAGE_REQ_VO_ANNOTATIONS: readonly string[] = ['io.swagger.v3.oas.annotations.media.Schema'];
+
 /** `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：两端都可能为空，值为本地时间文本。 */
 export type TimeRange = readonly [string | null, string | null];
 
@@ -550,9 +556,12 @@ export class QueryBinder {
    * （SHORT 风格，失败回退 ISO `LocalDate.parse`）只按 ISO 实现，即只认 `yyyy-MM-dd`，带空格或 `T` 的日期时间都是类型错误；
    * 多个值取第一个；没有文本为 null；不去首尾空白；`name[下标]` 写法因属性不是数组抛 InvalidPropertyException（系统异常）。
    * 返回 `yyyy-MM-dd`。Spring 6.2.19 实跑见 testdata/date-query-java-probe.tsv（EQ 行）。
+   *
+   * annotations 为字段上的注解（全名）：类型错误文案的「to type [...]」按 Spring TypeDescriptor#toString 在类型前写出各注解。
+   * 真实生成的 pageReqVO 每个字段都带 `@Schema`，生成物传 {@link PAGE_REQ_VO_ANNOTATIONS}；上面的探针 VO 不带注解。
    */
-  localDate(name: string): string | null {
-    return this.isoScalar(name, 'java.time.LocalDate', (text) =>
+  localDate(name: string, annotations: readonly string[] = []): string | null {
+    return this.isoScalar(name, 'java.time.LocalDate', annotations, (text) =>
       /^\d{4}-\d{2}-\d{2}$/.test(text) ? (LocalDate.parse(text)?.toString() ?? null) : null,
     );
   }
@@ -561,10 +570,10 @@ export class QueryBinder {
    * 单个不带注解的 `LocalDateTime` 字段（代码生成 pageReqVO.vm 非 BETWEEN 条件的 datetime 列）：同 {@link localDate}，只按 ISO
    * `LocalDateTime.parse`（`ISO_LOCAL_DATE_TIME`：`T` 不区分大小写，`HH:mm[:ss[.f]]`，小数点后 0～9 位），带空格的写法、只有日期、
    * 带偏移或时区的都是类型错误。返回可直接比较 datetime 列的本地时间文本（同 {@link parseLocalDateTime}）。Spring 6.2.19 实跑见
-   * testdata/datetime-query-java-probe.tsv。
+   * testdata/datetime-query-java-probe.tsv。annotations 同 {@link localDate}。
    */
-  localDateTime(name: string): string | null {
-    return this.isoScalar(name, 'java.time.LocalDateTime', (text) => (/^[^ ]*$/.test(text) ? parseLocalDateTime(text) : null));
+  localDateTime(name: string, annotations: readonly string[] = []): string | null {
+    return this.isoScalar(name, 'java.time.LocalDateTime', annotations, (text) => (/^[^ ]*$/.test(text) ? parseLocalDateTime(text) : null));
   }
 
   /**
@@ -572,7 +581,7 @@ export class QueryBinder {
    * 多个值取第一个（ArrayToObjectConverter）；没有文本为 null；不去首尾空白；`name[下标]` 因属性不是数组抛
    * InvalidPropertyException（系统异常，不是绑定错误）。
    */
-  private isoScalar(name: string, javaType: string, parse: (text: string) => string | null): string | null {
+  private isoScalar(name: string, javaType: string, annotations: readonly string[], parse: (text: string) => string | null): string | null {
     const prefix = `${name}[`;
     for (const key of new Set(this.source.names())) {
       if (key.startsWith(prefix) && key !== `${name}[]` && propertyKeyEnd(key, prefix.length) >= 0) {
@@ -592,7 +601,7 @@ export class QueryBinder {
         name,
         invalidParam(
           `Failed to convert property value of type '${sourceTypeOf(values)}' to required type '${javaType}' for property '${name}'; ` +
-            `Failed to convert from type [java.lang.String] to type [${javaType}] for value [${first}]`,
+            `Failed to convert from type [java.lang.String] to type [${[...annotations.map((annotation) => `@${annotation}`), javaType].join(' ')}] for value [${first}]`,
         ),
         rank,
       );

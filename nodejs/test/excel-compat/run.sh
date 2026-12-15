@@ -40,7 +40,8 @@ echo "本轮输出：$OUT"
   echo "jar sha256: $(shasum -a 256 "$JAVA_SERVER_JAR" | cut -d ' ' -f 1)"
   echo "yudao modules (${EXPECTED_YUDAO_VERSION}): $(tr '\n' ' ' <<<"$YUDAO_JARS")"
   echo "samples: $EXCEL_SAMPLES"
-  (cd -- "$EXCEL_SAMPLES" && shasum -a 256 user-template.xlsx user-template.json user-optional-empty.xlsx user-optional-empty.json)
+  (cd -- "$EXCEL_SAMPLES" && shasum -a 256 user-template.xlsx user-template.json user-optional-empty.xlsx user-optional-empty.json \
+    login-log.xlsx login-log.headers.json login-log.cells.json)
   echo "java: $("$JAVA_HOME/bin/java" -version 2>&1 | head -n 1)"
   echo "node: $(node --version)"
   echo "exceljs: $(node -p "JSON.parse(require('fs').readFileSync('node_modules/exceljs/package.json', 'utf8')).version")"
@@ -71,6 +72,10 @@ esac
 java write-template "$OUT/java-template.xlsx" "$OUT/java-template.headers.json"
 java write-export "$OUT/java-export.xlsx" "$OUT/java-export.headers.json"
 java write-dates "$OUT/java-dates.xlsx" "$OUT/java-dates.headers.json"
+java write-login-log "$OUT/java-login-log.xlsx" "$OUT/java-login-log.headers.json"
+# 共享样例 login-log.xlsx（固定 Java 写出）原样复制进本轮目录，与本轮 Java、ExcelJS 写出的一并逐格检查
+cp "$EXCEL_SAMPLES/login-log.xlsx" "$OUT/login-log.xlsx"
+java inspect "$OUT/inspect-login-log.json" "$OUT/login-log.xlsx" "$OUT/java-login-log.xlsx" "$OUT/exceljs-login-log.xlsx"
 java write-xls "$OUT/cases/c20-biff.xls"
 # Vue 管理端把下载的模板固定存成「用户导入模版.xls」：内容不变（仍是 OOXML），只改名
 cp "$OUT/java-template.xlsx" "$OUT/cases/用户导入模版.xls"

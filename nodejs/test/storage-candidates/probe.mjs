@@ -6,7 +6,9 @@
  *   预签名地址读回）；
  * - 对象不存在时的错误形态（Java：S3、SFTP 按系统异常，FTP 的 550 按 404）；
  * - 删除后读不到、再删不报错（删除幂等）；
- * - 先写对象再登记、登记失败补偿删除（nodejs/AGENTS.md 第 9 节、Rust 第 7 节）：登记时对象已在，失败后对象不在、抛出登记的错误；
+ * - 先写对象再登记、登记失败按写入前的状态补偿（nodejs/AGENTS.md 第 9 节）：写入前确认不存在的（新建）删除本次对象；
+ *   写入前已存在的（覆盖，Java 同一天同名上传得到同一路径）先在旁边备份，失败后恢复旧内容、不碰原登记，绝不删除；探测失败
+ *   （连接、权限、父目录或桶不可访问）不写入。另用受控交错记录远端并发写入时的实际限制（NOTE）；
  * - 错误凭据、不可达地址的失败形态与用时；同一个客户端的并发调用；各自的协议边界（S3 分块编码与校验和、预签名、虚拟主机风格；
  *   FTP 主动模式；SFTP 主机密钥）。
  * 结果逐条打印 CHECK OK / CHECK FAIL / NOTE，汇总写 $SC_OUT/result.json；有 FAIL 时退出码 1。
@@ -20,9 +22,11 @@ import { join } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 
 import {
+  CopyObjectCommand,
   CreateBucketCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   PutBucketPolicyCommand,
   PutObjectCommand,
@@ -57,6 +61,15 @@ async function check(name, fn) {
   try {
     const detail = await fn();
     record('OK', name, typeof detail === 'string' ? detail : '');
+  } catch (error) {
+    record('FAIL', name, `${error?.name ?? ''} ${error?.code ?? ''} ${error?.message ?? error}`.trim());
+  }
+}
+
+/** 只记录观察结果的检查：fn 返回的说明记为 NOTE，执行出错记为 FAIL。 */
+async function note(name, fn) {
+  try {
+    record('NOTE', name, await fn());
   } catch (error) {
     record('FAIL', name, `${error?.name ?? ''} ${error?.code ?? ''} ${error?.message ?? error}`.trim());
   }
@@ -144,13 +157,25 @@ async function timedCapped(fn, capMs) {
 const describeTimed = (outcome) =>
   outcome.hung ? `${outcome.ms} ms 内未返回（没有超时）` : `${outcome.ms} ms，${outcome.error ? errorShape(outcome.error) : '成功'}`;
 
-/** 容器里的文件：存在时返回 sha256，否则 null。 */
+/**
+ * 容器里的文件：存在时返回 sha256，确认不存在时返回 null。先确认父目录存在且可进入，再区分「是普通文件」「不存在」；父目录
+ * 不可访问、同名项不是普通文件、docker 命令本身失败（容器不在、连不上守护进程）都抛错，不当作不存在。
+ */
 function containerSha(container, path) {
-  try {
-    return docker('exec', container, 'sha256sum', '--', path).split(' ')[0];
-  } catch {
-    return null;
-  }
+  const proof = docker(
+    'exec',
+    container,
+    'sh',
+    '-ec',
+    'test -d "$2" && test -x "$2" || exit 3; if test -f "$1"; then sha256sum -- "$1"; elif test ! -e "$1"; then echo ABSENT; else exit 4; fi',
+    'probe',
+    path,
+    path.slice(0, path.lastIndexOf('/')),
+  ).trim();
+  if (proof === 'ABSENT') return null;
+  const digest = proof.split(' ')[0];
+  assert(/^[0-9a-f]{64}$/.test(digest), `容器内核对的输出不是 sha256：${proof.slice(0, 120)}`);
+  return digest;
 }
 
 async function streamToBuffer(stream) {
@@ -164,25 +189,91 @@ async function anonymousGet(url) {
   return { status: response.status, headers: response.headers, body: Buffer.from(await response.arrayBuffer()) };
 }
 
+/** 覆盖时的备份：同一目录下的隐藏名，带本次随机串。 */
+function backupPathOf(path) {
+  const at = path.lastIndexOf('/');
+  return `${path.slice(0, at + 1)}.${path.slice(at + 1)}.backup-${tag()}`;
+}
+
 /**
- * 先写对象再登记，登记失败补偿删除（Rust 第 7 节）。补偿失败不掩盖登记的错误，补偿错误挂在 cause 上。
+ * 先写对象再登记，登记失败时按写入前的状态补偿（nodejs/AGENTS.md 第 9 节）。store.stat 只返回 present、absent，其它情况
+ * （连接、权限、父目录或桶不可访问）抛错，此时什么都不写。
+ * - 新建（写入前 absent）：写入或登记失败时删除本次写入的对象；
+ * - 覆盖（写入前 present）：先复制一份备份，再写新内容并登记；写入或登记失败时用备份恢复旧内容后删除备份，原登记不碰。
+ *   恢复失败时备份保留（error.backupPath、error.restoreError），绝不删除；成功后删除备份，删不掉只在结果里报出。
+ * 补偿失败不掩盖原错误（error.compensationError）；error.uploadMode 记录走的分支。探测与写入、恢复之间没有远端原子条件，
+ * 只在没有他方同时写同一路径时成立（见 concurrencyNotes）。hooks.afterProbe 只供受控交错检查使用。
  */
-async function uploadThenRegister(store, path, content, type, register) {
-  await store.upload(path, content, type);
-  try {
-    await register();
-  } catch (error) {
+async function uploadThenRegister(store, path, content, type, register, hooks = {}) {
+  const state = await store.stat(path);
+  assert(state === 'present' || state === 'absent', `stat 返回了意外的状态：${state}`);
+  await hooks.afterProbe?.();
+  if (state === 'absent') {
     try {
-      await store.remove(path);
+      await store.upload(path, content, type);
+      await register('create');
+    } catch (error) {
+      error.uploadMode = 'create';
+      try {
+        await store.remove(path);
+      } catch (compensation) {
+        error.compensationError = compensation;
+      }
+      throw error;
+    }
+    return { mode: 'create' };
+  }
+  const backupPath = backupPathOf(path);
+  await store.copy(path, backupPath);
+  try {
+    await store.upload(path, content, type);
+    await register('overwrite');
+  } catch (error) {
+    error.uploadMode = 'overwrite';
+    error.backupPath = backupPath;
+    try {
+      await store.copy(backupPath, path);
+    } catch (restore) {
+      error.restoreError = restore;
+      throw error;
+    }
+    try {
+      await store.remove(backupPath);
     } catch (compensation) {
       error.compensationError = compensation;
     }
     throw error;
   }
+  try {
+    await store.remove(backupPath);
+  } catch (backupRemoveError) {
+    return { mode: 'overwrite', backupPath, backupRemoveError };
+  }
+  return { mode: 'overwrite', backupPath };
 }
 
-/** 各候选共用的读写、删除幂等与补偿检查。exists(path) 为独立核对（容器文件系统或匿名地址）。 */
-async function commonChecks(store, exists, readMissing) {
+/** 模拟的 infra_file 登记：路径 → 已登记的记录（编号与内容摘要）。fail 为真时抛出 failure，不写入。 */
+function fakeRegistry() {
+  const rows = new Map();
+  let nextId = 1;
+  return {
+    rows,
+    register(path, content, failure) {
+      return async () => {
+        if (failure) throw failure;
+        const list = rows.get(path) ?? [];
+        list.push({ id: nextId++, sha: sha(content) });
+        rows.set(path, list);
+      };
+    },
+    snapshot: (path) => JSON.stringify(rows.get(path) ?? []),
+  };
+}
+
+/**
+ * 各候选共用的读写、删除幂等与补偿检查。exists(path) 为独立核对（容器文件系统或匿名地址）；unreachable 见 registrationChecks。
+ */
+async function commonChecks(store, exists, readMissing, unreachable) {
   const dir = `sc/${tag()}`;
   await check('上传 5 MiB 后读回一致，独立核对一致', async () => {
     const path = `${dir}/big.bin`;
@@ -211,27 +302,138 @@ async function commonChecks(store, exists, readMissing) {
     await store.remove(path);
     await store.remove(`${dir}/never-${tag()}/x.png`);
   });
-  await check('登记失败补偿删除：登记时对象已在，失败后对象不在、抛出登记的错误', async () => {
-    const path = `${dir}/comp.png`;
+  await registrationChecks(store, exists, `${dir}/reg`, unreachable);
+}
+
+/** 受控小文件：旧内容、新内容与并发检查里他方写入的内容。 */
+const OLD_DOC = Buffer.from('previously registered object\n旧内容\n', 'utf8');
+const NEW_DOC = Buffer.from('Yudao stored document\n中文资料\n', 'utf8');
+const OTHER_DOC = Buffer.from('written by another uploader\n他方内容\n', 'utf8');
+
+/**
+ * 先写后登记的补偿：新建与覆盖分开，模拟的 infra_file 登记（fakeRegistry）代替数据库。exists 为独立核对（FTP、SFTP 先确认
+ * 父目录可访问）；unreachable 是同一远端但凭据错误或连接已断开的存储器，用来确认探测失败时不写入。
+ */
+async function registrationChecks(store, exists, dir, unreachable) {
+  const registerError = () => new Error('模拟 infra_file 登记失败');
+  await check('新建：写入前不存在，登记失败后本次对象已删除，抛出登记的错误、没有登记', async () => {
+    const registry = fakeRegistry();
+    const path = `${dir}/新建 ${tag()}.txt`;
+    assert((await store.stat(path)) === 'absent', '写入前应为 absent');
+    const failure = registerError();
     let seen = null;
-    const registerError = new Error('模拟 infra_file 登记失败');
     const error = await rejects(
       () =>
-        uploadThenRegister(store, path, PNG, 'image/png', async () => {
-          seen = await exists(path);
-          throw registerError;
+        uploadThenRegister(store, path, NEW_DOC, 'text/plain', async (mode) => {
+          seen = { mode, sha: await exists(path) };
+          throw failure;
         }),
       '登记失败',
     );
-    assert(error === registerError, `抛出的不是登记的错误：${errorShape(error)}`);
+    assert(error === failure && error.uploadMode === 'create', `抛出的不是登记的错误或分支不对：${errorShape(error)} ${error.uploadMode}`);
     assert(error.compensationError === undefined, `补偿删除失败：${errorShape(error.compensationError)}`);
-    assert(seen === sha(PNG), '登记时对象还不在（应先写对象再登记）');
-    assert((await exists(path)) === null, '补偿后对象仍在');
+    assert(seen?.mode === 'create' && seen.sha === sha(NEW_DOC), '登记时对象还不在（应先写对象再登记）');
+    assert((await exists(path)) === null && registry.snapshot(path) === '[]', '补偿后对象仍在或留下登记');
+    assert((await store.stat(path)) === 'absent', '客户端探测仍为 present');
   });
-  await check('登记成功时对象保留', async () => {
-    const path = `${dir}/kept.png`;
-    await uploadThenRegister(store, path, PNG, 'image/png', async () => {});
-    assert((await exists(path)) === sha(PNG), '登记成功后对象不在');
+  await check('新建：登记成功时对象保留并登记一次', async () => {
+    const registry = fakeRegistry();
+    const path = `${dir}/kept ${tag()}.txt`;
+    const result = await uploadThenRegister(store, path, NEW_DOC, 'text/plain', registry.register(path, NEW_DOC));
+    assert(result.mode === 'create', `分支 ${result.mode}`);
+    assert((await exists(path)) === sha(NEW_DOC), '登记成功后对象不在');
+    assert(registry.rows.get(path)?.length === 1, `登记 ${registry.snapshot(path)}`);
+  });
+  await check('覆盖：已登记的同名对象，新内容登记失败后恢复旧内容，原登记不变，备份已清理', async () => {
+    const registry = fakeRegistry();
+    const path = `${dir}/同名 ${tag()}.txt`;
+    await uploadThenRegister(store, path, OLD_DOC, 'text/plain', registry.register(path, OLD_DOC));
+    const before = registry.snapshot(path);
+    assert((await exists(path)) === sha(OLD_DOC) && registry.rows.get(path)?.length === 1, '原有对象或登记未确认');
+    const failure = registerError();
+    let seen = null;
+    const error = await rejects(
+      () =>
+        uploadThenRegister(store, path, NEW_DOC, 'text/plain', async (mode) => {
+          seen = { mode, sha: await exists(path) };
+          throw failure;
+        }),
+      '同名登记失败',
+    );
+    assert(error === failure && error.uploadMode === 'overwrite', `抛出的不是登记的错误或分支不对：${errorShape(error)} ${error.uploadMode}`);
+    assert(error.restoreError === undefined, `恢复失败：${errorShape(error.restoreError)}（备份 ${error.backupPath}）`);
+    assert(error.compensationError === undefined, `删除备份失败：${errorShape(error.compensationError)}`);
+    assert(seen?.mode === 'overwrite' && seen.sha === sha(NEW_DOC), '登记时应已是新内容（先写对象再登记，同 Java 的可见顺序）');
+    assert((await exists(path)) === sha(OLD_DOC), '失败后独立核对不是旧内容');
+    assertBytes(await store.read(path), OLD_DOC, '失败后客户端读回');
+    assert(registry.snapshot(path) === before, `原登记被改动：${registry.snapshot(path)}`);
+    assert((await exists(error.backupPath)) === null, `备份仍在：${error.backupPath}`);
+    return `备份 ${error.backupPath.slice(dir.length + 1)} 已删除`;
+  });
+  await check('覆盖：登记成功后为新内容、追加一条登记，备份已清理', async () => {
+    const registry = fakeRegistry();
+    const path = `${dir}/覆盖成功 ${tag()}.txt`;
+    await uploadThenRegister(store, path, OLD_DOC, 'text/plain', registry.register(path, OLD_DOC));
+    const result = await uploadThenRegister(store, path, NEW_DOC, 'text/plain', registry.register(path, NEW_DOC));
+    assert(result.mode === 'overwrite' && result.backupRemoveError === undefined, `分支 ${result.mode} ${errorShape(result.backupRemoveError)}`);
+    assert((await exists(path)) === sha(NEW_DOC), '覆盖成功后不是新内容');
+    assert((await exists(result.backupPath)) === null, `备份仍在：${result.backupPath}`);
+    assert(registry.rows.get(path)?.length === 2, `登记 ${registry.snapshot(path)}`);
+  });
+  await check('探测失败（错误凭据或连接已断开）：抛出原错误，不写入、不登记、不当作不存在', async () => {
+    const path = `${dir}/探测 ${tag()}.txt`;
+    let registered = false;
+    const error = await rejects(
+      () =>
+        uploadThenRegister(unreachable, path, NEW_DOC, 'text/plain', async () => {
+          registered = true;
+        }),
+      '探测失败',
+    );
+    assert(!registered && error.uploadMode === undefined, `探测失败后仍进入了写入分支 ${error.uploadMode}`);
+    assert((await exists(path)) === null, '探测失败后对象被写入');
+    return errorShape(error);
+  });
+  await concurrencyNotes(store, exists, dir);
+}
+
+/**
+ * 受控交错，只记录不断言（NOTE）：本进程顺序执行时上面的检查成立；他方（另一实例、前端预签名直传、其它系统）在探测之后、
+ * 补偿之前写同一路径时，四种协议都没有被本样板使用的原子条件，结果如下。
+ */
+async function concurrencyNotes(store, exists, dir) {
+  const describe = (digest) =>
+    digest === null ? '对象不存在' : digest === sha(OTHER_DOC) ? '他方内容' : digest === sha(OLD_DOC) ? '旧内容' : digest === sha(NEW_DOC) ? '本次内容' : `其它 ${digest}`;
+  await note('并发：探测为不存在之后他方写入同名对象，本次登记失败后的清理', async () => {
+    const path = `${dir}/并发新建 ${tag()}.txt`;
+    await rejects(
+      () =>
+        uploadThenRegister(
+          store,
+          path,
+          NEW_DOC,
+          'text/plain',
+          async () => {
+            throw new Error('模拟登记失败');
+          },
+          { afterProbe: () => store.upload(path, OTHER_DOC, 'text/plain') },
+        ),
+      '并发新建',
+    );
+    return `结束时${describe(await exists(path))}`;
+  });
+  await note('并发：覆盖的登记期间他方再次覆盖，本次登记失败后的恢复', async () => {
+    const path = `${dir}/并发覆盖 ${tag()}.txt`;
+    await store.upload(path, OLD_DOC, 'text/plain');
+    await rejects(
+      () =>
+        uploadThenRegister(store, path, NEW_DOC, 'text/plain', async () => {
+          await store.upload(path, OTHER_DOC, 'text/plain');
+          throw new Error('模拟登记失败');
+        }),
+      '并发覆盖',
+    );
+    return `结束时${describe(await exists(path))}`;
   });
 }
 
@@ -289,8 +491,26 @@ function awsStore(client, bucket) {
     async remove(path) {
       await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: path }));
     },
+    /** 先 HeadBucket 确认桶可访问（桶不存在的 HEAD 同样是 404），再 HeadObject：只有 404 算不存在。 */
+    async stat(path) {
+      await client.send(new HeadBucketCommand({ Bucket: bucket }));
+      try {
+        await client.send(new HeadObjectCommand({ Bucket: bucket, Key: path }));
+        return 'present';
+      } catch (error) {
+        if (error?.$metadata?.httpStatusCode === 404) return 'absent';
+        throw error;
+      }
+    },
+    /** 服务端复制（元数据随源对象）。 */
+    async copy(from, to) {
+      await client.send(new CopyObjectCommand({ Bucket: bucket, Key: to, CopySource: s3CopySource(bucket, from) }));
+    },
   };
 }
+
+/** x-amz-copy-source：桶名/对象名，对象名按段 URL 编码。 */
+const s3CopySource = (bucket, key) => `${bucket}/${key.split('/').map(encodeURIComponent).join('/')}`;
 
 async function s3Exists(signer, path) {
   const url = await signer(path);
@@ -320,8 +540,19 @@ async function probeAwsSdk() {
       assert(error.name === 'NoSuchKey' && error.$metadata?.httpStatusCode === 404, errorShape(error));
       return `${errorShape(error)}（Java S3FileClient 不捕获 NoSuchKeyException，按系统异常）`;
     },
+    awsStore(awsClient({ credentials: { ...s3Credentials(), secretAccessKey: `wrong-${tag()}` }, maxAttempts: 1 }).client, priv),
   );
 
+  await note('条件写 If-None-Match: * 对已有对象（远端原子新建的可用性，本 MinIO 版本）', async () => {
+    const path = `sc/${tag()}/cond.txt`;
+    await store.upload(path, OLD_DOC, 'text/plain');
+    const put = await timed(() =>
+      client.send(new PutObjectCommand({ Bucket: priv, Key: path, Body: NEW_DOC, ContentLength: NEW_DOC.length, IfNoneMatch: '*' })),
+    );
+    const after = await s3Exists(signGet, path);
+    const left = after === sha(OLD_DOC) ? '旧内容' : after === sha(NEW_DOC) ? '新内容' : String(after);
+    return `${put.error ? errorShape(put.error) : '写入成功'}；结束时为${left}`;
+  });
   await check('上传请求带 Content-Length、无分块编码与 aws-chunked（WHEN_REQUIRED）', async () => {
     sent.length = 0;
     await store.upload(`sc/${tag()}/len.png`, PNG, 'image/png');
@@ -455,6 +686,21 @@ function minioStore(client, bucket) {
     async remove(path) {
       await client.removeObject(bucket, path);
     },
+    /** 先确认桶存在（bucketExists 对 404 返回 false），再 statObject：只有 NotFound（HEAD 404）算不存在。 */
+    async stat(path) {
+      assert(await client.bucketExists(bucket), `桶不存在：${bucket}`);
+      try {
+        await client.statObject(bucket, path);
+        return 'present';
+      } catch (error) {
+        if (error?.code === 'NotFound') return 'absent';
+        throw error;
+      }
+    },
+    /** 服务端复制（copyObject 的三参数写法，源为 /桶/对象，由 minio 按 URI 转义）。 */
+    async copy(from, to) {
+      await client.copyObject(bucket, to, `/${bucket}/${from}`);
+    },
   };
 }
 
@@ -477,6 +723,7 @@ async function probeMinio() {
       assert(error.code === 'NoSuchKey', errorShape(error));
       return `${errorShape(error)}（Java 按系统异常）`;
     },
+    minioStore(minioClient({ secretKey: `wrong-${tag()}` }), priv),
   );
 
   await check('上传请求带 Content-Length、无分块编码（traceOn 抓请求头）', async () => {
@@ -585,7 +832,12 @@ function ftpAccess() {
 
 async function ftpConnect(overrides = {}) {
   const client = new FtpClient(FTP_TIMEOUT);
-  await client.access({ ...ftpAccess(), secure: false, ...overrides });
+  try {
+    await client.access({ ...ftpAccess(), secure: false, ...overrides });
+  } catch (error) {
+    client.close();
+    throw error;
+  }
   return client;
 }
 
@@ -594,10 +846,12 @@ const isFtp550 = (error) => error instanceof FTPError && error.code === 550;
 /**
  * basic-ftp 存储器：每次操作一个新连接（同一个 Client 不能并发，见并发检查），文件路径 = basePath + '/' + path（同 Java
  * getFilePath；相对路径按登录目录解析）。读取不存在返回 null（Java 550 → 404），删除不存在不报错（hutool delFile 返回 false）。
+ * stat 不靠 550 判断（目录不存在、无权限、不是文件都是 550）：从基础目录起逐级 LIST，只有在可进入的目录里列不到下一段才算
+ * 不存在；copy 经客户端下载再上传。access 覆盖登录参数（错误凭据的存储器）。
  */
-function ftpStore(basePath) {
+function ftpStore(basePath, access = {}) {
   const withClient = async (fn) => {
-    const client = await ftpConnect();
+    const client = await ftpConnect(access);
     try {
       return await fn(client);
     } finally {
@@ -609,30 +863,53 @@ function ftpStore(basePath) {
     const at = full.lastIndexOf('/');
     return { full, dir: full.slice(0, at), name: full.slice(at + 1) };
   };
+  const upload = (path, content) =>
+    withClient(async (client) => {
+      const { dir, name } = split(path);
+      await client.ensureDir(dir);
+      await client.uploadFrom(Readable.from(content), name);
+    });
+  const read = (path) =>
+    withClient(async (client) => {
+      const chunks = [];
+      const sink = new Writable({
+        write(chunk, _encoding, callback) {
+          chunks.push(chunk);
+          callback();
+        },
+      });
+      try {
+        await client.downloadTo(sink, split(path).full);
+      } catch (error) {
+        if (isFtp550(error)) return null;
+        throw error;
+      }
+      return Buffer.concat(chunks);
+    });
   return {
-    upload: (path, content) =>
+    upload,
+    stat: (path) =>
       withClient(async (client) => {
-        const { dir, name } = split(path);
-        await client.ensureDir(dir);
-        await client.uploadFrom(Readable.from(content), name);
-      }),
-    read: (path) =>
-      withClient(async (client) => {
-        const chunks = [];
-        const sink = new Writable({
-          write(chunk, _encoding, callback) {
-            chunks.push(chunk);
-            callback();
-          },
-        });
-        try {
-          await client.downloadTo(sink, split(path).full);
-        } catch (error) {
-          if (isFtp550(error)) return null;
-          throw error;
+        const segments = path.split('/');
+        const name = segments.pop();
+        await client.cd(basePath);
+        for (const segment of segments) {
+          const entry = (await client.list()).find((item) => item.name === segment);
+          if (!entry) return 'absent';
+          assert(entry.isDirectory, `路径中的 ${segment} 不是目录`);
+          await client.cd(segment);
         }
-        return Buffer.concat(chunks);
+        const entry = (await client.list()).find((item) => item.name === name);
+        if (!entry) return 'absent';
+        assert(entry.isFile, `${name} 不是普通文件`);
+        return 'present';
       }),
+    async copy(from, to) {
+      const content = await read(from);
+      assert(content !== null, `复制源不存在：${from}`);
+      await upload(to, content);
+    },
+    read,
     remove: (path) =>
       withClient(async (client) => {
         try {
@@ -670,6 +947,7 @@ async function probeFtp() {
         assert((await store.read(`${dir}/none.png`)) === null, '文件不存在应按 550 读成 null');
         return '目录、文件不存在都是 550，读成 null（Java FtpFileClient#getStream 返回 null → 404）';
       },
+      ftpStore(basePath, { password: `wrong-${tag()}` }),
     );
   }
   current = 'basic-ftp';
@@ -764,18 +1042,51 @@ async function sftpConnect(overrides = {}) {
   return client;
 }
 
-/** ssh2-sftp-client 存储器：共用一个连接（检查 SFTP 通道上的并发），路径同 Java getFilePath。 */
+const isSftpNoSuchFile = (error) => error?.code === 2 || error?.code === 'ENOENT';
+
+/**
+ * ssh2-sftp-client 存储器：共用一个连接（检查 SFTP 通道上的并发），路径同 Java getFilePath。stat 从基础目录起逐级确认是
+ * 目录，只有在确认存在的目录下 stat 报 NO_SUCH_FILE（2）才算不存在，其它错误（权限、连接已断开）抛出；copy 经客户端读回再写。
+ */
 function sftpStore(client, basePath) {
   const full = (path) => `${basePath}/${path}`;
-  return {
+  const statOrNull = async (target) => {
+    try {
+      return await client.stat(target);
+    } catch (error) {
+      if (isSftpNoSuchFile(error)) return null;
+      throw error;
+    }
+  };
+  const store = {
     async upload(path, content) {
       const target = full(path);
       await client.mkdir(target.slice(0, target.lastIndexOf('/')), true);
       await client.put(content, target);
     },
+    async stat(path) {
+      const segments = path.split('/');
+      const name = segments.pop();
+      let current = basePath;
+      assert((await client.stat(current)).isDirectory, `基础目录不是目录：${current}`);
+      for (const segment of segments) {
+        const info = await statOrNull(`${current}/${segment}`);
+        if (info === null) return 'absent';
+        assert(info.isDirectory, `路径中的 ${segment} 不是目录`);
+        current = `${current}/${segment}`;
+      }
+      const info = await statOrNull(`${current}/${name}`);
+      if (info === null) return 'absent';
+      assert(info.isFile, `${name} 不是普通文件`);
+      return 'present';
+    },
+    async copy(from, to) {
+      await store.upload(to, await client.get(full(from)));
+    },
     read: (path) => client.get(full(path)),
     remove: (path) => client.delete(full(path), true),
   };
+  return store;
 }
 
 async function probeSftp() {
@@ -784,6 +1095,8 @@ async function probeSftp() {
   const root = env('SC_SFTP_CONTAINER_ROOT');
   const basePath = env('SC_SFTP_BASE_PATH');
   const client = await sftpConnect();
+  const closed = await sftpConnect();
+  await closed.end();
   try {
     const store = sftpStore(client, basePath);
     await commonChecks(
@@ -791,9 +1104,10 @@ async function probeSftp() {
       async (path) => containerSha(container, `${root}${basePath}/${path}`),
       async (path) => {
         const error = await rejects(() => store.read(path), '读取不存在的文件');
-        assert(error.code === 'ENOENT' || error.code === 2, errorShape(error));
+        assert(isSftpNoSuchFile(error), errorShape(error));
         return `${errorShape(error)}（Java SftpFileClient 抛 JschRuntimeException，按系统异常）`;
       },
+      sftpStore(closed, basePath),
     );
     await check('删除不存在的文件：notFoundOK=false 时报错（Java rm 抛异常），true 时不报错', async () => {
       const error = await rejects(() => client.delete(`${basePath}/none-${tag()}.png`), '删除不存在');

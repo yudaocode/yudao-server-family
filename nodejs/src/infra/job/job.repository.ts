@@ -8,6 +8,7 @@ import type { EntityManager, ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 import { cleanBefore } from '../../framework/db/clean.js';
 import {
   executeUpdate,
+  type InsertKey,
   insertRow,
   markDeleted,
   notDeleted,
@@ -175,8 +176,9 @@ export class JobRepository {
     );
   }
 
-  insert(manager: EntityManager, values: Record<string, unknown>): Promise<bigint> {
-    return insertRow(manager, JOB_TABLE, values);
+  /** key 见 insertRow：发出 INSERT 前写入实际将用的主键，供写库结果不确定时重读。 */
+  insert(manager: EntityManager, values: Record<string, unknown>, key?: InsertKey): Promise<bigint> {
+    return insertRow(manager, JOB_TABLE, values, key);
   }
 
   updateById(manager: EntityManager, id: bigint, values: Record<string, unknown>): Promise<number> {

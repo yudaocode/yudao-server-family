@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Node.js 真库集成测试：新建本轮专用的数据库（MySQL，或 --db postgresql 时的 PostgreSQL）与 Redis 容器（随机端口、随机库名
 # 与凭据），用仓库根 sql/mysql/ruoyi-vue-pro.sql 或 sql/postgresql/ruoyi-vue-pro.sql 只读挂载初始化（另建一个同一用户可访问的
-# 空库 <库名>_peer；PostgreSQL 导入后把 system_tenant_seq 推过已用的最大租户编号，同 e2e/nodejs/run.sh），运行
+# 空库 <库名>_peer；PostgreSQL 导入后执行 scripts/postgresql-after-import.sql，同 e2e/nodejs/run.sh），运行
 # test/integration/*.it.ts，结束后删除容器。
 # 用法：pnpm test:integration [-- [--db mysql|postgresql] vitest 参数]；环境变量 DOCKER_CONTEXT_NAME（默认 desktop-linux）、
 # MYSQL_IMAGE（默认 mysql:8.4）、POSTGRES_IMAGE（默认 postgres:17-alpine）、REDIS_IMAGE（默认 redis:7-alpine）。
@@ -131,18 +131,11 @@ until db_query 'SELECT COUNT(*) FROM system_tenant' >/dev/null 2>&1; do
 done
 if [[ "$DB_KIND" == postgresql ]]; then
   DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
-  # 原样脚本的 system_tenant_seq 落后于种子数据里已用的租户编号（见 nodejs/AGENTS.md 第 6 节），只前移，根 SQL 不改
-  db_query "DO \$\$ DECLARE t text; m bigint; used bigint; BEGIN
-    SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
-    FOR t IN SELECT DISTINCT CAST(table_name AS text) FROM information_schema.columns
-             WHERE table_schema = current_schema() AND column_name = 'tenant_id' LOOP
-      EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
-      used := GREATEST(used, m);
-    END LOOP;
-    IF (SELECT last_value FROM system_tenant_seq) <= used THEN
-      PERFORM setval('system_tenant_seq', used);
-    END IF;
-  END \$\$;" >/dev/null || fail "推进 system_tenant_seq 失败"
+  # 部署步骤：原样脚本的 system_tenant_seq 落后于种子数据里已用的租户编号，执行部署方的序列校准脚本（只前移，
+  # 见 nodejs/AGENTS.md 第 6 节），根 SQL 不改。本轮账号是镜像的初始超级用户，即部署账号
+  (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -i -e PGPASSWORD "$DB_CONTAINER" \
+    psql -X -q -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - \
+    < "$NODE_DIR/scripts/postgresql-after-import.sql") >/dev/null 2>&1 || fail "执行 scripts/postgresql-after-import.sql 失败"
   DB_SCHEME=postgres
 else
   DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"

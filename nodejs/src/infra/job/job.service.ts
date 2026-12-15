@@ -14,7 +14,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
-import { insertAudit, isPostgres, setIfNotNull, sqlValue, updateAudit } from '../../framework/db/columns.js';
+import { insertAudit, type InsertKey, isPostgres, setIfNotNull, sqlValue, updateAudit } from '../../framework/db/columns.js';
 import { type PageResult, param } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/exception/service-exception.js';
@@ -204,11 +204,12 @@ export class JobService {
       }
       setIfNotNull(values, 'handler_param', req.handlerParam);
       let id: bigint;
+      // 发出 INSERT 前确定的实际主键：PostgreSQL 上是序列值（请求里的 id 不生效），写库结果不确定时按它重读
+      const key: InsertKey = { id: null };
       try {
-        // insertRow 返回实际主键（PostgreSQL 上为序列值，请求里的 id 不生效）
-        id = await this.repository.insert(this.manager, values);
+        id = await this.repository.insert(this.manager, values, key);
       } catch (error) {
-        await this.refresh(error, insertedRow(values, this.clock, now), [], plan);
+        await this.refresh(error, insertedRow(values, key.id, this.clock, now), [], plan);
         throw error;
       }
       this.applyPlanned(
@@ -446,19 +447,25 @@ function byHandlerName(handlerName: string): JobFilter {
 }
 
 /**
- * 创建写库出错、提交与否不确定时，库里能归属本次写入的行：自增编号未知，按写入的各列与创建时间（前后 1 秒）匹配，
- * 显式编号时再比较编号。锁内查重时没有同名处理器的未删除任务，同一进程不会另有匹配的行。
+ * 创建写库出错、提交与否不确定时，库里能归属本次写入的行：按写入的各列与创建时间（前后 1 秒）匹配；insertRow 在发出
+ * INSERT 前已确定主键时（PostgreSQL 的序列值，MySQL 的显式编号）再比较这个主键。请求里的 id 在 PostgreSQL 上被序列值覆盖，
+ * 不能用它比较（修订前按请求 id 重读，已提交的行查不到、不调度）。锁内查重时没有同名处理器的未删除任务，同一进程不会另有
+ * 匹配的行。
  */
-function insertedRow(values: Record<string, unknown>, clock: ZoneClock, now: Date): JobFilter {
+function insertedRow(values: Record<string, unknown>, id: bigint | null, clock: ZoneClock, now: Date): JobFilter {
   return (query) => {
     let result = query;
-    for (const column of ['handler_name', 'name', 'status', 'cron_expression', 'retry_count', 'retry_interval', 'monitor_timeout', 'handler_param', 'creator', 'id']) {
+    for (const column of ['handler_name', 'name', 'status', 'cron_expression', 'retry_count', 'retry_interval', 'monitor_timeout', 'handler_param', 'creator']) {
       const value = values[column];
       if (value === undefined || value === null) {
         continue;
       }
       const name = param();
       result = result.andWhere(`j.${column} = :${name}`, { [name]: sqlValue(value) });
+    }
+    if (id !== null) {
+      const name = param();
+      result = result.andWhere(`j.id = :${name}`, { [name]: id.toString() });
     }
     const from = param();
     const to = param();

@@ -102,7 +102,7 @@ export class CodegenService {
   private async withReader<T>(dataSourceConfigId: bigint, read: (reader: MetaReader) => Promise<T>): Promise<T> {
     const connection = await this.dataSources.openDataSource(dataSourceConfigId);
     if (connection === null) {
-      // 主库可以是 PostgreSQL（经 pg_catalog 读取）；其它数据源只支持 MySQL
+      // 编号 0 的主库：方言随本服务的连接（MySQL 或 PostgreSQL）；其它数据源的方言由 JDBC 地址决定（jdbc.ts openJdbc）
       const dialect = this.dataSource.options.type === 'postgres' ? 'postgresql' : 'mysql';
       return read(new MetaReader((sql, params) => this.dataSource.query<Array<Record<string, unknown>>>(sql, [...params]), dialect));
     }

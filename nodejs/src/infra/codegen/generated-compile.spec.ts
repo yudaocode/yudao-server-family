@@ -89,25 +89,31 @@ describe('生成的 TypeScript 后端代码', () => {
     expect(dto).toContain('  birth: LocalDate | null;');
     expect(files.get('service.ts')).toContain(`setIfNotNull(values, 'birth', req.birth === null ? null : req.birth.toString());`);
     expect(files.get('controller.ts')).toContain(`birth: query.dateRange('birth'),`);
-    // 非 BETWEEN 的 DATE 条件：pageReqVO.vm 的 LocalDate 不带注解，只认 yyyy-MM-dd
+    // 非 BETWEEN 的 DATE 条件：pageReqVO.vm 的 LocalDate 只带 @Schema（不带 @DateTimeFormat），只认 yyyy-MM-dd；类型错误文案带 @Schema 全名
     expect(repository).toContain('  hired: string | null;');
-    expect(repository).toContain("eqIfPresent(query, 't.`hired`', req.hired);");
-    expect(repository).toContain("compareIfPresent(query, 't.`until`', '<=', req.until);");
-    expect(files.get('controller.ts')).toContain(`hired: query.localDate('hired'),`);
-    expect(files.get('controller.ts')).toContain(`until: query.localDate('until'),`);
-    // 非 BETWEEN 的 datetime 条件：不带注解的 LocalDateTime，只认 ISO 的 T 写法，按本地时间文本比较
+    expect(repository).toContain("eqIfPresent(query, qualifiedColumn(manager, 't', 'hired'), req.hired);");
+    expect(repository).toContain("compareIfPresent(query, qualifiedColumn(manager, 't', 'until'), '<=', req.until);");
+    expect(files.get('controller.ts')).toContain(`hired: query.localDate('hired', PAGE_REQ_VO_ANNOTATIONS),`);
+    expect(files.get('controller.ts')).toContain(`until: query.localDate('until', PAGE_REQ_VO_ANNOTATIONS),`);
+    // 非 BETWEEN 的 datetime 条件：只带 @Schema 的 LocalDateTime，只认 ISO 的 T 写法，按本地时间文本比较
     expect(repository).toContain('  seen: string | null;');
-    expect(repository).toContain("compareIfPresent(query, 't.`seen`', '>=', req.seen);");
-    expect(files.get('controller.ts')).toContain(`seen: query.localDateTime('seen'),`);
+    expect(repository).toContain("compareIfPresent(query, qualifiedColumn(manager, 't', 'seen'), '>=', req.seen);");
+    expect(files.get('controller.ts')).toContain(`seen: query.localDateTime('seen', PAGE_REQ_VO_ANNOTATIONS),`);
     // LIKE 同样是标量 java.time 类型（pageReqVO.vm 只有 BETWEEN 生成数组）：绑定同上，条件由 Node 按方言格式化列后比较
     expect(repository).toContain('  dayLike: string | null;');
-    expect(repository).toContain("localDateLikeIfPresent(query, 't.`day_like`', req.dayLike);");
-    expect(files.get('controller.ts')).toContain(`dayLike: query.localDate('dayLike'),`);
+    expect(repository).toContain("localDateLikeIfPresent(query, qualifiedColumn(manager, 't', 'day_like'), req.dayLike);");
+    expect(files.get('controller.ts')).toContain(`dayLike: query.localDate('dayLike', PAGE_REQ_VO_ANNOTATIONS),`);
     expect(repository).toContain('  seenLike: string | null;');
-    expect(repository).toContain("localDateTimeLikeIfPresent(query, 't.`seen_like`', req.seenLike);");
-    expect(files.get('controller.ts')).toContain(`seenLike: query.localDateTime('seenLike'),`);
+    expect(repository).toContain("localDateTimeLikeIfPresent(query, qualifiedColumn(manager, 't', 'seen_like'), req.seenLike);");
+    expect(files.get('controller.ts')).toContain(`seenLike: query.localDateTime('seenLike', PAGE_REQ_VO_ANNOTATIONS),`);
     // 字符串列的 LIKE 不变
-    expect(repository).toContain("likeIfPresent(query, 't.`user-name`',");
+    expect(repository).toContain("likeIfPresent(query, qualifiedColumn(manager, 't', 'user-name'),");
+    // 列名在运行时按方言加引号（MySQL 反引号、PostgreSQL 双引号），生成物里不再写死反引号
+    expect(repository).not.toContain('`user-name`');
+    expect(repository).toContain(".select(selectColumnsAs(manager, 't', COLUMNS))");
+    expect(repository).toContain("[[qualifiedColumn(manager, 't', 'id'), 'DESC']],");
+    expect(repository).toContain('query.andWhere(`${quoteIdentifier(manager, \'id\')} = :id`, { id: sqlValue(id) })');
+    expect(repository).toContain('query.andWhere(`${quoteIdentifier(manager, \'id\')} IN (:...ids)`, { ids: sqlValue(ids) })');
   });
 
   // 每个夹具生成的代码写到 src 下的临时目录（相对路径引用 framework），经 tsc 与 ESLint 检查，结束后删除

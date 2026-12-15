@@ -38,8 +38,11 @@ const PG_TYPES = {
 };
 
 /**
- * PostgreSQL 地址的 `sslmode`（libpq 写法）：缺省与 disable 为明文；require 加密但不校验证书；verify-ca、verify-full
- * 校验证书链与主机名（Node 只能两者都校验，同 MySQL 的 VERIFY_IDENTITY）。其它参数或取值拒绝启动，不静默忽略。
+ * 主库地址的 `sslmode`（libpq 写法）：缺省与 disable 为明文；require 加密但不校验证书；verify-ca、verify-full 都校验证书链
+ * 与主机名。主库的 verify-ca 比 libpq 严格是本仓库规范选定的语义（nodejs/AGENTS.md 第 11 节，与 MySQL 外置数据源把 VERIFY_CA
+ * 当作 VERIFY_IDENTITY 一致），不是 Node 做不到只验证书链：外置 `jdbc:postgresql://` 数据源的 verify-ca 就用
+ * `checkServerIdentity` 跳过主机名（infra/db/jdbc.ts pgSslAttempts，与 pgjdbc 一致）。主库不放宽。两个入口在测试证书上的
+ * 实测边界见 nodejs/AGENTS.md 第 11 节「sslmode 实测」。其它参数或取值拒绝启动，不静默忽略。
  */
 function pgSsl(url: URL): false | { rejectUnauthorized: boolean } {
   for (const key of url.searchParams.keys()) {
