@@ -67,21 +67,13 @@ EXCLUDED = [
      "PHP 的 FPM 脚本不因断开中止，请求不取消，实跑错误日志 0 条。渠道关闭，发送日志是 IGNORE、没有对外投递；固定 Java "
      "9be291b8 真实 Tomcat、关闭渠道时同样为验证码 1、IGNORE 发送日志 1、API 错误日志 0。PHP 的结果由 "
      "e2e/php/test_php_sms_disconnect.py 断言"),
-    (("test_infra_job.JobCrudTest.test_create_get_update_status_delete",
-      "test_infra_job.JobCrudTest.test_negative_explicit_id_rolls_back"),
-     "处理器未登记：用例用 system 的 tokenCleanJob 与 demoJob 建任务、改处理器名，PHP 只登记 infra 的三个清理任务（php/AGENTS.md "
-     "第 9 节），按 1_001_001_006 拒绝；创建、修改、状态切换、分页、下次触发时间、删除与负数编号回滚由 "
-     "e2e/php/test_php_job.py 换用 PHP 已登记的处理器断言"),
-    (("test_infra_job.JobExecutionTest.test_trigger_demo_job",),
-     "处理器未登记：用例触发 system 的 demoJob（每个未删除租户一项「用户数量：N」），PHP 只登记 infra 的三个清理任务（php/AGENTS.md "
-     "第 9 节），触发时按 NoSuchBeanDefinitionException 写失败日志"),
-    (("test_infra_job.JobExecutionTest.test_clean_jobs_cutoff_on_five_tables",),
-     "处理器未登记：用例用 system 的 tokenCleanJob 与五张表（含 system 的令牌表）断言清理截止值，PHP 没有登记 tokenCleanJob；"
-     "infra 三个清理处理器的截止值与删除由集成测试 JobLogServiceTest 与 JobExecutionTest 在真库上验证"),
-    (("test_infra_job.JobConcurrencyTest.test_concurrent_create_and_rename_same_handler",
-      "test_infra_job.JobConcurrencyTest.test_one_shot_fires_when_last_time_passes_during_write"),
-     "处理器未登记：用例用 system 的 tokenCleanJob 建任务，PHP 没有登记；处理器名并发创建串行由 e2e/php/test_php_job.py 与"
-     "集成测试 JobServiceTest（MySQL 命名锁）断言，一次性表达式的触发由 e2e/php/test_php_job_schedule.py 断言"),
+    (("test_infra_job.JobConcurrencyTest.test_one_shot_fires_when_last_time_passes_during_write",),
+     "触发时刻的计算点不同（php/AGENTS.md 第 13 节）：用例照 Go 断言写库前算好第一次触发、写库被锁挡到唯一触发时刻过去后"
+     "创建仍成功并触发一次；PHP 的 createJob 照 Java 源码顺序在插入之后才校验「不再触发」（Java 先 jobMapper.insert、"
+     "再 SchedulerManager#addJob 现建触发器并在 scheduleJob 里计算第一次触发），被挡过触发时刻后按系统异常回滚，"
+     "MySQL、PostgreSQL 两轮实跑都在 create 子项得到 500；这个阻塞场景没有 Java 实跑。update 子项在 PHP 上通过"
+     "（PHP 的 updateJob 在写库前校验，与 Java 源码顺序相反，同样未经 Java 实跑）。一次性表达式的正常触发由 "
+     "e2e/php/test_php_job_schedule.py 断言"),
     (("test_infra_job.JobConcurrencyTest.test_pause_and_delete_commit_when_client_disconnects",
       "test_infra_job.JobConcurrencyTest.test_delete_cancels_queued_trigger",
       "test_infra_job.JobConcurrencyTest.test_sync_cancels_queued_trigger_of_removed_job"),

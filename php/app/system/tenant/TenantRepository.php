@@ -50,6 +50,16 @@ final class TenantRepository
     }
 
     /**
+     * TenantServiceImpl#getTenantIdList：全部未删除租户的编号（不看状态与过期时间），按编号升序。
+     *
+     * @return list<int>
+     */
+    public function selectIdList(ConnectionInterface $conn): array
+    {
+        return array_map(intval(...), array_values($this->query($conn)->order('id')->column('id')));
+    }
+
+    /**
      * @return list<TenantDO>
      */
     public function selectListByStatus(ConnectionInterface $conn, int $status): array

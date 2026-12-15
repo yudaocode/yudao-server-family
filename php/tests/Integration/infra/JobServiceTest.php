@@ -53,7 +53,7 @@ final class JobServiceTest extends IntegrationTestCase
         $service = self::make(JobService::class);
         // CRON → 处理器名唯一 → 处理器已登记
         self::assertSame(1_001_001_005, $this->code(fn() => $service->createJob(1, $this->req(cron: 'bad'))));
-        self::assertSame(1_001_001_006, $this->code(fn() => $service->createJob(1, $this->req(handler: 'tokenCleanJob'))));
+        self::assertSame(1_001_001_006, $this->code(fn() => $service->createJob(1, $this->req(handler: 'itNotRegisteredJob'))));
         // 表达式合法但不再触发、请求里的负数编号：插入后失败，事务回滚、不留行
         $before = $this->jobCount();
         try {

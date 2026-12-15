@@ -1,10 +1,10 @@
 """定时任务管理与执行日志（JobController、JobLogController：FPM 只写 infra_job，调度进程 yudao:job 按库对齐）。
 
-e2e/go/test_infra_job.py 里依赖 system 处理器（tokenCleanJob、demoJob）的用例按 run_tests.py 的 EXCLUDED 排除，这里补 PHP
-的实际行为；调度、手动触发、同步与停止的行为在 test_php_job_schedule.py：
+与 e2e/go/test_infra_job.py 一起运行（共用用例里 PHP 的真实差异按 run_tests.py 的 EXCLUDED 排除），这里补 PHP
+自己的写库细节；调度、手动触发、同步与停止的行为在 test_php_job_schedule.py：
 
-- 处理器：PHP 只登记 infra 的 jobLogCleanJob、accessLogCleanJob、errorLogCleanJob（php/AGENTS.md 第 9 节），
-  用例借用这三个处理器的种子行（编号 25、26、27）：开始前把种子行逻辑删除，结束时恢复。
+- 处理器：PHP 登记 infra 的 jobLogCleanJob、accessLogCleanJob、errorLogCleanJob 与 system 的 tokenCleanJob、demoJob
+  （php/AGENTS.md 第 9 节）。用例借用 infra 三个处理器的种子行（编号 25、26、27）：开始前把种子行逻辑删除，结束时恢复。
 - 创建、修改、状态切换、删除只写库（调度进程按库对齐）：本模块断言库里的列，不断言调度结果。
 - 「执行一次」与「同步」：这里只断言不需要调度进程的部分（校验与权限的先后）；经调度进程回执的成功与失败在 test_php_job_schedule.py。
 - 同一处理器名的并发创建串行（MySQL 命名锁）：只有一个成功，其余报 1_001_001_001。
@@ -33,7 +33,7 @@ CRON_INVALID = error(1_001_001_005, "CRON 表达式不正确")
 BEAN_NOT_EXISTS = error(1_001_001_006, "定时任务的处理器 Bean 不存在，注意 Bean 默认首字母小写")
 
 REGISTERED = ("accessLogCleanJob", "errorLogCleanJob", "jobLogCleanJob")
-UNREGISTERED = "tokenCleanJob"  # system 的处理器，PHP 没有登记
+UNREGISTERED = "e2eNoSuchJob"  # 没有登记的处理器名（库里也没有任务用它）
 
 
 def job_body(handler="accessLogCleanJob", **overrides):

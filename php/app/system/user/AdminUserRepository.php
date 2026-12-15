@@ -119,6 +119,14 @@ final class AdminUserRepository
     }
 
     /**
+     * 租户内未删除的用户数，不套数据权限（DemoJob 的 adminUserMapper.selectList().size()：调度线程没有登录用户）。
+     */
+    public function countAll(ConnectionInterface $conn, TenantScope $scope): int
+    {
+        return (int) $this->query($conn, $scope)->count();
+    }
+
+    /**
      * @param array<string, mixed> $row null 的列不写（取列默认值）
      */
     public function insert(ConnectionInterface $conn, TenantScope $scope, array $row, ?int $operator): int

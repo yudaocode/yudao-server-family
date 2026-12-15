@@ -187,4 +187,21 @@ final class OAuth2TokenRepository
             Db::markDeleted($scope->table($conn, self::REFRESH)->whereIn('id', $ids), self::REFRESH);
         }
     }
+
+    /**
+     * OAuth2RefreshTokenMapper#deleteByExpiresTimeLt 的循环（OAuth2TokenServiceImpl#cleanRefreshToken）：物理删除
+     * expires_time 早于「当前时间 - exceedDay 天」的行，不分租户、不看 deleted，每批 deleteLimit 条直到不满一批。
+     */
+    public function cleanRefreshTokens(ConnectionInterface $conn, int $exceedDay, int $deleteLimit): int
+    {
+        return Db::cleanBefore($conn, self::REFRESH, 'expires_time', $this->config->now(), $exceedDay, $deleteLimit);
+    }
+
+    /**
+     * OAuth2AccessTokenMapper#deleteByExpiresTimeLt 的循环（OAuth2TokenServiceImpl#cleanAccessToken），同上。
+     */
+    public function cleanAccessTokens(ConnectionInterface $conn, int $exceedDay, int $deleteLimit): int
+    {
+        return Db::cleanBefore($conn, self::ACCESS, 'expires_time', $this->config->now(), $exceedDay, $deleteLimit);
+    }
 }

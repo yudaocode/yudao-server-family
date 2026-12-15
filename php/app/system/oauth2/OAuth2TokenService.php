@@ -296,6 +296,23 @@ final class OAuth2TokenService
     }
 
     /**
+     * Java cleanRefreshToken：物理删除过期 exceedDay 天的刷新令牌（忽略租户），返回删除条数。
+     */
+    public function cleanRefreshToken(int $exceedDay, int $deleteLimit): int
+    {
+        return $this->repository->cleanRefreshTokens($this->conn, $exceedDay, $deleteLimit);
+    }
+
+    /**
+     * Java cleanAccessToken：物理删除过期 exceedDay 天的访问令牌（忽略租户），返回删除条数。Redis 里的缓存不动
+     * （同 Java：缓存的过期时间就是令牌的过期时间，早已过期）。
+     */
+    public function cleanAccessToken(int $exceedDay, int $deleteLimit): int
+    {
+        return $this->repository->cleanAccessTokens($this->conn, $exceedDay, $deleteLimit);
+    }
+
+    /**
      * @param array{clientId: string, accessTokenValiditySeconds: int, refreshTokenValiditySeconds: int} $client
      */
     private function insertAccessToken(ConnectionInterface $tx, OAuth2RefreshTokenDO $refresh, array $client, ?int $operator): OAuth2AccessTokenDO

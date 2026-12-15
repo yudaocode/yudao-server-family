@@ -18,6 +18,8 @@ use app\infra\job\AccessLogCleanJob;
 use app\infra\job\ErrorLogCleanJob;
 use app\infra\job\JobLogCleanJob;
 use app\infra\logger\ApiLogService;
+use app\system\job\DemoJob;
+use app\system\job\TokenCleanJob;
 use app\system\logger\OperateLogService;
 use app\system\security\SystemSecurityBackend;
 use PHPUnit\Framework\TestCase;
@@ -62,10 +64,12 @@ abstract class IntegrationTestCase extends TestCase
             SecurityBackend::class => SystemSecurityBackend::class,
             OperateLogWriter::class => OperateLogService::class,
             ApiLogWriter::class => ApiLogService::class,
-            JobHandlerRegistry::class => static fn(JobLogCleanJob $jobLog, AccessLogCleanJob $accessLog, ErrorLogCleanJob $errorLog): JobHandlerRegistry => new JobHandlerRegistry([
+            JobHandlerRegistry::class => static fn(JobLogCleanJob $jobLog, AccessLogCleanJob $accessLog, ErrorLogCleanJob $errorLog, TokenCleanJob $tokenClean, DemoJob $demo): JobHandlerRegistry => new JobHandlerRegistry([
                 $jobLog,
                 $accessLog,
                 $errorLog,
+                $tokenClean,
+                $demo,
             ]),
         ]);
 
