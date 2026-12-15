@@ -158,7 +158,9 @@ func goQuery(c *genColumn, g goColumn) (queryType, bind, condition string) {
 		condition = "q = db.JSONArrayContainsIfPresent(q, " + column + ", " + field + ", " +
 			map[bool]string{true: "true", false: "false"}[c.ListOperationCondition == "!="] + ")"
 	case c.ListOperationCondition == "BETWEEN" && g.Kind == "time":
-		queryType, bind = "web.TimeRange", "b.TimeRange("+name+")"
+		// 生成的字段带 @Schema 与 @DateTimeFormat：LocalDateTime[] 用 DateTimeRange（错误文案同生成的 VO），不用手写
+		// 模块的 TimeRange
+		queryType, bind = "web.TimeRange", "b.DateTimeRange("+name+")"
 		if localDate {
 			bind = "b.LocalDateRange(" + name + ")"
 		}
@@ -173,8 +175,12 @@ func goQuery(c *genColumn, g goColumn) (queryType, bind, condition string) {
 		condition = "q = db.CompareIfPresent(q, " + column + ", " + quoteGo(c.ListOperationCondition) + ", " + field + ")"
 	case c.ListOperationCondition == "LIKE" && g.Kind == "time":
 		// 固定 Java 的 mapper 对 LocalDate、LocalDateTime 调 likeIfPresent(String) 编译不过，没有 Java 结果；Go 按文本
-		// 绑定，对列的文本形式包含匹配（PostgreSQL 先转 text）
-		condition = "q = db.LikeTextIfPresent(q, " + column + ", " + field + ")"
+		// 绑定，对列显式格式化的文本包含匹配（DATE 为 yyyy-MM-dd，DATETIME 到微秒，不随 PostgreSQL 的 DateStyle 变化）
+		like := "LikeDateTimeIfPresent"
+		if c.JavaType == "LocalDate" {
+			like = "LikeDateIfPresent"
+		}
+		condition = "q = db." + like + "(q, " + column + ", " + field + ")"
 	case c.ListOperationCondition == "LIKE":
 		condition = "q = db.LikeIfPresent(q, " + column + ", " + field + ")"
 	}

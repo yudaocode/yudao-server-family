@@ -277,7 +277,7 @@ func TestStartOfDay(t *testing.T) {
 		}
 		return loc
 	}
-	havana, beirut, apia := load("America/Havana"), load("Asia/Beirut"), load("Pacific/Apia")
+	havana, beirut, apia, hebron := load("America/Havana"), load("Asia/Beirut"), load("Pacific/Apia"), load("Asia/Hebron")
 	for _, c := range []struct {
 		loc   *time.Location
 		year  int
@@ -295,10 +295,84 @@ func TestStartOfDay(t *testing.T) {
 		{apia, 2011, 12, 29, "2011-12-29T00:00:00-10:00", true},
 		{apia, 2011, 12, 30, "", false},
 		{apia, 2011, 12, 31, "2011-12-31T00:00:00+14:00", true},
+		// 01:00 +03:00 拨回 00:00 +02:00，零点出现两次：取较早的 +03:00（Java 实跑，e642dfc 之前 Go 为 +02:00）
+		{hebron, 2021, 10, 29, "2021-10-29T00:00:00+03:00", true},
+		{hebron, 2021, 10, 28, "2021-10-28T00:00:00+03:00", true},
+		{hebron, 2021, 10, 30, "2021-10-30T00:00:00+02:00", true},
 	} {
 		got, ok := startOfDay(c.year, c.month, c.day, c.loc)
 		if ok != c.ok || (ok && got.Format(time.RFC3339) != c.want) {
 			t.Errorf("%s %d-%d-%d：%s %v，应为 %s %v", c.loc, c.year, c.month, c.day, got.Format(time.RFC3339), ok, c.want, c.ok)
+		}
+	}
+}
+
+// TestLocalDateMidnightOverlap 服务时区在零点拨回（Asia/Hebron 2021-10-29：01:00 +03:00 拨回 00:00 +02:00，零点出现
+// 两次）：字符串、数组、带 Z 的字符串与当天的毫秒时间戳都取较早的零点 +03:00（java.time atStartOfDay，固定 Java 实跑回执
+// output/family-six-system-infra.PUzvG2/dec15-go-e642-independent-date.r_csih7k/java-date.log；e642dfc 四种都为 +02:00）。
+// 两个时刻在服务时区的墙上时间都是 2021-10-29 00:00，写入 DATE 列的值相同（两库实测见 test_infra_codegen_generated.py
+// 的 TestGeneratedHTTP），差别只在时刻本身。
+func TestLocalDateMidnightOverlap(t *testing.T) {
+	hebron, err := time.LoadLocation("Asia/Hebron")
+	if err != nil {
+		t.Skip("本机没有 Asia/Hebron 时区数据：", err)
+	}
+	saved := TimeZone()
+	t.Cleanup(func() { SetTimeZone(saved) })
+	SetTimeZone(hebron)
+	noon := time.Date(2021, 10, 29, 12, 0, 0, 0, hebron).UnixMilli()
+	for _, value := range []string{`"2021-10-29"`, `[2021,10,29]`, `"2021-10-29T00:00:00Z"`, strconv.FormatInt(noon, 10)} {
+		var got struct {
+			BirthDate *LocalDate `json:"birthDate"`
+		}
+		if err := DecodeJSON([]byte(`{"birthDate":`+value+`}`), &got); err != nil || got.BirthDate == nil {
+			t.Fatalf("%s：%v", value, err)
+		}
+		at := got.BirthDate.TimePtr()
+		if at.Format(time.RFC3339) != "2021-10-29T00:00:00+03:00" {
+			t.Errorf("%s：%s，应为 2021-10-29T00:00:00+03:00", value, at.Format(time.RFC3339))
+		}
+		if old := time.Date(2021, 10, 29, 0, 0, 0, 0, hebron); old.Equal(*at) || old.Format(time.DateTime) != at.Format(time.DateTime) {
+			t.Errorf("%s：time.Date 的 %s 与 %s 应是同一墙上时间的两个时刻", value, old.Format(time.RFC3339), at.Format(time.RFC3339))
+		}
+	}
+}
+
+// TestLocalDatePlusYear `+` 加 5 位以上、在 1–9999 内的年份（ISO_LOCAL_DATE 的 EXCEEDS_PAD）即这一年的普通日期，同 Java
+// 实跑（testdata/date_query_java_probe.tsv 的 r18 行；e642dfc 之前请求体为系统异常、查询为 400）；`+` 只带 4 位为 400，
+// 超出 1–9999 的请求体为系统异常、查询为 400（go/AGENTS.md 第 13 节）。
+func TestLocalDatePlusYear(t *testing.T) {
+	saved := TimeZone()
+	t.Cleanup(func() { SetTimeZone(saved) })
+	SetTimeZone(time.UTC)
+	for value, want := range map[string]string{`"+02024-01-02"`: "2024-01-02", `"+002024-02-29"`: "2024-02-29",
+		`" +09999-12-31 "`: "9999-12-31", `"+00001-01-01"`: "0001-01-01"} {
+		var got struct {
+			BirthDate *LocalDate `json:"birthDate"`
+		}
+		if err := DecodeJSON([]byte(`{"birthDate":`+value+`}`), &got); err != nil || got.BirthDate.TimePtr().Format(time.DateOnly) != want {
+			t.Errorf("%s：%v %v，应为 %s", value, got.BirthDate.TimePtr(), err, want)
+		}
+	}
+	for _, value := range []string{`"+00000-01-01"`, `"+10000-01-01"`} {
+		var got struct {
+			BirthDate *LocalDate `json:"birthDate"`
+		}
+		err := DecodeJSON([]byte(`{"birthDate":`+value+`}`), &got)
+		var coded *exception.ServiceError
+		if err == nil || errors.As(err, &coded) {
+			t.Errorf("%s：%v %v，应为系统异常", value, got.BirthDate.TimePtr(), err)
+		}
+	}
+	for query, want := range map[string]string{"birthDate=%2B02024-01-02": "2024-01-02", "birthDate=%2B2024-01-02": "",
+		"birthDate=%2B10000-01-02": "", "birthDate=%2B00000-01-02": ""} {
+		got, err := ParamsFromQuery(query).PropLocalDate("birthDate")
+		if want == "" {
+			if err == nil {
+				t.Errorf("%s：%v，应为 400", query, got)
+			}
+		} else if err != nil || got.Format(time.DateOnly) != want {
+			t.Errorf("%s：%v %v，应为 %s", query, got, err, want)
 		}
 	}
 }

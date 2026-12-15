@@ -20,9 +20,38 @@ func LikeIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
 	return query.Where(column+" LIKE ?", "%"+*value+"%")
 }
 
-// LikeTextIfPresent 日期、日期时间列的 likeIfPresent（代码生成里 DATE、DATETIME 列选了 LIKE 条件）：按列的文本形式
-// 包含匹配。MySQL 隐式转换为 `yyyy-MM-dd`、`yyyy-MM-dd HH:mm:ss` 再比较；PostgreSQL 没有 date、timestamp 到 text 的
-// 隐式转换（`date ~~ unknown`，42883，修订前系统异常），先 `CAST(列 AS TEXT)`，默认 DateStyle（ISO）下文本形式相同。
+// LikeDateIfPresent DATE 列的 likeIfPresent（代码生成里 DATE 列选了 LIKE 条件；固定 Java 的 mapper 调
+// likeIfPresent(String)、传 LocalDate 编译不过，没有 Java 结果）：值按文本绑定，对列显式格式化成的 `yyyy-MM-dd` 做包含
+// 匹配——MySQL `DATE_FORMAT(列, '%Y-%m-%d')`，PostgreSQL `to_char(列, 'YYYY-MM-DD')`，不随会话的 DateStyle 变化（r18
+// 之前 PostgreSQL 用 `CAST(列 AS TEXT)`，`SQL, DMY` 会话下文本为 `02/01/2000`，ISO 写法查不到）。列为 NULL 不命中。
+func LikeDateIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
+	return likeFormatted(query, "DATE_FORMAT("+column+", '%Y-%m-%d')", "to_char("+column+", 'YYYY-MM-DD')", value)
+}
+
+// LikeDateTimeIfPresent DATETIME 列的 likeIfPresent（同 LikeDateIfPresent，Java 同样编译不过）：对列显式格式化到
+// 微秒的 `yyyy-MM-dd HH:mm:ss.ffffff` 做包含匹配——MySQL `DATE_FORMAT(列, '%Y-%m-%d %H:%i:%s.%f')`，PostgreSQL
+// `to_char(列, 'YYYY-MM-DD HH24:MI:SS.US')`。小数固定 6 位，与列的小数位数和会话设置无关，两库对同一值命中相同：
+// `.1`、`.100000` 都命中 `.100000`（r18 之前 PostgreSQL 的文本去掉小数尾零，`.100000` 只在 MySQL 命中），
+// `12:00:00` 命中这一秒内任意小数，带 `T` 的写法不命中。
+func LikeDateTimeIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
+	return likeFormatted(query, "DATE_FORMAT("+column+", '%Y-%m-%d %H:%i:%s.%f')",
+		"to_char("+column+", 'YYYY-MM-DD HH24:MI:SS.US')", value)
+}
+
+func likeFormatted(query *gorm.DB, mysqlExpr, postgresExpr string, value *string) *gorm.DB {
+	if value == nil || !hasText(*value) {
+		return query
+	}
+	expr := mysqlExpr
+	if IsPostgres(query) {
+		expr = postgresExpr
+	}
+	return query.Where(expr+" LIKE ?", "%"+*value+"%")
+}
+
+// LikeTextIfPresent r18 之前代码生成里 DATE、DATETIME 列 LIKE 条件用的函数，留给已生成的代码：MySQL 按列的隐式文本，
+// PostgreSQL 先 `CAST(列 AS TEXT)`——文本随 DateStyle 变化，timestamp 去掉小数尾零，两库对同一值可能命中不同。新生成
+// 的代码用 LikeDateIfPresent、LikeDateTimeIfPresent，已生成的需要重新生成。
 func LikeTextIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
 	if value == nil || !hasText(*value) {
 		return query

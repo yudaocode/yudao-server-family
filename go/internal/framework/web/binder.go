@@ -71,17 +71,25 @@ func (b *QueryBinder) Time(name string) *time.Time {
 	return value
 }
 
-// LocalDate `LocalDate` 字段（不带 `@DateTimeFormat`，规则见 Params.PropLocalDate）。
+// LocalDate 代码生成的 `@Schema LocalDate` 字段（不带 `@DateTimeFormat`，规则见 Params.PropLocalDate）。
 func (b *QueryBinder) LocalDate(name string) *time.Time {
 	value, err := b.params.PropLocalDate(name)
 	b.record(name, err)
 	return value
 }
 
-// LocalDateRange `LocalDate[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，规则见
+// LocalDateRange 代码生成的 `@Schema @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDate[]` 字段（规则见
 // Params.PropLocalDateRange），出错时按出错的属性名（`name` 或 `name[i]`）登记。
 func (b *QueryBinder) LocalDateRange(name string) TimeRange {
 	value, property, err := b.params.PropLocalDateRange(name)
+	b.record(property, err)
+	return value
+}
+
+// DateTimeRange 代码生成的 `@Schema @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime[]` 字段（规则见
+// Params.PropDateTimeRange），出错时按出错的属性名登记；手写模块的 `LocalDateTime[]` 用 TimeRange。
+func (b *QueryBinder) DateTimeRange(name string) TimeRange {
+	value, property, err := b.params.PropDateTimeRange(name)
 	b.record(property, err)
 	return value
 }

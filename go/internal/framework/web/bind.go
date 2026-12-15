@@ -580,9 +580,10 @@ func assignLocalDate(field reflect.Value, value any, path string) error {
 // Jackson 为 InvalidFormatException，GlobalExceptionHandler 返回 400「请求参数类型错误:{去掉空白后的原文}」。结果是
 // 该日期在服务时区的开始时刻（startOfDay：通常是零点，零点拨快的日子是跳变后的首个时刻）。
 //
-// 带符号的年份照 ISO_LOCAL_DATE 的 EXCEEDS_PAD 与 STRICT 校验：不合法（月日不存在、`-0000`、超出 ±999999999）同为
-// 400；合法的（`-0001-01-01`、`+12000-01-02`）Java 接受，超出 MySQL DATE 的范围，这里按系统异常（不当作客户端
-// 格式错误）。
+// 带符号的年份照 ISO_LOCAL_DATE 的 EXCEEDS_PAD 与 STRICT 校验：不合法（月日不存在、`-0000`、`+` 只带 4 位、超出
+// ±999999999）同为 400；合法且在 1–9999 内的（`+02024-01-02`、`+002024-01-02`，只能是 `+` 加 5 位以上）即这一年的
+// 普通日期（e642dfc 之前为系统异常）；合法而超出 1–9999 的（`-0001-01-01`、`+00000-01-01`、`+12000-01-02`）Java
+// 接受，超出 MySQL DATE 的范围，这里按系统异常（不当作客户端格式错误）。
 func localDateString(text, path string) (*time.Time, error) {
 	text = strings.TrimFunc(text, func(r rune) bool { return r <= ' ' })
 	if text == "" {
@@ -604,7 +605,11 @@ func localDateString(text, path string) (*time.Time, error) {
 				year > 999_999_999 || month < 1 || month > 12 || day < 1 || day > daysIn(year, time.Month(month)) {
 				return nil, exception.TypeMismatch(text)
 			}
-			return nil, fmt.Errorf("字段 %s 的日期年份带符号，不支持", path)
+			if year < 1 || year > 9999 {
+				return nil, fmt.Errorf("字段 %s 的日期年份超出 1–9999，不支持", path)
+			}
+			// `+` 加 5 位以上、在 1–9999 内（`+02024-01-02`）：Java 即这一年的普通日期，照常取服务时区的开始时刻
+			match = []string{text, signed[2], signed[3], signed[4]}
 		}
 	}
 	if match == nil {

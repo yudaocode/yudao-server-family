@@ -4,9 +4,9 @@
 本仓库 go 模块的临时包（go/internal/infra/codegen/testdata/run-*，用例结束删除），再用 go test 驱动生成的 Service 连同一个
 库：新增、查询、分页、修改、逻辑删除、批量删除，按服务时区 Asia/Shanghai 与 UTC 各跑一遍，并用生成的 RespVO 与 HTTP 框架
 同一个 JSON 序列化（web.Marshal）取响应体。另把生成的 handler 登记到回环 HTTP 监听（认证用同库 System 的
-SecurityBackend 与真实登录的管理员令牌），上海、UTC 与零点拨快的 Havana、Beirut 四个时区下经 HTTP 新增、修改、详情、
-删除，核对 LocalDate 请求：详情返回的 [年,月,日]（含把详情原样提交回去）、原有的日期字符串、null 与空数组，零点拨快那天
-直接 SQL 读回写库的日期。--db mysql、--db postgresql 各跑一次。
+SecurityBackend 与真实登录的管理员令牌），上海、UTC、零点拨快的 Havana、Beirut 与零点拨回的 Hebron 五个时区下经 HTTP
+新增、修改、详情、删除，核对 LocalDate 请求：详情返回的 [年,月,日]（含把详情原样提交回去）、原有的日期字符串、null 与
+空数组，零点跳变那天直接 SQL 读回写库的日期。--db mysql、--db postgresql 各跑一次。
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
 - do.vm 按 column.primaryKey 标 @TableId，PostgreSQL 上 IdType.INPUT + @KeySequence 取 `<表名>_seq`
@@ -156,10 +156,12 @@ func TestGeneratedRuns(t *testing.T) {
 }
 
 // TestGeneratedHTTP 生成的 handler 登记到回环 HTTP 监听上（认证用同库 System 的 SecurityBackend 与真实登录的管理员
-// 令牌），按四种服务时区各跑一遍（上海、UTC，以及零点拨快的 America/Havana、Asia/Beirut）：LocalDate 请求接受详情返回的
+// 令牌），按五种服务时区各跑一遍（上海、UTC，零点拨快的 America/Havana、Asia/Beirut，零点拨回的 Asia/Hebron）：LocalDate
+// 请求接受详情返回的
 // [年,月,日]（含把详情原样提交回去）、原有的日期字符串，null 与空数组为 null（修改时不改这一列）；新增与修改收到首个元素
 // 不是整数、合法三项后多一项为 400（Java MismatchedInputException），不存在的日期 [2000,2,30] 为系统异常
-// （JsonMappingException），修改失败时不写库；零点拨快的那天写库仍是这一天。
+// （JsonMappingException），修改失败时不写库；零点拨快的那天写库仍是这一天；Hebron 2021-10-29 零点出现两次，绑定取较早的
+// +03:00（同 Java），四种写法写库都是这一天，两个时刻直接经驱动写入读回也都是这一天（修订只改时刻、不改写入的日期）。
 func TestGeneratedHTTP(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := context.Background()
@@ -170,9 +172,9 @@ func TestGeneratedHTTP(t *testing.T) {
 	defer rc.Close()
 	saved := web.TimeZone()
 	defer web.SetTimeZone(saved)
-	// 零点拨快的时区与日子（当地 00:00 直接到 01:00）
-	dstDays := map[string]string{"America/Havana": "2024-03-10", "Asia/Beirut": "2024-03-31"}
-	for _, zone := range []string{"Asia/Shanghai", "UTC", "America/Havana", "Asia/Beirut"} {
+	// 零点拨快的时区与日子（当地 00:00 直接到 01:00），以及零点拨回、零点出现两次的 Asia/Hebron 2021-10-29
+	dstDays := map[string]string{"America/Havana": "2024-03-10", "Asia/Beirut": "2024-03-31", "Asia/Hebron": "2021-10-29"}
+	for _, zone := range []string{"Asia/Shanghai", "UTC", "America/Havana", "Asia/Beirut", "Asia/Hebron"} {
 		loc, err := time.LoadLocation(zone)
 		if err != nil {
 			t.Fatal(err)
@@ -270,7 +272,7 @@ func TestGeneratedHTTP(t *testing.T) {
 			birth any
 			want  any
 		}{{"2000-01-02", jan2}, {nil, nil}, {[]int{}, nil}, {"2000-01-02T23:00:00Z", jan2},
-			{" 2000-01-02T10:20:30. ", jan2}, {"\t2000-01-02\n", jan2}, {"   ", nil},
+			{" 2000-01-02T10:20:30. ", jan2}, {"\t2000-01-02\n", jan2}, {"   ", nil}, {"+02000-01-02", jan2},
 			{millis, []any{float64(y), float64(m), float64(d)}}} {
 			id := okData(call(http.MethodPost, "create", "", form(c.birth, nil)))
 			created = append(created, id)
@@ -334,6 +336,22 @@ func TestGeneratedHTTP(t *testing.T) {
 				}
 				got := checkBirth(id, readBack, fmt.Sprintf("零点拨快 %v", birth))
 				t.Logf("EVIDENCE dst zone=%s birth=%v stored=%s detail=%v", zone, birth, text, got["birthDate"])
+			}
+			if zone == "Asia/Hebron" {
+				// 零点的两个时刻（Java atStartOfDay 的 +03:00、e642dfc 由 time.Date 得到的 +02:00）经驱动写 DATE 列，读回的
+				// 文本都是这一天：修订只改时刻，不改写入的日期
+				id := created[len(created)-1]
+				for _, at := range []time.Time{time.Date(2021, 10, 28, 21, 0, 0, 0, time.UTC).In(loc),
+					time.Date(2021, 10, 28, 22, 0, 0, 0, time.UTC).In(loc)} {
+					var text string
+					if err := gdb.Exec("UPDATE "+Table+" SET birth_date = ? WHERE PKCOLUMN = ?", at, int64(id.(float64))).Error; err != nil {
+						t.Fatal(err)
+					}
+					if err := gdb.Raw(stored, int64(id.(float64))).Scan(&text).Error; err != nil || text != day {
+						t.Fatalf("%s 写入 %s：库里 birth_date = %q，应为 %s；%v", zone, at.Format(time.RFC3339), text, day, err)
+					}
+					t.Logf("EVIDENCE overlap zone=%s instant=%s stored=%s", zone, at.Format(time.RFC3339), text)
+				}
 			}
 		}
 		for _, id := range created {
@@ -483,9 +501,13 @@ func TestGeneratedDeletedWithoutDefault(t *testing.T) {
 // 没有日期各一行，另一个租户直接写库一行 2000-01-02，再按名称（LIKE）与日期分页。期望照 Java pageReqVO.vm：= 为不带注解的
 // LocalDate，只认 yyyy-MM-dd；BETWEEN 为带 @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") 的 LocalDate[]，接受纯日期与
 // 带空格的日期时间、取日期，拒绝 T；mapper 的 betweenIfPresent 只有一端时为 >= 或 <=，按 id 倒序。业务码与文案对照固定
-// Java 实跑（web/testdata/date_query_java_probe.tsv）。LIKE：pageReqVO.vm 仍为 LocalDate、mapper 的 likeIfPresent 只收
-// String，固定 Java 生成的代码编译不过，没有 Java 结果；Go 按文本绑定、对日期列的文本形式 yyyy-MM-dd 做包含匹配，
-// MySQL、PostgreSQL 结果相同（各自实测）。
+// Java 实跑（web/testdata/date_query_java_probe.tsv，r18 起为真实生成 VO 的注解：单个字段与 name[i] 的目标类型带 @Schema）；
+// BETWEEN 另核对 DATETIME 列 happenTime（@Schema @DateTimeFormat LocalDateTime[]）的三种错误文案。LIKE：pageReqVO.vm
+// 仍为 LocalDate、mapper 的 likeIfPresent 只收 String，固定 Java 生成的代码编译不过，没有 Java 结果；Go 按文本绑定，
+// DATE 列对 yyyy-MM-dd、DATETIME 列（happen_time 为 6 位小数，三行的小数为 .123456、.100000、.000000）对到微秒的
+// yyyy-MM-dd HH:mm:ss.ffffff 做包含匹配，两个时区下 MySQL、PostgreSQL 结果相同；PostgreSQL 在 UTC 那一轮把会话改成
+// DateStyle 'SQL, DMY'（单连接池，同一会话里 CAST 为 02/01/2000），结果不变（r18 之前 CAST 文本随会话变化、.100000 只在
+// MySQL 命中）。
 func TestGeneratedDateQuery(t *testing.T) {
 	condition := os.Getenv("CODEGEN_DATE_CONDITION")
 	if condition == "" {
@@ -517,9 +539,26 @@ func TestGeneratedDateQuery(t *testing.T) {
 			t.Fatal(err)
 		}
 		web.SetTimeZone(loc)
-		gdb, err := db.Open(os.Getenv("CODEGEN_RUN_DB"), loc, 4)
+		// PostgreSQL 的 UTC 一轮：单连接池、会话改成非 ISO 的 DateStyle，LIKE 的结果应与 ISO 会话相同
+		nonISO := condition == "LIKE" && strings.HasPrefix(os.Getenv("CODEGEN_RUN_DB"), "postgres") && zone == "UTC"
+		conns := 4
+		if nonISO {
+			conns = 1
+		}
+		gdb, err := db.Open(os.Getenv("CODEGEN_RUN_DB"), loc, conns)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if nonISO {
+			var style, text string
+			if err := gdb.Exec("SET DateStyle = 'SQL, DMY'").Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := gdb.Raw("SELECT current_setting('DateStyle'), CAST(DATE '2000-01-02' AS TEXT)").Row().Scan(&style, &text); err != nil ||
+				style != "SQL, DMY" || text != "02/01/2000" {
+				t.Fatalf("非 ISO 会话没有生效：%q %q %v", style, text, err)
+			}
+			t.Logf("EVIDENCE date-query zone=%s DateStyle=%s CAST=%s", zone, style, text)
 		}
 		module := system.New(gdb, rc, nil, system.Config{}, system.InfraAPI{})
 		router := gin.New()
@@ -572,6 +611,15 @@ func TestGeneratedDateQuery(t *testing.T) {
 			t.Fatal(err)
 		}
 		jan2, jan3, all := []any{own[1], own[0]}, []any{own[2]}, []any{own[3], own[2], own[1], own[0]}
+		if condition == "LIKE" {
+			for i, at := range []string{"2000-01-02 12:00:00.123456", "2000-01-02 12:00:00.100000", "2000-01-03 12:00:00.000000"} {
+				if err := gdb.Exec("UPDATE "+Table+" SET happen_time = ? WHERE PKCOLUMN = ?", at, own[i]).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		schema := "@io.swagger.v3.oas.annotations.media.Schema "
+		format := "@org.springframework.format.annotation.DateTimeFormat "
 		type dateCase struct {
 			query string
 			want  []any
@@ -579,7 +627,9 @@ func TestGeneratedDateQuery(t *testing.T) {
 		}
 		var cases []dateCase
 		if condition == "=" {
-			eq := func(value string) string { return mismatch("java.lang.String", "java.time.LocalDate", "birthDate", "java.time.LocalDate", value) }
+			eq := func(value string) string {
+				return mismatch("java.lang.String", "java.time.LocalDate", "birthDate", schema+"java.time.LocalDate", value)
+			}
 			cases = []dateCase{
 				{query("birthDate", "2000-01-02"), jan2, ""},
 				{query("birthDate", "2000-01-02 12:00:00"), nil, eq("2000-01-02 12:00:00")},
@@ -587,7 +637,9 @@ func TestGeneratedDateQuery(t *testing.T) {
 				{query("birthDate", "2000-01-03"), jan3, ""},
 				{query("birthDate", ""), all, ""},
 				{query("birthDate", "bad", "birthDate", "2000-01-02"), nil,
-					mismatch("java.lang.String[]", "java.time.LocalDate", "birthDate", "java.time.LocalDate", "bad")},
+					mismatch("java.lang.String[]", "java.time.LocalDate", "birthDate", schema+"java.time.LocalDate", "bad")},
+				// + 加 5 位以上的 1–9999 年即这一年（Java 实跑）：+02000-01-02 同 2000-01-02
+				{query("birthDate", "+02000-01-02"), jan2, ""},
 			}
 		} else if condition == "LIKE" {
 			cases = []dateCase{
@@ -595,8 +647,17 @@ func TestGeneratedDateQuery(t *testing.T) {
 				{query("birthDate", "01-03"), jan3, ""},
 				{query("birthDate", "2000-01"), []any{own[2], own[1], own[0]}, ""},
 				{query("birthDate", "1999"), []any{}, ""},
+				{query("birthDate", "02/01/2000"), []any{}, ""},
 				{query("birthDate", " "), all, ""},
 				{query("birthDate", ""), all, ""},
+				{query("happenTime", "2000-01-02 12:00:00"), jan2, ""},
+				{query("happenTime", ".123456"), []any{own[0]}, ""},
+				{query("happenTime", ".1"), jan2, ""},
+				{query("happenTime", ".100000"), []any{own[1]}, ""},
+				{query("happenTime", "12:00:00.000000"), []any{own[2]}, ""},
+				{query("happenTime", "2000-01-02T12:00:00"), []any{}, ""},
+				{query("happenTime", "02/01/2000 12:00:00"), []any{}, ""},
+				{query("happenTime", ""), all, ""},
 			}
 		} else {
 			cases = []dateCase{
@@ -606,7 +667,7 @@ func TestGeneratedDateQuery(t *testing.T) {
 					"java.time.LocalDate[]", "birthDate", "java.time.LocalDate", "2000-01-02T00:00:00,2000-01-02T23:59:59")},
 				{query("birthDate[0]", "2000-01-02 00:00:00", "birthDate[1]", "2000-01-02 23:59:59"), jan2, ""},
 				{query("birthDate[0]", "2000-01-02T00:00:00"), nil, mismatch("java.lang.String", "java.time.LocalDate", "birthDate[0]",
-					"@org.springframework.format.annotation.DateTimeFormat java.time.LocalDate", "2000-01-02T00:00:00")},
+					schema+format+"java.time.LocalDate", "2000-01-02T00:00:00")},
 				{query("birthDate", "2000-01-02", "birthDate", "2000-01-03"), []any{own[2], own[1], own[0]}, ""},
 				// 多个同名值有一个失败：Spring 回退为不带注解的逐元素转换，报其中第一个失败的值（Java 探针 Go r17 追加的行）
 				{query("birthDate", "2000-01-02", "birthDate", "bad"), nil, mismatch("java.lang.String[]",
@@ -616,6 +677,14 @@ func TestGeneratedDateQuery(t *testing.T) {
 				{query("birthDate", "2000-01-03"), jan3, ""},
 				{query("birthDate", ",2000-01-02"), jan2, ""},
 				{query("birthDate", ""), all, ""},
+				// DATETIME 列 happenTime 的 BETWEEN（生成的 @Schema @DateTimeFormat LocalDateTime[]）：三种写法的错误文案同
+				// Java 实跑的 BETWEEN_DT 行（r18 之前用手写模块的 TimeRange，一律报 String[] 与 @DateTimeFormat 的单个元素）
+				{query("happenTime", "2000-01-02 12:00:00,bad"), nil, mismatch("java.lang.String", "java.time.LocalDateTime[]",
+					"happenTime", "java.time.LocalDateTime", "2000-01-02 12:00:00,bad")},
+				{query("happenTime", "2000-01-02 12:00:00", "happenTime", "bad"), nil, mismatch("java.lang.String[]",
+					"java.time.LocalDateTime[]", "happenTime", "java.time.LocalDateTime", "2000-01-02 12:00:00")},
+				{query("happenTime[1]", "bad"), nil, mismatch("java.lang.String", "java.time.LocalDateTime", "happenTime[1]",
+					schema+format+"java.time.LocalDateTime", "bad")},
 			}
 		}
 		for _, c := range cases {
@@ -719,6 +788,9 @@ class GeneratedGoTest(unittest.TestCase):
         """date_condition 为 =、BETWEEN 或 LIKE 时把 birth_date 的查询条件改成它，只跑 TestGeneratedDateQuery。"""
         name = f"gen_inv_{pk}_{tag()}"
         run_sql(ddl(name, pk), rewrite=False)
+        if date_condition == "LIKE" and not is_postgres():
+            # 微秒值（PostgreSQL 的 timestamp 默认就是 6 位小数）
+            run_sql(f"ALTER TABLE {name} MODIFY happen_time datetime(6) NULL COMMENT '发生时间';", rewrite=False)
         table_id = import_one(name)
         data = detail(table_id)
         self.assertEqual([column["columnName"] for column in data["columns"] if column["primaryKey"]], [pk])
@@ -732,6 +804,10 @@ class GeneratedGoTest(unittest.TestCase):
             if column["columnName"] == "deleted":
                 column["listOperationResult"] = True
             if column["columnName"] == "birth_date" and date_condition:
+                column["listOperationCondition"] = date_condition
+            if column["columnName"] == "happen_time" and date_condition in ("BETWEEN", "LIKE"):
+                # DATETIME 列：BETWEEN 核对生成的 DateTimeRange 文案，LIKE 核对到微秒的文本匹配
+                column["listOperation"] = True
                 column["listOperationCondition"] = date_condition
         self.assertEqual(api("PUT", "/infra/codegen/update", body=body), ok(True))
         if date_condition:
@@ -762,9 +838,14 @@ class GeneratedGoTest(unittest.TestCase):
         bind = {"=": 'b.LocalDate("birthDate")', "LIKE": 'b.String("birthDate")'}.get(date_condition,
                                                                                    'b.LocalDateRange("birthDate")')
         self.assertIn(f"req.BirthDate = {bind}", source["handler.go"])
+        code = "".join(source.values())
         if date_condition == "LIKE":
-            # 日期列的 LIKE 按文本形式匹配，PostgreSQL 先转 text（修订前 date ~~ unknown，系统异常）
-            self.assertIn('db.LikeTextIfPresent(q, "birth_date", req.BirthDate)', "".join(source.values()))
+            # 日期列的 LIKE 对显式格式化的列文本匹配（b587b27 及之前 PostgreSQL 为 date ~~ unknown，f585f47 为 CAST 文本）
+            self.assertIn('db.LikeDateIfPresent(q, "birth_date", req.BirthDate)', code)
+            self.assertIn('db.LikeDateTimeIfPresent(q, "happen_time", req.HappenTime)', code)
+        if date_condition == "BETWEEN":
+            # 生成的 LocalDateTime[] 用 DateTimeRange（文案同生成的 VO），不用手写模块的 TimeRange
+            self.assertIn('req.HappenTime = b.DateTimeRange("happenTime")', source["handler.go"])
 
         go_env = {key: value for key, value in os.environ.items() if key != "GOROOT"}
         go_env.update(GOTOOLCHAIN="local", GOFLAGS="-mod=readonly -buildvcs=false", CODEGEN_RUN_DB=database_url(),
@@ -797,9 +878,9 @@ class GeneratedGoTest(unittest.TestCase):
             if "EVIDENCE" in line:
                 print(f"[evidence] {pk} {line.strip()}", file=sys.stderr)
         rows = run_sql(f"SELECT {pk}, deleted + 0, updater FROM {name} ORDER BY {pk};")
-        # Service 两个时区各 2 行，HTTP 四个时区各新增 9 行（400 与系统异常的请求都没有写入）、两个零点拨快的时区各另加
-        # 4 行，显式编号 2 行，都已逻辑删除
-        total = 2 * 2 + 4 * 9 + 2 * 4 + 2
+        # Service 两个时区各 2 行，HTTP 五个时区各新增 10 行（400 与系统异常的请求都没有写入）、两个零点拨快与一个零点
+        # 拨回的时区各另加 4 行，显式编号 2 行，都已逻辑删除
+        total = 2 * 2 + 5 * 10 + 3 * 4 + 2
         self.assertEqual(len(rows), total, rows)
         self.assertEqual([row[1] for row in rows], ["1"] * total)
         self.assertEqual([row[2] for row in rows if int(row[0]) > 0][:4], ["1"] * 4)

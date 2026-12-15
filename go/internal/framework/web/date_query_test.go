@@ -13,14 +13,16 @@ import (
 	"yudao-server-family/go/internal/framework/exception"
 )
 
-// dateQueryCases testdata/date_query_java_probe.tsv 里 EQ 与 BETWEEN 的行数（三种 Accept-Language 各 37 + 36，其中 BETWEEN
-// 后 20 条为 Go r17 追加的多个同名值与下标用例）：文件被截短时失败，而不是少比对几条。
-const dateQueryCases = 3 * (37 + 36)
+// dateQueryCases testdata/date_query_java_probe.tsv 里查询的行数：三种 Accept-Language 各 EQ 40、BETWEEN 39、BETWEEN_DT 14
+// （BETWEEN 有 20 条为 Go r17 追加的多个同名值与下标用例；r18 改为真实生成的注解，追加 EQ 3 条与 BETWEEN 3 条 `+0YYYY`、
+// DATETIME 列的 BETWEEN 14 条）：文件被截短时失败，而不是少比对几条。
+const dateQueryCases = 3 * (40 + 39 + 14)
 
-// dateQueryKnown 已登记的差异（go/AGENTS.md 第 13 节），值为 Go 的结果：Spring 不带注解的 LocalDate 先按随 Accept-Language
-// 变化的 SHORT 风格解析（不带语言头与 en-US 时 `1/2/00`，zh-CN 时 `2000/1/2`），Go 只认 ISO；带符号或超过 4 位的年份
-// Go 按格式错误；`!name` 默认值、`name[0]` 落到非数组属性（Java 系统异常）是 Spring DataBinder 的通用写法，Go 的查询绑定
-// 都不认这两种参数名。
+// dateQueryKnown 已登记的差异（go/AGENTS.md 第 13 节），值为 Go 的结果，只用于 Java 不是 400 的行（Java 为 400 时一律
+// 比较完整文案，r18 之前按查询串跳过、zh-CN 下能对齐的文案也没有比较）：Spring 不带注解的 LocalDate 先按随
+// Accept-Language 变化的 SHORT 风格解析（不带语言头与 en-US 时 `1/2/00`，zh-CN 时 `2000/1/2`），Go 只认 ISO；超出 1–9999
+// 的带符号年份 Go 按格式错误；`!name` 默认值、`name[0]` 落到非数组属性（Java 系统异常）是 Spring DataBinder 的通用写法，
+// Go 的查询绑定都不认这两种参数名。
 var dateQueryKnown = map[string]string{
 	"birthDate=1/2/00":         "400",
 	"birthDate=2000/1/2":       "400",
@@ -37,10 +39,18 @@ var dateQueryKnown = map[string]string{
 	"birthDate=1/2/00&birthDate=2000-01-03%2000:00:00": "400",
 }
 
-// TestLocalDateQueryMatchesJava 期望来自 Node.js 车道 d3630c9 的 Java 基线 9be291b8 实跑（探针
-// output/family-six-system-infra.PUzvG2/nodejs/codegen-date-query/DateQueryProbe.java，yudao-server.jar 的 Spring 6.2.19
-// MockMvc 与 yudao 的 GlobalExceptionHandler）：EQ 为 pageReqVO.vm 非 BETWEEN 条件的 `LocalDate birthDate`（不带注解），
-// BETWEEN 为 `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDate[] birthDate`，各带 `@Valid` 的 PageParam。
+// dateQueryKnownMessage 两边都是 400 而文案不同的行（「Accept-Language 查询串」），其余 400 的行比较完整文案：不带语言头与
+// en-US 时 Spring 的回退按 SHORT 格式接受 `1/2/00`，改报后面那个 `yyyy-MM-dd HH:mm:ss` 的值；zh-CN 下与 Go 相同，照常比较。
+var dateQueryKnownMessage = map[string]bool{
+	"- birthDate=1/2/00&birthDate=2000-01-03%2000:00:00":     true,
+	"en-US birthDate=1/2/00&birthDate=2000-01-03%2000:00:00": true,
+}
+
+// TestLocalDateQueryMatchesJava 期望来自 Java 基线 9be291b8 实跑（探针
+// output/family-six-system-infra.PUzvG2/go/r18/java-date-probe/DateQueryProbe.java，复制自 Node.js 车道 d3630c9，
+// yudao-server.jar 的 Spring 6.2.19 MockMvc 与 yudao 的 GlobalExceptionHandler）：字段照真实生成的 pageReqVO.vm，EQ 为非
+// BETWEEN 条件的 `@Schema LocalDate birthDate`，BETWEEN 为 `@Schema @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+// LocalDate[] birthDate`，BETWEEN_DT 为同样注解的 `LocalDateTime[] happenTime`，各带 `@Valid` 的 PageParam。
 // 每行 [类别, Accept-Language, 查询串, HTTP 状态 + 响应体]。MockMvc 按 URI 解码，`+` 不当空格，这里改写成 `%2B` 再解析。
 func TestLocalDateQueryMatchesJava(t *testing.T) {
 	saved := TimeZone()
@@ -71,7 +81,8 @@ func TestLocalDateQueryMatchesJava(t *testing.T) {
 			Code int    `json:"code"`
 			Msg  string `json:"msg"`
 			Data *struct {
-				BirthDate json.RawMessage `json:"birthDate"`
+				BirthDate  json.RawMessage `json:"birthDate"`
+				HappenTime json.RawMessage `json:"happenTime"`
 			} `json:"data"`
 		}
 		if err := json.Unmarshal([]byte(strings.TrimPrefix(cols[3], "200 ")), &java); err != nil {
@@ -80,16 +91,26 @@ func TestLocalDateQueryMatchesJava(t *testing.T) {
 		b := &QueryBinder{params: ParamsFromQuery(strings.ReplaceAll(query, "+", "%2B")), bindErrors: map[string]error{}}
 		b.Page(true)
 		var got string
-		if mode == "EQ" {
+		switch mode {
+		case "EQ":
 			got = formatDates(b.LocalDate("birthDate"))
-		} else {
+		case "BETWEEN":
 			value := b.LocalDateRange("birthDate")
 			got = formatDates(value[0], value[1])
+		default:
+			value := b.DateTimeRange("happenTime")
+			got = formatDateTimes(value[0], value[1])
 		}
 		var goMsg string
 		if err := b.Err(); err != nil {
 			goMsg = err.(*exception.ServiceError).Msg
 			got = "400"
+		}
+		if java.Code == 400 && got == "400" {
+			if goMsg != java.Msg && !dateQueryKnownMessage[cols[1]+" "+query] {
+				t.Errorf("%s %s %s：消息不同\nJava %s\nGo   %s", mode, cols[1], query, java.Msg, goMsg)
+			}
+			continue
 		}
 		if known, ok := dateQueryKnown[query]; ok {
 			if got != known {
@@ -99,11 +120,15 @@ func TestLocalDateQueryMatchesJava(t *testing.T) {
 		}
 		switch java.Code {
 		case 0:
-			if want := javaDates(t, mode, java.Data.BirthDate); got != want {
+			raw := java.Data.BirthDate
+			if mode == "BETWEEN_DT" {
+				raw = java.Data.HappenTime
+			}
+			if want := javaDates(t, mode, raw); got != want {
 				t.Errorf("%s %s %s：Java %s，Go %s %s", mode, cols[1], query, want, got, goMsg)
 			}
 		case 400:
-			if goMsg != java.Msg {
+			if got != "400" || goMsg != java.Msg {
 				t.Errorf("%s %s %s：消息不同\nJava %s\nGo   %s（%s）", mode, cols[1], query, java.Msg, goMsg, got)
 			}
 		default:
@@ -118,13 +143,15 @@ func TestLocalDateQueryMatchesJava(t *testing.T) {
 	}
 }
 
-// dateBodyCases 同一探针里 BODY 的行数（三种 Accept-Language 各 27，后 18 条为 Go r17 追加的带符号年份）。
-const dateBodyCases = 3 * 27
+// dateBodyCases 同一探针里 BODY 的行数（三种 Accept-Language 各 38：Go r17 追加 18 条带符号年份，r18 追加 11 条 `+` 加
+// 5 位以上的年份）。
+const dateBodyCases = 3 * 38
 
 // TestLocalDateBodyMatchesJava 同一探针的 BODY 行：saveReqVO.vm 的 `LocalDate birthDate` 经 @RequestBody（Jackson 2.21.4
 // LocalDateDeserializer）读回。带符号年份不合法（月日不存在、`-0000`、超出 ±999999999、`+` 只带 4 位）与其它格式错误
-// 同为 InvalidFormatException → 400「请求参数类型错误:{去掉空白后的原文}」；合法的带符号年份 Java 接受，Go 按系统异常
-// （已登记的差异，go/AGENTS.md 第 13 节）。
+// 同为 InvalidFormatException → 400「请求参数类型错误:{去掉空白后的原文}」；合法且在 1–9999 内的（`+02024-01-02`）两边
+// 同为这一天；合法而超出 1–9999 的（Java 读回带符号或年份 0000）Java 接受，Go 按系统异常（已登记的差异，go/AGENTS.md
+// 第 13 节）。
 func TestLocalDateBodyMatchesJava(t *testing.T) {
 	saved := TimeZone()
 	defer SetTimeZone(saved)
@@ -169,9 +196,10 @@ func TestLocalDateBodyMatchesJava(t *testing.T) {
 			}
 		case java.Code != 0:
 			t.Errorf("%s %s：Java %d 没有登记", cols[1], cols[2], java.Code)
-		case java.Data.BirthDate != nil && strings.ContainsAny((*java.Data.BirthDate)[:1], "+-"):
+		case java.Data.BirthDate != nil && (strings.ContainsAny((*java.Data.BirthDate)[:1], "+-") ||
+			strings.HasPrefix(*java.Data.BirthDate, "0000-")):
 			if err == nil || isCoded {
-				t.Errorf("%s %s：合法的带符号年份应为系统异常，得到 %v %v", cols[1], cols[2], got.BirthDate.TimePtr(), err)
+				t.Errorf("%s %s：超出 1–9999 的年份应为系统异常，得到 %v %v", cols[1], cols[2], got.BirthDate.TimePtr(), err)
 			}
 		default:
 			want, have := "null", "null"
@@ -215,6 +243,21 @@ func TestLocalDateQueryZone(t *testing.T) {
 			t.Fatalf("%s BETWEEN：%v %v", zone, between, err)
 		}
 	}
+}
+
+// formatDateTimes 照 Java LocalDateTime#toString：`yyyy-MM-ddTHH:mm`，秒或小数不为零时再带秒与小数。
+func formatDateTimes(values ...*time.Time) string {
+	parts := make([]string, len(values))
+	for i, value := range values {
+		parts[i] = "null"
+		if value != nil {
+			parts[i] = value.Format("2006-01-02T15:04")
+			if value.Second() != 0 || value.Nanosecond() != 0 {
+				parts[i] += value.Format(":05.999999999")
+			}
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 func formatDates(values ...*time.Time) string {

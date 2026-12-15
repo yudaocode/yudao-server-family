@@ -656,11 +656,20 @@ func (p Params) PropTime(name string) (*time.Time, error) {
 	return &parsed, nil
 }
 
-// PropLocalDate 查询对象的单个 `LocalDate` 字段，不带 `@DateTimeFormat`（代码生成 pageReqVO.vm 里 DATE 列的非 BETWEEN
-// 条件）。Spring 6.2.19 的 TemporalAccessorParser 先按请求语言的 SHORT 本地化格式解析，失败回退 ISO `LocalDate.parse`：
-// 这里只接受 ISO 的 `yyyy-MM-dd`（本地化格式与 4 位以外的年份见 go/AGENTS.md 第 13 节）。多个值取第一个，没有文本时为 nil，
-// 有文本时不去首尾空白；失败报类型错误（单值的源类型为 String，多值为 String[]）。结果为服务时区那一天的零点，与新增请求的
-// LocalDate 写库同一个取值。对照固定 Java 实跑（testdata/date_query_java_probe.tsv 的 EQ 行）。
+// 代码生成 pageReqVO.vm 的查询字段都带 `@Schema`（BETWEEN 另带 `@DateTimeFormat`，在其后）：转换失败的目标类型照
+// Spring 带上字段注解。Java 实跑（testdata/date_query_java_probe.tsv，Go r18 改为真实生成的注解）：不带格式注解的单个
+// 字段与 `name[i]` 带注解，按 `,` 拆分的单个值与多个同名值的逐元素回退不带。
+const (
+	schemaAnnotation         = "@io.swagger.v3.oas.annotations.media.Schema "
+	dateTimeFormatAnnotation = "@org.springframework.format.annotation.DateTimeFormat "
+)
+
+// PropLocalDate 查询对象的单个 `LocalDate` 字段，带 `@Schema`、不带 `@DateTimeFormat`（代码生成 pageReqVO.vm 里 DATE
+// 列的非 BETWEEN 条件）。Spring 6.2.19 的 TemporalAccessorParser 先按请求语言的 SHORT 本地化格式解析，失败回退 ISO
+// `LocalDate.parse`：这里只接受 ISO 的 `yyyy-MM-dd` 与 `+` 加 5 位以上的 1–9999 年（本地化格式与范围外的年份见
+// go/AGENTS.md 第 13 节）。多个值取第一个，没有文本时为 nil，有文本时不去首尾空白；失败报类型错误（单值的源类型为
+// String，多值为 String[]，目标类型带 `@Schema`）。结果为服务时区那一天的零点，与新增请求的 LocalDate 写库同一个取值。
+// 对照固定 Java 实跑（testdata/date_query_java_probe.tsv 的 EQ 行）。
 func (p Params) PropLocalDate(name string) (*time.Time, error) {
 	values := p.All(name)
 	if len(values) == 0 || !hasText(values[0]) {
@@ -672,7 +681,7 @@ func (p Params) PropLocalDate(name string) (*time.Time, error) {
 		if len(values) > 1 {
 			source = "java.lang.String[]"
 		}
-		return nil, localDateMismatch(source, "java.time.LocalDate", name, "java.time.LocalDate", values[0])
+		return nil, localDateMismatch(source, "java.time.LocalDate", name, schemaAnnotation+"java.time.LocalDate", values[0])
 	}
 	return &parsed, nil
 }
@@ -685,7 +694,7 @@ func (p Params) PropLocalDate(name string) (*time.Time, error) {
 //   - 多个 `name`：逐个转换、不拆分不去空白，没有文本的为 null；有元素失败时照 Spring 回退为逐元素按不带注解的
 //     LocalDate 转换，报其中第一个不是 ISO 日期的值（`yyyy-MM-dd HH:mm:ss` 在回退里也失败），源类型 String[]；
 //   - `name[0]`、`name[1]`（Vue3 qs 的写法）在上面之后逐个覆盖对应元素，同一下标多个值取第一个；失败时属性为 `name[i]`，
-//     目标类型带注解。
+//     目标类型带字段的两个注解（`@Schema @DateTimeFormat`，r18 之前缺 `@Schema`）。
 //
 // 返回的 property 是出错的属性名（供按参数名排序取第一个错误）。只读下标 0、1：mapper 的 betweenIfPresent 只用前两个元素，
 // Java 会转换并校验更多的元素（见 go/AGENTS.md 第 13 节）。
@@ -737,7 +746,80 @@ func (p Params) PropLocalDateRange(name string) (result TimeRange, property stri
 				source = "java.lang.String[]"
 			}
 			return TimeRange{}, element, localDateMismatch(source, "java.time.LocalDate", element,
-				"@org.springframework.format.annotation.DateTimeFormat java.time.LocalDate", found[0])
+				schemaAnnotation+dateTimeFormatAnnotation+"java.time.LocalDate", found[0])
+		}
+		result[index] = value
+	}
+	return result, "", nil
+}
+
+// PropDateTimeRange 代码生成 pageReqVO.vm 里 DATETIME 列 BETWEEN 条件的 `@Schema @DateTimeFormat(pattern = "yyyy-MM-dd
+// HH:mm:ss") LocalDateTime[]` 字段。元素先按严格的 `yyyy-MM-dd HH:mm:ss`、失败回退 ISO `LocalDateTime.parse`（带 `T`）；
+// 取值规则与 PropLocalDateRange 相同，错误照 Spring 6.2.19 实跑（testdata/date_query_java_probe.tsv 的 BETWEEN_DT 行）：
+//   - 单个 `name`：按 `,` 拆分、各段 trim，失败报整个原值，源类型 String、目标类型为不带注解的 LocalDateTime；
+//   - 多个 `name`：失败后回退为逐元素按不带注解的 LocalDateTime（ISO）转换，报其中第一个失败的值（`yyyy-MM-dd HH:mm:ss`
+//     在回退里也失败），源类型 String[]；
+//   - `name[i]`：属性为 `name[i]`，目标类型带 `@Schema @DateTimeFormat`。
+//
+// 手写模块的 `LocalDateTime[]` 仍用 PropTimeRange（错误文案按旧的统一写法，见 go/AGENTS.md 第 13 节）。
+func (p Params) PropDateTimeRange(name string) (result TimeRange, property string, err error) {
+	mismatch := localDateMismatch
+	parse := func(text string) (*time.Time, bool) {
+		if !hasText(text) {
+			return nil, true
+		}
+		parsed, ok := ParseDateTime(text)
+		return &parsed, ok
+	}
+	if plain := p.All(name); len(plain) == 1 {
+		if plain[0] != "" {
+			for index, part := range strings.Split(plain[0], ",") {
+				value, ok := parse(javaTrim(part))
+				if !ok {
+					return TimeRange{}, name, mismatch("java.lang.String", "java.time.LocalDateTime[]", name,
+						"java.time.LocalDateTime", plain[0])
+				}
+				if index < 2 {
+					result[index] = value
+				}
+			}
+		}
+	} else if len(plain) > 1 {
+		for index, part := range plain {
+			value, ok := parse(part)
+			if !ok {
+				// 回退为不带注解的逐元素转换：只认 ISO（带 `T`；本地化格式见 go/AGENTS.md 第 13 节）
+				for _, element := range plain {
+					if !hasText(element) {
+						continue
+					}
+					if _, ok := ParseDateTime(element); !ok || !isoLocalDateTime.MatchString(element) {
+						part = element
+						break
+					}
+				}
+				return TimeRange{}, name, mismatch("java.lang.String[]", "java.time.LocalDateTime[]", name,
+					"java.time.LocalDateTime", part)
+			}
+			if index < 2 {
+				result[index] = value
+			}
+		}
+	}
+	for index := range result {
+		element := fmt.Sprintf("%s[%d]", name, index)
+		found := p.valuesOf(element)
+		if len(found) == 0 {
+			continue
+		}
+		value, ok := parse(found[0])
+		if !ok {
+			source := "java.lang.String"
+			if len(found) > 1 {
+				source = "java.lang.String[]"
+			}
+			return TimeRange{}, element, mismatch(source, "java.time.LocalDateTime", element,
+				schemaAnnotation+dateTimeFormatAnnotation+"java.time.LocalDateTime", found[0])
 		}
 		result[index] = value
 	}
@@ -761,15 +843,24 @@ func rangeLocalDate(text string) (*time.Time, bool) {
 	return &parsed, ok
 }
 
-// parseISOLocalDate ISO `LocalDate.parse`（ResolverStyle.STRICT）：`yyyy-MM-dd`，年份只接受 4 位。结果为服务时区的零点。
+// parseISOLocalDate ISO `LocalDate.parse`（ResolverStyle.STRICT）：`yyyy-MM-dd`，或 `+` 加 5 位以上、在 1–9999 内的年份
+// （EXCEEDS_PAD：超过 4 位须带 `+`，`+02024-01-02` 即 2024-01-02，Java 实跑）；其余带符号的年份 Java 接受、超出库的
+// DATE 范围，这里不接受（go/AGENTS.md 第 13 节）。结果为服务时区的零点。
 func parseISOLocalDate(text string) (time.Time, bool) {
 	match := isoLocalDate.FindStringSubmatch(text)
 	if match == nil {
-		return time.Time{}, false
+		signed := signedYearDate.FindStringSubmatch(text)
+		if signed == nil || signed[1] != "+" || len(signed[2]) <= 4 {
+			return time.Time{}, false
+		}
+		match = []string{signed[0], signed[2], signed[3], signed[4]}
 	}
 	year, _ := strconv.Atoi(match[1])
 	month, _ := strconv.Atoi(match[2])
 	day, _ := strconv.Atoi(match[3])
+	if len(match[1]) > 4 && (year < 1 || year > 9999) {
+		return time.Time{}, false
+	}
 	if month < 1 || month > 12 || day < 1 || day > daysIn(year, time.Month(month)) {
 		return time.Time{}, false
 	}
@@ -808,16 +899,29 @@ func TimeZone() *time.Location {
 	return timeZone
 }
 
-// startOfDay 该日期在 loc 里的开始时刻（java.time LocalDate.atStartOfDay(zone)）：通常是零点；零点出现两次时取较早的；
-// 零点落在夏令时跳变的间隙里（America/Havana 2024-03-10、Asia/Beirut 2024-03-31 在零点拨快到 01:00）时取跳变后的首个
-// 时刻——time.Date 对不存在的时刻可能归一化到前一晚，这里按所在时区段的结束时刻改到跳变处。整天被跳过（Pacific/Apia
-// 2011-12-30）时这个时区没有这一天，ok 为 false。年月日须已校验。
+// startOfDay 该日期在 loc 里的开始时刻（java.time LocalDate.atStartOfDay(zone)）：通常是零点；零点出现两次（拨回的时段
+// 含零点，如 Asia/Hebron 2021-10-29 01:00 +03:00 拨回 00:00 +02:00）时取较早的那次（跳变前的偏移，Java 实跑 +03:00，
+// 回执 output/family-six-system-infra.PUzvG2/dec15-go-e642-independent-date.r_csih7k；time.Date 不保证取哪一次，这里
+// 取的是 +02:00，按跳变前的偏移改回）；零点落在夏令时跳变的间隙里（America/Havana 2024-03-10、Asia/Beirut 2024-03-31
+// 在零点拨快到 01:00）时取跳变后的首个时刻——time.Date 对不存在的时刻可能归一化到前一晚，这里按所在时区段的结束时刻改到
+// 跳变处。整天被跳过（Pacific/Apia 2011-12-30）时这个时区没有这一天，ok 为 false。年月日须已校验。
 func startOfDay(year int, month time.Month, day int, loc *time.Location) (time.Time, bool) {
 	t := time.Date(year, month, day, 0, 0, 0, 0, loc)
 	target := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 	if y, m, d := t.Date(); time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Before(target) {
 		if _, end := t.ZoneBounds(); !end.IsZero() {
 			t = end
+		}
+	}
+	// 拨回：所在时区段开始之前的偏移更大时，同一墙上时间在跳变前也出现过，改取那一次
+	if start, _ := t.ZoneBounds(); !start.IsZero() {
+		_, current := t.Zone()
+		_, previous := start.Add(-time.Nanosecond).Zone()
+		if previous > current {
+			earlier := t.Add(-time.Duration(previous-current) * time.Second)
+			if earlier.Before(start) && earlier.Format(time.DateTime) == t.Format(time.DateTime) {
+				t = earlier
+			}
 		}
 	}
 	y, m, d := t.Date()

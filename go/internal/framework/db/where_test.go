@@ -74,6 +74,38 @@ func TestLikeTextIfPresent(t *testing.T) {
 	}
 }
 
+// LikeDateIfPresent、LikeDateTimeIfPresent：两库都对显式格式化的列文本做包含匹配（不随 PostgreSQL 的 DateStyle 变化，
+// DATETIME 固定 6 位小数），值原样加 %；空白不加条件。两库实际命中见 test_infra_codegen_generated.py 的 test_date_query_like
+// （含 PostgreSQL `SQL, DMY` 会话与微秒值）。
+func TestLikeFormattedIfPresent(t *testing.T) {
+	pg, err := gorm.Open(postgres.New(postgres.Config{DSN: "host=127.0.0.1 port=1 user=dry dbname=dry"}),
+		&gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, blank := ".1", " "
+	for _, c := range []struct {
+		gdb   *gorm.DB
+		like  func(*gorm.DB, string, *string) *gorm.DB
+		value *string
+		want  string
+	}{
+		{dryRun(t), LikeDateIfPresent, &value, "DATE_FORMAT(c, '%Y-%m-%d') LIKE ?"},
+		{pg, LikeDateIfPresent, &value, "to_char(c, 'YYYY-MM-DD') LIKE $1"},
+		{dryRun(t), LikeDateTimeIfPresent, &value, "DATE_FORMAT(c, '%Y-%m-%d %H:%i:%s.%f') LIKE ?"},
+		{pg, LikeDateTimeIfPresent, &value, "to_char(c, 'YYYY-MM-DD HH24:MI:SS.US') LIKE $1"},
+		{pg, LikeDateIfPresent, &blank, ""},
+		{dryRun(t), LikeDateTimeIfPresent, nil, ""},
+	} {
+		var rows []map[string]any
+		stmt := c.like(c.gdb.Table("t"), "c", c.value).Find(&rows).Statement
+		sql := stmt.SQL.String()
+		if c.want == "" && strings.Contains(sql, "LIKE") || c.want != "" && (!strings.Contains(sql, c.want) || stmt.Vars[0] != "%.1%") {
+			t.Errorf("%s %q：%s %v", c.gdb.Dialector.Name(), deref(c.value), sql, stmt.Vars)
+		}
+	}
+}
+
 func deref(value *string) string {
 	if value == nil {
 		return "<nil>"
