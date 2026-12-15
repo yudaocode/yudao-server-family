@@ -89,6 +89,8 @@ type inflight struct {
 	mu    sync.Mutex
 	count int
 	idle  chan struct{} // count 从 0 变为 1 时新建，归零时关闭
+	// expired 只供测试，生产为 nil：wait 走到 ctx 分支之后、锁内判断之前调用，用来在这两步之间确定地切换批次
+	expired func()
 }
 
 func (f *inflight) add() {
@@ -123,6 +125,9 @@ func (f *inflight) wait(ctx context.Context) bool {
 	case <-idle:
 		return true
 	case <-ctx.Done():
+	}
+	if f.expired != nil {
+		f.expired()
 	}
 	return f.settled(idle)
 }

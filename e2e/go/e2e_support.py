@@ -68,10 +68,11 @@ def reused_ticket_code():
     return 1002000004 if captcha_enabled() else 0
 
 
-def request(method, path, headers=None, body=None, raw=False, base_url=None, data=None):
+def request(method, path, headers=None, body=None, raw=False, base_url=None, data=None, timeout=15):
     """调用服务，断言 HTTP 200 与 JSON 内容类型；`raw` 为真时返回 (状态, 响应头, 字节)。
 
-    `body` 按 JSON 发送；`data` 为原始字节（由调用方设置 Content-Type）。`base_url` 默认 E2E_BASE_URL。
+    `body` 按 JSON 发送；`data` 为原始字节（由调用方设置 Content-Type）。`base_url` 默认 E2E_BASE_URL。`timeout` 为套接字
+    读写超时（秒），请求要跨过服务端排空时限等长等待时由调用方按预算给出。
     """
     headers = dict(headers or {})
     if body is not None:
@@ -79,7 +80,7 @@ def request(method, path, headers=None, body=None, raw=False, base_url=None, dat
         headers.setdefault("Content-Type", "application/json")
     req = urllib.request.Request((base_url or env("E2E_BASE_URL")) + path, data=data, headers=headers, method=method)
     try:
-        with _OPENER.open(req, timeout=15) as response:
+        with _OPENER.open(req, timeout=timeout) as response:
             payload = response.read()
             if raw:
                 return response.status, response.headers, payload

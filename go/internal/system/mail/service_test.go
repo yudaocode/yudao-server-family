@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -99,6 +100,106 @@ func TestWaitSettledAcrossGenerations(t *testing.T) {
 	f.done()
 	if !f.settled(second) {
 		t.Fatal("新的一批已归零")
+	}
+}
+
+// TestWaitExpiredAcrossGenerations 经公开的 Wait 与真实的 background 固定 9e9c27e 复核要求的交错（同短信）：期限在调用
+// 前已过、等待开始时那一批仍在途，在 ctx 分支与锁内判断之间（expired 钩子）切换批次。邮件的 Wait 返回 false 时取消
+// 全部在途发送（含并入同一批的新发送），返回 true 时不取消：那一批归零后新开始的一批照常发送。
+func TestWaitExpiredAcrossGenerations(t *testing.T) {
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	cases := []struct {
+		name string
+		// between 在两步之间执行：finishOld 让等待开始时就在途的那次发送结束（计数随之减一），start 再发起一次发送
+		between  func(finishOld, start func())
+		want     bool
+		startNew bool
+	}{
+		{"那一批仍在途", func(_, _ func()) {}, false, false},
+		{"那一批已归零", func(finishOld, _ func()) { finishOld() }, true, false},
+		{"那一批归零后新的一批开始", func(finishOld, start func()) { finishOld(); start() }, true, true},
+		{"新发送并入那一批后旧发送才结束", func(finishOld, start func()) { start(); finishOld() }, false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := NewService(nil, Config{})
+			releaseOld, releaseNew := make(chan struct{}), make(chan struct{})
+			newResult := make(chan error, 1)
+			s.background(context.Background(), 1, func(ctx context.Context) {
+				select {
+				case <-releaseOld:
+				case <-ctx.Done():
+				}
+			})
+			oldReleased := false
+			finishOld := func() {
+				oldReleased = true
+				before := inflightCount(&s.sending)
+				close(releaseOld)
+				waitInflightCount(&s.sending, before-1)
+			}
+			start := func() {
+				s.background(context.Background(), 2, func(ctx context.Context) {
+					select {
+					case <-releaseNew:
+					case <-ctx.Done():
+					}
+					newResult <- ctx.Err()
+				})
+			}
+			calls := 0
+			s.sending.expired = func() {
+				calls++
+				if calls == 1 {
+					c.between(finishOld, start)
+				}
+			}
+			if got := s.Wait(expired); got != c.want {
+				t.Fatalf("Wait = %v，应为 %v", got, c.want)
+			}
+			if calls != 1 {
+				t.Fatalf("应恰好经过一次 ctx 分支，实际 %d 次", calls)
+			}
+			s.sending.expired = nil
+			if c.want {
+				if s.stopped.Err() != nil {
+					t.Fatal("Wait 返回 true 时不应取消后台发送")
+				}
+			} else if s.stopped.Err() == nil || inflightCount(&s.sending) != 0 {
+				t.Fatalf("Wait 返回 false 时应取消在途发送并在宽限内等它们结束：stopped = %v，在途 %d",
+					s.stopped.Err(), inflightCount(&s.sending))
+			}
+			if !oldReleased {
+				close(releaseOld)
+			}
+			close(releaseNew)
+			if c.startNew {
+				err := <-newResult
+				if c.want && err != nil {
+					t.Fatalf("那一批归零后开始的发送不应被取消：%v", err)
+				}
+				if !c.want && !errors.Is(err, context.Canceled) {
+					t.Fatalf("并入同一批的发送应随 Wait 返回 false 取消：%v", err)
+				}
+			}
+			if !s.Wait(context.Background()) || inflightCount(&s.sending) != 0 {
+				t.Fatal("全部发送结束后 Wait 应返回 true")
+			}
+		})
+	}
+}
+
+func inflightCount(f *inflight) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.count
+}
+
+// waitInflightCount 等在途数降到 n：发送协程在 send 返回之后才 done。
+func waitInflightCount(f *inflight, n int) {
+	for inflightCount(f) != n {
+		time.Sleep(time.Millisecond)
 	}
 }
 

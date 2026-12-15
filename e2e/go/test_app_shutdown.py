@@ -51,6 +51,28 @@ CLEANED = ("定时执行清理刷新令牌数量", "定时执行清理访问令�
 DRAIN_TIMEOUT = 10  # app.Run 的 HTTP 排空时限（秒）
 WAIT_CONNECTION = 10  # 调度器写执行日志的时限（job.logWriteTimeout）：单连接池时在途执行等连接的上限
 MAIL_INTERRUPTED = "停止服务，邮件发送中断，日志保持 INIT"
+# 被挡住的请求跨过排空时限的预算（秒）：观察到它被持锁会话挡住至多 BLOCK_OBSERVE，排空 DRAIN_TIMEOUT，进程退出与连接
+# 关闭留 EXIT_MARGIN；客户端读超时取三者之和（默认的 15 秒容不下观察加排空，负载高时会先于连接关闭超时）。持锁会话
+# 至多持锁 50 秒（RowLock），要覆盖到进程退出之后：加锁到退出不超过 BLOCK_OBSERVE + DRAIN_TIMEOUT + 进程退出。
+BLOCK_OBSERVE = 10
+EXIT_MARGIN = 20
+BLOCKED_CLIENT_TIMEOUT = BLOCK_OBSERVE + DRAIN_TIMEOUT + EXIT_MARGIN
+
+
+def wait_statement_gone(table, statement, timeout=20):
+    """放锁后等本库不再有执行中的该表语句（进程已退出，服务端的孤立语句执行完或随会话结束），代替固定的等待。"""
+    q = '"' if is_postgres() else "`"
+    pattern = f"{statement} {q}{table}{q}%"
+    if is_postgres():
+        sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
+               f"AND query LIKE '{pattern}';")
+    else:
+        sql = f"SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND INFO LIKE '{pattern}';"
+    deadline = time.monotonic() + timeout
+    while int(run_sql(sql, rewrite=False)[-1][0]) != 0:
+        if time.monotonic() > deadline:
+            raise AssertionError(f"放锁 {timeout} 秒后仍有执行中的 {statement} {table}")
+        time.sleep(0.05)
 
 
 class HoldingPeer:
@@ -285,24 +307,24 @@ class ShutdownOrderTest(unittest.TestCase):
         def blocked_request():
             try:
                 outcome.append(request("PUT", f"/admin-api/infra/job/update-status?id={blocked}&status=1",
-                                       headers=headers, base_url=base_url))
+                                       headers=headers, base_url=base_url, timeout=BLOCKED_CLIENT_TIMEOUT))
             except Exception as error:  # 进程超时退出，连接没有应答就被关闭
                 outcome.append(error)
 
         thread = threading.Thread(target=blocked_request, daemon=True)
         thread.start()
-        wait_blocked_update("infra_job")
+        wait_blocked_update("infra_job", timeout=BLOCK_OBSERVE, holder=lock.connection)
         process.send_signal(signal.SIGTERM)
-        # 锁一直不放：排空到时限才结束；之后放锁结束持锁会话（进程退出不等被挡住的查询，见 test_sms_after_drain_timeout），
-        # 放锁不会产生短信或邮件
-        text = self.wait_text(log_path, lambda t: DRAINED in t, DRAIN_TIMEOUT + 15, "排空时限到期后应输出 HTTP 请求已排空")
+        # 锁一直不放到进程退出之后（进程退出不等被挡住的查询，见 test_sms_after_drain_timeout）。9e9c27e 看到排空日志
+        # 就放锁：排空超时之后、进程结束之前，被挡住的请求仍可能拿到锁写回并收到应答，下面的断言偶发不成立
+        self.assertEqual(process.wait(timeout=DRAIN_TIMEOUT + 30), 1, "HTTP 排空超时，进程应以 1 退出")
+        self.assertTrue(lock.thread.is_alive(), "进程退出时持锁会话应仍在（请求一直被挡住）")
+        self.assert_blocked_outcome(thread, outcome)
         lock.release()
-        self.assertEqual(process.wait(timeout=30), 1, "HTTP 排空超时，进程应以 1 退出")
-        thread.join(timeout=30)
-        self.assertFalse(thread.is_alive(), "被挡住的请求应随进程退出而结束")
-        self.assertEqual(len(outcome), 1, outcome)
-        # RemoteDisconnected（没有应答即关闭）是 ConnectionResetError 的子类，被重置同样算
-        self.assertIsInstance(outcome[0], ConnectionResetError, f"排空超时后请求应没有应答、连接被关闭：{outcome[0]!r}")
+        wait_statement_gone("infra_job", "UPDATE")
+        # 孤立的 UPDATE 放锁后是否提交取决于驱动当时已发出的报文，只记录、不断言（放锁不会产生短信或邮件）
+        status = run_sql(f"SELECT status FROM infra_job WHERE id = {blocked};")
+        print(f"[evidence] drain-timeout orphan update-status: job {blocked} status={status}", flush=True)
         text = self.read(log_path)
         drained = next(line for line in text.splitlines() if DRAINED in line)
         self.assertIn("context deadline exceeded", drained)
@@ -325,6 +347,16 @@ class ShutdownOrderTest(unittest.TestCase):
         positions = [text.find(marker) for marker in markers]
         self.assertTrue(all(p >= 0 for p in positions) and positions == sorted(positions),
                         (markers, positions, text[-3000:]))
+
+    def assert_blocked_outcome(self, thread, outcome):
+        """被挡住的请求随进程退出而结束：没有应答、连接被关闭（RemoteDisconnected 是 ConnectionResetError 的子类，被
+        重置同样算）。客户端读超时（TimeoutError）先到说明预算不够，单独报出，不与连接关闭混淆。"""
+        thread.join(timeout=BLOCKED_CLIENT_TIMEOUT)
+        self.assertFalse(thread.is_alive(), "被挡住的请求应随进程退出而结束")
+        self.assertEqual(len(outcome), 1, outcome)
+        self.assertNotIsInstance(outcome[0], TimeoutError,
+                                 f"客户端读超时（{BLOCKED_CLIENT_TIMEOUT} 秒）先于连接关闭：{outcome[0]!r}")
+        self.assertIsInstance(outcome[0], ConnectionResetError, f"请求应没有应答、连接被关闭：{outcome[0]!r}")
 
     def signal_and_wait(self, process):
         """发 SIGTERM，返回退出码与发信号到退出的秒数。"""
@@ -417,23 +449,27 @@ class ShutdownOrderTest(unittest.TestCase):
         def late_send():
             try:
                 outcome.append(request("POST", "/admin-api/system/sms-template/send-sms", headers=headers,
-                                       base_url=base_url,
+                                       base_url=base_url, timeout=BLOCKED_CLIENT_TIMEOUT,
                                        body={"mobile": mobile, "templateCode": code, "templateParams": {"code": "1"}}))
             except Exception as error:  # 进程退出，连接没有应答就被关闭
                 outcome.append(error)
 
         thread = threading.Thread(target=late_send, daemon=True)
         thread.start()
-        wait_blocked_update("system_sms_log", statement="INSERT INTO")
+        # PostgreSQL 要求插入被持锁会话挡住（pg_blocking_pids）；MySQL 的 LOCK TABLES 是元数据锁，不在 InnoDB 的锁等待
+        # 表里，改为要求该插入正处在等元数据锁的状态
+        wait_blocked_update("system_sms_log", timeout=BLOCK_OBSERVE, statement="INSERT INTO",
+                            holder=lock.connection if is_postgres() else None)
+        if not is_postgres():
+            states = run_sql("SELECT STATE FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
+                             "AND INFO LIKE 'INSERT INTO `system_sms_log`%';", rewrite=False)
+            self.assertEqual(states, [["Waiting for table metadata lock"]], "插入应在等持锁会话的表锁")
 
         exit_code, elapsed = self.signal_and_wait(process)
         self.assertEqual(exit_code, 1, "HTTP 排空超时，进程应以 1 退出")
         self.assertGreaterEqual(elapsed, DRAIN_TIMEOUT - 0.5, f"应等满排空时限（{elapsed:.1f} 秒）")
         self.assertTrue(lock.thread.is_alive(), "进程退出时持锁会话应仍在（写日志仍被挡住）")
-        thread.join(timeout=30)
-        self.assertFalse(thread.is_alive(), "被挡住的请求应随进程退出而结束")
-        self.assertEqual(len(outcome), 1, outcome)
-        self.assertIsInstance(outcome[0], ConnectionResetError, f"请求应没有应答、连接被关闭：{outcome[0]!r}")
+        self.assert_blocked_outcome(thread, outcome)
         text = self.read(log_path)
         drained = next(line for line in text.splitlines() if DRAINED in line)
         self.assertIn("context deadline exceeded", drained)
@@ -442,7 +478,7 @@ class ShutdownOrderTest(unittest.TestCase):
         self.assertNotIn("[doSendSms]", text)
 
         lock.release()
-        time.sleep(2)  # 放锁后给数据库处理孤立语句的时间
+        wait_statement_gone("system_sms_log", "INSERT INTO")
         rows = run_sql(f"SELECT send_status, send_time IS NULL FROM system_sms_log WHERE mobile = '{mobile}';")
         # 进程已退出，库里的结果取决于被挡住时语句走到了哪一步（实测，原因按协议推断）：MySQL 驱动已发出整条 INSERT，
         # 放锁后服务端照常执行并自动提交，留下一条停在 INIT 且永远不会发送的日志；pgx 先发 Parse/Describe、等应答后才发
