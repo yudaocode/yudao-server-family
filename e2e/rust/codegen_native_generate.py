@@ -3,7 +3,8 @@
 
 探测表由 run.sh --init-sql-dir e2e/rust/codegen_native 在服务启动前建好。下载的 zip 写到 E2E_OUTPUT_DIR/<表名>.zip，
 由 codegen_native_apply.py 接入临时副本编译，再由 codegen_native_crud.py 经 HTTP 读写。PostgreSQL 的
-infra_demo_typed（自定义枚举、timestamptz）只核对预览输出 Java 后端，不下载、不接入。
+infra_demo_typed（自定义枚举、timestamptz）只核对预览输出 Java 后端，不下载、不接入。infra_demo_alias 先把 price 的
+javaField 改成 _1、$price 核对预览输出 Java 后端，再改成撞名的一组（foo_bar、foo__bar 等），重新读取配置后下载。
 """
 
 import io
@@ -20,9 +21,17 @@ _CONDITIONS = {
                          "create_time": "BETWEEN"},
     "infra_demo_plain": {"name": "LIKE", "visit_date": "="},
     "infra_demo_flag": {"name": "LIKE"},
+    "infra_demo_alias": {"title": "LIKE", "status": "="},
 }
-# 生成配置页改名的 javaField（列名不变）：租户、审计列的引用都要随字段名
-_RENAMES = {"infra_demo_flag": {"updater": "changedBy", "update_time": "changedAt", "tenant_id": "workspaceId"}}
+# 生成配置页改名的 javaField（列名不变）：租户、审计列的引用都要随字段名；别名表的 foo_bar、foo__bar 落到同一个
+# Rust 字段名与列枚举名（287f0e5 生成后 E0428），fooBar2 占住 FooBar2
+_RENAMES = {
+    "infra_demo_flag": {"updater": "changedBy", "update_time": "changedAt", "tenant_id": "workspaceId"},
+    "infra_demo_alias": {"title": "foo_bar", "status": "foo__bar", "quantity": "fooBar2", "price": "ordinaryPrice",
+                         "remark__text": "remarkText"},
+}
+# 不能作为 Rust 标识符的 javaField：只核对预览输出 Java 后端，随后改回 _RENAMES 再下载
+_INVALID_FIELDS = {"infra_demo_alias": ("price", ["_1", "$price"])}
 # 只核对预览：实际列类型（枚举、timestamptz）不是 Rust 能绑定的类型，输出 Java 后端
 _JAVA_FALLBACK = {"infra_demo_typed": {"mood": "=", "happened_at": "BETWEEN"}}
 _DATE_COLUMNS = {"infra_demo_order": "ship_date", "infra_demo_plain": "visit_date"}
@@ -70,7 +79,18 @@ class CodegenNativeGenerate(unittest.TestCase):
         ids = ok(self.send("POST", "/admin-api/infra/codegen/create-list",
                            {"dataSourceConfigId": 0, "tableNames": list(tables)}))
         for table_id, (table_name, conditions) in zip(ids, tables.items()):
-            table, columns = self.configure(table_id, conditions, _RENAMES.get(table_name, {}))
+            renames = _RENAMES.get(table_name, {})
+            if table_name in _INVALID_FIELDS:
+                column, invalid = _INVALID_FIELDS[table_name]
+                for field in invalid:
+                    table, _ = self.configure(table_id, conditions, dict(renames, **{column: field}))
+                    self.assert_java_backend(table_id, table)
+            table, columns = self.configure(table_id, conditions, renames)
+            if renames:
+                # 重新打开生成配置：保存的属性名与列名
+                saved = ok(self.get(f"/admin-api/infra/codegen/detail?tableId={table_id}"))["columns"]
+                saved = {c["columnName"]: c["javaField"] for c in saved}
+                self.assertEqual({name: saved[name] for name in renames}, renames)
             business = table["businessName"]
             types = {c["columnName"]: (c["dataType"], c["javaType"]) for c in columns}
             if table_name in _JAVA_FALLBACK:
@@ -106,7 +126,20 @@ class CodegenNativeGenerate(unittest.TestCase):
                 self.assertEqual(archive.namelist(), paths)
                 for name in paths:
                     self.assertEqual(archive.read(name).decode("utf-8"), code[name])
-            if table_name in _RENAMES:
+            if table_name == "infra_demo_alias":
+                # 后到的 foo__bar 字段名规范成 foo_bar_2、列枚举名 FooBar3（避开 fooBar2 的 FooBar2），JSON 名与列名不变
+                entity = code[f"rust/infra/src/entity/{business}.rs"]
+                for snippet in ('#[sea_orm(column_name = "title")]\n    pub foo_bar: String,',
+                                '#[sea_orm(column_name = "status", enum_name = "FooBar3")]\n    pub foo_bar_2: i32,',
+                                '#[sea_orm(column_name = "quantity")]\n    pub foo_bar2: Option<i32>,',
+                                '#[sea_orm(column_name = "remark__text")]\n    pub remark_text: Option<String>,'):
+                    self.assertIn(snippet, entity)
+                dto = code[f"rust/infra/src/{business}/dto.rs"]
+                self.assertIn('#[serde(rename = "foo__bar")]\n    pub foo_bar_2: Option<i32>,', dto)
+                repo = code[f"rust/infra/src/{business}/repo.rs"]
+                self.assertIn("Column::FooBar.contains(", repo)
+                self.assertIn("Column::FooBar3.eq(", repo)
+            if table_name == "infra_demo_flag":
                 # 租户、审计列的 repo 引用随改名后的字段（列名不变）
                 repo = code[f"rust/infra/src/{business}/repo.rs"]
                 for variant in ("WorkspaceId", "ChangedBy", "ChangedAt"):
@@ -120,6 +153,10 @@ class CodegenNativeGenerate(unittest.TestCase):
     def assert_java_fallback(self, table_id, table, types):
         """自定义枚举、timestamptz 在元数据里归为 VARCHAR、TIMESTAMP（同 Java），按实际列类型输出 Java 后端。"""
         self.assertEqual((types["mood"], types["happened_at"]), (("VARCHAR", "String"), ("TIMESTAMP", "LocalDateTime")))
+        self.assert_java_backend(table_id, table)
+
+    def assert_java_backend(self, table_id, table):
+        """预览只有 Java 后端文件（含 ServiceImpl），没有 rust/ 下的文件。"""
         files = ok(self.get(f"/admin-api/infra/codegen/preview?tableId={table_id}"))
         paths = [f["filePath"] for f in files]
         self.assertFalse([p for p in paths if p.startswith("rust/")], paths)

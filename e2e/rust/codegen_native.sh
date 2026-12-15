@@ -11,7 +11,7 @@ usage() {
      codegen_native_generate.py 经 HTTP 导入、修改生成配置、预览，并把下载的 zip 写到本轮目录
      （PostgreSQL 另核对自定义枚举与 timestamptz 的表输出 Java 后端，不下载）；
   2. 把 rust/ 复制到本轮目录（不含 target），codegen_native_apply.py 按生成的 mod.rs 里的接入步骤
-     接入三张表（订单、到访、布尔逻辑删除且改了租户与审计字段名的标记表）的代码，cargo fmt 后检查整个工作区，cargo build -p yudao-server，并对 yudao-module-infra
+     接入四张表（订单、到访、布尔逻辑删除且改了租户与审计字段名的标记表、改名后字段撞名的别名表）的代码，cargo fmt 后检查整个工作区，cargo build -p yudao-server，并对 yudao-module-infra
      跑 clippy -D warnings；
   3. run.sh --server-bin <副本编译的服务>：新的专用库在启动前执行探测表与生成的菜单 SQL，
      codegen_native_crud.py 经 HTTP 读写生成的接口并用 SQL 核对库内状态。

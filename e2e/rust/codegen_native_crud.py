@@ -12,6 +12,7 @@
   查询与逻辑删除可用，别的租户的行不受影响。
 - 导出 Excel：分页参数先校验再判 export 权限码（只授查询按钮的 403、只授导出按钮的可导出），条件同分页、不分页，
   只含本租户未删除的行，表头与单元格类型按 RespVO 的字段类型，访问日志操作类型为导出。
+- 别名表（infra_demo_alias）：javaField 改成 foo_bar、foo__bar 等撞名的一组，JSON 名照配置、各写各的列。
 """
 
 import io
@@ -60,6 +61,7 @@ def read_export(content):
 _ORDER = "/admin-api/infra/demo-order"
 _PLAIN = "/admin-api/infra/demo-plain"
 _FLAG = "/admin-api/infra/demo-flag"
+_ALIAS = "/admin-api/infra/demo-alias"
 _NOT_EXISTS = 1_000_000_000
 
 
@@ -373,3 +375,33 @@ class CodegenNativeCrud(unittest.TestCase):
         self.assertTrue(ok(self.call("DELETE", f"{_PLAIN}/delete?id={plain_id}")))
         self.assertEqual(run_sql(f"SELECT COUNT(*) FROM infra_demo_plain WHERE id = {plain_id};"), [["0"]])
         self.assertEqual(error(self.call("DELETE", f"{_PLAIN}/delete?id={plain_id}")), (_NOT_EXISTS, "演示到访不存在"))
+
+    def alias_row(self, alias_id):
+        return run_sql("SELECT title, status, quantity, price, remark__text FROM infra_demo_alias "
+                       f"WHERE id = {alias_id};")[0]
+
+    def test_alias_crud(self):
+        """生成配置改名后撞名的字段（foo_bar、foo__bar 落到同一个 Rust 字段名与列枚举名）：JSON 名照配置，
+        各写各的列（title、status、quantity、price、remark__text），读回、分页条件与修改都不串列。"""
+        body = {"foo_bar": "甲", "foo__bar": 3, "fooBar2": 7, "ordinaryPrice": 1200, "remarkText": "备注甲"}
+        alias_id = int(ok(self.call("POST", f"{_ALIAS}/create", body)))
+        self.assertEqual(self.alias_row(alias_id), ["甲", "3", "7", "1200", "备注甲"])
+        got = ok(self.call("GET", f"{_ALIAS}/get?id={alias_id}"))
+        self.assertEqual(got, dict(body, id=alias_id))
+        other = int(ok(self.call("POST", f"{_ALIAS}/create", {"foo_bar": "乙", "foo__bar": 4, "fooBar2": 3})))
+        page = ok(self.call("GET", f"{_ALIAS}/page?pageNo=1&pageSize=10&foo_bar={quote('甲')}&foo__bar=3"))
+        self.assertEqual(page["list"], [got])
+        # foo__bar 的条件落在 status 列（甲的 quantity 是 7、乙的 quantity 是 3）
+        page = ok(self.call("GET", f"{_ALIAS}/page?pageNo=1&pageSize=10&foo__bar=3"))
+        self.assertEqual([r["id"] for r in page["list"]], [alias_id])
+        self.assertEqual(ok(self.call("GET", f"{_ALIAS}/page?pageNo=1&pageSize=10&foo__bar=4"))["list"][0]["id"],
+                         other)
+        update = {"id": alias_id, "foo_bar": "丙", "foo__bar": 5, "fooBar2": 8, "ordinaryPrice": 1300,
+                  "remarkText": "备注丙"}
+        self.assertTrue(ok(self.call("PUT", f"{_ALIAS}/update", update)))
+        self.assertEqual(self.alias_row(alias_id), ["丙", "5", "8", "1300", "备注丙"])
+        self.assertEqual(ok(self.call("GET", f"{_ALIAS}/get?id={alias_id}")), update)
+        self.assertEqual(self.alias_row(other)[:3], ["乙", "4", "3"])
+        self.assertTrue(ok(self.call("DELETE", f"{_ALIAS}/delete?id={alias_id}")))
+        self.assertTrue(ok(self.call("DELETE", f"{_ALIAS}/delete?id={other}")))
+        self.assertEqual(run_sql("SELECT COUNT(*) FROM infra_demo_alias;"), [["0"]])

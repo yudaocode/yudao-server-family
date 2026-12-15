@@ -4,7 +4,10 @@
 -- infra_demo_plain：主键 id，没有租户、审计与逻辑删除列（物理删除），非空 DATE 列 visit_date；
 -- infra_demo_flag：布尔型逻辑删除列 deleted tinyint(1)（元数据为 BIT），生成配置里把 tenant_id、updater、
 --   update_time 的 javaField 改名（codegen_native_generate.py），update_time 没有 ON UPDATE、由应用写；
---   物理列 updater、update_time 在 creator 之前（新增时两处共用 operator）。
+--   物理列 updater、update_time 在 creator 之前（新增时两处共用 operator）；
+-- infra_demo_alias：生成配置把 title、status、quantity、price、remark__text 的 javaField 改成 foo_bar、foo__bar、
+--   fooBar2、ordinaryPrice、remarkText（前两个落到同一个 Rust 字段名与列枚举名），列名 remark__text 带连续下划线；
+--   price 改成 _1、$price 时只核对预览输出 Java 后端。
 CREATE TABLE infra_demo_order (
   order_no bigint NOT NULL AUTO_INCREMENT COMMENT '订单编号',
   title varchar(64) NOT NULL COMMENT '订单标题',
@@ -42,3 +45,13 @@ CREATE TABLE infra_demo_flag (
   tenant_id bigint NOT NULL DEFAULT 0 COMMENT '租户编号',
   PRIMARY KEY (id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '演示标记表';
+
+CREATE TABLE infra_demo_alias (
+  id bigint NOT NULL AUTO_INCREMENT COMMENT '编号',
+  title varchar(64) NOT NULL COMMENT '标题',
+  status int NOT NULL DEFAULT 0 COMMENT '状态',
+  quantity int NULL COMMENT '数量',
+  price int NULL COMMENT '价格',
+  remark__text varchar(255) NULL COMMENT '备注',
+  PRIMARY KEY (id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '演示别名表';

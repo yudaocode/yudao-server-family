@@ -72,6 +72,25 @@ COMMENT ON COLUMN infra_demo_flag.tenant_id IS '租户编号';
 COMMENT ON TABLE infra_demo_flag IS '演示标记表';
 CREATE SEQUENCE infra_demo_flag_seq START 1;
 
+-- 生成配置改名后撞名的字段（见 mysql.sql 文件头），列名 remark__text 带连续下划线
+CREATE TABLE infra_demo_alias (
+  id int8 NOT NULL,
+  title varchar(64) NOT NULL,
+  status int4 NOT NULL DEFAULT 0,
+  quantity int4 NULL,
+  price int4 NULL,
+  remark__text varchar(255) NULL,
+  PRIMARY KEY (id)
+);
+COMMENT ON COLUMN infra_demo_alias.id IS '编号';
+COMMENT ON COLUMN infra_demo_alias.title IS '标题';
+COMMENT ON COLUMN infra_demo_alias.status IS '状态';
+COMMENT ON COLUMN infra_demo_alias.quantity IS '数量';
+COMMENT ON COLUMN infra_demo_alias.price IS '价格';
+COMMENT ON COLUMN infra_demo_alias.remark__text IS '备注';
+COMMENT ON TABLE infra_demo_alias IS '演示别名表';
+CREATE SEQUENCE infra_demo_alias_seq START 1;
+
 -- 只在 PostgreSQL：自定义枚举与 timestamptz 在导入的元数据里归为 VARCHAR、TIMESTAMP，Rust 生成按实际类型确认后
 -- 输出 Java 后端（第一段只核对预览，不接入）
 CREATE TYPE infra_demo_mood AS ENUM ('happy', 'sad');

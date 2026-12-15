@@ -57,7 +57,7 @@ def main():
     lib, entity, errors = read(lib_path), read(entity_path), read(error_path)
     init = [read(os.path.join(E2E_DIR, "codegen_native", f"{db_kind}.sql"))]
     zips = sorted(name for name in os.listdir(output) if name.endswith(".zip"))
-    expected = ["infra_demo_flag.zip", "infra_demo_order.zip", "infra_demo_plain.zip"]
+    expected = ["infra_demo_alias.zip", "infra_demo_flag.zip", "infra_demo_order.zip", "infra_demo_plain.zip"]
     if zips != expected:
         raise SystemExit(f"{output} 里应有 {expected}：{zips}")
     menu_steps = set()

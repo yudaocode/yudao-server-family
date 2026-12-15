@@ -204,6 +204,93 @@ async fn restricted_deployer(db: &DatabaseConnection, tenant: i64) {
         .await
         .expect("重新执行部署脚本失败");
     assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, (used, true));
+
+    // 行级安全：更大的租户编号藏在策略后面，部署账号有 SELECT 也只读到策略允许的行。脚本报错、两条序列都不动，
+    // 策略保持启用；表的所有者（未 FORCE）不受策略限制，照常前移
+    let hidden = used + 500;
+    db.execute_unprepared(&format!(
+        "INSERT INTO {PROBE_TABLE} VALUES (2, {hidden}); \
+         ALTER TABLE {PROBE_TABLE} ENABLE ROW LEVEL SECURITY; \
+         CREATE POLICY rust_it_visible ON {PROBE_TABLE} FOR SELECT TO {DEPLOYER} USING (tenant_id <= {used})"
+    ))
+    .await
+    .expect("建行级安全策略失败");
+    let token_before = sequence_state(db, TOKEN_SEQUENCE).await;
+    for script in [AFTER_IMPORT_SQL, check] {
+        let denied = deployer.execute_unprepared(script).await;
+        let message = format!("{denied:?}");
+        assert!(
+            message.contains("行级安全策略对当前账号生效") && message.contains(PROBE_TABLE),
+            "策略隐藏行时应报错：{message}"
+        );
+        assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, (used, true));
+        assert_eq!(sequence_state(db, TOKEN_SEQUENCE).await, token_before);
+    }
+    assert_eq!(
+        count(
+            db,
+            "SELECT COUNT(*) FROM pg_class WHERE relname = ? AND relrowsecurity",
+            vec![PROBE_TABLE.into()]
+        )
+        .await,
+        1,
+        "脚本不应关闭行级安全"
+    );
+    run_script(db).await;
+    assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, (hidden, true));
+
+    // 缺令牌序列 UPDATE：租户序列与令牌序列都要前移时，报错且两条都不动（不会只推进租户序列）；补权限后
+    // 连续执行两次，结果相同
+    let tenant_used = hidden + 200;
+    db.execute_unprepared(&format!(
+        "DROP POLICY rust_it_visible ON {PROBE_TABLE}; \
+         ALTER TABLE {PROBE_TABLE} DISABLE ROW LEVEL SECURITY; \
+         INSERT INTO {PROBE_TABLE} VALUES (3, {tenant_used}); \
+         REVOKE UPDATE ON SEQUENCE {TOKEN_SEQUENCE} FROM {DEPLOYER}"
+    ))
+    .await
+    .expect("撤回令牌序列 UPDATE 失败");
+    let token_used = count(
+        db,
+        "SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token), \
+         (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token))",
+        vec![],
+    )
+    .await;
+    assert!(token_used >= 1, "登录后应有令牌：{token_used}");
+    query(
+        db,
+        &format!("SELECT setval('{TOKEN_SEQUENCE}', {token_used}, false) AS n"),
+        vec![],
+    )
+    .await;
+    let denied = deployer.execute_unprepared(AFTER_IMPORT_SQL).await;
+    let message = format!("{denied:?}");
+    assert!(
+        message.contains("没有 UPDATE 权限") && message.contains(TOKEN_SEQUENCE),
+        "缺令牌序列 UPDATE 时应报错：{message}"
+    );
+    assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, (hidden, true));
+    assert_eq!(
+        sequence_state(db, TOKEN_SEQUENCE).await,
+        (token_used, false)
+    );
+    db.execute_unprepared(&format!(
+        "GRANT UPDATE ON SEQUENCE {TOKEN_SEQUENCE} TO {DEPLOYER}"
+    ))
+    .await
+    .unwrap();
+    for _ in 0..2 {
+        deployer
+            .execute_unprepared(AFTER_IMPORT_SQL)
+            .await
+            .expect("补权限后执行部署脚本失败");
+        assert_eq!(
+            sequence_state(db, TENANT_SEQUENCE).await,
+            (tenant_used, true)
+        );
+        assert_eq!(sequence_state(db, TOKEN_SEQUENCE).await, (token_used, true));
+    }
     deployer.close().await.unwrap();
     drop_deployer(db).await;
 }

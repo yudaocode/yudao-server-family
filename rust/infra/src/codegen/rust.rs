@@ -15,6 +15,10 @@
 //! - 管理后台场景、单表模板（`templateType = 1`）；模块名、业务名是 Rust 模块名；类名（去掉模块前缀后）以大写
 //!   英文字母开头、只含英文字母与数字（拼成结构体名）；
 //! - 只有一个主键列，且为 `BIGINT`（Java `Long`）；
+//! - 字段名（生成配置的 `javaField`）转下划线后是小写字母开头的蛇形（`_1`、`$price` 等不在范围），各列不完全相同。
+//!   Rust 字段名并掉连续与末尾的下划线（`foo__bar` → `foo_bar`）；不同字段落到同一个字段名或列枚举名时按列顺序
+//!   后到的加序号（`foo_bar_2`；枚举名与字段名推出的不同时写 `enum_name`），JSON 名（serde `rename`）与列名
+//!   （`column_name`）保持原样；
 //! - 字段类型：`String`；`Integer`（`INTEGER`、`TINYINT`、`SMALLINT`）；`Short`（`TINYINT`、`SMALLINT`）；
 //!   `Long`（`BIGINT`）；`Boolean`（`BIT`、`BOOLEAN`）；`Double`（`DOUBLE`、`FLOAT`）；`LocalDateTime`（`TIMESTAMP`）；
 //!   `LocalDate`（`DATE`）。`BigDecimal`、`LocalTime`、`byte[]`、`REAL`、集合字段（多选框）等不在范围；
@@ -162,6 +166,53 @@ fn field_ident(name: &str) -> Option<String> {
 /// 模块名：不能是关键字。
 fn is_module_name(name: &str) -> bool {
     is_snake(name) && !KEYWORDS.contains(&name) && !RESERVED.contains(&name)
+}
+
+/// 生成配置的 Java 字段名按 Java 模板的规则转成下划线形式（`fooBar` → `foo_bar`，未规范化）。
+fn field_var(c: &ColumnData) -> String {
+    to_underline_case(c.java_field.as_deref().unwrap_or_default()).to_lowercase()
+}
+
+/// Rust 字段名：连续的下划线并成一个、去掉末尾的下划线（`foo__bar` → `foo_bar`），符合 rustc 的蛇形命名。
+fn snake_ident(var: &str) -> String {
+    var.split('_')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
+/// `base` 没被占用时直接用，否则依次加 `{sep}2`、`{sep}3`……，跳过 `reserved`（各列不加序号时的名字）与已用的名字。
+fn unique_name(
+    base: String,
+    sep: &str,
+    reserved: &HashSet<String>,
+    taken: &mut HashSet<String>,
+) -> String {
+    let name = if taken.contains(&base) {
+        let mut n = 2;
+        loop {
+            let candidate = format!("{base}{sep}{n}");
+            if !reserved.contains(&candidate) && !taken.contains(&candidate) {
+                break candidate;
+            }
+            n += 1;
+        }
+    } else {
+        base
+    };
+    taken.insert(name.clone());
+    name
+}
+
+/// 由小写字母开头的单词与单个下划线组成（`order_no`、`foo_bar`）。这样的字段名 SeaORM 能由列枚举名还原出列名；
+/// 数字开头的单词（`foo_1`）会在 `to_snake_case` 里被改写，要显式写列名。
+fn is_plain_snake(var: &str) -> bool {
+    var.split('_').all(|word| {
+        word.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    })
 }
 
 /// 下划线分隔的单词首字母大写后拼接（SeaORM `DeriveEntityModel` 的列枚举名、serde 的 `camelCase` 用同一规则）。
@@ -452,26 +503,34 @@ struct Field {
 }
 
 #[allow(clippy::too_many_lines)] // 逐列推导各个文件要用的片段，集中一处便于对照
-fn field(c: &ColumnData, kind: Kind) -> Result<Field, String> {
+fn field(c: &ColumnData, kind: Kind, var: &str, variant: String) -> Result<Field, String> {
     let column = c.column_name.clone().unwrap_or_default();
     let name = column.to_lowercase();
     let primary = c.primary_key == Some(true);
     let special = SPECIAL.contains(&name.as_str());
     let json = c.java_field.clone().unwrap_or_default();
-    let var = to_underline_case(&json).to_lowercase();
-    let field = field_ident(&var).ok_or_else(|| format!("字段 {json} 不能作为 Rust 标识符"))?;
+    // Java 字段名转下划线后要是小写字母开头的蛇形（`_1`、`$price`、非 ASCII 不在范围）
+    let field = is_snake(&field_var(c))
+        .then(|| field_ident(var))
+        .flatten()
+        .ok_or_else(|| format!("字段 {json} 不能作为 Rust 标识符"))?;
     if var == "page" {
         return Err("字段名 page 与分页参数冲突".into());
     }
-    let variant = camel(&var, true);
+    // 列枚举名与字段名推出的不同（与别的字段撞名后加了序号）时用 `enum_name` 指定；这时列名必须显式写出，
+    // 否则 SeaORM 会按改后的枚举名推列名
+    let explicit_variant = variant != camel(var, true);
     // 主键与 `tenant_id` 总是非空
     let nullable = c.nullable == Some(true) && !primary && name != "tenant_id";
     let mut attr = Vec::new();
     if primary {
         attr.push("primary_key".to_owned());
     }
-    if column != var {
+    if column != var || explicit_variant || !is_plain_snake(var) {
         attr.push(format!("column_name = {}", literal(&column)));
+    }
+    if explicit_variant {
+        attr.push(format!("enum_name = {}", literal(&variant)));
     }
     let entity_type = if nullable {
         format!("Option<{}>", kind.entity_type())
@@ -554,7 +613,7 @@ fn field(c: &ColumnData, kind: Kind) -> Result<Field, String> {
         _ => format!("m.{field}"),
     };
     let rust = RustColumn {
-        rename: (camel(&var, false) != json).then(|| literal(&json)),
+        rename: (camel(var, false) != json).then(|| literal(&json)),
         field,
         variant,
         comment: one_line(c.column_comment.as_deref()),
@@ -731,12 +790,26 @@ pub(crate) fn build(
 
     let mut fields = Vec::new();
     let mut checks = Vec::new();
-    let mut seen = HashSet::new();
-    for c in columns {
-        if c.column_name
+    let is_deleted = |c: &ColumnData| {
+        c.column_name
             .as_deref()
             .is_some_and(|n| n.eq_ignore_ascii_case("deleted"))
-        {
+    };
+    // 不同的 Java 字段名可能落到同一个 Rust 字段名（`fooBar` 与 `foo_bar`、`foo__bar` 都是 `foo_bar`）或同一个
+    // 列枚举名（`foo_bar2` 与 `foo_bar_2` 都是 `FooBar2`）。按列顺序先到的保留，后到的加序号（字段名 `_2`、
+    // 枚举名 `2`），序号避开各列不加序号时的名字；JSON 名（serde `rename`）与列名（`column_name`）不变。
+    // Java 字段名完全相同的两列 JSON 有歧义，不生成
+    let base_names: HashSet<String> = columns
+        .iter()
+        .filter(|c| !is_deleted(c))
+        .map(|c| snake_ident(&field_var(c)))
+        .collect();
+    let base_variants: HashSet<String> = base_names.iter().map(|n| camel(n, true)).collect();
+    let mut jsons = HashSet::new();
+    let mut field_names = HashSet::new();
+    let mut variants = HashSet::new();
+    for c in columns {
+        if is_deleted(c) {
             continue;
         }
         if c.html_type.as_deref() == Some("checkbox") {
@@ -744,10 +817,14 @@ pub(crate) fn build(
         }
         let kind =
             Kind::of(c).ok_or_else(|| format!("字段 {} 的类型不在 Rust 生成范围", describe(c)))?;
-        let f = field(c, kind)?;
-        if !seen.insert(f.column.field.clone()) {
-            return Err(format!("字段名 {} 重复", f.column.field));
+        let json = c.java_field.clone().unwrap_or_default();
+        if !jsons.insert(json.clone()) {
+            return Err(format!("Java 字段名 {json} 重复"));
         }
+        let base_name = snake_ident(&field_var(c));
+        let variant = unique_name(camel(&base_name, true), "", &base_variants, &mut variants);
+        let name = unique_name(base_name, "_", &base_names, &mut field_names);
+        let f = field(c, kind, &name, variant)?;
         if f.in_save {
             checks.extend(check(c, &f));
         }
@@ -1352,6 +1429,93 @@ mod tests {
         ] {
             assert!(service.contains(snippet), "{snippet}:\n{service}");
         }
+    }
+
+    /// 管理端把字段改名后撞名：`foo_bar` 与 `foo__bar` 的列枚举名都推成 `FooBar`（287f0e5 生成后 E0428）。
+    /// 后到的字段名规范成 `foo_bar_2`、列枚举名加序号且避开 `fooBar2` 推出的 `FooBar2`，各处引用同一个枚举名；
+    /// JSON 名与列名不变。`_1`、`$price` 不能作为 Rust 标识符，Java 字段名完全相同的两列 JSON 有歧义，都回退 Java。
+    #[test]
+    fn colliding_field_names_stay_unique() {
+        let table = table("infra_demo_order", "demoorder", "DemoOrder");
+        let mut list = order_columns();
+        list.push(col("remark__text", "VARCHAR", "String", true));
+        let mut list = columns(list);
+        let rename = |list: &mut Vec<ColumnData>, column: &str, field: &str| {
+            list.iter_mut()
+                .find(|c| c.column_name.as_deref() == Some(column))
+                .unwrap()
+                .java_field = Some(field.to_owned());
+        };
+        for (column, field) in [
+            ("title", "foo_bar"),
+            ("status", "foo__bar"),
+            ("amount", "fooBar2"),
+            ("buyer_id", "ordinaryPrice"),
+            ("remark__text", "remark__text"),
+        ] {
+            rename(&mut list, column, field);
+        }
+        let files = generate(CodegenBackend::Rust, &table, &list);
+        let entity = file(&files, "entity/demoorder.rs");
+        for snippet in [
+            "    #[sea_orm(column_name = \"title\")]\n    pub foo_bar: String,",
+            "    #[sea_orm(column_name = \"status\", enum_name = \"FooBar3\")]\n    pub foo_bar_2: i16,",
+            "    #[sea_orm(column_name = \"amount\")]\n    pub foo_bar2: Option<f64>,",
+            "    #[sea_orm(column_name = \"buyer_id\")]\n    pub ordinary_price: Option<i64>,",
+            "    #[sea_orm(column_name = \"remark__text\")]\n    pub remark_text: Option<String>,",
+        ] {
+            assert!(entity.contains(snippet), "{snippet}:\n{entity}");
+        }
+        assert!(!entity.contains("__bar:"), "{entity}");
+        let dto = file(&files, "demoorder/dto.rs");
+        for snippet in [
+            "    #[serde(rename = \"foo_bar\")]\n    pub foo_bar: Option<String>,",
+            "    #[serde(rename = \"foo__bar\")]\n    pub foo_bar_2: Option<i32>,",
+            "    pub foo_bar2: Option<f64>,",
+            "    #[serde(rename = \"remark__text\")]\n    pub remark_text: Option<String>,",
+        ] {
+            assert!(dto.contains(snippet), "{snippet}:\n{dto}");
+        }
+        let repo = file(&files, "demoorder/repo.rs");
+        for snippet in [
+            "Column::FooBar.contains(",
+            "Column::FooBar3.eq(",
+            "Column::FooBar2.gte(",
+            "Column::OrdinaryPrice.eq(",
+        ] {
+            assert!(repo.contains(snippet), "{snippet}:\n{repo}");
+        }
+        for stale in [
+            "Column::Title",
+            "Column::Status",
+            "Column::Amount",
+            "Column::BuyerId",
+        ] {
+            assert!(!repo.contains(stale), "{stale}:\n{repo}");
+        }
+        let service = file(&files, "demoorder/service.rs");
+        assert!(
+            service.contains("columns.push((Column::FooBar3, "),
+            "{service}"
+        );
+        let handler = file(&files, "demoorder/handler.rs");
+        assert!(
+            handler.contains("foo_bar_2: params.prop_i32(\"foo__bar\")?,"),
+            "{handler}"
+        );
+
+        for field in ["_1", "$price"] {
+            let mut list = columns(order_columns());
+            rename(&mut list, "title", field);
+            assert!(
+                java_backend(&generate(CodegenBackend::Rust, &table, &list)),
+                "{field}"
+            );
+        }
+        let mut list = columns(order_columns());
+        rename(&mut list, "title", "sharedPrice");
+        rename(&mut list, "type", "sharedPrice");
+        assert!(java_backend(&generate(CodegenBackend::Rust, &table, &list)));
     }
 
     /// 物理列 updater 在 creator 之前：新增仍按列顺序写字段，先出现的 updater 取 clone，后面的 creator 移走
