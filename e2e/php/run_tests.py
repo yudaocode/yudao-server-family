@@ -56,13 +56,17 @@ EXCLUDED = [
      "不登记断言匿名 401；PHP 匿名不带租户 400、带租户返回地区树。其余断言（只要求登录、两个接口未登录 401）与 App "
      "地区树由 e2e/php/test_php_area.py 断言"),
     (("test_system_sms.SmsCodeTest.test_disconnect_before_commit_sends_nothing",),
-     "运行模型差异（php/AGENTS.md 第 7 节）：Go 的请求 ctx 随连接关闭取消、签发回滚；经 nginx 转发时客户端断开不中止 FPM "
-     "脚本，放行后签发照常提交，关闭渠道写一条 IGNORE 发送日志（实跑验证码、发送日志各 1 条）。PHP 的结果由 e2e/php/test_php_sms_disconnect.py "
-     "断言，Java 的行为没有实测"),
+     "运行模型差异（php/AGENTS.md 第 7 节）：用例断言 Go 的做法——请求 ctx 随连接关闭取消、签发回滚、不留验证码也不发送。"
+     "经 nginx 转发时客户端断开不中止 FPM 脚本，放行后签发照常提交；验证码模板所在渠道关闭，只写一条 IGNORE 发送日志、"
+     "没有对外投递（实跑验证码、发送日志各 1 条，API 错误日志 0）。固定 Java 9be291b8 在真实 Tomcat、同样关闭渠道时"
+     "同一端点的结果相同（验证码 1、IGNORE 发送日志 1、API 错误日志 0）；启用渠道后的投递两边都没有实测。PHP 的结果由 "
+     "e2e/php/test_php_sms_disconnect.py 断言"),
     (("test_system_sms.SmsCodeTest.test_disconnect_after_commit_still_sends_once",),
-     "运行模型差异（php/AGENTS.md 第 7 节）：计数断言与 PHP 相同（断开时验证码 1、发送日志 0，放行后各 1，实跑通过），"
+     "运行模型差异（php/AGENTS.md 第 7 节）：计数断言与 PHP 相同（断开时验证码 1、发送日志 0，放行后各 1），"
      "Go 44d7463 另断言请求按取消结束、API 错误日志写「验证码已提交，请求已取消，短信在后台继续发送: context canceled」；"
-     "PHP 的 FPM 脚本不因断开中止，请求不取消，实跑错误日志 0 条。PHP 的结果由 e2e/php/test_php_sms_disconnect.py 断言"),
+     "PHP 的 FPM 脚本不因断开中止，请求不取消，实跑错误日志 0 条。渠道关闭，发送日志是 IGNORE、没有对外投递；固定 Java "
+     "9be291b8 真实 Tomcat、关闭渠道时同样为验证码 1、IGNORE 发送日志 1、API 错误日志 0。PHP 的结果由 "
+     "e2e/php/test_php_sms_disconnect.py 断言"),
     (("test_infra_job.JobCrudTest.test_create_get_update_status_delete",
       "test_infra_job.JobCrudTest.test_negative_explicit_id_rolls_back"),
      "处理器未登记：用例用 system 的 tokenCleanJob 与 demoJob 建任务、改处理器名，PHP 只登记 infra 的三个清理任务（php/AGENTS.md "

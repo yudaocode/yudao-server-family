@@ -18,7 +18,8 @@ use Psr\Log\LoggerInterface;
  * - 没有发出（Channel 连不上，或发布请求的帧没有完整写出）：调度进程收不到，可以直接重试。
  * - 已经发出、结果未知（期限内没有回执、等回执时连接断开或出错）：调度进程收到命令后先排队（手动触发）或重建调度（同步）、
  *   再回执，回执丢失或迟到时命令可能已经生效；调度进程没起或卡住时同样收不到回执，FPM 分不清这两种。命令不持久化、没有去重，
- *   手动触发直接重试可能再执行一次，所以文案只说结果未知、请先看执行日志，不说失败。同步按库重建，重复执行没有副作用。
+ *   手动触发直接重试可能再执行一次，所以文案只说结果未知、请先看执行日志，不说失败。同步会按数据库、以当时的时刻重建
+ *   各任务的下一次触发（JobReconciler::sync 替换原有的调度槽），重新同步同样如此；文案只说明这一点，不承诺没有影响。
  * - 调度进程明确拒绝（回执 ok=false，如正在停止）：没有生效。
  */
 final class JobControlClient
@@ -30,7 +31,7 @@ final class JobControlClient
 
     public const string TRIGGER_UNKNOWN_MESSAGE = '「执行一次」已发给调度进程，但没有收到确认，结果未知：任务可能已排队执行。请先查看调度日志，确认没有执行再重试，避免重复执行';
 
-    public const string SYNC_UNKNOWN_MESSAGE = '「同步」已发给调度进程，但没有收到确认，结果未知。请确认调度进程正在运行后重新同步（重复同步没有副作用）';
+    public const string SYNC_UNKNOWN_MESSAGE = '「同步」已发给调度进程，但没有收到确认，结果未知。请确认调度进程正在运行后再同步（同步会按数据库重建各任务的调度）';
 
     private const float CONNECT_TIMEOUT_SECONDS = 1.0;
 

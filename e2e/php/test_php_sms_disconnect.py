@@ -2,8 +2,9 @@
 
 共用用例 e2e/go/test_system_sms.SmsCodeTest.test_disconnect_before_commit_sends_nothing 断言 Go 的做法：请求的 ctx
 随连接关闭取消，签发事务回滚，不留验证码、不发送。PHP-FPM 没有这条取消链路：经 nginx 转发时客户端断开不会中止 FPM
-脚本，等锁的 INSERT 放行后签发照常提交，提交后照常走发送流程（第 7 节的第一条分支）。提交 4dff38d 的独立验收里，
-共用用例得到验证码 1 条、发送日志 1 条。
+脚本，等锁的 INSERT 放行后签发照常提交，提交后照常走发送流程（第 7 节的第一条分支）。这个共用用例在 run_tests.py
+里排除、不运行；提交 4dff38d 的独立验收里验证码 1 条、发送日志 1 条的计数来自实际运行的本文件
+test_disconnect_before_commit_still_commits_and_sends。
 
 共用用例 test_disconnect_after_commit_still_sends_once 另断言 Go 的请求按取消结束、API 错误日志写
 「验证码已提交，请求已取消，短信在后台继续发送: context canceled」。PHP 的计数部分与 Go 相同，但请求不会被取消，

@@ -30,7 +30,7 @@ from test_system_admin import ok, tag
 SCHEDULER = os.environ.get("E2E_JOB_SCHEDULER_CONTAINER", "")
 # app/framework/job/JobControlClient 的 TRIGGER_UNKNOWN_MESSAGE、SYNC_UNKNOWN_MESSAGE
 TRIGGER_UNKNOWN_MESSAGE = "「执行一次」已发给调度进程，但没有收到确认，结果未知：任务可能已排队执行。请先查看调度日志，确认没有执行再重试，避免重复执行"
-SYNC_UNKNOWN_MESSAGE = "「同步」已发给调度进程，但没有收到确认，结果未知。请确认调度进程正在运行后重新同步（重复同步没有副作用）"
+SYNC_UNKNOWN_MESSAGE = "「同步」已发给调度进程，但没有收到确认，结果未知。请确认调度进程正在运行后再同步（同步会按数据库重建各任务的调度）"
 
 
 def job_logs(job_id):
@@ -97,7 +97,14 @@ def stop_scheduler(signal=None):
         _docker("stop", "-t", "30", SCHEDULER)
     else:
         _docker("kill", "--signal", signal, SCHEDULER)
-        _docker("wait", SCHEDULER)
+        # 不用 docker wait（容器不退出时只靠 _docker 的 60 秒进程超时收场）：轮询到 30 秒为止，没退出按停止异常报告并强制
+        # 停下，scheduler_stopped 的 finally 照常拉起
+        deadline = start + 30
+        while _docker("inspect", "-f", "{{.State.Running}}", SCHEDULER).strip() == "true":
+            if time.monotonic() > deadline:
+                _docker("kill", SCHEDULER)
+                raise AssertionError(f"调度进程容器收到 {signal} 后 30 秒没有退出")
+            time.sleep(0.2)
     elapsed = time.monotonic() - start
     code = int(_docker("inspect", "-f", "{{.State.ExitCode}}", SCHEDULER).strip())
     if code != 0 or elapsed >= 25:
