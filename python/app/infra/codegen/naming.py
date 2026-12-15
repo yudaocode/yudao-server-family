@@ -133,22 +133,46 @@ def to_camel_case(text: str) -> str:
     return "".join(out)
 
 
+# Python 3.12（Unicode 15）判为大写、小写而 Java 17 Character.isUpperCase(char)、isLowerCase(char)（Unicode 13）不是的
+# BMP 码元（Unicode 14/15 新增的字母等），由 HutoolSymbolCaseProbe 对全部 BMP 码元实跑导出后核对，没有反方向的差异
+_UPPER_NOT_IN_JAVA17 = frozenset((0x2C2F, 0xA7C0, 0xA7D0, 0xA7D6, 0xA7D8))
+_LOWER_NOT_IN_JAVA17 = frozenset(
+    (0x10FC, 0x2C5F, 0xA7C1, 0xA7D1, 0xA7D3, 0xA7D5, 0xA7D7, 0xA7D9, 0xA7F2, 0xA7F3, 0xA7F4, 0xAB69)
+)
+
+
+def _is_upper_char(ch: str) -> bool:
+    """Character.isUpperCase(char)：补充平面字符在 Java 里是两个代理项，都不是大写。"""
+    cp = ord(ch)
+    return cp <= 0xFFFF and cp not in _UPPER_NOT_IN_JAVA17 and ch.isupper()
+
+
+def _is_lower_char(ch: str) -> bool:
+    """Character.isLowerCase(char)，补充平面字符同上都不是小写。"""
+    cp = ord(ch)
+    return cp <= 0xFFFF and cp not in _LOWER_NOT_IN_JAVA17 and ch.islower()
+
+
 def to_symbol_case(text: str, symbol: str) -> str:
-    """hutool NamingCase#toSymbolCase：驼峰转分隔符形式，连续大写按专有名词保留（`ABCDef` → `ABC_def`）。"""
+    """hutool NamingCase#toSymbolCase：驼峰转分隔符形式，连续大写按专有名词保留（`ABCDef` → `ABC_def`）。逐个 UTF-16
+    码元判断大小写（`Character.isUpperCase(char)`）：补充平面字符既不是大写也不是小写、原样保留，作为前后字符时也按
+    「不是小写」处理（a、U+10400、B 不加分隔符；a、B、U+10428 里 B 保留大写）；此前按 Python 码点判断，补充平面的
+    大写字母会被转小写并加分隔符。结果对照 tests/infra/codegen/fixtures/hutool-symbol-case.tsv（hutool 5.8.48、
+    corretto 17.0.17 实跑）。"""
     out: list[str] = []
     for i, ch in enumerate(text):
-        if ch.isupper():
+        if _is_upper_char(ch):
             has_next = i + 1 < len(text)
             nxt = text[i + 1] if has_next else ""
-            next_lower_or_none = not has_next or nxt.islower()
+            next_lower_or_none = not has_next or _is_lower_char(nxt)
             if i == 0 or text[i - 1] == symbol:
                 if next_lower_or_none:
                     ch = _lower(ch)
-            elif text[i - 1].islower():
+            elif _is_lower_char(text[i - 1]):
                 out.append(symbol)
                 if next_lower_or_none or (has_next and "0" <= nxt <= "9"):
                     ch = _lower(ch)
-            elif has_next and nxt.islower():
+            elif has_next and _is_lower_char(nxt):
                 out.append(symbol)
                 ch = _lower(ch)
         out.append(ch)

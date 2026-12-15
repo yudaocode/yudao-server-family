@@ -111,6 +111,28 @@ async def _generate(
             t=table_id,
             n=column_name,
         )
+    return await _mount(env, root, table_id, business)
+
+
+async def _save_and_generate(
+    env: Env, admin: Admin, root: Path, table_name: str, business: str, columns: dict[str, dict[str, Any]]
+) -> tuple[Any, dict[str, str], list[dict[str, Any]]]:
+    """导入后照前端「修改生成配置」：经 HTTP 取 `/infra/codegen/detail`，按 columns（列名 → JSON 名的改动）改字段，
+    再经 `/infra/codegen/update` 保存，然后生成并挂载。返回导入时（修改前）的字段定义。"""
+    [table_id] = await _codegen(env).create_codegen_list(1, "it", 0, [table_name])
+    _, detail = await _ok(admin, "GET", "/infra/codegen/detail", tableId=table_id)
+    table = {**detail["table"], "moduleName": MODULE, "businessName": business, "parentMenuId": 1}
+    table["className"] = "Pyrun" + business.capitalize()
+    saved = [{**column, **columns.get(column["columnName"], {})} for column in detail["columns"]]
+    body = json.dumps({"table": table, "columns": saved}, ensure_ascii=False)
+    await _ok(admin, "PUT", "/infra/codegen/update", body)
+    router, files = await _mount(env, root, table_id, business)
+    return router, files, detail["columns"]
+
+
+async def _mount(env: Env, root: Path, table_id: int, business: str) -> tuple[Any, dict[str, str]]:
+    """生成的包写进临时目录后按包说明挂载。"""
+    codegen = _codegen(env)
     files = {file.path: file.code for file in await codegen.generation_codes(table_id)}
     package = root / MODULE / business
     package.mkdir()
@@ -383,6 +405,8 @@ async def test_generated_renamed_base_fields_keep_tenant_over_http(env: Env, gen
         assert rows == [(row_id, admin.tenant_id), (other_id, other.tenant_id)]
         _, data = await _ok(admin, "GET", base + "/get", id=row_id)
         assert (data["tenantNo"], data["removed"], isinstance(data["createdAt"], int)) == (admin.tenant_id, False, True)
+        # deleted 照 Java RespVO 的类型：MySQL bit(1) 为 Boolean（false），PostgreSQL int2 为 Short（0）
+        assert type(data["removed"]) is (int if env.db.kind == POSTGRESQL else bool)
         # 跨租户：看不到、改不到、删不到
         _, data = await _ok(admin, "GET", base + "/get", id=other_id)
         assert data is None
@@ -479,5 +503,164 @@ async def test_generated_required_decimal_fields_over_http(env: Env, generated_r
         assert (result["code"], result["msg"]) == (400, "请求参数不正确:价格不能为空")
         await _ok(admin, "PUT", base + "/update", body(id=str(row_id), price="12.30"))
         assert await env.sql(f"SELECT price FROM {table_name} WHERE id = :id", id=row_id) == [(Decimal("12.30"),)]
+    finally:
+        await _drop_table(env, table_name)
+
+
+async def test_generated_upper_case_fixed_columns_over_http(env: Env, generated_root: Path) -> None:
+    """MySQL 的大写、混合大小写固定列（TENANT_ID、Creator、CREATE_TIME、Updater、UPDATE_TIME、Deleted）与主键 ID：导入时
+    javaField 按 MyBatis-Plus underlineToCamel 为标准写法、不进新增修改（同 Java），元数据经 HTTP 保存后生成；生成物照常
+    写租户与创建人、跨租户看不到改不到删不到、逻辑删除写删除人。Java 的 TenantBaseDO 按 javaField 识别、SQL 里的
+    tenant_id、deleted 在 MySQL 上命中这些列。修订前只认小写物理列，这张表的生成物不按租户过滤、删除是物理删除（源码与
+    生成物导入核对，output/.../r17/repro.py）。PostgreSQL 的带引号大写列与 tenant_id 是不同的列，不在这里验收。"""
+    if env.db.kind == POSTGRESQL:
+        pytest.skip("MySQL 列名不分大小写；PostgreSQL 只认完全相同的列名（见单测）")
+    table_name = "pyrun_up_" + secrets.token_hex(4)
+    business = "up" + secrets.token_hex(3)
+    await _create_table(
+        env,
+        table_name,
+        "ID",
+        [
+            ("Name", "varchar(64) NOT NULL", "", "名字"),
+            ("Creator", "varchar(64) DEFAULT ''", "", "创建者"),
+            ("CREATE_TIME", "datetime NOT NULL DEFAULT CURRENT_TIMESTAMP", "", "创建时间"),
+            ("Updater", "varchar(64) DEFAULT ''", "", "更新者"),
+            ("UPDATE_TIME", "datetime NOT NULL DEFAULT CURRENT_TIMESTAMP", "", "更新时间"),
+            ("Deleted", "bit(1) NOT NULL DEFAULT b'0'", "", "是否删除"),
+            ("TENANT_ID", "bigint NOT NULL DEFAULT 0", "", "租户编号"),
+        ],
+    )
+    try:
+        admin, other = await super_admin(env), await super_admin(env)
+        changes: dict[str, dict[str, Any]] = {
+            "Name": {"listOperation": True, "listOperationCondition": "LIKE"},
+            "TENANT_ID": {"listOperationResult": True},
+            "Deleted": {"listOperationResult": True},
+        }
+        _, files, imported = await _save_and_generate(env, admin, generated_root, table_name, business, changes)
+        fields = [(c["columnName"], c["javaField"], c["createOperation"]) for c in imported]
+        assert fields == [
+            ("ID", "id", False),
+            ("Name", "name", True),
+            ("Creator", "creator", False),
+            ("CREATE_TIME", "createTime", False),
+            ("Updater", "updater", False),
+            ("UPDATE_TIME", "updateTime", False),
+            ("Deleted", "deleted", False),
+            ("TENANT_ID", "tenantId", False),
+        ]
+        models = files[f"python/app/{MODULE}/{business}/models.py"]
+        assert 'Column("TENANT_ID", BigInteger, key="tenant_id"),' in models
+        base = f"/{MODULE}/{business}"
+        _, row_id = await _ok(admin, "POST", base + "/create", '{"name":"甲"}')
+        _, other_id = await _ok(other, "POST", base + "/create", '{"name":"乙"}')
+        assert await env.sql(f"SELECT ID, TENANT_ID, Creator FROM {table_name} ORDER BY ID") == [
+            (row_id, admin.tenant_id, str(admin.user_id)),
+            (other_id, other.tenant_id, str(other.user_id)),
+        ]
+        _, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert (data["name"], data["tenantId"], data["deleted"]) == ("甲", admin.tenant_id, False)
+        assert isinstance(data["createTime"], int)
+        # 跨租户：看不到、改不到、删不到
+        _, data = await _ok(admin, "GET", base + "/get", id=other_id)
+        assert data is None
+        _, data = await _ok(admin, "GET", base + "/page", name="甲")
+        assert [item["id"] for item in data["list"]] == [row_id]
+        _, data = await _ok(admin, "GET", base + "/page", name="乙")
+        assert data["total"] == 0
+        _, result = await _call(admin, "PUT", base + "/update", f'{{"id":{other_id},"name":"改"}}')
+        assert result["code"] != 0
+        await _ok(admin, "PUT", base + "/update", f'{{"id":{row_id},"name":"丙"}}')
+        await _ok(admin, "DELETE", base + "/delete-list", ids=f"{row_id},{other_id}")
+        assert await env.sql(f"SELECT ID, Deleted + 0, Name, Updater FROM {table_name} ORDER BY ID") == [
+            (row_id, 1, "丙", str(admin.user_id)),
+            (other_id, 0, "乙", str(other.user_id)),
+        ]
+        _, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert data is None
+        _, data = await _ok(other, "GET", base + "/get", id=other_id)
+        assert data["name"] == "乙"
+    finally:
+        await _drop_table(env, table_name)
+
+
+async def test_generated_attribute_collisions_over_http(env: Env, generated_root: Path) -> None:
+    """生成属性归一化重名，元数据经 HTTP 保存后生成：业务主键表的普通 id 列、javaField 为 userName 与 user_name 的两列、
+    javaField 改成 deleted 的 del_flag、creator 改成与 updater 相同的 updater、deleted 改成 removed。每一列都写库、
+    读出与查询（重名或等于别的字段 JSON 名的 Python 属性加下划线后缀，JSON 名不变；只传 user_name 的修改不动
+    userName 那一列）；租户与逻辑删除仍按物理列。修订前普通 id、user_name2、del_flag 被静默丢掉，creator 与 updater
+    同时在 RespVO 里时生成的 schemas.py 编译失败、预览按系统异常；本轮第一版只加后缀时 userName 的属性 user_name 与
+    另一字段的 JSON 名相同，两库实跑详情的 user_name 串成了 userName 的值。
+    两个字段的 javaField 完全相同时 Java 生成的 RespVO 有重复字段、编译不过，这里两项都生成，响应里同名的键取后一项
+    （updater 列的值）。deleted 的响应照 Java RespVO 的类型：MySQL 为 Boolean，PostgreSQL int2 为 Short（0）。"""
+    table_name = "pyrun_col_" + secrets.token_hex(4)
+    business = "col" + secrets.token_hex(3)
+    await _create_table(
+        env,
+        table_name,
+        "order_no",
+        [
+            ("id", "bigint NULL", "int8 NULL", "外部编号"),
+            ("user_name", "varchar(64) NULL", "varchar(64) NULL", "用户名"),
+            ("user_name2", "varchar(64) NULL", "varchar(64) NULL", "备用名"),
+            ("del_flag", "bit(1) NULL", "boolean NULL", "删除标记"),
+            *BASE,
+        ],
+    )
+    try:
+        admin, other = await super_admin(env), await super_admin(env)
+        changes: dict[str, dict[str, Any]] = {
+            "id": {"listOperation": True, "listOperationCondition": "="},
+            "user_name": {"listOperation": True, "listOperationCondition": "LIKE"},
+            "user_name2": {"javaField": "user_name", "listOperation": True, "listOperationCondition": "="},
+            "del_flag": {"javaField": "deleted"},
+            "creator": {"javaField": "updater", "listOperationResult": True},
+            "updater": {"listOperationResult": True},
+            "deleted": {"javaField": "removed", "listOperationResult": True},
+        }
+        _, files, _ = await _save_and_generate(env, admin, generated_root, table_name, business, changes)
+        schemas = files[f"python/app/{MODULE}/{business}/schemas.py"]
+        assert 'user_name_: Annotated[str | None, Field(alias="userName")] = None' in schemas
+        assert 'user_name: Annotated[str | None, Field(alias="user_name")] = None' in schemas
+        assert 'updater__: Annotated[str | None, Field(alias="updater")]' in schemas
+        base = f"/{MODULE}/{business}"
+        body = '{"id":77,"userName":"甲","user_name":"乙","deleted":true}'
+        _, order_no = await _ok(admin, "POST", base + "/create", body)
+        _, other_no = await _ok(other, "POST", base + "/create", '{"id":78,"userName":"丁"}')
+        select = (
+            f"SELECT order_no, id, user_name, user_name2, CASE WHEN del_flag THEN 1 ELSE 0 END, deleted + 0, tenant_id"
+            f" FROM {table_name} ORDER BY order_no"
+        )
+        assert await env.sql(select) == [
+            (order_no, 77, "甲", "乙", 1, 0, admin.tenant_id),
+            (other_no, 78, "丁", None, 0, 0, other.tenant_id),
+        ]
+        _, data = await _ok(admin, "GET", base + "/get", id=order_no)
+        assert {key: data[key] for key in ("orderNo", "id", "userName", "user_name", "deleted", "removed")} == {
+            "orderNo": order_no,
+            "id": 77,
+            "userName": "甲",
+            "user_name": "乙",
+            "deleted": True,
+            "removed": 0 if env.db.kind == POSTGRESQL else False,
+        }
+        assert type(data["removed"]) is (int if env.db.kind == POSTGRESQL else bool)
+        assert data["updater"] == str(admin.user_id)
+        for params, total in (({"id": 77}, 1), ({"id": 78}, 0), ({"user_name": "乙"}, 1), ({"user_name": "甲"}, 0)):
+            _, data = await _ok(admin, "GET", base + "/page", **params)
+            assert data["total"] == total, params
+        _, data = await _ok(admin, "GET", base + "/page", userName="甲")
+        assert [item["orderNo"] for item in data["list"]] == [order_no]
+        await _ok(admin, "PUT", base + "/update", f'{{"orderNo":{order_no},"user_name":"丙"}}')
+        _, data = await _ok(admin, "GET", base + "/get", id=order_no)
+        assert (data["userName"], data["user_name"], data["id"]) == ("甲", "丙", 77)
+        _, data = await _ok(admin, "GET", base + "/get", id=other_no)
+        assert data is None
+        await _ok(admin, "DELETE", base + "/delete", id=order_no)
+        flags = f"SELECT deleted + 0, CASE WHEN del_flag THEN 1 ELSE 0 END FROM {table_name} WHERE order_no = :n"
+        assert await env.sql(flags, n=order_no) == [(1, 1)]
+        _, data = await _ok(admin, "GET", base + "/get", id=order_no)
+        assert data is None
     finally:
         await _drop_table(env, table_name)

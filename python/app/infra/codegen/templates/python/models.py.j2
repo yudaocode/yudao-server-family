@@ -15,7 +15,7 @@ table = Table(
     Column(<%= py_str(column.column_name) %>, <%= py.col(column).model_type %>),<%= line_comment(column.column_comment) %>
 <% endfor %>
 <% for name in py.base_columns %>
-    Column(<%= py_str(name) %>, <%= py.base_column_type(name) %>),
+    Column(<%= py.base_column(name) %>),
 <% endfor %>
 )
 <% if py.has_collection %>

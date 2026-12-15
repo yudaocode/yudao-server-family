@@ -274,6 +274,34 @@ def test_hutool_upper_lower_first_matches_java() -> None:
     assert upper_first("") == lower_first("") == ""
 
 
+def test_hutool_symbol_case_matches_java() -> None:
+    """hutool 5.8.48 toUnderlineCase、toSymbolCase 逐个 UTF-16 码元判断大小写。fixtures/hutool-symbol-case.tsv 是
+    HutoolSymbolCaseProbe.java 在 corretto 17.0.17 上的实跑：U、L 行是全部 BMP 码元（代理项除外）里
+    Character.isUpperCase(char)、isLowerCase(char) 为真的区间，S 行是 46 个样例的两种结果（含补充平面字符在首、中、
+    尾与作前后字符，Unicode 14/15 新增字母、标题字母、Other_Uppercase 的圈字母）。修订前补充平面样例 14 个不一致，
+    BMP 有 17 个码元 Python 判为大小写而 Java 17 不是。"""
+    lines = (FIXTURES / "hutool-symbol-case.tsv").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "# java 17.0.17 Amazon.com Inc."
+    flags: dict[str, set[int]] = {"U": set(), "L": set()}
+    samples = []
+    for line in lines[1:]:
+        tag, *rest = line.split("\t")
+        if tag in flags:
+            start, _, end = rest[0].partition("-")
+            flags[tag].update(range(int(start, 16), int(end or start, 16) + 1))
+        else:
+            assert tag == "S"
+            samples.append(["".join(chr(int(cp, 16)) for cp in part.split()) for part in rest])
+    assert len(samples) == 46
+    for cp in range(0x10000):
+        if 0xD800 <= cp <= 0xDFFF:
+            continue
+        ch = chr(cp)
+        assert (naming._is_upper_char(ch), naming._is_lower_char(ch)) == (cp in flags["U"], cp in flags["L"]), hex(cp)
+    for text, underline, dash in samples:
+        assert (to_underline_case(text), to_symbol_case(text, "-")) == (underline, dash), text
+
+
 # corretto 17.0.17 实跑 String#equalsIgnoreCase 与 regionMatches(true, ...) 的结果（两者对每对都相同）
 JAVA_EQUALS_IGNORE_CASE = [
     ("İ", "i", True),

@@ -117,6 +117,19 @@ def _extra_case(name: str, base: tuple[str, ...], fields: dict[str, str] | None 
     return {"name": "python-" + name, "db_type": "MYSQL", "table": table, "columns": columns, "error": False}
 
 
+def _custom_case(name: str, db_type: str, columns: list[dict[str, Any]]) -> dict[str, Any]:
+    table = {**CASES[0]["table"], "id": 900, "table_name": "py_" + name, "module_name": "pyextra"}
+    table |= {"business_name": name, "class_name": "Pyextra" + name.capitalize(), "class_comment": "库存" + name}
+    return {"name": "python-" + name, "db_type": db_type, "table": table, "columns": columns, "error": False}
+
+
+def _fixed(position: int, name: str, java_type: str, java_field: str, **overrides: Any) -> dict[str, Any]:
+    """固定列：同 CodegenBuilder 导入时的默认操作（不进新增、修改；只有 createTime 进列表结果）。"""
+    defaults = {"create_operation": False, "update_operation": False, "list_operation": False}
+    defaults["list_operation_result"] = java_field == "createTime"
+    return _column(position, name, java_type, java_field=java_field, **{**defaults, **overrides})
+
+
 EXTRA_CASES = [
     _extra_case("bare", ()),
     _extra_case("half", ("tenant_id", "deleted")),
@@ -126,6 +139,50 @@ EXTRA_CASES = [
         "renamed",
         BASE_COLUMNS,
         {"tenant_id": "tenantNo", "deleted": "removed", "create_time": "createdAt", "creator": "_creator"},
+    ),
+    # MySQL 大写、混合大小写的固定列（MyBatis-Plus underlineToCamel 先整体转小写，javaField 为标准写法）
+    _custom_case(
+        "upper",
+        "MYSQL",
+        [
+            _column(1, "ID", "Long", java_field="id", primary_key=True, nullable=False, create_operation=False),
+            _column(2, "Name", "String", java_field="name", list_operation=True, list_operation_condition="LIKE"),
+            _fixed(3, "TENANT_ID", "Long", "tenantId", list_operation=True, list_operation_result=True),
+            _fixed(4, "Creator", "String", "creator"),
+            _fixed(5, "CREATE_TIME", "LocalDateTime", "createTime"),
+            _fixed(6, "Updater", "String", "updater"),
+            _fixed(7, "UPDATE_TIME", "LocalDateTime", "updateTime"),
+            _fixed(8, "Deleted", "Boolean", "deleted", list_operation=True, list_operation_result=True),
+        ],
+    ),
+    # 生成属性重名：下划线写法相同的两个 javaField、改名后与主键或另一固定列相同、业务主键表的普通 id 列、
+    # 普通列的 javaField 与固定列标准名相同
+    _custom_case(
+        "collide",
+        "MYSQL",
+        [
+            _column(1, "order_no", "Long", primary_key=True, nullable=False, create_operation=False),
+            _column(2, "id", "Long", list_operation=True),
+            _column(3, "user_name", "String", list_operation=True, list_operation_condition="LIKE"),
+            _column(4, "user_name2", "String", java_field="user_name", list_operation=True),
+            _column(5, "del_flag", "Boolean", java_field="deleted"),
+            _fixed(6, "tenant_id", "Long", "tenantId"),
+            _fixed(7, "creator", "String", "updater", list_operation_result=True),
+            _fixed(8, "updater", "String", "updater", list_operation_result=True),
+            _fixed(9, "create_time", "LocalDateTime", "orderNo", list_operation_result=True),
+            _fixed(10, "deleted", "Boolean", "removed", list_operation_result=True),
+        ],
+    ),
+    # PostgreSQL：带引号的大写 TENANT_ID 是普通列；deleted（int2）导入为 Short，响应 0/1、查询按 Short 绑定
+    _custom_case(
+        "pgdeleted",
+        "POSTGRE_SQL",
+        [
+            _column(1, "id", "Long", primary_key=True, nullable=False, create_operation=False),
+            _column(2, "TENANT_ID", "Long", java_field="tenantId"),
+            _fixed(3, "tenant_id", "Long", "tenantId"),
+            _fixed(4, "deleted", "Short", "deleted", list_operation=True, list_operation_result=True),
+        ],
     ),
 ]
 
@@ -241,35 +298,101 @@ def test_python_renamed_base_fields_keep_tenant_and_soft_delete() -> None:
     assert 'tenant_no=binder.int64("tenantNo")' in files[root + "router.py"]
 
 
+def _python_files(case: dict[str, Any]) -> dict[str, str]:
+    files = engine.execute(case["db_type"], case["table"], case["columns"])
+    root = f"python/app/pyextra/{case['table']['business_name']}/"
+    return {file.path.removeprefix(root): file.code for file in files if file.path.startswith(root)}
+
+
+def _class(code: str, name: str) -> str:
+    return code.partition(f"class {name}")[2].partition("\nclass ")[0]
+
+
+def test_python_mysql_upper_case_fixed_columns() -> None:
+    """MySQL 的大写、混合大小写固定列：照常带租户条件、逻辑删除、审计写入与新增写租户；表映射写物理列名、以标准名作
+    key，结果行按物理列名读。修订前只认小写列名，这张表按普通列生成，没有租户条件、删除是物理删除。"""
+    files = _python_files(EXTRA_CASES[4])
+    models, schemas, repository = files["models.py"], files["schemas.py"], files["repository.py"]
+    assert 'Column("TENANT_ID", BigInteger, key="tenant_id"),' in models
+    assert 'Column("Creator", String(64), key="creator"),' in models
+    assert 'Column("Deleted", Deleted(), key="deleted"),' in models
+    assert 'Column("Name", Text),' in models and 'Column("ID", BigInteger, primary_key=True),' in models
+    assert "return [scope.where(table), not_deleted(table)]" in repository
+    assert '"tenant_id": scope.insert_id()' in repository and 'row = {"deleted": 1,' in repository
+    resp = _class(schemas, "UpperRespVO")
+    assert 'tenant_id=row["TENANT_ID"],' in resp and 'deleted=row["Deleted"],' in resp
+    assert "deleted: bool  #" in resp and "tenant_id: int  #" in resp
+    router = files["router.py"]
+    assert 'tenant_id=binder.int64("tenantId")' in router and 'deleted=binder.boolean("deleted")' in router
+    assert 'eq_if_present(table.c["tenant_id"], req.tenant_id)' in repository
+    assert 'eq_if_present(table.c["deleted"], req.deleted)' in repository
+    # 同一张表按 PostgreSQL 生成时只认完全相同的列名：都是普通列
+    pg = _python_files({**EXTRA_CASES[4], "db_type": "POSTGRE_SQL"})
+    assert "scope.where" not in pg["repository.py"] and "delete(table)" in pg["repository.py"]
+
+
+def test_python_attribute_collisions_keep_every_column() -> None:
+    """生成属性重名：每个字段都进表映射与对应的 VO，重名或等于别的字段 JSON 名的属性加下划线后缀、JSON 名由 alias 保持
+    原 Java 属性名。修订前 user_name2、业务主键表的 id、javaField 为 deleted 的 del_flag 被静默丢掉；creator 改名为
+    updater、create_time 改名为 orderNo 后在 RespVO 里与 updater、主键重复，生成的 schemas.py 编译失败（预览按系统
+    异常）。"""
+    files = _python_files(EXTRA_CASES[5])
+    models, schemas = files["models.py"], files["schemas.py"]
+    for name in ("id", "user_name", "user_name2", "del_flag"):
+        assert f'Column("{name}", ' in models
+    save = schemas.partition("SaveReqVO(ReqModel):")[2].partition("\nclass ")[0]
+    assert "order_no: Annotated[int | None, Int64] = None" in save
+    assert "    id: Annotated[int | None, Int64] = None" in save
+    # userName 的属性让出 user_name（javaField 为 user_name 的字段的 JSON 名），否则 populate_by_name 会串值
+    assert 'user_name_: Annotated[str | None, Field(alias="userName")] = None  # user_name说明' in save
+    assert 'user_name: Annotated[str | None, Field(alias="user_name")] = None  # user_name2说明' in save
+    assert "deleted: bool | None = None  # del_flag说明" in save
+    resp = schemas.partition("RespVO(RespModel):")[2]
+    # javaField 都是 updater：两项都生成、属性名都不等于 JSON 名
+    assert 'updater_: Annotated[str | None, Field(alias="updater")]  # creator说明' in resp
+    assert 'updater__: Annotated[str | None, Field(alias="updater")]  # updater说明' in resp
+    assert 'order_no_: Annotated[datetime | None, Field(alias="orderNo")]  # create_time说明' in resp
+    assert "removed: bool  # deleted说明" in resp and 'deleted=row["del_flag"],' in resp
+    router = files["router.py"]
+    assert 'user_name=binder.string("user_name")' in router and 'user_name_=binder.string("userName")' in router
+
+
+def test_python_postgresql_short_deleted() -> None:
+    """PostgreSQL 的 deleted（int2）导入为 Short：查询按 Short 绑定（同 Java PageReqVO），响应照 Java 的 BeanUtils
+    （Hutool 5.8.48 BeanUtil.toBean 把 DO 的 Boolean 转成 Short，实跑见 AGENTS 第 13 节）输出 0/1；MySQL 的 bit(1)
+    导入为 Boolean，仍输出 true/false。带引号的大写 TENANT_ID 是普通列，与固定列 tenant_id 各自生成。"""
+    files = _python_files(EXTRA_CASES[6])
+    models, schemas, repository = files["models.py"], files["schemas.py"], files["repository.py"]
+    assert 'Column("TENANT_ID", BigInteger),' in models and 'Column("tenant_id", BigInteger),' in models
+    assert "return [scope.where(table), not_deleted(table)]" in repository
+    assert "deleted: int  #" in schemas and 'deleted=int(row["deleted"]),' in schemas
+    assert 'deleted=binder.int32("deleted")' in files["router.py"]
+    assert "tenant_id: Annotated[int | None, Int64] = None  # TENANT_ID说明" in schemas
+
+
+def _base_name(case: dict[str, Any], column: dict[str, Any]) -> str:
+    """固定列按物理列名（不看可编辑的 Java 属性名），MySQL 上忽略大小写。"""
+    name = column["column_name"]
+    if case["db_type"] == "MYSQL" and name.isascii():
+        name = name.lower()
+    return name if name in BASE_COLUMNS else ""
+
+
 def _expected(case: dict[str, Any]) -> dict[str, Any]:
-    """按同一张表的字段算出生成的代码应有的列、JSON 名与路由（BaseDO 与租户字段只在表里有同名列时生成；属性名重复的
-    字段跳过，以下划线开头的属性名去掉前导下划线后重名时加下划线后缀）。"""
+    """按同一张表的字段算出生成的代码应有的列、JSON 名与路由（BaseDO 与租户字段只在表里有这些列时生成，表映射的 key
+    是标准列名；每个字段都生成，属性名重复时只改 Python 属性名、JSON 名不变；没有主键标记时 id 列让给默认主键）。"""
     table, columns = case["table"], case["columns"]
     primary = next((column for column in columns if column["primary_key"]), None)
     pk_column = primary["column_name"] if primary else "id"
-    # 固定列按物理列名（不看可编辑的 Java 属性名）
-    base = {c["column_name"] for c in columns if c is not primary and c["column_name"] in BASE_COLUMNS}
+    base = {_base_name(case, c) for c in columns if c is not primary} - {""}
     base_columns = [name for name in BASE_COLUMNS if name in base]
-    natural = {to_underline_case(c["java_field"]) for c in columns if not c["java_field"].startswith("_")}
-    used = {"id", *base_columns}
-    for column in columns:
-        if column["column_name"] in base:
-            attr = py_identifier(to_underline_case(column["java_field"]))
-            used.add(py_identifier(attr.lstrip("_")) if column["java_field"].startswith("_") else attr)
-    if primary is not None:
-        used.add(to_underline_case(primary["java_field"]))
     model, save, resp = [], [primary["java_field"] if primary else "id"], []
     for column in columns:
-        fixed = column["column_name"] in base or column is primary
+        fixed = column is primary or _base_name(case, column) != ""
         if not fixed:
             attr = py_identifier(to_underline_case(column["java_field"]))
-            if column["java_field"].startswith("_"):
-                attr = py_identifier(attr.lstrip("_"))
-                while attr in used or attr in natural:
-                    attr += "_"
-            if attr in used:
+            if primary is None and (attr == "id" or column["column_name"] == "id"):
                 continue
-            used.add(attr)
             model.append(column["column_name"])
             if column["create_operation"] or column["update_operation"]:
                 save.append(column["java_field"])
@@ -306,7 +429,8 @@ _CHECK = textwrap.dedent(
             self.statements.append(statement)
 
     def where(statement):
-        return str(statement.compile(dialect=mysql.dialect())).partition("WHERE")[2]
+        # MySQL 列名不分大小写：大写的固定列按标准名比较
+        return str(statement.compile(dialect=mysql.dialect())).partition("WHERE")[2].lower().replace("`", "")
 
     failures = []
     for item in json.loads(sys.stdin.read()):
@@ -324,9 +448,11 @@ _CHECK = textwrap.dedent(
             "save": list(field_types(save)),
             "resp": [info.alias or name for name, info in resp.model_fields.items()],
         }
-        row = {key: None for key in models.table.c.keys()}
+        # 结果行的键是物理列名（固定列在 MySQL 上可能是大写，表映射的 key 是标准名）
+        row = {column.name: None for column in models.table.c}
         row.update({models.table.primary_key.columns.values()[0].name: 1})
-        row.update({key: value for key, value in (("tenant_id", 1), ("deleted", False)) if key in row})
+        values = {"tenant_id": 1, "deleted": False}
+        row.update({column.name: values[column.key] for column in models.table.c if column.key in values})
         resp.of(row)
         save.model_validate({})
         routes = RouteGroup()

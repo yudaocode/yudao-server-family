@@ -11,6 +11,13 @@ BaseDO 与租户的列（tenant_id、creator、create_time、updater、update_ti
 有这些列时生成：没有 tenant_id 的表不按租户过滤（相当于 Java 把表配进 yudao.tenant.ignore-tables），没有 deleted 的
 表物理删除，审计列只写表里有的。字段编辑里改了这些列的 Java 属性名（如 tenantId 改成 tenantNo）只影响 VO 的 JSON 名，
 租户条件、逻辑删除与审计写入照旧（Java 生成的 DO 固定继承 BaseDO，租户拦截器按表名加条件，同样不随属性名变化）。
+MySQL 的列名不分大小写，`TENANT_ID`、`Deleted` 这样的物理列同样按固定列（Java 导入时 javaField 为 tenantId、deleted，
+SQL 里的 `tenant_id`、`deleted` 在 MySQL 上命中这些列），表映射里用物理列名、以标准名作 SQLAlchemy 的 key；PostgreSQL
+的带引号大写列与 `tenant_id` 是不同的列，只认完全相同的列名。
+
+每个字段的 Python 属性名不重复，也不等于别的字段的 JSON 名（VO 开着 populate_by_name，会按名字串值）：两个 Java 属性名
+归一化后相同（`userName` 与 `user_name`），或改名后与主键、其它固定列相同时加下划线后缀，JSON 名由 alias 保持原 Java
+属性名；不因重名丢掉字段（细则见 `_attrs`）。
 
 生成的代码按本仓库的分层：models（表与列的转换）、schemas（VO）、repository、service、router 与
 error_code；导入语句由这里按 ruff isort 的规则排好。
@@ -184,7 +191,8 @@ class PyColumn:
     attr: str
     # 属性名按 camelCase 推不出 Java 属性名时显式写 alias
     alias: str | None
-    base: bool
+    # BaseDO 与租户字段的标准列名（tenant_id 等），普通字段为空串
+    base_name: str
     kind: str
     model_type: str
     req_annotation: str
@@ -197,23 +205,32 @@ class PyColumn:
     primary: bool = False
 
     @property
+    def base(self) -> bool:
+        return self.base_name != ""
+
+    @property
     def resp_annotation(self) -> str:
         if self.alias is None:
             return self.resp_type
         return f"Annotated[{self.resp_type}, Field(alias={py_str(self.alias)})]"
 
 
-def is_base_column(c: GenColumn) -> bool:
-    """BaseDO 与租户字段按物理列名判定（列名与 BASE_COLUMNS 完全相同），不看可编辑的 Java 属性名：属性名只决定 VO 的
-    JSON 名，租户条件与逻辑删除跟着表里实际的列走。此前要求属性名也是标准写法，改名后会丢掉租户条件、改成物理删除。"""
-    return c.column_name in BASE_COLUMN_TYPES
+def base_column_name(c: GenColumn, db_type: str) -> str:
+    """BaseDO 与租户字段按物理列名判定，返回标准列名（不是固定列时为空串），不看可编辑的 Java 属性名：属性名只决定
+    VO 的 JSON 名，租户条件与逻辑删除跟着表里实际的列走。MySQL 的列名不分大小写，按 ASCII 忽略大小写比较
+    （`TENANT_ID`、`Deleted`）；其它库要求完全相同（PostgreSQL 的 `"TENANT_ID"` 是另一列，Java 的 SQL 写
+    `tenant_id` 也命中不了它）。"""
+    name = c.column_name
+    if db_type == "MYSQL" and name.isascii():
+        name = name.lower()
+    return name if name in BASE_COLUMN_TYPES else ""
 
 
-def new_py_column(c: GenColumn, attr: str) -> PyColumn:
+def new_py_column(c: GenColumn, attr: str, base_name: str = "") -> PyColumn:
     kind = _kind(c.java_type)
     alias = None if to_camel(attr) == c.java_field else c.java_field
     key = py_str(c.column_name)
-    column = PyColumn(attr, alias, is_base_column(c), kind, "", "", "", f"req.{attr}", f"row[{key}]")
+    column = PyColumn(attr, alias, base_name, kind, "", "", "", f"req.{attr}", f"row[{key}]")
     meta = [] if alias is None else [f"Field(alias={py_str(alias)})"]
     if c.is_collection:
         column.model_type, column.to_model, column.from_row = (
@@ -242,7 +259,8 @@ def new_py_column(c: GenColumn, attr: str) -> PyColumn:
 def _query(c: GenColumn, column: PyColumn) -> None:
     """分页查询条件（Java mapper.vm 的 listCondition 宏与 LambdaQueryWrapperX）。"""
     name = py_str(c.java_field)
-    target = f"table.c[{py_str(c.column_name)}]"
+    # 固定列在表映射里以标准名作 key（物理列名在 MySQL 上可能是大写）
+    target = f"table.c[{py_str(column.base_name or c.column_name)}]"
     value = f"req.{column.attr}"
     binders = {
         "int": ("int | None", "int32"),
@@ -282,14 +300,16 @@ def _query(c: GenColumn, column: PyColumn) -> None:
         column.condition = f"like_if_present({target}, {value})"
 
 
-def base_resp_type(column_name: str) -> str:
-    """BaseDO 与租户字段在 RespVO 里的类型（按物理列名）。"""
-    if column_name in ("create_time", "update_time"):
+def base_resp_type(base_name: str, kind: str = "bool") -> str:
+    """BaseDO 与租户字段在 RespVO 里的类型（按标准列名）。deleted 照 Java RespVO 的字段类型：MySQL bit(1) 导入为
+    Boolean，响应 true/false；PostgreSQL int2 导入为 Short，Java 的 BeanUtils（Hutool 5.8.48 BeanUtil.toBean）把 DO 的
+    Boolean 转成 0/1。"""
+    if base_name in ("create_time", "update_time"):
         return "datetime | None"
-    if column_name == "tenant_id":
+    if base_name == "tenant_id":
         return "int"
-    if column_name == "deleted":
-        return "bool"
+    if base_name == "deleted":
+        return "int" if kind in ("int", "long") else "bool"
     return "str | None"
 
 
@@ -310,8 +330,10 @@ class PyContext:
     save_columns: list[GenColumn] = field(default_factory=list)
     resp_columns: list[GenColumn] = field(default_factory=list)
     page_columns: list[GenColumn] = field(default_factory=list)
-    # 表里有的 BaseDO 与租户列（按 BASE_COLUMNS 的顺序）
+    # 表里有的 BaseDO 与租户列的标准名（按 BASE_COLUMNS 的顺序）
     base_columns: list[str] = field(default_factory=list)
+    # 标准名 → 物理列名（MySQL 上大小写可能不同）
+    base_physical: dict[str, str] = field(default_factory=dict)
     # 包路径各段在磁盘上的目录名（与 package 一致）
     module_dir: str = ""
     business_dir: str = ""
@@ -324,8 +346,12 @@ class PyContext:
     def has_deleted(self) -> bool:
         return "deleted" in self.base_columns
 
-    def base_column_type(self, name: str) -> str:
-        return BASE_COLUMN_TYPES[name]
+    def base_column(self, name: str) -> str:
+        """表映射里固定列的 `Column(...)` 参数：物理列名与标准名不同时以标准名作 key，租户条件、逻辑删除与审计写入
+        照常用 `table.c.tenant_id` 等，SQL 与结果行用物理列名。"""
+        physical = self.base_physical.get(name, name)
+        key = "" if physical == name else f", key={py_str(name)}"
+        return f"{py_str(physical)}, {BASE_COLUMN_TYPES[name]}{key}"
 
     def col(self, column: GenColumn) -> PyColumn:
         return self.columns[id(column)]
@@ -341,7 +367,7 @@ class PyContext:
         if column.primary:
             return "int" if self.pk_alias is None else f"Annotated[int, Field(alias={py_str(self.pk_alias)})]"
         if column.base:
-            base = base_resp_type(c.column_name)
+            base = base_resp_type(column.base_name, column.kind)
             return base if column.alias is None else f"Annotated[{base}, Field(alias={py_str(column.alias)})]"
         return column.resp_annotation
 
@@ -350,7 +376,10 @@ class PyContext:
         if column.primary:
             return f"row[{py_str(self.pk_column)}]"
         if column.base:
-            return f"row[{py_str(c.column_name)}]"
+            # 结果行的键是物理列名；deleted 列读出布尔，Short 字段转成 0/1
+            value = f"row[{py_str(c.column_name)}]"
+            short_deleted = column.base_name == "deleted" and base_resp_type("deleted", column.kind) == "int"
+            return f"int({value})" if short_deleted else value
         return column.from_row
 
     def uses(self, columns: Iterable[GenColumn], text: str, attr: str = "condition") -> bool:
@@ -496,22 +525,41 @@ class PyContext:
 
 
 def _attrs(columns: list[GenColumn]) -> list[str]:
-    """各字段的 Python 属性名：Java 属性名的下划线写法。以下划线开头的属性名去掉前导下划线（Pydantic 把它们当私有
-    属性，不参与绑定与输出），由显式 alias 对应 Java 属性名；与其它字段重名时加下划线后缀。"""
-    natural = {to_underline_case(c.java_field) for c in columns if not c.java_field.startswith("_")}
-    taken = {"id", *BASE_COLUMNS, *natural}
-    attrs = []
-    for c in columns:
-        snake = to_underline_case(c.java_field)
-        if c.java_field.startswith("_"):
-            attr = py_identifier(snake.lstrip("_") or "field", reserved=_RESERVED)
-            while attr in taken:
+    """各字段不重复的 Python 属性名：Java 属性名的下划线写法。以下划线开头的属性名去掉前导下划线（Pydantic 把它们当
+    私有属性，不参与绑定与输出），由显式 alias 对应 Java 属性名。普通写法的属性名按字段顺序先到先得，但不能等于别的
+    字段的 Java 属性名（VO 的 populate_by_name 会按名字把别的字段的 JSON 值填进来：`userName` 的属性 user_name 与
+    javaField 为 `user_name` 的字段同时出现时，前者让出 user_name）；重名或让出的字段与以下划线开头的字段一起加下划线
+    后缀，直到不与任何字段的普通写法、别的字段的 Java 属性名、`id` 和固定列名重复，JSON 名由 alias 保持原 Java 属性
+    名。此前重名的普通字段被静默丢掉，重名的固定列与主键在同一个 VO 里重复出现、生成的 schemas.py 编译失败（预览按
+    系统异常）。"""
+    wanted = [
+        py_identifier(to_underline_case(c.java_field).lstrip("_") or "field", reserved=_RESERVED)
+        if c.java_field.startswith("_")
+        else py_identifier(to_underline_case(c.java_field), reserved=_RESERVED)
+        for c in columns
+    ]
+    plain = [not c.java_field.startswith("_") for c in columns]
+    fields = [c.java_field for c in columns]
+
+    def foreign(index: int, attr: str) -> bool:
+        # 与别的字段的 JSON 名相同：VO 按名字也能填值（populate_by_name），按别名读的请求体与按属性名构造的
+        # RespVO 会把那一项的值填进这个字段
+        return any(attr == name for other, name in enumerate(fields) if other != index)
+
+    attrs: list[str | None] = [None] * len(columns)
+    claimed: set[str] = set()
+    for index, attr in enumerate(wanted):
+        if plain[index] and attr not in claimed and not foreign(index, attr):
+            attrs[index] = attr
+            claimed.add(attr)
+    taken = {"id", *BASE_COLUMNS, *claimed}
+    for index, attr in enumerate(wanted):
+        if attrs[index] is None:
+            while attr in taken or foreign(index, attr):
                 attr += "_"
             taken.add(attr)
-        else:
-            attr = py_identifier(snake, reserved=_RESERVED)
-        attrs.append(attr)
-    return attrs
+            attrs[index] = attr
+    return [attr for attr in attrs if attr is not None]
 
 
 def new_py_context(ctx: GenContext) -> PyContext:
@@ -529,22 +577,19 @@ def new_py_context(ctx: GenContext) -> PyContext:
         error_not_exists=py_identifier(ctx.simple_class_name_underline_case.upper() + "_NOT_EXISTS"),
         admin_scene=ctx.table["scene"] != SCENE_APP,
     )
-    for c, attr in zip(ctx.columns, _attrs(ctx.columns), strict=True):
-        py.columns[id(c)] = new_py_column(c, attr)
-    present = {c.column_name for c in ctx.columns if py.col(c).base and c is not ctx.primary_column}
-    py.base_columns = [name for name in BASE_COLUMNS if name in present]
-    used = {"id", *py.base_columns}
-    # 改过属性名的固定列：属性名也占住，后面的普通字段不能再用
-    used |= {py.col(c).attr for c in ctx.columns if py.col(c).base and c is not ctx.primary_column}
     primary = ctx.primary_column
+    for c, attr in zip(ctx.columns, _attrs(ctx.columns), strict=True):
+        base_name = "" if c is primary else base_column_name(c, ctx.db_type)
+        py.columns[id(c)] = new_py_column(c, attr, base_name)
+        if base_name:
+            py.base_physical[base_name] = c.column_name
+    py.base_columns = [name for name in BASE_COLUMNS if name in py.base_physical]
     if primary is not None:
         column = py.col(primary)
         column.primary = True
         py.pk_column = primary.column_name
-        if column.attr not in BASE_COLUMNS:
-            py.pk_attr = column.attr
+        py.pk_attr = column.attr
         py.pk_alias = None if to_camel(py.pk_attr) == primary.java_field else primary.java_field
-        used.add(py.pk_attr)
     for c in ctx.columns:
         column = py.col(c)
         if column.base or c is primary:
@@ -553,9 +598,8 @@ def new_py_context(ctx: GenContext) -> PyContext:
             if c.list_operation:
                 py.page_columns.append(c)
             continue
-        if column.attr in used:
-            continue  # 与固定字段或前面的字段重名（如没有主键标记的 id 列）
-        used.add(column.attr)
+        if primary is None and (column.attr == "id" or c.column_name == "id"):
+            continue  # 没有主键标记时表映射与 SaveReqVO 按 id 生成主键，同名的 id 列不再重复
         py.model_columns.append(c)
         if c.create_operation or c.update_operation:
             py.save_columns.append(c)
