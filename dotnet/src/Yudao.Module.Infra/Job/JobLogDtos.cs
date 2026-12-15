@@ -12,12 +12,12 @@ public sealed class JobLogPageReqVO : PageParam
     /// <summary>处理器的名字，模糊匹配。</summary>
     public string? HandlerName { get; set; }
 
-    /// <summary>开始执行时间下限（geIfPresent）。</summary>
-    [DateTimeFormat]
+    /// <summary>开始执行时间下限（geIfPresent）。Java 字段先写 @DateTimeFormat、再写 @Schema，绑定失败的文案按此顺序列出。</summary>
+    [DateTimeFormat(Schema = JavaSchemaPosition.AfterFormat)]
     public DateTime? BeginTime { get; set; }
 
-    /// <summary>结束执行时间上限（leIfPresent）。</summary>
-    [DateTimeFormat]
+    /// <summary>结束执行时间上限（leIfPresent）。注解顺序同 <see cref="BeginTime"/>。</summary>
+    [DateTimeFormat(Schema = JavaSchemaPosition.AfterFormat)]
     public DateTime? EndTime { get; set; }
 
     /// <summary>任务状态（Java JobLogStatusEnum：0 运行中、1 成功、2 失败）。</summary>

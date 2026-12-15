@@ -5,8 +5,9 @@
 -- 做法：把 system_oauth2_refresh_token_seq 推到刷新令牌表已用的最大编号，只前移、可重复执行；从未写过刷新令牌的库不变。
 -- 执行前提：本版本与其它会签发或刷新令牌的进程（含 Java 与其它语言实现）全部停止、连接已关闭，执行期间没有并发取号与写入；脚本先读最大编号
 -- 再单独 setval，不是原子操作，setval 立即生效且不随事务回滚。新开 psql -X 会话，以导入的业务 schema 为 search_path 的第一个可用 schema
--- （脚本用不带 schema 的名称），用部署（运维）角色执行，它需要：业务 schema 的 USAGE（缺少时 current_schema() 为空，报 relation
--- "system_oauth2_refresh_token" does not exist 退出）；system_oauth2_refresh_token 的 SELECT（读最大编号，该表开了行级安全时还要能看到全部行，
+-- （脚本用不带 schema 的名称），用部署（运维）角色执行，它需要：业务 schema 的 USAGE（缺少时这个 schema 被 search_path
+-- 跳过，current_schema() 变为后面第一个有 USAGE 的 schema、都没有时为空；后面没有同名对象时报 relation "system_oauth2_refresh_token"
+-- does not exist 退出，有同名对象时改落到它们上）；system_oauth2_refresh_token 的 SELECT（读最大编号，该表开了行级安全时还要能看到全部行，
 -- 同 postgresql-after-import.sql）；system_oauth2_refresh_token_seq 的 SELECT（脚本直接查询序列关系读 last_value、is_called，只有 UPDATE 时
 -- 这一步报 permission denied 并整体退出）与 UPDATE（setval）。服务运行用的业务账号取号只需要它本来就有的 schema USAGE 与序列的 USAGE
 -- （nextval），它读不了序列关系、也不能 setval，不要为本脚本给业务账号加这些权限。

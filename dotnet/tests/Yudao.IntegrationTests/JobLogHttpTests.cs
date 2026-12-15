@@ -24,9 +24,11 @@ public sealed class JobLogHttpTests(ServerFixture fixture)
     private static long[] Ids(JsonElement page) =>
         [.. page.GetProperty("list").EnumerateArray().Select(row => AdminSeed.AssertJavaLong(row.GetProperty("id")))];
 
+    /// <summary>目标类型按 JobLogPageReqVO 字段的注解顺序（先 @DateTimeFormat、后 @Schema），与固定 Java 真实 Tomcat 的响应相同。</summary>
     private static string AnnotatedMismatch(string property, string value) =>
         $"Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property '{property}'; "
-        + $"Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [{value}]";
+        + "Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat "
+        + $"@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [{value}]";
 
     [Fact]
     public async Task GetAndPageExistingLogs()
@@ -77,6 +79,8 @@ public sealed class JobLogHttpTests(ServerFixture fixture)
         AdminSeed.AssertInvalid(await CallAsync("/page?beginTime=bad", token), AnnotatedMismatch("beginTime", "bad"));
         AdminSeed.AssertInvalid(await CallAsync("/page?endTime=2026-01-02%2003:00", token),
             AnnotatedMismatch("endTime", "2026-01-02 03:00"));
+        AdminSeed.AssertInvalid(await CallAsync("/page?beginTime=2026-02-29T00:00", token), AnnotatedMismatch("beginTime", "2026-02-29T00:00"));
+        AdminSeed.AssertInvalid(await CallAsync("/page?endTime=2026-01-02%2004:00:00.1", token), AnnotatedMismatch("endTime", "2026-01-02 04:00:00.1"));
         AdminSeed.AssertInvalid(await CallAsync("/page?jobId=x", token),
             "Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Long' for property 'jobId'; For input string: \"x\"");
         AdminSeed.AssertInvalid(await CallAsync("/page?pageNo=1&pageSize=0", token), "每页条数最小值为 1");

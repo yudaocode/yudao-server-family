@@ -1,0 +1,40 @@
+{
+  "invalid-id": {
+    "code": 400,
+    "msg": "请求参数类型错误:Method parameter 'id': Failed to convert value of type 'java.lang.String' to required type 'java.lang.Long'; For input string: \"abc\"",
+    "data": null
+  },
+  "negative-page": {
+    "code": 400,
+    "msg": "请求参数不正确:页码最小值为 1",
+    "data": null
+  },
+  "empty-size": {
+    "code": 400,
+    "msg": "请求参数不正确:每页条数最小值为 1",
+    "data": null
+  },
+  "bad-begin": {
+    "code": 400,
+    "msg": "请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat @io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [2026-02-29T00:00]",
+    "data": null
+  },
+  "fraction": {
+    "code": 400,
+    "msg": "请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'endTime'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat @io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [2026-01-02 04:00:00.1]",
+    "data": null
+  },
+  "bad-status": {
+    "code": 400,
+    "msg": "请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'status'; For input string: \"ordinary-text\"",
+    "data": null
+  },
+  "empty-result": {
+    "code": 0,
+    "msg": "",
+    "data": {
+      "total": 0,
+      "list": []
+    }
+  }
+}

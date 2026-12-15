@@ -167,6 +167,42 @@ public sealed class MailSmtpTests
         }
     }
 
+    /// <summary>
+    /// 测试根证书只补充信任链，不放宽主机名校验（同固定 Java：Angus Mail 2.0.5 的 checkserveridentity 默认 true）。同一张本机受信的根证书：
+    /// 签给 127.0.0.1 的证书在隐式 TLS 与 STARTTLS 两种正常配置下都投递成功（<see cref="StartTlsAndImplicitTls"/>）；只签给另一个域名的证书在两种
+    /// 配置下都在握手时拒绝，不认证、不投递。
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TrustedRootDoesNotBypassHostName(bool implicitTls)
+    {
+        using var trusted = SelfSigned(out var trustedRoot);
+        using var mismatched = SelfSigned(out var mismatchedRoot, otherHost: "mail.example.com");
+        var options = new MailSmtpOptions { TrustedRoots = [trustedRoot, mismatchedRoot], LocalName = "test" };
+        foreach (var (certificate, ok) in new[] { (trusted, true), (mismatched, false) })
+        {
+            await using var server = FakeSmtpServer.Start(s =>
+            {
+                s.Certificate = certificate;
+                s.Implicit = implicitTls;
+                s.Ehlo = ["STARTTLS", "AUTH PLAIN"];
+            });
+            var error = await Record.ExceptionAsync(() => SendAsync(Account(server.Port, 3000, ssl: implicitTls, startTls: !implicitTls), options));
+            var snapshot = server.Snapshot();
+            if (ok)
+            {
+                Assert.Null(error);
+                Assert.Equal((true, "u"), (snapshot.TlsUsed, snapshot.User));
+                continue;
+            }
+            var failure = Assert.IsType<MailSendException>(error);
+            Assert.Equal(implicitTls ? "SMTP 连接失败：服务器证书校验失败" : "SMTP STARTTLS 失败：服务器证书校验失败", failure.Message);
+            Assert.Null(snapshot.User);
+            Assert.DoesNotContain(snapshot.Commands, c => c.StartsWith("MAIL", StringComparison.Ordinal));
+        }
+    }
+
     public static TheoryData<string, string> FailureCases => new()
     {
         { "AUTH=535 bad credentials", "SMTP 认证失败：服务器永久拒绝，应答码 535" },
@@ -477,14 +513,24 @@ public sealed class MailSmtpTests
         }
     }
 
-    /// <summary>为 127.0.0.1 与 localhost 签一张自签名证书（带私钥，供服务端用），root 为只含公钥的同一张证书。</summary>
-    private static X509Certificate2 SelfSigned(out X509Certificate2 root)
+    /// <summary>
+    /// 签一张自签名证书（带私钥，供服务端用），root 为只含公钥的同一张证书。默认为 127.0.0.1 与 localhost 签发；
+    /// <paramref name="otherHost"/> 不为 null 时只签给这个域名（连接 127.0.0.1 时主机名不匹配）。
+    /// </summary>
+    private static X509Certificate2 SelfSigned(out X509Certificate2 root, string? otherHost = null)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest("CN=fake smtp", key, HashAlgorithmName.SHA256);
         var san = new SubjectAlternativeNameBuilder();
-        san.AddDnsName("localhost");
-        san.AddIpAddress(IPAddress.Loopback);
+        if (otherHost is null)
+        {
+            san.AddDnsName("localhost");
+            san.AddIpAddress(IPAddress.Loopback);
+        }
+        else
+        {
+            san.AddDnsName(otherHost);
+        }
         request.CertificateExtensions.Add(san.Build());
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyCertSign, true));

@@ -182,7 +182,7 @@ if [[ -z "$SERVER_DLL" ]]; then
 fi
 [[ -f "$SERVER_DLL" ]] || fail "找不到服务程序集 $SERVER_DLL"
 
-testdb_start "$RUN_DIR" dotnet-e2e || fail "专用数据库（$TESTDB_DB_KIND）、Redis 没有就绪"
+testdb_start "$RUN_DIR" dotnet-e2e || fail "专用数据库（${TESTDB_DB_KIND}）、Redis 没有就绪"
 
 # 社交平台替身（只绑 127.0.0.1 随机端口）：服务经 YUDAO_SOCIAL_API_BASE_OVERRIDE 把平台请求改发到这里，不访问真实平台
 SOCIAL_FAKE_PORT_FILE="$RUN_DIR/social-fake.port"

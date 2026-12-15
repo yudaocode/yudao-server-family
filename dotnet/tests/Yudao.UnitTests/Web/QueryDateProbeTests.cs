@@ -122,7 +122,8 @@ public class QueryDateProbeTests
     /// 带 <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c> 的 LocalDateTime 标量（JobLogPageReqVO 的 beginTime、endTime）：与 Go
     /// <c>internal/framework/web/testdata/datetime_format_probe.tsv</c> 同一份（JDK 17.0.17、Spring 6.2.19 的 DataBinder 实跑），每行
     /// [输入（\uXXXX 转义，String[] 用 | 分隔）, 源类型, null / LocalDateTime#toString / ERROR 消息]。带符号的 5 位年份是差异（.NET 只到 9999），
-    /// 只断言报错。
+    /// 只断言报错。探针 VO 的字段只有 <c>@DateTimeFormat</c>，文案的注解按 <see cref="ProbeAnnotations"/>；字段另有 <c>@Schema</c> 时的注解顺序见
+    /// <see cref="AnnotationTextFollowsJavaFieldOrder"/>。
     /// </summary>
     [Fact]
     public void AnnotatedLocalDateTimeScalarMatchesJava()
@@ -137,7 +138,7 @@ public class QueryDateProbeTests
         {
             var cols = line.Split('\t', 3);
             IReadOnlyList<string> values = cols[1] == "String[]" ? Unescape(cols[0]).Split('|') : [Unescape(cols[0])];
-            var got = Outcome(() => QueryObjectBinder.ConvertAnnotatedScalar("beginTime", values, QueryObjectBinder.LocalDateTime), Iso);
+            var got = Outcome(() => QueryObjectBinder.ConvertAnnotatedScalar("beginTime", values, QueryObjectBinder.LocalDateTime, ProbeAnnotations), Iso);
             var want = Unescape(cols[2]);
             if (cols[0].StartsWith("+1", StringComparison.Ordinal))
             {
@@ -164,6 +165,44 @@ public class QueryDateProbeTests
             }
         }
         Assert.Empty(failures);
+    }
+
+    /// <summary><c>datetime_format_probe.tsv</c> 的探针 VO 只有 <c>@DateTimeFormat</c>。</summary>
+    private const string ProbeAnnotations = "@org.springframework.format.annotation.DateTimeFormat ";
+
+    /// <summary>
+    /// 错误文案的目标类型按 Java 字段的注解声明顺序（Spring TypeDescriptor#toString）。JobLogPageReqVO 的 beginTime、endTime 先写
+    /// <c>@DateTimeFormat</c> 再写 <c>@Schema</c>，固定 Java 9be291b8 的真实 Tomcat 对 <c>beginTime=2026-02-29T00:00</c>、
+    /// <c>endTime=2026-01-02 04:00:00.1</c> 回的就是这个顺序（独立验收 c9279e7 的同入口七项）；其它 VO 的顺序不同（DictTypePageReqVO 的
+    /// createTime 先 <c>@DateTimeFormat</c>，ConfigPageReqVO 先 <c>@Schema</c>）。注解只影响错误文案，正常值的转换不变。
+    /// </summary>
+    [Fact]
+    public void AnnotationTextFollowsJavaFieldOrder()
+    {
+        const string format = "@org.springframework.format.annotation.DateTimeFormat";
+        const string schema = "@io.swagger.v3.oas.annotations.media.Schema";
+        Assert.Equal(format + " ", new DateTimeFormatAttribute().TypeAnnotations);
+        Assert.Equal(schema + " " + format + " ", new DateTimeFormatAttribute { Schema = JavaSchemaPosition.BeforeFormat }.TypeAnnotations);
+        Assert.Equal(format + " " + schema + " ", new DateTimeFormatAttribute { Schema = JavaSchemaPosition.AfterFormat }.TypeAnnotations);
+
+        foreach (var name in new[] { "BeginTime", "EndTime" })
+        {
+            var attribute = typeof(Yudao.Module.Infra.Job.JobLogPageReqVO).GetProperty(name)!
+                .GetCustomAttributes(typeof(DateTimeFormatAttribute), false).Cast<DateTimeFormatAttribute>().Single();
+            Assert.Equal(JavaSchemaPosition.AfterFormat, attribute.Schema);
+        }
+
+        var jobLog = new DateTimeFormatAttribute { Schema = JavaSchemaPosition.AfterFormat }.TypeAnnotations;
+        Assert.Equal(new DateTime(2026, 1, 2, 4, 0, 0),
+            QueryObjectBinder.ConvertAnnotatedScalar("beginTime", ["2026-01-02 04:00:00"], QueryObjectBinder.LocalDateTime, jobLog));
+        Assert.Equal(new DateTime(2026, 1, 2, 4, 0, 0),
+            QueryObjectBinder.ConvertAnnotatedScalar("beginTime", ["2026-01-02T04:00"], QueryObjectBinder.LocalDateTime, jobLog));
+        Assert.Null(QueryObjectBinder.ConvertAnnotatedScalar("beginTime", [" "], QueryObjectBinder.LocalDateTime, jobLog));
+        var error = Assert.Throws<ServiceException>(() =>
+            QueryObjectBinder.ConvertAnnotatedScalar("beginTime", ["2026-02-29T00:00"], QueryObjectBinder.LocalDateTime, jobLog));
+        Assert.Equal("请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'beginTime'; "
+                     + "Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat "
+                     + "@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [2026-02-29T00:00]", error.Message);
     }
 
     /// <summary>值按 ISO 本地日期时间比较；Java 保留到纳秒，.NET 截到 100 纳秒，期望值同样截断后比较。</summary>

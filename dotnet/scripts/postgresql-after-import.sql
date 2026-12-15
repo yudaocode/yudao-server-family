@@ -14,8 +14,9 @@
 -- 两段 DO 各自执行：第二段失败（如缺令牌表或令牌序列的权限）时，第一段已做的 setval 不会撤销；补齐权限后复跑，两段都按各自的只前移条件收敛。
 -- 新开 psql -X 会话执行，search_path 的第一个可用 schema 必须是导入的业务 schema（脚本里的表与序列都是不带 schema 的名称，按它解析）。
 -- 执行账号是部署（运维）角色，要有：
---   业务 schema 的 USAGE（表与序列的权限不含 schema 权限；缺少时这个 schema 被 search_path 跳过、current_schema() 为空，报 relation
---   "system_tenant" does not exist 退出；search_path 里排在后面的 schema 有同名对象时会改落到它们上）；
+--   业务 schema 的 USAGE（表与序列的权限不含 schema 权限；缺少时这个 schema 被 search_path 跳过，current_schema() 变为后面第一个有
+--   USAGE 的 schema，search_path 里还有 public 时就是 public，后面没有可用 schema 时才为空；后面的 schema 没有同名对象时报 relation
+--   "system_tenant" does not exist 退出，有同名对象时改落到它们上、照常执行）；
 --   system_tenant、两张令牌表与当前 schema 里全部带整数 tenant_id 的表的 SELECT；system_tenant_seq 与 system_oauth2_access_token_seq 的
 --   SELECT（读 last_value、is_called）与 UPDATE（setval）；
 --   这些表的全部行都可见：表开了行级安全时，部署角色要是没有 FORCE ROW LEVEL SECURITY 的表所有者、BYPASSRLS 角色或超级用户，否则

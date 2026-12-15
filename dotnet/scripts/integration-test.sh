@@ -3,8 +3,9 @@
 # 以 YUDAO_IT_DATABASE_URL、YUDAO_IT_REDIS_URL 运行 tests/Yudao.IntegrationTests，结束后只删除本轮容器。
 # 用法：[TESTDB_DB_KIND=postgresql] scripts/integration-test.sh [传给 dotnet test 的其它参数]
 # 运行目录：dotnet/artifacts/integration/<时间戳>-<随机>（已忽略，每轮唯一），可用 YUDAO_IT_RUN_DIR 覆盖（相对路径按当前目录解析）。
-# 目录里有 versions.txt、test.log、容器日志，以及测试写下的 evidence.log（AdminSeed.Evidence）与 codegen-date/（预览不一致时）；
-# 运行目录以绝对路径经 YUDAO_IT_RUN_DIR 传给测试进程，结束时打印实际位置与其中的证据文件。
+# 目录里有 versions.txt、test.log、容器日志，以及测试写下的 evidence.log（AdminSeed.Evidence，追加写入）与 codegen-date/、codegen-num/
+# （预览不一致时）；运行目录以绝对路径经 YUDAO_IT_RUN_DIR 传给测试进程，结束时打印实际位置与其中的证据文件。
+# 重复使用同一个显式目录时，开始前把目录里已有的文件整体移进 prior-<时间戳>-<随机>/（保留旧证据，不删除），所以结束时列出的顶层文件都是本轮写下的。
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,12 +25,27 @@ fi
 run_dir="$(cd -- "$run_dir" && pwd)"
 chmod 700 "$run_dir"
 
+# 显式目录里已有上一轮的文件时整体移走：evidence.log 是追加写入，留在原处会把旧证据混进本轮
+prior=""
+for entry in "$run_dir"/* "$run_dir"/.[!.]*; do
+  [[ -e "$entry" || -L "$entry" ]] || continue
+  case "$(basename -- "$entry")" in
+    prior-*) continue ;;
+  esac
+  if [[ -z "$prior" ]]; then
+    prior="$run_dir/prior-$(date +%Y%m%d-%H%M%S)-$(testdb_rand_hex 4)"
+    mkdir "$prior"
+  fi
+  mv -- "$entry" "$prior/"
+done
+[[ -z "$prior" ]] || echo "[integration] 运行目录里已有的文件移到 ${prior}（上一轮的证据，不算本轮）"
+
 finish() {
   local status=$?
   testdb_stop
   local files=()
   local name
-  for name in versions.txt test.log evidence.log codegen-date; do
+  for name in versions.txt test.log evidence.log codegen-date codegen-num; do
     [[ -e "$run_dir/$name" ]] && files+=("$name")
   done
   echo "[integration] 运行目录 $run_dir"

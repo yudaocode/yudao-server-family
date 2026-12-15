@@ -13,7 +13,10 @@ namespace Yudao.Module.System.Mail;
 /// <summary>SMTP 发送的可替换项，默认即生产配置。</summary>
 internal sealed class MailSmtpOptions
 {
-    /// <summary>TLS 信任的根证书（测试用），null 时用系统信任库。</summary>
+    /// <summary>
+    /// 在系统信任库之外另行信任的根证书（测试用）。系统信任库始终有效：系统校验通过的证书照常接受；只有证书链不受系统信任时才改用这些根证书
+    /// 重建链，主机名不匹配或没有证书时不放行。null 或为空时只用系统信任库。
+    /// </summary>
     public X509Certificate2Collection? TrustedRoots { get; init; }
 
     /// <summary>EHLO 与 Message-ID 用的本机名，null 时取主机名（取不到或不合法时为 localhost）。</summary>
@@ -450,7 +453,8 @@ internal static class MailSmtp
         /// <summary>
         /// 校验证书链与主机名，同固定 Java：Angus Mail 2.0.5 <c>SocketFetcher#configureSSLSocket</c> 的
         /// <c>mail.smtp.ssl.checkserveridentity</c> 默认 true（按 LDAPS 规则校验主机名，隐式 TLS 与 STARTTLS 都经它），yudao 的
-        /// <c>MailSendServiceImpl</c> 没有覆盖。信任库用系统信任库（Java 为 JDK 默认信任库）；配置了测试根证书时只信任它们。
+        /// <c>MailSendServiceImpl</c> 没有覆盖。信任库用系统信任库（Java 为 JDK 默认信任库）。配置了测试根证书时系统信任仍然有效，
+        /// 只在系统校验仅因证书链失败时再按这些根证书重建链（<see cref="MailSmtpOptions.TrustedRoots"/>），主机名不匹配总是拒绝。
         /// </summary>
         private bool ValidateCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
         {

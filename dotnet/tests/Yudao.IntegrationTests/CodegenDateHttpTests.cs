@@ -168,6 +168,31 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
             "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'visitTime'; "
             + "Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [2000-01-03]");
         Assert.Equal([first], await IdsAsync($"{Q("birthday", "2000-01-02")}&{Q("visitDate", "2000-01-01,2000-01-02")}&{Q("visitTime", "2000-01-02T10:00:00")}"));
-        AdminSeed.Evidence($"codegen-date {(fixture.IsPostgres ? "postgresql" : "mysql")}: ids {first},{second}; EQ/BETWEEN/>= 查询与绑定错误按 Java 断言通过");
+
+        // 生成编辑页（form.vue，与 Java vue3 模板逐字节相同）的日期控件都是 value-format="x"，提交毫秒数。期望值取固定 Java 9be291b8 同一 VO 的
+        // POST、PUT 实跑（MockMvc + yudao 的 Jackson 配置与 GlobalExceptionHandler，dotnet/AGENTS.md 第 13 节「代码生成」）：LocalDateTime 收毫秒数
+        // 照常保存；LocalDate 收毫秒数时 jsr310 LocalDateDeserializer 按纪元日解析、越界抛 DateTimeException，两边都是 500 系统异常、不写库
+        var millis = fixture.Clock.ToEpochMilli(new DateTime(2000, 1, 4, 0, 0, 0));
+        Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Put, "/update",
+            new { id = second, name = "日期二", birthday = "2000-01-03", visitDate = "2000-01-03", visitTime = millis }));
+        got = Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Get, $"/get?id={second}"));
+        Assert.Equal((millis, "[2000,1,3]"), (got.GetProperty("visitTime").GetInt64(), got.GetProperty("birthday").GetRawText()));
+        Http.AssertError(await CallGeneratedAsync(HttpMethod.Post, "/create", new { name = "日期三", birthday = 947001600000L }), 500, "系统异常");
+        Http.AssertError(await CallGeneratedAsync(HttpMethod.Put, "/update",
+            new { id = second, name = "日期二", birthday = 947001600000L, visitDate = "2000-01-03", visitTime = millis + 86_400_000 }), 500, "系统异常");
+        got = Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Get, $"/get?id={second}"));
+        Assert.Equal((millis, "[2000,1,3]"), (got.GetProperty("visitTime").GetInt64(), got.GetProperty("birthday").GetRawText()));
+        // 同一 VO 的其它写法（同上 Java 实跑）：LocalDate 的文本、数组、纪元日可以，毫秒数的字符串报「请求参数类型错误:值」；LocalDateTime 的纯日期文本按当日零点
+        foreach (var birthday in new object[] { "2000-01-02", new[] { 2000, 1, 2 }, 10958 })
+        {
+            var id = AdminSeed.AssertJavaLong(Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Post, "/create", new { name = "日期四", birthday })));
+            Assert.Equal("[2000,1,2]", Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Get, $"/get?id={id}")).GetProperty("birthday").GetRawText());
+        }
+        Http.AssertError(await CallGeneratedAsync(HttpMethod.Post, "/create", new { name = "日期五", birthday = "947001600000" }), 400, "请求参数类型错误:947001600000");
+        var dateOnlyTime = AdminSeed.AssertJavaLong(Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Post, "/create", new { name = "日期六", visitTime = "2000-01-02" })));
+        Assert.Equal(fixture.Clock.ToEpochMilli(new DateTime(2000, 1, 2)),
+            Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Get, $"/get?id={dateOnlyTime}")).GetProperty("visitTime").GetInt64());
+        AdminSeed.Evidence($"codegen-date {(fixture.IsPostgres ? "postgresql" : "mysql")}: ids {first},{second}; EQ/BETWEEN/>= 查询与绑定错误按 Java 断言通过；"
+            + "生成表单 DATETIME 毫秒数保存、DATE 毫秒数 500 不写库，与 Java 同 VO 实跑一致");
     }
 }

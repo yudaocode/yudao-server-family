@@ -50,8 +50,8 @@ internal sealed class QueryObjectBinder : IModelBinder
             var name = JsonNamingPolicy.CamelCase.ConvertName(property.Name);
             try
             {
-                var annotated = property.IsDefined(typeof(DateTimeFormatAttribute), inherit: false);
-                var (present, value) = await ConvertAsync(bindingContext, property.PropertyType, name, annotated).ConfigureAwait(false);
+                var annotations = property.GetCustomAttribute<DateTimeFormatAttribute>(inherit: false)?.TypeAnnotations;
+                var (present, value) = await ConvertAsync(bindingContext, property.PropertyType, name, annotations).ConfigureAwait(false);
                 if (present)
                 {
                     property.SetValue(model, value);
@@ -76,7 +76,8 @@ internal sealed class QueryObjectBinder : IModelBinder
         bindingContext.Result = ModelBindingResult.Success(model);
     }
 
-    private static async Task<(bool Present, object? Value)> ConvertAsync(ModelBindingContext context, Type type, string name, bool annotated)
+    /// <param name="annotations">带 <see cref="DateTimeFormatAttribute"/> 时为错误文案里目标类型前的注解，否则为 null。</param>
+    private static async Task<(bool Present, object? Value)> ConvertAsync(ModelBindingContext context, Type type, string name, string? annotations)
     {
         var http = context.HttpContext;
         if (type == typeof(DateTime?[]) || type == typeof(DateOnly?[]))
@@ -104,7 +105,7 @@ internal sealed class QueryObjectBinder : IModelBinder
         }
         if (type == typeof(DateTime?))
         {
-            return (true, annotated ? ConvertAnnotatedScalar(name, values, LocalDateTime) : ConvertScalar(name, values, LocalDateTime));
+            return (true, annotations is null ? ConvertScalar(name, values, LocalDateTime) : ConvertAnnotatedScalar(name, values, LocalDateTime, annotations));
         }
         if (NumberKind.OfScalar(type) is { } numberKind)
         {
@@ -167,9 +168,9 @@ internal sealed class QueryObjectBinder : IModelBinder
     /// 带 <see cref="DateTimeFormatAttribute"/> 的标量（<c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime</c>，如
     /// JobLogPageReqVO 的 beginTime、endTime），照 Spring 6.2 的实测（与 Go 同一份 <c>datetime_format_probe.tsv</c>）：多个值时只转换第一个，
     /// 按 Character.isWhitespace 判空白为 null（U+00A0、U+0085、U+FEFF 等不算空白，按格式错误），先按格式、失败回退 ISO，不 trim；失败时
-    /// 目标类型带注解。
+    /// 目标类型前带字段的注解（<paramref name="annotations"/>，按 Java 字段的声明顺序，以空格结尾）。
     /// </summary>
-    internal static T? ConvertAnnotatedScalar<T>(string name, IReadOnlyList<string> values, TemporalKind<T> kind)
+    internal static T? ConvertAnnotatedScalar<T>(string name, IReadOnlyList<string> values, TemporalKind<T> kind, string annotations)
         where T : struct
     {
         var text = values[0];
@@ -183,7 +184,7 @@ internal sealed class QueryObjectBinder : IModelBinder
         }
         throw ServiceException.InvalidParam(
             $"Failed to convert property value of type '{(values.Count > 1 ? "java.lang.String[]" : "java.lang.String")}' to required type '{kind.JavaType}' for property '{name}'; "
-            + $"Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat {kind.JavaType}] for value [{text}]");
+            + $"Failed to convert from type [java.lang.String] to type [{annotations}{kind.JavaType}] for value [{text}]");
     }
 
     /// <summary>

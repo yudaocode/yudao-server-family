@@ -8,7 +8,8 @@
 - JobLogController（get、page 都要 infra:job:query，page 带 @Valid）、JobLogRespVO 的字段顺序
 - JobLogMapper#selectPage（job_id、status 相等，handler_name 模糊，begin_time 不早于、end_time 不晚于，id 倒序）
 - JobLogPageReqVO 的 beginTime、endTime：@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime，绑定行为按 Spring 6.2.19
-  实跑（go/internal/framework/web/testdata/datetime_format_probe.tsv，与 e2e/go/test_infra_job.py 的 test_job_log_date_binding 相同）
+  实跑（go/internal/framework/web/testdata/datetime_format_probe.tsv，与 e2e/go/test_infra_job.py 的 test_job_log_date_binding 相同）；
+  错误文案的目标类型按字段的注解声明顺序带 @DateTimeFormat、@Schema（固定 Java 真实 Tomcat，JobLogJavaErrorsTest）
 - JobLogDO 标注 @TenantIgnore
 """
 
@@ -37,9 +38,12 @@ def ids(body):
 
 
 def type_error(prop, value):
+    """目标类型按 JobLogPageReqVO 字段的注解声明顺序：先 @DateTimeFormat、后 @Schema（固定 Java 真实 Tomcat 实跑，见 JobLogJavaErrorsTest）。
+    转换规则取自探针，探针 VO 的字段只有 @DateTimeFormat，所以探针文件里的文案没有 @Schema。"""
     return invalid(f"Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property "
                    f"'{prop}'; Failed to convert from type [java.lang.String] to type "
-                   f"[@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [{value}]")
+                   f"[@org.springframework.format.annotation.DateTimeFormat @io.swagger.v3.oas.annotations.media.Schema "
+                   f"java.time.LocalDateTime] for value [{value}]")
 
 
 class JobLogTest(unittest.TestCase):
@@ -161,6 +165,35 @@ class JobLogJavaContractTest(unittest.TestCase):
                 got = actual[key]
                 self.assertEqual((got["code"], got["msg"]), (want["code"], want["msg"]))
                 self.assertEqual(json.dumps(got["data"], ensure_ascii=False), json.dumps(want["data"], ensure_ascii=False))
+
+
+JAVA_ERRORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "job_log_java_9be291b8_errors.json")
+# 与夹具同序的请求（独立验收 c9279e7 的同入口七项：project_duibiao/server-family/test/dotnet/c9279e7-任务日志日期部署权限与SMTP.md）
+JAVA_ERROR_REQUESTS = [("invalid-id", "get", {"id": "abc"}), ("negative-page", "page", {"pageNo": 0}), ("empty-size", "page", {"pageSize": 0}),
+                       ("bad-begin", "page", {"beginTime": "2026-02-29T00:00"}), ("fraction", "page", {"endTime": "2026-01-02 04:00:00.1"}),
+                       ("bad-status", "page", {"status": "ordinary-text"}), ("empty-result", "page", {"handlerName": "fixedNoneWithThisHandler"})]
+
+
+class JobLogJavaErrorsTest(unittest.TestCase):
+    """固定 Java 9be291b8 真实 Tomcat 对同一组请求的原始响应（fixtures/job_log_java_9be291b8_errors.json，Java 侧为专用 MySQL 与 Redis）：
+    详情编号非数字、页码与条数越界、两个时间格式错误（目标类型带字段的 @DateTimeFormat、@Schema，按声明顺序）、状态非数字、空结果。
+    code、msg 与 data 按键逐个相等。外层键的顺序不同（Java code、msg、data，.NET code、data、msg，统一响应的序列化顺序，见
+    dotnet/AGENTS.md 第 4 节），只记进 [evidence]，不作为断言。"""
+
+    maxDiff = None
+
+    def test_matches_java_error_responses(self):
+        with open(JAVA_ERRORS, encoding="utf-8") as f:
+            expected = json.load(f)
+        self.assertEqual([key for key, _, _ in JAVA_ERROR_REQUESTS], list(expected))
+        for key, endpoint, query in JAVA_ERROR_REQUESTS:
+            with self.subTest(key=key):
+                got = api("GET", "/infra/job-log/" + endpoint, query=query)
+                want = expected[key]
+                self.assertEqual(sorted(got), sorted(want))
+                self.assertEqual((got["code"], got["msg"]), (want["code"], want["msg"]))
+                self.assertEqual(json.dumps(got["data"], ensure_ascii=False), json.dumps(want["data"], ensure_ascii=False))
+                print(f"[evidence] job-log java-error {key}: code={got['code']} keys .NET={','.join(got)} Java={','.join(want)}")
 
 
 if __name__ == "__main__":
