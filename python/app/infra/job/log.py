@@ -17,7 +17,7 @@ from starlette.responses import Response
 
 from app.framework.db import Database, between_if_present, eq_if_present, first_mapping, like_if_present, not_deleted
 from app.framework.page import PageParam, PageResult, paginate
-from app.framework.web.params import QueryBinder, required_long
+from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long
 from app.framework.web.request import Params
 from app.framework.web.result import RespModel, success
 from app.framework.web.routing import RouteGroup
@@ -106,8 +106,8 @@ def register(routes: RouteGroup, service: JobLogService) -> None:
         page = binder.page()
         job_id = binder.int64("jobId")
         handler_name = binder.string("handlerName")
-        begin_time = binder.pattern_date_time("beginTime")
-        end_time = binder.pattern_date_time("endTime")
+        begin_time = binder.pattern_date_time("beginTime", FORMAT_FIRST)
+        end_time = binder.pattern_date_time("endTime", FORMAT_FIRST)
         status = binder.int32("status")
         binder.check()
         await authorize(request)

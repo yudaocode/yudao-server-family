@@ -99,8 +99,13 @@ def test_types() -> None:
         ("LONGVARCHAR", 0, 0, "String"),
         ("NUMERIC", 0, 0, "Short"),  # 不带精度的 numeric
         ("DISTINCT", 20, 0, "Object"),  # 域
+        ("REAL", 0, 0, "Double"),  # 浮点都按 Double：导入不会生成 Float，只能在字段编辑里手工改
+        ("DOUBLE", 0, 0, "Double"),
+        ("FLOAT", 0, 0, "Double"),
     ]:
         assert java_type_of(jdbc, length, scale) == want, (jdbc, length, scale)
+    assert [mysql_jdbc_type(name, name) for name in ("float", "double", "real")] == ["REAL", "DOUBLE", "DOUBLE"]
+    assert [postgres_jdbc_type(name, "b", "N") for name in ("float4", "float8")] == ["REAL", "DOUBLE"]
     assert mysql_jdbc_type("tinyint", "tinyint(1)") == "BIT"
     assert mysql_jdbc_type("tinyint", "tinyint") == "TINYINT"
     assert mysql_jdbc_type("geometry", "geometry") == "BINARY"

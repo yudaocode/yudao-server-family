@@ -10,7 +10,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.exception import invalid_param
-from app.framework.web.params import QueryBinder, required_long, required_long_list
+from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json, request_param
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
@@ -109,7 +109,7 @@ def _register_tenants(routes: RouteGroup, admin: TenantAdminService) -> None:
         page = binder.page()
         name, contact_name = binder.string("name"), binder.string("contactName")
         contact_mobile, status = binder.string("contactMobile"), binder.int32("status")
-        create_time = binder.time_range("createTime")
+        create_time = binder.time_range("createTime", FORMAT_FIRST)
         binder.check()
         await authorize(request)
         result = await admin.get_tenant_page(
@@ -197,7 +197,7 @@ def _register_packages(routes: RouteGroup, admin: TenantAdminService) -> None:
         binder = await QueryBinder.of(request)
         page = binder.page()
         name, status, remark = binder.string("name"), binder.int32("status"), binder.string("remark")
-        create_time = binder.time_range("createTime")
+        create_time = binder.time_range("createTime", FORMAT_FIRST)
         binder.check()
         await authorize(request)
         result = await admin.get_tenant_package_page(

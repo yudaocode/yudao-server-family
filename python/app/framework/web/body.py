@@ -289,26 +289,51 @@ def convert_scalar(field_type: FieldType, value: Any, raw: str, path: str) -> An
     raise TypeError(f"不支持的字段类型 {field_type}")
 
 
-_BIG_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+# Jackson 2.21.4 NumberInput#looksLikeValidNumber 的 PATTERN_FLOAT 与 PATTERN_FLOAT_TRAILING_DOT：`5.`、`.5` 可以，
+# 小数点后直接接指数的 `1.e5` 不认（查询参数走 new BigDecimal，认这种写法）
+_JACKSON_NUMBER = re.compile(r"[+-]?[0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?|[+-]?[0-9]+\.")
+_INT_MIN, _INT_MAX = -(2**31), 2**31 - 1
+
+
+def big_decimal_range_error(text: str) -> str | None:
+    """`new BigDecimal(text)`（JDK 17）对指数与小数位数的限制（text 已是十进制写法）：指数去掉前导零后超过 10 位、
+    超出 int，或小数位数减去指数超出 int 时 NumberFormatException 的文案；在范围内为 None。
+    实跑见 python/AGENTS.md 第 13 节。"""
+    mantissa, _, exponent = text.replace("E", "e").partition("e")
+    if not exponent:
+        return None
+    if len(exponent.lstrip("+-").lstrip("0")) > 10:
+        return "Too many nonzero exponent digits."
+    value = int(exponent)
+    if not _INT_MIN <= value <= _INT_MAX:
+        return "Exponent overflow."
+    if not _INT_MIN <= len(mantissa.partition(".")[2]) - value <= _INT_MAX:
+        return "Scale out of range."
+    return None
 
 
 def convert_decimal(value: Any, raw: str, path: str) -> Decimal | None:
     """Jackson BigDecimalDeserializer（corretto 17.0.17 + Jackson 2.21.4 经 MockMvc 实跑，
     `tests/framework/fixtures/decimal_notnull_java_probe.tsv`）：JSON 数字按原文（`1.50` 保留末尾零）；字符串按
-    String#trim 后为空或为 `null`（区分大小写）得到 null，其余按 `new BigDecimal` 的十进制写法（只认 ASCII 数字，不接受
-    NaN、Infinity、下划线、十六进制与 `1.5d`），失败报「请求参数类型错误:去空白后的原值」；布尔、对象、数组报「请求参数
-    类型错误:字段」。"""
+    String#trim 后为空或为 `null`（区分大小写）得到 null，其余先过 looksLikeValidNumber（只认 ASCII 数字，不接受
+    NaN、Infinity、下划线、十六进制、`1.5d` 与 `1.e5`），再按 `new BigDecimal` 的指数与小数位数范围，失败报「请求参数
+    类型错误:去空白后的原值」；布尔、对象、数组报「请求参数类型错误:字段」。生成代码的 Double、Float 同用：Java 把超出
+    范围的指数读成 Infinity 或 0.0，这里同样报类型错误（已登记差异，第 13 节）。"""
     if value is None:
         return None
     if isinstance(value, bool):
         raise type_mismatch(path)
     if isinstance(value, int | Decimal):
+        # JSON 数字的指数越界：Jackson 抛 JsonMappingException（不是 InvalidFormatException），按系统异常
+        reason = big_decimal_range_error(raw)
+        if reason is not None:
+            raise ValueError(f'Value "{raw}" can not be deserialized as `java.math.BigDecimal`, reason: {reason}')
         return Decimal(raw)
     if isinstance(value, str):
         text = trim_control(value)
         if text in ("", "null"):
             return None
-        if _BIG_DECIMAL.fullmatch(text) is None:
+        if _JACKSON_NUMBER.fullmatch(text) is None or big_decimal_range_error(text) is not None:
             raise type_mismatch(text)
         return Decimal(text)
     raise type_mismatch(path)

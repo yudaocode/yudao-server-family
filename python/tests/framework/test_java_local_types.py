@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import math
 import struct
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -127,7 +128,8 @@ def test_query_single_values() -> None:
         ("clock", "25:00", "java.time.LocalTime"),
     ):
         item = binder((name, value))
-        getattr(item, {"day": "local_date", "at": "local_date_time", "clock": "local_time"}[name])(name)
+        # r12 的探针字段没有注解；生成代码的字段带 @Schema，见 test_query_object_bind.py
+        getattr(item, {"day": "local_date", "at": "local_date_time", "clock": "local_time"}[name])(name, ())
         assert first_error(item) == (
             f"{prefix} '{java_type}' for property '{name}'; Failed to convert from type [java.lang.String] to type "
             f"[{java_type}] for value [{value}]"
@@ -180,8 +182,11 @@ class DecimalSaveReq(ReqModel):
 
 
 def _single(value: float) -> float:
-    """舍入到单精度（Java Float）。"""
-    result: float = struct.unpack("f", struct.pack("f", value))[0]
+    """舍入到单精度（Java Float，超出范围为 Infinity）。"""
+    try:
+        result: float = struct.unpack("f", struct.pack("f", value))[0]
+    except OverflowError:
+        return math.copysign(math.inf, value)
     return result
 
 
@@ -201,18 +206,34 @@ def test_decimal_not_null_matches_java_mvc() -> None:
     报「请求参数不正确:xx不能为空」，不进 service。期望值是 corretto 17.0.17 + Spring 6.2.19 MockMvc + 芋道
     GlobalExceptionHandler 的实跑（fixtures/decimal_notnull_java_probe.tsv，DecimalNotNullProbe.java）。
 
-    Double、Float 的 "NaN"、"Infinity" 只核对 Python 的结果（Java 读成非数值，Python 按 BigDecimal 写法报类型错误，库里
-    decimal 列也存不下，已登记差异）；多个字段同时为空的行不比较（Java 报哪一个随校验器的集合顺序变化，Python 按声明
-    顺序报第一个）。成功时数值按 Java 类型比较：Float 先舍入到单精度（Python 写库仍是请求原文的 Decimal）。"""
+    Double、Float 的 "NaN"、"Infinity" 与超出 BigDecimal 指数范围的写法只核对 Python 的结果（Java 读成 Infinity、NaN 或
+    0.0，Python 与 BigDecimal 一样报错，已登记差异）；价格 "1e2147483647" Java 绑定成功、探针回显 toPlainString 时内存
+    不足报 500，只核对 Python 绑定成功（写库时两边都报错，第 13 节）；多个字段同时为空的行不比较（Java 报哪一个随校验器
+    的集合顺序变化，Python 按声明顺序报第一个）。成功时数值按 Java 类型比较：Float 先舍入到单精度（Python 写库仍是请求
+    原文的 Decimal）。"""
     rows = (FIXTURES / "decimal_notnull_java_probe.tsv").read_text(encoding="utf-8").splitlines()
-    assert len(rows) == 90
+    assert len(rows) == 159
     compared = 0
+    beyond = ('"1e2147483648"', '"1e-2147483648"', '"1e-2147483649"', '"1e9999999999"')
     for row in rows:
         field, value, body, result = row.split("\t")
         if field == "all" and value != "ok":
             continue
-        if field in ("rate", "ratio") and value in ('"NaN"', '"Infinity"'):
+        if field in ("rate", "ratio") and value in ('"NaN"', '"Infinity"', *beyond):
             assert _bind_decimal(body)[:2] == (400, f"请求参数类型错误:{value.strip(chr(34))}")
+            continue
+        if field in ("rate", "ratio") and value == "1e2147483648":
+            with pytest.raises(ValueError, match="Exponent overflow"):
+                _bind_decimal(body)
+            continue
+        if field == "price" and value == '"1e2147483647"':
+            assert _bind_decimal(body)[0] == 0
+            continue
+        if field == "price" and value == "1e2147483648":
+            # Jackson 抛 JsonMappingException，Java 按系统异常；Python 同样不是 ServiceException
+            with pytest.raises(ValueError, match="Exponent overflow"):
+                _bind_decimal(body)
+            compared += 1
             continue
         status, _, payload = result.partition(" ")
         assert status == "200"
@@ -226,4 +247,5 @@ def test_decimal_not_null_matches_java_mvc() -> None:
             assert float(instance.rate or 0) == float(data["rate"]), row
             assert _single(float(instance.ratio or 0)) == _single(float(data["ratio"])), row
         compared += 1
-    assert compared == 84  # 90 行减去多个字段同时为空的 2 行与非数值的 4 行
+    # 159 行减去多个字段同时为空的 2 行、非数值 4 行、超出指数范围的 Double 与 Float 10 行、回显失败的 1 行
+    assert compared == 142

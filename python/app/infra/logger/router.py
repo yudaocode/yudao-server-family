@@ -8,7 +8,7 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.framework.web.params import QueryBinder, required_int, required_long
+from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_int, required_long
 from app.framework.web.request import Params
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
@@ -95,7 +95,7 @@ def register(routes: RouteGroup, service: ApiLogService) -> None:
         page = binder.page()
         user_id, user_type = binder.int64("userId"), binder.int32("userType")
         application_name, request_url = binder.string("applicationName"), binder.string("requestUrl")
-        exception_time = binder.time_range("exceptionTime")
+        exception_time = binder.time_range("exceptionTime", FORMAT_FIRST)
         process_status = binder.int32("processStatus")
         binder.check()
         scope = await tenant_scope(request)

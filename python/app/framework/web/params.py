@@ -14,7 +14,7 @@ import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import Decimal
 from typing import Any
 
@@ -23,6 +23,7 @@ from starlette.requests import Request
 from app.framework.exception import ServiceException, invalid_param, missing_param, type_mismatch
 from app.framework.page import PageParam
 from app.framework.text import has_text, remove_whitespace, trim_control, utf16_length
+from app.framework.web.body import big_decimal_range_error
 from app.framework.web.request import Params
 
 INT32_RANGE = (-(2**31), 2**31 - 1)
@@ -97,10 +98,10 @@ def param_mismatch(name: str, source_type: str, required_type: str, detail: str)
     )
 
 
-def property_mismatch(name: str, java_type: str, value: str) -> ServiceException:
+def property_mismatch(name: str, java_type: str, value: str, source: str = "java.lang.String") -> ServiceException:
     """查询对象字段的 TypeMismatchException（BindException 的默认文案）。"""
     return invalid_param(
-        f"Failed to convert property value of type 'java.lang.String' to required type '{java_type}' "
+        f"Failed to convert property value of type '{source}' to required type '{java_type}' "
         f"for property '{name}'; For input string: \"{value}\""
     )
 
@@ -211,7 +212,27 @@ def required_long_list(params: Params, name: str) -> LongList:
 
 
 _DATE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})", re.ASCII)
-_ISO_DATE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?", re.ASCII)
+# ISO_LOCAL_TIME 的小数部分为 appendFraction(NANO_OF_SECOND, 0, 9, true)：小数点后可以没有数字（Spring 6.2.19 实跑）
+_ISO_DATE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{0,9}))?)?", re.ASCII)
+
+
+def _date_time(match: re.Match[str], fraction: str, zone: tzinfo) -> datetime | None:
+    """按匹配的年月日时分秒建 datetime。Java 的 LocalDateTime 保留纳秒，经 MyBatis 交给 Connector/J 9.7.0 与
+    pgjdbc 42.7.14 绑定时四舍五入到微秒（第 7 位 ≥5 进位，可进到下一秒、下一天；真库实测见 python/AGENTS.md
+    第 13 节），这里在解析时同样处理，与库表列比较的结果一致。"""
+    year, month, day, hour, minute = (int(match.group(index)) for index in range(1, 6))
+    second = int(match.group(6) or 0)
+    micros, rest = divmod(int(fraction.ljust(9, "0")), 1000)
+    try:
+        value = datetime(year, month, day, hour, minute, second, micros, tzinfo=zone)
+    except ValueError:
+        return None
+    if rest < 500:
+        return value
+    try:
+        return value + timedelta(microseconds=1)
+    except OverflowError:
+        return value
 
 
 def parse_date_time(text: str, zone: tzinfo) -> datetime | None:
@@ -220,18 +241,9 @@ def parse_date_time(text: str, zone: tzinfo) -> datetime | None:
     `tests/framework/test_pattern_date_time.py`）。
     年份只认 4 位：Java 还接受带 `+` 的 5 位以上年份，超出 datetime 的范围，按格式错误（第 13 节）。"""
     match = _DATE_TIME.fullmatch(text)
-    fraction = "0"
-    if match is None:
-        match = _ISO_DATE_TIME.fullmatch(text)
-        if match is None:
-            return None
-        fraction = match.group(7) or "0"
-    year, month, day, hour, minute = (int(match.group(index)) for index in range(1, 6))
-    second = int(match.group(6) or 0)
-    try:
-        return datetime(year, month, day, hour, minute, second, int(fraction.ljust(9, "0")[:6]), tzinfo=zone)
-    except ValueError:
-        return None
+    if match is not None:
+        return _date_time(match, "", zone)
+    return parse_iso_date_time(text, zone)
 
 
 _ISO_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})", re.ASCII)
@@ -251,7 +263,8 @@ def parse_iso_date(text: str) -> date | None:
 
 
 def parse_iso_time(text: str) -> time | None:
-    """`LocalTime.parse`（ISO_LOCAL_TIME，`HH:mm[:ss[.fffffffff]]`，不去空白）；纳秒截到微秒。"""
+    """`LocalTime.parse`（ISO_LOCAL_TIME，`HH:mm[:ss[.fffffffff]]`，不去空白）；纳秒截到微秒（驱动绑定 LocalTime 时
+    的取舍未实测，第 13 节）。"""
     match = _ISO_TIME.fullmatch(text)
     if match is None:
         return None
@@ -263,14 +276,9 @@ def parse_iso_time(text: str) -> time | None:
 
 def parse_iso_date_time(text: str, zone: tzinfo) -> datetime | None:
     """`LocalDateTime.parse`（ISO_LOCAL_DATE_TIME，`yyyy-MM-ddTHH:mm[:ss[.fffffffff]]`，`T` 不区分大小写），
-    按服务时区。"""
-    day, sep, clock = text.replace("t", "T", 1).partition("T")
-    if not sep:
-        return None
-    parsed_day, parsed_clock = parse_iso_date(day), parse_iso_time(clock)
-    if parsed_day is None or parsed_clock is None:
-        return None
-    return datetime.combine(parsed_day, parsed_clock, tzinfo=zone)
+    按服务时区；纳秒四舍五入到微秒（见 `_date_time`）。"""
+    match = _ISO_DATE_TIME.fullmatch(text)
+    return None if match is None else _date_time(match, match.group(7) or "", zone)
 
 
 def parse_pattern_date(text: str) -> date | None:
@@ -289,9 +297,9 @@ _NOT_DECIMAL_CHAR = 'Character {} is neither a decimal digit number, decimal poi
 
 
 def big_decimal_error(text: str) -> str | None:
-    """`new BigDecimal(text)` 的 NumberFormatException 文案（常见的几种）；能解析时为 None。"""
+    """`new BigDecimal(text)` 的 NumberFormatException 文案（常见的几种，含指数与小数位数越界）；能解析时为 None。"""
     if _BIG_DECIMAL.fullmatch(text):
-        return None
+        return big_decimal_range_error(text)
     for ch in text:
         if not ("0" <= ch <= "9" or ch in ".eE+-"):
             return _NOT_DECIMAL_CHAR.format(ch)
@@ -306,20 +314,73 @@ ClockRange = tuple[time | None, time | None]
 # DataBinder 默认的 autoGrowCollectionLimit
 _AUTO_GROW_COLLECTION_LIMIT = 256
 
+# 转换失败时目标类型列出字段上的全部注解（按源码顺序）。codegen pageReqVO.vm 的每个字段都有 @Schema，区间字段
+# @Schema 在 @DateTimeFormat 之前；手写 VO 两种顺序都有（JobLogPageReqVO、DictTypePageReqVO 等 @DateTimeFormat 在前）
+SCHEMA = "@io.swagger.v3.oas.annotations.media.Schema"
+DATE_TIME_FORMAT = "@org.springframework.format.annotation.DateTimeFormat"
+SCHEMA_FIRST = (SCHEMA, DATE_TIME_FORMAT)
+FORMAT_FIRST = (DATE_TIME_FORMAT, SCHEMA)
+
+# WebDataBinder#doBind 给整个字段赋值的来源，同时是错误的先后组：原参数按名字排序（ServletRequestParameter-
+# PropertyValues 用 TreeMap）；checkFieldDefaults（`!name`）、checkFieldMarkers（`_name`）、adaptEmptyArrayIndices
+# （`name[]`）依次把字段追加在后面，三者都只在字段还没有出现时追加
+_ORIGINAL, _DEFAULT, _MARKER, _ADAPTED = range(4)
+_TRUE_VALUES = ("true", "on", "yes", "1")
+_FALSE_VALUES = ("false", "off", "no", "0")
+
 
 class InvalidPropertyError(RuntimeError):
-    """查询对象的数组下标不合法：Java 抛 NumberFormatException 或 InvalidPropertyException（不是绑定错误），由
+    """查询对象的属性路径不合法：数组下标抛 NumberFormatException、InvalidPropertyException，标量字段的下标与嵌套路径
+    抛 InvalidPropertyException、NullValueInNestedPathException（都不是绑定错误），由
     GlobalExceptionHandler#defaultExceptionHandler 按系统异常返回。"""
 
 
+class _Mismatch(Exception):
+    """一次赋值转换失败（内部控制流），携带对应的绑定错误。"""
+
+    def __init__(self, error: ServiceException) -> None:
+        super().__init__(error.msg)
+        self.error = error
+
+
+@dataclass(frozen=True, slots=True)
+class _Source:
+    group: int
+    # 参数名（同组内按它排序）
+    key: str
+    # None 为 `_name` 标记：赋字段类型的空值
+    values: list[str] | None
+
+
+def _source_type(values: list[str]) -> str:
+    """getParametersStartingWith：一个值为 String，多个值为 String[]。"""
+    return "java.lang.String" if len(values) == 1 else "java.lang.String[]"
+
+
+def _csv(values: list[str]) -> str:
+    """转换服务失败后回退到默认的 PropertyEditor：多个值先用 `,` 连接（TypeConverterDelegate）。"""
+    return values[0] if len(values) == 1 else ",".join(values)
+
+
 class QueryBinder:
-    """绑定 GET 查询对象：先逐个字段做类型转换并收集错误，再按登记顺序执行校验；`check()` 抛出第一个错误。"""
+    """绑定 GET 查询对象，按 Spring 6.2.19 ServletRequestDataBinder 实跑（`tests/framework/fixtures/
+    query_object_bind_probe.tsv`）：
+
+    - 每个字段先取赋值来源（`_Source`）：原参数 `name`；没有时依次为 `!name` 默认值、`_name` 标记（Boolean 为
+      false、数组为空、其余为 null）、`name[]` 空索引；
+    - 标量字段：一个或多个值先按转换服务取第一个值转换；失败时整数、BigDecimal、Double、Boolean 回退到默认的
+      PropertyEditor，多个值用 `,` 连接后转换（必然失败，按连接后的值报 String[]）；时间类型没有 PropertyEditor，
+      按第一个值报错。`name[...]` 下标、字段为 null 时的 `name.xxx` 嵌套路径（autoGrowNestedPaths 无法新建
+      Integer、LocalDateTime 等）按系统异常；String 为 null 时嵌套路径新建空串（`!name.xxx`、`_name[0]` 等在
+      isWritableProperty 里同样新建）；
+    - 转换错误先收集，同组按参数名取最前；全部转换成功后再按登记顺序执行校验，`check()` 抛出第一个错误。
+    """
 
     def __init__(self, params: Params, zone: tzinfo) -> None:
         self.params = params
         self.zone = zone
-        # 键为 (是否排在最后, 参数名)：TreeMap 序之后再处理 adaptEmptyArrayIndices 追加的 `name[]`
-        self._errors: dict[tuple[bool, str], ServiceException] = {}
+        # 键为 (来源组, 参数名)
+        self._errors: dict[tuple[int, str], ServiceException] = {}
         self._checks: list[Callable[[], None]] = []
 
     @classmethod
@@ -327,142 +388,194 @@ class QueryBinder:
         zone: tzinfo = request.app.state.time_zone
         return cls(await Params.of(request), zone)
 
-    def _record(self, name: str, error: ServiceException, *, late: bool = False) -> None:
-        self._errors.setdefault((late, name), error)
+    def _record(self, group: int, key: str, error: ServiceException) -> None:
+        self._errors.setdefault((group, key), error)
+
+    def _source(self, name: str) -> _Source | None:
+        items = self.params.items()
+        if name in items:
+            return _Source(_ORIGINAL, name, items[name])
+        for group, key in ((_DEFAULT, "!" + name), (_MARKER, "_" + name), (_ADAPTED, name + "[]")):
+            if key in items:
+                return _Source(group, key, None if group == _MARKER else items[key])
+        return None
+
+    def _paths(self, name: str, *, null: bool) -> None:
+        """标量字段的属性路径：`name[...]`（不含 `name[]`）总是系统异常；`name.xxx` 在字段为 null 时系统异常，有值时
+        找不到可写属性按 ignoreUnknownFields 忽略。null 指原参数赋值之后（嵌套路径排在 `name` 之后、追加项之前）。"""
+        index, nested = name + "[", name + "."
+        for key in self.params.items():
+            if key.startswith(index) and key != name + "[]":
+                raise InvalidPropertyError(f"Invalid property '{key}' of bean class: not an array, list or map")
+            if null and key.startswith(nested):
+                raise InvalidPropertyError(f"Could not instantiate property type for property path '{key}'")
+
+    def _scalar(
+        self, name: str, convert: Callable[[list[str]], Any], *, empty: Any = None, initial: Any = None
+    ) -> tuple[bool, Any]:
+        """非 String 标量字段：返回 (是否赋值, 值)。缺参或转换失败时字段保持初始值（PageParam 的 1、10，其余 null）。"""
+        source = self._source(name)
+        assigned, value = False, None
+        if source is not None:
+            if source.values is None:
+                assigned, value = True, empty
+            else:
+                try:
+                    assigned, value = True, convert(source.values)
+                except _Mismatch as failure:
+                    self._record(source.group, source.key, failure.error)
+        original = value if assigned and source is not None and source.group == _ORIGINAL else initial
+        self._paths(name, null=original is None)
+        return assigned, value
 
     def string(self, name: str) -> str | None:
         """String 字段：多个值用 `,` 连接；空串原样保留（likeIfPresent、eqIfPresent 再判断）。"""
-        return self.params.string(name)
+        self._paths(name, null=False)
+        source = self._source(name)
+        if source is not None:
+            return None if source.values is None else ",".join(source.values)
+        items = self.params.items()
+        grown = (name + ".", "!" + name + ".", "_" + name + ".", "!" + name + "[", "_" + name + "[")
+        return "" if any(key.startswith(grown) for key in items) else None
 
-    def _number(self, name: str, bounds: tuple[int, int], java_type: str) -> int | None:
-        values = self.params.all(name)
-        if not values:
-            return None
-        trimmed = remove_whitespace(values[0])
-        if not trimmed:
-            return None
-        value = parse_number(trimmed, *bounds)
-        if value is None:
-            self._record(name, property_mismatch(name, java_type, trimmed))
-        return value
+    def _number(
+        self, name: str, bounds: tuple[int, int], java_type: str, initial: int | None = None
+    ) -> tuple[bool, Any]:
+        def convert(values: list[str]) -> int | None:
+            # StringToNumberConverterFactory：空串为 null，其余去掉全部空白后 parseNumber
+            if values[0] == "":
+                return None
+            value = parse_number(remove_whitespace(values[0]), *bounds)
+            if value is not None:
+                return value
+            # CustomNumberEditor(allowEmpty)：没有文本为 null
+            text = remove_whitespace(_csv(values))
+            if not text:
+                return None
+            raise _Mismatch(property_mismatch(name, java_type, text, _source_type(values)))
+
+        return self._scalar(name, convert, initial=initial)
 
     def int32(self, name: str) -> int | None:
-        return self._number(name, INT32_RANGE, "java.lang.Integer")
-
-    def int64(self, name: str) -> int | None:
-        return self._number(name, INT64_RANGE, "java.lang.Long")
-
-    def boolean(self, name: str) -> bool | None:
-        values = self.params.all(name)
-        if not values:
-            return None
-        text = trim_control(values[0]).lower()
-        if text == "":
-            return None
-        if text in ("true", "on", "yes", "1"):
-            return True
-        if text in ("false", "off", "no", "0"):
-            return False
-        self._record(name, property_mismatch(name, "java.lang.Boolean", trim_control(values[0])))
-        return None
-
-    def _single(self, name: str, java_type: str, parse: Callable[[str], Any]) -> Any:
-        """没有 `@DateTimeFormat` 的单值字段（LocalDate、LocalTime、LocalDateTime 按 ISO，BigDecimal 按
-        NumberUtils#parseNumber）：取第一个值，没有文本为 null；失败时按 Spring 6.2.19 DataBinder 实测的文案记一条
-        TypeMismatch（`output/.../r12/java/bind-probe.tsv`）。"""
-        values = self.params.all(name)
-        if not values or not has_text(values[0]):
-            return None
-        text = values[0]
-        value = parse(text)
-        if value is None:
-            detail = f"Failed to convert from type [java.lang.String] to type [{java_type}] for value [{text}]"
-            if java_type == "java.math.BigDecimal":
-                detail = big_decimal_error(remove_whitespace(text)) or detail
-            self._record(
-                name,
-                invalid_param(
-                    f"Failed to convert property value of type 'java.lang.String' to required type '{java_type}' "
-                    f"for property '{name}'; {detail}"
-                ),
-            )
+        value: int | None = self._number(name, INT32_RANGE, "java.lang.Integer")[1]
         return value
 
-    def local_date(self, name: str) -> date | None:
+    def int64(self, name: str) -> int | None:
+        value: int | None = self._number(name, INT64_RANGE, "java.lang.Long")[1]
+        return value
+
+    def boolean(self, name: str) -> bool | None:
+        """Boolean 字段：StringToBooleanConverter 按 String#trim、小写后认 true/on/yes/1、false/off/no/0，空为 null；
+        失败时 CustomBooleanEditor 的文案回显原值（多个值为连接后的值）。`_name` 标记为 false。"""
+
+        def convert(values: list[str]) -> bool | None:
+            text = trim_control(values[0]).lower()
+            if text == "":
+                return None
+            if text in _TRUE_VALUES:
+                return True
+            if text in _FALSE_VALUES:
+                return False
+            raise _Mismatch(
+                invalid_param(
+                    f"Failed to convert property value of type '{_source_type(values)}' to required type "
+                    f"'java.lang.Boolean' for property '{name}'; Invalid boolean value [{_csv(values)}]"
+                )
+            )
+
+        value: bool | None = self._scalar(name, convert, empty=False)[1]
+        return value
+
+    def _temporal(self, name: str, java_type: str, parse: Callable[[str], Any], annotations: tuple[str, ...]) -> Any:
+        """时间类型的单值字段（ArrayToObjectConverter 取第一个值，没有 PropertyEditor 回退）：没有文本
+        （StringUtils#hasText）为 null；有文本时不去首尾空白解析，失败时按第一个值报错，目标类型带字段注解。"""
+
+        def convert(values: list[str]) -> Any:
+            text = values[0]
+            if not has_text(text):
+                return None
+            parsed = parse(text)
+            if parsed is None:
+                raise _Mismatch(
+                    invalid_param(
+                        f"Failed to convert property value of type '{_source_type(values)}' to required type "
+                        f"'{java_type}' for property '{name}'; Failed to convert from type [java.lang.String] to type "
+                        f"[{' '.join((*annotations, java_type))}] for value [{text}]"
+                    )
+                )
+            return parsed
+
+        return self._scalar(name, convert)[1]
+
+    def local_date(self, name: str, annotations: tuple[str, ...] = (SCHEMA,)) -> date | None:
         """`LocalDate` 字段：只认 ISO `yyyy-MM-dd`（Spring 的本地化短格式随服务端 Locale 变化，不支持）。"""
-        result: date | None = self._single(name, "java.time.LocalDate", parse_iso_date)
+        result: date | None = self._temporal(name, "java.time.LocalDate", parse_iso_date, annotations)
         return result
 
-    def local_time(self, name: str) -> time | None:
+    def local_time(self, name: str, annotations: tuple[str, ...] = (SCHEMA,)) -> time | None:
         """`LocalTime` 字段：只认 ISO `HH:mm[:ss[.fffffffff]]`。"""
-        result: time | None = self._single(name, "java.time.LocalTime", parse_iso_time)
+        result: time | None = self._temporal(name, "java.time.LocalTime", parse_iso_time, annotations)
         return result
 
-    def local_date_time(self, name: str) -> datetime | None:
+    def local_date_time(self, name: str, annotations: tuple[str, ...] = (SCHEMA,)) -> datetime | None:
         """没有 `@DateTimeFormat` 的 `LocalDateTime` 字段（生成代码的非区间条件）：只认 ISO `yyyy-MM-ddTHH:mm[:ss]`，
         `yyyy-MM-dd HH:mm:ss` 按转换失败（Spring 6.2.19 实测）。"""
-        result: datetime | None = self._single(
-            name, "java.time.LocalDateTime", lambda text: parse_iso_date_time(text, self.zone)
+        result: datetime | None = self._temporal(
+            name, "java.time.LocalDateTime", lambda text: parse_iso_date_time(text, self.zone), annotations
         )
         return result
 
-    def pattern_date_time(self, name: str) -> datetime | None:
+    def pattern_date_time(self, name: str, annotations: tuple[str, ...] = SCHEMA_FIRST) -> datetime | None:
         """单个 `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime` 字段（JobLogPageReqVO 的 beginTime、
-        endTime）：多个值取第一个（ArrayToObjectConverter）；没有文本为 null（StringUtils#hasText，按
-        Character#isWhitespace，全角空格算空白，不间断空格、U+0085、U+FEFF 不算）；有文本时不去首尾空白，按模式解析、
-        失败回退 ISO（见 `parse_date_time`），仍失败时记一条类型错误，源类型单个值为 String、多个值为 String[]。
-        对照 Spring 6.2.19 DataBinder 实跑（`tests/framework/fixtures/datetime_format_probe.tsv`）。"""
-        values = self.params.all(name)
-        if not values or not has_text(values[0]):
-            return None
-        text = values[0]
-        parsed = parse_date_time(text, self.zone)
-        if parsed is None:
-            source = "java.lang.String" if len(values) == 1 else "java.lang.String[]"
-            self._record(
-                name,
-                invalid_param(
-                    f"Failed to convert property value of type '{source}' to required type "
-                    f"'java.time.LocalDateTime' for property '{name}'; Failed to convert from type [java.lang.String] "
-                    f"to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] "
-                    f"for value [{text}]"
-                ),
-            )
-        return parsed
+        endTime，注解顺序 FORMAT_FIRST）：按模式解析、失败回退 ISO（见 `parse_date_time`），没有文本按
+        StringUtils#hasText（全角空格算空白，不间断空格、U+0085、U+FEFF 不算），其余见 `_temporal`。"""
+        result: datetime | None = self._temporal(
+            name, "java.time.LocalDateTime", lambda text: parse_date_time(text, self.zone), annotations
+        )
+        return result
 
     def decimal(self, name: str) -> Decimal | None:
-        """`BigDecimal` 字段：去掉全部空白后为空得到 null，否则按 `new BigDecimal` 的写法（只认 ASCII 数字）。"""
+        """`BigDecimal` 字段：去掉全部空白后按 `new BigDecimal` 的写法（只认 ASCII 数字），失败文案为
+        NumberFormatException 的消息。"""
 
-        def parse(text: str) -> Decimal | None:
-            trimmed = remove_whitespace(text)
-            return Decimal(trimmed) if _BIG_DECIMAL.fullmatch(trimmed) else None
+        def convert(values: list[str]) -> Decimal | None:
+            if values[0] == "":
+                return None
+            trimmed = remove_whitespace(values[0])
+            if big_decimal_error(trimmed) is None:
+                return Decimal(trimmed)
+            text = remove_whitespace(_csv(values))
+            if not text:
+                return None
+            raise _Mismatch(
+                invalid_param(
+                    f"Failed to convert property value of type '{_source_type(values)}' to required type "
+                    f"'java.math.BigDecimal' for property '{name}'; {big_decimal_error(text)}"
+                )
+            )
 
-        values = self.params.all(name)
-        if not values or not remove_whitespace(values[0]):
-            return None
-        result: Decimal | None = self._single(name, "java.math.BigDecimal", parse)
-        return result
+        value: Decimal | None = self._scalar(name, convert)[1]
+        return value
 
     def double(self, name: str, java_type: str = "java.lang.Double") -> Decimal | None:
-        """`Double`、`Float` 字段：去掉全部空白后为空得到 null，否则按十进制写法读成 Decimal 供比较；失败文案按
-        `Double#valueOf` 的 NumberFormatException（未单独实跑；`1.5d`、`NaN`、十六进制等 Java 能读的写法这里按
-        失败）。"""
-        values = self.params.all(name)
-        if not values or not remove_whitespace(values[0]):
-            return None
-        trimmed = remove_whitespace(values[0])
-        if _BIG_DECIMAL.fullmatch(trimmed):
-            return Decimal(trimmed)
-        self._record(
-            name,
-            invalid_param(
-                f"Failed to convert property value of type 'java.lang.String' to required type '{java_type}' "
-                f"for property '{name}'; For input string: \"{trimmed}\""
-            ),
-        )
-        return None
+        """`Double`、`Float` 字段：去掉全部空白后按十进制写法读成 Decimal 供比较；失败文案按 `Double#valueOf` 的
+        NumberFormatException（`1.5d`、`NaN`、十六进制等 Java 能读的写法这里按失败）。"""
 
-    def _temporal(self, text: str, parse: Callable[[str], Any]) -> tuple[bool, Any]:
+        def convert(values: list[str]) -> Decimal | None:
+            if values[0] == "":
+                return None
+            trimmed = remove_whitespace(values[0])
+            if _BIG_DECIMAL.fullmatch(trimmed):
+                return Decimal(trimmed)
+            text = remove_whitespace(_csv(values))
+            if not text:
+                return None
+            raise _Mismatch(property_mismatch(name, java_type, text, _source_type(values)))
+
+        value: Decimal | None = self._scalar(name, convert)[1]
+        return value
+
+    def _element(self, text: str, parse: Callable[[str], Any]) -> tuple[bool, Any]:
         """FormattingConversionService 的 ParserConverter：没有文本（StringUtils#hasText）为 null，否则按
         `@DateTimeFormat` 解析（不去首尾空白）。返回 (是否成功, 值)。"""
         if not has_text(text):
@@ -470,70 +583,76 @@ class QueryBinder:
         parsed = parse(text)
         return parsed is not None, parsed
 
-    def _array(
-        self, name: str, values: list[str], late: bool, parse: Callable[[str], Any], java_type: str
-    ) -> list[Any] | None:
-        """整个数组赋值（`name` 或 `name[]`）：单个值经 StringToArrayConverter 按 `,` 拆开、各段 String#trim；多个值
-        经 ArrayToArrayConverter 逐个转换、不去空白。失败时记一条 TypeMismatch 并返回 None（字段不赋值）。文案按
+    def _array(self, name: str, source: _Source, parse: Callable[[str], Any], java_type: str) -> list[Any] | None:
+        """整个数组赋值（`name`、`!name` 或 `name[]`）：单个值经 StringToArrayConverter 按 `,` 拆开、各段 String#trim；
+        多个值经 ArrayToArrayConverter 逐个转换、不去空白。失败时记一条 TypeMismatch 并返回 None（字段不赋值）。文案按
         Spring 6.2.19 实测：单个值回显整个原值，多个值回显第一个值，目标元素类型不带注解。"""
+        values = source.values
+        if values is None:
+            return []
         if len(values) == 1:
             raw = values[0]
             parts = [] if raw == "" else [trim_control(part) for part in raw.split(",")]
-            source, shown = "java.lang.String", raw
         else:
-            parts, source, shown = values, "java.lang.String[]", values[0]
+            parts = values
         result: list[Any] = []
         for part in parts:
-            ok, value = self._temporal(part, parse)
+            ok, value = self._element(part, parse)
             if not ok:
                 self._record(
-                    name,
+                    source.group,
+                    source.key,
                     invalid_param(
-                        f"Failed to convert property value of type '{source}' to required type "
+                        f"Failed to convert property value of type '{_source_type(values)}' to required type "
                         f"'{java_type}[]' for property '{name}'; Failed to convert from type "
-                        f"[java.lang.String] to type [{java_type}] for value [{shown}]"
+                        f"[java.lang.String] to type [{java_type}] for value [{values[0]}]"
                     ),
-                    late=late,
                 )
                 return None
             result.append(value)
         return result
 
-    def time_range(self, name: str) -> TimeRange:
+    def time_range(self, name: str, annotations: tuple[str, ...] = SCHEMA_FIRST) -> TimeRange:
         """LocalDateTime 区间，见 `_range`。"""
-        start, end = self._range(name, lambda text: parse_date_time(text, self.zone), "java.time.LocalDateTime")
+        parse: Callable[[str], Any] = lambda text: parse_date_time(text, self.zone)  # noqa: E731
+        start, end = self._range(name, parse, "java.time.LocalDateTime", annotations)
         return start, end
 
-    def date_range(self, name: str) -> DateRange:
+    def date_range(self, name: str, annotations: tuple[str, ...] = SCHEMA_FIRST) -> DateRange:
         """`LocalDate[]` 区间（同一个 `@DateTimeFormat` 模式，按模式取日期部分，失败时回退 ISO 日期），见 `_range`。"""
-        start, end = self._range(name, parse_pattern_date, "java.time.LocalDate")
+        start, end = self._range(name, parse_pattern_date, "java.time.LocalDate", annotations)
         return start, end
 
-    def local_time_range(self, name: str) -> ClockRange:
+    def local_time_range(self, name: str, annotations: tuple[str, ...] = SCHEMA_FIRST) -> ClockRange:
         """`LocalTime[]` 区间（按模式取时间部分，失败时回退 ISO 时间），见 `_range`。"""
-        start, end = self._range(name, parse_pattern_time, "java.time.LocalTime")
+        start, end = self._range(name, parse_pattern_time, "java.time.LocalTime", annotations)
         return start, end
 
-    def _range(self, name: str, parse: Callable[[str], Any], java_type: str) -> tuple[Any, Any]:
+    def _range(
+        self, name: str, parse: Callable[[str], Any], java_type: str, annotations: tuple[str, ...]
+    ) -> tuple[Any, Any]:
         """时间数组字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`），按 Spring 6.2.19
         ServletRequestDataBinder 绑定全部元素（Mapper 的 betweenIfPresent 只用前两个）：
 
-        - 参数按名字排序依次赋值：先 `name` 整体赋值，再逐个 `name[下标]`（Vue3 qs 写法，按需加长数组，同一下标多个值
-          取第一个、不去空白）；`name[]` 只在没有 `name` 时生效，由 WebDataBinder#adaptEmptyArrayIndices 移到最后；
-        - 任一元素转换失败按「请求参数不正确」报错（同一字段只记第一条，多个字段取参数名最小的）；
+        - 原参数按名字排序依次赋值：先 `name` 整体赋值，再逐个 `name[下标]`（Vue3 qs 写法，按需加长数组，同一下标多个值
+          取第一个、不去空白）；没有 `name` 时，`!name` 默认值、`_name` 标记（空数组）或 `name[]` 追加在最后，整体覆盖
+          前面按下标赋的值；
+        - 任一元素转换失败按「请求参数不正确」报错，下标形式的目标类型带字段注解（annotations，按源码顺序）；
         - 下标按 Integer#parseInt 解析，失败抛 NumberFormatException；转换后的下标为负或不小于 256
           （autoGrowCollectionLimit）而数组不够长时抛 InvalidPropertyException：两者都不是绑定错误，按系统异常返回。
+          `name.xxx` 嵌套路径只会新建空数组或找不到属性，不影响区间。
         """
         array: list[Any] | None = None
-        plain = self.params.all_exact(name)
-        if plain:
-            array = self._array(name, plain, False, parse, java_type)
+        source = self._source(name)
+        if source is not None and source.group == _ORIGINAL:
+            array = self._array(name, source, parse, java_type)
         prefix = name + "["
         indexed = sorted(
             (key, values)
             for key, values in self.params.items().items()
             if key.startswith(prefix) and key.endswith("]") and key != name + "[]"
         )
+        target = " ".join((*annotations, java_type))
         for key, values in indexed:
             text = key[len(prefix) : -1]
             # PropertyTokenHolder 去掉成对的单引号或双引号
@@ -542,16 +661,15 @@ class QueryBinder:
             index = _parse_radix(text, 10, *INT32_RANGE)
             if index is None:
                 raise InvalidPropertyError(f'For input string: "{text}"')
-            ok, value = self._temporal(values[0], parse)
+            ok, value = self._element(values[0], parse)
             if not ok:
-                source = "java.lang.String" if len(values) == 1 else "java.lang.String[]"
                 self._record(
+                    _ORIGINAL,
                     key,
                     invalid_param(
-                        f"Failed to convert property value of type '{source}' to required type "
+                        f"Failed to convert property value of type '{_source_type(values)}' to required type "
                         f"'{java_type}' for property '{key}'; Failed to convert from type "
-                        f"[java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat "
-                        f"{java_type}] for value [{values[0]}]"
+                        f"[java.lang.String] to type [{target}] for value [{values[0]}]"
                     ),
                 )
                 continue
@@ -562,31 +680,24 @@ class QueryBinder:
             if not 0 <= index < len(array):
                 raise InvalidPropertyError(f"Invalid array index in property path '{key}'")
             array[index] = value
-        if not plain:
-            adapted = self.params.all_exact(name + "[]")
-            if adapted:
-                converted = self._array(name, adapted, True, parse, java_type)
-                if converted is not None:
-                    array = converted
+        if source is not None and source.group != _ORIGINAL:
+            converted = self._array(name, source, parse, java_type)
+            if converted is not None:
+                array = converted
         if not array:
             return (None, None)
         return (array[0], array[1] if len(array) > 1 else None)
 
     def page(self, *, validate: bool = True) -> PageParam:
-        """继承的 PageParam：缺省 1/10；validate 为 True（接口参数带 @Valid）时登记校验：传了空值按 null 触发
-        @NotNull，最小值 1，pageSize 最大 200。"""
-        no_present = bool(self.params.all("pageNo"))
-        size_present = bool(self.params.all("pageSize"))
-        errors_before = set(self._errors)
-        no = self.int32("pageNo")
-        size = self.int32("pageSize")
-        no_failed = (False, "pageNo") in self._errors and (False, "pageNo") not in errors_before
-        size_failed = (False, "pageSize") in self._errors and (False, "pageSize") not in errors_before
+        """继承的 PageParam：缺省 1/10；validate 为 True（接口参数带 @Valid）时登记校验：赋值为 null（空值、`_pageNo`
+        标记等）触发 @NotNull，最小值 1，pageSize 最大 200。"""
+        no_assigned, no = self._number("pageNo", INT32_RANGE, "java.lang.Integer", 1)
+        size_assigned, size = self._number("pageSize", INT32_RANGE, "java.lang.Integer", 10)
         page = PageParam(
             page_no=1 if no is None else no,
             page_size=10 if size is None else size,
-            no_null=no_present and no is None and not no_failed,
-            size_null=size_present and size is None and not size_failed,
+            no_null=no_assigned and no is None,
+            size_null=size_assigned and size is None,
         )
         if validate:
 

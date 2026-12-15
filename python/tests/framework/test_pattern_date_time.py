@@ -4,14 +4,14 @@ beginTime、endTime），对照 Spring 6.2.19 DataBinder 实跑。"""
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from app.framework.exception import ServiceException
-from app.framework.web.params import QueryBinder, parse_date_time, parse_iso_date_time
+from app.framework.web.params import DATE_TIME_FORMAT, QueryBinder, parse_date_time, parse_iso_date_time
 from app.framework.web.request import Params
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -38,15 +38,13 @@ def _java_local_date_time(value: datetime) -> str:
     return text + f".{value.microsecond:06d}"
 
 
-def _truncate_nanos(java: str) -> str:
-    """Java 输出 9 位纳秒时截到微秒再按 toString 的规则缩短（datetime 只到微秒，写库的列也只到秒或微秒）。"""
+def _round_nanos(java: str) -> str:
+    """Java 输出 9 位纳秒时按 Connector/J、pgjdbc 绑定 LocalDateTime 的做法四舍五入到微秒（可进位），再按 toString 的
+    规则缩短：库表列只到秒或微秒，比较时 Java 的取值即为这个结果（python/AGENTS.md 第 13 节）。"""
     head, dot, fraction = java.partition(".")
     if not dot or len(fraction) < 9:
         return java
-    micros = int(fraction[:6])
-    if micros == 0:
-        return head
-    return head + (f".{micros // 1000:03d}" if micros % 1000 == 0 else f".{micros:06d}")
+    return _java_local_date_time(datetime.fromisoformat(head) + timedelta(microseconds=(int(fraction) + 500) // 1000))
 
 
 def test_pattern_date_time_matches_spring() -> None:
@@ -61,7 +59,8 @@ def test_pattern_date_time_matches_spring() -> None:
         raw = _unescape(source)
         values = raw.split("|") if java_type == "String[]" else [raw]
         binder = QueryBinder(Params([("beginTime", value) for value in values]), SHANGHAI)
-        got = binder.pattern_date_time("beginTime")
+        # DateProbe 的字段只有 @DateTimeFormat
+        got = binder.pattern_date_time("beginTime", (DATE_TIME_FORMAT,))
         want = _unescape(want)
         if source.startswith("+") and want != "null" and not want.startswith("ERROR "):
             with pytest.raises(ServiceException):
@@ -77,7 +76,7 @@ def test_pattern_date_time_matches_spring() -> None:
             assert got is None, values
             continue
         assert got is not None and got.tzinfo is SHANGHAI, values
-        assert _java_local_date_time(got) == _truncate_nanos(want), values
+        assert _java_local_date_time(got) == _round_nanos(want), values
     assert cases == PROBE_CASES
 
 

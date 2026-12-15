@@ -9,7 +9,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.exception import invalid_param
-from app.framework.web.params import QueryBinder, required_long, required_long_list
+from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
@@ -69,7 +69,7 @@ def _register_type(routes: RouteGroup, service: DictService) -> None:
         binder = await QueryBinder.of(request)
         page = binder.page()
         name, type_, status = binder.string("name"), binder.string("type"), binder.int32("status")
-        create_time = binder.time_range("createTime")
+        create_time = binder.time_range("createTime", FORMAT_FIRST)
         binder.max_length(type_, 100, "字典类型类型长度不能超过100个字符")
         binder.check()
         await authorize(request)

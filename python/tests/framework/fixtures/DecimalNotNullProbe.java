@@ -22,6 +22,7 @@ import java.util.Map;
 
 /**
  * 生成的 saveReqVO 里必填 BigDecimal、Double、Float（@NotNull(message = "xx不能为空")）经 @Valid @RequestBody 的绑定与校验。
+ * classpath 同 QueryObjectBindProbe（9be291b8 源码现编的 GlobalExceptionHandler 在最前）。
  *
  * @author 芋道源码
  */
@@ -61,7 +62,7 @@ public class DecimalNotNullProbe {
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
                 .build();
         String ok = "\"price\":\"1.50\",\"rate\":2.5,\"ratio\":3.5";
-        List<String> values = List.of("absent", "null", "\"\"", "\" \"", "\"\\t\"", "\" 1.5 \"", "\"abc\"", "\"1e1\"", "1.5", "true", "[]", "{}", "\"null\"", "\" null \"", "\"NULL\"", "\"NaN\"", "\"Infinity\"", "\"1.5d\"", "\"0x1p3\"", "\"+1\"", "\".5\"", "\"5.\"", "\"1_000\"", "\"\uff11\"", "\" abc \"", "1.50", "1E+2", "-0", "12345678901234567890.123456789");
+        List<String> values = List.of("absent", "null", "\"\"", "\" \"", "\"\\t\"", "\" 1.5 \"", "\"abc\"", "\"1e1\"", "1.5", "true", "[]", "{}", "\"null\"", "\" null \"", "\"NULL\"", "\"NaN\"", "\"Infinity\"", "\"1.5d\"", "\"0x1p3\"", "\"+1\"", "\".5\"", "\"5.\"", "\"1_000\"", "\"\uff11\"", "\" abc \"", "1.50", "1E+2", "-0", "12345678901234567890.123456789", "\"1.e5\"", "\"-1.E-5\"", "\"5.e\"", "\"1e\"", "\"1e+\"", "\".e5\"", "\"1.5e5\"", "\"1e400\"", "\"1e-400\"", "\"1e2147483647\"", "\"1e2147483648\"", "\"1e-2147483648\"", "\"1e-2147483649\"", "\"1e9999999999\"", "1e400", "1e-400", "1e2147483648", "3.4028236e38", "\"3.4028236e38\"", "\"1e39\"", "\"0.1e-45\"", "\"00012\"", "\"1e05\"");
         for (String field : List.of("price", "rate", "ratio")) {
             for (String value : values) {
                 Map<String, String> body = new LinkedHashMap<>();

@@ -14,7 +14,7 @@ from starlette.responses import Response
 
 from app.framework.exception import ServiceException
 from app.framework.tenant import TenantScope
-from app.framework.web.params import QueryBinder, required_long, required_long_list
+from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json, form_post_body, read_body
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
@@ -93,7 +93,7 @@ def _register_channel(routes: RouteGroup, service: SmsService) -> None:
         binder = await QueryBinder.of(request)
         page = binder.page()
         status, signature = binder.int32("status"), binder.string("signature")
-        create_time = binder.time_range("createTime")
+        create_time = binder.time_range("createTime", FORMAT_FIRST)
         binder.check()
         await authorize(request)
         result = await service.get_sms_channel_page(page, signature=signature, status=status, create_time=create_time)
@@ -153,7 +153,7 @@ def _register_template(routes: RouteGroup, service: SmsService, users: AdminUser
         page = binder.page()
         template_type, status, code = binder.int32("type"), binder.int32("status"), binder.string("code")
         content, api_template_id = binder.string("content"), binder.string("apiTemplateId")
-        channel_id, create_time = binder.int64("channelId"), binder.time_range("createTime")
+        channel_id, create_time = binder.int64("channelId"), binder.time_range("createTime", FORMAT_FIRST)
         binder.check()
         await authorize(request)
         result = await service.get_sms_template_page(
@@ -212,8 +212,8 @@ def _register_log(routes: RouteGroup, service: SmsService) -> None:
         page = binder.page()
         channel_id, template_id = binder.int64("channelId"), binder.int64("templateId")
         mobile, send_status = binder.string("mobile"), binder.int32("sendStatus")
-        send_time, receive_status = binder.time_range("sendTime"), binder.int32("receiveStatus")
-        receive_time = binder.time_range("receiveTime")
+        send_time, receive_status = binder.time_range("sendTime", FORMAT_FIRST), binder.int32("receiveStatus")
+        receive_time = binder.time_range("receiveTime", FORMAT_FIRST)
         binder.check()
         await authorize(request)
         result = await service.get_sms_log_page(

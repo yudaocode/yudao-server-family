@@ -260,10 +260,17 @@ async def test_generated_business_key_table_over_http(env: Env, generated_root: 
         ):
             _, data = await _ok(admin, "GET", base + "/page", **{**hit, **miss})
             assert data["total"] == 0, miss
-        # 非区间的 LocalDateTime 没有 @DateTimeFormat：只认 ISO（Spring 6.2.19 实测），BigDecimal 按 new BigDecimal
+        # 非区间的 LocalDateTime 没有 @DateTimeFormat：只认 ISO（Spring 6.2.19 实测），文案带生成 VO 的 @Schema；
+        # BigDecimal 按 new BigDecimal
         _, result = await _call(admin, "GET", base + "/page", checkedAt="2000-01-02 03:04:05")
-        assert result["code"] == 400
-        assert "to type [java.time.LocalDateTime] for value [2000-01-02 03:04:05]" in result["msg"]
+        assert result == {
+            "code": 400,
+            "data": None,
+            "msg": "请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type "
+            "'java.time.LocalDateTime' for property 'checkedAt'; Failed to convert from type [java.lang.String] to "
+            "type [@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value "
+            "[2000-01-02 03:04:05]",
+        }
         _, result = await _call(admin, "GET", base + "/page", amount="abc")
         assert result == {
             "code": 400,
@@ -401,7 +408,8 @@ async def test_generated_required_decimal_fields_over_http(env: Env, generated_r
     """必填（NOT NULL）的 BigDecimal、Double、Float：请求体里缺省、null、空白与 "null" 在绑定时成为 null，按 @NotNull 报
     「请求参数不正确:xx不能为空」，不写库（同 Java 9be291b8 生成的 saveReqVO 经 MockMvc 实跑，
     tests/framework/fixtures/decimal_notnull_java_probe.tsv）；修订前空白通过校验、到 service 才成为 None 被丢掉，新增
-    按库的 NOT NULL 失败。非法写法与布尔按「请求参数类型错误」，正常值写库。"""
+    按库的 NOT NULL 失败。非法写法与布尔按「请求参数类型错误」，正常值写库。导入时 float/real 列按 MyBatis-Plus
+    Generator 映射成 Double，当前数据库不会生成 Float；ratio 在字段编辑里手工改成 Float（同探针的 Float 字段）。"""
     table_name = "pyrun_req_" + secrets.token_hex(4)
     business = "req" + secrets.token_hex(3)
     double, single = ("double precision", "real") if env.db.kind == POSTGRESQL else ("double", "float")
@@ -416,7 +424,14 @@ async def test_generated_required_decimal_fields_over_http(env: Env, generated_r
         ],
     )
     try:
-        _, files = await _generate(env, generated_root, table_name, business, {})
+        _, files = await _generate(env, generated_root, table_name, business, {"ratio": {"java_type": "Float"}})
+        java_types = await env.sql(
+            "SELECT c.column_name, c.java_type FROM infra_codegen_column c"
+            " JOIN infra_codegen_table t ON t.id = c.table_id"
+            " WHERE t.table_name = :t AND c.column_name IN ('rate', 'ratio') ORDER BY c.column_name",
+            t=table_name,
+        )
+        assert [tuple(row) for row in java_types] == [("rate", "Double"), ("ratio", "Float")]
         schemas = files[f"python/app/{MODULE}/{business}/schemas.py"]
         assert 'price: Annotated[Decimal | None, JavaDecimal, NotNull("价格不能为空")] = None' in schemas
         base = f"/{MODULE}/{business}"
@@ -436,6 +451,25 @@ async def test_generated_required_decimal_fields_over_http(env: Env, generated_r
         for value, message in (('"abc"', "abc"), ('" abc "', "abc"), ('"NULL"', "NULL"), ("true", "price")):
             _, result = await _call(admin, "POST", base + "/create", body(price=value))
             assert (result["code"], result["msg"]) == (400, "请求参数类型错误:" + message), value
+        # Jackson 不认小数点后直接接指数；new BigDecimal 的指数与小数位数越界（6c13052 复核，fixtures 实跑）
+        for field in ("price", "rate", "ratio"):
+            _, result = await _call(admin, "POST", base + "/create", body(**{field: '"1.e5"'}))
+            assert (result["code"], result["msg"]) == (400, "请求参数类型错误:1.e5"), field
+        for value in ("1e2147483648", "1e-2147483648"):
+            _, result = await _call(admin, "POST", base + "/create", body(price=f'"{value}"'))
+            assert (result["code"], result["msg"]) == (400, "请求参数类型错误:" + value), value
+        # 超出 decimal(10, 2)：Java 经 Connector/J、pgjdbc 写库报 MysqlDataTruncation、numeric field overflow，
+        # 按系统异常
+        for value in ('"1e39"', '"100000000"'):
+            _, result = await _call(admin, "POST", base + "/create", body(price=value))
+            assert (result["code"], result["msg"]) == (500, "系统异常"), value
+        assert await env.sql(f"SELECT COUNT(*) FROM {table_name}") == [(0,)]
+        # 多出的小数位由库四舍五入（Java 同样把 BigDecimal 原值交给驱动：0.015 存成 0.02，-0.005 存成 -0.01）
+        for value, stored in (('"0.015"', "0.02"), ('"-0.005"', "-0.01"), ('"1e-400"', "0.00")):
+            _, rounded_id = await _ok(admin, "POST", base + "/create", body(price=value))
+            rows = await env.sql(f"SELECT price FROM {table_name} WHERE id = :id", id=rounded_id)
+            assert [Decimal(str(row[0])) for row in rows] == [Decimal(stored)], value
+            await _ok(admin, "DELETE", base + "/delete", id=rounded_id)
         assert await env.sql(f"SELECT COUNT(*) FROM {table_name}") == [(0,)]
 
         _, row_id = await _ok(admin, "POST", base + "/create", body(price='" 1.50 "', rate='"1e1"', ratio="2.5"))

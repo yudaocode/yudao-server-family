@@ -2,10 +2,10 @@
 
 类型对应：Long → int（Int64）；Integer、Short、Byte → int（Int32）；Boolean → bool（库里 `Bit`）；LocalDateTime、Date
 → datetime（`DateTime`，库里 `LocalDateTime()`，响应为毫秒时间戳）；LocalDate → date（`LocalDate`，库里 `Date`，响应
-`[年,月,日]`）；LocalTime → time（`LocalTime`，库里 `Time`，响应 `[时,分(,秒(,纳秒))]`）；BigDecimal → 请求按数字原文
-读成 str、写库前转成 Decimal（库里 `Numeric`），响应按 BigDecimal#toString 的数字文本；Double、Float 写入同 BigDecimal，
-响应为 float；String 与其它类型 → str；多选字段（CodegenHelper#isCollection）→ JSON 数组文本（Long、Integer 的请求按
-`Int64List` 读取，String 按 `NullableStringList`，null 成员原位保留）。主键一律按 Long 生成。
+`[年,月,日]`）；LocalTime → time（`LocalTime`，库里 `Time`，响应 `[时,分(,秒(,纳秒))]`）；BigDecimal → 请求在绑定时
+按 Jackson 转成 Decimal（`JavaDecimal`，库里 `Numeric`），响应按 BigDecimal#toString 的数字文本；Double、Float 写入同
+BigDecimal，响应为 float；String 与其它类型 → str；多选字段（CodegenHelper#isCollection）→ JSON 数组文本（Long、
+Integer 的请求按 `Int64List` 读取，String 按 `NullableStringList`，null 成员原位保留）。主键一律按 Long 生成。
 
 BaseDO 与租户的列（tenant_id、creator、create_time、updater、update_time、deleted）按表里的物理列名识别，只在表里
 有这些列时生成：没有 tenant_id 的表不按租户过滤（相当于 Java 把表配进 yudao.tenant.ignore-tables），没有 deleted 的

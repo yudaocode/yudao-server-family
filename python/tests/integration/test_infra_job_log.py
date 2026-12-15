@@ -52,7 +52,8 @@ def time_error(name: str, value: str, source: str = "java.lang.String") -> dict[
         400,
         f"请求参数不正确:Failed to convert property value of type '{source}' to required type "
         f"'java.time.LocalDateTime' for property '{name}'; Failed to convert from type [java.lang.String] to type "
-        f"[@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [{value}]",
+        "[@org.springframework.format.annotation.DateTimeFormat @io.swagger.v3.oas.annotations.media.Schema "
+        f"java.time.LocalDateTime] for value [{value}]",
     )
 
 
@@ -166,6 +167,40 @@ async def test_job_log_get_and_page(env: Env) -> None:
     assert (await admin.call("GET", page, jobId="x"))["code"] == 400
     assert (await admin.call("GET", page, status="x"))["code"] == 400
     assert await admin.call("GET", page, pageSize=201) == error(400, "请求参数不正确:每页条数最大值为 200")
+
+    # 纳秒：Connector/J、pgjdbc 绑定 LocalDateTime 时四舍五入到微秒（第 7 位 ≥5 进位到下一秒）
+    assert ids(await admin.call("GET", page, jobId=job_id, endTime="2026-03-04T05:07:04.9999995")) == [second, first]
+    assert ids(await admin.call("GET", page, jobId=job_id, endTime="2026-03-04T05:07:04.9999994")) == [first]
+    assert ids(await admin.call("GET", page, jobId=job_id, beginTime="2026-03-04T05:06:59.9999995")) == [
+        running,
+        second,
+    ]
+    # `!` 默认值、`_` 标记、`[]` 空索引只在没有原参数时生效（Spring 6.2.19 实跑，fixtures/query_object_bind_probe.tsv）
+    every = [running, second, first]
+    fallback = {"!beginTime": "2026-03-04 05:07:00"}
+    assert ids(await admin.call("GET", page, jobId=job_id, **fallback)) == [running, second]
+    assert ids(await admin.call("GET", page, jobId=job_id, **fallback, beginTime="")) == every
+    assert ids(await admin.call("GET", page, **{"!jobId": job_id, "!status": 2})) == [second]
+    assert ids(await admin.call("GET", page, jobId=job_id, **{"_status": "1"})) == every
+    assert ids(await admin.call("GET", page, **{"jobId[]": job_id, "status[]": 0})) == [running]
+    # String 为 null 时嵌套路径新建空串，不加筛选
+    assert ids(await admin.call("GET", page, jobId=job_id, **{"handlerName.x": "1"})) == every
+    assert await admin.call("GET", page, **{"_pageNo": "1"}) == error(400, "请求参数不正确:页码不能为空")
+    assert await admin.call("GET", page, **{"!pageSize": ""}) == error(400, "请求参数不正确:每页条数不能为空")
+    # 追加的默认值排在原参数之后、空索引之前
+    assert await admin.call("GET", page, **{"!beginTime": "bad", "endTime[]": "bad"}) == time_error("beginTime", "bad")
+    assert await admin.call("GET", page, **{"beginTime[]": "bad", "endTime": "bad"}) == time_error("endTime", "bad")
+    # 第一个值转换失败时按逗号连接后的整串报错
+    assert await admin.call("GET", page, jobId=["abc", "1"]) == error(
+        400,
+        "请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type "
+        "'java.lang.Long' for property 'jobId'; For input string: \"abc,1\"",
+    )
+    # 标量字段的下标、字段为 null 时的嵌套路径：BeanWrapper 抛非绑定异常，按系统异常
+    system_error = error(500, "系统异常")
+    assert await admin.call("GET", page, **{"beginTime[0]": "2026-03-04 05:07:00"}) == system_error
+    assert await admin.call("GET", page, jobId=job_id, **{"status[0]": 1}) == system_error
+    assert await admin.call("GET", page, **{"jobId.x": "1"}) == system_error
 
     # JobLogDO 标注 @TenantIgnore：另一租户看到同一批日志
     other = await super_admin(env)

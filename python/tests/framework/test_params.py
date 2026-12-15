@@ -9,6 +9,7 @@ import pytest
 from app.framework.exception import ServiceException
 from app.framework.page import PageParam
 from app.framework.web.params import (
+    DATE_TIME_FORMAT,
     InvalidPropertyError,
     LongList,
     QueryBinder,
@@ -237,11 +238,12 @@ def test_time_range_matches_spring_binder_probe() -> None:
         binder = QueryBinder(Params(pairs), SHANGHAI)
         if any(name == "pageNo" for name, _ in pairs):
             binder.int32("pageNo")
+        # BinderProbe 的字段只有 @DateTimeFormat
         if outcome.startswith("EXC "):
             with pytest.raises(InvalidPropertyError):
-                binder.time_range("createTime")
+                binder.time_range("createTime", (DATE_TIME_FORMAT,))
             continue
-        got = binder.time_range("createTime")
+        got = binder.time_range("createTime", (DATE_TIME_FORMAT,))
         if outcome.startswith("OK "):
             binder.check()
             elements = outcome[len("OK [") : -1].split(", ") if outcome != "OK []" else []

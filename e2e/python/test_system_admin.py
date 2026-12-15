@@ -913,11 +913,14 @@ class WireTest(unittest.TestCase):
         self.assertEqual([item["id"] for item in page["data"]["list"]], [type_id])
         page = self.call("GET", "/system/dict-type/page", type=dict_type, createTime="2000-01-01 00:00:00,2000-01-02 00:00:00")
         self.assertEqual(page["data"], {"list": [], "total": 0})
-        # 文案取自 Spring 6.2.19 ServletRequestDataBinder 实测（python/tests/framework/fixtures/time_range_spring_probe.tsv）
+        # 文案取自 Spring 6.2.19 ServletRequestDataBinder 实测（python/tests/framework/fixtures/time_range_spring_probe.tsv、
+        # query_object_bind_probe.tsv）：下标形式的目标类型按源码顺序列出字段注解，DictTypePageReqVO 为
+        # @DateTimeFormat、@Schema
         self.assertEqual(self.call("GET", "/system/dict-type/page", **{"createTime[0]": "bad"}), invalid(
             "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' "
             "for property 'createTime[0]'; Failed to convert from type [java.lang.String] to type "
-            "[@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [bad]"))
+            "[@org.springframework.format.annotation.DateTimeFormat @io.swagger.v3.oas.annotations.media.Schema "
+            "java.time.LocalDateTime] for value [bad]"))
 
     def test_time_range_converts_every_element(self):
         # 独立验收发现：Spring 转换整个 LocalDateTime[]，第三项非法同样 400；第三项合法时只用前两项过滤
@@ -925,7 +928,9 @@ class WireTest(unittest.TestCase):
         type_id = self.call("POST", "/system/dict-type/create",
                             {"name": "三项" + self.suffix, "type": dict_type, "status": 0})["data"]
         first, second = "2000-01-01 00:00:00", "2999-01-01 00:00:00"
-        for path in ("/system/dict-type/page", "/infra/config/page"):
+        # 下标形式的目标类型按源码顺序列出字段注解：DictTypePageReqVO 为 @DateTimeFormat、@Schema，ConfigPageReqVO 相反
+        dtf, schema = "@org.springframework.format.annotation.DateTimeFormat", "@io.swagger.v3.oas.annotations.media.Schema"
+        for path, annotations in (("/system/dict-type/page", f"{dtf} {schema}"), ("/infra/config/page", f"{schema} {dtf}")):
             with self.subTest(path=path, form="comma"):
                 self.assertEqual(self.call("GET", path, createTime=f"{first},{second},bad"), invalid(
                     "Failed to convert property value of type 'java.lang.String' to required type "
@@ -936,8 +941,7 @@ class WireTest(unittest.TestCase):
                                                            "createTime[2]": "bad"}), invalid(
                     "Failed to convert property value of type 'java.lang.String' to required type "
                     "'java.time.LocalDateTime' for property 'createTime[2]'; Failed to convert from type "
-                    "[java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat "
-                    "java.time.LocalDateTime] for value [bad]"))
+                    f"[java.lang.String] to type [{annotations} java.time.LocalDateTime] for value [bad]"))
             with self.subTest(path=path, form="repeated"):
                 self.assertEqual(self.call("GET", path, createTime=[first, second, "bad"]), invalid(
                     "Failed to convert property value of type 'java.lang.String[]' to required type "
