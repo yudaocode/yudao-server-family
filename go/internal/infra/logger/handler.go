@@ -132,7 +132,7 @@ func bindAccessLogPage(c *gin.Context) (*AccessLogPageReq, tenant.Scope, error) 
 	req := &AccessLogPageReq{
 		Page: b.Page(true), UserID: b.Long("userId"), UserType: b.Int("userType"),
 		ApplicationName: b.String("applicationName"), RequestURL: b.String("requestUrl"),
-		BeginTime: b.TimeRange("beginTime"), Duration: b.Int("duration"), ResultCode: b.Int("resultCode"),
+		BeginTime: b.TimeRange("beginTime", web.SchemaThenFormat), Duration: b.Int("duration"), ResultCode: b.Int("resultCode"),
 	}
 	if err := b.Err(); err != nil {
 		return nil, tenant.Scope{}, err
@@ -192,7 +192,7 @@ func bindErrorLogPage(c *gin.Context) (*ErrorLogPageReq, tenant.Scope, error) {
 	req := &ErrorLogPageReq{
 		Page: b.Page(true), UserID: b.Long("userId"), UserType: b.Int("userType"),
 		ApplicationName: b.String("applicationName"), RequestURL: b.String("requestUrl"),
-		ExceptionTime: b.TimeRange("exceptionTime"), ProcessStatus: b.Int("processStatus"),
+		ExceptionTime: b.TimeRange("exceptionTime", web.FormatThenSchema), ProcessStatus: b.Int("processStatus"),
 	}
 	if err := b.Err(); err != nil {
 		return nil, tenant.Scope{}, err

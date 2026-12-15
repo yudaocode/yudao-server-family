@@ -348,7 +348,7 @@ func (h *Handler) getChannel(c *gin.Context) {
 func (h *Handler) channelPage(c *gin.Context) {
 	b := web.BindQuery(c)
 	req := &SmsChannelPageReqVO{
-		Page: b.Page(true), Status: b.Int("status"), Signature: b.String("signature"), CreateTime: b.TimeRange("createTime"),
+		Page: b.Page(true), Status: b.Int("status"), Signature: b.String("signature"), CreateTime: b.TimeRange("createTime", web.FormatThenSchema),
 	}
 	err := b.Err()
 	if err == nil {
@@ -446,7 +446,7 @@ func bindTemplatePage(c *gin.Context) (*SmsTemplatePageReqVO, error) {
 	req := &SmsTemplatePageReqVO{
 		Page: b.Page(true), Type: b.Int("type"), Status: b.Int("status"), Code: b.String("code"),
 		Content: b.String("content"), APITemplateID: b.String("apiTemplateId"), ChannelID: b.Long("channelId"),
-		CreateTime: b.TimeRange("createTime"),
+		CreateTime: b.TimeRange("createTime", web.FormatThenSchema),
 	}
 	err := b.Err()
 	if err == nil {
@@ -496,8 +496,8 @@ func bindLogPage(c *gin.Context) (*SmsLogPageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &SmsLogPageReqVO{
 		Page: b.Page(true), ChannelID: b.Long("channelId"), TemplateID: b.Long("templateId"), Mobile: b.String("mobile"),
-		SendStatus: b.Int("sendStatus"), SendTime: b.TimeRange("sendTime"), ReceiveStatus: b.Int("receiveStatus"),
-		ReceiveTime: b.TimeRange("receiveTime"),
+		SendStatus: b.Int("sendStatus"), SendTime: b.TimeRange("sendTime", web.FormatThenSchema), ReceiveStatus: b.Int("receiveStatus"),
+		ReceiveTime: b.TimeRange("receiveTime", web.FormatThenSchema),
 	}
 	err := b.Err()
 	if err == nil {

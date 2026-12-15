@@ -195,7 +195,7 @@ func bindTypePage(c *gin.Context) (*DictTypePageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &DictTypePageReqVO{
 		Page: b.Page(true), Name: b.String("name"), Type: b.String("type"), Status: b.Int("status"),
-		CreateTime: b.TimeRange("createTime"),
+		CreateTime: b.TimeRange("createTime", web.FormatThenSchema),
 	}
 	b.Validate(func() error { return maxLength(req.Type, 100, "字典类型类型长度不能超过100个字符") })
 	err := b.Err()

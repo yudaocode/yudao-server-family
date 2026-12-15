@@ -513,7 +513,9 @@ func TestGeneratedDeletedWithoutDefault(t *testing.T) {
 // MySQL 命中）。60afe45 起时区加 America/Havana、Asia/Hebron，每个时区另用名称 DD{i} 新增跳变日 D（Havana 2024-03-10
 // 零点拨快、Hebron 2021-10-29 零点出现两次，其余 2024-03-10）两行与 D-1 一行：= 与 BETWEEN 的各种写法只返回当天的行
 // （固定 Java 两库 JDBC [406,405]；修订前 Havana MySQL 为空、PostgreSQL 只返回前一天），BETWEEN 另核对 happenTime 的
-// ISO 尾点 `DT12:00:00.` 命中 12:00 那行、空格分隔的尾点 400。
+// ISO 尾点 `DT12:00:00.` 命中 12:00 那行、空格分隔的尾点 400。r23 起时区加 Pacific/Apia（整天跳过的 2011-12-30 直接写库，
+// = 与 BETWEEN 照样只返回这一天），= 与 BETWEEN 另在每个时区直接写库零年（MySQL 0000-01-01，PostgreSQL 0001-01-01 BC）
+// 与公元 1 年各一行，`0000-01-01` 的各种写法只返回零年那行（92acd26 的 PostgreSQL 为系统异常）。
 func TestGeneratedDateQuery(t *testing.T) {
 	condition := os.Getenv("CODEGEN_DATE_CONDITION")
 	if condition == "" {
@@ -539,9 +541,14 @@ func TestGeneratedDateQuery(t *testing.T) {
 		}
 		return strings.Join(parts, "&")
 	}
-	// 跳变日（60afe45 复验）：America/Havana 2024-03-10 零点拨快到 01:00，Asia/Hebron 2021-10-29 01:00 拨回零点
-	transition := map[string]string{"America/Havana": "2024-03-10", "Asia/Hebron": "2021-10-29"}
-	for zoneIndex, zone := range []string{"Asia/Shanghai", "UTC", "America/Havana", "Asia/Hebron"} {
+	// 跳变日（60afe45 复验）：America/Havana 2024-03-10 零点拨快到 01:00，Asia/Hebron 2021-10-29 01:00 拨回零点，
+	// Pacific/Apia 整天跳过 2011-12-30（r23 起，这一天经 HTTP 新增为系统异常，直接写库）
+	transition := map[string]string{"America/Havana": "2024-03-10", "Asia/Hebron": "2021-10-29", "Pacific/Apia": "2011-12-30"}
+	var tenant int64
+	if _, err := fmt.Sscan(os.Getenv("CODEGEN_RUN_TENANT"), &tenant); err != nil {
+		t.Fatal(err)
+	}
+	for zoneIndex, zone := range []string{"Asia/Shanghai", "UTC", "America/Havana", "Asia/Hebron", "Pacific/Apia"} {
 		loc, err := time.LoadLocation(zone)
 		if err != nil {
 			t.Fatal(err)
@@ -567,6 +574,17 @@ func TestGeneratedDateQuery(t *testing.T) {
 				t.Fatalf("非 ISO 会话没有生效：%q %q %v", style, text, err)
 			}
 			t.Logf("EVIDENCE date-query zone=%s DateStyle=%s CAST=%s", zone, style, text)
+		}
+		// 管理员令牌由服务端按上海时区写 expires_time（墙上时间，有效期 30 分钟），Apia（+13）的连接读出来早了 5 小时、
+		// 已过期（令牌校验以数据库为准，返回 401）：这一轮把它延后一天，本轮结束时改回（中途失败时只是多有效一天）
+		shiftToken := func(sign string) {
+			if err := gdb.Exec("UPDATE system_oauth2_access_token SET expires_time = expires_time "+sign+" INTERVAL '1' DAY "+
+				"WHERE access_token = ?", os.Getenv("CODEGEN_RUN_TOKEN")).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if zone == "Pacific/Apia" {
+			shiftToken("+")
 		}
 		module := system.New(gdb, rc, nil, system.Config{}, system.InfraAPI{})
 		router := gin.New()
@@ -731,8 +749,25 @@ func TestGeneratedDateQuery(t *testing.T) {
 		parsedDay, _ := time.Parse(time.DateOnly, day)
 		prev := parsedDay.AddDate(0, 0, -1).Format(time.DateOnly)
 		dayName := fmt.Sprintf("DD%d", zoneIndex) // 名称按 LIKE 匹配，不与 DQ 前缀重叠
+		// 直接写库的行：本租户、编号从 800000 + 时区序号 × 100 起（MySQL 自增从 405 起、每个时区经 HTTP 只建 7 行，
+		// PostgreSQL 取序列，都不会撞上）；dateSQL 为日期字面量
+		seeded := 0
+		seed := func(rowName, dateSQL string) any {
+			id := 800000 + zoneIndex*100 + seeded
+			seeded++
+			if err := gdb.Exec("INSERT INTO "+Table+" (PKCOLUMN, name, birth_date, tenant_id) VALUES (?, ?, "+dateSQL+", ?)",
+				id, rowName, tenant).Error; err != nil {
+				t.Fatal(err)
+			}
+			return float64(id)
+		}
 		var shift []any
 		for _, birth := range []string{day, day, prev} {
+			if zone == "Pacific/Apia" {
+				// 服务时区里没有 2011-12-30，请求体新增报系统异常（go/AGENTS.md 第 13 节），查询照样是这一天
+				shift = append(shift, seed(dayName, "'"+birth+"'"))
+				continue
+			}
 			res := call(http.MethodPost, "create", "", map[string]any{"name": dayName, "enabled": true, "birthDate": birth})
 			if res["code"] != float64(0) {
 				t.Fatalf("%s 新增 %v：%v", zone, birth, res)
@@ -742,9 +777,18 @@ func TestGeneratedDateQuery(t *testing.T) {
 		own = append(own, shift...)
 		onDay, before := []any{shift[1], shift[0]}, []any{shift[2]}
 		var dayCases []dateCase
-		switch condition {
-		case "=", "LIKE":
+		switch {
+		case condition == "=" || condition == "LIKE":
 			dayCases = []dateCase{{query("birthDate", day), onDay, ""}, {query("birthDate", prev), before, ""}}
+		case zone == "Pacific/Apia":
+			// DATETIME 的整天跳过没有修订（DATE 的查询取日不用于 DATETIME），只核对 DATE 列
+			dayCases = []dateCase{
+				{query("birthDate", day+","+day), onDay, ""},
+				{query("birthDate", prev+","+day), []any{shift[2], shift[1], shift[0]}, ""},
+				{query("birthDate[0]", day), onDay, ""},
+				{query("birthDate[1]", prev), before, ""},
+				{query("birthDate", day+" 00:00:00,"+day+" 23:59:59"), onDay, ""},
+			}
 		default:
 			// DATETIME 尾点：ISO 回退的秒后只有小数点 Java 接受（整秒），空格分隔的同一写法两边都 400
 			if err := gdb.Exec("UPDATE "+Table+" SET happen_time = ? WHERE PKCOLUMN = ?", day+" 12:00:00", shift[0]).Error; err != nil {
@@ -762,10 +806,39 @@ func TestGeneratedDateQuery(t *testing.T) {
 			}
 		}
 		check(dayName, dayCases)
+
+		// 零年（r23，92acd26 复核 P2）：Java 的 LocalDate 有 0 年（`0000-01-01` 即公元前 1 年 1 月 1 日），固定 Java 两库
+		// JDBC 都命中这一行。MySQL 的 DATE 照写 0000-01-01；PostgreSQL 没有 0 年，同一天是 0001-01-01 BC，绑定按纪年写
+		// （db.LocalDate；92acd26 写 0000-01-01，PostgreSQL 为系统异常）。公元 1 年作对照
+		if condition == "=" || condition == "BETWEEN" {
+			zeroName := fmt.Sprintf("DZ%d", zoneIndex)
+			zeroSQL := "'0000-01-01'"
+			if db.IsPostgres(gdb) {
+				zeroSQL = "'0001-01-01 BC'"
+			}
+			zero := seed(zeroName, zeroSQL)
+			one := seed(zeroName, "'0001-01-01'")
+			own = append(own, zero, one)
+			zeroCases := []dateCase{{query("birthDate", "0000-01-01"), []any{zero}, ""}, {query("birthDate", "0001-01-01"), []any{one}, ""}}
+			if condition == "BETWEEN" {
+				zeroCases = []dateCase{
+					{query("birthDate", "0000-01-01,0000-01-01"), []any{zero}, ""},
+					{query("birthDate", "0001-01-01,0001-01-01"), []any{one}, ""},
+					{query("birthDate", "0000-01-01,0001-01-01"), []any{one, zero}, ""},
+					{query("birthDate[1]", "0000-01-01"), []any{zero}, ""},
+					{query("birthDate[0]", "0000-01-01"), []any{one, zero}, ""},
+					{query("birthDate", "0000-01-01 00:00:00,0000-01-01 23:59:59"), []any{zero}, ""},
+				}
+			}
+			check(zeroName, zeroCases)
+		}
 		for _, id := range own {
 			if res := call(http.MethodDelete, "delete", fmt.Sprintf("?id=%v", id), nil); res["code"] != float64(0) {
 				t.Fatalf("%s 删除 %v：%v", zone, id, res)
 			}
+		}
+		if zone == "Pacific/Apia" {
+			shiftToken("-")
 		}
 		server.Close()
 		sqlDB, _ := gdb.DB()
@@ -1065,11 +1138,13 @@ class GeneratedGoTest(unittest.TestCase):
             for line in output.splitlines():
                 if "EVIDENCE" in line:
                     print(f"[evidence] {pk} {line.strip()}", file=sys.stderr)
-            # 四个时区各新增 4 行与跳变日 3 行（已逻辑删除），另一个租户的 4 行不动
+            # 五个时区各新增 4 行与跳变日 3 行，= 与 BETWEEN 另各有零年与公元 1 年 2 行（都已逻辑删除），另一个租户的
+            # 5 行不动
+            own = 5 * (7 + (2 if date_condition in ("=", "BETWEEN") else 0))
             rows = run_sql(f"SELECT {pk}, tenant_id, deleted + 0, birth_date FROM {name} ORDER BY {pk};")
-            self.assertEqual(len(rows), 4 * 7 + 4, rows)
-            self.assertEqual([row[1:3] for row in rows if row[1] == "999999"], [["999999", "0"]] * 4)
-            self.assertEqual([row[2] for row in rows if row[1] != "999999"], ["1"] * 28)
+            self.assertEqual(len(rows), own + 5, rows)
+            self.assertEqual([row[1:3] for row in rows if row[1] == "999999"], [["999999", "0"]] * 5)
+            self.assertEqual([row[2] for row in rows if row[1] != "999999"], ["1"] * own)
             print(f"[evidence] {pk} {date_condition} rows={rows}", file=sys.stderr)
             return
         self.assertIn("--- PASS: TestGeneratedHTTP", output)

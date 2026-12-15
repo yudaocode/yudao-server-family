@@ -302,7 +302,7 @@ func (h *Handler) getLog(c *gin.Context) {
 func bindLogPage(c *gin.Context) (*JobLogPageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &JobLogPageReqVO{Page: b.Page(true), JobID: b.Long("jobId"), HandlerName: b.String("handlerName"),
-		BeginTime: b.Time("beginTime"), EndTime: b.Time("endTime"), Status: b.Int("status")}
+		BeginTime: b.Time("beginTime", web.FormatThenSchema), EndTime: b.Time("endTime", web.FormatThenSchema), Status: b.Int("status")}
 	err := b.Err()
 	if err == nil {
 		err = web.Authorize(c)

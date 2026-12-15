@@ -593,50 +593,50 @@ func (p Params) PropBool(name string) (*bool, error) {
 // 两端都可能为空。
 type TimeRange [2]*time.Time
 
-// PropTimeRange 支持 Vue3 qs 的 `name[0]`/`name[1]`、重复的 `name`，以及单个值里用 `,` 分隔；按配置的时区解析，
-// 格式不对时回退 ISO `LocalDateTime.parse`。
-func (p Params) PropTimeRange(name string) (TimeRange, error) {
-	var values [2]*string
-	indexed := false
-	for index := 0; index < 2; index++ {
-		if found := p.valuesOf(fmt.Sprintf("%s[%d]", name, index)); len(found) > 0 {
-			values[index] = &found[0]
-			indexed = true
-		}
-	}
-	if !indexed {
-		all := p.All(name)
-		if len(all) == 1 {
-			all = strings.Split(all[0], ",")
-		}
-		for index := 0; index < len(all) && index < 2; index++ {
-			values[index] = &all[index]
-		}
-	}
-	var result TimeRange
-	for index, value := range values {
-		if value == nil || strings.TrimSpace(*value) == "" {
-			continue
-		}
-		text := strings.TrimSpace(*value)
-		parsed, ok := ParseDateTime(text)
-		if !ok {
-			return result, exception.InvalidParam(fmt.Sprintf(
-				"Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDateTime[]' for property '%s'; "+
-					"Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [%s]",
-				name, text))
-		}
-		result[index] = &parsed
-	}
-	return result, nil
+// 代码生成 pageReqVO.vm 的查询字段都带 `@Schema`（BETWEEN 另带 `@DateTimeFormat`，在其后）：转换失败的目标类型照
+// Spring 带上字段注解。Java 实跑（testdata/date_query_java_probe.tsv，Go r18 改为真实生成的注解）：不带格式注解的单个
+// 字段与 `name[i]` 带注解，按 `,` 拆分的单个值与多个同名值的逐元素回退不带。
+const (
+	schemaAnnotation         = "@io.swagger.v3.oas.annotations.media.Schema "
+	dateTimeFormatAnnotation = "@org.springframework.format.annotation.DateTimeFormat "
+)
+
+// DateTimeAnnotations 查询对象日期时间字段的注解，按字段上的声明顺序：Spring 的 TypeDescriptor 照声明顺序列出注解，
+// 转换失败时写进目标类型（如 `[@org.springframework.format.annotation.DateTimeFormat @io.swagger.v3.oas.annotations.media.Schema
+// java.time.LocalDateTime]`）。手写模块的 VO 两种顺序都有（固定 Java 实跑，testdata/hand_datetime_java_probe.tsv）。
+type DateTimeAnnotations string
+
+const (
+	// SchemaThenFormat `@Schema` 在 `@DateTimeFormat` 之前（如 UserPageReqVO、FilePageReqVO 的 createTime）。
+	SchemaThenFormat DateTimeAnnotations = schemaAnnotation + dateTimeFormatAnnotation
+	// FormatThenSchema `@DateTimeFormat` 在 `@Schema` 之前（如 TenantPageReqVO 的 createTime、JobLogPageReqVO 的 beginTime）。
+	FormatThenSchema DateTimeAnnotations = dateTimeFormatAnnotation + schemaAnnotation
+)
+
+// PropTimeRange 手写模块查询对象的 `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，另带
+// `@Schema`，声明顺序为 annotations）。取值与错误同 PropDateTimeRange（Spring 对同类型字段的绑定只在注解顺序上不同）：
+// 单个 `name` 按 `,` 拆分、各段 trim，失败报整个原值；多个 `name` 报逐元素回退里第一个不是 ISO 的值；`name[0]`、
+// `name[1]` 逐个覆盖，失败时属性为 `name[i]`、目标类型带两个注解。r23 之前一律报 String[] 与只带 `@DateTimeFormat`
+// 的单个元素，下标写法存在时忽略 `name`、各段按 strings.TrimSpace（92acd26 手写分页端点实测：五个端点的空格分隔尾点
+// 业务码同为 400、文案不同）。对照固定 Java 实跑（testdata/hand_datetime_java_probe.tsv，23 个手写字段）。
+func (p Params) PropTimeRange(name string, annotations DateTimeAnnotations) (TimeRange, string, error) {
+	return p.dateRange(name, ParseDateTime, "java.time.LocalDateTime", isoDateTimeFallback, annotations)
 }
 
-// PropTime 查询对象的单个 `LocalDateTime` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：多个值取第一个
-// （ArrayToObjectConverter），没有文本时为 nil（ParserConverter 用 StringUtils.hasText，按 Character.isWhitespace 判断，
-// 全角空格算空白，不间断空格、U+0085、U+FEFF 不算）；有文本时不去掉首尾空白（带空白的按类型错误），格式不对时回退
-// ISO `LocalDateTime.parse`，仍失败时报类型错误（单值的源类型为 String，多值为 String[]）。
-// 对照 Spring 6.2.19 DataBinder 实跑（testdata/datetime_format_probe.tsv）。
-func (p Params) PropTime(name string) (*time.Time, error) {
+// isoDateTimeFallback 多个同名值转换失败后 Spring 回退为不带注解的逐元素 LocalDateTime 转换：只认 ISO（带 `T`，含 `+`
+// 加 5 位以上的 1–9999 年；本地化格式见 go/AGENTS.md 第 13 节）。
+func isoDateTimeFallback(element string) bool {
+	_, ok := ParseDateTime(element)
+	return ok && isoLocalDateTime.MatchString(element)
+}
+
+// PropTime 查询对象的单个 `LocalDateTime` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，注解按声明顺序为
+// annotations）：多个值取第一个（ArrayToObjectConverter），没有文本时为 nil（ParserConverter 用 StringUtils.hasText，按
+// Character.isWhitespace 判断，全角空格算空白，不间断空格、U+0085、U+FEFF 不算）；有文本时不去掉首尾空白（带空白的按类型
+// 错误），格式不对时回退 ISO `LocalDateTime.parse`，仍失败时报类型错误（单值的源类型为 String，多值为 String[]，目标类型
+// 带字段的注解：JobLogPageReqVO 为 `@DateTimeFormat @Schema`，r23 之前缺 `@Schema`）。对照 Spring 6.2.19 DataBinder 实跑
+// （testdata/datetime_format_probe.tsv 只带 `@DateTimeFormat`；hand_datetime_java_probe.tsv 为真实的 JobLogPageReqVO）。
+func (p Params) PropTime(name string, annotations DateTimeAnnotations) (*time.Time, error) {
 	values := p.All(name)
 	if len(values) == 0 || strings.IndexFunc(values[0], func(r rune) bool { return !javaWhitespace(r) }) < 0 {
 		return nil, nil
@@ -648,21 +648,10 @@ func (p Params) PropTime(name string) (*time.Time, error) {
 		if len(values) > 1 {
 			source = "java.lang.String[]"
 		}
-		return nil, exception.InvalidParam(fmt.Sprintf(
-			"Failed to convert property value of type '%s' to required type 'java.time.LocalDateTime' for property '%s'; "+
-				"Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [%s]",
-			source, name, text))
+		return nil, localDateMismatch(source, "java.time.LocalDateTime", name, string(annotations)+"java.time.LocalDateTime", text)
 	}
 	return &parsed, nil
 }
-
-// 代码生成 pageReqVO.vm 的查询字段都带 `@Schema`（BETWEEN 另带 `@DateTimeFormat`，在其后）：转换失败的目标类型照
-// Spring 带上字段注解。Java 实跑（testdata/date_query_java_probe.tsv，Go r18 改为真实生成的注解）：不带格式注解的单个
-// 字段与 `name[i]` 带注解，按 `,` 拆分的单个值与多个同名值的逐元素回退不带。
-const (
-	schemaAnnotation         = "@io.swagger.v3.oas.annotations.media.Schema "
-	dateTimeFormatAnnotation = "@org.springframework.format.annotation.DateTimeFormat "
-)
 
 // PropLocalDate 查询对象的单个 `LocalDate` 字段，带 `@Schema`、不带 `@DateTimeFormat`（代码生成 pageReqVO.vm 里 DATE
 // 列的非 BETWEEN 条件）。Spring 6.2.19 的 TemporalAccessorParser 先按请求语言的 SHORT 本地化格式解析，失败回退 ISO
@@ -761,14 +750,9 @@ func (p Params) PropLocalDateRange(name string) (result TimeRange, property stri
 //     在回退里也失败），源类型 String[]；
 //   - `name[i]`：属性为 `name[i]`，目标类型带 `@Schema @DateTimeFormat`。
 //
-// 手写模块的 `LocalDateTime[]` 仍用 PropTimeRange（错误文案按旧的统一写法，见 go/AGENTS.md 第 13 节）。
+// 手写模块的 `LocalDateTime[]` 用 PropTimeRange（同样的取值与错误，注解顺序按各 VO 的声明）。
 func (p Params) PropDateTimeRange(name string) (TimeRange, string, error) {
-	// 回退为不带注解的逐元素转换：只认 ISO（带 `T`，含 `+` 加 5 位以上的 1–9999 年；本地化格式见 go/AGENTS.md 第 13 节）
-	fallback := func(element string) bool {
-		_, ok := ParseDateTime(element)
-		return ok && isoLocalDateTime.MatchString(element)
-	}
-	return p.dateRange(name, ParseDateTime, "java.time.LocalDateTime", fallback)
+	return p.dateRange(name, ParseDateTime, "java.time.LocalDateTime", isoDateTimeFallback, SchemaThenFormat)
 }
 
 // PropDateRange 代码生成 pageReqVO.vm 里自定义 javaType=Date 列的 BETWEEN 字段 `@Schema @DateTimeFormat(pattern =
@@ -778,13 +762,14 @@ func (p Params) PropDateTimeRange(name string) (TimeRange, string, error) {
 // 都失败，报第一个有文本的值；`Date.parse` 认得的其它写法（如 `2000/01/02 12:00:00`）Java 可能回退成功，Go 不认（go/AGENTS.md
 // 第 13 节）。Java 对照：output/family-six-system-infra.PUzvG2/go/r22/java-date-probe 的 BETWEEN_D 行。
 func (p Params) PropDateRange(name string) (TimeRange, string, error) {
-	return p.dateRange(name, parseJavaDate, "java.util.Date", func(string) bool { return false })
+	return p.dateRange(name, parseJavaDate, "java.util.Date", func(string) bool { return false }, SchemaThenFormat)
 }
 
-// dateRange PropDateTimeRange、PropDateRange 共用的取值与错误：parse 解析带 @DateTimeFormat 的单个元素，target 为元素的
-// Java 类型，fallback 判断多个同名值逐元素回退（不带注解）时该元素能否转换。
+// dateRange PropTimeRange、PropDateTimeRange、PropDateRange 共用的取值与错误：parse 解析带 @DateTimeFormat 的单个元素，
+// target 为元素的 Java 类型，fallback 判断多个同名值逐元素回退（不带注解）时该元素能否转换，annotations 为 `name[i]`
+// 出错时目标类型里的字段注解（按声明顺序）。
 func (p Params) dateRange(name string, parse func(string) (time.Time, bool), target string,
-	fallback func(string) bool) (result TimeRange, property string, err error) {
+	fallback func(string) bool, annotations DateTimeAnnotations) (result TimeRange, property string, err error) {
 	mismatch := localDateMismatch
 	element := func(text string) (*time.Time, bool) {
 		if !hasText(text) {
@@ -834,7 +819,7 @@ func (p Params) dateRange(name string, parse func(string) (time.Time, bool), tar
 			if len(found) > 1 {
 				source = "java.lang.String[]"
 			}
-			return TimeRange{}, key, mismatch(source, target, key, schemaAnnotation+dateTimeFormatAnnotation+target, found[0])
+			return TimeRange{}, key, mismatch(source, target, key, string(annotations)+target, found[0])
 		}
 		result[index] = value
 	}

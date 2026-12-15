@@ -1,12 +1,15 @@
 package db
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 	"unicode"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // 对应 yudao LambdaQueryWrapperX 的「有值才加条件」。column 由 repo 写死，不接受外部输入。
@@ -115,18 +118,42 @@ func BetweenIfPresent(query *gorm.DB, column string, from, to *time.Time) *gorm.
 	return query
 }
 
-// LocalDateValue 代码生成里 DATE 列（Java LocalDate）查询条件的绑定值：t 在它自身时区里的日期，按 `yyyy-MM-dd` 文本
-// 绑定（nil 仍为 nil），与 MyBatis LocalDateTypeHandler 的 setObject(LocalDate) 一样只传日期、不经过时区换算。直接传
-// time.Time 时，MySQL 驱动按连接时区写成 `yyyy-MM-dd HH:mm:ss`、与 DATE 列按日期时间比较，PostgreSQL 驱动取它的日期：
-// 零点落在夏令时间隙的那天（America/Havana 2024-03-10），查询值不是零点，60afe45 的等值与 BETWEEN 在 MySQL 查不到这一天、
-// 在 PostgreSQL 查成前一天（固定 Java 两库 JDBC 实跑都是这一天的行）。查询值由 web.Params 的 LocalDate 系列给出，
-// 落在这一天之内。文本在 MySQL 与 DATE 列按日期比较，在 PostgreSQL 按参数推断的 date 类型解析。
-func LocalDateValue(t *time.Time) *string {
+// LocalDate 代码生成里 DATE 列（Java LocalDate）查询条件的绑定值：一个日历日期（ISO 纪年，0 年即公元前 1 年），绑定时
+// 按连接的方言写成日期文本（GormValue），与 MyBatis LocalDateTypeHandler 的 setObject(LocalDate) 一样只传日期、不经过
+// 时区换算：MySQL 为 `yyyy-MM-dd`（`0000-01-01` 照写，MySQL 的 DATE 有 0 年）；PostgreSQL 为 `yyyy-MM-dd`，公元前
+// （年 ≤ 0）按纪年写成 `YYYY-MM-DD BC`（年为 1 - 年，0 年为 `0001-01-01 BC`），同 pgjdbc 42.7.14
+// TimestampUtils#toString(LocalDate)（appendEra 对 IsoEra.BCE 追加 ` BC`，javap 核对）——PostgreSQL 的日期没有 0 年，
+// `0000-01-01` 报日期越界（92acd26 两库都写 `yyyy-MM-dd`：MySQL 的零年从 60afe45 的 500 修好，PostgreSQL 的 1 BC 从
+// 可查询退成 500；独立复核 test/go/92acd26-零年生成查询与Java双库对照.md，固定 Java 两库 JDBC 都命中零年那行）。
+type LocalDate struct {
+	year  int
+	month time.Month
+	day   int
+}
+
+// GormValue gorm.Valuer：按 query 的方言给出 `?` 的绑定文本。
+func (d LocalDate) GormValue(_ context.Context, query *gorm.DB) clause.Expr {
+	return clause.Expr{SQL: "?", Vars: []any{d.text(IsPostgres(query))}}
+}
+
+func (d LocalDate) text(postgres bool) string {
+	if postgres && d.year <= 0 {
+		return fmt.Sprintf("%04d-%02d-%02d BC", 1-d.year, int(d.month), d.day)
+	}
+	return time.Date(d.year, d.month, d.day, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+}
+
+// LocalDateValue 代码生成里 DATE 列查询条件的绑定值（nil 仍为 nil）：t 在它自身时区里的日期，按 LocalDate 的方言文本
+// 绑定。直接传 time.Time 时，MySQL 驱动按连接时区写成 `yyyy-MM-dd HH:mm:ss`、与 DATE 列按日期时间比较，PostgreSQL 驱动
+// 取它的日期：零点落在夏令时间隙的那天（America/Havana 2024-03-10），查询值不是零点，60afe45 的等值与 BETWEEN 在 MySQL
+// 查不到这一天、在 PostgreSQL 查成前一天（固定 Java 两库 JDBC 实跑都是这一天的行）。查询值由 web.Params 的 LocalDate 系列
+// 给出，落在这一天之内。文本在 MySQL 与 DATE 列按日期比较，在 PostgreSQL 按参数推断的 date 类型解析。r23 之前返回
+// `*string`（两库都是 `yyyy-MM-dd`），已生成的代码照常编译。
+func LocalDateValue(t *time.Time) *LocalDate {
 	if t == nil {
 		return nil
 	}
-	text := t.Format(time.DateOnly)
-	return &text
+	return &LocalDate{year: t.Year(), month: t.Month(), day: t.Day()}
 }
 
 // BetweenLocalDateIfPresent DATE 列的 betweenIfPresent（代码生成 pageReqVO.vm 的 LocalDate[]）：两端按 LocalDateValue

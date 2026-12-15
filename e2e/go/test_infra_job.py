@@ -311,7 +311,8 @@ class JobExecutionTest(unittest.TestCase):
         # 执行日志分页的 beginTime/endTime（@DateTimeFormat yyyy-MM-dd HH:mm:ss，格式不对时回退 ISO
         # LocalDateTime.parse），按 Spring 6.2.19 DataBinder 实跑（web/testdata/datetime_format_probe.tsv）：
         # 全是 Character.isWhitespace 空白的为 null（全角空格算，不间断空格不算），有文本时不去首尾空白，
-        # ISO 回退的 T 不区分大小写、秒可省略，主格式不接受小数秒
+        # ISO 回退的 T 不区分大小写、秒可省略，主格式不接受小数秒。目标类型按 JobLogPageReqVO.beginTime 的声明顺序带
+        # @DateTimeFormat @Schema（r23 固定 Java 绑定真实 VO 的实跑，web/testdata/hand_datetime_java_probe.tsv）
         def page(**query):
             return call("GET", "/infra/job-log/page", pageNo=1, pageSize=1, jobId=DEMO_JOB_ID, **query)
 
@@ -319,7 +320,7 @@ class JobExecutionTest(unittest.TestCase):
             return invalid("Failed to convert property value of type 'java.lang.String' to required type "
                            "'java.time.LocalDateTime' for property 'beginTime'; Failed to convert from type "
                            "[java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat "
-                           f"java.time.LocalDateTime] for value [{value}]")
+                           f"@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [{value}]")
 
         total = page()["data"]["total"]
         for value in ("2000-01-01t00:00:00", "2000-01-01T00:00", "2000-01-01T00:00:00.123456789", "\u3000", " \t"):

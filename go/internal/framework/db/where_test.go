@@ -1,6 +1,7 @@
 package db
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -174,7 +175,7 @@ func TestLocalDateConditions(t *testing.T) {
 	// Havana 2024-03-10 零点不存在，这一天的开始时刻为 01:00（web.Params 给出的取值）
 	start := time.Date(2024, 3, 10, 1, 0, 0, 0, havana)
 	day := LocalDateValue(&start)
-	if day == nil || *day != "2024-03-10" || LocalDateValue(nil) != nil {
+	if day == nil || day.text(false) != "2024-03-10" || day.text(true) != "2024-03-10" || LocalDateValue(nil) != nil {
 		t.Fatalf("LocalDateValue：%v", day)
 	}
 	cases := []struct {
@@ -201,6 +202,41 @@ func TestLocalDateConditions(t *testing.T) {
 			if stmt.Vars[j] != item.vars[j] {
 				t.Errorf("%d: %v", i, stmt.Vars)
 			}
+		}
+	}
+}
+
+// TestLocalDateEra 公元前的日期按方言写（r23，92acd26 复核 P2）：MySQL 的 0 年照写 `0000-01-01`；PostgreSQL 没有 0 年，
+// 照 pgjdbc TimestampUtils#toString(LocalDate) 按纪年写 `0001-01-01 BC`（-1 年为 `0002-12-31 BC`），公元 1 年两库都是
+// `0001-01-01`。两库的真实查询在 E2E test_infra_codegen_generated.py 的 test_date_query_eq、test_date_query_between。
+func TestLocalDateEra(t *testing.T) {
+	pg, err := gorm.Open(postgres.New(postgres.Config{DSN: "host=127.0.0.1 port=1 user=dry dbname=dry"}),
+		&gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)
+	minusOne := time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC)
+	one := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, c := range []struct {
+		query *gorm.DB
+		want  string
+		vars  []any
+	}{
+		{EqIfPresent(dryRun(t).Table("t"), "d", LocalDateValue(&zero)), "SELECT * FROM `t` WHERE d = ?", []any{"0000-01-01"}},
+		{EqIfPresent(pg.Table("t"), "d", LocalDateValue(&zero)), `SELECT * FROM "t" WHERE d = $1`, []any{"0001-01-01 BC"}},
+		{NeIfPresent(pg.Table("t"), "d", LocalDateValue(&minusOne)), `SELECT * FROM "t" WHERE d <> $1`, []any{"0002-12-31 BC"}},
+		{CompareIfPresent(pg.Table("t"), "d", ">=", LocalDateValue(&one)), `SELECT * FROM "t" WHERE d >= $1`, []any{"0001-01-01"}},
+		{BetweenLocalDateIfPresent(dryRun(t).Table("t"), "d", &zero, &one), "SELECT * FROM `t` WHERE d BETWEEN ? AND ?",
+			[]any{"0000-01-01", "0001-01-01"}},
+		{BetweenLocalDateIfPresent(pg.Table("t"), "d", &zero, &one), `SELECT * FROM "t" WHERE d BETWEEN $1 AND $2`,
+			[]any{"0001-01-01 BC", "0001-01-01"}},
+		{BetweenLocalDateIfPresent(pg.Table("t"), "d", nil, &zero), `SELECT * FROM "t" WHERE d <= $1`, []any{"0001-01-01 BC"}},
+	} {
+		var rows []map[string]any
+		stmt := c.query.Find(&rows).Statement
+		if stmt.SQL.String() != c.want || !reflect.DeepEqual(stmt.Vars, c.vars) {
+			t.Errorf("%d: %s %#v，应为 %s %#v", i, stmt.SQL.String(), stmt.Vars, c.want, c.vars)
 		}
 	}
 }

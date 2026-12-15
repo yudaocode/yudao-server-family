@@ -155,7 +155,7 @@ func (h *ConfigHandler) get(c *gin.Context) {
 func (h *ConfigHandler) page(c *gin.Context) {
 	b := web.BindQuery(c)
 	req := &FileConfigPageReqVO{
-		Page: b.Page(true), Name: b.String("name"), Storage: b.Int("storage"), CreateTime: b.TimeRange("createTime"),
+		Page: b.Page(true), Name: b.String("name"), Storage: b.Int("storage"), CreateTime: b.TimeRange("createTime", web.SchemaThenFormat),
 	}
 	err := b.Err()
 	if err == nil {

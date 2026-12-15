@@ -235,7 +235,7 @@ func (h *Handler) templatePage(c *gin.Context) {
 	b := web.BindQuery(c)
 	req := &NotifyTemplatePageReqVO{
 		Page: b.Page(true), Code: b.String("code"), Name: b.String("name"), Status: b.Int("status"),
-		CreateTime: b.TimeRange("createTime"),
+		CreateTime: b.TimeRange("createTime", web.SchemaThenFormat),
 	}
 	err := b.Err()
 	if err == nil {
@@ -301,7 +301,7 @@ func (h *Handler) messagePage(c *gin.Context) {
 	b := web.BindQuery(c)
 	req := &NotifyMessagePageReqVO{
 		Page: b.Page(true), UserID: b.Long("userId"), UserType: b.Int("userType"), TemplateCode: b.String("templateCode"),
-		TemplateType: b.Int("templateType"), CreateTime: b.TimeRange("createTime"),
+		TemplateType: b.Int("templateType"), CreateTime: b.TimeRange("createTime", web.SchemaThenFormat),
 	}
 	if err := b.Err(); err != nil {
 		web.Fail(c, err)
@@ -326,7 +326,7 @@ func currentUser(c *gin.Context) int64 {
 
 func (h *Handler) myMessagePage(c *gin.Context) {
 	b := web.BindQuery(c)
-	req := &NotifyMessageMyPageReqVO{Page: b.Page(true), ReadStatus: b.Bool("readStatus"), CreateTime: b.TimeRange("createTime")}
+	req := &NotifyMessageMyPageReqVO{Page: b.Page(true), ReadStatus: b.Bool("readStatus"), CreateTime: b.TimeRange("createTime", web.SchemaThenFormat)}
 	if err := b.Err(); err != nil {
 		web.Fail(c, err)
 		return

@@ -181,7 +181,7 @@ func (h *Handler) deleteList(c *gin.Context) {
 func (h *Handler) page(c *gin.Context) {
 	b := web.BindQuery(c)
 	req := &FilePageReqVO{
-		Page: b.Page(true), Path: b.String("path"), Type: b.String("type"), CreateTime: b.TimeRange("createTime"),
+		Page: b.Page(true), Path: b.String("path"), Type: b.String("type"), CreateTime: b.TimeRange("createTime", web.SchemaThenFormat),
 	}
 	err := b.Err()
 	if err == nil {

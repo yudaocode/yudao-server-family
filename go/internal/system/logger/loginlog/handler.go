@@ -127,7 +127,7 @@ func BindPageReq(c *gin.Context) (*PageReq, error) {
 	b := web.BindQuery(c)
 	req := &PageReq{
 		Page: b.Page(true), UserIP: b.String("userIp"), Username: b.String("username"),
-		Status: b.Bool("status"), CreateTime: b.TimeRange("createTime"),
+		Status: b.Bool("status"), CreateTime: b.TimeRange("createTime", web.SchemaThenFormat),
 	}
 	if err := b.Err(); err != nil {
 		return nil, err

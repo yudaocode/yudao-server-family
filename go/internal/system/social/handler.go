@@ -259,7 +259,7 @@ func (h *Handler) getUser(c *gin.Context) {
 func (h *Handler) userPage(c *gin.Context) {
 	b := web.BindQuery(c)
 	req := &SocialUserPageReqVO{Page: b.Page(true), Type: b.Int("type"), Nickname: b.String("nickname"), Openid: b.String("openid"),
-		CreateTime: b.TimeRange("createTime")}
+		CreateTime: b.TimeRange("createTime", web.SchemaThenFormat)}
 	if err := b.Err(); err != nil {
 		web.Fail(c, err)
 		return

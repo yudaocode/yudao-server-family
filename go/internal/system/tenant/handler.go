@@ -167,7 +167,7 @@ func bindTenantPage(c *gin.Context) (*TenantPageReqVO, bool) {
 	b := web.BindQuery(c)
 	req := &TenantPageReqVO{
 		Page: b.Page(true), Name: b.String("name"), ContactName: b.String("contactName"),
-		ContactMobile: b.String("contactMobile"), Status: b.Int("status"), CreateTime: b.TimeRange("createTime"),
+		ContactMobile: b.String("contactMobile"), Status: b.Int("status"), CreateTime: b.TimeRange("createTime", web.FormatThenSchema),
 	}
 	return req, authorized(c, b.Err())
 }
@@ -258,7 +258,7 @@ func (h *Handler) packagePage(c *gin.Context) {
 	b := web.BindQuery(c)
 	req := &TenantPackagePageReqVO{
 		Page: b.Page(true), Name: b.String("name"), Status: b.Int("status"), Remark: b.String("remark"),
-		CreateTime: b.TimeRange("createTime"),
+		CreateTime: b.TimeRange("createTime", web.FormatThenSchema),
 	}
 	if !authorized(c, b.Err()) {
 		return

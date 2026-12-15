@@ -136,7 +136,7 @@ func bindRolePage(c *gin.Context, validate bool) (*RolePageReqVO, tenant.Scope, 
 	b := web.BindQuery(c)
 	req := &RolePageReqVO{
 		Page: b.Page(validate), Name: b.String("name"), Code: b.String("code"), Status: b.Int("status"),
-		CreateTime: b.TimeRange("createTime"),
+		CreateTime: b.TimeRange("createTime", web.SchemaThenFormat),
 	}
 	if err := b.Err(); err != nil {
 		return nil, tenant.Scope{}, err

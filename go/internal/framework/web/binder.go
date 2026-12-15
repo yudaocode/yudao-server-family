@@ -57,16 +57,17 @@ func (b *QueryBinder) Bool(name string) *bool {
 	return value
 }
 
-// TimeRange `LocalDateTime[]` 字段。
-func (b *QueryBinder) TimeRange(name string) TimeRange {
-	value, err := b.params.PropTimeRange(name)
-	b.record(name, err)
+// TimeRange 手写模块的 `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime[]` 字段，annotations 为它与
+// `@Schema` 在 Java VO 上的声明顺序（规则见 Params.PropTimeRange），出错时按出错的属性名（`name` 或 `name[i]`）登记。
+func (b *QueryBinder) TimeRange(name string, annotations DateTimeAnnotations) TimeRange {
+	value, property, err := b.params.PropTimeRange(name, annotations)
+	b.record(property, err)
 	return value
 }
 
-// Time `LocalDateTime` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）。
-func (b *QueryBinder) Time(name string) *time.Time {
-	value, err := b.params.PropTime(name)
+// Time `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime` 字段，annotations 同 TimeRange。
+func (b *QueryBinder) Time(name string, annotations DateTimeAnnotations) *time.Time {
+	value, err := b.params.PropTime(name, annotations)
 	b.record(name, err)
 	return value
 }

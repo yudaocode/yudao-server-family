@@ -139,7 +139,7 @@ func bindPage(c *gin.Context) (*UserPageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &UserPageReqVO{
 		Page: b.Page(true), Username: b.String("username"), Mobile: b.String("mobile"), Status: b.Int("status"),
-		CreateTime: b.TimeRange("createTime"), DeptID: b.Long("deptId"), RoleID: b.Long("roleId"),
+		CreateTime: b.TimeRange("createTime", web.SchemaThenFormat), DeptID: b.Long("deptId"), RoleID: b.Long("roleId"),
 	}
 	return req, b.Err()
 }

@@ -49,7 +49,8 @@ func TestPropTimeMatchesSpring(t *testing.T) {
 		if cols[1] == "String[]" {
 			values = strings.Split(unescape(cols[0]), "|")
 		}
-		got, err := Params{query: url.Values{"beginTime": values}}.PropTime("beginTime")
+		// 探针的字段只带 @DateTimeFormat（真实 VO 的注解顺序由 TestHandDateTimeMatchesJava 对照）
+		got, err := Params{query: url.Values{"beginTime": values}}.PropTime("beginTime", DateTimeAnnotations(dateTimeFormatAnnotation))
 		want := unescape(cols[2])
 		if strings.HasPrefix(cols[0], "+") && want != "null" && !strings.HasPrefix(want, "ERROR ") {
 			if err == nil {

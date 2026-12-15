@@ -418,7 +418,7 @@ func (h *Handler) templatePage(c *gin.Context) {
 	b := web.BindQuery(c)
 	req := &MailTemplatePageReqVO{
 		Page: b.Page(true), Status: b.Int("status"), Code: b.String("code"), Name: b.String("name"),
-		AccountID: b.Long("accountId"), CreateTime: b.TimeRange("createTime"),
+		AccountID: b.Long("accountId"), CreateTime: b.TimeRange("createTime", web.SchemaThenFormat),
 	}
 	err := b.Err()
 	if err == nil {
@@ -486,7 +486,7 @@ func (h *Handler) logPage(c *gin.Context) {
 	req := &MailLogPageReqVO{
 		Page: b.Page(true), UserID: b.Long("userId"), UserType: b.Int("userType"), ToMail: b.String("toMail"),
 		AccountID: b.Long("accountId"), TemplateID: b.Long("templateId"), SendStatus: b.Int("sendStatus"),
-		SendTime: b.TimeRange("sendTime"),
+		SendTime: b.TimeRange("sendTime", web.SchemaThenFormat),
 	}
 	err := b.Err()
 	if err == nil {

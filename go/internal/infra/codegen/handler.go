@@ -308,7 +308,7 @@ func (h *Handler) tablePage(c *gin.Context) {
 	b := web.BindQuery(c)
 	req := &CodegenTablePageReqVO{
 		Page: b.Page(true), TableName: b.String("tableName"), TableComment: b.String("tableComment"),
-		ClassName: b.String("className"), CreateTime: b.TimeRange("createTime"),
+		ClassName: b.String("className"), CreateTime: b.TimeRange("createTime", web.SchemaThenFormat),
 	}
 	err := b.Err()
 	if err == nil {

@@ -170,7 +170,7 @@ func bindPage(c *gin.Context, validate bool) (*ConfigPageReqVO, error) {
 	b := web.BindQuery(c)
 	req := &ConfigPageReqVO{
 		Page: b.Page(validate), Name: b.String("name"), Key: b.String("key"), Type: b.Int("type"),
-		CreateTime: b.TimeRange("createTime"),
+		CreateTime: b.TimeRange("createTime", web.SchemaThenFormat),
 	}
 	err := b.Err()
 	if err == nil {
