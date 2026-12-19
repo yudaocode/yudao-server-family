@@ -358,18 +358,19 @@
 
 ![预览图](https://gitee.com/zhijiantianya/ruoyi-vue-pro/raw/f56ca8bf07676f213334ef796db7246e5e95e3a9/.image/common/oa-preview.png)
 
-### AI Agent 平台（SpringAI）
+### AI Agent 平台
 
 > 目前仅 Java 版支持，见 [ruoyi-vue-pro](https://gitee.com/zhijiantianya/ruoyi-vue-pro) 或 [yudao-cloud](https://gitee.com/zhijiantianya/yudao-cloud)。
 
-* Agent 支持智能体配置、会话、记忆、知识库、Skills、MCP、工作流和用量分析。
-* AI 创作支持图片、视频、短剧、音乐、写作、思维导图、PPT、语音和识别。
-
 演示地址：<https://doc.iocoder.cn/ai-preview/>
 
-![功能图](https://gitee.com/zhijiantianya/ruoyi-vue-pro/raw/f56ca8bf07676f213334ef796db7246e5e95e3a9/.image/common/ai-feature.png)
+技术架构：AI Agent 可选用 Spring AI、LangChain4j 或 AgentScope，AI 工作流统一基于 LangGraph4j 构建。
 
-![功能图](https://gitee.com/zhijiantianya/ruoyi-vue-pro/raw/f56ca8bf07676f213334ef796db7246e5e95e3a9/.image/common/ai-preview.gif)
+![AI Agent 平台功能图](https://gitee.com/zhijiantianya/ruoyi-vue-pro/raw/77691aa026454f5550bddd02c8b8a60e62b15a71/.image/common/ai-feature.png)
+
+| AI Agent | AI 工作流 | AI 创意坊 |
+| :---: | :---: | :---: |
+| [![Agent 能力配置](https://gitee.com/zhijiantianya/ruoyi-vue-pro/raw/77691aa026454f5550bddd02c8b8a60e62b15a71/.image/common/ai-agent.png)](https://gitee.com/zhijiantianya/ruoyi-vue-pro/raw/77691aa026454f5550bddd02c8b8a60e62b15a71/.image/common/ai-agent.png) | [![工作流画布编排](https://gitee.com/zhijiantianya/ruoyi-vue-pro/raw/77691aa026454f5550bddd02c8b8a60e62b15a71/.image/common/ai-workflow.png)](https://gitee.com/zhijiantianya/ruoyi-vue-pro/raw/77691aa026454f5550bddd02c8b8a60e62b15a71/.image/common/ai-workflow.png) | [![短剧制作画布](https://gitee.com/zhijiantianya/ruoyi-vue-pro/raw/77691aa026454f5550bddd02c8b8a60e62b15a71/.image/common/ai-drama.png)](https://gitee.com/zhijiantianya/ruoyi-vue-pro/raw/77691aa026454f5550bddd02c8b8a60e62b15a71/.image/common/ai-drama.png) |
 
 ### IoT 物联网
 
