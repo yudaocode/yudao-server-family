@@ -15,10 +15,11 @@ import {
   toInt,
   toStringOrNull,
 } from '../../framework/db/columns.js';
-import { eqIfPresent, likeIfPresent, type PageResult, selectPage } from '../../framework/db/where.js';
+import { eqIfPresent, likeIfPresent, selectPage } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { PageParam } from '../../framework/web/binding/request-params.js';
+import type { PageParam } from '../../framework/common/pojo/page-param.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 

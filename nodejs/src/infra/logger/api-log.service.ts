@@ -10,7 +10,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 
 import type { AccessLog, ApiLogWriter, ErrorLog } from '../../framework/apilog/dispatcher.js';
 import { auditColumns, insertAudit, updateAudit } from '../../framework/db/columns.js';
-import type { PageResult } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception } from '../../framework/common/exception/service-exception.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';

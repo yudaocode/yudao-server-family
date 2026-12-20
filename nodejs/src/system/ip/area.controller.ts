@@ -4,7 +4,7 @@ import { SystemError } from '../../framework/common/exception/service-exception.
 import { type Area, formatArea, getArea, getAreaId, ID_CHINA } from '../../framework/ip/ip.js';
 import { AUTHENTICATED, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
-import { type CommonResult, success } from '../../framework/web/wire.js';
+import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 
 /** IP 查到的地区编号不在 area.csv 里时的返回值。 */
 const UNKNOWN_AREA = '未知';

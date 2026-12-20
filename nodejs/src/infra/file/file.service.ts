@@ -9,7 +9,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 
 import { insertAudit, updateAudit } from '../../framework/db/columns.js';
 import { transaction } from '../../framework/db/database.js';
-import type { PageResult } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { ErrorCodes } from '../enums/error-code.js';

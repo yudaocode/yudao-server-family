@@ -17,9 +17,10 @@ import {
   toInt,
   toStringOrNull,
 } from '../../framework/db/columns.js';
-import { eqIfPresent, likeIfPresent, type PageResult, param, selectPage } from '../../framework/db/where.js';
+import { eqIfPresent, likeIfPresent, param, selectPage } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import type { PageParam } from '../../framework/web/binding/request-params.js';
+import type { PageParam } from '../../framework/common/pojo/page-param.js';
 
 export const JOB_TABLE = 'infra_job';
 export const JOB_LOG_TABLE = 'infra_job_log';

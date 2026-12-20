@@ -22,6 +22,7 @@ import { FileConfigRepository, FileContentRepository, FileRepository } from './f
 import { FileService } from './file/file.service.js';
 import { ApiAccessLogController } from './logger/api-access-log.controller.js';
 import { ApiErrorLogController } from './logger/api-error-log.controller.js';
+import { apiLogDispatcherProvider } from './logger/api-log-dispatcher.provider.js';
 import { ApiLogRepository } from './logger/api-log.repository.js';
 import { ApiLogService } from './logger/api-log.service.js';
 import { RedisController } from './redis/redis.controller.js';
@@ -54,7 +55,7 @@ import { RedisController } from './redis/redis.controller.js';
     ApiLogService,
     CodegenRepository,
     CodegenService,
-    { provide: ApiLogDispatcher, useFactory: (service: ApiLogService) => new ApiLogDispatcher(service), inject: [ApiLogService] },
+    apiLogDispatcherProvider,
   ],
   exports: [ConfigService, ConfigApi, ApiLogDispatcher],
 })

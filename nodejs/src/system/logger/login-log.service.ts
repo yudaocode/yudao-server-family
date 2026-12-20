@@ -6,10 +6,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type ObjectLiteral, type SelectQueryBuilder } from 'typeorm';
 
 import { auditColumns, insertRow, notDeleted, sqlValue, toBigInt, toInt } from '../../framework/db/columns.js';
-import { betweenIfPresent, likeIfPresent, type PageResult, selectPage } from '../../framework/db/where.js';
+import { betweenIfPresent, likeIfPresent, selectPage } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
+import type { TimeRange } from '../../framework/web/binding/request-params.js';
+import type { PageParam } from '../../framework/common/pojo/page-param.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 import { LoginResult } from '../enums/index.js';
 

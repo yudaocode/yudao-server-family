@@ -1,10 +1,10 @@
 import { Controller, Inject } from '@nestjs/common';
 
-import type { PageResult } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
-import { type CommonResult, success } from '../../framework/web/wire.js';
+import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { roleResp, type RoleRespVO, RoleSaveReqVO } from './role.dto.js';
 import { RoleService } from './role.service.js';
 

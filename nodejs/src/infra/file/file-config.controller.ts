@@ -1,10 +1,10 @@
 import { Controller, Inject } from '@nestjs/common';
 
-import type { PageResult } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/binding/map-body.js';
 import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
-import { type CommonResult, success } from '../../framework/web/wire.js';
+import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { fileConfigResp, type FileConfigRespVO, FileConfigSaveReqVO } from './file.dto.js';
 import { FileConfigService } from './file-config.service.js';
 

@@ -7,7 +7,7 @@ import { defaultIntParam } from '../../framework/web/binding/default-param.js';
 import { sendSuccessJson } from '../../framework/web/json/json-response.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
-import { type CommonResult, success } from '../../framework/web/wire.js';
+import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { messageResp } from './notify.dto.js';
 import { NotifyMessageService } from './notify-message.service.js';
 

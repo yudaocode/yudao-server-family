@@ -1,5 +1,5 @@
 /**
- * 外置 `jdbc:postgresql://` 数据源的 currentSchema（infra/db/jdbc.ts searchPathOption）：在本轮 PostgreSQL 上建名字带空格、
+ * 外置 `jdbc:postgresql://` 数据源的 currentSchema（infra/datasource/jdbc.ts searchPathOption）：在本轮 PostgreSQL 上建名字带空格、
  * 制表符的合法 schema（加引号的标识符），经 openJdbc 连接，断言 current_schema()、search_path 与代码生成读到的表。
  * MySQL 轮跳过。修订前只转义反斜杠与空格的写法，在同一台服务器上对制表符名的实际结果一并记录。
  */

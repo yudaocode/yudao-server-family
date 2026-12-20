@@ -11,6 +11,7 @@ import { invalidParam, missingParam, SystemError, typeMismatch } from '../../com
 import { hasText, javaTrim, trimAllWhitespace } from '../../common/util/string/string.js';
 import { LocalDate } from '../../common/util/date/local-date.js';
 import { javaParseInteger } from '../json/json-decode.js';
+import type { PageParam } from '../../common/pojo/page-param.js';
 
 /**
  * 参数来源：`all` 带 `name[]` 回退（Spring resolveName），`raw` 只取同名参数（查询串在前、表单体在后），`names` 为全部参数名
@@ -240,15 +241,6 @@ export function optionalBool(source: ParamSource, name: string): boolean | null 
   }
   return value;
 }
-
-/** 分页参数（PageParam）：null 表示请求显式传了空值（只有不做 @Valid 的接口会走到分页）。 */
-export interface PageParam {
-  readonly pageNo: number | null;
-  readonly pageSize: number | null;
-}
-
-/** PageParam.PAGE_SIZE_NONE：不分页、查全部。 */
-export const PAGE_SIZE_NONE = -1;
 
 /**
  * 代码生成 pageReqVO.vm 给每个字段加的注解（9be291b8 的模板：`@Schema(description = …)`）。Spring 的类型转换错误把字段注解

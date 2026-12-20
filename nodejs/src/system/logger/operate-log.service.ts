@@ -9,11 +9,13 @@ import type { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 import { DataSource } from 'typeorm';
 
 import { insertAudit, insertRow, notDeleted, sqlValue, toBigInt, toInt, toStringOrNull } from '../../framework/db/columns.js';
-import { betweenIfPresent, eqIfPresent, likeIfPresent, type PageResult, selectPage } from '../../framework/db/where.js';
+import { betweenIfPresent, eqIfPresent, likeIfPresent, selectPage } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import type { OperateLogRecord, OperateLogRequest, OperateLogWriter } from '../../framework/operatelog/operate-log.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
+import type { TimeRange } from '../../framework/web/binding/request-params.js';
+import type { PageParam } from '../../framework/common/pojo/page-param.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 import { truncateChars } from './login-log.service.js';
 

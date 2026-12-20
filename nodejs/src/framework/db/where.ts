@@ -6,10 +6,12 @@ import type { ObjectLiteral, SelectQueryBuilder, UpdateQueryBuilder } from 'type
 
 import { SystemError } from '../common/exception/service-exception.js';
 import { hasText } from '../common/util/string/string.js';
-import type { PageParam, TimeRange } from '../web/binding/request-params.js';
-import { PAGE_SIZE_NONE } from '../web/binding/request-params.js';
+import type { TimeRange } from '../web/binding/request-params.js';
+import type { PageParam } from '../common/pojo/page-param.js';
+import { PAGE_SIZE_NONE } from '../common/pojo/page-param.js';
 import { sqlValue, toBigInt } from './columns.js';
 import { DbType } from './enums/db-type.js';
+import type { PageResult } from '../common/pojo/page-result.js';
 
 type Query = SelectQueryBuilder<ObjectLiteral> | UpdateQueryBuilder<ObjectLiteral>;
 
@@ -184,12 +186,6 @@ export function betweenIfPresent<Q extends Query>(query: Q, column: string, rang
     query.andWhere(`${column} <= :${b}`, { [b]: to });
   }
   return query;
-}
-
-/** Java PageResult：字段顺序同 Jackson 输出（list、total）。 */
-export interface PageResult<T> {
-  list: T[];
-  total: bigint;
 }
 
 /** 排序项：列与方向。 */

@@ -1,7 +1,7 @@
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
-import type { PageResult } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { exception0, GlobalErrorCodes } from '../../framework/common/exception/service-exception.js';
 import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/binding/map-body.js';
 import { sendSuccessJson } from '../../framework/web/json/json-response.js';
@@ -9,7 +9,7 @@ import { bodyMissing } from '../../framework/web/json/json-decode.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, PERMIT_ALL_TENANT_IGNORE, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
-import { type CommonResult, success } from '../../framework/web/wire.js';
+import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
 import { SmsChannelCode } from '../enums/sms-channel.js';
 import {

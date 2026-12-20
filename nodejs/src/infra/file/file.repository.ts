@@ -17,9 +17,11 @@ import {
   toInt,
   toStringOrNull,
 } from '../../framework/db/columns.js';
-import { betweenIfPresent, eqIfPresent, likeIfPresent, type PageResult, param, selectPage } from '../../framework/db/where.js';
+import { betweenIfPresent, eqIfPresent, likeIfPresent, param, selectPage } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
+import type { TimeRange } from '../../framework/web/binding/request-params.js';
+import type { PageParam } from '../../framework/common/pojo/page-param.js';
 
 export const FILE_CONFIG_TABLE = 'infra_file_config';
 export const FILE_TABLE = 'infra_file';

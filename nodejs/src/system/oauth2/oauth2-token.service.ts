@@ -18,7 +18,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import { transaction } from '../../framework/db/database.js';
-import type { PageResult } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { exception, exception0, SystemError } from '../../framework/common/exception/service-exception.js';
 import { getLogger } from '../../framework/config/logger.js';
 import { REDIS_CLIENT, type RedisClient } from '../../framework/redis/redis.js';

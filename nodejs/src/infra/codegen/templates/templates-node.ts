@@ -453,14 +453,15 @@ ${conditions}        return query;
           'likeIfPresent',
           'localDateLikeIfPresent',
           'localDateTimeLikeIfPresent',
-          'type PageResult',
           'selectPage',
         ],
       ],
       [`${FRAMEWORK}/db/zone-clock.js`, ['type ZoneClock']],
+      [`${FRAMEWORK}/common/pojo/page-param.js`, ['type PageParam']],
+      [`${FRAMEWORK}/common/pojo/page-result.js`, ['type PageResult']],
       [`${FRAMEWORK}/common/util/date/local-date.js`, ['type LocalDate']],
       [`${FRAMEWORK}/tenant/tenant-scope.js`, ['applyTenant', 'type TenantScope']],
-      [`${FRAMEWORK}/web/binding/request-params.js`, ['type DateRange', 'type PageParam', 'type TimeRange']],
+      [`${FRAMEWORK}/web/binding/request-params.js`, ['type DateRange', 'type TimeRange']],
     ]) +
     '\n' +
     body
@@ -534,9 +535,9 @@ ${setValues}    await this.repository.updateById(this.manager, ts, id, values);
       ['@nestjs/common', ['Inject', 'Injectable']],
       ['typeorm', ['DataSource', 'type EntityManager']],
       [`${FRAMEWORK}/db/columns.js`, ['insertAudit', 'insertedId', 'jsonArrayText', 'setIfNotNull', 'updateAudit']],
-      [`${FRAMEWORK}/db/where.js`, ['type PageResult']],
       [`${FRAMEWORK}/db/zone-clock.js`, ['ZoneClock']],
       [`${FRAMEWORK}/common/exception/service-exception.js`, ['exception']],
+      [`${FRAMEWORK}/common/pojo/page-result.js`, ['type PageResult']],
       [`${FRAMEWORK}/tenant/tenant-scope.js`, ['type TenantScope']],
       [`${FRAMEWORK}/web/json/json-decode.js`, ['localDateTimeText']],
       [`./${n.business}.dto.js`, [`type ${s}SaveReqVO`]],
@@ -663,12 +664,12 @@ ${binds}    };
     `/** 导出 Excel（/export-excel）在 Excel 阶段补充。 */\n` +
     imports(body, [
       ['@nestjs/common', ['Controller', 'Inject']],
-      [`${FRAMEWORK}/db/where.js`, ['type PageResult']],
+      [`${FRAMEWORK}/common/pojo/common-result.js`, ['type CommonResult', 'success']],
+      [`${FRAMEWORK}/common/pojo/page-result.js`, ['type PageResult']],
       [`${FRAMEWORK}/web/binding/request-body.js`, ['JsonBody']],
       [`${FRAMEWORK}/web/binding/request-params.js`, ['PAGE_REQ_VO_ANNOTATIONS']],
       [`${FRAMEWORK}/web/route.js`, ['AUTHENTICATED', 'requirePermission', 'Route']],
       [`${FRAMEWORK}/web/web-context.js`, ['Ctx', 'type WebContext']],
-      [`${FRAMEWORK}/web/wire.js`, ['type CommonResult', 'success']],
       [`./${n.business}.dto.js`, [resp, `type ${s}RespVO`, `${s}SaveReqVO`]],
       [`./${n.business}.repository.js`, [`type ${s}PageQuery`]],
       [`./${n.business}.service.js`, [`${s}Service`]],

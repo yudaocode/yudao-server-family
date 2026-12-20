@@ -8,7 +8,7 @@ import { Field, length, notEmpty } from '../../framework/web/binding/dto.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
-import { type CommonResult, success } from '../../framework/web/wire.js';
+import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import type { WebSocketMessageSender } from '../../framework/websocket/websocket-sender.js';
 import { SSE_HUB } from '../api/sse-sender.api.js';
 import { WEBSOCKET_SENDER } from '../api/websocket-sender.api.js';

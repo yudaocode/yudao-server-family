@@ -19,11 +19,12 @@ import {
   toInt,
   updateAudit,
 } from '../../framework/db/columns.js';
-import { eqIfPresent, likeIfPresent, type PageResult, param, selectPage } from '../../framework/db/where.js';
+import { eqIfPresent, likeIfPresent, param, selectPage } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { UserType } from '../../framework/common/enums/user-type.js';
 import { applyTenant, TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { PageParam } from '../../framework/web/binding/request-params.js';
+import type { PageParam } from '../../framework/common/pojo/page-param.js';
 import {
   ACCESS_TOKEN_COLUMNS,
   type OAuth2AccessToken,

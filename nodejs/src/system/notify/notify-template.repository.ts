@@ -5,10 +5,12 @@ import { Injectable } from '@nestjs/common';
 import type { EntityManager, ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 
 import { executeUpdate, insertRow, markDeleted, notDeleted, sqlValue, toBigInt, toInt, toStringOrNull } from '../../framework/db/columns.js';
-import { betweenIfPresent, eqIfPresent, likeIfPresent, type PageResult, selectPage, whereIn } from '../../framework/db/where.js';
+import { betweenIfPresent, eqIfPresent, likeIfPresent, selectPage, whereIn } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import { applyTenant } from '../../framework/tenant/tenant-scope.js';
-import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
+import type { TimeRange } from '../../framework/web/binding/request-params.js';
+import type { PageParam } from '../../framework/common/pojo/page-param.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 import { NOTIFY_TEMPLATE_SCOPE } from './notify.schema.js';
 

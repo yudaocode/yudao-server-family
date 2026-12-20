@@ -18,9 +18,11 @@ import {
   toInt,
   toStringOrNull,
 } from '../../framework/db/columns.js';
-import { betweenIfPresent, likeIfPresent, type PageResult, selectPage } from '../../framework/db/where.js';
+import { betweenIfPresent, likeIfPresent, selectPage } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
+import type { TimeRange } from '../../framework/web/binding/request-params.js';
+import type { PageParam } from '../../framework/common/pojo/page-param.js';
 import { CodegenTemplateType } from '../enums/codegen-template-type.js';
 
 export const CODEGEN_TABLE_TABLE = 'infra_codegen_table';

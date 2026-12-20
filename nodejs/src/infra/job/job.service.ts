@@ -15,7 +15,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import { insertAudit, type InsertKey, isPostgres, setIfNotNull, sqlValue, updateAudit } from '../../framework/db/columns.js';
-import { type PageResult, param } from '../../framework/db/where.js';
+import { param } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { type Cron, InvalidCronError, parseCron, validCron } from '../../framework/job/cron.js';

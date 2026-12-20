@@ -1,7 +1,7 @@
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
-import type { PageResult } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { invalidParam, SystemError } from '../../framework/common/exception/service-exception.js';
 import { getLogger } from '../../framework/config/logger.js';
 import { formFile } from '../../framework/web/binding/multipart.js';
@@ -9,7 +9,7 @@ import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { type ParamSource, requiredLong } from '../../framework/web/binding/request-params.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
-import { type CommonResult, success } from '../../framework/web/wire.js';
+import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { FileCreateReqVO, type FilePresignedUrlRespVO, fileResp, type FileRespVO } from './file.dto.js';
 import { FileService } from './file.service.js';
 import { getName, isDirectoryValid } from './file-path.js';

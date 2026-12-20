@@ -7,7 +7,8 @@ import type { Request, Response } from 'express';
 import { GlobalErrorCodes, ServiceException } from '../common/exception/service-exception.js';
 import { getLogger } from '../config/logger.js';
 import { recordResult, submitErrorLog } from './api-log.js';
-import { error as errorResult, toWire } from './wire.js';
+import { toWire } from './wire.js';
+import { error as errorResult } from '../common/pojo/common-result.js';
 
 const logger = getLogger('web');
 

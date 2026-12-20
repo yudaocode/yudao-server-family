@@ -1,11 +1,11 @@
 import { Controller, Inject } from '@nestjs/common';
 
-import type { PageResult } from '../../framework/db/where.js';
+import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { exception } from '../../framework/common/exception/service-exception.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
-import { type CommonResult, success } from '../../framework/web/wire.js';
+import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { ErrorCodes } from '../enums/error-code.js';
 import { configResp, type ConfigRespVO, ConfigSaveReqVO } from './config.dto.js';
 import { ConfigService } from './config.service.js';
