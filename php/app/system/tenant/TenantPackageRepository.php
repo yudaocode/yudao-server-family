@@ -38,6 +38,18 @@ final class TenantPackageRepository
     }
 
     /**
+     * 在调用方事务里按编号升序对未删除的套餐行加排他锁（FOR UPDATE），不存在的编号忽略；空集合不查。
+     *
+     * @param list<int> $ids
+     */
+    public function lockByIds(ConnectionInterface $conn, array $ids): void
+    {
+        if ($ids !== []) {
+            $this->query($conn)->whereIn('id', array_values(array_unique($ids)))->order('id')->lock(true)->select();
+        }
+    }
+
+    /**
      * TenantPackageMapper#selectByName（selectOne）：最多取两行，由 Service 判断多行。
      *
      * @return list<TenantPackageDO>

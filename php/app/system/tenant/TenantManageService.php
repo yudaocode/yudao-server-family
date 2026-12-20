@@ -35,6 +35,8 @@ use think\db\ConnectionInterface;
  * - 创建租户在事务里对套餐行加共享锁（FOR SHARE）后读菜单；
  * - 修改租户为 READ COMMITTED：先锁租户行（FOR UPDATE），再按编号升序对原套餐、新套餐行加共享锁；
  * - 修改套餐为 READ COMMITTED：先锁套餐行（FOR UPDATE），再按 package_id 枚举租户并调整角色菜单；
+ * - 删除套餐（单删、批删）为 READ COMMITTED：先按编号升序锁套餐行（FOR UPDATE），再计数引用的租户；正在创建租户、
+ *   把租户换到该套餐的事务持有共享锁，删除等它提交后计数到这个租户，报「使用中」（Java 先计数后删除，没有这一保证）；
  * 与角色菜单分配（PermissionService#assignRoleMenuInTenant 的共享锁）互相串行，等锁后读到对方已提交的授权。
  */
 final class TenantManageService
@@ -232,11 +234,13 @@ final class TenantManageService
      */
     public function deleteTenantPackage(?int $operator, int $id): void
     {
-        if ($this->packages->selectById($this->conn, $id) === null) {
-            throw ServiceException::of(ErrorCode::tenantPackageNotExists());
-        }
-        $this->validateTenantPackageUnused($id);
-        $this->packages->deleteByIds($this->conn, [$id], $operator);
+        Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $id): void {
+            if ($this->packages->selectById($conn, $id, true) === null) {
+                throw ServiceException::of(ErrorCode::tenantPackageNotExists());
+            }
+            $this->validateTenantPackageUnused($conn, $id);
+            $this->packages->deleteByIds($conn, [$id], $operator);
+        }, Transactions::READ_COMMITTED);
     }
 
     /**
@@ -244,10 +248,13 @@ final class TenantManageService
      */
     public function deleteTenantPackageList(?int $operator, LongList $ids): void
     {
-        foreach ($ids->values as $id) {
-            $this->validateTenantPackageUnused($id);
-        }
-        $this->packages->deleteByIds($this->conn, $ids->values, $operator);
+        Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $ids): void {
+            $this->packages->lockByIds($conn, $ids->values);
+            foreach ($ids->values as $id) {
+                $this->validateTenantPackageUnused($conn, $id);
+            }
+            $this->packages->deleteByIds($conn, $ids->values, $operator);
+        }, Transactions::READ_COMMITTED);
     }
 
     public function getTenantPackage(int $id): ?TenantPackageDO
@@ -398,9 +405,9 @@ final class TenantManageService
         }
     }
 
-    private function validateTenantPackageUnused(int $id): void
+    private function validateTenantPackageUnused(ConnectionInterface $conn, int $id): void
     {
-        if ($this->tenants->countByPackageId($this->conn, $id) > 0) {
+        if ($this->tenants->countByPackageId($conn, $id) > 0) {
             throw ServiceException::of(ErrorCode::tenantPackageUsed());
         }
     }
