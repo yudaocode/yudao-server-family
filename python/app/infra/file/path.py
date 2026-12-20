@@ -3,7 +3,7 @@ Java 探针）。"""
 
 from __future__ import annotations
 
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
 from app.infra.error_code import FILE_PATH_INVALID
 
 # hutool FileNameUtil.SPECIAL_SUFFIX：按两段取的扩展名

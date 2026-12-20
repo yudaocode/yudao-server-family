@@ -9,8 +9,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Protocol
 
+from app.framework.common.util.text import has_text, trim_control
 from app.framework.datapermission import DeptDataPermission
-from app.framework.text import has_text, trim_control
 
 TOKEN_HEADER = "Authorization"
 TOKEN_PARAMETER = "token"

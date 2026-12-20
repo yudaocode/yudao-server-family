@@ -37,9 +37,9 @@ from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import Decimal
 from typing import Any
 
-from app.framework.exception import BAD_REQUEST, ServiceException, type_mismatch
-from app.framework.number import round_float32
-from app.framework.text import is_blank, trim_control
+from app.framework.common.exception import BAD_REQUEST, ServiceException, type_mismatch
+from app.framework.common.util.number import round_float32
+from app.framework.common.util.text import is_blank, trim_control
 
 MAX_BODY_BYTES = 32 * 1024 * 1024
 _JSON_WHITESPACE = " \t\n\r"

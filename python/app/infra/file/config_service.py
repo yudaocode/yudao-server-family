@@ -17,9 +17,9 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.exception import ServiceException
+from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database, TooManyResultsError
-from app.framework.exception import ServiceException
-from app.framework.page import PageParam, PageResult
 from app.infra.error_code import FILE_CONFIG_DELETE_FAIL_MASTER, FILE_CONFIG_NOT_EXISTS
 from app.infra.file import repository
 from app.infra.file.client import DbClient, LocalClient, new_file_client

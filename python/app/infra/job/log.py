@@ -15,8 +15,16 @@ from sqlalchemy import RowMapping, select
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.framework.db import Database, between_if_present, eq_if_present, first_mapping, like_if_present, not_deleted
-from app.framework.page import PageParam, PageResult, paginate
+from app.framework.common.pojo import PageParam, PageResult
+from app.framework.db import (
+    Database,
+    between_if_present,
+    eq_if_present,
+    first_mapping,
+    like_if_present,
+    not_deleted,
+    paginate,
+)
 from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long
 from app.framework.web.request import Params
 from app.framework.web.result import RespModel, success

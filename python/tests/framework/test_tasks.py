@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from app.framework.logging import JsonFormatter
+from app.framework.config import JsonFormatter
 from app.framework.tasks import PostCommitTasks
 
 

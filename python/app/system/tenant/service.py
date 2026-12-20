@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from sqlalchemy import RowMapping
 
+from app.framework.common.exception import ServiceException
 from app.framework.db import Database, TooManyResultsError
-from app.framework.exception import ServiceException
 from app.system.error_code import STATUS_DISABLE, TENANT_DISABLE, TENANT_EXPIRE, TENANT_NOT_EXISTS
 from app.system.tenant import repository
 

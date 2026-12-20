@@ -10,10 +10,10 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.exception import ServiceException
+from app.framework.common.util.text import is_blank
 from app.framework.db import Database, auto_id
-from app.framework.exception import ServiceException
 from app.framework.tenant import TenantScope
-from app.framework.text import is_blank
 from app.framework.web.params import LongList
 from app.system.error_code import (
     MENU_COMPONENT_NAME_DUPLICATE,

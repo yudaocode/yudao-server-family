@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.framework.exception import ErrorCode
+from app.framework.common.exception import ErrorCode
 
 # ========== 参数配置 1-001-000-000 ==========
 CONFIG_NOT_EXISTS = ErrorCode(1_001_000_001, "参数配置不存在")

@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.framework.exception import ServiceException
-from app.framework.page import PageParam
+from app.framework.common.exception import ServiceException
+from app.framework.common.pojo import PageParam
 from app.framework.web.params import (
     DATE_TIME_FORMAT,
     InvalidPropertyError,

@@ -11,7 +11,7 @@ from typing import Any
 
 from redis.asyncio import Redis
 
-from app.framework import javaprops
+from app.framework.common.util import properties
 from app.framework.web.result import RespModel
 
 _LONG_TEXT = re.compile(r"[+-]?[0-9]+")
@@ -26,7 +26,7 @@ class CommandStatRespVO(RespModel):
 
 class RedisMonitorRespVO(RespModel):
     """管理后台 - Redis 监控信息 Response VO。info 是 Properties：键值都是字符串，按底层 ConcurrentHashMap 的遍历顺序
-    输出（`framework.javaprops`）。"""
+    输出（`framework.common.util.properties`）。"""
 
     info: dict[str, str]
     db_size: int
@@ -49,9 +49,9 @@ class RedisMonitorService:
 
     async def get_monitor_info(self) -> RedisMonitorRespVO:
         """依次执行 INFO、DBSIZE、INFO commandstats，任何一步失败按系统异常。"""
-        info = javaprops.load(await self._info())
+        info = properties.load(await self._info())
         db_size = int(await self._client.dbsize())
-        stats = javaprops.load(await self._info("commandstats"))
+        stats = properties.load(await self._info("commandstats"))
         return RedisMonitorRespVO(info=dict(info), db_size=db_size, command_stats=build_command_stats(stats))
 
     async def _info(self, *section: str) -> str:

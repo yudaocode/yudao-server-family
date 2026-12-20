@@ -1,4 +1,4 @@
-"""异常安全投影（app.framework.safe_exception）的单测：应用日志与 API 错误日志共用同一投影。
+"""异常安全投影（app.framework.common.exception.safe_exception）的单测：应用日志与 API 错误日志共用同一投影。
 
 所有敏感值都是合成占位值（PLACEHOLDER-*），断言投影结果里不出现。
 """
@@ -13,10 +13,9 @@ from unittest import mock
 
 import pytest
 
-from app.framework import safe_exception
 from app.framework.apilog.exception import exception_columns
-from app.framework.logging import JsonFormatter
-from app.framework.safe_exception import (
+from app.framework.common.exception import safe_exception
+from app.framework.common.exception.safe_exception import (
     MAX_CHAIN,
     RAW_MAX_LENGTH,
     SUMMARY_MAX_LENGTH,
@@ -24,6 +23,7 @@ from app.framework.safe_exception import (
     safe_message,
     safe_summary,
 )
+from app.framework.config import JsonFormatter
 
 SECRETS = (
     "PLACEHOLDER-PW",

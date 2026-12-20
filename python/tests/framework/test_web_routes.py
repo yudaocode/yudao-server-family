@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
 from app.framework.security import LoginUser
 from app.framework.web.cors import CorsMiddleware
 from app.framework.web.errors import SystemExceptionMiddleware, install_exception_handlers

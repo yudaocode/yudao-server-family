@@ -10,6 +10,7 @@ from typing import Any, cast
 from sqlalchemy import ColumnElement, CursorResult, RowMapping, Select, Table, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import (
     audit_values,
     between_if_present,
@@ -20,8 +21,8 @@ from app.framework.db import (
     mark_deleted_by,
     not_deleted,
     one_mapping,
+    paginate,
 )
-from app.framework.page import PageParam, PageResult, paginate
 from app.framework.web.params import TimeRange
 from app.system.models.tables import sms_channel, sms_code, sms_log, sms_template
 

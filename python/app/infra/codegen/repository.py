@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import RowMapping, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import (
     audit_values,
     between_if_present,
@@ -19,8 +20,8 @@ from app.framework.db import (
     mark_deleted_by,
     not_deleted,
     one_mapping,
+    paginate,
 )
-from app.framework.page import PageParam, PageResult, paginate
 from app.infra.models.tables import codegen_column, codegen_table
 
 

@@ -1,7 +1,7 @@
 """Infra Redis 监控的真库集成：本轮专用 Redis，经 ASGI 进程内调用路由。
 
-覆盖：INFO 原文按 Properties#load 解析后的键与遍历顺序（与 framework.javaprops 对同一份原文的结果一致）、DBSIZE、
-INFO commandstats 换算出的命令统计（本次请求执行过的 info、dbsize 已计入）；权限码与未登录。
+覆盖：INFO 原文按 Properties#load 解析后的键与遍历顺序（与 framework.common.util.properties 对同一份原文的结果
+一致）、DBSIZE、INFO commandstats 换算出的命令统计（本次请求执行过的 info、dbsize 已计入）；权限码与未登录。
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from redis.asyncio import Redis
 
-from app.framework import javaprops
+from app.framework.common.util import properties
 
 from .conftest import Env
 from .test_auth_flow import UNAUTHORIZED
@@ -42,7 +42,7 @@ async def test_monitor_info(env: Env) -> None:
     assert all(isinstance(key, str) and isinstance(value, str) for key, value in info.items())
     assert "redis_version" in info and "used_memory" in info
     # 键的集合与 INFO 原文的行序在相邻两次调用间不变，Properties 的遍历顺序只由二者决定
-    assert list(info) == [key for key, _ in javaprops.load(await raw_info(env))]
+    assert list(info) == [key for key, _ in properties.load(await raw_info(env))]
     assert isinstance(data["dbSize"], int) and data["dbSize"] >= 1
     stats = {item["command"]: item for item in data["commandStats"]}
     assert all(list(item) == ["command", "calls", "usec"] for item in data["commandStats"])

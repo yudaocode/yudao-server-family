@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from app.framework.exception import ServiceException
-from app.framework.json_value import parse_first, write_json
+from app.framework.common.exception import ServiceException
+from app.framework.common.util.json import parse_first, write_json
 from app.framework.tenant import TenantScope
 from app.framework.web.request import java_url_encode
 from app.system.sms.code import (

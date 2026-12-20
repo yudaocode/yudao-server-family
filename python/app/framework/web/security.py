@@ -17,8 +17,8 @@ from typing import Any
 
 from starlette.requests import Request
 
+from app.framework.common.exception import FORBIDDEN, UNAUTHORIZED, ServiceException
 from app.framework.datapermission import DataScope
-from app.framework.exception import FORBIDDEN, UNAUTHORIZED, ServiceException
 from app.framework.operatelog import OperateRequest
 from app.framework.security import (
     TENANT_ID_HEADER,

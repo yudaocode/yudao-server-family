@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.framework.json_value import object_string, parse_first
+from app.framework.common.util.json import object_string, parse_first
 from app.system.sms.javamap import (
     BigDec,
     HutoolValue,

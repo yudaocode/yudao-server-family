@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
 from app.infra.file.client_config import (
     ConfigNumberFormatError,
     UnknownStorageError,

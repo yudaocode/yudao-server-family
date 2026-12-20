@@ -10,7 +10,7 @@ from datetime import datetime, tzinfo
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.framework.exception import invalid_param
+from app.framework.common.exception import invalid_param
 from app.framework.web.body import FieldType, RawMember, array_elements, decode_nested_object, iter_object
 from app.framework.web.params import QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json, field_types, read_json_body

@@ -22,7 +22,7 @@ import httpx
 import pytest
 
 from app.framework.apilog.json_sanitize import quote_json
-from app.framework.json_value import parse_first
+from app.framework.common.util.json import parse_first
 from app.system.sms import client as client_module
 from app.system.sms.client import (
     ClientOptions,

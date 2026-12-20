@@ -5,8 +5,8 @@ from typing import Annotated
 
 from sqlalchemy import RowMapping
 
-from app.framework.hashset import parse_long_set_keep_null
-from app.framework.text import split_trim
+from app.framework.common.util.collection import parse_long_set_keep_null
+from app.framework.common.util.text import split_trim
 from app.framework.web.request import DateTime, Int32, Int64, Int64List, ReqModel, StringList
 from app.framework.web.result import RespModel
 from app.framework.web.validation import InEnum, Length, NotEmpty, NotNull, Pattern, Size, assert_true

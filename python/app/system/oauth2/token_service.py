@@ -27,9 +27,9 @@ from redis.asyncio import Redis
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.exception import ServiceException
+from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database
-from app.framework.exception import ServiceException
-from app.framework.page import PageParam, PageResult
 from app.framework.security import USER_TYPE_ADMIN, LoginUser
 from app.framework.tasks import PostCommitTasks
 from app.framework.tenant import TenantScope

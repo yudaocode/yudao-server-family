@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from app.framework.exception import ServiceException
-from app.framework.text import is_type_json
+from app.framework.common.exception import ServiceException
+from app.framework.common.util.text import is_type_json
 from app.framework.web.body import decode_object
 from app.framework.web.request import Params, field_types
 from app.framework.web.validation import first_violation

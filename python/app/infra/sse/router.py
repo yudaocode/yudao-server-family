@@ -7,7 +7,7 @@ from typing import Annotated
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
 from app.framework.security import USER_TYPE_ADMIN
 from app.framework.sse.handler import PATH, SseConfig
 from app.framework.sse.sender import SseSender

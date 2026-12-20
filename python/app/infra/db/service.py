@@ -14,9 +14,9 @@ from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.exception import ServiceException
 from app.framework.db import Database, auto_id
 from app.framework.db_encryptor import Encryptor
-from app.framework.exception import ServiceException
 from app.infra.db import repository
 from app.infra.db.jdbc import is_connection_ok
 from app.infra.db.schemas import DataSourceConfigSaveReqVO

@@ -1,4 +1,4 @@
-"""Java 对象模型（framework.json_value）：数字类型与写出边界、toString、读取上限与根值之后的内容。站内信的 55 条
+"""Java 对象模型（framework.common.util.json）：数字类型与写出边界、toString、读取上限与根值之后的内容。站内信的 55 条
 实跑对照在 tests/system/test_notify_params.py。"""
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.framework.json_value import (
+from app.framework.common.util.json import (
     MAX_DEPTH,
     JsonValueError,
     NumberText,

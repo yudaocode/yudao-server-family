@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
 from app.framework.web.params import DATE_TIME_FORMAT, QueryBinder, parse_date_time, parse_iso_date_time
 from app.framework.web.request import Params
 

@@ -24,9 +24,9 @@ from starlette.responses import Response
 from starlette.websockets import WebSocket
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
+from app.framework.common.util.text import utf16_length
 from app.framework.security import TOKEN_HEADER, TOKEN_PARAMETER, LoginUser, SecurityBackend, obtain_authorization
-from app.framework.text import utf16_length
 from app.framework.web.body import FieldType, decode_object
 from app.framework.web.security import authenticate
 from app.framework.websocket.session import CLOSE_GOING_AWAY, CLOSE_REPLACED, CLOSE_WAIT, Session, SessionManager

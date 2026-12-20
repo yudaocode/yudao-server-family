@@ -17,8 +17,8 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 
+from app.framework.common.exception import NOT_IMPLEMENTED, ServiceException
 from app.framework.db import POSTGRESQL
-from app.framework.exception import NOT_IMPLEMENTED, ServiceException
 from app.framework.web.params import LongList
 from app.infra.codegen import repository
 from app.infra.codegen.meta import DbTableInfo, MetaReader

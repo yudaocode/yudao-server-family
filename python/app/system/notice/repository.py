@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, RowMapping, Select, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import (
     audit_values,
     eq_if_present,
@@ -17,8 +18,8 @@ from app.framework.db import (
     like_if_present,
     mark_deleted_by,
     not_deleted,
+    paginate,
 )
-from app.framework.page import PageParam, PageResult, paginate
 from app.framework.tenant import TenantScope
 from app.system.models.tables import notice
 

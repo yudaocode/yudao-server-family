@@ -29,6 +29,7 @@ from sqlalchemy import (
     Table,
     TypeDecorator,
     Update,
+    func,
     text,
     true,
     update,
@@ -43,8 +44,9 @@ from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.operators import OperatorClass
 from sqlalchemy.types import DateTime, TypeEngine
 
-from app.framework.number import float32_text, round_float32
-from app.framework.text import has_text
+from app.framework.common.pojo import PAGE_SIZE_NONE, PageParam, PageParamNullError, PageResult
+from app.framework.common.util.number import float32_text, round_float32
+from app.framework.common.util.text import has_text
 
 logger = logging.getLogger(__name__)
 
@@ -483,6 +485,29 @@ async def one_mapping(session: AsyncSession, stmt: Select[Any]) -> RowMapping | 
             f"Expected one result (or null) to be returned by selectOne(), but found: {len(rows)}"
         )
     return rows[0] if rows else None
+
+
+async def paginate(
+    session: AsyncSession, stmt: Select[Any], order_by: Sequence[Any], page: PageParam
+) -> PageResult[RowMapping]:
+    """MyBatis-Plus 分页插件 + BaseMapperX#selectPage：先 COUNT，为 0 时不查列表；PAGE_SIZE_NONE 时查全部、总数取
+    列表长度。pageNo 小于 1 时偏移按 0，pageSize 为 0 时列表为空。只有不做 @Valid 的接口会遇到：pageSize 为 null，
+    或不是 PAGE_SIZE_NONE 时 pageNo 为 null，按系统异常；pageSize 为其它负数时分页插件不统计总数、不加 LIMIT，查全部、
+    总数为 0。"""
+    if page.page_size == PAGE_SIZE_NONE and not page.size_null:
+        rows = list((await session.execute(stmt.order_by(*order_by))).mappings())
+        return PageResult(rows, len(rows))
+    if page.size_null or page.no_null:
+        raise PageParamNullError("分页参数为 null（MyBatisUtils#buildPage 拆箱 NPE）")
+    if page.page_size < 0:
+        return PageResult(list((await session.execute(stmt.order_by(*order_by))).mappings()), 0)
+    count_stmt = stmt.with_only_columns(func.count(), maintain_column_froms=True).order_by(None)
+    total = int((await session.execute(count_stmt)).scalar_one())
+    if total == 0 or page.page_size == 0:
+        return PageResult([], total)
+    offset = (page.page_no - 1) * page.page_size if page.page_no > 0 else 0
+    rows = list((await session.execute(stmt.order_by(*order_by).offset(offset).limit(page.page_size))).mappings())
+    return PageResult(rows, total)
 
 
 # 实体的 `@KeySequence` 不是「<表名>_seq」的表。Java 9be291b 只有 OAuth2RefreshTokenDO：与 OAuth2AccessTokenDO 共用

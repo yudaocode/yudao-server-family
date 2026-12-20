@@ -448,7 +448,7 @@ class PyContext:
             if any(name in text for text in save)
         }
         first: dict[str, set[str]] = {
-            "app.framework.page": {"PageParam"},
+            "app.framework.common.pojo": {"PageParam"},
             "app.framework.web.request": markers | {"ReqModel"},
             "app.framework.web.result": {"RespModel"},
         }
@@ -487,15 +487,16 @@ class PyContext:
             sqlalchemy.add("true")
         if "json_array_contains_if_present" in helpers:
             sqlalchemy |= {"not_", "or_"}
-        db = {"audit_values", "first_mapping", "insert_returning_id"} | ({"not_deleted"} if self.has_deleted else set())
+        db = {"audit_values", "first_mapping", "insert_returning_id", "paginate"}
+        db |= {"not_deleted"} if self.has_deleted else set()
         db |= {
             name
             for name in ("eq_if_present", "like_if_present", "between_if_present")
             if self.uses(self.page_columns, name + "(")
         }
         first: dict[str, set[str]] = {
+            "app.framework.common.pojo": {"PageResult"},
             "app.framework.db": db,
-            "app.framework.page": {"PageResult", "paginate"},
             "app.framework.tenant": {"TenantScope"},
             self.package + ".models": {"table"},
             self.package + ".schemas": {self.klass + "PageReqVO"},
@@ -506,8 +507,8 @@ class PyContext:
     def service_imports(self) -> str:
         first: dict[str, set[str]] = {
             "app.framework.db": {"Database"},
-            "app.framework.exception": {"ServiceException"},
-            "app.framework.page": {"PageResult"},
+            "app.framework.common.exception": {"ServiceException"},
+            "app.framework.common.pojo": {"PageResult"},
             "app.framework.tenant": {"TenantScope"},
             self.package: {"repository"},
             self.package + ".error_code": {self.error_not_exists},

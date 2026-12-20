@@ -5,7 +5,7 @@ from typing import Annotated
 
 from sqlalchemy import RowMapping
 
-from app.framework.text import is_type_json
+from app.framework.common.util.text import is_type_json
 from app.framework.web.request import Int32, Int64, NullableStringList, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import Each, NotEmpty, NotNull, Url, assert_true

@@ -1,5 +1,5 @@
 """错误日志里异常相关的列。Python 没有 Java 的异常类与栈元素，按下面的约定填写（python/AGENTS.md 第 13 节）；文本一律
-取 `framework.safe_exception` 的安全投影（类型、受控摘要、栈位置），与应用日志同一策略：
+取 `framework.common.exception.safe_exception` 的安全投影（类型、受控摘要、栈位置），与应用日志同一策略：
 
 - exception_name：异常类的全名（`模块.类名`，内置异常为 `builtins.RuntimeError` 这种形式）；
 - exception_message：`类名: 摘要`（hutool ExceptionUtil#getMessage 的格式）；root_cause 取 `__cause__` /
@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.framework.apilog.params import sub_pre
-from app.framework.safe_exception import cause_chain, frames, full_name, safe_message, safe_stack_trace
+from app.framework.common.exception.safe_exception import cause_chain, frames, full_name, safe_message, safe_stack_trace
 
 _STACK_TRACE_MAX_LENGTH = 3000
 

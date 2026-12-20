@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import parse_qsl
 from zoneinfo import ZoneInfo
 
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
 from app.framework.web.params import FORMAT_FIRST, InvalidPropertyError, QueryBinder
 from app.framework.web.request import Params
 

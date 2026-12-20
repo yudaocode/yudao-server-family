@@ -24,7 +24,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.framework.apilog.json_sanitize import double_text, quote_json
-from app.framework.text import utf16_length
+from app.framework.common.util.text import utf16_length
 
 type JsonValue = bool | str | int | float | list[JsonValue] | dict[str, JsonValue] | None
 

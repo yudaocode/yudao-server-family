@@ -10,7 +10,8 @@
   先由 `JavaFloat` 换成单精度最短文本对应的 double，写法同 `Float#toString`；JDK 17 个别值如 1e23 不是最短十进制，
   与 Java 不同，第 13 节），Infinity、-Infinity、NaN 输出同名字符串（Jackson WRITE_NAN_AS_STRINGS）；
 - 空值照常输出 null，不省略；Pydantic 模型按字段声明顺序、camelCase 别名输出；
-- `RawJson` 是已按 Java 侧类型写好的 JSON 片段（如 `Map<String, Object>` 的值，见 framework.json_value），原样嵌入。
+- `RawJson` 是已按 Java 侧类型写好的 JSON 片段（如 `Map<String, Object>` 的值，见 framework.common.util.json），
+  原样嵌入。
 """
 
 from __future__ import annotations

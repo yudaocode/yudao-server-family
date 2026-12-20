@@ -12,6 +12,7 @@ from sqlalchemy.dialects import mysql, postgresql
 from sqlalchemy.engine import Dialect
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.framework.common.util.number import round_float32
 from app.framework.db import (
     MYSQL,
     MYSQL_LOCK_NAME_SQL,
@@ -29,7 +30,6 @@ from app.framework.db import (
     parse_database_url,
     parse_mysql_url,
 )
-from app.framework.number import round_float32
 from app.system.sms.code import SEND_ADVISORY_LOCK_NAME, SEND_LOCK_NAMESPACE
 
 MY = mysql.dialect()

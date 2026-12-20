@@ -14,7 +14,7 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-from app.framework.text import has_text
+from app.framework.common.util.text import has_text
 
 _MASK64 = (1 << 64) - 1
 

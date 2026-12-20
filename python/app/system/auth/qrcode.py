@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from redis.asyncio import Redis
 
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
 from app.framework.tenant import TenantScope
 from app.system.error_code import AUTH_QRCODE_ALREADY_CONFIRMED, AUTH_QRCODE_INVALID
 

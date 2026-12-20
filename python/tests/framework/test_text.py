@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.framework.text import is_blank, is_type_json
+from app.framework.common.util.text import is_blank, is_type_json
 
 
 @pytest.mark.parametrize(

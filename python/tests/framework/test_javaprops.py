@@ -1,4 +1,4 @@
-"""`framework.javaprops` 与 JDK 17.0.17 实跑结果的对照（探针与输入原样复制自 Go 参照
+"""`framework.common.util.properties` 与 JDK 17.0.17 实跑结果的对照（探针与输入原样复制自 Go 参照
 `go/internal/framework/javaprops/testdata`）。"""
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.framework import javaprops
+from app.framework.common.util import properties
 
 FIXTURES = Path(__file__).parent / "fixtures" / "javaprops"
 
@@ -62,10 +62,10 @@ def test_matches_java(path: Path) -> None:
     text = path.read_bytes().decode("utf-8", "replace")
     want = EXPECTED.get(path.name, [])
     if len(want) == 1 and want[0][0] == "!ERROR":
-        with pytest.raises(javaprops.MalformedUnicodeError):
-            javaprops.load(text)
+        with pytest.raises(properties.MalformedUnicodeError):
+            properties.load(text)
         return
-    assert javaprops.load(text) == want
+    assert properties.load(text) == want
 
 
 def _keys() -> list[str]:
@@ -75,11 +75,11 @@ def _keys() -> list[str]:
 
 def test_table_shape() -> None:
     """直接检查几处容易写错的模拟：初始表长、tryPresize 的跳跃与 lastRun 拆分。"""
-    table = javaprops._Table()
+    table = properties._Table()
     assert table.size_ctl == 16
 
     def put(key: str) -> None:
-        table.put(tuple(javaprops._encode(key)), ())
+        table.put(tuple(properties._encode(key)), ())
 
     put("a")
     assert (len(table.bins), table.size_ctl) == (16, 12)
@@ -94,22 +94,22 @@ def test_table_shape() -> None:
     assert (len(table.bins), table.size_ctl) == (128, 96)
     # 表长已到 64 以上：第 10 个先追加到链表末尾，再整条转成 TreeBin（顺序不变）；之后的新键放在 first 链最前面
     put(keys[9])
-    index = (len(table.bins) - 1) & javaprops._spread(javaprops._hash_code(tuple(javaprops._encode(keys[0]))))
+    index = (len(table.bins) - 1) & properties._spread(properties._hash_code(tuple(properties._encode(keys[0]))))
     b = table.bins[index]
     assert b is not None and b.tree
-    assert javaprops._decode(b.nodes[0].key) == keys[0]
-    assert javaprops._decode(b.nodes[-1].key) == keys[9]
+    assert properties._decode(b.nodes[0].key) == keys[0]
+    assert properties._decode(b.nodes[-1].key) == keys[9]
     put(keys[10])
-    assert javaprops._decode(b.nodes[0].key) == keys[10]
+    assert properties._decode(b.nodes[0].key) == keys[10]
 
 
 def test_hash_code_matches_java() -> None:
     # "Aa".hashCode() == "BB".hashCode() == 2112；超出 int 的部分按 32 位回绕
-    assert javaprops._hash_code(tuple(javaprops._encode("Aa"))) == 2112
-    assert javaprops._hash_code(tuple(javaprops._encode("BB"))) == 2112
+    assert properties._hash_code(tuple(properties._encode("Aa"))) == 2112
+    assert properties._hash_code(tuple(properties._encode("BB"))) == 2112
     # "polygenelubricants".hashCode() == Integer.MIN_VALUE
-    assert javaprops._hash_code(tuple(javaprops._encode("polygenelubricants"))) == 0x80000000
+    assert properties._hash_code(tuple(properties._encode("polygenelubricants"))) == 0x80000000
 
 
 def test_lone_surrogate_replaced() -> None:
-    assert javaprops.load("k=\\ud800x") == [("k", chr(0xFFFD) + "x")]
+    assert properties.load("k=\\ud800x") == [("k", chr(0xFFFD) + "x")]

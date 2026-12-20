@@ -6,7 +6,7 @@ TODO 待办：请把下面的错误码移到本模块的 error_code.py（对应 
 
 from __future__ import annotations
 
-from app.framework.exception import ErrorCode
+from app.framework.common.exception import ErrorCode
 
 # ========== <%= py_comment(table.class_comment + " TODO 补充编号") %> ==========
 <%= py.error_not_exists %> = ErrorCode(1_000_000_000, <%= py_str(table.class_comment + "不存在") %>)  # TODO 补充编号

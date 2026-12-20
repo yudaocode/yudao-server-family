@@ -14,7 +14,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import Message, Receive, Scope, Send
 
-from app.framework.exception import FORBIDDEN, ServiceException
+from app.framework.common.exception import FORBIDDEN, ServiceException
 from app.framework.security import LoginUser
 from app.framework.sse.encoder import REASON_CLIENT_CLOSE, REASON_TOKEN_INVALID, encode_connected, encode_heartbeat
 from app.framework.sse.manager import Connection, Manager, SendResult, now_millis

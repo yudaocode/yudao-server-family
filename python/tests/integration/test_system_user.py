@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from app.framework.hashset import dump_long_set
+from app.framework.common.util.collection import dump_long_set
 
 from .conftest import Env
 from .test_auth_flow import login

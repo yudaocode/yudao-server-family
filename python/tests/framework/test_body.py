@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.framework.exception import ServiceException
-from app.framework.text import split_trim
+from app.framework.common.exception import ServiceException
+from app.framework.common.util.text import split_trim
 from app.framework.web.body import (
     FieldType,
     JsonSyntaxError,

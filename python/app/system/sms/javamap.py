@@ -18,7 +18,7 @@ from enum import IntEnum
 from typing import Any
 
 from app.framework.apilog.json_sanitize import double_text
-from app.framework.json_value import JsonValue, NumberText
+from app.framework.common.util.json import JsonValue, NumberText
 from app.system.sms.types import JavaError, KeyValue
 
 # ========== java.util.HashMap 的遍历顺序 ==========

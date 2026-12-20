@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from app.framework.exception import ServiceException
-from app.framework.json_value import from_body, write_json
+from app.framework.common.exception import ServiceException
+from app.framework.common.util.json import from_body, write_json
 from app.framework.web.body import FieldType, decode_object
 from app.system.notify.params import (
     ParamsColumnError,

@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
 from app.framework.tenant import TenantScope
 from app.system.social.provider import STATE_KEY_PREFIX, RedisStateStore, SocialPlatform
 from app.system.social.schemas import SocialClientSaveReqVO

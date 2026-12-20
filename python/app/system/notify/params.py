@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 
 from app.framework.apilog.json_sanitize import quote_json
-from app.framework.json_value import JsonValue, JsonValueError, NumberText, object_string, parse_first
-from app.framework.text import has_text
+from app.framework.common.util.json import JsonValue, JsonValueError, NumberText, object_string, parse_first
+from app.framework.common.util.text import has_text
 
 # Java 的行终止符：预编译的 Pattern 不带 DOTALL 时 `.` 不匹配它们（\t、\v 等其它控制字符照常匹配）
 _LINE_TERMINATORS = "\n\r" + chr(0x85) + chr(0x2028) + chr(0x2029)

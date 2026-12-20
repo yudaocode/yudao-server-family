@@ -16,9 +16,9 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.exception import NOT_IMPLEMENTED, ServiceException
+from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database
-from app.framework.exception import NOT_IMPLEMENTED, ServiceException
-from app.framework.page import PageParam, PageResult
 from app.framework.web.params import LongList
 from app.infra.codegen import repository
 from app.infra.codegen.builder import (

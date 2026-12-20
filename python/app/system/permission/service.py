@@ -13,9 +13,9 @@ from collections.abc import Sequence
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.util.collection import hash_set_order, parse_long_set, parse_long_set_keep_null
 from app.framework.datapermission import DeptDataPermission
 from app.framework.db import Database
-from app.framework.hashset import hash_set_order, parse_long_set, parse_long_set_keep_null
 from app.framework.tenant import TenantScope
 from app.system.dept.service import DeptService
 from app.system.error_code import (

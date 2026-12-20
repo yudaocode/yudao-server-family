@@ -21,9 +21,9 @@ import pytest
 
 import app
 from app.config import load_config
+from app.framework.common.exception import ServiceException
+from app.framework.common.pojo import PageParam
 from app.framework.db import POSTGRESQL
-from app.framework.exception import ServiceException
-from app.framework.page import PageParam
 from app.framework.tenant import TenantScope
 from app.framework.web.body import decode_object
 from app.framework.web.request import field_types

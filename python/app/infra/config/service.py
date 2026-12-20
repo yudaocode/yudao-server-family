@@ -9,9 +9,9 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.exception import ServiceException
+from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database
-from app.framework.exception import ServiceException
-from app.framework.page import PageParam, PageResult
 from app.infra.config import repository
 from app.infra.config.schemas import ConfigSaveReqVO
 from app.infra.error_code import (

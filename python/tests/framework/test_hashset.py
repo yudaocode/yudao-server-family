@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.framework.hashset import dump_long_set, hash_set_order, parse_long_set, parse_long_set_keep_null
+from app.framework.common.util.collection import dump_long_set, hash_set_order, parse_long_set, parse_long_set_keep_null
 
 
 def test_bucket_order_and_dedup() -> None:

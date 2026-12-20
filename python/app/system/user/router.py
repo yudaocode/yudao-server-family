@@ -5,8 +5,8 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.common.util.text import is_blank, trim_control
 from app.framework.security import LoginUser
-from app.framework.text import is_blank, trim_control
 from app.framework.web.params import QueryBinder, optional_long, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success

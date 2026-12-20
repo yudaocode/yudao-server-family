@@ -14,6 +14,7 @@ from sqlalchemy import RowMapping, insert, select
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import (
     Database,
     audit_values,
@@ -23,9 +24,9 @@ from app.framework.db import (
     insert_returning_id,
     like_if_present,
     not_deleted,
+    paginate,
 )
 from app.framework.operatelog import OperateRecord, OperateRequest
-from app.framework.page import PageParam, PageResult, paginate
 from app.framework.tenant import TenantScope
 from app.framework.web.params import QueryBinder, TimeRange, required_long
 from app.framework.web.request import Params

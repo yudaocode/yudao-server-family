@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-from app.framework.json_value import JsonValue
-from app.framework.text import trim_blank
+from app.framework.common.util.json import JsonValue
+from app.framework.common.util.text import trim_blank
 from app.system.notify.params import format_notify_template_content, parse_template_content_params
 
 # Hutool 5.8.48 RegexPool.EMAIL（PatternPool.EMAIL 带 CASE_INSENSITIVE、没有 UNICODE_CASE，只按 ASCII 忽略大小写）：

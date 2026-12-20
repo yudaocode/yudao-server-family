@@ -21,7 +21,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.framework.apilog.json_sanitize import double_text, quote_json
-from app.framework.exception import invalid_param
+from app.framework.common.exception import invalid_param
 from app.framework.web.body import parse_decimal_int
 from app.framework.web.validation import is_java_url
 from app.infra.error_code import (

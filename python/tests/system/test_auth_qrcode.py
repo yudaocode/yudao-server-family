@@ -10,7 +10,7 @@ from typing import Any, cast
 import pytest
 from redis.asyncio import Redis
 
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
 from app.framework.tenant import TenantScope
 from app.framework.web.validation import first_violation
 from app.system.auth.qrcode import (

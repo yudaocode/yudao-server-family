@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import RowMapping, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import (
     audit_values,
     eq_if_present,
@@ -18,8 +19,8 @@ from app.framework.db import (
     like_if_present,
     mark_deleted,
     not_deleted,
+    paginate,
 )
-from app.framework.page import PageParam, PageResult, paginate
 from app.framework.tenant import TenantScope
 from app.system.models.tables import oauth2_access_token as access_table
 from app.system.models.tables import oauth2_code as code_table

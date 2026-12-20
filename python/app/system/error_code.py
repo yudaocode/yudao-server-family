@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.framework.exception import ErrorCode
+from app.framework.common.exception import ErrorCode
 
 # ========== AUTH 模块 1-002-000-000 ==========
 AUTH_LOGIN_BAD_CREDENTIALS = ErrorCode(1_002_000_000, "登录失败，账号密码不正确")

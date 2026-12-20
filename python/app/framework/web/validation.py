@@ -16,8 +16,8 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
-from app.framework.exception import invalid_param
-from app.framework.text import trim_control, utf16_length
+from app.framework.common.exception import invalid_param
+from app.framework.common.util.text import trim_control, utf16_length
 from app.framework.web.body import parse_decimal_int
 
 

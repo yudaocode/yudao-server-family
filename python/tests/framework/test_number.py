@@ -1,4 +1,4 @@
-"""Java double、float 的取值规则（app.framework.number）。期望值来自固定 Java 9be291b8 的实跑：请求体
+"""Java double、float 的取值规则（app.framework.common.util.number）。期望值来自固定 Java 9be291b8 的实跑：请求体
 （fixtures/decimal_notnull_java_probe.tsv，Jackson 2.21.4）、生成接口写库读回（python/AGENTS.md 第 13 节），以及 JDK 17
 `Float.parseFloat`、`Double.valueOf` 的已知结果。"""
 
@@ -9,7 +9,7 @@ import struct
 
 import pytest
 
-from app.framework.number import float32_text, parse_float, round_float32
+from app.framework.common.util.number import float32_text, parse_float, round_float32
 
 
 def _single(value: float) -> float:

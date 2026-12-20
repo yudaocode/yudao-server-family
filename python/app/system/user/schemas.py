@@ -6,7 +6,7 @@ from typing import Annotated
 
 from sqlalchemy import RowMapping
 
-from app.framework.hashset import parse_long_set
+from app.framework.common.util.collection import parse_long_set
 from app.framework.web.request import Int32, Int64, Int64List, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import (

@@ -15,8 +15,8 @@ from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 from starlette.requests import Request
 
-from app.framework.exception import ServiceException, missing_param
-from app.framework.text import trim_control
+from app.framework.common.exception import ServiceException, missing_param
+from app.framework.common.util.text import trim_control
 from app.framework.web.body import (
     MAX_BODY_BYTES,
     FieldType,

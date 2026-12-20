@@ -12,7 +12,7 @@ import sys
 from datetime import UTC, datetime
 from typing import Any
 
-from app.framework.safe_exception import safe_stack_trace
+from app.framework.common.exception.safe_exception import safe_stack_trace
 
 # color_message 是 uvicorn 附带的终端着色版本，JSON 日志里不要
 _STANDARD_ATTRS = frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, None)).keys()) | {

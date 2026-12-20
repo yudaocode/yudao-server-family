@@ -23,7 +23,7 @@ from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
 from app.framework.web.disposition import form_data_part, spring_disposition_valid, spring_filename
 
 # 上限取固定 Java 的实际配置：spring.servlet.multipart 的 max-request-size 32MB、max-file-size 16MB（对每个部件生效），

@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from app.framework.exception import ServiceException
-from app.framework.text import has_text, is_blank, utf16_length
+from app.framework.common.exception import ServiceException
+from app.framework.common.util.text import has_text, is_blank, utf16_length
 from app.framework.web.validation import NotBlank, Size, first_violation, full_match_ascii, is_email, validate
 from app.system.auth.schemas import AuthLoginReqVO
 from app.system.dept.schemas import DeptSaveReqVO

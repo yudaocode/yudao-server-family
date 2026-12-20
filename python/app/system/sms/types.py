@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
-from app.framework.json_value import JsonValue
+from app.framework.common.util.json import JsonValue
 
 # 渠道编码，对应 Java SmsChannelEnum
 CHANNEL_DEBUG_DING_TALK = "DEBUG_DING_TALK"

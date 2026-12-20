@@ -15,9 +15,9 @@ from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.captcha.engine import CaptchaEngine
+from app.framework.common.exception import ServiceException, invalid_param
 from app.framework.datapermission import DataScope
 from app.framework.db import Database
-from app.framework.exception import ServiceException, invalid_param
 from app.framework.operatelog import OperateRequest
 from app.framework.security import USER_TYPE_ADMIN
 from app.framework.tenant import TenantScope

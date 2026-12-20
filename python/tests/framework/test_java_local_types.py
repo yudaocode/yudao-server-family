@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.framework.apilog.routes import Route, lookup_route, register_routes
-from app.framework.exception import ServiceException
+from app.framework.common.exception import ServiceException
 from app.framework.web.body import FieldType, decode_object
 from app.framework.web.encoding import dumps
 from app.framework.web.params import QueryBinder

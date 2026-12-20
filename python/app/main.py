@@ -23,8 +23,8 @@ from app.config import Config, ConfigError, load_config
 from app.framework import redis as redis_support
 from app.framework.apilog.dispatcher import ApiLogDispatcher
 from app.framework.captcha.engine import CaptchaEngine
+from app.framework.config import STARTUP_LOGGER, setup_logging
 from app.framework.db import Database, SchemaCheckError, check_columns
-from app.framework.logging import STARTUP_LOGGER, setup_logging
 from app.framework.operatelog import PostCommitLogWriter
 from app.framework.sse.handler import SseHandler
 from app.framework.sse.manager import Manager as SseManager

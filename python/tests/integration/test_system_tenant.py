@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from app.framework.hashset import hash_set_order
+from app.framework.common.util.collection import hash_set_order
 
 from .conftest import Env
 from .test_auth_flow import INFO, bearer, login
