@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	fwdict "yudao-server-family/go/internal/framework/dict"
 	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/web"
 )
@@ -33,15 +34,15 @@ func NewExcelDicts(service *Service) *ExcelDicts {
 	return &ExcelDicts{service: service}
 }
 
-// GetDictDataList excel.DictAPI。
-func (d *ExcelDicts) GetDictDataList(ctx context.Context, dictType string) ([]excel.DictData, error) {
+// GetDictDataList fwdict.DictAPI。
+func (d *ExcelDicts) GetDictDataList(ctx context.Context, dictType string) ([]fwdict.DictData, error) {
 	rows, err := d.service.GetDictDataListByDictType(ctx, dictType)
 	if err != nil {
 		return nil, err
 	}
-	list := make([]excel.DictData, len(rows))
+	list := make([]fwdict.DictData, len(rows))
 	for i, row := range rows {
-		list[i] = excel.DictData{Value: row.Value, Label: row.Label}
+		list[i] = fwdict.DictData{Value: row.Value, Label: row.Label}
 	}
 	return list, nil
 }
@@ -59,10 +60,10 @@ func (h *Handler) exportType(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), NewExcelDicts(h.service))
+	dicts := fwdict.NewDicts(c.Request.Context(), NewExcelDicts(h.service))
 	sheet := excel.NewSheet("数据", "字典主键", "字典名称", "字典类型", "状态")
 	for _, row := range page.List {
-		status, err := dicts.Cell(TypeCommonStatus, row.Status)
+		status, err := excel.DictCell(dicts, TypeCommonStatus, row.Status)
 		if err != nil {
 			web.Fail(c, err)
 			return
@@ -85,10 +86,10 @@ func (h *Handler) exportData(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), NewExcelDicts(h.service))
+	dicts := fwdict.NewDicts(c.Request.Context(), NewExcelDicts(h.service))
 	sheet := excel.NewSheet("数据", "字典编码", "字典排序", "字典标签", "字典键值", "字典类型", "状态")
 	for _, row := range page.List {
-		status, err := dicts.Cell(TypeCommonStatus, row.Status)
+		status, err := excel.DictCell(dicts, TypeCommonStatus, row.Status)
 		if err != nil {
 			web.Fail(c, err)
 			return

@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	fwdict "yudao-server-family/go/internal/framework/dict"
 	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -63,11 +64,11 @@ func SimpleOf(row model.Post) PostSimpleRespVO {
 // Handler 管理后台 - 岗位。
 type Handler struct {
 	service *Service
-	dicts   excel.DictAPI
+	dicts   fwdict.DictAPI
 }
 
 // NewHandler 构造岗位 handler；dicts 是导出的字典列用的字典数据。
-func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+func NewHandler(service *Service, dicts fwdict.DictAPI) *Handler {
 	return &Handler{service: service, dicts: dicts}
 }
 
@@ -205,10 +206,10 @@ func (h *Handler) export(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	dicts := fwdict.NewDicts(c.Request.Context(), h.dicts)
 	sheet := excel.NewSheet("岗位列表", "岗位序号", "岗位名称", "岗位编码", "岗位排序", "状态")
 	for _, row := range page.List {
-		status, err := dicts.Cell(dict.TypeCommonStatus, row.Status)
+		status, err := excel.DictCell(dicts, dict.TypeCommonStatus, row.Status)
 		if err != nil {
 			web.Fail(c, err)
 			return

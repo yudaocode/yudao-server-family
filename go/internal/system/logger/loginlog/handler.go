@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/db"
+	fwdict "yudao-server-family/go/internal/framework/dict"
 	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -88,11 +89,11 @@ func (s *Service) GetLoginLog(ctx context.Context, scope tenant.Scope, id int64)
 // Handler 管理后台 - 登录日志。
 type Handler struct {
 	service *Service
-	dicts   excel.DictAPI
+	dicts   fwdict.DictAPI
 }
 
 // NewHandler 构造登录日志 handler；dicts 是导出的字典列用的字典数据。
-func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+func NewHandler(service *Service, dicts fwdict.DictAPI) *Handler {
 	return &Handler{service: service, dicts: dicts}
 }
 
@@ -172,15 +173,15 @@ func (h *Handler) export(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	dicts := fwdict.NewDicts(c.Request.Context(), h.dicts)
 	sheet := excel.NewSheet("数据列表", "日志主键", "日志类型", "用户账号", "登录结果", "登录 IP", "浏览器 UA", "登录时间")
 	for _, row := range page.List {
-		logType, err := dicts.Cell(dict.TypeLoginType, row.LogType)
+		logType, err := excel.DictCell(dicts, dict.TypeLoginType, row.LogType)
 		if err != nil {
 			web.Fail(c, err)
 			return
 		}
-		result, err := dicts.Cell(dict.TypeLoginResult, row.Result)
+		result, err := excel.DictCell(dicts, dict.TypeLoginResult, row.Result)
 		if err != nil {
 			web.Fail(c, err)
 			return

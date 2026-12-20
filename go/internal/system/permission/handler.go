@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	fwdict "yudao-server-family/go/internal/framework/dict"
 	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -16,11 +17,11 @@ import (
 // Handler 管理后台 - 角色、菜单、权限。
 type Handler struct {
 	service *Service
-	dicts   excel.DictAPI
+	dicts   fwdict.DictAPI
 }
 
 // NewHandler 构造角色、菜单、权限 handler；dicts 是导出的字典列用的字典数据。
-func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+func NewHandler(service *Service, dicts fwdict.DictAPI) *Handler {
 	return &Handler{service: service, dicts: dicts}
 }
 
@@ -168,15 +169,15 @@ func (h *Handler) exportRole(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	dicts := fwdict.NewDicts(c.Request.Context(), h.dicts)
 	sheet := excel.NewSheet("数据", "角色序号", "角色名称", "角色标志", "角色排序", "角色状态", "数据范围")
 	for _, row := range page.List {
-		status, err := dicts.Cell(dict.TypeCommonStatus, row.Status)
+		status, err := excel.DictCell(dicts, dict.TypeCommonStatus, row.Status)
 		if err != nil {
 			web.Fail(c, err)
 			return
 		}
-		dataScope, err := dicts.Cell(dict.TypeDataScope, row.DataScope)
+		dataScope, err := excel.DictCell(dicts, dict.TypeDataScope, row.DataScope)
 		if err != nil {
 			web.Fail(c, err)
 			return

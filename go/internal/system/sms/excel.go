@@ -3,6 +3,7 @@ package sms
 import (
 	"github.com/gin-gonic/gin"
 
+	fwdict "yudao-server-family/go/internal/framework/dict"
 	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/dict"
@@ -21,7 +22,7 @@ func (h *Handler) exportTemplate(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	dicts := fwdict.NewDicts(c.Request.Context(), h.dicts)
 	sheet := excel.NewSheet("数据", "编号", "短信签名", "开启状态", "模板编码", "模板名称", "模板内容", "备注",
 		"短信 API 的模板编号", "短信渠道编号", "短信渠道编码", "创建时间")
 	for _, row := range page.List {
@@ -30,7 +31,7 @@ func (h *Handler) exportTemplate(c *gin.Context) {
 			dictType string
 			value    any
 		}{{dict.TypeSmsTemplateType, row.Type}, {dict.TypeCommonStatus, row.Status}, {dict.TypeSmsChannelCode, row.ChannelCode}} {
-			if cells[i], err = dicts.Cell(d.dictType, d.value); err != nil {
+			if cells[i], err = excel.DictCell(dicts, d.dictType, d.value); err != nil {
 				web.Fail(c, err)
 				return
 			}
@@ -56,7 +57,7 @@ func (h *Handler) exportLog(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	dicts := fwdict.NewDicts(c.Request.Context(), h.dicts)
 	sheet := excel.NewSheet("数据", "编号", "短信渠道编号", "短信渠道编码", "模板编号", "模板编码", "短信类型", "短信内容",
 		"短信参数", "短信 API 的模板编号", "手机号", "用户编号", "用户类型", "发送状态", "发送时间", "短信 API 发送结果的编码",
 		"短信 API 发送失败的提示", "短信 API 发送返回的唯一请求 ID", "短信 API 发送返回的序号", "接收状态", "接收时间",
@@ -70,7 +71,7 @@ func (h *Handler) exportLog(c *gin.Context) {
 			{dict.TypeSmsTemplateType, row.TemplateType}, {dict.TypeUserType, row.UserType},
 			{dict.TypeSmsSendStatus, row.SendStatus}, {dict.TypeSmsReceiveStatus, row.ReceiveStatus},
 		} {
-			if cells[i], err = dicts.Cell(d.dictType, d.value); err != nil {
+			if cells[i], err = excel.DictCell(dicts, d.dictType, d.value); err != nil {
 				web.Fail(c, err)
 				return
 			}

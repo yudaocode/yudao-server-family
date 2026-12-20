@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/dict"
 	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/enums"
@@ -98,11 +99,11 @@ func LogRespOf(row model.JobLog) JobLogRespVO {
 type Handler struct {
 	service *Service
 	logs    *LogService
-	dicts   excel.DictAPI
+	dicts   dict.DictAPI
 }
 
 // NewHandler 构造定时任务 handler；dicts 是导出的字典列用的字典数据。
-func NewHandler(service *Service, logs *LogService, dicts excel.DictAPI) *Handler {
+func NewHandler(service *Service, logs *LogService, dicts dict.DictAPI) *Handler {
 	return &Handler{service: service, logs: logs, dicts: dicts}
 }
 
@@ -333,11 +334,11 @@ func (h *Handler) export(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	dicts := dict.NewDicts(c.Request.Context(), h.dicts)
 	sheet := excel.NewSheet("数据", "任务编号", "任务名称", "任务状态", "处理器的名字", "处理器的参数", "CRON 表达式",
 		"监控超时时间", "创建时间")
 	for _, row := range page.List {
-		status, err := dicts.Cell(enums.DictTypeJobStatus, row.Status)
+		status, err := excel.DictCell(dicts, enums.DictTypeJobStatus, row.Status)
 		if err != nil {
 			web.Fail(c, err)
 			return
@@ -362,11 +363,11 @@ func (h *Handler) exportLog(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	dicts := dict.NewDicts(c.Request.Context(), h.dicts)
 	sheet := excel.NewSheet("数据", "日志编号", "任务编号", "处理器的名字", "处理器的参数", "第几次执行", "开始执行时间",
 		"结束执行时间", "执行时长", "任务状态", "结果数据", "创建时间")
 	for _, row := range page.List {
-		status, err := dicts.Cell(enums.DictTypeJobLogStatus, row.Status)
+		status, err := excel.DictCell(dicts, enums.DictTypeJobLogStatus, row.Status)
 		if err != nil {
 			web.Fail(c, err)
 			return

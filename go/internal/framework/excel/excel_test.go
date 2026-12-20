@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"yudao-server-family/go/internal/framework/dict"
 )
 
 func unzip(t *testing.T, content []byte) map[string]string {
@@ -273,14 +275,14 @@ func TestReadRejectsBrokenFiles(t *testing.T) {
 	}
 }
 
-type fakeDicts map[string][]DictData
+type fakeDicts map[string][]dict.DictData
 
-func (f fakeDicts) GetDictDataList(_ context.Context, dictType string) ([]DictData, error) {
+func (f fakeDicts) GetDictDataList(_ context.Context, dictType string) ([]dict.DictData, error) {
 	return f[dictType], nil
 }
 
 func TestDicts(t *testing.T) {
-	dicts := NewDicts(context.Background(), fakeDicts{
+	dicts := dict.NewDicts(context.Background(), fakeDicts{
 		"status": {{Value: "0", Label: "开启"}, {Value: "1", Label: "关闭"}, {Value: "1", Label: "重复"}},
 		"bool":   {{Value: "true", Label: "是"}, {Value: "x", Label: "非整数"}},
 	})
@@ -290,24 +292,24 @@ func TestDicts(t *testing.T) {
 		value    any
 		want     string
 	}{{"status", &one, "关闭"}, {"status", 0, "开启"}, {"status", 9, ""}, {"bool", true, "是"}} {
-		cell, err := dicts.Cell(c.dictType, c.value)
+		cell, err := DictCell(dicts, c.dictType, c.value)
 		if err != nil || cell != Text(c.want) {
 			t.Errorf("%s %v = %+v, %v", c.dictType, c.value, cell, err)
 		}
 	}
-	if cell, err := dicts.Cell("status", (*int)(nil)); err != nil || cell != (Cell{}) {
+	if cell, err := DictCell(dicts, "status", (*int)(nil)); err != nil || cell != (Cell{}) {
 		t.Errorf("null = %+v, %v", cell, err)
 	}
 	label := "重复"
-	if got, err := dicts.Int("status", &label); err != nil || *got != 1 {
+	if got, err := DictInt(dicts, "status", &label); err != nil || *got != 1 {
 		t.Errorf("重复 = %v, %v", got, err)
 	}
 	unknown := "无"
-	if got, err := dicts.Int("status", &unknown); err != nil || got != nil {
+	if got, err := DictInt(dicts, "status", &unknown); err != nil || got != nil {
 		t.Errorf("未知标签 = %v, %v", got, err)
 	}
 	bad := "非整数"
-	if _, err := dicts.Int("bool", &bad); err == nil {
+	if _, err := DictInt(dicts, "bool", &bad); err == nil {
 		t.Error("非整数的字典值应报错")
 	}
 }

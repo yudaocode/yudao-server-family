@@ -17,6 +17,7 @@ import (
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
+	fwdict "yudao-server-family/go/internal/framework/dict"
 	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -138,17 +139,17 @@ func (h *Handler) export(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(ctx, dict.NewExcelDicts(h.service.deps.Dicts))
+	dicts := fwdict.NewDicts(ctx, dict.NewExcelDicts(h.service.deps.Dicts))
 	sheet := excel.NewSheet("数据", "用户编号", "用户名称", "用户昵称", "部门名称", "用户邮箱", "手机号码", "用户性别",
 		"帐号状态", "最后登录IP", "最后登录时间")
 	for _, row := range rows {
 		resp := RespOf(row, depts)
-		sex, err := dicts.Cell(dict.TypeUserSex, resp.Sex)
+		sex, err := excel.DictCell(dicts, dict.TypeUserSex, resp.Sex)
 		if err != nil {
 			web.Fail(c, err)
 			return
 		}
-		status, err := dicts.Cell(dict.TypeCommonStatus, resp.Status)
+		status, err := excel.DictCell(dicts, dict.TypeCommonStatus, resp.Status)
 		if err != nil {
 			web.Fail(c, err)
 			return
@@ -167,7 +168,7 @@ func (h *Handler) importTemplate(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), dict.NewExcelDicts(h.service.deps.Dicts))
+	dicts := fwdict.NewDicts(c.Request.Context(), dict.NewExcelDicts(h.service.deps.Dicts))
 	sheet := excel.NewSheet("用户列表", importHeaders...)
 	for _, sample := range []struct {
 		username, nickname string
@@ -178,12 +179,12 @@ func (h *Handler) importTemplate(c *gin.Context) {
 		{"yunai", "芋道", 1, "yunai@iocoder.cn", "15601691300", enums.SexMale, enums.StatusEnable},
 		{"yuanma", "源码", 2, "yuanma@iocoder.cn", "15601701300", enums.SexFemale, enums.StatusDisable},
 	} {
-		sex, err := dicts.Cell(dict.TypeUserSex, sample.sex)
+		sex, err := excel.DictCell(dicts, dict.TypeUserSex, sample.sex)
 		if err != nil {
 			web.Fail(c, err)
 			return
 		}
-		status, err := dicts.Cell(dict.TypeCommonStatus, sample.status)
+		status, err := excel.DictCell(dicts, dict.TypeCommonStatus, sample.status)
 		if err != nil {
 			web.Fail(c, err)
 			return
@@ -219,7 +220,7 @@ func (h *Handler) importExcel(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	rows, err := readImportRows(excel.NewDicts(ctx, dict.NewExcelDicts(h.service.deps.Dicts)), content)
+	rows, err := readImportRows(fwdict.NewDicts(ctx, dict.NewExcelDicts(h.service.deps.Dicts)), content)
 	if err != nil {
 		web.Fail(c, err)
 		return
@@ -239,7 +240,7 @@ func readUpload(file *web.UploadedFile) ([]byte, error) {
 
 // readImportRows ExcelUtils.read(file, UserImportExcelVO.class)：性别、状态按字典标签转值（只认文本单元格），部门编号
 // 不能转换为 Long 时整体报错。
-func readImportRows(dicts *excel.Dicts, content []byte) ([]UserImportExcelVO, error) {
+func readImportRows(dicts *fwdict.Dicts, content []byte) ([]UserImportExcelVO, error) {
 	rows, err := excel.Read(content)
 	if err != nil {
 		return nil, err
@@ -250,11 +251,11 @@ func readImportRows(dicts *excel.Dicts, content []byte) ([]UserImportExcelVO, er
 		if err != nil {
 			return nil, err
 		}
-		sex, err := dicts.Int(dict.TypeUserSex, row.Text(importHeaders[5]))
+		sex, err := excel.DictInt(dicts, dict.TypeUserSex, row.Text(importHeaders[5]))
 		if err != nil {
 			return nil, err
 		}
-		status, err := dicts.Int(dict.TypeCommonStatus, row.Text(importHeaders[6]))
+		status, err := excel.DictInt(dicts, dict.TypeCommonStatus, row.Text(importHeaders[6]))
 		if err != nil {
 			return nil, err
 		}

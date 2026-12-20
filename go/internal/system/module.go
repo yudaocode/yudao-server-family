@@ -10,7 +10,7 @@ import (
 
 	"yudao-server-family/go/internal/framework/captcha"
 	"yudao-server-family/go/internal/framework/datapermission"
-	"yudao-server-family/go/internal/framework/excel"
+	fwdict "yudao-server-family/go/internal/framework/dict"
 	fwjob "yudao-server-family/go/internal/framework/job"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
@@ -66,13 +66,13 @@ type Module struct {
 	permissions *permission.Service
 	sms         *sms.Service
 	mail        *mail.Service
-	dicts       excel.DictAPI
+	dicts       fwdict.DictAPI
 	jobs        []fwjob.Handler
 	handlers    []interface{ Register(web.RouteGroup) }
 }
 
 // DictAPI 给 infra 导出 Excel 的字典数据（Java DictDataApi#getDictDataList）。
-func (m *Module) DictAPI() excel.DictAPI {
+func (m *Module) DictAPI() fwdict.DictAPI {
 	return m.dicts
 }
 

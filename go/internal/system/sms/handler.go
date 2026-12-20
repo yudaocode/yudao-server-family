@@ -11,7 +11,7 @@ import (
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/excel"
+	"yudao-server-family/go/internal/framework/dict"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
@@ -238,11 +238,11 @@ func decodeTemplateParams(text *string) (json.Value, error) {
 type Handler struct {
 	service *Service
 	users   UserLookup
-	dicts   excel.DictAPI
+	dicts   dict.DictAPI
 }
 
 // NewHandler 构造短信 handler；users 用于测试发送时按用户编号取手机号，dicts 是导出的字典列用的字典数据。
-func NewHandler(service *Service, users UserLookup, dicts excel.DictAPI) *Handler {
+func NewHandler(service *Service, users UserLookup, dicts dict.DictAPI) *Handler {
 	return &Handler{service: service, users: users, dicts: dicts}
 }
 

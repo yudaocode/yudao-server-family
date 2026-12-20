@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/dict"
 	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -92,11 +93,11 @@ func errorRespOf(row model.APIErrorLog) ErrorLogRespVO {
 // Handler 管理后台 - API 访问日志、API 错误日志。
 type Handler struct {
 	service *Service
-	dicts   excel.DictAPI
+	dicts   dict.DictAPI
 }
 
 // NewHandler 构造 API 日志 handler；dicts 是导出的字典列用的字典数据。
-func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+func NewHandler(service *Service, dicts dict.DictAPI) *Handler {
 	return &Handler{service: service, dicts: dicts}
 }
 
@@ -224,17 +225,17 @@ func (h *Handler) exportAccessLog(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	dicts := dict.NewDicts(c.Request.Context(), h.dicts)
 	sheet := excel.NewSheet("数据", "日志主键", "链路追踪编号", "用户编号", "用户类型", "应用名", "请求方法名", "请求地址",
 		"请求参数", "响应结果", "用户 IP", "浏览器 UA", "操作模块", "操作名", "操作分类", "开始请求时间", "结束请求时间",
 		"执行时长", "结果码", "结果提示")
 	for _, row := range page.List {
-		userType, err := dicts.Cell(enums.DictTypeUserType, row.UserType)
+		userType, err := excel.DictCell(dicts, enums.DictTypeUserType, row.UserType)
 		if err != nil {
 			web.Fail(c, err)
 			return
 		}
-		operateType, err := dicts.Cell(enums.DictTypeOperateType, row.OperateType)
+		operateType, err := excel.DictCell(dicts, enums.DictTypeOperateType, row.OperateType)
 		if err != nil {
 			web.Fail(c, err)
 			return
@@ -263,18 +264,18 @@ func (h *Handler) exportErrorLog(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	dicts := dict.NewDicts(c.Request.Context(), h.dicts)
 	sheet := excel.NewSheet("数据", "编号", "链路追踪编号", "用户编号", "用户类型", "应用名", "请求方法名", "请求地址",
 		"请求参数", "用户 IP", "浏览器 UA", "异常发生时间", "异常名", "异常导致的消息", "异常导致的根消息", "异常的栈轨迹",
 		"异常发生的类全名", "异常发生的类文件", "异常发生的方法名", "异常发生的方法所在行", "处理状态", "处理时间",
 		"处理用户编号", "创建时间")
 	for _, row := range page.List {
-		userType, err := dicts.Cell(enums.DictTypeUserType, row.UserType)
+		userType, err := excel.DictCell(dicts, enums.DictTypeUserType, row.UserType)
 		if err != nil {
 			web.Fail(c, err)
 			return
 		}
-		processStatus, err := dicts.Cell(enums.DictTypeAPIErrorLogProcessStatus, row.ProcessStatus)
+		processStatus, err := excel.DictCell(dicts, enums.DictTypeAPIErrorLogProcessStatus, row.ProcessStatus)
 		if err != nil {
 			web.Fail(c, err)
 			return

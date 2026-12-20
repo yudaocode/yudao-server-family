@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/common/exception"
+	fwdict "yudao-server-family/go/internal/framework/dict"
 	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/dict"
@@ -16,11 +17,11 @@ import (
 // Handler 管理后台 - 租户、租户套餐。
 type Handler struct {
 	service *Service
-	dicts   excel.DictAPI
+	dicts   fwdict.DictAPI
 }
 
 // NewHandler 构造租户 handler；dicts 是导出的字典列用的字典数据。
-func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+func NewHandler(service *Service, dicts fwdict.DictAPI) *Handler {
 	return &Handler{service: service, dicts: dicts}
 }
 
@@ -193,10 +194,10 @@ func (h *Handler) exportTenant(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	dicts := fwdict.NewDicts(c.Request.Context(), h.dicts)
 	sheet := excel.NewSheet("数据", "租户编号", "租户名", "联系人", "联系手机", "状态", "创建时间")
 	for _, row := range page.List {
-		status, err := dicts.Cell(dict.TypeCommonStatus, row.Status)
+		status, err := excel.DictCell(dicts, dict.TypeCommonStatus, row.Status)
 		if err != nil {
 			web.Fail(c, err)
 			return

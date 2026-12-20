@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/dict"
 	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/enums"
@@ -56,11 +57,11 @@ func RespOf(row model.Config) ConfigRespVO {
 // Handler 管理后台 - 参数配置。
 type Handler struct {
 	service *Service
-	dicts   excel.DictAPI
+	dicts   dict.DictAPI
 }
 
 // NewHandler 构造参数配置 handler；dicts 是导出的字典列用的字典数据。
-func NewHandler(service *Service, dicts excel.DictAPI) *Handler {
+func NewHandler(service *Service, dicts dict.DictAPI) *Handler {
 	return &Handler{service: service, dicts: dicts}
 }
 
@@ -202,15 +203,15 @@ func (h *Handler) export(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	dicts := excel.NewDicts(c.Request.Context(), h.dicts)
+	dicts := dict.NewDicts(c.Request.Context(), h.dicts)
 	sheet := excel.NewSheet("数据", "参数配置序号", "参数分类", "参数名称", "参数键名", "参数键值", "参数类型", "是否可见", "备注", "创建时间")
 	for _, row := range page.List {
-		configType, err := dicts.Cell(enums.DictTypeConfigType, row.Type)
+		configType, err := excel.DictCell(dicts, enums.DictTypeConfigType, row.Type)
 		if err != nil {
 			web.Fail(c, err)
 			return
 		}
-		visible, err := dicts.Cell(enums.DictTypeBooleanString, row.Visible)
+		visible, err := excel.DictCell(dicts, enums.DictTypeBooleanString, row.Visible)
 		if err != nil {
 			web.Fail(c, err)
 			return
