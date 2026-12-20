@@ -7,7 +7,7 @@ namespace app\infra\logger;
 use app\framework\apilog\ApiAccessLogRecord;
 use app\framework\apilog\ApiErrorLogRecord;
 use app\framework\apilog\ApiLogWriter;
-use app\framework\apilog\JavaText;
+use app\framework\apilog\StringUtils;
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
@@ -73,7 +73,7 @@ final class ApiLogService implements ApiLogWriter
             'application_name' => self::APPLICATION_NAME,
             'request_method' => $log->requestMethod,
             'request_url' => $log->requestUrl,
-            'request_params' => $log->requestParams === null ? null : JavaText::maxLength($log->requestParams, self::REQUEST_PARAMS_MAX_LENGTH),
+            'request_params' => $log->requestParams === null ? null : StringUtils::maxLength($log->requestParams, self::REQUEST_PARAMS_MAX_LENGTH),
             'user_ip' => $log->userIp,
             'user_agent' => $log->userAgent,
             'operate_module' => $log->operateModule,
@@ -83,7 +83,7 @@ final class ApiLogService implements ApiLogWriter
             'end_time' => $this->time($log->endTime),
             'duration' => $log->duration,
             'result_code' => $log->resultCode,
-            'result_msg' => JavaText::maxLength($log->resultMsg, self::RESULT_MSG_MAX_LENGTH),
+            'result_msg' => StringUtils::maxLength($log->resultMsg, self::RESULT_MSG_MAX_LENGTH),
             'tenant_id' => $log->tenantId,
         ], null, $this->config->now());
     }
@@ -98,7 +98,7 @@ final class ApiLogService implements ApiLogWriter
             'application_name' => self::APPLICATION_NAME,
             'request_method' => $log->requestMethod,
             'request_url' => $log->requestUrl,
-            'request_params' => JavaText::maxLength($log->requestParams, self::REQUEST_PARAMS_MAX_LENGTH),
+            'request_params' => StringUtils::maxLength($log->requestParams, self::REQUEST_PARAMS_MAX_LENGTH),
             'user_ip' => $log->userIp,
             'user_agent' => $log->userAgent,
             'exception_time' => $this->time($log->exceptionTime),

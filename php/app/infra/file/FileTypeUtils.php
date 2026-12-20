@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\infra\file;
 
-use app\framework\apilog\JavaText;
+use app\framework\apilog\StringUtils;
 use app\framework\web\HttpUtils;
 use app\infra\file\filetype\FileTypes;
 use think\Response;
@@ -72,7 +72,7 @@ final class FileTypeUtils
             return 'download';
         }
         $out = '';
-        foreach (mb_str_split(JavaText::scrub($filename), 1, 'UTF-8') as $char) {
+        foreach (mb_str_split(StringUtils::scrub($filename), 1, 'UTF-8') as $char) {
             $code = mb_ord($char, 'UTF-8');
             $out .= match (true) {
                 $char === '"', $char === '\\' => '\\' . $char,

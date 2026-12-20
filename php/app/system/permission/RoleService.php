@@ -14,7 +14,7 @@ use app\framework\operatelog\OperateLogRequest;
 use app\framework\operatelog\OperateLogs;
 use app\framework\operatelog\OperateLogWriter;
 use app\framework\tenant\TenantScope;
-use app\framework\web\LongList;
+use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
 use app\system\Enums;
 use app\system\ErrorCode;

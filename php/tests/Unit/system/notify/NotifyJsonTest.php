@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace tests\Unit\system\notify;
 
 use app\framework\common\exception\ServiceException;
-use app\framework\web\JavaJson;
-use app\framework\web\JsonBody;
-use app\framework\web\Params;
-use app\framework\web\RawJson;
+use app\framework\web\binding\Params;
+use app\framework\web\json\Json;
+use app\framework\web\json\JsonBody;
+use app\framework\web\json\RawJson;
 use app\system\notify\NotifyJson;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -134,7 +134,7 @@ final class NotifyJsonTest extends TestCase
      */
     public function testRawJsonEmbedding(): void
     {
-        $json = JavaJson::encode(['a' => new RawJson('{"x":1.0E7}'), 'b' => "\u{E000}0\u{E000}", 'c' => [new RawJson('[1,"2"]')]]);
+        $json = Json::encode(['a' => new RawJson('{"x":1.0E7}'), 'b' => "\u{E000}0\u{E000}", 'c' => [new RawJson('[1,"2"]')]]);
         self::assertSame('{"a":{"x":1.0E7},"b":"' . "\u{E000}0\u{E000}" . '","c":[[1,"2"]]}', $json);
     }
 

@@ -7,7 +7,7 @@ namespace app\system\job;
 use app\framework\job\JobHandler;
 use app\framework\job\RootCauseMessage;
 use app\framework\tenant\TenantScope;
-use app\framework\web\JavaJson;
+use app\framework\web\json\Json;
 use app\system\tenant\TenantRepository;
 use app\system\user\AdminUserRepository;
 use Psr\Log\LoggerInterface;
@@ -65,7 +65,7 @@ final class DemoJob implements JobHandler
     {
         $parts = [];
         foreach (ConcurrentHashMapOrder::of(array_keys($results)) as $tenantId) {
-            $parts[] = JavaJson::encode((string) $tenantId) . ':' . JavaJson::encode($results[$tenantId]);
+            $parts[] = Json::encode((string) $tenantId) . ':' . Json::encode($results[$tenantId]);
         }
 
         return '{' . implode(',', $parts) . '}';

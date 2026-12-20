@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\sms\client;
 
-use app\framework\apilog\JavaText;
+use app\framework\apilog\StringUtils;
 use app\framework\db\Db;
 use app\system\notify\NotifyJson;
 use app\system\sms\SmsConstants;
@@ -31,8 +31,8 @@ final class DebugDingTalkSmsClient extends AbstractSmsClient
         $content = "【模拟短信】\n手机号：" . $mobile . "\n短信日志编号：" . $logId . "\n模板参数：{" . implode(', ', $pairs) . '}';
         // 请求体是 java.util.HashMap，Jackson 按它的遍历顺序写出
         $members = array_map(
-            static fn(array $entry): string => JavaText::quote($entry[0]) . ':' . $entry[1],
-            JavaMaps::hashMapOrder([['msgtype', '"text"'], ['text', '{"content":' . JavaText::quote($content) . '}']]),
+            static fn(array $entry): string => StringUtils::quote($entry[0]) . ':' . $entry[1],
+            JavaMaps::hashMapOrder([['msgtype', '"text"'], ['text', '{"content":' . StringUtils::quote($content) . '}']]),
         );
         $text = $this->roundTrip('POST', $url, self::HOST, [['Content-Type', 'application/json;charset=UTF-8']], '{' . implode(',', $members) . '}');
 

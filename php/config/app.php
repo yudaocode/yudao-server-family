@@ -8,5 +8,5 @@ return [
     'app_debug' => false,
     'show_error_msg' => false,
     'error_message' => '系统异常',
-    'exception_handle' => app\framework\web\ExceptionHandle::class,
+    'exception_handle' => app\framework\web\exception\ExceptionHandle::class,
 ];

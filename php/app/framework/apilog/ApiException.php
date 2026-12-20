@@ -44,7 +44,7 @@ final readonly class ApiException
             $e::class,
             self::simpleMessage($e),
             self::simpleMessage($root),
-            JavaText::subPre(JavaText::scrub(implode("\n", $lines)), self::STACK_TRACE_MAX_LENGTH),
+            StringUtils::subPre(StringUtils::scrub(implode("\n", $lines)), self::STACK_TRACE_MAX_LENGTH),
             (string) ($top['class'] ?? ''),
             basename($e->getFile()),
             (string) ($top['function'] ?? ''),
@@ -57,7 +57,7 @@ final readonly class ApiException
         $class = $e::class;
         $slash = strrpos($class, '\\');
 
-        return JavaText::scrub(($slash === false ? $class : substr($class, $slash + 1)) . ': ' . $e->getMessage());
+        return StringUtils::scrub(($slash === false ? $class : substr($class, $slash + 1)) . ': ' . $e->getMessage());
     }
 
     /**

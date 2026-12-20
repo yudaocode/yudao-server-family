@@ -7,7 +7,7 @@ namespace tests\Integration\infra;
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
-use app\framework\web\LongList;
+use app\framework\web\binding\LongList;
 use app\infra\file\FileConfigRepository;
 use app\infra\file\FileConfigService;
 use app\infra\file\FileContentRepository;

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\auth;
 
-use app\framework\web\JsonBody;
+use app\framework\web\json\JsonBody;
 use app\framework\web\Validation;
 
 final readonly class AuthResetPasswordReqVO

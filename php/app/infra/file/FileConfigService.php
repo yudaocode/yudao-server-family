@@ -6,7 +6,7 @@ namespace app\infra\file;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\db\Transactions;
-use app\framework\web\LongList;
+use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
 use app\infra\ErrorCode;
 use think\db\ConnectionInterface;

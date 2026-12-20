@@ -6,7 +6,7 @@ namespace app\system\dict;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
-use app\framework\web\LongList;
+use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
 use app\system\ErrorCode;
 use think\db\ConnectionInterface;

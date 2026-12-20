@@ -7,7 +7,7 @@ namespace app\system\dept;
 use app\framework\common\exception\ServiceException;
 use app\framework\datapermission\DataPermissionScope;
 use app\framework\tenant\TenantScope;
-use app\framework\web\LongList;
+use app\framework\web\binding\LongList;
 use app\system\Enums;
 use app\system\ErrorCode;
 use think\db\ConnectionInterface;

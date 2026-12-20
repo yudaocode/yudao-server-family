@@ -11,7 +11,7 @@ use app\framework\db\Db;
 use app\framework\db\NamedLock;
 use app\framework\job\JobControlClient;
 use app\framework\job\JobHandlerRegistry;
-use app\framework\web\LongList;
+use app\framework\web\binding\LongList;
 use app\infra\job\JobRepository;
 use app\infra\job\JobSaveReqVO;
 use app\infra\job\JobService;

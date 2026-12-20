@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\framework\web;
 
-use app\framework\apilog\JavaText;
+use app\framework\apilog\StringUtils;
 
 /**
  * Java `framework.common.util.http.HttpUtils` 里文件 URL 用到的路径编码、解码与去查询串。
@@ -39,7 +39,7 @@ final class HttpUtils
      */
     public static function encodePathSegment(string $segment): string
     {
-        return strtr(rawurlencode(JavaText::scrub($segment)), self::PATH_SEGMENT_KEEP);
+        return strtr(rawurlencode(StringUtils::scrub($segment)), self::PATH_SEGMENT_KEEP);
     }
 
     /**
@@ -68,7 +68,7 @@ final class HttpUtils
             if ($i < $length && $path[$i] === '%') {
                 throw new \InvalidArgumentException('URLDecoder: Incomplete trailing escape (%) pattern');
             }
-            $out .= JavaCharsets::decodeUtf8($bytes);
+            $out .= Charsets::decodeUtf8($bytes);
         }
 
         return $out;

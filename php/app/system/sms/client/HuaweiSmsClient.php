@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\sms\client;
 
-use app\framework\apilog\JavaText;
+use app\framework\apilog\StringUtils;
 use app\system\notify\NotifyJson;
 use app\system\sms\SmsConstants;
 
@@ -30,7 +30,7 @@ final class HuaweiSmsClient extends AbstractSmsClient
 
     public function sendSms(int $logId, string $mobile, string $apiTemplateId, array $params): array
     {
-        $paras = '[' . implode(',', array_map(static fn(array $param): string => JavaText::quote(NotifyJson::javaString($param[1])), $params)) . ']';
+        $paras = '[' . implode(',', array_map(static fn(array $param): string => StringUtils::quote(NotifyJson::javaString($param[1])), $params)) . ']';
         $body = self::append('from=', $this->sender)
             . self::append('&to=', $mobile)
             . self::append('&templateId=', $apiTemplateId)

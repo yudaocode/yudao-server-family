@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace app\system\notify;
 
 use app\framework\db\Db;
-use app\framework\web\RawJson;
+use app\framework\web\json\RawJson;
 
 /**
  * system_notify_message 的一行（Java NotifyMessageDO，继承 BaseDO，按租户隔离）。template_params 是

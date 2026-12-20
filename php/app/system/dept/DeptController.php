@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace app\system\dept;
 
 use app\framework\config\YudaoConfig;
+use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
-use app\framework\web\QueryBinder;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\Enums;

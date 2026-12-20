@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace app\infra\websocket;
 
 use app\framework\security\LoginUser;
-use app\framework\web\JsonBody;
+use app\framework\web\json\JsonBody;
 use app\framework\websocket\WebSocketMessageListener;
 use app\framework\websocket\WebSocketMessageSender;
 

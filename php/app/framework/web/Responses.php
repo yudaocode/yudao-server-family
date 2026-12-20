@@ -6,6 +6,7 @@ namespace app\framework\web;
 
 use app\framework\common\exception\GlobalErrorCode;
 use app\framework\common\exception\ServiceException;
+use app\framework\web\json\Json;
 use Psr\Log\LoggerInterface;
 use think\Response;
 
@@ -49,7 +50,7 @@ final class Responses
      */
     public static function json(array $body, int $status = 200): Response
     {
-        return Response::create(JavaJson::encode($body), 'html', $status)
+        return Response::create(Json::encode($body), 'html', $status)
             ->header(['Content-Type' => 'application/json']);
     }
 }

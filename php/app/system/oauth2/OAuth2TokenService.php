@@ -11,7 +11,7 @@ use app\framework\db\Transactions;
 use app\framework\redis\RedisConnection;
 use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
-use app\framework\web\JavaJson;
+use app\framework\web\json\Json;
 use app\framework\web\PageParam;
 use app\system\Enums;
 use app\system\ErrorCode;
@@ -375,7 +375,7 @@ final class OAuth2TokenService
             throw new \RuntimeException('构建令牌用户信息时用户不存在');
         }
 
-        return JavaJson::encode([
+        return Json::encode([
             'nickname' => $user->nickname,
             'deptId' => $user->deptId === null ? null : (string) $user->deptId,
         ]);
@@ -456,7 +456,7 @@ final class OAuth2TokenService
             return;
         }
         try {
-            $value = JavaJson::encode([
+            $value = Json::encode([
                 'id' => $token->id,
                 'accessToken' => $token->accessToken,
                 'refreshToken' => $token->refreshToken,

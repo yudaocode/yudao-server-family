@@ -7,9 +7,9 @@ namespace tests\Unit\framework\apilog;
 use app\framework\apilog\ApiException;
 use app\framework\apilog\ApiRoute;
 use app\framework\apilog\JacksonSanitizer;
-use app\framework\apilog\JavaText;
 use app\framework\apilog\RequestParamMap;
 use app\framework\apilog\SanitizeKeys;
+use app\framework\apilog\StringUtils;
 use app\framework\web\middleware\ApiAccessLog;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -103,8 +103,8 @@ final class ApiLogFormatTest extends TestCase
         self::assertSame(500_000 * 8 + 1, strlen((string) $sanitized));
         // 截断只展开开头一段
         $long = str_repeat('中', 4_000_000);
-        self::assertSame(str_repeat('中', 7997) . '...', JavaText::maxLength($long, 8000));
-        self::assertSame(str_repeat('中', 3000), JavaText::subPre($long, 3000));
+        self::assertSame(str_repeat('中', 7997) . '...', StringUtils::maxLength($long, 8000));
+        self::assertSame(str_repeat('中', 3000), StringUtils::subPre($long, 3000));
     }
 
     public function testCommonResult(): void
@@ -122,19 +122,19 @@ final class ApiLogFormatTest extends TestCase
     public function testDoubleString(): void
     {
         foreach ([[1.0, '1.0'], [1.0E7, '1.0E7'], [9999999.0, '9999999.0'], [0.001, '0.001'], [1.0E-4, '1.0E-4'], [-0.0, '-0.0'], [100.5, '100.5']] as [$value, $text]) {
-            self::assertSame($text, JavaText::doubleString($value));
+            self::assertSame($text, StringUtils::doubleString($value));
         }
     }
 
     public function testMaxLengthCountsUtf16Units(): void
     {
         // StrUtils.maxLength：超过 max - 3 个码元就截到 max - 3 再接 `...`
-        self::assertSame('abc', JavaText::maxLength('abc', 6));
-        self::assertSame('abc...', JavaText::maxLength('abcd', 6));
-        self::assertSame('ab...', JavaText::maxLength('abcdef', 5));
+        self::assertSame('abc', StringUtils::maxLength('abc', 6));
+        self::assertSame('abc...', StringUtils::maxLength('abcd', 6));
+        self::assertSame('ab...', StringUtils::maxLength('abcdef', 5));
         // 😀 占两个 UTF-16 码元：截在它的中间时，落单的高代理项按 Java 写库时的 `?`
-        self::assertSame('a?...', JavaText::maxLength('a😀bcdef', 5));
-        self::assertSame('😀...', JavaText::maxLength('😀😀😀', 5));
+        self::assertSame('a?...', StringUtils::maxLength('a😀bcdef', 5));
+        self::assertSame('😀...', StringUtils::maxLength('😀😀😀', 5));
     }
 
     public function testRequestParamsHashMapOrder(): void

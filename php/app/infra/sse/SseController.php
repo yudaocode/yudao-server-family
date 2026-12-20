@@ -6,14 +6,14 @@ namespace app\infra\sse;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
-use app\framework\push\ChannelPublisher;
-use app\framework\push\PushMessage;
 use app\framework\security\LoginUser;
 use app\framework\sse\SseEncoder;
 use app\framework\web\HttpRequest;
-use app\framework\web\JavaJson;
+use app\framework\web\json\Json;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use app\framework\websocket\message_bus\channel\ChannelPublisher;
+use app\framework\websocket\message_bus\channel\PushMessage;
 use think\Response;
 
 final class SseController
@@ -62,7 +62,7 @@ final class SseController
             LoginUser::USER_TYPE_ADMIN,
             $req->toUserId,
             'demo-sse-test',
-            JavaJson::encode($content),
+            Json::encode($content),
         );
         $this->publisher->publish($message);
 

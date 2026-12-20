@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace app\system\sms\client;
 
-use app\framework\apilog\JavaText;
-use app\framework\web\JsonBigInteger;
+use app\framework\apilog\StringUtils;
+use app\framework\web\json\JsonBigInteger;
 use app\system\notify\NotifyJson;
 
 /**
@@ -270,7 +270,7 @@ final readonly class JVal
             if (!is_finite($value)) {
                 throw JavaError::json('JSON does not allow non-finite numbers.');
             }
-            $text = JavaText::doubleString($value);
+            $text = StringUtils::doubleString($value);
             if (str_contains($text, '.') && strpbrk($text, 'eE') === false) {
                 $text = rtrim(rtrim($text, '0'), '.');
             }

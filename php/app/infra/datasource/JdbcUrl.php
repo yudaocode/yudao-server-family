@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\infra\datasource;
 
-use app\framework\web\Params;
+use app\framework\web\binding\Params;
 
 /**
  * 解析后的 JDBC 地址（同 Go `parseJDBCURL`）：只支持 `jdbc:mysql://` 与 `jdbc:postgresql://`（PHP 镜像带 pdo_mysql、

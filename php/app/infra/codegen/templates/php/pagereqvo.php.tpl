@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace <?= $ctx->php->namespace ?>;
 
+use app\framework\web\binding\QueryBinder;
 <?php if ($ctx->php->pageHasDate): ?>
 use app\framework\web\LocalDate;
 <?php endif ?>
 use app\framework\web\PageParam;
-use app\framework\web\QueryBinder;
 
 /**
  * 管理后台 - <?= $ctx->php->classComment ?>分页 Request VO。

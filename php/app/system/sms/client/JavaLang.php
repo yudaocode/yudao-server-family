@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\sms\client;
 
-use app\framework\web\JavaCharsets;
+use app\framework\web\Charsets;
 
 /**
  * 渠道客户端用到的 JDK 与 Hutool 字符串、数字、时间语义（同 Go `javamap.go` 的对应函数，期望值来自 Java 探针）。
@@ -281,6 +281,6 @@ final class JavaLang
         }
         $decoded = preg_replace_callback('/%([0-9A-Fa-f]{2})/', static fn(array $m): string => chr((int) hexdec($m[1])), $text);
 
-        return JavaCharsets::decodeUtf8($decoded ?? $text);
+        return Charsets::decodeUtf8($decoded ?? $text);
     }
 }

@@ -7,7 +7,7 @@ namespace app\system\captcha;
 use app\framework\captcha\CaptchaEngine;
 use app\framework\captcha\CaptchaFailure;
 use app\framework\web\HttpRequest;
-use app\framework\web\JsonBody;
+use app\framework\web\json\JsonBody;
 use app\framework\web\Responses;
 use think\Response;
 

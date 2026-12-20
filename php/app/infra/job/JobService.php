@@ -11,7 +11,7 @@ use app\framework\job\JobControlClient;
 use app\framework\job\JobHandlerRegistry;
 use app\framework\job\quartz\CronExpression;
 use app\framework\job\quartz\InvalidCronException;
-use app\framework\web\LongList;
+use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
 use app\infra\ErrorCode;
 use Psr\Log\LoggerInterface;

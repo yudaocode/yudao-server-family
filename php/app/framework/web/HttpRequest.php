@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace app\framework\web;
 
+use app\framework\web\binding\MultipartForm;
+use app\framework\web\binding\Params;
+use app\framework\web\json\JsonBody;
 use think\Request;
 
 /**

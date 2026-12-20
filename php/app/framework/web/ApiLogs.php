@@ -9,6 +9,7 @@ use app\framework\apilog\ApiException;
 use app\framework\apilog\RequestParamMap;
 use app\framework\apilog\SanitizeKeys;
 use app\framework\security\LoginUser;
+use app\framework\web\json\JsonBody;
 
 /**
  * API 访问日志与错误日志从请求里取的列（Java ApiAccessLogFilter、GlobalExceptionHandler#buildExceptionLog）。

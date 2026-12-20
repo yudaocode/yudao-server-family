@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace tests\Unit\framework\web;
 
 use app\framework\common\exception\ServiceException;
-use app\framework\web\Params;
-use app\framework\web\QueryBinder;
-use app\framework\web\SpringNumbers;
+use app\framework\web\binding\Params;
+use app\framework\web\binding\QueryBinder;
+use app\framework\web\binding\SpringNumbers;
 use app\framework\web\Validation;
 use PHPUnit\Framework\TestCase;
 

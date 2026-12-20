@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace tests\Unit\system\oauth2;
 
 use app\framework\common\exception\ServiceException;
-use app\framework\web\JsonBody;
+use app\framework\web\json\JsonBody;
 use app\system\notify\NotifyJson;
 use app\system\oauth2\OAuth2ClientDO;
 use app\system\oauth2\OAuth2ClientSaveReqVO;

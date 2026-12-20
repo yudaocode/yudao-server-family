@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace app\system\notify;
 
-use app\framework\apilog\JavaText;
+use app\framework\apilog\StringUtils;
 use app\framework\db\Db;
-use app\framework\web\JavaJson;
-use app\framework\web\JsonBigInteger;
+use app\framework\web\json\Json;
+use app\framework\web\json\JsonBigInteger;
 
 /**
  * 站内信的 JSON 读写，按 Java 实跑对照（Jackson 2.21.4、hutool 5.8.48，探针同 Go `notify` 包）：
@@ -73,7 +73,7 @@ final class NotifyJson
      */
     public static function encodeParams(array $params): string
     {
-        return '[' . implode(',', array_map(static fn(?string $param): string => $param === null ? 'null' : JavaText::quote($param), $params)) . ']';
+        return '[' . implode(',', array_map(static fn(?string $param): string => $param === null ? 'null' : StringUtils::quote($param), $params)) . ']';
     }
 
     /**
@@ -100,9 +100,9 @@ final class NotifyJson
         return match (true) {
             $value === null => 'null',
             is_bool($value) => $value ? 'true' : 'false',
-            is_string($value) => JavaText::quote($value),
-            is_int($value) => ($value > -JavaJson::MAX_SAFE_INTEGER && $value < JavaJson::MAX_SAFE_INTEGER) ? (string) $value : '"' . $value . '"',
-            is_float($value) => is_finite($value) ? JavaText::doubleString($value) : '"' . JavaText::doubleString($value) . '"',
+            is_string($value) => StringUtils::quote($value),
+            is_int($value) => ($value > -Json::MAX_SAFE_INTEGER && $value < Json::MAX_SAFE_INTEGER) ? (string) $value : '"' . $value . '"',
+            is_float($value) => is_finite($value) ? StringUtils::doubleString($value) : '"' . StringUtils::doubleString($value) . '"',
             $value instanceof JsonBigInteger => $value->digits,
             $value instanceof \stdClass => self::writeObject($value),
             is_array($value) => '[' . implode(',', array_map(self::write(...), $value)) . ']',
@@ -114,7 +114,7 @@ final class NotifyJson
     {
         $members = [];
         foreach (get_object_vars($object) as $key => $item) {
-            $members[] = JavaText::quote((string) $key) . ':' . self::write($item);
+            $members[] = StringUtils::quote((string) $key) . ':' . self::write($item);
         }
 
         return '{' . implode(',', $members) . '}';
@@ -131,7 +131,7 @@ final class NotifyJson
             is_bool($value) => $value ? 'true' : 'false',
             is_string($value) => $value,
             is_int($value) => (string) $value,
-            is_float($value) => JavaText::doubleString($value),
+            is_float($value) => StringUtils::doubleString($value),
             $value instanceof JsonBigInteger => $value->digits,
             $value instanceof \stdClass => self::mapString($value),
             is_array($value) => '[' . implode(', ', array_map(self::javaString(...), $value)) . ']',

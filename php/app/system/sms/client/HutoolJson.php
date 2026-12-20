@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\sms\client;
 
-use app\framework\web\JavaCharsets;
+use app\framework\web\Charsets;
 
 /**
  * Hutool JSON 的读取与写出（同 Go `hutoolParseJSON`、`hutoolQuote`）。
@@ -39,7 +39,7 @@ final class HutoolJson
      */
     public static function parse(string $text, bool $asArray): JVal
     {
-        $text = self::trim(JavaCharsets::scrubPerByte($text));
+        $text = self::trim(Charsets::scrubPerByte($text));
         $want = $asArray ? '[' : '{';
         if ($text === '' || $text[0] !== $want) {
             throw JavaError::json($asArray ? "A JSONArray text must start with '['" : "A JSONObject text must begin with '{'");

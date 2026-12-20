@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\system\sms;
 
-use app\framework\apilog\JavaText;
+use app\framework\apilog\StringUtils;
 use app\system\notify\NotifyJson;
 use app\system\sms\client\ChannelException;
 use app\system\sms\client\HuaweiSmsClient;
@@ -109,7 +109,7 @@ final class SmsClientTest extends TestCase
 
     private static function describeString(?string $value): string
     {
-        return $value === null ? 'nil' : JavaText::quote($value);
+        return $value === null ? 'nil' : StringUtils::quote($value);
     }
 
     /**
@@ -272,7 +272,7 @@ final class SmsClientTest extends TestCase
         self::assertSame('https://oapi.dingtalk.com/robot/send?access_token=' . self::SECRET_MARKER . '&timestamp=1764907506000&sign=' . self::VECTORS['DINGTALK_SIGN'], $got['url']);
         self::assertSame(['POST', 'oapi.dingtalk.com'], [$got['method'], $got['host']]);
         // Java 的请求体是 HashMap，遍历顺序为 text 在前、msgtype 在后
-        self::assertSame('{"text":{"content":' . JavaText::quote(self::VECTORS['DINGTALK_CONTENT']) . '},"msgtype":"text"}', $got['body']);
+        self::assertSame('{"text":{"content":' . StringUtils::quote(self::VECTORS['DINGTALK_CONTENT']) . '},"msgtype":"text"}', $got['body']);
         self::assertSame('application/json;charset=UTF-8', $got['headers']['Content-Type']);
         self::assertSame('true "0" nil nil "' . self::SERIAL_NO . '"', self::describeSend($result));
     }

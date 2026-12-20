@@ -7,14 +7,14 @@ namespace app\system\notice;
 use app\framework\common\exception\ServiceException;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
-use app\framework\push\ChannelPublisher;
-use app\framework\push\PushMessage;
 use app\framework\security\LoginUser;
+use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
-use app\framework\web\JavaJson;
-use app\framework\web\QueryBinder;
+use app\framework\web\json\Json;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use app\framework\websocket\message_bus\channel\ChannelPublisher;
+use app\framework\websocket\message_bus\channel\PushMessage;
 use think\Response;
 
 final class NoticeController
@@ -114,7 +114,7 @@ final class NoticeController
                 LoginUser::USER_TYPE_ADMIN,
                 null,
                 'notice-push',
-                JavaJson::encode($notice->toPushContent()),
+                Json::encode($notice->toPushContent()),
             ));
         }
 

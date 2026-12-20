@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace app\system\tenant;
 
-use app\framework\web\JsonBody;
-use app\framework\web\LongList;
+use app\framework\web\binding\LongList;
+use app\framework\web\json\JsonBody;
 use app\framework\web\Validation;
 
 /**

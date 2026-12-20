@@ -27,11 +27,11 @@ final readonly class RequestParamMap
         $names = [];
         $values = [];
         foreach ($params as $name => $items) {
-            $name = JavaText::scrub((string) $name);
+            $name = StringUtils::scrub((string) $name);
             if (!isset($values[$name])) {
                 $names[] = $name;
             }
-            $values[$name] = implode(',', array_map(JavaText::scrub(...), $items));
+            $values[$name] = implode(',', array_map(StringUtils::scrub(...), $items));
         }
 
         return new self(self::hashMapOrder($names), $values);
@@ -55,7 +55,7 @@ final readonly class RequestParamMap
         $parts = [];
         foreach ($this->names as $name) {
             if (!SanitizeKeys::isSanitizeKey($name, $extraKeys)) {
-                $parts[] = JavaText::quote($name) . ':' . JavaText::quote($this->values[$name]);
+                $parts[] = StringUtils::quote($name) . ':' . StringUtils::quote($this->values[$name]);
             }
         }
 
@@ -69,7 +69,7 @@ final readonly class RequestParamMap
      */
     public function accessRequestParams(string $body, array $extraKeys): string
     {
-        $query = $this->isEmpty() ? 'null' : JavaText::quote($this->toJson($extraKeys));
+        $query = $this->isEmpty() ? 'null' : StringUtils::quote($this->toJson($extraKeys));
 
         return '{"query":' . $query . ',"body":' . self::bodyJson($body, $extraKeys) . '}';
     }
@@ -91,7 +91,7 @@ final readonly class RequestParamMap
     {
         $sanitized = JacksonSanitizer::sanitize($body, $extraKeys);
 
-        return $sanitized === null ? 'null' : JavaText::quote($sanitized);
+        return $sanitized === null ? 'null' : StringUtils::quote($sanitized);
     }
 
     /**
@@ -109,7 +109,7 @@ final readonly class RequestParamMap
         $mask = $capacity - 1;
         $entries = [];
         foreach ($names as $index => $name) {
-            $hash = JavaText::hashCode($name);
+            $hash = StringUtils::hashCode($name);
             $entries[] = [($hash ^ ($hash >> 16)) & $mask, $index, $name];
         }
         usort($entries, static fn(array $a, array $b): int => [$a[0], $a[1]] <=> [$b[0], $b[1]]);

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\sms\client;
 
-use app\framework\apilog\JavaText;
+use app\framework\apilog\StringUtils;
 
 /**
  * 模板参数在 Java 里经过的 Map 的遍历顺序（同 Go `hashMapEntries`、`linkedMapEntries`）。参数是有序的 [键, 值] 列表，
@@ -27,7 +27,7 @@ final class JavaMaps
         $threshold = 12;
         $size = 0;
         foreach ($entries as [$key, $value]) {
-            $hash = JavaText::hashCode($key);
+            $hash = StringUtils::hashCode($key);
             $hash ^= $hash >> 16;
             $index = $hash & (count($table) - 1);
             foreach ($table[$index] as $i => $entry) {

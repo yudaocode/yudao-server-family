@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\infra\datasource;
 
-use app\framework\web\Params;
+use app\framework\web\binding\Params;
 
 /**
  * 解密后的数据源配置（Java DataSourceConfigDO，@TenantIgnore，表没有 tenant_id）。编号 0 是本服务连接的主库，不落库，

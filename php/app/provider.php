@@ -15,7 +15,7 @@ use app\framework\job\JobHandlerRegistry;
 use app\framework\operatelog\OperateLogWriter;
 use app\framework\redis\RedisConnection;
 use app\framework\security\SecurityBackend;
-use app\framework\web\ExceptionHandle;
+use app\framework\web\exception\ExceptionHandle;
 use app\framework\web\HttpRequest;
 use app\infra\job\AccessLogCleanJob;
 use app\infra\job\ErrorLogCleanJob;

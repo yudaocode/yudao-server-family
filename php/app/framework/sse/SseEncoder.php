@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\framework\sse;
 
-use app\framework\web\JavaJson;
+use app\framework\web\json\Json;
 
 /**
  * SSE 事件的文本格式（Java SseEventEncoder 与 Spring SseEventBuilderImpl）：
@@ -22,7 +22,7 @@ final class SseEncoder
 
     public static function connected(string $connectionId, int $heartbeatMillis, int $serverTime): string
     {
-        return 'retry:' . self::RETRY_MILLIS . "\nevent:connected\n" . self::data(JavaJson::encode([
+        return 'retry:' . self::RETRY_MILLIS . "\nevent:connected\n" . self::data(Json::encode([
             'connectionId' => $connectionId,
             'heartbeatInterval' => $heartbeatMillis,
             'retryInterval' => self::RETRY_MILLIS,
@@ -35,7 +35,7 @@ final class SseEncoder
         $event = self::singleLine($type);
 
         return 'event:' . ($event === '' ? 'message' : $event) . "\nid:" . self::singleLine($eventId) . "\n"
-            . self::data(JavaJson::encode([
+            . self::data(Json::encode([
                 'type' => $type,
                 'content' => $content,
                 'eventId' => $eventId,
@@ -45,7 +45,7 @@ final class SseEncoder
 
     public static function close(SseCloseReason $reason): string
     {
-        return "event:close\n" . self::data(JavaJson::encode([
+        return "event:close\n" . self::data(Json::encode([
             'reason' => $reason->value,
             'reconnect' => $reason->reconnect(),
             'message' => $reason->message(),

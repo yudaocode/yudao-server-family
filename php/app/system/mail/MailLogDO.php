@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace app\system\mail;
 
 use app\framework\db\Db;
-use app\framework\web\RawJson;
+use app\framework\web\json\RawJson;
 use app\system\notify\NotifyJson;
 
 /**

@@ -48,7 +48,7 @@ final class JacksonSanitizer
         if ($body === '') {
             return null;
         }
-        $parser = new self(JavaText::scrub($body), $extraKeys);
+        $parser = new self(StringUtils::scrub($body), $extraKeys);
         try {
             return $parser->parseRoot();
         } catch (\UnexpectedValueException) {
@@ -102,7 +102,7 @@ final class JacksonSanitizer
         return match (true) {
             $char === '{' => $this->parseObject(),
             $char === '[' => $this->parseArray(),
-            $char === '"' => JavaText::quote($this->parseString(self::MAX_STRING_LENGTH)),
+            $char === '"' => StringUtils::quote($this->parseString(self::MAX_STRING_LENGTH)),
             $char === 't' => $this->parseLiteral('true'),
             $char === 'f' => $this->parseLiteral('false'),
             $char === 'n' => $this->parseLiteral('null'),
@@ -147,7 +147,7 @@ final class JacksonSanitizer
             }
             $value = $this->parseValue();
             if (!SanitizeKeys::isSanitizeKey($key, $this->extraKeys)) {
-                $members[$key] = JavaText::quote($key) . ':' . $value;
+                $members[$key] = StringUtils::quote($key) . ':' . $value;
             }
             if (!$this->skipSpace()) {
                 throw new \UnexpectedValueException('对象未结束');
@@ -389,6 +389,6 @@ final class JacksonSanitizer
             return $value > 0 ? '"Infinity"' : '"-Infinity"';
         }
 
-        return JavaText::doubleString($value);
+        return StringUtils::doubleString($value);
     }
 }

@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace app\infra\file;
 
-use app\framework\apilog\JavaText;
+use app\framework\apilog\StringUtils;
 use app\framework\common\exception\ServiceException;
-use app\framework\web\JavaJson;
-use app\framework\web\JsonBigInteger;
-use app\framework\web\JsonBody;
+use app\framework\web\json\Json;
+use app\framework\web\json\JsonBigInteger;
+use app\framework\web\json\JsonBody;
 use app\framework\web\UrlSpec;
 
 /**
@@ -150,7 +150,7 @@ final readonly class FileClientConfig
      */
     public function toJson(): string
     {
-        return JavaJson::encode($this->toArray());
+        return Json::encode($this->toArray());
     }
 
     /**
@@ -234,8 +234,8 @@ final readonly class FileClientConfig
             is_bool($value) => $value ? 'true' : 'false',
             is_int($value) => (string) $value,
             $value instanceof JsonBigInteger => $value->digits,
-            is_float($value) => is_infinite($value) ? JavaText::doubleString($value)
-                : ($value == 0.0 ? '0.0' : self::bigDecimalString(JavaText::doubleString($value))),
+            is_float($value) => is_infinite($value) ? StringUtils::doubleString($value)
+                : ($value == 0.0 ? '0.0' : self::bigDecimalString(StringUtils::doubleString($value))),
             default => self::compactJson($value),
         };
     }

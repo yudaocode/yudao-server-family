@@ -36,10 +36,10 @@ final readonly class ApiRoute
     public static function lookup(string $method, string $path): ?self
     {
         $key = ($method === 'HEAD' ? 'GET' : $method) . ' ' . $path;
-        $route = JavaApiRoutes::ROUTES[$key] ?? null;
+        $route = ApiRoutes::ROUTES[$key] ?? null;
         if ($route === null) {
             $key = self::patternKey($key);
-            $route = $key === null ? null : JavaApiRoutes::ROUTES[$key];
+            $route = $key === null ? null : ApiRoutes::ROUTES[$key];
         }
         if ($route === null) {
             return null;
@@ -55,7 +55,7 @@ final readonly class ApiRoute
      */
     private static function patternKey(string $key): ?string
     {
-        foreach (array_keys(JavaApiRoutes::ROUTES) as $candidate) {
+        foreach (array_keys(ApiRoutes::ROUTES) as $candidate) {
             if (!str_contains($candidate, '{') && !str_contains($candidate, '*')) {
                 continue;
             }

@@ -10,7 +10,7 @@ use think\console\input\Argument;
 use think\console\Output;
 
 /**
- * 从固定 Java 的 system、infra 控制器源码生成 `app/framework/apilog/JavaApiRoutes.php`：每条路由的 @Tag.name、
+ * 从固定 Java 的 system、infra 控制器源码生成 `app/framework/apilog/ApiRoutes.php`：每条路由的 @Tag.name、
  * @Operation.summary 与 @ApiAccessLog 配置（ApiAccessLogFilter 记录 operate_module、operate_name、operate_type 与开关
  * 的来源）。规则与 Go 的 gen_routes.go 相同，遇到没有处理的写法直接失败。
  *
@@ -18,7 +18,7 @@ use think\console\Output;
  */
 final class ApiRoutesCommand extends Command
 {
-    private const string TARGET = 'app/framework/apilog/JavaApiRoutes.php';
+    private const string TARGET = 'app/framework/apilog/ApiRoutes.php';
     private const array OPERATE_TYPES = ['GET' => 1, 'CREATE' => 2, 'UPDATE' => 3, 'DELETE' => 4, 'EXPORT' => 5, 'IMPORT' => 6, 'OTHER' => 0];
 
     protected function configure(): void
@@ -64,10 +64,10 @@ final class ApiRoutesCommand extends Command
             ]) . '],';
         }
         $source = "<?php\n\ndeclare(strict_types=1);\n\nnamespace app\\framework\\apilog;\n\n"
-            . "/**\n * 由 `php think yudao:apilog-routes` 从 yudao-boot-mini-jdk17（system、infra 控制器）生成，不要手改。\n"
+            . "/**\n * 由 `php think yudao:apilog-routes <Java 仓库根目录>` 从 yudao-boot-mini-jdk17（system、infra 控制器）生成，不要手改。\n"
             . ' * 键为「HTTP 方法 + 空格 + 含 /admin-api、/app-api 前缀的 Spring 路径模式」，共 ' . count($routes) . " 条；\n"
             . " * 值为 [模块 @Tag.name, 操作名 @Operation.summary, operateType（-1 按方法推断）, enable = false, requestEnable = false, sanitizeKeys]。\n */\n"
-            . "final class JavaApiRoutes\n{\n    /** @var array<string, array{0: string, 1: string, 2: int, 3: bool, 4: bool, 5: list<string>}> */\n"
+            . "final class ApiRoutes\n{\n    /** @var array<string, array{0: string, 1: string, 2: int, 3: bool, 4: bool, 5: list<string>}> */\n"
             . "    public const array ROUTES = [\n" . implode("\n", $lines) . "\n    ];\n}\n";
         $target = $this->app->getRootPath() . self::TARGET;
         if (file_put_contents($target, $source) === false) {

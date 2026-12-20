@@ -6,8 +6,8 @@ namespace tests\Unit\framework\web;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\db\Db;
-use app\framework\web\JavaJson;
-use app\framework\web\JsonBody;
+use app\framework\web\json\Json;
+use app\framework\web\json\JsonBody;
 use app\framework\web\LocalDate;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -38,7 +38,7 @@ final class LocalDateTest extends TestCase
         try {
             $date = JsonBody::bind(JsonBody::decode('application/json', '{"d":' . $input . '}'), ['d' => 'date'])['d'];
             self::assertTrue($date === null || $date instanceof LocalDate);
-            $actual = $date === null ? 'NULL' : 'OK ' . $date->toString() . ' ' . json_encode(JavaJson::normalize($date));
+            $actual = $date === null ? 'NULL' : 'OK ' . $date->toString() . ' ' . json_encode(Json::normalize($date));
         } catch (ServiceException $e) {
             $actual = $e->errorCode . ' ' . $e->errorMsg;
         } catch (\RuntimeException) {

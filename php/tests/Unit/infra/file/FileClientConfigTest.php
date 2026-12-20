@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace tests\Unit\infra\file;
 
 use app\framework\common\exception\ServiceException;
-use app\framework\web\JsonBody;
+use app\framework\web\json\JsonBody;
 use app\infra\file\FileClientConfig;
 use app\infra\file\FileConfigDO;
 use app\infra\file\FileConfigSaveReqVO;

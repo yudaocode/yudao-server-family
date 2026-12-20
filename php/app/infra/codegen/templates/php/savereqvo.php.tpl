@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace <?= $ctx->php->namespace ?>;
 
-use app\framework\web\JsonBody;
+<?php if ($ctx->php->saveHasLongList): ?>
+use app\framework\web\binding\LongList;
+<?php endif ?>
+use app\framework\web\json\JsonBody;
 <?php if ($ctx->php->saveHasDate): ?>
 use app\framework\web\LocalDate;
-<?php endif ?>
-<?php if ($ctx->php->saveHasLongList): ?>
-use app\framework\web\LongList;
 <?php endif ?>
 use app\framework\web\Validation;
 

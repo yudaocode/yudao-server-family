@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace app\system\permission;
 
+use app\framework\web\binding\LongList;
 use app\framework\web\HttpRequest;
-use app\framework\web\JsonBody;
-use app\framework\web\LongList;
+use app\framework\web\json\JsonBody;
 use app\framework\web\Responses;
 use app\framework\web\Validation;
 use app\framework\web\WebSecurity;

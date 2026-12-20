@@ -8,7 +8,7 @@ use app\framework\datapermission\DeptDataPermission;
 use app\framework\db\JsonLongSet;
 use app\framework\db\Transactions;
 use app\framework\tenant\TenantScope;
-use app\framework\web\LongList;
+use app\framework\web\binding\LongList;
 use app\system\dept\DeptService;
 use app\system\Enums;
 use app\system\user\AdminUserService;

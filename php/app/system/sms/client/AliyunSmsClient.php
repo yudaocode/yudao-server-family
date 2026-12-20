@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\sms\client;
 
-use app\framework\apilog\JavaText;
+use app\framework\apilog\StringUtils;
 use app\system\notify\NotifyJson;
 use app\system\sms\SmsConstants;
 
@@ -24,7 +24,7 @@ final class AliyunSmsClient extends AbstractSmsClient
         }
         // 模板参数：MapUtils.convertMap 得到的 LinkedHashMap，JsonUtils.toJsonString（Jackson）写出
         $members = array_map(
-            static fn(array $entry): string => JavaText::quote($entry[0]) . ':' . NotifyJson::write($entry[1]),
+            static fn(array $entry): string => StringUtils::quote($entry[0]) . ':' . NotifyJson::write($entry[1]),
             JavaMaps::linkedMapOrder($params),
         );
         $response = $this->request('SendSms', [

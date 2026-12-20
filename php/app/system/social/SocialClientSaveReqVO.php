@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\social;
 
-use app\framework\web\JsonBody;
+use app\framework\web\json\JsonBody;
 use app\framework\web\Validation;
 use app\system\Enums;
 use app\system\social\provider\SocialSource;

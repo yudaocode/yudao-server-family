@@ -9,7 +9,7 @@ use app\framework\db\Db;
 use app\framework\db\Transactions;
 use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
-use app\framework\web\LongList;
+use app\framework\web\binding\LongList;
 use app\system\Enums;
 use app\system\ErrorCode;
 use think\db\ConnectionInterface;
