@@ -6,7 +6,7 @@ namespace app\system\auth;
 
 use app\framework\web\json\JsonBody;
 use app\framework\web\Validation;
-use app\system\sms\SmsConstants;
+use app\system\enums\SmsScene;
 
 final readonly class AuthSmsSendReqVO
 {
@@ -25,7 +25,7 @@ final readonly class AuthSmsSendReqVO
     public static function fromJson(\stdClass $body): self
     {
         $data = JsonBody::bind($body, self::TYPES);
-        $scenes = array_keys(SmsConstants::SCENE_TEMPLATE_CODES);
+        $scenes = array_keys(SmsScene::TEMPLATE_CODES);
         Validation::check($data, [
             'mobile' => [
                 Validation::notEmpty('手机号不能为空'),

@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace app\system\notify;
 
+use app\framework\common\enums\CommonStatus;
+use app\framework\common\enums\UserType;
 use app\framework\common\exception\ServiceException;
-use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use think\db\ConnectionInterface;
 
 /**
@@ -105,12 +105,12 @@ final class NotifyTemplateService
      */
     public function sendSingleNotify(TenantScope $tenant, ?int $operator, NotifyTemplateSendReqVO $req): ?int
     {
-        $userType = $req->userType === LoginUser::USER_TYPE_MEMBER ? LoginUser::USER_TYPE_MEMBER : LoginUser::USER_TYPE_ADMIN;
+        $userType = $req->userType === UserType::MEMBER ? UserType::MEMBER : UserType::ADMIN;
         $template = $this->repository->selectByCode($this->conn, $req->templateCode);
         if ($template === null) {
             throw ServiceException::of(ErrorCode::notifyTemplateNotExists());
         }
-        if ($template->status === Enums::STATUS_DISABLE) {
+        if ($template->status === CommonStatus::DISABLE) {
             return null;
         }
         $params = NotifyJson::decodeParams($template->params);

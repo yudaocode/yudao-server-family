@@ -9,9 +9,6 @@ namespace app\framework\security;
  */
 final readonly class LoginUser
 {
-    public const int USER_TYPE_MEMBER = 1;
-    public const int USER_TYPE_ADMIN = 2;
-
     /**
      * @param list<string> $scopes
      * @param array<string, string> $info 访问令牌里的用户信息（nickname、deptId）

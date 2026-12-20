@@ -6,8 +6,8 @@ namespace app\system\sms\client;
 
 use app\framework\apilog\StringUtils;
 use app\framework\db\Db;
+use app\system\enums\SmsTemplateAuditStatus;
 use app\system\notify\NotifyJson;
-use app\system\sms\SmsConstants;
 
 /**
  * 钉钉机器人模拟短信（Java DebugDingTalkSmsClient）：apiKey 为 access_token，apiSecret 为加签密钥。
@@ -79,6 +79,6 @@ final class DebugDingTalkSmsClient extends AbstractSmsClient
 
     public function getSmsTemplate(string $apiTemplateId): array
     {
-        return SmsResults::template($apiTemplateId, '', SmsConstants::AUDIT_SUCCESS, '');
+        return SmsResults::template($apiTemplateId, '', SmsTemplateAuditStatus::SUCCESS, '');
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\framework\db;
 
+use app\framework\db\enums\DbType;
 use app\framework\web\LocalDate;
 use think\db\BaseQuery;
 use think\db\Connection;
@@ -34,7 +35,7 @@ final class Db
      */
     public static function isPostgres(ConnectionInterface $conn): bool
     {
-        return $conn instanceof Connection && $conn->getConfig('type') === 'pgsql';
+        return $conn instanceof Connection && $conn->getConfig('type') === DbType::POSTGRE_SQL;
     }
 
     public static function table(ConnectionInterface $conn, string $table): BaseQuery

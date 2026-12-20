@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\framework\db;
 
 use app\framework\config\YudaoConfig;
+use app\framework\db\enums\DbType;
 use think\db\ConnectionInterface;
 use think\DbManager;
 
@@ -31,7 +32,7 @@ final class ConnectionFactory
                     'database' => $db['database'],
                     'username' => $db['user'],
                     'password' => $db['password'],
-                    'charset' => $db['scheme'] === 'mysql' ? 'utf8mb4' : 'utf8',
+                    'charset' => $db['scheme'] === DbType::MY_SQL ? 'utf8mb4' : 'utf8',
                     'prefix' => '',
                     'deploy' => 0,
                     'fields_strict' => true,

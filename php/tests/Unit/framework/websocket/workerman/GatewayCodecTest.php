@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\framework\websocket\workerman;
 
-use app\framework\sse\SseCloseReason;
+use app\framework\sse\enums\SseCloseReason;
 use app\framework\sse\SseEncoder;
 use app\framework\websocket\message_bus\channel\PushMessage;
 use app\framework\websocket\workerman\HttpHead;

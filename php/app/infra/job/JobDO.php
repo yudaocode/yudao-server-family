@@ -6,21 +6,13 @@ namespace app\infra\job;
 
 use app\framework\db\Db;
 use app\framework\job\JobDefinition;
+use app\infra\enums\JobStatus;
 
 /**
  * infra_job 的一行（Java JobDO，@TenantIgnore，没有 tenant_id，所有租户共用）。
  */
 final readonly class JobDO
 {
-    /** JobStatusEnum：初始化中。 */
-    public const int STATUS_INIT = 0;
-
-    /** JobStatusEnum：开启。 */
-    public const int STATUS_NORMAL = 1;
-
-    /** JobStatusEnum：暂停。 */
-    public const int STATUS_STOP = 2;
-
     public function __construct(
         public int $id,
         public string $name,
@@ -67,7 +59,7 @@ final readonly class JobDO
             $this->cronExpression,
             $this->retryCount,
             $this->retryInterval,
-            $this->status === self::STATUS_NORMAL,
+            $this->status === JobStatus::NORMAL,
             $this->updateTime,
         );
     }

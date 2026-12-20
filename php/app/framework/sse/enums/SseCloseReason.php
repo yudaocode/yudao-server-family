@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\framework\sse;
+namespace app\framework\sse\enums;
 
 /**
  * SSE 关闭原因（Java SseCloseReasonEnum）：close 事件的 reason、reconnect 与 message。

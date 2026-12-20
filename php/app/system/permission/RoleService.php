@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\permission;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\db\Db;
 use app\framework\db\JsonLongSet;
@@ -16,8 +17,10 @@ use app\framework\operatelog\OperateLogWriter;
 use app\framework\tenant\TenantScope;
 use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\DataScope;
+use app\system\enums\ErrorCode;
+use app\system\enums\RoleCode;
+use app\system\enums\RoleType;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
 
@@ -29,9 +32,6 @@ use think\db\ConnectionInterface;
 final class RoleService
 {
     public const string LOG_TYPE = 'SYSTEM 角色';
-    public const int TYPE_SYSTEM = 1;
-    public const int TYPE_CUSTOM = 2;
-    public const string CODE_TENANT_ADMIN = 'tenant_admin';
 
     public function __construct(
         private readonly ConnectionInterface $conn,
@@ -67,9 +67,9 @@ final class RoleService
             'code' => $req->code,
             'sort' => $req->sort,
             'status' => $req->status,
-            'type' => $type ?? self::TYPE_CUSTOM,
+            'type' => $type ?? RoleType::CUSTOM,
             'remark' => $req->remark,
-            'data_scope' => PermissionService::DATA_SCOPE_ALL,
+            'data_scope' => DataScope::ALL,
         ], $operator);
 
         return [$id, new OperateLogRecord(self::LOG_TYPE, '创建角色', $id, '创建了角色【' . $req->name . '】')];
@@ -174,7 +174,7 @@ final class RoleService
      */
     public function getSimpleRoleList(TenantScope $scope): array
     {
-        $roles = $this->repository->selectRolesByStatus($this->conn, $scope, Enums::STATUS_ENABLE);
+        $roles = $this->repository->selectRolesByStatus($this->conn, $scope, CommonStatus::ENABLE);
         usort($roles, static fn(RoleDO $a, RoleDO $b): int => $a->sort <=> $b->sort);
 
         return $roles;
@@ -196,7 +196,7 @@ final class RoleService
         }
         foreach ($ids as $id) {
             $role = $byId[$id] ?? throw ServiceException::of(ErrorCode::roleNotExists());
-            if ($role->status !== Enums::STATUS_ENABLE) {
+            if ($role->status !== CommonStatus::ENABLE) {
                 throw ServiceException::of(ErrorCode::roleIsDisable(), $role->name);
             }
         }
@@ -207,7 +207,7 @@ final class RoleService
      */
     private function validateRoleDuplicate(ConnectionInterface $conn, TenantScope $scope, string $name, string $code, ?int $id): void
     {
-        if ($code === Enums::ROLE_CODE_SUPER_ADMIN) {
+        if ($code === RoleCode::SUPER_ADMIN) {
             throw ServiceException::of(ErrorCode::roleAdminCodeError(), $code);
         }
         $found = $this->repository->selectRoleByColumn($conn, $scope, 'name', $name);
@@ -232,7 +232,7 @@ final class RoleService
         if ($role === null) {
             throw ServiceException::of(ErrorCode::roleNotExists());
         }
-        if ($role->type === self::TYPE_SYSTEM) {
+        if ($role->type === RoleType::SYSTEM) {
             throw ServiceException::of(ErrorCode::roleCanNotUpdateSystemTypeRole());
         }
 

@@ -6,6 +6,7 @@ namespace tests\Unit\framework\apilog;
 
 use app\framework\apilog\ApiException;
 use app\framework\apilog\ApiRoute;
+use app\framework\apilog\enums\OperateType;
 use app\framework\apilog\JacksonSanitizer;
 use app\framework\apilog\RequestParamMap;
 use app\framework\apilog\SanitizeKeys;
@@ -169,11 +170,11 @@ final class ApiLogFormatTest extends TestCase
         $route = ApiRoute::lookup('GET', '/admin-api/system/auth/get-permission-info');
         self::assertNotNull($route);
         self::assertSame(['管理后台 - 认证', '获取登录用户的权限信息'], [$route->module, $route->name]);
-        self::assertSame(ApiRoute::OPERATE_GET, $route->operateTypeOf('GET'));
+        self::assertSame(OperateType::GET, $route->operateTypeOf('GET'));
         // HEAD 由 GET 映射处理，操作类型按请求方法推断为 OTHER
         $head = ApiRoute::lookup('HEAD', '/admin-api/system/auth/get-permission-info');
         self::assertNotNull($head);
-        self::assertSame(ApiRoute::OPERATE_OTHER, $head->operateTypeOf('HEAD'));
+        self::assertSame(OperateType::OTHER, $head->operateTypeOf('HEAD'));
         self::assertNull(ApiRoute::lookup('GET', '/admin-api/system/none'));
 
         // 参数配置的创建与修改另删 value（有意差异），查询接口不受影响

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace app\infra\file;
 
 use app\framework\common\exception\ServiceException;
-use app\infra\ErrorCode;
+use app\infra\enums\ErrorCode;
 
 /**
  * Java FilePathUtils：文件名、目录与存储路径的合法性，只接受安全的相对路径。

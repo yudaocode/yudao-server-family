@@ -13,7 +13,8 @@ use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\tenant\TenantScope;
 use app\framework\web\PageParam;
-use app\infra\ErrorCode;
+use app\infra\enums\ApiErrorLogProcessStatus;
+use app\infra\enums\ErrorCode;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
 
@@ -33,9 +34,6 @@ final class ApiLogService implements ApiLogWriter
     public const string ERROR_TABLE = 'infra_api_error_log';
 
     public const string APPLICATION_NAME = 'yudao-server';
-
-    /** ApiErrorLogProcessStatusEnum：未处理。 */
-    public const int PROCESS_INIT = 0;
 
     private const int REQUEST_PARAMS_MAX_LENGTH = 8000;
 
@@ -110,7 +108,7 @@ final class ApiLogService implements ApiLogWriter
             'exception_file_name' => $exception->fileName,
             'exception_method_name' => $exception->methodName,
             'exception_line_number' => $exception->lineNumber,
-            'process_status' => self::PROCESS_INIT,
+            'process_status' => ApiErrorLogProcessStatus::INIT,
             'tenant_id' => $log->tenantId,
         ], $log->operator, $this->config->now());
     }
@@ -209,7 +207,7 @@ final class ApiLogService implements ApiLogWriter
         if ($row === null) {
             throw ServiceException::of(ErrorCode::apiErrorLogNotFound());
         }
-        if ((int) $row['process_status'] !== self::PROCESS_INIT) {
+        if ((int) $row['process_status'] !== ApiErrorLogProcessStatus::INIT) {
             throw ServiceException::of(ErrorCode::apiErrorLogProcessed());
         }
         $values = ['process_status' => $processStatus, 'process_time' => $this->time($this->config->now())];

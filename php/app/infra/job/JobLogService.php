@@ -7,6 +7,7 @@ namespace app\infra\job;
 use app\framework\db\Db;
 use app\framework\job\JobLogRecorder;
 use app\framework\web\PageParam;
+use app\infra\enums\JobLogStatus;
 use think\db\ConnectionInterface;
 
 /**
@@ -30,7 +31,7 @@ final class JobLogService implements JobLogRecorder
             'handler_param' => $handlerParam,
             'execute_index' => $executeIndex,
             'begin_time' => Db::formatTime($beginTime),
-            'status' => JobLogDO::STATUS_RUNNING,
+            'status' => JobLogStatus::RUNNING,
         ]);
     }
 
@@ -43,7 +44,7 @@ final class JobLogService implements JobLogRecorder
         $values = [
             'end_time' => Db::formatTime($endTime),
             'duration' => $duration,
-            'status' => $success ? JobLogDO::STATUS_SUCCESS : JobLogDO::STATUS_FAILURE,
+            'status' => $success ? JobLogStatus::SUCCESS : JobLogStatus::FAILURE,
         ];
         if ($result !== null) {
             $values['result'] = $result;

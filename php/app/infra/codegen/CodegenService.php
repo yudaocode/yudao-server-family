@@ -16,7 +16,10 @@ use app\infra\codegen\engine\UnsupportedTemplateException;
 use app\infra\datasource\DataSourceConfigDO;
 use app\infra\datasource\DataSourceConfigService;
 use app\infra\datasource\JdbcConnection;
-use app\infra\ErrorCode;
+use app\infra\enums\CodegenFrontType;
+use app\infra\enums\CodegenScene;
+use app\infra\enums\CodegenTemplateType;
+use app\infra\enums\ErrorCode;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
 use think\db\PDOConnection;
@@ -30,7 +33,7 @@ use think\db\PDOConnection;
 final class CodegenService
 {
     /** yudao.codegen.front-type：新导入表的前端类型（20 Vue3 Element Plus）。 */
-    private const int FRONT_TYPE_DEFAULT = CodegenTableDO::FRONT_VUE3_ELEMENT_PLUS;
+    private const int FRONT_TYPE_DEFAULT = CodegenFrontType::VUE3_ELEMENT_PLUS;
 
     public function __construct(
         private readonly ConnectionInterface $conn,
@@ -180,7 +183,7 @@ final class CodegenService
         $now = $this->config->now();
         $row = CodegenBuilder::buildTable($info) + [
             'data_source_config_id' => $dataSourceConfigId,
-            'scene' => CodegenTableDO::SCENE_ADMIN,
+            'scene' => CodegenScene::ADMIN,
             'front_type' => self::FRONT_TYPE_DEFAULT,
             'author' => $author,
         ];
@@ -242,7 +245,7 @@ final class CodegenService
             if ($tableId === null || $this->selectTable($conn, $tableId) === null) {
                 throw ServiceException::of(ErrorCode::codegenTableNotExists());
             }
-            if ($table->data['templateType'] === CodegenTableDO::TEMPLATE_SUB) {
+            if ($table->data['templateType'] === CodegenTemplateType::SUB) {
                 $masterTableId = $table->long('masterTableId');
                 if ($this->selectTable($conn, $masterTableId) === null) {
                     throw ServiceException::of(ErrorCode::codegenMasterTableNotExists(), $masterTableId ?? 'null');
@@ -422,7 +425,7 @@ final class CodegenService
             $zone = $this->config->zone();
             $subTables = array_values(array_map(
                 static fn(array $row): CodegenTableDO => CodegenTableDO::fromRow($row, $zone),
-                self::tables($this->conn)->where('template_type', '=', CodegenTableDO::TEMPLATE_SUB)
+                self::tables($this->conn)->where('template_type', '=', CodegenTemplateType::SUB)
                     ->where('master_table_id', '=', $tableId)->order('id')->select()->toArray(),
             ));
             if ($subTables === []) {
@@ -463,7 +466,7 @@ final class CodegenService
             ? $table->className
             : CodegenNaming::removePrefix($table->className, CodegenNaming::upperFirst($table->moduleName));
         $symbols = [$simpleClassName => true];
-        $merge = in_array($table->templateType, [CodegenTableDO::TEMPLATE_MASTER_NORMAL, CodegenTableDO::TEMPLATE_MASTER_INNER], true);
+        $merge = in_array($table->templateType, [CodegenTemplateType::MASTER_NORMAL, CodegenTemplateType::MASTER_INNER], true);
         $fields = [];
         if ($merge) {
             foreach ($columns as $column) {

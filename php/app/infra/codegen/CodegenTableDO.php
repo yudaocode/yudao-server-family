@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace app\infra\codegen;
 
 use app\framework\db\Db;
+use app\infra\enums\CodegenFrontType;
+use app\infra\enums\CodegenScene;
+use app\infra\enums\CodegenTemplateType;
 
 /**
  * infra_codegen_table 的一行（Java CodegenTableDO，@TenantIgnore，表没有 tenant_id）。
@@ -12,21 +15,6 @@ use app\framework\db\Db;
 final readonly class CodegenTableDO
 {
     public const string TABLE = 'infra_codegen_table';
-
-    /** 生成场景 CodegenSceneEnum。 */
-    public const int SCENE_ADMIN = 1;
-    public const int SCENE_APP = 2;
-
-    /** 模板类型 CodegenTemplateTypeEnum。 */
-    public const int TEMPLATE_ONE = 1;
-    public const int TEMPLATE_TREE = 2;
-    public const int TEMPLATE_MASTER_NORMAL = 10;
-    public const int TEMPLATE_MASTER_ERP = 11;
-    public const int TEMPLATE_MASTER_INNER = 12;
-    public const int TEMPLATE_SUB = 15;
-
-    /** 前端类型 CodegenFrontTypeEnum：Vue3 Element Plus。 */
-    public const int FRONT_VUE3_ELEMENT_PLUS = 20;
 
     public function __construct(
         public int $id,
@@ -97,7 +85,7 @@ final readonly class CodegenTableDO
         return new self(
             (int) ($data['id'] ?? 0),
             (int) ($data['dataSourceConfigId'] ?? 0),
-            (int) ($data['scene'] ?? self::SCENE_ADMIN),
+            (int) ($data['scene'] ?? CodegenScene::ADMIN),
             $string('tableName'),
             $string('tableComment'),
             isset($data['remark']) ? (string) $data['remark'] : null,
@@ -106,8 +94,8 @@ final readonly class CodegenTableDO
             $string('className'),
             $string('classComment'),
             isset($data['author']) ? (string) $data['author'] : null,
-            (int) ($data['templateType'] ?? self::TEMPLATE_ONE),
-            (int) ($data['frontType'] ?? self::FRONT_VUE3_ELEMENT_PLUS),
+            (int) ($data['templateType'] ?? CodegenTemplateType::ONE),
+            (int) ($data['frontType'] ?? CodegenFrontType::VUE3_ELEMENT_PLUS),
             $long('parentMenuId'),
             $long('masterTableId'),
             $long('subJoinColumnId'),
@@ -121,7 +109,7 @@ final readonly class CodegenTableDO
 
     public function isMasterTemplate(): bool
     {
-        return in_array($this->templateType, [self::TEMPLATE_MASTER_NORMAL, self::TEMPLATE_MASTER_ERP, self::TEMPLATE_MASTER_INNER], true);
+        return in_array($this->templateType, [CodegenTemplateType::MASTER_NORMAL, CodegenTemplateType::MASTER_ERP, CodegenTemplateType::MASTER_INNER], true);
     }
 
     /**

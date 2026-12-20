@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace app\framework\ip;
 
+use app\framework\ip\enums\AreaType;
+
 /**
  * 地区数据（Java framework.ip.core.utils.AreaUtils）：首次使用时读本目录的 area.csv（与 Java 同一份，见 NOTICE），
  * 在本进程内缓存（数据只读，不含租户与用户）。根节点「全球」编号 0；每行 `id,name,type,parentId`，先建全部节点再按
@@ -11,9 +13,6 @@ namespace app\framework\ip;
  */
 final class AreaUtils
 {
-    /** AreaTypeEnum 的个数（国家、省份、城市、地区） */
-    private const int AREA_TYPE_COUNT = 4;
-
     /** @var array<int, Area>|null */
     private static ?array $areas = null;
 
@@ -33,7 +32,7 @@ final class AreaUtils
             return null;
         }
         $names = [];
-        for ($i = 0; $i < self::AREA_TYPE_COUNT; ++$i) {
+        for ($i = 0, $levels = count(AreaType::ARRAYS); $i < $levels; ++$i) {
             array_unshift($names, $area->name);
             $area = $area->parent;
             if ($area === null || $area->id === Area::ID_GLOBAL || $area->id === Area::ID_CHINA) {

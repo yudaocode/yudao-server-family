@@ -7,7 +7,8 @@ namespace app\system\auth;
 use app\framework\common\exception\ServiceException;
 use app\framework\redis\RedisConnection;
 use app\framework\tenant\TenantScope;
-use app\system\ErrorCode;
+use app\system\enums\AuthQrcodeStatus;
+use app\system\enums\ErrorCode;
 
 /**
  * 扫码登录的 Redis 存取（Java AdminAuthQrcodeRedisDAO）：一个 Hash 保存状态、用户编号和领取凭证摘要，三段 Lua 与 Java
@@ -17,9 +18,6 @@ final class AuthQrcodeStore
 {
     /** AdminAuthQrcodeRedisDAO.EXPIRE_TIME。 */
     public const int EXPIRE_SECONDS = 180;
-    /** AuthQrcodeStatusEnum：等待手机确认、手机已确认等待电脑领取。 */
-    public const int STATUS_WAITING = 0;
-    public const int STATUS_CONFIRMED = 1;
 
     /** 创建等待确认的二维码并原子设置过期时间；已有编号不覆盖。ARGV：等待状态、凭证摘要、有效秒数。 */
     private const string CREATE_SCRIPT = <<<'LUA'
@@ -63,7 +61,7 @@ final class AuthQrcodeStore
     public function create(TenantScope $scope, string $qrcodeId, string $secretHash): void
     {
         $created = $this->eval(self::CREATE_SCRIPT, [
-            self::key($scope, $qrcodeId), (string) self::STATUS_WAITING, $secretHash, (string) self::EXPIRE_SECONDS,
+            self::key($scope, $qrcodeId), (string) AuthQrcodeStatus::WAITING, $secretHash, (string) self::EXPIRE_SECONDS,
         ]);
         if ((int) $created !== 1) {
             throw ServiceException::of(ErrorCode::authQrcodeInvalid());
@@ -77,7 +75,7 @@ final class AuthQrcodeStore
     {
         $user = (string) $userId;
         $confirmed = $this->eval(self::CONFIRM_SCRIPT, [
-            self::key($scope, $qrcodeId), $user, (string) self::STATUS_WAITING, (string) self::STATUS_CONFIRMED,
+            self::key($scope, $qrcodeId), $user, (string) AuthQrcodeStatus::WAITING, (string) AuthQrcodeStatus::CONFIRMED,
         ]);
         if ($confirmed === null) {
             throw ServiceException::of(ErrorCode::authQrcodeInvalid());
@@ -95,19 +93,19 @@ final class AuthQrcodeStore
     public function poll(TenantScope $scope, string $qrcodeId, string $secretHash): array
     {
         $result = $this->eval(self::POLL_SCRIPT, [
-            self::key($scope, $qrcodeId), $secretHash, (string) self::STATUS_WAITING, (string) self::STATUS_CONFIRMED,
+            self::key($scope, $qrcodeId), $secretHash, (string) AuthQrcodeStatus::WAITING, (string) AuthQrcodeStatus::CONFIRMED,
         ]);
         if (!is_array($result) || $result === []) {
             throw ServiceException::of(ErrorCode::authQrcodeInvalid());
         }
-        if ((string) $result[0] === (string) self::STATUS_WAITING) {
-            return [self::STATUS_WAITING, null];
+        if ((string) $result[0] === (string) AuthQrcodeStatus::WAITING) {
+            return [AuthQrcodeStatus::WAITING, null];
         }
         if (!isset($result[1]) || preg_match('/^-?\d{1,19}$/', (string) $result[1]) !== 1) {
             throw new \RuntimeException('扫码登录的领取结果缺少用户编号');
         }
 
-        return [self::STATUS_CONFIRMED, (int) $result[1]];
+        return [AuthQrcodeStatus::CONFIRMED, (int) $result[1]];
     }
 
     /**

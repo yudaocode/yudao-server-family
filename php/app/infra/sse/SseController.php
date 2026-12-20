@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace app\infra\sse;
 
+use app\framework\common\enums\UserType;
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
-use app\framework\security\LoginUser;
 use app\framework\sse\SseEncoder;
 use app\framework\web\HttpRequest;
 use app\framework\web\json\Json;
@@ -59,7 +59,7 @@ final class SseController
         $message = PushMessage::create(
             PushMessage::TRANSPORT_SSE,
             $request->context()->tenantId,
-            LoginUser::USER_TYPE_ADMIN,
+            UserType::ADMIN,
             $req->toUserId,
             'demo-sse-test',
             Json::encode($content),

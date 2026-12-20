@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace app\system\sms;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
+use app\system\enums\SmsTemplateAuditStatus;
 use app\system\notify\NotifyJson;
 use app\system\sms\client\ChannelException;
 use app\system\sms\client\JavaError;
@@ -119,7 +120,7 @@ final class SmsTemplateService
         if ($channel === null) {
             throw ServiceException::of(ErrorCode::smsChannelNotExists());
         }
-        if ($channel->status === Enums::STATUS_DISABLE) {
+        if ($channel->status === CommonStatus::DISABLE) {
             throw ServiceException::of(ErrorCode::smsChannelDisable());
         }
 
@@ -154,13 +155,13 @@ final class SmsTemplateService
             throw ServiceException::of(ErrorCode::smsTemplateApiNotFound());
         }
         $status = $template['auditStatus'];
-        if ($status === SmsConstants::AUDIT_CHECKING) {
+        if ($status === SmsTemplateAuditStatus::CHECKING) {
             throw ServiceException::of(ErrorCode::smsTemplateApiAuditChecking());
         }
-        if ($status === SmsConstants::AUDIT_FAIL) {
+        if ($status === SmsTemplateAuditStatus::FAIL) {
             throw ServiceException::of(ErrorCode::smsTemplateApiAuditFail(), $template['auditReason'] ?? 'null');
         }
-        if ($status !== SmsConstants::AUDIT_SUCCESS) {
+        if ($status !== SmsTemplateAuditStatus::SUCCESS) {
             throw new \RuntimeException('短信模板(' . $apiTemplateId . ') 审核状态(' . ($status ?? 'null') . ') 不正确');
         }
     }

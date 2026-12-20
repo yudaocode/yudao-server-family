@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace app\system\oauth2;
 
+use app\framework\common\enums\CommonStatus;
+use app\framework\common\enums\UserType;
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
@@ -13,8 +15,7 @@ use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
 use app\framework\web\json\Json;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use app\system\user\AdminUserService;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
@@ -267,9 +268,9 @@ final class OAuth2TokenService
     {
         $tokens = [];
         foreach (array_chunk(array_values(array_unique($userIds)), 500) as $batch) {
-            $this->repository->deleteCodesByUserIds($tx, $scope, $batch, LoginUser::USER_TYPE_ADMIN);
-            $refreshTokens = $this->repository->lockRefreshTokensByUserIds($tx, $scope, $batch, LoginUser::USER_TYPE_ADMIN);
-            $accessTokens = $this->repository->selectAccessTokensByUserIds($tx, $scope, $batch, LoginUser::USER_TYPE_ADMIN);
+            $this->repository->deleteCodesByUserIds($tx, $scope, $batch, UserType::ADMIN);
+            $refreshTokens = $this->repository->lockRefreshTokensByUserIds($tx, $scope, $batch, UserType::ADMIN);
+            $accessTokens = $this->repository->selectAccessTokensByUserIds($tx, $scope, $batch, UserType::ADMIN);
             foreach ($accessTokens as $item) {
                 $this->repository->deleteAccessTokenById($tx, $scope, $item['id']);
             }
@@ -354,12 +355,12 @@ final class OAuth2TokenService
      */
     private function lockActiveUser(ConnectionInterface $tx, TenantScope $scope, int $userId, int $userType): bool
     {
-        if ($userType !== LoginUser::USER_TYPE_ADMIN) {
+        if ($userType !== UserType::ADMIN) {
             return true;
         }
         $user = $this->users->lockForToken($tx, $scope, $userId);
 
-        return $user !== null && $user->status === Enums::STATUS_ENABLE;
+        return $user !== null && $user->status === CommonStatus::ENABLE;
     }
 
     /**
@@ -367,7 +368,7 @@ final class OAuth2TokenService
      */
     private function buildUserInfo(ConnectionInterface $conn, int $tenantId, int $userId, int $userType): string
     {
-        if ($userId <= 0 || $userType !== LoginUser::USER_TYPE_ADMIN) {
+        if ($userId <= 0 || $userType !== UserType::ADMIN) {
             return '{}';
         }
         $user = $this->users->getUser(TenantScope::of($tenantId), $userId, $conn);

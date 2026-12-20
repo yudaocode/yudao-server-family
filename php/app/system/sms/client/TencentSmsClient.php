@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace app\system\sms\client;
 
+use app\system\enums\SmsTemplateAuditStatus;
 use app\system\notify\NotifyJson;
-use app\system\sms\SmsConstants;
 
 /**
  * 腾讯云短信（Java TencentSmsClient，TC3-HMAC-SHA256）。apiKey 为「secretId sdkAppId」。
@@ -100,9 +100,9 @@ final class TencentSmsClient extends AbstractSmsClient
             throw JavaError::nullPointer('Cannot invoke "java.lang.Integer.intValue()" because the return value of "cn.hutool.json.JSONObject.getInt(Object)" is null');
         }
         $audit = match ($code) {
-            1 => SmsConstants::AUDIT_CHECKING,
-            0 => SmsConstants::AUDIT_SUCCESS,
-            -1 => SmsConstants::AUDIT_FAIL,
+            1 => SmsTemplateAuditStatus::CHECKING,
+            0 => SmsTemplateAuditStatus::SUCCESS,
+            -1 => SmsTemplateAuditStatus::FAIL,
             default => throw JavaError::illegalArgument('未知审核状态(' . $code . ')'),
         };
 

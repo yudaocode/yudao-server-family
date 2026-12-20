@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace tests\Unit\infra\file;
 
 use app\framework\web\HttpUtils;
+use app\infra\enums\FileStorage;
 use app\infra\file\FileClientConfig;
 use app\infra\file\FtpFileClient;
 use app\infra\file\LocalFileClient;
@@ -95,7 +96,7 @@ final class RemoteFileClientTest extends TestCase
         // 完整地址（domain 开头）解码还原对象名后重新拼接，往返不变
         self::assertSame($want, $client->presignGetUrl($want . '?x=1#frag', null));
         // 库里 enablePublicAccess 为 null 的老配置按公开访问（Java `!BooleanUtil.isFalse`）
-        $legacy = new S3FileClient(1, FileClientConfig::fromMap(FileClientConfig::STORAGE_S3, (object) [
+        $legacy = new S3FileClient(1, FileClientConfig::fromMap(FileStorage::S3, (object) [
             'endpoint' => 'http://127.0.0.1:9000', 'bucket' => 'bbb', 'accessKey' => 'a', 'accessSecret' => 's',
             'enablePathStyleAccess' => true,
         ]));
@@ -159,7 +160,7 @@ final class RemoteFileClientTest extends TestCase
 
     public function testFtpModes(): void
     {
-        $config = static fn(?string $mode): FileClientConfig => FileClientConfig::fromMap(FileClientConfig::STORAGE_FTP, (object) [
+        $config = static fn(?string $mode): FileClientConfig => FileClientConfig::fromMap(FileStorage::FTP, (object) [
             'basePath' => '/ftp', 'domain' => 'http://a.example', 'host' => 'ftp.example', 'port' => 21, 'username' => 'u',
             'password' => 'p', 'mode' => $mode,
         ]);
@@ -179,7 +180,7 @@ final class RemoteFileClientTest extends TestCase
 
     public function testPresignNotSupportedOutsideS3(): void
     {
-        $sftp = new SftpFileClient(1, FileClientConfig::fromMap(FileClientConfig::STORAGE_SFTP, (object) [
+        $sftp = new SftpFileClient(1, FileClientConfig::fromMap(FileStorage::SFTP, (object) [
             'basePath' => '/upload', 'domain' => 'http://a.example', 'host' => 'sftp.example', 'port' => 22, 'username' => 'u',
             'password' => 'p',
         ]));
@@ -205,7 +206,7 @@ final class RemoteFileClientTest extends TestCase
 
     private static function s3(string $endpoint, string $domain, string $bucket, bool $pathStyle, bool $public): S3FileClient
     {
-        return new S3FileClient(7, FileClientConfig::fromMap(FileClientConfig::STORAGE_S3, (object) [
+        return new S3FileClient(7, FileClientConfig::fromMap(FileStorage::S3, (object) [
             'endpoint' => $endpoint, 'domain' => $domain, 'bucket' => $bucket, 'accessKey' => 'AKIDTEST',
             'accessSecret' => 'secret-test', 'enablePathStyleAccess' => $pathStyle, 'enablePublicAccess' => $public,
             'region' => '',

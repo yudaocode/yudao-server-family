@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\infra;
 
+use app\framework\common\enums\UserType;
 use app\framework\common\exception\ServiceException;
 use app\framework\security\LoginUser;
 use app\framework\websocket\WebSocketMessageSender;
@@ -32,7 +33,7 @@ final class DemoWebSocketMessageListenerTest extends TestCase
 
     private static function user(): LoginUser
     {
-        return new LoginUser(7, LoginUser::USER_TYPE_ADMIN, 9, [], new \DateTimeImmutable('+1 hour'), []);
+        return new LoginUser(7, UserType::ADMIN, 9, [], new \DateTimeImmutable('+1 hour'), []);
     }
 
     public function testSingleAndBroadcast(): void

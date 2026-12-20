@@ -7,7 +7,8 @@ namespace app\infra\config;
 use app\framework\common\exception\ServiceException;
 use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
-use app\infra\ErrorCode;
+use app\infra\enums\ConfigType;
+use app\infra\enums\ErrorCode;
 use think\db\ConnectionInterface;
 
 /**
@@ -30,7 +31,7 @@ final class ConfigService
         return $this->repository->insert($this->conn, [
             'id' => $req->id,
             'category' => $req->category,
-            'type' => ConfigDO::TYPE_CUSTOM,
+            'type' => ConfigType::CUSTOM,
             'name' => $req->name,
             'config_key' => $req->key,
             'value' => $req->value,
@@ -66,7 +67,7 @@ final class ConfigService
     public function deleteConfig(?int $operator, int $id): void
     {
         $config = $this->validateConfigExists($id);
-        if ($config?->type === ConfigDO::TYPE_SYSTEM) {
+        if ($config?->type === ConfigType::SYSTEM) {
             throw ServiceException::of(ErrorCode::configCanNotDeleteSystemType());
         }
         $this->repository->deleteByIds($this->conn, [$id], $operator);
@@ -85,7 +86,7 @@ final class ConfigService
             return;
         }
         foreach ($this->repository->selectByIds($this->conn, $ids->values) as $config) {
-            if ($config->type === ConfigDO::TYPE_SYSTEM) {
+            if ($config->type === ConfigType::SYSTEM) {
                 throw ServiceException::of(ErrorCode::configCanNotDeleteSystemType());
             }
         }

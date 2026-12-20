@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace app\system\notify;
 
+use app\framework\common\enums\UserType;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
-use app\framework\security\LoginUser;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
@@ -58,7 +58,7 @@ final class NotifyMessageController
         $createTime = $binder->timeRange('createTime');
         $binder->check();
         $tenant = WebSecurity::tenantScope($request);
-        [$total, $rows] = $this->service->getMyNotifyMessagePage($tenant, $page, $readStatus, $createTime, self::userId($request), LoginUser::USER_TYPE_ADMIN);
+        [$total, $rows] = $this->service->getMyNotifyMessagePage($tenant, $page, $readStatus, $createTime, self::userId($request), UserType::ADMIN);
 
         return Responses::success(PageResult::of($total, $rows, static fn(NotifyMessageDO $message): array => $message->toRespVO()));
     }
@@ -67,7 +67,7 @@ final class NotifyMessageController
     {
         $ids = $request->parameters()->requiredLongList('ids');
         $tenant = WebSecurity::tenantScope($request);
-        $this->service->updateNotifyMessageRead($tenant, WebSecurity::operator($request), $ids->values, self::userId($request), LoginUser::USER_TYPE_ADMIN);
+        $this->service->updateNotifyMessageRead($tenant, WebSecurity::operator($request), $ids->values, self::userId($request), UserType::ADMIN);
 
         return Responses::success(true);
     }
@@ -75,7 +75,7 @@ final class NotifyMessageController
     public function updateAllNotifyMessageRead(HttpRequest $request): Response
     {
         $tenant = WebSecurity::tenantScope($request);
-        $this->service->updateAllNotifyMessageRead($tenant, WebSecurity::operator($request), self::userId($request), LoginUser::USER_TYPE_ADMIN);
+        $this->service->updateAllNotifyMessageRead($tenant, WebSecurity::operator($request), self::userId($request), UserType::ADMIN);
 
         return Responses::success(true);
     }
@@ -87,7 +87,7 @@ final class NotifyMessageController
     {
         $size = $request->parameters()->intOrDefault('size', 10);
         $tenant = WebSecurity::tenantScope($request);
-        $list = $this->service->getUnreadNotifyMessageList($tenant, self::userId($request), LoginUser::USER_TYPE_ADMIN, $size);
+        $list = $this->service->getUnreadNotifyMessageList($tenant, self::userId($request), UserType::ADMIN, $size);
 
         return Responses::success(array_map(static fn(NotifyMessageDO $message): array => $message->toRespVO(), $list));
     }
@@ -96,7 +96,7 @@ final class NotifyMessageController
     {
         $tenant = WebSecurity::tenantScope($request);
 
-        return Responses::success($this->service->getUnreadNotifyMessageCount($tenant, self::userId($request), LoginUser::USER_TYPE_ADMIN));
+        return Responses::success($this->service->getUnreadNotifyMessageCount($tenant, self::userId($request), UserType::ADMIN));
     }
 
     private static function userId(HttpRequest $request): int

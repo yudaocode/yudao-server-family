@@ -11,15 +11,6 @@ use app\framework\db\Db;
  */
 final readonly class JobLogDO
 {
-    /** JobLogStatusEnum：运行中。 */
-    public const int STATUS_RUNNING = 0;
-
-    /** JobLogStatusEnum：成功。 */
-    public const int STATUS_SUCCESS = 1;
-
-    /** JobLogStatusEnum：失败。 */
-    public const int STATUS_FAILURE = 2;
-
     public function __construct(
         public int $id,
         public int $jobId,

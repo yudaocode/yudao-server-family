@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\tenant;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\datapermission\DataPermissionScope;
@@ -15,8 +16,9 @@ use app\framework\operatelog\OperateLogWriter;
 use app\framework\tenant\TenantScope;
 use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
+use app\system\enums\RoleCode;
+use app\system\enums\RoleType;
 use app\system\permission\PermissionRepository;
 use app\system\permission\PermissionService;
 use app\system\permission\RoleSaveReqVO;
@@ -84,8 +86,8 @@ final class TenantManageService
                 $conn,
                 $scope,
                 $operator,
-                RoleSaveReqVO::of(self::ROLE_NAME_TENANT_ADMIN, RoleService::CODE_TENANT_ADMIN, 0, '系统自动生成'),
-                RoleService::TYPE_SYSTEM,
+                RoleSaveReqVO::of(self::ROLE_NAME_TENANT_ADMIN, RoleCode::TENANT_ADMIN, 0, '系统自动生成'),
+                RoleType::SYSTEM,
             );
             $records[] = $roleRecord;
             $this->permissions->assignRoleMenu($conn, $scope, $operator, $roleId, self::roleMenuIds($package->menuIds ?? []));
@@ -281,13 +283,13 @@ final class TenantManageService
     {
         $scope = TenantScope::of($tenantId);
         foreach ($this->permissionRepository->selectRoleList($conn, $scope) as $role) {
-            if ($role->code === RoleService::CODE_TENANT_ADMIN) {
+            if ($role->code === RoleCode::TENANT_ADMIN) {
                 $this->permissions->assignRoleMenu($conn, $scope, $operator, $role->id, self::roleMenuIds($menuIds));
                 $this->logger->info('租户管理员的菜单改为套餐菜单', ['roleId' => $role->id, 'tenantId' => $tenantId]);
 
                 continue;
             }
-            $current = $role->code === Enums::ROLE_CODE_SUPER_ADMIN
+            $current = $role->code === RoleCode::SUPER_ADMIN
                 ? $this->permissionRepository->selectAllMenuIds($conn)
                 : $this->permissionRepository->selectMenuIdsByRoleIds($conn, $scope, [$role->id]);
             $kept = array_values(array_filter($current, static fn(int $id): bool => in_array($id, $menuIds, true)));
@@ -357,7 +359,7 @@ final class TenantManageService
     {
         $package = $this->packages->selectById($conn, $id, 'FOR SHARE')
             ?? throw ServiceException::of(ErrorCode::tenantPackageNotExists());
-        if ($package->status === Enums::STATUS_DISABLE) {
+        if ($package->status === CommonStatus::DISABLE) {
             throw ServiceException::of(ErrorCode::tenantPackageDisable(), $package->name);
         }
 

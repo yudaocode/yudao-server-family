@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace tests\Unit\system\sms;
 
 use app\framework\apilog\StringUtils;
+use app\system\enums\SmsChannel;
 use app\system\notify\NotifyJson;
 use app\system\sms\client\ChannelException;
 use app\system\sms\client\HuaweiSmsClient;
@@ -14,7 +15,6 @@ use app\system\sms\client\SmsClient;
 use app\system\sms\client\SmsClientOptions;
 use app\system\sms\client\SmsClients;
 use app\system\sms\client\TencentSmsClient;
-use app\system\sms\SmsConstants;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -63,31 +63,31 @@ final class SmsClientTest extends TestCase
     /** @return array{0: string, 1: ?string, 2: ?string, 3: ?string, 4: ?string} */
     private static function aliyun(): array
     {
-        return [SmsConstants::CHANNEL_ALIYUN, '芋道源码', 'LTAIkey', 'aliSecret', null];
+        return [SmsChannel::ALIYUN, '芋道源码', 'LTAIkey', 'aliSecret', null];
     }
 
     /** @return array{0: string, 1: ?string, 2: ?string, 3: ?string, 4: ?string} */
     private static function tencent(): array
     {
-        return [SmsConstants::CHANNEL_TENCENT, '芋道源码', 'AKIDsecretId 1400000001', 'tcSecret', null];
+        return [SmsChannel::TENCENT, '芋道源码', 'AKIDsecretId 1400000001', 'tcSecret', null];
     }
 
     /** @return array{0: string, 1: ?string, 2: ?string, 3: ?string, 4: ?string} */
     private static function huawei(): array
     {
-        return [SmsConstants::CHANNEL_HUAWEI, 'sign', 'hwAppKey 8824000001', 'hwSecret', 'https://example.com/cb?a=1'];
+        return [SmsChannel::HUAWEI, 'sign', 'hwAppKey 8824000001', 'hwSecret', 'https://example.com/cb?a=1'];
     }
 
     /** @return array{0: string, 1: ?string, 2: ?string, 3: ?string, 4: ?string} */
     private static function qiniu(): array
     {
-        return [SmsConstants::CHANNEL_QINIU, null, 'qnAccess', 'qnSecret', null];
+        return [SmsChannel::QINIU, null, 'qnAccess', 'qnSecret', null];
     }
 
     /** @return array{0: string, 1: ?string, 2: ?string, 3: ?string, 4: ?string} */
     private static function dingTalk(): array
     {
-        return [SmsConstants::CHANNEL_DEBUG_DING_TALK, null, self::SECRET_MARKER, 'SECdingSecret', null];
+        return [SmsChannel::DEBUG_DING_TALK, null, self::SECRET_MARKER, 'SECdingSecret', null];
     }
 
     /**
@@ -494,7 +494,7 @@ final class SmsClientTest extends TestCase
             // 网关错误页回显请求参数：不能出现在错误里
             $http->reply('<html>Bad Gateway ' . self::SECRET_MARKER . '</html>');
             self::assertSame('<' . ChannelException::NOT_JSON . '>', self::errorOf(static fn() => $client->sendSms(1, '13800000000', 'tpl', [])), $name);
-            if ($props[0] !== SmsConstants::CHANNEL_DEBUG_DING_TALK) {
+            if ($props[0] !== SmsChannel::DEBUG_DING_TALK) {
                 $http->reply('');
                 self::assertSame('<' . ChannelException::NOT_JSON . '>', self::errorOf(static fn() => $client->sendSms(1, '13800000000', 'tpl', [])), $name . ' 空响应体');
             }
@@ -510,26 +510,26 @@ final class SmsClientTest extends TestCase
             ['OTHER', 'k', 's', 'IllegalArgumentException: 渠道类型(null) 为空'],
             ['', 'k', 's', 'IllegalArgumentException: 渠道类型(null) 为空'],
             ['aliyun', 'k', 's', 'IllegalArgumentException: 渠道类型(null) 为空'],
-            [SmsConstants::CHANNEL_ALIYUN, null, 's', 'IllegalArgumentException: apiKey 不能为空'],
-            [SmsConstants::CHANNEL_ALIYUN, '', 's', 'IllegalArgumentException: apiKey 不能为空'],
-            [SmsConstants::CHANNEL_ALIYUN, 'k', null, 'IllegalArgumentException: apiSecret 不能为空'],
-            [SmsConstants::CHANNEL_ALIYUN, null, null, 'IllegalArgumentException: apiKey 不能为空'],
-            [SmsConstants::CHANNEL_QINIU, 'k', '', 'IllegalArgumentException: apiSecret 不能为空'],
-            [SmsConstants::CHANNEL_DEBUG_DING_TALK, null, 's', 'IllegalArgumentException: apiKey 不能为空'],
-            [SmsConstants::CHANNEL_TENCENT, null, null, 'IllegalArgumentException: apiSecret 不能为空'],
-            [SmsConstants::CHANNEL_TENCENT, null, 's', 'IllegalArgumentException: apiKey 不能为空'],
-            [SmsConstants::CHANNEL_TENCENT, 'id', 's', 'IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]'],
-            [SmsConstants::CHANNEL_TENCENT, 'a b c', 's', 'IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]'],
-            [SmsConstants::CHANNEL_TENCENT, 'a  b', 's', 'IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]'],
-            [SmsConstants::CHANNEL_HUAWEI, null, 's', 'IllegalArgumentException: apiKey 不能为空'],
-            [SmsConstants::CHANNEL_HUAWEI, 'a b', null, 'IllegalArgumentException: apiSecret 不能为空'],
-            [SmsConstants::CHANNEL_HUAWEI, 'ak', 's', 'IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]'],
-            [SmsConstants::CHANNEL_HUAWEI, 'a b c', 's', 'IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]'],
+            [SmsChannel::ALIYUN, null, 's', 'IllegalArgumentException: apiKey 不能为空'],
+            [SmsChannel::ALIYUN, '', 's', 'IllegalArgumentException: apiKey 不能为空'],
+            [SmsChannel::ALIYUN, 'k', null, 'IllegalArgumentException: apiSecret 不能为空'],
+            [SmsChannel::ALIYUN, null, null, 'IllegalArgumentException: apiKey 不能为空'],
+            [SmsChannel::QINIU, 'k', '', 'IllegalArgumentException: apiSecret 不能为空'],
+            [SmsChannel::DEBUG_DING_TALK, null, 's', 'IllegalArgumentException: apiKey 不能为空'],
+            [SmsChannel::TENCENT, null, null, 'IllegalArgumentException: apiSecret 不能为空'],
+            [SmsChannel::TENCENT, null, 's', 'IllegalArgumentException: apiKey 不能为空'],
+            [SmsChannel::TENCENT, 'id', 's', 'IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]'],
+            [SmsChannel::TENCENT, 'a b c', 's', 'IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]'],
+            [SmsChannel::TENCENT, 'a  b', 's', 'IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]'],
+            [SmsChannel::HUAWEI, null, 's', 'IllegalArgumentException: apiKey 不能为空'],
+            [SmsChannel::HUAWEI, 'a b', null, 'IllegalArgumentException: apiSecret 不能为空'],
+            [SmsChannel::HUAWEI, 'ak', 's', 'IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]'],
+            [SmsChannel::HUAWEI, 'a b c', 's', 'IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]'],
         ];
         foreach ($cases as [$code, $key, $secret, $want]) {
             self::assertSame($want, self::errorOf(static fn() => SmsClients::create($code, $key, $secret, null, null, $options)), $code . ' ' . $key . ' ' . $secret);
         }
-        foreach ([SmsConstants::CHANNEL_ALIYUN, SmsConstants::CHANNEL_QINIU, SmsConstants::CHANNEL_DEBUG_DING_TALK] as $code) {
+        foreach ([SmsChannel::ALIYUN, SmsChannel::QINIU, SmsChannel::DEBUG_DING_TALK] as $code) {
             self::assertInstanceOf(SmsClient::class, SmsClients::create($code, 'k', 's', null, null, $options));
         }
     }
@@ -538,10 +538,10 @@ final class SmsClientTest extends TestCase
     {
         $options = SmsClientOptions::defaults(new \DateTimeZone('Asia/Shanghai'));
         foreach ([['id app', 'id', 'app'], [' id app', ' id', 'app'], ['id app ', 'id app', '']] as [$key, $first, $second]) {
-            $tencent = SmsClients::create(SmsConstants::CHANNEL_TENCENT, $key, 's', null, null, $options);
+            $tencent = SmsClients::create(SmsChannel::TENCENT, $key, 's', null, null, $options);
             self::assertInstanceOf(TencentSmsClient::class, $tencent);
             self::assertSame([$first, $second], [$tencent->secretId, $tencent->sdkAppId], $key);
-            $huawei = SmsClients::create(SmsConstants::CHANNEL_HUAWEI, $key, 's', null, null, $options);
+            $huawei = SmsClients::create(SmsChannel::HUAWEI, $key, 's', null, null, $options);
             self::assertInstanceOf(HuaweiSmsClient::class, $huawei);
             self::assertSame([$first, $second], [$huawei->accessKey, $huawei->sender], $key);
         }

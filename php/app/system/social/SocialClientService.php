@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace app\system\social;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\tenant\TenantScope;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use app\system\social\provider\AuthUser;
 use app\system\social\provider\SocialAuthException;
 use app\system\social\provider\SocialCredentials;
@@ -141,7 +141,7 @@ final class SocialClientService
             throw new \RuntimeException('社交客户端有多行');
         }
         $found = $rows[0] ?? null;
-        if ($found === null || $found->status !== Enums::STATUS_ENABLE) {
+        if ($found === null || $found->status !== CommonStatus::ENABLE) {
             throw self::authFailure('社交平台未配置');
         }
         try {

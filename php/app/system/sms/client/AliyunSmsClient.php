@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace app\system\sms\client;
 
 use app\framework\apilog\StringUtils;
+use app\system\enums\SmsTemplateAuditStatus;
 use app\system\notify\NotifyJson;
-use app\system\sms\SmsConstants;
 
 /**
  * 阿里云短信（Java AliyunSmsClient，ACS3-HMAC-SHA256）。
@@ -68,9 +68,9 @@ final class AliyunSmsClient extends AbstractSmsClient
             throw JavaError::nullPointer('Cannot invoke "java.lang.Integer.intValue()" because "templateStatus" is null');
         }
         $audit = match ($status) {
-            0 => SmsConstants::AUDIT_CHECKING,
-            1 => SmsConstants::AUDIT_SUCCESS,
-            2 => SmsConstants::AUDIT_FAIL,
+            0 => SmsTemplateAuditStatus::CHECKING,
+            1 => SmsTemplateAuditStatus::SUCCESS,
+            2 => SmsTemplateAuditStatus::FAIL,
             default => throw JavaError::illegalArgument('未知审核状态(' . $status . ')'),
         };
 

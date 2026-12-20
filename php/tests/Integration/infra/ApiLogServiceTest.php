@@ -11,7 +11,7 @@ use app\framework\common\exception\ServiceException;
 use app\framework\db\Db;
 use app\framework\tenant\TenantScope;
 use app\framework\web\PageParam;
-use app\infra\ErrorCode;
+use app\infra\enums\ErrorCode;
 use app\infra\logger\ApiLogService;
 use tests\Integration\IntegrationTestCase;
 

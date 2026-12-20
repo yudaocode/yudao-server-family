@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace app\system\notice;
 
+use app\framework\common\enums\UserType;
 use app\framework\common\exception\ServiceException;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
-use app\framework\security\LoginUser;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\json\Json;
@@ -111,7 +111,7 @@ final class NoticeController
             $this->publisher->publish(PushMessage::create(
                 $channel,
                 $request->context()->tenantId,
-                LoginUser::USER_TYPE_ADMIN,
+                UserType::ADMIN,
                 null,
                 'notice-push',
                 Json::encode($notice->toPushContent()),

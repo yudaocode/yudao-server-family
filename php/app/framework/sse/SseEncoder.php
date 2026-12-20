@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\framework\sse;
 
+use app\framework\sse\enums\SseCloseReason;
 use app\framework\web\json\Json;
 
 /**

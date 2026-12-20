@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace app\system\sms;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
-use app\system\Enums;
 use think\Response;
 
 final class SmsTemplateController
@@ -96,7 +96,7 @@ final class SmsTemplateController
 
         return Responses::success(array_map(
             static fn(SmsTemplateDO $template): array => $template->toSimpleRespVO(),
-            $this->service->getSmsTemplateListByStatus(Enums::STATUS_ENABLE),
+            $this->service->getSmsTemplateListByStatus(CommonStatus::ENABLE),
         ));
     }
 

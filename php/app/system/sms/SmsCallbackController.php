@@ -7,6 +7,7 @@ namespace app\system\sms;
 use app\framework\common\exception\ServiceException;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
+use app\system\enums\SmsChannel;
 use app\system\sms\client\JavaLang;
 use think\Response;
 
@@ -19,22 +20,22 @@ final class SmsCallbackController
 
     public function receiveAliyunSmsStatus(HttpRequest $request): Response
     {
-        return $this->receive($request, SmsConstants::CHANNEL_ALIYUN, false);
+        return $this->receive($request, SmsChannel::ALIYUN, false);
     }
 
     public function receiveTencentSmsStatus(HttpRequest $request): Response
     {
-        return $this->receive($request, SmsConstants::CHANNEL_TENCENT, false);
+        return $this->receive($request, SmsChannel::TENCENT, false);
     }
 
     public function receiveHuaweiSmsStatus(HttpRequest $request): Response
     {
-        return $this->receive($request, SmsConstants::CHANNEL_HUAWEI, true);
+        return $this->receive($request, SmsChannel::HUAWEI, true);
     }
 
     public function receiveQiniuSmsStatus(HttpRequest $request): Response
     {
-        return $this->receive($request, SmsConstants::CHANNEL_QINIU, true);
+        return $this->receive($request, SmsChannel::QINIU, true);
     }
 
     /**

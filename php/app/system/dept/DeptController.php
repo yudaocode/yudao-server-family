@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace app\system\dept;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\config\YudaoConfig;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
-use app\system\Enums;
 use think\Response;
 
 final class DeptController
@@ -72,7 +72,7 @@ final class DeptController
     public function getSimpleDeptList(HttpRequest $request): Response
     {
         $tenant = WebSecurity::tenantScope($request);
-        $rows = $this->service->getDeptList($tenant, WebSecurity::dataPermission($request), null, Enums::STATUS_ENABLE);
+        $rows = $this->service->getDeptList($tenant, WebSecurity::dataPermission($request), null, CommonStatus::ENABLE);
 
         return Responses::success(array_map(static fn(DeptDO $dept): array => $dept->toSimpleRespVO(), $rows));
     }

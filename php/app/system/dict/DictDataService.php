@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace app\system\dict;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use think\db\ConnectionInterface;
 
 /**
@@ -174,7 +174,7 @@ final class DictDataService
         if ($type === null) {
             throw ServiceException::of(ErrorCode::dictTypeNotExists());
         }
-        if ($type->status !== Enums::STATUS_ENABLE) {
+        if ($type->status !== CommonStatus::ENABLE) {
             throw ServiceException::of(ErrorCode::dictTypeNotEnable());
         }
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\social;
 
+use app\framework\common\enums\UserType;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
 use app\framework\security\LoginUser;
@@ -28,7 +29,7 @@ final class SocialUserController
     {
         $req = SocialUserBindReqVO::fromJson($request->jsonBody());
         [$tenant, $user] = self::ownTenant($request);
-        $this->service->bindSocialUser($tenant, $user->id, LoginUser::USER_TYPE_ADMIN, $req->type, $req->code, $req->state, WebSecurity::operator($request), false);
+        $this->service->bindSocialUser($tenant, $user->id, UserType::ADMIN, $req->type, $req->code, $req->state, WebSecurity::operator($request), false);
 
         return Responses::success(true);
     }
@@ -37,7 +38,7 @@ final class SocialUserController
     {
         $req = SocialUserUnbindReqVO::fromJson($request->jsonBody());
         [$tenant, $user] = self::ownTenant($request);
-        $this->service->unbindSocialUser($tenant, $user->id, LoginUser::USER_TYPE_ADMIN, $req->type, $req->openid);
+        $this->service->unbindSocialUser($tenant, $user->id, UserType::ADMIN, $req->type, $req->openid);
 
         return Responses::success(true);
     }
@@ -45,7 +46,7 @@ final class SocialUserController
     public function getSocialUserList(HttpRequest $request): Response
     {
         [$tenant, $user] = self::ownTenant($request);
-        $rows = $this->service->getSocialUserList($tenant, $user->id, LoginUser::USER_TYPE_ADMIN);
+        $rows = $this->service->getSocialUserList($tenant, $user->id, UserType::ADMIN);
 
         return Responses::success(array_map(static fn(SocialUserDO $row): array => $row->toBriefRespVO(), $rows));
     }

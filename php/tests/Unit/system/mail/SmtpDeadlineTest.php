@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\system\mail;
 
+use app\system\enums\MailSendStatus;
 use app\system\mail\MailSendService;
 use app\system\mail\smtp\SmtpAccount;
 use app\system\mail\smtp\SmtpClock;
@@ -230,16 +231,16 @@ final class SmtpDeadlineTest extends TestCase
 
     public function testDeliveryResult(): void
     {
-        self::assertSame([['send_status' => MailSendService::SEND_STATUS_SUCCESS, 'send_message_id' => '<id@test>'], null], MailSendService::deliveryResult(static fn(): string => '<id@test>'));
+        self::assertSame([['send_status' => MailSendStatus::SUCCESS, 'send_message_id' => '<id@test>'], null], MailSendService::deliveryResult(static fn(): string => '<id@test>'));
         $smtp = new SmtpSendException('SMTP 投递失败：服务器永久拒绝，应答码 550');
         self::assertSame(
-            [['send_status' => MailSendService::SEND_STATUS_FAILURE, 'send_exception' => 'SMTP 投递失败：服务器永久拒绝，应答码 550'], $smtp],
+            [['send_status' => MailSendStatus::FAILURE, 'send_exception' => 'SMTP 投递失败：服务器永久拒绝，应答码 550'], $smtp],
             MailSendService::deliveryResult(static fn(): string => throw $smtp),
         );
         // 预期之外的异常：受控原因，不写异常原文
         $error = new \TypeError('password=secret');
         [$values, $cause] = MailSendService::deliveryResult(static fn(): string => throw $error);
-        self::assertSame(['send_status' => MailSendService::SEND_STATUS_FAILURE, 'send_exception' => '邮件发送失败：内部错误'], $values);
+        self::assertSame(['send_status' => MailSendStatus::FAILURE, 'send_exception' => '邮件发送失败：内部错误'], $values);
         self::assertSame($error, $cause);
     }
 }

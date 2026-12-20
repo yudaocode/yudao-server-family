@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace app\system\dept;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\datapermission\DataPermissionScope;
 use app\framework\tenant\TenantScope;
 use app\framework\web\binding\LongList;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use think\db\ConnectionInterface;
 
 /**
@@ -189,7 +189,7 @@ final class DeptService
             if ($dept === null) {
                 throw ServiceException::of(ErrorCode::deptNotFound());
             }
-            if ($dept->status !== Enums::STATUS_ENABLE) {
+            if ($dept->status !== CommonStatus::ENABLE) {
                 throw ServiceException::of(ErrorCode::deptNotEnable(), $dept->name);
             }
         }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\infra\codegen;
 
 use app\framework\web\Validation;
+use app\infra\enums\CodegenScene;
 
 final readonly class CodegenTableSaveReqVO
 {
@@ -73,7 +74,7 @@ final readonly class CodegenTableSaveReqVO
             'templateType' => [Validation::notNull('模板类型不能为空')],
             'frontType' => [Validation::notNull('前端类型不能为空')],
             'parentMenuIdValid' => [Validation::assertTrue(
-                static fn(array $d): bool => !($d['scene'] === CodegenTableDO::SCENE_ADMIN && $d['parentMenuId'] === null),
+                static fn(array $d): bool => !($d['scene'] === CodegenScene::ADMIN && $d['parentMenuId'] === null),
                 '上级菜单不能为空，请前往 [修改生成配置 -> 生成信息] 界面，设置“上级菜单”字段',
             )],
         ]);

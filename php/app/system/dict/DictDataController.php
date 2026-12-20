@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\dict;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
@@ -12,7 +13,6 @@ use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\Validation;
 use app\framework\web\WebSecurity;
-use app\system\Enums;
 use think\Response;
 
 /**
@@ -66,7 +66,7 @@ final class DictDataController
     public function getSimpleDictDataList(HttpRequest $request): Response
     {
         WebSecurity::authorize($request);
-        $rows = $this->service->getDictDataList(Enums::STATUS_ENABLE, null);
+        $rows = $this->service->getDictDataList(CommonStatus::ENABLE, null);
 
         return Responses::success(array_map(static fn(DictDataDO $data): array => $data->toSimpleRespVO(), $rows));
     }
@@ -88,7 +88,7 @@ final class DictDataController
             if ($dictType !== null && Validation::utf16Length($dictType) > 100) {
                 throw ServiceException::invalidParam('字典类型类型长度不能超过100个字符');
             }
-            if ($status !== null && $status !== Enums::STATUS_ENABLE && $status !== Enums::STATUS_DISABLE) {
+            if ($status !== null && $status !== CommonStatus::ENABLE && $status !== CommonStatus::DISABLE) {
                 throw ServiceException::invalidParam('修改状态必须是 [0, 1]');
             }
         });

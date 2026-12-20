@@ -6,6 +6,7 @@ namespace app\system\sms;
 
 use app\framework\db\Db;
 use app\framework\web\json\RawJson;
+use app\system\enums\SmsScene;
 use app\system\notify\NotifyJson;
 
 /**
@@ -120,7 +121,7 @@ final readonly class SmsLogDO
      */
     public static function maskStoredCode(string $templateCode, ?\stdClass $params, string $content): array
     {
-        if (!in_array($templateCode, SmsConstants::SCENE_TEMPLATE_CODES, true) || $params === null) {
+        if (!in_array($templateCode, SmsScene::TEMPLATE_CODES, true) || $params === null) {
             return [$params, $content];
         }
         $value = $params->{SmsConstants::CODE_PARAM} ?? null;

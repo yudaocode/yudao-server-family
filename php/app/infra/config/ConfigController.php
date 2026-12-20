@@ -11,7 +11,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
-use app\infra\ErrorCode;
+use app\infra\enums\ErrorCode;
 use think\Response;
 
 /**

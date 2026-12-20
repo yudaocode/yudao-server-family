@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace app\system\tenant;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
-use app\system\Enums;
 use think\Response;
 
 /**
@@ -90,7 +90,7 @@ final class TenantPackageController
 
         return Responses::success(array_map(
             static fn(TenantPackageDO $package): array => $package->toSimpleRespVO(),
-            $this->service->getTenantPackageListByStatus(Enums::STATUS_ENABLE),
+            $this->service->getTenantPackageListByStatus(CommonStatus::ENABLE),
         ));
     }
 }

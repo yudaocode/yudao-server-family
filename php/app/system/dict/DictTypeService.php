@@ -8,7 +8,7 @@ use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use think\db\ConnectionInterface;
 
 /**

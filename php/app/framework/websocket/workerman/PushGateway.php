@@ -9,7 +9,7 @@ use app\framework\common\exception\ServiceException;
 use app\framework\security\Authorization;
 use app\framework\security\LoginUser;
 use app\framework\security\SecurityBackend;
-use app\framework\sse\SseCloseReason;
+use app\framework\sse\enums\SseCloseReason;
 use app\framework\sse\SseEncoder;
 use app\framework\web\json\Json;
 use app\framework\web\json\JsonBody;

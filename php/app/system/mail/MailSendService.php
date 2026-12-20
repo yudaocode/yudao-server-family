@@ -4,15 +4,16 @@ declare(strict_types=1);
 
 namespace app\system\mail;
 
+use app\framework\common\enums\CommonStatus;
+use app\framework\common\enums\UserType;
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
-use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
 use app\framework\web\AfterResponse;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
+use app\system\enums\MailSendStatus;
 use app\system\mail\jsoup\Jsoup;
 use app\system\mail\smtp\SmtpEnvelope;
 use app\system\mail\smtp\SmtpOptions;
@@ -31,11 +32,6 @@ use think\db\ConnectionInterface;
  */
 final class MailSendService
 {
-    public const int SEND_STATUS_INIT = 0;
-    public const int SEND_STATUS_SUCCESS = 10;
-    public const int SEND_STATUS_FAILURE = 20;
-    public const int SEND_STATUS_IGNORE = 30;
-
     /** 投递中预期之外的错误（不在 SmtpSender 里，如账号转换、信封构造）写进 send_exception 的原因，不带异常原文。 */
     public const string SEND_INTERNAL_ERROR = '邮件发送失败：内部错误';
 
@@ -63,7 +59,7 @@ final class MailSendService
     {
         $lookup = fn(int $id): ?string => $this->users->selectById($this->conn, $scope, $id)?->email;
 
-        return $this->sendSingleMail($operator, $toMails, $ccMails, $bccMails, $userId, LoginUser::USER_TYPE_ADMIN, $lookup, $templateCode, $templateParams);
+        return $this->sendSingleMail($operator, $toMails, $ccMails, $bccMails, $userId, UserType::ADMIN, $lookup, $templateCode, $templateParams);
     }
 
     /**
@@ -97,7 +93,7 @@ final class MailSendService
         }
         self::validateTemplateParams($template, $templateParams);
         $userMail = null;
-        if ($userId !== null && $userType === LoginUser::USER_TYPE_ADMIN && $userMailLookup !== null) {
+        if ($userId !== null && $userType === UserType::ADMIN && $userMailLookup !== null) {
             $userMail = $userMailLookup($userId); // 会员不在首版范围内
         }
         $to = self::mailSet($userMail === null ? $toMails : [$userMail, ...$toMails]);
@@ -106,7 +102,7 @@ final class MailSendService
         if ($to === []) {
             throw ServiceException::of(ErrorCode::mailSendMailNotExists());
         }
-        $isSend = $template->status === Enums::STATUS_ENABLE;
+        $isSend = $template->status === CommonStatus::ENABLE;
         $title = self::formatMailTitle($template->title, $templateParams);
         $content = Jsoup::formatHtml(NotifyJson::formatContent($template->content, $templateParams));
         // templateParams 为 null 时不写该列（NOT_NULL 字段策略），由数据库报 template_params 没有默认值
@@ -116,7 +112,7 @@ final class MailSendService
             'template_id' => $template->id, 'template_code' => $template->code, 'template_nickname' => $template->nickname,
             'template_title' => $template->title, 'template_content' => $content,
             'template_params' => $templateParams === null ? null : NotifyJson::write($templateParams),
-            'send_status' => $isSend ? self::SEND_STATUS_INIT : self::SEND_STATUS_IGNORE,
+            'send_status' => $isSend ? MailSendStatus::INIT : MailSendStatus::IGNORE,
         ], $operator);
         if ($isSend) {
             $accountId = $account->id;
@@ -196,11 +192,11 @@ final class MailSendService
     public static function deliveryResult(\Closure $send): array
     {
         try {
-            return [['send_status' => self::SEND_STATUS_SUCCESS, 'send_message_id' => $send()], null];
+            return [['send_status' => MailSendStatus::SUCCESS, 'send_message_id' => $send()], null];
         } catch (SmtpSendException $e) {
-            return [['send_status' => self::SEND_STATUS_FAILURE, 'send_exception' => $e->getMessage()], $e];
+            return [['send_status' => MailSendStatus::FAILURE, 'send_exception' => $e->getMessage()], $e];
         } catch (\Throwable $e) {
-            return [['send_status' => self::SEND_STATUS_FAILURE, 'send_exception' => self::SEND_INTERNAL_ERROR], $e];
+            return [['send_status' => MailSendStatus::FAILURE, 'send_exception' => self::SEND_INTERNAL_ERROR], $e];
         }
     }
 
@@ -245,7 +241,7 @@ final class MailSendService
         try {
             $this->logs->updateById($this->conn, $logId, $values, $operator);
         } catch (\Throwable $e) {
-            $message = $values['send_status'] === self::SEND_STATUS_SUCCESS ? '[doSendMail][邮件已发送，写入发送成功结果失败]' : '[doSendMail][邮件发送失败，写入发送失败结果失败]';
+            $message = $values['send_status'] === MailSendStatus::SUCCESS ? '[doSendMail][邮件已发送，写入发送成功结果失败]' : '[doSendMail][邮件发送失败，写入发送失败结果失败]';
             $this->logger->error($message, ['logId' => $logId, 'sendStatus' => $values['send_status'], 'exception' => $e::class]);
         }
     }

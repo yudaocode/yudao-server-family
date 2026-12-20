@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\framework\web;
 
+use app\framework\common\enums\UserType;
 use app\framework\common\exception\ServiceException;
 use app\framework\datapermission\DeptDataPermission;
 use app\framework\security\LoginUser;
@@ -94,7 +95,7 @@ final class WebHardeningTest extends TestCase
         $guard = new Guard(new WebSecurity($backend, new NullLogger()), new NullLogger());
         $request = (new HttpRequest())->withServer(['PATH_INFO' => '/admin-api/infra/sse/send-demo', 'REQUEST_METHOD' => 'POST']);
         self::assertInstanceOf(HttpRequest::class, $request);
-        $request->context()->loginUser = new LoginUser(1, LoginUser::USER_TYPE_ADMIN, 1, [], new \DateTimeImmutable('+1 hour'), []);
+        $request->context()->loginUser = new LoginUser(1, UserType::ADMIN, 1, [], new \DateTimeImmutable('+1 hour'), []);
 
         $response = $guard->handle($request, static fn(): \think\Response => Responses::success('数据'), Access::permission('infra:sse:send'));
         self::assertSame('{"code":500,"data":null,"msg":"系统异常"}', $response->getContent());
@@ -102,7 +103,7 @@ final class WebHardeningTest extends TestCase
         // 判定过权限码时照常返回
         $request = (new HttpRequest())->withServer(['PATH_INFO' => '/admin-api/infra/sse/send-demo', 'REQUEST_METHOD' => 'POST']);
         self::assertInstanceOf(HttpRequest::class, $request);
-        $request->context()->loginUser = new LoginUser(1, LoginUser::USER_TYPE_ADMIN, 1, [], new \DateTimeImmutable('+1 hour'), []);
+        $request->context()->loginUser = new LoginUser(1, UserType::ADMIN, 1, [], new \DateTimeImmutable('+1 hour'), []);
         $request->context()->backend = $backend;
         $response = $guard->handle($request, static function (HttpRequest $request): \think\Response {
             WebSecurity::authorize($request);
@@ -114,7 +115,7 @@ final class WebHardeningTest extends TestCase
         // 取参校验先失败（还没判定权限码）：保留 400，不改成 500
         $request = (new HttpRequest())->withServer(['PATH_INFO' => '/admin-api/infra/sse/send-demo', 'REQUEST_METHOD' => 'POST']);
         self::assertInstanceOf(HttpRequest::class, $request);
-        $request->context()->loginUser = new LoginUser(1, LoginUser::USER_TYPE_ADMIN, 1, [], new \DateTimeImmutable('+1 hour'), []);
+        $request->context()->loginUser = new LoginUser(1, UserType::ADMIN, 1, [], new \DateTimeImmutable('+1 hour'), []);
         $response = $guard->handle($request, static fn(HttpRequest $request): \think\Response => Responses::fromThrowable(
             ServiceException::invalidParam('消息内容不能为空'),
             $request,

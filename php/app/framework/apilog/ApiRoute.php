@@ -4,19 +4,14 @@ declare(strict_types=1);
 
 namespace app\framework\apilog;
 
+use app\framework\apilog\enums\OperateType;
+
 /**
  * 一条路由在访问日志里的元数据：控制器类上的 @Tag(name)、方法上的 @Operation(summary) 与 @ApiAccessLog
  * （ApiAccessLogFilter#buildApiAccessLog）。
  */
 final readonly class ApiRoute
 {
-    /** OperateTypeEnum。 */
-    public const int OPERATE_OTHER = 0;
-    public const int OPERATE_GET = 1;
-    public const int OPERATE_CREATE = 2;
-    public const int OPERATE_UPDATE = 3;
-    public const int OPERATE_DELETE = 4;
-
     /**
      * @param int $operateType @ApiAccessLog(operateType) 的第一个值；-1 表示按 HTTP 方法推断
      * @param list<string> $sanitizeKeys @ApiAccessLog(sanitizeKeys) 加有意多删的键
@@ -85,11 +80,11 @@ final readonly class ApiRoute
         }
 
         return match ($method) {
-            'GET' => self::OPERATE_GET,
-            'POST' => self::OPERATE_CREATE,
-            'PUT' => self::OPERATE_UPDATE,
-            'DELETE' => self::OPERATE_DELETE,
-            default => self::OPERATE_OTHER,
+            'GET' => OperateType::GET,
+            'POST' => OperateType::CREATE,
+            'PUT' => OperateType::UPDATE,
+            'DELETE' => OperateType::DELETE,
+            default => OperateType::OTHER,
         };
     }
 }

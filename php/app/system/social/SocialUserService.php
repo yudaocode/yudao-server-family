@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace app\system\social;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\db\Transactions;
 use app\framework\redis\RedisConnection;
 use app\framework\tenant\TenantScope;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use app\system\social\provider\AuthUser;
 use app\system\social\provider\SocialSanitize;
 use app\system\user\AdminUserRepository;
@@ -109,7 +109,7 @@ final class SocialUserService
         // 要保存社交用户时，身份锁持有到事务提交或回滚之后；READ COMMITTED 让事务里的查找看到锁的上一个持有者已提交的行
         $bind = fn(): string => Transactions::run($this->conn, function (ConnectionInterface $conn) use ($tenant, $userId, $userType, $socialType, $operator, $continuedId, $fetched): string {
             $user = $this->users->lockForUpdate($conn, $tenant, $userId) ?? throw ServiceException::of(ErrorCode::userNotExists());
-            if ($user->status === Enums::STATUS_DISABLE) {
+            if ($user->status === CommonStatus::DISABLE) {
                 throw ServiceException::of(ErrorCode::userIsDisable(), $user->nickname);
             }
             if ($continuedId !== null) {

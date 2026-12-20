@@ -8,7 +8,7 @@ use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\db\Encryptor;
-use app\infra\ErrorCode;
+use app\infra\enums\ErrorCode;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
 

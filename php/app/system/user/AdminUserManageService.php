@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\user;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ErrorCode as Code;
 use app\framework\common\exception\ServiceException;
 use app\framework\datapermission\DataPermissionScope;
@@ -25,13 +26,12 @@ use app\system\dept\PostDO;
 use app\system\dept\PostRepository;
 use app\system\dept\PostService;
 use app\system\dict\DictDataService;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
+use app\system\enums\RoleCode;
 use app\system\oauth2\OAuth2TokenService;
 use app\system\permission\PermissionRepository;
 use app\system\permission\PermissionService;
 use app\system\permission\RoleDO;
-use app\system\permission\RoleService;
 use app\system\tenant\TenantRepository;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
@@ -121,7 +121,7 @@ final class AdminUserManageService
             'mobile' => $req->mobile,
             'sex' => $req->sex,
             'avatar' => $req->avatar,
-            'status' => Enums::STATUS_ENABLE,
+            'status' => CommonStatus::ENABLE,
         ], $operator);
         if ($postIds !== null && $postIds !== []) {
             $this->postRepository->insertUserPosts($conn, $scope, $id, $postIds, $operator);
@@ -146,7 +146,7 @@ final class AdminUserManageService
             'username' => $username,
             'password' => AdminUserService::encodePassword($password),
             'nickname' => $nickname,
-            'status' => Enums::STATUS_ENABLE,
+            'status' => CommonStatus::ENABLE,
         ], $operator);
 
         return $this->repository->selectById($this->conn, $scope, $id) ?? throw new \RuntimeException('注册的用户 ' . $id . ' 读不到');
@@ -225,7 +225,7 @@ final class AdminUserManageService
     {
         $tokens = Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $scope, $data, $id, $status): array {
             $this->validateUserExists($conn, $scope, $data, $id);
-            $disable = $status === Enums::STATUS_DISABLE;
+            $disable = $status === CommonStatus::DISABLE;
             if ($disable) {
                 $this->validateUserNotAdmin($conn, $scope, $id, ErrorCode::userAdminNotAllowDisable());
             }
@@ -529,7 +529,7 @@ final class AdminUserManageService
     {
         $roleIds = array_values(array_unique($this->permissionRepository->selectUserRoleIds($conn, $scope, $id)));
         foreach ($this->permissionRepository->selectRolesByIds($conn, $scope, $roleIds) as $role) {
-            if ($role->code === Enums::ROLE_CODE_SUPER_ADMIN || $role->code === RoleService::CODE_TENANT_ADMIN) {
+            if ($role->code === RoleCode::SUPER_ADMIN || $role->code === RoleCode::TENANT_ADMIN) {
                 throw ServiceException::of($code);
             }
         }

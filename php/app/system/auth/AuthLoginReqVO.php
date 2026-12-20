@@ -6,7 +6,7 @@ namespace app\system\auth;
 
 use app\framework\web\json\JsonBody;
 use app\framework\web\Validation;
-use app\system\Enums;
+use app\system\enums\SocialType;
 use app\system\social\SocialUserBindReqVO;
 
 final readonly class AuthLoginReqVO
@@ -43,7 +43,7 @@ final readonly class AuthLoginReqVO
                 Validation::length(4, 16, '密码长度为 4-16 位'),
             ],
             'socialType' => [
-                Validation::in(Enums::SOCIAL_TYPES, '必须在指定范围 [' . implode(', ', Enums::SOCIAL_TYPES) . ']'),
+                Validation::in(SocialType::ARRAYS, '必须在指定范围 [' . implode(', ', SocialType::ARRAYS) . ']'),
             ],
             'socialCodeValid' => [
                 Validation::assertTrue(

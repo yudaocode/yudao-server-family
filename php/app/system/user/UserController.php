@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\user;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
 use app\framework\operatelog\OperateLogRequest;
@@ -12,7 +13,6 @@ use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\dict\DictDataService;
-use app\system\Enums;
 use think\Response;
 
 final class UserController
@@ -123,7 +123,7 @@ final class UserController
         $deptId = $request->parameters()->optionalLong('deptId');
         $tenant = WebSecurity::tenantScope($request);
         $data = WebSecurity::dataPermission($request);
-        $rows = $this->service->getUserListByStatus($tenant, $data, Enums::STATUS_ENABLE, $deptId);
+        $rows = $this->service->getUserListByStatus($tenant, $data, CommonStatus::ENABLE, $deptId);
         $deptNames = $this->service->getDeptNames($tenant, $data, $rows);
 
         return Responses::success(array_map(static fn(AdminUserDO $user): array => $user->toSimpleRespVO($deptNames), $rows));

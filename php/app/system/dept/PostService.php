@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace app\system\dept;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\tenant\TenantScope;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use think\db\ConnectionInterface;
 
 /**
@@ -81,7 +81,7 @@ final class PostService
      */
     public function getSimplePostList(TenantScope $tenant): array
     {
-        $rows = $this->repository->selectListByStatus($this->conn, $tenant, Enums::STATUS_ENABLE);
+        $rows = $this->repository->selectListByStatus($this->conn, $tenant, CommonStatus::ENABLE);
         usort($rows, static fn(PostDO $a, PostDO $b): int => $a->sort <=> $b->sort);
 
         return $rows;
@@ -125,7 +125,7 @@ final class PostService
             if ($post === null) {
                 throw ServiceException::of(ErrorCode::postNotFound());
             }
-            if ($post->status !== Enums::STATUS_ENABLE) {
+            if ($post->status !== CommonStatus::ENABLE) {
                 throw ServiceException::of(ErrorCode::postNotEnable(), $post->name);
             }
         }

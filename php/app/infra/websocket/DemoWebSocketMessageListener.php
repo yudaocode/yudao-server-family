@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\infra\websocket;
 
+use app\framework\common\enums\UserType;
 use app\framework\security\LoginUser;
 use app\framework\web\json\JsonBody;
 use app\framework\websocket\WebSocketMessageListener;
@@ -35,6 +36,6 @@ final class DemoWebSocketMessageListener implements WebSocketMessageListener
         $data = JsonBody::bind($body, self::TYPES);
         $toUserId = $data['toUserId'];
         $receive = ['fromUserId' => $user->id, 'text' => $data['text'], 'single' => $toUserId !== null];
-        $sender->sendObject($user->tenantId, LoginUser::USER_TYPE_ADMIN, $toUserId, 'demo-message-receive', $receive);
+        $sender->sendObject($user->tenantId, UserType::ADMIN, $toUserId, 'demo-message-receive', $receive);
     }
 }

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace app\system\sms\client;
 
 use app\framework\apilog\StringUtils;
+use app\system\enums\SmsTemplateAuditStatus;
 use app\system\notify\NotifyJson;
-use app\system\sms\SmsConstants;
 
 /**
  * 华为云短信（Java HuaweiSmsClient，SDK-HMAC-SHA256）。apiKey 为「accessKeyId sender」。签名用的 uri 末尾带 `/`，实际请求
@@ -83,7 +83,7 @@ final class HuaweiSmsClient extends AbstractSmsClient
             throw JavaError::illegalArgument('格式不正确，需要满足：apiTemplateId sender');
         }
 
-        return SmsResults::template($apiTemplateId, null, SmsConstants::AUDIT_SUCCESS, null);
+        return SmsResults::template($apiTemplateId, null, SmsTemplateAuditStatus::SUCCESS, null);
     }
 
     /**

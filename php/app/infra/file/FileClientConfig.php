@@ -10,6 +10,7 @@ use app\framework\web\json\Json;
 use app\framework\web\json\JsonBigInteger;
 use app\framework\web\json\JsonBody;
 use app\framework\web\UrlSpec;
+use app\infra\enums\FileStorage;
 
 /**
  * 一个文件存储器的配置（Java FileClientConfig 的某个子类）。值为 null、string、int（Integer）或 bool。
@@ -20,31 +21,25 @@ use app\framework\web\UrlSpec;
  */
 final readonly class FileClientConfig
 {
-    public const int STORAGE_DB = 1;
-    public const int STORAGE_LOCAL = 10;
-    public const int STORAGE_FTP = 11;
-    public const int STORAGE_SFTP = 12;
-    public const int STORAGE_S3 = 20;
-
     private const string CLASS_PREFIX = 'cn.iocoder.yudao.module.infra.framework.file.core.client.';
 
     /**
      * storage → [完整类名, [字段名 => 类型]]，字段按 Java 声明顺序；类型 string、int（Integer）、bool（Boolean）。
      */
     private const array CLASSES = [
-        self::STORAGE_DB => [self::CLASS_PREFIX . 'db.DBFileClientConfig', ['domain' => 'string']],
-        self::STORAGE_LOCAL => [self::CLASS_PREFIX . 'local.LocalFileClientConfig', [
+        FileStorage::DB => [self::CLASS_PREFIX . 'db.DBFileClientConfig', ['domain' => 'string']],
+        FileStorage::LOCAL => [self::CLASS_PREFIX . 'local.LocalFileClientConfig', [
             'basePath' => 'string', 'domain' => 'string',
         ]],
-        self::STORAGE_FTP => [self::CLASS_PREFIX . 'ftp.FtpFileClientConfig', [
+        FileStorage::FTP => [self::CLASS_PREFIX . 'ftp.FtpFileClientConfig', [
             'basePath' => 'string', 'domain' => 'string', 'host' => 'string', 'port' => 'int',
             'username' => 'string', 'password' => 'string', 'mode' => 'string',
         ]],
-        self::STORAGE_SFTP => [self::CLASS_PREFIX . 'sftp.SftpFileClientConfig', [
+        FileStorage::SFTP => [self::CLASS_PREFIX . 'sftp.SftpFileClientConfig', [
             'basePath' => 'string', 'domain' => 'string', 'host' => 'string', 'port' => 'int',
             'username' => 'string', 'password' => 'string',
         ]],
-        self::STORAGE_S3 => [self::CLASS_PREFIX . 's3.S3FileClientConfig', [
+        FileStorage::S3 => [self::CLASS_PREFIX . 's3.S3FileClientConfig', [
             'endpoint' => 'string', 'domain' => 'string', 'bucket' => 'string', 'accessKey' => 'string',
             'accessSecret' => 'string', 'enablePathStyleAccess' => 'bool', 'enablePublicAccess' => 'bool',
             'region' => 'string',
@@ -175,17 +170,17 @@ final readonly class FileClientConfig
             return $value !== '' && !UrlSpec::isValid($value) ? $message : null;
         };
         $checks = match ($this->storage) {
-            self::STORAGE_DB => [$notEmpty('domain', 'domain 不能为空'), $url('domain', 'domain 必须是 URL 格式')],
-            self::STORAGE_LOCAL => [
+            FileStorage::DB => [$notEmpty('domain', 'domain 不能为空'), $url('domain', 'domain 必须是 URL 格式')],
+            FileStorage::LOCAL => [
                 $notEmpty('basePath', '基础路径不能为空'), $notEmpty('domain', 'domain 不能为空'),
                 $url('domain', 'domain 必须是 URL 格式'),
             ],
-            self::STORAGE_FTP, self::STORAGE_SFTP => [
+            FileStorage::FTP, FileStorage::SFTP => [
                 $notEmpty('basePath', '基础路径不能为空'), $notEmpty('domain', 'domain 不能为空'),
                 $url('domain', 'domain 必须是 URL 格式'), $notEmpty('host', 'host 不能为空'),
                 $notNull('port', 'port 不能为空'), $notEmpty('username', '用户名不能为空'),
                 $notEmpty('password', '密码不能为空'),
-                $this->storage === self::STORAGE_FTP ? $notEmpty('mode', '连接模式不能为空') : null,
+                $this->storage === FileStorage::FTP ? $notEmpty('mode', '连接模式不能为空') : null,
             ],
             default => [
                 $notNull('endpoint', 'endpoint 不能为空'), $url('domain', 'domain 必须是 URL 格式'),

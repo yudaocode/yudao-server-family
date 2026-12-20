@@ -5,16 +5,21 @@ declare(strict_types=1);
 namespace app\system\auth;
 
 use app\framework\captcha\CaptchaEngine;
+use app\framework\common\enums\CommonStatus;
+use app\framework\common\enums\UserType;
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\datapermission\DataPermissionScope;
 use app\framework\db\Transactions;
 use app\framework\operatelog\OperateLogRecord;
 use app\framework\operatelog\OperateLogRequest;
-use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
+use app\system\enums\LoginLogType;
+use app\system\enums\LoginResult;
+use app\system\enums\MenuType;
+use app\system\enums\OAuth2ClientConstants;
+use app\system\enums\SmsScene;
 use app\system\logger\LoginLogService;
 use app\system\oauth2\OAuth2AccessTokenDO;
 use app\system\oauth2\OAuth2TokenService;
@@ -70,10 +75,10 @@ final class AuthService
             // 密码通过后绑定社交用户；可取用同一 code、state 的社交登录留下的接续记录（php/AGENTS.md 第 13 节「社交登录」）
             $code = (string) $req->socialCode;
             $state = (string) $req->socialState;
-            $this->socialUsers->bindSocialUser($scope, $user->id, LoginUser::USER_TYPE_ADMIN, $req->socialType, $code, $state, $client->operator, true);
+            $this->socialUsers->bindSocialUser($scope, $user->id, UserType::ADMIN, $req->socialType, $code, $state, $client->operator, true);
         }
 
-        return $this->createTokenAfterLoginSuccess($scope, $client, $user, $req->username, Enums::LOGIN_LOG_TYPE_USERNAME);
+        return $this->createTokenAfterLoginSuccess($scope, $client, $user, $req->username, LoginLogType::LOGIN_USERNAME);
     }
 
     /**
@@ -81,7 +86,7 @@ final class AuthService
      */
     public function socialAuthRedirect(TenantScope $scope, int $socialType, string $redirectUri): string
     {
-        return $this->socialClients->getAuthorizeUrl($scope, $socialType, LoginUser::USER_TYPE_ADMIN, $redirectUri);
+        return $this->socialClients->getAuthorizeUrl($scope, $socialType, UserType::ADMIN, $redirectUri);
     }
 
     /**
@@ -92,13 +97,13 @@ final class AuthService
      */
     public function socialLogin(TenantScope $scope, LoginClient $client, SocialUserBindReqVO $req): array
     {
-        $userId = $this->socialUsers->getSocialUserByCode($scope, LoginUser::USER_TYPE_ADMIN, $req->type, $req->code, $req->state);
+        $userId = $this->socialUsers->getSocialUserByCode($scope, UserType::ADMIN, $req->type, $req->code, $req->state);
         if ($userId === null) {
             throw ServiceException::of(ErrorCode::authThirdLoginNotBind());
         }
         $user = $this->users->getUser($scope, $userId) ?? throw ServiceException::of(ErrorCode::userNotExists());
 
-        return $this->createTokenAfterLoginSuccess($scope, $client, $user, $user->username, Enums::LOGIN_LOG_TYPE_SOCIAL);
+        return $this->createTokenAfterLoginSuccess($scope, $client, $user, $user->username, LoginLogType::LOGIN_SOCIAL);
     }
 
     /**
@@ -120,7 +125,7 @@ final class AuthService
         }
         $user = $this->userManage->registerUser($scope, $data, $client->operator, $req->username, $req->nickname, $req->password);
 
-        return $this->createTokenAfterLoginSuccess($scope, $client, $user, $req->username, Enums::LOGIN_LOG_TYPE_USERNAME);
+        return $this->createTokenAfterLoginSuccess($scope, $client, $user, $req->username, LoginLogType::LOGIN_USERNAME);
     }
 
     /**
@@ -166,7 +171,7 @@ final class AuthService
         }
         $user = $this->users->getUser($scope, $userId) ?? throw ServiceException::of(ErrorCode::userNotExists());
 
-        return ['status' => $status, 'login' => $this->createTokenAfterLoginSuccess($scope, $client, $user, $user->username, Enums::LOGIN_LOG_TYPE_QRCODE)];
+        return ['status' => $status, 'login' => $this->createTokenAfterLoginSuccess($scope, $client, $user, $user->username, LoginLogType::LOGIN_QRCODE)];
     }
 
     /**
@@ -175,7 +180,7 @@ final class AuthService
      */
     public function sendSmsCode(TenantScope $scope, LoginClient $client, AuthSmsSendReqVO $req): void
     {
-        if ($req->scene === Enums::SMS_SCENE_ADMIN_RESET_PASSWORD && $this->config->captchaEnable) {
+        if ($req->scene === SmsScene::ADMIN_MEMBER_RESET_PASSWORD && $this->config->captchaEnable) {
             if ($req->captchaVerification === null || $req->captchaVerification === '') {
                 throw ServiceException::invalidParam('验证码不能为空');
             }
@@ -198,13 +203,13 @@ final class AuthService
      */
     public function smsLogin(TenantScope $scope, LoginClient $client, AuthSmsLoginReqVO $req): array
     {
-        $this->smsCodes->useSmsCode(null, $scope, $client->operator, $req->mobile, $req->code, Enums::SMS_SCENE_ADMIN_LOGIN, $client->ip);
+        $this->smsCodes->useSmsCode(null, $scope, $client->operator, $req->mobile, $req->code, SmsScene::ADMIN_MEMBER_LOGIN, $client->ip);
         $user = $this->users->getUserByMobile($scope, $req->mobile);
         if ($user === null) {
             throw ServiceException::of(ErrorCode::userNotExists());
         }
 
-        return $this->createTokenAfterLoginSuccess($scope, $client, $user, $req->mobile, Enums::LOGIN_LOG_TYPE_MOBILE);
+        return $this->createTokenAfterLoginSuccess($scope, $client, $user, $req->mobile, LoginLogType::LOGIN_MOBILE);
     }
 
     /**
@@ -220,7 +225,7 @@ final class AuthService
             if ($user === null) {
                 throw ServiceException::of(ErrorCode::userMobileNotExists());
             }
-            $this->smsCodes->useSmsCode($conn, $scope, $client->operator, $req->mobile, $req->code, Enums::SMS_SCENE_ADMIN_RESET_PASSWORD, $client->ip);
+            $this->smsCodes->useSmsCode($conn, $scope, $client->operator, $req->mobile, $req->code, SmsScene::ADMIN_MEMBER_RESET_PASSWORD, $client->ip);
 
             // 免登录接口没有登录用户，数据权限规则不生效
             return $this->userManage->updateUserPasswordIn($conn, $op->operator(), $scope, DataPermissionScope::ignore('找回密码'), $user->id, $req->password);
@@ -235,24 +240,24 @@ final class AuthService
      */
     public function refreshToken(TenantScope $scope, LoginClient $client, string $refreshToken): array
     {
-        return self::loginResp($this->tokens->refreshAccessToken($scope, $refreshToken, Enums::OAUTH2_CLIENT_ID_DEFAULT, $client->operator));
+        return self::loginResp($this->tokens->refreshAccessToken($scope, $refreshToken, OAuth2ClientConstants::CLIENT_ID_DEFAULT, $client->operator));
     }
 
     /**
      * AdminAuthServiceImpl#logout(token, logType)：令牌不存在时什么都不做；删除成功后记录登出日志。主动登出为
      * LOGOUT_SELF（200），管理端删除令牌为 LOGOUT_DELETE（202）。
      */
-    public function logout(TenantScope $scope, LoginClient $client, string $accessToken, int $logType = Enums::LOGIN_LOG_TYPE_LOGOUT): void
+    public function logout(TenantScope $scope, LoginClient $client, string $accessToken, int $logType = LoginLogType::LOGOUT_SELF): void
     {
         $removed = $this->tokens->removeAccessToken($scope, $accessToken);
         if ($removed === null) {
             return;
         }
         $username = '';
-        if ($removed->userType === LoginUser::USER_TYPE_ADMIN) {
+        if ($removed->userType === UserType::ADMIN) {
             $username = $this->users->getUser($scope, $removed->userId)->username ?? '';
         }
-        $this->createLoginLog($scope, $client, $removed->userId, $removed->userType, $username, $logType, Enums::LOGIN_RESULT_SUCCESS);
+        $this->createLoginLog($scope, $client, $removed->userId, $removed->userType, $username, $logType, LoginResult::SUCCESS);
     }
 
     /**
@@ -297,7 +302,7 @@ final class AuthService
         if ($message === null) {
             return;
         }
-        $this->createLoginLog($scope, $client, null, LoginUser::USER_TYPE_ADMIN, $req->username, Enums::LOGIN_LOG_TYPE_USERNAME, Enums::LOGIN_RESULT_CAPTCHA_CODE_ERROR);
+        $this->createLoginLog($scope, $client, null, UserType::ADMIN, $req->username, LoginLogType::LOGIN_USERNAME, LoginResult::CAPTCHA_CODE_ERROR);
 
         throw ServiceException::of(ErrorCode::authLoginCaptchaCodeError(), $message);
     }
@@ -309,26 +314,26 @@ final class AuthService
     {
         $user = $this->users->getUserByUsername($scope, $username);
         if ($user === null) {
-            $this->createLoginLog($scope, $client, null, LoginUser::USER_TYPE_ADMIN, $username, Enums::LOGIN_LOG_TYPE_USERNAME, Enums::LOGIN_RESULT_BAD_CREDENTIALS);
+            $this->createLoginLog($scope, $client, null, UserType::ADMIN, $username, LoginLogType::LOGIN_USERNAME, LoginResult::BAD_CREDENTIALS);
 
             throw ServiceException::of(ErrorCode::authLoginBadCredentials());
         }
         if (!$this->users->isPasswordMatch($password, $user->password)) {
-            $this->createLoginLog($scope, $client, $user->id, LoginUser::USER_TYPE_ADMIN, $username, Enums::LOGIN_LOG_TYPE_USERNAME, Enums::LOGIN_RESULT_BAD_CREDENTIALS);
+            $this->createLoginLog($scope, $client, $user->id, UserType::ADMIN, $username, LoginLogType::LOGIN_USERNAME, LoginResult::BAD_CREDENTIALS);
 
             throw ServiceException::of(ErrorCode::authLoginBadCredentials());
         }
-        $this->validateUserStatus($scope, $client, $user, $username, Enums::LOGIN_LOG_TYPE_USERNAME);
+        $this->validateUserStatus($scope, $client, $user, $username, LoginLogType::LOGIN_USERNAME);
 
         return $user;
     }
 
     private function validateUserStatus(TenantScope $scope, LoginClient $client, AdminUserDO $user, string $username, int $logType): void
     {
-        if ($user->status !== Enums::STATUS_DISABLE) {
+        if ($user->status !== CommonStatus::DISABLE) {
             return;
         }
-        $this->createLoginLog($scope, $client, $user->id, LoginUser::USER_TYPE_ADMIN, $username, $logType, Enums::LOGIN_RESULT_USER_DISABLED);
+        $this->createLoginLog($scope, $client, $user->id, UserType::ADMIN, $username, $logType, LoginResult::USER_DISABLED);
 
         throw ServiceException::of(ErrorCode::authLoginUserDisabled());
     }
@@ -339,8 +344,8 @@ final class AuthService
     private function createTokenAfterLoginSuccess(TenantScope $scope, LoginClient $client, AdminUserDO $user, string $username, int $logType): array
     {
         $this->validateUserStatus($scope, $client, $user, $username, $logType);
-        $this->createLoginLog($scope, $client, $user->id, LoginUser::USER_TYPE_ADMIN, $username, $logType, Enums::LOGIN_RESULT_SUCCESS);
-        $created = $this->tokens->createAccessToken($scope, $user->id, LoginUser::USER_TYPE_ADMIN, Enums::OAUTH2_CLIENT_ID_DEFAULT, $client->operator);
+        $this->createLoginLog($scope, $client, $user->id, UserType::ADMIN, $username, $logType, LoginResult::SUCCESS);
+        $created = $this->tokens->createAccessToken($scope, $user->id, UserType::ADMIN, OAuth2ClientConstants::CLIENT_ID_DEFAULT, $client->operator);
 
         return self::loginResp($created);
     }
@@ -349,8 +354,8 @@ final class AuthService
     {
         $this->loginLogs->createLoginLog($scope, $logType, $userId, $userType, $username, $result, $client->ip, $client->userAgent, $client->operator);
         // Java 登出日志走 createLogoutLog，不更新最后登录信息
-        if ($userId !== null && $result === Enums::LOGIN_RESULT_SUCCESS
-            && $logType !== Enums::LOGIN_LOG_TYPE_LOGOUT && $logType !== Enums::LOGIN_LOG_TYPE_LOGOUT_DELETE) {
+        if ($userId !== null && $result === LoginResult::SUCCESS
+            && $logType !== LoginLogType::LOGOUT_SELF && $logType !== LoginLogType::LOGOUT_DELETE) {
             $this->users->updateUserLogin($scope, $userId, $client->ip, $client->operator);
         }
     }
@@ -393,7 +398,7 @@ final class AuthService
      */
     private function buildMenuTree(array $menus): array
     {
-        $menus = array_values(array_filter($menus, static fn(MenuDO $menu): bool => $menu->type !== Enums::MENU_TYPE_BUTTON));
+        $menus = array_values(array_filter($menus, static fn(MenuDO $menu): bool => $menu->type !== MenuType::BUTTON));
         $indexed = [];
         foreach ($menus as $index => $menu) {
             $indexed[] = [$index, $menu];
@@ -405,7 +410,7 @@ final class AuthService
             $ids[$menu->id] = true;
         }
         foreach ($menus as $menu) {
-            if ($menu->parentId !== Enums::MENU_ID_ROOT && !isset($ids[$menu->parentId])) {
+            if ($menu->parentId !== MenuDO::ID_ROOT && !isset($ids[$menu->parentId])) {
                 $this->logger->info('[buildRouterTree] 找不到父资源', ['id' => $menu->id, 'parentId' => $menu->parentId]);
             }
         }
@@ -434,6 +439,6 @@ final class AuthService
             return $result;
         };
 
-        return $childrenOf(Enums::MENU_ID_ROOT, 0) ?? [];
+        return $childrenOf(MenuDO::ID_ROOT, 0) ?? [];
     }
 }

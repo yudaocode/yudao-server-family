@@ -10,8 +10,9 @@ use app\framework\db\Transactions;
 use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
 use app\framework\web\binding\LongList;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
+use app\system\enums\MenuType;
+use app\system\enums\RoleCode;
 use think\db\ConnectionInterface;
 
 /**
@@ -101,7 +102,7 @@ final class MenuService
     {
         $menus = $this->repository->selectMenuList($this->conn, $name, $status);
         $superAdmin = $user !== null
-            && $this->permissions->hasAnyRoles(TenantScope::of($user->tenantId), $user->id, Enums::ROLE_CODE_SUPER_ADMIN);
+            && $this->permissions->hasAnyRoles(TenantScope::of($user->tenantId), $user->id, RoleCode::SUPER_ADMIN);
         if (!$superAdmin) {
             $allowed = array_flip($this->permissions->getTenantMenuIds($this->conn, $scope));
             $menus = array_values(array_filter($menus, static fn(MenuDO $menu): bool => isset($allowed[$menu->id])));
@@ -132,7 +133,7 @@ final class MenuService
      */
     private function validateParentMenu(int $parentId, ?int $childId): void
     {
-        if ($parentId === Enums::MENU_ID_ROOT) {
+        if ($parentId === MenuDO::ID_ROOT) {
             return;
         }
         if ($parentId === $childId) {
@@ -142,7 +143,7 @@ final class MenuService
         if ($parent === null) {
             throw ServiceException::of(ErrorCode::menuParentNotExists());
         }
-        if ($parent->type !== Enums::MENU_TYPE_DIR && $parent->type !== Enums::MENU_TYPE_MENU) {
+        if ($parent->type !== MenuType::DIR && $parent->type !== MenuType::MENU) {
             throw ServiceException::of(ErrorCode::menuParentNotDirOrMenu());
         }
     }

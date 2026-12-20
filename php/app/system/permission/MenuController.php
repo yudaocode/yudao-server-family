@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace app\system\permission;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\config\YudaoConfig;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
-use app\system\Enums;
 use think\Response;
 
 /**
@@ -75,7 +75,7 @@ final class MenuController
     {
         $tenant = WebSecurity::tenantScope($request);
         $rows = PermissionService::filterDisableMenus(
-            $this->service->getMenuListByTenant($tenant, WebSecurity::loginUser($request), null, Enums::STATUS_ENABLE),
+            $this->service->getMenuListByTenant($tenant, WebSecurity::loginUser($request), null, CommonStatus::ENABLE),
         );
 
         return Responses::success(array_map(static fn(MenuDO $menu): array => $menu->toSimpleRespVO(), $rows));

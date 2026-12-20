@@ -7,6 +7,7 @@ namespace tests\Integration\system;
 use app\framework\common\exception\ServiceException;
 use app\framework\tenant\TenantScope;
 use app\system\auth\AuthQrcodeStore;
+use app\system\enums\AuthQrcodeStatus;
 use tests\Integration\IntegrationTestCase;
 
 /**
@@ -29,7 +30,7 @@ final class AuthQrcodeStoreTest extends IntegrationTestCase
         self::assertTrue($ttl > 0 && $ttl <= AuthQrcodeStore::EXPIRE_SECONDS);
         self::assertErrorCode(1_002_000_009, static fn() => $store->create($scope, $id, $hash));
 
-        self::assertSame([AuthQrcodeStore::STATUS_WAITING, null], $store->poll($scope, $id, $hash));
+        self::assertSame([AuthQrcodeStatus::WAITING, null], $store->poll($scope, $id, $hash));
         self::assertErrorCode(1_002_000_009, static fn() => $store->poll($scope, $id, hash('sha256', 'other')));
         self::assertErrorCode(1_002_000_009, static fn() => $store->poll(TenantScope::of((int) $scope->id() + 1), $id, $hash));
 
@@ -38,7 +39,7 @@ final class AuthQrcodeStoreTest extends IntegrationTestCase
         self::assertErrorCode(1_002_000_010, static fn() => $store->confirm($scope, $id, 8));
         self::assertSame('7', self::redis()->hGet($key, 'userId'));
 
-        self::assertSame([AuthQrcodeStore::STATUS_CONFIRMED, 7], $store->poll($scope, $id, $hash));
+        self::assertSame([AuthQrcodeStatus::CONFIRMED, 7], $store->poll($scope, $id, $hash));
         self::assertSame(0, self::redis()->exists($key));
         self::assertErrorCode(1_002_000_009, static fn() => $store->poll($scope, $id, $hash));
         self::assertErrorCode(1_002_000_009, static fn() => $store->confirm($scope, $id, 7));

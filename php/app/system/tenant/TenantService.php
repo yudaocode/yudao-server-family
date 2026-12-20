@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace app\system\tenant;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use think\db\ConnectionInterface;
 
 /**
@@ -61,7 +61,7 @@ final class TenantService
         if ($tenant === null) {
             throw ServiceException::of(ErrorCode::tenantNotExists());
         }
-        if ($tenant->status === Enums::STATUS_DISABLE) {
+        if ($tenant->status === CommonStatus::DISABLE) {
             throw ServiceException::of(ErrorCode::tenantDisable(), $tenant->name);
         }
         if ($this->config->now() > $tenant->expireTime) {

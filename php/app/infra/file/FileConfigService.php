@@ -8,7 +8,8 @@ use app\framework\common\exception\ServiceException;
 use app\framework\db\Transactions;
 use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
-use app\infra\ErrorCode;
+use app\infra\enums\ErrorCode;
+use app\infra\enums\FileStorage;
 use think\db\ConnectionInterface;
 
 /**
@@ -207,15 +208,15 @@ final class FileConfigService
         }
 
         return match ($found->storage) {
-            FileClientConfig::STORAGE_DB => new DbFileClient($found->id, $config->string('domain'), $this->contents, $this->conn),
-            FileClientConfig::STORAGE_LOCAL => new LocalFileClient(
+            FileStorage::DB => new DbFileClient($found->id, $config->string('domain'), $this->contents, $this->conn),
+            FileStorage::LOCAL => new LocalFileClient(
                 $found->id,
                 $config->string('basePath') ?? throw new \RuntimeException('文件配置 ' . $found->id . ' 没有 basePath'),
                 $config->string('domain'),
             ),
-            FileClientConfig::STORAGE_FTP => new FtpFileClient($found->id, $config),
-            FileClientConfig::STORAGE_SFTP => new SftpFileClient($found->id, $config),
-            FileClientConfig::STORAGE_S3 => new S3FileClient($found->id, $config),
+            FileStorage::FTP => new FtpFileClient($found->id, $config),
+            FileStorage::SFTP => new SftpFileClient($found->id, $config),
+            FileStorage::S3 => new S3FileClient($found->id, $config),
             default => throw new \RuntimeException('未知的文件存储器 ' . $found->storage),
         };
     }

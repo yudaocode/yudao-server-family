@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace app\infra\codegen\engine;
 
 use app\infra\codegen\CodegenNaming;
-use app\infra\codegen\CodegenTableDO;
+use app\infra\enums\CodegenScene;
 
 /**
  * PHP 后端模板的类级信息（同 Go `goContext`）：生成到 `php/app/{模块}/{业务}/`，命名空间 `app\{模块}\{业务}`，
@@ -69,7 +69,7 @@ final class PhpContext
         $this->tableName = PhpColumn::comment($table->tableName);
         $this->notExistsLiteral = PhpColumn::literal($table->classComment . '不存在');
         $this->errorMethod = CodegenNaming::lowerFirst($name) . 'NotExists';
-        $this->adminScene = $table->scene !== CodegenTableDO::SCENE_APP;
+        $this->adminScene = $table->scene !== CodegenScene::APP;
         $routes = [
             ['post', '/create', 'create' . $name, 'create'],
             ['put', '/update', 'update' . $name, 'update'],

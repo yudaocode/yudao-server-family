@@ -13,7 +13,8 @@ use app\framework\job\quartz\CronExpression;
 use app\framework\job\quartz\InvalidCronException;
 use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
-use app\infra\ErrorCode;
+use app\infra\enums\ErrorCode;
+use app\infra\enums\JobStatus;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
 
@@ -55,7 +56,7 @@ final class JobService
                 $id = $this->repository->insert($conn, [
                     'id' => $req->id,
                     'name' => $req->name,
-                    'status' => JobDO::STATUS_NORMAL,
+                    'status' => JobStatus::NORMAL,
                     'handler_name' => $req->handlerName,
                     'handler_param' => $req->handlerParam,
                     'cron_expression' => $req->cronExpression,
@@ -78,7 +79,7 @@ final class JobService
     {
         $this->validateCronExpression($req->cronExpression);
         $job = $this->validateJobExists($req->id);
-        if ($job->status !== JobDO::STATUS_NORMAL) {
+        if ($job->status !== JobStatus::NORMAL) {
             throw ServiceException::of(ErrorCode::jobUpdateOnlyNormalStatus());
         }
         $this->validateJobHandlerExists($req->handlerName);
@@ -113,7 +114,7 @@ final class JobService
      */
     public function updateJobStatus(?int $operator, int $id, int $status): void
     {
-        if ($status !== JobDO::STATUS_NORMAL && $status !== JobDO::STATUS_STOP) {
+        if ($status !== JobStatus::NORMAL && $status !== JobStatus::STOP) {
             throw ServiceException::of(ErrorCode::jobChangeStatusInvalid());
         }
         $job = $this->validateJobExists($id);

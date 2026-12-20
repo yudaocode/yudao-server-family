@@ -7,6 +7,7 @@ namespace tests\Integration\infra;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\web\PageParam;
+use app\infra\enums\JobLogStatus;
 use app\infra\job\AccessLogCleanJob;
 use app\infra\job\ErrorLogCleanJob;
 use app\infra\job\JobLogCleanJob;
@@ -43,19 +44,19 @@ final class JobLogServiceTest extends IntegrationTestCase
         $this->inserted[JobLogRepository::TABLE][] = $id;
         $log = $service->getJobLog($id);
         self::assertNotNull($log);
-        self::assertSame([JobLogDO::STATUS_RUNNING, 1, null, null, 'p'], [$log->status, $log->executeIndex, $log->endTime, $log->duration, $log->handlerParam]);
+        self::assertSame([JobLogStatus::RUNNING, 1, null, null, 'p'], [$log->status, $log->executeIndex, $log->endTime, $log->duration, $log->handlerParam]);
 
         // result 为 null 时不写：保留列默认空串
         $service->updateJobLogResult($id, $begin->modify('+2 seconds'), 2000, false, null);
         $log = $service->getJobLog($id);
         self::assertNotNull($log);
-        self::assertSame([JobLogDO::STATUS_FAILURE, 2000, ''], [$log->status, $log->duration, $log->result]);
+        self::assertSame([JobLogStatus::FAILURE, 2000, ''], [$log->status, $log->duration, $log->result]);
         $service->updateJobLogResult($id, $begin->modify('+2 seconds'), 2000, true, '完成');
         $log = $service->getJobLog($id);
         self::assertNotNull($log);
-        self::assertSame([JobLogDO::STATUS_SUCCESS, '完成'], [$log->status, $log->result]);
+        self::assertSame([JobLogStatus::SUCCESS, '完成'], [$log->status, $log->result]);
 
-        [$total, $rows] = $service->getJobLogPage(new PageParam(1, 10), $jobId, 'it-hand', null, null, JobLogDO::STATUS_SUCCESS);
+        [$total, $rows] = $service->getJobLogPage(new PageParam(1, 10), $jobId, 'it-hand', null, null, JobLogStatus::SUCCESS);
         self::assertSame([1, [$id]], [$total, array_map(static fn(JobLogDO $row): int => $row->id, $rows)]);
         [$total] = $service->getJobLogPage(new PageParam(1, 10), $jobId, null, $begin->modify('+1 day'), null, null);
         self::assertSame(0, $total);

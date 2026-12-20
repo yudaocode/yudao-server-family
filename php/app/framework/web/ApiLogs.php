@@ -8,7 +8,7 @@ use app\framework\apilog\ApiErrorLogRecord;
 use app\framework\apilog\ApiException;
 use app\framework\apilog\RequestParamMap;
 use app\framework\apilog\SanitizeKeys;
-use app\framework\security\LoginUser;
+use app\framework\common\enums\UserType;
 use app\framework\web\json\JsonBody;
 
 /**
@@ -71,8 +71,8 @@ final class ApiLogs
         $path = $request->requestPath();
 
         return [0, match (true) {
-            str_starts_with($path, '/admin-api') => LoginUser::USER_TYPE_ADMIN,
-            str_starts_with($path, '/app-api') => LoginUser::USER_TYPE_MEMBER,
+            str_starts_with($path, '/admin-api') => UserType::ADMIN,
+            str_starts_with($path, '/app-api') => UserType::MEMBER,
             default => 0,
         }];
     }

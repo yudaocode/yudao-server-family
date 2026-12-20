@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\command;
 
+use app\framework\apilog\enums\OperateType;
 use think\console\Command;
 use think\console\Input;
 use think\console\input\Argument;
@@ -19,7 +20,6 @@ use think\console\Output;
 final class ApiRoutesCommand extends Command
 {
     private const string TARGET = 'app/framework/apilog/ApiRoutes.php';
-    private const array OPERATE_TYPES = ['GET' => 1, 'CREATE' => 2, 'UPDATE' => 3, 'DELETE' => 4, 'EXPORT' => 5, 'IMPORT' => 6, 'OTHER' => 0];
 
     protected function configure(): void
     {
@@ -186,7 +186,7 @@ final class ApiRoutesCommand extends Command
                 case 'operateType':
                     $first = trim(explode(',', trim($value, '{} '))[0]);
                     $first = substr($first, (int) strrpos($first, '.') + (str_contains($first, '.') ? 1 : 0));
-                    $route['operateType'] = self::OPERATE_TYPES[$first] ?? throw new \RuntimeException($file . ' operateType=' . $value . ' 无法识别');
+                    $route['operateType'] = OperateType::BY_NAME[$first] ?? throw new \RuntimeException($file . ' operateType=' . $value . ' 无法识别');
                     break;
                 default:
                     throw new \RuntimeException($file . ' @ApiAccessLog(' . $name . ') 生成器没有处理');

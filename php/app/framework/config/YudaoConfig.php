@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\framework\config;
 
 use app\framework\db\Encryptor;
+use app\framework\db\enums\DbType;
 
 /**
  * 运行配置，全部来自 YUDAO_* 环境变量（变量名与 Rust、Go 一致）。连接串解析失败时只报格式说明，不回显原值。
@@ -239,8 +240,8 @@ final readonly class YudaoConfig
             throw $format;
         }
         $scheme = match ($parts['scheme']) {
-            'mysql' => 'mysql',
-            'postgres', 'postgresql' => 'pgsql',
+            'mysql' => DbType::MY_SQL,
+            'postgres', 'postgresql' => DbType::POSTGRE_SQL,
             default => throw $format,
         };
         $database = ltrim($parts['path'], '/');
@@ -251,7 +252,7 @@ final readonly class YudaoConfig
         return [
             'scheme' => $scheme,
             'host' => $parts['host'],
-            'port' => $parts['port'] ?? ($scheme === 'mysql' ? 3306 : 5432),
+            'port' => $parts['port'] ?? ($scheme === DbType::MY_SQL ? 3306 : 5432),
             'user' => rawurldecode($parts['user'] ?? ''),
             'password' => rawurldecode($parts['pass'] ?? ''),
             'database' => rawurldecode($database),

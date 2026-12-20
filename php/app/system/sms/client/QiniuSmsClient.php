@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\sms\client;
 
-use app\system\sms\SmsConstants;
+use app\system\enums\SmsTemplateAuditStatus;
 
 /**
  * 七牛云短信（Java QiniuSmsClient，HMAC-SHA1 的 URL 安全 Base64 签名）。
@@ -64,9 +64,9 @@ final class QiniuSmsClient extends AbstractSmsClient
     {
         return match ($status) {
             null => throw JavaError::nullPointer('Cannot invoke "String.hashCode()" because "<local2>" is null'),
-            'passed' => SmsConstants::AUDIT_SUCCESS,
-            'reviewing' => SmsConstants::AUDIT_CHECKING,
-            'rejected' => SmsConstants::AUDIT_FAIL,
+            'passed' => SmsTemplateAuditStatus::SUCCESS,
+            'reviewing' => SmsTemplateAuditStatus::CHECKING,
+            'rejected' => SmsTemplateAuditStatus::FAIL,
             default => throw JavaError::illegalArgument('未知审核状态(' . $status . 'tr)'),
         };
     }

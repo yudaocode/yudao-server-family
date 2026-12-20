@@ -8,7 +8,8 @@ use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\redis\RedisConnection;
 use app\framework\tenant\TenantScope;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
+use app\system\enums\SmsScene;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
 
@@ -62,7 +63,7 @@ final class SmsCodeService
      */
     public function sendSmsCode(TenantScope $scope, ?int $operator, string $mobile, int $scene, string $ip): void
     {
-        $templateCode = SmsConstants::SCENE_TEMPLATE_CODES[$scene] ?? null;
+        $templateCode = SmsScene::TEMPLATE_CODES[$scene] ?? null;
         if ($templateCode === null) {
             throw new \RuntimeException('验证码场景(' . $scene . ') 查找不到配置');
         }

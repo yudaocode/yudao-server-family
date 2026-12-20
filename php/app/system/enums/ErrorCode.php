@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\system;
+namespace app\system\enums;
 
 use app\framework\common\exception\ErrorCode as Code;
 

@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace app\system\oauth2;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use app\system\notify\NotifyJson;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
@@ -43,7 +43,7 @@ final class OAuth2ClientService
         if ($row === null) {
             throw ServiceException::of(ErrorCode::oauth2ClientNotExists());
         }
-        if ((int) $row['status'] === Enums::STATUS_DISABLE) {
+        if ((int) $row['status'] === CommonStatus::DISABLE) {
             throw ServiceException::of(ErrorCode::oauth2ClientDisable());
         }
 

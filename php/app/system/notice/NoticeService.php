@@ -7,7 +7,7 @@ namespace app\system\notice;
 use app\framework\common\exception\ServiceException;
 use app\framework\tenant\TenantScope;
 use app\framework\web\PageParam;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use think\db\ConnectionInterface;
 
 /**

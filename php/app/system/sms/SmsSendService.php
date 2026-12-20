@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace app\system\sms;
 
+use app\framework\common\enums\CommonStatus;
+use app\framework\common\enums\UserType;
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
-use app\framework\security\LoginUser;
 use app\framework\web\AfterResponse;
 use app\framework\web\PageParam;
-use app\system\Enums;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
+use app\system\enums\SmsReceiveStatus;
+use app\system\enums\SmsSendStatus;
 use app\system\notify\NotifyJson;
 use app\system\sms\client\ChannelException;
 use app\system\sms\client\JavaError;
@@ -42,7 +44,7 @@ final class SmsSendService
      */
     public function sendSingleSmsToAdmin(?int $operator, string $mobile, string $templateCode, ?\stdClass $templateParams): int
     {
-        return $this->sendSingleSms($operator, $mobile, null, LoginUser::USER_TYPE_ADMIN, $templateCode, $templateParams);
+        return $this->sendSingleSms($operator, $mobile, null, UserType::ADMIN, $templateCode, $templateParams);
     }
 
     /**
@@ -73,7 +75,7 @@ final class SmsSendService
             throw ServiceException::of(ErrorCode::smsSendMobileNotExists());
         }
         $params = self::buildTemplateParams($template, $templateParams);
-        $isSend = $template->status === Enums::STATUS_ENABLE && $channel->status === Enums::STATUS_ENABLE;
+        $isSend = $template->status === CommonStatus::ENABLE && $channel->status === CommonStatus::ENABLE;
         $logParams = $templateParams;
         if ($maskKey !== null && $templateParams !== null) {
             $logParams = clone $templateParams;
@@ -86,8 +88,8 @@ final class SmsSendService
             'template_content' => NotifyJson::formatContent($template->content, $logParams),
             'template_params' => $logParams === null ? null : NotifyJson::write($logParams),
             'api_template_id' => $template->apiTemplateId, 'mobile' => $mobile, 'user_id' => $userId, 'user_type' => $userType,
-            'send_status' => $isSend ? SmsConstants::SEND_STATUS_INIT : SmsConstants::SEND_STATUS_IGNORE,
-            'receive_status' => SmsConstants::RECEIVE_STATUS_INIT,
+            'send_status' => $isSend ? SmsSendStatus::INIT : SmsSendStatus::IGNORE,
+            'receive_status' => SmsReceiveStatus::INIT,
         ], $operator);
         if ($isSend) {
             $channelId = $template->channelId;
@@ -174,7 +176,7 @@ final class SmsSendService
     private function updateSmsSendResult(int $logId, bool $success, ?string $apiSendCode, ?string $apiSendMsg, ?string $apiRequestId, ?string $apiSerialNo): void
     {
         $values = [
-            'send_status' => $success ? SmsConstants::SEND_STATUS_SUCCESS : SmsConstants::SEND_STATUS_FAILURE,
+            'send_status' => $success ? SmsSendStatus::SUCCESS : SmsSendStatus::FAILURE,
             'send_time' => Db::formatTime($this->config->now()),
         ];
         foreach (['api_send_code' => $apiSendCode, 'api_send_msg' => $apiSendMsg, 'api_request_id' => $apiRequestId, 'api_serial_no' => $apiSerialNo] as $column => $value) {
@@ -216,7 +218,7 @@ final class SmsSendService
                 return;
             }
         }
-        $values = ['receive_status' => $result['success'] === true ? SmsConstants::RECEIVE_STATUS_SUCCESS : SmsConstants::RECEIVE_STATUS_FAILURE];
+        $values = ['receive_status' => $result['success'] === true ? SmsReceiveStatus::SUCCESS : SmsReceiveStatus::FAILURE];
         if ($result['receiveTime'] !== null) {
             $values['receive_time'] = $result['receiveTime']->setTimezone($this->config->zone())->format('Y-m-d H:i:s.u');
         }

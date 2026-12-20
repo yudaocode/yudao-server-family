@@ -10,7 +10,7 @@ use app\framework\db\Transactions;
 use app\framework\web\binding\LongList;
 use app\framework\web\HttpUtils;
 use app\framework\web\PageParam;
-use app\infra\ErrorCode;
+use app\infra\enums\ErrorCode;
 use app\infra\file\filetype\FileTypes;
 use think\db\ConnectionInterface;
 

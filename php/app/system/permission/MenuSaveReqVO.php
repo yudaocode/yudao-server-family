@@ -6,7 +6,7 @@ namespace app\system\permission;
 
 use app\framework\web\json\JsonBody;
 use app\framework\web\Validation;
-use app\system\Enums;
+use app\system\enums\MenuType;
 
 /**
  * Java MenuSaveVO（创建、修改共用）。
@@ -87,7 +87,7 @@ final readonly class MenuSaveReqVO
      */
     public function withMenuProperty(): self
     {
-        if ($this->type !== Enums::MENU_TYPE_BUTTON) {
+        if ($this->type !== MenuType::BUTTON) {
             return $this;
         }
 

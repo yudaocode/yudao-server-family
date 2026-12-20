@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace app\system\permission;
 
+use app\framework\common\enums\CommonStatus;
 use app\framework\datapermission\DeptDataPermission;
 use app\framework\db\JsonLongSet;
 use app\framework\db\Transactions;
 use app\framework\tenant\TenantScope;
 use app\framework\web\binding\LongList;
 use app\system\dept\DeptService;
-use app\system\Enums;
+use app\system\enums\DataScope;
+use app\system\enums\RoleCode;
 use app\system\user\AdminUserService;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
@@ -23,11 +25,6 @@ use think\db\ConnectionInterface;
  */
 final class PermissionService
 {
-    public const int DATA_SCOPE_ALL = 1;
-    public const int DATA_SCOPE_DEPT_CUSTOM = 2;
-    public const int DATA_SCOPE_DEPT_ONLY = 3;
-    public const int DATA_SCOPE_DEPT_AND_CHILD = 4;
-    public const int DATA_SCOPE_SELF = 5;
     /** TenantDO.PACKAGE_ID_SYSTEM：系统租户的套餐编号。 */
     public const int PACKAGE_ID_SYSTEM = 0;
 
@@ -71,23 +68,23 @@ final class PermissionService
                 continue;
             }
             switch ($role->dataScope) {
-                case self::DATA_SCOPE_ALL:
+                case DataScope::ALL:
                     $all = true;
                     break;
-                case self::DATA_SCOPE_DEPT_CUSTOM:
+                case DataScope::DEPT_CUSTOM:
                     array_push($deptIds, ...($role->dataScopeDeptIds ?? []));
                     $deptId = $deptIdOf();
                     if ($deptId !== null) {
                         $deptIds[] = $deptId;
                     }
                     break;
-                case self::DATA_SCOPE_DEPT_ONLY:
+                case DataScope::DEPT_ONLY:
                     $deptId = $deptIdOf();
                     if ($deptId !== null) {
                         $deptIds[] = $deptId;
                     }
                     break;
-                case self::DATA_SCOPE_DEPT_AND_CHILD:
+                case DataScope::DEPT_AND_CHILD:
                     $deptId = $deptIdOf();
                     if ($deptId === null) {
                         break;
@@ -95,7 +92,7 @@ final class PermissionService
                     array_push($deptIds, ...$this->depts->getChildDeptIdList($scope, $deptId));
                     $deptIds[] = $deptId;
                     break;
-                case self::DATA_SCOPE_SELF:
+                case DataScope::SELF:
                     $self = true;
                     break;
                 default:
@@ -289,7 +286,7 @@ final class PermissionService
     public function getRoleMenuIds(TenantScope $scope, int $roleId): array
     {
         $role = $this->repository->selectRoleById($this->conn, $scope, $roleId);
-        if ($role !== null && $role->code === Enums::ROLE_CODE_SUPER_ADMIN) {
+        if ($role !== null && $role->code === RoleCode::SUPER_ADMIN) {
             return JsonLongSet::hashSetOrder($this->repository->selectAllMenuIds($this->conn));
         }
 
@@ -348,7 +345,7 @@ final class PermissionService
      */
     public static function enableRoles(array $roles): array
     {
-        return array_values(array_filter($roles, static fn(RoleDO $role): bool => $role->status === Enums::STATUS_ENABLE));
+        return array_values(array_filter($roles, static fn(RoleDO $role): bool => $role->status === CommonStatus::ENABLE));
     }
 
     /**
@@ -368,9 +365,9 @@ final class PermissionService
             if (isset($cache[$menu->id])) {
                 return $cache[$menu->id];
             }
-            if ($menu->status === Enums::STATUS_DISABLE || $depth > count($byId)) {
+            if ($menu->status === CommonStatus::DISABLE || $depth > count($byId)) {
                 $result = true;
-            } elseif ($menu->parentId === Enums::MENU_ID_ROOT) {
+            } elseif ($menu->parentId === MenuDO::ID_ROOT) {
                 $result = false;
             } else {
                 $parent = $byId[$menu->parentId] ?? null;
@@ -389,7 +386,7 @@ final class PermissionService
     private static function hasAnySuperAdmin(array $roles): bool
     {
         foreach ($roles as $role) {
-            if ($role->code === Enums::ROLE_CODE_SUPER_ADMIN) {
+            if ($role->code === RoleCode::SUPER_ADMIN) {
                 return true;
             }
         }

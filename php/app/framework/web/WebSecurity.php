@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\framework\web;
 
 use app\framework\apilog\ApiRoute;
+use app\framework\common\enums\UserType;
 use app\framework\common\exception\GlobalErrorCode;
 use app\framework\common\exception\ServiceException;
 use app\framework\datapermission\DataPermissionScope;
@@ -184,7 +185,7 @@ final class WebSecurity
 
         return $context->dataPermission = match (true) {
             $user === null => DataPermissionScope::ignore('未登录，数据权限规则不生效'),
-            $user->userType !== LoginUser::USER_TYPE_ADMIN => DataPermissionScope::ignore('非管理员，数据权限规则不生效'),
+            $user->userType !== UserType::ADMIN => DataPermissionScope::ignore('非管理员，数据权限规则不生效'),
             $user->isVisiting() => DataPermissionScope::ignore('跨租户访问 skipPermissionCheck'),
             $context->backend === null || $context->tenantId === null => DataPermissionScope::ignore('没有租户上下文'),
             default => DataPermissionScope::of($user->id, $context->backend->getDeptDataPermission($user, $context->tenantId)),
@@ -338,8 +339,8 @@ final class WebSecurity
     private static function expectedUserType(string $path): ?int
     {
         return match (true) {
-            str_starts_with($path, '/admin-api') => LoginUser::USER_TYPE_ADMIN,
-            str_starts_with($path, '/app-api') => LoginUser::USER_TYPE_MEMBER,
+            str_starts_with($path, '/admin-api') => UserType::ADMIN,
+            str_starts_with($path, '/app-api') => UserType::MEMBER,
             default => null,
         };
     }

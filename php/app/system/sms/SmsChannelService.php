@@ -6,7 +6,7 @@ namespace app\system\sms;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\web\PageParam;
-use app\system\ErrorCode;
+use app\system\enums\ErrorCode;
 use app\system\sms\client\SmsClient;
 use app\system\sms\client\SmsClientOptions;
 use app\system\sms\client\SmsClients;

@@ -11,7 +11,7 @@ use app\framework\web\ClientInfo;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
-use app\system\Enums;
+use app\system\enums\LoginLogType;
 use app\system\oauth2\OAuth2TokenService;
 use think\Response;
 
@@ -65,7 +65,7 @@ final class OAuth2TokenController
         $scope = WebSecurity::tenantScope($request);
         $client = new LoginClient(ClientInfo::ip($request), ClientInfo::userAgent($request), WebSecurity::loginUser($request)?->id);
         foreach ($accessTokens as $accessToken) {
-            $this->auth->logout($scope, $client, $accessToken, Enums::LOGIN_LOG_TYPE_LOGOUT_DELETE);
+            $this->auth->logout($scope, $client, $accessToken, LoginLogType::LOGOUT_DELETE);
         }
 
         return Responses::success(true);

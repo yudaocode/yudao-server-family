@@ -7,6 +7,9 @@ namespace app\infra\codegen\engine;
 use app\infra\codegen\CodegenColumnDO;
 use app\infra\codegen\CodegenNaming;
 use app\infra\codegen\CodegenTableDO;
+use app\infra\enums\CodegenFrontType;
+use app\infra\enums\CodegenScene;
+use app\infra\enums\CodegenTemplateType;
 
 /**
  * 代码生成引擎，对应 Java CodegenEngine（Velocity 模板；同 Go `engine.go`）。模板是原生 PHP 模板（`templates/`，
@@ -39,8 +42,8 @@ final class CodegenEngine
      */
     public static function supports(CodegenTableDO $table): bool
     {
-        return $table->frontType === CodegenTableDO::FRONT_VUE3_ELEMENT_PLUS
-            && in_array($table->templateType, [CodegenTableDO::TEMPLATE_ONE, CodegenTableDO::TEMPLATE_SUB], true);
+        return $table->frontType === CodegenFrontType::VUE3_ELEMENT_PLUS
+            && in_array($table->templateType, [CodegenTemplateType::ONE, CodegenTemplateType::SUB], true);
     }
 
     /**
@@ -59,7 +62,7 @@ final class CodegenEngine
         foreach (self::PHP_TEMPLATES as $template => $suffix) {
             $templates[] = [$template, '', $ctx->php->dir . $ctx->php->name . $suffix];
         }
-        $vue3Root = $table->scene === CodegenTableDO::SCENE_APP ? 'yudao-ui-app-vue3/src/' : 'yudao-ui-admin-vue3/src/';
+        $vue3Root = $table->scene === CodegenScene::APP ? 'yudao-ui-app-vue3/src/' : 'yudao-ui-admin-vue3/src/';
         $views = $vue3Root . 'views/' . $table->moduleName . '/' . $table->businessName . '/';
         $templates[] = ['sql/sql.sql.tpl', 'codegen/sql/sql.vm', 'sql/sql.sql'];
         $templates[] = ['vue3/index.vue.tpl', 'codegen/vue3/views/index.vue.vm', $views . 'index.vue'];

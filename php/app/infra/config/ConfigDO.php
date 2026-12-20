@@ -11,12 +11,6 @@ use app\framework\db\Db;
  */
 final readonly class ConfigDO
 {
-    /** ConfigTypeEnum：系统内置。 */
-    public const int TYPE_SYSTEM = 1;
-
-    /** ConfigTypeEnum：自定义。 */
-    public const int TYPE_CUSTOM = 2;
-
     public function __construct(
         public int $id,
         public string $category,

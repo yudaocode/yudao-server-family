@@ -11,6 +11,9 @@ use app\framework\db\Db;
  */
 final readonly class MenuDO
 {
+    /** MenuDO.ID_ROOT：根菜单的编号。 */
+    public const int ID_ROOT = 0;
+
     public function __construct(
         public int $id,
         public string $name,

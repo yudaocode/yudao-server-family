@@ -6,7 +6,7 @@ namespace app\system\social;
 
 use app\framework\web\json\JsonBody;
 use app\framework\web\Validation;
-use app\system\Enums;
+use app\system\enums\SocialType;
 
 // 社交快捷登录的 AuthSocialLoginReqVO 字段与约束相同，共用本类
 final readonly class SocialUserBindReqVO
@@ -34,7 +34,7 @@ final readonly class SocialUserBindReqVO
         Validation::check($data, [
             'type' => [
                 Validation::notNull('社交平台的类型不能为空'),
-                Validation::in(Enums::SOCIAL_TYPES, '必须在指定范围 [' . implode(', ', Enums::SOCIAL_TYPES) . ']'),
+                Validation::in(SocialType::ARRAYS, '必须在指定范围 [' . implode(', ', SocialType::ARRAYS) . ']'),
             ],
             'code' => [Validation::notEmpty('授权码不能为空')],
             'state' => [Validation::notEmpty('state 不能为空')],

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace app\infra\codegen;
 
+use app\infra\enums\CodegenTemplateType;
+
 /**
  * 表、字段定义的默认值，对应 Java CodegenBuilder（同 Go `infra/codegen/builder.go`）。结果是待插入的行（列名 → 值）。
  */
@@ -36,7 +38,7 @@ final class CodegenBuilder
             'business_name' => mb_strtolower(CodegenNaming::toCamelCase($after), 'UTF-8'),
             'class_name' => CodegenNaming::upperFirst(CodegenNaming::toCamelCase($after)),
             'class_comment' => CodegenNaming::removeSuffixIgnoreCase(CodegenNaming::sanitizeComment($table->comment), '表'),
-            'template_type' => CodegenTableDO::TEMPLATE_ONE,
+            'template_type' => CodegenTemplateType::ONE,
         ];
     }
 

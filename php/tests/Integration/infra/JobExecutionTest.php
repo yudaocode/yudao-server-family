@@ -10,6 +10,7 @@ use app\framework\job\JobExecution;
 use app\framework\job\JobExecutor;
 use app\framework\job\JobHandler;
 use app\framework\job\JobHandlerRegistry;
+use app\infra\enums\JobLogStatus;
 use app\infra\job\JobDefinitions;
 use app\infra\job\JobLogCleanJob;
 use app\infra\job\JobLogDO;
@@ -99,7 +100,7 @@ final class JobExecutionTest extends IntegrationTestCase
 
         $logs = $this->logs();
         self::assertCount(1, $logs);
-        self::assertSame([1, JobLogDO::STATUS_SUCCESS, '参数', '处理完成 参数'], [$logs[0]->executeIndex, $logs[0]->status, $logs[0]->handlerParam, $logs[0]->result]);
+        self::assertSame([1, JobLogStatus::SUCCESS, '参数', '处理完成 参数'], [$logs[0]->executeIndex, $logs[0]->status, $logs[0]->handlerParam, $logs[0]->result]);
         self::assertSame('itOkJob', $logs[0]->handlerName);
         self::assertNotNull($logs[0]->endTime);
         self::assertGreaterThanOrEqual(100, $logs[0]->duration, '时长按毫秒');
@@ -121,7 +122,7 @@ final class JobExecutionTest extends IntegrationTestCase
         self::assertSame(3, $attempts);
         $logs = $this->logs();
         self::assertSame([1, 2, 3], array_map(static fn(JobLogDO $log): int => $log->executeIndex, $logs));
-        self::assertSame([JobLogDO::STATUS_FAILURE, JobLogDO::STATUS_FAILURE, JobLogDO::STATUS_SUCCESS], array_map(static fn(JobLogDO $log): int => $log->status, $logs));
+        self::assertSame([JobLogStatus::FAILURE, JobLogStatus::FAILURE, JobLogStatus::SUCCESS], array_map(static fn(JobLogDO $log): int => $log->status, $logs));
         self::assertSame(['InvalidArgumentException: 根因 1', 'InvalidArgumentException: 根因 2', 'ok'], array_map(static fn(JobLogDO $log): ?string => $log->result, $logs));
         self::assertNull($logs[0]->handlerParam);
     }
@@ -138,7 +139,7 @@ final class JobExecutionTest extends IntegrationTestCase
 
         $logs = $this->logs();
         self::assertCount(1, $logs);
-        self::assertSame([1, JobLogDO::STATUS_FAILURE, 'RuntimeException: boom'], [$logs[0]->executeIndex, $logs[0]->status, $logs[0]->result]);
+        self::assertSame([1, JobLogStatus::FAILURE, 'RuntimeException: boom'], [$logs[0]->executeIndex, $logs[0]->status, $logs[0]->result]);
     }
 
     public function testUnregisteredHandlerWritesNoSuchBeanFailure(): void
@@ -148,7 +149,7 @@ final class JobExecutionTest extends IntegrationTestCase
         $logs = $this->logs();
         self::assertCount(1, $logs);
         self::assertSame(
-            [JobLogDO::STATUS_FAILURE, "NoSuchBeanDefinitionException: No bean named 'itNoSuchJob' available"],
+            [JobLogStatus::FAILURE, "NoSuchBeanDefinitionException: No bean named 'itNoSuchJob' available"],
             [$logs[0]->status, $logs[0]->result],
         );
     }
@@ -161,7 +162,7 @@ final class JobExecutionTest extends IntegrationTestCase
 
         $logs = $this->logs();
         self::assertCount(1, $logs);
-        self::assertSame(JobLogDO::STATUS_SUCCESS, $logs[0]->status);
+        self::assertSame(JobLogStatus::SUCCESS, $logs[0]->status);
         self::assertMatchesRegularExpression('/^定时执行清理定时任务日志数量 \d+ 个$/', (string) $logs[0]->result);
     }
 
