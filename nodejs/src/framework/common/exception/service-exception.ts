@@ -17,8 +17,10 @@ export const GlobalErrorCodes = {
   FORBIDDEN: { code: 403, msg: '没有该操作权限' },
   NOT_FOUND: { code: 404, msg: '请求未找到' },
   METHOD_NOT_ALLOWED: { code: 405, msg: '请求方法不正确' },
+  TOO_MANY_REQUESTS: { code: 429, msg: '请求过于频繁，请稍后重试' },
   INTERNAL_SERVER_ERROR: { code: 500, msg: '系统异常' },
   NOT_IMPLEMENTED: { code: 501, msg: '功能未实现/未开启' },
+  REPEATED_REQUESTS: { code: 900, msg: '重复请求，请稍后重试' },
 } as const satisfies Record<string, ErrorCode>;
 
 /** 业务异常，对应 Java ServiceException：响应原样返回 code 与 msg。 */
