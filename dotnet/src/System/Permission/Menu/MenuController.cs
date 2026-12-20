@@ -4,7 +4,7 @@ using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
 
-namespace Yudao.Module.System.Permission;
+namespace Yudao.Module.System.Permission.Menu;
 
 [ApiController]
 [Route("admin-api/system/menu")]

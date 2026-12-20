@@ -16,6 +16,10 @@ using Yudao.Module.System.Notice;
 using Yudao.Module.System.Notify;
 using Yudao.Module.System.OAuth2;
 using Yudao.Module.System.Permission;
+using Yudao.Module.System.Permission.Grant;
+using Yudao.Module.System.Permission.Menu;
+using Yudao.Module.System.Permission.Role;
+using Yudao.Module.System.Post;
 using Yudao.Module.System.Security;
 using Yudao.Module.System.Sms;
 using Yudao.Module.System.Social;
@@ -32,70 +36,24 @@ namespace Yudao.Module.System;
 public static class SystemModule
 {
     /// <summary>
-    /// 本阶段用到的表与列，启动时只读检查。
+    /// 本模块用到的表与列，按领域在各目录的 <c>*Tables</c> 维护，这里汇总；启动时只读检查，表名重复时启动即报错。
     /// </summary>
-    public static IReadOnlyDictionary<string, string[]> RequiredColumns { get; } = new Dictionary<string, string[]>
+    public static IReadOnlyDictionary<string, string[]> RequiredColumns { get; } = new[]
     {
-        ["system_users"] = ["id", "username", "password", "nickname", "remark", "dept_id", "post_ids", "email", "mobile", "sex", "avatar",
-            "status", "login_ip", "login_date", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_user_post"] = ["id", "user_id", "post_id", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_oauth2_code"] = ["id", "user_id", "user_type", "code", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_tenant"] = ["id", "name", "contact_user_id", "contact_name", "contact_mobile", "status", "websites", "package_id", "expire_time",
-            "account_count", "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_oauth2_client"] = ["id", "client_id", "secret", "name", "logo", "description", "status", "access_token_validity_seconds",
-            "refresh_token_validity_seconds", "redirect_uris", "authorized_grant_types", "scopes", "auto_approve_scopes", "authorities",
-            "resource_ids", "additional_information", "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_oauth2_access_token"] = ["id", "user_id", "user_type", "user_info", "access_token", "refresh_token", "client_id", "scopes",
-            "expires_time", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_oauth2_refresh_token"] = ["id", "user_id", "refresh_token", "user_type", "client_id", "scopes", "expires_time",
-            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_role"] = ["id", "name", "code", "sort", "data_scope", "data_scope_dept_ids", "status", "type", "remark",
-            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_operate_log"] = ["id", "trace_id", "user_id", "user_type", "type", "sub_type", "biz_id", "action", "extra",
-            "request_method", "request_url", "user_ip", "user_agent", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_menu"] = ["id", "name", "permission", "type", "sort", "parent_id", "path", "icon", "component", "component_name",
-            "status", "visible", "keep_alive", "always_show", "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_user_role"] = ["id", "user_id", "role_id", "deleted", "tenant_id"],
-        ["system_role_menu"] = ["id", "role_id", "menu_id", "deleted", "tenant_id"],
-        ["system_login_log"] = ["id", "log_type", "trace_id", "user_id", "user_type", "username", "result", "user_ip", "user_agent",
-            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_dept"] = ["id", "name", "parent_id", "sort", "leader_user_id", "phone", "email", "status",
-            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_post"] = ["id", "code", "name", "sort", "status", "remark", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_dict_type"] = ["id", "name", "type", "status", "remark", "creator", "create_time", "updater", "update_time", "deleted", "deleted_time"],
-        ["system_dict_data"] = ["id", "sort", "label", "value", "dict_type", "status", "color_type", "css_class", "remark",
-            "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_tenant_package"] = ["id", "name", "status", "remark", "menu_ids", "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_notice"] = ["id", "title", "content", "type", "status", "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_notify_template"] = ["id", "name", "code", "type", "nickname", "content", "params", "status", "remark",
-            "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_notify_message"] = ["id", "user_id", "user_type", "template_id", "template_code", "template_type", "template_nickname",
-            "template_content", "template_params", "read_status", "read_time", "creator", "create_time", "updater", "update_time", "deleted",
-            "tenant_id"],
-        ["system_social_client"] = ["id", "name", "social_type", "user_type", "client_id", "client_secret", "agent_id", "public_key", "status",
-            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_social_user"] = ["id", "type", "openid", "token", "raw_token_info", "nickname", "avatar", "raw_user_info", "code", "state",
-            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_social_user_bind"] = ["id", "user_id", "user_type", "social_type", "social_user_id",
-            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_sms_channel"] = ["id", "signature", "code", "status", "remark", "api_key", "api_secret", "callback_url",
-            "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_sms_template"] = ["id", "type", "status", "code", "name", "content", "params", "remark", "api_template_id", "channel_id",
-            "channel_code", "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_sms_log"] = ["id", "channel_id", "channel_code", "template_id", "template_code", "template_type", "template_content",
-            "template_params", "api_template_id", "mobile", "user_id", "user_type", "send_status", "send_time", "api_send_code", "api_send_msg",
-            "api_request_id", "api_serial_no", "receive_status", "receive_time", "api_receive_code", "api_receive_msg",
-            "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_sms_code"] = ["id", "mobile", "code", "create_ip", "scene", "today_index", "used", "used_time", "used_ip",
-            "creator", "create_time", "updater", "update_time", "deleted", "tenant_id"],
-        ["system_mail_account"] = ["id", "mail", "username", "password", "host", "port", "ssl_enable", "starttls_enable", "timeout",
-            "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_mail_template"] = ["id", "name", "code", "account_id", "nickname", "title", "content", "params", "status", "remark",
-            "creator", "create_time", "updater", "update_time", "deleted"],
-        ["system_mail_log"] = ["id", "user_id", "user_type", "to_mails", "cc_mails", "bcc_mails", "account_id", "from_mail", "template_id",
-            "template_code", "template_nickname", "template_title", "template_content", "template_params", "send_status", "send_time",
-            "send_message_id", "send_exception", "creator", "create_time", "updater", "update_time", "deleted"],
-    };
+        TenantTables.RequiredColumns,
+        UserTables.RequiredColumns,
+        DeptTables.RequiredColumns,
+        PostTables.RequiredColumns,
+        PermissionTables.RequiredColumns,
+        DictTables.RequiredColumns,
+        OAuth2Tables.RequiredColumns,
+        LoggerTables.RequiredColumns,
+        NoticeTables.RequiredColumns,
+        NotifyTables.RequiredColumns,
+        SocialTables.RequiredColumns,
+        SmsTables.RequiredColumns,
+        MailTables.RequiredColumns,
+    }.SelectMany(tables => tables).ToDictionary();
 
     public static IServiceCollection AddSystemModule(this IServiceCollection services, CaptchaOptions captchaOptions, SocialOptions socialOptions,
         SmsCodeOptions? smsCodeOptions = null)

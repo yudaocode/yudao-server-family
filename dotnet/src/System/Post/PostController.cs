@@ -4,7 +4,7 @@ using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
 
-namespace Yudao.Module.System.Dept;
+namespace Yudao.Module.System.Post;
 
 [ApiController]
 [Route("admin-api/system/post")]

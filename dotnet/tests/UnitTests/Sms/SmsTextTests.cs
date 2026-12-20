@@ -13,7 +13,7 @@ namespace Yudao.UnitTests.Sms;
 /// <c>system/sms/javamap_test.go</c> 的 probeData 同一份，由 HutoolProbe 在 JDK 17 上生成）；用例转写自 Go javamap_test.go 与
 /// service_test.go。
 /// </summary>
-public class SmsJavaSemanticsTests
+public class SmsTextTests
 {
     private static readonly Lazy<string[]> ProbeData = new(() =>
         File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "Sms", "testdata", "javamap_probe.tsv"), Encoding.UTF8));
@@ -95,7 +95,7 @@ public class SmsJavaSemanticsTests
         {
             var keys = line[0].Split(',');
             var parameters = keys.Select((key, i) => new SmsParam(key, Java(i.ToString(CultureInfo.InvariantCulture)))).ToList();
-            var got = string.Concat(SmsJava.HashMapEntries(parameters).Select(entry => entry.Key + "=" + entry.Value.ToJavaString() + ","));
+            var got = string.Concat(SmsText.HashMapEntries(parameters).Select(entry => entry.Key + "=" + entry.Value.ToJavaString() + ","));
             Assert.Equal(line[1], got);
         }
     }
@@ -103,7 +103,7 @@ public class SmsJavaSemanticsTests
     [Fact]
     public void LinkedMapEntriesKeepFirstPositionLastValue()
     {
-        var entries = SmsJava.LinkedMapEntries([new SmsParam("a", Java("1")), new SmsParam("b", Java("2")), new SmsParam("a", Java("3"))]);
+        var entries = SmsText.LinkedMapEntries([new SmsParam("a", Java("1")), new SmsParam("b", Java("2")), new SmsParam("a", Java("3"))]);
         Assert.Equal("a=3,b=2", string.Join(",", entries.Select(entry => entry.Key + "=" + entry.Value.ToJavaString())));
     }
 
@@ -307,7 +307,7 @@ public class SmsJavaSemanticsTests
                 string got;
                 try
                 {
-                    got = "OK " + SmsJava.ParseInteger(line[0], bits).ToString(CultureInfo.InvariantCulture);
+                    got = "OK " + SmsText.ParseInteger(line[0], bits).ToString(CultureInfo.InvariantCulture);
                 }
                 catch (JavaException exception)
                 {
@@ -320,7 +320,7 @@ public class SmsJavaSemanticsTests
         Check("LONG_VALUEOF", 64);
         foreach (var tag in new[] { "INTEGER_VALUEOF_NULL", "LONG_VALUEOF_NULL" })
         {
-            var exception = Assert.Throws<JavaException>(() => SmsJava.ParseInteger(null, 32));
+            var exception = Assert.Throws<JavaException>(() => SmsText.ParseInteger(null, 32));
             Assert.Equal(ProbeLines(tag)[0][1], "EXC java.lang." + exception.JavaClass + ": " + exception.Message);
         }
     }
@@ -330,11 +330,11 @@ public class SmsJavaSemanticsTests
     {
         foreach (var line in ProbeLines("SPLIT_TRIM"))
         {
-            Assert.Equal(line[1], SmsJava.SplitSpaceLength(SmsClients.JavaTrim(line[0])).ToString(CultureInfo.InvariantCulture));
+            Assert.Equal(line[1], SmsText.SplitSpaceLength(SmsClients.JavaTrim(line[0])).ToString(CultureInfo.InvariantCulture));
         }
         foreach (var line in ProbeLines("SPLIT_RAW"))
         {
-            Assert.Equal(line[1], SmsJava.SplitSpaceLength(line[0]).ToString(CultureInfo.InvariantCulture));
+            Assert.Equal(line[1], SmsText.SplitSpaceLength(line[0]).ToString(CultureInfo.InvariantCulture));
         }
     }
 
@@ -348,8 +348,8 @@ public class SmsJavaSemanticsTests
     [InlineData(" id", "", "id")]
     public void SubBeforeAfterLastSpace(string input, string before, string after)
     {
-        Assert.Equal(before, SmsJava.SubBeforeLastSpace(input));
-        Assert.Equal(after, SmsJava.SubAfterLastSpace(input));
+        Assert.Equal(before, SmsText.SubBeforeLastSpace(input));
+        Assert.Equal(after, SmsText.SubAfterLastSpace(input));
     }
 
     [Fact]
@@ -365,16 +365,16 @@ public class SmsJavaSemanticsTests
                 var (key, value) = at < 0 ? (pair, "") : (pair[..at], pair[(at + 1)..]);
                 want[key] = value == "<null>" ? null : value;
             }
-            var got = SmsJava.DecodeParamMap(line[0]);
+            var got = SmsText.DecodeParamMap(line[0]);
             Assert.True(want.Count == got.Count, $"{line[0]}：得到 {got.Count} 个参数，Java {want.Count} 个（{line[1]}）");
             foreach (var (key, value) in want)
             {
                 Assert.True(got.TryGetValue(key, out var actual) && actual == value, $"{line[0]} 的参数 {key}，Java {value}");
             }
         }
-        Assert.Equal("2", SmsJava.DecodeParamMap("a%3D1=2")["a=1"]);
+        Assert.Equal("2", SmsText.DecodeParamMap("a%3D1=2")["a=1"]);
         // `&amp;` 只吃掉一层：键 "amp;b" 的值为 2
-        var amp = SmsJava.DecodeParamMap("a=1&amp;amp;b=2");
+        var amp = SmsText.DecodeParamMap("a=1&amp;amp;b=2");
         Assert.Equal("1", amp["a"]);
         Assert.Equal("2", amp["amp;b"]);
     }
@@ -390,7 +390,7 @@ public class SmsJavaSemanticsTests
         Assert.True(lines.Count >= 23, $"探针行数 {lines.Count}");
         foreach (var line in lines)
         {
-            var got = SmsJava.DecodeParamMap(line[0]);
+            var got = SmsText.DecodeParamMap(line[0]);
             Assert.True(line[1] == got.Count.ToString(CultureInfo.InvariantCulture), $"{line[0]}：得到 {got.Count} 个参数，Java {line[1]} 个");
             for (var i = 2; i + 1 < line.Length; i += 2)
             {
@@ -409,14 +409,14 @@ public class SmsJavaSemanticsTests
         {
             if (line[0] == "<null>")
             {
-                var exception = Assert.Throws<JavaException>(() => SmsJava.ParseInstantUtc(null));
+                var exception = Assert.Throws<JavaException>(() => SmsText.ParseInstantUtc(null));
                 Assert.Equal("NullPointerException", exception.JavaClass);
                 Assert.Equal("text", exception.Message);
                 continue;
             }
             if (line[1].StartsWith("EXC ", StringComparison.Ordinal))
             {
-                var exception = Assert.Throws<JavaException>(() => SmsJava.ParseInstantUtc(line[0]));
+                var exception = Assert.Throws<JavaException>(() => SmsText.ParseInstantUtc(line[0]));
                 var wantClass = line[1]["EXC ".Length..].Split(':', 2)[0].Replace("java.time.format.", "", StringComparison.Ordinal)
                     .Replace("java.time.", "", StringComparison.Ordinal);
                 Assert.True(wantClass == exception.JavaClass, $"Instant.parse({line[0]}) 异常类 {exception.JavaClass}，Java {wantClass}");
@@ -425,11 +425,11 @@ public class SmsJavaSemanticsTests
             if (line[1].StartsWith("OK +", StringComparison.Ordinal) || line[1].StartsWith("OK -", StringComparison.Ordinal))
             {
                 // 年份超出 DateTime 范围（1～9999，MySQL datetime 同样存不下）：.NET 报 DateTimeException，见 dotnet/AGENTS.md 第 13 节
-                var exception = Assert.Throws<JavaException>(() => SmsJava.ParseInstantUtc(line[0]));
+                var exception = Assert.Throws<JavaException>(() => SmsText.ParseInstantUtc(line[0]));
                 Assert.Equal("DateTimeException", exception.JavaClass);
                 continue;
             }
-            Assert.Equal(TruncateTo100Ns(line[1]), "OK " + JavaLocalDateTime(SmsJava.ParseInstantUtc(line[0])));
+            Assert.Equal(TruncateTo100Ns(line[1]), "OK " + JavaLocalDateTime(SmsText.ParseInstantUtc(line[0])));
         }
     }
 
@@ -500,10 +500,10 @@ public class SmsJavaSemanticsTests
     [Fact]
     public void RootCauseMessage()
     {
-        Assert.Equal("IllegalArgumentException: 格式不正确", SmsJava.RootCauseMessage(JavaException.IllegalArgument("格式不正确")));
-        Assert.Equal("连接短信渠道失败", SmsJava.RootCauseMessage(new SmsChannelException("连接短信渠道失败")));
+        Assert.Equal("IllegalArgumentException: 格式不正确", SmsText.RootCauseMessage(JavaException.IllegalArgument("格式不正确")));
+        Assert.Equal("连接短信渠道失败", SmsText.RootCauseMessage(new SmsChannelException("连接短信渠道失败")));
         // 其它异常只给类型名，不带可能含请求参数的消息
-        Assert.Equal("InvalidOperationException", SmsJava.RootCauseMessage(new InvalidOperationException("含 SECRET 的消息")));
+        Assert.Equal("InvalidOperationException", SmsText.RootCauseMessage(new InvalidOperationException("含 SECRET 的消息")));
     }
 
     /// <summary>认证验证码模板的日志读出时遮蔽：参数与正文里的验证码都换成 ******；其它模板原样；没有 code 参数时不变。</summary>

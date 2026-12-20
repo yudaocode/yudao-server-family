@@ -3,6 +3,7 @@ using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
+using Yudao.Module.System.Permission.Grant;
 
 namespace Yudao.Module.System.Permission;
 

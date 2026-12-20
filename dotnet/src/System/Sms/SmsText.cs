@@ -50,7 +50,7 @@ internal sealed record SmsParam(string Key, JsonValue Value);
 /// 渠道客户端用到的 JDK 语义：HashMap 遍历顺序、LinkedHashMap 去重、字符串拆分、URLEncoder、Long/Integer.valueOf 与
 /// Instant.parse（规则与用例取自 Go <c>system/sms/javamap.go</c>，Go 已对照 JDK 17 实跑）。
 /// </summary>
-internal static partial class SmsJava
+internal static partial class SmsText
 {
     /// <summary>ExceptionUtil.getRootCauseMessage：Java 异常为「类名: 消息」，渠道请求失败为固定文案，其余只给异常类型名。</summary>
     public static string RootCauseMessage(Exception exception) => exception switch

@@ -1,7 +1,7 @@
 using Yudao.Framework.Common.Validation;
 using Yudao.Module.System.Dal;
 
-namespace Yudao.Module.System.Permission;
+namespace Yudao.Module.System.Permission.Menu;
 
 /// <summary>管理后台 - 菜单创建/修改 Request VO（MenuSaveVO）。</summary>
 public sealed class MenuSaveVO

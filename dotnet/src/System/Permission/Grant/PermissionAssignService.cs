@@ -6,8 +6,10 @@ using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
+using Yudao.Module.System.Permission.Menu;
+using Yudao.Module.System.Permission.Role;
 
-namespace Yudao.Module.System.Permission;
+namespace Yudao.Module.System.Permission.Grant;
 
 /// <summary>
 /// 角色与菜单、用户与角色的授权，对应 Java PermissionController + PermissionServiceImpl 的分配部分。不校验角色、菜单、用户是否存在

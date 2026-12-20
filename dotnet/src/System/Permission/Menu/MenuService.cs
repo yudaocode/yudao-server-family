@@ -12,7 +12,7 @@ using Yudao.Framework.Web.Binding;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
 
-namespace Yudao.Module.System.Permission;
+namespace Yudao.Module.System.Permission.Menu;
 
 /// <summary>
 /// 菜单服务，对应 Java MenuServiceImpl。system_menu 没有 tenant_id 列；删除菜单时只清理当前租户的角色菜单授权

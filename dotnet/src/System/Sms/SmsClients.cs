@@ -91,12 +91,12 @@ internal static class SmsClients
             // 腾讯云先断言 apiSecret，再断言 apiKey
             secret = AssertNotEmpty(properties.ApiSecret, "apiSecret 不能为空");
             key = AssertNotEmpty(properties.ApiKey, "apiKey 不能为空");
-            if (SmsJava.SplitSpaceLength(JavaTrim(key)) != 2)
+            if (SmsText.SplitSpaceLength(JavaTrim(key)) != 2)
             {
                 throw JavaException.IllegalArgument("腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]");
             }
-            return new TencentSmsClient(new SmsTransport(properties, key, secret, options), SmsJava.SubBeforeLastSpace(key),
-                SmsJava.SubAfterLastSpace(key));
+            return new TencentSmsClient(new SmsTransport(properties, key, secret, options), SmsText.SubBeforeLastSpace(key),
+                SmsText.SubAfterLastSpace(key));
         }
         key = AssertNotEmpty(properties.ApiKey, "apiKey 不能为空");
         secret = AssertNotEmpty(properties.ApiSecret, "apiSecret 不能为空");
@@ -106,11 +106,11 @@ internal static class SmsClients
             case SmsChannel.Aliyun:
                 return new AliyunSmsClient(transport);
             case SmsChannel.Huawei:
-                if (SmsJava.SplitSpaceLength(JavaTrim(key)) != 2)
+                if (SmsText.SplitSpaceLength(JavaTrim(key)) != 2)
                 {
                     throw JavaException.IllegalArgument("华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]");
                 }
-                return new HuaweiSmsClient(transport, SmsJava.SubBeforeLastSpace(key), SmsJava.SubAfterLastSpace(key));
+                return new HuaweiSmsClient(transport, SmsText.SubBeforeLastSpace(key), SmsText.SubAfterLastSpace(key));
             case SmsChannel.Qiniu:
                 return new QiniuSmsClient(transport);
             default:
@@ -359,7 +359,7 @@ internal sealed class AliyunSmsClient(SmsTransport transport) : ISmsClient
             ("PhoneNumbers", mobile),
             ("SignName", transport.Signature),
             ("TemplateCode", apiTemplateId),
-            ("TemplateParam", SmsTransport.JacksonObjectJson(SmsJava.LinkedMapEntries(parameters))),
+            ("TemplateParam", SmsTransport.JacksonObjectJson(SmsText.LinkedMapEntries(parameters))),
             ("OutId", logId.ToString(CultureInfo.InvariantCulture)),
         ], cancellationToken).ConfigureAwait(false);
         var code = response.StrOf("Code");
@@ -399,7 +399,7 @@ internal sealed class AliyunSmsClient(SmsTransport transport) : ISmsClient
     private Task<HutoolValue> RequestAsync(string apiName, List<(string Name, string Value)> query, CancellationToken cancellationToken)
     {
         query.Sort((left, right) => string.CompareOrdinal(left.Name, right.Name));
-        var queryString = string.Join("&", query.Select(param => SmsJava.PercentCode(param.Name) + "=" + SmsJava.PercentCode(param.Value)));
+        var queryString = string.Join("&", query.Select(param => SmsText.PercentCode(param.Name) + "=" + SmsText.PercentCode(param.Value)));
 
         // 空请求体，短信 API 是 RPC 接口，参数都在 query 里
         var hashedPayload = SmsTransport.Sha256Hex("");
@@ -499,7 +499,7 @@ internal sealed class TencentSmsClient(SmsTransport transport, string secretId, 
     public async Task<SmsTemplateResult?> GetSmsTemplateAsync(string apiTemplateId, CancellationToken cancellationToken)
     {
         // Integer.valueOf(apiTemplateId) 先于请求执行
-        var templateId = SmsJava.ParseInteger(apiTemplateId, 32);
+        var templateId = SmsText.ParseInteger(apiTemplateId, 32);
         var body = "{\"International\":0,\"TemplateIdSet\":[" + templateId.ToString(CultureInfo.InvariantCulture) + "]}";
         var response = await RequestAsync("DescribeSmsTemplateList", body, cancellationToken).ConfigureAwait(false);
 
@@ -641,11 +641,11 @@ internal sealed class HuaweiSmsClient(SmsTransport transport, string accessKey, 
 
     public IReadOnlyList<SmsReceiveResult> ParseReceiveStatus(string text)
     {
-        var parameters = SmsJava.DecodeParamMap(text);
+        var parameters = SmsText.DecodeParamMap(text);
         var status = parameters.GetValueOrDefault("status");
         // 按 Java 的求值顺序：updateTime（Instant.parse）先于 extend（Long.valueOf）
-        var updateTime = SmsJava.ParseInstantUtc(parameters.GetValueOrDefault("updateTime"));
-        var logId = SmsJava.ParseInteger(parameters.GetValueOrDefault("extend"), 64);
+        var updateTime = SmsText.ParseInstantUtc(parameters.GetValueOrDefault("updateTime"));
+        var logId = SmsText.ParseInteger(parameters.GetValueOrDefault("extend"), 64);
         return
         [
             new SmsReceiveResult(status == "DELIVRD", status, parameters.GetValueOrDefault("statusDesc"), parameters.GetValueOrDefault("to"),
@@ -656,7 +656,7 @@ internal sealed class HuaweiSmsClient(SmsTransport transport, string accessKey, 
     /// <summary>华为的模板查询与发送是两套密钥，Java 不请求渠道，只校验「模板编号 sender」的格式。</summary>
     public Task<SmsTemplateResult?> GetSmsTemplateAsync(string apiTemplateId, CancellationToken cancellationToken)
     {
-        if (SmsJava.SplitSpaceLength(apiTemplateId) != 2)
+        if (SmsText.SplitSpaceLength(apiTemplateId) != 2)
         {
             throw JavaException.IllegalArgument("格式不正确，需要满足：apiTemplateId sender");
         }
@@ -696,7 +696,7 @@ internal sealed class QiniuSmsClient(SmsTransport transport) : ISmsClient
         HutoolValue.Quote(body, mobile);
         body.Append(",\"parameters\":{");
         var first = true;
-        foreach (var entry in SmsJava.HashMapEntries(parameters))
+        foreach (var entry in SmsText.HashMapEntries(parameters))
         {
             var value = HutoolValue.FromJava(entry.Value);
             if (value.Kind == HutoolKind.Null)
@@ -806,11 +806,11 @@ internal sealed class DingTalkSmsClient(SmsTransport transport) : ISmsClient
                   + timestamp.ToString(CultureInfo.InvariantCulture) + "&sign=" + sign;
 
         // 内容：模板参数是 LinkedHashMap#toString
-        var pairs = SmsJava.LinkedMapEntries(parameters).Select(entry => entry.Key + "=" + entry.Value.ToJavaString());
+        var pairs = SmsText.LinkedMapEntries(parameters).Select(entry => entry.Key + "=" + entry.Value.ToJavaString());
         var content = "【模拟短信】\n手机号：" + mobile + "\n短信日志编号：" + logId.ToString(CultureInfo.InvariantCulture) + "\n模板参数：{"
                       + string.Join(", ", pairs) + "}";
         // 请求体是 java.util.HashMap，Jackson 按它的遍历顺序写出
-        var root = SmsJava.HashMapOrder<string>(
+        var root = SmsText.HashMapOrder<string>(
         [
             ("msgtype", "\"text\""),
             ("text", "{\"content\":" + JsonText.Quote(content) + "}"),

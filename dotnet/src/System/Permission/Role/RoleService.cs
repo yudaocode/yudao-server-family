@@ -14,7 +14,7 @@ using Yudao.Framework.Web.Binding;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
 
-namespace Yudao.Module.System.Permission;
+namespace Yudao.Module.System.Permission.Role;
 
 /// <summary>
 /// 角色服务，对应 Java RoleServiceImpl。创建、更新、删除在提交后写操作日志（「SYSTEM 角色」）；Java 的 role 缓存这里不存在。

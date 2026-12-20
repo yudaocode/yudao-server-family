@@ -227,7 +227,7 @@ public sealed class SmsClientTests
 
     private static string Describe(SmsReceiveResult r) => string.Join(" ",
         r.Success is null ? "nil" : r.Success.Value ? "true" : "false", Quote(r.ErrorCode), Quote(r.ErrorMsg), Quote(r.Mobile),
-        r.ReceiveTime is { } time ? SmsJavaSemanticsTests.JavaLocalDateTime(time) + "@Asia/Shanghai" : "nil", Quote(r.SerialNo),
+        r.ReceiveTime is { } time ? SmsTextTests.JavaLocalDateTime(time) + "@Asia/Shanghai" : "nil", Quote(r.SerialNo),
         r.LogId?.ToString(CultureInfo.InvariantCulture) ?? "nil");
 
     private static string ErrorClass(Exception exception) =>
@@ -392,7 +392,7 @@ public sealed class SmsClientTests
         // 重复的参数名：位置取第一次、值取最后一次
         fake.Handler = Respond(200, """{"Code":"OK"}""");
         await client.SendSmsAsync(1, "1", "T", Params("a", "1", "b", "2", "a", "3"), Ct);
-        Assert.Contains("TemplateParam=" + SmsJava.PercentCode("{\"a\":3,\"b\":2}"), fake.Last.RawQuery, StringComparison.Ordinal);
+        Assert.Contains("TemplateParam=" + SmsText.PercentCode("{\"a\":3,\"b\":2}"), fake.Last.RawQuery, StringComparison.Ordinal);
 
         // 模板状态
         Task<SmsTemplateResult?> StatusAsync(string response)

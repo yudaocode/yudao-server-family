@@ -8,6 +8,8 @@ using Yudao.Framework.Dict;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Dept;
 using Yudao.Module.System.Permission;
+using Yudao.Module.System.Permission.Role;
+using Yudao.Module.System.Post;
 
 namespace Yudao.Module.System.User;
 

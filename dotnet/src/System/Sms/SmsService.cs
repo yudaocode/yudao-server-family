@@ -322,7 +322,7 @@ internal sealed partial class SmsService(
         }
         catch (Exception exception) when (exception is JavaException or SmsChannelException)
         {
-            throw ServiceException.Of(ErrorCodeConstants.SmsTemplateApiError, SmsJava.RootCauseMessage(exception));
+            throw ServiceException.Of(ErrorCodeConstants.SmsTemplateApiError, SmsText.RootCauseMessage(exception));
         }
         if (template is null)
         {
@@ -412,7 +412,7 @@ internal sealed partial class SmsService(
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            LogClientFailed(logger, logId, channelId, SmsJava.RootCauseMessage(exception));
+            LogClientFailed(logger, logId, channelId, SmsText.RootCauseMessage(exception));
             return;
         }
         try
@@ -425,7 +425,7 @@ internal sealed partial class SmsService(
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            var message = SmsJava.RootCauseMessage(exception);
+            var message = SmsText.RootCauseMessage(exception);
             LogSendFailed(logger, logId, message);
             try
             {

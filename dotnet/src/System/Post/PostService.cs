@@ -11,7 +11,7 @@ using Yudao.Framework.Web.Binding;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
 
-namespace Yudao.Module.System.Dept;
+namespace Yudao.Module.System.Post;
 
 /// <summary>
 /// 岗位服务，对应 Java PostServiceImpl。

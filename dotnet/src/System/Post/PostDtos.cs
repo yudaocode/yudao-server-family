@@ -2,7 +2,7 @@ using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Validation;
 using Yudao.Module.System.Dal;
 
-namespace Yudao.Module.System.Dept;
+namespace Yudao.Module.System.Post;
 
 /// <summary>
 /// 管理后台 - 岗位创建/修改 Request VO（PostSaveReqVO）。

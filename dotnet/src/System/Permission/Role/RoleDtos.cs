@@ -3,7 +3,7 @@ using Yudao.Framework.Common.Util;
 using Yudao.Framework.Common.Validation;
 using Yudao.Module.System.Dal;
 
-namespace Yudao.Module.System.Permission;
+namespace Yudao.Module.System.Permission.Role;
 
 /// <summary>管理后台 - 角色创建/更新 Request VO（RoleSaveReqVO）。</summary>
 public sealed class RoleSaveReqVO

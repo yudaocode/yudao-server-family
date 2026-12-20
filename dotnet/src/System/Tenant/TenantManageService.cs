@@ -14,6 +14,8 @@ using Yudao.Framework.Web.Binding;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
 using Yudao.Module.System.Permission;
+using Yudao.Module.System.Permission.Grant;
+using Yudao.Module.System.Permission.Role;
 using Yudao.Module.System.User;
 
 namespace Yudao.Module.System.Tenant;
