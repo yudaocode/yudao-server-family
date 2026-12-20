@@ -21,8 +21,10 @@ var (
 	Forbidden           = ErrorCode{403, "没有该操作权限"}
 	NotFound            = ErrorCode{404, "请求未找到"}
 	MethodNotAllowed    = ErrorCode{405, "请求方法不正确"}
+	TooManyRequests     = ErrorCode{429, "请求过于频繁，请稍后重试"}
 	InternalServerError = ErrorCode{500, "系统异常"}
 	NotImplemented      = ErrorCode{501, "功能未实现/未开启"}
+	RepeatedRequests    = ErrorCode{900, "重复请求，请稍后重试"}
 )
 
 // ServiceError 业务异常，对应 Java ServiceException：响应原样返回 Code 与 Msg。
