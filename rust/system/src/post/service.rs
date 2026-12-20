@@ -1,6 +1,7 @@
 //! Java `PostServiceImpl`：没有事务、缓存和操作日志。
 
 use sea_orm::{ActiveValue, ConnectionTrait};
+use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::{Error, Result};
@@ -8,8 +9,7 @@ use yudao_framework::{Error, Result};
 use super::dto::PostSaveReqVo;
 use super::repo;
 use crate::entity::post::{self, Column};
-use crate::enums::common_status;
-use crate::error_code::{
+use crate::enums::error_code::{
     POST_CODE_DUPLICATE, POST_NAME_DUPLICATE, POST_NOT_ENABLE, POST_NOT_FOUND,
 };
 

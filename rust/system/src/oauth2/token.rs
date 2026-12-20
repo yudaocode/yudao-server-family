@@ -27,12 +27,13 @@ use sea_orm::{
     QueryOrder, QuerySelect, TransactionTrait,
 };
 use serde::Serialize;
+use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::exception::global;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::{JsonDateTime, now};
 use yudao_framework::db::{SequenceTables, mark_deleted, not_deleted};
-use yudao_framework::security::{LoginUser, user_type};
+use yudao_framework::security::LoginUser;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -40,8 +41,7 @@ use yudao_framework::{Error, Result};
 use super::client::{has_text, valid_client};
 use crate::Ctx;
 use crate::entity::{oauth2_access_token as access, oauth2_refresh_token as refresh};
-use crate::enums::common_status;
-use crate::error_code::AUTH_LOGIN_USER_DISABLED;
+use crate::enums::error_code::AUTH_LOGIN_USER_DISABLED;
 use crate::user;
 
 const REDIS_KEY_PREFIX: &str = "oauth2_access_token:";

@@ -16,6 +16,7 @@ use super::access::{
     AccessLogDisabled, AccessLogOperateType, AccessLogSanitizeKeys, ApiAccessLog, ResultMeta,
 };
 use super::error::{ApiErrorLog, InternalErrorInfo};
+use super::operate_type;
 use crate::common::exception::Result;
 use crate::common::util::time::now;
 use crate::security::{BoxFuture, LoginUser, TenantContext};
@@ -80,13 +81,13 @@ fn is_api(path: &str) -> bool {
     path.starts_with("/admin-api") || path.starts_with("/app-api")
 }
 
-fn operate_type(method: &Method) -> i16 {
+fn operate_type_of(method: &Method) -> i16 {
     match *method {
-        Method::GET => 1,
-        Method::POST => 2,
-        Method::PUT => 3,
-        Method::DELETE => 4,
-        _ => 0,
+        Method::GET => operate_type::GET,
+        Method::POST => operate_type::CREATE,
+        Method::PUT => operate_type::UPDATE,
+        Method::DELETE => operate_type::DELETE,
+        _ => operate_type::OTHER,
     }
 }
 
@@ -346,7 +347,7 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
             request_params: max_length(params.to_string(), REQUEST_PARAMS_MAX),
             user_ip: client.ip,
             user_agent: client.user_agent,
-            operate_type: Some(explicit_operate_type.unwrap_or_else(|| operate_type(&method))),
+            operate_type: Some(explicit_operate_type.unwrap_or_else(|| operate_type_of(&method))),
             begin_time: begin,
             end_time: now(),
             duration: i32::try_from(started.elapsed().as_millis()).unwrap_or(i32::MAX),

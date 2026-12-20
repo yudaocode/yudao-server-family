@@ -1,7 +1,7 @@
 //! Rust 原生后端（`codegen/rust/*.vm`）的模板数据：模板里的 `$rust`。
 //!
 //! 按 rust/AGENTS.md 第 3～6 节生成 `rust/<模块>/src/<业务>/` 下的 `mod.rs`、`handler.rs`、`dto.rs`、
-//! `service.rs`、`repo.rs`，`rust/<模块>/src/entity/<业务>.rs`，以及待手工并入 `error_code.rs` 的
+//! `service.rs`、`repo.rs`，`rust/<模块>/src/entity/<业务>.rs`，以及待手工并入 `enums/error_code.rs` 的
 //! `error_code_手动操作.rs`：Axum + SeaORM 的单表增删改查与分页，路由、权限码、校验与 Java 模板
 //! （`controller.vm`、`saveReqVO.vm`、`pageReqVO.vm`、`serviceImpl.vm`、`mapper.vm`）一致，参数先绑定、
 //! 校验再判权限码（`Authorize`）。
@@ -1299,7 +1299,7 @@ mod tests {
             "amount: params.prop_f64(\"amount\")?,",
             "let id = params.required_long(\"id\")?;\n    auth.has_permission(\"infra:demo-order:delete\").await?;",
             // 导出 Excel：同分页的条件（先校验）、导出权限码、不分页、RespVO 字段按列顺序、访问日志操作类型
-            "with_operate_type(get(export_demo_order_excel), OPERATE_TYPE_EXPORT)",
+            "with_operate_type(get(export_demo_order_excel), operate_type::EXPORT)",
             "\"/infra/demo-order/export-excel\"",
             "let mut query = demo_order_page_query(&params)?;\n    auth.has_permission(\"infra:demo-order:export\").await?;\n    query.page = query.page.without_paging();",
             "ExcelFile::write(\"演示订单.xls\", sheet).await",

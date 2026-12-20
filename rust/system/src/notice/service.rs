@@ -5,9 +5,9 @@ use sea_orm::{
     ActiveValue::NotSet, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
     QueryOrder,
 };
+use yudao_framework::common::enums::user_type;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted};
-use yudao_framework::security::user_type;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -15,7 +15,7 @@ use yudao_module_infra::api::{SseSenderApi, WebSocketSenderApi};
 
 use super::dto::{NoticePushContent, NoticeSaveReqVo};
 use crate::entity::notice::{ActiveModel, Column, Entity, Model};
-use crate::error_code::NOTICE_NOT_FOUND;
+use crate::enums::error_code::NOTICE_NOT_FOUND;
 
 /// 推送类型，对应 Java `notice-push`。
 const NOTICE_PUSH: &str = "notice-push";

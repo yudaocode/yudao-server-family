@@ -10,8 +10,9 @@ use axum::response::{IntoResponse, Response};
 use super::backend::Security;
 use super::context::{
     LoginUser, RequestPath, TENANT_ID_HEADER, TOKEN_HEADER, TOKEN_PARAMETER, TenantContext,
-    header_long, user_type,
+    header_long,
 };
+use crate::common::enums::user_type;
 use crate::common::exception::{Error, global};
 
 /// 取访问令牌，对应 Java `SecurityFrameworkUtils#obtainAuthorization`：

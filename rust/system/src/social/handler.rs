@@ -3,9 +3,10 @@ use axum::extract::State;
 use axum::routing::{delete, get, post, put};
 use yudao_framework::Result;
 use yudao_framework::apilog::with_sanitize_keys;
+use yudao_framework::common::enums::user_type;
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
-use yudao_framework::security::{Access, Caller, permission, user_type};
+use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::{RequestParams, ValidatedJson};
 

@@ -11,7 +11,7 @@ use yudao_framework::common::validation::{
 };
 
 use crate::entity::{menu, oauth2_access_token, user};
-use crate::sms::code::scene;
+use crate::enums::sms_scene;
 use crate::social::dto::{AUTH_CODE_TOO_LONG, AUTH_STATE_TOO_LONG, within_auth_param_len};
 
 /// Java `SocialTypeEnum` 的取值。
@@ -128,7 +128,7 @@ impl Validate for AuthSmsSendReqVo {
             .check("mobile", not_empty(mobile_value), "手机号不能为空")
             .check("mobile", mobile(mobile_value), "手机号格式不正确")
             .check("scene", self.scene.is_some(), "发送场景不能为空");
-        if let Err(message) = in_enum(self.scene, &scene::ALL) {
+        if let Err(message) = in_enum(self.scene, &sms_scene::ALL) {
             violations.check("scene", false, message);
         }
         violations.finish()

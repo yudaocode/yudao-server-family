@@ -27,12 +27,13 @@
 //!   由 server 兜底。
 //!
 //! 文件：`sender`（连接表、发送入口与停机）、`handler`（连接与关闭端点、每条连接的事件流）、
-//! `codec`（帧编码）。总线复用 `websocket` 的实现。
+//! `codec`（帧编码）、`close_reason`（关闭原因）。总线复用 `websocket` 的实现。
 
 use std::time::Duration;
 
 use crate::Error;
 
+mod close_reason;
 mod codec;
 mod handler;
 mod sender;

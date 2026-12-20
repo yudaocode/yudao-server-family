@@ -22,9 +22,10 @@ use crate::codegen::meta::naming::{
     count, equals_ignore_case, lower_first, remove_line_contains, remove_prefix, to_symbol_case,
     to_underline_case, upper_first,
 };
-use crate::error_code::{
+use crate::enums::error_code::{
     CODEGEN_MASTER_TABLE_FIELD_DUPLICATE, CODEGEN_MASTER_TABLE_NAME_DUPLICATE,
 };
+use crate::enums::{codegen_template_type, codegen_vo_type};
 
 mod templates {
     include!(concat!(env!("OUT_DIR"), "/codegen_templates.rs"));
@@ -99,12 +100,6 @@ pub(crate) enum GenerateError {
     Service(yudao_framework::ErrorCode, String),
     Internal(String),
 }
-
-const TEMPLATE_TREE: i32 = 2;
-const TEMPLATE_MASTER_NORMAL: i32 = 10;
-const TEMPLATE_MASTER_ERP: i32 = 11;
-const TEMPLATE_MASTER_INNER: i32 = 12;
-const VO_TYPE_VO: i32 = 10;
 
 /// 后端模板（顺序即输出顺序），路径已按 boot 项目去掉 `-api`/`-server` 子模块。
 const SERVER_TEMPLATES: &[(&str, &str)] = &[
@@ -438,7 +433,7 @@ fn templates(
                 )
         })
         .filter(|(template, _)| {
-            settings.vo_type == VO_TYPE_VO
+            settings.vo_type == codegen_vo_type::VO
                 || !matches!(
                     *template,
                     "codegen/java/controller/vo/respVO.vm"
@@ -672,7 +667,7 @@ fn init_bindings(
     );
 
     // 树表
-    if table.template_type == Some(TEMPLATE_TREE) {
+    if table.template_type == Some(codegen_template_type::TREE) {
         for (key, id) in [
             ("treeParentColumn", table.tree_parent_column_id),
             ("treeNameColumn", table.tree_name_column_id),
@@ -718,7 +713,7 @@ fn init_bindings(
         let mut master_symbols: HashSet<String> = HashSet::from([simple_class_name.clone()]);
         let merge_fields = matches!(
             table.template_type,
-            Some(TEMPLATE_MASTER_NORMAL | TEMPLATE_MASTER_INNER)
+            Some(codegen_template_type::MASTER_NORMAL | codegen_template_type::MASTER_INNER)
         );
         let mut master_field_symbols: HashSet<Option<String>> = HashSet::new();
         if merge_fields {
@@ -810,7 +805,7 @@ fn init_bindings(
     }
 
     // VO 变量
-    if settings.vo_type == VO_TYPE_VO {
+    if settings.vo_type == codegen_vo_type::VO {
         let prefix = scene.as_ref().ok_or_else(|| npe("sceneEnum"))?.prefix_class;
         put(
             &mut map,
@@ -883,12 +878,12 @@ fn format_file_path(
 
 /// `matchVue3AdminUniappTemplate`：uniapp 按表类型选择页面模板。
 fn match_uniapp_template(template_type: Option<i32>, path: &str) -> bool {
-    let tree = template_type == Some(TEMPLATE_TREE);
+    let tree = template_type == Some(codegen_template_type::TREE);
     let master_submit = matches!(
         template_type,
-        Some(TEMPLATE_MASTER_NORMAL | TEMPLATE_MASTER_INNER)
+        Some(codegen_template_type::MASTER_NORMAL | codegen_template_type::MASTER_INNER)
     );
-    let master_erp = template_type == Some(TEMPLATE_MASTER_ERP);
+    let master_erp = template_type == Some(codegen_template_type::MASTER_ERP);
     if path.contains("_tree") {
         return tree;
     }
@@ -1008,9 +1003,12 @@ pub(crate) fn execute(
             if sub_tables.is_empty() {
                 continue;
             }
-            if (template.contains("_normal") && template_type != Some(TEMPLATE_MASTER_NORMAL))
-                || (template.contains("_erp") && template_type != Some(TEMPLATE_MASTER_ERP))
-                || (template.contains("_inner") && template_type != Some(TEMPLATE_MASTER_INNER))
+            if (template.contains("_normal")
+                && template_type != Some(codegen_template_type::MASTER_NORMAL))
+                || (template.contains("_erp")
+                    && template_type != Some(codegen_template_type::MASTER_ERP))
+                || (template.contains("_inner")
+                    && template_type != Some(codegen_template_type::MASTER_INNER))
             {
                 continue;
             }
@@ -1023,11 +1021,11 @@ pub(crate) fn execute(
             bindings.map.remove("subIndex");
             continue;
         } else if template.contains("pageReqVO") {
-            if template_type == Some(TEMPLATE_TREE) {
+            if template_type == Some(codegen_template_type::TREE) {
                 continue;
             }
         } else if template.contains("listReqVO") {
-            if template_type != Some(TEMPLATE_TREE) {
+            if template_type != Some(codegen_template_type::TREE) {
                 continue;
             }
         } else if (template.contains("importExcelVO")

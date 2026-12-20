@@ -3,6 +3,7 @@
 use axum::response::sse::Event;
 use serde::Serialize;
 
+use super::close_reason::SseCloseReason;
 use crate::common::util::json::JsonLong;
 use crate::websocket::BusMessage;
 
@@ -68,32 +69,24 @@ impl MessageEvent {
 }
 
 /// `close` 事件的 data，对应 Java `SseEventEncoder#encodeClose`：字段顺序 `reason`、`reconnect`、
-/// `message`，文案取 `SseCloseReasonEnum` 的描述（Vue3 `infra/sse` 页面直接展示 `message`）。
-pub(super) fn close_data(reason: &str, reconnect: bool) -> String {
+/// `message`，取值来自 [`SseCloseReason`]（Vue3 `infra/sse` 页面直接展示 `message`）。
+pub(super) fn close_data(reason: SseCloseReason) -> String {
     #[derive(Serialize)]
     struct CloseData<'a> {
         reason: &'a str,
         reconnect: bool,
         message: &'a str,
     }
-    let message = match reason {
-        "REPLACED" => "同一客户端重新连接，旧连接被替换",
-        "CLIENT_CLOSE" => "客户端主动关闭",
-        "SHUTDOWN" => "服务端停机，请重连其它节点",
-        _ => "访问令牌已失效，请重新登录",
-    };
     serde_json::to_string(&CloseData {
-        reason,
-        reconnect,
-        message,
+        reason: reason.name(),
+        reconnect: reason.reconnect(),
+        message: reason.description(),
     })
     .unwrap_or_default()
 }
 
-pub(super) fn close_event(reason: &str, reconnect: bool) -> Event {
-    Event::default()
-        .event("close")
-        .data(close_data(reason, reconnect))
+pub(super) fn close_event(reason: SseCloseReason) -> Event {
+    Event::default().event("close").data(close_data(reason))
 }
 
 #[cfg(test)]
@@ -101,33 +94,29 @@ mod tests {
     use super::*;
 
     /// `close` 事件的 data 与 Java `SseEventEncoder#encodeClose` 逐字节一致（字段顺序、
-    /// `SseCloseReasonEnum` 的 reconnect 与描述）。
+    /// [`SseCloseReason`] 的 reconnect 与描述）。
     #[test]
     fn close_data_matches_java() {
         let cases = [
             (
-                "REPLACED",
-                false,
+                SseCloseReason::Replaced,
                 r#"{"reason":"REPLACED","reconnect":false,"message":"同一客户端重新连接，旧连接被替换"}"#,
             ),
             (
-                "CLIENT_CLOSE",
-                false,
+                SseCloseReason::ClientClose,
                 r#"{"reason":"CLIENT_CLOSE","reconnect":false,"message":"客户端主动关闭"}"#,
             ),
             (
-                "SHUTDOWN",
-                true,
+                SseCloseReason::Shutdown,
                 r#"{"reason":"SHUTDOWN","reconnect":true,"message":"服务端停机，请重连其它节点"}"#,
             ),
             (
-                "TOKEN_INVALID",
-                false,
+                SseCloseReason::TokenInvalid,
                 r#"{"reason":"TOKEN_INVALID","reconnect":false,"message":"访问令牌已失效，请重新登录"}"#,
             ),
         ];
-        for (reason, reconnect, expected) in cases {
-            assert_eq!(close_data(reason, reconnect), expected);
+        for (reason, expected) in cases {
+            assert_eq!(close_data(reason), expected);
         }
     }
 }

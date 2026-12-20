@@ -2,7 +2,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::{delete, get, post, put};
 use chrono::NaiveDateTime;
-use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::apilog::{operate_type, with_operate_type};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
@@ -15,7 +15,7 @@ use yudao_framework::{Error, Result};
 use super::dto::{JobLogRespVo, JobRespVo, JobSaveReqVo};
 use super::service::{self, JobLogPageQuery};
 use crate::InfraCtx;
-use crate::dict_types;
+use crate::enums::dict_types;
 
 pub(crate) fn admin_router() -> Router<InfraCtx> {
     Access::AUTHENTICATED.apply(
@@ -72,7 +72,7 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
                 "/infra/job/export-excel",
                 with_operate_type(
                     permission(get(export_job), "infra:job:export"),
-                    OPERATE_TYPE_EXPORT,
+                    operate_type::EXPORT,
                 ),
             )
             // Java 任务日志导出复用 `infra:job:export`
@@ -80,7 +80,7 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
                 "/infra/job-log/export-excel",
                 with_operate_type(
                     permission(get(export_job_log), "infra:job:export"),
-                    OPERATE_TYPE_EXPORT,
+                    operate_type::EXPORT,
                 ),
             ),
     )

@@ -10,9 +10,9 @@ use sea_orm::{
     QueryOrder, QuerySelect,
 };
 use serde_json::Value;
+use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted};
-use yudao_framework::security::user_type;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -20,8 +20,7 @@ use yudao_framework::{Error, Result};
 use super::dto::{MessagePageQuery, NotifyTemplateSaveReqVo, TemplatePageQuery};
 use crate::dict::dict_type::repo::between;
 use crate::entity::{notify_message, notify_template};
-use crate::enums::common_status;
-use crate::error_code::{
+use crate::enums::error_code::{
     NOTIFY_SEND_TEMPLATE_PARAM_MISS, NOTIFY_TEMPLATE_CODE_DUPLICATE, NOTIFY_TEMPLATE_NOT_EXISTS,
 };
 

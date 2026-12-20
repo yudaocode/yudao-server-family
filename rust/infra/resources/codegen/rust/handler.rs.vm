@@ -8,7 +8,7 @@ use axum::Router;
 use axum::extract::{FromRef, State};
 use axum::routing::{delete, get, post, put};
 use sea_orm::DatabaseConnection;
-use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::apilog::{operate_type, with_operate_type};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 #if ($rust.exportDict)
@@ -52,7 +52,7 @@ where
             .route("${rust.routeBase}/page", get(get_${rust.snake}_page))
             .route(
                 "${rust.routeBase}/export-excel",
-                with_operate_type(get(export_${rust.snake}_excel), OPERATE_TYPE_EXPORT),
+                with_operate_type(get(export_${rust.snake}_excel), operate_type::EXPORT),
             ),
     )
 }

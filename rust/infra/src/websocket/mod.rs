@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use yudao_framework::common::enums::user_type;
 use yudao_framework::common::util::json::JsonLong;
-use yudao_framework::security::user_type;
 use yudao_framework::web::parse_json_body;
 use yudao_framework::websocket::{Connection, WebSocketMessageListener, WebSocketMessageSender};
 

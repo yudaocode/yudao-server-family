@@ -6,10 +6,11 @@
 use std::collections::{BTreeSet, HashMap};
 
 use sea_orm::{ActiveValue, ConnectionTrait, IsolationLevel, TransactionTrait};
+use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::datapermission::DataScope;
 use yudao_framework::operatelog::{Diff, OperateLog};
-use yudao_framework::security::{Caller, user_type};
+use yudao_framework::security::Caller;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::{Error, Result};
 
@@ -22,12 +23,12 @@ use super::repo::{self, UserPageQuery};
 use crate::Ctx;
 use crate::dict::dict_data;
 use crate::entity::user::{self, Column};
-use crate::enums::{common_status, role_code};
-use crate::error_code::{
+use crate::enums::error_code::{
     USER_ADMIN_NOT_ALLOW_DELETE, USER_ADMIN_NOT_ALLOW_DISABLE, USER_COUNT_MAX, USER_EMAIL_EXISTS,
     USER_IMPORT_INIT_PASSWORD, USER_IMPORT_LIST_IS_EMPTY, USER_MOBILE_EXISTS, USER_NOT_EXISTS,
     USER_PASSWORD_FAILED, USER_USERNAME_EXISTS,
 };
+use crate::enums::role_code;
 use crate::logger::operate_log::{self, log_type};
 use crate::oauth2::token::{clear_cached_tokens, remove_user_tokens};
 use crate::permission::service as permission;

@@ -4,7 +4,8 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::{delete, get, post, put};
 use regex::Regex;
-use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::apilog::{operate_type, with_operate_type};
+use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
@@ -19,7 +20,7 @@ use super::service::{TenantAdminService, TenantService};
 use crate::Ctx;
 use crate::dict::load_dict_table;
 use crate::entity::tenant::Model as TenantModel;
-use crate::enums::{common_status, dict_types};
+use crate::enums::dict_types;
 
 pub(crate) fn admin_router() -> Router<Ctx> {
     let public = Access::PERMIT_ALL_TENANT_IGNORE.apply(
@@ -58,7 +59,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
                 "/system/tenant/export-excel",
                 with_operate_type(
                     permission(get(export_tenant), "system:tenant:export"),
-                    OPERATE_TYPE_EXPORT,
+                    operate_type::EXPORT,
                 ),
             ),
     );

@@ -7,14 +7,11 @@ use yudao_framework::{Error, Result};
 use super::dto::ConfigSaveReqVo;
 use super::repo::{self, ConfigPageQuery};
 use crate::entity::config::{self, Column};
-use crate::error_code::{
+use crate::enums::config_type;
+use crate::enums::error_code::{
     CONFIG_CAN_NOT_DELETE_SYSTEM_TYPE, CONFIG_GET_VALUE_ERROR_IF_VISIBLE, CONFIG_KEY_DUPLICATE,
     CONFIG_NOT_EXISTS,
 };
-
-/// Java `ConfigTypeEnum`。
-const TYPE_SYSTEM: i16 = 1;
-const TYPE_CUSTOM: i16 = 2;
 
 async fn validate_exists<C: ConnectionTrait>(db: &C, id: i64) -> Result<config::Model> {
     repo::select_by_id(db, id)
@@ -39,7 +36,7 @@ pub(super) async fn create_config<C: ConnectionTrait>(
     validate_key_unique(db, None, &key).await?;
     let model = config::ActiveModel {
         category: Set(req.category.unwrap_or_default()),
-        r#type: Set(TYPE_CUSTOM),
+        r#type: Set(config_type::CUSTOM),
         name: Set(req.name.unwrap_or_default()),
         config_key: Set(key),
         value: Set(req.value.unwrap_or_default()),
@@ -82,7 +79,7 @@ pub(super) async fn update_config<C: ConnectionTrait>(
 
 pub(super) async fn delete_config<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     let config = validate_exists(db, id).await?;
-    if config.r#type == TYPE_SYSTEM {
+    if config.r#type == config_type::SYSTEM {
         return Err(Error::service(CONFIG_CAN_NOT_DELETE_SYSTEM_TYPE));
     }
     repo::delete_by_ids(db, &[id]).await?;
@@ -94,7 +91,7 @@ pub(super) async fn delete_config_list<C: ConnectionTrait>(db: &C, ids: &[i64]) 
     if repo::select_by_ids(db, ids)
         .await?
         .iter()
-        .any(|config| config.r#type == TYPE_SYSTEM)
+        .any(|config| config.r#type == config_type::SYSTEM)
     {
         return Err(Error::service(CONFIG_CAN_NOT_DELETE_SYSTEM_TYPE));
     }

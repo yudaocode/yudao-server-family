@@ -32,9 +32,6 @@ pub fn without_access_log<S: Clone + Send + Sync + 'static>(
 #[derive(Debug, Clone, Copy)]
 pub struct AccessLogOperateType(pub i16);
 
-/// Java `OperateTypeEnum.EXPORT`。
-pub const OPERATE_TYPE_EXPORT: i16 = 5;
-
 /// 给单条路由指定访问日志的操作分类（成功、失败的响应都带上），对应
 /// `@ApiAccessLog(operateType = …)`；没有指定时按 HTTP 方法推断。
 pub fn with_operate_type<S: Clone + Send + Sync + 'static>(

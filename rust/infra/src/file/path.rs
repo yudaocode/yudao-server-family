@@ -3,7 +3,7 @@
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use yudao_framework::{Error, Result};
 
-use crate::error_code::FILE_PATH_INVALID;
+use crate::enums::error_code::FILE_PATH_INVALID;
 
 /// 不能是绝对路径、不能含反斜杠或空字符、不能是盘符路径、不能有空段、`.`、`..`。
 fn is_path_valid(path: &str) -> bool {

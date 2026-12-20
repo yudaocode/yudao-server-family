@@ -3,14 +3,13 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use super::area_type;
+
 /// 全球，对应 Java `Area.ID_GLOBAL`。
 pub const ID_GLOBAL: i32 = 0;
 
 /// 中国，对应 Java `Area.ID_CHINA`。
 pub const ID_CHINA: i32 = 1;
-
-/// Java `AreaTypeEnum` 的取值个数（国家、省份、城市、地区），`format` 用它防止死循环。
-const AREA_TYPE_COUNT: usize = 4;
 
 /// 一个地区节点。
 #[derive(Debug)]
@@ -80,7 +79,8 @@ pub fn area(id: i32) -> Option<&'static Area> {
 pub fn format(id: i32) -> Option<String> {
     let mut current = area(id)?;
     let mut names = vec![current.name.as_str()];
-    for _ in 1..AREA_TYPE_COUNT {
+    // 地区类型的个数（国家、省份、城市、地区）限定向上的层数，防止死循环
+    for _ in 1..area_type::ALL.len() {
         match current.parent.and_then(area) {
             Some(parent) if parent.id != ID_GLOBAL && parent.id != ID_CHINA => {
                 names.push(parent.name.as_str());

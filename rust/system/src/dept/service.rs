@@ -6,6 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use sea_orm::{ActiveValue::Set, ConnectionTrait};
+use yudao_framework::common::enums::common_status;
 use yudao_framework::datapermission::DataScope;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::{Error, Result};
@@ -13,8 +14,7 @@ use yudao_framework::{Error, Result};
 use super::dto::DeptSaveReqVo;
 use super::repo;
 use crate::entity::dept::{self, Column};
-use crate::enums::common_status;
-use crate::error_code::{
+use crate::enums::error_code::{
     DEPT_EXITS_CHILDREN, DEPT_NAME_DUPLICATE, DEPT_NOT_ENABLE, DEPT_NOT_FOUND, DEPT_NOT_IN_SCOPE,
     DEPT_PARENT_ERROR, DEPT_PARENT_IS_CHILD, DEPT_PARENT_NOT_EXITS,
 };

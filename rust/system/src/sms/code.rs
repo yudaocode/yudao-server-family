@@ -28,51 +28,15 @@ use yudao_framework::{Error, Result};
 
 use super::service::send_single_sms;
 use crate::entity::sms_code::{self, Column, Entity};
-use crate::error_code::{
+use crate::enums::error_code::{
     SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_DAY,
     SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_IP_PER_DAY,
     SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_IP_PER_HOUR,
     SMS_CODE_EXCEED_VALIDATE_MAXIMUM_QUANTITY, SMS_CODE_EXPIRED, SMS_CODE_NOT_FOUND,
     SMS_CODE_SEND_TOO_FAST, SMS_CODE_USED,
 };
+use crate::enums::sms_scene;
 use crate::{Ctx, SmsCodeConfig};
-
-/// Java `SmsSceneEnum`：场景编号 → 模板编码。
-pub(crate) mod scene {
-    pub(crate) const MEMBER_LOGIN: i32 = 1;
-    pub(crate) const MEMBER_UPDATE_MOBILE: i32 = 2;
-    pub(crate) const MEMBER_UPDATE_PASSWORD: i32 = 3;
-    pub(crate) const MEMBER_RESET_PASSWORD: i32 = 4;
-    pub(crate) const MEMBER_REGISTER: i32 = 5;
-    pub(crate) const ADMIN_MEMBER_LOGIN: i32 = 21;
-    pub(crate) const ADMIN_MEMBER_REGISTER: i32 = 22;
-    pub(crate) const ADMIN_MEMBER_RESET_PASSWORD: i32 = 23;
-
-    pub(crate) const ALL: [i32; 8] = [
-        MEMBER_LOGIN,
-        MEMBER_UPDATE_MOBILE,
-        MEMBER_UPDATE_PASSWORD,
-        MEMBER_RESET_PASSWORD,
-        MEMBER_REGISTER,
-        ADMIN_MEMBER_LOGIN,
-        ADMIN_MEMBER_REGISTER,
-        ADMIN_MEMBER_RESET_PASSWORD,
-    ];
-
-    pub(crate) fn template_code(scene: i32) -> Option<&'static str> {
-        Some(match scene {
-            MEMBER_LOGIN => "user-sms-login",
-            MEMBER_UPDATE_MOBILE => "user-update-mobile",
-            MEMBER_UPDATE_PASSWORD => "user-update-password",
-            MEMBER_RESET_PASSWORD => "user-reset-password",
-            MEMBER_REGISTER => "user-sms-register",
-            ADMIN_MEMBER_LOGIN => "admin-sms-login",
-            ADMIN_MEMBER_REGISTER => "admin-sms-register",
-            ADMIN_MEMBER_RESET_PASSWORD => "admin-reset-password",
-            _ => return None,
-        })
-    }
-}
 
 const SEND_IP_DAY_TTL_SECONDS: u64 = 24 * 60 * 60;
 const SEND_IP_HOUR_TTL_SECONDS: u64 = 60 * 60;
@@ -189,7 +153,7 @@ pub(crate) async fn send_sms_code(
     scene: i32,
     create_ip: &str,
 ) -> Result<()> {
-    let Some(template_code) = scene::template_code(scene) else {
+    let Some(template_code) = sms_scene::template_code(scene) else {
         return Err(Error::internal(format!("验证码场景({scene}) 查找不到配置")));
     };
     let tenant_id = code_tenant_id(tenant)?;
@@ -427,8 +391,8 @@ mod tests {
             send_ip_hour_key("10.0.0.1", now),
             "sms_code_send_ip_hour_count:2026120509:10.0.0.1"
         );
-        assert_eq!(scene::template_code(21), Some("admin-sms-login"));
-        assert_eq!(scene::template_code(6), None);
+        assert_eq!(sms_scene::template_code(21), Some("admin-sms-login"));
+        assert_eq!(sms_scene::template_code(6), None);
     }
 
     #[test]

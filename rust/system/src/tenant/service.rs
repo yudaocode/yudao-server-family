@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use sea_orm::{ActiveValue, ConnectionTrait, TransactionTrait};
+use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::datapermission::DataScope;
 use yudao_framework::security::Caller;
@@ -11,11 +12,11 @@ use super::dto::TenantSaveReqVo;
 use super::repo::{self, TenantPageQuery};
 use crate::Ctx;
 use crate::entity::tenant::{self, Column};
-use crate::enums::{common_status, role_code, role_type};
-use crate::error_code::{
+use crate::enums::error_code::{
     TENANT_CAN_NOT_UPDATE_SYSTEM, TENANT_DISABLE, TENANT_EXPIRE, TENANT_NAME_DUPLICATE,
     TENANT_NOT_EXISTS, TENANT_WEBSITE_DUPLICATE,
 };
+use crate::enums::{role_code, role_type};
 use crate::logger::operate_log;
 use crate::permission::grant::service as grant;
 use crate::permission::role;

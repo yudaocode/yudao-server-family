@@ -2,6 +2,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::{delete, get, post, put};
 use yudao_framework::Result;
+use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::security::{Access, Caller, permission};
@@ -10,7 +11,6 @@ use yudao_framework::web::{RequestParams, ValidatedJson};
 use super::dto::{DeptRespVo, DeptSaveReqVo, DeptSimpleRespVo};
 use super::service;
 use crate::Ctx;
-use crate::enums::common_status;
 use crate::support::Actor;
 
 pub(crate) fn admin_router() -> Router<Ctx> {

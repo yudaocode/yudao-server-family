@@ -7,7 +7,7 @@ ${line}
 use super::dto::{${rust.name}PageReqVo, ${rust.name}SaveReqVo};
 use super::repo;
 use crate::entity::${rust.business}::{ActiveModel, Column, Model};
-use crate::error_code::${rust.errorConst};
+use crate::enums::error_code::${rust.errorConst};
 
 /// Java `create${rust.name}`：复制请求里的字段（为空的不写，由列默认值决定），返回主键。
 pub(super) async fn create_${rust.snake}<C: ConnectionTrait>(

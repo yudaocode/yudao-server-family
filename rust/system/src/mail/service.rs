@@ -9,9 +9,9 @@ use sea_orm::{
     PaginatorTrait, QueryFilter, QueryOrder,
 };
 use serde_json::Value;
+use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{find_in_set, mark_deleted, not_deleted};
-use yudao_framework::security::user_type;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -26,20 +26,12 @@ use super::format::{
 use super::sender::{self, MailSendMessage};
 use crate::dict::dict_type::repo::between;
 use crate::entity::{mail_account, mail_log, mail_template};
-use crate::enums::common_status;
-use crate::error_code::{
+use crate::enums::error_code::{
     MAIL_ACCOUNT_NOT_EXISTS, MAIL_ACCOUNT_RELATE_TEMPLATE_EXISTS, MAIL_SEND_MAIL_NOT_EXISTS,
     MAIL_SEND_TEMPLATE_PARAM_MISS, MAIL_TEMPLATE_CODE_EXISTS, MAIL_TEMPLATE_NOT_EXISTS,
 };
+use crate::enums::mail_send_status;
 use crate::user::repo as user_repo;
-
-/// Java `MailSendStatusEnum`。
-pub(super) mod send_status {
-    pub(crate) const INIT: i16 = 0;
-    pub(crate) const SUCCESS: i16 = 10;
-    pub(crate) const FAILURE: i16 = 20;
-    pub(crate) const IGNORE: i16 = 30;
-}
 
 /// `send_exception` 列为 `varchar(4096)`。
 const SEND_EXCEPTION_MAX_CHARS: usize = 4096;
@@ -570,9 +562,9 @@ async fn create_mail_log<C: ConnectionTrait>(
         template_content: Set(content.to_string()),
         template_params: Set(serde_json::to_string(params).map_err(Error::internal)?),
         send_status: Set(if is_send {
-            send_status::INIT
+            mail_send_status::INIT
         } else {
-            send_status::IGNORE
+            mail_send_status::IGNORE
         }),
         send_time: Set(None),
         send_message_id: Set(None),
@@ -627,13 +619,13 @@ async fn update_mail_send_result<C: ConnectionTrait>(
         .col_expr(Column::UpdateTime, Expr::value(now));
     update = match result {
         Ok(message_id) => update
-            .col_expr(Column::SendStatus, Expr::value(send_status::SUCCESS))
+            .col_expr(Column::SendStatus, Expr::value(mail_send_status::SUCCESS))
             .col_expr(Column::SendMessageId, Expr::value(message_id)),
         Err(sender::SendFailure(reason)) => {
             tracing::info!(log_id, reason = %reason, "[doSendMail] 发送失败");
             let reason: String = reason.chars().take(SEND_EXCEPTION_MAX_CHARS).collect();
             update
-                .col_expr(Column::SendStatus, Expr::value(send_status::FAILURE))
+                .col_expr(Column::SendStatus, Expr::value(mail_send_status::FAILURE))
                 .col_expr(Column::SendException, Expr::value(reason))
         }
     };

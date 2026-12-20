@@ -12,7 +12,7 @@
 //!
 //! 与 Java 的差异（见 rust/DIFF.md）：
 //! - `operate_module`、`operate_name` 为空（Java 取 `@Tag`/`@Operation`）；`operate_type` 按 HTTP 方法推断，
-//!   路由用 [`with_operate_type`] 显式指定时（如导出 [`OPERATE_TYPE_EXPORT`]）取指定值。
+//!   路由用 [`with_operate_type`] 显式指定时（如导出 [`operate_type::EXPORT`]）取指定值。
 //! - 错误日志的异常类名、文件、方法、行号和堆栈取不到，写错误类型名和错误链。
 //! - 处理器之前就被拒绝的请求（未登录、无权限）没有读请求体，日志 `body` 为 null、`query` 不含表单字段；
 //!   Java `CacheRequestBodyFilter` 先缓存了全部正文，表单参数在过滤器里就能取到。
@@ -20,15 +20,16 @@
 //! - `SANITIZE_KEYS` 多一个 `accessTokens`（令牌管理批量强制退出的参数），Java 原样记录。
 //!
 //! 文件：`access`（访问日志的数据与路由级设置）、`error`（错误日志的数据）、`middleware`（中间件、
-//! 请求体复制与脱敏）。
+//! 请求体复制与脱敏）、`operate_type`（操作分类）。
 
 mod access;
 mod error;
 mod middleware;
+pub mod operate_type;
 
 pub use access::{
-    AccessLogDisabled, AccessLogOperateType, AccessLogSanitizeKeys, ApiAccessLog,
-    OPERATE_TYPE_EXPORT, ResultMeta, with_operate_type, with_sanitize_keys, without_access_log,
+    AccessLogDisabled, AccessLogOperateType, AccessLogSanitizeKeys, ApiAccessLog, ResultMeta,
+    with_operate_type, with_sanitize_keys, without_access_log,
 };
 pub use error::{ApiErrorLog, InternalErrorInfo};
 pub use middleware::{ApiLog, ApiLogWriter, api_log};

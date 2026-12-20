@@ -19,7 +19,7 @@ pub(crate) struct LoginLogCreate<'a> {
     pub log_type: i64,
     /// 未知用户时为 `None`，落库为 0（列默认值）
     pub user_id: Option<i64>,
-    /// 日志主体的用户类型（`yudao_framework::security::user_type`）：登录类为管理员，登出取令牌的用户类型。
+    /// 日志主体的用户类型（`yudao_framework::common::enums::user_type`）：登录类为管理员，登出取令牌的用户类型。
     pub user_type: i16,
     pub username: &'a str,
     pub result: i16,

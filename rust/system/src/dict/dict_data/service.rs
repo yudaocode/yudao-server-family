@@ -1,6 +1,7 @@
 //! Java `DictDataServiceImpl`：没有事务和缓存。
 
 use sea_orm::{ActiveValue::Set, ConnectionTrait};
+use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::{Error, Result};
 
@@ -8,8 +9,7 @@ use super::dto::DictDataSaveReqVo;
 use super::repo;
 use crate::dict::dict_type;
 use crate::entity::dict_data::{self, Column};
-use crate::enums::common_status;
-use crate::error_code::{
+use crate::enums::error_code::{
     DICT_DATA_NOT_EXISTS, DICT_DATA_VALUE_DUPLICATE, DICT_TYPE_NOT_ENABLE, DICT_TYPE_NOT_EXISTS,
 };
 

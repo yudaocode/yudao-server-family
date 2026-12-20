@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 
 use yudao_framework::Result;
+use yudao_framework::common::enums::user_type;
 use yudao_framework::datapermission::DataScope;
-use yudao_framework::security::{Caller, user_type};
+use yudao_framework::security::Caller;
 
 use crate::Ctx;
 use crate::permission::service::get_dept_data_permission;

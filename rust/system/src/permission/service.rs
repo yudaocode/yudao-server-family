@@ -10,10 +10,11 @@ use yudao_framework::Result;
 use yudao_framework::db::not_deleted;
 use yudao_framework::tenant::TenantCtx;
 
+use yudao_framework::common::enums::common_status;
 use yudao_framework::datapermission::DeptDataPermission;
 
 use crate::entity::{menu, role, role_menu, user_role};
-use crate::enums::{common_status, data_scope, menu_type, role_code};
+use crate::enums::{data_scope, menu_type, role_code};
 use crate::support::parse_long_set;
 
 /// 用户在租户内的角色编号，对应 `UserRoleMapper#selectListByUserId`。

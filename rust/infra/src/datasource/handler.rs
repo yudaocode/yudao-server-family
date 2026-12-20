@@ -16,7 +16,7 @@ use super::service::{
 };
 use crate::InfraCtx;
 use crate::entity::data_source_config::Column;
-use crate::error_code::DATA_SOURCE_CONFIG_NOT_EXISTS;
+use crate::enums::error_code::DATA_SOURCE_CONFIG_NOT_EXISTS;
 
 #[utoipa::path(post, path = "/admin-api/infra/data-source-config/create", tag = "管理后台 - 数据源配置", summary = "创建数据源配置", request_body = DataSourceConfigSaveReqVo)]
 pub(super) async fn create(

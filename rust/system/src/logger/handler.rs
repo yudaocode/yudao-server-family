@@ -4,7 +4,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::get;
 use yudao_framework::Result;
-use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::apilog::{operate_type, with_operate_type};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
@@ -43,14 +43,14 @@ pub(crate) fn admin_router() -> Router<Ctx> {
                 "/system/operate-log/export-excel",
                 with_operate_type(
                     permission(get(export_operate_log), "system:operate-log:export"),
-                    OPERATE_TYPE_EXPORT,
+                    operate_type::EXPORT,
                 ),
             )
             .route(
                 "/system/login-log/export-excel",
                 with_operate_type(
                     permission(get(export_login_log), "system:login-log:export"),
-                    OPERATE_TYPE_EXPORT,
+                    operate_type::EXPORT,
                 ),
             ),
     )

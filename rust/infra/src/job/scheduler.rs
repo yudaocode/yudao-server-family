@@ -28,19 +28,7 @@ use yudao_framework::job::{JobHandler, JobHandlers};
 
 use super::cron;
 use crate::entity::{job, job_log};
-
-/// Java `JobStatusEnum`（`INIT = 0` 只在 Java 创建过程中短暂出现，这里不用）。
-pub(crate) mod job_status {
-    pub(crate) const NORMAL: i16 = 1;
-    pub(crate) const STOP: i16 = 2;
-}
-
-/// Java `JobLogStatusEnum`。
-mod log_status {
-    pub(super) const RUNNING: i16 = 0;
-    pub(super) const SUCCESS: i16 = 1;
-    pub(super) const FAILURE: i16 = 2;
-}
+use crate::enums::{job_log_status, job_status};
 
 /// `infra_job_log.result` 的列宽。
 const RESULT_MAX_CHARS: usize = 4000;
@@ -337,7 +325,7 @@ impl JobScheduler {
             begin_time: Set(begin),
             end_time: Set(None),
             duration: Set(None),
-            status: Set(log_status::RUNNING),
+            status: Set(job_log_status::RUNNING),
             result: Set(None),
             creator: Set(None),
             updater: Set(None),
@@ -362,9 +350,9 @@ impl JobScheduler {
     ) -> yudao_framework::Result<()> {
         use job_log::Column;
         let status = if success {
-            log_status::SUCCESS
+            job_log_status::SUCCESS
         } else {
-            log_status::FAILURE
+            job_log_status::FAILURE
         };
         let result: String = data.chars().take(RESULT_MAX_CHARS).collect();
         job_log::Entity::update_many()

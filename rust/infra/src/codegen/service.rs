@@ -32,20 +32,14 @@ use crate::entity::codegen_table::{
     self, ActiveModel as TableActiveModel, Column as TableCol, Entity as TableEntity,
 };
 use crate::entity::data_source_config;
-use crate::error_code::{
+use crate::enums::error_code::{
     CODEGEN_COLUMN_NOT_EXISTS, CODEGEN_IMPORT_COLUMNS_NULL, CODEGEN_IMPORT_TABLE_NULL,
     CODEGEN_MASTER_GENERATION_FAIL_NO_SUB_TABLE, CODEGEN_MASTER_TABLE_NOT_EXISTS,
     CODEGEN_SUB_COLUMN_NOT_EXISTS, CODEGEN_SYNC_NONE_CHANGE, CODEGEN_TABLE_EXISTS,
     CODEGEN_TABLE_INFO_COLUMN_COMMENT_IS_NULL, CODEGEN_TABLE_INFO_TABLE_COMMENT_IS_NULL,
     CODEGEN_TABLE_NOT_EXISTS,
 };
-
-/// 场景：管理后台。
-const SCENE_ADMIN: i16 = 1;
-/// 模板类型：主子表的子表。
-const TEMPLATE_SUB: i32 = 15;
-/// 模板类型：主表（标准、ERP、内嵌）。
-const TEMPLATE_MASTERS: [i16; 3] = [10, 11, 12];
+use crate::enums::{codegen_scene, codegen_template_type};
 
 /// Java 把 null 参数格式化为 `null`。
 struct JavaOpt(Option<i64>);
@@ -330,7 +324,7 @@ pub(crate) async fn create_codegen_list(
             let now = yudao_framework::common::util::time::now();
             let model = TableActiveModel {
                 data_source_config_id: Set(data_source_config_id),
-                scene: Set(SCENE_ADMIN),
+                scene: Set(codegen_scene::ADMIN),
                 table_name: Set(table.table_name),
                 table_comment: Set(table.table_comment),
                 module_name: Set(table.module_name),
@@ -481,7 +475,7 @@ pub(crate) async fn update_codegen(
     if select_table(&txn, table_id).await?.is_none() {
         return Err(Error::service(CODEGEN_TABLE_NOT_EXISTS));
     }
-    if table.template_type == Some(TEMPLATE_SUB) {
+    if table.template_type == Some(codegen_template_type::SUB) {
         let master_exists = match table.master_table_id {
             Some(id) => select_table(&txn, id).await?.is_some(),
             None => false,
@@ -785,10 +779,10 @@ pub(crate) async fn generation_codes(
     }
     let mut sub_tables = Vec::new();
     let mut sub_columns_list = Vec::new();
-    if TEMPLATE_MASTERS.contains(&table.template_type) {
+    if codegen_template_type::MASTERS.contains(&table.template_type) {
         // Java 的查询没有 ORDER BY，这里按编号排序
         let subs = tables()
-            .filter(TableCol::TemplateType.eq(TEMPLATE_SUB))
+            .filter(TableCol::TemplateType.eq(codegen_template_type::SUB))
             .filter(TableCol::MasterTableId.eq(table_id))
             .order_by_asc(TableCol::Id)
             .all(&ctx.db)

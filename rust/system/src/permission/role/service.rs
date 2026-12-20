@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use sea_orm::{ActiveValue::Set, ConnectionTrait, TransactionTrait};
+use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::operatelog::{Diff, OperateLog};
 use yudao_framework::security::Caller;
@@ -15,11 +16,11 @@ use super::dto::RoleSaveReqVo;
 use super::repo::{self, RolePageQuery};
 use crate::Ctx;
 use crate::entity::role::{self, Column};
-use crate::enums::{common_status, data_scope, role_code, role_type};
-use crate::error_code::{
+use crate::enums::error_code::{
     ROLE_ADMIN_CODE_ERROR, ROLE_CAN_NOT_UPDATE_SYSTEM_TYPE_ROLE, ROLE_CODE_DUPLICATE,
     ROLE_NAME_DUPLICATE, ROLE_NOT_EXISTS,
 };
+use crate::enums::{data_scope, role_code, role_type};
 use crate::logger::operate_log::{self, log_type};
 use crate::permission::service as permission;
 use crate::support::to_json_ids;

@@ -21,44 +21,30 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted, select_one};
 use yudao_framework::redis::RedisConnection;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
-use super::client::{
-    SmsClient, SmsHttp, SmsParam, SmsSendResp, audit_status, parse_receive_status,
-};
+use super::client::{SmsClient, SmsHttp, SmsParam, SmsSendResp, parse_receive_status};
 use super::dto::{
     ChannelPageQuery, LogPageQuery, SmsChannelSaveReqVo, SmsTemplateSaveReqVo, TemplatePageQuery,
 };
 use crate::Ctx;
 use crate::dict::dict_type::repo::between;
 use crate::entity::{sms_channel, sms_log, sms_template};
-use crate::enums::common_status;
-use crate::error_code::{
+use crate::enums::error_code::{
     SMS_CHANNEL_DISABLE, SMS_CHANNEL_HAS_CHILDREN, SMS_CHANNEL_NOT_EXISTS,
     SMS_SEND_MOBILE_NOT_EXISTS, SMS_SEND_MOBILE_TEMPLATE_PARAM_MISS, SMS_SEND_TEMPLATE_NOT_EXISTS,
     SMS_TEMPLATE_API_AUDIT_CHECKING, SMS_TEMPLATE_API_AUDIT_FAIL, SMS_TEMPLATE_API_ERROR,
     SMS_TEMPLATE_API_NOT_FOUND, SMS_TEMPLATE_CODE_DUPLICATE, SMS_TEMPLATE_NOT_EXISTS,
 };
+use crate::enums::sms_receive_status;
+use crate::enums::sms_send_status;
+use crate::enums::sms_template_audit_status;
 use crate::notify::{format_template_content, parse_template_content_params};
-
-/// Java `SmsSendStatusEnum`。
-pub(crate) mod send_status {
-    pub(crate) const INIT: i16 = 0;
-    pub(crate) const SUCCESS: i16 = 10;
-    pub(crate) const FAILURE: i16 = 20;
-    pub(crate) const IGNORE: i16 = 30;
-}
-
-/// Java `SmsReceiveStatusEnum`。
-pub(crate) mod receive_status {
-    pub(crate) const INIT: i16 = 0;
-    pub(crate) const SUCCESS: i16 = 10;
-    pub(crate) const FAILURE: i16 = 20;
-}
 
 /// 短信日志里代替认证验证码的文字。
 pub(crate) const MASKED_VALUE: &str = "******";
@@ -330,9 +316,9 @@ async fn validate_api_template<C: ConnectionTrait>(
         .map_err(|error| Error::service_args(SMS_TEMPLATE_API_ERROR, &[&error.0]))?
         .ok_or_else(|| Error::service(SMS_TEMPLATE_API_NOT_FOUND))?;
     match template.audit_status {
-        audit_status::SUCCESS => Ok(()),
-        audit_status::CHECKING => Err(Error::service(SMS_TEMPLATE_API_AUDIT_CHECKING)),
-        audit_status::FAIL => Err(Error::service_args(
+        sms_template_audit_status::SUCCESS => Ok(()),
+        sms_template_audit_status::CHECKING => Err(Error::service(SMS_TEMPLATE_API_AUDIT_CHECKING)),
+        sms_template_audit_status::FAIL => Err(Error::service_args(
             SMS_TEMPLATE_API_AUDIT_FAIL,
             &[&template.audit_reason.unwrap_or_default()],
         )),
@@ -655,16 +641,16 @@ async fn create_sms_log<C: ConnectionTrait>(
         user_id: Set(user_id),
         user_type: Set(user_type),
         send_status: Set(if is_send {
-            send_status::INIT
+            sms_send_status::INIT
         } else {
-            send_status::IGNORE
+            sms_send_status::IGNORE
         }),
         send_time: Set(None),
         api_send_code: Set(None),
         api_send_msg: Set(None),
         api_request_id: Set(None),
         api_serial_no: Set(None),
-        receive_status: Set(receive_status::INIT),
+        receive_status: Set(sms_receive_status::INIT),
         receive_time: Set(None),
         api_receive_code: Set(None),
         api_receive_msg: Set(None),
@@ -767,9 +753,9 @@ async fn update_sms_send_result<C: ConnectionTrait>(
     use sms_log::Column;
     let now = yudao_framework::common::util::time::now();
     let status = if response.success {
-        send_status::SUCCESS
+        sms_send_status::SUCCESS
     } else {
-        send_status::FAILURE
+        sms_send_status::FAILURE
     };
     let mut update = sms_log::Entity::update_many()
         .col_expr(Column::SendStatus, Expr::value(status))
@@ -932,7 +918,7 @@ async fn find_receipt_target<C: ConnectionTrait>(
                 .filter(
                     Condition::any().add(Column::ApiSerialNo.eq(serial_no)).add(
                         Condition::all()
-                            .add(Column::SendStatus.eq(send_status::INIT))
+                            .add(Column::SendStatus.eq(sms_send_status::INIT))
                             .add(Column::ApiSerialNo.is_null()),
                     ),
                 )
@@ -947,7 +933,7 @@ async fn find_receipt_target<C: ConnectionTrait>(
     };
     Ok(match log.api_serial_no.as_deref() {
         Some(serial) if serial == serial_no => ReceiptTarget::Matched(log.id),
-        None if log.send_status == send_status::INIT => ReceiptTarget::AwaitingSend,
+        None if log.send_status == sms_send_status::INIT => ReceiptTarget::AwaitingSend,
         _ => ReceiptTarget::Unmatched,
     })
 }
@@ -1002,9 +988,9 @@ async fn apply_receipt<C: ConnectionTrait>(
 ) -> Result<bool> {
     use sms_log::Column;
     let status = if receipt.success {
-        receive_status::SUCCESS
+        sms_receive_status::SUCCESS
     } else {
-        receive_status::FAILURE
+        sms_receive_status::FAILURE
     };
     let mut update = sms_log::Entity::update_many()
         .col_expr(Column::ReceiveStatus, Expr::value(status))
@@ -1022,7 +1008,7 @@ async fn apply_receipt<C: ConnectionTrait>(
         update = update.col_expr(Column::ApiReceiveMsg, Expr::value(message));
     }
     if only_unreceived {
-        update = update.filter(Column::ReceiveStatus.eq(receive_status::INIT));
+        update = update.filter(Column::ReceiveStatus.eq(sms_receive_status::INIT));
     }
     let rows = update
         .filter(Column::Id.eq(log_id))

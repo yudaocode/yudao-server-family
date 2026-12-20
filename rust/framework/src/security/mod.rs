@@ -24,5 +24,5 @@ pub use backend::{BoxFuture, Security, SecurityBackend};
 pub(crate) use context::RequestPath;
 pub use context::{
     Caller, LoginUser, TENANT_ID_HEADER, TOKEN_HEADER, TOKEN_PARAMETER, TenantContext,
-    VISIT_TENANT_ID_HEADER, user_type,
+    VISIT_TENANT_ID_HEADER,
 };

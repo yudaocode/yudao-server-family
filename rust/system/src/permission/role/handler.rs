@@ -2,7 +2,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::{delete, get, post, put};
 use yudao_framework::Result;
-use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::apilog::{operate_type, with_operate_type};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
@@ -49,7 +49,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
                 "/system/role/export-excel",
                 with_operate_type(
                     permission(get(export_role), "system:role:export"),
-                    OPERATE_TYPE_EXPORT,
+                    operate_type::EXPORT,
                 ),
             )
             .route("/system/role/list-all-simple", get(get_simple_role_list))

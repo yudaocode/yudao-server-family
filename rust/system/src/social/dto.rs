@@ -5,8 +5,8 @@ use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::common::validation::{Violations, in_enum, not_empty};
 
-use super::provider::social_type;
 use crate::entity::{social_client, social_user};
+use crate::enums::social_type;
 
 /// Java `UserTypeEnum`、`CommonStatusEnum` 的取值。
 const USER_TYPES: [i32; 2] = [1, 2];

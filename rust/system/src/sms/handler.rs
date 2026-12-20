@@ -2,15 +2,15 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::{delete, get, post, put};
 use yudao_framework::Result;
-use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::apilog::{operate_type, with_operate_type};
+use yudao_framework::common::enums::user_type;
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
-use yudao_framework::security::{Access, Caller, permission, user_type};
+use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, TextBody, ValidatedJson};
 
-use super::client::channel_code;
 use super::dto::{
     ChannelPageQuery, LogPageQuery, SmsChannelRespVo, SmsChannelSaveReqVo, SmsChannelSimpleRespVo,
     SmsLogRespVo, SmsTemplateRespVo, SmsTemplateSaveReqVo, SmsTemplateSendReqVo,
@@ -20,6 +20,7 @@ use super::service;
 use crate::Ctx;
 use crate::dict::load_dict_table;
 use crate::enums::dict_types;
+use crate::enums::sms_channel;
 
 const SMS_CHANNEL_CODE_DICT: &str = "system_sms_channel_code";
 const SMS_TEMPLATE_TYPE_DICT: &str = "system_sms_template_type";
@@ -95,7 +96,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
             "/system/sms-template/export-excel",
             with_operate_type(
                 permission(get(export_templates), "system:sms-template:export"),
-                OPERATE_TYPE_EXPORT,
+                operate_type::EXPORT,
             ),
         )
         .route(
@@ -115,7 +116,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
             "/system/sms-log/export-excel",
             with_operate_type(
                 permission(get(export_logs), "system:sms-log:export"),
-                OPERATE_TYPE_EXPORT,
+                operate_type::EXPORT,
             ),
         );
     // Java `SmsCallbackController`：`@PermitAll` + `@TenantIgnore`
@@ -527,21 +528,21 @@ async fn receive(ctx: &Ctx, channel: &str, body: &str) -> Result<CommonResult<bo
 /// Java `ServletUtils.getBody(request)`：空请求体交给解析（报文不合法，系统异常）。
 #[utoipa::path(post, path = "/admin-api/system/sms/callback/aliyun", tag = "管理后台 - 短信回调", summary = "阿里云短信的回调", request_body = String)]
 async fn receive_aliyun(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
-    receive(&ctx, channel_code::ALIYUN, &body.0).await
+    receive(&ctx, sms_channel::ALIYUN, &body.0).await
 }
 
 #[utoipa::path(post, path = "/admin-api/system/sms/callback/tencent", tag = "管理后台 - 短信回调", summary = "腾讯云短信的回调", request_body = String)]
 async fn receive_tencent(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
-    receive(&ctx, channel_code::TENCENT, &body.0).await
+    receive(&ctx, sms_channel::TENCENT, &body.0).await
 }
 
 /// Java `@RequestBody String`：空请求体报 400。
 #[utoipa::path(post, path = "/admin-api/system/sms/callback/huawei", tag = "管理后台 - 短信回调", summary = "华为云短信的回调", request_body = String)]
 async fn receive_huawei(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
-    receive(&ctx, channel_code::HUAWEI, &body.required()?).await
+    receive(&ctx, sms_channel::HUAWEI, &body.required()?).await
 }
 
 #[utoipa::path(post, path = "/admin-api/system/sms/callback/qiniu", tag = "管理后台 - 短信回调", summary = "七牛云短信的回调", request_body = String)]
 async fn receive_qiniu(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
-    receive(&ctx, channel_code::QINIU, &body.required()?).await
+    receive(&ctx, sms_channel::QINIU, &body.required()?).await
 }

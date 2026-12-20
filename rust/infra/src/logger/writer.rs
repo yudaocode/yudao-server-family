@@ -13,7 +13,8 @@ use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use crate::entity::{api_access_log as access, api_error_log as error};
-use crate::error_code::{API_ERROR_LOG_NOT_FOUND, API_ERROR_LOG_PROCESSED};
+use crate::enums::api_error_log_process_status;
+use crate::enums::error_code::{API_ERROR_LOG_NOT_FOUND, API_ERROR_LOG_PROCESSED};
 
 fn truncate(value: &str, max: usize) -> String {
     value.chars().take(max).collect()
@@ -81,7 +82,7 @@ pub(crate) async fn create_api_error_log<C: ConnectionTrait>(
         exception_file_name: Set(String::new()),
         exception_method_name: Set(String::new()),
         exception_line_number: Set(0),
-        process_status: Set(PROCESS_STATUS_INIT),
+        process_status: Set(api_error_log_process_status::INIT),
         creator: Set(Some(log.user_id.to_string())),
         updater: Set(Some(log.user_id.to_string())),
         create_time: Set(now),
@@ -95,9 +96,6 @@ pub(crate) async fn create_api_error_log<C: ConnectionTrait>(
         .await?;
     Ok(())
 }
-
-/// Java `ApiErrorLogProcessStatusEnum.INIT`。
-const PROCESS_STATUS_INIT: i16 = 0;
 
 fn between<C: ColumnTrait>(column: C, range: [Option<NaiveDateTime>; 2]) -> sea_orm::Condition {
     let condition = sea_orm::Condition::all();
@@ -229,7 +227,7 @@ pub(crate) async fn update_api_error_log_process<C: ConnectionTrait>(
     let log = get_api_error_log(db, tenant, id)
         .await?
         .ok_or_else(|| Error::service(API_ERROR_LOG_NOT_FOUND))?;
-    if log.process_status != PROCESS_STATUS_INIT {
+    if log.process_status != api_error_log_process_status::INIT {
         return Err(Error::service(API_ERROR_LOG_PROCESSED));
     }
     let now = yudao_framework::common::util::time::now();

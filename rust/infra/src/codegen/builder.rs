@@ -6,9 +6,7 @@ use super::meta::naming::{
     ends_with_ignore_case, remove_suffix_ignore_case, sanitize_comment, sub_after, sub_before,
     to_camel_case, upper_first,
 };
-
-/// 模板类型：单表。
-pub(crate) const TEMPLATE_ONE: i32 = 1;
+use crate::enums::codegen_template_type;
 
 /// `buildTable` 推导出的表定义（不含数据源、场景、前端类型与作者）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +51,7 @@ pub(crate) fn build_table(table: &DbTableInfo) -> TableDefault {
         business_name: to_camel_case(&after).to_lowercase(),
         class_name: upper_first(&to_camel_case(&after)),
         class_comment: remove_suffix_ignore_case(&sanitize_comment(&table.comment), "表"),
-        template_type: TEMPLATE_ONE,
+        template_type: codegen_template_type::ONE,
     }
 }
 

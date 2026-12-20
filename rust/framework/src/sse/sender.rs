@@ -7,6 +7,7 @@ use axum::response::sse::Event;
 use axum::routing::{get, post};
 use tokio::sync::{mpsc, watch};
 
+use super::close_reason::SseCloseReason;
 use super::codec::MessageEvent;
 use super::handler::{sse_close, sse_connect};
 use super::{SenderBrokers, SenderError, SseConfig};
@@ -19,7 +20,7 @@ use crate::websocket::{BusMessage, Deliver, Kind, Outbound};
 pub(crate) enum SseOut {
     Event(Event),
     /// 关闭原因与是否建议重连。
-    Close(&'static str, bool),
+    Close(SseCloseReason),
 }
 
 pub(super) struct Inner {
@@ -135,7 +136,7 @@ impl SseMessageSender {
         let (id, rx) = self
             .inner
             .sessions
-            .register(who, || SseOut::Close("REPLACED", false));
+            .register(who, || SseOut::Close(SseCloseReason::Replaced));
         // 登记期间已停机：`shutdown` 可能已清过表，撤回这次登记，避免残留
         if self.is_shutdown() {
             self.inner.sessions.remove(&id);
@@ -249,7 +250,7 @@ mod tests {
         let (_, _fourth) = sender.register(named).unwrap();
         assert!(matches!(
             third.try_recv(),
-            Ok(SseOut::Close("REPLACED", false))
+            Ok(SseOut::Close(SseCloseReason::Replaced))
         ));
         assert!(first.try_recv().is_err());
         assert_eq!(sender.count(), 3);

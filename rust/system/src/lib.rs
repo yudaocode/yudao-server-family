@@ -29,7 +29,6 @@ mod dept;
 mod dict;
 mod entity;
 mod enums;
-mod error_code;
 mod ip;
 mod job;
 mod logger;

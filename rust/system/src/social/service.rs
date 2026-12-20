@@ -23,6 +23,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted, select_one, signed_id_select};
 use yudao_framework::tenant::TenantCtx;
@@ -33,8 +34,7 @@ use super::dto::SocialClientSaveReqVo;
 use super::provider::{AuthConfig, AuthRequest, AuthUser, Source};
 use crate::Ctx;
 use crate::entity::{social_client, social_user, social_user_bind};
-use crate::enums::common_status;
-use crate::error_code::{
+use crate::enums::error_code::{
     SOCIAL_CLIENT_NOT_EXISTS, SOCIAL_CLIENT_UNIQUE, SOCIAL_USER_AUTH_FAILURE,
     SOCIAL_USER_NOT_FOUND, USER_IS_DISABLE, USER_NOT_EXISTS,
 };

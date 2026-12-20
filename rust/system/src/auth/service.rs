@@ -3,7 +3,7 @@
 //! 登录流程不在事务内：每一步的登录日志立即落库，后续失败也保留（与 Java 一致）。
 
 use sea_orm::TransactionTrait;
-use yudao_framework::security::user_type;
+use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::ClientInfo;
 use yudao_framework::{Error, Result};
@@ -14,17 +14,18 @@ use super::dto::{
 };
 use crate::Ctx;
 use crate::entity::menu;
-use crate::enums::{common_status, login_log_type, login_result, menu_type};
-use crate::error_code::{
+use crate::enums::error_code::{
     AUTH_LOGIN_BAD_CREDENTIALS, AUTH_LOGIN_CAPTCHA_CODE_ERROR, AUTH_LOGIN_USER_DISABLED,
     AUTH_MOBILE_NOT_EXISTS, AUTH_REGISTER_CAPTCHA_CODE_ERROR, AUTH_THIRD_LOGIN_NOT_BIND,
     USER_MOBILE_NOT_EXISTS, USER_NOT_EXISTS,
 };
+use crate::enums::sms_scene;
+use crate::enums::{login_log_type, login_result, menu_type};
 use crate::logger::login_log::{self, LoginLogCreate};
 use crate::oauth2::client::CLIENT_ID_DEFAULT;
 use crate::oauth2::token;
 use crate::permission::service as permission;
-use crate::sms::code::{self as sms_code, scene};
+use crate::sms::code as sms_code;
 use crate::social::service as social;
 use crate::user;
 
@@ -259,7 +260,7 @@ impl<'a> AuthService<'a> {
     /// Java `sendSmsCode`：找回密码场景先校验图形验证码（开启时）；手机号须属于本租户的管理员。
     pub(super) async fn send_sms_code(&self, request: AuthSmsSendReqVo) -> Result<()> {
         let scene = request.scene.unwrap_or_default();
-        if scene == scene::ADMIN_MEMBER_RESET_PASSWORD && self.ctx.config.captcha_enable {
+        if scene == sms_scene::ADMIN_MEMBER_RESET_PASSWORD && self.ctx.config.captcha_enable {
             let captcha = request.captcha_verification.as_deref().unwrap_or_default();
             if captcha.is_empty() {
                 return Err(Error::invalid_param("验证码不能为空"));
@@ -292,7 +293,7 @@ impl<'a> AuthService<'a> {
             self.ctx,
             &self.tenant,
             mobile,
-            scene::ADMIN_MEMBER_LOGIN,
+            sms_scene::ADMIN_MEMBER_LOGIN,
             code,
             &self.client.ip,
         )
@@ -345,7 +346,7 @@ impl<'a> AuthService<'a> {
             &txn,
             &self.tenant,
             mobile,
-            scene::ADMIN_MEMBER_RESET_PASSWORD,
+            sms_scene::ADMIN_MEMBER_RESET_PASSWORD,
             request.code.as_deref().unwrap_or_default(),
             &self.client.ip,
         )

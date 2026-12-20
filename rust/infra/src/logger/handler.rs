@@ -3,7 +3,7 @@ use axum::extract::State;
 use axum::routing::{get, put};
 use serde::Serialize;
 use yudao_framework::Result;
-use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::apilog::{operate_type, with_operate_type};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
@@ -14,8 +14,8 @@ use yudao_framework::web::RequestParams;
 
 use super::writer::{self, AccessLogPageQuery, ErrorLogPageQuery};
 use crate::InfraCtx;
-use crate::dict_types;
 use crate::entity::{api_access_log, api_error_log};
+use crate::enums::dict_types;
 
 pub(crate) fn admin_router() -> Router<InfraCtx> {
     Access::AUTHENTICATED.apply(
@@ -40,14 +40,14 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
                 "/infra/api-access-log/export-excel",
                 with_operate_type(
                     permission(get(export_access_log), "infra:api-access-log:export"),
-                    OPERATE_TYPE_EXPORT,
+                    operate_type::EXPORT,
                 ),
             )
             .route(
                 "/infra/api-error-log/export-excel",
                 with_operate_type(
                     permission(get(export_error_log), "infra:api-error-log:export"),
-                    OPERATE_TYPE_EXPORT,
+                    operate_type::EXPORT,
                 ),
             )
             .route(

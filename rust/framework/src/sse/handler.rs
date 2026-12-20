@@ -11,6 +11,7 @@ use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 
+use super::close_reason::SseCloseReason;
 use super::codec::close_event;
 use super::sender::{SseMessageSender, SseOut};
 use crate::common::exception::global::FORBIDDEN;
@@ -117,7 +118,7 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
 /// 流可能在同一轮 `select!` 里先读到信号未置位、随后才轮询到队列关闭：此时信号已经发布，按停机补发
 /// `SHUTDOWN`。信号未置位时队列关闭是连接被移出连接表（如发送队列已满），直接结束、不发关闭帧。
 fn queue_closed_frame(stop: &watch::Receiver<bool>) -> Option<Event> {
-    (*stop.borrow()).then(|| close_event("SHUTDOWN", true))
+    (*stop.borrow()).then(|| close_event(SseCloseReason::Shutdown))
 }
 
 fn sse_stream(
@@ -160,7 +161,7 @@ fn sse_stream(
                 biased;
                 () = stopped(&mut state.stop) => {
                     state.done = true;
-                    close_event("SHUTDOWN", true)
+                    close_event(SseCloseReason::Shutdown)
                 }
                 _ = state.check.tick() => {
                     // 复核可能在等数据库：与停机信号一起等，停机时放弃这次复核
@@ -171,13 +172,13 @@ fn sse_stream(
                     };
                     let Some(valid) = valid else {
                         state.done = true;
-                        return Some((Ok(close_event("SHUTDOWN", true)), state));
+                        return Some((Ok(close_event(SseCloseReason::Shutdown)), state));
                     };
                     if valid {
                         continue;
                     }
                     state.done = true;
-                    close_event("TOKEN_INVALID", false)
+                    close_event(SseCloseReason::TokenInvalid)
                 }
                 _ = state.heartbeat.tick() => {
                     let millis = crate::common::util::time::to_epoch_millis(crate::common::util::time::now());
@@ -187,9 +188,9 @@ fn sse_stream(
                 _ = tokio::time::sleep_until(state.deadline) => return None,
                 out = state.rx.recv() => match out {
                     Some(SseOut::Event(event)) => event,
-                    Some(SseOut::Close(reason, reconnect)) => {
+                    Some(SseOut::Close(reason)) => {
                         state.done = true;
-                        close_event(reason, reconnect)
+                        close_event(reason)
                     }
                     // 没有收尾帧时直接结束流
                     None => {
@@ -230,7 +231,9 @@ pub(super) async fn sse_close(
         return Err(Error::service(FORBIDDEN));
     }
     if let Some(session) = sessions.remove(&connection_id) {
-        let _ = session.tx.try_send(SseOut::Close("CLIENT_CLOSE", false));
+        let _ = session
+            .tx
+            .try_send(SseOut::Close(SseCloseReason::ClientClose));
     }
     Ok(CommonResult::success(Some(true)))
 }
@@ -318,7 +321,10 @@ mod tests {
     }
 
     fn shutdown_frame() -> String {
-        format!("event: close\ndata: {}\n\n", close_data("SHUTDOWN", true))
+        format!(
+            "event: close\ndata: {}\n\n",
+            close_data(SseCloseReason::Shutdown)
+        )
     }
 
     /// 停机时凭据复核正在等待：放弃复核，发出 `SHUTDOWN` 后结束。
@@ -461,7 +467,7 @@ mod tests {
         assert!(
             session
                 .tx
-                .try_send(SseOut::Close("CLIENT_CLOSE", false))
+                .try_send(SseOut::Close(SseCloseReason::ClientClose))
                 .is_ok()
         );
         drop(session);
@@ -469,7 +475,7 @@ mod tests {
             read_to_end(body).await,
             format!(
                 "{CONNECTED}event: close\ndata: {}\n\n",
-                close_data("CLIENT_CLOSE", false)
+                close_data(SseCloseReason::ClientClose)
             )
         );
         assert_eq!(sender.shutdown(), 0);

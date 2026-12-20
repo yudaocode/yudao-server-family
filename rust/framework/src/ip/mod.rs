@@ -4,6 +4,7 @@
 //! 只含 IPv4，区域字段是地区编号），均原样取自 Java 基线。首次使用时加载。
 
 mod area;
+pub mod area_type;
 mod search;
 
 pub use area::{Area, ID_CHINA, ID_GLOBAL, area, format};

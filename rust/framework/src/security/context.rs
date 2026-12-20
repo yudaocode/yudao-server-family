@@ -20,12 +20,6 @@ pub const TENANT_ID_HEADER: &str = "tenant-id";
 /// 请求头：访问（切换）的租户编号。
 pub const VISIT_TENANT_ID_HEADER: &str = "visit-tenant-id";
 
-/// 用户类型，对应 Java `UserTypeEnum`。
-pub mod user_type {
-    pub const MEMBER: i16 = 1;
-    pub const ADMIN: i16 = 2;
-}
-
 /// 登录用户，对应 Java `LoginUser`。
 #[derive(Debug, Clone)]
 pub struct LoginUser {

@@ -16,7 +16,7 @@ use yudao_framework::{Error, Result};
 use super::client::{ClientConfig, FileClient, Storage};
 use super::dto::{FileConfigPageQuery, FileConfigSaveReqVo};
 use crate::entity::file_config::{ActiveModel, Column, Entity, Model};
-use crate::error_code::{FILE_CONFIG_DELETE_FAIL_MASTER, FILE_CONFIG_NOT_EXISTS};
+use crate::enums::error_code::{FILE_CONFIG_DELETE_FAIL_MASTER, FILE_CONFIG_NOT_EXISTS};
 
 fn alive() -> sea_orm::Select<Entity> {
     Entity::find().filter(not_deleted(Entity))

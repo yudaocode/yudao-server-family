@@ -2,7 +2,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::{delete, get, post, put};
 use yudao_framework::Result;
-use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::apilog::{operate_type, with_operate_type};
 use yudao_framework::common::pojo::{CommonResult, PageParam, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
@@ -14,7 +14,7 @@ use super::dto::{ConfigRespVo, ConfigSaveReqVo};
 use super::repo::ConfigPageQuery;
 use super::service;
 use crate::InfraCtx;
-use crate::dict_types;
+use crate::enums::dict_types;
 
 pub(crate) fn admin_router() -> Router<InfraCtx> {
     Access::AUTHENTICATED.apply(
@@ -48,7 +48,7 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
                 "/infra/config/export-excel",
                 with_operate_type(
                     permission(get(export_config), "infra:config:export"),
-                    OPERATE_TYPE_EXPORT,
+                    operate_type::EXPORT,
                 ),
             ),
     )

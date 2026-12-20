@@ -43,7 +43,7 @@ use super::path::{
     ext_name, file_name, remove_url_query, validate_directory, validate_file_name, validate_path,
 };
 use crate::entity::file::{ActiveModel, Column, Entity, Model};
-use crate::error_code::{FILE_IS_EMPTY, FILE_NOT_EXISTS, FILE_TYPE_NOT_ALLOWED};
+use crate::enums::error_code::{FILE_IS_EMPTY, FILE_NOT_EXISTS, FILE_TYPE_NOT_ALLOWED};
 
 fn alive() -> sea_orm::Select<Entity> {
     Entity::find().filter(not_deleted(Entity))

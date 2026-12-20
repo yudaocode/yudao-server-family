@@ -6,7 +6,7 @@
 1. 解压 zip 里 rust/ 下的文件；
 2. src/lib.rs 声明模块、管理端路由合并 admin_router()、required_tables() 加入文档给出的表；
 3. src/entity/mod.rs 声明 entity；
-4. error_code_手动操作.rs 的错误码移入 src/error_code.rs（编号沿用占位值）；
+4. error_code_手动操作.rs 的错误码移入 src/enums/error_code.rs（编号沿用占位值）；
 5. 菜单 SQL（sql/sql.sql）连同探测表写到 <产出目录>/init/<库>.sql，第二段 run.sh 在服务启动前执行。
 文档的第 5 步（cargo fmt）由 codegen_native.sh 执行。
 
@@ -53,7 +53,7 @@ def main():
     workspace = os.path.dirname(os.path.abspath(rust_dir))
     lib_path = os.path.join(rust_dir, "infra", "src", "lib.rs")
     entity_path = os.path.join(rust_dir, "infra", "src", "entity", "mod.rs")
-    error_path = os.path.join(rust_dir, "infra", "src", "error_code.rs")
+    error_path = os.path.join(rust_dir, "infra", "src", "enums", "error_code.rs")
     lib, entity, errors = read(lib_path), read(entity_path), read(error_path)
     init = [read(os.path.join(E2E_DIR, "codegen_native", f"{db_kind}.sql"))]
     zips = sorted(name for name in os.listdir(output) if name.endswith(".zip"))

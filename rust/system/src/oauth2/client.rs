@@ -8,6 +8,7 @@ use sea_orm::{
     ActiveValue::{self, Set},
     ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryOrder,
 };
+use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted, request_id, select_one};
 use yudao_framework::web::paginate;
@@ -15,8 +16,9 @@ use yudao_framework::{Error, Result};
 
 use super::dto::OAuth2ClientSaveReqVo;
 use crate::entity::oauth2_client::{ActiveModel, Column, Entity, Model};
-use crate::enums::common_status;
-use crate::error_code::{OAUTH2_CLIENT_DISABLE, OAUTH2_CLIENT_EXISTS, OAUTH2_CLIENT_NOT_EXISTS};
+use crate::enums::error_code::{
+    OAUTH2_CLIENT_DISABLE, OAUTH2_CLIENT_EXISTS, OAUTH2_CLIENT_NOT_EXISTS,
+};
 
 /// 默认客户端编号，对应 Java `OAuth2ClientConstants.CLIENT_ID_DEFAULT`。
 pub(crate) const CLIENT_ID_DEFAULT: &str = "default";

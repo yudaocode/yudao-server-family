@@ -11,11 +11,11 @@ use super::dto::MenuSaveVo;
 use super::repo;
 use crate::Ctx;
 use crate::entity::menu::{self, Column};
-use crate::enums::{menu_type, role_code};
-use crate::error_code::{
+use crate::enums::error_code::{
     MENU_COMPONENT_NAME_DUPLICATE, MENU_EXISTS_CHILDREN, MENU_NAME_DUPLICATE, MENU_NOT_EXISTS,
     MENU_PARENT_ERROR, MENU_PARENT_NOT_DIR_OR_MENU, MENU_PARENT_NOT_EXISTS,
 };
+use crate::enums::{menu_type, role_code};
 use crate::permission::service as permission;
 use crate::tenant::service as tenant_service;
 

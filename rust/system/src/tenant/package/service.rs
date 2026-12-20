@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use sea_orm::{ActiveValue::Set, ConnectionTrait, TransactionTrait};
+use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::security::Caller;
 use yudao_framework::{Error, Result};
@@ -11,8 +12,7 @@ use super::dto::TenantPackageSaveReqVo;
 use super::repo;
 use crate::Ctx;
 use crate::entity::tenant_package::{self, Column};
-use crate::enums::common_status;
-use crate::error_code::{
+use crate::enums::error_code::{
     TENANT_PACKAGE_DISABLE, TENANT_PACKAGE_NAME_DUPLICATE, TENANT_PACKAGE_NOT_EXISTS,
     TENANT_PACKAGE_USED,
 };

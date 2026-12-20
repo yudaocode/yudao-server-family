@@ -12,12 +12,13 @@ use yudao_framework::{Error, Result};
 
 use super::cron;
 use super::dto::JobSaveReqVo;
-use super::scheduler::{JobScheduler, job_status};
+use super::scheduler::JobScheduler;
 use crate::entity::{job, job_log};
-use crate::error_code::{
+use crate::enums::error_code::{
     JOB_CHANGE_STATUS_EQUALS, JOB_CHANGE_STATUS_INVALID, JOB_CRON_EXPRESSION_VALID,
     JOB_HANDLER_BEAN_NOT_EXISTS, JOB_HANDLER_EXISTS, JOB_NOT_EXISTS, JOB_UPDATE_ONLY_NORMAL_STATUS,
 };
+use crate::enums::job_status;
 
 fn jobs() -> sea_orm::Select<job::Entity> {
     job::Entity::find().filter(not_deleted(job::Entity))

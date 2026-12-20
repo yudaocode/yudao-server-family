@@ -9,7 +9,7 @@ use super::dto::DictTypeSaveReqVo;
 use super::repo;
 use crate::dict::dict_data;
 use crate::entity::dict_type::{self, Column};
-use crate::error_code::{
+use crate::enums::error_code::{
     DICT_TYPE_HAS_CHILDREN, DICT_TYPE_NAME_DUPLICATE, DICT_TYPE_NOT_EXISTS,
     DICT_TYPE_TYPE_DUPLICATE,
 };

@@ -10,7 +10,7 @@ use super::jdbc::is_connection_ok;
 use super::repo::select_by_id;
 use crate::InfraCtx;
 use crate::entity::data_source_config::{ActiveModel, Column, Entity};
-use crate::error_code::{DATA_SOURCE_CONFIG_NOT_EXISTS, DATA_SOURCE_CONFIG_NOT_OK};
+use crate::enums::error_code::{DATA_SOURCE_CONFIG_NOT_EXISTS, DATA_SOURCE_CONFIG_NOT_OK};
 
 /// 数据源配置模块的设置：主库连接串与字段加密密钥。
 ///

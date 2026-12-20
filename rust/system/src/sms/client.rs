@@ -27,22 +27,8 @@ use yudao_framework::common::util::str::{
 };
 
 use crate::entity::sms_channel;
-
-/// Java `SmsChannelEnum`。
-pub(crate) mod channel_code {
-    pub(crate) const DEBUG_DING_TALK: &str = "DEBUG_DING_TALK";
-    pub(crate) const ALIYUN: &str = "ALIYUN";
-    pub(crate) const TENCENT: &str = "TENCENT";
-    pub(crate) const HUAWEI: &str = "HUAWEI";
-    pub(crate) const QINIU: &str = "QINIU";
-}
-
-/// Java `SmsTemplateAuditStatusEnum`。
-pub(crate) mod audit_status {
-    pub(crate) const CHECKING: i32 = 1;
-    pub(crate) const SUCCESS: i32 = 2;
-    pub(crate) const FAIL: i32 = 3;
-}
+use crate::enums::sms_channel as channel_code;
+use crate::enums::sms_template_audit_status;
 
 /// 客户端失败原因（Java 的异常，由调用方转成 `SMS_TEMPLATE_API_ERROR` 或写入发送日志）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -516,7 +502,7 @@ impl SmsClient {
                 Ok(Some(SmsTemplateResp {
                     id: Some(api_template_id.to_string()),
                     content: None,
-                    audit_status: audit_status::SUCCESS,
+                    audit_status: sms_template_audit_status::SUCCESS,
                     audit_reason: None,
                 }))
             }
@@ -524,7 +510,7 @@ impl SmsClient {
             Kind::DingTalk => Ok(Some(SmsTemplateResp {
                 id: Some(api_template_id.to_string()),
                 content: Some(String::new()),
-                audit_status: audit_status::SUCCESS,
+                audit_status: sms_template_audit_status::SUCCESS,
                 audit_reason: Some(String::new()),
             })),
         }
@@ -578,9 +564,9 @@ impl SmsClient {
         }
         let status = json_i64(&response, "TemplateStatus");
         let audit_status = match status {
-            Some(0) => audit_status::CHECKING,
-            Some(1) => audit_status::SUCCESS,
-            Some(2) => audit_status::FAIL,
+            Some(0) => sms_template_audit_status::CHECKING,
+            Some(1) => sms_template_audit_status::SUCCESS,
+            Some(2) => sms_template_audit_status::FAIL,
             other => return fail(unknown_audit_status(other)),
         };
         Ok(Some(SmsTemplateResp {
@@ -696,9 +682,9 @@ impl SmsClient {
         }
         let status = json_first_object(result, "DescribeTemplateStatusSet")?;
         let audit_status = match json_i64(status, "StatusCode") {
-            Some(1) => audit_status::CHECKING,
-            Some(0) => audit_status::SUCCESS,
-            Some(-1) => audit_status::FAIL,
+            Some(1) => sms_template_audit_status::CHECKING,
+            Some(0) => sms_template_audit_status::SUCCESS,
+            Some(-1) => sms_template_audit_status::FAIL,
             other => return fail(unknown_audit_status(other)),
         };
         let required =
@@ -831,9 +817,9 @@ impl SmsClient {
             ));
         }
         let audit_status = match json_str(&response, "audit_status").as_deref() {
-            Some("passed") => audit_status::SUCCESS,
-            Some("reviewing") => audit_status::CHECKING,
-            Some("rejected") => audit_status::FAIL,
+            Some("passed") => sms_template_audit_status::SUCCESS,
+            Some("reviewing") => sms_template_audit_status::CHECKING,
+            Some("rejected") => sms_template_audit_status::FAIL,
             other => return fail(format!("未知审核状态({})", other.unwrap_or("null"))),
         };
         Ok(Some(SmsTemplateResp {

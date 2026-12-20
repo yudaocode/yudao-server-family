@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
 use yudao_framework::Result;
+use yudao_framework::common::enums::user_type;
 use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::validation::{Violations, length, not_empty};
-use yudao_framework::security::{Access, Caller, permission, user_type};
+use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::sse::disabled;
 use yudao_framework::web::ValidatedJson;
 

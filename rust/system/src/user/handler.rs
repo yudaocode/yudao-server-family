@@ -1,7 +1,7 @@
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::routing::{delete, get, post, put};
-use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::apilog::{operate_type, with_operate_type};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::datapermission::DataScope;
@@ -60,7 +60,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
                 "/system/user/export-excel",
                 with_operate_type(
                     permission(get(export_user), "system:user:export"),
-                    OPERATE_TYPE_EXPORT,
+                    operate_type::EXPORT,
                 ),
             )
             .route("/system/user/get-import-template", get(import_template))

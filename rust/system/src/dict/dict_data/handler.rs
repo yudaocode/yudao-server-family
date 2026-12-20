@@ -1,7 +1,7 @@
 use axum::Router;
 use axum::extract::State;
 use axum::routing::{delete, get, post, put};
-use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::apilog::{operate_type, with_operate_type};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::validation::in_enum_message;
@@ -53,7 +53,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
                 "/system/dict-data/export-excel",
                 with_operate_type(
                     permission(get(export_dict_data), "system:dict:export"),
-                    OPERATE_TYPE_EXPORT,
+                    operate_type::EXPORT,
                 ),
             )
             .route(
