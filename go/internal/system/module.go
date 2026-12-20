@@ -1,5 +1,5 @@
-// Package system 系统管理模块的装配：构造各功能的 service 与 handler、登记路由，并实现 framework 反向调用的
-// 认证、授权与租户校验（security.Backend）。
+// Package system 系统管理模块的装配：构造各功能的 service 与 handler、登记路由与生命周期；framework 反向调用的
+// 认证、授权与租户校验由 system/security 实现。
 package system
 
 import (
@@ -9,10 +9,9 @@ import (
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/captcha"
-	"yudao-server-family/go/internal/framework/datapermission"
 	fwdict "yudao-server-family/go/internal/framework/dict"
 	fwjob "yudao-server-family/go/internal/framework/job"
-	"yudao-server-family/go/internal/framework/security"
+	fwsecurity "yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/api"
@@ -32,6 +31,7 @@ import (
 	"yudao-server-family/go/internal/system/oauth2/token"
 	"yudao-server-family/go/internal/system/permission"
 	"yudao-server-family/go/internal/system/post"
+	"yudao-server-family/go/internal/system/security"
 	"yudao-server-family/go/internal/system/sms"
 	"yudao-server-family/go/internal/system/social"
 	"yudao-server-family/go/internal/system/social/provider"
@@ -61,14 +61,12 @@ type InfraAPI struct {
 
 // Module system 模块。
 type Module struct {
-	tenants     *tenantapi.Service
-	tokens      *token.Service
-	permissions *permission.Service
-	sms         *sms.Service
-	mail        *mail.Service
-	dicts       fwdict.DictAPI
-	jobs        []fwjob.Handler
-	handlers    []interface{ Register(web.RouteGroup) }
+	backend  *security.Backend
+	sms      *sms.Service
+	mail     *mail.Service
+	dicts    fwdict.DictAPI
+	jobs     []fwjob.Handler
+	handlers []interface{ Register(web.RouteGroup) }
 }
 
 // DictAPI 给 infra 导出 Excel 的字典数据（Java DictDataApi#getDictDataList）。
@@ -113,13 +111,11 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 	authService.SetSocial(socialService)
 	authService.SetQrcodeStore(auth.NewQrcodeStore(redis))
 	return &Module{
-		tenants:     tenants,
-		tokens:      tokens,
-		permissions: permissions,
-		sms:         smsService,
-		mail:        mailService,
-		dicts:       excelDicts,
-		jobs:        job.Handlers(gdb, tokens),
+		backend: security.NewBackend(tokens, permissions, tenants),
+		sms:     smsService,
+		mail:    mailService,
+		dicts:   excelDicts,
+		jobs:    job.Handlers(gdb, tokens),
 		handlers: []interface{ Register(web.RouteGroup) }{
 			auth.NewHandler(authService),
 			auth.NewOAuth2TokenHandler(authService),
@@ -157,27 +153,7 @@ func (m *Module) Register(routes web.RouteGroup) {
 	}
 }
 
-// SecurityBackend framework 需要的认证、授权与租户校验能力。
-func (m *Module) SecurityBackend() security.Backend {
-	return backend{m}
-}
-
-type backend struct{ m *Module }
-
-func (b backend) CheckAccessToken(ctx context.Context, accessToken string) (*security.LoginUser, error) {
-	return b.m.tokens.CheckAccessToken(ctx, accessToken)
-}
-
-// HasAnyPermissions 角色与授权都在给定租户内判定（守卫传入当前租户；越权访问其它租户的请求已被拦截）。
-func (b backend) HasAnyPermissions(ctx context.Context, user *security.LoginUser, tenantID int64, permissions ...string) (bool, error) {
-	return b.m.permissions.HasAnyPermissions(ctx, tenant.Of(tenantID), user.ID, permissions...)
-}
-
-func (b backend) ValidTenant(ctx context.Context, tenantID int64) error {
-	return b.m.tenants.ValidTenant(ctx, tenantID)
-}
-
-// GetDeptDataPermission 用户在给定租户内的部门数据权限（PermissionServiceImpl#getDeptDataPermission）。
-func (b backend) GetDeptDataPermission(ctx context.Context, tenantID, userID int64) (datapermission.DeptDataPermission, error) {
-	return b.m.permissions.GetDeptDataPermission(ctx, tenant.Of(tenantID), userID)
+// SecurityBackend framework 需要的认证、授权与租户校验能力（system/security.Backend）。
+func (m *Module) SecurityBackend() fwsecurity.Backend {
+	return m.backend
 }
