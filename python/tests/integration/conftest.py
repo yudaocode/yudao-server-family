@@ -23,7 +23,8 @@ from sqlalchemy import text
 
 from app.config import load_config
 from app.framework.db import POSTGRESQL, Database, sequence_name
-from app.main import Resources, create_app, open_resources
+from app.lifecycle import Resources, open_resources
+from app.main import create_app
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 

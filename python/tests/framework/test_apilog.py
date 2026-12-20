@@ -47,7 +47,8 @@ from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import tenant_scope
 from app.infra.config.schemas import ConfigSaveReqVO
-from app.main import Resources, create_app
+from app.lifecycle import Resources
+from app.main import create_app
 from tests.framework.test_web_routes import FakeBackend
 
 PROBE = Path(__file__).parent / "fixtures" / "apilog_jackson_probe.tsv"

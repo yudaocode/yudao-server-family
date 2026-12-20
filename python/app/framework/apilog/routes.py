@@ -81,7 +81,7 @@ _REGISTERED: dict[str, Route] = {}
 
 def register_routes(routes: Mapping[str, Route]) -> None:
     """登记 route_table 以外的路由元数据，如代码生成包 router.py 的 `API_ROUTES`（Java 控制器的 @Tag 与 @Operation
-    文案），在 main.py 装配路由时调用。键已在 route_table 里或登记过不同的值时报错，避免覆盖 Java 元数据。"""
+    文案），在 app/routes.py 注册路由时调用。键已在 route_table 里或登记过不同的值时报错，避免覆盖 Java 元数据。"""
     from app.framework.apilog.route_table import ROUTES
 
     for key, route in routes.items():

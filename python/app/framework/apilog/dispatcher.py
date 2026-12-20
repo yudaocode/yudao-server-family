@@ -1,6 +1,6 @@
 """API 访问日志与错误日志的记录与异步写入，对应 Java ApiAccessLogFilter、GlobalExceptionHandler#createExceptionLog
 组装的 DTO 与 ApiAccessLogCommonApi、ApiErrorLogCommonApi 的 @Async 写入。写入由 infra 实现 `ApiLogWriter`，
-`main.py` 装配；写入失败只记日志，不影响请求。"""
+`app/assembly.py` 装配；写入失败只记日志，不影响请求。"""
 
 from __future__ import annotations
 

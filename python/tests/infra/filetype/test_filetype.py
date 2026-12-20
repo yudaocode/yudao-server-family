@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import importlib
 import os
 import re
 import threading
@@ -247,7 +248,9 @@ def test_detect_falls_back_to_name_on_internal_error(monkeypatch: pytest.MonkeyP
         def get_mime_type_by_name(self, name: str) -> object:
             return real.get_mime_type_by_name(name)
 
-    monkeypatch.setattr(filetype, "get_default_mime_types", lambda: Broken())
+    # 包入口导出了同名函数 detect，模块本身从 sys.modules 取
+    detect_module = importlib.import_module("app.infra.file.filetype.detect")
+    monkeypatch.setattr(detect_module, "get_default_mime_types", lambda: Broken())
     assert filetype.detect(b"\x89PNG\r\n\x1a\n", "a.txt") == "text/plain"
     assert filetype.detect(b"\x89PNG\r\n\x1a\n", None) == filetype.OCTET_STREAM
 

@@ -1,11 +1,12 @@
-"""app.main 的装配（不连库：引擎与 Redis 客户端都是惰性连接）与停机顺序。"""
+"""app.main 的装配（不连库：引擎与 Redis 客户端都是惰性连接）与 app.lifecycle 的停机顺序。"""
 
 import asyncio
 
 from app.config import load_config
 from app.framework import redis as redis_support
 from app.framework.db import Database
-from app.main import Resources, create_app
+from app.lifecycle import Resources
+from app.main import create_app
 
 BASE = {"YUDAO_DATABASE_URL": "mysql://u:p@127.0.0.1:1/db", "YUDAO_REDIS_URL": "redis://127.0.0.1:1/0"}
 
