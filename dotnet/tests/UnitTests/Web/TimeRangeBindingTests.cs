@@ -22,8 +22,20 @@ public class TimeRangeBindingTests
 
     private static DateTime?[] R(DateTime? first, DateTime? second) => [first, second];
 
+    /// <summary>探针 VO 的字段只有 <c>@DateTimeFormat</c>。</summary>
+    private const string ProbeAnnotations = DateTimeFormatAttribute.FormatAnnotation + " ";
+
     private static DateTime?[]? Bind(string[] plain, params (string Key, string Value)[] indexed) =>
-        QueryObjectBinder.BindTimeRange("createTime", plain, indexed.Select(pair => new KeyValuePair<string, string?>(pair.Key, pair.Value)));
+        QueryObjectBinder.BindTimeRange("createTime", plain, indexed.Select(pair => new KeyValuePair<string, string?>(pair.Key, pair.Value)), ProbeAnnotations);
+
+    /// <summary>带重复下标参数的绑定：<paramref name="indexed"/> 按出现顺序，同名的只把第一个值交给元素、全部值进 repeated。</summary>
+    private static DateOnly?[]? BindDates(string annotations, params (string Key, string Value)[] indexed)
+    {
+        var first = indexed.GroupBy(pair => pair.Key).Select(group => new KeyValuePair<string, string?>(group.Key, group.First().Value)).ToList();
+        var repeated = indexed.GroupBy(pair => pair.Key).Where(group => group.Count() > 1)
+            .ToDictionary(group => group.Key, group => (IReadOnlyList<string>)group.Select(pair => pair.Value).ToList());
+        return QueryObjectBinder.BindDateRange("visitDate", [], first, annotations, repeated);
+    }
 
     private static string Invalid(Func<DateTime?[]?> bind) => Assert.Throws<ServiceException>(() => bind()).Message;
 
@@ -110,5 +122,59 @@ public class TimeRangeBindingTests
     public void InvalidIndexIsSystemError(string key)
     {
         Assert.Throws<InvalidOperationException>(() => Bind([], (key, A)));
+    }
+
+    /// <summary>
+    /// 下标不小于 256 时 BeanWrapper 先转换该项（Java 9be291b8 双库实跑，e2e test_index_beyond_auto_grow_limit）：不合法是参数错误，合法或空串
+    /// 才是越界的系统异常；负下标、非整数下标先于转换报系统异常。
+    /// </summary>
+    [Fact]
+    public void ConversionPrecedesGrowLimitButNotIndexParsing()
+    {
+        Assert.Contains("for property 'createTime[300]'", Invalid(() => Bind([], ("createTime[300]", "bad"))), StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => Bind([], ("createTime[256]", "")));
+        Assert.Throws<InvalidOperationException>(() => Bind([], ("createTime[-1]", "bad")));
+        Assert.Throws<InvalidOperationException>(() => Bind([], ("createTime[x]", "bad")));
+    }
+
+    private const string SchemaFirst = DateTimeFormatAttribute.SchemaAnnotation + " " + DateTimeFormatAttribute.FormatAnnotation + " ";
+
+    /// <summary>
+    /// 33144e8 评审实证的 Spring 6.2.19 MockMvc 探针（output/astra-four/checklist/java/all.log，字段按 pageReqVO.vm 先 @Schema 后 @DateTimeFormat）：
+    /// 重复的下标按 String[] 只转换第一个值，U+00A0 不是空白，U+3000、制表符与普通空格是空白。
+    /// </summary>
+    [Fact]
+    public void RepeatedIndexAndJavaWhitespaceMatchSpring()
+    {
+        const string Prefix = "请求参数不正确:Failed to convert property value of type ";
+        const string Target = "to required type 'java.time.LocalDate' for property 'visitDate[0]'; Failed to convert from type [java.lang.String] to type "
+                              + "[@io.swagger.v3.oas.annotations.media.Schema @org.springframework.format.annotation.DateTimeFormat java.time.LocalDate]";
+        Assert.Equal(Prefix + "'java.lang.String' " + Target + " for value [\u00a0]",
+            Assert.Throws<ServiceException>(() => BindDates(SchemaFirst, ("visitDate[0]", "\u00a0"))).Message);
+        Assert.Equal(Prefix + "'java.lang.String[]' " + Target + " for value [\u00a0]",
+            Assert.Throws<ServiceException>(() => BindDates(SchemaFirst, ("visitDate[0]", "\u00a0"), ("visitDate[0]", "2000-01-03"))).Message);
+        Assert.Equal(Prefix + "'java.lang.String' " + Target + " for value [bad]",
+            Assert.Throws<ServiceException>(() => BindDates(SchemaFirst, ("visitDate[0]", "bad"))).Message);
+        Assert.Equal(Prefix + "'java.lang.String[]' " + Target + " for value [bad]",
+            Assert.Throws<ServiceException>(() => BindDates(SchemaFirst, ("visitDate[0]", "bad"), ("visitDate[0]", "2000-01-03"))).Message);
+        var day = new DateOnly(2000, 1, 3);
+        Assert.Equal([day, null], BindDates(SchemaFirst, ("visitDate[0]", "2000-01-03"), ("visitDate[0]", "bad")));
+        Assert.Equal([new DateOnly(2000, 1, 2), null], BindDates(SchemaFirst, ("visitDate[0]", "2000-01-02"), ("visitDate[0]", "2000-01-03")));
+        foreach (var blank in new[] { "\u3000", "\t", " ", "" })
+        {
+            Assert.Equal([null, null], BindDates(SchemaFirst, ("visitDate[0]", blank)));
+            Assert.Equal([null, null], BindDates(SchemaFirst, ("visitDate[0]", blank), ("visitDate[0]", "2000-01-03")));
+        }
+        Assert.Equal([null, new DateOnly(2000, 1, 2)], BindDates(SchemaFirst, ("visitDate[1]", "2000-01-02")));
+    }
+
+    /// <summary>整体设置时空白项同样按 Character.isWhitespace：U+00A0 按格式错误，逗号拆开的项按 String#trim 去掉不大于 U+0020 的字符。</summary>
+    [Fact]
+    public void WholeArrayBlankFollowsJavaWhitespace()
+    {
+        Assert.Equal(R(null, DayB), Bind(["\u3000", B]));
+        Assert.Contains("for value [\u00a0]", Invalid(() => Bind(["\u00a0", B])), StringComparison.Ordinal);
+        // 单个 String 的回退把整串作一项（同 CommaSeparatedWithInvalidThirdReportsWholeString）
+        Assert.Contains($"for value [\u00a0,{B}]", Invalid(() => Bind([$"\u00a0,{B}"])), StringComparison.Ordinal);
     }
 }

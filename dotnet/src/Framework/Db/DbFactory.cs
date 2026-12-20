@@ -47,22 +47,35 @@ public sealed class DbFactory
     /// </summary>
     internal ISqlSugarClient CreateUnpooled() => NewClient(UnpooledConnectionString(), autoClose: false);
 
-    private SqlSugarClient NewClient(string connectionString, bool autoClose) => new(new ConnectionConfig
+    /// <summary>
+    /// 测试用：设置后之后新建的句柄在每条语句执行前把 SQL 与参数交给它（集成测试核对实际下发的 SQL）。默认为 null，不挂 AOP。
+    /// </summary>
+    internal Action<string, SugarParameter[]>? SqlObserver { get; set; }
+
+    private SqlSugarClient NewClient(string connectionString, bool autoClose)
     {
-        DbType = Dialect == DbDialect.PostgreSql ? SqlSugar.DbType.PostgreSQL : SqlSugar.DbType.MySql,
-        ConnectionString = connectionString,
-        IsAutoCloseConnection = autoClose,
-        InitKeyType = InitKeyType.Attribute,
-        ConfigureExternalServices = new ConfigureExternalServices
+        var client = new SqlSugarClient(new ConnectionConfig
         {
-            EntityService = Dialect == DbDialect.PostgreSql ? MapColumnPostgreSql : MapColumn,
-        },
-        MoreSettings = new ConnMoreSettings
+            DbType = Dialect == DbDialect.PostgreSql ? SqlSugar.DbType.PostgreSQL : SqlSugar.DbType.MySql,
+            ConnectionString = connectionString,
+            IsAutoCloseConnection = autoClose,
+            InitKeyType = InitKeyType.Attribute,
+            ConfigureExternalServices = new ConfigureExternalServices
+            {
+                EntityService = Dialect == DbDialect.PostgreSql ? MapColumnPostgreSql : MapColumn,
+            },
+            MoreSettings = new ConnMoreSettings
+            {
+                DisableNvarchar = true,
+                IsAutoRemoveDataCache = false,
+            },
+        });
+        if (SqlObserver is { } observer)
         {
-            DisableNvarchar = true,
-            IsAutoRemoveDataCache = false,
-        },
-    });
+            client.Aop.OnLogExecuting = (sql, parameters) => observer(sql, parameters);
+        }
+        return client;
+    }
 
     /// <summary>
     /// 新建一个未打开的主库 ADO 连接（同一连接池），供直接读取元数据（如代码生成读表结构）；由调用方打开与释放。

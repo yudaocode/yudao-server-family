@@ -250,7 +250,10 @@ public class CodegenTests
         var dtos = files["Demo01ContactDtos.cs"];
         var service = files["Demo01ContactService.cs"];
         Assert.DoesNotContain("[]? Birthday", dtos, StringComparison.Ordinal);
-        Assert.Contains("public DateTime? CreateTime { get; set; }", dtos, StringComparison.Ordinal);
+        // 日期标量带 [JavaSchema]：Java pageReqVO.vm 的字段带 @Schema，转换失败文案的目标类型前列出它（33144e8 评审 R1-GLM-03）
+        Assert.Contains("    [JavaSchema]\n    public DateTime? CreateTime { get; set; }", dtos, StringComparison.Ordinal);
+        Assert.Contains("    [JavaSchema]\n    public DateOnly? Birthday { get; set; }", dtos, StringComparison.Ordinal);
+        Assert.Contains("using Yudao.Framework.Web.Binding;\n", dtos, StringComparison.Ordinal);
         Assert.Contains("        var birthdayValue = request.Birthday?.ToDateTime(TimeOnly.MinValue);\n", service, StringComparison.Ordinal);
         Assert.Contains($".WhereIF(birthdayValue is not null, it => it.Birthday {op} birthdayValue)", service, StringComparison.Ordinal);
         Assert.Contains($".WhereIF(request.CreateTime is not null, it => it.CreateTime {op} request.CreateTime)", service, StringComparison.Ordinal);

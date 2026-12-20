@@ -241,7 +241,10 @@ internal sealed class ItNumService(DbFactory dbFactory, AppClock clock) : IItNum
                 .WhereIF(scoreRangeBegin is not null, db.QuoteName("score_range") + " >= @p16_0", new { p16_0 = scoreRangeBegin })
                 .WhereIF(scoreRangeEnd is not null, db.QuoteName("score_range") + " <= @p16_1", new { p16_1 = scoreRangeEnd })
                 .WhereIF(rateRangeBegin is not null, db.QuoteName("rate_range") + " >= @p17_0", new { p17_0 = rateRangeBegin })
-                .WhereIF(rateRangeEnd is not null, db.QuoteName("rate_range") + " <= @p17_1", new { p17_1 = rateRangeEnd }),
+                .WhereIF(rateRangeEnd is not null, db.QuoteName("rate_range") + " <= @p17_1", new { p17_1 = rateRangeEnd })
+                .WhereIF(request.X1 is not null, it => it.X1 == request.X1)
+                .WhereBigDecimal(db, "c_price", "=", request.Price2, "p19")
+                .WhereIF(request.X12 is not null, it => it.X12 == request.X12),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc)).ConfigureAwait(false);
         return page.Map(ItNumRespVO.Of);
     }

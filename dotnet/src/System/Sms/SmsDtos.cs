@@ -1,5 +1,6 @@
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Validation;
+using Yudao.Framework.Web.Binding;
 using Yudao.Framework.Web.Json;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Notify;
@@ -36,6 +37,7 @@ public sealed class SmsChannelPageReqVO : PageParam
 
     public string? Signature { get; set; }
 
+    [DateTimeFormat(Schema = JavaSchemaPosition.AfterFormat)]
     public DateTime?[]? CreateTime { get; set; }
 }
 
@@ -124,6 +126,7 @@ public sealed class SmsTemplatePageReqVO : PageParam
 
     public long? ChannelId { get; set; }
 
+    [DateTimeFormat(Schema = JavaSchemaPosition.AfterFormat)]
     public DateTime?[]? CreateTime { get; set; }
 }
 
@@ -201,10 +204,12 @@ public sealed class SmsLogPageReqVO : PageParam
 
     public int? SendStatus { get; set; }
 
+    [DateTimeFormat(Schema = JavaSchemaPosition.AfterFormat)]
     public DateTime?[]? SendTime { get; set; }
 
     public int? ReceiveStatus { get; set; }
 
+    [DateTimeFormat(Schema = JavaSchemaPosition.AfterFormat)]
     public DateTime?[]? ReceiveTime { get; set; }
 }
 

@@ -4,6 +4,7 @@ using IValidatableObject = System.ComponentModel.DataAnnotations.IValidatableObj
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Common.Validation;
+using Yudao.Framework.Web.Binding;
 using Yudao.Module.System.Dal;
 
 namespace Yudao.Module.System.Tenant;
@@ -108,6 +109,7 @@ public sealed class TenantPageReqVO : PageParam
     public int? Status { get; set; }
 
     /// <summary>创建时间范围（LocalDateTime[]，yyyy-MM-dd HH:mm:ss）。</summary>
+    [DateTimeFormat(Schema = JavaSchemaPosition.AfterFormat)]
     public DateTime?[]? CreateTime { get; set; }
 }
 
@@ -179,6 +181,7 @@ public sealed class TenantPackagePageReqVO : PageParam
     public string? Remark { get; set; }
 
     /// <summary>创建时间范围（LocalDateTime[]，yyyy-MM-dd HH:mm:ss）。</summary>
+    [DateTimeFormat(Schema = JavaSchemaPosition.AfterFormat)]
     public DateTime?[]? CreateTime { get; set; }
 }
 

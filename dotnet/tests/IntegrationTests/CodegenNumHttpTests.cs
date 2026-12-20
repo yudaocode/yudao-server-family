@@ -40,6 +40,9 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
         ["visit_time"] = "LIKE",
         ["score_range"] = "BETWEEN",
         ["rate_range"] = "BETWEEN",
+        ["c_1"] = "=",
+        ["c_price"] = "=",
+        ["x_1"] = "=",
     };
 
     /// <summary>
@@ -195,9 +198,11 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
         $"400 请求参数不正确:Failed to convert property value of type '{source}' to required type '{type}' for property '{property}'; {detail}";
 
     /// <summary>
-    /// 期望值的来源：绑定（命中之外的 400 文案）取 Java 9be291b8 Spring MVC 实跑（单测的 <c>numeric-query-java-probe.tsv</c>）；命中与空结果按 Java
-    /// 生成的 Mapper（eqIfPresent 等的值为 Object、betweenIfPresent 取前两项）与 MyBatis 的参数类型（setBigDecimal、setDouble、setLong、setInt）推断，
-    /// Java 的数据库查询没有实跑。非字符串字段的 LIKE 在 Java 生成的 Mapper 里编译不过（likeIfPresent 的值是 String），没有 Java 对照，
+    /// 期望值的来源按用例组区分，各组注释写明：绑定（命中之外的 400 文案）取 Java 9be291b8 Spring MVC 实跑（单测的 <c>numeric-query-java-probe.tsv</c>）；
+    /// 十六进制浮点、超出 .NET decimal 的 BigDecimal、非有限 Double、Double[]/Float[] 的 BETWEEN 与费率的单精度比较取 e9d72ab 独立验收的 Java 9be291b8
+    /// MVC 与 JDBC 两库实跑；其余命中与空结果按 Java 生成的 Mapper（eqIfPresent 等的值为 Object、betweenIfPresent 取前两项）与 MyBatis 的参数类型
+    /// （setBigDecimal、setDouble、setLong、setInt）推断，这部分 Java 的数据库查询没有实跑。改名字段的参数名按 Spring BeanWrapper 的属性名推断，
+    /// 没有 Java 实跑。非字符串字段的 LIKE 在 Java 生成的 Mapper 里编译不过（likeIfPresent 的值是 String），没有 Java 对照，
     /// 这里断言的是 .NET 的现状：MySQL 隐式转成文本匹配，PostgreSQL 没有数值、日期与 text 的 LIKE 运算符，按系统异常。
     /// </summary>
     [Fact]
@@ -381,6 +386,11 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
             // 首项只有空白：没有 Java 实跑，按 Spring 的规则推断（NumberUtils.parseNumber 去掉全部空白后为空串而失败，回退整串 " ,1.5" 去空白后报错）
             ("scoreRange[0]=%20&scoreRange[0]=1.5",
                 NumberMismatch("java.lang.Double", "scoreRange[0]", "For input string: \",1.5\"", "java.lang.String[]")),
+            // 改名字段按 javaField 绑定（Spring BeanWrapper 的属性名，33144e8 评审 R1-GLM-01：修订前按 C# 属性名 X1、Price2、X12 绑定，外部名不过滤）。
+            // A 更新后为 31、9.75、41，B 的三列为 NULL；C# 属性名不是 Java 属性，传了也不过滤
+            ("_1=31", "[A]"), ("_1=99", "[]"), ("%24price=9.75", "[A]"), ("%24price=18.33", "[]"), ("x_1=41", "[A]"), ("x_1=99", "[]"),
+            ("x1=99", "[B,A]"), ("price2=18.33", "[B,A]"), ("x12=99", "[B,A]"),
+            ("_1=abc", NumberMismatch("java.lang.Integer", "_1", "For input string: \"abc\"")),
         ];
         var outcomes = new List<string>();
         foreach (var (query, want) in checks)
@@ -392,6 +402,34 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
                 failures.Add($"{query}: {got} ≠ {want}");
             }
         }
+        // 核对实际下发的 SQL（33144e8 评审 R1-GLM-01 要求）：三个外部名同时传入时，分页查询按物理列 c_1、c_price、x_1 带上这三个值
+        var dbFactory = factory.Services.GetRequiredService<Yudao.Framework.Db.DbFactory>();
+        var statements = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        dbFactory.SqlObserver = (sql, parameters) => statements.Enqueue(
+            sql + " -- " + string.Join(", ", parameters.Select(parameter => $"{parameter.ParameterName}={parameter.Value}")));
+        string aliasOutcome;
+        try
+        {
+            aliasOutcome = await OutcomeAsync("_1=31&%24price=9.75&x_1=41");
+        }
+        finally
+        {
+            dbFactory.SqlObserver = null;
+        }
+        Expect("三个外部名同时过滤", aliasOutcome, "[A]");
+        var pageSql = statements.Where(sql => sql.Contains(Table, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var sql in pageSql)
+        {
+            AdminSeed.Evidence($"codegen-num {kind}: 实际 SQL {sql}");
+        }
+        var quote = fixture.IsPostgres ? "\"" : "`";
+        var filtered = pageSql.Where(sql => AliasColumns.Take(3).All(column => sql.Contains(quote + column + quote, StringComparison.Ordinal))).ToList();
+        Expect("实际 SQL 按三个物理列过滤（count 与分页两条）", filtered.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), "2");
+        foreach (var value in new[] { "=31", "=9.75", "=41" })
+        {
+            Expect($"实际 SQL 参数含 {value}", filtered.All(sql => sql.Contains(value, StringComparison.Ordinal)).ToString(), "True");
+        }
+
         AdminSeed.Evidence($"codegen-num {kind}: ids A={first},B={second}; {checks.Length} 项检查，{failures.Count} 项不符");
         foreach (var line in outcomes)
         {

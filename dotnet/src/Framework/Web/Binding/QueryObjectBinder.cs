@@ -48,11 +48,16 @@ internal sealed class QueryObjectBinder : IModelBinder
         var errors = new SortedDictionary<string, ServiceException>(StringComparer.Ordinal);
         foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public).Where(item => item.CanWrite))
         {
-            var name = JsonNamingPolicy.CamelCase.ConvertName(property.Name);
+            var name = ParameterName(property);
             try
             {
                 var annotations = property.GetCustomAttribute<DateTimeFormatAttribute>(inherit: false)?.TypeAnnotations;
-                var (present, value) = await ConvertAsync(bindingContext, property.PropertyType, name, annotations).ConfigureAwait(false);
+                var schema = property.GetCustomAttribute<JavaSchemaAttribute>(inherit: false) is null ? "" : JavaSchemaAttribute.TypeAnnotations;
+                var (present, value) = await ConvertAsync(bindingContext, property.PropertyType, name, annotations, schema).ConfigureAwait(false);
+                if (!present && (await ServletParameters.GetAllAsync(bindingContext.HttpContext, FieldMarkerPrefix + name).ConfigureAwait(false)).Count > 0)
+                {
+                    (present, value) = (true, EmptyValue(property.PropertyType));
+                }
                 if (present)
                 {
                     property.SetValue(model, value);
@@ -77,29 +82,42 @@ internal sealed class QueryObjectBinder : IModelBinder
         bindingContext.Result = ModelBindingResult.Success(model);
     }
 
+    /// <summary>
+    /// 请求参数名：Spring BeanWrapper 按 Java 属性名取参数。属性带 <see cref="System.Text.Json.Serialization.JsonPropertyNameAttribute"/> 时用它
+    /// （代码生成的 DTO 写的是 javaField，如 <c>_1</c>、<c>$price</c>、<c>x_1</c>，与 Lombok 访问器经 Introspector 得到的属性名相同），否则为属性名的 camelCase。
+    /// </summary>
+    internal static string ParameterName(PropertyInfo property) =>
+        property.GetCustomAttribute<System.Text.Json.Serialization.JsonPropertyNameAttribute>(inherit: false)?.Name
+        ?? JsonNamingPolicy.CamelCase.ConvertName(property.Name);
+
     /// <param name="annotations">带 <see cref="DateTimeFormatAttribute"/> 时为错误文案里目标类型前的注解，否则为 null。</param>
-    private static async Task<(bool Present, object? Value)> ConvertAsync(ModelBindingContext context, Type type, string name, string? annotations)
+    /// <param name="schema">带 <see cref="JavaSchemaAttribute"/> 时为不带格式注解的日期标量文案里目标类型前的注解，否则为空串。</param>
+    private static async Task<(bool Present, object? Value)> ConvertAsync(ModelBindingContext context, Type type, string name, string? annotations, string schema)
     {
         var http = context.HttpContext;
         if (type == typeof(DateTime?[]) || type == typeof(DateOnly?[]))
         {
-            return await RangeAsync(http, name, type == typeof(DateOnly?[])).ConfigureAwait(false);
+            return await RangeAsync(http, name, type == typeof(DateOnly?[]), annotations ?? RangeDefaultAnnotations).ConfigureAwait(false);
         }
         if (NumberKind.OfArray(type) is { } arrayKind)
         {
             var (plainValues, indexedValues) = await RangeParametersAsync(http, name).ConfigureAwait(false);
-            var repeated = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-            foreach (var (key, _) in indexedValues)
-            {
-                if (await ServletParameters.GetAllAsync(http, key).ConfigureAwait(false) is { Count: > 1 } all)
-                {
-                    repeated[key] = all;
-                }
-            }
+            var repeated = await RepeatedAsync(http, indexedValues).ConfigureAwait(false);
             var range = BindNumberRange(name, plainValues, indexedValues, arrayKind, repeated);
             return range is null ? (false, null) : (true, arrayKind.MakeRange(range[0], range[1]));
         }
+        // 不支持的类型不论参数是否出现都报错：e9d72ab 之前生成的 decimal?、decimal?[] 条件在只传下标时会被静默忽略（33144e8 评审 R1-GLM-04），
+        // 旧生成物要按当前模板重新生成（项目未上线，不保留旧类型的绑定，根规范第 10 节 R16）
+        if (!IsSupportedScalar(type))
+        {
+            throw new NotSupportedException($"查询对象属性 {name} 的类型 {type} 还没有对照 Spring 的转换规则；代码生成的旧产物请按当前模板重新生成");
+        }
         var values = await ServletParameters.GetAllAsync(http, name).ConfigureAwait(false);
+        if (values.Count == 0)
+        {
+            // WebDataBinder#checkFieldDefaults：没有 name 时取 !name 的值，按 name 转换（错误文案里的属性名仍是 name）
+            values = await ServletParameters.GetAllAsync(http, FieldDefaultPrefix + name).ConfigureAwait(false);
+        }
         if (values.Count == 0)
         {
             return (false, null);
@@ -110,11 +128,11 @@ internal sealed class QueryObjectBinder : IModelBinder
         }
         if (type == typeof(DateOnly?))
         {
-            return (true, ConvertScalar(name, values, LocalDate));
+            return (true, ConvertScalar(name, values, LocalDate, schema));
         }
         if (type == typeof(DateTime?))
         {
-            return (true, annotations is null ? ConvertScalar(name, values, LocalDateTime) : ConvertAnnotatedScalar(name, values, LocalDateTime, annotations));
+            return (true, annotations is null ? ConvertScalar(name, values, LocalDateTime, schema) : ConvertAnnotatedScalar(name, values, LocalDateTime, annotations));
         }
         if (NumberKind.OfScalar(type) is { } numberKind)
         {
@@ -131,6 +149,26 @@ internal sealed class QueryObjectBinder : IModelBinder
         }
         throw new NotSupportedException($"查询对象属性 {name} 的类型 {type} 还没有对照 Spring 的转换规则");
     }
+
+    /// <summary>WebDataBinder.DEFAULT_FIELD_MARKER_PREFIX：<c>_name</c> 出现而 <c>name</c> 没有出现时把属性设为空值。</summary>
+    private const string FieldMarkerPrefix = "_";
+
+    /// <summary>WebDataBinder.DEFAULT_FIELD_DEFAULT_PREFIX：<c>!name</c> 是 <c>name</c> 没有出现时的默认值。</summary>
+    private const string FieldDefaultPrefix = "!";
+
+    /// <summary>
+    /// WebDataBinder#getEmptyValue：Boolean 为 false，数组为空数组，其余为 null（检查标记时 <c>!name</c> 已按默认值并入，
+    /// 所以标记只在两者都没有时生效；值不影响）。
+    /// </summary>
+    private static object? EmptyValue(Type type) =>
+        type == typeof(bool?) ? false : type.IsArray ? Array.CreateInstance(type.GetElementType()!, 0) : null;
+
+    private static bool IsSupportedScalar(Type type) =>
+        type == typeof(string) || type == typeof(DateOnly?) || type == typeof(DateTime?) || type == typeof(bool?) || NumberKind.OfScalar(type) is not null;
+
+    /// <summary>查询对象属性的类型是否有对照的转换规则（单测 <c>QueryObjectTypesTests</c> 扫描全部接口的查询对象）。</summary>
+    internal static bool IsSupported(Type type) =>
+        type == typeof(DateTime?[]) || type == typeof(DateOnly?[]) || NumberKind.OfArray(type) is not null || IsSupportedScalar(type);
 
     /// <summary>Spring DataBinder 默认的 autoGrowCollectionLimit：下标达到它时 BeanWrapper 报 InvalidPropertyException。</summary>
     private const int AutoGrowCollectionLimit = 256;
@@ -156,7 +194,8 @@ internal sealed class QueryObjectBinder : IModelBinder
     /// <c>date-query-java-probe.tsv</c>、<c>datetime-query-java-probe.tsv</c>）：多个值时只转换第一个（ArrayToObjectConverter），
     /// 空白为 null，其余按 ISO 转换、不 trim；失败时文案的来源类型多值为 <c>java.lang.String[]</c>，报出的是第一个值。
     /// </summary>
-    internal static T? ConvertScalar<T>(string name, IReadOnlyList<string> values, TemporalKind<T> kind)
+    /// <param name="annotations">目标类型前的注解（<see cref="JavaSchemaAttribute"/>，以空格结尾），没有时为空串。</param>
+    internal static T? ConvertScalar<T>(string name, IReadOnlyList<string> values, TemporalKind<T> kind, string annotations = "")
         where T : struct
     {
         var text = values[0];
@@ -170,7 +209,7 @@ internal sealed class QueryObjectBinder : IModelBinder
         }
         throw ServiceException.InvalidParam(
             $"Failed to convert property value of type '{(values.Count > 1 ? "java.lang.String[]" : "java.lang.String")}' to required type '{kind.JavaType}' for property '{name}'; "
-            + $"Failed to convert from type [java.lang.String] to type [{kind.JavaType}] for value [{text}]");
+            + $"Failed to convert from type [java.lang.String] to type [{annotations}{kind.JavaType}] for value [{text}]");
     }
 
     /// <summary>
@@ -202,11 +241,34 @@ internal sealed class QueryObjectBinder : IModelBinder
     /// 转换成功，任一项失败即绑定错误（400）；下标为负、不是数字或不小于 256 时是 BeanWrapper 的非绑定异常（系统异常）。
     /// 过滤只用前两项（Mapper 的 betweenIfPresent 取 values[0]、values[1]），这里返回长度为 2 的数组，缺的为 null。
     /// </summary>
-    private static async Task<(bool Present, object? Value)> RangeAsync(Microsoft.AspNetCore.Http.HttpContext http, string name, bool date)
+    private static async Task<(bool Present, object? Value)> RangeAsync(Microsoft.AspNetCore.Http.HttpContext http, string name, bool date, string annotations)
     {
         var (plain, indexed) = await RangeParametersAsync(http, name).ConfigureAwait(false);
-        object? range = date ? BindDateRange(name, plain, indexed) : BindTimeRange(name, plain, indexed);
+        var repeated = await RepeatedAsync(http, indexed).ConfigureAwait(false);
+        object? range = date ? BindDateRange(name, plain, indexed, annotations, repeated) : BindTimeRange(name, plain, indexed, annotations, repeated);
         return range is null ? (false, null) : (true, range);
+    }
+
+    /// <summary>
+    /// 范围属性没有 <see cref="DateTimeFormatAttribute"/> 时下标元素错误文案的注解：先 <c>@Schema</c> 后 <c>@DateTimeFormat</c>，即代码生成
+    /// pageReqVO.vm 与多数手写 VO 的写法；先写 <c>@DateTimeFormat</c> 的 VO（如 DictTypePageReqVO）在属性上标 <see cref="JavaSchemaPosition.AfterFormat"/>。
+    /// </summary>
+    internal const string RangeDefaultAnnotations =
+        DateTimeFormatAttribute.SchemaAnnotation + " " + DateTimeFormatAttribute.FormatAnnotation + " ";
+
+    /// <summary>出现多次的 <c>name[i]</c> 及其全部值（Spring 把它当作 String[] 转换成元素）。</summary>
+    private static async Task<Dictionary<string, IReadOnlyList<string>>> RepeatedAsync(
+        Microsoft.AspNetCore.Http.HttpContext http, List<KeyValuePair<string, string?>> indexed)
+    {
+        var repeated = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        foreach (var (key, _) in indexed)
+        {
+            if (await ServletParameters.GetAllAsync(http, key).ConfigureAwait(false) is { Count: > 1 } all)
+            {
+                repeated[key] = all;
+            }
+        }
+        return repeated;
     }
 
     /// <summary>数组属性的参数：<c>name</c>（不存在时用 <c>name[]</c>）的全部值，与以 <c>name[</c> 开头的参数及其第一个值。</summary>
@@ -394,6 +456,7 @@ internal sealed class QueryObjectBinder : IModelBinder
             {
                 throw NumberMismatch("java.lang.String", kind.JavaType, key, error);
             }
+            CheckGrowLimit(key, index);
             while (elements.Count <= index)
             {
                 elements.Add(null);
@@ -408,14 +471,22 @@ internal sealed class QueryObjectBinder : IModelBinder
     /// <see cref="RangeAsync"/> 的转换部分（<c>LocalDateTime[]</c>）：<paramref name="plain"/> 是 <c>name</c>（或回退的 <c>name[]</c>）的全部值，
     /// <paramref name="indexed"/> 是以 <c>name[</c> 开头的参数及其第一个值。都没有时返回 null。
     /// </summary>
-    internal static DateTime?[]? BindTimeRange(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed) =>
-        BindRange(name, plain, indexed, LocalDateTime);
+    internal static DateTime?[]? BindTimeRange(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed,
+        string annotations = RangeDefaultAnnotations, IReadOnlyDictionary<string, IReadOnlyList<string>>? repeated = null) =>
+        BindRange(name, plain, indexed, LocalDateTime, annotations, repeated);
 
     /// <summary>同 <see cref="BindTimeRange"/>，元素为 <c>LocalDate</c>：纯日期、带空格的时分秒可以，含 T 的日期时间报错。</summary>
-    internal static DateOnly?[]? BindDateRange(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed) =>
-        BindRange(name, plain, indexed, LocalDate);
+    internal static DateOnly?[]? BindDateRange(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed,
+        string annotations = RangeDefaultAnnotations, IReadOnlyDictionary<string, IReadOnlyList<string>>? repeated = null) =>
+        BindRange(name, plain, indexed, LocalDate, annotations, repeated);
 
-    private static T?[]? BindRange<T>(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed, TemporalKind<T> kind)
+    /// <param name="annotations">下标元素转换失败时目标类型前的注解，按 Java 字段的声明顺序，以空格结尾。</param>
+    /// <param name="repeated">
+    /// 出现多次的 <c>name[i]</c> 的全部值：Spring 按 String[] 转换成元素，只转换第一个值，失败文案的来源类型为 <c>java.lang.String[]</c>
+    /// （33144e8 评审实证的 Spring 6.2.19 MockMvc 探针：<c>visitDate[0]=bad&amp;visitDate[0]=2000-01-03</c> 报 bad，反过来按 2000-01-03 过滤）。
+    /// </param>
+    private static T?[]? BindRange<T>(string name, IReadOnlyList<string> plain, IEnumerable<KeyValuePair<string, string?>> indexed, TemporalKind<T> kind,
+        string annotations, IReadOnlyDictionary<string, IReadOnlyList<string>>? repeated)
         where T : struct
     {
         var elements = new List<T?>();
@@ -433,16 +504,19 @@ internal sealed class QueryObjectBinder : IModelBinder
         {
             var index = ParseIndex(key, prefix.Length);
             T? value = null;
-            if (!string.IsNullOrWhiteSpace(text))
+            var multiple = repeated is not null && repeated.TryGetValue(key, out var all) && all.Count > 1;
+            // 空白按 Spring StringUtils.hasText（Character.isWhitespace）：U+00A0 不算空白，按格式错误
+            if (StringUtils.HasText(text))
             {
                 if (!kind.Annotated(text, out var parsed))
                 {
                     throw ServiceException.InvalidParam(
-                        $"Failed to convert property value of type 'java.lang.String' to required type '{kind.JavaType}' for property '{key}'; "
-                        + $"Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat {kind.JavaType}] for value [{text}]");
+                        $"Failed to convert property value of type '{(multiple ? "java.lang.String[]" : "java.lang.String")}' to required type '{kind.JavaType}' for property '{key}'; "
+                        + $"Failed to convert from type [java.lang.String] to type [{annotations}{kind.JavaType}] for value [{text}]");
                 }
                 value = parsed;
             }
+            CheckGrowLimit(key, index);
             while (elements.Count <= index)
             {
                 elements.Add(null);
@@ -462,11 +536,12 @@ internal sealed class QueryObjectBinder : IModelBinder
         where T : struct
     {
         var single = values.Count == 1;
-        var items = single ? values[0].Split(',').Select(item => item.Trim()).ToList() : values.ToList();
+        // String#trim 只去掉不大于 U+0020 的字符；空白项按 Spring StringUtils.hasText 判定
+        var items = single ? values[0].Split(',').Select(StringUtils.Trim).ToList() : values.ToList();
         var result = new List<T?>(items.Count);
         foreach (var item in items)
         {
-            if (string.IsNullOrWhiteSpace(item))
+            if (!StringUtils.HasText(item))
             {
                 result.Add(null);
                 continue;
@@ -474,7 +549,7 @@ internal sealed class QueryObjectBinder : IModelBinder
             if (!kind.Annotated(item, out var parsed))
             {
                 var fallback = single ? values : items;
-                var failed = fallback.FirstOrDefault(text => !string.IsNullOrWhiteSpace(text) && !kind.Iso(text, out _)) ?? item;
+                var failed = fallback.FirstOrDefault(text => StringUtils.HasText(text) && !kind.Iso(text, out _)) ?? item;
                 throw ServiceException.InvalidParam(
                     $"Failed to convert property value of type '{(single ? "java.lang.String" : "java.lang.String[]")}' to required type '{kind.JavaType}[]' for property '{name}'; "
                     + $"Failed to convert from type [java.lang.String] to type [{kind.JavaType}] for value [{failed}]");
@@ -485,7 +560,8 @@ internal sealed class QueryObjectBinder : IModelBinder
     }
 
     /// <summary>
-    /// <c>name[i]</c> 的下标：去掉成对的单/双引号（PropertyAccessorUtils）后 Integer.parseInt，失败或越界都是 BeanWrapper 的非绑定异常。
+    /// <c>name[i]</c> 的下标：去掉成对的单/双引号（PropertyAccessorUtils）后 Integer.parseInt，失败或为负都是 BeanWrapper 的非绑定异常，
+    /// 先于元素转换。不小于 256 的下标在元素转换之后才报（<see cref="CheckGrowLimit"/>）：BeanWrapper 先转换该项，Array.set 越界时才抛出。
     /// </summary>
     private static int ParseIndex(string key, int start)
     {
@@ -498,11 +574,20 @@ internal sealed class QueryObjectBinder : IModelBinder
         {
             throw new InvalidOperationException($"For input string: \"{text}\"");
         }
-        if (index < 0 || index >= AutoGrowCollectionLimit)
+        if (index < 0)
         {
             throw new InvalidOperationException($"Invalid array index in property path '{key}'");
         }
         return index;
+    }
+
+    /// <summary>元素转换成功后检查 autoGrowCollectionLimit：下标不小于 256 是 BeanWrapper 的非绑定异常（系统异常）。</summary>
+    private static void CheckGrowLimit(string key, int index)
+    {
+        if (index >= AutoGrowCollectionLimit)
+        {
+            throw new InvalidOperationException($"Invalid array index in property path '{key}'");
+        }
     }
 
     private const string AnnotatedPattern = "yyyy-MM-dd HH:mm:ss";

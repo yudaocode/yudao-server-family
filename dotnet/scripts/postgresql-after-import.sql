@@ -31,11 +31,15 @@
 -- 不随事务回滚，所以靠先查后改而不是事务；检查通过后第二条 setval 仍可能因语句被取消等失败，这时第一条已生效，重新执行即可（只前移）。
 -- 候选表从 pg_catalog 枚举（pg_class、pg_attribute 对所有角色可见，不按表权限裁剪；information_schema 会隐去当前角色没有任何权限的表），
 -- 所以执行账号对其中某张表没有 SELECT 时，读取它的最大编号报 permission denied，脚本随 ON_ERROR_STOP 退出、序列不改，不会静默跳过。
--- 扫描范围：候选表是 current_schema() 里的普通表与分区表（relkind r、p，不含视图、物化视图、外部表；分区本身不单列，经分区表读取）中，
+-- 扫描范围：候选表是 current_schema() 里的普通表、分区表与分区（relkind r、p，不含视图、物化视图、外部表）中，
 -- 列名恰为 tenant_id、类型直接是 bigint、integer、smallint 且未删除的列（以这些类型为基础的域类型不算，这类表不参与）。读取不加 ONLY，
--- 候选表的继承子表与分区（包括建在其它 schema 里的）经父表一并计入，只检查父表的权限与行级安全（经父表读取时只应用父表的策略）；
--- 不是候选表子表的、其它 schema（包括 search_path 里的其它 schema）里的表不扫描。同名列不是整数的表不参与比较（自定义表的同名列若不是
--- 租户编号，只要是整数仍会参与，按需排除）。
+-- 候选表的继承子表与分区（包括建在其它 schema 里的）经父表一并计入；当前 schema 里的分区另按分区本身读取，所以父表建在其它 schema 时
+-- 分区的编号同样计入（33144e8 PG 部署实证：修订前分区只经父表读取，父表在 other、分区在 public 时漏算，只推进到 172）。直接读取的表
+-- 各自检查权限与行级安全。不是候选表子表的、其它 schema（包括 search_path 里的其它 schema）里的表不扫描。同名列不是整数的表不参与比较
+-- （自定义表的同名列若不是租户编号，只要是整数仍会参与，按需排除）。
+-- 业务 schema 核对：system_tenant、两张令牌表与两条序列必须都在 current_schema() 里，否则报错退出、两条序列都不改（search_path 把别的
+-- schema 排在业务 schema 前面时，不带 schema 的名称会解析到后面的业务表，而候选表只在 current_schema() 里扫描，修订前照常退出 0、漏算后
+-- 不推进；同 Go deploy/postgresql-after-import.sql 的预检）。
 -- 末尾的核对段按同一候选重扫（同样先查行级安全），以 NOTICE 输出两条序列的下一次取号、已用的最大编号及所在的表（含自定义表），序列仍落后
 -- 时报错；最后一行是 last_value|is_called|租户最大编号|角色所属租户最大编号（scripts/testdb.sh 按它核对）。
 -- 执行：psql -X -At -v ON_ERROR_STOP=1 -d <库名> -f dotnet/scripts/postgresql-after-import.sql（scripts/testdb.sh 导入后执行同一文件）。
@@ -51,12 +55,21 @@ DECLARE
   tenant_behind boolean;
   token_behind boolean;
 BEGIN
+  -- 0. 固定的表与序列必须在 current_schema() 里（不带 schema 的名称与候选表扫描落在同一个 schema）
+  SELECT string_agg(name, ', ' ORDER BY name) INTO hidden FROM unnest(ARRAY['system_tenant', 'system_oauth2_access_token',
+      'system_oauth2_refresh_token', 'system_tenant_seq', 'system_oauth2_access_token_seq']) AS name
+   WHERE to_regclass(format('%I.%I', current_schema(), name)) IS NULL;
+  IF current_schema() IS NULL OR hidden IS NOT NULL THEN
+    RAISE EXCEPTION '当前 schema（%）里没有 %，search_path 的第一个可用 schema 不是导入的业务 schema，两条序列都未改', current_schema(),
+      COALESCE(hidden, '任何业务表') USING HINT = '执行前 SET search_path 让业务 schema 排第一，并确认执行账号有它的 USAGE';
+  END IF;
+
   -- 1. 行级安全对执行账号生效时 MAX 读不全，任何读取与 setval 之前报错
   SELECT string_agg(name, ', ' ORDER BY name) INTO hidden FROM (
     SELECT CAST(c.relname AS text) AS name FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-     WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND a.attname = 'tenant_id' AND a.attnum > 0
+     WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND a.attname = 'tenant_id' AND a.attnum > 0
        AND NOT a.attisdropped AND a.atttypid IN ('bigint'::regtype, 'integer'::regtype, 'smallint'::regtype)
        AND row_security_active(c.oid)
     UNION
@@ -73,7 +86,7 @@ BEGIN
   FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND a.attname = 'tenant_id' AND a.attnum > 0
+           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND a.attname = 'tenant_id' AND a.attnum > 0
              AND NOT a.attisdropped AND a.atttypid IN ('bigint'::regtype, 'integer'::regtype, 'smallint'::regtype)
            ORDER BY c.relname LOOP
     EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
@@ -119,7 +132,7 @@ BEGIN
     SELECT CAST(c.relname AS text) AS name FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-     WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND a.attname = 'tenant_id' AND a.attnum > 0
+     WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND a.attname = 'tenant_id' AND a.attnum > 0
        AND NOT a.attisdropped AND a.atttypid IN ('bigint'::regtype, 'integer'::regtype, 'smallint'::regtype)
        AND row_security_active(c.oid)
     UNION
@@ -135,7 +148,7 @@ BEGIN
   FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND a.attname = 'tenant_id' AND a.attnum > 0
+           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND a.attname = 'tenant_id' AND a.attnum > 0
              AND NOT a.attisdropped AND a.atttypid IN ('bigint'::regtype, 'integer'::regtype, 'smallint'::regtype)
            ORDER BY c.relname LOOP
     EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;

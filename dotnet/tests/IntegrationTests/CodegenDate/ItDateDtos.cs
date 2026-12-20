@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Validation;
+using Yudao.Framework.Web.Binding;
 
 namespace Yudao.Module.Infra.Itdate;
 
@@ -36,6 +37,7 @@ public sealed class ItDatePageReqVO : PageParam
 
     /// <summary>出生日期</summary>
     [JsonPropertyName("birthday")]
+    [JavaSchema]
     public DateOnly? Birthday { get; set; }
 
     /// <summary>到访日期</summary>
@@ -44,6 +46,7 @@ public sealed class ItDatePageReqVO : PageParam
 
     /// <summary>到访时间</summary>
     [JsonPropertyName("visitTime")]
+    [JavaSchema]
     public DateTime? VisitTime { get; set; }
 }
 

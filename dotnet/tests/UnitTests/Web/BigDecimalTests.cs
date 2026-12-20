@@ -56,6 +56,39 @@ public class BigDecimalTests
         Assert.Throws<InvalidOperationException>(() => Parse("1e2147483647").ToPlainString(BigDecimalConditions.MaxPlainLength));
     }
 
+    /// <summary>标度 0 与其它标度同样按上限检查（33144e8 评审 R1-GLM-05 的直接方法实跑：12345、-1234 在上限 4 时原样返回）。</summary>
+    [Fact]
+    public void PlainStringChecksLimitForZeroScale()
+    {
+        Assert.Equal("1234", Parse("1234").ToPlainString(4));
+        Assert.Throws<InvalidOperationException>(() => Parse("12345").ToPlainString(4));
+        Assert.Throws<InvalidOperationException>(() => Parse("-1234").ToPlainString(4));
+        Assert.Throws<InvalidOperationException>(() => Parse("123.4").ToPlainString(4));
+        Assert.Throws<InvalidOperationException>(() => Parse("1.234e3").ToPlainString(3));
+        Assert.Equal("0", Parse("0").ToPlainString(1));
+        Assert.Equal("0", Parse("0e5").ToPlainString(0));
+    }
+
+    /// <summary>
+    /// 长串末尾 0 一次整除去掉，结果不变（修订前逐位除十，末尾 0 每翻一倍耗时约四倍）；放不下时不论末尾 0 多少都返回 false。
+    /// </summary>
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(8000)]
+    [InlineData(40000)]
+    public void TrailingZerosAreStrippedAtOnce(int zeros)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.True(Parse("1." + new string('0', zeros)).TryToDecimal(out var one));
+        Assert.Equal(1m, one);
+        Assert.Equal("1.0000000000000000000000000000", one.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.True(Parse("12345678901234567890123456789" + new string('0', zeros) + "e-" + zeros).TryToDecimal(out var wide));
+        Assert.Equal(12345678901234567890123456789m, wide);
+        Assert.False(Parse("1." + new string('0', zeros) + "1").TryToDecimal(out _));
+        Assert.False(Parse("79228162514264337593543950336" + new string('0', zeros) + "e-" + zeros).TryToDecimal(out _));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"{zeros} 个末尾 0 用了 {watch.Elapsed}");
+    }
+
     [Theory]
     [InlineData("12.50", true, "12.50")]
     [InlineData("1e2", true, "100")]

@@ -70,6 +70,9 @@ internal sealed class CodegenCsContext
     /// <summary>查询对象里有 BigDecimal 字段时 Dtos 文件要 Common.Util。</summary>
     public bool HasBigDecimalQuery => PageColumns.Any(column => column.QueryType.StartsWith("BigDecimal?", StringComparison.Ordinal));
 
+    /// <summary>分页请求有带 <c>[JavaSchema]</c> 的日期标量条件（Dtos 引 <c>Web.Binding</c>）。</summary>
+    public bool HasJavaSchemaQuery => PageColumns.Any(column => column.QueryAttribute.Length > 0);
+
     /// <summary>Service 文件要不要 System.Globalization、System.Text.Json。</summary>
     public bool NeedsGlobalization => HasDecimalSave || HasJsonQuery;
 
@@ -396,6 +399,12 @@ internal sealed class CodegenCsColumn
 
     public string QueryType { get; private set; } = "";
 
+    /// <summary>
+    /// 分页请求属性上的绑定特性：日期标量条件为 <c>[JavaSchema]</c>（Java pageReqVO.vm 的字段带 <c>@Schema</c>、不带 <c>@DateTimeFormat</c>，
+    /// 转换失败文案的目标类型为 <c>[@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime]</c>），否则为空串。
+    /// </summary>
+    public string QueryAttribute { get; private set; } = "";
+
     /// <summary>查询条件是否写成原生 SQL 片段（查询值的类型与 DO 属性不同，或比较符不适用于该类型）。</summary>
     public bool QueryRaw { get; private set; }
 
@@ -549,6 +558,10 @@ internal sealed class CodegenCsColumn
             "time" => "DateTime?",
             _ => "string?",
         };
+        if (QueryType is "DateOnly?" or "DateTime?")
+        {
+            QueryAttribute = "[JavaSchema]";
+        }
         if (Kind == "date")
         {
             QueryValueVar = CodegenNaming.LowerFirst(Property) + "Value";

@@ -170,6 +170,18 @@ public sealed class ItNumPageReqVO : PageParam
     /// <summary>费率范围</summary>
     [JsonPropertyName("rateRange")]
     public float?[]? RateRange { get; set; }
+
+    /// <summary>别名一</summary>
+    [JsonPropertyName("_1")]
+    public int? X1 { get; set; }
+
+    /// <summary>别名价格</summary>
+    [JsonPropertyName("$price")]
+    public BigDecimal? Price2 { get; set; }
+
+    /// <summary>别名X1</summary>
+    [JsonPropertyName("x_1")]
+    public int? X12 { get; set; }
 }
 
 public sealed class ItNumRespVO

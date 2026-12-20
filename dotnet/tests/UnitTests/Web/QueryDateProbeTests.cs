@@ -104,7 +104,7 @@ public class QueryDateProbeTests
         foreach (var row in rows)
         {
             var (plain, indexed) = Params(row.Query, "birthDate");
-            var got = Outcome(() => QueryObjectBinder.BindDateRange("birthDate", plain, indexed),
+            var got = Outcome(() => QueryObjectBinder.BindDateRange("birthDate", plain, indexed, DateTimeFormatAttribute.FormatAnnotation + " "),
                 range => range is null ? "null" : $"{DateText(range[0])},{DateText(range[1])}");
             var want = Expected(row.Result, data =>
             {

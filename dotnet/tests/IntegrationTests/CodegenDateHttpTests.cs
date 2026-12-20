@@ -111,9 +111,13 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
         Assert.Empty(diff);
     }
 
+    /// <summary>
+    /// 标量（birthday，pageReqVO.vm 的字段带 <c>@Schema</c>）的目标类型前带 <c>@Schema</c>（同 LocalDateTime 标量的 Java MockMvc 实跑，LocalDate 按同一
+    /// TypeDescriptor 规则推断）；BETWEEN 整体设置失败回退的是不带注解的转换，目标类型不带注解。
+    /// </summary>
     private static string LocalDateMismatch(string type, string value) =>
         $"Failed to convert property value of type 'java.lang.String' to required type '{type}' for property '{(type.EndsWith("[]", StringComparison.Ordinal) ? "visitDate" : "birthday")}'; "
-        + $"Failed to convert from type [java.lang.String] to type [java.time.LocalDate] for value [{value}]";
+        + $"Failed to convert from type [java.lang.String] to type [{(type.EndsWith("[]", StringComparison.Ordinal) ? "" : "@io.swagger.v3.oas.annotations.media.Schema ")}java.time.LocalDate] for value [{value}]";
 
     [Fact]
     public async Task GeneratedDateQueriesOnRealController()
@@ -161,12 +165,12 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
         Assert.Equal([second, first], await IdsAsync(Q("visitTime", "2000-01-02t10:00")));
         AdminSeed.AssertInvalid(await PageAsync(Q("visitTime", "2000-01-03 00:00:00")),
             "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'visitTime'; "
-            + "Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [2000-01-03 00:00:00]");
+            + "Failed to convert from type [java.lang.String] to type [@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [2000-01-03 00:00:00]");
         // 生成的 index.vue 对非 BETWEEN 的 datetime 字段用 type="date"、value-format="YYYY-MM-DD" 的日期选择器（与 Java vue3 模板逐字节相同），
         // 管理端经 qs 原样提交纯日期；固定 Java 对不带注解的 LocalDateTime 同样报绑定错误（datetime-query-java-probe.tsv 的 createTime=2000-01-02）
         AdminSeed.AssertInvalid(await PageAsync(Q("visitTime", "2000-01-03")),
             "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'visitTime'; "
-            + "Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [2000-01-03]");
+            + "Failed to convert from type [java.lang.String] to type [@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [2000-01-03]");
         Assert.Equal([first], await IdsAsync($"{Q("birthday", "2000-01-02")}&{Q("visitDate", "2000-01-01,2000-01-02")}&{Q("visitTime", "2000-01-02T10:00:00")}"));
 
         // 生成编辑页（form.vue，与 Java vue3 模板逐字节相同）的日期控件都是 value-format="x"，提交毫秒数。期望值取固定 Java 9be291b8 同一 VO 的

@@ -34,6 +34,23 @@ public readonly record struct BigDecimal(BigInteger Unscaled, int Scale)
         }
         if (scale is < 0 or > 28 || mantissa >= DecimalLimit)
         {
+            // 先按位数估出至少要去掉的末尾 0（少估 1 位，2^96 有 29 位），整除 10^k 一次完成；逐位除十在长串末尾 0 时是平方级
+            // （33144e8 评审 R1-GLM-05：8000 个末尾 0 约 32 ms、13.5 MB）。余下最多一两位再逐位去掉
+            if (scale > 0)
+            {
+                var estimated = (long)Math.Floor(BigInteger.Log10(mantissa)) + 1;
+                var removable = Math.Min(scale, Math.Max(scale - 28, estimated - 30));
+                if (removable > 0)
+                {
+                    var quotient = BigInteger.DivRem(mantissa, BigInteger.Pow(10, (int)removable), out var remainder);
+                    if (!remainder.IsZero)
+                    {
+                        return false;
+                    }
+                    mantissa = quotient;
+                    scale -= removable;
+                }
+            }
             while ((scale > 28 || mantissa >= DecimalLimit) && scale > 0 && mantissa % 10 == 0)
             {
                 mantissa /= 10;
@@ -116,6 +133,8 @@ public readonly record struct BigDecimal(BigInteger Unscaled, int Scale)
         var sign = Unscaled.Sign < 0 ? "-" : "";
         if (Scale == 0)
         {
+            // 标度 0 同样受上限约束（33144e8 评审 R1-GLM-05：修订前 12345 在上限 4 时原样返回）
+            Check(sign.Length + digits.Length, maxLength);
             return sign + digits;
         }
         if (Scale < 0)

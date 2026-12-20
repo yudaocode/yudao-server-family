@@ -82,7 +82,7 @@ public static class StringUtils
     /// <summary>
     /// Spring StringUtils.hasText：有一个字符不是 Character.isWhitespace 即为 true。
     /// </summary>
-    public static bool HasText(string? text)
+    public static bool HasText([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? text)
     {
         if (string.IsNullOrEmpty(text))
         {

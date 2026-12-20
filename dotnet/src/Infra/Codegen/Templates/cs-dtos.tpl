@@ -4,6 +4,9 @@ using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
 <%end%>
 using Yudao.Framework.Common.Validation;
+<%if Cs.HasJavaSchemaQuery%>
+using Yudao.Framework.Web.Binding;
+<%end%>
 
 namespace <%Cs.Namespace%>;
 
@@ -31,6 +34,9 @@ public sealed class <%Cs.Class%>PageReqVO : PageParam
 <%end%>
     /// <summary><%c.CommentXml%></summary>
     [JsonPropertyName(<%c.JsonLiteral%>)]
+<%if c.QueryAttribute != ""%>
+    <%c.QueryAttribute%>
+<%end%>
     public <%c.QueryType%> <%c.Property%> { get; set; }
 <%end%>
 }

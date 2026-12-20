@@ -27,6 +27,18 @@ public sealed class DateTimeFormatAttribute : Attribute
     internal const string SchemaAnnotation = "@io.swagger.v3.oas.annotations.media.Schema";
 }
 
+/// <summary>
+/// 查询对象的日期标量（<c>DateTime?</c>、<c>DateOnly?</c>）对应的 Java 字段带 <c>@Schema</c>、不带 <c>@DateTimeFormat</c>（代码生成 pageReqVO.vm 的
+/// 非 BETWEEN 日期条件）：转换规则不变（只认 ISO），失败文案的目标类型前加 <c>@io.swagger.v3.oas.annotations.media.Schema</c>（Spring TypeDescriptor
+/// 列出字段的全部注解；Java MockMvc 实跑 <c>visitTime=2000-01-02</c>）。
+/// </summary>
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class JavaSchemaAttribute : Attribute
+{
+    /// <summary>错误文案里目标类型前的注解，以空格结尾。</summary>
+    internal const string TypeAnnotations = DateTimeFormatAttribute.SchemaAnnotation + " ";
+}
+
 /// <summary>Java 字段上 <c>@Schema</c> 的有无与位置（见 <see cref="DateTimeFormatAttribute.Schema"/>）。</summary>
 public enum JavaSchemaPosition
 {

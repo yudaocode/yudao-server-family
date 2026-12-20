@@ -1,4 +1,5 @@
 using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Web.Binding;
 using Yudao.Module.Infra.Dal;
 
 namespace Yudao.Module.Infra.Logger;
@@ -100,6 +101,7 @@ public sealed class ApiErrorLogPageReqVO : PageParam
     public string? RequestUrl { get; set; }
 
     /// <summary>异常发生时间范围（LocalDateTime[]，yyyy-MM-dd HH:mm:ss）。</summary>
+    [DateTimeFormat(Schema = JavaSchemaPosition.AfterFormat)]
     public DateTime?[]? ExceptionTime { get; set; }
 
     public int? ProcessStatus { get; set; }
