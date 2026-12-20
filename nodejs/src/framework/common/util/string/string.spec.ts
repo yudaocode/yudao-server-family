@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { hutoolTrim, isBlank, isBlankChar, isTypeJson } from './java-string.js';
+import { hutoolTrim, isBlank, isBlankChar, isTypeJson } from './string.js';
 
 describe('Hutool 空白字符', () => {
   it('CharUtil#isBlankChar 5.8.48 的额外字符', () => {

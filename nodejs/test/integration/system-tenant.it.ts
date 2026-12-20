@@ -5,7 +5,7 @@
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { ServiceException } from '../../src/framework/exception/service-exception.js';
+import { ServiceException } from '../../src/framework/common/exception/service-exception.js';
 import type { OperateLogRequest } from '../../src/framework/operatelog/operate-log.js';
 import { ConfigApi } from '../../src/infra/api/config.api.js';
 import { ConfigRepository } from '../../src/infra/config/config.repository.js';

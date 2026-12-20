@@ -8,7 +8,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { insertAudit, insertedId, putRequestedId, setIfNotNull, updateAudit } from '../../framework/db/columns.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/exception/service-exception.js';
+import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { ErrorCodes } from '../error-code.js';
 import { encodeParams, parseTemplateContentParams } from './notify-params.js';
 import type { NotifyTemplateSaveReqVO } from './notify.dto.js';

@@ -2,7 +2,7 @@ import 'reflect-metadata';
 
 import { describe, expect, it } from 'vitest';
 
-import type { ServiceException } from '../../framework/exception/service-exception.js';
+import type { ServiceException } from '../../framework/common/exception/service-exception.js';
 import { toJacksonJson } from '../../framework/web/java-json-response.js';
 import { registeredRoutes } from '../../framework/web/route.js';
 import { validateDto } from '../../framework/web/dto.js';

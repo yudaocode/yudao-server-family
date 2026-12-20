@@ -10,9 +10,9 @@
  */
 import { registerDecorator, type ValidationArguments, validateSync } from 'class-validator';
 
-import { invalidParam } from '../exception/service-exception.js';
-import { javaTrim } from '../lang/java-string.js';
-import { isParsableUrl } from '../lang/url-spec.js';
+import { invalidParam } from '../common/exception/service-exception.js';
+import { javaTrim } from '../common/util/string/string.js';
+import { isParsableUrl } from '../common/util/http/url-spec.js';
 import { type FieldKind } from './json-decode.js';
 
 /** 一条校验规则：返回 true 表示通过。null 值的处理由各规则自己决定（同 Bean Validation）。 */

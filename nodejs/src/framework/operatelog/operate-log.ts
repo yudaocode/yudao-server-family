@@ -4,7 +4,7 @@
  *
  * 与 Java 的差异（与 Go 相同）：Java 在方法返回后异步写入；这里在最外层 service 提交成功后同步写入，失败只记日志。
  */
-import { getLogger } from '../log/logger.js';
+import { getLogger } from '../config/logger.js';
 
 const logger = getLogger('operate-log');
 

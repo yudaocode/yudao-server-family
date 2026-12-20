@@ -7,7 +7,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { insertAudit, insertedId, putRequestedId, setIfNotNull, updateAudit } from '../../framework/db/columns.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/exception/service-exception.js';
+import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { CommonStatus } from '../enums.js';
 import { ErrorCodes } from '../error-code.js';

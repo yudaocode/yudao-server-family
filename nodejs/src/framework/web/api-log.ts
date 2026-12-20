@@ -14,7 +14,7 @@ import { type ApiLogDispatcher, APPLICATION_NAME } from '../apilog/dispatcher.js
 import { exceptionColumns } from '../apilog/exception.js';
 import { accessRequestParams, errorRequestParams, ParamMap } from '../apilog/params.js';
 import { familySanitizeKeys, lookupRoute, operateTypeOf, type RouteMeta } from '../apilog/routes.js';
-import { getLogger } from '../log/logger.js';
+import { getLogger } from '../config/logger.js';
 import { UserType } from '../security/login-user.js';
 import { allParameters } from './params.js';
 import { type RequestState, tryRequestState } from './request-state.js';

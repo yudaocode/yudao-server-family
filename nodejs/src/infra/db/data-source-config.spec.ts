@@ -3,7 +3,7 @@ import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_ENCRYPTOR_PASSWORD, Encryptor } from '../../framework/db/encryptor.js';
-import type { ServiceException } from '../../framework/exception/service-exception.js';
+import type { ServiceException } from '../../framework/common/exception/service-exception.js';
 import { validateDto } from '../../framework/web/dto.js';
 import { registeredRoutes } from '../../framework/web/route.js';
 import { DataSourceConfigSaveReqVO } from './data-source-config.dto.js';

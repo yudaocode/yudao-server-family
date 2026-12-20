@@ -7,7 +7,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { updateAudit } from '../../framework/db/columns.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { SystemError } from '../../framework/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import {
   type NotifyMessage,

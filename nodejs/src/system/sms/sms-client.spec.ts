@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { quoteJson } from '../../framework/apilog/java-json.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { parseJavaJson } from '../../framework/javajson/java-value.js';
+import { parseJavaJson } from '../../framework/common/util/json/json-value.js';
 import { readFileSync } from 'node:fs';
 import { percentCode, type KeyValue, SmsJavaError, zoneWallClock } from './hutool.js';
 import {

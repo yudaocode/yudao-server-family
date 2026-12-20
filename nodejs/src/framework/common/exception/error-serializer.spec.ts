@@ -1,10 +1,10 @@
 import { QueryFailedError } from 'typeorm';
 import { describe, expect, it } from 'vitest';
 
-import { SystemError } from '../exception/service-exception.js';
-import { decodeJsonBytes } from '../web/json-decode.js';
+import { SystemError } from './service-exception.js';
+import { decodeJsonBytes } from '../../web/json-decode.js';
 import { OMITTED_DATABASE_MESSAGE, OMITTED_SYNTAX_MESSAGE, serializeError } from './error-serializer.js';
-import { createRootLogger } from './logger.js';
+import { createRootLogger } from '../../config/logger.js';
 
 const SECRET_VALUES = ['secret-user', 'p@ss-secret', '13800000000'];
 

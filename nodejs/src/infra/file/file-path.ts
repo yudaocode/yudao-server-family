@@ -2,7 +2,7 @@
  * 文件路径与文件名（FilePathUtils、hutool FileUtil#getName、#extName），同 Go infra/file/path.go。用例来自 Java 实跑
  * （testdata/java_probe.jsonl）。
  */
-import { exception } from '../../framework/exception/service-exception.js';
+import { exception } from '../../framework/common/exception/service-exception.js';
 import { ErrorCodes } from '../error-code.js';
 
 /** FilePathUtils#validateFileName：空串原样通过；否则必须是合法路径、不含 `/`，且等于 hutool FileUtil.getName(name)。 */

@@ -9,7 +9,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { insertAudit, insertedId, putRequestedId, setIfNotNull, updateAudit } from '../../framework/db/columns.js';
 import { transaction } from '../../framework/db/database.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/exception/service-exception.js';
+import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { LongList } from '../../framework/web/request-params.js';
 import { MENU_ID_ROOT, MenuType, ROLE_CODE_SUPER_ADMIN } from '../enums.js';

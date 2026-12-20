@@ -9,7 +9,7 @@
 import type { Request, Response } from 'express';
 
 import { quoteJson } from '../apilog/java-json.js';
-import { JavaValue } from '../javajson/java-value.js';
+import { JavaValue } from '../common/util/json/json-value.js';
 import { recordResult } from './api-log.js';
 import { longToWire } from './wire.js';
 

@@ -9,7 +9,7 @@ import { quoteJson } from '../../framework/apilog/java-json.js';
 import { insertAudit, insertedId, notDeleted, putRequestedId, setIfNotNull, updateAudit } from '../../framework/db/columns.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/exception/service-exception.js';
+import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { type OAuth2Client, Tables, toOAuth2Client } from '../entity/tables.js';
 import { CommonStatus } from '../enums.js';
 import { ErrorCodes } from '../error-code.js';

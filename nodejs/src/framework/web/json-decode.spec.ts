@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ZoneClock } from '../db/zone-clock.js';
-import { ServiceException, SystemError } from '../exception/service-exception.js';
+import { ServiceException, SystemError } from '../common/exception/service-exception.js';
 import { coerceField, decodeJsonBytes, javaParseInteger, JsonNumber, localDateTimeText, requireObject } from './json-decode.js';
 
 const decode = (text: string) => decodeJsonBytes(Buffer.from(text, 'utf8'));

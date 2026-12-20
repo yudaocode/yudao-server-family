@@ -3,7 +3,7 @@
  */
 import type { EntityManager, ObjectLiteral, SelectQueryBuilder, UpdateQueryBuilder } from 'typeorm';
 
-import { LocalDate } from '../lang/local-date.js';
+import { LocalDate } from '../common/util/date/local-date.js';
 
 /** mysql2 以字符串读出的 bigint（也接受 number、bigint）转成 bigint。 */
 export function toBigInt(value: unknown): bigint {

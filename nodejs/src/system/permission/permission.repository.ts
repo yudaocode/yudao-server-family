@@ -6,7 +6,7 @@ import { Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
 import { insertRow, markDeleted, nonNullIds, notDeleted, parseNullableLongSet, sqlValue, toBigInt } from '../../framework/db/columns.js';
-import { SystemError } from '../../framework/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { type Menu, MENU_COLUMNS, type Role, ROLE_AUTH_COLUMNS, selectColumns, Tables, toMenu, toRole } from '../entity/tables.js';
 

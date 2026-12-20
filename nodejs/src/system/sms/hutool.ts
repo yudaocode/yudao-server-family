@@ -5,9 +5,9 @@
  */
 import { javaHashMapOrder } from '../../framework/apilog/params.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import type { JavaValue } from '../../framework/javajson/java-value.js';
+import type { JavaValue } from '../../framework/common/util/json/json-value.js';
 import { javaDigitOf } from '../../framework/job/java-chars.js';
-import { hutoolTrim, isBlank } from '../../framework/lang/java-string.js';
+import { hutoolTrim, isBlank } from '../../framework/common/util/string/string.js';
 import { javaUtf8 } from '../../framework/web/content-disposition.js';
 import { javaUrlEncode } from '../../framework/web/params.js';
 

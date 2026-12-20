@@ -3,7 +3,7 @@
  */
 import { createCipheriv, createDecipheriv, randomInt as cryptoRandomInt } from 'node:crypto';
 
-import { isBlank, javaTrim } from '../lang/java-string.js';
+import { isBlank, javaTrim } from '../common/util/string/string.js';
 
 const KEY_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 

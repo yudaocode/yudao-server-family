@@ -7,8 +7,8 @@ import type { DataSource } from 'typeorm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { ServiceException } from '../../framework/exception/service-exception.js';
-import { JavaValue, parseJavaJson } from '../../framework/javajson/java-value.js';
+import { ServiceException } from '../../framework/common/exception/service-exception.js';
+import { JavaValue, parseJavaJson } from '../../framework/common/util/json/json-value.js';
 import { isHutoolEmail } from './mail-email.js';
 import { decodeMailTemplateParams, splitMails } from './mail.dto.js';
 import type { MailAccount, MailRepository, MailTemplate } from './mail.repository.js';

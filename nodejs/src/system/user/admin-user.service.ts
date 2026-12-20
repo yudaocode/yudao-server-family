@@ -14,9 +14,9 @@ import { insertAudit, insertedId, putRequestedId, setIfNotNull, updateAudit } fr
 import { readCommittedTransaction, transaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { type ErrorCode, exception, SystemError } from '../../framework/exception/service-exception.js';
-import { hashSetOrder } from '../../framework/lang/hash-set-order.js';
-import { javaTrim } from '../../framework/lang/java-string.js';
+import { type ErrorCode, exception, SystemError } from '../../framework/common/exception/service-exception.js';
+import { hashSetOrder } from '../../framework/common/util/collection/hash-set-order.js';
+import { javaTrim } from '../../framework/common/util/string/string.js';
 import {
   dispatchOperateLogs,
   OperateLogDiff,

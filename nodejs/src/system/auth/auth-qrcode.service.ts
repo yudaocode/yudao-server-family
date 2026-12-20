@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
 
-import { exception, SystemError } from '../../framework/exception/service-exception.js';
+import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { REDIS_CLIENT, type RedisClient } from '../../framework/redis/redis.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { ErrorCodes } from '../error-code.js';

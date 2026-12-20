@@ -8,7 +8,7 @@
  */
 import type { OnApplicationShutdown } from '@nestjs/common';
 
-import { getLogger } from '../log/logger.js';
+import { getLogger } from '../config/logger.js';
 import { replaceLoneSurrogates } from './java-json.js';
 import { maxLength } from './params.js';
 

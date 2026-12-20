@@ -20,7 +20,7 @@ import { DataSource } from 'typeorm';
 
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { JobScheduler } from '../../framework/job/scheduler.js';
-import { getLogger } from '../../framework/log/logger.js';
+import { getLogger } from '../../framework/config/logger.js';
 import { infraCleanHandlers } from './job-clean.handlers.js';
 import { JobController, JobLogController } from './job.controller.js';
 import { JobLogRepository, JobRepository } from './job.repository.js';

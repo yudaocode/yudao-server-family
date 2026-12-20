@@ -5,7 +5,7 @@
 import type { LoggerService } from '@nestjs/common';
 import { pino, type DestinationStream, type Logger } from 'pino';
 
-import { redactText, serializeError, stackFrames } from './error-serializer.js';
+import { redactText, serializeError, stackFrames } from '../common/exception/error-serializer.js';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 

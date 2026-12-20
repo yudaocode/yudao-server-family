@@ -1,4 +1,4 @@
-import type { JavaValue } from '../../framework/javajson/java-value.js';
+import type { JavaValue } from '../../framework/common/util/json/json-value.js';
 import { Field, inEnum, notEmpty, notNull } from '../../framework/web/dto.js';
 import { decodeParams, decodeTemplateParams } from './notify-params.js';
 import type { NotifyMessage } from './notify-message.repository.js';

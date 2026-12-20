@@ -1,7 +1,7 @@
 /**
  * 登录用户与安全相关常量，对应 Java LoginUser、UserTypeEnum、SecurityProperties 默认值。
  */
-import { hasText, javaTrim } from '../lang/java-string.js';
+import { hasText, javaTrim } from '../common/util/string/string.js';
 
 /** UserTypeEnum：会员 1、管理员 2。 */
 export const UserType = {

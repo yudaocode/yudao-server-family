@@ -1,8 +1,8 @@
 /**
  * Redis 监控信息的组装（Java RedisController#getRedisMonitorInfo、RedisConvert#build）。
  */
-import { SystemError } from '../../framework/exception/service-exception.js';
-import { loadProperties, type PropertyEntry } from '../../framework/lang/java-properties.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
+import { loadProperties, type PropertyEntry } from '../../framework/common/util/properties/properties.js';
 import type { RedisClient } from '../../framework/redis/redis.js';
 
 /** RedisMonitorRespVO.CommandStat。 */

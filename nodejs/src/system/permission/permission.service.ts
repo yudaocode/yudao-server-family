@@ -11,9 +11,9 @@ import type { DeptDataPermission } from '../../framework/datapermission/data-per
 import { insertAudit } from '../../framework/db/columns.js';
 import { readCommittedTransaction, transaction } from '../../framework/db/database.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { SystemError } from '../../framework/exception/service-exception.js';
-import { hashSetOrder } from '../../framework/lang/hash-set-order.js';
-import { getLogger } from '../../framework/log/logger.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
+import { hashSetOrder } from '../../framework/common/util/collection/hash-set-order.js';
+import { getLogger } from '../../framework/config/logger.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { DeptService } from '../dept/dept.service.js';
 import type { Menu, Role } from '../entity/tables.js';

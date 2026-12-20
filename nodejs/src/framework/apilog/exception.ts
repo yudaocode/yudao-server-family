@@ -9,7 +9,7 @@
  * 调用栈的帧只写文件名、行与列，不带部署目录（Java 的栈元素同样只有文件名）。SyntaxError（请求体 `JSON.parse` 失败）的
  * 消息带一段请求体原文，按应用日志的规则只留出错位置（Java 的 Jackson 消息默认不带原文）。
  */
-import { syntaxSummary } from '../log/error-serializer.js';
+import { syntaxSummary } from '../common/exception/error-serializer.js';
 import { replaceLoneSurrogates } from './java-json.js';
 
 export interface ExceptionColumns {

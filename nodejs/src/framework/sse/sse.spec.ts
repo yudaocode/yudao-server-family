@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import type { Response } from 'express';
 import { describe, expect, it, vi } from 'vitest';
 
-import { exception, GlobalErrorCodes, ServiceException } from '../exception/service-exception.js';
+import { exception, GlobalErrorCodes, ServiceException } from '../common/exception/service-exception.js';
 import type { ConnectionCredential, ConnectionUser } from '../security/connection-user.js';
 import type { LoginUser } from '../security/login-user.js';
 import type { SecurityBackend } from '../security/security-backend.js';

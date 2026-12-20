@@ -8,7 +8,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { insertAudit, insertedId, putRequestedId, updateAudit } from '../../framework/db/columns.js';
 import { Encryptor } from '../../framework/db/encryptor.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/exception/service-exception.js';
+import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { ErrorCodes } from '../error-code.js';
 import { DataSourceConfigRepository, type DataSourceConfigRow } from './data-source-config.repository.js';
 import type { DataSourceConfigSaveReqVO } from './data-source-config.dto.js';

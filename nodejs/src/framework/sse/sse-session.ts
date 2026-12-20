@@ -7,8 +7,8 @@
  */
 import type { Response } from 'express';
 
-import { fastSimpleUuid } from '../lang/uuid.js';
-import { getLogger } from '../log/logger.js';
+import { fastSimpleUuid } from '../common/util/id/uuid.js';
+import { getLogger } from '../config/logger.js';
 import type { ConnectionCredential, ConnectionUser } from '../security/connection-user.js';
 import { encodeClose, type SseCloseReason, SseCloseReason as Reasons } from './sse-encoder.js';
 

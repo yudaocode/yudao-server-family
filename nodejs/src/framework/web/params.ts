@@ -7,7 +7,7 @@
  */
 import type { Request } from 'express';
 
-import { missingParam } from '../exception/service-exception.js';
+import { missingParam } from '../common/exception/service-exception.js';
 import { isMultipartFormData, multipartFormOf } from './multipart.js';
 import { requestState, tryRequestState } from './request-state.js';
 

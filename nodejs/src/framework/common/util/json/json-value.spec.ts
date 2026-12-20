@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { jacksonBlank, JavaJsonLimitError, JavaJsonSyntaxError, JavaValue, parseJavaJson } from './java-value.js';
+import { jacksonBlank, JavaJsonLimitError, JavaJsonSyntaxError, JavaValue, parseJavaJson } from './json-value.js';
 
 /**
  * 与 Go framework/javajson 的用例相同；期望值来自 NotifyProbe（Jackson 2.21.4、hutool 5.8.48、JDK 17）实跑

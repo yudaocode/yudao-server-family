@@ -6,7 +6,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
-import { exception, SystemError } from '../../framework/exception/service-exception.js';
+import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import type { Tenant } from '../entity/tables.js';
 import { CommonStatus } from '../enums.js';
 import { ErrorCodes } from '../error-code.js';

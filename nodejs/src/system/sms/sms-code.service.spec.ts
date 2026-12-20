@@ -4,9 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type DataSource, type EntityManager, QueryFailedError } from 'typeorm';
 
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { ServiceException, SystemError } from '../../framework/exception/service-exception.js';
-import { serializeError } from '../../framework/log/error-serializer.js';
-import type * as LoggerModule from '../../framework/log/logger.js';
+import { ServiceException, SystemError } from '../../framework/common/exception/service-exception.js';
+import { serializeError } from '../../framework/common/exception/error-serializer.js';
+import type * as LoggerModule from '../../framework/config/logger.js';
 import type { RedisClient } from '../../framework/redis/redis.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { ErrorCodes } from '../error-code.js';
@@ -17,7 +17,7 @@ import type { SmsService } from './sms.service.js';
 
 /** 模块日志器换成记录器，断言写出的字段（err 经真实的 serializeError）不带手机号。 */
 const logs = vi.hoisted(() => [] as { level: string; fields: Record<string, unknown>; message: string }[]);
-vi.mock('../../framework/log/logger.js', async (importOriginal) => {
+vi.mock('../../framework/config/logger.js', async (importOriginal) => {
   const actual = await importOriginal<typeof LoggerModule>();
   const record =
     (level: string) =>

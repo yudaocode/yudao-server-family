@@ -1,7 +1,7 @@
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
-import { SystemError } from '../../framework/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { UserType } from '../../framework/security/login-user.js';
 import { defaultIntParam } from '../../framework/web/default-param.js';
 import { sendSuccessJson } from '../../framework/web/java-json-response.js';

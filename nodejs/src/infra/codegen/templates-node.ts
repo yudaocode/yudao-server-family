@@ -4,7 +4,7 @@
  *
  * 类型对应：Long → bigint；Integer、Short、Byte → number；String 与其它未知类型 → string；Boolean → boolean（库里
  * bit(1)）；LocalDateTime、Date → Date（库里 datetime，按服务端时区换算，响应为毫秒时间戳）；LocalDate（库里 DATE）→
- * framework/lang 的 LocalDate（只有年月日，不经时区，响应为 [年, 月, 日]，请求按 jsr310 LocalDateDeserializer，范围查询
+ * framework/common/util/date 的 LocalDate（只有年月日，不经时区，响应为 [年, 月, 日]，请求按 jsr310 LocalDateDeserializer，范围查询
  * 按 `LocalDate[]` 绑定）；BigDecimal、Double、Float → 库里读出的数字原文（string），响应转成 number；多选字段
  * （CodegenHelper#isCollection）→ 数组（库里存 JSON 数组文本）。表按 BaseDO 与租户生成（creator、create_time、updater、
  * update_time、deleted、tenant_id），主键一律按 Long。
@@ -457,7 +457,7 @@ ${conditions}        return query;
         ],
       ],
       [`${FRAMEWORK}/db/zone-clock.js`, ['type ZoneClock']],
-      [`${FRAMEWORK}/lang/local-date.js`, ['type LocalDate']],
+      [`${FRAMEWORK}/common/util/date/local-date.js`, ['type LocalDate']],
       [`${FRAMEWORK}/tenant/tenant-scope.js`, ['applyTenant', 'type TenantScope']],
       [`${FRAMEWORK}/web/request-params.js`, ['type DateRange', 'type PageParam', 'type TimeRange']],
     ]) +
@@ -535,7 +535,7 @@ ${setValues}    await this.repository.updateById(this.manager, ts, id, values);
       [`${FRAMEWORK}/db/columns.js`, ['insertAudit', 'insertedId', 'jsonArrayText', 'setIfNotNull', 'updateAudit']],
       [`${FRAMEWORK}/db/where.js`, ['type PageResult']],
       [`${FRAMEWORK}/db/zone-clock.js`, ['ZoneClock']],
-      [`${FRAMEWORK}/exception/service-exception.js`, ['exception']],
+      [`${FRAMEWORK}/common/exception/service-exception.js`, ['exception']],
       [`${FRAMEWORK}/tenant/tenant-scope.js`, ['type TenantScope']],
       [`${FRAMEWORK}/web/json-decode.js`, ['localDateTimeText']],
       [`./${n.business}.dto.js`, [`type ${s}SaveReqVO`]],
@@ -585,7 +585,7 @@ ${respValues}  };
 `;
   return (
     imports(body, [
-      [`${FRAMEWORK}/lang/local-date.js`, ['type LocalDate']],
+      [`${FRAMEWORK}/common/util/date/local-date.js`, ['type LocalDate']],
       [`${FRAMEWORK}/web/dto.js`, ['Field', 'notEmpty', 'notNull']],
       [`${FRAMEWORK}/web/json-decode.js`, ['type DateTimeInput']],
       [`./${n.business}.repository.js`, [`type ${s}`]],
@@ -703,7 +703,7 @@ function errorCodeFile(ctx: GenContext, n: Names): string {
   return `/**
  * TODO 待办：请把下面的错误码移到本模块的 error-code.ts（对应 Java ErrorCodeConstants），并给「TODO 补充编号」设置错误码编号！！！
  */
-import type { ErrorCode } from '${FRAMEWORK}/exception/service-exception.js';
+import type { ErrorCode } from '${FRAMEWORK}/common/exception/service-exception.js';
 
 export const ErrorCodes = {
   // ========== ${comment(ctx.table.classComment)} TODO 补充编号 ==========

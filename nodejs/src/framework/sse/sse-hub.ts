@@ -4,9 +4,9 @@
  */
 import type { Request, Response } from 'express';
 
-import { exception, GlobalErrorCodes } from '../exception/service-exception.js';
-import { fastSimpleUuid } from '../lang/uuid.js';
-import { getLogger } from '../log/logger.js';
+import { exception, GlobalErrorCodes } from '../common/exception/service-exception.js';
+import { fastSimpleUuid } from '../common/util/id/uuid.js';
+import { getLogger } from '../config/logger.js';
 import { connectionUserOf, isValidClientId, recheckCredential } from '../security/connection-user.js';
 import type { LoginUser } from '../security/login-user.js';
 import { obtainRequestAuthorization } from '../web/http-middleware.js';

@@ -8,7 +8,7 @@
 import http from 'node:http';
 import https from 'node:https';
 
-import { getLogger } from '../../../framework/log/logger.js';
+import { getLogger } from '../../../framework/config/logger.js';
 import { isJsonObject, isRawNumber, type JsonObject, marshal, parseJson, tokenJson } from './json.js';
 import type { StateStore } from './state.js';
 import {

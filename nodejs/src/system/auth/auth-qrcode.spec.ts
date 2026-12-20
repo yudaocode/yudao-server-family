@@ -2,7 +2,7 @@ import 'reflect-metadata';
 
 import { describe, expect, it } from 'vitest';
 
-import { ServiceException } from '../../framework/exception/service-exception.js';
+import { ServiceException } from '../../framework/common/exception/service-exception.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { validateDto } from '../../framework/web/dto.js';
 import { qrcodeKey, sha256Hex } from './auth-qrcode.service.js';

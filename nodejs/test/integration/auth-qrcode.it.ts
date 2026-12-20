@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DataSource } from 'typeorm';
 
-import { ServiceException } from '../../src/framework/exception/service-exception.js';
+import { ServiceException } from '../../src/framework/common/exception/service-exception.js';
 import type { RedisClient } from '../../src/framework/redis/redis.js';
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
 import { AuthQrcodeService, AuthQrcodeStatus, qrcodeKey, QRCODE_CREATE_SCRIPT, sha256Hex } from '../../src/system/auth/auth-qrcode.service.js';

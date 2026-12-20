@@ -12,8 +12,8 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { ServiceException, SystemError } from '../exception/service-exception.js';
-import { LocalDate } from '../lang/local-date.js';
+import { ServiceException, SystemError } from '../common/exception/service-exception.js';
+import { LocalDate } from '../common/util/date/local-date.js';
 import { coerceField, decodeJsonBytes } from './json-decode.js';
 import { type ParamSource, QueryBinder } from './request-params.js';
 import { toWire } from './wire.js';

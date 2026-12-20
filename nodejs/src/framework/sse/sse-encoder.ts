@@ -2,7 +2,7 @@
  * SSE 事件帧（SseEventEncoder），文本按 Spring 6.2.19 SseEmitter.SseEventBuilderImpl：每个字段一行 `名字:值`，
  * 按调用顺序输出，事件以空行结束；data 按 Jackson 序列化的 JSON 文本。
  */
-import { isBlank } from '../lang/java-string.js';
+import { isBlank } from '../common/util/string/string.js';
 import { toJacksonJson } from '../web/java-json-response.js';
 
 /** SSE 的消息（SseMessage）。 */

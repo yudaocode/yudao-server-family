@@ -3,7 +3,7 @@
  */
 import { WebSocket } from 'ws';
 
-import { getLogger } from '../log/logger.js';
+import { getLogger } from '../config/logger.js';
 import type { ConnectionCredential, ConnectionUser } from '../security/connection-user.js';
 
 const logger = getLogger('websocket');

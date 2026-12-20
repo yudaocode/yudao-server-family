@@ -4,8 +4,8 @@
  */
 import type { ObjectLiteral, SelectQueryBuilder, UpdateQueryBuilder } from 'typeorm';
 
-import { SystemError } from '../exception/service-exception.js';
-import { hasText } from '../lang/java-string.js';
+import { SystemError } from '../common/exception/service-exception.js';
+import { hasText } from '../common/util/string/string.js';
 import type { PageParam, TimeRange } from '../web/request-params.js';
 import { PAGE_SIZE_NONE } from '../web/request-params.js';
 import { sqlValue, toBigInt } from './columns.js';

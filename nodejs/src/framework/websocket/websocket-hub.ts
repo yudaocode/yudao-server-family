@@ -14,7 +14,7 @@ import type { Duplex } from 'node:stream';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { type RawData, type WebSocket, WebSocketServer } from 'ws';
 
-import { getLogger } from '../log/logger.js';
+import { getLogger } from '../config/logger.js';
 import { type ConnectionCredential, connectionUserOf, isValidClientId, recheckCredential } from '../security/connection-user.js';
 import { coerceField, decodeJsonBytes, requireObject } from '../web/json-decode.js';
 import { obtainRequestAuthorization } from '../web/http-middleware.js';

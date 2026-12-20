@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ServiceException, SystemError } from '../exception/service-exception.js';
+import { ServiceException, SystemError } from '../common/exception/service-exception.js';
 import {
   optionalBool,
   optionalLong,

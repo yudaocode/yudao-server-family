@@ -10,7 +10,7 @@
  *
  * 只读第一个根值，其后的文本忽略（yudao 的 ObjectMapper 没有开启 FAIL_ON_TRAILING_TOKENS）。
  */
-import { javaDoubleString, quoteJson } from '../apilog/java-json.js';
+import { javaDoubleString, quoteJson } from '../../../apilog/java-json.js';
 
 export type JavaKind = 'null' | 'bool' | 'string' | 'int' | 'long' | 'bigint' | 'double' | 'object' | 'array';
 

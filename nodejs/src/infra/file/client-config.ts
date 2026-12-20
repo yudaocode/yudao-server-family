@@ -3,11 +3,11 @@
  * hutool JSONUtil.toBean 的字段转换与 Bean Validation 文案。用例来自 Java 实跑（testdata/java_probe.jsonl）。
  */
 import { quoteJson, javaDoubleString } from '../../framework/apilog/java-json.js';
-import { invalidParam, SystemError } from '../../framework/exception/service-exception.js';
+import { invalidParam, SystemError } from '../../framework/common/exception/service-exception.js';
 import { javaDigitOf } from '../../framework/job/java-chars.js';
-import { hutoolTrim } from '../../framework/lang/java-string.js';
-import { isParsableUrl } from '../../framework/lang/url-spec.js';
-import { JavaJsonLimitError, JavaJsonSyntaxError, type JavaValue, parseJavaJson } from '../../framework/javajson/java-value.js';
+import { hutoolTrim } from '../../framework/common/util/string/string.js';
+import { isParsableUrl } from '../../framework/common/util/http/url-spec.js';
+import { JavaJsonLimitError, JavaJsonSyntaxError, type JavaValue, parseJavaJson } from '../../framework/common/util/json/json-value.js';
 import { javaParseInteger } from '../../framework/web/json-decode.js';
 import { FileStorage } from '../enums.js';
 

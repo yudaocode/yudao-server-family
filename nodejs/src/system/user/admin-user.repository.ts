@@ -28,7 +28,7 @@ import {
   selectPage,
 } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import { hashSetOrder } from '../../framework/lang/hash-set-order.js';
+import { hashSetOrder } from '../../framework/common/util/collection/hash-set-order.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { PageParam, TimeRange } from '../../framework/web/request-params.js';
 import { selectColumns, Tables } from '../entity/tables.js';

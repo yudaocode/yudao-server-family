@@ -14,9 +14,9 @@ import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
 import { catchError, mergeMap, type Observable } from 'rxjs';
 
-import { exception, exception0, GlobalErrorCodes, ServiceException } from '../exception/service-exception.js';
+import { exception, exception0, GlobalErrorCodes, ServiceException } from '../common/exception/service-exception.js';
 import { DataPermissionScope } from '../datapermission/data-permission.js';
-import { getLogger } from '../log/logger.js';
+import { getLogger } from '../config/logger.js';
 import { isVisiting, UserType, VISIT_TENANT_ID_HEADER, VISIT_TENANT_PERMISSION } from '../security/login-user.js';
 import { TenantScope } from '../tenant/tenant-scope.js';
 import { markDispatched, markHandler } from './api-log.js';

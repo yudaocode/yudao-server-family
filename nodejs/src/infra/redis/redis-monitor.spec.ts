@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { SystemError } from '../../framework/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { buildCommandStats } from './redis-monitor.js';
 
 describe('RedisConvert#build', () => {

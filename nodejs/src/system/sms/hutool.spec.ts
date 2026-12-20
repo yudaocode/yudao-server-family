@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { parseJavaJson } from '../../framework/javajson/java-value.js';
-import { javaTrim } from '../../framework/lang/java-string.js';
+import { parseJavaJson } from '../../framework/common/util/json/json-value.js';
+import { javaTrim } from '../../framework/common/util/string/string.js';
 import {
   fromJavaValue,
   hashMapEntries,

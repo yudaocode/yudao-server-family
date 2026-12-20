@@ -19,8 +19,8 @@ import { DataSource, type EntityManager } from 'typeorm';
 
 import { transaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/db/where.js';
-import { exception, exception0, SystemError } from '../../framework/exception/service-exception.js';
-import { getLogger } from '../../framework/log/logger.js';
+import { exception, exception0, SystemError } from '../../framework/common/exception/service-exception.js';
+import { getLogger } from '../../framework/config/logger.js';
 import { REDIS_CLIENT, type RedisClient } from '../../framework/redis/redis.js';
 import { type LoginUser, UserType } from '../../framework/security/login-user.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DataSource } from 'typeorm';
 
-import { SystemError } from '../exception/service-exception.js';
+import { SystemError } from '../common/exception/service-exception.js';
 import { DbSession, DbSessionTimeoutError } from './session.js';
 
 /** QueryRunner 替身：记录 connect、release 与物理连接的 destroy、socket 关闭的顺序。 */

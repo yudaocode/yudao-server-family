@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DataPermissionScope } from '../../src/framework/datapermission/data-permission.js';
 import { selectPage } from '../../src/framework/db/where.js';
-import { ServiceException, SystemError } from '../../src/framework/exception/service-exception.js';
+import { ServiceException, SystemError } from '../../src/framework/common/exception/service-exception.js';
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
 import { LongList } from '../../src/framework/web/request-params.js';
 import { ConfigRepository } from '../../src/infra/config/config.repository.js';

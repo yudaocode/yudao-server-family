@@ -2,8 +2,8 @@ import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
 import type { PageResult } from '../../framework/db/where.js';
-import { invalidParam, SystemError } from '../../framework/exception/service-exception.js';
-import { getLogger } from '../../framework/log/logger.js';
+import { invalidParam, SystemError } from '../../framework/common/exception/service-exception.js';
+import { getLogger } from '../../framework/config/logger.js';
 import { formFile } from '../../framework/web/multipart.js';
 import { JsonBody } from '../../framework/web/request-body.js';
 import { type ParamSource, requiredLong } from '../../framework/web/request-params.js';

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EntityManager } from 'typeorm';
 
-import { SystemError } from '../../framework/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { SMS_SEND_LOCK_KEY_PG, SMS_SEND_LOCK_NAME_SQL, SmsRepository } from './sms.repository.js';
 
 /** 只回放一行结果的 manager，记下语句与参数。 */

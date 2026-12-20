@@ -3,10 +3,10 @@
  * params 列（`List<String>` + JacksonTypeHandler）与 template_params 列（`Map<String, Object>`）的读写。
  * 与 Go system/notify/params.go 同一套规则，对照 Jackson 2.21.4、hutool 5.8.48 的 NotifyProbe 实跑。
  */
-import { SystemError } from '../../framework/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { quoteJson } from '../../framework/apilog/java-json.js';
-import { JavaValue, parseJavaJson } from '../../framework/javajson/java-value.js';
-import { hasText } from '../../framework/lang/java-string.js';
+import { JavaValue, parseJavaJson } from '../../framework/common/util/json/json-value.js';
+import { hasText } from '../../framework/common/util/string/string.js';
 
 /**
  * NotifyTemplateServiceImpl.PATTERN_PARAMS `\{(.*?)}`：预编译的 Pattern 不带 DOTALL，`.` 不匹配 Java 的行终止符

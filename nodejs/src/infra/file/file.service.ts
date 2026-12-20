@@ -11,7 +11,7 @@ import { insertAudit, updateAudit } from '../../framework/db/columns.js';
 import { transaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/exception/service-exception.js';
+import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { ErrorCodes } from '../error-code.js';
 import { DbFileClient, type FileClient } from './file-client.js';
 import { FileConfigService } from './file-config.service.js';

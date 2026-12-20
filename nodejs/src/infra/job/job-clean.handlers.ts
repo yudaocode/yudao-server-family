@@ -7,7 +7,7 @@ import type { DataSource } from 'typeorm';
 import { cleanBefore } from '../../framework/db/clean.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import type { JobHandler } from '../../framework/job/scheduler.js';
-import { getLogger } from '../../framework/log/logger.js';
+import { getLogger } from '../../framework/config/logger.js';
 import { API_ACCESS_LOG_TABLE, API_ERROR_LOG_TABLE } from '../logger/api-log.repository.js';
 import type { JobLogService } from './job-log.service.js';
 

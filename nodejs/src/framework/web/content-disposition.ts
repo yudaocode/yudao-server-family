@@ -7,7 +7,7 @@
  * 字符集只支持 UTF-8、ISO-8859-1、US-ASCII 及其别名（固定 JDK 17 的 `Charset#aliases()`）；Java 能解码的其它字符集
  * （如 GBK）这里保留原值（nodejs/AGENTS.md 第 13 节）。
  */
-import { isJavaWhitespace, javaTrim } from '../lang/java-string.js';
+import { isJavaWhitespace, javaTrim } from '../common/util/string/string.js';
 
 /** Tomcat 认定的表单部件：name 与（文件部件的）filename 已按 String#trim 去掉首尾 <= U+0020 的字符。 */
 export interface FormDataPart {

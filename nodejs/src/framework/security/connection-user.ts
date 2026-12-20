@@ -1,7 +1,7 @@
 /**
  * 长连接（WebSocket、SSE）共用的认证部分：客户端编号格式、连接上记住的登录用户与凭据复核。
  */
-import { ServiceException } from '../exception/service-exception.js';
+import { ServiceException } from '../common/exception/service-exception.js';
 import type { LoginUser } from './login-user.js';
 import type { SecurityBackend } from './security-backend.js';
 

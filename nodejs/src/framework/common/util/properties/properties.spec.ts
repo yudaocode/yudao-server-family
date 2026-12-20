@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { ChmTable, javaStringHashCode, loadProperties, MalformedUnicodeError, type PropertyEntry } from './java-properties.js';
+import { ChmTable, javaStringHashCode, loadProperties, MalformedUnicodeError, type PropertyEntry } from './properties.js';
 
 /**
  * testdata/java-properties 与 Go internal/framework/javaprops/testdata 相同：inputs 下每个文件按 Properties#load 解析后的

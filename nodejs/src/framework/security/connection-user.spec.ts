@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { exception, GlobalErrorCodes, ServiceException } from '../exception/service-exception.js';
+import { exception, GlobalErrorCodes, ServiceException } from '../common/exception/service-exception.js';
 import { type ConnectionCredential, type ConnectionUser, isValidClientId, recheckCredential } from './connection-user.js';
 import type { SecurityBackend } from './security-backend.js';
 

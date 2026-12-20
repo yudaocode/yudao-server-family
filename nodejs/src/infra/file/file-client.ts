@@ -11,7 +11,7 @@ import type { EntityManager } from 'typeorm';
 
 import { insertAudit } from '../../framework/db/columns.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import { SystemError } from '../../framework/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { FileStorage } from '../enums.js';
 import { type ClientConfig, UnknownStorageError } from './client-config.js';
 import { validatePath } from './file-path.js';

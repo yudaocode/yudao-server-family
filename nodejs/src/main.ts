@@ -17,7 +17,7 @@ import { CaptchaEngine } from './framework/captcha/captcha-engine.js';
 import { createDataSource } from './framework/db/database.js';
 import { findMissingSchema } from './framework/db/schema-check.js';
 import { ZoneClock } from './framework/db/zone-clock.js';
-import { configureLogger, getLogger, logListening, NestPinoLogger } from './framework/log/logger.js';
+import { configureLogger, getLogger, logListening, NestPinoLogger } from './framework/config/logger.js';
 import { RedisCaptchaStore } from './framework/redis/captcha-store.js';
 import { connectRedis } from './framework/redis/redis.js';
 import type { SseHub } from './framework/sse/sse-hub.js';

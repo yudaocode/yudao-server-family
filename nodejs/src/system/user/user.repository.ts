@@ -5,7 +5,7 @@ import { Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
 import { notDeleted, sqlValue } from '../../framework/db/columns.js';
-import { SystemError } from '../../framework/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { ADMIN_USER_COLUMNS, type AdminUser, selectColumns, Tables, toAdminUser } from '../entity/tables.js';
 

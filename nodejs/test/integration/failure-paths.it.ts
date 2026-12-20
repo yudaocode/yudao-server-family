@@ -7,7 +7,7 @@ import { createConnection, createServer, type Server, type Socket } from 'node:n
 import { QueryFailedError, type DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createRootLogger } from '../../src/framework/log/logger.js';
+import { createRootLogger } from '../../src/framework/config/logger.js';
 import { connectRedis, REDIS_COMMAND_TIMEOUT_MS, type RedisClient } from '../../src/framework/redis/redis.js';
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
 import { OAuth2ClientRepository } from '../../src/system/oauth2/oauth2-client.repository.js';

@@ -6,8 +6,8 @@ import { DataSource, type EntityManager } from 'typeorm';
 
 import { insertAudit } from '../../framework/db/columns.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/exception/service-exception.js';
-import { JavaValue } from '../../framework/javajson/java-value.js';
+import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
+import { JavaValue } from '../../framework/common/util/json/json-value.js';
 import { UserType } from '../../framework/security/login-user.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { CommonStatus } from '../enums.js';

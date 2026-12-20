@@ -11,8 +11,8 @@
 import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { exception0, GlobalErrorCodes, ServiceException, SystemError, typeMismatch } from '../exception/service-exception.js';
-import { jacksonBlank, JavaJsonLimitError, JavaJsonSyntaxError, type JavaValue, parseJavaJson } from '../javajson/java-value.js';
+import { exception0, GlobalErrorCodes, ServiceException, SystemError, typeMismatch } from '../common/exception/service-exception.js';
+import { jacksonBlank, JavaJsonLimitError, JavaJsonSyntaxError, type JavaValue, parseJavaJson } from '../common/util/json/json-value.js';
 import { bindJsonBody } from './request-body.js';
 import { requestState } from './request-state.js';
 

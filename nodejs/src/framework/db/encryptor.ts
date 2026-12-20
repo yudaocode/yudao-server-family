@@ -4,7 +4,7 @@
  */
 import { createCipheriv, createDecipheriv } from 'node:crypto';
 
-import { SystemError } from '../exception/service-exception.js';
+import { SystemError } from '../common/exception/service-exception.js';
 
 /** Java mybatis-plus.encryptor.password 的默认值。 */
 export const DEFAULT_ENCRYPTOR_PASSWORD = 'XDV71a+xqStEA3WH';

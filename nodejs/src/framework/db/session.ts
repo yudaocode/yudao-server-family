@@ -17,7 +17,7 @@
  */
 import type { DataSource, EntityManager, QueryRunner } from 'typeorm';
 
-import { SystemError } from '../exception/service-exception.js';
+import { SystemError } from '../common/exception/service-exception.js';
 
 /** mysql2 PoolConnection 里用到的部分。 */
 interface PhysicalConnection {

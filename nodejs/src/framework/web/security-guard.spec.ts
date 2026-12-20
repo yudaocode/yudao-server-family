@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import { defer, firstValueFrom, type Observable, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
-import { exception0, GlobalErrorCodes, ServiceException, SystemError } from '../exception/service-exception.js';
+import { exception0, GlobalErrorCodes, ServiceException, SystemError } from '../common/exception/service-exception.js';
 import type { LoginUser } from '../security/login-user.js';
 import type { SecurityBackend } from '../security/security-backend.js';
 import { initRequestState, requestState } from './request-state.js';

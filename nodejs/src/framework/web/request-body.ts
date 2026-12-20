@@ -5,7 +5,7 @@
 import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { exception0, GlobalErrorCodes, typeMismatch } from '../exception/service-exception.js';
+import { exception0, GlobalErrorCodes, typeMismatch } from '../common/exception/service-exception.js';
 import { absentValue, dtoFields, validateDto } from './dto.js';
 import { bodyMissing, coerceField, decodeJsonBytes, JsonNumber, type JsonValue, requireObject } from './json-decode.js';
 import { requestState } from './request-state.js';

@@ -1,4 +1,4 @@
-import { invalidParam, SystemError } from '../../framework/exception/service-exception.js';
+import { invalidParam, SystemError } from '../../framework/common/exception/service-exception.js';
 import { Field, notNull, pattern, type SelfChecking, validateDto } from '../../framework/web/dto.js';
 import type { JsonValue } from '../../framework/web/json-decode.js';
 import { bindNestedList, bindNestedObject } from '../../framework/web/request-body.js';

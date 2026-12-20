@@ -10,7 +10,7 @@
  */
 import type { Request } from 'express';
 
-import { exception0, GlobalErrorCodes, SystemError } from '../exception/service-exception.js';
+import { exception0, GlobalErrorCodes, SystemError } from '../common/exception/service-exception.js';
 import { formDataPart, javaUtf8, springDispositionValid, springFilename } from './content-disposition.js';
 import { type RawBody, requestState } from './request-state.js';
 

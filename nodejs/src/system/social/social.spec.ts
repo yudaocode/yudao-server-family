@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 
 import { describe, expect, it } from 'vitest';
 
-import type { ServiceException } from '../../framework/exception/service-exception.js';
+import type { ServiceException } from '../../framework/common/exception/service-exception.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { validateDto } from '../../framework/web/dto.js';
 import { registeredRoutes } from '../../framework/web/route.js';

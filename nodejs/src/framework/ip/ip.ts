@@ -7,8 +7,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { SystemError } from '../exception/service-exception.js';
-import { javaTrim } from '../lang/java-string.js';
+import { SystemError } from '../common/exception/service-exception.js';
+import { javaTrim } from '../common/util/string/string.js';
 import { javaParseInteger } from '../web/json-decode.js';
 
 /** 全球（Area.ID_GLOBAL）。 */

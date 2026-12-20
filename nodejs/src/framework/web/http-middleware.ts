@@ -4,7 +4,7 @@
  */
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 
-import { ServiceException } from '../exception/service-exception.js';
+import { ServiceException } from '../common/exception/service-exception.js';
 import {
   obtainAuthorization,
   TENANT_ID_HEADER,

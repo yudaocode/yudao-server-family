@@ -2,7 +2,7 @@ import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
 import type { PageResult } from '../../framework/db/where.js';
-import { exception0, GlobalErrorCodes } from '../../framework/exception/service-exception.js';
+import { exception0, GlobalErrorCodes } from '../../framework/common/exception/service-exception.js';
 import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/java-map-body.js';
 import { sendSuccessJson } from '../../framework/web/java-json-response.js';
 import { bodyMissing } from '../../framework/web/json-decode.js';

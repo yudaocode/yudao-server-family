@@ -1,6 +1,6 @@
 import { Controller } from '@nestjs/common';
 
-import { SystemError } from '../../framework/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { type Area, formatArea, getArea, getAreaId, ID_CHINA } from '../../framework/ip/ip.js';
 import { AUTHENTICATED, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';

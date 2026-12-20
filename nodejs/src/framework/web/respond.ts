@@ -4,8 +4,8 @@
  */
 import type { Request, Response } from 'express';
 
-import { GlobalErrorCodes, ServiceException } from '../exception/service-exception.js';
-import { getLogger } from '../log/logger.js';
+import { GlobalErrorCodes, ServiceException } from '../common/exception/service-exception.js';
+import { getLogger } from '../config/logger.js';
 import { recordResult, submitErrorLog } from './api-log.js';
 import { error as errorResult, toWire } from './wire.js';
 

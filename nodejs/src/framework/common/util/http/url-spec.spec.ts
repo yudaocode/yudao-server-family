@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { mobile, url } from '../web/dto.js';
+import { mobile, url } from '../../../web/dto.js';
 import { isParsableUrl, parseJavaInteger } from './url-spec.js';
 
 describe('isParsableUrl', () => {

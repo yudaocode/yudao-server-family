@@ -6,7 +6,7 @@
  */
 import { Inject, Injectable } from '@nestjs/common';
 
-import { SystemError } from '../../framework/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { WebSocketMessageSender } from '../../framework/websocket/websocket-sender.js';
 

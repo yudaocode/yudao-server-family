@@ -12,7 +12,7 @@ import type { AccessLog, ApiLogWriter, ErrorLog } from '../../framework/apilog/d
 import { auditColumns, insertAudit, updateAudit } from '../../framework/db/columns.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception } from '../../framework/exception/service-exception.js';
+import { exception } from '../../framework/common/exception/service-exception.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { ApiErrorLogProcessStatus } from '../enums.js';
 import { ErrorCodes } from '../error-code.js';

@@ -15,8 +15,8 @@ import { insertAudit, setIfNotNull, updateAudit } from '../../framework/db/colum
 import { readCommittedTransaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/exception/service-exception.js';
-import type { JavaValue } from '../../framework/javajson/java-value.js';
+import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
+import type { JavaValue } from '../../framework/common/util/json/json-value.js';
 import { ErrorCodes } from '../error-code.js';
 import { type ClientConfig, parseClientConfig, parseStoredConfig } from './client-config.js';
 import { type FileClient, newFileClient } from './file-client.js';

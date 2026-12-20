@@ -15,10 +15,10 @@ import { insertAudit, insertedId, putRequestedId, setIfNotNull, updateAudit } fr
 import { readCommittedTransaction, transaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/exception/service-exception.js';
-import { hashSetOrder } from '../../framework/lang/hash-set-order.js';
-import { isBlank } from '../../framework/lang/java-string.js';
-import { getLogger } from '../../framework/log/logger.js';
+import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
+import { hashSetOrder } from '../../framework/common/util/collection/hash-set-order.js';
+import { isBlank } from '../../framework/common/util/string/string.js';
+import { getLogger } from '../../framework/config/logger.js';
 import { dispatchOperateLogs, type OperateLogRecord, type OperateLogRequest } from '../../framework/operatelog/operate-log.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { localDateTimeText } from '../../framework/web/json-decode.js';

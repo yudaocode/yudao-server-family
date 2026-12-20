@@ -6,7 +6,7 @@ import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { Request } from 'express';
 
 import type { DataPermissionScope } from '../datapermission/data-permission.js';
-import { exception, GlobalErrorCodes } from '../exception/service-exception.js';
+import { exception, GlobalErrorCodes } from '../common/exception/service-exception.js';
 import type { OperateLogRequest } from '../operatelog/operate-log.js';
 import type { LoginUser } from '../security/login-user.js';
 import type { TenantScope } from '../tenant/tenant-scope.js';

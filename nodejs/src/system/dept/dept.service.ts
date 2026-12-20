@@ -10,7 +10,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { DataPermissionScope } from '../../framework/datapermission/data-permission.js';
 import { insertAudit, insertedId, putRequestedId, setIfNotNull, updateAudit } from '../../framework/db/columns.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception } from '../../framework/exception/service-exception.js';
+import { exception } from '../../framework/common/exception/service-exception.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { LongList } from '../../framework/web/request-params.js';
 import { CommonStatus, DEPT_PARENT_ID_ROOT } from '../enums.js';

@@ -1,7 +1,7 @@
 import { Controller, Inject } from '@nestjs/common';
 
 import type { PageResult } from '../../framework/db/where.js';
-import { javaTrim } from '../../framework/lang/java-string.js';
+import { javaTrim } from '../../framework/common/util/string/string.js';
 import { JsonBody } from '../../framework/web/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';

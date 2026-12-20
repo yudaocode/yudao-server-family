@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseJavaJson } from '../javajson/java-value.js';
+import { parseJavaJson } from '../common/util/json/json-value.js';
 import { toJacksonJson } from './java-json-response.js';
 import { toWire } from './wire.js';
 

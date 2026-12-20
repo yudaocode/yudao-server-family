@@ -1,7 +1,7 @@
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
-import { exception0, GlobalErrorCodes } from '../../framework/exception/service-exception.js';
+import { exception0, GlobalErrorCodes } from '../../framework/common/exception/service-exception.js';
 import { SSE_PATH, type SseHub } from '../../framework/sse/sse-hub.js';
 import { UserType } from '../../framework/security/login-user.js';
 import { Field, length, notEmpty } from '../../framework/web/dto.js';

@@ -4,8 +4,8 @@ import type { DataSource, EntityManager } from 'typeorm';
 import { describe, expect, it } from 'vitest';
 
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { type ServiceException, SystemError } from '../../framework/exception/service-exception.js';
-import { parseJavaJson } from '../../framework/javajson/java-value.js';
+import { type ServiceException, SystemError } from '../../framework/common/exception/service-exception.js';
+import { parseJavaJson } from '../../framework/common/util/json/json-value.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { NotifyMessageRepository } from './notify-message.repository.js';
 import { NotifyMessageService } from './notify-message.service.js';

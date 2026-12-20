@@ -17,7 +17,7 @@
  * 第 9 节）。
  */
 
-import { getLogger } from '../log/logger.js';
+import { getLogger } from '../config/logger.js';
 import { ZoneOffsets } from './calendar.js';
 import { type Cron, InvalidCronError, parseCron } from './cron.js';
 import { nextAfter } from './cron-next.js';

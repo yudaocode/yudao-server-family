@@ -18,9 +18,9 @@ import {
 import { findInSet } from '../../framework/db/dialect.js';
 import { betweenIfPresent, eqIfPresent, likeIfPresent, type PageResult, selectPage } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import { SystemError } from '../../framework/exception/service-exception.js';
-import { hashSetOrder } from '../../framework/lang/hash-set-order.js';
-import { isBlankChar } from '../../framework/lang/java-string.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
+import { hashSetOrder } from '../../framework/common/util/collection/hash-set-order.js';
+import { isBlankChar } from '../../framework/common/util/string/string.js';
 import type { PageParam, TimeRange } from '../../framework/web/request-params.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 

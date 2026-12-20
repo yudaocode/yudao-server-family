@@ -1,4 +1,4 @@
-import { JavaValue } from '../../framework/javajson/java-value.js';
+import { JavaValue } from '../../framework/common/util/json/json-value.js';
 import { Field, notNull, url } from '../../framework/web/dto.js';
 import { SMS_SCENE_TEMPLATE_CODES } from '../enums.js';
 import { decodeParams, decodeTemplateParams } from '../notify/notify-params.js';

@@ -19,7 +19,7 @@ import {
 } from '../../framework/db/columns.js';
 import { betweenIfPresent, eqIfPresent, likeIfPresent, type PageResult, selectCount, selectPage, whereIn } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import { SystemError } from '../../framework/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { applyTenant, TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { PageParam, TimeRange } from '../../framework/web/request-params.js';
 import { selectColumns, Tables } from '../entity/tables.js';

@@ -8,8 +8,8 @@
  */
 import type { Request } from 'express';
 
-import { typeMismatch } from '../exception/service-exception.js';
-import { trimAllWhitespace } from '../lang/java-string.js';
+import { typeMismatch } from '../common/exception/service-exception.js';
+import { trimAllWhitespace } from '../common/util/string/string.js';
 import { allParameterValues, allParameters, parameterValues } from './params.js';
 import { optionalInt, type ParamSource, springNumberError } from './request-params.js';
 
