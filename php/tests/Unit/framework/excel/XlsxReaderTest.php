@@ -48,6 +48,21 @@ final class XlsxReaderTest extends TestCase
         $badRows[0]->long('部门编号');
     }
 
+    public function testTrimFollowsJavaStringTrim(): void
+    {
+        // String#trim（Fesod autoTrim）只去首尾不大于 U+0020 的字符：制表、换行去掉；不换行空格 U+00A0、全角空格 U+3000 保留
+        $text = static fn(string $ref, string $value): string => '<c r="' . $ref . '" t="inlineStr"><is><t xml:space="preserve">' . $value . '</t></is></c>';
+        $sheet = '<row r="1">' . $text('A1', "\t登录名称 ") . '</row>'
+            . '<row r="2">' . $text('A2', "\t\n a\u{00A0}") . '</row>'
+            . '<row r="3">' . $text('A3', "\u{3000}b\u{3000}") . '</row>'
+            . '<row r="4">' . $text('A4', " \t\n ") . '</row>';
+        $rows = XlsxReader::read(XlsxFixture::build([], $sheet));
+
+        self::assertCount(2, $rows);
+        self::assertSame("a\u{00A0}", $rows[0]->string('登录名称'));
+        self::assertSame("\u{3000}b\u{3000}", $rows[1]->string('登录名称'));
+    }
+
     public function testEmptyAndUnsupportedFiles(): void
     {
         self::assertSame([], XlsxReader::read(''));
