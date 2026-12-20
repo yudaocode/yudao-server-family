@@ -10,7 +10,7 @@ using Yudao.Framework.Common.Util;
 using Yudao.Framework.Common.Validation;
 using Yudao.Module.Infra.Enums;
 
-namespace Yudao.Module.Infra.File;
+namespace Yudao.Module.Infra.File.Client;
 
 /// <summary>配置类字段的 Java 类型。</summary>
 internal enum ConfigFieldKind

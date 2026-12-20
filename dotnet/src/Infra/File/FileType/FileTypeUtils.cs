@@ -7,7 +7,7 @@ namespace Yudao.Module.Infra.File.FileType;
 /// 退化为 MimeTypes：先按 magic 字节和 XML 根元素识别，再把文件名当线索细分。本命名空间用 BCL 移植了这条路径，
 /// 并内嵌 tika-core 里同一份 tika-mimetypes.xml（见同目录 NOTICE，嵌入资源名 <c>Yudao.Module.Infra.File.FileType.tika-mimetypes.xml</c>）。
 /// 内部模型的命名与 Tika 一一对应：MimeTypes、MimeType、MediaType、MediaTypeRegistry、Magic、MagicMatch、AndClause、OrClause、
-/// MinShouldMatchClause、MagicDetector、Patterns、TextDetector、XmlRootExtractor、JavaUri（java.net.URI）。
+/// MinShouldMatchClause、MagicDetector、Patterns、TextDetector、XmlRootExtractor、UriUtils（java.net.URI）。
 /// </para>
 /// <para>
 /// 与 Java 的对照结果由单测 testdata 下的用例表保证，用例表由 Java 探针（JDK 17 + tika-core 3.3.1 + hutool-core）实跑生成，
@@ -26,7 +26,7 @@ namespace Yudao.Module.Infra.File.FileType;
 /// <item>序言解析器只记录内部子集里的实体以判断语法，不展开实体、不应用 ATTLIST 默认属性。合法 UTF-8 的普通 SVG 与 Java 实测一致：
 /// 字面 xmlns 为 image/svg+xml；ATTLIST 默认 xmlns、内部实体提供 xmlns、只带 <c>&lt;!DOCTYPE svg&gt;</c> 的字面 xmlns 两侧都是 text/plain。
 /// 其它 DTD 写法未逐一实跑。</item>
-/// <item>正则在 .NET 里直接用 Java 正则（<see cref="JavaRegex"/> 只抹平 <c>\s \d \w .</c> 的差异），反向引用与环视由 .NET 原生支持，
+/// <item>正则在 .NET 里直接用 Java 正则（<see cref="RegexUtils"/> 只抹平 <c>\s \d \w .</c> 的差异），反向引用与环视由 .NET 原生支持，
 /// 不像 Go 版需要为 x-ms-owner、x-dbf 手写等价实现；换成新的 tika-mimetypes.xml 时需要重新核对（模型转储单测会报警）。</item>
 /// <item>大小写转换、空白字符判定用 .NET 的 Unicode 表，与 Java 17 的 Unicode 版本不同时，仅在极少数新增字符上有差异。</item>
 /// <item>Java 的 <c>MimeTypes.forName</c> 会把未知类型登记进全局表，<see cref="GetExtension"/> 不做这件事（不影响任何识别结果）。</item>
@@ -67,7 +67,7 @@ internal static class FileTypeUtils
     /// </summary>
     public static string GetMimeTypeByName(string? name)
     {
-        if (JavaStrings.IsBlank(name))
+        if (StringUtils.IsBlank(name))
         {
             return OctetStream;
         }
@@ -110,7 +110,7 @@ internal static class FileTypeUtils
             return false;
         }
         // hutool containsAnyIgnoreCase 是先 toLowerCase 再比较；不用 OrdinalIgnoreCase，它按大写折叠，会让 U+017F（长 s）等于 s
-        var lower = JavaStrings.ToLowerEnglish(mimeType);
+        var lower = StringUtils.ToLowerEnglish(mimeType);
         return lower.Contains("svg", StringComparison.Ordinal) ||
             lower.Contains("html", StringComparison.Ordinal) ||
             lower.EndsWith("xml", StringComparison.Ordinal);

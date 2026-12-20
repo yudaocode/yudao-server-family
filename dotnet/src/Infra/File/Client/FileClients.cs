@@ -8,7 +8,7 @@ using Yudao.Framework.Tenant;
 using Yudao.Module.Infra.Dal;
 using Yudao.Module.Infra.Enums;
 
-namespace Yudao.Module.Infra.File;
+namespace Yudao.Module.Infra.File.Client;
 
 /// <summary>
 /// 文件存储器，对应 Java FileClient。首版只有 DB 与 LOCAL 的实现；S3、FTP、SFTP 的配置可以管理，读写按系统异常

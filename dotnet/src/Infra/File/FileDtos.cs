@@ -2,6 +2,7 @@ using System.Text.Json;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Validation;
 using Yudao.Module.Infra.Dal;
+using Yudao.Module.Infra.File.Client;
 
 namespace Yudao.Module.Infra.File;
 

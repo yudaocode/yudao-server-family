@@ -106,7 +106,7 @@ internal sealed class MimeTypesReader
                     var v = attrs.GetAttribute("priority");
                     if (!string.IsNullOrEmpty(v))
                     {
-                        _priority = (int)JavaStrings.ParseInteger(v, 10, int.MinValue, int.MaxValue);
+                        _priority = (int)StringUtils.ParseInteger(v, 10, int.MinValue, int.MaxValue);
                     }
                     _current = new ClauseRecord(null, null);
                     break;
@@ -121,7 +121,7 @@ internal sealed class MimeTypesReader
         var minShouldMatch = attrs.GetAttribute("minShouldMatch");
         if (minShouldMatch is not null)
         {
-            var n = (int)JavaStrings.ParseInteger(minShouldMatch, 10, int.MinValue, int.MaxValue);
+            var n = (int)StringUtils.ParseInteger(minShouldMatch, 10, int.MinValue, int.MaxValue);
             _current = new ClauseRecord(_current, new MinShouldMatchValue(n));
             return;
         }

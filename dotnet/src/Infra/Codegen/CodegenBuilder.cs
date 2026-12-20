@@ -1,3 +1,4 @@
+using Yudao.Module.Infra.Codegen.Meta;
 using Yudao.Module.Infra.Dal;
 
 namespace Yudao.Module.Infra.Codegen;

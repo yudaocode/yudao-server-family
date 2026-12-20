@@ -71,8 +71,8 @@ internal sealed class MediaType
     /// <summary>对应 <c>MediaType(String, String, Map)</c>：类型名、子类型名去空白并转小写，参数名同样处理，按键排序。</summary>
     private static MediaType Create(string type, string subtype, Dictionary<string, string>? parameters)
     {
-        type = JavaStrings.ToLowerEnglish(JavaStrings.Trim(type));
-        subtype = JavaStrings.ToLowerEnglish(JavaStrings.Trim(subtype));
+        type = StringUtils.ToLowerEnglish(StringUtils.Trim(type));
+        subtype = StringUtils.ToLowerEnglish(StringUtils.Trim(subtype));
         var slash = type.Length;
         var semicolon = slash + 1 + subtype.Length;
         if (parameters is null || parameters.Count == 0)
@@ -83,7 +83,7 @@ internal sealed class MediaType
         var sorted = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var (k, v) in parameters)
         {
-            sorted[JavaStrings.ToLowerEnglish(JavaStrings.Trim(k))] = v;
+            sorted[StringUtils.ToLowerEnglish(StringUtils.Trim(k))] = v;
         }
         var sb = new StringBuilder();
         sb.Append(type).Append('/').Append(subtype);
@@ -202,10 +202,10 @@ internal sealed class MediaType
                 value = key[(eq + 1)..];
                 key = key[..eq];
             }
-            key = JavaStrings.Trim(key);
+            key = StringUtils.Trim(key);
             if (key.Length > 0)
             {
-                parameters[key] = Unquote(JavaStrings.Trim(value));
+                parameters[key] = Unquote(StringUtils.Trim(value));
             }
         }
         return parameters;

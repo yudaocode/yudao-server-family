@@ -11,7 +11,7 @@ internal readonly record struct UriResult(string? Scheme, string? Path);
 /// 失败（URISyntaxException）时直接用原字符串。因此「含空格、反斜杠、%、# 的名字」的行为与普通路径不同。
 /// 输入按 UTF-16 码元处理，与 Java 一致。
 /// </summary>
-internal sealed class JavaUri
+internal sealed class UriUtils
 {
     private const string Mark = "-_.!~*'()";
     private const string Reserved = ";/?:@&=+$,[]";
@@ -31,7 +31,7 @@ internal sealed class JavaUri
 
     private readonly string _in;
 
-    private JavaUri(string input)
+    private UriUtils(string input)
     {
         _in = input;
     }
@@ -42,7 +42,7 @@ internal sealed class JavaUri
     /// </summary>
     public static bool TryParse(string s, out UriResult result)
     {
-        var parser = new JavaUri(s);
+        var parser = new UriUtils(s);
         return parser.ParseUri(out result);
     }
 
@@ -74,7 +74,7 @@ internal sealed class JavaUri
             }
             return false;
         }
-        if (first > 128 && !JavaStrings.IsSpaceChar(first) && !JavaStrings.IsIsoControl(first))
+        if (first > 128 && !StringUtils.IsSpaceChar(first) && !StringUtils.IsIsoControl(first))
         {
             next = start + 1;
         }

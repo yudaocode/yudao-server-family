@@ -6,6 +6,7 @@ using Yudao.Module.Infra.Codegen;
 using Yudao.Module.Infra.Config;
 using Yudao.Module.Infra.DataSource;
 using Yudao.Module.Infra.File;
+using Yudao.Module.Infra.File.Client;
 using Yudao.Module.Infra.Job;
 using Yudao.Module.Infra.Logger;
 using Yudao.Module.Infra.Redis;

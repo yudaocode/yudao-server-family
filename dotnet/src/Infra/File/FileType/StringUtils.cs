@@ -6,7 +6,7 @@ namespace Yudao.Module.Infra.File.FileType;
 /// 与 Java 字符串语义对齐的小工具：大小写转换、trim、空白判定、比较与整数解析。
 /// .NET 的 string 与 Java 一样是 UTF-16 码元序列，所以下标、长度、字典序都直接按码元处理。
 /// </summary>
-internal static class JavaStrings
+internal static class StringUtils
 {
     /// <summary>
     /// 近似 <c>String.toLowerCase(Locale.ENGLISH)</c>：Java 把 U+0130 展开成 i 加组合点 U+0307，.NET 的逐字符小写不展开。

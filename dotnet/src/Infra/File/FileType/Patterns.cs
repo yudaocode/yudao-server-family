@@ -116,7 +116,7 @@ internal sealed class Patterns
             }
             else
             {
-                _globs[glob] = new GlobEntry(glob, JavaRegex.CompileMatches(glob), type);
+                _globs[glob] = new GlobEntry(glob, RegexUtils.CompileMatches(glob), type);
             }
         }
         else if (!ignore)
@@ -132,7 +132,7 @@ internal sealed class Patterns
         list.Sort(static (a, b) =>
         {
             var d = b.Key.Length - a.Key.Length;
-            return d != 0 ? d : JavaStrings.Compare(a.Key, b.Key);
+            return d != 0 ? d : StringUtils.Compare(a.Key, b.Key);
         });
         _sortedGlobs = list;
     }

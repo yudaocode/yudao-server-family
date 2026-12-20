@@ -10,6 +10,7 @@ using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
 using Yudao.Module.Infra.Dal;
 using Yudao.Module.Infra.Enums;
+using Yudao.Module.Infra.File.Client;
 
 namespace Yudao.Module.Infra.File;
 

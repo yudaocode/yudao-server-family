@@ -5,9 +5,10 @@ using System.Text.RegularExpressions;
 using Scriban;
 using Scriban.Runtime;
 using Yudao.Framework.Common.Exceptions;
+using Yudao.Module.Infra.Codegen.Meta;
 using Yudao.Module.Infra.Dal;
 
-namespace Yudao.Module.Infra.Codegen;
+namespace Yudao.Module.Infra.Codegen.Engine;
 
 /// <summary>生成的一个文件；按 Java 的生成顺序排列。</summary>
 internal sealed record CodegenFile(string Path, string Code);

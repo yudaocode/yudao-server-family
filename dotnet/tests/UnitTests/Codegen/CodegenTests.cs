@@ -6,6 +6,8 @@ using Xunit;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
 using Yudao.Module.Infra.Codegen;
+using Yudao.Module.Infra.Codegen.Engine;
+using Yudao.Module.Infra.Codegen.Meta;
 using Yudao.Module.Infra.Dal;
 using Yudao.Module.Infra.Enums;
 

@@ -52,7 +52,7 @@ internal sealed class MagicDetector
         if (isRegex)
         {
             // Java 里是 new String(pattern, UTF_8)；非法字节按替换字符处理
-            _regex = JavaRegex.CompileLookingAt(Encoding.UTF8.GetString(_pattern));
+            _regex = RegexUtils.CompileLookingAt(Encoding.UTF8.GetString(_pattern));
         }
     }
 
@@ -87,7 +87,7 @@ internal sealed class MagicDetector
 
     private static int ParseInt(string s)
     {
-        return (int)JavaStrings.ParseInteger(s, 10, int.MinValue, int.MaxValue);
+        return (int)StringUtils.ParseInteger(s, 10, int.MinValue, int.MaxValue);
     }
 
     /// <summary>
@@ -114,7 +114,7 @@ internal sealed class MagicDetector
         }
         if (kind == "stringignorecase")
         {
-            return DecodeString(JavaStrings.ToLowerEnglish(value), kind);
+            return DecodeString(StringUtils.ToLowerEnglish(value), kind);
         }
         if (kind == "byte")
         {
@@ -122,22 +122,22 @@ internal sealed class MagicDetector
         }
         if (kind is "host16" or "little16")
         {
-            var i = JavaStrings.ParseInteger(tmp, radix, int.MinValue, int.MaxValue);
+            var i = StringUtils.ParseInteger(tmp, radix, int.MinValue, int.MaxValue);
             return [(byte)(i & 0xFF), (byte)(i >> 8)];
         }
         if (kind == "big16")
         {
-            var i = JavaStrings.ParseInteger(tmp, radix, int.MinValue, int.MaxValue);
+            var i = StringUtils.ParseInteger(tmp, radix, int.MinValue, int.MaxValue);
             return [(byte)(i >> 8), (byte)(i & 0xFF)];
         }
         if (kind is "host32" or "little32")
         {
-            var i = JavaStrings.ParseInteger(tmp, radix, long.MinValue, long.MaxValue);
+            var i = StringUtils.ParseInteger(tmp, radix, long.MinValue, long.MaxValue);
             return [(byte)i, (byte)(i >> 8), (byte)(i >> 16), (byte)(i >> 24)];
         }
         if (kind == "big32")
         {
-            var i = JavaStrings.ParseInteger(tmp, radix, long.MinValue, long.MaxValue);
+            var i = StringUtils.ParseInteger(tmp, radix, long.MinValue, long.MaxValue);
             return [(byte)(i >> 24), (byte)(i >> 16), (byte)(i >> 8), (byte)i];
         }
         return null;
@@ -154,7 +154,7 @@ internal sealed class MagicDetector
             var vals = new byte[(value.Length - 2) / 2];
             for (var i = 0; i < vals.Length; i++)
             {
-                vals[i] = (byte)JavaStrings.ParseInteger(value.Substring(2 + (i * 2), 2), 16, int.MinValue, int.MaxValue);
+                vals[i] = (byte)StringUtils.ParseInteger(value.Substring(2 + (i * 2), 2), 16, int.MinValue, int.MaxValue);
             }
             return vals;
         }
@@ -182,7 +182,7 @@ internal sealed class MagicDetector
                     {
                         throw new FormatException("filetype: magic 值的 \\x 转义不完整");
                     }
-                    chars.Add((ushort)JavaStrings.ParseInteger(value.Substring(i + 2, 2), 16, int.MinValue, int.MaxValue));
+                    chars.Add((ushort)StringUtils.ParseInteger(value.Substring(i + 2, 2), 16, int.MinValue, int.MaxValue));
                     i += 3;
                     break;
                 case 'r':
@@ -196,12 +196,12 @@ internal sealed class MagicDetector
                 default:
                     {
                         var j = i + 1;
-                        while (j < i + 4 && j < value.Length && JavaStrings.IsDigit(value[j]))
+                        while (j < i + 4 && j < value.Length && StringUtils.IsDigit(value[j]))
                         {
                             j++;
                         }
                         // Short.decode("0" + digits)：八进制，取低 8 位；出现 8、9 时 Java 抛 NumberFormatException
-                        var n = JavaStrings.ParseInteger("0" + value[(i + 1)..j], 8, int.MinValue, int.MaxValue);
+                        var n = StringUtils.ParseInteger("0" + value[(i + 1)..j], 8, int.MinValue, int.MaxValue);
                         chars.Add((ushort)(sbyte)n);
                         i = j - 1;
                         break;

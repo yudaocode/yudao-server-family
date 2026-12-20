@@ -134,7 +134,7 @@ internal sealed class MimeTypes
     /// <summary>对应 MimeTypes.getMimeType(String)：先按原名，再按小写名，都不匹配则为 octet-stream。</summary>
     public MimeType GetMimeTypeByName(string name)
     {
-        return Patterns.Matches(name) ?? Patterns.Matches(JavaStrings.ToLowerEnglish(name)) ?? RootMimeType;
+        return Patterns.Matches(name) ?? Patterns.Matches(StringUtils.ToLowerEnglish(name)) ?? RootMimeType;
     }
 
     /// <summary>
@@ -264,7 +264,7 @@ internal sealed class MimeTypes
     /// </summary>
     private static (string Name, bool IsHttp, bool HasName) ResourceNameForHint(string resourceName)
     {
-        if (!JavaUri.TryParse(resourceName, out var uri))
+        if (!UriUtils.TryParse(resourceName, out var uri))
         {
             return (resourceName, false, true);
         }

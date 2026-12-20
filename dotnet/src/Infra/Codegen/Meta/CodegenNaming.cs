@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Yudao.Module.Infra.Codegen;
+namespace Yudao.Module.Infra.Codegen.Meta;
 
 /// <summary>
 /// 代码生成用到的 hutool 5.8.48 字符串工具（CharSequenceUtil、NamingCase）与 MyBatis Plus NamingStrategy，规则同 Go

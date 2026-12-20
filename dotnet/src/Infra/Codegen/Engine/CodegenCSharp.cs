@@ -1,7 +1,8 @@
 using System.Globalization;
 using System.Text;
+using Yudao.Module.Infra.Codegen.Meta;
 
-namespace Yudao.Module.Infra.Codegen;
+namespace Yudao.Module.Infra.Codegen.Engine;
 
 /// <summary>
 /// 生成 C# 后端代码时的包级信息，代替 Java 的 DO、VO、Mapper、Service、Controller 模板（同 Go <c>engine_go.go</c> 的分工）。

@@ -5,6 +5,7 @@ using Xunit;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Module.Infra.Enums;
 using Yudao.Module.Infra.File;
+using Yudao.Module.Infra.File.Client;
 
 namespace Yudao.UnitTests.Files;
 

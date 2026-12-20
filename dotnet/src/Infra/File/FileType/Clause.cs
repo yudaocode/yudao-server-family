@@ -56,11 +56,11 @@ internal sealed class Magic
         }
         if (diff == 0)
         {
-            diff = JavaStrings.Compare(o.Type.Name, a.Type.Name);
+            diff = StringUtils.Compare(o.Type.Name, a.Type.Name);
         }
         if (diff == 0)
         {
-            diff = JavaStrings.Compare(o.Text, a.Text);
+            diff = StringUtils.Compare(o.Text, a.Text);
         }
         return diff;
     }

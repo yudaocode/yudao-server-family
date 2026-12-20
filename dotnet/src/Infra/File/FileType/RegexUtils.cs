@@ -15,7 +15,7 @@ namespace Yudao.Module.Infra.File.FileType;
 /// 字符串匹配的锚定语义：<see cref="CompileLookingAt"/> 对应 <c>Matcher.lookingAt()</c>（从起点匹配，不要求到末尾），
 /// <see cref="CompileMatches"/> 对应 <c>String.matches()</c>（整串匹配）。
 /// </summary>
-internal static class JavaRegex
+internal static class RegexUtils
 {
     private const string JavaWhitespaceChars = @" \t\n\x0B\f\r";
 

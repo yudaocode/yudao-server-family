@@ -2,7 +2,7 @@ using System.Data.Common;
 using System.Text.RegularExpressions;
 using Yudao.Module.Infra.DataSource;
 
-namespace Yudao.Module.Infra.Codegen;
+namespace Yudao.Module.Infra.Codegen.Meta;
 
 /// <summary>表（名称与注释）。</summary>
 internal sealed record DbTable(string Name, string Comment);
