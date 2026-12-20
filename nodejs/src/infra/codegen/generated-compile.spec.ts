@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { execute, type GenColumnInput, type GenFile, type GenTableInput } from './engine.js';
-import { UnrepresentableFieldError } from './templates-node.js';
+import { execute, type GenColumnInput, type GenFile, type GenTableInput } from './engine/engine.js';
+import { UnrepresentableFieldError } from './templates/templates-node.js';
 
 interface FixtureCase {
   name: string;

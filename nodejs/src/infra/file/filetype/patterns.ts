@@ -1,5 +1,5 @@
 import { javaCompareStrings } from './clause.js';
-import { compileJavaRegex } from './java-regex.js';
+import { compileJavaRegex } from './regex-utils.js';
 import type { MimeType } from './mime-type.js';
 import type { MediaTypeRegistry } from './registry.js';
 

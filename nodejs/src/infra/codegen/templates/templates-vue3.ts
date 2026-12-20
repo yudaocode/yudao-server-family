@@ -2,7 +2,7 @@
  * codegen/vue3 的三个模板（views/index.vue.vm、views/form.vue.vm、api/api.ts.vm）。输出 Velocity 吞掉指令行之后的文本，
  * 缩进与空白照原模板（包括 Java 输出里不整齐的缩进）。
  */
-import type { GenColumn, GenContext } from './engine.js';
+import type { GenColumn, GenContext } from '../engine/engine.js';
 
 /** 按行拼接：每行补上换行。 */
 function lines(...items: string[]): string {

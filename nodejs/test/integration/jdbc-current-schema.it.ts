@@ -8,8 +8,8 @@ import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { RedisClient } from '../../src/framework/redis/redis.js';
-import { MetaReader } from '../../src/infra/codegen/meta.js';
-import { openJdbc } from '../../src/infra/db/jdbc.js';
+import { MetaReader } from '../../src/infra/codegen/meta/meta.js';
+import { openJdbc } from '../../src/infra/datasource/jdbc.js';
 import { connect, disconnect, isPostgres, suffix } from './support.js';
 
 const tag = suffix();

@@ -9,7 +9,7 @@
  * 由 currentSchema 决定）的普通表与分区表，JDBC 类型名与 pgjdbc 42.7.14 getColumns 报告的一致（照 Go
  * internal/infra/codegen/meta.go 的 postgresJDBCType、postgresLength）。其它 JDBC 地址连不上（nodejs/AGENTS.md 第 13 节）。
  */
-import { isJavaWhitespace } from '../../framework/common/util/string/string.js';
+import { isJavaWhitespace } from '../../../framework/common/util/string/string.js';
 import { underlineToCamel } from './naming.js';
 
 /** 列表时排除的表名（Java StrategyConfig.addExclude）：工作流、定时任务、Oracle 系统表与带 `$` 的表。 */

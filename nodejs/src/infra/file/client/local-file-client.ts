@@ -1,90 +1,12 @@
-/**
- * 文件存储器（Java FileClient）。本阶段实现 DB 与 LOCAL 两种；FTP、SFTP、S3 的配置可以保存、查询，构造客户端时按系统异常
- * 返回（nodejs/AGENTS.md 第 13 节）。
- */
+/** 本地磁盘存储器，对应 Java LocalFileClient。 */
 import { randomBytes } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import type { EntityManager } from 'typeorm';
-
-import { insertAudit } from '../../framework/db/columns.js';
-import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import { SystemError } from '../../framework/common/exception/service-exception.js';
-import { FileStorage } from '../enums/index.js';
-import { type ClientConfig, UnknownStorageError } from './client-config.js';
-import { validatePath } from './file-path.js';
-import type { FileContentRepository } from './file.repository.js';
-import { encodeUrlPath } from './file-url.js';
-
-/** FileClient 预签名的默认实现：DB、LOCAL、FTP、SFTP 抛 UnsupportedOperationException。 */
-export class PresignNotSupportedError extends SystemError {
-  constructor() {
-    super('不支持的操作');
-  }
-}
-
-/** AbstractFileClient#formatFileUrl：`{domain}/admin-api/infra/file/{配置编号}/get/{按段编码的 path}`。 */
-export function formatFileUrl(domain: string, configId: bigint, path: string): string {
-  return `${domain}/admin-api/infra/file/${configId}/get/${encodeUrlPath(path)}`;
-}
-
-export interface FileClient {
-  readonly id: bigint;
-  /** 写入文件，返回访问 URL（FileClient#upload）。 */
-  upload(content: Buffer, path: string, contentType: string, operator: bigint | null): Promise<string>;
-  /** 删除文件（FileClient#delete）。 */
-  delete(path: string): Promise<void>;
-  /** 读取文件内容，不存在时为 null（FileClient#getContent / getStream）。 */
-  read(path: string): Promise<Buffer | null>;
-  /** 预签名上传地址（FileClient#presignPutUrl）。 */
-  presignPut(path: string): Promise<string>;
-  /** 预签名读取地址（FileClient#presignGetUrl）。 */
-  presignGet(url: string): Promise<string>;
-}
-
-/** DBFileClient：内容存 infra_file_content，同一路径可以有多行（不去重），读取取编号最大的一行。 */
-export class DbFileClient implements FileClient {
-  constructor(
-    readonly id: bigint,
-    private readonly domain: string,
-    private readonly manager: EntityManager,
-    private readonly contents: FileContentRepository,
-    private readonly clock: ZoneClock,
-  ) {}
-
-  /** 用另一个 EntityManager（事务）读写内容表：内容与文件记录在同一个库，一起提交或回滚。 */
-  inTransaction(manager: EntityManager): DbFileClient {
-    return new DbFileClient(this.id, this.domain, manager, this.contents, this.clock);
-  }
-
-  async upload(content: Buffer, path: string, _contentType: string, operator: bigint | null): Promise<string> {
-    await this.contents.insert(this.manager, {
-      config_id: this.id,
-      path,
-      content,
-      ...insertAudit(this.clock.format(new Date()), operator),
-    });
-    return formatFileUrl(this.domain, this.id, path);
-  }
-
-  async delete(path: string): Promise<void> {
-    await this.contents.deleteByConfigIdAndPath(this.manager, this.id, path);
-  }
-
-  read(path: string): Promise<Buffer | null> {
-    return this.contents.selectLatest(this.manager, this.id, path);
-  }
-
-  presignPut(): Promise<string> {
-    return Promise.reject(new PresignNotSupportedError());
-  }
-
-  presignGet(): Promise<string> {
-    return Promise.reject(new PresignNotSupportedError());
-  }
-}
+import { SystemError } from '../../../framework/common/exception/service-exception.js';
+import { validatePath } from '../file-path.js';
+import { type FileClient, formatFileUrl, PresignNotSupportedError } from './file-client.js';
 
 /** 路径不存在或某一级不是目录：按文件不存在处理。 */
 function isNotFound(error: unknown): boolean {
@@ -254,27 +176,5 @@ export class LocalFileClient implements FileClient {
 
   presignGet(): Promise<string> {
     return Promise.reject(new PresignNotSupportedError());
-  }
-}
-
-/** 按配置构造客户端；FTP、SFTP、S3 本阶段未实现，按系统异常返回。 */
-export function newFileClient(
-  configId: bigint,
-  config: ClientConfig,
-  manager: EntityManager,
-  contents: FileContentRepository,
-  clock: ZoneClock,
-): FileClient {
-  switch (config.storage) {
-    case FileStorage.DB:
-      return new DbFileClient(configId, config.str('domain'), manager, contents, clock);
-    case FileStorage.LOCAL:
-      return new LocalFileClient(configId, config.str('basePath'), config.str('domain'));
-    case FileStorage.FTP:
-    case FileStorage.SFTP:
-    case FileStorage.S3:
-      throw new SystemError(`文件存储器 ${config.storage} 尚未实现`);
-    default:
-      throw new UnknownStorageError();
   }
 }

@@ -1,4 +1,4 @@
-import { compileJavaRegex, UnsupportedRegexError } from './java-regex.js';
+import { compileJavaRegex, UnsupportedRegexError } from './regex-utils.js';
 import type { MediaType } from './media-type.js';
 
 /** 对应 MagicDetector 里正则类型固定读取的窗口大小（8KB）。 */

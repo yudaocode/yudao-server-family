@@ -9,7 +9,7 @@ import {
   CODEGEN_TABLE_TABLE,
 } from './codegen/codegen.repository.js';
 import { CONFIG_TABLE } from './config/config.repository.js';
-import { DATA_SOURCE_CONFIG_COLUMNS, DATA_SOURCE_CONFIG_TABLE } from './db/data-source-config.repository.js';
+import { DATA_SOURCE_CONFIG_COLUMNS, DATA_SOURCE_CONFIG_TABLE } from './datasource/data-source-config.repository.js';
 import {
   FILE_COLUMNS,
   FILE_CONFIG_COLUMNS,

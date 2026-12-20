@@ -22,7 +22,7 @@ import {
   parseCodegenUpdate,
 } from './codegen.dto.js';
 import { CodegenService } from './codegen.service.js';
-import { zip } from './zip.js';
+import { zip } from './engine/zip.js';
 
 @Controller()
 export class CodegenController {

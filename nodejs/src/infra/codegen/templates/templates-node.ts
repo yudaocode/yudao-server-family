@@ -9,10 +9,10 @@
  * （CodegenHelper#isCollection）→ 数组（库里存 JSON 数组文本）。表按 BaseDO 与租户生成（creator、create_time、updater、
  * update_time、deleted、tenant_id），主键一律按 Long。
  */
-import { BASE_DO_FIELDS } from './builder.js';
-import { CodegenScene } from '../enums/codegen-scene.js';
-import type { GenColumn, GenContext, GenFile } from './engine.js';
-import { toUnderlineCase, upperFirst } from './naming.js';
+import { BASE_DO_FIELDS } from '../builder.js';
+import { CodegenScene } from '../../enums/codegen-scene.js';
+import type { GenColumn, GenContext, GenFile } from '../engine/engine.js';
+import { toUnderlineCase, upperFirst } from '../meta/naming.js';
 
 type Kind = 'long' | 'int' | 'string' | 'bool' | 'time' | 'date' | 'decimal';
 

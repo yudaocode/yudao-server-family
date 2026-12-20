@@ -7,13 +7,13 @@
  * 模板按这组取值展开。后端生成本仓库 NestJS 风格的 TypeScript 代码代替 Java 代码；sql/sql.sql 与三个 Vue 文件与 Java
  * 逐字节一致（testdata 对照 Java 实跑，与 Go 共用同一份夹具与基准）。
  */
-import { CodegenFrontType } from '../enums/codegen-front-type.js';
-import { CodegenScene } from '../enums/codegen-scene.js';
-import { CodegenTemplateType } from '../enums/codegen-template-type.js';
-import { countOf, equalsIgnoreCase, lowerFirst, removeLineContains, removePrefix, toSymbolCase, toUnderlineCase, upperFirst } from './naming.js';
-import { nodeFiles } from './templates-node.js';
-import { sqlTemplate } from './templates-sql.js';
-import { apiTemplate, formTemplate, indexTemplate } from './templates-vue3.js';
+import { CodegenFrontType } from '../../enums/codegen-front-type.js';
+import { CodegenScene } from '../../enums/codegen-scene.js';
+import { CodegenTemplateType } from '../../enums/codegen-template-type.js';
+import { countOf, equalsIgnoreCase, lowerFirst, removeLineContains, removePrefix, toSymbolCase, toUnderlineCase, upperFirst } from '../meta/naming.js';
+import { nodeFiles } from '../templates/templates-node.js';
+import { sqlTemplate } from '../templates/templates-sql.js';
+import { apiTemplate, formTemplate, indexTemplate } from '../templates/templates-vue3.js';
 
 /** 首版不支持的前端类型或模板类型，按「功能未实现」返回。 */
 export class UnsupportedTemplateError extends Error {

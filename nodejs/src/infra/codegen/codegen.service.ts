@@ -11,7 +11,7 @@ import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, exception0, GlobalErrorCodes, SystemError } from '../../framework/common/exception/service-exception.js';
 import type { LongList } from '../../framework/web/binding/request-params.js';
-import { DataSourceConfigService } from '../db/data-source-config.service.js';
+import { DataSourceConfigService } from '../datasource/data-source-config.service.js';
 import { ErrorCodes } from '../enums/error-code.js';
 import { buildColumns, buildTable, type BuiltColumn, isMasterTemplate } from './builder.js';
 import { CodegenFrontType } from '../enums/codegen-front-type.js';
@@ -19,10 +19,10 @@ import { CodegenScene } from '../enums/codegen-scene.js';
 import { CodegenTemplateType } from '../enums/codegen-template-type.js';
 import type { CodegenCreateListReqVO, CodegenUpdateReqVO } from './codegen.dto.js';
 import { type CodegenColumn, CodegenRepository, type CodegenTable, type CodegenTablePageQuery } from './codegen.repository.js';
-import { execute, type GenFile, simpleClassNameOf, UnsupportedTemplateError } from './engine.js';
-import { dbTypeOfUrl, type DbTable, type DbTableInfo, MetaReader } from './meta.js';
-import { lowerFirst, removePrefix, upperFirst } from './naming.js';
-import { UnrepresentableFieldError } from './templates-node.js';
+import { execute, type GenFile, simpleClassNameOf, UnsupportedTemplateError } from './engine/engine.js';
+import { dbTypeOfUrl, type DbTable, type DbTableInfo, MetaReader } from './meta/meta.js';
+import { lowerFirst, removePrefix, upperFirst } from './meta/naming.js';
+import { UnrepresentableFieldError } from './templates/templates-node.js';
 import { DbType } from '../../framework/db/enums/db-type.js';
 
 /** bit(1) 列的写入值。 */

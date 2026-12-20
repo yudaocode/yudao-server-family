@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { execute, type GenColumnInput, type GenTableInput, prettyCode, UnsupportedTemplateError } from './engine.js';
+import { execute, type GenColumnInput, type GenTableInput, prettyCode, UnsupportedTemplateError } from './engine/engine.js';
 
 interface FixtureCase {
   name: string;

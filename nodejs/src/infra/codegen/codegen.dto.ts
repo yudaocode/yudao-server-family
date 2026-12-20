@@ -4,8 +4,8 @@ import type { JsonValue } from '../../framework/web/json/json-decode.js';
 import { bindNestedList, bindNestedObject } from '../../framework/web/binding/request-body.js';
 import { CodegenScene } from '../enums/codegen-scene.js';
 import type { CodegenColumn, CodegenTable } from './codegen.repository.js';
-import type { GenFile } from './engine.js';
-import type { DbTable } from './meta.js';
+import type { GenFile } from './engine/engine.js';
+import type { DbTable } from './meta/meta.js';
 
 /** 校验注解与文案取自 Java CodegenCreateListReqVO。 */
 export class CodegenCreateListReqVO {

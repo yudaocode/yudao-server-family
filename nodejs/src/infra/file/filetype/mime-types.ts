@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { compareMagic, javaCompareStrings, type Magic } from './clause.js';
-import { parseUri } from './java-uri.js';
+import { parseUri } from './uri-utils.js';
 import {
   MEDIA_TYPE_APPLICATION_XML,
   MEDIA_TYPE_OCTET_STREAM,

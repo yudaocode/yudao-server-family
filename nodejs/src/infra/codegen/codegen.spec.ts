@@ -10,7 +10,7 @@ import { attachmentHeaders } from '../file/file.controller.js';
 import { buildColumns, buildTable } from './builder.js';
 import { CodegenTemplateType } from '../enums/codegen-template-type.js';
 import { CodegenUpdateBody, parseCodegenUpdate } from './codegen.dto.js';
-import { type DbField, dbTypeOfUrl, EXCLUDE_TABLES, formatComment, javaTypeOf, mysqlJdbcType, sortByName, tableNameMatches } from './meta.js';
+import { type DbField, dbTypeOfUrl, EXCLUDE_TABLES, formatComment, javaTypeOf, mysqlJdbcType, sortByName, tableNameMatches } from './meta/meta.js';
 import {
   removeLineContains,
   removePrefix,
@@ -22,8 +22,8 @@ import {
   toSymbolCase,
   toUnderlineCase,
   underlineToCamel,
-} from './naming.js';
-import { zip } from './zip.js';
+} from './meta/naming.js';
+import { zip } from './engine/zip.js';
 
 import './codegen.controller.js';
 

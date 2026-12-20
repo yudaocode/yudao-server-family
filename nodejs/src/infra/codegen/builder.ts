@@ -4,8 +4,8 @@
 import { randomInt } from 'node:crypto';
 
 import { CodegenTemplateType } from '../enums/codegen-template-type.js';
-import type { DbField, DbTableInfo } from './meta.js';
-import { endsWithIgnoreCase, removeSuffixIgnoreCase, sanitizeComment, subAfter, subBefore, toCamelCase, upperFirst } from './naming.js';
+import type { DbField, DbTableInfo } from './meta/meta.js';
+import { endsWithIgnoreCase, removeSuffixIgnoreCase, sanitizeComment, subAfter, subBefore, toCamelCase, upperFirst } from './meta/naming.js';
 
 export function isMasterTemplate(templateType: number): boolean {
   return (

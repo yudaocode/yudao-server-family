@@ -2,14 +2,14 @@
  * 文件存储器的配置（FileClientConfig 及其子类），同 Go infra/file/clientconfig.go：配置 JSON 的 `@class`、字段顺序、
  * hutool JSONUtil.toBean 的字段转换与 Bean Validation 文案。用例来自 Java 实跑（testdata/java_probe.jsonl）。
  */
-import { quoteJson, javaDoubleString } from '../../framework/apilog/json.js';
-import { invalidParam, SystemError } from '../../framework/common/exception/service-exception.js';
-import { javaDigitOf } from '../../framework/job/java-chars.js';
-import { hutoolTrim } from '../../framework/common/util/string/string.js';
-import { isParsableUrl } from '../../framework/common/util/http/url-spec.js';
-import { JavaJsonLimitError, JavaJsonSyntaxError, type JavaValue, parseJavaJson } from '../../framework/common/util/json/json-value.js';
-import { javaParseInteger } from '../../framework/web/json/json-decode.js';
-import { FileStorage } from '../enums/index.js';
+import { quoteJson, javaDoubleString } from '../../../framework/apilog/json.js';
+import { invalidParam, SystemError } from '../../../framework/common/exception/service-exception.js';
+import { javaDigitOf } from '../../../framework/job/java-chars.js';
+import { hutoolTrim } from '../../../framework/common/util/string/string.js';
+import { isParsableUrl } from '../../../framework/common/util/http/url-spec.js';
+import { JavaJsonLimitError, JavaJsonSyntaxError, type JavaValue, parseJavaJson } from '../../../framework/common/util/json/json-value.js';
+import { javaParseInteger } from '../../../framework/web/json/json-decode.js';
+import { FileStorage } from '../../enums/index.js';
 
 const CLASS_PREFIX = 'cn.iocoder.yudao.module.infra.framework.file.core.client.';
 

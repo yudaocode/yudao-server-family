@@ -18,8 +18,9 @@ import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import type { JavaValue } from '../../framework/common/util/json/json-value.js';
 import { ErrorCodes } from '../enums/error-code.js';
-import { type ClientConfig, parseClientConfig, parseStoredConfig } from './client-config.js';
-import { type FileClient, newFileClient } from './file-client.js';
+import { type ClientConfig, parseClientConfig, parseStoredConfig } from './client/client-config.js';
+import { type FileClient } from './client/file-client.js';
+import { newFileClient } from './client/file-client-factory.js';
 import type { FileConfigSaveReqVO } from './file.dto.js';
 import { type FileConfigPageQuery, FileConfigRepository, type FileConfigRow, FileContentRepository } from './file.repository.js';
 

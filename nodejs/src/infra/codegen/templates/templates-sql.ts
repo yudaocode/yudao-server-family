@@ -1,7 +1,7 @@
 /**
  * codegen/sql/sql.vm：菜单与按钮的 SQL，按数据库类型选择取上一个插入编号的写法。
  */
-import type { GenContext, GenFunction } from './engine.js';
+import type { GenContext, GenFunction } from '../engine/engine.js';
 
 /** 菜单 SQL（各数据库相同）与「按钮父菜单ID」标题。 */
 function menu(ctx: GenContext): string {
