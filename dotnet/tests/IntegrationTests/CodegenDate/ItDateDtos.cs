@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
-using Yudao.Framework.Common;
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Validation;
 
 namespace Yudao.Module.Infra.Itdate;
 

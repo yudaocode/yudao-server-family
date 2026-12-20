@@ -1,14 +1,14 @@
-namespace Yudao.Framework.Common;
+namespace Yudao.Framework.Common.Util;
 
 /// <summary>
 /// JDK 17 <c>java.util.Properties</c> 的 <c>load(Reader)</c> 与遍历顺序（移植自 Go <c>framework/javaprops</c>）。
 /// Spring Data Redis 把 INFO 的文本按 Properties#load 解析（Converters#toProperties），Jackson 序列化 Properties 与
 /// RedisConvert 的 forEach 都按底层 ConcurrentHashMap(8) 的遍历顺序。这里移植 Properties.LineReader、loadConvert 与 load0，
 /// 再按单线程 put 模拟 ConcurrentHashMap 的建表、扩容（transfer 的 lastRun 拆分）、树化（treeifyBin、tryPresize）与 TreeBin
-/// 的插入，得到同样的遍历顺序。对照由单测 <c>JavaPropertiesTests</c> 与 Go 同一份 JDK 17 探针结果保证。文本按 UTF-16 码元处理，
+/// 的插入，得到同样的遍历顺序。对照由单测 <c>PropertiesUtilsTests</c> 与 Go 同一份 JDK 17 探针结果保证。文本按 UTF-16 码元处理，
 /// 与 Java char 一致。
 /// </summary>
-public static class JavaProperties
+public static class PropertiesUtils
 {
     /// <summary>\uXXXX 不完整或含非十六进制字符（Java IllegalArgumentException("Malformed \\uxxxx encoding.")）。</summary>
     public const string MalformedUnicode = "Malformed \\uxxxx encoding.";

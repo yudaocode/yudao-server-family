@@ -1,9 +1,11 @@
 using System.Linq.Expressions;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.Infra.Dal;
 using Yudao.Module.Infra.Enums;
@@ -156,8 +158,8 @@ internal sealed class ConfigService(DbFactory dbFactory, AppClock clock) : IConf
         var end = request.CreateTime is { Length: > 1 } range2 ? range2[1] : null;
         var page = await PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<ConfigDO>()
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name.Contains(request.Name!))
-                .WhereIF(JavaText.HasText(request.Key), it => it.ConfigKey.Contains(request.Key!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.Key), it => it.ConfigKey.Contains(request.Key!))
                 .WhereIF(request.Type is not null, it => it.Type == request.Type)
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 using Yudao.Framework.ApiLog;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web.Json;
 using Yudao.Module.System.Dal;
 
@@ -37,7 +37,7 @@ internal static partial class NotifyTemplateParams
     /// </summary>
     public static JavaJsonValue? DecodeTemplateParams(string? text, string column = "system_notify_message.template_params")
     {
-        if (!JavaText.HasText(text))
+        if (!StringUtils.HasText(text))
         {
             return null;
         }

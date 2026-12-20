@@ -1,11 +1,13 @@
 using System.Data;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.DataPermission;
 using Yudao.Framework.Db;
 using Yudao.Framework.OperateLog;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
@@ -216,9 +218,9 @@ internal sealed class TenantManageService(
         var end = request.CreateTime is { Length: > 1 } range2 ? range2[1] : null;
         var page = await PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<TenantDO>()
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name.Contains(request.Name!))
-                .WhereIF(JavaText.HasText(request.ContactName), it => it.ContactName.Contains(request.ContactName!))
-                .WhereIF(JavaText.HasText(request.ContactMobile), it => it.ContactMobile!.Contains(request.ContactMobile!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.ContactName), it => it.ContactName.Contains(request.ContactName!))
+                .WhereIF(StringUtils.HasText(request.ContactMobile), it => it.ContactMobile!.Contains(request.ContactMobile!))
                 .WhereIF(request.Status is not null, it => it.Status == request.Status)
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),
@@ -378,7 +380,7 @@ internal sealed class TenantManageService(
             await update.UpdateFill(clock.Now(), operatorId).Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false);
             // CollUtil.isEqualList：库里的菜单为 null（空白文本）与非 null 不相等；都非 null 时按 HashSet 遍历顺序逐个比较
             // （历史数据里的 null 成员参与比较：新菜单不含 null，所以不相等，照 Java 重新同步各租户角色）
-            var oldMenuIds = JsonLongSet.ParseWithNulls(old.MenuIds) is { } parsed ? JavaHashSet.OrderWithNulls(parsed) : null;
+            var oldMenuIds = JsonLongSet.ParseWithNulls(old.MenuIds) is { } parsed ? HashSetUtils.OrderWithNulls(parsed) : null;
             if (oldMenuIds is not null && oldMenuIds.SequenceEqual(menuIds.Select(id => (long?)id)))
             {
                 return true;
@@ -446,9 +448,9 @@ internal sealed class TenantManageService(
         var end = request.CreateTime is { Length: > 1 } range2 ? range2[1] : null;
         var page = await PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<TenantPackageDO>()
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name.Contains(request.Name!))
                 .WhereIF(request.Status is not null, it => it.Status == request.Status)
-                .WhereIF(JavaText.HasText(request.Remark), it => it.Remark!.Contains(request.Remark!))
+                .WhereIF(StringUtils.HasText(request.Remark), it => it.Remark!.Contains(request.Remark!))
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc)).ConfigureAwait(false);
@@ -465,7 +467,7 @@ internal sealed class TenantManageService(
     /// <summary>TenantPackageServiceImpl#validateTenantPackageNameUnique：StrUtil.isBlank 时跳过；取第一行比较编号。</summary>
     private static async Task ValidatePackageNameUniqueAsync(ISqlSugarClient db, long? id, string? name)
     {
-        if (JavaText.IsBlank(name))
+        if (StringUtils.IsBlank(name))
         {
             return;
         }
@@ -495,12 +497,12 @@ internal sealed class TenantManageService(
         {
             throw new InvalidOperationException("menuIds 含 null 成员（不保存 null）");
         }
-        return JavaHashSet.Order(menuIds.Select(id => id!.Value));
+        return HashSetUtils.Order(menuIds.Select(id => id!.Value));
     }
 
     /// <summary>套餐的菜单（JacksonTypeHandler 读成 HashSet；列为空白时 Java 为 null，assignRoleMenu 按空集合处理）。</summary>
     private static List<long> MenuIdsOf(TenantPackageDO package) =>
-        JsonLongSet.Parse(package.MenuIds) is { } ids ? JavaHashSet.Order(ids) : [];
+        JsonLongSet.Parse(package.MenuIds) is { } ids ? HashSetUtils.Order(ids) : [];
 
     private static async Task<T?> FirstAsync<T>(ISugarQueryable<T> query) where T : class
     {

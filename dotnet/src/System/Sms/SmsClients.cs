@@ -3,7 +3,8 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Yudao.Framework.ApiLog;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web.Json;
 
 namespace Yudao.Module.System.Sms;
@@ -632,7 +633,7 @@ internal sealed class HuaweiSmsClient(SmsTransport transport, string accessKey, 
     {
         if (!string.IsNullOrEmpty(value))
         {
-            body.Append(key).Append(JavaText.UrlEncode(value));
+            body.Append(key).Append(StringUtils.UrlEncode(value));
         }
     }
 

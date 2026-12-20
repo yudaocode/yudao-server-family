@@ -2,7 +2,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.ModelBinding.Metadata;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Util;
 
 namespace Yudao.Framework.Web;
 
@@ -141,7 +142,7 @@ internal sealed class RequestParamBinder : IModelBinder
             {
                 return values.ToList();
             }
-            return values[0].Length == 0 ? [] : values[0].Split(',').Select(JavaText.Trim).ToList();
+            return values[0].Length == 0 ? [] : values[0].Split(',').Select(StringUtils.Trim).ToList();
         }
         throw new NotSupportedException($"@RequestParam {name} 的类型 {type} 还没有对照 Spring 的转换规则");
     }
@@ -252,7 +253,7 @@ public static class ServletParameters
                 {
                     builder.Append('&');
                 }
-                builder.Append(JavaText.UrlEncode(name)).Append('=').Append(JavaText.UrlEncode(value));
+                builder.Append(StringUtils.UrlEncode(name)).Append('=').Append(StringUtils.UrlEncode(value));
             }
         }
         return builder.ToString();

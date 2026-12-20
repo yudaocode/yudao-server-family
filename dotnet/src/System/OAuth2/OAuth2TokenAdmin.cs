@@ -1,5 +1,6 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
@@ -26,7 +27,7 @@ internal sealed partial class OAuth2TokenService : IOAuth2TokenService
             () => db.TenantQueryable<OAuth2AccessTokenDO>(scope)
                 .WhereIF(request.UserId is not null, it => it.UserId == request.UserId)
                 .WhereIF(request.UserType is not null, it => it.UserType == request.UserType)
-                .WhereIF(JavaText.HasText(request.ClientId), it => it.ClientId.Contains(request.ClientId!))
+                .WhereIF(StringUtils.HasText(request.ClientId), it => it.ClientId.Contains(request.ClientId!))
                 .Where(it => it.ExpiresTime > now),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc)).ConfigureAwait(false);
         return page.Map(OAuth2AccessTokenRespVO.Of);

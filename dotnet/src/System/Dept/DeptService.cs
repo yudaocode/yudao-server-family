@@ -1,9 +1,10 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.DataPermission;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
@@ -283,7 +284,7 @@ internal sealed class DeptRepository
     /// <summary>DeptMapper#selectList(DeptListReqVO)：likeIfPresent(name)、eqIfPresent(status)，MyBatis 不排序，这里按主键取出。</summary>
     public Task<List<DeptDO>> SelectListAsync(ISqlSugarClient db, TenantScope tenant, DataPermissionScope dataScope, string? name, int? status) =>
         Query(db, tenant, dataScope)
-            .WhereIF(JavaText.HasText(name), it => it.Name.Contains(name!))
+            .WhereIF(StringUtils.HasText(name), it => it.Name.Contains(name!))
             .WhereIF(status is not null, it => it.Status == status)
             .OrderBy(it => it.Id).ToListAsync();
 

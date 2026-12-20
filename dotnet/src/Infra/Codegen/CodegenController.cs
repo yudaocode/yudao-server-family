@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Module.Infra.File;

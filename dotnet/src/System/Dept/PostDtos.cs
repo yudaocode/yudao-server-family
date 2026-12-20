@@ -1,5 +1,5 @@
-using Yudao.Framework.Common;
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Validation;
 using Yudao.Module.System.Dal;
 
 namespace Yudao.Module.System.Dept;

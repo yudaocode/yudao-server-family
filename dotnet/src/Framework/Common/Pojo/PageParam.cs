@@ -1,6 +1,6 @@
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Validation;
 
-namespace Yudao.Framework.Common;
+namespace Yudao.Framework.Common.Pojo;
 
 /// <summary>
 /// Java PageParam：pageNo 从 1 开始，pageSize 默认 10、最大 200。查询对象继承它，由查询对象绑定器读取

@@ -1,10 +1,11 @@
 using System.Linq.Expressions;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
@@ -200,7 +201,7 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
     {
         var db = dbFactory.Create();
         var menus = await db.QueryableNoTenant<MenuDO>()
-            .WhereIF(JavaText.HasText(name), it => it.Name.Contains(name!))
+            .WhereIF(StringUtils.HasText(name), it => it.Name.Contains(name!))
             .WhereIF(status is not null, it => it.Status == status)
             .OrderBy(it => it.Id).ToListAsync().ConfigureAwait(false);
         if (loginUser is not null && await permissionService.HasAnyRolesAsync(TenantScope.Of(loginUser.TenantId), loginUser.Id,
@@ -286,7 +287,7 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
     /// <summary>MenuServiceImpl#validateMenuComponentName：组件名为空白（StrUtil.isBlank）时跳过。</summary>
     private static async Task ValidateMenuComponentNameAsync(ISqlSugarClient db, string? componentName, long? id)
     {
-        if (JavaText.IsBlank(componentName))
+        if (StringUtils.IsBlank(componentName))
         {
             return;
         }

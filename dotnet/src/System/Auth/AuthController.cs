@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Module.System.Enums;
@@ -29,7 +30,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     public async Task<CommonResult<bool>> LogoutAsync()
     {
         var accessToken = await HttpContext.ObtainAuthorizationAsync();
-        if (!JavaText.IsBlank(accessToken))
+        if (!StringUtils.IsBlank(accessToken))
         {
             await authService.LogoutAsync(HttpContext.GetTenantScope(), ClientOf(), accessToken, SystemEnums.LoginLogTypeLogout);
         }

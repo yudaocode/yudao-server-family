@@ -2,14 +2,14 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 
-namespace Yudao.Framework.Common;
+namespace Yudao.Framework.Common.Util;
 
 /// <summary>
 /// Java <c>java.math.BigDecimal</c> 的值：无标度整数 × 10^-标度，精度与范围不受 .NET decimal（96 位整数、0～28 位小数）限制。
 /// 查询参数按 JDK 17 <c>new BigDecimal(String)</c> 解析得到（<c>Web/SpringConversion.TryParseBigDecimal</c>），无标度整数与标度
 /// 与 Java 相同（<c>12.50</c> 为 1250、标度 2，<c>1e2</c> 为 1、标度 -2），所以 <see cref="ToString"/> 与 Java <c>toString</c> 逐字相同。
 /// </summary>
-public readonly record struct JavaBigDecimal(BigInteger Unscaled, int Scale)
+public readonly record struct BigDecimal(BigInteger Unscaled, int Scale)
 {
     private static readonly BigInteger DecimalLimit = BigInteger.One << 96;
 

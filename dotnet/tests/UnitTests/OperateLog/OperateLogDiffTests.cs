@@ -1,5 +1,5 @@
 using Xunit;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.OperateLog;
 
 namespace Yudao.UnitTests.OperateLog;
@@ -47,19 +47,19 @@ public class JavaHashSetTests
 {
     [Fact]
     public void BucketOrderWithInsertionOrderInsideBucket() =>
-        Assert.Equal([17L, 1L, 2L], JavaHashSet.Order([17, 2, 1, 17]));
+        Assert.Equal([17L, 1L, 2L], HashSetUtils.Order([17, 2, 1, 17]));
 
     [Fact]
     public void ResizesAfterLoadFactor()
     {
         // 13 个元素超过 16 * 0.75，容量扩到 32：16 与 0 不再同桶
         long[] values = [16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-        Assert.Equal([0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 16L], JavaHashSet.Order(values));
-        Assert.Equal([16L, 0L, 1L], JavaHashSet.Order([16, 0, 1]));
+        Assert.Equal([0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 16L], HashSetUtils.Order(values));
+        Assert.Equal([16L, 0L, 1L], HashSetUtils.Order([16, 0, 1]));
     }
 
     [Fact]
     public void LargeAndNegativeValuesUseLongHashCode() =>
         // Long#hashCode：(int)(v ^ (v >>> 32))；-1 的 hashCode 为 0，2^32 的为 1
-        Assert.Equal([-1L, 4_294_967_296L], JavaHashSet.Order([4_294_967_296L, -1L]));
+        Assert.Equal([-1L, 4_294_967_296L], HashSetUtils.Order([4_294_967_296L, -1L]));
 }

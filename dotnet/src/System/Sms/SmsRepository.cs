@@ -1,5 +1,6 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
@@ -30,7 +31,7 @@ internal sealed class SmsRepository
         var (begin, end) = Range(request.CreateTime);
         return PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<SmsChannelDO>()
-                .WhereIF(JavaText.HasText(request.Signature), it => it.Signature.Contains(request.Signature!))
+                .WhereIF(StringUtils.HasText(request.Signature), it => it.Signature.Contains(request.Signature!))
                 .WhereIF(request.Status is not null, it => it.Status == request.Status)
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),
@@ -112,9 +113,9 @@ internal sealed class SmsRepository
             () => db.QueryableNoTenant<SmsTemplateDO>()
                 .WhereIF(request.Type is not null, it => it.Type == request.Type)
                 .WhereIF(request.Status is not null, it => it.Status == request.Status)
-                .WhereIF(JavaText.HasText(request.Code), it => it.Code.Contains(request.Code!))
-                .WhereIF(JavaText.HasText(request.Content), it => it.Content.Contains(request.Content!))
-                .WhereIF(JavaText.HasText(request.ApiTemplateId), it => it.ApiTemplateId.Contains(request.ApiTemplateId!))
+                .WhereIF(StringUtils.HasText(request.Code), it => it.Code.Contains(request.Code!))
+                .WhereIF(StringUtils.HasText(request.Content), it => it.Content.Contains(request.Content!))
+                .WhereIF(StringUtils.HasText(request.ApiTemplateId), it => it.ApiTemplateId.Contains(request.ApiTemplateId!))
                 .WhereIF(request.ChannelId is not null, it => it.ChannelId == request.ChannelId)
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),
@@ -193,7 +194,7 @@ internal sealed class SmsRepository
             () => db.QueryableNoTenant<SmsLogDO>()
                 .WhereIF(request.ChannelId is not null, it => it.ChannelId == request.ChannelId)
                 .WhereIF(request.TemplateId is not null, it => it.TemplateId == request.TemplateId)
-                .WhereIF(JavaText.HasText(request.Mobile), it => it.Mobile.Contains(request.Mobile!))
+                .WhereIF(StringUtils.HasText(request.Mobile), it => it.Mobile.Contains(request.Mobile!))
                 .WhereIF(request.SendStatus is not null, it => it.SendStatus == request.SendStatus)
                 .WhereIF(sendBegin is not null, it => it.SendTime >= sendBegin)
                 .WhereIF(sendEnd is not null, it => it.SendTime <= sendEnd)

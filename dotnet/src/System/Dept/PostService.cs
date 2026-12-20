@@ -1,8 +1,10 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
@@ -166,8 +168,8 @@ internal sealed class PostRepository
     public Task<PageResult<PostDO>> SelectPageAsync(ISqlSugarClient db, TenantScope tenant, PostPageReqVO request) =>
         PageQueries.SelectPageAsync(
             () => db.TenantQueryable<PostDO>(tenant)
-                .WhereIF(JavaText.HasText(request.Code), it => it.Code.Contains(request.Code!))
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.Code), it => it.Code.Contains(request.Code!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name.Contains(request.Name!))
                 .WhereIF(request.Status is not null, it => it.Status == request.Status),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc));
 

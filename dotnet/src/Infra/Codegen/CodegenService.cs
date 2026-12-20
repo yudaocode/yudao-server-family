@@ -2,10 +2,12 @@ using System.Data.Common;
 using System.IO.Compression;
 using System.Text;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.Infra.Dal;
 using Yudao.Module.Infra.DataSource;
@@ -438,9 +440,9 @@ internal sealed class CodegenService(DbFactory dbFactory, AppClock clock, DataSo
         var end = request.CreateTime is { Length: > 1 } range2 ? range2[1] : null;
         var page = await PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<CodegenTableDO>()
-                .WhereIF(JavaText.HasText(request.TableName), it => it.TableName.Contains(request.TableName!))
-                .WhereIF(JavaText.HasText(request.TableComment), it => it.TableComment.Contains(request.TableComment!))
-                .WhereIF(JavaText.HasText(request.ClassName), it => it.ClassName.Contains(request.ClassName!))
+                .WhereIF(StringUtils.HasText(request.TableName), it => it.TableName.Contains(request.TableName!))
+                .WhereIF(StringUtils.HasText(request.TableComment), it => it.TableComment.Contains(request.TableComment!))
+                .WhereIF(StringUtils.HasText(request.ClassName), it => it.ClassName.Contains(request.ClassName!))
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),
             request, query => query.OrderBy(it => it.UpdateTime, OrderByType.Desc)).ConfigureAwait(false);

@@ -1,4 +1,4 @@
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Validation;
 using Yudao.Module.System.Dal;
 
 namespace Yudao.Module.System.Dept;

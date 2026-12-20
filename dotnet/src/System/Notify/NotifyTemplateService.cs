@@ -1,9 +1,11 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Json;
 using Yudao.Module.System.Dal;
@@ -226,8 +228,8 @@ internal sealed class NotifyTemplateRepository
         var end = request.CreateTime is { Length: > 1 } range2 ? range2[1] : null;
         return PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<NotifyTemplateDO>()
-                .WhereIF(JavaText.HasText(request.Code), it => it.Code.Contains(request.Code!))
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.Code), it => it.Code.Contains(request.Code!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name.Contains(request.Name!))
                 .WhereIF(request.Status is not null, it => it.Status == request.Status)
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),

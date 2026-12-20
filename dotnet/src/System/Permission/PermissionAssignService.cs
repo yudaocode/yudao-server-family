@@ -1,9 +1,9 @@
 using System.Data;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
 
@@ -47,10 +47,10 @@ internal sealed class PermissionAssignService(DbFactory dbFactory, RoleService r
         var role = await RoleService.SelectFirstAsync(db, tenant, it => it.Id == roleId).ConfigureAwait(false);
         if (role is not null && role.Code == SystemEnums.RoleCodeSuperAdmin)
         {
-            return JavaHashSet.Order(await db.QueryableNoTenant<MenuDO>().OrderBy(it => it.Id).Select(it => it.Id).ToListAsync()
+            return HashSetUtils.Order(await db.QueryableNoTenant<MenuDO>().OrderBy(it => it.Id).Select(it => it.Id).ToListAsync()
                 .ConfigureAwait(false));
         }
-        return JavaHashSet.Order(await db.TenantQueryable<RoleMenuDO>(tenant).Where(it => it.RoleId == roleId).OrderBy(it => it.Id)
+        return HashSetUtils.Order(await db.TenantQueryable<RoleMenuDO>(tenant).Where(it => it.RoleId == roleId).OrderBy(it => it.Id)
             .Select(it => it.MenuId).ToListAsync().ConfigureAwait(false));
     }
 
@@ -79,7 +79,7 @@ internal sealed class PermissionAssignService(DbFactory dbFactory, RoleService r
         roleService.UpdateRoleDataScopeAsync(tenant, operatorId, request.RoleId!.Value, request.DataScope!.Value, request.DataScopeDeptIds);
 
     public async Task<IReadOnlyList<long>> GetUserRoleIdsAsync(TenantScope tenant, long userId) =>
-        JavaHashSet.Order(await dbFactory.Create().TenantQueryable<UserRoleDO>(tenant).Where(it => it.UserId == userId)
+        HashSetUtils.Order(await dbFactory.Create().TenantQueryable<UserRoleDO>(tenant).Where(it => it.UserId == userId)
             .OrderBy(it => it.Id).Select(it => it.RoleId).ToListAsync().ConfigureAwait(false));
 
     /// <summary>roleIds 含 null 成员时 Java 插入 role_id 为 NULL 的行失败、整体回滚，这里不写库直接按系统异常。</summary>
@@ -100,9 +100,9 @@ internal sealed class PermissionAssignService(DbFactory dbFactory, RoleService r
     /// <summary>PermissionServiceImpl#assignRoleMenu：在调用方事务里按差集新增（insertBatch，补审计字段）、删除（delete(Wrapper)）。</summary>
     internal async Task AssignRoleMenuAsync(ISqlSugarClient tx, TenantScope tenant, long? operatorId, long roleId, IEnumerable<long> menuIds)
     {
-        var current = JavaHashSet.Order(await tx.TenantQueryable<RoleMenuDO>(tenant).Where(it => it.RoleId == roleId).OrderBy(it => it.Id)
+        var current = HashSetUtils.Order(await tx.TenantQueryable<RoleMenuDO>(tenant).Where(it => it.RoleId == roleId).OrderBy(it => it.Id)
             .Select(it => it.MenuId).ToListAsync().ConfigureAwait(false));
-        var wanted = JavaHashSet.Order(menuIds);
+        var wanted = HashSetUtils.Order(menuIds);
         var now = clock.Now();
         foreach (var menuId in wanted.Except(current))
         {
@@ -120,9 +120,9 @@ internal sealed class PermissionAssignService(DbFactory dbFactory, RoleService r
     /// <summary>PermissionServiceImpl#assignUserRole：在调用方事务里按差集新增、删除用户的角色。</summary>
     internal async Task AssignUserRoleAsync(ISqlSugarClient tx, TenantScope tenant, long? operatorId, long userId, IEnumerable<long> roleIds)
     {
-        var current = JavaHashSet.Order(await tx.TenantQueryable<UserRoleDO>(tenant).Where(it => it.UserId == userId).OrderBy(it => it.Id)
+        var current = HashSetUtils.Order(await tx.TenantQueryable<UserRoleDO>(tenant).Where(it => it.UserId == userId).OrderBy(it => it.Id)
             .Select(it => it.RoleId).ToListAsync().ConfigureAwait(false));
-        var wanted = JavaHashSet.Order(roleIds);
+        var wanted = HashSetUtils.Order(roleIds);
         var now = clock.Now();
         foreach (var roleId in wanted.Except(current))
         {

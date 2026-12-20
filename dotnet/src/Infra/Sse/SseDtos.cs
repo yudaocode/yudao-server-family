@@ -1,4 +1,4 @@
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Validation;
 
 namespace Yudao.Module.Infra.Sse;
 

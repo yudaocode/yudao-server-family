@@ -1,10 +1,12 @@
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 
 namespace Yudao.Module.Infra.Itnum;
@@ -217,9 +219,9 @@ internal sealed class ItNumService(DbFactory dbFactory, AppClock clock) : IItNum
         var rateRangeEnd = rateRangeRange.Length > 1 ? rateRangeRange[1] : null;
         var page = await PageQueries.SelectPageAsync(
             () => db.TenantQueryable<ItNumDO>(tenant)
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name!.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name!.Contains(request.Name!))
                 .WhereIF(request.Qty is not null, it => it.Qty > request.Qty)
-                .WhereIF(JavaText.HasText(request.Stock), db.QuoteName("stock") + " LIKE CONCAT('%', @p2, '%')", new { p2 = request.Stock })
+                .WhereIF(StringUtils.HasText(request.Stock), db.QuoteName("stock") + " LIKE CONCAT('%', @p2, '%')", new { p2 = request.Stock })
                 .WhereIF(serialBegin is not null, it => it.Serial >= serialBegin)
                 .WhereIF(serialEnd is not null, it => it.Serial <= serialEnd)
                 .WhereIF(levelBegin is not null, it => it.Level >= levelBegin)
@@ -229,13 +231,13 @@ internal sealed class ItNumService(DbFactory dbFactory, AppClock clock) : IItNum
                 .WhereBigDecimal(db, "cost", "<=", request.Cost, "p7")
                 .WhereBigDecimal(db, "discount", ">=", discountBegin, "p8_0")
                 .WhereBigDecimal(db, "discount", "<=", discountEnd, "p8_1")
-                .WhereIF(JavaText.HasText(request.Fee), db.QuoteName("fee") + " LIKE CONCAT('%', @p9, '%')", new { p9 = request.Fee })
+                .WhereIF(StringUtils.HasText(request.Fee), db.QuoteName("fee") + " LIKE CONCAT('%', @p9, '%')", new { p9 = request.Fee })
                 .WhereIF(request.Score is not null, db.QuoteName("score") + " >= @p10", new { p10 = request.Score })
                 .WhereIF(request.Weight is not null, db.QuoteName("weight") + " = @p11", new { p11 = request.Weight })
                 .WhereIF(request.Ratio is not null, db.QuoteName("ratio") + " < @p12", new { p12 = request.Ratio })
                 .WhereIF(request.Rate is not null, db.QuoteName("rate") + " = @p13", new { p13 = request.Rate })
-                .WhereIF(JavaText.HasText(request.Birthday), db.QuoteName("birthday") + " LIKE CONCAT('%', @p14, '%')", new { p14 = request.Birthday })
-                .WhereIF(JavaText.HasText(request.VisitTime), db.QuoteName("visit_time") + " LIKE CONCAT('%', @p15, '%')", new { p15 = request.VisitTime })
+                .WhereIF(StringUtils.HasText(request.Birthday), db.QuoteName("birthday") + " LIKE CONCAT('%', @p14, '%')", new { p14 = request.Birthday })
+                .WhereIF(StringUtils.HasText(request.VisitTime), db.QuoteName("visit_time") + " LIKE CONCAT('%', @p15, '%')", new { p15 = request.VisitTime })
                 .WhereIF(scoreRangeBegin is not null, db.QuoteName("score_range") + " >= @p16_0", new { p16_0 = scoreRangeBegin })
                 .WhereIF(scoreRangeEnd is not null, db.QuoteName("score_range") + " <= @p16_1", new { p16_1 = scoreRangeEnd })
                 .WhereIF(rateRangeBegin is not null, db.QuoteName("rate_range") + " >= @p17_0", new { p17_0 = rateRangeBegin })

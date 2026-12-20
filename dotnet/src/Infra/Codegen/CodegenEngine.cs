@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Scriban;
 using Scriban.Runtime;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
 using Yudao.Module.Infra.Dal;
 
 namespace Yudao.Module.Infra.Codegen;

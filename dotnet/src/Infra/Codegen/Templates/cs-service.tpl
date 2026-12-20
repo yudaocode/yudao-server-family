@@ -7,10 +7,14 @@ using System.Text.Json;
 <%end%>
 using Microsoft.Extensions.DependencyInjection;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+<%if Cs.HasLikeQuery%>
+using Yudao.Framework.Common.Util;
+<%end%>
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 
 namespace <%Cs.Namespace%>;

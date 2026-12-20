@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Linq.Expressions;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.OperateLog;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
@@ -173,8 +175,8 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
         var end = request.CreateTime is { Length: > 1 } range2 ? range2[1] : null;
         var page = await PageQueries.SelectPageAsync(
             () => db.TenantQueryable<RoleDO>(tenant)
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name.Contains(request.Name!))
-                .WhereIF(JavaText.HasText(request.Code), it => it.Code.Contains(request.Code!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.Code), it => it.Code.Contains(request.Code!))
                 .WhereIF(request.Status is not null, it => it.Status == request.Status)
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),
@@ -204,7 +206,7 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
         var update = db.TenantUpdateable<RoleDO>(tenant).SetColumns(it => it.DataScope == dataScope);
         if (deptIds is not null)
         {
-            var text = JsonLongSet.Format(JavaHashSet.Order(deptIds.Select(deptId => deptId!.Value).ToList()));
+            var text = JsonLongSet.Format(HashSetUtils.Order(deptIds.Select(deptId => deptId!.Value).ToList()));
             update = update.SetColumns(it => it.DataScopeDeptIds == text);
         }
         await update.UpdateFill(clock.Now(), operatorId).Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false);
@@ -254,7 +256,7 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
         {
             throw ServiceException.Of(ErrorCodeConstants.RoleNameDuplicate, name);
         }
-        if (!JavaText.HasText(code))
+        if (!StringUtils.HasText(code))
         {
             return;
         }

@@ -1,9 +1,11 @@
 using SqlSugar;
 using Yudao.Framework.ApiLog;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Module.Infra.Dal;
 using Yudao.Module.Infra.Enums;
 
@@ -120,7 +122,7 @@ internal sealed class ApiLogService(DbFactory dbFactory, AppClock clock) : IApiL
                 .WhereIF(request.UserId is not null, it => it.UserId == request.UserId)
                 .WhereIF(request.UserType is not null, it => it.UserType == request.UserType)
                 .WhereIF(!string.IsNullOrEmpty(request.ApplicationName), it => it.ApplicationName == request.ApplicationName)
-                .WhereIF(JavaText.HasText(request.RequestUrl), it => it.RequestUrl.Contains(request.RequestUrl!))
+                .WhereIF(StringUtils.HasText(request.RequestUrl), it => it.RequestUrl.Contains(request.RequestUrl!))
                 .WhereIF(begin is not null, it => it.BeginTime >= begin)
                 .WhereIF(end is not null, it => it.BeginTime <= end)
                 .WhereIF(request.Duration is not null, it => it.Duration >= request.Duration)
@@ -149,7 +151,7 @@ internal sealed class ApiLogService(DbFactory dbFactory, AppClock clock) : IApiL
                 .WhereIF(request.UserId is not null, it => it.UserId == request.UserId)
                 .WhereIF(request.UserType is not null, it => it.UserType == request.UserType)
                 .WhereIF(!string.IsNullOrEmpty(request.ApplicationName), it => it.ApplicationName == request.ApplicationName)
-                .WhereIF(JavaText.HasText(request.RequestUrl), it => it.RequestUrl.Contains(request.RequestUrl!))
+                .WhereIF(StringUtils.HasText(request.RequestUrl), it => it.RequestUrl.Contains(request.RequestUrl!))
                 .WhereIF(begin is not null, it => it.ExceptionTime >= begin)
                 .WhereIF(end is not null, it => it.ExceptionTime <= end)
                 .WhereIF(request.ProcessStatus is not null, it => it.ProcessStatus == request.ProcessStatus),

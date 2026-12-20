@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Xunit;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Json;
 

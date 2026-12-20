@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Http;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 
@@ -173,11 +174,11 @@ public static class HttpContextExtensions
         {
             token = await ServletParameters.GetAsync(context, SecurityConstants.TokenParameter).ConfigureAwait(false) ?? "";
         }
-        if (!JavaText.HasText(token))
+        if (!StringUtils.HasText(token))
         {
             return "";
         }
         var index = token.IndexOf("Bearer ", StringComparison.Ordinal);
-        return index >= 0 ? JavaText.Trim(token[(index + 7)..]) : token;
+        return index >= 0 ? StringUtils.Trim(token[(index + 7)..]) : token;
     }
 }

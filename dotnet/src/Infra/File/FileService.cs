@@ -1,9 +1,11 @@
 using System.Security.Cryptography;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.Infra.Dal;
 using Yudao.Module.Infra.Enums;
@@ -268,8 +270,8 @@ internal sealed class FileService(DbFactory dbFactory, AppClock clock, FileConfi
         var end = request.CreateTime is { Length: > 1 } range2 ? range2[1] : null;
         var page = await PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<FileDO>()
-                .WhereIF(JavaText.HasText(request.Path), it => it.Path.Contains(request.Path!))
-                .WhereIF(JavaText.HasText(request.Type), it => it.Type!.Contains(request.Type!))
+                .WhereIF(StringUtils.HasText(request.Path), it => it.Path.Contains(request.Path!))
+                .WhereIF(StringUtils.HasText(request.Type), it => it.Type!.Contains(request.Type!))
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc)).ConfigureAwait(false);

@@ -1,9 +1,9 @@
 using System.Collections;
 using System.ComponentModel.DataAnnotations;
 using System.Text.RegularExpressions;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 
-namespace Yudao.Framework.Validation;
+namespace Yudao.Framework.Common.Validation;
 
 /// <summary>
 /// Jakarta <c>@NotNull</c>：null 不通过。文案取自 Java VO 的注解。
@@ -42,7 +42,7 @@ public sealed class NotBlankAttribute : ValidationAttribute
 {
     public NotBlankAttribute(string message) : base(message) { }
 
-    public override bool IsValid(object? value) => value is string text && JavaText.Trim(text).Length > 0;
+    public override bool IsValid(object? value) => value is string text && StringUtils.Trim(text).Length > 0;
 }
 
 /// <summary>

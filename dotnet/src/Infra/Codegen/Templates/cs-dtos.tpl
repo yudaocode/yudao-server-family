@@ -1,6 +1,9 @@
 using System.Text.Json.Serialization;
-using Yudao.Framework.Common;
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Pojo;
+<%if Cs.HasBigDecimalQuery%>
+using Yudao.Framework.Common.Util;
+<%end%>
+using Yudao.Framework.Common.Validation;
 
 namespace <%Cs.Namespace%>;
 

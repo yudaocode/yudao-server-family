@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
 

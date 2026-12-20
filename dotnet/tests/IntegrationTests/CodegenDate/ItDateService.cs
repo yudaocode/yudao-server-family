@@ -1,9 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 
 namespace Yudao.Module.Infra.Itdate;
@@ -109,7 +111,7 @@ internal sealed class ItDateService(DbFactory dbFactory, AppClock clock) : IItDa
         var birthdayValue = request.Birthday?.ToDateTime(TimeOnly.MinValue);
         var page = await PageQueries.SelectPageAsync(
             () => db.TenantQueryable<ItDateDO>(tenant)
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name!.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name!.Contains(request.Name!))
                 .WhereIF(birthdayValue is not null, it => it.Birthday == birthdayValue)
                 .WhereIF(visitDateBegin is not null, it => it.VisitDate >= visitDateBegin)
                 .WhereIF(visitDateEnd is not null, it => it.VisitDate <= visitDateEnd)

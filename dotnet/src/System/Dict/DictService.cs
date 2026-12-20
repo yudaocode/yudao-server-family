@@ -1,9 +1,11 @@
 using System.Linq.Expressions;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
@@ -151,8 +153,8 @@ internal sealed class DictTypeService(DbFactory dbFactory, AppClock clock) : IDi
         var end = request.CreateTime is { Length: > 1 } range2 ? range2[1] : null;
         var page = await PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<DictTypeDO>()
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name.Contains(request.Name!))
-                .WhereIF(JavaText.HasText(request.Type), it => it.Type.Contains(request.Type!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.Type), it => it.Type.Contains(request.Type!))
                 .WhereIF(request.Status is not null, it => it.Status == request.Status)
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),
@@ -311,7 +313,7 @@ internal sealed class DictDataService(DbFactory dbFactory, AppClock clock) : IDi
         var db = dbFactory.Create();
         var page = await PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<DictDataDO>()
-                .WhereIF(JavaText.HasText(request.Label), it => it.Label.Contains(request.Label!))
+                .WhereIF(StringUtils.HasText(request.Label), it => it.Label.Contains(request.Label!))
                 // eqIfPresent 按 ObjectUtil.isNotEmpty：空串不加条件，纯空白照常比较
                 .WhereIF(!string.IsNullOrEmpty(request.DictType), it => it.DictType == request.DictType)
                 .WhereIF(request.Status is not null, it => it.Status == request.Status),

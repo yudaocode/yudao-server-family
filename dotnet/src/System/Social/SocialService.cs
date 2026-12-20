@@ -7,10 +7,12 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using SqlSugar;
 using StackExchange.Redis;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
@@ -176,10 +178,10 @@ internal sealed partial class SocialService(
         var db = dbFactory.Create();
         var page = await PageQueries.SelectPageAsync(
             () => db.TenantQueryable<SocialClientDO>(scope)
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name.Contains(request.Name!))
                 .WhereIF(request.SocialType is not null, it => it.SocialType == request.SocialType)
                 .WhereIF(request.UserType is not null, it => it.UserType == request.UserType)
-                .WhereIF(JavaText.HasText(request.ClientId), it => it.ClientId.Contains(request.ClientId!))
+                .WhereIF(StringUtils.HasText(request.ClientId), it => it.ClientId.Contains(request.ClientId!))
                 .WhereIF(request.Status is not null, it => it.Status == request.Status),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc)).ConfigureAwait(false);
         return page.Map(SocialClientRespVO.Of);
@@ -551,8 +553,8 @@ internal sealed partial class SocialService(
         var page = await PageQueries.SelectPageAsync(
             () => db.TenantQueryable<SocialUserDO>(scope)
                 .WhereIF(request.Type is not null, it => it.Type == request.Type)
-                .WhereIF(JavaText.HasText(request.Nickname), it => it.Nickname!.Contains(request.Nickname!))
-                .WhereIF(JavaText.HasText(request.Openid), it => it.Openid.Contains(request.Openid!))
+                .WhereIF(StringUtils.HasText(request.Nickname), it => it.Nickname!.Contains(request.Nickname!))
+                .WhereIF(StringUtils.HasText(request.Openid), it => it.Openid.Contains(request.Openid!))
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc)).ConfigureAwait(false);

@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Yudao.Framework.Captcha;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.DataPermission;
 using Yudao.Framework.Db;
 using Yudao.Framework.OperateLog;

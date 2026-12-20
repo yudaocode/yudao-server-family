@@ -1,5 +1,6 @@
-using Yudao.Framework.Common;
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Validation;
 using Yudao.Module.System.Dal;
 
 namespace Yudao.Module.System.Permission;
@@ -85,7 +86,7 @@ public sealed class RoleRespVO
         Type = row.Type,
         Remark = row.Remark,
         DataScope = row.DataScope,
-        DataScopeDeptIds = JsonLongSet.ParseWithNulls(row.DataScopeDeptIds) is { } ids ? JavaHashSet.OrderWithNulls(ids) : null,
+        DataScopeDeptIds = JsonLongSet.ParseWithNulls(row.DataScopeDeptIds) is { } ids ? HashSetUtils.OrderWithNulls(ids) : null,
         CreateTime = row.CreateTime,
     };
 }

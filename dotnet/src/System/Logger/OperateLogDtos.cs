@@ -1,4 +1,4 @@
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
 using Yudao.Module.System.Dal;
 
 namespace Yudao.Module.System.Logger;

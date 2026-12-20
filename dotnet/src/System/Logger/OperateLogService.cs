@@ -1,9 +1,10 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.OperateLog;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Module.System.Dal;
 
 namespace Yudao.Module.System.Logger;
@@ -36,15 +37,15 @@ internal sealed class OperateLogService(DbFactory dbFactory, AppClock clock) : I
                 TraceId = "",
                 UserId = request.UserId ?? 0,
                 UserType = request.UserType,
-                Type = JavaText.Truncate(record.Type, 50),
-                SubType = JavaText.Truncate(record.SubType, 50),
+                Type = StringUtils.Truncate(record.Type, 50),
+                SubType = StringUtils.Truncate(record.SubType, 50),
                 BizId = record.BizId,
-                Action = JavaText.Truncate(record.Action, 2000),
-                Extra = JavaText.Truncate(record.Extra, 2000),
-                RequestMethod = JavaText.Truncate(request.Method, 16),
-                RequestUrl = JavaText.Truncate(request.Url, 255),
-                UserIp = JavaText.Truncate(request.UserIp, 50),
-                UserAgent = JavaText.Truncate(request.UserAgent, 512),
+                Action = StringUtils.Truncate(record.Action, 2000),
+                Extra = StringUtils.Truncate(record.Extra, 2000),
+                RequestMethod = StringUtils.Truncate(request.Method, 16),
+                RequestUrl = StringUtils.Truncate(request.Url, 255),
+                UserIp = StringUtils.Truncate(request.UserIp, 50),
+                UserAgent = StringUtils.Truncate(request.UserAgent, 512),
                 TenantId = tenantId,
             };
             await db.InsertAsync(row, clock.Now(), null).ConfigureAwait(false);
@@ -67,9 +68,9 @@ internal sealed class OperateLogService(DbFactory dbFactory, AppClock clock) : I
             () => db.TenantQueryable<OperateLogDO>(tenant)
                 .WhereIF(request.UserId is not null, it => it.UserId == request.UserId)
                 .WhereIF(request.BizId is not null, it => it.BizId == request.BizId)
-                .WhereIF(JavaText.HasText(request.Type), it => it.Type.Contains(request.Type!))
-                .WhereIF(JavaText.HasText(request.SubType), it => it.SubType.Contains(request.SubType!))
-                .WhereIF(JavaText.HasText(request.Action), it => it.Action.Contains(request.Action!))
+                .WhereIF(StringUtils.HasText(request.Type), it => it.Type.Contains(request.Type!))
+                .WhereIF(StringUtils.HasText(request.SubType), it => it.SubType.Contains(request.SubType!))
+                .WhereIF(StringUtils.HasText(request.Action), it => it.Action.Contains(request.Action!))
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc)).ConfigureAwait(false);

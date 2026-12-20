@@ -1,4 +1,4 @@
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
 
 namespace <%Cs.Namespace%>;
 

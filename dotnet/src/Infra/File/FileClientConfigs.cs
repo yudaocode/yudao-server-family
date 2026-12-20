@@ -5,8 +5,9 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Yudao.Framework.ApiLog;
-using Yudao.Framework.Common;
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Validation;
 using Yudao.Module.Infra.Enums;
 
 namespace Yudao.Module.Infra.File;
@@ -371,7 +372,7 @@ internal static class FileClientConfigs
                 {
                     throw FileConfigFormatException.NumberFormat();
                 }
-                if (JavaText.ParseInt(text, 32) is { } parsed)
+                if (StringUtils.ParseInt(text, 32) is { } parsed)
                 {
                     return (int)parsed;
                 }
@@ -438,7 +439,7 @@ internal static class FileClientConfigs
 
     private static int JavaHexDigit(char c)
     {
-        var digit = JavaText.Digit(c);
+        var digit = StringUtils.Digit(c);
         if (digit >= 0)
         {
             return digit;
@@ -475,7 +476,7 @@ internal static class FileClientConfigs
             {
                 continue;
             }
-            var digit = JavaText.Digit(text[i]);
+            var digit = StringUtils.Digit(text[i]);
             if (digit < 0)
             {
                 break;
@@ -487,7 +488,7 @@ internal static class FileClientConfigs
         {
             for (i++; i < text.Length; i++)
             {
-                var digit = JavaText.Digit(text[i]);
+                var digit = StringUtils.Digit(text[i]);
                 if (digit < 0)
                 {
                     break;
@@ -525,11 +526,11 @@ internal static class FileClientConfigs
     {
         var start = 0;
         var end = text.Length;
-        while (start < end && JavaText.IsBlankChar(text[start]))
+        while (start < end && StringUtils.IsBlankChar(text[start]))
         {
             start++;
         }
-        while (end > start && JavaText.IsBlankChar(text[end - 1]))
+        while (end > start && StringUtils.IsBlankChar(text[end - 1]))
         {
             end--;
         }

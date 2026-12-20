@@ -4,7 +4,8 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Util;
 
 namespace Yudao.Framework.Web.Json;
 
@@ -231,7 +232,7 @@ public static class JavaJsonBody
         switch (reader.TokenType)
         {
             case JsonTokenType.String:
-                var text = JavaText.Trim(reader.GetString()!);
+                var text = StringUtils.Trim(reader.GetString()!);
                 if (text.Length == 0)
                 {
                     return null;
@@ -316,12 +317,12 @@ public static class JavaJsonBody
                     // 日志只记字段路径与分类，不带原值
                     ?? throw new InvalidOperationException($"字段 {path} 的数值超出 {(bits == 32 ? "Integer" : "Long")} 范围");
             case JsonTokenType.String:
-                var text = JavaText.Trim(reader.GetString()!);
+                var text = StringUtils.Trim(reader.GetString()!);
                 if (text.Length == 0 || text == "null")
                 {
                     return null;
                 }
-                return JavaText.ParseInt(text, bits) ?? throw ServiceException.TypeMismatch(text);
+                return StringUtils.ParseInt(text, bits) ?? throw ServiceException.TypeMismatch(text);
             default:
                 throw ServiceException.TypeMismatch(path);
         }
@@ -348,7 +349,7 @@ public static class JavaJsonBody
                 }
                 return number.TrimStart('-').Trim('0').Length > 0;
             case JsonTokenType.String:
-                var text = JavaText.Trim(reader.GetString()!);
+                var text = StringUtils.Trim(reader.GetString()!);
                 return text switch
                 {
                     "" or "null" => null,

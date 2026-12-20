@@ -1,10 +1,10 @@
 using System.Globalization;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Module.System.Dal;
 
 namespace Yudao.Module.System.User;
@@ -55,7 +55,7 @@ internal sealed class AdminUserService(DbFactory dbFactory, AdminUserRepository 
     /// login_ip 按列宽 50 个字符截断（Java 遇到超长的代理头在 MySQL 严格模式下写库失败，见「与 Java 的差异」）。
     /// </summary>
     public Task UpdateUserLoginAsync(TenantScope scope, long id, string ip, long? operatorId) =>
-        repository.UpdateLoginAsync(dbFactory.Create(), scope, id, JavaText.Truncate(ip, LoginIpWidth), operatorId, clock.Now());
+        repository.UpdateLoginAsync(dbFactory.Create(), scope, id, StringUtils.Truncate(ip, LoginIpWidth), operatorId, clock.Now());
 
     /// <summary>Spring BCryptPasswordEncoder#matches。</summary>
     public static bool IsPasswordMatch(string raw, string encoded) => PasswordEncoder.Matches(raw, encoded);

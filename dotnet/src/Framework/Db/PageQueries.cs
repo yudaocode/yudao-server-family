@@ -1,5 +1,5 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
 
 namespace Yudao.Framework.Db;
 

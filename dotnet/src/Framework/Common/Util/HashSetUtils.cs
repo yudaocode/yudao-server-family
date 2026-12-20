@@ -1,11 +1,11 @@
-namespace Yudao.Framework.Common;
+namespace Yudao.Framework.Common.Util;
 
 /// <summary>
 /// Java 接口里的 <c>Set&lt;Long&gt;</c>（CollectionUtils.convertSet、Jackson 反序列化的 Set）都是逐个 add 的 HashSet，序列化成 JSON
 /// 数组时按桶序输出：桶下标为 <c>spread(Long#hashCode) &amp; (容量-1)</c>，同桶按插入顺序；容量从 16 起，元素数超过容量的 0.75 时翻倍。
 /// 已知边界（不模拟）：同一个桶放到第 9 个元素时 Java 提前扩容或树化，遍历顺序与这里不同，只在大量编号对容量同余时出现。
 /// </summary>
-public static class JavaHashSet
+public static class HashSetUtils
 {
     /// <summary>去重后按 Java HashSet 的遍历顺序排列。</summary>
     public static List<long> Order(IEnumerable<long> values)

@@ -1,8 +1,10 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
@@ -160,7 +162,7 @@ internal sealed class OAuth2ClientService(DbFactory dbFactory, AppClock clock) :
         var db = dbFactory.Create();
         var page = await PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<OAuth2ClientDO>()
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name.Contains(request.Name!))
                 .WhereIF(request.Status is not null, it => it.Status == request.Status),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc)).ConfigureAwait(false);
         return page.Map(OAuth2ClientRespVO.Of);

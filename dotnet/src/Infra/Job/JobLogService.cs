@@ -1,5 +1,6 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.Infra.Dal;
@@ -39,7 +40,7 @@ internal sealed class JobLogService(DbFactory dbFactory) : IJobLogService
         var page = await PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<JobLogDO>()
                 .WhereIF(request.JobId is not null, it => it.JobId == request.JobId)
-                .WhereIF(JavaText.HasText(request.HandlerName), it => it.HandlerName.Contains(request.HandlerName!))
+                .WhereIF(StringUtils.HasText(request.HandlerName), it => it.HandlerName.Contains(request.HandlerName!))
                 .WhereIF(request.BeginTime is not null, it => it.BeginTime >= request.BeginTime)
                 .WhereIF(request.EndTime is not null, it => it.EndTime <= request.EndTime)
                 .WhereIF(request.Status is not null, it => it.Status == request.Status),

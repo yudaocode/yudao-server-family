@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 using Xunit;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Enums;

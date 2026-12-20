@@ -1,7 +1,7 @@
 using System.Numerics;
 using SqlSugar;
 using Xunit;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Db;
 using Yudao.Framework.Web;
 
@@ -11,9 +11,9 @@ namespace Yudao.UnitTests.Web;
 /// 超出 .NET decimal 的 BigDecimal 查询值：解析保留 Java 的无标度整数与标度，toString / toPlainString 同 JDK 17，比较条件按库生成 SQL
 /// （值放得进 decimal 时为 decimal 参数，放不下时 PostgreSQL 为 toString 文本参数 CAST 为 numeric、MySQL 为写进 SQL 的 toPlainString）。
 /// </summary>
-public class JavaBigDecimalTests
+public class BigDecimalTests
 {
-    private static JavaBigDecimal Parse(string text)
+    private static BigDecimal Parse(string text)
     {
         Assert.True(SpringConversion.TryParseBigDecimal(text, out var value, out var error), error);
         return value;

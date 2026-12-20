@@ -1,4 +1,4 @@
-namespace Yudao.Framework.Time;
+namespace Yudao.Framework.Common.Util.Time;
 
 /// <summary>
 /// 显式配置时区的时钟。数据库 datetime 列存该时区的墙上时间（与 Java LocalDateTime 一致），

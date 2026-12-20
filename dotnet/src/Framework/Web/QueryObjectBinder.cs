@@ -5,7 +5,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.ModelBinding.Metadata;
 using Microsoft.AspNetCore.Mvc.ModelBinding.Validation;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web.Json;
 
 namespace Yudao.Framework.Web;
@@ -30,7 +31,7 @@ public sealed class FromQueryObjectAttribute : ModelBinderAttribute
 
 /// <summary>
 /// <see cref="FromQueryObjectAttribute"/> 的绑定器。支持的属性类型：string（多个值用 <c>,</c> 连接）、int?、long?、bool?、
-/// JavaBigDecimal?、double?、float?（BigDecimal、Double、Float）与它们的数组 <c>int?[]</c> 等（代码生成 BETWEEN 的 <c>@DateTimeFormat Integer[]</c> 等）、
+/// BigDecimal?、double?、float?（BigDecimal、Double、Float）与它们的数组 <c>int?[]</c> 等（代码生成 BETWEEN 的 <c>@DateTimeFormat Integer[]</c> 等）、
 /// <c>DateTime?[]</c>、<c>DateOnly?[]</c>（<c>LocalDateTime[]</c>、<c>LocalDate[]</c> + <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")</c>），
 /// 不带注解的 <c>DateOnly?</c>、<c>DateTime?</c>（<c>LocalDate</c>、<c>LocalDateTime</c>，代码生成的非 BETWEEN 条件），以及带
 /// <see cref="DateTimeFormatAttribute"/> 的 <c>DateTime?</c>。
@@ -159,7 +160,7 @@ internal sealed class QueryObjectBinder : IModelBinder
         where T : struct
     {
         var text = values[0];
-        if (!JavaText.HasText(text))
+        if (!StringUtils.HasText(text))
         {
             return null;
         }
@@ -182,7 +183,7 @@ internal sealed class QueryObjectBinder : IModelBinder
         where T : struct
     {
         var text = values[0];
-        if (!JavaText.HasText(text))
+        if (!StringUtils.HasText(text))
         {
             return null;
         }
@@ -240,18 +241,18 @@ internal sealed class QueryObjectBinder : IModelBinder
 
         public static readonly NumberKind Int64 = new("java.lang.Long", false, ParseInt64, (a, b) => new long?[] { (long?)a, (long?)b });
 
-        public static readonly NumberKind BigDecimal = new("java.math.BigDecimal", true, ParseBigDecimal, (a, b) => new JavaBigDecimal?[] { (JavaBigDecimal?)a, (JavaBigDecimal?)b });
+        public static readonly NumberKind BigDecimal = new("java.math.BigDecimal", true, ParseBigDecimal, (a, b) => new BigDecimal?[] { (BigDecimal?)a, (BigDecimal?)b });
 
         public static readonly NumberKind Double = new("java.lang.Double", true, ParseDouble, (a, b) => new double?[] { (double?)a, (double?)b });
 
         public static readonly NumberKind Float = new("java.lang.Float", true, ParseFloat, (a, b) => new float?[] { (float?)a, (float?)b });
 
         public static NumberKind? OfScalar(Type type) =>
-            type == typeof(int?) ? Int32 : type == typeof(long?) ? Int64 : type == typeof(JavaBigDecimal?) ? BigDecimal
+            type == typeof(int?) ? Int32 : type == typeof(long?) ? Int64 : type == typeof(BigDecimal?) ? BigDecimal
             : type == typeof(double?) ? Double : type == typeof(float?) ? Float : null;
 
         public static NumberKind? OfArray(Type type) =>
-            type == typeof(int?[]) ? Int32 : type == typeof(long?[]) ? Int64 : type == typeof(JavaBigDecimal?[]) ? BigDecimal
+            type == typeof(int?[]) ? Int32 : type == typeof(long?[]) ? Int64 : type == typeof(BigDecimal?[]) ? BigDecimal
             : type == typeof(double?[]) ? Double : type == typeof(float?[]) ? Float : null;
 
         private static bool ParseInteger(string trimmed, int bits, out object? value, out string error)
@@ -357,7 +358,7 @@ internal sealed class QueryObjectBinder : IModelBinder
             IReadOnlyList<string> items = !single ? plain
                 : !kind.SplitSingle ? plain
                 : plain[0].Length == 0 ? []
-                : plain[0].Split(',').Select(JavaText.Trim).ToList();
+                : plain[0].Split(',').Select(StringUtils.Trim).ToList();
             foreach (var item in items)
             {
                 if (TryConvertNumber(kind, item, out var value, out _))

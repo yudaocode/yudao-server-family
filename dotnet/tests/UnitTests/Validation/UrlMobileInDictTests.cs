@@ -1,8 +1,8 @@
 using ValidationContext = System.ComponentModel.DataAnnotations.ValidationContext;
 using ValidationResult = System.ComponentModel.DataAnnotations.ValidationResult;
 using Xunit;
+using Yudao.Framework.Common.Validation;
 using Yudao.Framework.Dict;
-using Yudao.Framework.Validation;
 
 namespace Yudao.UnitTests.Validation;
 

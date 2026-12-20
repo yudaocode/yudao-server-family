@@ -1,10 +1,12 @@
 using Microsoft.Extensions.Logging;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Json;
 using Yudao.Module.System.Dal;
@@ -298,8 +300,8 @@ internal sealed partial class MailService(
     /// </summary>
     internal static MailSmtpAccount SmtpAccountOf(MailAccountDO account)
     {
-        var host = JavaText.IsBlank(account.Host) ? "smtp." + account.Mail[(account.Mail.IndexOf('@', StringComparison.Ordinal) + 1)..] : account.Host;
-        var username = JavaText.IsBlank(account.Username) ? account.Mail : account.Username;
+        var host = StringUtils.IsBlank(account.Host) ? "smtp." + account.Mail[(account.Mail.IndexOf('@', StringComparison.Ordinal) + 1)..] : account.Host;
+        var username = StringUtils.IsBlank(account.Username) ? account.Mail : account.Username;
         return new MailSmtpAccount(host, account.Port, username, account.Password, account.SslEnable, account.StarttlsEnable, account.Timeout);
     }
 

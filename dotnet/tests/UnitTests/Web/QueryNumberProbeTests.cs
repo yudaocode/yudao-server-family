@@ -2,7 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Xunit;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web;
 
 namespace Yudao.UnitTests.Web;
@@ -66,7 +67,7 @@ public class QueryNumberProbeTests
     private static string Canonical(object? value) => value switch
     {
         null => "null",
-        JavaBigDecimal number => number.ToString(),
+        BigDecimal number => number.ToString(),
         double number => number.ToString("R", CultureInfo.InvariantCulture),
         float number => number.ToString("R", CultureInfo.InvariantCulture),
         IFormattable number => number.ToString(null, CultureInfo.InvariantCulture),

@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Ip;
 using Yudao.Framework.Web;
 

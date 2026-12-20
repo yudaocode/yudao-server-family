@@ -1,8 +1,9 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.System.Dal;
 
@@ -114,7 +115,7 @@ internal sealed class NotifyMessageRepository
             () => db.TenantQueryable<NotifyMessageDO>(tenant)
                 .WhereIF(request.UserId is not null, it => it.UserId == request.UserId)
                 .WhereIF(request.UserType is not null, it => it.UserType == request.UserType)
-                .WhereIF(JavaText.HasText(request.TemplateCode), it => it.TemplateCode.Contains(request.TemplateCode!))
+                .WhereIF(StringUtils.HasText(request.TemplateCode), it => it.TemplateCode.Contains(request.TemplateCode!))
                 .WhereIF(request.TemplateType is not null, it => it.TemplateType == request.TemplateType)
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),

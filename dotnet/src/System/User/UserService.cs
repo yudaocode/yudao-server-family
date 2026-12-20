@@ -2,13 +2,15 @@ using System.Data;
 using System.Globalization;
 using System.Linq.Expressions;
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.DataPermission;
 using Yudao.Framework.Db;
 using Yudao.Framework.OperateLog;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Dept;
@@ -344,8 +346,8 @@ internal sealed class UserService(
         var end = request.CreateTime is { Length: > 1 } range2 ? range2[1] : null;
         var page = await PageQueries.SelectPageAsync(
             () => Query(db, tenant, dataScope)
-                .WhereIF(JavaText.HasText(request.Username), it => it.Username.Contains(request.Username!))
-                .WhereIF(JavaText.HasText(request.Mobile), it => it.Mobile!.Contains(request.Mobile!))
+                .WhereIF(StringUtils.HasText(request.Username), it => it.Username.Contains(request.Username!))
+                .WhereIF(StringUtils.HasText(request.Mobile), it => it.Mobile!.Contains(request.Mobile!))
                 .WhereIF(request.Status is not null, it => it.Status == request.Status)
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end)
@@ -404,11 +406,11 @@ internal sealed class UserService(
 
     public async Task<IReadOnlyList<UserSimpleRespVO>> GetSimpleUserListByNicknameAsync(TenantScope tenant, DataPermissionScope dataScope, string nickname)
     {
-        if (JavaText.IsBlank(nickname))
+        if (StringUtils.IsBlank(nickname))
         {
             return [];
         }
-        var keyword = JavaText.Trim(nickname);
+        var keyword = StringUtils.Trim(nickname);
         var db = dbFactory.Create();
         var rows = await Query(db, tenant, dataScope).Where(it => it.Nickname.Contains(keyword)).OrderBy(it => it.Id).ToListAsync()
             .ConfigureAwait(false);
@@ -427,7 +429,7 @@ internal sealed class UserService(
         var db = dbFactory.Create();
         var user = await SelectFirstAsync(db, tenant, ProfileIgnore, it => it.Id == userId).ConfigureAwait(false)
             ?? throw new InvalidOperationException("个人中心取不到登录用户（Java NPE）");
-        var roleIds = JavaHashSet.Order(await permissionRepository.SelectUserRoleIdsAsync(db, tenant, userId).ConfigureAwait(false));
+        var roleIds = HashSetUtils.Order(await permissionRepository.SelectUserRoleIdsAsync(db, tenant, userId).ConfigureAwait(false));
         var roles = (await permissionRepository.SelectRolesByIdsAsync(db, tenant, roleIds).ConfigureAwait(false)).ToDictionary(role => role.Id);
         DeptSimpleRespVO? dept = null;
         if (user.DeptId is { } deptId)
@@ -551,7 +553,7 @@ internal sealed class UserService(
             {
                 throw ServiceException.Of(ErrorCodeConstants.PostNotFound);
             }
-            await postService.ValidatePostListAsync(tx, tenant, JavaHashSet.Order(postIds.Select(postId => postId!.Value))).ConfigureAwait(false);
+            await postService.ValidatePostListAsync(tx, tenant, HashSetUtils.Order(postIds.Select(postId => postId!.Value))).ConfigureAwait(false);
         }
         return old;
     }
@@ -560,7 +562,7 @@ internal sealed class UserService(
     private static async Task ValidateUniqueAsync(ISqlSugarClient db, TenantScope tenant, DataPermissionScope dataScope, long? id,
         Expression<Func<AdminUserDO, bool>> where, string? value, ErrorCode errorCode)
     {
-        if (JavaText.IsBlank(value))
+        if (StringUtils.IsBlank(value))
         {
             return;
         }
@@ -596,9 +598,9 @@ internal sealed class UserService(
     private static async Task UpdateUserPostAsync(ISqlSugarClient tx, TenantScope tenant, long? operatorId, long userId, IReadOnlyList<long> postIds,
         DateTime now)
     {
-        var current = JavaHashSet.Order(await tx.TenantQueryable<UserPostDO>(tenant).Where(it => it.UserId == userId).OrderBy(it => it.Id)
+        var current = HashSetUtils.Order(await tx.TenantQueryable<UserPostDO>(tenant).Where(it => it.UserId == userId).OrderBy(it => it.Id)
             .Select(it => it.PostId).ToListAsync().ConfigureAwait(false));
-        var wanted = JavaHashSet.Order(postIds);
+        var wanted = HashSetUtils.Order(postIds);
         foreach (var postId in wanted.Except(current))
         {
             await tx.InsertAsync(new UserPostDO { UserId = userId, PostId = postId, TenantId = tenant.InsertId }, now, operatorId)
@@ -638,8 +640,8 @@ internal sealed class UserService(
         async Task<string> SexLabelAsync(string? value) =>
             string.IsNullOrEmpty(value) ? "" : await DictDataService.ParseDictDataLabelAsync(tx, DictTypeUserSex, value).ConfigureAwait(false) ?? "";
 
-        var oldPosts = JavaHashSet.Order(JsonLongSet.Parse(old.PostIds) ?? []);
-        var newPosts = JavaHashSet.Order(request.PostIds?.Select(id => id!.Value) ?? []);
+        var oldPosts = HashSetUtils.Order(JsonLongSet.Parse(old.PostIds) ?? []);
+        var newPosts = HashSetUtils.Order(request.PostIds?.Select(id => id!.Value) ?? []);
         var added = new List<string>();
         foreach (var id in newPosts.Except(oldPosts))
         {
@@ -678,7 +680,7 @@ internal sealed class UserService(
 
     /// <summary>请求的岗位编号按 Java HashSet 去重排序；null 时为 null（调用前已拒绝 null 成员）。</summary>
     private static List<long>? PostIdsOf(UserSaveReqVO request) =>
-        request.PostIds is { } ids ? JavaHashSet.Order(ids.Select(id => id!.Value)) : null;
+        request.PostIds is { } ids ? HashSetUtils.Order(ids.Select(id => id!.Value)) : null;
 
     /// <summary>模板里的变量全部为空串时 mzt 不记录（LogRecordInterceptor）；variables 是这些变量拼起来的文本。</summary>
     private static OperateLogRecord? Record(string subType, long bizId, string variables, string action) =>

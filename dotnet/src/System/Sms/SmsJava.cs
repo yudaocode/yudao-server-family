@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web.Json;
 
 namespace Yudao.Module.System.Sms;
@@ -188,7 +188,7 @@ internal static partial class SmsJava
 
     /// <summary>阿里云签名用的编码：表单编码后 <c>+</c>→<c>%20</c>、<c>*</c>→<c>%2A</c>、<c>%7E</c>→<c>~</c>。</summary>
     public static string PercentCode(string text) =>
-        JavaText.UrlEncode(text).Replace("+", "%20", StringComparison.Ordinal).Replace("*", "%2A", StringComparison.Ordinal)
+        StringUtils.UrlEncode(text).Replace("+", "%20", StringComparison.Ordinal).Replace("*", "%2A", StringComparison.Ordinal)
             .Replace("%7E", "~", StringComparison.Ordinal);
 
     /// <summary>Long.valueOf（bits=64）/ Integer.valueOf（bits=32）的解析与异常文案：text 为 null 对应 Java null。</summary>
@@ -198,7 +198,7 @@ internal static partial class SmsJava
         {
             throw JavaException.NumberFormat("Cannot parse null string");
         }
-        return JavaText.ParseInt(text, bits) ?? throw JavaException.NumberFormat("For input string: \"" + text + "\"");
+        return StringUtils.ParseInt(text, bits) ?? throw JavaException.NumberFormat("For input string: \"" + text + "\"");
     }
 
     // ---------- java.time.Instant#parse ----------
@@ -306,7 +306,7 @@ internal static partial class SmsJava
     public static Dictionary<string, string?> DecodeParamMap(string text)
     {
         var result = new Dictionary<string, string?>(StringComparer.Ordinal);
-        if (JavaText.IsBlank(text))
+        if (StringUtils.IsBlank(text))
         {
             return result;
         }
@@ -314,7 +314,7 @@ internal static partial class SmsJava
         if (question > -1)
         {
             text = text[(question + 1)..];
-            if (JavaText.IsBlank(text))
+            if (StringUtils.IsBlank(text))
             {
                 return result;
             }

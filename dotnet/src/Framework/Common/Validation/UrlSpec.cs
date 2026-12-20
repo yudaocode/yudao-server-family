@@ -1,8 +1,8 @@
 using System.Net;
 using System.Net.Sockets;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 
-namespace Yudao.Framework.Validation;
+namespace Yudao.Framework.Common.Validation;
 
 /// <summary>
 /// 判断 <c>new java.net.URL(spec)</c> 是否成功（Hibernate @URL 的 URLValidator 先这样解析，失败即不通过）。只覆盖 JDK 内置协议与
@@ -21,7 +21,7 @@ public static class UrlSpec
 {
     public static bool CanParse(string spec)
     {
-        spec = JavaText.Trim(spec);
+        spec = StringUtils.Trim(spec);
         if (spec.Length >= 4 && spec[..4].Equals("url:", StringComparison.OrdinalIgnoreCase))
         {
             spec = spec[4..];
@@ -130,6 +130,6 @@ public static class UrlSpec
                 port = host[(index + 1)..];
             }
         }
-        return port.Length == 0 || JavaText.ParseInt(port, 32) is >= -1;
+        return port.Length == 0 || StringUtils.ParseInt(port, 32) is >= -1;
     }
 }

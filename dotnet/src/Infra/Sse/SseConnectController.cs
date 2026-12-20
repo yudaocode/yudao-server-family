@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Security;
 using Yudao.Framework.Sse;
 using Yudao.Framework.Web;

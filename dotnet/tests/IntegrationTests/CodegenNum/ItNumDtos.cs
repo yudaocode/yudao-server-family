@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
-using Yudao.Framework.Common;
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Validation;
 
 namespace Yudao.Module.Infra.Itnum;
 
@@ -120,19 +121,19 @@ public sealed class ItNumPageReqVO : PageParam
 
     /// <summary>金额</summary>
     [JsonPropertyName("amount")]
-    public JavaBigDecimal? Amount { get; set; }
+    public BigDecimal? Amount { get; set; }
 
     /// <summary>价格</summary>
     [JsonPropertyName("price")]
-    public JavaBigDecimal? Price { get; set; }
+    public BigDecimal? Price { get; set; }
 
     /// <summary>成本</summary>
     [JsonPropertyName("cost")]
-    public JavaBigDecimal? Cost { get; set; }
+    public BigDecimal? Cost { get; set; }
 
     /// <summary>折扣</summary>
     [JsonPropertyName("discount")]
-    public JavaBigDecimal?[]? Discount { get; set; }
+    public BigDecimal?[]? Discount { get; set; }
 
     /// <summary>费用</summary>
     [JsonPropertyName("fee")]

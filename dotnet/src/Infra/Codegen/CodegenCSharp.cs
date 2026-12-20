@@ -63,7 +63,11 @@ internal sealed class CodegenCsContext
 
     public bool HasJsonQuery => PageColumns.Any(column => column.IsCollection);
 
-    public bool HasLikeQuery => PageColumns.Any(column => column.QueryUsesJavaText);
+    /// <summary>有模糊查询（<c>StringUtils.HasText</c>）时 Service 文件要 Common.Util。</summary>
+    public bool HasLikeQuery => PageColumns.Any(column => column.QueryUsesStringUtils);
+
+    /// <summary>查询对象里有 BigDecimal 字段时 Dtos 文件要 Common.Util。</summary>
+    public bool HasBigDecimalQuery => PageColumns.Any(column => column.QueryType.StartsWith("BigDecimal?", StringComparison.Ordinal));
 
     /// <summary>Service 文件要不要 System.Globalization、System.Text.Json。</summary>
     public bool NeedsGlobalization => HasDecimalSave || HasJsonQuery;
@@ -396,7 +400,7 @@ internal sealed class CodegenCsColumn
 
     public bool QueryRange { get; private set; }
 
-    public bool QueryUsesJavaText { get; private set; }
+    public bool QueryUsesStringUtils { get; private set; }
 
     /// <summary>分页查询里的 <c>.WhereIF(...)</c>（以换行开头，缩进 16 个空格）。</summary>
     public string QueryWhere { get; private set; } = "";
@@ -500,7 +504,7 @@ internal sealed class CodegenCsColumn
             QueryRange = true;
             RangeVar = CodegenNaming.LowerFirst(Property);
             RangeElement = "";
-            if (NumberQueryType == "JavaBigDecimal?")
+            if (NumberQueryType == "BigDecimal?")
             {
                 QueryRaw = true;
                 QueryWhere = $"\n                .WhereBigDecimal(db, {ColumnLiteral}, \">=\", {RangeVar}Begin, \"{param}_0\")"
@@ -521,14 +525,14 @@ internal sealed class CodegenCsColumn
         if (condition == "LIKE")
         {
             QueryType = "string?";
-            QueryUsesJavaText = true;
+            QueryUsesStringUtils = true;
             if (Kind == "string" && !IsCollection)
             {
-                QueryWhere = $"\n                .WhereIF(JavaText.HasText({request}), it => it.{Property}!.Contains({request}!))";
+                QueryWhere = $"\n                .WhereIF(StringUtils.HasText({request}), it => it.{Property}!.Contains({request}!))";
                 return;
             }
             QueryRaw = true;
-            QueryWhere = $"\n                .WhereIF(JavaText.HasText({request}), {RawSql($"{{c}} LIKE CONCAT('%', @{param}, '%')")}, new {{ {param} = {request} }})";
+            QueryWhere = $"\n                .WhereIF(StringUtils.HasText({request}), {RawSql($"{{c}} LIKE CONCAT('%', @{param}, '%')")}, new {{ {param} = {request} }})";
             return;
         }
         var op = condition switch
@@ -564,7 +568,7 @@ internal sealed class CodegenCsColumn
             "!=" => "<>",
             _ => op,
         };
-        if (QueryType == "JavaBigDecimal?")
+        if (QueryType == "BigDecimal?")
         {
             QueryWhere = $"\n                .WhereBigDecimal(db, {ColumnLiteral}, \"{sqlOp}\", {request}, \"{param}\")";
             return;
@@ -574,7 +578,7 @@ internal sealed class CodegenCsColumn
 
     /// <summary>
     /// 数值字段查询值的 C# 类型，照 Java pageReqVO.vm 的 javaType：Long 为 <c>long?</c>，Integer、Short、Byte 为 <c>int?</c>，BigDecimal 为
-    /// <c>JavaBigDecimal?</c>（同 Java 不受 decimal 范围限制，比较由 <c>Db/BigDecimalConditions.WhereBigDecimal</c> 按精确值交给数据库），
+    /// <c>BigDecimal?</c>（同 Java 不受 decimal 范围限制，比较由 <c>Db/BigDecimalConditions.WhereBigDecimal</c> 按精确值交给数据库），
     /// Double 为 <c>double?</c>，Float 为 <c>float?</c>（绑定照 Spring 对各自类型的转换，参数类型同 MyBatis 的 setBigDecimal、setDouble、
     /// setFloat）；其它字段为 null。
     /// </summary>
@@ -586,7 +590,7 @@ internal sealed class CodegenCsColumn
         {
             "Double" => "double?",
             "Float" => "float?",
-            _ => "JavaBigDecimal?",
+            _ => "BigDecimal?",
         },
         _ => null,
     };

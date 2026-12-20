@@ -1,9 +1,11 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Framework.Web;
 using Yudao.Module.Infra.Api;
 using Yudao.Module.System.Dal;
@@ -146,7 +148,7 @@ internal sealed class NoticeRepository
     public Task<PageResult<NoticeDO>> SelectPageAsync(ISqlSugarClient db, TenantScope tenant, NoticePageReqVO request) =>
         PageQueries.SelectPageAsync(
             () => db.TenantQueryable<NoticeDO>(tenant)
-                .WhereIF(JavaText.HasText(request.Title), it => it.Title.Contains(request.Title!))
+                .WhereIF(StringUtils.HasText(request.Title), it => it.Title.Contains(request.Title!))
                 .WhereIF(request.Status is not null, it => it.Status == request.Status),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc));
 

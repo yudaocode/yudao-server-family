@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Yudao.Framework.ApiLog;
-using Yudao.Framework.Common;
 using Yudao.Module.Infra.File.FileType;
 
 namespace Yudao.Module.Infra.File;

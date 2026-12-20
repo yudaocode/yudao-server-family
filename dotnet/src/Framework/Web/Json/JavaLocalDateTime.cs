@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 
 namespace Yudao.Framework.Web.Json;
 
@@ -38,11 +38,11 @@ internal static partial class JavaLocalDateTime
 
     internal static DateTime? Parse(string? text, TimeZoneInfo timeZone, string path)
     {
-        if (JavaText.IsBlank(text))
+        if (StringUtils.IsBlank(text))
         {
             return null;
         }
-        text = JavaText.Trim(text!);
+        text = StringUtils.Trim(text!);
         if (TimestampPattern().IsMatch(text))
         {
             if (!long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var millis)

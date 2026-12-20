@@ -5,7 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using Yudao.Framework.ApiLog;
-using Yudao.Framework.Time;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Web;
 
 namespace Yudao.UnitTests.ApiLog;

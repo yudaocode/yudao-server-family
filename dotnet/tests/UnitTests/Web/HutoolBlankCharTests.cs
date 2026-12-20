@@ -1,5 +1,5 @@
 using Xunit;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 
 namespace Yudao.UnitTests.Web;
 
@@ -20,5 +20,5 @@ public class HutoolBlankCharTests
     [InlineData("\ufeff\u3000 ", true)]
     [InlineData(" a ", false)]
     [InlineData("\u00a0x", false)]
-    public void IsBlankMatchesHutool(string text, bool blank) => Assert.Equal(blank, JavaText.IsBlank(text));
+    public void IsBlankMatchesHutool(string text, bool blank) => Assert.Equal(blank, StringUtils.IsBlank(text));
 }

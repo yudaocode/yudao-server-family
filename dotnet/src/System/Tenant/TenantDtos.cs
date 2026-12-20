@@ -1,8 +1,9 @@
 using ValidationContext = System.ComponentModel.DataAnnotations.ValidationContext;
 using ValidationResult = System.ComponentModel.DataAnnotations.ValidationResult;
 using IValidatableObject = System.ComponentModel.DataAnnotations.IValidatableObject;
-using Yudao.Framework.Common;
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Validation;
 using Yudao.Module.System.Dal;
 
 namespace Yudao.Module.System.Tenant;
@@ -134,7 +135,7 @@ public sealed class TenantPackageRespVO
         Name = row.Name,
         Status = row.Status,
         Remark = row.Remark,
-        MenuIds = JsonLongSet.ParseWithNulls(row.MenuIds) is { } ids ? JavaHashSet.OrderWithNulls(ids) : null,
+        MenuIds = JsonLongSet.ParseWithNulls(row.MenuIds) is { } ids ? HashSetUtils.OrderWithNulls(ids) : null,
         CreateTime = row.CreateTime,
     };
 }
@@ -198,11 +199,11 @@ internal static class TenantWebsites
     {
         var start = 0;
         var end = part.Length;
-        while (start < end && JavaText.IsBlankChar(part[start]))
+        while (start < end && StringUtils.IsBlankChar(part[start]))
         {
             start++;
         }
-        while (end > start && JavaText.IsBlankChar(part[end - 1]))
+        while (end > start && StringUtils.IsBlankChar(part[end - 1]))
         {
             end--;
         }

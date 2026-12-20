@@ -1,4 +1,4 @@
-namespace Yudao.Framework.Common;
+namespace Yudao.Framework.Common.Pojo;
 
 /// <summary>
 /// 不看 data 类型时读取统一响应的结果码与提示（API 访问日志记录 result_code、result_msg）。

@@ -1,4 +1,4 @@
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Web;
 using Yudao.Module.Infra.Dal;
 

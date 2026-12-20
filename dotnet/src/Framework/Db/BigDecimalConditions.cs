@@ -1,5 +1,5 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 
 namespace Yudao.Framework.Db;
 
@@ -25,7 +25,7 @@ public static class BigDecimalConditions
     /// 同一查询里唯一。
     /// </summary>
     public static ISugarQueryable<T> WhereBigDecimal<T>(this ISugarQueryable<T> query, ISqlSugarClient db, string column, string op,
-        JavaBigDecimal? value, string parameter)
+        BigDecimal? value, string parameter)
     {
         if (!Operators.Contains(op))
         {

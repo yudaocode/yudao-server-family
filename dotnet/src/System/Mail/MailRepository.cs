@@ -1,5 +1,6 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
@@ -26,8 +27,8 @@ internal sealed class MailRepository
     public Task<PageResult<MailAccountDO>> SelectAccountPageAsync(ISqlSugarClient db, MailAccountPageReqVO request) =>
         PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<MailAccountDO>()
-                .WhereIF(JavaText.HasText(request.Mail), it => it.Mail.Contains(request.Mail!))
-                .WhereIF(JavaText.HasText(request.Username), it => it.Username.Contains(request.Username!)),
+                .WhereIF(StringUtils.HasText(request.Mail), it => it.Mail.Contains(request.Mail!))
+                .WhereIF(StringUtils.HasText(request.Username), it => it.Username.Contains(request.Username!)),
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc));
 
     /// <summary>updateById：全部字段必写（已校验非 null）。</summary>
@@ -97,8 +98,8 @@ internal sealed class MailRepository
         return PageQueries.SelectPageAsync(
             () => db.QueryableNoTenant<MailTemplateDO>()
                 .WhereIF(request.Status is not null, it => it.Status == request.Status)
-                .WhereIF(JavaText.HasText(request.Code), it => it.Code.Contains(request.Code!))
-                .WhereIF(JavaText.HasText(request.Name), it => it.Name.Contains(request.Name!))
+                .WhereIF(StringUtils.HasText(request.Code), it => it.Code.Contains(request.Code!))
+                .WhereIF(StringUtils.HasText(request.Name), it => it.Name.Contains(request.Name!))
                 .WhereIF(request.AccountId is not null, it => it.AccountId == request.AccountId)
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end),
@@ -175,7 +176,7 @@ internal sealed class MailRepository
                     .WhereIF(request.SendStatus is not null, it => it.SendStatus == request.SendStatus)
                     .WhereIF(begin is not null, it => it.SendTime >= begin)
                     .WhereIF(end is not null, it => it.SendTime <= end);
-                return JavaText.IsBlank(toMail) ? query : query.Where(db.FindInSet("@toMail", "to_mails"), new { toMail });
+                return StringUtils.IsBlank(toMail) ? query : query.Where(db.FindInSet("@toMail", "to_mails"), new { toMail });
             },
             request, query => query.OrderBy(it => it.Id, OrderByType.Desc));
     }

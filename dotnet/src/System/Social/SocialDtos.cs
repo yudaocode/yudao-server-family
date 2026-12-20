@@ -1,8 +1,8 @@
 using ValidationContext = System.ComponentModel.DataAnnotations.ValidationContext;
 using ValidationResult = System.ComponentModel.DataAnnotations.ValidationResult;
 using IValidatableObject = System.ComponentModel.DataAnnotations.IValidatableObject;
-using Yudao.Framework.Common;
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Validation;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Social.Provider;
 

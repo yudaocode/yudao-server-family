@@ -1,6 +1,6 @@
 using System.Text;
 using Yudao.Framework.ApiLog;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web.Json;
 
 namespace Yudao.Module.System.Dal;
@@ -43,7 +43,7 @@ internal static class JacksonStringList
     /// </summary>
     public static List<string?>? Decode(string? text, string column)
     {
-        if (!JavaText.HasText(text))
+        if (!StringUtils.HasText(text))
         {
             return null;
         }

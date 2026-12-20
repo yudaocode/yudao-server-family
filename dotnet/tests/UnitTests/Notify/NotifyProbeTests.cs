@@ -1,6 +1,6 @@
 using System.Text;
 using Xunit;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Web.Json;
 using Yudao.Module.System.Notify;
 

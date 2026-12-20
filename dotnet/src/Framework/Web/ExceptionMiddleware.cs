@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Yudao.Framework.ApiLog;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
 
 namespace Yudao.Framework.Web;
 

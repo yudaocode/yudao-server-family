@@ -1,4 +1,4 @@
-namespace Yudao.Framework.Common;
+namespace Yudao.Framework.Common.Exceptions;
 
 /// <summary>
 /// 错误码，数值与文案与 Java ErrorCode 一致。

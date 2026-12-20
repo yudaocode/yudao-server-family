@@ -1,6 +1,6 @@
 using System.Globalization;
 using StackExchange.Redis;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Redis;
 
 namespace Yudao.Module.Infra.Redis;
@@ -22,9 +22,9 @@ internal sealed class RedisMonitorService(RedisAdminConnection redis) : IRedisMo
     public async Task<RedisMonitorRespVO> GetRedisMonitorInfoAsync()
     {
         var db = (await redis.GetAsync().ConfigureAwait(false)).GetDatabase();
-        var info = JavaProperties.Load(BulkText(await db.ExecuteAsync("INFO").ConfigureAwait(false)));
+        var info = PropertiesUtils.Load(BulkText(await db.ExecuteAsync("INFO").ConfigureAwait(false)));
         var dbSize = (long)await db.ExecuteAsync("DBSIZE").ConfigureAwait(false);
-        var stats = JavaProperties.Load(BulkText(await db.ExecuteAsync("INFO", "commandstats").ConfigureAwait(false)));
+        var stats = PropertiesUtils.Load(BulkText(await db.ExecuteAsync("INFO", "commandstats").ConfigureAwait(false)));
         return new RedisMonitorRespVO
         {
             Info = new RedisProperties(info),

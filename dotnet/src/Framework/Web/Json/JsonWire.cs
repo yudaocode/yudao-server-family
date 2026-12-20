@@ -3,8 +3,8 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using Yudao.Framework.Common;
-using Yudao.Framework.Time;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 
 namespace Yudao.Framework.Web.Json;
 
@@ -135,7 +135,7 @@ public sealed partial class JavaLocalDateConverter : JsonConverter<DateOnly>
 
     private static DateOnly? Parse(string text)
     {
-        text = JavaText.Trim(text);
+        text = StringUtils.Trim(text);
         if (text.Length == 0)
         {
             return null;

@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
 <%if Cs.AdminScene%>
 using Yudao.Framework.Security;
 <%end%>

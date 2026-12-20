@@ -3,7 +3,7 @@ using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web.Json;
 
 namespace Yudao.Module.System.Sms;
@@ -676,11 +676,11 @@ internal sealed partial class HutoolValue
     {
         var start = 0;
         var end = text.Length;
-        while (start < end && JavaText.IsBlankChar(text[start]))
+        while (start < end && StringUtils.IsBlankChar(text[start]))
         {
             start++;
         }
-        while (end > start && JavaText.IsBlankChar(text[end - 1]))
+        while (end > start && StringUtils.IsBlankChar(text[end - 1]))
         {
             end--;
         }

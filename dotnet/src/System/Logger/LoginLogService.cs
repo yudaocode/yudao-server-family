@@ -1,8 +1,9 @@
 using SqlSugar;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Time;
 using Yudao.Module.System.Dal;
 
 namespace Yudao.Module.System.Logger;
@@ -45,8 +46,8 @@ internal sealed class LoginLogService(DbFactory dbFactory, AppClock clock) : ILo
         // LoginResultEnum.SUCCESS = 0：status=true 查成功，false 查 result > 0 的各种失败
         var page = await PageQueries.SelectPageAsync(
             () => db.TenantQueryable<LoginLogDO>(tenant)
-                .WhereIF(JavaText.HasText(request.UserIp), it => it.UserIp.Contains(request.UserIp!))
-                .WhereIF(JavaText.HasText(request.Username), it => it.Username.Contains(request.Username!))
+                .WhereIF(StringUtils.HasText(request.UserIp), it => it.UserIp.Contains(request.UserIp!))
+                .WhereIF(StringUtils.HasText(request.Username), it => it.Username.Contains(request.Username!))
                 .WhereIF(begin is not null, it => it.CreateTime >= begin)
                 .WhereIF(end is not null, it => it.CreateTime <= end)
                 .WhereIF(request.Status == true, it => it.Result == 0)
@@ -64,10 +65,10 @@ internal sealed class LoginLogService(DbFactory dbFactory, AppClock clock) : ILo
             UserId = req.UserId ?? 0,
             UserType = req.UserType,
             // 按列宽截断，避免超长的账号或 User-Agent 让日志写入失败（见「与 Java 的差异」）
-            Username = JavaText.Truncate(req.Username, 50),
+            Username = StringUtils.Truncate(req.Username, 50),
             Result = req.Result,
-            UserIp = JavaText.Truncate(req.UserIp, 50),
-            UserAgent = JavaText.Truncate(req.UserAgent, 512),
+            UserIp = StringUtils.Truncate(req.UserIp, 50),
+            UserAgent = StringUtils.Truncate(req.UserAgent, 512),
             TenantId = scope.InsertId,
         };
         await dbFactory.Create().InsertAsync(row, clock.Now(), req.Operator).ConfigureAwait(false);

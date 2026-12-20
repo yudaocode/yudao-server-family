@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Xunit;
-using Yudao.Framework.Time;
+using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Web.Json;
 
 namespace Yudao.UnitTests.Web;

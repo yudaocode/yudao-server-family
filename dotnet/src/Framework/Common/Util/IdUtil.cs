@@ -1,4 +1,4 @@
-namespace Yudao.Framework.Common;
+namespace Yudao.Framework.Common.Util;
 
 /// <summary>
 /// hutool IdUtil 的编号写法（WebSocket 与 SSE 的事件编号、SSE 连接编号共用）。

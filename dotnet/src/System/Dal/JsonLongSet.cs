@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 
 namespace Yudao.Module.System.Dal;
 
@@ -15,7 +15,7 @@ internal static class JsonLongSet
     /// </summary>
     public static List<long>? Parse(string? text)
     {
-        if (!JavaText.HasText(text))
+        if (!StringUtils.HasText(text))
         {
             return null;
         }
@@ -41,7 +41,7 @@ internal static class JsonLongSet
     /// </summary>
     public static List<long?>? ParseWithNulls(string? text)
     {
-        if (!JavaText.HasText(text))
+        if (!StringUtils.HasText(text))
         {
             return null;
         }

@@ -1,5 +1,5 @@
 using System.Text;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
 using Yudao.Module.Infra.Enums;
 
 namespace Yudao.Module.Infra.File;

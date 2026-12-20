@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Xunit;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Util;
 using Yudao.Module.Infra.Redis;
 
 namespace Yudao.UnitTests.Redis;
@@ -11,7 +11,7 @@ namespace Yudao.UnitTests.Redis;
 /// 解析后的顺序与键值，和 JDK 17.0.17 实跑的 testdata/expected.tsv 逐条一致。输入有 Redis 7.4、6.0 的 INFO 与 INFO commandstats
 /// 原文、语法边界，以及按 spread(hash) 构造的桶冲突（树化、表长不足 64 时的 tryPresize、TreeBin 拆分与退回链表、同键覆盖）。
 /// </summary>
-public class JavaPropertiesTests
+public class PropertiesUtilsTests
 {
     private static readonly string TestData = Path.Combine(AppContext.BaseDirectory, "Redis", "testdata");
 
@@ -29,11 +29,11 @@ public class JavaPropertiesTests
             var want = expected.GetValueOrDefault(name) ?? [];
             if (want is [{ Key: "!ERROR" }])
             {
-                var exception = Assert.Throws<FormatException>(() => JavaProperties.Load(text));
-                Assert.Equal(JavaProperties.MalformedUnicode, exception.Message);
+                var exception = Assert.Throws<FormatException>(() => PropertiesUtils.Load(text));
+                Assert.Equal(PropertiesUtils.MalformedUnicode, exception.Message);
                 continue;
             }
-            Assert.Equal(want, JavaProperties.Load(text));
+            Assert.Equal(want, PropertiesUtils.Load(text));
         }
     }
 
@@ -76,7 +76,7 @@ public class JavaPropertiesTests
         Assert.Equal("# Commandstats\r\ncmdstat_get:calls=1,usec=6\r\n",
             RedisMonitorService.StripVerbatimFormat("txt:# Commandstats\r\ncmdstat_get:calls=1,usec=6\r\n"));
         Assert.Equal("txt", RedisMonitorService.StripVerbatimFormat("txt"));
-        var stats = RedisMonitorService.BuildCommandStats(JavaProperties.Load(
+        var stats = RedisMonitorService.BuildCommandStats(PropertiesUtils.Load(
             RedisMonitorService.StripVerbatimFormat("txt:# Commandstats\r\ncmdstat_get:calls=1,usec=6,usec_per_call=6.00\r\n")));
         Assert.Equal(("get", 1L, 6L), (stats[0].Command, stats[0].Calls, stats[0].Usec));
     }

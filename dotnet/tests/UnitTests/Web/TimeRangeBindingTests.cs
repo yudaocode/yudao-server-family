@@ -1,5 +1,5 @@
 using Xunit;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Web;
 
 namespace Yudao.UnitTests.Web;

@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Yudao.Framework.Common;
+namespace Yudao.Framework.Common.Exceptions;
 
 /// <summary>
 /// 业务异常，对应 Java ServiceException：由异常中间件转成 HTTP 200 加 code / msg。

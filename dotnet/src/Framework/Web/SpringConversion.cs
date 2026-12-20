@@ -1,5 +1,6 @@
 using System.Globalization;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Util;
 
 namespace Yudao.Framework.Web;
 
@@ -17,7 +18,7 @@ public static class SpringConversion
         var builder = new System.Text.StringBuilder(text.Length);
         foreach (var c in text)
         {
-            if (!JavaText.IsJavaWhitespace(c))
+            if (!StringUtils.IsJavaWhitespace(c))
             {
                 builder.Append(c);
             }
@@ -46,7 +47,7 @@ public static class SpringConversion
             }
             return ParseHex(negative ? "-" + digits : digits, bits);
         }
-        return JavaText.ParseInt(text, bits);
+        return StringUtils.ParseInt(text, bits);
     }
 
     private static readonly string[] HexPrefixes = ["0x", "0X", "#"];
@@ -85,7 +86,7 @@ public static class SpringConversion
 
     private static int HexDigit(char c)
     {
-        var decimalDigit = JavaText.Digit(c);
+        var decimalDigit = StringUtils.Digit(c);
         if (decimalDigit >= 0)
         {
             return decimalDigit;
@@ -132,7 +133,7 @@ public static class SpringConversion
     /// </summary>
     public static bool TryParseBoolean(string raw, out bool? value)
     {
-        switch (JavaText.Trim(raw).ToLowerInvariant())
+        switch (StringUtils.Trim(raw).ToLowerInvariant())
         {
             case "":
                 value = null;
@@ -187,7 +188,7 @@ public static class SpringConversion
     /// （读越界时 JDK 抛不带消息的异常，Spring 拼出 <c>null</c>）。成功时无标度整数与标度同 Java（<c>12.50</c> 为 1250、标度 2，
     /// <c>1e2</c> 为 1、标度 -2），不受 .NET decimal 的范围限制。输入应已去掉全部空白且不为空。
     /// </summary>
-    public static bool TryParseBigDecimal(string text, out JavaBigDecimal value, out string error)
+    public static bool TryParseBigDecimal(string text, out BigDecimal value, out string error)
     {
         value = default;
         error = "";
@@ -209,7 +210,7 @@ public static class SpringConversion
         for (; index < text.Length; index++)
         {
             var c = text[index];
-            var digit = JavaText.Digit(c);
+            var digit = StringUtils.Digit(c);
             if (digit >= 0)
             {
                 digits.Append((char)('0' + digit));
@@ -260,7 +261,7 @@ public static class SpringConversion
         }
         // 值 = 无标度整数 × 10^-adjusted，原样保留（0 也保留标度，同 Java 的 0.00、0E+3）
         var unscaled = System.Numerics.BigInteger.Parse(digits.ToString(), CultureInfo.InvariantCulture);
-        value = new JavaBigDecimal(negative ? -unscaled : unscaled, (int)adjusted);
+        value = new BigDecimal(negative ? -unscaled : unscaled, (int)adjusted);
         return true;
     }
 
@@ -289,7 +290,7 @@ public static class SpringConversion
             }
             c = text[offset];
         }
-        while (length > 10 && (c == '0' || JavaText.Digit(c) == 0))
+        while (length > 10 && (c == '0' || StringUtils.Digit(c) == 0))
         {
             offset++;
             length--;
@@ -302,7 +303,7 @@ public static class SpringConversion
         }
         for (; ; length--)
         {
-            var digit = JavaText.Digit(c);
+            var digit = StringUtils.Digit(c);
             if (digit < 0)
             {
                 error = "Not a digit.";
@@ -333,7 +334,7 @@ public static class SpringConversion
     public static bool TryParseJavaFloating(string raw, bool toFloat, out double value, out string error)
     {
         value = 0;
-        var text = JavaText.Trim(raw);
+        var text = StringUtils.Trim(raw);
         error = $"For input string: \"{text}\"";
         if (text.Length == 0)
         {

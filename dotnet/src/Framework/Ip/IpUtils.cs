@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using Yudao.Framework.Common.Util;
 
 namespace Yudao.Framework.Ip;
 
@@ -45,7 +46,7 @@ public static class IpUtils
     /// </summary>
     public static int GetAreaId(string ip)
     {
-        var value = CheckIp(Common.JavaText.Trim(ip));
+        var value = CheckIp(StringUtils.Trim(ip));
         var region = Search(value)
             ?? throw new IpLookupException(true, "Cannot parse null string");
         return ParseJavaInt(region) ?? throw NumberFormat(region);

@@ -1,8 +1,9 @@
 using ValidationContext = System.ComponentModel.DataAnnotations.ValidationContext;
 using ValidationResult = System.ComponentModel.DataAnnotations.ValidationResult;
 using IValidatableObject = System.ComponentModel.DataAnnotations.IValidatableObject;
-using Yudao.Framework.Common;
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Validation;
 using Yudao.Module.System.Dal;
 
 namespace Yudao.Module.System.OAuth2;
@@ -85,11 +86,11 @@ public sealed class OAuth2ClientSaveReqVO : IValidatableObject
     {
         var start = 0;
         var end = text.Length;
-        while (start < end && JavaText.IsBlankChar(text[start]))
+        while (start < end && StringUtils.IsBlankChar(text[start]))
         {
             start++;
         }
-        while (end > start && JavaText.IsBlankChar(text[end - 1]))
+        while (end > start && StringUtils.IsBlankChar(text[end - 1]))
         {
             end--;
         }

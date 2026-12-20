@@ -1,12 +1,12 @@
 using Xunit;
-using Yudao.Framework.Validation;
+using Yudao.Framework.Common.Validation;
 
 namespace Yudao.UnitTests.Validation;
 
 /// <summary>
 /// Hibernate Validator 8.0 的 @NotBlank（String#trim）、@Email、@Size（UTF-16 码元）与 @InEnum 文案。
 /// </summary>
-public class JavaValidationAttributesTests
+public class ValidationAttributesTests
 {
     [Theory]
     [InlineData(null, false)]

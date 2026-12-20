@@ -1,9 +1,10 @@
 using ValidationContext = System.ComponentModel.DataAnnotations.ValidationContext;
 using ValidationResult = System.ComponentModel.DataAnnotations.ValidationResult;
 using IValidatableObject = System.ComponentModel.DataAnnotations.IValidatableObject;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Common.Util;
+using Yudao.Framework.Common.Validation;
 using Yudao.Framework.Dict;
-using Yudao.Framework.Validation;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Dept;
 using Yudao.Module.System.Permission;
@@ -149,7 +150,7 @@ public sealed class UserRespVO
     };
 
     internal static IReadOnlyList<long?>? PostIdsOf(AdminUserDO row) =>
-        JsonLongSet.ParseWithNulls(row.PostIds) is { } ids ? JavaHashSet.OrderWithNulls(ids) : null;
+        JsonLongSet.ParseWithNulls(row.PostIds) is { } ids ? HashSetUtils.OrderWithNulls(ids) : null;
 }
 
 /// <summary>管理后台 - 用户精简信息 Response VO（UserSimpleRespVO）。</summary>

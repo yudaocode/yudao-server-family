@@ -1,6 +1,6 @@
 using NetArchTest.Rules;
 using Xunit;
-using Yudao.Framework.Common;
+using Yudao.Framework.Common.Pojo;
 using Yudao.Module.Infra;
 using Yudao.Module.System;
 

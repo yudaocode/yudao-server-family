@@ -1,11 +1,11 @@
 using System.Globalization;
 
-namespace Yudao.Framework.Common;
+namespace Yudao.Framework.Common.Util;
 
 /// <summary>
 /// Java / Hutool 字符串语义的移植，按 UTF-16 码元处理（与 Java char 一致）。
 /// </summary>
-public static class JavaText
+public static class StringUtils
 {
     /// <summary>
     /// Java String#trim：只去掉首尾 &lt;= U+0020 的字符（不去 U+00A0 等 Unicode 空白）。
