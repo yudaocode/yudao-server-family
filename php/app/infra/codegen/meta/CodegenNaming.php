@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
-namespace app\infra\codegen;
+namespace app\infra\codegen\meta;
+
+use app\infra\codegen\CodegenBuilder;
 
 /**
  * 代码生成用到的 hutool 5.8.48 字符串工具（CharSequenceUtil、NamingCase）与 MyBatis Plus NamingStrategy（同 Go

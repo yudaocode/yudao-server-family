@@ -81,8 +81,8 @@ final class MediaType
      */
     public static function create(string $type, string $subtype, array $params): self
     {
-        $type = JavaStrings::toLower(trim($type, "\x00..\x20"));
-        $subtype = JavaStrings::toLower(trim($subtype, "\x00..\x20"));
+        $type = StringUtils::toLower(trim($type, "\x00..\x20"));
+        $subtype = StringUtils::toLower(trim($subtype, "\x00..\x20"));
         $slash = strlen($type);
         $semicolon = $slash + 1 + strlen($subtype);
         if ($params === []) {
@@ -90,7 +90,7 @@ final class MediaType
         }
         $sorted = [];
         foreach ($params as $k => $v) {
-            $sorted[JavaStrings::toLower(trim((string) $k, "\x00..\x20"))] = $v;
+            $sorted[StringUtils::toLower(trim((string) $k, "\x00..\x20"))] = $v;
         }
         $keys = array_map('strval', array_keys($sorted));
         usort($keys, static fn(string $a, string $b): int => strcmp($a, $b));

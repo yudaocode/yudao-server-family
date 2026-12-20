@@ -205,14 +205,14 @@ final class XmlRootExtractor
                 break;
             default:
                 if ($body === '' || mb_check_encoding($body, 'UTF-8')) {
-                    $r = JavaStrings::codePoints($body);
+                    $r = StringUtils::codePoints($body);
                     break;
                 }
                 $lenient = $declEnc !== '' && $declEnc !== 'utf-8';
                 $n = strlen($body);
                 for ($i = 0; $i < $n;) {
                     $size = 1;
-                    $c = JavaStrings::decodeRune($body, $i, $size);
+                    $c = StringUtils::decodeRune($body, $i, $size);
                     if ($c === 0xFFFD && $size <= 1) {
                         if ($lenient) {
                             // 声明的编码不是严格的 "UTF-8"（例如 utf8）时 Xerces 用 InputStreamReader，非法字节变成 U+FFFD

@@ -10,7 +10,7 @@ namespace app\infra\file\filetype;
  * 失败（URISyntaxException）时直接用原字符串。因此「含空格、反斜杠、%、# 的名字」的行为与普通路径不同。
  * 输入按 UTF-16 码元处理。
  */
-final class JavaUri
+final class UriUtils
 {
     private const string MARK = "-_.!~*'()";
 
@@ -48,7 +48,7 @@ final class JavaUri
      */
     public static function parse(string $s): ?UriResult
     {
-        return (new self(JavaStrings::utf16Units($s)))->run();
+        return (new self(StringUtils::utf16Units($s)))->run();
     }
 
     private static function isAlphaNum(int $c): bool
@@ -85,7 +85,7 @@ final class JavaUri
 
             return [$start, false];
         }
-        if ($first > 128 && !JavaStrings::isSpaceChar($first) && !self::isIsoControl($first)) {
+        if ($first > 128 && !StringUtils::isSpaceChar($first) && !self::isIsoControl($first)) {
             return [$start + 1, true];
         }
 
@@ -188,7 +188,7 @@ final class JavaUri
                     return null;
                 }
             }
-            $scheme = JavaStrings::fromUtf16Units(array_slice($this->in, 0, $colon));
+            $scheme = StringUtils::fromUtf16Units(array_slice($this->in, 0, $colon));
             $pos = $colon + 1;
             if ($this->at($pos, $n, 0x2F)) {
                 $pos = $this->parseHierarchical($pos, $n, $path);
@@ -283,7 +283,7 @@ final class JavaUri
             return false;
         }
 
-        return self::validBracketServer(JavaStrings::fromUtf16Units(array_slice($this->in, $start, $n - $start)));
+        return self::validBracketServer(StringUtils::fromUtf16Units(array_slice($this->in, $start, $n - $start)));
     }
 
     /**
@@ -331,7 +331,7 @@ final class JavaUri
      */
     private static function decodePath(array $units): string
     {
-        $s = JavaStrings::fromUtf16Units($units);
+        $s = StringUtils::fromUtf16Units($units);
         if (!str_contains($s, '%')) {
             return $s;
         }
@@ -349,7 +349,7 @@ final class JavaUri
                 $raw .= chr((self::hexValue($s[$i + 1]) << 4) | self::hexValue($s[$i + 2]));
                 $i += 3;
             }
-            $b .= JavaStrings::scrub($raw);
+            $b .= StringUtils::scrub($raw);
         }
 
         return $b;

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\infra\file;
+namespace app\infra\file\client;
 
 /**
  * FileClient 两个预签名方法的默认实现（Java FileClient 接口的 default 方法抛 UnsupportedOperationException「不支持的

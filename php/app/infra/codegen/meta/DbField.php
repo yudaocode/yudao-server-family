@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\infra\codegen;
+namespace app\infra\codegen\meta;
 
 /**
  * 数据库表的一个字段，对应 MyBatis Plus Generator TableField 里代码生成用到的部分。

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\infra\redis;
 
-use app\infra\redis\JavaProperties;
+use app\infra\redis\PropertiesUtils;
 use app\infra\redis\RedisMonitor;
 use PHPUnit\Framework\TestCase;
 
@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
  * 顺序输出）：Redis 7.4、6.0 的 INFO 与 INFO commandstats 原文、语法边界，以及按 spread(hash) 构造的桶冲突（树化、表长
  * 不足 64 时的 tryPresize、TreeBin 拆分与退回链表、同键覆盖）。
  */
-final class JavaPropertiesTest extends TestCase
+final class PropertiesUtilsTest extends TestCase
 {
     private const string FIXTURES = __DIR__ . '/../../../fixtures/infra/redis/javaprops';
 
@@ -32,14 +32,14 @@ final class JavaPropertiesTest extends TestCase
             $want = $expected[$name] ?? [];
             if (count($want) === 1 && $want[0][0] === '!ERROR') {
                 try {
-                    JavaProperties::load($text);
+                    PropertiesUtils::load($text);
                     self::fail($name . ' 应报 Malformed \uxxxx encoding.');
                 } catch (\InvalidArgumentException $e) {
                     self::assertSame('Malformed \uxxxx encoding.', $e->getMessage(), $name);
                 }
                 continue;
             }
-            self::assertSame($want, JavaProperties::load($text), $name);
+            self::assertSame($want, PropertiesUtils::load($text), $name);
         }
     }
 

@@ -84,7 +84,7 @@ final class Patterns
         [$replace, $ignore] = $this->replaceable($this->extensions[$ext] ?? null, $t);
         if ($replace) {
             $this->extensions[$ext] = $t;
-            $n = JavaStrings::javaLength($ext);
+            $n = StringUtils::javaLength($ext);
             $this->minExtLen = min($this->minExtLen, $n);
             $this->maxExtLen = max($this->maxExtLen, $n);
         } elseif (!$ignore) {
@@ -100,7 +100,7 @@ final class Patterns
             if ($existing !== null) {
                 $existing->typ = $t;
             } else {
-                $this->globs[$glob] = new GlobEntry($glob, JavaRegex::compile($glob, true, true), $t);
+                $this->globs[$glob] = new GlobEntry($glob, RegexUtils::compile($glob, true, true), $t);
             }
         } elseif (!$ignore) {
             throw new \RuntimeException('filetype: Conflicting glob pattern: ' . $glob);
@@ -114,9 +114,9 @@ final class Patterns
     {
         $globs = array_values($this->globs);
         usort($globs, static function (GlobEntry $a, GlobEntry $b): int {
-            $d = JavaStrings::javaLength($b->key) - JavaStrings::javaLength($a->key);
+            $d = StringUtils::javaLength($b->key) - StringUtils::javaLength($a->key);
 
-            return $d !== 0 ? $d : JavaStrings::compare($a->key, $b->key);
+            return $d !== 0 ? $d : StringUtils::compare($a->key, $b->key);
         });
         $this->sortedGlobs = $globs;
     }
@@ -129,12 +129,12 @@ final class Patterns
         if (isset($this->names[$name])) {
             return $this->names[$name];
         }
-        $ascii = JavaStrings::isAscii($name);
-        $units = $ascii ? null : JavaStrings::utf16Units($name);
+        $ascii = StringUtils::isAscii($name);
+        $units = $ascii ? null : StringUtils::utf16Units($name);
         $total = $units === null ? strlen($name) : count($units);
         $maxLen = min($this->maxExtLen, $total);
         for ($len = $maxLen; $len >= $this->minExtLen; $len--) {
-            $suffix = $units === null ? substr($name, -$len) : JavaStrings::fromUtf16Units(array_slice($units, -$len));
+            $suffix = $units === null ? substr($name, -$len) : StringUtils::fromUtf16Units(array_slice($units, -$len));
             if (isset($this->extensions[$suffix])) {
                 return $this->extensions[$suffix];
             }
@@ -154,7 +154,7 @@ final class Patterns
     public static function compileGlob(string $glob): string
     {
         $b = '\A';
-        foreach (JavaStrings::codePoints($glob) as $ch) {
+        foreach (StringUtils::codePoints($glob) as $ch) {
             if ($ch === 0x3F) {
                 $b .= '.';
             } elseif ($ch === 0x2A) {
@@ -163,7 +163,7 @@ final class Patterns
                 if ($ch < 0x80 && str_contains('\[]^.-$+(){}|', chr($ch))) {
                     $b .= '\\';
                 }
-                $b .= JavaStrings::chr($ch);
+                $b .= StringUtils::chr($ch);
             }
         }
 

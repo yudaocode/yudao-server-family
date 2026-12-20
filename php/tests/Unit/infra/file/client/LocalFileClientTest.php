@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace tests\Unit\infra\file;
+namespace tests\Unit\infra\file\client;
 
 use app\framework\common\exception\ServiceException;
-use app\infra\file\LocalFileClient;
+use app\infra\file\client\LocalFileClient;
 use PHPUnit\Framework\TestCase;
 
 /**

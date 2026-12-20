@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\infra\file\filetype;
 
-use app\infra\file\filetype\JavaStrings;
+use app\infra\file\filetype\StringUtils;
 
 /**
  * filetype 用例表的读取：TSV 解码、corpus.zip（环境里没有 zip 扩展，按 stored/deflate 手工读取）、转义还原。
@@ -72,8 +72,8 @@ final class Fixtures
         for ($i = 0; $i < $n;) {
             if ($s[$i] !== '\\') {
                 $size = 1;
-                $cp = JavaStrings::decodeRune($s, $i, $size);
-                foreach (JavaStrings::utf16Units(JavaStrings::chr($cp)) as $u) {
+                $cp = StringUtils::decodeRune($s, $i, $size);
+                foreach (StringUtils::utf16Units(StringUtils::chr($cp)) as $u) {
                     $units[] = $u;
                 }
                 $i += $size;
@@ -92,7 +92,7 @@ final class Fixtures
             }
         }
 
-        return JavaStrings::fromUtf16Units($units);
+        return StringUtils::fromUtf16Units($units);
     }
 
     /**

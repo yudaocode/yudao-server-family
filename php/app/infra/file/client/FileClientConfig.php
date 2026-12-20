@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\infra\file;
+namespace app\infra\file\client;
 
 use app\framework\apilog\StringUtils;
 use app\framework\common\exception\ServiceException;
@@ -11,6 +11,7 @@ use app\framework\web\json\JsonBigInteger;
 use app\framework\web\json\JsonBody;
 use app\framework\web\UrlSpec;
 use app\infra\enums\FileStorage;
+use app\infra\file\FileConfigDO;
 
 /**
  * 一个文件存储器的配置（Java FileClientConfig 的某个子类）。值为 null、string、int（Integer）或 bool。

@@ -59,12 +59,12 @@ final class MagicDetector
 
     private function compileRegex(): void
     {
-        // Java 里是 new String(pattern, UTF_8)；非法字节按替换字符处理，与 JavaStrings 的解码行为一致
+        // Java 里是 new String(pattern, UTF_8)；非法字节按替换字符处理，与 StringUtils 的解码行为一致
         $text = $this->pattern;
         try {
-            $re = JavaRegex::compile($text, false, false);
+            $re = RegexUtils::compile($text, false, false);
             if ($this->ignoreCase) {
-                $re = JavaRegex::compile('(?i)' . $text, false, false);
+                $re = RegexUtils::compile('(?i)' . $text, false, false);
             }
             $this->regex = $re;
 

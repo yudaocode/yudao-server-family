@@ -6,8 +6,8 @@ namespace app\infra\codegen\engine;
 
 use app\infra\codegen\CodegenBuilder;
 use app\infra\codegen\CodegenColumnDO;
-use app\infra\codegen\CodegenNaming;
 use app\infra\codegen\CodegenTableDO;
+use app\infra\codegen\meta\CodegenNaming;
 
 /**
  * 模板上下文，对应 Java CodegenEngine#initBindingMap 用到的变量（单表、子表单独生成；同 Go `genContext`），加上 PHP

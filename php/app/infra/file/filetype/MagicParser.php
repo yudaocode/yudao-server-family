@@ -36,7 +36,7 @@ final class MagicParser
 
     private static function int(string $s, int $base = 10, int $bits = 32): int
     {
-        return JavaStrings::parseInt($s, $base, $bits)
+        return StringUtils::parseInt($s, $base, $bits)
             ?? throw new \RuntimeException('filetype: strconv.ParseInt: parsing "' . $s . '": invalid syntax');
     }
 
@@ -57,7 +57,7 @@ final class MagicParser
 
         return match ($kind) {
             'string', 'regex', 'unicodeLE', 'unicodeBE' => self::decodeString($value, $kind),
-            'stringignorecase' => self::decodeString(JavaStrings::toLower($value), $kind),
+            'stringignorecase' => self::decodeString(StringUtils::toLower($value), $kind),
             'byte' => $tmp,
             'host16', 'little16' => self::bytesLe(self::int($tmp, $radix), 2),
             'big16' => strrev(self::bytesLe(self::int($tmp, $radix), 2)),
@@ -91,7 +91,7 @@ final class MagicParser
 
             return $out;
         }
-        $u = JavaStrings::utf16Units($value);
+        $u = StringUtils::utf16Units($value);
         $len = count($u);
         $chars = [];
         for ($i = 0; $i < $len; $i++) {
@@ -112,7 +112,7 @@ final class MagicParser
                     if ($i + 4 > $len) {
                         throw new \RuntimeException('filetype: magic 值的 \x 转义不完整');
                     }
-                    $chars[] = self::int(JavaStrings::fromUtf16Units(array_slice($u, $i + 2, 2)), 16) & 0xFFFF;
+                    $chars[] = self::int(StringUtils::fromUtf16Units(array_slice($u, $i + 2, 2)), 16) & 0xFFFF;
                     $i += 3;
                     break;
                 case 0x72: // r
@@ -125,11 +125,11 @@ final class MagicParser
                     break;
                 default:
                     $j = $i + 1;
-                    while ($j < $i + 4 && $j < $len && JavaStrings::isDigit($u[$j])) {
+                    while ($j < $i + 4 && $j < $len && StringUtils::isDigit($u[$j])) {
                         $j++;
                     }
                     // Short.decode("0" + digits)：八进制，取低 8 位；出现 8、9 时 Java 抛 NumberFormatException
-                    $v = self::int('0' . JavaStrings::fromUtf16Units(array_slice($u, $i + 1, $j - ($i + 1))), 8) & 0xFF;
+                    $v = self::int('0' . StringUtils::fromUtf16Units(array_slice($u, $i + 1, $j - ($i + 1))), 8) & 0xFF;
                     $chars[] = ($v >= 0x80 ? $v - 0x100 : $v) & 0xFFFF;
                     $i = $j - 1;
             }

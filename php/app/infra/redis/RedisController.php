@@ -32,14 +32,14 @@ final class RedisController
             return [$info, $dbSize, $stats];
         });
         $info = new \stdClass();
-        foreach (JavaProperties::load($infoText) as [$key, $value]) {
+        foreach (PropertiesUtils::load($infoText) as [$key, $value]) {
             $info->{$key} = $value;
         }
 
         return Responses::success([
             'info' => $info,
             'dbSize' => $dbSize,
-            'commandStats' => RedisMonitor::buildCommandStats(JavaProperties::load($statsText)),
+            'commandStats' => RedisMonitor::buildCommandStats(PropertiesUtils::load($statsText)),
         ]);
     }
 }

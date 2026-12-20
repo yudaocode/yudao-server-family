@@ -11,7 +11,7 @@ namespace app\infra\file\filetype;
  * 退化为 MimeTypes：先按 magic 字节和 XML 根元素识别，再把文件名当线索细分。本包移植了这条路径（Go 版 filetype 包的 PHP 移植），
  * 并内嵌 tika-core 里同一份 tika-mimetypes.xml（见 resources/NOTICE）。内部模型的命名与 Tika 一一对应：
  * MimeTypes、MimeType、MediaType、MediaTypeRegistry、Magic、MagicMatch、AndClause、OrClause、MinShouldMatchClause、
- * MagicDetector、Patterns、TextDetector、XmlRootExtractor、JavaUri（java.net.URI）。
+ * MagicDetector、Patterns、TextDetector、XmlRootExtractor、UriUtils（java.net.URI）。
  * 与 Java 的对照结果由 tests/fixtures/infra/file/filetype 下的用例表保证，用例由 Java 探针实跑生成。
  *
  * 已知局限（都只影响畸形输入，用例表里没有差异）：
@@ -49,7 +49,7 @@ final class FileTypes
     public static function detect(string $data, ?string $name): string
     {
         try {
-            $resource = $name === null ? null : JavaStrings::scrub($name);
+            $resource = $name === null ? null : StringUtils::scrub($name);
 
             return MimeTypes::getDefault()->detect($data, $resource)->toString();
         } catch (\RuntimeException $e) {
@@ -65,11 +65,11 @@ final class FileTypes
      */
     public static function detectByName(?string $name): string
     {
-        if ($name === null || JavaStrings::isBlank($name)) {
+        if ($name === null || StringUtils::isBlank($name)) {
             return self::OCTET_STREAM;
         }
         try {
-            return MimeTypes::getDefault()->getMimeTypeByName(JavaStrings::scrub($name))->name();
+            return MimeTypes::getDefault()->getMimeTypeByName(StringUtils::scrub($name))->name();
         } catch (\Throwable) {
             return self::OCTET_STREAM;
         }
@@ -128,7 +128,7 @@ final class FileTypes
         if ($type === null) {
             return false;
         }
-        $lower = JavaStrings::toLower($type);
+        $lower = StringUtils::toLower($type);
 
         return str_contains($lower, 'svg') || str_contains($lower, 'html') || str_ends_with($lower, 'xml');
     }

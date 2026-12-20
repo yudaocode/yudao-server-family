@@ -158,7 +158,7 @@ final class XmlScanner
             $this->pos++;
         }
 
-        return JavaStrings::fromCodePoints(array_slice($this->r, $start, $this->pos - $start));
+        return StringUtils::fromCodePoints(array_slice($this->r, $start, $this->pos - $start));
     }
 
     /**
@@ -175,7 +175,7 @@ final class XmlScanner
         while ($this->pos < $this->len) {
             $c = $this->r[$this->pos];
             if ($c === $q) {
-                $v = JavaStrings::fromCodePoints(array_slice($this->r, $start, $this->pos - $start));
+                $v = StringUtils::fromCodePoints(array_slice($this->r, $start, $this->pos - $start));
                 $this->pos++;
 
                 return $v;
@@ -448,7 +448,7 @@ final class XmlScanner
                 if (!isset($this->peValues[$name])) {
                     throw $this->fatal();
                 }
-                $trimmed = JavaStrings::trimSpace($this->peValues[$name]);
+                $trimmed = StringUtils::trimSpace($this->peValues[$name]);
                 if ($trimmed !== '' && !str_starts_with($trimmed, '<')) {
                     throw $this->fatal();
                 }
@@ -694,7 +694,7 @@ final class XmlScanner
                 if (!self::isXmlChar($c)) {
                     throw $this->fatal();
                 }
-                $b .= JavaStrings::chr($c);
+                $b .= StringUtils::chr($c);
                 $this->pos++;
             }
         }
@@ -736,7 +736,7 @@ final class XmlScanner
                 throw $this->fatal();
             }
 
-            return JavaStrings::chr($v);
+            return StringUtils::chr($v);
         }
         $name = $this->parseName();
         if ($name === '' || !$this->expect(0x3B)) {

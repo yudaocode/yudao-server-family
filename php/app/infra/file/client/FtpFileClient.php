@@ -2,8 +2,9 @@
 
 declare(strict_types=1);
 
-namespace app\infra\file;
+namespace app\infra\file\client;
 
+use app\infra\file\FileUrls;
 use League\Flysystem\Config;
 use League\Flysystem\Ftp\FtpAdapter;
 use League\Flysystem\Ftp\FtpConnectionOptions;

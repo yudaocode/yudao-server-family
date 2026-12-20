@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\infra\codegen;
+namespace app\infra\codegen\meta;
 
 /**
  * 读取数据库表结构，对应 Java DatabaseTableServiceImpl（MyBatis Plus Generator 3.5.18.1 基于 JDBC DatabaseMetaData；

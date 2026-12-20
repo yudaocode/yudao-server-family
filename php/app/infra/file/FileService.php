@@ -11,6 +11,8 @@ use app\framework\web\binding\LongList;
 use app\framework\web\HttpUtils;
 use app\framework\web\PageParam;
 use app\infra\enums\ErrorCode;
+use app\infra\file\client\DbFileClient;
+use app\infra\file\client\FileClient;
 use app\infra\file\filetype\FileTypes;
 use think\db\ConnectionInterface;
 

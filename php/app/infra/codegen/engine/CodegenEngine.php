@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace app\infra\codegen\engine;
 
 use app\infra\codegen\CodegenColumnDO;
-use app\infra\codegen\CodegenNaming;
 use app\infra\codegen\CodegenTableDO;
+use app\infra\codegen\meta\CodegenNaming;
 use app\infra\enums\CodegenFrontType;
 use app\infra\enums\CodegenScene;
 use app\infra\enums\CodegenTemplateType;

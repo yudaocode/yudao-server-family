@@ -132,7 +132,7 @@ final class MimeTypes
             }
         }
         usort($magics, static fn(Magic $a, Magic $b): int => Magic::compare($a, $b));
-        usort($xmls, static fn(MimeType $a, MimeType $b): int => JavaStrings::compare($a->name(), $b->name()));
+        usort($xmls, static fn(MimeType $a, MimeType $b): int => StringUtils::compare($a->name(), $b->name()));
         $this->magics = $magics;
         $this->xmls = $xmls;
         $this->patterns->finish();
@@ -154,7 +154,7 @@ final class MimeTypes
      */
     private static function javaToLowerEnglish(string $s): string
     {
-        return JavaStrings::toLower(str_replace("\u{0130}", "i\u{0307}", $s));
+        return StringUtils::toLower(str_replace("\u{0130}", "i\u{0307}", $s));
     }
 
     /**
@@ -278,7 +278,7 @@ final class MimeTypes
      */
     private static function resourceNameForHint(string $resourceName): array
     {
-        $res = JavaUri::parse($resourceName);
+        $res = UriUtils::parse($resourceName);
         if ($res === null) {
             return [$resourceName, false, true];
         }

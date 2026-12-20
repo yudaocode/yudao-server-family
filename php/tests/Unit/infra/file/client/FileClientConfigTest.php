@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-namespace tests\Unit\infra\file;
+namespace tests\Unit\infra\file\client;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\web\json\JsonBody;
-use app\infra\file\FileClientConfig;
+use app\infra\file\client\FileClientConfig;
 use app\infra\file\FileConfigDO;
 use app\infra\file\FileConfigSaveReqVO;
 use app\infra\file\FileConfigService;
@@ -19,7 +19,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class FileClientConfigTest extends TestCase
 {
-    private const string FIXTURES = __DIR__ . '/../../../fixtures/infra/file/';
+    private const string FIXTURES = __DIR__ . '/../../../../fixtures/infra/file/';
 
     /**
      * config_probe.jsonl：`[种类, 输入, 期望]`，种类 `toBean:存储器`（请求里的 config 转成配置类后按 Jackson 写出）或

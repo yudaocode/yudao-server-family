@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-namespace tests\Unit\infra\codegen;
+namespace tests\Unit\infra\codegen\meta;
 
 use app\infra\codegen\CodegenBuilder;
-use app\infra\codegen\CodegenNaming;
-use app\infra\codegen\DatabaseTableReader;
-use app\infra\codegen\DbField;
-use app\infra\codegen\DbTableInfo;
+use app\infra\codegen\meta\CodegenNaming;
+use app\infra\codegen\meta\DatabaseTableReader;
+use app\infra\codegen\meta\DbField;
+use app\infra\codegen\meta\DbTableInfo;
 use PHPUnit\Framework\TestCase;
 
 /**

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace tests\Unit\infra\file\filetype;
 
-use app\infra\file\filetype\JavaStrings;
 use app\infra\file\filetype\MimeTypes;
+use app\infra\file\filetype\StringUtils;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -21,7 +21,7 @@ final class MimeTypesModelTest extends TestCase
     private static function escapeDump(string $s): string
     {
         $b = '';
-        foreach (JavaStrings::utf16Units($s) as $u) {
+        foreach (StringUtils::utf16Units($s) as $u) {
             if ($u === 0x5C) {
                 $b .= '\\\\';
             } elseif ($u < 0x20 || $u > 0x7E) {
@@ -41,7 +41,7 @@ final class MimeTypesModelTest extends TestCase
     private static function sortedKeys(array $map): array
     {
         $keys = array_map('strval', array_keys($map));
-        usort($keys, static fn(string $a, string $b): int => JavaStrings::compare($a, $b));
+        usort($keys, static fn(string $a, string $b): int => StringUtils::compare($a, $b));
 
         return $keys;
     }
@@ -88,7 +88,7 @@ final class MimeTypesModelTest extends TestCase
                     $aliases[] = (string) $a;
                 }
             }
-            usort($aliases, static fn(string $a, string $b): int => JavaStrings::compare($a, $b));
+            usort($aliases, static fn(string $a, string $b): int => StringUtils::compare($a, $b));
             $sb .= sprintf(
                 "T\t%s\t%s\t%s\t%s\t%s\t%s\n",
                 $k,

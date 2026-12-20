@@ -15,7 +15,7 @@ namespace app\infra\redis;
  *
  * 文本按 UTF-16 码元处理（与 Java char 一致）；Redis INFO 是 ASCII。
  */
-final class JavaProperties
+final class PropertiesUtils
 {
     private const int TREEIFY_THRESHOLD = 8;
     private const int UNTREEIFY_THRESHOLD = 6;

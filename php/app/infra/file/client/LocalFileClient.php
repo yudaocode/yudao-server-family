@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
-namespace app\infra\file;
+namespace app\infra\file\client;
+
+use app\infra\file\FilePathUtils;
+use app\infra\file\FileUrls;
 
 /**
  * Java LocalFileClient：文件写在 basePath 下，同一路径直接覆盖。

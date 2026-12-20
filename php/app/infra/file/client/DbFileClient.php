@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
-namespace app\infra\file;
+namespace app\infra\file\client;
 
+use app\infra\file\FileContentRepository;
+use app\infra\file\FileService;
+use app\infra\file\FileUrls;
 use think\db\ConnectionInterface;
 
 /**

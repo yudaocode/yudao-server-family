@@ -2,15 +2,15 @@
 
 declare(strict_types=1);
 
-namespace tests\Unit\infra\file;
+namespace tests\Unit\infra\file\client;
 
 use app\framework\web\HttpUtils;
 use app\infra\enums\FileStorage;
-use app\infra\file\FileClientConfig;
-use app\infra\file\FtpFileClient;
-use app\infra\file\LocalFileClient;
-use app\infra\file\S3FileClient;
-use app\infra\file\SftpFileClient;
+use app\infra\file\client\FileClientConfig;
+use app\infra\file\client\FtpFileClient;
+use app\infra\file\client\LocalFileClient;
+use app\infra\file\client\S3FileClient;
+use app\infra\file\client\SftpFileClient;
 use PHPUnit\Framework\TestCase;
 
 /**

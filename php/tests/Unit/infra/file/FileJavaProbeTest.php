@@ -9,6 +9,7 @@ use app\framework\web\HttpUtils;
 use app\infra\file\FilePathUtils;
 use app\infra\file\FileTypeUtils;
 use PHPUnit\Framework\TestCase;
+use tests\Unit\infra\file\client\FileClientConfigTest;
 
 /**
  * 文件名、路径、URL 编解码与下载文件名的 Java 实跑对照（同 Go `TestJavaProbe`）：期望来自 FileProbe.java 在 JDK 17.0.17、

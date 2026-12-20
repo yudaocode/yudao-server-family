@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\infra\codegen\engine;
 
-use app\infra\codegen\CodegenNaming;
+use app\infra\codegen\meta\CodegenNaming;
 use app\infra\enums\CodegenScene;
 
 /**

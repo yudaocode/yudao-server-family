@@ -10,6 +10,13 @@ use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
 use app\infra\enums\ErrorCode;
 use app\infra\enums\FileStorage;
+use app\infra\file\client\DbFileClient;
+use app\infra\file\client\FileClient;
+use app\infra\file\client\FileClientConfig;
+use app\infra\file\client\FtpFileClient;
+use app\infra\file\client\LocalFileClient;
+use app\infra\file\client\S3FileClient;
+use app\infra\file\client\SftpFileClient;
 use think\db\ConnectionInterface;
 
 /**

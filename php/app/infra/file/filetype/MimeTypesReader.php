@@ -135,7 +135,7 @@ final class MimeTypesReader
                 break;
             case 'match':
                 if (isset($attrs['minShouldMatch'])) {
-                    $n = JavaStrings::parseInt($attrs['minShouldMatch'], 10, 32)
+                    $n = StringUtils::parseInt($attrs['minShouldMatch'], 10, 32)
                         ?? throw new \RuntimeException('filetype: minShouldMatch 非法: ' . $attrs['minShouldMatch']);
                     $this->current = new ClauseRecord($this->current, new MinShouldMatchVal($n));
 
@@ -151,7 +151,7 @@ final class MimeTypesReader
             case 'magic':
                 $this->priority = 50;
                 if (isset($attrs['priority']) && $attrs['priority'] !== '') {
-                    $this->priority = JavaStrings::parseInt($attrs['priority'], 10, 32)
+                    $this->priority = StringUtils::parseInt($attrs['priority'], 10, 32)
                         ?? throw new \RuntimeException('filetype: priority 非法: ' . $attrs['priority']);
                 }
                 $this->current = new ClauseRecord($this->current, null);

@@ -10,6 +10,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use app\infra\codegen\meta\DbTableInfo;
 use app\infra\file\FileTypeUtils;
 use think\Response;
 

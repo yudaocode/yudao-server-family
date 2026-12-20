@@ -16,7 +16,7 @@ namespace app\infra\file\filetype;
  *
  * 位置断言与 Go 一致：`^` 翻译成 `\A`，`$` 翻译成 `\z`（只匹配字符串末尾），`\b` 只支持出现在整条正则末尾。
  */
-final class JavaRegex
+final class RegexUtils
 {
     /** PCRE 重复次数上限。 */
     private const int REPEAT_LIMIT = 65535;
@@ -69,7 +69,7 @@ final class JavaRegex
         if ($i + $digits >= count($rs)) {
             throw new \RuntimeException('filetype: 十六进制转义不完整: ' . $pattern);
         }
-        $h = JavaStrings::fromCodePoints(array_slice($rs, $i + 1, $digits));
+        $h = StringUtils::fromCodePoints(array_slice($rs, $i + 1, $digits));
         if (preg_match('/\A[0-9A-Fa-f]+\z/', $h) !== 1) {
             throw new \RuntimeException('filetype: 十六进制转义非法: ' . $pattern);
         }
@@ -84,7 +84,7 @@ final class JavaRegex
      */
     private static function translate(string $pattern, bool $unicode): array
     {
-        $rs = JavaStrings::codePoints($pattern);
+        $rs = StringUtils::codePoints($pattern);
         $n = count($rs);
         $out = '';
         $dotAll = false;
@@ -237,7 +237,7 @@ final class JavaRegex
                             if ($end >= $n || $flagCps === []) {
                                 throw new UnsupportedRegexException('filetype: 内联标志不支持');
                             }
-                            $flagStr = JavaStrings::fromCodePoints($flagCps);
+                            $flagStr = StringUtils::fromCodePoints($flagCps);
                             if (trim($flagStr, 'is') !== '') {
                                 throw new UnsupportedRegexException('filetype: 内联标志不支持');
                             }
@@ -276,7 +276,7 @@ final class JavaRegex
                     }
                     break;
                 case $c === 0x7B: // {
-                    $rest = JavaStrings::fromCodePoints(array_slice($rs, $i));
+                    $rest = StringUtils::fromCodePoints(array_slice($rs, $i));
                     if (preg_match('/\A\{([0-9]+)(,([0-9]*))?\}/', $rest, $m) !== 1 || !$haveAtom) {
                         throw new \RuntimeException('filetype: 正则量词非法: ' . $pattern);
                     }

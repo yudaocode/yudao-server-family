@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\infra\file;
 
 use app\framework\db\Db;
+use app\infra\file\client\FileClientConfig;
 
 /**
  * infra_file_config 的一行（Java FileConfigDO，@TenantIgnore，没有 tenant_id，所有租户共用）。master 是 bit(1)。

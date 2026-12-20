@@ -8,7 +8,7 @@ namespace app\infra\file\filetype;
  * 字符串辅助：按 Go 的 UTF-8 规则解码（非法字节逐个变成 U+FFFD）、UTF-16 码元转换、Java String.compareTo、
  * Java Character 的若干判定。Java 侧的字符串是 UTF-16，Tika 的排序、长度、截取都以码元为单位，所以这里统一换算。
  */
-final class JavaStrings
+final class StringUtils
 {
     private const string REPLACEMENT = "\xEF\xBF\xBD";
 

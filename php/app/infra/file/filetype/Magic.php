@@ -39,10 +39,10 @@ final class Magic
             $diff = $o->size() - $a->size();
         }
         if ($diff === 0) {
-            $diff = JavaStrings::compare($o->typ->name(), $a->typ->name());
+            $diff = StringUtils::compare($o->typ->name(), $a->typ->name());
         }
         if ($diff === 0) {
-            $diff = JavaStrings::compare($o->str, $a->str);
+            $diff = StringUtils::compare($o->str, $a->str);
         }
 
         return $diff;

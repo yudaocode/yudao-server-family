@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
-namespace app\infra\file;
+namespace app\infra\file\client;
+
+use app\infra\file\FileConfigService;
 
 /**
  * 文件存储器（Java FileClient）：DB、LOCAL、FTP、SFTP、S3，由 FileConfigService::clientOf 按配置构造。

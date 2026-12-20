@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\infra\codegen;
+namespace app\infra\codegen\meta;
 
 /**
  * 数据库表（名称、注释）与字段，对应 Generator TableInfo。列表时不读取字段（fields 为空）。

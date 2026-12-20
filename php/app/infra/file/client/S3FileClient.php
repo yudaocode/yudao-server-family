@@ -2,9 +2,10 @@
 
 declare(strict_types=1);
 
-namespace app\infra\file;
+namespace app\infra\file\client;
 
 use app\framework\web\HttpUtils;
+use app\infra\file\FileService;
 use app\infra\file\filetype\FileTypes;
 use Aws\S3\S3Client;
 use GuzzleHttp\Psr7\Stream;

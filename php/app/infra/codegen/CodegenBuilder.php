@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace app\infra\codegen;
 
+use app\infra\codegen\meta\CodegenNaming;
+use app\infra\codegen\meta\DbField;
+use app\infra\codegen\meta\DbTableInfo;
 use app\infra\enums\CodegenTemplateType;
 
 /**

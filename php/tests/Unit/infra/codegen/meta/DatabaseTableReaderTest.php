@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace tests\Unit\infra\codegen;
+namespace tests\Unit\infra\codegen\meta;
 
-use app\infra\codegen\DatabaseTableReader;
+use app\infra\codegen\meta\DatabaseTableReader;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 

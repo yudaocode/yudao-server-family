@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\infra\file;
 
-use app\infra\file\S3FileClient;
+use app\infra\file\client\S3FileClient;
 use GuzzleHttp\Psr7\FnStream;
 use GuzzleHttp\Psr7\NoSeekStream;
 use GuzzleHttp\Psr7\Stream;
