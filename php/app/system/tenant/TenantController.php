@@ -115,7 +115,7 @@ final class TenantController
         $contactName = $binder->string('contactName');
         $contactMobile = $binder->string('contactMobile');
         $status = $binder->int('status');
-        $createTime = $binder->timeRange('createTime');
+        $createTime = $binder->timeRange('createTime', QueryBinder::FORMAT_FIRST);
         $binder->check();
         WebSecurity::authorize($request);
         [$total, $rows] = $this->manage->getTenantPage($page, $name, $contactName, $contactMobile, $status, $createTime);

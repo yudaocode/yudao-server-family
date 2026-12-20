@@ -68,9 +68,12 @@ class HttpRequest extends Request
     }
 
     /**
-     * Servlet 参数：查询串在前，请求体参数在后。POST 的 application/x-www-form-urlencoded 表单体只在 POST 时读，上限
-     * 2 MiB，超限时没有表单参数；multipart/form-data 对任何方法都解析，文本字段是参数，解析失败时没有请求体参数
-     * （见 MultipartForm）。
+     * Servlet 参数：查询串在前，请求体参数在后。application/x-www-form-urlencoded 表单体：
+     * - POST 由 Tomcat 读，上限 2 MiB（maxPostSize），超限时没有表单参数；
+     * - PUT、PATCH、DELETE 由 Spring Boot 默认启用的 FormContentFilter 读（FormHttpMessageConverter 读整个请求体，没有
+     *   maxPostSize），参数同样排在查询串之后；
+     * - 其它方法不读。
+     * multipart/form-data 对任何方法都解析，文本字段是参数，解析失败时没有请求体参数（见 MultipartForm）。
      */
     public function parameters(): Params
     {
@@ -83,10 +86,15 @@ class HttpRequest extends Request
             return $this->parameters = $params->merge($multipart->params());
         }
         $contentType = strtolower(trim(explode(';', $this->headerValue('content-type'), 2)[0]));
-        if ($this->method() === 'POST' && $contentType === 'application/x-www-form-urlencoded') {
-            $body = $this->rawBody();
-            if (strlen($body) <= Params::MAX_FORM_BYTES) {
-                $params = $params->merge(Params::parse($body));
+        if ($contentType === 'application/x-www-form-urlencoded') {
+            $method = $this->method();
+            if ($method === 'POST') {
+                $body = $this->rawBody();
+                if (strlen($body) <= Params::MAX_FORM_BYTES) {
+                    $params = $params->merge(Params::parse($body));
+                }
+            } elseif (in_array($method, ['PUT', 'PATCH', 'DELETE'], true)) {
+                $params = $params->merge(Params::parse($this->rawBody()));
             }
         }
 

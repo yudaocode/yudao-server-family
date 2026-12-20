@@ -25,7 +25,9 @@ use app\framework\web\Validation;
  *   数字），不合法报「请求参数类型错误:去空白后的原值」；JSON 整数越界、小数越界按系统异常，小数在范围内向零截断；
  *   布尔、对象、数组报「请求参数类型错误:字段」。
  * - bool：整数非 0 为 true，小数报「请求参数类型错误:字段」；字符串 trim 后只认 true/True/TRUE、false/False/FALSE。
- * - 同名成员最后一个生效；未知成员忽略；根值之后的内容不解析（firstRootValue）。
+ * - 根对象的成员按出现先后逐个绑定，同名成员逐次绑定（前面的转换失败先报，最后一次的值生效）；数字成员转成 string 字段时
+ *   取原文；数字长度超过 1000（Jackson StreamReadConstraints）在读到该成员时按系统异常。未知成员忽略；根值之后的内容不解析
+ *   （firstRootValue）。嵌套对象与数组里的同名成员仍是最后一个生效、数字按 PHP 的写法转文本。
  */
 final class JsonBody
 {
@@ -35,12 +37,27 @@ final class JsonBody
     private const int INT_MIN = -2147483648;
     private const int INT_MAX = 2147483647;
 
+    /** Jackson 2.21 StreamReadConstraints 默认的数字最大长度。 */
+    private const int MAX_NUMBER_LENGTH = 1000;
+
+    /**
+     * decode 得到的根对象 → 按出现先后的成员（名字、值、数字成员的原文、是否含超长数字），eachMember 用。
+     *
+     * @var \WeakMap<\stdClass, list<array{0: string, 1: mixed, 2: ?string, 3: bool}>>|null
+     */
+    private static ?\WeakMap $rootMembers = null;
+
     /**
      * 校验 Content-Type 并解析请求体为对象（stdClass）。$recover 为 true（HTTP 请求体的 DTO 绑定）时，根对象残缺返回
      * IncompleteJsonObject，成员只能经 eachMember / bind 读取；为 false 时残缺直接抛语法错误。
      */
     public static function decode(string $contentType, string $body, bool $recover = true): \stdClass
     {
+        if ($contentType === '' && $body === '') {
+            // AbstractMessageConverterMethodArgumentResolver#readWithMessageConverters：没有 Content-Type 且没有请求体时
+            // （noContentType && !message.hasBody()）不报 415，按请求体缺失
+            throw ServiceException::typeMismatch(' request body 缺失');
+        }
         if (!self::isJson($contentType)) {
             $shown = $contentType === '' ? 'application/octet-stream' : $contentType;
 
@@ -86,8 +103,101 @@ final class JsonBody
             $value = self::markBigIntegers($value, $exact);
             assert($value instanceof \stdClass);
         }
+        self::$rootMembers ??= new \WeakMap();
+        self::$rootMembers[$value] = self::scanRootMembers($body);
 
         return $value;
+    }
+
+    /**
+     * 根对象（已确认是合法 JSON）的成员，按出现先后，同名成员各自保留。成员值逐个解码，嵌套深度与整体解析一致。
+     *
+     * @return list<array{0: string, 1: mixed, 2: ?string, 3: bool}>
+     */
+    private static function scanRootMembers(string $body): array
+    {
+        $members = [];
+        $length = strlen($body);
+        $i = (int) strpos($body, '{') + 1;
+        while ($i < $length) {
+            $i += strspn($body, " \t\r\n", $i);
+            if ($body[$i] === '}') {
+                break;
+            }
+            $keyEnd = self::stringEnd($body, $i) ?? $length;
+            $name = json_decode(substr($body, $i, $keyEnd - $i), false, 512, JSON_THROW_ON_ERROR);
+            $i = $keyEnd + strspn($body, " \t\r\n", $keyEnd) + 1;
+            $i += strspn($body, " \t\r\n", $i);
+            $start = $i;
+            $i = self::valueEnd($body, $i);
+            $span = substr($body, $start, $i - $start);
+            $value = json_decode($span, false, 1000, JSON_THROW_ON_ERROR);
+            if (preg_match('/\d{19}/', $span) === 1) {
+                $value = self::markBigIntegers($value, json_decode($span, false, 1000, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING));
+            }
+            $number = $span[0] === '-' || ctype_digit($span[0]);
+            $members[] = [(string) $name, $value, $number ? $span : null, self::hasOverlongNumber($span)];
+            $i += strspn($body, " \t\r\n", $i);
+            if (($body[$i] ?? '}') !== ',') {
+                break;
+            }
+            $i++;
+        }
+
+        return $members;
+    }
+
+    /**
+     * 成员值（字符串、容器、数字或字面量）结束的位置。
+     */
+    private static function valueEnd(string $body, int $start): int
+    {
+        $length = strlen($body);
+        $first = $body[$start];
+        if ($first === '"') {
+            return self::stringEnd($body, $start) ?? $length;
+        }
+        if ($first !== '{' && $first !== '[') {
+            return $start + strcspn($body, ",} \t\r\n", $start);
+        }
+        $depth = 0;
+        for ($i = $start; $i < $length;) {
+            $i += strcspn($body, '"{}[]', $i);
+            if ($i >= $length) {
+                break;
+            }
+            if ($body[$i] === '"') {
+                $i = self::stringEnd($body, $i) ?? $length;
+                continue;
+            }
+            $depth += $body[$i] === '{' || $body[$i] === '[' ? 1 : -1;
+            $i++;
+            if ($depth === 0) {
+                return $i;
+            }
+        }
+
+        return $length;
+    }
+
+    /**
+     * 成员值里（字符串之外）有没有超过 Jackson 长度上限的数字：整数按数字个数，小数与指数写法按整个记号的长度。
+     */
+    private static function hasOverlongNumber(string $span): bool
+    {
+        if (preg_match('/\d{' . self::MAX_NUMBER_LENGTH . '}/', $span) !== 1) {
+            return false;
+        }
+        $bare = (string) preg_replace('/"(?:[^"\\\\]++|\\\\.)*+"/s', '""', $span);
+        preg_match_all('/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/', $bare, $matches);
+        foreach ($matches[0] as $number) {
+            $plain = strpbrk($number, '.eE') === false;
+            if (($plain ? strlen(ltrim($number, '-')) : strlen($number)) > self::MAX_NUMBER_LENGTH) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -151,10 +261,12 @@ final class JsonBody
     public static function stringEnd(string $body, int $start): ?int
     {
         $length = strlen($body);
-        for ($i = $start + 1; $i < $length; $i++) {
-            if ($body[$i] === '\\') {
-                $i++;
-            } elseif ($body[$i] === '"') {
+        for ($i = $start + 1; $i < $length; $i += 2) {
+            $i += strcspn($body, '"\\', $i);
+            if ($i >= $length) {
+                return null;
+            }
+            if ($body[$i] === '"') {
                 return $i + 1;
             }
         }
@@ -252,9 +364,9 @@ final class JsonBody
     public static function bind(\stdClass $object, array $types): array
     {
         $result = array_fill_keys(array_keys($types), null);
-        self::eachMember($object, static function (string $name, mixed $value) use ($types, &$result): void {
+        self::eachMember($object, static function (string $name, mixed $value, ?string $number = null) use ($types, &$result): void {
             if (isset($types[$name])) {
-                $result[$name] = self::convert($name, $types[$name], $value);
+                $result[$name] = $number !== null && $types[$name] === 'string' ? $number : self::convert($name, $types[$name], $value);
             }
         });
 
@@ -267,18 +379,30 @@ final class JsonBody
      * `{"password":{…},"username":[…]}` Java 报 password）。请求体残缺（IncompleteJsonObject）时依次交出出错前完整的
      * 成员与正在读的容器成员（空容器，只表示种类），都没有出错时抛原来的语法错误。
      *
-     * 范围（复核 f12cbfe）：这里的「文档顺序」只对成员互不重名的 JSON 对象成立；正常请求体（前端 JSON.stringify 生成）
-     * 不会重名。同名成员只交出最后一个值、位置在第一次出现处（json_decode 与残缺扫描相同），Jackson
-     * 逐个转换，前面的值转换失败时 Java 先报——已知差异，只出现在重名的请求体上。残缺请求体里正在读的容器只看起始记号，
+     * decode 得到的根对象按出现先后交出全部成员，同名成员逐个交出（Jackson 逐次绑定，前面的值转换失败时先报；Jackson 2.21.4
+     * 实跑，共用 E2E `test_client_json_duplicate_keys_and_order`）；数字成员另交出原文（第三个参数），含超长数字的成员在交出
+     * 时按系统异常。其它对象（嵌套对象、残缺请求体）同名成员只交出最后一个值、位置在第一次出现处（json_decode 与残缺扫描
+     * 相同）——已知差异，只出现在重名的请求体上。残缺请求体里正在读的容器只看起始记号，
      * 容器里已读出的元素不逐个转换（如 `{"menuIds":["abc",` PHP 报语法错误，Jackson 应先报该元素的转换错误，未实跑），
      * 只出现在本身有语法错误的请求体上，两边都是失败，差在先报哪一个错误。
      *
-     * @param \Closure(string, mixed): void $visit
+     * @param \Closure(string, mixed, ?string=): void $visit
      */
     public static function eachMember(\stdClass $object, \Closure $visit): void
     {
         if ($object instanceof IncompleteJsonObject) {
             $object->visit($visit);
+        }
+        $members = self::$rootMembers[$object] ?? null;
+        if ($members !== null) {
+            foreach ($members as [$name, $value, $number, $overlong]) {
+                if ($overlong) {
+                    throw new \RuntimeException('请求体成员 ' . $name . ' 的数字超过 Jackson 的长度上限 ' . self::MAX_NUMBER_LENGTH);
+                }
+                $visit($name, $value, $number);
+            }
+
+            return;
         }
         foreach (get_object_vars($object) as $name => $value) {
             $visit((string) $name, $value);
@@ -351,12 +475,17 @@ final class JsonBody
 
     /**
      * `List<String>`：JSON 数组，成员按 string 转换；null 成员保持 null（Jackson StringCollectionDeserializer），与空串
-     * 区分，由调用方按 Java 的后续处理（如 CollUtil.join 写成文本 `null`）。不是数组时按类型错误。
+     * 区分，由调用方按 Java 的后续处理（如 CollUtil.join 写成文本 `null`）。不是数组时按类型错误；空串与只含不大于
+     * U+0020 字符的字符串走 StdDeserializer#_deserializeFromEmptyString 的强制转换失败（InvalidFormatException，值为空串），
+     * 报「请求参数类型错误:」（Java 9be291b8 实跑，共用 E2E `test_client_status_range_and_json_binding`）。
      *
      * @return list<string|null>
      */
     private static function toStringList(string $field, mixed $value): array
     {
+        if (is_string($value) && preg_match('/[^\x00-\x20]/', $value) !== 1) {
+            throw ServiceException::raw(400, '请求参数类型错误:');
+        }
         if (!is_array($value)) {
             throw ServiceException::typeMismatch($field);
         }
@@ -644,14 +773,13 @@ final class JsonBody
             if ($trimmed === '' || $trimmed === 'null') {
                 return null;
             }
-            if (preg_match('/^[+-]?[0-9]+$/', $trimmed) !== 1) {
-                throw ServiceException::typeMismatch($trimmed);
-            }
-            $number = filter_var($trimmed, FILTER_VALIDATE_INT, ['options' => ['min_range' => $min, 'max_range' => $max]]);
+            // NumberInput.parseInt 遇到非 ASCII 数字回落到 Integer.parseInt / Long.parseLong，收 Unicode 十进制数字
+            $digits = SpringNumbers::javaDigits($trimmed) ?? throw ServiceException::typeMismatch($trimmed);
+            $number = filter_var($digits, FILTER_VALIDATE_INT, ['options' => ['min_range' => $min, 'max_range' => $max]]);
             if ($number === false) {
                 // 前导零（filter_var 不接受）或越界
-                $digits = ltrim(ltrim($trimmed, '+-'), '0');
-                $normalized = (str_starts_with($trimmed, '-') ? '-' : '') . ($digits === '' ? '0' : $digits);
+                $plain = ltrim(ltrim($digits, '+-'), '0');
+                $normalized = (str_starts_with($digits, '-') ? '-' : '') . ($plain === '' ? '0' : $plain);
                 $number = filter_var($normalized, FILTER_VALIDATE_INT, ['options' => ['min_range' => $min, 'max_range' => $max]]);
                 if ($number === false) {
                     throw ServiceException::typeMismatch($trimmed);

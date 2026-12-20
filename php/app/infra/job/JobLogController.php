@@ -33,8 +33,8 @@ final class JobLogController
         $page = $binder->page(true);
         $jobId = $binder->long('jobId');
         $handlerName = $binder->string('handlerName');
-        $beginTime = $binder->time('beginTime');
-        $endTime = $binder->time('endTime');
+        $beginTime = $binder->time('beginTime', QueryBinder::FORMAT_FIRST);
+        $endTime = $binder->time('endTime', QueryBinder::FORMAT_FIRST);
         $status = $binder->int('status');
         $binder->check();
         WebSecurity::authorize($request);

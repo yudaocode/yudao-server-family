@@ -72,7 +72,7 @@ final class SmsChannelController
         $page = $binder->page(true);
         $status = $binder->int('status');
         $signature = $binder->string('signature');
-        $createTime = $binder->timeRange('createTime');
+        $createTime = $binder->timeRange('createTime', QueryBinder::FORMAT_FIRST);
         $binder->check();
         WebSecurity::authorize($request);
         [$total, $rows] = $this->service->getSmsChannelPage($page, $signature, $status, $createTime);

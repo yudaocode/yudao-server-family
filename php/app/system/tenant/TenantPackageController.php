@@ -76,7 +76,7 @@ final class TenantPackageController
         $name = $binder->string('name');
         $status = $binder->int('status');
         $remark = $binder->string('remark');
-        $createTime = $binder->timeRange('createTime');
+        $createTime = $binder->timeRange('createTime', QueryBinder::FORMAT_FIRST);
         $binder->check();
         WebSecurity::authorize($request);
         [$total, $rows] = $this->service->getTenantPackagePage($page, $name, $status, $remark, $createTime);

@@ -6,6 +6,7 @@ namespace tests\Unit\framework\web\binding;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\web\binding\Params;
+use app\framework\web\binding\QueryBinder;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -76,9 +77,15 @@ final class ParamsDateTimeTest extends TestCase
     public function testPropTime(): void
     {
         $zone = new \DateTimeZone('Asia/Shanghai');
-        $time = static fn(string ...$values): ?\DateTimeImmutable => (new Params(['t' => array_values($values)]))->propTime('t', $zone);
+        $time = static function (string ...$values) use ($zone): ?\DateTimeImmutable {
+            $binder = new QueryBinder(new Params($values === [] ? [] : ['t' => array_values($values)]), $zone);
+            $value = $binder->time('t', QueryBinder::FORMAT_FIRST);
+            $binder->check();
 
-        self::assertNull((new Params([]))->propTime('t', $zone));
+            return $value;
+        };
+
+        self::assertNull($time());
         foreach (['', ' ', "\u{3000}", " \t"] as $blank) {
             self::assertNull($time($blank), bin2hex($blank));
         }

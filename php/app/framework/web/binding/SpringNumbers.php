@@ -57,6 +57,32 @@ final class SpringNumbers
     }
 
     /**
+     * Integer.parseInt / Long.parseLong 按 char 逐个 Character.digit：可带一个 `+`、`-`，数字收 BMP 内任意 Unicode 十进制
+     * 数字（全角、阿拉伯-印度数字等），补充平面的数字是代理对，不认。返回改写成 ASCII 的正负号加数字，不合法返回 null。
+     */
+    public static function javaDigits(string $text): ?string
+    {
+        if (preg_match('/^([+-]?)(\p{Nd}+)\z/u', $text, $matches) !== 1) {
+            return null;
+        }
+        $digits = '';
+        foreach (mb_str_split($matches[2]) as $char) {
+            $code = mb_ord($char);
+            if ($code > 0xFFFF) {
+                return null;
+            }
+            // Unicode 的十进制数字按 0–9 连续成段，每段从 0 开始
+            $start = $code;
+            while ($start > 0 && preg_match('/^\p{Nd}\z/u', mb_chr($start - 1)) === 1) {
+                $start--;
+            }
+            $digits .= (string) (($code - $start) % 10);
+        }
+
+        return $matches[1] . $digits;
+    }
+
+    /**
      * NumberUtils.parseNumber 失败时 NumberFormatException 的消息：十六进制数字以正负号开头为「Sign character in wrong
      * position」，其余为「For input string: "去掉前缀的值" under radix 16」（负数带 `-`）；十进制为「For input string: "值"」。
      */

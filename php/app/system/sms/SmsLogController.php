@@ -31,9 +31,9 @@ final class SmsLogController
             'templateId' => $binder->long('templateId'),
             'mobile' => $binder->string('mobile'),
             'sendStatus' => $binder->int('sendStatus'),
-            'sendTime' => $binder->timeRange('sendTime'),
+            'sendTime' => $binder->timeRange('sendTime', QueryBinder::FORMAT_FIRST),
             'receiveStatus' => $binder->int('receiveStatus'),
-            'receiveTime' => $binder->timeRange('receiveTime'),
+            'receiveTime' => $binder->timeRange('receiveTime', QueryBinder::FORMAT_FIRST),
         ];
         $binder->check();
         WebSecurity::authorize($request);

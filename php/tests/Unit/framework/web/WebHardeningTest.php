@@ -48,6 +48,38 @@ final class WebHardeningTest extends TestCase
         self::assertSame('admin-api/system/auth/get-permission-info', $request->pathinfo());
     }
 
+    public function testFormBodyParametersFollowServletAndFormContentFilter(): void
+    {
+        $request = static function (string $method, string $contentType, string $body): HttpRequest {
+            $request = (new class extends HttpRequest {
+                public string $body = '';
+
+                public function rawBody(): string
+                {
+                    return $this->body;
+                }
+            })->withServer(['REQUEST_METHOD' => $method, 'QUERY_STRING' => 'id=9'])->withHeader(['content-type' => $contentType]);
+            self::assertInstanceOf(HttpRequest::class, $request);
+            self::assertObjectHasProperty('body', $request);
+            $request->body = $body;
+
+            return $request;
+        };
+        $form = 'application/x-www-form-urlencoded; charset=UTF-8';
+        $big = 'processStatus=1&pad=' . str_repeat('a', 2 * 1024 * 1024);
+        foreach (['PUT', 'PATCH', 'DELETE'] as $method) {
+            $params = $request($method, $form, 'id=1&processStatus=2')->parameters();
+            self::assertSame(['9', '1'], $params->all('id'), $method . '：查询串在前');
+            self::assertSame('2', $params->first('processStatus'), $method);
+            // FormContentFilter 读整个请求体，没有 Tomcat 的 maxPostSize
+            self::assertSame('1', $request($method, $form, $big)->parameters()->first('processStatus'), $method);
+        }
+        self::assertSame('2', $request('POST', $form, 'processStatus=2')->parameters()->first('processStatus'));
+        self::assertNull($request('POST', $form, $big)->parameters()->first('processStatus'), 'POST 超过 2 MiB 没有表单参数');
+        self::assertNull($request('GET', $form, 'processStatus=2')->parameters()->first('processStatus'));
+        self::assertNull($request('PUT', 'application/json', 'processStatus=2')->parameters()->first('processStatus'));
+    }
+
     public function testOutOfRangeJsonIntegers(): void
     {
         $body = JsonBody::decode('application/json', '{"a":9223372036854775808,"b":-9223372036854775809,"c":9223372036854775807,'

@@ -28,6 +28,14 @@ final class JsonBodyTest extends TestCase
         JsonBody::decode('', '{}');
     }
 
+    public function testNoContentTypeAndNoBodyIsMissingBody(): void
+    {
+        // Spring：noContentType && !message.hasBody() 时按请求体缺失，不报 415；有请求体时仍按 octet-stream 报 415
+        $this->expectExceptionObject(ServiceException::typeMismatch(' request body 缺失'));
+
+        JsonBody::decode('', '');
+    }
+
     /**
      * @return iterable<string, array{string, string}>
      */
@@ -184,6 +192,42 @@ final class JsonBodyTest extends TestCase
         self::assertSame(['a' => '2', 'b' => null], JsonBody::bind($object, ['a' => 'string', 'b' => 'string']));
     }
 
+    /**
+     * 根对象的同名成员逐次绑定、数字成员原文、超长数字（Jackson 2.21.4 实跑，共用 E2E test_client_json_duplicate_keys_and_order）。
+     */
+    public function testRootMembersBindInDocumentOrderWithDuplicates(): void
+    {
+        $types = ['name' => 'string', 'status' => 'int', 'seconds' => 'int'];
+        $bind = static fn(string $body): array => JsonBody::bind(JsonBody::decode('application/json', $body), $types);
+        $error = static function (string $body) use ($bind): string {
+            try {
+                $bind($body);
+            } catch (ServiceException $e) {
+                return $e->errorMsg;
+            } catch (\RuntimeException) {
+                return 'SYSTEM';
+            }
+
+            return 'OK';
+        };
+        self::assertSame('请求参数类型错误:x', $error('{"name":"n","status":"x","seconds":1,"status":0}'));
+        self::assertSame('请求参数类型错误:y', $error('{"name":"n","status":0,"seconds":1,"status":"y"}'));
+        self::assertSame('请求参数类型错误:z', $error('{"name":12,"seconds":"z","seconds":1800,"status":0}'));
+        self::assertSame('请求参数类型错误:b', $error('{"status":"b","seconds":"a"}'));
+        self::assertSame('请求参数类型错误:a', $error('{"seconds":"a","status":"b"}'));
+        $digits = str_repeat('1', 1001);
+        self::assertSame('SYSTEM', $error('{"status":0,"other":' . $digits . '}'));
+        self::assertSame('请求参数类型错误:c', $error('{"status":"c","other":' . $digits . ',"seconds":1}'));
+        self::assertSame('SYSTEM', $error('{"other":[{"n":' . $digits . '}],"status":"c"}'));
+        // 字符串里的长数字与 1000 位的整数、带负号的 1000 位整数都不超限
+        self::assertSame('OK', $error('{"other":"' . $digits . '","x":' . str_repeat('1', 1000) . ',"y":-' . str_repeat('1', 1000) . '}'));
+        self::assertSame(
+            ['name' => '-9223372036854775809.50', 'status' => 0, 'seconds' => 1800],
+            $bind('{"name":-9223372036854775809.50,"status":"1","status":0,"seconds":1800} 之后不读 {'),
+        );
+        self::assertSame(['name' => '1.0E+25', 'status' => null, 'seconds' => null], $bind('{"name":1.0E+25}'));
+    }
+
     public function testStringCoercion(): void
     {
         $object = JsonBody::decode('application/json', '{"n":12,"f":1.5,"b":true,"s":"x"}');
@@ -263,6 +307,15 @@ final class JsonBodyTest extends TestCase
         // null 成员保持 null（Jackson），与空串区分
         self::assertSame(['a', null, '', '1'], JsonBody::convert('w', 'strings', ['a', null, '', 1]));
         self::assertSame([], JsonBody::convert('w', 'strings', []));
+        // 空串与只含不大于 U+0020 字符的字符串：强制转换失败，值为空串（Java 9be291b8 实跑）
+        foreach (['', " \t\x01"] as $blank) {
+            try {
+                JsonBody::convert('w', 'strings', $blank);
+                self::fail('应当失败');
+            } catch (ServiceException $e) {
+                self::assertSame([400, '请求参数类型错误:'], [$e->errorCode, $e->errorMsg]);
+            }
+        }
         $this->expectExceptionObject(ServiceException::typeMismatch('w'));
         JsonBody::convert('w', 'strings', 'a');
     }

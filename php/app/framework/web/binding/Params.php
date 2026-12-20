@@ -6,7 +6,6 @@ namespace app\framework\web\binding;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\web\json\JsonBody;
-use app\framework\web\LocalDate;
 
 /**
  * Servlet 参数表：自己解析原始 QUERY_STRING 与 application/x-www-form-urlencoded 请求体。
@@ -332,253 +331,6 @@ final class Params
     }
 
     /**
-     * 查询对象的 Integer / Long 字段：去掉全部空白后为空按 null；类型不匹配报「请求参数不正确:Failed to convert ...」。
-     */
-    public function propInteger(string $name, int $bits): ?int
-    {
-        $values = $this->requestValues($name);
-        if ($values === []) {
-            return null;
-        }
-        $trimmed = SpringNumbers::trimAllWhitespace($values[0]);
-        if ($trimmed === '') {
-            return null;
-        }
-        $value = SpringNumbers::parseInteger($trimmed, $bits);
-        if ($value === null) {
-            throw self::propertyMismatch($name, $bits === 32 ? 'java.lang.Integer' : 'java.lang.Long', $trimmed);
-        }
-
-        return $value;
-    }
-
-    /**
-     * 查询对象的 Boolean 字段。
-     */
-    public function propBool(string $name): ?bool
-    {
-        $values = $this->requestValues($name);
-        if ($values === []) {
-            return null;
-        }
-        try {
-            return SpringNumbers::parseBool($values[0]);
-        } catch (\InvalidArgumentException) {
-            throw self::propertyMismatch($name, 'java.lang.Boolean', trim($values[0]));
-        }
-    }
-
-    /**
-     * 查询对象的单个 `LocalDateTime` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，Spring 6.2.19 DataBinder）：
-     * 不存在、或全是 `Character.isWhitespace` 的空白（含全角空格，不含不间断空格与 U+FEFF）按 null；有文本时不去首尾空白，
-     * 带空白的按类型错误；多个值取第一个；格式规则同 parseDateTime。错误信息里的注解按字段声明顺序列出
-     * （唯一调用方任务日志分页的 beginTime、endTime 先 `@DateTimeFormat` 后 `@Schema`）。
-     */
-    public function propTime(string $name, \DateTimeZone $zone): ?\DateTimeImmutable
-    {
-        $values = $this->requestValues($name);
-        if ($values === [] || SpringNumbers::trimAllWhitespace($values[0]) === '') {
-            return null;
-        }
-        $parsed = self::parseDateTime($values[0], $zone);
-        if ($parsed === null) {
-            throw ServiceException::invalidParam("Failed to convert property value of type 'java.lang.String' to required "
-                . "type 'java.time.LocalDateTime' for property '" . $name . "'; Failed to convert from type "
-                . '[java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat '
-                . '@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [' . $values[0] . ']');
-        }
-
-        return $parsed;
-    }
-
-    /**
-     * 查询对象的 `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：支持 Vue3 qs 的
-     * `name[下标]`、重复的 `name`，以及单个值里用 `,` 分隔；按显式配置的时区解析，格式不对时回退 ISO
-     * `LocalDateTime.parse`。Spring 绑定时转换数组的每一项（任一项格式不对都是绑定错误 400），Mapper 只用前两项，
-     * 所以返回前两项，两端都可能为 null。
-     *
-     * @return array{0: ?\DateTimeImmutable, 1: ?\DateTimeImmutable}
-     */
-    public function propTimeRange(string $name, \DateTimeZone $zone): array
-    {
-        $result = [null, null];
-        foreach ($this->rangeTexts($name) as $index => $text) {
-            if (trim($text) === '') {
-                continue;
-            }
-            $text = trim($text);
-            $parsed = self::parseDateTime($text, $zone);
-            if ($parsed === null) {
-                throw ServiceException::invalidParam("Failed to convert property value of type 'java.lang.String[]' to required "
-                    . "type 'java.time.LocalDateTime[]' for property '" . $name . "'; Failed to convert from type "
-                    . '[java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat '
-                    . 'java.time.LocalDateTime] for value [' . $text . ']');
-            }
-            if ($index === 0 || $index === 1) {
-                $result[$index] = $parsed;
-            }
-        }
-
-        return $result;
-    }
-
-    /**
-     * 查询对象的单个 `LocalDate` 字段（代码生成非 BETWEEN 条件，`@Schema`、不带 `@DateTimeFormat`），照固定 Java 9be291b8 生成的
-     * PageReqVO 经 Spring MVC 实测（php/AGENTS.md 第 13 节「代码生成」）：
-     *
-     * - 参数名带下标（`name[0]`、`name[x]`，`name[]` 除外）：BeanWrapper 要按下标自动扩展这个属性，LocalDate 没有无参构造器，
-     *   抛 NullValueInNestedPathException，系统异常（与普通写法同时出现也是）。不能当作没传、返回全表。
-     * - `name`（不存在时回退 `name[]`）有多个值时只转换第一个（ArrayToObjectConverter），其后的值不看；第一个是空白时为 null。
-     * - 文本不去首尾空白，按 ISO `LocalDate.parse` 严格解析，只接受 `yyyy-MM-dd`；失败时来源类型是 `java.lang.String`（一个值）
-     *   或 `java.lang.String[]`（多个值），目标类型带字段上的 `@Schema` 注解。
-     *
-     * Spring 默认格式化器先按请求区域的 SHORT 日期样式解析、失败才回退 ISO，区域样式的写法（如 en-US 的 `1/2/00`）这里不支持。
-     */
-    public function propDate(string $name): ?LocalDate
-    {
-        if ($this->indexedKeys($name) !== []) {
-            throw new \RuntimeException("Invalid property '" . $name . "': Could not instantiate property type [java.time.LocalDate] "
-                . 'to auto-grow nested property path');
-        }
-        $values = $this->requestValues($name);
-        if ($values === [] || SpringNumbers::trimAllWhitespace($values[0]) === '') {
-            return null;
-        }
-
-        return LocalDate::parse($values[0]) ?? throw ServiceException::invalidParam('Failed to convert property value of type '
-            . (count($values) > 1 ? "'java.lang.String[]'" : "'java.lang.String'") . " to required type 'java.time.LocalDate' for "
-            . "property '" . $name . "'; Failed to convert from type [java.lang.String] to type "
-            . '[@io.swagger.v3.oas.annotations.media.Schema java.time.LocalDate] for value [' . $values[0] . ']');
-    }
-
-    /**
-     * 查询对象的 `LocalDate[]` 字段（代码生成 BETWEEN 条件，`@Schema`、`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`），
-     * 照固定 Java 9be291b8 生成的 PageReqVO 经 Spring MVC 实测。每一项先按该格式严格解析、只留日期，失败时照 Spring
-     * TemporalAccessorParser 回退 ISO `LocalDate.parse`，所以纯日期与空格分隔的日期时间可以，`T` 分隔的写法按类型错误；
-     * 空白项为 null。
-     *
-     * - `name`（不存在时回退 `name[]`）只有一个值：按 `,` 拆分、每项去首尾空白（StringToArrayConverter）；任一项失败时来源类型
-     *   是 `java.lang.String`，值是整个原文。
-     * - 多个值：逐项转换、不去空白；失败时来源类型是 `java.lang.String[]`，值是出错的那一项。
-     * - `name[下标]`：设置数组的该项（不足时扩展），不去空白；失败时属性名带下标，目标类型带字段上的两个注解。下标不是
-     *   Integer.parseInt 能解析的数、为负或不小于 256（DataBinder 的 autoGrowCollectionLimit）时，BeanWrapper 抛
-     *   InvalidPropertyException，系统异常（与别的参数的先后、别的绑定错误都无关）。
-     *
-     * 应用顺序不看参数在请求里出现的先后，照 Spring（ServletRequestParameterPropertyValues 按参数名排序，WebDataBinder
-     * 把没有 `name` 时的 `name[]` 改名后排到最后）：`name` 先整体设置，再按参数名的字典序设置各个下标；回退的 `name[]` 在下标
-     * 之后整体替换，`name` 存在时 `name[]` 不用。转换失败在这个顺序上的第一个报出（固定 Java 9be291b8 生成的 PageReqVO 经
-     * Spring MVC 实测，`tests/fixtures/framework/web/date_query/java_9be291b8_mixed.tsv`）。
-     *
-     * 任一项失败都是绑定错误 400；Mapper 只用前两项，所以返回前两项，两端都可能为 null。
-     *
-     * @return array{0: ?LocalDate, 1: ?LocalDate}
-     */
-    public function propDateRange(string $name): array
-    {
-        $indexed = $this->indexedKeys($name);
-        foreach ($indexed as $key => $index) {
-            if ($index < 0) {
-                throw new \RuntimeException("Invalid property '" . $key . "': invalid array index");
-            }
-        }
-        uksort($indexed, strcmp(...));
-        $hasPlain = isset($this->values[$name]);
-        $plain = $this->values[$hasPlain ? $name : $name . '[]'] ?? null;
-        /** @var array<int, ?LocalDate> $dates */
-        $dates = $hasPlain && $plain !== null ? $this->plainDates($name, $plain) : [];
-        foreach ($indexed as $key => $index) {
-            $text = $this->values[$key][0];
-            $date = self::rangeDate($text);
-            if ($date === false) {
-                throw self::dateRangeMismatch(
-                    'java.lang.String',
-                    'java.time.LocalDate',
-                    $key,
-                    '@io.swagger.v3.oas.annotations.media.Schema @org.springframework.format.annotation.DateTimeFormat java.time.LocalDate',
-                    $text,
-                );
-            }
-            $dates[$index] = $date;
-        }
-        if (!$hasPlain && $plain !== null) {
-            $dates = $this->plainDates($name, $plain);
-        }
-
-        return [$dates[0] ?? null, $dates[1] ?? null];
-    }
-
-    /**
-     * propDateRange 不带下标的写法（`name` 或回退的 `name[]`）整体设置的数组。
-     *
-     * @param list<string> $items
-     * @return array<int, ?LocalDate>
-     */
-    private function plainDates(string $name, array $items): array
-    {
-        $single = count($items) === 1;
-        $dates = [];
-        foreach ($single ? array_map('trim', explode(',', $items[0])) : $items as $position => $text) {
-            $date = self::rangeDate($text);
-            if ($date === false) {
-                throw self::dateRangeMismatch(
-                    $single ? 'java.lang.String' : 'java.lang.String[]',
-                    'java.time.LocalDate[]',
-                    $name,
-                    'java.time.LocalDate',
-                    $single ? $items[0] : $text,
-                );
-            }
-            $dates[$position] = $date;
-        }
-
-        return $dates;
-    }
-
-    /**
-     * BETWEEN 日期的一项：空白为 null，转换失败为 false。
-     */
-    private static function rangeDate(string $text): LocalDate|false|null
-    {
-        if (SpringNumbers::trimAllWhitespace($text) === '') {
-            return null;
-        }
-        $parsed = self::parsePattern($text, new \DateTimeZone('UTC'));
-
-        return $parsed !== null
-            ? LocalDate::of((int) $parsed->format('Y'), (int) $parsed->format('n'), (int) $parsed->format('j'))
-            : LocalDate::parse($text) ?? false;
-    }
-
-    private static function dateRangeMismatch(string $from, string $required, string $property, string $target, string $value): ServiceException
-    {
-        return ServiceException::invalidParam("Failed to convert property value of type '" . $from . "' to required type '" . $required
-            . "' for property '" . $property . "'; Failed to convert from type [java.lang.String] to type [" . $target . '] for value ['
-            . $value . ']');
-    }
-
-    /**
-     * 参数名里该字段带下标的写法（`name[0]`、`name[x]`，不含 `name[]`）：参数名 → 数组下标。下标照 Integer.parseInt
-     * （可带 `+`、`-` 号与前导零），不是这样的整数、为负或不小于 256（DataBinder 默认的 autoGrowCollectionLimit）时为 -1。
-     *
-     * @return array<string, int>
-     */
-    private function indexedKeys(string $name): array
-    {
-        $keys = [];
-        foreach ($this->values as $key => $items) {
-            if (str_starts_with($key, $name . '[') && preg_match('/^\[([^\]]+)\]\z/', substr($key, strlen($name)), $m) === 1) {
-                $keys[$key] = -1;
-                if (preg_match('/^([+-]?)0*(\d{1,3})\z/', $m[1], $n) === 1) {
-                    $index = (int) $n[2];
-                    $keys[$key] = $index === 0 || ($n[1] !== '-' && $index < 256) ? $index : -1;
-                }
-            }
-        }
-
-        return $keys;
-    }
-
-    /**
      * `@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`（严格），失败时照 Spring 6.2.19 TemporalAccessorParser 回退
      * `LocalDateTime.parse`（ISO_LOCAL_DATE_TIME，STRICT）：`yyyy-MM-ddTHH:mm[:ss[.0~9 位小数]]`，`T` 不区分大小写，
      * 小数点后可以没有数字，不带偏移与区域。年份只支持 4 位；小数超过微秒时按微秒四舍五入（同 JsonBody::parseIsoDateTime，
@@ -600,38 +352,18 @@ final class Params
     /**
      * 只按 `yyyy-MM-dd HH:mm:ss` 严格解析（不回退 ISO）。
      */
-    private static function parsePattern(string $text, \DateTimeZone $zone): ?\DateTimeImmutable
+    public static function parsePattern(string $text, \DateTimeZone $zone): ?\DateTimeImmutable
     {
+        // DateTimeFormatter 的 MM、dd、HH、mm、ss 各要两位 ASCII 数字（createFromFormat 收一位的月、日）；yyyy 超过 4 位的年份不支持
+        if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $text) !== 1) {
+            return null;
+        }
         $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $text, $zone);
         $errors = \DateTimeImmutable::getLastErrors();
 
         return $parsed !== false && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0))
             ? $parsed
             : null;
-    }
-
-    /**
-     * 数组字段的各项文本：Vue3 qs 的 `name[下标]` 优先（按下标排序），否则取重复的 `name`，只有一个值时按 `,` 拆分。
-     *
-     * @return array<int, string>
-     */
-    private function rangeTexts(string $name): array
-    {
-        $texts = [];
-        $prefix = $name . '[';
-        foreach ($this->values as $key => $items) {
-            if (str_starts_with($key, $prefix) && preg_match('/^\[(\d+)\]\z/', substr($key, strlen($name)), $m) === 1) {
-                $texts[(int) $m[1]] = $items[0];
-            }
-        }
-        if ($texts !== []) {
-            ksort($texts);
-
-            return $texts;
-        }
-        $texts = $this->requestValues($name);
-
-        return count($texts) === 1 ? explode(',', $texts[0]) : $texts;
     }
 
     /**
@@ -666,14 +398,5 @@ final class Params
     {
         return ServiceException::typeMismatch("Method parameter '" . $name . "': Failed to convert value of type '"
             . $sourceType . "' to required type '" . $requiredType . "'; " . $detail);
-    }
-
-    /**
-     * 查询对象字段类型不匹配（Spring BindException → 请求参数不正确:{默认文案}）。
-     */
-    private static function propertyMismatch(string $property, string $javaType, string $value): ServiceException
-    {
-        return ServiceException::invalidParam("Failed to convert property value of type 'java.lang.String' to required type '"
-            . $javaType . "' for property '" . $property . "'; For input string: \"" . $value . '"');
     }
 }

@@ -78,7 +78,7 @@ final class SmsTemplateController
             'content' => $binder->string('content'),
             'apiTemplateId' => $binder->string('apiTemplateId'),
             'channelId' => $binder->long('channelId'),
-            'createTime' => $binder->timeRange('createTime'),
+            'createTime' => $binder->timeRange('createTime', QueryBinder::FORMAT_FIRST),
         ];
         $binder->check();
         WebSecurity::authorize($request);

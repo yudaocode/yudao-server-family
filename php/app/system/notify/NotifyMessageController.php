@@ -67,7 +67,7 @@ final class NotifyMessageController
     {
         $ids = $request->parameters()->requiredLongList('ids');
         $tenant = WebSecurity::tenantScope($request);
-        $this->service->updateNotifyMessageRead($tenant, WebSecurity::operator($request), $ids->values, self::userId($request), UserType::ADMIN);
+        $this->service->updateNotifyMessageRead($tenant, WebSecurity::operator($request), $ids, self::userId($request), UserType::ADMIN);
 
         return Responses::success(true);
     }

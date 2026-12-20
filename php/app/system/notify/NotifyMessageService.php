@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\system\notify;
 
 use app\framework\tenant\TenantScope;
+use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
 use think\db\ConnectionInterface;
 
@@ -68,14 +69,18 @@ final class NotifyMessageService
      * NotifyMessageMapper#updateListRead(ids, userId, userType)：只改当前用户未读的消息；null 成员匹配不到行；空集合时
      * `in(id, ids)` 生成 `IN ()`，数据库报语法错误（系统异常）。
      *
-     * @param list<int> $ids
+     * 只有 null 成员时（如 `ids=,`）`IN (NULL, NULL)` 匹配不到行，不写库、照常成功。
      */
-    public function updateNotifyMessageRead(TenantScope $tenant, ?int $operator, array $ids, int $userId, int $userType): void
+    public function updateNotifyMessageRead(TenantScope $tenant, ?int $operator, LongList $ids, int $userId, int $userType): void
     {
-        if ($ids === []) {
+        if ($ids->values === []) {
+            if ($ids->hasNull()) {
+                return;
+            }
+
             throw new \RuntimeException('标记已读的编号集合为空，生成的 IN () 语法错误');
         }
-        $this->repository->updateRead($this->conn, $tenant, $ids, $userId, $userType, $operator);
+        $this->repository->updateRead($this->conn, $tenant, $ids->values, $userId, $userType, $operator);
     }
 
     public function updateAllNotifyMessageRead(TenantScope $tenant, ?int $operator, int $userId, int $userType): void

@@ -1,0 +1,33 @@
+createTime[0]x=2024-01-01 00:00:00	OK [2024-01-01T00:00]	pageNo=null
+createTime[0]]=2024-01-01 00:00:00	OK [2024-01-01T00:00]	pageNo=null
+createTime[0]x=bad	ERR count=1 field=createTime[0] msg=Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'createTime[0]'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [bad]	pageNo=null
+createTime['1']=bad	ERR count=1 field=createTime[1] msg=Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'createTime[1]'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [bad]	pageNo=null
+createTime["1"]=bad	ERR count=1 field=createTime[1] msg=Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 'createTime[1]'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [bad]	pageNo=null
+createTime[0].x=2024-01-01 00:00:00	EXC org.springframework.beans.NullValueInNestedPathException: Invalid property 'createTime' of bean class [BinderProbeExtra$PageReqVO]: Could not instantiate property type [java.time.LocalDateTime] to auto-grow nested property path	pageNo=null
+createTime[0][1]=2024-01-01 00:00:00	EXC org.springframework.beans.NullValueInNestedPathException: Invalid property 'createTime' of bean class [BinderProbeExtra$PageReqVO]: Could not instantiate property type [java.time.LocalDateTime] to auto-grow nested property path	pageNo=null
+!createTime=bad	ERR count=1 field=createTime msg=Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime[]' for property 'createTime'; Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [bad]	pageNo=null
+!createTime=2024-01-01 00:00:00	OK [2024-01-01T00:00]	pageNo=null
+!createTime=2024-01-01 00:00:00&createTime=2024-12-31 23:59:59	OK [2024-12-31T23:59:59]	pageNo=null
+_createTime=1	OK []	pageNo=null
+_createTime=1&createTime=2024-01-01 00:00:00	OK [2024-01-01T00:00]	pageNo=null
+createTime=2024-01-01t00:00:00	OK [2024-01-01T00:00]	pageNo=null
+createTime=0050-01-01 00:00:00	OK [0050-01-01T00:00]	pageNo=null
+createTime=0000-01-01 00:00:00	OK [0000-01-01T00:00]	pageNo=null
+createTime=0099-12-31 23:59:59	OK [0099-12-31T23:59:59]	pageNo=null
+createTime=0050-01-01T00:00:00	OK [0050-01-01T00:00]	pageNo=null
+createTime=2024-01-01T00:00:00.	OK [2024-01-01T00:00]	pageNo=null
+createTime=+12024-01-01T00:00:00	OK [+12024-01-01T00:00]	pageNo=null
+!pageNo=5	OK null	pageNo=5
+!pageNo=5&pageNo=7	OK null	pageNo=7
+!pageNo=x	ERR count=1 field=pageNo msg=Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Integer' for property 'pageNo'; For input string: "x"	pageNo=null
+_pageNo=1	OK null	pageNo=null
+createTime[ 1]=2024-01-01 00:00:00	EXC java.lang.NumberFormatException: For input string: " 1"	pageNo=null
+createTime[1 ]=2024-01-01 00:00:00	EXC java.lang.NumberFormatException: For input string: "1 "	pageNo=null
+createTime[0x1]=2024-01-01 00:00:00	EXC java.lang.NumberFormatException: For input string: "0x1"	pageNo=null
+createTime[1e0]=2024-01-01 00:00:00	EXC java.lang.NumberFormatException: For input string: "1e0"	pageNo=null
+createTime[1.0]=2024-01-01 00:00:00	EXC java.lang.NumberFormatException: For input string: "1.0"	pageNo=null
+createTime[١]=2024-01-01 00:00:00	OK [null, 2024-01-01T00:00]	pageNo=null
+createTime[٠١]=2024-12-31 23:59:59	OK [null, 2024-12-31T23:59:59]	pageNo=null
+createTime['1']=2024-01-01 00:00:00	OK [null, 2024-01-01T00:00]	pageNo=null
+createTime[-0]=2024-01-01 00:00:00	OK [2024-01-01T00:00]	pageNo=null
+createTime[0]=2024-01-01 00:00:00&createTime[ 1]=bad	EXC java.lang.NumberFormatException: For input string: " 1"	pageNo=null

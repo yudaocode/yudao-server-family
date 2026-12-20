@@ -50,7 +50,7 @@ final class ApiErrorLogController
         $userType = $binder->int('userType');
         $applicationName = $binder->string('applicationName');
         $requestUrl = $binder->string('requestUrl');
-        $exceptionTime = $binder->timeRange('exceptionTime');
+        $exceptionTime = $binder->timeRange('exceptionTime', QueryBinder::FORMAT_FIRST);
         $processStatus = $binder->int('processStatus');
         $binder->check();
         [$total, $rows] = $this->service->getApiErrorLogPage(

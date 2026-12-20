@@ -130,15 +130,23 @@ final class SpringBindingTest extends TestCase
     public function testTimeRange(): void
     {
         $zone = new \DateTimeZone('Asia/Shanghai');
-        [$from, $to] = Params::parse('t%5B0%5D=2026-01-02%2003:04:05&t%5B1%5D=2026-02-03T04:05')->propTimeRange('t', $zone);
+        $range = static function (string $query) use ($zone): array {
+            $binder = new QueryBinder(Params::parse($query), $zone);
+            $range = $binder->timeRange('t', [QueryBinder::DATE_TIME_FORMAT]);
+            $binder->check();
+
+            return $range;
+        };
+        [$from, $to] = $range('t%5B0%5D=2026-01-02%2003:04:05&t%5B1%5D=2026-02-03T04:05');
         self::assertSame(['2026-01-02 03:04:05', '2026-02-03 04:05:00'], [$from?->format('Y-m-d H:i:s'), $to?->format('Y-m-d H:i:s')]);
-        [$from, $to] = Params::parse('t=2026-01-02%2003:04:05,')->propTimeRange('t', $zone);
+        [$from, $to] = $range('t=2026-01-02%2003:04:05,');
         self::assertSame(['2026-01-02 03:04:05', null], [$from?->format('Y-m-d H:i:s'), $to]);
-        [$from, $to] = Params::parse('t=&t=2026-01-02%2003:04:05')->propTimeRange('t', $zone);
+        [$from, $to] = $range('t=&t=2026-01-02%2003:04:05');
         self::assertSame([null, '2026-01-02 03:04:05'], [$from, $to?->format('Y-m-d H:i:s')]);
+        // 下标写法的一项：属性名带下标、来源是 String、目标类型带注解（Spring 6.2.19 实跑，time_range/spring_probe.tsv 第 7 行）
         self::assertInvalid(
-            static fn() => Params::parse('t%5B0%5D=2026-02-30%2000:00:00')->propTimeRange('t', $zone),
-            "Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDateTime[]' for property 't'; "
+            static fn() => $range('t%5B0%5D=2026-02-30%2000:00:00'),
+            "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property 't[0]'; "
             . 'Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat '
             . 'java.time.LocalDateTime] for value [2026-02-30 00:00:00]',
         );

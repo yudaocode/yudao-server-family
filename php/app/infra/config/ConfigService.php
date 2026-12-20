@@ -139,7 +139,8 @@ final class ConfigService
      */
     private function validateConfigKeyUnique(?int $id, string $key): void
     {
-        $found = $this->repository->selectListByKey($this->conn, $key, 1)[0] ?? null;
+        // 同样走 selectByKey（selectOne）：库里已有多条同 key 时按系统异常，不写库（Java 9be291b8，共用 E2E test_duplicate_key_rows）
+        $found = $this->getConfigByKey($key);
         if ($found !== null && ($id === null || $found->id !== $id)) {
             throw ServiceException::of(ErrorCode::configKeyDuplicate());
         }

@@ -69,7 +69,7 @@ final class DictTypeController
         $name = $binder->string('name');
         $type = $binder->string('type');
         $status = $binder->int('status');
-        $createTime = $binder->timeRange('createTime');
+        $createTime = $binder->timeRange('createTime', QueryBinder::FORMAT_FIRST);
         $binder->validate(static function () use ($type): void {
             if ($type !== null && Validation::utf16Length($type) > 100) {
                 throw ServiceException::invalidParam('字典类型类型长度不能超过100个字符');
