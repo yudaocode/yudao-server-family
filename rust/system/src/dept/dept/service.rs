@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use sea_orm::{ActiveValue::Set, ConnectionTrait};
-use yudao_framework::datascope::DataScope;
+use yudao_framework::datapermission::DataScope;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::{Error, Result};
 

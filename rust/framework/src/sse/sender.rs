@@ -11,8 +11,8 @@ use super::codec::MessageEvent;
 use super::handler::{sse_close, sse_connect};
 use super::{SenderBrokers, SenderError, SseConfig};
 use crate::Result;
-use crate::connection::{Connection, SessionTable};
 use crate::security::Access;
+use crate::websocket::connection::{Connection, SessionTable};
 use crate::websocket::{BusMessage, Deliver, Kind, Outbound};
 
 /// 发给连接的出站消息。

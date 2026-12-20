@@ -50,7 +50,7 @@ impl Default for AppOptions {
             websocket: WebSocketConfig::default(),
             sse: SseConfig::default(),
             database_url: None,
-            encryptor_password: yudao_framework::crypto::DEFAULT_ENCRYPTOR_PASSWORD.to_owned(),
+            encryptor_password: yudao_framework::db::encrypt::DEFAULT_ENCRYPTOR_PASSWORD.to_owned(),
             codegen_backend: CodegenBackend::default(),
         }
     }

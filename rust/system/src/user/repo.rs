@@ -115,7 +115,7 @@ use std::collections::HashMap;
 use chrono::NaiveDateTime;
 use sea_orm::{ActiveValue::Set, PaginatorTrait, QueryOrder};
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::datascope::DataScope;
+use yudao_framework::datapermission::DataScope;
 use yudao_framework::db::mark_deleted;
 use yudao_framework::web::paginate;
 

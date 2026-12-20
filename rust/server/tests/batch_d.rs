@@ -254,9 +254,9 @@ async fn data_source_config_crud_with_real_connection() {
     let stored: String = row.try_get("", "password").unwrap();
     assert_ne!(stored, password);
     assert_eq!(
-        yudao_framework::crypto::decrypt(
+        yudao_framework::db::encrypt::decrypt(
             &stored,
-            yudao_framework::crypto::DEFAULT_ENCRYPTOR_PASSWORD
+            yudao_framework::db::encrypt::DEFAULT_ENCRYPTOR_PASSWORD
         )
         .unwrap()
         .as_deref(),

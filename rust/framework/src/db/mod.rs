@@ -1,8 +1,9 @@
-//! 数据库通用辅助：连接、启动时的只读表结构检查、逻辑删除条件、单条查询。
+//! 数据库通用辅助：连接、启动时的只读表结构检查、逻辑删除条件、单条查询，以及字段加解密（`encrypt`）。
 //!
 //! 业务 SQL 留在各功能的 repo 里，这里不出现业务表名。
 
 mod dialect;
+pub mod encrypt;
 mod insert;
 mod schema;
 mod soft_delete;

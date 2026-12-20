@@ -8,8 +8,8 @@ use tokio::sync::mpsc;
 #[cfg(any(feature = "mq-kafka", feature = "mq-rabbitmq"))]
 use super::Kind;
 use super::{SenderBrokers, SenderNames, SenderType};
-use crate::connection::Connection;
 use crate::sse::{SseConfig, SseMessageSender, SseOut};
+use crate::websocket::connection::Connection;
 use crate::websocket::sender::WsOut;
 use crate::websocket::{WebSocketConfig, WebSocketMessageSender};
 

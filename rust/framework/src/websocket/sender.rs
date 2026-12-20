@@ -12,8 +12,8 @@ use super::handler::{WebSocketMessageListener, ws_upgrade};
 use super::message_bus::{BusMessage, Deliver, Kind, Outbound};
 use super::{SenderBrokers, SenderError, WebSocketConfig};
 use crate::Result;
-use crate::connection::{Connection, SessionTable};
 use crate::security::Access;
+use crate::websocket::connection::{Connection, SessionTable};
 
 /// 发给连接的出站消息。
 pub(crate) enum WsOut {
@@ -145,8 +145,8 @@ impl WebSocketMessageSender {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connection::QUEUE_CAPACITY;
     use crate::websocket::SenderType;
+    use crate::websocket::connection::QUEUE_CAPACITY;
 
     fn msg(user_type: i16, user_id: Option<i64>, tenant_id: i64) -> BusMessage {
         BusMessage::new(user_type, user_id, tenant_id, "t", "{}".into())

@@ -9,10 +9,10 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use super::sender::{WebSocketMessageSender, WsOut};
-use crate::connection::{
+use crate::security::{LoginUser, Security};
+use crate::websocket::connection::{
     ConnectQuery, Connection, Credential, check_ticker, connection, valid_client_id,
 };
-use crate::security::{LoginUser, Security};
 
 /// WebSocket 因令牌失效关闭时的关闭码（自定义区间，Java 的 `REPLACED` 为 4001）。
 const WS_CLOSE_TOKEN_INVALID: u16 = 4401;

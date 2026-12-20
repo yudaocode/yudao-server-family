@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use sea_orm::{ActiveValue, ConnectionTrait, TransactionTrait};
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::datascope::DataScope;
+use yudao_framework::datapermission::DataScope;
 use yudao_framework::security::Caller;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::{Error, Result};

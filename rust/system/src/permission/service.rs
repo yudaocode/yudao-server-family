@@ -10,7 +10,7 @@ use yudao_framework::Result;
 use yudao_framework::db::not_deleted;
 use yudao_framework::tenant::TenantCtx;
 
-use yudao_framework::datascope::DeptDataPermission;
+use yudao_framework::datapermission::DeptDataPermission;
 
 use crate::entity::{menu, role, role_menu, user_role};
 use crate::enums::{common_status, data_scope, menu_type, role_code};

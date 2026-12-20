@@ -170,8 +170,9 @@ impl Config {
                 ..SseConfig::default()
             },
             sender_brokers,
-            encryptor_password: optional(ENCRYPTOR_PASSWORD_ENV)
-                .unwrap_or_else(|| yudao_framework::crypto::DEFAULT_ENCRYPTOR_PASSWORD.to_owned()),
+            encryptor_password: optional(ENCRYPTOR_PASSWORD_ENV).unwrap_or_else(|| {
+                yudao_framework::db::encrypt::DEFAULT_ENCRYPTOR_PASSWORD.to_owned()
+            }),
             codegen_backend: match optional(CODEGEN_BACKEND_ENV) {
                 None => CodegenBackend::default(),
                 Some(value) => CodegenBackend::parse(&value).ok_or(ConfigError::Invalid {

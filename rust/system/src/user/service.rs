@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use sea_orm::{ActiveValue, ConnectionTrait, IsolationLevel, TransactionTrait};
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::datascope::DataScope;
+use yudao_framework::datapermission::DataScope;
 use yudao_framework::operatelog::{Diff, OperateLog};
 use yudao_framework::security::{Caller, user_type};
 use yudao_framework::tenant::TenantCtx;

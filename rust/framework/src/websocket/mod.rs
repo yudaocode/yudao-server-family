@@ -22,15 +22,16 @@
 //!   数据库暂时不可用时保留连接、记警告。
 //!
 //! 文件：`sender`（连接表与发送入口）、`handler`（握手、连接循环与客户端帧分发）、`message_bus`
-//! （多实例总线）。
+//! （多实例总线）、`connection`（与 SSE 共用的连接身份、会话表、投递规则与凭据复核，crate 内复用）。
 
 use std::time::Duration;
 
+pub(crate) mod connection;
 mod handler;
 mod message_bus;
 mod sender;
 
-pub use crate::connection::Connection;
+pub use connection::Connection;
 pub use handler::WebSocketMessageListener;
 pub use message_bus::{SenderBrokers, SenderError, SenderNames, SenderType};
 pub use sender::WebSocketMessageSender;

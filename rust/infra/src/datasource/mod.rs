@@ -54,7 +54,7 @@ impl Default for DataSourceSettings {
     fn default() -> Self {
         Self {
             master_url: None,
-            encryptor_password: yudao_framework::crypto::DEFAULT_ENCRYPTOR_PASSWORD.into(),
+            encryptor_password: yudao_framework::db::encrypt::DEFAULT_ENCRYPTOR_PASSWORD.into(),
         }
     }
 }
@@ -246,7 +246,7 @@ async fn validate_connection_ok(url: &str, username: &str, password: &str) -> Re
 }
 
 fn encrypt(settings: &DataSourceSettings, password: &str) -> Result<String> {
-    yudao_framework::crypto::encrypt(password, &settings.encryptor_password)
+    yudao_framework::db::encrypt::encrypt(password, &settings.encryptor_password)
         .map_err(Error::internal)
 }
 

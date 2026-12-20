@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use yudao_framework::Result;
-use yudao_framework::datascope::DataScope;
+use yudao_framework::datapermission::DataScope;
 use yudao_framework::security::{Caller, user_type};
 
 use crate::Ctx;

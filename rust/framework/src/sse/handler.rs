@@ -15,10 +15,10 @@ use super::codec::close_event;
 use super::sender::{SseMessageSender, SseOut};
 use crate::common::exception::global::FORBIDDEN;
 use crate::common::pojo::CommonResult;
-use crate::connection::{
+use crate::security::{LoginUser, Security};
+use crate::websocket::connection::{
     ConnectQuery, Connection, Credential, check_ticker, connection, valid_client_id,
 };
-use crate::security::{LoginUser, Security};
 use crate::{Error, Result};
 
 #[derive(Serialize)]
@@ -435,7 +435,7 @@ mod tests {
             message_type: Some("queued".into()),
             ..BusMessage::default()
         };
-        for _ in 0..crate::connection::QUEUE_CAPACITY {
+        for _ in 0..crate::websocket::connection::QUEUE_CAPACITY {
             assert_eq!(sender.deliver(&message), 1);
         }
         // 队列已满：这次投递把连接移出连接表，发送端随之丢弃
@@ -445,7 +445,7 @@ mod tests {
         assert!(text.starts_with(CONNECTED), "{text}");
         assert_eq!(
             text.matches("event: queued\n").count(),
-            crate::connection::QUEUE_CAPACITY
+            crate::websocket::connection::QUEUE_CAPACITY
         );
         assert!(!text.contains("event: close"), "{text}");
         assert_eq!(sender.shutdown(), 0);
@@ -486,7 +486,7 @@ mod tests {
             message_type: Some("queued".into()),
             ..BusMessage::default()
         };
-        for _ in 0..crate::connection::QUEUE_CAPACITY {
+        for _ in 0..crate::websocket::connection::QUEUE_CAPACITY {
             assert_eq!(sender.deliver(&message), 1);
         }
         assert_eq!(sender.shutdown(), 1);

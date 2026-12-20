@@ -84,7 +84,7 @@ async fn with_source_db<T>(
         return Err(Error::internal(format!("数据源({id}) 不存在！")));
     };
     let password =
-        yudao_framework::crypto::decrypt(&config.password, &ctx.datasource.encryptor_password)
+        yudao_framework::db::encrypt::decrypt(&config.password, &ctx.datasource.encryptor_password)
             .map_err(Error::internal)?
             .unwrap_or_default();
     let Some(url) = jdbc_to_driver_url(&config.url, &config.username, &password) else {
