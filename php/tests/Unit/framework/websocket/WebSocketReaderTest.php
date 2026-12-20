@@ -102,6 +102,30 @@ final class WebSocketReaderTest extends TestCase
         }
     }
 
+    public function testTextCharLimitAndReasons(): void
+    {
+        $reader = new WebSocketReader(1 << 20, 4);
+        self::assertSame([['opcode' => WebSocketFrames::OP_TEXT, 'payload' => 'abcd']], $reader->feed(self::clientFrame(WebSocketFrames::OP_TEXT, 'abcd')));
+        self::assertSame([['opcode' => WebSocketFrames::OP_TEXT, 'payload' => '字字字字']], $reader->feed(self::clientFrame(WebSocketFrames::OP_TEXT, '字字字字')));
+        // 增补平面字符算两个码元：3 个是 6 个码元，超过 4
+        foreach (['abcde', "\u{1F600}\u{1F600}\u{1F600}"] as $text) {
+            try {
+                (new WebSocketReader(1 << 20, 4))->feed(self::clientFrame(WebSocketFrames::OP_TEXT, $text));
+                self::fail('应该超过字符上限');
+            } catch (WebSocketProtocolException $e) {
+                self::assertSame([1009, WebSocketReader::REASON_TEXT_TOO_BIG], [$e->closeCode, $e->getMessage()]);
+            }
+        }
+        try {
+            (new WebSocketReader(64, 4))->feed(self::clientFrame(WebSocketFrames::OP_TEXT, "\xff\xfe"));
+            self::fail('应该是非法 UTF-8');
+        } catch (WebSocketProtocolException $e) {
+            self::assertSame([1007, WebSocketReader::REASON_INVALID_UTF8], [$e->closeCode, $e->getMessage()]);
+        }
+        // 二进制消息不受字符上限限制
+        self::assertCount(1, (new WebSocketReader(64, 4))->feed(self::clientFrame(WebSocketFrames::OP_BINARY, 'abcdefgh')));
+    }
+
     public function testServerFrames(): void
     {
         self::assertSame("\x81\x04pong", WebSocketFrames::text('pong'));

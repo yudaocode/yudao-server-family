@@ -45,6 +45,9 @@ final class PushGateway implements WebSocketMessageSender
     private const string CLIENT_ID_PATTERN = '/^[A-Za-z0-9_-]{1,64}\z/';
     /** 入站 WebSocket 消息上限。 */
     private const int MAX_MESSAGE_BYTES = 65536;
+
+    /** Tomcat org.apache.tomcat.websocket.textBufferSize 默认值：文本消息解码后的字符上限 */
+    private const int MAX_TEXT_CHARS = 8192;
     /** 每条连接的发送缓冲上限，超过时断开（Java ConcurrentWebSocketSessionDecorator 是 100 KB 缓冲、5 秒超时）。 */
     private const int MAX_SEND_BUFFER_BYTES = 1048576;
     /** SSE 连接最长 30 分钟（Java emitterTimeout），到期结束、不发 close。 */
@@ -270,7 +273,7 @@ final class PushGateway implements WebSocketMessageSender
             'Sec-WebSocket-Accept' => WebSocketHandshake::accept($head->header('Sec-WebSocket-Key')),
         ]));
         $state->mode = GatewayConnection::WEBSOCKET;
-        $state->reader = new WebSocketReader(self::MAX_MESSAGE_BYTES);
+        $state->reader = new WebSocketReader(self::MAX_MESSAGE_BYTES, self::MAX_TEXT_CHARS);
         foreach ($this->webSockets as $old) {
             if ($old->sameClient($user, $clientId)) {
                 $this->closeWebSocket($old->state, 4001, 'REPLACED');

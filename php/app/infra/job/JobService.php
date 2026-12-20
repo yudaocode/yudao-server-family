@@ -73,7 +73,7 @@ final class JobService
 
     /**
      * JobServiceImpl#updateJob：只有开启状态可以修改；handlerParam 为 null 时不改（updateById 跳过 null），monitorTimeout
-     * 为 null 时写 0。处理器名改成其它未删除任务在用的名字时报 1_001_001_001（Java 不校验，同 Go、Rust）。
+     * 为 null 时写 0。更新后表达式不再触发时按系统异常回滚（同创建）。处理器名改成其它未删除任务在用的名字时报 1_001_001_001（Java 不校验，同 Go、Rust）。
      */
     public function updateJob(?int $operator, JobSaveReqVO $req): void
     {
@@ -105,8 +105,11 @@ final class JobService
         if ($req->handlerParam !== null) {
             $values['handler_param'] = $req->handlerParam;
         }
-        $this->validateWillFire($req->cronExpression);
-        $this->repository->updateById($this->conn, $job->id, $values, $operator);
+        // Java 先 updateById，再 rescheduleJob 计算第一次触发：UPDATE 等行锁期间一次性表达式的时间已过时，同样抛异常回滚
+        Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $req, $job, $values): void {
+            $this->repository->updateById($conn, $job->id, $values, $operator);
+            $this->validateWillFire($req->cronExpression);
+        });
     }
 
     /**

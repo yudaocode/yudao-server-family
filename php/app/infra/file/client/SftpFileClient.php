@@ -80,6 +80,10 @@ final readonly class SftpFileClient implements FileClient
             if ($adapter->directoryExists($path)) {
                 throw new \RuntimeException('删除文件失败：路径是目录');
             }
+            // JSch ChannelSftp#rm 在文件缺失时抛 SftpException（No such file），Flysystem 的 delete 却当作成功：先查存在
+            if (!$adapter->fileExists($path)) {
+                throw new \RuntimeException('删除文件失败：文件不存在');
+            }
             $adapter->delete($path);
         });
     }
