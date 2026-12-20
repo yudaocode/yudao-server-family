@@ -18,9 +18,14 @@ use think\db\PDOConnection;
  *
  * 落后时由部署方执行 AFTER_IMPORT_SCRIPT 校准。先读各表的最大编号、再读序列：序列只前进，检查期间别的进程照常取号不会误报。
  *
- * 判断不了的两种情形不算正常（2026-12-15，复核 5cf1aca 的受限账号与行级安全实测）：读不到确切的下一个值（账号没有序列的
- * SELECT 权限且序列未取过号）；候选表对当前账号启用了行级安全（`row_security_active`，只读、不改会话设置），MAX 只看到
- * 策略放行的行、已用编号可能偏小。后者看到的已用编号已经不小于下一个值时仍是落后（真实编号只会更大）。
+ * 判断不了的情形不算正常（2026-12-15 复核 5cf1aca 的受限账号与行级安全实测；2026-12-21 按 33144e8 PHP 执行清单 R1-GLM-02/03、
+ * R1-NEON-04 补齐）：
+ * - 读不到确切的下一个值：账号既没有序列的 SELECT 也没有 USAGE 权限（读不到序列状态，分不清是否取过号）；只有 USAGE 且序列
+ *   未取过号（pg_sequences.last_value 为空）；序列的步长不是 1（根 SQL 都是默认步长 1，校准脚本只支持步长 1，见脚本开头的拒绝）；
+ *   读序列本身出错。
+ * - 候选表对当前账号启用了行级安全（`row_security_active`，只读、不改会话设置），MAX 只看到策略放行的行、已用编号可能偏小。
+ * - 候选表读不到（没有 SELECT 权限等）：记下表与错误，其余表与另一条序列照常检查，不中断整轮。
+ * 后两种看到的已用编号已经不小于下一个值时仍是落后（真实编号只会更大），说明里同样列出这些表。
  */
 final class SequenceCheck
 {
@@ -28,9 +33,9 @@ final class SequenceCheck
     public const string AFTER_IMPORT_SCRIPT = 'php/deploy/postgresql-after-import.sql';
 
     /**
-     * @return list<array{sequence: string, used: int, next: ?int, lagging: bool, hidden: list<string>, effect: string}>
-     *     MySQL 时为空。next 为 null 表示读不到确切的下一个值（账号没有序列的 SELECT 权限且序列未取过号），这时 lagging 为
-     *     false；hidden 是对当前账号启用了行级安全的候选表（used 只算到可见的行）
+     * @return list<array{sequence: string, used: int, next: ?int, unknown: ?string, lagging: bool, hidden: list<string>, unreadable: array<string, string>, effect: string}>
+     *     MySQL 时为空。next 为 null 表示读不到确切的下一个值，原因在 unknown，这时 lagging 为 false；hidden 是对当前账号启用了
+     *     行级安全的候选表、unreadable 是读不到的候选表（表名 => 错误），used 只算到读得到、看得见的行
      */
     public static function inspect(ConnectionInterface $conn): array
     {
@@ -59,72 +64,117 @@ final class SequenceCheck
         foreach ($checks as [$sequence, $columns, $effect]) {
             $used = 0;
             $hidden = [];
+            $unreadable = [];
             foreach ($columns as [$table, $column]) {
-                $row = $conn->query('SELECT CAST(MAX(' . self::quote($column) . ') AS BIGINT) AS used, row_security_active(?::regclass) AS hidden FROM '
-                    . self::quote($table), [self::quote($table)])[0] ?? [];
+                try {
+                    $row = $conn->query('SELECT CAST(MAX(' . self::quote($column) . ') AS BIGINT) AS used, row_security_active(?::regclass) AS hidden FROM '
+                        . self::quote($table), [self::quote($table)])[0] ?? [];
+                } catch (\Exception $e) {
+                    // 自动提交下单条语句失败不影响后续语句
+                    $unreadable[$table] = self::firstLine($e);
+                    continue;
+                }
                 $used = max($used, (int) ($row['used'] ?? 0));
                 if (self::truthy($row['hidden'] ?? false)) {
                     $hidden[] = $table;
                 }
             }
-            $next = self::nextValue($conn, $sequence);
-            $result[] = ['sequence' => $sequence, 'used' => $used, 'next' => $next, 'lagging' => $next !== null && $next <= $used,
-                'hidden' => $hidden, 'effect' => $effect];
+            try {
+                [$next, $unknown] = self::nextValue($conn, $sequence);
+            } catch (\Exception $e) {
+                [$next, $unknown] = [null, '读取序列出错：' . self::firstLine($e)];
+            }
+            $result[] = ['sequence' => $sequence, 'used' => $used, 'next' => $next, 'unknown' => $unknown,
+                'lagging' => $next !== null && $next <= $used, 'hidden' => $hidden, 'unreadable' => $unreadable, 'effect' => $effect];
         }
 
         return $result;
     }
 
     /**
-     * 判断不了（不算正常）：读不到下一个值，或没有看到落后但有候选表受行级安全限制。
+     * 判断不了（不算正常）：读不到下一个值，或没有看到落后但有候选表受行级安全限制、读不到。
      *
-     * @param array{sequence: string, used: int, next: ?int, lagging: bool, hidden: list<string>, effect: string} $item
+     * @param array{sequence: string, used: int, next: ?int, unknown: ?string, lagging: bool, hidden: list<string>, unreadable: array<string, string>, effect: string} $item
      */
     public static function undetermined(array $item): bool
     {
-        return $item['next'] === null || (!$item['lagging'] && $item['hidden'] !== []);
+        return $item['next'] === null || (!$item['lagging'] && ($item['hidden'] !== [] || $item['unreadable'] !== []));
     }
 
     /**
      * 一项检查结果的说明（启动日志、`yudao:db-check` 的输出）。
      *
-     * @param array{sequence: string, used: int, next: ?int, lagging: bool, hidden: list<string>, effect: string} $item
+     * @param array{sequence: string, used: int, next: ?int, unknown: ?string, lagging: bool, hidden: list<string>, unreadable: array<string, string>, effect: string} $item
      */
     public static function describe(array $item): string
     {
-        $hidden = $item['hidden'] === [] ? '' : '；表 ' . implode('、', $item['hidden'])
-            . ' 对当前账号启用了行级安全，已用编号只算到可见的行，请用不受策略限制的账号（表的属主、BYPASSRLS 或超级用户）检查';
+        $partial = $item['hidden'] !== [] || $item['unreadable'] !== [];
+        $notes = '';
+        if ($item['hidden'] !== []) {
+            $notes .= '；表 ' . implode('、', $item['hidden']) . ' 对当前账号启用了行级安全，已用编号只算到可见的行';
+        }
+        if ($item['unreadable'] !== []) {
+            $tables = [];
+            foreach ($item['unreadable'] as $table => $error) {
+                $tables[] = $table . '（' . $error . '）';
+            }
+            $notes .= '；表 ' . implode('、', $tables) . ' 读不到，已用编号未计入';
+        }
+        if ($partial) {
+            $notes .= '，请用能读全部候选表且不受策略限制的账号（表的属主、BYPASSRLS 或超级用户）检查';
+        }
+        $usedText = ($partial ? '可见的已用编号 ' : '已用编号 ') . $item['used'];
         if ($item['next'] === null) {
-            return $item['sequence'] . '：读不到下一个值（账号没有该序列的 SELECT 权限且序列未取过号），已用编号 ' . $item['used'] . '，未判断' . $hidden;
+            return $item['sequence'] . '：读不到下一个值（' . $item['unknown'] . '），' . $usedText . '，未判断' . $notes;
         }
         if (!$item['lagging']) {
-            return $item['sequence'] . '：下一个值 ' . $item['next'] . '，已用编号 ' . $item['used'] . ($hidden === '' ? '，正常' : '，未判断' . $hidden);
+            return $item['sequence'] . '：下一个值 ' . $item['next'] . '，' . $usedText . ($partial ? '，未判断' . $notes : '，正常');
         }
 
-        return $item['sequence'] . '：下一个值 ' . $item['next'] . ' 不大于已用编号 ' . $item['used'] . '，' . $item['effect']
+        return $item['sequence'] . '：下一个值 ' . $item['next'] . ' 不大于' . $usedText . ($partial ? '（实际只会更大）' : '') . '，' . $item['effect']
             . '。请部署方停止全部写入后执行 ' . self::AFTER_IMPORT_SCRIPT . ' 校准（只前移、可重复执行，psql -X -v ON_ERROR_STOP=1 -d <库名> -f '
-            . self::AFTER_IMPORT_SCRIPT . '）';
+            . self::AFTER_IMPORT_SCRIPT . '）' . $notes;
     }
 
     /**
      * 序列的下一个值（同 Rust next_value）：有 SELECT 权限时读序列的 last_value、is_called；只有 USAGE 时读 pg_sequences，
-     * 它的 last_value 在序列未取过号时为空，分不清下一个值，返回 null。序列名按 search_path 解析，同 nextval。
+     * 它的 last_value 在序列未取过号时为空，分不清下一个值；两种权限都没有时 pg_sequences.last_value 恒为空，读不到序列状态。
+     * 步长不是 1 时不推算（校准脚本只支持步长 1）。序列名按 search_path 解析，同 nextval。
+     *
+     * @return array{?int, ?string} [下一个值, 读不到时的原因]
      */
-    private static function nextValue(PDOConnection $conn, string $sequence): ?int
+    private static function nextValue(PDOConnection $conn, string $sequence): array
     {
-        $row = $conn->query("SELECT s.last_value, s.increment_by, has_sequence_privilege(c.oid, 'SELECT') AS selectable
+        $row = $conn->query("SELECT s.last_value, s.increment_by, has_sequence_privilege(c.oid, 'SELECT') AS selectable,
+                has_sequence_privilege(c.oid, 'USAGE') AS usable
             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_catalog.pg_sequences s ON s.schemaname = n.nspname AND s.sequencename = c.relname
-            WHERE c.oid = to_regclass(?)", [$sequence])[0] ?? throw new \RuntimeException('找不到序列 ' . $sequence);
+            WHERE c.oid = to_regclass(?)", [$sequence])[0] ?? null;
+        if ($row === null) {
+            return [null, '当前 search_path 下找不到该序列'];
+        }
         $increment = (int) $row['increment_by'];
+        if ($increment !== 1) {
+            return [null, '步长是 ' . $increment . '，不是根 SQL 的默认步长 1；校准脚本只支持步长 1，请先恢复步长'];
+        }
         if (self::truthy($row['selectable'])) {
             $state = $conn->query('SELECT last_value, is_called FROM ' . self::quote($sequence))[0]
                 ?? throw new \RuntimeException('读不到序列 ' . $sequence);
 
-            return (int) $state['last_value'] + (self::truthy($state['is_called']) ? $increment : 0);
+            return [(int) $state['last_value'] + (self::truthy($state['is_called']) ? 1 : 0), null];
+        }
+        if (!self::truthy($row['usable'])) {
+            return [null, '账号既没有该序列的 SELECT 也没有 USAGE 权限，读不到序列状态'];
         }
 
-        return $row['last_value'] === null ? null : (int) $row['last_value'] + $increment;
+        return $row['last_value'] === null
+            ? [null, '账号只有该序列的 USAGE 权限且序列未取过号，分不清下一个值']
+            : [(int) $row['last_value'] + 1, null];
+    }
+
+    private static function firstLine(\Throwable $e): string
+    {
+        return strtok($e->getMessage(), "\n") ?: $e::class;
     }
 
     /** PDO 读出的 PostgreSQL 布尔。 */

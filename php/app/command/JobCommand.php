@@ -98,6 +98,7 @@ final class JobCommand extends Command
      */
     private static function checkSequences(YudaoConfig $config, LoggerInterface $logger): void
     {
+        $conn = null;
         try {
             $conn = ConnectionFactory::connect($config);
             foreach (SequenceCheck::inspect($conn) as $item) {
@@ -105,9 +106,11 @@ final class JobCommand extends Command
                     $logger->warning('[db] ' . SequenceCheck::describe($item));
                 }
             }
-            $conn->close();
         } catch (\Throwable $e) {
             $logger->warning('[db] 启动时检查 PostgreSQL 序列失败，跳过', ['exception' => $e::class, 'message' => $e->getMessage()]);
+        } finally {
+            // 检查失败时也断开这条只读连接，不留到进程结束（33144e8 PHP 执行清单 R1-GLM-02：异常路径每次多留一条）
+            $conn?->close();
         }
     }
 }

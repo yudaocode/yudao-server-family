@@ -1,7 +1,8 @@
 -- PHP 服务部署到 PostgreSQL 时由部署方执行的序列校准（php/AGENTS.md 第 13 节「PostgreSQL 主业务库」）。根 SQL 保持 Java
 -- 原样，服务不执行本脚本、不改序列（启动与 `php think yudao:db-check` 只读检查）。只前移序列、不改数据，可重复执行：
 -- 序列的下一个值已大于已用的编号时什么都不改。各段语句与 rust/deploy/postgresql-after-import.sql 相同；PHP 另在开头关闭
--- row_security（2026-12-15，复核 5cf1aca，见下「账号与 schema」），Rust 的副本没有这一句。
+-- row_security（2026-12-15，复核 5cf1aca，见下「账号与 schema」）并拒绝步长不是 1 的序列（2026-12-21，见下「步长」），
+-- Rust 的副本没有这两段。
 --
 -- 何时执行：
 --   1. 导入根 sql/postgresql/ruoyi-vue-pro.sql 之后、首次经接口创建租户之前。原样脚本的 system_tenant_seq 从 167 开始，
@@ -34,6 +35,23 @@
 
 -- 读不全的表直接报错，不按可见的行校准（见上「行级安全」）
 SET row_security = off;
+
+-- 步长：只支持根 SQL 的默认步长 1。下面的推进与核对都按「下一个值 = last_value + 1」计算，步长不是 1 时（如 5、-1）核对
+-- 结论与实际 nextval 不符，可能确认成功后仍取到已有编号（33144e8 PHP 执行清单 R1-NEON-04 实测）。改过步长的库先恢复为 1
+-- （ALTER SEQUENCE ... INCREMENT BY 1）再执行本脚本；这里在任何 setval 之前拒绝，序列不动。`yudao:db-check` 同样按未判断报告。
+DO $$
+DECLARE
+  s record;
+BEGIN
+  FOR s IN SELECT CAST(c.relname AS text) AS name, q.seqincrement AS step FROM pg_catalog.pg_sequence q
+           JOIN pg_catalog.pg_class c ON c.oid = q.seqrelid
+           WHERE q.seqrelid IN (to_regclass('system_tenant_seq'), to_regclass('system_oauth2_access_token_seq')) LOOP
+    IF s.step <> 1 THEN
+      RAISE EXCEPTION '序列 % 的步长是 %，本脚本只支持步长 1，请先 ALTER SEQUENCE % INCREMENT BY 1', s.name, s.step, s.name;
+    END IF;
+  END LOOP;
+END
+$$;
 
 -- 租户序列：推到 system_tenant 与当前 schema 表里整数 tenant_id 列已用的最大编号。候选为普通表与分区表的父表
 -- （分区随父表一起读），列未删除、类型为 int8/int4/int2；pg_catalog 不按账号权限过滤。

@@ -265,6 +265,26 @@ final class JobExecutorTest extends TestCase
         self::assertSame(['update', 100, 250, false, 'JobTerminatedException: 执行进程收到终止信号，处理器被中断'], $this->events[1]);
     }
 
+    public function testHandlerSwallowingTerminationIsStillRecordedAsFailure(): void
+    {
+        $executor = null;
+        $executor = $this->executor(static function () use (&$executor): string {
+            assert($executor instanceof JobExecutor);
+            try {
+                $executor->requestTerminate();
+            } catch (\Throwable) {
+                // 处理器按普通异常吞掉终止（评审 R1-GLM-01 的 DemoJob 写法）
+            }
+
+            return 'swallowed';
+        });
+
+        $attempts = $executor->run(new JobExecution(5, 'aJob', null, 3, 0, false));
+
+        self::assertSame(1, $attempts, '终止后不重试');
+        self::assertSame(['update', 100, 250, false, 'JobTerminatedException: 执行进程收到终止信号，处理器被中断'], $this->events[1]);
+    }
+
     public function testTerminateOutsideHandlerDoesNotThrow(): void
     {
         $executor = $this->executor(static fn(): string => 'ok');

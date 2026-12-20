@@ -14,7 +14,8 @@ use Psr\Log\LoggerInterface;
  * 同 Java）。失败后按重试次数与间隔（毫秒）重试，只有 Cron 触发带重试参数，手动触发不重试（JobExecution）。
  *
  * 停止：requestStandby（调度进程停止的第一步，SIGUSR1）后不再开始新的尝试，重试等待立即结束；requestTerminate（SIGTERM）
- * 在此之外，处理器运行期间由信号处理函数抛出 JobTerminatedException 中断它，让结果照常记为失败。
+ * 在此之外，处理器运行期间由信号处理函数抛出 JobTerminatedException 中断它，让结果照常记为失败；处理器捕获了这个异常
+ * 仍正常返回时，同样按终止记为失败，不记成功。
  */
 final class JobExecutor
 {
@@ -80,6 +81,11 @@ final class JobExecutor
         }
     }
 
+    private function terminationRequested(): bool
+    {
+        return $this->terminated;
+    }
+
     private function attempt(JobExecution $execution, int $executeIndex): bool
     {
         $begin = ($this->now)();
@@ -100,6 +106,10 @@ final class JobExecutor
                 $handler = $this->handlers->get($execution->handlerName) ?? throw new NoSuchBeanDefinitionException($execution->handlerName);
                 $this->inHandler = true;
                 $result = $handler->execute($execution->handlerParam);
+                if ($this->terminationRequested()) {
+                    // 处理器吞掉了终止异常仍正常返回：终止已经发生，不记成功（标记由信号处理函数在处理器运行期间改写）
+                    throw new JobTerminatedException();
+                }
             } catch (\Throwable $e) {
                 $failure = $e;
             } finally {
