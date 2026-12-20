@@ -255,7 +255,7 @@ impl RequestParams {
     }
 
     /// 查询对象没有 `@DateTimeFormat` 的 `LocalDate` 字段：取第一个值，去首尾空白后为空得 null，按
-    /// `ISO_LOCAL_DATE` 解析（不去空白）。对照 Java 探针（`fixtures/local-date-java-probe` 同源的
+    /// `ISO_LOCAL_DATE` 解析（不去空白）。对照 Java 探针（`tests/fixtures/web/local-date-java-probe` 同源的
     /// `date-query-java-probe.tsv` EQ 行）；Java 另外接受本地化的 SHORT 格式（如 en_US 的 `1/2/00`），这里不接受。
     pub fn prop_date(&self, name: &str) -> Result<Option<NaiveDate>> {
         let all = self.all(name);
@@ -276,7 +276,7 @@ impl RequestParams {
 
     /// 查询对象的 `LocalDate[]` 字段（代码生成的 BETWEEN，`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：
     /// 先按该格式解析后取日期，失败再按 `ISO_LOCAL_DATE`（Spring `TemporalAccessorParser` 的回退）。取值方式同
-    /// [`Self::prop_datetime_range`]；错误文案按 Java 探针（`fixtures/local-date-java-probe.tsv` 的 QUERY 行）：
+    /// [`Self::prop_datetime_range`]；错误文案按 Java 探针（`tests/fixtures/web/local-date-java-probe.tsv` 的 QUERY 行）：
     /// `name[i]` 写法报单个元素，其余报整个数组。
     pub fn prop_date_range(&self, name: &str) -> Result<[Option<NaiveDate>; 2]> {
         let parse = |value: &str| {
@@ -460,7 +460,10 @@ mod tests {
     /// `LocalDate[]`（代码生成的 BETWEEN）逐行对照 Java 探针的 QUERY 行。
     #[test]
     fn date_range_matches_java_probe() {
-        let probe = include_str!("fixtures/local-date-java-probe.tsv");
+        let probe = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/web/local-date-java-probe.tsv"
+        ));
         let mut checked = 0;
         for line in probe.lines().filter(|line| line.starts_with("QUERY\t")) {
             let fields: Vec<&str> = line.splitn(4, '\t').collect();

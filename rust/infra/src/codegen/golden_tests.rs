@@ -1,6 +1,6 @@
 //! 与 Java 实际输出逐文件比对。
 //!
-//! `testdata/codegen/fixtures.json` 是夹具（单表、App 场景、DO/导入/单测开关、树表、三种主子表、单独子表、
+//! `tests/fixtures/codegen/fixtures.json` 是夹具（单表、App 场景、DO/导入/单测开关、树表、三种主子表、单独子表、
 //! 类名等于模块名、主子表类名/属性名冲突、8 种数据库），`golden.json` 是用 Java `CodegenEngine`
 //! （基线 9be291b8 的编译产物与模板）对同一夹具按 10 种前端类型生成的结果：每个文件的路径与内容的
 //! SHA-256，或业务异常的错误码与文案。设置环境变量 `CODEGEN_GOLDEN_DUMP=<文件>` 时把 Rust 的完整
@@ -82,10 +82,16 @@ fn sha256(text: &str) -> String {
 
 #[test]
 fn generated_code_matches_java() {
-    let fixtures: Fixtures =
-        serde_json::from_str(include_str!("../../testdata/codegen/fixtures.json")).unwrap();
-    let expected: Vec<Expected> =
-        serde_json::from_str(include_str!("../../testdata/codegen/golden.json")).unwrap();
+    let fixtures: Fixtures = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/codegen/fixtures.json"
+    )))
+    .unwrap();
+    let expected: Vec<Expected> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/codegen/golden.json"
+    )))
+    .unwrap();
     let mut dump = Vec::new();
     let mut failures = Vec::new();
     let mut checked_files = 0;

@@ -1472,9 +1472,15 @@ mod tests {
     use crate::error::Error;
     use crate::web::parse_json_body;
 
-    /// 对照用例与 Java 结果：`fixtures/JacksonBindingProbe.java` 在 JDK 17.0.17 + Jackson 2.21.4 下生成。
-    const CASES: &str = include_str!("fixtures/jackson-binding.cases");
-    const JAVA: &str = include_str!("fixtures/jackson-binding.java.out");
+    /// 对照用例与 Java 结果：`tests/fixtures/web/JacksonBindingProbe.java` 在 JDK 17.0.17 + Jackson 2.21.4 下生成。
+    const CASES: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/web/jackson-binding.cases"
+    ));
+    const JAVA: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/web/jackson-binding.java.out"
+    ));
     const ALL_NULL: &str = "200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null m=null";
 
     /// 已知与 Java 不同的用例：标签、Rust 的结果、原因（见 `DIFF.md`）。测试同时确认它们确实与 Java 不同。

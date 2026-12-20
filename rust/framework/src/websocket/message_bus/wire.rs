@@ -1,6 +1,6 @@
 //! 推送总线的消息模型与报文，对应 Java `WebSocketPushMessage`、`SseMessage` 与各发送器的消息类
 //! （`RedisWebSocketMessage`、`KafkaWebSocketMessage`、`RabbitMQWebSocketMessage`、`RocketMQWebSocketMessage`、
-//! `RedisSseMessage`）。编解码不依赖传输，总是编译并由单元测试对照 Java 报文（`fixtures/`）。
+//! `RedisSseMessage`）。编解码不依赖传输，总是编译并由单元测试对照 Java 报文（`framework/tests/fixtures/message_bus/`）。
 
 // 没有编入任何总线发送器时，编解码只有测试使用
 #![cfg_attr(
@@ -317,7 +317,7 @@ mod tests {
         }
     }
 
-    /// `fixtures/` 下的报文与 Java 消息类经 Spring 风格 `ObjectMapper` 序列化的结果逐字段一致
+    /// `tests/fixtures/message_bus/` 下的报文与 Java 消息类经 Spring 风格 `ObjectMapper` 序列化的结果逐字段一致
     /// （用 9be291b8 的消息类源码离线核对，见 `rust/AGENTS.md` 第 12 节）；这里要求 Rust 逐字节输出相同报文。
     #[test]
     fn encodes_like_java() {
@@ -330,49 +330,73 @@ mod tests {
                 Kind::WebSocket,
                 Envelope::Redis,
                 message(),
-                include_str!("fixtures/ws-redis.json"),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/message_bus/ws-redis.json"
+                )),
             ),
             (
                 Kind::WebSocket,
                 Envelope::Plain,
                 message(),
-                include_str!("fixtures/ws-plain.json"),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/message_bus/ws-plain.json"
+                )),
             ),
             (
                 Kind::Sse,
                 Envelope::Redis,
                 message(),
-                include_str!("fixtures/sse-redis.json"),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/message_bus/sse-redis.json"
+                )),
             ),
             (
                 Kind::Sse,
                 Envelope::Plain,
                 message(),
-                include_str!("fixtures/sse-plain.json"),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/message_bus/sse-plain.json"
+                )),
             ),
             (
                 Kind::WebSocket,
                 Envelope::Redis,
                 big.clone(),
-                include_str!("fixtures/ws-redis-big.json"),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/message_bus/ws-redis-big.json"
+                )),
             ),
             (
                 Kind::WebSocket,
                 Envelope::Plain,
                 big.clone(),
-                include_str!("fixtures/ws-plain-big.json"),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/message_bus/ws-plain-big.json"
+                )),
             ),
             (
                 Kind::Sse,
                 Envelope::Redis,
                 big.clone(),
-                include_str!("fixtures/sse-redis-big.json"),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/message_bus/sse-redis-big.json"
+                )),
             ),
             (
                 Kind::Sse,
                 Envelope::Plain,
                 big,
-                include_str!("fixtures/sse-plain-big.json"),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/message_bus/sse-plain-big.json"
+                )),
             ),
         ];
         for (kind, envelope, message, expected) in cases {

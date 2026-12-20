@@ -532,7 +532,10 @@ mod local_date_tests {
     /// 为系统异常。`+999999999-12-31` 等 chrono 放不下的日期 Java 接受、Rust 为系统异常（单列）。
     #[test]
     fn matches_java_probe() {
-        let probe = include_str!("fixtures/local-date-java-probe.tsv");
+        let probe = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/web/local-date-java-probe.tsv"
+        ));
         let mut checked = 0;
         for line in probe.lines().filter(|line| line.starts_with("DESER\t")) {
             let mut fields = line.splitn(4, '\t').skip(1);
@@ -887,7 +890,7 @@ mod tests {
         );
     }
 
-    /// 值开始后才出现语法错误：期望值取自 `fixtures/jackson-binding.java.out` 的 `broken-*`（同类型的 `Integer`、
+    /// 值开始后才出现语法错误：期望值取自 `tests/fixtures/web/jackson-binding.java.out` 的 `broken-*`（同类型的 `Integer`、
     /// `Long`、`List<String>` 字段，Jackson 2.21.4 实测）。`Integer`、`Long` 遇到对象、数组的起始记号即报类型错误，
     /// 字符串集合逐个成员判定，读完的成员都通过时才报语法错误。
     #[test]
