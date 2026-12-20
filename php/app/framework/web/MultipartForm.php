@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\framework\web;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 
 /**
  * multipart/form-data 请求体按 Servlet 参数解析（同 Go `web/multipart.go`，go/AGENTS.md 第 4 节）：

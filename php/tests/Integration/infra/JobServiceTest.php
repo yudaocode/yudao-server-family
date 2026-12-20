@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace tests\Integration\infra;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
 use app\framework\db\Db;
 use app\framework\db\NamedLock;
-use app\framework\exception\ServiceException;
 use app\framework\job\JobControlClient;
 use app\framework\job\JobHandlerRegistry;
 use app\framework\web\LongList;

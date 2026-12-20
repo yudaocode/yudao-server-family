@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace tests\Integration\infra;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
-use app\framework\exception\ServiceException;
 use app\framework\web\LongList;
 use app\infra\file\FileConfigRepository;
 use app\infra\file\FileConfigService;

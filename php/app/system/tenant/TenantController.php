@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace app\system\tenant;
 
+use app\framework\common\exception\ServiceException;
+use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
-use app\framework\exception\ServiceException;
 use app\framework\operatelog\OperateLogRequest;
 use app\framework\web\HttpRequest;
-use app\framework\web\PageResult;
 use app\framework\web\QueryBinder;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;

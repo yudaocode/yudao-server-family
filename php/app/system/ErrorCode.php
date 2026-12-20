@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system;
 
-use app\framework\exception\ErrorCode as Code;
+use app\framework\common\exception\ErrorCode as Code;
 
 /**
  * System 模块错误码，数值和文案与 Java system ErrorCodeConstants 一致，只列出已用到的项。

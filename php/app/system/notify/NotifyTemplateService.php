@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\notify;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
 use app\framework\web\PageParam;

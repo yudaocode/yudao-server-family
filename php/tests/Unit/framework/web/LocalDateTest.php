@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace tests\Unit\framework\web;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\db\Db;
-use app\framework\exception\ServiceException;
 use app\framework\web\JavaJson;
 use app\framework\web\JsonBody;
 use app\framework\web\LocalDate;

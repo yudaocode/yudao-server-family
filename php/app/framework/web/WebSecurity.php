@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace app\framework\web;
 
 use app\framework\apilog\ApiRoute;
+use app\framework\common\exception\GlobalErrorCode;
+use app\framework\common\exception\ServiceException;
 use app\framework\datapermission\DataPermissionScope;
-use app\framework\exception\GlobalErrorCode;
-use app\framework\exception\ServiceException;
 use app\framework\security\Authorization;
 use app\framework\security\LoginUser;
 use app\framework\security\SecurityBackend;

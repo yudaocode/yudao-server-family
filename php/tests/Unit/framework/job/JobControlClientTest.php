@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace tests\Unit\framework\job;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
-use app\framework\exception\ServiceException;
 use app\framework\job\JobControlClient;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;

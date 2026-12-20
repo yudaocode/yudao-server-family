@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\framework\web;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 
 /**
  * `@RequestBody` JSON 的读取与按字段类型的标量转换（Jackson 2.21.4 默认行为，php/AGENTS.md 第 4 节）。

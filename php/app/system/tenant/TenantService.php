@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace app\system\tenant;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
-use app\framework\exception\ServiceException;
 use app\system\Enums;
 use app\system\ErrorCode;
 use think\db\ConnectionInterface;

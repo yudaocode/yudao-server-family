@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace <?= $ctx->php->namespace ?>;
 
+use app\framework\common\exception\ServiceException;
 <?php if ($ctx->php->saveHasTime): ?>
 use app\framework\db\Db;
 <?php endif ?>
-use app\framework\exception\ServiceException;
 use app\framework\tenant\TenantScope;
 use think\db\ConnectionInterface;
 

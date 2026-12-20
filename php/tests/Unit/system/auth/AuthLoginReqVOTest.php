@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\system\auth;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\web\Validation;
 use app\system\auth\AuthLoginReqVO;
 use PHPUnit\Framework\Attributes\DataProvider;

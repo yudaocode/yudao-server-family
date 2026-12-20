@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\infra\codegen;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\web\JsonBody;
 
 final readonly class CodegenUpdateReqVO

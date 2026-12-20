@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace app\system\sms;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
-use app\framework\exception\ServiceException;
 use app\framework\redis\RedisConnection;
 use app\framework\tenant\TenantScope;
 use app\system\ErrorCode;

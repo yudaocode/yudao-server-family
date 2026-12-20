@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\sms;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\system\sms\client\JavaLang;

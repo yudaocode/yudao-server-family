@@ -123,7 +123,7 @@ final class JobMessagesTest extends TestCase
     {
         self::assertSame('RuntimeException: x', RootCauseMessage::of(new \RuntimeException('x')));
         self::assertSame('DomainException: root', RootCauseMessage::of(new \RuntimeException('outer', 0, new \LogicException('mid', 0, new \DomainException('root')))));
-        self::assertSame('ServiceException: [1] m', RootCauseMessage::of(new \app\framework\exception\ServiceException(1, 'm')));
+        self::assertSame('ServiceException: [1] m', RootCauseMessage::of(new \app\framework\common\exception\ServiceException(1, 'm')));
         self::assertSame('RuntimeException: ', RootCauseMessage::of(new \RuntimeException()), '空消息写成空串（Java 的 null 消息写成 null）');
     }
 

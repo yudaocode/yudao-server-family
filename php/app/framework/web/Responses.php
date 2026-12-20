@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace app\framework\web;
 
-use app\framework\exception\GlobalErrorCode;
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\GlobalErrorCode;
+use app\framework\common\exception\ServiceException;
 use Psr\Log\LoggerInterface;
 use think\Response;
 

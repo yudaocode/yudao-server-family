@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\infra\config;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\web\LongList;
 use app\framework\web\PageParam;
 use app\infra\ErrorCode;

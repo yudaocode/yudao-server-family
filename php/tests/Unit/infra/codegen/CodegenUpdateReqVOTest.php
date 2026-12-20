@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\infra\codegen;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\web\JsonBody;
 use app\infra\codegen\CodegenCreateListReqVO;
 use app\infra\codegen\CodegenUpdateReqVO;

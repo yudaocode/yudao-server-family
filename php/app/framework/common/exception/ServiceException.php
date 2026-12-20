@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\framework\exception;
+namespace app\framework\common\exception;
 
 /**
  * 业务异常，对应 Java ServiceException：由统一的异常处理原样返回 code 与 msg（HTTP 200）。

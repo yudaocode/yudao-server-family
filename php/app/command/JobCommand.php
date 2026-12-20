@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\command;
 
+use app\framework\config\LoggerFactory;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
 use app\framework\db\SequenceCheck;
@@ -12,7 +13,6 @@ use app\framework\job\JobProcessSupervisor;
 use app\framework\job\JobReconciler;
 use app\framework\job\JobScheduler;
 use app\framework\job\JobSchedulerRuntime;
-use app\framework\log\LoggerFactory;
 use app\infra\job\JobDefinitions;
 use Psr\Log\LoggerInterface;
 use think\console\Command;

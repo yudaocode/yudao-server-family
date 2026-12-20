@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace app\system\oauth2;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\db\Transactions;
-use app\framework\exception\ServiceException;
 use app\framework\redis\RedisConnection;
 use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;

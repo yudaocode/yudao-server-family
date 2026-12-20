@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace app\command;
 
+use app\framework\config\LoggerFactory;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
 use app\framework\job\JobExecution;
 use app\framework\job\JobExecutor;
 use app\framework\job\JobHandlerRegistry;
-use app\framework\log\LoggerFactory;
 use app\infra\job\JobLogService;
 use Psr\Log\LoggerInterface;
 use think\console\Command;

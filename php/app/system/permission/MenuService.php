@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace app\system\permission;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\db\Db;
 use app\framework\db\Transactions;
-use app\framework\exception\ServiceException;
 use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
 use app\framework\web\LongList;

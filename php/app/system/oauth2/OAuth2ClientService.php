@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace app\system\oauth2;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
-use app\framework\exception\ServiceException;
 use app\framework\web\PageParam;
 use app\system\Enums;
 use app\system\ErrorCode;

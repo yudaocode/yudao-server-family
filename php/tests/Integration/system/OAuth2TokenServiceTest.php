@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace tests\Integration\system;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\db\Db;
-use app\framework\exception\ServiceException;
 use app\framework\tenant\TenantScope;
 use app\system\oauth2\OAuth2TokenService;
 use tests\Integration\IntegrationTestCase;

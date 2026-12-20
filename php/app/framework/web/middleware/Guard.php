@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\framework\web\middleware;
 
-use app\framework\exception\GlobalErrorCode;
+use app\framework\common\exception\GlobalErrorCode;
 use app\framework\web\Access;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;

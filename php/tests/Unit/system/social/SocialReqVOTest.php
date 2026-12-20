@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace tests\Unit\system\social;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
-use app\framework\exception\ServiceException;
 use app\system\social\SocialClientSaveReqVO;
 use app\system\social\SocialUserBindReqVO;
 use app\system\social\SocialUserUnbindReqVO;

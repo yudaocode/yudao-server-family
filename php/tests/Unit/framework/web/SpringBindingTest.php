@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\framework\web;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\web\Params;
 use app\framework\web\QueryBinder;
 use app\framework\web\SpringNumbers;

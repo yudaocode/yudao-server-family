@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Integration\system;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\tenant\TenantScope;
 use app\system\auth\AuthQrcodeStore;
 use tests\Integration\IntegrationTestCase;

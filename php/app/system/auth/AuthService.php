@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace app\system\auth;
 
 use app\framework\captcha\CaptchaEngine;
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\datapermission\DataPermissionScope;
 use app\framework\db\Transactions;
-use app\framework\exception\ServiceException;
 use app\framework\operatelog\OperateLogRecord;
 use app\framework\operatelog\OperateLogRequest;
 use app\framework\security\LoginUser;

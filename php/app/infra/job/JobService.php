@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace app\infra\job;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Transactions;
-use app\framework\exception\ServiceException;
 use app\framework\job\JobControlClient;
 use app\framework\job\JobHandlerRegistry;
 use app\framework\job\quartz\CronExpression;

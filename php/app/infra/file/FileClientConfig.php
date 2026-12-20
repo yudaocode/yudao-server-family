@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace app\infra\file;
 
 use app\framework\apilog\JavaText;
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\web\JavaJson;
 use app\framework\web\JsonBigInteger;
 use app\framework\web\JsonBody;

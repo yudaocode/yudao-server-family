@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\infra\file;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\infra\file\FilePathUtils;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;

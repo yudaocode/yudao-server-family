@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace app\infra\datasource;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\db\Encryptor;
-use app\framework\exception\ServiceException;
 use app\infra\ErrorCode;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace app\system\dept;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\datapermission\DataPermissionScope;
-use app\framework\exception\ServiceException;
 use app\framework\tenant\TenantScope;
 use app\framework\web\LongList;
 use app\system\Enums;

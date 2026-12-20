@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\framework\log;
+namespace app\framework\config;
 
 use Monolog\Formatter\LineFormatter;
 use Monolog\Handler\StreamHandler;

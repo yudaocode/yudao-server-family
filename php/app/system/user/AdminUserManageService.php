@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace app\system\user;
 
+use app\framework\common\exception\ErrorCode as Code;
+use app\framework\common\exception\ServiceException;
 use app\framework\datapermission\DataPermissionScope;
 use app\framework\db\JsonLongSet;
 use app\framework\db\Transactions;
-use app\framework\exception\ErrorCode as Code;
-use app\framework\exception\ServiceException;
 use app\framework\operatelog\LogDiff;
 use app\framework\operatelog\OperateLogRecord;
 use app\framework\operatelog\OperateLogRequest;

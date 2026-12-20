@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace app\system\mail;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
-use app\framework\exception\ServiceException;
 use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
 use app\framework\web\AfterResponse;

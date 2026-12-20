@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\framework\web;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 
 /**
  * Servlet 参数表：自己解析原始 QUERY_STRING 与 application/x-www-form-urlencoded 请求体。

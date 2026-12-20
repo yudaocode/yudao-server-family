@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace app\system\dict;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
-use app\framework\exception\ServiceException;
 use app\framework\web\LongList;
 use app\framework\web\PageParam;
 use app\system\ErrorCode;

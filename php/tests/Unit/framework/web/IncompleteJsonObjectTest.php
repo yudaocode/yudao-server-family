@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\framework\web;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\web\IncompleteJsonObject;
 use app\framework\web\JsonBigInteger;
 use app\framework\web\JsonBody;

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace app\framework\gateway;
 
-use app\framework\exception\GlobalErrorCode;
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\GlobalErrorCode;
+use app\framework\common\exception\ServiceException;
 use app\framework\push\PushMessage;
 use app\framework\security\Authorization;
 use app\framework\security\LoginUser;

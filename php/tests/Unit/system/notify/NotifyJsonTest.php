@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\system\notify;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\web\JavaJson;
 use app\framework\web\JsonBody;
 use app\framework\web\Params;

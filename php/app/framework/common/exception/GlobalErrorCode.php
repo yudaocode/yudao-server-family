@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\framework\exception;
+namespace app\framework\common\exception;
 
 /**
  * 全局错误码，取值见 Java GlobalErrorCodeConstants，只列出已用到的项。

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\framework\web;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 
 /**
  * 绑定 GET 查询对象（Spring `@ModelAttribute` 数据绑定）：先逐个做类型转换并收集错误，再做 `@Valid` 校验。

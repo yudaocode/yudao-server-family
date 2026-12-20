@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\infra;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\security\LoginUser;
 use app\framework\websocket\WebSocketMessageSender;
 use app\infra\websocket\DemoWebSocketMessageListener;

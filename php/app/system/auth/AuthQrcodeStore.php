@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\auth;
 
-use app\framework\exception\ServiceException;
+use app\framework\common\exception\ServiceException;
 use app\framework\redis\RedisConnection;
 use app\framework\tenant\TenantScope;
 use app\system\ErrorCode;

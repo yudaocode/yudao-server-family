@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace tests\Unit\framework\web;
 
+use app\framework\common\exception\ServiceException;
 use app\framework\datapermission\DeptDataPermission;
-use app\framework\exception\ServiceException;
 use app\framework\security\LoginUser;
 use app\framework\security\SecurityBackend;
 use app\framework\web\Access;

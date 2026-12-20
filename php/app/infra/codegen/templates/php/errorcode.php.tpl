@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace <?= $ctx->php->namespace ?>;
 
-use app\framework\exception\ErrorCode as Code;
+use app\framework\common\exception\ErrorCode as Code;
 
 /**
  * TODO 待办：请把下面的错误码移到本模块的 ErrorCode（对应 Java ErrorCodeConstants），并给「TODO 补充编号」设置错误码编号！！！
