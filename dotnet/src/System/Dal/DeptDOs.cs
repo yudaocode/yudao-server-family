@@ -9,6 +9,9 @@ namespace Yudao.Module.System.Dal;
 [SugarTable("system_dept")]
 internal sealed class DeptDO : TenantBaseDO
 {
+    /// <summary>根部门的父编号（Java DeptDO.PARENT_ID_ROOT）。</summary>
+    public const long ParentIdRoot = 0;
+
     [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
     public long Id { get; set; }
 

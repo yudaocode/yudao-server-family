@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Common.Util.Time;
@@ -184,7 +185,7 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
 
     public async Task<IReadOnlyList<MenuSimpleRespVO>> GetSimpleMenuListAsync(TenantScope tenant, LoginUser? loginUser)
     {
-        var menus = await GetMenuListByTenantAsync(tenant, loginUser, null, SystemEnums.StatusEnable).ConfigureAwait(false);
+        var menus = await GetMenuListByTenantAsync(tenant, loginUser, null, CommonStatus.Enable).ConfigureAwait(false);
         return PermissionService.FilterDisableMenus(menus).OrderBy(menu => menu.Sort).Select(MenuSimpleRespVO.Of).ToList();
     }
 
@@ -206,7 +207,7 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
             .WhereIF(status is not null, it => it.Status == status)
             .OrderBy(it => it.Id).ToListAsync().ConfigureAwait(false);
         if (loginUser is not null && await permissionService.HasAnyRolesAsync(TenantScope.Of(loginUser.TenantId), loginUser.Id,
-                SystemEnums.RoleCodeSuperAdmin).ConfigureAwait(false))
+                RoleCode.SuperAdmin).ConfigureAwait(false))
         {
             return menus;
         }
@@ -260,7 +261,7 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
     /// <summary>MenuServiceImpl#validateParentMenu：根节点跳过；不能以自己为父；父菜单存在且是目录或菜单。</summary>
     private static async Task ValidateParentMenuAsync(ISqlSugarClient db, long parentId, long? childId)
     {
-        if (parentId == SystemEnums.MenuIdRoot)
+        if (parentId == MenuDO.IdRoot)
         {
             return;
         }
@@ -270,7 +271,7 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
         }
         var parent = await SelectFirstAsync(db, it => it.Id == parentId).ConfigureAwait(false)
             ?? throw ServiceException.Of(ErrorCodeConstants.MenuParentNotExists);
-        if (parent.Type != SystemEnums.MenuTypeDir && parent.Type != SystemEnums.MenuTypeMenu)
+        if (parent.Type != MenuType.Dir && parent.Type != MenuType.Menu)
         {
             throw ServiceException.Of(ErrorCodeConstants.MenuParentNotDirOrMenu);
         }
@@ -302,7 +303,7 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
     /// <summary>MenuServiceImpl#initMenuProperty：按钮的组件、组件名、图标、路由地址置空串。</summary>
     private static void InitMenuProperty(MenuSaveVO request)
     {
-        if (request.Type == SystemEnums.MenuTypeButton)
+        if (request.Type == MenuType.Button)
         {
             request.Component = "";
             request.ComponentName = "";

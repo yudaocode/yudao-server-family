@@ -1,4 +1,5 @@
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
@@ -51,7 +52,7 @@ internal sealed class TenantService(DbFactory dbFactory, TenantRepository reposi
     {
         var rows = await repository.SelectListByWebsiteAsync(dbFactory.Create(), website).ConfigureAwait(false);
         var tenant = rows.FirstOrDefault();
-        return tenant is null || tenant.Status == SystemEnums.StatusDisable ? null : TenantRespVO.Simple(tenant);
+        return tenant is null || tenant.Status == CommonStatus.Disable ? null : TenantRespVO.Simple(tenant);
     }
 
     /// <summary>
@@ -61,7 +62,7 @@ internal sealed class TenantService(DbFactory dbFactory, TenantRepository reposi
     {
         var tenant = await repository.SelectByIdAsync(dbFactory.Create(), id).ConfigureAwait(false)
             ?? throw ServiceException.Of(ErrorCodeConstants.TenantNotExists);
-        if (tenant.Status == SystemEnums.StatusDisable)
+        if (tenant.Status == CommonStatus.Disable)
         {
             throw ServiceException.Of(ErrorCodeConstants.TenantDisable, tenant.Name);
         }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Http;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Security;
@@ -98,7 +99,7 @@ public static class HttpContextExtensions
         {
             scope = DataPermission.DataPermissionScope.Ignore("未登录，数据权限规则不生效");
         }
-        else if (user.UserType != SecurityConstants.UserTypeAdmin)
+        else if (user.UserType != UserType.Admin)
         {
             scope = DataPermission.DataPermissionScope.Ignore("非管理员，数据权限规则不生效");
         }

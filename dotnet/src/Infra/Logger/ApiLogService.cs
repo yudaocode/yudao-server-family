@@ -95,7 +95,7 @@ internal sealed class ApiLogService(DbFactory dbFactory, AppClock clock) : IApiL
             ExceptionFileName = record.ExceptionFileName,
             ExceptionMethodName = record.ExceptionMethodName,
             ExceptionLineNumber = record.ExceptionLineNumber,
-            ProcessStatus = InfraEnums.ApiErrorLogProcessInit,
+            ProcessStatus = ApiErrorLogProcessStatus.Init,
             TenantId = record.TenantId,
         };
         await dbFactory.Create().InsertAsync(row, clock.Now(), record.Operator).ConfigureAwait(false);
@@ -163,7 +163,7 @@ internal sealed class ApiLogService(DbFactory dbFactory, AppClock clock) : IApiL
     {
         var db = dbFactory.Create();
         var row = await FindErrorLogAsync(db, tenant, id).ConfigureAwait(false) ?? throw ServiceException.Of(ErrorCodeConstants.ApiErrorLogNotFound);
-        if (row.ProcessStatus != InfraEnums.ApiErrorLogProcessInit)
+        if (row.ProcessStatus != ApiErrorLogProcessStatus.Init)
         {
             throw ServiceException.Of(ErrorCodeConstants.ApiErrorLogProcessed);
         }
@@ -176,7 +176,7 @@ internal sealed class ApiLogService(DbFactory dbFactory, AppClock clock) : IApiL
             update = update.SetColumns(it => it.ProcessUserId == processUserId);
         }
         // Java 先查后写；这里把「未处理」放进 UPDATE 条件，并发处理同一条时只有一个成功，另一个照 Java 的文案报已处理
-        var init = InfraEnums.ApiErrorLogProcessInit;
+        var init = ApiErrorLogProcessStatus.Init;
         if (await update.UpdateFill(now, operatorId).Where(it => it.Id == id && it.ProcessStatus == init).ExecuteCommandAsync().ConfigureAwait(false) == 0)
         {
             throw ServiceException.Of(ErrorCodeConstants.ApiErrorLogProcessed);

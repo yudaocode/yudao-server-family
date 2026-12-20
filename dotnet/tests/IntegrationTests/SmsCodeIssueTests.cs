@@ -239,7 +239,7 @@ public sealed class SmsCodeIssueTests(ServerFixture fixture)
     private Task<int> IgnoredLogCountAsync(string mobile) =>
         fixture.Db.Create().Ado.GetIntAsync(
             "SELECT COUNT(*) FROM system_sms_log WHERE mobile = @mobile AND template_code = 'admin-sms-login' AND send_status = @status",
-            new { mobile, status = SmsStatus.SendIgnore });
+            new { mobile, status = SmsSendStatus.Ignore });
 
     /// <summary>该手机号的数据库签发锁是否被某个会话持有（MySQL IS_USED_LOCK，PostgreSQL pg_locks）。</summary>
     private async Task<bool> DbLockHeldAsync(string mobile) =>

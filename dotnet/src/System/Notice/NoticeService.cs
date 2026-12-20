@@ -1,4 +1,5 @@
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -113,11 +114,11 @@ internal sealed class NoticeService(
         switch (transport)
         {
             case TransportSse:
-                await sseSenderApi.SendObjectAsync(tenant.IdOrNull, SecurityConstants.UserTypeAdmin, PushMessageType, content)
+                await sseSenderApi.SendObjectAsync(tenant.IdOrNull, UserType.Admin, PushMessageType, content)
                     .ConfigureAwait(false);
                 break;
             case TransportWebSocket:
-                await webSocketSenderApi.SendObjectAsync(tenant.IdOrNull, SecurityConstants.UserTypeAdmin, PushMessageType, content)
+                await webSocketSenderApi.SendObjectAsync(tenant.IdOrNull, UserType.Admin, PushMessageType, content)
                     .ConfigureAwait(false);
                 break;
             default:

@@ -6,24 +6,9 @@ using Yudao.Framework.ApiLog;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web.Json;
+using Yudao.Module.System.Enums;
 
 namespace Yudao.Module.System.Sms;
-
-/// <summary>渠道编码（Java SmsChannelEnum）与模板审核状态（SmsTemplateAuditStatusEnum）。</summary>
-internal static class SmsChannels
-{
-    public const string DebugDingTalk = "DEBUG_DING_TALK";
-    public const string Aliyun = "ALIYUN";
-    public const string Tencent = "TENCENT";
-    public const string Huawei = "HUAWEI";
-    public const string Qiniu = "QINIU";
-
-    public const int AuditChecking = 1;
-    public const int AuditSuccess = 2;
-    public const int AuditFail = 3;
-
-    public static bool IsKnown(string? code) => code is DebugDingTalk or Aliyun or Tencent or Huawei or Qiniu;
-}
 
 /// <summary>渠道配置，对应 Java SmsChannelProperties（由 SmsChannelDO 复制）。</summary>
 internal sealed record SmsChannelProperties(long Id, string? Signature, string? Code, string? ApiKey, string? ApiSecret, string? CallbackUrl);
@@ -94,14 +79,14 @@ internal static class SmsClients
     /// <summary>按渠道编码创建客户端，参数断言与异常文案同 Java 各构造函数。</summary>
     public static ISmsClient Create(SmsChannelProperties properties, SmsClientOptions options)
     {
-        if (!SmsChannels.IsKnown(properties.Code))
+        if (!SmsChannel.IsKnown(properties.Code))
         {
             // Java：Assert.notNull(channelEnum, String.format("渠道类型(%s) 为空", channelEnum))，此时 channelEnum 为 null
             throw JavaException.IllegalArgument("渠道类型(null) 为空");
         }
         string key;
         string secret;
-        if (properties.Code == SmsChannels.Tencent)
+        if (properties.Code == SmsChannel.Tencent)
         {
             // 腾讯云先断言 apiSecret，再断言 apiKey
             secret = AssertNotEmpty(properties.ApiSecret, "apiSecret 不能为空");
@@ -118,15 +103,15 @@ internal static class SmsClients
         var transport = new SmsTransport(properties, key, secret, options);
         switch (properties.Code)
         {
-            case SmsChannels.Aliyun:
+            case SmsChannel.Aliyun:
                 return new AliyunSmsClient(transport);
-            case SmsChannels.Huawei:
+            case SmsChannel.Huawei:
                 if (SmsJava.SplitSpaceLength(JavaTrim(key)) != 2)
                 {
                     throw JavaException.IllegalArgument("华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]");
                 }
                 return new HuaweiSmsClient(transport, SmsJava.SubBeforeLastSpace(key), SmsJava.SubAfterLastSpace(key));
-            case SmsChannels.Qiniu:
+            case SmsChannel.Qiniu:
                 return new QiniuSmsClient(transport);
             default:
                 return new DingTalkSmsClient(transport);
@@ -402,9 +387,9 @@ internal sealed class AliyunSmsClient(SmsTransport transport) : ISmsClient
                      ?? throw JavaException.NullPointer("Cannot invoke \"java.lang.Integer.intValue()\" because \"templateStatus\" is null");
         var audit = status switch
         {
-            0 => SmsChannels.AuditChecking,
-            1 => SmsChannels.AuditSuccess,
-            2 => SmsChannels.AuditFail,
+            0 => SmsTemplateAuditStatus.Checking,
+            1 => SmsTemplateAuditStatus.Success,
+            2 => SmsTemplateAuditStatus.Fail,
             _ => throw JavaException.IllegalArgument($"未知审核状态({status.ToString(CultureInfo.InvariantCulture)})"),
         };
         return new SmsTemplateResult(response.StrOf("TemplateCode"), response.StrOf("TemplateContent"), audit, response.StrOf("Reason"));
@@ -533,9 +518,9 @@ internal sealed class TencentSmsClient(SmsTransport transport, string secretId, 
                                                       + "\"cn.hutool.json.JSONObject.getInt(Object)\" is null");
         var audit = code switch
         {
-            1 => SmsChannels.AuditChecking,
-            0 => SmsChannels.AuditSuccess,
-            -1 => SmsChannels.AuditFail,
+            1 => SmsTemplateAuditStatus.Checking,
+            0 => SmsTemplateAuditStatus.Success,
+            -1 => SmsTemplateAuditStatus.Fail,
             _ => throw JavaException.IllegalArgument($"未知审核状态({code.ToString(CultureInfo.InvariantCulture)})"),
         };
         var reason = RequiredText(statusResult, "ReviewReply");
@@ -675,7 +660,7 @@ internal sealed class HuaweiSmsClient(SmsTransport transport, string accessKey, 
         {
             throw JavaException.IllegalArgument("格式不正确，需要满足：apiTemplateId sender");
         }
-        return Task.FromResult<SmsTemplateResult?>(new SmsTemplateResult(apiTemplateId, null, SmsChannels.AuditSuccess, null));
+        return Task.FromResult<SmsTemplateResult?>(new SmsTemplateResult(apiTemplateId, null, SmsTemplateAuditStatus.Success, null));
     }
 }
 
@@ -748,9 +733,9 @@ internal sealed class QiniuSmsClient(SmsTransport transport) : ISmsClient
     private static int ConvertAuditStatus(string? status) => status switch
     {
         null => throw JavaException.NullPointer("Cannot invoke \"String.hashCode()\" because \"<local2>\" is null"),
-        "passed" => SmsChannels.AuditSuccess,
-        "reviewing" => SmsChannels.AuditChecking,
-        "rejected" => SmsChannels.AuditFail,
+        "passed" => SmsTemplateAuditStatus.Success,
+        "reviewing" => SmsTemplateAuditStatus.Checking,
+        "rejected" => SmsTemplateAuditStatus.Fail,
         _ => throw JavaException.IllegalArgument("未知审核状态(" + status + "tr)"),
     };
 
@@ -870,5 +855,5 @@ internal sealed class DingTalkSmsClient(SmsTransport transport) : ISmsClient
         throw new JavaException("UnsupportedOperationException", "模拟短信客户端，暂时无需解析回调");
 
     public Task<SmsTemplateResult?> GetSmsTemplateAsync(string apiTemplateId, CancellationToken cancellationToken) =>
-        Task.FromResult<SmsTemplateResult?>(new SmsTemplateResult(apiTemplateId, "", SmsChannels.AuditSuccess, ""));
+        Task.FromResult<SmsTemplateResult?>(new SmsTemplateResult(apiTemplateId, "", SmsTemplateAuditStatus.Success, ""));
 }

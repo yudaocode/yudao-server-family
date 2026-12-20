@@ -45,9 +45,6 @@ public sealed class Area
 /// </summary>
 public static class AreaUtils
 {
-    /// <summary><c>AreaTypeEnum</c> 的取值个数（国家、省份、城市、地区），<see cref="Format"/> 用它防止死循环。</summary>
-    private const int AreaTypeCount = 4;
-
     private static readonly Lazy<Dictionary<int, Area>> Areas = new(Load);
 
     private static Dictionary<int, Area> Load()
@@ -104,7 +101,8 @@ public static class AreaUtils
             return null;
         }
         var names = new List<string>();
-        for (var i = 0; i < AreaTypeCount; i++)
+        // AreaTypeEnum 的取值个数（国家、省份、城市、地区）作上限，防止死循环
+        for (var i = 0; i < AreaType.Count; i++)
         {
             names.Insert(0, area.Name);
             area = area.Parent;

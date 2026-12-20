@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Yudao.Framework.ApiLog;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web.Json;
@@ -46,10 +47,10 @@ internal sealed partial class DemoWebSocketMessageListener(WebSocketMessageSende
         var receive = new DemoReceiveMessage { FromUserId = session.UserId, Text = message.Text, Single = message.ToUserId is not null };
         if (message.ToUserId is { } toUserId)
         {
-            await sender.SendObjectAsync(session.TenantId, SecurityConstants.UserTypeAdmin, toUserId, ReceiveType, receive).ConfigureAwait(false);
+            await sender.SendObjectAsync(session.TenantId, UserType.Admin, toUserId, ReceiveType, receive).ConfigureAwait(false);
             return;
         }
-        await sender.SendObjectToUserTypeAsync(session.TenantId, SecurityConstants.UserTypeAdmin, ReceiveType, receive).ConfigureAwait(false);
+        await sender.SendObjectToUserTypeAsync(session.TenantId, UserType.Admin, ReceiveType, receive).ConfigureAwait(false);
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "WebSocket 演示消息内容为空 session={Session}")]

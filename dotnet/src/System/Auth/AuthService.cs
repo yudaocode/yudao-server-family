@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Yudao.Framework.Captcha;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.DataPermission;
 using Yudao.Framework.Db;
@@ -95,7 +96,7 @@ internal sealed partial class AuthService(
 
     public async Task SendSmsCodeAsync(TenantScope scope, AuthClient client, AuthSmsSendReqVO req)
     {
-        if (req.Scene == SystemEnums.SmsSceneAdminResetPassword && captchaOptions.Enable)
+        if (req.Scene == SmsScene.AdminMemberResetPassword && captchaOptions.Enable)
         {
             if (string.IsNullOrEmpty(req.CaptchaVerification))
             {
@@ -114,11 +115,11 @@ internal sealed partial class AuthService(
 
     public async Task<AuthLoginRespVO> SmsLoginAsync(TenantScope scope, AuthClient client, AuthSmsLoginReqVO req)
     {
-        await smsCodes.UseSmsCodeAsync(null, scope, client.OperatorId, req.Mobile!, req.Code!, SystemEnums.SmsSceneAdminLogin, client.Ip)
+        await smsCodes.UseSmsCodeAsync(null, scope, client.OperatorId, req.Mobile!, req.Code!, SmsScene.AdminMemberLogin, client.Ip)
             .ConfigureAwait(false);
         var user = await users.GetUserByMobileAsync(null, scope, req.Mobile!).ConfigureAwait(false)
             ?? throw ServiceException.Of(ErrorCodeConstants.UserNotExists);
-        return await CreateTokenAfterLoginSuccessAsync(scope, client, user, req.Mobile!, SystemEnums.LoginLogTypeMobile).ConfigureAwait(false);
+        return await CreateTokenAfterLoginSuccessAsync(scope, client, user, req.Mobile!, LoginLogType.LoginMobile).ConfigureAwait(false);
     }
 
     public async Task ResetPasswordAsync(TenantScope scope, AuthClient client, OperateLogRequest operation, AuthResetPasswordReqVO req)
@@ -127,7 +128,7 @@ internal sealed partial class AuthService(
         {
             var user = await users.GetUserByMobileAsync(tx, scope, req.Mobile!).ConfigureAwait(false)
                 ?? throw ServiceException.Of(ErrorCodeConstants.UserMobileNotExists);
-            await smsCodes.UseSmsCodeAsync(tx, scope, client.OperatorId, req.Mobile!, req.Code!, SystemEnums.SmsSceneAdminResetPassword, client.Ip)
+            await smsCodes.UseSmsCodeAsync(tx, scope, client.OperatorId, req.Mobile!, req.Code!, SmsScene.AdminMemberResetPassword, client.Ip)
                 .ConfigureAwait(false);
             return await userService.UpdateUserPasswordAsync(tx, scope, ResetPasswordIgnore, operation.UserId, user.Id, req.Password!)
                 .ConfigureAwait(false);
@@ -143,27 +144,27 @@ internal sealed partial class AuthService(
         if (req.SocialType is { } socialType)
         {
             // 密码通过后绑定社交用户；可取用同一 code、state 的社交登录留下的接续记录（dotnet/AGENTS.md「社交登录的差异」）
-            await social.BindSocialUserAsync(scope, client.OperatorId, user.Id, SecurityConstants.UserTypeAdmin, socialType, req.SocialCode!,
+            await social.BindSocialUserAsync(scope, client.OperatorId, user.Id, UserType.Admin, socialType, req.SocialCode!,
                 req.SocialState!, SocialBindPurpose.Login).ConfigureAwait(false);
         }
-        return await CreateTokenAfterLoginSuccessAsync(scope, client, user, username, SystemEnums.LoginLogTypeUsername).ConfigureAwait(false);
+        return await CreateTokenAfterLoginSuccessAsync(scope, client, user, username, LoginLogType.LoginUsername).ConfigureAwait(false);
     }
 
     public Task<string> GetSocialAuthorizeUrlAsync(TenantScope scope, int socialType, string redirectUri) =>
-        social.GetAuthorizeUrlAsync(scope, socialType, SecurityConstants.UserTypeAdmin, redirectUri);
+        social.GetAuthorizeUrlAsync(scope, socialType, UserType.Admin, redirectUri);
 
     public async Task<AuthLoginRespVO> SocialLoginAsync(TenantScope scope, AuthClient client, AuthSocialLoginReqVO req)
     {
-        var userId = await social.GetSocialUserByCodeAsync(scope, SecurityConstants.UserTypeAdmin, req.Type!.Value, req.Code!, req.State!)
+        var userId = await social.GetSocialUserByCodeAsync(scope, UserType.Admin, req.Type!.Value, req.Code!, req.State!)
             .ConfigureAwait(false) ?? throw ServiceException.Of(ErrorCodeConstants.AuthThirdLoginNotBind);
         var user = await users.GetUserAsync(null, scope, userId).ConfigureAwait(false)
             ?? throw ServiceException.Of(ErrorCodeConstants.UserNotExists);
-        return await CreateTokenAfterLoginSuccessAsync(scope, client, user, user.Username, SystemEnums.LoginLogTypeSocial).ConfigureAwait(false);
+        return await CreateTokenAfterLoginSuccessAsync(scope, client, user, user.Username, LoginLogType.LoginSocial).ConfigureAwait(false);
     }
 
     public async Task<AuthLoginRespVO> RefreshTokenAsync(TenantScope scope, AuthClient client, string refreshToken)
     {
-        var created = await tokens.RefreshAccessTokenAsync(scope, refreshToken, SystemEnums.OAuth2ClientIdDefault, client.OperatorId)
+        var created = await tokens.RefreshAccessTokenAsync(scope, refreshToken, OAuth2ClientConstants.ClientIdDefault, client.OperatorId)
             .ConfigureAwait(false);
         return LoginResp(created);
     }
@@ -176,13 +177,13 @@ internal sealed partial class AuthService(
             return;
         }
         var username = "";
-        if (removed.UserType == SecurityConstants.UserTypeAdmin)
+        if (removed.UserType == UserType.Admin)
         {
             var user = await users.GetUserAsync(null, scope, removed.UserId).ConfigureAwait(false);
             username = user?.Username ?? "";
         }
         await CreateLoginLogAsync(scope, client, removed.UserId, removed.UserType, username,
-            logType, SystemEnums.LoginResultSuccess).ConfigureAwait(false);
+            logType, LoginResult.Success).ConfigureAwait(false);
     }
 
     public async Task<AuthPermissionInfoRespVO?> GetPermissionInfoAsync(TenantScope scope, long userId)
@@ -237,8 +238,8 @@ internal sealed partial class AuthService(
         {
             return;
         }
-        await CreateLoginLogAsync(scope, client, null, SecurityConstants.UserTypeAdmin, username,
-            SystemEnums.LoginLogTypeUsername, SystemEnums.LoginResultCaptchaCodeError).ConfigureAwait(false);
+        await CreateLoginLogAsync(scope, client, null, UserType.Admin, username,
+            LoginLogType.LoginUsername, LoginResult.CaptchaCodeError).ConfigureAwait(false);
         throw ServiceException.Of(ErrorCodeConstants.AuthLoginCaptchaCodeError, message);
     }
 
@@ -248,38 +249,38 @@ internal sealed partial class AuthService(
         var user = await users.GetUserByUsernameAsync(scope, username).ConfigureAwait(false);
         if (user is null)
         {
-            await CreateLoginLogAsync(scope, client, null, SecurityConstants.UserTypeAdmin, username,
-                SystemEnums.LoginLogTypeUsername, SystemEnums.LoginResultBadCredentials).ConfigureAwait(false);
+            await CreateLoginLogAsync(scope, client, null, UserType.Admin, username,
+                LoginLogType.LoginUsername, LoginResult.BadCredentials).ConfigureAwait(false);
             throw ServiceException.Of(ErrorCodeConstants.AuthLoginBadCredentials);
         }
         if (!AdminUserService.IsPasswordMatch(password, user.Password))
         {
-            await CreateLoginLogAsync(scope, client, user.Id, SecurityConstants.UserTypeAdmin, username,
-                SystemEnums.LoginLogTypeUsername, SystemEnums.LoginResultBadCredentials).ConfigureAwait(false);
+            await CreateLoginLogAsync(scope, client, user.Id, UserType.Admin, username,
+                LoginLogType.LoginUsername, LoginResult.BadCredentials).ConfigureAwait(false);
             throw ServiceException.Of(ErrorCodeConstants.AuthLoginBadCredentials);
         }
-        await ValidateUserStatusAsync(scope, client, user, username, SystemEnums.LoginLogTypeUsername).ConfigureAwait(false);
+        await ValidateUserStatusAsync(scope, client, user, username, LoginLogType.LoginUsername).ConfigureAwait(false);
         return user;
     }
 
     private async Task ValidateUserStatusAsync(TenantScope scope, AuthClient client, AdminUserDO user, string username, long logType)
     {
-        if (user.Status != SystemEnums.StatusDisable)
+        if (user.Status != CommonStatus.Disable)
         {
             return;
         }
-        await CreateLoginLogAsync(scope, client, user.Id, SecurityConstants.UserTypeAdmin, username, logType,
-            SystemEnums.LoginResultUserDisabled).ConfigureAwait(false);
+        await CreateLoginLogAsync(scope, client, user.Id, UserType.Admin, username, logType,
+            LoginResult.UserDisabled).ConfigureAwait(false);
         throw ServiceException.Of(ErrorCodeConstants.AuthLoginUserDisabled);
     }
 
     private async Task<AuthLoginRespVO> CreateTokenAfterLoginSuccessAsync(TenantScope scope, AuthClient client, AdminUserDO user, string username, long logType)
     {
         await ValidateUserStatusAsync(scope, client, user, username, logType).ConfigureAwait(false);
-        await CreateLoginLogAsync(scope, client, user.Id, SecurityConstants.UserTypeAdmin, username, logType,
-            SystemEnums.LoginResultSuccess).ConfigureAwait(false);
-        var created = await tokens.CreateAccessTokenAsync(scope, user.Id, SecurityConstants.UserTypeAdmin,
-            SystemEnums.OAuth2ClientIdDefault, client.OperatorId).ConfigureAwait(false);
+        await CreateLoginLogAsync(scope, client, user.Id, UserType.Admin, username, logType,
+            LoginResult.Success).ConfigureAwait(false);
+        var created = await tokens.CreateAccessTokenAsync(scope, user.Id, UserType.Admin,
+            OAuth2ClientConstants.ClientIdDefault, client.OperatorId).ConfigureAwait(false);
         return LoginResp(created);
     }
 
@@ -290,8 +291,8 @@ internal sealed partial class AuthService(
     {
         await loginLogs.CreateLoginLogAsync(scope, new LoginLogCreateReq(
             logType, userId, userType, username, result, client.Ip, client.UserAgent, client.OperatorId)).ConfigureAwait(false);
-        if (userId is { } id && result == SystemEnums.LoginResultSuccess
-            && logType is not (SystemEnums.LoginLogTypeLogout or SystemEnums.LoginLogTypeLogoutDelete))
+        if (userId is { } id && result == LoginResult.Success
+            && logType is not (LoginLogType.LogoutSelf or LoginLogType.LogoutDelete))
         {
             await users.UpdateUserLoginAsync(scope, id, client.Ip, client.OperatorId).ConfigureAwait(false);
         }
@@ -310,11 +311,11 @@ internal sealed partial class AuthService(
     /// </summary>
     private List<AuthPermissionInfoRespVO.MenuVO> BuildMenuTree(List<MenuDO> menus)
     {
-        var sorted = menus.Where(menu => menu.Type != SystemEnums.MenuTypeButton).OrderBy(menu => menu.Sort).ToList();
+        var sorted = menus.Where(menu => menu.Type != MenuType.Button).OrderBy(menu => menu.Sort).ToList();
         var ids = sorted.Select(menu => menu.Id).ToHashSet();
         foreach (var menu in sorted)
         {
-            if (menu.ParentId != SystemEnums.MenuIdRoot && !ids.Contains(menu.ParentId))
+            if (menu.ParentId != MenuDO.IdRoot && !ids.Contains(menu.ParentId))
             {
                 LogParentNotFound(logger, menu.Id, menu.ParentId);
             }
@@ -350,7 +351,7 @@ internal sealed partial class AuthService(
             }
             return result;
         }
-        return ChildrenOf(SystemEnums.MenuIdRoot, 0) ?? [];
+        return ChildrenOf(MenuDO.IdRoot, 0) ?? [];
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "[buildRouterTree] 找不到父资源 id={Id} parentId={ParentId}")]

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Yudao.Framework.Common.Enums;
 
 namespace Yudao.Framework.Security;
 
@@ -50,11 +51,11 @@ internal static partial class RouteMatching
         var path = ExactEndpoint(context) is { } endpoint ? Pattern(endpoint) : context.Request.Path.Value ?? "";
         if (path.StartsWith("/admin-api", StringComparison.Ordinal))
         {
-            return SecurityConstants.UserTypeAdmin;
+            return UserType.Admin;
         }
         if (path.StartsWith("/app-api", StringComparison.Ordinal))
         {
-            return SecurityConstants.UserTypeMember;
+            return UserType.Member;
         }
         return null;
     }

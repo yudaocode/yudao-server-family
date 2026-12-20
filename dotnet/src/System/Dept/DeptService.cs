@@ -1,4 +1,5 @@
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Common.Util.Time;
@@ -51,7 +52,7 @@ internal sealed class DeptService(DbFactory dbFactory, DeptRepository repository
     public async Task<long> CreateDeptAsync(TenantScope tenant, DataPermissionScope dataScope, long? operatorId, DeptSaveReqVO request)
     {
         var db = dbFactory.Create();
-        var parentId = request.ParentId ?? SystemEnums.DeptParentIdRoot;
+        var parentId = request.ParentId ?? DeptDO.ParentIdRoot;
         await ValidateParentDeptAsync(db, tenant, dataScope, null, parentId).ConfigureAwait(false);
         await ValidateDeptNameUniqueAsync(db, tenant, dataScope, null, parentId, request.Name!).ConfigureAwait(false);
         var row = new DeptDO
@@ -74,7 +75,7 @@ internal sealed class DeptService(DbFactory dbFactory, DeptRepository repository
     public async Task UpdateDeptAsync(TenantScope tenant, DataPermissionScope dataScope, long? operatorId, DeptSaveReqVO request)
     {
         var db = dbFactory.Create();
-        var parentId = request.ParentId ?? SystemEnums.DeptParentIdRoot;
+        var parentId = request.ParentId ?? DeptDO.ParentIdRoot;
         await ValidateDeptExistsAsync(db, tenant, dataScope, request.Id).ConfigureAwait(false);
         await ValidateParentDeptAsync(db, tenant, dataScope, request.Id, parentId).ConfigureAwait(false);
         await ValidateDeptNameUniqueAsync(db, tenant, dataScope, request.Id, parentId, request.Name!).ConfigureAwait(false);
@@ -145,7 +146,7 @@ internal sealed class DeptService(DbFactory dbFactory, DeptRepository repository
 
     public async Task<IReadOnlyList<DeptSimpleRespVO>> GetSimpleDeptListAsync(TenantScope tenant, DataPermissionScope dataScope)
     {
-        var rows = await GetDeptListAsync(tenant, dataScope, null, SystemEnums.StatusEnable).ConfigureAwait(false);
+        var rows = await GetDeptListAsync(tenant, dataScope, null, CommonStatus.Enable).ConfigureAwait(false);
         return rows.Select(DeptSimpleRespVO.Of).ToList();
     }
 
@@ -199,7 +200,7 @@ internal sealed class DeptService(DbFactory dbFactory, DeptRepository repository
             {
                 throw ServiceException.Of(ErrorCodeConstants.DeptNotFound);
             }
-            if (dept.Status != SystemEnums.StatusEnable)
+            if (dept.Status != CommonStatus.Enable)
             {
                 throw ServiceException.Of(ErrorCodeConstants.DeptNotEnable, dept.Name);
             }
@@ -221,7 +222,7 @@ internal sealed class DeptService(DbFactory dbFactory, DeptRepository repository
     /// <summary>DeptServiceImpl#validateParentDept：父部门存在，且不能是自己或自己的子部门。</summary>
     private async Task ValidateParentDeptAsync(ISqlSugarClient db, TenantScope tenant, DataPermissionScope dataScope, long? id, long parentId)
     {
-        if (parentId == SystemEnums.DeptParentIdRoot)
+        if (parentId == DeptDO.ParentIdRoot)
         {
             return;
         }
@@ -242,7 +243,7 @@ internal sealed class DeptService(DbFactory dbFactory, DeptRepository repository
             {
                 throw ServiceException.Of(ErrorCodeConstants.DeptParentIsChild);
             }
-            if (parentId == SystemEnums.DeptParentIdRoot)
+            if (parentId == DeptDO.ParentIdRoot)
             {
                 break;
             }

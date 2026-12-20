@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util.Time;
@@ -72,19 +73,6 @@ public interface ISmsService
     Task ReceiveSmsStatusAsync(string channelCode, string text);
 }
 
-/// <summary>短信的发送状态（SmsSendStatusEnum）与接收状态（SmsReceiveStatusEnum）。</summary>
-internal static class SmsStatus
-{
-    public const int SendInit = 0;
-    public const int SendSuccess = 10;
-    public const int SendFailure = 20;
-    public const int SendIgnore = 30;
-
-    public const int ReceiveInit = 0;
-    public const int ReceiveSuccess = 10;
-    public const int ReceiveFailure = 20;
-}
-
 /// <summary>短信模板参数与认证验证码的遮蔽。</summary>
 internal static class SmsTemplateParams
 {
@@ -97,7 +85,7 @@ internal static class SmsTemplateParams
     public static List<string?>? Decode(string? text) => JacksonStringList.Decode(text, "短信模板的 params");
 
     /// <summary>是否为认证验证码场景的模板编码（SmsSceneEnum）。</summary>
-    public static bool IsCodeTemplate(string templateCode) => SystemEnums.SmsSceneTemplateCodes.Values.Contains(templateCode);
+    public static bool IsCodeTemplate(string templateCode) => SmsScene.TemplateCodes.Values.Contains(templateCode);
 
     /// <summary>
     /// 认证验证码模板的日志：参数里的 code 换成 <see cref="MaskedValue"/>，正文里出现的该值同样替换（宁可多遮）。其它模板原样返回。
@@ -298,7 +286,7 @@ internal sealed partial class SmsService(
 
     public async Task<List<SmsTemplateSimpleRespVO>> GetSimpleSmsTemplateListAsync()
     {
-        var rows = await repository.SelectTemplateListByStatusAsync(dbFactory.Create(), SystemEnums.StatusEnable).ConfigureAwait(false);
+        var rows = await repository.SelectTemplateListByStatusAsync(dbFactory.Create(), CommonStatus.Enable).ConfigureAwait(false);
         return rows.Select(row => new SmsTemplateSimpleRespVO { Id = row.Id, Name = row.Name, Code = row.Code }).ToList();
     }
 
@@ -307,7 +295,7 @@ internal sealed partial class SmsService(
     {
         var channel = await repository.SelectChannelAsync(db, channelId).ConfigureAwait(false)
             ?? throw ServiceException.Of(ErrorCodeConstants.SmsChannelNotExists);
-        return channel.Status == SystemEnums.StatusDisable ? throw ServiceException.Of(ErrorCodeConstants.SmsChannelDisable) : channel;
+        return channel.Status == CommonStatus.Disable ? throw ServiceException.Of(ErrorCodeConstants.SmsChannelDisable) : channel;
     }
 
     /// <summary>SmsTemplateServiceImpl#validateSmsTemplateCodeDuplicate（selectByCode 为 selectOne）。</summary>
@@ -342,11 +330,11 @@ internal sealed partial class SmsService(
         }
         switch (template.AuditStatus)
         {
-            case SmsChannels.AuditChecking:
+            case SmsTemplateAuditStatus.Checking:
                 throw ServiceException.Of(ErrorCodeConstants.SmsTemplateApiAuditChecking);
-            case SmsChannels.AuditFail:
+            case SmsTemplateAuditStatus.Fail:
                 throw ServiceException.Of(ErrorCodeConstants.SmsTemplateApiAuditFail, template.AuditReason ?? "null");
-            case SmsChannels.AuditSuccess:
+            case SmsTemplateAuditStatus.Success:
                 return;
             default:
                 throw new InvalidOperationException($"短信模板({apiTemplateId}) 审核状态({template.AuditStatus}) 不正确");
@@ -356,7 +344,7 @@ internal sealed partial class SmsService(
     // ---------- 发送 ----------
 
     public Task<long> SendSmsAsync(long? operatorId, SmsTemplateSendReqVO request) =>
-        SendSingleSmsAsync(operatorId, request.Mobile!, null, SecurityConstants.UserTypeAdmin, request.TemplateCode!, request.TemplateParams, null);
+        SendSingleSmsAsync(operatorId, request.Mobile!, null, UserType.Admin, request.TemplateCode!, request.TemplateParams, null);
 
     /// <summary>
     /// SmsSendServiceImpl#sendSingleSms：校验模板 → 渠道 → 手机号 → 模板参数；模板与渠道都开启时写 INIT 日志并在后台发送，否则写 IGNORE
@@ -376,7 +364,7 @@ internal sealed partial class SmsService(
             throw ServiceException.Of(ErrorCodeConstants.SmsSendMobileNotExists);
         }
         var parameters = SmsTemplateParams.Build(template, templateParams);
-        var isSend = template.Status == SystemEnums.StatusEnable && channel.Status == SystemEnums.StatusEnable;
+        var isSend = template.Status == CommonStatus.Enable && channel.Status == CommonStatus.Enable;
         var logParams = templateParams is not null && maskKey is not null
             ? templateParams.With(maskKey, JsonValue.OfString(SmsTemplateParams.MaskedValue))
             : templateParams;
@@ -394,8 +382,8 @@ internal sealed partial class SmsService(
             Mobile = mobile,
             UserId = userId,
             UserType = userType,
-            SendStatus = isSend ? SmsStatus.SendInit : SmsStatus.SendIgnore,
-            ReceiveStatus = SmsStatus.ReceiveInit,
+            SendStatus = isSend ? SmsSendStatus.Init : SmsSendStatus.Ignore,
+            ReceiveStatus = SmsReceiveStatus.Init,
         };
         var logId = await db.InsertAsync(row, clock.Now(), operatorId).ConfigureAwait(false);
         if (isSend)
@@ -470,7 +458,7 @@ internal sealed partial class SmsService(
     /// </summary>
     private async Task UpdateReceiveResultAsync(ISqlSugarClient db, string channelCode, SmsReceiveResult result)
     {
-        var status = result.Success == true ? SmsStatus.ReceiveSuccess : SmsStatus.ReceiveFailure;
+        var status = result.Success == true ? SmsReceiveStatus.Success : SmsReceiveStatus.Failure;
         var id = result.LogId ?? 0;
         if (id == 0)
         {

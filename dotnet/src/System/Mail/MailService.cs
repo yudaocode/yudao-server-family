@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -68,15 +69,6 @@ public interface IMailService
     Task<MailLogRespVO?> GetMailLogAsync(long id);
 
     Task<PageResult<MailLogRespVO>> GetMailLogPageAsync(MailLogPageReqVO request);
-}
-
-/// <summary>邮件的发送状态（MailSendStatusEnum）。</summary>
-internal static class MailSendStatus
-{
-    public const int Init = 0;
-    public const int Success = 10;
-    public const int Failure = 20;
-    public const int Ignore = 30;
 }
 
 /// <summary><see cref="IMailService"/> 的实现。没有事务，与 Java 相同。</summary>
@@ -219,14 +211,14 @@ internal sealed partial class MailService(
 
     public async Task<List<MailTemplateSimpleRespVO>> GetSimpleMailTemplateListAsync()
     {
-        var rows = await repository.SelectTemplateListByStatusAsync(dbFactory.Create(), SystemEnums.StatusEnable).ConfigureAwait(false);
+        var rows = await repository.SelectTemplateListByStatusAsync(dbFactory.Create(), CommonStatus.Enable).ConfigureAwait(false);
         return rows.Select(row => new MailTemplateSimpleRespVO { Id = row.Id, Name = row.Name, Code = row.Code }).ToList();
     }
 
     // ---------- 发送 ----------
 
     public Task<long> SendMailAsync(long? operatorId, TenantScope tenant, MailTemplateSendReqVO request) =>
-        SendSingleMailAsync(operatorId, request.ToMails, request.CcMails, request.BccMails, operatorId, SecurityConstants.UserTypeAdmin,
+        SendSingleMailAsync(operatorId, request.ToMails, request.CcMails, request.BccMails, operatorId, UserType.Admin,
             tenant, request.TemplateCode!, request.TemplateParams);
 
     /// <summary>
@@ -244,7 +236,7 @@ internal sealed partial class MailService(
             ?? throw ServiceException.Of(ErrorCodeConstants.MailAccountNotExists);
         MailTemplateParams.Validate(template, templateParams);
         string? userMail = null;
-        if (userId is { } uid && userType == SecurityConstants.UserTypeAdmin)
+        if (userId is { } uid && userType == UserType.Admin)
         {
             // MailSendServiceImpl#getUserMail：会员不在首版范围内
             userMail = (await users.GetUserAsync(db, tenant, uid).ConfigureAwait(false))?.Email;
@@ -261,7 +253,7 @@ internal sealed partial class MailService(
         {
             throw ServiceException.Of(ErrorCodeConstants.MailSendMailNotExists);
         }
-        var isSend = template.Status == SystemEnums.StatusEnable;
+        var isSend = template.Status == CommonStatus.Enable;
         var title = MailTemplateParams.FormatTitle(template.Title, templateParams);
         var content = MailTemplateParams.FormatContent(template.Content, templateParams);
         var row = new MailLogDO

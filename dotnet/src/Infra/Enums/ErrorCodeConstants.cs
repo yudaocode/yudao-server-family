@@ -46,33 +46,3 @@ public static class ErrorCodeConstants
     public static readonly ErrorCode DataSourceConfigNotExists = new(1_001_007_000, "数据源配置不存在");
     public static readonly ErrorCode DataSourceConfigNotOk = new(1_001_007_001, "数据源配置不正确，无法进行连接");
 }
-
-/// <summary>
-/// Infra 用到的枚举值。
-/// </summary>
-public static class InfraEnums
-{
-    /// <summary>ConfigTypeEnum.SYSTEM：系统内置参数。</summary>
-    public const int ConfigTypeSystem = 1;
-
-    /// <summary>ConfigTypeEnum.CUSTOM：自定义参数。</summary>
-    public const int ConfigTypeCustom = 2;
-
-    /// <summary>ApiErrorLogProcessStatusEnum.INIT：未处理。</summary>
-    public const int ApiErrorLogProcessInit = 0;
-
-    /// <summary>FileStorageEnum.DB：数据库（infra_file_content）。</summary>
-    public const int FileStorageDb = 1;
-
-    /// <summary>FileStorageEnum.LOCAL：本地磁盘。</summary>
-    public const int FileStorageLocal = 10;
-
-    /// <summary>FileStorageEnum.FTP。</summary>
-    public const int FileStorageFtp = 11;
-
-    /// <summary>FileStorageEnum.SFTP。</summary>
-    public const int FileStorageSftp = 12;
-
-    /// <summary>FileStorageEnum.S3。</summary>
-    public const int FileStorageS3 = 20;
-}

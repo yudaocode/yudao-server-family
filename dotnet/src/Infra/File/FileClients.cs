@@ -239,8 +239,8 @@ internal sealed class FileClientFactory(DbFactory dbFactory, AppClock clock)
 {
     public IFileClient Create(long configId, FileClientConfig config) => config.Storage switch
     {
-        InfraEnums.FileStorageDb => new DbFileClient(dbFactory, clock, configId, config.Str("domain")),
-        InfraEnums.FileStorageLocal => new LocalFileClient(configId, config.Str("basePath") ?? "", config.Str("domain")),
+        FileStorage.Db => new DbFileClient(dbFactory, clock, configId, config.Str("domain")),
+        FileStorage.Local => new LocalFileClient(configId, config.Str("basePath") ?? "", config.Str("domain")),
         _ => new UnsupportedFileClient(configId, config.Storage),
     };
 }

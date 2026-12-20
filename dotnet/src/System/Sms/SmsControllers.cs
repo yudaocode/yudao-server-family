@@ -6,6 +6,7 @@ using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
+using Yudao.Module.System.Enums;
 
 namespace Yudao.Module.System.Sms;
 
@@ -137,22 +138,22 @@ public sealed class SmsCallbackController(ISmsService smsService) : ControllerBa
     [HttpPost("aliyun")]
     [PermitAll]
     [TenantIgnore]
-    public Task<CommonResult<bool>> ReceiveAliyunSmsStatusAsync() => ReceiveAsync(SmsChannels.Aliyun, requiredBody: false);
+    public Task<CommonResult<bool>> ReceiveAliyunSmsStatusAsync() => ReceiveAsync(SmsChannel.Aliyun, requiredBody: false);
 
     [HttpPost("tencent")]
     [PermitAll]
     [TenantIgnore]
-    public Task<CommonResult<bool>> ReceiveTencentSmsStatusAsync() => ReceiveAsync(SmsChannels.Tencent, requiredBody: false);
+    public Task<CommonResult<bool>> ReceiveTencentSmsStatusAsync() => ReceiveAsync(SmsChannel.Tencent, requiredBody: false);
 
     [HttpPost("huawei")]
     [PermitAll]
     [TenantIgnore]
-    public Task<CommonResult<bool>> ReceiveHuaweiSmsStatusAsync() => ReceiveAsync(SmsChannels.Huawei, requiredBody: true);
+    public Task<CommonResult<bool>> ReceiveHuaweiSmsStatusAsync() => ReceiveAsync(SmsChannel.Huawei, requiredBody: true);
 
     [HttpPost("qiniu")]
     [PermitAll]
     [TenantIgnore]
-    public Task<CommonResult<bool>> ReceiveQiniuSmsStatusAsync() => ReceiveAsync(SmsChannels.Qiniu, requiredBody: true);
+    public Task<CommonResult<bool>> ReceiveQiniuSmsStatusAsync() => ReceiveAsync(SmsChannel.Qiniu, requiredBody: true);
 
     /// <summary>
     /// 阿里云、腾讯云用 ServletUtils.getBody（空请求体按空串交给解析，解析失败为系统异常）；华为云、七牛云用 <c>@RequestBody String</c>（空请求体报

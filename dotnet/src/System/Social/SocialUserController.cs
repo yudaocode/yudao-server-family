@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
@@ -16,7 +17,7 @@ public sealed class SocialUserController(ISocialUserService socialUserService) :
     public async Task<CommonResult<bool>> SocialBindAsync([FromBody] SocialUserBindReqVO reqVO)
     {
         var (scope, user) = OwnTenant();
-        await socialUserService.BindSocialUserAsync(scope, user.Id, user.Id, SecurityConstants.UserTypeAdmin, reqVO);
+        await socialUserService.BindSocialUserAsync(scope, user.Id, user.Id, UserType.Admin, reqVO);
         return CommonResult.Success(true);
     }
 
@@ -25,7 +26,7 @@ public sealed class SocialUserController(ISocialUserService socialUserService) :
     public async Task<CommonResult<bool>> SocialUnbindAsync([FromBody] SocialUserUnbindReqVO reqVO)
     {
         var (scope, user) = OwnTenant();
-        await socialUserService.UnbindSocialUserAsync(scope, user.Id, SecurityConstants.UserTypeAdmin, reqVO);
+        await socialUserService.UnbindSocialUserAsync(scope, user.Id, UserType.Admin, reqVO);
         return CommonResult.Success(true);
     }
 
@@ -34,7 +35,7 @@ public sealed class SocialUserController(ISocialUserService socialUserService) :
     public async Task<CommonResult<IReadOnlyList<SocialUserRespVO>>> GetBindSocialUserListAsync()
     {
         var (scope, user) = OwnTenant();
-        return CommonResult.Success(await socialUserService.GetSocialUserListAsync(scope, user.Id, SecurityConstants.UserTypeAdmin));
+        return CommonResult.Success(await socialUserService.GetSocialUserListAsync(scope, user.Id, UserType.Admin));
     }
 
     [HttpGet("get")]

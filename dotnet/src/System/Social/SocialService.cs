@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using SqlSugar;
 using StackExchange.Redis;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -247,7 +248,7 @@ internal sealed partial class SocialService(
             // MyBatis-Plus selectOne 多于一行抛 TooManyResultsException，按系统异常处理
             throw new InvalidOperationException("社交客户端有多行");
         }
-        if (rows.Count == 0 || rows[0].Status != SystemEnums.StatusEnable)
+        if (rows.Count == 0 || rows[0].Status != CommonStatus.Enable)
         {
             throw AuthFailure("社交平台未配置");
         }
@@ -466,7 +467,7 @@ internal sealed partial class SocialService(
             {
                 throw ServiceException.Of(ErrorCodeConstants.UserNotExists);
             }
-            if (users[0].Status == SystemEnums.StatusDisable)
+            if (users[0].Status == CommonStatus.Disable)
             {
                 throw ServiceException.Of(ErrorCodeConstants.UserIsDisable, users[0].Nickname);
             }

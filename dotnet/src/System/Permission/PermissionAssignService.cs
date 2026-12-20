@@ -45,7 +45,7 @@ internal sealed class PermissionAssignService(DbFactory dbFactory, RoleService r
     internal static async Task<List<long>> RoleMenuIdsAsync(ISqlSugarClient db, TenantScope tenant, long roleId)
     {
         var role = await RoleService.SelectFirstAsync(db, tenant, it => it.Id == roleId).ConfigureAwait(false);
-        if (role is not null && role.Code == SystemEnums.RoleCodeSuperAdmin)
+        if (role is not null && role.Code == RoleCode.SuperAdmin)
         {
             return HashSetUtils.Order(await db.QueryableNoTenant<MenuDO>().OrderBy(it => it.Id).Select(it => it.Id).ToListAsync()
                 .ConfigureAwait(false));

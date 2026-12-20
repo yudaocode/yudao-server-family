@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Validation;
@@ -36,7 +37,7 @@ public sealed class TenantController(ITenantService tenantService, ITenantManage
     [TenantIgnore]
     public async Task<CommonResult<IReadOnlyList<TenantRespVO>>> GetTenantSimpleListAsync()
     {
-        var list = await tenantService.GetTenantListByStatusAsync(SystemEnums.StatusEnable, HttpContext.RequestAborted);
+        var list = await tenantService.GetTenantListByStatusAsync(CommonStatus.Enable, HttpContext.RequestAborted);
         return CommonResult.Success(list);
     }
 

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Security;
@@ -45,7 +46,7 @@ public sealed class SseController(SseOptions options, IOptions<JsonOptions> json
             Text = reqVO.Text,
             Single = reqVO.ToUserId is not null,
         };
-        var eventId = await _sender.SendAsync(HttpContext.GetTenantScope().IdOrNull, null, SecurityConstants.UserTypeAdmin, reqVO.ToUserId,
+        var eventId = await _sender.SendAsync(HttpContext.GetTenantScope().IdOrNull, null, UserType.Admin, reqVO.ToUserId,
             DemoMessageType, JsonSerializer.Serialize(content, jsonOptions.Value.JsonSerializerOptions));
         return CommonResult.Success(eventId);
     }

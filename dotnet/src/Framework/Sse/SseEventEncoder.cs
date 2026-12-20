@@ -6,24 +6,6 @@ using System.Text.Json.Serialization;
 namespace Yudao.Framework.Sse;
 
 /// <summary>
-/// SseCloseReasonEnum：关闭事件里的原因、是否建议重连与说明。
-/// </summary>
-public sealed record SseCloseReason(string Name, bool Reconnect, string Description)
-{
-    /// <summary>同一用户、同一 clientId 的新连接顶替旧连接。</summary>
-    public static readonly SseCloseReason Replaced = new("REPLACED", false, "同一客户端重新连接，旧连接被替换");
-
-    /// <summary>客户端调用 /close 主动关闭。</summary>
-    public static readonly SseCloseReason ClientClose = new("CLIENT_CLOSE", false, "客户端主动关闭");
-
-    /// <summary>服务停机。</summary>
-    public static readonly SseCloseReason Shutdown = new("SHUTDOWN", true, "服务端停机，请重连其它节点");
-
-    /// <summary>连接时的访问令牌已过期。</summary>
-    public static readonly SseCloseReason TokenInvalid = new("TOKEN_INVALID", false, "访问令牌已失效，请重新登录");
-}
-
-/// <summary>
 /// SseEventEncoder。帧的写法与 Spring 6.2.19 SseEmitter.SseEventBuilderImpl 一致：字段依次写成 <c>名称:值\n</c>，注释为 <c>:文本\n</c>，
 /// 末尾再加一个 <c>\n</c>。data 都是单行 JSON（字符串里的换行已转义），所以只有一行 <c>data:</c>。
 /// </summary>

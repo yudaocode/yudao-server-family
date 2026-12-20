@@ -1,7 +1,7 @@
 namespace Yudao.Framework.Security;
 
 /// <summary>
-/// 安全相关常量，对应 Java yudao.security 配置与 UserTypeEnum。
+/// 安全相关常量，对应 Java yudao.security 配置（用户类型见 <see cref="Common.Enums.UserType"/>）。
 /// </summary>
 public static class SecurityConstants
 {
@@ -19,12 +19,6 @@ public static class SecurityConstants
 
     /// <summary>切换租户需要的权限（TenantVisitContextInterceptor）。</summary>
     public const string VisitTenantPermission = "system:tenant:visit";
-
-    /// <summary>UserTypeEnum.MEMBER。</summary>
-    public const int UserTypeMember = 1;
-
-    /// <summary>UserTypeEnum.ADMIN。</summary>
-    public const int UserTypeAdmin = 2;
 }
 
 /// <summary>

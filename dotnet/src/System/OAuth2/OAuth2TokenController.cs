@@ -23,7 +23,7 @@ public sealed class OAuth2TokenController(IOAuth2TokenService oauth2TokenService
     [PreAuthorize("system:oauth2-token:delete")]
     public async Task<CommonResult<bool>> DeleteAccessTokenAsync([RequestParam("accessToken")] string accessToken)
     {
-        await authService.LogoutAsync(HttpContext.GetTenantScope(), ClientOf(), accessToken, SystemEnums.LoginLogTypeLogoutDelete);
+        await authService.LogoutAsync(HttpContext.GetTenantScope(), ClientOf(), accessToken, LoginLogType.LogoutDelete);
         return CommonResult.Success(true);
     }
 
@@ -36,7 +36,7 @@ public sealed class OAuth2TokenController(IOAuth2TokenService oauth2TokenService
         var client = ClientOf();
         foreach (var accessToken in accessTokens)
         {
-            await authService.LogoutAsync(scope, client, accessToken, SystemEnums.LoginLogTypeLogoutDelete);
+            await authService.LogoutAsync(scope, client, accessToken, LoginLogType.LogoutDelete);
         }
         return CommonResult.Success(true);
     }

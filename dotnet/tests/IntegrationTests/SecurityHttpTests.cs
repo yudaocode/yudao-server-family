@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.OAuth2;
@@ -29,7 +30,7 @@ public sealed class SecurityHttpTests(ServerFixture fixture)
     {
         // 会员令牌只用于验证管理端拒绝：Java 的会员登录在 member 模块，这里经令牌服务直接签发
         var tokens = fixture.Services.GetRequiredService<OAuth2TokenService>();
-        var created = await tokens.CreateAccessTokenAsync(TenantScope.Of(1), 1, SecurityConstants.UserTypeMember, "default", null);
+        var created = await tokens.CreateAccessTokenAsync(TenantScope.Of(1), 1, UserType.Member, "default", null);
         return created.AccessToken;
     }
 

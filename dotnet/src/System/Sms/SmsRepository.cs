@@ -4,6 +4,7 @@ using Yudao.Framework.Common.Util;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
+using Yudao.Module.System.Enums;
 using Yudao.Module.System.Notify;
 
 namespace Yudao.Module.System.Sms;
@@ -208,7 +209,7 @@ internal sealed class SmsRepository
     public Task<int> UpdateSendResultAsync(ISqlSugarClient db, long id, bool success, string? apiSendCode, string? apiSendMsg, string? apiRequestId,
         string? apiSerialNo, DateTime now)
     {
-        var status = success ? SmsStatus.SendSuccess : SmsStatus.SendFailure;
+        var status = success ? SmsSendStatus.Success : SmsSendStatus.Failure;
         var update = db.UpdateableNoTenant<SmsLogDO>()
             .SetColumns(it => it.SendStatus == status)
             .SetColumns(it => it.SendTime == now);

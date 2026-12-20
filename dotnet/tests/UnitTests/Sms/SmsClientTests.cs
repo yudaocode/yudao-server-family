@@ -6,6 +6,7 @@ using System.Text;
 using Xunit;
 using Yudao.Framework.ApiLog;
 using Yudao.Framework.Web.Json;
+using Yudao.Module.System.Enums;
 using Yudao.Module.System.Sms;
 
 namespace Yudao.UnitTests.Sms;
@@ -203,17 +204,17 @@ public sealed class SmsClientTests
     }
 
     private static SmsChannelProperties AliyunProps(string? signature = "芋道源码") =>
-        new(1, signature, SmsChannels.Aliyun, "LTAIkey", "aliSecret", null);
+        new(1, signature, SmsChannel.Aliyun, "LTAIkey", "aliSecret", null);
 
     private static SmsChannelProperties TencentProps(string? signature = "芋道源码") =>
-        new(2, signature, SmsChannels.Tencent, "AKIDsecretId 1400000001", "tcSecret", null);
+        new(2, signature, SmsChannel.Tencent, "AKIDsecretId 1400000001", "tcSecret", null);
 
     private static SmsChannelProperties HuaweiProps(string? callbackUrl = "https://example.com/cb?a=1") =>
-        new(3, "sign", SmsChannels.Huawei, "hwAppKey 8824000001", "hwSecret", callbackUrl);
+        new(3, "sign", SmsChannel.Huawei, "hwAppKey 8824000001", "hwSecret", callbackUrl);
 
-    private static SmsChannelProperties QiniuProps() => new(4, null, SmsChannels.Qiniu, "qnAccess", "qnSecret", null);
+    private static SmsChannelProperties QiniuProps() => new(4, null, SmsChannel.Qiniu, "qnAccess", "qnSecret", null);
 
-    private static SmsChannelProperties DingTalkProps() => new(5, null, SmsChannels.DebugDingTalk, SecretMarker, "SECdingSecret", null);
+    private static SmsChannelProperties DingTalkProps() => new(5, null, SmsChannel.DebugDingTalk, SecretMarker, "SECdingSecret", null);
 
     private static string Quote(string? value) => value is null ? "nil" : "\"" + value + "\"";
 
@@ -664,7 +665,7 @@ public sealed class SmsClientTests
             var exception = await Assert.ThrowsAsync<SmsChannelException>(() => client.SendSmsAsync(1, "13800000000", "tpl", [], Ct));
             Assert.Equal(NotJsonText, exception.Message);
             // 空响应体
-            if (props.Code != SmsChannels.DebugDingTalk)
+            if (props.Code != SmsChannel.DebugDingTalk)
             {
                 fake.Handler = Respond(200, "");
                 exception = await Assert.ThrowsAsync<SmsChannelException>(() => client.SendSmsAsync(1, "13800000000", "tpl", [], Ct));
@@ -733,27 +734,27 @@ public sealed class SmsClientTests
                      (With("OTHER", "k", "s"), "IllegalArgumentException: 渠道类型(null) 为空"),
                      (With("", "k", "s"), "IllegalArgumentException: 渠道类型(null) 为空"),
                      (With("aliyun", "k", "s"), "IllegalArgumentException: 渠道类型(null) 为空"),
-                     (With(SmsChannels.Aliyun, null, "s"), "IllegalArgumentException: apiKey 不能为空"),
-                     (With(SmsChannels.Aliyun, "", "s"), "IllegalArgumentException: apiKey 不能为空"),
-                     (With(SmsChannels.Aliyun, "k", null), "IllegalArgumentException: apiSecret 不能为空"),
-                     (With(SmsChannels.Aliyun, null, null), "IllegalArgumentException: apiKey 不能为空"),
-                     (With(SmsChannels.Qiniu, "k", ""), "IllegalArgumentException: apiSecret 不能为空"),
-                     (With(SmsChannels.DebugDingTalk, null, "s"), "IllegalArgumentException: apiKey 不能为空"),
-                     (With(SmsChannels.Tencent, null, null), "IllegalArgumentException: apiSecret 不能为空"),
-                     (With(SmsChannels.Tencent, null, "s"), "IllegalArgumentException: apiKey 不能为空"),
-                     (With(SmsChannels.Tencent, "id", "s"), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"),
-                     (With(SmsChannels.Tencent, "a b c", "s"), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"),
-                     (With(SmsChannels.Tencent, "a  b", "s"), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"),
-                     (With(SmsChannels.Huawei, null, "s"), "IllegalArgumentException: apiKey 不能为空"),
-                     (With(SmsChannels.Huawei, "a b", null), "IllegalArgumentException: apiSecret 不能为空"),
-                     (With(SmsChannels.Huawei, "ak", "s"), "IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]"),
-                     (With(SmsChannels.Huawei, "a b c", "s"), "IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]"),
+                     (With(SmsChannel.Aliyun, null, "s"), "IllegalArgumentException: apiKey 不能为空"),
+                     (With(SmsChannel.Aliyun, "", "s"), "IllegalArgumentException: apiKey 不能为空"),
+                     (With(SmsChannel.Aliyun, "k", null), "IllegalArgumentException: apiSecret 不能为空"),
+                     (With(SmsChannel.Aliyun, null, null), "IllegalArgumentException: apiKey 不能为空"),
+                     (With(SmsChannel.Qiniu, "k", ""), "IllegalArgumentException: apiSecret 不能为空"),
+                     (With(SmsChannel.DebugDingTalk, null, "s"), "IllegalArgumentException: apiKey 不能为空"),
+                     (With(SmsChannel.Tencent, null, null), "IllegalArgumentException: apiSecret 不能为空"),
+                     (With(SmsChannel.Tencent, null, "s"), "IllegalArgumentException: apiKey 不能为空"),
+                     (With(SmsChannel.Tencent, "id", "s"), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"),
+                     (With(SmsChannel.Tencent, "a b c", "s"), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"),
+                     (With(SmsChannel.Tencent, "a  b", "s"), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"),
+                     (With(SmsChannel.Huawei, null, "s"), "IllegalArgumentException: apiKey 不能为空"),
+                     (With(SmsChannel.Huawei, "a b", null), "IllegalArgumentException: apiSecret 不能为空"),
+                     (With(SmsChannel.Huawei, "ak", "s"), "IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]"),
+                     (With(SmsChannel.Huawei, "a b c", "s"), "IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]"),
                  })
         {
             var exception = Assert.Throws<JavaException>(() => SmsClients.Create(props, new SmsClientOptions(Shanghai)));
             Assert.Equal(want, ErrorClass(exception));
         }
-        foreach (var code in new[] { SmsChannels.Aliyun, SmsChannels.Qiniu, SmsChannels.DebugDingTalk })
+        foreach (var code in new[] { SmsChannel.Aliyun, SmsChannel.Qiniu, SmsChannel.DebugDingTalk })
         {
             Assert.NotNull(SmsClients.Create(With(code, "k", "s"), new SmsClientOptions(Shanghai)));
         }
@@ -765,9 +766,9 @@ public sealed class SmsClientTests
     [InlineData("id app ", "id app", "")]
     public void CombinedKeySplitsOnLastSpaceOfRawValue(string key, string first, string second)
     {
-        var tencent = (TencentSmsClient)SmsClients.Create(new SmsChannelProperties(0, null, SmsChannels.Tencent, key, "s", null), new SmsClientOptions(Shanghai));
+        var tencent = (TencentSmsClient)SmsClients.Create(new SmsChannelProperties(0, null, SmsChannel.Tencent, key, "s", null), new SmsClientOptions(Shanghai));
         Assert.Equal((first, second), (tencent.SecretId, tencent.SdkAppId));
-        var huawei = (HuaweiSmsClient)SmsClients.Create(new SmsChannelProperties(0, null, SmsChannels.Huawei, key, "s", null), new SmsClientOptions(Shanghai));
+        var huawei = (HuaweiSmsClient)SmsClients.Create(new SmsChannelProperties(0, null, SmsChannel.Huawei, key, "s", null), new SmsClientOptions(Shanghai));
         Assert.Equal((first, second), (huawei.AccessKey, huawei.Sender));
     }
 

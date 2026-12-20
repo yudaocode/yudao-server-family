@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.DataPermission;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
@@ -63,30 +64,30 @@ internal sealed partial class PermissionService(
         {
             switch (role.DataScope)
             {
-                case SystemEnums.DataScopeAll:
+                case DataScope.All:
                     all = true;
                     break;
-                case SystemEnums.DataScopeDeptCustom:
+                case DataScope.DeptCustom:
                     Add(JsonLongSet.Parse(role.DataScopeDeptIds) ?? []);
                     if (await UserDeptIdAsync().ConfigureAwait(false) is { } customDept)
                     {
                         Add([customDept]);
                     }
                     break;
-                case SystemEnums.DataScopeDeptOnly:
+                case DataScope.DeptOnly:
                     if (await UserDeptIdAsync().ConfigureAwait(false) is { } onlyDept)
                     {
                         Add([onlyDept]);
                     }
                     break;
-                case SystemEnums.DataScopeDeptAndChild:
+                case DataScope.DeptAndChild:
                     if (await UserDeptIdAsync().ConfigureAwait(false) is { } deptId)
                     {
                         Add(await deptService.GetChildDeptIdListAsync(scope, deptId).ConfigureAwait(false));
                         Add([deptId]);
                     }
                     break;
-                case SystemEnums.DataScopeSelf:
+                case DataScope.Self:
                     self = true;
                     break;
                 default:
@@ -117,7 +118,7 @@ internal sealed partial class PermissionService(
     }
 
     public static List<RoleDO> EnableRoles(IEnumerable<RoleDO> roles) =>
-        roles.Where(role => role.Status == SystemEnums.StatusEnable).ToList();
+        roles.Where(role => role.Status == CommonStatus.Enable).ToList();
 
     /// <summary>PermissionServiceImpl#hasAnyRoles：角色编码为空时通过；用户任一启用角色的编码命中即通过。</summary>
     public async Task<bool> HasAnyRolesAsync(TenantScope scope, long userId, params string[] roleCodes)
@@ -131,7 +132,7 @@ internal sealed partial class PermissionService(
     }
 
     private static bool HasAnySuperAdmin(IEnumerable<RoleDO> roles) =>
-        roles.Any(role => role.Code == SystemEnums.RoleCodeSuperAdmin);
+        roles.Any(role => role.Code == RoleCode.SuperAdmin);
 
     /// <summary>
     /// PermissionServiceImpl#hasAnyPermissions：权限为空时通过；没有启用角色时拒绝；任一权限对应的菜单授予了用户任一角色时通过；
@@ -199,11 +200,11 @@ internal sealed partial class PermissionService(
                 return cached;
             }
             bool result;
-            if (menu.Status == SystemEnums.StatusDisable || depth > byId.Count)
+            if (menu.Status == CommonStatus.Disable || depth > byId.Count)
             {
                 result = true;
             }
-            else if (menu.ParentId == SystemEnums.MenuIdRoot)
+            else if (menu.ParentId == MenuDO.IdRoot)
             {
                 result = false;
             }

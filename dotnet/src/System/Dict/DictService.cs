@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -303,7 +304,7 @@ internal sealed class DictDataService(DbFactory dbFactory, AppClock clock) : IDi
     /// <summary>DictDataServiceImpl#getDictDataList(status, null)：按字典类型（String#compareTo）、sort 稳定排序。</summary>
     public async Task<IReadOnlyList<DictDataSimpleRespVO>> GetSimpleDictDataListAsync()
     {
-        var rows = await dbFactory.Create().QueryableNoTenant<DictDataDO>().Where(it => it.Status == SystemEnums.StatusEnable)
+        var rows = await dbFactory.Create().QueryableNoTenant<DictDataDO>().Where(it => it.Status == CommonStatus.Enable)
             .OrderBy(it => it.Id).ToListAsync().ConfigureAwait(false);
         return rows.OrderBy(row => row.DictType, StringComparer.Ordinal).ThenBy(row => row.Sort).Select(DictDataSimpleRespVO.Of).ToList();
     }
@@ -362,7 +363,7 @@ internal sealed class DictDataService(DbFactory dbFactory, AppClock clock) : IDi
     {
         var dictType = await DictTypeService.SelectByTypeAsync(db, type).ConfigureAwait(false)
             ?? throw ServiceException.Of(ErrorCodeConstants.DictTypeNotExists);
-        if (dictType.Status != SystemEnums.StatusEnable)
+        if (dictType.Status != CommonStatus.Enable)
         {
             throw ServiceException.Of(ErrorCodeConstants.DictTypeNotEnable);
         }

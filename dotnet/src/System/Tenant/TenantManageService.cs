@@ -1,5 +1,6 @@
 using System.Data;
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -117,11 +118,11 @@ internal sealed class TenantManageService(
             var scope = TenantScope.Of(id);
             var (roleId, roleRecord) = await roleService.CreateRoleAsync(tx, scope, operatorId, new RoleSaveReqVO
             {
-                Name = SystemEnums.RoleNameTenantAdmin,
-                Code = SystemEnums.RoleCodeTenantAdmin,
+                Name = RoleCode.TenantAdminName,
+                Code = RoleCode.TenantAdmin,
                 Sort = 0,
                 Remark = TenantAdminRoleRemark,
-            }, SystemEnums.RoleTypeSystem).ConfigureAwait(false);
+            }, RoleType.System).ConfigureAwait(false);
             await permissionAssignService.AssignRoleMenuAsync(tx, scope, operatorId, roleId, MenuIdsOf(package)).ConfigureAwait(false);
             var (userId, userRecord) = await userService.CreateUserAsync(tx, scope, CreateIgnore, operatorId, new UserSaveReqVO
             {
@@ -244,7 +245,7 @@ internal sealed class TenantManageService(
         var allowed = menuIds.ToHashSet();
         foreach (var role in roles)
         {
-            if (role.Code == SystemEnums.RoleCodeTenantAdmin)
+            if (role.Code == RoleCode.TenantAdmin)
             {
                 await permissionAssignService.AssignRoleMenuAsync(tx, scope, operatorId, role.Id, menuIds).ConfigureAwait(false);
                 continue;
@@ -310,7 +311,7 @@ internal sealed class TenantManageService(
     {
         var rows = await tx.QueryableNoTenant<TenantPackageDO>().Where(it => it.Id == id).Take(1).ToListForShareAsync(tx).ConfigureAwait(false);
         var package = rows.FirstOrDefault() ?? throw ServiceException.Of(ErrorCodeConstants.TenantPackageNotExists);
-        if (package.Status == SystemEnums.StatusDisable)
+        if (package.Status == CommonStatus.Disable)
         {
             throw ServiceException.Of(ErrorCodeConstants.TenantPackageDisable, package.Name);
         }
@@ -460,7 +461,7 @@ internal sealed class TenantManageService(
 
     public async Task<IReadOnlyList<TenantPackageSimpleRespVO>> GetTenantPackageSimpleListAsync()
     {
-        var rows = await dbFactory.Create().QueryableNoTenant<TenantPackageDO>().Where(it => it.Status == SystemEnums.StatusEnable)
+        var rows = await dbFactory.Create().QueryableNoTenant<TenantPackageDO>().Where(it => it.Status == CommonStatus.Enable)
             .OrderBy(it => it.Id).ToListAsync().ConfigureAwait(false);
         return rows.Select(TenantPackageSimpleRespVO.Of).ToList();
     }

@@ -1,4 +1,5 @@
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -85,7 +86,7 @@ internal sealed class PostService(DbFactory dbFactory, PostRepository repository
 
     public async Task<IReadOnlyList<PostSimpleRespVO>> GetSimplePostListAsync(TenantScope tenant)
     {
-        var rows = await repository.SelectListAsync(dbFactory.Create(), tenant, null, [SystemEnums.StatusEnable]).ConfigureAwait(false);
+        var rows = await repository.SelectListAsync(dbFactory.Create(), tenant, null, [CommonStatus.Enable]).ConfigureAwait(false);
         return rows.OrderBy(row => row.Sort).Select(PostSimpleRespVO.Of).ToList();
     }
 
@@ -109,7 +110,7 @@ internal sealed class PostService(DbFactory dbFactory, PostRepository repository
             {
                 throw ServiceException.Of(ErrorCodeConstants.PostNotFound);
             }
-            if (post.Status != SystemEnums.StatusEnable)
+            if (post.Status != CommonStatus.Enable)
             {
                 throw ServiceException.Of(ErrorCodeConstants.PostNotEnable, post.Name);
             }

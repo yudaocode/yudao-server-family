@@ -25,8 +25,9 @@ public sealed class PermissionAssignRoleDataScopeReqVO
     public long? RoleId { get; set; }
 
     [NotNull("数据范围不能为空")]
-    [InEnum("数据范围必须是 {value}", SystemEnums.DataScopeAll, SystemEnums.DataScopeDeptCustom, SystemEnums.DataScopeDeptOnly,
-        SystemEnums.DataScopeDeptAndChild, SystemEnums.DataScopeSelf)]
+    // 类里有同名属性 DataScope，枚举写全命名空间
+    [InEnum("数据范围必须是 {value}", Enums.DataScope.All, Enums.DataScope.DeptCustom, Enums.DataScope.DeptOnly,
+        Enums.DataScope.DeptAndChild, Enums.DataScope.Self)]
     public int? DataScope { get; set; }
 
     public List<long?>? DataScopeDeptIds { get; set; } = [];

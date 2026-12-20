@@ -103,11 +103,11 @@ internal static class ApiLogRoutes
         }
         return method switch
         {
-            "GET" => 1,
-            "POST" => 2,
-            "PUT" => 3,
-            "DELETE" => 4,
-            _ => 0,
+            "GET" => OperateType.Get,
+            "POST" => OperateType.Create,
+            "PUT" => OperateType.Update,
+            "DELETE" => OperateType.Delete,
+            _ => OperateType.Other,
         };
     }
 

@@ -1,4 +1,5 @@
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -52,9 +53,6 @@ public interface INotifyTemplateService
 internal sealed class NotifyTemplateService(DbFactory dbFactory, NotifyTemplateRepository repository, AppClock clock)
     : INotifyTemplateService
 {
-    /// <summary>UserTypeEnum.MEMBER。</summary>
-    private const int UserTypeMember = 1;
-
     public async Task<long> CreateNotifyTemplateAsync(long? operatorId, NotifyTemplateSaveReqVO request)
     {
         var db = dbFactory.Create();
@@ -110,7 +108,7 @@ internal sealed class NotifyTemplateService(DbFactory dbFactory, NotifyTemplateR
 
     public async Task<List<NotifyTemplateSimpleRespVO>> GetEnabledNotifyTemplateListAsync()
     {
-        var rows = await repository.SelectListByStatusAsync(dbFactory.Create(), SystemEnums.StatusEnable).ConfigureAwait(false);
+        var rows = await repository.SelectListByStatusAsync(dbFactory.Create(), CommonStatus.Enable).ConfigureAwait(false);
         return rows.Select(row => new NotifyTemplateSimpleRespVO { Id = row.Id, Name = row.Name, Code = row.Code }).ToList();
     }
 
@@ -121,11 +119,11 @@ internal sealed class NotifyTemplateService(DbFactory dbFactory, NotifyTemplateR
     /// </summary>
     public async Task<long?> SendNotifyAsync(TenantScope tenant, long? operatorId, NotifyTemplateSendReqVO request)
     {
-        var userType = request.UserType == UserTypeMember ? UserTypeMember : SecurityConstants.UserTypeAdmin;
+        var userType = request.UserType == UserType.Member ? UserType.Member : UserType.Admin;
         var db = dbFactory.Create();
         var template = await repository.SelectByCodeAsync(db, request.TemplateCode!).ConfigureAwait(false)
             ?? throw ServiceException.Of(ErrorCodeConstants.NotifyTemplateNotExists);
-        if (template.Status == SystemEnums.StatusDisable)
+        if (template.Status == CommonStatus.Disable)
         {
             return null;
         }

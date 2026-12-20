@@ -2,6 +2,7 @@ using System.Data;
 using System.Globalization;
 using System.Linq.Expressions;
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -132,7 +133,7 @@ internal sealed class UserService(
             Mobile = request.Mobile,
             Sex = request.Sex,
             Avatar = request.Avatar,
-            Status = SystemEnums.StatusEnable,
+            Status = CommonStatus.Enable,
         };
         var now = clock.Now();
         var userId = await tx.InsertAsync(row, now, operatorId, request.Id).ConfigureAwait(false);
@@ -301,7 +302,7 @@ internal sealed class UserService(
     /// </summary>
     public async Task UpdateUserStatusAsync(TenantScope tenant, DataPermissionScope dataScope, long? operatorId, long id, int status)
     {
-        var disable = status == SystemEnums.StatusDisable;
+        var disable = status == CommonStatus.Disable;
         var removed = await dbFactory.InTransactionAsync(async tx =>
         {
             await ValidateUserExistsAsync(tx, tenant, dataScope, id).ConfigureAwait(false);
@@ -385,7 +386,7 @@ internal sealed class UserService(
     public async Task<IReadOnlyList<UserSimpleRespVO>> GetSimpleUserListAsync(TenantScope tenant, DataPermissionScope dataScope, long? deptId)
     {
         var db = dbFactory.Create();
-        var rows = await Query(db, tenant, dataScope).Where(it => it.Status == SystemEnums.StatusEnable)
+        var rows = await Query(db, tenant, dataScope).Where(it => it.Status == CommonStatus.Enable)
             .WhereIF(deptId is not null, it => it.DeptId == deptId).OrderBy(it => it.Id).ToListAsync().ConfigureAwait(false);
         var depts = await DeptMapAsync(db, tenant, dataScope, rows).ConfigureAwait(false);
         return rows.Select(row => UserSimpleRespVO.Of(row, depts)).ToList();
@@ -587,7 +588,7 @@ internal sealed class UserService(
             return;
         }
         var roles = await permissionRepository.SelectRolesByIdsAsync(tx, tenant, roleIds).ConfigureAwait(false);
-        if (roles.Any(role => role.Code is SystemEnums.RoleCodeSuperAdmin or SystemEnums.RoleCodeTenantAdmin))
+        if (roles.Any(role => role.Code is RoleCode.SuperAdmin or RoleCode.TenantAdmin))
         {
             throw ServiceException.Of(errorCode);
         }

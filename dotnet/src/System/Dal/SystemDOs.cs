@@ -246,6 +246,9 @@ internal sealed class RoleDO : TenantBaseDO
 [SugarTable("system_menu")]
 internal sealed class MenuDO : BaseDO
 {
+    /// <summary>根菜单的编号（Java MenuDO.ID_ROOT）。</summary>
+    public const long IdRoot = 0;
+
     [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
     public long Id { get; set; }
 

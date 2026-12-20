@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
@@ -25,13 +26,13 @@ public sealed class NotifyMessageController(INotifyMessageService notifyMessageS
     public async Task<CommonResult<PageResult<NotifyMessageRespVO>>> GetMyNotifyMessagePageAsync(
         [FromQueryObject] NotifyMessageMyPageReqVO pageVO) =>
         CommonResult.Success(await notifyMessageService.GetMyNotifyMessagePageAsync(HttpContext.GetTenantScope(), pageVO,
-            LoginUserId(), SecurityConstants.UserTypeAdmin));
+            LoginUserId(), UserType.Admin));
 
     [HttpPut("update-read")]
     public async Task<CommonResult<bool>> UpdateNotifyMessageReadAsync([RequestParam("ids")] LongList ids)
     {
         await notifyMessageService.UpdateNotifyMessageReadAsync(HttpContext.GetTenantScope(), HttpContext.GetLoginUserId(), ids,
-            LoginUserId(), SecurityConstants.UserTypeAdmin);
+            LoginUserId(), UserType.Admin);
         return CommonResult.Success(true);
     }
 
@@ -39,7 +40,7 @@ public sealed class NotifyMessageController(INotifyMessageService notifyMessageS
     public async Task<CommonResult<bool>> UpdateAllNotifyMessageReadAsync()
     {
         await notifyMessageService.UpdateAllNotifyMessageReadAsync(HttpContext.GetTenantScope(), HttpContext.GetLoginUserId(),
-            LoginUserId(), SecurityConstants.UserTypeAdmin);
+            LoginUserId(), UserType.Admin);
         return CommonResult.Success(true);
     }
 
@@ -48,12 +49,12 @@ public sealed class NotifyMessageController(INotifyMessageService notifyMessageS
     public async Task<CommonResult<List<NotifyMessageRespVO>>> GetUnreadNotifyMessageListAsync(
         [RequestParam("size", Required = false, DefaultValue = "10")] int size) =>
         CommonResult.Success(await notifyMessageService.GetUnreadNotifyMessageListAsync(HttpContext.GetTenantScope(), LoginUserId(),
-            SecurityConstants.UserTypeAdmin, size));
+            UserType.Admin, size));
 
     [HttpGet("get-unread-count")]
     public async Task<CommonResult<long>> GetUnreadNotifyMessageCountAsync() =>
         CommonResult.Success(await notifyMessageService.GetUnreadNotifyMessageCountAsync(HttpContext.GetTenantScope(), LoginUserId(),
-            SecurityConstants.UserTypeAdmin));
+            UserType.Admin));
 
     /// <summary>这些接口要求登录，登录用户一定存在。</summary>
     private long LoginUserId() => HttpContext.GetLoginUserId() ?? 0;

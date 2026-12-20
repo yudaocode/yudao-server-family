@@ -106,7 +106,7 @@ internal sealed partial class SmsCodeService(
     /// </summary>
     public async Task SendSmsCodeAsync(TenantScope scope, long? operatorId, string mobile, int scene, string ip)
     {
-        if (!SystemEnums.SmsSceneTemplateCodes.TryGetValue(scene, out var templateCode))
+        if (!SmsScene.TemplateCodes.TryGetValue(scene, out var templateCode))
         {
             throw new InvalidOperationException($"验证码场景({scene}) 查找不到配置");
         }

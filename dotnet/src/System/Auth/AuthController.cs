@@ -33,7 +33,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
         var accessToken = await HttpContext.ObtainAuthorizationAsync();
         if (!StringUtils.IsBlank(accessToken))
         {
-            await authService.LogoutAsync(HttpContext.GetTenantScope(), ClientOf(), accessToken, SystemEnums.LoginLogTypeLogout);
+            await authService.LogoutAsync(HttpContext.GetTenantScope(), ClientOf(), accessToken, LoginLogType.LogoutSelf);
         }
         return CommonResult.Success(true);
     }

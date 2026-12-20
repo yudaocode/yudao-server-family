@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using SqlSugar;
 using StackExchange.Redis;
 using Yudao.Framework.ApiLog;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
@@ -219,7 +220,7 @@ internal sealed partial class OAuth2TokenService(
                 tokens.Add(value);
             }
         }
-        var userType = SecurityConstants.UserTypeAdmin;
+        var userType = UserType.Admin;
         var now = clock.Now();
         foreach (var batch in ids.Chunk(batchSize))
         {
@@ -297,12 +298,12 @@ internal sealed partial class OAuth2TokenService(
     /// <summary>签发前在事务里锁住用户行并复核状态（只对管理员）；用户已删除或停用时返回 false。</summary>
     private async Task<bool> LockActiveUserAsync(ISqlSugarClient tx, TenantScope scope, long userId, int userType)
     {
-        if (userType != SecurityConstants.UserTypeAdmin)
+        if (userType != UserType.Admin)
         {
             return true;
         }
         var user = await users.LockForTokenAsync(tx, scope, userId).ConfigureAwait(false);
-        return user is not null && user.Status == SystemEnums.StatusEnable;
+        return user is not null && user.Status == CommonStatus.Enable;
     }
 
     private async Task<OAuth2AccessTokenDO> InsertAccessTokenAsync(ISqlSugarClient tx, OAuth2RefreshTokenDO refresh, OAuth2ClientDO client, long? operatorId)
@@ -329,7 +330,7 @@ internal sealed partial class OAuth2TokenService(
     /// </summary>
     private async Task<string> BuildUserInfoAsync(ISqlSugarClient db, long tenantId, long userId, int userType)
     {
-        if (userId <= 0 || userType != SecurityConstants.UserTypeAdmin)
+        if (userId <= 0 || userType != UserType.Admin)
         {
             return "{}";
         }

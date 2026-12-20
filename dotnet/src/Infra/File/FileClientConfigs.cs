@@ -135,21 +135,21 @@ internal static class FileClientConfigs
 
     private static readonly ConfigClass[] Classes =
     [
-        new(InfraEnums.FileStorageDb, ClassPrefix + "db.DBFileClientConfig", [new("domain", ConfigFieldKind.String)]),
-        new(InfraEnums.FileStorageLocal, ClassPrefix + "local.LocalFileClientConfig",
+        new(FileStorage.Db, ClassPrefix + "db.DBFileClientConfig", [new("domain", ConfigFieldKind.String)]),
+        new(FileStorage.Local, ClassPrefix + "local.LocalFileClientConfig",
             [new("basePath", ConfigFieldKind.String), new("domain", ConfigFieldKind.String)]),
-        new(InfraEnums.FileStorageFtp, ClassPrefix + "ftp.FtpFileClientConfig",
+        new(FileStorage.Ftp, ClassPrefix + "ftp.FtpFileClientConfig",
         [
             new("basePath", ConfigFieldKind.String), new("domain", ConfigFieldKind.String), new("host", ConfigFieldKind.String),
             new("port", ConfigFieldKind.Int), new("username", ConfigFieldKind.String), new("password", ConfigFieldKind.String),
             new("mode", ConfigFieldKind.String),
         ]),
-        new(InfraEnums.FileStorageSftp, ClassPrefix + "sftp.SftpFileClientConfig",
+        new(FileStorage.Sftp, ClassPrefix + "sftp.SftpFileClientConfig",
         [
             new("basePath", ConfigFieldKind.String), new("domain", ConfigFieldKind.String), new("host", ConfigFieldKind.String),
             new("port", ConfigFieldKind.Int), new("username", ConfigFieldKind.String), new("password", ConfigFieldKind.String),
         ]),
-        new(InfraEnums.FileStorageS3, ClassPrefix + "s3.S3FileClientConfig",
+        new(FileStorage.S3, ClassPrefix + "s3.S3FileClientConfig",
         [
             new("endpoint", ConfigFieldKind.String), new("domain", ConfigFieldKind.String), new("bucket", ConfigFieldKind.String),
             new("accessKey", ConfigFieldKind.String), new("accessSecret", ConfigFieldKind.String),
@@ -549,19 +549,19 @@ internal static class FileClientConfigs
             config.Str(name) is { Length: > 0 } text && !UrlSpec.CanParse(text) ? message : null;
         var checks = config.Storage switch
         {
-            InfraEnums.FileStorageDb => new List<string?> { NotEmpty("domain", "domain 不能为空"), Url("domain", "domain 必须是 URL 格式") },
-            InfraEnums.FileStorageLocal => new List<string?>
+            FileStorage.Db => new List<string?> { NotEmpty("domain", "domain 不能为空"), Url("domain", "domain 必须是 URL 格式") },
+            FileStorage.Local => new List<string?>
             {
                 NotEmpty("basePath", "基础路径不能为空"), NotEmpty("domain", "domain 不能为空"), Url("domain", "domain 必须是 URL 格式"),
             },
-            InfraEnums.FileStorageFtp or InfraEnums.FileStorageSftp => new List<string?>
+            FileStorage.Ftp or FileStorage.Sftp => new List<string?>
             {
                 NotEmpty("basePath", "基础路径不能为空"), NotEmpty("domain", "domain 不能为空"), Url("domain", "domain 必须是 URL 格式"),
                 NotEmpty("host", "host 不能为空"), NotNull("port", "port 不能为空"), NotEmpty("username", "用户名不能为空"),
                 NotEmpty("password", "密码不能为空"),
-                config.Storage == InfraEnums.FileStorageFtp ? NotEmpty("mode", "连接模式不能为空") : null,
+                config.Storage == FileStorage.Ftp ? NotEmpty("mode", "连接模式不能为空") : null,
             },
-            InfraEnums.FileStorageS3 => new List<string?>
+            FileStorage.S3 => new List<string?>
             {
                 NotNull("endpoint", "endpoint 不能为空"), Url("domain", "domain 必须是 URL 格式"), NotNull("bucket", "bucket 不能为空"),
                 NotNull("accessKey", "accessKey 不能为空"), NotNull("accessSecret", "accessSecret 不能为空"),

@@ -1,4 +1,5 @@
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -43,7 +44,7 @@ internal sealed class OAuth2ClientService(DbFactory dbFactory, AppClock clock) :
     {
         var client = await SelectByClientIdAsync(dbFactory.Create(), clientId).ConfigureAwait(false)
             ?? throw ServiceException.Of(ErrorCodeConstants.OAuth2ClientNotExists);
-        return client.Status == SystemEnums.StatusDisable ? throw ServiceException.Of(ErrorCodeConstants.OAuth2ClientDisable) : client;
+        return client.Status == CommonStatus.Disable ? throw ServiceException.Of(ErrorCodeConstants.OAuth2ClientDisable) : client;
     }
 
     /// <summary>OAuth2ClientServiceImpl#createOAuth2Client：先查 client_id 是否已被占用，再按请求的字段照写（BeanUtils 同名复制，含 id）。</summary>

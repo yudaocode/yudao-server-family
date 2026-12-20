@@ -52,7 +52,7 @@ internal sealed class ConfigService(DbFactory dbFactory, AppClock clock) : IConf
         {
             Id = request.Id ?? 0,
             Category = request.Category!,
-            Type = InfraEnums.ConfigTypeCustom,
+            Type = ConfigType.Custom,
             Name = request.Name!,
             ConfigKey = request.Key!,
             Value = request.Value!,
@@ -97,7 +97,7 @@ internal sealed class ConfigService(DbFactory dbFactory, AppClock clock) : IConf
     {
         var db = dbFactory.Create();
         var config = await ValidateConfigExistsAsync(db, id).ConfigureAwait(false);
-        if (config.Type == InfraEnums.ConfigTypeSystem)
+        if (config.Type == ConfigType.System)
         {
             throw ServiceException.Of(ErrorCodeConstants.ConfigCanNotDeleteSystemType);
         }
@@ -118,7 +118,7 @@ internal sealed class ConfigService(DbFactory dbFactory, AppClock clock) : IConf
         var db = dbFactory.Create();
         var configs = await db.QueryableNoTenant<ConfigDO>().Where(it => list.Contains(it.Id)).OrderBy(it => it.Id).ToListAsync()
             .ConfigureAwait(false);
-        if (configs.Any(config => config.Type == InfraEnums.ConfigTypeSystem))
+        if (configs.Any(config => config.Type == ConfigType.System))
         {
             throw ServiceException.Of(ErrorCodeConstants.ConfigCanNotDeleteSystemType);
         }

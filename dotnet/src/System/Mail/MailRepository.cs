@@ -4,6 +4,7 @@ using Yudao.Framework.Common.Util;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
+using Yudao.Module.System.Enums;
 
 namespace Yudao.Module.System.Mail;
 

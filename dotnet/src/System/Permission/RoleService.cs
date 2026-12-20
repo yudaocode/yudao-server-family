@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Linq.Expressions;
 using SqlSugar;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -70,10 +71,10 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
             Name = request.Name!,
             Code = request.Code!,
             Sort = request.Sort ?? 0,
-            Status = request.Status ?? SystemEnums.StatusEnable,
-            Type = roleType ?? SystemEnums.RoleTypeCustom,
+            Status = request.Status ?? CommonStatus.Enable,
+            Type = roleType ?? RoleType.Custom,
             Remark = request.Remark,
-            DataScope = SystemEnums.DataScopeAll,
+            DataScope = DataScope.All,
         };
         var id = await tx.InsertAsync(row, clock.Now(), operatorId, request.Id).ConfigureAwait(false);
         return (id, new OperateLogRecord(LogType, "创建角色", id, $"创建了角色【{row.Name}】"));
@@ -187,7 +188,7 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
 
     public async Task<IReadOnlyList<RoleRespVO>> GetSimpleRoleListAsync(TenantScope tenant)
     {
-        var rows = await dbFactory.Create().TenantQueryable<RoleDO>(tenant).Where(it => it.Status == SystemEnums.StatusEnable)
+        var rows = await dbFactory.Create().TenantQueryable<RoleDO>(tenant).Where(it => it.Status == CommonStatus.Enable)
             .OrderBy(it => it.Id).ToListAsync().ConfigureAwait(false);
         return rows.OrderBy(row => row.Sort).Select(RoleRespVO.Of).ToList();
     }
@@ -229,7 +230,7 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
             {
                 throw ServiceException.Of(ErrorCodeConstants.RoleNotExists);
             }
-            if (role.Status != SystemEnums.StatusEnable)
+            if (role.Status != CommonStatus.Enable)
             {
                 throw ServiceException.Of(ErrorCodeConstants.RoleIsDisable, role.Name);
             }
@@ -248,7 +249,7 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
     /// <summary>RoleServiceImpl#validateRoleDuplicate：不能用超级管理员标识；名称唯一；标识有文本时唯一。</summary>
     private static async Task ValidateRoleDuplicateAsync(ISqlSugarClient db, TenantScope tenant, string? name, string? code, long? id)
     {
-        if (code == SystemEnums.RoleCodeSuperAdmin)
+        if (code == RoleCode.SuperAdmin)
         {
             throw ServiceException.Of(ErrorCodeConstants.RoleAdminCodeError, code);
         }
@@ -276,7 +277,7 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
         {
             throw ServiceException.Of(ErrorCodeConstants.RoleNotExists);
         }
-        if (role.Type == SystemEnums.RoleTypeSystem)
+        if (role.Type == RoleType.System)
         {
             throw ServiceException.Of(ErrorCodeConstants.RoleCanNotUpdateSystemTypeRole);
         }
