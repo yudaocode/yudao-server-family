@@ -6,10 +6,17 @@ namespace app\infra\job;
 
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
+use app\framework\excel\Cell;
+use app\framework\excel\DictConvert;
+use app\framework\excel\DictLookup;
+use app\framework\excel\ExcelResponses;
+use app\framework\excel\Sheet;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use app\infra\enums\DictTypes;
 use think\Response;
 
 final class JobController
@@ -17,6 +24,7 @@ final class JobController
     public function __construct(
         private readonly JobService $service,
         private readonly YudaoConfig $config,
+        private readonly DictLookup $dicts,
     ) {}
 
     public function createJob(HttpRequest $request): Response
@@ -101,6 +109,36 @@ final class JobController
         [$total, $rows] = $this->service->getJobPage($page, $name, $status, $handlerName);
 
         return Responses::success(PageResult::of($total, $rows, static fn(JobDO $job): array => $job->toRespVO()));
+    }
+
+    /**
+     * JobController#exportJobExcel：定时任务.xls，工作表「数据」；JobPageReqVO（@Valid），pageSize 取 PAGE_SIZE_NONE 查全部。
+     */
+    public function exportJobExcel(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $binder->page(true);
+        $name = $binder->string('name');
+        $status = $binder->int('status');
+        $handlerName = $binder->string('handlerName');
+        $binder->check();
+        WebSecurity::authorize($request);
+        [, $rows] = $this->service->getJobPage(new PageParam(1, PageParam::PAGE_SIZE_NONE), $name, $status, $handlerName);
+        $sheet = new Sheet('数据', ['任务编号', '任务名称', '任务状态', '处理器的名字', '处理器的参数', 'CRON 表达式', '监控超时时间', '创建时间']);
+        foreach ($rows as $job) {
+            $sheet->add(
+                Cell::long($job->id),
+                Cell::text($job->name),
+                DictConvert::cell($this->dicts, DictTypes::JOB_STATUS, $job->status),
+                Cell::text($job->handlerName),
+                Cell::text($job->handlerParam),
+                Cell::text($job->cronExpression),
+                Cell::int($job->monitorTimeout),
+                Cell::dateTime($job->createTime),
+            );
+        }
+
+        return ExcelResponses::write('定时任务.xls', $sheet);
     }
 
     public function getJobNextTimes(HttpRequest $request): Response

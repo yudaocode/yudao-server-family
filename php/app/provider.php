@@ -11,6 +11,7 @@ use app\framework\captcha\CaptchaStore;
 use app\framework\config\LoggerFactory;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
+use app\framework\excel\DictLookup;
 use app\framework\job\JobHandlerRegistry;
 use app\framework\operatelog\OperateLogWriter;
 use app\framework\redis\RedisConnection;
@@ -21,6 +22,7 @@ use app\infra\job\AccessLogCleanJob;
 use app\infra\job\ErrorLogCleanJob;
 use app\infra\job\JobLogCleanJob;
 use app\infra\logger\ApiLogService;
+use app\system\dict\ExcelDictLookup;
 use app\system\job\DemoJob;
 use app\system\job\TokenCleanJob;
 use app\system\logger\OperateLogService;
@@ -47,6 +49,8 @@ return [
     RedisConnection::class => static fn(YudaoConfig $config): RedisConnection => new RedisConnection($config),
     SecurityBackend::class => SystemSecurityBackend::class,
     OperateLogWriter::class => OperateLogService::class,
+    // Excel 字典列：framework 定义接口，由 system 的字典数据实现
+    DictLookup::class => ExcelDictLookup::class,
     ApiLogWriter::class => ApiLogService::class,
     // 短信渠道客户端：curl 传输、服务时区（回调里 Java LocalDateTime 的墙上时间）
     SmsClientOptions::class => static fn(YudaoConfig $config): SmsClientOptions => SmsClientOptions::defaults($config->zone()),

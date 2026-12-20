@@ -1,0 +1,70 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\system\user;
+
+use app\framework\common\exception\ServiceException;
+use app\framework\excel\Cell;
+use app\framework\excel\DictConvert;
+use app\framework\excel\DictLookup;
+use app\framework\excel\ExcelResponses;
+use app\framework\excel\Row;
+use app\framework\excel\Sheet;
+use app\framework\excel\XlsxReader;
+use app\framework\web\HttpRequest;
+use app\framework\web\Responses;
+use app\framework\web\WebSecurity;
+use app\system\enums\DictTypes;
+use think\Response;
+
+final class UserImportController
+{
+    public function __construct(
+        private readonly UserImportService $service,
+        private readonly DictLookup $dictLookup,
+    ) {}
+
+    /**
+     * UserController#importTemplate：两行示例数据，性别、状态按字典标签输出。
+     */
+    public function importTemplate(HttpRequest $request): Response
+    {
+        $sheet = new Sheet('用户列表', UserImportExcelVO::HEADERS);
+        $samples = [
+            new UserImportExcelVO('yunai', '芋道', 1, 'yunai@iocoder.cn', '15601691300', 1, 0),
+            new UserImportExcelVO('yuanma', '源码', 2, 'yuanma@iocoder.cn', '15601701300', 2, 1),
+        ];
+        foreach ($samples as $row) {
+            $sheet->add(
+                Cell::text($row->username),
+                Cell::text($row->nickname),
+                Cell::long($row->deptId),
+                Cell::text($row->email),
+                Cell::text($row->mobile),
+                DictConvert::cell($this->dictLookup, DictTypes::USER_SEX, $row->sex),
+                DictConvert::cell($this->dictLookup, DictTypes::COMMON_STATUS, $row->status),
+            );
+        }
+
+        return ExcelResponses::write('用户导入模板.xls', $sheet);
+    }
+
+    /**
+     * UserController#importExcel：file 必填，updateSupport 缺省为 false。
+     */
+    public function importExcel(HttpRequest $request): Response
+    {
+        $file = $request->multipartForm()?->file('file') ?? throw ServiceException::missingParam('file');
+        $updateSupport = $request->parameters()->optionalBool('updateSupport') ?? false;
+        $tenant = WebSecurity::tenantScope($request);
+        $data = WebSecurity::dataPermission($request);
+        $rows = array_map(
+            fn(Row $row): UserImportExcelVO => UserImportExcelVO::fromRow($row, $this->dictLookup),
+            XlsxReader::read($file->content),
+        );
+        $resp = $this->service->importUserList(WebSecurity::operator($request), $tenant, $data, $rows, $updateSupport);
+
+        return Responses::success($resp->toJson());
+    }
+}

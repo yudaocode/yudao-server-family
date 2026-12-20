@@ -8,11 +8,18 @@ use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
+use app\framework\excel\Cell;
+use app\framework\excel\DictConvert;
+use app\framework\excel\DictLookup;
+use app\framework\excel\ExcelResponses;
+use app\framework\excel\Sheet;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\Validation;
 use app\framework\web\WebSecurity;
+use app\system\enums\DictTypes;
 use think\Response;
 
 /**
@@ -23,6 +30,7 @@ final class DictDataController
     public function __construct(
         private readonly DictDataService $service,
         private readonly YudaoConfig $config,
+        private readonly DictLookup $dicts,
     ) {}
 
     public function createDictData(HttpRequest $request): Response
@@ -76,6 +84,43 @@ final class DictDataController
      */
     public function getDictTypePage(HttpRequest $request): Response
     {
+        [$page, $label, $dictType, $status] = $this->bindPage($request);
+        WebSecurity::authorize($request);
+        [$total, $rows] = $this->service->getDictDataPage($page, $label, $dictType, $status);
+
+        return Responses::success(PageResult::of($total, $rows, static fn(DictDataDO $data): array => $data->toRespVO()));
+    }
+
+    /**
+     * DictDataController#export：字典数据.xls，工作表「数据」；DictDataPageReqVO（@Valid），pageSize 取 PAGE_SIZE_NONE 查全部。
+     */
+    public function export(HttpRequest $request): Response
+    {
+        [, $label, $dictType, $status] = $this->bindPage($request);
+        WebSecurity::authorize($request);
+        [, $rows] = $this->service->getDictDataPage(new PageParam(1, PageParam::PAGE_SIZE_NONE), $label, $dictType, $status);
+        $sheet = new Sheet('数据', ['字典编码', '字典排序', '字典标签', '字典键值', '字典类型', '状态']);
+        foreach ($rows as $data) {
+            $sheet->add(
+                Cell::long($data->id),
+                Cell::int($data->sort),
+                Cell::text($data->label),
+                Cell::text($data->value),
+                Cell::text($data->dictType),
+                DictConvert::cell($this->dicts, DictTypes::COMMON_STATUS, $data->status),
+            );
+        }
+
+        return ExcelResponses::write('字典数据.xls', $sheet);
+    }
+
+    /**
+     * DictDataPageReqVO（@Valid）的绑定与校验。
+     *
+     * @return array{0: PageParam, 1: ?string, 2: ?string, 3: ?int}
+     */
+    private function bindPage(HttpRequest $request): array
+    {
         $binder = QueryBinder::of($request, $this->config->zone());
         $page = $binder->page(true);
         $label = $binder->string('label');
@@ -93,10 +138,8 @@ final class DictDataController
             }
         });
         $binder->check();
-        WebSecurity::authorize($request);
-        [$total, $rows] = $this->service->getDictDataPage($page, $label, $dictType, $status);
 
-        return Responses::success(PageResult::of($total, $rows, static fn(DictDataDO $data): array => $data->toRespVO()));
+        return [$page, $label, $dictType, $status];
     }
 
     public function getDictData(HttpRequest $request): Response

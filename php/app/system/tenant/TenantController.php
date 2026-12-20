@@ -8,11 +8,18 @@ use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
+use app\framework\excel\Cell;
+use app\framework\excel\DictConvert;
+use app\framework\excel\DictLookup;
+use app\framework\excel\ExcelResponses;
+use app\framework\excel\Sheet;
 use app\framework\operatelog\OperateLogRequest;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use app\system\enums\DictTypes;
 use think\Response;
 
 /**
@@ -27,6 +34,7 @@ final class TenantController
         private readonly TenantService $service,
         private readonly TenantManageService $manage,
         private readonly YudaoConfig $config,
+        private readonly DictLookup $dicts,
     ) {}
 
     public function getTenantIdByName(HttpRequest $request): Response
@@ -142,5 +150,35 @@ final class TenantController
             'accountCount' => null,
             'createTime' => null,
         ];
+    }
+
+    /**
+     * 租户.xls，工作表「数据」；TenantPageReqVO（@Valid），pageSize 取 PAGE_SIZE_NONE 查全部。
+     */
+    public function exportTenantExcel(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $binder->page(true);
+        $name = $binder->string('name');
+        $contactName = $binder->string('contactName');
+        $contactMobile = $binder->string('contactMobile');
+        $status = $binder->int('status');
+        $createTime = $binder->timeRange('createTime', QueryBinder::FORMAT_FIRST);
+        $binder->check();
+        WebSecurity::authorize($request);
+        [, $rows] = $this->manage->getTenantPage(new PageParam(1, PageParam::PAGE_SIZE_NONE), $name, $contactName, $contactMobile, $status, $createTime);
+        $sheet = new Sheet('数据', ['租户编号', '租户名', '联系人', '联系手机', '状态', '创建时间']);
+        foreach ($rows as $tenant) {
+            $sheet->add(
+                Cell::long($tenant->id),
+                Cell::text($tenant->name),
+                Cell::text($tenant->contactName),
+                Cell::text($tenant->contactMobile),
+                DictConvert::cell($this->dicts, DictTypes::COMMON_STATUS, $tenant->status),
+                Cell::dateTime($tenant->createTime),
+            );
+        }
+
+        return ExcelResponses::write('租户.xls', $sheet);
     }
 }

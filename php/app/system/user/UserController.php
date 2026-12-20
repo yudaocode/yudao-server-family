@@ -7,12 +7,19 @@ namespace app\system\user;
 use app\framework\common\enums\CommonStatus;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
+use app\framework\excel\Cell;
+use app\framework\excel\DictConvert;
+use app\framework\excel\DictLookup;
+use app\framework\excel\ExcelResponses;
+use app\framework\excel\Sheet;
 use app\framework\operatelog\OperateLogRequest;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\dict\DictDataService;
+use app\system\enums\DictTypes;
 use think\Response;
 
 final class UserController
@@ -23,6 +30,7 @@ final class UserController
         private readonly AdminUserManageService $service,
         private readonly DictDataService $dicts,
         private readonly YudaoConfig $config,
+        private readonly DictLookup $dictLookup,
     ) {}
 
     public function createUser(HttpRequest $request): Response
@@ -102,6 +110,44 @@ final class UserController
         $deptNames = $this->service->getDeptNames($tenant, $data, $rows);
 
         return Responses::success(PageResult::of($total, $rows, static fn(AdminUserDO $user): array => $user->toRespVO($deptNames)));
+    }
+
+    /**
+     * UserController#exportUserList：用户数据.xls，工作表「数据」；UserPageReqVO（@Validated），数据权限同分页接口，pageSize 取
+     * PAGE_SIZE_NONE 查全部。
+     */
+    public function exportUserList(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $binder->page(true);
+        $username = $binder->string('username');
+        $mobile = $binder->string('mobile');
+        $status = $binder->int('status');
+        $createTime = $binder->timeRange('createTime');
+        $deptId = $binder->long('deptId');
+        $roleId = $binder->long('roleId');
+        $binder->check();
+        $tenant = WebSecurity::tenantScope($request);
+        $data = WebSecurity::dataPermission($request);
+        [, $rows] = $this->service->getUserPage($tenant, $data, new PageParam(1, PageParam::PAGE_SIZE_NONE), $username, $mobile, $status, $createTime, $deptId, $roleId);
+        $deptNames = $this->service->getDeptNames($tenant, $data, $rows);
+        $sheet = new Sheet('数据', ['用户编号', '用户名称', '用户昵称', '部门名称', '用户邮箱', '手机号码', '用户性别', '帐号状态', '最后登录IP', '最后登录时间']);
+        foreach ($rows as $user) {
+            $sheet->add(
+                Cell::long($user->id),
+                Cell::text($user->username),
+                Cell::text($user->nickname),
+                Cell::text($user->deptId === null ? null : ($deptNames[$user->deptId] ?? null)),
+                Cell::text($user->email),
+                Cell::text($user->mobile),
+                DictConvert::cell($this->dictLookup, DictTypes::USER_SEX, $user->sex),
+                DictConvert::cell($this->dictLookup, DictTypes::COMMON_STATUS, $user->status),
+                Cell::text($user->loginIp),
+                Cell::dateTime($user->loginDate),
+            );
+        }
+
+        return ExcelResponses::write('用户数据.xls', $sheet);
     }
 
     /**

@@ -6,8 +6,12 @@ namespace app\system\logger;
 
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
+use app\framework\excel\ExcelResponses;
+use app\framework\excel\MixedCells;
+use app\framework\excel\Sheet;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use think\Response;
@@ -52,5 +56,45 @@ final class OperateLogController
         );
 
         return Responses::success(PageResult::of($total, $rows, static fn(array $row): array => $row));
+    }
+
+    /**
+     * OperateLogController#exportOperateLog：操作日志.xls，工作表「数据列表」；`@Valid OperateLogPageReqVO`，@TransMethodResult
+     * 填 userName，pageSize 取 PAGE_SIZE_NONE 查全部。用户类型列没有字典转换器，写数值。
+     */
+    public function exportOperateLog(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $binder->page(true);
+        $userId = $binder->long('userId');
+        $bizId = $binder->long('bizId');
+        $type = $binder->string('type');
+        $subType = $binder->string('subType');
+        $action = $binder->string('action');
+        $createTime = $binder->timeRange('createTime');
+        $binder->check();
+        [, $rows] = $this->service->getOperateLogPage(
+            WebSecurity::tenantScope($request),
+            new PageParam(1, PageParam::PAGE_SIZE_NONE),
+            $userId,
+            $bizId,
+            $type,
+            $subType,
+            $action,
+            $createTime,
+        );
+        $sheet = new Sheet('数据列表', ['日志编号', '操作人', '用户类型', '操作模块类型', '操作名', '操作模块业务编号']);
+        foreach ($rows as $row) {
+            $sheet->add(
+                MixedCells::long($row['id']),
+                MixedCells::text($row['userName']),
+                MixedCells::int($row['userType']),
+                MixedCells::text($row['type']),
+                MixedCells::text($row['subType']),
+                MixedCells::long($row['bizId']),
+            );
+        }
+
+        return ExcelResponses::write('操作日志.xls', $sheet);
     }
 }

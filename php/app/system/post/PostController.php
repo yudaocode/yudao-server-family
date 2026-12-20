@@ -6,10 +6,17 @@ namespace app\system\post;
 
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
+use app\framework\excel\Cell;
+use app\framework\excel\DictConvert;
+use app\framework\excel\DictLookup;
+use app\framework\excel\ExcelResponses;
+use app\framework\excel\Sheet;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use app\system\enums\DictTypes;
 use think\Response;
 
 final class PostController
@@ -17,6 +24,7 @@ final class PostController
     public function __construct(
         private readonly PostService $service,
         private readonly YudaoConfig $config,
+        private readonly DictLookup $dicts,
     ) {}
 
     public function createPost(HttpRequest $request): Response
@@ -84,5 +92,32 @@ final class PostController
         [$total, $rows] = $this->service->getPostPage($tenant, $page, $code, $name, $status);
 
         return Responses::success(PageResult::of($total, $rows, static fn(PostDO $post): array => $post->toRespVO()));
+    }
+
+    /**
+     * PostController#export：岗位数据.xls，工作表「岗位列表」；PostPageReqVO（@Validated），pageSize 取 PAGE_SIZE_NONE 查全部。
+     */
+    public function export(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $binder->page(true);
+        $code = $binder->string('code');
+        $name = $binder->string('name');
+        $status = $binder->int('status');
+        $binder->check();
+        $tenant = WebSecurity::tenantScope($request);
+        [, $rows] = $this->service->getPostPage($tenant, new PageParam(1, PageParam::PAGE_SIZE_NONE), $code, $name, $status);
+        $sheet = new Sheet('岗位列表', ['岗位序号', '岗位名称', '岗位编码', '岗位排序', '状态']);
+        foreach ($rows as $post) {
+            $sheet->add(
+                Cell::long($post->id),
+                Cell::text($post->name),
+                Cell::text($post->code),
+                Cell::int($post->sort),
+                DictConvert::cell($this->dicts, DictTypes::COMMON_STATUS, $post->status),
+            );
+        }
+
+        return ExcelResponses::write('岗位数据.xls', $sheet);
     }
 }

@@ -146,6 +146,16 @@ final class ErrorCode
         return new Code(1_002_003_006, '名字为【{}】的用户已被禁用');
     }
 
+    public static function userImportListIsEmpty(): Code
+    {
+        return new Code(1_002_003_004, '导入用户数据不能为空！');
+    }
+
+    public static function userImportInitPassword(): Code
+    {
+        return new Code(1_002_003_009, '初始密码不能为空');
+    }
+
     public static function userCountMax(): Code
     {
         return new Code(1_002_003_008, '创建用户失败，原因：超过租户最大租户配额({})！');

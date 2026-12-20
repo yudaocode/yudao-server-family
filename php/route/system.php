@@ -37,6 +37,7 @@ use app\system\social\SocialUserController;
 use app\system\tenant\TenantController;
 use app\system\tenant\TenantPackageController;
 use app\system\user\UserController;
+use app\system\user\UserImportController;
 use app\system\user\UserProfileController;
 
 return static function (RouteTable $admin, RouteTable $app): void {
@@ -70,6 +71,7 @@ return static function (RouteTable $admin, RouteTable $app): void {
     $admin->delete('/system/tenant/delete-list', [TenantController::class, 'deleteTenantList'], Access::permission('system:tenant:delete'));
     $admin->get('/system/tenant/get', [TenantController::class, 'getTenant'], Access::permission('system:tenant:query'));
     $admin->get('/system/tenant/page', [TenantController::class, 'getTenantPage'], Access::permission('system:tenant:query'));
+    $admin->get('/system/tenant/export-excel', [TenantController::class, 'exportTenantExcel'], Access::permission('system:tenant:export'));
 
     // system/tenant-package：TenantPackageController
     $admin->post('/system/tenant-package/create', [TenantPackageController::class, 'createTenantPackage'], Access::permission('system:tenant-package:create'));
@@ -91,7 +93,7 @@ return static function (RouteTable $admin, RouteTable $app): void {
     $admin->get('/system/dept/simple-list', [DeptController::class, 'getSimpleDeptList'], Access::authenticated());
     $admin->get('/system/dept/get', [DeptController::class, 'getDept'], Access::permission('system:dept:query'));
 
-    // system/post：PostController（导出 Excel 未实现）
+    // system/post：PostController
     $admin->post('/system/post/create', [PostController::class, 'createPost'], Access::permission('system:post:create'));
     $admin->put('/system/post/update', [PostController::class, 'updatePost'], Access::permission('system:post:update'));
     $admin->delete('/system/post/delete', [PostController::class, 'deletePost'], Access::permission('system:post:delete'));
@@ -100,13 +102,16 @@ return static function (RouteTable $admin, RouteTable $app): void {
     $admin->get('/system/post/list-all-simple', [PostController::class, 'getSimplePostList'], Access::authenticated());
     $admin->get('/system/post/simple-list', [PostController::class, 'getSimplePostList'], Access::authenticated());
     $admin->get('/system/post/page', [PostController::class, 'getPostPage'], Access::permission('system:post:query'));
+    $admin->get('/system/post/export-excel', [PostController::class, 'export'], Access::permission('system:post:export'));
 
-    // system/dict-type、system/dict-data：DictTypeController、DictDataController（导出 Excel 未实现）
+    // system/dict-type、system/dict-data：DictTypeController、DictDataController（字典类型导出的权限码是
+    // system:dict:query，同 Java）
     $admin->post('/system/dict-type/create', [DictTypeController::class, 'createDictType'], Access::permission('system:dict:create'));
     $admin->put('/system/dict-type/update', [DictTypeController::class, 'updateDictType'], Access::permission('system:dict:update'));
     $admin->delete('/system/dict-type/delete', [DictTypeController::class, 'deleteDictType'], Access::permission('system:dict:delete'));
     $admin->delete('/system/dict-type/delete-list', [DictTypeController::class, 'deleteDictTypeList'], Access::permission('system:dict:delete'));
     $admin->get('/system/dict-type/page', [DictTypeController::class, 'pageDictTypes'], Access::permission('system:dict:query'));
+    $admin->get('/system/dict-type/export-excel', [DictTypeController::class, 'exportDictType'], Access::permission('system:dict:query'));
     $admin->get('/system/dict-type/get', [DictTypeController::class, 'getDictType'], Access::permission('system:dict:query'));
     $admin->get('/system/dict-type/list-all-simple', [DictTypeController::class, 'getSimpleDictTypeList'], Access::authenticated());
     $admin->get('/system/dict-type/simple-list', [DictTypeController::class, 'getSimpleDictTypeList'], Access::authenticated());
@@ -117,6 +122,7 @@ return static function (RouteTable $admin, RouteTable $app): void {
     $admin->get('/system/dict-data/list-all-simple', [DictDataController::class, 'getSimpleDictDataList'], Access::authenticated());
     $admin->get('/system/dict-data/simple-list', [DictDataController::class, 'getSimpleDictDataList'], Access::authenticated());
     $admin->get('/system/dict-data/page', [DictDataController::class, 'getDictTypePage'], Access::permission('system:dict:query'));
+    $admin->get('/system/dict-data/export-excel', [DictDataController::class, 'export'], Access::permission('system:dict:export'));
     $admin->get('/system/dict-data/get', [DictDataController::class, 'getDictData'], Access::permission('system:dict:query'));
 
     // system/menu：MenuController（菜单表忽略租户；删除与列表按当前租户）
@@ -129,13 +135,14 @@ return static function (RouteTable $admin, RouteTable $app): void {
     $admin->get('/system/menu/simple-list', [MenuController::class, 'getSimpleMenuList'], Access::authenticated());
     $admin->get('/system/menu/get', [MenuController::class, 'getMenu'], Access::permission('system:menu:query'));
 
-    // system/role：RoleController（导出 Excel 未实现）
+    // system/role：RoleController
     $admin->post('/system/role/create', [RoleController::class, 'createRole'], Access::permission('system:role:create'));
     $admin->put('/system/role/update', [RoleController::class, 'updateRole'], Access::permission('system:role:update'));
     $admin->delete('/system/role/delete', [RoleController::class, 'deleteRole'], Access::permission('system:role:delete'));
     $admin->delete('/system/role/delete-list', [RoleController::class, 'deleteRoleList'], Access::permission('system:role:delete'));
     $admin->get('/system/role/get', [RoleController::class, 'getRole'], Access::permission('system:role:query'));
     $admin->get('/system/role/page', [RoleController::class, 'getRolePage'], Access::permission('system:role:query'));
+    $admin->get('/system/role/export-excel', [RoleController::class, 'export'], Access::permission('system:role:export'));
     $admin->get('/system/role/list-all-simple', [RoleController::class, 'getSimpleRoleList'], Access::authenticated());
     $admin->get('/system/role/simple-list', [RoleController::class, 'getSimpleRoleList'], Access::authenticated());
 
@@ -146,7 +153,7 @@ return static function (RouteTable $admin, RouteTable $app): void {
     $admin->get('/system/permission/list-user-roles', [PermissionController::class, 'listUserRoles'], Access::permission('system:permission:assign-user-role'));
     $admin->post('/system/permission/assign-user-role', [PermissionController::class, 'assignUserRole'], Access::permission('system:permission:assign-user-role'));
 
-    // system/user：UserController（导出、导入 Excel 未实现）
+    // system/user：UserController（get-import-template 在 Java 里没有权限注解，只要求登录；import 的导入逻辑在 UserImportController）
     $admin->post('/system/user/create', [UserController::class, 'createUser'], Access::permission('system:user:create'));
     $admin->put('/system/user/update', [UserController::class, 'updateUser'], Access::permission('system:user:update'));
     $admin->delete('/system/user/delete', [UserController::class, 'deleteUser'], Access::permission('system:user:delete'));
@@ -154,6 +161,9 @@ return static function (RouteTable $admin, RouteTable $app): void {
     $admin->put('/system/user/update-password', [UserController::class, 'updateUserPassword'], Access::permission('system:user:update-password'));
     $admin->put('/system/user/update-status', [UserController::class, 'updateUserStatus'], Access::permission('system:user:update'));
     $admin->get('/system/user/page', [UserController::class, 'getUserPage'], Access::permission('system:user:query'));
+    $admin->get('/system/user/export-excel', [UserController::class, 'exportUserList'], Access::permission('system:user:export'));
+    $admin->get('/system/user/get-import-template', [UserImportController::class, 'importTemplate'], Access::authenticated());
+    $admin->post('/system/user/import', [UserImportController::class, 'importExcel'], Access::permission('system:user:import'));
     $admin->get('/system/user/list', [UserController::class, 'getUserList'], Access::permission('system:user:query'));
     $admin->get('/system/user/list-all-simple', [UserController::class, 'getSimpleUserList'], Access::authenticated());
     $admin->get('/system/user/simple-list', [UserController::class, 'getSimpleUserList'], Access::authenticated());
@@ -166,13 +176,15 @@ return static function (RouteTable $admin, RouteTable $app): void {
     $admin->put('/system/user/profile/update', [UserProfileController::class, 'updateUserProfile'], Access::authenticated());
     $admin->put('/system/user/profile/update-password', [UserProfileController::class, 'updateUserProfilePassword'], Access::authenticated());
 
-    // system/login-log：LoginLogController（导出 Excel 未实现）
+    // system/login-log：LoginLogController
     $admin->get('/system/login-log/get', [LoginLogController::class, 'getLoginLog'], Access::permission('system:login-log:query'));
     $admin->get('/system/login-log/page', [LoginLogController::class, 'pageLoginLog'], Access::permission('system:login-log:query'));
+    $admin->get('/system/login-log/export-excel', [LoginLogController::class, 'exportLoginLog'], Access::permission('system:login-log:export'));
 
-    // system/operate-log：OperateLogController（导出 Excel 未实现）
+    // system/operate-log：OperateLogController
     $admin->get('/system/operate-log/get', [OperateLogController::class, 'getOperateLog'], Access::permission('system:operate-log:query'));
     $admin->get('/system/operate-log/page', [OperateLogController::class, 'pageOperateLog'], Access::permission('system:operate-log:query'));
+    $admin->get('/system/operate-log/export-excel', [OperateLogController::class, 'exportOperateLog'], Access::permission('system:operate-log:export'));
 
     // system/notice：NoticeController（push 经 Channel 交给网关）
     $admin->post('/system/notice/create', [NoticeController::class, 'createNotice'], Access::permission('system:notice:create'));
@@ -215,7 +227,7 @@ return static function (RouteTable $admin, RouteTable $app): void {
     $admin->get('/system/mail-log/page', [MailLogController::class, 'getMailLogPage'], Access::permission('system:mail-log:query'));
     $admin->get('/system/mail-log/get', [MailLogController::class, 'getMailLog'], Access::permission('system:mail-log:query'));
 
-    // system/sms-channel、system/sms-template、system/sms-log：短信（四张表 @TenantIgnore，请求仍按普通接口校验租户；导出 Excel 未实现）
+    // system/sms-channel、system/sms-template、system/sms-log：短信（四张表 @TenantIgnore，请求仍按普通接口校验租户）
     $admin->post('/system/sms-channel/create', [SmsChannelController::class, 'createSmsChannel'], Access::permission('system:sms-channel:create'));
     $admin->put('/system/sms-channel/update', [SmsChannelController::class, 'updateSmsChannel'], Access::permission('system:sms-channel:update'));
     $admin->delete('/system/sms-channel/delete', [SmsChannelController::class, 'deleteSmsChannel'], Access::permission('system:sms-channel:delete'));
@@ -230,10 +242,12 @@ return static function (RouteTable $admin, RouteTable $app): void {
     $admin->delete('/system/sms-template/delete-list', [SmsTemplateController::class, 'deleteSmsTemplateList'], Access::permission('system:sms-template:delete'));
     $admin->get('/system/sms-template/get', [SmsTemplateController::class, 'getSmsTemplate'], Access::permission('system:sms-template:query'));
     $admin->get('/system/sms-template/page', [SmsTemplateController::class, 'getSmsTemplatePage'], Access::permission('system:sms-template:query'));
+    $admin->get('/system/sms-template/export-excel', [SmsTemplateController::class, 'exportSmsTemplateExcel'], Access::permission('system:sms-template:export'));
     $admin->get('/system/sms-template/list-all-simple', [SmsTemplateController::class, 'getSimpleSmsTemplateList'], Access::authenticated());
     $admin->get('/system/sms-template/simple-list', [SmsTemplateController::class, 'getSimpleSmsTemplateList'], Access::authenticated());
     $admin->post('/system/sms-template/send-sms', [SmsTemplateController::class, 'sendSms'], Access::permission('system:sms-template:send-sms'));
     $admin->get('/system/sms-log/page', [SmsLogController::class, 'getSmsLogPage'], Access::permission('system:sms-log:query'));
+    $admin->get('/system/sms-log/export-excel', [SmsLogController::class, 'exportSmsLogExcel'], Access::permission('system:sms-log:export'));
     $admin->get('/system/sms-log/get', [SmsLogController::class, 'getSmsLog'], Access::permission('system:sms-log:query'));
     // system/sms/callback：SmsCallbackController（@PermitAll + @TenantIgnore）
     $admin->post('/system/sms/callback/aliyun', [SmsCallbackController::class, 'receiveAliyunSmsStatus'], Access::permitAllTenantIgnore());

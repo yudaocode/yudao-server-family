@@ -6,11 +6,18 @@ namespace app\system\permission\role;
 
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
+use app\framework\excel\Cell;
+use app\framework\excel\DictConvert;
+use app\framework\excel\DictLookup;
+use app\framework\excel\ExcelResponses;
+use app\framework\excel\Sheet;
 use app\framework\operatelog\OperateLogRequest;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use app\system\enums\DictTypes;
 use think\Response;
 
 final class RoleController
@@ -18,6 +25,7 @@ final class RoleController
     public function __construct(
         private readonly RoleService $service,
         private readonly YudaoConfig $config,
+        private readonly DictLookup $dicts,
     ) {}
 
     public function createRole(HttpRequest $request): Response
@@ -84,5 +92,34 @@ final class RoleController
         $rows = $this->service->getSimpleRoleList(WebSecurity::tenantScope($request));
 
         return Responses::success(array_map(static fn(RoleDO $role): array => $role->toRespVO(), $rows));
+    }
+
+    /**
+     * RoleController#export：角色数据.xls，工作表「数据」；与分页接口不同，导出的 RolePageReqVO 带 @Validated，分页参数要校验；
+     * pageSize 取 PAGE_SIZE_NONE 查全部。
+     */
+    public function export(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $binder->page(true);
+        $name = $binder->string('name');
+        $code = $binder->string('code');
+        $status = $binder->int('status');
+        $createTime = $binder->timeRange('createTime');
+        $binder->check();
+        [, $rows] = $this->service->getRolePage(WebSecurity::tenantScope($request), new PageParam(1, PageParam::PAGE_SIZE_NONE), $name, $code, $status, $createTime);
+        $sheet = new Sheet('数据', ['角色序号', '角色名称', '角色标志', '角色排序', '角色状态', '数据范围']);
+        foreach ($rows as $role) {
+            $sheet->add(
+                Cell::long($role->id),
+                Cell::text($role->name),
+                Cell::text($role->code),
+                Cell::int($role->sort),
+                DictConvert::cell($this->dicts, DictTypes::COMMON_STATUS, $role->status),
+                DictConvert::cell($this->dicts, DictTypes::DATA_SCOPE, $role->dataScope),
+            );
+        }
+
+        return ExcelResponses::write('角色数据.xls', $sheet);
     }
 }

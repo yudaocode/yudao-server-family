@@ -7,10 +7,17 @@ namespace app\infra\config;
 use app\framework\common\exception\ServiceException;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
+use app\framework\excel\Cell;
+use app\framework\excel\DictConvert;
+use app\framework\excel\DictLookup;
+use app\framework\excel\ExcelResponses;
+use app\framework\excel\Sheet;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use app\infra\enums\DictTypes;
 use app\infra\enums\ErrorCode;
 use think\Response;
 
@@ -22,6 +29,7 @@ final class ConfigController
     public function __construct(
         private readonly ConfigService $service,
         private readonly YudaoConfig $config,
+        private readonly DictLookup $dicts,
     ) {}
 
     public function createConfig(HttpRequest $request): Response
@@ -100,5 +108,38 @@ final class ConfigController
         [$total, $rows] = $this->service->getConfigPage($page, $name, $key, $type, $createTime);
 
         return Responses::success(PageResult::of($total, $rows, static fn(ConfigDO $config): array => $config->toRespVO()));
+    }
+
+    /**
+     * ConfigController#exportConfig：参数配置.xls，工作表「数据」；ConfigPageReqVO 没有 @Valid，分页参数不校验；pageSize 取
+     * PAGE_SIZE_NONE 查全部。
+     */
+    public function exportConfig(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $binder->page(false);
+        $name = $binder->string('name');
+        $key = $binder->string('key');
+        $type = $binder->int('type');
+        $createTime = $binder->timeRange('createTime');
+        $binder->check();
+        WebSecurity::authorize($request);
+        [, $rows] = $this->service->getConfigPage(new PageParam(1, PageParam::PAGE_SIZE_NONE), $name, $key, $type, $createTime);
+        $sheet = new Sheet('数据', ['参数配置序号', '参数分类', '参数名称', '参数键名', '参数键值', '参数类型', '是否可见', '备注', '创建时间']);
+        foreach ($rows as $config) {
+            $sheet->add(
+                Cell::long($config->id),
+                Cell::text($config->category),
+                Cell::text($config->name),
+                Cell::text($config->configKey),
+                Cell::text($config->value),
+                DictConvert::cell($this->dicts, DictTypes::CONFIG_TYPE, $config->type),
+                DictConvert::cell($this->dicts, DictTypes::BOOLEAN_STRING, $config->visible),
+                Cell::text($config->remark),
+                Cell::dateTime($config->createTime),
+            );
+        }
+
+        return ExcelResponses::write('参数配置.xls', $sheet);
     }
 }

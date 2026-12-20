@@ -7,11 +7,18 @@ namespace app\system\dict;
 use app\framework\common\exception\ServiceException;
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
+use app\framework\excel\Cell;
+use app\framework\excel\DictConvert;
+use app\framework\excel\DictLookup;
+use app\framework\excel\ExcelResponses;
+use app\framework\excel\Sheet;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\Validation;
 use app\framework\web\WebSecurity;
+use app\system\enums\DictTypes;
 use think\Response;
 
 /**
@@ -22,6 +29,7 @@ final class DictTypeController
     public function __construct(
         private readonly DictTypeService $service,
         private readonly YudaoConfig $config,
+        private readonly DictLookup $dicts,
     ) {}
 
     public function createDictType(HttpRequest $request): Response
@@ -95,5 +103,37 @@ final class DictTypeController
         WebSecurity::authorize($request);
 
         return Responses::success(array_map(static fn(DictTypeDO $type): array => $type->toSimpleRespVO(), $this->service->getDictTypeList()));
+    }
+
+    /**
+     * 字典类型.xls，工作表「数据」；DictTypePageReqVO（@Valid），pageSize 取 PAGE_SIZE_NONE 查全部。
+     */
+    public function exportDictType(HttpRequest $request): Response
+    {
+        $binder = QueryBinder::of($request, $this->config->zone());
+        $binder->page(true);
+        $name = $binder->string('name');
+        $type = $binder->string('type');
+        $status = $binder->int('status');
+        $createTime = $binder->timeRange('createTime', QueryBinder::FORMAT_FIRST);
+        $binder->validate(static function () use ($type): void {
+            if ($type !== null && Validation::utf16Length($type) > 100) {
+                throw ServiceException::invalidParam('字典类型类型长度不能超过100个字符');
+            }
+        });
+        $binder->check();
+        WebSecurity::authorize($request);
+        [, $rows] = $this->service->getDictTypePage(new PageParam(1, PageParam::PAGE_SIZE_NONE), $name, $type, $status, $createTime);
+        $sheet = new Sheet('数据', ['字典主键', '字典名称', '字典类型', '状态']);
+        foreach ($rows as $dictType) {
+            $sheet->add(
+                Cell::long($dictType->id),
+                Cell::text($dictType->name),
+                Cell::text($dictType->type),
+                DictConvert::cell($this->dicts, DictTypes::COMMON_STATUS, $dictType->status),
+            );
+        }
+
+        return ExcelResponses::write('字典类型.xls', $sheet);
     }
 }
