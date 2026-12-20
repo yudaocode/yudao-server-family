@@ -1,6 +1,7 @@
 package websocket
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -9,12 +10,14 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
+	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
 )
 
@@ -54,6 +57,28 @@ type Handler struct {
 	upgrader  websocket.Upgrader
 	ids       atomic.Uint64
 	conns     sync.WaitGroup
+	recheck   *security.Rechecker
+}
+
+// StartRecheck 每隔 interval 用建连令牌复核全部会话，令牌失效的移出索引后以 4401 TOKEN_INVALID 关闭（家族差异，
+// 见 security.TokenCheck）；复核出错的保留。只在开始对外服务前调用一次，Shutdown 时停止。
+func (h *Handler) StartRecheck(interval time.Duration, check security.TokenCheck) {
+	h.recheck = security.StartRechecker(interval, func(ctx context.Context) { h.Recheck(ctx, check) })
+}
+
+// Recheck 复核一轮：已在关闭中的会话跳过。
+func (h *Handler) Recheck(ctx context.Context, check security.TokenCheck) {
+	for _, session := range h.manager.all() {
+		if ctx.Err() != nil {
+			return
+		}
+		if session.closing.Load() || security.TokenStillValid(ctx, check, session.token, "WebSocket", session.id) {
+			continue
+		}
+		slog.Info("推送连接的令牌已失效，关闭连接", "kind", "WebSocket", "session", session.id, "userId", session.user.ID)
+		h.manager.remove(session)
+		session.close(CloseTokenInvalid, ReasonTokenInvalid)
+	}
 }
 
 // NewHandler 创建处理器；同一类型有多个监听时后登记的生效（Java 按类型放进 HashMap）。
@@ -84,6 +109,7 @@ func (h *Handler) Register(router gin.IRoutes) {
 
 // Shutdown 停止服务时关闭全部会话（1001），并等待读循环退出。
 func (h *Handler) Shutdown() {
+	h.recheck.Stop()
 	for _, session := range h.manager.all() {
 		session.close(websocket.CloseGoingAway, "")
 	}
@@ -129,7 +155,8 @@ func (h *Handler) handshake(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	session := &Session{id: strconv.FormatUint(h.ids.Add(1)-1, 16), conn: conn, user: *user, clientID: clientID}
+	session := &Session{id: strconv.FormatUint(h.ids.Add(1)-1, 16), conn: conn, user: *user, clientID: clientID,
+		token: web.ObtainAuthorization(c)}
 	session.user.VisitTenantID = nil
 	h.conns.Add(1)
 	defer h.conns.Done()

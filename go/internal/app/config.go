@@ -10,6 +10,7 @@ import (
 	"yudao-server-family/go/internal/framework/captcha"
 	"yudao-server-family/go/internal/framework/config"
 	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/sse"
 	"yudao-server-family/go/internal/system/sms"
 )
@@ -30,7 +31,17 @@ const (
 	envSmsCodeBegin     = "YUDAO_SMS_CODE_BEGIN"
 	envSmsCodeEnd       = "YUDAO_SMS_CODE_END"
 	envSocialAPIBase    = "YUDAO_SOCIAL_API_BASE_OVERRIDE"
+	// 推送连接的凭据复核间隔（家族差异，同 .NET、PHP）：WebSocket 与 SSE 共用，WebSocket 另认设置时优先的
+	// YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL（公共 E2E 的 ws_support 读它）
+	envPushRecheck    = "YUDAO_PUSH_RECHECK_INTERVAL"
+	envWsCredentialCk = "YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL"
 )
+
+// PushRecheckConfig 推送连接的凭据复核间隔（见 security.TokenCheck），默认都是 25 秒。
+type PushRecheckConfig struct {
+	WebSocket time.Duration
+	SSE       time.Duration
+}
 
 // Config 进程配置，全部来自环境变量：共享运行配置（framework/config）加上 system、infra 用到的配置。
 type Config struct {
@@ -54,6 +65,8 @@ type Config struct {
 	SmsCode sms.CodeConfig
 	// SocialAPIBaseOverride 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE，社交平台的服务端请求改发到本机地址；默认空。
 	SocialAPIBaseOverride string
+	// PushRecheck YUDAO_PUSH_RECHECK_INTERVAL、YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL。
+	PushRecheck PushRecheckConfig
 }
 
 // LoadConfig 读取并校验环境变量。
@@ -106,7 +119,32 @@ func LoadConfig() (*Config, error) {
 	if cfg.SocialAPIBaseOverride, err = loadSocialAPIBaseOverride(); err != nil {
 		return nil, err
 	}
+	if cfg.PushRecheck, err = loadPushRecheck(); err != nil {
+		return nil, err
+	}
 	return cfg, nil
+}
+
+// loadPushRecheck 读取复核间隔：时长写法同 SSE（25s、500ms 或毫秒整数），至少 1 毫秒。
+func loadPushRecheck() (PushRecheckConfig, error) {
+	result := PushRecheckConfig{WebSocket: security.DefaultRecheckInterval, SSE: security.DefaultRecheckInterval}
+	for _, item := range []struct {
+		name   string
+		values []*time.Duration
+	}{{envPushRecheck, []*time.Duration{&result.WebSocket, &result.SSE}}, {envWsCredentialCk, []*time.Duration{&result.WebSocket}}} {
+		text := os.Getenv(item.name)
+		if text == "" {
+			continue
+		}
+		value, err := config.ParseDuration(text)
+		if err != nil || value < time.Millisecond {
+			return result, fmt.Errorf("%s 不是有效的时长（如 25s、500ms 或毫秒整数，至少 1ms）", item.name)
+		}
+		for _, target := range item.values {
+			*target = value
+		}
+	}
+	return result, nil
 }
 
 // loadSocialAPIBaseOverride 测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE：只接受 http://127.0.0.1:端口（不带路径、查询串与账号），

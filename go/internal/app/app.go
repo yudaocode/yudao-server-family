@@ -13,6 +13,7 @@ import (
 	"yudao-server-family/go/internal/framework/captcha"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/redis"
+	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra"
 	"yudao-server-family/go/internal/system"
@@ -72,6 +73,14 @@ func Run(ctx context.Context, cfg *Config) error {
 	}()
 	slog.Info("API 访问日志", "enable", cfg.AccessLogEnable)
 	router := newRouter(systemModule, infraModule, web.APILogConfig{Dispatcher: logs, AccessLogEnable: cfg.AccessLogEnable})
+	// 推送连接的凭据复核（家族差异，见 security.TokenCheck）：WebSocket 在 serve 停止时、SSE 在 HTTP 停止开始时随
+	// 各自的 Shutdown 停止
+	check := security.BackendTokenCheck(systemModule.SecurityBackend())
+	infraModule.WebSocketHandler().StartRecheck(cfg.PushRecheck.WebSocket, check)
+	if sseHandler := infraModule.SseHandler(); sseHandler != nil {
+		sseHandler.StartRecheck(cfg.PushRecheck.SSE, check)
+	}
+	slog.Info("推送连接的凭据复核", "webSocket", cfg.PushRecheck.WebSocket.String(), "sse", cfg.PushRecheck.SSE.String())
 	// 定时任务（本地模式）：登记 system 的处理器后按 infra_job 开始调度；停止时先停调度、等处理器结束再关库
 	infraModule.RegisterJobHandlers(systemModule.JobHandlers()...)
 	if err := infraModule.StartJobs(ctx); err != nil {

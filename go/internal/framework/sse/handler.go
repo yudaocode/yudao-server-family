@@ -1,6 +1,7 @@
 package sse
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
 )
 
@@ -62,6 +64,7 @@ func (c Config) Validate() error {
 type Handler struct {
 	manager  *Manager
 	config   Config
+	recheck  *security.Rechecker
 	stop     chan struct{}
 	stopOnce sync.Once
 	stopped  chan struct{}
@@ -85,9 +88,32 @@ func (h *Handler) Register(router gin.IRoutes) {
 // Java 的 SmartLifecycle 在 Web 服务优雅停机之前执行；这里由 http.Server#RegisterOnShutdown 调用，
 // 否则 Shutdown 会一直等这些长连接。
 func (h *Handler) Shutdown() {
+	h.recheck.Stop()
 	h.stopOnce.Do(func() { close(h.stop) })
 	<-h.stopped
 	h.manager.Shutdown()
+}
+
+// StartRecheck 每隔 interval 用建连令牌复核全部连接，令牌失效的发 close TOKEN_INVALID 后结束（家族差异，见
+// security.TokenCheck；与心跳是两个定时器，心跳仍按建连令牌的过期时间关闭）；复核出错的保留。只在开始对外服务前
+// 调用一次，Shutdown 时停止。
+func (h *Handler) StartRecheck(interval time.Duration, check security.TokenCheck) {
+	h.recheck = security.StartRechecker(interval, func(ctx context.Context) { h.Recheck(ctx, check) })
+}
+
+// Recheck 复核一轮：已关闭与没有令牌的连接跳过。
+func (h *Handler) Recheck(ctx context.Context, check security.TokenCheck) {
+	for _, connection := range h.manager.all() {
+		if ctx.Err() != nil {
+			return
+		}
+		if connection.closed.Load() || connection.token == "" ||
+			security.TokenStillValid(ctx, check, connection.token, "SSE", connection.id) {
+			continue
+		}
+		slog.Info("推送连接的令牌已失效，关闭连接", "kind", "SSE", "connection", connection.id, "user", connection.userKey())
+		h.manager.close(connection, ReasonTokenInvalid)
+	}
 }
 
 // connect SseController#connect：clientId 不合法 400；停机中 503；否则先写 connected 事件，再保持连接直到被关闭、
@@ -100,6 +126,7 @@ func (h *Handler) connect(c *gin.Context) {
 		return
 	}
 	connection := newConnection(user.TenantID, user.UserType, user.ID, clientID, user.ExpiresTime, c.Writer, h.config.SendTimeout)
+	connection.token = web.ObtainAuthorization(c)
 	// 建立期间持有发送锁：注册之后投递的业务事件排在 connected 之后（Java 在响应返回前缓存早发的事件）
 	connection.lock <- struct{}{}
 	if !h.manager.register(connection) {

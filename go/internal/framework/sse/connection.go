@@ -33,6 +33,8 @@ type Connection struct {
 	userID      int64
 	clientID    string
 	expiresTime time.Time
+	// token 建连时认证用的令牌，定期复核用（家族差异，见 security.TokenCheck）；为空时不复核
+	token string
 
 	lastActive atomic.Int64 // 毫秒
 	failures   atomic.Int32

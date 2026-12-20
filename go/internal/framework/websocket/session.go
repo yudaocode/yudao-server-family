@@ -20,6 +20,9 @@ const (
 	// CloseReplaced 同一用户、同一 clientId、同一租户的新连接替换旧连接时，旧连接的关闭码
 	// （WebSocketSessionHandlerDecorator.CLOSE_STATUS_REPLACED）。
 	CloseReplaced = 4001
+	// CloseTokenInvalid 复核时建连令牌已失效的关闭码与原因（家族差异，见 security.TokenCheck）。
+	CloseTokenInvalid  = 4401
+	ReasonTokenInvalid = "TOKEN_INVALID"
 )
 
 // Session 一个已建立的 WebSocket 连接（Java WebSocketSession，属性里的登录用户与 clientId）。
@@ -28,7 +31,9 @@ type Session struct {
 	conn     *websocket.Conn
 	user     security.LoginUser
 	clientID string
-	writeMu  sync.Mutex
+	// token 建连时认证用的令牌（请求头或 token 参数），定期复核用
+	token   string
+	writeMu sync.Mutex
 	// closing 已发出关闭帧（Java 的会话已关闭，isOpen 为 false）：之后收到的消息不再处理，发送跳过。
 	closing atomic.Bool
 }
