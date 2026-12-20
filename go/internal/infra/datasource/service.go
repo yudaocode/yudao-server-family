@@ -190,7 +190,7 @@ func (s *Service) GetDataSourceConfigList(ctx context.Context) ([]*DataSourceCon
 // OpenDataSource 打开数据源的连接，供代码生成读取表结构（Java DatabaseTableServiceImpl 每次新建 JDBC 连接）。
 // 配置不存在时按系统异常（hutool Assert.notNull 的 IllegalArgumentException）。主库复用本服务的连接池，返回的
 // closeFn 不关闭它；其它数据源新建连接，用完由调用方 closeFn 关闭。
-func (s *Service) OpenDataSource(ctx context.Context, id int64) (conn *sql.DB, dialect Dialect, closeFn func(), err error) {
+func (s *Service) OpenDataSource(ctx context.Context, id int64) (conn *sql.DB, dbType fwdb.DbType, closeFn func(), err error) {
 	config, err := s.GetDataSourceConfig(ctx, id)
 	if err != nil {
 		return nil, "", nil, err
@@ -203,21 +203,21 @@ func (s *Service) OpenDataSource(ctx context.Context, id int64) (conn *sql.DB, d
 		if err != nil {
 			return nil, "", nil, err
 		}
-		dialect = DialectMySQL
-		if s.db.Dialector.Name() == "postgres" {
-			dialect = DialectPostgreSQL
+		dbType = fwdb.DbTypeMySQL
+		if fwdb.IsPostgres(s.db) {
+			dbType = fwdb.DbTypePostgreSQL
 		}
-		return conn, dialect, func() {}, nil
+		return conn, dbType, func() {}, nil
 	}
 	password := ""
 	if config.Password != nil {
 		password = *config.Password
 	}
-	conn, dialect, err = OpenJDBC(ctx, config.URL, config.Username, password)
+	conn, dbType, err = OpenJDBC(ctx, config.URL, config.Username, password)
 	if err != nil {
 		return nil, "", nil, err
 	}
-	return conn, dialect, func() { _ = conn.Close() }, nil
+	return conn, dbType, func() { _ = conn.Close() }, nil
 }
 
 func (s *Service) validateDataSourceConfigExists(ctx context.Context, id *int64) error {

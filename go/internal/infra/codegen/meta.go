@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"yudao-server-family/go/internal/infra/datasource"
+	fwdb "yudao-server-family/go/internal/framework/db"
 )
 
 // 读取数据库表结构，对应 Java DatabaseTableServiceImpl（MyBatis Plus Generator 3.5.18.1 基于 JDBC DatabaseMetaData）。
@@ -167,11 +167,11 @@ func javaTypeOf(jdbcType string, length, scale int64) string {
 // metaReader 一个数据源连接上的表结构读取。
 type metaReader struct {
 	conn    *sql.DB
-	dialect datasource.Dialect
+	dialect fwdb.DbType
 }
 
 func (r metaReader) checkDialect() error {
-	if r.dialect != datasource.DialectMySQL && r.dialect != datasource.DialectPostgreSQL {
+	if r.dialect != fwdb.DbTypeMySQL && r.dialect != fwdb.DbTypePostgreSQL {
 		return fmt.Errorf("代码生成只支持读取 MySQL、PostgreSQL 数据源的表结构（当前为 %s）", r.dialect)
 	}
 	return nil
@@ -248,7 +248,7 @@ func (r metaReader) allTables(ctx context.Context) ([]dbTable, error) {
 	}
 	query := "SELECT CAST(TABLE_NAME AS CHAR), CAST(TABLE_COMMENT AS CHAR) " +
 		"FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'"
-	if r.dialect == datasource.DialectPostgreSQL {
+	if r.dialect == fwdb.DbTypePostgreSQL {
 		query = "SELECT c.relname::text, obj_description(c.oid, 'pg_class') " +
 			"FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
 			"WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')"
@@ -340,7 +340,7 @@ func (r metaReader) getTable(ctx context.Context, name string) (*dbTableInfo, er
 	sortByName(matched)
 	table := matched[0]
 	readFields := r.mysqlFields
-	if r.dialect == datasource.DialectPostgreSQL {
+	if r.dialect == fwdb.DbTypePostgreSQL {
 		readFields = r.postgresFields
 	}
 	columns, err := readFields(ctx, table.Name)

@@ -14,6 +14,8 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+
+	fwdb "yudao-server-family/go/internal/framework/db"
 )
 
 // connectTimeout 连接校验的超时（Java 走 JDBC 驱动的默认值：Connector/J 不限时，pgjdbc 10 秒）。
@@ -179,18 +181,17 @@ func openMySQL(parsed *jdbcURL, host jdbcHost, username, password string) (*sql.
 	return sql.OpenDB(connector), nil
 }
 
-// Dialect 外部数据源的数据库类型。
-type Dialect string
-
-// 已编入驱动的数据库类型。
-const (
-	DialectMySQL      Dialect = "mysql"
-	DialectPostgreSQL Dialect = "postgresql"
-)
+// dbType 地址对应的数据库类型。
+func (u jdbcURL) dbType() fwdb.DbType {
+	if u.kind == "mysql" {
+		return fwdb.DbTypeMySQL
+	}
+	return fwdb.DbTypePostgreSQL
+}
 
 // OpenJDBC 按 JDBC 地址打开一个外部数据源的连接（代码生成读取表结构用，每次请求新建、用完即关）。多个主机依次尝试，
 // 第一个能连上的为准；地址不支持或都连不上时返回错误（Java 由 MyBatis Plus Generator 建连失败，按系统异常处理）。
-func OpenJDBC(ctx context.Context, rawURL, username, password string) (*sql.DB, Dialect, error) {
+func OpenJDBC(ctx context.Context, rawURL, username, password string) (*sql.DB, fwdb.DbType, error) {
 	parsed, ok := parseJDBCURL(rawURL)
 	if !ok {
 		return nil, "", errors.New("不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://）")
@@ -212,7 +213,7 @@ func OpenJDBC(ctx context.Context, rawURL, username, password string) (*sql.DB, 
 		if err == nil {
 			if err = conn.PingContext(pingCtx); err == nil {
 				conn.SetMaxOpenConns(1)
-				return conn, Dialect(parsed.kind), nil
+				return conn, parsed.dbType(), nil
 			}
 			_ = conn.Close()
 		}
