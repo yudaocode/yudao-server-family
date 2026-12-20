@@ -34,7 +34,7 @@ from app.system.sms.client import (
     http_client,
     new_client,
 )
-from app.system.sms.javamap import percent_code
+from app.system.sms.map_utils import percent_code
 from app.system.sms.types import (
     ChannelProperties,
     JavaError,

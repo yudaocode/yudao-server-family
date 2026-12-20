@@ -1,5 +1,5 @@
 """社交客户端与社交用户，对应 Java SocialClientServiceImpl（授权与客户端管理）、SocialUserServiceImpl（规则同 Go 参照
-`internal/system/social`，与 Rust 一致）。平台请求在 `social/provider.py`。
+`internal/system/social`，与 Rust 一致）。平台请求在 `social/provider/`。
 
 与 Java 的差异见 python/AGENTS.md 第 13 节「社交登录的差异」：
 - 凭据只取启用的社交客户端，不合并 yaml 的全局配置；

@@ -80,12 +80,13 @@ from app.system.oauth2 import token_router as oauth2_token_router
 from app.system.oauth2.client_service import OAuth2ClientService
 from app.system.oauth2.token_service import OAuth2TokenService
 from app.system.permission import router as permission_router
+from app.system.permission.grant import PermissionGrantService
 from app.system.permission.menu import MenuService
 from app.system.permission.role import RoleService
 from app.system.permission.service import PermissionService
 from app.system.post import router as post_router
 from app.system.post.service import PostService
-from app.system.security_backend import SystemSecurityBackend
+from app.system.security import SystemSecurityBackend
 from app.system.sms import router as sms_router
 from app.system.sms.code import SmsCodeConfig, SmsCodeService
 from app.system.sms.service import SmsService
@@ -129,6 +130,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     file_configs = FileConfigService(database)
     files = FileService(database, file_configs)
     permissions = PermissionService(database, depts)
+    grants = PermissionGrantService(database, permissions)
     operate_logs = OperateLogService(database)
     clients = OAuth2ClientService(database)
     tokens = OAuth2TokenService(database, redis, users, clients)
@@ -162,7 +164,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
         return None if found is None else found["value"]
 
     user_admin.set_config_value(config_value)
-    tenant_admin = TenantAdminService(database, user_admin, roles, permissions, log_writer)
+    tenant_admin = TenantAdminService(database, user_admin, roles, permissions, grants, log_writer)
     api_logs = ApiLogService(database)
     job_logs = JobLogService(database)
     api_log_dispatcher = ApiLogDispatcher(api_logs)
@@ -232,7 +234,7 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     post_router.register(routes, posts)
     dict_router.register(routes, dicts)
     area_router.register(routes)
-    permission_router.register(routes, roles, menus, permissions)
+    permission_router.register(routes, roles, menus, permissions, grants)
     user_router.register(routes, user_admin, dicts)
     operate_log.register(routes, operate_logs)
     login_log.register(routes, login_logs)

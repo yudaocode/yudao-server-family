@@ -1,4 +1,4 @@
-"""短信渠道用到的 Java / Hutool 语义（同 Go 参照 `system/sms/javamap_test.go`）。
+"""短信渠道用到的 Java / Hutool 语义（同 Go 参照 `system/sms/map_utils_test.go`）。
 
 `fixtures/sms_hutool_probe.tsv` 原样复制自 Go 参照的 probeData：Java 探针（HutoolProbe、HutoolProbe2、HutoolProbe3、
 HuaweiProbe，Hutool 5.8.48、JDK 17、时区 Asia/Shanghai）的实测输出，每行「标签 TAB 输入 TAB 结果…」，非 ASCII 与反斜杠
@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.framework.common.util.json import object_string, parse_first
-from app.system.sms.javamap import (
+from app.system.sms.map_utils import (
     BigDec,
     HutoolValue,
     Kind,
@@ -129,7 +129,7 @@ def test_linked_map_entries_keep_first_position_last_value() -> None:
 def test_hutool_json_writes_like_java() -> None:
     lines = probe_lines("HUTOOL_JSON")
     assert len(lines) == 11
-    from app.system.sms.javamap import from_java_value
+    from app.system.sms.map_utils import from_java_value
 
     for fields in lines:
         try:

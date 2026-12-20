@@ -1,4 +1,4 @@
-"""渠道客户端用到的 Java / Hutool 语义（同 Go 参照 `system/sms/javamap.go`）：HashMap 遍历顺序、LinkedHashMap 去重、
+"""渠道客户端用到的 Java / Hutool 语义（同 Go 参照 `system/sms/map_utils.go`）：HashMap 遍历顺序、LinkedHashMap 去重、
 Hutool JSON 的读取与写出、JSONObject 的取值转换（getStr、getBool、getInt、getLong、getLocalDateTime）、
 HttpUtil.decodeParamMap 以及若干 JDK 字符串与时间解析。期望值来自 Java 探针的实测输出（Hutool 5.8.48、JDK 17）。
 

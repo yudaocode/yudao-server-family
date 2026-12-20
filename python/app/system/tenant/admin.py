@@ -5,7 +5,7 @@
   异步写入）；
 - 并发一致性增强（Java 默认隔离级别且不加锁）：修改租户、修改套餐在 READ COMMITTED 事务里先锁租户行或套餐行
   （FOR UPDATE）；创建租户、修改租户对套餐行加共享锁（FOR SHARE），修改租户换套餐时原、新套餐行按编号升序加锁；
-  与角色菜单分配（PermissionService#assign_role_menu_in_tenant 对租户行、套餐行加共享锁）串行；
+  与角色菜单分配（PermissionGrantService#assign_role_menu_in_tenant 对租户行、套餐行加共享锁）串行；
 - websites 的 null 成员在绑定时按系统异常拒绝（Java 会以文本 null 存进库）。
 
 与 Go 参照的差异：删除租户、套餐按 MyBatis-Plus 3.5.18 deleteById/deleteByIds 的行为补 updater、update_time
@@ -45,6 +45,7 @@ from app.system.enums import (
     TENANT_WEBSITE_DUPLICATE,
 )
 from app.system.models.tables import PACKAGE_ID_SYSTEM
+from app.system.permission.grant import PermissionGrantService
 from app.system.permission.role import RoleService
 from app.system.permission.schemas import RoleSaveReqVO
 from app.system.permission.service import PermissionService
@@ -72,12 +73,14 @@ class TenantAdminService:
         users: UserAdminService,
         roles: RoleService,
         permissions: PermissionService,
+        grants: PermissionGrantService,
         logs: OperateLogWriter | None,
     ) -> None:
         self._db = database
         self._users = users
         self._roles = roles
         self._permissions = permissions
+        self._grants = grants
         self._logs = logs
 
     # ---------- 租户 ----------
@@ -116,7 +119,7 @@ class TenantAdminService:
             role_id, role_record = await self._roles.create_role(session, scope, operator, role_req, ROLE_TYPE_SYSTEM)
             records.append(role_record)
             # 历史套餐的菜单含 null 成员时 assign_role_menu 按系统异常抛出，租户、角色一起回滚（Java 同）
-            await self._permissions.assign_role_menu(
+            await self._grants.assign_role_menu(
                 session, scope, operator, role_id, parse_long_set_keep_null(package["menu_ids"]) or []
             )
             # createUser（TenantConvert#convert02）
@@ -126,7 +129,7 @@ class TenantAdminService:
             user_id, user_record = await self._users.create_user_in(session, scope, CREATE_IGNORE, operator, user_req)
             if user_record is not None:
                 records.append(user_record)
-            await self._permissions.assign_user_role(session, scope, operator, user_id, [role_id])
+            await self._grants.assign_user_role(session, scope, operator, user_id, [role_id])
             await repository.update_tenant(session, tenant_id, {"contact_user_id": user_id}, now, operator)
         await dispatch(self._logs, tenant_id, request, *records)
         return tenant_id
@@ -172,12 +175,12 @@ class TenantAdminService:
         allowed = set(menu_ids)
         for row in roles:
             if row["code"] == ROLE_CODE_TENANT_ADMIN:
-                await self._permissions.assign_role_menu(session, scope, operator, row["id"], menu_ids)
+                await self._grants.assign_role_menu(session, scope, operator, row["id"], menu_ids)
                 logger.info("租户管理员的菜单改为套餐菜单", extra={"roleId": row["id"], "tenantId": tenant_id})
                 continue
             current = await self._permissions.role_menu_ids_in(session, scope, row["id"], row)
             kept = [item for item in current if item in allowed]
-            await self._permissions.assign_role_menu(session, scope, operator, row["id"], kept)
+            await self._grants.assign_role_menu(session, scope, operator, row["id"], kept)
             logger.info("角色的菜单与套餐取交集", extra={"roleId": row["id"], "tenantId": tenant_id})
 
     async def delete_tenant(self, operator: int | None, tenant_id: int) -> None:

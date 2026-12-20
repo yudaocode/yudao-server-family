@@ -15,6 +15,7 @@ from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import authorize, login_user, operate_request, operator, tenant_scope
 from app.framework.web.validation import validate
+from app.system.permission.grant import PermissionGrantService
 from app.system.permission.menu import MenuService
 from app.system.permission.role import RoleService
 from app.system.permission.schemas import (
@@ -30,10 +31,16 @@ from app.system.permission.schemas import (
 from app.system.permission.service import NullMemberError, PermissionService, filter_disable_menus
 
 
-def register(routes: RouteGroup, roles: RoleService, menus: MenuService, permissions: PermissionService) -> None:
+def register(
+    routes: RouteGroup,
+    roles: RoleService,
+    menus: MenuService,
+    permissions: PermissionService,
+    grants: PermissionGrantService,
+) -> None:
     _register_roles(routes, roles)
     _register_menus(routes, menus)
-    _register_permissions(routes, roles, permissions)
+    _register_permissions(routes, roles, permissions, grants)
 
 
 def _register_roles(routes: RouteGroup, service: RoleService) -> None:
@@ -164,7 +171,9 @@ def _register_menus(routes: RouteGroup, service: MenuService) -> None:
         return success(MenuRespVO.of(row) if row is not None else None)
 
 
-def _register_permissions(routes: RouteGroup, roles: RoleService, service: PermissionService) -> None:
+def _register_permissions(
+    routes: RouteGroup, roles: RoleService, service: PermissionService, grants: PermissionGrantService
+) -> None:
     assign_role_menu_permission = require_permission("system:permission:assign-role-menu")
     assign_user_role_permission = require_permission("system:permission:assign-user-role")
 
@@ -181,7 +190,7 @@ def _register_permissions(routes: RouteGroup, roles: RoleService, service: Permi
         req = await bind_json(request, PermissionAssignRoleMenuReqVO)
         assert req.role_id is not None
         scope = await tenant_scope(request)
-        await service.assign_role_menu_in_tenant(scope, operator(request), req.role_id, req.menu_ids)
+        await grants.assign_role_menu_in_tenant(scope, operator(request), req.role_id, req.menu_ids)
         return success(True)
 
     @routes.route(
@@ -216,5 +225,5 @@ def _register_permissions(routes: RouteGroup, roles: RoleService, service: Permi
         req = await bind_json(request, PermissionAssignUserRoleReqVO)
         assert req.user_id is not None
         scope = await tenant_scope(request)
-        await service.assign_admin_user_role(scope, operator(request), req.user_id, req.role_ids)
+        await grants.assign_admin_user_role(scope, operator(request), req.user_id, req.role_ids)
         return success(True)

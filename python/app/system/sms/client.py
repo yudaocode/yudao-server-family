@@ -32,7 +32,7 @@ from app.system.enums import (
     CHANNEL_QINIU,
     CHANNEL_TENCENT,
 )
-from app.system.sms.javamap import (
+from app.system.sms.map_utils import (
     HutoolValue,
     JavaHashMap,
     Kind,
