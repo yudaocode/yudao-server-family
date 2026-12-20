@@ -1,4 +1,4 @@
-package javaprops
+package properties
 
 import (
 	"bufio"

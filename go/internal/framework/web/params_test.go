@@ -11,7 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 )
 
 // 期望文案来自 Spring 6.2.19 RequestParamMethodArgumentResolver 实跑（output/go/spring-probe/result-resolver*.log）。

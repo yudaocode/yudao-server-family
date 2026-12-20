@@ -9,9 +9,9 @@ import (
 
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/exception"
-	"yudao-server-family/go/internal/framework/javajson"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
@@ -45,7 +45,7 @@ type UserLookup func(ctx context.Context, userID int64) (mobile *string, err err
 
 // SendSingleSmsToAdmin SmsSendServiceImpl#sendSingleSmsToAdmin：mobile 为空时取用户的手机号（userId 为 null 时查不到）。
 func (s *Service) SendSingleSmsToAdmin(ctx context.Context, operator *int64, mobile string, userID *int64, lookup UserLookup,
-	templateCode string, templateParams javajson.Value) (int64, error) {
+	templateCode string, templateParams json.Value) (int64, error) {
 	if mobile == "" && userID != nil && lookup != nil {
 		found, err := lookup(ctx, *userID)
 		if err != nil {
@@ -62,14 +62,14 @@ func (s *Service) SendSingleSmsToAdmin(ctx context.Context, operator *int64, mob
 // SendSingleSms SmsSendServiceImpl#sendSingleSms：校验模板 → 渠道 → 手机号 → 模板参数；模板与渠道都开启时写 INIT 日志
 // 并在后台发送，否则写 IGNORE 日志、不发送。templateParams 为 null 而模板有参数时 Java 空指针，按系统异常。
 func (s *Service) SendSingleSms(ctx context.Context, operator *int64, mobile string, userID *int64, userType *int,
-	templateCode string, templateParams javajson.Value) (int64, error) {
+	templateCode string, templateParams json.Value) (int64, error) {
 	return s.sendSingleSms(ctx, operator, mobile, userID, userType, templateCode, templateParams, "")
 }
 
 // sendSingleSms SendSingleSms 的实现。maskKey 非空时日志的正文与参数把该参数换成 MaskedValue（认证验证码），渠道照常
 // 收到原值；Java 原样记录。日志的渠道编码取实际发送的渠道（Java 取模板上冗余的渠道编码，渠道改编码后两者不同）。
 func (s *Service) sendSingleSms(ctx context.Context, operator *int64, mobile string, userID *int64, userType *int,
-	templateCode string, templateParams javajson.Value, maskKey string) (int64, error) {
+	templateCode string, templateParams json.Value, maskKey string) (int64, error) {
 	template, err := s.templateByCode(ctx, templateCode)
 	if err != nil {
 		return 0, err
@@ -94,7 +94,7 @@ func (s *Service) sendSingleSms(ctx context.Context, operator *int64, mobile str
 	isSend := template.Status == enums.StatusEnable && channel.Status == enums.StatusEnable
 	logParams := templateParams
 	if maskKey != "" {
-		logParams = templateParams.With(maskKey, javajson.StringOf(MaskedValue))
+		logParams = templateParams.With(maskKey, json.StringOf(MaskedValue))
 	}
 	content := notify.FormatContent(template.Content, logParams)
 	logID, err := s.createSmsLog(ctx, operator, mobile, userID, userType, isSend, template, channel.Code, content, logParams)
@@ -127,7 +127,7 @@ func (s *Service) runBackground(logID int64, send func()) {
 }
 
 // buildTemplateParams SmsSendServiceImpl#buildTemplateParams：按模板的参数名顺序（可重复）取值，值为 null 时报缺失。
-func buildTemplateParams(template *model.SmsTemplate, templateParams javajson.Value) ([]KeyValue, error) {
+func buildTemplateParams(template *model.SmsTemplate, templateParams json.Value) ([]KeyValue, error) {
 	keys, err := notify.DecodeParams(template.Params)
 	if err != nil {
 		return nil, err
@@ -155,7 +155,7 @@ func buildTemplateParams(template *model.SmsTemplate, templateParams javajson.Va
 // createSmsLog SmsLogServiceImpl#createSmsLog：templateParams 为 null 时不写该列（NOT_NULL 字段策略），由数据库报
 // template_params 没有默认值。
 func (s *Service) createSmsLog(ctx context.Context, operator *int64, mobile string, userID *int64, userType *int, isSend bool,
-	template *model.SmsTemplate, channelCode, content string, templateParams javajson.Value) (int64, error) {
+	template *model.SmsTemplate, channelCode, content string, templateParams json.Value) (int64, error) {
 	sendStatus := SendStatusIgnore
 	if isSend {
 		sendStatus = SendStatusInit

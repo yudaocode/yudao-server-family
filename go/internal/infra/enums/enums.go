@@ -1,7 +1,7 @@
 // Package enums 是 infra 模块的错误码与枚举，对应 Java module/infra/enums。
 package enums
 
-import "yudao-server-family/go/internal/framework/exception"
+import "yudao-server-family/go/internal/framework/common/exception"
 
 // 错误码，数值与文案与 Java ErrorCodeConstants 一致（只列出已用到的项）。
 var (

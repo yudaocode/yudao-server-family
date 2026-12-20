@@ -1,4 +1,4 @@
-package hutool
+package str
 
 import "testing"
 

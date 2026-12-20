@@ -6,8 +6,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
-	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/operatelog"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"

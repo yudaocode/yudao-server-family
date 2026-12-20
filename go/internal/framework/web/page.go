@@ -5,7 +5,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 )
 
 // PageSizeNone Java PageParam.PAGE_SIZE_NONE：不分页、查全部（导出接口在校验分页参数后设置）。

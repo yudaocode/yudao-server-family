@@ -13,15 +13,15 @@ import (
 )
 
 func main() {
-	config, err := app.LoadConfig()
+	cfg, err := app.LoadConfig()
 	if err != nil {
 		slog.Error("配置不正确", "error", err)
 		os.Exit(2)
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: config.LogLevel})))
+	cfg.InitLogger()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := app.Run(ctx, config); err != nil {
+	if err := app.Run(ctx, cfg); err != nil {
 		slog.Error("服务异常退出", "error", err)
 		os.Exit(1)
 	}

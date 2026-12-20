@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 )
 
 // datetimeFormatCases testdata/datetime_format_probe.tsv 的行数：文件被截短时失败，而不是少比对几条。

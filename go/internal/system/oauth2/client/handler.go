@@ -5,7 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"yudao-server-family/go/internal/framework/hutool"
+	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/model"
 	"yudao-server-family/go/internal/system/notify"
@@ -32,7 +32,7 @@ type OAuth2ClientSaveReqVO struct {
 
 // Check @AssertTrue isAdditionalInformationJson：StrUtil.isEmpty 或 JsonUtils.isJson（hutool JSONUtil.isTypeJSON）。
 func (r *OAuth2ClientSaveReqVO) Check() string {
-	if r.AdditionalInformation != nil && *r.AdditionalInformation != "" && !hutool.IsTypeJSON(*r.AdditionalInformation) {
+	if r.AdditionalInformation != nil && *r.AdditionalInformation != "" && !str.IsTypeJSON(*r.AdditionalInformation) {
 		return "附加信息必须是 JSON 格式"
 	}
 	return ""

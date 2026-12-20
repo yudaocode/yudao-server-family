@@ -6,7 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 )
 
 // QueryBinder 绑定 GET 查询对象（Spring `@ModelAttribute` 数据绑定）：先逐个做类型转换并收集错误，再做 `@Valid`

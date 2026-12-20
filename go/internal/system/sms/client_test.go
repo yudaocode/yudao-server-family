@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/util/json"
 )
 
 // javaVectors 是 output/probes/sms/SmsSignProbe.java 按各客户端源码逐行转写后的输出（vectors.txt），固定了时间、随机数与密钥：
@@ -418,7 +418,7 @@ func TestDingTalkMatchesJavaVector(t *testing.T) {
 	}
 	content := strings.ReplaceAll(vector(t, "DINGTALK_CONTENT"), `\n`, "\n")
 	// Java 的请求体是 HashMap，遍历顺序为 text 在前、msgtype 在后（HutoolProbe 的 HASHMAP_ORDER 实测）
-	wantBody := `{"text":{"content":` + javajson.Quote(content) + `},"msgtype":"text"}`
+	wantBody := `{"text":{"content":` + json.Quote(content) + `},"msgtype":"text"}`
 	if got.body != wantBody {
 		t.Errorf("请求体\n得到 %s\n期望 %s", got.body, wantBody)
 	}

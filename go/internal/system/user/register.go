@@ -3,9 +3,9 @@ package user
 import (
 	"context"
 
+	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/exception"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"

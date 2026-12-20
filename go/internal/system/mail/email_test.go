@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/util/json"
 )
 
 // unescapeProbe 还原探针输入：`\uXXXX` 为一个 UTF-16 码元（样本里没有代理对）。
@@ -87,9 +87,9 @@ func TestParseTitleAndContentParams(t *testing.T) {
 	}
 }
 
-func parseJSONValue(t *testing.T, text string) javajson.Value {
+func parseJSONValue(t *testing.T, text string) json.Value {
 	t.Helper()
-	value, err := javajson.Parse([]byte(text), 0)
+	value, err := json.Parse([]byte(text), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

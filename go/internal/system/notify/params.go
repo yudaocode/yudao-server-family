@@ -2,13 +2,13 @@ package notify
 
 import (
 	"bytes"
-	"encoding/json"
+	stdjson "encoding/json"
 	"errors"
 	"regexp"
 	"strings"
 
+	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/javajson"
 )
 
 // paramsPattern NotifyTemplateServiceImpl.PATTERN_PARAMS `\{(.*?)}`：预编译的 Pattern 不带 DOTALL，`.` 不匹配 Java 的行终止符
@@ -27,8 +27,8 @@ func ParseTemplateContentParams(content string) []string {
 // FormatContent NotifyTemplateServiceImpl#formatNotifyTemplateContent（Hutool 5.8.48 StrUtil.format(template, map)）：
 // 参数为 null 或空时原样返回；否则按 Map 的顺序逐个把 `{键}` 全部替换成值的 Java toString，值为 null 的键跳过。替换是
 // 依次进行的，前面替换进去的文本里的 `{键}` 也会被后面的键替换。
-func FormatContent(content string, params javajson.Value) string {
-	if params.Kind() != javajson.Object {
+func FormatContent(content string, params json.Value) string {
+	if params.Kind() != json.Object {
 		return content
 	}
 	for _, key := range params.Keys() {
@@ -49,7 +49,7 @@ func EncodeParams(params []string) string {
 		if i > 0 {
 			builder.WriteByte(',')
 		}
-		javajson.WriteString(&builder, param)
+		json.WriteString(&builder, param)
 	}
 	builder.WriteByte(']')
 	return builder.String()
@@ -67,20 +67,20 @@ func DecodeParams(text *string) ([]*string, error) {
 	if text == nil || !db.HasText(*text) {
 		return nil, nil
 	}
-	value, err := javajson.Parse([]byte(*text), 0)
+	value, err := json.Parse([]byte(*text), 0)
 	if err != nil {
 		return nil, err
 	}
 	if value.IsNull() {
 		return nil, nil
 	}
-	if value.Kind() != javajson.Array {
+	if value.Kind() != json.Array {
 		return nil, errParamsNotStrings
 	}
 	// 数字的原文（Jackson getValueAsString 取输入文本，如 1.0、1E5）：javajson 只保留数值，另按标准库取第一个根值
-	// 各成员的原文（Decode 只读一个值，同 javajson.Parse 不看其后的文本）
-	var raw []json.RawMessage
-	if err := json.NewDecoder(strings.NewReader(*text)).Decode(&raw); err != nil || len(raw) != value.Len() {
+	// 各成员的原文（Decode 只读一个值，同 json.Parse 不看其后的文本）
+	var raw []stdjson.RawMessage
+	if err := stdjson.NewDecoder(strings.NewReader(*text)).Decode(&raw); err != nil || len(raw) != value.Len() {
 		return nil, errParamsNotStrings
 	}
 	params := make([]*string, 0, value.Len())
@@ -88,12 +88,12 @@ func DecodeParams(text *string) ([]*string, error) {
 		item := value.Index(i)
 		var param string
 		switch item.Kind() {
-		case javajson.Null:
+		case json.Null:
 			params = append(params, nil)
 			continue
-		case javajson.Object, javajson.Array:
+		case json.Object, json.Array:
 			return nil, errParamsNotStrings
-		case javajson.String, javajson.Bool:
+		case json.String, json.Bool:
 			param = item.JavaString()
 		default:
 			param = string(bytes.TrimSpace(raw[i]))
@@ -104,16 +104,16 @@ func DecodeParams(text *string) ([]*string, error) {
 }
 
 // decodeTemplateParams 读取站内信的模板参数（JacksonTypeHandler，`Map<String, Object>`）：NULL 与空白文本为 null。
-func decodeTemplateParams(text *string) (javajson.Value, error) {
+func decodeTemplateParams(text *string) (json.Value, error) {
 	if text == nil || !db.HasText(*text) {
-		return javajson.Value{}, nil
+		return json.Value{}, nil
 	}
-	value, err := javajson.Parse([]byte(*text), 0)
+	value, err := json.Parse([]byte(*text), 0)
 	if err != nil {
-		return javajson.Value{}, err
+		return json.Value{}, err
 	}
-	if !value.IsNull() && value.Kind() != javajson.Object {
-		return javajson.Value{}, errors.New("system_notify_message.template_params 不是 JSON 对象")
+	if !value.IsNull() && value.Kind() != json.Object {
+		return json.Value{}, errors.New("system_notify_message.template_params 不是 JSON 对象")
 	}
 	return value, nil
 }
@@ -135,7 +135,7 @@ func (l ParamList) MarshalJSON() ([]byte, error) {
 		if param == nil {
 			builder.WriteString("null")
 		} else {
-			javajson.WriteString(&builder, *param)
+			json.WriteString(&builder, *param)
 		}
 	}
 	builder.WriteByte(']')

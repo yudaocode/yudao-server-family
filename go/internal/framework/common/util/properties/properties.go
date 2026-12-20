@@ -1,4 +1,4 @@
-// Package javaprops JDK 17 java.util.Properties 的 load(Reader) 与遍历顺序。
+// Package properties JDK 17 java.util.Properties 的 load(Reader) 与遍历顺序。
 //
 // Spring Data Redis 把 INFO 的文本按 Properties#load 解析（Converters#toProperties），Jackson 序列化 Properties 与
 // RedisConvert 的 forEach 都按底层 ConcurrentHashMap(8) 的遍历顺序。本包移植 Properties.LineReader、loadConvert 与
@@ -7,7 +7,7 @@
 //
 // 文本按 UTF-16 码元处理（与 Java char 一致）；输入里的非法 UTF-8 按 Go 的规则逐字节替换为 U+FFFD，
 // Java 解码器对截断的多字节序列可能只替换一次（Redis INFO 是 ASCII，不涉及）。
-package javaprops
+package properties
 
 import (
 	"errors"

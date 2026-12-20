@@ -12,7 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 )
 
 // multipart/form-data 请求体按 Servlet 参数解析的上限，取固定 Java 的实际配置：

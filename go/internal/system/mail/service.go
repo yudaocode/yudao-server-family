@@ -13,10 +13,10 @@ import (
 
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/json"
+	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/exception"
-	"yudao-server-family/go/internal/framework/hutool"
-	"yudao-server-family/go/internal/framework/javajson"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
@@ -441,7 +441,7 @@ func (s *Service) GetMailLogPage(ctx context.Context, req *MailLogPageReqVO) (we
 		q = db.EqIfPresent(q, "template_id", req.TemplateID)
 		q = db.EqIfPresent(q, "send_status", req.SendStatus)
 		q = db.BetweenIfPresent(q, "send_time", req.SendTime[0], req.SendTime[1])
-		if req.ToMail != nil && !hutool.IsBlank(*req.ToMail) {
+		if req.ToMail != nil && !str.IsBlank(*req.ToMail) {
 			q = q.Where(db.FindInSet(s.db, "to_mails"), *req.ToMail)
 		}
 		return q
@@ -464,7 +464,7 @@ func (s *Service) GetMailLogPage(ctx context.Context, req *MailLogPageReqVO) (we
 
 // SendSingleMailToAdmin MailSendService#sendSingleMailToAdmin。
 func (s *Service) SendSingleMailToAdmin(ctx context.Context, operator *int64, userID *int64, lookup UserMailLookup,
-	toMails, ccMails, bccMails []*string, templateCode string, templateParams javajson.Value) (int64, error) {
+	toMails, ccMails, bccMails []*string, templateCode string, templateParams json.Value) (int64, error) {
 	userType := security.UserTypeAdmin
 	return s.SendSingleMail(ctx, operator, toMails, ccMails, bccMails, userID, &userType, lookup, templateCode, templateParams)
 }
@@ -473,7 +473,7 @@ func (s *Service) SendSingleMailToAdmin(ctx context.Context, operator *int64, us
 // 非法邮箱按 Hutool Validator.isEmail 丢弃并去重；没有收件人时报 1_002_025_001。模板开启时写 INIT 日志并在后台发送，
 // 否则写 IGNORE 日志不发送。日志的 template_title 是模板原标题，正文是替换参数并经 Jsoup 处理后的 HTML。
 func (s *Service) SendSingleMail(ctx context.Context, operator *int64, toMails, ccMails, bccMails []*string,
-	userID *int64, userType *int, lookup UserMailLookup, templateCode string, templateParams javajson.Value) (int64, error) {
+	userID *int64, userType *int, lookup UserMailLookup, templateCode string, templateParams json.Value) (int64, error) {
 	template, err := s.templateByCode(ctx, templateCode)
 	if err != nil {
 		return 0, err
@@ -572,7 +572,7 @@ func (m *mailSet) addAll(mails []*string) {
 
 // validateTemplateParams MailSendServiceImpl#validateTemplateParams：模板的每个参数名都要有非 null 的值；templateParams
 // 为 null 而模板有参数时 Java 空指针，按系统异常。
-func validateTemplateParams(template *model.MailTemplate, templateParams javajson.Value) error {
+func validateTemplateParams(template *model.MailTemplate, templateParams json.Value) error {
 	keys, err := notify.DecodeParams(template.Params)
 	if err != nil {
 		return err
@@ -595,7 +595,7 @@ func validateTemplateParams(template *model.MailTemplate, templateParams javajso
 }
 
 // formatMailTitle MailSendServiceImpl#formatMailTitle：替换参数后按 Java 的替换链反转义 HTML 实体（不解析 HTML）。
-func formatMailTitle(title string, params javajson.Value) string {
+func formatMailTitle(title string, params json.Value) string {
 	formatted := notify.FormatContent(title, params)
 	if formatted == "" {
 		return formatted
@@ -610,7 +610,7 @@ func formatMailTitle(title string, params javajson.Value) string {
 // createMailLog MailLogServiceImpl#createMailLog：templateParams 为 null 时不写该列（NOT_NULL 字段策略），由数据库报
 // template_params 没有默认值；收件人列按逗号连接（StringListTypeHandler）。
 func (s *Service) createMailLog(ctx context.Context, operator *int64, userID *int64, userType *int, to, cc, bcc []string,
-	account *model.MailAccount, template *model.MailTemplate, content string, templateParams javajson.Value, isSend bool) (int64, error) {
+	account *model.MailAccount, template *model.MailTemplate, content string, templateParams json.Value, isSend bool) (int64, error) {
 	status := SendStatusIgnore
 	if isSend {
 		status = SendStatusInit
@@ -649,10 +649,10 @@ func smtpAccountOf(account *model.MailAccount) SMTPAccount {
 		Host: account.Host, Port: account.Port, Username: account.Username, Password: account.Password,
 		SSL: bool(account.SslEnable), StartTLS: bool(account.StarttlsEnable), TimeoutMillis: account.Timeout,
 	}
-	if hutool.IsBlank(result.Host) {
+	if str.IsBlank(result.Host) {
 		result.Host = "smtp." + account.Mail[strings.IndexByte(account.Mail, '@')+1:]
 	}
-	if hutool.IsBlank(result.Username) {
+	if str.IsBlank(result.Username) {
 		result.Username = account.Mail
 	}
 	return result

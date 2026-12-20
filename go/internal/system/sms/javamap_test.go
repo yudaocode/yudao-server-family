@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/util/json"
 )
 
 // probeData Java 探针输出，见文件头。
@@ -563,9 +563,9 @@ func probeLines(tag string) []probeLine {
 	return lines
 }
 
-func mustJavaValue(t *testing.T, text string) javajson.Value {
+func mustJavaValue(t *testing.T, text string) json.Value {
 	t.Helper()
-	value, err := javajson.Parse([]byte(text), 0)
+	value, err := json.Parse([]byte(text), 0)
 	if err != nil {
 		t.Fatalf("解析 %s：%v", text, err)
 	}

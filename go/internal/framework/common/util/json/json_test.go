@@ -1,4 +1,4 @@
-package javajson
+package json
 
 import (
 	"errors"

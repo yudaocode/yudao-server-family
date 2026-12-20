@@ -9,7 +9,7 @@ import (
 	"context"
 	"time"
 
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/util/json"
 )
 
 // 渠道编码，对应 Java SmsChannelEnum。
@@ -31,7 +31,7 @@ const (
 // KeyValue 有序的模板参数（Java KeyValue<String, Object>），值是 Jackson 读到的 Map 成员。
 type KeyValue struct {
 	Key   string
-	Value javajson.Value
+	Value json.Value
 }
 
 // ChannelProperties 渠道配置，对应 Java SmsChannelProperties（由 SmsChannelDO 复制）。

@@ -6,8 +6,8 @@ import (
 )
 
 func TestLoadConfigSmsCode(t *testing.T) {
-	t.Setenv(envDatabaseURL, "mysql://u:p@127.0.0.1:1/db")
-	t.Setenv(envRedisURL, "redis://127.0.0.1:1/0")
+	t.Setenv("YUDAO_DATABASE_URL", "mysql://u:p@127.0.0.1:1/db")
+	t.Setenv("YUDAO_REDIS_URL", "redis://127.0.0.1:1/0")
 	for _, item := range []struct {
 		begin, end string
 		want       [2]int
@@ -44,8 +44,8 @@ func TestLoadConfigSmsCode(t *testing.T) {
 
 // 社交平台的测试地址只接受 http://127.0.0.1:端口。
 func TestLoadConfigSocialAPIBaseOverride(t *testing.T) {
-	t.Setenv(envDatabaseURL, "mysql://u:p@127.0.0.1:1/db")
-	t.Setenv(envRedisURL, "redis://127.0.0.1:1/0")
+	t.Setenv("YUDAO_DATABASE_URL", "mysql://u:p@127.0.0.1:1/db")
+	t.Setenv("YUDAO_REDIS_URL", "redis://127.0.0.1:1/0")
 	for value, want := range map[string]string{
 		"":                       "",
 		"http://127.0.0.1:8080":  "http://127.0.0.1:8080",

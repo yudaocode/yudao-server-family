@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"yudao-server-family/go/internal/framework/exception"
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/system/model"
 )
 
-func parseJSON(t *testing.T, text string) javajson.Value {
+func parseJSON(t *testing.T, text string) json.Value {
 	t.Helper()
-	value, err := javajson.Parse([]byte(text), 0)
+	value, err := json.Parse([]byte(text), 0)
 	if err != nil {
 		t.Fatalf("解析 %s：%v", text, err)
 	}
@@ -47,10 +47,10 @@ func TestBuildTemplateParams(t *testing.T) {
 		}
 	}
 	// templateParams 为 null：模板没有参数时照常，有参数时系统异常（Java 空指针）
-	if got, err = buildTemplateParams(params(`[]`), javajson.Value{}); err != nil || len(got) != 0 {
+	if got, err = buildTemplateParams(params(`[]`), json.Value{}); err != nil || len(got) != 0 {
 		t.Fatalf("无参数：%v %v", got, err)
 	}
-	_, err = buildTemplateParams(params(`["a"]`), javajson.Value{})
+	_, err = buildTemplateParams(params(`["a"]`), json.Value{})
 	var service *exception.ServiceError
 	if err == nil || errors.As(err, &service) {
 		t.Fatalf("templateParams 为 null：%v", err)

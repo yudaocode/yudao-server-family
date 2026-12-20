@@ -13,9 +13,9 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/exception"
-	"yudao-server-family/go/internal/framework/javajson"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
@@ -141,7 +141,7 @@ func (s *Service) SendSmsCode(ctx context.Context, scope tenant.Scope, operator 
 	if err != nil {
 		return err
 	}
-	params, err := javajson.Parse([]byte(`{"code":`+javajson.Quote(code)+`}`), 0)
+	params, err := json.Parse([]byte(`{"code":`+json.Quote(code)+`}`), 0)
 	if err != nil {
 		return err
 	}

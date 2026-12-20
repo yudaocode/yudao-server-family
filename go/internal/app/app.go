@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +15,7 @@ import (
 
 	"yudao-server-family/go/internal/framework/apilog"
 	"yudao-server-family/go/internal/framework/captcha"
+	"yudao-server-family/go/internal/framework/config"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/redis"
 	"yudao-server-family/go/internal/framework/web"
@@ -26,10 +26,10 @@ import (
 )
 
 // Run 启动服务，ctx 取消后优雅停止。
-func Run(ctx context.Context, config *Config) error {
-	slog.Info("时区", "timeZone", config.TimeZone.String())
-	web.SetTimeZone(config.TimeZone)
-	gdb, err := db.Open(config.DatabaseURL, config.TimeZone, config.DatabaseMaxOpenConns)
+func Run(ctx context.Context, cfg *Config) error {
+	slog.Info("时区", "timeZone", cfg.TimeZone.String())
+	web.SetTimeZone(cfg.TimeZone)
+	gdb, err := db.Open(cfg.DatabaseURL, cfg.TimeZone, cfg.DatabaseMaxOpenConns)
 	if err != nil {
 		return err
 	}
@@ -40,31 +40,31 @@ func Run(ctx context.Context, config *Config) error {
 	if err := db.CheckColumns(ctx, gdb, infra.RequiredColumns()); err != nil {
 		return err
 	}
-	redisClient, err := redis.Open(ctx, config.RedisURL)
+	redisClient, err := redis.Open(ctx, cfg.RedisURL)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = redisClient.Close() }()
 
-	engine, missing, err := captcha.NewEngine(config.CaptchaType, config.CaptchaWaterMark, redis.NewCaptchaStore(redisClient))
+	engine, missing, err := captcha.NewEngine(cfg.CaptchaType, cfg.CaptchaWaterMark, redis.NewCaptchaStore(redisClient))
 	if err != nil {
 		return err
 	}
 	if len(missing) > 0 {
 		slog.Warn("验证码水印含内置字体没有的字符，这些字符不会显示", "missing", string(missing))
 	}
-	slog.Info("验证码", "enable", config.CaptchaEnable, "type", string(config.CaptchaType))
+	slog.Info("验证码", "enable", cfg.CaptchaEnable, "type", string(cfg.CaptchaType))
 
-	slog.Info("SSE", "enable", config.SSE.Enable)
+	slog.Info("SSE", "enable", cfg.SSE.Enable)
 	infraModule := infra.New(gdb, redisClient,
-		infra.Config{SSE: config.SSE, MasterDatabaseURL: config.DatabaseURL, Encryptor: config.Encryptor,
-			TimeZone: config.TimeZone})
-	if config.SocialAPIBaseOverride != "" {
+		infra.Config{SSE: cfg.SSE, MasterDatabaseURL: cfg.DatabaseURL, Encryptor: cfg.Encryptor,
+			TimeZone: cfg.TimeZone})
+	if cfg.SocialAPIBaseOverride != "" {
 		slog.Warn("社交平台请求改发到本机测试地址，只用于测试", "env", envSocialAPIBase)
 	}
-	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: config.CaptchaEnable,
-		Sms: sms.Config{Location: config.TimeZone, Code: config.SmsCode}, Mail: mail.Config{Location: config.TimeZone},
-		SocialAPIBaseOverride: config.SocialAPIBaseOverride},
+	systemModule := system.New(gdb, redisClient, engine, system.Config{CaptchaEnable: cfg.CaptchaEnable,
+		Sms: sms.Config{Location: cfg.TimeZone, Code: cfg.SmsCode}, Mail: mail.Config{Location: cfg.TimeZone},
+		SocialAPIBaseOverride: cfg.SocialAPIBaseOverride},
 		system.InfraAPI{WebSocketSender: infraModule.WebSocketSenderAPI(), SseSender: infraModule.SseSenderAPI(),
 			Config: infraModule.ConfigAPI()})
 	infraModule.SetDictAPI(systemModule.DictAPI())
@@ -75,8 +75,8 @@ func Run(ctx context.Context, config *Config) error {
 		defer cancel()
 		logs.Close(closeCtx)
 	}()
-	slog.Info("API 访问日志", "enable", config.AccessLogEnable)
-	router := newRouter(systemModule, infraModule, web.APILogConfig{Dispatcher: logs, AccessLogEnable: config.AccessLogEnable})
+	slog.Info("API 访问日志", "enable", cfg.AccessLogEnable)
+	router := newRouter(systemModule, infraModule, web.APILogConfig{Dispatcher: logs, AccessLogEnable: cfg.AccessLogEnable})
 	// 定时任务（本地模式）：登记 system 的处理器后按 infra_job 开始调度；停止时先停调度、等处理器结束再关库
 	infraModule.RegisterJobHandlers(systemModule.JobHandlers()...)
 	if err := infraModule.StartJobs(ctx); err != nil {
@@ -92,9 +92,9 @@ func Run(ctx context.Context, config *Config) error {
 		slog.Info("定时任务的处理器已全部结束")
 	}()
 
-	listener, err := net.Listen("tcp", config.ServerAddr)
+	listener, err := net.Listen("tcp", cfg.ServerAddr)
 	if err != nil {
-		return fmt.Errorf("监听 %s 失败: %w", config.ServerAddr, err)
+		return fmt.Errorf("监听 %s 失败: %w", cfg.ServerAddr, err)
 	}
 	// 不设 ReadTimeout/WriteTimeout：它们按整个请求计时，会切断执行较久的处理器和后续 SSE/WebSocket。
 	// 请求体按单次读取的空闲时间限制，见 web.WithBodyReadTimeout。
@@ -109,7 +109,7 @@ func Run(ctx context.Context, config *Config) error {
 		server.RegisterOnShutdown(sseHandler.Shutdown)
 	}
 	// 监听地址固定按 INFO 输出，不受 YUDAO_LOG_LEVEL 影响：随机端口时调用方（如 e2e/go/run.sh）靠这一行发现地址
-	startupLogger.Info("开始监听", "addr", listener.Addr().String())
+	config.StartupLogger.Info("开始监听", "addr", listener.Addr().String())
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
@@ -160,9 +160,6 @@ func newRouter(systemModule *system.Module, infraModule *infra.Module, apiLog we
 	}
 	return router
 }
-
-// startupLogger 输出启动关键信息，固定 INFO 级别、与默认日志同一格式。
-var startupLogger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 func closeDB(gdb *gorm.DB) {
 	if sqlDB, err := gdb.DB(); err == nil {

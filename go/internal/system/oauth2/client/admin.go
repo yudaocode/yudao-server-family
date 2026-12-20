@@ -6,9 +6,9 @@ import (
 
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/exception"
-	"yudao-server-family/go/internal/framework/javajson"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
@@ -157,7 +157,7 @@ func encodeList(list []*string) *string {
 			builder.WriteString("null")
 			continue
 		}
-		javajson.WriteString(&builder, *item)
+		json.WriteString(&builder, *item)
 	}
 	builder.WriteByte(']')
 	text := builder.String()

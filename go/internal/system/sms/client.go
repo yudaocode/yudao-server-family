@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/web"
 )
 
@@ -272,7 +272,7 @@ func jacksonObjectJSON(entries []KeyValue) string {
 		if i > 0 {
 			builder.WriteByte(',')
 		}
-		javajson.WriteString(&builder, entry.Key)
+		json.WriteString(&builder, entry.Key)
 		builder.WriteByte(':')
 		builder.WriteString(entry.Value.JSON())
 	}
@@ -719,7 +719,7 @@ func (c *huaweiClient) SendSms(ctx context.Context, logID int64, mobile, apiTemp
 		if i > 0 {
 			paras.WriteByte(',')
 		}
-		javajson.WriteString(&paras, param.Value.JavaString())
+		json.WriteString(&paras, param.Value.JavaString())
 	}
 	paras.WriteByte(']')
 	var body strings.Builder
@@ -1066,7 +1066,7 @@ func (c *dingTalkClient) SendSms(ctx context.Context, logID int64, mobile, apiTe
 	// 请求体是 java.util.HashMap，Jackson 按它的遍历顺序写出
 	var root javaHashMap[string]
 	root.put("msgtype", `"text"`)
-	root.put("text", `{"content":`+javajson.Quote(content)+`}`)
+	root.put("text", `{"content":`+json.Quote(content)+`}`)
 	var body strings.Builder
 	body.WriteByte('{')
 	first := true
@@ -1075,7 +1075,7 @@ func (c *dingTalkClient) SendSms(ctx context.Context, logID int64, mobile, apiTe
 			body.WriteByte(',')
 		}
 		first = false
-		body.WriteString(javajson.Quote(key) + ":" + value)
+		body.WriteString(json.Quote(key) + ":" + value)
 	})
 	body.WriteByte('}')
 
@@ -1088,8 +1088,8 @@ func (c *dingTalkClient) SendSms(ctx context.Context, logID int64, mobile, apiTe
 	// JsonUtils.parseObject(text, Map.class)：空串为 null，其余必须是 JSON 对象（或字面量 null）
 	var errorCode, errorMsg *string
 	if text != "" {
-		response, err := javajson.Parse([]byte(text), 0)
-		if err != nil || (response.Kind() != javajson.Object && response.Kind() != javajson.Null) {
+		response, err := json.Parse([]byte(text), 0)
+		if err != nil || (response.Kind() != json.Object && response.Kind() != json.Null) {
 			return nil, errNotJSON
 		}
 		errorCode = mapGetStr(response, "errcode")
@@ -1104,7 +1104,7 @@ func (c *dingTalkClient) SendSms(ctx context.Context, logID int64, mobile, apiTe
 }
 
 // mapGetStr Hutool MapUtil.getStr(map, key)：缺少键或值为 null 时是 nil，其余是 Java 的 toString。
-func mapGetStr(object javajson.Value, key string) *string {
+func mapGetStr(object json.Value, key string) *string {
 	item := object.Get(key)
 	if item.IsNull() {
 		return nil

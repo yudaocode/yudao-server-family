@@ -8,10 +8,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/excel"
-	"yudao-server-family/go/internal/framework/exception"
-	"yudao-server-family/go/internal/framework/javajson"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
@@ -129,9 +129,9 @@ type SmsTemplateSimpleRespVO struct {
 
 // SmsTemplateSendReqVO 管理后台 - 短信模板的发送 Request VO。
 type SmsTemplateSendReqVO struct {
-	Mobile         *string        `json:"mobile" validate:"required" msg:"required=手机号不能为空"`
-	TemplateCode   *string        `json:"templateCode" validate:"required" msg:"required=模板编码不能为空"`
-	TemplateParams javajson.Value `json:"templateParams"`
+	Mobile         *string    `json:"mobile" validate:"required" msg:"required=手机号不能为空"`
+	TemplateCode   *string    `json:"templateCode" validate:"required" msg:"required=模板编码不能为空"`
+	TemplateParams json.Value `json:"templateParams"`
 }
 
 // SmsLogPageReqVO 管理后台 - 短信日志分页 Request VO（@Valid）。
@@ -148,29 +148,29 @@ type SmsLogPageReqVO struct {
 
 // SmsLogRespVO 管理后台 - 短信日志 Response VO。templateParams 按库里的 JSON 读回后再写出。
 type SmsLogRespVO struct {
-	ID              web.Long       `json:"id"`
-	ChannelID       web.Long       `json:"channelId"`
-	ChannelCode     string         `json:"channelCode"`
-	TemplateID      web.Long       `json:"templateId"`
-	TemplateCode    string         `json:"templateCode"`
-	TemplateType    int            `json:"templateType"`
-	TemplateContent string         `json:"templateContent"`
-	TemplateParams  javajson.Value `json:"templateParams"`
-	APITemplateID   string         `json:"apiTemplateId"`
-	Mobile          string         `json:"mobile"`
-	UserID          *web.Long      `json:"userId"`
-	UserType        *int           `json:"userType"`
-	SendStatus      int            `json:"sendStatus"`
-	SendTime        *web.Time      `json:"sendTime"`
-	APISendCode     *string        `json:"apiSendCode"`
-	APISendMsg      *string        `json:"apiSendMsg"`
-	APIRequestID    *string        `json:"apiRequestId"`
-	APISerialNo     *string        `json:"apiSerialNo"`
-	ReceiveStatus   int            `json:"receiveStatus"`
-	ReceiveTime     *web.Time      `json:"receiveTime"`
-	APIReceiveCode  *string        `json:"apiReceiveCode"`
-	APIReceiveMsg   *string        `json:"apiReceiveMsg"`
-	CreateTime      web.Time       `json:"createTime"`
+	ID              web.Long   `json:"id"`
+	ChannelID       web.Long   `json:"channelId"`
+	ChannelCode     string     `json:"channelCode"`
+	TemplateID      web.Long   `json:"templateId"`
+	TemplateCode    string     `json:"templateCode"`
+	TemplateType    int        `json:"templateType"`
+	TemplateContent string     `json:"templateContent"`
+	TemplateParams  json.Value `json:"templateParams"`
+	APITemplateID   string     `json:"apiTemplateId"`
+	Mobile          string     `json:"mobile"`
+	UserID          *web.Long  `json:"userId"`
+	UserType        *int       `json:"userType"`
+	SendStatus      int        `json:"sendStatus"`
+	SendTime        *web.Time  `json:"sendTime"`
+	APISendCode     *string    `json:"apiSendCode"`
+	APISendMsg      *string    `json:"apiSendMsg"`
+	APIRequestID    *string    `json:"apiRequestId"`
+	APISerialNo     *string    `json:"apiSerialNo"`
+	ReceiveStatus   int        `json:"receiveStatus"`
+	ReceiveTime     *web.Time  `json:"receiveTime"`
+	APIReceiveCode  *string    `json:"apiReceiveCode"`
+	APIReceiveMsg   *string    `json:"apiReceiveMsg"`
+	CreateTime      web.Time   `json:"createTime"`
 }
 
 // LogRespOf SmsLogDO 转 SmsLogRespVO：template_params 不是 JSON 对象时报错（JacksonTypeHandler 解析失败）。
@@ -205,7 +205,7 @@ func isCodeTemplate(templateCode string) bool {
 
 // maskStoredCode 认证验证码模板的日志：参数里的 code 换成 MaskedValue，正文里出现的该值同样替换（宁可多遮）。其它模板
 // 原样返回。
-func maskStoredCode(templateCode string, params javajson.Value, content string) (javajson.Value, string) {
+func maskStoredCode(templateCode string, params json.Value, content string) (json.Value, string) {
 	if !isCodeTemplate(templateCode) {
 		return params, content
 	}
@@ -216,20 +216,20 @@ func maskStoredCode(templateCode string, params javajson.Value, content string) 
 	if text := value.JavaString(); text != "" && text != MaskedValue {
 		content = strings.ReplaceAll(content, text, MaskedValue)
 	}
-	return params.With(codeParam, javajson.StringOf(MaskedValue)), content
+	return params.With(codeParam, json.StringOf(MaskedValue)), content
 }
 
 // decodeTemplateParams 读取短信日志的模板参数（JacksonTypeHandler，`Map<String, Object>`）：NULL 与空白文本为 null。
-func decodeTemplateParams(text *string) (javajson.Value, error) {
+func decodeTemplateParams(text *string) (json.Value, error) {
 	if text == nil || !db.HasText(*text) {
-		return javajson.Value{}, nil
+		return json.Value{}, nil
 	}
-	value, err := javajson.Parse([]byte(*text), 0)
+	value, err := json.Parse([]byte(*text), 0)
 	if err != nil {
-		return javajson.Value{}, err
+		return json.Value{}, err
 	}
-	if !value.IsNull() && value.Kind() != javajson.Object {
-		return javajson.Value{}, errors.New("system_sms_log.template_params 不是 JSON 对象")
+	if !value.IsNull() && value.Kind() != json.Object {
+		return json.Value{}, errors.New("system_sms_log.template_params 不是 JSON 对象")
 	}
 	return value, nil
 }

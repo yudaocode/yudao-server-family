@@ -11,7 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	goredis "github.com/redis/go-redis/v9"
 
-	"yudao-server-family/go/internal/framework/javaprops"
+	"yudao-server-family/go/internal/framework/common/util/properties"
 	"yudao-server-family/go/internal/framework/web"
 )
 
@@ -31,11 +31,11 @@ func (h *Handler) Register(routes web.RouteGroup) {
 }
 
 // RedisMonitorRespVO 管理后台 - Redis 监控信息 Response VO。info 是 Properties：键值都是字符串，
-// 按底层 ConcurrentHashMap 的遍历顺序输出（javaprops）。
+// 按底层 ConcurrentHashMap 的遍历顺序输出（common/util/properties）。
 type RedisMonitorRespVO struct {
-	Info         properties    `json:"info"`
-	DBSize       web.Long      `json:"dbSize"`
-	CommandStats []CommandStat `json:"commandStats"`
+	Info         orderedProperties `json:"info"`
+	DBSize       web.Long          `json:"dbSize"`
+	CommandStats []CommandStat     `json:"commandStats"`
 }
 
 // CommandStat Redis 命令统计结果。
@@ -45,9 +45,9 @@ type CommandStat struct {
 	Usec    web.Long `json:"usec"`
 }
 
-type properties []javaprops.Entry
+type orderedProperties []properties.Entry
 
-func (p properties) MarshalJSON() ([]byte, error) {
+func (p orderedProperties) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteByte('{')
 	for i, entry := range p {
@@ -87,7 +87,7 @@ func (h *Handler) monitorInfo(c *gin.Context) (*RedisMonitorRespVO, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := javaprops.Load(infoText)
+	info, err := properties.Load(infoText)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (h *Handler) monitorInfo(c *gin.Context) (*RedisMonitorRespVO, error) {
 	if err != nil {
 		return nil, err
 	}
-	stats, err := javaprops.Load(statsText)
+	stats, err := properties.Load(statsText)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (h *Handler) monitorInfo(c *gin.Context) (*RedisMonitorRespVO, error) {
 // buildCommandStats RedisConvert#build：按 Properties 的遍历顺序，command 取键里 `cmdstat_` 之后的部分（没有时为空串），
 // calls、usec 取值里 `calls=`、`usec=` 到其后第一个逗号之间的文本按 Long#valueOf 解析；取不到或不是整数时
 // NumberFormatException，按系统异常。
-func buildCommandStats(stats []javaprops.Entry) ([]CommandStat, error) {
+func buildCommandStats(stats []properties.Entry) ([]CommandStat, error) {
 	result := make([]CommandStat, 0, len(stats))
 	for _, entry := range stats {
 		calls, err := longValueOf(subBetween(entry.Value, "calls=", ","))

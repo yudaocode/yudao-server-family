@@ -8,9 +8,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/util/json"
+	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/hutool"
-	"yudao-server-family/go/internal/framework/javajson"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -128,11 +128,11 @@ type MailTemplateSimpleRespVO struct {
 
 // MailTemplateSendReqVO 管理后台 - 邮件发送 Req VO。
 type MailTemplateSendReqVO struct {
-	ToMails        []*string      `json:"toMails" validate:"notempty" msg:"notempty=接收邮箱不能为空"`
-	CcMails        []*string      `json:"ccMails"`
-	BccMails       []*string      `json:"bccMails"`
-	TemplateCode   *string        `json:"templateCode" validate:"required" msg:"required=模板编码不能为空"`
-	TemplateParams javajson.Value `json:"templateParams"`
+	ToMails        []*string  `json:"toMails" validate:"notempty" msg:"notempty=接收邮箱不能为空"`
+	CcMails        []*string  `json:"ccMails"`
+	BccMails       []*string  `json:"bccMails"`
+	TemplateCode   *string    `json:"templateCode" validate:"required" msg:"required=模板编码不能为空"`
+	TemplateParams json.Value `json:"templateParams"`
 }
 
 // MailLogPageReqVO 管理后台 - 邮箱日志分页 Request VO（@Valid）。
@@ -149,25 +149,25 @@ type MailLogPageReqVO struct {
 
 // MailLogRespVO 管理后台 - 邮件日志 Response VO。收件人列按 StrUtil.splitTrim 拆分，templateParams 按库里的 JSON 读回。
 type MailLogRespVO struct {
-	ID               web.Long       `json:"id"`
-	UserID           *web.Long      `json:"userId"`
-	UserType         *int           `json:"userType"`
-	ToMails          []string       `json:"toMails"`
-	CcMails          []string       `json:"ccMails"`
-	BccMails         []string       `json:"bccMails"`
-	AccountID        web.Long       `json:"accountId"`
-	FromMail         string         `json:"fromMail"`
-	TemplateID       web.Long       `json:"templateId"`
-	TemplateCode     string         `json:"templateCode"`
-	TemplateNickname *string        `json:"templateNickname"`
-	TemplateTitle    string         `json:"templateTitle"`
-	TemplateContent  string         `json:"templateContent"`
-	TemplateParams   javajson.Value `json:"templateParams"`
-	SendStatus       int            `json:"sendStatus"`
-	SendTime         *web.Time      `json:"sendTime"`
-	SendMessageID    *string        `json:"sendMessageId"`
-	SendException    *string        `json:"sendException"`
-	CreateTime       web.Time       `json:"createTime"`
+	ID               web.Long   `json:"id"`
+	UserID           *web.Long  `json:"userId"`
+	UserType         *int       `json:"userType"`
+	ToMails          []string   `json:"toMails"`
+	CcMails          []string   `json:"ccMails"`
+	BccMails         []string   `json:"bccMails"`
+	AccountID        web.Long   `json:"accountId"`
+	FromMail         string     `json:"fromMail"`
+	TemplateID       web.Long   `json:"templateId"`
+	TemplateCode     string     `json:"templateCode"`
+	TemplateNickname *string    `json:"templateNickname"`
+	TemplateTitle    string     `json:"templateTitle"`
+	TemplateContent  string     `json:"templateContent"`
+	TemplateParams   json.Value `json:"templateParams"`
+	SendStatus       int        `json:"sendStatus"`
+	SendTime         *web.Time  `json:"sendTime"`
+	SendMessageID    *string    `json:"sendMessageId"`
+	SendException    *string    `json:"sendException"`
+	CreateTime       web.Time   `json:"createTime"`
 }
 
 // splitMails StringListTypeHandler#getResult：NULL 为 null；否则按逗号拆分、去掉首尾空白并丢弃空项（StrUtil.splitTrim）。
@@ -177,7 +177,7 @@ func splitMails(text *string) []string {
 	}
 	list := []string{}
 	for _, item := range strings.Split(*text, ",") {
-		if item = hutool.Trim(item); item != "" {
+		if item = str.Trim(item); item != "" {
 			list = append(list, item)
 		}
 	}
@@ -185,16 +185,16 @@ func splitMails(text *string) []string {
 }
 
 // decodeTemplateParams 读取邮件日志的模板参数（JacksonTypeHandler，`Map<String, Object>`）：NULL 与空白文本为 null。
-func decodeTemplateParams(text *string) (javajson.Value, error) {
+func decodeTemplateParams(text *string) (json.Value, error) {
 	if text == nil || !db.HasText(*text) {
-		return javajson.Value{}, nil
+		return json.Value{}, nil
 	}
-	value, err := javajson.Parse([]byte(*text), 0)
+	value, err := json.Parse([]byte(*text), 0)
 	if err != nil {
-		return javajson.Value{}, err
+		return json.Value{}, err
 	}
-	if !value.IsNull() && value.Kind() != javajson.Object {
-		return javajson.Value{}, errors.New("system_mail_log.template_params 不是 JSON 对象")
+	if !value.IsNull() && value.Kind() != json.Object {
+		return json.Value{}, errors.New("system_mail_log.template_params 不是 JSON 对象")
 	}
 	return value, nil
 }

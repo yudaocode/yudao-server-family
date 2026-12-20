@@ -3,16 +3,16 @@ package web
 import (
 	"testing"
 
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/util/json"
 )
 
 type mapTarget struct {
-	Params javajson.Value `json:"templateParams"`
+	Params json.Value     `json:"templateParams"`
 	Config map[string]any `json:"config"`
 }
 
 // TestDecodeMapFieldsMatchJackson `Map<String, Object>` 字段收到对象以外的值，期望文案来自 Jackson 2.21.4 实跑
-// （output/go/notify-probe/result.jsonl）。javajson.Value 与 map[string]any 两种字段规则相同。
+// （output/go/notify-probe/result.jsonl）。json.Value 与 map[string]any 两种字段规则相同。
 func TestDecodeMapFieldsMatchJackson(t *testing.T) {
 	cases := []struct{ value, message string }{
 		{`""`, "请求参数类型错误:"},

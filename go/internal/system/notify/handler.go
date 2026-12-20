@@ -5,7 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
@@ -68,10 +68,10 @@ type NotifyTemplateSimpleRespVO struct {
 
 // NotifyTemplateSendReqVO 管理后台 - 站内信模板的发送 Request VO。
 type NotifyTemplateSendReqVO struct {
-	UserID         *int64         `json:"userId" validate:"required" msg:"required=用户id不能为空"`
-	UserType       *int32         `json:"userType" validate:"required" msg:"required=用户类型不能为空"`
-	TemplateCode   *string        `json:"templateCode" validate:"notempty" msg:"notempty=模板编码不能为空"`
-	TemplateParams javajson.Value `json:"templateParams"`
+	UserID         *int64     `json:"userId" validate:"required" msg:"required=用户id不能为空"`
+	UserType       *int32     `json:"userType" validate:"required" msg:"required=用户类型不能为空"`
+	TemplateCode   *string    `json:"templateCode" validate:"notempty" msg:"notempty=模板编码不能为空"`
+	TemplateParams json.Value `json:"templateParams"`
 }
 
 // NotifyMessagePageReqVO 管理后台 - 站内信分页 Request VO（@Valid）。
@@ -93,18 +93,18 @@ type NotifyMessageMyPageReqVO struct {
 
 // NotifyMessageRespVO 管理后台 - 站内信 Response VO。templateParams 按库里的 JSON 读回后再写出（yudao ObjectMapper）。
 type NotifyMessageRespVO struct {
-	ID               web.Long       `json:"id"`
-	UserID           web.Long       `json:"userId"`
-	UserType         int            `json:"userType"`
-	TemplateID       web.Long       `json:"templateId"`
-	TemplateCode     string         `json:"templateCode"`
-	TemplateNickname string         `json:"templateNickname"`
-	TemplateContent  string         `json:"templateContent"`
-	TemplateType     int            `json:"templateType"`
-	TemplateParams   javajson.Value `json:"templateParams"`
-	ReadStatus       bool           `json:"readStatus"`
-	ReadTime         *web.Time      `json:"readTime"`
-	CreateTime       web.Time       `json:"createTime"`
+	ID               web.Long   `json:"id"`
+	UserID           web.Long   `json:"userId"`
+	UserType         int        `json:"userType"`
+	TemplateID       web.Long   `json:"templateId"`
+	TemplateCode     string     `json:"templateCode"`
+	TemplateNickname string     `json:"templateNickname"`
+	TemplateContent  string     `json:"templateContent"`
+	TemplateType     int        `json:"templateType"`
+	TemplateParams   json.Value `json:"templateParams"`
+	ReadStatus       bool       `json:"readStatus"`
+	ReadTime         *web.Time  `json:"readTime"`
+	CreateTime       web.Time   `json:"createTime"`
 }
 
 // MessageRespOf NotifyMessageDO 转 NotifyMessageRespVO：template_params 不是 JSON 对象时报错（JacksonTypeHandler 解析失败）。

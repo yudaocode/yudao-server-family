@@ -1,5 +1,5 @@
-// Package hutool 对照 hutool 5.8.48 的几个字符串判断（StrUtil、JSONUtil），供多个模块共用。
-package hutool
+// Package str 对照 hutool 5.8.48 的几个字符串判断（StrUtil、JSONUtil），供多个模块共用。
+package str
 
 import (
 	"strings"

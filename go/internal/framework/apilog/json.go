@@ -9,7 +9,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/util/json"
 )
 
 // 本文件按 Jackson 2.21.4 的默认配置（固定 Java 的 Spring ObjectMapper 没有改动解析与输出特性）解析 JSON 成树、
@@ -413,7 +413,7 @@ func (p *jsonParser) parseNumber() (*jsonNode, error) {
 		}
 		return &jsonNode{kind: jsonRaw, text: `"-Infinity"`}, nil
 	}
-	return &jsonNode{kind: jsonNumber, text: javajson.DoubleString(value)}, nil
+	return &jsonNode{kind: jsonNumber, text: json.DoubleString(value)}, nil
 }
 
 func writeNode(builder *strings.Builder, node *jsonNode) {
@@ -424,7 +424,7 @@ func writeNode(builder *strings.Builder, node *jsonNode) {
 			if i > 0 {
 				builder.WriteByte(',')
 			}
-			javajson.WriteString(builder, key)
+			json.WriteString(builder, key)
 			builder.WriteByte(':')
 			writeNode(builder, node.items[i])
 		}
@@ -439,7 +439,7 @@ func writeNode(builder *strings.Builder, node *jsonNode) {
 		}
 		builder.WriteByte(']')
 	case jsonString:
-		javajson.WriteString(builder, node.text)
+		json.WriteString(builder, node.text)
 	default:
 		builder.WriteString(node.text)
 	}

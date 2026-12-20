@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 )
 
 // handDateTimeCases testdata/hand_datetime_java_probe.tsv 的行数：23 个 LocalDateTime[] 字段各 17 条、JobLogPageReqVO

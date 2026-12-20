@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/web"
 )
 

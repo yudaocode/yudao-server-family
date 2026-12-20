@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"yudao-server-family/go/internal/framework/exception"
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/web"
 )
 
@@ -26,7 +26,7 @@ type probeCase struct {
 func TestSendMatchesJava(t *testing.T) {
 	for _, item := range probeCases {
 		var req struct {
-			TemplateParams javajson.Value `json:"templateParams"`
+			TemplateParams json.Value `json:"templateParams"`
 		}
 		err := web.DecodeJSON([]byte(item.body), &req)
 		if params := ParseTemplateContentParams(item.content); !reflect.DeepEqual(params, item.params) {

@@ -25,8 +25,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/exception"
 	fwjob "yudao-server-family/go/internal/framework/job"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/enums"

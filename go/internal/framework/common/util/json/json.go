@@ -1,4 +1,4 @@
-// Package javajson 按 Java 侧的类型模型处理任意 JSON 值，对应 Jackson 2.21.4 把 JSON 读成 Map<String, Object>
+// Package json 按 Java 侧的类型模型处理任意 JSON 值，对应 Jackson 2.21.4 把 JSON 读成 Map<String, Object>
 // （UntypedObjectDeserializer）、yudao 的 ObjectMapper 再写回 JSON，以及这些对象的 Object#toString。
 //
 //   - 读取：对象是 LinkedHashMap（重复的键保留第一次出现的位置、取最后的值），数组是 ArrayList；整数按大小为 Integer、
@@ -6,11 +6,11 @@
 //   - 写出：Long 不在 (-2^53+1, 2^53-1) 开区间内时写成字符串（yudao NumberSerializer），Integer、BigInteger 照写数字；
 //     Double 按 Java Double#toString，非有限值写成字符串（WRITE_NAN_AS_STRINGS）；字符串按 Jackson 的转义。
 //   - toString：String 原样，数字与布尔按 Java 文本，Map 为 `{k=v, k2=v2}`，List 为 `[a, b]`，嵌套的 null 为 `null`。
-package javajson
+package json
 
 import (
 	"bytes"
-	"encoding/json"
+	stdjson "encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -112,12 +112,12 @@ var errSyntax = errors.New("JSON 格式不正确")
 // Parse 读取一段语法合法的 JSON（字符串里的非法代理项已按 encoding/json 换成 U+FFFD）。depth 是这个值外层已有的
 // 对象、数组层数（请求体根对象的成员为 1），用于 Jackson 的嵌套深度上限。
 func Parse(raw []byte, depth int) (Value, error) {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder := stdjson.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	return parseValue(decoder, depth)
 }
 
-func parseValue(decoder *json.Decoder, depth int) (Value, error) {
+func parseValue(decoder *stdjson.Decoder, depth int) (Value, error) {
 	token, err := decoder.Token()
 	if err != nil {
 		return Value{}, err
@@ -132,9 +132,9 @@ func parseValue(decoder *json.Decoder, depth int) (Value, error) {
 			return Value{}, ErrLimit
 		}
 		return Value{kind: String, s: t}, nil
-	case json.Number:
+	case stdjson.Number:
 		return parseNumber(string(t))
-	case json.Delim:
+	case stdjson.Delim:
 		if depth+1 > maxDepth {
 			return Value{}, ErrLimit
 		}

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 )
 
 // dateQueryCases testdata/date_query_java_probe.tsv 里查询的行数：三种 Accept-Language 各 EQ 40、BETWEEN 39、BETWEEN_DT 14

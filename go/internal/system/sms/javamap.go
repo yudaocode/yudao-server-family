@@ -5,7 +5,7 @@ package sms
 // 期望值来自 output/go/sms-probe 下 Java 探针的实测输出（Hutool 5.8.48、JDK 17）。
 
 import (
-	"encoding/json"
+	stdjson "encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -17,7 +17,7 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/util/json"
 )
 
 // ========== java.util.HashMap 的遍历顺序 ==========
@@ -96,12 +96,12 @@ func (m *javaHashMap[V]) each(visit func(key string, value V)) {
 // hashMapEntries Hutool CollStreamUtil.toMap(list, KeyValue::getKey, KeyValue::getValue) 得到的 HashMap 的遍历顺序：
 // 重复的键在原位置换成后面的值。
 func hashMapEntries(params []KeyValue) []KeyValue {
-	var m javaHashMap[javajson.Value]
+	var m javaHashMap[json.Value]
 	for _, param := range params {
 		m.put(param.Key, param.Value)
 	}
 	entries := make([]KeyValue, 0, m.size)
-	m.each(func(key string, value javajson.Value) {
+	m.each(func(key string, value json.Value) {
 		entries = append(entries, KeyValue{Key: key, Value: value})
 	})
 	return entries
@@ -385,7 +385,7 @@ func nullPointer(message string) error {
 const maxJSONDepth = 1000
 
 type jparser struct {
-	decoder  *json.Decoder
+	decoder  *stdjson.Decoder
 	dropNull bool
 }
 
@@ -414,7 +414,7 @@ func hutoolParseJSON(text string, asArray bool) (jval, error) {
 		}
 		return jval{}, jsonException("A JSONObject text must begin with '{'")
 	}
-	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder := stdjson.NewDecoder(strings.NewReader(text))
 	decoder.UseNumber()
 	parser := &jparser{decoder: decoder, dropNull: asArray}
 	value, err := parser.value(0)
@@ -438,9 +438,9 @@ func (p *jparser) value(depth int) (jval, error) {
 		return jval{kind: jBool, b: t}, nil
 	case string:
 		return jval{kind: jString, s: t}, nil
-	case json.Number:
+	case stdjson.Number:
 		return classifyNumber(string(t)), nil
-	case json.Delim:
+	case stdjson.Delim:
 		if depth+1 > maxJSONDepth {
 			return jval{}, errJSONSyntax
 		}
@@ -745,19 +745,19 @@ func (v jval) writeHutool(builder *strings.Builder, ignoreNull bool) {
 	}
 }
 
-// fromJavaValue 把 Jackson 读到的 Object（javajson.Value）换成 Hutool 写出时的值：Double 按 NumberUtil.toStr 去掉末尾的 0，
+// fromJavaValue 把 Jackson 读到的 Object（json.Value）换成 Hutool 写出时的值：Double 按 NumberUtil.toStr 去掉末尾的 0，
 // 非有限值在 Hutool 里抛 JSONException。
-func fromJavaValue(value javajson.Value) (jval, error) {
+func fromJavaValue(value json.Value) (jval, error) {
 	switch value.Kind() {
-	case javajson.Null:
+	case json.Null:
 		return jval{kind: jNull}, nil
-	case javajson.Bool:
+	case json.Bool:
 		return jval{kind: jBool, b: value.JavaString() == "true"}, nil
-	case javajson.String:
+	case json.String:
 		return jval{kind: jString, s: value.JavaString()}, nil
-	case javajson.Int, javajson.Long, javajson.BigInt:
+	case json.Int, json.Long, json.BigInt:
 		return jval{kind: jInt, s: value.JavaString()}, nil
-	case javajson.Double:
+	case json.Double:
 		number, err := strconv.ParseFloat(value.JavaString(), 64)
 		if err != nil || math.IsInf(number, 0) || math.IsNaN(number) {
 			return jval{}, jsonException("JSON does not allow non-finite numbers.")
@@ -768,7 +768,7 @@ func fromJavaValue(value javajson.Value) (jval, error) {
 			text = strings.TrimSuffix(text, ".")
 		}
 		return jval{kind: jRaw, s: text}, nil
-	case javajson.Object:
+	case json.Object:
 		object := jval{kind: jObject}
 		for i, key := range value.Keys() {
 			item, err := fromJavaValue(value.Index(i))
@@ -779,7 +779,7 @@ func fromJavaValue(value javajson.Value) (jval, error) {
 			object.items = append(object.items, item)
 		}
 		return object, nil
-	case javajson.Array:
+	case json.Array:
 		array := jval{kind: jArray}
 		for i := 0; i < value.Len(); i++ {
 			item, err := fromJavaValue(value.Index(i))

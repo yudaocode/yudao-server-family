@@ -12,9 +12,9 @@ import (
 
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/exception"
-	"yudao-server-family/go/internal/framework/javajson"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -175,7 +175,7 @@ func (s *Service) templateByCode(ctx context.Context, code string) (*model.Notif
 // SendSingleNotify NotifySendServiceImpl#sendSingleNotify：模板关闭时不发送、返回 nil；参数按模板内容里的参数名逐个校验
 // 不为 null；内容按 StrUtil.format 格式化。templateParams 为 null 而模板有参数时 Java 空指针，没有参数时写库违反
 // template_params 的 NOT NULL，都按系统异常。
-func (s *Service) SendSingleNotify(ctx context.Context, ts tenant.Scope, operator *int64, userID int64, userType int, code string, templateParams javajson.Value) (*int64, error) {
+func (s *Service) SendSingleNotify(ctx context.Context, ts tenant.Scope, operator *int64, userID int64, userType int, code string, templateParams json.Value) (*int64, error) {
 	template, err := s.templateByCode(ctx, code)
 	if err != nil {
 		return nil, err

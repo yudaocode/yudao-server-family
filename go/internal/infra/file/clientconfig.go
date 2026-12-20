@@ -2,7 +2,7 @@ package file
 
 import (
 	"bytes"
-	"encoding/json"
+	stdjson "encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode"
 
-	"yudao-server-family/go/internal/framework/exception"
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/enums"
 )
@@ -98,16 +98,16 @@ func (c ClientConfig) integer(name string) (value int32, set bool) {
 func (c ClientConfig) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString(`{"@class":`)
-	buf.WriteString(javajson.Quote(c.class.name))
+	buf.WriteString(json.Quote(c.class.name))
 	for _, field := range c.class.fields {
 		buf.WriteByte(',')
-		buf.WriteString(javajson.Quote(field.name))
+		buf.WriteString(json.Quote(field.name))
 		buf.WriteByte(':')
 		switch value := c.values[field.name].(type) {
 		case nil:
 			buf.WriteString("null")
 		case string:
-			buf.WriteString(javajson.Quote(value))
+			buf.WriteString(json.Quote(value))
 		case int32:
 			buf.WriteString(strconv.FormatInt(int64(value), 10))
 		case bool:
@@ -143,7 +143,7 @@ func parseClientConfig(storage int, raw map[string]any) (ClientConfig, error) {
 // parseStoredConfig FileConfigDO.FileClientConfigTypeHandler#parse：按 `@class` 的完整类名取配置类；不认识时
 // 兼容老版本包路径，按最后一个 `.` 之后的类名取；都取不到时报错（读取该行的接口按系统异常）。
 func parseStoredConfig(text string) (ClientConfig, error) {
-	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder := stdjson.NewDecoder(strings.NewReader(text))
 	decoder.UseNumber()
 	var raw map[string]any
 	if err := decoder.Decode(&raw); err != nil {
@@ -210,7 +210,7 @@ func convertString(value any) (any, error) {
 		return v, nil
 	case bool:
 		return strconv.FormatBool(v), nil
-	case json.Number:
+	case stdjson.Number:
 		// Java 先由 Jackson 读成 Map 再写回 JSON，hutool JSONUtil.toBean 再读：整数照写（-0 读成 Integer 0）；
 		// 小数读成 Double、按 Double#toString 写出，hutool 把含小数点或指数的数读成 BigDecimal、转字符串用
 		// BigDecimal#toString；溢出的 Double 由 Jackson 写成字符串 Infinity（output/go/jackson-file-values.vkYaDV）
@@ -222,7 +222,7 @@ func convertString(value any) (any, error) {
 		}
 		f, err := v.Float64()
 		if math.IsInf(f, 0) {
-			return javajson.DoubleString(f), nil
+			return json.DoubleString(f), nil
 		}
 		if err != nil {
 			// strconv.NumError 会带上原数字；配置可能含凭据，错误只用固定分类
@@ -231,7 +231,7 @@ func convertString(value any) (any, error) {
 		if f == 0 {
 			return "0.0", nil
 		}
-		return bigDecimalString(javajson.DoubleString(f)), nil
+		return bigDecimalString(json.DoubleString(f)), nil
 	default:
 		body, err := web.Marshal(v)
 		return string(body), err
@@ -290,7 +290,7 @@ func convertInt(value any) (any, error) {
 			return int32(1), nil
 		}
 		return int32(0), nil
-	case json.Number:
+	case stdjson.Number:
 		return numberToInt(v.String())
 	case string:
 		text := hutoolTrim(v)
@@ -461,7 +461,7 @@ func convertBool(value any) any {
 	switch v := value.(type) {
 	case bool:
 		return v
-	case json.Number:
+	case stdjson.Number:
 		f, err := v.Float64()
 		return err == nil && f != 0
 	case string:

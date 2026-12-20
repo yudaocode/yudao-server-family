@@ -17,7 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 )
 
 // Params 对应 Servlet `request.getParameterValues`：查询串在前，再接请求体里的参数（bodyParameters）。

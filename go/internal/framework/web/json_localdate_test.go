@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 )
 
 func TestLocalDateMarshal(t *testing.T) {

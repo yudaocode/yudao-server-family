@@ -2,7 +2,7 @@ package web
 
 import (
 	"bytes"
-	"encoding/json"
+	stdjson "encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,8 +20,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
 
-	"yudao-server-family/go/internal/framework/exception"
-	"yudao-server-family/go/internal/framework/javajson"
+	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/json"
 )
 
 // maxBodyBytes 请求体上限（家族自定，Java 没有对应的 JSON 体积限制，见 go/AGENTS.md「与 Java 的差异」），
@@ -93,20 +93,20 @@ func DecodeJSON(body []byte, dst any) error {
 	return decodeObject(body, dst, "")
 }
 
-// DecodeNestedJSON 解析嵌套对象（json.RawMessage 字段的原文）：规则同 DecodeJSON，类型错误的字段路径带上外层路径
+// DecodeNestedJSON 解析嵌套对象（stdjson.RawMessage 字段的原文）：规则同 DecodeJSON，类型错误的字段路径带上外层路径
 // （GlobalExceptionHandler#getJsonPath，如 `table.scene`、`columns[0].nullable`）；不是对象时报「请求参数类型错误:路径」。
 func DecodeNestedJSON(raw []byte, dst any, path string) error {
 	return decodeObject(raw, dst, path)
 }
 
-// DecodeNestedArray 解析对象数组（json.RawMessage 字段的原文）：不是数组时报「请求参数类型错误:路径」；每个成员交给
+// DecodeNestedArray 解析对象数组（stdjson.RawMessage 字段的原文）：不是数组时报「请求参数类型错误:路径」；每个成员交给
 // element（下标从 0 开始，成员为 JSON null 时原文为 nil）。
-func DecodeNestedArray(raw []byte, path string, element func(index int, item json.RawMessage) error) error {
-	var items []json.RawMessage
+func DecodeNestedArray(raw []byte, path string, element func(index int, item stdjson.RawMessage) error) error {
+	var items []stdjson.RawMessage
 	if len(raw) == 0 || raw[0] != '[' {
 		return exception.TypeMismatch(path)
 	}
-	if err := json.Unmarshal(raw, &items); err != nil {
+	if err := stdjson.Unmarshal(raw, &items); err != nil {
 		return fmt.Errorf("解析 JSON 请求体字段 %s 失败: %w", path, err)
 	}
 	for i, item := range items {
@@ -127,7 +127,7 @@ func decodeObject(body []byte, dst any, prefix string) error {
 	}
 	// 与 Jackson 一样按成员在文档里的顺序逐个读取、逐个赋值：遇到第一个错误即停（之后的输入不再读），
 	// 同名成员依次赋值、最后一个生效；根对象读完后的输入不读（FAIL_ON_TRAILING_TOKENS 默认关闭）。
-	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder := stdjson.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	first, err := decoder.Token()
 	if err != nil {
@@ -139,7 +139,7 @@ func decodeObject(body []byte, dst any, prefix string) error {
 			return exception.Of(exception.BadRequest.Code, "请求参数类型错误: request body 缺失")
 		}
 		return exception.TypeMismatch(prefix)
-	case json.Delim('{'):
+	case stdjson.Delim('{'):
 	default:
 		return exception.TypeMismatch(prefix)
 	}
@@ -152,7 +152,7 @@ func decodeObject(body []byte, dst any, prefix string) error {
 		if err != nil {
 			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
 		}
-		var raw json.RawMessage
+		var raw stdjson.RawMessage
 		if err := decoder.Decode(&raw); err != nil {
 			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
 		}
@@ -179,7 +179,7 @@ func decodeObject(body []byte, dst any, prefix string) error {
 			continue
 		}
 		var value any
-		member := json.NewDecoder(bytes.NewReader(raw))
+		member := stdjson.NewDecoder(bytes.NewReader(raw))
 		member.UseNumber()
 		if err := member.Decode(&value); err != nil {
 			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
@@ -248,7 +248,7 @@ func assign(field reflect.Value, value any, path string) error {
 		return err
 	}
 	if field.Kind() == reflect.Map || field.Kind() == reflect.Interface {
-		// Map<String, Object>、Object：保留 JSON 原值，数字为 json.Number（保留原文）
+		// Map<String, Object>、Object：保留 JSON 原值，数字为 stdjson.Number（保留原文）
 		if value == nil {
 			field.Set(reflect.Zero(field.Type()))
 			return nil
@@ -295,28 +295,28 @@ func assign(field reflect.Value, value any, path string) error {
 	return nil
 }
 
-// rawMessageType 嵌套对象字段（json.RawMessage），保留原文交给调用方。
-var rawMessageType = reflect.TypeOf(json.RawMessage(nil))
+// rawMessageType 嵌套对象字段（stdjson.RawMessage），保留原文交给调用方。
+var rawMessageType = reflect.TypeOf(stdjson.RawMessage(nil))
 
 // javaMapType 按 Jackson 读成 LinkedHashMap 的 `Map<String, Object>` 字段（保留键的顺序与值的 Java 类型）。
-var javaMapType = reflect.TypeOf(javajson.Value{})
+var javaMapType = reflect.TypeOf(json.Value{})
 
 // assignJavaMap `Map<String, Object>` 字段：null 为 null，对象按 javajson 读取，其它见 mapMismatch。
-func assignJavaMap(field reflect.Value, raw json.RawMessage, path string) error {
+func assignJavaMap(field reflect.Value, raw stdjson.RawMessage, path string) error {
 	if len(raw) == 0 || raw[0] != '{' { // Decoder 给出的 RawMessage 不带前后空白
 		if string(raw) == "null" {
 			field.Set(reflect.Zero(field.Type()))
 			return nil
 		}
 		var value any
-		member := json.NewDecoder(bytes.NewReader(raw))
+		member := stdjson.NewDecoder(bytes.NewReader(raw))
 		member.UseNumber()
 		if err := member.Decode(&value); err != nil {
 			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
 		}
 		return mapMismatch(value, path)
 	}
-	value, err := javajson.Parse(raw, 1)
+	value, err := json.Parse(raw, 1)
 	if err != nil {
 		return fmt.Errorf("解析 JSON 请求体字段 %s 失败: %w", path, err)
 	}
@@ -352,7 +352,7 @@ func assignScalar(field reflect.Value, value any, path string) (bool, error) {
 		switch v := value.(type) {
 		case string:
 			field.SetString(v)
-		case json.Number:
+		case stdjson.Number:
 			field.SetString(v.String())
 		case bool:
 			field.SetString(strconv.FormatBool(v))
@@ -363,7 +363,7 @@ func assignScalar(field reflect.Value, value any, path string) (bool, error) {
 	case reflect.Int32, reflect.Int64:
 		bits := field.Type().Bits()
 		switch v := value.(type) {
-		case json.Number:
+		case stdjson.Number:
 			n, err := jsonNumberToInt(v, bits)
 			if err != nil {
 				// 日志只记字段路径与分类，不带原值（可能很长，也可能是敏感输入）
@@ -399,7 +399,7 @@ func assignScalar(field reflect.Value, value any, path string) (bool, error) {
 			default:
 				return false, exception.TypeMismatch(text)
 			}
-		case json.Number:
+		case stdjson.Number:
 			if !isJSONInteger(v) {
 				return false, exception.TypeMismatch(path)
 			}
@@ -493,7 +493,7 @@ func assignDateTime(field reflect.Value, value any, path string) error {
 		return nil
 	case string:
 		text = v
-	case json.Number:
+	case stdjson.Number:
 		text = v.String()
 	case bool:
 		text = strconv.FormatBool(v)
@@ -533,7 +533,7 @@ func assignLocalDate(field reflect.Value, value any, path string) error {
 				return err
 			}
 			parsed = date
-		case json.Number:
+		case stdjson.Number:
 			if !isJSONInteger(v) {
 				return exception.TypeMismatch(path)
 			}
@@ -697,7 +697,7 @@ const (
 
 type jsonToken struct {
 	kind   tokenKind
-	number json.Number
+	number stdjson.Number
 }
 
 // jsonTokens 把解码后的 JSON 值按 Jackson 的记号顺序展开到 out：数组为 START_ARRAY、成员、END_ARRAY，对象为
@@ -706,7 +706,7 @@ type jsonToken struct {
 func jsonTokens(values []any, out []jsonToken) []jsonToken {
 	for _, value := range values {
 		switch v := value.(type) {
-		case json.Number:
+		case stdjson.Number:
 			if isJSONInteger(v) {
 				out = append(out, jsonToken{kind: tokenInt, number: v})
 			} else {
@@ -766,14 +766,14 @@ func javaIntName(bits int) string {
 }
 
 // isJSONInteger JSON 数字是否为整数字面量（没有小数点和指数）。
-func isJSONInteger(number json.Number) bool {
+func isJSONInteger(number stdjson.Number) bool {
 	return !strings.ContainsAny(number.String(), ".eE")
 }
 
 // jsonNumberToInt Jackson 默认 ACCEPT_FLOAT_AS_INT：整数字面量按原值；浮点字面量先按 double 与目标类型的
 // 边界比较（ParserBase#convertNumberToInt/Long，未截断的值越界即报错，例如 Integer 收到 2147483647.5），再向零截断。
 // Long 的上界按 double 是 2^63，等于它时与 Java `(long) d` 一样取 Long.MAX_VALUE。
-func jsonNumberToInt(number json.Number, bits int) (int64, error) {
+func jsonNumberToInt(number stdjson.Number, bits int) (int64, error) {
 	if isJSONInteger(number) {
 		return strconv.ParseInt(number.String(), 10, bits)
 	}

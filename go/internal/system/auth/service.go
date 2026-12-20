@@ -10,7 +10,7 @@ import (
 	"slices"
 
 	"yudao-server-family/go/internal/framework/captcha"
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"

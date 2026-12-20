@@ -11,7 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/apilog"
-	"yudao-server-family/go/internal/framework/exception"
+	"yudao-server-family/go/internal/framework/common/exception"
 )
 
 // CommonResult 对应 Java CommonResult，字段顺序与 Jackson 输出一致：code、data、msg。
