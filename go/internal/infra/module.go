@@ -5,7 +5,6 @@ package infra
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -13,12 +12,10 @@ import (
 
 	"yudao-server-family/go/internal/framework/apilog"
 	fwdb "yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/dict"
 	fwjob "yudao-server-family/go/internal/framework/job"
 	frameworksse "yudao-server-family/go/internal/framework/sse"
 	"yudao-server-family/go/internal/framework/web"
 	frameworkws "yudao-server-family/go/internal/framework/websocket"
-	"yudao-server-family/go/internal/infra/api"
 	"yudao-server-family/go/internal/infra/codegen"
 	"yudao-server-family/go/internal/infra/config"
 	"yudao-server-family/go/internal/infra/datasource"
@@ -44,22 +41,6 @@ type Module struct {
 	jobs      *job.Service
 	dicts     *lateDicts
 	handlers  []interface{ Register(web.RouteGroup) }
-}
-
-// lateDicts 导出 Excel 的字典列用的字典数据（Java DictDataApi）：字典在 system 模块，system 在 infra 之后装配，
-// 由 app 在对外服务前经 SetDictAPI 注入。
-type lateDicts struct{ api dict.DictAPI }
-
-func (d *lateDicts) GetDictDataList(ctx context.Context, dictType string) ([]dict.DictData, error) {
-	if d.api == nil {
-		return nil, errors.New("infra 模块未注入字典数据接口")
-	}
-	return d.api.GetDictDataList(ctx, dictType)
-}
-
-// SetDictAPI 注入字典数据接口（system 的字典），只在对外服务之前调用。
-func (m *Module) SetDictAPI(api dict.DictAPI) {
-	m.dicts.api = api
 }
 
 // Config infra 模块的配置。
@@ -141,21 +122,6 @@ func (m *Module) APILogWriter() apilog.Writer {
 // WebSocketHandler /infra/ws 的握手与会话（登记在根路由上，不在 /admin-api 下）。
 func (m *Module) WebSocketHandler() *frameworkws.Handler {
 	return m.webSocket
-}
-
-// WebSocketSenderAPI 给 system 的 WebSocket 发送入口。
-func (m *Module) WebSocketSenderAPI() api.WebSocketSenderAPI {
-	return websocket.NewSenderAPI(m.sender)
-}
-
-// ConfigAPI 给 system 的参数配置读取（如 system.user.register-enabled）。
-func (m *Module) ConfigAPI() api.ConfigAPI {
-	return config.NewAPI(m.configs)
-}
-
-// SseSenderAPI 给 system 的 SSE 发送入口，SSE 关闭时不发送、不报错。
-func (m *Module) SseSenderAPI() api.SseSenderAPI {
-	return sse.NewSenderAPI(m.sseSender)
 }
 
 // SseHandler /infra/sse/connect、/infra/sse/close 与心跳（登记在根路由上）；SSE 关闭时为 nil。
