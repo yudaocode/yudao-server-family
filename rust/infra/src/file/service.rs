@@ -30,8 +30,9 @@ use sea_orm::{
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted};
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use super::client::FileClient;
@@ -84,7 +85,7 @@ fn generate_upload_path(name: &str, directory: Option<&str>) -> Result<String> {
     validate_file_name(Some(name.to_owned()))?;
     validate_path(name)?;
     validate_directory(directory)?;
-    let prefix = yudao_framework::util::time::now().format("%Y%m%d");
+    let prefix = yudao_framework::common::util::time::now().format("%Y%m%d");
     let mut path = format!("{prefix}/{name}");
     if let Some(directory) = directory.filter(|directory| !directory.is_empty()) {
         path = format!("{directory}/{path}");
@@ -114,7 +115,7 @@ pub(super) async fn create_file(
     let path = generate_upload_path(&name, directory)?;
     let client = get_master_file_client(db).await?;
     let size = content.len() as i32;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let record = |url: String| ActiveModel {
         config_id: Set(Some(client.id)),
         name: Set(Some(name.clone())),
@@ -352,7 +353,7 @@ pub(super) async fn create_file_record<C: ConnectionTrait>(
     if mime != validate_file_type(file_name(&path))? {
         return Err(Error::service(FILE_TYPE_NOT_ALLOWED));
     }
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = ActiveModel {
         config_id: Set(req.config_id),
         name: Set(Some(name)),
@@ -516,7 +517,7 @@ mod tests {
 
     #[test]
     fn upload_path() {
-        let date = yudao_framework::util::time::now()
+        let date = yudao_framework::common::util::time::now()
             .format("%Y%m%d")
             .to_string();
         assert_eq!(

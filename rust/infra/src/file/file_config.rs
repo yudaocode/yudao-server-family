@@ -8,8 +8,9 @@ use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, TransactionTrait,
 };
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted, select_one};
-use yudao_framework::web::{PageParam, PageResult, paginate, validate};
+use yudao_framework::web::{paginate, validate};
 use yudao_framework::{Error, Result};
 
 use super::client::{ClientConfig, FileClient, Storage};
@@ -53,7 +54,7 @@ pub(super) async fn create_file_config<C: ConnectionTrait>(
 ) -> Result<i64> {
     let storage = req.storage.unwrap_or_default();
     let config = parse_client_config(storage, req.config.as_ref().expect("已校验"))?;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = ActiveModel {
         name: Set(req.name.unwrap_or_default()),
         storage: Set(storage as i16),
@@ -94,7 +95,7 @@ pub(super) async fn update_file_config<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     if let Some(remark) = req.remark {
         update = update.col_expr(Column::Remark, Expr::value(remark));
@@ -115,7 +116,7 @@ pub(super) async fn update_file_config_master(
 ) -> Result<()> {
     let tx = db.begin().await?;
     validate_exists(&tx, Some(id)).await?;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     Entity::update_many()
         .col_expr(Column::Master, Expr::value(false))
         .col_expr(Column::Updater, Expr::value(operator.clone()))

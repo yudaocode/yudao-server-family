@@ -214,7 +214,7 @@ impl Credential {
     /// 令牌仍有效且属于同一用户。只有确定失效（过期、不存在、换了用户）才返回 `false`；
     /// 数据库等故障时保留连接。
     pub(crate) async fn still_valid(&self, who: &Connection) -> bool {
-        if crate::util::time::now() >= self.expires_time {
+        if crate::common::util::time::now() >= self.expires_time {
             return false;
         }
         let (Some(security), Some(token)) = (&self.security, &self.token) else {

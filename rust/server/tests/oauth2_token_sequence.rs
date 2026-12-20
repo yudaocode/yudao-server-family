@@ -32,7 +32,7 @@ fn synthetic_token() -> String {
 }
 
 fn tomorrow() -> chrono::NaiveDateTime {
-    yudao_framework::util::time::now() + chrono::Duration::days(1)
+    yudao_framework::common::util::time::now() + chrono::Duration::days(1)
 }
 
 /// 一组令牌行：`(刷新令牌主键, 访问令牌主键, 刷新令牌值)`。
@@ -50,8 +50,8 @@ async fn java_issue(db: &DatabaseConnection, tenant: i64, user: i64) -> Issued {
             user.into(),
             refresh_token.clone().into(),
             tomorrow().into(),
-            yudao_framework::util::time::now().into(),
-            yudao_framework::util::time::now().into(),
+            yudao_framework::common::util::time::now().into(),
+            yudao_framework::common::util::time::now().into(),
             tenant.into(),
         ],
     )
@@ -66,8 +66,8 @@ async fn java_issue(db: &DatabaseConnection, tenant: i64, user: i64) -> Issued {
             synthetic_token().into(),
             refresh_token.clone().into(),
             tomorrow().into(),
-            yudao_framework::util::time::now().into(),
-            yudao_framework::util::time::now().into(),
+            yudao_framework::common::util::time::now().into(),
+            yudao_framework::common::util::time::now().into(),
             tenant.into(),
         ],
     )
@@ -305,8 +305,8 @@ async fn token_ids_share_java_sequence() {
                 user.into(),
                 family.clone().into(),
                 tomorrow().into(),
-                yudao_framework::util::time::now().into(),
-                yudao_framework::util::time::now().into(),
+                yudao_framework::common::util::time::now().into(),
+                yudao_framework::common::util::time::now().into(),
                 tenant.into(),
             ],
         )

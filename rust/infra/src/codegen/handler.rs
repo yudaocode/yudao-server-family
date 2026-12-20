@@ -12,11 +12,12 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
+use yudao_framework::common::pojo::{CommonResult, PageResult};
+use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::common::util::time::JsonDateTime;
+use yudao_framework::common::validation::{Violations, pattern};
 use yudao_framework::security::{Access, Caller, permission};
-use yudao_framework::util::json::JsonLong;
-use yudao_framework::util::time::JsonDateTime;
-use yudao_framework::validation::{Violations, pattern};
-use yudao_framework::web::{CommonResult, PageResult, RequestParams, ValidatedJson};
+use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
 
 use super::meta::DbTable;

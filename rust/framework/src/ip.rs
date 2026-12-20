@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use crate::util::str::trim_space_and_c0_controls;
+use crate::common::util::str::trim_space_and_c0_controls;
 
 /// 全球，对应 Java `Area.ID_GLOBAL`。
 pub const ID_GLOBAL: i32 = 0;

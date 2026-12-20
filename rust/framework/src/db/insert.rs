@@ -13,7 +13,7 @@ use sea_orm::{
     EntityTrait, Insert, InsertMany, Iterable, PrimaryKeyToColumn, Statement, Value,
 };
 
-use crate::error::{Error, Result};
+use crate::common::exception::{Error, Result};
 
 /// 插入一行：PostgreSQL 下先补主键。返回的 [`Insert`] 再按需 `exec`/`exec_with_returning`。
 pub async fn insert<A, C>(db: &C, model: A) -> Result<Insert<A>>

@@ -190,7 +190,7 @@ async fn tenant_header_is_not_required() {
 }
 
 /// 长整型契约：严格落在安全整数范围内输出数字，边界值输出字符串。
-/// 用负编号覆盖，避免抬高表的 AUTO_INCREMENT；正向边界见 `yudao_framework::util::json` 的单元测试。
+/// 用负编号覆盖，避免抬高表的 AUTO_INCREMENT；正向边界见 `yudao_framework::common::util::json` 的单元测试。
 #[tokio::test]
 #[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL（sql/mysql/ruoyi-vue-pro.sql 初始化）与 Redis"]
 async fn long_id_boundary() {

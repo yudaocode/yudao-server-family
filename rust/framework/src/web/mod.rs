@@ -12,15 +12,14 @@ mod text;
 mod validated;
 
 pub use client::{ClientInfo, RequestMeta};
-pub use page::{PageParam, PageResult, paginate, parse_date_time};
+pub use page::{paginate, parse_date_time};
 pub use params::{RequestParams, ServletParams};
-pub use response::CommonResult;
 pub use text::TextBody;
 pub use validated::{ValidatedJson, ValidatedQuery, parse_json_body, validate};
 
 use axum::http::StatusCode;
 
-use crate::error::Error;
+use crate::common::exception::Error;
 
 /// 请求体上限 32 MB，对应 Java `spring.servlet.multipart.max-request-size`。Java 对 JSON、表单
 /// 请求体不设上限，Rust 统一用这一显式值：server 以 `DefaultBodyLimit` 设到全局，上传接口同值。

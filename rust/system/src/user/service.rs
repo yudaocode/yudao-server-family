@@ -6,11 +6,11 @@
 use std::collections::{BTreeSet, HashMap};
 
 use sea_orm::{ActiveValue, ConnectionTrait, IsolationLevel, TransactionTrait};
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::datascope::DataScope;
 use yudao_framework::operatelog::{Diff, OperateLog};
 use yudao_framework::security::{Caller, user_type};
 use yudao_framework::tenant::TenantCtx;
-use yudao_framework::web::{PageParam, PageResult};
 use yudao_framework::{Error, Result};
 
 use super::dto::{UserProfileUpdateReqVo, UserSaveReqVo};

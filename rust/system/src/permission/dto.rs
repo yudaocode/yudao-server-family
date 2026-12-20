@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
-use yudao_framework::validation::{Violations, in_enum_message};
+use yudao_framework::common::validation::{Violations, in_enum_message};
 
 /// Java `PermissionAssignRoleMenuReqVO`。`menuIds` 显式传 `null` 时 Java 在 `removeIf` 处 NPE。
 #[derive(Debug, Deserialize, ToSchema)]

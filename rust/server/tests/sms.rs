@@ -738,7 +738,7 @@ async fn age_codes(app: &TestApp, mobile: &str, minutes: i64) {
 /// 把该手机号的验证码创建时间都设为服务时钟的 `minutes` 分钟前：越过发送间隔，且日期由调用方先用
 /// [`stay_in_period`] 确定（不随数据库会话时区或此前等待的时长变化）。
 async fn backdate_codes(app: &TestApp, mobile: &str, minutes: i64) {
-    let at = yudao_framework::util::time::now() - TimeDelta::minutes(minutes);
+    let at = yudao_framework::common::util::time::now() - TimeDelta::minutes(minutes);
     execute(
         &app.db,
         "UPDATE system_sms_code SET create_time = ? WHERE mobile = ?",
@@ -754,7 +754,7 @@ const HOUR: TimeDelta = TimeDelta::hours(1);
 /// 创建日期、IP 额度按日期或小时分键，用例把记录往前挪或连续发送时跨零点（整点）会换「今天」（当前小时）。
 async fn stay_in_period(period: TimeDelta, back: TimeDelta, ahead: TimeDelta) {
     use chrono::Timelike;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let secs = i64::from(now.time().num_seconds_from_midnight());
     let start = now.date().and_time(chrono::NaiveTime::MIN)
         + TimeDelta::seconds(secs - secs % period.num_seconds());
@@ -2390,7 +2390,7 @@ async fn reset_password_on_single_connection_pool() {
         vec![MOBILE.into(), user_id.into()],
     )
     .await;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     execute(
         &setup,
         "INSERT INTO system_sms_code (mobile, code, create_ip, scene, today_index, used, create_time, update_time, tenant_id) \
@@ -2618,7 +2618,7 @@ async fn sms_code_is_bound_to_issuing_tenant() {
     // 当日序号已到上限 10，供下面的每日条数用例；之前各条挪到间隔之外，插入与发送须在同一天
     backdate_codes(&app, MOBILE, 2).await;
     stay_in_period(DAY, TimeDelta::zero(), TimeDelta::minutes(1)).await;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let legacy = execute(
         &app.db,
         "INSERT INTO system_sms_code (mobile, code, create_ip, scene, today_index, used, create_time, update_time) \

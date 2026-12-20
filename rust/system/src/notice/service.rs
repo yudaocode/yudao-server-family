@@ -5,10 +5,11 @@ use sea_orm::{
     ActiveValue::NotSet, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
     QueryOrder,
 };
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted};
 use yudao_framework::security::user_type;
 use yudao_framework::tenant::TenantCtx;
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 use yudao_module_infra::api::{SseSenderApi, WebSocketSenderApi};
 
@@ -49,7 +50,7 @@ pub(super) async fn create_notice<C: ConnectionTrait>(
     operator: Option<String>,
     req: NoticeSaveReqVo,
 ) -> Result<i64> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = ActiveModel {
         title: Set(req.title.unwrap_or_default()),
         r#type: Set(req.r#type.unwrap_or_default() as i16),
@@ -84,7 +85,7 @@ pub(super) async fn update_notice<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     if let Some(title) = req.title {
         update = update.col_expr(Column::Title, Expr::value(title));

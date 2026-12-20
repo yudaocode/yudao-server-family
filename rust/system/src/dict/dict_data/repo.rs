@@ -6,8 +6,9 @@ use sea_orm::{
     QueryOrder,
 };
 use yudao_framework::Result;
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted, select_one};
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 
 use crate::entity::dict_data::{ActiveModel, Column, Entity, Model};
 
@@ -96,7 +97,7 @@ pub(crate) async fn insert<C: ConnectionTrait>(
     mut model: ActiveModel,
     operator: Option<String>,
 ) -> Result<Model> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     model.creator = Set(operator.clone());
     model.updater = Set(operator);
     model.create_time = Set(now);
@@ -117,7 +118,7 @@ pub(crate) async fn update_by_id<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     for (column, value) in columns {
         update = update.col_expr(column, Expr::value(value));

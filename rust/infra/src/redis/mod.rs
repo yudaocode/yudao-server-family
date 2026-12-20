@@ -7,9 +7,9 @@ use axum::extract::State;
 use axum::routing::get;
 use serde::Serialize;
 use utoipa::ToSchema;
+use yudao_framework::common::pojo::CommonResult;
+use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::security::{Access, permission};
-use yudao_framework::util::json::JsonLong;
-use yudao_framework::web::CommonResult;
 use yudao_framework::{Error, Result};
 
 use crate::InfraCtx;

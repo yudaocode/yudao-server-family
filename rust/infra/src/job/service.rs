@@ -5,8 +5,9 @@ use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
 };
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted};
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use super::cron;
@@ -69,7 +70,7 @@ pub(super) async fn create_job(
         return Err(Error::service(JOB_HANDLER_EXISTS));
     }
     validate_job_handler_exists(scheduler, &handler_name)?;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     // Java 先以 INIT 插入，加入 Quartz 后再改为 NORMAL（同一事务），结果等同直接插入 NORMAL
     let model = job::ActiveModel {
         name: Set(req.name.unwrap_or_default()),
@@ -144,7 +145,7 @@ pub(super) async fn update_job(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     if let Some(param) = req.handler_param {
         update = update.col_expr(Column::HandlerParam, Expr::value(param));
@@ -176,7 +177,7 @@ pub(super) async fn update_job_status(
         .col_expr(job::Column::Updater, Expr::value(operator))
         .col_expr(
             job::Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         )
         .filter(job::Column::Id.eq(id))
         .exec(db)

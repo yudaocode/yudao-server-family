@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::Arc;
 
-use crate::error::Result;
+use crate::common::exception::Result;
 use crate::excel::Cell;
 use crate::security::BoxFuture;
 

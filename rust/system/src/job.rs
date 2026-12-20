@@ -28,8 +28,8 @@ impl JobHandler for TokenCleanJob {
 
     fn execute<'a>(&'a self, _param: Option<&'a str>) -> BoxFuture<'a, Result<String>> {
         Box::pin(async move {
-            let before =
-                yudao_framework::util::time::now() - chrono::Duration::days(JOB_CLEAN_RETAIN_DAY);
+            let before = yudao_framework::common::util::time::now()
+                - chrono::Duration::days(JOB_CLEAN_RETAIN_DAY);
             let refresh_count = delete_batch_by_less_than(
                 &self.0,
                 "system_oauth2_refresh_token",

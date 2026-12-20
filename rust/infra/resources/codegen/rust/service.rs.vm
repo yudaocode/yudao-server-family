@@ -21,7 +21,7 @@ pub(super) async fn create_${rust.snake}<C: ConnectionTrait>(
     req: ${rust.name}SaveReqVo,
 ) -> Result<i64> {
 #if ($rust.createNow)
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
 #end
     let model = ActiveModel {
 #foreach ($line in $rust.createFields)

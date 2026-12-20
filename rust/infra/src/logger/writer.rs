@@ -6,9 +6,10 @@ use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
 };
 use yudao_framework::apilog::{ApiAccessLog, ApiErrorLog};
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::not_deleted;
 use yudao_framework::tenant::TenantCtx;
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use crate::entity::{api_access_log as access, api_error_log as error};
@@ -22,7 +23,7 @@ pub(crate) async fn create_api_access_log<C: ConnectionTrait>(
     db: &C,
     log: ApiAccessLog,
 ) -> Result<()> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = access::ActiveModel {
         trace_id: Set(log.trace_id),
         user_id: Set(log.user_id),
@@ -60,7 +61,7 @@ pub(crate) async fn create_api_error_log<C: ConnectionTrait>(
     db: &C,
     log: ApiErrorLog,
 ) -> Result<()> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = error::ActiveModel {
         trace_id: Set(log.trace_id),
         user_id: Set(log.user_id),
@@ -231,7 +232,7 @@ pub(crate) async fn update_api_error_log_process<C: ConnectionTrait>(
     if log.process_status != PROCESS_STATUS_INIT {
         return Err(Error::service(API_ERROR_LOG_PROCESSED));
     }
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     error::Entity::update_many()
         .col_expr(Column::ProcessStatus, Expr::value(process_status))
         .col_expr(Column::ProcessUserId, Expr::value(process_user_id as i32))

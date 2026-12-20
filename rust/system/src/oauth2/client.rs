@@ -8,8 +8,9 @@ use sea_orm::{
     ActiveValue::{self, Set},
     ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryOrder,
 };
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted, request_id, select_one};
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use super::dto::OAuth2ClientSaveReqVo;
@@ -45,7 +46,7 @@ pub(super) async fn create_oauth2_client<C: ConnectionTrait>(
 ) -> Result<i64> {
     let client_id = req.client_id.clone().unwrap_or_default();
     validate_client_id_exists(db, None, &client_id).await?;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = ActiveModel {
         id: request_id(db.get_database_backend(), req.id),
         client_id: Set(client_id),
@@ -138,7 +139,7 @@ pub(super) async fn update_oauth2_client<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     for (column, value) in columns {
         update = update.col_expr(column, Expr::value(value));
@@ -184,7 +185,7 @@ async fn delete_by_ids<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         )
         .filter(Column::Id.is_in(ids.iter().copied()))
         .exec(db)

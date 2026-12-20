@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::common::util::json::JsonLong;
 use crate::mq::HEADER_TENANT_ID;
-use crate::util::json::JsonLong;
 
 /// 推送的两类长连接。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +101,9 @@ impl BusMessage {
             message_content: Some(content),
             event_id: Some(uuid::Uuid::new_v4().simple().to_string()),
             tenant_id: Some(tenant_id),
-            timestamp: Some(crate::util::time::to_epoch_millis(crate::util::time::now())),
+            timestamp: Some(crate::common::util::time::to_epoch_millis(
+                crate::common::util::time::now(),
+            )),
         }
     }
 

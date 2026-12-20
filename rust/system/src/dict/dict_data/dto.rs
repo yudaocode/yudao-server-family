@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
-use yudao_framework::util::json::JsonLong;
-use yudao_framework::util::time::JsonDateTime;
-use yudao_framework::validation::{Violations, in_enum_message, length, not_blank};
+use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::common::util::time::JsonDateTime;
+use yudao_framework::common::validation::{Violations, in_enum_message, length, not_blank};
 
 use crate::entity::dict_data;
 

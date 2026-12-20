@@ -12,7 +12,7 @@ use validator::{Validate, ValidationErrors, ValidationErrorsKind};
 
 use super::json_bind;
 use super::params::RequestParams;
-use crate::error::{Error, Result, global};
+use crate::common::exception::{Error, Result, global};
 
 /// 校验对象，失败时取首个错误的 message。
 ///
@@ -125,7 +125,7 @@ mod tests {
     use validator::Validate;
 
     use super::{parse_json_body, validate};
-    use crate::error::Error;
+    use crate::common::exception::Error;
 
     #[derive(Debug, Deserialize, Validate)]
     #[serde(rename_all = "camelCase")]

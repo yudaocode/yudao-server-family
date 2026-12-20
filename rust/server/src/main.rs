@@ -3,12 +3,14 @@ use std::time::{Duration, Instant};
 
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
+use yudao_framework::config::{DEFAULT_LOG_LEVEL, LOG_LEVEL_ENV};
 use yudao_server::config::Config;
 
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            EnvFilter::try_from_env(LOG_LEVEL_ENV)
+                .unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_LEVEL)),
         )
         // 输出到文件或管道时不带颜色控制符，便于脚本解析（如 E2E 从日志读取实际监听端口）
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
@@ -53,17 +55,17 @@ fn shutdown_runtime(runtime: tokio::runtime::Runtime, deadline: Option<Instant>)
 /// `deadline`：收到停机信号时写入本次停机的截止时间（信号后 `SHUTDOWN_GRACE_PERIOD`）。
 async fn run(deadline: &mut Option<Instant>) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
-    if let Some(name) = &config.time_zone {
+    if let Some(name) = &config.runtime.time_zone {
         let zone = name
             .parse()
             .map_err(|_| format!("时区 {name:?} 不是合法的 IANA 时区名"))?;
-        yudao_framework::util::time::init_time_zone(zone);
+        yudao_framework::common::util::time::init_time_zone(zone);
     }
-    tracing::info!(time_zone = %yudao_framework::util::time::time_zone(), "时区");
-    let db = yudao_framework::db::connect(&config.database_url).await?;
+    tracing::info!(time_zone = %yudao_framework::common::util::time::time_zone(), "时区");
+    let db = yudao_framework::db::connect(&config.runtime.database_url).await?;
     yudao_server::check_schema(&db).await?;
     tracing::info!("数据库表结构检查通过");
-    let redis = yudao_framework::redis::connect(&config.redis_url).await?;
+    let redis = yudao_framework::redis::connect(&config.runtime.redis_url).await?;
     tracing::info!("Redis 已连接");
 
     let ctx = yudao_module_system::Ctx::new(db, redis, config.system)?;
@@ -71,7 +73,7 @@ async fn run(deadline: &mut Option<Instant>) -> Result<(), Box<dyn std::error::E
         access_log_enable: config.access_log_enable,
         websocket: config.websocket,
         sse: config.sse,
-        database_url: Some(config.database_url),
+        database_url: Some(config.runtime.database_url),
         encryptor_password: config.encryptor_password,
         codegen_backend: config.codegen_backend,
     };

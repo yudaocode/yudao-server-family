@@ -226,7 +226,7 @@ async fn create_sms_code(
         }
         other => other.clone(),
     };
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let frequency = i64::try_from(config.send_frequency.as_millis()).unwrap_or(i64::MAX);
     if last_scene.is_some_and(|code| elapsed_millis(code.create_time, now) < frequency) {
         return Err(Error::service(SMS_CODE_SEND_TOO_FAST));
@@ -321,7 +321,7 @@ pub(crate) async fn use_sms_code_in<C: ConnectionTrait>(
 ) -> Result<()> {
     let tenant_id = code_tenant_id(tenant)?;
     let last = validate_sms_code(ctx, db, tenant_id, mobile, scene, code).await?;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     // 认领限定在签发租户内：`code_tenant_id` 已确认 `tenant` 是真实租户
     let updated = Entity::update_many()
         .col_expr(Column::Used, Expr::value(1i16))
@@ -362,7 +362,7 @@ async fn validate_sms_code<C: ConnectionTrait>(
     if last.tenant_id != tenant_id {
         return Err(Error::service(SMS_CODE_NOT_FOUND));
     }
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let expire = i64::try_from(config.expire_times.as_millis()).unwrap_or(i64::MAX);
     if elapsed_millis(last.create_time, now) >= expire {
         return Err(Error::service(SMS_CODE_EXPIRED));

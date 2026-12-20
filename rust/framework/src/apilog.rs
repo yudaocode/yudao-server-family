@@ -34,9 +34,9 @@ use chrono::NaiveDateTime;
 use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
-use crate::error::Result;
+use crate::common::exception::Result;
+use crate::common::util::time::now;
 use crate::security::{BoxFuture, LoginUser, TenantContext};
-use crate::util::time::now;
 use crate::web::ClientInfo;
 
 /// 日志复制 JSON 请求体的上限，超过时日志不记录 body（Java 用 `ContentCachingRequestWrapper` 全量缓存）。
@@ -561,7 +561,9 @@ mod tests {
         let app = Router::new()
             .route(
                 "/admin-api/boom",
-                get(|| async { Err::<(), _>(crate::error::Error::internal("fixture failure")) }),
+                get(|| async {
+                    Err::<(), _>(crate::common::exception::Error::internal("fixture failure"))
+                }),
             )
             .layer(axum::middleware::from_fn_with_state(state, api_log));
         let uri = format!(

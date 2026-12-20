@@ -16,7 +16,7 @@ pub use engine::{
     CAPTCHA_INVALID, CaptchaType, Generated, RepError, check, generate, verification,
 };
 
-use crate::error::Result;
+use crate::common::exception::Result;
 use crate::security::BoxFuture;
 
 /// 验证码的键值存储（AJ `CaptchaCacheService`）。
@@ -93,7 +93,7 @@ fn load(configured: Option<&PathBuf>, embedded: &'static [u8], purpose: &str) ->
     match configured {
         Some(path) => {
             let font = draw::load_font(path).ok_or_else(|| {
-                crate::error::Error::internal(format!(
+                crate::common::exception::Error::internal(format!(
                     "验证码字体（{purpose}）无法加载：{}",
                     path.display()
                 ))
@@ -101,8 +101,9 @@ fn load(configured: Option<&PathBuf>, embedded: &'static [u8], purpose: &str) ->
             tracing::info!(path = %path.display(), purpose, "验证码字体");
             Ok(font)
         }
-        None => FontArc::try_from_slice(embedded)
-            .map_err(|error| crate::error::Error::internal(format!("内置验证码字体无效：{error}"))),
+        None => FontArc::try_from_slice(embedded).map_err(|error| {
+            crate::common::exception::Error::internal(format!("内置验证码字体无效：{error}"))
+        }),
     }
 }
 

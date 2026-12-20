@@ -3,39 +3,10 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
 use crate::apilog::{InternalErrorInfo, ResultMeta};
-use crate::error::{Error, global};
+use crate::common::exception::{Error, global};
+use crate::common::pojo::CommonResult;
 
-/// 统一 JSON 响应，对应 Java `CommonResult`：字段为 `code`、`msg`、`data`，空值照常输出 `null`。
-///
-/// 成功与错误都返回 HTTP 200，错误写在 `code` 与 `msg` 里。
-#[derive(Debug, Serialize)]
-pub struct CommonResult<T> {
-    pub code: i32,
-    pub msg: String,
-    pub data: Option<T>,
-}
-
-impl<T> CommonResult<T> {
-    /// 对应 Java `CommonResult.success(data)`：`code` 为 0，`msg` 为空字符串。
-    pub fn success(data: Option<T>) -> Self {
-        Self {
-            code: global::SUCCESS.code,
-            msg: String::new(),
-            data,
-        }
-    }
-}
-
-impl CommonResult<()> {
-    fn error(code: i32, msg: String) -> Self {
-        Self {
-            code,
-            msg,
-            data: None,
-        }
-    }
-}
-
+/// 统一结果（[`CommonResult`]）成功与错误都返回 HTTP 200，错误写在 `code` 与 `msg` 里。
 impl<T: Serialize> IntoResponse for CommonResult<T> {
     fn into_response(self) -> Response {
         let meta = ResultMeta {
@@ -110,9 +81,9 @@ mod tests {
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
 
-    use super::CommonResult;
-    use crate::error::{Error, ErrorCode};
-    use crate::util::json::JsonLong;
+    use crate::common::exception::{Error, ErrorCode};
+    use crate::common::pojo::CommonResult;
+    use crate::common::util::json::JsonLong;
 
     async fn body_of(response: axum::response::Response) -> (StatusCode, Value) {
         let status = response.status();

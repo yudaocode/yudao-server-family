@@ -13,12 +13,12 @@ use tokio::sync::{mpsc, watch};
 
 use super::codec::close_event;
 use super::sender::{SseMessageSender, SseOut};
+use crate::common::exception::global::FORBIDDEN;
+use crate::common::pojo::CommonResult;
 use crate::connection::{
     ConnectQuery, Connection, Credential, check_ticker, connection, valid_client_id,
 };
-use crate::error::global::FORBIDDEN;
 use crate::security::{LoginUser, Security};
-use crate::web::CommonResult;
 use crate::{Error, Result};
 
 #[derive(Serialize)]
@@ -58,7 +58,7 @@ pub(super) async fn sse_connect(
         connection_id: connection_id.clone(),
         heartbeat_interval: config.heartbeat_interval.as_millis(),
         retry_interval: config.retry_interval.as_millis(),
-        server_time: crate::util::time::to_epoch_millis(crate::util::time::now()),
+        server_time: crate::common::util::time::to_epoch_millis(crate::common::util::time::now()),
     };
     let first = Event::default()
         .retry(config.retry_interval)
@@ -180,7 +180,7 @@ fn sse_stream(
                     close_event("TOKEN_INVALID", false)
                 }
                 _ = state.heartbeat.tick() => {
-                    let millis = crate::util::time::to_epoch_millis(crate::util::time::now());
+                    let millis = crate::common::util::time::to_epoch_millis(crate::common::util::time::now());
                     Event::default().comment(format!("ping {millis}"))
                 }
                 // Java emitter 超时：直接结束，浏览器按 retry 重连并重新认证
@@ -289,7 +289,7 @@ mod tests {
             user_type: 2,
             tenant_id: 1,
             scopes: Vec::new(),
-            expires_time: crate::util::time::now() + chrono::Duration::hours(1),
+            expires_time: crate::common::util::time::now() + chrono::Duration::hours(1),
             info: Vec::new(),
             visit_tenant_id: None,
         };

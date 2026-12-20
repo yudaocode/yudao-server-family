@@ -21,12 +21,13 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
+use yudao_framework::common::pojo::CommonResult;
+use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::common::util::time::JsonDateTime;
+use yudao_framework::common::validation::Violations;
 use yudao_framework::db::{mark_deleted, not_deleted};
 use yudao_framework::security::{Access, Caller, permission};
-use yudao_framework::util::json::JsonLong;
-use yudao_framework::util::time::JsonDateTime;
-use yudao_framework::validation::Violations;
-use yudao_framework::web::{CommonResult, RequestParams, ValidatedJson};
+use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
 
 use crate::InfraCtx;
@@ -261,7 +262,7 @@ async fn create_data_source_config(
         req.password.unwrap_or_default(),
     );
     validate_connection_ok(&url, &username, &password).await?;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = ActiveModel {
         name: Set(name),
         url: Set(url),
@@ -309,7 +310,7 @@ async fn update_data_source_config(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         )
         .filter(Column::Id.eq(id))
         .filter(not_deleted(Entity))

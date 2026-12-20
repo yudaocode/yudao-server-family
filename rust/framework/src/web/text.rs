@@ -6,7 +6,7 @@
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Request};
 
-use crate::error::{Error, Result};
+use crate::common::exception::{Error, Result};
 
 /// 整个请求体的文本。
 pub struct TextBody(pub String);

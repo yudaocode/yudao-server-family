@@ -41,7 +41,7 @@ use serde::de::{
 };
 
 use super::jackson::{self, Failure, MAX_NUMBER_LENGTH, Token};
-use crate::error::{Error, Result};
+use crate::common::exception::{Error, Result};
 
 /// 请求体缺失或根值为 `null`（Spring `Required request body is missing`）。
 pub(super) const MISSING_BODY: &str = "请求参数类型错误: request body 缺失";
@@ -1469,7 +1469,7 @@ mod tests {
     use serde::Deserialize;
     use serde_json::Value;
 
-    use crate::error::Error;
+    use crate::common::exception::Error;
     use crate::web::parse_json_body;
 
     /// 对照用例与 Java 结果：`tests/fixtures/web/JacksonBindingProbe.java` 在 JDK 17.0.17 + Jackson 2.21.4 下生成。

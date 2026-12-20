@@ -4,7 +4,7 @@ use ::redis::AsyncCommands;
 pub use ::redis::aio::ConnectionManager as RedisConnection;
 
 use crate::captcha::CaptchaStore;
-use crate::error::Result;
+use crate::common::exception::Result;
 use crate::security::BoxFuture;
 
 /// 建立自动重连的连接。

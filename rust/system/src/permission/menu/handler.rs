@@ -2,9 +2,10 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::{delete, get, post, put};
 use yudao_framework::Result;
+use yudao_framework::common::pojo::CommonResult;
+use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::security::{Access, Caller, permission};
-use yudao_framework::util::json::JsonLong;
-use yudao_framework::web::{CommonResult, RequestParams, ValidatedJson};
+use yudao_framework::web::{RequestParams, ValidatedJson};
 
 use super::dto::{MenuRespVo, MenuSaveVo, MenuSimpleRespVo};
 use super::service::MenuService;

@@ -315,7 +315,7 @@ async fn failed_registration_keeps_object_of_concurrent_upload() {
         )
         .await);
     create_trigger(db, config).await;
-    let date = yudao_framework::util::time::now()
+    let date = yudao_framework::common::util::time::now()
         .format("%Y%m%d")
         .to_string();
     let object = |name: &str| base.join(format!("{date}/{name}"));

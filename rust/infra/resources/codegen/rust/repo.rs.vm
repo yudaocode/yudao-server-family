@@ -3,13 +3,14 @@
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Select};
 use yudao_framework::Result;
+use yudao_framework::common::pojo::PageResult;
 #if ($rust.softDelete)
 use yudao_framework::db::{${rust.markDeleted}, ${rust.notDeleted}};
 #end
 #if ($rust.tenant)
 use yudao_framework::tenant::TenantCtx;
 #end
-use yudao_framework::web::{PageResult, paginate};
+use yudao_framework::web::paginate;
 
 use super::dto::${rust.name}PageReqVo;
 use crate::entity::${rust.business}::{ActiveModel, Column, Entity, Model};
@@ -70,7 +71,7 @@ pub(super) async fn update_by_id<C: ConnectionTrait>(
 #if ($rust.updateTime)
     update = update.col_expr(
         Column::${rust.updateTimeColumn},
-        Expr::value(yudao_framework::util::time::now()),
+        Expr::value(yudao_framework::common::util::time::now()),
     );
 #end
     for (column, value) in columns {

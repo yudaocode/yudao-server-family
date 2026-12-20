@@ -66,7 +66,7 @@ pub(super) async fn insert<C: ConnectionTrait>(
     mut model: ActiveModel,
     operator: Option<String>,
 ) -> Result<Model> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     model.creator = Set(operator.clone());
     model.updater = Set(operator);
     model.create_time = Set(now);
@@ -87,7 +87,7 @@ pub(super) async fn update_by_id<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     for (column, value) in columns {
         update = update.col_expr(column, Expr::value(value));

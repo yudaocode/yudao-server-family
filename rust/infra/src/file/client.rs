@@ -10,8 +10,8 @@ use sea_orm::{
 use serde::Serialize;
 use serde_json::{Map, Value};
 use validator::{Validate, ValidationErrors};
+use yudao_framework::common::validation::{Violations, not_empty, url};
 use yudao_framework::db::{mark_deleted, not_deleted};
-use yudao_framework::validation::{Violations, not_empty, url};
 use yudao_framework::{Error, Result};
 
 use super::ftp::FtpClient;
@@ -354,7 +354,7 @@ impl FileClient {
     ) -> Result<String> {
         match self.config.storage {
             Some(Storage::Db) => {
-                let now = yudao_framework::util::time::now();
+                let now = yudao_framework::common::util::time::now();
                 let model = file_content::ActiveModel {
                     config_id: Set(self.id),
                     path: Set(path.to_owned()),
@@ -395,7 +395,7 @@ impl FileClient {
                 mark_deleted(file_content::Entity::update_many())
                     .col_expr(
                         Column::UpdateTime,
-                        Expr::value(yudao_framework::util::time::now()),
+                        Expr::value(yudao_framework::common::util::time::now()),
                     )
                     .filter(Column::ConfigId.eq(self.id))
                     .filter(Column::Path.eq(path))

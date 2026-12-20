@@ -457,7 +457,7 @@ fn int_value<E: Error>(text: &str) -> Result<i32, E> {
 /// Java 合法而 chrono 放不下的日期（年份超过 ±262143）按系统异常（数据库的 DATE 同样存不下）。
 pub fn local_date<'de, D: Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<crate::util::time::JsonDate>, D::Error> {
+) -> Result<Option<crate::common::util::time::JsonDate>, D::Error> {
     let raw = Box::<RawValue>::deserialize(deserializer)?;
     let unrepresentable = || mapping::<D::Error>("日期超出可表示的范围");
     let date = match token(&raw)? {
@@ -509,15 +509,15 @@ pub fn local_date<'de, D: Deserializer<'de>>(
         }
         Token::Float(_) | Token::Bool | Token::Object => return Err(mismatched_input("")),
     };
-    Ok(Some(crate::util::time::JsonDate(date)))
+    Ok(Some(crate::common::util::time::JsonDate(date)))
 }
 
 #[cfg(test)]
 mod local_date_tests {
     use serde::Deserialize;
 
-    use crate::error::Error;
-    use crate::util::time::JsonDate;
+    use crate::common::exception::Error;
+    use crate::common::util::time::JsonDate;
     use crate::web::parse_json_body;
 
     #[derive(Debug, Deserialize)]
@@ -589,7 +589,7 @@ mod local_date_tests {
 mod tests {
     use serde::Deserialize;
 
-    use crate::error::Error;
+    use crate::common::exception::Error;
     use crate::web::parse_json_body;
 
     /// 字段类型对照 Java `OAuth2ClientSaveReqVO`；期望值来自 Jackson 2.21.4 的实测（JDK 17、默认 `ObjectMapper`

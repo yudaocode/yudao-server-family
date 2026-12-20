@@ -21,7 +21,7 @@ use sea_orm::{
     QuerySelect, Select, Statement,
 };
 
-use crate::error::{Error, Result};
+use crate::common::exception::{Error, Result};
 
 /// 建立连接池。连接串形如 `mysql://user:password@host:3306/database` 或
 /// `postgres://user:password@host:5432/database`。

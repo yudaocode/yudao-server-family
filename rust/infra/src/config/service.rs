@@ -1,7 +1,7 @@
 //! Java `ConfigServiceImpl`：没有事务和缓存。
 
 use sea_orm::{ActiveValue::Set, ConnectionTrait};
-use yudao_framework::web::{PageParam, PageResult};
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::{Error, Result};
 
 use super::dto::ConfigSaveReqVo;

@@ -21,9 +21,10 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted, select_one};
 use yudao_framework::redis::RedisConnection;
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use super::client::{
@@ -116,7 +117,7 @@ pub(super) async fn create_sms_channel<C: ConnectionTrait>(
     operator: Option<String>,
     req: SmsChannelSaveReqVo,
 ) -> Result<i64> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = sms_channel::ActiveModel {
         signature: Set(req.signature.unwrap_or_default()),
         code: Set(req.code.unwrap_or_default()),
@@ -157,7 +158,7 @@ pub(super) async fn update_sms_channel<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     if let Some(remark) = req.remark {
         update = update.col_expr(Column::Remark, Expr::value(remark));
@@ -356,7 +357,7 @@ pub(super) async fn create_sms_template(
     let api_template_id = req.api_template_id.unwrap_or_default();
     validate_api_template(db, http, channel_id, &api_template_id).await?;
     let content = req.content.unwrap_or_default();
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = sms_template::ActiveModel {
         r#type: Set(tinyint(req.r#type, "type")?),
         status: Set(tinyint(req.status, "status")?),
@@ -410,7 +411,7 @@ pub(super) async fn update_sms_template(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     if let Some(remark) = req.remark {
         update = update.col_expr(Column::Remark, Expr::value(remark));
@@ -640,7 +641,7 @@ async fn create_sms_log<C: ConnectionTrait>(
     content: &str,
     params: &BTreeMap<String, Value>,
 ) -> Result<i64> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = sms_log::ActiveModel {
         channel_id: Set(template.channel_id),
         channel_code: Set(channel_code.to_string()),
@@ -764,7 +765,7 @@ async fn update_sms_send_result<C: ConnectionTrait>(
     response: SmsSendResp,
 ) -> Result<()> {
     use sms_log::Column;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let status = if response.success {
         send_status::SUCCESS
     } else {
@@ -1009,7 +1010,7 @@ async fn apply_receipt<C: ConnectionTrait>(
         .col_expr(Column::ReceiveStatus, Expr::value(status))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     if let Some(receive_time) = receipt.receive_time {
         update = update.col_expr(Column::ReceiveTime, Expr::value(receive_time));

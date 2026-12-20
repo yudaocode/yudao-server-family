@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use yudao_framework::util::str::trim_space_and_c0_controls;
+use yudao_framework::common::util::str::trim_space_and_c0_controls;
 
 use super::parser::{BinOp, Expr, Macro, Node, Part, Reference, Template};
 use super::{Engine, Object, Value};

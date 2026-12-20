@@ -23,9 +23,10 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted, select_one, signed_id_select};
 use yudao_framework::tenant::TenantCtx;
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use super::dto::SocialClientSaveReqVo;
@@ -128,7 +129,7 @@ pub(super) async fn create_social_client<C: ConnectionTrait>(
     let social_type = req.social_type.unwrap_or_default();
     let user_type = req.user_type.unwrap_or_default();
     validate_client_unique(db, tenant, None, user_type, social_type).await?;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = social_client::ActiveModel {
         name: Set(req.name.unwrap_or_default()),
         social_type: Set(social_type as i16),
@@ -173,7 +174,7 @@ pub(super) async fn update_social_client<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     if let Some(name) = req.name {
         update = update.col_expr(Column::Name, Expr::value(name));
@@ -558,7 +559,7 @@ async fn save_social_user<C: ConnectionTrait>(
     let raw_user_info = stored_json(user.raw_user_info.unwrap_or(Value::Null))?;
     let nickname = user.nickname.map(|value| clip(value, NICKNAME_MAX_CHARS));
     let avatar = user.avatar.map(|value| clip(value, AVATAR_MAX_CHARS));
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let id = match select_user_by_type_and_openid(db, tenant, social_type, &openid).await? {
         Some(existing) => {
             use social_user::Column;
@@ -793,7 +794,7 @@ pub(crate) async fn bind_social_user(
         .exec(&txn)
         .await?;
     delete_binds_by_user_and_type(&txn, tenant, user_type, user_id, social_user.r#type).await?;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let bind = social_user_bind::ActiveModel {
         user_id: Set(user_id),
         user_type: Set(user_type),

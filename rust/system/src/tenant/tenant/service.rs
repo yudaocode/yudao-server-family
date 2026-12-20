@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
 use sea_orm::{ActiveValue, ConnectionTrait, TransactionTrait};
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::datascope::DataScope;
 use yudao_framework::security::Caller;
 use yudao_framework::tenant::TenantCtx;
-use yudao_framework::web::{PageParam, PageResult};
 use yudao_framework::{Error, Result};
 
 use super::dto::TenantSaveReqVo;
@@ -79,7 +79,7 @@ impl<'a> TenantService<'a> {
         if tenant.status == common_status::DISABLE {
             return Err(Error::service_args(TENANT_DISABLE, &[&tenant.name]));
         }
-        if tenant.expire_time < yudao_framework::util::time::now() {
+        if tenant.expire_time < yudao_framework::common::util::time::now() {
             return Err(Error::service_args(TENANT_EXPIRE, &[&tenant.name]));
         }
         Ok(())

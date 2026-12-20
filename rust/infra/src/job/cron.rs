@@ -1,7 +1,7 @@
 //! Quartz 风格的 CRON 表达式，对应 Java `CronUtils`（`org.quartz.CronExpression`）。
 //!
 //! 秒必填，共 6 或 7 段（第 7 段为年）；星期 1-7 表示周日到周六；日与星期必须恰有一个为 `?`。
-//! 按服务端时区（[`yudao_framework::util::time::time_zone`]）计算。解析交给 `croner` 的 Quartz 兼容模式，
+//! 按服务端时区（[`yudao_framework::common::util::time::time_zone`]）计算。解析交给 `croner` 的 Quartz 兼容模式，
 //! 个别边角语法（如 `LW`、`15W` 与 Quartz 的取值上限）以 `croner` 为准。
 
 use chrono::{NaiveDateTime, TimeZone};
@@ -45,7 +45,7 @@ pub(crate) fn is_valid(expression: &str) -> bool {
 
 /// 严格晚于 `after`（服务端时区的本地时间）的下一次触发时间。
 pub(crate) fn next_after(cron: &Cron, after: NaiveDateTime) -> Option<NaiveDateTime> {
-    let zone = yudao_framework::util::time::time_zone();
+    let zone = yudao_framework::common::util::time::time_zone();
     let start = zone
         .from_local_datetime(&after)
         .earliest()
@@ -60,7 +60,7 @@ pub(crate) fn next_after(cron: &Cron, after: NaiveDateTime) -> Option<NaiveDateT
 pub(crate) fn next_times(expression: &str, n: i32) -> Option<Vec<NaiveDateTime>> {
     let cron = parse(expression)?;
     let mut times = Vec::new();
-    let mut cursor = yudao_framework::util::time::now();
+    let mut cursor = yudao_framework::common::util::time::now();
     for _ in 0..n.max(0) {
         let Some(next) = next_after(&cron, cursor) else {
             break;

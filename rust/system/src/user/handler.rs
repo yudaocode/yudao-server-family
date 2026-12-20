@@ -2,14 +2,13 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::routing::{delete, get, post, put};
 use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::common::pojo::{CommonResult, PageResult};
+use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::datascope::DataScope;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
 use yudao_framework::security::{Access, Caller, permission};
-use yudao_framework::util::json::JsonLong;
-use yudao_framework::web::{
-    CommonResult, MAX_REQUEST_BODY_BYTES, PageResult, RequestParams, ValidatedJson,
-};
+use yudao_framework::web::{MAX_REQUEST_BODY_BYTES, RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
 
 use super::dto::{
@@ -474,8 +473,8 @@ async fn get_user_profile(
         login_ip: user.login_ip,
         login_date: user
             .login_date
-            .map(yudao_framework::util::time::JsonDateTime),
-        create_time: yudao_framework::util::time::JsonDateTime(user.create_time),
+            .map(yudao_framework::common::util::time::JsonDateTime),
+        create_time: yudao_framework::common::util::time::JsonDateTime(user.create_time),
         roles: Some(
             roles
                 .into_iter()

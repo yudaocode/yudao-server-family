@@ -46,7 +46,7 @@ pub(crate) async fn update_password<C: ConnectionTrait>(
         .col_expr(Column::Password, Expr::value(encoded_password))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         )
         .filter(Column::Id.eq(id))
         .filter(tenant.condition(Column::TenantId))
@@ -95,7 +95,7 @@ pub(crate) async fn update_login<C: ConnectionTrait>(
     id: i64,
     login_ip: &str,
 ) -> Result<()> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     Entity::update_many()
         .col_expr(Column::LoginIp, Expr::value(login_ip))
         .col_expr(Column::LoginDate, Expr::value(now))
@@ -114,9 +114,10 @@ use std::collections::HashMap;
 
 use chrono::NaiveDateTime;
 use sea_orm::{ActiveValue::Set, PaginatorTrait, QueryOrder};
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::datascope::DataScope;
 use yudao_framework::db::mark_deleted;
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 
 use crate::dict::dict_type::repo::between;
 use crate::entity::user::ActiveModel;
@@ -259,7 +260,7 @@ pub(crate) async fn insert<C: ConnectionTrait>(
     mut model: ActiveModel,
     operator: Option<String>,
 ) -> Result<Model> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     model.creator = Set(operator.clone());
     model.updater = Set(operator);
     model.create_time = Set(now);
@@ -284,7 +285,7 @@ pub(crate) async fn update_by_id<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     for (column, value) in columns {
         update = update.col_expr(column, Expr::value(value));
@@ -343,7 +344,7 @@ pub(crate) async fn insert_user_posts<C: ConnectionTrait>(
     if post_ids.is_empty() {
         return Ok(());
     }
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let tenant_id = tenant.insert_id()?;
     let rows = post_ids.iter().map(|post_id| user_post::ActiveModel {
         user_id: Set(user_id),

@@ -3,7 +3,7 @@
 use axum::response::sse::Event;
 use serde::Serialize;
 
-use crate::util::json::JsonLong;
+use crate::common::util::json::JsonLong;
 use crate::websocket::BusMessage;
 
 /// SSE 业务帧的 data，字段顺序同 Java。

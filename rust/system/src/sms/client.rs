@@ -22,7 +22,9 @@ use serde::ser::SerializeMap;
 use serde_json::Value;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
-use yudao_framework::util::str::{split_without_trailing_empty, trim_space_and_c0_controls};
+use yudao_framework::common::util::str::{
+    split_without_trailing_empty, trim_space_and_c0_controls,
+};
 
 use crate::entity::sms_channel;
 
@@ -1269,7 +1271,7 @@ pub(crate) fn parse_receive_status(
                         error_msg: status,
                         mobile: json_str(item, "mobile"),
                         receive_time: json_i64(item, "delivrd_at").and_then(|seconds| {
-                            yudao_framework::util::time::from_epoch_millis(
+                            yudao_framework::common::util::time::from_epoch_millis(
                                 seconds.saturating_mul(1000),
                             )
                         }),

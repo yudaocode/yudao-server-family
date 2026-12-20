@@ -1,7 +1,7 @@
 use serde::Serialize;
 use utoipa::ToSchema;
-use yudao_framework::util::json::JsonLong;
-use yudao_framework::util::time::JsonDateTime;
+use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::common::util::time::JsonDateTime;
 
 use crate::entity::{login_log, operate_log};
 

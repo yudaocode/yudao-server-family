@@ -1,23 +1,19 @@
-//! 运行配置，从环境变量读取。
+//! 运行配置，从环境变量读取：数据库、Redis、时区等共享部分取 [`yudao_framework::config`]，
+//! 这里组合 system、infra 与推送的配置。
 
 use std::env;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use yudao_framework::config::{ConfigError, RuntimeConfig, bool_value, optional};
 use yudao_framework::sse::SseConfig;
 use yudao_framework::websocket::{SenderBrokers, SenderNames, SenderType, WebSocketConfig};
 use yudao_module_infra::CodegenBackend;
 use yudao_module_system::{CaptchaConfig, CaptchaMode, SmsCodeConfig, SystemConfig};
 
-/// 数据库连接串，必填，例如 `mysql://root:123456@127.0.0.1:3306/ruoyi-vue-pro`。
-pub const DATABASE_URL_ENV: &str = "YUDAO_DATABASE_URL";
-/// Redis 连接串，必填，例如 `redis://:password@127.0.0.1:6379/0`。
-pub const REDIS_URL_ENV: &str = "YUDAO_REDIS_URL";
 /// 监听地址，默认 `127.0.0.1:48080`（与 Java `server.port` 相同的端口）。
 pub const SERVER_ADDR_ENV: &str = "YUDAO_SERVER_ADDR";
 const DEFAULT_SERVER_ADDR: &str = "127.0.0.1:48080";
-/// 时区（IANA 名称），用于 `LocalDateTime` 与时间戳互转，默认 `Asia/Shanghai`，对应 Java 默认时区。
-pub const TIME_ZONE_ENV: &str = "YUDAO_TIME_ZONE";
 /// 登录是否校验验证码，`true`/`false`，默认 `true`，对应 Java `yudao.captcha.enable`。
 pub const CAPTCHA_ENABLE_ENV: &str = "YUDAO_CAPTCHA_ENABLE";
 /// 验证码类型 `blockPuzzle`（默认）、`clickWord`、`pictureWord` 或 `default`（按请求分发三种），对应 `aj.captcha.type`。
@@ -46,7 +42,7 @@ pub const ENCRYPTOR_PASSWORD_ENV: &str = "YUDAO_ENCRYPTOR_PASSWORD";
 pub const CODEGEN_BACKEND_ENV: &str = "YUDAO_CODEGEN_BACKEND";
 
 /// WebSocket、SSE 的发送器 `local`（默认）、`redis`、`kafka`、`rabbitmq`、`rocketmq`（大小写不敏感），
-/// 对应 Java `yudao.websocket.sender-type`、`yudao.sse.sender-type`。`redis` 复用 [`REDIS_URL_ENV`]；
+/// 对应 Java `yudao.websocket.sender-type`、`yudao.sse.sender-type`。`redis` 复用 [`yudao_framework::config::REDIS_URL_ENV`]；
 /// 除 `local` 外需要用 cargo 特性 `ws-redis`、`mq-kafka`、`mq-rabbitmq`、`mq-rocketmq` 编译，
 /// 选择未编入的发送器时启动失败。
 pub const WEBSOCKET_SENDER_TYPE_ENV: &str = "YUDAO_WEBSOCKET_SENDER_TYPE";
@@ -65,49 +61,17 @@ pub const ROCKETMQ_NAME_SERVER_ENV: &str = "YUDAO_ROCKETMQ_NAME_SERVER";
 
 /// 连接串里有密码，不派生 `Debug`，避免写进日志。
 pub struct Config {
-    pub database_url: String,
-    pub redis_url: String,
+    /// 数据库、Redis 与时区。
+    pub runtime: RuntimeConfig,
     pub server_addr: SocketAddr,
-    pub time_zone: Option<String>,
     pub system: SystemConfig,
     pub access_log_enable: bool,
     pub websocket: WebSocketConfig,
     pub sse: SseConfig,
-    /// WebSocket、SSE 总线发送器的消息服务地址（Redis 取 [`REDIS_URL_ENV`]）。
+    /// WebSocket、SSE 总线发送器的消息服务地址（Redis 取 [`yudao_framework::config::REDIS_URL_ENV`]）。
     pub sender_brokers: SenderBrokers,
     pub encryptor_password: String,
     pub codegen_backend: CodegenBackend,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum ConfigError {
-    #[error("缺少环境变量 {0}")]
-    Missing(&'static str),
-    #[error("环境变量 {name} 的值 {value:?} 不合法")]
-    Invalid { name: &'static str, value: String },
-}
-
-fn required(name: &'static str) -> Result<String, ConfigError> {
-    env::var(name)
-        .ok()
-        .filter(|value| !value.is_empty())
-        .ok_or(ConfigError::Missing(name))
-}
-
-fn optional(name: &'static str) -> Option<String> {
-    env::var(name).ok().filter(|value| !value.is_empty())
-}
-
-fn bool_value(name: &'static str, default: bool) -> Result<bool, ConfigError> {
-    match optional(name).as_deref() {
-        None => Ok(default),
-        Some("true") => Ok(true),
-        Some("false") => Ok(false),
-        Some(value) => Err(ConfigError::Invalid {
-            name,
-            value: value.to_owned(),
-        }),
-    }
 }
 
 fn sender_type(name: &'static str) -> Result<SenderType, ConfigError> {
@@ -144,8 +108,7 @@ fn u32_value(name: &'static str, default: u32) -> Result<u32, ConfigError> {
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
-        let database_url = required(DATABASE_URL_ENV)?;
-        let redis_url = required(REDIS_URL_ENV)?;
+        let runtime = RuntimeConfig::from_env()?;
         let addr = optional(SERVER_ADDR_ENV).unwrap_or_else(|| DEFAULT_SERVER_ADDR.to_owned());
         let server_addr = addr.parse().map_err(|_| ConfigError::Invalid {
             name: SERVER_ADDR_ENV,
@@ -184,16 +147,14 @@ impl Config {
             social_api_base_override: None,
         };
         let sender_brokers = SenderBrokers {
-            redis_url: Some(redis_url.clone()),
+            redis_url: Some(runtime.redis_url.clone()),
             kafka_bootstrap_servers: optional(KAFKA_BOOTSTRAP_SERVERS_ENV),
             rabbitmq_url: optional(RABBITMQ_URL_ENV),
             rocketmq_name_server: optional(ROCKETMQ_NAME_SERVER_ENV),
         };
         Ok(Self {
-            database_url,
-            redis_url,
+            runtime,
             server_addr,
-            time_zone: optional(TIME_ZONE_ENV),
             system,
             access_log_enable: bool_value(ACCESS_LOG_ENABLE_ENV, true)?,
             websocket: WebSocketConfig {

@@ -38,7 +38,7 @@ fn synthetic_hex() -> String {
 /// 按 Java `createAccessToken` 的写法签发一组合成令牌：先刷新令牌、再访问令牌，都取共用序列。
 async fn issue(db: &DatabaseConnection, tenant: i64, user: i64) {
     let refresh = synthetic_hex();
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let expires = now + chrono::Duration::days(1);
     query(
         db,
@@ -184,9 +184,9 @@ async fn sequence_check_with_minimal_privilege_and_concurrent_issuance() {
             ahead.into(),
             user.into(),
             synthetic_hex().into(),
-            yudao_framework::util::time::now().into(),
-            yudao_framework::util::time::now().into(),
-            yudao_framework::util::time::now().into(),
+            yudao_framework::common::util::time::now().into(),
+            yudao_framework::common::util::time::now().into(),
+            yudao_framework::common::util::time::now().into(),
             tenant.into(),
         ],
     )

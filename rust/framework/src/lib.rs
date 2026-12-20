@@ -7,12 +7,13 @@
 
 pub mod apilog;
 pub mod captcha;
+pub mod common;
+pub mod config;
 mod connection;
 pub mod crypto;
 pub mod datascope;
 pub mod db;
 pub mod dict;
-pub mod error;
 pub mod excel;
 pub mod ip;
 pub mod job;
@@ -22,12 +23,7 @@ pub mod redis;
 pub mod security;
 pub mod sse;
 pub mod tenant;
-pub mod util;
-pub mod validation;
 pub mod web;
 pub mod websocket;
 
-pub use error::{Error, ErrorCode, Result};
-// 兼容已发布的 `yudao_framework::json`、`yudao_framework::time` 路径；
-// 仓内写 `util::json`、`util::time`。
-pub use util::{json, time};
+pub use common::exception::{Error, ErrorCode, Result};

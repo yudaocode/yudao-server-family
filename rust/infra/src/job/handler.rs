@@ -3,14 +3,13 @@ use axum::extract::State;
 use axum::routing::{delete, get, post, put};
 use chrono::NaiveDateTime;
 use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::common::pojo::{CommonResult, PageResult};
+use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
 use yudao_framework::security::{Access, Caller, permission};
-use yudao_framework::util::json::JsonLong;
-use yudao_framework::util::time::JsonDateTime;
-use yudao_framework::web::{
-    CommonResult, PageResult, RequestParams, ValidatedJson, parse_date_time,
-};
+use yudao_framework::web::{RequestParams, ValidatedJson, parse_date_time};
 use yudao_framework::{Error, Result};
 
 use super::dto::{JobLogRespVo, JobRespVo, JobSaveReqVo};
@@ -184,7 +183,7 @@ async fn get_job_page(
 async fn query_job_page(
     ctx: &InfraCtx,
     params: &RequestParams,
-    page: yudao_framework::web::PageParam,
+    page: yudao_framework::common::pojo::PageParam,
 ) -> Result<PageResult<crate::entity::job::Model>> {
     service::get_job_page(
         &ctx.db,

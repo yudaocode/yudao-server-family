@@ -9,6 +9,8 @@ use axum::extract::{FromRef, State};
 use axum::routing::{delete, get, post, put};
 use sea_orm::DatabaseConnection;
 use yudao_framework::apilog::{OPERATE_TYPE_EXPORT, with_operate_type};
+use yudao_framework::common::pojo::{CommonResult, PageResult};
+use yudao_framework::common::util::json::JsonLong;
 #if ($rust.exportDict)
 use yudao_framework::dict::Dicts;
 #end
@@ -24,8 +26,7 @@ use yudao_framework::security::{Access, Authorize, Caller};
 #else
 use yudao_framework::security::{Access, Authorize};
 #end
-use yudao_framework::util::json::JsonLong;
-use yudao_framework::web::{CommonResult, PageResult, RequestParams, ServletParams, ValidatedJson};
+use yudao_framework::web::{RequestParams, ServletParams, ValidatedJson};
 
 use super::dto::{${rust.name}PageReqVo, ${rust.name}RespVo, ${rust.name}SaveReqVo};
 use super::service;

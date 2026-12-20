@@ -1,50 +1,6 @@
-//! 手写校验规则，对应 Java Bean Validation 注解与 yudao 自定义注解。
-//!
-//! 用 [`Violations`] 逐字段登记，同一字段的多个失败规则按登记顺序全部保留（Java Bean Validation 同样
-//! 返回全部违规，顺序不确定）。HTTP 校验失败只取一条（见 [`crate::web::ValidatedJson`]，按字段名排序取
-//! 第一个字段的第一条）；需要完整违规组的场景（如用户导入的逐行原因）读取全部。结果是
-//! `validator::ValidationErrors`，可直接配合 [`crate::web::ValidatedJson`] / [`crate::web::ValidatedQuery`]。
-
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use validator::{ValidationError, ValidationErrors};
-
-#[derive(Default)]
-pub struct Violations {
-    errors: ValidationErrors,
-}
-
-impl Violations {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// `ok` 为假时登记字段错误；同一字段的多条错误按登记顺序保留。
-    pub fn check(
-        &mut self,
-        field: &'static str,
-        ok: bool,
-        message: impl Into<Cow<'static, str>>,
-    ) -> &mut Self {
-        if !ok {
-            self.errors.add(
-                field,
-                ValidationError::new("invalid").with_message(message.into()),
-            );
-        }
-        self
-    }
-
-    pub fn finish(self) -> Result<(), ValidationErrors> {
-        if self.errors.is_empty() {
-            Ok(())
-        } else {
-            Err(self.errors)
-        }
-    }
-}
 
 /// Hibernate `@URL`：空值通过；否则 `java.net.URL` 能解析（这里按常见协议前缀近似）。
 pub fn url(value: Option<&str>) -> bool {
@@ -158,15 +114,5 @@ mod tests {
             in_enum(Some(3), &[0, 1]),
             Err("必须在指定范围 [0, 1]".to_owned())
         );
-        let mut violations = Violations::new();
-        violations
-            .check("a", false, "first")
-            .check("a", false, "second");
-        let errors = violations.finish().unwrap_err();
-        let messages: Vec<String> = errors.field_errors()["a"]
-            .iter()
-            .filter_map(|error| error.message.as_ref().map(ToString::to_string))
-            .collect();
-        assert_eq!(messages, ["first", "second"]);
     }
 }

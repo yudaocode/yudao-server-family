@@ -9,10 +9,11 @@ use sea_orm::{
     PaginatorTrait, QueryFilter, QueryOrder,
 };
 use serde_json::Value;
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{find_in_set, mark_deleted, not_deleted};
 use yudao_framework::security::user_type;
 use yudao_framework::tenant::TenantCtx;
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use super::dto::{
@@ -79,7 +80,7 @@ pub(super) async fn create_mail_account<C: ConnectionTrait>(
     operator: Option<String>,
     req: MailAccountSaveReqVo,
 ) -> Result<i64> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = mail_account::ActiveModel {
         mail: Set(req.mail.unwrap_or_default()),
         username: Set(req.username.unwrap_or_default()),
@@ -137,7 +138,7 @@ pub(super) async fn update_mail_account<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         )
         .filter(Column::Id.eq(id))
         .filter(not_deleted(mail_account::Entity))
@@ -276,7 +277,7 @@ pub(super) async fn create_mail_template<C: ConnectionTrait>(
     validate_code_unique(db, None, &code).await?;
     let title = req.title.unwrap_or_default();
     let content = req.content.unwrap_or_default();
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = mail_template::ActiveModel {
         name: Set(req.name.unwrap_or_default()),
         code: Set(code),
@@ -332,7 +333,7 @@ pub(super) async fn update_mail_template<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     if let Some(nickname) = req.nickname {
         update = update.col_expr(Column::Nickname, Expr::value(nickname));
@@ -553,7 +554,7 @@ async fn create_mail_log<C: ConnectionTrait>(
     params: &BTreeMap<String, Value>,
     is_send: bool,
 ) -> Result<i64> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = mail_log::ActiveModel {
         user_id: Set(user_id),
         user_type: Set(user_type),
@@ -620,7 +621,7 @@ async fn update_mail_send_result<C: ConnectionTrait>(
     result: std::result::Result<String, sender::SendFailure>,
 ) -> Result<()> {
     use mail_log::Column;
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let mut update = mail_log::Entity::update_many()
         .col_expr(Column::SendTime, Expr::value(now))
         .col_expr(Column::UpdateTime, Expr::value(now));

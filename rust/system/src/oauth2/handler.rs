@@ -2,11 +2,10 @@ use axum::Router;
 use axum::extract::State;
 use axum::routing::{delete, get, post, put};
 use yudao_framework::Result;
+use yudao_framework::common::pojo::{CommonResult, PageResult};
+use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::security::{Access, Authorize, Caller};
-use yudao_framework::util::json::JsonLong;
-use yudao_framework::web::{
-    ClientInfo, CommonResult, PageResult, RequestParams, ServletParams, ValidatedJson,
-};
+use yudao_framework::web::{ClientInfo, RequestParams, ServletParams, ValidatedJson};
 
 use super::dto::{OAuth2AccessTokenRespVo, OAuth2ClientRespVo, OAuth2ClientSaveReqVo};
 use super::{client, token};

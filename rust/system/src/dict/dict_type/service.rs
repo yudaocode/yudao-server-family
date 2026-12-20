@@ -2,7 +2,7 @@
 
 use chrono::NaiveDateTime;
 use sea_orm::{ActiveValue::Set, ConnectionTrait};
-use yudao_framework::web::{PageParam, PageResult};
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::{Error, Result};
 
 use super::dto::DictTypeSaveReqVo;
@@ -70,7 +70,7 @@ pub(super) async fn delete_dict_type<C: ConnectionTrait>(db: &C, id: i64) -> Res
     if dict_data::repo::count_by_dict_type(db, &dict_type.r#type).await? > 0 {
         return Err(Error::service(DICT_TYPE_HAS_CHILDREN));
     }
-    repo::update_to_delete(db, id, yudao_framework::util::time::now()).await
+    repo::update_to_delete(db, id, yudao_framework::common::util::time::now()).await
 }
 
 /// Java `deleteDictTypeList`：先逐个检查有无字典数据，再逐个删除；不存在的编号忽略。
@@ -81,7 +81,7 @@ pub(super) async fn delete_dict_type_list<C: ConnectionTrait>(db: &C, ids: &[i64
             return Err(Error::service(DICT_TYPE_HAS_CHILDREN));
         }
     }
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     for dict_type in &types {
         repo::update_to_delete(db, dict_type.id, now).await?;
     }

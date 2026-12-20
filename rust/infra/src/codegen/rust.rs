@@ -921,28 +921,28 @@ pub(crate) fn build(
         "use validator::{Validate, ValidationErrors};",
     ]);
     if response_kinds.contains(&Kind::Long) {
-        dto_imports.push("use yudao_framework::util::json::JsonLong;");
+        dto_imports.push("use yudao_framework::common::util::json::JsonLong;");
     }
     let date = save_kinds.contains(&Kind::Date) || response_kinds.contains(&Kind::Date);
     let date_time =
         save_kinds.contains(&Kind::DateTime) || response_kinds.contains(&Kind::DateTime);
     match (date, date_time) {
         (true, true) => {
-            dto_imports.push("use yudao_framework::util::time::{JsonDate, JsonDateTime};")
+            dto_imports.push("use yudao_framework::common::util::time::{JsonDate, JsonDateTime};")
         }
-        (true, false) => dto_imports.push("use yudao_framework::util::time::JsonDate;"),
-        (false, true) => dto_imports.push("use yudao_framework::util::time::JsonDateTime;"),
+        (true, false) => dto_imports.push("use yudao_framework::common::util::time::JsonDate;"),
+        (false, true) => dto_imports.push("use yudao_framework::common::util::time::JsonDateTime;"),
         (false, false) => {}
     }
     if checks.iter().any(|check| check.contains("not_empty(")) {
-        dto_imports.push("use yudao_framework::validation::{Violations, not_empty};");
+        dto_imports.push("use yudao_framework::common::validation::{Violations, not_empty};");
     } else if !checks.is_empty() {
-        dto_imports.push("use yudao_framework::validation::Violations;");
+        dto_imports.push("use yudao_framework::common::validation::Violations;");
     }
     if save_kinds.contains(&Kind::Date) {
         dto_imports.push("use yudao_framework::web::{PageParam, jackson};");
     } else {
-        dto_imports.push("use yudao_framework::web::PageParam;");
+        dto_imports.push("use yudao_framework::common::pojo::PageParam;");
     }
 
     // service.rs 的导入
@@ -966,7 +966,7 @@ pub(crate) fn build(
     if tenant {
         service_imports.push("use yudao_framework::tenant::TenantCtx;".to_owned());
     }
-    service_imports.push("use yudao_framework::web::PageResult;".to_owned());
+    service_imports.push("use yudao_framework::common::pojo::PageResult;".to_owned());
     service_imports.push("use yudao_framework::{Error, Result};".to_owned());
 
     let snake = to_underline_case(names.simple_class_name).to_lowercase();
@@ -1414,7 +1414,7 @@ mod tests {
         for snippet in [
             ".filter(tenant.condition(Column::WorkspaceId))",
             "update = update.col_expr(Column::ChangedBy, Expr::value(operator));",
-            "        Column::ChangedAt,\n        Expr::value(yudao_framework::util::time::now()),",
+            "        Column::ChangedAt,\n        Expr::value(yudao_framework::common::util::time::now()),",
         ] {
             assert!(repo.contains(snippet), "{snippet}:\n{repo}");
         }

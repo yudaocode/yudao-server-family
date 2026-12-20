@@ -187,10 +187,10 @@ impl JobScheduler {
         let id = model.id;
         let this = self.clone();
         let handle = tokio::spawn(async move {
-            let zone = yudao_framework::util::time::time_zone();
+            let zone = yudao_framework::common::util::time::time_zone();
             let mut last = None;
             loop {
-                let now = yudao_framework::util::time::now();
+                let now = yudao_framework::common::util::time::now();
                 let from = last.filter(|last| *last > now).unwrap_or(now);
                 let Some(next) = cron::next_after(&expression, from) else {
                     tracing::info!(id, "定时任务没有下一次触发时间");
@@ -268,7 +268,7 @@ impl JobScheduler {
         let _guard = lock.lock().await;
         let mut refire_count = 0;
         loop {
-            let begin = yudao_framework::util::time::now();
+            let begin = yudao_framework::common::util::time::now();
             let log_id = match self
                 .create_log(job_id, handler_name, param, refire_count + 1, begin)
                 .await
@@ -280,7 +280,7 @@ impl JobScheduler {
                 }
             };
             let result = self.invoke(handler_name, param).await;
-            let end = yudao_framework::util::time::now();
+            let end = yudao_framework::common::util::time::now();
             let duration = (end - begin).num_milliseconds().clamp(0, i32::MAX as i64) as i32;
             let success = result.is_ok();
             let data = match result {
@@ -328,7 +328,7 @@ impl JobScheduler {
         execute_index: i32,
         begin: chrono::NaiveDateTime,
     ) -> yudao_framework::Result<i64> {
-        let now = yudao_framework::util::time::now();
+        let now = yudao_framework::common::util::time::now();
         let model = job_log::ActiveModel {
             job_id: Set(job_id),
             handler_name: Set(handler_name.to_string()),
@@ -374,7 +374,7 @@ impl JobScheduler {
             .col_expr(Column::Result, Expr::value(result))
             .col_expr(
                 Column::UpdateTime,
-                Expr::value(yudao_framework::util::time::now()),
+                Expr::value(yudao_framework::common::util::time::now()),
             )
             .filter(Column::Id.eq(id))
             .exec(&self.inner.db)
@@ -403,7 +403,7 @@ mod tests {
     }
 
     fn model(id: i64, handler_name: &str) -> job::Model {
-        let now = yudao_framework::util::time::now();
+        let now = yudao_framework::common::util::time::now();
         job::Model {
             id,
             name: "t".into(),

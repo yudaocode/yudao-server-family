@@ -498,7 +498,7 @@ async fn storage_backends_and_metadata_consistency() {
         ));
     }
     let config_of = |name: &str| ids.iter().find(|(n, _)| n == name).unwrap().1;
-    let date = yudao_framework::util::time::now()
+    let date = yudao_framework::common::util::time::now()
         .format("%Y%m%d")
         .to_string();
 

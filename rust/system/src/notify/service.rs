@@ -10,10 +10,11 @@ use sea_orm::{
     QueryOrder, QuerySelect,
 };
 use serde_json::Value;
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted};
 use yudao_framework::security::user_type;
 use yudao_framework::tenant::TenantCtx;
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use super::dto::{MessagePageQuery, NotifyTemplateSaveReqVo, TemplatePageQuery};
@@ -108,7 +109,7 @@ pub(super) async fn create_template<C: ConnectionTrait>(
     let code = req.code.unwrap_or_default();
     validate_code_duplicate(db, None, &code).await?;
     let content = req.content.unwrap_or_default();
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = notify_template::ActiveModel {
         name: Set(req.name.unwrap_or_default()),
         code: Set(code),
@@ -163,7 +164,7 @@ pub(super) async fn update_template<C: ConnectionTrait>(
         .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(
             Column::UpdateTime,
-            Expr::value(yudao_framework::util::time::now()),
+            Expr::value(yudao_framework::common::util::time::now()),
         );
     if let Some(remark) = req.remark {
         update = update.col_expr(Column::Remark, Expr::value(remark));
@@ -264,7 +265,7 @@ pub(super) async fn send_single_notify<C: ConnectionTrait>(
         }
     }
     let content = format_template_content(&template.content, &params);
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = notify_message::ActiveModel {
         user_id: Set(user_id),
         user_type: Set(user_type),
@@ -371,7 +372,7 @@ pub(super) async fn update_read<C: ConnectionTrait>(
     if ids.is_some_and(<[i64]>::is_empty) {
         return Ok(0);
     }
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let mut update = notify_message::Entity::update_many()
         .col_expr(Column::ReadStatus, Expr::value(true))
         .col_expr(Column::ReadTime, Expr::value(now))

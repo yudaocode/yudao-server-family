@@ -6,7 +6,7 @@
 use sea_orm::sea_query::{Condition, Expr, ExprTrait};
 use sea_orm::{ColumnTrait, IntoSimpleExpr};
 
-use crate::error::{Error, Result};
+use crate::common::exception::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TenantCtx {

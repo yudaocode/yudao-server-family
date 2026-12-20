@@ -23,7 +23,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::MethodRouter;
 use chrono::NaiveDateTime;
 
-use crate::error::{Error, ErrorCode, Result, global};
+use crate::common::exception::{Error, ErrorCode, Result, global};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 

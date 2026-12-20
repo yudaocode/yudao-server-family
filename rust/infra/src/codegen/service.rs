@@ -11,8 +11,9 @@ use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
     DbBackend, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted};
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use super::builder::{self, ColumnDefault};
@@ -290,7 +291,7 @@ async fn insert_columns<C: ConnectionTrait>(
     if columns.is_empty() {
         return Ok(());
     }
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     // 逐条插入：示例值缺省时不写入该列，各行的列集合可能不同
     for column in columns {
         yudao_framework::db::insert(db, column_active_model(table_id, column, operator, now))
@@ -324,7 +325,7 @@ pub(crate) async fn create_codegen_list(
                 return Err(Error::service(CODEGEN_TABLE_EXISTS));
             }
             let table = builder::build_table(&info);
-            let now = yudao_framework::util::time::now();
+            let now = yudao_framework::common::util::time::now();
             let model = TableActiveModel {
                 data_source_config_id: Set(data_source_config_id),
                 scene: Set(SCENE_ADMIN),
@@ -453,7 +454,10 @@ where
         update = update.col_expr(updater, Expr::value(operator.clone()));
     }
     update
-        .col_expr(update_time, Expr::value(yudao_framework::util::time::now()))
+        .col_expr(
+            update_time,
+            Expr::value(yudao_framework::common::util::time::now()),
+        )
         .filter(id_column.eq(id))
         .filter(not_deleted(E::default()))
         .exec(db)

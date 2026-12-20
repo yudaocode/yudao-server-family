@@ -5,9 +5,10 @@ use axum::Router;
 use axum::routing::get;
 use serde::Serialize;
 use utoipa::ToSchema;
+use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::ip::{self, ID_CHINA};
 use yudao_framework::security::Access;
-use yudao_framework::web::{CommonResult, RequestParams};
+use yudao_framework::web::RequestParams;
 use yudao_framework::{Error, Result};
 
 use crate::Ctx;

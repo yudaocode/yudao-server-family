@@ -6,10 +6,11 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
 };
 use yudao_framework::Result;
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::not_deleted;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::ClientInfo;
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 
 use crate::dict::dict_type::repo::between;
 use crate::entity::login_log::{self, Column, Entity, Model};
@@ -36,7 +37,7 @@ pub(crate) async fn create<C: ConnectionTrait>(
     client: &ClientInfo,
     log: LoginLogCreate<'_>,
 ) -> Result<()> {
-    let created = yudao_framework::util::time::now();
+    let created = yudao_framework::common::util::time::now();
     let operator = |value: &Option<String>| {
         value
             .clone()

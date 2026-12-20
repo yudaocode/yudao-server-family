@@ -4,9 +4,9 @@ use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
-use yudao_framework::util::json::JsonLong;
-use yudao_framework::util::time::JsonDateTime;
-use yudao_framework::validation::{Violations, url};
+use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::common::util::time::JsonDateTime;
+use yudao_framework::common::validation::{Violations, url};
 
 use crate::entity::{sms_channel, sms_log, sms_template};
 

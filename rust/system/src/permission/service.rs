@@ -355,7 +355,7 @@ mod write {
         let create: Vec<i64> = menu_ids.difference(&existing).copied().collect();
         let delete: Vec<i64> = existing.difference(menu_ids).copied().collect();
         if !create.is_empty() {
-            let now = yudao_framework::util::time::now();
+            let now = yudao_framework::common::util::time::now();
             let tenant_id = tenant.insert_id()?;
             let rows = create.iter().map(|menu_id| role_menu::ActiveModel {
                 role_id: Set(role_id),
@@ -398,7 +398,7 @@ mod write {
         let create: Vec<i64> = role_ids.difference(&existing).copied().collect();
         let delete: Vec<i64> = existing.difference(role_ids).copied().collect();
         if !create.is_empty() {
-            let now = yudao_framework::util::time::now();
+            let now = yudao_framework::common::util::time::now();
             let tenant_id = tenant.insert_id()?;
             let rows = create.iter().map(|role_id| user_role::ActiveModel {
                 user_id: Set(user_id),

@@ -787,7 +787,7 @@ async fn dict_config_file_and_api_log_round_trip() {
 
     let url = upload(&app, &admin, "图.png", PNG, Some("rustit")).await;
     let url = ok(&url).as_str().unwrap().to_owned();
-    let date = yudao_framework::util::time::now()
+    let date = yudao_framework::common::util::time::now()
         .format("%Y%m%d")
         .to_string();
     assert_eq!(

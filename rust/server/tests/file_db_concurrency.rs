@@ -190,7 +190,7 @@ async fn db_storage_same_path_upload_and_delete_stay_consistent() {
     .first()
     .map(|row| row.try_get::<i64>("", "id").unwrap());
     cleanup(db).await;
-    let date = yudao_framework::util::time::now()
+    let date = yudao_framework::common::util::time::now()
         .format("%Y%m%d")
         .to_string();
 

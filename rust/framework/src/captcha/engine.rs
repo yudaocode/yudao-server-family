@@ -20,7 +20,7 @@ use super::draw::{
     random_original, random_pic_click,
 };
 use super::{CaptchaAssets, CaptchaStore};
-use crate::error::{Error, Result};
+use crate::common::exception::{Error, Result};
 
 const SECOND_KEY_PREFIX: &str = "RUNNING:CAPTCHA:second-";
 /// `RepCodeEnum.API_CAPTCHA_INVALID` 的文案。

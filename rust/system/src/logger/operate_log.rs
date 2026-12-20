@@ -8,11 +8,12 @@ use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
 };
 use yudao_framework::Result;
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::not_deleted;
 use yudao_framework::operatelog::OperateLog;
 use yudao_framework::security::Caller;
 use yudao_framework::tenant::TenantCtx;
-use yudao_framework::web::{PageParam, PageResult, paginate};
+use yudao_framework::web::paginate;
 
 use crate::dict::dict_type::repo::between;
 use crate::entity::operate_log::{self, Column, Entity, Model};
@@ -33,7 +34,7 @@ async fn create<C: ConnectionTrait>(
     caller: &Caller,
     log: OperateLog,
 ) -> Result<()> {
-    let now = yudao_framework::util::time::now();
+    let now = yudao_framework::common::util::time::now();
     let model = operate_log::ActiveModel {
         trace_id: Set(String::new()),
         user_id: Set(caller.user.id),

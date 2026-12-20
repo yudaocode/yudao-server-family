@@ -4,8 +4,9 @@ use axum::http::{HeaderMap, Uri};
 use axum::routing::{get, post};
 use yudao_framework::Result;
 use yudao_framework::apilog::with_sanitize_keys;
+use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::security::{Access, LoginUser, TenantContext, bearer_token};
-use yudao_framework::web::{ClientInfo, CommonResult, RequestParams, ServletParams, ValidatedJson};
+use yudao_framework::web::{ClientInfo, RequestParams, ServletParams, ValidatedJson};
 
 use super::dto::{
     AuthLoginReqVo, AuthLoginRespVo, AuthPermissionInfoRespVo, AuthResetPasswordReqVo,

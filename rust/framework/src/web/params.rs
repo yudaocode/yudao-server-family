@@ -4,8 +4,8 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 
-use crate::error::{Error, Result};
-use crate::util::str::trim_space_and_c0_controls;
+use crate::common::exception::{Error, Result};
+use crate::common::util::str::trim_space_and_c0_controls;
 
 /// 查询字符串参数，对应 Java 方法参数上的 `@RequestParam`。
 ///
@@ -248,7 +248,7 @@ impl<S: Send + Sync> FromRequestParts<S> for RequestParams {
 #[cfg(test)]
 mod tests {
     use super::RequestParams;
-    use crate::error::Error;
+    use crate::common::exception::Error;
 
     fn required(query: &str) -> Result<String, String> {
         RequestParams::from_query(query)

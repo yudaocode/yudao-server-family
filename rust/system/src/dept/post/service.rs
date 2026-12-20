@@ -1,8 +1,8 @@
 //! Java `PostServiceImpl`：没有事务、缓存和操作日志。
 
 use sea_orm::{ActiveValue, ConnectionTrait};
+use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::tenant::TenantCtx;
-use yudao_framework::web::{PageParam, PageResult};
 use yudao_framework::{Error, Result};
 
 use super::dto::PostSaveReqVo;
