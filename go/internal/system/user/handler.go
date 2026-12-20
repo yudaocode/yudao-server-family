@@ -100,7 +100,7 @@ func (h *Handler) deleteList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteUserList(c.Request.Context(), ts, ds, ids))
+	web.RespondTrue(c, h.service.DeleteUserList(c.Request.Context(), web.Operator(c), ts, ds, ids))
 }
 
 func (h *Handler) updatePassword(c *gin.Context) {

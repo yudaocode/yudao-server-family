@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,31 @@ func InsertRow(tx *gorm.DB, table string, row any, operator *int64) error {
 		}
 	}
 	omit := nilColumns(value.Elem())
+	if len(omit) > 0 {
+		tx = tx.Omit(omit...)
+	}
+	return tx.Table(table).Create(row).Error
+}
+
+// InsertRowFilled 同 InsertRow，但 creator、updater 无条件写入：MyBatis-Plus 对带 fill 的字段不加非空判断，
+// 匿名请求（operator 为 nil）写 SQL NULL，不取列默认值（Java 9be291b8 双库实跑：匿名登录签发的访问令牌、刷新令牌）。
+func InsertRowFilled(tx *gorm.DB, table string, row any, operator *int64) error {
+	value := reflect.ValueOf(row)
+	if value.Kind() != reflect.Pointer || value.Elem().Kind() != reflect.Struct {
+		return fmt.Errorf("InsertRowFilled 的 row 必须是结构体指针，实际是 %T", row)
+	}
+	fillInsert(value.Elem(), operator, time.Now())
+	if IsPostgres(tx) {
+		if err := assignSequenceID(tx, table, value.Elem()); err != nil {
+			return err
+		}
+	}
+	var omit []string
+	for _, column := range nilColumns(value.Elem()) {
+		if column != "creator" && column != "updater" {
+			omit = append(omit, column)
+		}
+	}
 	if len(omit) > 0 {
 		tx = tx.Omit(omit...)
 	}
@@ -148,6 +174,89 @@ func Normalize(ids []int64) LongSet {
 		return nil
 	}
 	return LongSet(HashSetOrder(ids))
+}
+
+// NullableLongSet 对应成员可能为 null 的 Java `Set<Long>` + JacksonTypeHandler（套餐 menu_ids、角色 data_scope_dept_ids）：
+// Jackson 把 JSON 数组里的 null 原样放进 HashSet，写回时序列化成 null。NULL 与空白文本读成 nil；
+// 成员去重并按 HashSetOrderNullable 排列。只用有效编号的地方用 IDs，遇到 null 要失败的地方先看 HasNull。
+type NullableLongSet []*int64
+
+// Scan 读取 JSON 数组文本。
+func (s *NullableLongSet) Scan(value any) error {
+	var text string
+	switch v := value.(type) {
+	case nil:
+		*s = nil
+		return nil
+	case []byte:
+		text = string(v)
+	case string:
+		text = v
+	default:
+		return fmt.Errorf("无法把 %T 读成 Set<Long>", value)
+	}
+	if !hasText(text) {
+		*s = nil
+		return nil
+	}
+	var ids []*int64
+	if err := json.Unmarshal([]byte(text), &ids); err != nil {
+		return fmt.Errorf("Set<Long> 列不是 JSON 数组: %w", err)
+	}
+	*s = NormalizeNullable(ids)
+	return nil
+}
+
+// Value 写成 JSON 数组文本，null 成员写成 null。
+func (s NullableLongSet) Value() (driver.Value, error) {
+	if s == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal([]*int64(NormalizeNullable(s)))
+	return string(data), err
+}
+
+// GormDataType 声明列是文本（见 LongSet.GormDataType）。
+func (NullableLongSet) GormDataType() string { return "string" }
+
+// IDs 非 null 的成员，保持集合顺序；nil 保持 nil。
+func (s NullableLongSet) IDs() []int64 {
+	if s == nil {
+		return nil
+	}
+	ids := make([]int64, 0, len(s))
+	for _, id := range s {
+		if id != nil {
+			ids = append(ids, *id)
+		}
+	}
+	return ids
+}
+
+// HasNull 是否含 null 成员。
+func (s NullableLongSet) HasNull() bool {
+	return slices.Contains(s, nil)
+}
+
+// Equal CollUtil.isEqualList：按遍历顺序逐个比较（null 只等于 null），nil 只等于 nil。
+func (s NullableLongSet) Equal(other NullableLongSet) bool {
+	if (s == nil) != (other == nil) || len(s) != len(other) {
+		return false
+	}
+	for i := range s {
+		if (s[i] == nil) != (other[i] == nil) || (s[i] != nil && *s[i] != *other[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// NormalizeNullable 去重并按 Java HashSet 的遍历顺序排列（null 在 0 号桶），nil 保持 nil。
+func NormalizeNullable(ids []*int64) NullableLongSet {
+	if ids == nil {
+		return nil
+	}
+	return NullableLongSet(HashSetOrderNullable(ids))
 }
 
 // StringList 对应 Java `List<String>` + yudao StringListTypeHandler：库里用 `,` 连接；读取时按 `,` 拆分并去掉

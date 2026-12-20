@@ -139,7 +139,7 @@ func (h *Handler) deleteTenant(c *gin.Context) {
 	if !authorized(c, err) {
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteTenant(c.Request.Context(), id))
+	web.RespondTrue(c, h.service.DeleteTenant(c.Request.Context(), id, web.Operator(c)))
 }
 
 func (h *Handler) deleteTenantList(c *gin.Context) {
@@ -147,7 +147,7 @@ func (h *Handler) deleteTenantList(c *gin.Context) {
 	if !authorized(c, err) {
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteTenantList(c.Request.Context(), ids))
+	web.RespondTrue(c, h.service.DeleteTenantList(c.Request.Context(), ids, web.Operator(c)))
 }
 
 func (h *Handler) getTenant(c *gin.Context) {
@@ -230,7 +230,7 @@ func (h *Handler) deletePackage(c *gin.Context) {
 	if !authorized(c, err) {
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteTenantPackage(c.Request.Context(), id))
+	web.RespondTrue(c, h.service.DeleteTenantPackage(c.Request.Context(), id, web.Operator(c)))
 }
 
 func (h *Handler) deletePackageList(c *gin.Context) {
@@ -238,7 +238,7 @@ func (h *Handler) deletePackageList(c *gin.Context) {
 	if !authorized(c, err) {
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteTenantPackageList(c.Request.Context(), ids.Values)) // null 成员按 package_id = NULL 计数为 0、匹配不到行
+	web.RespondTrue(c, h.service.DeleteTenantPackageList(c.Request.Context(), ids.Values, web.Operator(c))) // null 成员按 package_id = NULL 计数为 0、匹配不到行
 }
 
 func (h *Handler) getPackage(c *gin.Context) {

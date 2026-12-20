@@ -14,3 +14,20 @@ func LongSet(values []int64) []Long {
 	}
 	return result
 }
+
+// NullableLongSet 成员可能为 null 的 `Set<Long>` 响应字段（db.NullableLongSet 已按 HashSet 顺序排好），null 成员输出 null；
+// nil 保持 nil（JSON null）。
+func NullableLongSet(values db.NullableLongSet) []*Long {
+	if values == nil {
+		return nil
+	}
+	ordered := db.HashSetOrderNullable(values)
+	result := make([]*Long, len(ordered))
+	for i, value := range ordered {
+		if value != nil {
+			v := Long(*value)
+			result[i] = &v
+		}
+	}
+	return result
+}

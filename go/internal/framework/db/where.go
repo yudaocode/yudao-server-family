@@ -27,8 +27,20 @@ func LikeIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
 // likeIfPresent(String)、传 LocalDate 编译不过，没有 Java 结果）：值按文本绑定，对列显式格式化成的 `yyyy-MM-dd` 做包含
 // 匹配——MySQL `DATE_FORMAT(列, '%Y-%m-%d')`，PostgreSQL `to_char(列, 'YYYY-MM-DD')`，不随会话的 DateStyle 变化（r18
 // 之前 PostgreSQL 用 `CAST(列 AS TEXT)`，`SQL, DMY` 会话下文本为 `02/01/2000`，ISO 写法查不到）。列为 NULL 不命中。
+// PostgreSQL 的年份按 ISO（同 Java LocalDate#toString 与 db.LocalDateValue）写出：to_char 的 YYYY 不带纪元，公元前 1 年
+// 与公元 1 年都写成 0001（查 `0000-01-01` 不命中、查 `0001-01-01` 两行都命中）；这里公元前 1 年为 0000、公元前 n 年为
+// -(n-1) 补足 4 位，超过 9999 年带 `+`（postgresISODate）。MySQL 的 DATE 没有公元前，0000 年照 DATE_FORMAT 写出。
 func LikeDateIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
-	return likeFormatted(query, "DATE_FORMAT("+column+", '%Y-%m-%d')", "to_char("+column+", 'YYYY-MM-DD')", value)
+	return likeFormatted(query, "DATE_FORMAT("+column+", '%Y-%m-%d')", postgresISODate(column, "-MM-DD"), value)
+}
+
+// postgresISODate PostgreSQL 把列格式化成 ISO 年份（见 LikeDateIfPresent）加 rest（to_char 模式，以 `-MM` 开头）。
+func postgresISODate(column, rest string) string {
+	year := "EXTRACT(YEAR FROM " + column + ")"
+	return "(CASE WHEN " + year + " > 9999 THEN '+' || to_char(" + column + ", 'FMYYYY')" +
+		" WHEN " + year + " > 0 THEN to_char(" + column + ", 'YYYY')" +
+		" WHEN " + year + " = -1 THEN '0000'" +
+		" ELSE '-' || lpad(CAST(-1 - " + year + " AS INTEGER)::text, 4, '0') END || to_char(" + column + ", '" + rest + "'))"
 }
 
 // LikeDateTimeIfPresent DATETIME 列的 likeIfPresent（同 LikeDateIfPresent，Java 同样编译不过）：对列显式格式化到
@@ -38,7 +50,7 @@ func LikeDateIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
 // `12:00:00` 命中这一秒内任意小数，带 `T` 的写法不命中。
 func LikeDateTimeIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
 	return likeFormatted(query, "DATE_FORMAT("+column+", '%Y-%m-%d %H:%i:%s.%f')",
-		"to_char("+column+", 'YYYY-MM-DD HH24:MI:SS.US')", value)
+		postgresISODate(column, "-MM-DD HH24:MI:SS.US"), value)
 }
 
 func likeFormatted(query *gorm.DB, mysqlExpr, postgresExpr string, value *string) *gorm.DB {

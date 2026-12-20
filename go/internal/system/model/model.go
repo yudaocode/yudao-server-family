@@ -86,11 +86,11 @@ const PackageIDSystem = 0
 
 // TenantPackage system_tenant_package，对应 Java TenantPackageDO（@TenantIgnore）。
 type TenantPackage struct {
-	ID      int64      `gorm:"column:id;primaryKey"`
-	Name    string     `gorm:"column:name"`
-	Status  int        `gorm:"column:status"`
-	Remark  *string    `gorm:"column:remark"`
-	MenuIDs db.LongSet `gorm:"column:menu_ids"`
+	ID      int64              `gorm:"column:id;primaryKey"`
+	Name    string             `gorm:"column:name"`
+	Status  int                `gorm:"column:status"`
+	Remark  *string            `gorm:"column:remark"`
+	MenuIDs db.NullableLongSet `gorm:"column:menu_ids"`
 	Audit
 }
 
@@ -116,16 +116,16 @@ type AdminUser struct {
 
 // Role system_role，对应 Java RoleDO。
 type Role struct {
-	ID               int64      `gorm:"column:id;primaryKey"`
-	Name             string     `gorm:"column:name"`
-	Code             string     `gorm:"column:code"`
-	Sort             int        `gorm:"column:sort"`
-	Status           int        `gorm:"column:status"`
-	Type             int        `gorm:"column:type"`
-	Remark           *string    `gorm:"column:remark"`
-	DataScope        int        `gorm:"column:data_scope"`
-	DataScopeDeptIDs db.LongSet `gorm:"column:data_scope_dept_ids"`
-	TenantID         int64      `gorm:"column:tenant_id"`
+	ID               int64              `gorm:"column:id;primaryKey"`
+	Name             string             `gorm:"column:name"`
+	Code             string             `gorm:"column:code"`
+	Sort             int                `gorm:"column:sort"`
+	Status           int                `gorm:"column:status"`
+	Type             int                `gorm:"column:type"`
+	Remark           *string            `gorm:"column:remark"`
+	DataScope        int                `gorm:"column:data_scope"`
+	DataScopeDeptIDs db.NullableLongSet `gorm:"column:data_scope_dept_ids"`
+	TenantID         int64              `gorm:"column:tenant_id"`
 	Audit
 }
 

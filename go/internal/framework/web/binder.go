@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"sort"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 type QueryBinder struct {
 	params     Params
 	bindErrors map[string]error
+	fatal      error
 	validation []func() error
 }
 
@@ -25,6 +27,13 @@ func BindQuery(c *gin.Context) *QueryBinder {
 
 func (b *QueryBinder) record(name string, err error) {
 	if err != nil {
+		// 不合法的数组下标不是 PropertyAccessException：DataBinder 不收集而直接抛出，先于所有转换错误
+		if errors.Is(err, errInvalidArrayIndex) {
+			if b.fatal == nil {
+				b.fatal = err
+			}
+			return
+		}
 		if _, ok := b.bindErrors[name]; !ok {
 			b.bindErrors[name] = err
 		}
@@ -134,6 +143,9 @@ func (b *QueryBinder) Validate(check func() error) {
 
 // Err 第一个绑定错误（按参数名排序），没有时执行校验。
 func (b *QueryBinder) Err() error {
+	if b.fatal != nil {
+		return b.fatal
+	}
 	if len(b.bindErrors) > 0 {
 		names := make([]string, 0, len(b.bindErrors))
 		for name := range b.bindErrors {

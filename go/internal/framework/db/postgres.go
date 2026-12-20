@@ -158,5 +158,7 @@ func (p *locTimestampPlan) Encode(value any, buf []byte) ([]byte, error) {
 		}
 		t = *v
 	}
-	return p.inner.Encode(pgtype.Timestamp{Time: t.In(p.loc), Valid: true}, buf)
+	// pgx 的二进制编码按整微秒截断纳秒；PgJDBC（TimestampUtils 写 LocalDateTime 文本）先四舍五入到微秒（.9999995 进位到
+	// 下一秒），PostgreSQL 再存微秒。先按微秒舍入（time.Round 的半数向上）再交给 pgx，与 Java 写入的值一致。
+	return p.inner.Encode(pgtype.Timestamp{Time: t.Round(time.Microsecond).In(p.loc), Valid: true}, buf)
 }

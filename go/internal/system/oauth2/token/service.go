@@ -227,12 +227,12 @@ func (s *Service) RefreshAccessToken(ctx context.Context, scope tenant.Scope, re
 		}
 		if isExpired(locked.ExpiresTime) {
 			// Java 先判过期：删除该组令牌并提交，再返回 401（与用户是否停用无关）
-			tokens, err := s.removeAccessTokensByRefreshToken(ctx, tx, ownedScope, refreshToken, nil)
+			tokens, err := s.removeAccessTokensByRefreshToken(ctx, tx, ownedScope, refreshToken, nil, operator)
 			if err != nil {
 				return err
 			}
 			removed = tokens
-			deleted, err := s.repo.deleteRefreshToken(ctx, tx, ownedScope, refreshToken)
+			deleted, err := s.repo.deleteRefreshTokenByID(ctx, tx, ownedScope, locked.ID, operator)
 			if err != nil {
 				return err
 			}
@@ -314,7 +314,8 @@ func loginUserOf(token *model.OAuth2AccessToken) *security.LoginUser {
 
 // removeAccessTokensByRefreshToken 删除同一刷新令牌下的访问令牌（租户内），返回实际被本次删除的访问令牌值。
 // 锁序：先锁刷新令牌行，等并发的刷新签发提交并挡住之后的签发；再加锁读取该组访问令牌。
-func (s *Service) removeAccessTokensByRefreshToken(ctx context.Context, tx *gorm.DB, scope tenant.Scope, refreshToken string, current *model.OAuth2AccessToken) ([]string, error) {
+// operator 写入被删访问令牌的 updater（deleteById 填充），匿名为 NULL。
+func (s *Service) removeAccessTokensByRefreshToken(ctx context.Context, tx *gorm.DB, scope tenant.Scope, refreshToken string, current *model.OAuth2AccessToken, operator *int64) ([]string, error) {
 	if _, err := s.repo.selectRefreshToken(ctx, tx, scope, refreshToken, true); err != nil {
 		return nil, err
 	}
@@ -333,7 +334,7 @@ func (s *Service) removeAccessTokensByRefreshToken(ctx context.Context, tx *gorm
 	}
 	var removed []string
 	for _, item := range tokens {
-		deleted, err := s.repo.deleteAccessTokenByID(ctx, tx, scope, item.ID)
+		deleted, err := s.repo.deleteAccessTokenByID(ctx, tx, scope, item.ID, operator)
 		if err != nil {
 			return nil, err
 		}
@@ -349,7 +350,8 @@ var errNothingRemoved = errors.New("nothing removed")
 
 // RemoveAccessToken Java removeAccessToken：删除同一刷新令牌下的全部访问令牌和刷新令牌。
 // 只处理属于请求租户的令牌；令牌不存在、不属于请求租户或已被并发删除时返回 nil，调用方不记登出日志、不清缓存。
-func (s *Service) RemoveAccessToken(ctx context.Context, scope tenant.Scope, accessToken string) (*model.OAuth2AccessToken, error) {
+// operator 为本次请求的登录用户，写入被删访问令牌的 updater；刷新令牌按条件删除，不填充。
+func (s *Service) RemoveAccessToken(ctx context.Context, scope tenant.Scope, accessToken string, operator *int64) (*model.OAuth2AccessToken, error) {
 	found, err := s.repo.selectAccessToken(ctx, s.db, globalLookup, accessToken)
 	if err != nil || found == nil {
 		return nil, err
@@ -361,7 +363,7 @@ func (s *Service) RemoveAccessToken(ctx context.Context, scope tenant.Scope, acc
 	}
 	var removed []string
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		tokens, err := s.removeAccessTokensByRefreshToken(ctx, tx, ownedScope, found.RefreshToken, found)
+		tokens, err := s.removeAccessTokensByRefreshToken(ctx, tx, ownedScope, found.RefreshToken, found, operator)
 		if err != nil {
 			return err
 		}

@@ -47,6 +47,10 @@ type s3Client struct {
 	public    bool
 	client    *minio.Client
 	presigner *minio.Client
+	// presignErr 签名地址建不出 presigner 的原因：domain 带路径前缀（如超长的自定义域名）时，按路径风格推出的签名
+	// endpoint 也带路径，minio-go 不支持。Java 的 S3Presigner 接受带路径的 endpointOverride，doInit 不失败，所以这里
+	// 只让需要签名的操作（私有读地址、PUT 预签名）报错，上传、读取、删除与公开地址照常。
+	presignErr error
 }
 
 // s3Addresses 由配置推出的地址（S3FileClient#doInit）。
@@ -71,16 +75,19 @@ func newS3Client(configID int64, config ClientConfig) (fileClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	c := s3Client{configID: configID, bucket: config.str("bucket"), domain: addr.domain,
+		public: !set || public, client: client}
 	presigner, err := newMinio(addr.presignerEndpoint, creds, addr.region, pathStyle)
 	if err != nil {
-		return nil, err
+		// endpoint 本身合法（上面的 client 已建成），只是签名地址不受支持：延后到签名时报错，见 presignErr
+		c.presignErr = fmt.Errorf("S3 预签名地址不受支持: %w", err)
+		return c, nil
 	}
-	c := s3Client{configID: configID, bucket: config.str("bucket"), domain: addr.domain,
-		public: !set || public, client: client, presigner: presigner}
 	signed, err := presigner.PresignedGetObject(context.Background(), c.bucket, s3PresignDomainKey, s3PresignExpiry, nil)
 	if err != nil {
 		return nil, err
 	}
+	c.presigner = presigner
 	c.presignDomain = strings.TrimSuffix(removeURLPathQueryAndFragment(signed.String()), "/"+s3PresignDomainKey)
 	return c, nil
 }
@@ -284,6 +291,9 @@ func (c s3Client) open(ctx context.Context, path string) (io.ReadCloser, error) 
 
 // presignPut S3FileClient#presignPutUrl：PUT 预签名，24 小时。
 func (c s3Client) presignPut(ctx context.Context, path string) (string, error) {
+	if c.presignErr != nil {
+		return "", c.presignErr
+	}
 	signed, err := c.presigner.PresignedPutObject(ctx, c.bucket, path, s3PresignExpiry)
 	if err != nil {
 		return "", fmt.Errorf("生成 S3 预签名上传地址失败: %w", err)
@@ -298,7 +308,7 @@ func (c s3Client) objectName(rawURL string) (string, error) {
 	switch {
 	case strings.HasPrefix(rawURL, c.domain+"/"):
 		domain = c.domain
-	case strings.HasPrefix(rawURL, c.presignDomain+"/"):
+	case c.presignDomain != "" && strings.HasPrefix(rawURL, c.presignDomain+"/"):
 		domain = c.presignDomain
 	default:
 		return rawURL, nil
@@ -315,6 +325,9 @@ func (c s3Client) presignGet(ctx context.Context, rawURL string, expirationSecon
 	}
 	if c.public {
 		return c.domain + "/" + encodeURLPath(path), nil
+	}
+	if c.presignErr != nil {
+		return "", c.presignErr
 	}
 	expiry := s3PresignExpiry
 	if expirationSeconds != nil {

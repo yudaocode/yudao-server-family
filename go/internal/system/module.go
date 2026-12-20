@@ -153,6 +153,12 @@ func (m *Module) Register(routes web.RouteGroup) {
 	}
 }
 
+// RegisterApp 登记 system 的 /app-api 路由：首版只有不要求会员登录的 App 地区树（AppAreaController，@PermitAll）；
+// 其余 App 接口需要会员令牌，首版没有会员登录，不登记。
+func (m *Module) RegisterApp(routes web.RouteGroup) {
+	ip.NewHandler().RegisterApp(routes)
+}
+
 // SecurityBackend framework 需要的认证、授权与租户校验能力（system/security.Backend）。
 func (m *Module) SecurityBackend() fwsecurity.Backend {
 	return m.backend

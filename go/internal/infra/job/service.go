@@ -81,8 +81,9 @@ func writeContext(ctx context.Context) (context.Context, context.CancelFunc, err
 	return writeCtx, cancel, nil
 }
 
-// notWritten 写库返回数据库自己的错误（MySQL、PostgreSQL 服务端报的主键或唯一键冲突、锁等待超时等）：GORM 不开默认
-// 事务，这条语句在自动提交下已在服务端失败、没有写入。连接中断、超时等其它错误不能确定是否已提交。
+// notWritten 写库返回数据库自己的错误（MySQL、PostgreSQL 服务端报的主键或唯一键冲突、锁等待超时等）：这条语句在
+// 服务端失败、没有写入（自动提交下即失败；创建、修改的事务随之回滚，见 writePlanned）。连接中断、超时等其它错误
+// 不能确定是否已提交。
 func notWritten(err error) bool {
 	var mysqlErr *mysql.MySQLError
 	var pgErr *pgconn.PgError
@@ -193,7 +194,7 @@ func (s *Service) apply(id int64, row *model.Job, scheduleUnknown bool) bool {
 	return s.scheduler.Schedule(definitionOf(row))
 }
 
-// applyPlanned 创建、修改写库之后按写库前算好的第一次触发调度（见 validateWillFire）：已过时立即触发一次。
+// applyPlanned 创建、修改提交之后按事务里算好的第一次触发调度（见 writePlanned）：已过时立即触发一次。
 // 行不是开启状态、表达式与计算时不同或处理器未登记时同 apply。调用方持有 s.mu。
 func (s *Service) applyPlanned(id int64, row *model.Job, plan firePlan) bool {
 	if row == nil || row.Status != enums.JobStatusNormal || row.CronExpression != plan.expression ||
@@ -213,7 +214,8 @@ func definitionOf(row *model.Job) fwjob.Definition {
 // 请求里的 id 照写（BeanUtils 同名映射）；Java 先以 INIT 插入、加入调度后改为 NORMAL，结果与直接写 NORMAL 相同。
 // 负数编号：Java 插入后回填生成键越界（db.CheckGeneratedKey），createJob 有事务、随之回滚，不留行；这里在写库前
 // 返回同样的系统异常、不写库（与没有事务、行保留的部门等创建不同，go/AGENTS.md 第 13 节）。
-// 写库成功后按写库前算好的第一次触发调度（firePlan）：写库期间这一时刻已过时照常触发一次。
+// 写库前先算一次（不再触发时不写库），写库后在同一事务里按此刻重算（writePlanned）：写库期间一次性表达式的唯一
+// 触发已过时同 Java 回滚、按系统异常；提交后按重算的第一次触发调度，提交前恰好已过的立即触发一次。
 func (s *Service) CreateJob(ctx context.Context, operator *int64, req *JobSaveReqVO) (int64, error) {
 	if err := validateCronExpression(*req.CronExpression); err != nil {
 		return 0, err
@@ -252,7 +254,13 @@ func (s *Service) CreateJob(ctx context.Context, operator *int64, req *JobSaveRe
 		return 0, err
 	}
 	defer cancel()
-	if err := db.InsertRow(s.db.WithContext(writeCtx), model.TableJob, row, operator); err != nil {
+	plan, planErr, err := s.writePlanned(writeCtx, plan, func(tx *gorm.DB) error {
+		return db.InsertRow(tx, model.TableJob, row, operator)
+	})
+	if planErr != nil {
+		return 0, planErr
+	}
+	if err != nil {
 		s.refreshLocked(ctx, err, func(q *gorm.DB) *gorm.DB { return insertedRow(q, row) }, nil, &plan)
 		return 0, err
 	}
@@ -326,7 +334,14 @@ func (s *Service) UpdateJob(ctx context.Context, operator *int64, req *JobSaveRe
 		return err
 	}
 	defer cancel()
-	if _, err := db.Updates(query(writeCtx, s.db).Where("id = ?", job.ID), values, operator); err != nil {
+	plan, planErr, err := s.writePlanned(writeCtx, plan, func(tx *gorm.DB) error {
+		_, err := db.Updates(query(writeCtx, tx).Where("id = ?", job.ID), values, operator)
+		return err
+	})
+	if planErr != nil {
+		return planErr
+	}
+	if err != nil {
 		s.refreshLocked(ctx, err, byIDs(job.ID), []int64{job.ID}, &plan)
 		return err
 	}
@@ -509,10 +524,9 @@ type firePlan struct {
 }
 
 // validateWillFire Quartz scheduleJob/rescheduleJob 先计算第一次触发：没有时抛 SchedulerException
-// （「will never fire」），计算出错时抛运行时异常，都按系统异常。算出的第一次触发随后用于调度：Java 在事务里
-// 插入或更新之后、提交之前计算并存进触发器，提交后到点（已过时按 Cron 触发器默认的 misfire 策略立即触发一次）；
-// 这里在写库之前计算，写库期间这一时刻已过时同样触发一次，不因写库耗时而跳过最后一次触发。
-// 两边计算时刻相差一条写库语句的耗时：恰在这段时间里到点的最后一次触发，Go 照常触发，Java 按不再触发回滚。
+// （「will never fire」），计算出错时抛运行时异常，都按系统异常。Java 在事务里插入或更新之后、提交之前计算并存进
+// 触发器，提交后到点（已过时按 Cron 触发器默认的 misfire 策略立即触发一次）；这里写库前先算一次作校验，写库后在
+// 同一事务里重算（writePlanned），计算时刻与 Java 相同：写库期间到点的最后一次触发同样回滚。
 func (s *Service) validateWillFire(expression string) (firePlan, error) {
 	cron, err := fwjob.ParseCron(expression)
 	if err != nil {
@@ -526,6 +540,31 @@ func (s *Service) validateWillFire(expression string) (firePlan, error) {
 		return firePlan{}, fmt.Errorf("Based on configured schedule, the given trigger will never fire: %q", expression)
 	}
 	return firePlan{expression: expression, first: first}, nil
+}
+
+// writePlanned 创建、修改的写库：同 Java 在事务里 INSERT / UPDATE 之后、提交之前由 Quartz 计算第一次触发，写库
+// 返回后按此刻重算（写库被锁挡住期间一次性表达式的唯一触发已过时，这里不再触发）。不再触发或计算出错时回滚，
+// planErr 为该错误（系统异常），库里没有写入、不调度；否则返回重算的 plan，写库或提交出错时 err 为该错误、plan
+// 仍为写库前算好的（重算之前出错时）或重算的。提交之后到点前已过的，按 plan 立即触发一次（applyPlanned）。
+func (s *Service) writePlanned(writeCtx context.Context, plan firePlan, write func(tx *gorm.DB) error) (
+	firePlan, error, error) {
+	var planErr error
+	err := s.db.WithContext(writeCtx).Transaction(func(tx *gorm.DB) error {
+		if err := write(tx); err != nil {
+			return err
+		}
+		next, err := s.validateWillFire(plan.expression)
+		if err != nil {
+			planErr = err
+			return err
+		}
+		plan = next
+		return nil
+	})
+	if planErr != nil {
+		return plan, planErr, nil
+	}
+	return plan, nil, err
 }
 
 func validateCronExpression(expression string) error {

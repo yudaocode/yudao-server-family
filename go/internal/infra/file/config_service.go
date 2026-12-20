@@ -130,7 +130,7 @@ func (s *ConfigService) UpdateFileConfigMaster(ctx context.Context, operator *in
 }
 
 // DeleteFileConfig FileConfigServiceImpl#deleteFileConfig：主配置不允许删除。是否存在、是否主配置在锁内判断（lockConfigs）。
-func (s *ConfigService) DeleteFileConfig(ctx context.Context, id int64) error {
+func (s *ConfigService) DeleteFileConfig(ctx context.Context, id int64, operator *int64) error {
 	if _, err := s.validateFileConfigExists(ctx, &id); err != nil {
 		return err
 	}
@@ -146,14 +146,14 @@ func (s *ConfigService) DeleteFileConfig(ctx context.Context, id int64) error {
 		if found.Master {
 			return exception.New(enums.FileConfigDeleteFailMaster)
 		}
-		_, err = db.MarkDeleted(configQuery(ctx, tx).Where("id = ?", id), model.TableFileConfig)
+		_, err = db.MarkDeletedBy(configQuery(ctx, tx).Where("id = ?", id), model.TableFileConfig, operator)
 		return err
 	}, db.ReadCommitted)
 }
 
 // DeleteFileConfigList FileConfigServiceImpl#deleteFileConfigList：任一为主配置时整体拒绝；不存在的编号忽略。
 // Java 读出这些行时逐行解析 config（解析失败按系统异常），这里同样在锁内检查。
-func (s *ConfigService) DeleteFileConfigList(ctx context.Context, ids []int64) error {
+func (s *ConfigService) DeleteFileConfigList(ctx context.Context, ids []int64, operator *int64) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		locked, err := lockConfigs(ctx, tx)
 		if err != nil {
@@ -168,7 +168,7 @@ func (s *ConfigService) DeleteFileConfigList(ctx context.Context, ids []int64) e
 		}
 		sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 		for _, row := range rows {
-			if _, err := parseStoredConfig(row.Config); err != nil {
+			if _, err := readStoredConfig(row.Config); err != nil {
 				return fmt.Errorf("文件配置 %d: %w", row.ID, err)
 			}
 		}
@@ -177,7 +177,7 @@ func (s *ConfigService) DeleteFileConfigList(ctx context.Context, ids []int64) e
 				return exception.New(enums.FileConfigDeleteFailMaster)
 			}
 		}
-		_, err = db.MarkDeleted(configQuery(ctx, tx).Where("id IN ?", ids), model.TableFileConfig)
+		_, err = db.MarkDeletedBy(configQuery(ctx, tx).Where("id IN ?", ids), model.TableFileConfig, operator)
 		return err
 	}, db.ReadCommitted)
 }
@@ -192,13 +192,13 @@ func (s *ConfigService) GetFileConfig(ctx context.Context, id int64) (*model.Fil
 }
 
 // findConfigs 查询文件配置：Java 读出每一行时由 FileClientConfigTypeHandler 解析 config，解析失败时整个查询报错
-// （按系统异常），这里同样逐行检查。
+// （按系统异常），这里同样逐行检查；空白文本读成 null，不报错。
 func findConfigs(query *gorm.DB, rows *[]model.FileConfig) error {
 	if err := query.Find(rows).Error; err != nil {
 		return err
 	}
 	for _, row := range *rows {
-		if _, err := parseStoredConfig(row.Config); err != nil {
+		if _, err := readStoredConfig(row.Config); err != nil {
 			return fmt.Errorf("文件配置 %d: %w", row.ID, err)
 		}
 	}
@@ -272,10 +272,14 @@ func (s *ConfigService) GetMasterFileClient(ctx context.Context) (fileClient, er
 }
 
 func (s *ConfigService) clientOf(row model.FileConfig) (fileClient, error) {
-	config, err := parseStoredConfig(row.Config)
+	stored, err := readStoredConfig(row.Config)
 	if err != nil {
 		return nil, fmt.Errorf("文件配置 %d: %w", row.ID, err)
 	}
+	if stored == nil {
+		return nil, fmt.Errorf("文件配置 %d: %w", row.ID, errBlankStoredConfig)
+	}
+	config := *stored
 	// Java 按库里的 storage 选客户端、按 @class 解析配置，两者不一致时构造客户端失败
 	if config.Storage() != row.Storage {
 		return nil, fmt.Errorf("文件配置 %d 的存储器 %d 与配置类型不一致", row.ID, row.Storage)

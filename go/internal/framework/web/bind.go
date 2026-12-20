@@ -8,6 +8,9 @@ import (
 	"io"
 	"math"
 	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -16,12 +19,14 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
 
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/common/util/json"
+	"yudao-server-family/go/internal/framework/common/util/str"
 )
 
 // maxBodyBytes 请求体上限（家族自定，Java 没有对应的 JSON 体积限制，见 go/AGENTS.md「与 Java 的差异」），
@@ -53,6 +58,13 @@ var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 func BindJSON(c *gin.Context, dst any) error {
 	contentType := c.GetHeader("Content-Type")
 	if !isJSON(contentType) {
+		// AbstractMessageConverterMethodArgumentResolver：没有能读的转换器时，非 POST/PUT/PATCH，或没有 Content-Type
+		// 且没有请求体，按「没有请求体」处理（Required request body is missing），其余才是不支持的媒体类型
+		switch method := c.Request.Method; {
+		case method != http.MethodPost && method != http.MethodPut && method != http.MethodPatch,
+			contentType == "" && !hasBody(c.Request):
+			return exception.Of(exception.BadRequest.Code, "请求参数类型错误: request body 缺失")
+		}
 		shown := contentType
 		if shown == "" {
 			// Spring 对缺失的 Content-Type 按 application/octet-stream 处理
@@ -71,6 +83,20 @@ func BindJSON(c *gin.Context, dst any) error {
 		return err
 	}
 	return Validate(dst)
+}
+
+// hasBody EmptyBodyCheckingHttpInputMessage：试读一个字节判断有没有请求体，读到的内容放回去。
+func hasBody(r *http.Request) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		return false
+	}
+	var first [1]byte
+	n, _ := io.ReadFull(r.Body, first[:])
+	if n == 0 {
+		return false
+	}
+	r.Body = readCloser{io.MultiReader(bytes.NewReader(first[:n]), r.Body), r.Body}
+	return true
 }
 
 func isJSON(contentType string) bool {
@@ -127,6 +153,11 @@ func decodeObject(body []byte, dst any, prefix string) error {
 	}
 	// 与 Jackson 一样按成员在文档里的顺序逐个读取、逐个赋值：遇到第一个错误即停（之后的输入不再读），
 	// 同名成员依次赋值、最后一个生效；根对象读完后的输入不读（FAIL_ON_TRAILING_TOKENS 默认关闭）。
+	if prefix == "" {
+		if err := rootScalar(body); err != nil {
+			return err
+		}
+	}
 	decoder := stdjson.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	first, err := decoder.Token()
@@ -152,12 +183,22 @@ func decodeObject(body []byte, dst any, prefix string) error {
 		if err != nil {
 			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
 		}
-		var raw stdjson.RawMessage
-		if err := decoder.Decode(&raw); err != nil {
-			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
-		}
 		name, _ := key.(string)
 		index, known := fields[name]
+		valueStart := decoder.InputOffset()
+		var raw stdjson.RawMessage
+		if err := decoder.Decode(&raw); err != nil {
+			// Jackson 逐个记号绑定：值以 [ 或 { 开始而字段不收这种容器时，在起始记号上就报类型错误，之后的语法错误读不到
+			if known && containerMismatch(target.Elem().Field(index).Type(), firstValueByte(body[valueStart:])) {
+				return exception.TypeMismatch(prefix + name)
+			}
+			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
+		}
+		// StreamReadConstraints 默认 maxNumberLength 1000：读到更长的数字（含未知字段里的）即失败，按系统异常
+		if hasLongNumber(raw) {
+			// 日志只记字段路径与分类，不带原值
+			return fmt.Errorf("字段 %s: %w", prefix+name, errNumberTooLong)
+		}
 		if !known {
 			continue
 		}
@@ -202,6 +243,140 @@ func decodeObject(body []byte, dst any, prefix string) error {
 		return fmt.Errorf("解析 JSON 请求体失败: %w", err)
 	}
 	return nil
+}
+
+// errNumberTooLong Jackson StreamReadConstraints 的数字长度上限（1000 个字符）。
+var errNumberTooLong = errors.New("JSON 数字长度超过 1000（Jackson StreamReadConstraints）")
+
+const maxJSONNumberLength = 1000
+
+var jsonNumberPattern = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
+
+func isJSONSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\r' || b == '\n' }
+
+// rootScalar 根值不是对象、数组时按 Jackson（ReaderBasedJsonParser）读第一个记号的结果：
+//   - null：没有请求体；true、false、数字：类型错误（之后的输入不读）；字符串：类型错误，空白串（字符都 <= U+0020，
+//     StdDeserializer#_isBlank）按空串强制转换失败，消息为「请求参数类型错误:」；
+//   - 根级数字后面必须是空白或结束（_verifyRootSpace），不允许前导零；true/false/null 后面紧跟 Java 标识符字符时
+//     是非法记号；这些语法错误按系统异常。
+//
+// 根值以 { 或 [ 开始时返回 nil，交给调用方。
+func rootScalar(body []byte) error {
+	i := 0
+	for i < len(body) && isJSONSpace(body[i]) {
+		i++
+	}
+	if i == len(body) {
+		return nil
+	}
+	rest := body[i:]
+	switch c := rest[0]; {
+	case c == '{' || c == '[':
+		return nil
+	case c == '"':
+		decoder := stdjson.NewDecoder(bytes.NewReader(rest))
+		token, err := decoder.Token()
+		if err != nil {
+			return fmt.Errorf("解析 JSON 请求体失败: %w", err)
+		}
+		text, _ := token.(string)
+		if strings.IndexFunc(text, func(r rune) bool { return r > ' ' }) < 0 {
+			// 根值没有字段路径：「请求参数类型错误:」后为空（Jackson 实跑 root_probe.tsv，空串与空白串相同）
+			return exception.Of(exception.BadRequest.Code, "请求参数类型错误:")
+		}
+		return exception.TypeMismatch("")
+	case c == '-' || (c >= '0' && c <= '9'):
+		end := 0
+		for end < len(rest) && strings.IndexByte("0123456789+-.eE", rest[end]) >= 0 {
+			end++
+		}
+		if !jsonNumberPattern.Match(rest[:end]) || (end < len(rest) && !isJSONSpace(rest[end])) {
+			return fmt.Errorf("解析 JSON 请求体失败: 根级数字 %q 不合法", rest[:end])
+		}
+		if end > maxJSONNumberLength {
+			return errNumberTooLong
+		}
+		return exception.TypeMismatch("")
+	}
+	for _, literal := range []string{"true", "false", "null"} {
+		if !bytes.HasPrefix(rest, []byte(literal)) {
+			continue
+		}
+		if next, _ := utf8.DecodeRune(rest[len(literal):]); len(rest) > len(literal) &&
+			next >= '0' && next != ']' && next != '}' && isJavaIdentifierPart(next) {
+			return fmt.Errorf("解析 JSON 请求体失败: 非法记号 %s…", literal)
+		}
+		if literal == "null" {
+			return exception.Of(exception.BadRequest.Code, "请求参数类型错误: request body 缺失")
+		}
+		return exception.TypeMismatch("")
+	}
+	return fmt.Errorf("解析 JSON 请求体失败: 根值以 %q 开始", rest[0])
+}
+
+// isJavaIdentifierPart Character.isJavaIdentifierPart：字母、数字、连接符、货币符号、组合标记、字母数字型的
+// 数字（Nl），以及可忽略的控制字符。
+func isJavaIdentifierPart(r rune) bool {
+	switch {
+	case unicode.IsLetter(r), unicode.IsDigit(r), unicode.In(r, unicode.Pc, unicode.Sc, unicode.Mn, unicode.Mc, unicode.Nl):
+		return true
+	case r <= 0x08, r >= 0x0E && r <= 0x1B, r >= 0x7F && r <= 0x9F, unicode.Is(unicode.Cf, r):
+		return true
+	}
+	return false
+}
+
+// firstValueByte 成员名之后（跳过空白与冒号）值的第一个字节；没有时为 0。
+func firstValueByte(rest []byte) byte {
+	for _, b := range rest {
+		if !isJSONSpace(b) && b != ':' {
+			return b
+		}
+	}
+	return 0
+}
+
+// containerMismatch 值以 start（[ 或 {）开始时，这个字段类型在起始记号上就报类型错误：标量字段不收数组与对象，
+// 集合字段不收对象。嵌套对象（RawMessage）与 Map 字段不在这里判断。
+func containerMismatch(fieldType reflect.Type, start byte) bool {
+	if start != '[' && start != '{' {
+		return false
+	}
+	switch {
+	case fieldType == rawMessageType, fieldType == javaMapType:
+		return false
+	case fieldType.Kind() == reflect.Slice:
+		return start == '{'
+	}
+	return true
+}
+
+// hasLongNumber 原文里（字符串之外）有超过 maxJSONNumberLength 个字符的数字。
+func hasLongNumber(raw []byte) bool {
+	inString, escaped, run := false, false, 0
+	for _, b := range raw {
+		switch {
+		case inString:
+			switch {
+			case escaped:
+				escaped = false
+			case b == '\\':
+				escaped = true
+			case b == '"':
+				inString = false
+			}
+		case b == '"':
+			inString, run = true, 0
+		case (b >= '0' && b <= '9') || b == '.' || b == 'e' || b == 'E' || b == '+' || (b == '-' && run > 0):
+			run++
+			if run > maxJSONNumberLength {
+				return true
+			}
+		default:
+			run = 0
+		}
+	}
+	return false
 }
 
 // fieldsByName JSON 名字到结构体字段下标。
@@ -424,6 +599,11 @@ func assignSlice(field reflect.Value, value any, path string) (hadNull bool, err
 	}
 	items, ok := value.([]any)
 	if !ok {
+		// Jackson CollectionDeserializer：空串按空串强制转换失败（InvalidFormatException，回显原值即空串），
+		// 其它非数组报 MismatchedInputException（回显字段路径）
+		if text, isString := value.(string); isString && text == "" {
+			return false, exception.Of(exception.BadRequest.Code, "请求参数类型错误:")
+		}
 		return false, exception.TypeMismatch(path)
 	}
 	result := reflect.MakeSlice(field.Type(), 0, len(items))
@@ -500,11 +680,12 @@ func assignDateTime(field reflect.Value, value any, path string) error {
 	default:
 		return fmt.Errorf("字段 %s 的日期时间不是标量", path)
 	}
-	text = strings.TrimSpace(text)
-	if text == "" {
+	// StrUtil.isBlank（含 U+FEFF、U+3164 等 hutool 空白）读成 null，之后才按 Java String#trim 去首尾
+	if str.IsBlank(text) {
 		field.Set(reflect.Zero(field.Type()))
 		return nil
 	}
+	text = javaTrim(text)
 	parsed, err := parseLocalDateTime(text)
 	if err != nil {
 		// 日志只记字段路径与分类，不带原值
@@ -742,12 +923,7 @@ func parseLocalDateTime(text string) (time.Time, error) {
 		return time.UnixMilli(millis).In(loc), nil
 	}
 	if strings.Contains(text, "T") {
-		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02T15:04"} {
-			if parsed, err := time.ParseInLocation(layout, text, loc); err == nil {
-				return parsed.In(loc), nil
-			}
-		}
-		return time.Time{}, fmt.Errorf("不是 ISO-8601 日期时间")
+		return parseISODateTime(text, loc)
 	}
 	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02", "2006/01/02 15:04:05", "2006/01/02"} {
 		if parsed, err := time.ParseInLocation(layout, text, loc); err == nil {
@@ -755,6 +931,114 @@ func parseLocalDateTime(text string) (time.Time, error) {
 		}
 	}
 	return time.Time{}, fmt.Errorf("不支持的日期时间格式")
+}
+
+// isoOffsetSuffix ISO_DATE_TIME 在 ISO_LOCAL_DATE_TIME 之后的可选部分：偏移 ISO_OFFSET_ID（`Z`，解析不区分大小写；或
+// `±HH:MM`、`±HH:MM:ss`，`+08`、`+0800` 不认），偏移之后才可带 `[区域名]`（区分大小写）。
+var isoOffsetSuffix = regexp.MustCompile(`(?:([Zz])|([+-])([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?)(?:\[([^\]]*)\])?$`)
+
+// parseISODateTime TimestampLocalDateTimeDeserializer 的情况二：DateTimeFormatter.ISO_DATE_TIME.parseBest(Instant,
+// LocalDateTime)。带偏移时得到 Instant，换成服务时区的墙上时间（LocalDateTimeUtil.of(Instant) 用 JVM 默认时区）；区域名
+// 只校验（ZoneId.of 认得、区分大小写），时刻按偏移计算（Parsed#resolveInstant 有偏移时用偏移）。不带偏移时原样作为
+// 墙上时间。偏移超过 ±18:00（ZoneOffset 的范围）、分秒超过 59、日期时刻不存在都是 DateTimeParseException（系统异常）。
+func parseISODateTime(text string, loc *time.Location) (time.Time, error) {
+	local, offsetSeconds, hasOffset := text, 0, false
+	if m := isoOffsetSuffix.FindStringSubmatchIndex(text); m != nil {
+		group := func(i int) string {
+			if m[2*i] < 0 {
+				return ""
+			}
+			return text[m[2*i]:m[2*i+1]]
+		}
+		local, hasOffset = text[:m[0]], true
+		if group(1) == "" {
+			hours, _ := strconv.Atoi(group(3))
+			minutes, _ := strconv.Atoi(group(4))
+			seconds := 0
+			if group(5) != "" {
+				seconds, _ = strconv.Atoi(group(5))
+			}
+			total := hours*3600 + minutes*60 + seconds
+			if minutes > 59 || seconds > 59 || total > 18*3600 {
+				return time.Time{}, errors.New("时区偏移超出 ±18:00")
+			}
+			if group(2) == "-" {
+				total = -total
+			}
+			offsetSeconds = total
+		}
+		if m[12] >= 0 && !validZoneRegion(group(6)) {
+			return time.Time{}, errors.New("区域名不合法")
+		}
+	}
+	match := isoLocalDateTime.FindStringSubmatch(local)
+	if match == nil {
+		return time.Time{}, errors.New("不是 ISO-8601 日期时间")
+	}
+	if !hasOffset {
+		wall, ok := dateTimeOf(match, loc)
+		if !ok {
+			return time.Time{}, errors.New("日期时刻不存在")
+		}
+		return wall, nil
+	}
+	// 按偏移直接取时刻，不经服务时区（墙上时间落在服务时区的夏令时间隙里也不挪动）
+	instant, ok := dateTimeOf(match, time.FixedZone("", offsetSeconds))
+	if !ok {
+		return time.Time{}, errors.New("日期时刻不存在")
+	}
+	return instant.In(loc), nil
+}
+
+// zoneRegionPattern JDK ZoneRegion#checkName 的区域名格式。
+var zoneRegionPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9~/._+-]+$`)
+
+var zoneRegionCache sync.Map // 区域名 → bool
+
+// validZoneRegion ZoneId.of(区域名) 能否成功：格式同 ZoneRegion、时区库里有这个名字且大小写一致（macOS 的
+// /usr/share/zoneinfo 在不区分大小写的文件系统上，time.LoadLocation("utc") 也能打开，Java 不认）。
+func validZoneRegion(name string) bool {
+	if _, ok := zoneRegionCache.Load(name); ok {
+		return true
+	}
+	if len(name) > 64 || !zoneRegionPattern.MatchString(name) || strings.Contains(name, "..") {
+		return false
+	}
+	if _, err := time.LoadLocation(name); err != nil || !zoneNameExactCase(name) {
+		return false
+	}
+	// 只缓存合法的名字（时区库里有限的几百个），不让任意输入撑大缓存
+	zoneRegionCache.Store(name, true)
+	return true
+}
+
+// zoneNameExactCase 系统时区目录里逐级按原大小写找得到 name；没有系统时区目录时（用 Go 自带的时区库，区分大小写）为 true。
+func zoneNameExactCase(name string) bool {
+	for _, root := range []string{"/usr/share/zoneinfo", "/usr/share/lib/zoneinfo", "/usr/lib/locale/TZ", "/etc/zoneinfo"} {
+		if _, err := os.Stat(root); err != nil {
+			continue
+		}
+		dir := root
+		for _, part := range strings.Split(name, "/") {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				return false
+			}
+			found := false
+			for _, entry := range entries {
+				if entry.Name() == part {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+			dir = filepath.Join(dir, part)
+		}
+		return true
+	}
+	return true
 }
 
 // javaIntName 整数字段对应的 Java 类型名。

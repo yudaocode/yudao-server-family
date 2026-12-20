@@ -248,7 +248,8 @@ func TestLocalDateQueryZone(t *testing.T) {
 // TestLocalDateQueryZoneTransitions 60afe45 复验：零点拨快（America/Havana 2024-03-10、Asia/Beirut 2024-03-31）、零点
 // 拨回（Asia/Hebron 2021-10-29）与整天跳过（Pacific/Apia 2011-12-30）的那天，查询得到的 LocalDate 日期仍是这一天
 // （生成代码按日期文本绑定，db.LocalDateValue；固定 Java MVC 保持这一天，两库 JDBC 实跑 [406,405]）。修订前取 time.Date
-// 的零点，Havana、Beirut 归一化到前一晚 23:00，日期成了前一天。
+// 的零点：Go 1.27.4 对 Havana 2024-03-10 取前一晚 23:00-05:00，日期成了前一天；对 Beirut 2024-03-31 取当天
+// 01:00+03:00（R1-DEEPSEEK-05 实测，同 go/AGENTS.md 第 13 节）。
 func TestLocalDateQueryZoneTransitions(t *testing.T) {
 	saved := TimeZone()
 	defer SetTimeZone(saved)

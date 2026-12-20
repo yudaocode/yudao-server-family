@@ -81,7 +81,8 @@ func TestTrailingSlashAndNonAPIVisit(t *testing.T) {
 		{"免租户路径照常忽略", "GET", "/admin-api/system/ignore", bearer("stale"), `{"code":0,"data":{"scope":"ignore(@TenantIgnore 接口)","visiting":false},"msg":""}`},
 		{"尾斜杠不算免租户路径", "GET", "/admin-api/system/ignore/", bearer("stale"), expired},
 		{"尾斜杠匿名", "GET", "/admin-api/system/ignore/", nil, `{"code":401,"data":null,"msg":"账号未登录"}`},
-		{"尾斜杠有效租户", "GET", "/admin-api/system/ignore/", bearer("admin"), notFound("/admin-api/system/ignore/")},
+		// NoResourceFoundException 的资源路径去掉首尾 `/`（Java 实跑）
+		{"尾斜杠有效租户", "GET", "/admin-api/system/ignore/", bearer("admin"), notFound("/admin-api/system/ignore")},
 		{"非 API 无切换", "GET", "/other", bearer("stale"), notFound("/other")},
 		{"非 API 切换无权限", "GET", "/other", bearer("tenant", "tenant-id", "2", "visit-tenant-id", "1"), visitDenied},
 		{"非 API 切换有权限", "GET", "/other", bearer("admin", "tenant-id", "1", "visit-tenant-id", "2"), notFound("/other")},

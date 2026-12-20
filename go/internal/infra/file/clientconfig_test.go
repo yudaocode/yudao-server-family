@@ -22,6 +22,23 @@ func decodeMap(t *testing.T, text string) map[string]any {
 	return raw
 }
 
+// TestReadStoredConfigBlank AbstractJsonTypeHandler：Character.isWhitespace 组成的文本读成 null；不换行空格不算空白，解析失败。
+func TestReadStoredConfigBlank(t *testing.T) {
+	for _, text := range []string{"", " ", "\t\n", "\u3000\u2003"} {
+		config, err := readStoredConfig(text)
+		if err != nil || config != nil {
+			t.Errorf("readStoredConfig(%q) = %v, %v，应读成 null", text, config, err)
+		}
+	}
+	if _, err := readStoredConfig("\u00a0"); err == nil {
+		t.Error("不换行空格应按非空白解析并失败")
+	}
+	config, err := readStoredConfig(`{"@class":"` + classPrefix + `db.DBFileClientConfig","domain":"http://a"}`)
+	if err != nil || config == nil || config.Storage() != 1 {
+		t.Errorf("正常配置应能读出：%v, %v", config, err)
+	}
+}
+
 // TestParseClientConfigViolations 各配置类的校验文案（单条违规时与 Java 一致；多条时按字段声明顺序取第一条）。
 func TestParseClientConfigViolations(t *testing.T) {
 	cases := []struct {

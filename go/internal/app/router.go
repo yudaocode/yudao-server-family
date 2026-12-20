@@ -16,12 +16,13 @@ func newRouter(systemModule *system.Module, infraModule *infra.Module, apiLog we
 	router.HandleMethodNotAllowed = true
 	router.RedirectTrailingSlash = false
 	router.RedirectFixedPath = false
-	router.Use(web.Recovery(), web.CORS(), web.APILog(apiLog), web.Recovery(), web.Authenticate(systemModule.SecurityBackend()))
+	router.Use(web.Recovery(), web.CORS(), web.Firewall(), web.APILog(apiLog), web.Recovery(), web.Authenticate(systemModule.SecurityBackend()))
 	routes := web.NewRouteGroup(router.Group("/admin-api"))
 	router.NoRoute(routes.NoRoute)
 	router.NoMethod(routes.NoMethod)
 	systemModule.Register(routes)
 	infraModule.Register(routes)
+	systemModule.RegisterApp(web.NewRouteGroup(router.Group("/app-api")))
 	infraModule.WebSocketHandler().Register(router)
 	if sseHandler := infraModule.SseHandler(); sseHandler != nil {
 		sseHandler.Register(router)

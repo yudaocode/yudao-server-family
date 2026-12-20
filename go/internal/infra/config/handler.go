@@ -111,7 +111,7 @@ func (h *Handler) delete(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteConfig(c.Request.Context(), id))
+	web.RespondTrue(c, h.service.DeleteConfig(c.Request.Context(), id, web.Operator(c)))
 }
 
 func (h *Handler) deleteList(c *gin.Context) {
@@ -126,7 +126,7 @@ func (h *Handler) deleteList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteConfigList(c.Request.Context(), ids.Values)) // null 成员匹配不到行
+	web.RespondTrue(c, h.service.DeleteConfigList(c.Request.Context(), ids.Values, web.Operator(c))) // null 成员匹配不到行
 }
 
 func (h *Handler) get(c *gin.Context) {

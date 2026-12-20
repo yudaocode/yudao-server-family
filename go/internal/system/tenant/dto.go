@@ -47,17 +47,18 @@ func TenantRespOf(row model.Tenant) TenantRespVO {
 
 // TenantSaveReqVO 管理后台 - 租户创建/修改 Request VO。
 type TenantSaveReqVO struct {
-	ID            *int64     `json:"id"`
-	Name          *string    `json:"name" validate:"required" msg:"required=租户名不能为空"`
-	ContactName   *string    `json:"contactName" validate:"required" msg:"required=联系人不能为空"`
-	ContactMobile *string    `json:"contactMobile"`
-	Status        *int32     `json:"status" validate:"required" msg:"required=租户状态"`
-	Websites      []string   `json:"websites"`
-	PackageID     *int64     `json:"packageId" validate:"required" msg:"required=租户套餐编号不能为空"`
-	ExpireTime    *time.Time `json:"expireTime" validate:"required" msg:"required=过期时间不能为空"`
-	AccountCount  *int32     `json:"accountCount" validate:"required" msg:"required=账号数量不能为空"`
-	Username      *string    `json:"username" validate:"omitnil,tenant_username,length=4-30" msg:"tenant_username=用户账号由 数字、字母 组成;length=用户账号长度为 4-30 个字符"`
-	Password      *string    `json:"password" validate:"omitnil,length=4-16" msg:"length=密码长度为 4-16 位"`
+	ID            *int64  `json:"id"`
+	Name          *string `json:"name" validate:"required" msg:"required=租户名不能为空"`
+	ContactName   *string `json:"contactName" validate:"required" msg:"required=联系人不能为空"`
+	ContactMobile *string `json:"contactMobile"`
+	Status        *int32  `json:"status" validate:"required" msg:"required=租户状态"`
+	// Websites null 成员原位保留：查重时跳过，写库时 CollUtil.join 写成文本 null（见 websitesText）
+	Websites     []*string  `json:"websites"`
+	PackageID    *int64     `json:"packageId" validate:"required" msg:"required=租户套餐编号不能为空"`
+	ExpireTime   *time.Time `json:"expireTime" validate:"required" msg:"required=过期时间不能为空"`
+	AccountCount *int32     `json:"accountCount" validate:"required" msg:"required=账号数量不能为空"`
+	Username     *string    `json:"username" validate:"omitnil,tenant_username,length=4-30" msg:"tenant_username=用户账号由 数字、字母 组成;length=用户账号长度为 4-30 个字符"`
+	Password     *string    `json:"password" validate:"omitnil,length=4-16" msg:"length=密码长度为 4-16 位"`
 }
 
 // Check 对应 Java @AssertTrue isUsernameValid：创建时账号、密码都不能为空。
@@ -80,11 +81,12 @@ type TenantPageReqVO struct {
 
 // TenantPackageSaveReqVO 管理后台 - 租户套餐创建/修改 Request VO。
 type TenantPackageSaveReqVO struct {
-	ID      *int64  `json:"id"`
-	Name    *string `json:"name" validate:"notempty" msg:"notempty=套餐名不能为空"`
-	Status  *int32  `json:"status" validate:"required,oneof=0 1" msg:"required=状态不能为空;oneof=状态必须是 [0, 1]"`
-	Remark  *string `json:"remark"`
-	MenuIDs []int64 `json:"menuIds" validate:"required" msg:"required=关联的菜单编号不能为空"`
+	ID     *int64  `json:"id"`
+	Name   *string `json:"name" validate:"notempty" msg:"notempty=套餐名不能为空"`
+	Status *int32  `json:"status" validate:"required,oneof=0 1" msg:"required=状态不能为空;oneof=状态必须是 [0, 1]"`
+	Remark *string `json:"remark"`
+	// MenuIDs null 成员原样保存（JacksonTypeHandler 写成 JSON null）
+	MenuIDs []*int64 `json:"menuIds" validate:"required" msg:"required=关联的菜单编号不能为空"`
 }
 
 // TenantPackagePageReqVO 管理后台 - 租户套餐分页 Request VO（@Valid）。
@@ -98,19 +100,19 @@ type TenantPackagePageReqVO struct {
 
 // TenantPackageRespVO 管理后台 - 租户套餐 Response VO。
 type TenantPackageRespVO struct {
-	ID         web.Long   `json:"id"`
-	Name       string     `json:"name"`
-	Status     int        `json:"status"`
-	Remark     *string    `json:"remark"`
-	MenuIDs    []web.Long `json:"menuIds"`
-	CreateTime web.Time   `json:"createTime"`
+	ID         web.Long    `json:"id"`
+	Name       string      `json:"name"`
+	Status     int         `json:"status"`
+	Remark     *string     `json:"remark"`
+	MenuIDs    []*web.Long `json:"menuIds"`
+	CreateTime web.Time    `json:"createTime"`
 }
 
 // PackageRespOf TenantPackageDO 转 TenantPackageRespVO。
 func PackageRespOf(row model.TenantPackage) TenantPackageRespVO {
 	return TenantPackageRespVO{
 		ID: web.Long(row.ID), Name: row.Name, Status: row.Status, Remark: row.Remark,
-		MenuIDs: web.LongSet(row.MenuIDs), CreateTime: web.Time(row.CreateTime),
+		MenuIDs: web.NullableLongSet(row.MenuIDs), CreateTime: web.Time(row.CreateTime),
 	}
 }
 

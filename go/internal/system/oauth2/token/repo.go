@@ -74,21 +74,29 @@ func (repo) existsAccessToken(ctx context.Context, tx *gorm.DB, scope tenant.Sco
 // insertRefreshToken 插入刷新令牌；operator 为本次请求的登录用户（DefaultDBFieldHandler 填 creator、updater），
 // 匿名请求为 nil，两列取库默认值。
 func (repo) insertRefreshToken(ctx context.Context, tx *gorm.DB, row *model.OAuth2RefreshToken, operator *int64) error {
-	return db.InsertRow(tx.WithContext(ctx), model.TableOAuth2RefreshToken, row, operator)
+	return db.InsertRowFilled(tx.WithContext(ctx), model.TableOAuth2RefreshToken, row, operator)
 }
 
 // insertAccessToken 插入访问令牌，审计字段同 insertRefreshToken。
 func (repo) insertAccessToken(ctx context.Context, tx *gorm.DB, row *model.OAuth2AccessToken, operator *int64) error {
-	return db.InsertRow(tx.WithContext(ctx), model.TableOAuth2AccessToken, row, operator)
+	return db.InsertRowFilled(tx.WithContext(ctx), model.TableOAuth2AccessToken, row, operator)
 }
 
-// deleteAccessTokenByID 逻辑删除一条访问令牌，返回是否由本次删除。
-func (repo) deleteAccessTokenByID(ctx context.Context, tx *gorm.DB, scope tenant.Scope, id int64) (bool, error) {
-	rows, err := db.MarkDeleted(scope.Table(tx.WithContext(ctx), model.TableOAuth2AccessToken).Where("id = ?", id), model.TableOAuth2AccessToken)
+// deleteAccessTokenByID OAuth2AccessTokenMapper#deleteById：逻辑删除一条访问令牌并填充 updater（operator，匿名为 NULL）与
+// update_time，返回是否由本次删除。
+func (repo) deleteAccessTokenByID(ctx context.Context, tx *gorm.DB, scope tenant.Scope, id int64, operator *int64) (bool, error) {
+	rows, err := db.MarkDeletedBy(scope.Table(tx.WithContext(ctx), model.TableOAuth2AccessToken).Where("id = ?", id), model.TableOAuth2AccessToken, operator)
 	return rows > 0, err
 }
 
-// deleteRefreshToken 逻辑删除刷新令牌，返回是否由本次删除。
+// deleteRefreshTokenByID OAuth2RefreshTokenMapper#deleteById（刷新令牌过期时）：填充同 deleteAccessTokenByID。
+func (repo) deleteRefreshTokenByID(ctx context.Context, tx *gorm.DB, scope tenant.Scope, id int64, operator *int64) (bool, error) {
+	rows, err := db.MarkDeletedBy(scope.Table(tx.WithContext(ctx), model.TableOAuth2RefreshToken).Where("id = ?", id), model.TableOAuth2RefreshToken, operator)
+	return rows > 0, err
+}
+
+// deleteRefreshToken OAuth2RefreshTokenMapper#deleteByRefreshToken（登出）：delete(Wrapper) 不填充审计列，只改 deleted
+// （MySQL 的 update_time 由列的 ON UPDATE 按库时区写入），返回是否由本次删除。
 func (repo) deleteRefreshToken(ctx context.Context, tx *gorm.DB, scope tenant.Scope, token string) (bool, error) {
 	rows, err := db.MarkDeleted(scope.Table(tx.WithContext(ctx), model.TableOAuth2RefreshToken).Where("refresh_token = ?", token), model.TableOAuth2RefreshToken)
 	return rows > 0, err

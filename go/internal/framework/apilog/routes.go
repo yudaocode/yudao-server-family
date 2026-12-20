@@ -53,10 +53,16 @@ var familySanitizeKeys = map[string][]string{
 }
 
 // LookupRoute 按 HTTP 方法与 Gin 路由模式（含 /admin-api 前缀，`:参数` 与 `*参数`）查 Java 路由的元数据，
-// 并合入 familySanitizeKeys。
+// 并合入 familySanitizeKeys。没有同一模式时再按模式加 `/**` 查：Spring 结尾的 `/**` 也匹配零段（文件下载
+// `/{configId}/get/**` 同时匹配不带尾斜杠的 `/{configId}/get`，Go 为此另登记一条路由）。
 func LookupRoute(method, ginPattern string) (Route, bool) {
 	key := routeKey(method, ginPattern)
 	route, ok := javaRoutes[key]
+	if !ok && !strings.HasSuffix(key, "/**") {
+		if route, ok = javaRoutes[key+"/**"]; ok {
+			key += "/**"
+		}
+	}
 	if extra := familySanitizeKeys[key]; ok && len(extra) > 0 {
 		route.SanitizeKeys = append(append([]string(nil), route.SanitizeKeys...), extra...)
 	}

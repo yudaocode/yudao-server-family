@@ -1,6 +1,7 @@
 package db
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -93,9 +94,9 @@ func TestLikeFormattedIfPresent(t *testing.T) {
 		want  string
 	}{
 		{dryRun(t), LikeDateIfPresent, &value, "DATE_FORMAT(c, '%Y-%m-%d') LIKE ?"},
-		{pg, LikeDateIfPresent, &value, "to_char(c, 'YYYY-MM-DD') LIKE $1"},
+		{pg, LikeDateIfPresent, &value, postgresISODate("c", "-MM-DD") + " LIKE $1"},
 		{dryRun(t), LikeDateTimeIfPresent, &value, "DATE_FORMAT(c, '%Y-%m-%d %H:%i:%s.%f') LIKE ?"},
-		{pg, LikeDateTimeIfPresent, &value, "to_char(c, 'YYYY-MM-DD HH24:MI:SS.US') LIKE $1"},
+		{pg, LikeDateTimeIfPresent, &value, postgresISODate("c", "-MM-DD HH24:MI:SS.US") + " LIKE $1"},
 		{pg, LikeDateIfPresent, &blank, ""},
 		{dryRun(t), LikeDateTimeIfPresent, nil, ""},
 	} {
@@ -105,6 +106,40 @@ func TestLikeFormattedIfPresent(t *testing.T) {
 		if c.want == "" && strings.Contains(sql, "LIKE") || c.want != "" && (!strings.Contains(sql, c.want) || stmt.Vars[0] != "%.1%") {
 			t.Errorf("%s %q：%s %v", c.gdb.Dialector.Name(), deref(c.value), sql, stmt.Vars)
 		}
+	}
+}
+
+// postgresISODate 在真实 PostgreSQL 上按 ISO 年份写出（同 Java LocalDate#toString）：公元前 1 年为 0000，公元前 2 年为
+// -0001，公元 1 年、9999 年照常，10000 年带 `+`；DATETIME 同样只换年份。只在设置 YUDAO_TEST_POSTGRES_URL 时运行，不建表。
+func TestPostgresISODateLive(t *testing.T) {
+	rawURL := os.Getenv("YUDAO_TEST_POSTGRES_URL")
+	if rawURL == "" {
+		t.Skip("未设置 YUDAO_TEST_POSTGRES_URL")
+	}
+	gdb := openLockTestDB(t, rawURL, 1)
+	for literal, want := range map[string]string{
+		"DATE '0001-01-02 BC'": "0000-01-02",
+		"DATE '0002-12-31 BC'": "-0001-12-31",
+		"DATE '0001-01-01'":    "0001-01-01",
+		"DATE '2024-02-29'":    "2024-02-29",
+		"DATE '9999-12-31'":    "9999-12-31",
+		"DATE '10000-01-01'":   "+10000-01-01",
+	} {
+		var got string
+		if err := gdb.Raw("SELECT " + postgresISODate(literal, "-MM-DD")).Scan(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s：%q，期望 %q", literal, got, want)
+		}
+	}
+	var got string
+	column := "TIMESTAMP '0001-03-04 05:06:07.1 BC'"
+	if err := gdb.Raw("SELECT " + postgresISODate(column, "-MM-DD HH24:MI:SS.US")).Scan(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got != "0000-03-04 05:06:07.100000" {
+		t.Errorf("%s：%q", column, got)
 	}
 }
 

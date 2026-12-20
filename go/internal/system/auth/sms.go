@@ -126,7 +126,11 @@ func (h *Handler) sendSmsCode(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.SendSmsCode(c.Request.Context(), scope, clientOf(c), &req))
+	// 客户端断开不影响签发与发送（Java 的 Servlet 线程照常执行到底，JDBC 不随连接断开中断）：断开时仍在等锁的签发照常
+	// 提交并发送，已提交的照常写发送日志，结果正常、不写 API 错误日志（e2e SmsCodeTest.test_disconnect_*，Java 9be291b8
+	// 双库实跑）。修订前随请求取消：提交前断开即回滚，提交后断开按系统异常返回并写错误日志。停止服务时 HTTP 排空照常等它
+	ctx := context.WithoutCancel(c.Request.Context())
+	web.RespondTrue(c, h.service.SendSmsCode(ctx, scope, clientOf(c), &req))
 }
 
 // smsLogin 使用短信验证码登录。Java：AuthController#smsLogin，@PermitAll。

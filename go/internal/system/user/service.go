@@ -9,7 +9,6 @@ import (
 	"context"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -70,16 +69,10 @@ func (s *Service) LockForToken(ctx context.Context, tx *gorm.DB, scope tenant.Sc
 }
 
 // UpdateUserLogin AdminUserServiceImpl#updateUserLogin。operator 为当前请求的登录用户（写 updater），匿名时为 nil。
-// login_ip 按列宽 50 个字符截断（Java 遇到超长的代理头在 MySQL 严格模式下写库失败，见 go/AGENTS.md「与 Java 的差异」）。
+// login_ip 原样写入：超过列宽（50）时写库失败按系统异常（Java 双库实跑）。
 func (s *Service) UpdateUserLogin(ctx context.Context, scope tenant.Scope, id int64, ip string, operator *int64) error {
-	if utf8.RuneCountInString(ip) > loginIPWidth {
-		ip = string([]rune(ip)[:loginIPWidth])
-	}
 	return s.repo.updateLogin(ctx, s.db, scope, id, ip, operator, time.Now())
 }
-
-// loginIPWidth system_users.login_ip 的列宽。
-const loginIPWidth = 50
 
 // IsPasswordMatch Spring BCryptPasswordEncoder#matches：哈希为空或格式不合法时返回 false。
 func (s *Service) IsPasswordMatch(raw, encoded string) bool {

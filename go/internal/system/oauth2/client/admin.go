@@ -127,16 +127,13 @@ func (s *Service) validateOAuth2ClientExists(ctx context.Context, id int64) erro
 }
 
 // validateClientIDExists OAuth2ClientServiceImpl#validateClientIdExists：selectByClientId 查到另一条（或新建时查到任何一条）
-// 即报编号已存在。库里同一 client_id 有多行时取第一行（Java selectOne 报系统异常，见第 14 节）。
+// 即报编号已存在。selectByClientId 是 selectOne：库里同一 client_id 有多行时按系统异常。
 func (s *Service) validateClientIDExists(ctx context.Context, id *int64, clientID string) error {
-	var rows []model.OAuth2Client
-	if err := s.query(ctx).Where("client_id = ?", clientID).Order("id").Limit(1).Find(&rows).Error; err != nil {
+	found, err := db.SelectOne[model.OAuth2Client](s.query(ctx).Where("client_id = ?", clientID))
+	if err != nil || found == nil {
 		return err
 	}
-	if len(rows) == 0 {
-		return nil
-	}
-	if id == nil || rows[0].ID != *id {
+	if id == nil || found.ID != *id {
 		return exception.New(enums.OAuth2ClientExists)
 	}
 	return nil

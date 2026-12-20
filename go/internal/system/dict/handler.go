@@ -274,7 +274,7 @@ func (h *Handler) deleteData(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteDictData(c.Request.Context(), id))
+	web.RespondTrue(c, h.service.DeleteDictData(c.Request.Context(), id, web.Operator(c)))
 }
 
 func (h *Handler) deleteDataList(c *gin.Context) {
@@ -286,7 +286,7 @@ func (h *Handler) deleteDataList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteDictDataList(c.Request.Context(), ids.Values)) // null 成员匹配不到行
+	web.RespondTrue(c, h.service.DeleteDictDataList(c.Request.Context(), ids.Values, web.Operator(c))) // null 成员匹配不到行
 }
 
 func (h *Handler) simpleDataList(c *gin.Context) {

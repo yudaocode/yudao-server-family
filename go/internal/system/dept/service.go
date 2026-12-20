@@ -80,7 +80,7 @@ func (s *Service) UpdateDept(ctx context.Context, ts tenant.Scope, ds datapermis
 }
 
 // DeleteDept DeptServiceImpl#deleteDept。
-func (s *Service) DeleteDept(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, id int64) error {
+func (s *Service) DeleteDept(ctx context.Context, operator *int64, ts tenant.Scope, ds datapermission.Scope, id int64) error {
 	if err := s.validateDeptExists(ctx, ts, ds, &id); err != nil {
 		return err
 	}
@@ -91,13 +91,13 @@ func (s *Service) DeleteDept(ctx context.Context, ts tenant.Scope, ds datapermis
 	if count > 0 {
 		return exception.New(enums.DeptExitsChildren)
 	}
-	return s.repo.deleteByIDs(ctx, s.db, ts, ds, []int64{id})
+	return s.repo.deleteByIDs(ctx, s.db, ts, ds, []int64{id}, operator)
 }
 
 // DeleteDeptList DeptServiceImpl#deleteDeptList：先按顺序校验每个部门在数据权限范围内（跨租户访问与关闭数据权限时跳过；
 // null 成员只在全部数据权限时通过，否则报「部门(null)不在…」），再逐个检查子部门（null 按 parent_id = NULL 计数为 0），
 // 删除时 null 成员匹配不到行。
-func (s *Service) DeleteDeptList(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, list web.LongList) error {
+func (s *Service) DeleteDeptList(ctx context.Context, operator *int64, ts tenant.Scope, ds datapermission.Scope, list web.LongList) error {
 	for _, id := range list.BeforeNull() {
 		if !ds.AllowsDept(id) {
 			return exception.New(enums.DeptNotInScope, id)
@@ -121,7 +121,7 @@ func (s *Service) DeleteDeptList(ctx context.Context, ts tenant.Scope, ds datape
 			return exception.New(enums.DeptExitsChildren)
 		}
 	}
-	return s.repo.deleteByIDs(ctx, s.db, ts, ds, ids)
+	return s.repo.deleteByIDs(ctx, s.db, ts, ds, ids, operator)
 }
 
 func (s *Service) validateDeptExists(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, id *int64) error {

@@ -297,7 +297,7 @@ func (s *Service) ImportUserList(ctx context.Context, operator *int64, ts tenant
 			}
 		}
 		if len(disabled) > 0 {
-			tokens, err = s.tokens.RemoveAdminUserTokens(ctx, tx, ts, disabled)
+			tokens, err = s.tokens.RemoveAdminUserTokens(ctx, tx, ts, disabled, operator)
 		}
 		return err
 	}, db.ReadCommitted)

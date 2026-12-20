@@ -112,13 +112,21 @@ var goFixedModelFields = map[string]bool{"ID": true, "TenantID": true, "Creator"
 // assignGoFields 给每一列定下唯一的导出字段名，不略过任何列：先主键与 BaseDO 列、再普通列，各按列顺序取 goFieldName；
 // 与已占用的名字（含 PageReqVO 的 Page，普通列另含 model 的固定字段）重名时依次加 _2、_3……（_1 与 x_1 为 X_1、X_1_2，
 // 业务主键表里普通的 id 列为 ID_2）。字段名变了的列重新生成各处表达式。
+// javaField 完全相同的列（管理端可以这样保存）沿用前一列的字段名，不加后缀：Java 生成的 DO、VO 里是同名的两个字段、
+// 编译失败；这里同样生成重名字段、编译失败（duplicate field），不会生成 JSON 名重复、绑定与响应静默丢字段而照常
+// 返回 200 的代码（33144e8 评审 R1-GLM-01）。
 func assignGoFields(columns []*genColumn, primary *genColumn) {
 	used := map[string]bool{"Page": true}
+	byJavaField := map[string]string{}
 	claim := func(c *genColumn, reserved map[string]bool) {
 		base := goFieldName(c.JavaField)
-		name := base
-		for n := 2; used[name] || reserved[name]; n++ {
-			name = base + "_" + strconv.Itoa(n)
+		name, same := byJavaField[c.JavaField]
+		if !same {
+			name = base
+			for n := 2; used[name] || reserved[name]; n++ {
+				name = base + "_" + strconv.Itoa(n)
+			}
+			byJavaField[c.JavaField] = name
 		}
 		used[name] = true
 		if name != c.Go.Field {

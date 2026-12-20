@@ -32,7 +32,7 @@ var errNullUserID = errors.New("批量删除用户的编号含 null（缓存键�
 
 // TokenRemover 管理员令牌的吊销（OAuth2TokenService#removeAdminUserTokens），由 oauth2/token 实现后注入。
 type TokenRemover interface {
-	RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope tenant.Scope, userIDs []int64) ([]string, error)
+	RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope tenant.Scope, userIDs []int64, operator *int64) ([]string, error)
 	UncacheAfterCommit(tokens []string)
 }
 
@@ -135,12 +135,17 @@ func (s *Service) CreateUser(ctx context.Context, tx *gorm.DB, ts tenant.Scope, 
 	if req.PostIDs != nil {
 		postIDs = db.Normalize(req.PostIDs)
 	}
+	// AdminUserServiceImpl#createUser 用 BeanUtils.toBean 带上请求里的 id（db.AutoID）
 	row := &userRow{
+		ID:       db.AutoID(req.ID),
 		Username: *req.Username, Password: password, Nickname: *req.Nickname, Remark: req.Remark, DeptID: req.DeptID,
 		PostIDs: postIDs, Email: req.Email, Mobile: req.Mobile, Sex: req.Sex, Avatar: req.Avatar,
 		Status: commonenums.StatusEnable, TenantID: tenantID,
 	}
 	if err := db.InsertRow(tx.WithContext(ctx), model.TableUsers, row, operator); err != nil {
+		return 0, nil, err
+	}
+	if err := db.CheckGeneratedKey(row.ID); err != nil {
 		return 0, nil, err
 	}
 	if len(postIDs) > 0 {
@@ -496,7 +501,7 @@ func (s *Service) UpdateUserStatus(ctx context.Context, operator *int64, ts tena
 			return err
 		}
 		if matched && disable {
-			tokens, err = s.tokens.RemoveAdminUserTokens(ctx, tx, ts, []int64{id})
+			tokens, err = s.tokens.RemoveAdminUserTokens(ctx, tx, ts, []int64{id}, operator)
 		}
 		return err
 	}, db.ReadCommitted)
@@ -520,12 +525,12 @@ func (s *Service) DeleteUser(ctx context.Context, op operatelog.Request, ts tena
 		if err := s.validateUserNotAdmin(ctx, tx, ts, id, enums.UserAdminNotAllowDelete); err != nil {
 			return err
 		}
-		deleted, err := db.MarkDeleted(s.scoped(ctx, tx, ts, ds).Where("id = ?", id), model.TableUsers)
+		deleted, err := db.MarkDeletedBy(s.scoped(ctx, tx, ts, ds).Where("id = ?", id), model.TableUsers, op.Operator())
 		if err != nil {
 			return err
 		}
 		if deleted > 0 {
-			if tokens, err = s.tokens.RemoveAdminUserTokens(ctx, tx, ts, []int64{id}); err != nil {
+			if tokens, err = s.tokens.RemoveAdminUserTokens(ctx, tx, ts, []int64{id}, op.Operator()); err != nil {
 				return err
 			}
 		}
@@ -551,7 +556,7 @@ func (s *Service) DeleteUser(ctx context.Context, op operatelog.Request, ts tena
 //
 // ids 含 null 成员时，Java 校验（null 没有角色，通过）、删除之后，在 processUserDeleted(null) 的
 // @CacheEvict(key = "#userId") 上因缓存键为 null 抛 IllegalArgumentException，整体回滚、按系统异常返回。
-func (s *Service) DeleteUserList(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, list web.LongList) error {
+func (s *Service) DeleteUserList(ctx context.Context, operator *int64, ts tenant.Scope, ds datapermission.Scope, list web.LongList) error {
 	ids := list.Values
 	var tokens []string
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -568,7 +573,7 @@ func (s *Service) DeleteUserList(ctx context.Context, ts tenant.Scope, ds datape
 		sorted = slices.Compact(sorted)
 		var deletedIDs []int64
 		for _, id := range sorted {
-			deleted, err := db.MarkDeleted(s.scoped(ctx, tx, ts, ds).Where("id = ?", id), model.TableUsers)
+			deleted, err := db.MarkDeletedBy(s.scoped(ctx, tx, ts, ds).Where("id = ?", id), model.TableUsers, operator)
 			if err != nil {
 				return err
 			}
@@ -577,7 +582,7 @@ func (s *Service) DeleteUserList(ctx context.Context, ts tenant.Scope, ds datape
 			}
 		}
 		var err error
-		if tokens, err = s.tokens.RemoveAdminUserTokens(ctx, tx, ts, deletedIDs); err != nil {
+		if tokens, err = s.tokens.RemoveAdminUserTokens(ctx, tx, ts, deletedIDs, operator); err != nil {
 			return err
 		}
 		for _, id := range ids {

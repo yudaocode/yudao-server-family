@@ -2,8 +2,10 @@ package db
 
 import (
 	"context"
+	"crypto/sha1"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -51,8 +53,12 @@ func WithNamedLock(ctx context.Context, gdb *gorm.DB, name string, fn func(tx *g
 		return err
 	}
 	defer conn.Close()
+	key, err := mysqlLockKey(ctx, conn, name)
+	if err != nil {
+		return err
+	}
 	var locked sql.NullInt64
-	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(SHA1(CONCAT(DATABASE(), ':', ?)), 0)", name).Scan(&locked); err != nil {
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 0)", key).Scan(&locked); err != nil {
 		discardConn(conn)
 		return fmt.Errorf("取命名锁失败: %w", err)
 	}
@@ -66,19 +72,34 @@ func WithNamedLock(ctx context.Context, gdb *gorm.DB, name string, fn func(tx *g
 		discardConn(conn)
 		return fmt.Errorf("取命名锁失败: GET_LOCK 返回 %d", locked.Int64)
 	}
-	defer releaseNamedLock(ctx, conn, name)
+	defer releaseNamedLock(ctx, conn, key)
 	tx := gdb.WithContext(ctx)
 	tx.Statement.ConnPool = conn
 	return tx.Transaction(fn, ReadCommitted)
 }
 
+// mysqlLockKey MySQL 的锁名：SHA1(库名:name) 的小写十六进制（40 个字符，GET_LOCK 上限 64）。在 Go 侧计算，不依赖服务端的
+// SHA1 函数（MySQL 9.6 已移除，R1-DEEPSEEK-04 实测 1305）；与修订前服务端 SHA1(CONCAT(DATABASE(), ':', name)) 的结果相同，
+// 滚动升级时新旧实例仍互斥。没有选定库（DATABASE() 为 NULL）时按错误返回，此时尚未取锁，连接照常放回。
+func mysqlLockKey(ctx context.Context, conn *sql.Conn, name string) (string, error) {
+	var database sql.NullString
+	if err := conn.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&database); err != nil {
+		return "", fmt.Errorf("取命名锁失败: %w", err)
+	}
+	if !database.Valid {
+		return "", errors.New("取命名锁失败: 连接没有选定数据库")
+	}
+	sum := sha1.Sum([]byte(database.String + ":" + name))
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // releaseNamedLock 在 conn 上释放 GET_LOCK 取得的锁：不随调用方取消，最多等 namedLockReleaseTimeout。出错、超时、
 // 返回值不是 1（0 为不归本会话持有，NULL 为锁不存在）时结果不确定，丢弃连接让服务端结束会话。
-func releaseNamedLock(ctx context.Context, conn *sql.Conn, name string) {
+func releaseNamedLock(ctx context.Context, conn *sql.Conn, key string) {
 	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), namedLockReleaseTimeout)
 	defer cancel()
 	var released sql.NullInt64
-	err := conn.QueryRowContext(releaseCtx, "SELECT RELEASE_LOCK(SHA1(CONCAT(DATABASE(), ':', ?)))", name).Scan(&released)
+	err := conn.QueryRowContext(releaseCtx, "SELECT RELEASE_LOCK(?)", key).Scan(&released)
 	if err == nil && released.Valid && released.Int64 == 1 {
 		return
 	}

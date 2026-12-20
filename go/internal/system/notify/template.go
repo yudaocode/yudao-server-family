@@ -36,12 +36,9 @@ func templateQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
 	return db.NotDeleted(gdb.WithContext(ctx).Table(model.TableNotifyTemplate), model.TableNotifyTemplate)
 }
 
+// firstTemplate 对应 Java 的 selectById 与按非主键条件的 selectOne：多于一行时返回 db.ErrTooManyResults（按系统异常）。
 func firstTemplate(q *gorm.DB) (*model.NotifyTemplate, error) {
-	var rows []model.NotifyTemplate
-	if err := q.Order("id").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	return &rows[0], nil
+	return db.SelectOne[model.NotifyTemplate](q)
 }
 
 // CreateNotifyTemplate NotifyTemplateServiceImpl#createNotifyTemplate：请求里带 id 时照写（BeanUtils 同名复制），参数名从内容解析。

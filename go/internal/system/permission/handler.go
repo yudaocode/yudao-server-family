@@ -109,7 +109,7 @@ func (h *Handler) deleteRoleList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteRoleList(c.Request.Context(), ts, ids))
+	web.RespondTrue(c, h.service.DeleteRoleList(c.Request.Context(), web.Operator(c), ts, ids))
 }
 
 func (h *Handler) getRole(c *gin.Context) {
@@ -235,7 +235,7 @@ func (h *Handler) deleteMenu(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteMenu(c.Request.Context(), ts, id))
+	web.RespondTrue(c, h.service.DeleteMenu(c.Request.Context(), web.Operator(c), ts, id))
 }
 
 func (h *Handler) deleteMenuList(c *gin.Context) {
@@ -249,7 +249,7 @@ func (h *Handler) deleteMenuList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteMenuList(c.Request.Context(), ts, ids))
+	web.RespondTrue(c, h.service.DeleteMenuList(c.Request.Context(), web.Operator(c), ts, ids))
 }
 
 func (h *Handler) menusByTenant(c *gin.Context, name *string, status *int) ([]model.Menu, error) {
@@ -325,7 +325,7 @@ func (h *Handler) listRoleMenus(c *gin.Context) {
 // assignRoleMenu PermissionController#assignRoleMenu：按当前租户的套餐过滤菜单（系统租户过滤掉不存在的菜单）后授权，
 // 过滤与授权在同一事务里（见 Service.AssignRoleMenuInTenant）。
 func (h *Handler) assignRoleMenu(c *gin.Context) {
-	req := &PermissionAssignRoleMenuReqVO{MenuIDs: []int64{}}
+	req := &PermissionAssignRoleMenuReqVO{MenuIDs: []*int64{}}
 	if err := web.BindJSON(c, req); err != nil {
 		web.Fail(c, err)
 		return
@@ -339,7 +339,7 @@ func (h *Handler) assignRoleMenu(c *gin.Context) {
 }
 
 func (h *Handler) assignRoleDataScope(c *gin.Context) {
-	req := &PermissionAssignRoleDataScopeReqVO{DataScopeDeptIDs: []int64{}}
+	req := &PermissionAssignRoleDataScopeReqVO{DataScopeDeptIDs: []*int64{}}
 	if err := web.BindJSON(c, req); err != nil {
 		web.Fail(c, err)
 		return

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,9 +92,16 @@ func MarkDeleted(query *gorm.DB, table string) (int64, error) {
 
 // MarkDeletedBy 逻辑删除并按 DefaultDBFieldHandler#updateFill 补 update_time 与 updater：实体继承 BaseDO 时，
 // MyBatis-Plus 3.5.18.1 的 deleteById、deleteByIds 生成 `SET updater=?, update_time=?, deleted=1 ... AND deleted=0`
-// （output/go/mybatis-delete-fill.Q22kUJ 实测）。只改未删除的行，返回受影响的行数。
+// （output/go/mybatis-delete-fill.Q22kUJ 实测）。填充列无条件出现在 SET 里：匿名请求（operator 为 nil）写 SQL NULL
+// （Java 9be291b8 双库实跑：过期刷新令牌的 deleteById）。只改未删除的行，返回受影响的行数。
+// 按条件删除（delete(Wrapper)，如 deleteByRefreshToken、deleteListByRoleId）不填充，用 MarkDeleted。
 func MarkDeletedBy(query *gorm.DB, table string, operator *int64) (int64, error) {
-	return Updates(NotDeleted(query, table), map[string]any{"deleted": 1}, operator)
+	values := map[string]any{"deleted": 1, "update_time": time.Now(), "updater": nil}
+	if operator != nil {
+		values["updater"] = strconv.FormatInt(*operator, 10)
+	}
+	result := NotDeleted(query, table).Updates(values)
+	return result.RowsAffected, result.Error
 }
 
 // Insert 插入一行并回填主键。MySQL 用 AUTO_INCREMENT；PostgreSQL 先取 `<表名>_seq` 的下一个值写入 ID（见 assignSequenceID）。

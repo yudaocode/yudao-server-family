@@ -26,23 +26,23 @@ type RolePageReqVO struct {
 
 // RoleRespVO 管理后台 - 角色信息 Response VO。
 type RoleRespVO struct {
-	ID               web.Long   `json:"id"`
-	Name             string     `json:"name"`
-	Code             string     `json:"code"`
-	Sort             int        `json:"sort"`
-	Status           int        `json:"status"`
-	Type             int        `json:"type"`
-	Remark           *string    `json:"remark"`
-	DataScope        int        `json:"dataScope"`
-	DataScopeDeptIDs []web.Long `json:"dataScopeDeptIds"`
-	CreateTime       web.Time   `json:"createTime"`
+	ID               web.Long    `json:"id"`
+	Name             string      `json:"name"`
+	Code             string      `json:"code"`
+	Sort             int         `json:"sort"`
+	Status           int         `json:"status"`
+	Type             int         `json:"type"`
+	Remark           *string     `json:"remark"`
+	DataScope        int         `json:"dataScope"`
+	DataScopeDeptIDs []*web.Long `json:"dataScopeDeptIds"`
+	CreateTime       web.Time    `json:"createTime"`
 }
 
 // RoleRespOf RoleDO 转 RoleRespVO。
 func RoleRespOf(row model.Role) RoleRespVO {
 	return RoleRespVO{
 		ID: web.Long(row.ID), Name: row.Name, Code: row.Code, Sort: row.Sort, Status: row.Status, Type: row.Type,
-		Remark: row.Remark, DataScope: row.DataScope, DataScopeDeptIDs: web.LongSet(row.DataScopeDeptIDs),
+		Remark: row.Remark, DataScope: row.DataScope, DataScopeDeptIDs: web.NullableLongSet(row.DataScopeDeptIDs),
 		CreateTime: web.Time(row.CreateTime),
 	}
 }
@@ -108,18 +108,19 @@ type MenuSimpleRespVO struct {
 	Type     int      `json:"type"`
 }
 
-// PermissionAssignRoleMenuReqVO 管理后台 - 赋予角色菜单 Request VO；menuIds 缺省为空集合，显式 null 时为 nil；null 成员丢弃
-// （Java 按租户菜单 removeIf 时去掉）。
+// PermissionAssignRoleMenuReqVO 管理后台 - 赋予角色菜单 Request VO；menuIds 缺省为空集合，显式 null 时为 nil；null 成员原位
+// 保留，由租户菜单过滤决定去留（见 Service.AssignRoleMenuInTenant）。
 type PermissionAssignRoleMenuReqVO struct {
-	RoleID  *int64  `json:"roleId" validate:"required" msg:"required=角色编号不能为空"`
-	MenuIDs []int64 `json:"menuIds" nulls:"drop"`
+	RoleID  *int64   `json:"roleId" validate:"required" msg:"required=角色编号不能为空"`
+	MenuIDs []*int64 `json:"menuIds"`
 }
 
-// PermissionAssignRoleDataScopeReqVO 管理后台 - 赋予角色数据权限 Request VO。
+// PermissionAssignRoleDataScopeReqVO 管理后台 - 赋予角色数据权限 Request VO；dataScopeDeptIds 的 null 成员原样保存
+// （JacksonTypeHandler 写成 JSON null）。
 type PermissionAssignRoleDataScopeReqVO struct {
-	RoleID           *int64  `json:"roleId" validate:"required" msg:"required=角色编号不能为空"`
-	DataScope        *int32  `json:"dataScope" validate:"required,oneof=1 2 3 4 5" msg:"required=数据范围不能为空;oneof=数据范围必须是 [1, 2, 3, 4, 5]"`
-	DataScopeDeptIDs []int64 `json:"dataScopeDeptIds"`
+	RoleID           *int64   `json:"roleId" validate:"required" msg:"required=角色编号不能为空"`
+	DataScope        *int32   `json:"dataScope" validate:"required,oneof=1 2 3 4 5" msg:"required=数据范围不能为空;oneof=数据范围必须是 [1, 2, 3, 4, 5]"`
+	DataScopeDeptIDs []*int64 `json:"dataScopeDeptIds"`
 }
 
 // PermissionAssignUserRoleReqVO 管理后台 - 赋予用户角色 Request VO。

@@ -13,6 +13,7 @@ import (
 
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/common/util/json"
+	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/enums"
 )
@@ -138,6 +139,22 @@ func parseClientConfig(storage int, raw map[string]any) (ClientConfig, error) {
 		return ClientConfig{}, exception.InvalidParam(message)
 	}
 	return config, nil
+}
+
+// errBlankStoredConfig 库里的 config 是空白文本：读成 null 后按它创建客户端，Java 在工厂里 NPE，按系统异常。
+var errBlankStoredConfig = errors.New("文件配置的 config 为空")
+
+// readStoredConfig MyBatis-Plus 3.5.18.1 AbstractJsonTypeHandler#getNullableResult：StringUtils.isBlank（Character.isWhitespace）
+// 的文本读成 null（nil），否则交给 parseStoredConfig。
+func readStoredConfig(text string) (*ClientConfig, error) {
+	if !db.HasText(text) {
+		return nil, nil
+	}
+	config, err := parseStoredConfig(text)
+	if err != nil {
+		return nil, err
+	}
+	return &config, nil
 }
 
 // parseStoredConfig FileConfigDO.FileClientConfigTypeHandler#parse：按 `@class` 的完整类名取配置类；不认识时

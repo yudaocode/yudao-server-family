@@ -328,11 +328,14 @@ func TenantScope(c *gin.Context) (tenant.Scope, error) {
 type RouteGroup struct {
 	group  *gin.RouterGroup
 	ignore *[]string
+	// permit 模块按路径放行（Access.PathPermitAll）的路径：Spring Security 按路径放行、不限方法，方法不匹配时匿名请求
+	// 也走到 MVC 的 405（Infra SecurityConfiguration 的 /admin-api/infra/file/*/get/**）
+	permit *[]string
 }
 
 // NewRouteGroup 包装 /admin-api 路由组。
 func NewRouteGroup(group *gin.RouterGroup) RouteGroup {
-	return RouteGroup{group: group, ignore: &[]string{}}
+	return RouteGroup{group: group, ignore: &[]string{}, permit: &[]string{}}
 }
 
 // Handle 登记一条路由。GET 路由同时接受 HEAD（Spring RequestMethodsRequestCondition#getMatchingCondition），
@@ -349,6 +352,22 @@ func (g RouteGroup) Handle(method, path string, access Access, handler gin.Handl
 	if access.TenantIgnore {
 		*g.ignore = append(*g.ignore, joinPath(g.group.BasePath(), path))
 	}
+	if access.PathPermitAll && g.permit != nil {
+		*g.permit = append(*g.permit, joinPath(g.group.BasePath(), path))
+	}
+}
+
+// isPathPermit 请求路径落在模块按路径放行的路由上（AntPathMatcher 语义同 isTenantIgnorePath）。
+func (g RouteGroup) isPathPermit(path string) bool {
+	if g.permit == nil {
+		return false
+	}
+	for _, pattern := range *g.permit {
+		if antMatch(pattern, path) {
+			return true
+		}
+	}
+	return false
 }
 
 func joinPath(base, path string) string {
@@ -435,19 +454,21 @@ func (g RouteGroup) NoRoute(c *gin.Context) {
 			return
 		}
 	}
-	Fail(c, exception.Of(exception.NotFound.Code, "请求地址不存在:"+strings.TrimPrefix(c.Request.URL.Path, "/")))
+	// NoResourceFoundException 的资源路径是 PathPattern#extractPathWithinPattern("/**") 的结果：去掉首尾的 `/`
+	// （Java 实跑：带尾斜杠的地址报错时不带尾斜杠）
+	Fail(c, exception.Of(exception.NotFound.Code, "请求地址不存在:"+strings.Trim(c.Request.URL.Path, "/")))
 }
 
-// NoMethod 方法不匹配：未登录返回 401；已登录先过 TenantSecurityWebFilter（是否忽略租户按路径判断），
-// 再按 HttpRequestMethodNotSupportedException 返回 405（Java 在查找处理器时就抛出，不经过拦截器，所以不做
-// 切换租户的校验）。
+// NoMethod 方法不匹配：未登录返回 401（模块按路径放行的路由除外：放行不限方法，匿名同样走到 405）；已登录先过
+// TenantSecurityWebFilter（是否忽略租户按路径判断），再按 HttpRequestMethodNotSupportedException 返回 405（Java 在
+// 查找处理器时就抛出，不经过拦截器，所以不做切换租户的校验）。
 func (g RouteGroup) NoMethod(c *gin.Context) {
 	user := LoginUser(c)
-	if user == nil {
+	if user == nil && !g.isPathPermit(c.Request.URL.Path) {
 		failFilter(c, exception.New(exception.Unauthorized))
 		return
 	}
-	if isAPIPath(c.Request.URL.Path) && !checkTenant(c, user, g.isTenantIgnorePath(c.Request.URL.Path)) {
+	if user != nil && isAPIPath(c.Request.URL.Path) && !checkTenant(c, user, g.isTenantIgnorePath(c.Request.URL.Path)) {
 		return
 	}
 	if err := multipartFailure(c); err != nil {

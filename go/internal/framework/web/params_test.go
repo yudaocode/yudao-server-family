@@ -134,7 +134,11 @@ func TestURLEncodedMaxPostSize(t *testing.T) {
 		{"声明长度超限", http.MethodPost, formMaxPostSize + 1, false, false},
 		{"分块刚好 2 MiB", http.MethodPost, formMaxPostSize, true, true},
 		{"分块超限", http.MethodPost, formMaxPostSize + 1, true, false},
-		{"PUT 不读表单体", http.MethodPut, 64, false, false},
+		// FormContentFilter：PUT、PATCH、DELETE 的表单体也是参数（不受 maxPostSize 限制）；GET 不读
+		{"PUT 读表单体", http.MethodPut, 64, false, true},
+		{"PUT 不按 2 MiB 截止", http.MethodPut, formMaxPostSize + 1, false, true},
+		{"DELETE 读表单体", http.MethodDelete, 64, false, true},
+		{"GET 不读表单体", http.MethodGet, 64, false, false},
 	}
 	for _, item := range cases {
 		_, params := call(item.method, urlencoded, form(item.size), item.chunked)

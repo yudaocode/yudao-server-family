@@ -28,6 +28,12 @@ func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodGet, "/system/area/get-by-ip", web.Authenticated, h.getAreaByIP)
 }
 
+// RegisterApp 登记 /app-api 下的地区树（AppAreaController#getAreaTree）：@PermitAll 免登录，但仍过 TenantSecurityWebFilter
+// （未传租户 400）；管理员令牌在 /app-api 下用户类型不符，由认证中间件返回 403。AppAreaNodeRespVO 与管理端的字段相同。
+func (h *Handler) RegisterApp(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/system/area/tree", web.PermitAll, h.getAreaTree)
+}
+
 // AreaNodeRespVO 管理后台 - 地区节点 Response VO：叶子节点的 children 是空数组。
 type AreaNodeRespVO struct {
 	ID       int32            `json:"id"`

@@ -246,9 +246,9 @@ func (s *Service) UpdateCodegen(ctx context.Context, operator *int64, req *Codeg
 			}
 			matched := false
 			for _, column := range req.Columns {
-				if column.ID == nil {
-					// column.getId().equals(...) 遇到 null 编号时 NPE
-					return errors.New("子表关联字段校验时字段编号为 null")
+				if column == nil || column.ID == nil {
+					// anyMatch 用的是请求里的原列表：null 成员或 null 编号上 column.getId().equals(...) NPE
+					return errors.New("子表关联字段校验时字段或其编号为 null")
 				}
 				if table.SubJoinColumnID != nil && *column.ID == *table.SubJoinColumnID {
 					matched = true
@@ -263,7 +263,8 @@ func (s *Service) UpdateCodegen(ctx context.Context, operator *int64, req *Codeg
 			return err
 		}
 		for _, column := range req.Columns {
-			if column.ID == nil {
+			// BeanUtils.toBean(List) 经 CollectionUtils.convertList 滤掉 null 成员
+			if column == nil || column.ID == nil {
 				continue
 			}
 			if _, err := fwdb.Updates(columns(ctx, tx).Where("id = ?", *column.ID), column.values(), operator); err != nil {

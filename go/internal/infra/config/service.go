@@ -30,12 +30,9 @@ func query(ctx context.Context, gdb *gorm.DB) *gorm.DB {
 	return db.NotDeleted(gdb.WithContext(ctx).Table(model.TableConfig), model.TableConfig)
 }
 
+// firstOf 对应 Java 的 selectById 与按非主键条件的 selectOne：多于一行时返回 db.ErrTooManyResults（按系统异常）。
 func firstOf(q *gorm.DB) (*model.Config, error) {
-	var rows []model.Config
-	if err := q.Order("id").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	return &rows[0], nil
+	return db.SelectOne[model.Config](q)
 }
 
 // CreateConfig ConfigServiceImpl#createConfig：新建的配置固定为自定义类型。请求里带 id 时照写（ConfigConvert 同名映射，
@@ -76,7 +73,7 @@ func (s *Service) UpdateConfig(ctx context.Context, operator *int64, req *Config
 }
 
 // DeleteConfig ConfigServiceImpl#deleteConfig：系统内置的配置不允许删除。
-func (s *Service) DeleteConfig(ctx context.Context, id int64) error {
+func (s *Service) DeleteConfig(ctx context.Context, id int64, operator *int64) error {
 	found, err := s.validateConfigExists(ctx, &id)
 	if err != nil {
 		return err
@@ -84,12 +81,12 @@ func (s *Service) DeleteConfig(ctx context.Context, id int64) error {
 	if found.Type == enums.ConfigTypeSystem {
 		return exception.New(enums.ConfigCanNotDeleteSystemType)
 	}
-	_, err = db.MarkDeleted(query(ctx, s.db).Where("id = ?", id), model.TableConfig)
+	_, err = db.MarkDeletedBy(query(ctx, s.db).Where("id = ?", id), model.TableConfig, operator)
 	return err
 }
 
 // DeleteConfigList ConfigServiceImpl#deleteConfigList：任一为系统内置时整体拒绝；不存在的编号忽略。
-func (s *Service) DeleteConfigList(ctx context.Context, ids []int64) error {
+func (s *Service) DeleteConfigList(ctx context.Context, ids []int64, operator *int64) error {
 	var rows []model.Config
 	if err := query(ctx, s.db).Where("id IN ?", ids).Order("id").Find(&rows).Error; err != nil {
 		return err
@@ -99,7 +96,7 @@ func (s *Service) DeleteConfigList(ctx context.Context, ids []int64) error {
 			return exception.New(enums.ConfigCanNotDeleteSystemType)
 		}
 	}
-	_, err := db.MarkDeleted(query(ctx, s.db).Where("id IN ?", ids), model.TableConfig)
+	_, err := db.MarkDeletedBy(query(ctx, s.db).Where("id IN ?", ids), model.TableConfig, operator)
 	return err
 }
 
@@ -154,7 +151,7 @@ func (s *Service) validateConfigExists(ctx context.Context, id *int64) (*model.C
 	return found, nil
 }
 
-// validateConfigKeyUnique 管理侧查重取第一行（go/AGENTS.md 第 6 节）。
+// validateConfigKeyUnique ConfigServiceImpl#validateConfigKeyUnique：selectByKey 是 selectOne，同 key 多行按系统异常。
 func (s *Service) validateConfigKeyUnique(ctx context.Context, id *int64, key string) error {
 	found, err := firstOf(query(ctx, s.db).Where("config_key = ?", key))
 	if err != nil || found == nil {

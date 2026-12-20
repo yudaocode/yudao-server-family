@@ -37,12 +37,9 @@ func userPostQuery(ctx context.Context, gdb *gorm.DB, ts tenant.Scope) *gorm.DB 
 	return db.NotDeleted(ts.Table(gdb.WithContext(ctx), model.TableUserPost), model.TableUserPost)
 }
 
+// firstOf 对应 Java 的 selectById 与按非主键条件的 selectOne：多于一行时返回 db.ErrTooManyResults（按系统异常）。
 func firstOf(q *gorm.DB) (*model.Post, error) {
-	var rows []model.Post
-	if err := q.Order("id").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	return &rows[0], nil
+	return db.SelectOne[model.Post](q)
 }
 
 // errStatusNull Java 插入 status 为 null 的岗位时违反 NOT NULL，按系统异常返回。
@@ -86,17 +83,17 @@ func (s *Service) UpdatePost(ctx context.Context, ts tenant.Scope, operator *int
 }
 
 // DeletePost PostServiceImpl#deletePost。
-func (s *Service) DeletePost(ctx context.Context, ts tenant.Scope, id int64) error {
+func (s *Service) DeletePost(ctx context.Context, operator *int64, ts tenant.Scope, id int64) error {
 	if err := s.validatePostExists(ctx, ts, &id); err != nil {
 		return err
 	}
-	_, err := db.MarkDeleted(query(ctx, s.db, ts).Where("id = ?", id), model.TablePost)
+	_, err := db.MarkDeletedBy(query(ctx, s.db, ts).Where("id = ?", id), model.TablePost, operator)
 	return err
 }
 
 // DeletePostList PostServiceImpl#deletePostList：不校验是否存在。
-func (s *Service) DeletePostList(ctx context.Context, ts tenant.Scope, ids []int64) error {
-	_, err := db.MarkDeleted(query(ctx, s.db, ts).Where("id IN ?", ids), model.TablePost)
+func (s *Service) DeletePostList(ctx context.Context, operator *int64, ts tenant.Scope, ids []int64) error {
+	_, err := db.MarkDeletedBy(query(ctx, s.db, ts).Where("id IN ?", ids), model.TablePost, operator)
 	return err
 }
 

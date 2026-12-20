@@ -41,20 +41,14 @@ func dataQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
 	return db.NotDeleted(gdb.WithContext(ctx).Table(model.TableDictData), model.TableDictData)
 }
 
+// firstType 对应 Java 的 selectById 与按非主键条件的 selectOne：多于一行时返回 db.ErrTooManyResults（按系统异常）。
 func firstType(q *gorm.DB) (*model.DictType, error) {
-	var rows []model.DictType
-	if err := q.Order("id").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	return &rows[0], nil
+	return db.SelectOne[model.DictType](q)
 }
 
+// firstData 对应 Java 的 selectById 与按非主键条件的 selectOne：多于一行时返回 db.ErrTooManyResults（按系统异常）。
 func firstData(q *gorm.DB) (*model.DictData, error) {
-	var rows []model.DictData
-	if err := q.Order("id").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	return &rows[0], nil
+	return db.SelectOne[model.DictData](q)
 }
 
 // ---------- 字典类型 ----------
@@ -324,7 +318,7 @@ func (s *Service) UpdateDictData(ctx context.Context, operator *int64, req *Dict
 }
 
 // DeleteDictData DictDataServiceImpl#deleteDictData。
-func (s *Service) DeleteDictData(ctx context.Context, id int64) error {
+func (s *Service) DeleteDictData(ctx context.Context, id int64, operator *int64) error {
 	found, err := s.GetDictData(ctx, id)
 	if err != nil {
 		return err
@@ -332,13 +326,13 @@ func (s *Service) DeleteDictData(ctx context.Context, id int64) error {
 	if found == nil {
 		return exception.New(enums.DictDataNotExists)
 	}
-	_, err = db.MarkDeleted(dataQuery(ctx, s.db).Where("id = ?", id), model.TableDictData)
+	_, err = db.MarkDeletedBy(dataQuery(ctx, s.db).Where("id = ?", id), model.TableDictData, operator)
 	return err
 }
 
 // DeleteDictDataList DictDataServiceImpl#deleteDictDataList：不校验是否存在。
-func (s *Service) DeleteDictDataList(ctx context.Context, ids []int64) error {
-	_, err := db.MarkDeleted(dataQuery(ctx, s.db).Where("id IN ?", ids), model.TableDictData)
+func (s *Service) DeleteDictDataList(ctx context.Context, ids []int64, operator *int64) error {
+	_, err := db.MarkDeletedBy(dataQuery(ctx, s.db).Where("id IN ?", ids), model.TableDictData, operator)
 	return err
 }
 

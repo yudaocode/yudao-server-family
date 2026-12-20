@@ -5,7 +5,6 @@ import (
 	"context"
 	"strconv"
 	"time"
-	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -49,10 +48,10 @@ func (s *Service) CreateLoginLog(ctx context.Context, scope tenant.Scope, req Cr
 	row := model.LoginLog{
 		LogType:    req.LogType,
 		UserType:   req.UserType,
-		Username:   truncate(req.Username, 50),
+		Username:   req.Username,
 		Result:     req.Result,
-		UserIP:     truncate(req.UserIP, 50),
-		UserAgent:  truncate(req.UserAgent, 512),
+		UserIP:     req.UserIP,
+		UserAgent:  req.UserAgent,
 		CreateTime: now,
 		UpdateTime: now,
 		TenantID:   tenantID,
@@ -60,21 +59,11 @@ func (s *Service) CreateLoginLog(ctx context.Context, scope tenant.Scope, req Cr
 	if req.UserID != nil {
 		row.UserID = *req.UserID
 	}
-	tx := s.db.WithContext(ctx)
+	// creator、updater 是填充列，MyBatis-Plus 无条件插入：匿名为 SQL NULL（Java 9be291b8 双库实跑）。
+	// 各列原样写入，超过列宽（如 50 个字符的 user_ip）时写库失败按系统异常，与 Java 相同。
 	if req.Operator != nil {
 		operator := strconv.FormatInt(*req.Operator, 10)
 		row.Creator, row.Updater = &operator, &operator
-	} else {
-		// MyBatis-Plus 不插入为 null 的字段，creator、updater 取列默认值
-		tx = tx.Omit("creator", "updater")
 	}
-	return db.Insert(tx, model.TableLoginLog, &row)
-}
-
-// truncate 按字符截断到列宽，避免超长的账号或 User-Agent 让日志写入失败。
-func truncate(value string, limit int) string {
-	if utf8.RuneCountInString(value) <= limit {
-		return value
-	}
-	return string([]rune(value)[:limit])
+	return db.Insert(s.db.WithContext(ctx), model.TableLoginLog, &row)
 }

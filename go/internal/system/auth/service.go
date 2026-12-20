@@ -180,7 +180,7 @@ func (s *Service) Logout(ctx context.Context, scope tenant.Scope, client Client,
 
 // logout AdminAuthServiceImpl#logout(token, logType)：主动登出为 LOGOUT_SELF，管理端删除令牌为 LOGOUT_DELETE。
 func (s *Service) logout(ctx context.Context, scope tenant.Scope, client Client, accessToken string, logType int64) error {
-	removed, err := s.tokens.RemoveAccessToken(ctx, scope, accessToken)
+	removed, err := s.tokens.RemoveAccessToken(ctx, scope, accessToken, client.Operator)
 	if err != nil || removed == nil {
 		return err
 	}

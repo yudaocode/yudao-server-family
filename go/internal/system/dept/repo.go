@@ -48,16 +48,9 @@ func (r repo) selectList(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds 
 	return rows, err
 }
 
-// selectByParentIDAndName DeptMapper#selectByParentIdAndName（selectOne 多于一行时 Java 报错，这里取第一行）。
+// selectByParentIDAndName DeptMapper#selectByParentIdAndName（selectOne：多于一行时按系统异常）。
 func (r repo) selectByParentIDAndName(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds datapermission.Scope, parentID int64, name string) (*model.Dept, error) {
-	var rows []model.Dept
-	if err := r.query(ctx, gdb, ts, ds).Where("parent_id = ? AND name = ?", parentID, name).Order("id").Limit(1).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	if len(rows) == 0 {
-		return nil, nil
-	}
-	return &rows[0], nil
+	return db.SelectOne[model.Dept](r.query(ctx, gdb, ts, ds).Where("parent_id = ? AND name = ?", parentID, name))
 }
 
 func (r repo) selectCountByParentID(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds datapermission.Scope, parentID int64) (int64, error) {
@@ -89,10 +82,10 @@ func (r repo) updateByID(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds 
 	return err
 }
 
-func (r repo) deleteByIDs(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds datapermission.Scope, ids []int64) error {
+func (r repo) deleteByIDs(ctx context.Context, gdb *gorm.DB, ts tenant.Scope, ds datapermission.Scope, ids []int64, operator *int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	_, err := db.MarkDeleted(r.query(ctx, gdb, ts, ds).Where("id IN ?", ids), model.TableDept)
+	_, err := db.MarkDeletedBy(r.query(ctx, gdb, ts, ds).Where("id IN ?", ids), model.TableDept, operator)
 	return err
 }

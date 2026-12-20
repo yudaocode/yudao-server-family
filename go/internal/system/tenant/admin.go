@@ -57,11 +57,16 @@ func (s *Service) CreateTenant(ctx context.Context, op operatelog.Request, req *
 		if err != nil {
 			return err
 		}
+		// TenantServiceImpl#createTenant 用 BeanUtils.toBean 带上请求里的 id（db.AutoID）
 		row := &tenantRow{
+			ID:   db.AutoID(req.ID),
 			Name: *req.Name, ContactName: *req.ContactName, ContactMobile: req.ContactMobile, Status: int(*req.Status),
-			Websites: req.Websites, PackageID: *req.PackageID, ExpireTime: *req.ExpireTime, AccountCount: int(*req.AccountCount),
+			Websites: websitesText(req.Websites), PackageID: *req.PackageID, ExpireTime: *req.ExpireTime, AccountCount: int(*req.AccountCount),
 		}
 		if err := db.InsertRow(tx.WithContext(ctx), model.TableTenant, row, op.Operator()); err != nil {
+			return err
+		}
+		if err := db.CheckGeneratedKey(row.ID); err != nil {
 			return err
 		}
 		tenantID = row.ID
@@ -76,7 +81,11 @@ func (s *Service) CreateTenant(ctx context.Context, op operatelog.Request, req *
 			return err
 		}
 		records = append(records, roleRecord)
-		if err := s.deps.Permissions.AssignRoleMenu(ctx, tx, scope, op.Operator(), roleID, pkg.MenuIDs); err != nil {
+		// 套餐菜单含 null：Java 插入 menu_id 为 NULL 的角色菜单失败，整个创建回滚
+		if pkg.MenuIDs.HasNull() {
+			return permission.ErrNullMenuMember
+		}
+		if err := s.deps.Permissions.AssignRoleMenu(ctx, tx, scope, op.Operator(), roleID, pkg.MenuIDs.IDs()); err != nil {
 			return err
 		}
 		// createUser（TenantConvert#convert02）
@@ -141,7 +150,7 @@ func (s *Service) UpdateTenant(ctx context.Context, operator *int64, req *Tenant
 		}
 		db.SetIfNotNil(values, "contact_mobile", req.ContactMobile)
 		if req.Websites != nil {
-			values["websites"] = db.StringList(req.Websites)
+			values["websites"] = websitesText(req.Websites)
 		}
 		if _, err := db.Updates(s.repo.query(ctx, tx).Where("id = ?", old.ID), values, operator); err != nil {
 			return err
@@ -154,7 +163,10 @@ func (s *Service) UpdateTenant(ctx context.Context, operator *int64, req *Tenant
 }
 
 // updateTenantRoleMenu TenantServiceImpl#updateTenantRoleMenu：租户管理员角色的菜单改为套餐菜单，其它角色取与套餐菜单的交集。
-func (s *Service) updateTenantRoleMenu(ctx context.Context, tx *gorm.DB, operator *int64, tenantID int64, menuIDs []int64) error {
+// 套餐菜单含 null 时，租户管理员那一步要插入 menu_id 为 NULL 的授权（库里不会有 null，差集总带着它），Java 失败回滚；
+// 其它角色取交集只剩有效编号。
+func (s *Service) updateTenantRoleMenu(ctx context.Context, tx *gorm.DB, operator *int64, tenantID int64, menuSet db.NullableLongSet) error {
+	menuIDs := menuSet.IDs()
 	scope := ftenant.Of(tenantID)
 	roles, err := s.deps.Permissions.GetAllRoles(ctx, tx, scope)
 	if err != nil {
@@ -167,6 +179,9 @@ func (s *Service) updateTenantRoleMenu(ctx context.Context, tx *gorm.DB, operato
 	}
 	for _, role := range roles {
 		if role.Code == enums.RoleCodeTenantAdmin {
+			if menuSet.HasNull() {
+				return permission.ErrNullMenuMember
+			}
 			if err := s.deps.Permissions.AssignRoleMenu(ctx, tx, scope, operator, role.ID, menuIDs); err != nil {
 				return err
 			}
@@ -187,16 +202,16 @@ func (s *Service) updateTenantRoleMenu(ctx context.Context, tx *gorm.DB, operato
 }
 
 // DeleteTenant TenantServiceImpl#deleteTenant。
-func (s *Service) DeleteTenant(ctx context.Context, id int64) error {
+func (s *Service) DeleteTenant(ctx context.Context, id int64, operator *int64) error {
 	if _, err := s.validateUpdateTenant(ctx, s.db, &id, false); err != nil {
 		return err
 	}
-	_, err := db.MarkDeleted(s.repo.query(ctx, s.db).Where("id = ?", id), model.TableTenant)
+	_, err := db.MarkDeletedBy(s.repo.query(ctx, s.db).Where("id = ?", id), model.TableTenant, operator)
 	return err
 }
 
 // DeleteTenantList TenantServiceImpl#deleteTenantList：按顺序校验，null 成员报「租户不存在」（selectById(null) 为 null）。
-func (s *Service) DeleteTenantList(ctx context.Context, list web.LongList) error {
+func (s *Service) DeleteTenantList(ctx context.Context, list web.LongList, operator *int64) error {
 	ids := list.Values
 	for _, id := range list.BeforeNull() {
 		if _, err := s.validateUpdateTenant(ctx, s.db, &id, false); err != nil {
@@ -206,7 +221,7 @@ func (s *Service) DeleteTenantList(ctx context.Context, list web.LongList) error
 	if list.HasNull() {
 		return exception.New(enums.TenantNotExists)
 	}
-	_, err := db.MarkDeleted(s.repo.query(ctx, s.db).Where("id IN ?", ids), model.TableTenant)
+	_, err := db.MarkDeletedBy(s.repo.query(ctx, s.db).Where("id IN ?", ids), model.TableTenant, operator)
 	return err
 }
 
@@ -237,14 +252,38 @@ func (s *Service) validTenantNameDuplicate(ctx context.Context, tx *gorm.DB, nam
 	if err != nil || len(rows) == 0 {
 		return err
 	}
+	if len(rows) > 1 {
+		return db.ErrTooManyResults // TenantMapper#selectByName 是 selectOne
+	}
 	if id == nil || rows[0].ID != *id {
 		return exception.New(enums.TenantNameDuplicate, name)
 	}
 	return nil
 }
 
-func (s *Service) validTenantWebsiteDuplicate(ctx context.Context, tx *gorm.DB, websites []string, excludeID *int64) error {
-	for _, website := range websites {
+// websitesText 写库的域名列表：StringListTypeHandler 用 CollUtil.join 连接，null 成员写成文本 null。
+func websitesText(websites []*string) db.StringList {
+	if websites == nil {
+		return nil
+	}
+	result := make(db.StringList, len(websites))
+	for i, website := range websites {
+		if website == nil {
+			result[i] = "null"
+		} else {
+			result[i] = *website
+		}
+	}
+	return result
+}
+
+// validTenantWebsiteDuplicate TenantServiceImpl#validTenantWebsiteDuplicate：null 成员 FIND_IN_SET(NULL, …) 查不到行，跳过。
+func (s *Service) validTenantWebsiteDuplicate(ctx context.Context, tx *gorm.DB, websites []*string, excludeID *int64) error {
+	for _, item := range websites {
+		if item == nil {
+			continue
+		}
+		website := *item
 		rows, err := s.repo.selectListByWebsite(ctx, tx, website)
 		if err != nil {
 			return err
@@ -286,12 +325,9 @@ func packageQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
 	return db.NotDeleted(gdb.WithContext(ctx).Table(model.TableTenantPackage), model.TableTenantPackage)
 }
 
+// firstPackage 对应 Java 的 selectById 与按非主键条件的 selectOne：多于一行时返回 db.ErrTooManyResults（按系统异常）。
 func firstPackage(q *gorm.DB) (*model.TenantPackage, error) {
-	var rows []model.TenantPackage
-	if err := q.Order("id").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	return &rows[0], nil
+	return db.SelectOne[model.TenantPackage](q)
 }
 
 // GetTenantPackage TenantPackageServiceImpl#getTenantPackage。
@@ -349,8 +385,12 @@ func (s *Service) CreateTenantPackage(ctx context.Context, operator *int64, req 
 	if err := s.validatePackageNameUnique(ctx, s.db, nil, *req.Name); err != nil {
 		return 0, err
 	}
-	row := &model.TenantPackage{Name: *req.Name, Status: int(*req.Status), Remark: req.Remark, MenuIDs: db.Normalize(req.MenuIDs)}
+	// TenantPackageServiceImpl#createTenantPackage 用 BeanUtils.toBean 带上请求里的 id（db.AutoID）
+	row := &model.TenantPackage{ID: db.AutoID(req.ID), Name: *req.Name, Status: int(*req.Status), Remark: req.Remark, MenuIDs: db.NormalizeNullable(req.MenuIDs)}
 	if err := db.InsertRow(s.db.WithContext(ctx), model.TableTenantPackage, row, operator); err != nil {
+		return 0, err
+	}
+	if err := db.CheckGeneratedKey(row.ID); err != nil {
 		return 0, err
 	}
 	return row.ID, nil
@@ -375,14 +415,14 @@ func (s *Service) UpdateTenantPackage(ctx context.Context, operator *int64, req 
 		if err := s.validatePackageNameUnique(ctx, tx, req.ID, *req.Name); err != nil {
 			return err
 		}
-		menuIDs := db.Normalize(req.MenuIDs)
+		menuIDs := db.NormalizeNullable(req.MenuIDs)
 		values := map[string]any{"name": *req.Name, "status": *req.Status, "menu_ids": menuIDs}
 		db.SetIfNotNil(values, "remark", req.Remark)
 		if _, err := db.Updates(packageQuery(ctx, tx).Where("id = ?", old.ID), values, operator); err != nil {
 			return err
 		}
-		// CollUtil.isEqualList：库里为 null（含空白文本）与非 null 不相等
-		if (old.MenuIDs == nil) == (menuIDs == nil) && slices.Equal(old.MenuIDs, menuIDs) {
+		// CollUtil.isEqualList：库里为 null（含空白文本）与非 null 不相等；null 成员只与 null 成员相等
+		if old.MenuIDs.Equal(menuIDs) {
 			return nil
 		}
 		var tenants []model.Tenant
@@ -398,45 +438,78 @@ func (s *Service) UpdateTenantPackage(ctx context.Context, operator *int64, req 
 	}, db.ReadCommitted)
 }
 
-func (s *Service) countTenantsByPackage(ctx context.Context, id int64) (int64, error) {
+func (s *Service) countTenantsByPackage(ctx context.Context, gdb *gorm.DB, id int64) (int64, error) {
 	var count int64
-	err := s.repo.query(ctx, s.db).Where("package_id = ?", id).Count(&count).Error
+	err := s.repo.query(ctx, gdb).Where("package_id = ?", id).Count(&count).Error
 	return count, err
 }
 
-// DeleteTenantPackage TenantPackageServiceImpl#deleteTenantPackage。
-func (s *Service) DeleteTenantPackage(ctx context.Context, id int64) error {
-	found, err := s.GetTenantPackage(ctx, nil, id)
-	if err != nil {
-		return err
-	}
-	if found == nil {
-		return exception.New(enums.TenantPackageNotExists)
-	}
-	count, err := s.countTenantsByPackage(ctx, id)
-	if err != nil {
-		return err
-	}
-	if count > 0 {
-		return exception.New(enums.TenantPackageUsed)
-	}
-	_, err = db.MarkDeleted(packageQuery(ctx, s.db).Where("id = ?", id), model.TableTenantPackage)
-	return err
+// packageDeleteTimeout 套餐删除事务的时限：长于 MySQL innodb_lock_wait_timeout 默认的 50 秒（同 infra/job 的写库）。
+const packageDeleteTimeout = 60 * time.Second
+
+// packageDeleteContext 套餐删除不随请求取消（客户端断开后照常等锁、计数并提交或报使用中，结果写进访问日志，同 Java；
+// test_infra_apilog.AccessLogTest.test_client_disconnect_logs_actual_result），只受 packageDeleteTimeout 约束。
+func packageDeleteContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), packageDeleteTimeout)
 }
 
-// DeleteTenantPackageList TenantPackageServiceImpl#deleteTenantPackageList：不校验是否存在。
-func (s *Service) DeleteTenantPackageList(ctx context.Context, ids []int64) error {
-	for _, id := range ids {
-		count, err := s.countTenantsByPackage(ctx, id)
+// lockPackagesForDelete 删除前按编号升序对套餐行加排他锁（FOR UPDATE），返回锁住的行（已删除、不存在的不在其中）。
+func lockPackagesForDelete(ctx context.Context, tx *gorm.DB, ids []int64) ([]model.TenantPackage, error) {
+	var rows []model.TenantPackage
+	err := packageQuery(ctx, tx).Where("id IN ?", ids).Order("id").Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+		Find(&rows).Error
+	return rows, err
+}
+
+// DeleteTenantPackage TenantPackageServiceImpl#deleteTenantPackage。
+// 一致性（Go 增强，Java 先计数后删除、不加锁）：READ_COMMITTED 事务里先锁套餐行（FOR UPDATE），再计数引用、逻辑删除。创建
+// 租户、租户换套餐在各自事务里对套餐行加共享锁（ValidTenantPackage）：它们先提交时这里等锁后计数到新租户、报使用中；这里
+// 先提交时它们读到套餐不存在。修订前计数不加锁，并发创建的租户未提交时计数为 0，删除等它提交后照常删除，留下引用已删除
+// 套餐的租户（test_system_compat.PackageDeleteConsistencyTest）。
+func (s *Service) DeleteTenantPackage(ctx context.Context, id int64, operator *int64) error {
+	ctx, cancel := packageDeleteContext(ctx)
+	defer cancel()
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		rows, err := lockPackagesForDelete(ctx, tx, []int64{id})
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return exception.New(enums.TenantPackageNotExists)
+		}
+		count, err := s.countTenantsByPackage(ctx, tx, id)
 		if err != nil {
 			return err
 		}
 		if count > 0 {
 			return exception.New(enums.TenantPackageUsed)
 		}
-	}
-	_, err := db.MarkDeleted(packageQuery(ctx, s.db).Where("id IN ?", ids), model.TableTenantPackage)
-	return err
+		_, err = db.MarkDeletedBy(packageQuery(ctx, tx).Where("id = ?", id), model.TableTenantPackage, operator)
+		return err
+	}, db.ReadCommitted)
+}
+
+// DeleteTenantPackageList TenantPackageServiceImpl#deleteTenantPackageList：不校验是否存在，按请求顺序逐个计数引用，
+// 任一使用中时整体不删。锁与事务同 DeleteTenantPackage（全部套餐行按编号升序先加锁）。
+func (s *Service) DeleteTenantPackageList(ctx context.Context, ids []int64, operator *int64) error {
+	ctx, cancel := packageDeleteContext(ctx)
+	defer cancel()
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := lockPackagesForDelete(ctx, tx, ids); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			count, err := s.countTenantsByPackage(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if count > 0 {
+				return exception.New(enums.TenantPackageUsed)
+			}
+		}
+		_, err := db.MarkDeletedBy(packageQuery(ctx, tx).Where("id IN ?", ids), model.TableTenantPackage, operator)
+		return err
+	}, db.ReadCommitted)
 }
 
 // validatePackageNameUnique TenantPackageServiceImpl#validateTenantPackageNameUnique；更新时传事务连接。

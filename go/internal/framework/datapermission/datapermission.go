@@ -12,6 +12,7 @@
 package datapermission
 
 import (
+	"errors"
 	"log/slog"
 	"slices"
 
@@ -26,7 +27,13 @@ type DeptDataPermission struct {
 	Self bool
 	// DeptIDs 可查看的部门编号。
 	DeptIDs []int64
+	// NullDept 部门编号集合里有 null（自定义数据范围的 data_scope_dept_ids 含 null 成员）。Java 的集合照样带着 null，
+	// 规则拼 `IN` 时 LongValue::new 拆箱 NPE，所以只要不是全部数据权限，带部门条件的查询都按系统异常失败。
+	NullDept bool
 }
+
+// errNullDept 部门条件里有 null 成员（Java DeptDataPermissionRule#buildDeptExpression 拆箱 NPE）。
+var errNullDept = errors.New("数据权限的部门编号含 null（DeptDataPermissionRule 拆箱失败）")
 
 // Scope repo 的数据范围参数。
 type Scope struct {
@@ -83,6 +90,12 @@ func (s Scope) apply(query *gorm.DB, deptColumn, userColumn string) *gorm.DB {
 		return query
 	}
 	permission := s.permission
+	if permission.NullDept {
+		// 先 Where 取得本次查询自己的实例，再挂错误，不污染传进来的根连接
+		failed := query.Where(never)
+		_ = failed.AddError(errNullDept)
+		return failed
+	}
 	if len(permission.DeptIDs) == 0 && !permission.Self {
 		return query.Where(never)
 	}
@@ -100,9 +113,10 @@ func (s Scope) apply(query *gorm.DB, deptColumn, userColumn string) *gorm.DB {
 	return query.Where(never)
 }
 
-// AllowsNullDept validateDeptListDataScope 对 null 部门编号的判定：只有跳过校验或全部数据权限时通过。
+// AllowsNullDept validateDeptListDataScope 对 null 部门编号的判定：跳过校验、全部数据权限，或部门集合本身含 null
+// （CollUtil.contains(deptIds, null)）时通过。
 func (s Scope) AllowsNullDept() bool {
-	return s.ignore || s.permission.All
+	return s.ignore || s.permission.All || s.permission.NullDept
 }
 
 // AllowsDept Java DeptServiceImpl#validateDeptListDataScope 的判定：部门是否在可操作范围内。

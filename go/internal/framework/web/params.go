@@ -43,7 +43,11 @@ func bodyParameters(c *gin.Context) url.Values {
 		return form.values
 	}
 	r := c.Request
-	if r.Method != http.MethodPost {
+	switch r.Method {
+	case http.MethodPost:
+	case http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return formContentParameters(c)
+	default:
 		return nil
 	}
 	if r.PostForm == nil {
@@ -66,6 +70,35 @@ func bodyParameters(c *gin.Context) url.Values {
 		}
 	}
 	_ = r.ParseForm()
+	return r.PostForm
+}
+
+// formContentMaxSize PUT、PATCH、DELETE 表单体的读取上限。Spring 的 FormHttpMessageConverter 不设上限，这里留一个
+// 足够大的值防止无界读取；超过时不当作参数（查询串照常）。
+const formContentMaxSize = 10 << 20
+
+// formContentParameters Spring Boot 默认注册的 FormContentFilter（spring.mvc.formcontent.filter.enabled）：PUT、PATCH、DELETE
+// 的 `application/x-www-form-urlencoded` 请求体按 FormHttpMessageConverter 解析成参数，接在查询串之后
+// （FormContentRequestWrapper）。正文随之读完，与 Java 相同；结果记在 r.PostForm，同一请求不重复读取。
+func formContentParameters(c *gin.Context) url.Values {
+	r := c.Request
+	if r.PostForm != nil {
+		return r.PostForm
+	}
+	r.PostForm = url.Values{}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/x-www-form-urlencoded" || r.Body == nil || r.ContentLength > formContentMaxSize {
+		return r.PostForm
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, formContentMaxSize+1))
+	if err != nil || len(data) > formContentMaxSize {
+		return r.PostForm
+	}
+	values, _ := url.ParseQuery(string(data))
+	if len(values) > 0 {
+		r.PostForm = values
+		c.Set(formNamesKey, orderedNames(string(data)))
+	}
 	return r.PostForm
 }
 
@@ -574,14 +607,30 @@ func (p Params) PropLong(name string) (*int64, error) {
 }
 
 // PropBool 查询对象的 Boolean 字段。
+//
+// 没有该参数但有字段标记 `_name`（任意值）时，WebDataBinder#checkFieldMarkers 按空值补上，Boolean 的空值为 false；
+// 字段本身出现时标记不起作用。转换失败时 ConversionService 回退 CustomBooleanEditor，错误原样回显参数值
+// （Spring 6.2.19 实跑：time-range-spring-probe-r9.tsv）。
+//
+// WebDataBinder#doBind 先 checkFieldMarkers 再 adaptEmptyArrayIndices：标记补上的 `name` 已存在时 `name[]` 被丢弃，
+// 所以 `_name=&name[]=true` 为 false（同一探针第 10 行），只有没有标记时才回退 `name[]`。
 func (p Params) PropBool(name string) (*bool, error) {
-	values := p.All(name)
+	values := p.valuesOf(name)
+	if len(values) == 0 {
+		if len(p.valuesOf("_"+name)) > 0 {
+			marked := false
+			return &marked, nil
+		}
+		values = p.valuesOf(name + "[]")
+	}
 	if len(values) == 0 {
 		return nil, nil
 	}
 	value, ok, err := springBool(values[0])
 	if err != nil {
-		return nil, propertyMismatch(name, "java.lang.Boolean", strings.TrimSpace(values[0]))
+		return nil, exception.InvalidParam(fmt.Sprintf(
+			"Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Boolean' for property '%s'; Invalid boolean value [%s]",
+			name, values[0]))
 	}
 	if !ok {
 		return nil, nil
@@ -685,16 +734,19 @@ func (p Params) PropLocalDate(name string) (*time.Time, error) {
 //   - `name[0]`、`name[1]`（Vue3 qs 的写法）在上面之后逐个覆盖对应元素，同一下标多个值取第一个；失败时属性为 `name[i]`，
 //     目标类型带字段的两个注解（`@Schema @DateTimeFormat`，r18 之前缺 `@Schema`）。
 //
-// 返回的 property 是出错的属性名（供按参数名排序取第一个错误）。只读下标 0、1：mapper 的 betweenIfPresent 只用前两个元素，
-// Java 会转换并校验更多的元素（见 go/AGENTS.md 第 13 节）。
+// 返回的 property 是出错的属性名（供按参数名排序取第一个错误）。下标写法照 Spring 转换每一个下标（applyIndexed：
+// 下标不是 int、为负，或达到 autoGrowCollectionLimit 且转换成功时为系统异常），结果只保留 0、1（mapper 的 betweenIfPresent
+// 只用前两个元素）。
 func (p Params) PropLocalDateRange(name string) (result TimeRange, property string, err error) {
+	var conversion error
 	if plain := p.All(name); len(plain) == 1 {
 		if plain[0] != "" {
 			for index, part := range strings.Split(plain[0], ",") {
 				value, ok := rangeLocalDate(javaTrim(part))
 				if !ok {
-					return TimeRange{}, name, localDateMismatch("java.lang.String", "java.time.LocalDate[]", name,
+					result, conversion = TimeRange{}, localDateMismatch("java.lang.String", "java.time.LocalDate[]", name,
 						"java.time.LocalDate", plain[0])
+					break
 				}
 				if index < 2 {
 					result[index] = value
@@ -714,30 +766,29 @@ func (p Params) PropLocalDateRange(name string) (result TimeRange, property stri
 						break
 					}
 				}
-				return TimeRange{}, name, localDateMismatch("java.lang.String[]", "java.time.LocalDate[]", name,
+				result, conversion = TimeRange{}, localDateMismatch("java.lang.String[]", "java.time.LocalDate[]", name,
 					"java.time.LocalDate", part)
+				break
 			}
 			if index < 2 {
 				result[index] = value
 			}
 		}
 	}
-	for index := range result {
-		element := fmt.Sprintf("%s[%d]", name, index)
-		found := p.valuesOf(element)
-		if len(found) == 0 {
-			continue
-		}
-		value, ok := rangeLocalDate(found[0])
+	property, err = p.applyIndexed(name, &result, conversion, func(item indexedElement) (*time.Time, error) {
+		value, ok := rangeLocalDate(item.values[0])
 		if !ok {
 			source := "java.lang.String"
-			if len(found) > 1 {
+			if len(item.values) > 1 {
 				source = "java.lang.String[]"
 			}
-			return TimeRange{}, element, localDateMismatch(source, "java.time.LocalDate", element,
-				schemaAnnotation+dateTimeFormatAnnotation+"java.time.LocalDate", found[0])
+			return nil, localDateMismatch(source, "java.time.LocalDate", item.property,
+				schemaAnnotation+dateTimeFormatAnnotation+"java.time.LocalDate", item.values[0])
 		}
-		result[index] = value
+		return value, nil
+	})
+	if err != nil {
+		return TimeRange{}, property, err
 	}
 	return result, "", nil
 }
@@ -765,6 +816,89 @@ func (p Params) PropDateRange(name string) (TimeRange, string, error) {
 	return p.dateRange(name, parseJavaDate, "java.util.Date", func(string) bool { return false }, SchemaThenFormat)
 }
 
+// autoGrowCollectionLimit Spring DataBinder 的 autoGrowCollectionLimit 默认值：数组下标达到它时不再扩容。
+const autoGrowCollectionLimit = 256
+
+// indexedElement 查询串、表单里 `name[下标]` 形式的一个参数（`name[]` 不算，见 All）。
+type indexedElement struct {
+	property string // 去掉引号的规范名（PropertyTokenizer 的 canonicalName），如 createTime['1'] 为 createTime[1]
+	index    int
+	values   []string
+}
+
+// errInvalidArrayIndex 下标不是 int（NumberFormatException）或为负（Array.get 越界的 InvalidPropertyException）：
+// 都不是 PropertyAccessException，DataBinder 不收集而直接抛出，GlobalExceptionHandler 按系统异常处理。
+var errInvalidArrayIndex = errors.New("查询参数的数组下标不合法")
+
+// indexedElements 按参数名排序（ServletRequestParameterPropertyValues 用 TreeMap）列出 `name[下标]` 的参数。下标照
+// AbstractNestablePropertyAccessor#processKeyedProperty：两端同为 ' 或 " 时去掉引号，再按 Integer#parseInt 解析（parseJavaInt：
+// 正负号、前导零、BMP 内的 Unicode 十进制数字都认，空白与超出 int 不认），解析失败或为负时返回错误（系统异常）。
+func (p Params) indexedElements(name string) ([]indexedElement, error) {
+	prefix := name + "["
+	seen := map[string]bool{}
+	var keys []string
+	for _, source := range []url.Values{p.query, p.form} {
+		for key := range source {
+			if !seen[key] && strings.HasPrefix(key, prefix) && strings.HasSuffix(key, "]") && key != name+"[]" &&
+				!strings.ContainsAny(key[len(prefix):len(key)-1], "[]") {
+				seen[key] = true
+				keys = append(keys, key)
+			}
+		}
+	}
+	sort.Strings(keys)
+	elements := make([]indexedElement, 0, len(keys))
+	for _, key := range keys {
+		inner := key[len(prefix) : len(key)-1]
+		if len(inner) >= 2 && (inner[0] == '\'' || inner[0] == '"') && inner[len(inner)-1] == inner[0] {
+			inner = inner[1 : len(inner)-1]
+		}
+		index, ok := parseJavaInt(inner, 32)
+		if !ok || index < 0 {
+			return nil, fmt.Errorf("%w: %s", errInvalidArrayIndex, key)
+		}
+		elements = append(elements, indexedElement{
+			property: prefix + inner + "]", index: int(index), values: p.valuesOf(key),
+		})
+	}
+	return elements, nil
+}
+
+// applyIndexed `name[i]` 逐个覆盖数组元素（按参数名排序）：convert 转换第一个值，失败时按该属性登记转换错误
+// （PropertyAccessException，收集后继续）；下标达到 autoGrowCollectionLimit 时先转换，转换成功后 Array.set 越界按系统异常。
+// 只保留下标 0、1（mapper 的 betweenIfPresent 只用前两个元素）。conversion 为本字段已有的转换错误（plain 写法），
+// 与下标写法的错误一起按属性名取最小的一个返回。
+func (p Params) applyIndexed(name string, result *TimeRange, conversion error, convert func(element indexedElement) (*time.Time, error)) (string, error) {
+	elements, err := p.indexedElements(name)
+	if err != nil {
+		return name, err
+	}
+	property := ""
+	if conversion != nil {
+		property = name
+	}
+	for _, element := range elements {
+		value, convertErr := convert(element)
+		if convertErr != nil {
+			if conversion == nil || element.property < property {
+				property, conversion = element.property, convertErr
+			}
+			continue
+		}
+		if element.index >= autoGrowCollectionLimit {
+			return element.property, fmt.Errorf("%w: %s 超出 autoGrowCollectionLimit %d", errInvalidArrayIndex,
+				element.property, autoGrowCollectionLimit)
+		}
+		if element.index < len(result) {
+			result[element.index] = value
+		}
+	}
+	if conversion != nil {
+		return property, conversion
+	}
+	return "", nil
+}
+
 // dateRange PropTimeRange、PropDateTimeRange、PropDateRange 共用的取值与错误：parse 解析带 @DateTimeFormat 的单个元素，
 // target 为元素的 Java 类型，fallback 判断多个同名值逐元素回退（不带注解）时该元素能否转换，annotations 为 `name[i]`
 // 出错时目标类型里的字段注解（按声明顺序）。
@@ -778,12 +912,14 @@ func (p Params) dateRange(name string, parse func(string) (time.Time, bool), tar
 		parsed, ok := parse(text)
 		return &parsed, ok
 	}
+	var conversion error
 	if plain := p.All(name); len(plain) == 1 {
 		if plain[0] != "" {
 			for index, part := range strings.Split(plain[0], ",") {
 				value, ok := element(javaTrim(part))
 				if !ok {
-					return TimeRange{}, name, mismatch("java.lang.String", target+"[]", name, target, plain[0])
+					result, conversion = TimeRange{}, mismatch("java.lang.String", target+"[]", name, target, plain[0])
+					break
 				}
 				if index < 2 {
 					result[index] = value
@@ -800,28 +936,28 @@ func (p Params) dateRange(name string, parse func(string) (time.Time, bool), tar
 						break
 					}
 				}
-				return TimeRange{}, name, mismatch("java.lang.String[]", target+"[]", name, target, part)
+				result, conversion = TimeRange{}, mismatch("java.lang.String[]", target+"[]", name, target, part)
+				break
 			}
 			if index < 2 {
 				result[index] = value
 			}
 		}
 	}
-	for index := range result {
-		key := fmt.Sprintf("%s[%d]", name, index)
-		found := p.valuesOf(key)
-		if len(found) == 0 {
-			continue
-		}
-		value, ok := element(found[0])
+	// 下标写法在其后逐个覆盖（参数名排序时 name 在 name[…] 之前），全部下标都转换，不只 0、1
+	property, err = p.applyIndexed(name, &result, conversion, func(item indexedElement) (*time.Time, error) {
+		value, ok := element(item.values[0])
 		if !ok {
 			source := "java.lang.String"
-			if len(found) > 1 {
+			if len(item.values) > 1 {
 				source = "java.lang.String[]"
 			}
-			return TimeRange{}, key, mismatch(source, target, key, string(annotations)+target, found[0])
+			return nil, mismatch(source, target, item.property, string(annotations)+target, item.values[0])
 		}
-		result[index] = value
+		return value, nil
+	})
+	if err != nil {
+		return TimeRange{}, property, err
 	}
 	return result, "", nil
 }
@@ -845,15 +981,47 @@ func parseJavaDate(text string) (time.Time, bool) {
 		fields[i] = n
 	}
 	year, month, day, hour, minute, second := fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]
-	if year < 1 || month < 1 || month > 12 || day < 1 || day > daysIn(year, time.Month(month)) || hour > 23 || minute > 59 ||
-		second > 59 {
+	if year < 1 || month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59 {
 		return time.Time{}, false
 	}
-	t := time.Date(year, time.Month(month), day, hour, minute, second, 0, TimeZone())
-	if y, m, d := t.Date(); y != year || int(m) != month || d != day || t.Hour() != hour || t.Minute() != minute {
+	// 日期按 Gregorian/Julian 混合历：1582-10-15 起为格里高利历，1582-10-04 及之前为儒略历（每 4 年一闰，`1500-02-29`
+	// 合法，取对应的时刻即格里高利历 1500-03-10），中间被跳过的 1582-10-05 至 10-14 不存在（33144e8 评审 R1-GLM-03b）
+	gy, gm, gd := year, time.Month(month), day
+	switch julian := year < 1582 || year == 1582 && (month < 10 || month == 10 && day < 15); {
+	case julian && year == 1582 && month == 10 && day > 4:
+		return time.Time{}, false
+	case julian:
+		if day > julianDaysIn(year, time.Month(month)) {
+			return time.Time{}, false
+		}
+		gy, gm, gd = julianToGregorian(year, time.Month(month), day)
+	case day > daysIn(year, time.Month(month)):
+		return time.Time{}, false
+	}
+	t := time.Date(gy, gm, gd, hour, minute, second, 0, TimeZone())
+	if y, m, d := t.Date(); y != gy || m != gm || d != gd || t.Hour() != hour || t.Minute() != minute {
 		return time.Time{}, false
 	}
 	return t, true
+}
+
+// julianDaysIn 儒略历某月的天数：每 4 年一闰。
+func julianDaysIn(year int, month time.Month) int {
+	if month == time.February && year%4 == 0 {
+		return 29
+	}
+	return daysIn(2001, month)
+}
+
+// julianToGregorian 儒略历日期对应的（外推）格里高利历日期：经儒略日数换算。
+func julianToGregorian(year int, month time.Month, day int) (int, time.Month, int) {
+	a := (14 - int(month)) / 12
+	y := year + 4800 - a
+	m := int(month) + 12*a - 3
+	jdn := day + (153*m+2)/5 + 365*y + y/4 - 32083
+	const unixEpochJDN = 2440588 // 1970-01-01
+	t := time.Date(1970, time.January, 1+jdn-unixEpochJDN, 0, 0, 0, 0, time.UTC)
+	return t.Year(), t.Month(), t.Day()
 }
 
 // rangeLocalDate PropLocalDateRange 的单个元素：没有文本为 nil（ok 为 true）。
@@ -999,6 +1167,11 @@ func ParseDateTime(text string) (time.Time, bool) {
 	if match == nil {
 		match = isoLocalDateTime.FindStringSubmatch(text)
 	}
+	return dateTimeOf(match, TimeZone())
+}
+
+// dateTimeOf 按 patternDateTime、isoLocalDateTime 的分组校验年月日时分秒（ResolverStyle.STRICT），在 loc 上取时刻。
+func dateTimeOf(match []string, loc *time.Location) (time.Time, bool) {
 	if match == nil {
 		return time.Time{}, false
 	}
@@ -1023,7 +1196,7 @@ func ParseDateTime(text string) (time.Time, bool) {
 	if month < 1 || month > 12 || day < 1 || day > daysIn(year, time.Month(month)) || hour > 23 || minute > 59 || second > 59 {
 		return time.Time{}, false
 	}
-	return time.Date(year, time.Month(month), day, hour, minute, second, nanos, TimeZone()), true
+	return time.Date(year, time.Month(month), day, hour, minute, second, nanos, loc), true
 }
 
 func daysIn(year int, month time.Month) int {

@@ -414,16 +414,10 @@ func bindUpdate(c *gin.Context) (*CodegenUpdateReqVO, error) {
 	}
 	for _, column := range req.Columns {
 		if column == nil {
-			continue // @Valid 跳过 null 成员
+			continue // @Valid 跳过 null 成员；service 里 BeanUtils.toBean（CollectionUtils.convertList）再滤掉
 		}
 		if err := web.Validate(column); err != nil {
 			return nil, err
-		}
-	}
-	for _, column := range req.Columns {
-		if column == nil {
-			// BeanUtils.toBean 后 updateById(null) 抛异常
-			return nil, fmt.Errorf("字段定义含 null 成员")
 		}
 	}
 	return req, nil

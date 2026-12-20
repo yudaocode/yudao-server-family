@@ -20,7 +20,8 @@ const removeAdminUserTokensBatchSize = 500
 // 访问令牌（按主键升序逐个删）与刷新令牌，返回提交后要清理缓存的令牌值（访问令牌、它的刷新令牌、刷新令牌）。
 // 调用方在 READ_COMMITTED 事务里先锁了用户行，并发签发会在锁用户行时等待并看到新状态。锁序统一为
 // 用户行 → 刷新令牌行 → 访问令牌行（Java 先删访问令牌再删刷新令牌，Go 为与登出锁序一致先锁刷新令牌，删除结果不变）。
-func (s *Service) RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope tenant.Scope, userIDs []int64) ([]string, error) {
+// 三处都是 deleteById、deleteByIds，填充 update_time 与 updater（operator，本次请求的登录用户）。
+func (s *Service) RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope tenant.Scope, userIDs []int64, operator *int64) ([]string, error) {
 	ids := distinctInOrder(userIDs)
 	seen := map[string]bool{}
 	var tokens []string
@@ -32,9 +33,16 @@ func (s *Service) RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope 
 	}
 	for start := 0; start < len(ids); start += removeAdminUserTokensBatchSize {
 		batch := ids[start:min(start+removeAdminUserTokensBatchSize, len(ids))]
-		if _, err := db.MarkDeleted(db.NotDeleted(scope.Table(tx.WithContext(ctx), model.TableOAuth2Code), model.TableOAuth2Code).
-			Where("user_id IN ? AND user_type = ?", batch, enums.UserTypeAdmin), model.TableOAuth2Code); err != nil {
+		var codeIDs []int64
+		if err := db.NotDeleted(scope.Table(tx.WithContext(ctx), model.TableOAuth2Code), model.TableOAuth2Code).
+			Where("user_id IN ? AND user_type = ?", batch, enums.UserTypeAdmin).Order("id").Pluck("id", &codeIDs).Error; err != nil {
 			return nil, err
+		}
+		if len(codeIDs) > 0 {
+			if _, err := db.MarkDeletedBy(scope.Table(tx.WithContext(ctx), model.TableOAuth2Code).Where("id IN ?", codeIDs),
+				model.TableOAuth2Code, operator); err != nil {
+				return nil, err
+			}
 		}
 		var refreshTokens []model.OAuth2RefreshToken
 		if err := refreshQuery(ctx, tx, scope).Where("user_id IN ? AND user_type = ?", batch, enums.UserTypeAdmin).
@@ -55,12 +63,12 @@ func (s *Service) RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope 
 			return nil, err
 		}
 		for _, item := range accessTokens {
-			if _, err := s.repo.deleteAccessTokenByID(ctx, tx, scope, item.ID); err != nil {
+			if _, err := s.repo.deleteAccessTokenByID(ctx, tx, scope, item.ID, operator); err != nil {
 				return nil, err
 			}
 		}
 		if refreshIDs := refreshIDsOf(refreshTokens); len(refreshIDs) > 0 {
-			if _, err := db.MarkDeleted(refreshQuery(ctx, tx, scope).Where("id IN ?", refreshIDs), model.TableOAuth2RefreshToken); err != nil {
+			if _, err := db.MarkDeletedBy(refreshQuery(ctx, tx, scope).Where("id IN ?", refreshIDs), model.TableOAuth2RefreshToken, operator); err != nil {
 				return nil, err
 			}
 		}

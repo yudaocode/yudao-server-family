@@ -22,12 +22,9 @@ func roleQuery(ctx context.Context, gdb *gorm.DB, ts tenant.Scope) *gorm.DB {
 	return db.NotDeleted(ts.Table(gdb.WithContext(ctx), model.TableRole), model.TableRole)
 }
 
+// firstRole 对应 Java 的 selectById 与按非主键条件的 selectOne：多于一行时返回 db.ErrTooManyResults（按系统异常）。
 func firstRole(q *gorm.DB) (*model.Role, error) {
-	var rows []model.Role
-	if err := q.Order("id").Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	return &rows[0], nil
+	return db.SelectOne[model.Role](q)
 }
 
 // orDB tx 为 nil 时用连接池。
@@ -71,7 +68,9 @@ func (s *Service) CreateRole(ctx context.Context, tx *gorm.DB, ts tenant.Scope, 
 	if err != nil {
 		return 0, operatelog.Record{}, err
 	}
+	// RoleServiceImpl#createRole 用 BeanUtils.toBean 带上请求里的 id（db.AutoID）
 	row := &model.Role{
+		ID:   db.AutoID(req.ID),
 		Name: name, Code: code, Sort: int(derefInt32(req.Sort)), Status: commonenums.StatusEnable, Type: enums.RoleTypeCustom,
 		Remark: req.Remark, DataScope: enums.DataScopeAll, TenantID: tenantID,
 	}
@@ -82,6 +81,9 @@ func (s *Service) CreateRole(ctx context.Context, tx *gorm.DB, ts tenant.Scope, 
 		row.Status = int(*req.Status)
 	}
 	if err := db.InsertRow(tx.WithContext(ctx), model.TableRole, row, operator); err != nil {
+		return 0, operatelog.Record{}, err
+	}
+	if err := db.CheckGeneratedKey(row.ID); err != nil {
 		return 0, operatelog.Record{}, err
 	}
 	return row.ID, operatelog.Record{
@@ -131,13 +133,14 @@ func (s *Service) UpdateRole(ctx context.Context, op operatelog.Request, ts tena
 }
 
 // UpdateRoleDataScope RoleServiceImpl#updateRoleDataScope：deptIDs 为 nil（JSON 显式 null）时不改该列。
-func (s *Service) UpdateRoleDataScope(ctx context.Context, operator *int64, ts tenant.Scope, id int64, dataScope int32, deptIDs []int64) error {
+func (s *Service) UpdateRoleDataScope(ctx context.Context, operator *int64, ts tenant.Scope, id int64, dataScope int32, deptIDs []*int64) error {
 	if _, err := s.validateRoleForUpdate(ctx, s.db, ts, &id); err != nil {
 		return err
 	}
 	values := map[string]any{"data_scope": dataScope}
 	if deptIDs != nil {
-		values["data_scope_dept_ids"] = db.Normalize(deptIDs)
+		// null 成员原样保存（JacksonTypeHandler），之后按这个角色算数据权限时才失败
+		values["data_scope_dept_ids"] = db.NormalizeNullable(deptIDs)
 	}
 	_, err := db.Updates(roleQuery(ctx, s.db, ts).Where("id = ?", id), values, operator)
 	return err
@@ -151,7 +154,7 @@ func (s *Service) DeleteRole(ctx context.Context, op operatelog.Request, ts tena
 		if err != nil {
 			return err
 		}
-		if _, err := db.MarkDeleted(roleQuery(ctx, tx, ts).Where("id = ?", id), model.TableRole); err != nil {
+		if _, err := db.MarkDeletedBy(roleQuery(ctx, tx, ts).Where("id = ?", id), model.TableRole, op.Operator()); err != nil {
 			return err
 		}
 		if err := s.processRoleDeleted(ctx, tx, ts, id); err != nil {
@@ -173,7 +176,7 @@ func (s *Service) DeleteRole(ctx context.Context, op operatelog.Request, ts tena
 // DeleteRoleList RoleServiceImpl#deleteRoleList：没有操作日志。
 //
 // ids 含 null 成员时，Java 按顺序校验到 null 报「角色不存在」（selectById(null) 为 null），之前的成员照常校验。
-func (s *Service) DeleteRoleList(ctx context.Context, ts tenant.Scope, list web.LongList) error {
+func (s *Service) DeleteRoleList(ctx context.Context, operator *int64, ts tenant.Scope, list web.LongList) error {
 	ids := list.Values
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, id := range list.BeforeNull() {
@@ -184,7 +187,7 @@ func (s *Service) DeleteRoleList(ctx context.Context, ts tenant.Scope, list web.
 		if list.HasNull() {
 			return exception.New(enums.RoleNotExists)
 		}
-		if _, err := db.MarkDeleted(roleQuery(ctx, tx, ts).Where("id IN ?", ids), model.TableRole); err != nil {
+		if _, err := db.MarkDeletedBy(roleQuery(ctx, tx, ts).Where("id IN ?", ids), model.TableRole, operator); err != nil {
 			return err
 		}
 		for _, id := range ids {

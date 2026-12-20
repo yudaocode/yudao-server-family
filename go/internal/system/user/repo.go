@@ -58,10 +58,10 @@ func (r repo) lockForToken(ctx context.Context, tx *gorm.DB, scope tenant.Scope,
 	return first(r.query(ctx, tx, scope).Where("id = ?", id).Clauses(clause.Locking{Strength: clause.LockingStrengthShare}))
 }
 
-// updateLogin AdminUserServiceImpl#updateUserLogin：显式写 login_ip、login_date、update_time；
-// 请求带有效登录令牌时 DefaultDBFieldHandler 还会写 updater。
+// updateLogin AdminUserServiceImpl#updateUserLogin（updateById）：显式写 login_ip、login_date、update_time；
+// updater 是填充列，无条件出现在 SET 里：请求带有效登录令牌时写该用户，匿名写 SQL NULL（Java 9be291b8 双库实跑）。
 func (r repo) updateLogin(ctx context.Context, gdb *gorm.DB, scope tenant.Scope, id int64, ip string, operator *int64, now time.Time) error {
-	values := map[string]any{"login_ip": ip, "login_date": now, "update_time": now}
+	values := map[string]any{"login_ip": ip, "login_date": now, "update_time": now, "updater": nil}
 	if operator != nil {
 		values["updater"] = strconv.FormatInt(*operator, 10)
 	}

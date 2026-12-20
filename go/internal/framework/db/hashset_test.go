@@ -24,3 +24,52 @@ func TestHashSetOrderMatchesJava(t *testing.T) {
 		t.Error("Normalize(nil) 应为 nil")
 	}
 }
+
+// null 的 hash 为 0：与 0 号桶的编号按插入顺序排列，只保留一个 null。
+func TestNullableLongSetKeepsNullMembers(t *testing.T) {
+	p := func(v int64) *int64 { return &v }
+	render := func(values []*int64) []any {
+		result := make([]any, len(values))
+		for i, v := range values {
+			if v != nil {
+				result[i] = *v
+			}
+		}
+		return result
+	}
+	cases := []struct {
+		in   []*int64
+		want []any
+	}{
+		{[]*int64{p(3), nil, p(1)}, []any{nil, int64(1), int64(3)}},
+		{[]*int64{p(16), nil, p(2), nil}, []any{int64(16), nil, int64(2)}},
+		{[]*int64{nil}, []any{nil}},
+	}
+	for _, c := range cases {
+		if got := render(HashSetOrderNullable(c.in)); !slices.Equal(got, c.want) {
+			t.Errorf("HashSetOrderNullable(%v) = %v, want %v", render(c.in), got, c.want)
+		}
+	}
+
+	var set NullableLongSet
+	if err := set.Scan("[5,null,17,5]"); err != nil {
+		t.Fatal(err)
+	}
+	if got := render(set); !slices.Equal(got, []any{nil, int64(17), int64(5)}) {
+		t.Errorf("Scan = %v", got)
+	}
+	if !set.HasNull() || !slices.Equal(set.IDs(), []int64{17, 5}) {
+		t.Errorf("HasNull/IDs = %v/%v", set.HasNull(), set.IDs())
+	}
+	value, err := set.Value()
+	if err != nil || value != "[null,17,5]" {
+		t.Errorf("Value = %v, %v", value, err)
+	}
+	if set.Equal(NormalizeNullable([]*int64{p(17), p(5)})) || !set.Equal(NormalizeNullable([]*int64{p(5), p(17), nil})) {
+		t.Error("Equal 应逐个比较（null 只等于 null）")
+	}
+	var empty NullableLongSet
+	if err := empty.Scan(" "); err != nil || empty != nil || empty.Equal(NullableLongSet{}) {
+		t.Errorf("空白文本应读成 nil，且 nil 与空集合不相等：%v %v", empty, err)
+	}
+}

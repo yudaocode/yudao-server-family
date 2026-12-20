@@ -71,7 +71,7 @@ func (h *Handler) delete(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteDept(c.Request.Context(), ts, ds, id))
+	web.RespondTrue(c, h.service.DeleteDept(c.Request.Context(), web.Operator(c), ts, ds, id))
 }
 
 func (h *Handler) deleteList(c *gin.Context) {
@@ -85,7 +85,7 @@ func (h *Handler) deleteList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteDeptList(c.Request.Context(), ts, ds, ids))
+	web.RespondTrue(c, h.service.DeleteDeptList(c.Request.Context(), web.Operator(c), ts, ds, ids))
 }
 
 // list DeptListReqVO 没有 @Valid，按 Spring 数据绑定读取 name、status。

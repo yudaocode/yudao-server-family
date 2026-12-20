@@ -261,6 +261,25 @@ func TestDecodeJSONMatchesJackson(t *testing.T) {
 		{`{"integer":2,}`, "", systemError},
 		{`{'integer':2}`, "", systemError},
 		{"{\"name\":\"a\u0001b\"}", "", systemError},
+		// 根值：Jackson 实跑（e2e test_json_root.py 的 root_probe.tsv 与 MockMvc 结果）
+		{`""`, "", "请求参数类型错误:"},
+		{`" " {}`, "", "请求参数类型错误:"},
+		{`"sample" {}`, "", "请求参数类型错误"},
+		{`false]`, "", "请求参数类型错误"},
+		{`null{}`, "", "请求参数类型错误: request body 缺失"},
+		{"-1.5e3\t{}", "", "请求参数类型错误"},
+		{`7{}`, "", systemError},
+		{`01 {}`, "", systemError},
+		{`truex`, "", systemError},
+		{`true中`, "", systemError},
+		// 值以容器开始而字段不收：在起始记号上报类型错误，之后的语法错误读不到
+		{`{"name":[1,`, "", "请求参数类型错误:name"},
+		{`{"name":"a","integer":{`, "", "请求参数类型错误:integer"},
+		{`{"name":"a"`, "", systemError},
+		// 数字长度上限 1000（未知字段同样）；先出现的绑定错误优先
+		{`{"unknown":` + strings.Repeat("1", 1001) + `}`, "", systemError},
+		{`{"integer":"x","unknown":` + strings.Repeat("1", 1001) + `}`, "", "请求参数类型错误:x"},
+		{`{"unknown":` + strings.Repeat("1", 1000) + `,"integer":1}`, "integer=1", ""},
 	}
 	for _, c := range cases {
 		target, message := decode(c.body)
@@ -518,7 +537,9 @@ func TestGuardOrder(t *testing.T) {
 		{"HEAD 按路径放行仍查跨租户", "HEAD", "/admin-api/system/public/a", map[string]string{"Authorization": "Bearer admin", "tenant-id": "2"}, `{"code":403,"data":null,"msg":"您无权访问该租户的数据"}`},
 		{"HEAD 按路径放行仍校验租户", "HEAD", "/admin-api/system/public-tenant", nil, `{"code":400,"data":null,"msg":"请求的租户标识未传递，请进行排查"}`},
 		{"HEAD 按路径放行的租户无效", "HEAD", "/admin-api/system/public-tenant", map[string]string{"tenant-id": "9"}, `{"code":1002015002,"data":null,"msg":"名字为【过期】的租户已过期"}`},
-		{"按路径放行的其它方法仍按未登录", "POST", "/admin-api/system/public/a", nil, `{"code":401,"data":null,"msg":"账号未登录"}`},
+		// 按路径放行不限方法：匿名的其它方法也走到 MVC 的 405（Java 9be291b8 双库，e2e test_file_content.test_download_paths）
+		{"按路径放行的其它方法匿名 405", "POST", "/admin-api/system/public/a", nil, `{"code":405,"data":null,"msg":"请求方法不正确:Request method 'POST' is not supported"}`},
+		{"未按路径放行的其它方法仍按未登录", "PUT", "/admin-api/system/open", map[string]string{"tenant-id": "1"}, `{"code":401,"data":null,"msg":"账号未登录"}`},
 		{"HEAD 不匹配非 GET 路由", "HEAD", "/admin-api/system/form", map[string]string{"Authorization": "Bearer admin"}, `{"code":405,"data":null,"msg":"请求方法不正确:Request method 'HEAD' is not supported"}`},
 	}
 	for _, c := range cases {
@@ -534,7 +555,8 @@ func TestGuardOrder(t *testing.T) {
 		{"表单体令牌", "POST", "/admin-api/system/form", "token=tenant", `"scope":"tenant(2)"`},
 		{"查询串优先于表单体", "POST", "/admin-api/system/form?token=admin", "token=tenant", `"scope":"tenant(1)"`},
 		{"空查询串参数也优先", "POST", "/admin-api/system/form?token=", "token=tenant", `"msg":"账号未登录"`},
-		{"非 POST 不读表单体", "PUT", "/admin-api/system/form", "token=tenant", `"msg":"账号未登录"`},
+		// FormContentFilter 在安全过滤器之前把 PUT 表单体并入参数
+		{"PUT 表单体令牌", "PUT", "/admin-api/system/form", "token=tenant", `"scope":"tenant(2)"`},
 	}
 	for _, c := range tokenCases {
 		recorder := serveBody(router, c.method, c.path, form, c.body)

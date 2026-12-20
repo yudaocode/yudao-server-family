@@ -28,17 +28,18 @@ type FileConfigPageReqVO struct {
 
 // FileConfigRespVO 管理后台 - 文件配置 Response VO。
 type FileConfigRespVO struct {
-	ID         web.Long     `json:"id"`
-	Name       string       `json:"name"`
-	Storage    int          `json:"storage"`
-	Master     bool         `json:"master"`
-	Config     ClientConfig `json:"config"`
-	Remark     *string      `json:"remark"`
-	CreateTime web.Time     `json:"createTime"`
+	ID      web.Long `json:"id"`
+	Name    string   `json:"name"`
+	Storage int      `json:"storage"`
+	Master  bool     `json:"master"`
+	// Config 库里为空白文本时为 null（AbstractJsonTypeHandler）
+	Config     *ClientConfig `json:"config"`
+	Remark     *string       `json:"remark"`
+	CreateTime web.Time      `json:"createTime"`
 }
 
 func configRespOf(row model.FileConfig) (FileConfigRespVO, error) {
-	config, err := parseStoredConfig(row.Config)
+	config, err := readStoredConfig(row.Config)
 	if err != nil {
 		return FileConfigRespVO{}, err
 	}
@@ -116,7 +117,7 @@ func (h *ConfigHandler) delete(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteFileConfig(c.Request.Context(), id))
+	web.RespondTrue(c, h.service.DeleteFileConfig(c.Request.Context(), id, web.Operator(c)))
 }
 
 func (h *ConfigHandler) deleteList(c *gin.Context) {
@@ -131,7 +132,7 @@ func (h *ConfigHandler) deleteList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteFileConfigList(c.Request.Context(), ids.Values)) // null 成员匹配不到行
+	web.RespondTrue(c, h.service.DeleteFileConfigList(c.Request.Context(), ids.Values, web.Operator(c))) // null 成员匹配不到行
 }
 
 func (h *ConfigHandler) get(c *gin.Context) {

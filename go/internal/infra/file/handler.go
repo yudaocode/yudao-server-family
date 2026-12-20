@@ -83,8 +83,11 @@ func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodGet, "/infra/file/get", web.RequirePermission("infra:file:query"), h.get)
 	routes.Handle(http.MethodDelete, "/infra/file/delete", web.RequirePermission("infra:file:delete"), h.delete)
 	routes.Handle(http.MethodDelete, "/infra/file/delete-list", web.RequirePermission("infra:file:delete"), h.deleteList)
-	routes.Handle(http.MethodGet, "/infra/file/:configId/get/*path",
-		web.Access{PermitAll: true, PathPermitAll: true, TenantIgnore: true}, h.download)
+	download := web.Access{PermitAll: true, PathPermitAll: true, TenantIgnore: true}
+	routes.Handle(http.MethodGet, "/infra/file/:configId/get/*path", download, h.download)
+	// `/{configId}/get/**` 的 `/**` 也匹配零段：没有尾斜杠的 `/{configId}/get` 同样进下载接口（路径为空，系统异常）。
+	// Gin 的 `*path` 只匹配带尾斜杠的写法（RedirectTrailingSlash 已关），另登记一条
+	routes.Handle(http.MethodGet, "/infra/file/:configId/get", download, h.download)
 	routes.Handle(http.MethodGet, "/infra/file/page", web.RequirePermission("infra:file:query"), h.page)
 }
 
@@ -160,7 +163,7 @@ func (h *Handler) delete(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteFile(c.Request.Context(), id))
+	web.RespondTrue(c, h.service.DeleteFile(c.Request.Context(), id, web.Operator(c)))
 }
 
 func (h *Handler) deleteList(c *gin.Context) {
@@ -175,7 +178,7 @@ func (h *Handler) deleteList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.DeleteFileList(c.Request.Context(), ids.Values)) // null 成员匹配不到行
+	web.RespondTrue(c, h.service.DeleteFileList(c.Request.Context(), ids.Values, web.Operator(c))) // null 成员匹配不到行
 }
 
 func (h *Handler) page(c *gin.Context) {

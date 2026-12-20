@@ -28,6 +28,10 @@ var (
 	errNullRoleID = errors.New("分配用户角色的 roleIds 含 null（role_id 不能为空）")
 )
 
+// ErrNullMenuMember 授予角色的菜单含 null 成员：Java 插入 menu_id 为 NULL 的 system_role_menu 行失败、整体回滚（套餐的
+// menu_ids 含 null 时创建租户、租户换套餐、套餐改菜单传播到租户管理员都会走到）。按系统异常返回。
+var ErrNullMenuMember = errors.New("角色菜单含 null（menu_id 不能为空）")
+
 func roleMenuQuery(ctx context.Context, tx *gorm.DB, ts tenant.Scope) *gorm.DB {
 	return db.NotDeleted(ts.Table(tx.WithContext(ctx), model.TableRoleMenu), model.TableRoleMenu)
 }
@@ -79,16 +83,27 @@ func (s *Service) AssignRoleMenu(ctx context.Context, tx *gorm.DB, ts tenant.Sco
 // 一致性（Go 增强，Java 在事务外过滤）：READ_COMMITTED 事务里先对租户行、套餐行加共享锁再读菜单范围，然后写角色菜单。
 // 并发的套餐缩减、租户换套餐先持有对应行的写锁：它先提交时这里读到新范围；这里先提交时它等锁之后（同样
 // READ_COMMITTED）读到这里写入的授权并按新范围收回。锁序为租户行 → 套餐行 → 角色菜单行。
-func (s *Service) AssignRoleMenuInTenant(ctx context.Context, ts tenant.Scope, operator *int64, roleID int64, menuIDs []int64) error {
+//
+// 请求里的 null 成员按 removeIf(!CollUtil.contains(租户菜单, null)) 处理：租户菜单不含 null 时去掉；套餐的 menu_ids 含 null 时
+// 留下，Java 随后插入 menu_id 为 NULL 的授权失败、整体回滚，这里不写库直接按系统异常返回。
+func (s *Service) AssignRoleMenuInTenant(ctx context.Context, ts tenant.Scope, operator *int64, roleID int64, menuIDs []*int64) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		allowed, err := s.tenantMenuIDs(ctx, tx, ts, true)
+		allowed, allowsNull, err := s.tenantMenuIDs(ctx, tx, ts, true)
 		if err != nil {
 			return err
 		}
 		if menuIDs == nil {
 			return errMenuIDsNull
 		}
-		filtered := slices.DeleteFunc(slices.Clone(menuIDs), func(id int64) bool { return !slices.Contains(allowed, id) })
+		var filtered []int64
+		for _, id := range menuIDs {
+			switch {
+			case id == nil && allowsNull:
+				return ErrNullMenuMember
+			case id != nil && slices.Contains(allowed, *id):
+				filtered = append(filtered, *id)
+			}
+		}
 		return s.AssignRoleMenu(ctx, tx, ts, operator, roleID, filtered)
 	}, db.ReadCommitted)
 }
@@ -254,7 +269,9 @@ func (s *Service) GetDeptDataPermission(ctx context.Context, ts tenant.Scope, us
 		case enums.DataScopeAll:
 			result.All = true
 		case enums.DataScopeDeptCustom:
-			add(role.DataScopeDeptIDs...)
+			// CollUtil.addAll 把 null 成员也放进 HashSet，拼条件时才失败（见 DeptDataPermission.NullDept）
+			add(role.DataScopeDeptIDs.IDs()...)
+			result.NullDept = result.NullDept || role.DataScopeDeptIDs.HasNull()
 			id, err := deptID()
 			if err != nil {
 				return result, err

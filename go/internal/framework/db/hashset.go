@@ -21,15 +21,52 @@ func HashSetOrder(values []int64) []int64 {
 			unique = append(unique, value)
 		}
 	}
+	sortByBucket(unique, longHash)
+	return unique
+}
+
+// HashSetOrderNullable 同 HashSetOrder，成员可以是 null：Java HashSet 允许一个 null，hash 为 0，落在 0 号桶。
+func HashSetOrderNullable(values []*int64) []*int64 {
+	seen := make(map[int64]bool, len(values))
+	hasNull := false
+	unique := make([]*int64, 0, len(values))
+	for _, value := range values {
+		switch {
+		case value == nil:
+			if !hasNull {
+				hasNull = true
+				unique = append(unique, nil)
+			}
+		case !seen[*value]:
+			seen[*value] = true
+			v := *value
+			unique = append(unique, &v)
+		}
+	}
+	sortByBucket(unique, func(value *int64) uint32 {
+		if value == nil {
+			return 0
+		}
+		return longHash(*value)
+	})
+	return unique
+}
+
+// longHash Long#hashCode。
+func longHash(value int64) uint32 {
+	return uint32(uint64(value) ^ (uint64(value) >> 32))
+}
+
+// sortByBucket 按 HashMap 的桶下标（spread(hash) & (容量-1)）稳定排序，容量按元素数推算。
+func sortByBucket[T any](unique []T, hash func(T) uint32) {
 	capacity := 16
 	for len(unique) > capacity*3/4 {
 		capacity *= 2
 	}
 	mask := uint32(capacity - 1)
-	bucket := func(value int64) uint32 {
-		h := uint32(uint64(value) ^ (uint64(value) >> 32))
+	bucket := func(value T) uint32 {
+		h := hash(value)
 		return (h ^ (h >> 16)) & mask
 	}
 	sort.SliceStable(unique, func(i, j int) bool { return bucket(unique[i]) < bucket(unique[j]) })
-	return unique
 }
