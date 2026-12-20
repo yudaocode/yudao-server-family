@@ -5,6 +5,7 @@ import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
+import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { roleResp, type RoleRespVO, RoleSaveReqVO } from './role.dto.js';
 import { RoleService } from './role.service.js';
 
@@ -58,7 +59,7 @@ export class RoleController {
     const name = query.string('name');
     const code = query.string('code');
     const status = query.int('status');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     const ts = await ctx.tenantScope();
     const result = await this.roles.getRolePage(ts, { page, name, code, status, createTime });

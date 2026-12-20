@@ -191,7 +191,7 @@ export class AdminUserRepository {
   }
 
   /** 逻辑删除范围内的一行并填充审计列（deleteById，audit 为 updateAudit 的结果），返回删除的行数。 */
-  deleteById(manager: EntityManager, ts: TenantScope, ds: DataPermissionScope, id: bigint, audit: Record<string, string>): Promise<number> {
+  deleteById(manager: EntityManager, ts: TenantScope, ds: DataPermissionScope, id: bigint, audit: Record<string, string | null>): Promise<number> {
     const query = ds.users(applyTenant(manager.createQueryBuilder().update(Tables.USERS), ts)).andWhere('id = :id', { id: sqlValue(id) });
     return markDeleted(query, audit);
   }

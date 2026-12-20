@@ -8,6 +8,7 @@ import { sendSuccessJson } from '../../framework/web/json/json-response.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
+import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { messageResp } from './notify.dto.js';
 import { NotifyMessageService } from './notify-message.service.js';
 
@@ -39,7 +40,7 @@ export class NotifyMessageController {
     const userType = query.int('userType');
     const templateCode = query.string('templateCode');
     const templateType = query.int('templateType');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     const ts = await ctx.tenantScope();
     const result = await this.messages.getNotifyMessagePage(ts, { page, userId, userType, templateCode, templateType, createTime });
@@ -52,7 +53,7 @@ export class NotifyMessageController {
     const query = ctx.query();
     const page = query.page(true);
     const readStatus = query.bool('readStatus');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     const ts = await ctx.tenantScope();
     const result = await this.messages.getMyNotifyMessagePage(ts, { page, readStatus, createTime }, ctx.requireLoginUser().id, UserType.ADMIN);

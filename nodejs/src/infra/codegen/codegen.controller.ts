@@ -7,6 +7,7 @@ import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
+import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { attachmentHeaders } from '../file/file.controller.js';
 import {
   codegenColumnResp,
@@ -54,7 +55,7 @@ export class CodegenController {
     const tableName = query.string('tableName');
     const tableComment = query.string('tableComment');
     const className = query.string('className');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     await ctx.authorize();
     const result = await this.codegen.getCodegenTablePage({ page, tableName, tableComment, className, createTime });

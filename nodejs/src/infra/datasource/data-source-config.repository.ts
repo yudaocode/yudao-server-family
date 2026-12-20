@@ -68,7 +68,7 @@ export class DataSourceConfigRepository {
   }
 
   /** deleteById / deleteByIds：逻辑删除并填充审计列（audit 为 updateAudit 的结果）；空集合不执行。 */
-  deleteByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     if (ids.length === 0) {
       return Promise.resolve(0);
     }

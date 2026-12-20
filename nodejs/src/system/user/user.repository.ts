@@ -76,8 +76,8 @@ export class UserRepository {
   }
 
   /**
-   * AdminUserServiceImpl#updateUserLogin：写 login_ip、login_date、update_time；请求带有效登录令牌时
-   * DefaultDBFieldHandler 还会写 updater。时间为服务端时区的本地时间文本。
+   * AdminUserServiceImpl#updateUserLogin：写 login_ip、login_date、update_time 与 updater（请求带有效登录令牌时为该用户，
+   * 匿名为 NULL）。时间为服务端时区的本地时间文本。
    */
   async updateLogin(
     manager: EntityManager,
@@ -87,10 +87,13 @@ export class UserRepository {
     operator: bigint | null,
     now: string,
   ): Promise<void> {
-    const values: Record<string, string> = { login_ip: ip, login_date: now, update_time: now };
-    if (operator !== null) {
-      values.updater = operator.toString();
-    }
+    // updateById：updater 是填充字段，匿名登录时写 NULL
+    const values: Record<string, string | null> = {
+      login_ip: ip,
+      login_date: now,
+      update_time: now,
+      updater: operator === null ? null : operator.toString(),
+    };
     const query = manager
       .createQueryBuilder()
       .update(Tables.USERS)

@@ -28,3 +28,8 @@ export function hashSetOrder<T extends bigint | null>(values: readonly T[]): T[]
   const buckets = new Map(unique.map((value) => [value, bucket(value)]));
   return unique.sort((a, b) => (buckets.get(a) ?? 0) - (buckets.get(b) ?? 0));
 }
+
+/** JacksonTypeHandler 写 `Set<Long>` 列的 JSON 文本：按 {@link hashSetOrder} 的顺序，null 成员写成 `null`。 */
+export function longSetJson(values: ReadonlyArray<bigint | null>): string {
+  return `[${hashSetOrder(values).map((value) => (value === null ? 'null' : String(value))).join(',')}]`;
+}

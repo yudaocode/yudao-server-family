@@ -22,6 +22,7 @@ import { RedisCaptchaStore } from './framework/redis/captcha-store.js';
 import { connectRedis } from './framework/redis/redis.js';
 import type { SseHub } from './framework/sse/sse-hub.js';
 import { apiLogMiddleware } from './framework/web/api-log.js';
+import { httpFirewallMiddleware } from './framework/web/http-firewall.js';
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from './framework/web/http-middleware.js';
 import type { WebSocketHub } from './framework/websocket/websocket-hub.js';
 import { SSE_HUB } from './infra/api/sse-sender.api.js';
@@ -77,6 +78,7 @@ async function bootstrap(): Promise<void> {
     new ExpressAdapter(server),
     { bodyParser: false, logger: new NestPinoLogger() },
   );
+  app.use(httpFirewallMiddleware());
   app.use(corsMiddleware());
   app.use(apiLogMiddleware({ dispatcher: app.get(ApiLogDispatcher), accessLogEnable: config.accessLogEnable }));
   app.use(rawBodyMiddleware());

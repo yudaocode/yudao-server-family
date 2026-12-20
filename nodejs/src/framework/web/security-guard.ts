@@ -25,7 +25,7 @@ import { headerLong } from './http-middleware.js';
 import { multipartFailure } from './binding/multipart.js';
 import { type RequestState, requestState } from './request-state.js';
 import { writeError } from './respond.js';
-import { ACCESS_METADATA, type Access, isTenantIgnorePath, routeMethodsFor } from './route.js';
+import { ACCESS_METADATA, type Access, isPathPermitAll, isTenantIgnorePath, routeMethodsFor } from './route.js';
 
 const logger = getLogger('security');
 
@@ -259,14 +259,15 @@ function checkMultipart(request: Request): void {
 }
 
 /**
- * 未匹配的路由与方法不匹配（Go NoRoute、NoMethod 同一套顺序）：未登录 401；已登录时 API 路径先过
+ * 未匹配的路由与方法不匹配（Go NoRoute、NoMethod 同一套顺序）：未登录 401（按路径放行的路由除外）；之后 API 路径先过
  * TenantSecurityWebFilter（是否忽略租户按路径判断）；路径存在但方法不对时 405（Java 在查找处理器时抛出，不经过
  * 切换租户的拦截器）；否则过切换租户的校验后 404。
  */
 export async function handleUnmatchedRoute(request: Request, response: Response): Promise<void> {
   try {
     const state = requestState(request);
-    if (state.loginUser === null) {
+    // 按路径放行（不限方法）的路由：匿名请求同样不要求登录，走到查找处理器才报 405、404
+    if (state.loginUser === null && !isPathPermitAll(request.path)) {
       throw exception(GlobalErrorCodes.UNAUTHORIZED);
     }
     if (isApiPath(request.path)) {

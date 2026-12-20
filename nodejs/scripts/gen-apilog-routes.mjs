@@ -200,7 +200,10 @@ async function nodeRouteKeys() {
   const keys = registeredRoutes()
     .filter((route) => route.path.startsWith('/admin-api') || route.path.startsWith('/app-api'))
     .map((route) => {
-      const spring = route.path.replace(/\/:([A-Za-z0-9_]+)/g, '/{$1}').replace(/\/\*[A-Za-z0-9_]*$/, '/**');
+      const spring = route.path
+        .replace(/\/:([A-Za-z0-9_]+)/g, '/{$1}')
+        .replace(/\/\*[A-Za-z0-9_]*$/, '/**')
+        .replace(/\{\/\}$/, '/**');
       return `${route.method === 'HEAD' ? 'GET' : route.method} ${spring}`;
     });
   return [...new Set(keys)].sort();
@@ -241,7 +244,8 @@ function render(keys, routes) {
 const args = process.argv.slice(2);
 const outAt = args.indexOf('--out');
 const output = outAt >= 0 ? path.resolve(args[outAt + 1]) : DEFAULT_OUTPUT;
-const javaRoot = args.find((arg, index) => index !== outAt && index !== outAt + 1);
+// 没有 --out 时 outAt 为 -1，不能把下标 0（outAt + 1）当成 --out 的值排除
+const javaRoot = args.find((arg, index) => outAt < 0 || (index !== outAt && index !== outAt + 1));
 if (javaRoot === undefined) {
   fail('用法：node scripts/gen-apilog-routes.mjs <yudao-boot-mini-jdk17 仓库根目录> [--out <输出文件>]');
 }

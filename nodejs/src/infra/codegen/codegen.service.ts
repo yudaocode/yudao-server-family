@@ -9,7 +9,7 @@ import { insertAudit, setIfNotNull, updateAudit } from '../../framework/db/colum
 import { transaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, exception0, GlobalErrorCodes, SystemError } from '../../framework/common/exception/service-exception.js';
+import { exception, GlobalErrorCodes, SystemError } from '../../framework/common/exception/service-exception.js';
 import type { LongList } from '../../framework/web/binding/request-params.js';
 import { DataSourceConfigService } from '../datasource/data-source-config.service.js';
 import { ErrorCodes } from '../enums/error-code.js';
@@ -22,7 +22,6 @@ import { type CodegenColumn, CodegenRepository, type CodegenTable, type CodegenT
 import { execute, type GenFile, simpleClassNameOf, UnsupportedTemplateError } from './engine/engine.js';
 import { dbTypeOfUrl, type DbTable, type DbTableInfo, MetaReader } from './meta/meta.js';
 import { lowerFirst, removePrefix, upperFirst } from './meta/naming.js';
-import { UnrepresentableFieldError } from './templates/templates-node.js';
 import { DbType } from '../../framework/db/enums/db-type.js';
 
 /** bit(1) 列的写入值。 */
@@ -254,9 +253,9 @@ export class CodegenService {
         }
         let matched = false;
         for (const column of req.columns) {
-          if (column.id === null) {
-            // column.getId().equals(...) 遇到 null 编号时 NPE
-            throw new SystemError('子表关联字段校验时字段编号为 null');
+          if (column === null || column.id === null) {
+            // column.getId().equals(...) 遇到 null 成员或 null 编号时 NPE
+            throw new SystemError('子表关联字段校验时字段或字段编号为 null');
           }
           if (column.id === table.subJoinColumnId) {
             matched = true;
@@ -286,8 +285,9 @@ export class CodegenService {
       setIfNotNull(tableValues, 'tree_parent_column_id', table.treeParentColumnId);
       setIfNotNull(tableValues, 'tree_name_column_id', table.treeNameColumnId);
       await this.repository.updateTableById(manager, found.id, tableValues);
+      // BeanUtils.toBean(List)：CollectionUtils#convertList 滤掉 null 成员
       for (const column of req.columns) {
-        if (column.id === null) {
+        if (column === null || column.id === null) {
           continue;
         }
         const values: Record<string, unknown> = updateAudit(this.now(), operator);
@@ -411,7 +411,7 @@ export class CodegenService {
   /**
    * CodegenServiceImpl#generationCodes：校验表与字段存在、主表的子表与关联字段，取数据源的数据库类型，再生成代码
    * （engine.ts）。数据源不存在时 Java 取 getUrl 空指针，按系统异常。首版不支持的前端与模板类型在这些校验之后返回
-   * 「功能未实现」；NestJS 生成物表示不了的属性名（templates-node.ts 的 UnrepresentableFieldError）同样返回 501，文案写明冲突。
+   * 「功能未实现」。重复的 Java 属性名同 Java 照常生成（生成物编译不过，模块说明里写明，见 templates-node.ts）。
    */
   async generationCodes(tableId: bigint): Promise<GenFile[]> {
     const table = await this.getCodegenTable(tableId);
@@ -447,10 +447,6 @@ export class CodegenService {
     } catch (error) {
       if (error instanceof UnsupportedTemplateError) {
         throw exception(GlobalErrorCodes.NOT_IMPLEMENTED);
-      }
-      if (error instanceof UnrepresentableFieldError) {
-        // Java 照常生成（DO 里重复声明同名属性，编译不过）；NestJS 生成物表示不了，同样按功能未实现，文案写明冲突的属性与字段
-        throw exception0(GlobalErrorCodes.NOT_IMPLEMENTED.code, error.message);
       }
       throw error;
     }

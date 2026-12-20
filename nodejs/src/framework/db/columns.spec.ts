@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { insertedId, nonNullIds, parseLongSet, parseNullableLongSet, putRequestedId, updateAudit } from './columns.js';
+import { auditColumns, insertedId, nonNullIds, parseLongSet, parseNullableLongSet, putRequestedId, updateAudit } from './columns.js';
 
 describe('Set<Long> JSON 列', () => {
   it('NULL、空白为 null，[] 为空集合，去重保持首次出现顺序', () => {
@@ -43,8 +43,13 @@ describe('创建时请求里的 id', () => {
 });
 
 describe('逻辑删除的审计列', () => {
-  it('update_time 取应用时钟；有操作者时写 updater', () => {
+  // MyBatis-Plus 的填充字段（INSERT_UPDATE）在 SET 里不加非空判断：匿名时 updater 照写 NULL
+  it('update_time 取应用时钟；updater 总是写，匿名时为 NULL', () => {
     expect(updateAudit('2026-12-07 01:00:00', 318n)).toEqual({ update_time: '2026-12-07 01:00:00', updater: '318' });
-    expect(updateAudit('2026-12-07 01:00:00', null)).toEqual({ update_time: '2026-12-07 01:00:00' });
+    expect(updateAudit('2026-12-07 01:00:00', null)).toEqual({ update_time: '2026-12-07 01:00:00', updater: null });
+  });
+  it('插入的 creator、updater 匿名时为 NULL（不落到列默认值空串）', () => {
+    expect(auditColumns(null)).toEqual({ creator: null, updater: null });
+    expect(auditColumns(7n)).toEqual({ creator: '7', updater: '7' });
   });
 });

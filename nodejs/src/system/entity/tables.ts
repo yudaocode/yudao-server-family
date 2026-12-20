@@ -13,7 +13,7 @@
  * 按令牌值识别访问令牌、刷新令牌时显式忽略租户（Java selectByAccessToken / selectByRefreshToken 标注
  * @TenantIgnore），见 oauth2/token.repository.ts。
  */
-import { bitToBoolean, nonNullIds, parseNullableLongSet, toBigInt, toBigIntOrNull, toInt, toStringOrNull } from '../../framework/db/columns.js';
+import { bitToBoolean, parseNullableLongSet, toBigInt, toBigIntOrNull, toInt, toStringOrNull } from '../../framework/db/columns.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 
 export const Tables = {
@@ -106,7 +106,8 @@ export interface Role {
   code: string;
   status: number;
   dataScope: number | null;
-  dataScopeDeptIds: bigint[] | null;
+  /** 可含 null 成员（Java 写入的 `[null]`、`[139,null]`），原样参与数据范围的合并。 */
+  dataScopeDeptIds: Array<bigint | null> | null;
 }
 
 export const ROLE_AUTH_COLUMNS = ['id', 'code', 'status', 'data_scope', 'data_scope_dept_ids'];
@@ -117,13 +118,9 @@ export function toRole(row: Row): Role {
     code: String(row.code),
     status: toInt(row.status),
     dataScope: row.data_scope === null || row.data_scope === undefined ? null : toInt(row.data_scope),
-    // Java 写入的历史行可能含 null 成员（`[null]`、`[139,null]`）：只用有效编号组成数据范围
-    dataScopeDeptIds: deptIdsOrNull(parseNullableLongSet(row.data_scope_dept_ids)),
+    // Java 写入的历史行可能含 null 成员：同 Java 原样并入数据范围，拼部门条件时按 DeptDataPermissionRule 拆箱失败
+    dataScopeDeptIds: parseNullableLongSet(row.data_scope_dept_ids),
   };
-}
-
-function deptIdsOrNull(ids: Array<bigint | null> | null): bigint[] | null {
-  return ids === null ? null : nonNullIds(ids);
 }
 
 /** MenuDO.ID_ROOT：根菜单的编号。 */

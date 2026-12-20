@@ -150,7 +150,7 @@ export class DeptRepository {
     ts: TenantScope,
     ds: DataPermissionScope,
     ids: readonly bigint[],
-    audit: Record<string, string>,
+    audit: Record<string, string | null>,
   ): Promise<number> {
     if (ids.length === 0) {
       return 0;

@@ -2,7 +2,7 @@
 // @ApiAccessLog）取 Node 已登记路由的子集生成，不要手改。重建：pnpm build && node scripts/gen-apilog-routes.mjs <Java 仓库根目录>
 import type { RouteMeta } from './routes.js';
 
-/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 252 条。 */
+/** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 253 条。 */
 export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'DELETE /admin-api/infra/codegen/delete': { module: '管理后台 - 代码生成器', name: '删除数据库的表和字段定义', operateType: -1 },
   'DELETE /admin-api/infra/codegen/delete-list': { module: '管理后台 - 代码生成器', name: '批量删除数据库的表和字段定义', operateType: -1 },
@@ -172,6 +172,7 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/system/user/page': { module: '管理后台 - 用户', name: '获得用户分页列表', operateType: -1 },
   'GET /admin-api/system/user/profile/get': { module: '管理后台 - 用户个人中心', name: '获得登录用户信息', operateType: -1 },
   'GET /admin-api/system/user/simple-list': { module: '管理后台 - 用户', name: '获取用户精简信息列表', operateType: -1 },
+  'GET /app-api/system/area/tree': { module: '用户 App - 地区', name: '获得地区树', operateType: -1 },
   'POST /admin-api/infra/codegen/create-list': { module: '管理后台 - 代码生成器', name: '基于数据库的表结构，创建代码生成器的表和字段定义', operateType: -1 },
   'POST /admin-api/infra/config/create': { module: '管理后台 - 参数配置', name: '创建参数配置', operateType: -1 },
   'POST /admin-api/infra/data-source-config/create': { module: '管理后台 - 数据源配置', name: '创建数据源配置', operateType: -1 },

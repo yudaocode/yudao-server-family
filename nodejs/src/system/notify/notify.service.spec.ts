@@ -46,7 +46,7 @@ async function failure(promise: Promise<unknown>): Promise<ServiceException | Sy
 
 describe('NotifyTemplateService', () => {
   function build(rows: NotifyTemplate[]) {
-    const calls = { insert: [] as Array<Record<string, unknown>>, update: [] as Array<[bigint, Record<string, unknown>]>, deleted: [] as Array<[bigint[], Record<string, string>]> };
+    const calls = { insert: [] as Array<Record<string, unknown>>, update: [] as Array<[bigint, Record<string, unknown>]>, deleted: [] as Array<[bigint[], Record<string, string | null>]> };
     const repository = {
       selectById: async (_m: EntityManager, _c: ZoneClock, id: bigint) => rows.find((row) => row.id === id) ?? null,
       selectByCode: async (_m: EntityManager, _c: ZoneClock, code: string, limit: number) => rows.filter((row) => row.code === code).slice(0, limit),
@@ -59,7 +59,7 @@ describe('NotifyTemplateService', () => {
         calls.update.push([id, values]);
         return 1;
       },
-      deleteByIds: async (_m: EntityManager, ids: readonly bigint[], audit: Record<string, string>) => {
+      deleteByIds: async (_m: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>) => {
         calls.deleted.push([[...ids], audit]);
         return ids.length;
       },
@@ -70,7 +70,7 @@ describe('NotifyTemplateService', () => {
   const req = (overrides: Partial<Record<keyof NotifyTemplateSaveReqVO, unknown>>): NotifyTemplateSaveReqVO =>
     ({ id: null, name: '名', code: 'new', type: 1, nickname: '昵', content: '你好 {name} {name}', status: 0, remark: null, ...overrides }) as NotifyTemplateSaveReqVO;
 
-  it('创建：参数名从内容解析写成 JSON 数组，审计列有操作人，请求里的 id 照写，remark 为 null 不写', async () => {
+  it('创建：参数名从内容解析写成 JSON 数组，审计列总写（匿名为 NULL），请求里的 id 照写，remark 为 null 不写', async () => {
     const { service, calls } = build([]);
     expect(await service.createNotifyTemplate(5n, req({}))).toBe(100n);
     const values = calls.insert[0] ?? {};
@@ -81,8 +81,8 @@ describe('NotifyTemplateService', () => {
 
     expect(await service.createNotifyTemplate(null, req({ id: 55n, remark: 'r' }))).toBe(55n);
     const withId = calls.insert[1] ?? {};
-    expect(withId).toMatchObject({ id: 55n, remark: 'r' });
-    expect('creator' in withId).toBe(false);
+    // MyBatis-Plus insert 的填充字段不加非空判断：匿名时 creator、updater 写 NULL（不落到列默认值）
+    expect(withId).toMatchObject({ id: 55n, remark: 'r', creator: null, updater: null });
   });
 
   it('创建：编码重复', async () => {
@@ -113,7 +113,7 @@ describe('NotifyTemplateService', () => {
     expect(calls.deleted[0]?.[0]).toEqual([1n]);
     expect(calls.deleted[0]?.[1]).toMatchObject({ updater: '3' });
     expect(calls.deleted[1]?.[0]).toEqual([8n, 9n]);
-    expect(Object.keys(calls.deleted[1]?.[1] ?? {})).toEqual(['update_time']);
+    expect(calls.deleted[1]?.[1]).toEqual({ update_time: expect.any(String), updater: null });
   });
 
   it('按编码取模板（selectOne）：多于一行按系统异常', async () => {
@@ -235,7 +235,8 @@ describe('NotifyMessageService', () => {
     expect(calls.list).toEqual([10]);
   });
 
-  it('标记已读：写 read_status、read_time、update_time，有操作人时写 updater', async () => {
+  // update(entity, wrapper) 带实体，MyBatis-Plus 照填 update_time、updater（匿名为 NULL）
+  it('标记已读：写 read_status、read_time、update_time、updater', async () => {
     const { service, calls } = build();
     await service.updateNotifyMessageRead(ts, 4n, [1n, 2n], 4n, 2);
     await service.updateAllNotifyMessageRead(ts, null, 4n, 2);
@@ -243,6 +244,7 @@ describe('NotifyMessageService', () => {
     expect(calls.update[0]?.values).toMatchObject({ read_status: 1, updater: '4' });
     expect(calls.update[0]?.values.read_time).toBe(calls.update[0]?.values.update_time);
     expect(calls.update[1]?.ids).toBeNull();
-    expect(Object.keys(calls.update[1]?.values ?? {}).sort()).toEqual(['read_status', 'read_time', 'update_time']);
+    expect(Object.keys(calls.update[1]?.values ?? {}).sort()).toEqual(['read_status', 'read_time', 'update_time', 'updater']);
+    expect(calls.update[1]?.values.updater).toBeNull();
   });
 });

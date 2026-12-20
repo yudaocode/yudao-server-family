@@ -7,7 +7,8 @@ import type { Request } from 'express';
 
 import { exception0, GlobalErrorCodes, typeMismatch } from '../../common/exception/service-exception.js';
 import { absentValue, dtoFields, validateDto } from './dto.js';
-import { bodyMissing, coerceField, decodeJsonBytes, JsonNumber, type JsonValue, requireObject } from '../json/json-decode.js';
+import { bodyMissing, coerceField, JsonNumber, type JsonValue } from '../json/json-decode.js';
+import { bindJsonObjectStream } from '../json/json-stream.js';
 import { requestState } from '../request-state.js';
 
 /** MimeType#toString：type/subtype 小写，参数原样以 `;` 连接。 */
@@ -43,7 +44,16 @@ export function bindJsonBody<T extends object>(request: Request, dto: new () => 
   if (state.body?.overflow) {
     throw exception0(GlobalErrorCodes.BAD_REQUEST.code, '请求体过大，请调整后重试');
   }
-  const instance = assignFields(dto, requireObject(decodeJsonBytes(bytes)), '');
+  const instance = new dto();
+  const target = instance as Record<string, unknown>;
+  const fields = dtoFields(dto);
+  for (const field of fields) {
+    target[field.name] = absentValue(dto, field.name);
+  }
+  // Jackson 边读边绑定：先出现的成员先转换，重复的键逐次赋值（最后一个生效，前一个的类型错误照报）
+  bindJsonObjectStream(bytes.toString('utf8'), fields, (name, value) => {
+    target[name] = value;
+  });
   validateDto(instance);
   return instance;
 }

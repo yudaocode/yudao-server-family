@@ -210,7 +210,7 @@ export class SocialRepository {
   }
 
   /** deleteById / deleteByIds：逻辑删除并填充审计列。 */
-  deleteClientByIds(manager: EntityManager, ts: TenantScope, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteClientByIds(manager: EntityManager, ts: TenantScope, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     if (ids.length === 0) {
       return Promise.resolve(0);
     }

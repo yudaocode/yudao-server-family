@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { execute, type GenColumnInput, type GenFile, type GenTableInput } from './engine/engine.js';
-import { UnrepresentableFieldError } from './templates/templates-node.js';
 
 interface FixtureCase {
   name: string;
@@ -89,6 +88,22 @@ function aliasColumn(javaField: string, columnName: string, listOperation = true
   };
 }
 
+/**
+ * 评审 R1-GLM-01 的组合：审计列 creator 的属性改名为 auditCreator（四个操作开关关闭），业务列 v_one 的属性改名为 creator，
+ * 普通对照 v_dollar 为 normalPrice。
+ */
+function aliasCase(base: FixtureCase): FixtureCase {
+  const columns = base.columns.map((column) =>
+    column.columnName === 'creator'
+      ? { ...column, javaField: 'auditCreator', createOperation: false, updateOperation: false, listOperation: false, listOperationResult: true }
+      : column,
+  );
+  if (!columns.some((column) => column.columnName === 'creator')) {
+    throw new Error('夹具缺少 creator 列');
+  }
+  return { name: 'alias', table: base.table, columns: [...columns, aliasColumn('creator', 'v_one'), aliasColumn('normalPrice', 'v_dollar')] };
+}
+
 afterAll(() => {
   rmSync(CHECK_DIR, { recursive: true, force: true });
   rmSync(TSCONFIG, { force: true });
@@ -112,7 +127,8 @@ describe('生成的 TypeScript 后端代码', () => {
     expect(dto).toContain('  birth!: LocalDate | null;');
     expect(dto).toContain('  birth: LocalDate | null;');
     expect(files.get('service.ts')).toContain(`setIfNotNull(values, 'birth', req.birth === null ? null : req.birth.toString());`);
-    expect(files.get('controller.ts')).toContain(`birth: query.dateRange('birth'),`);
+    // BETWEEN 的数组字段：pageReqVO.vm 先 @Schema 再 @DateTimeFormat，类型错误文案按这个顺序列注解
+    expect(files.get('controller.ts')).toContain(`birth: query.dateRange('birth', SCHEMA_THEN_DATE_TIME_FORMAT),`);
     // 非 BETWEEN 的 DATE 条件：pageReqVO.vm 的 LocalDate 只带 @Schema（不带 @DateTimeFormat），只认 yyyy-MM-dd；类型错误文案带 @Schema 全名
     expect(repository).toContain('  hired: string | null;');
     expect(repository).toContain("eqIfPresent(query, qualifiedColumn(manager, 't', 'hired'), req.hired);");
@@ -153,33 +169,60 @@ describe('生成的 TypeScript 后端代码', () => {
     expect(dto).toContain('    PriceTag: row.PriceTag,');
   });
 
-  it('表示不了的属性名在生成时报错，不略过任何一列', () => {
+  it('固定列按物理列认定：审计列改了属性名、业务列叫 creator 时各写各的列（R1-GLM-01）', () => {
+    const base = fixtures()[0]!;
+    const table: GenTableInput = { ...base.table, parentMenuId: null };
+    const files = new Map(execute('MYSQL', table, aliasCase(base).columns).map((file) => [file.path.split('.').slice(-2).join('.'), file.code]));
+    const repository = files.get('repository.ts') ?? '';
+    // 业务列 v_one（属性 creator）进模型并读写自己的列；审计列 creator 的固定属性让名为 $creator
+    expect(repository).toContain('    creator: toStringOrNull(row.v_one),');
+    expect(repository).toContain('    $creator: toStringOrNull(row.creator),');
+    expect(repository).toContain("'v_one', 'v_dollar', 'tenant_id', 'creator',");
+    expect(repository).toContain("eqIfPresent(query, qualifiedColumn(manager, 't', 'v_one'), req.creator);");
+    expect(repository).not.toContain('auditCreator: toStringOrNull');
+    const service = files.get('service.ts') ?? '';
+    expect(service).toContain("setIfNotNull(values, 'v_one', req.creator);");
+    expect(service).not.toContain("setIfNotNull(values, 'creator'");
+    const dto = files.get('dto.ts') ?? '';
+    // 响应：业务属性 creator 取业务列，审计列按改后的 JSON 键 auditCreator 取固定属性
+    expect(dto).toContain('    creator: row.creator,');
+    expect(dto).toContain('    auditCreator: row.$creator,');
+    expect(dto).not.toContain('  auditCreator!:');
+    // 分页条件里的 page 与主键属性同样让名
+    const paged = execute('MYSQL', table, [...base.columns, aliasColumn('page', 'v_page')]);
+    const pagedRepository = paged.find((file) => file.path.endsWith('.repository.ts'))?.code ?? '';
+    expect(pagedRepository).toContain('PageQuery {\n  $page: PageParam;\n');
+    expect(pagedRepository).toContain('  page: string | null;\n}');
+    expect(pagedRepository).toContain("eqIfPresent(query, qualifiedColumn(manager, 't', 'v_page'), req.page);");
+    expect(pagedRepository).toContain('      req.$page,\n');
+    expect(paged.find((file) => file.path.endsWith('.controller.ts'))?.code).toContain('      $page: query.page(true),\n');
+    const keyed = base.columns.map((column) => (column.primaryKey ? { ...column, javaField: 'uid' } : column));
+    const keyedRepository = execute('MYSQL', table, [...keyed, aliasColumn('id', 'v_id')]).find((file) => file.path.endsWith('.repository.ts'))?.code ?? '';
+    expect(keyedRepository).toContain('    $id: toBigInt(row.id),');
+    expect(keyedRepository).toContain('    id: toStringOrNull(row.v_id),');
+  });
+
+  it('重复的属性名同 Java 照常生成，模块说明写明冲突，不略过任何一列', () => {
     const base = fixtures()[0]!;
     const table: GenTableInput = { ...base.table, parentMenuId: null };
     const generate = (...extra: GenColumnInput[]): GenFile[] => execute('MYSQL', table, [...base.columns, ...extra]);
-    // 两列的属性名完全相同：一个 JSON 键带不了两个值（修订前略过第二列，创建、修改报成功而该列一直为 NULL）
-    expect(() => generate(aliasColumn('sharedPrice', 'v_first'), aliasColumn('sharedPrice', 'v_second'))).toThrow(
-      new UnrepresentableFieldError('sharedPrice', ['v_first', 'v_second'], '重复'),
+    const files = generate(aliasColumn('sharedPrice', 'v_first'), aliasColumn('sharedPrice', 'v_second'));
+    expect(files.length).toBe(10);
+    const service = files.find((file) => file.path.endsWith('.service.ts'))?.code ?? '';
+    expect(service).toContain("setIfNotNull(values, 'v_first', req.sharedPrice);");
+    expect(service).toContain("setIfNotNull(values, 'v_second', req.sharedPrice);");
+    expect(files.find((file) => file.path.endsWith('.module.ts'))?.code).toContain(
+      '注意：属性名 sharedPrice 重复（字段 v_first、v_second），一个 JSON 键带不了两个值，生成物不能通过编译，请调整字段的 Java 属性名。',
     );
-    expect(() => generate(aliasColumn('sharedPrice', 'v_first'), aliasColumn('sharedPrice', 'v_second'))).toThrow(
-      '属性名(sharedPrice)重复（字段 v_first、v_second），NestJS 生成物无法分别读写，请调整字段的 Java 属性名',
-    );
-    // 与主键同名的普通列（有主键时模型的 id 是主键）、BaseDO 字段重复
-    expect(() => generate(aliasColumn('id', 'v_id'))).toThrow('属性名(id)重复（字段 id、v_id）');
-    expect(() => generate(aliasColumn('createTime', 'v_created'))).toThrow('属性名(createTime)重复（字段 create_time、v_created）');
-    const keyed = base.columns.map((column) => (column.primaryKey ? { ...column, javaField: 'uid' } : column));
-    expect(() => execute('MYSQL', table, [...keyed, aliasColumn('id', 'v_id')])).toThrow('属性名(id)与生成的主键属性重名（字段 v_id）');
-    // 查询条件里的 page 是分页参数；不进查询条件时照常生成
-    expect(() => generate(aliasColumn('page', 'v_page'))).toThrow('属性名(page)与生成的分页参数重名（字段 v_page）');
-    expect(generate(aliasColumn('page', 'v_page', false)).length).toBe(10);
-    // 只差大小写照常生成
-    expect(generate(aliasColumn('priceTag', 'v_small'), aliasColumn('PriceTag', 'v_cap')).length).toBe(10);
+    // 只差大小写是两个属性，没有冲突说明
+    const cased = generate(aliasColumn('priceTag', 'v_small'), aliasColumn('PriceTag', 'v_cap'));
+    expect(cased.find((file) => file.path.endsWith('.module.ts'))?.code).not.toContain('注意：');
   });
 
   // 每个夹具生成的代码写到 src 下的临时目录（相对路径引用 framework），经 tsc 与 ESLint 检查，结束后删除
   it('能通过 tsc 与 ESLint', () => {
     const cases = fixtures();
-    cases.push(oddCase(cases[0]!));
+    cases.push(oddCase(cases[0]!), aliasCase(cases[0]!));
     let count = 0;
     cases.forEach((c, index) => {
       const table: GenTableInput = { ...c.table, parentMenuId: c.table.parentMenuId === null ? null : BigInt(c.table.parentMenuId) };

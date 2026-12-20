@@ -1,9 +1,9 @@
 /**
  * 请求参数，对应 Servlet `request.getParameterValues`：查询串在前，再接请求体里的参数。JSON 体不算参数。
  *
- * 请求体参数按 Tomcat Request#parseParameters：只在 POST 时读 `application/x-www-form-urlencoded` 表单体，
- * 上限是 Tomcat 默认 maxPostSize 2 MiB（超限时没有请求体参数，查询串照常）。multipart/form-data 的文本字段对任何方法
- * 都是参数（multipart.ts）。
+ * 请求体参数按 Tomcat Request#parseParameters：POST 时读 `application/x-www-form-urlencoded` 表单体，
+ * 上限是 Tomcat 默认 maxPostSize 2 MiB（超限时没有请求体参数，查询串照常）；PUT、PATCH、DELETE 的表单体由 Spring Boot 的
+ * FormContentFilter 合入。multipart/form-data 的文本字段对任何方法都是参数（multipart.ts）。
  */
 import type { Request } from 'express';
 
@@ -13,6 +13,9 @@ import { requestState, tryRequestState } from '../request-state.js';
 
 /** Tomcat 默认 maxPostSize。 */
 export const FORM_MAX_POST_SIZE = 2 * 1024 * 1024;
+
+/** FormContentFilter 处理的方法（Spring 6.2 `FormContentFilter#HTTP_METHODS`）。 */
+const FORM_CONTENT_METHODS: ReadonlySet<string> = new Set(['PUT', 'PATCH', 'DELETE']);
 
 /** 解析 `a=1&b=2` 形式（`+` 为空格，百分号编码按 UTF-8 解码；解码失败的项跳过，同 Tomcat）。 */
 export function parseUrlEncoded(text: string): Array<[string, string]> {
@@ -80,6 +83,12 @@ function formParams(request: Request): Array<[string, string]> {
     params = (multipartFormOf(request)?.params ?? []).map(([name, value]) => [name, value]);
   } else if (request.method === 'POST' && contentType === 'application/x-www-form-urlencoded' && state.body !== null) {
     if (!state.body.overflow && state.body.bytes.length <= FORM_MAX_POST_SIZE) {
+      params = parseUrlEncoded(state.body.bytes.toString('utf8'));
+    }
+  } else if (FORM_CONTENT_METHODS.has(request.method) && contentType === 'application/x-www-form-urlencoded' && state.body !== null) {
+    // Spring Boot 默认的 FormContentFilter（在 Spring Security 与访问日志之前）：PUT、PATCH、DELETE 的表单体经
+    // FormHttpMessageConverter 读出后合入参数表，排在查询串之后，不受 maxPostSize 限制（超过本服务请求体上限的不读）
+    if (!state.body.overflow) {
       params = parseUrlEncoded(state.body.bytes.toString('utf8'));
     }
   }

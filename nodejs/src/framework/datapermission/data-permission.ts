@@ -11,13 +11,14 @@
  */
 import type { ObjectLiteral, SelectQueryBuilder, UpdateQueryBuilder } from 'typeorm';
 
+import { SystemError } from '../common/exception/service-exception.js';
 import { param } from '../db/where.js';
 
-/** DeptDataPermissionRespDTO。 */
+/** DeptDataPermissionRespDTO：deptIds 可含角色历史数据里的 null 成员（Java Set<Long>）。 */
 export interface DeptDataPermission {
   readonly all: boolean;
   readonly self: boolean;
-  readonly deptIds: readonly bigint[];
+  readonly deptIds: ReadonlyArray<bigint | null>;
 }
 
 type Query = SelectQueryBuilder<ObjectLiteral> | UpdateQueryBuilder<ObjectLiteral>;
@@ -62,6 +63,10 @@ export class DataPermissionScope {
   private apply<Q extends Query>(query: Q, deptColumn: string, userColumn: string | null): Q {
     if (this.ignored || this.permission.all) {
       return query;
+    }
+    if (this.permission.deptIds.includes(null)) {
+      // DeptDataPermissionRule#buildDeptExpression：convertList(deptIds, LongValue::new) 把 null 拆箱成 long 时 NPE
+      throw new SystemError('部门数据权限的部门编号含 null，DeptDataPermissionRule 拼条件时拆箱失败');
     }
     const hasDept = this.permission.deptIds.length > 0;
     const hasUser = this.permission.self && userColumn !== null && this.userId !== null;

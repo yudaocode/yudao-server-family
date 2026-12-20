@@ -4,6 +4,7 @@ import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
+import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { type LoginLogRespVO, LoginLogService } from './login-log.service.js';
 
 /** 导出 Excel 在 Excel 阶段实现。 */
@@ -26,7 +27,7 @@ export class LoginLogController {
     const userIp = query.string('userIp');
     const username = query.string('username');
     const status = query.bool('status');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     const ts = await ctx.tenantScope();
     return success(await this.logs.getLoginLogPage(ts, { page, userIp, username, status, createTime }));

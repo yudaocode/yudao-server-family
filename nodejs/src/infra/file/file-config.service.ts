@@ -16,6 +16,7 @@ import { readCommittedTransaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
+import { isJavaWhitespace } from '../../framework/common/util/string/string.js';
 import type { JavaValue } from '../../framework/common/util/json/json-value.js';
 import { ErrorCodes } from '../enums/error-code.js';
 import { type ClientConfig, parseClientConfig, parseStoredConfig } from './client/client-config.js';
@@ -33,14 +34,21 @@ function loadTestImage(): Buffer {
   return testImage;
 }
 
-/** 文件配置行与解析好的存储配置。 */
+/** 文件配置行与解析好的存储配置；库里的 config 是空白时为 null。 */
 export interface FileConfigWithClient {
   row: FileConfigRow;
-  config: ClientConfig;
+  config: ClientConfig | null;
 }
 
-/** 解析库里的 config：Java 读出每一行时由 FileClientConfigTypeHandler 解析，失败时整个查询按系统异常。 */
+/**
+ * 解析库里的 config：Java 读出每一行时由 FileClientConfigTypeHandler 解析，失败时整个查询按系统异常。MyBatis-Plus
+ * AbstractJsonTypeHandler 先判断 `StringUtils.isBlank(json)`（逐字符 Character#isWhitespace，不换行空格不算），空白时为 null、
+ * 不解析。
+ */
 function parsedOf(row: FileConfigRow): FileConfigWithClient {
+  if ([...row.config].every((ch) => isJavaWhitespace(ch.codePointAt(0)!))) {
+    return { row, config: null };
+  }
   try {
     return { row, config: parseStoredConfig(row.config) };
   } catch (error) {
@@ -61,7 +69,7 @@ export class FileConfigService {
     return this.dataSource.manager;
   }
 
-  private audit(operator: bigint | null): Record<string, string> {
+  private audit(operator: bigint | null): Record<string, string | null> {
     return updateAudit(this.clock.format(new Date()), operator);
   }
 
@@ -203,8 +211,11 @@ export class FileConfigService {
     return this.clientOf(rows[0]!);
   }
 
-  /** Java 按库里的 storage 选客户端、按 @class 解析配置，两者不一致时构造客户端失败。 */
+  /** Java 按库里的 storage 选客户端、按 @class 解析配置，两者不一致或配置为 null（NPE）时构造客户端失败。 */
   private clientOf({ row, config }: FileConfigWithClient): FileClient {
+    if (config === null) {
+      throw new SystemError(`文件配置 ${row.id} 的存储配置为空`);
+    }
     if (config.storage !== row.storage) {
       throw new SystemError(`文件配置 ${row.id} 的存储器 ${row.storage} 与配置类型不一致`);
     }

@@ -4,6 +4,7 @@ import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
+import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { apiAccessLogResp, type ApiAccessLogRespVO } from './api-log.dto.js';
 import { ApiLogService } from './api-log.service.js';
 
@@ -29,7 +30,7 @@ export class ApiAccessLogController {
     const userType = query.int('userType');
     const applicationName = query.string('applicationName');
     const requestUrl = query.string('requestUrl');
-    const beginTime = query.timeRange('beginTime');
+    const beginTime = query.timeRange('beginTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     const duration = query.int('duration');
     const resultCode = query.int('resultCode');
     query.done();

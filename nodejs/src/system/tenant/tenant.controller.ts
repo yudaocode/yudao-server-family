@@ -7,6 +7,7 @@ import { PERMIT_ALL_TENANT_IGNORE, requirePermission, Route } from '../../framew
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { DATE_TIME_FORMAT_THEN_SCHEMA } from '../../framework/web/binding/request-params.js';
 import { TenantAdminService } from './tenant-admin.service.js';
 import { tenantResp, type TenantRespVO as FullTenantRespVO, TenantSaveReqVO } from './tenant.dto.js';
 import { TenantService } from './tenant.service.js';
@@ -126,7 +127,7 @@ export class TenantController {
     const contactName = query.string('contactName');
     const contactMobile = query.string('contactMobile');
     const status = query.int('status');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     query.done();
     await ctx.authorize();
     const result = await this.admin.getTenantPage({ page, name, contactName, contactMobile, status, createTime });

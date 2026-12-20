@@ -132,10 +132,12 @@ done
 if [[ "$DB_KIND" == postgresql ]]; then
   DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
   # 部署步骤：原样脚本的 system_tenant_seq 落后于种子数据里已用的租户编号，执行部署方的序列校准脚本（只前移，
-  # 见 nodejs/AGENTS.md 第 6 节），根 SQL 不改。本轮账号是镜像的初始超级用户，即部署账号
-  (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -i -e PGPASSWORD "$DB_CONTAINER" \
+  # 见 nodejs/AGENTS.md 第 6 节），根 SQL 不改。本轮账号是镜像的初始超级用户，即部署账号。NOTICE 按
+  # client_min_messages=warning 不输出，失败时的 ERROR、HINT 照常写到 stderr，便于定位
+  (export PGPASSWORD="$DB_PASSWORD" PGOPTIONS='-c client_min_messages=warning'; \
+    docker_cmd exec -i -e PGPASSWORD -e PGOPTIONS "$DB_CONTAINER" \
     psql -X -q -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f - \
-    < "$NODE_DIR/scripts/postgresql-after-import.sql") >/dev/null 2>&1 || fail "执行 scripts/postgresql-after-import.sql 失败"
+    < "$NODE_DIR/scripts/postgresql-after-import.sql") >/dev/null || fail "执行 scripts/postgresql-after-import.sql 失败"
   DB_SCHEME=postgres
 else
   DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"

@@ -7,6 +7,7 @@ import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/rou
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import {
   type NotifyTemplateRespVO,
   NotifyTemplateSaveReqVO,
@@ -79,7 +80,7 @@ export class NotifyTemplateController {
     const code = query.string('code');
     const name = query.string('name');
     const status = query.int('status');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     await ctx.authorize();
     const result = await this.templates.getNotifyTemplatePage({ page, code, name, status, createTime });

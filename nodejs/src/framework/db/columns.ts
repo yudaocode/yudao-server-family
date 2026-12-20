@@ -3,6 +3,7 @@
  */
 import type { EntityManager, ObjectLiteral, SelectQueryBuilder, UpdateQueryBuilder } from 'typeorm';
 
+import { SystemError } from '../common/exception/service-exception.js';
 import { LocalDate } from '../common/util/date/local-date.js';
 import { DbType } from './enums/db-type.js';
 
@@ -184,14 +185,13 @@ export function notDeleted<Q extends SelectQueryBuilder<ObjectLiteral> | UpdateQ
 }
 
 /**
- * 审计字段（DefaultDBFieldHandler）：creator、updater 取本次请求的登录用户；匿名请求不写这两列（MyBatis-Plus
- * 不插入为 null 的字段，取列默认值）。
+ * 审计字段（DefaultDBFieldHandler）：creator、updater 取本次请求的登录用户；匿名请求写 SQL NULL。BaseDO 的这两个字段
+ * 标注 `fill = INSERT / INSERT_UPDATE`，MyBatis-Plus 的 insert 与 updateById 对填充字段不做非空判断，为 null 时照样写入
+ * NULL，不取列默认值（Java 9be291b8 双库实跑：匿名登录的登录日志、令牌两列都是 NULL）。
  */
-export function auditColumns(operator: bigint | null): Record<string, string> {
-  if (operator === null) {
-    return {};
-  }
-  return { creator: operator.toString(), updater: operator.toString() };
+export function auditColumns(operator: bigint | null): Record<string, string | null> {
+  const value = operator === null ? null : operator.toString();
+  return { creator: value, updater: value };
 }
 
 /** 查询参数：bigint 转成十进制文本交给驱动（mysql2 的转义不处理 bigint）。Date 由调用方先经 ZoneClock 格式化。 */
@@ -252,7 +252,13 @@ export async function insertRow(
     return id;
   }
   if (values.id !== undefined && values.id !== null) {
-    return toBigInt(values.id);
+    const explicit = toBigInt(values.id);
+    if (explicit < 0n) {
+      // 显式写入负数主键后，MySQL 在 OK 包里回报该值，Connector/J 按 BIGINT UNSIGNED 读成 2^64 + id，MyBatis 回填 Long
+      // 越界抛异常（系统异常）。行已写入：没有事务时保留，有事务时随事务回滚（Java 9be291b + MySQL 8.4 实跑）
+      throw new SystemError(`MySQL 回填的主键 ${(explicit + (1n << 64n)).toString()} 超出 Long 范围`);
+    }
+    return explicit;
   }
   const raw = result.raw as { insertId?: unknown } | undefined;
   return toBigInt(raw?.insertId);
@@ -278,15 +284,19 @@ export function isPostgres(manager: EntityManager): boolean {
 
 /**
  * 插入时的审计字段（DefaultDBFieldHandler#insertFill）：create_time、update_time 取服务端时区的当前时间；
- * 有登录用户时写 creator、updater。
+ * creator、updater 为登录用户，匿名为 NULL（见 auditColumns）。
  */
-export function insertAudit(now: string, operator: bigint | null): Record<string, string> {
+export function insertAudit(now: string, operator: bigint | null): Record<string, string | null> {
   return { create_time: now, update_time: now, ...auditColumns(operator) };
 }
 
-/** 更新时的审计字段（DefaultDBFieldHandler#updateFill）：update_time，有登录用户时写 updater。 */
-export function updateAudit(now: string, operator: bigint | null): Record<string, string> {
-  return operator === null ? { update_time: now } : { update_time: now, updater: operator.toString() };
+/**
+ * 按实体更新、按主键逻辑删除时的审计字段（DefaultDBFieldHandler#updateFill，updateById、deleteById、deleteByIds）：
+ * update_time 与 updater，匿名请求的 updater 写 NULL（填充字段不做非空判断）。`update(null, Wrapper)`、`delete(Wrapper)`
+ * 不填充，调用处不要用它。
+ */
+export function updateAudit(now: string, operator: bigint | null): Record<string, string | null> {
+  return { update_time: now, updater: operator === null ? null : operator.toString() };
 }
 
 /**
@@ -334,7 +344,7 @@ export async function executeUpdate(
  * update_time 取应用时钟的服务端时区时间（不依赖列的 ON UPDATE CURRENT_TIMESTAMP，数据库时区可能不同），
  * 有登录用户时写 updater。
  */
-export async function markDeleted(query: UpdateQueryBuilder<ObjectLiteral>, audit: Record<string, string> = {}): Promise<number> {
+export async function markDeleted(query: UpdateQueryBuilder<ObjectLiteral>, audit: Record<string, string | null> = {}): Promise<number> {
   return affectedRows(await notDeleted(query).set({ deleted: 1, ...audit }).execute());
 }
 

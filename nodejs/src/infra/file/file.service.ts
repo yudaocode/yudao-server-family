@@ -1,6 +1,6 @@
 /**
- * 文件（FileServiceImpl）。DB 存储器的内容与文件记录在同一事务里写入、删除（Java 没有事务）；LOCAL 的磁盘内容与记录跨资源，
- * 没有原子性。
+ * 文件（FileServiceImpl）。DB 存储器的内容与文件记录在同一事务里写入、删除（Java 没有事务）；LOCAL、FTP、SFTP、S3 的内容与
+ * 记录跨资源，没有原子性。
  */
 import { createHash } from 'node:crypto';
 
@@ -187,8 +187,9 @@ export class FileService {
   /**
    * 写入内容并登记文件记录，返回存储器给的访问 URL：
    * - DB 存储器：在同一事务里插入内容与记录，任一失败都不留下内容行（Java 分两次提交）；
-   * - LOCAL：先把内容发布到存储目录，再登记记录。两者跨资源，登记失败时新内容留在磁盘上（同路径覆盖时旧内容已被替换），
-   *   与 Java 相同。
+   * - LOCAL、FTP、SFTP、S3：先写入存储器，再登记记录。两者跨资源，登记失败时新内容留在存储器里（同路径覆盖时旧内容已被
+   *   替换），与 Java 相同（共用用例 RegistrationFailureKeepsObjectTest 按这个语义断言）；不做删除或恢复的补偿：同一天同名
+   *   上传写到同一路径，多条记录可以指向同一个对象，盲删会删掉别的记录引用的内容。
    */
   private async saveFile(client: FileClient, content: Buffer, values: Record<string, unknown>, operator: bigint | null): Promise<string> {
     const path = values.path as string;
@@ -206,8 +207,8 @@ export class FileService {
   }
 
   /**
-   * FileServiceImpl#presignPutUrl：校验路径与文件名类型后取主配置的预签名上传地址与访问地址。DB、LOCAL 不支持预签名，
-   * 按系统异常返回。
+   * FileServiceImpl#presignPutUrl：校验路径与文件名类型后取主配置的预签名上传地址与访问地址。只有 S3 支持预签名，DB、LOCAL、
+   * FTP、SFTP 按系统异常返回。
    */
   async presignPutUrl(name: string, directory: string): Promise<FilePresignedUrlRespVO> {
     const path = generateUploadPath(name, directory, this.clock);
@@ -292,7 +293,8 @@ export class FileService {
 
   /**
    * 在一个事务里逻辑删除编号为 ids 的记录并删除 files 的存储内容：DB 存储器的内容行同在事务里，一起提交或回滚；其它存储器
-   * （LOCAL）的内容在库里的部分都成功后、提交前逐个删除，删除失败时库里的改动回滚，已删的磁盘文件不恢复。
+   * （LOCAL、FTP、SFTP、S3）的内容在库里的部分都成功后、提交前逐个删除，删除失败（如 SFTP 的文件已不存在）时库里的改动回滚、
+   * 记录保留，已删的外部内容不恢复。
    */
   private async deleteFiles(
     operator: bigint | null,

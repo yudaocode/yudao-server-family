@@ -1,0 +1,4 @@
+# ssh2 的安装脚本只编译可选的原生加密加速（失败时回退纯 JS），cpu-features 同为可选：都不运行，SFTP 用纯 JS 实现
+allowBuilds:
+  cpu-features: false
+  ssh2: false

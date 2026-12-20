@@ -6,6 +6,7 @@ import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/rou
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { DATE_TIME_FORMAT_THEN_SCHEMA } from '../../framework/web/binding/request-params.js';
 import { TenantAdminService } from './tenant-admin.service.js';
 import { packageResp, type TenantPackageRespVO, TenantPackageSaveReqVO, type TenantPackageSimpleRespVO } from './tenant.dto.js';
 
@@ -58,7 +59,7 @@ export class TenantPackageController {
     const name = query.string('name');
     const status = query.int('status');
     const remark = query.string('remark');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     query.done();
     await ctx.authorize();
     const result = await this.admin.getTenantPackagePage({ page, name, status, remark, createTime });

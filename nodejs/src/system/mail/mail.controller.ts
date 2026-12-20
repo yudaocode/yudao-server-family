@@ -10,6 +10,7 @@ import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/rou
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { UserService } from '../user/user.service.js';
 import {
   accountResp,
@@ -150,7 +151,7 @@ export class MailTemplateController {
     const code = query.string('code');
     const name = query.string('name');
     const accountId = query.long('accountId');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     await ctx.authorize();
     const result = await this.mail.getMailTemplatePage({ page, status, code, name, accountId, createTime });
@@ -223,7 +224,7 @@ export class MailLogController {
     const accountId = query.long('accountId');
     const templateId = query.long('templateId');
     const sendStatus = query.int('sendStatus');
-    const sendTime = query.timeRange('sendTime');
+    const sendTime = query.timeRange('sendTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     await ctx.authorize();
     const result = await this.mail.getMailLogPage({ page, userId, userType, toMail, accountId, templateId, sendStatus, sendTime });

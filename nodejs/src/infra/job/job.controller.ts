@@ -5,6 +5,7 @@ import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
+import { DATE_TIME_FORMAT_THEN_SCHEMA } from '../../framework/web/binding/request-params.js';
 import { jobLogResp, type JobLogRespVO, jobResp, type JobRespVO, JobSaveReqVO } from './job.dto.js';
 import { JobService } from './job.service.js';
 import { JobLogService } from './job-log.service.js';
@@ -117,8 +118,8 @@ export class JobLogController {
     const page = query.page(true);
     const jobId = query.long('jobId');
     const handlerName = query.string('handlerName');
-    const beginTime = query.time('beginTime');
-    const endTime = query.time('endTime');
+    const beginTime = query.time('beginTime', DATE_TIME_FORMAT_THEN_SCHEMA);
+    const endTime = query.time('endTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     const status = query.int('status');
     query.done();
     await ctx.authorize();

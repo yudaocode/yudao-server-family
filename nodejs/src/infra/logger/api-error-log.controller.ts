@@ -4,6 +4,7 @@ import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
+import { DATE_TIME_FORMAT_THEN_SCHEMA } from '../../framework/web/binding/request-params.js';
 import { apiErrorLogResp, type ApiErrorLogRespVO } from './api-log.dto.js';
 import { ApiLogService } from './api-log.service.js';
 
@@ -39,7 +40,7 @@ export class ApiErrorLogController {
     const userType = query.int('userType');
     const applicationName = query.string('applicationName');
     const requestUrl = query.string('requestUrl');
-    const exceptionTime = query.timeRange('exceptionTime');
+    const exceptionTime = query.timeRange('exceptionTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     const processStatus = query.int('processStatus');
     query.done();
     const scope = await ctx.tenantScope();

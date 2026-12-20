@@ -107,6 +107,16 @@ describe('LocalDateTime[] 绑定与 Spring 实跑一致', () => {
 });
 
 /**
+ * 负数下标：BeanPropertyBindingResult 的 extractOldValueForEditor 先取旧值，负数下标在值转换之前抛 InvalidPropertyException，
+ * 值不合法也照样是系统异常（Java 9be291b8 双库实跑，共用 E2E test_binding_regressions 的 test_index_parsed_by_integer_parse_int）。
+ */
+describe('负数下标先于值转换按系统异常', () => {
+  it.each(['createTime[-1]=bad', 'createTime[-1]=2024-01-01 00:00:00', 'createTime[-01]=x'])('%s', (query) => {
+    expect(() => new QueryBinder(source(query)).timeValues('createTime')).toThrow(/^InvalidPropertyException: /);
+  });
+});
+
+/**
  * 阶段 9 Review R9-1、R9-5、R9-6、R9-7 的探针（output/…/nodejs/binder-probe-r9/BinderProbeR9.java，Spring 6.2.19）：
  * `!name`、`_name`、`name[]` 的相互组合与错误先后、`name[0]].x`、负数年份、`!name[0]`/`_name[0]`，以及 Boolean 字段转换失败的
  * 文案（Test Agent 跟进：回退 CustomBooleanEditor，回显原值）。每行为

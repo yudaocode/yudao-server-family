@@ -4,12 +4,12 @@
  * - 解析阶段保留数字字面量原文（JSON.parse reviver 的 `context.source`），不在进入 DTO 前丢精度；
  * - 开头的 UTF-8 BOM 跳过；空请求体与 `null` 是「request body 缺失」；只有空白是「请求参数类型错误」；
  * - 语法错误按系统异常；根值之后的多余输入不解析（Jackson 读完根值即停）；
- * - 同名成员 JSON.parse 取最后一个（Jackson 依次赋值，最后一个生效；前一个的类型错误 Jackson 会报，这里不报，
- *   记在 nodejs/AGENTS.md「与 Java 的差异」）。
+ * - 同名成员 JSON.parse 取最后一个。`@RequestBody` 不走这里，由 json-stream.ts 按 Jackson 边读边绑定（前一个同名成员的
+ *   类型错误照报）；这里只用于 WebSocket 消息等整体读取的场合。
  *
  * 字段的标量转换按 DTO 字段的 Java 类型（json-fields.ts），见 `coerceField`。
  */
-import { SystemError, typeMismatch } from '../../common/exception/service-exception.js';
+import { invalidFormat, SystemError, typeMismatch } from '../../common/exception/service-exception.js';
 import { isBlank, javaTrim } from '../../common/util/string/string.js';
 import { LocalDate } from '../../common/util/date/local-date.js';
 
@@ -246,8 +246,30 @@ function coerceString(value: JsonValue, path: string): string | null {
   throw typeMismatch(path);
 }
 
+/**
+ * DateTimeFormatter.ISO_DATE_TIME：整体不区分大小写（分隔符 `t`、偏移 `z` 都认），偏移之后可带 `[区域名]`（区分大小写），
+ * 区域名只能跟在偏移后面。小数点之后 0～9 位。
+ */
 const ISO_DATE_TIME =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|z|[+-]\d{2}:\d{2}(?::\d{2})?)?$/;
+  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{0,9}))?)?(?:(Z|z|[+-]\d{2}:\d{2}(?::\d{2})?)(?:\[([^\]]*)\])?)?$/;
+
+/**
+ * appendZoneRegionId 能解析的区域名（ZoneId.of 认得的 tzdb 名称，区分大小写）。Intl 认名称时不区分大小写并把别名换成
+ * 规范名：与规范名完全一致的直接认；别名（如 Asia/Kolkata 与 Asia/Calcutta 互为别名）要求每段以大写字母开头，tzdb 的
+ * 名称都是这样，`utc`、`asia/tokyo` 这类小写写法 Java 不认。
+ */
+function isZoneRegionId(id: string): boolean {
+  if (!/^[A-Za-z][A-Za-z0-9~/._+-]*$/.test(id)) {
+    return false;
+  }
+  let resolved: string;
+  try {
+    resolved = new Intl.DateTimeFormat('en-US', { timeZone: id }).resolvedOptions().timeZone;
+  } catch {
+    return false;
+  }
+  return resolved === id || id.split('/').every((segment) => /^[A-Z]/.test(segment));
+}
 const COMMON_DATE_TIME = /^(\d{4})([-/])(\d{2})\2(\d{2})(?: (\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?)?$/;
 const MAX_DATE_MILLIS = 8_640_000_000_000_000n;
 
@@ -319,7 +341,11 @@ function coerceDateTime(value: JsonValue, path: string): DateTimeInput | null {
     if (!match) {
       throw new SystemError(`字段 ${path} 的日期时间无法解析`);
     }
-    const [, y, mo, d, h, mi, s = '00', fraction, offset] = match as unknown as string[];
+    const [, y, mo, d, h, mi, s = '00', fraction, offset, zone] = match as unknown as string[];
+    // 偏移与区域名同时给出时 parseBest 按偏移换算时刻（Parsed#resolveInstant），区域名只需能解析
+    if (zone !== undefined && !isZoneRegionId(zone)) {
+      throw new SystemError(`字段 ${path} 的日期时间区域名无法解析`);
+    }
     if (!validLocal(y!, mo!, d!, h!, mi!, s)) {
       throw new SystemError(`字段 ${path} 的日期时间无法解析`);
     }
@@ -449,6 +475,10 @@ export function coerceField(kind: FieldKind, value: JsonValue, path: string): un
       if (value === null) {
         return null;
       }
+      if (value === '') {
+        // 空字符串不能强制转换成集合：InvalidFormatException，原值为空
+        throw invalidFormat('');
+      }
       if (!Array.isArray(value)) {
         throw typeMismatch(path);
       }
@@ -457,6 +487,9 @@ export function coerceField(kind: FieldKind, value: JsonValue, path: string): un
       // List<String>：同 longSet 只接受数组，成员按 String 转换，null 成员保留
       if (value === null) {
         return null;
+      }
+      if (value === '') {
+        throw invalidFormat('');
       }
       if (!Array.isArray(value)) {
         throw typeMismatch(path);

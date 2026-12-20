@@ -8,6 +8,7 @@ import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
+import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { SocialUserBindReqVO, socialUserBrief, socialUserResp, type SocialUserRespVO, SocialUserUnbindReqVO } from './social.dto.js';
 import { BindPurpose, SocialService } from './social.service.js';
 
@@ -73,7 +74,7 @@ export class SocialUserController {
     const type = query.int('type');
     const nickname = query.string('nickname');
     const openid = query.string('openid');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     const ts = await ctx.tenantScope();
     const result = await this.social.getSocialUserPage(ts, { page, type, nickname, openid, createTime });

@@ -8,7 +8,7 @@ import { ServiceException } from '../common/exception/service-exception.js';
 import { obtainAuthorization, TENANT_ID_HEADER, TOKEN_HEADER, TOKEN_PARAMETER } from '../security/login-user.js';
 import { UserType } from '../common/enums/user-type.js';
 import type { SecurityBackend } from '../security/security-backend.js';
-import { parameter } from './binding/params.js';
+import { FORM_MAX_POST_SIZE, parameter } from './binding/params.js';
 import { initRequestState } from './request-state.js';
 import { writeError } from './respond.js';
 
@@ -61,12 +61,23 @@ function isSameOrigin(request: Request, origin: string): boolean {
   return origin.toLowerCase() === `${request.protocol}://${request.headers.host ?? ''}`.toLowerCase();
 }
 
-/** 读取请求体原始字节（只读一次，超过上限后丢弃内容并标记）。没有请求体的请求不等待。 */
+/**
+ * 读取请求体原始字节（只读一次，超过上限后丢弃内容并标记）。没有请求体的请求不等待。
+ *
+ * Tomcat Request#parseParameters：POST 表单声明的 Content-Length 超过 maxPostSize 2 MiB 时不读正文（没有请求体参数），
+ * 照常进入过滤器与处理器；剩余正文超过 maxSwallowSize 2 MiB，响应后关闭连接。这里同样不等正文，标记为超限。
+ */
 export function rawBodyMiddleware(): RequestHandler {
-  return (request: Request, _response: Response, next: NextFunction) => {
+  return (request: Request, response: Response, next: NextFunction) => {
     const length = request.headers['content-length'];
     const chunked = request.headers['transfer-encoding'] !== undefined;
     if (!chunked && (length === undefined || length === '0')) {
+      next();
+      return;
+    }
+    if (!chunked && isOversizedFormPost(request, length)) {
+      bodyHolder.set(request, { bytes: Buffer.alloc(0), overflow: true });
+      response.setHeader('Connection', 'close');
       next();
       return;
     }
@@ -88,6 +99,18 @@ export function rawBodyMiddleware(): RequestHandler {
     });
     request.on('error', (error) => next(error));
   };
+}
+
+/** POST、`application/x-www-form-urlencoded`、声明的长度超过 Tomcat maxPostSize。 */
+function isOversizedFormPost(request: Request, length: string | undefined): boolean {
+  const contentType = (request.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase();
+  return (
+    request.method === 'POST' &&
+    contentType === 'application/x-www-form-urlencoded' &&
+    length !== undefined &&
+    /^\d+$/.test(length) &&
+    Number(length) > FORM_MAX_POST_SIZE
+  );
 }
 
 /** 请求体在认证中间件建立请求状态之前读出，先暂存。 */

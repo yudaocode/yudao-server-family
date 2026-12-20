@@ -263,7 +263,7 @@ export class CodegenRepository {
   }
 
   /** deleteById / deleteByIds：逻辑删除并填充审计列（audit 为 updateAudit 的结果）。 */
-  deleteTableByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteTableByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     return markDeleted(manager.createQueryBuilder().update(CODEGEN_TABLE_TABLE).andWhere('id IN (:...ids)', { ids: sqlValue(ids) }), audit);
   }
 
@@ -287,7 +287,7 @@ export class CodegenRepository {
   }
 
   /** CodegenColumnMapper#deleteByIds：逻辑删除并填充审计列。 */
-  deleteColumnsByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteColumnsByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     return markDeleted(manager.createQueryBuilder().update(CODEGEN_COLUMN_TABLE).andWhere('id IN (:...ids)', { ids: sqlValue(ids) }), audit);
   }
 

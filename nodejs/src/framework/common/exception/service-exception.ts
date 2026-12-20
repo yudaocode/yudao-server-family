@@ -72,6 +72,11 @@ export function typeMismatch(detail?: string): ServiceException {
   return exception0(GlobalErrorCodes.BAD_REQUEST.code, detail ? `请求参数类型错误:${detail}` : '请求参数类型错误');
 }
 
+/** InvalidFormatException：请求参数类型错误:{原值}，原值为空串时仍带冒号。 */
+export function invalidFormat(value: string): ServiceException {
+  return exception0(GlobalErrorCodes.BAD_REQUEST.code, `请求参数类型错误:${value}`);
+}
+
 /** Java 落到 defaultExceptionHandler 的情形（系统异常），带上内部原因，只写日志、不进响应。 */
 export class SystemError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {

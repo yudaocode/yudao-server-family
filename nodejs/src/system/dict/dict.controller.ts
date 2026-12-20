@@ -3,7 +3,7 @@ import { Controller, Inject } from '@nestjs/common';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { invalidParam } from '../../framework/common/exception/service-exception.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
-import { checkMaxLength } from '../../framework/web/binding/request-params.js';
+import { checkMaxLength, DATE_TIME_FORMAT_THEN_SCHEMA } from '../../framework/web/binding/request-params.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
@@ -66,7 +66,7 @@ export class DictController {
     const name = query.string('name');
     const type = query.string('type');
     const status = query.int('status');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     query.validate(() => checkMaxLength(type, 100, '字典类型类型长度不能超过100个字符'));
     query.done();
     await ctx.authorize();

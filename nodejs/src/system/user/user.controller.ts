@@ -9,6 +9,7 @@ import { type CommonResult, success } from '../../framework/common/pojo/common-r
 import { DictService } from '../dict/dict.service.js';
 import { DictTypes } from '../enums/index.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { AdminUserService } from './admin-user.service.js';
 import {
   userResp,
@@ -87,7 +88,7 @@ export class UserController {
     const username = query.string('username');
     const mobile = query.string('mobile');
     const status = query.int('status');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     const deptId = query.long('deptId');
     const roleId = query.long('roleId');
     query.done();

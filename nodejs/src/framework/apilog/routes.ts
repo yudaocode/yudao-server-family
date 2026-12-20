@@ -59,10 +59,14 @@ function compare(a: string, b: string): number {
 
 /**
  * 路由表的键。HEAD 由 GET 映射处理（Spring 没有单独的 HEAD 映射），元数据按 GET 查；operate_type 仍按实际方法推断。
- * Express 的路由模式换成 Spring 的写法：`:参数` 为 `{参数}`，末尾的 `*参数` 为 `**`。
+ * Express 的路由模式换成 Spring 的写法：`:参数` 为 `{参数}`，末尾的 `*参数` 为 `**`；末尾的 `{/}`（只为 `**` 匹配零段的
+ * `/get`、`/get/` 另登记的路由）同样为 `/**`。
  */
 function routeKey(method: string, pattern: string): string {
-  const spring = pattern.replace(/\/:([A-Za-z0-9_]+)/g, '/{$1}').replace(/\/\*[A-Za-z0-9_]*$/, '/**');
+  const spring = pattern
+    .replace(/\/:([A-Za-z0-9_]+)/g, '/{$1}')
+    .replace(/\/\*[A-Za-z0-9_]*$/, '/**')
+    .replace(/\{\/\}$/, '/**');
   return `${method === 'HEAD' ? 'GET' : method} ${spring}`;
 }
 

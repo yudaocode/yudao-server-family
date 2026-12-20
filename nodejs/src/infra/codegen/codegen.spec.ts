@@ -278,9 +278,9 @@ describe('修改请求的解析与校验（对照 CodegenUpdateReqVO 的 @Valid�
     expect(outcome({ table: { ...TABLE, moduleName: 'Bad' }, columns: [] })).toBe('400 请求参数不正确:模块名只能由小写字母和数字组成，且不能以数字开头');
     expect(outcome({ table: { ...TABLE, className: 'bad' }, columns: [] })).toBe('400 请求参数不正确:类名称必须以大写字母开头，且只能由字母和数字组成');
     expect(outcome({ table: TABLE, columns: [{ ...COLUMN, htmlType: null }] })).toBe('400 请求参数不正确:显示类型不能为空');
-    // null 成员：非 null 成员先校验，全部通过后按系统异常
+    // null 成员：@Valid 不校验 null 元素，非 null 成员照常校验；解析保留 null，服务层按 CollectionUtils#convertList 过滤
     expect(outcome({ table: TABLE, columns: [null, { ...COLUMN, htmlType: null }] })).toBe('400 请求参数不正确:显示类型不能为空');
-    expect(outcome({ table: TABLE, columns: [null, COLUMN] })).toBe('system');
+    expect(outcome({ table: TABLE, columns: [null, COLUMN] })).toBe('ok 2');
   });
 });
 

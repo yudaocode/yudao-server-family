@@ -225,7 +225,7 @@ export class MailRepository {
     return row === undefined ? null : convert(row);
   }
 
-  private markDeletedByIds(manager: EntityManager, table: string, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  private markDeletedByIds(manager: EntityManager, table: string, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     if (ids.length === 0) {
       return Promise.resolve(0);
     }
@@ -269,7 +269,7 @@ export class MailRepository {
     return executeUpdate(this.update(manager, Tables.MAIL_ACCOUNT).andWhere('id = :id', { id: sqlValue(id) }), values);
   }
 
-  deleteAccounts(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteAccounts(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     return this.markDeletedByIds(manager, Tables.MAIL_ACCOUNT, ids, audit);
   }
 
@@ -336,7 +336,7 @@ export class MailRepository {
     return executeUpdate(this.update(manager, Tables.MAIL_TEMPLATE).andWhere('id = :id', { id: sqlValue(id) }), values);
   }
 
-  deleteTemplates(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteTemplates(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     return this.markDeletedByIds(manager, Tables.MAIL_TEMPLATE, ids, audit);
   }
 

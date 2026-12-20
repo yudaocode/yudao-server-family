@@ -1,6 +1,6 @@
 /**
  * MySQL 与 PostgreSQL 写法不同的 SQL 片段（同 Java SqlDialectUtils、DbTypeEnum 的 PostgreSQL 分支，Go framework/db/dialect.go）。
- * 列名、表名只能是代码里的常量，值一律绑定参数。
+ * 表名、列名要么是代码里的常量，要么是经 quoteIdentifier 加引号的表结构标识符（代码生成物取自表结构的列名）；值一律绑定参数。
  */
 import type { EntityManager } from 'typeorm';
 

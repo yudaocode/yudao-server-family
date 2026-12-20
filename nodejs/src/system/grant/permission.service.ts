@@ -143,7 +143,8 @@ export class PermissionService {
     const roles = await this.getEnableUserRoleList(scope, userId);
     let all = false;
     let self = false;
-    const deptIds = new Set<bigint>();
+    // Java 的 HashSet 同样收下角色自定义范围里的 null 成员（拼条件时拆箱失败，见 DataPermissionScope）
+    const deptIds = new Set<bigint | null>();
     if (roles.length === 0) {
       return { all, self: true, deptIds: [] };
     }

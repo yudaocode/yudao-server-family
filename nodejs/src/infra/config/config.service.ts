@@ -131,10 +131,10 @@ export class ConfigService {
     return found;
   }
 
-  /** 管理侧查重取第一行。 */
+  /** ConfigServiceImpl#validateConfigKeyUnique：同样经 selectByKey（selectOne），已有多行同 key 时按系统异常、不写入。 */
   private async validateConfigKeyUnique(id: bigint | null, key: string): Promise<void> {
-    const found = (await this.repository.selectBy(this.manager, this.clock, 'config_key', key, 1))[0];
-    if (found !== undefined && (id === null || found.id !== id)) {
+    const found = await this.getConfigByKey(key);
+    if (found !== null && (id === null || found.id !== id)) {
       throw exception(ErrorCodes.CONFIG_KEY_DUPLICATE);
     }
   }

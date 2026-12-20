@@ -130,13 +130,13 @@ export class PermissionRepository {
     return rows.map((row) => toBigInt(row.user_id));
   }
 
-  async insertRoleMenus(manager: EntityManager, scope: TenantScope, roleId: bigint, menuIds: readonly bigint[], audit: Record<string, string>): Promise<void> {
+  async insertRoleMenus(manager: EntityManager, scope: TenantScope, roleId: bigint, menuIds: readonly bigint[], audit: Record<string, string | null>): Promise<void> {
     for (const menuId of menuIds) {
       await insertRow(manager, Tables.ROLE_MENU, { role_id: roleId, menu_id: menuId, ...audit, tenant_id: scope.insertId() });
     }
   }
 
-  async insertUserRoles(manager: EntityManager, scope: TenantScope, userId: bigint, roleIds: readonly bigint[], audit: Record<string, string>): Promise<void> {
+  async insertUserRoles(manager: EntityManager, scope: TenantScope, userId: bigint, roleIds: readonly bigint[], audit: Record<string, string | null>): Promise<void> {
     for (const roleId of roleIds) {
       await insertRow(manager, Tables.USER_ROLE, { user_id: userId, role_id: roleId, ...audit, tenant_id: scope.insertId() });
     }

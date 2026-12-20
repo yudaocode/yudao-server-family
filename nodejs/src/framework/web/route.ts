@@ -104,6 +104,14 @@ export function isTenantIgnorePath(path: string): boolean {
   return registry.some((route) => route.access.tenantIgnore === true && antMatch(route.path, path));
 }
 
+/**
+ * 路径是否属于按路径放行（不限方法）的路由：Java 模块的 AuthorizeRequestsCustomizer 按路径 permitAll，Spring Security
+ * 对任何方法都不要求登录（如下载路径的匿名 POST 走到 MVC 才报 405）。
+ */
+export function isPathPermitAll(path: string): boolean {
+  return registry.some((route) => route.access.pathPermitAll === true && antMatch(route.path, path));
+}
+
 /** 路径上登记了哪些方法：用于区分 404 与 405（main.ts 开启了严格、区分大小写的路由，与 Spring 6 一致）。 */
 export function routeMethodsFor(path: string): HttpMethodName[] {
   return registry.filter((route) => expressMatch(route.path, path)).map((route) => route.method);
@@ -111,9 +119,13 @@ export function routeMethodsFor(path: string): HttpMethodName[] {
 
 /**
  * Express 严格路由：分段逐个比较（区分大小写、不忽略尾随斜杠），`:参数` 匹配一个非空段；末段 `*参数` 匹配其余部分
- * （至少一个字符）。
+ * （至少一个字符）；末尾的 `{/}` 是可有可无的尾随斜杠。
  */
 function expressMatch(pattern: string, path: string): boolean {
+  if (pattern.endsWith('{/}')) {
+    const base = pattern.slice(0, -'{/}'.length);
+    return expressMatch(base, path) || expressMatch(`${base}/`, path);
+  }
   const patternParts = pattern.split('/');
   const pathParts = path.split('/');
   const last = patternParts.length - 1;

@@ -39,6 +39,13 @@ interface FirePlan {
   first: number;
 }
 
+/** Quartz scheduleJob/rescheduleJob 的「will never fire」（SchedulerException，按系统异常）。 */
+class TriggerWillNeverFireError extends SystemError {
+  constructor(expression: string) {
+    super(`Based on configured schedule, the given trigger will never fire: ${JSON.stringify(expression)}`);
+  }
+}
+
 @Injectable()
 export class JobService {
   /** 任务改动与调度对齐的锁（见文件注释）。 */
@@ -168,7 +175,8 @@ export class JobService {
 
   /**
    * JobServiceImpl#createJob：校验 CRON、处理器名唯一（查重取第一行）、处理器已登记；Java 加入 Quartz 时表达式不再触发
-   * （如过去的年份）或计算出错会抛异常并回滚，这里先算下一次触发，失败时按系统异常、不写库。请求里的 id 照写；Java 先以
+   * （如过去的年份）或计算出错会抛异常并回滚，这里先算下一次触发，失败时按系统异常、不写库；写库在事务里，写完（等过锁）
+   * 再按此刻重算一次，唯一的触发时刻已过时同样按系统异常并回滚（Quartz 在 INSERT 之后才建触发器）。请求里的 id 照写；Java 先以
    * INIT 插入、加入调度后改为 NORMAL，结果与直接写 NORMAL 相同。负数编号：Java 插入后回填生成键越界，createJob 有事务、
    * 随之回滚，不留行；这里在写库前返回同样的系统异常（同 Go）。PostgreSQL 上 @KeySequence 取序列值覆盖请求里的 id。
    */
@@ -205,12 +213,20 @@ export class JobService {
       }
       setIfNotNull(values, 'handler_param', req.handlerParam);
       let id: bigint;
+      let scheduled = plan;
       // 发出 INSERT 前确定的实际主键：PostgreSQL 上是序列值（请求里的 id 不生效），写库结果不确定时按它重读
       const key: InsertKey = { id: null };
       try {
-        id = await this.repository.insert(this.manager, values, key);
+        id = await this.manager.transaction(async (tx) => {
+          const inserted = await this.repository.insert(tx, values, key);
+          // Java 在事务里 INSERT 之后才 scheduleJob：等锁期间唯一的触发时刻已过时这里失败，事务回滚
+          scheduled = this.firstFireAfterWrite(cronExpression);
+          return inserted;
+        });
       } catch (error) {
-        await this.refresh(error, insertedRow(values, key.id, this.clock, now), [], plan);
+        if (!(error instanceof TriggerWillNeverFireError)) {
+          await this.refresh(error, insertedRow(values, key.id, this.clock, now), [], plan);
+        }
         throw error;
       }
       this.applyPlanned(
@@ -226,7 +242,7 @@ export class JobService {
           monitorTimeout: req.monitorTimeout ?? 0,
           createTime: now,
         },
-        plan,
+        scheduled,
       );
       return id;
     });
@@ -272,10 +288,17 @@ export class JobService {
         ...updateAudit(this.clock.format(new Date()), operator),
       };
       setIfNotNull(values, 'handler_param', req.handlerParam);
+      let scheduled = plan;
       try {
-        await this.repository.updateById(this.manager, job.id, values);
+        await this.manager.transaction(async (tx) => {
+          await this.repository.updateById(tx, job.id, values);
+          // Java 在事务里 updateById 之后才 rescheduleJob，同 createJob
+          scheduled = this.firstFireAfterWrite(cronExpression);
+        });
       } catch (error) {
-        await this.refresh(error, byIds([job.id]), [job.id], plan);
+        if (!(error instanceof TriggerWillNeverFireError)) {
+          await this.refresh(error, byIds([job.id]), [job.id], plan);
+        }
         throw error;
       }
       this.applyPlanned(
@@ -289,7 +312,7 @@ export class JobService {
           monitorTimeout: req.monitorTimeout ?? 0,
           handlerParam: req.handlerParam ?? job.handlerParam,
         },
-        plan,
+        scheduled,
       );
     });
   }
@@ -404,7 +427,7 @@ export class JobService {
 
   /**
    * Quartz scheduleJob/rescheduleJob 先计算第一次触发：没有时抛 SchedulerException（「will never fire」），计算出错时抛
-   * 运行时异常，都按系统异常。算出的第一次触发随后用于调度：写库期间这一时刻已过时同样触发一次（同 Go）。
+   * 运行时异常，都按系统异常。写库前先算一次以便不写库就失败；调度用写库后 firstFireAfterWrite 重算的结果。
    */
   private validateWillFire(expression: string): FirePlan {
     let first: number | null;
@@ -417,7 +440,20 @@ export class JobService {
       throw new SystemError(`计算 CRON 表达式 ${JSON.stringify(expression)} 的第一次触发失败`, { cause: error });
     }
     if (first === null) {
-      throw new SystemError(`Based on configured schedule, the given trigger will never fire: ${JSON.stringify(expression)}`);
+      throw new TriggerWillNeverFireError(expression);
+    }
+    return { expression, first };
+  }
+
+  /**
+   * 写库之后、提交之前按 Quartz 的方式重算第一次触发：触发器在此刻创建，startTime 为现在，
+   * CronTriggerImpl#computeFirstFireTime 取 startTime 前 1 秒之后的第一个时刻（之后已过的由 misfire 立即补触发）。
+   * 没有时抛错，调用方的事务回滚。表达式在写库前已校验过，这里不会解析失败。
+   */
+  private firstFireAfterWrite(expression: string): FirePlan {
+    const first = nextAfter(parseCron(expression), Date.now() - 1_000, this.scheduler.zoneOffsets());
+    if (first === null) {
+      throw new TriggerWillNeverFireError(expression);
     }
     return { expression, first };
   }
@@ -491,10 +527,12 @@ function checkGeneratedKey(id: bigint | null): void {
 }
 
 /**
- * 写库返回 MySQL 自己的错误（如主键或唯一键冲突、锁等待超时）：没有事务，这条语句在自动提交下已在服务端失败、没有写入。
- * 连接中断、超时等其它错误不能确定是否已提交。
+ * 写库返回数据库自己的错误（如主键或唯一键冲突、锁等待超时）：这条语句（或事务的提交）已在服务端失败、没有写入，不用回读。
+ * MySQL 为 mysql2 带 errno 与 sqlState、非 fatal 的错误；PostgreSQL 为 pg 的 DatabaseError（服务端 ErrorResponse，带五位
+ * SQLSTATE 的 code 与 severity），severity 为 FATAL、PANIC 的是会话被服务端终止，不能确定是否已提交。连接中断、超时等其它
+ * 错误同样不能确定，回读。
  */
-function notWritten(error: unknown): boolean {
+export function notWritten(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) {
     return false;
   }
@@ -502,6 +540,21 @@ function notWritten(error: unknown): boolean {
   if (typeof driverError !== 'object' || driverError === null) {
     return false;
   }
-  const { errno, sqlState, fatal } = driverError as { errno?: unknown; sqlState?: unknown; fatal?: unknown };
-  return typeof errno === 'number' && typeof sqlState === 'string' && fatal !== true;
+  const { errno, sqlState, fatal, severity, code } = driverError as {
+    errno?: unknown;
+    sqlState?: unknown;
+    fatal?: unknown;
+    severity?: unknown;
+    code?: unknown;
+  };
+  if (typeof errno === 'number' && typeof sqlState === 'string' && fatal !== true) {
+    return true;
+  }
+  return (
+    typeof severity === 'string' &&
+    severity !== 'FATAL' &&
+    severity !== 'PANIC' &&
+    typeof code === 'string' &&
+    /^[0-9A-Z]{5}$/.test(code)
+  );
 }

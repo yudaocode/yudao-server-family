@@ -196,8 +196,8 @@ export class OAuth2TokenRepository {
     });
   }
 
-  /** 删除时的审计列（MyBatis-Plus deleteById/deleteByIds 的填充）：update_time 取应用时钟，有登录用户时写 updater。 */
-  private deleteAudit(operator: bigint | null): Record<string, string> {
+  /** 删除时的审计列（MyBatis-Plus deleteById/deleteByIds 的填充）：update_time 取应用时钟，updater 为登录用户，匿名为 NULL。 */
+  private deleteAudit(operator: bigint | null): Record<string, string | null> {
     return updateAudit(this.clock.format(new Date()), operator);
   }
 

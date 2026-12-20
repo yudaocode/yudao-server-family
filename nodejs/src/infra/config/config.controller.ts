@@ -6,6 +6,7 @@ import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
+import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { ErrorCodes } from '../enums/error-code.js';
 import { configResp, type ConfigRespVO, ConfigSaveReqVO } from './config.dto.js';
 import { ConfigService } from './config.service.js';
@@ -74,7 +75,7 @@ export class ConfigController {
     const name = query.string('name');
     const key = query.string('key');
     const type = query.int('type');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     await ctx.authorize();
     const result = await this.configs.getConfigPage({ page, name, key, type, createTime });

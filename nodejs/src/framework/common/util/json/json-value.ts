@@ -15,10 +15,10 @@ import { javaDoubleString, quoteJson } from '../../../apilog/json.js';
 export type JavaKind = 'null' | 'bool' | 'string' | 'int' | 'long' | 'bigint' | 'double' | 'object' | 'array';
 
 /** Jackson 2.21.4 StreamReadConstraints 的默认上限，超出时按 JSON 处理异常（yudao 系统异常）。 */
-const MAX_DEPTH = 1000;
-const MAX_NUMBER_LENGTH = 1000;
-const MAX_NAME_BYTES = 50_000;
-const MAX_STRING_LENGTH = 20_000_000;
+export const MAX_DEPTH = 1000;
+export const MAX_NUMBER_LENGTH = 1000;
+export const MAX_NAME_BYTES = 50_000;
+export const MAX_STRING_LENGTH = 20_000_000;
 
 /** 超出 Jackson 的读取上限（嵌套深度、数字长度、名称与字符串长度）。 */
 export class JavaJsonLimitError extends Error {
@@ -221,7 +221,7 @@ function isSpace(code: number): boolean {
 const IDENTIFIER_PART = /^[$_\p{L}\p{Nd}\p{Nl}\p{Mn}\p{Mc}\p{Pc}\p{Sc}\p{Cf}]$/u;
 
 /** Java Character#isJavaIdentifierPart。 */
-function isJavaIdentifierPart(codePoint: number): boolean {
+export function isJavaIdentifierPart(codePoint: number): boolean {
   if (codePoint <= 0x08 || (codePoint >= 0x0e && codePoint <= 0x1b) || (codePoint >= 0x7f && codePoint <= 0x9f)) {
     return true; // isIdentifierIgnorable
   }

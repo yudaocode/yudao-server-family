@@ -167,7 +167,7 @@ export class FileConfigRepository {
   }
 
   /** deleteById / deleteByIds：逻辑删除并填充审计列。 */
-  deleteByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     if (ids.length === 0) {
       return Promise.resolve(0);
     }
@@ -227,7 +227,7 @@ export class FileRepository {
   }
 
   /** deleteById / deleteByIds：逻辑删除并填充审计列；不存在的编号匹配不到行。 */
-  deleteByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     if (ids.length === 0) {
       return Promise.resolve(0);
     }

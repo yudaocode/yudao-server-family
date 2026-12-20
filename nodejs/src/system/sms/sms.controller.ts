@@ -11,6 +11,7 @@ import { AUTHENTICATED, PERMIT_ALL_TENANT_IGNORE, requirePermission, Route } fro
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { DATE_TIME_FORMAT_THEN_SCHEMA } from '../../framework/web/binding/request-params.js';
 import { SmsChannelCode } from '../enums/sms-channel.js';
 import {
   channelResp,
@@ -75,7 +76,7 @@ export class SmsChannelController {
     const page = query.page(true);
     const status = query.int('status');
     const signature = query.string('signature');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     query.done();
     await ctx.authorize();
     const result = await this.sms.getSmsChannelPage({ page, status, signature, createTime });
@@ -151,7 +152,7 @@ export class SmsTemplateController {
     const content = query.string('content');
     const apiTemplateId = query.string('apiTemplateId');
     const channelId = query.long('channelId');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     query.done();
     await ctx.authorize();
     const result = await this.sms.getSmsTemplatePage({ page, type, status, code, content, apiTemplateId, channelId, createTime });
@@ -202,9 +203,9 @@ export class SmsLogController {
     const templateId = query.long('templateId');
     const mobile = query.string('mobile');
     const sendStatus = query.int('sendStatus');
-    const sendTime = query.timeRange('sendTime');
+    const sendTime = query.timeRange('sendTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     const receiveStatus = query.int('receiveStatus');
-    const receiveTime = query.timeRange('receiveTime');
+    const receiveTime = query.timeRange('receiveTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     query.done();
     await ctx.authorize();
     const result = await this.sms.getSmsLogPage({ page, channelId, templateId, mobile, sendStatus, sendTime, receiveStatus, receiveTime });

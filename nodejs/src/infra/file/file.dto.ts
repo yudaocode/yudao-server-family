@@ -25,7 +25,7 @@ export interface FileConfigRespVO {
   name: string;
   storage: number;
   master: boolean;
-  config: Record<string, string | number | boolean | null>;
+  config: Record<string, string | number | boolean | null> | null;
   remark: string | null;
   createTime: Date;
 }
@@ -36,7 +36,7 @@ export function fileConfigResp({ row, config }: FileConfigWithClient): FileConfi
     name: row.name,
     storage: row.storage,
     master: row.master,
-    config: config.toResponse(),
+    config: config === null ? null : config.toResponse(),
     remark: row.remark,
     createTime: row.createTime,
   };

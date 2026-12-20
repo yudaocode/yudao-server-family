@@ -248,6 +248,20 @@ export function optionalBool(source: ParamSource, name: string): boolean | null 
  */
 export const PAGE_REQ_VO_ANNOTATIONS: readonly string[] = ['io.swagger.v3.oas.annotations.media.Schema'];
 
+const DATE_TIME_FORMAT = 'org.springframework.format.annotation.DateTimeFormat';
+
+/** 时间字段只带 `@DateTimeFormat`（探针 VO）：下标写法转换失败时目标类型只写这一个注解。 */
+export const DATE_TIME_FORMAT_ONLY: readonly string[] = [DATE_TIME_FORMAT];
+
+/**
+ * 时间字段先 `@Schema` 后 `@DateTimeFormat`（pageReqVO.vm 的 BETWEEN 字段，及 UserPageReqVO 等手写 VO）：Spring 按字段上声明的
+ * 顺序写出注解（TypeDescriptor#toString），各 VO 的顺序见 e2e/support/fixtures/hand_datetime_java_probe.tsv。
+ */
+export const SCHEMA_THEN_DATE_TIME_FORMAT: readonly string[] = [PAGE_REQ_VO_ANNOTATIONS[0] ?? '', DATE_TIME_FORMAT];
+
+/** 时间字段先 `@DateTimeFormat` 后 `@Schema`（DictTypePageReqVO、TenantPageReqVO、JobLogPageReqVO 等）。 */
+export const DATE_TIME_FORMAT_THEN_SCHEMA: readonly string[] = [DATE_TIME_FORMAT, PAGE_REQ_VO_ANNOTATIONS[0] ?? ''];
+
 /** `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：两端都可能为空，值为本地时间文本。 */
 export type TimeRange = readonly [string | null, string | null];
 
@@ -277,11 +291,14 @@ function timeArrayMismatch(name: string, sourceType: string, shown: string, type
   );
 }
 
-/** `name[下标]` 一项转换失败：属性名带原样下标，回显第一个值（不去空白），目标类型带注解。 */
-function timeElementMismatch(key: string, sourceType: string, shown: string, type: TemporalType): Error {
+/**
+ * `name[下标]` 一项（或单个时间字段）转换失败：属性名带原样下标，回显第一个值（不去空白），目标类型按字段上声明的顺序带注解
+ * （annotations 为注解全名）。
+ */
+function timeElementMismatch(key: string, sourceType: string, shown: string, type: TemporalType, annotations: readonly string[]): Error {
   return invalidParam(
     `Failed to convert property value of type '${sourceType}' to required type '${type.javaType}' for property '${key}'; ` +
-      `Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat ${type.javaType}] for value [${shown}]`,
+      `Failed to convert from type [java.lang.String] to type [${[...annotations.map((annotation) => `@${annotation}`), type.javaType].join(' ')}] for value [${shown}]`,
   );
 }
 
@@ -527,9 +544,10 @@ export class QueryBinder {
   /**
    * 单个 `LocalDateTime` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，同 Go `PropTime`）：多个值取第一个
    * （ArrayToObjectConverter）；没有文本时为 null（ParserConverter 按 StringUtils#hasText）；有文本时不去首尾空白，格式不对
-   * 时回退 ISO，仍失败时报类型错误（单值的源类型为 String，多值为 String[]）。返回本地时间文本。
+   * 时回退 ISO，仍失败时报类型错误（单值的源类型为 String，多值为 String[]）。返回本地时间文本。annotations 为字段上的注解，
+   * 按声明顺序写进错误文案（见 {@link SCHEMA_THEN_DATE_TIME_FORMAT}）。
    */
-  time(name: string): string | null {
+  time(name: string, annotations: readonly string[] = DATE_TIME_FORMAT_ONLY): string | null {
     const { values, rank } = this.field(name);
     const first = values[0];
     if (first === undefined) {
@@ -537,7 +555,7 @@ export class QueryBinder {
     }
     const value = convertDateTime(first);
     if (value === undefined) {
-      this.record(name, timeElementMismatch(name, sourceTypeOf(values), first, LOCAL_DATE_TIME), rank);
+      this.record(name, timeElementMismatch(name, sourceTypeOf(values), first, LOCAL_DATE_TIME, annotations), rank);
       return null;
     }
     return value;
@@ -601,9 +619,12 @@ export class QueryBinder {
     return value;
   }
 
-  /** `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：Mapper 的 betweenIfPresent 只用前两项。 */
-  timeRange(name: string): TimeRange {
-    const values = this.timeValues(name);
+  /**
+   * `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：Mapper 的 betweenIfPresent 只用前两项。
+   * annotations 为字段上的注解（按声明顺序），用于下标写法的错误文案。
+   */
+  timeRange(name: string, annotations: readonly string[] = DATE_TIME_FORMAT_ONLY): TimeRange {
+    const values = this.timeValues(name, LOCAL_DATE_TIME, annotations);
     return [values[0] ?? null, values[1] ?? null];
   }
 
@@ -611,8 +632,8 @@ export class QueryBinder {
    * `LocalDate[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`，代码生成的 DATE 列）：数组的绑定规则同
    * {@link timeValues}，元素按 {@link parseLocalDate} 转换，错误文案的类型为 `java.time.LocalDate`；只用前两项。
    */
-  dateRange(name: string): DateRange {
-    const values = this.timeValues(name, LOCAL_DATE);
+  dateRange(name: string, annotations: readonly string[] = DATE_TIME_FORMAT_ONLY): DateRange {
+    const values = this.timeValues(name, LOCAL_DATE, annotations);
     return [values[0] ?? null, values[1] ?? null];
   }
 
@@ -627,13 +648,14 @@ export class QueryBinder {
    * - 下标取到与 `[` 配对的 `]` 为止，之后的字符忽略（`name[0]x`、`name[0]].x` 等同 `name[0]`）；整个参数名里有下标外的
    *   `.`（遇 `[`、`]` 翻转是否在下标内）或第一个下标之后又一个下标时是嵌套路径，LocalDateTime 无法自动创建，抛
    *   NullValueInNestedPathException；
-   * - 下标按 Integer#parseInt 解析（可带符号、前导零），失败抛 NumberFormatException；该项转换成功后，下标为负或不小于 256
-   *   （autoGrowCollectionLimit）而数组不够长时 Array.set 越界，抛 InvalidPropertyException。三者都不是绑定错误，按系统异常。
+   * - 下标按 Integer#parseInt 解析（可带符号、前导零），失败抛 NumberFormatException；下标为负时转换前取旧值即越界，
+   *   不小于 256（autoGrowCollectionLimit）而数组不够长时在该项转换成功后 Array.set 越界，都抛 InvalidPropertyException。
+   *   三者都不是绑定错误，按系统异常。
    *
    * 逐条结果与 Spring 实跑一致的用例见 testdata 下的 time-range-spring-probe.tsv、time-range-spring-probe-extra.tsv 与
    * time-range-spring-probe-r9.tsv。
    */
-  timeValues(name: string, type: TemporalType = LOCAL_DATE_TIME): Array<string | null> {
+  timeValues(name: string, type: TemporalType = LOCAL_DATE_TIME, annotations: readonly string[] = DATE_TIME_FORMAT_ONLY): Array<string | null> {
     const plain = this.source.raw(name);
     let array = plain.length > 0 ? this.timeArray(name, plain, NAMED, type) : null;
     const prefix = `${name}[`;
@@ -658,14 +680,19 @@ export class QueryBinder {
       if (parsedIndex === null) {
         throw new SystemError(`NumberFormatException: For input string: "${text}"`);
       }
+      const index = Number(parsedIndex);
+      if (index < 0) {
+        // BeanPropertyBindingResult 开启 extractOldValueForEditor：转换前先 Array.get(数组, 下标) 取旧值，负下标在这里越界，
+        // 值不合法也不会走到转换（Java 9be291b8 双库实跑 `createTime[-1]=bad` 为系统异常）
+        throw new SystemError(`InvalidPropertyException: Invalid array index in property path '${key}'`);
+      }
       const values = this.source.raw(key);
       const first = values[0] ?? '';
       const value = type.convert(first);
       if (value === undefined) {
-        this.record(key, timeElementMismatch(`${name}[${text}]`, sourceTypeOf(values), first, type));
+        this.record(key, timeElementMismatch(`${name}[${text}]`, sourceTypeOf(values), first, type, annotations));
         continue;
       }
-      const index = Number(parsedIndex);
       array ??= [];
       if (index >= array.length && index < AUTO_GROW_COLLECTION_LIMIT) {
         while (array.length <= index) {

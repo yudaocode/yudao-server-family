@@ -248,7 +248,7 @@ export class TenantAdminRepository {
   }
 
   /** deleteById / deleteByIds：逻辑删除并填充审计列（audit 为 updateAudit 的结果）。 */
-  deleteTenantsByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteTenantsByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     if (ids.length === 0) {
       return Promise.resolve(0);
     }
@@ -297,7 +297,7 @@ export class TenantAdminRepository {
   }
 
   /** deleteById / deleteByIds：逻辑删除并填充审计列（audit 为 updateAudit 的结果）。 */
-  deletePackagesByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deletePackagesByIds(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     if (ids.length === 0) {
       return Promise.resolve(0);
     }

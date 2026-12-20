@@ -16,8 +16,8 @@
 -- 最大编号、再按需 setval，两步之间不是原子的比较并更新，setval 立即生效且不随事务回滚。根 SQL 的序列是默认的 CACHE 1，
 -- 若改大了，旧会话预取的编号在 setval 之后仍会发出，必须先断开这些连接。
 --
--- 账号与 schema：用部署（运维）账号执行，不用服务运行账号。search_path 指向导入的业务 schema（脚本扫描 current_schema()
--- 里的表），账号要有该 schema 的 USAGE、system_tenant 与两张令牌表及全部带 tenant_id 的业务表的 SELECT、两条序列的
+-- 账号与 schema：用部署（运维）账号执行，不用服务运行账号。search_path 指向导入的业务 schema（脚本只扫描、读写
+-- current_schema() 里的表与序列，全部带 schema 限定；system_tenant、两张令牌表与两条序列不在其中时报错退出，不改序列），账号要有该 schema 的 USAGE、system_tenant 与两张令牌表及全部带 tenant_id 的业务表的 SELECT、两条序列的
 -- SELECT 与 UPDATE（setval 要 UPDATE），并且能看到这些表的全部行（见下面「行级安全」）。服务运行账号只需业务表的
 -- SELECT、INSERT、UPDATE、DELETE 与序列的 USAGE（nextval），用它执行本脚本时报缺少序列权限，序列不变。候选表从
 -- pg_catalog 列出（对所有账号可见），不用 information_schema：后者只列出账号有权限的表与列，没有 SELECT 的自定义业务表
@@ -40,9 +40,11 @@
 -- 值不大于已用编号时报错退出。
 DO $$
 DECLARE
+  schema_name text := current_schema();
   tenant_tables text[];
   hidden text;
   missing text;
+  absent text;
   t text;
   m bigint;
   pass int;
@@ -52,12 +54,31 @@ DECLARE
   token_next bigint;
   s record;
 BEGIN
+  -- schema 防错：扫描与读写都限定在 current_schema()，固定的三张表与两条序列必须在这个 schema 里。search_path 没有指向
+  -- 导入的业务 schema（第一个存在的 schema 不是它）时报错退出，不按搜索路径去别的 schema 解析同名对象；下面的表与序列
+  -- 一律带 schema 限定（临时 schema 里的同名表也不会遮住它们）
+  IF schema_name IS NULL THEN
+    RAISE EXCEPTION 'search_path 里没有存在的 schema，current_schema() 为空，没有改任何序列'
+      USING HINT = '把 search_path 设为导入根 SQL 的业务 schema 再执行';
+  END IF;
+  SELECT string_agg(obj.name, '、' ORDER BY obj.ord) INTO absent
+  FROM unnest(ARRAY['system_tenant', 'system_oauth2_access_token', 'system_oauth2_refresh_token',
+                    'system_tenant_seq', 'system_oauth2_access_token_seq']) WITH ORDINALITY AS obj(name, ord)
+  WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = schema_name AND c.relname = obj.name
+                      AND CASE WHEN obj.name LIKE '%\_seq' THEN c.relkind = 'S' ELSE c.relkind IN ('r', 'p') END);
+  IF absent IS NOT NULL THEN
+    RAISE EXCEPTION 'current_schema()（%）里没有 %：search_path 没有指向导入的业务 schema，没有改任何序列', schema_name, absent
+      USING HINT = '把 search_path 设为导入根 SQL 的业务 schema 再执行';
+  END IF;
+
   -- 租户编号的候选：当前 schema 里带整数 tenant_id 列的普通表与分区表的父表（分区随父表一起读，经父表读取时分区自己的
   -- 策略不生效），列未删除、类型为 int8/int4/int2；另加 system_tenant.id
   SELECT COALESCE(array_agg(CAST(c.relname AS text) ORDER BY c.relname), '{}') INTO tenant_tables
   FROM pg_catalog.pg_class c
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+  WHERE n.nspname = schema_name AND c.relkind IN ('r', 'p') AND NOT c.relispartition
     AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
                 WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
                   AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype));
@@ -66,7 +87,7 @@ BEGIN
   SELECT string_agg(CAST(c.relname AS text), '、' ORDER BY c.relname) INTO hidden
   FROM pg_catalog.pg_class c
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+  WHERE n.nspname = schema_name AND c.relkind IN ('r', 'p') AND NOT c.relispartition
     AND (CAST(c.relname AS text) = ANY (tenant_tables)
          OR c.relname IN ('system_tenant', 'system_oauth2_access_token', 'system_oauth2_refresh_token'))
     AND row_security_active(c.oid);
@@ -77,10 +98,11 @@ BEGIN
   END IF;
   PERFORM set_config('row_security', 'off', true);
 
-  -- 两条序列的权限：读 last_value 要 SELECT，setval 要 UPDATE
-  SELECT string_agg(name, '、') INTO missing
-  FROM unnest(ARRAY['system_tenant_seq', 'system_oauth2_access_token_seq']) AS name
-  WHERE NOT has_sequence_privilege(name, 'SELECT') OR NOT has_sequence_privilege(name, 'UPDATE');
+  -- 两条序列的权限：读 last_value 要 SELECT，setval 要 UPDATE；报错列表按固定顺序（租户序列在前）
+  SELECT string_agg(seq.name, '、' ORDER BY seq.ord) INTO missing
+  FROM unnest(ARRAY['system_tenant_seq', 'system_oauth2_access_token_seq']) WITH ORDINALITY AS seq(name, ord)
+  WHERE NOT has_sequence_privilege(format('%I.%I', schema_name, seq.name), 'SELECT')
+     OR NOT has_sequence_privilege(format('%I.%I', schema_name, seq.name), 'UPDATE');
   IF missing IS NOT NULL THEN
     RAISE EXCEPTION '当前账号对序列 % 缺少 SELECT 或 UPDATE 权限（setval 要 UPDATE），没有改任何序列', missing
       USING ERRCODE = 'insufficient_privilege';
@@ -88,25 +110,25 @@ BEGIN
 
   -- 第一遍读完全部最大编号与序列状态后再推进；第二遍按同一候选重扫核对
   FOR pass IN 1..2 LOOP
-    SELECT COALESCE(MAX(id), 0) INTO tenant_used FROM system_tenant;
+    EXECUTE format('SELECT COALESCE(MAX(id), 0) FROM %I.system_tenant', schema_name) INTO tenant_used;
     FOREACH t IN ARRAY tenant_tables LOOP
-      EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
+      EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I.%I', schema_name, t) INTO m;
       tenant_used := GREATEST(tenant_used, m);
     END LOOP;
     -- 刷新令牌与访问令牌都从 system_oauth2_access_token_seq 取主键
-    token_used := GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token),
-                           (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token));
+    EXECUTE format('SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM %1$I.system_oauth2_access_token), '
+                   '(SELECT COALESCE(MAX(id), 0) FROM %1$I.system_oauth2_refresh_token))', schema_name) INTO token_used;
     -- 下一次取号：is_called 为真时 last_value + 1，否则 last_value 本身
-    SELECT last_value, is_called INTO s FROM system_tenant_seq;
+    EXECUTE format('SELECT last_value, is_called FROM %I.system_tenant_seq', schema_name) INTO s;
     tenant_next := CASE WHEN s.is_called THEN s.last_value + 1 ELSE s.last_value END;
-    SELECT last_value, is_called INTO s FROM system_oauth2_access_token_seq;
+    EXECUTE format('SELECT last_value, is_called FROM %I.system_oauth2_access_token_seq', schema_name) INTO s;
     token_next := CASE WHEN s.is_called THEN s.last_value + 1 ELSE s.last_value END;
     EXIT WHEN pass = 2;
     IF tenant_next <= tenant_used THEN
-      PERFORM setval('system_tenant_seq', tenant_used);
+      PERFORM setval(format('%I.system_tenant_seq', schema_name), tenant_used);
     END IF;
     IF token_next <= token_used THEN
-      PERFORM setval('system_oauth2_access_token_seq', token_used);
+      PERFORM setval(format('%I.system_oauth2_access_token_seq', schema_name), token_used);
     END IF;
   END LOOP;
 

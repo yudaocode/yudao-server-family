@@ -5,6 +5,7 @@ import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/bind
 import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
+import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { fileConfigResp, type FileConfigRespVO, FileConfigSaveReqVO } from './file.dto.js';
 import { FileConfigService } from './file-config.service.js';
 
@@ -70,7 +71,7 @@ export class FileConfigController {
     const page = query.page(true);
     const name = query.string('name');
     const storage = query.int('storage');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     await ctx.authorize();
     const result = await this.configs.getFileConfigPage({ page, name, storage, createTime });

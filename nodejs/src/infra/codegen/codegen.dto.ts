@@ -1,4 +1,4 @@
-import { invalidParam, SystemError } from '../../framework/common/exception/service-exception.js';
+import { invalidParam } from '../../framework/common/exception/service-exception.js';
 import { Field, notNull, pattern, type SelfChecking, validateDto } from '../../framework/web/binding/dto.js';
 import type { JsonValue } from '../../framework/web/json/json-decode.js';
 import { bindNestedList, bindNestedObject } from '../../framework/web/binding/request-body.js';
@@ -152,16 +152,17 @@ export class CodegenUpdateBody {
   columns!: JsonValue | null;
 }
 
-/** 解析、校验后的 CodegenUpdateReqVO。 */
+/** 解析、校验后的 CodegenUpdateReqVO：columns 可以有 null 成员（@Valid 跳过），由 service 按 Java 的顺序处理。 */
 export interface CodegenUpdateReqVO {
   table: CodegenTableSaveReqVO;
-  columns: CodegenColumnSaveReqVO[];
+  columns: Array<CodegenColumnSaveReqVO | null>;
 }
 
 /**
  * 嵌套对象按同样的规则转换（类型错误带完整路径），再按 @Valid 校验：table、columns 非 null，table 的各字段与
  * @AssertTrue，columns 每个非 null 成员的各字段（多个违规时 Java 不保证取哪一条，这里按 table、columns 的顺序取第一条，
- * 同 Go）。columns 含 null 成员时 BeanUtils.toBean 后 updateById(null) 抛异常，按系统异常。
+ * 同 Go）。null 成员留给 service：子表模板的关联字段校验遇到它 NPE，其余情况 BeanUtils.toBean（CollectionUtils#convertList
+ * 过滤 null）后滤掉。
  */
 export function parseCodegenUpdate(body: CodegenUpdateBody): CodegenUpdateReqVO {
   const table = body.table === null ? null : bindNestedObject(body.table, CodegenTableSaveReqVO, 'table');
@@ -178,10 +179,7 @@ export function parseCodegenUpdate(body: CodegenUpdateBody): CodegenUpdateReqVO 
       validateDto(column);
     }
   }
-  if (columns.includes(null)) {
-    throw new SystemError('代码生成的字段定义含 null 成员');
-  }
-  return { table, columns: columns as CodegenColumnSaveReqVO[] };
+  return { table, columns };
 }
 
 /** DatabaseTableRespVO。 */

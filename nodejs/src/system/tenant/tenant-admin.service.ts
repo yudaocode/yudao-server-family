@@ -16,7 +16,7 @@ import { readCommittedTransaction, transaction } from '../../framework/db/databa
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
-import { hashSetOrder } from '../../framework/common/util/collection/hash-set-order.js';
+import { hashSetOrder, longSetJson } from '../../framework/common/util/collection/hash-set-order.js';
 import { isBlank } from '../../framework/common/util/string/string.js';
 import { getLogger } from '../../framework/config/logger.js';
 import { dispatchOperateLogs, type OperateLogRecord, type OperateLogRequest } from '../../framework/operatelog/operate-log.js';
@@ -52,16 +52,16 @@ const PACKAGE_ID_SYSTEM = 0n;
 
 const ROLE_NAME_TENANT_ADMIN = '租户管理员';
 
-/** 套餐 menuIds 含 null 成员：Java 把 null 写进 JSON 列（`[null]`），这里与 Go 一样按系统异常拒绝、不写库。 */
-function packageMenuIds(req: TenantPackageSaveReqVO): bigint[] {
+/**
+ * 套餐 menuIds 按 HashSet 顺序去重。null 成员与 Java 一样保留：JacksonTypeHandler 把它写进 JSON 列（`[null]`），
+ * 之后授予租户管理员角色时才因 system_role_menu.menu_id 不能为空失败（见 grantableMenuIds）。
+ */
+function packageMenuIds(req: TenantPackageSaveReqVO): Array<bigint | null> {
   const menuIds = req.menuIds;
   if (menuIds === null) {
     throw new SystemError('menuIds 为 null');
   }
-  if (menuIds.some((id) => id === null)) {
-    throw new SystemError('套餐的 menuIds 含 null 成员');
-  }
-  return hashSetOrder(menuIds as bigint[]);
+  return hashSetOrder(menuIds);
 }
 
 /**
@@ -75,7 +75,7 @@ function grantableMenuIds(menuIds: ReadonlyArray<bigint | null> | null): bigint[
   return (menuIds ?? []) as bigint[];
 }
 
-function sameList(left: ReadonlyArray<bigint | null> | null, right: readonly bigint[] | null): boolean {
+function sameList(left: ReadonlyArray<bigint | null> | null, right: ReadonlyArray<bigint | null> | null): boolean {
   if (left === null || right === null) {
     return left === right;
   }
@@ -328,7 +328,7 @@ export class TenantAdminService {
     const values: Record<string, unknown> = {
       name,
       status: req.status,
-      menu_ids: `[${menuIds.join(',')}]`,
+      menu_ids: longSetJson(menuIds),
       ...insertAudit(this.now(), operator),
     };
     putRequestedId(values, req.id);
@@ -354,7 +354,7 @@ export class TenantAdminService {
       const values: Record<string, unknown> = {
         name: req.name,
         status: req.status,
-        menu_ids: `[${menuIds.join(',')}]`,
+        menu_ids: longSetJson(menuIds),
         ...updateAudit(this.now(), operator),
       };
       setIfNotNull(values, 'remark', req.remark);

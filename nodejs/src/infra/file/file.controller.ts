@@ -6,7 +6,7 @@ import { invalidParam, SystemError } from '../../framework/common/exception/serv
 import { getLogger } from '../../framework/config/logger.js';
 import { formFile } from '../../framework/web/binding/multipart.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
-import { type ParamSource, requiredLong } from '../../framework/web/binding/request-params.js';
+import { type ParamSource, requiredLong, SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
@@ -137,7 +137,7 @@ export class FileController {
    * 放行、不限方法（HEAD 同样免登录）。路径取原始请求 URI 里第一个 `/get/` 之后的部分，按 HttpUtils#decodeUrlPath 解码
    * （`+` 保持字面）。路径不合法返回「文件路径不正确」；文件不存在返回 HTTP 404、空响应体；否则按 writeAttachment 输出。
    *
-   * Express 的 `*path` 至少匹配一个字符：`/{configId}/get` 与 `/{configId}/get/` 不进这里（Java 按系统异常，这里 404）。
+   * Express 的 `*path` 至少匹配一个字符：`/{configId}/get` 与 `/{configId}/get/` 由 {@link getFileContentWithoutPath} 处理。
    */
   @Route('GET', '/infra/file/:configId/get/*path', { permitAll: true, pathPermitAll: true, tenantIgnore: true })
   async getFileContent(@Req() request: Request, @Res() response: Response): Promise<void> {
@@ -165,6 +165,16 @@ export class FileController {
     response.end(content);
   }
 
+  /**
+   * `/{configId}/get` 与 `/{configId}/get/` 同样匹配 Java 的 `/get/**`：配置编号照常绑定（不是数字时 400），路径为空，
+   * Assert.notEmpty 抛出，按系统异常；免登录与租户规则同上。
+   */
+  @Route('GET', '/infra/file/:configId/get{/}', { permitAll: true, pathPermitAll: true, tenantIgnore: true })
+  getFileContentWithoutPath(@Req() request: Request): Promise<void> {
+    requiredLong(pathVariable('configId', request.params.configId as string | undefined), 'configId');
+    return Promise.reject(new SystemError('结尾的 path 路径必须传递'));
+  }
+
   /** FilePageReqVO（@Valid）。 */
   @Route('GET', '/infra/file/page', requirePermission('infra:file:query'))
   async getFilePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<FileRespVO>>> {
@@ -172,7 +182,7 @@ export class FileController {
     const page = query.page(true);
     const path = query.string('path');
     const type = query.string('type');
-    const createTime = query.timeRange('createTime');
+    const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
     await ctx.authorize();
     const result = await this.files.getFilePage({ page, path, type, createTime });

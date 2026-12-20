@@ -111,6 +111,18 @@ export class ClientConfig {
     return typeof value === 'string' ? value : '';
   }
 
+  /** Integer 字段：未设置时为 null。 */
+  int(name: string): number | null {
+    const value = this.values.get(name);
+    return typeof value === 'number' ? value : null;
+  }
+
+  /** Boolean 字段：未设置时为 null。 */
+  bool(name: string): boolean | null {
+    const value = this.values.get(name);
+    return typeof value === 'boolean' ? value : null;
+  }
+
   /** 按 Jackson 输出：`@class` 在前，其余字段按声明顺序，null 照常输出。 */
   toJson(): string {
     const parts = [`"@class":${quoteJson(this.configClass.name)}`];

@@ -301,7 +301,7 @@ export class SmsRepository {
     return row === undefined ? null : convert(row);
   }
 
-  private markDeletedByIds(manager: EntityManager, table: string, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  private markDeletedByIds(manager: EntityManager, table: string, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     if (ids.length === 0) {
       return Promise.resolve(0);
     }
@@ -346,7 +346,7 @@ export class SmsRepository {
     return executeUpdate(this.update(manager, Tables.SMS_CHANNEL).andWhere('id = :id', { id: sqlValue(id) }), values);
   }
 
-  deleteChannels(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteChannels(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     return this.markDeletedByIds(manager, Tables.SMS_CHANNEL, ids, audit);
   }
 
@@ -412,7 +412,7 @@ export class SmsRepository {
     return executeUpdate(this.update(manager, Tables.SMS_TEMPLATE).andWhere('id = :id', { id: sqlValue(id) }), values);
   }
 
-  deleteTemplates(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteTemplates(manager: EntityManager, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     return this.markDeletedByIds(manager, Tables.SMS_TEMPLATE, ids, audit);
   }
 

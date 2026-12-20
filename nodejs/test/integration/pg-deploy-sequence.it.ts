@@ -114,13 +114,19 @@ async function scalar(sql: string, parameters: unknown[] = []): Promise<bigint> 
   return BigInt(rows[0].v);
 }
 
-/** 以指定账号执行部署脚本（同 psql -f：一次发出全部语句），返回 NOTICE 文本；失败时抛出数据库错误。 */
-async function runDeploy(user: string, password: string): Promise<string[]> {
+/**
+ * 以指定账号执行部署脚本（同 psql -f：一次发出全部语句），返回 NOTICE 文本；失败时抛出数据库错误。searchPath 给出时
+ * 先在会话里设置 search_path（模拟部署账号的搜索路径没有指向导入的 schema）。
+ */
+async function runDeploy(user: string, password: string, searchPath?: string): Promise<string[]> {
   const client = clientOf(databaseName, user, password);
   const notices: string[] = [];
   client.on('notice', (notice) => notices.push(notice.message ?? ''));
   await client.connect();
   try {
+    if (searchPath !== undefined) {
+      await client.query(`SET search_path TO ${searchPath}`);
+    }
     await client.query(await readFile(DEPLOY_SQL, 'utf8'));
   } finally {
     await client.end();
@@ -295,6 +301,28 @@ describe.skipIf(!isPostgres())('PostgreSQL 部署脚本 postgresql-after-import.
     await expect(runDeploy(appRole, appPassword)).rejects.toThrow(
       '当前账号对序列 system_tenant_seq、system_oauth2_access_token_seq 缺少 SELECT 或 UPDATE 权限（setval 要 UPDATE），没有改任何序列',
     );
+    expect(await seq(TENANT_SEQ)).toEqual(before);
+    expect(await seq(TOKEN_SEQ)).toEqual(tokenBefore);
+  });
+
+  it('search_path 没有指向导入的 schema（第一个是空的业务外 schema）：报错退出，不按搜索路径去后面的 schema 改序列', async () => {
+    const other = `it_other_${tag}`;
+    await owner.query(`CREATE SCHEMA ${ident(other)}`);
+    await owner.query(`GRANT USAGE ON SCHEMA ${ident(other)} TO ${ident(deployRole)}`);
+    const before = await seq(TENANT_SEQ);
+    const tokenBefore = await seq(TOKEN_SEQ);
+    try {
+      await expect(runDeploy(deployRole, deployPassword, `${ident(other)}, public`)).rejects.toThrow(
+        `current_schema()（${other}）里没有 system_tenant、system_oauth2_access_token、system_oauth2_refresh_token、system_tenant_seq、system_oauth2_access_token_seq：search_path 没有指向导入的业务 schema，没有改任何序列`,
+      );
+      // 业务 schema 里只有同名的一张表时同样拒绝（序列仍在 public），按缺少的对象逐一列出
+      await owner.query(`CREATE TABLE ${ident(other)}.system_tenant (id bigint)`);
+      await expect(runDeploy(deployRole, deployPassword, `${ident(other)}, public`)).rejects.toThrow(
+        `current_schema()（${other}）里没有 system_oauth2_access_token、system_oauth2_refresh_token、system_tenant_seq、system_oauth2_access_token_seq：`,
+      );
+    } finally {
+      await owner.query(`DROP SCHEMA ${ident(other)} CASCADE`);
+    }
     expect(await seq(TENANT_SEQ)).toEqual(before);
     expect(await seq(TOKEN_SEQ)).toEqual(tokenBefore);
   });

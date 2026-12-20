@@ -10,8 +10,8 @@ import { insertAudit, insertedId, putRequestedId, setIfNotNull, updateAudit } fr
 import { transaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
-import { hashSetOrder } from '../../framework/common/util/collection/hash-set-order.js';
+import { exception } from '../../framework/common/exception/service-exception.js';
+import { longSetJson } from '../../framework/common/util/collection/hash-set-order.js';
 import {
   dispatchOperateLogs,
   OperateLogDiff,
@@ -110,7 +110,10 @@ export class RoleService {
     await dispatchOperateLogs(this.logs, ts.id, op, record);
   }
 
-  /** RoleServiceImpl#updateRoleDataScope：deptIds 为 null（JSON 显式 null）时不改该列；含 null 成员按系统异常。 */
+  /**
+   * RoleServiceImpl#updateRoleDataScope：先校验角色（内置角色不能修改）；deptIds 为 null（JSON 显式 null）时不改该列；
+   * null 成员同 Java 由 JacksonTypeHandler 原样写进 JSON 列（`[null]`，读取时拼部门条件按系统异常）。
+   */
   async updateRoleDataScope(
     operator: bigint | null,
     ts: TenantScope,
@@ -121,12 +124,8 @@ export class RoleService {
     await this.validateRoleForUpdate(this.dataSource.manager, ts, id);
     const values: Record<string, unknown> = { data_scope: dataScope, ...updateAudit(this.now(), operator) };
     if (deptIds !== null) {
-      if (deptIds.some((deptId) => deptId === null)) {
-        // Java 会把 null 存进 JSON 列；这里不保存 null 成员（与 Go 相同），按系统异常拒绝
-        throw new SystemError('dataScopeDeptIds 含 null 成员');
-      }
-      // JsonLongSetTypeHandler：Jackson 按 HashSet 的遍历顺序写 JSON 数组
-      values.data_scope_dept_ids = `[${hashSetOrder(deptIds as bigint[]).map(String).join(',')}]`;
+      // JsonLongSetTypeHandler：Jackson 按 HashSet 的遍历顺序写 JSON 数组（null 在 0 号桶）
+      values.data_scope_dept_ids = longSetJson(deptIds);
     }
     await this.repository.updateById(this.dataSource.manager, ts, id, values);
   }

@@ -94,6 +94,18 @@ describe('coerceField', () => {
     expect(messageOf(() => coerceField('dateTime', new JsonNumber('1.5'), 't'))).toBe('system');
   });
 
+  it('LocalDateTime ISO_DATE_TIME 的区域名与大小写（e2e test_binding_regressions.test_expire_time）', () => {
+    const instant = new Date(Date.UTC(2099, 0, 1, 2, 20, 30));
+    expect(coerceField('dateTime', '2099-01-01T07:50:30+05:30[Asia/Kolkata]', 't')).toEqual(instant);
+    expect(coerceField('dateTime', '2099-01-01T07:50:30+05:30[Asia/Calcutta]', 't')).toEqual(instant);
+    expect(coerceField('dateTime', '2099-01-01t11:20:30+09:00[Asia/Tokyo]', 't')).toEqual(instant);
+    expect(coerceField('dateTime', '2099-01-01T02:20:30z', 't')).toEqual(instant);
+    // 区域名区分大小写、须跟在偏移后；只有小写 t 的文本不进 ISO 分支
+    for (const value of ['2099-01-01T02:20:30z[utc]', '2099-01-01T02:20:30[Asia/Tokyo]', '2099-01-01T02:20:30Z[Foo/Bar]', '2099-01-01t02:20:30']) {
+      expect(messageOf(() => coerceField('dateTime', value, 't'))).toBe('system');
+    }
+  });
+
   it('LocalDateTime 偏移以 ±18:00 为界（ZoneOffset）', () => {
     expect(coerceField('dateTime', '2026-01-02T03:04:05+18:00', 't')).toEqual(new Date(Date.UTC(2026, 0, 1, 9, 4, 5)));
     expect(coerceField('dateTime', '2026-01-02T03:04:05-18:00', 't')).toEqual(new Date(Date.UTC(2026, 0, 2, 21, 4, 5)));

@@ -7,9 +7,8 @@
  * framework/common/util/date 的 LocalDate（只有年月日，不经时区，响应为 [年, 月, 日]，请求按 jsr310 LocalDateDeserializer，范围查询
  * 按 `LocalDate[]` 绑定）；BigDecimal、Double、Float → 库里读出的数字原文（string），响应转成 number；多选字段
  * （CodegenHelper#isCollection）→ 数组（库里存 JSON 数组文本）。表按 BaseDO 与租户生成（creator、create_time、updater、
- * update_time、deleted、tenant_id），主键一律按 Long。
+ * update_time、deleted、tenant_id，按物理列认定，列配置里改了 Java 属性名也照样由框架读写），主键一律按 Long。
  */
-import { BASE_DO_FIELDS } from '../builder.js';
 import { CodegenScene } from '../../enums/codegen-scene.js';
 import type { GenColumn, GenContext, GenFile } from '../engine/engine.js';
 import { toUnderlineCase, upperFirst } from '../meta/naming.js';
@@ -161,20 +160,14 @@ function toColumnValue(c: NodeColumn): string {
   }
 }
 
-/** 响应字段的类型与取值。 */
-function respField(c: NodeColumn, primary: boolean): { type: string; value: string } {
+/** 响应字段的类型与取值：固定列按物理列取模型里的固定属性（属性名见 {@link Names#fixed}）。 */
+function respField(c: NodeColumn, primary: boolean, n: Names): { type: string; value: string } {
   if (primary) {
-    return { type: 'bigint', value: 'row.id' };
+    return { type: 'bigint', value: member('row', n.fixed.id) };
   }
-  if (c.fixed) {
-    const base: Record<string, { type: string; value: string }> = {
-      createTime: { type: 'Date', value: 'row.createTime' },
-      updateTime: { type: 'Date', value: 'row.updateTime' },
-      tenantId: { type: 'bigint', value: 'row.tenantId' },
-      deleted: { type: 'boolean', value: 'row.deleted' },
-      creator: { type: 'string | null', value: 'row.creator' },
-    };
-    return base[c.column.javaField] ?? { type: 'string | null', value: 'row.updater' };
+  const base = c.fixed ? BASE_COLUMNS.get(c.column.columnName.toLowerCase()) : undefined;
+  if (base !== undefined) {
+    return { type: base.type, value: member('row', n.fixed[base.property]) };
   }
   const value = member('row', c.column.javaField);
   if (c.kind === 'decimal' && !c.collection) {
@@ -189,20 +182,29 @@ function pageQuery(c: NodeColumn): { type: string; bind: string; condition: stri
   const column = sqlColumn(c.column.columnName);
   const field = member('req', c.column.javaField);
   const condition = c.column.listOperationCondition;
+  // BETWEEN：pageReqVO.vm 生成先 @Schema 后 @DateTimeFormat 的数组，下标写法的类型错误文案按这个顺序带两个注解
   if (condition === 'BETWEEN' && c.kind === 'time' && !c.collection) {
-    return { type: 'TimeRange', bind: `query.timeRange(${name})`, condition: `betweenIfPresent(query, ${column}, ${field});` };
+    return {
+      type: 'TimeRange',
+      bind: `query.timeRange(${name}, SCHEMA_THEN_DATE_TIME_FORMAT)`,
+      condition: `betweenIfPresent(query, ${column}, ${field});`,
+    };
   }
   if (condition === 'BETWEEN' && c.kind === 'date' && !c.collection) {
-    return { type: 'DateRange', bind: `query.dateRange(${name})`, condition: `betweenIfPresent(query, ${column}, ${field});` };
+    return {
+      type: 'DateRange',
+      bind: `query.dateRange(${name}, SCHEMA_THEN_DATE_TIME_FORMAT)`,
+      condition: `betweenIfPresent(query, ${column}, ${field});`,
+    };
   }
-  // 非 BETWEEN 的 DATE 列：pageReqVO.vm 生成不带注解的 LocalDate，只认 yyyy-MM-dd（QueryBinder#localDate）
+  // 非 BETWEEN 的 DATE 列：pageReqVO.vm 生成只带 @Schema 的 LocalDate，只认 yyyy-MM-dd（QueryBinder#localDate）
   const binders: Partial<Record<Kind, [string, string]>> = {
     int: ['number', 'int'],
     long: ['bigint', 'long'],
     bool: ['boolean', 'bool'],
     date: ['string', 'localDate'],
   };
-  // 非 BETWEEN 的 LocalDateTime：不带注解，只认 ISO（T 写法），值为本地时间文本（QueryBinder#localDateTime）
+  // 非 BETWEEN 的 LocalDateTime：只带 @Schema，只认 ISO（T 写法），值为本地时间文本（QueryBinder#localDateTime）
   const localDateTime = c.column.javaType === 'LocalDateTime' && !c.collection ? (['string', 'localDateTime'] as const) : undefined;
   // LIKE 也一样：pageReqVO.vm 只有 BETWEEN 生成数组，LIKE 的 LocalDate、LocalDateTime 仍是标量 java.time 类型，绑定与 400 文案同上
   const temporal = c.collection ? undefined : localDateTime !== undefined ? 'dateTime' : c.kind === 'date' ? 'date' : undefined;
@@ -226,6 +228,22 @@ function pageQuery(c: NodeColumn): { type: string; bind: string; condition: stri
   return { type: `${type} | null`, bind: `query.${method}(${name}${annotated})`, condition: where };
 }
 
+/** 模型（repository 的行类型）里的固定属性：主键、BaseDO 与租户的字段，以及分页查询条件里的分页参数。 */
+type FixedProperty = 'id' | 'tenantId' | 'creator' | 'createTime' | 'updater' | 'updateTime' | 'deleted' | 'page';
+
+/**
+ * BaseDO 与租户的物理列（CodegenBuilder.BASE_DO_FIELDS 对应的列）→ 模型里的固定属性与响应类型。按物理列判定：这些列由框架
+ * 读写（insertAudit、updateAudit、applyTenant、markDeleted），与列配置里改成什么 Java 属性名无关；改名只影响 JSON 键。
+ */
+const BASE_COLUMNS: ReadonlyMap<string, { property: FixedProperty; type: string }> = new Map([
+  ['tenant_id', { property: 'tenantId', type: 'bigint' }],
+  ['creator', { property: 'creator', type: 'string | null' }],
+  ['create_time', { property: 'createTime', type: 'Date' }],
+  ['updater', { property: 'updater', type: 'string | null' }],
+  ['update_time', { property: 'updateTime', type: 'Date' }],
+  ['deleted', { property: 'deleted', type: 'boolean' }],
+]);
+
 /** 包内各文件共用的名字。 */
 interface Names {
   readonly struct: string;
@@ -234,21 +252,26 @@ interface Names {
   readonly tableConst: string;
   readonly pkColumn: string;
   readonly pkField: string;
+  /**
+   * 固定属性在生成物里的名字：默认同 {@link FixedProperty}；普通列的 Java 属性名与之相同时（如业务列叫 creator）前面加 `$`，
+   * 固定属性与业务属性各自对应自己的列（修订前按 javaField 判定固定列，业务列 creator 被当成审计列而一直不写）。
+   */
+  readonly fixed: Readonly<Record<FixedProperty, string>>;
+  /** 重复的 Java 属性名与各自的列：一个 JSON 键带不了两个值，生成物照 Java 照常生成（编译不过），在模块说明里写明。 */
+  readonly duplicates: ReadonlyArray<readonly [string, readonly string[]]>;
   readonly model: readonly NodeColumn[];
   readonly save: readonly NodeColumn[];
   readonly resp: ReadonlyArray<readonly [NodeColumn, boolean]>;
   readonly page: readonly NodeColumn[];
 }
 
-/**
- * 生成物里不能分别表示的属性名：生成时报错，不略过某一列。属性名就是请求与响应的 JSON 键、DTO 与模型的属性，两列同名时
- * 一个键只能带一个值，修订前静默略过后一列，创建、修改都报成功而该列一直不写。按 javaField 精确比较，只差大小写的
- * （priceTag 与 PriceTag）是不同的属性，照常分别生成。
- */
-export class UnrepresentableFieldError extends Error {
-  constructor(field: string, columnNames: readonly string[], conflict: string) {
-    super(`属性名(${field})${conflict}（字段 ${columnNames.join('、')}），NestJS 生成物无法分别读写，请调整字段的 Java 属性名`);
+/** 不与 taken 里的名字相同的属性名：name 本身，或前面加若干个 `$`。 */
+function freeName(name: string, taken: ReadonlySet<string>): string {
+  let result = name;
+  while (taken.has(result)) {
+    result = `$${result}`;
   }
+  return result;
 }
 
 function namesOf(ctx: GenContext): Names {
@@ -259,27 +282,15 @@ function namesOf(ctx: GenContext): Names {
   for (const column of ctx.columns) {
     owners.set(column.javaField, [...(owners.get(column.javaField) ?? []), column.columnName]);
   }
-  for (const [field, columnNames] of owners) {
-    if (columnNames.length > 1) {
-      throw new UnrepresentableFieldError(field, columnNames, '重复');
-    }
-  }
   const model: NodeColumn[] = [];
   const resp: Array<[NodeColumn, boolean]> = [];
   const page: NodeColumn[] = [];
   for (const column of ctx.columns) {
-    const fixed = BASE_DO_FIELDS.has(column.javaField) || column === primary;
+    const fixed = column === primary || BASE_COLUMNS.has(column.columnName.toLowerCase());
     const c: NodeColumn = { column, kind: kindOf(column.javaType), collection: column.isCollection, fixed };
-    if (column.listOperation && column.javaField === 'page') {
-      // 分页查询条件里 page 是分页参数（PageParam）
-      throw new UnrepresentableFieldError(column.javaField, [column.columnName], '与生成的分页参数重名');
-    }
     if (!fixed) {
-      if (column.javaField === 'id') {
-        if (primary === null) {
-          continue; // 没有主键标记的 id 列：按主键读写（模型的 id）
-        }
-        throw new UnrepresentableFieldError(column.javaField, [column.columnName], '与生成的主键属性重名');
+      if (primary === null && column.javaField === 'id') {
+        continue; // 没有主键标记的 id 列：按主键读写（模型的 id）
       }
       model.push(c);
     }
@@ -290,6 +301,9 @@ function namesOf(ctx: GenContext): Names {
       page.push(c);
     }
   }
+  const modelFields = new Set(model.map((c) => c.column.javaField));
+  const pageFields = new Set(page.map((c) => c.column.javaField));
+  const fixedName = (property: FixedProperty): string => freeName(property, property === 'page' ? pageFields : modelFields);
   return {
     struct,
     business: ctx.table.businessName,
@@ -297,6 +311,17 @@ function namesOf(ctx: GenContext): Names {
     tableConst: `${upper}_TABLE`,
     pkColumn: primary?.columnName ?? 'id',
     pkField: primary?.javaField ?? 'id',
+    fixed: {
+      id: fixedName('id'),
+      tenantId: fixedName('tenantId'),
+      creator: fixedName('creator'),
+      createTime: fixedName('createTime'),
+      updater: fixedName('updater'),
+      updateTime: fixedName('updateTime'),
+      deleted: fixedName('deleted'),
+      page: fixedName('page'),
+    },
+    duplicates: [...owners].filter(([, columnNames]) => columnNames.length > 1),
     model,
     save: model.filter((c) => c.column.createOperation || c.column.updateOperation),
     resp,
@@ -326,6 +351,7 @@ const FRAMEWORK = '../../framework';
 
 function repositoryFile(ctx: GenContext, n: Names): string {
   const s = n.struct;
+  const f = n.fixed;
   const columns = [n.pkColumn, ...n.model.map((c) => c.column.columnName), 'tenant_id', 'creator', 'create_time', 'updater', 'update_time', 'deleted'];
   const pageFields = n.page.map((c) => `  ${key(c.column.javaField)}: ${pageQuery(c).type};\n`).join('');
   const conditions = n.page
@@ -339,13 +365,13 @@ type Row = Record<string, unknown>;
 
 /** ${comment(ctx.table.classComment)} DO：继承 BaseDO，按租户隔离。 */
 export interface ${s} {
-  id: bigint;
-${n.model.map((c) => `  /** ${comment(c.column.columnComment)} */\n  ${key(c.column.javaField)}: ${modelType(c)} | null;\n`).join('')}  tenantId: bigint;
-  creator: string | null;
-  createTime: Date;
-  updater: string | null;
-  updateTime: Date;
-  deleted: boolean;
+  ${f.id}: bigint;
+${n.model.map((c) => `  /** ${comment(c.column.columnComment)} */\n  ${key(c.column.javaField)}: ${modelType(c)} | null;\n`).join('')}  ${f.tenantId}: bigint;
+  ${f.creator}: string | null;
+  ${f.createTime}: Date;
+  ${f.updater}: string | null;
+  ${f.updateTime}: Date;
+  ${f.deleted}: boolean;
 }
 
 /** 读出的列（投影时按方言加引号，读出的键为原列名）。 */
@@ -353,19 +379,19 @@ const COLUMNS = [${columns.map((column) => str(column)).join(', ')}];
 
 function to${s}(row: Row, clock: ZoneClock): ${s} {
   return {
-    id: toBigInt(${member('row', n.pkColumn)}),
-${n.model.map((c) => `    ${key(c.column.javaField)}: ${fromRow(c)},\n`).join('')}    tenantId: toBigInt(row.tenant_id),
-    creator: toStringOrNull(row.creator),
-    createTime: clock.parse(String(row.create_time)),
-    updater: toStringOrNull(row.updater),
-    updateTime: clock.parse(String(row.update_time)),
-    deleted: bitToBoolean(row.deleted),
+    ${f.id}: toBigInt(${member('row', n.pkColumn)}),
+${n.model.map((c) => `    ${key(c.column.javaField)}: ${fromRow(c)},\n`).join('')}    ${f.tenantId}: toBigInt(row.tenant_id),
+    ${f.creator}: toStringOrNull(row.creator),
+    ${f.createTime}: clock.parse(String(row.create_time)),
+    ${f.updater}: toStringOrNull(row.updater),
+    ${f.updateTime}: clock.parse(String(row.update_time)),
+    ${f.deleted}: bitToBoolean(row.deleted),
   };
 }
 
 /** ${comment(ctx.table.classComment)}分页查询条件。 */
 export interface ${s}PageQuery {
-  page: PageParam;
+  ${f.page}: PageParam;
 ${pageFields}}
 
 @Injectable()
@@ -393,7 +419,7 @@ ${conditions}        return query;
       },
       selectColumnsAs(manager, 't', COLUMNS),
       [[${sqlColumn(n.pkColumn)}, 'DESC']],
-      req.page,
+      req.${f.page},
       (row) => to${s}(row, clock),
     );
   }
@@ -408,7 +434,7 @@ ${conditions}        return query;
   }
 
   /** deleteById / deleteByIds：逻辑删除并填充审计列（audit 为 updateAudit 的结果）；空集合不执行。 */
-  deleteByIds(manager: EntityManager, ts: TenantScope, ids: readonly bigint[], audit: Record<string, string>): Promise<number> {
+  deleteByIds(manager: EntityManager, ts: TenantScope, ids: readonly bigint[], audit: Record<string, string | null>): Promise<number> {
     if (ids.length === 0) {
       return Promise.resolve(0);
     }
@@ -568,9 +594,9 @@ function dtoFile(ctx: GenContext, n: Names): string {
     })
     .join('');
   const respFields = n.resp
-    .map(([c, primary]) => `  /** ${comment(c.column.columnComment)} */\n  ${key(c.column.javaField)}: ${respField(c, primary).type};\n`)
+    .map(([c, primary]) => `  /** ${comment(c.column.columnComment)} */\n  ${key(c.column.javaField)}: ${respField(c, primary, n).type};\n`)
     .join('');
-  const respValues = n.resp.map(([c, primary]) => `    ${key(c.column.javaField)}: ${respField(c, primary).value},\n`).join('');
+  const respValues = n.resp.map(([c, primary]) => `    ${key(c.column.javaField)}: ${respField(c, primary, n).value},\n`).join('');
   const body = `/** ${comment(ctx.table.classComment)}新增/修改 Request VO。 */
 export class ${s}SaveReqVO {
   @Field('long')
@@ -651,7 +677,7 @@ export class ${s}Controller {
   async get${s}Page(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<${s}RespVO>>> {
     const query = ctx.query();
     const req: ${s}PageQuery = {
-      page: query.page(true),
+      ${n.fixed.page}: query.page(true),
 ${binds}    };
     query.done();
     const ts = await ctx.tenantScope();
@@ -667,7 +693,7 @@ ${binds}    };
       [`${FRAMEWORK}/common/pojo/common-result.js`, ['type CommonResult', 'success']],
       [`${FRAMEWORK}/common/pojo/page-result.js`, ['type PageResult']],
       [`${FRAMEWORK}/web/binding/request-body.js`, ['JsonBody']],
-      [`${FRAMEWORK}/web/binding/request-params.js`, ['PAGE_REQ_VO_ANNOTATIONS']],
+      [`${FRAMEWORK}/web/binding/request-params.js`, ['PAGE_REQ_VO_ANNOTATIONS', 'SCHEMA_THEN_DATE_TIME_FORMAT']],
       [`${FRAMEWORK}/web/route.js`, ['AUTHENTICATED', 'requirePermission', 'Route']],
       [`${FRAMEWORK}/web/web-context.js`, ['Ctx', 'type WebContext']],
       [`./${n.business}.dto.js`, [resp, `type ${s}RespVO`, `${s}SaveReqVO`]],
@@ -681,11 +707,15 @@ ${binds}    };
 
 function moduleFile(ctx: GenContext, n: Names): string {
   const s = n.struct;
+  // 同 Java 照常生成（DO 里重复声明同名属性，编译不过）：生成物同样编译不过，这里写明原因，不略过任何一列
+  const duplicates = n.duplicates
+    .map(([field, columnNames]) => `\n *\n * 注意：属性名 ${comment(field)} 重复（字段 ${comment(columnNames.join('、'))}），一个 JSON 键带不了两个值，生成物不能通过编译，请调整字段的 Java 属性名。`)
+    .join('');
   return `/**
  * ${comment(ctx.table.classComment)}（${comment(ctx.table.tableName)}）的装配，由代码生成器生成。
  *
  * 接入：在 app.module 的 imports 里加上 ${s}Module${ctx.table.scene === CodegenScene.APP ? '（用户 App 的接口需要会员登录）' : ''}；把 ${n.business}.error-code.ts 的错误码移到本模块的
- * error-code.ts 并补充编号；在启动检查的表与列（schema.ts）里加上 ${comment(ctx.table.tableName)}。
+ * error-code.ts 并补充编号；在启动检查的表与列（schema.ts）里加上 ${comment(ctx.table.tableName)}。${duplicates}
  */
 import { Module } from '@nestjs/common';
 
