@@ -14,6 +14,7 @@ import { clientFingerprint, clip, continuationKey, stateBinding } from './social
 
 import '../auth/auth.controller.js';
 import './social-client.controller.js';
+import './social-client-subscribe.controller.js';
 import './social-user.controller.js';
 
 function message(fn: () => void): string {
@@ -62,6 +63,7 @@ describe('社交路由（对照 SocialClientController、SocialUserController、
         'DELETE /system/social-client/delete-list system:social-client:delete',
         'GET /system/social-client/get system:social-client:query',
         'GET /system/social-client/page system:social-client:query',
+        'POST /system/social-client/send-subscribe-message system:social-client:query',
         'GET /system/auth/social-auth-redirect permitAll',
         'POST /system/auth/social-login permitAll',
       ].sort(),

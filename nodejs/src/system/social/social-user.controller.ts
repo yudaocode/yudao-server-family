@@ -22,7 +22,7 @@ async function ownTenant(ctx: WebContext): Promise<{ ts: TenantScope; user: Logi
   return { ts: ts.ignored ? ts : TenantScope.of(user.tenantId), user };
 }
 
-/** 小程序订阅消息测试 `send-subscribe-message` 不在首版范围。 */
+/** 小程序订阅消息测试接口 `send-subscribe-message` 在 `social-client-subscribe.controller.ts`。 */
 @Controller()
 export class SocialUserController {
   constructor(@Inject(SocialService) private readonly social: SocialService) {}
