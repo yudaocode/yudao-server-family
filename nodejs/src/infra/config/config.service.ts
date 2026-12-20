@@ -8,8 +8,8 @@ import { insertAudit, setIfNotNull, updateAudit } from '../../framework/db/colum
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
-import { ConfigType } from '../enums.js';
-import { ErrorCodes } from '../error-code.js';
+import { ConfigType } from '../enums/index.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import type { ConfigSaveReqVO } from './config.dto.js';
 import { type Config, type ConfigPageQuery, ConfigRepository } from './config.repository.js';
 

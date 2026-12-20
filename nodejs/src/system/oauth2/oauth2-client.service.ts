@@ -11,8 +11,8 @@ import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { type OAuth2Client, Tables, toOAuth2Client } from '../entity/tables.js';
-import { CommonStatus } from '../enums.js';
-import { ErrorCodes } from '../error-code.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { type OAuth2ClientPageQuery, OAuth2ClientRepository, type OAuth2ClientRow } from './oauth2-client.repository.js';
 import type { OAuth2ClientSaveReqVO } from './oauth2.dto.js';
 

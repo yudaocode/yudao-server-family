@@ -9,7 +9,7 @@ import { insertAudit, insertedId, putRequestedId, setIfNotNull, updateAudit } fr
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
-import { ErrorCodes } from '../error-code.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { encodeParams, parseTemplateContentParams } from './notify-params.js';
 import type { NotifyTemplateSaveReqVO } from './notify.dto.js';
 import { type NotifyTemplate, type NotifyTemplatePageQuery, NotifyTemplateRepository } from './notify-template.repository.js';

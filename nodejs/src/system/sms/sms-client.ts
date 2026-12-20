@@ -15,6 +15,8 @@ import { JavaJsonLimitError, JavaJsonSyntaxError, type JavaValue, parseJavaJson 
 import { isBlank, javaTrim } from '../../framework/common/util/string/string.js';
 import { javaUtf8 } from '../../framework/web/binding/content-disposition.js';
 import { javaUrlEncode } from '../../framework/web/binding/params.js';
+import { SmsChannelCode } from '../enums/sms-channel.js';
+import { SmsTemplateAuditStatus } from '../enums/sms-template-audit-status.js';
 import { describe, type HttpTransport, nodeTransport } from '../social/provider/client.js';
 import {
   fromJavaValue,
@@ -38,22 +40,6 @@ import {
   subBeforeLastSpace,
   type WallClock,
 } from './hutool.js';
-
-/** 渠道编码，对应 Java SmsChannelEnum。 */
-export const SmsChannelCode = {
-  DEBUG_DING_TALK: 'DEBUG_DING_TALK',
-  ALIYUN: 'ALIYUN',
-  TENCENT: 'TENCENT',
-  HUAWEI: 'HUAWEI',
-  QINIU: 'QINIU',
-} as const;
-
-/** 短信模板的审核状态，对应 Java SmsTemplateAuditStatusEnum。 */
-export const SmsAuditStatus = {
-  CHECKING: 1,
-  SUCCESS: 2,
-  FAIL: 3,
-} as const;
 
 /** 渠道配置，对应 Java SmsChannelProperties（由 SmsChannelDO 复制）。 */
 export interface SmsChannelProperties {
@@ -357,13 +343,13 @@ class AliyunClient implements SmsClient {
     let audit: number;
     switch (status) {
       case 0:
-        audit = SmsAuditStatus.CHECKING;
+        audit = SmsTemplateAuditStatus.CHECKING;
         break;
       case 1:
-        audit = SmsAuditStatus.SUCCESS;
+        audit = SmsTemplateAuditStatus.SUCCESS;
         break;
       case 2:
-        audit = SmsAuditStatus.FAIL;
+        audit = SmsTemplateAuditStatus.FAIL;
         break;
       default:
         throw illegalArgument(`未知审核状态(${status})`);
@@ -513,13 +499,13 @@ class TencentClient implements SmsClient {
     let audit: number;
     switch (code) {
       case 1:
-        audit = SmsAuditStatus.CHECKING;
+        audit = SmsTemplateAuditStatus.CHECKING;
         break;
       case 0:
-        audit = SmsAuditStatus.SUCCESS;
+        audit = SmsTemplateAuditStatus.SUCCESS;
         break;
       case -1:
-        audit = SmsAuditStatus.FAIL;
+        audit = SmsTemplateAuditStatus.FAIL;
         break;
       default:
         throw illegalArgument(`未知审核状态(${code})`);
@@ -647,7 +633,7 @@ class HuaweiClient implements SmsClient {
     if (javaSplitSpaceLen(apiTemplateId) !== 2) {
       return Promise.reject(illegalArgument('格式不正确，需要满足：apiTemplateId sender'));
     }
-    return Promise.resolve({ id: apiTemplateId, content: null, auditStatus: SmsAuditStatus.SUCCESS, auditReason: null });
+    return Promise.resolve({ id: apiTemplateId, content: null, auditStatus: SmsTemplateAuditStatus.SUCCESS, auditReason: null });
   }
 }
 
@@ -679,11 +665,11 @@ function convertQiniuAuditStatus(status: string | null): number {
   }
   switch (status) {
     case 'passed':
-      return SmsAuditStatus.SUCCESS;
+      return SmsTemplateAuditStatus.SUCCESS;
     case 'reviewing':
-      return SmsAuditStatus.CHECKING;
+      return SmsTemplateAuditStatus.CHECKING;
     case 'rejected':
-      return SmsAuditStatus.FAIL;
+      return SmsTemplateAuditStatus.FAIL;
     default:
       throw illegalArgument(`未知审核状态(${status}tr)`);
   }
@@ -818,7 +804,7 @@ class DingTalkClient implements SmsClient {
   }
 
   getSmsTemplate(apiTemplateId: string): Promise<SmsTemplateResult | null> {
-    return Promise.resolve({ id: apiTemplateId, content: '', auditStatus: SmsAuditStatus.SUCCESS, auditReason: '' });
+    return Promise.resolve({ id: apiTemplateId, content: '', auditStatus: SmsTemplateAuditStatus.SUCCESS, auditReason: '' });
   }
 }
 

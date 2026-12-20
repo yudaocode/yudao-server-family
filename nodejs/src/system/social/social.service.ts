@@ -22,8 +22,8 @@ import { exception, SystemError } from '../../framework/common/exception/service
 import { getLogger } from '../../framework/config/logger.js';
 import { REDIS_CLIENT, type RedisClient } from '../../framework/redis/redis.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
-import { CommonStatus } from '../enums.js';
-import { ErrorCodes } from '../error-code.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { UserRepository } from '../user/user.repository.js';
 import { type SocialClient, type SocialRequest } from './provider/client.js';
 import { isRawNumber, parseJson, rawTokenJson, rawUserInfoJson } from './provider/json.js';

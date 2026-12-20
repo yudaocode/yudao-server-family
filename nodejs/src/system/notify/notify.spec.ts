@@ -8,7 +8,7 @@ import { registeredRoutes } from '../../framework/web/route.js';
 import { validateDto } from '../../framework/web/binding/dto.js';
 import { messageResp, NotifyTemplateSaveReqVO, NotifyTemplateSendReqVO, templateResp } from './notify.dto.js';
 import { Tables } from '../entity/tables.js';
-import { ErrorCodes } from '../error-code.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { SYSTEM_SCHEMA } from '../schema.js';
 // 导入控制器即登记路由
 import './notify-message.controller.js';

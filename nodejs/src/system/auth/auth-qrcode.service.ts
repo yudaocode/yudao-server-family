@@ -9,19 +9,14 @@ import { Inject, Injectable } from '@nestjs/common';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { REDIS_CLIENT, type RedisClient } from '../../framework/redis/redis.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
-import { ErrorCodes } from '../error-code.js';
+import { AuthQrcodeStatus } from '../enums/auth-qrcode-status.js';
+import { ErrorCodes } from '../enums/error-code.js';
 
 /** AdminAuthQrcodeServiceImpl.QRCODE_PREFIX：手机端识别登录二维码的前缀，不含领取凭证。 */
 const QRCODE_PREFIX = 'YuDaoLogin:';
 
 /** AdminAuthQrcodeRedisDAO.EXPIRE_TIME（秒）。 */
 export const QRCODE_EXPIRE_SECONDS = 180;
-
-/** AuthQrcodeStatusEnum：等待手机确认、手机已确认等待电脑领取。 */
-export const AuthQrcodeStatus = {
-  WAITING: 0,
-  CONFIRMED: 1,
-} as const;
 
 /** 创建等待确认的二维码并原子设置过期时间；已有编号不覆盖。ARGV：等待状态、凭证摘要、有效秒数。 */
 export const QRCODE_CREATE_SCRIPT =

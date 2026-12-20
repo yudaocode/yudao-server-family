@@ -1,7 +1,7 @@
 /**
  * Infra 模块错误码，数值与文案同 Java ErrorCodeConstants（yudao-module-infra），只列出已用到的项。
  */
-import type { ErrorCode } from '../framework/common/exception/service-exception.js';
+import type { ErrorCode } from '../../framework/common/exception/service-exception.js';
 
 export const ErrorCodes = {
   // ========== 参数配置 1-001-000-000 ==========

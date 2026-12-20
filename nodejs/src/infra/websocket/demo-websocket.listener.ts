@@ -4,7 +4,7 @@
 import type { WebSocketListener } from '../../framework/websocket/websocket-hub.js';
 import type { WebSocketMessageSender } from '../../framework/websocket/websocket-sender.js';
 import type { WebSocketSession } from '../../framework/websocket/websocket-session.js';
-import { UserType } from '../../framework/security/login-user.js';
+import { UserType } from '../../framework/common/enums/user-type.js';
 import { coerceField, decodeJsonBytes, requireObject } from '../../framework/web/json/json-decode.js';
 
 export class DemoWebSocketListener implements WebSocketListener {

@@ -21,7 +21,7 @@ import {
 import { betweenIfPresent, likeIfPresent, type PageResult, selectPage } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
-import { TemplateType } from './builder.js';
+import { CodegenTemplateType } from '../enums/codegen-template-type.js';
 
 export const CODEGEN_TABLE_TABLE = 'infra_codegen_table';
 export const CODEGEN_COLUMN_TABLE = 'infra_codegen_column';
@@ -229,7 +229,7 @@ export class CodegenRepository {
   /** CodegenTableMapper#selectListByTemplateTypeAndMasterTableId：主表的子表，按编号升序。 */
   selectSubTables(manager: EntityManager, clock: ZoneClock, masterTableId: bigint): Promise<CodegenTable[]> {
     const query = this.tables(manager)
-      .andWhere('t.template_type = :templateType', { templateType: TemplateType.SUB })
+      .andWhere('t.template_type = :templateType', { templateType: CodegenTemplateType.SUB })
       .andWhere('t.master_table_id = :masterTableId', { masterTableId: sqlValue(masterTableId) })
       .orderBy('t.id', 'ASC');
     return this.tableList(query, clock);

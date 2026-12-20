@@ -10,7 +10,8 @@ import type { Response } from 'express';
 import { fastSimpleUuid } from '../common/util/id/uuid.js';
 import { getLogger } from '../config/logger.js';
 import type { ConnectionCredential, ConnectionUser } from '../security/connection-user.js';
-import { encodeClose, type SseCloseReason, SseCloseReason as Reasons } from './sse-encoder.js';
+import { encodeClose } from './sse-encoder.js';
+import { type SseCloseReason, SseCloseReason as Reasons } from './enums/sse-close-reason.js';
 
 const logger = getLogger('sse');
 

@@ -10,13 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { SystemError } from '../common/exception/service-exception.js';
 import { javaTrim } from '../common/util/string/string.js';
 import { javaParseInteger } from '../web/json/json-decode.js';
+import { AreaType } from './enums/area-type.js';
 
 /** 全球（Area.ID_GLOBAL）。 */
 export const ID_GLOBAL = 0;
 /** 中国（Area.ID_CHINA）。 */
 export const ID_CHINA = 1;
 /** AreaTypeEnum 的取值个数（国家、省份、城市、地区），format 用它防止死循环。 */
-const AREA_TYPE_COUNT = 4;
+const AREA_TYPE_COUNT = Object.keys(AreaType).length;
 
 const RESOURCES = new URL('../../../resources/ip/', import.meta.url);
 

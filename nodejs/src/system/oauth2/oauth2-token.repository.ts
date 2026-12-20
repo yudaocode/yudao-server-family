@@ -21,7 +21,7 @@ import {
 } from '../../framework/db/columns.js';
 import { eqIfPresent, likeIfPresent, type PageResult, param, selectPage } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { UserType } from '../../framework/security/login-user.js';
+import { UserType } from '../../framework/common/enums/user-type.js';
 import { applyTenant, TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { PageParam } from '../../framework/web/binding/request-params.js';
 import {

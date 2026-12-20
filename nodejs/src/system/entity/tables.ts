@@ -126,6 +126,9 @@ function deptIdsOrNull(ids: Array<bigint | null> | null): bigint[] | null {
   return ids === null ? null : nonNullIds(ids);
 }
 
+/** MenuDO.ID_ROOT：根菜单的编号。 */
+export const MENU_ID_ROOT = 0n;
+
 /** MenuDO。 */
 export interface Menu {
   id: bigint;

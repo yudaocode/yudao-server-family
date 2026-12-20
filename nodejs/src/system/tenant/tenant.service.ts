@@ -8,8 +8,8 @@ import { DataSource } from 'typeorm';
 
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import type { Tenant } from '../entity/tables.js';
-import { CommonStatus } from '../enums.js';
-import { ErrorCodes } from '../error-code.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { TenantRepository } from './tenant.repository.js';
 
 @Injectable()

@@ -2,6 +2,7 @@
  * 启动时只读检查所需的表和列（根规范第 5 节）：不建表、不改表，缺失时启动失败并列出缺项。
  */
 import type { DataSource } from 'typeorm';
+import { DbType } from './enums/db-type.js';
 
 /** 表名 → 需要的列。 */
 export type SchemaRequirements = Readonly<Record<string, readonly string[]>>;
@@ -29,7 +30,7 @@ export async function findMissingSchema(dataSource: DataSource, requirements: Sc
     return [];
   }
   // PostgreSQL 查当前 search_path 的首个模式（current_schema()），未加引号的别名会被转成小写，这里统一用小写别名
-  const postgres = dataSource.options.type === 'postgres';
+  const postgres = dataSource.options.type === DbType.POSTGRE_SQL;
   const rows: Array<{ table_name: string; column_name: string }> = await dataSource
     .createQueryBuilder()
     .select(['c.table_name AS table_name', 'c.column_name AS column_name'])

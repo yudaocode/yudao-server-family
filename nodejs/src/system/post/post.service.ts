@@ -9,8 +9,8 @@ import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
-import { CommonStatus } from '../enums.js';
-import { ErrorCodes } from '../error-code.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import type { PostSaveReqVO } from './post.dto.js';
 import { type Post, type PostPageQuery, PostRepository } from './post.repository.js';
 

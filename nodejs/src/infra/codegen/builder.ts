@@ -3,30 +3,15 @@
  */
 import { randomInt } from 'node:crypto';
 
+import { CodegenTemplateType } from '../enums/codegen-template-type.js';
 import type { DbField, DbTableInfo } from './meta.js';
 import { endsWithIgnoreCase, removeSuffixIgnoreCase, sanitizeComment, subAfter, subBefore, toCamelCase, upperFirst } from './naming.js';
 
-/** 模板类型 CodegenTemplateTypeEnum。 */
-export const TemplateType = {
-  ONE: 1,
-  TREE: 2,
-  MASTER_NORMAL: 10,
-  MASTER_ERP: 11,
-  MASTER_INNER: 12,
-  SUB: 15,
-} as const;
-
 export function isMasterTemplate(templateType: number): boolean {
   return (
-    templateType === TemplateType.MASTER_NORMAL || templateType === TemplateType.MASTER_ERP || templateType === TemplateType.MASTER_INNER
+    templateType === CodegenTemplateType.MASTER_NORMAL || templateType === CodegenTemplateType.MASTER_ERP || templateType === CodegenTemplateType.MASTER_INNER
   );
 }
-
-/** 生成场景 CodegenSceneEnum。 */
-export const Scene = {
-  ADMIN: 1,
-  APP: 2,
-} as const;
 
 /** CodegenBuilder.BASE_DO_FIELDS：BaseDO 与租户的字段。 */
 export const BASE_DO_FIELDS: ReadonlySet<string> = new Set(['createTime', 'updateTime', 'creator', 'updater', 'deleted', 'tenantId']);
@@ -76,7 +61,7 @@ export function buildTable(table: Pick<DbTableInfo, 'name' | 'comment'>): BuiltT
     businessName: toCamelCase(after).toLowerCase(),
     className: upperFirst(toCamelCase(after)),
     classComment: removeSuffixIgnoreCase(sanitizeComment(table.comment), '表'),
-    templateType: TemplateType.ONE,
+    templateType: CodegenTemplateType.ONE,
   };
 }
 

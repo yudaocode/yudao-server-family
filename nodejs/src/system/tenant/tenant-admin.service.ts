@@ -23,8 +23,9 @@ import { dispatchOperateLogs, type OperateLogRecord, type OperateLogRequest } fr
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { localDateTimeText } from '../../framework/web/json/json-decode.js';
 import type { LongList } from '../../framework/web/binding/request-params.js';
-import { CommonStatus, ROLE_CODE_TENANT_ADMIN, RoleType } from '../enums.js';
-import { ErrorCodes } from '../error-code.js';
+import { ROLE_CODE_TENANT_ADMIN, RoleType } from '../enums/index.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { OperateLogService } from '../logger/operate-log.service.js';
 import { RoleSaveReqVO } from '../permission/permission.dto.js';
 import { PermissionService } from '../permission/permission.service.js';

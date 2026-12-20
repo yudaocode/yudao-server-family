@@ -4,6 +4,7 @@
  */
 import { posix } from 'node:path';
 
+import { OperateType } from './enums/operate-type.js';
 import { JAVA_ROUTES } from './routes.generated.js';
 
 export interface RouteMeta {
@@ -96,17 +97,6 @@ export function familySanitizeKeys(requestPath: string): string[] {
   }
   return keys;
 }
-
-/** 操作分类，对应 Java OperateTypeEnum。 */
-export const OperateType = {
-  OTHER: 0,
-  GET: 1,
-  CREATE: 2,
-  UPDATE: 3,
-  DELETE: 4,
-  EXPORT: 5,
-  IMPORT: 6,
-} as const;
 
 /** ApiAccessLogFilter#parseOperateLogType：注解指定时取注解；否则 GET 查询、POST 新增、PUT 修改、DELETE 删除，其它为 OTHER。 */
 export function operateTypeOf(route: RouteMeta, method: string): number {

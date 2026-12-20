@@ -8,7 +8,7 @@ import { insertAudit, setIfNotNull, updateAudit } from '../../framework/db/colum
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import type { JobLogWriter } from '../../framework/job/scheduler.js';
-import { JobLogStatus } from '../enums.js';
+import { JobLogStatus } from '../enums/index.js';
 import { type JobLog, type JobLogPageQuery, JobLogRepository } from './job.repository.js';
 
 @Injectable()

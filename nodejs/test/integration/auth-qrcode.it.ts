@@ -8,7 +8,8 @@ import type { DataSource } from 'typeorm';
 import { ServiceException } from '../../src/framework/common/exception/service-exception.js';
 import type { RedisClient } from '../../src/framework/redis/redis.js';
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
-import { AuthQrcodeService, AuthQrcodeStatus, qrcodeKey, QRCODE_CREATE_SCRIPT, sha256Hex } from '../../src/system/auth/auth-qrcode.service.js';
+import { AuthQrcodeService, qrcodeKey, QRCODE_CREATE_SCRIPT, sha256Hex } from '../../src/system/auth/auth-qrcode.service.js';
+import { AuthQrcodeStatus } from '../../src/system/enums/auth-qrcode-status.js';
 import { connect, disconnect } from './support.js';
 
 let resources: { dataSource: DataSource; redis: RedisClient };

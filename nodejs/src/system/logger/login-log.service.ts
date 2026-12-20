@@ -11,7 +11,7 @@ import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
 import { selectColumns, Tables } from '../entity/tables.js';
-import { LoginResult } from '../enums.js';
+import { LoginResult } from '../enums/index.js';
 
 type Row = Record<string, unknown>;
 

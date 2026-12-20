@@ -13,13 +13,8 @@ import { obtainRequestAuthorization } from '../web/http-middleware.js';
 import { toJacksonJson } from '../web/json/json-response.js';
 import { optionalStringParam } from '../web/binding/params.js';
 import { requestState } from '../web/request-state.js';
-import {
-  encodeConnected,
-  encodeHeartbeat,
-  encodeMessage,
-  SseCloseReason,
-  type SseMessage,
-} from './sse-encoder.js';
+import { encodeConnected, encodeHeartbeat, encodeMessage, type SseMessage } from './sse-encoder.js';
+import { SseCloseReason } from './enums/sse-close-reason.js';
 import { SseConnection, type SseSessionManager } from './sse-session.js';
 
 const logger = getLogger('sse');

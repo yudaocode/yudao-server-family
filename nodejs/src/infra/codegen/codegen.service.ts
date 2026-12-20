@@ -12,14 +12,18 @@ import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, exception0, GlobalErrorCodes, SystemError } from '../../framework/common/exception/service-exception.js';
 import type { LongList } from '../../framework/web/binding/request-params.js';
 import { DataSourceConfigService } from '../db/data-source-config.service.js';
-import { ErrorCodes } from '../error-code.js';
-import { buildColumns, buildTable, type BuiltColumn, isMasterTemplate, Scene, TemplateType } from './builder.js';
+import { ErrorCodes } from '../enums/error-code.js';
+import { buildColumns, buildTable, type BuiltColumn, isMasterTemplate } from './builder.js';
+import { CodegenFrontType } from '../enums/codegen-front-type.js';
+import { CodegenScene } from '../enums/codegen-scene.js';
+import { CodegenTemplateType } from '../enums/codegen-template-type.js';
 import type { CodegenCreateListReqVO, CodegenUpdateReqVO } from './codegen.dto.js';
 import { type CodegenColumn, CodegenRepository, type CodegenTable, type CodegenTablePageQuery } from './codegen.repository.js';
-import { execute, FRONT_TYPE_VUE3_ELEMENT_PLUS, type GenFile, simpleClassNameOf, UnsupportedTemplateError } from './engine.js';
+import { execute, type GenFile, simpleClassNameOf, UnsupportedTemplateError } from './engine.js';
 import { dbTypeOfUrl, type DbTable, type DbTableInfo, MetaReader } from './meta.js';
 import { lowerFirst, removePrefix, upperFirst } from './naming.js';
 import { UnrepresentableFieldError } from './templates-node.js';
+import { DbType } from '../../framework/db/enums/db-type.js';
 
 /** bit(1) 列的写入值。 */
 function bit(value: boolean): number {
@@ -55,7 +59,7 @@ function javaNullable(id: bigint | null): string {
  */
 function validateMasterSymbols(table: CodegenTable, columns: readonly CodegenColumn[], subTables: readonly CodegenTable[]): void {
   const symbols = new Set([simpleClassNameOf(table.className, table.moduleName)]);
-  const merge = table.templateType === TemplateType.MASTER_NORMAL || table.templateType === TemplateType.MASTER_INNER;
+  const merge = table.templateType === CodegenTemplateType.MASTER_NORMAL || table.templateType === CodegenTemplateType.MASTER_INNER;
   const fields = new Set(merge ? columns.map((column) => column.javaField) : []);
   for (const sub of subTables) {
     const name = removePrefix(sub.className, upperFirst(sub.moduleName));
@@ -104,7 +108,7 @@ export class CodegenService {
     const connection = await this.dataSources.openDataSource(dataSourceConfigId);
     if (connection === null) {
       // 编号 0 的主库：方言随本服务的连接（MySQL 或 PostgreSQL）；其它数据源的方言由 JDBC 地址决定（jdbc.ts openJdbc）
-      const dialect = this.dataSource.options.type === 'postgres' ? 'postgresql' : 'mysql';
+      const dialect = this.dataSource.options.type === DbType.POSTGRE_SQL ? 'postgresql' : 'mysql';
       return read(new MetaReader((sql, params) => this.dataSource.query<Array<Record<string, unknown>>>(sql, [...params]), dialect));
     }
     try {
@@ -187,7 +191,7 @@ export class CodegenService {
     const built = buildTable(info);
     const values: Record<string, unknown> = {
       data_source_config_id: dataSourceConfigId,
-      scene: Scene.ADMIN,
+      scene: CodegenScene.ADMIN,
       table_name: built.tableName,
       table_comment: built.tableComment,
       module_name: built.moduleName,
@@ -195,7 +199,7 @@ export class CodegenService {
       class_name: built.className,
       class_comment: built.classComment,
       template_type: built.templateType,
-      front_type: FRONT_TYPE_VUE3_ELEMENT_PLUS,
+      front_type: CodegenFrontType.VUE3_ELEMENT_PLUS,
       ...insertAudit(this.now(), operator),
     };
     setIfNotNull(values, 'author', author);
@@ -244,7 +248,7 @@ export class CodegenService {
       if (found === null) {
         throw exception(ErrorCodes.CODEGEN_TABLE_NOT_EXISTS);
       }
-      if (table.templateType === TemplateType.SUB) {
+      if (table.templateType === CodegenTemplateType.SUB) {
         if ((await this.repository.selectTableById(manager, this.clock, table.masterTableId)) === null) {
           throw exception(ErrorCodes.CODEGEN_MASTER_TABLE_NOT_EXISTS, javaNullable(table.masterTableId));
         }

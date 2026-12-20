@@ -22,8 +22,8 @@ import { type Cron, InvalidCronError, parseCron, validCron } from '../../framewo
 import { nextAfter, nextTimes } from '../../framework/job/cron-next.js';
 import { type JobDefinition, JobScheduler } from '../../framework/job/scheduler.js';
 import { getLogger } from '../../framework/config/logger.js';
-import { JobStatus } from '../enums.js';
-import { ErrorCodes } from '../error-code.js';
+import { JobStatus } from '../enums/index.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import type { JobSaveReqVO } from './job.dto.js';
 import { byIds, type Job, type JobFilter, type JobPageQuery, JobRepository } from './job.repository.js';
 

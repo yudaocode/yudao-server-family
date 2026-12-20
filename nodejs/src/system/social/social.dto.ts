@@ -1,5 +1,5 @@
 import { Field, inEnum, notEmpty, notNull, type SelfChecking } from '../../framework/web/binding/dto.js';
-import { SOCIAL_TYPES } from '../enums.js';
+import { SOCIAL_TYPES } from '../enums/index.js';
 import { scrubJson } from './provider/json.js';
 import { SocialType } from './provider/types.js';
 import type { SocialClientRow, SocialUserRow } from './social.repository.js';

@@ -1,7 +1,7 @@
 /**
  * System 模块错误码，数值与文案同 Java ErrorCodeConstants（yudao-module-system），只列出已用到的项。
  */
-import type { ErrorCode } from '../framework/common/exception/service-exception.js';
+import type { ErrorCode } from '../../framework/common/exception/service-exception.js';
 
 export const ErrorCodes = {
   // ========== AUTH 模块 1-002-000-000 ==========

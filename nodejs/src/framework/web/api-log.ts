@@ -15,7 +15,7 @@ import { exceptionColumns } from '../apilog/exception.js';
 import { accessRequestParams, errorRequestParams, ParamMap } from '../apilog/params.js';
 import { familySanitizeKeys, lookupRoute, operateTypeOf, type RouteMeta } from '../apilog/routes.js';
 import { getLogger } from '../config/logger.js';
-import { UserType } from '../security/login-user.js';
+import { UserType } from '../common/enums/user-type.js';
 import { allParameters } from './binding/params.js';
 import { type RequestState, tryRequestState } from './request-state.js';
 import { clientIp } from './web-context.js';

@@ -17,7 +17,7 @@ import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import type { JavaValue } from '../../framework/common/util/json/json-value.js';
-import { ErrorCodes } from '../error-code.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { type ClientConfig, parseClientConfig, parseStoredConfig } from './client-config.js';
 import { type FileClient, newFileClient } from './file-client.js';
 import type { FileConfigSaveReqVO } from './file.dto.js';

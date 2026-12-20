@@ -6,7 +6,7 @@ import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
-import { ErrorCodes } from '../error-code.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { configResp, type ConfigRespVO, ConfigSaveReqVO } from './config.dto.js';
 import { ConfigService } from './config.service.js';
 

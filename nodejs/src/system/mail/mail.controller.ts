@@ -2,14 +2,14 @@ import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
 import type { PageResult } from '../../framework/db/where.js';
-import { UserType } from '../../framework/security/login-user.js';
+import { UserType } from '../../framework/common/enums/user-type.js';
 import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/binding/map-body.js';
 import { sendSuccessJson } from '../../framework/web/json/json-response.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
-import { CommonStatus } from '../enums.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
 import { UserService } from '../user/user.service.js';
 import {
   accountResp,

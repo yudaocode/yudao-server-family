@@ -7,7 +7,8 @@ import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/rou
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
 import { DictService } from '../dict/dict.service.js';
-import { CommonStatus, DictTypes } from '../enums.js';
+import { DictTypes } from '../enums/index.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
 import { AdminUserService } from './admin-user.service.js';
 import {
   userResp,

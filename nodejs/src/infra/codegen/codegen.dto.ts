@@ -2,7 +2,7 @@ import { invalidParam, SystemError } from '../../framework/common/exception/serv
 import { Field, notNull, pattern, type SelfChecking, validateDto } from '../../framework/web/binding/dto.js';
 import type { JsonValue } from '../../framework/web/json/json-decode.js';
 import { bindNestedList, bindNestedObject } from '../../framework/web/binding/request-body.js';
-import { Scene } from './builder.js';
+import { CodegenScene } from '../enums/codegen-scene.js';
 import type { CodegenColumn, CodegenTable } from './codegen.repository.js';
 import type { GenFile } from './engine.js';
 import type { DbTable } from './meta.js';
@@ -79,7 +79,7 @@ export class CodegenTableSaveReqVO implements SelfChecking {
    * 恒为通过，不校验。
    */
   check(): string | null {
-    if (this.scene === Scene.ADMIN && this.parentMenuId === null) {
+    if (this.scene === CodegenScene.ADMIN && this.parentMenuId === null) {
       return '上级菜单不能为空，请前往 [修改生成配置 -> 生成信息] 界面，设置“上级菜单”字段';
     }
     return null;

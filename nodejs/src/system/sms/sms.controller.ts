@@ -10,8 +10,8 @@ import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, PERMIT_ALL_TENANT_IGNORE, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
-import { CommonStatus } from '../enums.js';
-import { SmsChannelCode } from './sms-client.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { SmsChannelCode } from '../enums/sms-channel.js';
 import {
   channelResp,
   logResp,

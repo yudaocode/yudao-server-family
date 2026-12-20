@@ -1,5 +1,5 @@
 import { Field, inEnum, length, mobile, notBlank, notEmpty, notNull, pattern, type SelfChecking } from '../../framework/web/binding/dto.js';
-import { SMS_SCENE_TEMPLATE_CODES, SOCIAL_TYPES } from '../enums.js';
+import { SMS_SCENE_TEMPLATE_CODES, SOCIAL_TYPES } from '../enums/index.js';
 import { checkAuthParamLen } from '../social/social.dto.js';
 
 /**

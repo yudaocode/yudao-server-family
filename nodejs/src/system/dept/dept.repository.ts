@@ -24,6 +24,9 @@ import { selectColumns, Tables } from '../entity/tables.js';
 
 type Row = Record<string, unknown>;
 
+/** DeptDO.PARENT_ID_ROOT：根部门的父编号。 */
+export const DEPT_PARENT_ID_ROOT = 0n;
+
 /** DeptDO。 */
 export interface Dept {
   id: bigint;

@@ -9,7 +9,7 @@ import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
-import { ErrorCodes } from '../error-code.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import type { NoticeSaveReqVO } from './notice.dto.js';
 import { type Notice, type NoticePageQuery, NoticeRepository } from './notice.repository.js';
 

@@ -12,7 +12,7 @@ import { transaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
-import { ErrorCodes } from '../error-code.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { DbFileClient, type FileClient } from './file-client.js';
 import { FileConfigService } from './file-config.service.js';
 import type { FileCreateReqVO, FilePresignedUrlRespVO } from './file.dto.js';

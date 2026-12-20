@@ -12,15 +12,8 @@ import { JavaValue, parseJavaJson } from '../../framework/common/util/json/json-
 import { isHutoolEmail } from './mail-email.js';
 import { decodeMailTemplateParams, splitMails } from './mail.dto.js';
 import type { MailAccount, MailRepository, MailTemplate } from './mail.repository.js';
-import {
-  formatMailTitle,
-  MailSendStatus,
-  MailService,
-  MailSet,
-  parseTitleAndContentParams,
-  smtpAccountOf,
-  validateTemplateParams,
-} from './mail.service.js';
+import { formatMailTitle, MailService, MailSet, parseTitleAndContentParams, smtpAccountOf, validateTemplateParams } from './mail.service.js';
+import { MailSendStatus } from '../enums/mail-send-status.js';
 import { MAX_SEND_DURATION_MS } from './smtp.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));

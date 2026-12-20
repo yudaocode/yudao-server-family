@@ -7,7 +7,8 @@ import { exception, GlobalErrorCodes, ServiceException } from '../common/excepti
 import type { ConnectionCredential, ConnectionUser } from '../security/connection-user.js';
 import type { LoginUser } from '../security/login-user.js';
 import type { SecurityBackend } from '../security/security-backend.js';
-import { encodeClose, encodeConnected, encodeHeartbeat, encodeMessage, SseCloseReason } from './sse-encoder.js';
+import { encodeClose, encodeConnected, encodeHeartbeat, encodeMessage } from './sse-encoder.js';
+import { SseCloseReason } from './enums/sse-close-reason.js';
 import { SseHub, type SseOptions } from './sse-hub.js';
 import { SSE_BUFFER_LIMIT, SseConnection, SseSessionManager } from './sse-session.js';
 

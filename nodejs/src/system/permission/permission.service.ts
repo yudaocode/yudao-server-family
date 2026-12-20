@@ -17,7 +17,9 @@ import { getLogger } from '../../framework/config/logger.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { DeptService } from '../dept/dept.service.js';
 import type { Menu, Role } from '../entity/tables.js';
-import { CommonStatus, DataScope, MENU_ID_ROOT, ROLE_CODE_SUPER_ADMIN } from '../enums.js';
+import { DataScope, ROLE_CODE_SUPER_ADMIN } from '../enums/index.js';
+import { MENU_ID_ROOT } from '../entity/tables.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
 import { UserRepository } from '../user/user.repository.js';
 import { PermissionRepository } from './permission.repository.js';
 

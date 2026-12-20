@@ -1,7 +1,8 @@
 import { Controller, Inject } from '@nestjs/common';
 
 import type { PageResult } from '../../framework/db/where.js';
-import { type LoginUser, UserType } from '../../framework/security/login-user.js';
+import { type LoginUser } from '../../framework/security/login-user.js';
+import { UserType } from '../../framework/common/enums/user-type.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';

@@ -16,7 +16,7 @@ import { readZip } from '../../../test/support/zip.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { ServiceException } from '../../framework/common/exception/service-exception.js';
 import { parseJavaJson } from '../../framework/common/util/json/json-value.js';
-import { ErrorCodes } from '../error-code.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { ConfigConvertError, convertClientConfig, convertString, parseClientConfig, parseStoredConfig } from './client-config.js';
 import { LocalFileClient } from './file-client.js';
 import { attachmentHeaders, contentDisposition, fallbackFilename } from './file.controller.js';

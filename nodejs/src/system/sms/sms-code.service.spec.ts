@@ -9,7 +9,7 @@ import { serializeError } from '../../framework/common/exception/error-serialize
 import type * as LoggerModule from '../../framework/config/logger.js';
 import type { RedisClient } from '../../framework/redis/redis.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
-import { ErrorCodes } from '../error-code.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { defaultSmsCodeConfig, type SmsCodeConfig } from './sms-code.config.js';
 import { RELEASE_SCRIPT, RESERVE_SCRIPT, SmsCodeService } from './sms-code.service.js';
 import { type SmsCode, SmsRepository } from './sms.repository.js';

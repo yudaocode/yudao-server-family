@@ -3,7 +3,7 @@
  * （testdata/java_probe.jsonl）。
  */
 import { exception } from '../../framework/common/exception/service-exception.js';
-import { ErrorCodes } from '../error-code.js';
+import { ErrorCodes } from '../enums/error-code.js';
 
 /** FilePathUtils#validateFileName：空串原样通过；否则必须是合法路径、不含 `/`，且等于 hutool FileUtil.getName(name)。 */
 export function validateFileName(name: string): void {

@@ -5,13 +5,8 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 
 import { ServiceException } from '../common/exception/service-exception.js';
-import {
-  obtainAuthorization,
-  TENANT_ID_HEADER,
-  TOKEN_HEADER,
-  TOKEN_PARAMETER,
-  UserType,
-} from '../security/login-user.js';
+import { obtainAuthorization, TENANT_ID_HEADER, TOKEN_HEADER, TOKEN_PARAMETER } from '../security/login-user.js';
+import { UserType } from '../common/enums/user-type.js';
 import type { SecurityBackend } from '../security/security-backend.js';
 import { parameter } from './binding/params.js';
 import { initRequestState } from './request-state.js';

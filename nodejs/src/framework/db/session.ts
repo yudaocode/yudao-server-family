@@ -18,6 +18,7 @@
 import type { DataSource, EntityManager, QueryRunner } from 'typeorm';
 
 import { SystemError } from '../common/exception/service-exception.js';
+import { DbType } from './enums/db-type.js';
 
 /** mysql2 PoolConnection 里用到的部分。 */
 interface PhysicalConnection {
@@ -73,7 +74,7 @@ export class DbSession {
       await runner.release();
       throw error;
     }
-    if (dataSource.options.type === 'postgres' && isPgQueryRunner(runner)) {
+    if (dataSource.options.type === DbType.POSTGRE_SQL && isPgQueryRunner(runner)) {
       const client = connection as PgClient;
       return new DbSession(runner, async () => {
         try {

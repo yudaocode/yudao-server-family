@@ -4,6 +4,7 @@
 import type { EntityManager, ObjectLiteral, SelectQueryBuilder, UpdateQueryBuilder } from 'typeorm';
 
 import { LocalDate } from '../common/util/date/local-date.js';
+import { DbType } from './enums/db-type.js';
 
 /** mysql2 以字符串读出的 bigint（也接受 number、bigint）转成 bigint。 */
 export function toBigInt(value: unknown): bigint {
@@ -272,7 +273,7 @@ export function sequenceOf(table: string): string {
 
 /** 连接的方言是否为 PostgreSQL（由主库地址的协议决定，见 database.ts）。 */
 export function isPostgres(manager: EntityManager): boolean {
-  return manager.connection.options.type === 'postgres';
+  return manager.connection.options.type === DbType.POSTGRE_SQL;
 }
 
 /**

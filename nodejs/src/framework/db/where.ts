@@ -9,6 +9,7 @@ import { hasText } from '../common/util/string/string.js';
 import type { PageParam, TimeRange } from '../web/binding/request-params.js';
 import { PAGE_SIZE_NONE } from '../web/binding/request-params.js';
 import { sqlValue, toBigInt } from './columns.js';
+import { DbType } from './enums/db-type.js';
 
 type Query = SelectQueryBuilder<ObjectLiteral> | UpdateQueryBuilder<ObjectLiteral>;
 
@@ -62,7 +63,7 @@ export function localDateLikeIfPresent<Q extends Query>(query: Q, column: string
   if (value === null || value === '') {
     return query;
   }
-  const formatted = query.connection.options.type === 'postgres' ? `to_char(${column}, 'YYYY-MM-DD')` : `DATE_FORMAT(${column}, '%Y-%m-%d')`;
+  const formatted = query.connection.options.type === DbType.POSTGRE_SQL ? `to_char(${column}, 'YYYY-MM-DD')` : `DATE_FORMAT(${column}, '%Y-%m-%d')`;
   const name = param();
   query.andWhere(`${formatted} LIKE :${name}`, { [name]: `%${value}%` });
   return query;
@@ -86,7 +87,7 @@ export function localDateTimeLikeIfPresent<Q extends Query>(query: Q, column: st
     return query;
   }
   const formatted =
-    query.connection.options.type === 'postgres'
+    query.connection.options.type === DbType.POSTGRE_SQL
       ? `to_char(${column}, 'YYYY-MM-DD HH24:MI:SS.US')`
       : `DATE_FORMAT(${column}, '%Y-%m-%d %H:%i:%s.%f')`;
   const name = param();
@@ -145,7 +146,7 @@ export function jsonContainsIfPresent<Q extends Query>(
   }
   const name = param();
   const numeric = typeof value === 'bigint' || typeof value === 'number';
-  if (query.connection.options.type === 'postgres') {
+  if (query.connection.options.type === DbType.POSTGRE_SQL) {
     // 数值同 SqlDialectUtils#jsonArrayContains 的 PostgreSQL 片段（参数先转 BIGINT，拼成单元素 JSON 数组按数字匹配）；
     // 文本、布尔按 jsonb_build_array 拼成同类型的单元素数组（对应 MySQL 的 JSON_ARRAY(值)）
     const item = numeric

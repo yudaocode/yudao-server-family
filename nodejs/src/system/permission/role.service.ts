@@ -20,8 +20,9 @@ import {
 } from '../../framework/operatelog/operate-log.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { LongList } from '../../framework/web/binding/request-params.js';
-import { CommonStatus, DataScope, LogRecordType, ROLE_CODE_SUPER_ADMIN, RoleType } from '../enums.js';
-import { ErrorCodes } from '../error-code.js';
+import { DataScope, LogRecordType, ROLE_CODE_SUPER_ADMIN, RoleType } from '../enums/index.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { OperateLogService } from '../logger/operate-log.service.js';
 import type { RoleSaveReqVO } from './permission.dto.js';
 import { PermissionService } from './permission.service.js';

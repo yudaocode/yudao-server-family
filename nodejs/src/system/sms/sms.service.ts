@@ -17,20 +17,15 @@ import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { JavaValue } from '../../framework/common/util/json/json-value.js';
 import { getLogger } from '../../framework/config/logger.js';
-import { UserType } from '../../framework/security/login-user.js';
-import { CommonStatus } from '../enums.js';
-import { ErrorCodes } from '../error-code.js';
+import { UserType } from '../../framework/common/enums/user-type.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { ErrorCodes } from '../enums/error-code.js';
+import { SmsReceiveStatus } from '../enums/sms-receive-status.js';
+import { SmsSendStatus } from '../enums/sms-send-status.js';
 import { decodeParams, encodeParams, formatNotifyTemplateContent, parseTemplateContentParams } from '../notify/notify-params.js';
 import { type KeyValue, zoneWallClock } from './hutool.js';
-import {
-  createSmsClient,
-  rootCauseMessage,
-  SmsAuditStatus,
-  type SmsChannelProperties,
-  type SmsClient,
-  type SmsClientOptions,
-  type SmsReceiveResult,
-} from './sms-client.js';
+import { createSmsClient, rootCauseMessage, type SmsChannelProperties, type SmsClient, type SmsClientOptions, type SmsReceiveResult } from './sms-client.js';
+import { SmsTemplateAuditStatus } from '../enums/sms-template-audit-status.js';
 import type { SmsChannelSaveReqVO, SmsTemplateSaveReqVO } from './sms.dto.js';
 import {
   type SmsChannel,
@@ -43,12 +38,6 @@ import {
 } from './sms.repository.js';
 
 const logger = getLogger('sms');
-
-/** 发送状态（SmsSendStatusEnum）。 */
-export const SmsSendStatus = { INIT: 0, SUCCESS: 10, FAILURE: 20, IGNORE: 30 } as const;
-
-/** 接收状态（SmsReceiveStatusEnum）。 */
-export const SmsReceiveStatus = { INIT: 0, SUCCESS: 10, FAILURE: 20 } as const;
 
 /** 短信日志里遮蔽后的验证码（日志的正文与参数只存它，渠道收到原值）。 */
 export const MASKED_VALUE = '******';
@@ -340,13 +329,13 @@ export class SmsService implements OnApplicationShutdown {
     if (template === null) {
       throw exception(ErrorCodes.SMS_TEMPLATE_API_NOT_FOUND);
     }
-    if (template.auditStatus === SmsAuditStatus.CHECKING) {
+    if (template.auditStatus === SmsTemplateAuditStatus.CHECKING) {
       throw exception(ErrorCodes.SMS_TEMPLATE_API_AUDIT_CHECKING);
     }
-    if (template.auditStatus === SmsAuditStatus.FAIL) {
+    if (template.auditStatus === SmsTemplateAuditStatus.FAIL) {
       throw exception(ErrorCodes.SMS_TEMPLATE_API_AUDIT_FAIL, template.auditReason ?? 'null');
     }
-    if (template.auditStatus !== SmsAuditStatus.SUCCESS) {
+    if (template.auditStatus !== SmsTemplateAuditStatus.SUCCESS) {
       throw new SystemError(`短信模板(${apiTemplateId}) 审核状态(${String(template.auditStatus)}) 不正确`);
     }
   }

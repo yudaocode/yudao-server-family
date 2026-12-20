@@ -9,7 +9,7 @@ import { insertAudit, insertedId, putRequestedId, updateAudit } from '../../fram
 import { Encryptor } from '../../framework/db/encryptor.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
-import { ErrorCodes } from '../error-code.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import { DataSourceConfigRepository, type DataSourceConfigRow } from './data-source-config.repository.js';
 import type { DataSourceConfigSaveReqVO } from './data-source-config.dto.js';
 import { isConnectionOk, type JdbcConnection, masterDataSource, openJdbc } from './jdbc.js';

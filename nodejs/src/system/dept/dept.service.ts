@@ -13,10 +13,10 @@ import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception } from '../../framework/common/exception/service-exception.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { LongList } from '../../framework/web/binding/request-params.js';
-import { CommonStatus, DEPT_PARENT_ID_ROOT } from '../enums.js';
-import { ErrorCodes } from '../error-code.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { ErrorCodes } from '../enums/error-code.js';
 import type { DeptSaveReqVO } from './dept.dto.js';
-import { type Dept, DeptRepository } from './dept.repository.js';
+import { type Dept, DEPT_PARENT_ID_ROOT, DeptRepository } from './dept.repository.js';
 
 /** Java 遍历父子部门时的上限 Short.MAX_VALUE。 */
 const MAX_DEPTH = 32767;

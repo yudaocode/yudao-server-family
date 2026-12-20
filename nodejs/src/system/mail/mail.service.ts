@@ -18,9 +18,10 @@ import { exception, SystemError } from '../../framework/common/exception/service
 import type { JavaValue } from '../../framework/common/util/json/json-value.js';
 import { isBlank } from '../../framework/common/util/string/string.js';
 import { getLogger } from '../../framework/config/logger.js';
-import { UserType } from '../../framework/security/login-user.js';
-import { CommonStatus } from '../enums.js';
-import { ErrorCodes } from '../error-code.js';
+import { UserType } from '../../framework/common/enums/user-type.js';
+import { CommonStatus } from '../../framework/common/enums/common-status.js';
+import { ErrorCodes } from '../enums/error-code.js';
+import { MailSendStatus } from '../enums/mail-send-status.js';
 import { decodeParams, encodeParams, formatNotifyTemplateContent, parseTemplateContentParams } from '../notify/notify-params.js';
 import { formatHtml } from './jsoup.js';
 import { isHutoolEmail } from './mail-email.js';
@@ -37,9 +38,6 @@ import {
 import { type SmtpAccount, type SmtpOptions, sendMail } from './smtp.js';
 
 const logger = getLogger('mail');
-
-/** 邮件发送状态（MailSendStatusEnum）。 */
-export const MailSendStatus = { INIT: 0, SUCCESS: 10, FAILURE: 20, IGNORE: 30 } as const;
 
 /** 停机时等待进行中的后台发送的时限，到时取消仍在进行的发送。 */
 const STOP_TIMEOUT_MS = 10_000;

@@ -9,7 +9,7 @@ import { hutoolTrim } from '../../framework/common/util/string/string.js';
 import { isParsableUrl } from '../../framework/common/util/http/url-spec.js';
 import { JavaJsonLimitError, JavaJsonSyntaxError, type JavaValue, parseJavaJson } from '../../framework/common/util/json/json-value.js';
 import { javaParseInteger } from '../../framework/web/json/json-decode.js';
-import { FileStorage } from '../enums.js';
+import { FileStorage } from '../enums/index.js';
 
 const CLASS_PREFIX = 'cn.iocoder.yudao.module.infra.framework.file.core.client.';
 

@@ -7,7 +7,8 @@ import { SystemError, type ServiceException } from '../../framework/common/excep
 import { decodeJsonBytes, type JsonValue } from '../../framework/web/json/json-decode.js';
 import { registeredRoutes } from '../../framework/web/route.js';
 import { attachmentHeaders } from '../file/file.controller.js';
-import { buildColumns, buildTable, TemplateType } from './builder.js';
+import { buildColumns, buildTable } from './builder.js';
+import { CodegenTemplateType } from '../enums/codegen-template-type.js';
 import { CodegenUpdateBody, parseCodegenUpdate } from './codegen.dto.js';
 import { type DbField, dbTypeOfUrl, EXCLUDE_TABLES, formatComment, javaTypeOf, mysqlJdbcType, sortByName, tableNameMatches } from './meta.js';
 import {
@@ -165,7 +166,7 @@ describe('导入默认值（对照 CodegenBuilder）', () => {
       businessName: 'demo01contact',
       className: 'Demo01Contact',
       classComment: '示例“联系人“',
-      templateType: TemplateType.ONE,
+      templateType: CodegenTemplateType.ONE,
     });
     expect(buildTable({ name: 'single', comment: '' })).toMatchObject({ moduleName: 'single', businessName: '', className: '' });
   });

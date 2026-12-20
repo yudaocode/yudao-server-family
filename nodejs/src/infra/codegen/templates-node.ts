@@ -9,7 +9,8 @@
  * （CodegenHelper#isCollection）→ 数组（库里存 JSON 数组文本）。表按 BaseDO 与租户生成（creator、create_time、updater、
  * update_time、deleted、tenant_id），主键一律按 Long。
  */
-import { BASE_DO_FIELDS, Scene } from './builder.js';
+import { BASE_DO_FIELDS } from './builder.js';
+import { CodegenScene } from '../enums/codegen-scene.js';
 import type { GenColumn, GenContext, GenFile } from './engine.js';
 import { toUnderlineCase, upperFirst } from './naming.js';
 
@@ -598,7 +599,7 @@ ${respValues}  };
 function controllerFile(ctx: GenContext, n: Names): string {
   const s = n.struct;
   const resp = `${s.charAt(0).toLowerCase()}${s.slice(1)}Resp`;
-  const app = ctx.table.scene === Scene.APP;
+  const app = ctx.table.scene === CodegenScene.APP;
   const route = (method: string, path: string, op: string): string =>
     app
       ? `@Route(${str(method)}, ${str(`/app-api${ctx.baseUrl}${path}`)}, AUTHENTICATED, { api: false })`
@@ -682,7 +683,7 @@ function moduleFile(ctx: GenContext, n: Names): string {
   return `/**
  * ${comment(ctx.table.classComment)}（${comment(ctx.table.tableName)}）的装配，由代码生成器生成。
  *
- * 接入：在 app.module 的 imports 里加上 ${s}Module${ctx.table.scene === Scene.APP ? '（用户 App 的接口需要会员登录）' : ''}；把 ${n.business}.error-code.ts 的错误码移到本模块的
+ * 接入：在 app.module 的 imports 里加上 ${s}Module${ctx.table.scene === CodegenScene.APP ? '（用户 App 的接口需要会员登录）' : ''}；把 ${n.business}.error-code.ts 的错误码移到本模块的
  * error-code.ts 并补充编号；在启动检查的表与列（schema.ts）里加上 ${comment(ctx.table.tableName)}。
  */
 import { Module } from '@nestjs/common';

@@ -14,6 +14,7 @@
  */
 import pg from 'pg';
 import { DataSource, type EntityManager } from 'typeorm';
+import { DbType } from './enums/db-type.js';
 
 export interface DatabaseOptions {
   /** mysql://用户:密码@主机:端口/库名，或 postgres://（postgresql://）用户:密码@主机:端口/库名[?sslmode=…] */
@@ -84,7 +85,7 @@ export async function createDataSource(options: DatabaseOptions): Promise<DataSo
   if (url.protocol === 'mysql:') {
     dataSource = new DataSource({
       ...common,
-      type: 'mysql',
+      type: DbType.MY_SQL,
       port: url.port === '' ? 3306 : Number(url.port),
       charset: 'utf8mb4_unicode_ci',
       supportBigNumbers: true,
@@ -94,7 +95,7 @@ export async function createDataSource(options: DatabaseOptions): Promise<DataSo
   } else if (url.protocol === 'postgres:' || url.protocol === 'postgresql:') {
     dataSource = new DataSource({
       ...common,
-      type: 'postgres',
+      type: DbType.POSTGRE_SQL,
       port: url.port === '' ? 5432 : Number(url.port),
       ssl: pgSsl(url),
       extra: { types: PG_TYPES },

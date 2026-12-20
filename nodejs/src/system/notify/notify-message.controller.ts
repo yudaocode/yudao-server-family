@@ -2,7 +2,7 @@ import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
 import { SystemError } from '../../framework/common/exception/service-exception.js';
-import { UserType } from '../../framework/security/login-user.js';
+import { UserType } from '../../framework/common/enums/user-type.js';
 import { defaultIntParam } from '../../framework/web/binding/default-param.js';
 import { sendSuccessJson } from '../../framework/web/json/json-response.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';

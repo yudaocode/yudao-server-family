@@ -5,7 +5,7 @@ import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
 import { AuthService } from '../auth/auth.service.js';
-import { LoginLogType } from '../enums.js';
+import { LoginLogType } from '../enums/index.js';
 import { OAuth2TokenService } from './oauth2-token.service.js';
 import type { OAuth2AccessTokenRespVO } from './oauth2.dto.js';
 

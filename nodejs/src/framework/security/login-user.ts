@@ -1,13 +1,7 @@
 /**
- * 登录用户与安全相关常量，对应 Java LoginUser、UserTypeEnum、SecurityProperties 默认值。
+ * 登录用户与安全相关常量，对应 Java LoginUser、SecurityProperties 默认值。
  */
 import { hasText, javaTrim } from '../common/util/string/string.js';
-
-/** UserTypeEnum：会员 1、管理员 2。 */
-export const UserType = {
-  MEMBER: 1,
-  ADMIN: 2,
-} as const;
 
 /** yudao.security.token-header / token-parameter 默认值。 */
 export const TOKEN_HEADER = 'authorization';
