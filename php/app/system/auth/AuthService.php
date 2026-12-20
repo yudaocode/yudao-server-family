@@ -249,7 +249,7 @@ final class AuthService
      */
     public function logout(TenantScope $scope, LoginClient $client, string $accessToken, int $logType = LoginLogType::LOGOUT_SELF): void
     {
-        $removed = $this->tokens->removeAccessToken($scope, $accessToken);
+        $removed = $this->tokens->removeAccessToken($scope, $accessToken, $client->operator);
         if ($removed === null) {
             return;
         }

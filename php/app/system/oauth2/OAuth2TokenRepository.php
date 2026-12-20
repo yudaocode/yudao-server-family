@@ -115,15 +115,16 @@ final class OAuth2TokenRepository
     }
 
     /**
-     * 逻辑删除一条访问令牌，返回是否由本次删除。
+     * 逻辑删除一条访问令牌（Java deleteById：填充 update_time 与 updater），返回是否由本次删除。
      */
-    public function deleteAccessTokenById(ConnectionInterface $conn, TenantScope $scope, int $id): bool
+    public function deleteAccessTokenById(ConnectionInterface $conn, TenantScope $scope, int $id, ?int $operator): bool
     {
-        return Db::markDeleted($scope->table($conn, self::ACCESS)->where('id', '=', $id), self::ACCESS) > 0;
+        return Db::markDeletedBy($scope->table($conn, self::ACCESS)->where('id', '=', $id), self::ACCESS, $operator, $this->config->now()) > 0;
     }
 
     /**
-     * 逻辑删除刷新令牌，返回是否由本次删除。
+     * 按令牌值逻辑删除刷新令牌（Java 登出的 deleteByRefreshToken 是 delete(Wrapper)：不填充，update_time 只由列的
+     * ON UPDATE 改写），返回是否由本次删除。
      */
     public function deleteRefreshToken(ConnectionInterface $conn, TenantScope $scope, string $token): bool
     {
@@ -131,15 +132,25 @@ final class OAuth2TokenRepository
     }
 
     /**
-     * OAuth2CodeMapper：删除这些用户的授权码。
+     * 按主键逻辑删除一条刷新令牌（Java 刷新过期时的 deleteById：填充 update_time 与 updater），返回是否由本次删除。
+     */
+    public function deleteRefreshTokenById(ConnectionInterface $conn, TenantScope $scope, int $id, ?int $operator): bool
+    {
+        return Db::markDeletedBy($scope->table($conn, self::REFRESH)->where('id', '=', $id), self::REFRESH, $operator, $this->config->now()) > 0;
+    }
+
+    /**
+     * OAuth2CodeMapper：删除这些用户的授权码（Java 按主键 deleteByIds：填充 update_time 与 updater）。
      *
      * @param list<int> $userIds
      */
-    public function deleteCodesByUserIds(ConnectionInterface $conn, TenantScope $scope, array $userIds, int $userType): void
+    public function deleteCodesByUserIds(ConnectionInterface $conn, TenantScope $scope, array $userIds, int $userType, ?int $operator): void
     {
-        Db::markDeleted(
+        Db::markDeletedBy(
             Db::notDeleted($scope->table($conn, self::CODE), self::CODE)->whereIn('user_id', $userIds)->where('user_type', '=', $userType),
             self::CODE,
+            $operator,
+            $this->config->now(),
         );
     }
 
@@ -179,12 +190,14 @@ final class OAuth2TokenRepository
     }
 
     /**
+     * Java deleteByIds：填充 update_time 与 updater。
+     *
      * @param list<int> $ids
      */
-    public function deleteRefreshTokensByIds(ConnectionInterface $conn, TenantScope $scope, array $ids): void
+    public function deleteRefreshTokensByIds(ConnectionInterface $conn, TenantScope $scope, array $ids, ?int $operator): void
     {
         if ($ids !== []) {
-            Db::markDeleted($scope->table($conn, self::REFRESH)->whereIn('id', $ids), self::REFRESH);
+            Db::markDeletedBy($scope->table($conn, self::REFRESH)->whereIn('id', $ids), self::REFRESH, $operator, $this->config->now());
         }
     }
 

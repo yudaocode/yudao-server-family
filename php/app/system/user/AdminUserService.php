@@ -13,9 +13,6 @@ use think\db\ConnectionInterface;
  */
 final class AdminUserService
 {
-    /** system_users.login_ip 的列宽。 */
-    private const int LOGIN_IP_WIDTH = 50;
-
     public function __construct(
         private readonly ConnectionInterface $conn,
         private readonly AdminUserRepository $repository,
@@ -66,11 +63,11 @@ final class AdminUserService
     }
 
     /**
-     * AdminUserServiceImpl#updateUserLogin。login_ip 按列宽 50 个字符截断（Java 在 MySQL 严格模式下写库失败）。
+     * AdminUserServiceImpl#updateUserLogin（updateById）：login_ip 原样写入，超过列宽时写库失败、按系统异常（Java 9be291b8
+     * 双库实跑，e2e/tests/test_auth_regressions.py UsernameAndAuditTest#test_login_audit_fields_and_ip_width）。
      */
     public function updateUserLogin(TenantScope $scope, int $id, string $ip, ?int $operator): void
     {
-        $ip = mb_substr($ip, 0, self::LOGIN_IP_WIDTH);
         $this->repository->updateLogin($this->conn, $scope, $id, $ip, $operator, $this->config->now());
     }
 

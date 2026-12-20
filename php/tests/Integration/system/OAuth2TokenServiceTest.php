@@ -51,10 +51,10 @@ final class OAuth2TokenServiceTest extends IntegrationTestCase
         self::assertNotSame($created->accessToken, $refreshed->accessToken);
 
         // 别的租户撤销：忽略
-        self::assertNull($tokens->removeAccessToken(TenantScope::of($other), $created->accessToken));
+        self::assertNull($tokens->removeAccessToken(TenantScope::of($other), $created->accessToken, null));
         self::assertNotFalse(self::redis()->get('oauth2_access_token:' . $created->accessToken));
 
-        $removed = $tokens->removeAccessToken($scope, $created->accessToken);
+        $removed = $tokens->removeAccessToken($scope, $created->accessToken, null);
         self::assertSame($created->accessToken, $removed?->accessToken);
         foreach ([$created->accessToken, $refreshed->accessToken] as $token) {
             self::assertFalse(self::redis()->get('oauth2_access_token:' . $token));

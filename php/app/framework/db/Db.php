@@ -66,8 +66,10 @@ final class Db
     }
 
     /**
-     * 插入一行并返回主键。create_time、update_time 由调用方写入；operator 不为 null 时写 creator、updater
-     * （DefaultDBFieldHandler 取当前登录用户），为 null 时两列取库默认值。
+     * 插入一行并返回主键。create_time、update_time 由调用方写入；creator、updater 照 DefaultDBFieldHandler#insertFill：
+     * row 里已有非 null 的值时保留，否则取 operator（当前登录用户），匿名请求写 SQL NULL——带填充的字段 MyBatis-Plus
+     * 不按 null 跳过，总在 INSERT 列里（Java 9be291b8 双库实跑匿名登录签发的令牌两列为 NULL，
+     * e2e/tests/test_auth_regressions.py UsernameAndAuditTest#test_token_audit_fields）。
      *
      * MySQL 由自增列生成主键。PostgreSQL 的表没有默认值，先取序列的 nextval 写入 id 再插入，对应 Java 在 PostgreSQL
      * 上的 IdType.INPUT + @KeySequence（MyBatis SelectKeyGenerator 插入前无条件覆盖主键，row 里带的 id 不生效）。
@@ -76,10 +78,9 @@ final class Db
      */
     public static function insert(ConnectionInterface $conn, string $table, array $row, ?int $operator = null): int
     {
-        if ($operator !== null) {
-            $row['creator'] = (string) $operator;
-            $row['updater'] = (string) $operator;
-        }
+        $filled = $operator === null ? null : (string) $operator;
+        $row['creator'] ??= $filled;
+        $row['updater'] ??= $filled;
         if (self::isPostgres($conn)) {
             $row['id'] = self::nextId($conn, $table);
             self::table($conn, $table)->insert($row);
@@ -105,8 +106,8 @@ final class Db
 
     /**
      * 按 MyBatis-Plus insert 写入一行并返回实际写入的主键：值为 null 的列不写（取列默认值，对应默认的 NOT_NULL 字段策略）；
-     * 审计字段按 DefaultDBFieldHandler#insertFill 填充：create_time、update_time 没给时取 now，operator 不为 null 时
-     * 写 creator、updater（匿名请求不写）。
+     * 审计字段按 DefaultDBFieldHandler#insertFill 填充：create_time、update_time 没给时取 now，creator、updater 见 insert
+     * （匿名请求写 SQL NULL）。
      *
      * 主键（MySQL 为 IdType.AUTO）：row 带非 null 的 id 时照写（Service 由 BeanUtils 从请求 VO 拷来），主键冲突按写库失败抛出，
      * 由调用方事务回滚。id 非 0 时返回该值本身，不用 insertGetId 的返回值（那是驱动的 last insert id，不作为落盘主键的
@@ -137,17 +138,17 @@ final class Db
 
     /**
      * 按 MyBatis-Plus updateById / update(entity, wrapper) 更新：只写 values 给出的列（调用方只放非 null 的字段，或 Java
-     * 用 FieldStrategy.ALWAYS 的列），并按 DefaultDBFieldHandler#updateFill 补 update_time 与 updater。query 是已经
-     * 加好主键、租户与逻辑删除条件的查询，返回受影响的行数。
+     * 用 FieldStrategy.ALWAYS 的列），并按 DefaultDBFieldHandler#updateFill 补 update_time 与 updater。带填充的 updater
+     * 不按 null 跳过，总在 SET 里：values 没给时取 operator，匿名请求写 SQL NULL（Java 9be291b8 双库实跑匿名登录后
+     * system_users.updater 为 NULL，e2e/tests/test_auth_regressions.py UsernameAndAuditTest#test_login_audit_fields_and_ip_width）。
+     * query 是已经加好主键、租户与逻辑删除条件的查询，返回受影响的行数。
      *
      * @param array<string, mixed> $values
      */
     public static function updateRow(BaseQuery $query, array $values, ?int $operator, \DateTimeInterface $now): int
     {
         $values['update_time'] = self::formatTime($now);
-        if ($operator !== null) {
-            $values['updater'] = (string) $operator;
-        }
+        $values['updater'] ??= $operator === null ? null : (string) $operator;
 
         return (int) $query->update($values);
     }
@@ -155,15 +156,15 @@ final class Db
     /**
      * 逻辑删除并按 updateFill 补 update_time 与 updater：实体继承 BaseDO 时，MyBatis-Plus 3.5.18.1 的 deleteById、
      * deleteByIds 生成 `SET updater=?, update_time=?, deleted=1 ... AND deleted=0`（Go 已实测）。只改未删除的行。
+     * 没有登录用户时 updater 照样出现在 SET 里、写成 SQL NULL（Java 9be291b8 双库实跑匿名刷新过期令牌，
+     * e2e/tests/test_system_compat.py OAuth2DeleteAuditTest#test_expired_refresh_token）。
      */
     public static function markDeletedBy(BaseQuery $query, string $table, ?int $operator, \DateTimeInterface $now): int
     {
-        $extra = ['update_time' => self::formatTime($now)];
-        if ($operator !== null) {
-            $extra['updater'] = (string) $operator;
-        }
-
-        return self::markDeleted($query, $table, $extra);
+        return self::markDeleted($query, $table, [
+            'update_time' => self::formatTime($now),
+            'updater' => $operator === null ? null : (string) $operator,
+        ]);
     }
 
     /**

@@ -79,11 +79,7 @@ final class AdminUserRepository
      */
     public function updateLogin(ConnectionInterface $conn, TenantScope $scope, int $id, string $ip, ?int $operator, \DateTimeImmutable $now): void
     {
-        $values = ['login_ip' => $ip, 'login_date' => Db::formatTime($now), 'update_time' => Db::formatTime($now)];
-        if ($operator !== null) {
-            $values['updater'] = (string) $operator;
-        }
-        $this->query($conn, $scope)->where('id', '=', $id)->update($values);
+        Db::updateRow($this->query($conn, $scope)->where('id', '=', $id), ['login_ip' => $ip, 'login_date' => Db::formatTime($now)], $operator, $now);
     }
 
     // ---------- 管理接口（租户 + 部门数据权限） ----------

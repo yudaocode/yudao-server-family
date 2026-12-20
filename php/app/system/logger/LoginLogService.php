@@ -29,7 +29,9 @@ final class LoginLogService
 
     /**
      * trace_id 为空串：没有接入链路追踪，与 Java 未挂 SkyWalking 时一致。operator 为当前请求的登录用户
-     * （DefaultDBFieldHandler 写 creator、updater），匿名请求为 null（两列取库默认值）。
+     * （DefaultDBFieldHandler 写 creator、updater），匿名请求为 null（两列写 SQL NULL）。各列原样写入、不截断，超过列宽时写库
+     * 失败、按系统异常（Java 9be291b8 双库实跑 60 个字符的 IP，e2e/tests/test_auth_regressions.py
+     * UsernameAndAuditTest#test_login_audit_fields_and_ip_width）。
      */
     public function createLoginLog(
         TenantScope $scope,
@@ -48,10 +50,10 @@ final class LoginLogService
             'trace_id' => '',
             'user_id' => $userId ?? 0,
             'user_type' => $userType,
-            'username' => mb_substr($username, 0, 50),
+            'username' => $username,
             'result' => $result,
-            'user_ip' => mb_substr($userIp, 0, 50),
-            'user_agent' => mb_substr($userAgent, 0, 512),
+            'user_ip' => $userIp,
+            'user_agent' => $userAgent,
             'create_time' => $now,
             'update_time' => $now,
             'tenant_id' => $scope->insertId(),

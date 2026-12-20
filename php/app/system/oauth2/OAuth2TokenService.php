@@ -138,8 +138,8 @@ final class OAuth2TokenService
             }
             if ($this->config->now() > $locked->expiresTime) {
                 // Java 先判过期：删除该组令牌并提交，再返回 401（与用户是否停用无关）
-                $removed = $this->removeAccessTokensByRefreshToken($tx, $owned, $refreshToken, null);
-                if ($this->repository->deleteRefreshToken($tx, $owned, $refreshToken)) {
+                $removed = $this->removeAccessTokensByRefreshToken($tx, $owned, $refreshToken, null, $operator);
+                if ($this->repository->deleteRefreshTokenById($tx, $owned, $locked->id, $operator)) {
                     $removed[] = $refreshToken;
                 }
 
@@ -200,9 +200,10 @@ final class OAuth2TokenService
 
     /**
      * Java removeAccessToken：删除同一刷新令牌下的全部访问令牌和刷新令牌。只处理属于请求租户的令牌；令牌不存在、
-     * 不属于请求租户或已被并发删除时返回 null，调用方不记登出日志、不清缓存。
+     * 不属于请求租户或已被并发删除时返回 null，调用方不记登出日志、不清缓存。operator 是请求的登录用户：访问令牌按主键删除、
+     * 填充 updater；刷新令牌按令牌值 delete(Wrapper)，不填充。
      */
-    public function removeAccessToken(TenantScope $scope, string $accessToken): ?OAuth2AccessTokenDO
+    public function removeAccessToken(TenantScope $scope, string $accessToken, ?int $operator): ?OAuth2AccessTokenDO
     {
         $found = $this->repository->selectAccessToken($this->conn, OAuth2TokenRepository::globalLookup(), $accessToken);
         if ($found === null) {
@@ -214,8 +215,8 @@ final class OAuth2TokenService
 
             return null;
         }
-        $removed = Transactions::run($this->conn, function (ConnectionInterface $tx) use ($owned, $found): ?array {
-            $tokens = $this->removeAccessTokensByRefreshToken($tx, $owned, $found->refreshToken, $found);
+        $removed = Transactions::run($this->conn, function (ConnectionInterface $tx) use ($owned, $found, $operator): ?array {
+            $tokens = $this->removeAccessTokensByRefreshToken($tx, $owned, $found->refreshToken, $found, $operator);
             $refreshDeleted = $this->repository->deleteRefreshToken($tx, $owned, $found->refreshToken);
             if ($tokens === [] && !$refreshDeleted) {
                 return null;
@@ -261,20 +262,22 @@ final class OAuth2TokenService
      * 调用方在 READ COMMITTED 事务里先锁了用户行，并发签发在锁用户行时等待并看到新状态。锁序为用户行 → 刷新令牌行 →
      * 访问令牌行（Java 先删访问令牌再删刷新令牌；与登出锁序一致先锁刷新令牌，删除结果不变，同 Go）。
      *
+     * 删除都填充 update_time 与 updater（operator 为操作的管理员）。
+     *
      * @param list<int> $userIds
      * @return list<string>
      */
-    public function removeAdminUserTokens(ConnectionInterface $tx, TenantScope $scope, array $userIds): array
+    public function removeAdminUserTokens(ConnectionInterface $tx, TenantScope $scope, array $userIds, ?int $operator): array
     {
         $tokens = [];
         foreach (array_chunk(array_values(array_unique($userIds)), 500) as $batch) {
-            $this->repository->deleteCodesByUserIds($tx, $scope, $batch, UserType::ADMIN);
+            $this->repository->deleteCodesByUserIds($tx, $scope, $batch, UserType::ADMIN, $operator);
             $refreshTokens = $this->repository->lockRefreshTokensByUserIds($tx, $scope, $batch, UserType::ADMIN);
             $accessTokens = $this->repository->selectAccessTokensByUserIds($tx, $scope, $batch, UserType::ADMIN);
             foreach ($accessTokens as $item) {
-                $this->repository->deleteAccessTokenById($tx, $scope, $item['id']);
+                $this->repository->deleteAccessTokenById($tx, $scope, $item['id'], $operator);
             }
-            $this->repository->deleteRefreshTokensByIds($tx, $scope, array_map(static fn(array $item): int => $item['id'], $refreshTokens));
+            $this->repository->deleteRefreshTokensByIds($tx, $scope, array_map(static fn(array $item): int => $item['id'], $refreshTokens), $operator);
             array_push(
                 $tokens,
                 ...array_map(static fn(array $item): string => $item['accessToken'], $accessTokens),
@@ -388,7 +391,7 @@ final class OAuth2TokenService
      *
      * @return list<string>
      */
-    private function removeAccessTokensByRefreshToken(ConnectionInterface $tx, TenantScope $scope, string $refreshToken, ?OAuth2AccessTokenDO $current): array
+    private function removeAccessTokensByRefreshToken(ConnectionInterface $tx, TenantScope $scope, string $refreshToken, ?OAuth2AccessTokenDO $current, ?int $operator): array
     {
         $this->repository->selectRefreshToken($tx, $scope, $refreshToken, true);
         $tokens = $this->repository->selectAccessTokensByRefreshTokenForUpdate($tx, $scope, $refreshToken);
@@ -403,7 +406,7 @@ final class OAuth2TokenService
         }
         $removed = [];
         foreach ($tokens as $item) {
-            if ($this->repository->deleteAccessTokenById($tx, $scope, $item->id)) {
+            if ($this->repository->deleteAccessTokenById($tx, $scope, $item->id, $operator)) {
                 $removed[] = $item->accessToken;
             }
         }

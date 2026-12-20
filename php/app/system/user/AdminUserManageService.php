@@ -232,7 +232,7 @@ final class AdminUserManageService
             $matched = $this->repository->lockScoped($conn, $scope, $data, $id);
             $this->repository->updateScoped($conn, $scope, $data, $id, ['status' => $status], $operator);
 
-            return $matched && $disable ? $this->tokens->removeAdminUserTokens($conn, $scope, [$id]) : [];
+            return $matched && $disable ? $this->tokens->removeAdminUserTokens($conn, $scope, [$id], $operator) : [];
         }, Transactions::READ_COMMITTED);
         $this->tokens->uncacheAfterCommit($tokens);
     }
@@ -248,7 +248,7 @@ final class AdminUserManageService
             $this->validateUserNotAdmin($conn, $scope, $id, ErrorCode::userAdminNotAllowDelete());
             $tokens = [];
             if ($this->repository->deleteScoped($conn, $scope, $data, $id, $op->operator()) > 0) {
-                $tokens = $this->tokens->removeAdminUserTokens($conn, $scope, [$id]);
+                $tokens = $this->tokens->removeAdminUserTokens($conn, $scope, [$id], $op->operator());
             }
             $this->permissions->processUserDeleted($conn, $scope, $id);
             $this->postRepository->deleteUserPosts($conn, $scope, $id, null);
@@ -283,7 +283,7 @@ final class AdminUserManageService
                     $deleted[] = $id;
                 }
             }
-            $tokens = $this->tokens->removeAdminUserTokens($conn, $scope, $deleted);
+            $tokens = $this->tokens->removeAdminUserTokens($conn, $scope, $deleted, $operator);
             foreach ($ids->values as $id) {
                 $this->permissions->processUserDeleted($conn, $scope, $id);
                 $this->postRepository->deleteUserPosts($conn, $scope, $id, null);

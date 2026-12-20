@@ -57,7 +57,7 @@ final class RedisFaultTest extends IntegrationTestCase
         self::assertInstanceOf(SecurityBackend::class, $backend);
         self::assertSame($user, $backend->checkAccessToken($created->accessToken)->id);
 
-        self::assertSame($created->accessToken, $tokens->removeAccessToken(TenantScope::of($tenant), $created->accessToken)?->accessToken);
+        self::assertSame($created->accessToken, $tokens->removeAccessToken(TenantScope::of($tenant), $created->accessToken, null)?->accessToken);
 
         $joined = implode("\n", $logger->records);
         self::assertStringContainsString('写入访问令牌缓存失败，令牌已生效', $joined);
