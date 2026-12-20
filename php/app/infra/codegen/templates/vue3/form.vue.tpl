@@ -88,6 +88,16 @@
 <?php endif ?>
 <?php endforeach ?>
     </el-form>
+<?php if ($ctx->mergesSubs()): ?>
+    <!-- 子表的表单 -->
+    <el-tabs v-model="subTabsName">
+<?php foreach ($ctx->subs as $s): ?>
+      <el-tab-pane label="<?= $s->table->classComment ?>" name="<?= $s->classNameVar ?>">
+        <<?= $s->simpleClassName ?>Form ref="<?= $s->classNameVar ?>FormRef" :<?= $s->joinStrikeCase ?>="formData.id" />
+      </el-tab-pane>
+<?php endforeach ?>
+    </el-tabs>
+<?php endif ?>
     <template #footer>
       <el-button @click="submitForm" type="primary" :disabled="formLoading">确 定</el-button>
       <el-button @click="dialogVisible = false">取 消</el-button>
@@ -97,6 +107,11 @@
 <script setup lang="ts">
 import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
 import { <?= $ctx->simpleClassName ?>Api, <?= $ctx->simpleClassName ?> } from '@/api/<?= $ctx->table->moduleName ?>/<?= $ctx->table->businessName ?>'
+<?php if ($ctx->mergesSubs()): ?>
+<?php foreach ($ctx->subs as $s): ?>
+import <?= $s->simpleClassName ?>Form from './components/<?= $s->simpleClassName ?>Form.vue'
+<?php endforeach ?>
+<?php endif ?>
 
 /** <?= $ctx->table->classComment ?> 表单 */
 defineOptions({ name: '<?= $ctx->simpleClassName ?>Form' })
@@ -135,6 +150,14 @@ const formRules = reactive({
 <?php endforeach ?>
 })
 const formRef = ref() // 表单 Ref
+<?php if ($ctx->mergesSubs() && $ctx->subs !== []): ?>
+
+/** 子表的表单 */
+const subTabsName = ref('<?= $ctx->subs[0]->classNameVar ?>')
+<?php foreach ($ctx->subs as $s): ?>
+const <?= $s->classNameVar ?>FormRef = ref()
+<?php endforeach ?>
+<?php endif ?>
 
 /** 打开弹窗 */
 const open = async (type: string, id?: number) => {
@@ -168,10 +191,27 @@ const emit = defineEmits(['success']) // 定义 success 事件，用于操作成
 const submitForm = async () => {
   // 校验表单
   await formRef.value.validate()
+<?php if ($ctx->mergesSubs() && $ctx->subs !== []): ?>
+  // 校验子表单
+<?php foreach ($ctx->subs as $s): ?>
+  try {
+    await <?= $s->classNameVar ?>FormRef.value.validate()
+  } catch (e) {
+    subTabsName.value = '<?= $s->classNameVar ?>'
+    return
+  }
+<?php endforeach ?>
+<?php endif ?>
   // 提交请求
   formLoading.value = true
   try {
     const data = formData.value as unknown as <?= $ctx->simpleClassName ?><?= "\n" ?>
+<?php if ($ctx->mergesSubs() && $ctx->subs !== []): ?>
+    // 拼接子表的数据
+<?php foreach ($ctx->subs as $s): ?>
+    data.<?= $s->fieldName ?> = <?= $s->classNameVar ?>FormRef.value.getData()
+<?php endforeach ?>
+<?php endif ?>
     if (formType.value === 'create') {
       await <?= $ctx->simpleClassName ?>Api.create<?= $ctx->simpleClassName ?>(data)
       message.success(t('common.createSuccess'))

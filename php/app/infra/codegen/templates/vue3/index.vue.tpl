@@ -103,6 +103,18 @@
 
   <!-- 列表 -->
   <ContentWrap>
+<?php if ($ctx->isErp() && $ctx->subs !== []): ?>
+    <el-table
+      row-key="id"
+      v-loading="loading"
+      :data="list"
+      :stripe="true"
+      :show-overflow-tooltip="true"
+      highlight-current-row
+      @current-change="handleCurrentChange"
+      @selection-change="handleRowCheckboxChange"
+    >
+<?php else: ?>
     <el-table
         row-key="id"
         v-loading="loading"
@@ -111,7 +123,22 @@
         :show-overflow-tooltip="true"
         @selection-change="handleRowCheckboxChange"
     >
+<?php endif ?>
     <el-table-column type="selection" width="55" />
+<?php if ($ctx->isInner() && $ctx->subs !== []): ?>
+      <!-- 子表的列表 -->
+      <el-table-column type="expand">
+        <template #default="scope">
+          <el-tabs model-value="<?= $ctx->subs[0]->classNameVar ?>">
+<?php foreach ($ctx->subs as $s): ?>
+            <el-tab-pane label="<?= $s->table->classComment ?>" name="<?= $s->classNameVar ?>">
+              <<?= $s->simpleClassName ?>List :<?= $s->joinStrikeCase ?>="scope.row.id" />
+            </el-tab-pane>
+<?php endforeach ?>
+          </el-tabs>
+        </template>
+      </el-table-column>
+<?php endif ?>
 <?php foreach ($ctx->columns as $c): ?>
 <?php if ($c->listOperationResult): ?>
 <?php if (($c->javaType === 'LocalDateTime')): ?>
@@ -165,6 +192,18 @@
 
   <!-- 表单弹窗：添加/修改 -->
   <<?= $ctx->simpleClassName ?>Form ref="formRef" @success="getList" />
+<?php if ($ctx->isErp() && $ctx->subs !== []): ?>
+  <!-- 子表的列表 -->
+  <ContentWrap>
+    <el-tabs model-value="<?= $ctx->subs[0]->classNameVar ?>">
+<?php foreach ($ctx->subs as $s): ?>
+      <el-tab-pane label="<?= $s->table->classComment ?>" name="<?= $s->classNameVar ?>">
+        <<?= $s->simpleClassName ?>List :<?= $s->joinStrikeCase ?>="currentRow.id" />
+      </el-tab-pane>
+<?php endforeach ?>
+    </el-tabs>
+  </ContentWrap>
+<?php endif ?>
 </template>
 
 <script setup lang="ts">
@@ -174,6 +213,11 @@ import { dateFormatter } from '@/utils/formatTime'
 import download from '@/utils/download'
 import { <?= $ctx->simpleClassName ?>Api, <?= $ctx->simpleClassName ?> } from '@/api/<?= $ctx->table->moduleName ?>/<?= $ctx->table->businessName ?>'
 import <?= $ctx->simpleClassName ?>Form from './<?= $ctx->simpleClassName ?>Form.vue'
+<?php if (!$ctx->isNormal()): ?>
+<?php foreach ($ctx->subs as $s): ?>
+import <?= $s->simpleClassName ?>List from './components/<?= $s->simpleClassName ?>List.vue'
+<?php endforeach ?>
+<?php endif ?>
 
 /** <?= $ctx->table->classComment ?> 列表 */
 defineOptions({ name: '<?= $ctx->table->className ?>' })
@@ -238,6 +282,9 @@ const handleDelete = async (id: number) => {
     // 发起删除
     await <?= $ctx->simpleClassName ?>Api.delete<?= $ctx->simpleClassName ?>(id)
     message.success(t('common.delSuccess'))
+<?php if ($ctx->isErp()): ?>
+    currentRow.value = {}
+<?php endif ?>
     // 刷新列表
     await getList()
   } catch {}
@@ -274,6 +321,14 @@ const handleExport = async () => {
     exportLoading.value = false
   }
 }
+<?php if ($ctx->isErp()): ?>
+
+/** 选中行操作 */
+const currentRow = ref<Partial<<?= $ctx->simpleClassName ?>>>({}) // 选中行
+const handleCurrentChange = (row) => {
+  currentRow.value = row
+}
+<?php endif ?>
 
 /** 初始化 **/
 onMounted(() => {

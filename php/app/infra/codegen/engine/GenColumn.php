@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\infra\codegen\engine;
 
 use app\infra\codegen\CodegenColumnDO;
+use app\infra\enums\CodegenTemplateType;
 
 /**
  * 模板里的一个字段，以及 Velocity 模板借助 CodegenHelper 计算的派生值（同 Go `genColumn`）。php 是 PHP 后端模板用的
@@ -12,6 +13,7 @@ use app\infra\codegen\CodegenColumnDO;
  */
 final class GenColumn
 {
+    public readonly int $id;
     public readonly string $columnName;
     public readonly string $columnComment;
     public readonly string $javaType;
@@ -39,6 +41,7 @@ final class GenColumn
 
     public function __construct(CodegenColumnDO $column)
     {
+        $this->id = $column->id;
         $this->columnName = $column->columnName;
         $this->columnComment = $column->columnComment;
         $this->javaType = $column->javaType;
@@ -81,5 +84,15 @@ final class GenColumn
     public function usesAttrName(): bool
     {
         return $this->listOperation || $this->listOperationResult || $this->createOperation || $this->updateOperation;
+    }
+
+    /**
+     * 子表字段：表单组件（form_sub_*）对新增、修改字段计算 `$javaField.substring(0,1)`，MASTER_ERP、MASTER_INNER 的列表组件
+     * （list_sub_*）对列表展示字段计算；MASTER_NORMAL 没有子表的列表组件。
+     */
+    public function usesSubAttrName(int $masterTemplateType): bool
+    {
+        return $this->createOperation || $this->updateOperation
+            || ($this->listOperationResult && $masterTemplateType !== CodegenTemplateType::MASTER_NORMAL);
     }
 }

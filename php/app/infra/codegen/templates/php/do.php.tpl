@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace <?= $ctx->php->namespace ?>;
 
 use app\framework\db\Db;
-<?php if ($ctx->php->respHasDecimal): ?>
+<?php if ($ctx->master === null ? $ctx->php->respHasDecimal : $ctx->php->modelHasDecimal): ?>
 use app\framework\web\json\RawJson;
 <?php endif ?>
 <?php if ($ctx->php->modelHasDate): ?>
@@ -13,10 +13,15 @@ use app\framework\web\LocalDate;
 <?php endif ?>
 
 /**
+<?php if ($ctx->master === null): ?>
  * <?= $ctx->php->classComment ?>（<?= $ctx->php->tableName ?>）的一行，由代码生成器生成：继承 BaseDO，按租户隔离。
  *
  * 接入：把 <?= $ctx->php->name ?>ErrorCode 的错误码移到本模块的 enums/ErrorCode 并补充编号；在 route/ 下所属模块的路由文件里调用
  * <?= $ctx->php->name ?>Routes::register()；在 deptrac.yaml 里登记本模块的目录。导出 Excel（/export-excel）没有生成。
+<?php else: ?>
+ * <?= $ctx->php->classComment ?>（<?= $ctx->php->tableName ?>）的一行，由代码生成器生成：<?= $ctx->master->php->classComment ?>的子表，继承 BaseDO，按租户隔离；
+ * 由 <?= $ctx->master->php->name ?>Service 读写，接入方式见 <?= $ctx->master->php->name ?>DO。
+<?php endif ?>
  */
 final readonly class <?= $ctx->php->name ?>DO
 {
@@ -60,16 +65,32 @@ final readonly class <?= $ctx->php->name ?>DO
     }
 
     /**
+<?php if ($ctx->master === null): ?>
      * <?= $ctx->php->name ?>RespVO。
+<?php else: ?>
+     * 子表的接口直接返回 DO（Java 的子表 DO）：主键、各字段加上 BaseDO 的字段。
+<?php endif ?>
      *
      * @return array<string, mixed>
      */
     public function toRespVO(): array
     {
         return [
+<?php if ($ctx->master === null): ?>
 <?php foreach ($ctx->php->respColumns as $c): ?>
             <?= $c->php->keyLiteral ?> => <?= $c->php->respValue ?>,
 <?php endforeach ?>
+<?php else: ?>
+            <?= $ctx->php->pkKeyLiteral ?> => $this-><?= $ctx->php->pkProp ?>,
+<?php foreach ($ctx->php->modelColumns as $c): ?>
+            <?= $c->php->keyLiteral ?> => <?= $c->php->respValue ?>,
+<?php endforeach ?>
+            'createTime' => $this->createTime,
+            'updateTime' => $this->updateTime,
+            'creator' => $this->creator,
+            'updater' => $this->updater,
+            'deleted' => false,
+<?php endif ?>
         ];
     }
 <?php if ($ctx->php->modelCollections): ?>

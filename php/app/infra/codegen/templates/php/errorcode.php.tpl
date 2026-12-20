@@ -17,4 +17,20 @@ final class <?= $ctx->php->name ?>ErrorCode
     {
         return new Code(1_000_000_000 /* TODO 补充编号 */, <?= $ctx->php->notExistsLiteral ?>);
     }
+<?php if ($ctx->isErp()): ?>
+<?php foreach ($ctx->subs as $s): ?>
+
+    public static function <?= $s->php->errorMethod ?>(): Code
+    {
+        return new Code(1_000_000_000 /* TODO 补充编号 */, <?= $s->php->notExistsLiteral ?>);
+    }
+<?php if (!$s->many): ?>
+
+    public static function <?= $s->php->existsMethod ?>(): Code
+    {
+        return new Code(1_000_000_000 /* TODO 补充编号 */, <?= $s->php->existsLiteral ?>);
+    }
+<?php endif ?>
+<?php endforeach ?>
+<?php endif ?>
 }

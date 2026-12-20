@@ -1,0 +1,834 @@
+{
+ "source": "由 fixtures.json 的用例拼出（单测按同样的规则展开）：主表取 master 用例的表与字段，编号 9000；子表取 subs 各用例，编号 9100 起，className 按 subs 设置，templateType 15，关联字段取第一个非主键、Java 属性名非空的字段，subJoinMany 取 many，parentMenuId 同主表；blank 把第一个子表里选中的字段（join：关联字段；other：第一个非关联、非主键字段）的 Java 属性名改成空串并覆盖 flags 里的标记",
+ "cases": [
+  {
+   "name": "master-normal",
+   "templateType": 10,
+   "master": "one",
+   "subs": [
+    {
+     "case": "random-00",
+     "className": "InfraDemoCourse",
+     "many": true
+    },
+    {
+     "case": "random-01",
+     "className": "InfraDemoGrade",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-single-one",
+   "templateType": 10,
+   "master": "one",
+   "subs": [
+    {
+     "case": "random-02",
+     "className": "InfraDemoGrade",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-00",
+   "templateType": 10,
+   "master": "random-00",
+   "subs": [
+    {
+     "case": "random-01",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-02",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-03",
+   "templateType": 10,
+   "master": "random-03",
+   "subs": [
+    {
+     "case": "random-04",
+     "className": "XItem",
+     "many": true
+    },
+    {
+     "case": "random-05",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-06",
+   "templateType": 10,
+   "master": "random-06",
+   "subs": [
+    {
+     "case": "random-07",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-08",
+     "className": "DemoExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-09",
+   "templateType": 10,
+   "master": "random-09",
+   "subs": [
+    {
+     "case": "random-10",
+     "className": "SystemOrderItem",
+     "many": true
+    },
+    {
+     "case": "random-11",
+     "className": "InfraExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-12",
+   "templateType": 10,
+   "master": "random-12",
+   "subs": [
+    {
+     "case": "random-13",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-14",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-15",
+   "templateType": 10,
+   "master": "random-15",
+   "subs": [
+    {
+     "case": "random-16",
+     "className": "DemoItem",
+     "many": true
+    },
+    {
+     "case": "random-17",
+     "className": "ErpExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-18",
+   "templateType": 10,
+   "master": "random-18",
+   "subs": [
+    {
+     "case": "random-19",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-20",
+     "className": "SystemExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-21",
+   "templateType": 10,
+   "master": "random-21",
+   "subs": [
+    {
+     "case": "random-22",
+     "className": "InfraItem",
+     "many": true
+    },
+    {
+     "case": "random-23",
+     "className": "InfraOrderExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-24",
+   "templateType": 10,
+   "master": "random-24",
+   "subs": [
+    {
+     "case": "random-25",
+     "className": "XItem",
+     "many": true
+    },
+    {
+     "case": "random-26",
+     "className": "InfraExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-27",
+   "templateType": 10,
+   "master": "random-27",
+   "subs": [
+    {
+     "case": "random-28",
+     "className": "DemoOrderItem",
+     "many": true
+    },
+    {
+     "case": "random-29",
+     "className": "XExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-30",
+   "templateType": 10,
+   "master": "random-30",
+   "subs": [
+    {
+     "case": "random-31",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-32",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-random-33",
+   "templateType": 10,
+   "master": "random-33",
+   "subs": [
+    {
+     "case": "random-34",
+     "className": "DemoOrderItem",
+     "many": true
+    },
+    {
+     "case": "random-35",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-normal-app",
+   "templateType": 10,
+   "master": "one-app",
+   "subs": [
+    {
+     "case": "random-05",
+     "className": "InfraDemoCourse",
+     "many": true
+    }
+   ]
+  },
+  {
+   "name": "master-normal-module-equals-class",
+   "templateType": 10,
+   "master": "module-equals-class",
+   "subs": [
+    {
+     "case": "random-06",
+     "className": "InfraCourse",
+     "many": true
+    }
+   ]
+  },
+  {
+   "name": "master-erp",
+   "templateType": 11,
+   "master": "one",
+   "subs": [
+    {
+     "case": "random-00",
+     "className": "InfraDemoCourse",
+     "many": true
+    },
+    {
+     "case": "random-01",
+     "className": "InfraDemoGrade",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-single-one",
+   "templateType": 11,
+   "master": "one",
+   "subs": [
+    {
+     "case": "random-02",
+     "className": "InfraDemoGrade",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-00",
+   "templateType": 11,
+   "master": "random-00",
+   "subs": [
+    {
+     "case": "random-01",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-02",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-03",
+   "templateType": 11,
+   "master": "random-03",
+   "subs": [
+    {
+     "case": "random-04",
+     "className": "XItem",
+     "many": true
+    },
+    {
+     "case": "random-05",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-06",
+   "templateType": 11,
+   "master": "random-06",
+   "subs": [
+    {
+     "case": "random-07",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-08",
+     "className": "DemoExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-09",
+   "templateType": 11,
+   "master": "random-09",
+   "subs": [
+    {
+     "case": "random-10",
+     "className": "SystemOrderItem",
+     "many": true
+    },
+    {
+     "case": "random-11",
+     "className": "InfraExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-12",
+   "templateType": 11,
+   "master": "random-12",
+   "subs": [
+    {
+     "case": "random-13",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-14",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-15",
+   "templateType": 11,
+   "master": "random-15",
+   "subs": [
+    {
+     "case": "random-16",
+     "className": "DemoItem",
+     "many": true
+    },
+    {
+     "case": "random-17",
+     "className": "ErpExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-18",
+   "templateType": 11,
+   "master": "random-18",
+   "subs": [
+    {
+     "case": "random-19",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-20",
+     "className": "SystemExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-21",
+   "templateType": 11,
+   "master": "random-21",
+   "subs": [
+    {
+     "case": "random-22",
+     "className": "InfraItem",
+     "many": true
+    },
+    {
+     "case": "random-23",
+     "className": "InfraOrderExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-24",
+   "templateType": 11,
+   "master": "random-24",
+   "subs": [
+    {
+     "case": "random-25",
+     "className": "XItem",
+     "many": true
+    },
+    {
+     "case": "random-26",
+     "className": "InfraExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-27",
+   "templateType": 11,
+   "master": "random-27",
+   "subs": [
+    {
+     "case": "random-28",
+     "className": "DemoOrderItem",
+     "many": true
+    },
+    {
+     "case": "random-29",
+     "className": "XExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-30",
+   "templateType": 11,
+   "master": "random-30",
+   "subs": [
+    {
+     "case": "random-31",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-32",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-random-33",
+   "templateType": 11,
+   "master": "random-33",
+   "subs": [
+    {
+     "case": "random-34",
+     "className": "DemoOrderItem",
+     "many": true
+    },
+    {
+     "case": "random-35",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-erp-app",
+   "templateType": 11,
+   "master": "one-app",
+   "subs": [
+    {
+     "case": "random-05",
+     "className": "InfraDemoCourse",
+     "many": true
+    }
+   ]
+  },
+  {
+   "name": "master-erp-module-equals-class",
+   "templateType": 11,
+   "master": "module-equals-class",
+   "subs": [
+    {
+     "case": "random-06",
+     "className": "InfraCourse",
+     "many": true
+    }
+   ]
+  },
+  {
+   "name": "master-inner",
+   "templateType": 12,
+   "master": "one",
+   "subs": [
+    {
+     "case": "random-00",
+     "className": "InfraDemoCourse",
+     "many": true
+    },
+    {
+     "case": "random-01",
+     "className": "InfraDemoGrade",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-single-one",
+   "templateType": 12,
+   "master": "one",
+   "subs": [
+    {
+     "case": "random-02",
+     "className": "InfraDemoGrade",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-00",
+   "templateType": 12,
+   "master": "random-00",
+   "subs": [
+    {
+     "case": "random-01",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-02",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-03",
+   "templateType": 12,
+   "master": "random-03",
+   "subs": [
+    {
+     "case": "random-04",
+     "className": "XItem",
+     "many": true
+    },
+    {
+     "case": "random-05",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-06",
+   "templateType": 12,
+   "master": "random-06",
+   "subs": [
+    {
+     "case": "random-07",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-08",
+     "className": "DemoExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-09",
+   "templateType": 12,
+   "master": "random-09",
+   "subs": [
+    {
+     "case": "random-10",
+     "className": "SystemOrderItem",
+     "many": true
+    },
+    {
+     "case": "random-11",
+     "className": "InfraExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-12",
+   "templateType": 12,
+   "master": "random-12",
+   "subs": [
+    {
+     "case": "random-13",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-14",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-15",
+   "templateType": 12,
+   "master": "random-15",
+   "subs": [
+    {
+     "case": "random-16",
+     "className": "DemoItem",
+     "many": true
+    },
+    {
+     "case": "random-17",
+     "className": "ErpExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-18",
+   "templateType": 12,
+   "master": "random-18",
+   "subs": [
+    {
+     "case": "random-19",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-20",
+     "className": "SystemExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-21",
+   "templateType": 12,
+   "master": "random-21",
+   "subs": [
+    {
+     "case": "random-22",
+     "className": "InfraItem",
+     "many": true
+    },
+    {
+     "case": "random-23",
+     "className": "InfraOrderExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-24",
+   "templateType": 12,
+   "master": "random-24",
+   "subs": [
+    {
+     "case": "random-25",
+     "className": "XItem",
+     "many": true
+    },
+    {
+     "case": "random-26",
+     "className": "InfraExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-27",
+   "templateType": 12,
+   "master": "random-27",
+   "subs": [
+    {
+     "case": "random-28",
+     "className": "DemoOrderItem",
+     "many": true
+    },
+    {
+     "case": "random-29",
+     "className": "XExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-30",
+   "templateType": 12,
+   "master": "random-30",
+   "subs": [
+    {
+     "case": "random-31",
+     "className": "Demo01ContactItem",
+     "many": true
+    },
+    {
+     "case": "random-32",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-random-33",
+   "templateType": 12,
+   "master": "random-33",
+   "subs": [
+    {
+     "case": "random-34",
+     "className": "DemoOrderItem",
+     "many": true
+    },
+    {
+     "case": "random-35",
+     "className": "Demo01ContactExtra",
+     "many": false
+    }
+   ]
+  },
+  {
+   "name": "master-inner-app",
+   "templateType": 12,
+   "master": "one-app",
+   "subs": [
+    {
+     "case": "random-05",
+     "className": "InfraDemoCourse",
+     "many": true
+    }
+   ]
+  },
+  {
+   "name": "master-inner-module-equals-class",
+   "templateType": 12,
+   "master": "module-equals-class",
+   "subs": [
+    {
+     "case": "random-06",
+     "className": "InfraCourse",
+     "many": true
+    }
+   ]
+  },
+  {
+   "name": "error-master-empty-join-field",
+   "templateType": 10,
+   "master": "one",
+   "subs": [
+    {
+     "case": "random-07",
+     "className": "InfraDemoCourse",
+     "many": true
+    }
+   ],
+   "blank": {
+    "pick": "join",
+    "flags": {}
+   }
+  },
+  {
+   "name": "master-normal-empty-list-field",
+   "templateType": 10,
+   "master": "one",
+   "subs": [
+    {
+     "case": "random-07",
+     "className": "InfraDemoCourse",
+     "many": true
+    }
+   ],
+   "blank": {
+    "pick": "other",
+    "flags": {
+     "createOperation": false,
+     "updateOperation": false,
+     "listOperation": false,
+     "listOperationResult": true
+    }
+   }
+  },
+  {
+   "name": "error-master-erp-empty-list-field",
+   "templateType": 11,
+   "master": "one",
+   "subs": [
+    {
+     "case": "random-07",
+     "className": "InfraDemoCourse",
+     "many": true
+    }
+   ],
+   "blank": {
+    "pick": "other",
+    "flags": {
+     "createOperation": false,
+     "updateOperation": false,
+     "listOperation": false,
+     "listOperationResult": true
+    }
+   }
+  }
+ ]
+}

@@ -1,22 +1,35 @@
 import request from '@/config/axios'
 import type { Dayjs } from 'dayjs';
 
+<?php foreach ($ctx->subs as $s): ?>
+/** <?= $s->table->classComment ?>信息 */
+export interface <?= $s->simpleClassName ?> {
+<?php foreach ($s->columns as $c): ?>
+<?php include __DIR__ . '/api_field.ts.tpl' ?>
+<?php endforeach ?>
+}
+
+<?php endforeach ?>
 /** <?= $ctx->table->classComment ?>信息 */
 export interface <?= $ctx->simpleClassName ?> {
 <?php foreach ($ctx->columns as $c): ?>
-<?php if (($c->createOperation || $c->updateOperation)): ?>
-<?php if ($c->isCollection): ?>
-          <?= $c->javaField ?><?php if ($c->optionalInTs): ?>?<?php endif ?>: <?= $c->collectionTsType ?>; // <?= $c->columnComment ?><?= "\n" ?>
-<?php elseif ((($c->javaTypeLower === 'long') || ($c->javaTypeLower === 'integer') || ($c->javaTypeLower === 'short') || ($c->javaTypeLower === 'double') || ($c->javaTypeLower === 'bigdecimal'))): ?>
-          <?= $c->javaField ?><?php if ($c->optionalInTs): ?>?<?php endif ?>: number; // <?= $c->columnComment ?><?= "\n" ?>
-<?php elseif ((($c->javaTypeLower === 'date') || ($c->javaTypeLower === 'localdate') || ($c->javaTypeLower === 'localdatetime'))): ?>
-          <?= $c->javaField ?><?php if ($c->optionalInTs): ?>?<?php endif ?>: string | Dayjs; // <?= $c->columnComment ?><?= "\n" ?>
+<?php include __DIR__ . '/api_field.ts.tpl' ?>
+<?php endforeach ?>
+<?php /* Velocity 把「  ## 特殊：主子表专属逻辑」行首的两个空格接到下一段输出上 */ ?>
+<?php if ($ctx->mergesSubs() && $ctx->subs !== []): ?>
+<?php foreach ($ctx->subs as $i => $s): ?>
+<?php if ($i === 0): ?>
+  <?php endif ?>
+<?php if ($s->many): ?>
+          <?= $s->classNameVar ?>s?: <?= $s->simpleClassName ?>[]
 <?php else: ?>
-          <?= $c->javaField ?><?php if ($c->optionalInTs): ?>?<?php endif ?>: <?= $c->javaTypeLower ?>; // <?= $c->columnComment ?><?= "\n" ?>
-<?php endif ?>
+          <?= $s->classNameVar ?>?: <?= $s->simpleClassName ?><?= "\n" ?>
 <?php endif ?>
 <?php endforeach ?>
+}
+<?php else: ?>
   }
+<?php endif ?>
 
 // <?= $ctx->table->classComment ?> API
 export const <?= $ctx->simpleClassName ?>Api = {
@@ -54,4 +67,53 @@ export const <?= $ctx->simpleClassName ?>Api = {
   export<?= $ctx->simpleClassName ?>: async (params) => {
     return await request.download({ url: `<?= $ctx->baseUrl ?>/export-excel`, params })
   },
+<?php foreach ($ctx->subs as $s): ?>
+
+// ==================== 子表（<?= $s->table->classComment ?>） ====================
+<?php if ($ctx->isErp()): ?>
+
+  // 获得<?= $s->table->classComment ?>分页
+  get<?= $s->simpleClassName ?>Page: async (params) => {
+    return await request.get({ url: `<?= $ctx->baseUrl ?>/<?= $s->simpleClassNameStrikeCase ?>/page`, params })
+  },
+<?php elseif ($s->many): ?>
+
+  // 获得<?= $s->table->classComment ?>列表
+  get<?= $s->simpleClassName ?>ListBy<?= $s->joinName ?>: async (<?= $s->joinColumn->javaField ?>) => {
+    return await request.get({ url: `<?= $ctx->baseUrl ?>/<?= $s->simpleClassNameStrikeCase ?>/list-by-<?= $s->joinStrikeCase ?>?<?= $s->joinColumn->javaField ?>=` + <?= $s->joinColumn->javaField ?> })
+  },
+<?php else: ?>
+
+  // 获得<?= $s->table->classComment ?><?= "\n" ?>
+  get<?= $s->simpleClassName ?>By<?= $s->joinName ?>: async (<?= $s->joinColumn->javaField ?>) => {
+    return await request.get({ url: `<?= $ctx->baseUrl ?>/<?= $s->simpleClassNameStrikeCase ?>/get-by-<?= $s->joinStrikeCase ?>?<?= $s->joinColumn->javaField ?>=` + <?= $s->joinColumn->javaField ?> })
+  },
+<?php endif ?>
+<?php if ($ctx->isErp()): ?>
+  // 新增<?= $s->table->classComment ?><?= "\n" ?>
+  create<?= $s->simpleClassName ?>: async (data: <?= $s->simpleClassName ?>) => {
+    return await request.post({ url: `<?= $ctx->baseUrl ?>/<?= $s->simpleClassNameStrikeCase ?>/create`, data })
+  },
+
+  // 修改<?= $s->table->classComment ?><?= "\n" ?>
+  update<?= $s->simpleClassName ?>: async (data: <?= $s->simpleClassName ?>) => {
+    return await request.put({ url: `<?= $ctx->baseUrl ?>/<?= $s->simpleClassNameStrikeCase ?>/update`, data })
+  },
+
+  // 删除<?= $s->table->classComment ?><?= "\n" ?>
+  delete<?= $s->simpleClassName ?>: async (id: number) => {
+    return await request.delete({ url: `<?= $ctx->baseUrl ?>/<?= $s->simpleClassNameStrikeCase ?>/delete?id=` + id })
+  },
+
+  /** 批量删除<?= $s->table->classComment ?> */
+  delete<?= $s->simpleClassName ?>List: async (ids: number[]) => {
+    return await request.delete({ url: `<?= $ctx->baseUrl ?>/<?= $s->simpleClassNameStrikeCase ?>/delete-list?ids=${ids.join(',')}` })
+  },
+
+  // 获得<?= $s->table->classComment ?><?= "\n" ?>
+  get<?= $s->simpleClassName ?>: async (id: number) => {
+    return await request.get({ url: `<?= $ctx->baseUrl ?>/<?= $s->simpleClassNameStrikeCase ?>/get?id=` + id })
+  },
+<?php endif ?>
+<?php endforeach ?>
 }

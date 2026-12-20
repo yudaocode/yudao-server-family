@@ -7,11 +7,18 @@ namespace <?= $ctx->php->namespace ?>;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\tenant\TenantScope;
+<?php if ($ctx->master !== null && $ctx->master->isErp()): ?>
+use app\framework\web\PageParam;
+<?php endif ?>
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
 
 /**
  * <?= $ctx->php->tableName ?> 继承 BaseDO，按租户隔离（<?= $ctx->php->name ?>Mapper）。
+<?php if ($ctx->master !== null): ?>
+ *
+ * <?= $ctx->master->php->classComment ?>的子表：另按关联主表的字段查询与删除。
+<?php endif ?>
  */
 final class <?= $ctx->php->name ?>Repository
 {
@@ -78,4 +85,64 @@ final class <?= $ctx->php->name ?>Repository
 
         return Db::markDeletedBy($this->query($conn, $tenant)->whereIn(<?= $ctx->php->pkColumnLiteral ?>, $ids), <?= $ctx->php->name ?>DO::TABLE, $operator, $this->config->now());
     }
+<?php if ($ctx->master !== null): ?>
+<?php if ($ctx->master->isErp()): ?>
+
+    /**
+     * <?= $ctx->php->name ?>Mapper#selectPage(PageParam, 关联字段)：按编号倒序。
+     *
+     * @return array{0: int, 1: list<<?= $ctx->php->name ?>DO>}
+     */
+    public function selectPageByJoin(ConnectionInterface $conn, TenantScope $tenant, PageParam $page, <?= $ctx->php->joinType ?> $joinValue): array
+    {
+        [$total, $rows] = $page->paginate(
+            fn(): BaseQuery => $this->query($conn, $tenant)->where(<?= $ctx->php->joinColumnLiteral ?>, '=', $joinValue),
+            [<?= $ctx->php->pkColumnLiteral ?> => 'desc'],
+        );
+        $zone = $this->config->zone();
+
+        return [$total, array_map(static fn(array $row): <?= $ctx->php->name ?>DO => <?= $ctx->php->name ?>DO::fromRow($row, $zone), $rows)];
+    }
+<?php endif ?>
+
+    /**
+     * <?= $ctx->php->name ?>Mapper#selectListBy…：按关联字段查询，不排序（同 Java 的 selectList）。
+     *
+     * @return list<<?= $ctx->php->name ?>DO>
+     */
+    public function selectListByJoin(ConnectionInterface $conn, TenantScope $tenant, <?= $ctx->php->joinType ?> $joinValue): array
+    {
+        $zone = $this->config->zone();
+        $rows = $this->query($conn, $tenant)->where(<?= $ctx->php->joinColumnLiteral ?>, '=', $joinValue)->select()->toArray();
+
+        return array_values(array_map(static fn(array $row): <?= $ctx->php->name ?>DO => <?= $ctx->php->name ?>DO::fromRow($row, $zone), $rows));
+    }
+
+    /**
+     * <?= $ctx->php->name ?>Mapper#selectBy…：MyBatis Plus 的 selectOne 查到多条时报错，按系统异常。
+     */
+    public function selectByJoin(ConnectionInterface $conn, TenantScope $tenant, <?= $ctx->php->joinType ?> $joinValue): ?<?= $ctx->php->name ?>DO
+    {
+        $rows = $this->query($conn, $tenant)->where(<?= $ctx->php->joinColumnLiteral ?>, '=', $joinValue)->limit(2)->select()->toArray();
+        if (count($rows) > 1) {
+            throw new \RuntimeException('One record is expected, but the query result is multiple records');
+        }
+
+        return $rows === [] ? null : <?= $ctx->php->name ?>DO::fromRow($rows[0], $this->config->zone());
+    }
+
+    /**
+     * <?= $ctx->php->name ?>Mapper#deleteBy…s：按关联字段批量删除，空集合什么都不做。
+     *
+     * @param list<int> $joinValues 主表编号
+     */
+    public function deleteByJoins(ConnectionInterface $conn, TenantScope $tenant, array $joinValues, ?int $operator): int
+    {
+        if ($joinValues === []) {
+            return 0;
+        }
+
+        return Db::markDeletedBy($this->query($conn, $tenant)->whereIn(<?= $ctx->php->joinColumnLiteral ?>, $joinValues), <?= $ctx->php->name ?>DO::TABLE, $operator, $this->config->now());
+    }
+<?php endif ?>
 }

@@ -239,7 +239,9 @@ final class CodegenService
 
     /**
      * CodegenServiceImpl#updateCodegen：表不存在报错；子表模板时校验主表与关联字段；再按 updateById（null 字段不更新）
-     * 更新表与各字段。字段不校验是否属于该表，编号为 null 的字段不更新。
+     * 更新表与各字段。字段不校验是否属于该表，编号为 null 的字段不更新。columns 的 null 成员：子表校验按 CollUtil.findOne
+     * 的顺序，在命中关联字段之前遇到 null 时 NPE（系统异常）；更新时 BeanUtils.toBean 经 CollectionUtils#convertList
+     * 先滤掉 null。
      */
     public function updateCodegen(?int $operator, CodegenUpdateReqVO $req): void
     {
@@ -257,9 +259,9 @@ final class CodegenService
                 $subJoinColumnId = $table->long('subJoinColumnId');
                 $matched = false;
                 foreach ($req->columns as $column) {
-                    if ($column->id() === null) {
-                        // column.getId().equals(...) 遇到 null 编号时 NPE
-                        throw new \RuntimeException('子表关联字段校验时字段编号为 null');
+                    if ($column === null || $column->id() === null) {
+                        // column.getId().equals(...) 遇到 null 成员或 null 编号时 NPE
+                        throw new \RuntimeException('子表关联字段校验时字段或其编号为 null');
                     }
                     if ($column->id() === $subJoinColumnId) {
                         $matched = true;
@@ -273,8 +275,8 @@ final class CodegenService
             $now = $this->config->now();
             Db::updateRow(self::tables($conn)->where('id', '=', $tableId), $table->values(), $operator, $now);
             foreach ($req->columns as $column) {
-                $columnId = $column->id();
-                if ($columnId !== null) {
+                $columnId = $column?->id();
+                if ($column !== null && $columnId !== null) {
                     Db::updateRow(self::columns($conn)->where('id', '=', $columnId), $column->values(), $operator, $now);
                 }
             }
@@ -413,7 +415,8 @@ final class CodegenService
 
     /**
      * CodegenServiceImpl#generationCodes：校验表与字段存在、主表的子表与关联字段，取数据源的数据库类型，再生成代码。
-     * 数据源不存在时 Java 取 getUrl 空指针，按系统异常。首版不支持的前端与模板类型在这些校验之后返回「功能未实现」。
+     * 数据源不存在时 Java 取 getUrl 空指针，按系统异常。不支持的前端与模板类型（树表、Vue3 Element Plus 以外的前端）在
+     * 这些校验之后返回「功能未实现」。
      *
      * @return list<array{0: string, 1: string}> 路径与内容
      */
@@ -425,6 +428,7 @@ final class CodegenService
             throw ServiceException::of(ErrorCode::codegenColumnNotExists());
         }
         $subTables = [];
+        $subColumnsList = [];
         if ($table->isMasterTemplate()) {
             $zone = $this->config->zone();
             $subTables = array_values(array_map(
@@ -437,12 +441,14 @@ final class CodegenService
             }
             foreach ($subTables as $sub) {
                 $found = false;
-                foreach ($this->selectColumns($this->conn, $sub->id) as $column) {
+                $subColumns = $this->selectColumns($this->conn, $sub->id);
+                foreach ($subColumns as $column) {
                     $found = $found || ($sub->subJoinColumnId !== null && $column->id === $sub->subJoinColumnId);
                 }
                 if (!$found) {
                     throw ServiceException::of(ErrorCode::codegenSubColumnNotExists(), $sub->id);
                 }
+                $subColumnsList[] = $subColumns;
             }
         }
         $config = $this->dataSources->getDataSourceConfig($table->dataSourceConfigId)
@@ -451,7 +457,7 @@ final class CodegenService
             self::validateMasterSymbols($table, $columns, $subTables);
         }
         try {
-            return CodegenEngine::execute(DatabaseTableReader::dbTypeOfUrl($config->url), $table, $columns);
+            return CodegenEngine::execute(DatabaseTableReader::dbTypeOfUrl($config->url), $table, $columns, $subTables, $subColumnsList);
         } catch (UnsupportedTemplateException) {
             throw ServiceException::of(GlobalErrorCode::notImplemented());
         }

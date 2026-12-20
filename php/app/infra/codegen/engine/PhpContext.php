@@ -25,6 +25,19 @@ final class PhpContext
     public readonly bool $adminScene;
     public readonly string $routeLines;
 
+    /** 类名首字母小写，用于变量名（如主表 Service 里子表的 Repository 属性） */
+    public readonly string $var;
+
+    /** 子表（MASTER_ERP 一对一）：「已存在」的错误码方法与文案 */
+    public readonly string $existsMethod;
+    public readonly string $existsLiteral;
+
+    /** 子表：关联字段的列名、请求体键名，接口参数的 PHP 类型与 Params 取值方法 */
+    public string $joinColumnLiteral = '';
+    public string $joinKeyLiteral = '';
+    public string $joinType = 'int';
+    public string $joinParam = 'requiredLong';
+
     /** @var list<GenColumn> DO 的业务字段（不含主键与 BaseDO 字段） */
     public array $modelColumns = [];
 
@@ -47,6 +60,9 @@ final class PhpContext
     public array $pageTimeRanges = [];
 
     public bool $respHasDecimal = false;
+
+    /** 子表的响应是整个 DO（含不在列表里展示的小数字段） */
+    public bool $modelHasDecimal = false;
     public bool $saveHasLongList = false;
     public bool $saveHasTime = false;
     public bool $modelHasDate = false;
@@ -60,16 +76,31 @@ final class PhpContext
         string $pkColumn,
     ) {
         $table = $ctx->table;
-        $this->namespace = 'app\\' . $table->moduleName . '\\' . $table->businessName;
-        $this->dir = 'php/app/' . $table->moduleName . '/' . $table->businessName . '/';
+        // 子表生成在主表的目录与命名空间下（Java 的 dal/dataobject/${table.businessName}/）
+        $home = $ctx->master === null ? $table : $ctx->master->table;
+        $this->namespace = 'app\\' . $home->moduleName . '\\' . $home->businessName;
+        $this->dir = 'php/app/' . $home->moduleName . '/' . $home->businessName . '/';
         $this->tableLiteral = PhpColumn::literal($table->tableName);
         $this->pkColumnLiteral = PhpColumn::literal($pkColumn);
         $this->pkKeyLiteral = PhpColumn::literal($ctx->primaryColumn === null ? 'id' : $ctx->primaryColumn->javaField);
         $this->classComment = PhpColumn::comment($table->classComment);
         $this->tableName = PhpColumn::comment($table->tableName);
         $this->notExistsLiteral = PhpColumn::literal($table->classComment . '不存在');
+        $this->existsLiteral = PhpColumn::literal($table->classComment . '已存在');
+        $this->var = CodegenNaming::lowerFirst($name);
         $this->errorMethod = CodegenNaming::lowerFirst($name) . 'NotExists';
-        $this->adminScene = $table->scene !== CodegenScene::APP;
+        $this->existsMethod = CodegenNaming::lowerFirst($name) . 'Exists';
+        $this->adminScene = $home->scene !== CodegenScene::APP;
+        if ($ctx->joinColumn !== null) {
+            $this->joinColumnLiteral = PhpColumn::literal($ctx->joinColumn->columnName);
+            $this->joinKeyLiteral = PhpColumn::literal($ctx->joinColumn->javaField);
+            [$this->joinType, $this->joinParam] = match (PhpColumn::kindOf($ctx->joinColumn->javaType)) {
+                'long' => ['int', 'requiredLong'],
+                'int' => ['int', 'requiredInt'],
+                // 主表编号是整数：Service 按主表编号查询、写入时传 int，接口参数按 Java 的字段类型传文本
+                default => ['int|string', 'requiredString'],
+            };
+        }
         $routes = [
             ['post', '/create', 'create' . $name, 'create'],
             ['put', '/update', 'update' . $name, 'update'],
@@ -78,6 +109,23 @@ final class PhpContext
             ['get', '/get', 'get' . $name, 'query'],
             ['get', '/page', 'get' . $name . 'Page', 'query'],
         ];
+        // 子表的接口（controller.vm 的主子表部分）：ERP 模式单独分页与增删改，其它模式按关联字段查询
+        foreach ($ctx->subs as $sub) {
+            $prefix = '/' . $sub->simpleClassNameStrikeCase;
+            $subName = $sub->php->name;
+            if ($ctx->isErp()) {
+                $routes[] = ['get', $prefix . '/page', 'get' . $subName . 'Page', 'query'];
+                $routes[] = ['post', $prefix . '/create', 'create' . $subName, 'create'];
+                $routes[] = ['put', $prefix . '/update', 'update' . $subName, 'update'];
+                $routes[] = ['delete', $prefix . '/delete', 'delete' . $subName, 'delete'];
+                $routes[] = ['delete', $prefix . '/delete-list', 'delete' . $subName . 'List', 'delete'];
+                $routes[] = ['get', $prefix . '/get', 'get' . $subName, 'query'];
+            } elseif ($sub->many) {
+                $routes[] = ['get', $prefix . '/list-by-' . $sub->joinStrikeCase, 'get' . $subName . 'ListBy' . $sub->joinName, 'query'];
+            } else {
+                $routes[] = ['get', $prefix . '/get-by-' . $sub->joinStrikeCase, 'get' . $subName . 'By' . $sub->joinName, 'query'];
+            }
+        }
         $lines = [];
         foreach ($routes as [$verb, $path, $action, $op]) {
             // 管理后台按权限码；用户 App 只要求登录（Java app 控制器不带 @PreAuthorize）
@@ -102,8 +150,9 @@ final class PhpContext
             }
             if ($php->collection) {
                 $this->modelCollections[] = $column;
-            } elseif ($php->kind === 'decimal' && $column->listOperationResult) {
-                $this->respHasDecimal = true;
+            } elseif ($php->kind === 'decimal') {
+                $this->modelHasDecimal = true;
+                $this->respHasDecimal = $this->respHasDecimal || $column->listOperationResult;
             } elseif ($php->kind === 'date') {
                 $this->modelHasDate = true;
             }

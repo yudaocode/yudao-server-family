@@ -130,7 +130,7 @@ final class CodegenEngineTest extends TestCase
     {
         [$fixtures] = self::load();
         [$dbType, $table, $columns] = self::inputs($fixtures[0]);
-        foreach ([[10, 1], [30, 1], [40, 1], [20, 2], [20, 10], [20, 11], [20, 12]] as [$frontType, $templateType]) {
+        foreach ([[10, 1], [30, 1], [40, 1], [20, 2], [10, 10], [30, 11]] as [$frontType, $templateType]) {
             $data = $fixtures[0]['table'];
             self::assertIsArray($data);
             $data['frontType'] = $frontType;

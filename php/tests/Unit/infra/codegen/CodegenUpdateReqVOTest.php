@@ -58,8 +58,10 @@ final class CodegenUpdateReqVOTest extends TestCase
         self::assertSame([1, 'Demo', 1], [$values['scene'], $values['class_name'], $values['sub_join_many']]);
         self::assertArrayNotHasKey('remark', $values);
         self::assertArrayNotHasKey('data_source_config_id', $values);
-        self::assertSame(2, $req->columns[0]->id());
-        $column = $req->columns[0]->values();
+        $first = $req->columns[0];
+        self::assertNotNull($first);
+        self::assertSame(2, $first->id());
+        $column = $first->values();
         self::assertSame([1, 0, 1], [$column['update_operation'], $column['nullable'], $column['ordinal_position']]);
         self::assertArrayNotHasKey('example', $column);
     }
@@ -86,9 +88,8 @@ final class CodegenUpdateReqVOTest extends TestCase
         self::assertSame('400 请求参数类型错误:columns', self::error(['table' => self::TABLE, 'columns' => 'abc']));
         // 成员按文档顺序转换：先遇到 columns 的错误
         self::assertSame('400 请求参数类型错误:columns', self::error(['columns' => 'abc', 'table' => 'abc']));
-        // null 成员跳过校验，写库前按系统异常
-        $this->expectException(\RuntimeException::class);
-        self::bind(['table' => self::TABLE, 'columns' => [null]]);
+        // null 成员跳过校验、原样保留（CodegenService 更新时滤掉，子表校验时按位置 NPE）
+        self::assertSame([null], self::bind(['table' => self::TABLE, 'columns' => [null]])->columns);
     }
 
     public function testCreateList(): void

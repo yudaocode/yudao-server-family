@@ -10,7 +10,7 @@ use app\framework\web\json\JsonBody;
 final readonly class CodegenUpdateReqVO
 {
     /**
-     * @param list<CodegenColumnSaveReqVO> $columns
+     * @param list<CodegenColumnSaveReqVO|null> $columns null 成员保留，由 CodegenService 按 Java 的处理顺序对待
      */
     public function __construct(
         public CodegenTableSaveReqVO $table,
@@ -21,7 +21,7 @@ final readonly class CodegenUpdateReqVO
      * table、columns 是嵌套对象（@Valid @NotNull）。先按 Jackson 读完整个请求体：成员按在文档里的顺序逐个转换，嵌套对象
      * 按同样的规则，结构不匹配时报「请求参数类型错误:完整路径」（如 `columns[1].ordinalPosition`）；再按 @Valid 校验：
      * table、columns 非 null，table 的各字段与 @AssertTrue，columns 每个成员的各字段（多个违规时 Java 不保证取哪一条，
-     * 这里按 table、columns 的顺序取第一条；同 Go `bindUpdate`）。
+     * 这里按 table、columns 的顺序取第一条；同 Go `bindUpdate`）。columns 的 null 成员不校验、不更新。
      */
     public static function fromJson(\stdClass $body): self
     {
@@ -45,15 +45,8 @@ final readonly class CodegenUpdateReqVO
         foreach ($columns as $column) {
             $column?->validate(); // @Valid 跳过 null 成员
         }
-        $result = [];
-        foreach ($columns as $column) {
-            if ($column === null) {
-                throw new \RuntimeException('字段定义含 null 成员（BeanUtils.toBean 后 updateById(null) 抛异常）');
-            }
-            $result[] = $column;
-        }
 
-        return new self($table, $result);
+        return new self($table, $columns);
     }
 
     /**
