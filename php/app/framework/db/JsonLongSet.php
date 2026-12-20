@@ -35,8 +35,8 @@ final class JsonLongSet
     }
 
     /**
-     * 同 decode，但保留 null 成员（Java HashSet 允许一个 null，hashCode 为 0、落在 0 号桶）。用于 Java 照原样读出、
-     * 后续写关联表才失败的列（租户套餐的 menu_ids）。
+     * 同 decode，但保留 null 成员（Java HashSet 允许一个 null，hashCode 为 0、落在 0 号桶）。Java 照原样读出、展示，用到时
+     * 才失败的列（租户套餐的 menu_ids 写关联表、角色的 data_scope_dept_ids 拼数据权限条件）。
      *
      * @return list<int|null>|null
      */
@@ -54,7 +54,9 @@ final class JsonLongSet
     }
 
     /**
-     * @param list<int>|null $ids
+     * null 成员照写（Java JacksonTypeHandler 把 HashSet 里的 null 写成 `null`）。
+     *
+     * @param list<int|null>|null $ids
      */
     public static function encode(?array $ids): ?string
     {

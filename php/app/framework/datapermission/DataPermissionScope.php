@@ -98,6 +98,11 @@ final readonly class DataPermissionScope
         }
         $deptIds = $this->permission->deptIds;
         $hasDept = $deptIds !== [];
+        if ($hasDept && in_array(null, $deptIds, true)) {
+            // DeptDataPermissionRule#buildDeptExpression 逐个 new LongValue(Long)，null 拆箱 NPE（Java 9be291b8 双库实跑，
+            // e2e/tests/test_system_compat.py HistoricalNullSetTest#test_role_data_scope_dept_ids_with_null）
+            throw new \RuntimeException('数据权限的部门编号含 null，拼接条件失败');
+        }
         $hasUser = $this->permission->self && $userColumn !== null;
         if ($hasDept && $hasUser) {
             $userId = $this->userId;

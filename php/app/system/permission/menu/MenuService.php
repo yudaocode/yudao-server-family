@@ -106,7 +106,7 @@ final class MenuService
         $superAdmin = $user !== null
             && $this->permissions->hasAnyRoles(TenantScope::of($user->tenantId), $user->id, RoleCode::SUPER_ADMIN);
         if (!$superAdmin) {
-            $allowed = array_flip($this->permissions->getTenantMenuIds($this->conn, $scope));
+            $allowed = array_flip(array_filter($this->permissions->getTenantMenuIds($this->conn, $scope), static fn(?int $id): bool => $id !== null));
             $menus = array_values(array_filter($menus, static fn(MenuDO $menu): bool => isset($allowed[$menu->id])));
         }
         usort($menus, static fn(MenuDO $a, MenuDO $b): int => $a->sort <=> $b->sort);

@@ -105,18 +105,15 @@ final class RoleService
     }
 
     /**
-     * RoleServiceImpl#updateRoleDataScope：deptIds 为 null（JSON 显式 null）时不改该列。含 null 成员时 Java 把 null 存进
-     * JSON 列，这里不保存 null 成员，按系统异常拒绝（同 Go）。
+     * RoleServiceImpl#updateRoleDataScope：deptIds 为 null（JSON 显式 null）时不改该列。含 null 成员时同 Java 把 null 存进
+     * JSON 列（`[null]`，共用 E2E test_null_members_in_json_sets），用到数据权限时才失败（DataPermissionScope）。
      */
     public function updateRoleDataScope(?int $operator, TenantScope $scope, int $id, int $dataScope, ?LongList $deptIds): void
     {
         $this->validateRoleForUpdate($this->conn, $scope, $id);
-        if ($deptIds !== null && $deptIds->hasNull()) {
-            throw new \RuntimeException('数据权限部门含 null 成员（不保存 null）');
-        }
         $values = ['data_scope' => $dataScope];
         if ($deptIds !== null) {
-            $values['data_scope_dept_ids'] = JsonLongSet::encode($deptIds->values);
+            $values['data_scope_dept_ids'] = JsonLongSet::encode($deptIds->withNull());
         }
         $this->repository->updateRole($this->conn, $scope, $id, $values, $operator);
     }

@@ -33,4 +33,19 @@ final readonly class LongList
     {
         return $this->nullAt < 0 ? $this->values : array_slice($this->values, 0, $this->nullAt);
     }
+
+    /**
+     * 全部成员，null 放在第一个 null 出现的位置（之后重复的 null 去掉）：Java `Set<Long>` 只留一个 null，HashSet 的遍历顺序
+     * 只取决于各成员首次插入的先后。
+     *
+     * @return list<int|null>
+     */
+    public function withNull(): array
+    {
+        if ($this->nullAt < 0) {
+            return $this->values;
+        }
+
+        return [...array_slice($this->values, 0, $this->nullAt), null, ...array_slice($this->values, $this->nullAt)];
+    }
 }

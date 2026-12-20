@@ -9,8 +9,7 @@ use app\framework\web\json\JsonBody;
 use app\framework\web\Validation;
 
 /**
- * Java TenantPackageSaveReqVO。menuIds 含 null 成员时 Java 把 null 存进 JSON 列，PHP 不保存 null 成员，由 Service 按
- * 系统异常拒绝（同 Go）。
+ * Java TenantPackageSaveReqVO。menuIds 含 null 成员时同 Java 把 null 存进 JSON 列（TenantManageService::packageMenuIds）。
  */
 final readonly class TenantPackageSaveReqVO
 {

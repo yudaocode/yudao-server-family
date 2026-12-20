@@ -13,7 +13,7 @@ use app\framework\db\JsonLongSet;
 final readonly class RoleDO
 {
     /**
-     * @param list<int>|null $dataScopeDeptIds
+     * @param list<int|null>|null $dataScopeDeptIds null 成员照读、照展示（JacksonTypeHandler）
      */
     public function __construct(
         public int $id,
@@ -42,7 +42,7 @@ final readonly class RoleDO
             (string) ($row['name'] ?? ''),
             (int) ($row['sort'] ?? 0),
             isset($row['data_scope']) ? (int) $row['data_scope'] : null,
-            JsonLongSet::decode(isset($row['data_scope_dept_ids']) ? (string) $row['data_scope_dept_ids'] : null),
+            JsonLongSet::decodeKeepNull(isset($row['data_scope_dept_ids']) ? (string) $row['data_scope_dept_ids'] : null),
             isset($row['type']) ? (int) $row['type'] : null,
             isset($row['remark']) ? (string) $row['remark'] : null,
             Db::parseTime(isset($row['create_time']) ? (string) $row['create_time'] : null, $zone),

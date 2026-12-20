@@ -181,8 +181,8 @@ final class TenantManageService
     }
 
     /**
-     * TenantPackageServiceImpl#createTenantPackage。请求带 id 时照写。menuIds 含 null 成员时 Java 把 null 存进 JSON 列，
-     * 这里不保存 null 成员，按系统异常拒绝（同 Go）；库里已有的 null 成员照读（TenantPackageDO）。
+     * TenantPackageServiceImpl#createTenantPackage。请求带 id 时照写。menuIds 含 null 成员时同 Java 把 null 存进 JSON 列
+     * （`[null]`，共用 E2E test_package_null_menu），写租户角色菜单时才失败（roleMenuIds）。
      */
     public function createTenantPackage(?int $operator, TenantPackageSaveReqVO $req): int
     {
@@ -217,7 +217,7 @@ final class TenantManageService
                 $values['remark'] = $req->remark;
             }
             $this->packages->update($conn, $old->id, $values, $operator);
-            // 库里旧值含 null 成员时与请求（不含 null）必然不同，照 Java 向各租户传播新菜单
+            // 按 HashSet 遍历顺序逐个比较（含 null 成员）
             if ($old->menuIds === $menuIds) {
                 return;
             }
@@ -406,17 +406,13 @@ final class TenantManageService
     }
 
     /**
-     * 套餐菜单按 Java HashSet 去重与遍历顺序保存。
+     * 套餐菜单按 Java HashSet 去重与遍历顺序保存，null 成员照留。
      *
-     * @return list<int>
+     * @return list<int|null>
      */
     private static function packageMenuIds(LongList $menuIds): array
     {
-        if ($menuIds->hasNull()) {
-            throw new \RuntimeException('套餐的 menuIds 含 null（不保存 null 成员）');
-        }
-
-        return JsonLongSet::hashSetOrder($menuIds->values);
+        return JsonLongSet::hashSetOrder($menuIds->withNull());
     }
 
     /**

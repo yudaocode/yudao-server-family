@@ -198,9 +198,10 @@ final class PermissionService
 
     /**
      * TenantServiceImpl#handleTenantMenu 的菜单范围：系统租户（套餐编号 0）为全部菜单，其它租户为套餐的菜单。租户或
-     * 套餐不存在时 Java 抛 NPE，这里按系统异常。lock 时对租户行、套餐行加共享锁（同 Go 的一致性增强）。
+     * 套餐不存在时 Java 抛 NPE，这里按系统异常。lock 时对租户行、套餐行加共享锁（同 Go 的一致性增强）。套餐菜单的 null
+     * 成员（历史数据）照留。
      *
-     * @return list<int>
+     * @return list<int|null>
      */
     public function getTenantMenuIds(ConnectionInterface $conn, TenantScope $scope, bool $lock = false): array
     {
@@ -221,8 +222,9 @@ final class PermissionService
 
     /**
      * PermissionController#assignRoleMenu + PermissionServiceImpl#assignRoleMenu：按当前租户的菜单范围过滤后授权（系统
-     * 租户过滤掉不存在的菜单），不校验角色是否存在。menuIds 显式传 null 时 Java 在 removeIf 上 NPE（系统异常）；null
-     * 成员在过滤时去掉。
+     * 租户过滤掉不存在的菜单），不校验角色是否存在。menuIds 显式传 null 时 Java 在 removeIf 上 NPE（系统异常）。null
+     * 成员：套餐菜单里没有 null 时过滤掉；有 null 时（历史数据）留下，插入 menu_id 为 NULL 的行失败、整体回滚，这里不写库
+     * 按系统异常（共用 E2E HistoricalNullSetTest#test_package_menu_ids_with_null）。
      *
      * 一致性（同 Go 增强，Java 在事务外过滤）：READ COMMITTED 事务里先对租户行、套餐行加共享锁再读菜单范围，然后写角色
      * 菜单；与套餐改菜单、租户换套餐的写锁串行。
@@ -233,6 +235,9 @@ final class PermissionService
             $allowed = $this->getTenantMenuIds($conn, $scope, true);
             if ($menuIds === null) {
                 throw new \RuntimeException('menuIds 为 null（removeIf NPE）');
+            }
+            if ($menuIds->hasNull() && in_array(null, $allowed, true)) {
+                throw new \RuntimeException("Column 'menu_id' cannot be null（授权的菜单含 null，套餐菜单也含 null）");
             }
             $filtered = array_values(array_filter($menuIds->values, static fn(int $id): bool => in_array($id, $allowed, true)));
             $this->assignRoleMenu($conn, $scope, $operator, $roleId, $filtered);

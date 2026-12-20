@@ -10,7 +10,7 @@ namespace app\framework\datapermission;
 final readonly class DeptDataPermission
 {
     /**
-     * @param list<int> $deptIds 去重后的部门编号
+     * @param list<int|null> $deptIds 去重后的部门编号；角色的 data_scope_dept_ids 含 null 成员（历史数据）时带 null
      */
     public function __construct(
         public bool $all = false,

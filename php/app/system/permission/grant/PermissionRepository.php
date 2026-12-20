@@ -355,9 +355,9 @@ final class PermissionRepository
     }
 
     /**
-     * 套餐的菜单编号（`Set<Long>` JSON 列），套餐不存在为 null。
+     * 套餐的菜单编号（`Set<Long>` JSON 列，null 成员照留），套餐不存在为 null。
      *
-     * @return list<int>|null
+     * @return list<int|null>|null
      */
     public function selectPackageMenuIds(ConnectionInterface $conn, int $packageId, bool $lock): ?array
     {
@@ -367,7 +367,7 @@ final class PermissionRepository
             return null;
         }
 
-        return JsonLongSet::decode($rows[0] === null ? null : (string) $rows[0]) ?? [];
+        return JsonLongSet::decodeKeepNull($rows[0] === null ? null : (string) $rows[0]) ?? [];
     }
 
     private function userRoleQuery(ConnectionInterface $conn, TenantScope $scope): BaseQuery
