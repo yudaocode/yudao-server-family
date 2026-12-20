@@ -94,8 +94,9 @@ final class NamedLockTest extends IntegrationTestCase
     {
         $conn = self::conn();
         $suffix = self::suffix();
+        // system_tenant.creator 为 NOT NULL，不带操作人的 Db::insert 写 NULL，夹具显式写列默认值
         $id = Db::insert($conn, 'system_tenant', [
-            'name' => 'it-find-' . $suffix, 'contact_name' => 'it', 'status' => 0, 'websites' => "a-$suffix.example,b-$suffix.example",
+            'creator' => '', 'name' => 'it-find-' . $suffix, 'contact_name' => 'it', 'status' => 0, 'websites' => "a-$suffix.example,b-$suffix.example",
             'package_id' => 0, 'expire_time' => '2099-01-01 00:00:00', 'account_count' => 1,
         ]);
         $ids = static fn(string $website): array => array_map('intval', Db::findInSet(Db::table($conn, 'system_tenant'), 'websites', $website)->column('id'));

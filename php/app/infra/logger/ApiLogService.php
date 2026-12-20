@@ -24,7 +24,7 @@ use think\db\ConnectionInterface;
  *
  * 写入：request_params 截到 8000、result_msg 截到 512（StrUtils.maxLength，按 UTF-16 码元，超出时以 `...` 结尾），
  * 其它列不截断（超出列宽时 MySQL 严格模式拒绝、这条丢失，与 Java 一致）；trace_id 为空串（未接入链路追踪）；
- * application_name 固定 yudao-server。访问日志不写 creator、updater（Java 在 Spring Security 外层写入，登录用户已清空），
+ * application_name 固定 yudao-server。访问日志的 creator、updater 为 SQL NULL（Java 在 Spring Security 外层写入，登录用户已清空，填充字段照样进 INSERT），
  * 错误日志写发生异常时的登录用户。时间列带微秒写入，由 MySQL 按 datetime(0) 四舍五入（同 Java 的 LocalDateTime）。
  */
 final class ApiLogService implements ApiLogWriter

@@ -229,8 +229,9 @@ final class ExplicitIdTest extends IntegrationTestCase
 
     private static function insertPackage(string $menuIds): int
     {
+        // system_tenant_package.creator 为 NOT NULL，不带操作人的 Db::insert 写 NULL，夹具显式写列默认值
         return Db::insert(self::conn(), 'system_tenant_package', [
-            'name' => 'it 套餐 ' . self::suffix(), 'status' => 0, 'remark' => '', 'menu_ids' => $menuIds,
+            'creator' => '', 'name' => 'it 套餐 ' . self::suffix(), 'status' => 0, 'remark' => '', 'menu_ids' => $menuIds,
         ]);
     }
 

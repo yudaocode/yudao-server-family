@@ -153,12 +153,13 @@ abstract class IntegrationTestCase extends TestCase
     }
 
     /**
-     * 现场建租户（套餐 0 即系统租户），返回编号。
+     * 现场建租户（套餐 0 即系统租户），返回编号。system_tenant.creator 为 NOT NULL，而 Db::insert 不带操作人时照
+     * DefaultDBFieldHandler 写 SQL NULL（生产上建租户必有登录用户），夹具显式写列默认值 ''。
      */
     protected static function createTenant(string $name, int $status = 0): int
     {
         return Db::insert(self::conn(), 'system_tenant', [
-            'name' => $name, 'contact_name' => 'it', 'status' => $status, 'websites' => '', 'package_id' => 0,
+            'creator' => '', 'name' => $name, 'contact_name' => 'it', 'status' => $status, 'websites' => '', 'package_id' => 0,
             'expire_time' => '2099-01-01 00:00:00', 'account_count' => 100,
         ]);
     }

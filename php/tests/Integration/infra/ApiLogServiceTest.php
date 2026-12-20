@@ -39,7 +39,9 @@ final class ApiLogServiceTest extends IntegrationTestCase
         self::assertSame(self::isPostgres() ? '2026-01-02 03:04:05.6' : '2026-01-02 03:04:06', $row['begin_time']);
         self::assertSame('', $row['trace_id']);
         self::assertSame('yudao-server', $row['application_name']);
-        self::assertSame('', $row['creator']);
+        // 访问日志在 Spring Security 之外写入、没有登录用户，creator 照 DefaultDBFieldHandler 为 SQL NULL
+        // （Java 9be291b8 实跑同为 NULL：output/shared-e2e/full/jrun.x142vT/result:364-366）
+        self::assertNull($row['creator']);
 
         $id = (int) $row['id'];
         self::assertSame($id, $service->getApiAccessLog(TenantScope::of($tenant), $id)['id'] ?? null);
