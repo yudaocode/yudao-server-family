@@ -1,5 +1,10 @@
 """由 tools/gen_apilog_routes.py 从 yudao-boot-mini-jdk17（system、infra 控制器）生成，不要手改。
 
+来源：Java 基线 9be291b8976509ce2e5efd57f71c51f6abb2a510。在 python/ 下重建：
+
+    uv run python tools/gen_apilog_routes.py <yudao-boot-mini-jdk17 仓库根目录>
+    uv run ruff format app/framework/apilog/route_table.py
+
 键为「HTTP 方法 + 空格 + 含 /admin-api、/app-api 前缀的 Spring 路径模式」，共 333 条。
 """
 
