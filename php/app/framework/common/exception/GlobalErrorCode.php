@@ -34,6 +34,12 @@ final class GlobalErrorCode
         return new ErrorCode(405, '请求方法不正确');
     }
 
+    /** 限流触发（protection 的 RateLimiter）。 */
+    public static function tooManyRequests(): ErrorCode
+    {
+        return new ErrorCode(429, '请求过于频繁，请稍后重试');
+    }
+
     public static function internalServerError(): ErrorCode
     {
         return new ErrorCode(500, '系统异常');
@@ -42,5 +48,11 @@ final class GlobalErrorCode
     public static function notImplemented(): ErrorCode
     {
         return new ErrorCode(501, '功能未实现/未开启');
+    }
+
+    /** 幂等拦截（protection 的 Idempotent）。 */
+    public static function repeatedRequests(): ErrorCode
+    {
+        return new ErrorCode(900, '重复请求，请稍后重试');
     }
 }
