@@ -396,7 +396,7 @@ async fn postgres_fields<C: ConnectionTrait>(db: &C, table: &str) -> Result<Vec<
 }
 
 /// PostgreSQL 表（当前 schema、精确表名）各列的实际类型：（小写列名，`typname`，`typtype`）。导入时的 JDBC 类型
-/// 把枚举归为 `VARCHAR`、`timestamptz` 归为 `TIMESTAMP`，Rust 原生生成按实际类型确认能否读写（`codegen::rust`）。
+/// 把枚举归为 `VARCHAR`、`timestamptz` 归为 `TIMESTAMP`，Rust 原生生成按实际类型确认能否读写（`codegen::engine::rust`）。
 pub(crate) async fn postgres_column_types<C: ConnectionTrait>(
     db: &C,
     table: &str,

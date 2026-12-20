@@ -20,7 +20,7 @@ use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
 
-use super::meta::DbTable;
+use super::meta::database::DbTable;
 use super::service::{self, ColumnUpdate, TablePageQuery, TableUpdate};
 use crate::InfraCtx;
 use crate::entity::{codegen_column, codegen_table};

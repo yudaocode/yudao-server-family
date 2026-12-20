@@ -17,10 +17,12 @@ use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use super::builder::{self, ColumnDefault};
-use super::engine::{self, CodegenBackend, CodegenSettings, GenerateError, GenerateInput};
-use super::meta::{self, DbTable, DbTableInfo};
-use super::model::{ColumnData, TableData};
-use super::rust::SourceTypes;
+use super::engine::generator::{
+    self as engine, CodegenBackend, CodegenSettings, GenerateError, GenerateInput,
+};
+use super::engine::rust::SourceTypes;
+use super::meta::database::{self as meta, DbTable, DbTableInfo};
+use super::meta::model::{ColumnData, TableData};
 use crate::InfraCtx;
 use crate::datasource::{CONNECT_TIMEOUT, ID_MASTER, jdbc_to_driver_url};
 use crate::entity::codegen_column::{

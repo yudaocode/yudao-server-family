@@ -38,9 +38,9 @@ use std::any::Any;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use super::model::{ColumnData, SceneValue, TableData};
-use super::naming::to_underline_case;
 use super::velocity::{Object, Value};
+use crate::codegen::meta::model::{ColumnData, SceneValue, TableData};
+use crate::codegen::meta::naming::to_underline_case;
 
 /// 字段在 Rust 里的类型。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1091,9 +1091,9 @@ pub(crate) fn build(
 
 #[cfg(test)]
 mod tests {
-    use super::super::engine::{CodegenBackend, CodegenSettings, GenerateInput, execute};
-    use super::super::model::{ColumnData, TableData};
+    use super::super::generator::{CodegenBackend, CodegenSettings, GenerateInput, execute};
     use super::SourceTypes;
+    use crate::codegen::meta::model::{ColumnData, TableData};
 
     struct Col {
         name: &'static str,

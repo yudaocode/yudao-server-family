@@ -1,0 +1,104 @@
+//! Java `DataSourceConfigController`：数据源配置的增删改查。路由装配见 `mod.rs` 的 `admin_router`。
+
+use axum::extract::State;
+use sea_orm::QueryOrder;
+use yudao_framework::common::pojo::CommonResult;
+use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::security::Caller;
+use yudao_framework::web::{RequestParams, ValidatedJson};
+use yudao_framework::{Error, Result};
+
+use super::dto::{DataSourceConfigRespVo, DataSourceConfigSaveReqVo};
+use super::jdbc::{ID_MASTER, master_config};
+use super::repo::{configs, select_by_id};
+use super::service::{
+    create_data_source_config, delete_data_source_config_list, update_data_source_config,
+};
+use crate::InfraCtx;
+use crate::entity::data_source_config::Column;
+use crate::error_code::DATA_SOURCE_CONFIG_NOT_EXISTS;
+
+#[utoipa::path(post, path = "/admin-api/infra/data-source-config/create", tag = "管理后台 - 数据源配置", summary = "创建数据源配置", request_body = DataSourceConfigSaveReqVo)]
+pub(super) async fn create(
+    State(ctx): State<InfraCtx>,
+    caller: Caller,
+    ValidatedJson(req): ValidatedJson<DataSourceConfigSaveReqVo>,
+) -> Result<CommonResult<JsonLong>> {
+    let id = create_data_source_config(&ctx, caller.operator(), req).await?;
+    Ok(CommonResult::success(Some(JsonLong(id))))
+}
+
+#[utoipa::path(put, path = "/admin-api/infra/data-source-config/update", tag = "管理后台 - 数据源配置", summary = "更新数据源配置", request_body = DataSourceConfigSaveReqVo)]
+pub(super) async fn update(
+    State(ctx): State<InfraCtx>,
+    caller: Caller,
+    ValidatedJson(req): ValidatedJson<DataSourceConfigSaveReqVo>,
+) -> Result<CommonResult<bool>> {
+    update_data_source_config(&ctx, caller.operator(), req).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(delete, path = "/admin-api/infra/data-source-config/delete", tag = "管理后台 - 数据源配置", summary = "删除数据源配置", params(("id" = i64, Query)))]
+pub(super) async fn delete_one(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<bool>> {
+    let id = params.required_long("id")?;
+    if select_by_id(&ctx.db, id).await?.is_none() {
+        return Err(Error::service(DATA_SOURCE_CONFIG_NOT_EXISTS));
+    }
+    delete_data_source_config_list(&ctx.db, &[id]).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(delete, path = "/admin-api/infra/data-source-config/delete-list", tag = "管理后台 - 数据源配置", summary = "批量删除数据源配置", params(("ids" = Vec<i64>, Query)))]
+pub(super) async fn delete_list(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<bool>> {
+    delete_data_source_config_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    Ok(CommonResult::success(Some(true)))
+}
+
+#[utoipa::path(get, path = "/admin-api/infra/data-source-config/get", tag = "管理后台 - 数据源配置", summary = "获得数据源配置", params(("id" = i64, Query)))]
+pub(super) async fn get_one(
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<CommonResult<DataSourceConfigRespVo>> {
+    let id = params.required_long("id")?;
+    if id == ID_MASTER {
+        return Ok(CommonResult::success(
+            ctx.datasource.master_url.as_deref().and_then(master_config),
+        ));
+    }
+    Ok(CommonResult::success(
+        select_by_id(&ctx.db, id).await?.map(Into::into),
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/admin-api/infra/data-source-config/list",
+    tag = "管理后台 - 数据源配置",
+    summary = "获得数据源配置列表"
+)]
+pub(super) async fn list(
+    State(ctx): State<InfraCtx>,
+) -> Result<CommonResult<Vec<DataSourceConfigRespVo>>> {
+    let mut result: Vec<DataSourceConfigRespVo> = ctx
+        .datasource
+        .master_url
+        .as_deref()
+        .and_then(master_config)
+        .into_iter()
+        .collect();
+    result.extend(
+        configs()
+            .order_by_asc(Column::Id)
+            .all(&ctx.db)
+            .await?
+            .into_iter()
+            .map(Into::into),
+    );
+    Ok(CommonResult::success(Some(result)))
+}

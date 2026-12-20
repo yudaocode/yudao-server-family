@@ -13,9 +13,9 @@ use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use url::Url;
 use yudao_framework::{Error, Result};
 
-use super::client::ClientConfig;
-use super::mime;
-use super::path::{decode_url_path, encode_url_path};
+use super::config::ClientConfig;
+use crate::file::mime;
+use crate::file::path::{decode_url_path, encode_url_path};
 
 const ENDPOINT_QINIU: &str = "qiniucs.com";
 const ENDPOINT_ALIYUN: &str = "aliyuncs.com";
@@ -305,7 +305,7 @@ mod tests {
 
     fn client(value: serde_json::Value) -> S3Client {
         let config = ClientConfig::from_map(
-            super::super::client::Storage::S3,
+            super::super::config::Storage::S3,
             value.as_object().unwrap(),
         )
         .unwrap();

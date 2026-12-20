@@ -4,7 +4,7 @@
 //! `LinkedHashMap`：后端模板在前，前端模板在后，子表模板按子表顺序展开。
 //!
 //! 后端默认输出 Rust 原生代码（[`CodegenBackend::Rust`]，`codegen/rust/*.vm`，范围与模板数据见
-//! `codegen::rust`）：表在范围内时用 Rust 文件替换 Java 后端文件，菜单 SQL 与前端文件不变；不在范围内的表
+//! `codegen::engine::rust`）：表在范围内时用 Rust 文件替换 Java 后端文件，菜单 SQL 与前端文件不变；不在范围内的表
 //! （树表、主子表、`BigDecimal` 等字段）照旧输出 Java 后端文件。[`CodegenBackend::Java`] 只输出 Java 后端。
 
 use std::collections::{HashMap, HashSet};
@@ -13,13 +13,15 @@ use std::sync::{LazyLock, OnceLock};
 
 use regex::Regex;
 
-use super::model::{ColumnData, EnumValue, Helper, SceneValue, TableData, column_values, scene_of};
-use super::naming::{
+use super::rust::{self as rust_backend, Names, SourceTypes};
+use super::velocity::{Engine, Object, Value};
+use crate::codegen::meta::model::{
+    ColumnData, EnumValue, Helper, SceneValue, TableData, column_values, scene_of,
+};
+use crate::codegen::meta::naming::{
     count, equals_ignore_case, lower_first, remove_line_contains, remove_prefix, to_symbol_case,
     to_underline_case, upper_first,
 };
-use super::rust::{self as rust_backend, Names, SourceTypes};
-use super::velocity::{Engine, Object, Value};
 use crate::error_code::{
     CODEGEN_MASTER_TABLE_FIELD_DUPLICATE, CODEGEN_MASTER_TABLE_NAME_DUPLICATE,
 };

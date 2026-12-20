@@ -21,7 +21,7 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::StatusCode;
 use yudao_framework::{Error, Result};
 
-use super::client::ClientConfig;
+use super::config::ClientConfig;
 use super::ftp::port_of;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);

@@ -10,9 +10,11 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 
-use super::engine::{CodegenBackend, CodegenSettings, GenerateError, GenerateInput, execute};
-use super::model::{ColumnData, TableData};
-use super::rust::SourceTypes;
+use super::engine::generator::{
+    CodegenBackend, CodegenSettings, GenerateError, GenerateInput, execute,
+};
+use super::engine::rust::SourceTypes;
+use super::meta::model::{ColumnData, TableData};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

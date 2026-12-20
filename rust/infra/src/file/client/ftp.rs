@@ -19,7 +19,7 @@ use suppaftp::{FtpError, FtpResult, Mode, Status};
 use tokio::io::AsyncReadExt;
 use yudao_framework::{Error, Result};
 
-use super::client::ClientConfig;
+use super::config::ClientConfig;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);

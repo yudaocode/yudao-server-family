@@ -20,8 +20,8 @@ use std::path::{Component, Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 use yudao_framework::{Error, Result};
 
-use super::path::validate_path;
 use crate::error_code::FILE_PATH_INVALID;
+use crate::file::path::validate_path;
 
 pub(super) struct LocalStore {
     base: PathBuf,

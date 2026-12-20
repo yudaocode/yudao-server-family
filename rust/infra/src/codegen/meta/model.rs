@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use serde::Deserialize;
 
-use super::velocity::{Object, Value, same_object};
+use crate::codegen::engine::velocity::{Object, Value, same_object};
 
 /// 表定义，字段对应 `CodegenTableDO`。
 #[derive(Debug, Clone, Default, Deserialize)]

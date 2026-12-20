@@ -1,8 +1,8 @@
 //! 表、字段定义的默认值，对应 Java `CodegenBuilder`。
 
-use super::engine::BASE_DO_FIELDS;
-use super::meta::{DbField, DbTableInfo};
-use super::naming::{
+use super::engine::generator::BASE_DO_FIELDS;
+use super::meta::database::{DbField, DbTableInfo};
+use super::meta::naming::{
     ends_with_ignore_case, remove_suffix_ignore_case, sanitize_comment, sub_after, sub_before,
     to_camel_case, upper_first,
 };
