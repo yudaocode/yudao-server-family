@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from app.infra.codegen import naming
 from app.infra.codegen.builder import build_columns, build_table
 from app.infra.codegen.meta import (
     EXCLUDE_TABLES,
@@ -16,26 +15,25 @@ from app.infra.codegen.meta import (
     DbTableInfo,
     MetaReader,
     db_type_of_url,
+    ends_with_ignore_case,
+    equals_ignore_case,
     format_comment,
     include_matches,
     include_names,
     java_type_of,
+    lower_first,
     mysql_jdbc_type,
+    naming,
     postgres_jdbc_type,
     postgres_length,
-    sort_by_name,
-    table_name_matches,
-)
-from app.infra.codegen.naming import (
-    ends_with_ignore_case,
-    equals_ignore_case,
-    lower_first,
     remove_line_contains,
     remove_prefix,
     remove_suffix_ignore_case,
     sanitize_comment,
+    sort_by_name,
     sub_after,
     sub_before,
+    table_name_matches,
     to_camel_case,
     to_symbol_case,
     to_underline_case,

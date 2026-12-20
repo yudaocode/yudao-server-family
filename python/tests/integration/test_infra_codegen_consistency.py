@@ -23,8 +23,8 @@ from app.framework.web.params import LongList
 from app.infra.codegen import repository
 from app.infra.codegen.meta import DbTableInfo, MetaReader
 from app.infra.codegen.service import DataSourceNotFoundError
-from app.infra.db.schemas import DataSourceConfigSaveReqVO
-from app.infra.db.service import master_config
+from app.infra.datasource.schemas import DataSourceConfigSaveReqVO
+from app.infra.datasource.service import master_config
 from app.infra.enums import CODEGEN_IMPORT_TABLE_NULL, CODEGEN_SUB_COLUMN_NOT_EXISTS, CODEGEN_TABLE_NOT_EXISTS
 
 from .conftest import Env

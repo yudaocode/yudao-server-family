@@ -28,7 +28,7 @@ from app.framework.tenant import TenantScope
 from app.framework.web.body import decode_object
 from app.framework.web.request import field_types
 from app.infra.codegen.service import CodegenService
-from app.infra.db.service import DataSourceConfigService
+from app.infra.datasource.service import DataSourceConfigService
 
 from .conftest import SHANGHAI, Env
 

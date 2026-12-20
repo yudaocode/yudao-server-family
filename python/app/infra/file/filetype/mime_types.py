@@ -7,8 +7,6 @@ from functools import cmp_to_key
 from pathlib import Path
 
 from .clause import Magic, compare_magic
-from .java_string import java_compare
-from .java_uri import parse_uri
 from .media_type import (
     APPLICATION_XML_TYPE,
     OCTET_STREAM_TYPE,
@@ -21,7 +19,9 @@ from .mime_type import MimeType
 from .patterns import Patterns
 from .reader import MimeTypesReader
 from .registry import MediaTypeRegistry
+from .string_utils import java_compare
 from .text_detector import detect_text
+from .uri_utils import parse_uri
 from .xml_root import extract_root_element
 
 # tika-core 3.3.1 jar 里的 org/apache/tika/mime/tika-mimetypes.xml 原文，见同目录 NOTICE

@@ -5,7 +5,7 @@ Tika 的 Java 侧只有 tika-core（没有 tika-parsers，也没有额外的 Det
 `go/internal/infra/file/filetype`），并内嵌 tika-core 里同一份 `tika-mimetypes.xml`（见同目录 NOTICE）。内部模型的命名与
 Tika 一一对应：`MimeTypes`、`MimeType`、`MediaType`、`MediaTypeRegistry`、`Magic`、`MagicMatch`、`AndClause`、
 `OrClause`、`MinShouldMatchClause`、`MagicDetector`、`Patterns`、`text_detector`（TextDetector 与 TextStatistics）、
-`xml_root`（XmlRootExtractor）、`java_uri`（java.net.URI）。
+`xml_root`（XmlRootExtractor）、`uri_utils`（java.net.URI）。
 
 公开接口与 Java 的对应：
 
@@ -27,7 +27,7 @@ hutool-core 上实跑生成（本包与 Go 参照共用同一批表，另有 XML
   内部实体，以及 XML 1.1 加内部实体引用），本包的 XML 序言解析是同一份逻辑的逐行移植，没有重跑模糊测试。
 - 序言解析器只记录内部子集里的实体以判断语法，不展开实体、不应用 ATTLIST 默认属性。合法 UTF-8 的普通 SVG 已与固定 Tika
   实测一致；其它 DTD 写法未逐一实跑。
-- Java 正则翻译为 Python `re`（`java_regex.py`）只覆盖这份 XML 与 glob 会用到的构造（`.` 的行终止符、`\\s`、`\\z`、
+- Java 正则翻译为 Python `re`（`regex_utils.py`）只覆盖这份 XML 与 glob 会用到的构造（`.` 的行终止符、`\\s`、`\\z`、
   `\\b`、x-dbf 的可变长度后行断言）；换成新的 tika-mimetypes.xml 时需要重新核对（模型转储测试会报警）。`(?i)`、`\\d`、
   `\\w` 按 ASCII 处理。
 - 大小写转换、空白字符判定、`Zs/Zl/Zp` 类别用 Python 的 Unicode 表（3.12 为 Unicode 15），与 Java 17
@@ -43,8 +43,8 @@ Python 字符串可以含孤立代理项，等价于 Java 字符串里的孤立 
 
 from __future__ import annotations
 
-from .java_string import contains_ignore_case, ends_with_ignore_case, is_blank
 from .mime_types import MimeTypeError, get_default_mime_types
+from .string_utils import contains_ignore_case, ends_with_ignore_case, is_blank
 
 __all__ = [
     "DETECT_LIMIT",

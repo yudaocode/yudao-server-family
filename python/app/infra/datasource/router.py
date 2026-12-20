@@ -11,8 +11,8 @@ from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import authorize, operator
-from app.infra.db.schemas import DataSourceConfigRespVO, DataSourceConfigSaveReqVO
-from app.infra.db.service import DataSourceConfig, DataSourceConfigService
+from app.infra.datasource.schemas import DataSourceConfigRespVO, DataSourceConfigSaveReqVO
+from app.infra.datasource.service import DataSourceConfig, DataSourceConfigService
 
 _PREFIX = "/infra/data-source-config"
 

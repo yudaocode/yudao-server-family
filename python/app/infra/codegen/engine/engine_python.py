@@ -36,11 +36,11 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel
 from pydantic.alias_generators import to_camel
 
-from app.infra.codegen.naming import to_underline_case, upper_first
+from app.infra.codegen.meta import to_underline_case, upper_first
 from app.infra.enums import SCENE_APP
 
 if TYPE_CHECKING:
-    from app.infra.codegen.engine import GenColumn, GenContext
+    from app.infra.codegen.engine.engine import GenColumn, GenContext
 
 LINE_LENGTH = 120
 # BaseDO 与租户字段：表里有同名列时在 models 里生成，属性名同列名

@@ -42,8 +42,8 @@ from app.infra.codegen import router as codegen_router
 from app.infra.codegen.service import CodegenService
 from app.infra.config import router as config_router
 from app.infra.config.service import ConfigService
-from app.infra.db import router as data_source_config_router
-from app.infra.db.service import DataSourceConfigService
+from app.infra.datasource import router as data_source_config_router
+from app.infra.datasource.service import DataSourceConfigService
 from app.infra.file import router as file_router
 from app.infra.file.config_service import FileConfigService
 from app.infra.file.service import FileService

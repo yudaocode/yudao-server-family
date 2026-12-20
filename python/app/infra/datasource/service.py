@@ -17,9 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.framework.common.exception import ServiceException
 from app.framework.db import Database, auto_id
 from app.framework.db.encryptor import Encryptor
-from app.infra.db import repository
-from app.infra.db.jdbc import is_connection_ok
-from app.infra.db.schemas import DataSourceConfigSaveReqVO
+from app.infra.datasource import repository
+from app.infra.datasource.jdbc import is_connection_ok
+from app.infra.datasource.schemas import DataSourceConfigSaveReqVO
 from app.infra.enums import DATA_SOURCE_CONFIG_NOT_EXISTS, DATA_SOURCE_CONFIG_NOT_OK
 
 # 主库的编号（DataSourceConfigDO.ID_MASTER）与名称（spring.datasource.dynamic.primary 的默认值）

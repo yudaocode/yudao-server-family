@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 
-from .java_string import java_sort_key
+from .string_utils import java_sort_key
 
 # Java 正则 \s 的字符集合（比 Python 的 \s 窄：不含 \x1c-\x1f、\x85、\xa0 等）
 _WS = r" \t\n\x0b\f\r"

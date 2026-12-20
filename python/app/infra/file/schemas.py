@@ -8,7 +8,7 @@ from sqlalchemy import RowMapping
 from app.framework.web.request import Int32, Int64, JavaMap, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import NotNull
-from app.infra.file.client_config import parse_stored_config
+from app.infra.file.client import parse_stored_config
 
 
 class FileConfigSaveReqVO(ReqModel):

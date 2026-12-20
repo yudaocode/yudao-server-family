@@ -9,10 +9,10 @@ import re
 import sys
 from functools import cmp_to_key
 
-from .java_regex import compile_matches
-from .java_string import from_utf16_units, java_compare, java_length, utf16_units
 from .mime_type import MimeType
+from .regex_utils import compile_matches
 from .registry import MediaTypeRegistry
+from .string_utils import from_utf16_units, java_compare, java_length, utf16_units
 
 _GLOB_SPECIALS = frozenset("*?[")
 # Patterns.compile 里需要加反斜杠转义的正则元字符

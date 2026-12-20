@@ -11,7 +11,7 @@ import ipaddress
 import unicodedata
 from dataclasses import dataclass
 
-from .java_string import from_utf16_units, utf16_units
+from .string_utils import from_utf16_units, utf16_units
 
 _MARK = "-_.!~*'()"
 _RESERVED = ";/?:@&=+$,[]"

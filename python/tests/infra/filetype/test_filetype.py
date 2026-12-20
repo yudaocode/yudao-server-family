@@ -29,9 +29,9 @@ import pytest
 
 from app.infra.file import filetype
 from app.infra.file.filetype import mime_types as mime_types_module
-from app.infra.file.filetype.java_regex import UnsupportedRegexError, compile_lookingat
-from app.infra.file.filetype.java_string import from_utf16_units, java_sort_key, utf16_units
 from app.infra.file.filetype.mime_types import MimeTypes, get_default_mime_types, load_mime_types
+from app.infra.file.filetype.regex_utils import UnsupportedRegexError, compile_lookingat
+from app.infra.file.filetype.string_utils import from_utf16_units, java_sort_key, utf16_units
 from app.infra.file.filetype.xml_root import extract_root_element
 
 TESTDATA = Path(__file__).parent / "testdata"

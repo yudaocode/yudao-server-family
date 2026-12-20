@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from .java_regex import JavaRegex, compile_lookingat
-from .java_string import from_utf16_units, utf16_units
 from .media_type import MediaType
+from .regex_utils import JavaRegex, compile_lookingat
+from .string_utils import from_utf16_units, utf16_units
 
 # 对应 MagicDetector 里正则类型固定读取的窗口大小（8KB）
 REGEX_MAGIC_LENGTH = 8 * 1024

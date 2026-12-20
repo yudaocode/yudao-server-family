@@ -22,8 +22,7 @@ from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database, TooManyResultsError
 from app.infra.enums import FILE_CONFIG_DELETE_FAIL_MASTER, FILE_CONFIG_NOT_EXISTS
 from app.infra.file import repository
-from app.infra.file.client import DbClient, LocalClient, new_file_client
-from app.infra.file.client_config import parse_client_config, parse_stored_config
+from app.infra.file.client import DbClient, LocalClient, new_file_client, parse_client_config, parse_stored_config
 from app.infra.file.schemas import FileConfigSaveReqVO
 from app.infra.models.tables import file_config
 

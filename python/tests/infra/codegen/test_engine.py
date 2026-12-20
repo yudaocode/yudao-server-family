@@ -19,15 +19,8 @@ from typing import Any
 import pytest
 
 from app.infra.codegen import engine
-from app.infra.codegen.engine_python import (
-    BASE_COLUMNS,
-    line_comment,
-    py_comment,
-    py_identifier,
-    py_package_segment,
-    py_str,
-)
-from app.infra.codegen.naming import to_underline_case
+from app.infra.codegen.engine import BASE_COLUMNS, line_comment, py_comment, py_identifier, py_package_segment, py_str
+from app.infra.codegen.meta import to_underline_case
 
 FIXTURES = Path(__file__).with_name("fixtures")
 PYTHON = Path(__file__).resolve().parents[3]

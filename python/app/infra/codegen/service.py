@@ -1,8 +1,8 @@
 """代码生成，对应 Java CodegenServiceImpl、DatabaseTableServiceImpl（规则同 Go 参照
 `internal/infra/codegen/service.go`）。
 
-infra_codegen_table、infra_codegen_column 标注 @TenantIgnore，所有租户共用。数据库表结构经数据源配置（infra.db）读取：
-编号 0 是本服务的主库（用本服务的连接池），其它数据源每次请求新建连接。
+infra_codegen_table、infra_codegen_column 标注 @TenantIgnore，所有租户共用。数据库表结构经数据源配置（infra.datasource）
+读取：编号 0 是本服务的主库（用本服务的连接池），其它数据源每次请求新建连接。
 """
 
 from __future__ import annotations
@@ -23,11 +23,20 @@ from app.framework.web.params import LongList
 from app.infra.codegen import repository
 from app.infra.codegen.builder import build_columns, build_table, is_master_template
 from app.infra.codegen.engine import GenFile, UnsupportedTemplateError, execute
-from app.infra.codegen.meta import DbField, DbTable, DbTableInfo, MetaReader, db_type_of_url
-from app.infra.codegen.naming import equals_ignore_case, lower_first, remove_prefix, upper_first
+from app.infra.codegen.meta import (
+    DbField,
+    DbTable,
+    DbTableInfo,
+    MetaReader,
+    db_type_of_url,
+    equals_ignore_case,
+    lower_first,
+    remove_prefix,
+    upper_first,
+)
 from app.infra.codegen.schemas import CodegenColumnSaveReqVO, CodegenTableSaveReqVO
-from app.infra.db.jdbc import open_connection
-from app.infra.db.service import ID_MASTER, DataSourceConfig, DataSourceConfigService
+from app.infra.datasource.jdbc import open_connection
+from app.infra.datasource.service import ID_MASTER, DataSourceConfig, DataSourceConfigService
 from app.infra.enums import (
     CODEGEN_COLUMN_NOT_EXISTS,
     CODEGEN_IMPORT_COLUMNS_NULL,

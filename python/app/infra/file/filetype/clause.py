@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from .java_string import java_compare
 from .magic_detector import MagicDetector
 from .media_type import OCTET_STREAM_TYPE, MediaType
 from .mime_type import MimeType
+from .string_utils import java_compare
 
 
 class Clause(Protocol):

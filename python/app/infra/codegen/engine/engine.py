@@ -1,7 +1,8 @@
 """代码生成引擎，对应 Java CodegenEngine（Velocity 模板），规则同 Go 参照 `internal/infra/codegen/engine.go`。
 
-模板用 Jinja2 改写（`templates/`）：语句用 `<% %>`、表达式用 `<%= %>`、注释用 `<%# #%>`，避免与 Vue 的 `{{ }}` 冲突。
-只含语句或注释的行去掉行首空白与换行（模拟 Velocity 2 的 space gobbling，lines 模式），其余文字原样保留；未定义的
+模板用 Jinja2 改写（`codegen/templates/`）：语句用 `<% %>`、表达式用 `<%= %>`、注释用 `<%# #%>`，
+避免与 Vue 的 `{{ }}` 冲突。只含语句或注释的行去掉行首空白与换行（模拟 Velocity 2 的 space gobbling，
+lines 模式），其余文字原样保留；未定义的
 变量报错（StrictUndefined），不转义。首版只支持 Vue3 Element Plus（frontType 20）与单表（ONE）、子表单独生成（SUB）
 两种模板类型；Java 配置固定为 deleteBatchEnable=true、importEnable=false、unitTestEnable=false、voType=VO
 （yudao-server 的 application.yaml），模板按这组取值展开。后端生成 Python 代码代替 Java 代码（`engine_python.py`）；
@@ -19,8 +20,8 @@ from typing import Any
 
 from jinja2 import Environment, FunctionLoader, StrictUndefined, Template
 
-from app.infra.codegen.engine_python import PyContext, line_comment, new_py_context, py_comment, py_str
-from app.infra.codegen.naming import (
+from app.infra.codegen.engine.engine_python import PyContext, line_comment, new_py_context, py_comment, py_str
+from app.infra.codegen.meta import (
     count_of,
     equals_ignore_case,
     lower_first,
@@ -32,7 +33,7 @@ from app.infra.codegen.naming import (
 )
 from app.infra.enums import FRONT_TYPE_VUE3_ELEMENT_PLUS, SCENE_APP, TEMPLATE_ONE, TEMPLATE_SUB
 
-TEMPLATE_DIR = Path(__file__).with_name("templates")
+TEMPLATE_DIR = Path(__file__).parent.parent / "templates"
 
 
 class UnsupportedTemplateError(Exception):

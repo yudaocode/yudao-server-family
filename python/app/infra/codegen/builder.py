@@ -7,8 +7,9 @@ import random
 from collections.abc import Sequence
 from typing import Any
 
-from app.infra.codegen.meta import DbField, DbTableInfo
-from app.infra.codegen.naming import (
+from app.infra.codegen.meta import (
+    DbField,
+    DbTableInfo,
     ends_with_ignore_case,
     remove_suffix_ignore_case,
     sanitize_comment,

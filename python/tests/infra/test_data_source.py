@@ -1,4 +1,4 @@
-"""infra.db：JDBC 地址解析、Connector/J 的 sslMode、主库的展示地址与连不上时的失败（规则同 Go 参照
+"""infra.datasource：JDBC 地址解析、Connector/J 的 sslMode、主库的展示地址与连不上时的失败（规则同 Go 参照
 go/internal/infra/db/jdbc_test.go）。能连上的情形由 HTTP E2E 用本轮专用 MySQL 验证。"""
 
 from __future__ import annotations
@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-from app.infra.db.jdbc import CONNECT_TIMEOUT, is_connection_ok, mysql_ssl_mode, parse_jdbc_url
-from app.infra.db.service import ID_MASTER, master_config
+from app.infra.datasource.jdbc import CONNECT_TIMEOUT, is_connection_ok, mysql_ssl_mode, parse_jdbc_url
+from app.infra.datasource.service import ID_MASTER, master_config
 
 
 @pytest.mark.parametrize(

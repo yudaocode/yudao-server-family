@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.framework.db import MYSQL, POSTGRESQL
-from app.infra.codegen.naming import equals_ignore_case, underline_to_camel
+from app.infra.codegen.meta.naming import equals_ignore_case, underline_to_camel
 
 # 列表时排除的表名（Java StrategyConfig.addExclude）：工作流、定时任务、Oracle 系统表与带 `$` 的表
 EXCLUDE_TABLES = (
