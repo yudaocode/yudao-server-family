@@ -3,7 +3,7 @@
  * 按调用顺序输出，事件以空行结束；data 按 Jackson 序列化的 JSON 文本。
  */
 import { isBlank } from '../common/util/string/string.js';
-import { toJacksonJson } from '../web/java-json-response.js';
+import { toJacksonJson } from '../web/json/json-response.js';
 
 /** SSE 的消息（SseMessage）。 */
 export interface SseMessage {

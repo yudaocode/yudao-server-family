@@ -1,8 +1,8 @@
 import { Controller, Inject } from '@nestjs/common';
 
 import { CaptchaEngine, type RepError } from '../../framework/captcha/captcha-engine.js';
-import { Field } from '../../framework/web/dto.js';
-import { JsonBody } from '../../framework/web/request-body.js';
+import { Field } from '../../framework/web/binding/dto.js';
+import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { PERMIT_ALL_TENANT_IGNORE, Route } from '../../framework/web/route.js';
 
 /** AJ CaptchaVO 的请求字段：按 Java 字段类型转换，point、pointList 等结构字段不读取。 */

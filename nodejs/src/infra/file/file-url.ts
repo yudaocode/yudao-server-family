@@ -6,7 +6,7 @@ import { isIPv6 } from 'node:net';
 import path from 'node:path';
 
 import { SystemError } from '../../framework/common/exception/service-exception.js';
-import { javaUtf8 } from '../../framework/web/content-disposition.js';
+import { javaUtf8 } from '../../framework/web/binding/content-disposition.js';
 
 const UPPER_HEX = '0123456789ABCDEF';
 

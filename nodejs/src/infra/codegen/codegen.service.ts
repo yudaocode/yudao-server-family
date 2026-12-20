@@ -10,7 +10,7 @@ import { transaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, exception0, GlobalErrorCodes, SystemError } from '../../framework/common/exception/service-exception.js';
-import type { LongList } from '../../framework/web/request-params.js';
+import type { LongList } from '../../framework/web/binding/request-params.js';
 import { DataSourceConfigService } from '../db/data-source-config.service.js';
 import { ErrorCodes } from '../error-code.js';
 import { buildColumns, buildTable, type BuiltColumn, isMasterTemplate, Scene, TemplateType } from './builder.js';

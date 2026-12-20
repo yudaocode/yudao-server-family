@@ -6,8 +6,8 @@ import type { ObjectLiteral, SelectQueryBuilder, UpdateQueryBuilder } from 'type
 
 import { SystemError } from '../common/exception/service-exception.js';
 import { hasText } from '../common/util/string/string.js';
-import type { PageParam, TimeRange } from '../web/request-params.js';
-import { PAGE_SIZE_NONE } from '../web/request-params.js';
+import type { PageParam, TimeRange } from '../web/binding/request-params.js';
+import { PAGE_SIZE_NONE } from '../web/binding/request-params.js';
 import { sqlValue, toBigInt } from './columns.js';
 
 type Query = SelectQueryBuilder<ObjectLiteral> | UpdateQueryBuilder<ObjectLiteral>;

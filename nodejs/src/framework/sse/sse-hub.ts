@@ -10,8 +10,8 @@ import { getLogger } from '../config/logger.js';
 import { connectionUserOf, isValidClientId, recheckCredential } from '../security/connection-user.js';
 import type { LoginUser } from '../security/login-user.js';
 import { obtainRequestAuthorization } from '../web/http-middleware.js';
-import { toJacksonJson } from '../web/java-json-response.js';
-import { optionalStringParam } from '../web/params.js';
+import { toJacksonJson } from '../web/json/json-response.js';
+import { optionalStringParam } from '../web/binding/params.js';
 import { requestState } from '../web/request-state.js';
 import {
   encodeConnected,

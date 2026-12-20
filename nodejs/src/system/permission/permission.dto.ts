@@ -1,4 +1,4 @@
-import { Field, inEnum, Initial, length, notBlank, notNull } from '../../framework/web/dto.js';
+import { Field, inEnum, Initial, length, notBlank, notNull } from '../../framework/web/binding/dto.js';
 import type { MenuRow } from './menu.repository.js';
 import type { RoleRow } from './role.repository.js';
 

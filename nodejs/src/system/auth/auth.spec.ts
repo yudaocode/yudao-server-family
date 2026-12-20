@@ -3,7 +3,7 @@ import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
 
 import { ServiceException } from '../../framework/common/exception/service-exception.js';
-import { validateDto } from '../../framework/web/dto.js';
+import { validateDto } from '../../framework/web/binding/dto.js';
 import type { Menu } from '../entity/tables.js';
 import { filterDisableMenus } from '../permission/permission.service.js';
 import { AuthLoginReqVO } from './auth.dto.js';

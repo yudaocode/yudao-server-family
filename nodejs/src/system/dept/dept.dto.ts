@@ -1,4 +1,4 @@
-import { email, Field, inEnum, length, notBlank, notNull } from '../../framework/web/dto.js';
+import { email, Field, inEnum, length, notBlank, notNull } from '../../framework/web/binding/dto.js';
 import type { Dept } from './dept.repository.js';
 
 /** 校验注解与文案取自 Java DeptSaveReqVO。 */

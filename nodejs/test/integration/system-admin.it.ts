@@ -9,7 +9,7 @@ import { DataPermissionScope } from '../../src/framework/datapermission/data-per
 import { selectPage } from '../../src/framework/db/where.js';
 import { ServiceException, SystemError } from '../../src/framework/common/exception/service-exception.js';
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
-import { LongList } from '../../src/framework/web/request-params.js';
+import { LongList } from '../../src/framework/web/binding/request-params.js';
 import { ConfigRepository } from '../../src/infra/config/config.repository.js';
 import { ConfigService } from '../../src/infra/config/config.service.js';
 import type { ConfigSaveReqVO } from '../../src/infra/config/config.dto.js';

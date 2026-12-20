@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { readZip } from '../../../test/support/zip.js';
 import { SystemError, type ServiceException } from '../../framework/common/exception/service-exception.js';
-import { decodeJsonBytes, type JsonValue } from '../../framework/web/json-decode.js';
+import { decodeJsonBytes, type JsonValue } from '../../framework/web/json/json-decode.js';
 import { registeredRoutes } from '../../framework/web/route.js';
 import { attachmentHeaders } from '../file/file.controller.js';
 import { buildColumns, buildTable, TemplateType } from './builder.js';

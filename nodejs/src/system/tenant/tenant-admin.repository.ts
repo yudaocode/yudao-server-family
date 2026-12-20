@@ -21,7 +21,7 @@ import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { hashSetOrder } from '../../framework/common/util/collection/hash-set-order.js';
 import { isBlankChar } from '../../framework/common/util/string/string.js';
-import type { PageParam, TimeRange } from '../../framework/web/request-params.js';
+import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 
 type Row = Record<string, unknown>;

@@ -11,7 +11,7 @@ import { transaction } from '../../framework/db/database.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { LongList } from '../../framework/web/request-params.js';
+import type { LongList } from '../../framework/web/binding/request-params.js';
 import { MENU_ID_ROOT, MenuType, ROLE_CODE_SUPER_ADMIN } from '../enums.js';
 import { ErrorCodes } from '../error-code.js';
 import type { MenuSaveVO } from './permission.dto.js';

@@ -41,6 +41,13 @@ export default tseslint.config(
     ...tseslint.configs.disableTypeChecked,
   },
   {
+    // 仓内生成器：scripts/gen-apilog-routes.mjs
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      globals: { console: 'readonly', process: 'readonly', URL: 'readonly' },
+    },
+  },
+  {
     // Excel 选型兼容性测试：独立 package.json 的 Node 脚本
     files: ['test/excel-compat/**/*.mjs'],
     languageOptions: {

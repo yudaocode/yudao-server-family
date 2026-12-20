@@ -1,5 +1,5 @@
 import { JavaValue } from '../../framework/common/util/json/json-value.js';
-import { Field, notNull, url } from '../../framework/web/dto.js';
+import { Field, notNull, url } from '../../framework/web/binding/dto.js';
 import { SMS_SCENE_TEMPLATE_CODES } from '../enums.js';
 import { decodeParams, decodeTemplateParams } from '../notify/notify-params.js';
 import type { SmsChannel, SmsLog, SmsTemplate } from './sms.repository.js';

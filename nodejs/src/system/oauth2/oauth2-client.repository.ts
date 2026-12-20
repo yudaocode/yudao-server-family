@@ -7,7 +7,7 @@ import type { EntityManager, ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 import { executeUpdate, insertRow, markDeleted, notDeleted, sqlValue, toBigInt, toInt, toStringOrNull } from '../../framework/db/columns.js';
 import { eqIfPresent, likeIfPresent, type PageResult, selectPage } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import type { PageParam } from '../../framework/web/request-params.js';
+import type { PageParam } from '../../framework/web/binding/request-params.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 
 type Row = Record<string, unknown>;

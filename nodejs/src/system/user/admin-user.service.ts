@@ -24,7 +24,7 @@ import {
   type OperateLogRequest,
 } from '../../framework/operatelog/operate-log.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { LongList } from '../../framework/web/request-params.js';
+import type { LongList } from '../../framework/web/binding/request-params.js';
 import { ConfigApi } from '../../infra/api/config.api.js';
 import type { Dept } from '../dept/dept.repository.js';
 import { DeptService } from '../dept/dept.service.js';

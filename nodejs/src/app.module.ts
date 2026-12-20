@@ -10,7 +10,7 @@ import { CaptchaEngine } from './framework/captcha/captcha-engine.js';
 import { Encryptor } from './framework/db/encryptor.js';
 import { ZoneClock } from './framework/db/zone-clock.js';
 import { REDIS_CLIENT, type RedisClient } from './framework/redis/redis.js';
-import { GlobalExceptionFilter, WireInterceptor } from './framework/web/exception-filter.js';
+import { GlobalExceptionFilter, WireInterceptor } from './framework/web/exception/exception-filter.js';
 import { PendingPermissionInterceptor, SecurityGuard } from './framework/web/security-guard.js';
 import { MASTER_DATABASE_URL } from './infra/db/data-source-config.service.js';
 import { InfraModule } from './infra/infra.module.js';

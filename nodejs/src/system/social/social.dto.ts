@@ -1,4 +1,4 @@
-import { Field, inEnum, notEmpty, notNull, type SelfChecking } from '../../framework/web/dto.js';
+import { Field, inEnum, notEmpty, notNull, type SelfChecking } from '../../framework/web/binding/dto.js';
 import { SOCIAL_TYPES } from '../enums.js';
 import { scrubJson } from './provider/json.js';
 import { SocialType } from './provider/types.js';

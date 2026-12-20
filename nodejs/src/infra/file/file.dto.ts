@@ -1,4 +1,4 @@
-import { Field, notNull } from '../../framework/web/dto.js';
+import { Field, notNull } from '../../framework/web/binding/dto.js';
 import type { FileConfigWithClient } from './file-config.service.js';
 import type { FileRow } from './file.repository.js';
 
@@ -12,7 +12,7 @@ export class FileConfigSaveReqVO {
   @Field('integer', notNull('存储器不能为空'))
   storage!: number | null;
 
-  /** Map<String, Object>：按 Jackson 另读一遍（framework/web/java-map-body.ts），这里只校验非 null。 */
+  /** Map<String, Object>：按 Jackson 另读一遍（framework/web/binding/map-body.ts），这里只校验非 null。 */
   @Field('any', notNull('存储配置不能为空'))
   config!: unknown;
 

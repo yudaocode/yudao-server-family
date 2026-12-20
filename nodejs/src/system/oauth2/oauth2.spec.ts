@@ -3,7 +3,7 @@ import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
 
 import type { ServiceException } from '../../framework/common/exception/service-exception.js';
-import { validateDto } from '../../framework/web/dto.js';
+import { validateDto } from '../../framework/web/binding/dto.js';
 import { registeredRoutes } from '../../framework/web/route.js';
 import { encodeList } from './oauth2-client.service.js';
 import type { OAuth2ClientRow } from './oauth2-client.repository.js';

@@ -10,7 +10,7 @@ import { exception, GlobalErrorCodes } from '../common/exception/service-excepti
 import type { OperateLogRequest } from '../operatelog/operate-log.js';
 import type { LoginUser } from '../security/login-user.js';
 import type { TenantScope } from '../tenant/tenant-scope.js';
-import { defaultInt } from './default-param.js';
+import { defaultInt } from './binding/default-param.js';
 import { obtainRequestAuthorization } from './http-middleware.js';
 import {
   allParameters,
@@ -19,7 +19,7 @@ import {
   optionalStringParam,
   parameterValues,
   requiredStringParam,
-} from './params.js';
+} from './binding/params.js';
 import {
   type LongList,
   optionalBool,
@@ -31,7 +31,7 @@ import {
   requiredLong,
   requiredLongList,
   requiredStringList,
-} from './request-params.js';
+} from './binding/request-params.js';
 import { requestState } from './request-state.js';
 import { authorize, dataScope, tenantScope } from './security-guard.js';
 

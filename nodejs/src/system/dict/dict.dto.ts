@@ -1,4 +1,4 @@
-import { Field, inEnum, length, notBlank, notNull } from '../../framework/web/dto.js';
+import { Field, inEnum, length, notBlank, notNull } from '../../framework/web/binding/dto.js';
 import type { DictData, DictType } from './dict.repository.js';
 
 /** 校验注解与文案取自 Java DictTypeSaveReqVO。 */

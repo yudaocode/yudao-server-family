@@ -1,4 +1,4 @@
-import { Field, length, notBlank, notNull } from '../../framework/web/dto.js';
+import { Field, length, notBlank, notNull } from '../../framework/web/binding/dto.js';
 import type { Notice } from './notice.repository.js';
 
 /** 校验注解与文案取自 Java NoticeSaveReqVO（content、status 没有校验）。 */

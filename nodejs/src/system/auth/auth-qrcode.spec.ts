@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ServiceException } from '../../framework/common/exception/service-exception.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
-import { validateDto } from '../../framework/web/dto.js';
+import { validateDto } from '../../framework/web/binding/dto.js';
 import { qrcodeKey, sha256Hex } from './auth-qrcode.service.js';
 import { AuthQrcodeConfirmReqVO, AuthQrcodePollReqVO, AuthRegisterReqVO } from './auth.dto.js';
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ServiceException, SystemError } from '../../framework/common/exception/service-exception.js';
 import { JavaJsonSyntaxError, type JavaValue } from '../../framework/common/util/json/json-value.js';
-import { readJavaMapMember } from '../../framework/web/java-map-body.js';
+import { readJavaMapMember } from '../../framework/web/binding/map-body.js';
 import { decodeParams, decodeTemplateParams, encodeParams, formatNotifyTemplateContent, parseTemplateContentParams } from './notify-params.js';
 
 /**

@@ -23,7 +23,7 @@ import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { isBlank } from '../../framework/common/util/string/string.js';
 import { applyTenant, TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { PageParam, TimeRange } from '../../framework/web/request-params.js';
+import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 
 type Row = Record<string, unknown>;

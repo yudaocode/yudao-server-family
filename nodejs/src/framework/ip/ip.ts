@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { SystemError } from '../common/exception/service-exception.js';
 import { javaTrim } from '../common/util/string/string.js';
-import { javaParseInteger } from '../web/json-decode.js';
+import { javaParseInteger } from '../web/json/json-decode.js';
 
 /** 全球（Area.ID_GLOBAL）。 */
 export const ID_GLOBAL = 0;

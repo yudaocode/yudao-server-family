@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ServiceException } from '../../framework/common/exception/service-exception.js';
 import { JavaValue, parseJavaJson } from '../../framework/common/util/json/json-value.js';
-import { formPostBody, javaUrlEncode } from '../../framework/web/params.js';
+import { formPostBody, javaUrlEncode } from '../../framework/web/binding/params.js';
 import { initRequestState } from '../../framework/web/request-state.js';
 import { loadConfig } from '../../config.js';
 import { defaultSmsCodeConfig, validateSmsCodeRange } from './sms-code.config.js';

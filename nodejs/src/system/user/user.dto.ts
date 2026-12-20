@@ -1,4 +1,4 @@
-import { email, Field, inEnum, length, mobile, notBlank, notEmpty, notNull, pattern, type SelfChecking, url } from '../../framework/web/dto.js';
+import { email, Field, inEnum, length, mobile, notBlank, notEmpty, notNull, pattern, type SelfChecking, url } from '../../framework/web/binding/dto.js';
 import type { Dept } from '../dept/dept.repository.js';
 import { deptSimple, type DeptSimpleRespVO } from '../dept/dept.dto.js';
 import type { PostSimpleRespVO } from '../post/post.dto.js';

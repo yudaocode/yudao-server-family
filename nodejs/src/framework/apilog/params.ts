@@ -2,7 +2,7 @@
  * 访问日志与错误日志的 request_params（ApiAccessLogFilter#buildApiAccessLog、GlobalExceptionHandler#buildExceptionLog）：
  * Servlet 参数表与 JSON 请求体，删除敏感键后输出。
  */
-import { quoteJson, replaceLoneSurrogates, sanitizeJson } from './java-json.js';
+import { quoteJson, replaceLoneSurrogates, sanitizeJson } from './json.js';
 
 /** ApiAccessLogFilter#SANITIZE_KEYS：访问日志与错误日志的请求参数里一律删除的键（区分大小写）。 */
 export const DEFAULT_SANITIZE_KEYS: readonly string[] = [

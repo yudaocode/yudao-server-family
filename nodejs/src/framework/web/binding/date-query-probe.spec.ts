@@ -11,8 +11,8 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { ServiceException, SystemError } from '../common/exception/service-exception.js';
-import { coerceField, decodeJsonBytes } from './json-decode.js';
+import { ServiceException, SystemError } from '../../common/exception/service-exception.js';
+import { coerceField, decodeJsonBytes } from '../json/json-decode.js';
 import { PAGE_REQ_VO_ANNOTATIONS, type ParamSource, QueryBinder } from './request-params.js';
 
 const rows = readFileSync(new URL('./testdata/date-query-java-probe.tsv', import.meta.url), 'utf8')

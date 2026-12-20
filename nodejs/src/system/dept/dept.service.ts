@@ -12,7 +12,7 @@ import { insertAudit, insertedId, putRequestedId, setIfNotNull, updateAudit } fr
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception } from '../../framework/common/exception/service-exception.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { LongList } from '../../framework/web/request-params.js';
+import type { LongList } from '../../framework/web/binding/request-params.js';
 import { CommonStatus, DEPT_PARENT_ID_ROOT } from '../enums.js';
 import { ErrorCodes } from '../error-code.js';
 import type { DeptSaveReqVO } from './dept.dto.js';

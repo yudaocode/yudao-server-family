@@ -9,9 +9,9 @@
  *
  * 字段的标量转换按 DTO 字段的 Java 类型（json-fields.ts），见 `coerceField`。
  */
-import { SystemError, typeMismatch } from '../common/exception/service-exception.js';
-import { isBlank, javaTrim } from '../common/util/string/string.js';
-import { LocalDate } from '../common/util/date/local-date.js';
+import { SystemError, typeMismatch } from '../../common/exception/service-exception.js';
+import { isBlank, javaTrim } from '../../common/util/string/string.js';
+import { LocalDate } from '../../common/util/date/local-date.js';
 
 /** 保留原文的 JSON 数字。 */
 export class JsonNumber {

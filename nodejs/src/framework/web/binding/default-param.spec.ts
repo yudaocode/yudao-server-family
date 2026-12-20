@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ServiceException } from '../common/exception/service-exception.js';
+import type { ServiceException } from '../../common/exception/service-exception.js';
 import { defaultInt } from './default-param.js';
 import type { ParamSource } from './request-params.js';
 

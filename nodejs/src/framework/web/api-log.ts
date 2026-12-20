@@ -16,7 +16,7 @@ import { accessRequestParams, errorRequestParams, ParamMap } from '../apilog/par
 import { familySanitizeKeys, lookupRoute, operateTypeOf, type RouteMeta } from '../apilog/routes.js';
 import { getLogger } from '../config/logger.js';
 import { UserType } from '../security/login-user.js';
-import { allParameters } from './params.js';
+import { allParameters } from './binding/params.js';
 import { type RequestState, tryRequestState } from './request-state.js';
 import { clientIp } from './web-context.js';
 

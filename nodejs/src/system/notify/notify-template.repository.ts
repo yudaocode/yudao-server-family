@@ -8,7 +8,7 @@ import { executeUpdate, insertRow, markDeleted, notDeleted, sqlValue, toBigInt, 
 import { betweenIfPresent, eqIfPresent, likeIfPresent, type PageResult, selectPage, whereIn } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import { applyTenant } from '../../framework/tenant/tenant-scope.js';
-import type { PageParam, TimeRange } from '../../framework/web/request-params.js';
+import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 import { NOTIFY_TEMPLATE_SCOPE } from './notify.schema.js';
 

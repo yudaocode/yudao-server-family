@@ -20,7 +20,7 @@ import {
 } from '../../framework/db/columns.js';
 import { betweenIfPresent, likeIfPresent, type PageResult, selectPage } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import type { PageParam, TimeRange } from '../../framework/web/request-params.js';
+import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
 import { TemplateType } from './builder.js';
 
 export const CODEGEN_TABLE_TABLE = 'infra_codegen_table';

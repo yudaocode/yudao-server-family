@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ServiceException } from '../../framework/common/exception/service-exception.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
-import { validateDto } from '../../framework/web/dto.js';
+import { validateDto } from '../../framework/web/binding/dto.js';
 import { registeredRoutes } from '../../framework/web/route.js';
 import { AuthSocialLoginReqVO, SocialClientSaveReqVO, SocialUserBindReqVO, socialUserBrief, socialUserResp } from './social.dto.js';
 import type { SocialUserRow } from './social.repository.js';

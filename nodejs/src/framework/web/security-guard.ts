@@ -21,7 +21,7 @@ import { isVisiting, UserType, VISIT_TENANT_ID_HEADER, VISIT_TENANT_PERMISSION }
 import { TenantScope } from '../tenant/tenant-scope.js';
 import { markDispatched, markHandler } from './api-log.js';
 import { headerLong } from './http-middleware.js';
-import { multipartFailure } from './multipart.js';
+import { multipartFailure } from './binding/multipart.js';
 import { type RequestState, requestState } from './request-state.js';
 import { writeError } from './respond.js';
 import { ACCESS_METADATA, type Access, isTenantIgnorePath, routeMethodsFor } from './route.js';

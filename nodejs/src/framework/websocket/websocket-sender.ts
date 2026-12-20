@@ -4,7 +4,7 @@
  */
 import { fastSimpleUuid } from '../common/util/id/uuid.js';
 import { getLogger } from '../config/logger.js';
-import { toJacksonJson } from '../web/java-json-response.js';
+import { toJacksonJson } from '../web/json/json-response.js';
 import type { WebSocketSession, WebSocketSessionManager } from './websocket-session.js';
 
 const logger = getLogger('websocket');

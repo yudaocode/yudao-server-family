@@ -3,10 +3,10 @@ import type { Request, Response } from 'express';
 
 import type { PageResult } from '../../framework/db/where.js';
 import { exception0, GlobalErrorCodes } from '../../framework/common/exception/service-exception.js';
-import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/java-map-body.js';
-import { sendSuccessJson } from '../../framework/web/java-json-response.js';
-import { bodyMissing } from '../../framework/web/json-decode.js';
-import { JsonBody } from '../../framework/web/request-body.js';
+import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/binding/map-body.js';
+import { sendSuccessJson } from '../../framework/web/json/json-response.js';
+import { bodyMissing } from '../../framework/web/json/json-decode.js';
+import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, PERMIT_ALL_TENANT_IGNORE, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';

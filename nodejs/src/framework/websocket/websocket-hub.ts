@@ -16,9 +16,9 @@ import { type RawData, type WebSocket, WebSocketServer } from 'ws';
 
 import { getLogger } from '../config/logger.js';
 import { type ConnectionCredential, connectionUserOf, isValidClientId, recheckCredential } from '../security/connection-user.js';
-import { coerceField, decodeJsonBytes, requireObject } from '../web/json-decode.js';
+import { coerceField, decodeJsonBytes, requireObject } from '../web/json/json-decode.js';
 import { obtainRequestAuthorization } from '../web/http-middleware.js';
-import { parameter } from '../web/params.js';
+import { parameter } from '../web/binding/params.js';
 import { requestState } from '../web/request-state.js';
 import { WebSocketSession, type WebSocketSessionManager } from './websocket-session.js';
 

@@ -1,7 +1,7 @@
 import { invalidParam, SystemError } from '../../framework/common/exception/service-exception.js';
-import { Field, notNull, pattern, type SelfChecking, validateDto } from '../../framework/web/dto.js';
-import type { JsonValue } from '../../framework/web/json-decode.js';
-import { bindNestedList, bindNestedObject } from '../../framework/web/request-body.js';
+import { Field, notNull, pattern, type SelfChecking, validateDto } from '../../framework/web/binding/dto.js';
+import type { JsonValue } from '../../framework/web/json/json-decode.js';
+import { bindNestedList, bindNestedObject } from '../../framework/web/binding/request-body.js';
 import { Scene } from './builder.js';
 import type { CodegenColumn, CodegenTable } from './codegen.repository.js';
 import type { GenFile } from './engine.js';

@@ -459,7 +459,7 @@ ${conditions}        return query;
       [`${FRAMEWORK}/db/zone-clock.js`, ['type ZoneClock']],
       [`${FRAMEWORK}/common/util/date/local-date.js`, ['type LocalDate']],
       [`${FRAMEWORK}/tenant/tenant-scope.js`, ['applyTenant', 'type TenantScope']],
-      [`${FRAMEWORK}/web/request-params.js`, ['type DateRange', 'type PageParam', 'type TimeRange']],
+      [`${FRAMEWORK}/web/binding/request-params.js`, ['type DateRange', 'type PageParam', 'type TimeRange']],
     ]) +
     '\n' +
     body
@@ -537,7 +537,7 @@ ${setValues}    await this.repository.updateById(this.manager, ts, id, values);
       [`${FRAMEWORK}/db/zone-clock.js`, ['ZoneClock']],
       [`${FRAMEWORK}/common/exception/service-exception.js`, ['exception']],
       [`${FRAMEWORK}/tenant/tenant-scope.js`, ['type TenantScope']],
-      [`${FRAMEWORK}/web/json-decode.js`, ['localDateTimeText']],
+      [`${FRAMEWORK}/web/json/json-decode.js`, ['localDateTimeText']],
       [`./${n.business}.dto.js`, [`type ${s}SaveReqVO`]],
       [`./${n.business}.error-code.js`, ['ErrorCodes']],
       [`./${n.business}.repository.js`, [`type ${s}`, `type ${s}PageQuery`, `${s}Repository`]],
@@ -586,8 +586,8 @@ ${respValues}  };
   return (
     imports(body, [
       [`${FRAMEWORK}/common/util/date/local-date.js`, ['type LocalDate']],
-      [`${FRAMEWORK}/web/dto.js`, ['Field', 'notEmpty', 'notNull']],
-      [`${FRAMEWORK}/web/json-decode.js`, ['type DateTimeInput']],
+      [`${FRAMEWORK}/web/binding/dto.js`, ['Field', 'notEmpty', 'notNull']],
+      [`${FRAMEWORK}/web/json/json-decode.js`, ['type DateTimeInput']],
       [`./${n.business}.repository.js`, [`type ${s}`]],
     ]).replace(/^\n/, '') +
     '\n' +
@@ -663,8 +663,8 @@ ${binds}    };
     imports(body, [
       ['@nestjs/common', ['Controller', 'Inject']],
       [`${FRAMEWORK}/db/where.js`, ['type PageResult']],
-      [`${FRAMEWORK}/web/request-body.js`, ['JsonBody']],
-      [`${FRAMEWORK}/web/request-params.js`, ['PAGE_REQ_VO_ANNOTATIONS']],
+      [`${FRAMEWORK}/web/binding/request-body.js`, ['JsonBody']],
+      [`${FRAMEWORK}/web/binding/request-params.js`, ['PAGE_REQ_VO_ANNOTATIONS']],
       [`${FRAMEWORK}/web/route.js`, ['AUTHENTICATED', 'requirePermission', 'Route']],
       [`${FRAMEWORK}/web/web-context.js`, ['Ctx', 'type WebContext']],
       [`${FRAMEWORK}/web/wire.js`, ['type CommonResult', 'success']],

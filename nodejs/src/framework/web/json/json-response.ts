@@ -8,10 +8,10 @@
  */
 import type { Request, Response } from 'express';
 
-import { quoteJson } from '../apilog/java-json.js';
-import { JavaValue } from '../common/util/json/json-value.js';
-import { recordResult } from './api-log.js';
-import { longToWire } from './wire.js';
+import { quoteJson } from '../../apilog/json.js';
+import { JavaValue } from '../../common/util/json/json-value.js';
+import { recordResult } from '../api-log.js';
+import { longToWire } from '../wire.js';
 
 /** 把响应对象写成 Jackson 风格的 JSON 文本。 */
 export function toJacksonJson(value: unknown): string {

@@ -1,4 +1,4 @@
-import { Field, notNull } from '../../framework/web/dto.js';
+import { Field, notNull } from '../../framework/web/binding/dto.js';
 import type { DataSourceConfig } from './data-source-config.service.js';
 
 export class DataSourceConfigSaveReqVO {

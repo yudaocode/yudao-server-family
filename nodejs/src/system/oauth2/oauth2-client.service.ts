@@ -5,7 +5,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
-import { quoteJson } from '../../framework/apilog/java-json.js';
+import { quoteJson } from '../../framework/apilog/json.js';
 import { insertAudit, insertedId, notDeleted, putRequestedId, setIfNotNull, updateAudit } from '../../framework/db/columns.js';
 import type { PageResult } from '../../framework/db/where.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';

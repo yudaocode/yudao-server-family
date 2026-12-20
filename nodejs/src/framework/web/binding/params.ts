@@ -7,9 +7,9 @@
  */
 import type { Request } from 'express';
 
-import { missingParam } from '../common/exception/service-exception.js';
+import { missingParam } from '../../common/exception/service-exception.js';
 import { isMultipartFormData, multipartFormOf } from './multipart.js';
-import { requestState, tryRequestState } from './request-state.js';
+import { requestState, tryRequestState } from '../request-state.js';
 
 /** Tomcat 默认 maxPostSize。 */
 export const FORM_MAX_POST_SIZE = 2 * 1024 * 1024;

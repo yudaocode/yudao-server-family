@@ -2,7 +2,7 @@ import { QueryFailedError } from 'typeorm';
 import { describe, expect, it } from 'vitest';
 
 import { SystemError } from './service-exception.js';
-import { decodeJsonBytes } from '../../web/json-decode.js';
+import { decodeJsonBytes } from '../../web/json/json-decode.js';
 import { OMITTED_DATABASE_MESSAGE, OMITTED_SYNTAX_MESSAGE, serializeError } from './error-serializer.js';
 import { createRootLogger } from '../../config/logger.js';
 

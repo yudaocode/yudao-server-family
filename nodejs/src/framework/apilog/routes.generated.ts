@@ -1,5 +1,5 @@
-// 由 output/family-six-system-infra.PUzvG2/nodejs/apilog-scripts/gen_routes.py 从 Go 的 routes_gen.go
-// （Java yudao-boot-mini-jdk17 @ 9be291b8 的 @Tag、@Operation、@ApiAccessLog）取 Node 已登记路由的子集生成；不要手改。
+// 由 scripts/gen-apilog-routes.mjs 从 Java yudao-boot-mini-jdk17 @ 9be291b8 的 system、infra 控制器（@Tag、@Operation、
+// @ApiAccessLog）取 Node 已登记路由的子集生成，不要手改。重建：pnpm build && node scripts/gen-apilog-routes.mjs <Java 仓库根目录>
 import type { RouteMeta } from './routes.js';
 
 /** 键为「HTTP 方法 + 空格 + 含 /admin-api 前缀的路径」，共 252 条。 */

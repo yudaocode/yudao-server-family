@@ -13,7 +13,7 @@ import {
   UserType,
 } from '../security/login-user.js';
 import type { SecurityBackend } from '../security/security-backend.js';
-import { parameter } from './params.js';
+import { parameter } from './binding/params.js';
 import { initRequestState } from './request-state.js';
 import { writeError } from './respond.js';
 

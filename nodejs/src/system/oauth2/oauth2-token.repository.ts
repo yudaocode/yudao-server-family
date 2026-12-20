@@ -23,7 +23,7 @@ import { eqIfPresent, likeIfPresent, type PageResult, param, selectPage } from '
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { UserType } from '../../framework/security/login-user.js';
 import { applyTenant, TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { PageParam } from '../../framework/web/request-params.js';
+import type { PageParam } from '../../framework/web/binding/request-params.js';
 import {
   ACCESS_TOKEN_COLUMNS,
   type OAuth2AccessToken,

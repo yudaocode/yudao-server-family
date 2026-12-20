@@ -8,8 +8,8 @@ import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import type { JavaValue } from '../../framework/common/util/json/json-value.js';
 import { javaDigitOf } from '../../framework/job/java-chars.js';
 import { hutoolTrim, isBlank } from '../../framework/common/util/string/string.js';
-import { javaUtf8 } from '../../framework/web/content-disposition.js';
-import { javaUrlEncode } from '../../framework/web/params.js';
+import { javaUtf8 } from '../../framework/web/binding/content-disposition.js';
+import { javaUrlEncode } from '../../framework/web/binding/params.js';
 
 /** 带 Java 异常类名的错误，message 为 ExceptionUtil.getRootCauseMessage 的「类名: 消息」。 */
 export class SmsJavaError extends Error {

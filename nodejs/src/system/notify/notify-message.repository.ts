@@ -17,7 +17,7 @@ import {
 } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { PageParam, TimeRange } from '../../framework/web/request-params.js';
+import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 
 type Row = Record<string, unknown>;

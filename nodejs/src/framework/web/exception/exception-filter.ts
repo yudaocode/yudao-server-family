@@ -15,10 +15,10 @@ import {
 import type { Request, Response } from 'express';
 import { map, type Observable } from 'rxjs';
 
-import { recordResult } from './api-log.js';
-import { writeError } from './respond.js';
-import { handleUnmatchedRoute } from './security-guard.js';
-import { toWire } from './wire.js';
+import { recordResult } from '../api-log.js';
+import { writeError } from '../respond.js';
+import { handleUnmatchedRoute } from '../security-guard.js';
+import { toWire } from '../wire.js';
 
 /** 守卫、参数绑定、处理函数抛出的错误统一转成 CommonResult（HTTP 200）。 */
 @Catch()

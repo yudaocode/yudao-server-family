@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseJavaJson } from '../common/util/json/json-value.js';
-import { toJacksonJson } from './java-json-response.js';
-import { toWire } from './wire.js';
+import { parseJavaJson } from '../../common/util/json/json-value.js';
+import { toJacksonJson } from './json-response.js';
+import { toWire } from '../wire.js';
 
 describe('toJacksonJson', () => {
   it('与 toWire + JSON.stringify 在普通值上一致', () => {

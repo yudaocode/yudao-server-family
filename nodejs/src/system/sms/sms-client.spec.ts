@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { quoteJson } from '../../framework/apilog/java-json.js';
+import { quoteJson } from '../../framework/apilog/json.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { parseJavaJson } from '../../framework/common/util/json/json-value.js';
 import { readFileSync } from 'node:fs';

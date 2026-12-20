@@ -1,7 +1,7 @@
 import { Controller, Inject } from '@nestjs/common';
 
 import { isBlank } from '../../framework/common/util/string/string.js';
-import { JsonBody } from '../../framework/web/request-body.js';
+import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, PERMIT_ALL, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';

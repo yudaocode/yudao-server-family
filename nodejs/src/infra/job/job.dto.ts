@@ -1,4 +1,4 @@
-import { Field, notEmpty, notNull } from '../../framework/web/dto.js';
+import { Field, notEmpty, notNull } from '../../framework/web/binding/dto.js';
 import type { Job, JobLog } from './job.repository.js';
 
 export class JobSaveReqVO {

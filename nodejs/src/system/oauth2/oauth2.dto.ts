@@ -1,6 +1,6 @@
 import { isEmpty, isTypeJson } from '../../framework/common/util/string/string.js';
 import { isParsableUrl } from '../../framework/common/util/http/url-spec.js';
-import { Field, notNull, type Rule, type SelfChecking, url } from '../../framework/web/dto.js';
+import { Field, notNull, type Rule, type SelfChecking, url } from '../../framework/web/binding/dto.js';
 import { decodeParams } from '../notify/notify-params.js';
 import type { OAuth2ClientRow } from './oauth2-client.repository.js';
 

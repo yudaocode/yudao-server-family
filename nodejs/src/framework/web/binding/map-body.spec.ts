@@ -3,10 +3,10 @@ import 'reflect-metadata';
 import type { Request } from 'express';
 import { describe, expect, it } from 'vitest';
 
-import { ServiceException, SystemError } from '../common/exception/service-exception.js';
+import { ServiceException, SystemError } from '../../common/exception/service-exception.js';
 import { Field, notNull } from './dto.js';
-import { bindJsonBodyWithJavaMap } from './java-map-body.js';
-import { initRequestState, type RequestState } from './request-state.js';
+import { bindJsonBodyWithJavaMap } from './map-body.js';
+import { initRequestState, type RequestState } from '../request-state.js';
 
 class SendReq {
   @Field('long', notNull('用户id不能为空'))

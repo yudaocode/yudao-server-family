@@ -19,7 +19,7 @@ import {
 } from '../../framework/db/columns.js';
 import { betweenIfPresent, eqIfPresent, likeIfPresent, type PageResult, param, selectPage } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
-import type { PageParam, TimeRange } from '../../framework/web/request-params.js';
+import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
 
 export const FILE_CONFIG_TABLE = 'infra_file_config';
 export const FILE_TABLE = 'infra_file';

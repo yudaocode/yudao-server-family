@@ -1,7 +1,7 @@
 import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { JavaValue, parseJavaJson } from '../../framework/common/util/json/json-value.js';
 import { hasText, hutoolTrim } from '../../framework/common/util/string/string.js';
-import { email, Field, notEmpty, notNull, type Rule } from '../../framework/web/dto.js';
+import { email, Field, notEmpty, notNull, type Rule } from '../../framework/web/binding/dto.js';
 import { decodeParams } from '../notify/notify-params.js';
 import type { MailAccount, MailLog, MailTemplate } from './mail.repository.js';
 

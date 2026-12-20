@@ -14,7 +14,7 @@ import { DbSession, DbSessionTimeoutError } from '../../framework/db/session.js'
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { parseJavaJson } from '../../framework/common/util/json/json-value.js';
-import { quoteJson } from '../../framework/apilog/java-json.js';
+import { quoteJson } from '../../framework/apilog/json.js';
 import { getLogger } from '../../framework/config/logger.js';
 import { REDIS_CLIENT, type RedisClient } from '../../framework/redis/redis.js';
 import type { TenantScope } from '../../framework/tenant/tenant-scope.js';

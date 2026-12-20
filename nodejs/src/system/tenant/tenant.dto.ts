@@ -1,5 +1,5 @@
-import { Field, inEnum, length, notEmpty, notNull, pattern, type SelfChecking } from '../../framework/web/dto.js';
-import type { DateTimeInput } from '../../framework/web/json-decode.js';
+import { Field, inEnum, length, notEmpty, notNull, pattern, type SelfChecking } from '../../framework/web/binding/dto.js';
+import type { DateTimeInput } from '../../framework/web/json/json-decode.js';
 import type { TenantPackageRow, TenantRow } from './tenant-admin.repository.js';
 
 /** 校验注解与文案取自 Java TenantSaveReqVO；@AssertTrue isUsernameValid 对应 check()。 */

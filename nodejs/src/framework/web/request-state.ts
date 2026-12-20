@@ -5,7 +5,7 @@ import type { Request } from 'express';
 
 import type { LoginUser } from '../security/login-user.js';
 import type { SecurityBackend } from '../security/security-backend.js';
-import type { MultipartForm } from './multipart.js';
+import type { MultipartForm } from './binding/multipart.js';
 
 /** 请求体：只读一次，原样保留字节，按需解码（JSON 在绑定时解析，表单体在取参数时解析）。 */
 export interface RawBody {

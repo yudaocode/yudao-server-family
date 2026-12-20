@@ -12,7 +12,7 @@ import { type JobHandler, JobScheduler } from '../../framework/job/scheduler.js'
 import { ChmTable, javaLongHashCode } from '../../framework/common/util/properties/properties.js';
 import { getLogger } from '../../framework/config/logger.js';
 import { applyTenant, TenantScope } from '../../framework/tenant/tenant-scope.js';
-import { toJacksonJson } from '../../framework/web/java-json-response.js';
+import { toJacksonJson } from '../../framework/web/json/json-response.js';
 import { Tables } from '../entity/tables.js';
 
 const logger = getLogger('job');

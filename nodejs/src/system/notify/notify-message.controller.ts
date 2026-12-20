@@ -3,8 +3,8 @@ import type { Request, Response } from 'express';
 
 import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { UserType } from '../../framework/security/login-user.js';
-import { defaultIntParam } from '../../framework/web/default-param.js';
-import { sendSuccessJson } from '../../framework/web/java-json-response.js';
+import { defaultIntParam } from '../../framework/web/binding/default-param.js';
+import { sendSuccessJson } from '../../framework/web/json/json-response.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
@@ -16,7 +16,7 @@ const DEFAULT_UNREAD_SIZE = 10;
 
 /**
  * NotifyMessageController：管理后台 - 我的站内信。响应里的 templateParams 是 `Map<String, Object>`，按 Jackson 的文本写出
- * （键顺序、数字原文），所以带它的接口用 `@Res()` 直接写响应（见 framework/web/java-json-response.ts）。
+ * （键顺序、数字原文），所以带它的接口用 `@Res()` 直接写响应（见 framework/web/json/json-response.ts）。
  */
 @Controller()
 export class NotifyMessageController {

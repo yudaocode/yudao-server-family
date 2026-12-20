@@ -10,11 +10,11 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 
 import { javaHashMapOrder } from '../../framework/apilog/params.js';
-import { quoteJson } from '../../framework/apilog/java-json.js';
+import { quoteJson } from '../../framework/apilog/json.js';
 import { JavaJsonLimitError, JavaJsonSyntaxError, type JavaValue, parseJavaJson } from '../../framework/common/util/json/json-value.js';
 import { isBlank, javaTrim } from '../../framework/common/util/string/string.js';
-import { javaUtf8 } from '../../framework/web/content-disposition.js';
-import { javaUrlEncode } from '../../framework/web/params.js';
+import { javaUtf8 } from '../../framework/web/binding/content-disposition.js';
+import { javaUrlEncode } from '../../framework/web/binding/params.js';
 import { describe, type HttpTransport, nodeTransport } from '../social/provider/client.js';
 import {
   fromJavaValue,

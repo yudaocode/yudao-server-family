@@ -10,7 +10,7 @@
  * 消息带一段请求体原文，按应用日志的规则只留出错位置（Java 的 Jackson 消息默认不带原文）。
  */
 import { syntaxSummary } from '../common/exception/error-serializer.js';
-import { replaceLoneSurrogates } from './java-json.js';
+import { replaceLoneSurrogates } from './json.js';
 
 export interface ExceptionColumns {
   readonly name: string;

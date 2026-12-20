@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ServiceException, SystemError } from '../../src/framework/common/exception/service-exception.js';
 import type { OperateLogRequest } from '../../src/framework/operatelog/operate-log.js';
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
-import { LongList } from '../../src/framework/web/request-params.js';
+import { LongList } from '../../src/framework/web/binding/request-params.js';
 import { DeptRepository } from '../../src/system/dept/dept.repository.js';
 import { DeptService } from '../../src/system/dept/dept.service.js';
 import { OperateLogService } from '../../src/system/logger/operate-log.service.js';

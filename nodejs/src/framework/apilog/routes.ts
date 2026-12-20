@@ -1,10 +1,10 @@
 /**
  * 路由在访问日志里的元数据：Java 控制器类上的 @Tag(name)、方法上的 @Operation(summary) 与 @ApiAccessLog
- * （ApiAccessLogFilter#buildApiAccessLog）。表由 java-routes.ts 生成，这里负责查找、合入有意多删的键与推断操作分类。
+ * （ApiAccessLogFilter#buildApiAccessLog）。表 routes.generated.ts 由 scripts/gen-apilog-routes.mjs 生成，这里负责查找、合入有意多删的键与推断操作分类。
  */
 import { posix } from 'node:path';
 
-import { JAVA_ROUTES } from './java-routes.js';
+import { JAVA_ROUTES } from './routes.generated.js';
 
 export interface RouteMeta {
   /** operate_module：@Tag.name。 */

@@ -17,7 +17,7 @@ import {
 import { betweenIfPresent, eqIfPresent, likeIfPresent, type PageResult, selectPage } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { PageParam, TimeRange } from '../../framework/web/request-params.js';
+import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
 
 export const API_ACCESS_LOG_TABLE = 'infra_api_access_log';
 export const API_ERROR_LOG_TABLE = 'infra_api_error_log';

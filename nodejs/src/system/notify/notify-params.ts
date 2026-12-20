@@ -4,7 +4,7 @@
  * 与 Go system/notify/params.go 同一套规则，对照 Jackson 2.21.4、hutool 5.8.48 的 NotifyProbe 实跑。
  */
 import { SystemError } from '../../framework/common/exception/service-exception.js';
-import { quoteJson } from '../../framework/apilog/java-json.js';
+import { quoteJson } from '../../framework/apilog/json.js';
 import { JavaValue, parseJavaJson } from '../../framework/common/util/json/json-value.js';
 import { hasText } from '../../framework/common/util/string/string.js';
 

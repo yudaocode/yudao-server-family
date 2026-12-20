@@ -10,9 +10,9 @@
  */
 import type { Request } from 'express';
 
-import { exception0, GlobalErrorCodes, SystemError } from '../common/exception/service-exception.js';
+import { exception0, GlobalErrorCodes, SystemError } from '../../common/exception/service-exception.js';
 import { formDataPart, javaUtf8, springDispositionValid, springFilename } from './content-disposition.js';
-import { type RawBody, requestState } from './request-state.js';
+import { type RawBody, requestState } from '../request-state.js';
 
 /** 整个请求的上限，与全局请求体上限（http-middleware 的 MAX_REQUEST_BODY_BYTES）相同。 */
 export const MULTIPART_MAX_REQUEST_BYTES = 32 * 1024 * 1024;

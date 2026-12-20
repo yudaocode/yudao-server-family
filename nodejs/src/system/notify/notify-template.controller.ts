@@ -1,8 +1,8 @@
 import { Controller, Inject } from '@nestjs/common';
 
 import type { PageResult } from '../../framework/db/where.js';
-import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/java-map-body.js';
-import { JsonBody } from '../../framework/web/request-body.js';
+import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/binding/map-body.js';
+import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';

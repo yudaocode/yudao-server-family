@@ -13,7 +13,7 @@ import { betweenIfPresent, eqIfPresent, likeIfPresent, type PageResult, selectPa
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import type { OperateLogRecord, OperateLogRequest, OperateLogWriter } from '../../framework/operatelog/operate-log.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
-import type { PageParam, TimeRange } from '../../framework/web/request-params.js';
+import type { PageParam, TimeRange } from '../../framework/web/binding/request-params.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 import { truncateChars } from './login-log.service.js';
 
