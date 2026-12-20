@@ -94,10 +94,11 @@ impl DataScope {
     }
 
     /// Java `DeptServiceImpl#validateDeptListDataScope` 的判定：部门是否在可操作范围内。
-    pub fn allows_dept(&self, dept_id: i64) -> bool {
+    /// 请求参数里的 `null` 成员在受限范围内一律不在范围（`CollUtil.contains(deptIds, null)` 为假）。
+    pub fn allows_dept(&self, dept_id: Option<i64>) -> bool {
         match self {
             Self::Dept { permission, .. } => {
-                permission.all || permission.dept_ids.contains(&dept_id)
+                permission.all || dept_id.is_some_and(|id| permission.dept_ids.contains(&id))
             }
             Self::Ignore(_) => true,
         }
@@ -182,8 +183,11 @@ mod tests {
 
     #[test]
     fn allows_dept() {
-        assert!(scope(true, false, &[]).allows_dept(1));
-        assert!(scope(false, false, &[1]).allows_dept(1));
-        assert!(!scope(false, true, &[1]).allows_dept(2));
+        assert!(scope(true, false, &[]).allows_dept(Some(1)));
+        assert!(scope(true, false, &[]).allows_dept(None));
+        assert!(scope(false, false, &[1]).allows_dept(Some(1)));
+        assert!(!scope(false, true, &[1]).allows_dept(Some(2)));
+        assert!(!scope(false, false, &[1]).allows_dept(None));
+        assert!(DataScope::Ignore("test").allows_dept(None));
     }
 }

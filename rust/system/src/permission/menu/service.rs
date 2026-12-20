@@ -86,6 +86,7 @@ impl<'a> MenuService<'a> {
         };
         let flag = |value: Option<bool>| value.map_or(ActiveValue::NotSet, ActiveValue::Set);
         let model = menu::ActiveModel {
+            id: yudao_framework::db::request_id(self.ctx.db.get_database_backend(), req.id),
             name: ActiveValue::Set(req.name.unwrap_or_default()),
             permission: req.permission.map_or(ActiveValue::NotSet, ActiveValue::Set),
             r#type: ActiveValue::Set(req.r#type.unwrap_or_default() as i16),
@@ -166,15 +167,23 @@ impl<'a> MenuService<'a> {
         Ok(())
     }
 
-    pub(super) async fn delete_menu_list(&self, ids: &[i64]) -> Result<()> {
+    /// Java `deleteMenuList`。`null` 成员：`parent_id = null` 数不到子菜单，删除也匹配不到；
+    /// 之后 `processMenuDeleted(null)` 的 `@CacheEvict` 键为 `null` 报系统异常，整体回滚。
+    pub(super) async fn delete_menu_list(&self, ids: &[Option<i64>]) -> Result<()> {
         let txn = self.ctx.db.begin().await?;
-        for id in ids {
+        let present = yudao_framework::db::present_ids(ids);
+        for id in &present {
             if repo::count_by_parent_id(&txn, *id).await? > 0 {
                 return Err(Error::service(MENU_EXISTS_CHILDREN));
             }
         }
-        repo::delete_by_ids(&txn, ids).await?;
-        for id in ids {
+        repo::delete_by_ids(&txn, &present).await?;
+        if present.len() != ids.len() {
+            return Err(Error::internal(
+                "Null key returned for cache operation (processMenuDeleted)",
+            ));
+        }
+        for id in &present {
             permission::process_menu_deleted(&txn, &self.caller.tenant, *id).await?;
         }
         txn.commit().await?;

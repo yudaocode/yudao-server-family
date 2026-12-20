@@ -3,6 +3,7 @@
 //! 分配后不吊销令牌；Rust 的权限判定每次查库，提交后立即生效（Java 依赖缓存失效）。
 
 use std::collections::BTreeSet;
+use yudao_framework::security::Authorize;
 
 use axum::Router;
 use axum::extract::State;
@@ -31,32 +32,32 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         Router::new()
             .route(
                 "/system/permission/list-role-menus",
-                permission(
-                    get(get_role_menu_list),
-                    "system:permission:assign-role-menu",
-                ),
+                get(get_role_menu_list),
             )
             .route(
                 "/system/permission/assign-role-menu",
-                permission(post(assign_role_menu), "system:permission:assign-role-menu"),
+                post(permission(
+                    assign_role_menu,
+                    "system:permission:assign-role-menu",
+                )),
             )
             .route(
                 "/system/permission/assign-role-data-scope",
-                permission(
-                    post(assign_role_data_scope),
+                post(permission(
+                    assign_role_data_scope,
                     "system:permission:assign-role-data-scope",
-                ),
+                )),
             )
             .route(
                 "/system/permission/list-user-roles",
-                permission(
-                    get(get_user_role_list),
-                    "system:permission:assign-user-role",
-                ),
+                get(get_user_role_list),
             )
             .route(
                 "/system/permission/assign-user-role",
-                permission(post(assign_user_role), "system:permission:assign-user-role"),
+                post(permission(
+                    assign_user_role,
+                    "system:permission:assign-user-role",
+                )),
             ),
     )
 }
@@ -68,11 +69,14 @@ fn to_json(ids: impl IntoIterator<Item = i64>) -> Vec<JsonLong> {
 /// 超级管理员角色返回全部菜单（含禁用）；角色不存在时为空集合。
 #[utoipa::path(get, path = "/admin-api/system/permission/list-role-menus", tag = "管理后台 - 权限", summary = "获得角色拥有的菜单编号", params(("roleId" = i64, Query)))]
 async fn get_role_menu_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<Vec<JsonLong>>> {
     let role_id = params.required_long("roleId")?;
+    auth.has_permission("system:permission:assign-role-menu")
+        .await?;
     let role = role::repo::select_by_id(&ctx.db, &caller.tenant, role_id).await?;
     let ids: BTreeSet<i64> = match role {
         Some(role) if role.code == role_code::SUPER_ADMIN => {
@@ -146,11 +150,14 @@ async fn assign_role_data_scope(
 
 #[utoipa::path(get, path = "/admin-api/system/permission/list-user-roles", tag = "管理后台 - 权限", summary = "获得管理员拥有的角色编号列表", params(("userId" = i64, Query)))]
 async fn get_user_role_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<Vec<JsonLong>>> {
     let user_id = params.required_long("userId")?;
+    auth.has_permission("system:permission:assign-user-role")
+        .await?;
     let ids: BTreeSet<i64> = user_role_ids(&ctx.db, &caller.tenant, user_id)
         .await?
         .into_iter()

@@ -52,6 +52,7 @@ pub(super) async fn create_notice<C: ConnectionTrait>(
 ) -> Result<i64> {
     let now = yudao_framework::common::util::time::now();
     let model = ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         title: Set(req.title.unwrap_or_default()),
         r#type: Set(req.r#type.unwrap_or_default() as i16),
         content: req.content.map_or(NotSet, Set),
@@ -61,7 +62,6 @@ pub(super) async fn create_notice<C: ConnectionTrait>(
         create_time: Set(now),
         update_time: Set(now),
         tenant_id: Set(tenant.insert_id()?),
-        ..Default::default()
     };
     Ok(yudao_framework::db::insert(db, model)
         .await?

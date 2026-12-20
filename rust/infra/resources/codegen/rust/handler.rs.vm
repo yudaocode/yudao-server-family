@@ -110,7 +110,7 @@ async fn delete_${rust.snake}_list(
     auth: Authorize,
     ServletParams(params): ServletParams,
 ) -> Result<CommonResult<bool>> {
-    let ids = params.required_long_list("ids")?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
     auth.has_permission("${rust.permissionPrefix}:delete").await?;
     service::delete_${rust.snake}_list(&db#if ($rust.tenant), &caller.tenant#end, &ids).await?;
     Ok(CommonResult::success(Some(true)))

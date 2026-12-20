@@ -9,6 +9,8 @@ pub struct InternalErrorInfo {
     pub message: String,
     pub root_cause: String,
     pub chain: String,
+    /// 产生位置（`Error::internal` 的调用处）；未经 `Error::internal` 构造时为空。
+    pub site: Option<crate::common::exception::ErrorSite>,
 }
 
 /// 错误日志的一行，对应 `infra_api_error_log`。
@@ -29,4 +31,8 @@ pub struct ApiErrorLog {
     pub exception_message: String,
     pub exception_root_cause_message: String,
     pub exception_stack_trace: String,
+    pub exception_class_name: String,
+    pub exception_file_name: String,
+    pub exception_method_name: String,
+    pub exception_line_number: i32,
 }

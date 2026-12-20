@@ -7,6 +7,7 @@ use yudao_framework::common::pojo::{CommonResult, PageParam, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 
@@ -21,35 +22,20 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
         Router::new()
             .route(
                 "/infra/config/create",
-                permission(post(create_config), "infra:config:create"),
+                post(permission(create_config, "infra:config:create")),
             )
             .route(
                 "/infra/config/update",
-                permission(put(update_config), "infra:config:update"),
+                put(permission(update_config, "infra:config:update")),
             )
-            .route(
-                "/infra/config/delete",
-                permission(delete(delete_config), "infra:config:delete"),
-            )
-            .route(
-                "/infra/config/delete-list",
-                permission(delete(delete_config_list), "infra:config:delete"),
-            )
-            .route(
-                "/infra/config/get",
-                permission(get(get_config), "infra:config:query"),
-            )
+            .route("/infra/config/delete", delete(delete_config))
+            .route("/infra/config/delete-list", delete(delete_config_list))
+            .route("/infra/config/get", get(get_config))
             .route("/infra/config/get-value-by-key", get(get_config_key))
-            .route(
-                "/infra/config/page",
-                permission(get(get_config_page), "infra:config:query"),
-            )
+            .route("/infra/config/page", get(get_config_page))
             .route(
                 "/infra/config/export-excel",
-                with_operate_type(
-                    permission(get(export_config), "infra:config:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_config), operate_type::EXPORT),
             ),
     )
 }
@@ -76,28 +62,37 @@ async fn update_config(
 
 #[utoipa::path(delete, path = "/admin-api/infra/config/delete", tag = "管理后台 - 参数配置", summary = "删除参数配置", params(("id" = i64, Query)))]
 async fn delete_config(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_config(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:config:delete").await?;
+    service::delete_config(&ctx.db, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/infra/config/delete-list", tag = "管理后台 - 参数配置", summary = "批量删除参数配置", params(("ids" = Vec<i64>, Query)))]
 async fn delete_config_list(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_config_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
+    auth.has_permission("infra:config:delete").await?;
+    service::delete_config_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(get, path = "/admin-api/infra/config/get", tag = "管理后台 - 参数配置", summary = "获得参数配置", params(("id" = i64, Query)))]
 async fn get_config(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<ConfigRespVo>> {
-    let config = service::get_config(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:config:query").await?;
+    let config = service::get_config(&ctx.db, id).await?;
     Ok(CommonResult::success(config.map(Into::into)))
 }
 
@@ -120,10 +115,12 @@ async fn get_config_key(
     summary = "获取参数配置分页"
 )]
 async fn get_config_page(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<ConfigRespVo>>> {
     let page = params.page_param()?;
+    auth.has_permission("infra:config:query").await?;
     let result = service::get_config_page(&ctx.db, page, config_page_query(&params)?).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
@@ -144,9 +141,14 @@ fn config_page_query(params: &RequestParams) -> Result<ConfigPageQuery> {
     tag = "管理后台 - 参数配置",
     summary = "导出参数配置"
 )]
-async fn export_config(State(ctx): State<InfraCtx>, params: RequestParams) -> Result<ExcelFile> {
+async fn export_config(
+    auth: Authorize,
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<ExcelFile> {
     params.prop_i32("pageNo")?;
     params.prop_i32("pageSize")?;
+    auth.has_permission("infra:config:export").await?;
     let query = config_page_query(&params)?;
     let page = PageParam::default().without_paging();
     let list = service::get_config_page(&ctx.db, page, query).await?.list;

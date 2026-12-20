@@ -7,6 +7,7 @@ use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::validation::in_enum_message;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
@@ -23,19 +24,16 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         Router::new()
             .route(
                 "/system/dict-data/create",
-                permission(post(create_dict_data), "system:dict:create"),
+                post(permission(create_dict_data, "system:dict:create")),
             )
             .route(
                 "/system/dict-data/update",
-                permission(put(update_dict_data), "system:dict:update"),
+                put(permission(update_dict_data, "system:dict:update")),
             )
-            .route(
-                "/system/dict-data/delete",
-                permission(delete(delete_dict_data), "system:dict:delete"),
-            )
+            .route("/system/dict-data/delete", delete(delete_dict_data))
             .route(
                 "/system/dict-data/delete-list",
-                permission(delete(delete_dict_data_list), "system:dict:delete"),
+                delete(delete_dict_data_list),
             )
             .route(
                 "/system/dict-data/list-all-simple",
@@ -45,21 +43,12 @@ pub(crate) fn admin_router() -> Router<Ctx> {
                 "/system/dict-data/simple-list",
                 get(get_simple_dict_data_list),
             )
-            .route(
-                "/system/dict-data/page",
-                permission(get(get_dict_data_page), "system:dict:query"),
-            )
+            .route("/system/dict-data/page", get(get_dict_data_page))
             .route(
                 "/system/dict-data/export-excel",
-                with_operate_type(
-                    permission(get(export_dict_data), "system:dict:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_dict_data), operate_type::EXPORT),
             )
-            .route(
-                "/system/dict-data/get",
-                permission(get(get_dict_data), "system:dict:query"),
-            ),
+            .route("/system/dict-data/get", get(get_dict_data)),
     )
 }
 
@@ -85,19 +74,25 @@ async fn update_dict_data(
 
 #[utoipa::path(delete, path = "/admin-api/system/dict-data/delete", tag = "管理后台 - 字典数据", summary = "删除字典数据", params(("id" = i64, Query)))]
 async fn delete_dict_data(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_dict_data(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:dict:delete").await?;
+    service::delete_dict_data(&ctx.db, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/system/dict-data/delete-list", tag = "管理后台 - 字典数据", summary = "批量删除字典数据", params(("ids" = Vec<i64>, Query)))]
 async fn delete_dict_data_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_dict_data_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
+    auth.has_permission("system:dict:delete").await?;
+    service::delete_dict_data_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -132,10 +127,11 @@ async fn get_simple_dict_data_list(
     summary = "获得字典类型的分页列表"
 )]
 async fn get_dict_data_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<DictDataRespVo>>> {
-    let result = query_dict_data_page(&ctx, &params, false).await?;
+    let result = query_dict_data_page(&ctx, &params, &auth, "system:dict:query", false).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
@@ -143,6 +139,8 @@ async fn get_dict_data_page(
 async fn query_dict_data_page(
     ctx: &Ctx,
     params: &RequestParams,
+    auth: &Authorize,
+    permission_code: &str,
     export: bool,
 ) -> Result<PageResult<DictDataModel>> {
     let mut page = params.page_param()?;
@@ -166,6 +164,7 @@ async fn query_dict_data_page(
     if export {
         page = page.without_paging();
     }
+    auth.has_permission(permission_code).await?;
     service::get_dict_data_page(
         &ctx.db,
         page,
@@ -182,8 +181,14 @@ async fn query_dict_data_page(
     tag = "管理后台 - 字典数据",
     summary = "导出字典数据"
 )]
-async fn export_dict_data(State(ctx): State<Ctx>, params: RequestParams) -> Result<ExcelFile> {
-    let list = query_dict_data_page(&ctx, &params, true).await?.list;
+async fn export_dict_data(
+    auth: Authorize,
+    State(ctx): State<Ctx>,
+    params: RequestParams,
+) -> Result<ExcelFile> {
+    let list = query_dict_data_page(&ctx, &params, &auth, "system:dict:export", true)
+        .await?
+        .list;
     let dict = load_dict_table(&ctx.db, &[dict_types::COMMON_STATUS]).await?;
     let mut sheet = ExcelSheet::new(
         "数据",
@@ -211,9 +216,12 @@ async fn export_dict_data(State(ctx): State<Ctx>, params: RequestParams) -> Resu
 
 #[utoipa::path(get, path = "/admin-api/system/dict-data/get", tag = "管理后台 - 字典数据", summary = "查询字典数据详细", params(("id" = i64, Query)))]
 async fn get_dict_data(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<DictDataRespVo>> {
-    let model = service::get_dict_data(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:dict:query").await?;
+    let model = service::get_dict_data(&ctx.db, id).await?;
     Ok(CommonResult::success(model.map(Into::into)))
 }

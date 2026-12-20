@@ -174,7 +174,9 @@ impl<'a> UserService<'a> {
     }
 
     /// Java `deleteUserList`：不记操作日志、不校验存在；越权的用户删 0 行，但角色与岗位关联照删（Java 现状）。
-    pub(crate) async fn delete_user_list(&self, ids: &[i64]) -> Result<()> {
+    /// `null` 成员：查不到角色不算管理员，删除时被过滤；之后 `processUserDeleted(null)` 的
+    /// `@CacheEvict` 键为 `null` 报系统异常，整体回滚。
+    pub(crate) async fn delete_user_list(&self, ids: &[Option<i64>]) -> Result<()> {
         let tenant = self.tenant();
         let scope = &self.actor.scope;
         let txn = self
@@ -182,10 +184,11 @@ impl<'a> UserService<'a> {
             .db
             .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
             .await?;
-        for id in ids {
+        let present = yudao_framework::db::present_ids(ids);
+        for id in &present {
             validate_user_not_admin(&txn, tenant, *id, USER_ADMIN_NOT_ALLOW_DELETE).await?;
         }
-        let sorted: BTreeSet<i64> = ids.iter().copied().collect();
+        let sorted: BTreeSet<i64> = present.iter().copied().collect();
         let mut deleted = Vec::new();
         for id in &sorted {
             if repo::delete_by_id(&txn, tenant, scope, *id).await? > 0 {
@@ -193,7 +196,12 @@ impl<'a> UserService<'a> {
             }
         }
         let tokens = remove_user_tokens(&txn, tenant, &deleted, user_type::ADMIN).await?;
-        for id in ids {
+        if present.len() != ids.len() {
+            return Err(Error::internal(
+                "Null key returned for cache operation (processUserDeleted)",
+            ));
+        }
+        for id in &present {
             permission::process_user_deleted(&txn, tenant, *id).await?;
             repo::delete_user_posts(&txn, tenant, *id, None).await?;
         }
@@ -535,11 +543,17 @@ pub(crate) async fn create_user_in<C: ConnectionTrait>(
         }
     }
     validate_user_for_create_or_update(db, tenant, None, &req).await?;
-    let password = encode_password(req.password.as_deref().unwrap_or_default())?;
+    // Java BCryptPasswordEncoder#encode(null) 抛 IllegalArgumentException：请求带 id 时 `isPasswordValid` 放行空密码，
+    // 走到这里报系统异常，调用方事务整体回滚（创建租户不带账号同理）
+    let Some(raw_password) = req.password.as_deref() else {
+        return Err(Error::internal("rawPassword cannot be null"));
+    };
+    let password = encode_password(raw_password)?;
     let set = |value: Option<String>| {
         value.map_or(ActiveValue::NotSet, |value| ActiveValue::Set(Some(value)))
     };
     let model = user::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         username: ActiveValue::Set(req.username.clone().unwrap_or_default()),
         password: ActiveValue::Set(password),
         nickname: req

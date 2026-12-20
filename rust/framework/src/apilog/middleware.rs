@@ -249,6 +249,12 @@ fn to_json_string(value: &Option<Value>) -> Value {
     }
 }
 
+/// `request_params` 列：`{"query":...,"body":...}`，键序与 Java 落库一致（`query` 在前）。
+/// `serde_json::Map` 未启用 `preserve_order` 时按键排序，会把 `body` 排到前面，这里手工拼接。
+fn request_params(query: Value, body: Value) -> String {
+    format!(r#"{{"query":{query},"body":{body}}}"#)
+}
+
 /// 全局中间件。
 pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) -> Response {
     let path = request.uri().path().to_owned();
@@ -305,7 +311,15 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
         .map(|user| (user.id, user.user_type))
         .unwrap_or((0, 0));
     if let Some(error) = internal {
-        let params = serde_json::json!({"query": query, "body": to_json_string(&body)});
+        let params = request_params(query.clone().unwrap_or_default(), to_json_string(&body));
+        let site = error
+            .site
+            .unwrap_or_else(|| crate::common::exception::ErrorSite {
+                class_name: String::new(),
+                file_name: String::new(),
+                method_name: String::new(),
+                line_number: 0,
+            });
         let log = ApiErrorLog {
             trace_id: String::new(),
             user_id,
@@ -314,7 +328,7 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
             application_name: state.application_name.to_string(),
             request_method: method.to_string(),
             request_url: path.clone(),
-            request_params: max_length(params.to_string(), REQUEST_PARAMS_MAX),
+            request_params: max_length(params, REQUEST_PARAMS_MAX),
             user_ip: client.ip.clone(),
             user_agent: client.user_agent.clone(),
             exception_time: now(),
@@ -322,6 +336,10 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
             exception_message: error.message,
             exception_root_cause_message: error.root_cause,
             exception_stack_trace: error.chain,
+            exception_class_name: site.class_name,
+            exception_file_name: site.file_name,
+            exception_method_name: site.method_name,
+            exception_line_number: site.line_number,
         };
         let writer = state.writer.clone();
         tokio::spawn(async move {
@@ -334,8 +352,7 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
         let (result_code, result_msg) = result
             .map(|meta| (meta.code, meta.msg))
             .unwrap_or((0, String::new()));
-        let params =
-            serde_json::json!({"query": to_json_string(&query), "body": to_json_string(&body)});
+        let params = request_params(to_json_string(&query), to_json_string(&body));
         let log = ApiAccessLog {
             trace_id: String::new(),
             user_id,
@@ -344,7 +361,7 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
             application_name: state.application_name.to_string(),
             request_method: method.to_string(),
             request_url: path,
-            request_params: max_length(params.to_string(), REQUEST_PARAMS_MAX),
+            request_params: max_length(params, REQUEST_PARAMS_MAX),
             user_ip: client.ip,
             user_agent: client.user_agent,
             operate_type: Some(explicit_operate_type.unwrap_or_else(|| operate_type_of(&method))),
@@ -371,6 +388,18 @@ mod tests {
 
     use super::*;
     use crate::apilog::with_sanitize_keys;
+
+    #[test]
+    fn request_params_keeps_query_first() {
+        assert_eq!(
+            request_params(json!({"ids": ""}), Value::Null),
+            r#"{"query":{"ids":""},"body":null}"#
+        );
+        assert_eq!(
+            request_params(to_json_string(&Some(json!({"x": "1"}))), Value::Null),
+            r#"{"query":"{\"x\":\"1\"}","body":null}"#
+        );
+    }
 
     #[test]
     fn sanitize_removes_keys_recursively() {

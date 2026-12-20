@@ -8,7 +8,8 @@ use yudao_framework::apilog::{operate_type, with_operate_type};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
-use yudao_framework::security::{Access, Caller, permission};
+use yudao_framework::security::Authorize;
+use yudao_framework::security::{Access, Caller};
 use yudao_framework::web::RequestParams;
 
 use super::dto::{LoginLogRespVo, OperateLogRespVo};
@@ -23,35 +24,17 @@ use crate::enums::dict_types;
 pub(crate) fn admin_router() -> Router<Ctx> {
     Access::AUTHENTICATED.apply(
         Router::new()
-            .route(
-                "/system/operate-log/page",
-                permission(get(get_operate_log_page), "system:operate-log:query"),
-            )
-            .route(
-                "/system/operate-log/get",
-                permission(get(get_operate_log), "system:operate-log:query"),
-            )
-            .route(
-                "/system/login-log/page",
-                permission(get(get_login_log_page), "system:login-log:query"),
-            )
-            .route(
-                "/system/login-log/get",
-                permission(get(get_login_log), "system:login-log:query"),
-            )
+            .route("/system/operate-log/page", get(get_operate_log_page))
+            .route("/system/operate-log/get", get(get_operate_log))
+            .route("/system/login-log/page", get(get_login_log_page))
+            .route("/system/login-log/get", get(get_login_log))
             .route(
                 "/system/operate-log/export-excel",
-                with_operate_type(
-                    permission(get(export_operate_log), "system:operate-log:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_operate_log), operate_type::EXPORT),
             )
             .route(
                 "/system/login-log/export-excel",
-                with_operate_type(
-                    permission(get(export_login_log), "system:login-log:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_login_log), operate_type::EXPORT),
             ),
     )
 }
@@ -81,11 +64,20 @@ async fn with_user_names(
     summary = "查看操作日志分页列表"
 )]
 async fn get_operate_log_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<OperateLogRespVo>>> {
-    let result = query_operate_log_page(&ctx, &caller, &params, false).await?;
+    let result = query_operate_log_page(
+        &ctx,
+        &caller,
+        &params,
+        &auth,
+        "system:operate-log:query",
+        false,
+    )
+    .await?;
     let total = result.total;
     let list = with_user_names(&ctx, &caller, result.list).await?;
     Ok(CommonResult::success(Some(PageResult { total, list })))
@@ -96,6 +88,8 @@ async fn query_operate_log_page(
     ctx: &Ctx,
     caller: &Caller,
     params: &RequestParams,
+    auth: &Authorize,
+    permission_code: &str,
     export: bool,
 ) -> Result<PageResult<OperateLog>> {
     let mut page = params.page_param()?;
@@ -110,6 +104,7 @@ async fn query_operate_log_page(
     if export {
         page = page.without_paging();
     }
+    auth.has_permission(permission_code).await?;
     operate_log::get_operate_log_page(&ctx.db, &caller.tenant, page, req).await
 }
 
@@ -121,13 +116,21 @@ async fn query_operate_log_page(
     summary = "导出操作日志"
 )]
 async fn export_operate_log(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<ExcelFile> {
-    let list = query_operate_log_page(&ctx, &caller, &params, true)
-        .await?
-        .list;
+    let list = query_operate_log_page(
+        &ctx,
+        &caller,
+        &params,
+        &auth,
+        "system:operate-log:export",
+        true,
+    )
+    .await?
+    .list;
     let ids: Vec<i64> = list.iter().map(|log| log.user_id).collect();
     let names: HashMap<i64, String> =
         crate::user::repo::select_nicknames(&ctx.db, &caller.tenant, &ids).await?;
@@ -157,11 +160,13 @@ async fn export_operate_log(
 
 #[utoipa::path(get, path = "/admin-api/system/operate-log/get", tag = "管理后台 - 操作日志", summary = "查看操作日志", params(("id" = i64, Query)))]
 async fn get_operate_log(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<OperateLogRespVo>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:operate-log:query").await?;
     let Some(log) = operate_log::get_operate_log(&ctx.db, &caller.tenant, id).await? else {
         return Ok(CommonResult::success(None));
     };
@@ -177,11 +182,20 @@ async fn get_operate_log(
     summary = "获得登录日志分页列表"
 )]
 async fn get_login_log_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<LoginLogRespVo>>> {
-    let result = query_login_log_page(&ctx, &caller, &params, false).await?;
+    let result = query_login_log_page(
+        &ctx,
+        &caller,
+        &params,
+        &auth,
+        "system:login-log:query",
+        false,
+    )
+    .await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
@@ -190,6 +204,8 @@ async fn query_login_log_page(
     ctx: &Ctx,
     caller: &Caller,
     params: &RequestParams,
+    auth: &Authorize,
+    permission_code: &str,
     export: bool,
 ) -> Result<PageResult<LoginLog>> {
     let mut page = params.page_param()?;
@@ -202,6 +218,7 @@ async fn query_login_log_page(
     if export {
         page = page.without_paging();
     }
+    auth.has_permission(permission_code).await?;
     login_log::get_login_log_page(&ctx.db, &caller.tenant, page, req).await
 }
 
@@ -212,13 +229,21 @@ async fn query_login_log_page(
     summary = "导出登录日志 Excel"
 )]
 async fn export_login_log(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<ExcelFile> {
-    let list = query_login_log_page(&ctx, &caller, &params, true)
-        .await?
-        .list;
+    let list = query_login_log_page(
+        &ctx,
+        &caller,
+        &params,
+        &auth,
+        "system:login-log:export",
+        true,
+    )
+    .await?
+    .list;
     let dict =
         load_dict_table(&ctx.db, &[dict_types::LOGIN_TYPE, dict_types::LOGIN_RESULT]).await?;
     let mut sheet = ExcelSheet::new(
@@ -249,11 +274,13 @@ async fn export_login_log(
 
 #[utoipa::path(get, path = "/admin-api/system/login-log/get", tag = "管理后台 - 登录日志", summary = "获得登录日志", params(("id" = i64, Query)))]
 async fn get_login_log(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<LoginLogRespVo>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:login-log:query").await?;
     let log = login_log::get_login_log(&ctx.db, &caller.tenant, id).await?;
     Ok(CommonResult::success(log.map(Into::into)))
 }

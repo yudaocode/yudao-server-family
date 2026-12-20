@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 use validator::{ValidationErrors, ValidationErrorsKind};
 use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::excel::{ExcelRow, read_excel_blocking};
-use yudao_framework::security::Caller;
+use yudao_framework::security::{Authorize, Caller};
 use yudao_framework::web::{RequestParams, multipart_error};
 use yudao_framework::{Error, Result};
 
@@ -248,6 +248,7 @@ async fn read_rows(ctx: &Ctx, content: Vec<u8>) -> Result<Vec<UserImportRow>> {
     responses((status = 200, body = UserImportResult))
 )]
 pub(super) async fn import_users(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     request: Request,
@@ -274,6 +275,8 @@ pub(super) async fn import_users(
     // Java 缺少文件部件时由默认异常处理返回 500；这里按缺少参数报 400（见 rust/DIFF.md）
     let content = file.ok_or_else(|| Error::missing_param("file"))?;
     let update_support = params.optional_bool("updateSupport")?.unwrap_or(false);
+    // Spring 先绑定 file、updateSupport，再走 @PreAuthorize
+    auth.has_permission("system:user:import").await?;
     let rows = read_rows(&ctx, content).await?;
     let actor = Actor::load(&ctx, caller).await?;
     let result = UserService::new(&ctx, &actor)

@@ -2,12 +2,109 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// Hibernate `@URL`：空值通过；否则 `java.net.URL` 能解析（这里按常见协议前缀近似）。
+/// Hibernate `@URL`：空值通过；否则 `new java.net.URL(value)` 不抛 `MalformedURLException`。
 pub fn url(value: Option<&str>) -> bool {
-    static URL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?i)(https?|ftp|file|jar|mailto|jrt):\S*$").expect("合法的正则")
-    });
-    value.is_none_or(|value| value.is_empty() || URL.is_match(value))
+    value.is_none_or(|value| value.is_empty() || java_url_parses(value))
+}
+
+/// JDK 17 `java.net.URL(String)` 的解析结果是否合法：
+/// - 去掉首尾 `<= ' '` 的字符与 `url:` 前缀，取第一个 `/` 之前的 `协议:`，协议需有内置处理器；
+/// - `#` 之后是片段，`?` 之后是查询；
+/// - `jar:` 需含 `!/` 且前半段本身是合法 URL，`mailto:` 需有非空白收件人；
+/// - 其余协议按 `URLStreamHandler#parseURL`：`//` 开头时解析授权段，`[` 开头需是 IPv6 字面量，
+///   端口按 `Integer.parseInt`（可带正负号，小于 -1 或溢出非法）。
+fn java_url_parses(value: &str) -> bool {
+    const PROTOCOLS: [&str; 7] = ["http", "https", "ftp", "file", "jar", "mailto", "jrt"];
+    let mut spec = value.trim_matches(|c: char| c <= ' ');
+    if spec.len() >= 4 && spec.is_char_boundary(4) && spec[..4].eq_ignore_ascii_case("url:") {
+        spec = &spec[4..];
+    }
+    if spec.starts_with('#') {
+        return false;
+    }
+    let Some(colon) = spec
+        .find([':', '/'])
+        .filter(|&i| spec.as_bytes()[i] == b':')
+    else {
+        return false;
+    };
+    let protocol = spec[..colon].to_ascii_lowercase();
+    if !PROTOCOLS.contains(&protocol.as_str()) {
+        return false;
+    }
+    let mut rest = &spec[colon + 1..];
+    if let Some(hash) = rest.find('#') {
+        rest = &rest[..hash];
+    }
+    match protocol.as_str() {
+        "jar" => rest
+            .find("!/")
+            .is_some_and(|bang| java_url_parses(&rest[..bang])),
+        "mailto" => rest.chars().any(|c| c != ' '),
+        _ => authority_parses(rest),
+    }
+}
+
+/// `URLStreamHandler#parseURL` 的授权段：主机、IPv6 字面量与端口。
+fn authority_parses(rest: &str) -> bool {
+    let rest = rest.split('?').next().unwrap_or_default();
+    if !rest.starts_with("//") || rest.starts_with("////") {
+        return true;
+    }
+    let authority = rest[2..].split('/').next().unwrap_or_default();
+    let host = match authority.split_once('@') {
+        Some((_, host)) if !host.contains('@') => host,
+        Some(_) => return true,
+        None => authority,
+    };
+    let port = if let Some(bracketed) = host.strip_prefix('[') {
+        let Some(close) = bracketed.find(']').filter(|&i| i > 1) else {
+            return false;
+        };
+        let literal = bracketed[..close].split('%').next().unwrap_or_default();
+        if literal.parse::<std::net::Ipv6Addr>().is_err() {
+            return false;
+        }
+        match &bracketed[close + 1..] {
+            "" => None,
+            after => match after.strip_prefix(':') {
+                Some(port) => Some(port),
+                None => return false,
+            },
+        }
+    } else {
+        host.split_once(':').map(|(_, port)| port)
+    };
+    match port.filter(|port| !port.is_empty()) {
+        None => true,
+        Some(port) => java_parse_int(port).is_some_and(|port| port >= -1),
+    }
+}
+
+/// `Integer.parseInt(s, 10)`：可带一个正负号；数字按 `Character.digit`（这里支持 ASCII 与全角数字）。
+fn java_parse_int(text: &str) -> Option<i32> {
+    let (negative, digits) = match text.chars().next()? {
+        '-' => (true, &text[1..]),
+        '+' => (false, &text[1..]),
+        _ => (false, text),
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let mut value: i64 = 0;
+    for c in digits.chars() {
+        let digit = match c {
+            '0'..='9' => c as i64 - '0' as i64,
+            '\u{FF10}'..='\u{FF19}' => c as i64 - 0xFF10,
+            _ => return None,
+        };
+        value = value * 10 + digit;
+        if value > i64::from(i32::MAX) + 1 {
+            return None;
+        }
+    }
+    let value = if negative { -value } else { value };
+    i32::try_from(value).ok()
 }
 
 /// `@NotEmpty`（字符串）：非 null 且长度大于 0。
@@ -109,6 +206,26 @@ mod tests {
         assert!(!mobile(Some("1560169130")));
         assert!(telephone(Some("010-12345678")));
         assert!(email(Some("a@b.cn")));
+        // @URL 按 java.net.URL 解析：端口非数字、小于 -1 或溢出非法，-1 与空端口合法
+        assert!(url(Some("http://a.com:8080/a.png")));
+        assert!(url(Some("http://a.com:/a.png")));
+        assert!(url(Some("http://a.com:-1/a.png")));
+        assert!(url(Some("http://a.com:+80")));
+        assert!(url(Some("http://[::1]:8080/x")));
+        assert!(url(Some("http://a b.com/x?y=1#z")));
+        assert!(url(Some(" HTTP://a.com ")));
+        assert!(url(Some("jar:file:/a.jar!/b")));
+        assert!(url(Some("mailto:a@b.cn")));
+        assert!(!url(Some("http://a.com:8x/a.png")));
+        assert!(!url(Some("ftp://a.com:2x")));
+        assert!(!url(Some("http://a.com:-2/a.png")));
+        assert!(!url(Some("http://a.com:99999999999")));
+        assert!(!url(Some("http://[zz]:80")));
+        assert!(!url(Some("http://[::1]x")));
+        assert!(!url(Some("jar:file:/a.jar")));
+        assert!(!url(Some("mailto:  ")));
+        assert!(!url(Some("a.com/x")));
+        assert!(!url(Some("gopher://a.com")));
         assert!(!email(Some("a@")));
         assert_eq!(
             in_enum(Some(3), &[0, 1]),

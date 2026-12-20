@@ -4,6 +4,7 @@ use axum::routing::{delete, get, post, put};
 use yudao_framework::Result;
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 
@@ -16,28 +17,16 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         Router::new()
             .route(
                 "/system/tenant-package/create",
-                permission(post(create), "system:tenant-package:create"),
+                post(permission(create, "system:tenant-package:create")),
             )
             .route(
                 "/system/tenant-package/update",
-                permission(put(update), "system:tenant-package:update"),
+                put(permission(update, "system:tenant-package:update")),
             )
-            .route(
-                "/system/tenant-package/delete",
-                permission(delete(delete_one), "system:tenant-package:delete"),
-            )
-            .route(
-                "/system/tenant-package/delete-list",
-                permission(delete(delete_list), "system:tenant-package:delete"),
-            )
-            .route(
-                "/system/tenant-package/get",
-                permission(get(get_one), "system:tenant-package:query"),
-            )
-            .route(
-                "/system/tenant-package/page",
-                permission(get(page), "system:tenant-package:query"),
-            )
+            .route("/system/tenant-package/delete", delete(delete_one))
+            .route("/system/tenant-package/delete-list", delete(delete_list))
+            .route("/system/tenant-package/get", get(get_one))
+            .route("/system/tenant-package/page", get(page))
             .route("/system/tenant-package/get-simple-list", get(simple_list))
             .route("/system/tenant-package/simple-list", get(simple_list)),
     )
@@ -69,11 +58,13 @@ async fn update(
 
 #[utoipa::path(delete, path = "/admin-api/system/tenant-package/delete", tag = "管理后台 - 租户套餐", summary = "删除租户套餐", params(("id" = i64, Query)))]
 async fn delete_one(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:tenant-package:delete").await?;
     TenantPackageService::new(&ctx, &caller)
         .delete_tenant_package(id)
         .await?;
@@ -82,11 +73,13 @@ async fn delete_one(
 
 #[utoipa::path(delete, path = "/admin-api/system/tenant-package/delete-list", tag = "管理后台 - 租户套餐", summary = "批量删除租户套餐", params(("ids" = Vec<i64>, Query)))]
 async fn delete_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    let ids = params.required_long_list("ids")?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
+    auth.has_permission("system:tenant-package:delete").await?;
     TenantPackageService::new(&ctx, &caller)
         .delete_tenant_package_list(&ids)
         .await?;
@@ -95,11 +88,13 @@ async fn delete_list(
 
 #[utoipa::path(get, path = "/admin-api/system/tenant-package/get", tag = "管理后台 - 租户套餐", summary = "获得租户套餐", params(("id" = i64, Query)))]
 async fn get_one(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<TenantPackageRespVo>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:tenant-package:query").await?;
     let package = TenantPackageService::new(&ctx, &caller)
         .get_tenant_package(id)
         .await?;
@@ -113,18 +108,24 @@ async fn get_one(
     summary = "获得租户套餐分页"
 )]
 async fn page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<TenantPackageRespVo>>> {
     let page = params.page_param()?;
+    let name = params.prop_string("name");
+    let status = params.prop_i32("status")?;
+    let remark = params.prop_string("remark");
+    let create_time = params.prop_datetime_range("createTime")?;
+    auth.has_permission("system:tenant-package:query").await?;
     let result = TenantPackageService::new(&ctx, &caller)
         .get_tenant_package_page(
             page,
-            params.prop_string("name").as_deref(),
-            params.prop_i32("status")?,
-            params.prop_string("remark").as_deref(),
-            params.prop_datetime_range("createTime")?,
+            name.as_deref(),
+            status,
+            remark.as_deref(),
+            create_time,
         )
         .await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))

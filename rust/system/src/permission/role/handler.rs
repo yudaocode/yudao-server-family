@@ -7,6 +7,7 @@ use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 
@@ -23,34 +24,19 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         Router::new()
             .route(
                 "/system/role/create",
-                permission(post(create_role), "system:role:create"),
+                post(permission(create_role, "system:role:create")),
             )
             .route(
                 "/system/role/update",
-                permission(put(update_role), "system:role:update"),
+                put(permission(update_role, "system:role:update")),
             )
-            .route(
-                "/system/role/delete",
-                permission(delete(delete_role), "system:role:delete"),
-            )
-            .route(
-                "/system/role/delete-list",
-                permission(delete(delete_role_list), "system:role:delete"),
-            )
-            .route(
-                "/system/role/get",
-                permission(get(get_role), "system:role:query"),
-            )
-            .route(
-                "/system/role/page",
-                permission(get(get_role_page), "system:role:query"),
-            )
+            .route("/system/role/delete", delete(delete_role))
+            .route("/system/role/delete-list", delete(delete_role_list))
+            .route("/system/role/get", get(get_role))
+            .route("/system/role/page", get(get_role_page))
             .route(
                 "/system/role/export-excel",
-                with_operate_type(
-                    permission(get(export_role), "system:role:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_role), operate_type::EXPORT),
             )
             .route("/system/role/list-all-simple", get(get_simple_role_list))
             .route("/system/role/simple-list", get(get_simple_role_list)),
@@ -79,22 +65,26 @@ async fn update_role(
 
 #[utoipa::path(delete, path = "/admin-api/system/role/delete", tag = "管理后台 - 角色", summary = "删除角色", params(("id" = i64, Query)))]
 async fn delete_role(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:role:delete").await?;
     RoleService::new(&ctx, &caller).delete_role(id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/system/role/delete-list", tag = "管理后台 - 角色", summary = "批量删除角色", params(("ids" = Vec<i64>, Query)))]
 async fn delete_role_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let ids = params.required_long_list("ids")?;
+    auth.has_permission("system:role:delete").await?;
     RoleService::new(&ctx, &caller)
         .delete_role_list(&ids)
         .await?;
@@ -103,11 +93,13 @@ async fn delete_role_list(
 
 #[utoipa::path(get, path = "/admin-api/system/role/get", tag = "管理后台 - 角色", summary = "获得角色信息", params(("id" = i64, Query)))]
 async fn get_role(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<RoleRespVo>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:role:query").await?;
     let role = RoleService::new(&ctx, &caller).get_role(id).await?;
     Ok(CommonResult::success(role.map(Into::into)))
 }
@@ -119,11 +111,12 @@ async fn get_role(
     summary = "获得角色分页"
 )]
 async fn get_role_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<RoleRespVo>>> {
-    let result = query_role_page(&ctx, &caller, &params, false).await?;
+    let result = query_role_page(&ctx, &caller, &params, &auth, "system:role:query", false).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
@@ -132,6 +125,8 @@ async fn query_role_page(
     ctx: &Ctx,
     caller: &Caller,
     params: &RequestParams,
+    auth: &Authorize,
+    permission_code: &str,
     export: bool,
 ) -> Result<PageResult<RoleModel>> {
     let mut page = params.page_param()?;
@@ -144,6 +139,7 @@ async fn query_role_page(
         status: params.prop_i32("status")?,
         create_time: params.prop_datetime_range("createTime")?,
     };
+    auth.has_permission(permission_code).await?;
     RoleService::new(ctx, caller)
         .get_role_page(page, query)
         .await
@@ -156,11 +152,14 @@ async fn query_role_page(
     summary = "导出角色 Excel"
 )]
 async fn export_role(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<ExcelFile> {
-    let list = query_role_page(&ctx, &caller, &params, true).await?.list;
+    let list = query_role_page(&ctx, &caller, &params, &auth, "system:role:export", true)
+        .await?
+        .list;
     let dict = load_dict_table(
         &ctx.db,
         &[dict_types::COMMON_STATUS, dict_types::DATA_SCOPE],

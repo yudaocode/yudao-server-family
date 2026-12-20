@@ -105,23 +105,26 @@ pub(crate) async fn delete_dept<C: ConnectionTrait>(
 }
 
 /// Java `deleteDeptList(ids, loginUserId)`：先校验数据范围，再逐个检查子部门；不检查是否存在。
+/// `null` 成员：受限范围内报不在范围；否则 `parent_id = null` 与 `IN (null)` 都匹配不到行。
 pub(crate) async fn delete_dept_list<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     scope: &DataScope,
-    ids: &[i64],
+    ids: &[Option<i64>],
 ) -> Result<()> {
     for id in ids {
         if !scope.allows_dept(*id) {
-            return Err(Error::service_args(DEPT_NOT_IN_SCOPE, &[id]));
+            let shown = id.map_or_else(|| "null".to_owned(), |id| id.to_string());
+            return Err(Error::service_args(DEPT_NOT_IN_SCOPE, &[&shown]));
         }
     }
-    for id in ids {
+    let ids = yudao_framework::db::present_ids(ids);
+    for id in &ids {
         if repo::count_by_parent_id(db, tenant, scope, *id).await? > 0 {
             return Err(Error::service(DEPT_EXITS_CHILDREN));
         }
     }
-    repo::delete_by_ids(db, tenant, scope, ids).await?;
+    repo::delete_by_ids(db, tenant, scope, &ids).await?;
     Ok(())
 }
 

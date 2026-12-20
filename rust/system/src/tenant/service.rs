@@ -206,6 +206,7 @@ impl<'a> TenantAdminService<'a> {
         let package_id = req.package_id.unwrap_or_default();
         let package = package_service::valid_tenant_package(&txn, package_id).await?;
         let model = tenant::ActiveModel {
+            id: yudao_framework::db::request_id(txn.get_database_backend(), req.id),
             name: ActiveValue::Set(name),
             contact_name: ActiveValue::Set(req.contact_name.clone().unwrap_or_default()),
             contact_mobile: ActiveValue::Set(req.contact_mobile.clone()),
@@ -343,11 +344,13 @@ impl<'a> TenantAdminService<'a> {
         Ok(())
     }
 
-    pub(super) async fn delete_tenant_list(&self, ids: &[i64]) -> Result<()> {
+    /// Java `deleteTenantList`：按顺序校验，`null` 成员查不到租户报不存在。
+    pub(super) async fn delete_tenant_list(&self, ids: &[Option<i64>]) -> Result<()> {
         for id in ids {
-            Self::validate_update_tenant(&self.ctx.db, *id).await?;
+            let id = id.ok_or_else(|| Error::service(TENANT_NOT_EXISTS))?;
+            Self::validate_update_tenant(&self.ctx.db, id).await?;
         }
-        repo::delete_by_ids(&self.ctx.db, ids).await?;
+        repo::delete_by_ids(&self.ctx.db, &yudao_framework::db::present_ids(ids)).await?;
         Ok(())
     }
 

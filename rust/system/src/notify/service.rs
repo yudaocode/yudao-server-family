@@ -110,6 +110,7 @@ pub(super) async fn create_template<C: ConnectionTrait>(
     let content = req.content.unwrap_or_default();
     let now = yudao_framework::common::util::time::now();
     let model = notify_template::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         name: Set(req.name.unwrap_or_default()),
         code: Set(code),
         nickname: Set(req.nickname.unwrap_or_default()),
@@ -122,7 +123,6 @@ pub(super) async fn create_template<C: ConnectionTrait>(
         updater: Set(operator),
         create_time: Set(now),
         update_time: Set(now),
-        ..Default::default()
     };
     Ok(yudao_framework::db::insert(db, model)
         .await?

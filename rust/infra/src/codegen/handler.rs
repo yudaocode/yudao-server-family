@@ -1,6 +1,7 @@
 //! 代码生成接口，对应 Java `CodegenController`（`/admin-api/infra/codegen/*`）。
 
 use std::sync::LazyLock;
+use yudao_framework::security::Authorize;
 
 use axum::Router;
 use axum::body::Body;
@@ -453,66 +454,38 @@ impl From<CodegenColumnSaveReqVo> for ColumnUpdate {
 pub(crate) fn admin_router() -> Router<InfraCtx> {
     Access::AUTHENTICATED.apply(
         Router::new()
-            .route(
-                "/infra/codegen/db/table/list",
-                permission(get(get_database_table_list), "infra:codegen:query"),
-            )
-            .route(
-                "/infra/codegen/table/list",
-                permission(get(get_codegen_table_list), "infra:codegen:query"),
-            )
-            .route(
-                "/infra/codegen/table/page",
-                permission(get(get_codegen_table_page), "infra:codegen:query"),
-            )
-            .route(
-                "/infra/codegen/detail",
-                permission(get(get_codegen_detail), "infra:codegen:query"),
-            )
+            .route("/infra/codegen/db/table/list", get(get_database_table_list))
+            .route("/infra/codegen/table/list", get(get_codegen_table_list))
+            .route("/infra/codegen/table/page", get(get_codegen_table_page))
+            .route("/infra/codegen/detail", get(get_codegen_detail))
             .route(
                 "/infra/codegen/create-list",
-                permission(post(create_codegen_list), "infra:codegen:create"),
+                post(permission(create_codegen_list, "infra:codegen:create")),
             )
             .route(
                 "/infra/codegen/update",
-                permission(put(update_codegen), "infra:codegen:update"),
+                put(permission(update_codegen, "infra:codegen:update")),
             )
-            .route(
-                "/infra/codegen/sync-from-db",
-                permission(put(sync_codegen_from_db), "infra:codegen:update"),
-            )
-            .route(
-                "/infra/codegen/delete",
-                permission(delete(delete_codegen), "infra:codegen:delete"),
-            )
-            .route(
-                "/infra/codegen/delete-list",
-                permission(delete(delete_codegen_list), "infra:codegen:delete"),
-            )
-            .route(
-                "/infra/codegen/preview",
-                permission(get(preview_codegen), "infra:codegen:preview"),
-            )
-            .route(
-                "/infra/codegen/download",
-                permission(get(download_codegen), "infra:codegen:download"),
-            ),
+            .route("/infra/codegen/sync-from-db", put(sync_codegen_from_db))
+            .route("/infra/codegen/delete", delete(delete_codegen))
+            .route("/infra/codegen/delete-list", delete(delete_codegen_list))
+            .route("/infra/codegen/preview", get(preview_codegen))
+            .route("/infra/codegen/download", get(download_codegen)),
     )
 }
 
 #[utoipa::path(get, path = "/admin-api/infra/codegen/db/table/list", tag = "管理后台 - 代码生成器", summary = "获得数据库自带的表定义列表", params(("dataSourceConfigId" = i64, Query), ("name" = Option<String>, Query), ("comment" = Option<String>, Query)))]
 async fn get_database_table_list(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<Vec<DatabaseTableRespVo>>> {
     let data_source_config_id = params.required_long("dataSourceConfigId")?;
-    let tables = service::get_database_table_list(
-        &ctx,
-        data_source_config_id,
-        params.optional("name"),
-        params.optional("comment"),
-    )
-    .await?;
+    let name = params.optional("name");
+    let comment = params.optional("comment");
+    auth.has_permission("infra:codegen:query").await?;
+    let tables =
+        service::get_database_table_list(&ctx, data_source_config_id, name, comment).await?;
     Ok(CommonResult::success(Some(
         tables.into_iter().map(Into::into).collect(),
     )))
@@ -520,10 +493,12 @@ async fn get_database_table_list(
 
 #[utoipa::path(get, path = "/admin-api/infra/codegen/table/list", tag = "管理后台 - 代码生成器", summary = "获得表定义列表", params(("dataSourceConfigId" = i64, Query)))]
 async fn get_codegen_table_list(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<Vec<CodegenTableRespVo>>> {
     let data_source_config_id = params.required_long("dataSourceConfigId")?;
+    auth.has_permission("infra:codegen:query").await?;
     let list = service::select_tables_by_data_source(&ctx.db, data_source_config_id).await?;
     Ok(CommonResult::success(Some(
         list.into_iter().map(Into::into).collect(),
@@ -537,6 +512,7 @@ async fn get_codegen_table_list(
     summary = "获得表定义分页"
 )]
 async fn get_codegen_table_page(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<CodegenTableRespVo>>> {
@@ -547,6 +523,7 @@ async fn get_codegen_table_page(
         class_name: params.prop_string("className"),
         create_time: params.prop_datetime_range("createTime")?,
     };
+    auth.has_permission("infra:codegen:query").await?;
     let result = service::select_table_page(&ctx.db, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
@@ -554,10 +531,12 @@ async fn get_codegen_table_page(
 /// 表不存在时返回 `{table: null, columns: []}`，不报错。
 #[utoipa::path(get, path = "/admin-api/infra/codegen/detail", tag = "管理后台 - 代码生成器", summary = "获得表和字段的明细", params(("tableId" = i64, Query)))]
 async fn get_codegen_detail(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<CodegenDetailRespVo>> {
     let table_id = params.required_long("tableId")?;
+    auth.has_permission("infra:codegen:query").await?;
     let table = service::select_table(&ctx.db, table_id).await?;
     let columns = service::select_columns(&ctx.db, table_id).await?;
     Ok(CommonResult::success(Some(CodegenDetailRespVo {
@@ -614,41 +593,50 @@ async fn update_codegen(
 
 #[utoipa::path(put, path = "/admin-api/infra/codegen/sync-from-db", tag = "管理后台 - 代码生成器", summary = "基于数据库的表结构，同步数据库的表和字段定义", params(("tableId" = i64, Query)))]
 async fn sync_codegen_from_db(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let table_id = params.required_long("tableId")?;
+    auth.has_permission("infra:codegen:update").await?;
     service::sync_codegen_from_db(&ctx, caller.operator(), table_id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/infra/codegen/delete", tag = "管理后台 - 代码生成器", summary = "删除数据库的表和字段定义", params(("tableId" = i64, Query)))]
 async fn delete_codegen(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let table_id = params.required_long("tableId")?;
+    auth.has_permission("infra:codegen:delete").await?;
     service::delete_codegen(&ctx, table_id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/infra/codegen/delete-list", tag = "管理后台 - 代码生成器", summary = "批量删除数据库的表和字段定义", params(("tableIds" = Vec<i64>, Query)))]
 async fn delete_codegen_list(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    let table_ids = params.required_long_list("tableIds")?;
+    // Java deleteListByTableId 用 `in(table_id, ids)`：空集合拼出 `IN ()` 报系统异常
+    let table_ids = yudao_framework::db::select_ids(&params.required_long_list("tableIds")?)?;
+    auth.has_permission("infra:codegen:delete").await?;
     service::delete_codegen_list(&ctx, &table_ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(get, path = "/admin-api/infra/codegen/preview", tag = "管理后台 - 代码生成器", summary = "预览生成代码", params(("tableId" = i64, Query)))]
 async fn preview_codegen(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<Vec<CodegenPreviewRespVo>>> {
     let table_id = params.required_long("tableId")?;
+    auth.has_permission("infra:codegen:preview").await?;
     let codes = service::generation_codes(&ctx, &ctx.codegen, table_id).await?;
     Ok(CommonResult::success(Some(
         codes
@@ -660,8 +648,13 @@ async fn preview_codegen(
 
 /// zip 二进制；出错时返回 JSON 错误。
 #[utoipa::path(get, path = "/admin-api/infra/codegen/download", tag = "管理后台 - 代码生成器", summary = "下载生成代码", params(("tableId" = i64, Query)))]
-async fn download_codegen(State(ctx): State<InfraCtx>, params: RequestParams) -> Result<Response> {
+async fn download_codegen(
+    auth: Authorize,
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<Response> {
     let table_id = params.required_long("tableId")?;
+    auth.has_permission("infra:codegen:download").await?;
     let codes = service::generation_codes(&ctx, &ctx.codegen, table_id).await?;
     let bytes = service::zip_codes(&codes)?;
     let mut response = Response::new(Body::from(bytes));

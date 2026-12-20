@@ -35,6 +35,7 @@ pub(super) async fn create_config<C: ConnectionTrait>(
     let key = req.key.unwrap_or_default();
     validate_key_unique(db, None, &key).await?;
     let model = config::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         category: Set(req.category.unwrap_or_default()),
         r#type: Set(config_type::CUSTOM),
         name: Set(req.name.unwrap_or_default()),

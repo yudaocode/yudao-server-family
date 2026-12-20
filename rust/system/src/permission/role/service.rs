@@ -37,6 +37,7 @@ pub(crate) async fn create_role_in<C: ConnectionTrait>(
     let code = req.code.clone().unwrap_or_default();
     validate_role_duplicate(db, tenant, &name, &code, None).await?;
     let model = role::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         name: Set(name.clone()),
         code: Set(code),
         sort: Set(req.sort.unwrap_or_default()),
@@ -190,15 +191,17 @@ impl<'a> RoleService<'a> {
         Ok(())
     }
 
-    /// Java `deleteRoleList`：没有操作日志。
-    pub(crate) async fn delete_role_list(&self, ids: &[i64]) -> Result<()> {
+    /// Java `deleteRoleList`：没有操作日志。按顺序校验，`null` 成员查不到角色报不存在。
+    pub(crate) async fn delete_role_list(&self, ids: &[Option<i64>]) -> Result<()> {
         let tenant = &self.caller.tenant;
         let txn = self.ctx.db.begin().await?;
         for id in ids {
-            validate_role_for_update(&txn, tenant, *id).await?;
+            let id = id.ok_or_else(|| Error::service(ROLE_NOT_EXISTS))?;
+            validate_role_for_update(&txn, tenant, id).await?;
         }
-        repo::delete_by_ids(&txn, tenant, ids).await?;
-        for id in ids {
+        let ids = yudao_framework::db::present_ids(ids);
+        repo::delete_by_ids(&txn, tenant, &ids).await?;
+        for id in &ids {
             permission::process_role_deleted(&txn, tenant, *id).await?;
         }
         txn.commit().await?;

@@ -6,6 +6,7 @@ use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
@@ -22,35 +23,23 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         Router::new()
             .route(
                 "/system/dict-type/create",
-                permission(post(create_dict_type), "system:dict:create"),
+                post(permission(create_dict_type, "system:dict:create")),
             )
             .route(
                 "/system/dict-type/update",
-                permission(put(update_dict_type), "system:dict:update"),
+                put(permission(update_dict_type, "system:dict:update")),
             )
-            .route(
-                "/system/dict-type/delete",
-                permission(delete(delete_dict_type), "system:dict:delete"),
-            )
+            .route("/system/dict-type/delete", delete(delete_dict_type))
             .route(
                 "/system/dict-type/delete-list",
-                permission(delete(delete_dict_type_list), "system:dict:delete"),
+                delete(delete_dict_type_list),
             )
-            .route(
-                "/system/dict-type/page",
-                permission(get(get_dict_type_page), "system:dict:query"),
-            )
+            .route("/system/dict-type/page", get(get_dict_type_page))
             .route(
                 "/system/dict-type/export-excel",
-                with_operate_type(
-                    permission(get(export_dict_type), "system:dict:query"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_dict_type), operate_type::EXPORT),
             )
-            .route(
-                "/system/dict-type/get",
-                permission(get(get_dict_type), "system:dict:query"),
-            )
+            .route("/system/dict-type/get", get(get_dict_type))
             .route(
                 "/system/dict-type/list-all-simple",
                 get(get_simple_dict_type_list),
@@ -84,19 +73,25 @@ async fn update_dict_type(
 
 #[utoipa::path(delete, path = "/admin-api/system/dict-type/delete", tag = "管理后台 - 字典类型", summary = "删除字典类型", params(("id" = i64, Query)))]
 async fn delete_dict_type(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_dict_type(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:dict:delete").await?;
+    service::delete_dict_type(&ctx.db, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/system/dict-type/delete-list", tag = "管理后台 - 字典类型", summary = "批量删除字典类型", params(("ids" = Vec<i64>, Query)))]
 async fn delete_dict_type_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_dict_type_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
+    auth.has_permission("system:dict:delete").await?;
+    service::delete_dict_type_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -107,10 +102,11 @@ async fn delete_dict_type_list(
     summary = "获得字典类型的分页列表"
 )]
 async fn get_dict_type_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<DictTypeRespVo>>> {
-    let result = query_dict_type_page(&ctx, &params, false).await?;
+    let result = query_dict_type_page(&ctx, &params, &auth, "system:dict:query", false).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
@@ -118,10 +114,16 @@ async fn get_dict_type_page(
 async fn query_dict_type_page(
     ctx: &Ctx,
     params: &RequestParams,
+    auth: &Authorize,
+    permission_code: &str,
     export: bool,
 ) -> Result<PageResult<DictTypeModel>> {
     let mut page = params.page_param()?;
     let kind = params.prop_string("type");
+    let name = params.prop_string("name");
+    // 类型转换失败（绑定错误）先于 @Size 校验
+    let status = params.prop_i32("status")?;
+    let create_time = params.prop_datetime_range("createTime")?;
     if kind
         .as_deref()
         .is_some_and(|kind| kind.encode_utf16().count() > 100)
@@ -131,13 +133,14 @@ async fn query_dict_type_page(
     if export {
         page = page.without_paging();
     }
+    auth.has_permission(permission_code).await?;
     service::get_dict_type_page(
         &ctx.db,
         page,
-        params.prop_string("name").as_deref(),
+        name.as_deref(),
         kind.as_deref(),
-        params.prop_i32("status")?,
-        params.prop_datetime_range("createTime")?,
+        status,
+        create_time,
     )
     .await
 }
@@ -149,8 +152,14 @@ async fn query_dict_type_page(
     tag = "管理后台 - 字典类型",
     summary = "导出数据类型"
 )]
-async fn export_dict_type(State(ctx): State<Ctx>, params: RequestParams) -> Result<ExcelFile> {
-    let list = query_dict_type_page(&ctx, &params, true).await?.list;
+async fn export_dict_type(
+    auth: Authorize,
+    State(ctx): State<Ctx>,
+    params: RequestParams,
+) -> Result<ExcelFile> {
+    let list = query_dict_type_page(&ctx, &params, &auth, "system:dict:query", true)
+        .await?
+        .list;
     let dict = load_dict_table(&ctx.db, &[dict_types::COMMON_STATUS]).await?;
     let mut sheet = ExcelSheet::new("数据", &["字典主键", "字典名称", "字典类型", "状态"]);
     for kind in list {
@@ -166,10 +175,13 @@ async fn export_dict_type(State(ctx): State<Ctx>, params: RequestParams) -> Resu
 
 #[utoipa::path(get, path = "/admin-api/system/dict-type/get", tag = "管理后台 - 字典类型", summary = "查询字典类型详细", params(("id" = i64, Query)))]
 async fn get_dict_type(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<DictTypeRespVo>> {
-    let model = service::get_dict_type(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:dict:query").await?;
+    let model = service::get_dict_type(&ctx.db, id).await?;
     Ok(CommonResult::success(model.map(Into::into)))
 }
 

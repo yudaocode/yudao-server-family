@@ -1,12 +1,15 @@
 //! 路由访问规则与权限码判定，对应 Spring Security 的 permitAll 规则、`TenantSecurityWebFilter`、
 //! `TenantVisitContextInterceptor` 和 `@PreAuthorize("@ss.hasPermission(...)")`。
 
+use std::future::Future;
+use std::pin::Pin;
+
 use axum::Router;
-use axum::extract::{FromRequestParts, Request};
+use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::handler::Handler;
 use axum::http::request::Parts;
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use axum::routing::MethodRouter;
 
 use super::backend::Security;
 use super::context::{
@@ -120,7 +123,7 @@ async fn guard(access: Access, mut request: Request, next: Next) -> Response {
 
 /// 切换访问租户，对应 Java `TenantVisitContextInterceptor#preHandle`：
 /// `visit-tenant-id` 与当前租户不同且路径不在排除列表时，需要 `system:tenant:visit` 权限（在用户自己的
-/// 租户内判定）。切换后与 Java 一样跳过权限码校验（`skipPermissionCheck`，见 [`check_permissions`]）与数据权限。
+/// 租户内判定）。切换后与 Java 一样跳过权限码校验（`skipPermissionCheck`，见 [`permission`]）与数据权限。
 ///
 /// 与 Java 的差异：Java 只校验请求头 `tenant-id` 的租户，不校验目标租户；这里切换前再校验目标租户存在、
 /// 启用且未过期，不合法时按租户校验的业务错误返回（见 rust/DIFF.md）。
@@ -167,48 +170,164 @@ async fn visit_tenant(
     Ok(())
 }
 
-/// 给单条路由加权限码，对应 `@PreAuthorize("@ss.hasPermission('...')")`。
-pub fn permission<S: Clone + Send + Sync + 'static>(
-    route: MethodRouter<S>,
-    code: &'static str,
-) -> MethodRouter<S> {
-    route.route_layer(from_fn(move |request: Request, next: Next| async move {
-        check_permissions(&[code], request, next).await
-    }))
-}
-
-/// 对应 `@PreAuthorize("@ss.hasAnyPermissions('a', 'b')")`。
-pub fn any_permission<S: Clone + Send + Sync + 'static>(
-    route: MethodRouter<S>,
-    codes: &'static [&'static str],
-) -> MethodRouter<S> {
-    route.route_layer(from_fn(move |request: Request, next: Next| async move {
-        check_permissions(codes, request, next).await
-    }))
-}
-
-async fn check_permissions(codes: &[&'static str], request: Request, next: Next) -> Response {
-    let Some(user) = request.extensions().get::<LoginUser>().cloned() else {
-        return Error::service(global::UNAUTHORIZED).into_response();
-    };
-    let security = request.extensions().get::<Security>().cloned();
-    let tenant_id = request
-        .extensions()
-        .get::<TenantContext>()
-        .and_then(|context| context.tenant_id);
-    match authorize(
-        &user,
-        tenant_id,
-        security.as_ref(),
-        codes,
-        request.uri().path(),
-    )
-    .await
-    {
-        Ok(()) => next.run(request).await,
-        Err(error) => error.into_response(),
+/// 给 handler 加权限码，对应 `@PreAuthorize("@ss.hasPermission('...')")`，用法 `post(permission(create, "code"))`。
+///
+/// 判定顺序同 Spring MVC：未登录先报 401；再按 handler 的参数依次提取（`@RequestParam` 缺失或类型错误、
+/// 请求体 `@Valid` 失败都在这一步报 400）；参数全部取到后才判权限码（403），最后执行 handler。
+pub fn permission<H>(handler: H, code: &'static str) -> Guarded<H> {
+    Guarded {
+        handler,
+        codes: Codes::One(code),
     }
 }
+
+/// 对应 `@PreAuthorize("@ss.hasAnyPermissions('a', 'b')")`，判定顺序同 [`permission`]。
+pub fn any_permission<H>(handler: H, codes: &'static [&'static str]) -> Guarded<H> {
+    Guarded {
+        handler,
+        codes: Codes::Any(codes),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Codes {
+    One(&'static str),
+    Any(&'static [&'static str]),
+}
+
+impl Codes {
+    fn as_slice(&self) -> &[&'static str] {
+        match self {
+            Self::One(code) => std::slice::from_ref(code),
+            Self::Any(codes) => codes,
+        }
+    }
+}
+
+/// 带权限码的 handler，见 [`permission`]。
+#[derive(Clone)]
+pub struct Guarded<H> {
+    handler: H,
+    codes: Codes,
+}
+
+/// 提取参数前取出的鉴权依据；参数提取可能消费请求，所以先取。
+struct Pending {
+    user: LoginUser,
+    tenant_id: Option<i64>,
+    security: Option<Security>,
+    path: String,
+}
+
+impl Pending {
+    fn take(parts: &Parts) -> Result<Self, Response> {
+        let Some(user) = parts.extensions.get::<LoginUser>().cloned() else {
+            return Err(Error::service(global::UNAUTHORIZED).into_response());
+        };
+        Ok(Self {
+            user,
+            tenant_id: parts
+                .extensions
+                .get::<TenantContext>()
+                .and_then(|context| context.tenant_id),
+            security: parts.extensions.get::<Security>().cloned(),
+            path: parts.uri.path().to_owned(),
+        })
+    }
+
+    async fn check(self, codes: Codes) -> Result<(), Response> {
+        authorize(
+            &self.user,
+            self.tenant_id,
+            self.security.as_ref(),
+            codes.as_slice(),
+            &self.path,
+        )
+        .await
+        .map_err(IntoResponse::into_response)
+    }
+}
+
+impl<F, Fut, Res, S> Handler<((),), S> for Guarded<F>
+where
+    F: FnOnce() -> Fut + Clone + Send + Sync + 'static,
+    Fut: Future<Output = Res> + Send,
+    Res: IntoResponse,
+    S: Send + Sync + 'static,
+{
+    type Future = Pin<Box<dyn Future<Output = Response> + Send>>;
+
+    fn call(self, request: Request, _state: S) -> Self::Future {
+        Box::pin(async move {
+            let (parts, _body) = request.into_parts();
+            let pending = match Pending::take(&parts) {
+                Ok(pending) => pending,
+                Err(response) => return response,
+            };
+            if let Err(response) = pending.check(self.codes).await {
+                return response;
+            }
+            (self.handler)().await.into_response()
+        })
+    }
+}
+
+/// 与 axum 为普通函数实现 `Handler` 的方式相同：除最后一个参数外按 `FromRequestParts` 提取，最后一个按
+/// `FromRequest` 提取（可以消费请求体）；全部成功后判权限码。
+macro_rules! impl_guarded_handler {
+    ([$($ty:ident),*], $last:ident) => {
+        #[allow(non_snake_case, unused_mut)]
+        impl<F, Fut, Res, S, M, $($ty,)* $last> Handler<(M, $($ty,)* $last,), S> for Guarded<F>
+        where
+            F: FnOnce($($ty,)* $last,) -> Fut + Clone + Send + Sync + 'static,
+            Fut: Future<Output = Res> + Send,
+            Res: IntoResponse,
+            S: Send + Sync + 'static,
+            $($ty: FromRequestParts<S> + Send,)*
+            $last: FromRequest<S, M> + Send,
+        {
+            type Future = Pin<Box<dyn Future<Output = Response> + Send>>;
+
+            fn call(self, request: Request, state: S) -> Self::Future {
+                Box::pin(async move {
+                    let (mut parts, body) = request.into_parts();
+                    let pending = match Pending::take(&parts) {
+                        Ok(pending) => pending,
+                        Err(response) => return response,
+                    };
+                    $(
+                        let $ty = match $ty::from_request_parts(&mut parts, &state).await {
+                            Ok(value) => value,
+                            Err(rejection) => return rejection.into_response(),
+                        };
+                    )*
+                    let request = Request::from_parts(parts, body);
+                    let $last = match $last::from_request(request, &state).await {
+                        Ok(value) => value,
+                        Err(rejection) => return rejection.into_response(),
+                    };
+                    if let Err(response) = pending.check(self.codes).await {
+                        return response;
+                    }
+                    (self.handler)($($ty,)* $last,).await.into_response()
+                })
+            }
+        }
+    };
+}
+
+impl_guarded_handler!([], T1);
+impl_guarded_handler!([T1], T2);
+impl_guarded_handler!([T1, T2], T3);
+impl_guarded_handler!([T1, T2, T3], T4);
+impl_guarded_handler!([T1, T2, T3, T4], T5);
+impl_guarded_handler!([T1, T2, T3, T4, T5], T6);
+impl_guarded_handler!([T1, T2, T3, T4, T5, T6], T7);
+impl_guarded_handler!([T1, T2, T3, T4, T5, T6, T7], T8);
+impl_guarded_handler!([T1, T2, T3, T4, T5, T6, T7, T8], T9);
+impl_guarded_handler!([T1, T2, T3, T4, T5, T6, T7, T8, T9], T10);
+impl_guarded_handler!([T1, T2, T3, T4, T5, T6, T7, T8, T9, T10], T11);
+impl_guarded_handler!([T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11], T12);
 
 /// 权限码判定，[`permission`] 与 [`Authorize`] 共用：没有安全后端按未登录处理；跨租户访问时已在
 /// [`visit_tenant`] 校验过 `system:tenant:visit`，按 Java `skipPermissionCheck` 放行。
@@ -243,8 +362,8 @@ async fn authorize(
 /// Spring MVC 先解析并校验方法参数（`@RequestParam` 缺失或类型错误、`@Valid` 失败都在这一步报 400），
 /// 再由方法拦截器判权限（403）。登录与租户仍由 [`Access::apply`] 在路由之前校验（Java 的过滤器链）。
 ///
-/// [`permission`] 路由层在参数绑定之前判定，无权限时先报 403；新接口按 Java 顺序时改用本提取器，
-/// 在 handler 取完参数（请求体经 `ValidatedJson` 提取时已校验）之后调用 [`Authorize::has_permission`]。
+/// 一般接口用 [`permission`] 包装 handler 即可；本提取器用于 handler 内要按条件判不同权限码的场景，
+/// 在取完参数（请求体经 `ValidatedJson` 提取时已校验）之后调用 [`Authorize::has_permission`]。
 #[derive(Clone)]
 pub struct Authorize {
     user: LoginUser,
@@ -265,6 +384,18 @@ impl Authorize {
         )
         .await
     }
+
+    /// 对应 `@ss.hasAnyPermissions('a', 'b')`：一个都没有时返回 403。
+    pub async fn has_any_permission(&self, codes: &[&str]) -> Result<()> {
+        authorize(
+            &self.user,
+            self.tenant_id,
+            self.security.as_ref(),
+            codes,
+            &self.path,
+        )
+        .await
+    }
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Authorize {
@@ -281,5 +412,107 @@ impl<S: Send + Sync> FromRequestParts<S> for Authorize {
             security: parts.extensions.get::<Security>().cloned(),
             path: parts.uri.path().to_owned(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::Extension;
+    use axum::body::Body;
+    use axum::routing::post;
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::security::backend::{BoxFuture, SecurityBackend};
+
+    /// 固定判定结果的后端。
+    struct Fixed(bool);
+
+    impl SecurityBackend for Fixed {
+        fn check_access_token<'a>(&'a self, _token: &'a str) -> BoxFuture<'a, Result<LoginUser>> {
+            Box::pin(async { Err(Error::service(global::UNAUTHORIZED)) })
+        }
+
+        fn has_any_permissions<'a>(
+            &'a self,
+            _user: &'a LoginUser,
+            _tenant_id: Option<i64>,
+            _permissions: &'a [&'a str],
+        ) -> BoxFuture<'a, Result<bool>> {
+            let allowed = self.0;
+            Box::pin(async move { Ok(allowed) })
+        }
+
+        fn valid_tenant(&self, _tenant_id: i64) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// 模拟 `@RequestParam("ids") Long ids`：缺失或不是数字时报 400。
+    struct Ids(i64);
+
+    impl<S: Send + Sync> FromRequestParts<S> for Ids {
+        type Rejection = Error;
+
+        async fn from_request_parts(
+            parts: &mut Parts,
+            _state: &S,
+        ) -> Result<Self, Self::Rejection> {
+            parts
+                .uri
+                .query()
+                .and_then(|query| query.strip_prefix("ids="))
+                .and_then(|value| value.parse().ok())
+                .map(Ids)
+                .ok_or_else(|| Error::missing_param("ids"))
+        }
+    }
+
+    fn user() -> LoginUser {
+        LoginUser {
+            id: 1,
+            user_type: 2,
+            tenant_id: 1,
+            scopes: Vec::new(),
+            expires_time: chrono::NaiveDateTime::default(),
+            info: Vec::new(),
+            visit_tenant_id: None,
+        }
+    }
+
+    async fn call(allowed: bool, login: bool, uri: &str) -> serde_json::Value {
+        let mut app = Router::new()
+            .route(
+                "/x",
+                post(permission(
+                    async |Ids(id): Ids| id.to_string(),
+                    "demo:x:delete",
+                )),
+            )
+            .layer(Extension(Security::new(Fixed(allowed))));
+        if login {
+            app = app.layer(Extension(user()));
+        }
+        let response = app
+            .oneshot(Request::post(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        serde_json::from_slice(&body).unwrap_or_else(|_| {
+            serde_json::Value::String(String::from_utf8_lossy(&body).into_owned())
+        })
+    }
+
+    /// Spring MVC 顺序：未登录 401 → 参数绑定 400 → 权限 403 → 执行。
+    #[tokio::test]
+    async fn binds_parameters_before_checking_permission() {
+        assert_eq!(call(false, true, "/x").await["code"], 400);
+        assert_eq!(call(false, true, "/x?ids=a").await["code"], 400);
+        assert_eq!(call(false, true, "/x?ids=7").await["code"], 403);
+        assert_eq!(call(false, false, "/x").await["code"], 401);
+        // 有权限时执行 handler，响应体是它返回的 "7"（按 JSON 读成数字）
+        assert_eq!(call(true, true, "/x?ids=7").await, serde_json::json!(7));
     }
 }

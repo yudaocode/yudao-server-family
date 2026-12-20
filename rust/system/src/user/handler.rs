@@ -7,6 +7,7 @@ use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::datapermission::DataScope;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{MAX_REQUEST_BODY_BYTES, RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
@@ -30,57 +31,39 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         Router::new()
             .route(
                 "/system/user/create",
-                permission(post(create_user), "system:user:create"),
+                post(permission(create_user, "system:user:create")),
             )
             .route(
                 "/system/user/update",
-                permission(put(update_user), "system:user:update"),
+                put(permission(update_user, "system:user:update")),
             )
-            .route(
-                "/system/user/delete",
-                permission(delete(delete_user), "system:user:delete"),
-            )
-            .route(
-                "/system/user/delete-list",
-                permission(delete(delete_user_list), "system:user:delete"),
-            )
+            .route("/system/user/delete", delete(delete_user))
+            .route("/system/user/delete-list", delete(delete_user_list))
             .route(
                 "/system/user/update-password",
-                permission(put(update_user_password), "system:user:update-password"),
+                put(permission(
+                    update_user_password,
+                    "system:user:update-password",
+                )),
             )
             .route(
                 "/system/user/update-status",
-                permission(put(update_user_status), "system:user:update"),
+                put(permission(update_user_status, "system:user:update")),
             )
-            .route(
-                "/system/user/page",
-                permission(get(get_user_page), "system:user:query"),
-            )
+            .route("/system/user/page", get(get_user_page))
             .route(
                 "/system/user/export-excel",
-                with_operate_type(
-                    permission(get(export_user), "system:user:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_user), operate_type::EXPORT),
             )
             .route("/system/user/get-import-template", get(import_template))
             .route(
                 "/system/user/import",
-                permission(
-                    post(import::import_users).layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES)),
-                    "system:user:import",
-                ),
+                post(import::import_users).layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES)),
             )
-            .route(
-                "/system/user/list",
-                permission(get(get_user_list), "system:user:query"),
-            )
+            .route("/system/user/list", get(get_user_list))
             .route("/system/user/list-all-simple", get(get_simple_user_list))
             .route("/system/user/simple-list", get(get_simple_user_list))
-            .route(
-                "/system/user/get",
-                permission(get(get_user), "system:user:query"),
-            )
+            .route("/system/user/get", get(get_user))
             .route("/system/user/get-simple", get(get_simple_user))
             .route(
                 "/system/user/list-by-nickname",
@@ -119,11 +102,13 @@ async fn update_user(
 
 #[utoipa::path(delete, path = "/admin-api/system/user/delete", tag = "管理后台 - 用户", summary = "删除用户", params(("id" = i64, Query)))]
 async fn delete_user(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:user:delete").await?;
     let actor = Actor::load(&ctx, caller).await?;
     UserService::new(&ctx, &actor).delete_user(id).await?;
     Ok(CommonResult::success(Some(true)))
@@ -131,11 +116,13 @@ async fn delete_user(
 
 #[utoipa::path(delete, path = "/admin-api/system/user/delete-list", tag = "管理后台 - 用户", summary = "批量删除用户", params(("ids" = Vec<i64>, Query)))]
 async fn delete_user_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let ids = params.required_long_list("ids")?;
+    auth.has_permission("system:user:delete").await?;
     let actor = Actor::load(&ctx, caller).await?;
     UserService::new(&ctx, &actor)
         .delete_user_list(&ids)
@@ -210,13 +197,14 @@ async fn to_simple_list(
     summary = "获得用户分页列表"
 )]
 async fn get_user_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<UserRespVo>>> {
     let actor = Actor::load(&ctx, caller).await?;
     let service = UserService::new(&ctx, &actor);
-    let result = query_user_page(&service, &params, false).await?;
+    let result = query_user_page(&service, &params, &auth, "system:user:query", false).await?;
     let total = result.total;
     let list = to_resp_list(&service, result.list).await?;
     Ok(CommonResult::success(Some(PageResult { total, list })))
@@ -226,6 +214,8 @@ async fn get_user_page(
 async fn query_user_page(
     service: &UserService<'_>,
     params: &RequestParams,
+    auth: &Authorize,
+    permission_code: &str,
     export: bool,
 ) -> Result<PageResult<crate::entity::user::Model>> {
     let mut page = params.page_param()?;
@@ -242,6 +232,7 @@ async fn query_user_page(
     if export {
         page = page.without_paging();
     }
+    auth.has_permission(permission_code).await?;
     service.get_user_page(page, query, dept_id, role_id).await
 }
 
@@ -252,13 +243,16 @@ async fn query_user_page(
     summary = "导出用户"
 )]
 async fn export_user(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<ExcelFile> {
     let actor = Actor::load(&ctx, caller).await?;
     let service = UserService::new(&ctx, &actor);
-    let users = query_user_page(&service, &params, true).await?.list;
+    let users = query_user_page(&service, &params, &auth, "system:user:export", true)
+        .await?
+        .list;
     let names = service.dept_names(&users).await?;
     let dict = load_dict_table(&ctx.db, &[dict_types::USER_SEX, dict_types::COMMON_STATUS]).await?;
     let mut sheet = ExcelSheet::new(
@@ -339,11 +333,14 @@ async fn import_template(State(ctx): State<Ctx>) -> Result<ExcelFile> {
 
 #[utoipa::path(get, path = "/admin-api/system/user/list", tag = "管理后台 - 用户", summary = "获得用户列表", params(("ids" = Vec<i64>, Query)))]
 async fn get_user_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<Vec<UserRespVo>>> {
-    let ids = params.required_long_list("ids")?;
+    // Java getUserList：空集合直接返回空列表，`IN (1, null)` 的 null 匹配不到行
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
+    auth.has_permission("system:user:query").await?;
     let actor = Actor::load(&ctx, caller).await?;
     let service = UserService::new(&ctx, &actor);
     let users = service.get_user_list(&ids).await?;
@@ -370,11 +367,13 @@ async fn get_simple_user_list(
 
 #[utoipa::path(get, path = "/admin-api/system/user/get", tag = "管理后台 - 用户", summary = "获得用户详情", params(("id" = i64, Query)))]
 async fn get_user(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<UserRespVo>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:user:query").await?;
     let actor = Actor::load(&ctx, caller).await?;
     let service = UserService::new(&ctx, &actor);
     let Some(user) = service.get_user(id).await? else {

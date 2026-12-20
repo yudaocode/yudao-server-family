@@ -5,6 +5,7 @@ use yudao_framework::Result;
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 
@@ -18,30 +19,18 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         Router::new()
             .route(
                 "/system/dept/create",
-                permission(post(create_dept), "system:dept:create"),
+                post(permission(create_dept, "system:dept:create")),
             )
             .route(
                 "/system/dept/update",
-                permission(put(update_dept), "system:dept:update"),
+                put(permission(update_dept, "system:dept:update")),
             )
-            .route(
-                "/system/dept/delete",
-                permission(delete(delete_dept), "system:dept:delete"),
-            )
-            .route(
-                "/system/dept/delete-list",
-                permission(delete(delete_dept_list), "system:dept:delete"),
-            )
-            .route(
-                "/system/dept/list",
-                permission(get(get_dept_list), "system:dept:query"),
-            )
+            .route("/system/dept/delete", delete(delete_dept))
+            .route("/system/dept/delete-list", delete(delete_dept_list))
+            .route("/system/dept/list", get(get_dept_list))
             .route("/system/dept/list-all-simple", get(get_simple_dept_list))
             .route("/system/dept/simple-list", get(get_simple_dept_list))
-            .route(
-                "/system/dept/get",
-                permission(get(get_dept), "system:dept:query"),
-            ),
+            .route("/system/dept/get", get(get_dept)),
     )
 }
 
@@ -83,11 +72,13 @@ async fn update_dept(
 
 #[utoipa::path(delete, path = "/admin-api/system/dept/delete", tag = "管理后台 - 部门", summary = "删除部门", params(("id" = i64, Query)))]
 async fn delete_dept(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:dept:delete").await?;
     let actor = Actor::load(&ctx, caller).await?;
     service::delete_dept(&ctx.db, &actor.caller.tenant, &actor.scope, id).await?;
     Ok(CommonResult::success(Some(true)))
@@ -95,11 +86,13 @@ async fn delete_dept(
 
 #[utoipa::path(delete, path = "/admin-api/system/dept/delete-list", tag = "管理后台 - 部门", summary = "批量删除部门", params(("ids" = Vec<i64>, Query)))]
 async fn delete_dept_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let ids = params.required_long_list("ids")?;
+    auth.has_permission("system:dept:delete").await?;
     let actor = Actor::load(&ctx, caller).await?;
     service::delete_dept_list(&ctx.db, &actor.caller.tenant, &actor.scope, &ids).await?;
     Ok(CommonResult::success(Some(true)))
@@ -107,12 +100,14 @@ async fn delete_dept_list(
 
 #[utoipa::path(get, path = "/admin-api/system/dept/list", tag = "管理后台 - 部门", summary = "获取部门列表", params(("name" = Option<String>, Query), ("status" = Option<i32>, Query)))]
 async fn get_dept_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<Vec<DeptRespVo>>> {
     let name = params.prop_string("name");
     let status = params.prop_i32("status")?;
+    auth.has_permission("system:dept:query").await?;
     let actor = Actor::load(&ctx, caller).await?;
     let list = service::get_dept_list(
         &ctx.db,
@@ -154,11 +149,13 @@ async fn get_simple_dept_list(
 
 #[utoipa::path(get, path = "/admin-api/system/dept/get", tag = "管理后台 - 部门", summary = "获得部门信息", params(("id" = i64, Query)))]
 async fn get_dept(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<DeptRespVo>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:dept:query").await?;
     let actor = Actor::load(&ctx, caller).await?;
     let dept = service::get_dept(&ctx.db, &actor.caller.tenant, &actor.scope, id).await?;
     Ok(CommonResult::success(dept.map(Into::into)))

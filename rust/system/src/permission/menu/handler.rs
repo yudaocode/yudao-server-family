@@ -5,6 +5,7 @@ use yudao_framework::Result;
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 
@@ -18,30 +19,18 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         Router::new()
             .route(
                 "/system/menu/create",
-                permission(post(create_menu), "system:menu:create"),
+                post(permission(create_menu, "system:menu:create")),
             )
             .route(
                 "/system/menu/update",
-                permission(put(update_menu), "system:menu:update"),
+                put(permission(update_menu, "system:menu:update")),
             )
-            .route(
-                "/system/menu/delete",
-                permission(delete(delete_menu), "system:menu:delete"),
-            )
-            .route(
-                "/system/menu/delete-list",
-                permission(delete(delete_menu_list), "system:menu:delete"),
-            )
-            .route(
-                "/system/menu/list",
-                permission(get(get_menu_list), "system:menu:query"),
-            )
+            .route("/system/menu/delete", delete(delete_menu))
+            .route("/system/menu/delete-list", delete(delete_menu_list))
+            .route("/system/menu/list", get(get_menu_list))
             .route("/system/menu/list-all-simple", get(get_simple_menu_list))
             .route("/system/menu/simple-list", get(get_simple_menu_list))
-            .route(
-                "/system/menu/get",
-                permission(get(get_menu), "system:menu:query"),
-            ),
+            .route("/system/menu/get", get(get_menu)),
     )
 }
 
@@ -67,22 +56,26 @@ async fn update_menu(
 
 #[utoipa::path(delete, path = "/admin-api/system/menu/delete", tag = "管理后台 - 菜单", summary = "删除菜单", params(("id" = i64, Query)))]
 async fn delete_menu(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:menu:delete").await?;
     MenuService::new(&ctx, &caller).delete_menu(id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/system/menu/delete-list", tag = "管理后台 - 菜单", summary = "批量删除菜单", params(("ids" = Vec<i64>, Query)))]
 async fn delete_menu_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let ids = params.required_long_list("ids")?;
+    auth.has_permission("system:menu:delete").await?;
     MenuService::new(&ctx, &caller)
         .delete_menu_list(&ids)
         .await?;
@@ -96,12 +89,14 @@ async fn delete_menu_list(
     summary = "获取菜单列表"
 )]
 async fn get_menu_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<Vec<MenuRespVo>>> {
     let name = params.prop_string("name");
     let status = params.prop_i32("status")?;
+    auth.has_permission("system:menu:query").await?;
     let mut list = MenuService::new(&ctx, &caller)
         .get_menu_list_by_tenant(name.as_deref(), status)
         .await?;
@@ -141,11 +136,13 @@ async fn get_simple_menu_list(
 
 #[utoipa::path(get, path = "/admin-api/system/menu/get", tag = "管理后台 - 菜单", summary = "获取菜单信息", params(("id" = i64, Query)))]
 async fn get_menu(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<MenuRespVo>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:menu:query").await?;
     let menu = MenuService::new(&ctx, &caller).get_menu(id).await?;
     Ok(CommonResult::success(menu.map(Into::into)))
 }

@@ -105,25 +105,23 @@ impl RequestParams {
         self.pairs.push((name, value));
     }
 
-    /// 对应 `@RequestParam("ids") List<Long> ids`：单个值按 `,` 拆分并逐段 trim；多个值逐个转换。
-    pub fn required_long_list(&self, name: &str) -> Result<Vec<i64>> {
+    /// 对应 `@RequestParam("ids") List<Long> ids`，成员保留 `null`：
+    /// - 单个值走 Spring `StringToCollectionConverter`：`commaDelimitedListToStringArray` 拆分（空串得到空列表），
+    ///   每段 `trim` 后按 `Long` 转换，空段得到 `null`（`ids=,` 是 `[null, null]`，`ids=1,,2` 是 `[1, null, 2]`）；
+    /// - 多个值走 `ArrayToCollectionConverter`：逐个转换，空值得到 `null`。
+    ///
+    /// 空列表与 `null` 成员在 Java 各业务里的结果不同（`selectByIds` 遇空列表拼出 `IN ()` 报系统异常，
+    /// `deleteByIds` 遇空列表直接返回；`IN (null)` 匹配不到行），调用方按对应的 Java 方法处理，
+    /// 可用 [`crate::db::select_ids`]、[`crate::db::present_ids`]。
+    pub fn required_long_list(&self, name: &str) -> Result<Vec<Option<i64>>> {
         let values = self.all(name);
-        if values.is_empty() {
-            return Err(Error::missing_param(name));
-        }
-        let parts: Vec<&str> = if values.len() == 1 {
-            values[0].split(',').map(str::trim).collect()
-        } else {
-            values.iter().map(|value| value.trim()).collect()
+        let parts: Vec<&str> = match values.as_slice() {
+            [] => return Err(Error::missing_param(name)),
+            [""] => Vec::new(),
+            [single] => single.split(',').map(str::trim).collect(),
+            _ => values.iter().map(|value| value.trim()).collect(),
         };
-        let mut result = Vec::with_capacity(parts.len());
-        for part in parts.into_iter().filter(|part| !part.is_empty()) {
-            match parse_java_long(part)? {
-                Some(value) => result.push(value),
-                None => continue,
-            }
-        }
-        Ok(result)
+        parts.into_iter().map(parse_java_long).collect()
     }
 
     /// 对应 `@RequestParam("name") List<String> name`：单个值按 `,` 拆分并逐段 `String#trim`（Spring
@@ -292,7 +290,10 @@ mod tests {
         assert_eq!(required("name%5B%5D=a&name%5B%5D=b"), Ok("a,b".to_owned()));
         assert_eq!(required("name[]=x&name=y"), Ok("y".to_owned()));
         let params = RequestParams::from_query("ids[]=1&ids[]=2");
-        assert_eq!(params.required_long_list("ids").unwrap(), vec![1, 2]);
+        assert_eq!(
+            params.required_long_list("ids").unwrap(),
+            vec![Some(1), Some(2)]
+        );
         assert_eq!(params.required_long("ids").unwrap(), 1);
     }
 
@@ -329,10 +330,14 @@ mod tests {
                 .required_long_list("ids")
                 .map_err(message)
         };
-        assert_eq!(list("ids=1,%202"), Ok(vec![1, 2]));
-        assert_eq!(list("ids="), Ok(vec![]));
-        assert_eq!(list("ids=1&ids=2"), Ok(vec![1, 2]));
+        assert_eq!(list("ids=1,%202"), Ok(vec![Some(1), Some(2)]));
+        assert_eq!(list("ids="), Ok(vec![]), "空串是空列表");
+        assert_eq!(list("ids=,"), Ok(vec![None, None]), "逗号分出两个 null");
+        assert_eq!(list("ids=1,,2"), Ok(vec![Some(1), None, Some(2)]));
+        assert_eq!(list("ids=1&ids=&ids=2"), Ok(vec![Some(1), None, Some(2)]));
+        assert_eq!(list("ids=1&ids=2"), Ok(vec![Some(1), Some(2)]));
         assert_eq!(list("x=1"), Err("请求参数缺失:ids".to_owned()));
+        assert_eq!(list("ids=1,a"), Err("请求参数类型错误:Failed to convert value of type 'java.lang.String' to required type 'java.lang.Long'; For input string: \"a\"".to_owned()));
     }
 
     #[test]

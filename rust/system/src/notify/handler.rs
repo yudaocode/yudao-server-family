@@ -6,6 +6,7 @@ use yudao_framework::apilog::without_access_log;
 use yudao_framework::common::enums::user_type;
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 
@@ -20,31 +21,19 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     let template = Router::new()
         .route(
             "/system/notify-template/create",
-            permission(post(create_template), "system:notify-template:create"),
+            post(permission(create_template, "system:notify-template:create")),
         )
         .route(
             "/system/notify-template/update",
-            permission(put(update_template), "system:notify-template:update"),
+            put(permission(update_template, "system:notify-template:update")),
         )
-        .route(
-            "/system/notify-template/delete",
-            permission(delete(delete_template), "system:notify-template:delete"),
-        )
+        .route("/system/notify-template/delete", delete(delete_template))
         .route(
             "/system/notify-template/delete-list",
-            permission(
-                delete(delete_template_list),
-                "system:notify-template:delete",
-            ),
+            delete(delete_template_list),
         )
-        .route(
-            "/system/notify-template/get",
-            permission(get(get_template), "system:notify-template:query"),
-        )
-        .route(
-            "/system/notify-template/page",
-            permission(get(get_template_page), "system:notify-template:query"),
-        )
+        .route("/system/notify-template/get", get(get_template))
+        .route("/system/notify-template/page", get(get_template_page))
         .route(
             "/system/notify-template/list-all-simple",
             get(get_simple_templates),
@@ -55,17 +44,14 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         )
         .route(
             "/system/notify-template/send-notify",
-            permission(post(send_notify), "system:notify-template:send-notify"),
+            post(permission(
+                send_notify,
+                "system:notify-template:send-notify",
+            )),
         );
     let message = Router::new()
-        .route(
-            "/system/notify-message/get",
-            permission(get(get_message), "system:notify-message:query"),
-        )
-        .route(
-            "/system/notify-message/page",
-            permission(get(get_message_page), "system:notify-message:query"),
-        )
+        .route("/system/notify-message/get", get(get_message))
+        .route("/system/notify-message/page", get(get_message_page))
         .route("/system/notify-message/my-page", get(get_my_message_page))
         .route("/system/notify-message/update-read", put(update_read))
         .route(
@@ -108,28 +94,37 @@ async fn update_template(
 
 #[utoipa::path(delete, path = "/admin-api/system/notify-template/delete", tag = "管理后台 - 站内信模版", summary = "删除站内信模版", params(("id" = i64, Query)))]
 async fn delete_template(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_template(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:notify-template:delete").await?;
+    service::delete_template(&ctx.db, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/system/notify-template/delete-list", tag = "管理后台 - 站内信模版", summary = "批量删除站内信模版", params(("ids" = Vec<i64>, Query)))]
 async fn delete_template_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_template_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
+    auth.has_permission("system:notify-template:delete").await?;
+    service::delete_template_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(get, path = "/admin-api/system/notify-template/get", tag = "管理后台 - 站内信模版", summary = "获得站内信模版", params(("id" = i64, Query)))]
 async fn get_template(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<NotifyTemplateRespVo>> {
-    let template = service::get_template(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:notify-template:query").await?;
+    let template = service::get_template(&ctx.db, id).await?;
     Ok(CommonResult::success(template.map(Into::into)))
 }
 
@@ -140,6 +135,7 @@ async fn get_template(
     summary = "获得站内信模版分页"
 )]
 async fn get_template_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<NotifyTemplateRespVo>>> {
@@ -150,6 +146,7 @@ async fn get_template_page(
         status: params.prop_i32("status")?,
         create_time: params.prop_datetime_range("createTime")?,
     };
+    auth.has_permission("system:notify-template:query").await?;
     let result = service::get_template_page(&ctx.db, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
@@ -203,12 +200,14 @@ async fn send_notify(
 
 #[utoipa::path(get, path = "/admin-api/system/notify-message/get", tag = "管理后台 - 我的站内信", summary = "获得站内信", params(("id" = i64, Query)))]
 async fn get_message(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<NotifyMessageRespVo>> {
-    let message =
-        service::get_message(&ctx.db, &caller.tenant, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:notify-message:query").await?;
+    let message = service::get_message(&ctx.db, &caller.tenant, id).await?;
     Ok(CommonResult::success(message.map(Into::into)))
 }
 
@@ -219,6 +218,7 @@ async fn get_message(
     summary = "获得站内信分页"
 )]
 async fn get_message_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
@@ -231,6 +231,7 @@ async fn get_message_page(
         template_type: params.prop_i32("templateType")?,
         create_time: params.prop_datetime_range("createTime")?,
     };
+    auth.has_permission("system:notify-message:query").await?;
     let result = service::get_message_page(&ctx.db, &caller.tenant, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
@@ -265,7 +266,8 @@ async fn update_read(
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    let ids = params.required_long_list("ids")?;
+    // Java `in(id, ids)`：空集合拼出 `IN ()` 报系统异常
+    let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
     service::update_read(&ctx.db, &caller.tenant, caller.user.id, Some(&ids)).await?;
     Ok(CommonResult::success(Some(true)))
 }

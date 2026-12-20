@@ -4,6 +4,7 @@ use axum::routing::{delete, get, post, put};
 use yudao_framework::Result;
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 
@@ -19,28 +20,19 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     let account = Router::new()
         .route(
             "/system/mail-account/create",
-            permission(post(create_account), "system:mail-account:create"),
+            post(permission(create_account, "system:mail-account:create")),
         )
         .route(
             "/system/mail-account/update",
-            permission(put(update_account), "system:mail-account:update"),
+            put(permission(update_account, "system:mail-account:update")),
         )
-        .route(
-            "/system/mail-account/delete",
-            permission(delete(delete_account), "system:mail-account:delete"),
-        )
+        .route("/system/mail-account/delete", delete(delete_account))
         .route(
             "/system/mail-account/delete-list",
-            permission(delete(delete_account_list), "system:mail-account:delete"),
+            delete(delete_account_list),
         )
-        .route(
-            "/system/mail-account/get",
-            permission(get(get_account), "system:mail-account:query"),
-        )
-        .route(
-            "/system/mail-account/page",
-            permission(get(get_account_page), "system:mail-account:query"),
-        )
+        .route("/system/mail-account/get", get(get_account))
+        .route("/system/mail-account/page", get(get_account_page))
         .route(
             "/system/mail-account/list-all-simple",
             get(get_simple_accounts),
@@ -49,28 +41,19 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     let template = Router::new()
         .route(
             "/system/mail-template/create",
-            permission(post(create_template), "system:mail-template:create"),
+            post(permission(create_template, "system:mail-template:create")),
         )
         .route(
             "/system/mail-template/update",
-            permission(put(update_template), "system:mail-template:update"),
+            put(permission(update_template, "system:mail-template:update")),
         )
-        .route(
-            "/system/mail-template/delete",
-            permission(delete(delete_template), "system:mail-template:delete"),
-        )
+        .route("/system/mail-template/delete", delete(delete_template))
         .route(
             "/system/mail-template/delete-list",
-            permission(delete(delete_template_list), "system:mail-template:delete"),
+            delete(delete_template_list),
         )
-        .route(
-            "/system/mail-template/get",
-            permission(get(get_template), "system:mail-template:query"),
-        )
-        .route(
-            "/system/mail-template/page",
-            permission(get(get_template_page), "system:mail-template:query"),
-        )
+        .route("/system/mail-template/get", get(get_template))
+        .route("/system/mail-template/page", get(get_template_page))
         .route(
             "/system/mail-template/list-all-simple",
             get(get_simple_templates),
@@ -81,17 +64,11 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         )
         .route(
             "/system/mail-template/send-mail",
-            permission(post(send_mail), "system:mail-template:send-mail"),
+            post(permission(send_mail, "system:mail-template:send-mail")),
         );
     let log = Router::new()
-        .route(
-            "/system/mail-log/page",
-            permission(get(get_log_page), "system:mail-log:query"),
-        )
-        .route(
-            "/system/mail-log/get",
-            permission(get(get_log), "system:mail-log:query"),
-        );
+        .route("/system/mail-log/page", get(get_log_page))
+        .route("/system/mail-log/get", get(get_log));
     Access::AUTHENTICATED.apply(account.merge(template).merge(log))
 }
 
@@ -119,28 +96,37 @@ async fn update_account(
 
 #[utoipa::path(delete, path = "/admin-api/system/mail-account/delete", tag = "管理后台 - 邮箱账号", summary = "删除邮箱账号", params(("id" = i64, Query)))]
 async fn delete_account(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_mail_account(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:mail-account:delete").await?;
+    service::delete_mail_account(&ctx.db, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/system/mail-account/delete-list", tag = "管理后台 - 邮箱账号", summary = "批量删除邮箱账号", params(("ids" = Vec<i64>, Query)))]
 async fn delete_account_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_mail_account_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
+    auth.has_permission("system:mail-account:delete").await?;
+    service::delete_mail_account_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(get, path = "/admin-api/system/mail-account/get", tag = "管理后台 - 邮箱账号", summary = "获得邮箱账号", params(("id" = i64, Query)))]
 async fn get_account(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<MailAccountRespVo>> {
-    let account = service::get_mail_account(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:mail-account:query").await?;
+    let account = service::get_mail_account(&ctx.db, id).await?;
     Ok(CommonResult::success(account.map(Into::into)))
 }
 
@@ -151,6 +137,7 @@ async fn get_account(
     summary = "获得邮箱账号分页"
 )]
 async fn get_account_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<MailAccountRespVo>>> {
@@ -159,6 +146,7 @@ async fn get_account_page(
         mail: params.prop_string("mail"),
         username: params.prop_string("username"),
     };
+    auth.has_permission("system:mail-account:query").await?;
     let result = service::get_mail_account_page(&ctx.db, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
@@ -207,28 +195,37 @@ async fn update_template(
 
 #[utoipa::path(delete, path = "/admin-api/system/mail-template/delete", tag = "管理后台 - 邮件模版", summary = "删除邮件模版", params(("id" = i64, Query)))]
 async fn delete_template(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_mail_template(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:mail-template:delete").await?;
+    service::delete_mail_template(&ctx.db, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/system/mail-template/delete-list", tag = "管理后台 - 邮件模版", summary = "批量删除邮件模版", params(("ids" = Vec<i64>, Query)))]
 async fn delete_template_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_mail_template_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
+    auth.has_permission("system:mail-template:delete").await?;
+    service::delete_mail_template_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(get, path = "/admin-api/system/mail-template/get", tag = "管理后台 - 邮件模版", summary = "获得邮件模版", params(("id" = i64, Query)))]
 async fn get_template(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<MailTemplateRespVo>> {
-    let template = service::get_mail_template(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:mail-template:query").await?;
+    let template = service::get_mail_template(&ctx.db, id).await?;
     Ok(CommonResult::success(template.map(Into::into)))
 }
 
@@ -239,6 +236,7 @@ async fn get_template(
     summary = "获得邮件模版分页"
 )]
 async fn get_template_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<MailTemplateRespVo>>> {
@@ -250,6 +248,7 @@ async fn get_template_page(
         account_id: params.prop_i64("accountId")?,
         create_time: params.prop_datetime_range("createTime")?,
     };
+    auth.has_permission("system:mail-template:query").await?;
     let result = service::get_mail_template_page(&ctx.db, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
@@ -301,6 +300,7 @@ async fn send_mail(
     summary = "获得邮箱日志分页"
 )]
 async fn get_log_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<MailLogRespVo>>> {
@@ -314,15 +314,19 @@ async fn get_log_page(
         send_status: params.prop_i32("sendStatus")?,
         send_time: params.prop_datetime_range("sendTime")?,
     };
+    auth.has_permission("system:mail-log:query").await?;
     let result = service::get_mail_log_page(&ctx.db, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
 #[utoipa::path(get, path = "/admin-api/system/mail-log/get", tag = "管理后台 - 邮件日志", summary = "获得邮箱日志", params(("id" = i64, Query)))]
 async fn get_log(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<MailLogRespVo>> {
-    let log = service::get_mail_log(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:mail-log:query").await?;
+    let log = service::get_mail_log(&ctx.db, id).await?;
     Ok(CommonResult::success(log.map(Into::into)))
 }

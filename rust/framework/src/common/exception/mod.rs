@@ -5,5 +5,5 @@
 mod error;
 mod error_code;
 
-pub use error::{Error, Result};
+pub use error::{Error, ErrorSite, Located, Result};
 pub use error_code::{ErrorCode, global};

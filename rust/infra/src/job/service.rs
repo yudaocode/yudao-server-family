@@ -4,6 +4,7 @@ use chrono::NaiveDateTime;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    TransactionTrait,
 };
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, not_deleted};
@@ -45,6 +46,17 @@ fn validate_cron_expression(expression: &str) -> Result<()> {
     }
 }
 
+/// Quartz 加入或更新触发器时，表达式之后再也不会触发（如过去的年份）则抛
+/// `SchedulerException`，Java 按系统异常返回并回滚事务。
+fn validate_cron_fires(expression: &str) -> Result<()> {
+    cron::parse(expression)
+        .and_then(|cron| cron::next_after(&cron, yudao_framework::common::util::time::now()))
+        .map(|_| ())
+        .ok_or_else(|| {
+            Error::internal("Based on configured schedule, the given trigger will never fire.")
+        })
+}
+
 fn validate_job_handler_exists(scheduler: &JobScheduler, handler_name: &str) -> Result<()> {
     if scheduler.has_handler(handler_name) {
         Ok(())
@@ -72,13 +84,15 @@ pub(super) async fn create_job(
     }
     validate_job_handler_exists(scheduler, &handler_name)?;
     let now = yudao_framework::common::util::time::now();
-    // Java 先以 INIT 插入，加入 Quartz 后再改为 NORMAL（同一事务），结果等同直接插入 NORMAL
+    // Java 先以 INIT 插入，加入 Quartz 后再改为 NORMAL（同一事务），结果等同直接插入 NORMAL。
+    // 插入失败（MySQL 负数编号回填越界、主键冲突）或加入 Quartz 失败（表达式不再触发）都整体回滚。
     let model = job::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         name: Set(req.name.unwrap_or_default()),
         status: Set(job_status::NORMAL),
         handler_name: Set(handler_name),
         handler_param: Set(req.handler_param),
-        cron_expression: Set(cron_expression),
+        cron_expression: Set(cron_expression.clone()),
         retry_count: Set(req.retry_count.unwrap_or_default()),
         retry_interval: Set(req.retry_interval.unwrap_or_default()),
         monitor_timeout: Set(req.monitor_timeout.unwrap_or(0)),
@@ -86,13 +100,15 @@ pub(super) async fn create_job(
         updater: Set(operator),
         create_time: Set(now),
         update_time: Set(now),
-        ..Default::default()
     };
-    let id = yudao_framework::db::insert(db, model)
+    let txn = db.begin().await?;
+    let id = yudao_framework::db::insert(&txn, model)
         .await?
-        .exec_with_returning(db)
+        .exec_with_returning(&txn)
         .await?
         .id;
+    validate_cron_fires(&cron_expression)?;
+    txn.commit().await?;
     scheduler.reschedule(id).await?;
     Ok(id)
 }
@@ -126,6 +142,8 @@ pub(super) async fn update_job(
     {
         return Err(Error::service(JOB_HANDLER_EXISTS));
     }
+    // Java 先 updateById 再更新 Quartz 触发器，后者失败时整体回滚：等同不写库
+    validate_cron_fires(&cron_expression)?;
     use job::Column;
     let mut update = job::Entity::update_many()
         .col_expr(Column::Name, Expr::value(req.name.unwrap_or_default()))
@@ -251,6 +269,9 @@ pub(super) async fn get_job_page(
     paginate(select.order_by_desc(Column::Id), db, page).await
 }
 
+/// `get_next_times` 的个数上限（Family 约定，见 AGENTS.md 定时任务一节）。
+const NEXT_TIMES_MAX: i32 = 10_000;
+
 /// 对应 `getJobNextTimes`：任务不存在返回空列表；表达式不合法时 Java 抛 `IllegalArgumentException`（系统异常）。
 pub(super) async fn get_job_next_times(
     db: &DatabaseConnection,
@@ -260,6 +281,10 @@ pub(super) async fn get_job_next_times(
     let Some(job) = get_job(db, id).await? else {
         return Ok(Vec::new());
     };
+    // Java `new ArrayList<>(count)` 对负数抛 IllegalArgumentException；Family 另限制上限，超过同为系统异常
+    if !(0..=NEXT_TIMES_MAX).contains(&count) {
+        return Err(Error::internal(format!("Illegal Capacity: {count}")));
+    }
     cron::next_times(&job.cron_expression, count)
         .ok_or_else(|| Error::internal(format!("CRON 表达式不正确：{}", job.cron_expression)))
 }

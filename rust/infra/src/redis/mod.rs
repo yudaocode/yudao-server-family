@@ -12,9 +12,9 @@ use crate::InfraCtx;
 pub(crate) fn admin_router() -> Router<InfraCtx> {
     Access::AUTHENTICATED.apply(Router::new().route(
         "/infra/redis/get-monitor-info",
-        permission(
-            get(handler::get_redis_monitor_info),
+        get(permission(
+            handler::get_redis_monitor_info,
             "infra:redis:get-monitor-info",
-        ),
+        )),
     ))
 }

@@ -8,6 +8,7 @@ use axum::routing::{delete, get, post, put};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{MAX_REQUEST_BODY_BYTES, RequestParams, ValidatedJson, multipart_error};
 use yudao_framework::{Error, Result};
@@ -32,54 +33,30 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
             )
             .route("/infra/file/presigned-url", get(get_file_presigned_url))
             .route("/infra/file/create", post(create_file))
-            .route(
-                "/infra/file/get",
-                permission(get(get_file), "infra:file:query"),
-            )
-            .route(
-                "/infra/file/delete",
-                permission(delete(delete_file), "infra:file:delete"),
-            )
-            .route(
-                "/infra/file/delete-list",
-                permission(delete(delete_file_list), "infra:file:delete"),
-            )
-            .route(
-                "/infra/file/page",
-                permission(get(get_file_page), "infra:file:query"),
-            )
+            .route("/infra/file/get", get(get_file))
+            .route("/infra/file/delete", delete(delete_file))
+            .route("/infra/file/delete-list", delete(delete_file_list))
+            .route("/infra/file/page", get(get_file_page))
             .route(
                 "/infra/file-config/create",
-                permission(post(create_file_config), "infra:file-config:create"),
+                post(permission(create_file_config, "infra:file-config:create")),
             )
             .route(
                 "/infra/file-config/update",
-                permission(put(update_file_config), "infra:file-config:update"),
+                put(permission(update_file_config, "infra:file-config:update")),
             )
             .route(
                 "/infra/file-config/update-master",
-                permission(put(update_file_config_master), "infra:file-config:update"),
+                put(update_file_config_master),
             )
-            .route(
-                "/infra/file-config/delete",
-                permission(delete(delete_file_config), "infra:file-config:delete"),
-            )
+            .route("/infra/file-config/delete", delete(delete_file_config))
             .route(
                 "/infra/file-config/delete-list",
-                permission(delete(delete_file_config_list), "infra:file-config:delete"),
+                delete(delete_file_config_list),
             )
-            .route(
-                "/infra/file-config/get",
-                permission(get(get_file_config), "infra:file-config:query"),
-            )
-            .route(
-                "/infra/file-config/page",
-                permission(get(get_file_config_page), "infra:file-config:query"),
-            )
-            .route(
-                "/infra/file-config/test",
-                permission(get(test_file_config), "infra:file-config:query"),
-            ),
+            .route("/infra/file-config/get", get(get_file_config))
+            .route("/infra/file-config/page", get(get_file_config_page))
+            .route("/infra/file-config/test", get(test_file_config)),
     );
     public.merge(admin)
 }
@@ -160,28 +137,37 @@ async fn create_file(
 
 #[utoipa::path(get, path = "/admin-api/infra/file/get", tag = "管理后台 - 文件存储", summary = "获得文件", params(("id" = i64, Query)))]
 async fn get_file(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<FileRespVo>> {
-    let file = service::get_file(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:file:query").await?;
+    let file = service::get_file(&ctx.db, id).await?;
     Ok(CommonResult::success(Some(file.into())))
 }
 
 #[utoipa::path(delete, path = "/admin-api/infra/file/delete", tag = "管理后台 - 文件存储", summary = "删除文件", params(("id" = i64, Query)))]
 async fn delete_file(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_file(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:file:delete").await?;
+    service::delete_file(&ctx.db, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/infra/file/delete-list", tag = "管理后台 - 文件存储", summary = "批量删除文件", params(("ids" = Vec<i64>, Query)))]
 async fn delete_file_list(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_file_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
+    auth.has_permission("infra:file:delete").await?;
+    service::delete_file_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -192,6 +178,7 @@ async fn delete_file_list(
     summary = "获得文件分页"
 )]
 async fn get_file_page(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<FileRespVo>>> {
@@ -201,6 +188,7 @@ async fn get_file_page(
         r#type: params.prop_string("type"),
         create_time: params.prop_datetime_range("createTime")?,
     };
+    auth.has_permission("infra:file:query").await?;
     let result = service::get_file_page(&ctx.db, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
@@ -282,39 +270,50 @@ async fn update_file_config(
 
 #[utoipa::path(put, path = "/admin-api/infra/file-config/update-master", tag = "管理后台 - 文件配置", summary = "更新文件配置为 Master", params(("id" = i64, Query)))]
 async fn update_file_config_master(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    file_config::update_file_config_master(&ctx.db, caller.operator(), params.required_long("id")?)
-        .await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:file-config:update").await?;
+    file_config::update_file_config_master(&ctx.db, caller.operator(), id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/infra/file-config/delete", tag = "管理后台 - 文件配置", summary = "删除文件配置", params(("id" = i64, Query)))]
 async fn delete_file_config(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    file_config::delete_file_config(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:file-config:delete").await?;
+    file_config::delete_file_config(&ctx.db, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/infra/file-config/delete-list", tag = "管理后台 - 文件配置", summary = "批量删除文件配置", params(("ids" = Vec<i64>, Query)))]
 async fn delete_file_config_list(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    file_config::delete_file_config_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
+    auth.has_permission("infra:file-config:delete").await?;
+    file_config::delete_file_config_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(get, path = "/admin-api/infra/file-config/get", tag = "管理后台 - 文件配置", summary = "获得文件配置", params(("id" = i64, Query)))]
 async fn get_file_config(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<FileConfigRespVo>> {
-    let config = file_config::select_by_id(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:file-config:query").await?;
+    let config = file_config::select_by_id(&ctx.db, id).await?;
     Ok(CommonResult::success(
         config.map(file_config_resp).transpose()?,
     ))
@@ -327,6 +326,7 @@ async fn get_file_config(
     summary = "获得文件配置分页"
 )]
 async fn get_file_config_page(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<FileConfigRespVo>>> {
@@ -336,6 +336,7 @@ async fn get_file_config_page(
         storage: params.prop_i32("storage")?,
         create_time: params.prop_datetime_range("createTime")?,
     };
+    auth.has_permission("infra:file-config:query").await?;
     let result = file_config::get_file_config_page(&ctx.db, page, query).await?;
     let list = result
         .list
@@ -350,12 +351,13 @@ async fn get_file_config_page(
 
 #[utoipa::path(get, path = "/admin-api/infra/file-config/test", tag = "管理后台 - 文件配置", summary = "测试文件配置是否正确", params(("id" = i64, Query)))]
 async fn test_file_config(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<String>> {
-    let url =
-        file_config::test_file_config(&ctx.db, caller.operator(), params.required_long("id")?)
-            .await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:file-config:query").await?;
+    let url = file_config::test_file_config(&ctx.db, caller.operator(), id).await?;
     Ok(CommonResult::success(Some(url)))
 }

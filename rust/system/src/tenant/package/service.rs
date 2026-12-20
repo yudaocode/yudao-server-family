@@ -72,6 +72,7 @@ impl<'a> TenantPackageService<'a> {
         let name = req.name.unwrap_or_default();
         validate_name_unique(&self.ctx.db, None, &name).await?;
         let model = tenant_package::ActiveModel {
+            id: yudao_framework::db::request_id(self.ctx.db.get_database_backend(), req.id),
             name: Set(name),
             status: Set(req.status.unwrap_or_default() as i16),
             remark: Set(req.remark),

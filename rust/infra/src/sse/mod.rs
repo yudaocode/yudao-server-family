@@ -15,7 +15,7 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
             .route("/infra/sse/get-config", get(handler::get_sse_config))
             .route(
                 "/infra/sse/send-demo",
-                permission(post(handler::send_demo_message), "infra:sse:send"),
+                post(permission(handler::send_demo_message, "infra:sse:send")),
             ),
     )
 }

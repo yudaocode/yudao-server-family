@@ -8,6 +8,7 @@ use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, TextBody, ValidatedJson};
 
@@ -32,28 +33,19 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     let channel = Router::new()
         .route(
             "/system/sms-channel/create",
-            permission(post(create_channel), "system:sms-channel:create"),
+            post(permission(create_channel, "system:sms-channel:create")),
         )
         .route(
             "/system/sms-channel/update",
-            permission(put(update_channel), "system:sms-channel:update"),
+            put(permission(update_channel, "system:sms-channel:update")),
         )
-        .route(
-            "/system/sms-channel/delete",
-            permission(delete(delete_channel), "system:sms-channel:delete"),
-        )
+        .route("/system/sms-channel/delete", delete(delete_channel))
         .route(
             "/system/sms-channel/delete-list",
-            permission(delete(delete_channel_list), "system:sms-channel:delete"),
+            delete(delete_channel_list),
         )
-        .route(
-            "/system/sms-channel/get",
-            permission(get(get_channel), "system:sms-channel:query"),
-        )
-        .route(
-            "/system/sms-channel/page",
-            permission(get(get_channel_page), "system:sms-channel:query"),
-        )
+        .route("/system/sms-channel/get", get(get_channel))
+        .route("/system/sms-channel/page", get(get_channel_page))
         .route(
             "/system/sms-channel/list-all-simple",
             get(get_simple_channels),
@@ -62,28 +54,19 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     let template = Router::new()
         .route(
             "/system/sms-template/create",
-            permission(post(create_template), "system:sms-template:create"),
+            post(permission(create_template, "system:sms-template:create")),
         )
         .route(
             "/system/sms-template/update",
-            permission(put(update_template), "system:sms-template:update"),
+            put(permission(update_template, "system:sms-template:update")),
         )
-        .route(
-            "/system/sms-template/delete",
-            permission(delete(delete_template), "system:sms-template:delete"),
-        )
+        .route("/system/sms-template/delete", delete(delete_template))
         .route(
             "/system/sms-template/delete-list",
-            permission(delete(delete_template_list), "system:sms-template:delete"),
+            delete(delete_template_list),
         )
-        .route(
-            "/system/sms-template/get",
-            permission(get(get_template), "system:sms-template:query"),
-        )
-        .route(
-            "/system/sms-template/page",
-            permission(get(get_template_page), "system:sms-template:query"),
-        )
+        .route("/system/sms-template/get", get(get_template))
+        .route("/system/sms-template/page", get(get_template_page))
         .route(
             "/system/sms-template/list-all-simple",
             get(get_simple_templates),
@@ -94,30 +77,18 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         )
         .route(
             "/system/sms-template/export-excel",
-            with_operate_type(
-                permission(get(export_templates), "system:sms-template:export"),
-                operate_type::EXPORT,
-            ),
+            with_operate_type(get(export_templates), operate_type::EXPORT),
         )
         .route(
             "/system/sms-template/send-sms",
-            permission(post(send_sms), "system:sms-template:send-sms"),
+            post(permission(send_sms, "system:sms-template:send-sms")),
         );
     let log = Router::new()
-        .route(
-            "/system/sms-log/page",
-            permission(get(get_log_page), "system:sms-log:query"),
-        )
-        .route(
-            "/system/sms-log/get",
-            permission(get(get_log), "system:sms-log:query"),
-        )
+        .route("/system/sms-log/page", get(get_log_page))
+        .route("/system/sms-log/get", get(get_log))
         .route(
             "/system/sms-log/export-excel",
-            with_operate_type(
-                permission(get(export_logs), "system:sms-log:export"),
-                operate_type::EXPORT,
-            ),
+            with_operate_type(get(export_logs), operate_type::EXPORT),
         );
     // Java `SmsCallbackController`：`@PermitAll` + `@TenantIgnore`
     let callback = Access::PERMIT_ALL_TENANT_IGNORE.apply(
@@ -156,28 +127,37 @@ async fn update_channel(
 
 #[utoipa::path(delete, path = "/admin-api/system/sms-channel/delete", tag = "管理后台 - 短信渠道", summary = "删除短信渠道", params(("id" = i64, Query)))]
 async fn delete_channel(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_sms_channel(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:sms-channel:delete").await?;
+    service::delete_sms_channel(&ctx.db, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/system/sms-channel/delete-list", tag = "管理后台 - 短信渠道", summary = "批量删除短信渠道", params(("ids" = Vec<i64>, Query)))]
 async fn delete_channel_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_sms_channel_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
+    auth.has_permission("system:sms-channel:delete").await?;
+    service::delete_sms_channel_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(get, path = "/admin-api/system/sms-channel/get", tag = "管理后台 - 短信渠道", summary = "获得短信渠道", params(("id" = i64, Query)))]
 async fn get_channel(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<SmsChannelRespVo>> {
-    let channel = service::get_sms_channel(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:sms-channel:query").await?;
+    let channel = service::get_sms_channel(&ctx.db, id).await?;
     Ok(CommonResult::success(channel.map(Into::into)))
 }
 
@@ -188,6 +168,7 @@ async fn get_channel(
     summary = "获得短信渠道分页"
 )]
 async fn get_channel_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<SmsChannelRespVo>>> {
@@ -197,6 +178,7 @@ async fn get_channel_page(
         signature: params.prop_string("signature"),
         create_time: params.prop_datetime_range("createTime")?,
     };
+    auth.has_permission("system:sms-channel:query").await?;
     let result = service::get_sms_channel_page(&ctx.db, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
@@ -246,28 +228,37 @@ async fn update_template(
 
 #[utoipa::path(delete, path = "/admin-api/system/sms-template/delete", tag = "管理后台 - 短信模板", summary = "删除短信模板", params(("id" = i64, Query)))]
 async fn delete_template(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_sms_template(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:sms-template:delete").await?;
+    service::delete_sms_template(&ctx.db, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/system/sms-template/delete-list", tag = "管理后台 - 短信模板", summary = "批量删除短信模板", params(("ids" = Vec<i64>, Query)))]
 async fn delete_template_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_sms_template_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
+    auth.has_permission("system:sms-template:delete").await?;
+    service::delete_sms_template_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(get, path = "/admin-api/system/sms-template/get", tag = "管理后台 - 短信模板", summary = "获得短信模板", params(("id" = i64, Query)))]
 async fn get_template(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<SmsTemplateRespVo>> {
-    let template = service::get_sms_template(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:sms-template:query").await?;
+    let template = service::get_sms_template(&ctx.db, id).await?;
     Ok(CommonResult::success(template.map(Into::into)))
 }
 
@@ -290,10 +281,12 @@ fn template_page_query(params: &RequestParams) -> Result<TemplatePageQuery> {
     summary = "获得短信模板分页"
 )]
 async fn get_template_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<SmsTemplateRespVo>>> {
     let page = params.page_param()?;
+    auth.has_permission("system:sms-template:query").await?;
     let result =
         service::get_sms_template_page(&ctx.db, page, template_page_query(&params)?).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
@@ -327,8 +320,13 @@ async fn get_simple_templates(
     tag = "管理后台 - 短信模板",
     summary = "导出短信模板 Excel"
 )]
-async fn export_templates(State(ctx): State<Ctx>, params: RequestParams) -> Result<ExcelFile> {
+async fn export_templates(
+    auth: Authorize,
+    State(ctx): State<Ctx>,
+    params: RequestParams,
+) -> Result<ExcelFile> {
     let page = params.page_param()?.without_paging();
+    auth.has_permission("system:sms-template:export").await?;
     let list = service::get_sms_template_page(&ctx.db, page, template_page_query(&params)?)
         .await?
         .list;
@@ -418,20 +416,25 @@ fn log_page_query(params: &RequestParams) -> Result<LogPageQuery> {
     summary = "获得短信日志分页"
 )]
 async fn get_log_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<SmsLogRespVo>>> {
     let page = params.page_param()?;
+    auth.has_permission("system:sms-log:query").await?;
     let result = service::get_sms_log_page(&ctx.db, page, log_page_query(&params)?).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
 #[utoipa::path(get, path = "/admin-api/system/sms-log/get", tag = "管理后台 - 短信日志", summary = "获得短信日志", params(("id" = i64, Query)))]
 async fn get_log(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<SmsLogRespVo>> {
-    let log = service::get_sms_log(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:sms-log:query").await?;
+    let log = service::get_sms_log(&ctx.db, id).await?;
     Ok(CommonResult::success(log.map(Into::into)))
 }
 
@@ -442,8 +445,13 @@ async fn get_log(
     tag = "管理后台 - 短信日志",
     summary = "导出短信日志 Excel"
 )]
-async fn export_logs(State(ctx): State<Ctx>, params: RequestParams) -> Result<ExcelFile> {
+async fn export_logs(
+    auth: Authorize,
+    State(ctx): State<Ctx>,
+    params: RequestParams,
+) -> Result<ExcelFile> {
     let page = params.page_param()?.without_paging();
+    auth.has_permission("system:sms-log:export").await?;
     let list = service::get_sms_log_page(&ctx.db, page, log_page_query(&params)?)
         .await?
         .list;

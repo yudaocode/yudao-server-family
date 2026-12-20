@@ -29,33 +29,30 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
         Router::new()
             .route(
                 "/infra/data-source-config/create",
-                permission(post(handler::create), "infra:data-source-config:create"),
+                post(permission(
+                    handler::create,
+                    "infra:data-source-config:create",
+                )),
             )
             .route(
                 "/infra/data-source-config/update",
-                permission(put(handler::update), "infra:data-source-config:update"),
+                put(permission(
+                    handler::update,
+                    "infra:data-source-config:update",
+                )),
             )
             .route(
                 "/infra/data-source-config/delete",
-                permission(
-                    delete(handler::delete_one),
-                    "infra:data-source-config:delete",
-                ),
+                delete(handler::delete_one),
             )
             .route(
                 "/infra/data-source-config/delete-list",
-                permission(
-                    delete(handler::delete_list),
-                    "infra:data-source-config:delete",
-                ),
+                delete(handler::delete_list),
             )
-            .route(
-                "/infra/data-source-config/get",
-                permission(get(handler::get_one), "infra:data-source-config:query"),
-            )
+            .route("/infra/data-source-config/get", get(handler::get_one))
             .route(
                 "/infra/data-source-config/list",
-                permission(get(handler::list), "infra:data-source-config:query"),
+                get(permission(handler::list, "infra:data-source-config:query")),
             ),
     )
 }

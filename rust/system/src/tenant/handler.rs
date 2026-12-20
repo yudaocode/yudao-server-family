@@ -10,6 +10,7 @@ use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
@@ -33,34 +34,19 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         Router::new()
             .route(
                 "/system/tenant/create",
-                permission(post(create_tenant), "system:tenant:create"),
+                post(permission(create_tenant, "system:tenant:create")),
             )
             .route(
                 "/system/tenant/update",
-                permission(put(update_tenant), "system:tenant:update"),
+                put(permission(update_tenant, "system:tenant:update")),
             )
-            .route(
-                "/system/tenant/delete",
-                permission(delete(delete_tenant), "system:tenant:delete"),
-            )
-            .route(
-                "/system/tenant/delete-list",
-                permission(delete(delete_tenant_list), "system:tenant:delete"),
-            )
-            .route(
-                "/system/tenant/get",
-                permission(get(get_tenant), "system:tenant:query"),
-            )
-            .route(
-                "/system/tenant/page",
-                permission(get(get_tenant_page), "system:tenant:query"),
-            )
+            .route("/system/tenant/delete", delete(delete_tenant))
+            .route("/system/tenant/delete-list", delete(delete_tenant_list))
+            .route("/system/tenant/get", get(get_tenant))
+            .route("/system/tenant/page", get(get_tenant_page))
             .route(
                 "/system/tenant/export-excel",
-                with_operate_type(
-                    permission(get(export_tenant), "system:tenant:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_tenant), operate_type::EXPORT),
             ),
     );
     public.merge(admin)
@@ -92,11 +78,13 @@ async fn update_tenant(
 
 #[utoipa::path(delete, path = "/admin-api/system/tenant/delete", tag = "管理后台 - 租户", summary = "删除租户", params(("id" = i64, Query)))]
 async fn delete_tenant(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:tenant:delete").await?;
     TenantAdminService::new(&ctx, &caller)
         .delete_tenant(id)
         .await?;
@@ -105,11 +93,13 @@ async fn delete_tenant(
 
 #[utoipa::path(delete, path = "/admin-api/system/tenant/delete-list", tag = "管理后台 - 租户", summary = "批量删除租户", params(("ids" = Vec<i64>, Query)))]
 async fn delete_tenant_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let ids = params.required_long_list("ids")?;
+    auth.has_permission("system:tenant:delete").await?;
     TenantAdminService::new(&ctx, &caller)
         .delete_tenant_list(&ids)
         .await?;
@@ -118,11 +108,13 @@ async fn delete_tenant_list(
 
 #[utoipa::path(get, path = "/admin-api/system/tenant/get", tag = "管理后台 - 租户", summary = "获得租户", params(("id" = i64, Query)))]
 async fn get_tenant(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<TenantRespVo>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:tenant:query").await?;
     let tenant = TenantAdminService::new(&ctx, &caller)
         .get_tenant(id)
         .await?;
@@ -136,11 +128,13 @@ async fn get_tenant(
     summary = "获得租户分页"
 )]
 async fn get_tenant_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<TenantRespVo>>> {
-    let result = query_tenant_page(&ctx, &caller, &params, false).await?;
+    let result =
+        query_tenant_page(&ctx, &caller, &params, &auth, "system:tenant:query", false).await?;
     Ok(CommonResult::success(Some(result.map(TenantRespVo::full))))
 }
 
@@ -149,6 +143,8 @@ async fn query_tenant_page(
     ctx: &Ctx,
     caller: &Caller,
     params: &RequestParams,
+    auth: &Authorize,
+    permission_code: &str,
     export: bool,
 ) -> Result<PageResult<TenantModel>> {
     let mut page = params.page_param()?;
@@ -162,6 +158,7 @@ async fn query_tenant_page(
         status: params.prop_i32("status")?,
         create_time: params.prop_datetime_range("createTime")?,
     };
+    auth.has_permission(permission_code).await?;
     TenantAdminService::new(ctx, caller)
         .get_tenant_page(page, query)
         .await
@@ -174,11 +171,14 @@ async fn query_tenant_page(
     summary = "导出租户 Excel"
 )]
 async fn export_tenant(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<ExcelFile> {
-    let list = query_tenant_page(&ctx, &caller, &params, true).await?.list;
+    let list = query_tenant_page(&ctx, &caller, &params, &auth, "system:tenant:export", true)
+        .await?
+        .list;
     let dict = load_dict_table(&ctx.db, &[dict_types::COMMON_STATUS]).await?;
     let mut sheet = ExcelSheet::new(
         "数据",

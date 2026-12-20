@@ -56,6 +56,7 @@ pub(super) async fn create_file_config<C: ConnectionTrait>(
     let config = parse_client_config(storage, req.config.as_ref().expect("已校验"))?;
     let now = yudao_framework::common::util::time::now();
     let model = ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         name: Set(req.name.unwrap_or_default()),
         storage: Set(storage as i16),
         remark: Set(req.remark),
@@ -65,7 +66,6 @@ pub(super) async fn create_file_config<C: ConnectionTrait>(
         updater: Set(operator),
         create_time: Set(now),
         update_time: Set(now),
-        ..Default::default()
     };
     Ok(yudao_framework::db::insert(db, model)
         .await?

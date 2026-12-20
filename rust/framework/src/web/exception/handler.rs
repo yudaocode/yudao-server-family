@@ -4,16 +4,28 @@
 use axum::response::{IntoResponse, Response};
 
 use crate::apilog::InternalErrorInfo;
-use crate::common::exception::{Error, global};
+use crate::common::exception::{Error, Located, global};
 use crate::common::pojo::CommonResult;
 
-/// 系统异常的错误链，供 API 错误日志使用（Rust 没有 Java 的异常堆栈）。
+/// 系统异常的错误链与产生位置，供 API 错误日志使用（Rust 没有 Java 的异常堆栈，栈只记产生位置一帧）。
 fn internal_info(source: &(dyn std::error::Error + 'static)) -> InternalErrorInfo {
     let mut messages = vec![source.to_string()];
     let mut current = source.source();
     while let Some(cause) = current {
         messages.push(cause.to_string());
         current = cause.source();
+    }
+    let site = source.downcast_ref::<Located>().map(Located::site);
+    let mut chain = messages[0].clone();
+    if let Some(site) = &site {
+        chain.push_str(&format!(
+            "\n\tat {}.{}({}:{})",
+            site.class_name, site.method_name, site.file_name, site.line_number
+        ));
+    }
+    for cause in &messages[1..] {
+        chain.push_str("\nCaused by: ");
+        chain.push_str(cause);
     }
     InternalErrorInfo {
         name: format!("{source:?}")
@@ -23,7 +35,8 @@ fn internal_info(source: &(dyn std::error::Error + 'static)) -> InternalErrorInf
             .to_owned(),
         message: messages[0].clone(),
         root_cause: messages.last().cloned().unwrap_or_default(),
-        chain: messages.join("\nCaused by: "),
+        chain,
+        site,
     }
 }
 
@@ -103,6 +116,27 @@ mod tests {
         let error = Error::service(ErrorCode::new(0, "成功"));
         let (_, body) = body_of(error.into_response()).await;
         assert_eq!(body, json!({"code": 500, "msg": "系统异常", "data": null}));
+    }
+
+    /// 错误日志的类名、文件名、方法名与行号取 `Error::internal` 的调用处。
+    #[test]
+    fn internal_error_records_site() {
+        let line = line!() + 1;
+        let error = Error::internal("boom");
+        let Error::Internal(source) = error else {
+            panic!("应为系统异常");
+        };
+        let info = super::internal_info(source.as_ref());
+        let site = info.site.expect("应记录产生位置");
+        assert_eq!(site.file_name, "handler.rs");
+        assert_eq!(site.line_number, line as i32);
+        assert_eq!(site.method_name, "internal_error_records_site");
+        assert_eq!(
+            site.class_name,
+            "yudao_framework::web::exception::handler::tests"
+        );
+        assert_eq!(info.message, "boom");
+        assert!(info.chain.starts_with("boom\n\tat yudao_framework::web::exception::handler::tests.internal_error_records_site(handler.rs:"));
     }
 
     #[tokio::test]

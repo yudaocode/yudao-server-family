@@ -9,8 +9,9 @@ use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
-use yudao_framework::security::{Access, Caller, permission};
-use yudao_framework::web::RequestParams;
+use yudao_framework::security::Authorize;
+use yudao_framework::security::{Access, Caller};
+use yudao_framework::web::{RequestParams, ServletParams};
 
 use super::writer::{self, AccessLogPageQuery, ErrorLogPageQuery};
 use crate::InfraCtx;
@@ -20,42 +21,21 @@ use crate::enums::dict_types;
 pub(crate) fn admin_router() -> Router<InfraCtx> {
     Access::AUTHENTICATED.apply(
         Router::new()
-            .route(
-                "/infra/api-access-log/page",
-                permission(get(get_access_log_page), "infra:api-access-log:query"),
-            )
-            .route(
-                "/infra/api-access-log/get",
-                permission(get(get_access_log), "infra:api-access-log:query"),
-            )
-            .route(
-                "/infra/api-error-log/page",
-                permission(get(get_error_log_page), "infra:api-error-log:query"),
-            )
-            .route(
-                "/infra/api-error-log/get",
-                permission(get(get_error_log), "infra:api-error-log:query"),
-            )
+            .route("/infra/api-access-log/page", get(get_access_log_page))
+            .route("/infra/api-access-log/get", get(get_access_log))
+            .route("/infra/api-error-log/page", get(get_error_log_page))
+            .route("/infra/api-error-log/get", get(get_error_log))
             .route(
                 "/infra/api-access-log/export-excel",
-                with_operate_type(
-                    permission(get(export_access_log), "infra:api-access-log:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_access_log), operate_type::EXPORT),
             )
             .route(
                 "/infra/api-error-log/export-excel",
-                with_operate_type(
-                    permission(get(export_error_log), "infra:api-error-log:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_error_log), operate_type::EXPORT),
             )
             .route(
                 "/infra/api-error-log/update-status",
-                permission(
-                    put(update_error_log_status),
-                    "infra:api-error-log:update-status",
-                ),
+                put(update_error_log_status),
             ),
     )
 }
@@ -179,11 +159,13 @@ impl From<api_error_log::Model> for ApiErrorLogRespVo {
     summary = "获得API 访问日志分页"
 )]
 async fn get_access_log_page(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<ApiAccessLogRespVo>>> {
     let page = params.page_param()?;
+    auth.has_permission("infra:api-access-log:query").await?;
     let query = access_log_page_query(&params)?;
     let result = writer::get_api_access_log_page(&ctx.db, &caller.tenant, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
@@ -208,11 +190,13 @@ fn access_log_page_query(params: &RequestParams) -> Result<AccessLogPageQuery> {
     summary = "导出API 访问日志 Excel"
 )]
 async fn export_access_log(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<ExcelFile> {
     let page = params.page_param()?.without_paging();
+    auth.has_permission("infra:api-access-log:export").await?;
     let query = access_log_page_query(&params)?;
     let list = writer::get_api_access_log_page(&ctx.db, &caller.tenant, page, query)
         .await?
@@ -272,12 +256,14 @@ async fn export_access_log(
 
 #[utoipa::path(get, path = "/admin-api/infra/api-access-log/get", tag = "管理后台 - API 访问日志", summary = "获得API 访问日志", params(("id" = i64, Query)))]
 async fn get_access_log(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<ApiAccessLogRespVo>> {
-    let log =
-        writer::get_api_access_log(&ctx.db, &caller.tenant, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:api-access-log:query").await?;
+    let log = writer::get_api_access_log(&ctx.db, &caller.tenant, id).await?;
     Ok(CommonResult::success(log.map(Into::into)))
 }
 
@@ -288,11 +274,13 @@ async fn get_access_log(
     summary = "获得 API 错误日志分页"
 )]
 async fn get_error_log_page(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<ApiErrorLogRespVo>>> {
     let page = params.page_param()?;
+    auth.has_permission("infra:api-error-log:query").await?;
     let query = error_log_page_query(&params)?;
     let result = writer::get_api_error_log_page(&ctx.db, &caller.tenant, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
@@ -316,11 +304,13 @@ fn error_log_page_query(params: &RequestParams) -> Result<ErrorLogPageQuery> {
     summary = "导出 API 错误日志 Excel"
 )]
 async fn export_error_log(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<ExcelFile> {
     let page = params.page_param()?.without_paging();
+    auth.has_permission("infra:api-error-log:export").await?;
     let query = error_log_page_query(&params)?;
     let list = writer::get_api_error_log_page(&ctx.db, &caller.tenant, page, query)
         .await?
@@ -394,23 +384,29 @@ async fn export_error_log(
 
 #[utoipa::path(get, path = "/admin-api/infra/api-error-log/get", tag = "管理后台 - API 错误日志", summary = "获得 API 错误日志", params(("id" = i64, Query)))]
 async fn get_error_log(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<ApiErrorLogRespVo>> {
-    let log =
-        writer::get_api_error_log(&ctx.db, &caller.tenant, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:api-error-log:query").await?;
+    let log = writer::get_api_error_log(&ctx.db, &caller.tenant, id).await?;
     Ok(CommonResult::success(log.map(Into::into)))
 }
 
 #[utoipa::path(put, path = "/admin-api/infra/api-error-log/update-status", tag = "管理后台 - API 错误日志", summary = "更新 API 错误日志的状态", params(("id" = i64, Query), ("processStatus" = i32, Query)))]
+/// Spring Boot 默认的 `FormContentFilter` 把 PUT 的表单体合入请求参数（查询串的值在前）。
 async fn update_error_log_status(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     caller: Caller,
-    params: RequestParams,
+    ServletParams(params): ServletParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     let status = params.required_long("processStatus")?;
+    auth.has_permission("infra:api-error-log:update-status")
+        .await?;
     writer::update_api_error_log_process(
         &ctx.db,
         &caller.tenant,

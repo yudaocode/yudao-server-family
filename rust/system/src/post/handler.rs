@@ -7,6 +7,7 @@ use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 
@@ -22,36 +23,21 @@ pub(crate) fn admin_router() -> Router<Ctx> {
         Router::new()
             .route(
                 "/system/post/create",
-                permission(post(create_post), "system:post:create"),
+                post(permission(create_post, "system:post:create")),
             )
             .route(
                 "/system/post/update",
-                permission(put(update_post), "system:post:update"),
+                put(permission(update_post, "system:post:update")),
             )
-            .route(
-                "/system/post/delete",
-                permission(delete(delete_post), "system:post:delete"),
-            )
-            .route(
-                "/system/post/delete-list",
-                permission(delete(delete_post_list), "system:post:delete"),
-            )
-            .route(
-                "/system/post/get",
-                permission(get(get_post), "system:post:query"),
-            )
+            .route("/system/post/delete", delete(delete_post))
+            .route("/system/post/delete-list", delete(delete_post_list))
+            .route("/system/post/get", get(get_post))
             .route("/system/post/list-all-simple", get(get_simple_post_list))
             .route("/system/post/simple-list", get(get_simple_post_list))
-            .route(
-                "/system/post/page",
-                permission(get(get_post_page), "system:post:query"),
-            )
+            .route("/system/post/page", get(get_post_page))
             .route(
                 "/system/post/export-excel",
-                with_operate_type(
-                    permission(get(export_post), "system:post:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_post), operate_type::EXPORT),
             ),
     )
 }
@@ -78,33 +64,39 @@ async fn update_post(
 
 #[utoipa::path(delete, path = "/admin-api/system/post/delete", tag = "管理后台 - 岗位", summary = "删除岗位", params(("id" = i64, Query)))]
 async fn delete_post(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:post:delete").await?;
     service::delete_post(&ctx.db, &caller.tenant, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/system/post/delete-list", tag = "管理后台 - 岗位", summary = "批量删除岗位", params(("ids" = Vec<i64>, Query)))]
 async fn delete_post_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    let ids = params.required_long_list("ids")?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
+    auth.has_permission("system:post:delete").await?;
     service::delete_post_list(&ctx.db, &caller.tenant, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(get, path = "/admin-api/system/post/get", tag = "管理后台 - 岗位", summary = "获得岗位信息", params(("id" = i64, Query)))]
 async fn get_post(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<PostRespVo>> {
     let id = params.required_long("id")?;
+    auth.has_permission("system:post:query").await?;
     let post = service::get_post(&ctx.db, &caller.tenant, id).await?;
     Ok(CommonResult::success(post.map(Into::into)))
 }
@@ -138,11 +130,12 @@ async fn get_simple_post_list(
     summary = "获得岗位分页列表"
 )]
 async fn get_post_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<PostRespVo>>> {
-    let result = query_post_page(&ctx, &caller, &params, false).await?;
+    let result = query_post_page(&ctx, &caller, &params, &auth, "system:post:query", false).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
@@ -151,6 +144,8 @@ async fn query_post_page(
     ctx: &Ctx,
     caller: &Caller,
     params: &RequestParams,
+    auth: &Authorize,
+    permission_code: &str,
     export: bool,
 ) -> Result<PageResult<PostModel>> {
     let mut page = params.page_param()?;
@@ -160,6 +155,7 @@ async fn query_post_page(
     let code = params.prop_string("code");
     let name = params.prop_string("name");
     let status = params.prop_i32("status")?;
+    auth.has_permission(permission_code).await?;
     service::get_post_page(
         &ctx.db,
         &caller.tenant,
@@ -178,11 +174,14 @@ async fn query_post_page(
     summary = "岗位管理"
 )]
 async fn export_post(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<ExcelFile> {
-    let list = query_post_page(&ctx, &caller, &params, true).await?.list;
+    let list = query_post_page(&ctx, &caller, &params, &auth, "system:post:export", true)
+        .await?
+        .list;
     let dict = load_dict_table(&ctx.db, &[dict_types::COMMON_STATUS]).await?;
     let mut sheet = ExcelSheet::new(
         "岗位列表",

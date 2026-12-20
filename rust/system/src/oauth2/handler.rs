@@ -87,7 +87,7 @@ async fn delete_oauth2_client_list(
     auth: Authorize,
     ServletParams(params): ServletParams,
 ) -> Result<CommonResult<bool>> {
-    let ids = params.required_long_list("ids")?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
     auth.has_permission("system:oauth2-client:delete").await?;
     client::delete_oauth2_client_list(&ctx.db, caller.operator(), &ids).await?;
     Ok(CommonResult::success(Some(true)))

@@ -4,7 +4,7 @@ use axum::extract::State;
 use sea_orm::QueryOrder;
 use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::common::util::json::JsonLong;
-use yudao_framework::security::Caller;
+use yudao_framework::security::{Authorize, Caller};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
 
@@ -40,10 +40,13 @@ pub(super) async fn update(
 
 #[utoipa::path(delete, path = "/admin-api/infra/data-source-config/delete", tag = "管理后台 - 数据源配置", summary = "删除数据源配置", params(("id" = i64, Query)))]
 pub(super) async fn delete_one(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
+    auth.has_permission("infra:data-source-config:delete")
+        .await?;
     if select_by_id(&ctx.db, id).await?.is_none() {
         return Err(Error::service(DATA_SOURCE_CONFIG_NOT_EXISTS));
     }
@@ -53,19 +56,26 @@ pub(super) async fn delete_one(
 
 #[utoipa::path(delete, path = "/admin-api/infra/data-source-config/delete-list", tag = "管理后台 - 数据源配置", summary = "批量删除数据源配置", params(("ids" = Vec<i64>, Query)))]
 pub(super) async fn delete_list(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    delete_data_source_config_list(&ctx.db, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
+    auth.has_permission("infra:data-source-config:delete")
+        .await?;
+    delete_data_source_config_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(get, path = "/admin-api/infra/data-source-config/get", tag = "管理后台 - 数据源配置", summary = "获得数据源配置", params(("id" = i64, Query)))]
 pub(super) async fn get_one(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<DataSourceConfigRespVo>> {
     let id = params.required_long("id")?;
+    auth.has_permission("infra:data-source-config:query")
+        .await?;
     if id == ID_MASTER {
         return Ok(CommonResult::success(
             ctx.datasource.master_url.as_deref().and_then(master_config),

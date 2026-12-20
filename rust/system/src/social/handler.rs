@@ -6,6 +6,7 @@ use yudao_framework::apilog::with_sanitize_keys;
 use yudao_framework::common::enums::user_type;
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::{RequestParams, ValidatedJson};
@@ -34,41 +35,29 @@ pub(crate) fn admin_router() -> Router<Ctx> {
                 "/system/social-user/get-bind-list",
                 get(get_bind_social_user_list),
             )
-            .route(
-                "/system/social-user/get",
-                permission(get(get_social_user), "system:social-user:query"),
-            )
-            .route(
-                "/system/social-user/page",
-                permission(get(get_social_user_page), "system:social-user:query"),
-            )
+            .route("/system/social-user/get", get(get_social_user))
+            .route("/system/social-user/page", get(get_social_user_page))
             .route(
                 "/system/social-client/create",
-                permission(post(create_social_client), "system:social-client:create"),
+                post(permission(
+                    create_social_client,
+                    "system:social-client:create",
+                )),
             )
             .route(
                 "/system/social-client/update",
-                permission(put(update_social_client), "system:social-client:update"),
+                put(permission(
+                    update_social_client,
+                    "system:social-client:update",
+                )),
             )
-            .route(
-                "/system/social-client/delete",
-                permission(delete(delete_social_client), "system:social-client:delete"),
-            )
+            .route("/system/social-client/delete", delete(delete_social_client))
             .route(
                 "/system/social-client/delete-list",
-                permission(
-                    delete(delete_social_client_list),
-                    "system:social-client:delete",
-                ),
+                delete(delete_social_client_list),
             )
-            .route(
-                "/system/social-client/get",
-                permission(get(get_social_client), "system:social-client:query"),
-            )
-            .route(
-                "/system/social-client/page",
-                permission(get(get_social_client_page), "system:social-client:query"),
-            ),
+            .route("/system/social-client/get", get(get_social_client))
+            .route("/system/social-client/page", get(get_social_client_page)),
     );
     bind.merge(authenticated)
 }
@@ -147,12 +136,14 @@ async fn get_bind_social_user_list(
 
 #[utoipa::path(get, path = "/admin-api/system/social-user/get", tag = "管理后台 - 社交用户", summary = "获得社交用户", params(("id" = i64, Query)))]
 async fn get_social_user(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<SocialUserRespVo>> {
-    let user =
-        service::get_social_user(&ctx.db, &caller.tenant, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:social-user:query").await?;
+    let user = service::get_social_user(&ctx.db, &caller.tenant, id).await?;
     Ok(CommonResult::success(user.map(Into::into)))
 }
 
@@ -163,6 +154,7 @@ async fn get_social_user(
     summary = "获得社交用户分页"
 )]
 async fn get_social_user_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
@@ -174,6 +166,7 @@ async fn get_social_user_page(
         openid: params.prop_string("openid"),
         create_time: params.prop_datetime_range("createTime")?,
     };
+    auth.has_permission("system:social-user:query").await?;
     let result = service::get_social_user_page(&ctx.db, &caller.tenant, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
@@ -202,33 +195,40 @@ async fn update_social_client(
 
 #[utoipa::path(delete, path = "/admin-api/system/social-client/delete", tag = "管理后台 - 社交客户端", summary = "删除社交客户端", params(("id" = i64, Query)))]
 async fn delete_social_client(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_social_client(&ctx.db, &caller.tenant, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:social-client:delete").await?;
+    service::delete_social_client(&ctx.db, &caller.tenant, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/system/social-client/delete-list", tag = "管理后台 - 社交客户端", summary = "批量删除社交客户端", params(("ids" = Vec<i64>, Query)))]
 async fn delete_social_client_list(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_social_client_list(&ctx.db, &caller.tenant, &params.required_long_list("ids")?)
-        .await?;
+    let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
+    auth.has_permission("system:social-client:delete").await?;
+    service::delete_social_client_list(&ctx.db, &caller.tenant, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(get, path = "/admin-api/system/social-client/get", tag = "管理后台 - 社交客户端", summary = "获得社交客户端", params(("id" = i64, Query)))]
 async fn get_social_client(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<SocialClientRespVo>> {
-    let client =
-        service::get_social_client(&ctx.db, &caller.tenant, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("system:social-client:query").await?;
+    let client = service::get_social_client(&ctx.db, &caller.tenant, id).await?;
     Ok(CommonResult::success(client.map(Into::into)))
 }
 
@@ -239,6 +239,7 @@ async fn get_social_client(
     summary = "获得社交客户端分页"
 )]
 async fn get_social_client_page(
+    auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
     params: RequestParams,
@@ -251,6 +252,7 @@ async fn get_social_client_page(
         client_id: params.prop_string("clientId"),
         status: params.prop_i32("status")?,
     };
+    auth.has_permission("system:social-client:query").await?;
     let result = service::get_social_client_page(&ctx.db, &caller.tenant, page, query).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }

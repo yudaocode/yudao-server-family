@@ -8,6 +8,7 @@ use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
+use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson, parse_date_time};
 use yudao_framework::{Error, Result};
@@ -22,66 +23,33 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
         Router::new()
             .route(
                 "/infra/job/create",
-                permission(post(create_job), "infra:job:create"),
+                post(permission(create_job, "infra:job:create")),
             )
             .route(
                 "/infra/job/update",
-                permission(put(update_job), "infra:job:update"),
+                put(permission(update_job, "infra:job:update")),
             )
-            .route(
-                "/infra/job/update-status",
-                permission(put(update_job_status), "infra:job:update"),
-            )
-            .route(
-                "/infra/job/delete",
-                permission(delete(delete_job), "infra:job:delete"),
-            )
-            .route(
-                "/infra/job/delete-list",
-                permission(delete(delete_job_list), "infra:job:delete"),
-            )
-            .route(
-                "/infra/job/trigger",
-                permission(put(trigger_job), "infra:job:trigger"),
-            )
+            .route("/infra/job/update-status", put(update_job_status))
+            .route("/infra/job/delete", delete(delete_job))
+            .route("/infra/job/delete-list", delete(delete_job_list))
+            .route("/infra/job/trigger", put(trigger_job))
             .route(
                 "/infra/job/sync",
-                permission(post(sync_job), "infra:job:create"),
+                post(permission(sync_job, "infra:job:create")),
             )
-            .route(
-                "/infra/job/get",
-                permission(get(get_job), "infra:job:query"),
-            )
-            .route(
-                "/infra/job/page",
-                permission(get(get_job_page), "infra:job:query"),
-            )
-            .route(
-                "/infra/job/get_next_times",
-                permission(get(get_job_next_times), "infra:job:query"),
-            )
-            .route(
-                "/infra/job-log/get",
-                permission(get(get_job_log), "infra:job:query"),
-            )
-            .route(
-                "/infra/job-log/page",
-                permission(get(get_job_log_page), "infra:job:query"),
-            )
+            .route("/infra/job/get", get(get_job))
+            .route("/infra/job/page", get(get_job_page))
+            .route("/infra/job/get_next_times", get(get_job_next_times))
+            .route("/infra/job-log/get", get(get_job_log))
+            .route("/infra/job-log/page", get(get_job_log_page))
             .route(
                 "/infra/job/export-excel",
-                with_operate_type(
-                    permission(get(export_job), "infra:job:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_job), operate_type::EXPORT),
             )
             // Java 任务日志导出复用 `infra:job:export`
             .route(
                 "/infra/job-log/export-excel",
-                with_operate_type(
-                    permission(get(export_job_log), "infra:job:export"),
-                    operate_type::EXPORT,
-                ),
+                with_operate_type(get(export_job_log), operate_type::EXPORT),
             ),
     )
 }
@@ -108,40 +76,51 @@ async fn update_job(
 
 #[utoipa::path(put, path = "/admin-api/infra/job/update-status", tag = "管理后台 - 定时任务", summary = "更新定时任务的状态", params(("id" = i64, Query), ("status" = i32, Query)))]
 async fn update_job_status(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     let status = i32::try_from(params.required_long("status")?).unwrap_or(i32::MIN);
+    auth.has_permission("infra:job:update").await?;
     service::update_job_status(&ctx.db, &ctx.scheduler, caller.operator(), id, status).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/infra/job/delete", tag = "管理后台 - 定时任务", summary = "删除定时任务", params(("id" = i64, Query)))]
 async fn delete_job(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_job(&ctx.db, &ctx.scheduler, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:job:delete").await?;
+    service::delete_job(&ctx.db, &ctx.scheduler, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(delete, path = "/admin-api/infra/job/delete-list", tag = "管理后台 - 定时任务", summary = "批量删除定时任务", params(("ids" = Vec<i64>, Query)))]
 async fn delete_job_list(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::delete_job_list(&ctx.db, &ctx.scheduler, &params.required_long_list("ids")?).await?;
+    let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
+    auth.has_permission("infra:job:delete").await?;
+    service::delete_job_list(&ctx.db, &ctx.scheduler, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
 #[utoipa::path(put, path = "/admin-api/infra/job/trigger", tag = "管理后台 - 定时任务", summary = "触发定时任务", params(("id" = i64, Query)))]
 async fn trigger_job(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    service::trigger_job(&ctx.db, &ctx.scheduler, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:job:trigger").await?;
+    service::trigger_job(&ctx.db, &ctx.scheduler, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -158,10 +137,13 @@ async fn sync_job(State(ctx): State<InfraCtx>) -> Result<CommonResult<bool>> {
 
 #[utoipa::path(get, path = "/admin-api/infra/job/get", tag = "管理后台 - 定时任务", summary = "获得定时任务", params(("id" = i64, Query)))]
 async fn get_job(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<JobRespVo>> {
-    let job = service::get_job(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:job:query").await?;
+    let job = service::get_job(&ctx.db, id).await?;
     Ok(CommonResult::success(job.map(Into::into)))
 }
 
@@ -172,10 +154,12 @@ async fn get_job(
     summary = "获得定时任务分页"
 )]
 async fn get_job_page(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<JobRespVo>>> {
     let page = params.page_param()?;
+    auth.has_permission("infra:job:query").await?;
     let result = query_job_page(&ctx, &params, page).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
@@ -201,8 +185,13 @@ async fn query_job_page(
     tag = "管理后台 - 定时任务",
     summary = "导出定时任务 Excel"
 )]
-async fn export_job(State(ctx): State<InfraCtx>, params: RequestParams) -> Result<ExcelFile> {
+async fn export_job(
+    auth: Authorize,
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<ExcelFile> {
     let page = params.page_param()?.without_paging();
+    auth.has_permission("infra:job:export").await?;
     let list = query_job_page(&ctx, &params, page).await?.list;
     let dict = ctx.dict_table(&[dict_types::JOB_STATUS]).await?;
     let mut sheet = ExcelSheet::new(
@@ -235,6 +224,7 @@ async fn export_job(State(ctx): State<InfraCtx>, params: RequestParams) -> Resul
 
 #[utoipa::path(get, path = "/admin-api/infra/job/get_next_times", tag = "管理后台 - 定时任务", summary = "获得定时任务的下 n 次执行时间", params(("id" = i64, Query), ("count" = Option<i32>, Query)))]
 async fn get_job_next_times(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<Vec<JsonDateTime>>> {
@@ -243,6 +233,7 @@ async fn get_job_next_times(
         .optional_long("count")?
         .unwrap_or(5)
         .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    auth.has_permission("infra:job:query").await?;
     let times = service::get_job_next_times(&ctx.db, id, count).await?;
     Ok(CommonResult::success(Some(
         times.into_iter().map(JsonDateTime).collect(),
@@ -251,10 +242,13 @@ async fn get_job_next_times(
 
 #[utoipa::path(get, path = "/admin-api/infra/job-log/get", tag = "管理后台 - 定时任务日志", summary = "获得定时任务日志", params(("id" = i64, Query)))]
 async fn get_job_log(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<JobLogRespVo>> {
-    let log = service::get_job_log(&ctx.db, params.required_long("id")?).await?;
+    let id = params.required_long("id")?;
+    auth.has_permission("infra:job:query").await?;
+    let log = service::get_job_log(&ctx.db, id).await?;
     Ok(CommonResult::success(log.map(Into::into)))
 }
 
@@ -280,10 +274,12 @@ fn prop_datetime(params: &RequestParams, name: &str) -> Result<Option<NaiveDateT
     summary = "获得定时任务日志分页"
 )]
 async fn get_job_log_page(
+    auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<PageResult<JobLogRespVo>>> {
     let page = params.page_param()?;
+    auth.has_permission("infra:job:query").await?;
     let result = service::get_job_log_page(&ctx.db, page, job_log_page_query(&params)?).await?;
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
@@ -304,8 +300,13 @@ fn job_log_page_query(params: &RequestParams) -> Result<JobLogPageQuery> {
     tag = "管理后台 - 定时任务日志",
     summary = "导出定时任务日志 Excel"
 )]
-async fn export_job_log(State(ctx): State<InfraCtx>, params: RequestParams) -> Result<ExcelFile> {
+async fn export_job_log(
+    auth: Authorize,
+    State(ctx): State<InfraCtx>,
+    params: RequestParams,
+) -> Result<ExcelFile> {
     let page = params.page_param()?.without_paging();
+    auth.has_permission("infra:job:export").await?;
     let list = service::get_job_log_page(&ctx.db, page, job_log_page_query(&params)?)
         .await?
         .list;
