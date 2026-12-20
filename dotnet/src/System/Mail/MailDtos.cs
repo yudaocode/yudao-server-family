@@ -195,7 +195,7 @@ public sealed class MailTemplateSendReqVO
     [NotNull("模板编码不能为空")]
     public string? TemplateCode { get; set; }
 
-    public JavaJsonValue? TemplateParams { get; set; }
+    public JsonValue? TemplateParams { get; set; }
 }
 
 public sealed class MailLogPageReqVO : PageParam
@@ -244,7 +244,7 @@ public sealed class MailLogRespVO
     public string TemplateContent { get; init; } = "";
 
     /// <summary>库里的 JSON 按 Jackson 读成 Map 后经 yudao ObjectMapper 写出。</summary>
-    public JavaJsonValue? TemplateParams { get; init; }
+    public JsonValue? TemplateParams { get; init; }
 
     public int SendStatus { get; init; }
 

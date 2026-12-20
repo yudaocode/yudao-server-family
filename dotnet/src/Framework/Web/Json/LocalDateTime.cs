@@ -17,7 +17,7 @@ namespace Yudao.Framework.Web.Json;
 /// 解析失败（含 Long 溢出、日期越界）在 Java 中包成 JsonMappingException，由 GlobalExceptionHandler 按系统异常处理，这里同样抛
 /// <see cref="InvalidOperationException"/>。日志只记字段路径，不带原值。
 /// </summary>
-internal static partial class JavaLocalDateTime
+internal static partial class LocalDateTime
 {
     private static readonly string[] HutoolFormats =
     [

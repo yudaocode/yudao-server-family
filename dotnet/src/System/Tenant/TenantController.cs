@@ -5,6 +5,7 @@ using Yudao.Framework.Common.Validation;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 using Yudao.Module.System.Enums;
 
 namespace Yudao.Module.System.Tenant;

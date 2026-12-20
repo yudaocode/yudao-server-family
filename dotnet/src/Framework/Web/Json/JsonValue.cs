@@ -12,7 +12,7 @@ namespace Yudao.Framework.Web.Json;
 /// 成员名照 Java 类型取，所以关掉 CA1720。
 /// </summary>
 #pragma warning disable CA1720
-public enum JavaJsonKind
+public enum JsonKind
 {
     Null,
     Bool,
@@ -53,8 +53,8 @@ public enum JavaJsonKind
 /// </list>
 /// 作为响应字段时按 <see cref="ToJson"/> 原样写出。
 /// </summary>
-[JsonConverter(typeof(JavaJsonValueConverter))]
-public sealed class JavaJsonValue
+[JsonConverter(typeof(JsonValueConverter))]
+public sealed class JsonValue
 {
     /// <summary>Jackson StreamReadConstraints 的默认上限。</summary>
     public const int MaxDepth = 1000;
@@ -63,18 +63,18 @@ public sealed class JavaJsonValue
     private const int MaxNameBytes = 50_000;
     private const int MaxStringLength = 20_000_000;
 
-    public static readonly JavaJsonValue Null = new(JavaJsonKind.Null);
+    public static readonly JsonValue Null = new(JsonKind.Null);
 
     private readonly bool _bool;
     private readonly string _text = "";
     private readonly long _long;
     private readonly double _double;
     private readonly List<string> _keys = [];
-    private readonly List<JavaJsonValue> _items = [];
+    private readonly List<JsonValue> _items = [];
 
-    private JavaJsonValue(JavaJsonKind kind) => Kind = kind;
+    private JsonValue(JsonKind kind) => Kind = kind;
 
-    private JavaJsonValue(JavaJsonKind kind, string text, long longValue = 0, double doubleValue = 0, bool boolValue = false)
+    private JsonValue(JsonKind kind, string text, long longValue = 0, double doubleValue = 0, bool boolValue = false)
     {
         Kind = kind;
         _text = text;
@@ -83,39 +83,39 @@ public sealed class JavaJsonValue
         _bool = boolValue;
     }
 
-    public JavaJsonKind Kind { get; }
+    public JsonKind Kind { get; }
 
-    public bool IsNull => Kind == JavaJsonKind.Null;
+    public bool IsNull => Kind == JsonKind.Null;
 
     /// <summary>对象的键，按 LinkedHashMap 的顺序。</summary>
     public IReadOnlyList<string> Keys => _keys;
 
     /// <summary>对象或数组的成员。</summary>
-    public IReadOnlyList<JavaJsonValue> Items => _items;
+    public IReadOnlyList<JsonValue> Items => _items;
 
     /// <summary>String 的内容；不是 String 时为 null。</summary>
-    public string? Text => Kind == JavaJsonKind.String ? _text : null;
+    public string? Text => Kind == JsonKind.String ? _text : null;
 
     /// <summary>数字在输入里的原文（Jackson <c>getValueAsString</c> 对数字取输入文本）；不是数字时为 null。</summary>
-    public string? NumberText => Kind is JavaJsonKind.Int or JavaJsonKind.Long or JavaJsonKind.BigInt or JavaJsonKind.Double ? _text : null;
+    public string? NumberText => Kind is JsonKind.Int or JsonKind.Long or JsonKind.BigInt or JsonKind.Double ? _text : null;
 
     /// <summary>布尔值；不是布尔时为 null。</summary>
-    public bool? Bool => Kind == JavaJsonKind.Bool ? _bool : null;
+    public bool? Bool => Kind == JsonKind.Bool ? _bool : null;
 
     /// <summary>java.lang.String 值。</summary>
-    public static JavaJsonValue OfString(string text) => new(JavaJsonKind.String, text);
+    public static JsonValue OfString(string text) => new(JsonKind.String, text);
 
     /// <summary>
     /// 把对象里已有键 key 的值换成 value 的副本（Map#put 已有键，位置不变）；不是对象或没有该键时返回自身。
     /// </summary>
-    public JavaJsonValue With(string key, JavaJsonValue value)
+    public JsonValue With(string key, JsonValue value)
     {
-        var index = Kind == JavaJsonKind.Object ? _keys.IndexOf(key) : -1;
+        var index = Kind == JsonKind.Object ? _keys.IndexOf(key) : -1;
         if (index < 0)
         {
             return this;
         }
-        var copy = new JavaJsonValue(JavaJsonKind.Object);
+        var copy = new JsonValue(JsonKind.Object);
         copy._keys.AddRange(_keys);
         copy._items.AddRange(_items);
         copy._items[index] = value;
@@ -123,9 +123,9 @@ public sealed class JavaJsonValue
     }
 
     /// <summary>Map#get：不是对象或没有该键时返回 <see cref="Null"/>。</summary>
-    public JavaJsonValue Get(string key)
+    public JsonValue Get(string key)
     {
-        if (Kind != JavaJsonKind.Object)
+        if (Kind != JsonKind.Object)
         {
             return Null;
         }
@@ -136,34 +136,34 @@ public sealed class JavaJsonValue
     /// <summary>
     /// 请求体里已经由 <see cref="Utf8JsonReader"/>（MaxDepth 为 <see cref="MaxDepth"/>）读出的值。
     /// </summary>
-    public static JavaJsonValue FromElement(JsonElement element)
+    public static JsonValue FromElement(JsonElement element)
     {
         switch (element.ValueKind)
         {
             case JsonValueKind.Null:
                 return Null;
             case JsonValueKind.True:
-                return new JavaJsonValue(JavaJsonKind.Bool, "", boolValue: true);
+                return new JsonValue(JsonKind.Bool, "", boolValue: true);
             case JsonValueKind.False:
-                return new JavaJsonValue(JavaJsonKind.Bool, "", boolValue: false);
+                return new JsonValue(JsonKind.Bool, "", boolValue: false);
             case JsonValueKind.String:
                 var text = element.GetString()!;
                 if (text.Length > MaxStringLength)
                 {
                     throw new InvalidOperationException("JSON 字符串超出 Jackson 的读取上限");
                 }
-                return new JavaJsonValue(JavaJsonKind.String, text);
+                return new JsonValue(JsonKind.String, text);
             case JsonValueKind.Number:
                 return ParseNumber(element.GetRawText());
             case JsonValueKind.Array:
-                var array = new JavaJsonValue(JavaJsonKind.Array);
+                var array = new JsonValue(JsonKind.Array);
                 foreach (var item in element.EnumerateArray())
                 {
                     array._items.Add(FromElement(item));
                 }
                 return array;
             case JsonValueKind.Object:
-                var map = new JavaJsonValue(JavaJsonKind.Object);
+                var map = new JsonValue(JsonKind.Object);
                 var index = new Dictionary<string, int>(StringComparer.Ordinal);
                 foreach (var property in element.EnumerateObject())
                 {
@@ -195,7 +195,7 @@ public sealed class JavaJsonValue
     /// 读取库里的 JSON 文本（ObjectMapper#readValue(String)，没有开启 FAIL_ON_TRAILING_TOKENS）：只读第一个根值，其后的文本
     /// 不再解析。语法错误或超出上限时抛异常（按系统异常）。
     /// </summary>
-    public static JavaJsonValue ParseFirst(string text)
+    public static JsonValue ParseFirst(string text)
     {
         var bytes = Encoding.UTF8.GetBytes(text);
         var reader = new Utf8JsonReader(bytes, new JsonReaderOptions
@@ -212,7 +212,7 @@ public sealed class JavaJsonValue
     }
 
     /// <summary>JsonParser#getNumberType：整数按能装下的最小类型（int、long、BigInteger），其余为 double。</summary>
-    private static JavaJsonValue ParseNumber(string literal)
+    private static JsonValue ParseNumber(string literal)
     {
         var digits = 0;
         foreach (var c in literal)
@@ -230,15 +230,15 @@ public sealed class JavaJsonValue
         {
             if (long.TryParse(literal, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value))
             {
-                var kind = value is >= int.MinValue and <= int.MaxValue ? JavaJsonKind.Int : JavaJsonKind.Long;
-                return new JavaJsonValue(kind, literal, longValue: value);
+                var kind = value is >= int.MinValue and <= int.MaxValue ? JsonKind.Int : JsonKind.Long;
+                return new JsonValue(kind, literal, longValue: value);
             }
             // JSON 整数字面量没有前导零与正号，原文即 BigInteger#toString
             _ = BigInteger.Parse(literal, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
-            return new JavaJsonValue(JavaJsonKind.BigInt, literal);
+            return new JsonValue(JsonKind.BigInt, literal);
         }
         var number = double.Parse(literal, NumberStyles.Float, CultureInfo.InvariantCulture);
-        return new JavaJsonValue(JavaJsonKind.Double, literal, doubleValue: number);
+        return new JsonValue(JsonKind.Double, literal, doubleValue: number);
     }
 
     /// <summary>yudao ObjectMapper 写出 <c>Map&lt;String, Object&gt;</c> 时的 JSON。</summary>
@@ -253,19 +253,19 @@ public sealed class JavaJsonValue
     {
         switch (Kind)
         {
-            case JavaJsonKind.Null:
+            case JsonKind.Null:
                 builder.Append("null");
                 break;
-            case JavaJsonKind.Bool:
+            case JsonKind.Bool:
                 builder.Append(_bool ? "true" : "false");
                 break;
-            case JavaJsonKind.String:
-                JavaJsonText.Write(builder, _text);
+            case JsonKind.String:
+                JsonText.Write(builder, _text);
                 break;
-            case JavaJsonKind.Int:
+            case JsonKind.Int:
                 builder.Append(_long.ToString(CultureInfo.InvariantCulture));
                 break;
-            case JavaJsonKind.Long:
+            case JsonKind.Long:
                 var text = _long.ToString(CultureInfo.InvariantCulture);
                 if (JsonWire.IsSafe(_long))
                 {
@@ -273,24 +273,24 @@ public sealed class JavaJsonValue
                 }
                 else
                 {
-                    JavaJsonText.Write(builder, text);
+                    JsonText.Write(builder, text);
                 }
                 break;
-            case JavaJsonKind.BigInt:
+            case JsonKind.BigInt:
                 builder.Append(_text);
                 break;
-            case JavaJsonKind.Double:
-                var number = JavaJsonText.DoubleString(_double);
+            case JsonKind.Double:
+                var number = JsonText.DoubleString(_double);
                 if (double.IsFinite(_double))
                 {
                     builder.Append(number);
                 }
                 else
                 {
-                    JavaJsonText.Write(builder, number);
+                    JsonText.Write(builder, number);
                 }
                 break;
-            case JavaJsonKind.Object:
+            case JsonKind.Object:
                 builder.Append('{');
                 for (var i = 0; i < _keys.Count; i++)
                 {
@@ -298,13 +298,13 @@ public sealed class JavaJsonValue
                     {
                         builder.Append(',');
                     }
-                    JavaJsonText.Write(builder, _keys[i]);
+                    JsonText.Write(builder, _keys[i]);
                     builder.Append(':');
                     _items[i].WriteJson(builder);
                 }
                 builder.Append('}');
                 break;
-            case JavaJsonKind.Array:
+            case JsonKind.Array:
                 builder.Append('[');
                 for (var i = 0; i < _items.Count; i++)
                 {
@@ -331,25 +331,25 @@ public sealed class JavaJsonValue
     {
         switch (Kind)
         {
-            case JavaJsonKind.Null:
+            case JsonKind.Null:
                 builder.Append("null");
                 break;
-            case JavaJsonKind.Bool:
+            case JsonKind.Bool:
                 builder.Append(_bool ? "true" : "false");
                 break;
-            case JavaJsonKind.String:
+            case JsonKind.String:
                 builder.Append(_text);
                 break;
-            case JavaJsonKind.Int or JavaJsonKind.Long:
+            case JsonKind.Int or JsonKind.Long:
                 builder.Append(_long.ToString(CultureInfo.InvariantCulture));
                 break;
-            case JavaJsonKind.BigInt:
+            case JsonKind.BigInt:
                 builder.Append(_text);
                 break;
-            case JavaJsonKind.Double:
-                builder.Append(JavaJsonText.DoubleString(_double));
+            case JsonKind.Double:
+                builder.Append(JsonText.DoubleString(_double));
                 break;
-            case JavaJsonKind.Object:
+            case JsonKind.Object:
                 // AbstractMap#toString
                 builder.Append('{');
                 for (var i = 0; i < _keys.Count; i++)
@@ -363,7 +363,7 @@ public sealed class JavaJsonValue
                 }
                 builder.Append('}');
                 break;
-            case JavaJsonKind.Array:
+            case JsonKind.Array:
                 // AbstractCollection#toString
                 builder.Append('[');
                 for (var i = 0; i < _items.Count; i++)
@@ -381,15 +381,15 @@ public sealed class JavaJsonValue
 }
 
 /// <summary>
-/// <see cref="JavaJsonValue"/> 作为响应字段时原样写出 <see cref="JavaJsonValue.ToJson"/>。
+/// <see cref="JsonValue"/> 作为响应字段时原样写出 <see cref="JsonValue.ToJson"/>。
 /// </summary>
-public sealed class JavaJsonValueConverter : JsonConverter<JavaJsonValue>
+public sealed class JsonValueConverter : JsonConverter<JsonValue>
 {
     public override bool HandleNull => false;
 
-    public override JavaJsonValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        JavaJsonValue.FromElement(JsonElement.ParseValue(ref reader));
+    public override JsonValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        JsonValue.FromElement(JsonElement.ParseValue(ref reader));
 
-    public override void Write(Utf8JsonWriter writer, JavaJsonValue value, JsonSerializerOptions options) =>
+    public override void Write(Utf8JsonWriter writer, JsonValue value, JsonSerializerOptions options) =>
         writer.WriteRawValue(value.ToJson(), skipInputValidation: true);
 }

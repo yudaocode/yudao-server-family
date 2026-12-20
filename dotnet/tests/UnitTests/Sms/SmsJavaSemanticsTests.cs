@@ -58,7 +58,7 @@ public class SmsJavaSemanticsTests
         ProbeData.Value.Select(raw => raw.Split('\t')).Where(parts => parts.Length >= 2 && parts[0] == tag)
             .Select(parts => parts.Skip(1).Select(UnescapeProbe).ToArray()).ToList();
 
-    private static JavaJsonValue Java(string text) => JavaJsonValue.ParseFirst(text);
+    private static JsonValue Java(string text) => JsonValue.ParseFirst(text);
 
     /// <summary>LocalDateTime#toString。</summary>
     internal static string JavaLocalDateTime(DateTime value)

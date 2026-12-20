@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 using Yudao.Module.System.Auth;
 using Yudao.Module.System.Enums;
 

@@ -5,6 +5,7 @@ using Xunit;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 
 namespace Yudao.UnitTests.Web;
 

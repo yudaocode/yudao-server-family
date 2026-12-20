@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Xunit;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 using Yudao.Framework.Web.Json;
 
 namespace Yudao.UnitTests.Web;

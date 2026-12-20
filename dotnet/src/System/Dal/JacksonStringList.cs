@@ -23,7 +23,7 @@ internal static class JacksonStringList
             }
             if (items[i] is { } item)
             {
-                JavaJsonText.Write(builder, item);
+                JsonText.Write(builder, item);
             }
             else
             {
@@ -47,12 +47,12 @@ internal static class JacksonStringList
         {
             return null;
         }
-        var value = JavaJsonValue.ParseFirst(text!);
+        var value = JsonValue.ParseFirst(text!);
         if (value.IsNull)
         {
             return null;
         }
-        if (value.Kind != JavaJsonKind.Array)
+        if (value.Kind != JsonKind.Array)
         {
             throw new InvalidOperationException(column + " 不是字符串数组");
         }
@@ -61,10 +61,10 @@ internal static class JacksonStringList
         {
             result.Add(item.Kind switch
             {
-                JavaJsonKind.Null => null,
-                JavaJsonKind.String => item.Text,
-                JavaJsonKind.Bool => item.Bool!.Value ? "true" : "false",
-                JavaJsonKind.Object or JavaJsonKind.Array => throw new InvalidOperationException(column + " 不是字符串数组"),
+                JsonKind.Null => null,
+                JsonKind.String => item.Text,
+                JsonKind.Bool => item.Bool!.Value ? "true" : "false",
+                JsonKind.Object or JsonKind.Array => throw new InvalidOperationException(column + " 不是字符串数组"),
                 _ => item.NumberText,
             });
         }

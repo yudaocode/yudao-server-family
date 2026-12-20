@@ -2,15 +2,14 @@ using Microsoft.AspNetCore.Mvc.Formatters;
 using Microsoft.Net.Http.Headers;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util.Time;
-using Yudao.Framework.Web.Json;
 
-namespace Yudao.Framework.Web;
+namespace Yudao.Framework.Web.Json;
 
 /// <summary>
-/// <c>@RequestBody</c> 的读取：接管全部请求体参数，按 <see cref="JavaJsonBody"/> 的 Jackson 规则解析。
+/// <c>@RequestBody</c> 的读取：接管全部请求体参数，按 <see cref="JsonBody"/> 的 Jackson 规则解析。
 /// 类型错误抛 <see cref="ServiceException"/>（400），语法错误等其它异常原样抛出，由异常中间件按系统异常处理。
 /// </summary>
-internal sealed class JavaJsonInputFormatter : InputFormatter, IInputFormatterExceptionPolicy
+internal sealed class JsonInputFormatter : InputFormatter, IInputFormatterExceptionPolicy
 {
     /// <summary>
     /// JSON 请求体上限 32 MiB（家族统一，Java 没有同值限制，见 dotnet/AGENTS.md「与 Java 的差异」）。
@@ -19,7 +18,7 @@ internal sealed class JavaJsonInputFormatter : InputFormatter, IInputFormatterEx
 
     private readonly AppClock _clock;
 
-    public JavaJsonInputFormatter(AppClock clock)
+    public JsonInputFormatter(AppClock clock)
     {
         _clock = clock;
         SupportedMediaTypes.Add("application/json");
@@ -56,7 +55,7 @@ internal sealed class JavaJsonInputFormatter : InputFormatter, IInputFormatterEx
             }
             await buffer.WriteAsync(chunk.AsMemory(0, read), context.HttpContext.RequestAborted).ConfigureAwait(false);
         }
-        var model = JavaJsonBody.Read(context.ModelType, buffer.GetBuffer().AsSpan(0, (int)buffer.Length), _clock.TimeZone);
+        var model = JsonBody.Read(context.ModelType, buffer.GetBuffer().AsSpan(0, (int)buffer.Length), _clock.TimeZone);
         return await InputFormatterResult.SuccessAsync(model).ConfigureAwait(false);
     }
 

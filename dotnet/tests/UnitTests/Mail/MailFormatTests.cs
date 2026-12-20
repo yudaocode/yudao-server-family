@@ -169,7 +169,7 @@ public class MailFormatTests
     [Fact]
     public void FormatTitleUnescapesInOrder() =>
         // 依次替换：&amp;lt; 先成 &lt; 再成 <；&nbsp; 为普通空格
-        Assert.Equal("<b> '\"", MailTemplateParams.FormatTitle("&amp;lt;b&gt;&nbsp;&#39;&quot;", JavaJsonValue.ParseFirst("{}")));
+        Assert.Equal("<b> '\"", MailTemplateParams.FormatTitle("&amp;lt;b&gt;&nbsp;&#39;&quot;", JsonValue.ParseFirst("{}")));
 
     [Fact]
     public void SmtpAccountDefaults()
@@ -283,7 +283,7 @@ public class MailFormatTests
     [Fact]
     public void SendRequestKeepsNullMailMembers()
     {
-        var request = (MailTemplateSendReqVO)JavaJsonBody.Read(typeof(MailTemplateSendReqVO),
+        var request = (MailTemplateSendReqVO)JsonBody.Read(typeof(MailTemplateSendReqVO),
             """{"toMails":[null,"a@b.com"],"ccMails":[null],"templateCode":"t"}"""u8);
         Assert.Equal([null, "a@b.com"], request.ToMails!);
         Assert.Equal([null], request.CcMails!);

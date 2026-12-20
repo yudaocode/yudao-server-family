@@ -21,7 +21,7 @@ namespace Yudao.Framework.Web.Json;
 /// 「请求参数类型错误:去空白后的原值」。布尔、对象、数组报「请求参数类型错误:字段」。</item>
 /// <item>Boolean：布尔；JSON 整数非 0 为 true；浮点报「请求参数类型错误:字段」；字符串 trim 后 true/True/TRUE、
 /// false/False/FALSE，空串与 "null" 为 null，其它报「请求参数类型错误:去空白后的原值」。</item>
-/// <item>LocalDateTime（<c>DateTime?</c>）：按 yudao TimestampLocalDateTimeDeserializer，规则见 <see cref="JavaLocalDateTime"/>。</item>
+/// <item>LocalDateTime（<c>DateTime?</c>）：按 yudao TimestampLocalDateTimeDeserializer，规则见 <see cref="LocalDateTime"/>。</item>
 /// <item>LocalDate（<c>DateOnly?</c>）：按 jsr310 LocalDateDeserializer，规则见 <c>ReadLocalDate</c>。</item>
 /// <item>成员按文档顺序处理，第一个错误即返回、之后的输入不再看；同名成员最后一个生效；未知成员跳过；根对象之后的输入不解析。</item>
 /// <item>开头的 UTF-8 BOM 跳过。空请求体与 null：「请求参数类型错误: request body 缺失」；只有空白：「请求参数类型错误」；
@@ -31,7 +31,7 @@ namespace Yudao.Framework.Web.Json;
 /// 元素类型声明为可空（如 <c>List&lt;long?&gt;</c>）或标注 <see cref="KeepNullMembersAttribute"/> 的字段保留 null 成员，由接口按 Java 对
 /// null 成员的结果处理。
 /// </summary>
-public static class JavaJsonBody
+public static class JsonBody
 {
     private static readonly ConcurrentDictionary<Type, Dictionary<string, PropertyInfo>> Properties = new();
 
@@ -59,7 +59,7 @@ public static class JavaJsonBody
         var reader = new Utf8JsonReader(body, new JsonReaderOptions
         {
             CommentHandling = JsonCommentHandling.Disallow,
-            MaxDepth = JavaJsonValue.MaxDepth,
+            MaxDepth = JsonValue.MaxDepth,
         });
         reader.Read();
         if (reader.TokenType == JsonTokenType.Null)
@@ -184,7 +184,7 @@ public static class JavaJsonBody
             RequireMapObject(ref reader, path);
             return JsonElement.ParseValue(ref reader);
         }
-        if (type == typeof(JavaJsonValue))
+        if (type == typeof(JsonValue))
         {
             // 需要键顺序与值的 Java 类型的 Map<String, Object>（如站内信的 templateParams）
             if (reader.TokenType == JsonTokenType.Null)
@@ -192,7 +192,7 @@ public static class JavaJsonBody
                 return null;
             }
             RequireMapObject(ref reader, path);
-            return JavaJsonValue.FromElement(JsonElement.ParseValue(ref reader));
+            return JsonValue.FromElement(JsonElement.ParseValue(ref reader));
         }
         if (TryGetElementType(type, out var elementType))
         {
@@ -206,7 +206,7 @@ public static class JavaJsonBody
     }
 
     /// <summary>
-    /// LocalDateTime 字段（声明为 <c>DateTime?</c>）：按 Jackson <c>p.getText()</c> 取文本交给 <see cref="JavaLocalDateTime"/>。
+    /// LocalDateTime 字段（声明为 <c>DateTime?</c>）：按 Jackson <c>p.getText()</c> 取文本交给 <see cref="LocalDateTime"/>。
     /// 字符串取原值、数字取原文；布尔、对象、数组的文本都解析失败，按系统异常。
     /// </summary>
     private static DateTime? ReadDateTime(ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone)
@@ -218,7 +218,7 @@ public static class JavaJsonBody
             JsonTokenType.Number => Encoding.UTF8.GetString(reader.ValueSpan),
             _ => throw new InvalidOperationException($"请求体字段 {path} 不是可解析的时间"),
         };
-        return JavaLocalDateTime.Parse(text, zone, path);
+        return LocalDateTime.Parse(text, zone, path);
     }
 
     /// <summary>

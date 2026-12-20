@@ -44,7 +44,7 @@ internal sealed class SmsChannelException(string message, bool timeout = false) 
 }
 
 /// <summary>有序的模板参数（Java KeyValue&lt;String, Object&gt;），值是 Jackson 读到的 Map 成员。</summary>
-internal sealed record SmsParam(string Key, JavaJsonValue Value);
+internal sealed record SmsParam(string Key, JsonValue Value);
 
 /// <summary>
 /// 渠道客户端用到的 JDK 语义：HashMap 遍历顺序、LinkedHashMap 去重、字符串拆分、URLEncoder、Long/Integer.valueOf 与

@@ -113,7 +113,7 @@ public sealed class ApiLogHttpTests(ServerFixture fixture)
         Assert.StartsWith("请求参数不正确:Failed to read the request form.", result.GetProperty("msg").GetString(), StringComparison.Ordinal);
         var row = await WaitAccessAsync("/admin-api/infra/api-error-log/update-status", tag);
         Assert.Equal(400, row.ResultCode);
-        Assert.Equal("{\"query\":" + JavaJsonText.Quote(new ParamMap([("marker", [tag])]).ToJson(null)) + ",\"body\":null}", row.RequestParams);
+        Assert.Equal("{\"query\":" + JsonText.Quote(new ParamMap([("marker", [tag])]).ToJson(null)) + ",\"body\":null}", row.RequestParams);
 
         var percentTag = "it" + AdminSeed.Tag();
         Http.AssertSuccess(await AdminSeed.CallAsync(fixture, HttpMethod.Get, $"/infra/config/page?pageNo=1&pageSize=10&key=%zz{percentTag}", token));
@@ -131,7 +131,7 @@ public sealed class ApiLogHttpTests(ServerFixture fixture)
         Http.AssertSuccess(await AdminSeed.CallAsync(fixture, HttpMethod.Get, $"/infra/config/page?pageNo=1&pageSize=10&key={tag}&token=secret-{tag}", token));
         var row = await WaitAccessAsync("/admin-api/infra/config/page", tag);
         var expectedQuery = new ParamMap([("pageNo", ["1"]), ("pageSize", ["10"]), ("key", [tag]), ("token", ["x"])]).ToJson(null);
-        Assert.Equal("{\"query\":" + JavaJsonText.Quote(expectedQuery) + ",\"body\":null}", row.RequestParams);
+        Assert.Equal("{\"query\":" + JsonText.Quote(expectedQuery) + ",\"body\":null}", row.RequestParams);
         Assert.Equal((1L, 2, "GET", "管理后台 - 参数配置", "获取参数配置分页", (int?)1, 0, "", 1L, "yudao-server"),
             (row.UserId, row.UserType, row.RequestMethod, row.OperateModule, row.OperateName, row.OperateType, row.ResultCode, row.ResultMsg,
                 row.TenantId, row.ApplicationName));
@@ -142,7 +142,7 @@ public sealed class ApiLogHttpTests(ServerFixture fixture)
         Http.AssertSuccess(await AdminSeed.CallAsync(fixture, HttpMethod.Post, "/infra/config/create", token,
             new { category = "it", name = createTag, key = "it.apilog." + createTag, value = "v-secret", visible = true, password = "p" }));
         row = await WaitAccessAsync("/admin-api/infra/config/create", createTag);
-        Assert.Equal("{\"query\":null,\"body\":" + JavaJsonText.Quote(
+        Assert.Equal("{\"query\":null,\"body\":" + JsonText.Quote(
             $"{{\"category\":\"it\",\"name\":\"{createTag}\",\"key\":\"it.apilog.{createTag}\",\"visible\":true}}") + "}", row.RequestParams);
         Assert.Equal(((int?)2, 0), (row.OperateType, row.ResultCode));
 

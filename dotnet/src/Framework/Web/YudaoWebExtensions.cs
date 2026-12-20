@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Yudao.Framework.ApiLog;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Security;
+using Yudao.Framework.Web.Exceptions;
 using Yudao.Framework.Web.Json;
 
 namespace Yudao.Framework.Web;
@@ -28,7 +29,7 @@ public static class YudaoWebExtensions
         return services.AddControllers(options =>
             {
                 options.InputFormatters.Clear();
-                options.InputFormatters.Add(new JavaJsonInputFormatter(clock));
+                options.InputFormatters.Add(new JsonInputFormatter(clock));
                 options.Filters.Add<PermissionFilter>();
                 options.Filters.Add<ApiLogResultFilter>();
                 options.Conventions.Add(new HeadForGetConvention());

@@ -112,7 +112,7 @@ internal sealed partial class SmsCodeService(
         }
         var tenantId = CodeTenantId(scope);
         var code = await CreateSmsCodeAsync(operatorId, tenantId, mobile, scene, ip).ConfigureAwait(false);
-        var parameters = JavaJsonValue.ParseFirst("{\"code\":" + JavaJsonText.Quote(code) + "}");
+        var parameters = JsonValue.ParseFirst("{\"code\":" + JsonText.Quote(code) + "}");
         await smsService.SendSingleSmsAsync(operatorId, mobile, null, null, templateCode, parameters, SmsTemplateParams.CodeParam)
             .ConfigureAwait(false);
     }

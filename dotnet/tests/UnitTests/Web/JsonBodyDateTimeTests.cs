@@ -8,7 +8,7 @@ namespace Yudao.UnitTests.Web;
 /// LocalDateTime 字段按 yudao TimestampLocalDateTimeDeserializer：空白为 null、数字按毫秒时间戳、含 T 按 ISO_DATE_TIME、
 /// 其它按 Hutool DateUtil.parse 常用格式；失败按系统异常。时区固定 Asia/Shanghai。
 /// </summary>
-public class JavaJsonBodyDateTimeTests
+public class JsonBodyDateTimeTests
 {
     public sealed class Sample
     {
@@ -20,7 +20,7 @@ public class JavaJsonBodyDateTimeTests
     private static readonly TimeZoneInfo Shanghai = TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai");
 
     private static DateTime? ReadTime(string value) =>
-        ((Sample)JavaJsonBody.Read(typeof(Sample), Encoding.UTF8.GetBytes($$"""{"time":{{value}}}"""), Shanghai)).Time;
+        ((Sample)JsonBody.Read(typeof(Sample), Encoding.UTF8.GetBytes($$"""{"time":{{value}}}"""), Shanghai)).Time;
 
     [Theory]
     [InlineData("null")]
@@ -79,7 +79,7 @@ public class JavaJsonBodyDateTimeTests
     [Fact]
     public void CollectionMembers()
     {
-        var sample = (Sample)JavaJsonBody.Read(
+        var sample = (Sample)JsonBody.Read(
             typeof(Sample), Encoding.UTF8.GetBytes("""{"times":[1767196800000,"2026-01-01",null]}"""), Shanghai);
         Assert.Equal([new DateTime(2026, 1, 1), new DateTime(2026, 1, 1), null], sample.Times!);
     }
@@ -87,7 +87,7 @@ public class JavaJsonBodyDateTimeTests
     [Fact]
     public void MissingZoneIsSystemError() =>
         Assert.Throws<InvalidOperationException>(() =>
-            JavaJsonBody.Read(typeof(Sample), Encoding.UTF8.GetBytes("""{"time":"2026-01-01"}""")));
+            JsonBody.Read(typeof(Sample), Encoding.UTF8.GetBytes("""{"time":"2026-01-01"}""")));
 
     private static DateTime Expected(string text) =>
         DateTime.ParseExact(text, "yyyy-MM-dd HH:mm:ss.fffffff", System.Globalization.CultureInfo.InvariantCulture);

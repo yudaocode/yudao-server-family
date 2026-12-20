@@ -188,19 +188,19 @@ internal sealed partial class HutoolValue
     /// <summary>
     /// 把 Jackson 读到的 Object 换成 Hutool 写出时的值：Double 按 NumberUtil.toStr 去掉末尾的 0，非有限值在 Hutool 里抛 JSONException。
     /// </summary>
-    public static HutoolValue FromJava(JavaJsonValue value)
+    public static HutoolValue FromJava(JsonValue value)
     {
         switch (value.Kind)
         {
-            case JavaJsonKind.Null:
+            case JsonKind.Null:
                 return Null;
-            case JavaJsonKind.Bool:
+            case JsonKind.Bool:
                 return new HutoolValue(HutoolKind.Bool, boolValue: value.Bool == true);
-            case JavaJsonKind.String:
+            case JsonKind.String:
                 return new HutoolValue(HutoolKind.String, value.Text!);
-            case JavaJsonKind.Int or JavaJsonKind.Long or JavaJsonKind.BigInt:
+            case JsonKind.Int or JsonKind.Long or JsonKind.BigInt:
                 return new HutoolValue(HutoolKind.Int, value.ToJavaString());
-            case JavaJsonKind.Double:
+            case JsonKind.Double:
                 var text = value.ToJavaString();
                 if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
                 {
@@ -215,7 +215,7 @@ internal sealed partial class HutoolValue
                     }
                 }
                 return new HutoolValue(HutoolKind.Raw, text);
-            case JavaJsonKind.Object:
+            case JsonKind.Object:
                 var map = new HutoolValue(HutoolKind.Object);
                 for (var i = 0; i < value.Keys.Count; i++)
                 {

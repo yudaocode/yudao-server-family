@@ -58,7 +58,7 @@ internal static class ApiLogRoutes
     public static ApiLogRoute? Lookup(string method, string pattern)
     {
         var key = RouteKey(method, pattern);
-        if (!JavaApiRoutes.All.TryGetValue(key, out var route))
+        if (!ApiRoutes.All.TryGetValue(key, out var route))
         {
             return null;
         }

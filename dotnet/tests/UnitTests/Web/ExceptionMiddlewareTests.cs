@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Exceptions;
 
 namespace Yudao.UnitTests.Web;
 

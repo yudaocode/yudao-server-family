@@ -10,6 +10,8 @@ using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Security;
+using Yudao.Framework.Web.Binding;
+using Yudao.Framework.Web.Json;
 
 namespace Yudao.Framework.Web;
 
@@ -162,7 +164,7 @@ internal sealed partial class ApiLogMiddleware(RequestDelegate next, ILogger<Api
             int read;
             while ((read = await request.Body.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
             {
-                if (buffer.Length + read > JavaJsonInputFormatter.MaxBodyBytes)
+                if (buffer.Length + read > JsonInputFormatter.MaxBodyBytes)
                 {
                     return null;
                 }

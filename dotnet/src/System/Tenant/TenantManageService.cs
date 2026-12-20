@@ -9,6 +9,7 @@ using Yudao.Framework.Db;
 using Yudao.Framework.OperateLog;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
 using Yudao.Module.System.Permission;

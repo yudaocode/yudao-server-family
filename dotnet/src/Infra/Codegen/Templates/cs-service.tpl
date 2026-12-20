@@ -15,7 +15,7 @@ using Yudao.Framework.Common.Util;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
-using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 
 namespace <%Cs.Namespace%>;
 

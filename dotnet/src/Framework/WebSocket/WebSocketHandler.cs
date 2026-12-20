@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Yudao.Framework.ApiLog;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 using Yudao.Framework.Web.Json;
 
 namespace Yudao.Framework.WebSocket;
@@ -272,7 +273,7 @@ public sealed partial class WebSocketHandler
         WebSocketEnvelope envelope;
         try
         {
-            envelope = (WebSocketEnvelope)JavaJsonBody.Read(typeof(WebSocketEnvelope), data);
+            envelope = (WebSocketEnvelope)JsonBody.Read(typeof(WebSocketEnvelope), data);
         }
 #pragma warning disable CA1031 // 客户端消息格式不对只记日志，连接保持（JsonWebSocketMessageHandler 捕获全部异常）
         catch (Exception exception)

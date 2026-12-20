@@ -4,6 +4,7 @@ using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Security;
 using Yudao.Framework.Sse;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 
 namespace Yudao.Module.Infra.Sse;
 

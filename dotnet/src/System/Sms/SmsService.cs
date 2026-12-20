@@ -7,6 +7,7 @@ using Yudao.Framework.Db;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 using Yudao.Framework.Web.Json;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
@@ -101,7 +102,7 @@ internal static class SmsTemplateParams
     /// <summary>
     /// 认证验证码模板的日志：参数里的 code 换成 <see cref="MaskedValue"/>，正文里出现的该值同样替换（宁可多遮）。其它模板原样返回。
     /// </summary>
-    public static (JavaJsonValue? Params, string Content) MaskStoredCode(string templateCode, JavaJsonValue? parameters, string content)
+    public static (JsonValue? Params, string Content) MaskStoredCode(string templateCode, JsonValue? parameters, string content)
     {
         if (!IsCodeTemplate(templateCode) || parameters is null)
         {
@@ -117,14 +118,14 @@ internal static class SmsTemplateParams
         {
             content = content.Replace(text, MaskedValue, StringComparison.Ordinal);
         }
-        return (parameters.With(CodeParam, JavaJsonValue.OfString(MaskedValue)), content);
+        return (parameters.With(CodeParam, JsonValue.OfString(MaskedValue)), content);
     }
 
     /// <summary>
     /// SmsSendServiceImpl#buildTemplateParams：按模板的参数名顺序（可重复）取值，值为 null 时报缺失。templateParams 为 null 而模板有参数时
     /// Java 空指针，按系统异常。
     /// </summary>
-    public static List<SmsParam> Build(SmsTemplateDO template, JavaJsonValue? templateParams)
+    public static List<SmsParam> Build(SmsTemplateDO template, JsonValue? templateParams)
     {
         var keys = Decode(template.Params) ?? throw new InvalidOperationException($"短信模板 {template.Id} 的 params 为 null");
         var result = new List<SmsParam>(keys.Count);
@@ -363,7 +364,7 @@ internal sealed partial class SmsService(
     /// Java 原样记录。日志的渠道编码取实际发送的渠道（Java 取模板上冗余的渠道编码，渠道改编码后两者不同）。
     /// </summary>
     internal async Task<long> SendSingleSmsAsync(long? operatorId, string mobile, long? userId, int? userType, string templateCode,
-        JavaJsonValue? templateParams, string? maskKey)
+        JsonValue? templateParams, string? maskKey)
     {
         var db = dbFactory.Create();
         var template = await repository.SelectTemplateByCodeAsync(db, templateCode).ConfigureAwait(false)
@@ -377,7 +378,7 @@ internal sealed partial class SmsService(
         var parameters = SmsTemplateParams.Build(template, templateParams);
         var isSend = template.Status == SystemEnums.StatusEnable && channel.Status == SystemEnums.StatusEnable;
         var logParams = templateParams is not null && maskKey is not null
-            ? templateParams.With(maskKey, JavaJsonValue.OfString(SmsTemplateParams.MaskedValue))
+            ? templateParams.With(maskKey, JsonValue.OfString(SmsTemplateParams.MaskedValue))
             : templateParams;
         var row = new SmsLogDO
         {

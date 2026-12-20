@@ -7,6 +7,7 @@ using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 
 namespace Yudao.Module.Infra.File;
 

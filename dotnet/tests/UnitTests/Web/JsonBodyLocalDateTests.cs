@@ -10,7 +10,7 @@ namespace Yudao.UnitTests.Web;
 /// 文本解析失败为 InvalidFormatException（「请求参数类型错误:原值」），记号类型不对为 MismatchedInputException（「请求参数类型错误:字段」），
 /// 日期无效按系统异常（yudao GlobalExceptionHandler）。
 /// </summary>
-public class JavaJsonBodyLocalDateTests
+public class JsonBodyLocalDateTests
 {
     public sealed class Sample
     {
@@ -18,7 +18,7 @@ public class JavaJsonBodyLocalDateTests
     }
 
     private static DateOnly? Read(string value) =>
-        ((Sample)JavaJsonBody.Read(typeof(Sample), Encoding.UTF8.GetBytes($$"""{"date":{{value}}}"""), TimeZoneInfo.Utc)).Date;
+        ((Sample)JsonBody.Read(typeof(Sample), Encoding.UTF8.GetBytes($$"""{"date":{{value}}}"""), TimeZoneInfo.Utc)).Date;
 
     [Theory]
     [InlineData("[2000,1,2]")]

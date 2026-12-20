@@ -9,6 +9,7 @@ using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 using Yudao.Module.Infra.Dal;
 using Yudao.Module.Infra.DataSource;
 using Yudao.Module.Infra.Enums;

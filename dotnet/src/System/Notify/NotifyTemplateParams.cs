@@ -35,18 +35,18 @@ internal static partial class NotifyTemplateParams
     /// 读取日志、消息里的模板参数（JacksonTypeHandler，<c>Map&lt;String, Object&gt;</c>）：NULL 与空白文本为 null；不是 JSON 对象时的内部
     /// 诊断带上来源列（column，默认站内信表）。
     /// </summary>
-    public static JavaJsonValue? DecodeTemplateParams(string? text, string column = "system_notify_message.template_params")
+    public static JsonValue? DecodeTemplateParams(string? text, string column = "system_notify_message.template_params")
     {
         if (!StringUtils.HasText(text))
         {
             return null;
         }
-        var value = JavaJsonValue.ParseFirst(text!);
+        var value = JsonValue.ParseFirst(text!);
         if (value.IsNull)
         {
             return null;
         }
-        if (value.Kind != JavaJsonKind.Object)
+        if (value.Kind != JsonKind.Object)
         {
             throw new InvalidOperationException(column + " 不是 JSON 对象");
         }
@@ -58,9 +58,9 @@ internal static partial class NotifyTemplateParams
     /// 原样返回；否则按 Map 的顺序逐个把 <c>{键}</c> 全部替换成值的 Java toString，值为 null 的键跳过。替换依次进行，前面替换进去的
     /// 文本里的 <c>{键}</c> 也会被后面的键替换。
     /// </summary>
-    public static string Format(string content, JavaJsonValue? parameters)
+    public static string Format(string content, JsonValue? parameters)
     {
-        if (parameters is not { Kind: JavaJsonKind.Object })
+        if (parameters is not { Kind: JsonKind.Object })
         {
             return content;
         }

@@ -336,7 +336,7 @@ internal sealed class SmsTransport(SmsChannelProperties properties, string apiKe
             {
                 builder.Append(',');
             }
-            JavaJsonText.Write(builder, entries[i].Key);
+            JsonText.Write(builder, entries[i].Key);
             builder.Append(':').Append(entries[i].Value.ToJson());
         }
         return builder.Append('}').ToString();
@@ -602,7 +602,7 @@ internal sealed class HuaweiSmsClient(SmsTransport transport, string accessKey, 
             {
                 paras.Append(',');
             }
-            JavaJsonText.Write(paras, parameters[i].Value.ToJavaString());
+            JsonText.Write(paras, parameters[i].Value.ToJavaString());
         }
         paras.Append(']');
         var body = new StringBuilder();
@@ -828,9 +828,9 @@ internal sealed class DingTalkSmsClient(SmsTransport transport) : ISmsClient
         var root = SmsJava.HashMapOrder<string>(
         [
             ("msgtype", "\"text\""),
-            ("text", "{\"content\":" + JavaJsonText.Quote(content) + "}"),
+            ("text", "{\"content\":" + JsonText.Quote(content) + "}"),
         ]);
-        var body = "{" + string.Join(",", root.Select(entry => JavaJsonText.Quote(entry.Key) + ":" + entry.Value)) + "}";
+        var body = "{" + string.Join(",", root.Select(entry => JsonText.Quote(entry.Key) + ":" + entry.Value)) + "}";
 
         var text = await transport.RoundTripAsync(HttpMethod.Post, url, "oapi.dingtalk.com", [("Content-Type", "application/json;charset=UTF-8")], body,
             cancellationToken).ConfigureAwait(false);
@@ -839,17 +839,17 @@ internal sealed class DingTalkSmsClient(SmsTransport transport) : ISmsClient
         string? errorMsg = null;
         if (text.Length > 0)
         {
-            JavaJsonValue response;
+            JsonValue response;
             try
             {
-                response = JavaJsonValue.ParseFirst(text);
+                response = JsonValue.ParseFirst(text);
             }
             catch (Exception exception) when (exception is global::System.Text.Json.JsonException or InvalidOperationException or FormatException
                                                   or ArgumentException)
             {
                 throw SmsChannelException.NotJson();
             }
-            if (response.Kind is not (JavaJsonKind.Object or JavaJsonKind.Null))
+            if (response.Kind is not (JsonKind.Object or JsonKind.Null))
             {
                 throw SmsChannelException.NotJson();
             }
@@ -860,7 +860,7 @@ internal sealed class DingTalkSmsClient(SmsTransport transport) : ISmsClient
     }
 
     /// <summary>Hutool MapUtil.getStr(map, key)：缺少键或值为 null 时是 null，其余是 Java 的 toString。</summary>
-    private static string? MapGetStr(JavaJsonValue response, string key)
+    private static string? MapGetStr(JsonValue response, string key)
     {
         var item = response.Get(key);
         return item.IsNull ? null : item.ToJavaString();

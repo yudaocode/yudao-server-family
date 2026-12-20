@@ -4,6 +4,7 @@ using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Security;
 <%end%>
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 
 namespace <%Cs.Namespace%>;
 

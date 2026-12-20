@@ -4,6 +4,7 @@ using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
+using Yudao.Framework.Web.Binding;
 
 namespace Yudao.Framework.Web;
 

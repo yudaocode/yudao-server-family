@@ -2,7 +2,7 @@ using System.Globalization;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
 
-namespace Yudao.Framework.Web;
+namespace Yudao.Framework.Web.Binding;
 
 /// <summary>
 /// Spring 6.2 把请求参数字符串转成目标类型的规则（StringToNumberConverterFactory + NumberUtils.parseNumber、

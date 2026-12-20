@@ -7,6 +7,7 @@ using Yudao.Framework.Db;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 using Yudao.Framework.Web.Json;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
@@ -148,7 +149,7 @@ internal sealed class NotifyTemplateService(DbFactory dbFactory, NotifyTemplateR
     }
 
     /// <summary>NotifySendServiceImpl#validateTemplateParams：Map#get 为 null 的参数名报「模板参数(名称)缺失」。</summary>
-    private static void ValidateTemplateParams(NotifyTemplateDO template, JavaJsonValue? templateParams)
+    private static void ValidateTemplateParams(NotifyTemplateDO template, JsonValue? templateParams)
     {
         var names = NotifyTemplateParams.Decode(template.Params)
             ?? throw new InvalidOperationException("站内信模板的 params 为 null");

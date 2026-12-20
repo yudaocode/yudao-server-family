@@ -9,7 +9,7 @@ using Yudao.Module.System.Dal;
 namespace Yudao.Module.System.OAuth2;
 
 /// <summary>
-/// 管理后台 - OAuth2 客户端创建/修改 Request VO。列表字段含 null 成员时由 JavaJsonBody 按系统异常拒绝（dotnet/AGENTS.md 第 13 节，
+/// 管理后台 - OAuth2 客户端创建/修改 Request VO。列表字段含 null 成员时由 JsonBody 按系统异常拒绝（dotnet/AGENTS.md 第 13 节，
 /// Java 照存进 JSON 列）。
 /// </summary>
 public sealed class OAuth2ClientSaveReqVO : IValidatableObject

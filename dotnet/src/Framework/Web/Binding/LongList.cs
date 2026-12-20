@@ -1,4 +1,4 @@
-namespace Yudao.Framework.Web;
+namespace Yudao.Framework.Web.Binding;
 
 /// <summary>
 /// <c>@RequestParam List&lt;Long&gt;</c> 的转换结果。Spring 把去空白后为空的段转成 null 成员留在列表里，各接口在 Java 里

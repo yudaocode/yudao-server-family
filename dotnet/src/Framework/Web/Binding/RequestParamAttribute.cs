@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding.Metadata;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
 
-namespace Yudao.Framework.Web;
+namespace Yudao.Framework.Web.Binding;
 
 /// <summary>
 /// 对应 Java <c>@RequestParam</c>：按 Servlet <c>request.getParameterValues</c> 取值（查询串在前、再接表单体；参数名

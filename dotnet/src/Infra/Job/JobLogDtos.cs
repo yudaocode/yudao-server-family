@@ -1,5 +1,6 @@
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 using Yudao.Module.Infra.Dal;
 
 namespace Yudao.Module.Infra.Job;

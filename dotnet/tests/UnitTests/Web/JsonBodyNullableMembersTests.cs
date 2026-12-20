@@ -7,7 +7,7 @@ namespace Yudao.UnitTests.Web;
 /// <summary>
 /// 集合字段的 null 成员：元素声明为 long? 时保留（空串与 "null" 同样得到 null，按 Jackson 盒装 Long），声明为 long 时按系统异常拒绝。
 /// </summary>
-public class JavaJsonBodyNullableMembersTests
+public class JsonBodyNullableMembersTests
 {
     public sealed class Sample
     {
@@ -16,7 +16,7 @@ public class JavaJsonBodyNullableMembersTests
         public List<long>? Strict { get; set; }
     }
 
-    private static Sample Read(string json) => (Sample)JavaJsonBody.Read(typeof(Sample), Encoding.UTF8.GetBytes(json));
+    private static Sample Read(string json) => (Sample)JsonBody.Read(typeof(Sample), Encoding.UTF8.GetBytes(json));
 
     [Fact]
     public void NullableMembersAreKept()

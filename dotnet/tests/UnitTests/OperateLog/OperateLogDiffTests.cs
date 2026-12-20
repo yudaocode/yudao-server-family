@@ -43,7 +43,7 @@ public class OperateLogDiffTests
 /// <summary>
 /// Java HashSet&lt;Long&gt; 的遍历顺序：按 spread(hashCode) 的桶序，同桶保持插入顺序，超过 0.75 负载时扩容。
 /// </summary>
-public class JavaHashSetTests
+public class HashSetUtilsTests
 {
     [Fact]
     public void BucketOrderWithInsertionOrderInsideBucket() =>

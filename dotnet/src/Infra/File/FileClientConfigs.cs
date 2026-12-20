@@ -72,14 +72,14 @@ public sealed class FileClientConfig
     public string ToJson()
     {
         var builder = new StringBuilder("{\"@class\":");
-        builder.Append(JavaJsonText.Quote(Class.Name));
+        builder.Append(JsonText.Quote(Class.Name));
         foreach (var field in Class.Fields)
         {
-            builder.Append(',').Append(JavaJsonText.Quote(field.Name)).Append(':');
+            builder.Append(',').Append(JsonText.Quote(field.Name)).Append(':');
             builder.Append(_values.GetValueOrDefault(field.Name) switch
             {
                 null => "null",
-                string text => JavaJsonText.Quote(text),
+                string text => JsonText.Quote(text),
                 int number => number.ToString(CultureInfo.InvariantCulture),
                 bool flag => flag ? "true" : "false",
                 var other => throw new InvalidOperationException($"文件配置字段 {field.Name} 的值类型 {other.GetType()} 不支持"),
@@ -286,9 +286,9 @@ internal static class FileClientConfigs
                 var number = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
                 if (double.IsInfinity(number))
                 {
-                    return JavaJsonText.DoubleString(number);
+                    return JsonText.DoubleString(number);
                 }
-                return number == 0 ? "0.0" : BigDecimalString(JavaJsonText.DoubleString(number));
+                return number == 0 ? "0.0" : BigDecimalString(JsonText.DoubleString(number));
             default:
                 using (var stream = new MemoryStream())
                 {

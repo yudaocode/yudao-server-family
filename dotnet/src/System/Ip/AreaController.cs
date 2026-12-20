@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Ip;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 
 namespace Yudao.Module.System.Ip;
 

@@ -169,7 +169,7 @@ public class ApiLogTests
         Assert.Equal(["value"], ApiLogRoutes.Lookup("POST", "/admin-api/infra/config/create")!.SanitizeKeys!);
         Assert.NotNull(ApiLogRoutes.Lookup("HEAD", "/admin-api/infra/config/page"));
         Assert.Null(ApiLogRoutes.Lookup("GET", "/admin-api/not-exists"));
-        Assert.Equal(333, JavaApiRoutes.All.Count);
+        Assert.Equal(333, ApiRoutes.All.Count);
         Assert.Equal(["value"], ApiLogRoutes.FamilySanitizeKeys("GET", null, "//admin-api/infra/config/./create/")!);
         Assert.Null(ApiLogRoutes.FamilySanitizeKeys("GET", "/admin-api/infra/config/page", "/admin-api/infra/config/page"));
     }

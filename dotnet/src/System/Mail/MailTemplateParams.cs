@@ -45,7 +45,7 @@ internal static partial class MailTemplateParams
     /// MailSendServiceImpl#validateTemplateParams：模板的每个参数名都要有非 null 的值；templateParams 为 null 而模板有参数时 Java 空指针，按
     /// 系统异常。
     /// </summary>
-    public static void Validate(MailTemplateDO template, JavaJsonValue? templateParams)
+    public static void Validate(MailTemplateDO template, JsonValue? templateParams)
     {
         var keys = Decode(template.Params) ?? throw new InvalidOperationException($"邮件模板 {template.Id} 的 params 为 null");
         foreach (var key in keys)
@@ -69,7 +69,7 @@ internal static partial class MailTemplateParams
     /// MailSendServiceImpl#formatMailTitle：替换参数后按 Java 的 replace 链依次反转义实体（不解析 HTML）：<c>&amp;amp;lt;</c> 先变成
     /// <c>&amp;lt;</c> 再变成 <c>&lt;</c>。
     /// </summary>
-    public static string FormatTitle(string title, JavaJsonValue? parameters)
+    public static string FormatTitle(string title, JsonValue? parameters)
     {
         var formatted = NotifyTemplateParams.Format(title, parameters);
         if (formatted.Length == 0)
@@ -85,7 +85,7 @@ internal static partial class MailTemplateParams
     }
 
     /// <summary>MailTemplateServiceImpl#formatMailTemplateContent：替换参数后经 Jsoup 处理（<c>&lt;pre&gt;</c> 改 <c>&lt;div&gt;</c>）。</summary>
-    public static string FormatContent(string content, JavaJsonValue? parameters) => Jsoup.FormatHtml(NotifyTemplateParams.Format(content, parameters));
+    public static string FormatContent(string content, JsonValue? parameters) => Jsoup.FormatHtml(NotifyTemplateParams.Format(content, parameters));
 
     /// <summary>
     /// StringListTypeHandler#getResult：NULL 为 null；否则按逗号拆分、按 Hutool CharUtil.isBlankChar 去掉首尾空白并丢弃空项（StrUtil.splitTrim），

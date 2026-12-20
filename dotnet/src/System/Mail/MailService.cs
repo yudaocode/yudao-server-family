@@ -8,6 +8,7 @@ using Yudao.Framework.Db;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 using Yudao.Framework.Web.Json;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
@@ -234,7 +235,7 @@ internal sealed partial class MailService(
     /// 原标题，正文是替换参数并经 Jsoup 处理后的 HTML。
     /// </summary>
     private async Task<long> SendSingleMailAsync(long? operatorId, IEnumerable<string?>? toMails, IEnumerable<string?>? ccMails,
-        IEnumerable<string?>? bccMails, long? userId, int? userType, TenantScope tenant, string templateCode, JavaJsonValue? templateParams)
+        IEnumerable<string?>? bccMails, long? userId, int? userType, TenantScope tenant, string templateCode, JsonValue? templateParams)
     {
         var db = dbFactory.Create();
         var template = await repository.SelectTemplateByCodeAsync(db, templateCode).ConfigureAwait(false)

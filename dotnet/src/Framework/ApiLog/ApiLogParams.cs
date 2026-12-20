@@ -50,7 +50,7 @@ internal static class ApiLogParams
     /// </summary>
     public static string AccessRequestParams(ParamMap parameters, byte[]? body, string[]? extra)
     {
-        var query = parameters.IsEmpty ? "null" : JavaJsonText.Quote(parameters.ToJson(extra));
+        var query = parameters.IsEmpty ? "null" : JsonText.Quote(parameters.ToJson(extra));
         return "{\"query\":" + query + ",\"body\":" + BodyJson(body, extra) + "}";
     }
 
@@ -59,7 +59,7 @@ internal static class ApiLogParams
         "{\"query\":" + parameters.ToJson(extra) + ",\"body\":" + BodyJson(body, extra) + "}";
 
     private static string BodyJson(byte[]? body, string[]? extra) =>
-        JacksonSanitizer.Sanitize(body, extra) is { } sanitized ? JavaJsonText.Quote(sanitized) : "null";
+        JacksonSanitizer.Sanitize(body, extra) is { } sanitized ? JsonText.Quote(sanitized) : "null";
 }
 
 /// <summary>
@@ -108,9 +108,9 @@ internal sealed class ParamMap
                 builder.Append(',');
             }
             first = false;
-            JavaJsonText.Write(builder, name);
+            JsonText.Write(builder, name);
             builder.Append(':');
-            JavaJsonText.Write(builder, _values[name]);
+            JsonText.Write(builder, _values[name]);
         }
         return builder.Append('}').ToString();
     }
@@ -152,7 +152,7 @@ internal sealed class ParamMap
 /// <summary>
 /// Jackson 默认配置的 JSON 文本输出：字符串转义与 Double#toString。API 日志的请求体格式化与 Infra 文件配置的 JSON 共用。
 /// </summary>
-public static class JavaJsonText
+public static class JsonText
 {
     private const string UpperHex = "0123456789ABCDEF";
 

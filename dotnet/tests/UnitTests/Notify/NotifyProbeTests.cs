@@ -95,7 +95,7 @@ public class NotifyProbeTests
         NotifyTemplateSendReqVO request;
         try
         {
-            request = (NotifyTemplateSendReqVO)JavaJsonBody.Read(typeof(NotifyTemplateSendReqVO), Encoding.UTF8.GetBytes(item.Body));
+            request = (NotifyTemplateSendReqVO)JsonBody.Read(typeof(NotifyTemplateSendReqVO), Encoding.UTF8.GetBytes(item.Body));
         }
         catch (ServiceException exception) when (item.Result is not ("ok" or "null"))
         {
@@ -175,10 +175,10 @@ public class NotifyProbeTests
         static string Body(int arrays) =>
             "{\"templateParams\":{\"a\":" + new string('[', arrays) + new string(']', arrays) + "}}";
 
-        var request = (NotifyTemplateSendReqVO)JavaJsonBody.Read(typeof(NotifyTemplateSendReqVO), Encoding.UTF8.GetBytes(Body(998)));
-        Assert.Equal(JavaJsonKind.Array, request.TemplateParams!.Get("a").Kind);
+        var request = (NotifyTemplateSendReqVO)JsonBody.Read(typeof(NotifyTemplateSendReqVO), Encoding.UTF8.GetBytes(Body(998)));
+        Assert.Equal(JsonKind.Array, request.TemplateParams!.Get("a").Kind);
         Assert.ThrowsAny<System.Text.Json.JsonException>(() =>
-            JavaJsonBody.Read(typeof(NotifyTemplateSendReqVO), Encoding.UTF8.GetBytes(Body(999))));
+            JsonBody.Read(typeof(NotifyTemplateSendReqVO), Encoding.UTF8.GetBytes(Body(999))));
     }
 
     /// <summary>字符串里落单的代理项转义：System.Text.Json 拒绝读取，按系统异常（Java 留下落单的代理项，见第 13 节）。</summary>
@@ -186,7 +186,7 @@ public class NotifyProbeTests
     public void LoneSurrogateIsRejected()
     {
         var body = Encoding.UTF8.GetBytes("{\"templateParams\":{\"a\":\"\\ud800\"}}");
-        Assert.ThrowsAny<InvalidOperationException>(() => JavaJsonBody.Read(typeof(NotifyTemplateSendReqVO), body));
+        Assert.ThrowsAny<InvalidOperationException>(() => JsonBody.Read(typeof(NotifyTemplateSendReqVO), body));
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-namespace Yudao.Framework.Web;
+namespace Yudao.Framework.Web.Binding;
 
 /// <summary>
 /// 查询对象的 <c>DateTime?</c> 属性对应 Java 的 <c>@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime</c>：

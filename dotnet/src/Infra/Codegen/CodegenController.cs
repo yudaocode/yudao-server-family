@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Binding;
 using Yudao.Module.Infra.File;
 
 namespace Yudao.Module.Infra.Codegen;

@@ -79,7 +79,7 @@ internal static class JacksonSanitizer
                     {
                         builder.Append(',');
                     }
-                    JavaJsonText.Write(builder, node.Keys[i]);
+                    JsonText.Write(builder, node.Keys[i]);
                     builder.Append(':');
                     WriteNode(builder, node.Items[i]);
                 }
@@ -98,7 +98,7 @@ internal static class JacksonSanitizer
                 builder.Append(']');
                 break;
             case NodeKind.String:
-                JavaJsonText.Write(builder, node.Text);
+                JsonText.Write(builder, node.Text);
                 break;
             default:
                 builder.Append(node.Text);
@@ -458,7 +458,7 @@ internal static class JacksonSanitizer
                 // Jackson 默认 QUOTE_NON_NUMERIC_NUMBERS：非有限的 double 输出成字符串
                 return new Node(NodeKind.Raw, value > 0 ? "\"Infinity\"" : "\"-Infinity\"");
             }
-            return new Node(NodeKind.Raw, JavaJsonText.DoubleString(value));
+            return new Node(NodeKind.Raw, JsonText.DoubleString(value));
         }
     }
 }

@@ -9,7 +9,7 @@ using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web.Json;
 
-namespace Yudao.Framework.Web;
+namespace Yudao.Framework.Web.Binding;
 
 /// <summary>
 /// 对应 Spring MVC 把请求参数绑定到查询对象（没有注解的 VO 参数，<c>@ModelAttribute</c> 语义）：按属性的 camelCase 名取

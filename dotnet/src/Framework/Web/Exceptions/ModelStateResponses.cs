@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 
-namespace Yudao.Framework.Web;
+namespace Yudao.Framework.Web.Exceptions;
 
 /// <summary>
 /// 替换 <see cref="ApiBehaviorOptions.InvalidModelStateResponseFactory"/>：返回 HTTP 200，code 为 400。

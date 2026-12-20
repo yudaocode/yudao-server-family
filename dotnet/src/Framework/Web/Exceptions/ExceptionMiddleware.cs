@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 using Yudao.Framework.ApiLog;
 using Yudao.Framework.Common.Exceptions;
 
-namespace Yudao.Framework.Web;
+namespace Yudao.Framework.Web.Exceptions;
 
 /// <summary>
 /// 对应 Java GlobalExceptionHandler：业务异常原样返回 code / msg，其它异常记日志后返回 500「系统异常」，

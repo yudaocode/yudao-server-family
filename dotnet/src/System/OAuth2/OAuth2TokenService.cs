@@ -15,6 +15,7 @@ using Yudao.Framework.Web.Json;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Enums;
 using Yudao.Module.System.User;
+using JsonValue = System.Text.Json.Nodes.JsonValue;
 
 namespace Yudao.Module.System.OAuth2;
 

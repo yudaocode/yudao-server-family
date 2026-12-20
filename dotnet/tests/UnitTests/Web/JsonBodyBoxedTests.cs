@@ -9,7 +9,7 @@ namespace Yudao.UnitTests.Web;
 /// 盒装（int?、long?、bool?）与基本类型（int、long、bool）对空串、"null" 字符串和字面 null 的区别，
 /// 按 Jackson 2.21.4 默认：盒装得到 null；基本类型得到 0 / false。
 /// </summary>
-public class JavaJsonBodyBoxedTests
+public class JsonBodyBoxedTests
 {
     public sealed class Sample
     {
@@ -28,7 +28,7 @@ public class JavaJsonBodyBoxedTests
         public List<long>? Ids { get; set; }
     }
 
-    private static Sample Read(string json) => (Sample)JavaJsonBody.Read(typeof(Sample), Encoding.UTF8.GetBytes(json));
+    private static Sample Read(string json) => (Sample)JsonBody.Read(typeof(Sample), Encoding.UTF8.GetBytes(json));
 
     [Theory]
     [InlineData("\"\"")]

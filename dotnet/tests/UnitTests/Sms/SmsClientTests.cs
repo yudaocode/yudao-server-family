@@ -197,7 +197,7 @@ public sealed class SmsClientTests
         var result = new List<SmsParam>();
         for (var i = 0; i + 1 < pairs.Length; i += 2)
         {
-            result.Add(new SmsParam(pairs[i], JavaJsonValue.ParseFirst(pairs[i + 1])));
+            result.Add(new SmsParam(pairs[i], JsonValue.ParseFirst(pairs[i + 1])));
         }
         return result;
     }
@@ -369,7 +369,7 @@ public sealed class SmsClientTests
         Assert.Equal(("POST", "oapi.dingtalk.com", "/robot/send"), (got.Method, got.Host, got.Path));
         var content = Vector("DINGTALK_CONTENT").Replace("\\n", "\n", StringComparison.Ordinal);
         // Java 的请求体是 HashMap，遍历顺序为 text 在前、msgtype 在后（HutoolProbe 的 HASHMAP_ORDER 实测）
-        Assert.Equal("{\"text\":{\"content\":" + JavaJsonText.Quote(content) + "},\"msgtype\":\"text\"}", got.Body);
+        Assert.Equal("{\"text\":{\"content\":" + JsonText.Quote(content) + "},\"msgtype\":\"text\"}", got.Body);
         Assert.Equal("application/json;charset=UTF-8", got.Header("Content-Type"));
         Assert.Equal("true \"0\" nil nil \"" + FixedSerialNo + "\"", Describe(result));
     }

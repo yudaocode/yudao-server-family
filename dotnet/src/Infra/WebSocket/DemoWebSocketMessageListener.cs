@@ -29,7 +29,7 @@ internal sealed partial class DemoWebSocketMessageListener(WebSocketMessageSende
         DemoSendMessage? message;
         try
         {
-            message = (DemoSendMessage?)JavaJsonBody.Read(typeof(DemoSendMessage), System.Text.Encoding.UTF8.GetBytes(content), clock.TimeZone);
+            message = (DemoSendMessage?)JsonBody.Read(typeof(DemoSendMessage), System.Text.Encoding.UTF8.GetBytes(content), clock.TimeZone);
         }
 #pragma warning disable CA1031 // 消息格式错误只记日志，连接保持（Java 的 JsonWebSocketMessageHandler 捕获全部异常）
         catch (Exception exception)
