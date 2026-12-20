@@ -5,6 +5,7 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.common.enums import STATUS_ENABLE
 from app.framework.common.util.text import is_blank, trim_control
 from app.framework.security import AUTHENTICATED, LoginUser, require_permission
 from app.framework.web.params import QueryBinder, optional_long, required_long, required_long_list
@@ -14,7 +15,7 @@ from app.framework.web.routing import RouteGroup
 from app.framework.web.security import data_scope, login_user, operate_request, operator, tenant_scope
 from app.system.dept.schemas import DeptSimpleRespVO
 from app.system.dict.service import DictService
-from app.system.error_code import DICT_TYPE_COMMON_STATUS, STATUS_ENABLE
+from app.system.enums import DICT_TYPE_COMMON_STATUS
 from app.system.permission.schemas import RoleSimpleRespVO
 from app.system.post.schemas import PostSimpleRespVO
 from app.system.user.admin import UserAdminService

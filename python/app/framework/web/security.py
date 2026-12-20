@@ -17,6 +17,7 @@ from typing import Any
 
 from starlette.requests import Request
 
+from app.framework.common.enums import USER_TYPE_ADMIN
 from app.framework.common.exception import FORBIDDEN, UNAUTHORIZED, ServiceException
 from app.framework.datapermission import DataScope
 from app.framework.operatelog import OperateRequest
@@ -24,7 +25,6 @@ from app.framework.security import (
     TENANT_ID_HEADER,
     TOKEN_HEADER,
     TOKEN_PARAMETER,
-    USER_TYPE_ADMIN,
     VISIT_TENANT_ID_HEADER,
     VISIT_TENANT_PERMISSION,
     Access,

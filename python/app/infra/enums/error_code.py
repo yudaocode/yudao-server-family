@@ -1,4 +1,4 @@
-"""Infra 错误码，数值和文案与 Java ErrorCodeConstants 一致（本阶段用到的部分），以及枚举取值。"""
+"""Infra 错误码，数值和文案与 Java ErrorCodeConstants 一致（本阶段用到的部分）。"""
 
 from __future__ import annotations
 
@@ -46,17 +46,3 @@ FILE_CONFIG_DELETE_FAIL_MASTER = ErrorCode(
 # ========== 数据源配置 1-001-007-000 ==========
 DATA_SOURCE_CONFIG_NOT_EXISTS = ErrorCode(1_001_007_000, "数据源配置不存在")
 DATA_SOURCE_CONFIG_NOT_OK = ErrorCode(1_001_007_001, "数据源配置不正确，无法进行连接")
-
-# ApiErrorLogProcessStatusEnum：未处理
-API_ERROR_LOG_PROCESS_INIT = 0
-
-# ConfigTypeEnum
-CONFIG_TYPE_SYSTEM = 1
-CONFIG_TYPE_CUSTOM = 2
-
-# FileStorageEnum
-FILE_STORAGE_DB = 1
-FILE_STORAGE_LOCAL = 10
-FILE_STORAGE_FTP = 11
-FILE_STORAGE_SFTP = 12
-FILE_STORAGE_S3 = 20

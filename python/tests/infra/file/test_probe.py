@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from app.framework.common.exception import ServiceException
-from app.infra.error_code import FILE_TYPE_NOT_ALLOWED
+from app.infra.enums import FILE_TYPE_NOT_ALLOWED
 from app.infra.file import filetype
 from app.infra.file.attachment import attachment_headers, content_disposition, fallback_filename
 from app.infra.file.client_config import (

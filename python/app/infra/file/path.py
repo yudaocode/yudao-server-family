@@ -4,7 +4,7 @@ Java 探针）。"""
 from __future__ import annotations
 
 from app.framework.common.exception import ServiceException
-from app.infra.error_code import FILE_PATH_INVALID
+from app.infra.enums import FILE_PATH_INVALID
 
 # hutool FileNameUtil.SPECIAL_SUFFIX：按两段取的扩展名
 _SPECIAL_SUFFIXES = ("tar.bz2", "tar.Z", "tar.gz", "tar.xz")

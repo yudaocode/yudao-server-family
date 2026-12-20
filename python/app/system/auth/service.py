@@ -15,11 +15,11 @@ from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.captcha.engine import CaptchaEngine
+from app.framework.common.enums import STATUS_DISABLE, USER_TYPE_ADMIN
 from app.framework.common.exception import ServiceException, invalid_param
 from app.framework.datapermission import DataScope
 from app.framework.db import Database
 from app.framework.operatelog import OperateRequest
-from app.framework.security import USER_TYPE_ADMIN
 from app.framework.tenant import TenantScope
 from app.system.auth.schemas import (
     AuthLoginReqVO,
@@ -35,7 +35,7 @@ from app.system.auth.schemas import (
     MenuVO,
     UserVO,
 )
-from app.system.error_code import (
+from app.system.enums import (
     AUTH_LOGIN_BAD_CREDENTIALS,
     AUTH_LOGIN_CAPTCHA_CODE_ERROR,
     AUTH_LOGIN_USER_DISABLED,
@@ -51,16 +51,15 @@ from app.system.error_code import (
     LOGIN_RESULT_CAPTCHA_CODE_ERROR,
     LOGIN_RESULT_SUCCESS,
     LOGIN_RESULT_USER_DISABLED,
-    MENU_ID_ROOT,
     MENU_TYPE_BUTTON,
     OAUTH2_CLIENT_ID_DEFAULT,
     SMS_SCENE_ADMIN_LOGIN,
     SMS_SCENE_ADMIN_RESET_PASSWORD,
-    STATUS_DISABLE,
     USER_MOBILE_NOT_EXISTS,
     USER_NOT_EXISTS,
 )
 from app.system.logger.login_log import LoginLogCreateReq, LoginLogService
+from app.system.models.tables import MENU_ID_ROOT
 from app.system.oauth2.token_service import AccessToken, OAuth2TokenService
 from app.system.permission.service import PermissionService, enable_roles, filter_disable_menus
 from app.system.social.schemas import AuthSocialLoginReqVO

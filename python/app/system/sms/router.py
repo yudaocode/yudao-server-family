@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.common.enums import STATUS_ENABLE
 from app.framework.common.exception import ServiceException
 from app.framework.security import AUTHENTICATED, PERMIT_ALL_TENANT_IGNORE, require_permission
 from app.framework.tenant import TenantScope
@@ -20,7 +21,7 @@ from app.framework.web.request import Params, bind_json, form_post_body, read_bo
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import authorize, operator, tenant_scope
-from app.system.error_code import STATUS_ENABLE
+from app.system.enums import CHANNEL_ALIYUN, CHANNEL_HUAWEI, CHANNEL_QINIU, CHANNEL_TENCENT
 from app.system.sms.schemas import (
     SmsChannelRespVO,
     SmsChannelSaveReqVO,
@@ -32,7 +33,6 @@ from app.system.sms.schemas import (
     SmsTemplateSimpleRespVO,
 )
 from app.system.sms.service import SmsService, UserMobileLookup
-from app.system.sms.types import CHANNEL_ALIYUN, CHANNEL_HUAWEI, CHANNEL_QINIU, CHANNEL_TENCENT
 from app.system.user.service import AdminUserService
 
 # 回调请求体的上限

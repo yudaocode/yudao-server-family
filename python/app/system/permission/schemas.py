@@ -6,11 +6,12 @@ from typing import Annotated
 from pydantic import Field
 from sqlalchemy import RowMapping
 
+from app.framework.common.enums import STATUS_VALUES
 from app.framework.common.util.collection import parse_long_set
 from app.framework.web.request import Int32, Int64, Int64List, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import InEnum, NotBlank, NotNull, Size
-from app.system.error_code import DATA_SCOPE_VALUES, STATUS_VALUES
+from app.system.enums import DATA_SCOPE_VALUES
 
 
 class RoleSaveReqVO(ReqModel):

@@ -15,7 +15,7 @@ from sqlalchemy import RowMapping
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database
-from app.infra.error_code import FILE_IS_EMPTY, FILE_NOT_EXISTS, FILE_PATH_INVALID, FILE_TYPE_NOT_ALLOWED
+from app.infra.enums import FILE_IS_EMPTY, FILE_NOT_EXISTS, FILE_PATH_INVALID, FILE_TYPE_NOT_ALLOWED
 from app.infra.file import filetype, repository
 from app.infra.file.client import DbClient, LocalClient, PresignNotSupportedError
 from app.infra.file.config_service import FileClientType, FileConfigService

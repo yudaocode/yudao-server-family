@@ -36,8 +36,8 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel
 from pydantic.alias_generators import to_camel
 
-from app.infra.codegen.builder import SCENE_APP
 from app.infra.codegen.naming import to_underline_case, upper_first
+from app.infra.enums import SCENE_APP
 
 if TYPE_CHECKING:
     from app.infra.codegen.engine import GenColumn, GenContext

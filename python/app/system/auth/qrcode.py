@@ -11,15 +11,12 @@ from redis.asyncio import Redis
 
 from app.framework.common.exception import ServiceException
 from app.framework.tenant import TenantScope
-from app.system.error_code import AUTH_QRCODE_ALREADY_CONFIRMED, AUTH_QRCODE_INVALID
+from app.system.enums import AUTH_QRCODE_ALREADY_CONFIRMED, AUTH_QRCODE_INVALID, QRCODE_CONFIRMED, QRCODE_WAITING
 
 # AdminAuthQrcodeServiceImpl.QRCODE_PREFIX：手机端识别登录二维码的前缀，不含领取凭证
 QRCODE_PREFIX = "YuDaoLogin:"
 # AdminAuthQrcodeRedisDAO.EXPIRE_TIME（秒）
 QRCODE_EXPIRE_SECONDS = 180
-# AuthQrcodeStatusEnum：等待手机确认、手机已确认等待电脑领取
-QRCODE_WAITING = 0
-QRCODE_CONFIRMED = 1
 # RedisKeyConstants.AUTH_QRCODE
 KEY_AUTH_QRCODE = "auth_qrcode:{}"
 

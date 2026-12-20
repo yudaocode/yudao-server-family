@@ -24,13 +24,7 @@ from app.framework.apilog.json_sanitize import double_text, quote_json
 from app.framework.common.exception import invalid_param
 from app.framework.web.body import parse_decimal_int
 from app.framework.web.validation import is_java_url
-from app.infra.error_code import (
-    FILE_STORAGE_DB,
-    FILE_STORAGE_FTP,
-    FILE_STORAGE_LOCAL,
-    FILE_STORAGE_S3,
-    FILE_STORAGE_SFTP,
-)
+from app.infra.enums import FILE_STORAGE_DB, FILE_STORAGE_FTP, FILE_STORAGE_LOCAL, FILE_STORAGE_S3, FILE_STORAGE_SFTP
 
 CLASS_PREFIX = "cn.iocoder.yudao.module.infra.framework.file.core.client."
 

@@ -1,0 +1,18 @@
+"""时间间隔，对应 Java DateIntervalEnum。"""
+
+from __future__ import annotations
+
+DATE_INTERVAL_HOUR = 0  # 小时（字典里暂不提供）
+DATE_INTERVAL_DAY = 1  # 天
+DATE_INTERVAL_WEEK = 2  # 周
+DATE_INTERVAL_MONTH = 3  # 月
+DATE_INTERVAL_QUARTER = 4  # 季度
+DATE_INTERVAL_YEAR = 5  # 年
+DATE_INTERVAL_VALUES = (
+    DATE_INTERVAL_HOUR,
+    DATE_INTERVAL_DAY,
+    DATE_INTERVAL_WEEK,
+    DATE_INTERVAL_MONTH,
+    DATE_INTERVAL_QUARTER,
+    DATE_INTERVAL_YEAR,
+)

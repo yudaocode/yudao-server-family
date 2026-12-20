@@ -26,7 +26,7 @@ from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.db import audit_values, insert_returning_id, mark_deleted, not_deleted
-from app.infra.error_code import FILE_STORAGE_DB, FILE_STORAGE_LOCAL
+from app.infra.enums import FILE_STORAGE_DB, FILE_STORAGE_LOCAL
 from app.infra.file.client_config import ClientConfig
 from app.infra.file.path import validate_path
 from app.infra.file.url import encode_url_path

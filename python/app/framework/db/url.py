@@ -6,13 +6,13 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+from app.framework.db.db_type import MYSQL, POSTGRESQL
+
 
 class DatabaseUrlError(ValueError):
     """连接串格式错误。错误信息只写固定格式说明，不回显原地址（避免把密码写进日志）。"""
 
 
-MYSQL = "mysql"
-POSTGRESQL = "postgresql"
 _URL_FORMAT = "数据库地址格式应为 mysql://用户:密码@主机:端口/库名 或 postgres://用户:密码@主机:端口/库名"
 # PostgreSQL 连接串接受的参数（同 libpq 写法）；sslmode 原样交给 asyncpg
 _PG_SSL_MODES = ("disable", "allow", "prefer", "require", "verify-ca", "verify-full")

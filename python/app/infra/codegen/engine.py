@@ -19,7 +19,6 @@ from typing import Any
 
 from jinja2 import Environment, FunctionLoader, StrictUndefined, Template
 
-from app.infra.codegen.builder import SCENE_APP, TEMPLATE_ONE, TEMPLATE_SUB
 from app.infra.codegen.engine_python import PyContext, line_comment, new_py_context, py_comment, py_str
 from app.infra.codegen.naming import (
     count_of,
@@ -31,8 +30,8 @@ from app.infra.codegen.naming import (
     to_underline_case,
     upper_first,
 )
+from app.infra.enums import FRONT_TYPE_VUE3_ELEMENT_PLUS, SCENE_APP, TEMPLATE_ONE, TEMPLATE_SUB
 
-FRONT_TYPE_VUE3_ELEMENT_PLUS = 20
 TEMPLATE_DIR = Path(__file__).with_name("templates")
 
 

@@ -8,8 +8,9 @@ from sqlalchemy import RowMapping
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.common.enums import USER_TYPE_ADMIN
 from app.framework.common.exception import BAD_REQUEST, ServiceException
-from app.framework.security import USER_TYPE_ADMIN, require_permission
+from app.framework.security import require_permission
 from app.framework.sse.sender import SseSender
 from app.framework.web.params import QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json

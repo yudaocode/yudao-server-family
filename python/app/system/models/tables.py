@@ -21,6 +21,11 @@ from app.framework.db import Bit, Deleted, LocalDateTime, NumericId
 
 metadata = MetaData()
 
+# 实体上的常量
+DEPT_PARENT_ID_ROOT = 0  # DeptDO.PARENT_ID_ROOT
+MENU_ID_ROOT = 0  # MenuDO.ID_ROOT
+PACKAGE_ID_SYSTEM = 0  # TenantPackageDO.PACKAGE_ID_SYSTEM：系统租户的套餐编号
+
 
 def _audit() -> list[Column[object]]:
     return [

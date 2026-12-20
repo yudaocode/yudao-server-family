@@ -19,6 +19,7 @@ import bcrypt
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_DISABLE, STATUS_ENABLE
 from app.framework.common.exception import ErrorCode, ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.common.util.collection import dump_long_set, hash_set_order, parse_long_set
@@ -30,7 +31,7 @@ from app.framework.tenant import TenantScope
 from app.framework.web.params import LongList, TimeRange
 from app.system.dept.service import DeptService
 from app.system.dict.service import DictService
-from app.system.error_code import (
+from app.system.enums import (
     DICT_TYPE_USER_SEX,
     LOG_USER_CREATE_SUB_TYPE,
     LOG_USER_DELETE_SUB_TYPE,
@@ -40,8 +41,6 @@ from app.system.error_code import (
     POST_NOT_FOUND,
     ROLE_CODE_SUPER_ADMIN,
     ROLE_CODE_TENANT_ADMIN,
-    STATUS_DISABLE,
-    STATUS_ENABLE,
     USER_ADMIN_NOT_ALLOW_DELETE,
     USER_ADMIN_NOT_ALLOW_DISABLE,
     USER_COUNT_MAX,

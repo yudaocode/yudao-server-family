@@ -23,6 +23,7 @@ import pytest
 
 from app.framework.apilog.json_sanitize import quote_json
 from app.framework.common.util.json import parse_first
+from app.system.enums import CHANNEL_ALIYUN, CHANNEL_DEBUG_DING_TALK, CHANNEL_HUAWEI, CHANNEL_QINIU, CHANNEL_TENCENT
 from app.system.sms import client as client_module
 from app.system.sms.client import (
     ClientOptions,
@@ -35,11 +36,6 @@ from app.system.sms.client import (
 )
 from app.system.sms.javamap import percent_code
 from app.system.sms.types import (
-    CHANNEL_ALIYUN,
-    CHANNEL_DEBUG_DING_TALK,
-    CHANNEL_HUAWEI,
-    CHANNEL_QINIU,
-    CHANNEL_TENCENT,
     ChannelProperties,
     JavaError,
     KeyValue,

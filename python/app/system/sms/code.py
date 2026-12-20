@@ -25,7 +25,7 @@ from app.framework.common.exception import ServiceException
 from app.framework.db import Database, NamedLockBusyError, after_commit
 from app.framework.tasks import PostCommitTasks
 from app.framework.tenant import TenantScope
-from app.system.error_code import (
+from app.system.enums import (
     SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_DAY,
     SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_IP_DAY,
     SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_IP_HOUR,

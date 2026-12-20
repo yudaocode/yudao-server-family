@@ -27,7 +27,7 @@ from app.framework.db import (
 )
 from app.framework.tenant import TenantScope
 from app.framework.web.params import TimeRange
-from app.infra.error_code import API_ERROR_LOG_NOT_FOUND, API_ERROR_LOG_PROCESS_INIT, API_ERROR_LOG_PROCESSED
+from app.infra.enums import API_ERROR_LOG_NOT_FOUND, API_ERROR_LOG_PROCESS_INIT, API_ERROR_LOG_PROCESSED
 from app.infra.models.tables import api_access_log, api_error_log
 
 

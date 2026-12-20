@@ -5,12 +5,12 @@ from typing import Annotated
 
 from sqlalchemy import RowMapping
 
+from app.framework.common.enums import STATUS_VALUES
 from app.framework.common.util.collection import parse_long_set_keep_null
 from app.framework.common.util.text import split_trim
 from app.framework.web.request import DateTime, Int32, Int64, Int64List, ReqModel, StringList
 from app.framework.web.result import RespModel
 from app.framework.web.validation import InEnum, Length, NotEmpty, NotNull, Pattern, Size, assert_true
-from app.system.error_code import STATUS_VALUES
 
 # TenantController#getTenantByWebsite 的 @Pattern
 WEBSITE_PATTERN = r"^[a-zA-Z0-9.-]+(:\d{1,5})?$"

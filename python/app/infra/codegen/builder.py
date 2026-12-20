@@ -17,18 +17,7 @@ from app.infra.codegen.naming import (
     to_camel_case,
     upper_first,
 )
-
-# 模板类型 CodegenTemplateTypeEnum
-TEMPLATE_ONE = 1
-TEMPLATE_TREE = 2
-TEMPLATE_MASTER_NORMAL = 10
-TEMPLATE_MASTER_ERP = 11
-TEMPLATE_MASTER_INNER = 12
-TEMPLATE_SUB = 15
-
-# 生成场景 CodegenSceneEnum
-SCENE_ADMIN = 1
-SCENE_APP = 2
+from app.infra.enums import TEMPLATE_MASTER_ERP, TEMPLATE_MASTER_INNER, TEMPLATE_MASTER_NORMAL, TEMPLATE_ONE
 
 # CodegenBuilder.BASE_DO_FIELDS：BaseDO 与租户的字段
 BASE_DO_FIELDS = frozenset({"createTime", "updateTime", "creator", "updater", "deleted", "tenantId"})

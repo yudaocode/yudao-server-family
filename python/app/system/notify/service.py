@@ -13,19 +13,14 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_DISABLE, USER_TYPE_ADMIN, USER_TYPE_MEMBER
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.common.util.json import from_body, write_json
 from app.framework.db import Database, auto_id
-from app.framework.security import USER_TYPE_ADMIN, USER_TYPE_MEMBER
 from app.framework.tenant import TenantScope
 from app.framework.web.params import TimeRange
-from app.system.error_code import (
-    NOTIFY_SEND_TEMPLATE_PARAM_MISS,
-    NOTIFY_TEMPLATE_CODE_DUPLICATE,
-    NOTIFY_TEMPLATE_NOT_EXISTS,
-    STATUS_DISABLE,
-)
+from app.system.enums import NOTIFY_SEND_TEMPLATE_PARAM_MISS, NOTIFY_TEMPLATE_CODE_DUPLICATE, NOTIFY_TEMPLATE_NOT_EXISTS
 from app.system.notify import repository
 from app.system.notify.params import (
     decode_params,

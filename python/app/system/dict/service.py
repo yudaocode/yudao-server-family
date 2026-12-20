@@ -9,12 +9,13 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_ENABLE
 from app.framework.common.exception import ServiceException, invalid_param
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database, auto_id
 from app.system.dict import repository
 from app.system.dict.schemas import DictDataSaveReqVO, DictTypeSaveReqVO
-from app.system.error_code import (
+from app.system.enums import (
     DICT_DATA_NOT_EXISTS,
     DICT_DATA_VALUE_DUPLICATE,
     DICT_TYPE_HAS_CHILDREN,
@@ -22,7 +23,6 @@ from app.system.error_code import (
     DICT_TYPE_NOT_ENABLE,
     DICT_TYPE_NOT_EXISTS,
     DICT_TYPE_TYPE_DUPLICATE,
-    STATUS_ENABLE,
 )
 from app.system.models.tables import dict_data, dict_type
 

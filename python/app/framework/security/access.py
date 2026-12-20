@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.framework.security.backend import USER_TYPE_ADMIN, USER_TYPE_MEMBER
+from app.framework.common.enums import USER_TYPE_ADMIN, USER_TYPE_MEMBER
 
 
 @dataclass(frozen=True, slots=True)

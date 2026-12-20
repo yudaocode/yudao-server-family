@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database, TooManyResultsError
-from app.infra.error_code import FILE_CONFIG_DELETE_FAIL_MASTER, FILE_CONFIG_NOT_EXISTS
+from app.infra.enums import FILE_CONFIG_DELETE_FAIL_MASTER, FILE_CONFIG_NOT_EXISTS
 from app.infra.file import repository
 from app.infra.file.client import DbClient, LocalClient, new_file_client
 from app.infra.file.client_config import parse_client_config, parse_stored_config

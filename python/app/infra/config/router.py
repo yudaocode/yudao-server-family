@@ -15,7 +15,7 @@ from app.framework.web.routing import RouteGroup
 from app.framework.web.security import authorize, operator
 from app.infra.config.schemas import ConfigRespVO, ConfigSaveReqVO
 from app.infra.config.service import ConfigService
-from app.infra.error_code import CONFIG_GET_VALUE_ERROR_IF_VISIBLE
+from app.infra.enums import CONFIG_GET_VALUE_ERROR_IF_VISIBLE
 
 
 def register(routes: RouteGroup, service: ConfigService) -> None:

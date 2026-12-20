@@ -26,7 +26,7 @@ from app.framework.common.exception import ServiceException
 from app.framework.db import MYSQL_LOCK_NAME_SQL, Database
 from app.framework.db.database import _advisory_lock_key
 from app.framework.tenant import TenantScope
-from app.system.error_code import SMS_CODE_SEND_TOO_FAST
+from app.system.enums import SMS_CODE_SEND_TOO_FAST
 from app.system.sms import repository
 from app.system.sms.code import SEND_ADVISORY_LOCK_NAME, SEND_LOCK_NAMESPACE, SmsCodeConfig, SmsCodeService
 

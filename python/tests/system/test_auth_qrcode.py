@@ -13,16 +13,9 @@ from redis.asyncio import Redis
 from app.framework.common.exception import ServiceException
 from app.framework.tenant import TenantScope
 from app.framework.web.validation import first_violation
-from app.system.auth.qrcode import (
-    QRCODE_CONFIRMED,
-    QRCODE_WAITING,
-    AuthQrcodeService,
-    QrcodeResultError,
-    qrcode_key,
-    sha256_hex,
-    simple_uuid,
-)
+from app.system.auth.qrcode import AuthQrcodeService, QrcodeResultError, qrcode_key, sha256_hex, simple_uuid
 from app.system.auth.schemas import AuthQrcodeConfirmReqVO, AuthQrcodePollReqVO, AuthRegisterReqVO
+from app.system.enums import QRCODE_CONFIRMED, QRCODE_WAITING
 
 
 class FakeRedis:

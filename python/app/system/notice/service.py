@@ -12,7 +12,7 @@ from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database, auto_id
 from app.framework.tenant import TenantScope
-from app.system.error_code import NOTICE_NOT_FOUND
+from app.system.enums import NOTICE_NOT_FOUND
 from app.system.notice import repository
 from app.system.notice.schemas import NoticeSaveReqVO
 

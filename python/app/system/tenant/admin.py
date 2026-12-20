@@ -21,6 +21,7 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_DISABLE
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.common.util.collection import dump_long_set, hash_set_order, parse_long_set_keep_null
@@ -30,12 +31,10 @@ from app.framework.db import Database, TooManyResultsError, auto_id
 from app.framework.operatelog import OperateLogWriter, OperateRecord, OperateRequest, dispatch
 from app.framework.tenant import TenantScope
 from app.framework.web.params import LongList, TimeRange
-from app.system.error_code import (
-    PACKAGE_ID_SYSTEM,
+from app.system.enums import (
     ROLE_CODE_TENANT_ADMIN,
     ROLE_NAME_TENANT_ADMIN,
     ROLE_TYPE_SYSTEM,
-    STATUS_DISABLE,
     TENANT_CAN_NOT_UPDATE_SYSTEM,
     TENANT_NAME_DUPLICATE,
     TENANT_NOT_EXISTS,
@@ -45,6 +44,7 @@ from app.system.error_code import (
     TENANT_PACKAGE_USED,
     TENANT_WEBSITE_DUPLICATE,
 )
+from app.system.models.tables import PACKAGE_ID_SYSTEM
 from app.system.permission.role import RoleService
 from app.system.permission.schemas import RoleSaveReqVO
 from app.system.permission.service import PermissionService

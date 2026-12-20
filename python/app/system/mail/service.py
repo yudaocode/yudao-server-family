@@ -19,20 +19,24 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_ENABLE
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.common.util.json import JsonValue, from_body, write_json
 from app.framework.common.util.text import is_blank
 from app.framework.db import Database, auto_id
 from app.framework.web.params import TimeRange
-from app.system.error_code import (
+from app.system.enums import (
     MAIL_ACCOUNT_NOT_EXISTS,
     MAIL_ACCOUNT_RELATE_TEMPLATE_EXISTS,
     MAIL_SEND_MAIL_NOT_EXISTS,
+    MAIL_SEND_STATUS_FAILURE,
+    MAIL_SEND_STATUS_IGNORE,
+    MAIL_SEND_STATUS_INIT,
+    MAIL_SEND_STATUS_SUCCESS,
     MAIL_SEND_TEMPLATE_PARAM_MISS,
     MAIL_TEMPLATE_CODE_EXISTS,
     MAIL_TEMPLATE_NOT_EXISTS,
-    STATUS_ENABLE,
 )
 from app.system.mail import repository, smtp
 from app.system.mail.format import MailSet, format_mail_title, join_mails, parse_title_and_content_params
@@ -41,12 +45,6 @@ from app.system.mail.schemas import MailAccountSaveReqVO, MailTemplateSaveReqVO
 from app.system.notify.params import decode_params, encode_params, format_notify_template_content
 
 logger = logging.getLogger(__name__)
-
-# MailSendStatusEnum
-SEND_STATUS_INIT = 0
-SEND_STATUS_SUCCESS = 10
-SEND_STATUS_FAILURE = 20
-SEND_STATUS_IGNORE = 30
 
 # 停止服务时取消后台发送后，再等它们收尾的时间
 STOP_GRACE_SECONDS = 1.0
@@ -335,7 +333,7 @@ class MailService:
             "template_nickname": template["nickname"],
             "template_title": template["title"],
             "template_content": content,
-            "send_status": SEND_STATUS_INIT if is_send else SEND_STATUS_IGNORE,
+            "send_status": MAIL_SEND_STATUS_INIT if is_send else MAIL_SEND_STATUS_IGNORE,
         }
         # templateParams 为 null 时不写该列（NOT_NULL 字段策略），由数据库报 template_params 没有默认值
         if params is not None:
@@ -413,9 +411,9 @@ class MailService:
             message_id = await smtp.send(self._smtp_options, smtp_account_of(account), envelope)
         except smtp.SendError as error:
             logger.warning("发送邮件失败", extra={"logId": message.log_id, "reason": str(error)})
-            values = {"send_status": SEND_STATUS_FAILURE, "send_exception": str(error)}
+            values = {"send_status": MAIL_SEND_STATUS_FAILURE, "send_exception": str(error)}
         else:
-            values = {"send_status": SEND_STATUS_SUCCESS, "send_message_id": message_id}
+            values = {"send_status": MAIL_SEND_STATUS_SUCCESS, "send_message_id": message_id}
         # 已经发出的邮件照常写结果，不随停止服务取消
         write = asyncio.ensure_future(self._write_result(operator, message.log_id, values))
         try:

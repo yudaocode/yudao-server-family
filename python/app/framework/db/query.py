@@ -18,7 +18,7 @@ from sqlalchemy.sql.functions import FunctionElement
 from app.framework.common.pojo import PAGE_SIZE_NONE, PageParam, PageParamNullError, PageResult
 from app.framework.common.util.text import has_text
 from app.framework.db.database import TooManyResultsError
-from app.framework.db.url import MYSQL, POSTGRESQL
+from app.framework.db.db_type import MYSQL, POSTGRESQL
 
 
 def not_deleted(table: Table) -> ColumnElement[bool]:

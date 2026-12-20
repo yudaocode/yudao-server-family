@@ -15,7 +15,7 @@ from sqlalchemy.sql.operators import OperatorClass
 from sqlalchemy.types import DateTime, TypeEngine
 
 from app.framework.common.util.number import float32_text, round_float32
-from app.framework.db.url import POSTGRESQL
+from app.framework.db.db_type import POSTGRESQL
 
 TIME_ZONE_ATTR = "yudao_time_zone"
 

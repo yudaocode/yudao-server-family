@@ -9,7 +9,8 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 
-from app.framework.sse.encoder import REASON_REPLACED, REASON_SHUTDOWN, CloseReason, encode_close, random_hex
+from app.framework.sse.close_reason import REASON_REPLACED, REASON_SHUTDOWN, CloseReason
+from app.framework.sse.encoder import encode_close, random_hex
 
 logger = logging.getLogger(__name__)
 

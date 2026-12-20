@@ -17,18 +17,28 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_DISABLE, STATUS_ENABLE, USER_TYPE_ADMIN
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.common.util.json import JsonValue, from_body, write_json
 from app.framework.db import Database, auto_id
-from app.framework.security import USER_TYPE_ADMIN
 from app.framework.web.params import TimeRange
-from app.system.error_code import (
+from app.system.enums import (
+    AUDIT_CHECKING,
+    AUDIT_FAIL,
+    AUDIT_SUCCESS,
     SMS_CHANNEL_DISABLE,
     SMS_CHANNEL_HAS_CHILDREN,
     SMS_CHANNEL_NOT_EXISTS,
+    SMS_RECEIVE_STATUS_FAILURE,
+    SMS_RECEIVE_STATUS_INIT,
+    SMS_RECEIVE_STATUS_SUCCESS,
     SMS_SEND_MOBILE_NOT_EXISTS,
     SMS_SEND_MOBILE_TEMPLATE_PARAM_MISS,
+    SMS_SEND_STATUS_FAILURE,
+    SMS_SEND_STATUS_IGNORE,
+    SMS_SEND_STATUS_INIT,
+    SMS_SEND_STATUS_SUCCESS,
     SMS_SEND_TEMPLATE_NOT_EXISTS,
     SMS_TEMPLATE_API_AUDIT_CHECKING,
     SMS_TEMPLATE_API_AUDIT_FAIL,
@@ -36,8 +46,6 @@ from app.system.error_code import (
     SMS_TEMPLATE_API_NOT_FOUND,
     SMS_TEMPLATE_CODE_DUPLICATE,
     SMS_TEMPLATE_NOT_EXISTS,
-    STATUS_DISABLE,
-    STATUS_ENABLE,
 )
 from app.system.notify.params import (
     decode_params,
@@ -48,29 +56,9 @@ from app.system.notify.params import (
 from app.system.sms import repository
 from app.system.sms.client import ClientOptions, new_client
 from app.system.sms.schemas import MASKED_VALUE, SmsChannelSaveReqVO, SmsTemplateSaveReqVO
-from app.system.sms.types import (
-    AUDIT_CHECKING,
-    AUDIT_FAIL,
-    AUDIT_SUCCESS,
-    ChannelProperties,
-    JavaError,
-    KeyValue,
-    ReceiveResult,
-    SmsClient,
-)
+from app.system.sms.types import ChannelProperties, JavaError, KeyValue, ReceiveResult, SmsClient
 
 logger = logging.getLogger(__name__)
-
-# SmsSendStatusEnum
-SEND_STATUS_INIT = 0
-SEND_STATUS_SUCCESS = 10
-SEND_STATUS_FAILURE = 20
-SEND_STATUS_IGNORE = 30
-
-# SmsReceiveStatusEnum
-RECEIVE_STATUS_INIT = 0
-RECEIVE_STATUS_SUCCESS = 10
-RECEIVE_STATUS_FAILURE = 20
 
 # 后台发送一条短信时渠道请求的上限
 SEND_TIMEOUT_SECONDS = 120.0
@@ -447,8 +435,8 @@ class SmsService:
             "mobile": mobile,
             "user_id": user_id,
             "user_type": user_type,
-            "send_status": SEND_STATUS_INIT if is_send else SEND_STATUS_IGNORE,
-            "receive_status": RECEIVE_STATUS_INIT,
+            "send_status": SMS_SEND_STATUS_INIT if is_send else SMS_SEND_STATUS_IGNORE,
+            "receive_status": SMS_RECEIVE_STATUS_INIT,
         }
         # templateParams 为 null 时不写该列（NOT_NULL 字段策略），由数据库报 template_params 没有默认值
         if log_params is not None:
@@ -513,7 +501,7 @@ class SmsService:
             async with asyncio.timeout(SEND_TIMEOUT_SECONDS):
                 result = await client.send_sms(log_id, mobile, api_template_id, params)
             values: dict[str, Any] = {
-                "send_status": SEND_STATUS_SUCCESS if result.success else SEND_STATUS_FAILURE,
+                "send_status": SMS_SEND_STATUS_SUCCESS if result.success else SMS_SEND_STATUS_FAILURE,
                 "api_send_code": result.api_code,
                 "api_send_msg": result.api_msg,
                 "api_request_id": result.api_request_id,
@@ -525,7 +513,7 @@ class SmsService:
         except Exception as error:
             logger.error("发送短信异常", extra={"logId": log_id, "error": type(error).__name__})
             failure = {
-                "send_status": SEND_STATUS_FAILURE,
+                "send_status": SMS_SEND_STATUS_FAILURE,
                 "api_send_code": "EXCEPTION",
                 "api_send_msg": root_cause_message(error),
             }
@@ -571,7 +559,7 @@ class SmsService:
                 return
             log_id = found["id"]
         values: dict[str, Any] = {
-            "receive_status": RECEIVE_STATUS_SUCCESS if result.success else RECEIVE_STATUS_FAILURE
+            "receive_status": SMS_RECEIVE_STATUS_SUCCESS if result.success else SMS_RECEIVE_STATUS_FAILURE
         }
         if result.receive_time is not None:
             values["receive_time"] = result.receive_time.replace(tzinfo=self._db.time_zone)

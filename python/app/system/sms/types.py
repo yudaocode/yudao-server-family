@@ -11,19 +11,6 @@ from typing import Protocol
 
 from app.framework.common.util.json import JsonValue
 
-# 渠道编码，对应 Java SmsChannelEnum
-CHANNEL_DEBUG_DING_TALK = "DEBUG_DING_TALK"
-CHANNEL_ALIYUN = "ALIYUN"
-CHANNEL_TENCENT = "TENCENT"
-CHANNEL_HUAWEI = "HUAWEI"
-CHANNEL_QINIU = "QINIU"
-CHANNEL_CODES = (CHANNEL_DEBUG_DING_TALK, CHANNEL_ALIYUN, CHANNEL_TENCENT, CHANNEL_HUAWEI, CHANNEL_QINIU)
-
-# 短信模板的审核状态，对应 Java SmsTemplateAuditStatusEnum
-AUDIT_CHECKING = 1
-AUDIT_SUCCESS = 2
-AUDIT_FAIL = 3
-
 
 @dataclass(frozen=True)
 class KeyValue:

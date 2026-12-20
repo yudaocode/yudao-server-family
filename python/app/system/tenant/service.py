@@ -7,9 +7,10 @@ from __future__ import annotations
 
 from sqlalchemy import RowMapping
 
+from app.framework.common.enums import STATUS_DISABLE
 from app.framework.common.exception import ServiceException
 from app.framework.db import Database, TooManyResultsError
-from app.system.error_code import STATUS_DISABLE, TENANT_DISABLE, TENANT_EXPIRE, TENANT_NOT_EXISTS
+from app.system.enums import TENANT_DISABLE, TENANT_EXPIRE, TENANT_NOT_EXISTS
 from app.system.tenant import repository
 
 

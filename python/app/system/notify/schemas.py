@@ -5,12 +5,12 @@ from typing import Annotated, Any
 
 from sqlalchemy import RowMapping
 
+from app.framework.common.enums import STATUS_VALUES
 from app.framework.common.util.json import write_json
 from app.framework.web.encoding import RawJson
 from app.framework.web.request import Int32, Int64, JavaMap, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import InEnum, NotEmpty, NotNull
-from app.system.error_code import STATUS_VALUES
 from app.system.notify.params import decode_params, decode_template_params
 
 

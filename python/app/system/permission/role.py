@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_ENABLE
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.common.util.collection import dump_long_set
@@ -20,7 +21,7 @@ from app.framework.db import Database, auto_id
 from app.framework.operatelog import Diff, OperateLogWriter, OperateRecord, OperateRequest, dispatch
 from app.framework.tenant import TenantScope
 from app.framework.web.params import LongList, TimeRange
-from app.system.error_code import (
+from app.system.enums import (
     DATA_SCOPE_ALL,
     LOG_ROLE_CREATE_SUB_TYPE,
     LOG_ROLE_DELETE_SUB_TYPE,
@@ -35,7 +36,6 @@ from app.system.error_code import (
     ROLE_NOT_EXISTS,
     ROLE_TYPE_CUSTOM,
     ROLE_TYPE_SYSTEM,
-    STATUS_ENABLE,
 )
 from app.system.models.tables import role
 from app.system.permission import repository

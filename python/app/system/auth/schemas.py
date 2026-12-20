@@ -16,7 +16,7 @@ from app.framework.web.validation import (
     Size,
     assert_true,
 )
-from app.system.error_code import SMS_SCENES, SOCIAL_TYPES
+from app.system.enums import SMS_SCENES, SOCIAL_TYPES
 from app.system.social.schemas import AUTH_CODE_TOO_LONG, AUTH_STATE_TOO_LONG, within_auth_param_len
 
 

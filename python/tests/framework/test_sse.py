@@ -10,8 +10,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.config import ConfigError, load_config
+from app.framework.sse.close_reason import REASON_CLIENT_CLOSE
 from app.framework.sse.encoder import (
-    REASON_CLIENT_CLOSE,
     SseMessage,
     encode_close,
     encode_connected,

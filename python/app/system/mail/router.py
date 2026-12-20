@@ -8,14 +8,14 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.framework.security import AUTHENTICATED, USER_TYPE_ADMIN, require_permission
+from app.framework.common.enums import STATUS_ENABLE, USER_TYPE_ADMIN
+from app.framework.security import AUTHENTICATED, require_permission
 from app.framework.tenant import TenantScope
 from app.framework.web.params import QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import authorize, login_user, operator, tenant_scope
-from app.system.error_code import STATUS_ENABLE
 from app.system.mail.schemas import (
     MailAccountRespVO,
     MailAccountSaveReqVO,

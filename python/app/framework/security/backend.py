@@ -19,10 +19,6 @@ TENANT_ID_HEADER = "tenant-id"
 VISIT_TENANT_ID_HEADER = "visit-tenant-id"
 VISIT_TENANT_PERMISSION = "system:tenant:visit"
 
-# UserTypeEnum
-USER_TYPE_MEMBER = 1
-USER_TYPE_ADMIN = 2
-
 
 @dataclass(frozen=True, slots=True)
 class LoginUser:

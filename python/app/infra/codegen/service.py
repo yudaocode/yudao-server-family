@@ -21,22 +21,14 @@ from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database
 from app.framework.web.params import LongList
 from app.infra.codegen import repository
-from app.infra.codegen.builder import (
-    SCENE_ADMIN,
-    TEMPLATE_MASTER_INNER,
-    TEMPLATE_MASTER_NORMAL,
-    TEMPLATE_SUB,
-    build_columns,
-    build_table,
-    is_master_template,
-)
+from app.infra.codegen.builder import build_columns, build_table, is_master_template
 from app.infra.codegen.engine import GenFile, UnsupportedTemplateError, execute
 from app.infra.codegen.meta import DbField, DbTable, DbTableInfo, MetaReader, db_type_of_url
 from app.infra.codegen.naming import equals_ignore_case, lower_first, remove_prefix, upper_first
 from app.infra.codegen.schemas import CodegenColumnSaveReqVO, CodegenTableSaveReqVO
 from app.infra.db.jdbc import open_connection
 from app.infra.db.service import ID_MASTER, DataSourceConfig, DataSourceConfigService
-from app.infra.error_code import (
+from app.infra.enums import (
     CODEGEN_COLUMN_NOT_EXISTS,
     CODEGEN_IMPORT_COLUMNS_NULL,
     CODEGEN_IMPORT_TABLE_NULL,
@@ -50,6 +42,10 @@ from app.infra.error_code import (
     CODEGEN_TABLE_INFO_COLUMN_COMMENT_IS_NULL,
     CODEGEN_TABLE_INFO_TABLE_COMMENT_IS_NULL,
     CODEGEN_TABLE_NOT_EXISTS,
+    SCENE_ADMIN,
+    TEMPLATE_MASTER_INNER,
+    TEMPLATE_MASTER_NORMAL,
+    TEMPLATE_SUB,
 )
 
 # yudao.codegen.front-type：新导入表的前端类型（20 Vue3 Element Plus）

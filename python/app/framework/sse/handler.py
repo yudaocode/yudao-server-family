@@ -16,7 +16,8 @@ from starlette.types import Message, Receive, Scope, Send
 
 from app.framework.common.exception import FORBIDDEN, ServiceException
 from app.framework.security import LoginUser
-from app.framework.sse.encoder import REASON_CLIENT_CLOSE, REASON_TOKEN_INVALID, encode_connected, encode_heartbeat
+from app.framework.sse.close_reason import REASON_CLIENT_CLOSE, REASON_TOKEN_INVALID
+from app.framework.sse.encoder import encode_connected, encode_heartbeat
 from app.framework.sse.manager import Connection, Manager, SendResult, now_millis
 from app.framework.sse.sender import SseSender
 from app.framework.web.request import Params

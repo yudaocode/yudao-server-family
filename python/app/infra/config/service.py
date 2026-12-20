@@ -14,7 +14,7 @@ from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database
 from app.infra.config import repository
 from app.infra.config.schemas import ConfigSaveReqVO
-from app.infra.error_code import (
+from app.infra.enums import (
     CONFIG_CAN_NOT_DELETE_SYSTEM_TYPE,
     CONFIG_KEY_DUPLICATE,
     CONFIG_NOT_EXISTS,

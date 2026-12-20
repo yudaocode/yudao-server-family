@@ -27,14 +27,15 @@ from redis.asyncio import Redis
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_ENABLE, USER_TYPE_ADMIN
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database
-from app.framework.security import USER_TYPE_ADMIN, LoginUser
+from app.framework.security import LoginUser
 from app.framework.tasks import PostCommitTasks
 from app.framework.tenant import TenantScope
 from app.framework.web.encoding import dumps
-from app.system.error_code import AUTH_LOGIN_USER_DISABLED, STATUS_ENABLE
+from app.system.enums import AUTH_LOGIN_USER_DISABLED
 from app.system.oauth2 import token_repository as repository
 from app.system.oauth2.client_service import OAuth2ClientService
 from app.system.oauth2.token_repository import GLOBAL_LOOKUP, AccessTokenPageFilter

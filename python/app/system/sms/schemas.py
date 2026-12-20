@@ -10,7 +10,7 @@ from app.framework.web.encoding import RawJson
 from app.framework.web.request import Int32, Int64, JavaMap, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import NotNull, Url
-from app.system.error_code import SMS_SCENE_TEMPLATE_CODES
+from app.system.enums import SMS_SCENE_TEMPLATE_CODES
 from app.system.notify.params import decode_params, decode_template_params
 
 # 短信日志里遮蔽后的验证码（日志的正文与参数只存它，渠道收到原值）

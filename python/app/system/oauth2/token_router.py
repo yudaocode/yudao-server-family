@@ -16,7 +16,7 @@ from app.framework.web.routing import RouteGroup
 from app.framework.web.security import tenant_scope
 from app.system.auth.router import client_of
 from app.system.auth.service import AdminAuthService
-from app.system.error_code import LOGIN_LOG_TYPE_LOGOUT_DELETE
+from app.system.enums import LOGIN_LOG_TYPE_LOGOUT_DELETE
 from app.system.oauth2.schemas import OAuth2AccessTokenRespVO
 from app.system.oauth2.token_repository import AccessTokenPageFilter
 from app.system.oauth2.token_service import OAuth2TokenService

@@ -8,6 +8,7 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.common.enums import STATUS_VALUES
 from app.framework.common.exception import invalid_param
 from app.framework.security import AUTHENTICATED, require_permission
 from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long, required_long_list
@@ -24,7 +25,6 @@ from app.system.dict.schemas import (
     DictTypeSimpleRespVO,
 )
 from app.system.dict.service import DictService
-from app.system.error_code import STATUS_VALUES
 
 CREATE = require_permission("system:dict:create")
 UPDATE = require_permission("system:dict:update")

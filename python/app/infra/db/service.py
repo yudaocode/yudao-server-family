@@ -20,7 +20,7 @@ from app.framework.db.encryptor import Encryptor
 from app.infra.db import repository
 from app.infra.db.jdbc import is_connection_ok
 from app.infra.db.schemas import DataSourceConfigSaveReqVO
-from app.infra.error_code import DATA_SOURCE_CONFIG_NOT_EXISTS, DATA_SOURCE_CONFIG_NOT_OK
+from app.infra.enums import DATA_SOURCE_CONFIG_NOT_EXISTS, DATA_SOURCE_CONFIG_NOT_OK
 
 # 主库的编号（DataSourceConfigDO.ID_MASTER）与名称（spring.datasource.dynamic.primary 的默认值）
 ID_MASTER = 0

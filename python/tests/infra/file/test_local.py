@@ -11,7 +11,7 @@ from typing import BinaryIO
 import pytest
 
 from app.framework.common.exception import ServiceException
-from app.infra.error_code import FILE_PATH_INVALID
+from app.infra.enums import FILE_PATH_INVALID
 from app.infra.file.client import LocalClient
 
 

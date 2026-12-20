@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import Column, Table, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.framework.db.url import POSTGRESQL
+from app.framework.db.db_type import POSTGRESQL
 
 
 class SchemaCheckError(RuntimeError):

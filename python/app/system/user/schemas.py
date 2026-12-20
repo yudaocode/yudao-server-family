@@ -6,6 +6,7 @@ from typing import Annotated
 
 from sqlalchemy import RowMapping
 
+from app.framework.common.enums import STATUS_VALUES
 from app.framework.common.util.collection import parse_long_set
 from app.framework.web.request import Int32, Int64, Int64List, ReqModel
 from app.framework.web.result import RespModel
@@ -23,7 +24,6 @@ from app.framework.web.validation import (
     assert_true,
 )
 from app.system.dept.schemas import DeptSimpleRespVO
-from app.system.error_code import STATUS_VALUES
 from app.system.permission.schemas import RoleSimpleRespVO
 from app.system.post.schemas import PostSimpleRespVO
 

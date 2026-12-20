@@ -7,8 +7,9 @@ from typing import Annotated
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.common.enums import USER_TYPE_ADMIN
 from app.framework.common.exception import ServiceException
-from app.framework.security import AUTHENTICATED, USER_TYPE_ADMIN, require_permission
+from app.framework.security import AUTHENTICATED, require_permission
 from app.framework.sse.handler import PATH, SseConfig
 from app.framework.sse.sender import SseSender
 from app.framework.web.encoding import dumps

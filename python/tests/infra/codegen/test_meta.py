@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.infra.codegen import naming
-from app.infra.codegen.builder import TEMPLATE_ONE, build_columns, build_table
+from app.infra.codegen.builder import build_columns, build_table
 from app.infra.codegen.meta import (
     EXCLUDE_TABLES,
     DbField,
@@ -42,6 +42,7 @@ from app.infra.codegen.naming import (
     underline_to_camel,
     upper_first,
 )
+from app.infra.enums import TEMPLATE_ONE
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

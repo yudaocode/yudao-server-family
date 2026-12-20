@@ -15,10 +15,9 @@ from app.framework.common.util.text import is_blank
 from app.framework.db import Database, auto_id
 from app.framework.tenant import TenantScope
 from app.framework.web.params import LongList
-from app.system.error_code import (
+from app.system.enums import (
     MENU_COMPONENT_NAME_DUPLICATE,
     MENU_EXISTS_CHILDREN,
-    MENU_ID_ROOT,
     MENU_NAME_DUPLICATE,
     MENU_NOT_EXISTS,
     MENU_PARENT_ERROR,
@@ -29,7 +28,7 @@ from app.system.error_code import (
     MENU_TYPE_MENU,
     ROLE_CODE_SUPER_ADMIN,
 )
-from app.system.models.tables import menu
+from app.system.models.tables import MENU_ID_ROOT, menu
 from app.system.permission import repository
 from app.system.permission.schemas import MenuSaveVO
 from app.system.permission.service import PermissionService

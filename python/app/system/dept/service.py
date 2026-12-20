@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_ENABLE
 from app.framework.common.exception import ServiceException
 from app.framework.datapermission import DataScope
 from app.framework.db import Database, auto_id
@@ -18,18 +19,17 @@ from app.framework.tenant import TenantScope
 from app.framework.web.params import LongList
 from app.system.dept import repository
 from app.system.dept.schemas import DeptSaveReqVO
-from app.system.error_code import (
+from app.system.enums import (
     DEPT_EXITS_CHILDREN,
     DEPT_NAME_DUPLICATE,
     DEPT_NOT_ENABLE,
     DEPT_NOT_FOUND,
     DEPT_NOT_IN_SCOPE,
     DEPT_PARENT_ERROR,
-    DEPT_PARENT_ID_ROOT,
     DEPT_PARENT_IS_CHILD,
     DEPT_PARENT_NOT_EXITS,
-    STATUS_ENABLE,
 )
+from app.system.models.tables import DEPT_PARENT_ID_ROOT
 
 # Java 遍历父子部门时的上限 Short.MAX_VALUE
 MAX_DEPTH = 32767

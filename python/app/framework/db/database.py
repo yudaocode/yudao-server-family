@@ -15,8 +15,9 @@ from datetime import datetime, tzinfo
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
+from app.framework.db.db_type import MYSQL, POSTGRESQL
 from app.framework.db.types import TIME_ZONE_ATTR
-from app.framework.db.url import MYSQL, POSTGRESQL, parse_database_url, parse_mysql_url
+from app.framework.db.url import parse_database_url, parse_mysql_url
 
 logger = logging.getLogger(__name__)
 

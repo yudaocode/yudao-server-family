@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import logging
 
+from app.framework.common.enums import USER_TYPE_ADMIN
 from app.framework.common.exception import ServiceException
-from app.framework.security import USER_TYPE_ADMIN
 from app.framework.web.body import FieldType, decode_object
 from app.framework.websocket.sender import WebSocketSender
 from app.framework.websocket.session import Session

@@ -14,15 +14,11 @@ from sqlalchemy import RowMapping, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.apilog.json_sanitize import quote_json
+from app.framework.common.enums import STATUS_DISABLE
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database, TooManyResultsError, auto_id, not_deleted
-from app.system.error_code import (
-    OAUTH2_CLIENT_DISABLE,
-    OAUTH2_CLIENT_EXISTS,
-    OAUTH2_CLIENT_NOT_EXISTS,
-    STATUS_DISABLE,
-)
+from app.system.enums import OAUTH2_CLIENT_DISABLE, OAUTH2_CLIENT_EXISTS, OAUTH2_CLIENT_NOT_EXISTS
 from app.system.models.tables import oauth2_client
 from app.system.oauth2 import client_repository as repository
 from app.system.oauth2.schemas import LIST_FIELDS, OAuth2ClientSaveReqVO

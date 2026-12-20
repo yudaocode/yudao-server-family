@@ -9,7 +9,8 @@ from typing import Any
 
 import pytest
 
-from app.framework.security import USER_TYPE_ADMIN, LoginUser
+from app.framework.common.enums import USER_TYPE_ADMIN
+from app.framework.security import LoginUser
 from app.framework.websocket.handler import (
     CLOSE_MESSAGE_TOO_BIG,
     CLOSE_UNSUPPORTED_DATA,

@@ -9,6 +9,7 @@ from app.framework.db.database import (
     TooManyResultsError,
     after_commit,
 )
+from app.framework.db.db_type import MYSQL, POSTGRESQL
 from app.framework.db.query import (
     SEQUENCE_OVERRIDES,
     audit_values,
@@ -28,7 +29,7 @@ from app.framework.db.query import (
 )
 from app.framework.db.schema import SchemaCheckError, check_columns, columns
 from app.framework.db.types import Bit, Deleted, JavaDouble, JavaFloat, LocalDateTime, NumericId
-from app.framework.db.url import MYSQL, POSTGRESQL, DatabaseUrl, DatabaseUrlError, parse_database_url, parse_mysql_url
+from app.framework.db.url import DatabaseUrl, DatabaseUrlError, parse_database_url, parse_mysql_url
 
 __all__ = [
     "DEFAULT_MAX_OPEN_CONNS",

@@ -10,14 +10,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
-# 操作分类，对应 Java OperateTypeEnum
-OPERATE_OTHER = 0
-OPERATE_GET = 1
-OPERATE_CREATE = 2
-OPERATE_UPDATE = 3
-OPERATE_DELETE = 4
-OPERATE_EXPORT = 5
-OPERATE_IMPORT = 6
+from app.framework.apilog.operate_type import OPERATE_CREATE, OPERATE_DELETE, OPERATE_GET, OPERATE_OTHER, OPERATE_UPDATE
 
 
 @dataclass(frozen=True, slots=True)

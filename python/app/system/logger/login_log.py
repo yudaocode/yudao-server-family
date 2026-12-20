@@ -33,7 +33,7 @@ from app.framework.web.request import Params
 from app.framework.web.result import RespModel, success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import tenant_scope
-from app.system.error_code import LOGIN_RESULT_SUCCESS
+from app.system.enums import LOGIN_RESULT_SUCCESS
 from app.system.models.tables import login_log
 
 

@@ -25,17 +25,16 @@ from redis.asyncio import Redis
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_DISABLE, STATUS_ENABLE
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database, auto_id
 from app.framework.tenant import TenantScope
-from app.system.error_code import (
+from app.system.enums import (
     SOCIAL_CLIENT_NOT_EXISTS,
     SOCIAL_CLIENT_UNIQUE,
     SOCIAL_USER_AUTH_FAILURE,
     SOCIAL_USER_NOT_FOUND,
-    STATUS_DISABLE,
-    STATUS_ENABLE,
     USER_IS_DISABLE,
     USER_NOT_EXISTS,
 )

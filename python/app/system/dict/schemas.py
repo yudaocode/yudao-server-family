@@ -5,10 +5,10 @@ from typing import Annotated
 
 from sqlalchemy import RowMapping
 
+from app.framework.common.enums import STATUS_VALUES
 from app.framework.web.request import Int32, Int64, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import InEnum, NotBlank, NotNull, Size
-from app.system.error_code import STATUS_VALUES
 
 
 class DictTypeSaveReqVO(ReqModel):

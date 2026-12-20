@@ -13,24 +13,21 @@ from collections.abc import Sequence
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_DISABLE, STATUS_ENABLE
 from app.framework.common.util.collection import hash_set_order, parse_long_set, parse_long_set_keep_null
 from app.framework.datapermission import DeptDataPermission
 from app.framework.db import Database
 from app.framework.tenant import TenantScope
 from app.system.dept.service import DeptService
-from app.system.error_code import (
+from app.system.enums import (
     DATA_SCOPE_ALL,
     DATA_SCOPE_DEPT_AND_CHILD,
     DATA_SCOPE_DEPT_CUSTOM,
     DATA_SCOPE_DEPT_ONLY,
     DATA_SCOPE_SELF,
-    MENU_ID_ROOT,
-    PACKAGE_ID_SYSTEM,
     ROLE_CODE_SUPER_ADMIN,
-    STATUS_DISABLE,
-    STATUS_ENABLE,
 )
-from app.system.models.tables import role
+from app.system.models.tables import MENU_ID_ROOT, PACKAGE_ID_SYSTEM, role
 from app.system.permission import repository
 from app.system.user import repository as user_repository
 

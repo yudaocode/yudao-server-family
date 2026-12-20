@@ -8,17 +8,12 @@ from typing import Any
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.common.enums import STATUS_ENABLE
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database, auto_id
 from app.framework.tenant import TenantScope
-from app.system.error_code import (
-    POST_CODE_DUPLICATE,
-    POST_NAME_DUPLICATE,
-    POST_NOT_ENABLE,
-    POST_NOT_FOUND,
-    STATUS_ENABLE,
-)
+from app.system.enums import POST_CODE_DUPLICATE, POST_NAME_DUPLICATE, POST_NOT_ENABLE, POST_NOT_FOUND
 from app.system.models.tables import post
 from app.system.post import repository
 from app.system.post.schemas import PostSaveReqVO
