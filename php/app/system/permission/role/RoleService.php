@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\system\permission;
+namespace app\system\permission\role;
 
 use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
@@ -21,6 +21,8 @@ use app\system\enums\DataScope;
 use app\system\enums\ErrorCode;
 use app\system\enums\RoleCode;
 use app\system\enums\RoleType;
+use app\system\permission\grant\PermissionRepository;
+use app\system\permission\grant\PermissionService;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
 

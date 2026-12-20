@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\system\permission;
+namespace app\system\permission\grant;
 
 use app\framework\web\binding\LongList;
 use app\framework\web\HttpRequest;
@@ -10,6 +10,7 @@ use app\framework\web\json\JsonBody;
 use app\framework\web\Responses;
 use app\framework\web\Validation;
 use app\framework\web\WebSecurity;
+use app\system\permission\role\RoleService;
 use think\Response;
 
 /**

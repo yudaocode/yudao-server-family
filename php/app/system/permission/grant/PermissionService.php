@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\system\permission;
+namespace app\system\permission\grant;
 
 use app\framework\common\enums\CommonStatus;
 use app\framework\datapermission\DeptDataPermission;
@@ -13,6 +13,8 @@ use app\framework\web\binding\LongList;
 use app\system\dept\DeptService;
 use app\system\enums\DataScope;
 use app\system\enums\RoleCode;
+use app\system\permission\menu\MenuDO;
+use app\system\permission\role\RoleDO;
 use app\system\user\AdminUserService;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;

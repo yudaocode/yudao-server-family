@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\system\permission;
+namespace app\system\permission\menu;
 
 use app\framework\web\json\JsonBody;
 use app\framework\web\Validation;

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\system\permission;
+namespace app\system\permission\role;
 
 use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;

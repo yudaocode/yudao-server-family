@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\system\permission;
+namespace app\system\permission\role;
 
 use app\framework\db\Db;
 use app\framework\db\JsonLongSet;

@@ -6,8 +6,8 @@ namespace tests\Integration\framework;
 
 use app\framework\db\Db;
 use app\framework\db\Transactions;
-use app\system\permission\MenuDO;
-use app\system\permission\PermissionRepository;
+use app\system\permission\grant\PermissionRepository;
+use app\system\permission\menu\MenuDO;
 use app\system\user\AdminUserService;
 use tests\Integration\IntegrationTestCase;
 use think\db\Raw;

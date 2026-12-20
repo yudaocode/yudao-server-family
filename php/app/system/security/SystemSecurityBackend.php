@@ -9,7 +9,7 @@ use app\framework\security\LoginUser;
 use app\framework\security\SecurityBackend;
 use app\framework\tenant\TenantScope;
 use app\system\oauth2\OAuth2TokenService;
-use app\system\permission\PermissionService;
+use app\system\permission\grant\PermissionService;
 use app\system\tenant\TenantService;
 
 /**

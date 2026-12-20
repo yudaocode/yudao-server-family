@@ -6,7 +6,7 @@ namespace tests\Integration\system;
 
 use app\framework\db\Db;
 use app\framework\tenant\TenantScope;
-use app\system\permission\PermissionService;
+use app\system\permission\grant\PermissionService;
 use app\system\tenant\TenantService;
 use app\system\user\AdminUserService;
 use tests\Integration\IntegrationTestCase;

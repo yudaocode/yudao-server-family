@@ -10,7 +10,7 @@ use app\framework\db\Db;
 use app\framework\db\JsonLongSet;
 use app\framework\tenant\TenantScope;
 use app\system\dept\DeptRepository;
-use app\system\permission\PermissionService;
+use app\system\permission\grant\PermissionService;
 use tests\Integration\IntegrationTestCase;
 use think\db\BaseQuery;
 use think\db\Query;

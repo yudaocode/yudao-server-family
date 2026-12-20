@@ -2,13 +2,15 @@
 
 declare(strict_types=1);
 
-namespace app\system\permission;
+namespace app\system\permission\grant;
 
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\db\JsonLongSet;
 use app\framework\tenant\TenantScope;
 use app\framework\web\PageParam;
+use app\system\permission\menu\MenuDO;
+use app\system\permission\role\RoleDO;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
 

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\system\permission;
+namespace app\system\permission\menu;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\db\Db;
@@ -13,6 +13,8 @@ use app\framework\web\binding\LongList;
 use app\system\enums\ErrorCode;
 use app\system\enums\MenuType;
 use app\system\enums\RoleCode;
+use app\system\permission\grant\PermissionRepository;
+use app\system\permission\grant\PermissionService;
 use think\db\ConnectionInterface;
 
 /**

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\system\dept;
+namespace app\system\post;
 
 use app\framework\db\Db;
 
