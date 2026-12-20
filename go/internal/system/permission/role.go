@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/operatelog"
@@ -71,7 +72,7 @@ func (s *Service) CreateRole(ctx context.Context, tx *gorm.DB, ts tenant.Scope, 
 		return 0, operatelog.Record{}, err
 	}
 	row := &model.Role{
-		Name: name, Code: code, Sort: int(derefInt32(req.Sort)), Status: enums.StatusEnable, Type: enums.RoleTypeCustom,
+		Name: name, Code: code, Sort: int(derefInt32(req.Sort)), Status: commonenums.StatusEnable, Type: enums.RoleTypeCustom,
 		Remark: req.Remark, DataScope: enums.DataScopeAll, TenantID: tenantID,
 	}
 	if roleType != nil {
@@ -255,7 +256,7 @@ func (s *Service) GetRolePage(ctx context.Context, ts tenant.Scope, req *RolePag
 // GetSimpleRoleList 开启的角色，按 sort 稳定排序（RoleController#getSimpleRoleList）。
 func (s *Service) GetSimpleRoleList(ctx context.Context, ts tenant.Scope) ([]model.Role, error) {
 	var rows []model.Role
-	err := roleQuery(ctx, s.db, ts).Where("status IN ?", []int{enums.StatusEnable}).Order("id").Find(&rows).Error
+	err := roleQuery(ctx, s.db, ts).Where("status IN ?", []int{commonenums.StatusEnable}).Order("id").Find(&rows).Error
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Sort < rows[j].Sort })
 	return rows, err
 }
@@ -285,7 +286,7 @@ func (s *Service) ValidateRoleList(ctx context.Context, tx *gorm.DB, ts tenant.S
 		if !ok {
 			return exception.New(enums.RoleNotExists)
 		}
-		if role.Status != enums.StatusEnable {
+		if role.Status != commonenums.StatusEnable {
 			return exception.New(enums.RoleIsDisable, role.Name)
 		}
 	}

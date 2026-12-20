@@ -18,26 +18,6 @@ const (
 	eventDefault   = "message"
 )
 
-// CloseReason SseCloseReasonEnum：关闭事件里的原因、是否建议重连与说明。
-type CloseReason struct {
-	name        string
-	reconnect   bool
-	description string
-}
-
-var (
-	// ReasonReplaced 同一用户、同一 clientId 的新连接顶替旧连接。
-	ReasonReplaced = CloseReason{"REPLACED", false, "同一客户端重新连接，旧连接被替换"}
-	// ReasonClientClose 客户端调用 /close 主动关闭。
-	ReasonClientClose = CloseReason{"CLIENT_CLOSE", false, "客户端主动关闭"}
-	// ReasonShutdown 服务停机。
-	ReasonShutdown = CloseReason{"SHUTDOWN", true, "服务端停机，请重连其它节点"}
-	// ReasonTokenInvalid 连接时的访问令牌已过期。
-	ReasonTokenInvalid = CloseReason{"TOKEN_INVALID", false, "访问令牌已失效，请重新登录"}
-)
-
-func (r CloseReason) String() string { return r.name }
-
 // 帧的写法与 Spring 6.2.19 SseEmitter.SseEventBuilderImpl 一致：字段依次写成 `名称:值\n`，注释为 `:文本\n`，
 // 末尾再加一个 `\n`。data 都是 Jackson 输出的单行 JSON（字符串里的换行已转义），所以只有一行 `data:`。
 

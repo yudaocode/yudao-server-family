@@ -25,12 +25,6 @@ const (
 	VisitTenantPermission = "system:tenant:visit"
 )
 
-// 用户类型，对应 Java UserTypeEnum。
-const (
-	UserTypeMember = 1
-	UserTypeAdmin  = 2
-)
-
 // LoginUser 登录用户，对应 Java LoginUser。
 type LoginUser struct {
 	ID          int64

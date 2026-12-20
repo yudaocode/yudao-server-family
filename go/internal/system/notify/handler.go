@@ -5,10 +5,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/util/json"
-	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
-	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
 )
 
@@ -336,7 +335,7 @@ func (h *Handler) myMessagePage(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	resp, err := h.service.GetMyNotifyMessagePage(c.Request.Context(), ts, req, currentUser(c), security.UserTypeAdmin)
+	resp, err := h.service.GetMyNotifyMessagePage(c.Request.Context(), ts, req, currentUser(c), enums.UserTypeAdmin)
 	web.Respond(c, resp, err)
 }
 
@@ -355,7 +354,7 @@ func (h *Handler) updateRead(c *gin.Context) {
 		web.Fail(c, ErrReadIDsEmpty)
 		return
 	}
-	web.RespondTrue(c, h.service.UpdateNotifyMessageRead(c.Request.Context(), ts, web.Operator(c), ids.Values, currentUser(c), security.UserTypeAdmin))
+	web.RespondTrue(c, h.service.UpdateNotifyMessageRead(c.Request.Context(), ts, web.Operator(c), ids.Values, currentUser(c), enums.UserTypeAdmin))
 }
 
 func (h *Handler) updateAllRead(c *gin.Context) {
@@ -364,7 +363,7 @@ func (h *Handler) updateAllRead(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.UpdateAllNotifyMessageRead(c.Request.Context(), ts, web.Operator(c), currentUser(c), security.UserTypeAdmin))
+	web.RespondTrue(c, h.service.UpdateAllNotifyMessageRead(c.Request.Context(), ts, web.Operator(c), currentUser(c), enums.UserTypeAdmin))
 }
 
 // unreadList `@RequestParam(name = "size", defaultValue = "10") Integer size`：缺省、空串或只有空白时取 10，
@@ -380,7 +379,7 @@ func (h *Handler) unreadList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	list, err := h.service.GetUnreadNotifyMessageList(c.Request.Context(), ts, currentUser(c), security.UserTypeAdmin, size)
+	list, err := h.service.GetUnreadNotifyMessageList(c.Request.Context(), ts, currentUser(c), enums.UserTypeAdmin, size)
 	web.Respond(c, list, err)
 }
 
@@ -390,6 +389,6 @@ func (h *Handler) unreadCount(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	count, err := h.service.GetUnreadNotifyMessageCount(c.Request.Context(), ts, currentUser(c), security.UserTypeAdmin)
+	count, err := h.service.GetUnreadNotifyMessageCount(c.Request.Context(), ts, currentUser(c), enums.UserTypeAdmin)
 	web.Respond(c, web.Long(count), err)
 }

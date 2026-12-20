@@ -29,9 +29,6 @@ const (
 	qrcodePrefix = "YuDaoLogin:"
 	// qrcodeExpire AdminAuthQrcodeRedisDAO.EXPIRE_TIME。
 	qrcodeExpire = 180 * time.Second
-	// qrcodeWaiting、qrcodeConfirmed AuthQrcodeStatusEnum：等待手机确认、手机已确认等待电脑领取。
-	qrcodeWaiting   = 0
-	qrcodeConfirmed = 1
 )
 
 // 三段 Lua 与 AdminAuthQrcodeRedisDAO 逐字相同：一个 Hash 保存状态、用户编号和领取凭证摘要。
@@ -103,7 +100,7 @@ func simpleUUID() string {
 
 func (q *QrcodeStore) create(ctx context.Context, scope tenant.Scope, qrcodeID, secretHash string) error {
 	created, err := qrcodeCreateScript.Run(ctx, q.redis, []string{qrcodeKey(scope, qrcodeID)},
-		strconv.Itoa(qrcodeWaiting), secretHash, strconv.Itoa(int(qrcodeExpire/time.Second))).Int64()
+		strconv.Itoa(enums.AuthQrcodeStatusWaiting), secretHash, strconv.Itoa(int(qrcodeExpire/time.Second))).Int64()
 	if err != nil {
 		return err
 	}
@@ -116,7 +113,7 @@ func (q *QrcodeStore) create(ctx context.Context, scope tenant.Scope, qrcodeID, 
 func (q *QrcodeStore) confirm(ctx context.Context, scope tenant.Scope, qrcodeID string, userID int64) error {
 	user := strconv.FormatInt(userID, 10)
 	confirmed, err := qrcodeConfirmScript.Run(ctx, q.redis, []string{qrcodeKey(scope, qrcodeID)},
-		user, strconv.Itoa(qrcodeWaiting), strconv.Itoa(qrcodeConfirmed)).Text()
+		user, strconv.Itoa(enums.AuthQrcodeStatusWaiting), strconv.Itoa(enums.AuthQrcodeStatusConfirmed)).Text()
 	if errors.Is(err, goredis.Nil) {
 		// 二维码过期或已被领取
 		return exception.New(enums.AuthQrcodeInvalid)
@@ -133,7 +130,7 @@ func (q *QrcodeStore) confirm(ctx context.Context, scope tenant.Scope, qrcodeID 
 // poll 返回状态与（确认时的）用户编号。
 func (q *QrcodeStore) poll(ctx context.Context, scope tenant.Scope, qrcodeID, secretHash string) (int, int64, error) {
 	result, err := qrcodePollScript.Run(ctx, q.redis, []string{qrcodeKey(scope, qrcodeID)},
-		secretHash, strconv.Itoa(qrcodeWaiting), strconv.Itoa(qrcodeConfirmed)).StringSlice()
+		secretHash, strconv.Itoa(enums.AuthQrcodeStatusWaiting), strconv.Itoa(enums.AuthQrcodeStatusConfirmed)).StringSlice()
 	if err != nil {
 		return 0, 0, err
 	}
@@ -141,8 +138,8 @@ func (q *QrcodeStore) poll(ctx context.Context, scope tenant.Scope, qrcodeID, se
 	if len(result) == 0 {
 		return 0, 0, exception.New(enums.AuthQrcodeInvalid)
 	}
-	if result[0] == strconv.Itoa(qrcodeWaiting) {
-		return qrcodeWaiting, 0, nil
+	if result[0] == strconv.Itoa(enums.AuthQrcodeStatusWaiting) {
+		return enums.AuthQrcodeStatusWaiting, 0, nil
 	}
 	if len(result) < 2 {
 		return 0, 0, fmt.Errorf("扫码登录的领取结果缺少用户编号：%v", result)
@@ -151,7 +148,7 @@ func (q *QrcodeStore) poll(ctx context.Context, scope tenant.Scope, qrcodeID, se
 	if err != nil {
 		return 0, 0, err
 	}
-	return qrcodeConfirmed, userID, nil
+	return enums.AuthQrcodeStatusConfirmed, userID, nil
 }
 
 // AuthQrcodeConfirmReqVO 管理后台 - 手机确认扫码登录 Request VO。
@@ -204,7 +201,7 @@ func (s *Service) QrcodeLogin(ctx context.Context, scope tenant.Scope, client Cl
 		return nil, err
 	}
 	resp := &AuthQrcodePollRespVO{Status: status}
-	if status == qrcodeWaiting {
+	if status == enums.AuthQrcodeStatusWaiting {
 		return resp, nil
 	}
 	found, err := s.users.GetUser(ctx, nil, scope, userID)

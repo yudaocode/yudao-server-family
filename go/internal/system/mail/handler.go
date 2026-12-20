@@ -8,13 +8,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
-	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
 	"yudao-server-family/go/internal/system/notify"
 )
@@ -466,7 +465,7 @@ func (h *Handler) sendMail(c *gin.Context) {
 			return
 		}
 		lookup = func(ctx context.Context, id int64, userType int) (*string, error) {
-			if userType != security.UserTypeAdmin { // 会员不在首版范围内
+			if userType != enums.UserTypeAdmin { // 会员不在首版范围内
 				return nil, nil
 			}
 			found, err := h.users(ctx, ts, id)

@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/system/enums"
@@ -34,7 +35,7 @@ func (s *Service) ValidOAuthClient(ctx context.Context, clientID string) (*model
 	if len(rows) == 0 {
 		return nil, exception.New(enums.OAuth2ClientNotExists)
 	}
-	if rows[0].Status == enums.StatusDisable {
+	if rows[0].Status == commonenums.StatusDisable {
 		return nil, exception.New(enums.OAuth2ClientDisable)
 	}
 	return &rows[0], nil

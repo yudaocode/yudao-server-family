@@ -28,6 +28,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/tenant"
@@ -252,7 +253,7 @@ func (s *Service) buildAuthRequest(ctx context.Context, ts tenant.Scope, socialT
 	if err != nil {
 		return nil, err
 	}
-	if found == nil || found.Status != enums.StatusEnable {
+	if found == nil || found.Status != commonenums.StatusEnable {
 		return nil, authFailure("社交平台未配置")
 	}
 	cred := provider.Credentials{ClientID: found.ClientID, ClientSecret: found.ClientSecret}
@@ -496,7 +497,7 @@ func (s *Service) BindSocialUser(ctx context.Context, ts tenant.Scope, userID in
 		if len(users) == 0 {
 			return exception.New(enums.UserNotExists)
 		}
-		if users[0].Status == enums.StatusDisable {
+		if users[0].Status == commonenums.StatusDisable {
 			return exception.New(enums.UserIsDisable, users[0].Nickname)
 		}
 		var socialUser *model.SocialUser

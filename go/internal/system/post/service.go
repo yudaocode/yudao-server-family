@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/tenant"
@@ -157,7 +158,7 @@ func (s *Service) GetPostList(ctx context.Context, tx *gorm.DB, ts tenant.Scope,
 // GetSimplePostList 开启的岗位，按 sort 稳定排序（PostController#getSimplePostList）。
 func (s *Service) GetSimplePostList(ctx context.Context, ts tenant.Scope) ([]model.Post, error) {
 	var rows []model.Post
-	err := query(ctx, s.db, ts).Where("status = ?", enums.StatusEnable).Order("id").Find(&rows).Error
+	err := query(ctx, s.db, ts).Where("status = ?", commonenums.StatusEnable).Order("id").Find(&rows).Error
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Sort < rows[j].Sort })
 	return rows, err
 }
@@ -191,7 +192,7 @@ func (s *Service) ValidatePostList(ctx context.Context, tx *gorm.DB, ts tenant.S
 		if !ok {
 			return exception.New(enums.PostNotFound)
 		}
-		if found.Status != enums.StatusEnable {
+		if found.Status != commonenums.StatusEnable {
 			return exception.New(enums.PostNotEnable, found.Name)
 		}
 	}

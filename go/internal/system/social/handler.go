@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -203,7 +204,7 @@ func (h *Handler) bind(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	_, err = h.service.BindSocialUser(c.Request.Context(), ts, user.ID, security.UserTypeAdmin, *req.Type, *req.Code, *req.State,
+	_, err = h.service.BindSocialUser(c.Request.Context(), ts, user.ID, enums.UserTypeAdmin, *req.Type, *req.Code, *req.State,
 		web.Operator(c), BindForProfile)
 	web.RespondTrue(c, err)
 }
@@ -219,7 +220,7 @@ func (h *Handler) unbind(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	web.RespondTrue(c, h.service.UnbindSocialUser(c.Request.Context(), ts, user.ID, security.UserTypeAdmin, req.Type, req.Openid))
+	web.RespondTrue(c, h.service.UnbindSocialUser(c.Request.Context(), ts, user.ID, enums.UserTypeAdmin, req.Type, req.Openid))
 }
 
 func (h *Handler) getBindList(c *gin.Context) {
@@ -228,7 +229,7 @@ func (h *Handler) getBindList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	rows, err := h.service.GetSocialUserList(c.Request.Context(), ts, user.ID, security.UserTypeAdmin)
+	rows, err := h.service.GetSocialUserList(c.Request.Context(), ts, user.ID, enums.UserTypeAdmin)
 	if err != nil {
 		web.Fail(c, err)
 		return

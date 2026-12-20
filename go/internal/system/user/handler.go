@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
@@ -202,7 +203,7 @@ func (h *Handler) simpleList(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	rows, err := h.service.GetUserListByStatus(ctx, ts, ds, enums.StatusEnable, deptID)
+	rows, err := h.service.GetUserListByStatus(ctx, ts, ds, commonenums.StatusEnable, deptID)
 	if err != nil {
 		web.Fail(c, err)
 		return

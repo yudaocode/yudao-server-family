@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/security"
 )
 
@@ -17,8 +18,8 @@ type authorizeBody struct {
 func TestAuthorizeAfterBinding(t *testing.T) {
 	backend := &fakeBackend{
 		tokens: map[string]*security.LoginUser{
-			"admin":  {ID: 1, UserType: security.UserTypeAdmin, TenantID: 1},
-			"tenant": {ID: 2, UserType: security.UserTypeAdmin, TenantID: 2},
+			"admin":  {ID: 1, UserType: enums.UserTypeAdmin, TenantID: 1},
+			"tenant": {ID: 2, UserType: enums.UserTypeAdmin, TenantID: 2},
 		},
 		permissions: map[int64][]string{1: {"system:demo:create"}},
 	}

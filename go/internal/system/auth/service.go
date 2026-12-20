@@ -10,8 +10,8 @@ import (
 	"slices"
 
 	"yudao-server-family/go/internal/framework/captcha"
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
-	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
@@ -80,7 +80,7 @@ func (s *Service) Login(ctx context.Context, scope tenant.Scope, client Client, 
 	}
 	if req.SocialType != nil {
 		// 密码通过后绑定社交用户；可取用同一 code、state 的社交登录留下的接续记录（go/AGENTS.md「社交登录的差异」）
-		if _, err := s.social.BindSocialUser(ctx, scope, found.ID, security.UserTypeAdmin, *req.SocialType, *req.SocialCode,
+		if _, err := s.social.BindSocialUser(ctx, scope, found.ID, commonenums.UserTypeAdmin, *req.SocialType, *req.SocialCode,
 			*req.SocialState, client.Operator, social.BindForLogin); err != nil {
 			return nil, err
 		}
@@ -103,7 +103,7 @@ func (s *Service) validateCaptcha(ctx context.Context, scope tenant.Scope, clien
 	if passed {
 		return nil
 	}
-	if err := s.createLoginLog(ctx, scope, client, nil, security.UserTypeAdmin, req.Username, enums.LoginLogTypeUsername, enums.LoginResultCaptchaCodeError); err != nil {
+	if err := s.createLoginLog(ctx, scope, client, nil, commonenums.UserTypeAdmin, req.Username, enums.LoginLogTypeUsername, enums.LoginResultCaptchaCodeError); err != nil {
 		return err
 	}
 	return exception.New(enums.AuthLoginCaptchaCodeError, message)
@@ -116,13 +116,13 @@ func (s *Service) authenticate(ctx context.Context, scope tenant.Scope, client C
 		return nil, err
 	}
 	if found == nil {
-		if err := s.createLoginLog(ctx, scope, client, nil, security.UserTypeAdmin, username, enums.LoginLogTypeUsername, enums.LoginResultBadCredentials); err != nil {
+		if err := s.createLoginLog(ctx, scope, client, nil, commonenums.UserTypeAdmin, username, enums.LoginLogTypeUsername, enums.LoginResultBadCredentials); err != nil {
 			return nil, err
 		}
 		return nil, exception.New(enums.AuthLoginBadCredentials)
 	}
 	if !s.users.IsPasswordMatch(password, found.Password) {
-		if err := s.createLoginLog(ctx, scope, client, &found.ID, security.UserTypeAdmin, username, enums.LoginLogTypeUsername, enums.LoginResultBadCredentials); err != nil {
+		if err := s.createLoginLog(ctx, scope, client, &found.ID, commonenums.UserTypeAdmin, username, enums.LoginLogTypeUsername, enums.LoginResultBadCredentials); err != nil {
 			return nil, err
 		}
 		return nil, exception.New(enums.AuthLoginBadCredentials)
@@ -134,10 +134,10 @@ func (s *Service) authenticate(ctx context.Context, scope tenant.Scope, client C
 }
 
 func (s *Service) validateUserStatus(ctx context.Context, scope tenant.Scope, client Client, found *model.AdminUser, username string, logType int64) error {
-	if found.Status != enums.StatusDisable {
+	if found.Status != commonenums.StatusDisable {
 		return nil
 	}
-	if err := s.createLoginLog(ctx, scope, client, &found.ID, security.UserTypeAdmin, username, logType, enums.LoginResultUserDisabled); err != nil {
+	if err := s.createLoginLog(ctx, scope, client, &found.ID, commonenums.UserTypeAdmin, username, logType, enums.LoginResultUserDisabled); err != nil {
 		return err
 	}
 	return exception.New(enums.AuthLoginUserDisabled)
@@ -147,10 +147,10 @@ func (s *Service) createTokenAfterLoginSuccess(ctx context.Context, scope tenant
 	if err := s.validateUserStatus(ctx, scope, client, found, username, logType); err != nil {
 		return nil, err
 	}
-	if err := s.createLoginLog(ctx, scope, client, &found.ID, security.UserTypeAdmin, username, logType, enums.LoginResultSuccess); err != nil {
+	if err := s.createLoginLog(ctx, scope, client, &found.ID, commonenums.UserTypeAdmin, username, logType, enums.LoginResultSuccess); err != nil {
 		return nil, err
 	}
-	created, err := s.tokens.CreateAccessToken(ctx, scope, found.ID, security.UserTypeAdmin, enums.OAuth2ClientIDDefault, client.Operator)
+	created, err := s.tokens.CreateAccessToken(ctx, scope, found.ID, commonenums.UserTypeAdmin, enums.OAuth2ClientIDDefault, client.Operator)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func (s *Service) logout(ctx context.Context, scope tenant.Scope, client Client,
 		return err
 	}
 	username := ""
-	if removed.UserType == security.UserTypeAdmin {
+	if removed.UserType == commonenums.UserTypeAdmin {
 		found, err := s.users.GetUser(ctx, nil, scope, removed.UserID)
 		if err != nil {
 			return err

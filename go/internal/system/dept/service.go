@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
@@ -254,7 +255,7 @@ func (s *Service) ValidateDeptList(ctx context.Context, tx *gorm.DB, ts tenant.S
 		if !ok {
 			return exception.New(enums.DeptNotFound)
 		}
-		if found.Status != enums.StatusEnable {
+		if found.Status != commonenums.StatusEnable {
 			return exception.New(enums.DeptNotEnable, found.Name)
 		}
 	}

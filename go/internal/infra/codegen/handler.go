@@ -13,6 +13,7 @@ import (
 
 	fwdb "yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/infra/enums"
 	"yudao-server-family/go/internal/infra/model"
 )
 
@@ -122,7 +123,7 @@ type CodegenTableSaveReqVO struct {
 // Check @AssertTrue isParentMenuIdValid：管理后台场景必须选上级菜单。isSubValid、isTreeValid 把 Integer 与枚举对象比较，
 // 恒为通过，不校验。
 func (r *CodegenTableSaveReqVO) Check() string {
-	if r.Scene != nil && *r.Scene == sceneAdmin && r.ParentMenuID == nil {
+	if r.Scene != nil && *r.Scene == enums.CodegenSceneAdmin && r.ParentMenuID == nil {
 		return "上级菜单不能为空，请前往 [修改生成配置 -> 生成信息] 界面，设置“上级菜单”字段"
 	}
 	return ""

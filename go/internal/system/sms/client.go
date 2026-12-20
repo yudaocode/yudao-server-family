@@ -29,6 +29,7 @@ import (
 
 	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system/enums"
 )
 
 // ClientOptions 创建客户端时的可替换项，零值即生产配置。
@@ -64,7 +65,7 @@ func NewHTTPClient() *http.Client {
 // NewClient 按渠道编码创建客户端，参数断言与异常文案同 Java 各构造函数。
 func NewClient(p ChannelProperties, opts ClientOptions) (Client, error) {
 	switch p.Code {
-	case ChannelAliyun, ChannelDebugDingTalk, ChannelTencent, ChannelHuawei, ChannelQiniu:
+	case enums.SmsChannelAliyun, enums.SmsChannelDebugDingTalk, enums.SmsChannelTencent, enums.SmsChannelHuawei, enums.SmsChannelQiniu:
 	default:
 		// Java：Assert.notNull(channelEnum, String.format("渠道类型(%s) 为空", channelEnum))，此时 channelEnum 为 null
 		return nil, illegalArgument("渠道类型(null) 为空")
@@ -91,7 +92,7 @@ func NewClient(p ChannelProperties, opts ClientOptions) (Client, error) {
 		base.uuid = randomUUID
 	}
 	switch p.Code {
-	case ChannelTencent:
+	case enums.SmsChannelTencent:
 		// 腾讯云先断言 apiSecret，再断言 apiKey
 		secret, err := assertNotEmpty(p.APISecret, "apiSecret 不能为空")
 		if err != nil {
@@ -117,14 +118,14 @@ func NewClient(p ChannelProperties, opts ClientOptions) (Client, error) {
 	}
 	base.apiKey, base.apiSecret = key, secret
 	switch p.Code {
-	case ChannelAliyun:
+	case enums.SmsChannelAliyun:
 		return &aliyunClient{baseClient: base}, nil
-	case ChannelHuawei:
+	case enums.SmsChannelHuawei:
 		if javaSplitSpaceLen(javaTrim(key)) != 2 {
 			return nil, illegalArgument("华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]")
 		}
 		return &huaweiClient{baseClient: base, accessKey: subBeforeLastSpace(key), sender: subAfterLastSpace(key)}, nil
-	case ChannelQiniu:
+	case enums.SmsChannelQiniu:
 		return &qiniuClient{baseClient: base}, nil
 	}
 	return &dingTalkClient{baseClient: base}, nil
@@ -433,11 +434,11 @@ func (c *aliyunClient) GetSmsTemplate(ctx context.Context, apiTemplateID string)
 	var audit int
 	switch *status {
 	case 0:
-		audit = AuditChecking
+		audit = enums.SmsTemplateAuditStatusChecking
 	case 1:
-		audit = AuditSuccess
+		audit = enums.SmsTemplateAuditStatusSuccess
 	case 2:
-		audit = AuditFail
+		audit = enums.SmsTemplateAuditStatusFail
 	default:
 		return nil, illegalArgument(fmt.Sprintf("未知审核状态(%d)", *status))
 	}
@@ -638,11 +639,11 @@ func (c *tencentClient) GetSmsTemplate(ctx context.Context, apiTemplateID string
 	var audit int
 	switch *code {
 	case 1:
-		audit = AuditChecking
+		audit = enums.SmsTemplateAuditStatusChecking
 	case 0:
-		audit = AuditSuccess
+		audit = enums.SmsTemplateAuditStatusSuccess
 	case -1:
-		audit = AuditFail
+		audit = enums.SmsTemplateAuditStatusFail
 	default:
 		return nil, illegalArgument(fmt.Sprintf("未知审核状态(%d)", *code))
 	}
@@ -805,7 +806,7 @@ func (c *huaweiClient) GetSmsTemplate(_ context.Context, apiTemplateID string) (
 	if javaSplitSpaceLen(apiTemplateID) != 2 {
 		return nil, illegalArgument("格式不正确，需要满足：apiTemplateId sender")
 	}
-	return &TemplateResult{ID: &apiTemplateID, AuditStatus: refOf(AuditSuccess)}, nil
+	return &TemplateResult{ID: &apiTemplateID, AuditStatus: refOf(enums.SmsTemplateAuditStatusSuccess)}, nil
 }
 
 // hutoolDecodeParamMap HttpUtil.decodeParamMap(text, UTF_8)：不把 `+` 当空格，百分号序列非法时原样保留；带 `?` 时只取其后的
@@ -968,11 +969,11 @@ func convertQiniuAuditStatus(status *string) (int, error) {
 	}
 	switch *status {
 	case "passed":
-		return AuditSuccess, nil
+		return enums.SmsTemplateAuditStatusSuccess, nil
 	case "reviewing":
-		return AuditChecking, nil
+		return enums.SmsTemplateAuditStatusChecking, nil
 	case "rejected":
-		return AuditFail, nil
+		return enums.SmsTemplateAuditStatusFail, nil
 	}
 	return 0, illegalArgument("未知审核状态(" + *status + "tr)")
 }
@@ -1117,5 +1118,5 @@ func (c *dingTalkClient) ParseReceiveStatus(string) ([]ReceiveResult, error) {
 }
 
 func (c *dingTalkClient) GetSmsTemplate(_ context.Context, apiTemplateID string) (*TemplateResult, error) {
-	return &TemplateResult{ID: &apiTemplateID, Content: refOf(""), AuditStatus: refOf(AuditSuccess), AuditReason: refOf("")}, nil
+	return &TemplateResult{ID: &apiTemplateID, Content: refOf(""), AuditStatus: refOf(enums.SmsTemplateAuditStatusSuccess), AuditReason: refOf("")}, nil
 }

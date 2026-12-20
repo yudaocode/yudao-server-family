@@ -15,6 +15,7 @@ import (
 
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/web"
@@ -360,7 +361,7 @@ func (s *Service) validateDictTypeExists(ctx context.Context, dictType string) e
 	if found == nil {
 		return exception.New(enums.DictTypeNotExists)
 	}
-	if found.Status != enums.StatusEnable {
+	if found.Status != commonenums.StatusEnable {
 		return exception.New(enums.DictTypeNotEnable)
 	}
 	return nil

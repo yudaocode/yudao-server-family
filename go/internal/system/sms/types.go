@@ -12,22 +12,6 @@ import (
 	"yudao-server-family/go/internal/framework/common/util/json"
 )
 
-// 渠道编码，对应 Java SmsChannelEnum。
-const (
-	ChannelDebugDingTalk = "DEBUG_DING_TALK"
-	ChannelAliyun        = "ALIYUN"
-	ChannelTencent       = "TENCENT"
-	ChannelHuawei        = "HUAWEI"
-	ChannelQiniu         = "QINIU"
-)
-
-// 短信模板的审核状态，对应 Java SmsTemplateAuditStatusEnum。
-const (
-	AuditChecking = 1
-	AuditSuccess  = 2
-	AuditFail     = 3
-)
-
 // KeyValue 有序的模板参数（Java KeyValue<String, Object>），值是 Jackson 读到的 Map 成员。
 type KeyValue struct {
 	Key   string

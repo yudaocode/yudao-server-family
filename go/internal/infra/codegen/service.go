@@ -172,7 +172,7 @@ func createCodegen(ctx context.Context, tx *gorm.DB, operator *int64, author *st
 	}
 	table := buildTable(info)
 	table.DataSourceConfigID = dataSourceConfigID
-	table.Scene = sceneAdmin
+	table.Scene = enums.CodegenSceneAdmin
 	table.FrontType = frontTypeDefault
 	table.Author = author
 	if err := fwdb.InsertRow(tx.WithContext(ctx), model.TableCodegenTable, table, operator); err != nil {
@@ -236,7 +236,7 @@ func (s *Service) UpdateCodegen(ctx context.Context, operator *int64, req *Codeg
 		if found == nil {
 			return exception.New(enums.CodegenTableNotExists)
 		}
-		if *table.TemplateType == templateSub {
+		if *table.TemplateType == enums.CodegenTemplateTypeSub {
 			master, err := selectTable(ctx, tx, table.MasterTableID)
 			if err != nil {
 				return err
@@ -440,7 +440,7 @@ func (s *Service) GenerationCodes(ctx context.Context, tableID int64) ([]genFile
 	var subTables []model.CodegenTable
 	var subColumnsList [][]model.CodegenColumn
 	if isMasterTemplate(table.TemplateType) {
-		if err := tables(ctx, s.db).Where("template_type = ? AND master_table_id = ?", templateSub, tableID).
+		if err := tables(ctx, s.db).Where("template_type = ? AND master_table_id = ?", enums.CodegenTemplateTypeSub, tableID).
 			Order("id").Find(&subTables).Error; err != nil {
 			return nil, err
 		}
@@ -489,7 +489,7 @@ func validateMasterSymbols(table model.CodegenTable, columnList []model.CodegenC
 		simpleClassName = removePrefix(table.ClassName, upperFirst(table.ModuleName))
 	}
 	symbols := map[string]bool{simpleClassName: true}
-	merge := table.TemplateType == templateMasterNormal || table.TemplateType == templateMasterInner
+	merge := table.TemplateType == enums.CodegenTemplateTypeMasterNormal || table.TemplateType == enums.CodegenTemplateTypeMasterInner
 	fields := map[string]bool{}
 	if merge {
 		for _, column := range columnList {

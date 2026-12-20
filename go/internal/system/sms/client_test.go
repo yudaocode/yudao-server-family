@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"yudao-server-family/go/internal/framework/common/util/json"
+	"yudao-server-family/go/internal/system/enums"
 )
 
 // javaVectors 是 output/probes/sms/SmsSignProbe.java 按各客户端源码逐行转写后的输出（vectors.txt），固定了时间、随机数与密钥：
@@ -169,24 +170,24 @@ func params(t *testing.T, pairs ...string) []KeyValue {
 }
 
 func aliyunProps() ChannelProperties {
-	return ChannelProperties{ID: 1, Code: ChannelAliyun, Signature: str("芋道源码"), APIKey: str("LTAIkey"), APISecret: str("aliSecret")}
+	return ChannelProperties{ID: 1, Code: enums.SmsChannelAliyun, Signature: str("芋道源码"), APIKey: str("LTAIkey"), APISecret: str("aliSecret")}
 }
 
 func tencentProps() ChannelProperties {
-	return ChannelProperties{ID: 2, Code: ChannelTencent, Signature: str("芋道源码"), APIKey: str("AKIDsecretId 1400000001"), APISecret: str("tcSecret")}
+	return ChannelProperties{ID: 2, Code: enums.SmsChannelTencent, Signature: str("芋道源码"), APIKey: str("AKIDsecretId 1400000001"), APISecret: str("tcSecret")}
 }
 
 func huaweiProps() ChannelProperties {
-	return ChannelProperties{ID: 3, Code: ChannelHuawei, Signature: str("sign"), APIKey: str("hwAppKey 8824000001"), APISecret: str("hwSecret"),
+	return ChannelProperties{ID: 3, Code: enums.SmsChannelHuawei, Signature: str("sign"), APIKey: str("hwAppKey 8824000001"), APISecret: str("hwSecret"),
 		CallbackURL: str("https://example.com/cb?a=1")}
 }
 
 func qiniuProps() ChannelProperties {
-	return ChannelProperties{ID: 4, Code: ChannelQiniu, APIKey: str("qnAccess"), APISecret: str("qnSecret")}
+	return ChannelProperties{ID: 4, Code: enums.SmsChannelQiniu, APIKey: str("qnAccess"), APISecret: str("qnSecret")}
 }
 
 func dingTalkProps() ChannelProperties {
-	return ChannelProperties{ID: 5, Code: ChannelDebugDingTalk, APIKey: str(secretMarker), APISecret: str("SECdingSecret")}
+	return ChannelProperties{ID: 5, Code: enums.SmsChannelDebugDingTalk, APIKey: str(secretMarker), APISecret: str("SECdingSecret")}
 }
 
 func describeString(value *string) string {
@@ -823,7 +824,7 @@ func TestNonJSONAndNonSuccessStatusResponses(t *testing.T) {
 		}
 		// 空响应体
 		fake.handler = respondJSON(200, "")
-		if props.Code != ChannelDebugDingTalk {
+		if props.Code != enums.SmsChannelDebugDingTalk {
 			if _, err := client.SendSms(context.Background(), 1, "13800000000", "tpl", nil); err == nil || err.Error() != errNotJSONText {
 				t.Errorf("%s：空响应体应报 %q：%v", name, errNotJSONText, err)
 			}
@@ -900,21 +901,21 @@ func TestNewClientAssertions(t *testing.T) {
 		{"未知渠道", with("OTHER", str("k"), str("s")), "IllegalArgumentException: 渠道类型(null) 为空"},
 		{"空渠道编码", with("", str("k"), str("s")), "IllegalArgumentException: 渠道类型(null) 为空"},
 		{"小写编码", with("aliyun", str("k"), str("s")), "IllegalArgumentException: 渠道类型(null) 为空"},
-		{"阿里云无 key", with(ChannelAliyun, nil, str("s")), "IllegalArgumentException: apiKey 不能为空"},
-		{"阿里云空 key", with(ChannelAliyun, str(""), str("s")), "IllegalArgumentException: apiKey 不能为空"},
-		{"阿里云无 secret", with(ChannelAliyun, str("k"), nil), "IllegalArgumentException: apiSecret 不能为空"},
-		{"阿里云都没有时先报 key", with(ChannelAliyun, nil, nil), "IllegalArgumentException: apiKey 不能为空"},
-		{"七牛空 secret", with(ChannelQiniu, str("k"), str("")), "IllegalArgumentException: apiSecret 不能为空"},
-		{"钉钉无 key", with(ChannelDebugDingTalk, nil, str("s")), "IllegalArgumentException: apiKey 不能为空"},
-		{"腾讯云都没有时先报 secret", with(ChannelTencent, nil, nil), "IllegalArgumentException: apiSecret 不能为空"},
-		{"腾讯云无 key", with(ChannelTencent, nil, str("s")), "IllegalArgumentException: apiKey 不能为空"},
-		{"腾讯云一段", with(ChannelTencent, str("id"), str("s")), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"},
-		{"腾讯云三段", with(ChannelTencent, str("a b c"), str("s")), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"},
-		{"腾讯云连续空格", with(ChannelTencent, str("a  b"), str("s")), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"},
-		{"华为云无 key", with(ChannelHuawei, nil, str("s")), "IllegalArgumentException: apiKey 不能为空"},
-		{"华为云无 secret", with(ChannelHuawei, str("a b"), nil), "IllegalArgumentException: apiSecret 不能为空"},
-		{"华为云一段", with(ChannelHuawei, str("ak"), str("s")), "IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]"},
-		{"华为云三段", with(ChannelHuawei, str("a b c"), str("s")), "IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]"},
+		{"阿里云无 key", with(enums.SmsChannelAliyun, nil, str("s")), "IllegalArgumentException: apiKey 不能为空"},
+		{"阿里云空 key", with(enums.SmsChannelAliyun, str(""), str("s")), "IllegalArgumentException: apiKey 不能为空"},
+		{"阿里云无 secret", with(enums.SmsChannelAliyun, str("k"), nil), "IllegalArgumentException: apiSecret 不能为空"},
+		{"阿里云都没有时先报 key", with(enums.SmsChannelAliyun, nil, nil), "IllegalArgumentException: apiKey 不能为空"},
+		{"七牛空 secret", with(enums.SmsChannelQiniu, str("k"), str("")), "IllegalArgumentException: apiSecret 不能为空"},
+		{"钉钉无 key", with(enums.SmsChannelDebugDingTalk, nil, str("s")), "IllegalArgumentException: apiKey 不能为空"},
+		{"腾讯云都没有时先报 secret", with(enums.SmsChannelTencent, nil, nil), "IllegalArgumentException: apiSecret 不能为空"},
+		{"腾讯云无 key", with(enums.SmsChannelTencent, nil, str("s")), "IllegalArgumentException: apiKey 不能为空"},
+		{"腾讯云一段", with(enums.SmsChannelTencent, str("id"), str("s")), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"},
+		{"腾讯云三段", with(enums.SmsChannelTencent, str("a b c"), str("s")), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"},
+		{"腾讯云连续空格", with(enums.SmsChannelTencent, str("a  b"), str("s")), "IllegalArgumentException: 腾讯云短信 apiKey 配置格式错误，请配置 为[secretId sdkAppId]"},
+		{"华为云无 key", with(enums.SmsChannelHuawei, nil, str("s")), "IllegalArgumentException: apiKey 不能为空"},
+		{"华为云无 secret", with(enums.SmsChannelHuawei, str("a b"), nil), "IllegalArgumentException: apiSecret 不能为空"},
+		{"华为云一段", with(enums.SmsChannelHuawei, str("ak"), str("s")), "IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]"},
+		{"华为云三段", with(enums.SmsChannelHuawei, str("a b c"), str("s")), "IllegalArgumentException: 华为云短信 apiKey 配置格式错误，请配置 为[accessKeyId sender]"},
 	}
 	for _, c := range cases {
 		client, err := NewClient(c.props, ClientOptions{})
@@ -925,7 +926,7 @@ func TestNewClientAssertions(t *testing.T) {
 			t.Errorf("%s：得到 %v，期望 %s", c.name, err, c.want)
 		}
 	}
-	for _, code := range []string{ChannelAliyun, ChannelQiniu, ChannelDebugDingTalk} {
+	for _, code := range []string{enums.SmsChannelAliyun, enums.SmsChannelQiniu, enums.SmsChannelDebugDingTalk} {
 		if client, err := NewClient(with(code, str("k"), str("s")), ClientOptions{}); err != nil || client == nil {
 			t.Errorf("%s：%v", code, err)
 		}
@@ -941,7 +942,7 @@ func TestCombinedKeySplitsOnLastSpaceOfRawValue(t *testing.T) {
 		{"id app ", "id app", ""},
 	}
 	for _, c := range cases {
-		props := ChannelProperties{Code: ChannelTencent, APIKey: str(c.key), APISecret: str("s")}
+		props := ChannelProperties{Code: enums.SmsChannelTencent, APIKey: str(c.key), APISecret: str("s")}
 		client, err := NewClient(props, ClientOptions{})
 		if err != nil {
 			t.Fatalf("%q：%v", c.key, err)
@@ -950,7 +951,7 @@ func TestCombinedKeySplitsOnLastSpaceOfRawValue(t *testing.T) {
 		if tencent.secretID != c.first || tencent.sdkAppID != c.second {
 			t.Errorf("腾讯云 %q 拆成 %q、%q", c.key, tencent.secretID, tencent.sdkAppID)
 		}
-		props.Code = ChannelHuawei
+		props.Code = enums.SmsChannelHuawei
 		client, err = NewClient(props, ClientOptions{})
 		if err != nil {
 			t.Fatalf("%q：%v", c.key, err)

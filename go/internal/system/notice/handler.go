@@ -6,8 +6,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
-	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/api"
 	"yudao-server-family/go/internal/system/model"
@@ -128,9 +128,9 @@ func (h *Handler) push(c *gin.Context) {
 	}
 	switch transport {
 	case transportSSE:
-		err = h.sse.SendObject(tenantID, security.UserTypeAdmin, "notice-push", content)
+		err = h.sse.SendObject(tenantID, enums.UserTypeAdmin, "notice-push", content)
 	case transportWebSocket:
-		err = h.webSocket.SendObject(tenantID, security.UserTypeAdmin, "notice-push", content)
+		err = h.webSocket.SendObject(tenantID, enums.UserTypeAdmin, "notice-push", content)
 	default:
 		err = exception.Of(exception.BadRequest.Code, "推送方式必须是 WEBSOCKET 或 SSE")
 	}

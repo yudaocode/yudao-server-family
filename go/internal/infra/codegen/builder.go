@@ -6,30 +6,15 @@ import (
 	"strings"
 
 	fwdb "yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/infra/enums"
 	"yudao-server-family/go/internal/infra/model"
 )
 
 // 表、字段定义的默认值，对应 Java CodegenBuilder。
 
-// 模板类型 CodegenTemplateTypeEnum。
-const (
-	templateOne          = 1
-	templateTree         = 2
-	templateMasterNormal = 10
-	templateMasterERP    = 11
-	templateMasterInner  = 12
-	templateSub          = 15
-)
-
 func isMasterTemplate(templateType int32) bool {
-	return templateType == templateMasterNormal || templateType == templateMasterERP || templateType == templateMasterInner
+	return templateType == enums.CodegenTemplateTypeMasterNormal || templateType == enums.CodegenTemplateTypeMasterERP || templateType == enums.CodegenTemplateTypeMasterInner
 }
-
-// 生成场景 CodegenSceneEnum。
-const (
-	sceneAdmin = 1
-	sceneApp   = 2
-)
 
 // baseDOFields CodegenBuilder.BASE_DO_FIELDS：BaseDO 与租户的字段。
 var baseDOFields = map[string]bool{
@@ -48,7 +33,7 @@ func buildTable(table *dbTableInfo) *model.CodegenTable {
 		BusinessName: strings.ToLower(toCamelCase(after)),
 		ClassName:    upperFirst(toCamelCase(after)),
 		ClassComment: removeSuffixIgnoreCase(sanitizeComment(table.Comment), "表"),
-		TemplateType: templateOne,
+		TemplateType: enums.CodegenTemplateTypeOne,
 	}
 }
 

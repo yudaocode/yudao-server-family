@@ -105,7 +105,7 @@ func TestQrcodeStoreLua(t *testing.T) {
 	if err := store.create(ctx, scope, id, sha256Hex("x")); code(err) != enums.AuthQrcodeInvalid.Code {
 		t.Fatalf("重复创建 = %v", err)
 	}
-	if status, _, err := store.poll(ctx, scope, id, secretHash); err != nil || status != qrcodeWaiting {
+	if status, _, err := store.poll(ctx, scope, id, secretHash); err != nil || status != enums.AuthQrcodeStatusWaiting {
 		t.Fatalf("等待 = %d, %v", status, err)
 	}
 	if _, _, err := store.poll(ctx, scope, id, sha256Hex("wrong")); code(err) != enums.AuthQrcodeInvalid.Code {
@@ -124,7 +124,7 @@ func TestQrcodeStoreLua(t *testing.T) {
 		t.Fatalf("其他用户确认 = %v", err)
 	}
 	status, userID, err := store.poll(ctx, scope, id, secretHash)
-	if err != nil || status != qrcodeConfirmed || userID != 9 {
+	if err != nil || status != enums.AuthQrcodeStatusConfirmed || userID != 9 {
 		t.Fatalf("领取 = %d, %d, %v", status, userID, err)
 	}
 	if _, _, err := store.poll(ctx, scope, id, secretHash); code(err) != enums.AuthQrcodeInvalid.Code {

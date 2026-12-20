@@ -12,10 +12,10 @@ import (
 
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
@@ -183,7 +183,7 @@ func (s *Service) SendSingleNotify(ctx context.Context, ts tenant.Scope, operato
 	if template == nil {
 		return nil, exception.New(enums.NotifyTemplateNotExists)
 	}
-	if template.Status == enums.StatusDisable {
+	if template.Status == commonenums.StatusDisable {
 		return nil, nil
 	}
 	params, err := DecodeParams(template.Params)
@@ -228,10 +228,10 @@ func (s *Service) SendSingleNotify(ctx context.Context, ts tenant.Scope, operato
 
 // sendUserType NotifyTemplateController#sendNotify：只有会员（1）按会员发送，其它都按管理员。
 func sendUserType(userType int32) int {
-	if userType == security.UserTypeMember {
-		return security.UserTypeMember
+	if userType == commonenums.UserTypeMember {
+		return commonenums.UserTypeMember
 	}
-	return security.UserTypeAdmin
+	return commonenums.UserTypeAdmin
 }
 
 // explicitID 请求里的 id：null 时为 0，由数据库自增（MySQL 对 0 同样自增）。

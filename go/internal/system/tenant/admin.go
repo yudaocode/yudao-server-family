@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
@@ -311,7 +312,7 @@ func (s *Service) ValidTenantPackage(ctx context.Context, tx *gorm.DB, id int64)
 	if found == nil {
 		return nil, exception.New(enums.TenantPackageNotExists)
 	}
-	if found.Status == enums.StatusDisable {
+	if found.Status == commonenums.StatusDisable {
 		return nil, exception.New(enums.TenantPackageDisable, found.Name)
 	}
 	return found, nil

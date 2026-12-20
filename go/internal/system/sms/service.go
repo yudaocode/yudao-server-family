@@ -10,6 +10,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/web"
@@ -443,7 +444,7 @@ func (s *Service) validateTemplateChannel(ctx context.Context, channelID int64) 
 	if channel == nil {
 		return nil, exception.New(enums.SmsChannelNotExists)
 	}
-	if channel.Status == enums.StatusDisable {
+	if channel.Status == commonenums.StatusDisable {
 		return nil, exception.New(enums.SmsChannelDisable)
 	}
 	return channel, nil
@@ -477,15 +478,15 @@ func (s *Service) validateAPITemplate(ctx context.Context, channelID int64, apiT
 		return exception.New(enums.SmsTemplateAPINotFound)
 	}
 	switch {
-	case template.AuditStatus != nil && *template.AuditStatus == AuditChecking:
+	case template.AuditStatus != nil && *template.AuditStatus == enums.SmsTemplateAuditStatusChecking:
 		return exception.New(enums.SmsTemplateAPIAuditChecking)
-	case template.AuditStatus != nil && *template.AuditStatus == AuditFail:
+	case template.AuditStatus != nil && *template.AuditStatus == enums.SmsTemplateAuditStatusFail:
 		reason := "null"
 		if template.AuditReason != nil {
 			reason = *template.AuditReason
 		}
 		return exception.New(enums.SmsTemplateAPIAuditFail, reason)
-	case template.AuditStatus == nil || *template.AuditStatus != AuditSuccess:
+	case template.AuditStatus == nil || *template.AuditStatus != enums.SmsTemplateAuditStatusSuccess:
 		return fmt.Errorf("短信模板(%s) 审核状态(%v) 不正确", apiTemplateID, template.AuditStatus)
 	}
 	return nil

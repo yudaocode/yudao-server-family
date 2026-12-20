@@ -7,8 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
-	"yudao-server-family/go/internal/framework/security"
 	framework "yudao-server-family/go/internal/framework/sse"
 	"yudao-server-family/go/internal/framework/web"
 )
@@ -114,6 +114,6 @@ func (h *Handler) sendDemo(c *gin.Context) {
 		return
 	}
 	text := string(content)
-	userType := security.UserTypeAdmin
+	userType := enums.UserTypeAdmin
 	web.Success(c, h.sender.Send(tenantID, "", &userType, req.ToUserID, demoMessageType, &text))
 }

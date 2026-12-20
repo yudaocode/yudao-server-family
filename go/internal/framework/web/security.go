@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
@@ -402,9 +403,9 @@ func isAPIPath(path string) bool {
 func expectedUserType(path string) (int, bool) {
 	switch {
 	case strings.HasPrefix(path, "/admin-api"):
-		return security.UserTypeAdmin, true
+		return enums.UserTypeAdmin, true
 	case strings.HasPrefix(path, "/app-api"):
-		return security.UserTypeMember, true
+		return enums.UserTypeMember, true
 	}
 	return 0, false
 }

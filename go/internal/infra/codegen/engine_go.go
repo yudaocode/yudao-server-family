@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"yudao-server-family/go/internal/infra/enums"
 )
 
 // 生成 Go 后端代码时每个字段的类型与转换，代替 Java 的 DO、VO、Mapper 模板。类型对应：
@@ -255,7 +257,7 @@ func goQuery(c *genColumn, g goColumn) (queryType, bind, condition string) {
 }
 
 func newGoContext(ctx *genContext) goContext {
-	g := goContext{Package: ctx.Table.BusinessName, Struct: goFieldName(ctx.SimpleClassName), AdminScene: ctx.Table.Scene != sceneApp}
+	g := goContext{Package: ctx.Table.BusinessName, Struct: goFieldName(ctx.SimpleClassName), AdminScene: ctx.Table.Scene != enums.CodegenSceneApp}
 	g.ErrNotExists = g.Struct + "NotExists"
 	// 没有标主键的字段时 model 的 ID 固定对应 id 列；有 id 列时按主键生成（同 MyBatis-Plus 默认的 id 主键），不再另起一个
 	// 同列的字段（修订前按字段名重名略过，请求与详情里都没有这一列）

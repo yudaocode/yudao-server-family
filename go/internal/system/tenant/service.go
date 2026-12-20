@@ -13,6 +13,7 @@ import (
 
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
@@ -70,7 +71,7 @@ func (s *Service) ValidTenant(ctx context.Context, id int64) error {
 	if tenant == nil {
 		return exception.New(enums.TenantNotExists)
 	}
-	if tenant.Status == enums.StatusDisable {
+	if tenant.Status == commonenums.StatusDisable {
 		return exception.New(enums.TenantDisable, tenant.Name)
 	}
 	if time.Now().After(tenant.ExpireTime) {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/security"
@@ -463,10 +464,10 @@ func serveBody(router *gin.Engine, method, path string, headers map[string]strin
 func TestGuardOrder(t *testing.T) {
 	backend := &fakeBackend{
 		tokens: map[string]*security.LoginUser{
-			"admin":  {ID: 1, UserType: security.UserTypeAdmin, TenantID: 1},
-			"tenant": {ID: 2, UserType: security.UserTypeAdmin, TenantID: 2},
-			"member": {ID: 3, UserType: security.UserTypeMember, TenantID: 1},
-			"stale":  {ID: 4, UserType: security.UserTypeAdmin, TenantID: 9},
+			"admin":  {ID: 1, UserType: enums.UserTypeAdmin, TenantID: 1},
+			"tenant": {ID: 2, UserType: enums.UserTypeAdmin, TenantID: 2},
+			"member": {ID: 3, UserType: enums.UserTypeMember, TenantID: 1},
+			"stale":  {ID: 4, UserType: enums.UserTypeAdmin, TenantID: 9},
 		},
 		permissions: map[int64][]string{1: {"system:user:query", security.VisitTenantPermission}},
 		invalid:     map[int64]error{9: exception.Of(1002015002, "名字为【过期】的租户已过期")},
@@ -554,7 +555,7 @@ func TestGuardOrder(t *testing.T) {
 // TestHeadOverHTTP 经真实 HTTP 服务：HEAD 走 GET 处理器，响应头与 GET 相同（短响应的 Content-Length 也相同），没有响应体。
 func TestHeadOverHTTP(t *testing.T) {
 	server := httptest.NewServer(newTestRouter(&fakeBackend{tokens: map[string]*security.LoginUser{
-		"admin": {ID: 1, UserType: security.UserTypeAdmin, TenantID: 1},
+		"admin": {ID: 1, UserType: enums.UserTypeAdmin, TenantID: 1},
 	}}))
 	defer server.Close()
 	do := func(method string) (*http.Response, string) {

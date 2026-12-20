@@ -13,23 +13,15 @@ import (
 
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
 	"yudao-server-family/go/internal/system/notify"
-)
-
-// 邮件发送状态（MailSendStatusEnum）。
-const (
-	SendStatusInit    = 0
-	SendStatusSuccess = 10
-	SendStatusFailure = 20
-	SendStatusIgnore  = 30
 )
 
 // Config 邮件的配置。
@@ -465,7 +457,7 @@ func (s *Service) GetMailLogPage(ctx context.Context, req *MailLogPageReqVO) (we
 // SendSingleMailToAdmin MailSendService#sendSingleMailToAdmin。
 func (s *Service) SendSingleMailToAdmin(ctx context.Context, operator *int64, userID *int64, lookup UserMailLookup,
 	toMails, ccMails, bccMails []*string, templateCode string, templateParams json.Value) (int64, error) {
-	userType := security.UserTypeAdmin
+	userType := commonenums.UserTypeAdmin
 	return s.SendSingleMail(ctx, operator, toMails, ccMails, bccMails, userID, &userType, lookup, templateCode, templateParams)
 }
 
@@ -508,7 +500,7 @@ func (s *Service) SendSingleMail(ctx context.Context, operator *int64, toMails, 
 	if len(to.list) == 0 {
 		return 0, exception.New(enums.MailSendMailNotExists)
 	}
-	isSend := template.Status == enums.StatusEnable
+	isSend := template.Status == commonenums.StatusEnable
 	title := formatMailTitle(template.Title, templateParams)
 	content := FormatHTML(notify.FormatContent(template.Content, templateParams))
 	logID, err := s.createMailLog(ctx, operator, userID, userType, to.list, cc.list, bcc.list, account, template, content,
@@ -611,9 +603,9 @@ func formatMailTitle(title string, params json.Value) string {
 // template_params 没有默认值；收件人列按逗号连接（StringListTypeHandler）。
 func (s *Service) createMailLog(ctx context.Context, operator *int64, userID *int64, userType *int, to, cc, bcc []string,
 	account *model.MailAccount, template *model.MailTemplate, content string, templateParams json.Value, isSend bool) (int64, error) {
-	status := SendStatusIgnore
+	status := enums.MailSendStatusIgnore
 	if isSend {
-		status = SendStatusInit
+		status = enums.MailSendStatusInit
 	}
 	toText, ccText, bccText := strings.Join(to, ","), strings.Join(cc, ","), strings.Join(bcc, ",")
 	row := &model.MailLog{
@@ -686,10 +678,10 @@ func (s *Service) doSendMail(ctx context.Context, operator *int64, message outgo
 	values := map[string]any{"send_time": time.Now().In(s.config.Location)}
 	if sendErr != nil {
 		slog.Warn("发送邮件失败", "logId", message.logID, "error", sendErr)
-		values["send_status"] = SendStatusFailure
+		values["send_status"] = enums.MailSendStatusFailure
 		values["send_exception"] = sendErr.Error()
 	} else {
-		values["send_status"] = SendStatusSuccess
+		values["send_status"] = enums.MailSendStatusSuccess
 		values["send_message_id"] = messageID
 	}
 	if _, err := db.Updates(logQuery(ctx, s.db).Where("id = ?", message.logID), values, operator); err != nil {

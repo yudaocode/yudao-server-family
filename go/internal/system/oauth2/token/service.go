@@ -25,6 +25,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
@@ -70,7 +71,7 @@ func isExpired(t time.Time) bool {
 
 // buildUserInfo Java buildUserInfo：管理员为 {nickname, deptId}，其它用户类型为空对象。
 func (s *Service) buildUserInfo(ctx context.Context, tx *gorm.DB, tenantID, userID int64, userType int) (string, error) {
-	if userID <= 0 || userType != security.UserTypeAdmin {
+	if userID <= 0 || userType != commonenums.UserTypeAdmin {
 		return "{}", nil
 	}
 	found, err := s.users.GetUser(ctx, tx, tenant.Of(tenantID), userID)
@@ -94,14 +95,14 @@ func (s *Service) buildUserInfo(ctx context.Context, tx *gorm.DB, tenantID, user
 
 // lockActiveUser 签发前在事务里锁住用户行并复核状态（只对管理员）；用户已删除或停用时返回 false。
 func (s *Service) lockActiveUser(ctx context.Context, tx *gorm.DB, scope tenant.Scope, userID int64, userType int) (bool, error) {
-	if userType != security.UserTypeAdmin {
+	if userType != commonenums.UserTypeAdmin {
 		return true, nil
 	}
 	found, err := s.users.LockForToken(ctx, tx, scope, userID)
 	if err != nil {
 		return false, err
 	}
-	return found != nil && found.Status == enums.StatusEnable, nil
+	return found != nil && found.Status == commonenums.StatusEnable, nil
 }
 
 // CreateAccessToken Java createAccessToken：同一事务内先插入刷新令牌再插入访问令牌，提交后写 Redis。

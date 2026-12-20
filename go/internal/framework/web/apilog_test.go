@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/apilog"
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/security"
 )
@@ -81,8 +82,8 @@ func apiLogRouter(backend *fakeBackend, dispatcher *apilog.Dispatcher) *gin.Engi
 func apiLogBackend() *fakeBackend {
 	return &fakeBackend{
 		tokens: map[string]*security.LoginUser{
-			"admin": {ID: 1, UserType: security.UserTypeAdmin, TenantID: 1},
-			"plain": {ID: 2, UserType: security.UserTypeAdmin, TenantID: 1},
+			"admin": {ID: 1, UserType: enums.UserTypeAdmin, TenantID: 1},
+			"plain": {ID: 2, UserType: enums.UserTypeAdmin, TenantID: 1},
 		},
 		permissions: map[int64][]string{1: {"system:user:query", security.VisitTenantPermission}},
 	}
@@ -164,7 +165,7 @@ func TestAccessLogUserAndTenant(t *testing.T) {
 		byURL[log.RequestURL] = log
 	}
 	anonymous := byURL["/admin-api/system/tenant/simple-list"]
-	if anonymous.UserID != 0 || anonymous.UserType != security.UserTypeAdmin || anonymous.TenantID != 5 {
+	if anonymous.UserID != 0 || anonymous.UserType != enums.UserTypeAdmin || anonymous.TenantID != 5 {
 		t.Errorf("忽略租户、带 tenant-id 的匿名请求: %+v", anonymous)
 	}
 	for _, item := range []struct {

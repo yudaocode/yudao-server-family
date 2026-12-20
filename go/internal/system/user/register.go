@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
@@ -40,7 +41,7 @@ func (s *Service) RegisterUser(ctx context.Context, ts tenant.Scope, ds dataperm
 	if err != nil {
 		return nil, err
 	}
-	row := &userRow{Username: username, Password: encoded, Nickname: nickname, Status: enums.StatusEnable, TenantID: tenantID}
+	row := &userRow{Username: username, Password: encoded, Nickname: nickname, Status: commonenums.StatusEnable, TenantID: tenantID}
 	if err := db.InsertRow(s.db.WithContext(ctx), model.TableUsers, row, operator); err != nil {
 		return nil, err
 	}

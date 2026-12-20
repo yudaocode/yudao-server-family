@@ -4,21 +4,22 @@ import (
 	"slices"
 	"testing"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
 )
 
 func TestFilterDisableMenus(t *testing.T) {
 	menus := []model.Menu{
-		{ID: 1, ParentID: enums.MenuIDRoot, Status: enums.StatusEnable},
-		{ID: 2, ParentID: 1, Status: enums.StatusEnable},
-		{ID: 3, ParentID: enums.MenuIDRoot, Status: enums.StatusDisable},
-		{ID: 4, ParentID: 3, Status: enums.StatusEnable},
-		{ID: 5, ParentID: 4, Status: enums.StatusEnable},
-		{ID: 6, ParentID: 99, Status: enums.StatusEnable},
-		{ID: 7, ParentID: 8, Status: enums.StatusEnable},
-		{ID: 8, ParentID: 7, Status: enums.StatusEnable},
-		{ID: 9, ParentID: 2, Status: enums.StatusEnable},
+		{ID: 1, ParentID: enums.MenuIDRoot, Status: commonenums.StatusEnable},
+		{ID: 2, ParentID: 1, Status: commonenums.StatusEnable},
+		{ID: 3, ParentID: enums.MenuIDRoot, Status: commonenums.StatusDisable},
+		{ID: 4, ParentID: 3, Status: commonenums.StatusEnable},
+		{ID: 5, ParentID: 4, Status: commonenums.StatusEnable},
+		{ID: 6, ParentID: 99, Status: commonenums.StatusEnable},
+		{ID: 7, ParentID: 8, Status: commonenums.StatusEnable},
+		{ID: 8, ParentID: 7, Status: commonenums.StatusEnable},
+		{ID: 9, ParentID: 2, Status: commonenums.StatusEnable},
 	}
 	var ids []int64
 	for _, menu := range FilterDisableMenus(menus) {

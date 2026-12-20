@@ -3,8 +3,8 @@ package web
 import (
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/datapermission"
-	"yudao-server-family/go/internal/framework/security"
 )
 
 const dataScopeKey = "yudao.dataScope"
@@ -37,7 +37,7 @@ func resolveDataScope(c *gin.Context) (datapermission.Scope, error) {
 	if user == nil {
 		return datapermission.Ignore("未登录，数据权限规则不生效"), nil
 	}
-	if user.UserType != security.UserTypeAdmin {
+	if user.UserType != enums.UserTypeAdmin {
 		return datapermission.Ignore("非管理员，数据权限规则不生效"), nil
 	}
 	if user.IsVisiting() {

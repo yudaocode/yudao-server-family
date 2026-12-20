@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"strconv"
 	"testing"
+
+	"yudao-server-family/go/internal/infra/enums"
 )
 
 // 期望值来自 hutool 5.8.48、MyBatis Plus 3.5.18.1 的实际结果（与 Rust 侧同一组用例）。
@@ -117,7 +119,7 @@ func TestTableNameMatches(t *testing.T) {
 func TestBuilder(t *testing.T) {
 	table := buildTable(&dbTableInfo{Name: "yudao_demo01_contact", Comment: `示例"联系人"表`})
 	if table.ModuleName != "yudao" || table.BusinessName != "demo01contact" || table.ClassName != "Demo01Contact" ||
-		table.ClassComment != "示例“联系人“" || table.TableComment != `示例"联系人"表` || table.TemplateType != templateOne {
+		table.ClassComment != "示例“联系人“" || table.TableComment != `示例"联系人"表` || table.TemplateType != enums.CodegenTemplateTypeOne {
 		t.Errorf("buildTable = %+v", table)
 	}
 	table = buildTable(&dbTableInfo{Name: "single"})

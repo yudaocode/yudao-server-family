@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/security"
 )
@@ -43,10 +44,10 @@ func TestAntMatch(t *testing.T) {
 func closureBackend() *fakeBackend {
 	return &fakeBackend{
 		tokens: map[string]*security.LoginUser{
-			"admin":  {ID: 1, UserType: security.UserTypeAdmin, TenantID: 1},
-			"tenant": {ID: 2, UserType: security.UserTypeAdmin, TenantID: 2},
-			"member": {ID: 3, UserType: security.UserTypeMember, TenantID: 1},
-			"stale":  {ID: 4, UserType: security.UserTypeAdmin, TenantID: 9},
+			"admin":  {ID: 1, UserType: enums.UserTypeAdmin, TenantID: 1},
+			"tenant": {ID: 2, UserType: enums.UserTypeAdmin, TenantID: 2},
+			"member": {ID: 3, UserType: enums.UserTypeMember, TenantID: 1},
+			"stale":  {ID: 4, UserType: enums.UserTypeAdmin, TenantID: 9},
 		},
 		permissions: map[int64][]string{1: {"system:user:query", security.VisitTenantPermission}},
 		invalid:     map[int64]error{9: exception.Of(1002015002, "名字为【过期】的租户已过期")},

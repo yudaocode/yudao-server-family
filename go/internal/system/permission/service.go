@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/operatelog"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/system/dept"
@@ -57,7 +58,7 @@ func (s *Service) GetEnableUserRoleList(ctx context.Context, scope tenant.Scope,
 
 // EnableRoles 去掉禁用的角色。
 func EnableRoles(roles []model.Role) []model.Role {
-	return slices.DeleteFunc(roles, func(role model.Role) bool { return role.Status != enums.StatusEnable })
+	return slices.DeleteFunc(roles, func(role model.Role) bool { return role.Status != commonenums.StatusEnable })
 }
 
 func hasAnySuperAdmin(roles []model.Role) bool {
@@ -132,7 +133,7 @@ func FilterDisableMenus(menus []model.Menu) []model.Menu {
 		}
 		var result bool
 		switch {
-		case menu.Status == enums.StatusDisable || depth > len(byID):
+		case menu.Status == commonenums.StatusDisable || depth > len(byID):
 			result = true
 		case menu.ParentID == enums.MenuIDRoot:
 			result = false

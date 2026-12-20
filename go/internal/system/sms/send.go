@@ -9,26 +9,14 @@ import (
 
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
 	"yudao-server-family/go/internal/system/notify"
-)
-
-// 发送状态（SmsSendStatusEnum）与接收状态（SmsReceiveStatusEnum）。
-const (
-	SendStatusInit    = 0
-	SendStatusSuccess = 10
-	SendStatusFailure = 20
-	SendStatusIgnore  = 30
-
-	ReceiveStatusInit    = 0
-	ReceiveStatusSuccess = 10
-	ReceiveStatusFailure = 20
 )
 
 // sendTimeout 后台发送一条短信（含渠道请求与回写日志）的上限。
@@ -55,7 +43,7 @@ func (s *Service) SendSingleSmsToAdmin(ctx context.Context, operator *int64, mob
 			mobile = *found
 		}
 	}
-	userType := security.UserTypeAdmin
+	userType := commonenums.UserTypeAdmin
 	return s.SendSingleSms(ctx, operator, mobile, userID, &userType, templateCode, templateParams)
 }
 
@@ -91,7 +79,7 @@ func (s *Service) sendSingleSms(ctx context.Context, operator *int64, mobile str
 	if err != nil {
 		return 0, err
 	}
-	isSend := template.Status == enums.StatusEnable && channel.Status == enums.StatusEnable
+	isSend := template.Status == commonenums.StatusEnable && channel.Status == commonenums.StatusEnable
 	logParams := templateParams
 	if maskKey != "" {
 		logParams = templateParams.With(maskKey, json.StringOf(MaskedValue))
@@ -156,15 +144,15 @@ func buildTemplateParams(template *model.SmsTemplate, templateParams json.Value)
 // template_params 没有默认值。
 func (s *Service) createSmsLog(ctx context.Context, operator *int64, mobile string, userID *int64, userType *int, isSend bool,
 	template *model.SmsTemplate, channelCode, content string, templateParams json.Value) (int64, error) {
-	sendStatus := SendStatusIgnore
+	sendStatus := enums.SmsSendStatusIgnore
 	if isSend {
-		sendStatus = SendStatusInit
+		sendStatus = enums.SmsSendStatusInit
 	}
 	row := &model.SmsLog{
 		ChannelID: template.ChannelID, ChannelCode: channelCode, TemplateID: template.ID,
 		TemplateCode: template.Code, TemplateType: template.Type, TemplateContent: content,
 		APITemplateID: template.APITemplateID, Mobile: mobile, UserID: userID, UserType: userType,
-		SendStatus: sendStatus, ReceiveStatus: ReceiveStatusInit,
+		SendStatus: sendStatus, ReceiveStatus: enums.SmsReceiveStatusInit,
 	}
 	if !templateParams.IsNull() {
 		stored := templateParams.JSON()
@@ -199,9 +187,9 @@ func (s *Service) doSendSms(ctx context.Context, logID int64, mobile string, cha
 
 // updateSmsSendResult SmsLogServiceImpl#updateSmsSendResult：updateById，null 字段不写。
 func (s *Service) updateSmsSendResult(ctx context.Context, logID int64, success bool, apiSendCode, apiSendMsg, apiRequestID, apiSerialNo *string) error {
-	status := SendStatusFailure
+	status := enums.SmsSendStatusFailure
 	if success {
-		status = SendStatusSuccess
+		status = enums.SmsSendStatusSuccess
 	}
 	values := map[string]any{"send_status": status, "send_time": s.now()}
 	db.SetIfNotNil(values, "api_send_code", apiSendCode)
@@ -234,9 +222,9 @@ func (s *Service) ReceiveSmsStatus(ctx context.Context, channelCode, text string
 // updateSmsReceiveResult SmsLogServiceImpl#updateSmsReceiveResult：报文没有日志编号（或为 0）时按流水号找日志
 // （selectOne，找不到时跳过）；按编号更新，日志不存在时不报错。查找与更新都限定日志的渠道编码为回调的渠道。
 func (s *Service) updateSmsReceiveResult(ctx context.Context, channelCode string, result ReceiveResult) error {
-	status := ReceiveStatusFailure
+	status := enums.SmsReceiveStatusFailure
 	if result.Success != nil && *result.Success {
-		status = ReceiveStatusSuccess
+		status = enums.SmsReceiveStatusSuccess
 	}
 	var id int64
 	if result.LogID != nil {

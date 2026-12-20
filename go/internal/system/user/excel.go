@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
@@ -176,8 +177,8 @@ func (h *Handler) importTemplate(c *gin.Context) {
 		email, mobile      string
 		sex, status        int
 	}{
-		{"yunai", "芋道", 1, "yunai@iocoder.cn", "15601691300", enums.SexMale, enums.StatusEnable},
-		{"yuanma", "源码", 2, "yuanma@iocoder.cn", "15601701300", enums.SexFemale, enums.StatusDisable},
+		{"yunai", "芋道", 1, "yunai@iocoder.cn", "15601691300", enums.SexMale, commonenums.StatusEnable},
+		{"yuanma", "源码", 2, "yuanma@iocoder.cn", "15601701300", enums.SexFemale, commonenums.StatusDisable},
 	} {
 		sex, err := excel.DictCell(dicts, dict.TypeUserSex, sample.sex)
 		if err != nil {
@@ -354,7 +355,7 @@ func (s *Service) importUser(ctx context.Context, tx *gorm.DB, operator *int64, 
 		return nil
 	}
 	// 2.2.3 管理员不能禁用
-	disable := row.Status != nil && *row.Status == enums.StatusDisable
+	disable := row.Status != nil && *row.Status == commonenums.StatusDisable
 	if disable {
 		failed, err := serviceMessage(s.validateUserNotAdmin(ctx, tx, ts, existing.ID, enums.UserAdminNotAllowDisable))
 		if err != nil || failed != "" {

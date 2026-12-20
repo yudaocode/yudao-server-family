@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/db"
@@ -272,10 +273,10 @@ func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodGet, "/system/sms-log/get", web.RequirePermission("system:sms-log:query"), h.getLog)
 	routes.Handle(http.MethodGet, "/system/sms-log/export-excel", web.RequirePermission("system:sms-log:export"), h.exportLog)
 
-	routes.Handle(http.MethodPost, "/system/sms/callback/aliyun", web.PermitAllTenantIgnore, h.callback(ChannelAliyun, false))
-	routes.Handle(http.MethodPost, "/system/sms/callback/tencent", web.PermitAllTenantIgnore, h.callback(ChannelTencent, false))
-	routes.Handle(http.MethodPost, "/system/sms/callback/huawei", web.PermitAllTenantIgnore, h.callback(ChannelHuawei, true))
-	routes.Handle(http.MethodPost, "/system/sms/callback/qiniu", web.PermitAllTenantIgnore, h.callback(ChannelQiniu, true))
+	routes.Handle(http.MethodPost, "/system/sms/callback/aliyun", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelAliyun, false))
+	routes.Handle(http.MethodPost, "/system/sms/callback/tencent", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelTencent, false))
+	routes.Handle(http.MethodPost, "/system/sms/callback/huawei", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelHuawei, true))
+	routes.Handle(http.MethodPost, "/system/sms/callback/qiniu", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelQiniu, true))
 }
 
 func (h *Handler) createChannel(c *gin.Context) {
@@ -470,7 +471,7 @@ func (h *Handler) simpleTemplateList(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	rows, err := h.service.GetSmsTemplateListByStatus(c.Request.Context(), enums.StatusEnable)
+	rows, err := h.service.GetSmsTemplateListByStatus(c.Request.Context(), commonenums.StatusEnable)
 	web.Respond(c, web.MapList(rows, func(row model.SmsTemplate) SmsTemplateSimpleRespVO {
 		return SmsTemplateSimpleRespVO{ID: web.Long(row.ID), Name: row.Name, Code: row.Code}
 	}), err)

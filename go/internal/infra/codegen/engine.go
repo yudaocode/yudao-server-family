@@ -11,6 +11,7 @@ import (
 	"strings"
 	"text/template"
 
+	"yudao-server-family/go/internal/infra/enums"
 	"yudao-server-family/go/internal/infra/model"
 )
 
@@ -68,7 +69,7 @@ var vue3Templates = []genTemplate{
 
 // vue3Root CodegenEngine#vue3FilePath：`yudao-ui-${sceneEnum.basePackage}-vue3/src/`（admin 或 app）。
 func (c *genContext) vue3Root() string {
-	if c.Table.Scene == sceneApp {
+	if c.Table.Scene == enums.CodegenSceneApp {
 		return "yudao-ui-app-vue3/src/"
 	}
 	return "yudao-ui-admin-vue3/src/"
@@ -316,7 +317,7 @@ func newGenContext(dbType string, table model.CodegenTable, columns []model.Code
 // supportsTemplate 首版支持的组合：Vue3 Element Plus，单表或子表单独生成。
 func supportsTemplate(table model.CodegenTable) bool {
 	return table.FrontType == frontTypeVue3ElementPlus &&
-		(table.TemplateType == templateOne || table.TemplateType == templateSub)
+		(table.TemplateType == enums.CodegenTemplateTypeOne || table.TemplateType == enums.CodegenTemplateTypeSub)
 }
 
 // execute CodegenEngine#execute：先后端（Go 代替 Java）与 sql/sql.sql，再前端。

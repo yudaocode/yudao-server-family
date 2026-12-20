@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/security"
@@ -54,9 +55,9 @@ func newTestServer(t *testing.T, config Config, tokens map[string]*security.Logi
 	gin.SetMode(gin.TestMode)
 	if tokens == nil {
 		tokens = map[string]*security.LoginUser{
-			"a1": {ID: 1, UserType: security.UserTypeAdmin, TenantID: 1},
-			"a2": {ID: 2, UserType: security.UserTypeAdmin, TenantID: 1},
-			"b3": {ID: 3, UserType: security.UserTypeAdmin, TenantID: 2},
+			"a1": {ID: 1, UserType: enums.UserTypeAdmin, TenantID: 1},
+			"a2": {ID: 2, UserType: enums.UserTypeAdmin, TenantID: 1},
+			"b3": {ID: 3, UserType: enums.UserTypeAdmin, TenantID: 2},
 		}
 	}
 	config.Enable = true
@@ -242,7 +243,7 @@ func TestConnectAndSend(t *testing.T) {
 	b3ID := connectedID(t, b3)
 
 	tenant1, tenant2 := int64(1), int64(2)
-	admin := security.UserTypeAdmin
+	admin := enums.UserTypeAdmin
 	text := `{"x":1}`
 	// 发给租户 1 的管理员 1：只有 a1 收到
 	user1 := int64(1)
@@ -317,7 +318,7 @@ func TestClientIDReplace(t *testing.T) {
 	if s.manager.get(oldID) != nil || s.manager.get(freshID) == nil {
 		t.Error("顶替后的登记不对")
 	}
-	if got := len(s.manager.userConnections(nil, security.UserTypeAdmin, 1)); got != 2 {
+	if got := len(s.manager.userConnections(nil, enums.UserTypeAdmin, 1)); got != 2 {
 		t.Errorf("用户 1 应剩 2 条连接，得到 %d", got)
 	}
 }
@@ -326,8 +327,8 @@ func TestHeartbeatAndTokenExpiry(t *testing.T) {
 	config := testConfig()
 	config.HeartbeatInterval = 100 * time.Millisecond
 	s := newTestServer(t, config, map[string]*security.LoginUser{
-		"a1": {ID: 1, UserType: security.UserTypeAdmin, TenantID: 1},
-		"ex": {ID: 2, UserType: security.UserTypeAdmin, TenantID: 1, ExpiresTime: time.Now().Add(250 * time.Millisecond)},
+		"a1": {ID: 1, UserType: enums.UserTypeAdmin, TenantID: 1},
+		"ex": {ID: 2, UserType: enums.UserTypeAdmin, TenantID: 1, ExpiresTime: time.Now().Add(250 * time.Millisecond)},
 	})
 	live := s.connect(t, "a1", "")
 	if frame := live.next(t); !strings.Contains(frame, `"heartbeatInterval":100,`) {
@@ -397,12 +398,12 @@ func TestEmitterTimeoutAborts(t *testing.T) {
 func TestSkippedSendAborts(t *testing.T) {
 	manager := NewManager(10 * time.Millisecond)
 	recorder := httptest.NewRecorder()
-	connection := newConnection(1, security.UserTypeAdmin, 1, "", time.Time{}, recorder, time.Second)
+	connection := newConnection(1, enums.UserTypeAdmin, 1, "", time.Time{}, recorder, time.Second)
 	if !manager.register(connection) {
 		t.Fatal("登记失败")
 	}
 	sender := NewSender(manager, 10*time.Millisecond, 2)
-	tenant, admin := int64(1), security.UserTypeAdmin
+	tenant, admin := int64(1), enums.UserTypeAdmin
 	text := "t"
 	sender.Send(&tenant, "", &admin, nil, "a", &text)
 	if connection.failures.Load() != 0 || !strings.Contains(recorder.Body.String(), "event:a\n") {

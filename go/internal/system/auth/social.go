@@ -5,8 +5,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
-	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
@@ -33,13 +33,13 @@ func (r *AuthSocialLoginReqVO) Check() string {
 
 // SocialAuthorizeURL AdminAuthServiceImpl 经 SocialClientService#getAuthorizeUrl：管理员类型的社交客户端。
 func (s *Service) SocialAuthorizeURL(ctx context.Context, scope tenant.Scope, socialType int32, redirectURI string) (string, error) {
-	return s.social.GetAuthorizeURL(ctx, scope, socialType, security.UserTypeAdmin, redirectURI)
+	return s.social.GetAuthorizeURL(ctx, scope, socialType, commonenums.UserTypeAdmin, redirectURI)
 }
 
 // SocialLogin AdminAuthServiceImpl#socialLogin：授权码换取社交用户 → 绑定的管理员（没有绑定报 1_002_000_005）→
 // 用户存在 → 状态 → 记录登录日志（101，账号为用户名）并创建令牌。
 func (s *Service) SocialLogin(ctx context.Context, scope tenant.Scope, client Client, req *AuthSocialLoginReqVO) (*AuthLoginRespVO, error) {
-	userID, err := s.social.GetSocialUserByCode(ctx, scope, security.UserTypeAdmin, *req.Type, *req.Code, *req.State)
+	userID, err := s.social.GetSocialUserByCode(ctx, scope, commonenums.UserTypeAdmin, *req.Type, *req.Code, *req.State)
 	if err != nil {
 		return nil, err
 	}

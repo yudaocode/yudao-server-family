@@ -7,8 +7,8 @@ import (
 
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/db"
-	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/system/model"
 )
@@ -33,11 +33,11 @@ func (s *Service) RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope 
 	for start := 0; start < len(ids); start += removeAdminUserTokensBatchSize {
 		batch := ids[start:min(start+removeAdminUserTokensBatchSize, len(ids))]
 		if _, err := db.MarkDeleted(db.NotDeleted(scope.Table(tx.WithContext(ctx), model.TableOAuth2Code), model.TableOAuth2Code).
-			Where("user_id IN ? AND user_type = ?", batch, security.UserTypeAdmin), model.TableOAuth2Code); err != nil {
+			Where("user_id IN ? AND user_type = ?", batch, enums.UserTypeAdmin), model.TableOAuth2Code); err != nil {
 			return nil, err
 		}
 		var refreshTokens []model.OAuth2RefreshToken
-		if err := refreshQuery(ctx, tx, scope).Where("user_id IN ? AND user_type = ?", batch, security.UserTypeAdmin).
+		if err := refreshQuery(ctx, tx, scope).Where("user_id IN ? AND user_type = ?", batch, enums.UserTypeAdmin).
 			Order("id").Find(&refreshTokens).Error; err != nil {
 			return nil, err
 		}
@@ -50,7 +50,7 @@ func (s *Service) RemoveAdminUserTokens(ctx context.Context, tx *gorm.DB, scope 
 			}
 		}
 		var accessTokens []model.OAuth2AccessToken
-		if err := accessQuery(ctx, tx, scope).Where("user_id IN ? AND user_type = ?", batch, security.UserTypeAdmin).
+		if err := accessQuery(ctx, tx, scope).Where("user_id IN ? AND user_type = ?", batch, enums.UserTypeAdmin).
 			Order("id").Find(&accessTokens).Error; err != nil {
 			return nil, err
 		}

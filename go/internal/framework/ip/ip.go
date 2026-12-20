@@ -19,8 +19,6 @@ const (
 	IDGlobal int32 = 0
 	// IDChina 中国（Area.ID_CHINA）。
 	IDChina int32 = 1
-	// areaTypeCount AreaTypeEnum 的取值个数（国家、省份、城市、地区），format 用它防止死循环。
-	areaTypeCount = 4
 )
 
 //go:embed area.csv

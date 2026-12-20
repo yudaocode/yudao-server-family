@@ -5,7 +5,7 @@ package websocket
 import (
 	"log/slog"
 
-	"yudao-server-family/go/internal/framework/security"
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/web"
 	framework "yudao-server-family/go/internal/framework/websocket"
 )
@@ -67,9 +67,9 @@ func (l DemoListener) OnMessage(session *framework.Session, content *string) {
 	var err error
 	if request.ToUserID != nil {
 		receive.Single = true
-		_, err = l.sender.SendObject(&tenantID, security.UserTypeAdmin, *request.ToUserID, "demo-message-receive", receive)
+		_, err = l.sender.SendObject(&tenantID, enums.UserTypeAdmin, *request.ToUserID, "demo-message-receive", receive)
 	} else {
-		_, err = l.sender.SendObjectToUserType(&tenantID, security.UserTypeAdmin, "demo-message-receive", receive)
+		_, err = l.sender.SendObjectToUserType(&tenantID, enums.UserTypeAdmin, "demo-message-receive", receive)
 	}
 	if err != nil {
 		slog.Error("WebSocket 演示消息发送失败", "session", session.ID(), "error", err)

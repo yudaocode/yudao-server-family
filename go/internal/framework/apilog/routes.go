@@ -127,17 +127,6 @@ func SpringPattern(ginPattern string) string {
 	return strings.Join(parts, "/")
 }
 
-// 操作分类，对应 Java OperateTypeEnum。
-const (
-	OperateOther  = 0
-	OperateGet    = 1
-	OperateCreate = 2
-	OperateUpdate = 3
-	OperateDelete = 4
-	OperateExport = 5
-	OperateImport = 6
-)
-
 // OperateTypeOf ApiAccessLogFilter#parseOperateLogType：GET 查询、POST 新增、PUT 修改、DELETE 删除，其它方法为 OTHER。
 func OperateTypeOf(route Route, method string) int {
 	if route.OperateType >= 0 {

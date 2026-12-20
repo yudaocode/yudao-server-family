@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
@@ -137,7 +138,7 @@ func (s *Service) CreateUser(ctx context.Context, tx *gorm.DB, ts tenant.Scope, 
 	row := &userRow{
 		Username: *req.Username, Password: password, Nickname: *req.Nickname, Remark: req.Remark, DeptID: req.DeptID,
 		PostIDs: postIDs, Email: req.Email, Mobile: req.Mobile, Sex: req.Sex, Avatar: req.Avatar,
-		Status: enums.StatusEnable, TenantID: tenantID,
+		Status: commonenums.StatusEnable, TenantID: tenantID,
 	}
 	if err := db.InsertRow(tx.WithContext(ctx), model.TableUsers, row, operator); err != nil {
 		return 0, nil, err
@@ -481,7 +482,7 @@ func (s *Service) UpdateUserStatus(ctx context.Context, operator *int64, ts tena
 		if _, err := s.validateUserExists(ctx, tx, ts, ds, id); err != nil {
 			return err
 		}
-		disable := status == enums.StatusDisable
+		disable := status == commonenums.StatusDisable
 		if disable {
 			if err := s.validateUserNotAdmin(ctx, tx, ts, id, enums.UserAdminNotAllowDisable); err != nil {
 				return err

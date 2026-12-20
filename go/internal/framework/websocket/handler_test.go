@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
+	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/security"
@@ -79,10 +80,10 @@ func newTestServer(t *testing.T) *testServer {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	backend := fakeBackend{tokens: map[string]*security.LoginUser{
-		"a1": {ID: 1, UserType: security.UserTypeAdmin, TenantID: 1},
-		"a2": {ID: 2, UserType: security.UserTypeAdmin, TenantID: 1},
-		"b3": {ID: 3, UserType: security.UserTypeAdmin, TenantID: 2},
-		"m4": {ID: 4, UserType: security.UserTypeMember, TenantID: 1},
+		"a1": {ID: 1, UserType: enums.UserTypeAdmin, TenantID: 1},
+		"a2": {ID: 2, UserType: enums.UserTypeAdmin, TenantID: 1},
+		"b3": {ID: 3, UserType: enums.UserTypeAdmin, TenantID: 2},
+		"m4": {ID: 4, UserType: enums.UserTypeMember, TenantID: 1},
 	}}
 	router := gin.New()
 	router.Use(web.CORS(), web.Authenticate(backend))
@@ -267,7 +268,7 @@ func TestPingAndDispatch(t *testing.T) {
 	if got := strings.Join(server.echo.all(), "|"); got != `{"a":1}|<nil>|7` {
 		t.Fatalf("监听收到 %s", got)
 	}
-	if session := server.echo.sessions[0]; session.UserID() != 1 || session.TenantID() != 1 || session.UserType() != security.UserTypeAdmin {
+	if session := server.echo.sessions[0]; session.UserID() != 1 || session.TenantID() != 1 || session.UserType() != enums.UserTypeAdmin {
 		t.Fatalf("会话用户 %+v", session.user)
 	}
 }
@@ -281,7 +282,7 @@ func TestSenderTenantFilter(t *testing.T) {
 	waitFor(t, func() bool { return len(server.handler.manager.all()) == 4 })
 	tenant1, tenant2 := int64(1), int64(2)
 	// 按用户类型、限定租户：只发给租户 1 的管理员；content 是 JSON 文本，信封再序列化一次
-	if _, err := server.sender.SendObjectToUserType(&tenant1, security.UserTypeAdmin, "notice-push", map[string]any{"title": "<中>"}); err != nil {
+	if _, err := server.sender.SendObjectToUserType(&tenant1, enums.UserTypeAdmin, "notice-push", map[string]any{"title": "<中>"}); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"type":"notice-push","content":"{\"title\":\"<中>\"}"}`
@@ -293,10 +294,10 @@ func TestSenderTenantFilter(t *testing.T) {
 	readNothing(t, b3, 100*time.Millisecond)
 	readNothing(t, m4, 100*time.Millisecond)
 	// 指定用户但租户不符：不发
-	server.sender.Send(&tenant2, security.UserTypeAdmin, 1, "x", nil)
+	server.sender.Send(&tenant2, enums.UserTypeAdmin, 1, "x", nil)
 	readNothing(t, a1, 100*time.Millisecond)
 	// 租户为空：不过滤；content 为 null 照写
-	server.sender.Send(nil, security.UserTypeAdmin, 3, "x", nil)
+	server.sender.Send(nil, enums.UserTypeAdmin, 3, "x", nil)
 	if got := read(t, b3); got != `{"type":"x","content":null}` {
 		t.Fatalf("收到 %s", got)
 	}
@@ -331,7 +332,7 @@ func TestClientIDReplace(t *testing.T) {
 	// 不合法的 clientId 按没有处理：再连一个同样不合法的不替换
 	_ = server.dial(t, "token=a1&clientId=bad.id")
 	waitFor(t, func() bool { return len(server.handler.manager.all()) == 4 })
-	server.sender.Send(nil, security.UserTypeAdmin, 1, "x", nil)
+	server.sender.Send(nil, enums.UserTypeAdmin, 1, "x", nil)
 	for _, conn := range []*client{other, invalid} {
 		if got := read(t, conn); got != `{"type":"x","content":null}` {
 			t.Fatalf("收到 %s", got)
