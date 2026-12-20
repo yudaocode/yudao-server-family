@@ -12,7 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Yudao.Server\Yudao.Server.csproj" />
+    <ProjectReference Include="..\..\src\Server\Yudao.Server.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -6,7 +6,7 @@ namespace Yudao.Module.Infra.File;
 
 /// <summary>
 /// 文件路径与 URL 的工具函数：FilePathUtils、hutool FileUtil#getName / #extName、HttpUtils 的路径编码与解码、FileTypeUtils 的
-/// Content-Disposition。用例与 Go <c>internal/infra/file</c> 相同，来自 Java 探针实跑（<c>tests/Yudao.UnitTests/File/testdata/java_probe.jsonl</c>）。
+/// Content-Disposition。用例与 Go <c>internal/infra/file</c> 相同，来自 Java 探针实跑（<c>tests/UnitTests/File/testdata/java_probe.jsonl</c>）。
 /// </summary>
 internal static class FilePaths
 {

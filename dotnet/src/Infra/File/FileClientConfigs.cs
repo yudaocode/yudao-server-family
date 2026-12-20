@@ -126,7 +126,7 @@ internal sealed class FileClientConfigJsonConverter : JsonConverter<FileClientCo
 /// <summary>
 /// 配置类的登记、请求里 config 的转换与校验、库里 config 的读取（FileConfigServiceImpl#parseClientConfig 与
 /// FileConfigDO.FileClientConfigTypeHandler）。用例与 Go <c>internal/infra/file</c> 相同，来自 hutool 5.8.48、Jackson 2.21.4 实跑
-/// （<c>tests/Yudao.UnitTests/File/testdata/java_probe.jsonl</c>）。
+/// （<c>tests/UnitTests/File/testdata/java_probe.jsonl</c>）。
 /// </summary>
 internal static class FileClientConfigs
 {

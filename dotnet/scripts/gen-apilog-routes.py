@@ -1,4 +1,4 @@
-"""从固定 Java 的 system、infra 控制器源码生成 dotnet/src/Yudao.Framework/ApiLog/JavaApiRoutes.g.cs：每条路由的
+"""从固定 Java 的 system、infra 控制器源码生成 dotnet/src/Framework/ApiLog/JavaApiRoutes.g.cs：每条路由的
 @Tag.name、@Operation.summary 与 @ApiAccessLog 配置（ApiAccessLogFilter 记录 operate_module、operate_name、
 operate_type 与开关的来源）。解析规则与 Go 参照 go/internal/framework/apilog/gen_routes.go 相同，遇到没处理的写法
 直接报错退出。Java 基线变化时重新生成，不手改。
@@ -23,7 +23,7 @@ RE_SIGNATURE = re.compile(r"^\s{4}(public|protected|private)\s")
 RE_ANNOTATION = re.compile(r"^\s{4}@")
 
 OPERATE_TYPES = {"GET": 1, "CREATE": 2, "UPDATE": 3, "DELETE": 4, "EXPORT": 5, "IMPORT": 6, "OTHER": 0}
-OUTPUT = Path(__file__).resolve().parent.parent / "src" / "Yudao.Framework" / "ApiLog" / "JavaApiRoutes.g.cs"
+OUTPUT = Path(__file__).resolve().parent.parent / "src" / "Framework" / "ApiLog" / "JavaApiRoutes.g.cs"
 
 
 class GenerateError(RuntimeError):

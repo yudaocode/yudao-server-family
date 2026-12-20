@@ -5,19 +5,19 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.Framework", "src\Yudao.Framework\Yudao.Framework.csproj", "{97E4510A-C764-4E52-BB1F-16B867D9D786}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.Framework", "src\Framework\Yudao.Framework.csproj", "{97E4510A-C764-4E52-BB1F-16B867D9D786}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.Module.System", "src\Yudao.Module.System\Yudao.Module.System.csproj", "{D0B0AA16-DDD4-47F9-B940-027B6726743A}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.Module.System", "src\System\Yudao.Module.System.csproj", "{D0B0AA16-DDD4-47F9-B940-027B6726743A}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.Module.Infra", "src\Yudao.Module.Infra\Yudao.Module.Infra.csproj", "{6C3E2F41-8A7B-4D2E-9C51-3F0B7A9E1D24}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.Module.Infra", "src\Infra\Yudao.Module.Infra.csproj", "{6C3E2F41-8A7B-4D2E-9C51-3F0B7A9E1D24}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.Server", "src\Yudao.Server\Yudao.Server.csproj", "{B52812A7-7A9B-4D34-B406-65EC4333DC57}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.Server", "src\Server\Yudao.Server.csproj", "{B52812A7-7A9B-4D34-B406-65EC4333DC57}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.UnitTests", "tests\Yudao.UnitTests\Yudao.UnitTests.csproj", "{0A7214C0-5313-4BD9-B41D-D168FC1F5472}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.UnitTests", "tests\UnitTests\Yudao.UnitTests.csproj", "{0A7214C0-5313-4BD9-B41D-D168FC1F5472}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.IntegrationTests", "tests\Yudao.IntegrationTests\Yudao.IntegrationTests.csproj", "{22A424A1-792E-4EC8-A48A-53AE2BC576CF}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Yudao.IntegrationTests", "tests\IntegrationTests\Yudao.IntegrationTests.csproj", "{22A424A1-792E-4EC8-A48A-53AE2BC576CF}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

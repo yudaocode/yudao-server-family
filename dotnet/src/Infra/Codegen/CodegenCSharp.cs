@@ -5,7 +5,7 @@ namespace Yudao.Module.Infra.Codegen;
 
 /// <summary>
 /// 生成 C# 后端代码时的包级信息，代替 Java 的 DO、VO、Mapper、Service、Controller 模板（同 Go <c>engine_go.go</c> 的分工）。
-/// 文件放在 <c>dotnet/src/Yudao.Module.{模块}/{业务}/</c>，命名空间同目录；生成的代码按本仓库的写法：DO 继承
+/// 文件放在 <c>dotnet/src/{模块}/{业务}/</c>，命名空间同目录；生成的代码按本仓库的写法：DO 继承
 /// <c>TenantBaseDO</c>（假定表带 BaseDO 审计列与 tenant_id），Service 用 <c>TenantQueryable</c> 按租户读写，删除写删除人。
 /// 类型对应：Long → long；Integer、Short、Byte → int；Boolean → bool（库里 bit）；LocalDateTime、Date → DateTime（响应为毫秒时间戳）；
 /// LocalDate → DO 仍为 DateTime（读写库同 LocalDateTime），保存请求与响应为 DateOnly（响应同 Java LocalDateSerializer 输出 [年,月,日]）；
@@ -163,7 +163,7 @@ internal sealed class CodegenCsContext
         return new CodegenCsContext
         {
             Namespace = "Yudao.Module." + module + "." + business,
-            Dir = "dotnet/src/Yudao.Module." + module + "/" + business + "/",
+            Dir = "dotnet/src/" + module + "/" + business + "/",
             Class = @class,
             ServiceVar = CodegenNaming.LowerFirst(@class) + "Service",
             TableLiteral = CsQuote(table.TableName),

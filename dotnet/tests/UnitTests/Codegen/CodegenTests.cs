@@ -278,7 +278,7 @@ public class CodegenTests
         var (fixtures, _) = Load();
         var one = fixtures.Single(c => c.Name == "one");
         var paths = CodegenEngine.Execute("MYSQL", one.Table, one.Columns).Select(file => file.Path).ToList();
-        const string Dir = "dotnet/src/Yudao.Module.Infra/Demo01contact/";
+        const string Dir = "dotnet/src/Infra/Demo01contact/";
         Assert.Equal(
         [
             Dir + "Demo01ContactDO.cs", Dir + "Demo01ContactDtos.cs", Dir + "Demo01ContactService.cs", Dir + "Demo01ContactController.cs",

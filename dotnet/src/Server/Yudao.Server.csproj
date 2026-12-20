@@ -6,9 +6,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Yudao.Framework\Yudao.Framework.csproj" />
-    <ProjectReference Include="..\Yudao.Module.Infra\Yudao.Module.Infra.csproj" />
-    <ProjectReference Include="..\Yudao.Module.System\Yudao.Module.System.csproj" />
+    <ProjectReference Include="..\Framework\Yudao.Framework.csproj" />
+    <ProjectReference Include="..\Infra\Yudao.Module.Infra.csproj" />
+    <ProjectReference Include="..\System\Yudao.Module.System.csproj" />
   </ItemGroup>
 
   <ItemGroup>

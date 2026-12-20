@@ -9,7 +9,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Yudao.Framework\Yudao.Framework.csproj" />
+    <ProjectReference Include="..\Framework\Yudao.Framework.csproj" />
   </ItemGroup>
 
   <ItemGroup>
