@@ -227,7 +227,7 @@ impl<S: Send + Sync> axum::extract::FromRequest<S> for ServletParams {
         if is_form {
             let body = axum::body::Bytes::from_request(request, state)
                 .await
-                .map_err(|error| super::body_read_error(error.status(), &error))?;
+                .map_err(|error| crate::web::body_read_error(error.status(), &error))?;
             params.pairs.extend(
                 form_urlencoded::parse(&body)
                     .map(|(key, value)| (key.into_owned(), value.into_owned())),

@@ -44,7 +44,7 @@ use super::jackson::{self, Failure, MAX_NUMBER_LENGTH, Token};
 use crate::common::exception::{Error, Result};
 
 /// 请求体缺失或根值为 `null`（Spring `Required request body is missing`）。
-pub(super) const MISSING_BODY: &str = "请求参数类型错误: request body 缺失";
+pub(in crate::web) const MISSING_BODY: &str = "请求参数类型错误: request body 缺失";
 /// 嵌套层数上限（Jackson `StreamReadConstraints` 默认的 1000，根值算第 1 层）。
 const MAX_DEPTH: usize = 1000;
 /// 文档树的值个数上限（Rust 额外加的，Jackson 的 `maxTokenCount` 默认不限）。普通业务请求最多几千个值（单测语料里
@@ -56,7 +56,7 @@ const RAW_VALUE_TOKEN: &str = "$serde_json::private::RawValue";
 const ROOT: Id = 0;
 
 /// 绑定 JSON 请求体，请求体不能是空白。
-pub(super) fn bind<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
+pub(in crate::web) fn bind<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
     let doc = Doc::parse(body);
     if matches!(doc.nodes[ROOT].kind, Kind::Null) {
         return Err(Error::bad_request(MISSING_BODY.to_owned()));

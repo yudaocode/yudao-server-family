@@ -8,8 +8,8 @@
 use chrono::{NaiveDate, NaiveDateTime};
 use sea_orm::{ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait, QuerySelect, Select};
 
+use super::RequestParams;
 use super::jackson;
-use super::params::RequestParams;
 use crate::common::exception::{Error, Result};
 use crate::common::pojo::{PageParam, PageResult};
 

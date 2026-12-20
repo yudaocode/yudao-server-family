@@ -1,12 +1,12 @@
 //! 按 Jackson 2.21.4 默认配置（Spring Boot 3.5 的 `ObjectMapper`）绑定单个请求体字段，供需要与 Java 逐值对齐的
-//! DTO 字段用 `#[serde(default, deserialize_with = "…")]` 选用。其余字段由 [`super::parse_json_body`] 的通用绑定
-//! （`web::json_bind`）按目标类型转换，整数规则与这里的 [`whole_number`] 相同。
+//! DTO 字段用 `#[serde(default, deserialize_with = "…")]` 选用。其余字段由 [`crate::web::parse_json_body`] 的通用绑定
+//! （`web::json::json_bind`）按目标类型转换，整数规则与这里的 [`whole_number`] 相同。
 //!
 //! 字段按原始 JSON 文本（`RawValue`）判定，数字保留词法类型：整数字面量按整数范围判断（Jackson 读成
 //! `BIG_INTEGER` 的一律越界），带小数点或指数的按浮点转换后截断；列表成员里的数字保留原文（Jackson
 //! `getText`）。通用绑定把这些字段所在值的请求体原文交给它们，重复的键逐次交一遍。
 //!
-//! 失败经 [`super::parse_json_body`] 按 Java `GlobalExceptionHandler` 映射：
+//! 失败经 [`crate::web::parse_json_body`] 按 Java `GlobalExceptionHandler` 映射：
 //! - `InvalidFormatException`：`请求参数类型错误:{值}`（值为去掉首尾空白后的原文，集合收到空白串时为空）；
 //! - `MismatchedInputException`：`请求参数类型错误:{字段路径}`；
 //! - 数值超出 Java 类型范围（`InputCoercionException` 被包成普通 `JsonMappingException`）、字符串转数字时长度
@@ -37,7 +37,7 @@ const JAVA_DIGIT_ZEROS: [u32; 37] = [
     0xFF10,
 ];
 
-/// [`super::parse_json_body`] 识别的失败种类。
+/// [`crate::web::parse_json_body`] 识别的失败种类。
 pub(super) enum Failure<'a> {
     /// 值的原文。
     InvalidFormat(&'a str),

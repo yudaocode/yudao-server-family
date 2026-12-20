@@ -2,20 +2,21 @@
 //!
 //! Axum 的类型只出现在本模块和各业务 crate 的 `handler.rs`。
 
+mod binding;
 mod client;
-pub mod jackson;
-mod json_bind;
+mod exception;
+mod json;
 mod page;
-mod params;
 mod response;
 mod text;
-mod validated;
 
+pub use binding::{
+    RequestParams, ServletParams, ValidatedJson, ValidatedQuery, parse_json_body, validate,
+};
 pub use client::{ClientInfo, RequestMeta};
+pub use json::jackson;
 pub use page::{paginate, parse_date_time};
-pub use params::{RequestParams, ServletParams};
 pub use text::TextBody;
-pub use validated::{ValidatedJson, ValidatedQuery, parse_json_body, validate};
 
 use axum::http::StatusCode;
 

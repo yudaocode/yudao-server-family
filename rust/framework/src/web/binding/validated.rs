@@ -10,9 +10,9 @@ use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 use validator::{Validate, ValidationErrors, ValidationErrorsKind};
 
-use super::json_bind;
 use super::params::RequestParams;
 use crate::common::exception::{Error, Result, global};
+use crate::web::json::json_bind;
 
 /// 校验对象，失败时取首个错误的 message。
 ///
@@ -73,7 +73,7 @@ where
         }
         let body = Bytes::from_request(request, state)
             .await
-            .map_err(|error| super::body_read_error(error.status(), &error))?;
+            .map_err(|error| crate::web::body_read_error(error.status(), &error))?;
         let value = parse_json_body(&body)?;
         validate(&value)?;
         Ok(Self(value))
@@ -90,7 +90,7 @@ fn is_json(content_type: &str) -> bool {
     mime == "application/json" || mime.ends_with("+json")
 }
 
-/// 解析 JSON 请求体：按 Jackson 默认配置绑定（`web::json_bind`），错误映射见 Java
+/// 解析 JSON 请求体：按 Jackson 默认配置绑定（`web::json::json_bind`），错误映射见 Java
 /// `methodArgumentTypeInvalidFormatExceptionHandler`。
 pub fn parse_json_body<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
     if body.iter().all(u8::is_ascii_whitespace) {
