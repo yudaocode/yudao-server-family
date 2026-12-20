@@ -1,4 +1,4 @@
-//! Redis 连接与通用适配。
+//! 自动重连的 Redis 连接，以及验证码存储的 Redis 实现。
 
 use ::redis::AsyncCommands;
 pub use ::redis::aio::ConnectionManager as RedisConnection;

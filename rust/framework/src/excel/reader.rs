@@ -1,0 +1,346 @@
+//! Excel 导入：压缩包检查与按表头读取，对应 Java `ExcelUtils#read`。
+
+use std::collections::HashMap;
+use std::io::{Cursor, Read};
+use std::sync::Arc;
+
+use calamine::{Data, Reader, SheetType, open_workbook_auto_from_rs};
+
+use super::writer::java_number_string;
+use crate::common::exception::{Error, Result};
+use crate::common::util::str::trim_space_and_c0_controls;
+
+/// 导入文件解压后的总字节上限。
+pub const MAX_UNZIPPED_BYTES: u64 = 256 * 1024 * 1024;
+
+/// POI `ZipSecureFile`：条目解压超过这个字节数后才检查压缩比。
+const ZIP_GRACE_ENTRY_BYTES: u64 = 100 * 1024;
+
+/// POI `ZipSecureFile.MIN_INFLATE_RATIO = 0.01`：解压后不超过压缩大小的 100 倍。
+const ZIP_MAX_INFLATE_RATIO: u64 = 100;
+
+/// 导入的一行数据。
+#[derive(Debug, Clone)]
+pub struct ExcelRow {
+    columns: Arc<HashMap<String, usize>>,
+    cells: Vec<Data>,
+}
+
+impl ExcelRow {
+    fn cell(&self, header: &str) -> Option<&Data> {
+        self.columns
+            .get(header)
+            .and_then(|index| self.cells.get(*index))
+            .filter(|cell| !matches!(cell, Data::Empty | Data::Error(_)))
+    }
+
+    /// `String` 字段：文本原样，数值转为字符串（整数不带小数点），空单元格为 `None`。
+    pub fn string(&self, header: &str) -> Option<String> {
+        self.cell(header).map(data_to_string)
+    }
+
+    /// 字典列的原文：只取文本单元格（Fesod `getStringValue()`，数值单元格为 null）。
+    pub fn text(&self, header: &str) -> Option<&str> {
+        match self.cell(header) {
+            Some(Data::String(text)) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    /// `Long` 字段：文本去空白后解析，数值取整数部分；无法解析时报系统异常
+    /// （Java Fesod 抛 `ExcelDataConvertException`，由全局异常处理返回 500）。
+    pub fn long(&self, header: &str) -> Result<Option<i64>> {
+        match self.cell(header) {
+            None => Ok(None),
+            Some(Data::Int(value)) => Ok(Some(*value)),
+            Some(Data::Float(value)) => Ok(Some(value.trunc() as i64)),
+            Some(other) => {
+                let text = data_to_string(other);
+                let text = text.trim();
+                if text.is_empty() {
+                    return Ok(None);
+                }
+                text.parse::<i64>().map(Some).map_err(|_| {
+                    Error::internal(format!("Excel 列「{header}」的值({text}) 不能转换为 Long"))
+                })
+            }
+        }
+    }
+}
+
+fn data_to_string(data: &Data) -> String {
+    match data {
+        Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => text.clone(),
+        Data::Int(value) => value.to_string(),
+        Data::Float(value) => java_number_string(*value),
+        Data::Bool(value) => value.to_string(),
+        Data::DateTime(value) => java_number_string(value.as_f64()),
+        Data::Error(_) | Data::Empty => String::new(),
+    }
+}
+
+/// Fesod 读取默认 `autoTrim`：文本按 Java `String.trim()` 去掉首尾 `<= ' '` 的字符，
+/// 去完为空时按空单元格处理（`ReadCellData#checkEmpty`）。
+fn auto_trim(cell: &Data) -> Data {
+    match cell {
+        Data::String(text) => {
+            let trimmed = trim_space_and_c0_controls(text);
+            if trimmed.is_empty() {
+                Data::Empty
+            } else {
+                Data::String(trimmed.to_owned())
+            }
+        }
+        other => other.clone(),
+    }
+}
+
+fn is_blank_row(cells: &[Data]) -> bool {
+    cells.iter().all(|cell| match cell {
+        Data::Empty => true,
+        Data::String(text) => text.is_empty(),
+        _ => false,
+    })
+}
+
+/// 计数的读取器：统计实际解压出的字节数。
+struct Counting<R> {
+    inner: R,
+    count: u64,
+}
+
+impl<R: Read> Read for Counting<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buf)?;
+        self.count += read as u64;
+        Ok(read)
+    }
+}
+
+/// 严格的 XML 结构检查：结束标签与开始标签同名、到结尾时没有未闭合的元素。
+fn check_well_formed(reader: impl Read) -> std::result::Result<(), String> {
+    use quick_xml::events::Event;
+
+    let mut xml = quick_xml::Reader::from_reader(std::io::BufReader::new(reader));
+    xml.config_mut().check_end_names = true;
+    let mut buf = Vec::new();
+    let mut depth: usize = 0;
+    loop {
+        match xml.read_event_into(&mut buf) {
+            Ok(Event::Start(_)) => depth += 1,
+            Ok(Event::End(_)) => {
+                depth = depth
+                    .checked_sub(1)
+                    .ok_or_else(|| "多余的结束标签".to_owned())?;
+            }
+            Ok(Event::Eof) if depth == 0 => return Ok(()),
+            Ok(Event::Eof) => return Err("缺少结束标签".to_owned()),
+            Ok(_) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        buf.clear();
+    }
+}
+
+/// zip 格式（xlsx、ods）逐条目解压一遍：按实际字节数检查总量与压缩比（声明的大小可以伪造），
+/// 同时检查 XML 条目的结构。
+fn check_package(content: &[u8], max_total: u64) -> Result<()> {
+    if !content.starts_with(b"PK") {
+        return Ok(());
+    }
+    let mut archive = zip::ZipArchive::new(Cursor::new(content)).map_err(Error::internal)?;
+    let mut total: u64 = 0;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(Error::internal)?;
+        let name = entry.name().map_err(Error::internal)?.into_owned();
+        let compressed = entry.compressed_size();
+        let remaining = max_total - total;
+        let mut counted = Counting {
+            inner: (&mut entry).take(remaining + 1),
+            count: 0,
+        };
+        let structure = if name.ends_with(".xml") || name.ends_with(".rels") {
+            check_well_formed(&mut counted)
+        } else {
+            Ok(())
+        };
+        std::io::copy(&mut counted, &mut std::io::sink()).map_err(Error::internal)?;
+        let read = counted.count;
+        total += read;
+        if total > max_total {
+            return Err(Error::internal(format!(
+                "Excel 文件解压后超过 {max_total} 字节"
+            )));
+        }
+        if read > ZIP_GRACE_ENTRY_BYTES && read > compressed.saturating_mul(ZIP_MAX_INFLATE_RATIO) {
+            return Err(Error::internal(format!(
+                "Excel 文件条目 {name} 的压缩比超过 {ZIP_MAX_INFLATE_RATIO} 倍"
+            )));
+        }
+        structure.map_err(|error| {
+            Error::internal(format!("Excel 文件条目 {name} 不是合法的 XML: {error}"))
+        })?;
+    }
+    Ok(())
+}
+
+/// 在阻塞线程池执行 [`read_excel`]。
+pub async fn read_excel_blocking(content: Vec<u8>) -> Result<Vec<ExcelRow>> {
+    tokio::task::spawn_blocking(move || read_excel(&content))
+        .await
+        .map_err(Error::internal)?
+}
+
+/// 对应 `ExcelUtils.read(file, head)`：读取全部工作表，第一行为表头。文件为空时返回空列表；
+/// 无法解析的文件或任何一个工作表解析失败都报系统异常（不跳过坏工作表）。
+pub fn read_excel(content: &[u8]) -> Result<Vec<ExcelRow>> {
+    if content.is_empty() {
+        return Ok(Vec::new());
+    }
+    check_package(content, MAX_UNZIPPED_BYTES)?;
+    let mut workbook =
+        open_workbook_auto_from_rs(Cursor::new(content.to_vec())).map_err(Error::internal)?;
+    let names: Vec<String> = workbook
+        .sheets_metadata()
+        .iter()
+        .filter(|sheet| matches!(sheet.typ, SheetType::WorkSheet))
+        .map(|sheet| sheet.name.clone())
+        .collect();
+    let mut rows = Vec::new();
+    for name in names {
+        // calamine `worksheets()` 会静默丢掉解析失败的工作表，这里逐个读取并把错误抛出
+        let range = workbook
+            .worksheet_range(&name)
+            .map_err(|error| Error::internal(format!("Excel 工作表「{name}」解析失败: {error}")))?;
+        let mut iter = range.rows();
+        let Some(header) = iter.next() else {
+            continue;
+        };
+        let columns: HashMap<String, usize> = header
+            .iter()
+            .enumerate()
+            .map(|(index, cell)| (data_to_string(cell).trim().to_owned(), index))
+            .filter(|(name, _)| !name.is_empty())
+            .collect();
+        let columns = Arc::new(columns);
+        for cells in iter {
+            let cells: Vec<Data> = cells.iter().map(auto_trim).collect();
+            if is_blank_row(&cells) {
+                continue;
+            }
+            rows.push(ExcelRow {
+                columns: columns.clone(),
+                cells,
+            });
+        }
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use rust_xlsxwriter::Workbook;
+
+    use super::*;
+    use crate::excel::ExcelSheet;
+    use crate::excel_row;
+
+    #[test]
+    fn read_skips_blank_rows_and_rejects_bad_long() {
+        let mut sheet = ExcelSheet::new("用户列表", &[" 部门编号 "]);
+        sheet.push(excel_row!["abc"]);
+        sheet.push(excel_row![None::<String>]);
+        let bytes = sheet.to_xlsx().unwrap();
+        let rows = read_excel(&bytes).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].long("部门编号").is_err());
+        assert!(read_excel(&[]).unwrap().is_empty());
+        assert!(read_excel(b"not an excel file").is_err());
+    }
+
+    /// 两个工作表的工作簿，各一行表头一行数据。
+    fn two_sheet_workbook() -> Vec<u8> {
+        let mut workbook = Workbook::new();
+        for (name, value) in [("第一页", "a"), ("第二页", "b")] {
+            let sheet = workbook.add_worksheet();
+            sheet.set_name(name).unwrap();
+            sheet.write_string(0, 0, "名称").unwrap();
+            sheet.write_string(1, 0, value).unwrap();
+        }
+        workbook.save_to_buffer().unwrap()
+    }
+
+    /// 重新打包：替换或追加条目。
+    fn repack(content: &[u8], entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        let mut source = zip::ZipArchive::new(Cursor::new(content)).unwrap();
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default();
+        for index in 0..source.len() {
+            let mut entry = source.by_index(index).unwrap();
+            let name = entry.name().unwrap().into_owned();
+            if entries.iter().any(|(replaced, _)| *replaced == name) {
+                continue;
+            }
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).unwrap();
+            writer.start_file(name, options).unwrap();
+            writer.write_all(&data).unwrap();
+        }
+        for (name, data) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    /// 任何一个工作表结构损坏都整体报错，不跳过：calamine 对结束标签不匹配宽松（只读出表头），
+    /// `worksheets()` 还会静默丢弃解析失败的工作表。
+    #[test]
+    fn malformed_sheet_fails_the_whole_read() {
+        let content = two_sheet_workbook();
+        let rows = read_excel(&content).unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.text("名称")).collect::<Vec<_>>(),
+            [Some("a"), Some("b")]
+        );
+        let broken = repack(
+            &content,
+            &[(
+                "xl/worksheets/sheet2.xml",
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>名称</t></is></c></c></sheetData></worksheet>"#.as_bytes(),
+            )],
+        );
+        let error = read_excel(&broken).unwrap_err();
+        assert!(error.to_string().contains("sheet2.xml"), "{error}");
+        // 缺少结束标签同样失败
+        let unclosed = repack(
+            &content,
+            &[(
+                "xl/worksheets/sheet2.xml",
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#.as_bytes(),
+            )],
+        );
+        assert!(read_excel(&unclosed).is_err());
+    }
+
+    /// 压缩比与解压总量：按实际解压字节数判断。
+    #[test]
+    fn zip_bomb_is_rejected() {
+        let content = two_sheet_workbook();
+        check_package(&content, MAX_UNZIPPED_BYTES).unwrap();
+        assert!(check_package(&content, 1024).is_err(), "总量上限");
+        let zeros = vec![0_u8; 1024 * 1024];
+        let bomb = repack(&content, &[("xl/media/zeros.bin", &zeros)]);
+        let error = read_excel(&bomb).unwrap_err();
+        assert!(error.to_string().contains("压缩比"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn blocking_read_matches_sync_read() {
+        let rows = read_excel_blocking(two_sheet_workbook()).await.unwrap();
+        assert_eq!(rows.len(), 2);
+    }
+}

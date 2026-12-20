@@ -1,39 +1,21 @@
-//! API 访问日志与错误日志，对应 Java `ApiAccessLogFilter` 与 `GlobalExceptionHandler#createExceptionLog`。
-//!
-//! 中间件放在认证层外面，只处理 `/admin-api`、`/app-api` 开头的请求。写入由 infra 实现
-//! [`ApiLogWriter`]，server 注入；写入异步执行（Java `@Async`），失败只记日志。
-//!
-//! 请求体只旁路复制、不预读：处理器读到的字节流与未挂日志时完全相同（大小限制、读取错误都由处理器
-//! 自己的提取器处理），日志只复制 JSON 与 `application/x-www-form-urlencoded` 请求体的前
-//! [`MAX_BODY_BYTES`] 字节。JSON 记入 `body`；表单字段排在查询参数之后并入 `query`（Java
-//! `ServletUtils.getParamMap` 取 `getParameterMap`，POST 由容器解析表单，PUT/PATCH/DELETE 经 Spring
-//! `FormContentFilter` 合并）。超过上限、读取失败或处理器没有读请求体时，日志的 `body` 为 null、`query`
-//! 不含表单字段。查询参数与表单字段经同一份脱敏（[`SANITIZE_KEYS`] 与路由追加的字段，含方括号别名）。
-//!
-//! 与 Java 的差异（见 rust/DIFF.md）：
-//! - `operate_module`、`operate_name` 为空（Java 取 `@Tag`/`@Operation`）；`operate_type` 按 HTTP 方法推断，
-//!   路由用 [`with_operate_type`] 显式指定时（如导出 [`OPERATE_TYPE_EXPORT`]）取指定值。
-//! - 错误日志的异常类名、文件、方法、行号和堆栈取不到，写错误类型名和错误链。
-//! - 处理器之前就被拒绝的请求（未登录、无权限）没有读请求体，日志 `body` 为 null、`query` 不含表单字段；
-//!   Java `CacheRequestBodyFilter` 先缓存了全部正文，表单参数在过滤器里就能取到。
-//! - 认证接口用 [`with_sanitize_keys`] 追加删除一次性验证码、社交授权码等字段，Java 原样记录。
-//! - [`SANITIZE_KEYS`] 多一个 `accessTokens`（令牌管理批量强制退出的参数），Java 原样记录。
+//! 日志中间件：请求体旁路复制、参数脱敏，按响应写访问日志与错误日志，对应 Java `ApiAccessLogFilter`。
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::Method;
 use axum::http::header::CONTENT_TYPE;
-use axum::middleware::{Next, map_response};
+use axum::middleware::Next;
 use axum::response::Response;
-use axum::routing::MethodRouter;
-use chrono::NaiveDateTime;
 use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
+use super::access::{
+    AccessLogDisabled, AccessLogOperateType, AccessLogSanitizeKeys, ApiAccessLog, ResultMeta,
+};
+use super::error::{ApiErrorLog, InternalErrorInfo};
 use crate::common::exception::Result;
 use crate::common::util::time::now;
 use crate::security::{BoxFuture, LoginUser, TenantContext};
@@ -41,7 +23,9 @@ use crate::web::ClientInfo;
 
 /// 日志复制 JSON 请求体的上限，超过时日志不记录 body（Java 用 `ContentCachingRequestWrapper` 全量缓存）。
 const MAX_BODY_BYTES: usize = 1024 * 1024;
+
 const REQUEST_PARAMS_MAX: usize = 8000;
+
 const RESULT_MSG_MAX: usize = 512;
 
 /// 内置脱敏字段，对应 Java `ApiAccessLogFilter#SANITIZE_KEYS`：递归删除这些键。
@@ -67,118 +51,6 @@ const SANITIZE_KEYS: [&str; 17] = [
     "privateKeyPassphrase",
     "accessTokens",
 ];
-
-/// 响应扩展：本次请求的 `CommonResult` 的 `code` 与 `msg`，由 web 模块写入。
-#[derive(Debug, Clone)]
-pub struct ResultMeta {
-    pub code: i32,
-    pub msg: String,
-}
-
-/// 响应扩展：本接口不记访问日志（错误日志照记），对应 Java `@ApiAccessLog(enable = false)`。
-#[derive(Debug, Clone, Copy)]
-pub struct AccessLogDisabled;
-
-/// 给单条路由关闭访问日志，对应 Java `@ApiAccessLog(enable = false)`。
-pub fn without_access_log<S: Clone + Send + Sync + 'static>(
-    route: MethodRouter<S>,
-) -> MethodRouter<S> {
-    route.layer(map_response(|mut response: Response| async move {
-        response.extensions_mut().insert(AccessLogDisabled);
-        response
-    }))
-}
-
-/// 响应扩展：本接口访问日志的操作分类，对应 Java `@ApiAccessLog(operateType = …)`。
-#[derive(Debug, Clone, Copy)]
-pub struct AccessLogOperateType(pub i16);
-
-/// Java `OperateTypeEnum.EXPORT`。
-pub const OPERATE_TYPE_EXPORT: i16 = 5;
-
-/// 给单条路由指定访问日志的操作分类（成功、失败的响应都带上），对应
-/// `@ApiAccessLog(operateType = …)`；没有指定时按 HTTP 方法推断。
-pub fn with_operate_type<S: Clone + Send + Sync + 'static>(
-    route: MethodRouter<S>,
-    operate_type: i16,
-) -> MethodRouter<S> {
-    route.layer(map_response(move |mut response: Response| async move {
-        response
-            .extensions_mut()
-            .insert(AccessLogOperateType(operate_type));
-        response
-    }))
-}
-
-/// 响应扩展：本接口在访问日志与错误日志里额外删除的参数名（查询参数与 JSON 请求体，递归）。
-#[derive(Debug, Clone, Copy)]
-pub struct AccessLogSanitizeKeys(pub &'static [&'static str]);
-
-/// 给一组路由追加脱敏字段：认证用的一次性验证码、授权码等只在这些接口上有凭据含义，
-/// 不能加到全局的 [`SANITIZE_KEYS`]（`code` 在别的接口是业务编码）。Java 没有对应配置，会原样记录。
-///
-/// 在 [`crate::security::Access::apply`] 之后调用，使登录、租户校验拒绝的请求同样脱敏。
-pub fn with_sanitize_keys<S: Clone + Send + Sync + 'static>(
-    router: Router<S>,
-    keys: &'static [&'static str],
-) -> Router<S> {
-    router.route_layer(map_response(move |mut response: Response| async move {
-        response
-            .extensions_mut()
-            .insert(AccessLogSanitizeKeys(keys));
-        response
-    }))
-}
-
-/// 响应扩展：系统异常的信息，供错误日志使用。
-#[derive(Debug, Clone)]
-pub struct InternalErrorInfo {
-    pub name: String,
-    pub message: String,
-    pub root_cause: String,
-    pub chain: String,
-}
-
-/// 访问日志的一行，对应 `infra_api_access_log`。
-#[derive(Debug, Clone)]
-pub struct ApiAccessLog {
-    pub trace_id: String,
-    pub user_id: i64,
-    pub user_type: i16,
-    pub tenant_id: i64,
-    pub application_name: String,
-    pub request_method: String,
-    pub request_url: String,
-    pub request_params: String,
-    pub user_ip: String,
-    pub user_agent: String,
-    pub operate_type: Option<i16>,
-    pub begin_time: NaiveDateTime,
-    pub end_time: NaiveDateTime,
-    pub duration: i32,
-    pub result_code: i32,
-    pub result_msg: String,
-}
-
-/// 错误日志的一行，对应 `infra_api_error_log`。
-#[derive(Debug, Clone)]
-pub struct ApiErrorLog {
-    pub trace_id: String,
-    pub user_id: i64,
-    pub user_type: i16,
-    pub tenant_id: i64,
-    pub application_name: String,
-    pub request_method: String,
-    pub request_url: String,
-    pub request_params: String,
-    pub user_ip: String,
-    pub user_agent: String,
-    pub exception_time: NaiveDateTime,
-    pub exception_name: String,
-    pub exception_message: String,
-    pub exception_root_cause_message: String,
-    pub exception_stack_trace: String,
-}
 
 pub trait ApiLogWriter: Send + Sync + 'static {
     fn write_access(&self, log: ApiAccessLog) -> BoxFuture<'_, Result<()>>;
@@ -493,9 +365,11 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
 
 #[cfg(test)]
 mod tests {
+    use axum::Router;
     use serde_json::json;
 
     use super::*;
+    use crate::apilog::with_sanitize_keys;
 
     #[test]
     fn sanitize_removes_keys_recursively() {
