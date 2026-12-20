@@ -1,9 +1,9 @@
-// Package db 数据源配置，对应 Java DataSourceConfigController、DataSourceConfigServiceImpl、DataSourceConfigMapper。
+// Package datasource 数据源配置，对应 Java DataSourceConfigController、DataSourceConfigServiceImpl、DataSourceConfigMapper。
 //
 // infra_data_source_config 的 DataSourceConfigDO 标注 @TenantIgnore，表没有 tenant_id。密码按 EncryptTypeHandler
 // 加密存储（framework/db.Encryptor），读取时解密，响应不含密码。编号 0 是本服务连接的主库，不落库。保存的配置只用于
 // 展示与代码生成选择，本服务不会切换到这些数据源。
-package db
+package datasource
 
 import (
 	"context"

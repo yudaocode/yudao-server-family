@@ -16,7 +16,7 @@ import (
 	"yudao-server-family/go/internal/framework/common/exception"
 	fwdb "yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/web"
-	"yudao-server-family/go/internal/infra/db"
+	"yudao-server-family/go/internal/infra/datasource"
 	"yudao-server-family/go/internal/infra/enums"
 	"yudao-server-family/go/internal/infra/model"
 )
@@ -27,11 +27,11 @@ const frontTypeDefault = 20
 // Service 代码生成服务。
 type Service struct {
 	db          *gorm.DB
-	dataSources *db.Service
+	dataSources *datasource.Service
 }
 
 // NewService 构造代码生成服务。
-func NewService(gdb *gorm.DB, dataSources *db.Service) *Service {
+func NewService(gdb *gorm.DB, dataSources *datasource.Service) *Service {
 	return &Service{db: gdb, dataSources: dataSources}
 }
 

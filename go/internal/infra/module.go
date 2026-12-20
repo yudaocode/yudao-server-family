@@ -21,7 +21,7 @@ import (
 	"yudao-server-family/go/internal/infra/api"
 	"yudao-server-family/go/internal/infra/codegen"
 	"yudao-server-family/go/internal/infra/config"
-	"yudao-server-family/go/internal/infra/db"
+	"yudao-server-family/go/internal/infra/datasource"
 	"yudao-server-family/go/internal/infra/file"
 	"yudao-server-family/go/internal/infra/job"
 	"yudao-server-family/go/internal/infra/logger"
@@ -94,7 +94,7 @@ func New(gdb *gorm.DB, redisClient *goredis.Client, moduleConfig Config) *Module
 		m.sse = frameworksse.NewHandler(connections, sseConfig)
 		m.sseSender = frameworksse.NewSender(connections, sseConfig.SendTimeout, sseConfig.MaxSendFailures)
 	}
-	dataSources := db.NewService(gdb, moduleConfig.Encryptor, moduleConfig.MasterDatabaseURL)
+	dataSources := datasource.NewService(gdb, moduleConfig.Encryptor, moduleConfig.MasterDatabaseURL)
 	jobLogs := job.NewLogService(gdb)
 	m.scheduler = fwjob.NewScheduler(job.CleanHandlers(jobLogs, logs.CleanAccessLog, logs.CleanErrorLog), jobLogs,
 		moduleConfig.TimeZone)
@@ -106,7 +106,7 @@ func New(gdb *gorm.DB, redisClient *goredis.Client, moduleConfig Config) *Module
 		file.NewHandler(file.NewService(gdb, fileConfigs)),
 		sse.NewHandler(sseConfig, m.sseSender),
 		redis.NewHandler(redisClient),
-		db.NewHandler(dataSources),
+		datasource.NewHandler(dataSources),
 		codegen.NewHandler(codegen.NewService(gdb, dataSources)),
 		job.NewHandler(m.jobs, jobLogs, m.dicts),
 	}
