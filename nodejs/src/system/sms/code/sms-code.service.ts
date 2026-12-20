@@ -9,20 +9,20 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
-import { insertAudit, updateAudit } from '../../framework/db/columns.js';
-import { DbSession, DbSessionTimeoutError } from '../../framework/db/session.js';
-import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
-import { parseJavaJson } from '../../framework/common/util/json/json-value.js';
-import { quoteJson } from '../../framework/apilog/json.js';
-import { getLogger } from '../../framework/config/logger.js';
-import { REDIS_CLIENT, type RedisClient } from '../../framework/redis/redis.js';
-import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
-import { SMS_SCENE_TEMPLATE_CODES } from '../enums/index.js';
-import { ErrorCodes } from '../enums/error-code.js';
+import { insertAudit, updateAudit } from '../../../framework/db/columns.js';
+import { DbSession, DbSessionTimeoutError } from '../../../framework/db/session.js';
+import { ZoneClock } from '../../../framework/db/zone-clock.js';
+import { exception, SystemError } from '../../../framework/common/exception/service-exception.js';
+import { parseJavaJson } from '../../../framework/common/util/json/json-value.js';
+import { quoteJson } from '../../../framework/apilog/json.js';
+import { getLogger } from '../../../framework/config/logger.js';
+import { REDIS_CLIENT, type RedisClient } from '../../../framework/redis/redis.js';
+import type { TenantScope } from '../../../framework/tenant/tenant-scope.js';
+import { SMS_SCENE_TEMPLATE_CODES } from '../../enums/index.js';
+import { ErrorCodes } from '../../enums/error-code.js';
 import { SMS_CODE_CONFIG, type SmsCodeConfig } from './sms-code.config.js';
-import { type SmsCode, SmsRepository } from './sms.repository.js';
-import { CODE_PARAM, SmsService } from './sms.service.js';
+import { type SmsCode, SmsRepository } from '../sms.repository.js';
+import { CODE_PARAM, SmsService } from '../sms.service.js';
 
 const logger = getLogger('sms');
 

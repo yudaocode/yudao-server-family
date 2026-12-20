@@ -35,7 +35,7 @@ import {
   type MailTemplate,
   type MailTemplatePageQuery,
 } from './mail.repository.js';
-import { type SmtpAccount, type SmtpOptions, sendMail } from './smtp.js';
+import { type SmtpAccount, type SmtpOptions, sendMail } from './smtp/smtp.js';
 
 const logger = getLogger('mail');
 

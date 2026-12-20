@@ -24,7 +24,8 @@ import { SmsReceiveStatus } from '../enums/sms-receive-status.js';
 import { SmsSendStatus } from '../enums/sms-send-status.js';
 import { decodeParams, encodeParams, formatNotifyTemplateContent, parseTemplateContentParams } from '../notify/notify-params.js';
 import { type KeyValue, zoneWallClock } from './hutool.js';
-import { createSmsClient, rootCauseMessage, type SmsChannelProperties, type SmsClient, type SmsClientOptions, type SmsReceiveResult } from './sms-client.js';
+import { rootCauseMessage, type SmsChannelProperties, type SmsClient, type SmsClientOptions, type SmsReceiveResult } from './client/sms-client.js';
+import { createSmsClient } from './client/sms-client-factory.js';
 import { SmsTemplateAuditStatus } from '../enums/sms-template-audit-status.js';
 import type { SmsChannelSaveReqVO, SmsTemplateSaveReqVO } from './sms.dto.js';
 import {

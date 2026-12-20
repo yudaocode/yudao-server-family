@@ -27,9 +27,9 @@ import { ROLE_CODE_TENANT_ADMIN, RoleType } from '../enums/index.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
 import { ErrorCodes } from '../enums/error-code.js';
 import { OperateLogService } from '../logger/operate-log.service.js';
-import { RoleSaveReqVO } from '../permission/permission.dto.js';
-import { PermissionService } from '../permission/permission.service.js';
-import { RoleService } from '../permission/role.service.js';
+import { RoleSaveReqVO } from '../role/role.dto.js';
+import { PermissionService } from '../grant/permission.service.js';
+import { RoleService } from '../role/role.service.js';
 import { AdminUserService } from '../user/admin-user.service.js';
 import { UserSaveReqVO } from '../user/user.dto.js';
 import {

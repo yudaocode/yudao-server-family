@@ -19,10 +19,10 @@ import { OAuth2ClientRepository } from '../../src/system/oauth2/oauth2-client.re
 import { OAuth2ClientService } from '../../src/system/oauth2/oauth2-client.service.js';
 import { OAuth2TokenRepository } from '../../src/system/oauth2/oauth2-token.repository.js';
 import { OAuth2TokenService } from '../../src/system/oauth2/oauth2-token.service.js';
-import { PermissionRepository } from '../../src/system/permission/permission.repository.js';
-import { PermissionService } from '../../src/system/permission/permission.service.js';
-import { RoleRepository } from '../../src/system/permission/role.repository.js';
-import { RoleService } from '../../src/system/permission/role.service.js';
+import { PermissionRepository } from '../../src/system/grant/permission.repository.js';
+import { PermissionService } from '../../src/system/grant/permission.service.js';
+import { RoleRepository } from '../../src/system/role/role.repository.js';
+import { RoleService } from '../../src/system/role/role.service.js';
 import { PostRepository } from '../../src/system/post/post.repository.js';
 import { PostService } from '../../src/system/post/post.service.js';
 import { TenantAdminRepository } from '../../src/system/tenant/tenant-admin.repository.js';

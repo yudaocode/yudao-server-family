@@ -3,8 +3,6 @@
  */
 import { Module } from '@nestjs/common';
 
-import { REDIS_CLIENT, type RedisClient } from '../framework/redis/redis.js';
-
 import { AuthQrcodeService } from './auth/auth-qrcode.service.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
@@ -40,15 +38,15 @@ import { OAuth2ClientService } from './oauth2/oauth2-client.service.js';
 import { OAuth2TokenController } from './oauth2/oauth2-token.controller.js';
 import { OAuth2TokenRepository } from './oauth2/oauth2-token.repository.js';
 import { OAuth2TokenService } from './oauth2/oauth2-token.service.js';
-import { MenuController } from './permission/menu.controller.js';
-import { MenuRepository } from './permission/menu.repository.js';
-import { MenuService } from './permission/menu.service.js';
-import { PermissionController } from './permission/permission.controller.js';
-import { PermissionRepository } from './permission/permission.repository.js';
-import { PermissionService } from './permission/permission.service.js';
-import { RoleController } from './permission/role.controller.js';
-import { RoleRepository } from './permission/role.repository.js';
-import { RoleService } from './permission/role.service.js';
+import { MenuController } from './menu/menu.controller.js';
+import { MenuRepository } from './menu/menu.repository.js';
+import { MenuService } from './menu/menu.service.js';
+import { PermissionController } from './grant/permission.controller.js';
+import { PermissionRepository } from './grant/permission.repository.js';
+import { PermissionService } from './grant/permission.service.js';
+import { RoleController } from './role/role.controller.js';
+import { RoleRepository } from './role/role.repository.js';
+import { RoleService } from './role/role.service.js';
 import { PostController } from './post/post.controller.js';
 import { PostRepository } from './post/post.repository.js';
 import { PostService } from './post/post.service.js';
@@ -56,13 +54,12 @@ import { SystemSecurityBackend } from './security/system-security.backend.js';
 import { SmsCallbackController, SmsChannelController, SmsLogController, SmsTemplateController } from './sms/sms.controller.js';
 import { SmsRepository } from './sms/sms.repository.js';
 import { SMS_CLIENT_OPTIONS, SmsService } from './sms/sms.service.js';
-import { SmsCodeService } from './sms/sms-code.service.js';
-import { SocialClient } from './social/provider/client.js';
-import { RedisStateStore } from './social/provider/state.js';
+import { SmsCodeService } from './sms/code/sms-code.service.js';
 import { SocialClientController } from './social/social-client.controller.js';
+import { socialPlatformProvider } from './social/social-platform.provider.js';
 import { SocialUserController } from './social/social-user.controller.js';
 import { SocialRepository } from './social/social.repository.js';
-import { SOCIAL_API_BASE_OVERRIDE, SOCIAL_PLATFORM, SocialService } from './social/social.service.js';
+import { SocialService } from './social/social.service.js';
 import { TenantController } from './tenant/tenant.controller.js';
 import { TenantAdminRepository } from './tenant/tenant-admin.repository.js';
 import { TenantAdminService } from './tenant/tenant-admin.service.js';
@@ -149,12 +146,7 @@ import { UserService } from './user/user.service.js';
     { provide: SMS_CLIENT_OPTIONS, useValue: {} },
     SocialRepository,
     SocialService,
-    {
-      provide: SOCIAL_PLATFORM,
-      useFactory: (redis: RedisClient, baseOverride: string) =>
-        new SocialClient({ state: new RedisStateStore(redis), baseOverride }),
-      inject: [REDIS_CLIENT, SOCIAL_API_BASE_OVERRIDE],
-    },
+    socialPlatformProvider,
     SystemJobHandlers,
     SystemSecurityBackend,
     TenantAdminRepository,

@@ -29,7 +29,7 @@ import { INFRA_SCHEMA } from './infra/schema.js';
 import { WEBSOCKET_HUB } from './infra/websocket/websocket.module.js';
 import { SYSTEM_SCHEMA } from './system/schema.js';
 import { SystemSecurityBackend } from './system/security/system-security.backend.js';
-import { defaultSmsCodeConfig } from './system/sms/sms-code.config.js';
+import { defaultSmsCodeConfig } from './system/sms/code/sms-code.config.js';
 
 const logger = getLogger('main');
 

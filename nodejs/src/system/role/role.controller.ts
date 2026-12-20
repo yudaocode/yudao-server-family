@@ -5,7 +5,7 @@ import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/web/wire.js';
-import { roleResp, type RoleRespVO, RoleSaveReqVO } from './permission.dto.js';
+import { roleResp, type RoleRespVO, RoleSaveReqVO } from './role.dto.js';
 import { RoleService } from './role.service.js';
 
 /** 导出 Excel 在 Excel 阶段实现。 */

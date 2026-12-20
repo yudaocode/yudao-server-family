@@ -3,13 +3,15 @@ import type { AddressInfo } from 'node:net';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { quoteJson } from '../../framework/apilog/json.js';
-import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { parseJavaJson } from '../../framework/common/util/json/json-value.js';
+import { quoteJson } from '../../../framework/apilog/json.js';
+import { ZoneClock } from '../../../framework/db/zone-clock.js';
+import { parseJavaJson } from '../../../framework/common/util/json/json-value.js';
 import { readFileSync } from 'node:fs';
-import { percentCode, type KeyValue, SmsJavaError, zoneWallClock } from './hutool.js';
-import { combinedKeyParts, createSmsClient, qiniuSendBody, rootCauseMessage, SmsChannelError, type SmsChannelProperties, type SmsClient, type SmsClientOptions, type SmsReceiveResult, type SmsSendResult, type SmsTemplateResult } from './sms-client.js';
-import { SmsChannelCode } from '../enums/sms-channel.js';
+import { percentCode, type KeyValue, SmsJavaError, zoneWallClock } from '../hutool.js';
+import { rootCauseMessage, SmsChannelError, type SmsChannelProperties, type SmsClient, type SmsClientOptions, type SmsReceiveResult, type SmsSendResult, type SmsTemplateResult } from './sms-client.js';
+import { qiniuSendBody } from './qiniu-sms-client.js';
+import { combinedKeyParts, createSmsClient } from './sms-client-factory.js';
+import { SmsChannelCode } from '../../enums/sms-channel.js';
 
 // Java SmsSignProbe 按各客户端源码逐行转写后的输出（与 Go client_test.go 的 javaVectors 相同），固定了时间、随机数与密钥：
 // 阿里云、华为云、七牛云的时间为 2026-12-05T04:05:06Z，腾讯云与钉钉为 2025-12-05T04:05:06Z（毫秒 1764907506000）。
@@ -262,7 +264,7 @@ describe('与 Java 签名向量逐字节比对', () => {
   });
 
   it('七牛 parameters 的写出与 Java 探针一致（HashMap 键序，null 不写）', () => {
-    const probe = readFileSync(new URL('testdata/hutool-probe.txt', import.meta.url), 'utf8')
+    const probe = readFileSync(new URL('../testdata/hutool-probe.txt', import.meta.url), 'utf8')
       .split('\n')
       .map((line) => line.split('\t'))
       .filter((parts) => parts[0] === 'QINIU_BODY');

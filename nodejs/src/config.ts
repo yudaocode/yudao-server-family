@@ -5,7 +5,7 @@ import { type CaptchaType, parseCaptchaType } from './framework/captcha/captcha-
 import { DEFAULT_ENCRYPTOR_PASSWORD, Encryptor } from './framework/db/encryptor.js';
 import { ZoneClock } from './framework/db/zone-clock.js';
 import { LOG_LEVELS, type LogLevel } from './framework/config/logger.js';
-import { validateSmsCodeRange } from './system/sms/sms-code.config.js';
+import { validateSmsCodeRange } from './system/sms/code/sms-code.config.js';
 
 export interface AppConfig {
   readonly databaseUrl: string;

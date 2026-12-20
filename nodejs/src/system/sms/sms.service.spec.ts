@@ -6,8 +6,8 @@ import { JavaValue, parseJavaJson } from '../../framework/common/util/json/json-
 import { formPostBody, javaUrlEncode } from '../../framework/web/binding/params.js';
 import { initRequestState } from '../../framework/web/request-state.js';
 import { loadConfig } from '../../config.js';
-import { defaultSmsCodeConfig, validateSmsCodeRange } from './sms-code.config.js';
-import { formatSmsCode } from './sms-code.service.js';
+import { defaultSmsCodeConfig, validateSmsCodeRange } from './code/sms-code.config.js';
+import { formatSmsCode } from './code/sms-code.service.js';
 import { maskStoredCode } from './sms.dto.js';
 import type { SmsTemplate } from './sms.repository.js';
 import { buildTemplateParams } from './sms.service.js';

@@ -18,7 +18,7 @@ import { JobModule } from './infra/job/job.module.js';
 import { SseModule, type SseModuleConfig } from './infra/sse/sse.module.js';
 import { WebSocketModule, type WebSocketModuleConfig } from './infra/websocket/websocket.module.js';
 import { CAPTCHA_ENABLE } from './system/auth/auth.service.js';
-import { SMS_CODE_CONFIG, type SmsCodeConfig } from './system/sms/sms-code.config.js';
+import { SMS_CODE_CONFIG, type SmsCodeConfig } from './system/sms/code/sms-code.config.js';
 import { SOCIAL_API_BASE_OVERRIDE } from './system/social/social.service.js';
 import { SystemModule } from './system/system.module.js';
 

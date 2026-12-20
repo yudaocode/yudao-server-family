@@ -10,7 +10,7 @@ import {
   PermissionAssignUserRoleReqVO,
 } from './permission.dto.js';
 import { PermissionService } from './permission.service.js';
-import { RoleService } from './role.service.js';
+import { RoleService } from '../role/role.service.js';
 
 @Controller()
 export class PermissionController {

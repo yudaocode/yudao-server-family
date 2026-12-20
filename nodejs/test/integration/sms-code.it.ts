@@ -19,8 +19,8 @@ import { ServiceException } from '../../src/framework/common/exception/service-e
 import type { RedisClient } from '../../src/framework/redis/redis.js';
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
 import { ErrorCodes } from '../../src/system/enums/error-code.js';
-import { defaultSmsCodeConfig } from '../../src/system/sms/sms-code.config.js';
-import { SmsCodeService } from '../../src/system/sms/sms-code.service.js';
+import { defaultSmsCodeConfig } from '../../src/system/sms/code/sms-code.config.js';
+import { SmsCodeService } from '../../src/system/sms/code/sms-code.service.js';
 import { SMS_SEND_LOCK_KEY_PG, SMS_SEND_LOCK_NAME_SQL, SmsRepository } from '../../src/system/sms/sms.repository.js';
 import type { SmsService } from '../../src/system/sms/sms.service.js';
 import { advisoryLockHolder, clock, connect, connectPeerDatabase, disconnect, exec, isPostgres } from './support.js';

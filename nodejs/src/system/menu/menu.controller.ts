@@ -7,8 +7,8 @@ import { type CommonResult, success } from '../../framework/web/wire.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
 import type { MenuRow } from './menu.repository.js';
 import { MenuService } from './menu.service.js';
-import { menuResp, type MenuRespVO, MenuSaveVO, type MenuSimpleRespVO } from './permission.dto.js';
-import { filterDisableMenus } from './permission.service.js';
+import { menuResp, type MenuRespVO, MenuSaveVO, type MenuSimpleRespVO } from './menu.dto.js';
+import { filterDisableMenus } from '../grant/permission.service.js';
 
 /** system_menu 是 @TenantIgnore 的表；创建、修改、查询单个菜单只鉴权，删除与列表按当前租户。 */
 @Controller()

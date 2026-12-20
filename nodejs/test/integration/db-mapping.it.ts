@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
 import type { RedisClient } from '../../src/framework/redis/redis.js';
-import { PermissionRepository } from '../../src/system/permission/permission.repository.js';
+import { PermissionRepository } from '../../src/system/grant/permission.repository.js';
 import { TenantRepository } from '../../src/system/tenant/tenant.repository.js';
 import { UserRepository } from '../../src/system/user/user.repository.js';
 import type { DataSource } from 'typeorm';

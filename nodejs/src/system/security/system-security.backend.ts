@@ -8,7 +8,7 @@ import type { LoginUser } from '../../framework/security/login-user.js';
 import type { SecurityBackend } from '../../framework/security/security-backend.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { OAuth2TokenService } from '../oauth2/oauth2-token.service.js';
-import { PermissionService } from '../permission/permission.service.js';
+import { PermissionService } from '../grant/permission.service.js';
 import { TenantService } from '../tenant/tenant.service.js';
 
 @Injectable()

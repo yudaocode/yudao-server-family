@@ -15,8 +15,8 @@ import type { LongList } from '../../framework/web/binding/request-params.js';
 import { MenuType, ROLE_CODE_SUPER_ADMIN } from '../enums/index.js';
 import { MENU_ID_ROOT } from '../entity/tables.js';
 import { ErrorCodes } from '../enums/error-code.js';
-import type { MenuSaveVO } from './permission.dto.js';
-import { PermissionService } from './permission.service.js';
+import { type MenuSaveVO } from './menu.dto.js';
+import { PermissionService } from '../grant/permission.service.js';
 import { MenuRepository, type MenuRow } from './menu.repository.js';
 
 function bit(value: boolean | null): number | null {

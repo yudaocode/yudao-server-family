@@ -24,8 +24,8 @@ import { DataScope, LogRecordType, ROLE_CODE_SUPER_ADMIN, RoleType } from '../en
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
 import { ErrorCodes } from '../enums/error-code.js';
 import { OperateLogService } from '../logger/operate-log.service.js';
-import type { RoleSaveReqVO } from './permission.dto.js';
-import { PermissionService } from './permission.service.js';
+import { type RoleSaveReqVO } from './role.dto.js';
+import { PermissionService } from '../grant/permission.service.js';
 import { type RolePageQuery, RoleRepository, type RoleRow } from './role.repository.js';
 
 function text(value: number | null): string | null {
