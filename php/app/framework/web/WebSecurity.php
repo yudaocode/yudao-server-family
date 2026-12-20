@@ -108,19 +108,29 @@ final class WebSecurity
         $request->context()->mvcResponse = true;
         $this->visitTenant($request, $user);
 
-        return Responses::error(404, '请求地址不存在:' . ltrim($request->requestPath(), '/'));
+        return Responses::error(404, '请求地址不存在:' . self::resourcePath($request->requestPath()));
     }
 
     /**
-     * 方法不匹配：未登录 401；已登录时 API 路径先过租户守卫，再 405（不做切换租户的校验）。
+     * NoResourceFoundException 的资源路径：静态资源映射 `/**` 的 PathPattern#extractPathWithinPattern，去掉首尾的 `/`、
+     * 连续的 `/` 合成一个（Java 实跑：带尾斜杠的路径报不带尾斜杠的资源路径，共用 E2E test_trailing_slash_and_non_api_visit）。
      */
-    public function noMethod(HttpRequest $request, bool $tenantIgnorePath): \think\Response
+    private static function resourcePath(string $path): string
+    {
+        return trim((string) preg_replace('#/{2,}#', '/', $path), '/');
+    }
+
+    /**
+     * 方法不匹配：未登录 401（模块按路径放行的路径除外，如文件下载的匿名 POST）；API 路径先过租户守卫，再 405（不做切换
+     * 租户的校验）。
+     */
+    public function noMethod(HttpRequest $request, bool $tenantIgnorePath, bool $pathPermitAll = false): \think\Response
     {
         $user = $request->context()->loginUser;
-        if ($user === null) {
+        if ($user === null && !$pathPermitAll) {
             return self::unauthorized();
         }
-        if (self::isApiPath($request->requestPath())) {
+        if ($user !== null && self::isApiPath($request->requestPath())) {
             $failure = $this->checkTenant($request, $user, $tenantIgnorePath);
             if ($failure !== null) {
                 return $failure;

@@ -79,16 +79,17 @@ final class RouteTable
     public function register(Route $route): void
     {
         foreach ($this->routes as $item) {
-            [$rule, $patterns] = self::thinkRule($item['path']);
-            $route->rule($rule, $item['handler'], $item['method'])
-                ->middleware(Guard::class, $item['access'])
-                ->pattern($patterns)
-                ->completeMatch(true);
-            if ($item['method'] === 'GET') {
-                $route->rule($rule, $item['handler'], 'HEAD')
-                    ->middleware(Guard::class, $item['access']->forHead())
+            foreach (self::thinkRules($item['path']) as [$rule, $patterns]) {
+                $route->rule($rule, $item['handler'], $item['method'])
+                    ->middleware(Guard::class, $item['access'])
                     ->pattern($patterns)
                     ->completeMatch(true);
+                if ($item['method'] === 'GET') {
+                    $route->rule($rule, $item['handler'], 'HEAD')
+                        ->middleware(Guard::class, $item['access']->forHead())
+                        ->pattern($patterns)
+                        ->completeMatch(true);
+                }
             }
         }
         $table = $this;
@@ -96,7 +97,7 @@ final class RouteTable
             $path = $request->requestPath();
             $ignore = $table->isTenantIgnorePath($path);
             if ($table->hasPath($path)) {
-                return $security->noMethod($request, $ignore);
+                return $security->noMethod($request, $ignore, $table->isPathPermitAll($path));
             }
 
             return $security->noRoute($request, $ignore);
@@ -129,9 +130,23 @@ final class RouteTable
     }
 
     /**
+     * 是否由模块按路径放行（不限方法，Access::pathPermitAllTenantIgnore）：方法不匹配时匿名请求也不要求登录，直接 405。
+     */
+    public function isPathPermitAll(string $path): bool
+    {
+        foreach ($this->routes as $item) {
+            if ($item['access']->pathPermitAll && self::matches($item['path'], $path)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * 路由路径是否匹配请求路径。字面路径整段相等；带变量的路径（只用于文件下载 `/{configId}/get/**`）里 `{名}` 匹配一个
-     * 非空的路径段，结尾的 `/**` 匹配 `/` 加任意剩余部分（同 Go 的 `*path`：`/get` 之后没有 `/` 时不匹配，Java 匹配后
-     * 因路径为空按系统异常，见 php/AGENTS.md 第 13 节）。
+     * 非空的路径段，结尾的 `/**` 照 AntPathMatcher 与 PathPattern 匹配零个或多个路径段：`/get`、`/get/` 与 `/get/…`
+     * 都匹配（Java 9be291b8 实跑：`/get` 进入控制器后因路径为空按系统异常，共用 E2E test_download_without_path）。
      */
     public static function matches(string $pattern, string $path): bool
     {
@@ -152,7 +167,22 @@ final class RouteTable
             $parts,
         ));
 
-        return '#\A' . $regex . ($wildcard ? '\/.*' : '') . '\z#s';
+        return '#\A' . $regex . ($wildcard ? '(?:\/.*)?' : '') . '\z#s';
+    }
+
+    /**
+     * 登记到 ThinkPHP 的规则：结尾是 `/**` 时另登记去掉它的规则（零个路径段）。
+     *
+     * @return list<array{0: string, 1: array<string, string>}>
+     */
+    private static function thinkRules(string $path): array
+    {
+        $rules = [self::thinkRule($path)];
+        if (str_ends_with($path, '/**')) {
+            $rules[] = self::thinkRule(substr($path, 0, -3));
+        }
+
+        return $rules;
     }
 
     /**
