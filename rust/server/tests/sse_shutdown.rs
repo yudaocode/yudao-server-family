@@ -230,7 +230,7 @@ async fn sigterm_closes_sse_with_shutdown_and_exits() {
     fixture.cleanup(&app.db).await;
 }
 
-/// 与 `main.rs` 的 `SHUTDOWN_GRACE_PERIOD` 一致。
+/// 与 `shutdown.rs` 的 `SHUTDOWN_GRACE_PERIOD` 一致。
 const GRACE_PERIOD: Duration = Duration::from_secs(30);
 
 async fn login(app: &TestApp, tenant: i64, username: &str) -> String {

@@ -14,172 +14,26 @@
 //!   企业微信会附带 hint、调用方 IP、rid）不进入返回、审计与运行日志（JustAuth 回显平台文案，钉钉换取令牌失败时
 //!   回显整个响应）。网络错误与非 JSON 响应给本地文案，详情（去掉请求地址）写运行日志。
 //!
-//! 文件：`http`（协议客户端与取值助手）、`state`（授权 state 缓存），以及各平台的授权码登录 `dingtalk`、
-//! `wecom`、`wechat_mp`、`wechat_mini_program`；授权地址与登录流程在本文件。
+//! 文件：`types`（平台、状态码、授权失败、令牌与用户）、`config`（授权配置）、`authorize`（授权地址）、`http`（协议
+//! 客户端与取值助手）、`state`（授权 state 缓存），以及各平台的授权码登录 `dingtalk`、`wecom`、`wechat_mp`、
+//! `wechat_mini_program`；本文件是平台工厂：构造授权请求并按平台分派登录。
 
-use serde::Serialize;
-use serde_json::Value;
 use yudao_framework::redis::RedisConnection;
 
-use crate::enums::social_type;
-
+mod authorize;
+mod config;
 mod dingtalk;
 mod http;
 mod state;
+mod types;
 mod wechat_mini_program;
 mod wechat_mp;
 mod wecom;
 
+pub(crate) use config::AuthConfig;
 pub(crate) use http::SocialHttp;
-use http::{build_url, encode};
-
-/// JustAuth `AuthResponseStatus` 中用到的项。
-mod status {
-    pub(super) const FAILURE: i32 = 5000;
-    pub(super) const PARAMETER_INCOMPLETE: (i32, &str) = (5002, "Parameter incomplete");
-    pub(super) const UNIDENTIFIED_PLATFORM: (i32, &str) = (5005, "Unidentified platform");
-    pub(super) const ILLEGAL_REDIRECT_URI: (i32, &str) = (5006, "Illegal redirect uri");
-    pub(super) const ILLEGAL_CODE: (i32, &str) = (5008, "Illegal code");
-    pub(super) const ILLEGAL_STATUS: (i32, &str) = (5009, "Illegal state");
-}
-
-/// 社交平台，`name` 为 JustAuth 的 source 名（错误文案的后缀）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Source {
-    Gitee,
-    DingTalkV2,
-    WeChatEnterprise,
-    WeChatMp,
-    WeChatOpen,
-    WeChatMiniProgram,
-    Alipay,
-    Qq,
-    Weibo,
-}
-
-impl Source {
-    pub(crate) fn of(social_type: i32) -> Option<Self> {
-        Some(match social_type {
-            social_type::GITEE => Self::Gitee,
-            social_type::DINGTALK => Self::DingTalkV2,
-            social_type::WECHAT_ENTERPRISE => Self::WeChatEnterprise,
-            social_type::WECHAT_MP => Self::WeChatMp,
-            social_type::WECHAT_OPEN => Self::WeChatOpen,
-            social_type::WECHAT_MINI_PROGRAM => Self::WeChatMiniProgram,
-            social_type::ALIPAY_MINI_PROGRAM => Self::Alipay,
-            social_type::QQ => Self::Qq,
-            social_type::WEIBO => Self::Weibo,
-            _ => return None,
-        })
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Gitee => "GITEE",
-            Self::DingTalkV2 => "DINGTALK_V2",
-            Self::WeChatEnterprise => "WECHAT_ENTERPRISE",
-            Self::WeChatMp => "WECHAT_MP",
-            Self::WeChatOpen => "WECHAT_OPEN",
-            Self::WeChatMiniProgram => "WECHAT_MINI_PROGRAM",
-            Self::Alipay => "ALIPAY",
-            Self::Qq => "QQ",
-            Self::Weibo => "WEIBO",
-        }
-    }
-
-    /// yaml `ignore-check-redirect-uri`（小程序另由 Java `AuthRequestFactory` 强制打开）。
-    fn ignore_check_redirect_uri(self) -> bool {
-        matches!(
-            self,
-            Self::DingTalkV2
-                | Self::WeChatEnterprise
-                | Self::WeChatMp
-                | Self::WeChatMiniProgram
-                | Self::Alipay
-        )
-    }
-
-    /// yaml `ignore-check-state`。
-    fn ignore_check_state(self) -> bool {
-        matches!(self, Self::WeChatMiniProgram | Self::Alipay)
-    }
-}
-
-/// 合并后的授权配置（JustAuth `AuthConfig` 中用到的项）。含密钥，不派生 `Debug`。
-pub(crate) struct AuthConfig {
-    pub client_id: String,
-    pub client_secret: String,
-    pub agent_id: Option<String>,
-    pub redirect_uri: Option<String>,
-}
-
-/// 授权失败，对应 JustAuth 失败的 `AuthResponse`：`msg` 已带 ` [SOURCE]` 后缀（若 JustAuth 带）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AuthError {
-    pub code: i32,
-    pub msg: String,
-}
-
-impl AuthError {
-    fn status((code, msg): (i32, &str), source: Source) -> Self {
-        Self {
-            code,
-            msg: format!("{msg} [{}]", source.name()),
-        }
-    }
-
-    /// `new AuthException(errorMsg, source)`。
-    fn failure(msg: &str, source: Source) -> Self {
-        Self {
-            code: status::FAILURE,
-            msg: format!("{msg} [{}]", source.name()),
-        }
-    }
-
-    /// `new AuthException(errorCode, errorMsg)`：没有后缀。
-    fn plain(code: i32, msg: String) -> Self {
-        Self { code, msg }
-    }
-}
-
-/// JustAuth `AuthToken`。Jackson 序列化（`raw_token_info`）：字段按声明顺序，`null` 也输出。
-/// 含令牌，不派生 `Debug`。
-#[derive(Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AuthToken {
-    pub access_token: Option<String>,
-    pub expire_in: i32,
-    pub refresh_token: Option<String>,
-    pub refresh_token_expire_in: i32,
-    pub uid: Option<String>,
-    pub open_id: Option<String>,
-    pub access_code: Option<String>,
-    pub union_id: Option<String>,
-    pub scope: Option<String>,
-    pub token_type: Option<String>,
-    pub id_token: Option<String>,
-    pub mac_algorithm: Option<String>,
-    pub mac_key: Option<String>,
-    pub code: Option<String>,
-    pub snapshot_user: bool,
-    pub oauth_token: Option<String>,
-    pub oauth_token_secret: Option<String>,
-    pub user_id: Option<String>,
-    pub screen_name: Option<String>,
-    pub oauth_callback_confirmed: Option<bool>,
-    pub username: Option<String>,
-    pub corp_id: Option<String>,
-}
-
-/// JustAuth `AuthUser` 中保存到社交用户的项。
-pub(crate) struct AuthUser {
-    pub uuid: Option<String>,
-    pub nickname: Option<String>,
-    pub avatar: Option<String>,
-    pub token: AuthToken,
-    /// `None` 序列化为 `null`（小程序）。
-    pub raw_user_info: Option<Value>,
-}
+use types::status;
+pub(crate) use types::{AuthError, AuthToken, AuthUser, Source};
 
 // ========== 授权请求 ==========
 
@@ -220,97 +74,6 @@ impl<'a> AuthRequest<'a> {
         })
     }
 
-    /// 授权地址；`state` 先写入缓存，值为 `binding`（租户、用户类型、平台与社交客户端，登录时须一致；
-    /// JustAuth 的值为 state 本身）。小程序没有授权地址（JustAuth 抛 `UnsupportedOperationException`），返回 `None`。
-    pub(crate) async fn authorize(
-        &self,
-        redis: &RedisConnection,
-        state: &str,
-        binding: &str,
-    ) -> yudao_framework::Result<Option<String>> {
-        let client_id = Some(encode(&self.config.client_id));
-        let redirect_uri = self.config.redirect_uri.clone();
-        let state_param = Some(state.to_string());
-        let url = match self.source {
-            Source::WeChatMiniProgram | Source::Alipay => return Ok(None),
-            Source::Gitee => build_url(
-                &default_authorize(
-                    "https://gitee.com/oauth/authorize",
-                    client_id,
-                    redirect_uri,
-                    state_param,
-                ),
-                &[("scope", Some("user_info".to_string()))],
-            ),
-            Source::Qq => build_url(
-                &default_authorize(
-                    "https://graph.qq.com/oauth2.0/authorize",
-                    client_id,
-                    redirect_uri,
-                    state_param,
-                ),
-                &[("scope", Some("get_user_info".to_string()))],
-            ),
-            Source::Weibo => build_url(
-                &default_authorize(
-                    "https://api.weibo.com/oauth2/authorize",
-                    client_id,
-                    redirect_uri,
-                    state_param,
-                ),
-                &[("scope", Some("all".to_string()))],
-            ),
-            Source::DingTalkV2 => build_url(
-                "https://login.dingtalk.com/oauth2/challenge.htm",
-                &[
-                    ("response_type", Some("code".to_string())),
-                    ("client_id", client_id),
-                    ("scope", Some("openid".to_string())),
-                    ("redirect_uri", redirect_uri),
-                    ("prompt", Some("consent".to_string())),
-                    ("org_type", None),
-                    ("corpId", None),
-                    ("exclusiveLogin", Some("false".to_string())),
-                    ("exclusiveCorpId", None),
-                    ("state", state_param),
-                ],
-            ),
-            Source::WeChatEnterprise => build_url(
-                "https://open.work.weixin.qq.com/wwopen/sso/qrConnect",
-                &[
-                    ("appid", client_id),
-                    ("agentid", self.config.agent_id.as_deref().map(encode)),
-                    ("redirect_uri", redirect_uri),
-                    ("state", state_param),
-                    ("lang", Some("zh".to_string())),
-                ],
-            ),
-            Source::WeChatOpen => build_url(
-                "https://open.weixin.qq.com/connect/qrconnect",
-                &[
-                    ("response_type", Some("code".to_string())),
-                    ("appid", client_id),
-                    ("redirect_uri", redirect_uri),
-                    ("scope", Some("snsapi_login".to_string())),
-                    ("state", state_param),
-                ],
-            ),
-            Source::WeChatMp => build_url(
-                "https://open.weixin.qq.com/connect/oauth2/authorize",
-                &[
-                    ("appid", client_id),
-                    // JustAuth `GlobalAuthUtils.urlEncode(null)` 返回 null
-                    ("redirect_uri", redirect_uri.as_deref().map(encode)),
-                    ("response_type", Some("code".to_string())),
-                    ("scope", Some("snsapi_userinfo".to_string())),
-                    ("state", Some(format!("{state}#wechat_redirect"))),
-                ],
-            ),
-        };
-        state::save(redis, state, binding).await?;
-        Ok(Some(url))
-    }
-
     /// JustAuth `login`：校验 code → 校验 state（未忽略时）→ 换取令牌 → 获取用户。Redis 故障作为系统异常返回。
     /// state 的值等于 `binding`（生成授权地址时的租户、用户类型、平台与社交客户端）时原子删除并通过，不等时不删除。
     pub(crate) async fn login(
@@ -347,26 +110,10 @@ impl<'a> AuthRequest<'a> {
     }
 }
 
-/// `AuthDefaultRequest#authorize`。
-fn default_authorize(
-    base: &str,
-    client_id: Option<String>,
-    redirect_uri: Option<String>,
-    state: Option<String>,
-) -> String {
-    build_url(
-        base,
-        &[
-            ("response_type", Some("code".to_string())),
-            ("client_id", client_id),
-            ("redirect_uri", redirect_uri),
-            ("state", state),
-        ],
-    )
-}
-
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     fn config(redirect_uri: Option<&str>) -> AuthConfig {
@@ -440,18 +187,5 @@ mod tests {
                 msg: "社交平台返回错误（错误码 40029）".into()
             }
         );
-    }
-
-    #[test]
-    fn token_json_keeps_java_field_order_and_nulls() {
-        let token = AuthToken {
-            access_token: Some("t".into()),
-            corp_id: Some("c".into()),
-            ..AuthToken::default()
-        };
-        let json = serde_json::to_string(&token).unwrap();
-        assert!(json.starts_with(r#"{"accessToken":"t","expireIn":0,"refreshToken":null,"#));
-        assert!(json.contains(r#""snapshotUser":false,"#));
-        assert!(json.ends_with(r#""oauthCallbackConfirmed":null,"username":null,"corpId":"c"}"#));
     }
 }

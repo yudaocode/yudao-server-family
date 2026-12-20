@@ -1,7 +1,10 @@
-//! 请求参数绑定：查询串与表单参数（`params`），请求体与查询对象的绑定和校验（`validated`）。
+//! 请求参数绑定：查询串与表单参数（`params`），请求体与查询对象的绑定和校验（`validated`），
+//! 请求体大小上限（`limit`）。
 
+mod limit;
 mod params;
 mod validated;
 
+pub use limit::MAX_REQUEST_BODY_BYTES;
 pub use params::{RequestParams, ServletParams};
 pub use validated::{ValidatedJson, ValidatedQuery, parse_json_body, validate};

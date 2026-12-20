@@ -806,12 +806,15 @@ mod tests {
         let assets =
             super::super::CaptchaAssets::load(&super::super::CaptchaConfig::default()).unwrap();
         let word = assets.word_font.as_ref().unwrap();
-        assert!(super::super::missing_glyphs(word, HAN_ZI).is_empty());
-        assert!(super::super::missing_glyphs(word, "芋道源码").is_empty());
+        assert!(super::super::assets::missing_glyphs(word, HAN_ZI).is_empty());
+        assert!(super::super::assets::missing_glyphs(word, "芋道源码").is_empty());
         let picture = assets.picture_font.as_ref().unwrap();
         assert!(
-            super::super::missing_glyphs(picture, std::str::from_utf8(PICTURE_CHARS).unwrap())
-                .is_empty()
+            super::super::assets::missing_glyphs(
+                picture,
+                std::str::from_utf8(PICTURE_CHARS).unwrap()
+            )
+            .is_empty()
         );
         // 配置了读不了的字体文件：启动失败，不静默降级
         let config = super::super::CaptchaConfig {

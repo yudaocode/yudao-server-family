@@ -1,22 +1,47 @@
-//! 语法树求值。
+//! 模板集合与语法树求值。
 
 use std::any::Any;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use yudao_framework::common::util::str::trim_space_and_c0_controls;
+use super::builtins::{Object, RenderResult, Value, call, index_value, property};
+use super::parser::{BinOp, Expr, Macro, Node, Part, Reference, Template, parse};
 
-use super::parser::{BinOp, Expr, Macro, Node, Part, Reference, Template};
-use super::{Engine, Object, Value};
+/// 已解析的模板集合，按 classpath 路径（如 `codegen/java/dal/do.vm`）查找。
+pub(crate) struct Engine {
+    templates: HashMap<String, Arc<Template>>,
+}
+
+impl Engine {
+    /// 解析全部模板；任一模板语法错误时返回错误。
+    pub fn new<'a>(sources: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Self, String> {
+        let mut templates = HashMap::new();
+        for (name, text) in sources {
+            templates.insert(name.to_owned(), Arc::new(parse(name, text)?));
+        }
+        Ok(Self { templates })
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.templates.contains_key(name)
+    }
+
+    /// 用绑定变量渲染模板；每次渲染使用独立的上下文（对应 hutool 每次 render 新建 `VelocityContext`）。
+    pub fn render(&self, name: &str, bindings: &HashMap<String, Value>) -> Result<String, String> {
+        render(self, name, bindings.clone())
+    }
+
+    fn template(&self, name: &str) -> Option<&Arc<Template>> {
+        self.templates.get(name)
+    }
+}
 
 /// 控制流：`#break` 跳出最近的 `#foreach`、宏或模板。
 enum Flow {
     Normal,
     Break,
 }
-
-type RenderResult<T> = Result<T, String>;
 
 struct Renderer<'a> {
     engine: &'a Engine,
@@ -31,11 +56,7 @@ struct Renderer<'a> {
 /// 嵌套深度上限（宏递归、`#parse` 循环），超出时报错而不是栈溢出。
 const MAX_DEPTH: usize = 64;
 
-pub(super) fn render(
-    engine: &Engine,
-    name: &str,
-    globals: HashMap<String, Value>,
-) -> RenderResult<String> {
+fn render(engine: &Engine, name: &str, globals: HashMap<String, Value>) -> RenderResult<String> {
     let template = engine
         .template(name)
         .cloned()
@@ -373,99 +394,128 @@ impl Renderer<'_> {
     }
 }
 
-fn property(value: &Value, name: &str) -> Value {
-    match value {
-        Value::Obj(object) => object.property(name).unwrap_or(Value::Null),
-        _ => Value::Null,
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn index_value(value: &Value, index: &Value) -> RenderResult<Value> {
-    match (value, index) {
-        (Value::List(items), Value::Int(i)) => usize::try_from(*i)
-            .ok()
-            .and_then(|i| items.get(i).cloned())
-            .ok_or_else(|| format!("下标越界：{i}")),
-        _ => Ok(Value::Null),
-    }
-}
-
-/// Java `String.substring` 的下标是 UTF-16 单元；模板只对标识符取子串，这里按字符计。
-fn substring(text: &str, begin: i64, end: Option<i64>) -> RenderResult<Value> {
-    let chars: Vec<char> = text.chars().collect();
-    let len = chars.len() as i64;
-    let end = end.unwrap_or(len);
-    if begin < 0 || end > len || begin > end {
-        return Err(format!("substring 下标越界：{begin}, {end}, 长度 {len}"));
-    }
-    Ok(Value::str(
-        chars[begin as usize..end as usize]
+    fn render(text: &str, vars: &[(&str, Value)]) -> String {
+        let engine = Engine::new([("t.vm", text)]).unwrap();
+        let bindings = vars
             .iter()
-            .collect::<String>(),
-    ))
-}
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect();
+        engine.render("t.vm", &bindings).unwrap()
+    }
 
-fn int_arg(args: &[Value], index: usize) -> RenderResult<i64> {
-    match args.get(index) {
-        Some(Value::Int(value)) => Ok(*value),
-        _ => Err("方法参数应为整数".into()),
+    fn ctx() -> Vec<(&'static str, Value)> {
+        vec![
+            ("t", Value::Bool(true)),
+            ("f", Value::Bool(false)),
+            ("zero", Value::Int(0)),
+            ("one", Value::Int(1)),
+            ("s", Value::str("")),
+            ("name", Value::str("fooBar")),
+            ("index", Value::Int(0)),
+            ("nul", Value::Null),
+            (
+                "list",
+                Value::list(vec![Value::str("a"), Value::str("b"), Value::str("c")]),
+            ),
+            ("empty", Value::list(vec![])),
+        ]
     }
-}
 
-fn str_arg(args: &[Value], index: usize) -> RenderResult<String> {
-    match args.get(index) {
-        Some(Value::Null) | None => Err("方法参数为 null".into()),
-        Some(value) => Ok(value.to_java_string()),
+    // 以下期望值均来自 Velocity 2.4.1 实际运行结果
+    #[test]
+    fn gobbling_matches_velocity() {
+        let template = "a\n#if($t)\nX\n#end\nb\n#if($t)Z#end\nd\n  #set($x = 1)  \ne\n#if($t) #end\nf\n## comment\ng\n   ## indented comment\nh\nfoo ## trailing\ni\n#if($t)## c\nj\n#end## c2\nk\n#if($t)#end\nl\n#if($t)\n#end   \nm\n  #if($f)\n  #else\n  E\n  #end\nn\n#if($t)#if($t)\nNN\n#end#end\no\n    #if($f)A#else B#end\np\n";
+        assert_eq!(
+            render(template, &ctx()),
+            "a\nX\nb\nZd\ne\nf\ng\n   h\nfoo i\nj\nk\nl\nm\n  E\nn\nNN\no\n Bp\n"
+        );
+        let template = "#macro(m)M#end\n[a]x #set($a=1)\ny\n[b]x #if($t)\ny\n#end\nz\n[c]\n#if($t)\nfoo #end\nz\n[d]x #if($f)a#else\nb#end\nz\n[e]x #foreach($i in $list)$i#end\nz\n[f]\n#foreach($i in $list)$i#end\nz\n[g]x #m()\ny\n#m()\ny\n  #m()  \ny\n[j]\n#if($t)a#end #if($t)b#end\nz\n[k]x #if($t)\n  #if($t)\n  in\n  #end\n#end\nz\n[l]x #if($f)\nA\n#elseif($t)\nB\n#end\nz\n[m]\n#if($t)A #else B #end\nz\n[n]\n  text #if($t)\n  in\n  #end\nz\n";
+        assert_eq!(
+            render(template, &ctx()),
+            "[a]x \ny\n[b]x y\n\nz\n[c]\nfoo z\n[d]x b\nz\n[e]x abc\nz\n[f]\nabcz\n[g]x M\ny\nMy\nMy\n[j]\na b\nz\n[k]x   in\n\nz\n[l]x B\n\nz\n[m]\nA z\n[n]\n  text   in\n\nz\n"
+        );
+        let template = "#macro(tpl $a)\n  @X($a)#if($a == \"1\") one#end\n\n#end\n[\n#tpl(\"1\")\n#tpl(\"2\")\n]\n[\n    #tpl(\"3\")\n]\n";
+        assert_eq!(
+            render(template, &ctx()),
+            "[\n  @X(1) one\n\n  @X(2)\n\n]\n[\n  @X(3)\n\n]\n"
+        );
     }
-}
 
-/// 方法调用；没有该方法时为 null（引用原样输出），方法抛异常时报错。
-fn call(value: &Value, name: &str, args: &[Value]) -> RenderResult<Value> {
-    if name == "equals" && args.len() == 1 {
-        return Ok(Value::Bool(value.java_equals(&args[0])));
-    }
-    if name == "toString" && args.is_empty() {
-        return Ok(Value::str(value.to_java_string()));
-    }
-    match value {
-        Value::Str(text) => {
-            let text: &str = text;
-            Ok(match (name, args.len()) {
-                ("length", 0) => Value::Int(text.chars().count() as i64),
-                ("isEmpty", 0) => Value::Bool(text.is_empty()),
-                ("toUpperCase", 0) => Value::str(text.to_uppercase()),
-                ("toLowerCase", 0) => Value::str(text.to_lowercase()),
-                ("trim", 0) => Value::str(trim_space_and_c0_controls(text)),
-                ("substring", 1) => substring(text, int_arg(args, 0)?, None)?,
-                ("substring", 2) => substring(text, int_arg(args, 0)?, Some(int_arg(args, 1)?))?,
-                ("contains", 1) => Value::Bool(text.contains(str_arg(args, 0)?.as_str())),
-                ("startsWith", 1) => Value::Bool(text.starts_with(str_arg(args, 0)?.as_str())),
-                ("endsWith", 1) => Value::Bool(text.ends_with(str_arg(args, 0)?.as_str())),
-                ("equalsIgnoreCase", 1) => Value::Bool(match &args[0] {
-                    Value::Str(other) => text.to_lowercase() == other.to_lowercase(),
-                    _ => false,
-                }),
-                ("replace", 2) => {
-                    Value::str(text.replace(str_arg(args, 0)?.as_str(), &str_arg(args, 1)?))
-                }
-                ("indexOf", 1) => {
-                    let needle = str_arg(args, 0)?;
-                    Value::Int(
-                        text.find(needle.as_str())
-                            .map_or(-1, |at| text[..at].chars().count() as i64),
-                    )
-                }
-                _ => Value::Null,
-            })
-        }
-        Value::List(items) => Ok(match (name, args.len()) {
-            ("size", 0) => Value::Int(items.len() as i64),
-            ("isEmpty", 0) => Value::Bool(items.is_empty()),
-            ("get", 1) => index_value(value, &args[0])?,
-            ("contains", 1) => Value::Bool(items.iter().any(|item| item.java_equals(&args[0]))),
-            _ => Value::Null,
-        }),
-        Value::Obj(object) => Ok(object.call(name, args)?.unwrap_or(Value::Null)),
-        Value::Int(_) | Value::Bool(_) | Value::Null => Ok(Value::Null),
+    #[test]
+    fn semantics_match_velocity() {
+        assert_eq!(
+            render(
+                "#set($x = 5)\n#set($x = $nul)\n[$x]\n#set($y = $undefinedThing)\n[$!y][$y]\n",
+                &ctx()
+            ),
+            "[$x]\n[][$y]\n"
+        );
+        assert_eq!(
+            render(
+                "#if($zero)Z0#end|#if($one)Z1#end|#if($s)S#end|#if($empty)E#end|#if($list)L#end|#if($f)F#end|#if($nul)N#end|#if(!$nul)NN#end|#if($undef)U#end",
+                &ctx()
+            ),
+            "|Z1|||L|||NN|"
+        );
+        assert_eq!(
+            render(
+                "#if($one == \"1\")A#end|#if($t == \"true\")B#end|#if($nul == \"\")D#end|#if($undef == $nul)E#end|#if($one != \"1\")F#end|#if($s == $nul)H#end",
+                &ctx()
+            ),
+            "A|B||E||"
+        );
+        assert_eq!(
+            render(
+                "#macro(m $p)\n#set($g = \"inmacro\")\n  body $p $q\n#end\n#set($q = \"Q\")\n#m(\"A\")\n  #m(\"B\")\nafter $g\nx#m(\"C\")y\n",
+                &ctx()
+            ),
+            "  body A Q\n  body B Q\nafter inmacro\nx  body C Q\ny\n"
+        );
+        assert_eq!(
+            render(
+                "#set($item = \"orig\")\n#foreach($item in $list)\n$foreach.count:$item#if($foreach.hasNext),#end\n#if($item == \"b\")\n#break\n#end\n#end\nafter=$item count=$foreach.count\n#foreach($n in [1..3])$n#end\n",
+                &ctx()
+            ),
+            "1:a,\n2:b,\nafter=orig count=$foreach.count\n123"
+        );
+        assert_eq!(
+            render(
+                "#set($a = $one + 1)$a|#set($b = \"x\" + $one)$b|#set($c = 7 / 2)$c|#set($d = $one - 1)$d|#set($e = \"$name-$one\")$e|#set($l = [\"a\", \"b\"])$l.size()|$l.get(0)|#set($m = $list.contains(\"a\"))$m",
+                &ctx()
+            ),
+            "2|x1|3|0|fooBar-1|2|a|true"
+        );
+        assert_eq!(
+            render(
+                "x #default=\"scope\" #actions #endfoo #fff #409EFF this.#[[$]]#emit #* block *# y\n#if($t)a#{else}b#end\n#if($f)a#{else}b#end\n",
+                &ctx()
+            ),
+            "x #default=\"scope\" #actions #endfoo #fff #409EFF this.$emit  y\nab"
+        );
+        assert_eq!(
+            render(
+                "${$index}|$refs[0]|${ids.join(\",\")}|$list[1]|$name.substring(0,1).toUpperCase()|$name.foo|$name.foo()|$!name.foo|${name}x|$name.|$1|$.x|${undef.a.b(\"x\", 2)}|$name-x|$name()|${name}.ab|$name.length()",
+                &ctx()
+            ),
+            "${$index}|$refs[0]|${ids.join(\",\")}|b|F|$name.foo|$name.foo()||fooBarx|fooBar.|$1|$.x|${undef.a.b(\"x\", 2)}|fooBar-x|fooBar()|fooBar.ab|6"
+        );
+        assert_eq!(
+            render(
+                "1[{$name}]\n3[x${$name}y]\n5[$${name}]\n7[${${name}]\n8[$name$name]\n9[${${name}.x}]\n11[$!{name}|$!name|$!{undef}x]\n13[#[[${]]#x#[[}]]#]\n",
+                &ctx()
+            ),
+            "1[{fooBar}]\n3[x${$name}y]\n5[$fooBar]\n7[${fooBar]\n8[fooBarfooBar]\n9[${fooBar.x}]\n11[fooBar|fooBar|x]\n13[${x}]\n"
+        );
+        assert_eq!(
+            render(
+                "#set($s1 = \"a$name\")$s1|#set($s2 = 'a$name')$s2|#set($s3 = \"#if($t)yes#end\")$s3|#set($s4=\"\")[$s4]|\"$!nul\"|#if(\"$!undef\" == \"\")EMPTY#end",
+                &ctx()
+            ),
+            "afooBar|a$name|yes|[]|\"\"|EMPTY"
+        );
     }
 }

@@ -22,15 +22,16 @@
 //!   数据库暂时不可用时保留连接、记警告。
 //!
 //! 文件：`sender`（连接表与发送入口）、`handler`（握手、连接循环与客户端帧分发）、`message_bus`
-//! （多实例总线）、`connection`（与 SSE 共用的连接身份、会话表、投递规则与凭据复核，crate 内复用）。
+//! （多实例总线）、`connection`（与 SSE 共用的连接身份、会话表、投递规则与凭据复核，crate 内复用）、
+//! `config`（配置）。
 
-use std::time::Duration;
-
+mod config;
 pub(crate) mod connection;
 mod handler;
 mod message_bus;
 mod sender;
 
+pub use config::WebSocketConfig;
 pub use connection::Connection;
 pub use handler::WebSocketMessageListener;
 pub use message_bus::{SenderBrokers, SenderError, SenderNames, SenderType};
@@ -38,28 +39,3 @@ pub use sender::WebSocketMessageSender;
 
 /// 推送总线的 crate 内入口：`sse` 与 `connection` 经这里复用同一实现。
 pub(crate) use message_bus::{BusMessage, Deliver, Kind, Outbound};
-
-/// WebSocket 配置，对应 Java `yudao.websocket.*`。
-#[derive(Debug, Clone)]
-pub struct WebSocketConfig {
-    pub enable: bool,
-    pub path: String,
-    /// 对应 `yudao.websocket.sender-type`，默认 `local`。
-    pub sender: SenderType,
-    /// 对应 `yudao.websocket.sender-kafka` 等的主题、交换机名。
-    pub names: SenderNames,
-    /// 长连接重新校验令牌的间隔（Rust 新增，默认 25 秒）。
-    pub credential_check_interval: Duration,
-}
-
-impl Default for WebSocketConfig {
-    fn default() -> Self {
-        Self {
-            enable: true,
-            path: "/infra/ws".into(),
-            sender: SenderType::Local,
-            names: SenderNames::websocket_default(),
-            credential_check_interval: Duration::from_secs(25),
-        }
-    }
-}

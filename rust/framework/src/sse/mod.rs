@@ -27,18 +27,16 @@
 //!   由 server 兜底。
 //!
 //! 文件：`sender`（连接表、发送入口与停机）、`handler`（连接与关闭端点、每条连接的事件流）、
-//! `codec`（帧编码）、`close_reason`（关闭原因）。总线复用 `websocket` 的实现。
-
-use std::time::Duration;
-
-use crate::Error;
+//! `codec`（帧编码）、`close_reason`（关闭原因）、`config`（配置）。总线复用 `websocket` 的实现。
 
 mod close_reason;
 mod codec;
+mod config;
 mod handler;
 mod sender;
 
 pub use crate::websocket::{SenderBrokers, SenderError, SenderNames, SenderType};
+pub use config::{SseConfig, disabled};
 pub use sender::SseMessageSender;
 
 /// 总线集群测试在 `websocket::message_bus` 里读取 SSE 连接的出站消息。
@@ -47,40 +45,3 @@ pub use sender::SseMessageSender;
     any(feature = "mq-kafka", feature = "mq-rabbitmq", feature = "mq-rocketmq")
 ))]
 pub(crate) use sender::SseOut;
-
-/// SSE 配置，对应 Java `yudao.sse.*`。
-#[derive(Debug, Clone)]
-pub struct SseConfig {
-    pub enable: bool,
-    pub path: String,
-    /// 对应 `yudao.sse.sender-type`，默认 `local`。
-    pub sender: SenderType,
-    /// 对应 `yudao.sse.sender-kafka` 等的主题、交换机名。
-    pub names: SenderNames,
-    pub heartbeat_interval: Duration,
-    pub retry_interval: Duration,
-    /// 连接的最长时长，对应 Java `yudao.sse.emitter-timeout`。
-    pub emitter_timeout: Duration,
-    /// 长连接重新校验令牌的间隔（Rust 新增，默认与心跳相同）。
-    pub credential_check_interval: Duration,
-}
-
-impl Default for SseConfig {
-    fn default() -> Self {
-        Self {
-            enable: false,
-            path: "/infra/sse".into(),
-            sender: SenderType::Local,
-            names: SenderNames::sse_default(),
-            heartbeat_interval: Duration::from_secs(25),
-            retry_interval: Duration::from_secs(5),
-            emitter_timeout: Duration::from_secs(30 * 60),
-            credential_check_interval: Duration::from_secs(25),
-        }
-    }
-}
-
-/// SSE 未开启时 `send-demo` 等入口的错误，对应 Java `NOT_IMPLEMENTED`。
-pub fn disabled() -> Error {
-    Error::of(501, "SSE 未开启，请配置 yudao.sse.enable=true")
-}
