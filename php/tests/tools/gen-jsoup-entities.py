@@ -33,7 +33,9 @@ def main(path):
     table["nLt"] = [0x226A, 0x20D2]
     out = sys.stdout
     out.write("<?php\n\ndeclare(strict_types=1);\n\nnamespace app\\system\\mail\\jsoup;\n\n")
-    out.write("/**\n * HTML5 带分号的命名实体表（名字不含 &、;），由 tests/tools/gen-jsoup-entities.py 从 Go 标准库 html 包生成，不手改。\n */\n")
+    out.write("/**\n * HTML5 带分号的命名实体表（名字不含 &、;），由 tests/tools/gen-jsoup-entities.py 从 Go 标准库 html 包生成，不手改。\n"
+              " * 重建（在 php/tests/tools 下执行）：\n"
+              " * python3 -I gen-jsoup-entities.py \"$(go env GOROOT)/src/html/entity.go\" > ../../app/system/mail/jsoup/EntityTable.php\n */\n")
     out.write("final class EntityTable\n{\n    public const MAP = [\n")
     for name in sorted(table):
         out.write("        '%s' => %s,\n" % (name, php(table[name])))

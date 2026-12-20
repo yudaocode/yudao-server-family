@@ -53,6 +53,7 @@ def main():
         " * JDK 17.0.17 的 String#toUpperCase(Locale.US) 与 Character#digit(char, 10) 的实跑结果（数据，不含 JDK 源码）。",
         " *",
         " * 由 tests/tools/gen-quartz-javachars.py 从 Go 版 go/internal/framework/job/javachars_gen.go 生成，不要手改。",
+        " * 重建（在仓库根执行）：python3 -I php/tests/tools/gen-quartz-javachars.py",
         " */",
         "final class JavaChars",
         "{",

@@ -6,6 +6,8 @@ namespace app\system\mail\jsoup;
 
 /**
  * HTML5 带分号的命名实体表（名字不含 &、;），由 tests/tools/gen-jsoup-entities.py 从 Go 标准库 html 包生成，不手改。
+ * 重建（在 php/tests/tools 下执行）：
+ * python3 -I gen-jsoup-entities.py "$(go env GOROOT)/src/html/entity.go" > ../../app/system/mail/jsoup/EntityTable.php
  */
 final class EntityTable
 {
