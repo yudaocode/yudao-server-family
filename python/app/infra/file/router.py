@@ -13,18 +13,13 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.exception import invalid_param
+from app.framework.security import AUTHENTICATED, PATH_PERMIT_ALL_TENANT_IGNORE, require_permission
 from app.framework.web.multipart import multipart_form
 from app.framework.web.params import QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import (
-    AUTHENTICATED,
-    PATH_PERMIT_ALL_TENANT_IGNORE,
-    authorize,
-    operator,
-    require_permission,
-)
+from app.framework.web.security import authorize, operator
 from app.infra.file.attachment import attachment_response
 from app.infra.file.config_service import FileConfigService, SelectByIdsEmptyError
 from app.infra.file.path import get_name, is_directory_valid

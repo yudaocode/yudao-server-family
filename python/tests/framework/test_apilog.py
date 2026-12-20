@@ -37,6 +37,7 @@ from app.framework.apilog.routes import family_sanitize_keys, lookup_route, oper
 from app.framework.common.exception import ServiceException
 from app.framework.config import JsonFormatter
 from app.framework.db import Database
+from app.framework.security import AUTHENTICATED, PERMIT_ALL, require_permission
 from app.framework.web.apilog import ApiLogConfig
 from app.framework.web.apilog_middleware import ApiLogMiddleware
 from app.framework.web.cors import CorsMiddleware
@@ -44,7 +45,7 @@ from app.framework.web.errors import SystemExceptionMiddleware, install_exceptio
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import AUTHENTICATED, PERMIT_ALL, require_permission, tenant_scope
+from app.framework.web.security import tenant_scope
 from app.infra.config.schemas import ConfigSaveReqVO
 from app.main import Resources, create_app
 from tests.framework.test_web_routes import FakeBackend

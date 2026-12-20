@@ -23,7 +23,8 @@ import pytest
 from sqlalchemy import text
 
 from app.framework.common.exception import ServiceException
-from app.framework.db import MYSQL_LOCK_NAME_SQL, Database, _advisory_lock_key
+from app.framework.db import MYSQL_LOCK_NAME_SQL, Database
+from app.framework.db.database import _advisory_lock_key
 from app.framework.tenant import TenantScope
 from app.system.error_code import SMS_CODE_SEND_TOO_FAST
 from app.system.sms import repository

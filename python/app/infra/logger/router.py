@@ -8,11 +8,12 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.security import require_permission
 from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_int, required_long
 from app.framework.web.request import Params
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import operator, require_permission, tenant_scope
+from app.framework.web.security import operator, tenant_scope
 from app.infra.logger.schemas import ApiAccessLogRespVO, ApiErrorLogRespVO
 from app.infra.logger.service import ApiLogService
 

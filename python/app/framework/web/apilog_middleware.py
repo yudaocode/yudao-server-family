@@ -22,7 +22,7 @@ from app.framework.apilog.dispatcher import AccessLog, ErrorLog
 from app.framework.apilog.exception import exception_columns
 from app.framework.apilog.params import ParamMap, access_request_params, error_request_params
 from app.framework.apilog.routes import family_sanitize_keys, operate_type_of
-from app.framework.security import TENANT_ID_HEADER
+from app.framework.security import TENANT_ID_HEADER, expected_user_type, is_api_path
 from app.framework.web.apilog import (
     ApiLogConfig,
     ApiLogState,
@@ -40,7 +40,7 @@ from app.framework.web.request import (
     reads_form_body,
     user_agent,
 )
-from app.framework.web.security import SecurityContext, expected_user_type, is_api_path, parse_long_header
+from app.framework.web.security import SecurityContext, parse_long_header
 
 logger = logging.getLogger(__name__)
 

@@ -1,6 +1,6 @@
 """数据源配置，对应 Java DataSourceConfigServiceImpl（规则同 Go 参照 `internal/infra/db`）。
 
-infra_data_source_config 没有 tenant_id。密码按 EncryptTypeHandler 加密存储（framework.db_encryptor），读取时解密，响应
+infra_data_source_config 没有 tenant_id。密码按 EncryptTypeHandler 加密存储（framework.db.encryptor），读取时解密，响应
 不含密码。编号 0 是本服务连接的主库，不落库。保存的配置只用于展示与代码生成选择，本服务不会切换到这些数据源。
 """
 
@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.common.exception import ServiceException
 from app.framework.db import Database, auto_id
-from app.framework.db_encryptor import Encryptor
+from app.framework.db.encryptor import Encryptor
 from app.infra.db import repository
 from app.infra.db.jdbc import is_connection_ok
 from app.infra.db.schemas import DataSourceConfigSaveReqVO

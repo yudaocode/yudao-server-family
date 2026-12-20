@@ -16,7 +16,8 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from starlette.responses import Response
 
-from app.framework.web.security import Access, Guard, ant_match
+from app.framework.security import Access, ant_match
+from app.framework.web.security import Guard
 
 Endpoint = Callable[..., Awaitable[Response]]
 

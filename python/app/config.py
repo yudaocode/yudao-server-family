@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from app.framework.captcha.engine import CaptchaType
 from app.framework.config import parse_level
 from app.framework.db import DEFAULT_MAX_OPEN_CONNS, DatabaseUrlError, parse_database_url
-from app.framework.db_encryptor import DEFAULT_ENCRYPTOR_PASSWORD, Encryptor
+from app.framework.db.encryptor import DEFAULT_ENCRYPTOR_PASSWORD, Encryptor
 from app.framework.redis import RedisUrlError
 from app.framework.redis import validate_url as validate_redis_url
 from app.framework.sse.handler import SseConfig, parse_duration_millis

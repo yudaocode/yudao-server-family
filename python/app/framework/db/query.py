@@ -1,0 +1,178 @@
+"""查询与写入的统一入口：逻辑删除、条件拼接（xxxIfPresent）、审计字段、主键生成、按唯一语义取一行、分页与
+FIND_IN_SET。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any, cast
+
+from sqlalchemy import Boolean, CursorResult, Insert, RowMapping, Select, Table, Update, func, text, true, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.compiler import SQLCompiler
+from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.functions import FunctionElement
+
+from app.framework.common.pojo import PAGE_SIZE_NONE, PageParam, PageParamNullError, PageResult
+from app.framework.common.util.text import has_text
+from app.framework.db.database import TooManyResultsError
+from app.framework.db.url import MYSQL, POSTGRESQL
+
+
+def not_deleted(table: Table) -> ColumnElement[bool]:
+    """逻辑删除条件 `表.deleted = 0`。"""
+    condition: ColumnElement[bool] = table.c.deleted == 0
+    return condition
+
+
+def mark_deleted(table: Table, *conditions: ColumnElement[bool]) -> Update:
+    """逻辑删除：只改 deleted 列、只改未删除的行（与 MyBatis-Plus 逻辑删除生成的 UPDATE 一致）。"""
+    return update(table).where(not_deleted(table), *conditions).values(deleted=1)
+
+
+def mark_deleted_by(table: Table, now: datetime, operator: int | None, *conditions: ColumnElement[bool]) -> Update:
+    """逻辑删除并按 DefaultDBFieldHandler#updateFill 补 update_time 与 updater：实体继承 BaseDO 时，MyBatis-Plus
+    3.5.18 的 deleteById、deleteByIds 生成 `SET updater=?, update_time=?, deleted=1 ... AND deleted=0`。"""
+    return mark_deleted(table, *conditions).values(**audit_values(now, operator, insert=False))
+
+
+def like_if_present(column: Any, value: str | None) -> ColumnElement[bool]:
+    """likeIfPresent：值有文字（StringUtils.hasText）时 `column LIKE '%值%'`，值原样（不转义 % 与 _）。"""
+    if value is None or not has_text(value):
+        return true()
+    condition: ColumnElement[bool] = column.like("%" + value + "%")
+    return condition
+
+
+def eq_if_present(column: Any, value: object) -> ColumnElement[bool]:
+    """eqIfPresent：值非 null（字符串还要非空串，ObjectUtil.isNotEmpty）时 `column = 值`。"""
+    if value is None or value == "":
+        return true()
+    condition: ColumnElement[bool] = column == value
+    return condition
+
+
+def between_if_present(column: Any, start: object, end: object) -> ColumnElement[bool]:
+    """betweenIfPresent：两端都有时 BETWEEN，只有一端时 >= 或 <=（日期时间、日期、时间的区间都用它）。"""
+    if start is not None and end is not None:
+        condition: ColumnElement[bool] = column.between(start, end)
+        return condition
+    if start is not None:
+        return column >= start  # type: ignore[no-any-return]
+    if end is not None:
+        return column <= end  # type: ignore[no-any-return]
+    return true()
+
+
+def audit_values(now: datetime, operator: int | None, *, insert: bool) -> dict[str, Any]:
+    """DefaultDBFieldHandler：写入 create_time/update_time；有登录用户时写 creator/updater（匿名时取列默认值）。"""
+    values: dict[str, Any] = {"update_time": now}
+    if insert:
+        values["create_time"] = now
+    if operator is not None:
+        values["updater"] = str(operator)
+        if insert:
+            values["creator"] = str(operator)
+    return values
+
+
+def auto_id(value: int | None) -> dict[str, Any]:
+    """创建接口请求体里的 id 对应 MyBatis-Plus IdType.AUTO（yudao `id-type: NONE` 在 MySQL 上适配为 AUTO）的写法：
+    实体经 BeanUtils 同名映射带上 id，正数时 INSERT 照写该列（主键冲突按系统异常）；null、0 由数据库自增（Java 写入
+    0 时 MySQL 默认 sql_mode 同样自增）。负数与 Go 参照 `db.AutoID` 一致保守地按自增处理（Java 的回填结果未实证）。"""
+    return {"id": value} if value is not None and value > 0 else {}
+
+
+async def first_mapping(session: AsyncSession, stmt: Select[Any]) -> RowMapping | None:
+    """执行查询，取第一行（没有时为 None）。"""
+    row: RowMapping | None = (await session.execute(stmt)).mappings().first()
+    return row
+
+
+async def one_mapping(session: AsyncSession, stmt: Select[Any]) -> RowMapping | None:
+    """MyBatis-Plus BaseMapper#selectOne（3.5.18）：查出全部匹配行，多于一行抛 TooManyResultsError（Java
+    TooManyResultsException，按系统异常返回），否则返回唯一的一行或 None。"""
+    rows = list((await session.execute(stmt)).mappings())
+    if len(rows) > 1:
+        raise TooManyResultsError(
+            f"Expected one result (or null) to be returned by selectOne(), but found: {len(rows)}"
+        )
+    return rows[0] if rows else None
+
+
+async def paginate(
+    session: AsyncSession, stmt: Select[Any], order_by: Sequence[Any], page: PageParam
+) -> PageResult[RowMapping]:
+    """MyBatis-Plus 分页插件 + BaseMapperX#selectPage：先 COUNT，为 0 时不查列表；PAGE_SIZE_NONE 时查全部、总数取
+    列表长度。pageNo 小于 1 时偏移按 0，pageSize 为 0 时列表为空。只有不做 @Valid 的接口会遇到：pageSize 为 null，
+    或不是 PAGE_SIZE_NONE 时 pageNo 为 null，按系统异常；pageSize 为其它负数时分页插件不统计总数、不加 LIMIT，查全部、
+    总数为 0。"""
+    if page.page_size == PAGE_SIZE_NONE and not page.size_null:
+        rows = list((await session.execute(stmt.order_by(*order_by))).mappings())
+        return PageResult(rows, len(rows))
+    if page.size_null or page.no_null:
+        raise PageParamNullError("分页参数为 null（MyBatisUtils#buildPage 拆箱 NPE）")
+    if page.page_size < 0:
+        return PageResult(list((await session.execute(stmt.order_by(*order_by))).mappings()), 0)
+    count_stmt = stmt.with_only_columns(func.count(), maintain_column_froms=True).order_by(None)
+    total = int((await session.execute(count_stmt)).scalar_one())
+    if total == 0 or page.page_size == 0:
+        return PageResult([], total)
+    offset = (page.page_no - 1) * page.page_size if page.page_no > 0 else 0
+    rows = list((await session.execute(stmt.order_by(*order_by).offset(offset).limit(page.page_size))).mappings())
+    return PageResult(rows, total)
+
+
+# 实体的 `@KeySequence` 不是「<表名>_seq」的表。Java 9be291b 只有 OAuth2RefreshTokenDO：与 OAuth2AccessTokenDO 共用
+# system_oauth2_access_token_seq，system_oauth2_refresh_token_seq 不被 Java 使用（同 Go 参照 db.sequenceOverrides）
+SEQUENCE_OVERRIDES = {"system_oauth2_refresh_token": "system_oauth2_access_token_seq"}
+
+
+def sequence_name(table: str) -> str:
+    """PostgreSQL 上表的主键序列：`SEQUENCE_OVERRIDES` 登记的取登记值，其余为 `<表名>_seq`。"""
+    return SEQUENCE_OVERRIDES.get(table, table + "_seq")
+
+
+async def insert_returning_id(session: AsyncSession, stmt: Insert, *, pk: str = "id") -> int:
+    """执行插入，返回主键。MySQL 取 OK 包的 insert id（显式写入非 0 主键时就是该值；写 0 时照常自增，与 MyBatis
+    useGeneratedKeys 回填一致）。PostgreSQL 的表没有默认值：先取 `sequence_name(表名)` 的 nextval 写入主键列再插入，
+    对应 Java 在 PostgreSQL 上的 `IdType.INPUT` + `@KeySequence`（SelectKeyGenerator 插入前无条件覆盖主键，请求里带的
+    主键不生效）。主键列默认为 `id`，代码生成的表按 @TableId 所在的列传 pk。所有插入都经这里。"""
+    if session.get_bind().dialect.name == POSTGRESQL:
+        table = cast(Table, stmt.table)
+        next_id = int((await session.execute(text(f"SELECT nextval('{sequence_name(table.name)}')"))).scalar_one())
+        await session.execute(stmt.values({pk: next_id}))
+        return next_id
+    result = cast(CursorResult[Any], await session.execute(stmt))
+    if result.lastrowid:
+        return int(result.lastrowid)
+    key = result.inserted_primary_key
+    if key is None:
+        raise RuntimeError("插入后没有取到主键")
+    return int(key[0])
+
+
+class find_in_set(FunctionElement[bool]):
+    """yudao SqlDialectUtils 的 FIND_IN_SET：值在逗号分隔的列里。MySQL `FIND_IN_SET(?, 列) > 0`，PostgreSQL
+    `POSITION(',' || CAST(? AS VARCHAR) || ',' IN ',' || 列 || ',') > 0`（同 Go 参照 `db.FindInSet`）。"""
+
+    type = Boolean()
+    inherit_cache = True
+    name = "find_in_set"
+
+
+@compiles(find_in_set, MYSQL)
+def _find_in_set_mysql(element: find_in_set, compiler: SQLCompiler, **kw: Any) -> str:
+    value, column = list(element.clauses)
+    return f"FIND_IN_SET({compiler.process(value, **kw)}, {compiler.process(column, **kw)}) > 0"
+
+
+@compiles(find_in_set, POSTGRESQL)
+def _find_in_set_postgresql(element: find_in_set, compiler: SQLCompiler, **kw: Any) -> str:
+    value, column = list(element.clauses)
+    return (
+        f"POSITION(',' || CAST({compiler.process(value, **kw)} AS VARCHAR) || ',' IN ',' || "
+        f"{compiler.process(column, **kw)} || ',') > 0"
+    )

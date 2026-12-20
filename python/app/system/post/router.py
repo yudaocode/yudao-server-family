@@ -5,11 +5,12 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.security import AUTHENTICATED, require_permission
 from app.framework.web.params import QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import AUTHENTICATED, operator, require_permission, tenant_scope
+from app.framework.web.security import operator, tenant_scope
 from app.system.post.schemas import PostRespVO, PostSaveReqVO, PostSimpleRespVO
 from app.system.post.service import PostService
 

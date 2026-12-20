@@ -6,20 +6,12 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.util.text import is_blank, trim_control
-from app.framework.security import LoginUser
+from app.framework.security import AUTHENTICATED, LoginUser, require_permission
 from app.framework.web.params import QueryBinder, optional_long, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import (
-    AUTHENTICATED,
-    data_scope,
-    login_user,
-    operate_request,
-    operator,
-    require_permission,
-    tenant_scope,
-)
+from app.framework.web.security import data_scope, login_user, operate_request, operator, tenant_scope
 from app.system.dept.schemas import DeptSimpleRespVO
 from app.system.dict.service import DictService
 from app.system.error_code import DICT_TYPE_COMMON_STATUS, STATUS_ENABLE

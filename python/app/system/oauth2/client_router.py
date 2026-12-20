@@ -8,11 +8,12 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.security import require_permission
 from app.framework.web.params import QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import authorize, operator, require_permission
+from app.framework.web.security import authorize, operator
 from app.system.oauth2.client_service import OAuth2ClientService
 from app.system.oauth2.schemas import OAuth2ClientRespVO, OAuth2ClientSaveReqVO
 

@@ -24,12 +24,12 @@ from app.framework.db import (
     JavaDouble,
     JavaFloat,
     NumericId,
-    _advisory_lock_key,
     find_in_set,
     not_deleted,
     parse_database_url,
     parse_mysql_url,
 )
+from app.framework.db.database import _advisory_lock_key
 from app.system.sms.code import SEND_ADVISORY_LOCK_NAME, SEND_LOCK_NAMESPACE
 
 MY = mysql.dialect()

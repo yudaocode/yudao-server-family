@@ -13,19 +13,13 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.exception import ServiceException
+from app.framework.security import AUTHENTICATED, PERMIT_ALL_TENANT_IGNORE, require_permission
 from app.framework.tenant import TenantScope
 from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json, form_post_body, read_body
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import (
-    AUTHENTICATED,
-    PERMIT_ALL_TENANT_IGNORE,
-    authorize,
-    operator,
-    require_permission,
-    tenant_scope,
-)
+from app.framework.web.security import authorize, operator, tenant_scope
 from app.system.error_code import STATUS_ENABLE
 from app.system.sms.schemas import (
     SmsChannelRespVO,

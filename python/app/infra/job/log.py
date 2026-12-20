@@ -25,11 +25,12 @@ from app.framework.db import (
     not_deleted,
     paginate,
 )
+from app.framework.security import require_permission
 from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long
 from app.framework.web.request import Params
 from app.framework.web.result import RespModel, success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import authorize, require_permission
+from app.framework.web.security import authorize
 from app.infra.models.tables import job_log
 
 

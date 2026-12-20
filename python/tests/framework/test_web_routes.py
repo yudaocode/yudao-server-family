@@ -11,18 +11,13 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.exception import ServiceException
-from app.framework.security import LoginUser
+from app.framework.security import PERMIT_ALL, PERMIT_ALL_TENANT_IGNORE, LoginUser, require_permission
 from app.framework.web.cors import CorsMiddleware
 from app.framework.web.errors import SystemExceptionMiddleware, install_exception_handlers
 from app.framework.web.request import bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import (
-    PERMIT_ALL,
-    PERMIT_ALL_TENANT_IGNORE,
-    require_permission,
-    tenant_scope,
-)
+from app.framework.web.security import tenant_scope
 from app.system.auth.schemas import AuthLoginReqVO
 
 FUTURE = datetime.now(UTC) + timedelta(hours=1)

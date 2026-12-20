@@ -9,13 +9,13 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.exception import BAD_REQUEST, ServiceException
-from app.framework.security import USER_TYPE_ADMIN
+from app.framework.security import USER_TYPE_ADMIN, require_permission
 from app.framework.sse.sender import SseSender
 from app.framework.web.params import QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import operator, require_permission, tenant_scope
+from app.framework.web.security import operator, tenant_scope
 from app.framework.websocket.sender import WebSocketSender
 from app.system.notice.schemas import NoticeRespVO, NoticeSaveReqVO
 from app.system.notice.service import NoticeService

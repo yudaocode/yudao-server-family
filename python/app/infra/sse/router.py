@@ -8,14 +8,14 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.exception import ServiceException
-from app.framework.security import USER_TYPE_ADMIN
+from app.framework.security import AUTHENTICATED, USER_TYPE_ADMIN, require_permission
 from app.framework.sse.handler import PATH, SseConfig
 from app.framework.sse.sender import SseSender
 from app.framework.web.encoding import dumps
 from app.framework.web.request import Int64, ReqModel, bind_json
 from app.framework.web.result import RespModel, success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import AUTHENTICATED, authorize, login_user, require_permission, tenant_scope
+from app.framework.web.security import authorize, login_user, tenant_scope
 from app.framework.web.validation import NotEmpty, Size
 
 # 演示消息的类型（SseController.DEMO_MESSAGE_TYPE）

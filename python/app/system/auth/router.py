@@ -6,19 +6,12 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.util.text import has_text
+from app.framework.security import AUTHENTICATED, PERMIT_ALL
 from app.framework.web.params import required_int
 from app.framework.web.request import Params, bind_json, client_ip, request_param, user_agent
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import (
-    AUTHENTICATED,
-    PERMIT_ALL,
-    data_scope,
-    login_user,
-    obtain_token,
-    operate_request,
-    tenant_scope,
-)
+from app.framework.web.security import data_scope, login_user, obtain_token, operate_request, tenant_scope
 from app.system.auth.schemas import (
     AuthLoginReqVO,
     AuthQrcodeConfirmReqVO,

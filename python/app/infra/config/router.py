@@ -7,11 +7,12 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.exception import ServiceException
+from app.framework.security import AUTHENTICATED, require_permission
 from app.framework.web.params import QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json, request_param
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import AUTHENTICATED, authorize, operator, require_permission
+from app.framework.web.security import authorize, operator
 from app.infra.config.schemas import ConfigRespVO, ConfigSaveReqVO
 from app.infra.config.service import ConfigService
 from app.infra.error_code import CONFIG_GET_VALUE_ERROR_IF_VISIBLE

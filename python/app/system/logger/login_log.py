@@ -26,12 +26,13 @@ from app.framework.db import (
     not_deleted,
     paginate,
 )
+from app.framework.security import require_permission
 from app.framework.tenant import TenantScope
 from app.framework.web.params import QueryBinder, TimeRange, required_long
 from app.framework.web.request import Params
 from app.framework.web.result import RespModel, success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import require_permission, tenant_scope
+from app.framework.web.security import tenant_scope
 from app.system.error_code import LOGIN_RESULT_SUCCESS
 from app.system.models.tables import login_log
 

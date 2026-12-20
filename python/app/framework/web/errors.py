@@ -27,12 +27,13 @@ from app.framework.common.exception import (
     UNAUTHORIZED,
     ServiceException,
 )
+from app.framework.security import is_api_path
 from app.framework.web.apilog import enter_mvc
 from app.framework.web.apilog_middleware import submit_error_log
 from app.framework.web.multipart import check_multipart
 from app.framework.web.result import error
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import authenticate, check_tenant, is_api_path, visit_tenant
+from app.framework.web.security import authenticate, check_tenant, visit_tenant
 
 logger = logging.getLogger(__name__)
 

@@ -522,14 +522,15 @@ class PyContext:
 
     @property
     def router_imports(self) -> str:
-        security = {"operator", "tenant_scope", "require_permission" if self.admin_scene else "AUTHENTICATED"}
+        access = {"require_permission" if self.admin_scene else "AUTHENTICATED"}
         first: dict[str, set[str]] = {
             "app.framework.apilog.routes": {"Route"},
+            "app.framework.security": access,
             "app.framework.web.params": {"QueryBinder", "required_long", "required_long_list"},
             "app.framework.web.request": {"Params", "bind_json"},
             "app.framework.web.result": {"success"},
             "app.framework.web.routing": {"RouteGroup"},
-            "app.framework.web.security": security,
+            "app.framework.web.security": {"operator", "tenant_scope"},
             self.package + ".schemas": {self.klass + name for name in ("PageReqVO", "RespVO", "SaveReqVO")},
             self.package + ".service": {self.klass + "Service"},
         }

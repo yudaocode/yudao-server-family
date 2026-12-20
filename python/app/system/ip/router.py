@@ -9,10 +9,10 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework import ip
+from app.framework.security import AUTHENTICATED
 from app.framework.web.request import Params
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import AUTHENTICATED
 
 # IP 查到的地区编号不在 area.csv 里时的返回值
 UNKNOWN_AREA = "未知"

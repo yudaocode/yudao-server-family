@@ -8,11 +8,12 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.security import require_permission
 from app.framework.web.params import QueryBinder
 from app.framework.web.request import Params
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import require_permission, tenant_scope
+from app.framework.web.security import tenant_scope
 from app.system.auth.router import client_of
 from app.system.auth.service import AdminAuthService
 from app.system.error_code import LOGIN_LOG_TYPE_LOGOUT_DELETE

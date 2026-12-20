@@ -5,9 +5,10 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.security import require_permission
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import authorize, require_permission
+from app.framework.web.security import authorize
 from app.infra.redis.monitor import RedisMonitorService
 
 

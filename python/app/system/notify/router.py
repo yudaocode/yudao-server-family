@@ -8,19 +8,12 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.framework.security import USER_TYPE_ADMIN
+from app.framework.security import AUTHENTICATED, USER_TYPE_ADMIN, require_permission
 from app.framework.web.params import QueryBinder, default_int, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import (
-    AUTHENTICATED,
-    authorize,
-    login_user,
-    operator,
-    require_permission,
-    tenant_scope,
-)
+from app.framework.web.security import authorize, login_user, operator, tenant_scope
 from app.system.error_code import STATUS_ENABLE
 from app.system.notify.schemas import (
     NotifyMessageRespVO,

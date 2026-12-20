@@ -1,9 +1,9 @@
 """令牌提取、请求头编号、AntPathMatcher 语义与 Java 字符串工具。"""
 
 from app.framework.common.util.text import has_text, trim_control
-from app.framework.security import obtain_authorization
+from app.framework.security import ant_match, obtain_authorization
 from app.framework.tenant import TenantScope
-from app.framework.web.security import ant_match, parse_long_header
+from app.framework.web.security import parse_long_header
 
 
 def test_obtain_authorization() -> None:

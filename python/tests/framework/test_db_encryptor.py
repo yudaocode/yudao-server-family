@@ -1,11 +1,11 @@
-"""framework.db_encryptor：期望值来自 hutool 5.8.48（JDK 17.0.17）以默认密钥实跑（同 Go 参照
+"""framework.db.encryptor：期望值来自 hutool 5.8.48（JDK 17.0.17）以默认密钥实跑（同 Go 参照
 go/internal/framework/db/encrypt_test.go，来源 output/go/datasource-probe）。"""
 
 from __future__ import annotations
 
 import pytest
 
-from app.framework.db_encryptor import DEFAULT_ENCRYPTOR_PASSWORD, DecryptError, Encryptor
+from app.framework.db.encryptor import DEFAULT_ENCRYPTOR_PASSWORD, DecryptError, Encryptor
 
 ENCRYPTED = {
     "": "AOY0PxDQpIocg5/NKCUmKA==",

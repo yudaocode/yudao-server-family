@@ -9,10 +9,10 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.captcha.engine import CaptchaEngine, Generated, RepError
+from app.framework.security import PERMIT_ALL_TENANT_IGNORE
 from app.framework.web.request import Int32, Int64, ReqModel, decode_json
 from app.framework.web.result import raw_json
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import PERMIT_ALL_TENANT_IGNORE
 
 
 class CaptchaReqVO(ReqModel):
