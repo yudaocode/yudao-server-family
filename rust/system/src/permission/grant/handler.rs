@@ -18,12 +18,13 @@ use super::dto::{
     PermissionAssignRoleDataScopeReqVo, PermissionAssignRoleMenuReqVo,
     PermissionAssignUserRoleReqVo,
 };
-use super::role;
 use super::service;
 use crate::Ctx;
 use crate::entity::menu;
 use crate::enums::role_code;
-use crate::tenant::tenant::service as tenant_service;
+use crate::permission::role;
+use crate::permission::service::{menus_by_ids, user_role_ids};
+use crate::tenant::service as tenant_service;
 
 pub(crate) fn admin_router() -> Router<Ctx> {
     Access::AUTHENTICATED.apply(
@@ -75,7 +76,7 @@ async fn get_role_menu_list(
     let role = role::repo::select_by_id(&ctx.db, &caller.tenant, role_id).await?;
     let ids: BTreeSet<i64> = match role {
         Some(role) if role.code == role_code::SUPER_ADMIN => {
-            service::menus_by_ids(&ctx.db, &all_menu_ids(&ctx).await?)
+            menus_by_ids(&ctx.db, &all_menu_ids(&ctx).await?)
                 .await?
                 .into_iter()
                 .map(|menu| menu.id)
@@ -150,7 +151,7 @@ async fn get_user_role_list(
     params: RequestParams,
 ) -> Result<CommonResult<Vec<JsonLong>>> {
     let user_id = params.required_long("userId")?;
-    let ids: BTreeSet<i64> = service::user_role_ids(&ctx.db, &caller.tenant, user_id)
+    let ids: BTreeSet<i64> = user_role_ids(&ctx.db, &caller.tenant, user_id)
         .await?
         .into_iter()
         .collect();

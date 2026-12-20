@@ -1,15 +1,9 @@
-//! 部门与岗位，对应 Java `controller.admin.dept`、`service.dept`。
+//! 部门，对应 Java `controller.admin.dept` 下的 `DeptController`、`DeptServiceImpl`、`DeptMapper`；岗位是平级的
+//! `post`。
 
-#[allow(clippy::module_inception)] // 与 Java 分组对齐：dept 分组下的 dept 功能
-pub(crate) mod dept;
-pub(crate) mod post;
+mod dto;
+mod handler;
+pub(crate) mod repo;
+pub(crate) mod service;
 
-use axum::Router;
-
-use crate::Ctx;
-
-pub(crate) fn admin_router() -> Router<Ctx> {
-    Router::new()
-        .merge(dept::admin_router())
-        .merge(post::admin_router())
-}
+pub(crate) use handler::admin_router;

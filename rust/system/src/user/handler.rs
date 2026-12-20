@@ -19,11 +19,11 @@ use super::import;
 use super::repo::{self, UserPageQuery};
 use super::service::UserService;
 use crate::Ctx;
-use crate::dept::{dept, post};
 use crate::dict::load_dict_table;
 use crate::enums::dict_types;
 use crate::permission::service as permission;
 use crate::support::{Actor, parse_long_set};
+use crate::{dept, post};
 
 pub(crate) fn admin_router() -> Router<Ctx> {
     Access::AUTHENTICATED.apply(

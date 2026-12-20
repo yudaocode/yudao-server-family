@@ -17,8 +17,8 @@ use crate::error_code::{
     TENANT_NOT_EXISTS, TENANT_WEBSITE_DUPLICATE,
 };
 use crate::logger::operate_log;
+use crate::permission::grant::service as grant;
 use crate::permission::role;
-use crate::permission::service as permission;
 use crate::tenant::package::service as package_service;
 use crate::user::UserSaveReqVo;
 
@@ -137,10 +137,10 @@ pub(crate) async fn update_tenant_role_menu<C: ConnectionTrait>(
         let wanted = if role.code == role_code::TENANT_ADMIN {
             menu_ids.clone()
         } else {
-            let existing = permission::get_role_menu_ids(db, &tenant, role.id).await?;
+            let existing = grant::get_role_menu_ids(db, &tenant, role.id).await?;
             existing.intersection(menu_ids).copied().collect()
         };
-        permission::assign_role_menu(db, &tenant, operator.clone(), role.id, &wanted).await?;
+        grant::assign_role_menu(db, &tenant, operator.clone(), role.id, &wanted).await?;
     }
     Ok(())
 }
@@ -237,7 +237,7 @@ impl<'a> TenantAdminService<'a> {
             Some(role_type::SYSTEM),
         )
         .await?;
-        permission::assign_role_menu(
+        grant::assign_role_menu(
             &txn,
             &new_tenant,
             operator.clone(),
@@ -267,7 +267,7 @@ impl<'a> TenantAdminService<'a> {
             user_req,
         )
         .await?;
-        permission::assign_user_role(
+        grant::assign_user_role(
             &txn,
             &new_tenant,
             operator.clone(),

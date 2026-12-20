@@ -17,7 +17,7 @@ use crate::error_code::{
     TENANT_PACKAGE_USED,
 };
 use crate::support::{parse_long_set, to_json_ids};
-use crate::tenant::tenant::service as tenant_service;
+use crate::tenant::service as tenant_service;
 
 /// Java `validTenantPackage`：存在且启用。
 pub(crate) async fn valid_tenant_package<C: ConnectionTrait>(

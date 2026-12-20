@@ -17,7 +17,7 @@ use crate::error_code::{
     MENU_PARENT_ERROR, MENU_PARENT_NOT_DIR_OR_MENU, MENU_PARENT_NOT_EXISTS,
 };
 use crate::permission::service as permission;
-use crate::tenant::tenant::service as tenant_service;
+use crate::tenant::service as tenant_service;
 
 pub(super) struct MenuService<'a> {
     ctx: &'a Ctx,

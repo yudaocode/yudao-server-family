@@ -38,7 +38,8 @@ mod notice;
 mod notify;
 mod oauth2;
 mod permission;
-mod security_backend;
+mod post;
+mod security;
 mod sms;
 mod social;
 mod support;
@@ -221,6 +222,7 @@ pub fn admin_router(ctx: Ctx) -> Router {
         .merge(auth::admin_router())
         .merge(captcha::admin_router())
         .merge(dept::admin_router())
+        .merge(post::admin_router())
         .merge(dict::admin_router())
         .merge(user::admin_router())
         .merge(logger::admin_router())
@@ -237,7 +239,7 @@ pub fn admin_router(ctx: Ctx) -> Router {
 
 /// 认证、权限、租户校验的实现，由 server 装到全局认证层。
 pub fn security(ctx: Ctx) -> Security {
-    Security::new(security_backend::SystemSecurity(ctx))
+    Security::new(security::SystemSecurity(ctx))
 }
 
 /// 字典数据来源，由 server 注入到 infra（Excel 导出的字典列）。

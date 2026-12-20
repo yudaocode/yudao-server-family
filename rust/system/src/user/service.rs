@@ -20,7 +20,6 @@ use super::import::{
 };
 use super::repo::{self, UserPageQuery};
 use crate::Ctx;
-use crate::dept::{dept, post};
 use crate::dict::dict_data;
 use crate::entity::user::{self, Column};
 use crate::enums::{common_status, role_code};
@@ -34,6 +33,7 @@ use crate::oauth2::token::{clear_cached_tokens, remove_user_tokens};
 use crate::permission::service as permission;
 use crate::support::{Actor, to_json_ids};
 use crate::tenant::TenantService;
+use crate::{dept, post};
 
 /// Java `BCryptPasswordEncoder(4)`，`$2a$` 前缀与 Spring 一致。
 pub(crate) fn encode_password(password: &str) -> Result<String> {
