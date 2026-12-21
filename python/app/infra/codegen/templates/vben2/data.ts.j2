@@ -1,0 +1,111 @@
+<% set state = namespace(method="$dictMethod") %>
+import type {BasicColumn, FormSchema} from '@/components/Table'
+import {useRender} from '@/components/Table'
+import {DICT_TYPE, getDictOptions} from '@/utils/dict'
+
+export const columns: BasicColumn[] = [
+<% for c in columns %>
+    <% if c.list_operation_result %>
+        <% if c.java_type == "LocalDateTime" %>
+  {
+    title: '<%= c.column_comment %>',
+    dataIndex: '<%= c.java_field %>',
+    width: 180,
+    customRender: ({ text }) => {
+      return useRender.renderDate(text)
+    },
+  },
+        <% elif c.dict_type %>
+  {
+    title: '<%= c.column_comment %>',
+    dataIndex: '<%= c.java_field %>',
+    width: 180,
+    customRender: ({ text }) => {
+      return useRender.renderDict(text, DICT_TYPE.<%= c.dict_type_upper %>)
+    },
+  },
+        <% else %>
+  {
+    title: '<%= c.column_comment %>',
+    dataIndex: '<%= c.java_field %>',
+    width: 160,
+  },
+        <% endif %>
+    <% endif %>
+<% endfor %>
+]
+
+<% set widgets = {"select": "Select", "radio": "RadioButtonGroup", "checkbox": "Checkbox"} %>
+<% for operation in ("search", "create", "update") %>
+    <% set search = operation == "search" %>
+    <% set indent = "      " if operation == "update" else "        " %>
+    <% if not loop.first %>
+
+
+    <% endif %>
+export const <%= operation %>FormSchema: FormSchema[] = [
+    <% if not search %>
+  {
+    label: '编号',
+    field: 'id',
+    show: false,
+    component: 'Input',
+  },
+    <% endif %>
+    <% for c in columns %>
+        <% if (c.list_operation if search else c.create_operation if operation == "create" else c.update_operation) %>
+            <%# Velocity 对其他类型沿用上一次绑定的 dictMethod #%>
+            <% if c.java_type in ("Integer", "Long", "Byte", "Short") %>
+                <% set state.method = "number" %>
+            <% elif c.java_type == "String" %>
+                <% set state.method = "string" %>
+            <% elif c.java_type == "Boolean" %>
+                <% set state.method = "boolean" %>
+            <% endif %>
+            <% if search or not c.primary_key %>
+  {
+    label: '<%= c.column_comment %>',
+    field: '<%= c.java_field %>',
+                <% if not search and not c.nullable %>
+    required: true,
+                <% endif %>
+                <% if c.html_type == "input" %>
+    component: 'Input',
+                <% elif not search and c.html_type in ("imageUpload", "fileUpload") %>
+    component: 'FileUpload',
+    componentProps: {
+      fileType: '<%= "image" if c.html_type == "imageUpload" else "file" %>',
+      maxCount: 1,
+    },
+                <% elif not search and c.html_type == "editor" %>
+    component: 'Editor',
+                <% elif c.html_type in widgets and (not search or c.html_type != "checkbox") %>
+    component: '<%= widgets[c.html_type] %>',
+    componentProps: {
+                    <% if c.dict_type %>
+<%= indent %>options: getDictOptions(DICT_TYPE.<%= c.dict_type_upper %>, '<%= state.method %>'),
+                    <% else %>
+<%= indent %>options:<%= " " if search else "" %>[],
+                    <% endif %>
+    },
+                <% elif c.html_type == "datetime" %>
+    component: '<%= "RangePicker" if search else "DatePicker" %>',
+    componentProps: {
+      showTime: true,
+      format: 'YYYY-MM-DD HH:mm:ss',
+      valueFormat: '<%= "YYYY-MM-DD HH:mm:ss" if search else "x" %>',
+                    <% if search %>
+      allowClear: true,
+                    <% endif %>
+    },
+                <% elif not search and c.html_type == "textarea" %>
+    component: 'InputTextArea',
+                <% endif %>
+                <% if search %>
+    colProps: { span: 8 },
+                <% endif %>
+  },
+            <% endif %>
+        <% endif %>
+    <% endfor %>
+]<% endfor %>

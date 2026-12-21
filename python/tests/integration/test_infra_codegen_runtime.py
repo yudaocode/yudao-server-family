@@ -1,5 +1,5 @@
 """代码生成的生成物经真实 HTTP 运行（MySQL 与 PostgreSQL）：在本轮专用库建普通业务表，经 CodegenService 导入与生成，
-把生成的包挂到 app 包下，按包说明登记路由与 API 日志元数据，再用超级管理员调用生成的六个接口。
+把生成的包挂到 app 包下，按包说明登记路由与 API 日志元数据，再用超级管理员调用生成的接口。
 
 - 业务主键 inventory_no、没有租户、审计与 deleted 列的表：新增（PostgreSQL 取 `<表名>_seq`）、详情、分页、修改、物理
   删除与批量删除；原生 DATE、TIME 的响应为 `[年,月,日]`、`[时,分,秒]`，DECIMAL 的 JSON 数字原文保留末尾零；日期区间、
@@ -15,11 +15,13 @@
 from __future__ import annotations
 
 import importlib
+import io
 import json
 import math
 import re
 import secrets
 import sys
+import zipfile
 from collections.abc import Iterator
 from datetime import datetime
 from decimal import Decimal
@@ -1042,5 +1044,76 @@ async def test_generated_leading_underscore_attributes_over_http(env: Env, gener
         assert await env.sql(select, id=row_id) == [("二", "1.5", "通")]
         text, data = await _ok(admin, "GET", base + "/get", id=row_id)
         assert (data["_1"], data["$price"], data["ordinaryPrice"]) == ("二", "1.5", "通"), text
+    finally:
+        await _drop_table(env, table_name)
+
+
+async def test_tree_and_vben2_over_http(env: Env, generated_root: Path) -> None:
+    """按实际列编号保存树表，逐字节对照两套预览和下载，再挂载生成的树表验证写入和租户边界。"""
+    business = "tree" + secrets.token_hex(3)
+    table_name = "pyrun_" + business
+    await _create_table(
+        env,
+        table_name,
+        "id",
+        [
+            ("pid", "bigint NOT NULL", "int8 NOT NULL", "父编号"),
+            ("title", "varchar(64) NOT NULL", "varchar(64) NOT NULL", "标题"),
+            *BASE,
+        ],
+    )
+    try:
+        admin, other = await super_admin(env), await super_admin(env)
+        [table_id] = await _codegen(env).create_codegen_list(1, "it", 0, [table_name])
+        _, detail = await _ok(admin, "GET", "/infra/codegen/detail", tableId=table_id)
+        table = detail["table"]
+        table.update(
+            moduleName=MODULE, businessName=business, parentMenuId=1, className="Pyrun" + business.capitalize()
+        )
+        columns = detail["columns"]
+        ids = {c["columnName"]: c["id"] for c in columns}
+        for front in (30, 20):
+            table["frontType"] = front
+            if front == 20:
+                table.update(templateType=2, treeParentColumnId=ids["pid"], treeNameColumnId=ids["title"])
+            await _ok(admin, "PUT", "/infra/codegen/update", json.dumps({"table": table, "columns": columns}))
+            _, preview = await _ok(admin, "GET", "/infra/codegen/preview", tableId=table_id)
+            headers = {"Authorization": "Bearer " + admin.token, "tenant-id": str(admin.tenant_id)}
+            response = await env.client.get(
+                "/admin-api/infra/codegen/download", params={"tableId": table_id}, headers=headers
+            )
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                assert archive.namelist() == [file["filePath"] for file in preview]
+                for file in preview:
+                    assert archive.read(file["filePath"]) == file["code"].encode()
+            if front == 30:
+                assert any(file["filePath"].endswith("Modal.vue") for file in preview)
+            else:
+                assert any("handleTree(data, 'id', 'pid')" in file["code"] for file in preview)
+
+        router, _ = await _mount(env, generated_root, table_id, business)
+        base = f"/{MODULE}/{business}"
+        assert len(router.API_ROUTES) == 5
+        root_body = json.dumps({"pid": 0, "title": "甲"})
+        _, root = await _ok(admin, "POST", base + "/create", root_body)
+        child_body = json.dumps({"pid": root, "title": "甲"})
+        _, child = await _ok(admin, "POST", base + "/create", child_body)
+        _, rows = await _ok(admin, "GET", base + "/list")
+        assert [row["id"] for row in rows] == [child, root]
+        assert (await _ok(other, "GET", base + "/list"))[1] == []
+        for actor, method, body, error in [
+            (other, "POST", child_body, "父级"),
+            (admin, "POST", child_body, "已经存在该标题"),
+            (admin, "PUT", json.dumps({"id": root, "pid": root, "title": "甲"}), "不能设置自己为父"),
+            (admin, "PUT", json.dumps({"id": root, "pid": child, "title": "甲"}), "不能设置自己的子"),
+        ]:
+            _, result = await _call(actor, method, base + ("/update" if method == "PUT" else "/create"), body)
+            assert result["code"] != 0 and result["msg"].startswith(error), result
+        _, result = await _call(admin, "DELETE", base + "/delete", id=root)
+        assert result["code"] != 0 and "无法删除" in result["msg"]
+        await _ok(admin, "PUT", base + "/update", json.dumps({"id": child, "pid": 0, "title": "乙"}))
+        await _ok(admin, "DELETE", base + "/delete", id=root)
+        _, rows = await _ok(admin, "GET", base + "/list")
+        assert [(row["pid"], row["title"]) for row in rows] == [(0, "乙")]
     finally:
         await _drop_table(env, table_name)

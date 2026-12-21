@@ -15,6 +15,9 @@ export interface <%= simple_class_name %> {
   <% for column in columns %>
 <% include "vue3/api_field.ts.j2" %>
   <% endfor %>
+<% if is_tree %>
+    children?: <%= simple_class_name %>[];
+<% endif %>
 <%# Velocity 把「  ## 特殊：主子表专属逻辑」行首的两个空格接到第一个子表属性那一行的输出上 #%>
 <% if merges_subs and subs %>
 <% for s in subs %>
@@ -31,10 +34,17 @@ export interface <%= simple_class_name %> {
 
 // <%= table.class_comment %> API
 export const <%= simple_class_name %>Api = {
+<% if is_tree %>
+  // 查询<%= table.class_comment %>列表
+  get<%= simple_class_name %>List: async (params) => {
+    return await request.get({ url: `<%= base_url %>/list`, params })
+  },
+<% else %>
   // 查询<%= table.class_comment %>分页
   get<%= simple_class_name %>Page: async (params: any) => {
     return await request.get({ url: `<%= base_url %>/page`, params })
   },
+<% endif %>
 
   // 查询<%= table.class_comment %>详情
   get<%= simple_class_name %>: async (id: number) => {
@@ -56,10 +66,12 @@ export const <%= simple_class_name %>Api = {
     return await request.delete({ url: `<%= base_url %>/delete?id=` + id })
   },
 
+<% if not is_tree %>
   /** 批量删除<%= table.class_comment %> */
   delete<%= simple_class_name %>List: async (ids: number[]) => {
     return await request.delete({ url: `<%= base_url %>/delete-list?ids=${ids.join(',')}` })
   },
+<% endif %>
 
   // 导出<%= table.class_comment %> Excel
   export<%= simple_class_name %>: async (params) => {

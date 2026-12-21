@@ -1,5 +1,5 @@
-"""代码生成引擎：sql/sql.sql 与 Vue3 的三个文件对照 Java 实跑的摘要；生成的 Python 后端代码过 ruff、ruff format、
-mypy（strict），并导入后与同表字段核对（对应 Go 参照 engine_test.go 的 go vet）。
+"""代码生成引擎：sql/sql.sql 与 Vue3 Element Plus、Vben2 的前端文件对照 Java 实跑的摘要。
+生成的 Python 后端代码过 ruff、ruff format、mypy（strict），导入后核对字段。
 
 fixtures.json、golden.json 原样复制自 Go 参照 `go/internal/infra/codegen/testdata`（Java 9be291b8 CodegenEngine 实跑，
 来源见 golden.json 的 source）。
@@ -52,6 +52,57 @@ def _load() -> list[dict[str, Any]]:
 
 
 CASES = _load()
+
+
+def _extra_front_cases() -> list[dict[str, Any]]:
+    golden = json.loads((FIXTURES / "vben2-golden.json").read_text(encoding="utf-8"))["cases"]
+    base = {case["name"]: case for case in CASES}
+    cases = []
+    for item in golden:
+        if item["case"] == "tree":
+            case = base["one"]
+            columns = list(case["columns"])
+            columns.insert(
+                2,
+                {
+                    **columns[1],
+                    "id": 999,
+                    "column_name": "parent_id",
+                    "column_comment": "父编号",
+                    "java_type": "Long",
+                    "java_field": "parentId",
+                    "list_operation_condition": "=",
+                },
+            )
+            cases.append(
+                {
+                    **case,
+                    "name": "tree",
+                    "columns": columns,
+                    "table": {
+                        **case["table"],
+                        "template_type": 2,
+                        "tree_parent_column_id": 999,
+                        "tree_name_column_id": 102,
+                    },
+                    "files": item["files"],
+                }
+            )
+            continue
+        case = base[item["case"]]
+        cases.append(
+            {
+                **case,
+                "name": "vben2-" + item["case"],
+                "table": {**case["table"], "front_type": 30},
+                "error": item.get("error", False),
+                "files": item.get("files", []),
+            }
+        )
+    return cases
+
+
+FRONT_CASES = CASES + _extra_front_cases()
 
 
 def _column(position: int, name: str, java_type: str, **overrides: Any) -> dict[str, Any]:
@@ -180,7 +231,7 @@ EXTRA_CASES = [
 ]
 
 
-@pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
+@pytest.mark.parametrize("case", FRONT_CASES, ids=[case["name"] for case in FRONT_CASES])
 def test_execute_matches_java(case: dict[str, Any]) -> None:
     if case["error"]:
         with pytest.raises(engine.TemplateError):
@@ -198,10 +249,20 @@ def test_execute_matches_java(case: dict[str, Any]) -> None:
     assert [file.path for file in files[:7]] == [f"python/app/{module}/{business}/{name}.py" for name in names]
 
 
+def test_tree_fields() -> None:
+    case = next(item for item in FRONT_CASES if item["name"] == "tree")
+    table = {**case["table"], "tree_name_column_id": 103}
+    files = engine.execute("MYSQL", table, case["columns"])
+    assert any("label: 'sex'" in file.code for file in files if file.path.endswith("Form.vue"))
+    for field in ("tree_parent_column_id", "tree_name_column_id"):
+        with pytest.raises(engine.TemplateError):
+            engine.execute("MYSQL", {**table, field: None}, case["columns"])
+
+
 def test_unsupported_templates() -> None:
-    """树表与其它前端不支持；主子表的三种主表模板见 test_engine_master.py。"""
+    """其它前端与未知模板不支持；主子表的三种主表模板见 test_engine_master.py。"""
     base = CASES[0]
-    for front_type, template_type in ((10, 1), (30, 1), (40, 1), (20, 2), (30, 10), (40, 11), (10, 12)):
+    for front_type, template_type in ((10, 1), (40, 1), (20, 99), (30, 99), (40, 11), (10, 12)):
         table = {**base["table"], "front_type": front_type, "template_type": template_type}
         with pytest.raises(engine.UnsupportedTemplateError):
             engine.execute("MYSQL", table, base["columns"])
@@ -565,7 +626,8 @@ def test_generated_python_checks(tmp_path: Path) -> None:
         if entry.name != "__pycache__":
             (app / entry.name).symlink_to(entry)
     checks, dirs = [], []
-    for index, case in enumerate([*CASES, *EXTRA_CASES]):
+    tree = next(item for item in FRONT_CASES if item["name"] == "tree")
+    for index, case in enumerate([*CASES, *EXTRA_CASES, tree]):
         if case["error"]:
             continue
         table = case["table"]
@@ -585,8 +647,10 @@ def test_generated_python_checks(tmp_path: Path) -> None:
         want = _expected(case)
         admin = want.pop("admin")
         ops = [("POST", "create"), ("PUT", "update"), ("DELETE", "delete"), ("DELETE", "delete-list")]
-        ops += [("GET", "get"), ("GET", "page")]
-        permission = {"delete-list": "delete", "get": "query", "page": "query"}
+        if ctx.is_tree:
+            ops.pop()  # 树表没有批量删除
+        ops += [("GET", "get"), ("GET", "list" if ctx.is_tree else "page")]
+        permission = {"delete-list": "delete", "get": "query", "page": "query", "list": "query"}
         want["routes"] = [
             [
                 [method],

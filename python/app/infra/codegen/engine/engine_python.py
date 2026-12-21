@@ -386,6 +386,12 @@ class PyContext:
     field_attr: str = ""
     field_alias: str | None = None
     error_exists: str = ""
+    # 仅树表生成以下错误码，名称保留 Java errorcode.vm 的拼写。
+    tree_errors: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def query_vo(self) -> str:
+        return self.klass + ("ListReqVO" if self.tree_errors else "PageReqVO")
 
     @property
     def merges(self) -> bool:
@@ -508,10 +514,11 @@ class PyContext:
             if any(name in text for text in save)
         }
         first: dict[str, set[str]] = {
-            "app.framework.common.pojo": {"PageParam"},
             "app.framework.web.request": markers | {"ReqModel"},
             "app.framework.web.result": {"RespModel"},
         }
+        if not self.tree_errors:
+            first["app.framework.common.pojo"] = {"PageParam"}
         rules = {name for name in ("NotEmpty", "NotNull") if any(f"{name}(" in text for text in save)}
         if rules:
             first["app.framework.web.validation"] = rules
@@ -550,7 +557,8 @@ class PyContext:
             sqlalchemy.add("true")
         if "json_array_contains_if_present" in helpers:
             sqlalchemy |= {"not_", "or_"}
-        db = {"audit_values", "first_mapping", "insert_returning_id", "paginate"}
+        db = {"audit_values", "first_mapping", "insert_returning_id"}
+        db.add("one_mapping" if self.tree_errors else "paginate")
         db |= {"not_deleted"} if any(py.has_deleted for py in self.contexts) else set()
         db |= {
             name
@@ -558,12 +566,13 @@ class PyContext:
             if self.uses(self.page_columns, name + "(")
         }
         first: dict[str, set[str]] = {
-            "app.framework.common.pojo": {"PageResult", "PageParam"} if self.erp else {"PageResult"},
             "app.framework.db": db,
             "app.framework.tenant": {"TenantScope"},
             self.package + ".models": {py.table_var for py in self.contexts},
-            self.package + ".schemas": {self.klass + "PageReqVO"},
+            self.package + ".schemas": {self.query_vo},
         }
+        if not self.tree_errors:
+            first["app.framework.common.pojo"] = {"PageResult", "PageParam"} if self.erp else {"PageResult"}
         return import_section(stdlib, {"sqlalchemy": sqlalchemy, "sqlalchemy.ext.asyncio": {"AsyncSession"}}, first)
 
     @property
@@ -571,12 +580,15 @@ class PyContext:
         first: dict[str, set[str]] = {
             "app.framework.db": {"Database"},
             "app.framework.common.exception": {"ServiceException"},
-            "app.framework.common.pojo": {"PageResult"},
             "app.framework.tenant": {"TenantScope"},
             self.package: {"repository"},
             self.package + ".error_code": {self.error_not_exists},
-            self.package + ".schemas": {self.klass + "PageReqVO", self.klass + "SaveReqVO"},
+            self.package + ".schemas": {self.query_vo, self.klass + "SaveReqVO"},
         }
+        if self.tree_errors:
+            first[self.package + ".error_code"].update(self.tree_errors.values())
+        else:
+            first["app.framework.common.pojo"] = {"PageResult"}
         if self.merges or self.erp:
             first[self.package + ".schemas"] |= {sub.klass + "SaveReqVO" for sub in self.subs}
         if self.erp:
@@ -585,7 +597,9 @@ class PyContext:
             first[self.package + ".error_code"] |= {sub.error_exists for sub in self.subs if not sub.many}
         if any(py.uses(py.save_columns, "encode_list(", "to_model") for py in self.contexts):
             first[self.package + ".models"] = {"encode_list"}
-        stdlib: dict[str, set[str]] = {"collections.abc": {"Sequence"}, "typing": {"Any"}}
+        stdlib: dict[str, set[str]] = {"typing": {"Any"}}
+        if not self.tree_errors:
+            stdlib["collections.abc"] = {"Sequence"}
         if self.merges:
             stdlib["datetime"] = {"datetime"}
         third: dict[str, set[str]] = {"sqlalchemy": {"RowMapping"}, "sqlalchemy.ext.asyncio": {"AsyncSession"}}
@@ -597,15 +611,17 @@ class PyContext:
         first: dict[str, set[str]] = {
             "app.framework.apilog.routes": {"Route"},
             "app.framework.security": access,
-            "app.framework.web.params": {"QueryBinder", "required_long", "required_long_list"},
+            "app.framework.web.params": {"QueryBinder", "required_long"},
             "app.framework.web.request": {"Params", "bind_json"},
             "app.framework.web.result": {"success"},
             "app.framework.web.routing": {"RouteGroup"},
             "app.framework.web.security": {"operator", "tenant_scope"},
-            self.package + ".schemas": {self.klass + name for name in ("PageReqVO", "RespVO", "SaveReqVO")},
+            self.package + ".schemas": {self.query_vo, self.klass + "RespVO", self.klass + "SaveReqVO"},
             self.package + ".service": {self.klass + "Service"},
         }
         stdlib: dict[str, set[str]] = {}
+        if not self.tree_errors:
+            first["app.framework.web.params"].add("required_long_list")
         if self.merges:
             # 主表的请求体带子表：按 Jackson 流式读取，子表字段逐层转换后再校验（见 router 的 _bind_save）
             stdlib = {"datetime": {"tzinfo"}, "typing": {"Any"}}
@@ -693,6 +709,16 @@ def new_py_context(ctx: GenContext) -> PyContext:
         error_not_exists=py_identifier(ctx.simple_class_name_underline_case.upper() + "_NOT_EXISTS"),
         admin_scene=ctx.table["scene"] != SCENE_APP if master is None else master.admin_scene,
     )
+    if ctx.tree_name_column is not None:
+        prefix = py.error_not_exists.removesuffix("_NOT_EXISTS")
+        name = to_underline_case(ctx.tree_name_column.java_field).upper()
+        py.tree_errors = {
+            "children": prefix + "_EXITS_CHILDREN",
+            "missing": prefix + "_PARENT_NOT_EXITS",
+            "self": prefix + "_PARENT_ERROR",
+            "duplicate": py_identifier(f"{prefix}_{name}_DUPLICATE"),
+            "cycle": prefix + "_PARENT_IS_CHILD",
+        }
     primary = ctx.primary_column
     for c, attr in zip(ctx.columns, _attrs(ctx.columns), strict=True):
         base_name = "" if c is primary else base_column_name(c, ctx.db_type)

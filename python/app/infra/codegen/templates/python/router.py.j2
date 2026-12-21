@@ -1,6 +1,6 @@
 """<%= py_comment(("管理后台 - " if py.admin_scene else "用户 App - ") + table.class_comment) %>，对应 Java <%= py.klass %>Controller。
 
-生成创建、更新、删除、批量删除、详情、分页六个接口<% if py.merges %>与各子表按关联字段的查询接口<% elif py.erp %>与各子表的分页、创建、更新、删除、批量删除、详情接口<% endif %>。导出 Excel（GET /export-excel）未生成：同一次生成的 Vue3 页面、
+生成创建、更新、删除、<% if is_tree %>详情、列表五个接口<% else %>批量删除、详情、分页六个接口<% endif %><% if py.merges %>与各子表按关联字段的查询接口<% elif py.erp %>与各子表的分页、创建、更新、删除、批量删除、详情接口<% endif %>。导出 Excel（GET /export-excel）未生成：同一次生成的 Vue3 页面、
 API 与菜单 SQL 仍带导出按钮、exportXxx 请求与 export 权限（与 Java 模板相同），Excel 阶段补齐前该操作不可用，部署时
 请隐藏按钮或不分配 export 权限。API_ROUTES 是这些接口在 API 访问日志里的 Java 元数据（@Tag、@Operation）。
 """
@@ -15,9 +15,15 @@ API_ROUTES = {
     f"POST {_PREFIX}/create": Route(_TAG, <%= py_str("创建" + table.class_comment) %>),
     f"PUT {_PREFIX}/update": Route(_TAG, <%= py_str("更新" + table.class_comment) %>),
     f"DELETE {_PREFIX}/delete": Route(_TAG, <%= py_str("删除" + table.class_comment) %>),
+<% if not is_tree %>
     f"DELETE {_PREFIX}/delete-list": Route(_TAG, <%= py_str("批量删除" + table.class_comment) %>),
+<% endif %>
     f"GET {_PREFIX}/get": Route(_TAG, <%= py_str("获得" + table.class_comment) %>),
+<% if is_tree %>
+    f"GET {_PREFIX}/list": Route(_TAG, <%= py_str("获得" + table.class_comment + "列表") %>),
+<% else %>
     f"GET {_PREFIX}/page": Route(_TAG, <%= py_str("获得" + table.class_comment + "分页") %>),
+<% endif %>
 <% for sub in py.subs %>
 <% set sub_path = sub.segment %>
 <% if py.erp %>
@@ -123,6 +129,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service) -> None:
         scope = await tenant_scope(request)
         await service.delete_<%= py.method %>(scope, operator(request), row_id)
         return success(True)
+<% if not is_tree %>
 
     @routes.route(
         "DELETE",
@@ -135,6 +142,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service) -> None:
         scope = await tenant_scope(request)
         await service.delete_<%= py.method %>_list(scope, operator(request), ids.values)
         return success(True)
+<% endif %>
 
     @routes.route(
         "GET",
@@ -150,22 +158,37 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service) -> None:
 
     @routes.route(
         "GET",
+<% if is_tree %>
+        <%= py_str(base_url + "/list") %>,
+        <%= py.access(permission_prefix, "query") %>,
+        summary=<%= py_str("获得" + table.class_comment + "列表") %>,
+    )
+    async def get_list(request: Request) -> Response:
+<% else %>
         <%= py_str(base_url + "/page") %>,
         <%= py.access(permission_prefix, "query") %>,
         summary=<%= py_str("获得" + table.class_comment + "分页") %>,
     )
     async def page(request: Request) -> Response:
+<% endif %>
         binder = await QueryBinder.of(request)
-        req = <%= py.klass %>PageReqVO(
+        req = <%= py.query_vo %>(
+<% if not is_tree %>
             page=binder.page(),
+<% endif %>
 <% for column in py.page_columns %>
             <%= py.col(column).attr %>=<%= py.col(column).query_bind %>,
 <% endfor %>
         )
         binder.check()
         scope = await tenant_scope(request)
+<% if is_tree %>
+        rows = await service.get_<%= py.method %>_list(scope, req)
+        return success([<%= py.klass %>RespVO.of(row) for row in rows])
+<% else %>
         result = await service.get_<%= py.method %>_page(scope, req)
         return success(result.map(<%= py.klass %>RespVO.of).to_wire())
+<% endif %>
 <% for sub in py.subs %>
 <% set m = sub.method %>
 <% set resp = sub.klass + "RespVO" %>

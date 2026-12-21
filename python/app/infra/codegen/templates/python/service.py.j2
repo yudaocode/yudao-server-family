@@ -52,6 +52,9 @@ class <%= py.klass %>Service:
         if req.<%= py.pk_attr %> is not None and req.<%= py.pk_attr %> > 0:
             values[<%= py_str(py.pk_column) %>] = req.<%= py.pk_attr %>
         async with self._db.session() as session, session.begin():
+<% if is_tree %>
+            await self._validate_tree(session, scope, None, values)
+<% endif %>
 <% if py.merges %>
             now = self._db.now()
             row_id = await repository.insert_row(session, scope, values, now, operator)
@@ -83,6 +86,9 @@ class <%= py.klass %>Service:
 <% endif %>
         async with self._db.session() as session, session.begin():
             row_id = await self._validate_exists(session, scope, req.<%= py.pk_attr %>)
+<% if is_tree %>
+            await self._validate_tree(session, scope, row_id, values)
+<% endif %>
 <% if py.merges %>
             now = self._db.now()
             await repository.update_by_id(session, scope, row_id, values, now, operator)
@@ -102,6 +108,10 @@ class <%= py.klass %>Service:
         """删除<%= py_comment(table.class_comment) %>。<% if py.subs %>同一事务里删除各子表的关联数据。<% endif %>"""
         async with self._db.session() as session, session.begin():
             await self._validate_exists(session, scope, row_id)
+<% if is_tree %>
+            if await repository.has_children(session, scope, row_id):
+                raise ServiceException.of(<%= py.tree_errors.children %>)
+<% endif %>
 <% if py.subs %>
             now = self._db.now()
             await repository.delete_by_ids(session, scope, [row_id], now, operator)
@@ -112,6 +122,40 @@ class <%= py.klass %>Service:
             await repository.delete_by_ids(session, scope, [row_id], self._db.now(), operator)
 <% endif %>
 
+<% if is_tree %>
+    async def _validate_tree(
+        self,
+        session: AsyncSession,
+        scope: TenantScope,
+        row_id: int | None,
+        values: dict[str, Any],
+    ) -> None:
+        parent_id = values.get(<%= py_str(tree_parent_column.column_name) %>)
+        if parent_id is not None and parent_id != 0:
+            if parent_id == row_id:
+                raise ServiceException.of(<%= py.tree_errors.self %>)
+            parent = await repository.select_by_id(session, scope, parent_id)
+            if parent is None:
+                raise ServiceException.of(<%= py.tree_errors.missing %>)
+            if row_id is not None:
+                # 与 Java 的 Short.MAX_VALUE 一致，只在修改时检查上级链。
+                for _ in range(32767):
+                    ancestor = parent[<%= py_str(tree_parent_column.column_name) %>]
+                    if ancestor == row_id:
+                        raise ServiceException.of(<%= py.tree_errors.cycle %>)
+                    if ancestor is None or ancestor == 0:
+                        break
+                    parent = await repository.select_by_id(session, scope, ancestor)
+                    if parent is None:
+                        break
+        # Java 的 eq 绑定 null 后不会命中同级记录，SQLAlchemy 的 == None 则生成 IS NULL。
+        name = values.get(<%= py_str(tree_name_column.column_name) %>)
+        if parent_id is None or name is None:
+            return
+        sibling = await repository.select_sibling(session, scope, parent_id, name)
+        if sibling is not None and sibling[<%= py_str(py.pk_column) %>] != row_id:
+            raise ServiceException.of(<%= py.tree_errors.duplicate %>)
+<% else %>
     async def delete_<%= py.method %>_list(
         self,
         scope: TenantScope,
@@ -129,6 +173,7 @@ class <%= py.klass %>Service:
 <% else %>
             await repository.delete_by_ids(session, scope, ids, self._db.now(), operator)
 <% endif %>
+<% endif %>
 
     async def _validate_exists(self, session: AsyncSession, scope: TenantScope, row_id: int | None) -> int:
         if row_id is None or await repository.select_by_id(session, scope, row_id) is None:
@@ -144,14 +189,25 @@ class <%= py.klass %>Service:
         async with self._db.session() as session:
             return await repository.select_by_id(session, scope, row_id)
 
+<% if is_tree %>
+    async def get_<%= py.method %>_list(
+        self,
+        scope: TenantScope,
+        req: <%= py.query_vo %>,
+    ) -> list[RowMapping]:
+        """获得<%= py_comment(table.class_comment) %>列表。"""
+        async with self._db.session() as session:
+            return await repository.select_list(session, scope, req)
+<% else %>
     async def get_<%= py.method %>_page(
         self,
         scope: TenantScope,
-        req: <%= py.klass %>PageReqVO,
+        req: <%= py.query_vo %>,
     ) -> PageResult[RowMapping]:
         """获得<%= py_comment(table.class_comment) %>分页。"""
         async with self._db.session() as session:
             return await repository.select_page(session, scope, req)
+<% endif %>
 <% for sub in py.subs %>
 <% set m = sub.method %>
 <% set vo = sub.klass + "SaveReqVO" %>

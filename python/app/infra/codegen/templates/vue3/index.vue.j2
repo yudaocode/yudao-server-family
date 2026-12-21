@@ -88,6 +88,11 @@
         >
           <Icon icon="ep:download" class="mr-5px" /> 导出
         </el-button>
+<% if is_tree %>
+        <el-button type="danger" plain @click="toggleExpandAll">
+          <Icon icon="ep:sort" class="mr-5px" /> 展开/折叠
+        </el-button>
+<% else %>
         <el-button
             type="danger"
             plain
@@ -97,6 +102,7 @@
         >
           <Icon icon="ep:delete" class="mr-5px" /> 批量删除
         </el-button>
+<% endif %>
       </el-form-item>
     </el-form>
   </ContentWrap>
@@ -114,6 +120,16 @@
       @current-change="handleCurrentChange"
       @selection-change="handleRowCheckboxChange"
     >
+<% elif is_tree %>
+    <el-table
+      v-loading="loading"
+      :data="list"
+      :stripe="true"
+      :show-overflow-tooltip="true"
+      row-key="<%= primary_java_field %>"
+      :default-expand-all="isExpandAll"
+      v-if="refreshTable"
+    >
 <% else %>
     <el-table
         row-key="<%= primary_java_field %>"
@@ -124,7 +140,9 @@
         @selection-change="handleRowCheckboxChange"
     >
 <% endif %>
+<% if not is_tree %>
     <el-table-column type="selection" width="55" />
+<% endif %>
 <% if is_inner and subs %>
       <!-- 子表的列表 -->
       <el-table-column type="expand">
@@ -210,6 +228,9 @@
 import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
 import { isEmpty } from '@/utils/is'
 import { dateFormatter } from '@/utils/formatTime'
+<% if is_tree %>
+import { handleTree } from '@/utils/tree'
+<% endif %>
 import download from '@/utils/download'
 import { <%= simple_class_name %>Api, <%= simple_class_name %> } from '@/api/<%= table.module_name %>/<%= table.business_name %>'
 import <%= simple_class_name %>Form from './<%= simple_class_name %>Form.vue'
@@ -227,10 +248,14 @@ const { t } = useI18n() // 国际化
 
 const loading = ref(true) // 列表的加载中
 const list = ref<<%= simple_class_name %>[]>([]) // 列表的数据
+<% if not is_tree %>
 const total = ref(0) // 列表的总页数
+<% endif %>
 const queryParams = reactive({
+<% if not is_tree %>
   pageNo: 1,
   pageSize: 10,
+<% endif %>
   <% for column in columns %>
     <% if column.list_operation %>
       <% if (column.list_operation_condition == "BETWEEN") and (not column.is_collection) %>
@@ -248,9 +273,14 @@ const exportLoading = ref(false) // 导出的加载中
 const getList = async () => {
   loading.value = true
   try {
+<% if is_tree %>
+    const data = await <%= simple_class_name %>Api.get<%= simple_class_name %>List(queryParams)
+    list.value = handleTree(data, '<%= primary_java_field %>', '<%= tree_parent_column.java_field %>')
+<% else %>
     const data = await <%= simple_class_name %>Api.get<%= simple_class_name %>Page(queryParams)
     list.value = data.list
     total.value = data.total
+<% endif %>
   } finally {
     loading.value = false
   }
@@ -290,6 +320,7 @@ const handleDelete = async (id: number) => {
   } catch {}
 }
 
+<% if not is_tree %>
 /** 批量删除<%= table.class_comment %> */
 const handleDeleteBatch = async () => {
   try {
@@ -306,6 +337,7 @@ const checkedIds = ref<number[]>([])
 const handleRowCheckboxChange = (records: <%= simple_class_name %>[]) => {
   checkedIds.value = records.map((item) => item.<%= primary_java_field %>!);
 }
+<% endif %>
 
 /** 导出按钮操作 */
 const handleExport = async () => {
@@ -327,6 +359,18 @@ const handleExport = async () => {
 const currentRow = ref<Partial<<%= simple_class_name %>>>({}) // 选中行
 const handleCurrentChange = (row) => {
   currentRow.value = row
+}
+<% endif %>
+<% if is_tree %>
+
+/** 展开/折叠操作 */
+const isExpandAll = ref(true) // 是否展开，默认全部展开
+const refreshTable = ref(true) // 重新渲染表格状态
+const toggleExpandAll = async () => {
+  refreshTable.value = false
+  isExpandAll.value = !isExpandAll.value
+  await nextTick()
+  refreshTable.value = true
 }
 <% endif %>
 

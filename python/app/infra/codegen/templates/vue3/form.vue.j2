@@ -9,7 +9,22 @@
     >
 <% for column in columns %>
     <% if column.create_operation or column.update_operation %>
-        <% if (column.html_type == "input") and (not column.primary_key) %>
+        <% if is_tree and column.id == tree_parent_column.id %>
+      <el-form-item label="<%= column.column_comment %>" prop="<%= column.java_field %>">
+        <el-tree-select
+          v-model="formData.<%= column.java_field %>"
+          :data="<%= class_name_var %>Tree"
+          <% if tree_name_column.java_field == "name" %>
+          :props="defaultProps"
+          <% else %>
+          :props="{...defaultProps, label: '<%= tree_name_column.java_field %>'}"
+          <% endif %>
+          check-strictly
+          default-expand-all
+          placeholder="请选择<%= column.column_comment %>"
+        />
+      </el-form-item>
+        <% elif (column.html_type == "input") and (not column.primary_key) %>
       <el-form-item label="<%= column.column_comment %>" prop="<%= column.java_field %>">
         <el-input v-model="formData.<%= column.java_field %>" placeholder="请输入<%= column.column_comment %>" />
       </el-form-item>
@@ -107,6 +122,9 @@
 <script setup lang="ts">
 import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
 import { <%= simple_class_name %>Api, <%= simple_class_name %> } from '@/api/<%= table.module_name %>/<%= table.business_name %>'
+<% if is_tree %>
+import { defaultProps, handleTree } from '@/utils/tree'
+<% endif %>
 <% if merges_subs %>
 <% for s in subs %>
 import <%= s.simple_class_name %>Form from './components/<%= s.simple_class_name %>Form.vue'
@@ -150,6 +168,9 @@ const formRules = reactive({
 <% endfor %>
 })
 const formRef = ref() // 表单 Ref
+<% if is_tree %>
+const <%= class_name_var %>Tree = ref() // 树形结构
+<% endif %>
 <% if merges_subs and subs %>
 
 /** 子表的表单 */
@@ -183,6 +204,9 @@ const open = async (type: string, id?: number) => {
       formLoading.value = false
     }
   }
+<% if is_tree %>
+  await get<%= simple_class_name %>Tree()
+<% endif %>
 }
 defineExpose({ open }) // 提供 open 方法，用于打开弹窗
 
@@ -244,4 +268,15 @@ const resetForm = () => {
   }
   formRef.value?.resetFields()
 }
+<% if is_tree %>
+
+/** 获得<%= table.class_comment %>树 */
+const get<%= simple_class_name %>Tree = async () => {
+  <%= class_name_var %>Tree.value = []
+  const data = await <%= simple_class_name %>Api.get<%= simple_class_name %>List()
+  const root: Tree = { id: 0, name: '顶级<%= table.class_comment %>', children: [] }
+  root.children = handleTree(data, '<%= primary_java_field %>', '<%= tree_parent_column.java_field %>')
+  <%= class_name_var %>Tree.value.push(root)
+}
+<% endif %>
 </script>

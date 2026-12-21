@@ -1,0 +1,31 @@
+import { defHttp } from '@/utils/http/axios'
+
+// 查询<%= table.class_comment %>列表
+export function get<%= simple_class_name %>Page(params) {
+  return defHttp.get({ url: '<%= base_url %>/page', params })
+}
+
+// 查询<%= table.class_comment %>详情
+export function get<%= simple_class_name %>(id: number) {
+  return defHttp.get({ url: `<%= base_url %>/get?id=${id}` })
+}
+
+// 新增<%= table.class_comment %>
+export function create<%= simple_class_name %>(data) {
+  return defHttp.post({ url: '<%= base_url %>/create', data })
+}
+
+// 修改<%= table.class_comment %>
+export function update<%= simple_class_name %>(data) {
+  return defHttp.put({ url: '<%= base_url %>/update', data })
+}
+
+// 删除<%= table.class_comment %>
+export function delete<%= simple_class_name %>(id: number) {
+  return defHttp.delete({ url: `<%= base_url %>/delete?id=${id}` })
+}
+
+// 导出<%= table.class_comment %> Excel
+export function export<%= simple_class_name %>(params) {
+  return defHttp.download({ url: '<%= base_url %>/export-excel', params }, '<%= table.class_comment %>.xls')
+}

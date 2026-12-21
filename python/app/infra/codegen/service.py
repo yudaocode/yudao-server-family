@@ -370,7 +370,7 @@ class CodegenService:
     async def generation_codes(self, table_id: int) -> list[GenFile]:
         """CodegenServiceImpl#generationCodes：校验表与字段存在、主表的子表与关联字段，取数据源的数据库类型，再生成
         代码（engine.py；主表模板时把各子表及其字段一并传入）。数据源不存在时 Java 取 getUrl 空指针，按系统异常；不支持
-        的前端与模板类型（树表、其它前端）在这些校验之后返回「功能未实现」。"""
+        的前端与模板类型在这些校验之后返回「功能未实现」。"""
         sub_columns_list: list[list[RowMapping]] = []
         async with self._db.session() as session:
             table = await repository.select_table(session, table_id)

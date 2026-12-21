@@ -10,6 +10,13 @@ from app.framework.common.exception import ErrorCode
 
 # ========== <%= py_comment(table.class_comment + " TODO 补充编号") %> ==========
 <%= py.error_not_exists %> = ErrorCode(1_000_000_000, <%= py_str(table.class_comment + "不存在") %>)  # TODO 补充编号
+<% if is_tree %>
+<%= py.tree_errors.children %> = ErrorCode(1_000_000_000, <%= py_str("存在存在子" + table.class_comment + "，无法删除") %>)
+<%= py.tree_errors.missing %> = ErrorCode(1_000_000_000, <%= py_str("父级" + table.class_comment + "不存在") %>)
+<%= py.tree_errors.self %> = ErrorCode(1_000_000_000, <%= py_str("不能设置自己为父" + table.class_comment) %>)
+<%= py.tree_errors.duplicate %> = ErrorCode(1_000_000_000, <%= py_str("已经存在该" + tree_name_column.column_comment + "的" + table.class_comment) %>)
+<%= py.tree_errors.cycle %> = ErrorCode(1_000_000_000, <%= py_str("不能设置自己的子" + table.class_name + "为父" + table.class_name) %>)
+<% endif %>
 <% if py.erp %>
 <% for sub in py.subs %>
 <%= sub.error_not_exists %> = ErrorCode(1_000_000_000, <%= py_str(sub.comment + "不存在") %>)  # TODO 补充编号

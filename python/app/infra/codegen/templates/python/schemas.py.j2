@@ -58,10 +58,12 @@ class <%= py.klass %>SaveReqVO(ReqModel):
 
 
 @dataclass(frozen=True, slots=True)
-class <%= py.klass %>PageReqVO:
-    """<%= py_comment(table.class_comment + "分页 Request VO。") %>"""
+class <%= py.query_vo %>:
+    """<%= py_comment(table.class_comment + ("列表 Request VO。" if is_tree else "分页 Request VO。")) %>"""
 
+<% if not is_tree %>
     page: PageParam
+<% endif %>
 <% for column in py.page_columns %>
     <%= py.col(column).attr %>: <%= py.col(column).query_type %><%= line_comment(column.column_comment) %>
 <% endfor %>

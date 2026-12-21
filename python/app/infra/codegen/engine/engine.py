@@ -3,10 +3,10 @@
 模板用 Jinja2 改写（`codegen/templates/`）：语句用 `<% %>`、表达式用 `<%= %>`、注释用 `<%# #%>`，
 避免与 Vue 的 `{{ }}` 冲突。只含语句或注释的行去掉行首空白与换行（模拟 Velocity 2 的 space gobbling，
 lines 模式），其余文字原样保留；未定义的
-变量报错（StrictUndefined），不转义。首版只支持 Vue3 Element Plus（frontType 20）与单表（ONE）、子表单独生成（SUB）
-两种模板类型；Java 配置固定为 deleteBatchEnable=true、importEnable=false、unitTestEnable=false、voType=VO
+变量报错（StrictUndefined），不转义。支持 Vue3 Element Plus（20）与 Vben2（30）。
+Java 配置固定为 deleteBatchEnable=true、importEnable=false、unitTestEnable=false、voType=VO
 （yudao-server 的 application.yaml），模板按这组取值展开。后端生成 Python 代码代替 Java 代码（`engine_python.py`）；
-`sql/sql.sql` 与三个 Vue 文件与 Java 逐字节一致（测试对照 Java 实跑的摘要）。
+`sql/sql.sql` 与前端文件与 Java 逐字节一致（测试对照 Java 实跑的摘要）。
 """
 
 from __future__ import annotations
@@ -40,12 +40,14 @@ from app.infra.codegen.meta import (
 )
 from app.infra.enums import (
     FRONT_TYPE_VUE3_ELEMENT_PLUS,
+    FRONT_TYPE_VUE3_VBEN2_ANTD_SCHEMA,
     SCENE_APP,
     TEMPLATE_MASTER_ERP,
     TEMPLATE_MASTER_INNER,
     TEMPLATE_MASTER_NORMAL,
     TEMPLATE_ONE,
     TEMPLATE_SUB,
+    TEMPLATE_TREE,
 )
 
 TEMPLATE_DIR = Path(__file__).parent.parent / "templates"
@@ -54,7 +56,7 @@ MASTER_TEMPLATES = (TEMPLATE_MASTER_NORMAL, TEMPLATE_MASTER_ERP, TEMPLATE_MASTER
 
 
 class UnsupportedTemplateError(Exception):
-    """不支持的前端类型或模板类型（树表、其它前端），按「功能未实现」返回。"""
+    """不支持的前端类型或模板类型，按「功能未实现」返回。"""
 
 
 class TemplateError(RuntimeError):
@@ -260,6 +262,10 @@ class GenContext:
     join_name: str = ""
     many: bool = False
     field_name: str = ""
+    # 树表按列编号选择父节点和名称，不依赖固定的列名。
+    is_tree: bool = False
+    tree_parent_column: GenColumn | None = None
+    tree_name_column: GenColumn | None = None
     # 主表模板：MASTER_ERP 子表单独分页与增删改；MASTER_NORMAL、MASTER_INNER 主表的新增、修改带上子表（merges_subs）
     is_master: bool = False
     is_erp: bool = False
@@ -316,6 +322,13 @@ def new_context(
     # sql.vm：importEnable=false 时没有「导入」按钮
     functions = [GenFunction(name, ops[i], i + 1) for i, name in enumerate(("查询", "创建", "更新", "删除", "导出"))]
     is_master = master is None and template_type in MASTER_TEMPLATES
+    is_tree = template_type == TEMPLATE_TREE and master is None
+    tree_parent = tree_name = None
+    if is_tree:
+        tree_parent = next((c for c in gen_columns if c.id == table.get("tree_parent_column_id")), None)
+        tree_name = next((c for c in gen_columns if c.id == table.get("tree_name_column_id")), None)
+        if tree_parent is None or tree_name is None:
+            raise TemplateError(f"树表 {table['table_name']} 的父编号或名字字段不存在，无法生成代码")
     ctx = GenContext(
         table=_Table(table),
         columns=gen_columns,
@@ -337,6 +350,9 @@ def new_context(
         join_name="" if join is None else upper_first(join.java_field),
         many=many,
         field_name=lower_first(simple) + ("s" if many else ""),
+        is_tree=is_tree,
+        tree_parent_column=tree_parent,
+        tree_name_column=tree_name,
         is_master=is_master,
         is_erp=is_master and template_type == TEMPLATE_MASTER_ERP,
         is_normal=is_master and template_type == TEMPLATE_MASTER_NORMAL,
@@ -377,8 +393,10 @@ class _GenTemplate:
             return f"python/app/{ctx.py.module_dir}/{ctx.py.business_dir}/{name}"
         if self.name == "sql/sql.sql.j2":
             return "sql/sql.sql"
-        # CodegenEngine#vue3FilePath：`yudao-ui-${sceneEnum.basePackage}-vue3/src/`（admin 或 app）
-        root = "yudao-ui-app-vue3/src/" if table["scene"] == SCENE_APP else "yudao-ui-admin-vue3/src/"
+        # CodegenEngine#vue3FilePath：`yudao-ui-${sceneEnum.basePackage}-{vue3|vben}/src/`（admin 或 app）
+        scene = "app" if table["scene"] == SCENE_APP else "admin"
+        ui = "vben" if self.name.startswith("vben2/") else "vue3"
+        root = f"yudao-ui-{scene}-{ui}/src/"
         views = f"views/{module}/{business}/"
         if sub is not None:
             suffix = "List.vue" if self.name == "vue3/list_sub.vue.j2" else "Form.vue"
@@ -386,6 +404,10 @@ class _GenTemplate:
         return (
             root
             + {
+                "vben2/data.ts.j2": f"{views}{ctx.class_name_var}.data.ts",
+                "vben2/index.vue.j2": f"{views}index.vue",
+                "vben2/form.vue.j2": f"{views}{ctx.simple_class_name}Modal.vue",
+                "vben2/api.ts.j2": f"api/{module}/{business}/index.ts",
                 "vue3/index.vue.j2": f"{views}index.vue",
                 "vue3/form.vue.j2": f"{views}{ctx.simple_class_name}Form.vue",
                 "vue3/api.ts.j2": f"api/{module}/{business}/index.ts",
@@ -399,6 +421,12 @@ SERVER_TEMPLATES = (
         for name in ("__init__", "models", "error_code", "schemas", "repository", "service", "router")
     ),
     _GenTemplate("sql/sql.sql.j2", "codegen/sql/sql.vm"),
+)
+VBEN2_TEMPLATES = (
+    _GenTemplate("vben2/data.ts.j2", "codegen/vue3_vben/views/data.ts.vm"),
+    _GenTemplate("vben2/index.vue.j2", "codegen/vue3_vben/views/index.vue.vm"),
+    _GenTemplate("vben2/form.vue.j2", "codegen/vue3_vben/views/form.vue.vm"),
+    _GenTemplate("vben2/api.ts.j2", "codegen/vue3_vben/api/api.ts.vm"),
 )
 VUE3_TEMPLATES = (
     _GenTemplate("vue3/index.vue.j2", "codegen/vue3/views/index.vue.vm"),
@@ -420,19 +448,19 @@ SUB_LIST_TEMPLATES = {
 
 
 def supports_template(table: Mapping[str, Any]) -> bool:
-    """支持的组合：Vue3 Element Plus，单表、子表单独生成与主子表的三种主表模板（树表与其它前端不支持）。"""
-    return table["front_type"] == FRONT_TYPE_VUE3_ELEMENT_PLUS and table["template_type"] in (
-        TEMPLATE_ONE,
-        TEMPLATE_SUB,
-        *MASTER_TEMPLATES,
-    )
+    """支持的组合：Vue3 Element Plus、Vben2，单表、树表、子表单独生成与主子表的三种主表模板。"""
+    fronts = (FRONT_TYPE_VUE3_ELEMENT_PLUS, FRONT_TYPE_VUE3_VBEN2_ANTD_SCHEMA)
+    templates = (TEMPLATE_ONE, TEMPLATE_TREE, TEMPLATE_SUB, *MASTER_TEMPLATES)
+    return table["front_type"] in fronts and table["template_type"] in templates
 
 
 def _plan(ctx: GenContext) -> list[tuple[_GenTemplate, GenContext | None]]:
     """CodegenEngine#execute 的文件顺序：后端（主表的各文件里带上子表）、sql/sql.sql、index.vue、主表表单，再逐个
     子表生成表单组件、列表组件，最后 api 的 index.ts。"""
-    vue_index, vue_form, vue_api = VUE3_TEMPLATES
     plan: list[tuple[_GenTemplate, GenContext | None]] = [(item, None) for item in SERVER_TEMPLATES]
+    if ctx.table["front_type"] == FRONT_TYPE_VUE3_VBEN2_ANTD_SCHEMA:
+        return plan + [(item, None) for item in VBEN2_TEMPLATES]
+    vue_index, vue_form, vue_api = VUE3_TEMPLATES
     plan += [(vue_index, None), (vue_form, None)]
     template_type = ctx.table["template_type"]
     for components in (SUB_FORM_TEMPLATES, SUB_LIST_TEMPLATES):
@@ -454,7 +482,7 @@ def execute(
     为各子表及其字段（其它模板类型不使用）：子表的 Python 代码生成在主表的包里，Vue 的子表组件以主表的变量加 sub（当前
     子表）渲染。路径重复时报错（registerGeneratedSource）；生成的 Python 不是合法代码时报错。"""
     if not supports_template(table):
-        raise UnsupportedTemplateError("代码生成只支持 Vue3 Element Plus 的单表、子表与主子表模板")
+        raise UnsupportedTemplateError("暂不支持该前端类型或模板类型")
     if table["template_type"] in MASTER_TEMPLATES:
         ctx = new_context(db_type, table, columns, sub_tables, sub_columns_list)
     else:
