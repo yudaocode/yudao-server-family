@@ -40,8 +40,10 @@
 | 消息队列 | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ |
 | 实时通信 | Spring WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | Workerman WebSocket + SSE |
 | 参数校验 | Hibernate Validator | validator         | validator       | class-validator     | Pydantic            | DataAnnotations     | ThinkValidate     |
-| 接口文档 | Springdoc | utoipa 注解（未统一发布） | swaggo（待接入） | @nestjs/swagger（待接入） | FastAPI OpenAPI | AspNetCore.OpenApi（待接入） | swagger-php（待接入） |
+| 接口文档 | Springdoc | utoipa | swaggo/swag | @nestjs/swagger | FastAPI OpenAPI | Microsoft.AspNetCore.OpenApi | swagger-php |
 | 单元测试 | JUnit + Mockito     | cargo test        | go test         | Vitest              | pytest              | xUnit               | PHPUnit           |
+
+设置 `YUDAO_OPENAPI_ENABLE=true` 后，可通过 `GET /v3/api-docs` 获取 OpenAPI 文档。Python 默认开启，其它语言默认关闭。
 
 ## 🐯 平台简介
 
