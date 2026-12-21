@@ -63,11 +63,13 @@ class AccessLogTest(unittest.TestCase):
     def test_success_and_filter_level_401(self):
         # 写入协程并行，主键顺序不等于请求顺序：两次请求各用一个 User-Agent 标记定位
         agent, anonymous = ua_marker(), ua_marker()
+        # 代理和直连服务使用同一测试地址，避免断言容器网桥的动态 IP。
+        source = {"X-Forwarded-For": "192.0.2.37"}
         body = request("GET", PERMISSION_INFO + "?x=1&x=2&token=t&refresh_token=r",
-                       headers={**bearer(root_token(), self.tenant), "User-Agent": agent})
+                       headers={**source, **bearer(root_token(), self.tenant), "User-Agent": agent})
         self.assertEqual(body["code"], 0)
         # 匿名请求被 Spring Security 拦下：过滤器直接写出 401，访问日志结果码 0、提示为空、没有处理器信息
-        self.assertEqual(request("GET", PERMISSION_INFO, headers={**tenant_headers(self.tenant), "User-Agent": anonymous}),
+        self.assertEqual(request("GET", PERMISSION_INFO, headers={**source, **tenant_headers(self.tenant), "User-Agent": anonymous}),
                          UNAUTHORIZED)
         rows = access_rows(agent) + access_rows(anonymous)
         self.assertEqual(len(rows), 2, rows)
@@ -76,7 +78,7 @@ class AccessLogTest(unittest.TestCase):
         self.assertEqual(rows[0], {
             "user_id": str(self.root["user_id"]), "user_type": "2", "application_name": "yudao-server",
             "request_method": "GET", "request_url": PERMISSION_INFO,
-            "request_params": '{"query":"{\\"x\\":\\"1,2\\"}","body":null}', "user_ip": "127.0.0.1",
+            "request_params": '{"query":"{\\"x\\":\\"1,2\\"}","body":null}', "user_ip": source["X-Forwarded-For"],
             "operate_module": "管理后台 - 认证", "operate_name": "获取登录用户的权限信息", "operate_type": "1",
             "result_code": "0", "result_msg": "", "creator": None, "tenant_id": self.tenant,
             "duration >= 0": "1", "end_time >= begin_time": "1"})

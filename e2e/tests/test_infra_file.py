@@ -479,11 +479,14 @@ class FileRecordTest(unittest.TestCase):
             # 目录本身不是文件：404
             self.assertEqual(download(f"/admin-api/infra/file/{_STATE['local']}/get/{directory}")[0], 404)
             # 经符号链接走出 basePath：按系统异常
-            outside = tempfile.mkdtemp(prefix="yudao-e2e-outside-")
+            # 同一挂载点内的兄弟目录，服务进程也能访问，避免把悬空链接当成越界。
+            outside = tempfile.mkdtemp(prefix="yudao-e2e-outside-", dir=os.path.dirname(_STATE["base_path"]))
+            os.chmod(outside, 0o755)
             try:
                 with open(os.path.join(outside, "secret.txt"), "wb") as secret:
                     secret.write(TEXT)
-                os.symlink(outside, os.path.join(_STATE["base_path"], directory, "link"))
+                link_dir = os.path.join(_STATE["base_path"], directory)
+                os.symlink(os.path.relpath(outside, link_dir), os.path.join(link_dir, "link"))
                 self.assertEqual(request("GET", f"/admin-api/infra/file/{_STATE['local']}/get/{directory}/link/secret.txt"),
                                  SYSTEM_ERROR)
             finally:

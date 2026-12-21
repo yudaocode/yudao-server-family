@@ -7,6 +7,7 @@
 DataSourceConfigServiceImpl。
 """
 
+import os
 import unittest
 import urllib.parse
 
@@ -57,7 +58,8 @@ class AreaAndDataSourceTest(unittest.TestCase):
         self.assertEqual((as_id(master["id"]), master["name"]), (0, "master"))
         self.assertEqual(master["username"], env("E2E_DB_USER"))
         scheme = "postgresql" if is_postgres() else "mysql"
-        self.assertTrue(master["url"].startswith(f"jdbc:{scheme}://127.0.0.1:"), master)
+        host = os.environ.get("E2E_DB_SERVER_HOST", "127.0.0.1")
+        self.assertTrue(master["url"].startswith(f"jdbc:{scheme}://{host}:"), master)
         self.assertNotIn("password", master)
         if is_postgres():
             jdbc = master["url"] + "?sslmode=disable&currentSchema=public"

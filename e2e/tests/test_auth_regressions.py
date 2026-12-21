@@ -266,7 +266,13 @@ class ParameterTokenTest(unittest.TestCase):
         token = login(username, "pass1234", headers=tenant_headers(tenant_id))["data"]["accessToken"]
         # 声明的长度超限时服务端不读正文、直接响应并关闭连接（客户端继续发送会遇到断开），所以只发请求头和开头一段
         prefix = urllib.parse.urlencode({"token": token}).encode() + b"&pad="
-        out = raw_post(LOGOUT, {**tenant_headers(tenant_id), **FORM}, prefix, (2 << 20) + 1)
+        length = (2 << 20) + 1
+        # 前置代理缓冲请求时，必须发满声明的长度，应用才能收到请求。
+        headers = {**tenant_headers(tenant_id), **FORM}
+        if os.environ.get("E2E_REQUEST_BUFFERED") == "1":
+            out = request("POST", LOGOUT, headers=headers, data=prefix.ljust(length, b"x"))
+        else:
+            out = raw_post(LOGOUT, headers, prefix, length)
         self.assertEqual(out, {"code": 0, "msg": "", "data": True})
         self.assertEqual(request("GET", PERMISSION_INFO, headers=bearer(token, tenant_id))["code"], 0)
 
@@ -384,10 +390,12 @@ class UnknownRouteTenantTest(unittest.TestCase):
         create_user(tenant_id, "e2eslash" + tag, "pass1234")
         access = login("e2eslash" + tag, "pass1234", headers=tenant_headers(tenant_id))["data"]["accessToken"]
         run_sql(f"UPDATE system_tenant SET status = 1 WHERE id = {tenant_id};")
-        # Java 实跑：带尾斜杠未命中控制器，错误消息中的资源路径不带尾斜杠。
+        # 精确路径忽略租户。带尾斜杠未命中控制器，Family 逐次查库，停用立即生效。
+        # Java validTenant 缓存 1 分钟，复用登录时的状态会先看到 404。
+        disabled = {"code": 1002015001, "msg": f"名字为【{name}】的租户已被禁用", "data": None}
         missing = {"code": 404, "msg": "请求地址不存在:" + SIMPLE_LIST[1:], "data": None}
         self.assertEqual(request("GET", SIMPLE_LIST, headers=bearer(access, tenant_id))["code"], 0)
-        self.assertEqual(request("GET", SIMPLE_LIST + "/", headers=bearer(access, tenant_id)), missing)
+        self.assertEqual(request("GET", SIMPLE_LIST + "/", headers=bearer(access, tenant_id)), disabled)
         self.assertEqual(request("GET", SIMPLE_LIST + "/", headers=tenant_headers(tenant_id)), UNAUTHORIZED)
         run_sql(f"UPDATE system_tenant SET status = 0 WHERE id = {tenant_id};")
         self.assertEqual(request("GET", SIMPLE_LIST + "/", headers=bearer(access, tenant_id)), missing)
