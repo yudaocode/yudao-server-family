@@ -1,7 +1,7 @@
 //! Java `TenantPackageServiceImpl`。
 
 use sea_orm::sea_query::LockType;
-use sea_orm::{ActiveValue::Set, ConnectionTrait, TransactionTrait};
+use sea_orm::{ActiveValue::Set, ConnectionTrait, IsolationLevel, TransactionTrait};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::common::util::long_set::LongSet;
@@ -88,8 +88,12 @@ impl<'a> TenantPackageService<'a> {
     /// Java `updateTenantPackage`（`@DSTransactional`）：菜单变化时同步使用该套餐的租户的角色菜单。
     pub(super) async fn update_tenant_package(&self, req: TenantPackageSaveReqVo) -> Result<()> {
         let id = req.id.unwrap_or_default();
-        let txn = self.ctx.db.begin().await?;
-        // 首次查询就加排他锁，等到分配、租户创建或换套餐提交后再读当前授权。
+        // 等待套餐排他锁后，普通查询也要读到刚提交的租户和授权。
+        let txn = self
+            .ctx
+            .db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await?;
         let old = repo::lock_by_ids(&txn, &[id], LockType::Update)
             .await?
             .into_iter()
@@ -138,7 +142,12 @@ impl<'a> TenantPackageService<'a> {
         if ids.is_empty() {
             return Ok(());
         }
-        let txn = self.ctx.db.begin().await?;
+        // TiDB 默认快照始于事务开始，等锁后按已提交数据重新统计套餐引用。
+        let txn = self
+            .ctx
+            .db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await?;
         let locked = repo::lock_by_ids(&txn, ids, LockType::Update).await?;
         if require_exists && locked.is_empty() {
             return Err(Error::service(TENANT_PACKAGE_NOT_EXISTS));

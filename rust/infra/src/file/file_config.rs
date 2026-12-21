@@ -5,8 +5,8 @@
 use sea_orm::DatabaseConnection;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, TransactionTrait,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, IsolationLevel, QueryFilter,
+    QueryOrder, QuerySelect, TransactionTrait,
 };
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted_by, not_deleted, select_one};
@@ -118,7 +118,10 @@ pub(super) async fn update_file_config_master(
     operator: Option<String>,
     id: i64,
 ) -> Result<()> {
-    let tx = db.begin().await?;
+    // 等待删除事务放锁后，配置存在性校验必须读到已提交的删除结果。
+    let tx = db
+        .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+        .await?;
     // 按编号升序排他锁住全部存活行，与删除（锁目标行）的加锁顺序一致，避免死锁
     alive()
         .select_only()
