@@ -4,7 +4,7 @@
   同样正确舍入；
 - float：按 `Float.parseFloat` 从十进制直接舍入到单精度（不经 double 两次舍入）：这里先用 double 判出上溢、下溢，
   其余按精确的有理数舍入到 24 位尾数（含次正规数，平局取偶），大于等于 2^128 - 2^103 时为 Infinity；
-- 单精度的十进制文本：能还原同一单精度值的最短写法（`Float#toString` 的数字，JDK 17 个别值不是最短，未逐一对照）。
+- 单精度的十进制文本：从两位有效数字起取能还原同一单精度值的最短写法（JDK 17 个别值不是最短，未逐一对照）。
 
 固定 Java 9be291b8 的实跑见 `tests/framework/fixtures/decimal_notnull_java_probe.tsv`（请求体）与 python/AGENTS.md
 第 13 节。
@@ -56,10 +56,10 @@ def _round_exact(value: Fraction) -> float:
 
 
 def float32_text(value: float) -> str:
-    """单精度值（double 表示）的最短十进制写法：1 到 9 位有效数字里第一个能还原同一单精度值的。"""
+    """单精度值（double 表示）的十进制写法。Java 的科学计数法至少保留两位有效数字，最小正数写成 1.4E-45。"""
     if value == 0.0 or not math.isfinite(value):
         return repr(value)
-    for digits in range(1, 10):
+    for digits in range(2, 10):
         text = f"{value:.{digits}g}"
         if round_float32(text) == value:
             return text
@@ -81,15 +81,16 @@ def parse_float(text: str, single: bool) -> float | None:
         return None
     negative = hexa[1] == "-"
     exponent_text = hexa[4]
-    digits = exponent_text.lstrip("+-").lstrip("0")
+    digits = exponent_text.lstrip("+-").lstrip("0") or "0"
+    positive = not exponent_text.startswith("-")
     # FloatingDecimal#parseHexString 按 Integer.parseInt 读指数：超出 int 时（尾数非零）按指数的正负直接为 ±Infinity
     # 或 ±0.0。先看位数再转换，避免超长指数触发 Python 的整数位数上限（评审 R1-DEEPSEEK-02）
-    if len(digits) > 10 or int(digits or "0") > 2**31 - 1:
+    if len(digits) > 10 or (len(digits) == 10 and digits > "2147483647"):
         if not (hexa[2] + (hexa[3] or "")).strip("0"):
             return -0.0 if negative else 0.0
-        positive = not exponent_text.startswith("-")
         return (math.inf if positive else 0.0) * (-1.0 if negative else 1.0)
-    return _hex_value(negative, hexa[2], hexa[3] or "", int(exponent_text), single)
+    exponent = int(digits) if positive else -int(digits)
+    return _hex_value(negative, hexa[2], hexa[3] or "", exponent, single)
 
 
 def _hex_value(negative: bool, whole: str, fraction: str, exponent: int, single: bool) -> float:

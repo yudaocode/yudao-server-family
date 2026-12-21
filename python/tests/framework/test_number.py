@@ -42,8 +42,18 @@ def test_round_float32(text: str, expected: float) -> None:
     assert round_float32(text) == expected
 
 
-def test_float32_text_is_shortest() -> None:
-    for text in ("0.1", "3.5", "0.12345679", "1e+30", "3.4028235e+38", "1.2345679e+19"):
+def test_float32_text_java_digits() -> None:
+    for text in (
+        "0.1",
+        "3.5",
+        "1.4e-45",
+        "-1.4e-45",
+        "2.8e-45",
+        "0.12345679",
+        "1e+30",
+        "3.4028235e+38",
+        "1.2345679e+19",
+    ):
         assert float32_text(round_float32(text)) == text
     assert float32_text(math.inf) == "inf" and float32_text(0.0) == "0.0"
 
@@ -73,6 +83,9 @@ def test_float32_text_is_shortest() -> None:
         ("0x1p2147483647", False, math.inf),
         ("0x1p2147483648", True, math.inf),
         ("-0x1p-2147483648", False, -0.0),
+        ("0x1p" + "0" * 5000 + "1", False, 2.0),
+        ("0x1p-" + "0" * 5000 + "1", True, 0.5),
+        ("0x1p+" + "0" * 5000, True, 1.0),
         ("0x1p" + "9" * 5000, False, math.inf),
         ("-0x1p-" + "9" * 5000, True, -0.0),
         ("0x0p" + "9" * 5000, False, 0.0),
