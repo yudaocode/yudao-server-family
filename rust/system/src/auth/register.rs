@@ -1,7 +1,6 @@
 //! 匿名注册写用户，对应 Java `AdminUserServiceImpl#registerUser`。
 //!
-//! 与 `user::service::create_user_in` 不同：注册没有登录用户，Java 的 `DefaultDBFieldHandler` 不填 `creator`、
-//! `updater`（落库为列默认值空串），也没有操作日志，所以在认证模块内单独实现。
+//! 注册没有操作日志，审计字段取请求携带的登录用户，匿名时填充列显式写 NULL。
 
 use sea_orm::{ActiveValue, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use yudao_framework::common::enums::common_status;
@@ -30,6 +29,7 @@ pub(super) async fn register_user<C: ConnectionTrait>(
     username: &str,
     nickname: &str,
     encoded_password: String,
+    operator: Option<String>,
 ) -> Result<user::Model> {
     // 1.1 校验是否开启注册
     let enabled =
@@ -58,13 +58,15 @@ pub(super) async fn register_user<C: ConnectionTrait>(
         return Err(Error::service(USER_USERNAME_EXISTS));
     }
 
-    // 2. 插入用户：匿名请求没有操作人，creator、updater 不写
+    // 2. 插入用户
     let now = yudao_framework::common::util::time::now();
     let model = user::ActiveModel {
         username: ActiveValue::Set(username.to_owned()),
         password: ActiveValue::Set(encoded_password),
         nickname: ActiveValue::Set(nickname.to_owned()),
         status: ActiveValue::Set(common_status::ENABLE),
+        creator: ActiveValue::Set(operator.clone()),
+        updater: ActiveValue::Set(operator),
         create_time: ActiveValue::Set(now),
         update_time: ActiveValue::Set(now),
         tenant_id: ActiveValue::Set(tenant.insert_id()?),

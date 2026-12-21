@@ -94,11 +94,13 @@ pub(crate) async fn update_login<C: ConnectionTrait>(
     tenant: &TenantCtx,
     id: i64,
     login_ip: &str,
+    operator: Option<String>,
 ) -> Result<()> {
     let now = yudao_framework::common::util::time::now();
     Entity::update_many()
         .col_expr(Column::LoginIp, Expr::value(login_ip))
         .col_expr(Column::LoginDate, Expr::value(now))
+        .col_expr(Column::Updater, Expr::value(operator))
         .col_expr(Column::UpdateTime, Expr::value(now))
         .filter(Column::Id.eq(id))
         .filter(tenant.condition(Column::TenantId))

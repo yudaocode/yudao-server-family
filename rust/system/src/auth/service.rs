@@ -102,7 +102,14 @@ impl<'a> AuthService<'a> {
                 login_log_type::LOGOUT_SELF | login_log_type::LOGOUT_DELETE
             )
         {
-            user::repo::update_login(&self.ctx.db, &self.tenant, user_id, &self.client.ip).await?;
+            user::repo::update_login(
+                &self.ctx.db,
+                &self.tenant,
+                user_id,
+                &self.client.ip,
+                self.operator.clone(),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -193,6 +200,7 @@ impl<'a> AuthService<'a> {
             user.id,
             user_type::ADMIN,
             CLIENT_ID_DEFAULT,
+            self.operator.as_deref(),
         )
         .await?;
         Ok(token.into())
@@ -213,6 +221,7 @@ impl<'a> AuthService<'a> {
             username,
             request.nickname.as_deref().unwrap_or_default(),
             user::service::encode_password(password)?,
+            self.operator.clone(),
         )
         .await?;
         // 3. 创建令牌，记录登录日志
@@ -314,6 +323,7 @@ impl<'a> AuthService<'a> {
             user.id,
             user_type::ADMIN,
             CLIENT_ID_DEFAULT,
+            self.operator.as_deref(),
         )
         .await?;
         Ok(token.into())
@@ -379,6 +389,7 @@ impl<'a> AuthService<'a> {
             user.id,
             user_type::ADMIN,
             CLIENT_ID_DEFAULT,
+            self.operator.as_deref(),
         )
         .await?;
         Ok(token.into())
@@ -451,6 +462,7 @@ impl<'a> AuthService<'a> {
             user.id,
             user_type::ADMIN,
             CLIENT_ID_DEFAULT,
+            self.operator.as_deref(),
         )
         .await?;
         Ok(token.into())

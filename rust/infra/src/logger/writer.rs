@@ -49,9 +49,9 @@ pub(crate) async fn create_api_access_log<C: ConnectionTrait>(
         duration: Set(log.duration),
         result_code: Set(log.result_code),
         result_msg: Set(Some(log.result_msg)),
-        // Java 在异步线程里写入，取不到登录用户，creator、updater 不写，取列默认值 ''
-        creator: NotSet,
-        updater: NotSet,
+        // 异步写入时没有登录用户，MyBatis-Plus 的填充列显式写 NULL
+        creator: Set(None),
+        updater: Set(None),
         create_time: Set(now),
         update_time: Set(now),
         tenant_id: Set(log.tenant_id),

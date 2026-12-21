@@ -100,10 +100,10 @@ async fn register_logs_in_and_enforces_rules() {
     );
     let user_id = out["data"]["userId"].as_i64().unwrap();
 
-    // 启用的用户、BCrypt 密码、匿名注册没有操作人（creator 取列默认值空串）
+    // 启用的用户、BCrypt 密码、匿名注册没有操作人（creator、updater 写 NULL）
     let rows = query(
         &app.db,
-        "SELECT username, nickname, status, password, creator, login_ip FROM system_users WHERE id = ?",
+        "SELECT username, nickname, status, password, creator, updater, login_ip FROM system_users WHERE id = ?",
         vec![user_id.into()],
     )
     .await;
@@ -116,7 +116,9 @@ async fn register_logs_in_and_enforces_rules() {
             .unwrap()
             .starts_with("$2a$")
     );
-    assert_eq!(row.try_get::<String>("", "creator").unwrap(), "");
+    for field in ["creator", "updater"] {
+        assert_eq!(row.try_get::<Option<String>>("", field).unwrap(), None);
+    }
     assert!(
         row.try_get::<Option<String>>("", "login_ip")
             .unwrap()

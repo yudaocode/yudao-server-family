@@ -2,8 +2,7 @@
 
 use chrono::NaiveDateTime;
 use sea_orm::{
-    ActiveValue::{self, Set},
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
 };
 use yudao_framework::Result;
 use yudao_framework::common::pojo::{PageParam, PageResult};
@@ -24,7 +23,7 @@ pub(crate) struct LoginLogCreate<'a> {
     pub username: &'a str,
     pub result: i16,
     /// 当前登录用户编号，写入 `creator`、`updater`（Java `DefaultDBFieldHandler#insertFill`）；没有登录用户时
-    /// 不写这两列，落库为列默认值（Java 插入时跳过 null 字段）。
+    /// 这两个填充列写 SQL NULL。
     pub operator: Option<String>,
 }
 
@@ -38,11 +37,6 @@ pub(crate) async fn create<C: ConnectionTrait>(
     log: LoginLogCreate<'_>,
 ) -> Result<()> {
     let created = yudao_framework::common::util::time::now();
-    let operator = |value: &Option<String>| {
-        value
-            .clone()
-            .map_or(ActiveValue::NotSet, |operator| Set(Some(operator)))
-    };
     let model = login_log::ActiveModel {
         log_type: Set(log.log_type),
         trace_id: Set(String::new()),
@@ -52,9 +46,9 @@ pub(crate) async fn create<C: ConnectionTrait>(
         result: Set(log.result),
         user_ip: Set(client.ip.clone()),
         user_agent: Set(truncate(&client.user_agent, 512)),
-        creator: operator(&log.operator),
+        creator: Set(log.operator.clone()),
         create_time: Set(created),
-        updater: operator(&log.operator),
+        updater: Set(log.operator),
         update_time: Set(created),
         tenant_id: Set(tenant.insert_id()?),
         ..Default::default()

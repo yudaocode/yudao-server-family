@@ -224,6 +224,7 @@ pub(crate) async fn create_access_token(
     user_id: i64,
     kind: i16,
     client_id: &str,
+    operator: Option<&str>,
 ) -> Result<access::Model> {
     let client = valid_client(&ctx.db, client_id).await?;
     let txn = ctx.db.begin().await?;
@@ -239,6 +240,8 @@ pub(crate) async fn create_access_token(
         expires_time: Set(
             created + chrono::Duration::seconds(client.refresh_token_validity_seconds.into())
         ),
+        creator: Set(operator.map(str::to_owned)),
+        updater: Set(operator.map(str::to_owned)),
         create_time: Set(created),
         update_time: Set(created),
         tenant_id: Set(tenant.insert_id()?),
@@ -249,7 +252,7 @@ pub(crate) async fn create_access_token(
             .await?
             .exec_with_returning(&txn)
             .await?;
-    let token = insert_access_token(&txn, &refresh_token, &client).await?;
+    let token = insert_access_token(&txn, &refresh_token, &client, operator).await?;
     txn.commit().await?;
     redis_set(ctx, &token).await;
     Ok(token)
@@ -259,6 +262,7 @@ async fn insert_access_token<C: ConnectionTrait>(
     db: &C,
     refresh_token: &refresh::Model,
     client: &crate::entity::oauth2_client::Model,
+    operator: Option<&str>,
 ) -> Result<access::Model> {
     let created = now();
     let user_info = build_user_info(
@@ -279,6 +283,8 @@ async fn insert_access_token<C: ConnectionTrait>(
         expires_time: Set(
             created + chrono::Duration::seconds(client.access_token_validity_seconds.into())
         ),
+        creator: Set(operator.map(str::to_owned)),
+        updater: Set(operator.map(str::to_owned)),
         create_time: Set(created),
         update_time: Set(created),
         tenant_id: Set(refresh_token.tenant_id),
@@ -454,7 +460,7 @@ pub(crate) async fn refresh_access_token(
     let refresh_token = select_refresh_token(&txn, &owned, token, true)
         .await?
         .ok_or_else(invalid)?;
-    let created = insert_access_token(&txn, &refresh_token, &client).await?;
+    let created = insert_access_token(&txn, &refresh_token, &client, operator).await?;
     txn.commit().await?;
     redis_set(ctx, &created).await;
     Ok(created)

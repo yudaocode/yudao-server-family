@@ -62,10 +62,12 @@ async fn login(
     State(ctx): State<Ctx>,
     tenant: TenantContext,
     client: ClientInfo,
+    user: Option<axum::Extension<LoginUser>>,
     ValidatedJson(request): ValidatedJson<AuthLoginReqVo>,
 ) -> Result<CommonResult<AuthLoginRespVo>> {
     let tenant = tenant.scope()?;
     let response = AuthService::new(&ctx, tenant, &client)
+        .with_operator(user.map(|axum::Extension(user)| user.id.to_string()))
         .login(request)
         .await?;
     Ok(CommonResult::success(Some(response)))
@@ -138,10 +140,12 @@ async fn sms_login(
     State(ctx): State<Ctx>,
     tenant: TenantContext,
     client: ClientInfo,
+    user: Option<axum::Extension<LoginUser>>,
     ValidatedJson(request): ValidatedJson<AuthSmsLoginReqVo>,
 ) -> Result<CommonResult<AuthLoginRespVo>> {
     let tenant = tenant.scope()?;
     let response = AuthService::new(&ctx, tenant, &client)
+        .with_operator(user.map(|axum::Extension(user)| user.id.to_string()))
         .sms_login(request)
         .await?;
     Ok(CommonResult::success(Some(response)))
@@ -233,10 +237,12 @@ async fn social_login(
     State(ctx): State<Ctx>,
     tenant: TenantContext,
     client: ClientInfo,
+    user: Option<axum::Extension<LoginUser>>,
     ValidatedJson(request): ValidatedJson<AuthSocialLoginReqVo>,
 ) -> Result<CommonResult<AuthLoginRespVo>> {
     let tenant = tenant.scope()?;
     let response = AuthService::new(&ctx, tenant, &client)
+        .with_operator(user.map(|axum::Extension(user)| user.id.to_string()))
         .social_login(request)
         .await?;
     Ok(CommonResult::success(Some(response)))
@@ -255,10 +261,12 @@ async fn register(
     State(ctx): State<Ctx>,
     tenant: TenantContext,
     client: ClientInfo,
+    user: Option<axum::Extension<LoginUser>>,
     ValidatedJson(request): ValidatedJson<AuthRegisterReqVo>,
 ) -> Result<CommonResult<AuthLoginRespVo>> {
     let tenant = tenant.scope()?;
     let response = AuthService::new(&ctx, tenant, &client)
+        .with_operator(user.map(|axum::Extension(user)| user.id.to_string()))
         .register(request)
         .await?;
     Ok(CommonResult::success(Some(response)))
@@ -320,10 +328,12 @@ async fn qrcode_login(
     State(ctx): State<Ctx>,
     tenant: TenantContext,
     client: ClientInfo,
+    user: Option<axum::Extension<LoginUser>>,
     ValidatedJson(request): ValidatedJson<AuthQrcodePollReqVo>,
 ) -> Result<CommonResult<AuthQrcodePollRespVo>> {
     let tenant = tenant.scope()?;
     let response = AuthService::new(&ctx, tenant, &client)
+        .with_operator(user.map(|axum::Extension(user)| user.id.to_string()))
         .qrcode_login(request)
         .await?;
     Ok(CommonResult::success(Some(response)))
