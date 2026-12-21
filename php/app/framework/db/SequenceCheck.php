@@ -49,7 +49,8 @@ final class SequenceCheck
         $rows = $conn->query("SELECT CAST(c.relname AS text) AS name FROM pg_catalog.pg_class c
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-            WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+            WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND (NOT c.relispartition
+              OR (SELECT root.relnamespace FROM pg_catalog.pg_class root WHERE root.oid = pg_catalog.pg_partition_root(c.oid)) <> n.oid)
               AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
               AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
             ORDER BY 1");
@@ -149,9 +150,9 @@ final class SequenceCheck
                 has_sequence_privilege(c.oid, 'USAGE') AS usable
             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_catalog.pg_sequences s ON s.schemaname = n.nspname AND s.sequencename = c.relname
-            WHERE c.oid = to_regclass(?)", [$sequence])[0] ?? null;
+            WHERE c.oid = to_regclass(?) AND n.nspname = current_schema()", [$sequence])[0] ?? null;
         if ($row === null) {
-            return [null, '当前 search_path 下找不到该序列'];
+            return [null, '当前 schema 下找不到该序列'];
         }
         $increment = (int) $row['increment_by'];
         if ($increment !== 1) {

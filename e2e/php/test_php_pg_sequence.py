@@ -65,7 +65,8 @@ def tenant_tables():
         "SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c "
         "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
         "JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid "
-        "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition "
+        "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND (NOT c.relispartition "
+        "OR (SELECT root.relnamespace FROM pg_catalog.pg_class root WHERE root.oid = pg_catalog.pg_partition_root(c.oid)) <> n.oid) "
         "AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped "
         "AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype) ORDER BY 1;")]
 

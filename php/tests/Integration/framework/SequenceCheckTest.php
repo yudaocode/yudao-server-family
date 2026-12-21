@@ -11,7 +11,7 @@ use think\db\PDOConnection;
 /**
  * PostgreSQL 序列只读检查（SequenceCheck）在受限账号、行级安全与非默认步长下的结论（33144e8 PHP 执行清单 R1-GLM-02/03、
  * R1-NEON-04）。业务序列不动：每个用例在本轮专用库里另建一个 schema，放同名的表与序列，检查用的连接 SET ROLE 到本用例建的
- * 无登录角色、search_path 指向该 schema（SequenceCheck 按 current_schema 列候选、按 search_path 解析序列）。MySQL 没有序列，
+ * 无登录角色、search_path 指向该 schema（SequenceCheck 按 current_schema 列候选、同一 schema 解析序列）。MySQL 没有序列，
  * 检查返回空。
  */
 final class SequenceCheckTest extends IntegrationTestCase
@@ -117,6 +117,46 @@ final class SequenceCheckTest extends IntegrationTestCase
         foreach ($items as $item) {
             self::assertFalse(SequenceCheck::undetermined($item));
             self::assertStringEndsWith('，正常', SequenceCheck::describe($item));
+        }
+    }
+
+    public function testBusinessSchemaAfterEmptySchemaIsNotReportedAsNormal(): void
+    {
+        self::requirePostgres();
+        $conn = self::newConnection();
+        $empty = $this->schema . '_empty';
+        self::admin()->execute("CREATE SCHEMA {$empty}");
+        try {
+            $conn->execute("SET search_path TO {$empty}, {$this->schema}");
+            $items = SequenceCheck::inspect($conn);
+            self::assertCount(2, $items);
+            foreach ($items as $item) {
+                self::assertTrue(SequenceCheck::undetermined($item));
+                self::assertSame('当前 schema 下找不到该序列', $item['unknown']);
+            }
+        } finally {
+            $conn->close();
+            self::admin()->execute("DROP SCHEMA {$empty}");
+        }
+    }
+
+    public function testTenantPartitionWithRootOutsideCurrentSchema(): void
+    {
+        self::requirePostgres();
+        $admin = self::admin();
+        $other = $this->schema . '_other';
+        $admin->execute("CREATE SCHEMA {$other}");
+        try {
+            $admin->execute("CREATE TABLE {$other}.records (tenant_id bigint) PARTITION BY RANGE (tenant_id)");
+            $admin->execute("CREATE TABLE {$this->schema}.local_records PARTITION OF {$other}.records DEFAULT");
+            $admin->execute("INSERT INTO {$this->schema}.local_records VALUES (912345)");
+            $admin->execute("GRANT SELECT ON {$this->schema}.local_records TO {$this->role}");
+            $admin->execute("GRANT SELECT ON ALL SEQUENCES IN SCHEMA {$this->schema} TO {$this->role}");
+
+            $tenant = $this->inspect()['system_tenant_seq'];
+            self::assertSame([173, 912345, true], [$tenant['next'], $tenant['used'], $tenant['lagging']]);
+        } finally {
+            $admin->execute("DROP SCHEMA {$other} CASCADE");
         }
     }
 

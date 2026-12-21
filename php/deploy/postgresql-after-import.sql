@@ -1,8 +1,6 @@
 -- PHP 服务部署到 PostgreSQL 时由部署方执行的序列校准（php/AGENTS.md 第 13 节「PostgreSQL 主业务库」）。根 SQL 保持 Java
 -- 原样，服务不执行本脚本、不改序列（启动与 `php think yudao:db-check` 只读检查）。只前移序列、不改数据，可重复执行：
--- 序列的下一个值已大于已用的编号时什么都不改。各段语句与 rust/deploy/postgresql-after-import.sql 相同；PHP 另在开头关闭
--- row_security（2026-12-15，复核 5cf1aca，见下「账号与 schema」）并拒绝步长不是 1 的序列（2026-12-21，见下「步长」），
--- Rust 的副本没有这两段。
+-- 序列的下一个值已大于已用的编号时什么都不改。部署脚本与 SequenceCheck 按当前 schema 的租户编号校准。
 --
 -- 何时执行：
 --   1. 导入根 sql/postgresql/ruoyi-vue-pro.sql 之后、首次经接口创建租户之前。原样脚本的 system_tenant_seq 从 167 开始，
@@ -34,6 +32,7 @@
 -- （e2e/php/run.sh --db postgresql 在导入后执行同一文件，--raw-import 时不执行、保留原样导入的序列。）
 
 -- 读不全的表直接报错，不按可见的行校准（见上「行级安全」）
+\set ON_ERROR_STOP on
 SET row_security = off;
 
 -- 步长：只支持根 SQL 的默认步长 1。下面的推进与核对都按「下一个值 = last_value + 1」计算，步长不是 1 时（如 5、-1）核对
@@ -42,7 +41,15 @@ SET row_security = off;
 DO $$
 DECLARE
   s record;
+  item text;
 BEGIN
+  -- 名称能沿 search_path 解析到其它 schema 时，固定表和 tenant_id 候选会错位。写序列前先确认二者在同一处。
+  FOREACH item IN ARRAY ARRAY['system_tenant', 'system_oauth2_access_token', 'system_oauth2_refresh_token',
+                              'system_tenant_seq', 'system_oauth2_access_token_seq'] LOOP
+    IF current_schema() IS NULL OR to_regclass(format('%I.%I', current_schema(), item)) IS NULL THEN
+      RAISE EXCEPTION '当前 schema（%）里没有 %，请将业务 schema 放在 search_path 首位', current_schema(), item;
+    END IF;
+  END LOOP;
   FOR s IN SELECT CAST(c.relname AS text) AS name, q.seqincrement AS step FROM pg_catalog.pg_sequence q
            JOIN pg_catalog.pg_class c ON c.oid = q.seqrelid
            WHERE q.seqrelid IN (to_regclass('system_tenant_seq'), to_regclass('system_oauth2_access_token_seq')) LOOP
@@ -53,20 +60,25 @@ BEGIN
 END
 $$;
 
--- 租户序列：推到 system_tenant 与当前 schema 表里整数 tenant_id 列已用的最大编号。候选为普通表与分区表的父表
--- （分区随父表一起读），列未删除、类型为 int8/int4/int2；pg_catalog 不按账号权限过滤。
+-- 租户序列：推到 system_tenant 与当前 schema 表里整数 tenant_id 列已用的最大编号。本 schema 的分区既可能挂在本地根表下，也可能
+-- 挂在其它 schema 的根表下。后者直接读本地分区，只读本地根表会漏算。
 DO $$
 DECLARE
   t text;
   m bigint;
   used bigint;
+  token_used bigint;
   s record;
+  token_state record;
+  tenant_behind boolean;
+  token_behind boolean;
 BEGIN
   SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
   FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND (NOT c.relispartition
+             OR (SELECT root.relnamespace FROM pg_catalog.pg_class root WHERE root.oid = pg_catalog.pg_partition_root(c.oid)) <> n.oid)
              AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
              AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
            ORDER BY 1 LOOP
@@ -74,24 +86,23 @@ BEGIN
     used := GREATEST(used, m);
   END LOOP;
   SELECT last_value, is_called INTO s FROM system_tenant_seq;
-  -- 下一次取号：is_called 为真时 last_value + 1，否则 last_value 本身；不大于已用的编号时才推进
-  IF s.last_value < used OR (s.last_value = used AND NOT s.is_called) THEN
+  -- 刷新令牌与访问令牌共用主键序列。setval 不受事务回滚保护，先读全两边的状态并核对两条序列的推进权限。
+  token_used := GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token),
+                         (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token));
+  SELECT last_value, is_called INTO token_state FROM system_oauth2_access_token_seq;
+  tenant_behind := s.last_value < used OR (s.last_value = used AND NOT s.is_called);
+  token_behind := token_state.last_value < token_used OR (token_state.last_value = token_used AND NOT token_state.is_called);
+  IF tenant_behind AND NOT has_sequence_privilege('system_tenant_seq', 'UPDATE') THEN
+    RAISE EXCEPTION '当前账号没有 system_tenant_seq 的 UPDATE 权限';
+  END IF;
+  IF token_behind AND NOT has_sequence_privilege('system_oauth2_access_token_seq', 'UPDATE') THEN
+    RAISE EXCEPTION '当前账号没有 system_oauth2_access_token_seq 的 UPDATE 权限';
+  END IF;
+  IF tenant_behind THEN
     PERFORM setval('system_tenant_seq', used);
   END IF;
-END
-$$;
-
--- 令牌序列：刷新令牌与访问令牌都从 system_oauth2_access_token_seq 取主键（Java 9be291b8 两个 DO 的 @KeySequence）
-DO $$
-DECLARE
-  used bigint;
-  s record;
-BEGIN
-  used := GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token),
-                   (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token));
-  SELECT last_value, is_called INTO s FROM system_oauth2_access_token_seq;
-  IF s.last_value < used OR (s.last_value = used AND NOT s.is_called) THEN
-    PERFORM setval('system_oauth2_access_token_seq', used);
+  IF token_behind THEN
+    PERFORM setval('system_oauth2_access_token_seq', token_used);
   END IF;
 END
 $$;
@@ -110,7 +121,8 @@ BEGIN
   FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND (NOT c.relispartition
+             OR (SELECT root.relnamespace FROM pg_catalog.pg_class root WHERE root.oid = pg_catalog.pg_partition_root(c.oid)) <> n.oid)
              AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
              AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
            ORDER BY 1 LOOP
