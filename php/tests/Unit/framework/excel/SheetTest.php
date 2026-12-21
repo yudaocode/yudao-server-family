@@ -31,6 +31,20 @@ final class SheetTest extends TestCase
         self::assertSame('2026-01-02T03:04:05.123456', Sheet::javaLocalDateTime(new \DateTimeImmutable('2026-01-02 03:04:05.123456', $utc)));
     }
 
+    public function testGeneratedDecimalAndBooleanColumns(): void
+    {
+        $sheet = new Sheet('数据', ['金额', '开关']);
+        $sheet->add(Cell::decimal('123.45'), Cell::boolean(true));
+        $sheet->add(Cell::decimal(null), Cell::boolean(false));
+        $xml = self::unzip($sheet->xlsx())['xl/worksheets/sheet1.xml'];
+        self::assertStringContainsString('<c r="A2"><v>123.45</v></c>', $xml);
+        self::assertStringContainsString('<c r="B2" t="b"><v>1</v></c>', $xml);
+        self::assertStringContainsString('<c r="B3" t="b"><v>0</v></c>', $xml);
+        self::assertStringNotContainsString('<c r="A3"', $xml);
+        $this->expectException(ExcelException::class);
+        Cell::decimal('1</v>');
+    }
+
     public function testExcelSerial(): void
     {
         // POI DateUtil#getExcelDate：1900-03-01 为 61，时间部分按毫秒

@@ -129,7 +129,10 @@ final class Sheet
                     $xml .= sprintf('<c r="%s"%s t="s"><v>%d</v></c>', $ref, $style, $shared[$cell->text]);
                     break;
                 case CellKind::NUMBER:
-                    $xml .= sprintf('<c r="%s"><v>%d</v></c>', $ref, $cell->number);
+                    $xml .= sprintf('<c r="%s"><v>%s</v></c>', $ref, $cell->number);
+                    break;
+                case CellKind::BOOLEAN:
+                    $xml .= sprintf('<c r="%s" t="b"><v>%d</v></c>', $ref, $cell->number);
                     break;
                 case CellKind::DATE_TIME:
                     $xml .= sprintf('<c r="%s" s="%d"><v>%s</v></c>', $ref, self::STYLE_DATE_TIME, self::formatSerial(self::excelSerial($cell->time ?? throw new \LogicException('日期单元格没有时间'))));
@@ -151,7 +154,7 @@ final class Sheet
             CellKind::TEXT => strlen($cell->text),
             CellKind::NUMBER => strlen((string) $cell->number),
             CellKind::DATE_TIME => strlen(self::javaLocalDateTime($cell->time ?? throw new \LogicException('日期单元格没有时间'))),
-            CellKind::EMPTY => null,
+            CellKind::EMPTY, CellKind::BOOLEAN => null,
         };
     }
 

@@ -14,7 +14,7 @@ final readonly class Cell
     private function __construct(
         public CellKind $kind,
         public string $text = '',
-        public int $number = 0,
+        public int|string $number = 0,
         public ?\DateTimeInterface $time = null,
     ) {}
 
@@ -45,6 +45,24 @@ final readonly class Cell
     public static function int(?int $value): self
     {
         return $value === null ? self::empty() : new self(CellKind::NUMBER, number: $value);
+    }
+
+    /** 数据库 DECIMAL 保留十进制文本，直接写入数值单元格前校验。 */
+    public static function decimal(?string $value): self
+    {
+        if ($value === null) {
+            return self::empty();
+        }
+        if (!is_numeric($value)) {
+            throw new ExcelException('无效的数值单元格');
+        }
+
+        return new self(CellKind::NUMBER, number: $value);
+    }
+
+    public static function boolean(?bool $value): self
+    {
+        return $value === null ? self::empty() : new self(CellKind::BOOLEAN, number: (int) $value);
     }
 
     /**

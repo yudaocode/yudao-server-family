@@ -13,6 +13,13 @@ use PHPUnit\Framework\TestCase;
 
 final class DictConvertTest extends TestCase
 {
+    public function testMultiDictConvertsTheEntireListOrWritesEmptyText(): void
+    {
+        self::assertSame('开启、关闭', DictConvert::multiCell(self::dicts(), 'status', [' 0', null, 1])->text);
+        self::assertSame('', DictConvert::multiCell(self::dicts(), 'status', [0, 9])->text);
+        self::assertSame(CellKind::EMPTY, DictConvert::multiCell(self::dicts(), 'status', null)->kind);
+    }
+
     private static function dicts(): DictLookup
     {
         return new class implements DictLookup {

@@ -24,6 +24,32 @@ final class DictConvert
     }
 
     /**
+     * MultiDictConvert：忽略空项；有一项找不到标签时整格为空串。
+     *
+     * @param list<mixed>|null $values
+     */
+    public static function multiCell(DictLookup $dicts, string $dictType, ?array $values): Cell
+    {
+        if ($values === null) {
+            return Cell::empty();
+        }
+        $labels = [];
+        foreach ($values as $value) {
+            $text = trim((string) $value);
+            if ($text === '') {
+                continue;
+            }
+            $label = $dicts->label($dictType, $text);
+            if ($label === null) {
+                return Cell::text('');
+            }
+            $labels[] = $label;
+        }
+
+        return Cell::text(implode('、', $labels));
+    }
+
+    /**
      * convertToJavaData（Integer 字段）：按标签找第一条数据的值再转成整数；label 为 null 或找不到时为 null。值不是整数时
      * 报错（Convert 抛异常，Java 按系统异常响应）。
      */

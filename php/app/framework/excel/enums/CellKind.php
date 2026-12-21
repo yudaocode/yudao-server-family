@@ -12,5 +12,6 @@ enum CellKind
     case EMPTY;
     case TEXT;
     case NUMBER;
+    case BOOLEAN;
     case DATE_TIME;
 }
