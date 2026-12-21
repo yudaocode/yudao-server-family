@@ -11,6 +11,7 @@ use sea_orm::{
 use serde_json::Value;
 use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::is_hutool_blank;
 use yudao_framework::db::{find_in_set, mark_deleted_by, not_deleted};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
@@ -446,7 +447,7 @@ pub(super) async fn get_mail_log_page<C: ConnectionTrait>(
         select = select.filter(Column::SendStatus.eq(send_status));
     }
     select = select.filter(between(Column::SendTime, query.send_time));
-    if let Some(to_mail) = query.to_mail.filter(|mail| !mail.trim().is_empty()) {
+    if let Some(to_mail) = query.to_mail.filter(|mail| !mail.chars().all(is_hutool_blank)) {
         select = select.filter(find_in_set(db.get_database_backend(), "to_mails", to_mail));
     }
     paginate(select.order_by_desc(Column::Id), db, page).await

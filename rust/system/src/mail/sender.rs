@@ -10,12 +10,14 @@
 
 use std::time::Duration;
 
-use lettre::message::header::ContentType;
+use lettre::message::header::{ContentTransferEncoding, ContentType, HeaderName, HeaderValue};
 use lettre::message::{Mailbox, MessageBuilder};
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::transport::smtp::client::{AsyncSmtpConnection, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
 use lettre::{Address, Message};
+
+use yudao_framework::common::util::str::is_hutool_blank;
 
 use crate::entity::mail_account;
 
@@ -35,6 +37,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 发送失败的原因，文案写入 `send_exception` 与运行日志：形如「SMTP 投递失败：服务器永久拒绝，应答码 550」，
 /// 只由本地阶段、应答码（三位数字）与固定的原因分类拼成。
+#[derive(Debug)]
 pub(super) struct SendFailure(pub String);
 
 /// 发送并返回 `Message-ID`（含尖括号）。
@@ -88,7 +91,7 @@ pub(super) async fn send(
         .is_some()
     {
         // Hutool MailAccount#defaultIfEmpty：用户名 StrUtil.isBlank 时用发件邮箱认证
-        let username = if account.username.chars().all(is_hutool_blank_char) {
+        let username = if account.username.chars().all(is_hutool_blank) {
             account.mail.clone()
         } else {
             account.username.clone()
@@ -158,37 +161,51 @@ fn build_message(
             };
         }
     }
-    let email = builder
-        .header(ContentType::TEXT_HTML)
-        .body(message.content.clone())
-        .map_err(|_| SendFailure("构建邮件失败".to_string()))?;
-    Ok((email, message_id))
+    Ok((html_message(builder, &message.content)?, message_id))
 }
 
-/// hutool `CharUtil.isBlankChar`：`Character.isWhitespace`、`Character.isSpaceChar`，
-/// 以及 U+FEFF、U+202A、U+0000、U+3164、U+2800、U+200C、U+180E。
-fn is_hutool_blank_char(c: char) -> bool {
-    matches!(
-        c,
-        '\t'..='\r'
-            | '\u{1c}'..='\u{1f}'
-            | ' '
-            | '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-            | '\u{feff}'
-            | '\u{202a}'
-            | '\u{0}'
-            | '\u{3164}'
-            | '\u{2800}'
-            | '\u{200c}'
-            | '\u{180e}'
-    )
+fn html_message(builder: MessageBuilder, content: &str) -> Result<Message, SendFailure> {
+    let mut email = builder
+        .header(ContentType::TEXT_HTML)
+        // SMTP 在 DATA 末尾补 CRLF，使用 Base64 让它不进入解码后的 HTML 正文。
+        .header(ContentTransferEncoding::Base64)
+        .body(content.as_bytes().to_vec())
+        .map_err(|_| SendFailure("构建邮件失败".to_string()))?;
+    fold_addresses(&mut email, "To");
+    fold_addresses(&mut email, "Cc");
+    Ok(email)
+}
+
+/// 按 JavaMail 的 76 列宽度在地址之间折行，续行的制表符按 8 列计。
+/// 只处理 lettre 已解析且可直接写入邮件头的可打印 ASCII。其余保留原编码。
+fn fold_addresses(email: &mut Message, name: &'static str) {
+    let Some(raw) = email.headers().get_raw(name) else {
+        return;
+    };
+    let mut used = name.len() + 2;
+    if used + raw.len() <= 76 || !raw.bytes().all(|b| matches!(b, b' '..=b'~')) {
+        return;
+    }
+    let mut folded = String::new();
+    for address in raw.split(", ") {
+        if !folded.is_empty() {
+            if used + 2 + address.len() > 76 {
+                folded.push_str(",\r\n\t");
+                used = 8;
+            } else {
+                folded.push_str(", ");
+                used += 2;
+            }
+        }
+        folded.push_str(address);
+        used += address.len();
+    }
+    let header = HeaderValue::dangerous_new_pre_encoded(
+        HeaderName::new_from_ascii_str(name),
+        raw.to_owned(),
+        folded,
+    );
+    email.headers_mut().insert_raw(header);
 }
 
 /// 错误链里的 io 错误是 ConnectionRefused（只用于归类，文案不含底层原文）。
@@ -231,4 +248,28 @@ fn classify(step: &str, error: &lettre::transport::smtp::Error) -> SendFailure {
         .map(|code| format!("，应答码 {code}"))
         .unwrap_or_default();
     SendFailure(format!("SMTP {step}失败：{reason}{code}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folded_mail_preserves_recipients_and_html() {
+        let mut builder = Message::builder()
+            .from("from@example.org".parse().unwrap())
+            .subject("这是一封很长的中文主题，用来观察 MIME 编码后的折行方式，包含 ASCII words and 标点！张三");
+        for i in 0..6 {
+            builder = builder.to(format!("receiver-number-{i}@mail.example.org")
+                .parse()
+                .unwrap());
+        }
+        let email = html_message(builder, "<p>test</p>").unwrap();
+        let text = String::from_utf8(email.formatted()).unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        assert!(head.contains("To: receiver-number-0@mail.example.org, receiver-number-1@mail.example.org,\r\n\treceiver-number-2@mail.example.org,\r\n\treceiver-number-3@mail.example.org,"));
+        assert!(head.lines().all(|line| line.len() <= 76), "{head}");
+        assert_eq!(body.trim_end(), "PHA+dGVzdDwvcD4=");
+        assert_eq!(email.envelope().to().len(), 6);
+    }
 }
