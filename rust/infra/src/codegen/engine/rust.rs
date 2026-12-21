@@ -939,10 +939,9 @@ pub(crate) fn build(
     } else if !checks.is_empty() {
         dto_imports.push("use yudao_framework::common::validation::Violations;");
     }
+    dto_imports.push("use yudao_framework::common::pojo::PageParam;");
     if save_kinds.contains(&Kind::Date) {
-        dto_imports.push("use yudao_framework::web::{PageParam, jackson};");
-    } else {
-        dto_imports.push("use yudao_framework::common::pojo::PageParam;");
+        dto_imports.push("use yudao_framework::web::jackson;");
     }
 
     // service.rs 的导入
@@ -1759,7 +1758,8 @@ mod tests {
             "seen_at: JsonDateTime(m.seen_at),",
             "use chrono::{NaiveDate, NaiveDateTime};",
             "use yudao_framework::common::util::time::{JsonDate, JsonDateTime};",
-            "use yudao_framework::web::{PageParam, jackson};",
+            "use yudao_framework::common::pojo::PageParam;",
+            "use yudao_framework::web::jackson;",
         ] {
             assert!(dto.contains(snippet), "{snippet}:\n{dto}");
         }

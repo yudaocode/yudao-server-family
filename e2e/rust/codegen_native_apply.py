@@ -22,7 +22,6 @@ import sys
 import zipfile
 
 E2E_DIR = os.path.dirname(os.path.abspath(__file__))
-MANUAL = "rust/infra/src/error_code_手动操作.rs"
 
 
 def read(path):
@@ -51,23 +50,26 @@ def add_mod_line(text, line, prefix):
 def main():
     output, rust_dir, db_kind = sys.argv[1:4]
     workspace = os.path.dirname(os.path.abspath(rust_dir))
-    lib_path = os.path.join(rust_dir, "infra", "src", "lib.rs")
-    entity_path = os.path.join(rust_dir, "infra", "src", "entity", "mod.rs")
-    error_path = os.path.join(rust_dir, "infra", "src", "enums", "error_code.rs")
-    lib, entity, errors = read(lib_path), read(entity_path), read(error_path)
     init = [read(os.path.join(E2E_DIR, "codegen_native", f"{db_kind}.sql"))]
     zips = sorted(name for name in os.listdir(output) if name.endswith(".zip"))
-    expected = ["infra_demo_alias.zip", "infra_demo_flag.zip", "infra_demo_order.zip", "infra_demo_plain.zip"]
+    expected = ["infra_demo_alias.zip", "infra_demo_flag.zip", "infra_demo_order.zip", "infra_demo_plain.zip",
+                "system_demo_state.zip"]
     if zips != expected:
         raise SystemExit(f"{output} 里应有 {expected}：{zips}")
     menu_steps = set()
     for name in zips:
+        module = name.split("_")[0]
+        manual_path = f"rust/{module}/src/error_code_手动操作.rs"
+        lib_path = os.path.join(rust_dir, module, "src", "lib.rs")
+        entity_path = os.path.join(rust_dir, module, "src", "entity", "mod.rs")
+        error_path = os.path.join(rust_dir, module, "src", "enums", "error_code.rs")
+        lib, entity, errors = read(lib_path), read(entity_path), read(error_path)
         with zipfile.ZipFile(os.path.join(output, name)) as archive:
             members = archive.namelist()
             mod_rs = next(m for m in members if m.endswith("/mod.rs"))
             business = mod_rs.split("/")[3]
             for member in members:
-                if member.startswith("rust/") and member != MANUAL:
+                if member.startswith("rust/") and member != manual_path:
                     target = os.path.join(workspace, member)
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     write(target, archive.read(member).decode("utf-8"))
@@ -81,14 +83,16 @@ def main():
             if not before or not after:
                 raise SystemExit(f"{mod_rs} 没写 PostgreSQL 执行菜单 SQL 的步骤：\n{doc}")
             menu_steps.add((before.group(1), after.group(1)))
-            manual = archive.read(MANUAL).decode("utf-8")
+            manual = archive.read(manual_path).decode("utf-8")
             init.append(archive.read("sql/sql.sql").decode("utf-8"))
         lib = add_mod_line(lib, f"mod {business};", "mod")
-        merge = "        .merge(codegen::admin_router())\n"
+        route = "codegen" if module == "infra" else "tenant"
+        merge = f"        .merge({route}::admin_router())\n"
         if lib.count(merge) != 1:
-            raise SystemExit("找不到 codegen::admin_router 的合并位置")
+            raise SystemExit("找不到 admin_router 的合并位置")
         lib = lib.replace(merge, merge + f"        .merge({business}::admin_router())\n")
-        anchor = "        TableColumns::of(codegen_column::Entity).with_soft_delete(),\n"
+        entity_name = "codegen_column" if module == "infra" else "tenant"
+        anchor = f"        TableColumns::of({entity_name}::Entity).with_soft_delete(),\n"
         if lib.count(anchor) != 1:
             raise SystemExit("找不到 required_tables 的插入位置")
         lib = lib.replace(anchor, anchor + f"        {table.group(1)},\n")
@@ -96,9 +100,9 @@ def main():
         errors = errors.rstrip("\n") + "\n" + "".join(
             line + "\n" for line in manual.splitlines() if line.startswith("pub(crate) const "))
         print(f"已接入 {business}（{name}）")
-    write(lib_path, lib)
-    write(entity_path, entity)
-    write(error_path, errors)
+        write(lib_path, lib)
+        write(entity_path, entity)
+        write(error_path, errors)
     os.makedirs(os.path.join(output, "init"), exist_ok=True)
     if db_kind == "postgresql":
         [(before, after)] = menu_steps

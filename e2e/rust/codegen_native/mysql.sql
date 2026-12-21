@@ -55,3 +55,10 @@ CREATE TABLE infra_demo_alias (
   remark__text varchar(255) NULL COMMENT '备注',
   PRIMARY KEY (id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '演示别名表';
+
+-- 在 System 接入实际字典导出的模块。
+CREATE TABLE system_demo_state (
+  id bigint NOT NULL AUTO_INCREMENT COMMENT '编号',
+  status int NOT NULL COMMENT '状态',
+  PRIMARY KEY (id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '演示状态表';

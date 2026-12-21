@@ -105,3 +105,14 @@ COMMENT ON COLUMN infra_demo_typed.mood IS '心情';
 COMMENT ON COLUMN infra_demo_typed.happened_at IS '发生时间';
 COMMENT ON TABLE infra_demo_typed IS '演示类型表';
 CREATE SEQUENCE infra_demo_typed_seq START 1;
+
+-- 在 System 接入实际字典导出的模块。
+CREATE TABLE system_demo_state (
+  id int8 NOT NULL,
+  status int4 NOT NULL,
+  PRIMARY KEY (id)
+);
+COMMENT ON TABLE system_demo_state IS '演示状态表';
+COMMENT ON COLUMN system_demo_state.id IS '编号';
+COMMENT ON COLUMN system_demo_state.status IS '状态';
+CREATE SEQUENCE system_demo_state_seq START 1;

@@ -22,6 +22,13 @@ _CONDITIONS = {
     "infra_demo_plain": {"name": "LIKE", "visit_date": "="},
     "infra_demo_flag": {"name": "LIKE"},
     "infra_demo_alias": {"title": "LIKE", "status": "="},
+    "system_demo_state": {"status": "="},
+}
+# 标记表只给不导出的逻辑删除列配字典，另外两张表各在一个模块中导出状态标签。
+_DICT_COLUMNS = {
+    "infra_demo_flag": "deleted",
+    "infra_demo_alias": "status",
+    "system_demo_state": "status",
 }
 # 生成配置页改名的 javaField（列名不变）：租户、审计列的引用都要随字段名；别名表的 foo_bar、foo__bar 落到同一个
 # Rust 字段名与列枚举名（287f0e5 生成后 E0428），fooBar2 占住 FooBar2
@@ -62,10 +69,12 @@ class CodegenNativeGenerate(unittest.TestCase):
         """按 Java 生成配置页改查询条件与 javaField 后保存，返回保存的表配置与字段。"""
         detail = ok(self.get(f"/admin-api/infra/codegen/detail?tableId={table_id}"))
         table = dict(detail["table"], parentMenuId=2)
-        self.assertEqual((table["moduleName"], table["templateType"], table["scene"]), ("infra", 1, 1))
+        self.assertEqual((table["moduleName"], table["templateType"], table["scene"]), (table["tableName"].split("_")[0], 1, 1))
         columns = []
         for column in detail["columns"]:
             name = column["columnName"]
+            if name == _DICT_COLUMNS.get(table["tableName"]):
+                column["dictType"] = "common_status"
             condition = conditions.get(name)
             columns.append(dict(column, listOperation=condition is not None, listOperationCondition=condition or "=",
                                 javaField=renames.get(name, column["javaField"])))
@@ -106,15 +115,19 @@ class CodegenNativeGenerate(unittest.TestCase):
             files = ok(self.get(f"/admin-api/infra/codegen/preview?tableId={table_id}"))
             paths = [f["filePath"] for f in files]
             simple = table["className"]
-            self.assertEqual(paths, [f"rust/infra/src/{business}/{name}" for name in _RUST_FILES] + [
-                f"rust/infra/src/entity/{business}.rs",
-                "rust/infra/src/error_code_手动操作.rs",
+            module = table["moduleName"]
+            self.assertEqual(paths, [f"rust/{module}/src/{business}/{name}" for name in _RUST_FILES] + [
+                f"rust/{module}/src/entity/{business}.rs",
+                f"rust/{module}/src/error_code_手动操作.rs",
                 "sql/sql.sql",
-                f"yudao-ui-admin-vue3/src/views/infra/{business}/index.vue",
-                f"yudao-ui-admin-vue3/src/views/infra/{business}/{simple}Form.vue",
-                f"yudao-ui-admin-vue3/src/api/infra/{business}/index.ts",
+                f"yudao-ui-admin-vue3/src/views/{module}/{business}/index.vue",
+                f"yudao-ui-admin-vue3/src/views/{module}/{business}/{simple}Form.vue",
+                f"yudao-ui-admin-vue3/src/api/{module}/{business}/index.ts",
             ])
             code = {f["filePath"]: f["code"] for f in files}
+            if table_name in _DICT_COLUMNS:
+                handler = code[f"rust/{module}/src/{business}/handler.rs"]
+                self.assertEqual("Dicts" in handler, _DICT_COLUMNS[table_name] != "deleted")
             sql = code["sql/sql.sql"]
             self.assertIn("v_parent_id := lastval();" if is_postgres() else "SELECT @parentId := LAST_INSERT_ID();", sql)
             self.assertNotIn("$", "".join(code[p] for p in paths if p.startswith("rust/")))
@@ -128,20 +141,20 @@ class CodegenNativeGenerate(unittest.TestCase):
                     self.assertEqual(archive.read(name).decode("utf-8"), code[name])
             if table_name == "infra_demo_alias":
                 # 后到的 foo__bar 字段名规范成 foo_bar_2、列枚举名 FooBar3（避开 fooBar2 的 FooBar2），JSON 名与列名不变
-                entity = code[f"rust/infra/src/entity/{business}.rs"]
+                entity = code[f"rust/{module}/src/entity/{business}.rs"]
                 for snippet in ('#[sea_orm(column_name = "title")]\n    pub foo_bar: String,',
                                 '#[sea_orm(column_name = "status", enum_name = "FooBar3")]\n    pub foo_bar_2: i32,',
                                 '#[sea_orm(column_name = "quantity")]\n    pub foo_bar2: Option<i32>,',
                                 '#[sea_orm(column_name = "remark__text")]\n    pub remark_text: Option<String>,'):
                     self.assertIn(snippet, entity)
-                dto = code[f"rust/infra/src/{business}/dto.rs"]
+                dto = code[f"rust/{module}/src/{business}/dto.rs"]
                 self.assertIn('#[serde(rename = "foo__bar")]\n    pub foo_bar_2: Option<i32>,', dto)
-                repo = code[f"rust/infra/src/{business}/repo.rs"]
+                repo = code[f"rust/{module}/src/{business}/repo.rs"]
                 self.assertIn("Column::FooBar.contains(", repo)
                 self.assertIn("Column::FooBar3.eq(", repo)
             if table_name == "infra_demo_flag":
                 # 租户、审计列的 repo 引用随改名后的字段（列名不变）
-                repo = code[f"rust/infra/src/{business}/repo.rs"]
+                repo = code[f"rust/{module}/src/{business}/repo.rs"]
                 for variant in ("WorkspaceId", "ChangedBy", "ChangedAt"):
                     self.assertIn(f"Column::{variant}", repo)
                 for stale in ("Column::TenantId", "Column::Updater", "Column::UpdateTime"):

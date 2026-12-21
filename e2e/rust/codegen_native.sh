@@ -11,7 +11,7 @@ usage() {
      codegen_native_generate.py 经 HTTP 导入、修改生成配置、预览，并把下载的 zip 写到本轮目录
      （PostgreSQL 另核对自定义枚举与 timestamptz 的表输出 Java 后端，不下载）；
   2. 把 rust/ 复制到本轮目录（不含 target），codegen_native_apply.py 按生成的 mod.rs 里的接入步骤
-     接入四张表（订单、到访、布尔逻辑删除且改了租户与审计字段名的标记表、改名后字段撞名的别名表）的代码，cargo fmt 后检查整个工作区，cargo build -p yudao-server，并对 yudao-module-infra
+     接入五张表（Infra 的订单、到访、标记、别名和 System 的状态）的代码，cargo fmt 后检查整个工作区，cargo build -p yudao-server，并对 yudao-module-infra 和 yudao-module-system
      跑 clippy -D warnings；
   3. run.sh --server-bin <副本编译的服务>：新的专用库在启动前执行探测表与生成的菜单 SQL，
      codegen_native_crud.py 经 HTTP 读写生成的接口并用 SQL 核对库内状态。
@@ -98,11 +98,12 @@ for db in "${DBS[@]}"; do
   rsync -a --delete --exclude target "$REPO_ROOT/rust/" "$SCRATCH/rust/"
   python3 -I "$E2E_DIR/codegen_native_apply.py" "$out" "$SCRATCH/rust" "$db"
   mkdir -p "$out/generated"
-  for module in "$SCRATCH"/rust/infra/src/demo*/; do
+  for module in "$SCRATCH"/rust/{infra,system}/src/demo*/; do
+    [[ -d "$module" ]] || continue
     module="${module%/}"
     name="$(basename -- "$module")"
     cp -R "$module" "$out/generated/$name"
-    cp "$SCRATCH/rust/infra/src/entity/$name.rs" "$out/generated/entity_$name.rs"
+    cp "$(dirname "$module")/entity/$name.rs" "$out/generated/entity_$name.rs"
   done
   (
     cd -- "$SCRATCH/rust"
@@ -111,7 +112,7 @@ for db in "${DBS[@]}"; do
     cargo fmt --all
     cargo fmt --all -- --check
     cargo build -p yudao-server
-    cargo clippy -p yudao-module-infra --all-targets -- -D warnings
+    cargo clippy -p yudao-module-infra -p yudao-module-system --all-targets -- -D warnings
   )
 
   log "[$db] 第二段：副本服务的增删改查"

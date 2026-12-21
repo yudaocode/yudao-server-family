@@ -243,6 +243,23 @@ class CodegenNativeCrud(unittest.TestCase):
         self.assertEqual(names, ["数据"])
         return rows
 
+    def test_dictionary_export(self):
+        """System 与 Infra 下载的模块都通过字典来源把状态值导出为文本标签。"""
+        for path, filename, field, body in [
+            ("/admin-api/system/demo-state", "演示状态.xls", "status", {"status": 0}),
+            (_ALIAS, "演示别名.xls", "foo__bar", {"foo_bar": "字典导出", "foo__bar": 1}),
+        ]:
+            with self.subTest(path=path):
+                row_id = int(ok(self.call("POST", f"{path}/create", body)))
+                try:
+                    rows = self.export(f"{path}/export-excel?{field}={body[field]}", filename)
+                    self.assertEqual(len(rows), 2)
+                    status = next(i for i, cell in rows[0].items() if cell[1] == "状态")
+                    self.assertEqual(rows[1][0][:2], ("s", str(row_id)))
+                    self.assertEqual(rows[1][status][:2], ("s", ["开启", "关闭"][body[field]]))
+                finally:
+                    ok(self.call("DELETE", f"{path}/delete?id={row_id}"))
+
     def test_order_export(self):
         """导出 Excel（Java controller.vm exportXxxExcel + RespVO 的 @ExcelProperty）：参数先校验再判 export 权限码、
         同分页条件不分页、按主键倒序、只含本租户未删除的行；单元格按字段类型（Fesod 2.1.0 实测，见 DIFF.md）。"""
