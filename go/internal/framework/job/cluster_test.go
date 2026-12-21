@@ -120,3 +120,26 @@ func TestClusterExecution(t *testing.T) {
 		t.Fatal("手动触发不应重试")
 	}
 }
+
+func TestClaimWithSkew(t *testing.T) {
+	failure := errors.New("connection failed")
+	for _, tc := range []struct {
+		at, status string
+		err        error
+		want       int
+	}{
+		{"42", "outside", nil, 2}, {"manual", "outside", nil, 1}, {"42", "busy", nil, 1}, {"42", "duplicate", nil, 1}, {"42", "ok", nil, 1}, {"42", "", failure, 1},
+	} {
+		calls := 0
+		got, err := claimWithSkew(t.Context(), tc.at, func(_ context.Context, at string) (string, error) {
+			calls++
+			if at != tc.at {
+				t.Fatal("重试改变计划时刻")
+			}
+			return tc.status, tc.err
+		})
+		if calls != tc.want || got != tc.status || err != tc.err {
+			t.Fatalf("%+v: %d %s %v", tc, calls, got, err)
+		}
+	}
+}

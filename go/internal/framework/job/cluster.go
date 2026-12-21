@@ -94,7 +94,21 @@ func (l lease) owner(ctx context.Context, action string) bool {
 	return err == nil && n == 1
 }
 
-// runCluster 自动触发仅尝试一次，手动触发在后台等锁，不改变 Cron 水位。
+// Redis 的秒边界可能略晚于调度器。原计划只延迟复核一次，是否在宽限内仍由 Redis 决定。
+func claimWithSkew(ctx context.Context, at string, claim func(context.Context, string) (string, error)) (string, error) {
+	status, err := claim(ctx, at)
+	if err != nil || status != "outside" || at == "manual" {
+		return status, err
+	}
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(100 * time.Millisecond):
+		return claim(ctx, at)
+	}
+}
+
+// runCluster 手动触发在后台等锁，不改变 Cron 水位。
 func (s *Scheduler) runCluster(d Definition, planned time.Time) {
 	manual := planned.IsZero()
 	at := "manual"
@@ -103,7 +117,7 @@ func (s *Scheduler) runCluster(d Definition, planned time.Time) {
 	}
 	l := newLease(s.cluster.client, d)
 	for !s.isStopping() {
-		status, err := l.claim(s.ctx, at)
+		status, err := claimWithSkew(s.ctx, at, l.claim)
 		if err != nil {
 			slog.Error("集群任务认领失败", "jobId", d.ID, "error", err)
 			return

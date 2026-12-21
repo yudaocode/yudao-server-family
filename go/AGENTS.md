@@ -200,7 +200,7 @@ internal/system/permission/
   - 证据边界：上面的 Quartz 源码已核对；独立的 Quartz 2.5.2 RAMJobStore 样板实跑过一次，Cron 的重试参数设为 3，先执行 Cron 再手动触发同一任务，手动读到 0，JobDetail 里没有留下重试参数。完整的 Java 应用和 JDBC JobStore 没有实跑。手动失败不重试按此视为与 Java 一致；以后实测不同时，记入各语言「与 Java 的差异」一节，家族做法不变。
 - **集群模式**（六语言共用协议，Go 已接入）：通过 `YUDAO_JOB_CLUSTER_ENABLE=true` 开启，默认 `false`。各实例用本地 Cron 计算计划时刻，Redis 负责去重与互斥。调度认领不用数据库锁，不改表。管理接口的写事务不变。
   - 同一部署共用 Redis。用 `job:{处理器名}:任务编号:last` 记录最后处理的 UTC 计划时刻（秒），用 `job:{处理器名}:lock` 保存处理器的执行锁。两键用相同的处理器哈希标签，保证 Redis Cluster 同槽。时间标记不随解锁删除。
-  - 自动触发用 `framework/job/claim.lua` 一次判断，按 Redis TIME 计算迟到时间，宽限 5 秒。未到时间、超过宽限或计划时刻不晚于已记录值时跳过。否则先记录该时刻，再用唯一持有令牌和 `SET NX PX` 抢执行锁。忙时跳过，迟到实例也不能补跑这次。手动触发只排队取执行锁，不读写计划时刻。
+  - 自动触发用 `framework/job/claim.lua` 按 Redis TIME 计算迟到时间，宽限 5 秒。未到时间或超过宽限时返回 `outside`，为容忍秒边界的时钟偏差，等 100 毫秒后用同一计划再判断一次。仍在窗口外、计划时刻不晚于已记录值或请求失败时跳过。否则先记录该时刻，再用唯一持有令牌和 `SET NX PX` 抢执行锁。忙时跳过，迟到实例也不能补跑这次。手动触发只排队取执行锁，不读写计划时刻。
   - 各实例每秒重读 `infra_job` 同步变更，保留未变更任务的计时器。取得执行锁后普通读库复核任务是否仍存在、配置是否匹配，自动触发还要确认开启。配置过期则跳过并刷新调度。每次实际尝试先写 `infra_job_log`，写入失败不调用处理器。日志只记录执行结果，不用来认领。
   - 租约 30 秒，执行及重试等待期间每 10 秒续租，重试前也续租。`framework/job/owner.lua` 续租和释放时原子核对持有令牌。Redis 不可用时不降级为无锁执行。失锁后尽力取消并停止重试。Redis 切换丢写、清库或失锁后旧处理器未退出仍可能重复执行，外部副作用需要业务幂等。
   - 验收：保留 Java Cron 样本对照。`e2e/run.sh go --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER_ENABLE=true` 与 `--db postgresql` 分别在 MySQL 8.4.13、PostgreSQL 17.12 配独立 Redis 7.4.11 通过，覆盖同一计划只执行一次和手动触发不推进水位。设置 `YUDAO_TEST_REDIS_URL` 后的 `TestClusterClaims`、`TestClusterExecution` 覆盖宽限、忙锁、重复认领、失锁后不重试、手动等锁与令牌校验。慢任务、暂停改期、进程终止、夏令时、单连接池、Redis 不可用及故障切换的集群验收另计。
