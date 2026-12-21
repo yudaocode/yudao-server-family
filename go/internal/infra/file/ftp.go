@@ -158,8 +158,9 @@ func (c ftpClient) upload(ctx context.Context, content io.Reader, path, _ string
 var ftpDirSeparators = regexp.MustCompile(`[\\/]+`)
 
 // splitDirs 模拟 Java `StrUtil.trim(dir).split("[\\\\/]+")`：结尾的空串被去掉，开头的空串（绝对路径）保留。
+// 去首尾空白按 hutool（U+FEFF、U+3164 等去掉，U+0085 保留），不是 strings.TrimSpace。
 func splitDirs(dir string) []string {
-	parts := ftpDirSeparators.Split(strings.TrimSpace(dir), -1)
+	parts := ftpDirSeparators.Split(hutoolTrim(dir), -1)
 	if len(parts) == 1 {
 		// Java 没有匹配时原样返回，不去掉空串
 		return parts

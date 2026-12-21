@@ -47,6 +47,9 @@ func TestSplitDirs(t *testing.T) {
 		"  /a//b\\c/ ":    {"", "a", "b", "c"},
 		"/":               {},
 		"":                {""},
+		// hutool StrUtil.trim：U+FEFF、U+3164 去掉；U+0085 不是 hutool 空白，留在第一段（strings.TrimSpace 会去掉）
+		"\ufeff/a/b\u3164": {"", "a", "b"},
+		"\u0085/a":         {"\u0085", "a"},
 	}
 	for in, want := range cases {
 		got := splitDirs(in)
