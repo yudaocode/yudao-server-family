@@ -21,6 +21,8 @@ internal sealed class RocketMqBroadcast(SenderOptions options) : IBroadcast
         Group = options.Group,
         MessageModel = MessageModels.Broadcasting,
         FromLastOffset = true,
+        // SDK 默认只按消费组保存位点，同目录下的不同进程会覆盖彼此的进度。
+        OffsetStorePath = Path.Combine(Path.GetTempPath(), $"yudao-rocketmq-{Guid.NewGuid():N}.json"),
         InstanceName = Guid.NewGuid().ToString("N"),
     };
 
@@ -35,8 +37,13 @@ internal sealed class RocketMqBroadcast(SenderOptions options) : IBroadcast
             return true;
         };
         if (!_producer.Start() || !_consumer.Start()) throw new InvalidOperationException("RocketMQ 启动失败");
-        await _consumer.Rebalance().WaitAsync(cancellationToken).ConfigureAwait(false);
-        if (_consumer.Queues is not { Length: > 0 }) throw new InvalidOperationException("RocketMQ 未分配消费队列");
+        // SDK 只在自动均衡发现队列变化时启动消费线程。手动 Rebalance 会先占用分配结果，导致自动调度跳过启动。
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        startup.CancelAfter(TimeSpan.FromSeconds(15));
+        while (_consumer.Queues is not { Length: > 0 })
+        {
+            await Task.Delay(100, startup.Token).ConfigureAwait(false);
+        }
     }
 
     public async Task PublishAsync(byte[] body, Dictionary<string, string> headers)
@@ -52,6 +59,7 @@ internal sealed class RocketMqBroadcast(SenderOptions options) : IBroadcast
     {
         _consumer.Dispose();
         _producer.Dispose();
+        File.Delete(_consumer.OffsetStorePath);
         return ValueTask.CompletedTask;
     }
 }
