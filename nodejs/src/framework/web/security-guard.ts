@@ -284,7 +284,7 @@ export async function handleUnmatchedRoute(request: Request, response: Response)
       );
     }
     await visitTenant(request, state);
-    throw exception0(GlobalErrorCodes.NOT_FOUND.code, `请求地址不存在:${request.path.replace(/^\//, '')}`);
+    throw exception0(GlobalErrorCodes.NOT_FOUND.code, `请求地址不存在:${request.path.replace(/^\/|\/$/g, '')}`);
   } catch (error) {
     writeError(request, response, error);
   }

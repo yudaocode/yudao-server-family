@@ -17,7 +17,6 @@ import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-sco
 import type { TimeRange } from '../../framework/web/binding/request-params.js';
 import type { PageParam } from '../../framework/common/pojo/page-param.js';
 import { selectColumns, Tables } from '../entity/tables.js';
-import { truncateChars } from './login-log.service.js';
 
 type Row = Record<string, unknown>;
 
@@ -66,6 +65,12 @@ export interface OperateLogPageQuery {
   subType: string | null;
   action: string | null;
   createTime: TimeRange;
+}
+
+/** 按字符（码点）截断到列宽，用于提交后写入的操作日志。 */
+function truncateChars(value: string, limit: number): string {
+  const chars = Array.from(value);
+  return chars.length <= limit ? value : chars.slice(0, limit).join('');
 }
 
 @Injectable()
