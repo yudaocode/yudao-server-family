@@ -88,7 +88,7 @@ public sealed class DbFactory
     /// <summary>
     /// PostgreSQL 的 timestamp 精确到微秒：PgJDBC 写 LocalDateTime 时把纳秒四舍五入到微秒（30.123456789 存 30.123457，
     /// 30.9999999 进位成 31），Npgsql 则直接截掉 100 纳秒位。这里在下发前按 PgJDBC 的规则把 DateTime 参数舍入到微秒。
-    /// MySQL 的 datetime 列由服务端按列精度舍入，不需要处理。
+    /// MySQL 方言不全局改写参数。租户到期时间写入前先按 Connector/J 舍入到微秒，再由数据库处理列精度。
     /// </summary>
     internal static void RoundDateTimeParameters(SugarParameter[]? parameters)
     {
@@ -102,7 +102,7 @@ public sealed class DbFactory
     }
 
     /// <summary>100 纳秒位四舍五入到微秒；进位会越过 DateTime.MaxValue 时改为舍去。</summary>
-    internal static DateTime RoundToMicroseconds(DateTime value)
+    public static DateTime RoundToMicroseconds(DateTime value)
     {
         var remainder = value.Ticks % 10;
         if (remainder == 0)

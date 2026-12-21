@@ -111,7 +111,7 @@ internal sealed class TenantManageService(
                 Status = request.Status!.Value,
                 Websites = request.Websites is { } websites ? TenantWebsites.Format(websites) : null,
                 PackageId = request.PackageId.Value,
-                ExpireTime = request.ExpireTime!.Value,
+                ExpireTime = DbFactory.RoundToMicroseconds(request.ExpireTime!.Value),
                 AccountCount = request.AccountCount!.Value,
             };
             var id = await tx.InsertAsync(row, now, operatorId, request.Id).ConfigureAwait(false);
@@ -155,7 +155,7 @@ internal sealed class TenantManageService(
             var name = request.Name!;
             var contactName = request.ContactName!;
             var status = request.Status!.Value;
-            var expireTime = request.ExpireTime!.Value;
+            var expireTime = DbFactory.RoundToMicroseconds(request.ExpireTime!.Value);
             var accountCount = request.AccountCount!.Value;
             var update = tx.UpdateableNoTenant<TenantDO>()
                 .SetColumns(it => it.Name == name)
