@@ -24,6 +24,8 @@ internal sealed record ServerConfig
 
     public bool WebSocketEnable { get; init; } = true;
 
+    public bool OpenApiEnable { get; init; }
+
     public bool JobClusterEnable { get; init; }
 
     public required string ServerAddr { get; init; }
@@ -93,6 +95,7 @@ internal sealed record ServerConfig
         {
             DatabaseUrl = Required("YUDAO_DATABASE_URL"),
             WebSocketEnable = ParseBool("YUDAO_WEBSOCKET_ENABLE", env("YUDAO_WEBSOCKET_ENABLE"), true),
+            OpenApiEnable = ParseBool("YUDAO_OPENAPI_ENABLE", env("YUDAO_OPENAPI_ENABLE"), false),
             JobClusterEnable = ParseBool("YUDAO_JOB_CLUSTER_ENABLE", env("YUDAO_JOB_CLUSTER_ENABLE"), false),
             RedisUrl = Required("YUDAO_REDIS_URL"),
             ServerAddr = Optional("YUDAO_SERVER_ADDR", "127.0.0.1:48080"),

@@ -23,7 +23,7 @@
 | 推送 | 默认进程内，可选跨实例广播，ASP.NET Core 原生 WebSocket 中间件 + SSE，不用 SignalR | — |
 | 验证码 | 服务端自实现，SkiaSharp 出图 | Linux 原生资源包 |
 | 日志 | 内置 `ILogger` 输出 JSON，Serilog 备选 | — |
-| 接口文档 | Microsoft.AspNetCore.OpenApi（OpenAPI 3，待接入） | — |
+| 接口文档 | Microsoft.AspNetCore.OpenApi（OpenAPI 3） | — |
 | 测试 | xUnit v3、`WebApplicationFactory` | — |
 | 代码生成 | Scriban（P2） | 生成物通过编译 |
 
@@ -91,7 +91,7 @@ dotnet/
 - 业务异常和兜底异常由异常中间件转成 HTTP 200 加 `code` / `msg`，不返回 ProblemDetails；异常中间件只处理抛出的异常。拒绝按发生的层次处理，不按成功响应的形式整类排除：认证、权限这一层先拒绝的，下载、导出和 SSE 也照样返回这套 JSON，例如 Java 里未登录的 `/infra/sse/connect` 初始请求被安全管线拦下，返回 HTTP 200 加 `code` 401。进入 Action 之后的分支按 Java 该处理函数的实际状态码和内容类型返回：Java `SseController#connect` 里用户上下文不完整是 HTTP 401、`clientId` 不合法是 HTTP 400、首帧发送或注册失败是 HTTP 503，都是空响应体（固定 Java `SseController#connect`）；下载读取失败、路由边界的错误同样照 Java 实际行为。`/infra/ws` 在 Java 的安全管线里放行，未登录由握手拦截器拒绝，各分支按 Java 握手的实际响应逐一对照，不从 SSE 的结果推导。
 - 线格式写成统一的 System.Text.Json 转换器，各 DTO 不各写一套：camelCase，空值输出 `null`（不设忽略空值）；`long` 按根规范第 4 节的边界输出数字或字符串；时间输出毫秒时间戳并使用显式配置的时区，不用默认的 ISO 字符串；空集合输出 `[]`。字段顺序按 Java 类的字段声明顺序（Jackson 默认）：分页响应的 `data` 是 `{"total": …, "list": […]}`（Java `PageResult` 先声明 `total`；修订前 .NET 输出 `list` 在前，任务日志按固定 Java 实跑响应逐字比较 `data` 时发现）。这条只管 `data` 以内：外层 `CommonResult` 的键序 .NET 为 `code`、`data`、`msg`，Java 为 `code`、`msg`、`data`，没有改（JSON 对象无序，E2E 只比较排序后的键集合、`code`、`msg` 与 `data` 的 JSON 文本，`test_infra_job_log.py` 的 `JobLogJavaErrorsTest` 把两边的外层键序打印成 `[evidence]` 记录）。
 - 每个 Action 用特性登记 Java 的权限码，字符串与 `@PreAuthorize` 一致，由统一的授权过滤器判定：菜单查不到就拒绝，`super_admin` 放行，免登录的接口显式标出。
-- 接口文档用 Microsoft.AspNetCore.OpenApi，第一条纵切通过后导出对照，只比路径、方法、参数位置和鉴权。
+- 接口文档默认关闭。设 `YUDAO_OPENAPI_ENABLE=true` 后，匿名 `GET /v3/api-docs` 返回 JSON，无需租户。Microsoft.AspNetCore.OpenApi 从 MVC 读取已启用的 HTTP 接口，`Server/OpenApiExtensions.cs` 补充自定义绑定、文件、回调、Bearer 鉴权、权限码与租户头。新增直接读取请求流的接口要同步描述参数。对照路径、方法、参数位置和鉴权，不要求所有响应模型和 Java 一致。
 
 ## 5. Service 与错误
 

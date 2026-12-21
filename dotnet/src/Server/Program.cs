@@ -54,6 +54,10 @@ builder.Services.AddSingleton(new RedisAdminConnection(config.RedisUrl));
 builder.Services.AddSingleton(new FieldEncryptor(config.EncryptorPassword));
 builder.Services.AddSingleton(captcha);
 builder.Services.AddYudaoWeb(clock).AddApplicationPart(typeof(SystemModule).Assembly).AddApplicationPart(typeof(InfraModule).Assembly);
+if (config.OpenApiEnable)
+{
+    builder.Services.AddYudaoOpenApi();
+}
 builder.Services.AddSystemModule(new CaptchaOptions(config.CaptchaEnable), new SocialOptions(config.SocialApiBaseOverride), config.SmsCode);
 builder.Services.AddInfraModule(config.DatabaseUrl);
 builder.Services.AddYudaoApiLog(config.AccessLogEnable);
@@ -66,6 +70,10 @@ var app = builder.Build();
 StartupLog.LogConfig(app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Yudao.Server"), config, dbFactory, missingGlyphs);
 
 app.UseYudaoWeb();
+if (config.OpenApiEnable)
+{
+    app.MapYudaoOpenApi();
+}
 
 app.Lifetime.ApplicationStarted.Register(() => StartupLog.PrintListenAddress(app.Services, config.ServerAddr));
 

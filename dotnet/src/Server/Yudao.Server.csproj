@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <ProjectReference Include="..\Framework\Yudao.Framework.csproj" />
     <ProjectReference Include="..\Infra\Yudao.Module.Infra.csproj" />
     <ProjectReference Include="..\System\Yudao.Module.System.csproj" />
