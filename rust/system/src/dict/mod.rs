@@ -10,6 +10,8 @@ use crate::Ctx;
 
 pub(crate) use api::{SystemDictDataApi, load_dict_table};
 
+pub(crate) use dict_data::app_router;
+
 pub(crate) fn admin_router() -> Router<Ctx> {
     Router::new()
         .merge(dict_type::admin_router())

@@ -10,6 +10,14 @@ use yudao_framework::common::validation::{Violations, length, not_empty, pattern
 
 use crate::entity::tenant;
 
+/// Java `AppTenantRespVO`。
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct AppTenantRespVo {
+    #[schema(value_type = i64)]
+    pub id: JsonLong,
+    pub name: String,
+}
+
 /// Java `TenantRespVO`，字段顺序与 Java 一致；空值输出 `null`。
 #[derive(Debug, Default, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

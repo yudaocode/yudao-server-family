@@ -41,11 +41,16 @@ pub(crate) async fn count_by_dict_type<C: ConnectionTrait>(db: &C, dict_type: &s
         .await?)
 }
 
-pub(crate) async fn select_list_by_status<C: ConnectionTrait>(
+pub(super) async fn select_list_by_status_and_dict_type<C: ConnectionTrait>(
     db: &C,
     status: i16,
+    dict_type: Option<&str>,
 ) -> Result<Vec<Model>> {
-    Ok(alive().filter(Column::Status.eq(status)).all(db).await?)
+    let mut select = alive().filter(Column::Status.eq(status));
+    if let Some(dict_type) = dict_type.filter(|value| !value.is_empty()) {
+        select = select.filter(Column::DictType.eq(dict_type));
+    }
+    Ok(select.all(db).await?)
 }
 
 /// Java `getDictDataListByDictType`：含停用项，按排序升序（同排序按编号）。

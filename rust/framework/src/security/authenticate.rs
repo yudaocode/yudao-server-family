@@ -56,8 +56,10 @@ pub async fn authenticate(
     if let Some(token) = bearer_token(request.headers(), request.uri()) {
         match security.0.check_access_token(&token).await {
             Ok(mut user) => {
-                // 管理端接口只接受管理员令牌，对应 Java 按 URL 前缀推断 userType 后比对
-                if user.user_type != user_type::ADMIN {
+                // Mini 版只支持管理员令牌；App 接口要求会员类型，管理员令牌在租户校验前拒绝。
+                if user.user_type != user_type::ADMIN
+                    || request.uri().path().starts_with("/app-api")
+                {
                     return Error::service(global::FORBIDDEN).into_response();
                 }
                 user.visit_tenant_id = None;

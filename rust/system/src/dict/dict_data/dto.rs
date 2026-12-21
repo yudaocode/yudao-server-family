@@ -98,6 +98,17 @@ impl From<dict_data::Model> for DictDataRespVo {
     }
 }
 
+/// Java `AppDictDataRespVO`。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AppDictDataRespVo {
+    #[schema(value_type = i64)]
+    pub id: JsonLong,
+    pub label: String,
+    pub value: String,
+    pub dict_type: String,
+}
+
 /// Java `DictDataSimpleRespVO`。
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

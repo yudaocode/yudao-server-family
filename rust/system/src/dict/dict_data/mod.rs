@@ -5,4 +5,4 @@ mod handler;
 pub(crate) mod repo;
 pub(crate) mod service;
 
-pub(crate) use handler::admin_router;
+pub(crate) use handler::{admin_router, app_router};

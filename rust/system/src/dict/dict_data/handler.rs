@@ -12,12 +12,17 @@ use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
 
-use super::dto::{DictDataRespVo, DictDataSaveReqVo, DictDataSimpleRespVo};
+use super::dto::{AppDictDataRespVo, DictDataRespVo, DictDataSaveReqVo, DictDataSimpleRespVo};
 use super::service;
 use crate::Ctx;
 use crate::dict::load_dict_table;
 use crate::entity::dict_data::Model as DictDataModel;
 use crate::enums::dict_types;
+
+pub(crate) fn app_router() -> Router<Ctx> {
+    Access::PERMIT_ALL
+        .apply(Router::new().route("/system/dict-data/type", get(get_dict_data_list_by_type)))
+}
 
 pub(crate) fn admin_router() -> Router<Ctx> {
     Access::AUTHENTICATED.apply(
@@ -99,6 +104,31 @@ async fn delete_dict_data_list(
 /// 只包含开启的字典数据，前端启动时加载。无权限码，只需登录。
 #[utoipa::path(
     get,
+    path = "/app-api/system/dict-data/type",
+    tag = "用户 App - 字典数据",
+    summary = "根据字典类型查询字典数据信息",
+    params(("type" = String, Query, description = "字典类型"))
+)]
+async fn get_dict_data_list_by_type(
+    State(ctx): State<Ctx>,
+    params: RequestParams,
+) -> Result<CommonResult<Vec<AppDictDataRespVo>>> {
+    let dict_type = params.required("type")?;
+    let list = service::get_enable_dict_data_list(&ctx.db, Some(&dict_type)).await?;
+    Ok(CommonResult::success(Some(
+        list.into_iter()
+            .map(|model| AppDictDataRespVo {
+                id: JsonLong(model.id),
+                label: model.label,
+                value: model.value,
+                dict_type: model.dict_type,
+            })
+            .collect(),
+    )))
+}
+
+#[utoipa::path(
+    get,
     path = "/admin-api/system/dict-data/simple-list",
     tag = "管理后台 - 字典数据",
     summary = "获得全部字典数据列表"
@@ -106,7 +136,7 @@ async fn delete_dict_data_list(
 async fn get_simple_dict_data_list(
     State(ctx): State<Ctx>,
 ) -> Result<CommonResult<Vec<DictDataSimpleRespVo>>> {
-    let list = service::get_enable_dict_data_list(&ctx.db).await?;
+    let list = service::get_enable_dict_data_list(&ctx.db, None).await?;
     Ok(CommonResult::success(Some(
         list.into_iter()
             .map(|model| DictDataSimpleRespVo {

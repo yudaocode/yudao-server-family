@@ -128,11 +128,13 @@ pub(super) async fn get_dict_data<C: ConnectionTrait>(
     repo::select_by_id(db, id).await
 }
 
-/// Java `getDictDataList(ENABLE, null)`：按 `dictType`、`sort` 升序。
+/// Java `getDictDataList(ENABLE, dictType)`：按 `dictType`、`sort` 升序。
 pub(super) async fn get_enable_dict_data_list<C: ConnectionTrait>(
     db: &C,
+    dict_type: Option<&str>,
 ) -> Result<Vec<dict_data::Model>> {
-    let mut list = repo::select_list_by_status(db, common_status::ENABLE).await?;
+    let mut list =
+        repo::select_list_by_status_and_dict_type(db, common_status::ENABLE, dict_type).await?;
     list.sort_by(|left, right| {
         left.dict_type
             .encode_utf16()

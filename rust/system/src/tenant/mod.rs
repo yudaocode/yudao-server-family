@@ -10,6 +10,7 @@ pub(crate) mod service;
 use axum::Router;
 
 use crate::Ctx;
+pub(crate) use handler::app_router;
 pub(crate) use service::TenantService;
 
 pub(crate) fn admin_router() -> Router<Ctx> {

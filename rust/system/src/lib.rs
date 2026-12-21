@@ -79,9 +79,13 @@ pub fn admin_router(ctx: Ctx) -> Router {
         .with_state(ctx)
 }
 
-/// 用户 App 端路由，由 server 挂到 `/app-api` 下（Java `controller/app`；目前只有 `AppAreaController`）。
+/// 用户 App 端路由，由 server 挂到 `/app-api` 下（Java `controller/app`）。
 pub fn app_router(ctx: Ctx) -> Router {
-    Router::new().merge(ip::app_router()).with_state(ctx)
+    Router::new()
+        .merge(ip::app_router())
+        .merge(dict::app_router())
+        .merge(tenant::app_router())
+        .with_state(ctx)
 }
 
 /// 认证、权限、租户校验的实现，由 server 装到全局认证层。

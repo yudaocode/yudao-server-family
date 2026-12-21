@@ -15,13 +15,20 @@ use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
 
-use super::dto::{TenantRespVo, TenantSaveReqVo};
+use super::dto::{AppTenantRespVo, TenantRespVo, TenantSaveReqVo};
 use super::repo::TenantPageQuery;
 use super::service::{TenantAdminService, TenantService};
 use crate::Ctx;
 use crate::dict::load_dict_table;
 use crate::entity::tenant::Model as TenantModel;
 use crate::enums::dict_types;
+
+pub(crate) fn app_router() -> Router<Ctx> {
+    Access::PERMIT_ALL_TENANT_IGNORE.apply(Router::new().route(
+        "/system/tenant/get-by-website",
+        get(get_app_tenant_by_website),
+    ))
+}
 
 pub(crate) fn admin_router() -> Router<Ctx> {
     let public = Access::PERMIT_ALL_TENANT_IGNORE.apply(
@@ -268,17 +275,41 @@ async fn get_tenant_by_website(
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<TenantRespVo>> {
+    let tenant = tenant_by_website(&ctx, params).await?;
+    Ok(CommonResult::success(
+        tenant.as_ref().map(TenantRespVo::simple),
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/app-api/system/tenant/get-by-website",
+    tag = "用户 App - 租户",
+    summary = "使用域名，获得租户信息",
+    params(("website" = String, Query, description = "域名"))
+)]
+async fn get_app_tenant_by_website(
+    State(ctx): State<Ctx>,
+    params: RequestParams,
+) -> Result<CommonResult<AppTenantRespVo>> {
+    let tenant = tenant_by_website(&ctx, params).await?;
+    Ok(CommonResult::success(tenant.map(|tenant| {
+        AppTenantRespVo {
+            id: JsonLong(tenant.id),
+            name: tenant.name,
+        }
+    })))
+}
+
+async fn tenant_by_website(ctx: &Ctx, params: RequestParams) -> Result<Option<TenantModel>> {
     let website = params.required("website")?;
     if !WEBSITE_PATTERN.is_match(&website) {
         return Err(Error::invalid_param("网站域名格式不正确"));
     }
-    let tenant = TenantService::new(&ctx)
+    Ok(TenantService::new(ctx)
         .get_tenant_by_website(&website)
         .await?
-        .filter(|tenant| tenant.status != common_status::DISABLE);
-    Ok(CommonResult::success(
-        tenant.as_ref().map(TenantRespVo::simple),
-    ))
+        .filter(|tenant| tenant.status != common_status::DISABLE))
 }
 
 #[cfg(test)]
@@ -289,7 +320,8 @@ mod tests {
     #[openapi(paths(
         super::get_tenant_id_by_name,
         super::get_tenant_simple_list,
-        super::get_tenant_by_website
+        super::get_tenant_by_website,
+        super::get_app_tenant_by_website
     ))]
     struct ApiDoc;
 
@@ -308,6 +340,7 @@ mod tests {
             ("/admin-api/system/tenant/get-id-by-name", Some("name")),
             ("/admin-api/system/tenant/simple-list", None),
             ("/admin-api/system/tenant/get-by-website", Some("website")),
+            ("/app-api/system/tenant/get-by-website", Some("website")),
         ] {
             let op = operation(&openapi, path);
             let params = op["parameters"].as_array().cloned().unwrap_or_default();
