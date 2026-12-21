@@ -535,7 +535,16 @@ final class PushGateway implements WebSocketMessageSender
         }
         $this->forget($state);
         $state->mode = GatewayConnection::CLOSED;
-        $state->connection->close(WebSocketFrames::close($code, $reason));
+        $frame = WebSocketFrames::close($code, $reason);
+        if ($code === 1009) {
+            // 仅凭帧头就能判定超限。此时立即断开会因未读完的 TCP 数据触发 RST，客户端收不到关闭帧。
+            // CLOSED 状态丢弃剩余数据，等对端断开，最多保留一秒。
+            $state->connection->send($frame);
+            Timer::add(1, $state->connection->close(...), [], false);
+
+            return;
+        }
+        $state->connection->close($frame);
     }
 
     private function closeSse(PushSession $session, SseCloseReason $reason): void
