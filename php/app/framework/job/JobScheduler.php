@@ -94,7 +94,7 @@ final class JobScheduler
     /**
      * 到点判断：返回现在应该开始的执行。调用方对每个返回值拉起执行进程，起不来时调用 finished 归还处理器。
      *
-     * @param (\Closure(JobDefinition, ?int): string)|null $claim 集群认领。手动触发遇忙锁保留队首，Cron 总是推进。
+     * @param (\Closure(JobDefinition, ?int): string)|null $claim 集群认领。手动触发遇忙锁保留队首，Cron 仅在首次 outside 时延迟重试。
      * @return list<JobExecution>
      */
     public function tick(\DateTimeImmutable $now, ?\Closure $claim = null): array
@@ -124,7 +124,7 @@ final class JobScheduler
         }
         $due = [];
         foreach ($this->jobs as $jobId => $job) {
-            if ($job->next <= $now) {
+            if (($job->retryAt ?? $job->next) <= $now) {
                 $due[] = $jobId;
             }
         }
@@ -132,7 +132,13 @@ final class JobScheduler
         foreach ($due as $jobId) {
             $job = $this->jobs[$jobId];
             $definition = $job->definition;
-            if ($claim !== null && $claim($definition, $job->next->getTimestamp()) !== 'ok') {
+            $status = $claim === null ? 'ok' : $claim($definition, $job->next->getTimestamp());
+            if ($status === 'outside' && $job->retryAt === null) {
+                $job->retryAt = $now->modify('+100 milliseconds');
+                continue;
+            }
+            $job->retryAt = null;
+            if ($status !== 'ok') {
                 $this->advance($job, $now);
                 continue;
             }

@@ -73,6 +73,44 @@ final class JobSchedulerTest extends TestCase
         self::assertEquals([JobExecution::manual($definition)], $this->scheduler->tick($now, static fn(): string => 'ok'));
     }
 
+    public function testOutsideRetriesSamePlanOnceAfterOneHundredMillis(): void
+    {
+        $now = $this->at('2026-12-14 12:00:01');
+        $definition = $this->definition(1);
+        $this->schedule($definition, '2026-12-14 12:00:01');
+        $times = [];
+        $claim = static function (JobDefinition $job, ?int $planned) use (&$times): string {
+            $times[] = $planned;
+
+            return count($times) === 1 ? 'outside' : 'ok';
+        };
+
+        self::assertSame([], $this->scheduler->tick($now, $claim));
+        self::assertSame([], $this->scheduler->tick($now->modify('+99 milliseconds'), $claim));
+        self::assertEquals([JobExecution::cron($definition)], $this->scheduler->tick($now->modify('+100 milliseconds'), $claim));
+        self::assertSame([$now->getTimestamp(), $now->getTimestamp()], $times);
+        self::assertEquals($now->modify('+1 second'), $this->scheduler->nextFire(1));
+    }
+
+    public function testOnlyOutsideGetsOneExtraClaim(): void
+    {
+        $now = $this->at('2026-12-14 12:00:01');
+        foreach (['outside' => 2, 'busy' => 1, 'duplicate' => 1, 'skip' => 1] as $status => $expected) {
+            $this->schedule($this->definition(1), '2026-12-14 12:00:01');
+            $calls = 0;
+            $claim = static function () use (&$calls, $status): string {
+                $calls++;
+
+                return $status;
+            };
+            foreach ([0, 100, 200] as $millis) {
+                self::assertSame([], $this->scheduler->tick($now->modify("+{$millis} milliseconds"), $claim));
+            }
+            self::assertSame($expected, $calls, $status);
+            self::assertEquals($now->modify('+1 second'), $this->scheduler->nextFire(1));
+        }
+    }
+
     public function testCronFiresWhenDueAndAdvances(): void
     {
         $this->schedule($this->definition(1, 'aJob', '* * * * * ?', 2, 500), '2026-12-14 12:00:01');

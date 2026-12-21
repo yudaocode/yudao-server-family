@@ -11,6 +11,9 @@ use app\framework\job\quartz\CronExpression;
  */
 final class ScheduledJob
 {
+    /** Redis 时钟略慢时，保留原计划秒数，等下一个调度周期再确认一次。 */
+    public ?\DateTimeImmutable $retryAt = null;
+
     public function __construct(
         public readonly JobDefinition $definition,
         public readonly CronExpression $cron,
