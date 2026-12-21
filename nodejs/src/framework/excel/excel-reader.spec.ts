@@ -243,3 +243,10 @@ describe('写出再读回', () => {
     expect(await readExcel(buffer, fields, dicts())).toEqual([{ id: 9007199254740993n, text }]);
   });
 });
+
+it.each(['#N/A', '#DIV/0!'])('Excel 错误值 %s：字符串保留原文，Long 转换拒绝整份文件', async (error) => {
+  const cell = { raw: ` t="e"><v>${error}</v></c>` };
+  const [row] = await readExcel(book([[cell]]), FIELDS, dicts());
+  expect(row?.username).toBe(error);
+  await expect(readExcel(book([['first'], ['second', null, cell]]), FIELDS, dicts())).rejects.toBeInstanceOf(ExcelReadError);
+});
