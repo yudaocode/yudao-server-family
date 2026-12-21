@@ -12,7 +12,9 @@ import logging
 from collections.abc import AsyncIterator, Callable, Mapping
 from datetime import datetime, tzinfo
 
-from sqlalchemy import text
+from sqlalchemy import Connection, text
+from sqlalchemy.dialects import registry
+from sqlalchemy.dialects.postgresql.asyncpg import PGDialect_asyncpg
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from app.framework.db.db_type import MYSQL, POSTGRESQL
@@ -57,6 +59,20 @@ def _advisory_lock_key(name: str) -> int:
     return int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big", signed=True)
 
 
+class YudaoPostgresDialect(PGDialect_asyncpg):
+    """金仓 PG 模式的 version() 返回产品版本，按 server_version_num 读取 PostgreSQL 兼容版本。"""
+
+    supports_statement_cache = True
+
+    def _get_server_version_info(self, connection: Connection) -> tuple[int, ...]:
+        version = int(connection.exec_driver_sql("SHOW server_version_num").scalar_one())
+        major, minor = divmod(version, 10000)
+        return (major, minor) if major >= 10 else (major, *divmod(minor, 100))
+
+
+registry.register("postgresql.yudao_asyncpg", __name__, "YudaoPostgresDialect")
+
+
 class Database:
     """连接池与会话工厂。`session()` 开启会话；需要事务时由最外层 service 用 `async with session.begin()`。"""
 
@@ -73,7 +89,7 @@ class Database:
         if parsed.kind == MYSQL:
             url, connect_args = "mysql+asyncmy://", {**parsed.params, "charset": "utf8mb4"}
         else:
-            url, connect_args = "postgresql+asyncpg://", parsed.params
+            url, connect_args = "postgresql+yudao_asyncpg://", parsed.params
         engine = create_async_engine(
             url,
             connect_args=connect_args,

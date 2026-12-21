@@ -111,6 +111,8 @@ python/
 - 数据范围只在 `system_users`、`system_dept` 两个 repository 里显式拼条件，规则同 Go 第 6 节，不用切面改写查询。缺少登录用户上下文时拒绝请求，关闭数据范围用显式参数并写明原因。实现：`framework/datapermission/dept.py` 的 `DataScope`（`users()`、`dept()` 生成条件，`DataScope.ignore(原因)` 显式关闭），`web/security.data_scope(request)` 按请求取一次（未登录、非管理员、跨租户访问时不生效），后端 `PermissionService.get_dept_data_permission` 对照 PermissionServiceImpl#getDeptDataPermission。
 - 业务 SQL 留在所属功能的 repository 里。`framework/db` 只放与业务表无关的方言辅助。
 
+- TiDB 使用 MySQL 连接串，部署时需启用 `tidb_enable_shared_lock_promotion`，将共享锁提升为排他锁，避免登录和套餐校验的锁定读失效。测试由 `e2e/support/tidb.sh` 在独立库启用。金仓 PG 模式使用 PostgreSQL 连接串，SQLAlchemy 的 asyncpg 方言按 `SHOW server_version_num` 读取兼容版本，避免解析金仓产品版本。
+
 ## 7. 事务与提交后的副作用
 
 - 语义同 Go 第 7 节：最外层 service 开启事务，把 `AsyncSession` 作为参数传给内层 service 和 repository，任一步失败整体回滚。Java 方法指定了隔离级别时沿用。
@@ -198,6 +200,9 @@ e2e/python/run.sh --suite e2e           # 三个验证码模式的服务 + HTTP 
 e2e/python/run.sh --suite all           # 同一套容器上先集成后 E2E
 e2e/python/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEARTBEAT_INTERVAL=1s  # SSE 开启组
 e2e/python/run.sh --db postgresql       # 同一批 HTTP 用例跑在 PostgreSQL 17 上；配 --suite integration 时跑标了 postgresql 的集成用例
+e2e/run.sh python --db mariadb --only test_tenant,test_auth_login   # MariaDB 11.4，沿用 MySQL 初始化脚本
+e2e/run.sh python --db tidb --only test_tenant,test_auth_login      # TiDB 8.5.8，沿用 MySQL 初始化脚本
+e2e/run.sh python --db kingbase --only test_tenant,test_auth_login  # 金仓 V9 PG 模式，使用 sql/kingbase
 e2e/python/run.sh --pattern 'test_system_*.py'  # 只跑匹配的用例文件
 e2e/python/run.sh --server-timeout 180  # 服务就绪时限（默认 30 秒）；本机磁盘繁忙时导入模块会超过 30 秒
 ```

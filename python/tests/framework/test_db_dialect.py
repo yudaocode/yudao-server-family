@@ -210,3 +210,18 @@ def test_java_double_and_float_bind() -> None:
     assert single.process_result_value(0.123457, MY) == 0.123457
     assert math.isinf(single.process_result_value(math.inf, PG) or 0.0)
     assert double.process_result_value(Decimal("2.5"), MY) == 2.5
+
+
+@pytest.mark.parametrize(
+    ("number", "expected"),
+    [("120001", (12, 1)), ("170012", (17, 12)), ("90624", (9, 6, 24))],
+)
+def test_postgres_compatible_version(number: str, expected: tuple[int, ...]) -> None:
+    """金仓 PG 模式返回 120001，原生 PostgreSQL 10 前后的版本号编码不同。"""
+    from unittest.mock import Mock
+
+    db = Database.connect("postgres://u:p@127.0.0.1:1/d", ZoneInfo("Asia/Shanghai"))
+    connection = Mock()
+    connection.exec_driver_sql.return_value.scalar_one.return_value = number
+    assert db.engine.dialect._get_server_version_info(connection) == expected
+    connection.exec_driver_sql.assert_called_once_with("SHOW server_version_num")
