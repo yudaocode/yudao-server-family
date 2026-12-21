@@ -73,7 +73,7 @@ def run_script(sql=None, user=None, password=None):
     try:
         output = e2e_support._docker(
             "exec", "-i", "-e", "PGPASSWORD", e2e_support.env("E2E_DB_CONTAINER"), "psql", "-X", "-q", "-A", "-t",
-            "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-U", user or e2e_support.env("E2E_DB_USER"),
+            "-v", "ON_ERROR_STOP=" + ("1" if sql is not None else "0"), "-h", "127.0.0.1", "-U", user or e2e_support.env("E2E_DB_USER"),
             "-d", e2e_support.env("E2E_DB_NAME"), "-f", "-",
             input_bytes=(sql if sql is not None else SCRIPT.read_text(encoding="utf-8")).encode("utf-8"),
             extra_env={"PGPASSWORD": password or e2e_support.env("E2E_DB_PASSWORD")},
@@ -260,6 +260,16 @@ class TenantSequenceTest(unittest.TestCase):
         self.assertEqual(tuple(pg(f"SELECT relrowsecurity, (SELECT COUNT(*) FROM pg_policy WHERE polrelid = c.oid) "
                                   f"FROM pg_class c WHERE oid = '{PROBE_TABLE}'::regclass;")[0]), rls_state)
         evidence("tenant-seq rls", visible=low, used=used, refused=rls_output.strip().replace("\n", " | "))
+
+        # 不靠命令行的 ON_ERROR_STOP，跨 schema 的分区不能从租户序列校准里静默消失。
+        schema = "e2e_partition_" + self.suffix
+        self.addCleanup(pg, f"DROP SCHEMA IF EXISTS {schema} CASCADE;")
+        pg(f"CREATE SCHEMA {schema}; "
+           f"CREATE TABLE {schema}.records (tenant_id bigint) PARTITION BY RANGE (tenant_id); "
+           f"CREATE TABLE public.e2e_partition PARTITION OF {schema}.records DEFAULT; "
+           f"INSERT INTO public.e2e_partition VALUES ({used + 1});")
+        assert_refused("分区 e2e_partition 的根表")
+        pg(f"DROP SCHEMA {schema} CASCADE;")
 
         # 3. 末尾核对单独执行：序列被推回到已用编号之下时报错
         script = SCRIPT.read_text(encoding="utf-8")

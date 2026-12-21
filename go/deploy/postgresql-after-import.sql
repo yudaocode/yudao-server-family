@@ -36,6 +36,8 @@
 -- 执行：psql -X -v ON_ERROR_STOP=1 -d <库名> -f go/deploy/postgresql-after-import.sql
 -- （e2e/go/run.sh --db postgresql 在导入后、启动服务前执行同一文件；e2e/go/test_tenant_sequence.py 核对原样导入与执行后的结果。）
 
+\set ON_ERROR_STOP on
+
 -- 预检：账号看得到全部候选表的全部行、能改两条序列，否则报错退出（不改任何序列）。候选同下面两段：当前 schema 里带
 -- 整数 tenant_id 列的普通表与分区表的父表（分区经父表读取，只有父表的策略生效），另加 system_tenant 与两张令牌表的 id 列。
 DO $$
@@ -48,6 +50,17 @@ BEGIN
     IF to_regclass(format('%I.%I', current_schema(), item)) IS NULL THEN
       problems := problems || format('当前 schema（%s）里没有表 %s', current_schema(), item);
     END IF;
+  END LOOP;
+  -- 当前 schema 内的分区只能经同 schema 的根表计入。根表在别处时中止，避免漏算或误读其它业务库的数据。
+  FOR r IN SELECT c.relname AS name, root.oid::regclass AS parent
+           FROM pg_catalog.pg_class c
+           JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+           JOIN pg_catalog.pg_class root ON root.oid = pg_catalog.pg_partition_root(c.oid)
+           WHERE n.nspname = current_schema() AND c.relispartition AND root.relnamespace <> n.oid
+             AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
+             AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype) LOOP
+    problems := problems || format('分区 %s 的根表 %s 不在当前 schema，无法校准租户序列', r.name, r.parent);
   END LOOP;
   FOR r IN SELECT c.oid AS rel, CAST(c.relname AS text) AS name,
                   EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
