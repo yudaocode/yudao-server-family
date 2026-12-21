@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from email.headerregistry import Address
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from cryptography import x509
@@ -26,7 +27,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from app.framework.db import Database
-from app.system.mail import smtp
+from app.system.mail import repository, smtp
 from app.system.mail.format import (
     MailSet,
     format_mail_title,
@@ -35,7 +36,7 @@ from app.system.mail.format import (
     split_mails,
 )
 from app.system.mail.header import HEADER_LINE_LIMIT, address_list, address_text, subject_header
-from app.system.mail.service import MailService, smtp_account_of
+from app.system.mail.service import MailService, _Outgoing, smtp_account_of
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -504,27 +505,69 @@ async def test_send_failures(server: FakeServer | None, want: str) -> None:
     assert str(raised.value) == want
 
 
-async def test_background_send_survives_errors_and_stops() -> None:
-    """后台发送异常不影响服务、drain 照常返回；停止服务时取消仍在进行的发送。"""
-    service = MailService(cast(Database, None))
+async def test_mail_event_only_after_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    database = MagicMock(spec=Database)
+    session = MagicMock()
+    database.session.return_value.__aenter__.return_value = session
+    transaction = session.begin.return_value
+    template = dict(id=7, code="tpl", account_id=1, params="[]", title="t", content="c", nickname=None, status=0)
+    monkeypatch.setattr(repository, "select_template_by_code", AsyncMock(return_value=template))
+    monkeypatch.setattr(repository, "select_account_by_id", AsyncMock(return_value={"id": 1, "mail": "a@example.com"}))
+    monkeypatch.setattr(repository, "insert_log", AsyncMock(return_value=5))
+    consume = AsyncMock()
+    monkeypatch.setattr(MailService, "_do_send_mail", consume)
+    service = MailService(database)
 
-    async def boom() -> None:
-        raise RuntimeError("boom")
+    async def send() -> int:
+        return await service.send_single_mail(
+            9,
+            to_mails=["to@example.com"],
+            cc_mails=[],
+            bcc_mails=[],
+            user_id=None,
+            user_type=None,
+            lookup=None,
+            template_code="tpl",
+            template_params={},
+        )
 
-    service._background(1, boom())
+    assert await send() == 5
     assert await service.drain(1)
-    assert service.sending_count == 0
+    consume.assert_awaited_once()
+    message = consume.await_args.args[0]
+    assert (message.operator, message.log_id, message.to) == (9, 5, ["to@example.com"])
+    template["status"] = 1
+    assert await send() == 5
+    template["status"] = 0
+    transaction.__aexit__.side_effect = RuntimeError("commit failed")
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await send()
+    assert await service.drain(1)
+    consume.assert_awaited_once()
 
+
+async def test_background_send_survives_errors_and_stops(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """后台发送异常不影响服务，停止服务时取消仍在进行的发送。"""
     cancelled = asyncio.Event()
 
-    async def slow() -> None:
+    async def consume(_service: MailService, message: _Outgoing) -> None:
+        if message.log_id == 1:
+            raise RuntimeError(message.content)
         try:
             await asyncio.sleep(5)
         except asyncio.CancelledError:
             cancelled.set()
             raise
 
-    service._background(2, slow())
+    monkeypatch.setattr(MailService, "_do_send_mail", consume)
+    service = MailService(cast(Database, None))
+    service._events.publish(_Outgoing(None, 1, 1, None, "t", "secret-body", [], [], []))
+    assert await service.drain(1)
+    assert "RuntimeError" in caplog.text
+    assert "secret-body" not in caplog.text
+    service._events.publish(_Outgoing(None, 2, 1, None, "t", "c", [], [], []))
     loop = asyncio.get_running_loop()
     start = loop.time()
     assert not await service.drain(0.2)

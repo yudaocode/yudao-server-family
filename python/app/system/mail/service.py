@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -25,6 +25,7 @@ from app.framework.common.pojo import PageParam, PageResult
 from app.framework.common.util.json import JsonValue, from_body, write_json
 from app.framework.common.util.text import is_blank
 from app.framework.db import Database, auto_id
+from app.framework.mq import LocalBus
 from app.framework.web.params import TimeRange
 from app.system.enums import (
     MAIL_ACCOUNT_NOT_EXISTS,
@@ -61,6 +62,7 @@ class MailTemplateParamsNullError(RuntimeError):
 class _Outgoing:
     """MailSendMessage：后台发送需要的内容。"""
 
+    operator: int | None
     log_id: int
     account_id: int
     nickname: str | None
@@ -109,7 +111,8 @@ class MailService:
     def __init__(self, database: Database, smtp_options: smtp.SmtpOptions | None = None) -> None:
         self._db = database
         self._smtp_options = smtp_options or smtp.SmtpOptions()
-        self._sending: set[asyncio.Task[None]] = set()
+        self._events = LocalBus()
+        self._events.subscribe(_Outgoing, self._do_send_mail)
 
     # ========== 邮箱账号 ==========
 
@@ -338,58 +341,30 @@ class MailService:
         # templateParams 为 null 时不写该列（NOT_NULL 字段策略），由数据库报 template_params 没有默认值
         if params is not None:
             values["template_params"] = write_json(params)
-        async with self._db.session() as session, session.begin():
-            log_id = await repository.insert_log(session, values, self._db.now(), operator)
-        if is_send:
-            message = _Outgoing(
-                log_id=log_id,
-                account_id=account["id"],
-                nickname=template["nickname"],
-                title=title,
-                content=content,
-                to=to.items,
-                cc=cc.items,
-                bcc=bcc.items,
-            )
-            self._background(log_id, self._do_send_mail(operator, message))
+        async with self._db.session() as session:
+            async with session.begin():
+                log_id = await repository.insert_log(session, values, self._db.now(), operator)
+            # 提交成功后立即发布，避免归还连接时请求取消导致漏发。
+            if is_send:
+                message = _Outgoing(
+                    operator=operator,
+                    log_id=log_id,
+                    account_id=account["id"],
+                    nickname=template["nickname"],
+                    title=title,
+                    content=content,
+                    to=to.items,
+                    cc=cc.items,
+                    bcc=bcc.items,
+                )
+                self._events.publish(message)
         return log_id
 
-    def _background(self, log_id: int, send: Coroutine[Any, Any, None]) -> None:
-        """在后台执行一次发送：不随请求取消（独立任务、保留强引用），停止服务时由 drain 取消；异常只记日志，邮件日志
-        保持当时的状态。"""
-        task = asyncio.create_task(self._guarded(log_id, send))
-        self._sending.add(task)
-        task.add_done_callback(self._sending.discard)
-
-    @staticmethod
-    async def _guarded(log_id: int, send: Coroutine[Any, Any, None]) -> None:
-        try:
-            await send
-        except asyncio.CancelledError:
-            logger.warning("停止服务，邮件发送中断，日志保持 INIT", extra={"logId": log_id})
-            raise
-        except Exception as error:
-            logger.error("后台发送邮件异常", extra={"logId": log_id}, exc_info=error)
-
-    @property
-    def sending_count(self) -> int:
-        return len(self._sending)
-
     async def drain(self, limit_seconds: float) -> bool:
-        """停止服务时等待进行中的后台发送，最多 limit_seconds 秒；到时取消仍在进行的发送（关闭 SMTP 连接，日志保持
-        INIT），再最多等 STOP_GRACE_SECONDS 让它们退出，返回 False。"""
-        pending = set(self._sending)
-        if not pending:
-            return True
-        _, unfinished = await asyncio.wait(pending, timeout=limit_seconds)
-        if not unfinished:
-            return True
-        for task in unfinished:
-            task.cancel()
-        await asyncio.wait(unfinished, timeout=STOP_GRACE_SECONDS)
-        return False
+        """邮件事件独立排空，超时取消 SMTP 发送并等待结果写入收尾。"""
+        return await self._events.drain(limit_seconds, STOP_GRACE_SECONDS)
 
-    async def _do_send_mail(self, operator: int | None, message: _Outgoing) -> None:
+    async def _do_send_mail(self, message: _Outgoing) -> None:
         """MailSendServiceImpl#doSendMail：重新读取账号（读不到时 Java 在 try 之外抛出，日志停在 INIT）；发送成功写
         SUCCESS 与 Message-ID，失败写 FAILURE 与固定格式的原因。"""
         account = await self.get_mail_account(message.account_id)
@@ -415,7 +390,7 @@ class MailService:
         else:
             values = {"send_status": MAIL_SEND_STATUS_SUCCESS, "send_message_id": message_id}
         # 已经发出的邮件照常写结果，不随停止服务取消
-        write = asyncio.ensure_future(self._write_result(operator, message.log_id, values))
+        write = asyncio.ensure_future(self._write_result(message.operator, message.log_id, values))
         try:
             await asyncio.shield(write)
         except asyncio.CancelledError:

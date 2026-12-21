@@ -56,6 +56,15 @@ class LocalBus:
             return not self._running
         return True
 
+    async def drain(self, limit_seconds: float, grace_seconds: float) -> bool:
+        """停止接收请求后等待消费结束，超时取消在途任务并留出收尾时间。"""
+        if await self.wait(limit_seconds):
+            return True
+        for task in self._running:
+            task.cancel()
+        await self.wait(grace_seconds)
+        return False
+
     @staticmethod
     async def _consume(message_type: type[Any], consume: Callable[[Any], Awaitable[None]], message: object) -> None:
         try:

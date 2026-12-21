@@ -21,7 +21,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -142,7 +142,7 @@ class Scheduler:
         self._log_timeout = log_write_timeout
         self._stop_grace = stop_grace
         self._entries: dict[int, _Entry] = {}
-        self._slots: dict[str, _Slot] = {}
+        self._slots: defaultdict[str, _Slot] = defaultdict(_Slot)
         self._pending: dict[int, set[_Pending]] = {}
         self._stopping = False
         self._grace_started = False  # stop 到期、开始取消处理器之后为 True
@@ -294,7 +294,7 @@ class Scheduler:
         entry（计时与替换、暂停、删除并发时，到点的计时可能已被取代），不是时不执行并返回 False，计时随之结束。"""
         if self._stopping or (entry is not None and self._entries.get(definition.id) is not entry):
             return False
-        slot = self._slot(definition.handler_name)
+        slot = self._slots[definition.handler_name]
         if not slot.try_acquire():
             logger.info(
                 "定时任务的处理器仍在执行，跳过本次触发",
@@ -315,7 +315,7 @@ class Scheduler:
         立即返回，不等待结果。停止中时什么也不做；排队期间任务被 `remove` 或调度器停止时不再执行。"""
         if self._stopping:
             return
-        slot = self._slot(definition.handler_name)
+        slot = self._slots[definition.handler_name]
         pending = _Pending()
         self._pending.setdefault(definition.id, set()).add(pending)
         pending.task = self._spawn(self._run_triggered(definition, slot, pending))
@@ -342,12 +342,6 @@ class Scheduler:
             if not queued:
                 del self._pending[job_id]
         return not pending.cancelled and not self._stopping
-
-    def _slot(self, handler_name: str) -> _Slot:
-        slot = self._slots.get(handler_name)
-        if slot is None:
-            slot = self._slots[handler_name] = _Slot()
-        return slot
 
     def _spawn(self, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         task = asyncio.ensure_future(coro)
@@ -484,7 +478,7 @@ class Scheduler:
         写入，之后仍在运行的处理器不再写库（调用方随后关库）。"""
         self.standby()
         try:
-            unfinished = set(self._running) | set(self._timers)
+            unfinished = self._running | self._timers
             if not unfinished:
                 return True
             _, unfinished = await asyncio.wait(unfinished, timeout=wait)
