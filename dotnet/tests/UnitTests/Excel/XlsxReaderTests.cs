@@ -41,18 +41,32 @@ public class XlsxReaderTests
         var third = "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>x</t></is></c></row>";
 
         var rows = Read(Build(shared, first, second, third));
-        Assert.Equal(3, rows.Count);
+        Assert.Equal(4, rows.Count);
 
         // 同名表头取第一列；文本去首尾空白
         Assert.Equal("yunai", rows[0].GetString("登录名称"));
         Assert.Equal(19L, rows[0].GetLong("部门编号"));
         Assert.Equal("男", rows[0].GetText("性别"));
-        Assert.Equal("true", rows[1].GetString("登录名称"));
-        Assert.Equal("0.000123", rows[1].GetString("部门编号"));
-        Assert.Equal(15601691300L, rows[1].GetLong("性别"));
-        Assert.Equal("other", rows[2].GetString("登录名称"));
-        Assert.Null(rows[2].GetLong("部门编号"));
+        Assert.Null(rows[1].GetString("登录名称"));
+        Assert.Equal("#N/A", rows[1].GetString("性别"));
+        Assert.Equal("true", rows[2].GetString("登录名称"));
+        Assert.Equal("0.000123", rows[2].GetString("部门编号"));
+        Assert.Equal(15601691300L, rows[2].GetLong("性别"));
+        Assert.Equal("other", rows[3].GetString("登录名称"));
+        Assert.Null(rows[3].GetLong("部门编号"));
         Assert.Null(rows[0].GetString("不存在的列"));
+    }
+
+    [Theory]
+    [InlineData("#N/A")]
+    [InlineData("#DIV/0!")]
+    public void ErrorCellsKeepTextAndRejectNumericConversion(string error)
+    {
+        var sheet = Rows(Row(1, Inline("A1", "账号"), Inline("B1", "部门编号")),
+            Row(2, $"<c r=\"A2\" t=\"e\"><v>{error}</v></c>", $"<c r=\"B2\" t=\"e\"><v>{error}</v></c>"));
+        var row = Assert.Single(Read(Build(null, sheet)));
+        Assert.Equal(error, row.GetString("账号"));
+        Assert.Throws<ExcelException>(() => row.GetLong("部门编号"));
     }
 
     [Fact]

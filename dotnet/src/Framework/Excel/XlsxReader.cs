@@ -11,7 +11,7 @@ namespace Yudao.Framework.Excel;
 /// <item>读<b>全部工作表</b>（按 workbook 顺序，关系类型不是 worksheet 的图表页不读），每张表第一行是表头，各表的数据行顺序拼接；
 /// 按表头文字匹配列（<see cref="ExcelRow"/>）。</item>
 /// <item>文本单元格先按 <c>String#trim</c> 去首尾空白（只去不大于 U+0020 的字符），去完为空等同空单元格；全空行跳过。</item>
-/// <item>共享字符串（含富文本，忽略注音）、<c>inlineStr</c>、<c>str</c>、<c>d</c>、布尔、错误值（按空）、数值（原文保留）；其它 <c>t</c> 值报错。
+/// <item>共享字符串（含富文本，忽略注音）、<c>inlineStr</c>、<c>str</c>、<c>d</c>、布尔、错误值（按原文）、数值（原文保留）；其它 <c>t</c> 值报错。
 /// 单元格没有 <c>r</c> 时列号顺序递增，列号上限 16384。</item>
 /// <item>先过 <see cref="ZipGuard"/>（条目数、实际解压总量、压缩比、zip64、加密），再对<b>每个</b> <c>.xml</c> 与 <c>.rels</c> 条目严格解析到结尾
 /// （DTD 禁止、不解析外部实体），任何一个不良构、任何一张工作表解析失败都整体失败，调用方在读完全部工作表之后才写库。</item>
@@ -504,15 +504,12 @@ public static class XlsxReader
                 return new ExcelCellValue(ExcelCellValueKind.String, shared[index]);
             case "inlineStr":
                 return new ExcelCellValue(ExcelCellValueKind.String, inline ?? "");
-            case "str" or "d":
+            case "str" or "d" or "e":
                 return value is null ? default : new ExcelCellValue(ExcelCellValueKind.String, XlsxEscapes.Decode(value));
             case "b":
                 return value is null
                     ? default
                     : new ExcelCellValue(ExcelCellValueKind.Bool, value.Trim() == "1" ? "true" : "false");
-            case "e":
-                // 错误值（#N/A 等）按空单元格
-                return default;
             case "" or "n":
                 var raw = value?.Trim() ?? "";
                 if (raw.Length == 0)
