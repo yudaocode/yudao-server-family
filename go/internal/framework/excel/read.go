@@ -40,6 +40,7 @@ const (
 	valueString
 	valueNumber
 	valueBool
+	valueError
 )
 
 type cellValue struct {
@@ -66,7 +67,7 @@ func (r Row) cell(header string) cellValue {
 func (r Row) String(header string) *string {
 	cell := r.cell(header)
 	switch cell.kind {
-	case valueString, valueBool:
+	case valueString, valueBool, valueError:
 		return &cell.text
 	case valueNumber:
 		text := plainNumber(cell.text)
@@ -100,6 +101,8 @@ func (r Row) Long(header string) (*int64, error) {
 		integer, _ := value.Int(nil)
 		result := integer.Int64() // BigDecimal#longValue 超出范围时取低 64 位
 		return &result, nil
+	case valueError:
+		return nil, fmt.Errorf("Excel 列「%s」的错误值不能转换为 Long", header)
 	case valueString:
 		result, err := strconv.ParseInt(cell.text, 10, 64)
 		if err != nil {
@@ -425,8 +428,11 @@ func cellOf(cell xmlCell, shared []string) (cellValue, error) {
 		}
 		return cellValue{kind: valueBool, text: text}, nil
 	case "e":
-		// 错误值（#N/A 等）按空单元格
-		return cellValue{}, nil
+		// Fesod 将错误单元格的值保留在 String 字段，Long 字段转换失败。
+		if cell.Value == nil {
+			return cellValue{}, nil
+		}
+		return cellValue{kind: valueError, text: *cell.Value}, nil
 	case "", "n":
 		if cell.Value == nil || strings.TrimSpace(*cell.Value) == "" {
 			return cellValue{}, nil
@@ -483,7 +489,7 @@ func toRows(sheetRows [][]cellValue) []Row {
 	for index, cell := range sheetRows[0] {
 		var name string
 		switch cell.kind {
-		case valueString, valueBool:
+		case valueString, valueBool, valueError:
 			name = cell.text
 		case valueNumber:
 			name = plainNumber(cell.text)

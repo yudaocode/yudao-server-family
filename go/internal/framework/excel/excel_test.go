@@ -195,7 +195,7 @@ func TestReadSheetsHeadersAndCellTypes(t *testing.T) {
 	first := `<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="inlineStr"><is><t>性别</t></is></c>` +
 		`<c r="D1" t="inlineStr"><is><t>登录名称</t></is></c></row>` +
 		`<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>1.9E1</v></c><c r="C2" t="s"><v>3</v></c><c r="D2" t="str"><v>second</v></c></row>` +
-		`<row r="3"><c r="A3" t="s"><v>4</v></c><c r="C3" t="e"><v>#N/A</v></c></row>` +
+		`<row r="3"><c r="A3" t="s"><v>4</v></c></row>` +
 		`<row r="5"><c t="b"><v>1</v></c><c><v>0.000123</v></c><c t="inlineStr"><is><t>15601691300</t></is></c></row>`
 	// 第二个工作表的表头与第一个不同；只有表头的工作表没有数据
 	second := `<row r="1"><c r="B1" t="inlineStr"><is><t>登录名称</t></is></c></row><row r="2"><c r="B2" t="inlineStr"><is><t>other</t></is></c></row>`
@@ -353,5 +353,21 @@ func TestGeneratedExportCells(t *testing.T) {
 	}
 	if got, err := JSONList([]string{"a", "b"}); err != nil || got != Text(`["a","b"]`) {
 		t.Errorf("集合 = %+v %v", got, err)
+	}
+}
+
+func TestErrorCellsAreNotBlank(t *testing.T) {
+	for _, code := range []string{"#N/A", "#DIV/0!"} {
+		body := `<row r="1"><c r="A1" t="inlineStr"><is><t>名称</t></is></c></row><row r="2"><c r="A2" t="e"><v>` + code + `</v></c></row>`
+		rows, err := Read(buildXLSX(t, nil, body))
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%s: %d 行，%v", code, len(rows), err)
+		}
+		if got := rows[0].String("名称"); got == nil || *got != code {
+			t.Errorf("String 字段应保留 %s", code)
+		}
+		if _, err := rows[0].Long("名称"); err == nil {
+			t.Errorf("Long 字段应拒绝 %s", code)
+		}
 	}
 }
