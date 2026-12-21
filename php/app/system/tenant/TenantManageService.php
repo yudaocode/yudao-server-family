@@ -8,6 +8,7 @@ use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\datapermission\DataPermissionScope;
+use app\framework\db\Db;
 use app\framework\db\JsonLongSet;
 use app\framework\db\Transactions;
 use app\framework\operatelog\OperateLogRequest;
@@ -32,7 +33,7 @@ use think\db\ConnectionInterface;
  * 租户与租户套餐管理（Java TenantServiceImpl、TenantPackageServiceImpl 的管理部分）。两张表都是 @TenantIgnore。
  *
  * 一致性（同 Go 增强，Java 默认隔离级别且不加锁）：
- * - 创建租户在事务里对套餐行加共享锁（FOR SHARE）后读菜单；
+ * - 创建租户在事务里对套餐行加共享锁后读菜单；
  * - 修改租户为 READ COMMITTED：先锁租户行（FOR UPDATE），再按编号升序对原套餐、新套餐行加共享锁；
  * - 修改套餐为 READ COMMITTED：先锁套餐行（FOR UPDATE），再按 package_id 枚举租户并调整角色菜单；
  * - 删除套餐（单删、批删）为 READ COMMITTED：先按编号升序锁套餐行（FOR UPDATE），再计数引用的租户；正在创建租户、
@@ -359,12 +360,12 @@ final class TenantManageService
     }
 
     /**
-     * TenantPackageServiceImpl#validTenantPackage：存在且开启。在调用方事务里对套餐行加共享锁（FOR SHARE），与套餐改菜单
+     * TenantPackageServiceImpl#validTenantPackage：存在且开启。在调用方事务里对套餐行加共享锁，与套餐改菜单
      * 串行。
      */
     private function validTenantPackage(ConnectionInterface $conn, int $id): TenantPackageDO
     {
-        $package = $this->packages->selectById($conn, $id, 'FOR SHARE')
+        $package = $this->packages->selectById($conn, $id, Db::sharedLock($conn))
             ?? throw ServiceException::of(ErrorCode::tenantPackageNotExists());
         if ($package->status === CommonStatus::DISABLE) {
             throw ServiceException::of(ErrorCode::tenantPackageDisable(), $package->name);
@@ -380,11 +381,11 @@ final class TenantManageService
     private function lockPackagesForUpdate(ConnectionInterface $conn, int $oldId, int $newId): TenantPackageDO
     {
         if ($oldId < $newId) {
-            $this->packages->selectById($conn, $oldId, 'FOR SHARE');
+            $this->packages->selectById($conn, $oldId, Db::sharedLock($conn));
         }
         $package = $this->validTenantPackage($conn, $newId);
         if ($oldId > $newId) {
-            $this->packages->selectById($conn, $oldId, 'FOR SHARE');
+            $this->packages->selectById($conn, $oldId, Db::sharedLock($conn));
         }
 
         return $package;

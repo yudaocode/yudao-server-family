@@ -38,6 +38,12 @@ final class Db
         return $conn instanceof Connection && $conn->getConfig('type') === DbType::POSTGRE_SQL;
     }
 
+    /** MySQL 与 MariaDB 使用共同支持的共享锁语法。 */
+    public static function sharedLock(ConnectionInterface $conn): string
+    {
+        return self::isPostgres($conn) ? 'FOR SHARE' : 'LOCK IN SHARE MODE';
+    }
+
     public static function table(ConnectionInterface $conn, string $table): BaseQuery
     {
         if (!$conn instanceof Connection) {

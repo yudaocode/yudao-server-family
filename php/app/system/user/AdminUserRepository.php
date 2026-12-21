@@ -59,11 +59,11 @@ final class AdminUserRepository
     }
 
     /**
-     * 签发令牌前在调用方事务里对用户行加共享锁（FOR SHARE），与禁用、删除用户的写锁串行。
+     * 签发令牌前在调用方事务里对用户行加共享锁，与禁用、删除用户的写锁串行。
      */
     public function lockForToken(ConnectionInterface $conn, TenantScope $scope, int $id): ?AdminUserDO
     {
-        return $this->rows($this->query($conn, $scope)->where('id', '=', $id)->limit(1)->lock('FOR SHARE'))[0] ?? null;
+        return $this->rows($this->query($conn, $scope)->where('id', '=', $id)->limit(1)->lock(Db::sharedLock($conn)))[0] ?? null;
     }
 
     /**

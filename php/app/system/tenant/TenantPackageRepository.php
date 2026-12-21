@@ -25,7 +25,7 @@ final class TenantPackageRepository
     }
 
     /**
-     * lock 为 `FOR SHARE` 或 true（FOR UPDATE）时在调用方事务里加锁读取。
+     * lock 为 `Db::sharedLock($conn)` 或 true（FOR UPDATE）时在调用方事务里加锁读取。
      */
     public function selectById(ConnectionInterface $conn, int $id, bool|string $lock = false): ?TenantPackageDO
     {

@@ -209,8 +209,9 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
         }
     }
 
-    private static Task<List<long>> LockPackageSharedAsync(ISqlSugarClient tx, long packageId) =>
-        tx.Ado.SqlQueryAsync<long>("SELECT id FROM system_tenant_package WHERE id = @packageId FOR SHARE", new { packageId });
+    private Task<List<long>> LockPackageSharedAsync(ISqlSugarClient tx, long packageId) =>
+        tx.Ado.SqlQueryAsync<long>("SELECT id FROM system_tenant_package WHERE id = @packageId"
+            + (fixture.IsPostgres ? " FOR SHARE" : " LOCK IN SHARE MODE"), new { packageId });
 
     private Task<int> InsertTenantAsync(ISqlSugarClient tx, string name, long packageId) =>
         tx.Ado.ExecuteCommandAsync(fixture.Sql("INSERT INTO system_tenant (name, contact_name, status, websites, package_id, expire_time, account_count) " +

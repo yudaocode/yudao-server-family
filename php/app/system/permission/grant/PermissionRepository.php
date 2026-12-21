@@ -344,12 +344,12 @@ final class PermissionRepository
     // ---------- 租户的菜单范围 ----------
 
     /**
-     * 租户的套餐编号，租户不存在为 null。lock 时加共享锁（FOR SHARE），与租户换套餐、套餐改菜单的写锁串行。
+     * 租户的套餐编号，租户不存在为 null。lock 时加共享锁，与租户换套餐、套餐改菜单的写锁串行。
      */
     public function selectTenantPackageId(ConnectionInterface $conn, int $tenantId, bool $lock): ?int
     {
         $query = Db::notDeleted(Db::table($conn, self::TENANT), self::TENANT)->where('id', '=', $tenantId)->limit(1);
-        $ids = ($lock ? $query->lock('FOR SHARE') : $query)->column('package_id');
+        $ids = ($lock ? $query->lock(Db::sharedLock($conn)) : $query)->column('package_id');
 
         return $ids === [] ? null : (int) $ids[0];
     }
@@ -362,7 +362,7 @@ final class PermissionRepository
     public function selectPackageMenuIds(ConnectionInterface $conn, int $packageId, bool $lock): ?array
     {
         $query = Db::notDeleted(Db::table($conn, self::TENANT_PACKAGE), self::TENANT_PACKAGE)->where('id', '=', $packageId)->limit(1);
-        $rows = ($lock ? $query->lock('FOR SHARE') : $query)->column('menu_ids');
+        $rows = ($lock ? $query->lock(Db::sharedLock($conn)) : $query)->column('menu_ids');
         if ($rows === []) {
             return null;
         }

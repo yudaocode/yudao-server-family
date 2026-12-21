@@ -75,7 +75,7 @@ internal sealed class AdminUserRepository
     }
 
     /// <summary>
-    /// 签发令牌前在事务里对用户行加共享锁（FOR SHARE），与禁用、删除用户的写锁串行。
+    /// 签发令牌前在事务里对用户行加共享锁，与禁用、删除用户的写锁串行。
     /// </summary>
     public async Task<AdminUserDO?> LockForShareAsync(ISqlSugarClient tx, TenantScope scope, long id)
     {

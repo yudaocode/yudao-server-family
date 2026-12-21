@@ -73,7 +73,7 @@ public interface ITenantPackageService
 /// 一致性（.NET 增强，与 Go 参照一致；Java 默认隔离级别且不加锁）：
 /// <list type="bullet">
 /// <item>套餐改菜单：READ COMMITTED，先锁套餐行（FOR UPDATE），再按 package_id 枚举租户并传播。</item>
-/// <item>租户修改：READ COMMITTED，先锁租户行（FOR UPDATE），再按编号升序对原套餐、新套餐行加共享锁（FOR SHARE）。</item>
+/// <item>租户修改：READ COMMITTED，先锁租户行（FOR UPDATE），再按编号升序对原套餐、新套餐行加共享锁。</item>
 /// <item>创建租户：对套餐行加共享锁；角色菜单分配（PermissionAssignService）对租户行、套餐行加共享锁。</item>
 /// </list>
 /// 并发的一方先提交时，另一方等锁后读到其已提交的授权、租户或菜单，最终角色菜单与租户所属套餐一致。
@@ -310,7 +310,7 @@ internal sealed class TenantManageService(
     }
 
     /// <summary>
-    /// TenantPackageServiceImpl#validTenantPackage：存在且开启。在调用方事务里对套餐行加共享锁（FOR SHARE），与套餐改菜单串行。
+    /// TenantPackageServiceImpl#validTenantPackage：存在且开启。在调用方事务里对套餐行加共享锁，与套餐改菜单串行。
     /// </summary>
     private static async Task<TenantPackageDO> ValidTenantPackageAsync(ISqlSugarClient tx, long id)
     {
