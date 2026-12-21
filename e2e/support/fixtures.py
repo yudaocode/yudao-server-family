@@ -72,9 +72,13 @@ def _docker(*args, input_bytes=None, extra_env=None):
     return result.stdout.decode("utf-8")
 
 
+def mysql_client():
+    return "mariadb" if os.environ.get("E2E_DB_KIND") == "mariadb" else "mysql"
+
+
 def is_postgres():
-    """本轮数据库是否为 PostgreSQL（run.sh --db postgresql）。"""
-    return os.environ.get("E2E_DB_KIND") == "postgresql"
+    """是否使用 PostgreSQL 方言和 psql 兼容客户端。"""
+    return os.environ.get("E2E_DB_KIND") in ("postgresql", "kingbase")
 
 
 def _split_statements(sql):
@@ -310,7 +314,7 @@ def run_sql(sql, rewrite=True):
         return [[_bool_cell(value) for value in line.split("\t")] for line in output.splitlines()]
     else:
         output = _docker(
-            "exec", "-i", "-e", "MYSQL_PWD", env("E2E_DB_CONTAINER"), "mysql", "--protocol=TCP", "-h127.0.0.1",
+            "exec", "-i", "-e", "MYSQL_PWD", env("E2E_DB_CONTAINER"), mysql_client(), "--protocol=TCP", "-h127.0.0.1",
             "-u" + env("E2E_DB_USER"), "--default-character-set=utf8mb4", "-N", "-B", env("E2E_DB_NAME"),
             input_bytes=sql.encode("utf-8"), extra_env={"MYSQL_PWD": env("E2E_DB_PASSWORD")},
         )

@@ -9,9 +9,9 @@ usage() {
 运行 Go 服务的 HTTP E2E（当前只有 HTTP 用例，没有浏览器用例）。每次运行：
   1. 用本机 Go 构建 go/cmd/server（-mod=readonly，依赖以 go.sum 为准），产物放在本轮日志目录；
      传 --server-bin 时直接使用该文件、不构建；
-  2. 在指定的 Docker context 新建专用的数据库（MySQL 或 PostgreSQL，见 --db）与 Redis 容器，只绑定
-     127.0.0.1 的随机端口，库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或
-     sql/postgresql/ruoyi-vue-pro.sql（只读挂载，不复制、不改写）初始化；PostgreSQL 导入后按部署步骤执行
+  2. 在指定的 Docker context 新建专用的数据库（见 --db）与 Redis 容器，只绑定
+     127.0.0.1 的随机端口，库名、账号、密码随机生成，用仓库根 sql/ 下对应的 ruoyi-vue-pro.sql
+     原样初始化（MariaDB 使用 MySQL 脚本）；PostgreSQL 和金仓 导入后按部署步骤执行
      go/deploy/postgresql-after-import.sql，把 system_tenant_seq 推过已用的最大租户编号（原样脚本从 167
      开始，与种子角色的租户编号重叠；只前移、可重复执行）；
   3. 用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）在同一份库与 Redis
@@ -25,9 +25,11 @@ usage() {
 选项：
   --server-bin PATH       已构建的服务可执行文件；不传时现场构建
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
-  --db KIND               数据库：mysql（默认）或 postgresql
-  --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、postgresql 或 kingbase
+  --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4 或 mariadb:11.4
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
+  --tidb-image IMAGE      TiDB 镜像，默认 pingcap/tidb:v8.5.8，使用 MySQL 初始化脚本
+  --kingbase-image IMAGE  金仓 PG 模式镜像，默认按 Docker 架构选本地 V009R001C001B0025
   --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
   --server-env KEY=VALUE  追加给三个服务实例的环境变量（只允许 YUDAO_ 开头的非连接串配置，
                           不能覆盖 YUDAO_CAPTCHA_TYPE、YUDAO_LOG_LEVEL），可重复；值可以含空格，
@@ -58,8 +60,10 @@ REPO_ROOT="$(cd -- "$E2E_DIR/../.." && pwd)"
 SERVER_BIN=""
 DOCKER_CONTEXT_NAME="desktop-linux"
 DB_KIND="mysql"
-MYSQL_IMAGE="mysql:8.4"
+MYSQL_IMAGE=""
 POSTGRES_IMAGE="postgres:17-alpine"
+KINGBASE_IMAGE=""
+TIDB_IMAGE="pingcap/tidb:v8.5.8"
 REDIS_IMAGE="redis:7-alpine"
 SERVER_ENV=()
 SERVER_LOG_LEVEL="info"
@@ -76,10 +80,12 @@ while [[ $# -gt 0 ]]; do
     --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" == mysql || "$DB_KIND" == postgresql ]] || { echo "--db 只能是 mysql 或 postgresql" >&2; exit 2; }
+      [[ "$DB_KIND" == mysql || "$DB_KIND" == mariadb || "$DB_KIND" == tidb || "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]] || { echo "--db 只能是 mysql、mariadb、tidb、postgresql 或 kingbase" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
+    --tidb-image) TIDB_IMAGE="${2:?--tidb-image 需要参数}"; shift 2 ;;
+    --kingbase-image) KINGBASE_IMAGE="${2:?--kingbase-image 需要参数}"; shift 2 ;;
     --redis-image) REDIS_IMAGE="${2:?--redis-image 需要参数}"; shift 2 ;;
     --server-env)
       entry="${2:?--server-env 需要参数}"
@@ -146,12 +152,23 @@ PY
 }
 
 [[ $RAW_IMPORT -eq 0 || "$DB_KIND" == postgresql ]] || { echo "--raw-import 只用于 --db postgresql" >&2; exit 2; }
-if [[ "$DB_KIND" == postgresql ]]; then
+source "$REPO_ROOT/e2e/support/kingbase.sh"
+if [[ "$DB_KIND" == kingbase ]]; then
+  INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
+  DB_IMAGE="${KINGBASE_IMAGE:-$(kingbase_image)}"
+elif [[ "$DB_KIND" == postgresql ]]; then
   INIT_SQL="$REPO_ROOT/sql/postgresql/ruoyi-vue-pro.sql"
   DB_IMAGE="$POSTGRES_IMAGE"
 else
   INIT_SQL="$REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql"
-  DB_IMAGE="$MYSQL_IMAGE"
+  if [[ "$DB_KIND" == tidb ]]; then
+    source "$REPO_ROOT/e2e/support/tidb.sh"
+    DB_IMAGE="$TIDB_IMAGE"
+  elif [[ "$DB_KIND" == mariadb ]]; then
+    DB_IMAGE="${MYSQL_IMAGE:-mariadb:11.4}"
+  else
+    DB_IMAGE="${MYSQL_IMAGE:-mysql:8.4}"
+  fi
 fi
 [[ -f "$INIT_SQL" ]] || fail "找不到初始化脚本 $INIT_SQL"
 command -v docker >/dev/null || fail "找不到 docker"
@@ -172,6 +189,7 @@ DB_USER="e2e_$(rand_hex 4)"
 DB_PASSWORD="$(rand_hex 16)"
 REDIS_PASSWORD="$(rand_hex 16)"
 CONTAINER_ID=""
+TIDB_CLIENT_ID=""
 REDIS_CONTAINER_ID=""
 SERVER_PIDS=()
 SUCCEEDED=0
@@ -193,7 +211,7 @@ REDIS_CONF="$RUN_DIR/redis.conf"
       echo "POSTGRES_USER=$DB_USER"
       echo "POSTGRES_PASSWORD=$DB_PASSWORD"
     } >"$ENV_FILE"
-  else
+  elif [[ "$DB_KIND" != kingbase && "$DB_KIND" != tidb ]]; then
     {
       echo "MYSQL_ROOT_PASSWORD=$(rand_hex 16)"
       echo "MYSQL_DATABASE=$DB_NAME"
@@ -223,6 +241,9 @@ cleanup() {
       log "已停止服务 pid=$pid"
     fi
   done
+  if [[ "$DB_KIND" == tidb ]]; then
+    cleanup_tidb_client
+  fi
   if [[ -z "$CONTAINER_ID" ]]; then
     # docker run 中途失败时按本轮唯一的名称和标签查找，避免误删其它容器
     CONTAINER_ID="$(docker_cmd ps -aq --filter "name=^/${CONTAINER_NAME}$" --filter "label=$RUN_LABEL" 2>/dev/null || true)"
@@ -275,7 +296,11 @@ fi
 # 用例进程在 e2e/go 下运行（test_app_shutdown.py 自己另起实例），传绝对路径
 SERVER_BIN="$(cd -- "$(dirname -- "$SERVER_BIN")" && pwd)/$(basename -- "$SERVER_BIN")"
 
-if [[ "$DB_KIND" == postgresql ]]; then
+if [[ "$DB_KIND" == kingbase ]]; then
+  start_kingbase
+elif [[ "$DB_KIND" == tidb ]]; then
+  start_tidb
+elif [[ "$DB_KIND" == postgresql ]]; then
   CONTAINER_ID="$(docker_cmd run -d \
     --name "$CONTAINER_NAME" --label "$RUN_LABEL" \
     --env-file "$ENV_FILE" \
@@ -296,12 +321,12 @@ fi
 log "数据库容器 ${CONTAINER_NAME} 已创建，端口 127.0.0.1:${DB_PORT}，等待初始化"
 
 db_query() {
-  if [[ "$DB_KIND" == postgresql ]]; then
+  if [[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]]; then
     (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -e PGPASSWORD "$CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
   else
-    (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "$CONTAINER_ID" \
-      mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
+    (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$CONTAINER_ID}" \
+      "${DB_KIND/tidb/mysql}" --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
   fi
 }
 
@@ -318,17 +343,19 @@ until db_query "SELECT COUNT(*) FROM system_tenant" >/dev/null 2>&1; do
   fi
   sleep 1
 done
-if [[ "$DB_KIND" == postgresql ]]; then
+if [[ "$DB_KIND" == kingbase ]]; then
+  DB_VERSION="$(db_query 'SELECT version()')"
+elif [[ "$DB_KIND" == postgresql ]]; then
   DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
 else
-  DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
+  DB_VERSION="$DB_KIND $(db_query 'SELECT VERSION()')"
 fi
 log "$DB_VERSION 已就绪"
 # 按部署步骤执行 go/deploy/postgresql-after-import.sql：原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，
 # 而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」角色，不执行时首次经接口新建租户报 1_002_002_001。
 # 脚本只前移序列、可重复执行，根 SQL 不改（见 go/AGENTS.md 第 13 节）；此时服务尚未启动，没有其它写入方。
 # --raw-import 时不执行，保留原样导入的序列，供 test_tenant_sequence.py 对照（其它建租户的用例会失败）。
-if [[ "$DB_KIND" == postgresql ]]; then
+if [[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]]; then
   if [[ $RAW_IMPORT -eq 1 ]]; then
     log "--raw-import：不执行 postgresql-after-import.sql，system_tenant_seq 为 $(db_query 'SELECT last_value, is_called FROM system_tenant_seq' | tr '|' ' ')"
   else
@@ -443,7 +470,7 @@ set +e
     E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
     E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
     E2E_DB_KIND="$DB_KIND" \
-    E2E_DB_CONTAINER="$CONTAINER_ID" \
+    E2E_DB_CONTAINER="${TIDB_CLIENT_ID:-$CONTAINER_ID}" \
     E2E_DB_NAME="$DB_NAME" \
     E2E_DB_PORT="$DB_PORT" \
     E2E_DB_USER="$DB_USER" \

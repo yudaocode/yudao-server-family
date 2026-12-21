@@ -6,7 +6,7 @@ import time
 
 from support.fixtures import (
     SEQUENCE_OVERRIDES, _docker, _redis_cli, aes_encrypt, bcrypt_hash, create_admin, create_menu,
-    create_role, create_tenant, create_user, env, grant_menu, grant_role, is_postgres, json_long,
+    create_role, create_tenant, create_user, env, grant_menu, grant_role, is_postgres, json_long, mysql_client,
     lock_key, postgres_sql, redis_get, redis_ttl, request, root_admin, run_sql, server_env, sql_string,
 )
 
@@ -97,7 +97,7 @@ def _mysql_root(sql):
     """在本轮专用 MySQL 容器里以 root 执行只读诊断查询（performance_schema 的锁等待表需要全局权限，用例账号只有
     本库权限）；root 口令只在容器内的环境变量里展开。"""
     output = _docker("exec", "-i", env("E2E_DB_CONTAINER"), "sh", "-c",
-                     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --protocol=TCP -h127.0.0.1 -uroot -N -B',
+                     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec "$1" --protocol=TCP -h127.0.0.1 -uroot -N -B', 'sh', mysql_client(),
                      input_bytes=sql.encode("utf-8"))
     return [line.split("\t") for line in output.splitlines()]
 

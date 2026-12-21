@@ -26,8 +26,10 @@ usage() {
   --node PATH             Node 可执行文件，默认 PATH 中的 node（主版本须与 nodejs/.node-version 一致）
   --skip-build            不构建，直接使用 nodejs/dist
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
-  --db KIND               数据库：mysql（默认）或 postgresql
-  --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、postgresql 或 kingbase
+  --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4 或 mariadb:11.4
+  --tidb-image IMAGE      TiDB 镜像
+  --kingbase-image IMAGE  金仓 PG 模式镜像
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
   --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
   --file-storage          启动本轮独立的 MinIO、FTP、SFTP 服务
@@ -55,7 +57,9 @@ NODE_BIN=""
 SKIP_BUILD=0
 DOCKER_CONTEXT_NAME="desktop-linux"
 DB_KIND="mysql"
-MYSQL_IMAGE="mysql:8.4"
+MYSQL_IMAGE=""
+TIDB_IMAGE="pingcap/tidb:v8.5.8"
+KINGBASE_IMAGE=""
 POSTGRES_IMAGE="postgres:17-alpine"
 REDIS_IMAGE="redis:7-alpine"
 FILE_STORAGE=0
@@ -73,9 +77,11 @@ while [[ $# -gt 0 ]]; do
     --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" == mysql || "$DB_KIND" == postgresql ]] || { echo "--db 只能是 mysql 或 postgresql" >&2; exit 2; }
+      [[ "$DB_KIND" == mysql || "$DB_KIND" == mariadb || "$DB_KIND" == tidb || "$DB_KIND" == kingbase || "$DB_KIND" == postgresql ]] || { echo "--db 只能是 mysql、mariadb、tidb、postgresql 或 kingbase" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
+    --tidb-image) TIDB_IMAGE="${2:?--tidb-image 需要参数}"; shift 2 ;;
+    --kingbase-image) KINGBASE_IMAGE="${2:?--kingbase-image 需要参数}"; shift 2 ;;
     --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
     --redis-image) REDIS_IMAGE="${2:?--redis-image 需要参数}"; shift 2 ;;
     --file-storage) FILE_STORAGE=1; shift ;;
@@ -141,12 +147,23 @@ except Exception:
 PY
 }
 
-if [[ "$DB_KIND" == postgresql ]]; then
+source "$REPO_ROOT/e2e/support/kingbase.sh"
+if [[ "$DB_KIND" == kingbase ]]; then
+  INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
+  DB_IMAGE="${KINGBASE_IMAGE:-$(kingbase_image)}"
+elif [[ "$DB_KIND" == postgresql ]]; then
   INIT_SQL="$REPO_ROOT/sql/postgresql/ruoyi-vue-pro.sql"
   DB_IMAGE="$POSTGRES_IMAGE"
 else
   INIT_SQL="$REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql"
-  DB_IMAGE="$MYSQL_IMAGE"
+  if [[ "$DB_KIND" == tidb ]]; then
+    source "$REPO_ROOT/e2e/support/tidb.sh"
+    DB_IMAGE="$TIDB_IMAGE"
+  elif [[ "$DB_KIND" == mariadb ]]; then
+    DB_IMAGE="${MYSQL_IMAGE:-mariadb:11.4}"
+  else
+    DB_IMAGE="${MYSQL_IMAGE:-mysql:8.4}"
+  fi
 fi
 [[ -f "$INIT_SQL" ]] || fail "找不到初始化脚本 $INIT_SQL"
 command -v docker >/dev/null || fail "找不到 docker"
@@ -202,7 +219,7 @@ REDIS_CONF="$RUN_DIR/redis.conf"
       echo "POSTGRES_USER=$DB_USER"
       echo "POSTGRES_PASSWORD=$DB_PASSWORD"
     } >"$ENV_FILE"
-  else
+  elif [[ "$DB_KIND" != tidb && "$DB_KIND" != kingbase ]]; then
     {
       echo "MYSQL_ROOT_PASSWORD=$(rand_hex 16)"
       echo "MYSQL_DATABASE=$DB_NAME"
@@ -249,6 +266,7 @@ cleanup() {
       log "已停止服务 pid=$pid"
     fi
   done
+  if [[ "$DB_KIND" == tidb ]]; then cleanup_tidb_client; fi
   remove_container "$CONTAINER_ID" "$CONTAINER_NAME" "$RUN_DIR/db.log"
   remove_container "$REDIS_CONTAINER_ID" "$REDIS_CONTAINER_NAME" "$RUN_DIR/redis.log"
   rm -f "$ENV_FILE" "$REDIS_CONF"
@@ -280,7 +298,11 @@ if [[ $SKIP_BUILD -eq 0 ]]; then
 fi
 [[ -f "$NODE_DIR/dist/main.js" ]] || fail "找不到 $NODE_DIR/dist/main.js，先构建"
 
-if [[ "$DB_KIND" == postgresql ]]; then
+if [[ "$DB_KIND" == kingbase ]]; then
+  start_kingbase
+elif [[ "$DB_KIND" == tidb ]]; then
+  start_tidb
+elif [[ "$DB_KIND" == postgresql ]]; then
   CONTAINER_ID="$(docker_cmd run -d \
     --name "$CONTAINER_NAME" --label "$RUN_LABEL" \
     --env-file "$ENV_FILE" \
@@ -301,12 +323,12 @@ fi
 log "数据库容器 ${CONTAINER_NAME} 已创建，端口 127.0.0.1:${DB_PORT}，等待初始化"
 
 db_query() {
-  if [[ "$DB_KIND" == postgresql ]]; then
+  if [[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]]; then
     (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -e PGPASSWORD "$CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
   else
-    (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "$CONTAINER_ID" \
-      mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
+    (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$CONTAINER_ID}" \
+      "${DB_KIND/tidb/mysql}" --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
   fi
 }
 
@@ -323,13 +345,15 @@ until db_query "SELECT COUNT(*) FROM system_tenant" >/dev/null 2>&1; do
   fi
   sleep 1
 done
-if [[ "$DB_KIND" == postgresql ]]; then
+if [[ "$DB_KIND" == kingbase ]]; then
+  DB_VERSION="$(db_query 'SELECT version()')"
+elif [[ "$DB_KIND" == postgresql ]]; then
   DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
 else
-  DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
+  DB_VERSION="$DB_KIND $(db_query 'SELECT VERSION()')"
 fi
 log "$DB_VERSION 已就绪"
-if [[ "$DB_KIND" == postgresql ]]; then
+if [[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]]; then
   # 部署步骤：原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为
   # 167～172 的「租户管理员」角色，用例经接口新建的租户落到这些编号上会报 1_002_002_001。执行部署方的序列校准
   # 脚本 nodejs/scripts/postgresql-after-import.sql（只前移，见 nodejs/AGENTS.md 第 6 节），根 SQL 不改。
@@ -346,12 +370,16 @@ if [[ "$DB_KIND" == postgresql ]]; then
 else
   # 监控账号：PROCESS 加 performance_schema 两张锁表的只读权限，用例据此确认被测请求等的是后台事务的锁。
   # 在容器里用 root 经本地套接字创建，root 密码只在容器环境里，语句走标准输入、不出现在命令行
-  printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s'; GRANT PROCESS ON *.* TO '%s'@'%%'; \
-  GRANT SELECT ON performance_schema.data_lock_waits TO '%s'@'%%'; GRANT SELECT ON performance_schema.data_locks TO '%s'@'%%';\n" \
-    "$DB_MONITOR_USER" "$DB_MONITOR_PASSWORD" "$DB_MONITOR_USER" "$DB_MONITOR_USER" "$DB_MONITOR_USER" \
-    | docker_cmd exec -i "$CONTAINER_ID" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot' >/dev/null \
+  {
+    printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s'; GRANT PROCESS ON *.* TO '%s'@'%%';\n" \
+      "$DB_MONITOR_USER" "$DB_MONITOR_PASSWORD" "$DB_MONITOR_USER"
+    if [[ "$DB_KIND" == mysql ]]; then
+      printf "GRANT SELECT ON performance_schema.data_lock_waits TO '%s'@'%%'; GRANT SELECT ON performance_schema.data_locks TO '%s'@'%%';\n" \
+        "$DB_MONITOR_USER" "$DB_MONITOR_USER"
+    fi
+  } | docker_cmd exec -i "${TIDB_CLIENT_ID:-$CONTAINER_ID}" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec "$1" -h127.0.0.1 -uroot' sh "${DB_KIND/tidb/mysql}" >/dev/null \
     || fail "创建监控账号失败"
-  DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+  DATABASE_URL="${DB_KIND/tidb/mysql}://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 fi
 
 REDIS_CONTAINER_ID="$(docker_cmd run -d \
@@ -454,7 +482,7 @@ set +e
     E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
     E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
     E2E_DB_KIND="$DB_KIND" \
-    E2E_DB_CONTAINER="$CONTAINER_ID" \
+    E2E_DB_CONTAINER="${TIDB_CLIENT_ID:-$CONTAINER_ID}" \
     E2E_DB_NAME="$DB_NAME" \
     E2E_DB_PORT="$DB_PORT" \
     E2E_DB_USER="$DB_USER" \
