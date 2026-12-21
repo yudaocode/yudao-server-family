@@ -126,7 +126,7 @@ async fn query_string_credentials_never_reach_logs() {
     assert_eq!(body["msg"], "无效的刷新令牌");
     // 5. WebSocket 与 SSE：令牌在查询串里（原始 TCP，避免客户端库自己的日志混入）
     for (path, expect) in [
-        (format!("/infra/ws?token={refresh}"), "101"),
+        (format!("/infra/ws?token={refresh}"), "HTTP/1.1 101"),
         (
             format!("/infra/sse/connect?clientId=redact&token={access}"),
             "connected",
@@ -136,11 +136,8 @@ async fn query_string_credentials_never_reach_logs() {
             format!("/infra/sse/connect?clientId=bad%20id&token={access}"),
             "HTTP/1.1 400 Bad Request",
         ),
-        // 无效令牌按匿名处理，没有租户头时与 Java TenantSecurityWebFilter 一样报租户未传递
-        (
-            format!("/infra/ws?token={refresh}x"),
-            "请求的租户标识未传递",
-        ),
+        // 无效令牌按匿名处理，Java 的握手拦截器拒绝升级，响应 200。
+        (format!("/infra/ws?token={refresh}x"), "HTTP/1.1 200 OK"),
     ] {
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         let request = format!(
@@ -153,16 +150,18 @@ async fn query_string_credentials_never_reach_logs() {
             request
         };
         stream.write_all(request.as_bytes()).await.unwrap();
+        // 失败提示也不能输出携带令牌的查询串或响应内容。
+        let endpoint = path.split('?').next().unwrap();
         let mut seen = String::new();
         let mut chunk = [0u8; 4096];
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
         while !seen.contains(expect) {
             let remaining = deadline
                 .checked_duration_since(tokio::time::Instant::now())
-                .unwrap_or_else(|| panic!("{path} 没有读到 {expect}: {seen}"));
+                .unwrap_or_else(|| panic!("{endpoint} 没有读到 {expect}"));
             match tokio::time::timeout(remaining, stream.read(&mut chunk)).await {
                 Ok(Ok(n)) if n > 0 => seen.push_str(&String::from_utf8_lossy(&chunk[..n])),
-                _ => panic!("{path} 没有读到 {expect}: {seen}"),
+                _ => panic!("{endpoint} 没有读到 {expect}"),
             }
         }
     }
@@ -196,12 +195,15 @@ async fn query_string_credentials_never_reach_logs() {
     for row in rows {
         let url: String = row.try_get("", "request_url").unwrap();
         let params: String = row.try_get("", "request_params").unwrap();
-        assert!(!url.contains('?'), "{url}");
+        assert!(!url.contains('?'), "访问日志 URL 带有查询串");
         assert!(
             !params.contains(&access) && !params.contains(&refresh),
-            "{params}"
+            "访问日志参数里出现了令牌"
         );
-        assert!(!params.contains(ALIAS_PLACEHOLDER), "{params}");
+        assert!(
+            !params.contains(ALIAS_PLACEHOLDER),
+            "访问日志参数里出现了占位值"
+        );
         alias_logged |= url == "/admin-api/system/user/page" && params.contains("pageSize");
     }
     assert!(alias_logged, "别名请求应写入访问日志");
