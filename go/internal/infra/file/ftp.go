@@ -25,9 +25,6 @@ const (
 	ftpStatusFileUnavailable = 550
 )
 
-// errFTPActiveMode 主动模式（config.mode 为 Active）不支持：jlaffaye/ftp 只实现被动模式（EPSV、PASV）。
-var errFTPActiveMode = errors.New("FTP 主动模式（Active）没有实现，jlaffaye/ftp 只支持被动模式（Passive）")
-
 // ftpClient FtpFileClient：文件写在 `basePath/path`。
 //
 // 每次操作新建一条连接（连接、登录、操作、QUIT），不复用：FTP 的控制连接一次只能处理一条命令、数据传输期间还占着
@@ -43,19 +40,19 @@ type ftpClient struct {
 	port     int
 	username string
 	password string
+	active   bool
 }
 
-// newFTPClient FtpFileClient#doInit：连接模式按 hutool FtpMode.valueOf 精确匹配 Active、Passive，其它值报错；Active 没有实现。
+// newFTPClient FtpFileClient#doInit：连接模式按 hutool FtpMode.valueOf 精确匹配 Active、Passive，其它值报错。
 func newFTPClient(configID int64, config ClientConfig) (fileClient, error) {
-	switch mode := config.str("mode"); mode {
-	case "Passive":
-	case "Active":
-		return nil, errFTPActiveMode
+	mode := config.str("mode")
+	switch mode {
+	case "Passive", "Active":
 	default:
 		return nil, fmt.Errorf("No enum constant cn.hutool.extra.ftp.FtpMode.%s", mode)
 	}
 	port, _ := config.integer("port")
-	return ftpClient{configID: configID, basePath: config.str("basePath"), domain: config.str("domain"),
+	return ftpClient{active: mode == "Active", configID: configID, basePath: config.str("basePath"), domain: config.str("domain"),
 		host: config.str("host"), port: int(port), username: config.str("username"), password: config.str("password")}, nil
 }
 
@@ -89,9 +86,25 @@ func (c deadlineConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
+// ftpConnection 主动和被动模式的文件操作。目录切换与 550 映射沿用相同的业务逻辑。
+type ftpConnection interface {
+	ChangeDir(string) error
+	MakeDir(string) error
+	Delete(string) error
+	Stor(string, io.Reader) error
+	Retr(string) (io.ReadCloser, error)
+	Quit() error
+}
+
+type passiveFTP struct{ *ftp.ServerConn }
+
+func (p passiveFTP) Retr(path string) (io.ReadCloser, error) {
+	return p.ServerConn.Retr(path)
+}
+
 // ftpSession 一条已登录的 FTP 连接。
 type ftpSession struct {
-	conn *ftp.ServerConn
+	conn ftpConnection
 	// control 控制连接，ctx 取消时关闭它以中断阻塞的读写
 	control net.Conn
 	stop    func() bool
@@ -113,11 +126,27 @@ func (c ftpClient) connect(ctx context.Context) (*ftpSession, error) {
 		}
 		return deadlineConn{Conn: raw, timeout: remoteIOTimeout}, nil
 	}
-	conn, err := ftp.Dial(net.JoinHostPort(c.host, strconv.Itoa(c.port)), ftp.DialWithDialFunc(dial))
+	address := net.JoinHostPort(c.host, strconv.Itoa(c.port))
+	if c.active {
+		control, err := dial("tcp", address)
+		if err != nil {
+			return nil, fmt.Errorf("连接 FTP 服务器失败: %w", err)
+		}
+		session.stop = context.AfterFunc(ctx, func() { _ = control.Close() })
+		conn := &activeFTP{Conn: textproto.NewConn(control), control: control, ctx: ctx}
+		if err := conn.login(c.username, c.password); err != nil {
+			session.stop()
+			_ = conn.Close()
+			return nil, fmt.Errorf("登录 FTP 服务器失败: %w", err)
+		}
+		session.conn = conn
+		return session, nil
+	}
+	conn, err := ftp.Dial(address, ftp.DialWithDialFunc(dial))
 	if err != nil {
 		return nil, fmt.Errorf("连接 FTP 服务器失败: %w", err)
 	}
-	session.conn = conn
+	session.conn = passiveFTP{conn}
 	session.stop = context.AfterFunc(ctx, func() { _ = session.control.Close() })
 	if err := conn.Login(c.username, c.password); err != nil {
 		session.close()
@@ -173,7 +202,7 @@ func splitDirs(dir string) []string {
 
 // ftpMkdirs hutool Ftp#mkDirs + cd：绝对路径先进入根目录，逐级进入，进不去就创建后再进入；创建失败（例如并发上传已经
 // 建好）不单独报错，以随后能否进入为准。结束时当前目录就是 dir。
-func ftpMkdirs(conn *ftp.ServerConn, dir string) error {
+func ftpMkdirs(conn ftpConnection, dir string) error {
 	parts := splitDirs(dir)
 	if len(parts) > 0 && parts[0] == "" {
 		if err := conn.ChangeDir("/"); err != nil {
@@ -245,7 +274,7 @@ func (c ftpClient) open(ctx context.Context, path string) (io.ReadCloser, error)
 
 // ftpStream 下载流：关闭时先结束数据连接，再退出登录、断开控制连接。
 type ftpStream struct {
-	response *ftp.Response
+	response io.ReadCloser
 	session  *ftpSession
 }
 

@@ -222,7 +222,7 @@ internal/system/permission/
   - 公告推送（`/system/notice/push`）：先按 `id` 查当前租户的公告，不存在按系统异常（hutool `Assert.notNull`），再看 `transport`（`@RequestParam defaultValue` 规则，`web.Params.DefaultString`：缺参或空串为 `WEBSOCKET`，多个值逗号连接，区分大小写），其它值 400「推送方式必须是 WEBSOCKET 或 SSE」；内容是 NoticeDO 经 Jackson 的属性顺序（`BaseDO` 的 createTime、updateTime、creator、updater、deleted 在前，`output/go/notice-json-probe` 实跑），发给请求租户的全部管理员。Java 不开事务，查到即同步发送，Go 相同。
 - **文件**：`FileClient` 接口，`storage` 取值照 Java（DB 1、LOCAL 10、FTP 11、SFTP 12、S3 20），五种存储各自验收，不能用一种的验收代替另一种。
   - 现状（`internal/infra/file`）：DB（`infra_file_content`，读取取同配置同路径 `id` 最大的一行，Java `DBFileClient#getContent` 同样按 `id` 排序后取最后一行）与 LOCAL（`basePath` 下的普通文件，经 `os.Root` 限定在 `basePath` 之内；上传先写同目录的临时文件再改名替换；读取按打开后的句柄判断普通文件，目录、命名管道等按不存在）。FTP、SFTP、S3 的客户端库见第 12 节，每次请求按配置新建客户端，FTP、SFTP 每次操作新建一条连接（第 13 节）；连接 3 秒、每次读写 10 秒，照 Java 的 `CONNECTION_TIMEOUT`、`SO_TIMEOUT`。`storage` 不在枚举里时按系统异常（`errUnknownStorage`）。
-  - FTP（`ftp.go`）：文件在 `basePath/path`。`mode` 照 hutool `FtpMode.valueOf` 只认 `Active`、`Passive`，其它值按系统异常；只实现被动模式，`Active` 按系统异常（第 13 节）。上传按 hutool `Ftp#mkDirs` 的切分逐级进入目录、进不去就创建，同名覆盖，返回 `formatFileUrl` 的地址；下载时目录或文件不存在（应答 550）返回 404，其它失败按系统异常；删除时目录进不去按系统异常，DELE 被服务器拒绝（含文件不存在）照 hutool `deleteFile` 不报错。
+  - FTP（`ftp.go`）：文件在 `basePath/path`。`mode` 照 hutool `FtpMode.valueOf` 只认 `Active`、`Passive`，其它值按系统异常；被动模式使用 jlaffaye/ftp，主动模式使用标准库 net/textproto，以控制连接本地地址发出 PORT 或 EPRT，仅接受同一服务器 IP 回连。上传按 hutool `Ftp#mkDirs` 的切分逐级进入目录、进不去就创建，同名覆盖，返回 `formatFileUrl` 的地址；下载时目录或文件不存在（应答 550）返回 404，其它失败按系统异常；删除时目录进不去按系统异常，DELE 被服务器拒绝（含文件不存在）照 hutool `deleteFile` 不报错。
   - SFTP（`sftp.go`）：文件在 `basePath/path`，密码认证（另答键盘交互的提问），不校验主机密钥（与 Java 相同，第 13 节）。上传先建父目录，再截断覆盖写；下载与删除时文件不存在或是目录按系统异常（JSch 的 `get`、`rm` 抛异常，Java 不返回 null）。pkg/sftp 没有逐次读写时限，每次远程操作超过 10 秒由定时器关闭连接。
   - S3（`s3.go`）：访问域名、endpoint、预签名 endpoint 与区域照 `S3FileClient#doInit`（`buildDomain`、`buildEndpoint`、`buildPresignerEndpoint`、`resolveRegion`，`resolveRegion` 起点越过终点时照 Java 的 `StringIndexOutOfBoundsException` 按系统异常），`presignDomain` 由本地签名一次得到；`enablePathStyleAccess` 为 true 时路径风格，否则虚拟主机风格；`enablePublicAccess` 为 null 按公开。endpoint 只能是不带路径、查询串、用户信息的 http 或 https 地址（minio-go 的限制），否则按系统异常。上传先落本机临时文件再按长度单次 PUT，返回 `presignGetUrl`：公开为 `domain/按段编码的对象名`，私有为 24 小时 GET 预签名，对象名是 SVG、HTML、XML 等可携带脚本的类型时带 `response-content-disposition=attachment`；读取不存在的对象按系统异常（SDK 抛 `NoSuchKeyException`），删除不存在的对象照常成功。`/presigned-url` 返回主配置的 24 小时 PUT 预签名地址、访问地址、配置编号与路径；DB、LOCAL、FTP、SFTP 照 Java 抛「不支持的操作」，按系统异常。
   - 验收：地址推导、区域、预签名与公开地址、FTP 目录切分与模式在单元测试（`s3_test.go`、`remote_test.go`，SFTP 另用进程内的 SSH 服务端）；真服务的读写在 `e2e/tests/test_infra_file_storage.py`（`run.sh --file-storage`，第 11 节）与 `remote_integration_test.go`（读同一组 `E2E_FILE_*`，未设置时跳过，默认 `go test` 不跑）。云厂商（阿里云、腾讯云、七牛云、华为云、AWS）的对象存储只核对了地址推导，没有连过。
@@ -323,7 +323,7 @@ e2e/go/run.sh --keep-logs --file-storage --test-pattern 'test_infra_file*.py'   
 - 定时任务的 Cron 组件：go-quartz 对照未通过（`output/go/quartz-fuzz/evidence.md`：4000 条固定种子差分只有 2276 条一致，校验与触发时间双向不一致），改为按 Apache-2.0 移植 Quartz 2.5.2 `CronExpression` 并自写本地调度（第 9 节），不引入依赖。用户已确认这一选择（2026-12），并要求跑完整差分：原 4000 条全部执行，扩展集里只有 Casablanca 时区库差异的 135 条按配置跳过。
 - WebSocket 选 gorilla/websocket v1.5.3（无传递依赖；握手失败的判断由 `framework/websocket` 按 Spring 的顺序先做，库只负责升级与帧读写）。
 - IP 库的读取方式已定：`framework/ip` 自行读取 ip2region v2 XDB（移植 ip2region 2.7.0 的 `Searcher`），不引入依赖。
-- 文件存储的客户端已定：S3 用 minio-go v7.4.1（Apache-2.0，S3 协议、SigV4 签名与预签名，MinIO 实跑验收），FTP 用 jlaffaye/ftp v0.2.4（ISC，只有被动模式），SFTP 用 pkg/sftp v1.13.13（BSD-2-Clause）加已有的 golang.org/x/crypto/ssh。
+- 文件存储的客户端已定：S3 用 minio-go v7.4.1（Apache-2.0，S3 协议、SigV4 签名与预签名，MinIO 实跑验收），FTP 被动模式用 jlaffaye/ftp v0.2.4（ISC），主动模式用标准库，SFTP 用 pkg/sftp v1.13.13（BSD-2-Clause）加已有的 golang.org/x/crypto/ssh。
 - PostgreSQL 驱动选 `gorm.io/driver/postgres` v1.6.0（MIT，底层 pgx v5，已有依赖），连接经 `pgx/v5/stdlib` 打开以便注册时区编解码。
 - Excel 不引入依赖：`framework/excel` 用标准库 `archive/zip`、`encoding/xml` 读写 xlsx（第 9 节）。
 - 没有选定的依赖：各 MQ 的 SDK，静态检查工具，浏览器 E2E 工具。按当时任务的实际需要选。
@@ -377,7 +377,6 @@ P1-B（参数配置、API 日志）的差异：
 
 P1-B 文件（第 9 节）的差异：
 
-- FTP 只实现被动模式：`mode` 为 `Active` 时上传、下载、删除、测试上传按系统异常（jlaffaye/ftp 没有主动模式），Java 用 commons-net 照常以主动模式传输。
 - FTP、SFTP 每次操作新建一条连接并登录，用完断开，没有 Java 的共享连接与 `reconnectIfTimeout`；结果相同，每次多一次 TCP 与登录（SFTP 还有 SSH 握手）往返。S3 客户端同样按请求新建，不保留连接池以外的状态。
 - SFTP 不校验服务器的主机密钥，与 Java 相同（hutool `JschUtil` 把 `StrictHostKeyChecking` 设为 no）：网络上的中间人可以冒充服务器取得密码与文件。只在可信网络里使用，补主机密钥校验需要先在配置里加字段，与 Java 的配置格式不同，暂不做。
 - 有意差异：上传接口（`/infra/file/upload`）写 S3 时，SVG、HTML、XML 等可携带脚本的类型带 `Content-Disposition: attachment`，公开桶的直链打开时按附件下载。Java 的流式上传（`upload(InputStream, …)`）不设这个头，只有字节数组上传（测试上传等）设置，所以 Java 公开桶里经上传接口写入的 SVG 直链按对象的类型内联打开（按源码推断，没有用 Java 实跑）。其它类型与私有桶的预签名地址（带 `response-content-disposition`）与 Java 相同。

@@ -76,8 +76,8 @@ func TestFTPMode(t *testing.T) {
 	if client, err := build("Passive"); err != nil || client == nil {
 		t.Errorf("Passive：%v", err)
 	}
-	if _, err := build("Active"); err != errFTPActiveMode {
-		t.Errorf("Active 应返回 errFTPActiveMode，实际 %v", err)
+	if client, err := build("Active"); err != nil || client == nil {
+		t.Errorf("Active：%v", err)
 	}
 	// hutool FtpMode.valueOf 区分大小写
 	for _, mode := range []string{"passive", "PASSIVE", "Other"} {
