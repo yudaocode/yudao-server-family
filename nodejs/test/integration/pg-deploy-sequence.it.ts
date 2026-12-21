@@ -327,6 +327,23 @@ describe.skipIf(!isPostgres())('PostgreSQL 部署脚本 postgresql-after-import.
     expect(await seq(TOKEN_SEQ)).toEqual(tokenBefore);
   });
 
+  it('租户分区在业务 schema、根表在其它 schema 时停止，不能漏扫分区里的高位编号', async () => {
+    const other = ident(`it_other_${tag}`);
+    const before = await seq(TENANT_SEQ);
+    const tokenBefore = await seq(TOKEN_SEQ);
+    await owner.query(`CREATE SCHEMA ${other}`);
+    try {
+      await owner.query(`CREATE TABLE ${other}.parent (tenant_id bigint) PARTITION BY RANGE (tenant_id)`);
+      await owner.query(`CREATE TABLE public.it_part PARTITION OF ${other}.parent DEFAULT`);
+      await owner.query('INSERT INTO public.it_part VALUES (912345)');
+      await expect(runDeploy(deployRole, deployPassword)).rejects.toThrow('分区 public.it_part 的根表位于其它 schema');
+      expect(await seq(TENANT_SEQ)).toEqual(before);
+      expect(await seq(TOKEN_SEQ)).toEqual(tokenBefore);
+    } finally {
+      await owner.query(`DROP SCHEMA ${other} CASCADE`);
+    }
+  });
+
   it('部署账号执行：租户序列推到 172（下一个 173），令牌序列未落后不改；再执行不改', async () => {
     const notices = await runDeploy(deployRole, deployPassword);
     expect(notices).toEqual(['system_tenant_seq next=173 used=172', 'system_oauth2_access_token_seq next=1 used=0']);

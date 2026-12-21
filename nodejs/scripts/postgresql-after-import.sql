@@ -73,6 +73,20 @@ BEGIN
       USING HINT = '把 search_path 设为导入根 SQL 的业务 schema 再执行';
   END IF;
 
+  -- 分区随根表读取。业务 schema 里的分区若属于外部根表，下面的扫描会漏掉它的租户编号。
+  SELECT c.relname INTO t
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_catalog.pg_class root ON root.oid = pg_catalog.pg_partition_root(c.oid)
+  JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+  WHERE n.nspname = schema_name AND c.relispartition AND root.relnamespace <> c.relnamespace
+    AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
+    AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
+  ORDER BY c.relname LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION '分区 %.% 的根表位于其它 schema，租户编号可能漏扫，未改序列', schema_name, t;
+  END IF;
+
   -- 租户编号的候选：当前 schema 里带整数 tenant_id 列的普通表与分区表的父表（分区随父表一起读，经父表读取时分区自己的
   -- 策略不生效），列未删除、类型为 int8/int4/int2；另加 system_tenant.id
   SELECT COALESCE(array_agg(CAST(c.relname AS text) ORDER BY c.relname), '{}') INTO tenant_tables
