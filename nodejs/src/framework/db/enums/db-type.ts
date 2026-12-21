@@ -2,6 +2,8 @@
 export const DbType = {
   /** MySQL。 */
   MY_SQL: 'mysql',
+  /** MariaDB 共享读使用 LOCK IN SHARE MODE。 */
+  MARIA_DB: 'mariadb',
   /** PostgreSQL。 */
   POSTGRE_SQL: 'postgres',
 } as const;

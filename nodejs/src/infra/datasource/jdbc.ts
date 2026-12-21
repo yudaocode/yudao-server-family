@@ -442,7 +442,7 @@ export function masterDataSource(raw: string): MasterDataSource | null {
   } catch {
     return null;
   }
-  const kind = { 'mysql:': 'mysql', 'postgres:': 'postgresql', 'postgresql:': 'postgresql' }[parsed.protocol];
+  const kind = { 'mysql:': 'mysql', 'mariadb:': 'mysql', 'postgres:': 'postgresql', 'postgresql:': 'postgresql' }[parsed.protocol];
   if (kind === undefined || parsed.host === '') {
     return null;
   }

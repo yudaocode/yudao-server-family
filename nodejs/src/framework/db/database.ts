@@ -17,7 +17,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { DbType } from './enums/db-type.js';
 
 export interface DatabaseOptions {
-  /** mysql://用户:密码@主机:端口/库名，或 postgres://（postgresql://）用户:密码@主机:端口/库名[?sslmode=…] */
+  /** mysql:// 或 mariadb://用户:密码@主机:端口/库名，或 postgres://（postgresql://）用户:密码@主机:端口/库名[?sslmode=…] */
   url: string;
   /** 连接池上限。 */
   poolSize: number;
@@ -66,7 +66,7 @@ function pgSsl(url: URL): false | { rejectUnauthorized: boolean } {
   }
 }
 
-/** 创建并连接数据源；URL 支持 mysql:// 与 postgres://（postgresql://）。 */
+/** 创建并连接数据源；URL 支持 mysql://、mariadb:// 与 postgres://（postgresql://）。 */
 export async function createDataSource(options: DatabaseOptions): Promise<DataSource> {
   const url = new URL(options.url);
   const common = {
@@ -82,10 +82,10 @@ export async function createDataSource(options: DatabaseOptions): Promise<DataSo
     poolSize: options.poolSize,
   };
   let dataSource: DataSource;
-  if (url.protocol === 'mysql:') {
+  if (url.protocol === 'mysql:' || url.protocol === 'mariadb:') {
     dataSource = new DataSource({
       ...common,
-      type: DbType.MY_SQL,
+      type: url.protocol === 'mariadb:' ? DbType.MARIA_DB : DbType.MY_SQL,
       port: url.port === '' ? 3306 : Number(url.port),
       charset: 'utf8mb4_unicode_ci',
       supportBigNumbers: true,
@@ -101,7 +101,7 @@ export async function createDataSource(options: DatabaseOptions): Promise<DataSo
       extra: { types: PG_TYPES },
     });
   } else {
-    throw new Error(`暂不支持的数据库协议 ${url.protocol}（只支持 mysql://、postgres://、postgresql://）`);
+    throw new Error(`暂不支持的数据库协议 ${url.protocol}（只支持 mysql://、mariadb://、postgres://、postgresql://）`);
   }
   await dataSource.initialize();
   return dataSource;
