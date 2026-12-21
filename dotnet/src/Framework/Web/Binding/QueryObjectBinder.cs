@@ -152,8 +152,10 @@ internal sealed class QueryObjectBinder : IModelBinder
         {
             if (!SpringConversion.TryParseBoolean(values[0], out var value))
             {
+                // CustomBooleanEditor 在首项转换失败时把重复参数用逗号连接，保留原始空白。
+                var source = values.Count > 1 ? "java.lang.String[]" : "java.lang.String";
                 throw ServiceException.InvalidParam(
-                    $"Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Boolean' for property '{name}'; Invalid boolean value [{values[0]}]");
+                    $"Failed to convert property value of type '{source}' to required type 'java.lang.Boolean' for property '{name}'; Invalid boolean value [{string.Join(",", values)}]");
             }
             return (true, value);
         }

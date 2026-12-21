@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Routing;
 using Xunit;
+using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Web.Binding;
 using Yudao.Module.Infra;
 using Yudao.Module.Infra.Codegen;
@@ -28,7 +29,7 @@ public class QueryObjectMarkerTests
         public DateTime?[]? CreateTime { get; set; }
     }
 
-    private static async Task<Query> BindAsync(string queryString)
+    private static async Task<ModelBindingContext> BindContextAsync(string queryString)
     {
         var http = new DefaultHttpContext();
         http.Request.QueryString = new QueryString(queryString);
@@ -37,8 +38,35 @@ public class QueryObjectMarkerTests
             new ActionContext(http, new RouteData(), new ActionDescriptor()),
             new CompositeValueProvider(), metadata, bindingInfo: null, modelName: "");
         await new QueryObjectBinder().BindModelAsync(context);
+        return context;
+    }
+
+    private static async Task<Query> BindAsync(string queryString)
+    {
+        var context = await BindContextAsync(queryString);
         Assert.True(context.Result.IsModelSet, "绑定失败");
         return (Query)context.Result.Model!;
+    }
+
+    // Spring 6.2.19 ServletRequestDataBinder + NotifyMessageMyPageReqVO，Java 9be291b。
+    [Theory]
+    [InlineData("?readStatus=%20abc%20", "java.lang.String", " abc ")]
+    [InlineData("?readStatus=%20abc%20&readStatus=true", "java.lang.String[]", " abc ,true")]
+    public async Task InvalidBooleanReportsOriginalValues(string query, string source, string values)
+    {
+        var context = await BindContextAsync(query);
+        Assert.False(context.Result.IsModelSet);
+        var error = Assert.Single(context.ModelState["readStatus"]!.Errors);
+        var exception = Assert.IsType<ServiceException>(error.Exception);
+        Assert.Equal(400, exception.Code);
+        Assert.Equal($"请求参数不正确:Failed to convert property value of type '{source}' to required type 'java.lang.Boolean' for property 'readStatus'; Invalid boolean value [{values}]", exception.Message);
+    }
+
+    [Fact]
+    public async Task RepeatedBooleanUsesFirstValidValue()
+    {
+        Assert.True((await BindAsync("?readStatus=true&readStatus=x")).ReadStatus);
+        Assert.Null((await BindAsync("?readStatus=&readStatus=true")).ReadStatus);
     }
 
     [Fact]
