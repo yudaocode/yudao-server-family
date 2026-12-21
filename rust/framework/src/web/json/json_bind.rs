@@ -469,10 +469,18 @@ impl<'a> Parser<'a> {
     fn literal(&mut self, word: &str, kind: Kind<'a>, parent: Option<(Id, usize)>) -> Id {
         let start = self.pos;
         let end = start + word.len();
+        // Jackson _checkMatchEnd 只检查下一码点，按 Character.isJavaIdentifierPart 判断。
+        static IDENTIFIER_PART: std::sync::LazyLock<regex::bytes::Regex> =
+            std::sync::LazyLock::new(|| {
+                regex::bytes::Regex::new(
+                    r"^[\p{L}\p{Nd}\p{Pc}\p{Sc}\p{Mn}\p{Mc}\p{Nl}\p{Cf}\x7f-\x9f]",
+                )
+                .expect("Java 标识符字符类别")
+            });
         let follows_word = self
             .body
-            .get(end)
-            .is_some_and(|&byte| byte.is_ascii_alphanumeric() || byte == b'_');
+            .get(end..)
+            .is_some_and(|tail| IDENTIFIER_PART.is_match(tail));
         if self.body.get(start..end) != Some(word.as_bytes()) || follows_word {
             return self.broken(start, parent, "不是合法的 JSON 值");
         }
@@ -1742,6 +1750,14 @@ mod tests {
         ] {
             assert_eq!(parse(body), expected, "{body}");
         }
+    }
+
+    #[test]
+    fn literal_rejects_trailing_identifier_characters() {
+        for body in ["true中", "falsex", "null１", "true_"] {
+            assert_eq!(parse(body), "500", "{body}");
+        }
+        assert_eq!(parse("true。"), parse("true"));
     }
 
     /// 复核第 3、5 点：数字保留原文，长度上限 1000 按整数位 + 小数位 + 指数位计。

@@ -116,9 +116,12 @@ impl RequestParams {
                 .and_then(|k| k.strip_suffix('"'))
                 .or_else(|| key.strip_prefix('\'').and_then(|k| k.strip_suffix('\'')))
                 .unwrap_or(key);
+            // Integer.parseInt 在类型转换前执行。下标超出 i32 时，即使值本身非法也先报系统异常。
             let index = key
-                .parse::<usize>()
-                .map_err(|_| Error::internal("查询参数数组下标无效"))?;
+                .parse::<i32>()
+                .ok()
+                .and_then(|index| usize::try_from(index).ok())
+                .ok_or_else(|| Error::internal("查询参数数组下标无效"))?;
             let parsed = bind(values[0]).map_err(|_| {
                 mismatch(
                     &format!("{name}[{key}]"),
@@ -203,6 +206,18 @@ mod tests {
                 .ends_with("[2000-01-01 00:00:00]")
         );
         assert!(range("t[2]=bad").unwrap_err().contains("property 't[2]'"));
+        for key in ["-1", "2147483648", "x", "+1"] {
+            assert_eq!(
+                range(&format!("t[{key}]=bad")).unwrap_err(),
+                "查询参数数组下标无效"
+            );
+        }
+        assert!(
+            range("t[300]=bad")
+                .unwrap_err()
+                .contains("property 't[300]'")
+        );
+        assert!(range("t[%2B1]=2000-01-01T00:00").unwrap()[1].is_some());
         let times =
             range("t=2000-01-01T00:00:00.,2000-02-01T00:00&t[0]=%2B02000-03-01t00:00").unwrap();
         assert_eq!(
