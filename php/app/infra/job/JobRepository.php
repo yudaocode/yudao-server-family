@@ -10,6 +10,7 @@ use app\framework\db\NamedLock;
 use app\framework\web\PageParam;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
+use think\db\PDOConnection;
 
 /**
  * infra_job 的查询与写入（JobMapper）。JobDO 是 @TenantIgnore 的实体（没有 tenant_id 列），不按租户过滤。
@@ -27,6 +28,26 @@ final class JobRepository
     private function query(ConnectionInterface $conn): BaseQuery
     {
         return Db::notDeleted(Db::table($conn, self::TABLE), self::TABLE);
+    }
+
+    /**
+     * OceanBase 4.4 首次并发 GET_LOCK 同一名字时可能各分配一个锁编号，两个会话都返回成功。
+     */
+    public function usesJobRowLock(ConnectionInterface $conn): bool
+    {
+        return !Db::isPostgres($conn) && $conn instanceof PDOConnection
+            && str_contains((string) $conn->query('SELECT VERSION() AS version')[0]['version'], 'OceanBase');
+    }
+
+    /**
+     * 初始化 SQL 已插入任务，删除只改 deleted。锁住首条物理记录，让所有创建、改名在同一行上排队。
+     * 查重另发语句，在 READ COMMITTED 下读取前一事务已提交的结果。
+     */
+    public function lockJobRow(ConnectionInterface $conn): void
+    {
+        if (!$conn instanceof PDOConnection || $conn->query('SELECT id FROM infra_job ORDER BY id LIMIT 1 FOR UPDATE') === []) {
+            throw new \RuntimeException('定时任务表缺少用于加锁的初始记录');
+        }
     }
 
     /**

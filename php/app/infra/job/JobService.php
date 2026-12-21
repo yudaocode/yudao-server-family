@@ -46,28 +46,26 @@ final class JobService
     {
         $this->validateCronExpression($req->cronExpression);
 
-        return $this->withHandlerLock($req->handlerName, function () use ($operator, $req): int {
+        return $this->saveWithHandlerLock($req->handlerName, function () use ($operator, $req): int {
             if ($this->repository->selectFirstByHandlerName($this->conn, $req->handlerName) !== null) {
                 throw ServiceException::of(ErrorCode::jobHandlerExists());
             }
             $this->validateJobHandlerExists($req->handlerName);
 
-            return Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $req): int {
-                $id = $this->repository->insert($conn, [
-                    'id' => $req->id,
-                    'name' => $req->name,
-                    'status' => JobStatus::NORMAL,
-                    'handler_name' => $req->handlerName,
-                    'handler_param' => $req->handlerParam,
-                    'cron_expression' => $req->cronExpression,
-                    'retry_count' => $req->retryCount,
-                    'retry_interval' => $req->retryInterval,
-                    'monitor_timeout' => $req->monitorTimeout ?? 0,
-                ], $operator);
-                $this->validateWillFire($req->cronExpression);
+            $id = $this->repository->insert($this->conn, [
+                'id' => $req->id,
+                'name' => $req->name,
+                'status' => JobStatus::NORMAL,
+                'handler_name' => $req->handlerName,
+                'handler_param' => $req->handlerParam,
+                'cron_expression' => $req->cronExpression,
+                'retry_count' => $req->retryCount,
+                'retry_interval' => $req->retryInterval,
+                'monitor_timeout' => $req->monitorTimeout ?? 0,
+            ], $operator);
+            $this->validateWillFire($req->cronExpression);
 
-                return $id;
-            });
+            return $id;
         });
     }
 
@@ -83,7 +81,7 @@ final class JobService
             throw ServiceException::of(ErrorCode::jobUpdateOnlyNormalStatus());
         }
         $this->validateJobHandlerExists($req->handlerName);
-        $this->withHandlerLock($req->handlerName, function () use ($operator, $req, $job): void {
+        $this->saveWithHandlerLock($req->handlerName, function () use ($operator, $req, $job): void {
             $this->updateLocked($operator, $req, $job);
         });
     }
@@ -106,10 +104,8 @@ final class JobService
             $values['handler_param'] = $req->handlerParam;
         }
         // Java 先 updateById，再 rescheduleJob 计算第一次触发：UPDATE 等行锁期间一次性表达式的时间已过时，同样抛异常回滚
-        Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $req, $job, $values): void {
-            $this->repository->updateById($conn, $job->id, $values, $operator);
-            $this->validateWillFire($req->cronExpression);
-        });
+        $this->repository->updateById($this->conn, $job->id, $values, $operator);
+        $this->validateWillFire($req->cronExpression);
     }
 
     /**
@@ -212,9 +208,29 @@ final class JobService
     }
 
     /**
+     * 创建和修改都在取锁后查重、写入并校验首次触发时间。OceanBase 在事务内取行锁，其它库先取会话锁再开启事务。
+     *
+     * @template T
+     * @param \Closure(): T $save
+     * @return T
+     */
+    private function saveWithHandlerLock(string $handlerName, \Closure $save): mixed
+    {
+        if ($this->repository->usesJobRowLock($this->conn)) {
+            return Transactions::run($this->conn, function (ConnectionInterface $conn) use ($save): mixed {
+                $this->repository->lockJobRow($conn);
+
+                return $save();
+            }, Transactions::READ_COMMITTED);
+        }
+
+        return $this->withHandlerLock($handlerName, fn() => Transactions::run($this->conn, $save));
+    }
+
+    /**
      * 持有处理器名的命名锁执行（JobRepository#lockHandlerName），结束后释放。
      *
-     * callback 正常返回即写入已提交（创建由 Transactions::run 提交后才返回，修改是自动提交的单条更新），这时释放失败（查询
+     * callback 正常返回即写入已提交（Transactions::run 提交后才返回），这时释放失败（查询
      * 出错，或 RELEASE_LOCK 报告没有释放）不改变结果：只记警告、照常返回，不把已保存的任务报成失败；锁随连接关闭释放（FPM
      * 每个请求新建连接、不断线重连，请求结束时关闭）。callback 抛出时释放失败同样不掩盖原异常。同社交用户的身份锁。
      *
