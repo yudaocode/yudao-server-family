@@ -9,13 +9,13 @@ usage() {
 在本轮专用的数据库（MySQL、MariaDB、TiDB、PostgreSQL 或金仓）与 Redis 上运行 Python 服务的测试（当前没有浏览器用例）。每次运行：
   1. 在 python/ 下 uv sync --frozen（依赖以 uv.lock 为准，虚拟环境 python/.venv）；
   2. 在指定的 Docker context 新建专用的数据库与 Redis 容器，只绑定 127.0.0.1 的随机端口，
-     库名、账号、密码随机生成，用仓库根 sql/{mysql,postgresql,kingbase}/ruoyi-vue-pro.sql
+     库名、账号、密码随机生成，用仓库根 sql/ 中对应的 ruoyi-vue-pro.sql
      原样初始化；PostgreSQL 和金仓 导入后按部署步骤执行 python/deploy/postgresql-after-import.sql，
      把 system_tenant_seq 推过已用的最大租户编号（原样脚本从 167 开始，与种子角色的租户编号重叠；只前移、可重复执行，
      见 python/AGENTS.md 第 13 节）；
   3. 按 --suite 运行：
      integration：在 python/ 下运行 pytest -m integration（进程内 ASGI 调用 + 真库），只传本轮连接串；
-       --db postgresql 或 kingbase 时只运行同时标了 postgresql 的用例（pytest -m "integration and postgresql"）；
+       --db postgresql、kingbase、highgo 或 opengauss 时只运行同时标了 postgresql 的用例（pytest -m "integration and postgresql"）；
      e2e：用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）启动三个服务实例，
        验证码类型分别为 blockPuzzle（主实例）、clickWord、pictureWord，均监听 127.0.0.1:0，脚本从服务的 JSON
        日志「开始监听」一行读出实际地址；再用 Python 标准库运行 e2e/tests 和 e2e/python 的用例，只经 HTTP 访问服务；
@@ -25,7 +25,7 @@ usage() {
 
 选项：
   --suite NAME            integration、e2e 或 all，默认 e2e
-  --db KIND               数据库：mysql（默认）、mariadb、tidb、postgresql 或 kingbase（integration 只跑标了 postgresql 的用例）
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss（integration 只跑标了 postgresql 的用例）
   --pattern GLOB          只运行匹配的 HTTP 用例文件，默认 test_*.py
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4、mariadb:11.4 或 pingcap/tidb:v8.5.8
@@ -39,7 +39,7 @@ usage() {
                           integration 套件只采用其中的 YUDAO_CAPTCHA_ENABLE
   --log-level LEVEL       服务日志级别 debug/info/warn/error（不区分大小写），默认 info；
                           服务的「开始监听」一行固定输出，任何级别都能发现随机端口
-  --raw-import            只用于 --suite e2e --db postgresql 或 kingbase：导入后不执行 postgresql-after-import.sql，序列保持原样导入的状态，
+  --raw-import            只用于 --suite e2e --db postgresql、kingbase、highgo 或 opengauss：导入后不执行 postgresql-after-import.sql，序列保持原样导入的状态，
                           用例进程收到 E2E_RAW_IMPORT=1；配合 --pattern test_tenant_sequence.py 做原样导入对照
                           （其它经接口建租户的用例在原样序列上会报 1_002_002_001）
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
@@ -85,7 +85,7 @@ while [[ $# -gt 0 ]]; do
       shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" == mysql || "$DB_KIND" == mariadb || "$DB_KIND" == tidb || "$DB_KIND" == kingbase || "$DB_KIND" == postgresql ]] || { echo "--db 只能是 mysql、mariadb、tidb、postgresql 或 kingbase" >&2; exit 2; }
+      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|kingbase|highgo|opengauss)$ ]] || { echo "--db 只能是 mysql、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss" >&2; exit 2; }
       shift 2 ;;
     --pattern)
       TEST_PATTERN="${2:?--pattern 需要参数}"
@@ -129,14 +129,14 @@ while [[ $# -gt 0 ]]; do
     *) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
   esac
 done
-if [[ $RAW_IMPORT -eq 1 && ( ( "$DB_KIND" != postgresql && "$DB_KIND" != kingbase ) || "$SUITE" != e2e ) ]]; then
-  echo "--raw-import 只用于 --suite e2e --db postgresql 或 kingbase，集成测试会改动序列" >&2
+if [[ $RAW_IMPORT -eq 1 && ( ! "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ || "$SUITE" != e2e ) ]]; then
+  echo "--raw-import 只用于 --suite e2e --db postgresql、kingbase、highgo 或 opengauss，集成测试会改动序列" >&2
   exit 2
 fi
 
 # 真库集成测试大多按 MySQL 写；PostgreSQL 只跑两种库通用、标了 postgresql 的用例
 PYTEST_MARK="integration"
-[[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]] && PYTEST_MARK="integration and postgresql"
+[[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]] && PYTEST_MARK="integration and postgresql"
 
 # 强隔离：本轮只使用自己构造的库连接
 unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL
@@ -171,7 +171,10 @@ PY
 }
 
 source "$REPO_ROOT/e2e/support/kingbase.sh"
-if [[ "$DB_KIND" == kingbase ]]; then
+source "$REPO_ROOT/e2e/support/compatible-db.sh"
+if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
+  configure_compatible_db
+elif [[ "$DB_KIND" == kingbase ]]; then
   INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
   DB_IMAGE="${KINGBASE_IMAGE:-$(kingbase_image)}"
 elif [[ "$DB_KIND" == postgresql ]]; then
@@ -206,7 +209,7 @@ REDIS_CONTAINER_NAME="yudao-family-e2e-python-redis-$RUN_HEX"
 RUN_LABEL="yudao-server-family.e2e-run=python-$RUN_ID"
 DB_NAME="yudao_e2e_$(rand_hex 4)"
 DB_USER="e2e_$(rand_hex 4)"
-DB_PASSWORD="$(rand_hex 16)"
+configure_db_client
 REDIS_PASSWORD="$(rand_hex 16)"
 CONTAINER_ID=""
 REDIS_CONTAINER_ID=""
@@ -303,13 +306,22 @@ trap 'exit 143' TERM
 log "run-id=$RUN_ID suite=$SUITE docker-context=$DOCKER_CONTEXT_NAME db=$DB_KIND image=$DB_IMAGE redis=$REDIS_IMAGE"
 
 # 依赖严格按 uv.lock；不改全局配置，只在 python/.venv 安装
-(cd -- "$PY_DIR" && "$UV_CMD" sync --frozen) >"$RUN_DIR/uv-sync.log" 2>&1 \
+sync_args=(--frozen)
+for entry in "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}"; do
+  if [[ "$entry" =~ ^YUDAO_(WEBSOCKET|SSE)_SENDER_TYPE=(rabbitmq|kafka|rocketmq)$ ]]; then
+    sync_args+=(--extra mq)
+    break
+  fi
+done
+(cd -- "$PY_DIR" && "$UV_CMD" sync "${sync_args[@]}") >"$RUN_DIR/uv-sync.log" 2>&1 \
   || { cat "$RUN_DIR/uv-sync.log" >&2; fail "uv sync --frozen 失败"; }
 SERVER_PYTHON="$PY_DIR/.venv/bin/python"
 [[ -x "$SERVER_PYTHON" ]] || fail "找不到 $SERVER_PYTHON"
 log "服务解释器：$("$SERVER_PYTHON" -I -c 'import sys; print(sys.version.split()[0])')"
 
-if [[ "$DB_KIND" == kingbase ]]; then
+if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
+  "start_$DB_KIND"
+elif [[ "$DB_KIND" == kingbase ]]; then
   start_kingbase
 elif [[ "$DB_KIND" == postgresql ]]; then
   CONTAINER_ID="$(docker_cmd run -d \
@@ -334,12 +346,12 @@ fi
 log "数据库容器 ${CONTAINER_NAME} 已创建，端口 127.0.0.1:${DB_PORT}，等待初始化"
 
 db_query() {
-  if [[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]]; then
+  if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -e PGPASSWORD "$CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
   else
     (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$CONTAINER_ID}" \
-      "${DB_KIND/tidb/mysql}" --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
+      "$MYSQL_CLIENT" --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
   fi
 }
 
@@ -356,7 +368,7 @@ until db_query "SELECT COUNT(*) FROM system_tenant" >/dev/null 2>&1; do
   fi
   sleep 1
 done
-if [[ "$DB_KIND" == kingbase ]]; then
+if [[ "$DB_KIND" =~ ^(kingbase|highgo|opengauss)$ ]]; then
   DB_VERSION="$(db_query 'SELECT version()')"
 elif [[ "$DB_KIND" == postgresql ]]; then
   DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
@@ -368,10 +380,12 @@ log "$DB_VERSION 已就绪"
 # 而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」角色，不执行时首次经接口新建租户报 1_002_002_001。
 # 脚本只前移序列、可重复执行，根 SQL 不改（见 python/AGENTS.md 第 13 节）；此时服务尚未启动，没有其它写入方。
 # --raw-import 时不执行，保留原样导入的序列，供 test_tenant_sequence.py 对照（其它建租户的用例会失败）。
-if [[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]]; then
+if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
   SEQ_BEFORE="$(db_query 'SELECT last_value, is_called FROM system_tenant_seq' | tr '|' ' ')"
   if [[ $RAW_IMPORT -eq 1 ]]; then
     log "--raw-import：不执行 postgresql-after-import.sql，system_tenant_seq 为 $SEQ_BEFORE"
+  elif [[ "$DB_KIND" == opengauss ]]; then
+    opengauss_after_import db_query
   else
     (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -i -e PGPASSWORD "$CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -q -v ON_ERROR_STOP=1 -f - \
@@ -381,7 +395,7 @@ if [[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]]; then
   fi
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 else
-  DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+  DATABASE_URL="mysql://$DB_URL_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 fi
 
 REDIS_CONTAINER_ID="$(docker_cmd run -d \

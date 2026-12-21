@@ -10,7 +10,7 @@
 #   TESTDB_DATABASE_URL、TESTDB_REDIS_URL、TESTDB_DB_*、TESTDB_REDIS_* 与 TESTDB_DB_VERSION（同时写 TESTDB_MYSQL_VERSION，
 #   兼容旧引用）、TESTDB_REDIS_VERSION。
 # testdb_stop：按本轮唯一的名称与标签删除这两个容器及匿名卷，不碰其它容器。
-# 环境变量：TESTDB_DB_KIND（mysql 默认、mariadb、tidb、postgresql、kingbase）、TESTDB_DOCKER_CONTEXT、TESTDB_MYSQL_IMAGE、TESTDB_POSTGRES_IMAGE、
+# 环境变量：TESTDB_DB_KIND（mysql 默认、mariadb、tidb、oceanbase、postgresql、kingbase、highgo、opengauss）、TESTDB_DOCKER_CONTEXT、TESTDB_MYSQL_IMAGE、TESTDB_POSTGRES_IMAGE、
 #   TESTDB_REDIS_IMAGE、TESTDB_DB_TIMEOUT（秒，默认 240）。
 
 TESTDB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -44,20 +44,26 @@ testdb_rand_hex() { python3 -I -c 'import secrets, sys; print(secrets.token_hex(
 # 与 E2E 公用夹具采用同一 Docker context，独立集成测试也能调用。
 docker_cmd() { testdb_docker "$@"; }
 rand_hex() { testdb_rand_hex "$@"; }
-if [[ "$TESTDB_DB_KIND" == kingbase || "$TESTDB_DB_KIND" == tidb ]]; then
+if [[ "$TESTDB_DB_KIND" =~ ^(kingbase|tidb|oceanbase|highgo|opengauss)$ ]]; then
   declare -F log >/dev/null || log() { testdb_log "$@"; }
   declare -F fail >/dev/null || fail() { testdb_log "$@"; exit 1; }
-  source "$TESTDB_REPO_ROOT/e2e/support/$TESTDB_DB_KIND.sh"
+  if [[ "$TESTDB_DB_KIND" == kingbase || "$TESTDB_DB_KIND" == tidb ]]; then
+    source "$TESTDB_REPO_ROOT/e2e/support/$TESTDB_DB_KIND.sh"
+  else
+    source "$TESTDB_REPO_ROOT/e2e/support/compatible-db.sh"
+  fi
 fi
 TIDB_CLIENT_ID=""
 
 testdb_db_query() {
-  if [[ "$TESTDB_DB_KIND" == postgresql || "$TESTDB_DB_KIND" == kingbase ]]; then
+  if [[ "$TESTDB_DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     (export PGPASSWORD="$TESTDB_DB_PASSWORD"; testdb_docker exec -e PGPASSWORD "$TESTDB_DB_CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$TESTDB_DB_USER" -d "$TESTDB_DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
   else
+    local client=mysql
+    if [[ "$TESTDB_DB_KIND" == mariadb ]]; then client=mariadb; fi
     (export MYSQL_PWD="$TESTDB_DB_PASSWORD"; testdb_docker exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$TESTDB_DB_CONTAINER_ID}" \
-      "${TESTDB_DB_KIND/tidb/mysql}" --protocol=TCP -h127.0.0.1 -u"$TESTDB_DB_USER" -N -e "$1" "$TESTDB_DB_NAME")
+      "$client" --protocol=TCP -h127.0.0.1 -u"$TESTDB_DB_USER" -N -e "$1" "$TESTDB_DB_NAME")
   fi
 }
 
@@ -96,7 +102,7 @@ testdb_start() {
   local init_sql
   case "$TESTDB_DB_KIND" in
     mysql|mariadb|tidb) init_sql="$TESTDB_REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql" ;;
-    postgresql|kingbase) init_sql="$TESTDB_REPO_ROOT/sql/$TESTDB_DB_KIND/ruoyi-vue-pro.sql" ;;
+    postgresql|kingbase|opengauss|highgo|oceanbase) init_sql="$TESTDB_REPO_ROOT/sql/$TESTDB_DB_KIND/ruoyi-vue-pro.sql" ;;
     *) testdb_log "未知数据库 $TESTDB_DB_KIND"; return 1 ;;
   esac
   [[ -f "$init_sql" ]] || { testdb_log "找不到初始化脚本 $init_sql"; return 1; }
@@ -128,11 +134,19 @@ testdb_start() {
   (umask 022; printf 'requirepass %s\nsave ""\nappendonly no\n' "$TESTDB_REDIS_PASSWORD" >"$redis_conf")
 
   local db_port=3306
-  if [[ "$TESTDB_DB_KIND" == kingbase || "$TESTDB_DB_KIND" == tidb ]]; then
+  if [[ "$TESTDB_DB_KIND" =~ ^(kingbase|tidb|oceanbase|highgo|opengauss)$ ]]; then
     local RUN_DIR="$TESTDB_RUN_DIR" RUN_LABEL="$TESTDB_LABEL" DB_TIMEOUT_SECONDS="$TESTDB_DB_TIMEOUT"
     local CONTAINER_NAME="$TESTDB_DB_CONTAINER_NAME" INIT_SQL="$init_sql" CONTAINER_ID DB_PORT DB_IMAGE
     local DB_NAME="$TESTDB_DB_NAME" DB_USER="$TESTDB_DB_USER" DB_PASSWORD="$TESTDB_DB_PASSWORD"
-    if [[ "$TESTDB_DB_KIND" == kingbase ]]; then
+    if [[ "$TESTDB_DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
+      local REPO_ROOT="$TESTDB_REPO_ROOT" DB_KIND="$TESTDB_DB_KIND" DB_NETWORK_PORT DB_SCHEME
+      configure_compatible_db
+      if [[ "$DB_SCHEME" == postgres ]]; then
+        DB_PASSWORD="Yd1!$(rand_hex 12)"
+        TESTDB_DB_PASSWORD="$DB_PASSWORD"
+      fi
+      "start_$DB_KIND"
+    elif [[ "$TESTDB_DB_KIND" == kingbase ]]; then
       DB_IMAGE="$(kingbase_image)"
       start_kingbase
     else
@@ -154,7 +168,7 @@ testdb_start() {
       "$TESTDB_MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci)" || { rm -f "$env_file"; return 1; }
   fi
   rm -f "$env_file"
-  if [[ "$TESTDB_DB_KIND" != kingbase && "$TESTDB_DB_KIND" != tidb ]]; then
+  if [[ "$TESTDB_DB_KIND" =~ ^(mysql|mariadb|postgresql)$ ]]; then
     TESTDB_DB_PORT="$(testdb_docker port "$TESTDB_DB_CONTAINER_ID" "$db_port/tcp" | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
   fi
   [[ -n "$TESTDB_DB_PORT" ]] || { testdb_log "取不到数据库映射端口"; return 1; }
@@ -173,7 +187,10 @@ testdb_start() {
     fi
     sleep 1
   done
-  if [[ "$TESTDB_DB_KIND" == postgresql || "$TESTDB_DB_KIND" == kingbase ]]; then
+  if [[ "$TESTDB_DB_KIND" == opengauss ]]; then
+    TESTDB_DB_VERSION="$(testdb_db_query 'SELECT version()')"
+    opengauss_after_import testdb_db_query
+  elif [[ "$TESTDB_DB_KIND" =~ ^(postgresql|kingbase|highgo)$ ]]; then
     TESTDB_DB_VERSION="$(testdb_db_query 'SELECT version()')"
     # 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」角色，
     # 经接口新建的租户落到这些编号上会报 1_002_002_001。执行部署方同样要执行的 postgresql-after-import.sql：把序列推到
@@ -205,10 +222,12 @@ testdb_start() {
   TESTDB_REDIS_VERSION="$( (export REDISCLI_AUTH="$TESTDB_REDIS_PASSWORD"; testdb_docker exec -e REDISCLI_AUTH "$TESTDB_REDIS_CONTAINER_ID" redis-cli info server) | sed -n 's/^redis_version:\(.*\)\r*$/\1/p' | tr -d '\r')"
   testdb_log "Redis $TESTDB_REDIS_VERSION 已就绪，端口 127.0.0.1:$TESTDB_REDIS_PORT"
 
-  if [[ "$TESTDB_DB_KIND" == postgresql || "$TESTDB_DB_KIND" == kingbase ]]; then
+  if [[ "$TESTDB_DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     TESTDB_DATABASE_URL="postgres://$TESTDB_DB_USER:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME"
   else
-    TESTDB_DATABASE_URL="mysql://$TESTDB_DB_USER:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME"
+    local url_user="$TESTDB_DB_USER"
+    if [[ "$TESTDB_DB_KIND" == oceanbase ]]; then url_user+="%40test"; fi
+    TESTDB_DATABASE_URL="mysql://$url_user:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME"
   fi
   TESTDB_REDIS_URL="redis://:$TESTDB_REDIS_PASSWORD@127.0.0.1:$TESTDB_REDIS_PORT/0"
 }

@@ -4,7 +4,7 @@ set -eu
 dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 usage() {
     echo "用法：e2e/run.sh <rust|go|nodejs|python|dotnet|php> [--only 模块或完整ID,...] [--db 数据库] [各端启动选项]"
-    echo "      可选数据库 mysql、mariadb、tidb、postgresql、kingbase。"
+    echo "      可选数据库 mysql、mariadb、tidb、oceanbase、postgresql、kingbase、highgo、opengauss。"
     echo "      e2e/run.sh <lang> --native 模块名 [启动选项]  仅运行指定部署检查"
     echo "      e2e/run.sh --list  列出六端共用的 HTTP 用例"
 }

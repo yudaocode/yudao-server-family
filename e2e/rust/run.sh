@@ -24,7 +24,7 @@ usage() {
 选项：
   --server-bin PATH       服务可执行文件，默认 rust/target/debug/yudao-server
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
-  --db KIND               数据库：mysql（默认）、mariadb、tidb、postgresql 或 kingbase
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4 或 mariadb:11.4
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
   --tidb-image IMAGE      TiDB 镜像，默认 pingcap/tidb:v8.5.8，使用 MySQL 初始化脚本
@@ -79,7 +79,7 @@ while [[ $# -gt 0 ]]; do
     --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" == mysql || "$DB_KIND" == mariadb || "$DB_KIND" == tidb || "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]] || { echo "--db 只能是 mysql、mariadb、tidb、postgresql 或 kingbase" >&2; exit 2; }
+      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|kingbase|highgo|opengauss)$ ]] || { echo "--db 只能是 mysql、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
@@ -142,7 +142,10 @@ PY
 }
 
 source "$REPO_ROOT/e2e/support/kingbase.sh"
-if [[ "$DB_KIND" == kingbase ]]; then
+source "$REPO_ROOT/e2e/support/compatible-db.sh"
+if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
+  configure_compatible_db
+elif [[ "$DB_KIND" == kingbase ]]; then
   INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
   DB_IMAGE="${KINGBASE_IMAGE:-$(kingbase_image)}"
 elif [[ "$DB_KIND" == postgresql ]]; then
@@ -182,7 +185,7 @@ CONTAINER_NAME="yudao-family-e2e-rust-$RUN_HEX"
 RUN_LABEL="yudao-server-family.e2e-run=$RUN_ID"
 DB_NAME="yudao_e2e_$(rand_hex 4)"
 DB_USER="e2e_$(rand_hex 4)"
-DB_PASSWORD="$(rand_hex 16)"
+configure_db_client
 CONTAINER_ID=""
 TIDB_CLIENT_ID=""
 REDIS_CONTAINER_NAME="yudao-family-e2e-rust-redis-$RUN_HEX"
@@ -213,7 +216,7 @@ REDIS_CONF="$RUN_DIR/redis.conf"
       echo "POSTGRES_USER=$DB_USER"
       echo "POSTGRES_PASSWORD=$DB_PASSWORD"
     } >"$ENV_FILE"
-  elif [[ "$DB_KIND" != kingbase && "$DB_KIND" != tidb ]]; then
+  elif [[ "$DB_KIND" == mysql || "$DB_KIND" == mariadb ]]; then
     {
       echo "MYSQL_ROOT_PASSWORD=$(rand_hex 16)"
       echo "MYSQL_DATABASE=$DB_NAME"
@@ -290,7 +293,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME db=$DB_KIND image=$DB_IMAGE"
-if [[ "$DB_KIND" == kingbase ]]; then
+if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
+  "start_$DB_KIND"
+elif [[ "$DB_KIND" == kingbase ]]; then
   start_kingbase
 elif [[ "$DB_KIND" == tidb ]]; then
   start_tidb
@@ -316,12 +321,12 @@ log "数据库容器 ${CONTAINER_NAME} 已创建，端口 127.0.0.1:${DB_PORT}�
 
 # 用本轮账号在容器内执行一条查询（经 TCP）；用法：db_query <SQL>
 db_query() {
-  if [[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]]; then
+  if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -e PGPASSWORD "$CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
   else
     (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$CONTAINER_ID}" \
-      "${DB_KIND/tidb/mysql}" --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
+      "$MYSQL_CLIENT" --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
   fi
 }
 
@@ -338,7 +343,7 @@ until db_query "SELECT COUNT(*) FROM system_tenant" >/dev/null 2>&1; do
   fi
   sleep 1
 done
-if [[ "$DB_KIND" == kingbase ]]; then
+if [[ "$DB_KIND" =~ ^(kingbase|highgo|opengauss)$ ]]; then
   DB_VERSION="$(db_query 'SELECT version()')"
 elif [[ "$DB_KIND" == postgresql ]]; then
   DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
@@ -349,28 +354,30 @@ log "$DB_VERSION 已就绪"
 # 按部署步骤执行 rust/deploy/postgresql-after-import.sql：原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，
 # 而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」角色，不执行时首次经接口新建租户报 1_002_002_001。
 # 脚本只前移序列、可重复执行，根 SQL 不改（见 rust/AGENTS.md 第 8 节）；此时服务尚未启动，没有其它写入方。
-if [[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]]; then
+if [[ "$DB_KIND" == opengauss ]]; then
+  opengauss_after_import db_query
+elif [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo)$ ]]; then
   (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -i -e PGPASSWORD "$CONTAINER_ID" \
     psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -q -v ON_ERROR_STOP=1 -f - \
     < "$REPO_ROOT/rust/deploy/postgresql-after-import.sql") >/dev/null || fail "执行 postgresql-after-import.sql 失败"
   log "已执行 postgresql-after-import.sql，system_tenant_seq 为 $(db_query 'SELECT last_value FROM system_tenant_seq')，新建租户不落在种子记录的租户编号上"
 fi
 if [[ -n "$INIT_SQL_DIR" ]]; then
-  if [[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]]; then
+  if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -i -e PGPASSWORD "$CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -q -v ON_ERROR_STOP=1 -f - \
       < "$EXTRA_SQL") >/dev/null || fail "执行 $EXTRA_SQL 失败"
   else
     (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -i -e MYSQL_PWD "${TIDB_CLIENT_ID:-$CONTAINER_ID}" \
-      "${DB_KIND/tidb/mysql}" --protocol=TCP -h127.0.0.1 -u"$DB_USER" --default-character-set=utf8mb4 "$DB_NAME" \
+      "$MYSQL_CLIENT" --protocol=TCP -h127.0.0.1 -u"$DB_USER" --default-character-set=utf8mb4 "$DB_NAME" \
       < "$EXTRA_SQL") >/dev/null || fail "执行 $EXTRA_SQL 失败"
   fi
   log "已执行 $EXTRA_SQL"
 fi
-if [[ "$DB_KIND" == postgresql || "$DB_KIND" == kingbase ]]; then
+if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 else
-  DATABASE_URL="mysql://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+  DATABASE_URL="mysql://$DB_URL_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 fi
 
 REDIS_CONTAINER_ID="$(docker_cmd run -d \

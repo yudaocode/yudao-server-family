@@ -82,7 +82,7 @@ def mysql_client():
 
 def is_postgres():
     """是否使用 PostgreSQL 方言和 psql 兼容客户端。"""
-    return os.environ.get("E2E_DB_KIND") in ("postgresql", "kingbase")
+    return os.environ.get("E2E_DB_KIND") in ("postgresql", "kingbase", "highgo", "opengauss")
 
 
 def _split_statements(sql):
