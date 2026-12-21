@@ -146,6 +146,8 @@ testdb_start() {
         TESTDB_DB_PASSWORD="$DB_PASSWORD"
       fi
       "start_$DB_KIND"
+      # OceanBase 初始化后返回含租户的登录名，供命令行和数据源 API 使用。
+      TESTDB_DB_USER="$DB_USER"
     elif [[ "$TESTDB_DB_KIND" == kingbase ]]; then
       DB_IMAGE="$(kingbase_image)"
       start_kingbase
@@ -226,8 +228,7 @@ testdb_start() {
     TESTDB_DATABASE_URL="postgres://$TESTDB_DB_USER:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME"
     if [[ "$TESTDB_DB_KIND" == opengauss ]]; then TESTDB_DATABASE_URL+="?pooling=false"; fi
   else
-    local url_user="$TESTDB_DB_USER"
-    if [[ "$TESTDB_DB_KIND" == oceanbase ]]; then url_user+="%40test"; fi
+    local url_user="${TESTDB_DB_USER//@/%40}"
     TESTDB_DATABASE_URL="mysql://$url_user:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME"
   fi
   TESTDB_REDIS_URL="redis://:$TESTDB_REDIS_PASSWORD@127.0.0.1:$TESTDB_REDIS_PORT/0"

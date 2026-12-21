@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# testdb.sh 中 testdb_pg_after_import 的自测（不启动容器）：用替身 testdb_db_query 按场景返回 psql 输出，核对缺文件、空文件、空结果、
+# testdb.sh 中 PostgreSQL 导入核对、OceanBase 登录名的自测（不启动容器）：用替身 testdb_db_query 按场景返回 psql 输出，核对缺文件、空文件、空结果、
 # 核对行格式不对、序列落后、令牌序列核对失败时明确失败，正常初始化的输出与复跑通过。
 # 用法：scripts/testdb-selftest.sh
 set -euo pipefail
@@ -60,6 +60,28 @@ expect fail "下一次取号等于已用编号（171|t|166|172）" "$work/ok.sql
 expect fail "令牌序列落后" "$work/ok.sql" "$normal" f
 expect fail "令牌核对为空" "$work/ok.sql" "$normal" ""
 QUERY_FAIL=1 expect fail "psql 失败" "$work/ok.sql" "$normal" t
+
+# 执行共享的 OceanBase 初始化逻辑，仅替换 Docker 调用，检查传给 E2E 与服务的两种用户名形式。
+(
+  TESTDB_DB_KIND=oceanbase
+  source "$script_dir/testdb.sh"
+  testdb_docker() {
+    case "$1" in
+      version|run) echo mock ;;
+      port) echo '127.0.0.1:12345' ;;
+      exec)
+        case "$*" in
+          *"redis-cli ping") echo PONG ;;
+          *"redis-cli info server") echo redis_version:mock ;;
+        esac ;;
+      *) return 1 ;;
+    esac
+  }
+  testdb_start "$work" selftest
+  [[ "$TESTDB_DB_USER" == u_*@test ]] || { echo "FAIL  OceanBase 登录名缺少租户"; exit 1; }
+  [[ "$TESTDB_DATABASE_URL" == "mysql://${TESTDB_DB_USER%@test}%40test:"* ]] || { echo "FAIL  OceanBase 用户名编码"; exit 1; }
+)
+echo "ok    OceanBase 登录名与 URL 编码"
 
 if (( failures > 0 )); then
   echo "testdb-selftest：$failures 项失败" >&2
