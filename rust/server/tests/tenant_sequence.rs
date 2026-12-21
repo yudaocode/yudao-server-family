@@ -410,7 +410,29 @@ async fn tenant_sequence_after_import() {
         assert_eq!(next["code"], 0, "{next}");
         assert_eq!(next["data"].as_i64(), Some(ahead + 1), "{next}");
 
-        // 6. 受限的部署账号读不到某张带 tenant_id 的自定义表：报错退出，不静默跳过
+        // 6. 当前 schema 的分区归外部根表管理，不能通过扫描本地父表读到；校准必须在任何写入前报错。
+        db.execute_unprepared(
+            "CREATE SCHEMA rust_seq_external; \
+             CREATE TABLE rust_seq_external.orders (tenant_id bigint) PARTITION BY LIST (tenant_id); \
+             CREATE TABLE rust_seq_local PARTITION OF rust_seq_external.orders DEFAULT; \
+             INSERT INTO rust_seq_local VALUES (987654321)",
+        )
+        .await
+        .unwrap();
+        let tenant_state = sequence_state(db, TENANT_SEQUENCE).await;
+        let token_state = sequence_state(db, TOKEN_SEQUENCE).await;
+        let error = db.execute_unprepared(AFTER_IMPORT_SQL).await.unwrap_err();
+        assert!(
+            error.to_string().contains("rust_seq_external.orders"),
+            "{error}"
+        );
+        assert_eq!(sequence_state(db, TENANT_SEQUENCE).await, tenant_state);
+        assert_eq!(sequence_state(db, TOKEN_SEQUENCE).await, token_state);
+        db.execute_unprepared("DROP TABLE rust_seq_external.orders; DROP SCHEMA rust_seq_external")
+            .await
+            .unwrap();
+
+        // 7. 受限的部署账号读不到某张带 tenant_id 的自定义表：报错退出，不静默跳过
         restricted_deployer(db, ahead + 1).await;
     }
     assert_eq!(seeded_roles(db).await, roles_before, "种子角色应保持不变");

@@ -47,6 +47,18 @@ DECLARE
   tenant_behind boolean;
   token_behind boolean;
 BEGIN
+  -- 当前 schema 内的分区只能经同 schema 的根表计入。根表在别处时中止，避免漏算或误读其它业务库的数据。
+  FOR t IN SELECT c.relname AS name, root.oid::regclass AS parent
+           FROM pg_catalog.pg_class c
+           JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+           JOIN pg_catalog.pg_class root ON root.oid = pg_catalog.pg_partition_root(c.oid)
+           WHERE n.nspname = current_schema() AND c.relispartition AND root.relnamespace <> n.oid
+             AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
+             AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype) LOOP
+    RAISE EXCEPTION '分区 % 的根表 % 不在当前 schema，无法校准租户序列', t.name, t.parent;
+  END LOOP;
+
   -- 1. 行级安全：任何一张要读的表对当前账号启用了策略，就无法确认读到了全部行
   FOR t IN SELECT c.oid, CAST(c.relname AS text) AS relname FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
