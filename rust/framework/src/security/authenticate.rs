@@ -20,7 +20,11 @@ use crate::common::exception::{Error, global};
 /// 先读请求头 `Authorization`，为空再读参数 `token`；没有可见字符时为 `None`；
 /// 含 `Bearer ` 时取其后的部分并去掉首尾空白，否则原样返回。
 pub fn bearer_token(headers: &HeaderMap, uri: &Uri) -> Option<String> {
-    let raw = headers
+    token_value(headers, uri).and_then(normalize_token)
+}
+
+fn token_value(headers: &HeaderMap, uri: &Uri) -> Option<String> {
+    headers
         .get(TOKEN_HEADER)
         .and_then(|value| value.to_str().ok())
         .filter(|value| !value.is_empty())
@@ -29,7 +33,10 @@ pub fn bearer_token(headers: &HeaderMap, uri: &Uri) -> Option<String> {
             form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
                 .find(|(key, _)| key == TOKEN_PARAMETER)
                 .map(|(_, value)| value.into_owned())
-        })?;
+        })
+}
+
+fn normalize_token(raw: String) -> Option<String> {
     if raw.trim().is_empty() {
         return None;
     }
@@ -39,6 +46,10 @@ pub fn bearer_token(headers: &HeaderMap, uri: &Uri) -> Option<String> {
     };
     Some(token)
 }
+
+/// 请求唯一的令牌来源。登出处理器与认证过滤器复用同一值，不记录凭据。
+#[derive(Clone)]
+pub struct RequestToken(pub String);
 
 /// 全局中间件：解析租户请求头与访问令牌，写入请求扩展。
 pub async fn authenticate(
@@ -53,7 +64,16 @@ pub async fn authenticate(
         tenant_id: header_tenant,
         ignore: false,
     });
-    if let Some(token) = bearer_token(request.headers(), request.uri()) {
+    let raw = match token_value(request.headers(), request.uri()) {
+        None if request.method() == axum::http::Method::POST => {
+            match crate::web::form_parameter(&mut request, TOKEN_PARAMETER).await {
+                Ok(value) => value,
+                Err(error) => return error.into_response(),
+            }
+        }
+        value => value,
+    };
+    if let Some(token) = raw.and_then(normalize_token) {
         match security.0.check_access_token(&token).await {
             Ok(mut user) => {
                 // Mini 版只支持管理员令牌；App 接口要求会员类型，管理员令牌在租户校验前拒绝。
@@ -69,6 +89,7 @@ pub async fn authenticate(
             Err(Error::Service { .. }) => {}
             Err(error) => return error.into_response(),
         }
+        request.extensions_mut().insert(RequestToken(token));
     }
     let user = request.extensions().get::<LoginUser>().cloned();
     request.extensions_mut().insert(security);

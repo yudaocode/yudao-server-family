@@ -1,11 +1,10 @@
 use axum::Router;
 use axum::extract::State;
-use axum::http::{HeaderMap, Uri};
 use axum::routing::{get, post};
 use yudao_framework::Result;
 use yudao_framework::apilog::with_sanitize_keys;
 use yudao_framework::common::pojo::CommonResult;
-use yudao_framework::security::{Access, LoginUser, TenantContext, bearer_token};
+use yudao_framework::security::{Access, LoginUser, RequestToken, TenantContext};
 use yudao_framework::web::{ClientInfo, RequestParams, ServletParams, ValidatedJson};
 
 use super::dto::{
@@ -86,10 +85,9 @@ async fn logout(
     tenant: TenantContext,
     client: ClientInfo,
     user: Option<axum::Extension<LoginUser>>,
-    headers: HeaderMap,
-    uri: Uri,
+    token: Option<axum::Extension<RequestToken>>,
 ) -> Result<CommonResult<bool>> {
-    if let Some(token) = bearer_token(&headers, &uri).filter(|token| !token.trim().is_empty()) {
+    if let Some(axum::Extension(RequestToken(token))) = token {
         let tenant = tenant.scope()?;
         // 令牌有效时认证层已带上登录用户（即本人），作为登出日志的创建人与令牌行的删除人
         AuthService::new(&ctx, tenant, &client)

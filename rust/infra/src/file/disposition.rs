@@ -10,7 +10,7 @@ use percent_encoding::percent_decode_str;
 
 /// 解析出的文件名；没有时该部分不是文件。
 pub(super) fn filename(header: &str) -> Option<String> {
-    let parts = tokenize(header);
+    let parts = yudao_framework::web::disposition_parts(header);
     let mut filename: Option<String> = None;
     for part in parts.iter().skip(1) {
         let Some(eq) = part.find('=') else { continue };
@@ -34,30 +34,6 @@ pub(super) fn filename(header: &str) -> Option<String> {
         }
     }
     filename
-}
-
-/// 按 `;` 切分，双引号内的 `;` 不切（`\"` 不结束引号），各段去首尾空白。
-fn tokenize(header: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut escaped = false;
-    for c in header.chars() {
-        match c {
-            '"' if !escaped => {
-                quoted = !quoted;
-                current.push(c);
-            }
-            ';' if !quoted => {
-                parts.push(current.trim().to_owned());
-                current.clear();
-            }
-            _ => current.push(c),
-        }
-        escaped = c == '\\' && !escaped;
-    }
-    parts.push(current.trim().to_owned());
-    parts
 }
 
 /// `filename*=charset'lang'percent-encoded`；没有两个单引号时整体按 UTF-8 百分号解码。

@@ -3,7 +3,7 @@
 //! 失败时按 Java `GlobalExceptionHandler` 输出：HTTP 200，`code` 400，
 //! 校验失败为 `请求参数不正确:{首个字段错误}`，类型或格式错误为 `请求参数类型错误...`。
 
-use axum::body::Bytes;
+use axum::body::{Bytes, HttpBody};
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
@@ -65,6 +65,10 @@ where
             .and_then(|value| value.to_str().ok())
             .map(ToOwned::to_owned);
         if !content_type.as_deref().is_some_and(is_json) {
+            // Spring 在没有媒体类型且没有正文时判定缺少必填请求体。
+            if content_type.is_none() && request.body().is_end_stream() {
+                return Err(Error::bad_request(json_bind::MISSING_BODY.to_owned()));
+            }
             // Spring 对缺失的 Content-Type 按 application/octet-stream 处理
             let shown = content_type.unwrap_or_else(|| "application/octet-stream".to_owned());
             return Err(Error::bad_request(format!(
@@ -150,6 +154,23 @@ mod tests {
             message(validate(&value).unwrap_err()),
             "请求参数不正确:账号长度为 4-16 位"
         );
+    }
+
+    #[tokio::test]
+    async fn missing_content_type_distinguishes_empty_and_nonempty_body() {
+        use axum::body::Body;
+        use axum::extract::{FromRequest, Request};
+        for (body, expected) in [
+            (Body::empty(), "请求参数类型错误: request body 缺失"),
+            (
+                Body::from("x"),
+                "请求类型不正确:Content-Type 'application/octet-stream' is not supported",
+            ),
+        ] {
+            let request = Request::post("/login").body(body).unwrap();
+            let result = super::ValidatedJson::<Login>::from_request(request, &()).await;
+            assert_eq!(message(result.err().unwrap()), expected);
+        }
     }
 
     #[test]

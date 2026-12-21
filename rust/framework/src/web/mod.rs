@@ -10,9 +10,10 @@ mod page;
 mod response;
 mod text;
 
+pub(crate) use binding::form_parameter;
 pub use binding::{
     MAX_REQUEST_BODY_BYTES, RequestParams, ServletParams, ValidatedJson, ValidatedQuery,
-    parse_json_body, validate,
+    disposition_parts, parse_json_body, validate,
 };
 pub use client::{ClientInfo, RequestMeta};
 pub(crate) use exception::body_read_error;
