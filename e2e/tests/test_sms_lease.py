@@ -62,7 +62,9 @@ class SmsCodeSlowDatabaseTest(unittest.TestCase):
         marker = f"e2e-api-sms-gap-{time.time_ns()}"
         hold_seconds = OLD_LEASE_SECONDS + 4
         if env("E2E_DB_KIND") == "tidb":
-            held = block_sms_insert(self, "system_sms_code", mobile, hold_seconds)
+            # TiDB 8.5 的 GET_LOCK(name, 0) 争用实测约等 1 秒，锁等待探针本身也耗时。
+            # 延长后台事务，仍要求第二次签发在 3 秒内、第一次提交之前被拒绝。
+            held = block_sms_insert(self, "system_sms_code", mobile, hold_seconds + 2)
             self.assertTrue(held.wait_locked(), "后台会话没有就绪")
             holder = held.thread
         elif is_postgres():
