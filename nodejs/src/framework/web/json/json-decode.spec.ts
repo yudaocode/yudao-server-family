@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ZoneClock } from '../../db/zone-clock.js';
 import { ServiceException, SystemError } from '../../common/exception/service-exception.js';
-import { coerceField, decodeJsonBytes, javaParseInteger, JsonNumber, localDateTimeText, requireObject } from './json-decode.js';
+import { coerceField, type DateTimeInput, decodeJsonBytes, javaParseInteger, JsonNumber, localDateTimeText, requireObject } from './json-decode.js';
 
 const decode = (text: string) => decodeJsonBytes(Buffer.from(text, 'utf8'));
 
@@ -119,6 +119,17 @@ describe('coerceField', () => {
     for (const value of ['\u3000', ' \u3000\t', '\u00a0', '\ufeff']) {
       expect(coerceField('dateTime', value, 't')).toBeNull();
     }
+  });
+
+  it.each([
+    ['2099-01-01T02:20:30.654321Z', '2099-01-01 10:20:30.654321'],
+    ['2099-01-01T10:20:30.123456789+08:00', '2099-01-01 10:20:30.123457'],
+    ['2099-01-01T02:20:30.999999900Z', '2099-01-01 10:20:31.000'],
+    ['2099-12-31T23:59:59.999999500+08:00', '2100-01-01 00:00:00.000'],
+    ['2099-01-01T02:20:30.000000500Z', '2099-01-01 10:20:30.000001'],
+  ])('带偏移的 LocalDateTime 按 JDBC 舍入到微秒：%s', (value, expected) => {
+    const input = coerceField('dateTime', value, 'expireTime') as DateTimeInput;
+    expect(localDateTimeText(input, new ZoneClock('Asia/Shanghai'))).toBe(expected);
   });
 
   it('localDateTimeText 按时区换算时刻', () => {

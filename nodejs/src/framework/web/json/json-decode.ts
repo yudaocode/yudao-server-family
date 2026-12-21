@@ -115,14 +115,17 @@ export function decodeJsonBytes(bytes: Buffer): JsonValue {
 export type FieldKind = 'string' | 'integer' | 'long' | 'boolean' | 'longSet' | 'stringList' | 'dateTime' | 'localDate' | 'any';
 
 /**
- * LocalDateTime 字段的绑定结果：毫秒时间戳与带偏移的 ISO 文本是时刻（Date），其余是服务端时区的本地时间文本
+ * LocalDateTime 字段的绑定结果：毫秒时间戳与带偏移的 ISO 文本是时刻（Date，毫秒以下的微秒另存），其余是服务端时区的本地时间文本
  * （`yyyy-MM-dd HH:mm:ss[.fffffffff]`）。换算成库里的本地时间用 `localDateTimeText`。
  */
-export type DateTimeInput = Date | string;
+export type DateTimeInput = Date | string | { readonly instant: Date; readonly subMillisMicros: number };
 
 /** 绑定得到的 LocalDateTime 换算成服务端时区的本地时间文本（写 datetime 列）。 */
 export function localDateTimeText(input: DateTimeInput, clock: { format(date: Date): string }): string {
-  return typeof input === 'string' ? input : clock.format(input);
+  if (typeof input === 'string') {
+    return input;
+  }
+  return input instanceof Date ? clock.format(input) : clock.format(input.instant) + String(input.subMillisMicros).padStart(3, '0');
 }
 
 const INTEGER_MIN = -2147483648n;
@@ -353,10 +356,13 @@ function coerceDateTime(value: JsonValue, path: string): DateTimeInput | null {
     if (offset === undefined) {
       return local;
     }
-    const millis = fraction ? Number(fraction.padEnd(3, '0').slice(0, 3)) : 0;
-    const naive = new Date(Date.UTC(2000, Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s), millis));
+    // JDBC 把纳秒四舍五入到微秒。先设好实际年份再加毫秒，避免从 12 月 31 日进位后年份被覆盖。
+    const micros = fraction ? Math.round(Number(fraction.padEnd(9, '0')) / 1000) : 0;
+    const naive = new Date(Date.UTC(2000, Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s)));
     naive.setUTCFullYear(Number(y));
-    return new Date(naive.getTime() - offsetMillis(offset));
+    const instant = new Date(naive.getTime() - offsetMillis(offset) + Math.trunc(micros / 1000));
+    const subMillisMicros = micros % 1000;
+    return subMillisMicros === 0 ? instant : { instant, subMillisMicros };
   }
   const match = COMMON_DATE_TIME.exec(text);
   if (!match) {
