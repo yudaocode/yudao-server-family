@@ -12,6 +12,7 @@ use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\infra\codegen\meta\DbTableInfo;
 use app\infra\file\FileTypeUtils;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class CodegenController
@@ -21,6 +22,9 @@ final class CodegenController
         private readonly YudaoConfig $config,
     ) {}
 
+    #[OA\Parameter(name: 'dataSourceConfigId', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'comment', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     public function getDatabaseTableList(HttpRequest $request): Response
     {
         $params = $request->parameters();
@@ -34,6 +38,7 @@ final class CodegenController
         ));
     }
 
+    #[OA\Parameter(name: 'dataSourceConfigId', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getCodegenTableList(HttpRequest $request): Response
     {
         $dataSourceConfigId = $request->parameters()->requiredLong('dataSourceConfigId');
@@ -48,6 +53,12 @@ final class CodegenController
     /**
      * CodegenTablePageReqVO（@Valid）：tableName、tableComment、className、createTime 与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'tableName', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'tableComment', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'className', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function getCodegenTablePage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -66,6 +77,7 @@ final class CodegenController
     /**
      * 表不存在时 table 为 null、columns 为空数组（BeanUtils.toBean(null) 为 null），不报错。
      */
+    #[OA\Parameter(name: 'tableId', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getCodegenDetail(HttpRequest $request): Response
     {
         $tableId = $request->parameters()->requiredLong('tableId');
@@ -84,6 +96,7 @@ final class CodegenController
     /**
      * 作者取登录用户的昵称（SecurityFrameworkUtils#getLoginUserNickname，访问令牌里的 nickname，没有时为 null）。
      */
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createCodegenList(HttpRequest $request): Response
     {
         $req = CodegenCreateListReqVO::fromJson($request->jsonBody());
@@ -93,6 +106,7 @@ final class CodegenController
         return Responses::success($this->service->createCodegenList(WebSecurity::operator($request), $author, $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateCodegen(HttpRequest $request): Response
     {
         $req = CodegenUpdateReqVO::fromJson($request->jsonBody());
@@ -102,6 +116,7 @@ final class CodegenController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'tableId', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function syncCodegenFromDB(HttpRequest $request): Response
     {
         $tableId = $request->parameters()->requiredLong('tableId');
@@ -111,6 +126,7 @@ final class CodegenController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'tableId', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteCodegen(HttpRequest $request): Response
     {
         $tableId = $request->parameters()->requiredLong('tableId');
@@ -120,6 +136,7 @@ final class CodegenController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'tableIds', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteCodegenList(HttpRequest $request): Response
     {
         $tableIds = $request->parameters()->requiredLongList('tableIds');
@@ -129,6 +146,7 @@ final class CodegenController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'tableId', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function previewCodegen(HttpRequest $request): Response
     {
         $tableId = $request->parameters()->requiredLong('tableId');
@@ -144,6 +162,7 @@ final class CodegenController
      * CodegenController#downloadCodegen：hutool ZipUtil.zip 按生成顺序写入各文件（DEFLATED，不写目录项），经
      * FileTypeUtils#writeAttachment 以附件输出 codegen.zip（application/zip 不是图片，按 attachment）。
      */
+    #[OA\Parameter(name: 'tableId', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function downloadCodegen(HttpRequest $request): Response
     {
         $tableId = $request->parameters()->requiredLong('tableId');

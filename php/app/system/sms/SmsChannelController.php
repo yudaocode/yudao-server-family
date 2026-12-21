@@ -10,6 +10,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class SmsChannelController
@@ -19,6 +20,7 @@ final class SmsChannelController
         private readonly YudaoConfig $config,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createSmsChannel(HttpRequest $request): Response
     {
         $req = SmsChannelSaveReqVO::fromJson($request->jsonBody());
@@ -27,6 +29,7 @@ final class SmsChannelController
         return Responses::success($this->service->createSmsChannel(WebSecurity::operator($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateSmsChannel(HttpRequest $request): Response
     {
         $req = SmsChannelSaveReqVO::fromJson($request->jsonBody());
@@ -36,6 +39,7 @@ final class SmsChannelController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteSmsChannel(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -45,6 +49,7 @@ final class SmsChannelController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteSmsChannelList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -55,6 +60,7 @@ final class SmsChannelController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getSmsChannel(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -66,6 +72,11 @@ final class SmsChannelController
     /**
      * SmsChannelPageReqVO（@Valid）：signature、status、createTime 与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'signature', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function getSmsChannelPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

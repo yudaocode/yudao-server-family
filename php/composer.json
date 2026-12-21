@@ -22,7 +22,8 @@
         "topthink/framework": "^8.1",
         "topthink/think-orm": "^4.0",
         "workerman/channel": "^1.2",
-        "workerman/workerman": "^4.2"
+        "workerman/workerman": "^4.2",
+        "zircote/swagger-php": "^6"
     },
     "autoload": {
         "psr-4": {

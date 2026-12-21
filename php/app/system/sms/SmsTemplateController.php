@@ -18,6 +18,7 @@ use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class SmsTemplateController
@@ -29,6 +30,7 @@ final class SmsTemplateController
         private readonly DictLookup $dicts,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createSmsTemplate(HttpRequest $request): Response
     {
         $req = SmsTemplateSaveReqVO::fromJson($request->jsonBody());
@@ -37,6 +39,7 @@ final class SmsTemplateController
         return Responses::success($this->service->createSmsTemplate(WebSecurity::operator($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateSmsTemplate(HttpRequest $request): Response
     {
         $req = SmsTemplateSaveReqVO::fromJson($request->jsonBody());
@@ -46,6 +49,7 @@ final class SmsTemplateController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteSmsTemplate(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -55,6 +59,7 @@ final class SmsTemplateController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteSmsTemplateList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -64,6 +69,7 @@ final class SmsTemplateController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getSmsTemplate(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -75,6 +81,15 @@ final class SmsTemplateController
     /**
      * SmsTemplatePageReqVO（@Valid）：type、status、code、content、apiTemplateId、channelId、createTime 与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'code', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'content', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'apiTemplateId', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'channelId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function getSmsTemplatePage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -111,6 +126,7 @@ final class SmsTemplateController
     /**
      * SmsTemplateController#sendSms：按管理员发送，userId 为 null。
      */
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function sendSms(HttpRequest $request): Response
     {
         $req = SmsTemplateSendReqVO::fromJson($request->jsonBody());
@@ -122,6 +138,15 @@ final class SmsTemplateController
     /**
      * 短信模板.xls，工作表「数据」；SmsTemplatePageReqVO（@Valid），pageSize 取 PAGE_SIZE_NONE 查全部。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'code', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'content', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'apiTemplateId', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'channelId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function exportSmsTemplateExcel(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

@@ -9,6 +9,7 @@ use app\framework\captcha\CaptchaFailure;
 use app\framework\web\HttpRequest;
 use app\framework\web\json\JsonBody;
 use app\framework\web\Responses;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class CaptchaController
@@ -45,6 +46,7 @@ final class CaptchaController
     /**
      * 获得验证码。一次部署只启用一种类型（aj.captcha.type），请求里的 captchaType 不参与分发。
      */
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function get(HttpRequest $request): Response
     {
         self::read($request);
@@ -67,6 +69,7 @@ final class CaptchaController
      * 校验验证码。成功时回显请求并置 result=true，清空 browserInfo 与 clientUid（resetClientFlag）；
      * token 为 null 时按 `RUNNING:CAPTCHA:null` 查不到处理。
      */
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function check(HttpRequest $request): Response
     {
         $req = self::read($request);

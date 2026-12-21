@@ -15,7 +15,7 @@ use think\Route;
  */
 final class RouteTable
 {
-    /** @var list<array{method: string, path: string, access: Access, handler: array{class-string, string}}> */
+    /** @var list<array{method: 'GET'|'POST'|'PUT'|'DELETE', path: string, access: Access, handler: array{class-string, string}}> */
     private array $routes = [];
 
     public function __construct(private readonly string $prefix) {}
@@ -53,6 +53,7 @@ final class RouteTable
     }
 
     /**
+     * @param 'GET'|'POST'|'PUT'|'DELETE' $method
      * @param array{class-string, string} $handler
      */
     private function add(string $method, string $path, array $handler, Access $access): void
@@ -69,7 +70,7 @@ final class RouteTable
     }
 
     /**
-     * @return list<array{method: string, path: string, access: Access, handler: array{class-string, string}}>
+     * @return list<array{method: 'GET'|'POST'|'PUT'|'DELETE', path: string, access: Access, handler: array{class-string, string}}>
      */
     public function routes(): array
     {

@@ -20,6 +20,7 @@ use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\dict\DictDataService;
 use app\system\enums\DictTypes;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class UserController
@@ -33,6 +34,7 @@ final class UserController
         private readonly DictLookup $dictLookup,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createUser(HttpRequest $request): Response
     {
         $req = UserSaveReqVO::fromJson($request->jsonBody());
@@ -41,6 +43,7 @@ final class UserController
         return Responses::success($this->service->createUser(OperateLogRequest::of($request), $tenant, WebSecurity::dataPermission($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateUser(HttpRequest $request): Response
     {
         $req = UserSaveReqVO::fromJson($request->jsonBody());
@@ -50,6 +53,7 @@ final class UserController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteUser(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -59,6 +63,7 @@ final class UserController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteUserList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -68,6 +73,7 @@ final class UserController
         return Responses::success(true);
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateUserPassword(HttpRequest $request): Response
     {
         $req = UserUpdatePasswordReqVO::fromJson($request->jsonBody());
@@ -80,6 +86,7 @@ final class UserController
     /**
      * status 的 @InDict(common_status) 在 Bean Validation 阶段查字典，先于权限判定。
      */
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateUserStatus(HttpRequest $request): Response
     {
         $req = UserUpdateStatusReqVO::fromJson($request->jsonBody());
@@ -93,6 +100,14 @@ final class UserController
     /**
      * UserPageReqVO 带 @Valid：分页参数校验。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'username', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'mobile', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[OA\Parameter(name: 'deptId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'roleId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function getUserPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -116,6 +131,14 @@ final class UserController
      * UserController#exportUserList：用户数据.xls，工作表「数据」；UserPageReqVO（@Validated），数据权限同分页接口，pageSize 取
      * PAGE_SIZE_NONE 查全部。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'username', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'mobile', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[OA\Parameter(name: 'deptId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'roleId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function exportUserList(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -153,6 +176,7 @@ final class UserController
     /**
      * null 成员按 `IN (NULL)` 匹配不到行。
      */
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function getUserList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -164,6 +188,7 @@ final class UserController
         return Responses::success(array_map(static fn(AdminUserDO $user): array => $user->toRespVO($deptNames), $rows));
     }
 
+    #[OA\Parameter(name: 'deptId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function getSimpleUserList(HttpRequest $request): Response
     {
         $deptId = $request->parameters()->optionalLong('deptId');
@@ -175,6 +200,7 @@ final class UserController
         return Responses::success(array_map(static fn(AdminUserDO $user): array => $user->toSimpleRespVO($deptNames), $rows));
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getUser(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -188,6 +214,7 @@ final class UserController
         return Responses::success($user->toRespVO($this->service->getDeptNames($tenant, $data, [$user])));
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getSimpleUser(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -204,6 +231,7 @@ final class UserController
     /**
      * 昵称为空白（StrUtil.isBlank）时返回空列表，否则去掉首尾空白（String#trim）后模糊匹配。
      */
+    #[OA\Parameter(name: 'nickname', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
     public function getSimpleUserListByNickname(HttpRequest $request): Response
     {
         $nickname = $request->parameters()->requiredString('nickname');

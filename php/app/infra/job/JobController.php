@@ -17,6 +17,7 @@ use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\infra\enums\DictTypes;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class JobController
@@ -27,6 +28,7 @@ final class JobController
         private readonly DictLookup $dicts,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createJob(HttpRequest $request): Response
     {
         $req = JobSaveReqVO::fromJson($request->jsonBody());
@@ -35,6 +37,7 @@ final class JobController
         return Responses::success($this->service->createJob(WebSecurity::operator($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateJob(HttpRequest $request): Response
     {
         $req = JobSaveReqVO::fromJson($request->jsonBody());
@@ -44,6 +47,8 @@ final class JobController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function updateJobStatus(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -54,6 +59,7 @@ final class JobController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteJob(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -63,6 +69,7 @@ final class JobController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteJobList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -72,6 +79,7 @@ final class JobController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function triggerJob(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -89,6 +97,7 @@ final class JobController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getJob(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -97,6 +106,11 @@ final class JobController
         return Responses::success($this->service->getJob($id)?->toRespVO());
     }
 
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'handlerName', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     public function getJobPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -114,6 +128,11 @@ final class JobController
     /**
      * JobController#exportJobExcel：定时任务.xls，工作表「数据」；JobPageReqVO（@Valid），pageSize 取 PAGE_SIZE_NONE 查全部。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'handlerName', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     public function exportJobExcel(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -141,6 +160,8 @@ final class JobController
         return ExcelResponses::write('定时任务.xls', $sheet);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'count', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function getJobNextTimes(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');

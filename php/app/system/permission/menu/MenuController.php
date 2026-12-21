@@ -11,6 +11,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\permission\grant\PermissionService;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 /**
@@ -23,6 +24,7 @@ final class MenuController
         private readonly YudaoConfig $config,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createMenu(HttpRequest $request): Response
     {
         $req = MenuSaveReqVO::fromJson($request->jsonBody());
@@ -31,6 +33,7 @@ final class MenuController
         return Responses::success($this->service->createMenu(WebSecurity::operator($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateMenu(HttpRequest $request): Response
     {
         $req = MenuSaveReqVO::fromJson($request->jsonBody());
@@ -40,6 +43,7 @@ final class MenuController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteMenu(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -49,6 +53,7 @@ final class MenuController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteMenuList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -61,6 +66,8 @@ final class MenuController
     /**
      * MenuListReqVO 没有 @Valid，按 Spring 数据绑定读取 name、status。
      */
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function getMenuList(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -82,6 +89,7 @@ final class MenuController
         return Responses::success(array_map(static fn(MenuDO $menu): array => $menu->toSimpleRespVO(), $rows));
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getMenu(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');

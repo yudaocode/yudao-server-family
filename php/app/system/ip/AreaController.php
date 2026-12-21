@@ -10,6 +10,7 @@ use app\framework\ip\IPUtils;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class AreaController
@@ -34,6 +35,7 @@ final class AreaController
      * AreaUtils#format 的名称。IP 不合法（含 IPv6、空串）或 ip2region 区域不是整数时 IPUtils 抛异常，按系统异常返回
      * （同 Java）。只要求登录。
      */
+    #[OA\Parameter(name: 'ip', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
     public function getAreaByIp(HttpRequest $request): Response
     {
         $ip = $request->parameters()->requiredString('ip');

@@ -14,6 +14,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class OperateLogController
@@ -23,6 +24,7 @@ final class OperateLogController
         private readonly YudaoConfig $config,
     ) {}
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getOperateLog(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -33,6 +35,14 @@ final class OperateLogController
     /**
      * `@Valid OperateLogPageReqVO`，@TransMethodResult 填 userName。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'userId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'bizId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'subType', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'action', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function pageOperateLog(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -62,6 +72,14 @@ final class OperateLogController
      * OperateLogController#exportOperateLog：操作日志.xls，工作表「数据列表」；`@Valid OperateLogPageReqVO`，@TransMethodResult
      * 填 userName，pageSize 取 PAGE_SIZE_NONE 查全部。用户类型列没有字典转换器，写数值。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'userId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'bizId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'subType', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'action', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function exportOperateLog(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

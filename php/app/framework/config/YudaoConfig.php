@@ -39,6 +39,7 @@ final readonly class YudaoConfig
         public string $socialApiBaseOverride = '',
         public int $jobReconcileIntervalMillis = 1000,
         public bool $jobClusterEnable = false,
+        public bool $openapiEnable = false,
     ) {}
 
     /**
@@ -91,6 +92,7 @@ final readonly class YudaoConfig
             gatewayListen: self::parseListen('YUDAO_GATEWAY_LISTEN', $get('YUDAO_GATEWAY_LISTEN', '127.0.0.1:9502')),
             channelListenHost: $get('YUDAO_CHANNEL_LISTEN_HOST', '127.0.0.1'),
             // yudao.access-log.enable：Java 缺省开启；错误日志没有开关
+            openapiEnable: self::parseBool('YUDAO_OPENAPI_ENABLE', $get('YUDAO_OPENAPI_ENABLE'), false),
             accessLogEnable: self::parseBool('YUDAO_ACCESS_LOG_ENABLE', $get('YUDAO_ACCESS_LOG_ENABLE'), true),
             // 原始连接串只用于数据源配置里编号 0 的主库展示（转成 JDBC 形式，不含密码）
             databaseUrl: $databaseUrl,

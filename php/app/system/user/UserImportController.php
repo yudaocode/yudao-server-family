@@ -16,6 +16,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class UserImportController
@@ -53,6 +54,11 @@ final class UserImportController
     /**
      * UserController#importExcel：file 必填，updateSupport 缺省为 false。
      */
+    #[OA\Parameter(name: 'updateSupport', in: 'query', required: false, schema: new OA\Schema(type: 'boolean'))]
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'multipart/form-data', schema: new OA\Schema(required: ['file'], properties: [
+        new OA\Property(property: 'file', type: 'string', format: 'binary'),
+        new OA\Property(property: 'updateSupport', type: 'boolean'),
+    ], type: 'object')))]
     public function importExcel(HttpRequest $request): Response
     {
         $file = $request->multipartForm()?->file('file') ?? throw ServiceException::missingParam('file');

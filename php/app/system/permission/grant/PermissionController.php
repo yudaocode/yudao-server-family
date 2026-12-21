@@ -11,6 +11,7 @@ use app\framework\web\Responses;
 use app\framework\web\Validation;
 use app\framework\web\WebSecurity;
 use app\system\permission\role\RoleService;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 /**
@@ -24,6 +25,7 @@ final class PermissionController
         private readonly RoleService $roles,
     ) {}
 
+    #[OA\Parameter(name: 'roleId', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function listRoleMenus(HttpRequest $request): Response
     {
         $roleId = $request->parameters()->requiredLong('roleId');
@@ -31,6 +33,7 @@ final class PermissionController
         return Responses::success($this->permissions->getRoleMenuIds(WebSecurity::tenantScope($request), $roleId));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function assignRoleMenu(HttpRequest $request): Response
     {
         $body = $request->jsonBody();
@@ -42,6 +45,7 @@ final class PermissionController
         return Responses::success(true);
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function assignRoleDataScope(HttpRequest $request): Response
     {
         $body = $request->jsonBody();
@@ -65,6 +69,7 @@ final class PermissionController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'userId', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function listUserRoles(HttpRequest $request): Response
     {
         $userId = $request->parameters()->requiredLong('userId');
@@ -75,6 +80,7 @@ final class PermissionController
     /**
      * roleIds 显式为 null 时按空集合（PermissionServiceImpl#assignUserRole 用 CollUtil.emptyIfNull），即收回全部角色。
      */
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function assignUserRole(HttpRequest $request): Response
     {
         $body = $request->jsonBody();

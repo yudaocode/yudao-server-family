@@ -17,6 +17,7 @@ use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class PostController
@@ -27,6 +28,7 @@ final class PostController
         private readonly DictLookup $dicts,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createPost(HttpRequest $request): Response
     {
         $req = PostSaveReqVO::fromJson($request->jsonBody());
@@ -35,6 +37,7 @@ final class PostController
         return Responses::success($this->service->createPost($tenant, WebSecurity::operator($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updatePost(HttpRequest $request): Response
     {
         $req = PostSaveReqVO::fromJson($request->jsonBody());
@@ -44,6 +47,7 @@ final class PostController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deletePost(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -53,6 +57,7 @@ final class PostController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deletePostList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -62,6 +67,7 @@ final class PostController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getPost(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -80,6 +86,11 @@ final class PostController
     /**
      * PostPageReqVO（@Validated）：code、name、status 与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'code', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     public function getPostPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -97,6 +108,11 @@ final class PostController
     /**
      * PostController#export：岗位数据.xls，工作表「岗位列表」；PostPageReqVO（@Validated），pageSize 取 PAGE_SIZE_NONE 查全部。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'code', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     public function export(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

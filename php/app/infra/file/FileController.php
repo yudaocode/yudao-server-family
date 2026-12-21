@@ -13,6 +13,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\HttpUtils;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use OpenApi\Attributes as OA;
 use Psr\Log\LoggerInterface;
 use think\Response;
 
@@ -27,6 +28,11 @@ final class FileController
     /**
      * FileUploadReqVO 按表单绑定：file 必填（第一个取得到文件名的 file 部件），directory 须是合法目录。
      */
+    #[OA\Parameter(name: 'directory', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'multipart/form-data', schema: new OA\Schema(required: ['file'], properties: [
+        new OA\Property(property: 'file', type: 'string', format: 'binary'),
+        new OA\Property(property: 'directory', type: 'string'),
+    ], type: 'object')))]
     public function uploadFile(HttpRequest $request): Response
     {
         $directory = $request->parameters()->propString('directory');
@@ -42,6 +48,8 @@ final class FileController
         return Responses::success($url);
     }
 
+    #[OA\Parameter(name: 'name', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'directory', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     public function getFilePresignedUrl(HttpRequest $request): Response
     {
         $params = $request->parameters();
@@ -50,6 +58,7 @@ final class FileController
         return Responses::success($this->service->presignPutUrl($name, $params->optionalString('directory')));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createFile(HttpRequest $request): Response
     {
         $req = FileCreateReqVO::fromJson($request->jsonBody());
@@ -62,6 +71,8 @@ final class FileController
      * （`+` 保持字面）。路径为空或解码失败按系统异常；路径不合法返回「文件路径不正确」；文件不存在返回 HTTP 404、空响应体；
      * 否则按 FileTypeUtils#writeAttachment 输出。
      */
+    #[OA\Parameter(name: 'configId', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'path', in: 'path', required: true, schema: new OA\Schema(type: 'string'))]
     public function getFileContent(HttpRequest $request, string $configId): Response
     {
         $id = Params::parse('configId=' . rawurlencode($configId))->requiredLong('configId');
@@ -84,6 +95,7 @@ final class FileController
         return FileTypeUtils::attachment($file[0], $file[1]);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getFile(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -92,6 +104,7 @@ final class FileController
         return Responses::success($this->service->getFile($id)->toRespVO());
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteFile(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -101,6 +114,7 @@ final class FileController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteFileList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -113,6 +127,11 @@ final class FileController
     /**
      * FilePageReqVO（@Valid）：path、type、createTime 与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'path', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function getFilePage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

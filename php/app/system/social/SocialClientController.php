@@ -10,6 +10,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class SocialClientController
@@ -19,6 +20,7 @@ final class SocialClientController
         private readonly YudaoConfig $config,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createSocialClient(HttpRequest $request): Response
     {
         $req = SocialClientSaveReqVO::fromJson($request->jsonBody());
@@ -27,6 +29,7 @@ final class SocialClientController
         return Responses::success($this->service->createSocialClient($tenant, WebSecurity::operator($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateSocialClient(HttpRequest $request): Response
     {
         $req = SocialClientSaveReqVO::fromJson($request->jsonBody());
@@ -36,6 +39,7 @@ final class SocialClientController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteSocialClient(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -45,6 +49,7 @@ final class SocialClientController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteSocialClientList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -55,6 +60,7 @@ final class SocialClientController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getSocialClient(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -66,6 +72,13 @@ final class SocialClientController
     /**
      * SocialClientPageReqVO（@Valid）：name、socialType、userType、clientId、status 与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'socialType', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'userType', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'clientId', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function getSocialClientPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

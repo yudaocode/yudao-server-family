@@ -20,6 +20,7 @@ use app\framework\web\Responses;
 use app\framework\web\Validation;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 /**
@@ -33,6 +34,7 @@ final class DictDataController
         private readonly DictLookup $dicts,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createDictData(HttpRequest $request): Response
     {
         $req = DictDataSaveReqVO::fromJson($request->jsonBody());
@@ -41,6 +43,7 @@ final class DictDataController
         return Responses::success($this->service->createDictData(WebSecurity::operator($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateDictData(HttpRequest $request): Response
     {
         $req = DictDataSaveReqVO::fromJson($request->jsonBody());
@@ -50,6 +53,7 @@ final class DictDataController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteDictData(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -59,6 +63,7 @@ final class DictDataController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteDictDataList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -80,6 +85,7 @@ final class DictDataController
     }
 
     /** AppDictDataController#getDictDataListByType：仅返回已开启的字典数据。 */
+    #[OA\Parameter(name: 'type', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
     public function getDictDataListByType(HttpRequest $request): Response
     {
         $type = $request->parameters()->requiredString('type');
@@ -96,6 +102,11 @@ final class DictDataController
     /**
      * DictDataPageReqVO（@Valid）：label、dictType（@Size 100）、status（@InEnum）与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'label', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'dictType', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function getDictTypePage(HttpRequest $request): Response
     {
         [$page, $label, $dictType, $status] = $this->bindPage($request);
@@ -108,6 +119,11 @@ final class DictDataController
     /**
      * DictDataController#export：字典数据.xls，工作表「数据」；DictDataPageReqVO（@Valid），pageSize 取 PAGE_SIZE_NONE 查全部。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'label', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'dictType', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function export(HttpRequest $request): Response
     {
         [, $label, $dictType, $status] = $this->bindPage($request);
@@ -156,6 +172,7 @@ final class DictDataController
         return [$page, $label, $dictType, $status];
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getDictData(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');

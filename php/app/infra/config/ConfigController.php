@@ -19,6 +19,7 @@ use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\infra\enums\DictTypes;
 use app\infra\enums\ErrorCode;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 /**
@@ -32,6 +33,7 @@ final class ConfigController
         private readonly DictLookup $dicts,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createConfig(HttpRequest $request): Response
     {
         $req = ConfigSaveReqVO::fromJson($request->jsonBody());
@@ -40,6 +42,7 @@ final class ConfigController
         return Responses::success($this->service->createConfig(WebSecurity::operator($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateConfig(HttpRequest $request): Response
     {
         $req = ConfigSaveReqVO::fromJson($request->jsonBody());
@@ -49,6 +52,7 @@ final class ConfigController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteConfig(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -58,6 +62,7 @@ final class ConfigController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteConfigList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -67,6 +72,7 @@ final class ConfigController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getConfig(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -78,6 +84,7 @@ final class ConfigController
     /**
      * ConfigController#getConfigKey：只需登录；不存在返回 null，不可见的配置不返回给前端。
      */
+    #[OA\Parameter(name: 'key', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
     public function getConfigKey(HttpRequest $request): Response
     {
         $key = $request->parameters()->requiredString('key');
@@ -95,6 +102,12 @@ final class ConfigController
     /**
      * ConfigPageReqVO（@Valid）：name、key、type、createTime 与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'key', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function getConfigPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -114,6 +127,12 @@ final class ConfigController
      * ConfigController#exportConfig：参数配置.xls，工作表「数据」；ConfigPageReqVO 没有 @Valid，分页参数不校验；pageSize 取
      * PAGE_SIZE_NONE 查全部。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'key', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function exportConfig(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

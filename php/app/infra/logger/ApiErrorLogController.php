@@ -17,6 +17,7 @@ use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\infra\enums\DictTypes;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class ApiErrorLogController
@@ -30,6 +31,8 @@ final class ApiErrorLogController
     /**
      * `@RequestParam("id") Long id, @RequestParam("processStatus") Integer processStatus`（查询串或表单体）。
      */
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'processStatus', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function updateApiErrorLogProcess(HttpRequest $request): Response
     {
         $params = $request->parameters();
@@ -40,6 +43,7 @@ final class ApiErrorLogController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getApiErrorLog(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -50,6 +54,14 @@ final class ApiErrorLogController
     /**
      * `@Valid ApiErrorLogPageReqVO`。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'userId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'userType', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'applicationName', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'requestUrl', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'exceptionTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[OA\Parameter(name: 'processStatus', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function getApiErrorLogPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -78,6 +90,14 @@ final class ApiErrorLogController
     /**
      * API 错误日志.xls，工作表「数据」；`@Valid ApiErrorLogPageReqVO`，pageSize 取 PAGE_SIZE_NONE 查全部。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'userId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'userType', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'applicationName', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'requestUrl', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'exceptionTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[OA\Parameter(name: 'processStatus', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function exportApiErrorLogExcel(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

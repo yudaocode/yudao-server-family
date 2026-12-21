@@ -11,6 +11,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class NotifyMessageController
@@ -20,6 +21,7 @@ final class NotifyMessageController
         private readonly YudaoConfig $config,
     ) {}
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getNotifyMessage(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -31,6 +33,13 @@ final class NotifyMessageController
     /**
      * NotifyMessagePageReqVO（@Valid）：userId、userType、templateCode、templateType、createTime 与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'userId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'userType', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'templateCode', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'templateType', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function getNotifyMessagePage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -50,6 +59,10 @@ final class NotifyMessageController
     /**
      * NotifyMessageMyPageReqVO（@Valid）：readStatus、createTime 与分页参数，只查当前管理员的。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[OA\Parameter(name: 'readStatus', in: 'query', required: false, schema: new OA\Schema(type: 'boolean'))]
     public function getMyNotifyMessagePage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -63,6 +76,7 @@ final class NotifyMessageController
         return Responses::success(PageResult::of($total, $rows, static fn(NotifyMessageDO $message): array => $message->toRespVO()));
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function updateNotifyMessageRead(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -83,6 +97,7 @@ final class NotifyMessageController
     /**
      * `@RequestParam(name = "size", defaultValue = "10") Integer size`。
      */
+    #[OA\Parameter(name: 'size', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function getUnreadNotifyMessageList(HttpRequest $request): Response
     {
         $size = $request->parameters()->intOrDefault('size', 10);

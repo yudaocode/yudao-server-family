@@ -15,6 +15,7 @@ use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\framework\websocket\message_bus\channel\ChannelPublisher;
 use app\framework\websocket\message_bus\channel\PushMessage;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class NoticeController
@@ -28,6 +29,7 @@ final class NoticeController
         private readonly ChannelPublisher $publisher,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createNotice(HttpRequest $request): Response
     {
         $req = NoticeSaveReqVO::fromJson($request->jsonBody());
@@ -36,6 +38,7 @@ final class NoticeController
         return Responses::success($this->service->createNotice($tenant, WebSecurity::operator($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateNotice(HttpRequest $request): Response
     {
         $req = NoticeSaveReqVO::fromJson($request->jsonBody());
@@ -45,6 +48,7 @@ final class NoticeController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteNotice(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -54,6 +58,7 @@ final class NoticeController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteNoticeList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -66,6 +71,10 @@ final class NoticeController
     /**
      * NoticePageReqVO（@Validated）：title、status 与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'title', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function getNoticePage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -79,6 +88,7 @@ final class NoticeController
         return Responses::success(PageResult::of($total, $rows, static fn(NoticeDO $notice): array => $notice->toRespVO()));
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getNotice(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -92,6 +102,8 @@ final class NoticeController
      * （默认 WEBSOCKET，区分大小写）经 Channel 发给请求租户的全部管理员。没有事务，查到即发送；SSE 关闭时
      * SseSenderApi 不发送，仍返回 true。发布失败只记日志（尽力交付，php/AGENTS.md 第 7 节）。
      */
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'transport', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     public function push(HttpRequest $request): Response
     {
         $params = $request->parameters();

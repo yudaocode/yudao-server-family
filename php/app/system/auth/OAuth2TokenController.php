@@ -13,6 +13,7 @@ use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\enums\LoginLogType;
 use app\system\oauth2\OAuth2TokenService;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class OAuth2TokenController
@@ -26,6 +27,11 @@ final class OAuth2TokenController
     /**
      * OAuth2AccessTokenPageReqVO（@Valid）：userId、userType、clientId 与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'userId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'userType', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'clientId', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     public function getAccessTokenPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -40,6 +46,7 @@ final class OAuth2TokenController
         return Responses::success(PageResult::of($total, $rows, static fn(array $row): array => $row));
     }
 
+    #[OA\Parameter(name: 'accessToken', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
     public function deleteAccessToken(HttpRequest $request): Response
     {
         $accessToken = $request->parameters()->requiredString('accessToken');
@@ -47,6 +54,7 @@ final class OAuth2TokenController
         return $this->logout($request, [$accessToken]);
     }
 
+    #[OA\Parameter(name: 'accessTokens', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function deleteAccessTokenList(HttpRequest $request): Response
     {
         $accessTokens = $request->parameters()->requiredStringList('accessTokens');

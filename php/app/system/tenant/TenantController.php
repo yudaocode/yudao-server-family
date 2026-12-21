@@ -20,6 +20,7 @@ use app\framework\web\PageParam;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 /**
@@ -37,6 +38,7 @@ final class TenantController
         private readonly DictLookup $dicts,
     ) {}
 
+    #[OA\Parameter(name: 'name', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
     public function getTenantIdByName(HttpRequest $request): Response
     {
         $name = $request->parameters()->requiredString('name');
@@ -55,6 +57,7 @@ final class TenantController
         return Responses::success($list);
     }
 
+    #[OA\Parameter(name: 'website', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
     public function getTenantByWebsite(HttpRequest $request): Response
     {
         $tenant = $this->enabledTenantByWebsite($request);
@@ -63,6 +66,7 @@ final class TenantController
     }
 
     /** AppTenantRespVO 只包含编号和租户名。 */
+    #[OA\Parameter(name: 'website', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
     public function getAppTenantByWebsite(HttpRequest $request): Response
     {
         $tenant = $this->enabledTenantByWebsite($request);
@@ -81,6 +85,7 @@ final class TenantController
         return $tenant?->status === CommonStatus::DISABLE ? null : $tenant;
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createTenant(HttpRequest $request): Response
     {
         $req = TenantSaveReqVO::fromJson($request->jsonBody());
@@ -89,6 +94,7 @@ final class TenantController
         return Responses::success($this->manage->createTenant(OperateLogRequest::of($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateTenant(HttpRequest $request): Response
     {
         $req = TenantSaveReqVO::fromJson($request->jsonBody());
@@ -98,6 +104,7 @@ final class TenantController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteTenant(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -107,6 +114,7 @@ final class TenantController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteTenantList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -116,6 +124,7 @@ final class TenantController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getTenant(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -127,6 +136,13 @@ final class TenantController
     /**
      * TenantPageReqVO 带 @Valid：分页参数校验。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'contactName', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'contactMobile', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function getTenantPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -167,6 +183,13 @@ final class TenantController
     /**
      * 租户.xls，工作表「数据」；TenantPageReqVO（@Valid），pageSize 取 PAGE_SIZE_NONE 查全部。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'contactName', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'contactMobile', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function exportTenantExcel(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

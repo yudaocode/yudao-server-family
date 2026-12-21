@@ -10,6 +10,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class FileConfigController
@@ -19,6 +20,7 @@ final class FileConfigController
         private readonly YudaoConfig $config,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createFileConfig(HttpRequest $request): Response
     {
         $req = FileConfigSaveReqVO::fromJson($request->jsonBody());
@@ -27,6 +29,7 @@ final class FileConfigController
         return Responses::success($this->service->createFileConfig(WebSecurity::operator($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateFileConfig(HttpRequest $request): Response
     {
         $req = FileConfigSaveReqVO::fromJson($request->jsonBody());
@@ -36,6 +39,7 @@ final class FileConfigController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function updateFileConfigMaster(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -45,6 +49,7 @@ final class FileConfigController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteFileConfig(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -54,6 +59,7 @@ final class FileConfigController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteFileConfigList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -63,6 +69,7 @@ final class FileConfigController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getFileConfig(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -71,6 +78,7 @@ final class FileConfigController
         return Responses::success($this->service->getFileConfig($id)?->toRespVO());
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function testFileConfig(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -82,6 +90,11 @@ final class FileConfigController
     /**
      * FileConfigPageReqVO（@Valid）：name、storage、createTime 与分页参数。
      */
+    #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'storage', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
     public function getFileConfigPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

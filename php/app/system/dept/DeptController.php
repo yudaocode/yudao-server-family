@@ -10,6 +10,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class DeptController
@@ -19,6 +20,7 @@ final class DeptController
         private readonly YudaoConfig $config,
     ) {}
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function createDept(HttpRequest $request): Response
     {
         $req = DeptSaveReqVO::fromJson($request->jsonBody());
@@ -27,6 +29,7 @@ final class DeptController
         return Responses::success($this->service->createDept($tenant, WebSecurity::dataPermission($request), WebSecurity::operator($request), $req));
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
     public function updateDept(HttpRequest $request): Response
     {
         $req = DeptSaveReqVO::fromJson($request->jsonBody());
@@ -36,6 +39,7 @@ final class DeptController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function deleteDept(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -45,6 +49,7 @@ final class DeptController
         return Responses::success(true);
     }
 
+    #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
     public function deleteDeptList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -57,6 +62,8 @@ final class DeptController
     /**
      * DeptListReqVO 没有 @Valid，按 Spring 数据绑定读取 name、status。
      */
+    #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     public function getDeptList(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -77,6 +84,7 @@ final class DeptController
         return Responses::success(array_map(static fn(DeptDO $dept): array => $dept->toSimpleRespVO(), $rows));
     }
 
+    #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     public function getDept(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');

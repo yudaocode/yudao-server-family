@@ -9,6 +9,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\system\enums\SmsChannel;
 use app\system\sms\client\JavaLang;
+use OpenApi\Attributes as OA;
 use think\Response;
 
 final class SmsCallbackController
@@ -18,21 +19,25 @@ final class SmsCallbackController
 
     public function __construct(private readonly SmsSendService $service) {}
 
+    #[OA\RequestBody(required: false, content: new OA\MediaType(mediaType: '*/*', schema: new OA\Schema(type: 'string')))]
     public function receiveAliyunSmsStatus(HttpRequest $request): Response
     {
         return $this->receive($request, SmsChannel::ALIYUN, false);
     }
 
+    #[OA\RequestBody(required: false, content: new OA\MediaType(mediaType: '*/*', schema: new OA\Schema(type: 'string')))]
     public function receiveTencentSmsStatus(HttpRequest $request): Response
     {
         return $this->receive($request, SmsChannel::TENCENT, false);
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: '*/*', schema: new OA\Schema(type: 'string')))]
     public function receiveHuaweiSmsStatus(HttpRequest $request): Response
     {
         return $this->receive($request, SmsChannel::HUAWEI, true);
     }
 
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: '*/*', schema: new OA\Schema(type: 'string')))]
     public function receiveQiniuSmsStatus(HttpRequest $request): Response
     {
         return $this->receive($request, SmsChannel::QINIU, true);
