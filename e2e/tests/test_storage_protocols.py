@@ -2,7 +2,9 @@
 
 import hashlib
 import os
+import subprocess
 import unittest
+from pathlib import Path
 
 import e2e_support
 from e2e_support import env, json_long, run_sql, sql_string
@@ -64,8 +66,18 @@ class FtpModeTest(unittest.TestCase):
 
     def test_active_mode_reads_and_writes(self):
         base_path = os.environ["E2E_FILE_FTP_BASE_PATH"].rstrip("/") + "/e2e-api-active-" + tag()
-        config_id = new_config("FTP Active", 11, ftp_config(base_path, mode="Active"))
-        url = config_call("GET", "/test", id=config_id)["data"]
+        config = ftp_config(base_path, mode="Active")
+        # 主动模式由 FTP 服务端回连客户端。容器无法回连宿主的环回地址，同网络内则沿用原服务。
+        if config["host"] == "127.0.0.1":
+            script = Path(__file__).resolve().parents[1] / "support" / "active_ftp.py"
+            server = subprocess.Popen(["uv", "run", "--script", str(script)],
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            self.addCleanup(server.communicate, timeout=10)
+            config["port"] = int(server.stdout.readline())
+        config_id = new_config("FTP Active", 11, config)
+        result = config_call("GET", "/test", id=config_id)
+        self.assertEqual(result["code"], 0, result)
+        url = result["data"]
         self.assertTrue(url.startswith(f"{env('E2E_BASE_URL')}/admin-api/infra/file/{config_id}/get/public/"), url)
         status, headers, body = download(url)
         self.assertEqual((status, headers["Content-Type"], body[:3]), (200, "image/jpeg", b"\xff\xd8\xff"))
