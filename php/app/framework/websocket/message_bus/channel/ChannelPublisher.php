@@ -23,9 +23,9 @@ final class ChannelPublisher
         private readonly LoggerInterface $logger,
     ) {}
 
-    public function publish(PushMessage $message): bool
+    public function publish(PushMessage $message, string $channel = PushMessage::CHANNEL): bool
     {
-        $body = serialize(['type' => 'publish', 'channels' => [PushMessage::CHANNEL], 'data' => $message->toJson()]);
+        $body = serialize(['type' => 'publish', 'channels' => [$channel], 'data' => $message->toJson()]);
         $frame = pack('N', 4 + strlen($body)) . $body;
         $errno = 0;
         $error = '';

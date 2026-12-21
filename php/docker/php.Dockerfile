@@ -16,4 +16,20 @@ RUN set -eux; \
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 COPY fpm-pool.conf /usr/local/etc/php-fpm.d/zz-yudao.conf
 COPY php.ini /usr/local/etc/php/conf.d/zz-yudao.ini
+# 仅跨实例网关按需安装扩展，默认镜像不依赖外部 MQ。
+ARG WITH_RABBITMQ=0
+ARG WITH_KAFKA=0
+RUN set -eu; \
+    if [ "$WITH_RABBITMQ" = 1 ] || [ "$WITH_KAFKA" = 1 ]; then \
+        apk add --no-cache --virtual .mq-build $PHPIZE_DEPS; \
+        if [ "$WITH_RABBITMQ" = 1 ]; then \
+            apk add --no-cache rabbitmq-c; apk add --no-cache --virtual .rabbit-build rabbitmq-c-dev; \
+            pecl install amqp-2.1.2; docker-php-ext-enable amqp; apk del .rabbit-build; \
+        fi; \
+        if [ "$WITH_KAFKA" = 1 ]; then \
+            apk add --no-cache librdkafka; apk add --no-cache --virtual .kafka-build librdkafka-dev; \
+            pecl install rdkafka-6.0.5; docker-php-ext-enable rdkafka; apk del .kafka-build; \
+        fi; \
+        apk del .mq-build; rm -rf /tmp/pear; \
+    fi
 WORKDIR /app

@@ -73,6 +73,7 @@ final class PushGateway implements WebSocketMessageSender
         private readonly int $heartbeatMillis,
         private readonly int $recheckMillis,
         array $listeners,
+        private readonly bool $webSocketBus = false,
     ) {
         foreach ($listeners as $listener) {
             $this->listeners[$listener->type()] = $listener;
@@ -162,6 +163,12 @@ final class PushGateway implements WebSocketMessageSender
 
     public function sendObject(?int $tenantId, int $userType, ?int $userId, string $type, mixed $content): void
     {
+        if ($this->webSocketBus) {
+            $message = PushMessage::create(PushMessage::TRANSPORT_WEBSOCKET, $tenantId, $userType, $userId, $type, Json::encode($content));
+            \Channel\Client::publish(PushMessage::CHANNEL, $message->toJson());
+
+            return;
+        }
         $this->sendWebSocket($tenantId, $userType, $userId, $type, Json::encode($content));
     }
 
