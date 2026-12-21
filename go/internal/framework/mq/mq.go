@@ -1,7 +1,4 @@
-// Package mq 消息队列，对应 Java yudao-spring-boot-starter-mq 在 System、Infra 里的用法：首版只有进程内总线（Local），
-// 等价于 Java 的 Spring Event（ApplicationContext#publishEvent）加 @EventListener @Async 的消费者。
-//
-// Redis Stream / Pub/Sub、Kafka、RabbitMQ、RocketMQ 的适配按需再做（go.mod 不放 MQ 的 SDK）。
+// Package mq 提供进程内事件和 Redis 跨实例推送。
 //
 // 邮件服务在写入 INIT 日志后发布发送事件，停机时通过 Wait 等待在途消费。
 package mq

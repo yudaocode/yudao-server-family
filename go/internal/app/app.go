@@ -55,6 +55,11 @@ func Run(ctx context.Context, cfg *Config) error {
 	infraModule := infra.New(gdb, redisClient,
 		infra.Config{SSE: cfg.SSE, MasterDatabaseURL: cfg.DatabaseURL, Encryptor: cfg.Encryptor,
 			TimeZone: cfg.TimeZone})
+	closePush, err := infraModule.SubscribePush(ctx, redisClient, cfg.WebSocketRedis, cfg.SseRedis)
+	if err != nil {
+		return err
+	}
+	defer closePush()
 	if cfg.SocialAPIBaseOverride != "" {
 		slog.Warn("社交平台请求改发到本机测试地址，只用于测试", "env", envSocialAPIBase)
 	}

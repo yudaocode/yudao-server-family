@@ -1,9 +1,13 @@
 package sse
 
 import (
+	"context"
 	"log/slog"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
+	"yudao-server-family/go/internal/framework/mq"
 	"yudao-server-family/go/internal/framework/web"
 )
 
@@ -19,12 +23,22 @@ type message struct {
 	timestamp    int64
 }
 
-// Sender 进程内的发送（LocalSseMessageSender、SseMessageSender）。tenantID 对应 Java 发送时 TenantContextHolder 的
+// Sender 本地与跨实例发送（LocalSseMessageSender、SseMessageSender）。tenantID 对应 Java 发送时 TenantContextHolder 的
 // 租户：非 nil 时只投递给这个租户的连接，nil 时不按租户过滤。
 type Sender struct {
+	bus             *mq.Redis
 	manager         *Manager
 	sendTimeout     time.Duration
 	maxSendFailures int
+}
+
+// SubscribeRedis 在服务开始接收请求前建立订阅。
+func (s *Sender) SubscribeRedis(ctx context.Context, client *redis.Client) (*mq.Redis, error) {
+	bus, err := mq.SubscribeRedis(ctx, client, mq.SSEChannel, s.receive)
+	if err == nil {
+		s.bus = bus
+	}
+	return bus, err
 }
 
 // NewSender 创建发送器。
@@ -34,13 +48,20 @@ func NewSender(manager *Manager, sendTimeout time.Duration, maxSendFailures int)
 
 // Send send(connectionId, userType, userId, messageType, messageContent)：connectionID 非空时只发这条连接；否则
 // userType、userID 都有时发给该用户，只有 userType 时发给该类型的全部用户；返回事件编号。
-func (s *Sender) Send(tenantID *int64, connectionID string, userType *int, userID *int64, messageType string, content *string) string {
+func (s *Sender) Send(tenantID *int64, connectionID string, userType *int, userID *int64, messageType string, content *string) (string, error) {
 	m := message{
 		connectionID: connectionID, userType: userType, userID: userID, messageType: &messageType, content: content,
 		eventID: randomHex(), tenantID: tenantID, timestamp: time.Now().UnixMilli(),
 	}
+	if s.bus != nil {
+		var target *string
+		if connectionID != "" {
+			target = &connectionID
+		}
+		return m.eventID, s.bus.Publish(target, mq.Push{UserType: userType, UserID: web.LongPtr(userID), MessageType: messageType, Content: content, EventID: m.eventID, TenantID: web.LongPtr(tenantID), Timestamp: m.timestamp})
+	}
 	s.deliver(m)
-	return m.eventID
+	return m.eventID, nil
 }
 
 // SendObjectToUserType sendObject(userType, messageType, messageContent)：content 按 JsonUtils#toJsonString 序列化。
@@ -50,7 +71,18 @@ func (s *Sender) SendObjectToUserType(tenantID *int64, userType int, messageType
 		return "", err
 	}
 	text := string(body)
-	return s.Send(tenantID, "", &userType, nil, messageType, &text), nil
+	return s.Send(tenantID, "", &userType, nil, messageType, &text)
+}
+
+func (s *Sender) receive(target *string, p mq.Push) {
+	m := message{userType: p.UserType, userID: (*int64)(p.UserID), messageType: &p.MessageType, content: p.Content, eventID: p.EventID, tenantID: (*int64)(p.TenantID), timestamp: p.Timestamp}
+	if target != nil {
+		if *target == "" {
+			return
+		}
+		m.connectionID = *target
+	}
+	s.deliver(m)
 }
 
 func (s *Sender) deliver(m message) {

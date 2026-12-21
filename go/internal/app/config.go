@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"yudao-server-family/go/internal/framework/captcha"
@@ -56,7 +57,8 @@ type Config struct {
 	// 只控制 API 访问日志，API 错误日志总是记录。
 	AccessLogEnable bool
 	// SSE yudao.sse.*，默认关闭（与 Java 一致）；时长写成 Go 的时长（如 25s、500ms）或毫秒整数。
-	SSE sse.Config
+	SSE                      sse.Config
+	WebSocketRedis, SseRedis bool
 	// Encryptor mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认同 Java），加密字段的 AES 密钥，
 	// 只能是 16、24、32 字节。
 	Encryptor *db.Encryptor
@@ -97,6 +99,12 @@ func LoadConfig() (*Config, error) {
 	if cfg.SSE, err = loadSSEConfig(); err != nil {
 		return nil, err
 	}
+	if cfg.WebSocketRedis, err = redisSender("YUDAO_WEBSOCKET_SENDER_TYPE"); err != nil {
+		return nil, err
+	}
+	if cfg.SseRedis, err = redisSender("YUDAO_SSE_SENDER_TYPE"); err != nil {
+		return nil, err
+	}
 	cfg.SmsCode = sms.DefaultCodeConfig()
 	for _, item := range []struct {
 		name  string
@@ -123,6 +131,17 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+func redisSender(name string) (bool, error) {
+	switch strings.ToLower(config.EnvOr(name, "local")) {
+	case "local":
+		return false, nil
+	case "redis":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%s 只能是 local 或 redis", name)
+	}
 }
 
 // loadPushRecheck 读取复核间隔：时长写法同 SSE（25s、500ms 或毫秒整数），至少 1 毫秒。

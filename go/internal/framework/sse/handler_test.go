@@ -247,7 +247,10 @@ func TestConnectAndSend(t *testing.T) {
 	text := `{"x":1}`
 	// 发给租户 1 的管理员 1：只有 a1 收到
 	user1 := int64(1)
-	eventID := s.sender.Send(&tenant1, "", &admin, &user1, "demo-sse-test", &text)
+	eventID, err := s.sender.Send(&tenant1, "", &admin, &user1, "demo-sse-test", &text)
+	if err != nil {
+		t.Fatal(err)
+	}
 	frame := a1.next(t)
 	if !strings.HasPrefix(frame, "event:demo-sse-test\nid:"+eventID+"\ndata:") || dataOf(t, frame)["content"] != text {
 		t.Errorf("单发：%q", frame)

@@ -115,5 +115,10 @@ func (h *Handler) sendDemo(c *gin.Context) {
 	}
 	text := string(content)
 	userType := enums.UserTypeAdmin
-	web.Success(c, h.sender.Send(tenantID, "", &userType, req.ToUserID, demoMessageType, &text))
+	eventID, err := h.sender.Send(tenantID, "", &userType, req.ToUserID, demoMessageType, &text)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	web.Success(c, eventID)
 }
