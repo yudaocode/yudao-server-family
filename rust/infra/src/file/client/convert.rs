@@ -14,47 +14,11 @@ fn number_format() -> Error {
     Error::internal("文件存储配置字段无法转换为数字")
 }
 
-/// `Character.isWhitespace`（MyBatis-Plus `StringUtils.isBlank` 用它判断空白）。
-pub(super) fn is_java_whitespace(c: char) -> bool {
-    match c {
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{1C}'..='\u{1F}' => true,
-        '\u{00A0}' | '\u{2007}' | '\u{202F}' => false,
-        _ => {
-            // 空格类（Zs）、行分隔（Zl）、段分隔（Zp）
-            matches!(
-                c,
-                ' ' | '\u{1680}'
-                    | '\u{2000}'..='\u{200A}'
-                    | '\u{2028}'
-                    | '\u{2029}'
-                    | '\u{205F}'
-                    | '\u{3000}'
-            )
-        }
-    }
-}
+use yudao_framework::common::util::str::{is_hutool_blank, is_java_whitespace};
 
 /// `StringUtils.isBlank`：空或全是 Java 空白。
 pub(super) fn is_blank(text: &str) -> bool {
     text.chars().all(is_java_whitespace)
-}
-
-/// hutool `CharUtil.isBlankChar`。
-fn is_hutool_blank(c: char) -> bool {
-    is_java_whitespace(c)
-        || matches!(
-            c,
-            '\u{00A0}'
-                | '\u{2007}'
-                | '\u{202F}'
-                | '\u{FEFF}'
-                | '\u{202A}'
-                | '\u{0}'
-                | '\u{3164}'
-                | '\u{2800}'
-                | '\u{200C}'
-                | '\u{180E}'
-        )
 }
 
 fn hutool_trim(text: &str) -> &str {
@@ -202,7 +166,9 @@ fn big_decimal_string(text: &str) -> String {
     let (mantissa, exp_text) = text.split_once('E').unwrap_or((text, ""));
     let exponent: i64 = exp_text.parse().unwrap_or(0);
     let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let mut digits = format!("{whole}{fraction}").trim_start_matches('0').to_owned();
+    let mut digits = format!("{whole}{fraction}")
+        .trim_start_matches('0')
+        .to_owned();
     if digits.is_empty() {
         digits = "0".to_owned();
     }
@@ -279,9 +245,7 @@ pub(super) fn to_int(value: &Value) -> Result<Option<i32>> {
             let mut head = text.chars();
             if let (Some('0'), Some('x' | 'X')) = (head.next(), head.next()) {
                 let rest: String = text.chars().skip(2).collect();
-                return parse_radix(&rest, true)
-                    .map(Some)
-                    .ok_or_else(number_format);
+                return parse_radix(&rest, true).map(Some).ok_or_else(number_format);
             }
             if text.contains(['e', 'E']) {
                 return Err(number_format());

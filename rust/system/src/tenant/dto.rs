@@ -89,7 +89,7 @@ pub(super) fn split_websites(text: Option<&str>) -> Vec<String> {
 static USERNAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[a-zA-Z0-9]{4,30}$").expect("合法的正则"));
 
-/// Java `TenantSaveReqVO`。`expireTime` 是毫秒时间戳。
+/// Java `TenantSaveReqVO`。`expireTime` 支持毫秒时间戳和日期时间字符串。
 ///
 /// 含密码或令牌，不派生 `Debug`，避免写进日志。
 #[derive(Deserialize, ToSchema)]
@@ -103,6 +103,10 @@ pub(super) struct TenantSaveReqVo {
     /// `List<String>`：成员可为 `null`（`CollUtil.join` 写成文本 `null`，查重时跳过）。
     pub websites: Option<Vec<Option<String>>>,
     pub package_id: Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "yudao_framework::web::jackson::local_date_time"
+    )]
     pub expire_time: Option<JsonDateTime>,
     pub account_count: Option<i32>,
     pub username: Option<String>,

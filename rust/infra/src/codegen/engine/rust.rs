@@ -620,8 +620,15 @@ fn field(c: &ColumnData, kind: Kind, var: &str, variant: String) -> Result<Field
         entity_type,
         attr: (!attr.is_empty()).then(|| format!("#[sea_orm({})]", attr.join(", "))),
         request_type: format!("Option<{}>", kind.request_type()),
-        request_attr: (kind == Kind::Date)
-            .then(|| "#[serde(default, deserialize_with = \"jackson::local_date\")]".to_owned()),
+        request_attr: match kind {
+            Kind::Date => {
+                Some("#[serde(default, deserialize_with = \"jackson::local_date\")]".to_owned())
+            }
+            Kind::DateTime => Some(
+                "#[serde(default, deserialize_with = \"jackson::local_date_time\")]".to_owned(),
+            ),
+            _ => None,
+        },
         response_type,
         response_value,
         query_type,
@@ -940,7 +947,7 @@ pub(crate) fn build(
         dto_imports.push("use yudao_framework::common::validation::Violations;");
     }
     dto_imports.push("use yudao_framework::common::pojo::PageParam;");
-    if save_kinds.contains(&Kind::Date) {
+    if save_kinds.contains(&Kind::Date) || save_kinds.contains(&Kind::DateTime) {
         dto_imports.push("use yudao_framework::web::jackson;");
     }
 
@@ -1696,7 +1703,7 @@ mod tests {
 
     /// 日期（`LocalDate`）与日期时间（`LocalDateTime`）在请求体、响应、查询串上的格式分开处理（R1-GLM-03）：
     /// 请求体里 `LocalDate` 走 Jackson `LocalDateDeserializer`（`jackson::local_date`：数组、ISO 字符串等），
-    /// `LocalDateTime` 是 yudao 的毫秒时间戳（`JsonDateTime`，只收整数）；响应里 `LocalDate` 是 `[年,月,日]`
+    /// `LocalDateTime` 按 `TimestampLocalDateTimeDeserializer` 解析毫秒时间戳、日期时间字符串；响应里 `LocalDate` 是 `[年,月,日]`
     /// （`JsonDate`），`LocalDateTime` 是毫秒时间戳；查询串里两者各用 `prop_date*`、`prop_datetime*` 解析。
     #[test]
     fn date_and_datetime_formats_are_separate() {
@@ -1736,10 +1743,8 @@ mod tests {
             let at = save
                 .find(field)
                 .unwrap_or_else(|| panic!("{field}:\n{save}"));
-            // 毫秒时间戳走 `JsonDateTime` 自带的反序列化，不带 `local_date`
-            assert!(save[..at].ends_with("\n    pub "), "{field}:\n{save}");
             assert!(
-                !save[..at].ends_with("jackson::local_date\")]\n    pub "),
+                save[..at].ends_with("jackson::local_date_time\")]\n    pub "),
                 "{field}:\n{save}"
             );
         }

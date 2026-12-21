@@ -444,6 +444,144 @@ fn int_value<E: Error>(text: &str) -> Result<i32, E> {
         .ok_or_else(input_coercion)
 }
 
+/// 对应 TimestampLocalDateTimeDeserializer。ISO 分支有偏移时先换算为服务时区，
+/// 无偏移时保留本地时间。时间戳为毫秒，字符串以外的值按原始记号判断。
+pub fn local_date_time<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<crate::common::util::time::JsonDateTime>, D::Error> {
+    use crate::common::util::{
+        str::is_hutool_blank,
+        time::{JsonDateTime, from_epoch_millis},
+    };
+    let raw = Box::<RawValue>::deserialize(deserializer)?;
+    let invalid = || mapping::<D::Error>("日期时间解析失败");
+    let text = match token(&raw)? {
+        Token::Null => return Ok(None),
+        Token::String(value) => value,
+        Token::Integer(value) => Cow::Borrowed(value),
+        _ => return Err(invalid()),
+    };
+    if text.chars().all(is_hutool_blank) {
+        return Ok(None);
+    }
+    let text = java_trim(&text);
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let time = if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        text.parse().ok().and_then(from_epoch_millis)
+    } else if text.contains('T') {
+        iso_date_time(text)
+    } else {
+        // DateUtil.parse 常见的日期及日期时间写法。
+        let normalized = text.replace(['/', '.'].as_slice(), "-");
+        chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f")
+            .ok()
+            .or_else(|| {
+                chrono::NaiveDateTime::parse_from_str(&normalized, "%Y-%m-%d %H:%M:%S").ok()
+            })
+            .or_else(|| chrono::NaiveDateTime::parse_from_str(&normalized, "%Y-%m-%d %H:%M").ok())
+            .or_else(|| {
+                NaiveDate::parse_from_str(&normalized, "%Y-%m-%d")
+                    .ok()?
+                    .and_hms_opt(0, 0, 0)
+            })
+    };
+    time.map(|t| Some(JsonDateTime(t))).ok_or_else(invalid)
+}
+
+fn iso_date_time(text: &str) -> Option<chrono::NaiveDateTime> {
+    use crate::common::util::time::time_zone;
+    use crate::web::datetime::parse_iso;
+    use chrono::{FixedOffset, TimeZone};
+    let (value, zone) = match text.split_once('[') {
+        Some((value, id)) => (
+            value,
+            Some(id.strip_suffix(']')?.parse::<chrono_tz::Tz>().ok()?),
+        ),
+        None => (text, None),
+    };
+    let (_, time) = value.split_once(['T', 't'])?;
+    let Some(index) = time.find(['+', '-', 'z', 'Z']) else {
+        return if zone.is_none() {
+            parse_iso(value)
+        } else {
+            None
+        };
+    };
+    let offset = &time[index..];
+    let local = parse_iso(&value[..value.len() - offset.len()])?;
+    let seconds = if matches!(offset, "Z" | "z") {
+        0
+    } else {
+        let sign = match offset.as_bytes()[0] {
+            b'+' => 1,
+            b'-' => -1,
+            _ => return None,
+        };
+        let mut parts = offset[1..].split(':');
+        let hour = ascii_digits(parts.next()?, 2)?;
+        let minute = ascii_digits(parts.next()?, 2)?;
+        let second = match parts.next() {
+            Some(v) => ascii_digits(v, 2)?,
+            None => 0,
+        };
+        if parts.next().is_some() || minute > 59 || second > 59 {
+            return None;
+        }
+        sign * ((hour * 60 + minute) * 60 + second) as i32
+    };
+    if seconds.abs() > 18 * 3600 {
+        return None;
+    }
+    let instant = FixedOffset::east_opt(seconds)?
+        .from_local_datetime(&local)
+        .single()?;
+    Some(instant.with_timezone(&time_zone()).naive_local())
+}
+
+#[cfg(test)]
+#[test]
+fn date_time_matches_timestamp_deserializer() {
+    use crate::common::util::time::{JsonDateTime, from_epoch_millis};
+    #[derive(Deserialize)]
+    struct Body {
+        #[serde(deserialize_with = "local_date_time")]
+        value: Option<JsonDateTime>,
+    }
+    let read = |value: &str| {
+        crate::web::parse_json_body::<Body>(
+            serde_json::json!({"value":value}).to_string().as_bytes(),
+        )
+        .map(|b| b.value.map(|t| t.0))
+    };
+    for v in [
+        "0",
+        "1970-01-01T00:00z",
+        "1970-01-01T05:30+05:30[Asia/Kolkata]",
+        "1970-01-01t09:00+09:00[Asia/Tokyo]",
+    ] {
+        assert_eq!(read(v).unwrap(), from_epoch_millis(0), "{v}");
+    }
+    for v in [
+        "2099-01-01T10:20+08",
+        "2099-01-01T10:20+0800",
+        "2099-01-01T02:20:30z[utc]",
+        "2099-01-01t02:20:30",
+    ] {
+        assert!(matches!(read(v), Err(crate::Error::Internal(_))), "{v}");
+    }
+    for v in ["\u{feff}", "\u{00a0}\u{3164}"] {
+        assert!(read(v).unwrap().is_none());
+    }
+    assert_eq!(
+        read("2099-01-01T10:20:30.123456789")
+            .unwrap()
+            .unwrap()
+            .and_utc()
+            .timestamp_subsec_nanos(),
+        123456789
+    );
+}
+
 /// `LocalDate`（Jackson 2.21.4 `LocalDateDeserializer`，默认宽松）。规则与错误按 Java 探针（JDK 17.0.17，
 /// `nodejs/src/framework/web/testdata/local-date-java-probe.tsv` 的 DESER 行）：
 /// - null、去首尾空白（`String.trim`）后为空的字符串、空数组得 null；

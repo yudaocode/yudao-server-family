@@ -19,6 +19,31 @@ pub fn split_without_trailing_empty(text: &str, separator: char) -> Vec<&str> {
     parts
 }
 
+/// Java `Character.isWhitespace`。
+pub fn is_java_whitespace(c: char) -> bool {
+    matches!(c,
+        '\u{9}'..='\u{d}' | '\u{1c}'..='\u{20}' | '\u{1680}' | '\u{2000}'..='\u{2006}'
+        | '\u{2008}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{205f}' | '\u{3000}')
+}
+
+/// hutool `CharUtil.isBlankChar`。
+pub fn is_hutool_blank(c: char) -> bool {
+    is_java_whitespace(c)
+        || matches!(
+            c,
+            '\u{00A0}'
+                | '\u{2007}'
+                | '\u{202F}'
+                | '\u{FEFF}'
+                | '\u{202A}'
+                | '\u{0}'
+                | '\u{3164}'
+                | '\u{2800}'
+                | '\u{200C}'
+                | '\u{180E}'
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

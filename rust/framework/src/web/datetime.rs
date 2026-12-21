@@ -11,12 +11,7 @@ use chrono::{NaiveDateTime, NaiveTime};
 const FORMAT_FIRST: &str = "@org.springframework.format.annotation.DateTimeFormat @io.swagger.v3.oas.annotations.media.Schema ";
 const SCHEMA_FIRST: &str = "@io.swagger.v3.oas.annotations.media.Schema @org.springframework.format.annotation.DateTimeFormat ";
 
-/// Java `Character.isWhitespace`。
-fn is_java_whitespace(c: char) -> bool {
-    matches!(c,
-        '\u{9}'..='\u{d}' | '\u{1c}'..='\u{20}' | '\u{1680}' | '\u{2000}'..='\u{2006}'
-        | '\u{2008}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{205f}' | '\u{3000}')
-}
+use crate::common::util::str::is_java_whitespace;
 
 pub(crate) fn parse_iso(value: &str) -> Option<NaiveDateTime> {
     let (date, time) = value.split_once(['T', 't'])?;

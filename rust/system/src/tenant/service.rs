@@ -221,7 +221,11 @@ impl<'a> TenantAdminService<'a> {
                     ActiveValue::Set(Some(join_websites(websites)))
                 }),
             package_id: ActiveValue::Set(package_id),
-            expire_time: ActiveValue::Set(req.expire_time.map(|time| time.0).unwrap_or_default()),
+            expire_time: ActiveValue::Set(
+                req.expire_time
+                    .map(|time| db_expire_time(&txn, time.0))
+                    .unwrap_or_default(),
+            ),
             account_count: ActiveValue::Set(req.account_count.unwrap_or_default()),
             ..Default::default()
         };
@@ -326,7 +330,7 @@ impl<'a> TenantAdminService<'a> {
             columns.push((Column::Websites, join_websites(&value).into()));
         }
         if let Some(value) = req.expire_time {
-            columns.push((Column::ExpireTime, value.0.into()));
+            columns.push((Column::ExpireTime, db_expire_time(&txn, value.0).into()));
         }
         if let Some(value) = req.account_count {
             columns.push((Column::AccountCount, value.into()));
@@ -372,5 +376,18 @@ impl<'a> TenantAdminService<'a> {
         query: TenantPageQuery,
     ) -> Result<PageResult<tenant::Model>> {
         repo::select_page(&self.ctx.db, page, query).await
+    }
+}
+
+/// pgjdbc 按微秒舍入，SQLx 直接截断。MySQL 按列精度在服务端处理。
+fn db_expire_time(
+    db: &impl ConnectionTrait,
+    value: chrono::NaiveDateTime,
+) -> chrono::NaiveDateTime {
+    use chrono::SubsecRound;
+    if db.get_database_backend() == sea_orm::DbBackend::Postgres {
+        value.round_subsecs(6)
+    } else {
+        value
     }
 }
