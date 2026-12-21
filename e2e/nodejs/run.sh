@@ -483,7 +483,7 @@ for server_log in "$RUN_DIR"/server-*.log; do
 done
 log "权限码判定齐全（三个实例的日志里没有「处理函数没有判定权限码」）"
 
-# 日志脱敏：畸形请求体里的探针不进入任何实例的日志；全量运行时主实例确实记过 SyntaxError 引起的系统异常
+# 日志脱敏：畸形请求体里的探针不进入任何实例的日志；全量运行时主实例应记录流式 JSON 解析失败引起的系统异常
 # （error 级别，任何日志级别都输出）
 for server_log in "$RUN_DIR"/server-*.log; do
   if grep -F "$LOG_PROBE" "$server_log" >/dev/null; then
@@ -491,11 +491,15 @@ for server_log in "$RUN_DIR"/server-*.log; do
   fi
 done
 if [[ "$TEST_PATTERN" == "test_*.py" && ( -z "${E2E_ONLY:-}" || "${E2E_ONLY:-}" == *test_log_redaction* ) ]]; then
-  grep -F '"msg":"系统异常"' "$RUN_DIR/server-block-puzzle.log" | grep -F '"type":"SyntaxError"' >/dev/null \
-    || fail "主实例日志里没有 SyntaxError 引起的系统异常记录，日志脱敏检查没有覆盖到解析失败路径"
+  # json-stream.ts 对畸形 JSON 抛出固定消息的 SystemError。两种畸形请求都应在登录路径留下记录。
+  awk '
+    /"path":"\/admin-api\/system\/auth\/login"/ && /"msg":"系统异常"/ &&
+    /"type":"SystemError"/ && /"message":"请求体 JSON 格式不正确"/ { count++ }
+    END { exit (count < 2) }
+  ' "$RUN_DIR/server-block-puzzle.log" || fail "登录路径的 JSON 解析异常日志不足两条，日志脱敏检查未覆盖两种请求"
   log "日志脱敏已生效（三个实例的日志里没有请求体探针，解析失败按系统异常记录）"
 else
-  log "日志里没有请求体探针（只跑 ${TEST_PATTERN}，跳过 SyntaxError 记录检查）"
+  log "日志里没有请求体探针（只跑 ${TEST_PATTERN}，跳过 JSON 解析异常记录检查）"
 fi
 
 # 日志级别生效：除固定输出的「开始监听」一行外，三个实例的日志里没有低于所选级别的记录（pino 数值级别）
