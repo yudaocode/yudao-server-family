@@ -12,6 +12,7 @@
 """
 
 import secrets
+import time
 import urllib.parse
 
 from e2e_support import (create_menu, create_role, create_tenant, create_user, grant_menu, grant_role,
@@ -38,16 +39,17 @@ def invalid(msg):
     return error(400, "请求参数不正确:" + msg)
 
 
-_ROOT_TOKEN = None
+_ROOT_SESSION = None
 
 
 def root_token():
-    global _ROOT_TOKEN
-    if _ROOT_TOKEN is None:
+    global _ROOT_SESSION
+    # 长轮次提前一分钟换登录会话，业务请求遇到 401 仍直接失败。
+    if _ROOT_SESSION is None or _ROOT_SESSION["expiresTime"] <= time.time() * 1000 + 60_000:
         body = login()
         assert body["code"] == 0, body
-        _ROOT_TOKEN = body["data"]["accessToken"]
-    return _ROOT_TOKEN
+        _ROOT_SESSION = body["data"]
+    return _ROOT_SESSION["accessToken"]
 
 
 def api(method, path, body=None, token=None, tenant_id=None, query=None):
