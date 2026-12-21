@@ -241,6 +241,36 @@ final class QueryBinderTest extends TestCase
         return $m[1];
     }
 
+    /** Java 9be291b JobLogPageReqVO，Spring 6.2.19 ServletRequestDataBinder 实跑。 */
+    public function testJobLogScalarTimeMatchesSpring(): void
+    {
+        $time = '2025-02-03 10:00:00';
+        $bind = static function (string $query): ?\DateTimeImmutable {
+            $binder = new QueryBinder(self::rawParams($query), self::zone());
+            $value = $binder->time('beginTime', QueryBinder::FORMAT_FIRST);
+            $binder->check();
+
+            return $value;
+        };
+        self::assertSame('2025-02-03T10:00', self::javaToString($bind("beginTime[]={$time}")));
+        self::assertSame('2025-02-03T10:00', self::javaToString($bind("beginTime={$time}&beginTime=bad")));
+        try {
+            $bind("beginTime=bad&beginTime={$time}");
+            self::fail('重复参数首个无效应当报错');
+        } catch (ServiceException $e) {
+            self::assertStringContainsString("type 'java.lang.String[]' to required type 'java.time.LocalDateTime'", $e->errorMsg);
+            self::assertStringContainsString('@org.springframework.format.annotation.DateTimeFormat @io.swagger.v3.oas.annotations.media.Schema', $e->errorMsg);
+        }
+        foreach (["beginTime[0]={$time}", "beginTime={$time}&beginTime[0]=bad"] as $query) {
+            try {
+                $bind($query);
+                self::fail('标量时间不应忽略下标');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString("Invalid property 'beginTime'", $e->getMessage());
+            }
+        }
+    }
+
     /**
      * 手写分页 VO 的注解顺序：先 @DateTimeFormat 后 @Schema 的字段（TenantPageReqVO.createTime 等）与默认的先 @Schema；
      * 多个同名值报第一个不是 ISO 写法的值（e2e/support/fixtures/hand_datetime_java_probe.tsv 的对应行）。

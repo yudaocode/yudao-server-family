@@ -118,6 +118,7 @@ final class QueryBinder
      */
     public function time(string $name, array $annotations = self::SCHEMA_FIRST): ?\DateTimeImmutable
     {
+        $this->rejectIndexedScalar($name, self::LOCAL_DATE_TIME);
         [$values, $rank] = $this->field($name);
         if ($values === []) {
             return null;
