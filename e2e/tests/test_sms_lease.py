@@ -8,7 +8,7 @@ import urllib.request
 
 from e2e_support import block_sms_insert, env, is_postgres, root_admin, run_sql, sql_string, wait_blocked_update
 from test_auth_login import tenant_headers
-from test_system_admin import HeldSession, granted_user, ok
+from test_system_admin import GatedSession, granted_user, ok
 from test_system_sms import CODE_TOO_FAST, new_ip, new_mobile
 
 OLD_LEASE_SECONDS = 10
@@ -67,10 +67,10 @@ class SmsCodeSlowDatabaseTest(unittest.TestCase):
             self.assertTrue(held.wait_locked(), "后台会话没有就绪")
             holder = held.thread
         elif is_postgres():
-            # PostgreSQL 没有间隙锁：后台会话以 SHARE 模式锁表挡住 INSERT（同 e2e/tests 的 test_send_serialized_while_insert_is_slow）
-            held = HeldSession(f"BEGIN; LOCK TABLE system_sms_code IN SHARE MODE; DO SLEEP({hold_seconds}); COMMIT;")
-            self.addCleanup(held.join)
-            self.assertTrue(held.wait_locked(), "后台会话没有就绪")
+            # 显式放行，不让锁观测和容器启动耗时挤占第二次签发的 3 秒窗口。
+            held = GatedSession("LOCK TABLE system_sms_code IN SHARE MODE")
+            self.addCleanup(held.close)
+            held.wait_at_gate()
             holder = held.thread
         else:
             if current_row_lock_waits() != 0:
@@ -112,6 +112,9 @@ class SmsCodeSlowDatabaseTest(unittest.TestCase):
         second = send_code(mobile, new_ip())
         second_seconds = time.monotonic() - started
         second_while_holding = holder.is_alive()
+        if is_postgres():
+            self.assertTrue(held.sleeping(), "第二次签发返回前闸门已放开")
+            held.open()
 
         sender.join()
         holder.join()
