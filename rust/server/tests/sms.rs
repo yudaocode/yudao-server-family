@@ -1101,12 +1101,12 @@ async fn sms_channel_template_log_send_callback_and_code() {
     assert_eq!(body["code"], 1_002_012_002, "{body}");
     assert_eq!(
         body["msg"],
-        "短信 API 模板调用失败，原因是：For input string: \"abc\""
+        "短信 API 模板调用失败，原因是：NumberFormatException: For input string: \"abc\""
     );
     let body = create_template(&app, &admin, &template_body(&code("x"), huawei, "tpl", 0)).await;
     assert_eq!(
         body["msg"],
-        "短信 API 模板调用失败，原因是：格式不正确，需要满足：apiTemplateId sender"
+        "短信 API 模板调用失败，原因是：IllegalArgumentException: 格式不正确，需要满足：apiTemplateId sender"
     );
 
     let mut template_ids = HashMap::new();
