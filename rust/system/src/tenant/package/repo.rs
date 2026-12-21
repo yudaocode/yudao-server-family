@@ -1,9 +1,10 @@
 //! `system_tenant_package` 的读写。在忽略租户清单里（`TenantPackageDO` 标注 `@TenantIgnore`，表没有 `tenant_id`）。
 
 use chrono::NaiveDateTime;
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use yudao_framework::Result;
 use yudao_framework::common::pojo::{PageParam, PageResult};
@@ -19,6 +20,20 @@ fn alive() -> sea_orm::Select<Entity> {
 
 pub(crate) async fn select_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<Model>> {
     Ok(alive().filter(Column::Id.eq(id)).one(db).await?)
+}
+
+/// 换套餐和批量删除统一按编号升序加锁，避免同时申请多把锁时顺序相反。
+pub(crate) async fn lock_by_ids<C: ConnectionTrait>(
+    db: &C,
+    ids: &[i64],
+    lock: LockType,
+) -> Result<Vec<Model>> {
+    Ok(alive()
+        .filter(Column::Id.is_in(ids.iter().copied()))
+        .order_by_asc(Column::Id)
+        .lock(lock)
+        .all(db)
+        .await?)
 }
 
 pub(crate) async fn select_by_name<C: ConnectionTrait>(

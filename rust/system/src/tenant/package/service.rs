@@ -1,5 +1,6 @@
 //! Java `TenantPackageServiceImpl`。
 
+use sea_orm::sea_query::LockType;
 use sea_orm::{ActiveValue::Set, ConnectionTrait, TransactionTrait};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
@@ -22,9 +23,16 @@ use crate::tenant::service as tenant_service;
 pub(crate) async fn valid_tenant_package<C: ConnectionTrait>(
     db: &C,
     id: i64,
+    previous_id: Option<i64>,
 ) -> Result<tenant_package::Model> {
-    let package = repo::select_by_id(db, id)
+    let mut ids = vec![id];
+    if let Some(previous) = previous_id.filter(|old| *old != id) {
+        ids.push(previous);
+    }
+    let package = repo::lock_by_ids(db, &ids, LockType::Share)
         .await?
+        .into_iter()
+        .find(|row| row.id == id)
         .ok_or_else(|| Error::service(TENANT_PACKAGE_NOT_EXISTS))?;
     if package.status == common_status::DISABLE {
         return Err(Error::service_args(
@@ -49,12 +57,6 @@ async fn validate_name_unique<C: ConnectionTrait>(
         }
         _ => Ok(()),
     }
-}
-
-async fn validate_exists<C: ConnectionTrait>(db: &C, id: i64) -> Result<tenant_package::Model> {
-    repo::select_by_id(db, id)
-        .await?
-        .ok_or_else(|| Error::service(TENANT_PACKAGE_NOT_EXISTS))
 }
 
 pub(crate) struct TenantPackageService<'a> {
@@ -87,7 +89,12 @@ impl<'a> TenantPackageService<'a> {
     pub(super) async fn update_tenant_package(&self, req: TenantPackageSaveReqVo) -> Result<()> {
         let id = req.id.unwrap_or_default();
         let txn = self.ctx.db.begin().await?;
-        let old = validate_exists(&txn, id).await?;
+        // 首次查询就加排他锁，等到分配、租户创建或换套餐提交后再读当前授权。
+        let old = repo::lock_by_ids(&txn, &[id], LockType::Update)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::service(TENANT_PACKAGE_NOT_EXISTS))?;
         let name = req.name.unwrap_or_default();
         validate_name_unique(&txn, Some(id), &name).await?;
         let new_menu_ids = req.menu_ids.unwrap_or_default();
@@ -119,25 +126,30 @@ impl<'a> TenantPackageService<'a> {
     }
 
     pub(super) async fn delete_tenant_package(&self, id: i64) -> Result<()> {
-        validate_exists(&self.ctx.db, id).await?;
-        self.validate_unused(id).await?;
-        repo::delete_by_ids(&self.ctx.db, &[id], self.caller.operator()).await?;
-        Ok(())
+        self.delete_packages(&[id], true).await
     }
 
     /// Java `deleteTenantPackageList`：只检查是否被使用，不检查存在。
     pub(super) async fn delete_tenant_package_list(&self, ids: &[i64]) -> Result<()> {
-        for id in ids {
-            self.validate_unused(*id).await?;
-        }
-        repo::delete_by_ids(&self.ctx.db, ids, self.caller.operator()).await?;
-        Ok(())
+        self.delete_packages(ids, false).await
     }
 
-    async fn validate_unused(&self, id: i64) -> Result<()> {
-        if tenant_service::get_tenant_count_by_package_id(&self.ctx.db, id).await? > 0 {
-            return Err(Error::service(TENANT_PACKAGE_USED));
+    async fn delete_packages(&self, ids: &[i64], require_exists: bool) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
         }
+        let txn = self.ctx.db.begin().await?;
+        let locked = repo::lock_by_ids(&txn, ids, LockType::Update).await?;
+        if require_exists && locked.is_empty() {
+            return Err(Error::service(TENANT_PACKAGE_NOT_EXISTS));
+        }
+        for &id in ids {
+            if tenant_service::get_tenant_count_by_package_id(&txn, id).await? > 0 {
+                return Err(Error::service(TENANT_PACKAGE_USED));
+            }
+        }
+        repo::delete_by_ids(&txn, ids, self.caller.operator()).await?;
+        txn.commit().await?;
         Ok(())
     }
 

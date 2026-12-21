@@ -1,10 +1,10 @@
 //! `system_tenant` 的查询。该表在忽略租户清单里（见 crate 文档），不加租户条件。
 
 use chrono::NaiveDateTime;
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder,
+    QueryOrder, QuerySelect,
 };
 use yudao_framework::Result;
 use yudao_framework::common::pojo::{PageParam, PageResult};
@@ -29,11 +29,19 @@ pub(super) async fn select_by_name<C: ConnectionTrait>(
 
 /// Java `TenantMapper#selectById`。
 pub(crate) async fn select_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<Model>> {
-    Ok(Entity::find()
-        .filter(Column::Id.eq(id))
-        .filter(not_deleted(Entity))
-        .one(db)
-        .await?)
+    select_by_id_with_lock(db, id, None).await
+}
+
+pub(super) async fn select_by_id_with_lock<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    lock: Option<LockType>,
+) -> Result<Option<Model>> {
+    let mut select = Entity::find_by_id(id).filter(not_deleted(Entity));
+    if let Some(lock) = lock {
+        select = select.lock(lock);
+    }
+    Ok(select.one(db).await?)
 }
 
 /// Java `TenantMapper#selectListByStatus`，不排序。

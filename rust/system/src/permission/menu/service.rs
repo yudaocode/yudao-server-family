@@ -214,7 +214,7 @@ impl<'a> MenuService<'a> {
             return Ok(menus);
         }
         if let Some(tenant_id) = self.caller.tenant.id()
-            && let Some(allowed) = tenant_service::get_tenant_menu_ids(db, tenant_id).await?
+            && let Some(allowed) = tenant_service::get_tenant_menu_ids(db, tenant_id, None).await?
         {
             menus.retain(|menu| allowed.contains(menu.id));
         }

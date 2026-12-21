@@ -1,4 +1,5 @@
-use sea_orm::{ActiveValue, ConnectionTrait, TransactionTrait};
+use sea_orm::sea_query::LockType;
+use sea_orm::{ActiveValue, ConnectionTrait, IsolationLevel, TransactionTrait};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::common::util::java_set::JavaLongSet;
@@ -105,14 +106,22 @@ pub(crate) async fn get_tenant_count_by_package_id<C: ConnectionTrait>(
 pub(crate) async fn get_tenant_menu_ids<C: ConnectionTrait>(
     db: &C,
     tenant_id: i64,
+    lock: Option<LockType>,
 ) -> Result<Option<JavaLongSet>> {
-    let tenant = repo::select_by_id(db, tenant_id)
+    let tenant = repo::select_by_id_with_lock(db, tenant_id, lock)
         .await?
         .ok_or_else(|| Error::service(TENANT_NOT_EXISTS))?;
     if tenant.package_id == PACKAGE_ID_SYSTEM {
         return Ok(None);
     }
-    let package = crate::tenant::package::repo::select_by_id(db, tenant.package_id).await?;
+    let package = if let Some(lock) = lock {
+        crate::tenant::package::repo::lock_by_ids(db, &[tenant.package_id], lock)
+            .await?
+            .into_iter()
+            .next()
+    } else {
+        crate::tenant::package::repo::select_by_id(db, tenant.package_id).await?
+    };
     Ok(Some(
         package
             .map(|package| package_service::menu_ids(&package))
@@ -187,8 +196,12 @@ impl<'a> TenantAdminService<'a> {
         Ok(())
     }
 
-    async fn validate_update_tenant<C: ConnectionTrait>(db: &C, id: i64) -> Result<tenant::Model> {
-        let tenant = repo::select_by_id(db, id)
+    async fn validate_update_tenant<C: ConnectionTrait>(
+        db: &C,
+        id: i64,
+        lock: Option<LockType>,
+    ) -> Result<tenant::Model> {
+        let tenant = repo::select_by_id_with_lock(db, id, lock)
             .await?
             .ok_or_else(|| Error::service(TENANT_NOT_EXISTS))?;
         if tenant.package_id == PACKAGE_ID_SYSTEM {
@@ -207,7 +220,7 @@ impl<'a> TenantAdminService<'a> {
         let websites = req.websites.clone().unwrap_or_default();
         Self::validate_website_duplicate(&txn, &websites, None).await?;
         let package_id = req.package_id.unwrap_or_default();
-        let package = package_service::valid_tenant_package(&txn, package_id).await?;
+        let package = package_service::valid_tenant_package(&txn, package_id, None).await?;
         let model = tenant::ActiveModel {
             id: yudao_framework::db::request_id(txn.get_database_backend(), req.id),
             name: ActiveValue::Set(name),
@@ -305,14 +318,20 @@ impl<'a> TenantAdminService<'a> {
     pub(super) async fn update_tenant(&self, req: TenantSaveReqVo) -> Result<()> {
         let operator = self.caller.operator();
         let id = req.id.unwrap_or_default();
-        let txn = self.ctx.db.begin().await?;
-        let old = Self::validate_update_tenant(&txn, id).await?;
+        // 先锁租户，再按编号共享锁新旧套餐。等待旧套餐更新提交后必须能看到刚写入的角色菜单。
+        let txn = self
+            .ctx
+            .db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await?;
+        let old = Self::validate_update_tenant(&txn, id, Some(LockType::Update)).await?;
         let name = req.name.clone().unwrap_or_default();
         Self::validate_name_duplicate(&txn, &name, Some(id)).await?;
         let websites = req.websites.clone().unwrap_or_default();
         Self::validate_website_duplicate(&txn, &websites, Some(id)).await?;
         let package_id = req.package_id.unwrap_or_default();
-        let package = package_service::valid_tenant_package(&txn, package_id).await?;
+        let package =
+            package_service::valid_tenant_package(&txn, package_id, Some(old.package_id)).await?;
         let mut columns: Vec<(Column, sea_orm::Value)> = vec![
             (Column::Name, name.into()),
             (Column::PackageId, package_id.into()),
@@ -346,7 +365,7 @@ impl<'a> TenantAdminService<'a> {
 
     /// Java `deleteTenant`：系统租户不能删；不级联删除租户数据（与 Java 一致）。
     pub(super) async fn delete_tenant(&self, id: i64) -> Result<()> {
-        Self::validate_update_tenant(&self.ctx.db, id).await?;
+        Self::validate_update_tenant(&self.ctx.db, id, None).await?;
         repo::delete_by_ids(&self.ctx.db, &[id], self.caller.operator()).await?;
         Ok(())
     }
@@ -355,7 +374,7 @@ impl<'a> TenantAdminService<'a> {
     pub(super) async fn delete_tenant_list(&self, ids: &[Option<i64>]) -> Result<()> {
         for id in ids {
             let id = id.ok_or_else(|| Error::service(TENANT_NOT_EXISTS))?;
-            Self::validate_update_tenant(&self.ctx.db, id).await?;
+            Self::validate_update_tenant(&self.ctx.db, id, None).await?;
         }
         repo::delete_by_ids(
             &self.ctx.db,

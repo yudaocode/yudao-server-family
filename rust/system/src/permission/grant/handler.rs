@@ -7,7 +7,8 @@ use yudao_framework::security::Authorize;
 use axum::Router;
 use axum::extract::State;
 use axum::routing::{get, post};
-use sea_orm::TransactionTrait;
+use sea_orm::sea_query::LockType;
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::common::util::json::JsonLong;
@@ -81,7 +82,7 @@ async fn get_role_menu_list(
     let role = role::repo::select_by_id(&ctx.db, &caller.tenant, role_id).await?;
     let ids = match role {
         Some(role) if role.code == role_code::SUPER_ADMIN => JavaLongSet::from_ids(
-            menus_by_ids(&ctx.db, &all_menu_ids(&ctx).await?)
+            menus_by_ids(&ctx.db, &all_menu_ids(&ctx.db).await?)
                 .await?
                 .into_iter()
                 .map(|menu| menu.id),
@@ -91,11 +92,11 @@ async fn get_role_menu_list(
     Ok(CommonResult::success(Some(to_json(&ids))))
 }
 
-async fn all_menu_ids(ctx: &Ctx) -> Result<Vec<i64>> {
+async fn all_menu_ids<C: ConnectionTrait>(db: &C) -> Result<Vec<i64>> {
     use sea_orm::{EntityTrait, QueryFilter};
     Ok(menu::Entity::find()
         .filter(yudao_framework::db::not_deleted(menu::Entity))
-        .all(&ctx.db)
+        .all(db)
         .await?
         .into_iter()
         .map(|menu| menu.id)
@@ -114,12 +115,14 @@ async fn assign_role_menu(
         Error::internal("menuIds 为 null（Java 在 removeIf 处 NullPointerException）")
     })?;
     let tenant_id = caller.tenant.insert_id()?;
-    let allowed = match tenant_service::get_tenant_menu_ids(&ctx.db, tenant_id).await? {
-        Some(allowed) => allowed,
-        None => JavaLongSet::from_ids(all_menu_ids(&ctx).await?),
-    };
-    menu_ids.retain(|id| allowed.members().contains(id));
+    // 租户和套餐的共享锁保持到分配提交，避免套餐缩减后按旧清单再次授予菜单。
     let txn = ctx.db.begin().await?;
+    let allowed =
+        match tenant_service::get_tenant_menu_ids(&txn, tenant_id, Some(LockType::Share)).await? {
+            Some(allowed) => allowed,
+            None => JavaLongSet::from_ids(all_menu_ids(&txn).await?),
+        };
+    menu_ids.retain(|id| allowed.members().contains(id));
     service::assign_role_menu(
         &txn,
         &caller.tenant,
