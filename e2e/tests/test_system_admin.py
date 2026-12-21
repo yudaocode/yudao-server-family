@@ -20,7 +20,7 @@ import urllib.parse
 
 from e2e_support import (
     RowLock, create_admin, create_menu, create_role, create_tenant, create_user, grant_menu, grant_role, is_postgres, request, lock_key,
-    env, root_admin, run_sql, sql_string, wait_blocked_update,
+    env, postgres_lock_wait, root_admin, run_sql, sql_string, wait_blocked_update,
 )
 
 from test_auth_login import PERMISSION_INFO, UNAUTHORIZED, bearer, login, tenant_headers
@@ -520,7 +520,7 @@ class GatedSession(HeldSession):
         """此刻在等闸门的会话的连接编号。"""
         if is_postgres():
             probe = ("SELECT pid FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
-                     "AND wait_event_type = 'Lock' AND wait_event = 'advisory' "
+                     f"AND {postgres_lock_wait(advisory=True)} "
                      f"AND query LIKE '%pg_advisory_xact_lock(0, {lock_key(self.gate.name)})%';")
         else:
             state = "" if env("E2E_DB_KIND") == "tidb" else "AND STATE = 'User lock' "

@@ -209,10 +209,18 @@ def _rewrite_statement(statement):
     lock = re.fullmatch(r"DO GET_LOCK\('([^']+)', (\d+)\)", statement)
     if lock and lock.group(2) == "0":
         return f"DO 'BEGIN PERFORM pg_try_advisory_lock(0, {lock_key(lock.group(1))}); END'"
+    if lock and env("E2E_DB_KIND") == "opengauss":
+        # lockwait_timeout 需要管理员权限。仅为阻塞的这一条语句设置超时。
+        return (f"SET LOCAL statement_timeout = '{lock.group(2)}s'; "
+                f"DO 'BEGIN PERFORM pg_advisory_xact_lock(0, {lock_key(lock.group(1))}); END'; "
+                "SET LOCAL statement_timeout = DEFAULT")
     if lock:
         return (f"DO 'BEGIN PERFORM set_config(''lock_timeout'', ''{lock.group(2)}s'', true); "
                 f"PERFORM pg_advisory_xact_lock(0, {lock_key(lock.group(1))}); END'")
     kill = re.fullmatch(r"KILL (\d+)", statement)
+    if kill and env("E2E_DB_KIND") == "opengauss":
+        # 此库对已退出的线程也会报无权限，只向当前测试账号仍存在的连接发出终止请求。
+        return f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = {kill.group(1)} AND usename = current_user"
     if kill:
         return f"SELECT pg_terminate_backend({kill.group(1)})"
     return statement

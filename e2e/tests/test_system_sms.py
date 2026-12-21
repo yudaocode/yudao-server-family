@@ -7,7 +7,7 @@ import time
 import unittest
 import urllib.parse
 
-from e2e_support import env, is_postgres, run_sql, wait_blocked_update
+from e2e_support import env, is_postgres, postgres_lock_wait, run_sql, wait_blocked_update
 from support.tidb import block_sms_insert
 from test_auth_login import tenant_headers
 from apilog_fixtures import wait_rows
@@ -84,7 +84,7 @@ class SmsCodeTest(SmsCodeCases, unittest.TestCase):
                 # ORM 可能先查字段元数据，观察被挡住的元数据查询或模板读取。
                 deadline = time.monotonic() + 30
                 while run_sql("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
-                              f"AND wait_event_type = 'Lock' AND query LIKE '%{table}%';", rewrite=False)[-1][0] == "0":
+                              f"AND {postgres_lock_wait()} AND query LIKE '%{table}%';", rewrite=False)[-1][0] == "0":
                     if time.monotonic() > deadline:
                         raise AssertionError(f"没有观察到等待 {table} 表锁的会话")
                     time.sleep(0.05)

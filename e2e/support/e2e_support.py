@@ -14,7 +14,7 @@ from support.fixtures import (
 __all__ = [
     "RowLock", "SEQUENCE_OVERRIDES", "_docker", "_redis_cli", "aes_encrypt", "bcrypt_hash",
     "captcha_enabled", "create_admin", "create_menu", "create_role", "create_tenant", "create_user", "env",
-    "grant_menu", "grant_role", "is_mariadb", "is_postgres", "json_long", "lock_key", "postgres_sql", "redis_get",
+    "grant_menu", "grant_role", "is_mariadb", "is_postgres", "json_long", "lock_key", "postgres_lock_wait", "postgres_sql", "redis_get",
     "redis_ttl", "request", "reused_ticket_code", "root_admin", "run_sql", "server_bool", "server_env",
     "sql_string", "wait_blocked_update",
 ]
@@ -108,6 +108,20 @@ def _mysql_root(sql):
     return [line.split("\t") for line in output.splitlines()]
 
 
+def postgres_lock_wait(holder=None, advisory=False):
+    """pg_stat_activity 中实际等待锁的会话，可进一步限定持锁方或咨询锁。"""
+    if env("E2E_DB_KIND") == "opengauss":
+        # openGauss 5.0 通过线程等待视图给出阻塞它的会话，pg_stat_activity 只有 waiting。
+        blocker = (f" AND w.block_sessionid = (SELECT sessionid FROM pg_stat_activity WHERE pid = {int(holder)})"
+                   if holder is not None else "")
+        kind = " AND w.wait_event = 'advisory'" if advisory else ""
+        return ("waiting AND EXISTS (SELECT 1 FROM pg_thread_wait_status w WHERE w.tid = pg_stat_activity.pid "
+                f"AND w.wait_status = 'acquire lock'{kind}{blocker})")
+    blocker = f" AND {int(holder)} = ANY(pg_blocking_pids(pid))" if holder is not None else ""
+    kind = " AND wait_event = 'advisory'" if advisory else ""
+    return f"wait_event_type = 'Lock'{kind}{blocker}"
+
+
 def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, metadata=False):
     """等到另一个会话的语句阻塞在该表（另一个会话持有行锁、间隙锁、表锁）。
 
@@ -149,9 +163,8 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
         return run_sql(sql, rewrite=False)
 
     if is_postgres():
-        blocked_by = f"AND {int(holder)} = ANY(pg_blocking_pids(pid)) " if holder is not None else ""
         sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
-               f"AND wait_event_type = 'Lock' {blocked_by}AND ({like});")
+               f"AND {postgres_lock_wait(holder)} AND ({like});")
     elif env("E2E_DB_KIND") == "tidb":
         from support.tidb import lock_wait_sql
         sql = lock_wait_sql(table, holder, like)
