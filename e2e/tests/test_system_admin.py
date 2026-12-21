@@ -1744,9 +1744,11 @@ class UserTest(unittest.TestCase):
         self.assertEqual(api("PUT", "/system/user/profile/update-password", {"oldPassword": "pass1234",
                                                                              "newPassword": "pass5678"},
                              token, tenant_id), ok(True))
-        login_token(tenant_id, username, "pass5678")
         self.assertEqual(run_sql(f"SELECT nickname, avatar, updater FROM system_users WHERE id = {user_id};"),
                          [["改" + suffix, "http://a.com:8080/a.png", str(user_id)]])
+        # 匿名登录更新最后登录时间，此时没有已登录的操作人。
+        login_token(tenant_id, username, "pass5678")
+        self.assertEqual(run_sql(f"SELECT updater FROM system_users WHERE id = {user_id};"), [["NULL"]])
 
     def test_post_and_user_post(self):
         tenant_id, other, suffix = root_admin()["tenant_id"], create_tenant("e2e-up-" + tag()), tag()

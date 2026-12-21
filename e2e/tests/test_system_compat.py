@@ -105,7 +105,11 @@ class HistoricalNullSetTest(unittest.TestCase):
                 got = api("GET", "/system/role/get", token=token, tenant_id=tenant_id, query={"id": role_id})
                 self.assertEqual(got["code"], 0, got)
                 shown = got["data"]["dataScopeDeptIds"]
-                self.assertEqual(shown, [None] if stored == "[null]" else [None, dept] if dept % 16 else [dept, None])
+                # Long.hashCode 折叠高低位，HashMap 再扰动。与 null 同桶时保持插入顺序。
+                key_hash = (dept ^ (dept >> 32)) & 0xffffffff
+                bucket = (key_hash ^ (key_hash >> 16)) & 15
+                expected = [None, dept] if bucket else [dept, None]
+                self.assertEqual(shown, [None] if stored == "[null]" else expected)
                 page = api("GET", "/system/role/page", tenant_id=tenant_id,
                            query={"pageNo": 1, "pageSize": 10, "code": "e2e_role_"})
                 self.assertEqual(page["code"], 0, page)

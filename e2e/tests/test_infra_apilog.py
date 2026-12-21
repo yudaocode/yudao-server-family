@@ -78,7 +78,7 @@ class AccessLogTest(unittest.TestCase):
             "request_method": "GET", "request_url": PERMISSION_INFO,
             "request_params": '{"query":"{\\"x\\":\\"1,2\\"}","body":null}', "user_ip": "127.0.0.1",
             "operate_module": "管理后台 - 认证", "operate_name": "获取登录用户的权限信息", "operate_type": "1",
-            "result_code": "0", "result_msg": "", "creator": "", "tenant_id": self.tenant,
+            "result_code": "0", "result_msg": "", "creator": None, "tenant_id": self.tenant,
             "duration >= 0": "1", "end_time >= begin_time": "1"})
         self.assertEqual(rows[1], {
             **rows[0], "user_id": "0", "request_params": '{"query":null,"body":null}', "operate_module": None,

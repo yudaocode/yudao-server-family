@@ -240,13 +240,13 @@ class AuthLoginCases(LoginContract):
                          {"code": 405, "msg": "请求方法不正确:Request method 'GET' is not supported", "data": None})
         # Spring 6 不匹配尾斜杠：按不存在的路径返回 404，不做重定向
         self.assertEqual(request("GET", "/admin-api/system/tenant/simple-list/", headers=bearer(token)),
-                         {"code": 404, "msg": "请求地址不存在:admin-api/system/tenant/simple-list/", "data": None})
+                         {"code": 404, "msg": "请求地址不存在:admin-api/system/tenant/simple-list", "data": None})
         # Spring MVC 路径区分大小写、不匹配多余的结尾斜杠：按未匹配的路由处理，不能进到接口
         self.assertEqual(request("GET", "/ADMIN-API/system/auth/get-permission-info"), UNAUTHORIZED)
         self.assertEqual(request("GET", "/ADMIN-API/system/auth/get-permission-info", headers=bearer(token)),
                          {"code": 404, "msg": "请求地址不存在:ADMIN-API/system/auth/get-permission-info", "data": None})
         self.assertEqual(request("GET", PERMISSION_INFO + "/", headers=bearer(token)),
-                         {"code": 404, "msg": "请求地址不存在:admin-api/system/auth/get-permission-info/", "data": None})
+                         {"code": 404, "msg": "请求地址不存在:admin-api/system/auth/get-permission-info", "data": None})
         self.assertEqual(request("GET", "/Admin-Api/system/auth/login", headers=bearer(token)),
                          {"code": 404, "msg": "请求地址不存在:Admin-Api/system/auth/login", "data": None})
 

@@ -44,7 +44,7 @@ class RoutingHardeningTest(unittest.TestCase):
         for path in (SIMPLE_LIST + ".html", SIMPLE_LIST + "/", "/admin-api/system/tenant/Simple-List",
                      SIMPLE_LIST + "/extra", "/admin-api/system/tenant"):
             with self.subTest(path=path):
-                self.assertEqual(request("GET", path, headers=self.headers), not_found(path))
+                self.assertEqual(request("GET", path, headers=self.headers), not_found(path.rstrip("/")))
 
     def test_head_on_get_route(self):
         status, headers, payload = request("HEAD", SIMPLE_LIST, headers=self.headers, raw=True)
