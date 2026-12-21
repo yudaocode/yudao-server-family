@@ -19,7 +19,7 @@ import urllib.parse
 import zipfile
 
 from codegen_fixtures import fixture, setup_probes
-from e2e_support import create_tenant, is_postgres, request, root_admin, run_sql
+from e2e_support import create_tenant, env, is_postgres, request, root_admin, run_sql
 from test_auth_login import UNAUTHORIZED, bearer
 from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, root_token, tag
 
@@ -116,12 +116,22 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
         names = [item["name"] for item in body["data"]]
         expected = ["Probe_Upper", "probe_blank", "probe_colnull", "probe_multipk", "probe_nocomment", "probe_nopk",
                     "probe_types"]
-        if is_postgres():
-            # 分区表（relkind p）与分区都列出
+        if env("E2E_DB_KIND") == "opengauss":
+            # openGauss 的分区不是独立表。核实 2026 年分区的两个边界，列表只返回父表。
+            partitions = run_sql(
+                "SELECT p.relname, p.boundaries[1] FROM pg_partition p JOIN pg_class c ON c.oid = p.parentid "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() "
+                "AND c.relname = 'probe_part' AND p.parttype = 'p' ORDER BY p.boundaries[1];", rewrite=False)
+            self.assertEqual(partitions, [["probe_part_before", "2026-01-01"], ["probe_part_2026", "2027-01-01"]])
+            expected.insert(6, "probe_part")
+        elif is_postgres():
+            # PostgreSQL 把分区表（relkind p）和分区都登记为可独立访问的表。
             expected = expected[:6] + ["probe_part", "probe_part_2026"] + expected[6:]
         self.assertEqual([name for name in names if not name.startswith("probe_e2e_")], expected)
         self.assertEqual(names, sorted(names))  # String#compareTo：大写在前
         by_name = {item["name"]: item for item in body["data"]}
+        if is_postgres():
+            self.assertEqual(by_name["probe_part"]["comment"], "分区表")
         self.assertCountEqual(list(by_name["probe_types"]), ["name", "comment"])
         self.assertEqual(by_name["probe_nopk"]["comment"], "无主键\t两行")
         self.assertEqual(by_name["probe_blank"]["comment"], "")

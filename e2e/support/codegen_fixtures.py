@@ -75,6 +75,16 @@ PROBE_DDL = [
     "CREATE VIEW probe_view AS SELECT id FROM probe_types",
 ]
 
+# openGauss 在父表 DDL 内声明分区，子分区存入 pg_partition，不能单独 CREATE TABLE ... PARTITION OF。
+_PARTITION_TABLE = "CREATE TABLE probe_part (id bigint NOT NULL, d date NOT NULL) PARTITION BY RANGE (d)"
+_PARTITION_DDL = [
+    _PARTITION_TABLE + " (PARTITION probe_part_before VALUES LESS THAN ('2026-01-01'), "
+                       "PARTITION probe_part_2026 VALUES LESS THAN ('2027-01-01'))",
+] if os.environ.get("E2E_DB_KIND") == "opengauss" else [
+    _PARTITION_TABLE,
+    "CREATE TABLE probe_part_2026 PARTITION OF probe_part FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+]
+
 # 表、字段与 Rust 侧 PROBE_DDL_POSTGRES 一致（字段推导对照同一份 Java 结果）
 PROBE_DDL_POSTGRES = [
     "CREATE TYPE e2e_cg_mood AS ENUM ('a', 'b')",
@@ -163,10 +173,8 @@ PROBE_DDL_POSTGRES = [
     'CREATE TABLE "Probe_Upper" ("Id" bigint NOT NULL PRIMARY KEY)',
     """COMMENT ON TABLE "Probe_Upper" IS '大写表名'""",
     """COMMENT ON COLUMN "Probe_Upper"."Id" IS '编号'""",
-    # 分区表与分区都列出
-    "CREATE TABLE probe_part (id bigint NOT NULL, d date NOT NULL) PARTITION BY RANGE (d)",
+    *_PARTITION_DDL,
     "COMMENT ON TABLE probe_part IS '分区表'",
-    "CREATE TABLE probe_part_2026 PARTITION OF probe_part FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
     # 列表时按名排除的表；视图、物化视图不列出
     "CREATE TABLE act_e2e_cg (id int PRIMARY KEY)",
     'CREATE TABLE "QRTZ_E2E_CG" (id int PRIMARY KEY)',
