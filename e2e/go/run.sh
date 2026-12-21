@@ -309,12 +309,17 @@ elif [[ "$DB_KIND" == postgresql ]]; then
     "$DB_IMAGE")"
   DB_PORT="$(docker_cmd port "$CONTAINER_ID" 5432/tcp | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
 else
+  db_args=(--character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci)
+  # 停机用例需要查询被阻塞的插入与持锁会话。MariaDB 默认关闭元数据锁观测。
+  if [[ "$DB_KIND" == mariadb && "${E2E_NATIVE:-}" == test_app_shutdown ]]; then
+    db_args+=(--performance-schema=ON --performance-schema-instrument=wait/lock/metadata/sql/mdl=ON)
+  fi
   CONTAINER_ID="$(docker_cmd run -d \
     --name "$CONTAINER_NAME" --label "$RUN_LABEL" \
     --env-file "$ENV_FILE" \
     -p 127.0.0.1::3306 \
     -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
-    "$DB_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci)"
+    "$DB_IMAGE" "${db_args[@]}")"
   DB_PORT="$(docker_cmd port "$CONTAINER_ID" 3306/tcp | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
 fi
 [[ -n "$DB_PORT" ]] || fail "取不到数据库映射端口"

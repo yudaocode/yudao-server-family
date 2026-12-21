@@ -128,6 +128,9 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
     maria_row_lock = holder is not None and not metadata and env("E2E_DB_KIND") == "mariadb"
     if maria_row_lock:
         column = "r.trx_query"
+    elif metadata and env("E2E_DB_KIND") == "mariadb":
+        # MariaDB 执行预编译语句时 threads.PROCESSLIST_INFO 为空，按同一连接读取实际 SQL。
+        column = "(SELECT INFO FROM information_schema.PROCESSLIST WHERE ID = r.PROCESSLIST_ID)"
     elif env("E2E_DB_KIND") == "tidb":
         column = "p.info"
     # 不同驱动可能拆行、加标识符引号，或使用 LOCK IN SHARE MODE。
