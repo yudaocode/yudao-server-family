@@ -26,7 +26,7 @@ final class ConnectionFactory
             'default' => 'main',
             'connections' => [
                 'main' => [
-                    'type' => $db['scheme'],
+                    'type' => $db['scheme'] === DbType::POSTGRE_SQL ? PostgresConnection::class : $db['scheme'],
                     'hostname' => $db['host'],
                     'hostport' => (string) $db['port'],
                     'database' => $db['database'],

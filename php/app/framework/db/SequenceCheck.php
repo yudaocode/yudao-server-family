@@ -45,12 +45,20 @@ final class SequenceCheck
         if (!$conn instanceof PDOConnection) {
             throw new \LogicException('不支持的数据库连接类型：' . $conn::class);
         }
+        // openGauss 5.0 的兼容版本为 9.2，没有 PostgreSQL 的分区目录和 row_security_active。
+        // 只要表开启行级安全就保守地标记为可能读不全，包括当前账号是属主的情况。
+        $legacy = version_compare((string) $conn->connect()->getAttribute(\PDO::ATTR_SERVER_VERSION), '10', '<');
+        $partition = $legacy ? '' : 'AND (NOT c.relispartition
+            OR (SELECT root.relnamespace FROM pg_catalog.pg_class root WHERE root.oid = pg_catalog.pg_partition_root(c.oid)) <> n.oid)';
+        $security = $legacy
+            ? "EXISTS (SELECT 1 FROM pg_options_to_table((SELECT reloptions FROM pg_class WHERE oid = ?::regclass))
+                WHERE option_name = 'enable_rowsecurity' AND option_value::boolean)"
+            : 'row_security_active(?::regclass)';
         $tenantColumns = [['system_tenant', 'id']];
         $rows = $conn->query("SELECT CAST(c.relname AS text) AS name FROM pg_catalog.pg_class c
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-            WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND (NOT c.relispartition
-              OR (SELECT root.relnamespace FROM pg_catalog.pg_class root WHERE root.oid = pg_catalog.pg_partition_root(c.oid)) <> n.oid)
+            WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') {$partition}
               AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
               AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
             ORDER BY 1");
@@ -68,7 +76,7 @@ final class SequenceCheck
             $unreadable = [];
             foreach ($columns as [$table, $column]) {
                 try {
-                    $row = $conn->query('SELECT CAST(MAX(' . self::quote($column) . ') AS BIGINT) AS used, row_security_active(?::regclass) AS hidden FROM '
+                    $row = $conn->query('SELECT CAST(MAX(' . self::quote($column) . ") AS BIGINT) AS used, {$security} AS hidden FROM "
                         . self::quote($table), [self::quote($table)])[0] ?? [];
                 } catch (\Exception $e) {
                     // 自动提交下单条语句失败不影响后续语句
@@ -81,7 +89,7 @@ final class SequenceCheck
                 }
             }
             try {
-                [$next, $unknown] = self::nextValue($conn, $sequence);
+                [$next, $unknown] = self::nextValue($conn, $sequence, $legacy);
             } catch (\Exception $e) {
                 [$next, $unknown] = [null, '读取序列出错：' . self::firstLine($e)];
             }
@@ -133,8 +141,8 @@ final class SequenceCheck
         }
 
         return $item['sequence'] . '：下一个值 ' . $item['next'] . ' 不大于' . $usedText . ($partial ? '（实际只会更大）' : '') . '，' . $item['effect']
-            . '。请部署方停止全部写入后执行 ' . self::AFTER_IMPORT_SCRIPT . ' 校准（只前移、可重复执行，psql -X -v ON_ERROR_STOP=1 -d <库名> -f '
-            . self::AFTER_IMPORT_SCRIPT . '）' . $notes;
+            . '。请部署方停止全部写入后校准序列（只前移，以下命令仅用于 PostgreSQL，openGauss 请按实际已用编号单独校准）：psql -X -v ON_ERROR_STOP=1 -d <库名> -f '
+            . self::AFTER_IMPORT_SCRIPT . $notes;
     }
 
     /**
@@ -144,9 +152,14 @@ final class SequenceCheck
      *
      * @return array{?int, ?string} [下一个值, 读不到时的原因]
      */
-    private static function nextValue(PDOConnection $conn, string $sequence): array
+    private static function nextValue(PDOConnection $conn, string $sequence, bool $legacy): array
     {
-        $row = $conn->query("SELECT s.last_value, s.increment_by, has_sequence_privilege(c.oid, 'SELECT') AS selectable,
+        // 旧版没有 pg_sequences，步长与取号状态都在序列本身，只有 USAGE 权限时无法判断。
+        $row = $legacy
+            ? $conn->query('SELECT last_value, increment_by, is_called FROM ' . self::quote($sequence)
+                . ' WHERE (SELECT relnamespace FROM pg_class WHERE oid = ?::regclass) = '
+                . '(SELECT oid FROM pg_namespace WHERE nspname = current_schema())', [$sequence])[0] ?? null
+            : $conn->query("SELECT s.last_value, s.increment_by, has_sequence_privilege(c.oid, 'SELECT') AS selectable,
                 has_sequence_privilege(c.oid, 'USAGE') AS usable
             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_catalog.pg_sequences s ON s.schemaname = n.nspname AND s.sequencename = c.relname
@@ -158,8 +171,8 @@ final class SequenceCheck
         if ($increment !== 1) {
             return [null, '步长是 ' . $increment . '，不是根 SQL 的默认步长 1；校准脚本只支持步长 1，请先恢复步长'];
         }
-        if (self::truthy($row['selectable'])) {
-            $state = $conn->query('SELECT last_value, is_called FROM ' . self::quote($sequence))[0]
+        if ($legacy || self::truthy($row['selectable'])) {
+            $state = $legacy ? $row : $conn->query('SELECT last_value, is_called FROM ' . self::quote($sequence))[0]
                 ?? throw new \RuntimeException('读不到序列 ' . $sequence);
 
             return [(int) $state['last_value'] + (self::truthy($state['is_called']) ? 1 : 0), null];
