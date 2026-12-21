@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use tracing::Instrument;
 
 use super::access::{
     AccessLogDisabled, AccessLogOperateType, AccessLogSanitizeKeys, ApiAccessLog, HandlerResolved,
@@ -282,6 +283,18 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
     if !is_api(&path) {
         return next.run(request).await;
     }
+    // Hyper 在客户端断开时会丢弃请求 future。写请求同 Servlet 一样完成处理并记录真实结果，
+    // 读请求（含长连接）仍随客户端断开释放。
+    if request.method().is_safe() {
+        return handle_and_log(state, request, next, path).await;
+    }
+    match tokio::spawn(handle_and_log(state, request, next, path).in_current_span()).await {
+        Ok(response) => response,
+        Err(error) => crate::Error::internal(error).into_response(),
+    }
+}
+
+async fn handle_and_log(state: ApiLog, request: Request, next: Next, path: String) -> Response {
     let begin = now();
     let started = Instant::now();
     let method = request.method().clone();
@@ -788,6 +801,51 @@ mod tests {
         fn write_error(&self, _log: ApiErrorLog) -> BoxFuture<'_, Result<()>> {
             Box::pin(async { Ok(()) })
         }
+    }
+
+    #[tokio::test]
+    async fn disconnected_write_logs_result() {
+        use tokio::sync::Notify;
+        use tower::ServiceExt;
+
+        let rows = AccessRows::default();
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let handler = {
+            let started = started.clone();
+            let release = release.clone();
+            move || async move {
+                started.notify_one();
+                release.notified().await;
+                crate::Error::bad_request("套餐使用中".to_owned())
+            }
+        };
+        let app = Router::new()
+            .route("/admin-api/package", axum::routing::delete(handler))
+            .layer(axum::middleware::from_fn_with_state(
+                ApiLog::new(rows.clone(), true, "test"),
+                api_log,
+            ));
+        let request = Request::delete("/admin-api/package")
+            .body(Body::empty())
+            .unwrap();
+        let client = tokio::spawn(app.oneshot(request));
+        started.notified().await;
+        client.abort();
+        assert!(client.await.unwrap_err().is_cancelled());
+        assert!(rows.0.lock().unwrap().is_empty());
+        release.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while rows.0.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("客户端断开后仍应记真实结果");
+        let stored = rows.0.lock().unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].result_code, 400);
+        assert_eq!(stored[0].result_msg, "套餐使用中");
     }
 
     /// 匹配到处理器的请求取 Java 路由表的模块、操作名、操作分类与开关；过滤器阶段结束、没有匹配到路由的
