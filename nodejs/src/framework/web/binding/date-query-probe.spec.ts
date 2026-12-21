@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ServiceException, SystemError } from '../../common/exception/service-exception.js';
 import { coerceField, decodeJsonBytes } from '../json/json-decode.js';
-import { PAGE_REQ_VO_ANNOTATIONS, type ParamSource, QueryBinder } from './request-params.js';
+import { PAGE_REQ_VO_ANNOTATIONS, type ParamSource, QueryBinder, SCHEMA_THEN_DATE_TIME_FORMAT } from './request-params.js';
 
 const rows = readFileSync(new URL('./testdata/date-query-java-probe.tsv', import.meta.url), 'utf8')
   .split('\n')
@@ -178,6 +178,27 @@ describe('代码生成 DATE 列与 Java MVC 实跑对照', () => {
             `Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [${shown}]`;
       expect(actual, input).toBe(want);
     }
+  });
+
+  // Java 9be291b8 生成 VO 的下标写法（output/astra-four/checklist/java/probe.log）。
+  it.each([
+    ['shipDate', 'LocalDate'],
+    ['checkTime', 'LocalDateTime'],
+  ] as const)('生成范围字段 %s 的元素错误按声明顺序带上两个注解', (name, type) => {
+    const actual = outcome(() => {
+      const query = new QueryBinder(source(`${name}[0]=bad`));
+      if (type === 'LocalDate') {
+        query.dateRange(name, SCHEMA_THEN_DATE_TIME_FORMAT);
+      } else {
+        query.timeRange(name, SCHEMA_THEN_DATE_TIME_FORMAT);
+      }
+      query.done();
+    });
+    expect(actual).toBe(
+      `BAD 请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'java.time.${type}' for property '${name}[0]'; ` +
+        'Failed to convert from type [java.lang.String] to type [@io.swagger.v3.oas.annotations.media.Schema ' +
+        `@org.springframework.format.annotation.DateTimeFormat java.time.${type}] for value [bad]`,
+    );
   });
 
   /**

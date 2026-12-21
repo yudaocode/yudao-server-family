@@ -257,10 +257,10 @@ export const DATE_TIME_FORMAT_ONLY: readonly string[] = [DATE_TIME_FORMAT];
  * 时间字段先 `@Schema` 后 `@DateTimeFormat`（pageReqVO.vm 的 BETWEEN 字段，及 UserPageReqVO 等手写 VO）：Spring 按字段上声明的
  * 顺序写出注解（TypeDescriptor#toString），各 VO 的顺序见 e2e/support/fixtures/hand_datetime_java_probe.tsv。
  */
-export const SCHEMA_THEN_DATE_TIME_FORMAT: readonly string[] = [PAGE_REQ_VO_ANNOTATIONS[0] ?? '', DATE_TIME_FORMAT];
+export const SCHEMA_THEN_DATE_TIME_FORMAT: readonly string[] = [...PAGE_REQ_VO_ANNOTATIONS, DATE_TIME_FORMAT];
 
 /** 时间字段先 `@DateTimeFormat` 后 `@Schema`（DictTypePageReqVO、TenantPageReqVO、JobLogPageReqVO 等）。 */
-export const DATE_TIME_FORMAT_THEN_SCHEMA: readonly string[] = [DATE_TIME_FORMAT, PAGE_REQ_VO_ANNOTATIONS[0] ?? ''];
+export const DATE_TIME_FORMAT_THEN_SCHEMA: readonly string[] = [DATE_TIME_FORMAT, ...PAGE_REQ_VO_ANNOTATIONS];
 
 /** `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：两端都可能为空，值为本地时间文本。 */
 export type TimeRange = readonly [string | null, string | null];
