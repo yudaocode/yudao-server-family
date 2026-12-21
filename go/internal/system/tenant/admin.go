@@ -61,7 +61,7 @@ func (s *Service) CreateTenant(ctx context.Context, op operatelog.Request, req *
 		row := &tenantRow{
 			ID:   db.AutoID(req.ID),
 			Name: *req.Name, ContactName: *req.ContactName, ContactMobile: req.ContactMobile, Status: int(*req.Status),
-			Websites: websitesText(req.Websites), PackageID: *req.PackageID, ExpireTime: *req.ExpireTime, AccountCount: int(*req.AccountCount),
+			Websites: websitesText(req.Websites), PackageID: *req.PackageID, ExpireTime: req.ExpireTime.Round(time.Microsecond), AccountCount: int(*req.AccountCount),
 		}
 		if err := db.InsertRow(tx.WithContext(ctx), model.TableTenant, row, op.Operator()); err != nil {
 			return err
@@ -146,7 +146,7 @@ func (s *Service) UpdateTenant(ctx context.Context, operator *int64, req *Tenant
 		}
 		values := map[string]any{
 			"name": *req.Name, "contact_name": *req.ContactName, "status": *req.Status, "package_id": *req.PackageID,
-			"expire_time": *req.ExpireTime, "account_count": *req.AccountCount,
+			"expire_time": req.ExpireTime.Round(time.Microsecond), "account_count": *req.AccountCount,
 		}
 		db.SetIfNotNil(values, "contact_mobile", req.ContactMobile)
 		if req.Websites != nil {

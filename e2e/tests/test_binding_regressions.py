@@ -6,7 +6,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from e2e_support import (create_tenant, create_user, is_postgres, request, root_admin, run_sql, server_bool, server_env,
+from e2e_support import (create_tenant, create_user, is_mariadb, is_postgres, request, root_admin, run_sql, server_bool, server_env,
                           sql_string)
 from test_auth_login import bearer
 from test_infra_sse import Stream, compact, connected_id, event_frame, new_admin
@@ -369,7 +369,7 @@ class BindingTest(Base):
             ("2099-01-01T10:20:30.123456789+08:00",
              server_wall(2099, 1, 1, 2, 20, 30) + (".123457" if is_postgres() else "")),
             ("2099-01-01T02:20:30.5Z", server_wall(2099, 1, 1, 2, 20, 30) + ".5" if is_postgres()
-             else server_wall(2099, 1, 1, 2, 20, 31)),
+             else server_wall(2099, 1, 1, 2, 20, 30 if is_mariadb() else 31)),
             ("2099-01-01T07:50:30+05:30[Asia/Kolkata]", server_wall(2099, 1, 1, 2, 20, 30)),
             # JDK 25 实测：进入 ISO 分支后偏移 Z 不区分大小写
             ("2099-01-01T02:20:30z", server_wall(2099, 1, 1, 2, 20, 30)),

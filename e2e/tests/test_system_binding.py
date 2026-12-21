@@ -2,7 +2,7 @@
 
 import unittest
 
-from e2e_support import _redis_cli, create_menu, create_role, create_tenant, create_user, is_postgres, root_admin, run_sql, sql_string
+from e2e_support import _redis_cli, create_menu, create_role, create_tenant, create_user, is_mariadb, is_postgres, root_admin, run_sql, sql_string
 from test_system_admin import (FORBIDDEN, SYSTEM_ERROR, api, count, create_dept, error, granted_user, invalid,
                                login_token, ok, role_menus, tag)
 
@@ -516,7 +516,7 @@ class TenantWireTest(unittest.TestCase):
                          {"id": tenant_id, "name": body["name"], "contactName": body["contactName"],
                           "contactMobile": "13800000000", "status": 0, "websites": [site_1, site_2],
                           # MySQL datetime 把 .600 舍入到下一秒；PostgreSQL timestamp 原样存毫秒，读出同 Java
-                          "packageId": package_id, "expireTime": 4070908800600 if is_postgres() else 4070908801000,
+                          "packageId": package_id, "expireTime": 4070908800600 if is_postgres() else 4070908800000 if is_mariadb() else 4070908801000,
                           "accountCount": 5})
         self.assertEqual(self.call("POST", "/system/tenant/create",
                                    self.tenant_body(package_id, name="e2e-api-other-" + self.suffix, websites=[site_2])),

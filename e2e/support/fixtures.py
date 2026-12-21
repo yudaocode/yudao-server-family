@@ -72,8 +72,12 @@ def _docker(*args, input_bytes=None, extra_env=None):
     return result.stdout.decode("utf-8")
 
 
+def is_mariadb():
+    return os.environ.get("E2E_DB_KIND") == "mariadb"
+
+
 def mysql_client():
-    return "mariadb" if os.environ.get("E2E_DB_KIND") == "mariadb" else "mysql"
+    return "mariadb" if is_mariadb() else "mysql"
 
 
 def is_postgres():

@@ -6,7 +6,7 @@ import time
 
 from support.fixtures import (
     SEQUENCE_OVERRIDES, _docker, _redis_cli, aes_encrypt, bcrypt_hash, create_admin, create_menu,
-    create_role, create_tenant, create_user, env, grant_menu, grant_role, is_postgres, json_long, mysql_client,
+    create_role, create_tenant, create_user, env, grant_menu, grant_role, is_mariadb, is_postgres, json_long, mysql_client,
     lock_key, postgres_sql, redis_get, redis_ttl, request, root_admin, run_sql, server_env, sql_string,
 )
 
@@ -14,7 +14,7 @@ from support.fixtures import (
 __all__ = [
     "RowLock", "SEQUENCE_OVERRIDES", "_docker", "_redis_cli", "aes_encrypt", "bcrypt_hash",
     "captcha_enabled", "create_admin", "create_menu", "create_role", "create_tenant", "create_user", "env",
-    "grant_menu", "grant_role", "is_postgres", "json_long", "lock_key", "postgres_sql", "redis_get",
+    "grant_menu", "grant_role", "is_mariadb", "is_postgres", "json_long", "lock_key", "postgres_sql", "redis_get",
     "redis_ttl", "request", "reused_ticket_code", "root_admin", "run_sql", "server_bool", "server_env",
     "sql_string", "wait_blocked_update",
 ]
