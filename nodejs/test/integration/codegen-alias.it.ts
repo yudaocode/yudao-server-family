@@ -2,11 +2,17 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
+import ExcelJS from 'exceljs';
+import type { Response } from 'express';
 import type { DataSource } from 'typeorm';
 import { expect, it } from 'vitest';
 
+import { lookupRoute } from '../../src/framework/apilog/routes.js';
 import type { PageResult } from '../../src/framework/common/pojo/page-result.js';
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
+import { registeredRoutes } from '../../src/framework/web/route.js';
+import type { WebContext } from '../../src/framework/web/web-context.js';
+import { dictUtils, fakeCtx, fakeResponse } from '../support/excel-wire.js';
 import { execute, type GenColumnInput } from '../../src/infra/codegen/engine/engine.js';
 import { clock, connect, disconnect, exec, isPostgres, suffix } from './support.js';
 
@@ -47,7 +53,13 @@ async function generate(directory: string, tableName: string, db: DataSource) {
     AliasService: new (source: DataSource, repository: unknown, zone: typeof clock) => AliasService;
   };
   const { aliasResp } = await import(join(directory, 'alias.dto.ts')) as { aliasResp: (row: unknown) => unknown };
-  return { service: new AliasService(db, new AliasRepository(), clock), aliasResp };
+  const { AliasController } = await import(join(directory, 'alias.controller.ts')) as {
+    AliasController: new (service: AliasService, dicts: typeof dictUtils, zone: typeof clock) => {
+      exportAliasExcel(ctx: WebContext, response: Response): Promise<void>;
+    };
+  };
+  const service = new AliasService(db, new AliasRepository(), clock);
+  return { service, aliasResp, controller: new AliasController(service, dictUtils, clock) };
 }
 
 it('生成的业务别名独立于审计字段，创建、修改、详情与分页都按物理列读写', async () => {
@@ -63,7 +75,7 @@ it('生成的业务别名独立于审计字段，创建、修改、详情与分�
     if (isPostgres()) {
       await db.query(`CREATE SEQUENCE ${table}_seq OWNED BY ${table}.id`);
     }
-    const { service, aliasResp } = await generate(join(directory, 'alias'), table, db);
+    const { service, aliasResp, controller } = await generate(join(directory, 'alias'), table, db);
     const tenant = TenantScope.of(1n);
     const id = await service.createAlias(tenant, 42n, { id: null, creator: 'business', normalPrice: 'ordinary' });
     const check = async (creator: string, normalPrice: string) => {
@@ -82,6 +94,26 @@ it('生成的业务别名独立于审计字段，创建、修改、详情与分�
     await check('business', 'ordinary');
     await service.updateAlias(tenant, 43n, { id, creator: 'after', normalPrice: 'updated' });
     await check('after', 'updated');
+    const path = '/admin-api/shop/alias/export-excel';
+    expect(registeredRoutes().find((route) => route.path === path)?.access.permissions).toEqual(['shop:alias:export']);
+    expect(lookupRoute('GET', path)).toMatchObject({ operateType: 5, name: '导出别名 Excel' });
+    const exportRows = async (scope: TenantScope, params: Record<string, string>) => {
+      const context = fakeCtx([], params);
+      context.tenantScope = async () => scope;
+      const out = fakeResponse();
+      await controller.exportAliasExcel(context, out.response);
+      expect(out.statusCode).toBe(200);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(out.body as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+      return workbook.worksheets[0]!.getSheetValues().slice(1);
+    };
+    await service.createAlias(tenant, 88n, { id: null, creator: 'second', normalPrice: 'other' });
+    expect(await exportRows(tenant, { pageSize: '1' })).toHaveLength(3);
+    const filtered = await exportRows(tenant, { creator: 'after' });
+    expect(filtered).toHaveLength(2);
+    expect(filtered[1]).toEqual([undefined, String(id), '42', 'after', 'updated']);
+    expect(await exportRows(TenantScope.of(2n), {})).toHaveLength(1);
+    await expect(exportRows(tenant, { pageNo: '0' })).rejects.toThrow('请求参数不正确');
   } finally {
     await rm(directory, { recursive: true, force: true });
     await disconnect(resources);

@@ -1,18 +1,23 @@
 import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 
+import { LocalDate } from '../common/util/date/local-date.js';
 import { SystemError } from '../common/exception/service-exception.js';
 import type { DictDataItem, DictDataSource } from '../dict/dict-data-source.js';
 import { DictFrameworkUtils } from '../dict/dict-framework-utils.js';
 import { zipEntry } from '../../../test/excel/xlsx-fixtures.js';
 import {
+  booleanColumn,
+  dateColumn,
   dateTimeColumn,
   dictColumn,
   type ExcelSheetDef,
   type ExcelWriteContext,
   integerColumn,
   longColumn,
+  multiDictColumn,
   stringColumn,
+  timeColumn,
 } from './excel-column.js';
 import { exportExcel, escapeOoxmlText, EXCEL_CONTENT_TYPE, javaUrlEncode, writeExcel } from './excel-writer.js';
 import { javaLocalDateTimeToString, parseWallTime, poiExcelSerial } from './local-date-time.js';
@@ -264,4 +269,29 @@ describe('文本转义（POI utfEncode）', () => {
     expect(escapeOoxmlText('😀')).toBe('😀');
     expect(escapeOoxmlText('x\uDC00y')).toBe('x?y');
   });
+});
+
+it('生成物的布尔、日期、时刻及多值字典按 Java ExcelUtils 输出', async () => {
+  const sheet: ExcelSheetDef<number> = {
+    fileName: '示例.xls',
+    sheetName: '数据',
+    columns: [
+      booleanColumn('开关', (row) => row === 1),
+      dateColumn('日期', () => LocalDate.of(2026, 2, 3)),
+      timeColumn('时刻', () => '10:20:30'),
+      multiDictColumn('标签', 'common_status', (row) => [' 0', null, '', row, 0n]),
+    ],
+  };
+  const buffer = await writeExcel(sheet, [1, 9], context());
+  const xml = zipEntry(buffer, 'xl/worksheets/sheet1.xml') as string;
+  expect(xml).toContain('t="b"><v>1</v>');
+  expect(xml).toContain('<v>46056</v>');
+  expect(xml).toContain('<v>25569.430902777778</v>');
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+  const rows = workbook.worksheets[0]!;
+  expect(rows.getCell('B2').numFmt).toBe('yyyy-MM-dd');
+  expect(rows.getCell('C2').numFmt).toBe('HH:mm:ss');
+  expect(rows.getCell('D2').value).toBe('开启、关闭、开启');
+  expect(rows.getCell('D3').value).toBe('');
 });

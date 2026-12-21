@@ -100,7 +100,10 @@ function cellWidth(cell: ExcelCell): number {
     case 'text':
       return utf8Length(cell.text);
     case 'number':
+    case 'boolean':
       return utf8Length(String(cell.value));
+    case 'date':
+    case 'time':
     case 'datetime':
       return utf8Length(javaLocalDateTimeToString(cell.value));
     default:
@@ -152,11 +155,14 @@ export async function writeExcel<T>(
           cell.value = checkedText(cellDef.text, `${c + 1}:${r + 2}`);
           break;
         case 'number':
+        case 'boolean':
           cell.value = cellDef.value;
           break;
+        case 'date':
+        case 'time':
         case 'datetime':
           cell.value = poiExcelSerial(cellDef.value);
-          cell.numFmt = dateFormat;
+          cell.numFmt = cellDef.kind === 'date' ? 'yyyy-MM-dd' : cellDef.kind === 'time' ? 'HH:mm:ss' : dateFormat;
           break;
         default:
           if (options.poiExactCells === true) {

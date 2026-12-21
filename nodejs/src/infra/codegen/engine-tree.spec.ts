@@ -146,6 +146,11 @@ describe('树表代码生成', () => {
     expect(controller).not.toContain('/page');
     expect(controller).not.toContain('delete-list');
     expect(controller).toContain('const req: Demo01ContactListQuery = {');
+    expect(controller).toContain("'/infra/demo01-contact/export-excel', requirePermission('infra:demo01-contact:export')");
+    expect(controller).toContain('const rows = await this.service.getDemo01ContactList(ts, req);');
+    expect(controller).toContain("multiDictColumn('标签'");
+    expect(controller).toContain('jsonArrayText(row.refIds)');
+    expect(controller).not.toContain('PAGE_SIZE_NONE');
   });
 
   it('后端 repository：列表查询、按父级计数与按父级加名字查询', () => {

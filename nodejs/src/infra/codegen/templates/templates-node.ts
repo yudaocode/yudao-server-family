@@ -1254,6 +1254,30 @@ function subRoutes(si: SubInfo, erp: boolean, route: (method: string, path: stri
 `;
 }
 
+/** respVO.vm：按响应列的声明顺序写入，字段值取生成的响应对象。 */
+function excelColumn(c: NodeColumn, primary: boolean, n: Names): string {
+  const head = str(c.column.columnComment);
+  const value = member('row', c.column.javaField);
+  const type = respField(c, primary, n).type.split(' ')[0];
+  if (c.collection && !c.fixed) {
+    return c.column.dictType
+      ? `multiDictColumn(${head}, ${str(c.column.dictType)}, (row) => ${value})`
+      : `stringColumn(${head}, (row) => jsonArrayText(${value}))`;
+  }
+  if (c.column.dictType) {
+    const key = type === 'Date' || type === 'LocalDate' ? `${value}?.toString()` : value;
+    return `dictColumn(${head}, ${str(c.column.dictType)}, (row) => ${key})`;
+  }
+  let method = 'stringColumn';
+  if (type === 'Date') method = 'dateTimeColumn';
+  else if (type === 'LocalDate') method = 'dateColumn';
+  else if (type === 'bigint') method = 'longColumn';
+  else if (type === 'number') method = 'integerColumn';
+  else if (type === 'boolean') method = 'booleanColumn';
+  else if (c.column.javaType === 'LocalTime') method = 'timeColumn';
+  return `${method}(${head}, (row) => ${value})`;
+}
+
 function controllerFile(ctx: GenContext, n: Names, subs: readonly SubInfo[]): string {
   const s = n.struct;
   const tree = ctx.treeParentColumn !== null;
@@ -1265,9 +1289,29 @@ function controllerFile(ctx: GenContext, n: Names, subs: readonly SubInfo[]): st
       ? `@Route(${str(method)}, ${str(`/app-api${ctx.baseUrl}${path}`)}, AUTHENTICATED, { api: false })`
       : `@Route(${str(method)}, ${str(ctx.baseUrl + path)}, requirePermission(${str(`${ctx.permissionPrefix}:${op}`)}))`;
   const binds = n.page.map((c) => `      ${key(c.column.javaField)}: ${pageQuery(c).bind},\n`).join('');
-  const body = `${app ? '/** 用户 App 的接口：只要求登录（Java app 控制器不带 @PreAuthorize）。 */\n' : ''}@Controller()
+  const columns = n.resp.map(([c, primary]) => `    ${excelColumn(c, primary, n)},\n`).join('');
+  const exportPath = str(`${app ? '/app-api' : '/admin-api'}${ctx.baseUrl}/export-excel`);
+  const moduleName = str(`${app ? '用户 App' : '管理后台'} - ${ctx.table.classComment}`);
+  const body = `const EXCEL: ExcelSheetDef<${s}RespVO> = {
+  fileName: ${str(ctx.table.classComment + '.xls')},
+  sheetName: '数据',
+  columns: [
+${columns}  ],
+};
+
+registerRouteMeta('GET', ${exportPath}, {
+  module: ${moduleName},
+  name: ${str('导出' + ctx.table.classComment + ' Excel')},
+  operateType: OperateType.EXPORT,
+});
+
+${app ? '/** 用户 App 的接口：只要求登录（Java app 控制器不带 @PreAuthorize）。 */\n' : ''}@Controller()
 export class ${s}Controller {
-  constructor(@Inject(${s}Service) private readonly service: ${s}Service) {}
+  constructor(
+    @Inject(${s}Service) private readonly service: ${s}Service,
+    @Inject(DictFrameworkUtils) private readonly dicts: DictFrameworkUtils,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+  ) {}
 
   ${route('POST', '/create', 'create')}
   async create${s}(@Ctx() ctx: WebContext, @JsonBody(${s}SaveReqVO) req: ${s}SaveReqVO): Promise<CommonResult<bigint>> {
@@ -1310,37 +1354,56 @@ ${
     return success(row === null ? null : ${resp}(row));
   }
 
+  private bindQuery(ctx: WebContext): ${s}${tree ? 'List' : 'Page'}Query {
+    const query = ctx.query();
+    const req: ${s}${tree ? 'List' : 'Page'}Query = {
+${tree ? '' : `      ${n.fixed.page}: query.page(true),\n`}${binds}    };
+    query.done();
+    return req;
+  }
+
 ${
   tree
     ? `  ${route('GET', '/list', 'query')}
   async get${s}List(@Ctx() ctx: WebContext): Promise<CommonResult<${s}RespVO[]>> {
-    const query = ctx.query();
-    const req: ${s}ListQuery = {
-${binds}    };
-    query.done();
-    const ts = await ctx.tenantScope();
-    const list = await this.service.get${s}List(ts, req);
+    const req = this.bindQuery(ctx);
+    const list = await this.service.get${s}List(await ctx.tenantScope(), req);
     return success(list.map(${resp}));
-  }
-`
+  }`
     : `  ${route('GET', '/page', 'query')}
   async get${s}Page(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<${s}RespVO>>> {
-    const query = ctx.query();
-    const req: ${s}PageQuery = {
-      ${n.fixed.page}: query.page(true),
-${binds}    };
-    query.done();
-    const ts = await ctx.tenantScope();
-    const result = await this.service.get${s}Page(ts, req);
+    const req = this.bindQuery(ctx);
+    const result = await this.service.get${s}Page(await ctx.tenantScope(), req);
     return success({ list: result.list.map(${resp}), total: result.total });
+  }`
+}
+
+  ${route('GET', '/export-excel', 'export')}
+  async export${s}Excel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const req = this.bindQuery(ctx);
+    const ts = await ctx.tenantScope();
+${tree ? `    const rows = await this.service.get${s}List(ts, req);` : `    const page = { ...req.${n.fixed.page}, pageSize: PAGE_SIZE_NONE };
+    const { list: rows } = await this.service.get${s}Page(ts, { ...req, ${n.fixed.page}: page });`}
+    sendExcel(response, await exportExcel(EXCEL, rows.map(${resp}), { dicts: this.dicts.session(), clock: this.clock }));
   }
-`
-}${subs.map((si) => subRoutes(si, erp, route)).join('')}}
+${subs.map((si) => subRoutes(si, erp, route)).join('')}}
 `;
   return (
-    `/** 导出 Excel（/export-excel）在 Excel 阶段补充。 */\n` +
     imports(body, [
-      ['@nestjs/common', ['Controller', 'Inject']],
+      ['@nestjs/common', ['Controller', 'Inject', 'Res']],
+      ['express', ['type Response']],
+      [`${FRAMEWORK}/apilog/routes.js`, ['registerRouteMeta']],
+      [`${FRAMEWORK}/apilog/enums/operate-type.js`, ['OperateType']],
+      [`${FRAMEWORK}/common/pojo/page-param.js`, ['PAGE_SIZE_NONE']],
+      [`${FRAMEWORK}/db/zone-clock.js`, ['ZoneClock']],
+      [`${FRAMEWORK}/db/columns.js`, ['jsonArrayText']],
+      [`${FRAMEWORK}/dict/dict-framework-utils.js`, ['DictFrameworkUtils']],
+      [`${FRAMEWORK}/excel/excel-column.js`, [
+        'type ExcelSheetDef', 'booleanColumn', 'dateColumn', 'dateTimeColumn', 'dictColumn', 'integerColumn',
+        'longColumn', 'multiDictColumn', 'stringColumn', 'timeColumn',
+      ]],
+      [`${FRAMEWORK}/excel/excel-response.js`, ['sendExcel']],
+      [`${FRAMEWORK}/excel/excel-writer.js`, ['exportExcel']],
       [`${FRAMEWORK}/common/pojo/common-result.js`, ['type CommonResult', 'success']],
       [`${FRAMEWORK}/common/pojo/page-result.js`, ['type PageResult']],
       [`${FRAMEWORK}/web/binding/request-body.js`, ['JsonBody']],

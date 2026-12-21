@@ -70,10 +70,17 @@ function routeKey(method: string, pattern: string): string {
   return `${method === 'HEAD' ? 'GET' : method} ${spring}`;
 }
 
+/** 生成物的路由不在固定 Java 控制器表里，在装配生成的模块时登记。 */
+const generatedRoutes = new Map<string, RouteMeta>();
+
+export function registerRouteMeta(method: string, pattern: string, meta: RouteMeta): void {
+  generatedRoutes.set(routeKey(method, pattern), meta);
+}
+
 /** 按 HTTP 方法与路由模式（含 /admin-api 前缀）查元数据，合入有意多删的键；表里没有时为 null。 */
 export function lookupRoute(method: string, pattern: string): RouteMeta | null {
   const key = routeKey(method, pattern);
-  const route = JAVA_ROUTES[key];
+  const route = JAVA_ROUTES[key] ?? generatedRoutes.get(key);
   if (route === undefined) {
     return null;
   }
@@ -123,5 +130,5 @@ export function operateTypeOf(route: RouteMeta, method: string): number {
 
 /** 已登记路由的元数据是否都在表里（单元测试用）。 */
 export function hasRouteMeta(method: string, pattern: string): boolean {
-  return JAVA_ROUTES[routeKey(method, pattern)] !== undefined;
+  return lookupRoute(method, pattern) !== null;
 }
