@@ -38,7 +38,7 @@ usage() {
                           integration 套件只采用其中的 YUDAO_CAPTCHA_ENABLE
   --log-level LEVEL       服务日志级别 debug/info/warn/error（不区分大小写），默认 info；
                           服务的「开始监听」一行固定输出，任何级别都能发现随机端口
-  --raw-import            只用于 --db postgresql：导入后不执行 postgresql-after-import.sql，序列保持原样导入的状态，
+  --raw-import            只用于 --suite e2e --db postgresql：导入后不执行 postgresql-after-import.sql，序列保持原样导入的状态，
                           用例进程收到 E2E_RAW_IMPORT=1；配合 --pattern test_tenant_sequence.py 做原样导入对照
                           （其它经接口建租户的用例在原样序列上会报 1_002_002_001）
   --keep-logs             成功时也保留本轮日志（失败时总是保留）
@@ -126,7 +126,10 @@ while [[ $# -gt 0 ]]; do
     *) echo "未知参数：$1（见 --help）" >&2; exit 2 ;;
   esac
 done
-[[ $RAW_IMPORT -eq 0 || "$DB_KIND" == postgresql ]] || { echo "--raw-import 只用于 --db postgresql" >&2; exit 2; }
+if [[ $RAW_IMPORT -eq 1 && ( "$DB_KIND" != postgresql || "$SUITE" != e2e ) ]]; then
+  echo "--raw-import 只用于 --suite e2e --db postgresql，集成测试会改动序列" >&2
+  exit 2
+fi
 
 # 真库集成测试大多按 MySQL 写；PostgreSQL 只跑两种库通用、标了 postgresql 的用例
 PYTEST_MARK="integration"

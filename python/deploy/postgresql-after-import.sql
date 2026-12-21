@@ -19,7 +19,7 @@
 -- 是默认的 CACHE 1，若改大了，旧会话预取的编号在 setval 之后仍会发出，必须先断开这些连接。
 --
 -- 账号与 schema：新开 psql -X 会话，search_path 的第一个可用 schema 是导入的业务 schema（脚本扫描 current_schema()
--- 里的表，表与序列都是不带 schema 的名称）。执行账号是部署（运维）角色，要能读 system_tenant、两张令牌表及全部带
+-- 里的表，所有表与序列均限定在该 schema，缺失时直接报错，不沿搜索路径访问其它 schema 的同名对象）。执行账号是部署（运维）角色，要能读 system_tenant、两张令牌表及全部带
 -- tenant_id 的业务表的全部行，对两条序列有 SELECT，对要前移的序列有 UPDATE；服务运行用的业务账号不需要这些权限。
 -- 候选表从 pg_catalog 列出（对所有账号可见），不用 information_schema：后者只列出账号有权限的表与列，没有 SELECT 的
 -- 自定义业务表会从候选里消失、被静默跳过。
@@ -45,6 +45,7 @@
 -- 取号且两张表为空时保持原状（下一次仍取 1，不跳号）。
 DO $$
 DECLARE
+  business_schema text := current_schema();
   t text;
   m bigint;
   hidden text;
@@ -55,18 +56,32 @@ DECLARE
   tenant_behind boolean;
   token_behind boolean;
 BEGIN
+  -- 分区随根表读取。业务 schema 里的分区若属于外部根表，下面的扫描会漏掉它的租户编号。
+  SELECT c.relname INTO t
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_catalog.pg_class root ON root.oid = pg_catalog.pg_partition_root(c.oid)
+  JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+  WHERE n.nspname = business_schema AND c.relispartition AND root.relnamespace <> c.relnamespace
+    AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
+    AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
+  ORDER BY c.relname LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION '分区 %.% 的根表位于其它 schema，租户编号可能漏扫，未改序列', business_schema, t;
+  END IF;
+
   -- 1. 行级安全：对当前账号生效时 MAX 读不全
   SELECT string_agg(name, ', ' ORDER BY name) INTO hidden FROM (
     SELECT CAST(c.relname AS text) AS name FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-     WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+     WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p') AND NOT c.relispartition
        AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
        AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
        AND row_security_active(c.oid)
     UNION
     SELECT name FROM unnest(ARRAY['system_tenant', 'system_oauth2_access_token', 'system_oauth2_refresh_token']) AS name
-     WHERE row_security_active(name)
+     WHERE row_security_active(format('%I.%I', business_schema, name))
   ) h;
   IF hidden IS NOT NULL THEN
     RAISE EXCEPTION '当前账号 % 在这些表上受行级安全限制，读到的最大编号可能偏小，序列未改：%（用表所有者、BYPASSRLS 角色或超级用户执行，不要关闭行级安全）',
@@ -74,39 +89,39 @@ BEGIN
   END IF;
 
   -- 2. 已用编号与两条序列的状态（读不到的表或序列在这里报 permission denied）
-  SELECT COALESCE(MAX(id), 0) INTO tenant_used FROM system_tenant;
+  EXECUTE format('SELECT COALESCE(MAX(id), 0) FROM %I.system_tenant', business_schema) INTO tenant_used;
   FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+           WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p') AND NOT c.relispartition
              AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
              AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
            ORDER BY 1 LOOP
-    EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
+    EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I.%I', business_schema, t) INTO m;
     tenant_used := GREATEST(tenant_used, m);
   END LOOP;
-  token_used := GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token),
-                         (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token));
-  SELECT last_value, is_called INTO tenant_state FROM system_tenant_seq;
-  SELECT last_value, is_called INTO token_state FROM system_oauth2_access_token_seq;
+  EXECUTE format('SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM %1$I.system_oauth2_access_token), '
+                 '(SELECT COALESCE(MAX(id), 0) FROM %1$I.system_oauth2_refresh_token))', business_schema) INTO token_used;
+  EXECUTE format('SELECT last_value, is_called FROM %I.system_tenant_seq', business_schema) INTO tenant_state;
+  EXECUTE format('SELECT last_value, is_called FROM %I.system_oauth2_access_token_seq', business_schema) INTO token_state;
   -- 下一次取号：is_called 为真时 last_value + 1，否则 last_value 本身；不大于已用的编号时才推进
   tenant_behind := tenant_state.last_value < tenant_used OR (tenant_state.last_value = tenant_used AND NOT tenant_state.is_called);
   token_behind := token_state.last_value < token_used OR (token_state.last_value = token_used AND NOT token_state.is_called);
 
   -- 3. 要前移的序列先核对 UPDATE 权限，在任何 setval 之前失败
-  IF tenant_behind AND NOT has_sequence_privilege('system_tenant_seq', 'UPDATE') THEN
+  IF tenant_behind AND NOT has_sequence_privilege(format('%I.system_tenant_seq', business_schema), 'UPDATE') THEN
     RAISE EXCEPTION 'system_tenant_seq 需要前移到 %，当前账号 % 没有该序列的 UPDATE 权限，两条序列都未改', tenant_used, current_user;
   END IF;
-  IF token_behind AND NOT has_sequence_privilege('system_oauth2_access_token_seq', 'UPDATE') THEN
+  IF token_behind AND NOT has_sequence_privilege(format('%I.system_oauth2_access_token_seq', business_schema), 'UPDATE') THEN
     RAISE EXCEPTION 'system_oauth2_access_token_seq 需要前移到 %，当前账号 % 没有该序列的 UPDATE 权限，两条序列都未改', token_used, current_user;
   END IF;
 
   -- 4. 前移
   IF tenant_behind THEN
-    PERFORM setval('system_tenant_seq', tenant_used);
+    PERFORM setval(format('%I.system_tenant_seq', business_schema), tenant_used);
   END IF;
   IF token_behind THEN
-    PERFORM setval('system_oauth2_access_token_seq', token_used);
+    PERFORM setval(format('%I.system_oauth2_access_token_seq', business_schema), token_used);
   END IF;
 END
 $$;
@@ -115,6 +130,7 @@ $$;
 -- 结果以 NOTICE 输出：原样导入执行后租户一行为 next=173 used=172。
 DO $$
 DECLARE
+  business_schema text := current_schema();
   t text;
   m bigint;
   hidden text;
@@ -126,40 +142,40 @@ BEGIN
     SELECT CAST(c.relname AS text) AS name FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-     WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+     WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p') AND NOT c.relispartition
        AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
        AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
        AND row_security_active(c.oid)
     UNION
     SELECT name FROM unnest(ARRAY['system_tenant', 'system_oauth2_access_token', 'system_oauth2_refresh_token']) AS name
-     WHERE row_security_active(name)
+     WHERE row_security_active(format('%I.%I', business_schema, name))
   ) h;
   IF hidden IS NOT NULL THEN
     RAISE EXCEPTION '当前账号 % 在这些表上受行级安全限制，无法核对已用编号：%（用表所有者、BYPASSRLS 角色或超级用户执行，不要关闭行级安全）',
       current_user, hidden;
   END IF;
 
-  SELECT COALESCE(MAX(id), 0) INTO used FROM system_tenant;
+  EXECUTE format('SELECT COALESCE(MAX(id), 0) FROM %I.system_tenant', business_schema) INTO used;
   FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-           WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+           WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p') AND NOT c.relispartition
              AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
              AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
            ORDER BY 1 LOOP
-    EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I', t) INTO m;
+    EXECUTE format('SELECT COALESCE(MAX(tenant_id), 0) FROM %I.%I', business_schema, t) INTO m;
     used := GREATEST(used, m);
   END LOOP;
-  SELECT last_value, is_called INTO s FROM system_tenant_seq;
+  EXECUTE format('SELECT last_value, is_called FROM %I.system_tenant_seq', business_schema) INTO s;
   next_value := CASE WHEN s.is_called THEN s.last_value + 1 ELSE s.last_value END;
   RAISE NOTICE 'system_tenant_seq next=% used=%', next_value, used;
   IF next_value <= used THEN
     RAISE EXCEPTION 'system_tenant_seq 的下一个值 % 不大于已用的租户编号 %', next_value, used;
   END IF;
 
-  used := GREATEST((SELECT COALESCE(MAX(id), 0) FROM system_oauth2_access_token),
-                   (SELECT COALESCE(MAX(id), 0) FROM system_oauth2_refresh_token));
-  SELECT last_value, is_called INTO s FROM system_oauth2_access_token_seq;
+  EXECUTE format('SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM %1$I.system_oauth2_access_token), '
+                 '(SELECT COALESCE(MAX(id), 0) FROM %1$I.system_oauth2_refresh_token))', business_schema) INTO used;
+  EXECUTE format('SELECT last_value, is_called FROM %I.system_oauth2_access_token_seq', business_schema) INTO s;
   next_value := CASE WHEN s.is_called THEN s.last_value + 1 ELSE s.last_value END;
   RAISE NOTICE 'system_oauth2_access_token_seq next=% used=%', next_value, used;
   IF next_value <= used THEN

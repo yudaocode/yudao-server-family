@@ -56,6 +56,36 @@ async def _used_tenant_max(env: Env) -> int:
     return used
 
 
+async def test_after_import_script_limits_reads_and_writes_to_business_schema(env: Env) -> None:
+    """扫描空 schema 时不能沿 search_path 读写别处的序列；临时同名对象也不能遮住业务表。"""
+    if env.db.kind != POSTGRESQL:
+        pytest.skip("MySQL 没有序列")
+    script = SCRIPT.read_text(encoding="utf-8")
+    empty = f"it_empty_{suffix().lower()}"
+    (schema,) = (await env.sql("SELECT current_schema()"))[0]
+    before = await _sequences(env)
+    with pytest.raises(asyncpg.exceptions.UndefinedTableError, match=empty):
+        await _run_script(env, f'CREATE SCHEMA {empty}; SET LOCAL search_path TO {empty}, "{schema}";' + script)
+    assert await _sequences(env) == before
+
+    with pytest.raises(asyncpg.exceptions.RaiseError, match=r"分区 .* 的根表位于其它 schema"):
+        await _run_script(
+            env,
+            f"CREATE SCHEMA {empty};"
+            f" CREATE TABLE {empty}.parent (tenant_id bigint) PARTITION BY RANGE (tenant_id);"
+            f" CREATE TABLE it_part PARTITION OF {empty}.parent DEFAULT;"
+            " INSERT INTO it_part VALUES (912345);" + script,
+        )
+    assert await _sequences(env) == before
+
+    await _run_script(
+        env,
+        "CREATE TEMP TABLE system_tenant (id bigint) ON COMMIT DROP;"
+        f" INSERT INTO system_tenant VALUES ({before[0][0] + 50000});" + script,
+    )
+    assert await _sequences(env) == before
+
+
 async def test_raw_import_tenant_sequence_and_after_import_script(env: Env) -> None:
     if env.db.kind != POSTGRESQL:
         pytest.skip("MySQL 的 system_tenant 自增从 173 开始，没有序列")
