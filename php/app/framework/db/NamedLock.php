@@ -23,10 +23,18 @@ final class NamedLock
     /** MySQL 锁名表达式，绑定 [前缀, 键]。 */
     public const string MYSQL_NAME = "CONCAT(?, SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', ?)))";
 
-    /** PostgreSQL advisory 锁的键表达式，绑定 [前缀, 键]。 */
-    public const string POSTGRES_KEY = "hashtextextended(CAST(? AS VARCHAR) || current_database() || ':' || CAST(? AS VARCHAR), 0)";
-
     private const int POLL_MICROSECONDS = 50_000;
+
+    /** PostgreSQL advisory 锁的键表达式，绑定 [前缀, 键]。openGauss 5 缺少 hashtextextended，取 MD5 的前 64 位。 */
+    public static function postgresKey(ConnectionInterface $conn): string
+    {
+        $name = "CAST(? AS VARCHAR) || current_database() || ':' || CAST(? AS VARCHAR)";
+        $version = (string) self::pdo($conn)->connect()->getAttribute(\PDO::ATTR_SERVER_VERSION);
+
+        return version_compare($version, '11', '<')
+            ? "('x' || substr(md5($name), 1, 16))::bit(64)::bigint"
+            : "hashtextextended($name, 0)";
+    }
 
     /**
      * 取锁，最多等 waitSeconds 秒（0 为不等）。返回值同 `GET_LOCK`：1 取得，0 超时，null 出错（只有 MySQL 会返回）。
@@ -39,9 +47,10 @@ final class NamedLock
 
             return $locked === null ? null : (int) $locked;
         }
+        $lockKey = self::postgresKey($pdo);
         $deadline = hrtime(true) + $waitSeconds * 1_000_000_000;
         while (true) {
-            $locked = $pdo->query('SELECT pg_try_advisory_lock(' . self::POSTGRES_KEY . ') AS locked', [$prefix, $key])[0]['locked'] ?? null;
+            $locked = $pdo->query('SELECT pg_try_advisory_lock(' . $lockKey . ') AS locked', [$prefix, $key])[0]['locked'] ?? null;
             if ($locked === true) {
                 return 1;
             }
@@ -65,7 +74,7 @@ final class NamedLock
             return $released === null ? null : (int) $released;
         }
         $released = $pdo->query(
-            'WITH k AS (SELECT ' . self::POSTGRES_KEY . ' AS v) SELECT CASE WHEN pg_advisory_unlock(k.v) THEN 1 '
+            'WITH k AS (SELECT ' . self::postgresKey($pdo) . ' AS v) SELECT CASE WHEN pg_advisory_unlock(k.v) THEN 1 '
             . "WHEN EXISTS (SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1 "
             . 'AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) '
             . 'AND CAST(l.classid AS BIGINT) = ((k.v >> 32) & 4294967295) AND CAST(l.objid AS BIGINT) = (k.v & 4294967295)) THEN 0 '

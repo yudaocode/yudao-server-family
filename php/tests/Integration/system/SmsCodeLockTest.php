@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Integration\system;
 
+use app\framework\db\NamedLock;
 use app\system\sms\SmsCodeRepository;
 use tests\Integration\IntegrationTestCase;
 
@@ -59,9 +60,9 @@ final class SmsCodeLockTest extends IntegrationTestCase
         $a = self::newConnection();
         self::assertTrue($repository->tryLockMobile($a, $mobile));
         if (self::isPostgres()) {
-            // advisory 锁的键 hashtextextended(前缀 || 库名 || ':' || 手机号)：换一个库名就是另一个键
+            $expression = str_replace('current_database()', 'CAST(? AS VARCHAR)', NamedLock::postgresKey($a));
             $key = static fn(string $database): int => (int) $a->query(
-                "SELECT hashtextextended(CAST(? AS VARCHAR) || CAST(? AS VARCHAR) || ':' || CAST(? AS VARCHAR), 0) AS k",
+                'SELECT ' . $expression . ' AS k',
                 ['yudao:sms_code_send:', $database, $mobile],
             )[0]['k'];
             $current = $a->query('SELECT current_database() AS db')[0]['db'];

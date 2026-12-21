@@ -3,7 +3,7 @@
  * 四个 DO 都标注 @TenantIgnore：查询与写入不带租户条件；验证码行的 tenant_id 由 SmsCodeService 显式写入并比对。
  */
 import { Injectable } from '@nestjs/common';
-import type { EntityManager, ObjectLiteral, SelectQueryBuilder, UpdateQueryBuilder } from 'typeorm';
+import type { DataSource, EntityManager, ObjectLiteral, SelectQueryBuilder, UpdateQueryBuilder } from 'typeorm';
 
 import {
   executeUpdate,
@@ -75,9 +75,15 @@ export const SMS_LOG_COLUMNS = [
  * MySQL 服务器上共享，带上库名后，共用一台服务器的不同应用库互不影响，同一个库的同一手机号仍然互斥（同 PHP SmsCodeRepository）。
  * 绑定参数是手机号。
  */
-/** PostgreSQL 的签发锁键：advisory 锁本身按库隔离，键为锁名的 64 位哈希。 */
-export const SMS_SEND_LOCK_KEY_PG = "hashtextextended('yudao:sms_code_send:' || CAST($1 AS VARCHAR), 0)";
 export const SMS_SEND_LOCK_NAME_SQL = "CONCAT('yudao:sms_code_send:', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', ?)))";
+
+/** openGauss 5 缺少 hashtextextended，取锁名 MD5 的前 64 位。TypeORM 对该库保留 version() 原文。 */
+export function smsSendLockKeyPg(source: DataSource): string {
+  const name = "'yudao:sms_code_send:' || CAST($1 AS VARCHAR)";
+  return source.driver.version?.startsWith('(openGauss ')
+    ? `('x' || substr(md5(${name}), 1, 16))::bit(64)::bigint`
+    : `hashtextextended(${name}, 0)`;
+}
 
 export const SMS_CODE_COLUMNS = ['id', 'mobile', 'code', 'scene', 'create_ip', 'today_index', 'used', 'used_time', 'used_ip', 'tenant_id'];
 
@@ -507,8 +513,8 @@ export class SmsRepository {
    */
   async tryLockMobile(manager: EntityManager, mobile: string): Promise<boolean> {
     if (isPostgres(manager)) {
-      // 会话级 advisory 锁（同 Go framework/db/lock.go 的 hashtextextended 键）：锁按库隔离，pg 返回 boolean，不会是 NULL
-      const pgRows = (await manager.query(`SELECT pg_try_advisory_lock(${SMS_SEND_LOCK_KEY_PG}) AS locked`, [mobile])) as Row[];
+      // 会话级 advisory 锁：锁按库隔离，pg 返回 boolean，不会是 NULL
+      const pgRows = (await manager.query(`SELECT pg_try_advisory_lock(${smsSendLockKeyPg(manager.connection)}) AS locked`, [mobile])) as Row[];
       const pgLocked = pgRows[0]?.locked;
       if (typeof pgLocked === 'boolean') {
         return pgLocked;

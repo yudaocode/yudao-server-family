@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { EntityManager } from 'typeorm';
 
 import { SystemError } from '../../framework/common/exception/service-exception.js';
-import { SMS_SEND_LOCK_KEY_PG, SMS_SEND_LOCK_NAME_SQL, SmsRepository } from './sms.repository.js';
+import { SMS_SEND_LOCK_NAME_SQL, SmsRepository } from './sms.repository.js';
 
 /** 只回放一行结果的 manager，记下语句与参数。 */
 function manager(row: Record<string, unknown> | undefined) {
@@ -58,10 +58,10 @@ describe('短信签发锁的语句与结果', () => {
 });
 
 /** PostgreSQL 连接的 manager：按顺序回放每条语句的结果行。 */
-function pgManager(results: unknown[][]) {
+function pgManager(results: unknown[][], version = '16.0') {
   const calls: { sql: string; parameters: unknown[] | undefined }[] = [];
   const fake = {
-    connection: { options: { type: 'postgres' } },
+    connection: { options: { type: 'postgres' }, driver: { version } },
     query: async (sql: string, parameters?: unknown[]) => {
       calls.push({ sql, parameters });
       return results[calls.length - 1] ?? [];
@@ -75,9 +75,24 @@ describe('PostgreSQL 的短信签发锁（会话级 advisory 锁）', () => {
     for (const locked of [true, false]) {
       const { fake, calls } = pgManager([[{ locked }]]);
       expect(await new SmsRepository().tryLockMobile(fake, '13800138000')).toBe(locked);
-      expect(calls).toEqual([{ sql: `SELECT pg_try_advisory_lock(${SMS_SEND_LOCK_KEY_PG}) AS locked`, parameters: ['13800138000'] }]);
+      expect(calls).toEqual([
+        {
+          sql: "SELECT pg_try_advisory_lock(hashtextextended('yudao:sms_code_send:' || CAST($1 AS VARCHAR), 0)) AS locked",
+          parameters: ['13800138000'],
+        },
+      ]);
     }
-    expect(SMS_SEND_LOCK_KEY_PG).toContain('hashtextextended');
+  });
+
+  it('openGauss 5 使用锁名 MD5 的前 64 位，手机号仍作绑定参数', async () => {
+    const { fake, calls } = pgManager([[{ locked: true }]], '(openGauss 5.0.0 build )');
+    expect(await new SmsRepository().tryLockMobile(fake, '13800138000')).toBe(true);
+    expect(calls).toEqual([
+      {
+        sql: "SELECT pg_try_advisory_lock(('x' || substr(md5('yudao:sms_code_send:' || CAST($1 AS VARCHAR)), 1, 16))::bit(64)::bigint) AS locked",
+        parameters: ['13800138000'],
+      },
+    ]);
   });
 
   it.each([null, 1, 't', undefined])('返回 %s：系统异常，消息不带手机号', async (value) => {

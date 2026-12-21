@@ -21,7 +21,7 @@ import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
 import { ErrorCodes } from '../../src/system/enums/error-code.js';
 import { defaultSmsCodeConfig } from '../../src/system/sms/code/sms-code.config.js';
 import { SmsCodeService } from '../../src/system/sms/code/sms-code.service.js';
-import { SMS_SEND_LOCK_KEY_PG, SMS_SEND_LOCK_NAME_SQL, SmsRepository } from '../../src/system/sms/sms.repository.js';
+import { SMS_SEND_LOCK_NAME_SQL, SmsRepository, smsSendLockKeyPg } from '../../src/system/sms/sms.repository.js';
 import type { SmsService } from '../../src/system/sms/sms.service.js';
 import { advisoryLockHolder, clock, connect, connectPeerDatabase, disconnect, exec, isPostgres } from './support.js';
 
@@ -77,7 +77,7 @@ function randomIp(): string {
 /** 本库里这个手机号的签发锁由哪个连接持有（null 为没有）。 */
 async function lockOwner(dataSource: DataSource, mobile: string): Promise<string | null> {
   if (pg) {
-    return advisoryLockHolder(dataSource, SMS_SEND_LOCK_KEY_PG, [mobile]);
+    return advisoryLockHolder(dataSource, smsSendLockKeyPg(dataSource), [mobile]);
   }
   const [row] = (await dataSource.query(`SELECT IS_USED_LOCK(${SMS_SEND_LOCK_NAME_SQL}) AS owner`, [mobile])) as { owner: unknown }[];
   return row.owner === null ? null : String(row.owner);
@@ -217,7 +217,7 @@ describe(`短信验证码签发（真 ${pg ? 'PostgreSQL' : 'MySQL'}、真 Redis
       expect(await repository.tryLockMobile(session.manager, mobile)).toBe(true);
       expect(await repository.tryLockMobile(session.manager, mobile)).toBe(true);
       const releaseOne = pg
-        ? `SELECT pg_advisory_unlock(${SMS_SEND_LOCK_KEY_PG}) AS released`
+        ? `SELECT pg_advisory_unlock(${smsSendLockKeyPg(resources.dataSource)}) AS released`
         : `SELECT RELEASE_LOCK(${SMS_SEND_LOCK_NAME_SQL}) AS released`;
       const [row] = (await session.manager.query(releaseOne, [mobile])) as { released: unknown }[];
       expect(String(row.released)).toBe(pg ? 'true' : '1');

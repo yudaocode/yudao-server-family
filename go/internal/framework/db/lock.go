@@ -34,8 +34,17 @@ var namedLockReleaseTimeout = 3 * time.Second
 func WithNamedLock(ctx context.Context, gdb *gorm.DB, name string, fn func(tx *gorm.DB) error) error {
 	if IsPostgres(gdb) {
 		return gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			// openGauss 5 报告 PostgreSQL 9.2，缺少 hashtextextended，取锁名 MD5 的前 64 位。
+			var version int
+			if err := tx.Raw("SELECT CAST(current_setting('server_version_num') AS integer)").Scan(&version).Error; err != nil {
+				return err
+			}
+			query := "SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))"
+			if version < 110000 {
+				query = "SELECT pg_try_advisory_xact_lock(('x' || substr(md5(CAST(? AS text)), 1, 16))::bit(64)::bigint)"
+			}
 			var locked bool
-			if err := tx.Raw("SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))", name).Scan(&locked).Error; err != nil {
+			if err := tx.Raw(query, name).Scan(&locked).Error; err != nil {
 				return err
 			}
 			if !locked {

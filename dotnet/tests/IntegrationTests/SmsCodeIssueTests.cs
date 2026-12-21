@@ -182,7 +182,7 @@ public sealed class SmsCodeIssueTests(ServerFixture fixture)
             await owner.OpenAsync(Ct);
             if (fixture.Db.Dialect == DbDialect.PostgreSql)
             {
-                await NamedLockProbe.ScalarAsync(owner, "SELECT pg_advisory_lock(hashtextextended(@name, 0))", lockKey);
+                await NamedLockProbe.ScalarAsync(owner, "SELECT pg_advisory_lock(" + DbNamedLock.PostgreSqlLockKey(owner) + ")", lockKey);
             }
             else
             {

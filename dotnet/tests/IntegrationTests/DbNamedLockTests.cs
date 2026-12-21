@@ -116,7 +116,7 @@ public sealed class DbNamedLockTests(ServerFixture fixture)
             {
                 await NamedLockProbe.ExecuteAsync(owner, "BEGIN");
                 await NamedLockProbe.ExecuteAsync(other, "BEGIN");
-                const string sql = "SELECT pg_try_advisory_xact_lock(hashtextextended(@name, 0))";
+                var sql = "SELECT pg_try_advisory_xact_lock(" + DbNamedLock.PostgreSqlLockKey(owner) + ")";
                 Assert.Equal(true, await NamedLockProbe.ScalarAsync(owner, sql, name));
                 Assert.True(DbNamedLock.Interpret(await NamedLockProbe.ScalarAsync(owner, sql, name)));
                 var busy = await NamedLockProbe.ScalarAsync(other, sql, name);
@@ -170,12 +170,14 @@ internal static class NamedLockProbe
     /// <summary>持有命名锁 name 的会话：MySQL 连接号（IS_USED_LOCK，锁名同 <see cref="DbNamedLock"/> 带库名），PostgreSQL 后端 pid（本库的 advisory 锁）。</summary>
     public static async Task<long?> HolderAsync(DbFactory db, string name)
     {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(Http.Ct);
         var sql = db.Dialect == DbDialect.PostgreSql
             ? "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1"
               + " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
-              + " AND ((classid::bigint << 32) | objid::bigint) = hashtextextended(@name, 0) LIMIT 1"
+              + " AND ((classid::bigint << 32) | objid::bigint) = " + DbNamedLock.PostgreSqlLockKey(connection) + " LIMIT 1"
             : "SELECT IS_USED_LOCK(" + DbNamedLock.MySqlLockNameSql + ")";
-        var holder = await db.Create().Ado.GetScalarAsync(sql, new { name });
+        var holder = await ScalarAsync(connection, sql, name);
         return holder is null or DBNull ? null : Convert.ToInt64(holder, CultureInfo.InvariantCulture);
     }
 
@@ -184,7 +186,7 @@ internal static class NamedLockProbe
     {
         if (db.Dialect == DbDialect.PostgreSql)
         {
-            Assert.Equal(true, await db.Create().Ado.GetScalarAsync("SELECT pg_terminate_backend(@pid)", new { pid = checked((int)holder) }));
+            Assert.Equal(true, await db.Create().Ado.GetScalarAsync("SELECT pg_terminate_backend(@pid)", new { pid = holder > int.MaxValue ? (object)holder : (int)holder }));
         }
         else
         {

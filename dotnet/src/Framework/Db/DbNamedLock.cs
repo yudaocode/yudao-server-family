@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using Npgsql;
 using SqlSugar;
 
 namespace Yudao.Framework.Db;
@@ -27,7 +28,11 @@ public static class DbNamedLock
     /// <summary>MySQL 实际锁名的表达式（参数 @name）：<c>SHA1(库名:名称)</c>，同一服务器上的其它应用库用同一名称也不冲突。</summary>
     internal const string MySqlLockNameSql = "SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', @name))";
 
-    private const string PostgreSqlLockSql = "SELECT pg_try_advisory_xact_lock(hashtextextended(@name, 0))";
+    /// <summary>openGauss 5 报告 PostgreSQL 9.2，缺少 hashtextextended，改取锁名 MD5 的前 64 位。</summary>
+    internal static string PostgreSqlLockKey(IDbConnection connection) =>
+        ((NpgsqlConnection)connection).PostgreSqlVersion.Major < 11
+            ? "('x' || substr(md5(CAST(@name AS text)), 1, 16))::bit(64)::bigint"
+            : "hashtextextended(@name, 0)";
 
     /// <summary>
     /// 持有命名锁 name 时在一个读已提交事务里执行 work：work 只应使用传入的句柄。返回即已提交；work 抛出时回滚后原样抛出；锁被占用时不执行 work，
@@ -39,7 +44,8 @@ public static class DbNamedLock
         {
             return await factory.InTransactionAsync(async tx =>
             {
-                EnsureAcquired(await tx.Ado.GetScalarAsync(PostgreSqlLockSql, new { name }).ConfigureAwait(false), busy);
+                var sql = "SELECT pg_try_advisory_xact_lock(" + PostgreSqlLockKey(tx.Ado.Connection) + ")";
+                EnsureAcquired(await tx.Ado.GetScalarAsync(sql, new { name }).ConfigureAwait(false), busy);
                 return await work(tx).ConfigureAwait(false);
             }, IsolationLevel.ReadCommitted).ConfigureAwait(false);
         }

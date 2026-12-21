@@ -139,7 +139,7 @@ abstract class IntegrationTestCase extends TestCase
         $conn = self::conn();
         self::assertInstanceOf(PDOConnection::class, $conn);
         $sql = self::isPostgres()
-            ? 'WITH k AS (SELECT ' . NamedLock::POSTGRES_KEY . " AS v) SELECT COUNT(*) AS held FROM pg_locks l, k WHERE l.locktype = 'advisory' "
+            ? 'WITH k AS (SELECT ' . NamedLock::postgresKey($conn) . " AS v) SELECT COUNT(*) AS held FROM pg_locks l, k WHERE l.locktype = 'advisory' "
                 . 'AND l.granted AND l.objsubid = 1 AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) '
                 . 'AND CAST(l.classid AS BIGINT) = ((k.v >> 32) & 4294967295) AND CAST(l.objid AS BIGINT) = (k.v & 4294967295)'
             : 'SELECT IS_USED_LOCK(' . NamedLock::MYSQL_NAME . ') IS NOT NULL AS held';

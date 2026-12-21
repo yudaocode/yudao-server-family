@@ -158,8 +158,9 @@ final class JobServiceTest extends IntegrationTestCase
     {
         $trigger = 'it_job_unlock_' . self::suffix();
         if (self::isPostgres()) {
+            $lockKey = sprintf(str_replace('?', '%s', NamedLock::postgresKey(self::pdo())), "'yudao:job_handler:'", 'NEW.handler_name');
             self::pdo()->execute('CREATE FUNCTION ' . $trigger . "() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN IF NEW.name IN ('it-job-unlock', 'it-job-unlock-改') THEN "
-                . "PERFORM pg_advisory_unlock(hashtextextended('yudao:job_handler:' || current_database() || ':' || NEW.handler_name, 0)); "
+                . "PERFORM pg_advisory_unlock($lockKey); "
                 . 'END IF; RETURN NEW; END $$');
             self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_i AFTER INSERT ON ' . JobRepository::TABLE . ' FOR EACH ROW EXECUTE FUNCTION ' . $trigger . '()');
             self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_u AFTER UPDATE ON ' . JobRepository::TABLE . ' FOR EACH ROW EXECUTE FUNCTION ' . $trigger . '()');
