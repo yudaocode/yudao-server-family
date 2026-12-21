@@ -4,7 +4,7 @@ use sea_orm::sea_query::LockType;
 use sea_orm::{ActiveValue::Set, ConnectionTrait, TransactionTrait};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::common::util::java_set::JavaLongSet;
+use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::security::Caller;
 use yudao_framework::{Error, Result};
 
@@ -177,6 +177,6 @@ impl<'a> TenantPackageService<'a> {
 }
 
 /// 套餐的菜单编号集合（Java `Set<Long>`，历史数据可含 `null`）。
-pub(crate) fn menu_ids(package: &tenant_package::Model) -> JavaLongSet {
+pub(crate) fn menu_ids(package: &tenant_package::Model) -> LongSet {
     java_long_set(Some(&package.menu_ids))
 }

@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
-use yudao_framework::common::util::java_set::JavaLongSet;
+use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::common::validation::{Violations, in_enum_message};
 
 /// Java `PermissionAssignRoleMenuReqVO`。`menuIds` 显式传 `null` 时 Java 在 `removeIf` 处 NPE。
@@ -11,12 +11,12 @@ use yudao_framework::common::validation::{Violations, in_enum_message};
 pub(super) struct PermissionAssignRoleMenuReqVo {
     pub role_id: Option<i64>,
     #[serde(default = "empty_some")]
-    pub menu_ids: Option<JavaLongSet>,
+    pub menu_ids: Option<LongSet>,
 }
 
 /// 字段初值为空集合（Java `= Collections.emptySet()`）：缺省得空集合，显式 `null` 得 `None`。
-fn empty_some() -> Option<JavaLongSet> {
-    Some(JavaLongSet::default())
+fn empty_some() -> Option<LongSet> {
+    Some(LongSet::default())
 }
 
 impl Validate for PermissionAssignRoleMenuReqVo {
@@ -35,7 +35,7 @@ pub(super) struct PermissionAssignRoleDataScopeReqVo {
     pub role_id: Option<i64>,
     pub data_scope: Option<i32>,
     #[serde(default = "empty_some")]
-    pub data_scope_dept_ids: Option<JavaLongSet>,
+    pub data_scope_dept_ids: Option<LongSet>,
 }
 
 impl Validate for PermissionAssignRoleDataScopeReqVo {
@@ -58,7 +58,7 @@ impl Validate for PermissionAssignRoleDataScopeReqVo {
 pub(super) struct PermissionAssignUserRoleReqVo {
     pub user_id: Option<i64>,
     #[serde(default)]
-    pub role_ids: Option<JavaLongSet>,
+    pub role_ids: Option<LongSet>,
 }
 
 impl Validate for PermissionAssignUserRoleReqVo {

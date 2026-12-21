@@ -5,7 +5,7 @@
 use sea_orm::{ActiveValue::Set, ConnectionTrait, TransactionTrait};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::PageResult;
-use yudao_framework::common::util::java_set::JavaLongSet;
+use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::operatelog::{Diff, OperateLog};
 use yudao_framework::security::Caller;
 use yudao_framework::tenant::TenantCtx;
@@ -212,7 +212,7 @@ impl<'a> RoleService<'a> {
         &self,
         id: i64,
         scope: i16,
-        dept_ids: Option<&JavaLongSet>,
+        dept_ids: Option<&LongSet>,
     ) -> Result<()> {
         let db = &self.ctx.db;
         validate_role_for_update(db, &self.caller.tenant, id).await?;

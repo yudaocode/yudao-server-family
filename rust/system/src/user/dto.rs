@@ -4,8 +4,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
-use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::common::validation::{
     Violations, email, in_enum_message, length, mobile, not_blank, not_empty, pattern, url,
@@ -29,7 +29,7 @@ pub(crate) struct UserSaveReqVo {
     pub remark: Option<String>,
     pub dept_id: Option<i64>,
     /// `Set<Long>`：`HashSet` 的成员与遍历顺序，`null` 成员在岗位校验时报不存在。
-    pub post_ids: Option<JavaLongSet>,
+    pub post_ids: Option<LongSet>,
     pub email: Option<String>,
     pub mobile: Option<String>,
     pub sex: Option<i32>,

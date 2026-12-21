@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 use sea_orm::{ActiveValue, ConnectionTrait, IsolationLevel, TransactionTrait};
 use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::common::util::java_set::JavaLongSet;
+use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::datapermission::DataScope;
 use yudao_framework::operatelog::{Diff, OperateLog};
 use yudao_framework::security::Caller;
@@ -125,8 +125,7 @@ impl<'a> UserService<'a> {
         repo::update_by_id(&txn, tenant, scope, id, columns, self.caller().operator()).await?;
         // 岗位关联按差集同步；请求未给岗位时按空集处理（Java 现状：关联全删，post_ids 列保留）。
         // 差集按 CollUtil.subtract 的遍历顺序，新增的关联按该顺序插入；null 成员已在校验时报岗位不存在
-        let existing =
-            JavaLongSet::from_ids(repo::select_post_ids_by_user_id(&txn, tenant, id).await?);
+        let existing = LongSet::from_ids(repo::select_post_ids_by_user_id(&txn, tenant, id).await?);
         let wanted = req.post_ids.clone().unwrap_or_default();
         let create: Vec<i64> = wanted.subtract(&existing).into_iter().flatten().collect();
         let delete: Vec<i64> = existing.subtract(&wanted).into_iter().flatten().collect();
@@ -574,7 +573,7 @@ pub(crate) async fn create_user_in<C: ConnectionTrait>(
         dept_id: req
             .dept_id
             .map_or(ActiveValue::NotSet, |id| ActiveValue::Set(Some(id))),
-        post_ids: set(req.post_ids.as_ref().map(JavaLongSet::to_column)),
+        post_ids: set(req.post_ids.as_ref().map(LongSet::to_column)),
         email: set(req.email.clone()),
         mobile: set(req.mobile.clone()),
         sex: req.sex.map_or(ActiveValue::NotSet, |sex| {

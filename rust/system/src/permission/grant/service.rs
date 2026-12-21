@@ -1,14 +1,14 @@
 //! 授权的写入，对应 Java `PermissionServiceImpl#assignRoleMenu`、`assignUserRole` 与
 //! `RoleMenuMapper#selectListByRoleId`。
 //!
-//! 集合按 Java `Set<Long>` 处理（[`JavaLongSet`]）：库里的关联经 `convertSet` 得 `HashSet`，新增与删除按 Hutool
+//! 集合按 Java `Set<Long>` 处理（[`LongSet`]）：库里的关联经 `convertSet` 得 `HashSet`，新增与删除按 Hutool
 //! `CollUtil.subtract` 的遍历顺序计算，新增的关联按该顺序批量插入（决定自增编号的先后）。请求里的 `null` 成员
 //! 走到新增时，Java 插入 `NULL` 违反非空约束、整个事务回滚，这里在插入前按系统异常返回，同样不改库。
 
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
 };
-use yudao_framework::common::util::java_set::JavaLongSet;
+use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::db::{mark_deleted, not_deleted};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::{Error, Result};
@@ -21,8 +21,8 @@ pub(crate) async fn get_role_menu_ids<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     role_id: i64,
-) -> Result<JavaLongSet> {
-    Ok(JavaLongSet::from_ids(
+) -> Result<LongSet> {
+    Ok(LongSet::from_ids(
         role_menu::Entity::find()
             .filter(role_menu::Column::RoleId.eq(role_id))
             .filter(tenant.condition(role_menu::Column::TenantId))
@@ -40,10 +40,8 @@ pub(crate) async fn get_user_role_ids<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     user_id: i64,
-) -> Result<JavaLongSet> {
-    Ok(JavaLongSet::from_ids(
-        user_role_ids(db, tenant, user_id).await?,
-    ))
+) -> Result<LongSet> {
+    Ok(LongSet::from_ids(user_role_ids(db, tenant, user_id).await?))
 }
 
 /// 新增的编号：含 `null` 时按 Java 插入 `NULL` 失败处理。
@@ -66,7 +64,7 @@ pub(crate) async fn assign_role_menu<C: ConnectionTrait>(
     tenant: &TenantCtx,
     operator: Option<String>,
     role_id: i64,
-    menu_ids: &JavaLongSet,
+    menu_ids: &LongSet,
 ) -> Result<()> {
     let existing = get_role_menu_ids(db, tenant, role_id).await?;
     let create = create_ids(&menu_ids.subtract(&existing), "menu_id")?;
@@ -106,7 +104,7 @@ pub(crate) async fn assign_user_role<C: ConnectionTrait>(
     tenant: &TenantCtx,
     operator: Option<String>,
     user_id: i64,
-    role_ids: &JavaLongSet,
+    role_ids: &LongSet,
 ) -> Result<()> {
     let existing = get_user_role_ids(db, tenant, user_id).await?;
     let create = create_ids(&role_ids.subtract(&existing), "role_id")?;

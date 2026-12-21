@@ -11,7 +11,7 @@ use yudao_framework::db::not_deleted;
 use yudao_framework::tenant::TenantCtx;
 
 use yudao_framework::common::enums::common_status;
-use yudao_framework::common::util::java_set::JavaLongSet;
+use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::datapermission::DeptDataPermission;
 
 use crate::entity::{menu, role, role_menu, user_role};
@@ -155,7 +155,7 @@ pub(crate) async fn get_dept_data_permission<C: ConnectionTrait>(
             data_scope::ALL => result.all = true,
             data_scope::DEPT_CUSTOM => {
                 // 历史数据可能含 null 成员：Java CollUtil.addAll 照样加入，到拼条件时才失败
-                match JavaLongSet::parse_column(Some(&role.data_scope_dept_ids)) {
+                match LongSet::parse_column(Some(&role.data_scope_dept_ids)) {
                     Ok(set) => {
                         let set = set.unwrap_or_default();
                         result.null_dept |= set.contains_null();

@@ -10,8 +10,8 @@ use axum::routing::{get, post};
 use sea_orm::sea_query::LockType;
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use yudao_framework::common::pojo::CommonResult;
-use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
@@ -64,7 +64,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
 }
 
 /// Java 返回 `Set<Long>`（`HashSet`），按其遍历顺序输出。
-fn to_json(ids: &JavaLongSet) -> Vec<JsonLong> {
+fn to_json(ids: &LongSet) -> Vec<JsonLong> {
     ids.ids().into_iter().map(JsonLong).collect()
 }
 
@@ -81,7 +81,7 @@ async fn get_role_menu_list(
         .await?;
     let role = role::repo::select_by_id(&ctx.db, &caller.tenant, role_id).await?;
     let ids = match role {
-        Some(role) if role.code == role_code::SUPER_ADMIN => JavaLongSet::from_ids(
+        Some(role) if role.code == role_code::SUPER_ADMIN => LongSet::from_ids(
             menus_by_ids(&ctx.db, &all_menu_ids(&ctx.db).await?)
                 .await?
                 .into_iter()
@@ -120,7 +120,7 @@ async fn assign_role_menu(
     let allowed =
         match tenant_service::get_tenant_menu_ids(&txn, tenant_id, Some(LockType::Share)).await? {
             Some(allowed) => allowed,
-            None => JavaLongSet::from_ids(all_menu_ids(&txn).await?),
+            None => LongSet::from_ids(all_menu_ids(&txn).await?),
         };
     menu_ids.retain(|id| allowed.members().contains(id));
     service::assign_role_menu(

@@ -2,7 +2,7 @@ use sea_orm::sea_query::LockType;
 use sea_orm::{ActiveValue, ConnectionTrait, IsolationLevel, TransactionTrait};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::common::util::java_set::JavaLongSet;
+use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::datapermission::DataScope;
 use yudao_framework::security::Caller;
 use yudao_framework::tenant::TenantCtx;
@@ -107,7 +107,7 @@ pub(crate) async fn get_tenant_menu_ids<C: ConnectionTrait>(
     db: &C,
     tenant_id: i64,
     lock: Option<LockType>,
-) -> Result<Option<JavaLongSet>> {
+) -> Result<Option<LongSet>> {
     let tenant = repo::select_by_id_with_lock(db, tenant_id, lock)
         .await?
         .ok_or_else(|| Error::service(TENANT_NOT_EXISTS))?;
@@ -134,7 +134,7 @@ pub(crate) async fn get_tenant_menu_ids<C: ConnectionTrait>(
 pub(crate) async fn update_tenant_role_menu<C: ConnectionTrait>(
     db: &C,
     tenant_id: i64,
-    menu_ids: &JavaLongSet,
+    menu_ids: &LongSet,
     operator: Option<String>,
 ) -> Result<()> {
     let tenant = TenantCtx::Tenant(tenant_id);
@@ -294,7 +294,7 @@ impl<'a> TenantAdminService<'a> {
             &new_tenant,
             operator.clone(),
             user_id,
-            &JavaLongSet::from_ids([role_id]),
+            &LongSet::from_ids([role_id]),
         )
         .await?;
         repo::update_by_id(

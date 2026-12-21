@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
-use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::common::util::json::JsonLong;
+use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::common::validation::{Violations, in_enum_message, not_empty};
 
@@ -17,7 +17,7 @@ pub(super) struct TenantPackageSaveReqVo {
     pub name: Option<String>,
     pub status: Option<i32>,
     pub remark: Option<String>,
-    pub menu_ids: Option<JavaLongSet>,
+    pub menu_ids: Option<LongSet>,
 }
 
 impl Validate for TenantPackageSaveReqVo {

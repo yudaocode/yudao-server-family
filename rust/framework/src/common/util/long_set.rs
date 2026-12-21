@@ -14,9 +14,9 @@ const INITIAL_CAPACITY: usize = 16;
 
 /// Java `Set<Long>`（`HashSet`）：去重后的成员，按遍历顺序保存，成员可为 `None`（Java `null`）。
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct JavaLongSet(Vec<Option<i64>>);
+pub struct LongSet(Vec<Option<i64>>);
 
-impl JavaLongSet {
+impl LongSet {
     /// 依次 `add` 后的集合：重复成员只保留第一次，遍历顺序按桶号，同桶按插入先后（Java 8 起扩容拆桶保持桶内相对顺序；
     /// 单桶超过 8 个且容量不小于 64 才树化，编号集合不会出现）。
     pub fn from_members<I: IntoIterator<Item = Option<i64>>>(members: I) -> Self {
@@ -92,7 +92,7 @@ impl JavaLongSet {
     /// Hutool `CollUtil.subtract(this, other)` 的遍历顺序：任一为空时返回 `this` 本身；否则克隆 `this` 再
     /// `removeAll(other)`。`HashSet#clone` 经 `HashMap#putMapEntries` 按元素数重新定容量（JDK 17：
     /// `tableSizeFor((int) (size / 0.75f + 1))`），按原遍历顺序逐个放入，所以结果的顺序可能与 `this` 不同。
-    pub fn subtract(&self, other: &JavaLongSet) -> Vec<Option<i64>> {
+    pub fn subtract(&self, other: &LongSet) -> Vec<Option<i64>> {
         if self.is_empty() || other.is_empty() {
             return self.0.clone();
         }
@@ -136,31 +136,31 @@ fn bucket(member: Option<i64>, capacity: usize) -> usize {
     hash as usize & (capacity - 1)
 }
 
-impl fmt::Debug for JavaLongSet {
+impl fmt::Debug for LongSet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(&self.0).finish()
     }
 }
 
-impl Serialize for JavaLongSet {
+impl Serialize for LongSet {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.0.serialize(serializer)
     }
 }
 
-impl<'de> Deserialize<'de> for JavaLongSet {
+impl<'de> Deserialize<'de> for LongSet {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Vec::<Option<i64>>::deserialize(deserializer).map(Self::from_members)
     }
 }
 
-impl utoipa::PartialSchema for JavaLongSet {
+impl utoipa::PartialSchema for LongSet {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         <Vec<Option<i64>> as utoipa::PartialSchema>::schema()
     }
 }
 
-impl utoipa::ToSchema for JavaLongSet {}
+impl utoipa::ToSchema for LongSet {}
 
 #[cfg(test)]
 mod tests {
@@ -169,21 +169,21 @@ mod tests {
     /// 与 e2e `hash_set_order` 及 Java 实测一致：1 与 17 同桶按插入顺序，null 在 0 号桶。
     #[test]
     fn follows_hash_set_order() {
-        assert_eq!(JavaLongSet::from_ids([3, 1, 17]).to_column(), "[1,17,3]");
-        assert_eq!(JavaLongSet::from_ids([17, 3, 1]).to_column(), "[17,1,3]");
+        assert_eq!(LongSet::from_ids([3, 1, 17]).to_column(), "[1,17,3]");
+        assert_eq!(LongSet::from_ids([17, 3, 1]).to_column(), "[17,1,3]");
         assert_eq!(
-            JavaLongSet::from_members([Some(5), None, Some(16)]).members(),
+            LongSet::from_members([Some(5), None, Some(16)]).members(),
             &[None, Some(16), Some(5)]
         );
-        assert_eq!(JavaLongSet::from_members([None]).to_column(), "[null]");
-        assert_eq!(JavaLongSet::from_ids([2, 2, 1]).ids(), vec![1, 2]);
+        assert_eq!(LongSet::from_members([None]).to_column(), "[null]");
+        assert_eq!(LongSet::from_ids([2, 2, 1]).ids(), vec![1, 2]);
         // 大编号：高 32 位参与 hash（1L << 32 的 hashCode 为 1）
         assert_eq!(
-            JavaLongSet::from_ids([2, 1_i64 << 32]).ids(),
+            LongSet::from_ids([2, 1_i64 << 32]).ids(),
             vec![1_i64 << 32, 2]
         );
         // 负数：-1L 的 hashCode 为 0
-        assert_eq!(JavaLongSet::from_ids([1, -1]).ids(), vec![-1, 1]);
+        assert_eq!(LongSet::from_ids([1, -1]).ids(), vec![-1, 1]);
     }
 
     /// 超过 12 个元素扩容到 32：桶号取低 5 位。
@@ -191,7 +191,7 @@ mod tests {
     fn resizes_after_threshold() {
         let ids: Vec<i64> = (0..13).map(|i| i * 16).collect();
         // 容量 32 时 0、32、64… 在偶数号桶，16、48… 在 16 号桶之后
-        let ordered = JavaLongSet::from_ids(ids.iter().copied()).ids();
+        let ordered = LongSet::from_ids(ids.iter().copied()).ids();
         assert_eq!(
             ordered,
             vec![0, 32, 64, 96, 128, 160, 192, 16, 48, 80, 112, 144, 176]
@@ -201,18 +201,15 @@ mod tests {
     /// `CollUtil.subtract` 先克隆：2 个元素的克隆容量为 4，3 与 9 换了先后。
     #[test]
     fn subtract_reorders_by_clone_capacity() {
-        let set = JavaLongSet::from_ids([3, 9]);
+        let set = LongSet::from_ids([3, 9]);
         assert_eq!(set.ids(), vec![3, 9]);
         assert_eq!(
-            set.subtract(&JavaLongSet::from_ids([100])),
+            set.subtract(&LongSet::from_ids([100])),
             vec![Some(9), Some(3)]
         );
         // 另一方为空时返回原集合（不克隆）
-        assert_eq!(
-            set.subtract(&JavaLongSet::default()),
-            vec![Some(3), Some(9)]
-        );
-        assert_eq!(set.subtract(&JavaLongSet::from_ids([9])), vec![Some(3)]);
+        assert_eq!(set.subtract(&LongSet::default()), vec![Some(3), Some(9)]);
+        assert_eq!(set.subtract(&LongSet::from_ids([9])), vec![Some(3)]);
         assert_eq!(clone_capacity(1), 2);
         assert_eq!(clone_capacity(11), 16);
         assert_eq!(clone_capacity(12), 32);
@@ -220,16 +217,14 @@ mod tests {
 
     #[test]
     fn column_round_trip() {
-        assert_eq!(JavaLongSet::parse_column(None).unwrap(), None);
-        assert_eq!(JavaLongSet::parse_column(Some(" ")).unwrap(), None);
-        assert_eq!(JavaLongSet::parse_column(Some("null")).unwrap(), None);
-        let set = JavaLongSet::parse_column(Some("[139, null]"))
-            .unwrap()
-            .unwrap();
+        assert_eq!(LongSet::parse_column(None).unwrap(), None);
+        assert_eq!(LongSet::parse_column(Some(" ")).unwrap(), None);
+        assert_eq!(LongSet::parse_column(Some("null")).unwrap(), None);
+        let set = LongSet::parse_column(Some("[139, null]")).unwrap().unwrap();
         assert_eq!(set.members(), &[None, Some(139)]);
         assert!(set.contains_null() && set.contains(139));
-        assert!(JavaLongSet::parse_column(Some("x")).is_err());
-        let bound: JavaLongSet = serde_json::from_str("[3,1,17,1,null]").unwrap();
+        assert!(LongSet::parse_column(Some("x")).is_err());
+        let bound: LongSet = serde_json::from_str("[3,1,17,1,null]").unwrap();
         assert_eq!(bound.to_column(), "[null,1,17,3]");
     }
 }

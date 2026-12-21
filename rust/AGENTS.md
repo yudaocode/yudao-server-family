@@ -47,7 +47,7 @@ rust/
     - `ip`：加载并缓存内嵌的 `area.csv`、`ip2region.xdb`。Java 叫 `AreaUtils`、`IPUtils`，但带数据加载，归为数据能力，不是 util。
     - `redis`：建立连接、实现 `CaptchaStore`，是 I/O 适配。
     - `validation`：`url`、`mobile`、`email`、`length` 等判定函数是纯助手（对应 Java `ValidationUtils`），`Violations` 是校验结果收集器；归属清楚，留在 validation。邮箱判定有两套语义：`validation::email` 按 Hibernate `@Email`，system 邮件发送按 Hutool `Validator.isEmail`（`mail::format`），各自保留，不合并。
-    - `util`：按数据类型分子模块，调用方写 `util::json::…`、`util::time::…`、`util::str::…`，不在 `util` 根平铺重导出。现状 `lib.rs` 另有 `pub use util::{json, time}` 兼容重导出，仓内不用。迁移目标（R16，已选定）：`framework/src/util/{mod,json,time,str}.rs` 整体移到 `framework/src/common/util/`，同一批改 `lib.rs`、全部仓内导入（改写 `common::util::…`）与 `infra/resources/codegen/rust/` 下的 `handler.rs.vm`、`repo.rs.vm`、`service.rs.vm`，验证工作区、生成代码编译、长整数 JSON 与时区换算后删除旧导出，不保留两套路径；JSON 序列化与时区行为不变。迁移前新代码照现状写 `util::…`。
+    - `common::util` 按数据类型分为 `json`、`time`、`str` 和 `long_set`，直接从子模块导入。`long_set::LongSet` 保留 Java `Set<Long>` 的去重、空值与遍历顺序语义。生成模板同样使用 `common::util`，不保留旧路径重导出。
       - `util::json`、`util::time`：用户明确批准归入 util 的基础工具。`json` 的 `JsonLong` 定义 Long 的 JSON 线格式（Java `YudaoJacksonAutoConfiguration`）；`time` 持有进程级时区（单一状态，server 启动时以 `init_time_zone` 显式设定，`time_zone` 读取），`now` 和毫秒换算都依赖它，`JsonDateTime` 定义时间的线格式。两者是序列化契约，改动按线格式对待。
       - `util::str`：跨组件重复的纯字符串助手，`trim_space_and_c0_controls`（只去两端 ≤ U+0020）与 `split_without_trailing_empty`（单字符分隔，去掉末尾空片段）。函数按具体行为命名，不用 `java_` 等来源前缀；对应的 Java 契约（如 `String#trim`、`String#split`）写在注释里。只收已在多个组件重复的实现，其它类型（如 `obj`）等实际有跨组件复用时再建，不预建空模块。
   - 只给一个模块用的助手跟着该模块走，例如 system 的 `support.rs`（`Actor`、编号集合 JSON 列读写）。跨模块复用的纯助手先放进最贴近的能力模块，没有专有领域的放 `framework::util`（迁移后为 `common::util`）。
