@@ -123,10 +123,8 @@ fn parse_interval(value: &str) -> Option<Duration> {
             (1000, next)
         } else if let Some(next) = unit.strip_prefix('m') {
             (60_000, next)
-        } else if let Some(next) = unit.strip_prefix('h') {
-            (3_600_000, next)
         } else {
-            return None;
+            (3_600_000, unit.strip_prefix('h')?)
         };
         millis = millis.checked_add(number.checked_mul(factor)?)?;
         rest = next;
@@ -150,8 +148,8 @@ fn interval(name: &'static str, default: Duration) -> Result<Duration, ConfigErr
 fn push_interval_units_and_invalid_values() {
     assert_eq!(parse_interval("25"), Some(Duration::from_millis(25)));
     assert_eq!(
-        parse_interval("1m2s500ms"),
-        Some(Duration::from_millis(62500))
+        parse_interval("1h1m2s500ms"),
+        Some(Duration::from_millis(3_662_500))
     );
     for value in ["0", "0s", "5s12", "-1", "123abc", "18446744073709551615h"] {
         assert_eq!(parse_interval(value), None, "{value}");
