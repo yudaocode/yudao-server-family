@@ -270,6 +270,18 @@ function fakeRegistry() {
   };
 }
 
+/** 首次写入尚未创建的基础目录；由存储器创建目录，测试不提前上传。 */
+async function firstUpload(store, exists) {
+  await check('基础目录不存在时先探测，再首次上传并登记', async () => {
+    const path = 'first.txt';
+    const registry = fakeRegistry();
+    const result = await uploadThenRegister(store, path, NEW_DOC, 'text/plain', registry.register(path, NEW_DOC));
+    assert(result.mode === 'create', '首传应为新建');
+    assert((await exists(path)) === sha(NEW_DOC), '文件内容不符');
+    assert(registry.rows.get(path)?.length === 1, '登记数不符');
+  });
+}
+
 /**
  * 各候选共用的读写、删除幂等与补偿检查。exists(path) 为独立核对（容器文件系统或匿名地址）；unreachable 见 registrationChecks。
  */
@@ -393,6 +405,29 @@ async function registrationChecks(store, exists, dir, unreachable) {
     assert(!registered && error.uploadMode === undefined, `探测失败后仍进入了写入分支 ${error.uploadMode}`);
     assert((await exists(path)) === null, '探测失败后对象被写入');
     return errorShape(error);
+  });
+  await check('覆盖：登记失败且恢复失败时保留旧备份，原登记不变', async () => {
+    const registry = fakeRegistry();
+    const path = `${dir}/恢复失败 ${tag()}.txt`;
+    await uploadThenRegister(store, path, OLD_DOC, 'text/plain', registry.register(path, OLD_DOC));
+    const before = registry.snapshot(path);
+    const failure = registerError();
+    const restore = new Error('模拟恢复失败');
+    const fault = {
+      ...store,
+      async copy(from, to) {
+        if (to === path) throw restore;
+        await store.copy(from, to);
+      },
+    };
+    const error = await rejects(
+      () => uploadThenRegister(fault, path, NEW_DOC, 'text/plain', registry.register(path, NEW_DOC, failure)),
+      '登记与恢复均失败',
+    );
+    assert(error === failure && error.restoreError === restore, '未同时报告登记和恢复错误');
+    assert(registry.snapshot(path) === before, '原登记被改动');
+    assert((await exists(path)) === sha(NEW_DOC), '恢复失败后新内容应仍在原路径');
+    assert((await exists(error.backupPath)) === sha(OLD_DOC), '旧内容的备份丢失');
   });
   await concurrencyNotes(store, exists, dir);
 }
@@ -846,7 +881,7 @@ const isFtp550 = (error) => error instanceof FTPError && error.code === 550;
 /**
  * basic-ftp 存储器：每次操作一个新连接（同一个 Client 不能并发，见并发检查），文件路径 = basePath + '/' + path（同 Java
  * getFilePath；相对路径按登录目录解析）。读取不存在返回 null（Java 550 → 404），删除不存在不报错（hutool delFile 返回 false）。
- * stat 不靠 550 判断（目录不存在、无权限、不是文件都是 550）：从基础目录起逐级 LIST，只有在可进入的目录里列不到下一段才算
+ * stat 不靠 550 判断（目录不存在、无权限、不是文件都是 550）：从根目录或登录目录逐级 LIST，只有在可进入的目录里列不到下一段才算
  * 不存在；copy 经客户端下载再上传。access 覆盖登录参数（错误凭据的存储器）。
  */
 function ftpStore(basePath, access = {}) {
@@ -890,9 +925,9 @@ function ftpStore(basePath, access = {}) {
     upload,
     stat: (path) =>
       withClient(async (client) => {
-        const segments = path.split('/');
+        const segments = split(path).full.split('/').filter(Boolean);
         const name = segments.pop();
-        await client.cd(basePath);
+        if (basePath.startsWith('/')) await client.cd('/');
         for (const segment of segments) {
           const entry = (await client.list()).find((item) => item.name === segment);
           if (!entry) return 'absent';
@@ -937,6 +972,7 @@ async function probeFtp() {
     current = `basic-ftp ${label}`;
     const absolute = basePath.startsWith('/') ? basePath : `${home.replace(/\/$/, '')}/${basePath}`;
     const store = ftpStore(basePath);
+    await firstUpload(store, (path) => containerSha(container, `${absolute}/${path}`));
     await commonChecks(
       store,
       async (path) => containerSha(container, `${absolute}/${path}`),
@@ -1045,7 +1081,7 @@ async function sftpConnect(overrides = {}) {
 const isSftpNoSuchFile = (error) => error?.code === 2 || error?.code === 'ENOENT';
 
 /**
- * ssh2-sftp-client 存储器：共用一个连接（检查 SFTP 通道上的并发），路径同 Java getFilePath。stat 从基础目录起逐级确认是
+ * ssh2-sftp-client 存储器：共用一个连接（检查 SFTP 通道上的并发），路径同 Java getFilePath。stat 从根目录或登录目录逐级确认是
  * 目录，只有在确认存在的目录下 stat 报 NO_SUCH_FILE（2）才算不存在，其它错误（权限、连接已断开）抛出；copy 经客户端读回再写。
  */
 function sftpStore(client, basePath) {
@@ -1065,10 +1101,9 @@ function sftpStore(client, basePath) {
       await client.put(content, target);
     },
     async stat(path) {
-      const segments = path.split('/');
+      const segments = full(path).split('/').filter(Boolean);
       const name = segments.pop();
-      let current = basePath;
-      assert((await client.stat(current)).isDirectory, `基础目录不是目录：${current}`);
+      let current = basePath.startsWith('/') ? '' : '.';
       for (const segment of segments) {
         const info = await statOrNull(`${current}/${segment}`);
         if (info === null) return 'absent';
@@ -1099,6 +1134,8 @@ async function probeSftp() {
   await closed.end();
   try {
     const store = sftpStore(client, basePath);
+    const fresh = `${basePath}/sc-${tag()}`;
+    await firstUpload(sftpStore(client, fresh), (path) => containerSha(container, `${root}${fresh}/${path}`));
     await commonChecks(
       store,
       async (path) => containerSha(container, `${root}${basePath}/${path}`),
