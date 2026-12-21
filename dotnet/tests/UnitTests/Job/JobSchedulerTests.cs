@@ -264,7 +264,7 @@ public class JobSchedulerTests
 
     /// <summary>KnownIds 含只有排队中手动触发、不在调度中的任务（「同步」据此移出库里已没有的任务）。</summary>
     [Fact]
-    public async Task KnownIdsIncludesQueuedOnly()
+    public async Task KnownIdsIncludesQueuedOnlyAndDeduplicatesScheduledJobs()
     {
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -277,6 +277,7 @@ public class JobSchedulerTests
         scheduler.Schedule(new JobDefinition(1, "slow", null, "0 0 0 1 1 ? 2099", 0, 0));
         scheduler.Trigger(new JobDefinition(2, "slow", null, "", 0, 0)); // 占住处理器
         await started.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+        scheduler.Trigger(new JobDefinition(1, "slow", null, "", 0, 0)); // 同时在调度与排队中
         scheduler.Trigger(new JobDefinition(3, "slow", null, "", 0, 0)); // 只有排队、未调度
         await WaitForAsync(() => scheduler.PendingCount(3) == 1);
         Assert.Equal([1L, 3L], scheduler.KnownIds());

@@ -6,6 +6,7 @@ using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
+using Yudao.Framework.Mq;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
@@ -72,14 +73,12 @@ public interface IMailService
 }
 
 /// <summary><see cref="IMailService"/> 的实现。没有事务，与 Java 相同。</summary>
-internal sealed partial class MailService(
+internal sealed class MailService(
     DbFactory dbFactory,
     MailRepository repository,
-    MailSendQueue sendQueue,
-    MailSmtpOptions smtpOptions,
+    LocalEvent<MailSendMessage> sendRequested,
     AdminUserService users,
-    AppClock clock,
-    ILogger<MailService> logger) : IMailService
+    AppClock clock) : IMailService
 {
     // ---------- 邮箱账号 ----------
 
@@ -277,15 +276,10 @@ internal sealed partial class MailService(
         var logId = await db.InsertAsync(row, clock.Now(), operatorId).ConfigureAwait(false);
         if (isSend)
         {
-            var message = new Outgoing(logId, account.Id, template.Nickname, title, content, to, cc, bcc);
-            sendQueue.Run(logId, stopping => DoSendMailAsync(operatorId, message, stopping));
+            sendRequested.Publish(new MailSendMessage(operatorId, logId, account.Id, template.Nickname, title, content, to, cc, bcc));
         }
         return logId;
     }
-
-    /// <summary>MailSendMessage：后台发送需要的内容。</summary>
-    private sealed record Outgoing(long LogId, long AccountId, string? Nickname, string Title, string Content,
-        IReadOnlyList<string> To, IReadOnlyList<string> Cc, IReadOnlyList<string> Bcc);
 
     /// <summary>
     /// MailSendServiceImpl#buildMailAccount 加上 Hutool 6.0.0-M22 MailAccount#defaultIfEmpty 的回退：用户名为 StrUtil.isBlank 时用发件邮箱，
@@ -298,61 +292,6 @@ internal sealed partial class MailService(
         return new MailSmtpAccount(host, account.Port, username, account.Password, account.SslEnable, account.StarttlsEnable, account.Timeout);
     }
 
-    /// <summary>
-    /// MailSendServiceImpl#doSendMail：重新读取账号（读不到时 Java 在 try 之外抛出，日志停在 INIT）；发送成功写 SUCCESS 与 Message-ID，失败写
-    /// FAILURE 与固定格式的原因。停止服务取消的发送不写结果，日志保持 INIT；已经得到结果的照常写库。
-    /// </summary>
-    private async Task DoSendMailAsync(long? operatorId, Outgoing message, CancellationToken stopping)
-    {
-        var db = dbFactory.Create();
-        MailAccountDO? account;
-        try
-        {
-            account = await repository.SelectAccountAsync(db, message.AccountId).ConfigureAwait(false);
-        }
-#pragma warning disable CA1031 // 后台任务：读不到账号只记日志，同 Java
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            LogAccountFailed(logger, message.LogId, exception.GetType().Name);
-            return;
-        }
-        if (account is null)
-        {
-            LogAccountFailed(logger, message.LogId, "邮箱账号不存在");
-            return;
-        }
-        var now = DateTimeOffset.FromUnixTimeMilliseconds(clock.NowMillis());
-        var envelope = new MailEnvelope(string.IsNullOrEmpty(message.Nickname) ? "" : message.Nickname, account.Mail, message.To, message.Cc,
-            message.Bcc, message.Title, message.Content, TimeZoneInfo.ConvertTime(now, clock.TimeZone));
-        string? messageId = null;
-        string? failure = null;
-        try
-        {
-            messageId = await MailSmtp.SendAsync(smtpOptions, SmtpAccountOf(account), envelope, stopping).ConfigureAwait(false);
-        }
-        catch (MailSendException exception)
-        {
-            if (stopping.IsCancellationRequested)
-            {
-                LogStopped(logger, message.LogId);
-                return;
-            }
-            failure = exception.Message;
-            LogSendFailed(logger, message.LogId, failure);
-        }
-        try
-        {
-            await repository.UpdateSendResultAsync(db, message.LogId, messageId, failure, clock.Now(), operatorId).ConfigureAwait(false);
-        }
-#pragma warning disable CA1031 // 后台任务：写结果失败只记日志
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            LogUpdateFailed(logger, message.LogId, exception.GetType().Name);
-        }
-    }
-
     // ---------- 日志 ----------
 
     public async Task<MailLogRespVO?> GetMailLogAsync(long id)
@@ -363,18 +302,6 @@ internal sealed partial class MailService(
 
     public async Task<PageResult<MailLogRespVO>> GetMailLogPageAsync(MailLogPageReqVO request) =>
         (await repository.SelectLogPageAsync(dbFactory.Create(), request).ConfigureAwait(false)).Map(MailLogRespVO.Of);
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "[doSendMail][读取邮箱账号失败] logId={LogId} error={Error}")]
-    private static partial void LogAccountFailed(ILogger logger, long logId, string error);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "[doSendMail][发送邮件失败] logId={LogId} error={Error}")]
-    private static partial void LogSendFailed(ILogger logger, long logId, string error);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "[doSendMail][停止服务，发送中断，日志保持 INIT] logId={LogId}")]
-    private static partial void LogStopped(ILogger logger, long logId);
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "[doSendMail][更新邮件日志失败] logId={LogId} error={Error}")]
-    private static partial void LogUpdateFailed(ILogger logger, long logId, string error);
 }
 
 /// <summary>

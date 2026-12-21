@@ -235,7 +235,7 @@ public sealed partial class JobScheduler : IDisposable
     {
         lock (_gate)
         {
-            return [.. _entries.Keys.Concat(_pending.Keys).Distinct().Order()];
+            return [.. _entries.Keys.Union(_pending.Keys).Order()];
         }
     }
 

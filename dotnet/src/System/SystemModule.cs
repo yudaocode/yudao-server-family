@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Excel;
 using Yudao.Framework.Job;
+using Yudao.Framework.Mq;
 using Yudao.Framework.OperateLog;
 using Yudao.Framework.Security;
 using Yudao.Module.System.Auth;
@@ -136,6 +137,8 @@ public static class SystemModule
         services.AddSingleton<MailRepository>();
         services.AddSingleton<MailSendQueue>();
         services.AddHostedService(provider => provider.GetRequiredService<MailSendQueue>());
+        services.AddSingleton<MailSendConsumer>();
+        services.AddSingleton(provider => new LocalEvent<MailSendMessage>(provider.GetRequiredService<MailSendConsumer>().Handle));
         services.AddSingleton<MailService>();
         services.AddSingleton<IMailService>(provider => provider.GetRequiredService<MailService>());
         // 定时任务的处理器（Java module/system/job）：由 Infra 的调度器按名字调用

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
@@ -7,6 +8,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using Yudao.Framework.Mq;
 using Yudao.Module.System.Mail;
 
 namespace Yudao.UnitTests.Mail;
@@ -264,6 +266,29 @@ public sealed class MailSmtpTests
         await using var server = FakeSmtpServer.Start(s => s.CloseAfterGreeting = true);
         var error = await Assert.ThrowsAsync<MailSendException>(() => SendAsync(Account(server.Port, 500)));
         Assert.Equal("SMTP 连接失败：连接被服务器关闭", error.Message);
+    }
+
+    [Fact]
+    public async Task LocalMailEventQueuesEachMessageOnceAndSupportsUnsubscribe()
+    {
+        using var queue = new MailSendQueue(NullLogger<MailSendQueue>.Instance);
+        var delivered = new ConcurrentQueue<long>();
+        var observed = new List<MailSendMessage>();
+        var events = new LocalEvent<MailSendMessage>(message => queue.Run(message.LogId, _ =>
+        {
+            delivered.Enqueue(message.LogId);
+            return Task.CompletedTask;
+        }));
+        var first = new MailSendMessage(7, 21, 42, null, "标题", "正文", ["to@example.com"], [], ["bcc@example.com"]);
+        events.Published += observed.Add;
+        events.Publish(first);
+        events.Published -= observed.Add;
+        events.Publish(first with { LogId = 22 });
+
+        Assert.True(await queue.WaitAsync(TestContext.Current.CancellationToken));
+        Assert.Equal([21L, 22L], delivered.Order());
+        Assert.Same(first, Assert.Single(observed));
+        Assert.Equal("MailSendMessage(LogId=21)", first.ToString());
     }
 
     /// <summary>停止服务时先等进行中的发送，时限到了取消它们（日志保持 INIT），后台异常不外抛。</summary>
