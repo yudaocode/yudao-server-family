@@ -109,7 +109,7 @@ dotnet/
 - Repository 方法通过参数接收数据库句柄（`ISqlSugarClient`），在连接池和事务上都能运行，自己不开启也不提交事务。
 - 第一条纵切先实测三处：MySQL `bit(1)` 列读写、零值更新、时间列与时区。PostgreSQL 的 `<表名>_seq` 主键随 PostgreSQL 验收。主键生成和逻辑删除（查询加 `deleted = 0`，删除写 `deleted = 1`）都经 `Framework/Db` 的统一入口，各 Repository 不自己处理。
 - `create_time`、`update_time`、`creator`、`updater` 由应用写入。
-  - 没有登录用户时插入（`TenantQueries.InsertAsync`）不写 `creator`、`updater`，取列默认值空串：API 访问日志（e2e `test_infra_apilog`）、注册用户（`test_auth_register_qrcode`）、任务执行日志。登录日志与两种 OAuth2 令牌按 Java 9be291b8 双库实跑写 SQL NULL（`test_login_audit_fields_and_ip_width`、`test_token_audit_fields`），用 `InsertWithNullAuditAsync`，同 Go `db.InsertRowFilled`。本轮曾把两列统一写 NULL，集成 `ApiLogHttpTests.AccessLogColumnsAndSanitizing` 读到 NULL 后收回。
+  - API 访问日志、匿名注册用户、登录日志与两种 OAuth2 令牌使用 `TenantQueries.InsertWithNullAuditAsync`。Java 9be291b 实跑确认，没有登录用户时这些记录的 `creator`、`updater` 写 SQL NULL（共用 E2E `test_infra_apilog`、`test_auth_register_qrcode`、`test_login_audit_fields_and_ip_width`、`test_token_audit_fields`）。普通 `InsertAsync` 仍跳过值为 null 的列，任务执行日志见第 12 节。
 - 租户按根规范第 5 节和 Go 第 6 节：Repository 方法必须有租户作用域参数，从 `Framework/Tenant` 的入口取已经加好条件的查询，原生 SQL 和后台任务同样不会漏。ORM 的全局过滤器（含 EF Core 查询过滤器）不用；要在 .NET 上例外采用时先问用户。
 - 每个业务模块一份忽略租户的表清单，对应 Java 的 `@TenantIgnore` 实体，逐项写依据。临时忽略租户显式构造并写明原因。
 - 数据范围只在 `system_users`、`system_dept` 两个 Repository 里显式拼条件，规则同 Go 第 6 节，不用过滤器或管道改写。缺少登录用户上下文时拒绝请求，关闭数据范围用显式参数并写明原因。

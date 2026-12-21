@@ -169,7 +169,7 @@ internal sealed class UserService(
     /// <summary>
     /// AdminUserServiceImpl#registerUser（没有事务）：注册开关（ConfigApi 读参数，不看是否可见）的值不是 "true" 时报 1_002_003_011 →
     /// 租户账号额度 → 账号唯一（手机、邮箱、部门、岗位都为 null，跳过）→ 以开启状态插入（BeanUtils 只带账号、昵称，密码 BCrypt 编码，
-    /// 其余列取默认值），没有操作日志。
+    /// 匿名注册时创建人、更新人填充 SQL NULL，其余列取默认值），没有操作日志。
     /// </summary>
     internal async Task<AdminUserDO> RegisterUserAsync(TenantScope tenant, long? operatorId, string username, string nickname, string password)
     {
@@ -188,7 +188,7 @@ internal sealed class UserService(
             Nickname = nickname,
             Status = CommonStatus.Enable,
         };
-        row.Id = await db.InsertAsync(row, clock.Now(), operatorId).ConfigureAwait(false);
+        row.Id = await db.InsertWithNullAuditAsync(row, clock.Now(), operatorId).ConfigureAwait(false);
         return row;
     }
 

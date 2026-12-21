@@ -7,7 +7,7 @@ namespace Yudao.IntegrationTests;
 
 /// <summary>
 /// 注册与扫码登录（Java AuthController#register / createAuthQrcode / confirmAuthQrcode / qrcodeLogin，固定 9be291b8）：
-/// 注册开关按 ConfigApi 读值（不看是否可见、值必须是 "true"）、匿名插入的 creator 取列默认值空串、登录日志 100；
+/// 注册开关按 ConfigApi 读值（不看是否可见、值必须是 "true"）、匿名插入的 creator 为 SQL NULL、登录日志 100；
 /// 二维码的 Redis 布局、等待、确认、只领取一次与登录日志 105。共用 E2E 见 test_auth_register_qrcode.py。
 /// </summary>
 public sealed class AuthRegisterQrcodeHttpTests(ServerFixture fixture)
@@ -32,7 +32,7 @@ public sealed class AuthRegisterQrcodeHttpTests(ServerFixture fixture)
 
         Assert.Equal(1L, await CountAsync(
             "SELECT COUNT(*) FROM system_users WHERE id = @userId AND username = @username AND nickname = '新同学' AND status = 0 " +
-            "AND tenant_id = @tenant AND password LIKE '$2a$%' AND creator = ''", new { userId, username, tenant }));
+            "AND tenant_id = @tenant AND password LIKE '$2a$%' AND creator IS NULL", new { userId, username, tenant }));
         // 注册后签发令牌时更新登录 IP 与时间：匿名 updateById 把 updater 写为 NULL（同 e2e test_login_audit_fields_and_ip_width）
         Assert.Equal(1L, await CountAsync("SELECT COUNT(*) FROM system_users WHERE id = @userId AND updater IS NULL", new { userId }));
         Assert.Equal(1L, await CountAsync(

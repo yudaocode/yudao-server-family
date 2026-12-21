@@ -89,7 +89,7 @@ internal sealed class FileContentDO : BaseDO
 }
 
 /// <summary>
-/// API 访问日志 infra_api_access_log（Java ApiAccessLogDO，按租户）。为 null 的列插入时不写，取列默认值。
+/// API 访问日志 infra_api_access_log（Java ApiAccessLogDO，按租户）。creator、updater 写 SQL NULL，其余 null 列取默认值。
 /// </summary>
 [SugarTable("infra_api_access_log")]
 internal sealed class ApiAccessLogDO : TenantBaseDO

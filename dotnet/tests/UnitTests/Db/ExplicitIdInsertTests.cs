@@ -20,12 +20,12 @@ public class ExplicitIdInsertTests
         var sql = TenantQueries.ExplicitIdInsertable(Factory.Create(), row).ToSql().Key;
         Assert.Contains("`id`", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("`remark`", sql, StringComparison.Ordinal);
-        // 匿名写入的 creator、updater 默认取列默认值空串（e2e test_infra_apilog 访问日志、test_auth_register_qrcode 注册用户）
+        // 普通显式编号插入不填写空的审计列
         Assert.DoesNotContain("`creator`", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("`updater`", sql, StringComparison.Ordinal);
     }
 
-    /// <summary>登录日志与 OAuth2 令牌：匿名时 creator、updater 照写 SQL NULL（e2e test_token_audit_fields 等，Java 9be291b8 双库实跑），其余 null 列仍跳过。</summary>
+    /// <summary>访问日志、登录日志与 OAuth2 令牌：匿名时 creator、updater 照写 SQL NULL（e2e test_token_audit_fields 等，Java 9be291b8 双库实跑），其余 null 列仍跳过。</summary>
     [Fact]
     public void NullAuditInsertKeepsAuditColumns()
     {

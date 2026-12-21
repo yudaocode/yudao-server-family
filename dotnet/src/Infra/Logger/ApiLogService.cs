@@ -44,7 +44,7 @@ internal sealed class ApiLogService(DbFactory dbFactory, AppClock clock) : IApiL
 {
     /// <summary>
     /// ApiAccessLogServiceImpl#createApiAccessLog：截断与列宽处理已在入队前完成（ApiLogBounds），这里原样写入。
-    /// creator、updater 不写（Java 在 Spring Security 外层提交，登录用户已清空）。
+    /// Spring Security 外层提交时登录用户已清空，creator、updater 仍以 SQL NULL 写入。
     /// </summary>
     public async Task CreateApiAccessLogAsync(ApiAccessLogRecord record, CancellationToken cancellationToken)
     {
@@ -69,7 +69,7 @@ internal sealed class ApiLogService(DbFactory dbFactory, AppClock clock) : IApiL
             ResultMsg = record.ResultMsg,
             TenantId = record.TenantId,
         };
-        await dbFactory.Create().InsertAsync(row, clock.Now(), null).ConfigureAwait(false);
+        await dbFactory.Create().InsertWithNullAuditAsync(row, clock.Now(), null).ConfigureAwait(false);
     }
 
     /// <summary>ApiErrorLogServiceImpl#createApiErrorLog：处理状态为未处理，creator、updater 为发生异常时的登录用户。</summary>

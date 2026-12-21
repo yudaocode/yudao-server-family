@@ -94,9 +94,7 @@ public static class TenantQueries
 
     /// <summary>
     /// 同 <see cref="InsertAsync{T}(ISqlSugarClient, T, DateTime, long?)"/>，但 creator、updater 无条件写进 INSERT：匿名请求写 SQL NULL，
-    /// 不取列默认值空串。只用于 Java 9be291b8 双库实跑确认写 NULL 的表：登录日志（e2e test_auth_regressions
-    /// test_login_audit_fields_and_ip_width）与两种 OAuth2 令牌（test_token_audit_fields），同 Go db.InsertRowFilled。
-    /// 其余匿名写入（API 访问日志 test_infra_apilog、注册用户 test_auth_register_qrcode）取列默认值空串。
+    /// 不取列默认值空串。用于 API 访问日志、登录日志、OAuth2 令牌等带自动填充审计字段的表。
     /// </summary>
     public static Task<long> InsertWithNullAuditAsync<T>(this ISqlSugarClient db, T row, DateTime now, long? operatorId) where T : BaseDO, new() =>
         InsertCoreAsync(db, row, now, operatorId, nullAudit: true);

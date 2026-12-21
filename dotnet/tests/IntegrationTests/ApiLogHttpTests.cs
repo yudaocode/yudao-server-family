@@ -40,6 +40,8 @@ public sealed class ApiLogHttpTests(ServerFixture fixture)
 
         public string? Creator { get; set; }
 
+        public string? Updater { get; set; }
+
         public string ApplicationName { get; set; } = "";
     }
 
@@ -61,7 +63,7 @@ public sealed class ApiLogHttpTests(ServerFixture fixture)
             var rows = await fixture.Db.Create().Ado.SqlQueryAsync<AccessRow>(
                 "SELECT id AS Id, user_id AS UserId, user_type AS UserType, request_method AS RequestMethod, request_url AS RequestUrl, " +
                 "request_params AS RequestParams, operate_module AS OperateModule, operate_name AS OperateName, operate_type AS OperateType, " +
-                "result_code AS ResultCode, result_msg AS ResultMsg, tenant_id AS TenantId, creator AS Creator, application_name AS ApplicationName " +
+                "result_code AS ResultCode, result_msg AS ResultMsg, tenant_id AS TenantId, creator AS Creator, updater AS Updater, application_name AS ApplicationName " +
                 "FROM infra_api_access_log WHERE request_url = @url AND request_params LIKE @marker ORDER BY id DESC",
                 new { url, marker = "%" + marker + "%" });
             if (rows.Count > 0)
@@ -135,7 +137,8 @@ public sealed class ApiLogHttpTests(ServerFixture fixture)
         Assert.Equal((1L, 2, "GET", "管理后台 - 参数配置", "获取参数配置分页", (int?)1, 0, "", 1L, "yudao-server"),
             (row.UserId, row.UserType, row.RequestMethod, row.OperateModule, row.OperateName, row.OperateType, row.ResultCode, row.ResultMsg,
                 row.TenantId, row.ApplicationName));
-        Assert.Equal("", row.Creator);
+        Assert.Null(row.Creator);
+        Assert.Null(row.Updater);
 
         // JSON 请求体：默认敏感键与参数配置的 value（家族约定多删）都不记
         var createTag = "it" + AdminSeed.Tag();
