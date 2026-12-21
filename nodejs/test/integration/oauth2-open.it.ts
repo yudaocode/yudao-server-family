@@ -5,27 +5,12 @@
  */
 import 'reflect-metadata';
 
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-
-import { type INestApplication } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
-import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
-import express from 'express';
+import type { INestApplication } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { AppModule } from '../../src/app.module.js';
-import { ApiLogDispatcher } from '../../src/framework/apilog/dispatcher.js';
-import { CaptchaEngine } from '../../src/framework/captcha/captcha-engine.js';
-import { DEFAULT_ENCRYPTOR_PASSWORD, Encryptor } from '../../src/framework/db/encryptor.js';
-import { RedisCaptchaStore } from '../../src/framework/redis/captcha-store.js';
-import { apiLogMiddleware } from '../../src/framework/web/api-log.js';
-import { httpFirewallMiddleware } from '../../src/framework/web/http-firewall.js';
-import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from '../../src/framework/web/http-middleware.js';
-import { SystemSecurityBackend } from '../../src/system/security/system-security.backend.js';
-import { defaultSmsCodeConfig } from '../../src/system/sms/code/sms-code.config.js';
-import { bitSql, clock, connect, createTenant, createUser, disconnect, exec, insertId, isPostgres, suffix } from './support.js';
+import { startHttpApp } from './http-app.js';
+import { bitSql, connect, createTenant, createUser, disconnect, exec, insertId, isPostgres, suffix } from './support.js';
 
 type Resources = Awaited<ReturnType<typeof connect>>;
 type Row = Record<string, unknown>;
@@ -65,47 +50,6 @@ const REDIRECT_2 = 'https://app.example.com/cb2';
 interface ClientCred {
   id: string;
   secret: string;
-}
-
-async function startApp(): Promise<INestApplication> {
-  const { engine } = await CaptchaEngine.create({ type: 'blockPuzzle', waterMark: 'it' }, new RedisCaptchaStore(resources.redis));
-  const server = express();
-  server.set('case sensitive routing', true);
-  server.set('strict routing', true);
-  server.disable('x-powered-by');
-  const nest = await NestFactory.create<NestExpressApplication>(
-    AppModule.forRoot({
-      dataSource: resources.dataSource,
-      redis: resources.redis,
-      clock,
-      captcha: engine,
-      captchaEnable: false,
-      encryptor: new Encryptor(DEFAULT_ENCRYPTOR_PASSWORD),
-      databaseUrl: process.env.YUDAO_TEST_DATABASE_URL ?? '',
-      socialApiBaseOverride: '',
-      smsCode: defaultSmsCodeConfig(100_000, 999_999),
-      websocket: { enable: false, credentialCheckIntervalMs: 25_000 },
-      sse: {
-        enable: false,
-        heartbeatIntervalMs: 25_000,
-        emitterTimeoutMs: 1_800_000,
-        retryIntervalMs: 5_000,
-        sendTimeoutMs: 3_000,
-        maxSendFailures: 3,
-      },
-    }),
-    new ExpressAdapter(server),
-    { bodyParser: false, logger: false },
-  );
-  nest.use(httpFirewallMiddleware());
-  nest.use(corsMiddleware());
-  nest.use(apiLogMiddleware({ dispatcher: nest.get(ApiLogDispatcher), accessLogEnable: false }));
-  nest.use(rawBodyMiddleware());
-  nest.use(authenticateMiddleware(nest.get(SystemSecurityBackend)));
-  await nest.listen(0, '127.0.0.1');
-  const address = (nest.getHttpServer() as Server).address() as AddressInfo;
-  base = `http://127.0.0.1:${address.port}`;
-  return nest;
 }
 
 async function call(method: string, path: string, options: CallOptions = {}): Promise<Reply> {
@@ -328,7 +272,8 @@ beforeAll(async () => {
   otherClient = await createClient();
   passwordOnlyClient = await createClient({ authorized_grant_types: JSON.stringify(['password']) });
   disabledClient = await createClient({ status: 1 });
-  app = await startApp();
+  app = await startHttpApp(resources);
+  base = await app.getUrl();
 }, 120_000);
 
 afterAll(async () => {

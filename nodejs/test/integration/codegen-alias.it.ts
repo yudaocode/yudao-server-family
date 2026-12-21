@@ -2,28 +2,18 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
+import type { INestApplication, Type } from '@nestjs/common';
 import ExcelJS from 'exceljs';
-import type { Response } from 'express';
 import type { DataSource } from 'typeorm';
 import { expect, it } from 'vitest';
 
 import { lookupRoute } from '../../src/framework/apilog/routes.js';
-import type { PageResult } from '../../src/framework/common/pojo/page-result.js';
 import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
 import { registeredRoutes } from '../../src/framework/web/route.js';
-import type { WebContext } from '../../src/framework/web/web-context.js';
-import { dictUtils, fakeCtx, fakeResponse } from '../support/excel-wire.js';
 import { execute, type GenColumnInput } from '../../src/infra/codegen/engine/engine.js';
-import { clock, connect, disconnect, exec, isPostgres, suffix } from './support.js';
-
-type Values = { id: bigint | null; creator: string; normalPrice: string };
-
-interface AliasService {
-  createAlias(ts: TenantScope, operator: bigint, req: Values): Promise<bigint>;
-  updateAlias(ts: TenantScope, operator: bigint, req: Values): Promise<void>;
-  getAlias(ts: TenantScope, id: bigint): Promise<unknown>;
-  getAliasPage(ts: TenantScope, req: { page: { pageNo: number; pageSize: number }; creator: string; normalPrice: string | null }): Promise<PageResult<unknown>>;
-}
+import { OAuth2TokenService } from '../../src/system/oauth2/oauth2-token.service.js';
+import { startHttpApp } from './http-app.js';
+import { connect, createTenant, createUser, disconnect, exec, insertId, isPostgres, suffix } from './support.js';
 
 function column(columnName: string, javaField: string): GenColumnInput {
   const primaryKey = columnName === 'id';
@@ -36,7 +26,7 @@ function column(columnName: string, javaField: string): GenColumnInput {
   };
 }
 
-async function generate(directory: string, tableName: string, db: DataSource) {
+async function generate(directory: string, tableName: string) {
   const table = {
     tableName, moduleName: 'shop', businessName: 'alias', className: 'ShopAlias', classComment: '别名',
     scene: 1, templateType: 1, frontType: 20, parentMenuId: null,
@@ -48,18 +38,41 @@ async function generate(directory: string, tableName: string, db: DataSource) {
       await writeFile(join(directory, basename(file.path)), file.code);
     }
   }
-  const { AliasRepository } = await import(join(directory, 'alias.repository.ts')) as { AliasRepository: new () => unknown };
-  const { AliasService } = await import(join(directory, 'alias.service.ts')) as {
-    AliasService: new (source: DataSource, repository: unknown, zone: typeof clock) => AliasService;
+  const { AliasModule } = await import(join(directory, 'alias.module.ts')) as { AliasModule: Type<unknown> };
+  return AliasModule;
+}
+
+function adminRole(db: DataSource, tenant: bigint): Promise<bigint> {
+  return insertId(
+    db,
+    "INSERT INTO system_role (name, code, sort, data_scope, data_scope_dept_ids, status, type, tenant_id) VALUES ('it', 'super_admin', 1, 1, '', 0, 2, ?)",
+    [String(tenant)],
+  );
+}
+
+async function account(db: DataSource, app: INestApplication, tenant: bigint, role: bigint | null) {
+  const user = await createUser(db, tenant, `u${suffix()}`, 'pass1234');
+  if (role !== null) {
+    await insertId(db, 'INSERT INTO system_user_role (user_id, role_id, tenant_id) VALUES (?, ?, ?)', [String(user), String(role), String(tenant)]);
+  }
+  const token = await app.get(OAuth2TokenService).createAccessToken(TenantScope.of(tenant), user, 2, 'default', null);
+  const headers = { 'tenant-id': String(tenant), authorization: `Bearer ${token.accessToken}`, 'content-type': 'application/json' };
+  const origin = await app.getUrl();
+  const request = (path: string, method = 'GET', body?: object) =>
+    fetch(`${origin}/admin-api/shop/alias/${path}`, { method, headers, body: JSON.stringify(body) });
+  const json = async (path: string, method?: string, body?: object) => {
+    const response = await request(path, method, body);
+    expect(response.status).toBe(200);
+    return await response.json() as { code: number; data: unknown };
   };
-  const { aliasResp } = await import(join(directory, 'alias.dto.ts')) as { aliasResp: (row: unknown) => unknown };
-  const { AliasController } = await import(join(directory, 'alias.controller.ts')) as {
-    AliasController: new (service: AliasService, dicts: typeof dictUtils, zone: typeof clock) => {
-      exportAliasExcel(ctx: WebContext, response: Response): Promise<void>;
-    };
+  const exportRows = async (query: string) => {
+    const response = await request(`export-excel${query}`);
+    expect(response.status).toBe(200);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await response.arrayBuffer());
+    return workbook.worksheets[0]!.getSheetValues().slice(1);
   };
-  const service = new AliasService(db, new AliasRepository(), clock);
-  return { service, aliasResp, controller: new AliasController(service, dictUtils, clock) };
+  return { user, json, exportRows };
 }
 
 it('生成的业务别名独立于审计字段，创建、修改、详情与分页都按物理列读写', async () => {
@@ -67,6 +80,7 @@ it('生成的业务别名独立于审计字段，创建、修改、详情与分�
   const directory = await mkdtemp(join(process.cwd(), 'src', 'zz-alias-'));
   const resources = await connect();
   const db = resources.dataSource;
+  let app: INestApplication | undefined;
   try {
     const key = isPostgres() ? 'BIGINT PRIMARY KEY' : 'BIGINT AUTO_INCREMENT PRIMARY KEY';
     const deleted = isPostgres() ? 'SMALLINT' : 'BIT(1)';
@@ -75,46 +89,47 @@ it('生成的业务别名独立于审计字段，创建、修改、详情与分�
     if (isPostgres()) {
       await db.query(`CREATE SEQUENCE ${table}_seq OWNED BY ${table}.id`);
     }
-    const { service, aliasResp, controller } = await generate(join(directory, 'alias'), table, db);
-    const tenant = TenantScope.of(1n);
-    const id = await service.createAlias(tenant, 42n, { id: null, creator: 'business', normalPrice: 'ordinary' });
+    const module = await generate(join(directory, 'alias'), table);
+    app = await startHttpApp(resources, module);
+    const tenant = await createTenant(db, `alias-a-${suffix()}`);
+    const role = await adminRole(db, tenant);
+    const admin = await account(db, app, tenant, role);
+    const editor = await account(db, app, tenant, role);
+    const otherTenant = await createTenant(db, `alias-b-${suffix()}`);
+    const other = await account(db, app, otherTenant, await adminRole(db, otherTenant));
+    const denied = await account(db, app, tenant, null);
+    const created = await admin.json('create', 'POST', { creator: 'business', normalPrice: 'ordinary' });
+    expect(created.code).toBe(0);
+    const id = created.data;
+    const auditCreator = String(admin.user);
     const check = async (creator: string, normalPrice: string) => {
       expect(await exec(db, `SELECT creator, v_one, v_dollar FROM ${table} WHERE id = ?`, [String(id)])).toEqual([
-        { creator: '42', v_one: creator, v_dollar: normalPrice },
+        { creator: auditCreator, v_one: creator, v_dollar: normalPrice },
       ]);
-      const expected = { id, creator, normalPrice, auditCreator: '42' };
-      expect(aliasResp(await service.getAlias(tenant, id))).toEqual(expected);
-      const page = { pageNo: 1, pageSize: 10 };
-      const result = await service.getAliasPage(tenant, { page, creator, normalPrice: null });
-      expect(result.list.map(aliasResp)).toEqual([expected]);
-      expect(result.total).toBe(1n);
-      expect(await service.getAliasPage(tenant, { page, creator: 'missing', normalPrice: null })).toEqual({ list: [], total: 0n });
-      expect(await service.getAlias(TenantScope.of(2n), id)).toBeNull();
+      const expected = { id, creator, normalPrice, auditCreator };
+      expect(await admin.json(`get?id=${id}`)).toMatchObject({ code: 0, data: expected });
+      expect(await admin.json(`page?creator=${creator}`)).toMatchObject({ code: 0, data: { list: [expected], total: 1 } });
+      expect(await admin.json(`page?normalPrice=${normalPrice}`)).toMatchObject({ code: 0, data: { list: [expected], total: 1 } });
+      expect(await admin.json('page?creator=missing')).toMatchObject({ code: 0, data: { list: [], total: 0 } });
+      expect(await other.json(`get?id=${id}`)).toMatchObject({ code: 0, data: null });
     };
     await check('business', 'ordinary');
-    await service.updateAlias(tenant, 43n, { id, creator: 'after', normalPrice: 'updated' });
+    expect(await editor.json('update', 'PUT', { id, creator: 'after', normalPrice: 'updated' })).toMatchObject({ code: 0, data: true });
     await check('after', 'updated');
+    expect(await exec(db, `SELECT updater FROM ${table} WHERE id = ?`, [String(id)])).toEqual([{ updater: String(editor.user) }]);
     const path = '/admin-api/shop/alias/export-excel';
     expect(registeredRoutes().find((route) => route.path === path)?.access.permissions).toEqual(['shop:alias:export']);
     expect(lookupRoute('GET', path)).toMatchObject({ operateType: 5, name: '导出别名 Excel' });
-    const exportRows = async (scope: TenantScope, params: Record<string, string>) => {
-      const context = fakeCtx([], params);
-      context.tenantScope = async () => scope;
-      const out = fakeResponse();
-      await controller.exportAliasExcel(context, out.response);
-      expect(out.statusCode).toBe(200);
-      const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.load(out.body as unknown as Parameters<typeof workbook.xlsx.load>[0]);
-      return workbook.worksheets[0]!.getSheetValues().slice(1);
-    };
-    await service.createAlias(tenant, 88n, { id: null, creator: 'second', normalPrice: 'other' });
-    expect(await exportRows(tenant, { pageSize: '1' })).toHaveLength(3);
-    const filtered = await exportRows(tenant, { creator: 'after' });
+    expect((await admin.json('create', 'POST', { creator: 'second', normalPrice: 'other' })).code).toBe(0);
+    expect(await admin.exportRows('?pageSize=1')).toHaveLength(3);
+    const filtered = await admin.exportRows('?creator=after');
     expect(filtered).toHaveLength(2);
-    expect(filtered[1]).toEqual([undefined, String(id), '42', 'after', 'updated']);
-    expect(await exportRows(TenantScope.of(2n), {})).toHaveLength(1);
-    await expect(exportRows(tenant, { pageNo: '0' })).rejects.toThrow('请求参数不正确');
+    expect(filtered[1]).toEqual([undefined, String(id), auditCreator, 'after', 'updated']);
+    expect(await other.exportRows('')).toHaveLength(1);
+    expect((await denied.json('export-excel')).code).toBe(403);
+    expect((await admin.json('export-excel?pageNo=0')).code).toBe(400);
   } finally {
+    await app?.close();
     await rm(directory, { recursive: true, force: true });
     await disconnect(resources);
   }
