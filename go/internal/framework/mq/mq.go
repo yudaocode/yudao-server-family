@@ -1,4 +1,4 @@
-// Package mq 提供进程内事件和 Redis 跨实例推送。
+// Package mq 提供进程内事件和跨实例推送。
 //
 // 邮件服务在写入 INIT 日志后发布发送事件，停机时通过 Wait 等待在途消费。
 package mq

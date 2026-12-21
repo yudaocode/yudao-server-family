@@ -38,8 +38,8 @@ func (p Push) headers() map[string]string {
 }
 
 type socketWire struct {
-	Headers   map[string]string `json:"headers"`
-	SessionID *string           `json:"sessionId"`
+	Headers   *map[string]string `json:"headers,omitempty"`
+	SessionID *string            `json:"sessionId"`
 	Push
 }
 type sseWire struct {
@@ -55,7 +55,8 @@ func encode(channel string, target *string, p Push) ([]byte, error) {
 	if channel == SSEChannel {
 		return web.Marshal(sseEnvelope{p.headers(), &sseWire{target, p}})
 	}
-	return web.Marshal(socketWire{p.headers(), target, p})
+	headers := p.headers()
+	return web.Marshal(socketWire{&headers, target, p})
 }
 
 // 反序列化时也接受 Jackson 的数字字符串，非法编号不能退化为广播。
@@ -85,8 +86,12 @@ type incoming struct {
 }
 
 func decode(channel string, b []byte) (*string, Push, error) {
+	return parse(channel, b, "", true)
+}
+
+func parse(channel string, b []byte, tenant string, wrapped bool) (*string, Push, error) {
 	var m incoming
-	if channel == SSEChannel {
+	if wrapped && channel == SSEChannel {
 		var env struct {
 			Message *incoming `json:"message"`
 		}
@@ -103,12 +108,17 @@ func decode(channel string, b []byte) (*string, Push, error) {
 	target := m.SessionID
 	if channel == SSEChannel {
 		target = m.ConnectionID
-	} else if h := m.Headers["tenant-id"]; m.TenantID == nil && h != "" {
-		v, err := strconv.ParseInt(h, 10, 64)
-		if err != nil {
-			return nil, Push{}, err
+	} else if m.TenantID == nil {
+		if wrapped {
+			tenant = m.Headers["tenant-id"]
 		}
-		m.TenantID = (*number)(&v)
+		if tenant != "" {
+			v, err := strconv.ParseInt(tenant, 10, 64)
+			if err != nil {
+				return nil, Push{}, err
+			}
+			m.TenantID = (*number)(&v)
+		}
 	}
 	if m.MessageType == nil {
 		return nil, Push{}, fmt.Errorf("缺少推送消息类型")

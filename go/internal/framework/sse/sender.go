@@ -26,15 +26,15 @@ type message struct {
 // Sender 本地与跨实例发送（LocalSseMessageSender、SseMessageSender）。tenantID 对应 Java 发送时 TenantContextHolder 的
 // 租户：非 nil 时只投递给这个租户的连接，nil 时不按租户过滤。
 type Sender struct {
-	bus             *mq.Redis
+	bus             mq.Bus
 	manager         *Manager
 	sendTimeout     time.Duration
 	maxSendFailures int
 }
 
-// SubscribeRedis 在服务开始接收请求前建立订阅。
-func (s *Sender) SubscribeRedis(ctx context.Context, client *redis.Client) (*mq.Redis, error) {
-	bus, err := mq.SubscribeRedis(ctx, client, mq.SSEChannel, s.receive)
+// SubscribePush 在服务开始接收请求前建立订阅。
+func (s *Sender) SubscribePush(ctx context.Context, client *redis.Client, cfg mq.Config) (mq.Bus, error) {
+	bus, err := mq.SubscribePush(ctx, client, cfg, mq.SSEChannel, s.receive)
 	if err == nil {
 		s.bus = bus
 	}

@@ -100,22 +100,22 @@ func New(gdb *gorm.DB, redisClient *goredis.Client, moduleConfig Config) *Module
 }
 
 // SubscribePush 只订阅已开启的通道，启动失败时关闭之前建立的订阅。
-func (m *Module) SubscribePush(ctx context.Context, client *goredis.Client, wsRedis, sseRedis bool) (func(), error) {
-	var buses []*mq.Redis
+func (m *Module) SubscribePush(ctx context.Context, client *goredis.Client, ws, sse mq.Config) (func(), error) {
+	var buses []mq.Bus
 	closeAll := func() {
 		for _, b := range buses {
 			b.Close()
 		}
 	}
-	if wsRedis {
-		bus, err := m.sender.SubscribeRedis(ctx, client)
+	if ws.Type != "local" {
+		bus, err := m.sender.SubscribePush(ctx, client, ws)
 		if err != nil {
 			return nil, err
 		}
 		buses = append(buses, bus)
 	}
-	if sseRedis && m.sseSender != nil {
-		bus, err := m.sseSender.SubscribeRedis(ctx, client)
+	if sse.Type != "local" && m.sseSender != nil {
+		bus, err := m.sseSender.SubscribePush(ctx, client, sse)
 		if err != nil {
 			closeAll()
 			return nil, err

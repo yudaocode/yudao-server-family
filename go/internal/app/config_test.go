@@ -78,13 +78,13 @@ func TestClusterConfig(t *testing.T) {
 	t.Setenv("YUDAO_SSE_SENDER_TYPE", "")
 	t.Setenv("YUDAO_WEBSOCKET_SENDER_TYPE", "")
 	cfg, err := LoadConfig()
-	if err != nil || cfg.JobCluster || cfg.SseRedis || cfg.WebSocketRedis {
+	if err != nil || cfg.JobCluster || cfg.SseSender.Type != "local" || cfg.WebSocketSender.Type != "local" {
 		t.Fatal("默认应为本地模式", err)
 	}
 	t.Setenv(envJobCluster, "true")
 	t.Setenv("YUDAO_SSE_SENDER_TYPE", "Redis")
 	cfg, err = LoadConfig()
-	if err != nil || !cfg.JobCluster || !cfg.SseRedis || cfg.WebSocketRedis {
+	if err != nil || !cfg.JobCluster || cfg.SseSender.Type != "redis" || cfg.WebSocketSender.Type != "local" {
 		t.Fatal("各通道应独立配置", err)
 	}
 	t.Setenv("YUDAO_WEBSOCKET_SENDER_TYPE", "invalid")

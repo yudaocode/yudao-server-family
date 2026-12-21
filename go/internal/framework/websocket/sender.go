@@ -16,13 +16,13 @@ import (
 // Sender 本地与跨实例发送（LocalWebSocketMessageSender，AbstractWebSocketMessageSender）。tenantID 对应 Java 发送时
 // TenantContextHolder 的租户：非 nil 时只投递给这个租户的会话，nil 时不按租户过滤（系统级广播）。
 type Sender struct {
-	bus     *mq.Redis
+	bus     mq.Bus
 	manager *SessionManager
 }
 
-// SubscribeRedis 在服务开始接收请求前建立订阅。
-func (s *Sender) SubscribeRedis(ctx context.Context, client *redis.Client) (*mq.Redis, error) {
-	bus, err := mq.SubscribeRedis(ctx, client, mq.WebSocketChannel, s.receive)
+// SubscribePush 在服务开始接收请求前建立订阅。
+func (s *Sender) SubscribePush(ctx context.Context, client *redis.Client, cfg mq.Config) (mq.Bus, error) {
+	bus, err := mq.SubscribePush(ctx, client, cfg, mq.WebSocketChannel, s.receive)
 	if err == nil {
 		s.bus = bus
 	}

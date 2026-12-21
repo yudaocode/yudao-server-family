@@ -55,7 +55,7 @@ func Run(ctx context.Context, cfg *Config) error {
 	infraModule := infra.New(gdb, redisClient,
 		infra.Config{SSE: cfg.SSE, MasterDatabaseURL: cfg.DatabaseURL, Encryptor: cfg.Encryptor,
 			TimeZone: cfg.TimeZone, JobCluster: cfg.JobCluster})
-	closePush, err := infraModule.SubscribePush(ctx, redisClient, cfg.WebSocketRedis, cfg.SseRedis)
+	closePush, err := infraModule.SubscribePush(ctx, redisClient, cfg.WebSocketSender, cfg.SseSender)
 	if err != nil {
 		return err
 	}
