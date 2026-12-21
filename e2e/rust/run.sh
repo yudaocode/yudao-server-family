@@ -175,6 +175,7 @@ SERVER_PID=""
 SERVER_PID_2=""
 CLICK_PID=""
 PICTURE_PID=""
+SOCIAL_PID=""
 BASE_URL_2=""
 SUCCEEDED=0
 
@@ -227,6 +228,10 @@ cleanup() {
       log "已停止服务 pid=$pid"
     fi
   done
+  if [[ -n "$SOCIAL_PID" ]]; then
+    kill -TERM "$SOCIAL_PID" 2>/dev/null || true
+    wait "$SOCIAL_PID" 2>/dev/null || true
+  fi
   if [[ -z "$CONTAINER_ID" ]]; then
     # docker run 中途失败时按本轮唯一的名称和标签查找，避免误删其它容器
     CONTAINER_ID="$(docker_cmd ps -aq --filter "name=^/${CONTAINER_NAME}$" --filter "label=$RUN_LABEL" 2>/dev/null || true)"
@@ -357,6 +362,18 @@ done
 REDIS_VERSION="$( (export REDISCLI_AUTH="$REDIS_PASSWORD"; docker_cmd exec -e REDISCLI_AUTH "$REDIS_CONTAINER_ID" redis-cli info server) | sed -n 's/^redis_version:\(.*\)\r*$/\1/p' | tr -d '\r')"
 log "Redis ${REDIS_VERSION} 已就绪，端口 127.0.0.1:${REDIS_PORT}"
 
+# 仅绑定宿主环回地址。服务只接收端口，Host 仍为各社交平台的原域名。
+SOCIAL_FAKE_PORT_FILE="$RUN_DIR/social-fake.port"
+python3 -I -B "$REPO_ROOT/e2e/support/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
+SOCIAL_PID=$!
+deadline=$((SECONDS + 10))
+until [[ -s "$SOCIAL_FAKE_PORT_FILE" ]]; do
+  (( SECONDS < deadline )) || fail "社交平台替身在 10 秒内没有就绪"
+  sleep 0.2
+done
+SOCIAL_FAKE_PORT="$(cat "$SOCIAL_FAKE_PORT_FILE")"
+log "社交平台替身 127.0.0.1:$SOCIAL_FAKE_PORT 已就绪"
+
 # 白名单环境：调用方的其它变量（YUDAO_*、RUST_LOG、代理等）不传给服务。
 # 用法：start_server <日志文件>；设置 STARTED_PID
 start_server() {
@@ -364,6 +381,7 @@ start_server() {
     PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$RUN_DIR" LANG="${LANG:-C.UTF-8}" \
     YUDAO_DATABASE_URL="$DATABASE_URL" \
     YUDAO_REDIS_URL="redis://:$REDIS_PASSWORD@127.0.0.1:$REDIS_PORT/0" \
+    YUDAO_TEST_SOCIAL_PORT="$SOCIAL_FAKE_PORT" \
     YUDAO_SERVER_ADDR="127.0.0.1:0" \
     RUST_LOG="$SERVER_RUST_LOG" \
     "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}" \
@@ -424,6 +442,7 @@ log "服务已就绪，开始运行用例"
 (
   cd -- "$E2E_DIR"
   env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \
+    E2E_SOCIAL_FAKE_URL="http://127.0.0.1:$SOCIAL_FAKE_PORT" \
     E2E_BASE_URL="$BASE_URL" \
     E2E_DB_PORT="$DB_PORT" \
     E2E_BASE_URL_CLICK_WORD="$CLICK_URL" \

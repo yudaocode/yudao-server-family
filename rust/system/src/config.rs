@@ -17,7 +17,7 @@ pub struct SystemConfig {
     /// 请求头与签名不变。server 不从环境变量读取。
     pub sms_api_base_override: Option<String>,
     /// 仅供测试：社交平台（钉钉、企业微信、微信）的服务端请求全部改发到这个基地址，路径与查询串不变，`Host` 头保留
-    /// 原域名。server 不从环境变量读取。
+    /// 原域名。server 仅接受 E2E 提供的宿主环回端口。
     pub social_api_base_override: Option<String>,
 }
 

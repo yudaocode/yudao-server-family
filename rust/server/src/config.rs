@@ -144,7 +144,18 @@ impl Config {
             captcha,
             sms_code,
             sms_api_base_override: None,
-            social_api_base_override: None,
+            // 共享 E2E 使用宿主环回的社交平台替身。仅传入非零端口，不能改写目标主机。
+            social_api_base_override: optional("YUDAO_TEST_SOCIAL_PORT")
+                .map(|value| {
+                    value
+                        .parse::<std::num::NonZeroU16>()
+                        .map(|port| format!("http://127.0.0.1:{port}"))
+                        .map_err(|_| ConfigError::Invalid {
+                            name: "YUDAO_TEST_SOCIAL_PORT",
+                            value,
+                        })
+                })
+                .transpose()?,
         };
         let sender_brokers = SenderBrokers {
             redis_url: Some(runtime.redis_url.clone()),
