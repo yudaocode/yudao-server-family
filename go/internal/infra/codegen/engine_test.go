@@ -111,7 +111,7 @@ func TestExecuteMatchesJava(t *testing.T) {
 func TestUnsupportedTemplates(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	base := fixtures[0]
-	for _, item := range []struct{ frontType, templateType int32 }{{10, 1}, {30, 1}, {40, 1}, {20, 11}, {20, 12}} {
+	for _, item := range []struct{ frontType, templateType int32 }{{10, 1}, {40, 1}, {20, 11}, {20, 12}} {
 		table := base.Table
 		table.FrontType, table.TemplateType = item.frontType, item.templateType
 		if _, err := execute("MYSQL", table, base.Columns); err != errUnsupportedTemplate {
@@ -172,5 +172,30 @@ func TestGobbleDirectiveLines(t *testing.T) {
 	want := "a\n<%if .X%>  b\n<%end%><%/* 注释 */%> <%.Y%>\n<%$v := 1%><%range .Z%>"
 	if got := gobbleDirectiveLines(source, "<%", "%>"); got != want {
 		t.Fatalf("%q", got)
+	}
+}
+
+// TestVben2MatchesJava 逐字节核对 Java 9be291b CodegenProbe 的 one 夹具和四份 Vben2 输出。
+func TestVben2MatchesJava(t *testing.T) {
+	fixtures, _ := loadFixtures(t)
+	base := fixtures[0]
+	base.Table.FrontType = frontTypeVben2
+	files, err := execute(base.DbType, base.Table, base.Columns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"yudao-ui-admin-vben/src/views/infra/demo01contact/demo01Contact.data.ts":  "a0b2204a3828011c4f5e89f759959ce71d726a3172394456506e80eb7ae05ba4",
+		"yudao-ui-admin-vben/src/views/infra/demo01contact/index.vue":              "103839952bd98db0006f3a17dae839170e2ddb12adae719995efbb2513246bf2",
+		"yudao-ui-admin-vben/src/views/infra/demo01contact/Demo01ContactModal.vue": "eb6c48583e17ea36d60db69336ecbf6170bc07fa0ff0f64091d59d379fd39e1c",
+		"yudao-ui-admin-vben/src/api/infra/demo01contact/index.ts":                 "818bd3e88de3f81f6fd9bfdde22d058a2c24d34145721dbade9960f4acf5089f",
+	}
+	if len(files) != len(serverTemplates)+len(want) {
+		t.Fatalf("生成的文件数 %d 不符", len(files))
+	}
+	for _, file := range files[len(serverTemplates):] {
+		if got := fmt.Sprintf("%x", sha256.Sum256([]byte(file.Code))); got != want[file.Path] {
+			t.Errorf("%s: 得到 %s，应为 %s", file.Path, got, want[file.Path])
+		}
 	}
 }

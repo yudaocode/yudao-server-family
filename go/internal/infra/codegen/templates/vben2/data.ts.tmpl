@@ -1,0 +1,226 @@
+import type {BasicColumn, FormSchema} from '@/components/Table'
+import {useRender} from '@/components/Table'
+import {DICT_TYPE, getDictOptions} from '@/utils/dict'
+
+export const columns: BasicColumn[] = [
+<%range .Columns%>
+<%if .ListOperationResult%>
+<%if eq .JavaType "LocalDateTime"%>
+  {
+    title: '<%.ColumnComment%>',
+    dataIndex: '<%.JavaField%>',
+    width: 180,
+    customRender: ({ text }) => {
+      return useRender.renderDate(text)
+    },
+  },
+<%else if .DictType%>
+  {
+    title: '<%.ColumnComment%>',
+    dataIndex: '<%.JavaField%>',
+    width: 180,
+    customRender: ({ text }) => {
+      return useRender.renderDict(text, DICT_TYPE.<%.DictTypeUpper%>)
+    },
+  },
+<%else%>
+  {
+    title: '<%.ColumnComment%>',
+    dataIndex: '<%.JavaField%>',
+    width: 160,
+  },
+<%end%>
+<%end%>
+<%end%>
+]
+
+export const searchFormSchema: FormSchema[] = [
+<%range .Columns%>
+<%if .ListOperation%>
+  {
+    label: '<%.ColumnComment%>',
+    field: '<%.JavaField%>',
+<%if eq .HTMLType "input"%>
+    component: 'Input',
+<%else if eq .HTMLType "select"%>
+    component: 'Select',
+    componentProps: {
+<%if .DictType%>
+        options: getDictOptions(DICT_TYPE.<%.DictTypeUpper%>, '<%.VbenDictType%>'),
+<%else%>
+        options: [],
+<%end%>
+    },
+<%else if eq .HTMLType "radio"%>
+    component: 'RadioButtonGroup',
+    componentProps: {
+<%if .DictType%>
+        options: getDictOptions(DICT_TYPE.<%.DictTypeUpper%>, '<%.VbenDictType%>'),
+<%else%>
+        options: [],
+<%end%>
+    },
+<%else if eq .HTMLType "datetime"%>
+    component: 'RangePicker',
+    componentProps: {
+      showTime: true,
+      format: 'YYYY-MM-DD HH:mm:ss',
+      valueFormat: 'YYYY-MM-DD HH:mm:ss',
+      allowClear: true,
+    },
+<%end%>
+    colProps: { span: 8 },
+  },
+<%end%>
+<%end%>
+]
+
+export const createFormSchema: FormSchema[] = [
+  {
+    label: '编号',
+    field: 'id',
+    show: false,
+    component: 'Input',
+  },
+<%range .Columns%>
+<%if .CreateOperation%>
+<%if not .PrimaryKey%>
+  {
+    label: '<%.ColumnComment%>',
+    field: '<%.JavaField%>',
+<%if not .Nullable%>
+    required: true,
+<%end%>
+<%if eq .HTMLType "input"%>
+    component: 'Input',
+<%else if eq .HTMLType "imageUpload"%>
+    component: 'FileUpload',
+    componentProps: {
+      fileType: 'image',
+      maxCount: 1,
+    },
+<%else if eq .HTMLType "fileUpload"%>
+    component: 'FileUpload',
+    componentProps: {
+      fileType: 'file',
+      maxCount: 1,
+    },
+<%else if eq .HTMLType "editor"%>
+    component: 'Editor',
+<%else if eq .HTMLType "select"%>
+    component: 'Select',
+    componentProps: {
+<%if .DictType%>
+        options: getDictOptions(DICT_TYPE.<%.DictTypeUpper%>, '<%.VbenDictType%>'),
+<%else%>
+        options:[],
+<%end%>
+    },
+<%else if eq .HTMLType "checkbox"%>
+    component: 'Checkbox',
+    componentProps: {
+<%if .DictType%>
+        options: getDictOptions(DICT_TYPE.<%.DictTypeUpper%>, '<%.VbenDictType%>'),
+<%else%>
+        options:[],
+<%end%>
+    },
+<%else if eq .HTMLType "radio"%>
+    component: 'RadioButtonGroup',
+    componentProps: {
+<%if .DictType%>
+        options: getDictOptions(DICT_TYPE.<%.DictTypeUpper%>, '<%.VbenDictType%>'),
+<%else%>
+        options:[],
+<%end%>
+    },
+<%else if eq .HTMLType "datetime"%>
+    component: 'DatePicker',
+    componentProps: {
+      showTime: true,
+      format: 'YYYY-MM-DD HH:mm:ss',
+      valueFormat: 'x',
+    },
+<%else if eq .HTMLType "textarea"%>
+    component: 'InputTextArea',
+<%end%>
+  },
+<%end%>
+<%end%>
+<%end%>
+]
+
+export const updateFormSchema: FormSchema[] = [
+  {
+    label: '编号',
+    field: 'id',
+    show: false,
+    component: 'Input',
+  },
+<%range .Columns%>
+<%if .UpdateOperation%>
+<%if not .PrimaryKey%>
+  {
+    label: '<%.ColumnComment%>',
+    field: '<%.JavaField%>',
+<%if not .Nullable%>
+    required: true,
+<%end%>
+<%if eq .HTMLType "input"%>
+    component: 'Input',
+<%else if eq .HTMLType "imageUpload"%>
+    component: 'FileUpload',
+    componentProps: {
+      fileType: 'image',
+      maxCount: 1,
+    },
+<%else if eq .HTMLType "fileUpload"%>
+    component: 'FileUpload',
+    componentProps: {
+      fileType: 'file',
+      maxCount: 1,
+    },
+<%else if eq .HTMLType "editor"%>
+    component: 'Editor',
+<%else if eq .HTMLType "select"%>
+    component: 'Select',
+    componentProps: {
+<%if .DictType%>
+      options: getDictOptions(DICT_TYPE.<%.DictTypeUpper%>, '<%.VbenDictType%>'),
+<%else%>
+      options:[],
+<%end%>
+    },
+<%else if eq .HTMLType "checkbox"%>
+    component: 'Checkbox',
+    componentProps: {
+<%if .DictType%>
+      options: getDictOptions(DICT_TYPE.<%.DictTypeUpper%>, '<%.VbenDictType%>'),
+<%else%>
+      options:[],
+<%end%>
+    },
+<%else if eq .HTMLType "radio"%>
+    component: 'RadioButtonGroup',
+    componentProps: {
+<%if .DictType%>
+      options: getDictOptions(DICT_TYPE.<%.DictTypeUpper%>, '<%.VbenDictType%>'),
+<%else%>
+      options:[],
+<%end%>
+    },
+<%else if eq .HTMLType "datetime"%>
+    component: 'DatePicker',
+    componentProps: {
+      showTime: true,
+      format: 'YYYY-MM-DD HH:mm:ss',
+      valueFormat: 'x',
+    },
+<%else if eq .HTMLType "textarea"%>
+    component: 'InputTextArea',
+<%end%>
+  },
+<%end%>
+<%end%>
+<%end%>
+]

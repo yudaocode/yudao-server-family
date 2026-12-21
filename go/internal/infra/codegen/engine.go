@@ -29,6 +29,7 @@ var templateFS embed.FS
 
 const (
 	frontTypeVue3ElementPlus    = 20
+	frontTypeVben2              = 30
 	velocityLeft, velocityRight = "<%", "%>"
 	goLeft, goRight             = "{{", "}}"
 )
@@ -69,6 +70,33 @@ var vue3Templates = []genTemplate{
 	}},
 }
 
+// Vben2 与 Java 9be291b 的 vue3_vben 模板一致，文件名区分小写开头的 data 和大写开头的 Modal。
+var vben2Templates = []genTemplate{
+	{name: "vben2/data.ts.tmpl", vmPath: "codegen/vue3_vben/views/data.ts.vm", path: func(c *genContext) string { return c.vbenRoot("views") + c.ClassNameVar + ".data.ts" }},
+	{name: "vben2/index.vue.tmpl", vmPath: "codegen/vue3_vben/views/index.vue.vm", path: func(c *genContext) string { return c.vbenRoot("views") + "index.vue" }},
+	{name: "vben2/form.vue.tmpl", vmPath: "codegen/vue3_vben/views/form.vue.vm", path: func(c *genContext) string { return c.vbenRoot("views") + c.SimpleClassName + "Modal.vue" }},
+	{name: "vben2/api.ts.tmpl", vmPath: "codegen/vue3_vben/api/api.ts.vm", path: func(c *genContext) string { return c.vbenRoot("api") + "index.ts" }},
+}
+
+func (c *genContext) vbenRoot(dir string) string {
+	scene := "admin"
+	if c.Table.Scene == enums.CodegenSceneApp {
+		scene = "app"
+	}
+	return "yudao-ui-" + scene + "-vben/src/" + dir + "/" + c.Table.ModuleName + "/" + c.Table.BusinessName + "/"
+}
+
+func (c *genColumn) VbenDictType() string {
+	switch c.JavaType {
+	case "Integer", "Long", "Short", "Byte":
+		return "number"
+	case "Boolean":
+		return "boolean"
+	default:
+		return "string"
+	}
+}
+
 var subTemplate = genTemplate{name: "vue3/subForm.vue.tmpl", vmPath: "codegen/vue3/views/components/subForm.vue.vm", path: func(c *genContext) string {
 	return c.Master.vue3Root() + "views/" + c.Master.Table.ModuleName + "/" + c.Master.Table.BusinessName + "/components/" + c.SimpleClassName + "Form.vue"
 }}
@@ -92,7 +120,7 @@ var templates = mustParseTemplates()
 
 func mustParseTemplates() map[string]*template.Template {
 	parsed := map[string]*template.Template{}
-	for _, item := range append(slices.Concat(serverTemplates, vue3Templates), subTemplate) {
+	for _, item := range append(slices.Concat(serverTemplates, vue3Templates, vben2Templates), subTemplate) {
 		source, err := templateFS.ReadFile("templates/" + item.name)
 		if err != nil {
 			panic(err)
@@ -365,6 +393,9 @@ func newGenContext(dbType string, table model.CodegenTable, columns []model.Code
 
 // supportsTemplate 当前可生成的前端与表组合。
 func supportsTemplate(table model.CodegenTable) bool {
+	if table.FrontType == frontTypeVben2 {
+		return table.TemplateType == enums.CodegenTemplateTypeOne || table.TemplateType == enums.CodegenTemplateTypeSub
+	}
 	return table.FrontType == frontTypeVue3ElementPlus &&
 		(table.TemplateType == enums.CodegenTemplateTypeOne || table.TemplateType == enums.CodegenTemplateTypeTree || table.TemplateType == enums.CodegenTemplateTypeMasterNormal || table.TemplateType == enums.CodegenTemplateTypeSub)
 }
@@ -443,7 +474,11 @@ func executeWithSubs(dbType string, table model.CodegenTable, columns []model.Co
 		files = append(files, genFile{Path: path, Code: code})
 		return nil
 	}
-	for _, item := range slices.Concat(serverTemplates, vue3Templates) {
+	frontend := vue3Templates
+	if table.FrontType == frontTypeVben2 {
+		frontend = vben2Templates
+	}
+	for _, item := range slices.Concat(serverTemplates, frontend) {
 		if err := render(item, ctx); err != nil {
 			return nil, err
 		}
