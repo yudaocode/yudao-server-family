@@ -55,7 +55,10 @@ pub(super) async fn create_notice<C: ConnectionTrait>(
         id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         title: Set(req.title.unwrap_or_default()),
         r#type: Set(req.r#type.unwrap_or_default() as i16),
-        content: req.content.map_or(NotSet, Set),
+        // 金仓允许 NULL，写入前拒绝，避免 INSERT RETURNING 解码失败时已留下空正文。
+        content: Set(req
+            .content
+            .ok_or_else(|| Error::internal("system_notice.content 不能为 null"))?),
         status: req.status.map_or(NotSet, |status| Set(status as i16)),
         creator: Set(operator.clone()),
         updater: Set(operator),

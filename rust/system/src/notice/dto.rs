@@ -7,7 +7,7 @@ use yudao_framework::common::validation::{Violations, length, not_blank};
 
 use crate::entity::notice;
 
-/// Java `NoticeSaveReqVO`。`content`、`status` 没有校验：`content` 为空时插入因列非空报系统异常（与 Java 一致）。
+/// Java `NoticeSaveReqVO`。`content`、`status` 没有校验：`content` 为空时创建时按列非空约束报系统异常（与 Java 一致）。
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct NoticeSaveReqVo {

@@ -20,7 +20,7 @@ namespace Yudao.Module.System.Notice;
 /// </summary>
 public interface INoticeService
 {
-    /// <summary>NoticeServiceImpl#createNotice：请求里的字段照写（含 id）；status 为 null 取列默认 0，content 为 null 由数据库报错。</summary>
+    /// <summary>NoticeServiceImpl#createNotice：请求里的字段照写（含 id）；status 为 null 取列默认 0，金仓允许空正文，创建时统一按非空约束返回系统异常。</summary>
     Task<long> CreateNoticeAsync(TenantScope tenant, long? operatorId, NoticeSaveReqVO request);
 
     /// <summary>NoticeServiceImpl#updateNotice：id 为 null 时不校验存在，updateById 也不改任何行；content、status 只写非 null 的值。</summary>
@@ -67,7 +67,7 @@ internal sealed class NoticeService(
             TenantId = tenant.InsertId,
             Title = request.Title!,
             Type = request.Type!.Value,
-            Content = request.Content,
+            Content = request.Content ?? throw new InvalidOperationException("system_notice.content 不能为 null"),
             Status = request.Status,
         };
         return dbFactory.Create().InsertAsync(row, clock.Now(), operatorId, request.Id);

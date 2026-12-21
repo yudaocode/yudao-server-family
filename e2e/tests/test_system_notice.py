@@ -92,13 +92,14 @@ class NoticeTest(unittest.TestCase):
                 created = self.call("POST", "/create", {"id": wanted, "title": "指定编号", "type": 1, "content": "c"})
                 self.assertEqual(created["code"], 0, created)
                 self.assertNotEqual(created["data"], wanted)
-            self.assertEqual(self.call("POST", "/create", {"title": "无正文" + tag(), "type": 1}), SYSTEM_ERROR)
-            return
-        self.assertEqual(self.call("POST", "/create", {"id": wanted, "title": "指定编号", "type": 1, "content": "c"}), ok(wanted))
-        # 主键冲突、content 为 null（列没有默认值）都按系统异常
-        self.assertEqual(self.call("POST", "/create", {"id": wanted, "title": "重复编号", "type": 1, "content": "c"}),
-                         SYSTEM_ERROR)
-        self.assertEqual(self.call("POST", "/create", {"title": "无正文" + tag(), "type": 1}), SYSTEM_ERROR)
+        else:
+            self.assertEqual(self.call("POST", "/create", {"id": wanted, "title": "指定编号", "type": 1, "content": "c"}),
+                             ok(wanted))
+            self.assertEqual(self.call("POST", "/create", {"id": wanted, "title": "重复编号", "type": 1, "content": "c"}),
+                             SYSTEM_ERROR)
+        title = "无正文" + tag()
+        self.assertEqual(self.call("POST", "/create", {"title": title, "type": 1}), SYSTEM_ERROR)
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_notice WHERE tenant_id = {self.tenant} AND title = '{title}';"), 0)
 
     def test_delete_and_tenant_isolation(self):
         first = self.call("POST", "/create", {"title": "删除 1", "type": 1, "content": "c"})["data"]

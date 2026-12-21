@@ -22,10 +22,13 @@ final class NoticeService
 
     /**
      * NoticeServiceImpl#createNotice：请求里的字段照写（BeanUtils 同名复制，含 id）；status 为 null 时取列默认值 0，
-     * content 为 null 时不写该列，违反 NOT NULL，由数据库报错（系统异常）。
+     * 金仓允许空正文，创建时统一按 MySQL、PostgreSQL 的非空约束返回系统异常。
      */
     public function createNotice(TenantScope $tenant, ?int $operator, NoticeSaveReqVO $req): int
     {
+        if ($req->content === null) {
+            throw new \RuntimeException('system_notice.content 不能为 null');
+        }
         return $this->repository->insert($this->conn, $tenant, [
             'id' => $req->id, 'title' => $req->title, 'type' => $req->type, 'content' => $req->content, 'status' => $req->status,
         ], $operator);

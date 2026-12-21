@@ -7,7 +7,7 @@ namespace app\system\notice;
 use app\framework\db\Db;
 
 /**
- * system_notice 的一行（Java NoticeDO，继承 BaseDO，按租户隔离）。content 列 NOT NULL，status 有默认值 0。
+ * system_notice 的一行（Java NoticeDO，继承 BaseDO，按租户隔离）。创建时要求 content 非空，status 有默认值 0。
  */
 final readonly class NoticeDO
 {

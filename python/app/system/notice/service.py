@@ -23,11 +23,11 @@ class NoticeService:
 
     async def create_notice(self, scope: TenantScope, operator: int | None, req: NoticeSaveReqVO) -> int:
         """NoticeServiceImpl#createNotice：BeanUtils 同名复制（含 id）。status 为 null 时不写、取列默认值 0；content 为
-        null 时不写，违反 NOT NULL 由数据库报错（系统异常）。"""
+        null 时按 MySQL、PostgreSQL 非空约束报系统异常（金仓允许 NULL）。"""
         assert req.title is not None and req.type is not None
-        values: dict[str, Any] = {"title": req.title, "type": req.type}
-        if req.content is not None:
-            values["content"] = req.content
+        if req.content is None:
+            raise RuntimeError("system_notice.content 不能为 null")
+        values: dict[str, Any] = {"title": req.title, "type": req.type, "content": req.content}
         if req.status is not None:
             values["status"] = req.status
         values |= auto_id(req.id)

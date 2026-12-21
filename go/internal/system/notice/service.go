@@ -5,6 +5,7 @@ package notice
 
 import (
 	"context"
+	"errors"
 
 	"gorm.io/gorm"
 
@@ -31,11 +32,14 @@ func query(ctx context.Context, gdb *gorm.DB, ts tenant.Scope) *gorm.DB {
 }
 
 // CreateNotice NoticeServiceImpl#createNotice：请求里的字段照写（BeanUtils 同名复制，含 id）；status 为 null 时取列默认值 0，
-// content 为 null 时违反 NOT NULL，由数据库报错（系统异常）。
+// 金仓允许空正文，创建时统一按 MySQL、PostgreSQL 的非空约束返回系统异常。
 func (s *Service) CreateNotice(ctx context.Context, ts tenant.Scope, operator *int64, req *NoticeSaveReqVO) (int64, error) {
 	tenantID, err := ts.InsertID()
 	if err != nil {
 		return 0, err
+	}
+	if req.Content == nil {
+		return 0, errors.New("system_notice.content 不能为 null")
 	}
 	row := &model.Notice{
 		ID: explicitID(req.ID), Title: *req.Title, Type: int(*req.Type), Content: req.Content, Status: intPtr(req.Status),
