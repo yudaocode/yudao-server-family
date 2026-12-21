@@ -395,7 +395,7 @@ async def test_generated_renamed_base_fields_keep_tenant_over_http(env: Env, gen
         # tenant_id、deleted 默认不在响应里（同 Java 的 listOperationResult 默认值），这里打开以核对改过的 JSON 名
         renamed = {
             "tenant_id": {"java_field": "tenantNo", "list_operation_result": True},
-            "deleted": {"java_field": "removed", "list_operation_result": True},
+            "deleted": _listed("=", java_field="removed", list_operation_result=True),
             "create_time": {"java_field": "createdAt"},
         }
         _, files = await _generate(env, generated_root, table_name, business, renamed)
@@ -411,6 +411,11 @@ async def test_generated_renamed_base_fields_keep_tenant_over_http(env: Env, gen
         assert (data["tenantNo"], data["removed"], isinstance(data["createdAt"], int)) == (admin.tenant_id, False, True)
         # deleted 照 Java RespVO 的类型：MySQL bit(1) 为 Boolean（false），PostgreSQL int2 为 Short（0）
         assert type(data["removed"]) is (int if env.db.kind == POSTGRESQL else bool)
+        if env.db.kind == POSTGRESQL:
+            _, data = await _ok(admin, "GET", base + "/page", removed=0)
+            assert [item["id"] for item in data["list"]] == [row_id]
+            _, result = await _call(admin, "GET", base + "/page", removed=32768)
+            assert result["code"] == 400 and "32768" in result["msg"], result
         # 跨租户：看不到、改不到、删不到
         _, data = await _ok(admin, "GET", base + "/get", id=other_id)
         assert data is None
@@ -428,6 +433,95 @@ async def test_generated_renamed_base_fields_keep_tenant_over_http(env: Env, gen
         assert data is None
         _, data = await _ok(other, "GET", base + "/get", id=other_id)
         assert data["name"] == "乙"
+    finally:
+        await _drop_table(env, table_name)
+
+
+async def test_generated_byte_short_query_bounds_over_http(env: Env, generated_root: Path) -> None:
+    """生成后走真实分页接口：Byte、Short 用 Spring 的有符号范围，超界不能静默按 Integer 查询。"""
+    table_name = "pyrun_narrow_" + secrets.token_hex(4)
+    business = "narrow" + secrets.token_hex(3)
+    columns = [("level_no", "smallint", "int2", "等级"), ("rank_no", "smallint", "int2", "序号")]
+    await _create_table(env, table_name, "id", columns)
+    try:
+        admin = await super_admin(env)
+        config = {
+            "level_no": {"javaType": "Byte", "listOperation": True, "listOperationCondition": "="},
+            "rank_no": {"javaType": "Short", "listOperation": True, "listOperationCondition": "="},
+        }
+        await _save_and_generate(env, admin, generated_root, table_name, business, config)
+        base = f"/{MODULE}/{business}"
+        _, upper = await _ok(admin, "POST", base + "/create", '{"levelNo":127,"rankNo":32767}')
+        # Jackson 的 Byte 可以接收 128，写入有符号的 -128。Spring 的查询参数不接受 128。
+        _, lower = await _ok(admin, "POST", base + "/create", '{"levelNo":128,"rankNo":-32768}')
+        for name, low, high in (("levelNo", -128, 127), ("rankNo", -32768, 32767)):
+            for value, row_id in ((low, lower), (high, upper)):
+                _, page = await _ok(admin, "GET", base + "/page", **{name: value})
+                assert [item["id"] for item in page["list"]] == [row_id]
+            for value in (low - 1, high + 1):
+                _, result = await _call(admin, "GET", base + "/page", **{name: value})
+                assert result["code"] == 400 and str(value) in result["msg"], result
+    finally:
+        await _drop_table(env, table_name)
+
+
+async def test_generated_duplicate_json_name_and_default_float_over_http(env: Env, generated_root: Path) -> None:
+    """两列共用 JSON 名时分别检查物理列，再比较 float/real 默认的 Double 与显式 Float 绑定。"""
+    business = "dupe" + secrets.token_hex(3)
+    table_name = "pyrun_" + business
+    columns = [
+        ("v_one", "varchar(36)", "varchar(36)", "第一列"),
+        ("v_two", "varchar(36)", "varchar(36)", "第二列"),
+        ("weight", "float", "real", "默认类型"),
+        ("ratio", "double", "double precision", "显式单精度"),
+    ]
+    await _create_table(env, table_name, "id", columns)
+    try:
+        admin = await super_admin(env)
+        edits = {"v_one": {"javaField": "same"}, "v_two": {"javaField": "same"}, "ratio": {"javaType": "Float"}}
+        _, _, imported = await _save_and_generate(env, admin, generated_root, table_name, business, edits)
+        assert {c["columnName"]: c["javaType"] for c in imported if c["columnName"] in ("weight", "ratio")} == {
+            "weight": "Double",
+            "ratio": "Double",
+        }
+        base = f"/{MODULE}/{business}"
+        _, row_id = await _ok(admin, "POST", base + "/create", '{"same":"ONE","weight":0.1,"ratio":0.1}')
+        select = f"SELECT v_one, v_two FROM {table_name}"
+        assert await env.sql(select) == [("ONE", "ONE")]
+        await env.sql(f"UPDATE {table_name} SET v_one='LEFT', v_two='RIGHT'")
+        _, data = await _ok(admin, "GET", base + "/get", id=row_id)
+        assert data["same"] == "RIGHT"
+        await _ok(admin, "PUT", base + "/update", json.dumps({"id": row_id, "same": "UPDATED"}))
+        assert await env.sql(select) == [("UPDATED", "UPDATED")]
+        # 单精度列里的 0.1 与查询的 Double 0.1 不完全相等。记录实测差异，不为近似数引入容差。
+        _, page = await _ok(admin, "GET", base + "/page", weight="0.1")
+        assert page["total"] == 0
+        _, page = await _ok(admin, "GET", base + "/page", ratio="0.1")
+        assert [item["id"] for item in page["list"]] == [row_id]
+    finally:
+        await _drop_table(env, table_name)
+
+
+async def test_generated_table_without_declared_pk_over_http(env: Env, generated_root: Path) -> None:
+    """数据库没有主键约束，导入时按 id 推断主键，生成的详情接口仍能按该列查找。"""
+    business = "nopk" + secrets.token_hex(3)
+    table_name = "pyrun_" + business
+    if env.db.kind == POSTGRESQL:
+        await env.sql(f"CREATE TABLE {table_name} (id bigint, title varchar(40))")
+        await env.sql(f"COMMENT ON TABLE {table_name} IS '无主键'")
+        await env.sql(f"COMMENT ON COLUMN {table_name}.id IS '编号'")
+        await env.sql(f"COMMENT ON COLUMN {table_name}.title IS '标题'")
+    else:
+        await env.sql(
+            f"CREATE TABLE {table_name} (id bigint COMMENT '编号', title varchar(40) COMMENT '标题') COMMENT='无主键'"
+        )
+    try:
+        admin = await super_admin(env)
+        _, _, imported = await _save_and_generate(env, admin, generated_root, table_name, business, {})
+        assert [c["columnName"] for c in imported if c["primaryKey"]] == ["id"]
+        await env.sql(f"INSERT INTO {table_name}(id, title) VALUES(123, 'ABC')")
+        _, data = await _ok(admin, "GET", f"/{MODULE}/{business}/get", id=123)
+        assert data == {"id": 123, "title": "ABC"}
     finally:
         await _drop_table(env, table_name)
 
@@ -560,6 +654,13 @@ _NUMBER_CASES: list[tuple[str, str, str, str, _Row | None, _Row | None]] = [
         *[(datetime(2025, 2, 3, 12, 34, 56), 2.5, 3.5, 3.5, _PLAIN)] * 2,
     ),
     ("小写 t", '"2025-02-03t12:34:56"', "2.5", "3.5", None, None),
+    (
+        "先换到上海时区再进位，年份仍为 9999",
+        '"9999-12-31T23:59:59.9999995+09:00"',
+        "2.5",
+        "3.5",
+        *[(datetime(9999, 12, 31, 23), 2.5, 3.5, 3.5, _PLAIN)] * 2,
+    ),
     # Java 进到 10000 年：MySQL 22001；PostgreSQL 存成 +10000-01-01T00:00、成功，Python 表示不了，按系统异常（已知差异）
     ("进位到 10000 年", '"9999-12-31T23:59:59.9999995"', "2.5", "3.5", None, None),
     (
@@ -603,6 +704,14 @@ _NUMBER_CASES: list[tuple[str, str, str, str, _Row | None, _Row | None]] = [
         "1.5e-35",
         "3.5",
         *[(_NOON, 1.5e-35, 3.5, 3.5, '"rate":1.5E-35,"ratio":3.5')] * 2,
+    ),
+    (
+        "Float 最小正数",
+        '"2025-02-03T12:00:00"',
+        "2.5",
+        "1.4e-45",
+        (_NOON, 2.5, 1.4013e-45, 1.4e-45, '"ratio":1.4E-45,"ratioD":1.4E-45'),
+        (_NOON, 2.5, 2.0**-149, 2.0**-149, '"ratio":1.4E-45,"ratioD":1.4E-45'),
     ),
     (
         "Float 0.1",
