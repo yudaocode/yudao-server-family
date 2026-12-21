@@ -250,7 +250,7 @@ async fn get_tenant_simple_list(State(ctx): State<Ctx>) -> Result<CommonResult<V
 
 /// Java `@Pattern(regexp = "^[a-zA-Z0-9.-]+(:\\d{1,5})?$")`。
 static WEBSITE_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9.-]+(:\d{1,5})?$").expect("合法的正则"));
+    LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$").expect("合法的正则"));
 
 /// 使用域名，获得租户信息。租户不存在或被禁用时 `data` 为 `null`。
 ///
@@ -328,7 +328,7 @@ mod tests {
         for ok in ["www.iocoder.cn", "127.0.0.1:48080", "a-b.c"] {
             assert!(super::WEBSITE_PATTERN.is_match(ok), "{ok}");
         }
-        for bad in ["http://a.cn", "a.cn/x", "a.cn:123456", "a b"] {
+        for bad in ["http://a.cn", "a.cn/x", "a.cn:123456", "a.cn:８０", "a b"] {
             assert!(!super::WEBSITE_PATTERN.is_match(bad), "{bad}");
         }
     }
