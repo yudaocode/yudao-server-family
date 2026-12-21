@@ -65,7 +65,7 @@ export class SseController {
     }
     const user = ctx.requireLoginUser();
     const content = { fromUserId: user.id, text: req.text, single: req.toUserId !== null };
-    return success(hub.sendObject({ tenantId: ts.id, userType: UserType.ADMIN, userId: req.toUserId }, DEMO_MESSAGE_TYPE, content));
+    return success(await hub.sendObject({ tenantId: ts.id, userType: UserType.ADMIN, userId: req.toUserId }, DEMO_MESSAGE_TYPE, content));
   }
 }
 

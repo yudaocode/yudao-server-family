@@ -16,10 +16,10 @@ export class SseSenderApi {
   constructor(@Inject(SSE_HUB) private readonly hub: SseHub | null) {}
 
   /** sendObject(userType, messageType, content)：发给该租户这一用户类型的全部连接。 */
-  sendObjectToUserType(ts: TenantScope, userType: number, messageType: string, content: unknown): void {
+  async sendObjectToUserType(ts: TenantScope, userType: number, messageType: string, content: unknown): Promise<void> {
     if (this.hub === null) {
       return;
     }
-    this.hub.sendObject({ tenantId: pushTenantId(ts), userType }, messageType, content);
+    await this.hub.sendObject({ tenantId: pushTenantId(ts), userType }, messageType, content);
   }
 }

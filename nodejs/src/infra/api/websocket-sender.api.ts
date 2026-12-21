@@ -27,10 +27,10 @@ export class WebSocketSenderApi {
   constructor(@Inject(WEBSOCKET_SENDER) private readonly sender: WebSocketMessageSender | null) {}
 
   /** sendObject(userType, messageType, content)：发给该租户这一用户类型的全部会话。 */
-  sendObjectToUserType(ts: TenantScope, userType: number, messageType: string, content: unknown): void {
+  async sendObjectToUserType(ts: TenantScope, userType: number, messageType: string, content: unknown): Promise<void> {
     if (this.sender === null) {
       return;
     }
-    this.sender.sendObject({ tenantId: pushTenantId(ts), userType }, messageType, content);
+    await this.sender.sendObject({ tenantId: pushTenantId(ts), userType }, messageType, content);
   }
 }

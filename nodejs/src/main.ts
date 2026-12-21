@@ -24,6 +24,8 @@ import type { SseHub } from './framework/sse/sse-hub.js';
 import { apiLogMiddleware } from './framework/web/api-log.js';
 import { httpFirewallMiddleware } from './framework/web/http-firewall.js';
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from './framework/web/http-middleware.js';
+import type { WebSocketMessageSender } from './framework/websocket/websocket-sender.js';
+import { WEBSOCKET_SENDER } from './infra/api/websocket-sender.api.js';
 import type { WebSocketHub } from './framework/websocket/websocket-hub.js';
 import { SSE_HUB } from './infra/api/sse-sender.api.js';
 import { INFRA_SCHEMA } from './infra/schema.js';
@@ -90,7 +92,10 @@ async function bootstrap(): Promise<void> {
     app.use(webSocketHub.middleware());
     webSocketHub.attach(app.getHttpServer() as Server, server);
   }
-  app.get<SseHub | null>(SSE_HUB)?.start();
+  const sse = app.get<SseHub | null>(SSE_HUB);
+  await app.get<WebSocketMessageSender | null>(WEBSOCKET_SENDER)?.subscribe(config.websocketSender, redis);
+  await sse?.subscribe(config.sseSender, redis);
+  sse?.start();
   app.enableShutdownHooks();
 
   await app.listen(config.port, config.host);

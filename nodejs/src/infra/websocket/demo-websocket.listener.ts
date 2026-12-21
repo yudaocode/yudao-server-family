@@ -17,7 +17,7 @@ export class DemoWebSocketListener implements WebSocketListener {
    * null 后空指针，这里同样抛错由处理器记日志。toUserId 有值时单发给该管理员，否则群发给全部管理员，都限定在发送者的租户
    * （TenantUtils.execute(会话的租户)）。
    */
-  onMessage(session: WebSocketSession, content: string | null): void {
+  async onMessage(session: WebSocketSession, content: string | null): Promise<void> {
     if (content === null || content === '') {
       throw new Error('DemoSendMessage 为 null');
     }
@@ -26,14 +26,14 @@ export class DemoWebSocketListener implements WebSocketListener {
     const text = coerceField('string', message.text ?? null, 'text') as string | null;
     const tenantId = session.user.tenantId;
     if (toUserId !== null) {
-      this.sender.sendObject({ tenantId, userType: UserType.ADMIN, userId: toUserId }, 'demo-message-receive', {
+      await this.sender.sendObject({ tenantId, userType: UserType.ADMIN, userId: toUserId }, 'demo-message-receive', {
         fromUserId: session.user.id,
         text,
         single: true,
       });
       return;
     }
-    this.sender.sendObject({ tenantId, userType: UserType.ADMIN }, 'demo-message-receive', {
+    await this.sender.sendObject({ tenantId, userType: UserType.ADMIN }, 'demo-message-receive', {
       fromUserId: session.user.id,
       text,
       single: false,

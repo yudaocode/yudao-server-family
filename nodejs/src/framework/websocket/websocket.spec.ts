@@ -82,7 +82,7 @@ describe('WebSocket 会话与发送', () => {
     expect(manager.getSessionsByUserType(2, null).map((s) => s.id)).toEqual(['1']);
   });
 
-  it('发送：信封为 {type, content}；指定会话也按租户过滤；已关闭的会话跳过', () => {
+  it('发送：信封为 {type, content}；指定会话也按租户过滤；已关闭的会话跳过', async () => {
     const manager = new WebSocketSessionManager();
     const mine = wsSession('a', user(1n, 1n));
     const foreign = wsSession('b', user(2n, 2n));
@@ -92,16 +92,16 @@ describe('WebSocket 会话与发送', () => {
       manager.addSession(session);
     }
     const sender = new WebSocketMessageSender(manager);
-    const eventId = sender.sendObject({ tenantId: 1n, userType: 2 }, 'notice-push', { id: 1n, title: 't' });
+    const eventId = await sender.sendObject({ tenantId: 1n, userType: 2 }, 'notice-push', { id: 1n, title: 't' });
     expect(eventId).toMatch(/^[0-9a-f]{32}$/);
     expect(mine.socket.sent).toEqual(['{"type":"notice-push","content":"{\\"id\\":1,\\"title\\":\\"t\\"}"}']);
     expect(foreign.socket.sent).toEqual([]);
     expect(closed.socket.sent).toEqual([]);
-    sender.send({ tenantId: 1n, sessionId: 'b' }, 'x', null);
+    await sender.send({ tenantId: 1n, sessionId: 'b' }, 'x', null);
     expect(foreign.socket.sent).toEqual([]);
-    sender.send({ tenantId: null, sessionId: 'b' }, 'x', null);
+    await sender.send({ tenantId: null, sessionId: 'b' }, 'x', null);
     expect(foreign.socket.sent).toEqual(['{"type":"x","content":null}']);
-    sender.send({ tenantId: 2n, userType: 2, userId: 1n }, 'x', 'y');
+    await sender.send({ tenantId: 2n, userType: 2, userId: 1n }, 'x', 'y');
     expect(mine.socket.sent).toHaveLength(1);
   });
 });

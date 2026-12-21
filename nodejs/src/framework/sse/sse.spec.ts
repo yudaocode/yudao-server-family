@@ -117,7 +117,7 @@ describe('SSE 连接与管理', () => {
     expect(manager.register(sseConnection(owner).connection)).toBe(false);
   });
 
-  it('只能关闭自己的连接；投递按租户过滤；跳过累计到上限后移除', () => {
+  it('只能关闭自己的连接；投递按租户过滤；跳过累计到上限后移除', async () => {
     const manager = new SseSessionManager();
     const hub = new SseHub(manager, sseOptions);
     const mine = sseConnection(user(1n, 1n));
@@ -127,17 +127,17 @@ describe('SSE 连接与管理', () => {
     const login = (id: bigint, tenantId: bigint) => ({ id, tenantId, userType: 2 }) as unknown as LoginUser;
     expect(hub.closeConnection(login(1n, 1n), 'sse:none')).toBe(false);
     expect(() => hub.closeConnection(login(1n, 1n), foreign.connection.connectionId)).toThrow(ServiceException);
-    hub.send({ tenantId: 1n, connectionId: foreign.connection.connectionId }, 'x', null);
+    await hub.send({ tenantId: 1n, connectionId: foreign.connection.connectionId }, 'x', null);
     expect(foreign.response.chunks).toEqual([]);
-    hub.send({ tenantId: 1n, userType: 2 }, 'x', '"v"');
+    await hub.send({ tenantId: 1n, userType: 2 }, 'x', '"v"');
     expect(mine.response.chunks).toHaveLength(1);
     expect(foreign.response.chunks).toEqual([]);
-    hub.send({ tenantId: null, userType: 2, userId: 1n }, 'x', null);
+    await hub.send({ tenantId: null, userType: 2, userId: 1n }, 'x', null);
     expect(foreign.response.chunks).toHaveLength(1);
 
     foreign.response.writableLength = SSE_BUFFER_LIMIT + 1;
     for (let i = 0; i < sseOptions.maxSendFailures; i++) {
-      hub.send({ tenantId: 2n, userType: 2 }, 'x', null);
+      await hub.send({ tenantId: 2n, userType: 2 }, 'x', null);
     }
     expect(manager.getConnection(foreign.connection.connectionId)).toBeNull();
     expect(foreign.response.writableEnded).toBe(true);

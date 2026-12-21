@@ -1,7 +1,8 @@
 /**
- * WebSocket 消息发送（AbstractWebSocketMessageSender + LocalWebSocketMessageSender）：只投递本进程的会话。
- * 多实例广播（Redis、MQ 发送器）不实现，依赖里不放 MQ 的 SDK。
+ * WebSocket 消息发送（AbstractWebSocketMessageSender + LocalWebSocketMessageSender）：本地或跨实例投递。
  */
+import { subscribe, type Bus, type SenderConfig } from '../mq/push.js';
+import type { RedisClient } from '../redis/redis.js';
 import { fastSimpleUuid } from '../common/util/id/uuid.js';
 import { getLogger } from '../config/logger.js';
 import { toJacksonJson } from '../web/json/json-response.js';
@@ -22,13 +23,41 @@ export interface WebSocketTarget {
 export class WebSocketMessageSender {
   constructor(private readonly manager: WebSocketSessionManager) {}
 
+  private bus?: Bus;
+
+  async subscribe(config: SenderConfig, redis: RedisClient): Promise<void> {
+    this.bus = await subscribe('websocket', config, redis, (m) => {
+      this.deliver(m, m.messageType, m.messageContent, m.eventId);
+    });
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.bus?.close();
+  }
+
   /** 发送消息内容（JSON 文本），返回事件编号。 */
-  send(target: WebSocketTarget, messageType: string, messageContent: string | null): string {
+  async send(target: WebSocketTarget, messageType: string, messageContent: string | null): Promise<string> {
     const eventId = fastSimpleUuid();
+    if (this.bus) {
+      await this.bus.publish({
+        sessionId: target.sessionId ?? null,
+        userType: target.userType ?? null,
+        userId: target.userId ?? null,
+        messageType, messageContent, eventId,
+        tenantId: target.tenantId,
+        timestamp: Date.now(),
+      });
+    } else {
+      this.deliver(target, messageType, messageContent, eventId);
+    }
+    return eventId;
+  }
+
+  private deliver(target: WebSocketTarget, messageType: string, messageContent: string | null, eventId: string): void {
     const sessions = this.sessionsOf(target);
     if (sessions.length === 0) {
       logger.debug({ eventId, messageType }, 'WebSocket 消息未匹配到会话');
-      return eventId;
+      return;
     }
     // JsonWebSocketMessage {type, content} 经 Jackson 序列化
     const payload = toJacksonJson({ type: messageType, content: messageContent });
@@ -42,11 +71,10 @@ export class WebSocketMessageSender {
         logger.debug({ session: session.id, eventId, messageType }, 'WebSocket 发送消息成功');
       }
     }
-    return eventId;
   }
 
   /** sendObject：内容按 Jackson 序列化成 JSON 文本。 */
-  sendObject(target: WebSocketTarget, messageType: string, content: unknown): string {
+  sendObject(target: WebSocketTarget, messageType: string, content: unknown): Promise<string> {
     return this.send(target, messageType, toJacksonJson(content));
   }
 

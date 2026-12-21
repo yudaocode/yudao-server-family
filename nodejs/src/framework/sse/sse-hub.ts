@@ -1,7 +1,9 @@
 /**
  * SSE 的连接建立、关闭、发送与心跳（SseController、SseMessageSender + LocalSseMessageSender、SseHeartbeatScheduler）。
- * 只有进程内发送（sender-type=local），多实例广播不实现。控制器在 infra/sse，按 yudao.sse.enable 登记。
+ * 控制器在 infra/sse，按 yudao.sse.enable 登记。
  */
+import { subscribe, type Bus, type SenderConfig } from '../mq/push.js';
+import type { RedisClient } from '../redis/redis.js';
 import type { Request, Response } from 'express';
 
 import { exception, GlobalErrorCodes } from '../common/exception/service-exception.js';
@@ -124,8 +126,20 @@ export class SseHub {
     return true;
   }
 
+  private bus?: Bus;
+
+  async subscribe(config: SenderConfig, redis: RedisClient): Promise<void> {
+    this.bus = await subscribe('sse', config, redis, (m) => {
+      this.deliver({ ...m, connectionId: m.connectionId ?? null });
+    });
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.bus?.close();
+  }
+
   /** 发送消息内容（JSON 文本），返回事件编号。 */
-  send(target: SseTarget, messageType: string, messageContent: string | null): string {
+  async send(target: SseTarget, messageType: string, messageContent: string | null): Promise<string> {
     const message: SseMessage = {
       connectionId: target.connectionId ?? null,
       userType: target.userType ?? null,
@@ -136,12 +150,16 @@ export class SseHub {
       tenantId: target.tenantId,
       timestamp: Date.now(),
     };
-    this.deliver(message);
+    if (this.bus) {
+      await this.bus.publish(message);
+    } else {
+      this.deliver(message);
+    }
     return message.eventId;
   }
 
   /** sendObject：内容按 Jackson 序列化成 JSON 文本。 */
-  sendObject(target: SseTarget, messageType: string, content: unknown): string {
+  sendObject(target: SseTarget, messageType: string, content: unknown): Promise<string> {
     return this.send(target, messageType, toJacksonJson(content));
   }
 

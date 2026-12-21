@@ -24,9 +24,12 @@
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-express": "12.6.3",
     "@node-rs/bcrypt": "2.0.0",
+    "ali-ons": "3.12.2",
+    "amqplib": "2.4.4",
     "class-validator": "0.15.1",
     "exceljs": "4.4.0",
     "express": "5.3.0",
+    "kafkajs": "2.2.4",
     "mysql2": "3.26.1",
     "pg": "8.23.1",
     "pino": "10.4.0",
@@ -36,6 +39,7 @@
     "rxjs": "7.8.2",
     "ssh2": "1.17.0",
     "typeorm": "1.1.4",
+    "urllib": "5.0.0",
     "ws": "8.23.1"
   },
   "devDependencies": {

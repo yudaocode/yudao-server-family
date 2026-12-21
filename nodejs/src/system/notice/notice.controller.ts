@@ -92,9 +92,9 @@ export class NoticeController {
     }
     const content = noticePushContent(notice);
     if (transport === TRANSPORT_SSE) {
-      this.sseSender.sendObjectToUserType(ts, UserType.ADMIN, 'notice-push', content);
+      await this.sseSender.sendObjectToUserType(ts, UserType.ADMIN, 'notice-push', content);
     } else if (transport === TRANSPORT_WEBSOCKET) {
-      this.webSocketSender.sendObjectToUserType(ts, UserType.ADMIN, 'notice-push', content);
+      await this.webSocketSender.sendObjectToUserType(ts, UserType.ADMIN, 'notice-push', content);
     } else {
       throw exception0(GlobalErrorCodes.BAD_REQUEST.code, '推送方式必须是 WEBSOCKET 或 SSE');
     }

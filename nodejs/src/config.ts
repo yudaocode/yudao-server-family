@@ -1,6 +1,7 @@
 /**
  * 启动配置：只读环境变量，变量名与 Go、Rust 实现一致（YUDAO_*）。非法取值启动失败。
  */
+import type { SenderConfig } from './framework/mq/push.js';
 import { type CaptchaType, parseCaptchaType } from './framework/captcha/captcha-engine.js';
 import { DEFAULT_ENCRYPTOR_PASSWORD, Encryptor } from './framework/db/encryptor.js';
 import { ZoneClock } from './framework/db/zone-clock.js';
@@ -21,6 +22,8 @@ export interface AppConfig {
   readonly logLevel: LogLevel;
   /** yudao.access-log.enable：只管 API 访问日志，错误日志总是记录。 */
   readonly accessLogEnable: boolean;
+  readonly websocketSender: SenderConfig;
+  readonly sseSender: SenderConfig;
   readonly websocket: WebSocketConfig;
   readonly sse: SseConfig;
   /** mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认同 Java）：加密字段的 AES 密钥。 */
@@ -39,14 +42,14 @@ export interface SmsCodeRange {
   readonly endCode: number;
 }
 
-/** yudao.websocket.*：路径固定 /infra/ws，发送者只有 local。 */
+/** yudao.websocket.*：路径固定 /infra/ws。 */
 export interface WebSocketConfig {
   readonly enable: boolean;
   /** 复核会话凭据的间隔（Node 才有，Java 只在握手时校验）。 */
   readonly credentialCheckIntervalMs: number;
 }
 
-/** yudao.sse.*：路径固定 /infra/sse，发送者只有 local。 */
+/** yudao.sse.*：路径固定 /infra/sse。 */
 export interface SseConfig {
   readonly enable: boolean;
   readonly heartbeatIntervalMs: number;
@@ -179,6 +182,8 @@ export function loadConfig(env: Env = process.env): AppConfig {
     captchaWaterMark: value(env, 'YUDAO_CAPTCHA_WATER_MARK', '芋道源码'),
     logLevel: logLevel as LogLevel,
     accessLogEnable: parseBoolean('YUDAO_ACCESS_LOG_ENABLE', value(env, 'YUDAO_ACCESS_LOG_ENABLE', 'true')),
+    websocketSender: senderConfig(env, 'websocket'),
+    sseSender: senderConfig(env, 'sse'),
     websocket: {
       enable: parseBoolean('YUDAO_WEBSOCKET_ENABLE', value(env, 'YUDAO_WEBSOCKET_ENABLE', 'true')),
       credentialCheckIntervalMs: parseDuration(
@@ -211,4 +216,34 @@ function parseSmsCodeBound(env: Env, name: string, defaultValue: number): number
     throw new Error(`${name} 只能是非负整数`);
   }
   return parsed === 0 ? 0 : parsed;
+}
+
+function senderConfig(env: Env, protocol: 'websocket' | 'sse'): SenderConfig {
+  const prefix = 'YUDAO_' + protocol.toUpperCase() + '_SENDER_';
+  const name = 'yudao-server-' + protocol;
+  const type = value(env, prefix + 'TYPE', 'local').toLowerCase();
+  let address = '';
+  switch (type) {
+    case 'local':
+    case 'redis':
+      break;
+    case 'rabbitmq':
+      address = value(env, 'YUDAO_RABBITMQ_URL', 'amqp://guest:guest@localhost:5672/%2f');
+      break;
+    case 'kafka':
+      address = value(env, 'YUDAO_KAFKA_BOOTSTRAP_SERVERS', 'localhost:9092');
+      break;
+    case 'rocketmq':
+      address = value(env, 'YUDAO_ROCKETMQ_NAME_SERVER', '127.0.0.1:9876');
+      break;
+    default:
+      throw new Error(prefix + 'TYPE 不支持该发送器');
+  }
+  return {
+    type, address,
+    topic: value(env, prefix + 'TOPIC', name),
+    group: value(env, prefix + 'CONSUMER_GROUP', name + '-consumer'),
+    exchange: value(env, prefix + 'EXCHANGE', name + '-exchange'),
+    queue: value(env, prefix + 'QUEUE', name + '-queue'),
+  };
 }
