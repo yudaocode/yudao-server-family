@@ -87,7 +87,11 @@ class Database:
         """按协议连接 MySQL（asyncmy）或 PostgreSQL（asyncpg）。"""
         parsed = parse_database_url(raw_url)
         if parsed.kind == MYSQL:
-            url, connect_args = "mysql+asyncmy://", {**parsed.params, "charset": "utf8mb4"}
+            # OceanBase 握手状态可能让 asyncmy 误以为已关闭自动提交，显式设置以保证事务可以回滚。
+            url, connect_args = (
+                "mysql+asyncmy://",
+                {**parsed.params, "charset": "utf8mb4", "init_command": "SET autocommit=0"},
+            )
         else:
             url, connect_args = "postgresql+yudao_asyncpg://", parsed.params
         engine = create_async_engine(
