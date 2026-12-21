@@ -49,7 +49,7 @@ fn type_mismatch(property: &str, java_type: &str, value: &str) -> Error {
 }
 
 /// Spring 绑定错误里来源值的类型：同名参数有多个时为数组。
-fn source_type(count: usize) -> &'static str {
+pub(super) fn source_type(count: usize) -> &'static str {
     if count > 1 {
         "java.lang.String[]"
     } else {
@@ -105,46 +105,6 @@ impl RequestParams {
             "false" | "off" | "no" | "0" => Ok(Some(false)),
             _ => Err(type_mismatch(name, "java.lang.Boolean", &raw)),
         }
-    }
-
-    /// 查询对象的 `LocalDateTime[]` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：
-    /// 支持 `name[0]`/`name[1]`、重复的 `name`、以及单个值里用 `,` 分隔；解析失败时回退 ISO 格式。
-    pub fn prop_datetime_range(&self, name: &str) -> Result<[Option<NaiveDateTime>; 2]> {
-        let indexed: Vec<(usize, &str)> = (0..2)
-            .filter_map(|index| {
-                self.all(&format!("{name}[{index}]"))
-                    .first()
-                    .map(|value| (index, *value))
-            })
-            .collect();
-        let mut values: [Option<&str>; 2] = [None, None];
-        if indexed.is_empty() {
-            let all = self.all(name);
-            let parts: Vec<&str> = if all.len() == 1 {
-                all[0].split(',').collect()
-            } else {
-                all
-            };
-            for (index, part) in parts.into_iter().take(2).enumerate() {
-                values[index] = Some(part);
-            }
-        } else {
-            for (index, value) in indexed {
-                values[index] = Some(value);
-            }
-        }
-        let mut result = [None, None];
-        for (index, value) in values.into_iter().enumerate() {
-            let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
-                continue;
-            };
-            result[index] = Some(parse_date_time(value).ok_or_else(|| {
-                Error::invalid_param(&format!(
-                    "Failed to convert property value of type 'java.lang.String[]' to required type 'java.time.LocalDateTime[]' for property '{name}'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [{value}]"
-                ))
-            })?);
-        }
-        Ok(result)
     }
 
     /// 查询对象的 `Short` 字段。
@@ -309,15 +269,6 @@ impl RequestParams {
         }
         Ok(value)
     }
-}
-
-/// `yyyy-MM-dd HH:mm:ss`（严格），失败时回退 ISO `LocalDateTime.parse`。
-pub fn parse_date_time(value: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
-        .ok()
-        .filter(|_| value.len() == 19)
-        .or_else(|| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").ok())
-        .or_else(|| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M").ok())
 }
 
 #[cfg(test)]

@@ -176,7 +176,7 @@ async fn get_channel_page(
     let query = ChannelPageQuery {
         status: params.prop_i32("status")?,
         signature: params.prop_string("signature"),
-        create_time: params.prop_datetime_range("createTime")?,
+        create_time: params.prop_datetime_range_format_first("createTime")?,
     };
     auth.has_permission("system:sms-channel:query").await?;
     let result = service::get_sms_channel_page(&ctx.db, page, query).await?;
@@ -270,7 +270,7 @@ fn template_page_query(params: &RequestParams) -> Result<TemplatePageQuery> {
         content: params.prop_string("content"),
         api_template_id: params.prop_string("apiTemplateId"),
         channel_id: params.prop_i64("channelId")?,
-        create_time: params.prop_datetime_range("createTime")?,
+        create_time: params.prop_datetime_range_format_first("createTime")?,
     })
 }
 
@@ -403,9 +403,9 @@ fn log_page_query(params: &RequestParams) -> Result<LogPageQuery> {
         template_id: params.prop_i64("templateId")?,
         mobile: params.prop_string("mobile"),
         send_status: params.prop_i32("sendStatus")?,
-        send_time: params.prop_datetime_range("sendTime")?,
+        send_time: params.prop_datetime_range_format_first("sendTime")?,
         receive_status: params.prop_i32("receiveStatus")?,
-        receive_time: params.prop_datetime_range("receiveTime")?,
+        receive_time: params.prop_datetime_range_format_first("receiveTime")?,
     })
 }
 

@@ -117,7 +117,7 @@ async fn page(
     let name = params.prop_string("name");
     let status = params.prop_i32("status")?;
     let remark = params.prop_string("remark");
-    let create_time = params.prop_datetime_range("createTime")?;
+    let create_time = params.prop_datetime_range_format_first("createTime")?;
     auth.has_permission("system:tenant-package:query").await?;
     let result = TenantPackageService::new(&ctx, &caller)
         .get_tenant_package_page(

@@ -1,7 +1,6 @@
 use axum::Router;
 use axum::extract::State;
 use axum::routing::{delete, get, post, put};
-use chrono::NaiveDateTime;
 use yudao_framework::apilog::{operate_type, with_operate_type};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
@@ -13,7 +12,6 @@ use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
 
-use super::datetime::{self, Bound};
 use super::dto::{JobLogRespVo, JobRespVo, JobSaveReqVo};
 use super::service::{self, JobLogPageQuery};
 use crate::InfraCtx;
@@ -268,20 +266,6 @@ async fn get_job_log(
     Ok(CommonResult::success(log.map(Into::into)))
 }
 
-/// 查询对象的单个 `LocalDateTime` 字段（`@DateTimeFormat @Schema`，`yyyy-MM-dd HH:mm:ss`，绑定规则见 [`datetime`]）。
-fn prop_datetime(params: &RequestParams, name: &str) -> Result<Option<NaiveDateTime>> {
-    let Some(value) = params.all(name).first().copied() else {
-        return Ok(None);
-    };
-    match datetime::bind(value) {
-        Bound::Null => Ok(None),
-        Bound::Value(time) => Ok(Some(time)),
-        Bound::Invalid => Err(Error::invalid_param(&format!(
-            "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property '{name}'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat @io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [{value}]"
-        ))),
-    }
-}
-
 /// 写操作交给独立任务执行：客户端断开时请求任务被取消，已开始的写库与调度更新仍要完成（Tomcat 不因断开而中止）。
 async fn detached<T, F>(task: F) -> Result<T>
 where
@@ -314,8 +298,8 @@ fn job_log_page_query(params: &RequestParams) -> Result<JobLogPageQuery> {
     Ok(JobLogPageQuery {
         job_id: params.prop_i64("jobId")?,
         handler_name: params.prop_string("handlerName"),
-        begin_time: prop_datetime(params, "beginTime")?,
-        end_time: prop_datetime(params, "endTime")?,
+        begin_time: params.prop_formatted_datetime("beginTime")?,
+        end_time: params.prop_formatted_datetime("endTime")?,
         status: params.prop_i32("status")?,
     })
 }

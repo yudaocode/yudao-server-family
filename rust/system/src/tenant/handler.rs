@@ -163,7 +163,7 @@ async fn query_tenant_page(
         contact_name: params.prop_string("contactName"),
         contact_mobile: params.prop_string("contactMobile"),
         status: params.prop_i32("status")?,
-        create_time: params.prop_datetime_range("createTime")?,
+        create_time: params.prop_datetime_range_format_first("createTime")?,
     };
     auth.has_permission(permission_code).await?;
     TenantAdminService::new(ctx, caller)

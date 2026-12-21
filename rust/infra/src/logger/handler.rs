@@ -292,7 +292,7 @@ fn error_log_page_query(params: &RequestParams) -> Result<ErrorLogPageQuery> {
         user_type: params.prop_i32("userType")?,
         application_name: params.prop_string("applicationName"),
         request_url: params.prop_string("requestUrl"),
-        exception_time: params.prop_datetime_range("exceptionTime")?,
+        exception_time: params.prop_datetime_range_format_first("exceptionTime")?,
         process_status: params.prop_i32("processStatus")?,
     })
 }

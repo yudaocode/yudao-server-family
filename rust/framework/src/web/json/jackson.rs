@@ -326,7 +326,7 @@ pub(crate) fn parse_iso_local_date(text: &str) -> Result<Option<NaiveDate>, ()> 
 }
 
 /// Java `DateTimeFormatter.ISO_LOCAL_TIME`：`HH:mm[:ss[.f]]`，小数 0～9 位（可以只有小数点）。
-fn iso_local_time_ok(text: &str) -> bool {
+pub(crate) fn iso_local_time_ok(text: &str) -> bool {
     let field = |part: Option<&str>, max: u32| {
         part.and_then(|p| ascii_digits(p, 2))
             .is_some_and(|value| value <= max)

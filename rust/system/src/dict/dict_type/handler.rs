@@ -125,7 +125,7 @@ async fn query_dict_type_page(
     let name = params.prop_string("name");
     // 类型转换失败（绑定错误）先于 @Size 校验
     let status = params.prop_i32("status")?;
-    let create_time = params.prop_datetime_range("createTime")?;
+    let create_time = params.prop_datetime_range_format_first("createTime")?;
     if kind
         .as_deref()
         .is_some_and(|kind| kind.encode_utf16().count() > 100)

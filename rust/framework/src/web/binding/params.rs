@@ -54,6 +54,21 @@ impl RequestParams {
         self.values_of(&format!("{name}[]"))
     }
 
+    /// Spring 先按属性名排序，再用下标项覆盖同名数组。空下标交给 all 的 name[] 回退。
+    pub(crate) fn indexed(&self, name: &str) -> std::collections::BTreeMap<&str, Vec<&str>> {
+        let mut result = std::collections::BTreeMap::<_, Vec<_>>::new();
+        let prefix = format!("{name}[");
+        for (key, value) in &self.pairs {
+            if let Some(index) = key.strip_prefix(&prefix).and_then(|s| s.strip_suffix(']'))
+                && !index.is_empty()
+                && !index.contains(['[', ']'])
+            {
+                result.entry(index).or_default().push(value.as_str());
+            }
+        }
+        result
+    }
+
     fn values_of(&self, key: &str) -> Vec<&str> {
         self.pairs
             .iter()
