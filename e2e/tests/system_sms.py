@@ -303,9 +303,9 @@ class SmsCallbackCases:
         body = f'[{{"report_status":"SUCCESS","user_receive_time":"2026-12-05 11:00:00","sid":"{sid}"}}]'
         self.assertEqual(callback("tencent", body, "application/json"), ok(True))
         self.assertEqual(self.receive(aliyun_log), unchanged)
-        # 同一渠道照常更新
+        # 同一渠道的成功回执使用该日志实际登记的流水号
         body = (f'[{{"success":"true","err_code":"DELIVERED","err_msg":"ok","report_time":"2026-12-05 10:00:00",'
-                f'"biz_id":"b","out_id":"{aliyun_log}"}}]')
+                f'"biz_id":"{sid}","out_id":"{aliyun_log}"}}]')
         self.assertEqual(callback("aliyun", body, "application/json"), ok(True))
         self.assertEqual(self.receive(aliyun_log), ["10", "2026-12-05 10:00:00", "DELIVERED", "ok"])
 

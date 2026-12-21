@@ -347,6 +347,8 @@ class NotifySendCases:
             "INSERT INTO system_notify_template (name, code, type, nickname, content, params, status) VALUES "
             f"('e2e 旧模板', {sql_string(code)}, 1, 'e2e', {sql_string(content)}, {sql_string(params)}, 0); "
             "SELECT LAST_INSERT_ID();")[-1][0])
+        # 畸形历史参数不能留给后续读取全部启用模板的用例。
+        self.addCleanup(run_sql, f"DELETE FROM system_notify_template WHERE id = {template_id};")
         return code, template_id
 
     def test_legacy_params_column(self):
