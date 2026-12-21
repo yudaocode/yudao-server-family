@@ -604,19 +604,18 @@ mod tests {
     /// 通过过滤器后响应带处理器标记。
     #[tokio::test]
     async fn head_needs_login_unless_path_permit() {
-        let app = Router::new()
-            .nest(
-                "/admin-api",
-                Access::PERMIT_ALL_TENANT_IGNORE.apply(
-                    Router::new()
-                        .route("/open", axum::routing::get(async || "ok"))
-                        .route(
-                            "/infra/file/{id}/get/{*path}",
-                            axum::routing::get(async || "file"),
-                        ),
-                ),
-            )
-            .layer(Extension(Security::new(Fixed(true))));
+        let app = Router::new().nest(
+            "/admin-api",
+            Access::PERMIT_ALL_TENANT_IGNORE.apply(
+                Router::new()
+                    .route("/open", axum::routing::get(async || "ok"))
+                    .route(
+                        "/infra/file/{id}/get/{*path}",
+                        axum::routing::get(async || "file"),
+                    ),
+            ),
+        );
+        let app = crate::security::authenticate_layer(app, Security::new(Fixed(true)));
         let send = |method: Method, uri: &'static str| {
             let app = app.clone();
             async move {
@@ -624,7 +623,7 @@ mod tests {
                     Request::builder()
                         .method(method)
                         .uri(uri)
-                        .extension(RequestPath(uri.to_owned()))
+                        .header("tenant-id", "173")
                         .body(Body::empty())
                         .unwrap(),
                 )
@@ -633,6 +632,10 @@ mod tests {
             }
         };
         let rejected = send(Method::HEAD, "/admin-api/open").await;
+        assert_eq!(
+            rejected.extensions().get::<TenantContext>().unwrap().tenant_id,
+            Some(173)
+        );
         assert!(rejected.extensions().get::<ResultMeta>().is_none());
         assert!(rejected.extensions().get::<HandlerResolved>().is_none());
         // Axum 在路由返回时清空 HEAD 响应体，业务码在路由清空之前验证。

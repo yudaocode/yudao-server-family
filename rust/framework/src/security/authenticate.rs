@@ -60,10 +60,11 @@ pub async fn authenticate(
     let path = request.uri().path().to_owned();
     request.extensions_mut().insert(RequestPath(path));
     let header_tenant = header_long(request.headers(), TENANT_ID_HEADER);
-    request.extensions_mut().insert(TenantContext {
+    let context = TenantContext {
         tenant_id: header_tenant,
         ignore: false,
-    });
+    };
+    request.extensions_mut().insert(context);
     let raw = match token_value(request.headers(), request.uri()) {
         None if request.method() == axum::http::Method::POST => {
             match crate::web::form_parameter(&mut request, TOKEN_PARAMETER).await {
@@ -94,6 +95,10 @@ pub async fn authenticate(
     let user = request.extensions().get::<LoginUser>().cloned();
     request.extensions_mut().insert(security);
     let mut response = next.run(request).await;
+    // 过滤器直接返回 401 时尚未进入租户守卫，访问日志仍应记录请求头里的租户。
+    if response.extensions().get::<TenantContext>().is_none() {
+        response.extensions_mut().insert(context);
+    }
     // 供外层的 API 日志读取登录用户；守卫里切换租户后会覆盖
     if let Some(user) = user
         && response.extensions().get::<LoginUser>().is_none()
