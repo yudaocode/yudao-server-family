@@ -74,7 +74,7 @@ public interface ITenantPackageService
 /// <list type="bullet">
 /// <item>套餐改菜单：READ COMMITTED，先锁套餐行（FOR UPDATE），再按 package_id 枚举租户并传播。</item>
 /// <item>租户修改：READ COMMITTED，先锁租户行（FOR UPDATE），再按编号升序对原套餐、新套餐行加共享锁。</item>
-/// <item>创建租户：对套餐行加共享锁；角色菜单分配（PermissionAssignService）对租户行、套餐行加共享锁。</item>
+/// <item>创建租户：READ COMMITTED，等锁后读取最新套餐状态，避免 OceanBase 旧快照冲突。对套餐行加共享锁；角色菜单分配（PermissionAssignService）对租户行、套餐行加共享锁。</item>
 /// </list>
 /// 并发的一方先提交时，另一方等锁后读到其已提交的授权、租户或菜单，最终角色菜单与租户所属套餐一致。
 /// </summary>
@@ -138,7 +138,7 @@ internal sealed class TenantManageService(
                 .Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false);
             OperateLogRecord[] logs = userRecord is null ? [roleRecord] : [roleRecord, userRecord];
             return (id, logs);
-        }).ConfigureAwait(false);
+        }, IsolationLevel.ReadCommitted).ConfigureAwait(false);
         await operateLogs.DispatchAsync(tenantId, operation, records).ConfigureAwait(false);
         return tenantId;
     }
