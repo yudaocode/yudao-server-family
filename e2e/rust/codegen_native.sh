@@ -59,6 +59,12 @@ log() { printf '[codegen-native] %s\n' "$*" >&2; }
 
 [[ -x "$SERVER_BIN" ]] || { log "找不到服务可执行文件 $SERVER_BIN"; exit 1; }
 command -v cargo >/dev/null || { log "找不到 cargo"; exit 1; }
+# 本轮目录的复制与清理自检（不连库、不编译，几秒）：每次验收都跑，不靠单独手工执行。
+# codegen_native_workdir_check.py 把本脚本复制到只含替身的临时布局里运行，那里没有这个文件，所以不会递归。
+if [[ -f "$E2E_DIR/codegen_native_workdir_check.py" ]]; then
+  log "本轮目录自检"
+  python3 -I "$E2E_DIR/codegen_native_workdir_check.py" >&2 || { log "本轮目录自检失败"; exit 1; }
+fi
 WORK_PARENT="${WORK_PARENT:-$E2E_DIR/target/codegen-native}"
 mkdir -p "$WORK_PARENT"
 WORK_DIR="$(mktemp -d "$(cd -- "$WORK_PARENT" && pwd)/run.XXXXXXXX")"

@@ -8,7 +8,7 @@ usage() {
 
 运行 .NET 服务的 HTTP E2E（当前只有 HTTP 用例，没有浏览器用例）。每次运行：
   1. 用 dotnet/.dotnet 里锁定版本的 SDK（dotnet/scripts/dotnet.sh）以 Release、锁文件模式发布
-     dotnet/src/Yudao.Server，产物放在本轮日志目录；传 --server-dll 时直接使用该文件、不发布；
+     dotnet/src/Server/Yudao.Server.csproj，产物放在本轮日志目录；传 --server-dll 时直接使用该文件、不发布；
   2. 在指定的 Docker context 新建专用的数据库（MySQL 或 PostgreSQL，见 --db）与 Redis 容器（dotnet/scripts/testdb.sh），
      只绑定 127.0.0.1 的随机端口，库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或
      sql/postgresql/ruoyi-vue-pro.sql（只读挂载）初始化；PostgreSQL 导入后执行 dotnet/scripts/postgresql-after-import.sql
@@ -17,7 +17,7 @@ usage() {
      本脚本构造的连接串、指向替身的 YUDAO_SOCIAL_API_BASE_OVERRIDE 和 --server-env）在同一份库与 Redis
      上启动三个服务实例，验证码类型分别为 blockPuzzle（主实例）、clickWord、pictureWord；均监听
      127.0.0.1:0，脚本从服务日志的「开始监听」一行读出实际地址；不读取、不传递调用方的 YUDAO_* 变量；
-  4. 用 Python 标准库运行 e2e/dotnet/test_*.py，只通过 HTTP 访问服务，测试数据由用例现场写入；
+  4. 用 Python 标准库运行 e2e/tests 和 e2e/dotnet 的用例，只通过 HTTP 访问服务，测试数据由用例现场写入；
   5. 无论成功失败，停止本轮启动的服务，删除本轮创建的两个容器及其匿名卷（按本轮唯一名称与标签查找）。
 
 选项：
@@ -27,6 +27,7 @@ usage() {
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
   --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
+  --file-storage          启动本轮独立的 MinIO、FTP、SFTP 服务
   --server-env KEY=VALUE  追加给三个服务实例的环境变量（只允许 YUDAO_ 开头的非连接串配置，
                           不能覆盖 YUDAO_CAPTCHA_TYPE、YUDAO_LOG_LEVEL），可重复；值不能含换行。
                           例如 --server-env YUDAO_CAPTCHA_ENABLE=false 时用例按关闭验证码断言
@@ -47,6 +48,7 @@ E2E_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$E2E_DIR/../.." && pwd)"
 DOTNET_DIR="$REPO_ROOT/dotnet"
 SERVER_DLL=""
+FILE_STORAGE=0
 SERVER_ENV=()
 SERVER_LOG_LEVEL="info"
 KEEP_LOGS=0
@@ -68,6 +70,7 @@ while [[ $# -gt 0 ]]; do
     --mysql-image) TESTDB_MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) TESTDB_POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
     --redis-image) TESTDB_REDIS_IMAGE="${2:?--redis-image 需要参数}"; shift 2 ;;
+    --file-storage) FILE_STORAGE=1; shift ;;
     --server-env)
       entry="${2:?--server-env 需要参数}"
       case "$entry" in
@@ -135,9 +138,15 @@ SUCCEEDED=0
 mkdir -p "$RUN_DIR"
 chmod 700 "$RUN_DIR"
 
+RUN_HEX="${RUN_ID##*-}"
+RUN_LABEL="yudao-server-family.e2e-run=dotnet-$RUN_ID"
+rand_hex() { testdb_rand_hex "$@"; }
+docker_cmd() { testdb_docker "$@"; }
+
 cleanup() {
   local status=$?
   trap - EXIT INT TERM
+  cleanup_storage
   if [[ $SUCCEEDED -ne 1 && $status -eq 0 ]]; then
     status=1
   fi
@@ -163,7 +172,9 @@ cleanup() {
   fi
   exit "$status"
 }
+source "$REPO_ROOT/e2e/support/storage.sh"
 trap cleanup EXIT
+if [[ $FILE_STORAGE -eq 1 ]]; then start_file_storage; fi
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -175,7 +186,7 @@ fi
 
 if [[ -z "$SERVER_DLL" ]]; then
   log "发布服务：SDK $("$DOTNET_DIR/scripts/dotnet.sh" --version)"
-  "$DOTNET_DIR/scripts/dotnet.sh" publish "$DOTNET_DIR/src/Yudao.Server/Yudao.Server.csproj" -c Release \
+  "$DOTNET_DIR/scripts/dotnet.sh" publish "$DOTNET_DIR/src/Server/Yudao.Server.csproj" -c Release \
     -p:RestoreLockedMode=true -o "$RUN_DIR/publish" -nologo >"$RUN_DIR/publish.log" 2>&1 \
     || { tail -n 40 "$RUN_DIR/publish.log" >&2; fail "发布失败"; }
   SERVER_DLL="$RUN_DIR/publish/Yudao.Server.dll"
@@ -186,7 +197,7 @@ testdb_start "$RUN_DIR" dotnet-e2e || fail "专用数据库（${TESTDB_DB_KIND}�
 
 # 社交平台替身（只绑 127.0.0.1 随机端口）：服务经 YUDAO_SOCIAL_API_BASE_OVERRIDE 把平台请求改发到这里，不访问真实平台
 SOCIAL_FAKE_PORT_FILE="$RUN_DIR/social-fake.port"
-python3 -I -B "$E2E_DIR/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
+python3 -I -B "$REPO_ROOT/e2e/support/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
 SERVER_PIDS+=("$!")
 deadline=$((SECONDS + 10))
 until [[ -s "$SOCIAL_FAKE_PORT_FILE" ]]; do
@@ -259,6 +270,7 @@ set +e
   cd -- "$E2E_DIR"
   env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \
     E2E_BASE_URL="$BASE_URL" \
+    E2E_BASE_URL_2="$BASE_URL_CLICK_WORD" \
     E2E_BASE_URL_CLICK_WORD="$BASE_URL_CLICK_WORD" \
     E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
     E2E_DOCKER_CONTEXT="$TESTDB_DOCKER_CONTEXT" \
@@ -272,7 +284,8 @@ set +e
     E2E_REDIS_PASSWORD="$TESTDB_REDIS_PASSWORD" \
     E2E_SERVER_ENV="$SERVER_ENV_LINES" \
     E2E_SOCIAL_FAKE_URL="$SOCIAL_FAKE_URL" \
-    python3 -I -B -m unittest discover -s "$E2E_DIR" -p 'test_*.py' -v
+    "${FILE_STORAGE_ENV[@]+"${FILE_STORAGE_ENV[@]}"}" \
+    E2E_NATIVE="${E2E_NATIVE:-}" E2E_ONLY="${E2E_ONLY:-}" python3 -I -B "$REPO_ROOT/e2e/run_tests.py" dotnet
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
 TEST_STATUS=${PIPESTATUS[0]}
 set -e

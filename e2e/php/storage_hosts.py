@@ -1,4 +1,4 @@
-"""PHP 运行 e2e/go 文件存储用例（test_infra_file_storage）时的地址换算（run.sh --file-storage）。
+"""PHP 运行 e2e/tests 文件存储用例（test_infra_file_storage）时的地址换算（run.sh --file-storage）。
 
 PHP 的 FPM 在本轮 Docker 网络里，外置存储（MinIO、SFTP、FTP）的配置要写网络里的「容器名:端口」，E2E_FILE_* 给的就是
 这些地址，服务返回的 S3 地址也以这个主机名开头；用例进程在宿主机上，只能经映射到 127.0.0.1 的端口访问。加载用例模块后
@@ -29,7 +29,7 @@ def _target(mapping, netloc):
 
 
 def install(modules):
-    """test_infra_file_storage 已加载且提供了 E2E_FILE_HOST_MAP 时替换；找不到替换目标时报错（e2e/go 改名后不悄悄失效）。"""
+    """test_infra_file_storage 已加载且提供了 E2E_FILE_HOST_MAP 时替换；找不到替换目标时报错（e2e/tests 改名后不悄悄失效）。"""
     module = modules.get("test_infra_file_storage")
     mapping = _mapping()
     if module is None or not mapping:
@@ -37,7 +37,7 @@ def install(modules):
     original = getattr(module, "http", None)
     reader = getattr(module, "FtpReader", None)
     if not callable(original) or reader is None or not callable(getattr(reader, "__enter__", None)):
-        raise RuntimeError("test_infra_file_storage.http 或 FtpReader 不存在（e2e/go 可能改了名称）")
+        raise RuntimeError("test_infra_file_storage.http 或 FtpReader 不存在（e2e/tests 可能改了名称）")
 
     def http(method, url, data=None, headers=None):
         parts = urllib.parse.urlsplit(url)
@@ -66,7 +66,7 @@ def install(modules):
     set_up, state = getattr(module, "setUpModule", None), getattr(module, "_STATE", None)
     if network and minio:
         if not callable(set_up) or not isinstance(state, dict):
-            raise RuntimeError("test_infra_file_storage.setUpModule 或 _STATE 不存在（e2e/go 可能改了名称）")
+            raise RuntimeError("test_infra_file_storage.setUpModule 或 _STATE 不存在（e2e/tests 可能改了名称）")
 
         def set_up_module():
             set_up()

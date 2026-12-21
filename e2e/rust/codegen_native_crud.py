@@ -25,7 +25,7 @@ from xml.etree import ElementTree
 
 from e2e_support import bcrypt_hash, create_tenant, is_postgres, request, root_admin, run_sql, sql_string
 from test_auth_login import login
-from test_excel import _column
+from test_system_excel_roundtrip import _column
 
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 

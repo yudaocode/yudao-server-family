@@ -1,0 +1,167 @@
+"""运行参数与并发测试适配。通用 HTTP 和数据夹具见 e2e/support/fixtures.py。"""
+
+import secrets
+import threading
+import time
+
+from support.fixtures import (
+    SEQUENCE_OVERRIDES, _docker, _redis_cli, aes_encrypt, bcrypt_hash, create_admin, create_menu,
+    create_role, create_tenant, create_user, env, grant_menu, grant_role, is_postgres, json_long,
+    lock_key, postgres_sql, redis_get, redis_ttl, request, root_admin, run_sql, server_env, sql_string,
+)
+
+# 其它测试模块也直接引用这些夹具。
+__all__ = [
+    "RowLock", "SEQUENCE_OVERRIDES", "_docker", "_redis_cli", "aes_encrypt", "bcrypt_hash",
+    "captcha_enabled", "create_admin", "create_menu", "create_role", "create_tenant", "create_user", "env",
+    "grant_menu", "grant_role", "is_postgres", "json_long", "lock_key", "postgres_sql", "redis_get",
+    "redis_ttl", "request", "reused_ticket_code", "root_admin", "run_sql", "server_bool", "server_env",
+    "sql_string", "wait_blocked_update",
+]
+
+_GO_TRUE = ("1", "t", "T", "TRUE", "true", "True")
+_GO_FALSE = ("0", "f", "F", "FALSE", "false", "False")
+
+
+def server_bool(name, default):
+    """按服务的解析规则读取 --server-env 里的布尔配置；未设置或为空时取 default。"""
+    value = server_env().get(name, "")
+    if value == "":
+        return default
+    if value in _GO_TRUE:
+        return True
+    if value in _GO_FALSE:
+        return False
+    raise RuntimeError(f"{name}={value!r} 不是服务能解析的布尔值")
+
+
+def captcha_enabled():
+    """服务是否开启验证码（YUDAO_CAPTCHA_ENABLE，默认开启）。"""
+    return server_bool("YUDAO_CAPTCHA_ENABLE", True)
+
+
+def reused_ticket_code():
+    """同一张验证码票据第二次登录的业务码：开启验证码时票据已消费（1002000004）；关闭时登录不校验票据（0）。"""
+    return 1002000004 if captcha_enabled() else 0
+
+
+class RowLock:
+    """另一个会话加锁（默认锁住一行），直到 release：KILL 该会话，事务回滚、锁释放。
+
+    lock_sql 成功后再取一把命名锁作为「已持锁」的信号，IS_USED_LOCK 同时给出该会话的连接编号；该会话持锁至多 50 秒
+    （之后自行提交退出）。lock_sql 为 "SELECT 1" 时只持有这把命名锁，可作闸门（test_system_admin.GatedSession）。
+    """
+
+    def __init__(self, table, row_id, lock_sql=None):
+        self.name = "e2e_hold_" + secrets.token_hex(4)
+        lock_sql = lock_sql or f"SELECT id FROM {table} WHERE id = {row_id} FOR UPDATE"
+        sql = f"BEGIN; {lock_sql}; DO GET_LOCK('{self.name}', 0); DO SLEEP(50); COMMIT;"
+        self.thread = threading.Thread(target=self._run, args=(sql,), daemon=True)
+        self.thread.start()
+        self.released = False
+        deadline = time.monotonic() + 30
+        while True:
+            holder = run_sql(f"SELECT IFNULL(IS_USED_LOCK('{self.name}'), 0);")[-1][0]
+            if holder != "0":
+                self.connection = int(holder)
+                return
+            if time.monotonic() > deadline or not self.thread.is_alive():
+                raise AssertionError("后台会话没有拿到锁")
+            time.sleep(0.05)
+
+    @staticmethod
+    def _run(sql):
+        try:
+            run_sql(sql)
+        except Exception:  # release 时 KILL 了该会话
+            pass
+
+    def release(self):
+        """KILL 该会话（可重复调用），等它结束，60 秒内线程仍在时抛出。会话已自行结束（持锁 50 秒到期）时 MySQL 的
+        KILL 报连接不存在（ERROR 1094 Unknown thread id），照样等线程结束；Docker 或数据库的其它失败直接抛出、released
+        保持 False（再调用会重试 KILL），不因后台线程恰好结束而被吞掉。调用方自己批量 KILL 后把 released 置 True，再调用
+        release 只等线程并核对。"""
+        if not self.released:
+            try:
+                run_sql(f"KILL {self.connection};")
+            except RuntimeError as error:
+                if "Unknown thread id" not in str(error):
+                    raise
+            self.released = True
+        self.thread.join(timeout=60)
+        if self.thread.is_alive():
+            raise AssertionError(f"持锁会话 {self.connection} 在 60 秒内没有结束")
+
+
+def _mysql_root(sql):
+    """在本轮专用 MySQL 容器里以 root 执行只读诊断查询（performance_schema 的锁等待表需要全局权限，用例账号只有
+    本库权限）；root 口令只在容器内的环境变量里展开。"""
+    output = _docker("exec", "-i", env("E2E_DB_CONTAINER"), "sh", "-c",
+                     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --protocol=TCP -h127.0.0.1 -uroot -N -B',
+                     input_bytes=sql.encode("utf-8"))
+    return [line.split("\t") for line in output.splitlines()]
+
+
+def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, metadata=False):
+    """等到另一个会话的语句阻塞在该表（另一个会话持有行锁、间隙锁、表锁）。
+
+    statement 为语句开头：UPDATE、INSERT INTO、DELETE FROM（表名带不带引号都认）；为 SELECT
+    时认对该表加锁的查询（SELECT … FROM 表 … FOR SHARE / FOR UPDATE）。PostgreSQL 只认正在等锁（wait_event_type 为
+    Lock）的会话；MySQL 的 PROCESSLIST 没有等锁标志，按语句仍在执行判断，调用方要保证此时确有会话持有冲突的锁。
+
+    holder 为持锁会话的连接编号（MySQL 的 CONNECTION_ID、PostgreSQL 的 pid）时只认被它挡住的语句：PostgreSQL 要求
+    pg_blocking_pids 含 holder；MySQL 按 performance_schema.data_lock_waits 要求该语句在等 holder 持有的 InnoDB
+    该表的锁（行锁、间隙锁；LOCK TABLES 的表锁不在其中）。同表别的会话挡住的语句、执行中尚未等锁的语句都不算。
+
+    metadata 为真（只用于 MySQL，须给 holder）时改认元数据锁（LOCK TABLES）：performance_schema.metadata_locks 里该语句
+    的线程对这张表的锁为 PENDING、状态为 Waiting for table metadata lock，且 holder 的线程持有（GRANTED）这张表的锁。
+    """
+    if metadata and (is_postgres() or holder is None):
+        raise ValueError("metadata 只用于 MySQL，且要给出持锁会话 holder")
+    column = "query" if is_postgres() else ("r.PROCESSLIST_INFO" if holder is not None else "INFO")
+    # 不同驱动可能拆行、加标识符引号，或使用 LOCK IN SHARE MODE。
+    # 仍须同时匹配操作、实际表、加锁子句，以及下方校验的持锁会话。
+    quote = '"' if is_postgres() else "`"
+    flags = ", 'g'" if is_postgres() else ""
+    normalized = f"LOWER(REGEXP_REPLACE(REPLACE({column}, '{quote}', ''), '[[:space:]]+', ' '{flags}))"
+    if statement == "SELECT":
+        clauses = ("for share", "for update", "for key share", "for no key update", "lock in share mode")
+        patterns = [f"select %from {table} %{clause}%" for clause in clauses]
+    else:
+        patterns = [f"{statement.lower()} {table} %", f"{statement.lower()} {table}(%"]
+    like = " OR ".join(f"{normalized} LIKE '{pattern}'" for pattern in patterns)
+
+    def query(sql):
+        return run_sql(sql, rewrite=False)
+
+    if is_postgres():
+        blocked_by = f"AND {int(holder)} = ANY(pg_blocking_pids(pid)) " if holder is not None else ""
+        sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
+               f"AND wait_event_type = 'Lock' {blocked_by}AND ({like});")
+    elif metadata:
+        schema = env("E2E_DB_NAME")
+        sql = ("SELECT COUNT(*) FROM performance_schema.metadata_locks p "
+               "JOIN performance_schema.threads r ON r.THREAD_ID = p.OWNER_THREAD_ID "
+               "JOIN performance_schema.metadata_locks g ON g.OBJECT_TYPE = p.OBJECT_TYPE "
+               "AND g.OBJECT_SCHEMA = p.OBJECT_SCHEMA AND g.OBJECT_NAME = p.OBJECT_NAME AND g.LOCK_STATUS = 'GRANTED' "
+               "JOIN performance_schema.threads b ON b.THREAD_ID = g.OWNER_THREAD_ID "
+               f"WHERE p.OBJECT_TYPE = 'TABLE' AND p.OBJECT_SCHEMA = '{schema}' AND p.OBJECT_NAME = '{table}' "
+               f"AND p.LOCK_STATUS = 'PENDING' AND b.PROCESSLIST_ID = {int(holder)} "
+               f"AND r.PROCESSLIST_STATE = 'Waiting for table metadata lock' AND ({like});")
+        query = _mysql_root
+    elif holder is not None:
+        sql = ("SELECT COUNT(*) FROM performance_schema.data_lock_waits w "
+               "JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID "
+               "JOIN performance_schema.threads r ON r.THREAD_ID = w.REQUESTING_THREAD_ID "
+               "JOIN performance_schema.threads b ON b.THREAD_ID = w.BLOCKING_THREAD_ID "
+               f"WHERE b.PROCESSLIST_ID = {int(holder)} AND l.OBJECT_SCHEMA = '{env('E2E_DB_NAME')}' "
+               f"AND l.OBJECT_NAME = '{table}' AND ({like});")
+        query = _mysql_root
+    else:
+        sql = f"SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND ({like});"
+    deadline = time.monotonic() + timeout
+    while int(query(sql)[-1][0]) == 0:
+        if time.monotonic() > deadline:
+            raise AssertionError(f"没有观察到阻塞在 {table} 的 {statement}"
+                                 + (f"（被连接 {holder} 挡住）" if holder is not None else ""))
+        time.sleep(0.05)

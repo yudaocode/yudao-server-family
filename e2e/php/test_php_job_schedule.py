@@ -1,19 +1,12 @@
 """定时任务调度进程（php think yudao:job，php/AGENTS.md 第 9 节）的 HTTP E2E：run.sh 把调度进程作为独立容器与 FPM、网关、
 Channel 一起启动，每次执行由调度进程另起 yudao:job-run 进程写 infra_job_log。
 
-覆盖：
-- 自动调度：创建（开启）、暂停、恢复、删除经库对齐生效（YUDAO_JOB_RECONCILE_INTERVAL，run.sh 默认 250ms）；Cron 节拍；
-  只触发一次的表达式只执行一次，不补触发错过的时刻。
-- 手动触发：调度进程回执之后才返回 true；一条日志、execute_index 为 1、不重试；暂停的任务也能触发。
+通用 Cron、手动触发和同步用例见 e2e/tests/test_job_schedule.py。本文件需要控制 PHP 调度容器或读取其进程日志。
 - 同一处理器并发：执行占着处理器时 Cron 触发跳过（调度进程日志有记录）、手动触发排队，不阻塞别的处理器与时钟；放行后排队的执行一次。
 - 没有回执时结果未知：调度进程没在运行时「执行一次」「同步」返回 500 与「结果未知」的文案，命令没有订阅者、不写日志；调度进程被冻结
   （docker pause）时同样 500 与「结果未知」，解冻后它收到这条命令、照常执行一次——所以文案不能说失败，盲目重试会再执行一次。
   停止期间的写库在重启后按启动规则调度，不补触发。
 - 停止：镜像默认的停止信号（PHP 镜像的 StopSignal 是 SIGQUIT，docker stop 发它）与显式 SIGTERM 都让容器以 0 退出，停止后不再执行。
-- 同步：直接写库开启的未登记处理器任务，对账不调度，同步后按 Java 调度、到点写失败日志。
-
-没有可以确定性失败的已登记处理器，Cron 重试（execute_index 递增、间隔）由 test_infra_job.JobExecutionTest 的同步用例、集成测试
-JobExecutionTest 与单元测试覆盖。
 """
 
 import contextlib
@@ -24,7 +17,7 @@ import time
 import unittest
 
 from e2e_support import RowLock, _docker, is_postgres, run_sql, sql_string, wait_blocked_update
-from test_php_job import call, freed_handlers, job_body
+from test_job_binding import call, freed_handlers, job_body
 from test_system_admin import ok, tag
 
 SCHEDULER = os.environ.get("E2E_JOB_SCHEDULER_CONTAINER", "")
@@ -160,86 +153,6 @@ class JobScheduleTest(unittest.TestCase):
     def setUp(self):
         if not SCHEDULER:
             self.skipTest("没有调度进程容器（E2E_JOB_SCHEDULER_CONTAINER 为空）")
-
-    def test_cron_pause_resume_delete(self):
-        with freed_handlers("accessLogCleanJob"):
-            job_id = create_job(name="e2e 调度 " + tag(), cronExpression="* * * * * ?", handlerParam="schedule-param")
-            try:
-                logs = wait_logs(job_id, lambda rows: len(rows) >= 2 and rows[1]["ended"])
-                self.assertGreaterEqual(len(logs), 2, "开启后应自动按 Cron 触发")
-                for log in logs[:2]:
-                    self.assertEqual((log["executeIndex"], log["status"], log["handlerParam"]), (1, 1, "schedule-param"))
-                    self.assertRegex(log["result"], r"^定时执行清理访问日志数量 \d+ 个$")
-
-                self.assertEqual(call("PUT", "/infra/job/update-status", id=job_id, status=2), ok(True))
-                assert_quiet(self, job_id)
-                paused = len(job_logs(job_id))
-
-                self.assertEqual(call("PUT", "/infra/job/update-status", id=job_id, status=1), ok(True))
-                logs = wait_logs(job_id, lambda rows: len(rows) >= paused + 1)
-                self.assertGreater(len(logs), paused, "恢复后应继续触发")
-
-                self.assertEqual(call("DELETE", "/infra/job/delete", id=job_id), ok(True))
-                assert_quiet(self, job_id)
-            finally:
-                soft_delete(job_id)
-
-    def test_cron_cadence(self):
-        with freed_handlers("jobLogCleanJob"):
-            job_id = create_job(name="e2e 节拍 " + tag(), handlerName="jobLogCleanJob", cronExpression="0/3 * * * * ?")
-            try:
-                logs = wait_logs(job_id, lambda rows: len(rows) >= 3, timeout=30)
-                self.assertGreaterEqual(len(logs), 3)
-                gaps = [b["begin"] - a["begin"] for a, b in zip(logs, logs[1:])]
-                for gap in gaps:
-                    self.assertTrue(2.0 <= gap <= 4.5, f"每 3 秒一次，实际间隔 {gaps}")
-            finally:
-                soft_delete(job_id)
-
-    def test_one_shot_fires_once(self):
-        with freed_handlers("accessLogCleanJob"):
-            job_id = create_job(name="e2e 一次 " + tag(), cronExpression=one_shot_cron(3))
-            try:
-                logs = wait_logs(job_id, lambda rows: len(rows) >= 1 and rows[0]["ended"], timeout=20)
-                self.assertEqual([(log["executeIndex"], log["status"]) for log in logs], [(1, 1)])
-                assert_quiet(self, job_id, seconds=2.5)
-            finally:
-                soft_delete(job_id)
-
-    def test_trigger_returns_true_after_ack_without_retry(self):
-        with freed_handlers("accessLogCleanJob"):
-            job_id = create_job(name="e2e 手动 " + tag(), handlerParam="manual-param", retryCount=3, retryInterval=100)
-            try:
-                self.assertEqual(job_logs(job_id), [])
-                self.assertEqual(call("PUT", "/infra/job/trigger", id=job_id), ok(True))
-                logs = wait_logs(job_id, lambda rows: len(rows) >= 1 and rows[0]["ended"])
-                self.assertEqual([(log["executeIndex"], log["status"], log["handlerParam"]) for log in logs],
-                                 [(1, 1, "manual-param")])
-                # 暂停的任务也能手动触发；手动触发不重试、不改变 Cron 调度
-                self.assertEqual(call("PUT", "/infra/job/update-status", id=job_id, status=2), ok(True))
-                self.assertEqual(call("PUT", "/infra/job/trigger", id=job_id), ok(True))
-                logs = wait_logs(job_id, lambda rows: len(rows) >= 2 and rows[1]["ended"])
-                self.assertEqual([log["executeIndex"] for log in logs], [1, 1])
-                assert_quiet(self, job_id, seconds=1.5)
-            finally:
-                soft_delete(job_id)
-
-    def test_sync_schedules_unregistered_handler(self):
-        handler = "e2eUnregistered" + tag().replace("-", "")
-        run_sql("INSERT INTO infra_job (name, status, handler_name, handler_param, cron_expression, retry_count, "
-                "retry_interval, monitor_timeout, creator, create_time, updater, update_time, deleted) VALUES "
-                f"('e2e 未登记', 1, {sql_string(handler)}, NULL, '* * * * * ?', 0, 0, 0, '1', NOW(), '1', NOW(), 0);")
-        job_id = int(run_sql(f"SELECT id FROM infra_job WHERE handler_name = {sql_string(handler)};")[-1][0])
-        try:
-            time.sleep(1.5)
-            self.assertEqual(job_logs(job_id), [], "直接写库开启的未登记处理器任务，对账不调度")
-            self.assertEqual(call("POST", "/infra/job/sync"), ok(True))
-            logs = wait_logs(job_id, lambda rows: len(rows) >= 1 and rows[0]["ended"])
-            self.assertEqual((logs[0]["executeIndex"], logs[0]["status"]), (1, 2), "同步后按 Java 调度，到点写失败日志")
-            self.assertEqual(logs[0]["result"], f"NoSuchBeanDefinitionException: No bean named '{handler}' available")
-        finally:
-            soft_delete(job_id)
-        assert_quiet(self, job_id, seconds=2.0)
 
     def test_same_handler_skip_and_manual_queue(self):
         # 一行过期的错误日志被另一个会话锁住：errorLogCleanJob 的 DELETE 阻塞在它上面，执行进程占着处理器

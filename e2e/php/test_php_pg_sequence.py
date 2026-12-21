@@ -28,6 +28,7 @@ import urllib.parse
 from pathlib import Path
 
 import e2e_support
+from support.fixtures import _DOCKER_ENV_BLOCKLIST
 from e2e_support import captcha_enabled, create_admin, is_postgres, request, run_sql, sql_string
 from test_auth_login import LOGIN, solve_block_puzzle
 
@@ -97,7 +98,7 @@ def run_script(user=None, password=None):
 
 def docker_result(*args):
     """执行 docker 命令，返回 (退出码, 标准输出与标准错误)。"""
-    environment = {key: value for key, value in os.environ.items() if key not in e2e_support._DOCKER_ENV_BLOCKLIST}
+    environment = {key: value for key, value in os.environ.items() if key not in _DOCKER_ENV_BLOCKLIST}
     result = subprocess.run(["docker", "--context", e2e_support.env("E2E_DOCKER_CONTEXT"), *args],
                             env=environment, capture_output=True, check=False, timeout=60)
     return result.returncode, (result.stdout + result.stderr).decode("utf-8", "replace")

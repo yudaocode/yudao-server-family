@@ -18,7 +18,7 @@ usage() {
        --db postgresql 时只运行同时标了 postgresql 的用例（pytest -m "integration and postgresql"）；
      e2e：用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）启动三个服务实例，
        验证码类型分别为 blockPuzzle（主实例）、clickWord、pictureWord，均监听 127.0.0.1:0，脚本从服务的 JSON
-       日志「开始监听」一行读出实际地址；再用 Python 标准库运行 e2e/python/test_*.py，只经 HTTP 访问服务；
+       日志「开始监听」一行读出实际地址；再用 Python 标准库运行 e2e/tests 和 e2e/python 的用例，只经 HTTP 访问服务；
      all：先 integration 再 e2e（同一套容器）；
   4. 无论成功失败，停止本轮启动的服务，删除本轮创建的两个容器及其匿名卷（按本轮唯一名称与标签查找）。
   不读取、不传递调用方的 YUDAO_* 变量。
@@ -31,6 +31,7 @@ usage() {
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
   --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
+  --file-storage          启动本轮独立的 MinIO、FTP、SFTP 服务
   --server-env KEY=VALUE  追加给三个服务实例的环境变量（只允许 YUDAO_ 开头的非连接串配置，
                           不能覆盖 YUDAO_CAPTCHA_TYPE、YUDAO_LOG_LEVEL），可重复；值可以含空格，
                           不能含换行。例如 --server-env YUDAO_CAPTCHA_ENABLE=false 时用例按关闭验证码断言；
@@ -63,6 +64,7 @@ DOCKER_CONTEXT_NAME="desktop-linux"
 MYSQL_IMAGE="mysql:8.4"
 POSTGRES_IMAGE="postgres:17-alpine"
 REDIS_IMAGE="redis:7-alpine"
+FILE_STORAGE=0
 SERVER_ENV=()
 SERVER_LOG_LEVEL="info"
 KEEP_LOGS=0
@@ -92,6 +94,7 @@ while [[ $# -gt 0 ]]; do
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
     --redis-image) REDIS_IMAGE="${2:?--redis-image 需要参数}"; shift 2 ;;
+    --file-storage) FILE_STORAGE=1; shift ;;
     --server-env)
       entry="${2:?--server-env 需要参数}"
       case "$entry" in
@@ -224,6 +227,7 @@ REDIS_CONF="$RUN_DIR/redis.conf"
 cleanup() {
   local status=$?
   trap - EXIT INT TERM
+  cleanup_storage
   if [[ $SUCCEEDED -ne 1 && $status -eq 0 ]]; then
     status=1
   fi
@@ -272,7 +276,9 @@ cleanup() {
   fi
   exit "$status"
 }
+source "$REPO_ROOT/e2e/support/storage.sh"
 trap cleanup EXIT
+if [[ $FILE_STORAGE -eq 1 ]]; then start_file_storage; fi
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -372,7 +378,7 @@ REDIS_URL="redis://:$REDIS_PASSWORD@127.0.0.1:$REDIS_PORT/0"
 
 # 社交平台替身（只绑 127.0.0.1 随机端口）：服务经 YUDAO_SOCIAL_API_BASE_OVERRIDE 把平台请求改发到这里，不访问真实平台
 SOCIAL_FAKE_PORT_FILE="$RUN_DIR/social-fake.port"
-python3 -I -B "$E2E_DIR/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
+python3 -I -B "$REPO_ROOT/e2e/support/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
 SERVER_PIDS+=("$!")
 deadline=$((SECONDS + 10))
 until [[ -s "$SOCIAL_FAKE_PORT_FILE" ]]; do
@@ -475,7 +481,8 @@ run_e2e() {
     cd -- "$E2E_DIR"
     env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \
       E2E_BASE_URL="$BASE_URL" \
-      E2E_BASE_URL_CLICK_WORD="$BASE_URL_CLICK_WORD" \
+      E2E_BASE_URL_2="$BASE_URL_CLICK_WORD" \
+    E2E_BASE_URL_CLICK_WORD="$BASE_URL_CLICK_WORD" \
       E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
       E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
       E2E_DB_KIND="$DB_KIND" \
@@ -489,7 +496,8 @@ run_e2e() {
       E2E_SERVER_ENV="$server_env_lines" \
       E2E_SOCIAL_FAKE_URL="$SOCIAL_FAKE_URL" \
       E2E_RAW_IMPORT="$RAW_IMPORT" \
-      python3 -I -B -m unittest discover -s "$E2E_DIR" -p "$TEST_PATTERN" -v
+      "${FILE_STORAGE_ENV[@]+"${FILE_STORAGE_ENV[@]}"}" \
+    E2E_NATIVE="${E2E_NATIVE:-}" E2E_ONLY="${E2E_ONLY:-}" python3 -I -B "$REPO_ROOT/e2e/run_tests.py" python --pattern "$TEST_PATTERN"
   ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
   local status=${PIPESTATUS[0]}
   set -e

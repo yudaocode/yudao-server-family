@@ -13,7 +13,7 @@ usage() {
   2. 用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）启动已构建的
      yudao-server，监听 127.0.0.1:0，由服务自己取随机端口，脚本从服务日志读出实际地址；
      不读取、不传递调用方的 YUDAO_*、RUST_LOG 与 YUDAO_TEST_* 连接串；
-  3. 用 Python 标准库运行 e2e/rust/test_*.py，只通过 HTTP 访问服务，测试数据由用例写入；
+  3. 用 Python 标准库运行 e2e/tests 和 e2e/rust 的用例，只通过 HTTP 访问服务，测试数据由用例写入；
   4. 无论成功失败，停止本轮启动的服务，删除本轮创建的两个容器及其匿名卷。
 
 --instances 2 时用同一份库与 Redis 再启动一个服务实例，地址以 E2E_BASE_URL_2 传给用例，
@@ -29,6 +29,7 @@ usage() {
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
   --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
+  --file-storage          启动本轮独立的 MinIO、FTP、SFTP 服务
   --server-env KEY=VALUE  追加给服务的环境变量（只允许 YUDAO_ 开头的非连接串配置），可重复
   --instances N           服务实例数，1（默认）或 2
   --rust-log FILTER       服务的日志级别，默认 info（不继承调用方的 RUST_LOG）
@@ -58,6 +59,7 @@ DB_KIND="mysql"
 MYSQL_IMAGE="mysql:8.4"
 POSTGRES_IMAGE="postgres:17-alpine"
 REDIS_IMAGE="redis:7-alpine"
+FILE_STORAGE=0
 SERVER_ENV=()
 SERVER_RUST_LOG="info"
 KEEP_LOGS=0
@@ -79,6 +81,7 @@ while [[ $# -gt 0 ]]; do
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
     --redis-image) REDIS_IMAGE="${2:?--redis-image 需要参数}"; shift 2 ;;
+    --file-storage) FILE_STORAGE=1; shift ;;
     --server-env)
       entry="${2:?--server-env 需要参数}"
       case "$entry" in
@@ -170,6 +173,8 @@ REDIS_CONTAINER_ID=""
 REDIS_PASSWORD="$(rand_hex 16)"
 SERVER_PID=""
 SERVER_PID_2=""
+CLICK_PID=""
+PICTURE_PID=""
 BASE_URL_2=""
 SUCCEEDED=0
 
@@ -203,12 +208,13 @@ REDIS_CONF="$RUN_DIR/redis.conf"
 cleanup() {
   local status=$?
   trap - EXIT INT TERM
+  cleanup_storage
   # set -u 等错误退出时 $? 可能为 0，以是否走到末尾为准
   if [[ $SUCCEEDED -ne 1 && $status -eq 0 ]]; then
     status=1
   fi
   local pid
-  for pid in "$SERVER_PID" "$SERVER_PID_2"; do
+  for pid in "$SERVER_PID" "$SERVER_PID_2" "$CLICK_PID" "$PICTURE_PID"; do
     if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
       # 服务处理 SIGINT 后优雅退出；5 秒内没退出再强制结束
       kill -INT "$pid" 2>/dev/null || true
@@ -252,7 +258,9 @@ cleanup() {
   fi
   exit "$status"
 }
+source "$REPO_ROOT/e2e/support/storage.sh"
 trap cleanup EXIT
+if [[ $FILE_STORAGE -eq 1 ]]; then start_file_storage; fi
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -359,7 +367,7 @@ start_server() {
     YUDAO_SERVER_ADDR="127.0.0.1:0" \
     RUST_LOG="$SERVER_RUST_LOG" \
     "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}" \
-    "$SERVER_BIN" </dev/null >"$1" 2>&1 &
+    ${2:+"YUDAO_CAPTCHA_TYPE=$2"} "$SERVER_BIN" </dev/null >"$1" 2>&1 &
   STARTED_PID=$!
 }
 
@@ -398,6 +406,18 @@ if [[ $INSTANCES -eq 2 ]]; then
   wait_server "$SERVER_PID_2" "$RUN_DIR/server-2.log"
   BASE_URL_2=$READY_URL
 fi
+CLICK_URL=""
+PICTURE_URL=""
+if [[ "$TEST_PATTERN" == "test_*.py" || "$TEST_PATTERN" == "test_captcha_modes.py" ]]; then
+  start_server "$RUN_DIR/click.log" clickWord
+  CLICK_PID=$STARTED_PID
+  start_server "$RUN_DIR/picture.log" pictureWord
+  PICTURE_PID=$STARTED_PID
+  wait_server "$CLICK_PID" "$RUN_DIR/click.log"
+  CLICK_URL=$READY_URL
+  wait_server "$PICTURE_PID" "$RUN_DIR/picture.log"
+  PICTURE_URL=$READY_URL
+fi
 log "服务已就绪，开始运行用例"
 
 # 用例进程同样只拿白名单环境：PATH（docker、openssl、htpasswd）、HOME（docker context 配置）与 E2E_*
@@ -405,7 +425,10 @@ log "服务已就绪，开始运行用例"
   cd -- "$E2E_DIR"
   env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \
     E2E_BASE_URL="$BASE_URL" \
-    E2E_BASE_URL_2="$BASE_URL_2" \
+    E2E_DB_PORT="$DB_PORT" \
+    E2E_BASE_URL_CLICK_WORD="$CLICK_URL" \
+    E2E_BASE_URL_PICTURE_WORD="$PICTURE_URL" \
+    E2E_BASE_URL_2="${BASE_URL_2:-$CLICK_URL}" \
     E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
     E2E_DB_KIND="$DB_KIND" \
     E2E_DB_CONTAINER="$CONTAINER_ID" \
@@ -414,14 +437,15 @@ log "服务已就绪，开始运行用例"
     E2E_DB_PASSWORD="$DB_PASSWORD" \
     E2E_REDIS_CONTAINER="$REDIS_CONTAINER_ID" \
     E2E_REDIS_PASSWORD="$REDIS_PASSWORD" \
-    E2E_SERVER_ENV="${SERVER_ENV[*]+"${SERVER_ENV[*]}"}" \
+    E2E_SERVER_ENV="$(printf '%s\n' "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}")" \
     E2E_FTP_URL="${E2E_FTP_URL:-}" \
     E2E_SFTP_URL="${E2E_SFTP_URL:-}" \
     E2E_S3_URL="${E2E_S3_URL:-}" \
     E2E_MAILPIT_URL="${E2E_MAILPIT_URL:-}" \
     E2E_OUTPUT_DIR="$OUTPUT_DIR" \
     E2E_SERVER_BIN="$SERVER_BIN" \
-    python3 -I -B -m unittest discover -s "$E2E_DIR" -p "$TEST_PATTERN" -v
+    "${FILE_STORAGE_ENV[@]+"${FILE_STORAGE_ENV[@]}"}" \
+    E2E_NATIVE="${E2E_NATIVE:-}" E2E_ONLY="${E2E_ONLY:-}" python3 -I -B "$REPO_ROOT/e2e/run_tests.py" rust --pattern "$TEST_PATTERN"
 )
 SUCCEEDED=1
 log "全部用例通过（${DB_VERSION}，Redis ${REDIS_VERSION}）"

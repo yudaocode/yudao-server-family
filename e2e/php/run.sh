@@ -22,12 +22,11 @@ usage() {
      （YUDAO_JOB_RECONCILE_INTERVAL，--server-env 可改，服务默认是 1 秒），让用例不必久等；
   5. 起一个 nginx 容器，三个端口分别转给三个 FPM，/infra/ws、/infra/sse/connect、/infra/sse/close 转给网关，
      只绑定 127.0.0.1 的随机端口；
-  6. 在宿主机起社交平台替身（e2e/go/social_fake.py，只绑 127.0.0.1 随机端口，只实现钉钉新版的换码与取用户）：
+  6. 在宿主机起社交平台替身（e2e/support/social_fake.py，只绑 127.0.0.1 随机端口，只实现钉钉新版的换码与取用户）：
      FPM 经测试开关 YUDAO_SOCIAL_API_BASE_OVERRIDE=http://host.docker.internal:端口 把平台请求改发到它，
      用例经 E2E_SOCIAL_FAKE_URL 读它的调用记录；不访问真实平台；邮件用例的 SMTP 接收端在用例进程里（只绑
-     127.0.0.1），账号地址由 e2e/php/mail_hosts.py 改成 E2E_MAIL_SMTP_HOST=host.docker.internal；
-  7. 用 Python 标准库运行用例（e2e/php/run_tests.py）：默认是 e2e/go 的租户、登录、验证码三种模式、
-     WebSocket 与 SSE（只读引用）与 e2e/php 的 PHP 专属用例；也可以在命令行列出模块名；
+     127.0.0.1），账号地址由 公共 SMTP 夹具 改成 E2E_MAIL_SMTP_HOST=host.docker.internal；
+  7. 用 Python 标准库运行用例（e2e/run_tests.py）：默认运行全部公共 HTTP 用例；也可以在命令行列出模块名；
   8. 无论成功失败，删除本轮创建的容器与网络（按本轮唯一名称与标签查找），停止社交平台替身。
 
 选项：
@@ -46,7 +45,7 @@ usage() {
   --skip-http             不起 FPM 与 nginx、不跑 HTTP 用例（与 --integration 一起只跑集成套件）
   --file-storage          另在本轮网络里起专用的 MinIO（S3）、SFTP、FTP 容器（凭据随机、经 --env-file 与只读挂载传入，
                           端口只绑 127.0.0.1，FTP 被动端口与宿主同号映射），并把 test_infra_file_storage、
-                          test_php_file_storage 加入用例；服务写容器名地址（E2E_FILE_*），用例进程经映射端口访问
+                          test_storage_protocols 加入用例；服务写容器名地址（E2E_FILE_*），用例进程经映射端口访问
                           （E2E_FILE_HOST_MAP，见 e2e/php/storage_hosts.py）；结束时随其它容器删除
   --raw-import            PostgreSQL 导入后不执行校准脚本，保留原样导入的序列（只用来回归原样导入的部署前提，
                           如单跑 test_php_pg_sequence；默认模块会在接口建租户时报 1_002_002_001）
@@ -125,20 +124,6 @@ while [[ $# -gt 0 ]]; do
     *) MODULES+=("$1"); shift ;;
   esac
 done
-if [[ ${#MODULES[@]} -eq 0 ]]; then
-  MODULES=(test_tenant test_auth_login test_captcha_modes test_infra_websocket test_infra_sse test_php_routing
-    test_php_hardening test_php_push test_system_admin test_infra_config test_php_system_wire
-    test_infra_apilog test_php_apilog test_php_review_fixes test_php_login_log test_infra_file test_php_file_config
-    test_php_file test_auth_regressions test_system_notify test_system_oauth2 test_infra_datasource
-    test_php_datasource test_infra_redis test_infra_codegen test_php_codegen test_system_sms test_auth_register_qrcode
-    test_system_explicit_id test_php_sms_lease test_php_json_root test_system_ip test_php_area test_system_social
-    test_system_mail test_infra_job test_php_job test_php_job_schedule test_php_sms_disconnect test_php_datetime_precision
-    test_php_pg_sequence)
-  if [[ $FILE_STORAGE -eq 1 ]]; then
-    MODULES+=(test_infra_file_storage test_php_file_storage)
-  fi
-fi
-
 unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL
 
 log() { printf '[e2e-php] %s\n' "$*" >&2; }
@@ -207,6 +192,7 @@ FPM_BLOCK="$NAME_PREFIX-fpm-block"
 FPM_CLICK="$NAME_PREFIX-fpm-click"
 FPM_PICTURE="$NAME_PREFIX-fpm-picture"
 GATEWAY_CONTAINER="$NAME_PREFIX-gateway"
+SECOND_GATEWAY="$NAME_PREFIX-gateway-2"
 SCHEDULER_CONTAINER="$NAME_PREFIX-scheduler"
 NGINX_CONTAINER="$NAME_PREFIX-nginx"
 MINIO_CONTAINER="$NAME_PREFIX-minio"
@@ -275,7 +261,7 @@ NGINX_CONF="$RUN_DIR/nginx.conf"
 # 容器内的 www-data 需要读取 env-file 以外的挂载文件
 chmod 644 "$REDIS_CONF" "$NGINX_CONF"
 
-ALL_CONTAINERS=("$NAME_PREFIX-phpunit" "$NGINX_CONTAINER" "$SCHEDULER_CONTAINER" "$GATEWAY_CONTAINER" "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE"
+ALL_CONTAINERS=("$NAME_PREFIX-phpunit" "$NGINX_CONTAINER" "$SCHEDULER_CONTAINER" "$GATEWAY_CONTAINER" "$SECOND_GATEWAY" "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE"
   "$REDIS_CONTAINER" "$DB_CONTAINER" "$MINIO_CONTAINER" "$SFTP_CONTAINER" "$FTP_CONTAINER")
 
 cleanup() {
@@ -504,7 +490,7 @@ fi
 # 社交平台替身（只绑宿主 127.0.0.1 随机端口）：FPM 容器经 host.docker.internal 访问，
 # 服务经 YUDAO_SOCIAL_API_BASE_OVERRIDE 把平台请求改发到这里（Host 头保留平台域名），不访问真实平台
 SOCIAL_FAKE_PORT_FILE="$RUN_DIR/social-fake.port"
-python3 -I -B "$REPO_ROOT/e2e/go/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
+python3 -I -B "$REPO_ROOT/e2e/support/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
 SOCIAL_FAKE_PID=$!
 deadline=$((SECONDS + 10))
 until [[ -s "$SOCIAL_FAKE_PORT_FILE" ]]; do
@@ -536,6 +522,25 @@ docker_cmd run -d --name "$GATEWAY_CONTAINER" --label "$RUN_LABEL" --network "$N
   --env-file "$FPM_ENV_FILE" -e YUDAO_GATEWAY_LISTEN=0.0.0.0:9502 -e YUDAO_CHANNEL_LISTEN_HOST=0.0.0.0 \
   -v "$PHP_DIR:/app:ro" -w /app --tmpfs /tmp:rw,mode=1777 --user www-data \
   "$PHP_IMAGE" php think yudao:gateway >/dev/null
+# 三个 FPM 入口共用同一网关，不能模拟两个连接实例。第二个网关独享本地 Channel，
+# 只将协议端口映射到宿主回环地址，用于验证 local 发送不会投递给另一实例。
+SECOND_URL=""
+if [[ -z "${E2E_NATIVE:-}" && ( -z "${E2E_ONLY:-}" || "${E2E_ONLY:-}" == *test_push_cluster* ) ]]; then
+  docker_cmd run -d --name "$SECOND_GATEWAY" --label "$RUN_LABEL" --network "$NETWORK" \
+    -p 127.0.0.1::9502 --env-file "$FPM_ENV_FILE" -e "YUDAO_CHANNEL_HOST=$SECOND_GATEWAY" \
+    -e YUDAO_GATEWAY_LISTEN=0.0.0.0:9502 -e YUDAO_CHANNEL_LISTEN_HOST=0.0.0.0 \
+    -v "$PHP_DIR:/app:ro" -w /app --tmpfs /tmp:rw,mode=1777 --user www-data \
+    "$PHP_IMAGE" php think yudao:gateway >/dev/null
+  second_port="$(docker_cmd port "$SECOND_GATEWAY" 9502/tcp | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
+  [[ -n "$second_port" ]] || fail "第二个推送网关没有映射端口"
+  SECOND_URL="http://127.0.0.1:$second_port"
+  deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
+  until [[ "$(http_status "$SECOND_URL/infra/ws")" == 200 ]]; do
+    (( SECONDS < deadline )) || fail "第二个推送网关未就绪"
+    sleep 0.5
+  done
+fi
+
 
 # 调度进程：时钟、对账、Channel 控制命令；处理器在它拉起的执行进程（php think yudao:job-run）里运行。连本轮 MySQL 与网关里
 # 的 Channel 服务，不监听端口。对账间隔默认 250ms（服务默认 1 秒），--server-env YUDAO_JOB_RECONCILE_INTERVAL=… 可改；
@@ -606,11 +611,13 @@ set +e
   cd -- "$E2E_DIR"
   env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \
     E2E_BASE_URL="$BASE_URL" \
+    E2E_BASE_URL_2="$SECOND_URL" \
     E2E_BASE_URL_CLICK_WORD="$BASE_URL_CLICK_WORD" \
     E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
     E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
     E2E_DB_KIND="$DB_KIND" \
     E2E_DB_CONTAINER="$DB_ID" \
+    E2E_DB_PORT="$([[ "$DB_KIND" == postgresql ]] && echo 5432 || echo 3306)" \
     E2E_DB_SERVER_HOST="$DB_CONTAINER" \
     E2E_DB_NAME="$DB_NAME" \
     E2E_DB_USER="$DB_USER" \
@@ -627,11 +634,11 @@ set +e
     E2E_RAW_IMPORT="$PG_RAW_SEQUENCE" \
     E2E_JOB_RECONCILE_INTERVAL="$JOB_RECONCILE_INTERVAL" \
     "${FILE_STORAGE_ENV[@]+"${FILE_STORAGE_ENV[@]}"}" \
-    python3 -I -B "$E2E_DIR/run_tests.py" "${MODULES[@]}"
+    E2E_NATIVE="${E2E_NATIVE:-}" E2E_ONLY="${E2E_ONLY:-}" python3 -I -B "$REPO_ROOT/e2e/run_tests.py" php ${MODULES[@]+"${MODULES[@]}"}
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2
 TEST_STATUS=${PIPESTATUS[0]}
 set -e
 [[ $TEST_STATUS -eq 0 ]] || fail "用例未全部通过（见 $RUN_DIR/unittest.log）"
 
 SUCCEEDED=1
-log "全部用例通过（${DB_VERSION}，Redis ${REDIS_VERSION}，模块：${MODULES[*]}）"
+log "全部用例通过（${DB_VERSION}，Redis ${REDIS_VERSION}，模块：${MODULES[*]:-全部公共用例}）"
