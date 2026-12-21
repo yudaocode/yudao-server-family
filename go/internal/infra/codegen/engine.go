@@ -19,7 +19,7 @@ import (
 
 // 代码生成引擎，对应 Java CodegenEngine（Velocity 模板）。模板用标准库 text/template 改写，经 embed 内嵌：
 // Vue、TypeScript 与 SQL 模板用 `<% %>` 分隔符（避免与 Vue 的 `{{ }}` 冲突），Go 模板用默认的 `{{ }}`。
-// Vue3 Element Plus（frontType 20）支持单表（ONE）、树表（TREE）和子表单独生成（SUB）；Java 配置
+// Vue3 Element Plus（frontType 20）支持单表（ONE）、树表（TREE）、标准主子表及子表单独生成（SUB）；Java 配置
 // 固定为 deleteBatchEnable=true、importEnable=false、unitTestEnable=false、voType=VO（yudao-server 的
 // application.yaml），模板按这组取值展开。后端生成 Go 代码代替 Java 代码；单表的 sql/sql.sql 与三个 Vue 文件与 Java
 // 逐字节一致（testdata 对照 Java 实跑）。
@@ -34,7 +34,7 @@ const (
 )
 
 // errUnsupportedTemplate 首版不支持的前端类型或模板类型，按「功能未实现」返回。
-var errUnsupportedTemplate = errors.New("代码生成只支持 Vue3 Element Plus 的单表、树表与子表模板")
+var errUnsupportedTemplate = errors.New("代码生成不支持当前前端类型或表模板")
 
 // genFile 生成的一个文件；按 Java 的生成顺序排列。
 type genFile struct {
@@ -69,6 +69,10 @@ var vue3Templates = []genTemplate{
 	}},
 }
 
+var subTemplate = genTemplate{name: "vue3/subForm.vue.tmpl", vmPath: "codegen/vue3/views/components/subForm.vue.vm", path: func(c *genContext) string {
+	return c.Master.vue3Root() + "views/" + c.Master.Table.ModuleName + "/" + c.Master.Table.BusinessName + "/components/" + c.SimpleClassName + "Form.vue"
+}}
+
 // vue3Root CodegenEngine#vue3FilePath：`yudao-ui-${sceneEnum.basePackage}-vue3/src/`（admin 或 app）。
 func (c *genContext) vue3Root() string {
 	if c.Table.Scene == enums.CodegenSceneApp {
@@ -88,7 +92,7 @@ var templates = mustParseTemplates()
 
 func mustParseTemplates() map[string]*template.Template {
 	parsed := map[string]*template.Template{}
-	for _, item := range append(append([]genTemplate{}, serverTemplates...), vue3Templates...) {
+	for _, item := range append(slices.Concat(serverTemplates, vue3Templates), subTemplate) {
 		source, err := templateFS.ReadFile("templates/" + item.name)
 		if err != nil {
 			panic(err)
@@ -167,10 +171,16 @@ func isControlAction(inner string) bool {
 
 // genContext 模板上下文，对应 Java CodegenEngine#initBindingMap 用到的变量。
 type genContext struct {
+	HasMany                      bool
 	Table                        genTable
 	Columns                      []*genColumn
 	PrimaryColumn                *genColumn
 	TreeParent, TreeName         *genColumn
+	Master                       *genContext
+	Subs                         []*genContext
+	Join                         *genColumn
+	Many                         bool
+	SubField, SubJSON, SubURL    string
 	SimpleClassName              string
 	SimpleClassNameUnderlineCase string
 	ClassNameVar                 string
@@ -345,11 +355,15 @@ func newGenContext(dbType string, table model.CodegenTable, columns []model.Code
 // supportsTemplate 当前可生成的前端与表组合。
 func supportsTemplate(table model.CodegenTable) bool {
 	return table.FrontType == frontTypeVue3ElementPlus &&
-		(table.TemplateType == enums.CodegenTemplateTypeOne || table.TemplateType == enums.CodegenTemplateTypeTree || table.TemplateType == enums.CodegenTemplateTypeSub)
+		(table.TemplateType == enums.CodegenTemplateTypeOne || table.TemplateType == enums.CodegenTemplateTypeTree || table.TemplateType == enums.CodegenTemplateTypeMasterNormal || table.TemplateType == enums.CodegenTemplateTypeSub)
 }
 
 // execute CodegenEngine#execute：先后端（Go 代替 Java）与 sql/sql.sql，再前端。
 func execute(dbType string, table model.CodegenTable, columns []model.CodegenColumn) ([]genFile, error) {
+	return executeWithSubs(dbType, table, columns, nil, nil)
+}
+
+func executeWithSubs(dbType string, table model.CodegenTable, columns []model.CodegenColumn, subTables []model.CodegenTable, subColumns [][]model.CodegenColumn) ([]genFile, error) {
 	if !supportsTemplate(table) {
 		return nil, errUnsupportedTemplate
 	}
@@ -357,30 +371,76 @@ func execute(dbType string, table model.CodegenTable, columns []model.CodegenCol
 	if err != nil {
 		return nil, err
 	}
+	if isMasterTemplate(table.TemplateType) && len(subTables) == 0 {
+		return nil, exception.New(enums.CodegenMasterGenerationFailNoSub)
+	}
+	for i, sub := range subTables {
+		child, err := newGenContext(dbType, sub, subColumns[i])
+		if err != nil {
+			return nil, err
+		}
+		for j, column := range subColumns[i] {
+			if sub.SubJoinColumnID != nil && column.ID == *sub.SubJoinColumnID {
+				child.Join = child.Columns[j]
+				break
+			}
+		}
+		if child.Join == nil {
+			return nil, exception.New(enums.CodegenSubColumnNotExists, sub.ID)
+		}
+		if child.Join.Go.Base || (!child.Join.Go.Primary && child.Join.Go.ReqType != "*int64" && child.Join.Go.ReqType != "*int32") {
+			return nil, exception.InvalidParam("子表关联列必须是整型业务字段")
+		}
+		child.Master, child.Many = ctx, sub.SubJoinMany != nil && bool(*sub.SubJoinMany)
+		ctx.HasMany = ctx.HasMany || child.Many
+		child.SubJSON = child.ClassNameVar
+		child.SubURL = ctx.BaseURL + "/" + child.SimpleClassNameStrikeCase
+		if child.Many {
+			child.SubJSON += "s"
+			child.SubURL += "/list-by-"
+		} else {
+			child.SubURL += "/get-by-"
+		}
+		child.SubURL += toSymbolCase(child.Join.JavaField, '-')
+		child.SubField = goFieldName(child.SubJSON)
+		ctx.Go.ModelJSON = ctx.Go.ModelJSON || child.Go.ModelJSON
+		ctx.Subs = append(ctx.Subs, child)
+	}
 	var files []genFile
 	seen := map[string]string{}
-	for _, item := range append(append([]genTemplate{}, serverTemplates...), vue3Templates...) {
+	render := func(item genTemplate, ctx *genContext) error {
 		path := item.path(ctx)
 		// CodegenEngine#registerGeneratedSource：路径重复时报错
 		if previous, ok := seen[path]; ok {
-			return nil, fmt.Errorf("生成文件路径重复：%s，来源模板：%s、%s", path, previous, item.name)
+			return fmt.Errorf("生成文件路径重复：%s，来源模板：%s、%s", path, previous, item.name)
 		}
 		seen[path] = item.name
 		var buf bytes.Buffer
 		if err := templates[item.name].Execute(&buf, ctx); err != nil {
-			return nil, err
+			return err
 		}
 		code := buf.String()
 		if item.vmPath == "" {
 			formatted, err := format.Source(buf.Bytes())
 			if err != nil {
-				return nil, fmt.Errorf("生成的 %s 不是合法的 Go 代码: %w", path, err)
+				return fmt.Errorf("生成的 %s 不是合法的 Go 代码: %w", path, err)
 			}
 			code = string(formatted)
 		} else {
 			code = prettyCode(code, item.vmPath)
 		}
 		files = append(files, genFile{Path: path, Code: code})
+		return nil
+	}
+	for _, item := range slices.Concat(serverTemplates, vue3Templates) {
+		if err := render(item, ctx); err != nil {
+			return nil, err
+		}
+	}
+	for _, child := range ctx.Subs {
+		if err := render(subTemplate, child); err != nil {
+			return nil, err
+		}
 	}
 	return files, nil
 }

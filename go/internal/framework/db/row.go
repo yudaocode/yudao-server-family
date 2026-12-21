@@ -18,41 +18,34 @@ import (
 // 指针字段不写（取列默认值，对应默认的 NOT_NULL 字段策略）；审计字段按 yudao DefaultDBFieldHandler#insertFill 填充：CreateTime、UpdateTime 为零值时
 // 取当前时间，Creator、Updater 为 nil 时取 operator（当前请求的登录用户，匿名为 nil 则不写）。
 func InsertRow(tx *gorm.DB, table string, row any, operator *int64) error {
-	value := reflect.ValueOf(row)
-	if value.Kind() != reflect.Pointer || value.Elem().Kind() != reflect.Struct {
-		return fmt.Errorf("InsertRow 的 row 必须是结构体指针，实际是 %T", row)
-	}
-	fillInsert(value.Elem(), operator, time.Now())
-	if IsPostgres(tx) {
-		if err := assignSequenceID(tx, table, value.Elem()); err != nil {
-			return err
-		}
-	}
-	omit := nilColumns(value.Elem())
-	if len(omit) > 0 {
-		tx = tx.Omit(omit...)
-	}
-	return tx.Table(table).Create(row).Error
+	return insertRow(tx, table, row, operator, true, false)
+}
+
+// InsertRowWithoutSequence 写入没有独立序列的子表（没有主键或以主表编号为主键）。
+func InsertRowWithoutSequence(tx *gorm.DB, table string, row any, operator *int64) error {
+	return insertRow(tx, table, row, operator, false, false)
 }
 
 // InsertRowFilled 同 InsertRow，但 creator、updater 无条件写入：MyBatis-Plus 对带 fill 的字段不加非空判断，
 // 匿名请求（operator 为 nil）写 SQL NULL，不取列默认值（Java 9be291b8 双库实跑：匿名登录签发的访问令牌、刷新令牌）。
 func InsertRowFilled(tx *gorm.DB, table string, row any, operator *int64) error {
+	return insertRow(tx, table, row, operator, true, true)
+}
+
+func insertRow(tx *gorm.DB, table string, row any, operator *int64, sequence, filled bool) error {
 	value := reflect.ValueOf(row)
 	if value.Kind() != reflect.Pointer || value.Elem().Kind() != reflect.Struct {
-		return fmt.Errorf("InsertRowFilled 的 row 必须是结构体指针，实际是 %T", row)
+		return fmt.Errorf("InsertRow 的 row 必须是结构体指针，实际是 %T", row)
 	}
 	fillInsert(value.Elem(), operator, time.Now())
-	if IsPostgres(tx) {
+	if sequence && IsPostgres(tx) {
 		if err := assignSequenceID(tx, table, value.Elem()); err != nil {
 			return err
 		}
 	}
-	var omit []string
-	for _, column := range nilColumns(value.Elem()) {
-		if column != "creator" && column != "updater" {
-			omit = append(omit, column)
-		}
+	omit := nilColumns(value.Elem())
+	if filled {
+		omit = slices.DeleteFunc(omit, func(column string) bool { return column == "creator" || column == "updater" })
 	}
 	if len(omit) > 0 {
 		tx = tx.Omit(omit...)

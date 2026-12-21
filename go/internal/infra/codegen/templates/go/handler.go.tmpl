@@ -1,8 +1,11 @@
 package {{.Go.Package}}
 
 import (
-{{if .Go.HandlerJSON}}
+{{if or .Go.HandlerJSON .Subs}}
 	"encoding/json"
+{{end}}
+{{if .HasMany}}
+	"fmt"
 {{end}}
 	"net/http"
 {{if .Go.HandlerTime}}
@@ -19,6 +22,10 @@ type {{.Go.Struct}}SaveReqVO struct {
 	{{.Go.PKField}} *int64 `json:{{quote .Go.PKJSON}}`
 {{range .Go.SaveColumns}}
 	{{.Go.Field}} {{.Go.ReqType}} `json:{{quote .JavaField}}{{.Go.Validate}}` // {{comment .ColumnComment}}
+{{end}}
+{{range .Subs}}
+	{{.SubField}}Raw json.RawMessage `json:{{quote .SubJSON}}`
+	{{.SubField}} {{if .Many}}[]{{else}}*{{end}}{{.Go.Struct}} `json:"-"`
 {{end}}
 }
 
@@ -100,10 +107,73 @@ func (h *Handler) Register(routes web.RouteGroup) {
 {{else}}
 	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/page")}}, {{.Access "query"}}, h.page)
 {{end}}
+{{range .Subs}}
+	routes.Handle(http.MethodGet, {{quote .SubURL}}, {{$.Access "query"}}, h.get{{.Go.Struct}})
+{{end}}
 }
 
-func (h *Handler) create(c *gin.Context) {
+{{range .Subs}}
+func (h *Handler) get{{.Go.Struct}}(c *gin.Context) {
+	id, err := web.ParamsOf(c).RequiredLong({{quote .Join.JavaField}})
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	ts, err := web.TenantScope(c)
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	rows, err := h.service.Get{{.Go.Struct}}List(c.Request.Context(), ts, id)
+{{if .Many}}
+	web.Respond(c, rows, err)
+{{else}}
+	var row *{{.Go.Struct}}
+	if len(rows) != 0 {
+		row = &rows[0]
+	}
+	web.Respond(c, row, err)
+{{end}}
+}
+
+{{end}}
+{{if .Subs}}
+func bindSave(c *gin.Context) (*{{.Go.Struct}}SaveReqVO, error) {
 	req, err := web.Bind[{{.Go.Struct}}SaveReqVO](c)
+	if err != nil {
+		return nil, err
+	}
+{{range .Subs}}
+	if req.{{.SubField}}Raw != nil {
+{{if .Many}}
+		if err := web.DecodeNestedArray(req.{{.SubField}}Raw, {{quote .SubJSON}}, func(i int, raw json.RawMessage) error {
+			var row {{.Go.Struct}}
+			if err := web.DecodeNestedJSON(raw, &row, fmt.Sprintf({{quote (print .SubJSON "[%d]")}}, i)); err != nil {
+				return err
+			}
+			req.{{.SubField}} = append(req.{{.SubField}}, row)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+{{else}}
+		req.{{.SubField}} = new({{.Go.Struct}})
+		if err := web.DecodeNestedJSON(req.{{.SubField}}Raw, req.{{.SubField}}, {{quote .SubJSON}}); err != nil {
+			return nil, err
+		}
+{{end}}
+	}
+{{end}}
+	return req, nil
+}
+{{end}}
+
+func (h *Handler) create(c *gin.Context) {
+{{if .Subs}}
+	req, err := bindSave(c)
+{{else}}
+	req, err := web.Bind[{{.Go.Struct}}SaveReqVO](c)
+{{end}}
 	if err != nil {
 		web.Fail(c, err)
 		return
@@ -118,7 +188,11 @@ func (h *Handler) create(c *gin.Context) {
 }
 
 func (h *Handler) update(c *gin.Context) {
+{{if .Subs}}
+	req, err := bindSave(c)
+{{else}}
 	req, err := web.Bind[{{.Go.Struct}}SaveReqVO](c)
+{{end}}
 	if err != nil {
 		web.Fail(c, err)
 		return

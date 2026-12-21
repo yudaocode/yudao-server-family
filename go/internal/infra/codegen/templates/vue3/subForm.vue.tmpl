@@ -1,0 +1,72 @@
+<template>
+  <el-form ref="formRef" :model="formData" v-loading="loading">
+    <el-table :data="formData.rows">
+<%range .Go.ModelColumns%>
+<%if and (ne . $.Join) (or .CreateOperation .UpdateOperation)%>
+      <el-table-column label="<%.ColumnComment%>" min-width="160">
+        <template #default="{ row, $index }">
+          <el-form-item
+            :prop="'rows.' + $index + '.<%.JavaField%>'"
+<%if not .Nullable%>
+            :rules="[{ required: true, message: '<%.ColumnComment%>不能为空' }]"
+<%end%>
+          >
+<%if .DictType%>
+            <el-select v-model="row.<%.JavaField%>" <%if .IsCollection%>multiple <%end%>clearable>
+              <el-option v-for="dict in <%.DictMethod%>(DICT_TYPE.<%.DictTypeUpper%>)"
+                :key="dict.value" :value="dict.value" :label="dict.label" />
+            </el-select>
+<%else if eq .Go.Kind "time"%>
+            <el-date-picker v-model="row.<%.JavaField%>" type="<%if eq .JavaType "LocalDate"%>date<%else%>datetime<%end%>" value-format="x" />
+<%else if eq .Go.Kind "bool"%>
+            <el-switch v-model="row.<%.JavaField%>" />
+<%else if eq .Go.Kind "string"%>
+            <el-input v-model="row.<%.JavaField%>" />
+<%else%>
+            <el-input-number v-model="row.<%.JavaField%>" />
+<%end%>
+          </el-form-item>
+        </template>
+      </el-table-column>
+<%end%>
+<%end%>
+<%if .Many%>
+      <el-table-column label="操作" width="80">
+        <template #default="{ $index }">
+          <el-button link type="danger" @click="formData.rows.splice($index, 1)">删除</el-button>
+        </template>
+      </el-table-column>
+<%end%>
+    </el-table>
+<%if .Many%>
+    <el-button plain @click="formData.rows.push({})">新增<%.Table.ClassComment%></el-button>
+<%end%>
+  </el-form>
+</template>
+
+<script setup lang="ts">
+import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
+import { <%.Master.SimpleClassName%>Api } from '@/api/<%.Master.Table.ModuleName%>/<%.Master.Table.BusinessName%>'
+
+const formRef = ref()
+const loading = ref(false)
+const formData = reactive({ rows: [] as Record<string, any>[] })
+
+const load = async (id?: number) => {
+  formData.rows = <%if .Many%>[]<%else%>[{}]<%end%>
+  if (!id) return
+  loading.value = true
+  try {
+    const data = await <%.Master.SimpleClassName%>Api.get<%.SimpleClassName%><%if .Many%>List<%end%>By<%.Join.Go.Field%>(id)
+    formData.rows = <%if .Many%>data<%else%>[data ?? {}]<%end%>
+  } finally {
+    loading.value = false
+  }
+}
+
+defineExpose({
+  load,
+  validate: () => formRef.value.validate(),
+  getData: () => formData.rows<%if not .Many%>[0]<%end%>
+})
+</script>

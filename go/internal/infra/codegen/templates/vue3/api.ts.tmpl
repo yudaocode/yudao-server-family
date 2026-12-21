@@ -16,6 +16,9 @@ export interface <%.SimpleClassName%> {
       <%end%>
     <%end%>
   <%end%>
+<%range .Subs%>
+  <%.SubJSON%>?: Record<string, any><%if .Many%>[]<%end%>
+<%end%>
   }
 
 // <%.Table.ClassComment%> API
@@ -63,4 +66,11 @@ export const <%.SimpleClassName%>Api = {
   export<%.SimpleClassName%>: async (params) => {
     return await request.download({ url: `<%.BaseURL%>/export-excel`, params })
   },
+<%range .Subs%>
+
+  // 按主表编号查询<%.Table.ClassComment%>
+  get<%.SimpleClassName%><%if .Many%>List<%end%>By<%.Join.Go.Field%>: async (id: number) => {
+    return await request.get({ url: `<%.SubURL%>`, params: { <%.Join.JavaField%>: id } })
+  },
+<%end%>
 }

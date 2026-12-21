@@ -50,3 +50,20 @@ func boolOf(value *db.Bit) *bool {
 	return &b
 }
 {{end}}
+{{range .Subs}}
+
+// {{.Go.Struct}} {{comment .Table.ClassComment}}子表。租户与审计字段只由服务端赋值。
+type {{.Go.Struct}} struct {
+{{if .PrimaryColumn}}
+	ID int64 `gorm:"column:{{.Go.PrimaryColumn}};primaryKey" json:{{quote .Go.PKJSON}}`
+{{end}}
+{{range .Go.ModelColumns}}
+	{{.Go.Field}} {{.Go.ModelType}} `gorm:"column:{{.ColumnName}}{{.Go.GormTag}}" json:{{quote .JavaField}}`
+{{end}}
+	TenantID int64 `gorm:"column:tenant_id" json:"-"`
+	Creator *string `gorm:"column:creator" json:"-"`
+	CreateTime time.Time `gorm:"column:create_time" json:"-"`
+	Updater *string `gorm:"column:updater" json:"-"`
+	UpdateTime time.Time `gorm:"column:update_time" json:"-"`
+}
+{{end}}

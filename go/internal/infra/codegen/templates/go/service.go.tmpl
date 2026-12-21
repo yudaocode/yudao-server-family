@@ -36,6 +36,22 @@ func firstOf(q *gorm.DB) (*{{.Go.Struct}}, error) {
 // Create{{.Go.Struct}} 创建{{comment .Table.ClassComment}}：请求里的编号非 null 时照写（PostgreSQL 由序列覆盖）；MySQL 上
 // 负数编号写入后按系统异常、行保留（同 Java 回填生成键越界，db.CheckGeneratedKey）。
 func (s *Service) Create{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, req *{{.Go.Struct}}SaveReqVO) (int64, error) {
+{{if .Subs}}
+	var id int64
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		service := NewService(tx)
+		var err error
+		id, err = service.create{{.Go.Struct}}(ctx, ts, operator, req)
+		if err != nil {
+			return err
+		}
+		return service.saveChildren(ctx, ts, operator, id, req)
+	})
+	return id, err
+}
+
+func (s *Service) create{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, req *{{.Go.Struct}}SaveReqVO) (int64, error) {
+{{end}}
 	tenantID, err := ts.InsertID()
 	if err != nil {
 		return 0, err
@@ -63,6 +79,18 @@ func (s *Service) Create{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, ope
 
 // Update{{.Go.Struct}} 更新{{comment .Table.ClassComment}}：只写非 null 的字段。
 func (s *Service) Update{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, req *{{.Go.Struct}}SaveReqVO) error {
+{{if .Subs}}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		service := NewService(tx)
+		if err := service.update{{.Go.Struct}}(ctx, ts, operator, req); err != nil {
+			return err
+		}
+		return service.saveChildren(ctx, ts, operator, *req.{{.Go.PKField}}, req)
+	})
+}
+
+func (s *Service) update{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, req *{{.Go.Struct}}SaveReqVO) error {
+{{end}}
 	if err := s.validate{{.Go.Struct}}Exists(ctx, ts, req.{{.Go.PKField}}); err != nil {
 		return err
 	}
@@ -81,6 +109,18 @@ func (s *Service) Update{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, ope
 
 // Delete{{.Go.Struct}} 删除{{comment .Table.ClassComment}}。
 func (s *Service) Delete{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, id int64) error {
+{{if .Subs}}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		service := NewService(tx)
+		if err := service.delete{{.Go.Struct}}(ctx, ts, operator, id); err != nil {
+			return err
+		}
+		return service.deleteChildren(ctx, ts, operator, []int64{id})
+	})
+}
+
+func (s *Service) delete{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, id int64) error {
+{{end}}
 	if err := s.validate{{.Go.Struct}}Exists(ctx, ts, &id); err != nil {
 		return err
 	}
@@ -140,6 +180,18 @@ func (s *Service) validateTree(ctx context.Context, ts tenant.Scope, id *int64, 
 {{else}}
 // Delete{{.Go.Struct}}List 批量删除{{comment .Table.ClassComment}}：不校验是否存在，空集合什么都不做。
 func (s *Service) Delete{{.Go.Struct}}List(ctx context.Context, ts tenant.Scope, operator *int64, ids []int64) error {
+{{if .Subs}}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		service := NewService(tx)
+		if err := service.delete{{.Go.Struct}}List(ctx, ts, operator, ids); err != nil {
+			return err
+		}
+		return service.deleteChildren(ctx, ts, operator, ids)
+	})
+}
+
+func (s *Service) delete{{.Go.Struct}}List(ctx context.Context, ts tenant.Scope, operator *int64, ids []int64) error {
+{{end}}
 	if len(ids) == 0 {
 		return nil
 	}
@@ -199,5 +251,124 @@ func (s *Service) Get{{.Go.Struct}}Page(ctx context.Context, ts tenant.Scope, re
 		return web.PageResult[{{.Go.Struct}}RespVO]{}, err
 	}
 	return web.MapPage(total, rows, RespOf), nil
+}
+{{end}}
+{{if .Subs}}
+
+func (s *Service) saveChildren(ctx context.Context, ts tenant.Scope, operator *int64, id int64, req *{{.Go.Struct}}SaveReqVO) error {
+{{range .Subs}}
+{{if .Many}}
+	if err := s.save{{.Go.Struct}}(ctx, ts, operator, id, req.{{.SubField}}); err != nil {
+		return err
+	}
+{{else}}
+	if req.{{.SubField}} != nil {
+		if err := s.save{{.Go.Struct}}(ctx, ts, operator, id, []{{.Go.Struct}}{*req.{{.SubField}}}); err != nil {
+			return err
+		}
+	}
+{{end}}
+{{end}}
+	return nil
+}
+
+func (s *Service) deleteChildren(ctx context.Context, ts tenant.Scope, operator *int64, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+{{range .Subs}}
+	if _, err := db.MarkDeletedBy(s.query{{.Go.Struct}}(ctx, ts).Where({{quote (print .Join.ColumnName " IN ?")}}, ids), {{quote .Table.TableName}}, operator); err != nil {
+		return err
+	}
+{{end}}
+	return nil
+}
+{{end}}
+{{range .Subs}}
+
+func (s *Service) query{{.Go.Struct}}(ctx context.Context, ts tenant.Scope) *gorm.DB {
+	const table = {{quote .Table.TableName}}
+	return db.NotDeleted(ts.Table(s.db.WithContext(ctx), table), table)
+}
+
+func (s *Service) Get{{.Go.Struct}}List(ctx context.Context, ts tenant.Scope, id int64) ([]{{.Go.Struct}}, error) {
+	rows := []{{.Go.Struct}}{}
+	err := s.query{{.Go.Struct}}(ctx, ts).Where({{quote (print .Join.ColumnName " = ?")}}, id).Find(&rows).Error
+	return rows, err
+}
+
+// save{{.Go.Struct}} 仅在当前租户和主表编号内比较子项，关联字段始终取服务端主表编号。
+func (s *Service) save{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, id int64, rows []{{.Go.Struct}}) error {
+	const table = {{quote .Table.TableName}}
+	tenantID, err := ts.InsertID()
+	if err != nil {
+		return err
+	}
+{{if .PrimaryColumn}}
+	old, err := s.Get{{.Go.Struct}}List(ctx, ts, id)
+	if err != nil {
+		return err
+	}
+	remaining := make(map[int64]bool, len(old))
+	for _, row := range old {
+		remaining[row.ID] = true
+	}
+{{else}}
+	if _, err := db.MarkDeletedBy(s.query{{.Go.Struct}}(ctx, ts).Where({{quote (print .Join.ColumnName " = ?")}}, id), table, operator); err != nil {
+		return err
+	}
+{{end}}
+	for i := range rows {
+		row := &rows[i]
+		row.TenantID = tenantID
+{{if .Join.Go.Primary}}
+		row.ID = id
+{{else if eq .Join.Go.Kind "int"}}
+		if int64(int32(id)) != id {
+			return exception.InvalidParam("主表编号超出关联列范围")
+		}
+		joinID := int32(id)
+		row.{{.Join.Go.Field}} = &joinID
+{{else}}
+		row.{{.Join.Go.Field}} = &id
+{{end}}
+{{if .PrimaryColumn}}
+		if remaining[row.ID] {
+			values := map[string]any{}
+{{ $join := .Join }}
+{{range .Go.ModelColumns}}
+{{if ne . $join}}
+			if row.{{.Go.Field}} != nil {
+				values[{{quote .ColumnName}}] = row.{{.Go.Field}}
+			}
+{{end}}
+{{end}}
+			if _, err := db.Updates(s.query{{.Go.Struct}}(ctx, ts).Where({{quote (print .Join.ColumnName " = ? AND " .Go.PrimaryColumn " = ?")}}, id, row.ID), values, operator); err != nil {
+				return err
+			}
+			delete(remaining, row.ID)
+			continue
+		}
+{{end}}
+{{if and .PrimaryColumn (not .Join.Go.Primary)}}
+		if err := db.InsertRow(s.db.WithContext(ctx), table, row, operator); err != nil {
+			return err
+		}
+{{else}}
+		if err := db.InsertRowWithoutSequence(s.db.WithContext(ctx), table, row, operator); err != nil {
+			return err
+		}
+{{end}}
+	}
+{{if .PrimaryColumn}}
+	if len(remaining) > 0 {
+		ids := make([]int64, 0, len(remaining))
+		for key := range remaining {
+			ids = append(ids, key)
+		}
+		_, err = db.MarkDeletedBy(s.query{{.Go.Struct}}(ctx, ts).Where({{quote (print .Join.ColumnName " = ? AND " .Go.PrimaryColumn " IN ?")}}, id, ids), table, operator)
+	}
+{{end}}
+	return err
 }
 {{end}}

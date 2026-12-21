@@ -54,10 +54,15 @@ func TestGenerateTree(t *testing.T) {
 			}
 		}
 	}
+	runGeneratedTests(t, code, "tree")
+}
+
+func runGeneratedTests(t *testing.T, code map[string]string, name string) {
+	t.Helper()
 	if testing.Short() {
 		return
 	}
-	dir, err := os.MkdirTemp("testdata", "tree-")
+	dir, err := os.MkdirTemp("testdata", name+"-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,11 +74,11 @@ func TestGenerateTree(t *testing.T) {
 			}
 		}
 	}
-	probe, err := os.ReadFile("testdata/tree_test.go.txt")
+	probe, err := os.ReadFile("testdata/" + name + "_test.go.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "tree_test.go"), probe, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name+"_test.go"), probe, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("go", "test", "-mod=readonly", "-count=1", "-v", "./"+filepath.ToSlash(dir))

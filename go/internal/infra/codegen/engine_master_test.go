@@ -1,0 +1,53 @@
+package codegen
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/infra/enums"
+	"yudao-server-family/go/internal/infra/model"
+)
+
+// TestGenerateMaster 一对多、共享主键的一对一、无主键的三类子表均需生成可编译代码。
+func TestGenerateMaster(t *testing.T) {
+	fixtures, _ := loadFixtures(t)
+	table := fixtures[0].Table
+	table.TemplateType = enums.CodegenTemplateTypeMasterNormal
+	table.ClassName, table.BusinessName, table.TableName = "Order", "orders", "infra_test_order"
+	columns := []model.CodegenColumn{fieldColumn("id", "id", "Long", true), fieldColumn("name", "name", "String", false)}
+	columns[0].ID, columns[1].ID = 1, 2
+	child := table
+	many := db.Bit(true)
+	child.TemplateType, child.SubJoinColumnID, child.SubJoinMany = enums.CodegenTemplateTypeSub, &columns[1].ID, &many
+	child.ClassName, child.TableName = "Item", "infra_test_item"
+	detail := child
+	detail.ClassName, detail.TableName, detail.SubJoinMany, detail.SubJoinColumnID = "Detail", "infra_test_detail", nil, &columns[0].ID
+	nopk := child
+	nopk.ClassName, nopk.TableName = "Nopk", "infra_test_nopk"
+	join := fieldColumn("order_id", "orderId", "Long", false)
+	join.ID = 2
+	sort := fieldColumn("sort", "sort", "Integer", false)
+	sort.ID = 2
+	name := columns[1]
+	name.ID = 3
+	files, err := executeWithSubs("MYSQL", table, columns, []model.CodegenTable{child, detail, nopk},
+		[][]model.CodegenColumn{{columns[0], join, name}, columns, {name, sort}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := map[string]string{}
+	for _, file := range files {
+		code[filepath.Base(file.Path)] = file.Code
+	}
+	for name, token := range map[string]string{
+		"handler.go": "/order/item/list-by-order-id", "service.go": "Transaction(", "index.ts": "/order/detail/get-by-id",
+		"ItemForm.vue": "getItemListByOrderId", "OrderForm.vue": "data.items = itemFormRef.value.getData()", "NopkForm.vue": "getNopkListBySort",
+	} {
+		if !strings.Contains(code[name], token) {
+			t.Errorf("%s 缺少 %s", name, token)
+		}
+	}
+	runGeneratedTests(t, code, "master")
+}

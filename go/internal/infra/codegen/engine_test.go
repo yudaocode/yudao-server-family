@@ -111,7 +111,7 @@ func TestExecuteMatchesJava(t *testing.T) {
 func TestUnsupportedTemplates(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	base := fixtures[0]
-	for _, item := range []struct{ frontType, templateType int32 }{{10, 1}, {30, 1}, {40, 1}, {20, 10}, {20, 11}, {20, 12}} {
+	for _, item := range []struct{ frontType, templateType int32 }{{10, 1}, {30, 1}, {40, 1}, {20, 11}, {20, 12}} {
 		table := base.Table
 		table.FrontType, table.TemplateType = item.frontType, item.templateType
 		if _, err := execute("MYSQL", table, base.Columns); err != errUnsupportedTemplate {

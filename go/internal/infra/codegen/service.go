@@ -475,7 +475,7 @@ func (s *Service) GenerationCodes(ctx context.Context, tableID int64) ([]genFile
 			return nil, err
 		}
 	}
-	files, err := execute(dbTypeOfURL(config.URL), *table, columnList)
+	files, err := executeWithSubs(dbTypeOfURL(config.URL), *table, columnList, subTables, subColumnsList)
 	if errors.Is(err, errUnsupportedTemplate) {
 		return nil, exception.New(exception.NotImplemented)
 	}

@@ -1,0 +1,103 @@
+package orders
+
+import (
+	"net/http/httptest"
+	"os"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"testing"
+	"time"
+
+	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/tenant"
+)
+
+func TestBindMaster(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/", strings.NewReader(`{"items":[{"id":13,"name":"测试","tenant_id":444}],"detail":{"name":"详情"}}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	req, err := bindSave(c)
+	if err != nil || len(req.Items) != 1 || req.Items[0].ID != 13 || req.Items[0].TenantID != 0 || *req.Items[0].Name != "测试" || *req.Detail.Name != "详情" {
+		t.Fatalf("子表请求绑定 %v %v", req, err)
+	}
+}
+
+func TestMaster(t *testing.T) {
+	for _, key := range []string{"YUDAO_TEST_MYSQL_URL", "YUDAO_TEST_POSTGRES_URL"} {
+		t.Run(key, func(t *testing.T) {
+			url := os.Getenv(key)
+			if url == "" {
+				t.Skip("未指定集成测试数据库")
+			}
+			conn, err := db.Open(url, time.UTC, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pool, err := conn.DB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			pk := "bigint PRIMARY KEY AUTO_INCREMENT"
+			if db.IsPostgres(conn) {
+				pk = "bigint PRIMARY KEY"
+				for _, table := range []string{"infra_test_order", "infra_test_item"} {
+					if err := conn.Exec("CREATE TEMP SEQUENCE " + table + "_seq").Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for table, cols := range map[string]string{
+				"infra_test_order":  "id " + pk,
+				"infra_test_item":   "id " + pk + ", order_id bigint",
+				"infra_test_detail": "id bigint PRIMARY KEY",
+				"infra_test_nopk":   "sort integer",
+			} {
+				if err := conn.Exec("CREATE TEMPORARY TABLE " + table + " (" + cols + ", name varchar(64) NOT NULL, tenant_id bigint, creator varchar(64), updater varchar(64), create_time timestamp, update_time timestamp, deleted smallint NOT NULL DEFAULT 0)").Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, svc := t.Context(), NewService(conn)
+			a, b := tenant.Of(201), tenant.Of(202)
+			name := "订单"
+			_, err = svc.CreateOrder(ctx, a, nil, &OrderSaveReqVO{Name: &name, Items: []Item{{}}})
+			if err == nil {
+				t.Fatal("缺子表必填列应回滚")
+			}
+			var count int64
+			if err := query(ctx, conn, a).Count(&count).Error; err != nil || count != 0 {
+				t.Fatalf("回滚后有 %d 条记录，%v", count, err)
+			}
+			id, err := svc.CreateOrder(ctx, a, nil, &OrderSaveReqVO{Name: &name, Items: []Item{{Name: &name}, {Name: &name}}, Detail: &Detail{Name: &name}, Nopks: []Nopk{{Name: &name}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			items, err := svc.GetItemList(ctx, a, id)
+			if err != nil || len(items) != 2 {
+				t.Fatalf("子表新增 %v %v", items, err)
+			}
+			if rows, err := svc.GetItemList(ctx, b, id); err != nil || len(rows) != 0 {
+				t.Fatalf("跨租户 %v %v", rows, err)
+			}
+			id2, err := svc.CreateOrder(ctx, a, nil, &OrderSaveReqVO{Name: &name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			change := "修改"
+			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id, Items: []Item{{ID: items[0].ID, Name: &change, OrderId: &id2}}}); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := svc.GetItemList(ctx, a, id)
+			if err != nil || len(rows) != 1 || *rows[0].Name != change || rows[0].ID != items[0].ID {
+				t.Fatalf("差量更新 %v %v", rows, err)
+			}
+			if err := svc.DeleteOrderList(ctx, a, nil, []int64{id, id2}); err != nil {
+				t.Fatal(err)
+			}
+			if rows, err := svc.GetItemList(ctx, a, id); err != nil || len(rows) != 0 {
+				t.Fatalf("级联删除失败 %v %v", rows, err)
+			}
+		})
+	}
+}
