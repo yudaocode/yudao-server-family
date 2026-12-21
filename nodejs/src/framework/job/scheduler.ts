@@ -1,6 +1,6 @@
 /**
- * 本地模式的调度器（对应 Java yudao-spring-boot-starter-job 的 SchedulerManager、JobHandlerInvoker；做法同 Go
- * framework/job/scheduler.go）：只运行一个调度实例，不读写 qrtz_*，不需要额外的表。
+ * 定时任务调度器（对应 Java yudao-spring-boot-starter-job 的 SchedulerManager、JobHandlerInvoker；做法同 Go
+ * framework/job/scheduler.go）：默认单实例，集群模式使用 Redis 认领，不读写 qrtz_*，不需要额外的表。
  *
  * - 每个调度中的任务一个计时器，按 Cron 算出下一次触发，到点后异步执行处理器，计时不会被处理器卡住。停机期间
  *   错过的触发不补跑，启动后从下一次有效触发开始。
@@ -17,6 +17,9 @@
  * 第 9 节）。
  */
 
+import { isDeepStrictEqual } from 'node:util';
+import type { RedisClient } from '../redis/redis.js';
+import { JobCluster, type Lease } from './cluster.js';
 import { getLogger } from '../config/logger.js';
 import { ZoneOffsets } from './calendar.js';
 import { type Cron, InvalidCronError, parseCron } from './cron.js';
@@ -93,6 +96,23 @@ export class JobScheduler {
   private readonly handlerAbort = new AbortController();
   /** standby 时中止：重试等待随即结束。 */
   private readonly standbyAbort = new AbortController();
+  private cluster?: JobCluster;
+
+  enableCluster(redis: RedisClient, current: JobCluster['current'], refresh: () => Promise<number>): void {
+    this.cluster = new JobCluster(redis, current);
+    const poll = () => {
+      this.track(refresh().then(() => undefined).finally(() => {
+        if (!this.stopping) timer = setTimeout(poll, 1000).unref();
+      }));
+    };
+    let timer = setTimeout(poll, 1000).unref();
+    this.standbyAbort.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+  }
+
+  matches(definition: JobDefinition): boolean {
+    return isDeepStrictEqual(this.entries.get(definition.id)?.definition, definition);
+  }
+
   private stopping = false;
   /** stop 返回后为 true：不再开始新的执行日志写入。 */
   private closed = false;
@@ -237,7 +257,11 @@ export class JobScheduler {
     if (entry.stopped || this.stopping || this.entries.get(entry.definition.id) !== entry) {
       return;
     }
-    this.fire(entry.definition);
+    if (this.cluster) {
+      this.track(this.runCluster(this.cluster, entry.definition, at));
+    } else {
+      this.fire(entry.definition);
+    }
     let next: number | null;
     try {
       next = nextAfter(entry.cron, Math.max(Date.now(), at), this.zone);
@@ -279,6 +303,10 @@ export class JobScheduler {
     if (this.stopping) {
       return;
     }
+    if (this.cluster) {
+      this.track(this.runCluster(this.cluster, definition, null));
+      return;
+    }
     const pending: PendingTrigger = { cancelled: false };
     let queued = this.pending.get(definition.id);
     if (!queued) {
@@ -287,6 +315,29 @@ export class JobScheduler {
     }
     queued.add(pending);
     this.track(this.runTriggered(definition, pending));
+  }
+
+  private async runCluster(cluster: JobCluster, definition: JobDefinition, at: number | null): Promise<void> {
+    const manual = at === null;
+    const lease = cluster.lease(definition);
+    while (!this.stopping) {
+      let result = await lease.claim(at);
+      // 整秒边界可能早于 Redis 时间，只复核一次原计划，不重试忙锁。
+      if (!manual && result === 'outside' && (await this.sleep(100))) {
+        result = await lease.claim(at);
+      }
+      if (result === 'ok') {
+        try {
+          if (await cluster.current(definition, manual)) {
+            await this.execute(definition, manual ? 0 : definition.retryCount, definition.retryInterval, lease);
+          }
+        } finally {
+          await lease.release();
+        }
+        return;
+      }
+      if (!manual || result !== 'busy' || !(await this.sleep(200))) return;
+    }
   }
 
   private async runTriggered(definition: JobDefinition, pending: PendingTrigger): Promise<void> {
@@ -358,24 +409,23 @@ export class JobScheduler {
    * JobHandlerInvoker#executeInternal 与 handleException：每次尝试先写 RUNNING 日志再执行处理器，写日志失败时
    * 不执行处理器、按失败处理（Java 的 createJobLog 在同一个 try 里）。停止开始后不再开始新的尝试。
    */
-  private async execute(definition: JobDefinition, retryCount: number, retryInterval: number): Promise<void> {
+  private async execute(definition: JobDefinition, retryCount: number, retryInterval: number, lease?: Lease): Promise<void> {
+    const signal = lease ? AbortSignal.any([this.handlerAbort.signal, lease.signal]) : this.handlerAbort.signal;
     for (let refireCount = 0; ; refireCount++) {
-      if (this.stopping) {
-        return;
-      }
-      const success = await this.attempt(definition, refireCount + 1);
+      if (this.stopping || signal.aborted) return;
+      const success = await this.attempt(definition, refireCount + 1, signal, lease);
       if (success || refireCount >= retryCount) {
         return;
       }
-      if (retryInterval > 0 && !(await this.sleep(retryInterval))) {
+      if (retryInterval > 0 && !(await this.sleep(retryInterval, lease?.signal))) {
         return;
       }
     }
   }
 
   /** 等待 millis；standby 时提前以 false 结束。 */
-  private sleep(millis: number): Promise<boolean> {
-    const signal = this.standbyAbort.signal;
+  private sleep(millis: number, lost?: AbortSignal): Promise<boolean> {
+    const signal = lost ? AbortSignal.any([lost, this.standbyAbort.signal]) : this.standbyAbort.signal;
     if (signal.aborted) {
       return Promise.resolve(false);
     }
@@ -392,7 +442,7 @@ export class JobScheduler {
     });
   }
 
-  private async attempt(definition: JobDefinition, executeIndex: number): Promise<boolean> {
+  private async attempt(definition: JobDefinition, executeIndex: number, signal: AbortSignal, lease?: Lease): Promise<boolean> {
     const jobId = String(definition.id);
     const begin = new Date();
     let logId: bigint | null = null;
@@ -408,11 +458,12 @@ export class JobScheduler {
     }
     if (logId !== null) {
       // 写日志期间停止已到期（处理器的 signal 已中止）：不再开始处理器，按失败记结果
-      if (this.handlerAbort.signal.aborted) {
+      if (signal.aborted) {
         failure = new Error('调度器已停止');
       } else {
         try {
-          result = await this.invoke(definition);
+          if (lease && !(await lease.renew())) throw new Error('定时任务失去租约');
+          result = await this.invoke(definition, signal);
         } catch (error) {
           failure = error;
         }
@@ -455,12 +506,12 @@ export class JobScheduler {
   }
 
   /** 执行处理器；未登记时同 Java applicationContext.getBean 的异常。 */
-  private async invoke(definition: JobDefinition): Promise<string | null> {
+  private async invoke(definition: JobDefinition, signal: AbortSignal): Promise<string | null> {
     const handler = this.handlers.get(definition.handlerName);
     if (!handler) {
       throw new Error(`NoSuchBeanDefinitionException: No bean named '${definition.handlerName}' available`);
     }
-    return handler.execute(definition.handlerParam, this.handlerAbort.signal);
+    return handler.execute(definition.handlerParam, signal);
   }
 
   /**

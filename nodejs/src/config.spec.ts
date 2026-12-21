@@ -16,8 +16,10 @@ describe('loadConfig', () => {
       captchaWaterMark: '芋道源码',
       logLevel: 'info',
       databaseMaxOpenConns: 20,
+      jobCluster: false,
       accessLogEnable: true,
     });
+    expect(loadConfig({ ...base, YUDAO_JOB_CLUSTER_ENABLE: 'true' }).jobCluster).toBe(true);
     expect(loadConfig({ ...base, YUDAO_ACCESS_LOG_ENABLE: 'false' }).accessLogEnable).toBe(false);
   });
 

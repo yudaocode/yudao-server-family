@@ -29,6 +29,7 @@ export async function startHttpApp(resources: Awaited<ReturnType<typeof connect>
     redis: resources.redis,
     clock,
     captcha: engine,
+      jobCluster: false,
     captchaEnable: false,
     encryptor: new Encryptor(DEFAULT_ENCRYPTOR_PASSWORD),
     databaseUrl: process.env.YUDAO_TEST_DATABASE_URL ?? '',

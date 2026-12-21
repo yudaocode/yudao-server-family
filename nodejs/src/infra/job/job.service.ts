@@ -21,6 +21,8 @@ import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { type Cron, InvalidCronError, parseCron, validCron } from '../../framework/job/cron.js';
 import { nextAfter, nextTimes } from '../../framework/job/cron-next.js';
+import { isDeepStrictEqual } from 'node:util';
+import type { RedisClient } from '../../framework/redis/redis.js';
 import { type JobDefinition, JobScheduler } from '../../framework/job/scheduler.js';
 import { getLogger } from '../../framework/config/logger.js';
 import { JobStatus } from '../enums/index.js';
@@ -76,7 +78,13 @@ export class JobService {
    * 启动时加载开启的任务。处理器未登记的开启任务跳过并记警告：Java 启动只恢复 Quartz 存储（qrtz_*）里已有的任务，
    * 全新的库什么都不跑，而根 SQL 的 infra_job 有四个开启的其它模块任务（如每 5 秒的 ai2IndexJob）。
    */
-  async start(): Promise<void> {
+  async start(redis?: RedisClient): Promise<void> {
+    if (redis) {
+      this.scheduler.enableCluster(redis, async (definition, manual) => {
+        const row = await this.getJob(definition.id);
+        return row !== null && (manual || row.status === JobStatus.NORMAL) && isDeepStrictEqual(definitionOf(row), definition);
+      }, () => this.reconcileAll(false, true));
+    }
     const count = await this.reconcileAll(false);
     logger.info({ count }, '定时任务调度已启动');
   }
@@ -88,7 +96,7 @@ export class JobService {
   }
 
   /** 按 infra_job 全量对齐调度。读库失败时不改动当前调度、抛出错误。 */
-  private reconcileAll(scheduleUnknown: boolean): Promise<number> {
+  private reconcileAll(scheduleUnknown: boolean, polling = false): Promise<number> {
     return this.locked(async () => {
       const rows = await this.repository.selectList(this.manager, this.clock);
       const present = new Set(rows.map((row) => row.id));
@@ -101,6 +109,8 @@ export class JobService {
       }
       let count = 0;
       for (const row of rows) {
+        if (polling && row.status === JobStatus.NORMAL &&
+            (this.scheduler.matches(definitionOf(row)) || !this.scheduler.hasHandler(row.handlerName))) continue;
         if (this.apply(row, scheduleUnknown)) {
           count++;
         }

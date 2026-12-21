@@ -65,6 +65,7 @@ async function bootstrap(): Promise<void> {
     AppModule.forRoot({
       dataSource,
       redis,
+      jobCluster: config.jobCluster,
       clock: new ZoneClock(config.timeZone),
       captcha: engine,
       captchaEnable: config.captchaEnable,

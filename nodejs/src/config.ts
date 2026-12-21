@@ -10,6 +10,7 @@ import { validateSmsCodeRange } from './system/sms/code/sms-code.config.js';
 export interface AppConfig {
   readonly databaseUrl: string;
   readonly databaseMaxOpenConns: number;
+  readonly jobCluster: boolean;
   readonly redisUrl: string;
   readonly host: string;
   readonly port: number;
@@ -168,6 +169,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
   return {
     databaseUrl,
     databaseMaxOpenConns: maxOpen,
+    jobCluster: parseBoolean('YUDAO_JOB_CLUSTER_ENABLE', value(env, 'YUDAO_JOB_CLUSTER_ENABLE', 'false')),
     redisUrl: value(env, 'YUDAO_REDIS_URL', 'redis://127.0.0.1:6379/0'),
     host: addr.host,
     port: addr.port,

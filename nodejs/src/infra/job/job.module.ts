@@ -8,6 +8,7 @@
  */
 import {
   type BeforeApplicationShutdown,
+  type DynamicModule,
   Global,
   Inject,
   Injectable,
@@ -27,6 +28,9 @@ import { JobLogRepository, JobRepository } from './job.repository.js';
 import { JobService } from './job.service.js';
 import { JobLogService } from './job-log.service.js';
 
+import { REDIS_CLIENT, type RedisClient } from '../../framework/redis/redis.js';
+
+const JOB_CLUSTER = Symbol('JOB_CLUSTER');
 const logger = getLogger('job');
 
 /** 停机时等待正在执行的处理器的时限。 */
@@ -35,6 +39,8 @@ const STOP_TIMEOUT_MS = 10_000;
 @Injectable()
 class JobLifecycle implements OnModuleInit, OnApplicationBootstrap, BeforeApplicationShutdown, OnApplicationShutdown {
   constructor(
+    @Inject(JOB_CLUSTER) private readonly cluster: boolean,
+    @Inject(REDIS_CLIENT) private readonly redis: RedisClient,
     @Inject(JobScheduler) private readonly scheduler: JobScheduler,
     @Inject(JobService) private readonly jobs: JobService,
     @Inject(JobLogService) private readonly logs: JobLogService,
@@ -47,7 +53,7 @@ class JobLifecycle implements OnModuleInit, OnApplicationBootstrap, BeforeApplic
   }
 
   async onApplicationBootstrap(): Promise<void> {
-    await this.jobs.start();
+    await this.jobs.start(this.cluster ? this.redis : undefined);
   }
 
   beforeApplicationShutdown(): void {
@@ -78,4 +84,8 @@ class JobLifecycle implements OnModuleInit, OnApplicationBootstrap, BeforeApplic
   ],
   exports: [JobScheduler],
 })
-export class JobModule {}
+export class JobModule {
+  static forRoot(enabled: boolean): DynamicModule {
+    return { module: JobModule, providers: [{ provide: JOB_CLUSTER, useValue: enabled }] };
+  }
+}

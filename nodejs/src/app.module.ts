@@ -29,6 +29,7 @@ import { SystemModule } from './system/system.module.js';
 
 export interface AppResources {
   readonly dataSource: DataSource;
+  readonly jobCluster: boolean;
   readonly redis: RedisClient;
   readonly clock: ZoneClock;
   readonly captcha: CaptchaEngine;
@@ -77,7 +78,7 @@ export class AppModule {
         CoreModule.forRoot(resources),
         WebSocketModule.forRoot(resources.websocket),
         SseModule.forRoot(resources.sse),
-        JobModule,
+        JobModule.forRoot(resources.jobCluster),
         DictFrameworkModule,
         InfraModule,
         SystemModule,

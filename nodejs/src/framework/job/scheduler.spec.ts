@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
+import type { RedisClient } from '../redis/redis.js';
 import { type JobDefinition, type JobHandler, type JobLogWriter, JobScheduler, rootCauseMessage } from './scheduler.js';
 
 interface LogRow {
@@ -111,6 +112,32 @@ afterEach(async () => {
 });
 
 describe('JobScheduler', () => {
+  it('Redis 认领后失锁，停止执行和重试', async () => {
+    const logs = new MemoryLogs();
+    const handler = new TestHandler('h');
+    const scheduler = newScheduler(logs, handler);
+    const replies = ['outside', 'ok', 0, 0];
+    const redis = { eval: () => Promise.resolve(replies.shift()) } as unknown as RedisClient;
+    scheduler.enableCluster(redis, () => Promise.resolve(true), () => Promise.resolve(0));
+    scheduler.scheduleFirst(definition(1, 'h', { retryCount: 3 }), Date.now() - 1);
+    await until(() => replies.length === 0);
+    expect(handler.calls).toBe(0);
+    expect(logs.rows.map((row) => row.status)).toEqual(['FAILURE']);
+  });
+
+  it('手动触发排队后重新核对任务，已删除的任务不执行', async () => {
+    const logs = new MemoryLogs();
+    const handler = new TestHandler('h');
+    const scheduler = newScheduler(logs, handler);
+    const replies = ['busy', 'ok', 1];
+    const redis = { eval: () => Promise.resolve(replies.shift()) } as unknown as RedisClient;
+    scheduler.enableCluster(redis, () => Promise.resolve(false), () => Promise.resolve(0));
+    scheduler.trigger(definition(1, 'h'));
+    await until(() => replies.length === 0);
+    expect(handler.calls).toBe(0);
+    expect(logs.rows).toEqual([]);
+  });
+
   it('失败按重试次数重试，每次尝试写一条日志，execute_index 从 1 递增', async () => {
     const logs = new MemoryLogs();
     const handler = new TestHandler('h', [new Error('第一次失败'), new Error('第二次失败'), 'done']);
