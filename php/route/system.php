@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// System 模块的显式路由：管理端 /admin-api/system/*，用户 App 的地区树登记在 $app（/app-api）。
+// System 模块的显式路由：管理端 /admin-api/system/*，用户 App 的租户、字典和地区树登记在 $app（/app-api）。
 // 由 route/app.php 调用；ThinkPHP 也会直接加载本文件，只得到返回的函数，不会登记。
 
 use app\framework\web\Access;
@@ -258,6 +258,8 @@ return static function (RouteTable $admin, RouteTable $app): void {
     // system/area：AreaController（只要求登录）；用户 App 的地区树 AppAreaController（@PermitAll，不忽略租户）登记在 $app
     $admin->get('/system/area/tree', [AreaController::class, 'getAreaTree'], Access::authenticated());
     $admin->get('/system/area/get-by-ip', [AreaController::class, 'getAreaByIp'], Access::authenticated());
+    $app->get('/system/tenant/get-by-website', [TenantController::class, 'getAppTenantByWebsite'], Access::permitAllTenantIgnore());
+    $app->get('/system/dict-data/type', [DictDataController::class, 'getDictDataListByType'], Access::permitAll());
     $app->get('/system/area/tree', [AppAreaController::class, 'getAreaTree'], Access::permitAll());
 
     // system/notify-message：NotifyMessageController（「我的站内信」只要求登录）

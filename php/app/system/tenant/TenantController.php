@@ -57,16 +57,28 @@ final class TenantController
 
     public function getTenantByWebsite(HttpRequest $request): Response
     {
+        $tenant = $this->enabledTenantByWebsite($request);
+
+        return Responses::success($tenant === null ? null : self::respVO($tenant));
+    }
+
+    /** AppTenantRespVO 只包含编号和租户名。 */
+    public function getAppTenantByWebsite(HttpRequest $request): Response
+    {
+        $tenant = $this->enabledTenantByWebsite($request);
+
+        return Responses::success($tenant === null ? null : ['id' => $tenant->id, 'name' => $tenant->name]);
+    }
+
+    private function enabledTenantByWebsite(HttpRequest $request): ?TenantDO
+    {
         $website = $request->parameters()->requiredString('website');
         if (preg_match(self::WEBSITE_PATTERN, $website) !== 1) {
             throw ServiceException::invalidParam('网站域名格式不正确');
         }
         $tenant = $this->service->getTenantByWebsite($website);
-        if ($tenant === null || $tenant->status === CommonStatus::DISABLE) {
-            return Responses::success(null);
-        }
 
-        return Responses::success(self::respVO($tenant));
+        return $tenant?->status === CommonStatus::DISABLE ? null : $tenant;
     }
 
     public function createTenant(HttpRequest $request): Response

@@ -15,6 +15,7 @@ use app\framework\web\json\JsonBigInteger;
 use app\framework\web\json\JsonBody;
 use app\framework\web\middleware\Guard;
 use app\framework\web\Responses;
+use app\framework\web\RouteTable;
 use app\framework\web\WebSecurity;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -24,6 +25,17 @@ use Psr\Log\NullLogger;
  */
 final class WebHardeningTest extends TestCase
 {
+    /** 9be291b 的 AppTenantController 和 AppDictDataController 只有前者带 @TenantIgnore。 */
+    public function testAppLookupAccess(): void
+    {
+        $register = require __DIR__ . '/../../../../route/system.php';
+        $app = new RouteTable('/app-api');
+        $register(new RouteTable('/admin-api'), $app);
+        $routes = array_column($app->routes(), 'access', 'path');
+        self::assertEquals(Access::permitAllTenantIgnore(), $routes['/app-api/system/tenant/get-by-website']);
+        self::assertEquals(Access::permitAll(), $routes['/app-api/system/dict-data/type']);
+    }
+
     public function testTenantHeaderParsesLikeJava(): void
     {
         $cases = [

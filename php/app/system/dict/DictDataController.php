@@ -79,6 +79,20 @@ final class DictDataController
         return Responses::success(array_map(static fn(DictDataDO $data): array => $data->toSimpleRespVO(), $rows));
     }
 
+    /** AppDictDataController#getDictDataListByType：仅返回已开启的字典数据。 */
+    public function getDictDataListByType(HttpRequest $request): Response
+    {
+        $type = $request->parameters()->requiredString('type');
+        $rows = $this->service->getDictDataList(CommonStatus::ENABLE, $type);
+
+        return Responses::success(array_map(static fn(DictDataDO $data): array => [
+            'id' => $data->id,
+            'label' => $data->label,
+            'value' => $data->value,
+            'dictType' => $data->dictType,
+        ], $rows));
+    }
+
     /**
      * DictDataPageReqVO（@Valid）：label、dictType（@Size 100）、status（@InEnum）与分页参数。
      */
