@@ -34,6 +34,8 @@ const APPLICATION_NAME: &str = "yudao-server";
 pub struct AppOptions {
     /// 是否记录 API 访问日志，对应 Java `yudao.access-log.enable`（默认 true）；错误日志总是记录。
     pub access_log_enable: bool,
+    /// 是否通过 Redis 认领计划任务，默认关闭。
+    pub job_cluster_enable: bool,
     /// WebSocket，对应 Java `yudao.websocket.*`（默认开启）。
     pub websocket: WebSocketConfig,
     /// SSE，对应 Java `yudao.sse.*`（默认关闭）。
@@ -50,6 +52,7 @@ impl Default for AppOptions {
     fn default() -> Self {
         Self {
             access_log_enable: true,
+            job_cluster_enable: false,
             websocket: WebSocketConfig::default(),
             sse: SseConfig::default(),
             database_url: None,
@@ -91,6 +94,7 @@ pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
         websocket.clone(),
         sse.clone(),
         yudao_module_system::job_handlers(&ctx),
+        options.job_cluster_enable,
     )
     .with_data_source(
         options.database_url.clone(),

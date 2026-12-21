@@ -73,10 +73,12 @@ impl InfraCtx {
         websocket: WebSocketMessageSender,
         sse: SseMessageSender,
         handlers: JobHandlers,
+        job_cluster_enable: bool,
     ) -> Self {
         let mut all = job::clean::handlers(&db);
         all.extend(handlers);
-        let scheduler = JobScheduler::new(db.clone(), all);
+        let scheduler =
+            JobScheduler::new(db.clone(), all, job_cluster_enable.then(|| redis.clone()));
         Self {
             db,
             redis,

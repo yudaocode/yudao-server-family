@@ -67,6 +67,7 @@ pub struct Config {
     pub server_addr: SocketAddr,
     pub system: SystemConfig,
     pub access_log_enable: bool,
+    pub job_cluster_enable: bool,
     pub websocket: WebSocketConfig,
     pub sse: SseConfig,
     /// WebSocket、SSE 总线发送器的消息服务地址（Redis 取 [`yudao_framework::config::REDIS_URL_ENV`]）。
@@ -224,6 +225,7 @@ impl Config {
             server_addr,
             system,
             access_log_enable: bool_value(ACCESS_LOG_ENABLE_ENV, true)?,
+            job_cluster_enable: bool_value("YUDAO_JOB_CLUSTER_ENABLE", false)?,
             websocket: WebSocketConfig {
                 enable: bool_value(WEBSOCKET_ENABLE_ENV, true)?,
                 sender: sender_type(WEBSOCKET_SENDER_TYPE_ENV)?,
