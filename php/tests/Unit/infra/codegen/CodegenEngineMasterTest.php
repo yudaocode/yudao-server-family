@@ -249,6 +249,18 @@ final class CodegenEngineMasterTest extends TestCase
         self::assertStringNotContainsString('demoCourseNotExists', $files[$dir . 'Demo01ContactErrorCode.php']);
     }
 
+    public function testSharedPrimaryKeyIsBoundBeforeChildUpdate(): void
+    {
+        [$fixtures] = self::load();
+        $case = $fixtures[0];
+        foreach ($case['subTables'] as $i => $sub) {
+            $case['subTables'][$i]['table']['subJoinColumnId'] = $sub['columns'][0]['id'];
+        }
+        $files = self::files([$case], 'master-normal');
+        $service = $files['php/app/infra/demo01contact/Demo01ContactService.php'];
+        self::assertSame(2, substr_count($service, "\$id = \$row['id'];"));
+    }
+
     public function testErpOutline(): void
     {
         [$fixtures] = self::load();

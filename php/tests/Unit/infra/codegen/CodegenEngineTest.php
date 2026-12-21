@@ -11,7 +11,7 @@ use app\infra\codegen\engine\UnsupportedTemplateException;
 use PHPUnit\Framework\TestCase;
 
 /**
- * 生成结果对照 Java 实跑：sql/sql.sql 与 Vue3 Element Plus 的三个文件逐字节一致（SHA-256），Java 报错的夹具同样报错。
+ * 生成结果对照 Java 实跑：sql/sql.sql、Vue3 Element Plus 和 Vben2 的前端文件逐字节一致（SHA-256），Java 报错的夹具同样报错。
  * 夹具与基准取自 Go（`go/internal/infra/codegen/testdata`，来源见 golden.json 的 source），复制到 tests/fixtures。
  */
 final class CodegenEngineTest extends TestCase
@@ -21,10 +21,10 @@ final class CodegenEngineTest extends TestCase
     /**
      * @return array{0: list<array<string, mixed>>, 1: array<string, array<string, mixed>>}
      */
-    private static function load(): array
+    private static function load(string $goldenFile = 'golden.json'): array
     {
         $fixtures = json_decode((string) file_get_contents(self::FIXTURES . 'fixtures.json'), true, 512, JSON_THROW_ON_ERROR);
-        $golden = json_decode((string) file_get_contents(self::FIXTURES . 'golden.json'), true, 512, JSON_THROW_ON_ERROR);
+        $golden = json_decode((string) file_get_contents(self::FIXTURES . $goldenFile), true, 512, JSON_THROW_ON_ERROR);
         self::assertIsArray($fixtures);
         self::assertIsArray($golden);
         $byName = [];
@@ -52,11 +52,25 @@ final class CodegenEngineTest extends TestCase
 
     public function testExecuteMatchesJava(): void
     {
-        [$fixtures, $golden] = self::load();
+        $this->compareWithJava('golden.json', null);
+    }
+
+    public function testVben2MatchesJava(): void
+    {
+        $this->compareWithJava('vben2-golden.json', 30);
+    }
+
+    private function compareWithJava(string $goldenFile, ?int $frontType): void
+    {
+        [$fixtures, $golden] = self::load($goldenFile);
         $compared = 0;
         foreach ($fixtures as $case) {
             $name = (string) $case['name'];
             $want = $golden[$name];
+            if ($frontType !== null) {
+                self::assertIsArray($case['table']);
+                $case['table']['frontType'] = $frontType;
+            }
             [$dbType, $table, $columns] = self::inputs($case);
             if (($want['error'] ?? false) === true) {
                 try {
@@ -111,6 +125,10 @@ final class CodegenEngineTest extends TestCase
             $files[$path] = $code;
         }
         $dir = 'php/app/infra/demo01contact/';
+        self::assertStringContainsString("Access::permission('infra:demo01-contact:export')", $files[$dir . 'Demo01ContactRoutes.php']);
+        self::assertStringContainsString('PageParam::PAGE_SIZE_NONE', $files[$dir . 'Demo01ContactPageReqVO.php']);
+        self::assertStringContainsString('export: true', $files[$dir . 'Demo01ContactController.php']);
+        self::assertStringContainsString('Cell::long($row->id)', $files[$dir . 'Demo01ContactController.php']);
         self::assertSame([
             $dir . 'Demo01ContactDO.php', $dir . 'Demo01ContactSaveReqVO.php', $dir . 'Demo01ContactPageReqVO.php',
             $dir . 'Demo01ContactRepository.php', $dir . 'Demo01ContactService.php', $dir . 'Demo01ContactController.php',
@@ -126,11 +144,36 @@ final class CodegenEngineTest extends TestCase
         );
     }
 
+    public function testTreeMatchesJava(): void
+    {
+        $tree = json_decode((string) file_get_contents(self::FIXTURES . 'tree.json'), true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($tree);
+        self::assertIsArray($tree['fixture']);
+        [$dbType, $table, $columns] = self::inputs($tree['fixture']);
+        $files = [];
+        $hashes = [];
+        foreach (CodegenEngine::execute($dbType, $table, $columns) as [$path, $code]) {
+            $files[basename($path)] = $code;
+            if (str_starts_with($path, 'yudao-ui-') || $path === 'sql/sql.sql') {
+                $hashes[] = [$path, hash('sha256', $code)];
+            }
+        }
+        self::assertSame($tree['files'], $hashes);
+        self::assertArrayHasKey('Demo01ContactListReqVO.php', $files);
+        self::assertStringContainsString('/demo01-contact/export-excel', $files['Demo01ContactRoutes.php']);
+        self::assertStringContainsString('exportDemo01ContactExcel', $files['Demo01ContactController.php']);
+        self::assertStringNotContainsString('PageParam', $files['Demo01ContactController.php']);
+        self::assertStringContainsString('/demo01-contact/list', $files['Demo01ContactRoutes.php']);
+        self::assertStringNotContainsString('delete-list', $files['Demo01ContactRoutes.php']);
+        self::assertStringContainsString('parentIsChild()', $files['Demo01ContactService.php']);
+        self::assertStringContainsString('hasChildren(', $files['Demo01ContactService.php']);
+    }
+
     public function testUnsupportedTemplates(): void
     {
         [$fixtures] = self::load();
         [$dbType, $table, $columns] = self::inputs($fixtures[0]);
-        foreach ([[10, 1], [30, 1], [40, 1], [20, 2], [10, 10], [30, 11]] as [$frontType, $templateType]) {
+        foreach ([[10, 1], [40, 1], [10, 10], [99, 11]] as [$frontType, $templateType]) {
             $data = $fixtures[0]['table'];
             self::assertIsArray($data);
             $data['frontType'] = $frontType;

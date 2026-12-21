@@ -17,7 +17,7 @@ use app\framework\web\LocalDate;
  * <?= $ctx->php->classComment ?>（<?= $ctx->php->tableName ?>）的一行，由代码生成器生成：继承 BaseDO，按租户隔离。
  *
  * 接入：把 <?= $ctx->php->name ?>ErrorCode 的错误码移到本模块的 enums/ErrorCode 并补充编号；在 route/ 下所属模块的路由文件里调用
- * <?= $ctx->php->name ?>Routes::register()；在 deptrac.yaml 里登记本模块的目录。导出 Excel（/export-excel）没有生成。
+ * <?= $ctx->php->name ?>Routes::register()；在 deptrac.yaml 里登记本模块的目录。
 <?php else: ?>
  * <?= $ctx->php->classComment ?>（<?= $ctx->php->tableName ?>）的一行，由代码生成器生成：<?= $ctx->master->php->classComment ?>的子表，继承 BaseDO，按租户隔离；
  * 由 <?= $ctx->master->php->name ?>Service 读写，接入方式见 <?= $ctx->master->php->name ?>DO。

@@ -16,8 +16,8 @@ use app\infra\enums\CodegenTemplateType;
  * include 加输出缓冲，变量 `$ctx` 是 GenContext）：只含控制语句的行写在行首，PHP 吃掉 `?>` 后的换行，效果同 Velocity 2
  * 的 lines 模式 space gobbling；以输出结尾的行在末尾补输出一个换行。
  *
- * 只支持 Vue3 Element Plus（frontType 20）与单表（ONE）、子表单独生成（SUB）、主子表的主表（MASTER_NORMAL、MASTER_ERP、
- * MASTER_INNER）模板类型，其它组合（树表、其它前端）按「功能未实现」返回。Java 配置固定为 deleteBatchEnable=true、
+ * 支持 Vue3 Element Plus（frontType 20）、Vben2（30）与单表（ONE）、树表（TREE）、子表单独生成（SUB）、主子表的主表（MASTER_NORMAL、MASTER_ERP、
+ * MASTER_INNER）模板类型，其它前端按「功能未实现」返回。Java 配置固定为 deleteBatchEnable=true、
  * importEnable=false、unitTestEnable=false、voType=VO（yudao-server 的 application.yaml），模板按这组取值展开。后端生成
  * 本仓库风格的 PHP 代码代替 Java 代码；sql/sql.sql 与 Vue 文件与 Java 逐字节一致（单测对照 Java 实跑的 SHA-256：单表
  * 夹具与 Go 共用，主子表夹具见 master-golden.json 的 source）。
@@ -46,12 +46,12 @@ final class CodegenEngine
     ];
 
     /**
-     * 支持的组合：Vue3 Element Plus，单表、子表单独生成与主子表的三种主表模板。
+     * 支持的组合：Vue3 Element Plus、Vben2，单表、树表、子表单独生成与主子表的三种主表模板。
      */
     public static function supports(CodegenTableDO $table): bool
     {
-        return $table->frontType === CodegenFrontType::VUE3_ELEMENT_PLUS
-            && in_array($table->templateType, [CodegenTemplateType::ONE, CodegenTemplateType::SUB, CodegenTemplateType::MASTER_NORMAL,
+        return in_array($table->frontType, [CodegenFrontType::VUE3_ELEMENT_PLUS, CodegenFrontType::VUE3_VBEN2_ANTD_SCHEMA], true)
+            && in_array($table->templateType, [CodegenTemplateType::ONE, CodegenTemplateType::TREE, CodegenTemplateType::SUB, CodegenTemplateType::MASTER_NORMAL,
                 CodegenTemplateType::MASTER_ERP, CodegenTemplateType::MASTER_INNER], true);
     }
 
@@ -68,13 +68,16 @@ final class CodegenEngine
     public static function execute(string $dbType, CodegenTableDO $table, array $columns, array $subTables = [], array $subColumnsList = []): array
     {
         if (!self::supports($table)) {
-            throw new UnsupportedTemplateException('代码生成只支持 Vue3 Element Plus 的单表、子表与主子表模板');
+            throw new UnsupportedTemplateException('代码生成只支持 Vue3 Element Plus、Vben2 的单表、树表、子表与主子表模板');
         }
         $master = in_array($table->templateType, [CodegenTemplateType::MASTER_NORMAL, CodegenTemplateType::MASTER_ERP,
             CodegenTemplateType::MASTER_INNER], true);
         $ctx = $master ? new GenContext($dbType, $table, $columns, $subTables, $subColumnsList) : new GenContext($dbType, $table, $columns);
         $templates = [];
         foreach (self::PHP_TEMPLATES as $template => $suffix) {
+            if ($ctx->isTree() && $suffix === 'PageReqVO.php') {
+                $suffix = 'ListReqVO.php';
+            }
             $templates[] = [$template, '', $ctx->php->dir . $ctx->php->name . $suffix, null];
             if (isset(self::PHP_SUB_TEMPLATES[$template])) {
                 foreach ($ctx->subs as $sub) {
@@ -82,32 +85,43 @@ final class CodegenEngine
                 }
             }
         }
-        $vue3Root = $table->scene === CodegenScene::APP ? 'yudao-ui-app-vue3/src/' : 'yudao-ui-admin-vue3/src/';
-        $views = $vue3Root . 'views/' . $table->moduleName . '/' . $table->businessName . '/';
         $templates[] = ['sql/sql.sql.tpl', 'codegen/sql/sql.vm', 'sql/sql.sql', null];
-        $templates[] = ['vue3/index.vue.tpl', 'codegen/vue3/views/index.vue.vm', $views . 'index.vue', null];
-        $templates[] = ['vue3/form.vue.tpl', 'codegen/vue3/views/form.vue.vm', $views . $ctx->simpleClassName . 'Form.vue', null];
-        $components = 'codegen/vue3/views/components/';
-        $form = match ($table->templateType) {
-            CodegenTemplateType::MASTER_NORMAL => ['vue3/form_sub_normal.vue.tpl', $components . 'form_sub_normal.vue.vm'],
-            CodegenTemplateType::MASTER_INNER => ['vue3/form_sub_normal.vue.tpl', $components . 'form_sub_inner.vue.vm'],
-            CodegenTemplateType::MASTER_ERP => ['vue3/form_sub_erp.vue.tpl', $components . 'form_sub_erp.vue.vm'],
-            default => null,
-        };
-        $list = match ($table->templateType) {
-            CodegenTemplateType::MASTER_INNER => ['vue3/list_sub.vue.tpl', $components . 'list_sub_inner.vue.vm'],
-            CodegenTemplateType::MASTER_ERP => ['vue3/list_sub.vue.tpl', $components . 'list_sub_erp.vue.vm'],
-            default => null,
-        };
-        foreach ([[$form, 'Form.vue'], [$list, 'List.vue']] as [$component, $suffix]) {
-            if ($component === null) {
-                continue;
+        $root = $table->scene === CodegenScene::APP ? 'yudao-ui-app-' : 'yudao-ui-admin-';
+        $vben = $table->frontType === CodegenFrontType::VUE3_VBEN2_ANTD_SCHEMA;
+        $root .= $vben ? 'vben/src/' : 'vue3/src/';
+        $module = $table->moduleName . '/' . $table->businessName . '/';
+        $views = $root . 'views/' . $module;
+        $api = $root . 'api/' . $module . 'index.ts';
+        if ($vben) {
+            $templates[] = ['vben2/data.ts.tpl', 'codegen/vue3_vben/views/data.ts.vm', $views . $ctx->classNameVar . '.data.ts', null];
+            $templates[] = ['vben2/index.vue.tpl', 'codegen/vue3_vben/views/index.vue.vm', $views . 'index.vue', null];
+            $templates[] = ['vben2/form.vue.tpl', 'codegen/vue3_vben/views/form.vue.vm', $views . $ctx->simpleClassName . 'Modal.vue', null];
+            $templates[] = ['vben2/api.ts.tpl', 'codegen/vue3_vben/api/api.ts.vm', $api, null];
+        } else {
+            $templates[] = ['vue3/index.vue.tpl', 'codegen/vue3/views/index.vue.vm', $views . 'index.vue', null];
+            $templates[] = ['vue3/form.vue.tpl', 'codegen/vue3/views/form.vue.vm', $views . $ctx->simpleClassName . 'Form.vue', null];
+            $components = 'codegen/vue3/views/components/';
+            $form = match ($table->templateType) {
+                CodegenTemplateType::MASTER_NORMAL => ['vue3/form_sub_normal.vue.tpl', $components . 'form_sub_normal.vue.vm'],
+                CodegenTemplateType::MASTER_INNER => ['vue3/form_sub_normal.vue.tpl', $components . 'form_sub_inner.vue.vm'],
+                CodegenTemplateType::MASTER_ERP => ['vue3/form_sub_erp.vue.tpl', $components . 'form_sub_erp.vue.vm'],
+                default => null,
+            };
+            $list = match ($table->templateType) {
+                CodegenTemplateType::MASTER_INNER => ['vue3/list_sub.vue.tpl', $components . 'list_sub_inner.vue.vm'],
+                CodegenTemplateType::MASTER_ERP => ['vue3/list_sub.vue.tpl', $components . 'list_sub_erp.vue.vm'],
+                default => null,
+            };
+            foreach ([[$form, 'Form.vue'], [$list, 'List.vue']] as [$component, $suffix]) {
+                if ($component === null) {
+                    continue;
+                }
+                foreach ($ctx->subs as $sub) {
+                    $templates[] = [$component[0], $component[1], $views . 'components/' . $sub->simpleClassName . $suffix, $sub];
+                }
             }
-            foreach ($ctx->subs as $sub) {
-                $templates[] = [$component[0], $component[1], $views . 'components/' . $sub->simpleClassName . $suffix, $sub];
-            }
+            $templates[] = ['vue3/api.ts.tpl', 'codegen/vue3/api/api.ts.vm', $api, null];
         }
-        $templates[] = ['vue3/api.ts.tpl', 'codegen/vue3/api/api.ts.vm', $vue3Root . 'api/' . $table->moduleName . '/' . $table->businessName . '/index.ts', null];
 
         $files = [];
         $seen = [];

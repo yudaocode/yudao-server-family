@@ -88,6 +88,11 @@
         >
           <Icon icon="ep:download" class="mr-5px" /> 导出
         </el-button>
+<?php if ($ctx->isTree()): ?>
+        <el-button type="danger" plain @click="toggleExpandAll">
+          <Icon icon="ep:sort" class="mr-5px" /> 展开/折叠
+        </el-button>
+<?php else: ?>
         <el-button
             type="danger"
             plain
@@ -97,6 +102,7 @@
         >
           <Icon icon="ep:delete" class="mr-5px" /> 批量删除
         </el-button>
+<?php endif ?>
       </el-form-item>
     </el-form>
   </ContentWrap>
@@ -114,6 +120,16 @@
       @current-change="handleCurrentChange"
       @selection-change="handleRowCheckboxChange"
     >
+<?php elseif ($ctx->isTree()): ?>
+    <el-table
+      v-loading="loading"
+      :data="list"
+      :stripe="true"
+      :show-overflow-tooltip="true"
+      row-key="id"
+      :default-expand-all="isExpandAll"
+      v-if="refreshTable"
+    >
 <?php else: ?>
     <el-table
         row-key="id"
@@ -124,7 +140,9 @@
         @selection-change="handleRowCheckboxChange"
     >
 <?php endif ?>
+<?php if (!$ctx->isTree()): ?>
     <el-table-column type="selection" width="55" />
+<?php endif ?>
 <?php if ($ctx->isInner() && $ctx->subs !== []): ?>
       <!-- 子表的列表 -->
       <el-table-column type="expand">
@@ -210,6 +228,9 @@
 import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
 import { isEmpty } from '@/utils/is'
 import { dateFormatter } from '@/utils/formatTime'
+<?php if ($ctx->isTree()): ?>
+import { handleTree } from '@/utils/tree'
+<?php endif ?>
 import download from '@/utils/download'
 import { <?= $ctx->simpleClassName ?>Api, <?= $ctx->simpleClassName ?> } from '@/api/<?= $ctx->table->moduleName ?>/<?= $ctx->table->businessName ?>'
 import <?= $ctx->simpleClassName ?>Form from './<?= $ctx->simpleClassName ?>Form.vue'
@@ -227,10 +248,14 @@ const { t } = useI18n() // 国际化
 
 const loading = ref(true) // 列表的加载中
 const list = ref<<?= $ctx->simpleClassName ?>[]>([]) // 列表的数据
+<?php if (!$ctx->isTree()): ?>
 const total = ref(0) // 列表的总页数
+<?php endif ?>
 const queryParams = reactive({
+<?php if (!$ctx->isTree()): ?>
   pageNo: 1,
   pageSize: 10,
+<?php endif ?>
 <?php foreach ($ctx->columns as $c): ?>
 <?php if ($c->listOperation): ?>
 <?php if ((($c->listOperationCondition === 'BETWEEN') && !$c->isCollection)): ?>
@@ -248,9 +273,14 @@ const exportLoading = ref(false) // 导出的加载中
 const getList = async () => {
   loading.value = true
   try {
+<?php if ($ctx->isTree()): ?>
+    const data = await <?= $ctx->simpleClassName ?>Api.get<?= $ctx->simpleClassName ?>List(queryParams)
+    list.value = handleTree(data, 'id', '<?= $ctx->treeParentColumn->javaField ?>')
+<?php else: ?>
     const data = await <?= $ctx->simpleClassName ?>Api.get<?= $ctx->simpleClassName ?>Page(queryParams)
     list.value = data.list
     total.value = data.total
+<?php endif ?>
   } finally {
     loading.value = false
   }
@@ -290,6 +320,7 @@ const handleDelete = async (id: number) => {
   } catch {}
 }
 
+<?php if (!$ctx->isTree()): ?>
 /** 批量删除<?= $ctx->table->classComment ?> */
 const handleDeleteBatch = async () => {
   try {
@@ -306,6 +337,7 @@ const checkedIds = ref<number[]>([])
 const handleRowCheckboxChange = (records: <?= $ctx->simpleClassName ?>[]) => {
   checkedIds.value = records.map((item) => item.id!);
 }
+<?php endif ?>
 
 /** 导出按钮操作 */
 const handleExport = async () => {
@@ -327,6 +359,18 @@ const handleExport = async () => {
 const currentRow = ref<Partial<<?= $ctx->simpleClassName ?>>>({}) // 选中行
 const handleCurrentChange = (row) => {
   currentRow.value = row
+}
+<?php endif ?>
+<?php if ($ctx->isTree()): ?>
+
+/** 展开/折叠操作 */
+const isExpandAll = ref(true) // 是否展开，默认全部展开
+const refreshTable = ref(true) // 重新渲染表格状态
+const toggleExpandAll = async () => {
+  refreshTable.value = false
+  isExpandAll.value = !isExpandAll.value
+  await nextTick()
+  refreshTable.value = true
 }
 <?php endif ?>
 

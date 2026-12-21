@@ -26,6 +26,9 @@ final class GenContext
 
     public ?GenColumn $primaryColumn = null;
 
+    public ?GenColumn $treeParentColumn = null;
+    public ?GenColumn $treeNameColumn = null;
+
     public string $simpleClassName;
     public string $simpleClassNameUnderlineCase;
     public string $classNameVar;
@@ -89,6 +92,19 @@ final class GenContext
                 $this->primaryColumn = $genColumn;
             }
         }
+        if ($this->isTree()) {
+            foreach ($this->columns as $column) {
+                if ($column->id === $table->treeParentColumnId) {
+                    $this->treeParentColumn = $column;
+                }
+                if ($column->id === $table->treeNameColumnId) {
+                    $this->treeNameColumn = $column;
+                }
+            }
+            if ($this->treeParentColumn === null || $this->treeNameColumn === null) {
+                throw new \RuntimeException('树表的父编号或名称字段不存在');
+            }
+        }
         if ($master === null) {
             // 去掉指定前缀，将 TestDictType 转换成 DictType（类名与模块名相同时保留）
             $this->simpleClassName = CodegenNaming::equalsIgnoreCase($table->className, $table->moduleName)
@@ -137,6 +153,11 @@ final class GenContext
     public function isErp(): bool
     {
         return $this->table->templateType === CodegenTemplateType::MASTER_ERP;
+    }
+
+    public function isTree(): bool
+    {
+        return $this->table->templateType === CodegenTemplateType::TREE;
     }
 
     public function isNormal(): bool
@@ -203,9 +224,9 @@ final class GenContext
             $base = in_array($column->javaField, CodegenBuilder::BASE_DO_FIELDS, true);
             if ($base || $column === $this->primaryColumn) {
                 $role = $base ? PhpColumn::ROLE_BASE : PhpColumn::ROLE_PRIMARY;
-                $column->php = PhpColumn::of($column, $base ? $column->javaField : $pkProp, $role);
+                $column->php = PhpColumn::of($column, $base ? $column->javaField : $pkProp, $role, $this->isTree());
                 if ($column->listOperationResult) {
-                    $php->respColumns[] = $column;
+                    $php->addResponse($column, $column->php);
                 }
                 if ($column->listOperation) {
                     $php->pageColumns[] = $column;
@@ -216,14 +237,15 @@ final class GenContext
                 continue;
             }
             $props[$column->javaField] = true;
-            $column->php = PhpColumn::of($column, $column->javaField, PhpColumn::ROLE_MODEL);
+            $column->php = PhpColumn::of($column, $column->javaField, PhpColumn::ROLE_MODEL, $this->isTree());
             $php->modelColumns[] = $column;
             // 子表的请求体按 DO 绑定（Java 的 SubDO），所有字段都可写、不做参数校验
-            if ($column->createOperation || $column->updateOperation || $this->master !== null) {
+            if ($column->createOperation || $column->updateOperation || $this->master !== null
+                || $column === $this->treeParentColumn || $column === $this->treeNameColumn) {
                 $php->saveColumns[] = $column;
             }
             if ($column->listOperationResult) {
-                $php->respColumns[] = $column;
+                $php->addResponse($column, $column->php);
             }
             if ($column->listOperation) {
                 $php->pageColumns[] = $column;

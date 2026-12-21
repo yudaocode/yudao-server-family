@@ -63,6 +63,9 @@ final class <?= $ctx->php->name ?>Service
             return $id;
         });
 <?php else: ?>
+<?php if ($ctx->isTree()): ?>
+        $this->validateTree($tenant, null, $req);
+<?php endif ?>
         return $this->repository->insert($this->conn, $tenant, [
             <?= $ctx->php->pkColumnLiteral ?> => $req-><?= $ctx->php->pkProp ?>,
 <?php foreach ($ctx->php->saveColumns as $c): ?>
@@ -96,6 +99,9 @@ final class <?= $ctx->php->name ?>Service
         });
 <?php else: ?>
         $id = $this->validate<?= $ctx->php->name ?>Exists($tenant, $req-><?= $ctx->php->pkProp ?>);
+<?php if ($ctx->isTree()): ?>
+        $this->validateTree($tenant, $id, $req);
+<?php endif ?>
         $values = array_filter([
 <?php foreach ($ctx->php->saveColumns as $c): ?>
             <?= $c->php->columnLiteral ?> => <?= $c->php->toRow ?>,
@@ -117,10 +123,16 @@ final class <?= $ctx->php->name ?>Service
         });
 <?php else: ?>
         $this->validate<?= $ctx->php->name ?>Exists($tenant, $id);
+<?php if ($ctx->isTree()): ?>
+        if ($this->repository->hasChildren($this->conn, $tenant, $id)) {
+            throw ServiceException::of(<?= $ctx->php->name ?>ErrorCode::hasChildren());
+        }
+<?php endif ?>
         $this->repository->deleteByIds($this->conn, $tenant, [$id], $operator);
 <?php endif ?>
     }
 
+<?php if (!$ctx->isTree()): ?>
     /**
      * 批量删除<?= $ctx->php->classComment ?>：不校验是否存在，空集合什么都不做。
      *
@@ -140,11 +152,48 @@ final class <?= $ctx->php->name ?>Service
 <?php endif ?>
     }
 
+<?php endif ?>
     public function get<?= $ctx->php->name ?>(TenantScope $tenant, int $id): ?<?= $ctx->php->name ?>DO
     {
         return $this->repository->selectById($this->conn, $tenant, $id);
     }
 
+<?php if ($ctx->isTree()): ?>
+    /** @return list<<?= $ctx->php->name ?>DO> */
+    public function get<?= $ctx->php->name ?>List(TenantScope $tenant, <?= $ctx->php->name ?>ListReqVO $req): array
+    {
+        return $this->repository->selectList($this->conn, $tenant, $req);
+    }
+
+    private function validateTree(TenantScope $tenant, ?int $id, <?= $ctx->php->name ?>SaveReqVO $req): void
+    {
+        $parentId = $req-><?= $ctx->treeParentColumn->php->prop ?>;
+        if ($parentId !== null && $parentId !== 0) {
+            if ($parentId === $id) {
+                throw ServiceException::of(<?= $ctx->php->name ?>ErrorCode::parentError());
+            }
+            $parent = $this->get<?= $ctx->php->name ?>($tenant, $parentId)
+                ?? throw ServiceException::of(<?= $ctx->php->name ?>ErrorCode::parentNotExists());
+            for ($i = 0; $id !== null && $i < 32767; $i++) {
+                $parentId = $parent-><?= $ctx->treeParentColumn->php->prop ?>;
+                if ($parentId === $id) {
+                    throw ServiceException::of(<?= $ctx->php->name ?>ErrorCode::parentIsChild());
+                }
+                if ($parentId === null || $parentId === 0) {
+                    break;
+                }
+                $parent = $this->get<?= $ctx->php->name ?>($tenant, $parentId);
+                if ($parent === null) {
+                    break;
+                }
+            }
+        }
+        if ($this->repository->hasSibling($this->conn, $tenant, $id, $req)) {
+            throw ServiceException::of(<?= $ctx->php->name ?>ErrorCode::nameDuplicate());
+        }
+    }
+
+<?php else: ?>
     /**
      * @return array{0: int, 1: list<<?= $ctx->php->name ?>DO>}
      */
@@ -153,6 +202,7 @@ final class <?= $ctx->php->name ?>Service
         return $this->repository->selectPage($this->conn, $tenant, $req);
     }
 
+<?php endif ?>
     private function validate<?= $ctx->php->name ?>Exists(TenantScope $tenant, ?int $id): int
     {
         if ($id === null || $this->repository->selectById($this->conn, $tenant, $id) === null) {
@@ -273,7 +323,7 @@ final class <?= $ctx->php->name ?>Service
         foreach ($list as $item) {
             $row = $item->toRow();
             $row[<?= $s->php->joinColumnLiteral ?>] = $masterId;
-            $id = $item-><?= $s->php->pkProp ?>;
+            $id = $row[<?= $s->php->pkColumnLiteral ?>];
             if ($id !== null && isset($old[$id])) {
                 $kept[$id] = true;
                 unset($row[<?= $s->php->pkColumnLiteral ?>]);
@@ -314,7 +364,7 @@ final class <?= $ctx->php->name ?>Service
         }
         $row = $item->toRow();
         $row[<?= $s->php->joinColumnLiteral ?>] = $masterId;
-        $id = $item-><?= $s->php->pkProp ?>;
+        $id = $row[<?= $s->php->pkColumnLiteral ?>];
         if ($id !== null && <?= $repo ?>->selectById($conn, $tenant, $id) !== null) {
             unset($row[<?= $s->php->pkColumnLiteral ?>]);
             <?= $repo ?>->updateById($conn, $tenant, $id, self::withoutNulls($row), $operator);

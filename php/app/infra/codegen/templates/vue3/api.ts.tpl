@@ -15,6 +15,9 @@ export interface <?= $ctx->simpleClassName ?> {
 <?php foreach ($ctx->columns as $c): ?>
 <?php include __DIR__ . '/api_field.ts.tpl' ?>
 <?php endforeach ?>
+<?php if ($ctx->isTree()): ?>
+    children?: <?= $ctx->simpleClassName ?>[];
+<?php endif ?>
 <?php /* Velocity 把「  ## 特殊：主子表专属逻辑」行首的两个空格接到下一段输出上 */ ?>
 <?php if ($ctx->mergesSubs() && $ctx->subs !== []): ?>
 <?php foreach ($ctx->subs as $i => $s): ?>
@@ -33,10 +36,17 @@ export interface <?= $ctx->simpleClassName ?> {
 
 // <?= $ctx->table->classComment ?> API
 export const <?= $ctx->simpleClassName ?>Api = {
+<?php if ($ctx->isTree()): ?>
+  // 查询<?= $ctx->table->classComment ?>列表
+  get<?= $ctx->simpleClassName ?>List: async (params) => {
+    return await request.get({ url: `<?= $ctx->baseUrl ?>/list`, params })
+  },
+<?php else: ?>
   // 查询<?= $ctx->table->classComment ?>分页
   get<?= $ctx->simpleClassName ?>Page: async (params: any) => {
     return await request.get({ url: `<?= $ctx->baseUrl ?>/page`, params })
   },
+<?php endif ?>
 
   // 查询<?= $ctx->table->classComment ?>详情
   get<?= $ctx->simpleClassName ?>: async (id: number) => {
@@ -58,10 +68,12 @@ export const <?= $ctx->simpleClassName ?>Api = {
     return await request.delete({ url: `<?= $ctx->baseUrl ?>/delete?id=` + id })
   },
 
+<?php if (!$ctx->isTree()): ?>
   /** 批量删除<?= $ctx->table->classComment ?> */
   delete<?= $ctx->simpleClassName ?>List: async (ids: number[]) => {
     return await request.delete({ url: `<?= $ctx->baseUrl ?>/delete-list?ids=${ids.join(',')}` })
   },
+<?php endif ?>
 
   // 导出<?= $ctx->table->classComment ?> Excel
   export<?= $ctx->simpleClassName ?>: async (params) => {

@@ -29,6 +29,8 @@ if (!is_array($fixtures) || !is_array($fixtures['cases'] ?? null)) {
     fwrite(STDERR, "fixtures.json 格式不对\n");
     exit(1);
 }
+$tree = json_decode((string) file_get_contents(__DIR__ . '/../fixtures/infra/codegen/tree.json'), true, 512, JSON_THROW_ON_ERROR);
+$fixtures['cases'][] = $tree['fixture'];
 $count = 0;
 foreach ($fixtures['cases'] as $index => $case) {
     /** @var array{name: string, dbType?: string, table: array<string, mixed>, columns: list<array<string, mixed>>} $case */

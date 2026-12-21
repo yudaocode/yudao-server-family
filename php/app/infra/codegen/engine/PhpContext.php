@@ -24,6 +24,15 @@ final class PhpContext
     public readonly string $errorMethod;
     public readonly bool $adminScene;
     public readonly string $routeLines;
+    public readonly string $excelFile;
+    public bool $excelHasDict = false;
+    public bool $excelHasPlain = false;
+
+    /** @var list<string> */
+    public array $excelHeaders = [];
+
+    /** @var list<string> */
+    public array $excelCells = [];
 
     /** 类名首字母小写，用于变量名（如主表 Service 里子表的 Repository 属性） */
     public readonly string $var;
@@ -84,6 +93,7 @@ final class PhpContext
         $this->pkColumnLiteral = PhpColumn::literal($pkColumn);
         $this->pkKeyLiteral = PhpColumn::literal($ctx->primaryColumn === null ? 'id' : $ctx->primaryColumn->javaField);
         $this->classComment = PhpColumn::comment($table->classComment);
+        $this->excelFile = PhpColumn::literal($table->classComment . '.xls');
         $this->tableName = PhpColumn::comment($table->tableName);
         $this->notExistsLiteral = PhpColumn::literal($table->classComment . '不存在');
         $this->existsLiteral = PhpColumn::literal($table->classComment . '已存在');
@@ -105,9 +115,10 @@ final class PhpContext
             ['post', '/create', 'create' . $name, 'create'],
             ['put', '/update', 'update' . $name, 'update'],
             ['delete', '/delete', 'delete' . $name, 'delete'],
-            ['delete', '/delete-list', 'delete' . $name . 'List', 'delete'],
+            ...($ctx->isTree() ? [] : [['delete', '/delete-list', 'delete' . $name . 'List', 'delete']]),
             ['get', '/get', 'get' . $name, 'query'],
-            ['get', '/page', 'get' . $name . 'Page', 'query'],
+            ['get', '/export-excel', 'export' . $name . 'Excel', 'export'],
+            $ctx->isTree() ? ['get', '/list', 'get' . $name . 'List', 'query'] : ['get', '/page', 'get' . $name . 'Page', 'query'],
         ];
         // 子表的接口（controller.vm 的主子表部分）：ERP 模式单独分页与增删改，其它模式按关联字段查询
         foreach ($ctx->subs as $sub) {
@@ -136,6 +147,15 @@ final class PhpContext
                 . 'Controller::class, ' . PhpColumn::literal($action) . '], ' . $access . ');';
         }
         $this->routeLines = implode("\n", $lines);
+    }
+
+    public function addResponse(GenColumn $column, PhpColumn $php): void
+    {
+        $this->respColumns[] = $column;
+        $this->excelHeaders[] = PhpColumn::literal($column->columnComment);
+        $this->excelHasDict = $this->excelHasDict || $column->dictType !== '';
+        $this->excelHasPlain = $this->excelHasPlain || $column->dictType === '';
+        $this->excelCells[] = $php->excelCell($column->dictType);
     }
 
     /**

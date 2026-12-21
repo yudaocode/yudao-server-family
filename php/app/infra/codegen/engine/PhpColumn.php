@@ -43,7 +43,36 @@ final readonly class PhpColumn
         public string $condition,
     ) {}
 
-    public static function of(GenColumn $column, string $prop, string $role): self
+    /** Java respVO.vm 的 @ExcelProperty、DictConvert、MultiDictConvert 和 JsonConvert。 */
+    public function excelCell(string $dictType): string
+    {
+        $value = $this->prop === 'deleted' ? 'false' : '$row->' . $this->prop;
+        if ($dictType !== '') {
+            $method = $this->collection ? 'multiCell' : 'cell';
+            $value = match ($this->kind) {
+                'date' => $value . '?->toString()',
+                'time' => $value . ' === null ? null : Sheet::javaLocalDateTime(' . $value . ')',
+                default => $value,
+            };
+
+            return 'DictConvert::' . $method . '($this->dicts, ' . self::literal($dictType) . ', ' . $value . ')';
+        }
+        if ($this->collection) {
+            return 'Cell::text(' . $value . ' === null ? null : json_encode(' . $value . ', JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))';
+        }
+
+        return match ($this->kind) {
+            'long' => 'Cell::long(' . $value . ')',
+            'int' => 'Cell::int(' . $value . ')',
+            'decimal' => 'Cell::decimal(' . $value . ')',
+            'bool' => 'Cell::boolean(' . $value . ')',
+            'time' => 'Cell::dateTime(' . $value . ')',
+            'date' => 'Cell::dateTime(' . $value . ' === null ? null : new \\DateTimeImmutable(' . $value . '->toString(), $this->config->zone()))',
+            default => 'Cell::text(' . $value . ')',
+        };
+    }
+
+    public static function of(GenColumn $column, string $prop, string $role, bool $tree): self
     {
         $kind = self::kindOf($column->javaType);
         if ($role === self::ROLE_BASE) {
@@ -119,7 +148,7 @@ final readonly class PhpColumn
             };
         }
 
-        [$queryType, $queryDocType, $queryBind, $condition] = self::query($column, $kind, $collection, $prop, $columnLiteral);
+        [$queryType, $queryDocType, $queryBind, $condition] = self::query($column, $kind, $collection, $prop, $columnLiteral, $tree);
 
         return new self(
             $prop,
@@ -150,7 +179,7 @@ final readonly class PhpColumn
      *
      * @return array{0: string, 1: string, 2: string, 3: string}
      */
-    private static function query(GenColumn $column, string $kind, bool $collection, string $prop, string $columnLiteral): array
+    private static function query(GenColumn $column, string $kind, bool $collection, string $prop, string $columnLiteral, bool $tree): array
     {
         $name = self::literal($column->javaField);
         $field = '$req->' . $prop;
@@ -170,7 +199,8 @@ final readonly class PhpColumn
             [$type, $method] = ['?string', 'string'];
         }
         $docType = '';
-        $indent = str_repeat(' ', 12);
+        // 树表直接查列表，分页的查询条件在 paginate 的闭包内。
+        $indent = str_repeat(' ', $tree ? 8 : 12);
         $value = $type === '?LocalDate' ? $field . '?->toString()' : $field;
         if ($collection) {
             $quoted = self::literal('`' . str_replace('`', '``', $column->columnName) . '`');

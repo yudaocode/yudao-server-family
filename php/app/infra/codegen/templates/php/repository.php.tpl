@@ -36,6 +36,38 @@ final class <?= $ctx->php->name ?>Repository
         return $row === null ? null : <?= $ctx->php->name ?>DO::fromRow($row, $this->config->zone());
     }
 
+<?php if ($ctx->isTree()): ?>
+    /** @return list<<?= $ctx->php->name ?>DO> */
+    public function selectList(ConnectionInterface $conn, TenantScope $tenant, <?= $ctx->php->name ?>ListReqVO $req): array
+    {
+        $query = $this->query($conn, $tenant);
+<?php foreach ($ctx->php->pageColumns as $c): ?>
+        <?= $c->php->condition ?><?= "\n" ?>
+<?php endforeach ?>
+        $rows = $query->order(<?= $ctx->php->pkColumnLiteral ?>, 'desc')->select()->toArray();
+        $zone = $this->config->zone();
+
+        return array_values(array_map(static fn(array $row): <?= $ctx->php->name ?>DO => <?= $ctx->php->name ?>DO::fromRow($row, $zone), $rows));
+    }
+
+    public function hasChildren(ConnectionInterface $conn, TenantScope $tenant, int $id): bool
+    {
+        return $this->query($conn, $tenant)->where(<?= $ctx->treeParentColumn->php->columnLiteral ?>, '=', $id)->count() > 0;
+    }
+
+    public function hasSibling(ConnectionInterface $conn, TenantScope $tenant, ?int $id, <?= $ctx->php->name ?>SaveReqVO $req): bool
+    {
+        $query = $this->query($conn, $tenant)
+            ->where(<?= $ctx->treeParentColumn->php->columnLiteral ?>, '=', $req-><?= $ctx->treeParentColumn->php->prop ?>)
+            ->where(<?= $ctx->treeNameColumn->php->columnLiteral ?>, '=', $req-><?= $ctx->treeNameColumn->php->prop ?>);
+        if ($id !== null) {
+            $query = $query->where(<?= $ctx->php->pkColumnLiteral ?>, '<>', $id);
+        }
+
+        return $query->count() > 0;
+    }
+
+<?php else: ?>
     /**
      * <?= $ctx->php->name ?>Mapper#selectPage：按编号倒序。
      *
@@ -56,6 +88,7 @@ final class <?= $ctx->php->name ?>Repository
         return [$total, array_map(static fn(array $row): <?= $ctx->php->name ?>DO => <?= $ctx->php->name ?>DO::fromRow($row, $zone), $rows)];
     }
 
+<?php endif ?>
     /**
      * @param array<string, mixed> $row
      */

@@ -17,6 +17,21 @@ final class <?= $ctx->php->name ?>ErrorCode
     {
         return new Code(1_000_000_000 /* TODO 补充编号 */, <?= $ctx->php->notExistsLiteral ?>);
     }
+<?php if ($ctx->isTree()): ?>
+<?php foreach ([
+    'hasChildren' => "存在存在子{$ctx->table->classComment}，无法删除",
+    'parentNotExists' => "父级{$ctx->table->classComment}不存在",
+    'parentError' => "不能设置自己为父{$ctx->table->classComment}",
+    'nameDuplicate' => "已经存在该{$ctx->treeNameColumn->columnComment}的{$ctx->table->classComment}",
+    'parentIsChild' => "不能设置自己的子{$ctx->table->className}为父{$ctx->table->className}",
+] as $method => $message): ?>
+
+    public static function <?= $method ?>(): Code
+    {
+        return new Code(1_000_000_000 /* TODO 补充编号 */, <?= \app\infra\codegen\engine\PhpColumn::literal($message) ?>);
+    }
+<?php endforeach ?>
+<?php endif ?>
 <?php if ($ctx->isErp()): ?>
 <?php foreach ($ctx->subs as $s): ?>
 

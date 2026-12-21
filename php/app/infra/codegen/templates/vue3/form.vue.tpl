@@ -9,7 +9,22 @@
     >
 <?php foreach ($ctx->columns as $c): ?>
 <?php if (($c->createOperation || $c->updateOperation)): ?>
-<?php if ((($c->htmlType === 'input') && !$c->primaryKey)): ?>
+<?php if ($ctx->isTree() && $c === $ctx->treeParentColumn): ?>
+      <el-form-item label="<?= $c->columnComment ?>" prop="<?= $c->javaField ?>">
+        <el-tree-select
+          v-model="formData.<?= $c->javaField ?>"
+          :data="<?= $ctx->classNameVar ?>Tree"
+<?php if ($ctx->treeNameColumn->javaField === 'name'): ?>
+          :props="defaultProps"
+<?php else: ?>
+          :props="{...defaultProps, label: '<?= $ctx->treeNameColumn->javaField ?>'}"
+<?php endif ?>
+          check-strictly
+          default-expand-all
+          placeholder="请选择<?= $c->columnComment ?>"
+        />
+      </el-form-item>
+<?php elseif ((($c->htmlType === 'input') && !$c->primaryKey)): ?>
       <el-form-item label="<?= $c->columnComment ?>" prop="<?= $c->javaField ?>">
         <el-input v-model="formData.<?= $c->javaField ?>" placeholder="请输入<?= $c->columnComment ?>" />
       </el-form-item>
@@ -107,6 +122,9 @@
 <script setup lang="ts">
 import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
 import { <?= $ctx->simpleClassName ?>Api, <?= $ctx->simpleClassName ?> } from '@/api/<?= $ctx->table->moduleName ?>/<?= $ctx->table->businessName ?>'
+<?php if ($ctx->isTree()): ?>
+import { defaultProps, handleTree } from '@/utils/tree'
+<?php endif ?>
 <?php if ($ctx->mergesSubs()): ?>
 <?php foreach ($ctx->subs as $s): ?>
 import <?= $s->simpleClassName ?>Form from './components/<?= $s->simpleClassName ?>Form.vue'
@@ -150,6 +168,9 @@ const formRules = reactive({
 <?php endforeach ?>
 })
 const formRef = ref() // 表单 Ref
+<?php if ($ctx->isTree()): ?>
+const <?= $ctx->classNameVar ?>Tree = ref() // 树形结构
+<?php endif ?>
 <?php if ($ctx->mergesSubs() && $ctx->subs !== []): ?>
 
 /** 子表的表单 */
@@ -183,6 +204,9 @@ const open = async (type: string, id?: number) => {
       formLoading.value = false
     }
   }
+<?php if ($ctx->isTree()): ?>
+  await get<?= $ctx->simpleClassName ?>Tree()
+<?php endif ?>
 }
 defineExpose({ open }) // 提供 open 方法，用于打开弹窗
 
@@ -244,4 +268,15 @@ const resetForm = () => {
   }
   formRef.value?.resetFields()
 }
+<?php if ($ctx->isTree()): ?>
+
+/** 获得<?= $ctx->table->classComment ?>树 */
+const get<?= $ctx->simpleClassName ?>Tree = async () => {
+  <?= $ctx->classNameVar ?>Tree.value = []
+  const data = await <?= $ctx->simpleClassName ?>Api.get<?= $ctx->simpleClassName ?>List()
+  const root: Tree = { id: 0, name: '顶级<?= $ctx->table->classComment ?>', children: [] }
+  root.children = handleTree(data, 'id', '<?= $ctx->treeParentColumn->javaField ?>')
+  <?= $ctx->classNameVar ?>Tree.value.push(root)
+}
+<?php endif ?>
 </script>
