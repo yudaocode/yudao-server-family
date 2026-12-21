@@ -16,8 +16,8 @@
 - LocalDateTime 字段（yudao TimestampLocalDateTimeDeserializer，规则同 Go `assignDateTime`）：取 JSON 值的文本，
   空白为 null；整数串按毫秒时间戳；含 T 按 ISO-8601（可带偏移）；其余按常见日期格式（Hutool DateUtil.parse 的
   子集）；无法解析时按系统异常。结果为服务时区的带时区时间。
-- List<String> 字段：只接受 JSON 数组，成员按 String 规则转换；null 成员按系统异常拒绝（与 Go 参照一致不保存
-  null 成员）。
+- List<String> 字段：只接受 JSON 数组，成员按 String 规则转换；NULLABLE_STRING_LIST 保留 null 成员，STRING_LIST
+  遇到 null 成员按系统异常处理。
 - Map<String, Object> 字段：只接受 JSON 对象，空白字符串与其它值的文案见 convert_map。
 - LocalDate、LocalTime 字段（芋道配置的 jsr310 LocalDateDeserializer、LocalTimeDeserializer，Jackson 2.21.4 实跑见
   convert_local_date、convert_local_time）。
@@ -101,6 +101,8 @@ def _reject_constant(name: str) -> Any:
 
 _scanstring: Callable[[str, int, bool], tuple[str, int]] = json.decoder.scanstring  # type: ignore[attr-defined]
 _DECODER = json.JSONDecoder(parse_float=Decimal, parse_constant=_reject_constant)
+# Jackson 的 StringCollectionDeserializer 直接取数字原文，转成 int 或 Decimal 后会丢失负零或改写指数。
+_STRING_LIST_DECODER = json.JSONDecoder(parse_int=str, parse_float=str, parse_constant=_reject_constant)
 
 
 def request_body_missing() -> ServiceException:
@@ -207,9 +209,9 @@ def _skip(text: str, index: int) -> int:
     return index
 
 
-def _value_at(text: str, index: int) -> tuple[Any, int]:
+def _value_at(text: str, index: int, decoder: json.JSONDecoder = _DECODER) -> tuple[Any, int]:
     try:
-        return _DECODER.raw_decode(text, index)
+        return decoder.raw_decode(text, index)
     except (json.JSONDecodeError, ValueError, RecursionError) as error:
         raise JsonSyntaxError("JSON 请求体语法错误") from error
 
@@ -218,7 +220,8 @@ _ROOT_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?
 _ROOT_NUMBER_CHARS = re.compile(r"[0-9+\-.eE]*")
 _MAX_NUMBER_LENGTH = 1000
 _SCALAR_TYPES = frozenset(set(FieldType) - {FieldType.RAW, FieldType.MAP})
-_LIST_TYPES = frozenset({FieldType.LONG_LIST, FieldType.STRING_LIST, FieldType.NULLABLE_STRING_LIST})
+_STRING_LIST_TYPES = frozenset({FieldType.STRING_LIST, FieldType.NULLABLE_STRING_LIST})
+_LIST_TYPES = _STRING_LIST_TYPES | {FieldType.LONG_LIST}
 
 
 def _root_error(text: str, index: int) -> Exception:
@@ -310,10 +313,12 @@ def _members(text: str, fields: Mapping[str, FieldType], prefix: str) -> Iterato
         index = _skip(text, index + 1)
         if index >= len(text):
             raise JsonSyntaxError("JSON 请求体语法错误")
+        field_type = fields.get(name)
+        decoder = _STRING_LIST_DECODER if field_type in _STRING_LIST_TYPES else _DECODER
         try:
-            value, end = _value_at(text, index)
+            value, end = _value_at(text, index, decoder)
         except JsonSyntaxError:
-            if _container_mismatch(fields.get(name), text[index]):
+            if _container_mismatch(field_type, text[index]):
                 raise type_mismatch(prefix + name) from None
             raise
         if end - index > _MAX_NUMBER_LENGTH and _has_long_number(text, index, end):
@@ -525,8 +530,8 @@ def convert_string_list(value: Any, path: str, *, keep_null: bool = False) -> li
             raise ValueError(f"集合字段 {path} 含 null 成员（不保存 null 成员）")
         if isinstance(item, bool):
             result.append("true" if item else "false")
-        elif isinstance(item, str | int | Decimal):
-            result.append(str(item))
+        elif isinstance(item, str):
+            result.append(item)
         else:
             raise type_mismatch(f"{path}[{index}]")
     return result

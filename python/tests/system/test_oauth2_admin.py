@@ -92,6 +92,13 @@ def test_save_req_validation(overrides: dict[str, Any], expected: str | None) ->
     assert first_violation(_save(**overrides)) == expected
 
 
+def test_save_req_lists_keep_number_literals() -> None:
+    """OAuth2ClientSaveReqVO 经 Jackson 2.21.4 绑定，List<String> 的数字成员保留指数写法、小数位和负零。"""
+    fields = field_types(OAuth2ClientSaveReqVO)
+    decoded = decode_object(b'{"scopes":[1e2,2.50E-3,-0,1.20,null,true],"status":1}', fields)
+    assert decoded == {"scopes": ["1e2", "2.50E-3", "-0", "1.20", None, "true"], "status": 1}
+
+
 def test_save_req_lists_keep_null_members() -> None:
     """列表字段按 Jackson 读取：null 成员原位保留，数字取原文、布尔取文本；不是数组报类型错误。"""
     fields = field_types(OAuth2ClientSaveReqVO)

@@ -353,7 +353,6 @@ System OAuth2 管理的差异：
   `SELECT setval('system_oauth2_refresh_token_seq', GREATEST(s.last_value, m.id), s.is_called OR m.id >= s.last_value) FROM system_oauth2_refresh_token_seq s, (SELECT COALESCE(MAX(id), 0) AS id FROM system_oauth2_refresh_token) m;`
   再启动旧版本（访问令牌两版都取 `system_oauth2_access_token_seq`，不用处理）；E2E 按旧版本的取号方式（`nextval` 刷新序列直接插入）验证了这条语句的对齐与重复执行，没有运行真实的旧版本进程。签发前已提交的动作不随签发失败回滚，漏跑升级语句导致签发失败、补跑语句之后：注册已建好的账号直接用注册的账号密码登录（再次注册报 1_002_003_000 用户账号已经存在）；短信登录已核销的验证码要重新获取；扫码登录已领取的二维码要重新生成并扫码；密码登录时已绑定的社交账号保持绑定，直接再登录；直接社交登录用过的授权码、state 以及附带绑定的接续参数是一次性的，补跑之后按各入口重新发起授权，或改走普通密码登录（这一条是代码与文档复核，没有用真实社交平台做多版本联调）。修订前的两参数写法（`setval(序列, GREATEST(last_value, …))`）在未取过号的空库上把序列标记为已取，第一个编号从 2 开始；三参数写法在 E2E 里换到临时序列与表上验证（空库下一个 1、已有 1 时 2、已取到 5 且最大 3 时 6、最大 9 时 10，两参数对照在空库得 2）。
   HTTP E2E `test_oauth2_token_sequence.py`（沿用 `e2e/go`）在 PostgreSQL 上覆盖 Java 写入的旧行、修订前 Family 写入的旧行（未初始化时登录回滚、初始化后签发与刷新成功）与访问令牌冲突时刷新令牌一并回滚、回切前对齐旧刷新序列、两条语句对未取过号的空序列不跳号，MySQL 上覆盖已有令牌行后的签发与刷新。
-- OAuth2 客户端（与租户 `websites`）请求体里 `List<String>` 的数字成员：Jackson 取输入原文，Python 取解析后的值的文本，整数相同，小数与指数写法可能不同（`1e5` 得到 `1E+5`，`-0` 得到 `0`）。经前端提交的总是字符串，没有为此单独解析。
 
 System 社交登录的差异：Go 第 13 节「社交登录与 OAuth2 管理端的差异」各条同样适用（不保存令牌、授权码与 state，接续记录代替 Java 按 type + code + state 的查库，state 一次性且绑定租户、用户类型、平台与社交客户端，授权码与 state 限 256 个字符，平台错误只给本地文案与错误码、不跟随重定向、不走代理环境变量，绑定时锁定用户并校验不存在与停用，API 日志不记授权码、state 与密钥，昵称、头像按列宽截断，客户端每次查库）。Python 自己的几处：
 
