@@ -65,6 +65,17 @@ final class JobSchedulerTest extends TestCase
         self::assertEquals($this->at('2026-12-14 12:00:02'), $this->scheduler->nextFire(1));
     }
 
+    public function testTickExactlyAtFireTimeAdvancesOnlyDueJobs(): void
+    {
+        $this->schedule($this->definition(1), '2026-12-14 12:00:01');
+        $this->schedule($this->definition(2, 'bJob'), '2026-12-14 12:00:05');
+        $now = $this->at('2026-12-14 12:00:01');
+
+        self::assertEquals([new JobExecution(1, 'aJob', 'p1', 0, 0, false)], $this->scheduler->tick($now));
+        self::assertEquals($this->at('2026-12-14 12:00:02'), $this->scheduler->nextFire(1));
+        self::assertEquals($this->at('2026-12-14 12:00:05'), $this->scheduler->nextFire(2));
+    }
+
     public function testFirstFireInThePastFiresOnceImmediately(): void
     {
         // 第一次触发已过（写库与对账之间过去了）：到点判断立即触发一次，之后从当前时刻起算
@@ -150,6 +161,7 @@ final class JobSchedulerTest extends TestCase
     {
         $this->schedule($this->definition(1, 'aJob'), '2026-12-14 12:00:01');
         $this->scheduler->tick($this->at('2026-12-14 12:00:01.050'));
+        $this->scheduler->trigger($this->definition(10, 'aJob'));
         $this->scheduler->trigger($this->definition(10, 'aJob'));
         $this->scheduler->trigger($this->definition(11, 'aJob'));
         self::assertSame([1, 10, 11], $this->scheduler->knownIds());

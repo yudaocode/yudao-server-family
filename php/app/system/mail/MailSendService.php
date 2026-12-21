@@ -10,7 +10,6 @@ use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
 use app\framework\tenant\TenantScope;
-use app\framework\web\AfterResponse;
 use app\framework\web\PageParam;
 use app\system\enums\ErrorCode;
 use app\system\enums\MailSendStatus;
@@ -23,6 +22,7 @@ use app\system\notify\NotifyJson;
 use app\system\user\AdminUserRepository;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
+use think\Event;
 
 /**
  * 邮件发送与日志（Java MailSendServiceImpl、MailLogServiceImpl，同 Go `mail/service.go`）。
@@ -41,7 +41,7 @@ final class MailSendService
         private readonly MailAccountRepository $accounts,
         private readonly MailLogRepository $logs,
         private readonly AdminUserRepository $users,
-        private readonly AfterResponse $afterResponse,
+        private readonly Event $event,
         private readonly YudaoConfig $config,
         private readonly LoggerInterface $logger,
         private readonly SmtpOptions $smtpOptions = new SmtpOptions(),
@@ -115,11 +115,7 @@ final class MailSendService
             'send_status' => $isSend ? MailSendStatus::INIT : MailSendStatus::IGNORE,
         ], $operator);
         if ($isSend) {
-            $accountId = $account->id;
-            $nickname = $template->nickname;
-            $this->afterResponse->defer('doSendMail', function () use ($operator, $logId, $accountId, $nickname, $title, $content, $to, $cc, $bcc): void {
-                $this->doSendMail($operator, $logId, $accountId, $nickname, $title, $content, $to, $cc, $bcc);
-            });
+            $this->event->trigger(new MailSendMessage($operator, $logId, $account->id, $template->nickname, $title, $content, $to, $cc, $bcc));
         }
 
         return $logId;
@@ -204,29 +200,26 @@ final class MailSendService
      * MailSendServiceImpl#doSendMail（MailSendConsumer 异步执行）：重新读取账号（读不到时 Java 在 try 之外抛出，日志停在
      * INIT）；发送成功写 SUCCESS 与 Message-ID，失败（含预期之外的异常）写 FAILURE 与受控原因（deliveryResult）。投递失败与
      * 「结果写回日志失败」分开记录：后者的应用日志注明要写的是成功还是失败结果，邮件日志此时仍为 INIT。
-     *
-     * @param list<string> $to
-     * @param list<string> $cc
-     * @param list<string> $bcc
      */
-    public function doSendMail(?int $operator, int $logId, int $accountId, ?string $nickname, string $title, string $content, array $to, array $cc, array $bcc): void
+    public function doSendMail(MailSendMessage $message): void
     {
+        $logId = $message->logId;
         try {
-            $account = $this->accounts->selectById($this->conn, $accountId);
+            $account = $this->accounts->selectById($this->conn, $message->accountId);
         } catch (\Throwable $e) {
             $this->logger->error('[doSendMail][读取邮箱账号失败]', ['logId' => $logId, 'exception' => $e::class]);
 
             return;
         }
         if ($account === null) {
-            $this->logger->error('[doSendMail][邮箱账号不存在]', ['logId' => $logId, 'accountId' => $accountId]);
+            $this->logger->error('[doSendMail][邮箱账号不存在]', ['logId' => $logId, 'accountId' => $message->accountId]);
 
             return;
         }
         [$values, $error] = self::deliveryResult(fn(): string => SmtpSender::send(
             $this->smtpOptions,
             $account->smtpAccount(),
-            new SmtpEnvelope($nickname ?? '', $account->mail, $to, $cc, $bcc, $title, $content, $this->config->now()),
+            new SmtpEnvelope($message->nickname ?? '', $account->mail, $message->to, $message->cc, $message->bcc, $message->title, $message->content, $this->config->now()),
         ));
         if ($error !== null) {
             // SmtpSendException 的消息已是受控原因；预期之外的异常只记类名
@@ -239,10 +232,10 @@ final class MailSendService
         }
         $values['send_time'] = Db::formatTime($this->config->now());
         try {
-            $this->logs->updateById($this->conn, $logId, $values, $operator);
+            $this->logs->updateById($this->conn, $logId, $values, $message->operator);
         } catch (\Throwable $e) {
-            $message = $values['send_status'] === MailSendStatus::SUCCESS ? '[doSendMail][邮件已发送，写入发送成功结果失败]' : '[doSendMail][邮件发送失败，写入发送失败结果失败]';
-            $this->logger->error($message, ['logId' => $logId, 'sendStatus' => $values['send_status'], 'exception' => $e::class]);
+            $description = $values['send_status'] === MailSendStatus::SUCCESS ? '[doSendMail][邮件已发送，写入发送成功结果失败]' : '[doSendMail][邮件发送失败，写入发送失败结果失败]';
+            $this->logger->error($description, ['logId' => $logId, 'sendStatus' => $values['send_status'], 'exception' => $e::class]);
         }
     }
 

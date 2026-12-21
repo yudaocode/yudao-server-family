@@ -14,7 +14,7 @@ use Psr\Log\LoggerInterface;
  *
  * - 同一处理器（Java 的 JobKey 即处理器名，@DisallowConcurrentExecution）同一时刻只有一个执行：Cron 到点时该处理器仍在
  *   执行（含重试）则跳过本次触发并记日志；手动触发排队，处理器空闲后按先后顺序开始，同一批里先于 Cron 触发。
- * - 触发之后的下一次从 max(当前时刻, 本次计划时刻) 起算，进程卡顿时错过的触发不补跑；没有下一次（自然耗尽）或计算出错时
+ * - 触发之后的下一次从当前时刻起算，进程卡顿时错过的触发不补跑；没有下一次（自然耗尽）或计算出错时
  *   移出调度。
  * - 手动触发不重试、不推进 Cron 水位；删除任务取消它排队中、尚未开始的手动触发，暂停不取消。
  * - standby（停止的第一步）后不再触发、不再开始任何执行，排队的手动触发丢弃；已经开始的执行由调用方等待。
@@ -197,7 +197,7 @@ final class JobScheduler
                 $ids[] = $definition->id;
             }
         }
-        $ids = array_values(array_unique($ids));
+        $ids = array_unique($ids);
         sort($ids);
 
         return $ids;
@@ -212,14 +212,13 @@ final class JobScheduler
     }
 
     /**
-     * 触发之后推进到下一次：从 max(now, 本次计划时刻) 起算，没有下一次或计算出错时移出调度。
+     * tick 只推进已到期的任务，从当前时刻起算，没有下一次或计算出错时移出调度。
      */
     private function advance(ScheduledJob $job, \DateTimeImmutable $now): void
     {
-        $from = $job->next > $now ? $job->next : $now;
         $jobId = $job->definition->id;
         try {
-            $next = $job->cron->nextValidTimeAfter($from, $this->zone);
+            $next = $job->cron->nextValidTimeAfter($now, $this->zone);
         } catch (CronComputeException $e) {
             $this->logger->error('定时任务计算下一次触发时间失败，停止调度', ['jobId' => $jobId, 'error' => $e->getMessage()]);
             unset($this->jobs[$jobId]);
