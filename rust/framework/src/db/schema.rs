@@ -127,10 +127,47 @@ pub struct SequenceTables {
 /// `setval(.., false)`）时为空，此时分不清下一个值，返回 `None`；只有 `UPDATE` 权限时视图也读不到。
 /// 序列名按 `search_path` 解析，与 `nextval('名称')` 一致。
 async fn next_value<C: ConnectionTrait>(db: &C, sequence: &str) -> Result<Option<i64>, DbErr> {
+    // openGauss 5.0 的兼容版本为 9.2，步长仍在序列本身，没有 pg_sequences 视图。
+    let info = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT current_setting('server_version_num')::int < 100000 AS legacy, \
+             has_sequence_privilege($1::text, 'SELECT') AS selectable",
+            [Value::from(sequence)],
+        ))
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound(sequence.to_owned()))?;
+    let legacy = info.try_get::<bool>("", "legacy")?;
+    if info.try_get::<bool>("", "selectable")? {
+        // 序列名是代码里的常量，不来自外部输入。
+        let increment = if legacy {
+            "increment_by"
+        } else {
+            "(SELECT seqincrement FROM pg_sequence WHERE seqrelid = $1::text::regclass)"
+        };
+        let sql = format!(
+            "SELECT last_value, is_called, {increment} AS increment_by FROM \"{sequence}\""
+        );
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                sql,
+                (!legacy).then(|| Value::from(sequence)),
+            ))
+            .await?
+            .ok_or_else(|| DbErr::RecordNotFound(sequence.to_owned()))?;
+        let last: i64 = row.try_get("", "last_value")?;
+        let called: bool = row.try_get("", "is_called")?;
+        let increment: i64 = row.try_get("", "increment_by")?;
+        return Ok(Some(if called { last + increment } else { last }));
+    }
+    if legacy {
+        return Ok(None);
+    }
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT s.last_value, s.increment_by, has_sequence_privilege(c.oid, 'SELECT') AS selectable \
+            "SELECT s.last_value, s.increment_by \
              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
              JOIN pg_sequences s ON s.schemaname = n.nspname AND s.sequencename = c.relname \
              WHERE c.oid = to_regclass($1)",
@@ -139,19 +176,6 @@ async fn next_value<C: ConnectionTrait>(db: &C, sequence: &str) -> Result<Option
         .await?
         .ok_or_else(|| DbErr::RecordNotFound(sequence.to_owned()))?;
     let increment: i64 = row.try_get("", "increment_by")?;
-    if row.try_get::<bool>("", "selectable")? {
-        // 序列名是代码里的常量，不来自外部输入
-        let row = db
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                format!("SELECT last_value, is_called FROM \"{sequence}\""),
-            ))
-            .await?
-            .ok_or_else(|| DbErr::RecordNotFound(sequence.to_owned()))?;
-        let last: i64 = row.try_get("", "last_value")?;
-        let called: bool = row.try_get("", "is_called")?;
-        return Ok(Some(if called { last + increment } else { last }));
-    }
     Ok(row
         .try_get::<Option<i64>>("", "last_value")?
         .map(|last| last + increment))

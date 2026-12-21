@@ -116,10 +116,11 @@ where
         Some(sequence) => sequence.to_owned(),
         None => format!("{}_seq", <A::Entity as Default>::default().table_name()),
     };
+    // openGauss 的 nextval 返回 numeric，统一按有符号 64 位整数解码。
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT nextval($1::regclass) AS id FROM generate_series(1, $2)",
+            "SELECT CAST(nextval($1::regclass) AS BIGINT) AS id FROM generate_series(1, $2)",
             [
                 Value::from(sequence.as_str()),
                 Value::from(pending.len() as i64),
