@@ -112,6 +112,11 @@ internal sealed class QueryObjectBinder : IModelBinder
         {
             throw new NotSupportedException($"查询对象属性 {name} 的类型 {type} 还没有对照 Spring 的转换规则；代码生成的旧产物请按当前模板重新生成");
         }
+        // 标量日期不能按数组下标赋值。Spring BeanWrapper 对此抛出属性路径异常，未传普通参数时也不能忽略下标。
+        if ((type == typeof(DateTime?) || type == typeof(DateOnly?)) && parameters.HasIndexed(name))
+        {
+            throw new InvalidOperationException($"日期属性 {name} 不支持下标");
+        }
         // WebDataBinder#doBind 的顺序：name，没有时取 !name 的值（checkFieldDefaults，错误文案里的属性名仍是 name），
         // 再看 _name 字段标记（checkFieldMarkers），最后才是 name[]（adaptEmptyArrayIndices）；这里都不经 ServletParameters.GetAllAsync
         // 的 name[] 回退（那是 @RequestParam 的行为），所以 _readStatus=&readStatus[]=true 得到 false

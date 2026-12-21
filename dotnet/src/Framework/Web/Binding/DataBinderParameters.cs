@@ -24,6 +24,13 @@ internal sealed class DataBinderParameters
     public static async Task<DataBinderParameters> CreateAsync(HttpContext http) =>
         new(http, new HashSet<string>(await ServletParameters.NamesAsync(http).ConfigureAwait(false), StringComparer.Ordinal));
 
+    /// <summary>非空下标，例如 beginTime[0]。空括号由 WebDataBinder 适配为普通参数。</summary>
+    public bool HasIndexed(string name)
+    {
+        var prefix = name + "[";
+        return _names.Any(key => key.StartsWith(prefix, StringComparison.Ordinal) && key.IndexOf(']', prefix.Length) > prefix.Length);
+    }
+
     /// <summary>参数 <paramref name="name"/> 的全部值（查询串在前、再接表单体）；没有该参数时为空，不回退读 <c>name[]</c>。</summary>
     public async Task<IReadOnlyList<string>> GetExactAsync(string name) =>
         _names.Contains(name) ? await ServletParameters.GetAllAsync(_http, name).ConfigureAwait(false) : [];

@@ -1,11 +1,14 @@
 using System.Reflection;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Xunit;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web.Binding;
 using Yudao.Module.Infra;
+using Yudao.Module.Infra.Job;
 using SystemModuleType = Yudao.Module.System.SystemModule;
 
 namespace Yudao.UnitTests.Web;
@@ -59,6 +62,26 @@ public class QueryObjectTypesTests
         Assert.Equal("$price", Name(nameof(AliasQuery.Price2)));
         Assert.Equal("creatorId", Name(nameof(AliasQuery.CreatorId)));
         Assert.Equal("pageNo", Name(nameof(PageParam.PageNo)));
+    }
+
+    private static async Task<JobLogPageReqVO> BindJobLogAsync(string query)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.QueryString = new QueryString("?" + query);
+        var context = DefaultModelBindingContext.CreateBindingContext(new ActionContext { HttpContext = http },
+            new CompositeValueProvider(), new EmptyModelMetadataProvider().GetMetadataForType(typeof(JobLogPageReqVO)), null, "jobLog");
+        await new QueryObjectBinder().BindModelAsync(context);
+        return Assert.IsType<JobLogPageReqVO>(context.Result.Model);
+    }
+
+    [Fact]
+    public async Task ScalarJobTimeRejectsIndexedPathsButAcceptsEmptyBrackets()
+    {
+        const string T = "2025-02-03%2010:00:00";
+        var vo = await BindJobLogAsync("beginTime[]=" + T);
+        Assert.Equal(new DateTime(2025, 2, 3, 10, 0, 0), vo.BeginTime);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => BindJobLogAsync("beginTime[0]=" + T));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => BindJobLogAsync("beginTime=" + T + "&beginTime[0]=bad"));
     }
 
     [Fact]
