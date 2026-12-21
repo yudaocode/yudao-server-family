@@ -521,7 +521,7 @@ async fn storage_backends_and_metadata_consistency() {
         );
     }
 
-    // 2. LOCAL：登记失败时补偿删除刚写入的文件；同路径已有在用记录时保留对象
+    // 2. LOCAL：登记失败时保留已写入的文件，覆盖有无共享记录两种情况
     let comp_base = local_root.join("comp");
     let comp_config = json!({"basePath": comp_base.to_str().unwrap(), "domain": DOMAIN});
     let comp = create_config(&app, &admin, "local-comp", 10, &comp_config).await;
@@ -535,7 +535,10 @@ async fn storage_backends_and_metadata_consistency() {
     update_config(&app, &admin, comp, 10, &long_config).await;
     let failed = upload(&app, &admin, "补偿.png", PNG).await;
     assert_eq!(failed["code"], 500, "{failed}");
-    assert!(!comp_base.join(format!("rustfs/{date}/补偿.png")).exists());
+    assert_eq!(
+        std::fs::read(comp_base.join(format!("rustfs/{date}/补偿.png"))).unwrap(),
+        PNG
+    );
     let failed = upload(&app, &admin, "共享.png", b"\x89PNG\r\n\x1a\nother").await;
     assert_eq!(failed["code"], 500, "{failed}");
     assert!(comp_base.join(format!("rustfs/{date}/共享.png")).exists());

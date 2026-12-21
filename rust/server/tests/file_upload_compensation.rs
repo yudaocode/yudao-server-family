@@ -1,9 +1,9 @@
-//! 外置存储（LOCAL）登记失败的补偿与同日同名并发上传：一方登记失败时，另一方已写入、正在登记的
-//! 同一对象不能被补偿删掉。只需要 `YUDAO_TEST_DATABASE_URL` / `YUDAO_TEST_REDIS_URL`。
+//! 外置存储（LOCAL）登记失败与同日同名并发上传：一方登记失败时，另一方已写入、正在登记的
+//! 同一对象应保留。只需要 `YUDAO_TEST_DATABASE_URL` / `YUDAO_TEST_REDIS_URL`。
 //!
 //! 交错用数据库锁固定：临时触发器让乙（内容长度 [`SLOW_LEN`]）的 `infra_file` 插入去锁闸门表的行，
 //! 测试连接先持有这把锁，确认乙的插入正在等它（此时乙已写完存储）后再让甲（[`FAIL_LEN`]，触发器直接
-//! 报错）上传、登记失败并补偿，最后放行乙。
+//! 报错）上传、登记失败，最后放行乙。
 
 mod common;
 
@@ -322,12 +322,13 @@ async fn failed_registration_keeps_object_of_concurrent_upload() {
     let path = |name: &str| format!("{date}/{name}");
     let (fail, slow) = (content(FAIL_LEN), content(SLOW_LEN));
 
-    // 1. 顺序行为不变：只有甲且登记失败，补偿删除刚写入的对象
+    // 1. 只有甲且登记失败，保留对象但没有对应的记录
     let failed = upload(&app, &admin, SEQUENTIAL_NAME, &fail).await;
     assert_eq!(failed["code"], 500, "{failed}");
-    assert!(!object(SEQUENTIAL_NAME).exists(), "单独登记失败应补偿删除");
+    assert_eq!(std::fs::read(object(SEQUENTIAL_NAME)).unwrap(), fail);
+    assert_eq!(alive_count(db, config, &path(SEQUENTIAL_NAME)).await, 0);
 
-    // 2. 乙写完存储、正在登记时，甲写同一对象并登记失败：甲的补偿保留对象，乙登记成功后可读
+    // 2. 乙写完存储、正在登记时，甲写同一对象并登记失败：保留对象，乙登记成功后可读
     let (_gate_db, gate, holder) = hold_gate().await;
     let slow_task = {
         let (app, admin, slow) = (app.clone(), admin.clone(), slow.clone());
@@ -344,7 +345,7 @@ async fn failed_registration_keeps_object_of_concurrent_upload() {
     assert_eq!(
         std::fs::read(object(RACE_NAME)).ok().as_deref(),
         Some(fail.as_slice()),
-        "甲的补偿删掉了乙正在登记的对象（同名覆盖后对象是甲写入的内容）"
+        "甲删掉了乙正在登记的对象（同名覆盖后对象是甲写入的内容）"
     );
     gate.commit().await.unwrap();
     let uploaded = slow_task.await.unwrap();
@@ -356,7 +357,7 @@ async fn failed_registration_keeps_object_of_concurrent_upload() {
         "乙登记成功的文件应可读"
     );
 
-    // 3. 两方都登记失败：先失败的保留对象，最后一个补偿删除，不留孤儿
+    // 3. 两方都登记失败，保留最后一次写入的内容
     let (_gate_db, gate, holder) = hold_gate().await;
     let slow_task = {
         let (app, admin, slow) = (app.clone(), admin.clone(), slow.clone());
@@ -365,14 +366,11 @@ async fn failed_registration_keeps_object_of_concurrent_upload() {
     wait_insert_blocked(db, holder).await;
     let failed = upload(&app, &admin, BOTH_FAIL_NAME, &fail).await;
     assert_eq!(failed["code"], 500, "{failed}");
-    assert!(
-        object(BOTH_FAIL_NAME).exists(),
-        "乙仍在登记，甲的补偿应保留对象"
-    );
+    assert!(object(BOTH_FAIL_NAME).exists(), "乙仍在登记，应保留对象");
     gate.commit().await.unwrap();
     let failed = slow_task.await.unwrap();
     assert_eq!(failed["code"], 500, "{failed}");
-    assert!(!object(BOTH_FAIL_NAME).exists(), "最后一个补偿应删除对象");
+    assert_eq!(std::fs::read(object(BOTH_FAIL_NAME)).unwrap(), fail);
     assert_eq!(alive_count(db, config, &path(BOTH_FAIL_NAME)).await, 0);
 
     if let Some(id) = original_master {

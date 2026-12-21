@@ -74,7 +74,7 @@
   SSE 默认关闭，与 Java 一致。Rust 每 25 秒复核连接凭据，登出、禁用、令牌过期后主动断开。Java 的 WebSocket 只在握手时校验；Java 的 SSE 握手时记下令牌到期时间，心跳时到期即发 `TOKEN_INVALID` 断开（`SseHeartbeatScheduler`），但不感知登出、禁用和撤销；慢连接按 256 条有界队列判定后移除（Java WebSocket 用 `ConcurrentWebSocketSessionDecorator` 5 秒发送超时、100 KB 缓冲）。
 - 文件存储：
   - LOCAL 在 Java 词法检查之上解析符号链接，读写删都不能经链接逃出基础目录（越界报 1_001_003_003），写入先写临时文件再改名，目标是符号链接时替换链接本身；Java 只做 `normalize` + `startsWith`，会跟随链接。基础路径本身由持有 `infra:file-config:*` 权限的管理员配置，与 Java 相同。
-  - 元数据一致性见 [AGENTS.md](AGENTS.md) 第 7 节「事务」：DB 存储器的内容与记录同事务（Java 不在事务里）；外置存储登记失败会补偿删除对象（同一对象还有本进程进行中的同日同名上传或在用记录时保留；只协调本进程，多实例同时上传同日同名文件时一个实例的补偿仍可能删掉另一实例刚写入、尚未登记的对象，Java 不补偿、只留孤儿对象）；删除时同 `(configId, path)` 还有在用记录（同日同名重复上传会覆盖同一对象）则只删记录、保留对象，Java 直接删对象；批量删除逐个提交，Java 先删全部对象再一次删记录。
+  - 元数据一致性见 [AGENTS.md](AGENTS.md) 第 7 节「事务」：DB 存储器的内容与记录同事务（Java 不在事务里）；外置存储登记失败与 Java 一样保留对象，SFTP 远端文件缺失时删除报错并保留记录；删除时同 `(configId, path)` 还有在用记录（同日同名重复上传会覆盖同一对象）则只删记录、保留对象，Java 直接删对象（保留 Rust 的共享数据保护，待 Opus 复审）；批量删除逐个提交，Java 先删全部对象再一次删记录。
   - 删除幂等：SFTP 文件不存在视为成功（Java `rm` 报 500），S3 404 视为成功。下载不存在的文件：LOCAL、FTP、DB 为 404，SFTP、S3 与 Java 一样为 500。
   - FTP、SFTP 每次操作新建连接（Java 上传复用长连接）；超时为连接 3 秒、单步 10 秒、传输整体 300 秒（Java 为 SO 超时 10 秒）。SFTP 不支持 Java 额外开启的 `ssh-dss` 主机密钥算法。FTP 主动模式按 suppaftp 实现，未在容器网络下验证。
   - S3 服务端上传、删除、下载用查询串签名（15 分钟，`UNSIGNED-PAYLOAD`），Java SDK 用请求头签名；预签名 URL（24 小时）、domain、region、预签名节点的推导与 Java 一致。只验证了 MinIO 路径风格（公开与私有桶）和公网 HTTPS 握手；阿里云、腾讯云、七牛、AWS 等真实账号的虚拟主机风格未验证。

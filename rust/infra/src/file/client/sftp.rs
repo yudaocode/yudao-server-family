@@ -6,8 +6,7 @@
 //! - 每次操作新建 SSH 会话，用完断开；
 //! - 上传：逐级建目录（hutool `mkDirs`），覆盖写入；
 //! - 下载：与 Java 一样文件不存在也报错（500），不返回 404；
-//! - 删除：文件不存在视为成功（Java 的 `rm` 报 500）。差异是为了删除可以在部分失败后重试，
-//!   见 `service::delete_file`。
+//! - 删除：远端文件缺失仍按 Java 的 `rm` 报 500，服务层回滚记录删除。
 
 use std::future::Future;
 use std::sync::Arc;
@@ -17,8 +16,6 @@ use russh::Disconnect;
 use russh::client::{Config, Handle, Handler};
 use russh::keys::PublicKeyOrCertificate;
 use russh_sftp::client::SftpSession;
-use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::protocol::StatusCode;
 use yudao_framework::{Error, Result};
 
 use super::config::ClientConfig;
@@ -79,10 +76,6 @@ impl Connection {
         })
         .await;
     }
-}
-
-fn is_missing(error: &SftpError) -> bool {
-    matches!(error, SftpError::Status(status) if status.status_code == StatusCode::NoSuchFile)
 }
 
 impl<'a> SftpClient<'a> {
@@ -184,15 +177,13 @@ impl<'a> SftpClient<'a> {
     pub(super) async fn delete(&self, path: &str) -> Result<()> {
         let full = self.remote(path);
         let connection = self.connect().await?;
-        let result =
-            match tokio::time::timeout(COMMAND_TIMEOUT, connection.sftp.remove_file(full.as_str()))
-                .await
-            {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(error)) if is_missing(&error) => Ok(()),
-                Ok(Err(error)) => Err(Error::internal(format!("SFTP 删除文件失败：{error}"))),
-                Err(_) => Err(Error::internal("SFTP 删除文件超时")),
-            };
+        // Java SftpFileClient.rm 的文件缺失也是错误，保留元数据以供排查。
+        let result = timed(
+            "删除文件",
+            COMMAND_TIMEOUT,
+            connection.sftp.remove_file(full.as_str()),
+        )
+        .await;
         connection.close().await;
         result
     }
