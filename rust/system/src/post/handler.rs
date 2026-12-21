@@ -148,13 +148,13 @@ async fn query_post_page(
     permission_code: &str,
     export: bool,
 ) -> Result<PageResult<PostModel>> {
+    let status = params.prop_i32("status")?;
     let mut page = params.page_param()?;
     if export {
         page = page.without_paging();
     }
     let code = params.prop_string("code");
     let name = params.prop_string("name");
-    let status = params.prop_i32("status")?;
     auth.has_permission(permission_code).await?;
     service::get_post_page(
         &ctx.db,

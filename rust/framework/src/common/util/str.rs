@@ -26,6 +26,11 @@ pub fn is_java_whitespace(c: char) -> bool {
         | '\u{2008}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{205f}' | '\u{3000}')
 }
 
+/// Spring `StringUtils.hasText`，用于 `likeIfPresent` 等只排除纯空白的条件。
+pub fn has_text(text: &str) -> bool {
+    !text.chars().all(is_java_whitespace)
+}
+
 /// hutool `CharUtil.isBlankChar`。
 pub fn is_hutool_blank(c: char) -> bool {
     is_java_whitespace(c)

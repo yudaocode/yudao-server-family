@@ -12,7 +12,7 @@ use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
 
 use super::dto::{RoleRespVo, RoleSaveReqVo};
-use super::repo::RolePageQuery;
+use super::repo::{RolePage, RolePageQuery};
 use super::service::RoleService;
 use crate::Ctx;
 use crate::dict::load_dict_table;
@@ -120,6 +120,20 @@ async fn get_role_page(
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
+fn role_page(params: &RequestParams) -> Result<RolePage> {
+    let field = |name: &str, default| {
+        if params.all(name).is_empty() {
+            Ok(Some(default))
+        } else {
+            params.prop_i32(name)
+        }
+    };
+    Ok(RolePage {
+        number: field("pageNo", 1)?,
+        size: field("pageSize", 10)?,
+    })
+}
+
 /// 分页与导出共用的查询；导出在参数校验之后不分页。
 async fn query_role_page(
     ctx: &Ctx,
@@ -129,15 +143,21 @@ async fn query_role_page(
     permission_code: &str,
     export: bool,
 ) -> Result<PageResult<RoleModel>> {
-    let mut page = params.page_param()?;
-    if export {
-        page = page.without_paging();
-    }
     let query = RolePageQuery {
         name: params.prop_string("name"),
         code: params.prop_string("code"),
         status: params.prop_i32("status")?,
         create_time: params.prop_datetime_range("createTime")?,
+    };
+    // 只有导出标了 @Valid。分页接口保留显式空值，鉴权通过后才进入 MyBatis-Plus 的拆箱逻辑。
+    let page = if export {
+        params.page_param()?;
+        RolePage {
+            number: Some(1),
+            size: Some(-1),
+        }
+    } else {
+        role_page(params)?
     };
     auth.has_permission(permission_code).await?;
     RoleService::new(ctx, caller)
@@ -206,4 +226,20 @@ async fn get_simple_role_list(
     Ok(CommonResult::success(Some(
         list.into_iter().map(Into::into).collect(),
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn role_page_only_defaults_missing_values() {
+        let bind = |query| role_page(&RequestParams::from_query(query));
+        let page = bind("").unwrap();
+        assert_eq!((page.number, page.size), (Some(1), Some(10)));
+        let page = bind("pageNo=&pageSize=-1").unwrap();
+        assert_eq!((page.number, page.size), (None, Some(-1)));
+        assert_eq!(bind("pageSize=-5").unwrap().size, Some(-5));
+        assert!(bind("pageSize=a").is_err());
+    }
 }

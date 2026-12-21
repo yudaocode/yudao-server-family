@@ -3,10 +3,12 @@
 use chrono::NaiveDateTime;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder,
 };
 use yudao_framework::Result;
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{mark_deleted_by, not_deleted, select_one};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
@@ -55,6 +57,11 @@ pub(crate) async fn select_list_by_status<C: ConnectionTrait>(
         .await?)
 }
 
+pub(crate) struct RolePage {
+    pub number: Option<i32>,
+    pub size: Option<i32>,
+}
+
 pub(crate) struct RolePageQuery {
     pub name: Option<String>,
     pub code: Option<String>,
@@ -66,21 +73,46 @@ pub(crate) struct RolePageQuery {
 pub(crate) async fn select_page<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
-    page: PageParam,
+    page: RolePage,
     query: RolePageQuery,
 ) -> Result<PageResult<Model>> {
     let mut select = scoped(tenant);
-    if let Some(name) = query.name.filter(|value| !value.is_empty()) {
+    if let Some(name) = query.name.filter(|value| has_text(value)) {
         select = select.filter(Column::Name.contains(name));
     }
-    if let Some(code) = query.code.filter(|value| !value.is_empty()) {
+    if let Some(code) = query.code.filter(|value| has_text(value)) {
         select = select.filter(Column::Code.contains(code));
     }
     if let Some(status) = query.status {
         select = select.filter(Column::Status.eq(status));
     }
     select = select.filter(between(Column::CreateTime, query.create_time));
-    paginate(select.order_by_asc(Column::Sort), db, page).await
+    let select = select.order_by_asc(Column::Sort);
+    let size = page
+        .size
+        .ok_or_else(|| yudao_framework::Error::internal("pageSize 为空"))?;
+    // BaseMapperX 的 -1 直接查全部，不读取 pageNo。其它负值由分页插件跳过计数与 LIMIT。
+    if size == -1 {
+        return paginate(select, db, PageParam::default().without_paging()).await;
+    }
+    let number = page
+        .number
+        .ok_or_else(|| yudao_framework::Error::internal("pageNo 为空"))?;
+    if size < 0 {
+        return Ok(PageResult::new(select.all(db).await?, 0));
+    }
+    if size == 0 {
+        return Ok(PageResult::new(Vec::new(), select.count(db).await?));
+    }
+    paginate(
+        select,
+        db,
+        PageParam {
+            page_no: number.max(1) as u64,
+            page_size: size as u64,
+        },
+    )
+    .await
 }
 
 pub(crate) async fn insert<C: ConnectionTrait>(

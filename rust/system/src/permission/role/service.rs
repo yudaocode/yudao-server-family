@@ -4,7 +4,7 @@
 
 use sea_orm::{ActiveValue::Set, ConnectionTrait, TransactionTrait};
 use yudao_framework::common::enums::common_status;
-use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::pojo::PageResult;
 use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::operatelog::{Diff, OperateLog};
 use yudao_framework::security::Caller;
@@ -12,7 +12,7 @@ use yudao_framework::tenant::TenantCtx;
 use yudao_framework::{Error, Result};
 
 use super::dto::RoleSaveReqVo;
-use super::repo::{self, RolePageQuery};
+use super::repo::{self, RolePage, RolePageQuery};
 use crate::Ctx;
 use crate::entity::role::{self, Column};
 use crate::enums::error_code::{
@@ -230,7 +230,7 @@ impl<'a> RoleService<'a> {
 
     pub(crate) async fn get_role_page(
         &self,
-        page: PageParam,
+        page: RolePage,
         query: RolePageQuery,
     ) -> Result<PageResult<role::Model>> {
         repo::select_page(&self.ctx.db, &self.caller.tenant, page, query).await

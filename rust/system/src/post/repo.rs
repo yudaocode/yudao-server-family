@@ -7,6 +7,7 @@ use sea_orm::{
 };
 use yudao_framework::Result;
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{mark_deleted_by, not_deleted, select_one};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
@@ -78,10 +79,10 @@ pub(super) async fn select_page<C: ConnectionTrait>(
     status: Option<i32>,
 ) -> Result<PageResult<Model>> {
     let mut select = scoped(tenant);
-    if let Some(code) = code.filter(|value| !value.is_empty()) {
+    if let Some(code) = code.filter(|value| has_text(value)) {
         select = select.filter(Column::Code.contains(code));
     }
-    if let Some(name) = name.filter(|value| !value.is_empty()) {
+    if let Some(name) = name.filter(|value| has_text(value)) {
         select = select.filter(Column::Name.contains(name));
     }
     if let Some(status) = status {
