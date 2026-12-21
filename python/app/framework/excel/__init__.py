@@ -6,9 +6,23 @@ from __future__ import annotations
 import dataclasses
 
 from app.framework.common.pojo import PAGE_SIZE_NONE, PageParam
-from app.framework.excel.dict_convert import dict_cell, dict_int, java_string
+from app.framework.excel.dict_convert import dict_cell, dict_int, java_string, multi_dict_cell
 from app.framework.excel.read import MAX_UNZIPPED_BYTES, ExcelFormatError, Row, UnsupportedFormatError, read
-from app.framework.excel.write import CONTENT_TYPE, EMPTY, Cell, Sheet, date_time, integer, long, text, write
+from app.framework.excel.write import (
+    CONTENT_TYPE,
+    EMPTY,
+    Cell,
+    Sheet,
+    boolean,
+    date_cell,
+    date_time,
+    integer,
+    long,
+    numeric,
+    text,
+    time_cell,
+    write,
+)
 
 
 def export_page(page: PageParam) -> PageParam:
@@ -25,6 +39,8 @@ __all__ = [
     "Row",
     "Sheet",
     "UnsupportedFormatError",
+    "boolean",
+    "date_cell",
     "date_time",
     "dict_cell",
     "dict_int",
@@ -32,7 +48,10 @@ __all__ = [
     "integer",
     "java_string",
     "long",
+    "multi_dict_cell",
+    "numeric",
     "read",
     "text",
+    "time_cell",
     "write",
 ]

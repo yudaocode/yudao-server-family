@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from app.framework.dict import Dicts
 from app.framework.excel.write import EMPTY, Cell, text
@@ -27,6 +28,22 @@ async def dict_cell(dicts: Dicts, dict_type: str, value: object) -> Cell:
         return EMPTY
     label = await dicts.parse_label(dict_type, key)
     return text("" if label is None else label)
+
+
+async def multi_dict_cell(dicts: Dicts, dict_type: str, values: Sequence[object] | None) -> Cell:
+    """MultiDictConvert：过滤空值，按原顺序以顿号连接；任意值找不到时整格写空串。"""
+    if values is None:
+        return EMPTY
+    labels: list[str] = []
+    for value in values:
+        key = java_string(value)
+        if key is None or not key.strip():
+            continue
+        label = await dicts.parse_label(dict_type, key.strip())
+        if label is None:
+            return text("")
+        labels.append(label)
+    return text("、".join(labels))
 
 
 async def dict_int(dicts: Dicts, dict_type: str, label: str | None) -> int | None:

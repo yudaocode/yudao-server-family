@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import io
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -14,13 +15,18 @@ from app.framework.excel import (
     ExcelFormatError,
     Sheet,
     UnsupportedFormatError,
+    boolean,
+    date_cell,
     date_time,
     dict_cell,
     dict_int,
     integer,
     long,
+    multi_dict_cell,
+    numeric,
     read,
     text,
+    time_cell,
     write,
 )
 from app.framework.excel.read import column_index
@@ -228,8 +234,30 @@ async def test_dicts() -> None:
     ):
         assert await dict_cell(dicts, dict_type, value) == text(want)
     assert await dict_cell(dicts, "status", None) == EMPTY
+    assert await multi_dict_cell(dicts, "status", None) == EMPTY
+    assert await multi_dict_cell(dicts, "status", [" 1", None, "", 0, 1]) == text("关闭、开启、关闭")
+    assert await multi_dict_cell(dicts, "status", [1, 99]) == text("")
     assert await dict_int(dicts, "status", "重复") == 1
     assert await dict_int(dicts, "status", "无") is None
     assert await dict_int(dicts, "status", None) is None
     with pytest.raises(ValueError):
         await dict_int(dicts, "bool", "非整数")
+
+
+def test_generated_column_types() -> None:
+    """固定 Java ExcelUtils 实跑中 LocalDate 的日期格式与 LocalTime 的 1970-01-01 基准。"""
+    sheet = Sheet("数据", "金额", "开关", "日期", "时刻")
+    sheet.add(numeric(Decimal("123.450")), boolean(True), date_cell(date(2026, 2, 3)), time_cell(time(10, 20, 30)))
+    sheet.add(numeric(0.125), boolean(False), date_cell(None), time_cell(None))
+    files = unzip(sheet.xlsx())
+    xml = files["xl/worksheets/sheet1.xml"]
+    assert '<c r="A2"><v>123.450</v></c>' in xml
+    assert '<c r="B2" t="b"><v>1</v></c>' in xml
+    assert '<c r="C2" s="3"><v>46056</v></c>' in xml
+    assert '<c r="D2" s="4"><v>25569.430902777778</v></c>' in xml
+    assert '<c r="A3"><v>0.125</v></c>' in xml
+    assert '<c r="B3" t="b"><v>0</v></c>' in xml
+    assert 'formatCode="yyyy-MM-dd"' in files["xl/styles.xml"]
+    assert 'formatCode="HH:mm:ss"' in files["xl/styles.xml"]
+    with pytest.raises(ValueError):
+        numeric(float("inf"))

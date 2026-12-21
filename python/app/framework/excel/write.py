@@ -21,7 +21,8 @@ import re
 import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
+from decimal import Decimal
 from enum import Enum
 from xml.sax.saxutils import escape as _xml_escape
 
@@ -44,6 +45,9 @@ class _Kind(Enum):
     TEXT = 1
     NUMBER = 2
     DATE_TIME = 3
+    BOOLEAN = 4
+    DATE = 5
+    TIME = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +56,7 @@ class Cell:
 
     kind: _Kind
     text: str = ""
-    number: int = 0
+    number: int | float | Decimal = 0
     time: datetime | None = None
 
     def width(self) -> int | None:
@@ -61,7 +65,9 @@ class Cell:
             return len(self.text.encode("utf-8", "replace"))
         if self.kind is _Kind.NUMBER:
             return len(str(self.number))
-        if self.kind is _Kind.DATE_TIME:
+        if self.kind is _Kind.BOOLEAN:
+            return 4 if self.number else 5
+        if self.kind in (_Kind.DATE_TIME, _Kind.DATE, _Kind.TIME):
             assert self.time is not None
             return len(java_local_date_time(self.time))
         return None
@@ -83,6 +89,28 @@ def long(value: int | None) -> Cell:
 def integer(value: int | bool | None) -> Cell:
     """Java Integer（以及 Short、Byte）：数值单元格。"""
     return EMPTY if value is None else Cell(_Kind.NUMBER, number=int(value))
+
+
+def numeric(value: Decimal | float | None) -> Cell:
+    """Java BigDecimal、Double、Float 写数值。"""
+    if value is None:
+        return EMPTY
+    if not Decimal(value).is_finite():
+        raise ValueError("Excel 不支持非有限数字")
+    return Cell(_Kind.NUMBER, number=value)
+
+
+def boolean(value: bool | None) -> Cell:
+    return EMPTY if value is None else Cell(_Kind.BOOLEAN, number=int(value))
+
+
+def date_cell(value: date | None) -> Cell:
+    return EMPTY if value is None else Cell(_Kind.DATE, time=datetime.combine(value, time()))
+
+
+def time_cell(value: time | None) -> Cell:
+    """Fesod LocalTime 以 1970-01-01 作为日期，仅显示时间。"""
+    return EMPTY if value is None else Cell(_Kind.TIME, time=datetime.combine(date(1970, 1, 1), value))
 
 
 def date_time(value: datetime | None) -> Cell:
@@ -168,10 +196,13 @@ class Sheet:
                     data.append(f'<c r="{ref}"{style} t="s"><v>{shared.index(cell.text)}</v></c>')
                 elif cell.kind is _Kind.NUMBER:
                     data.append(f'<c r="{ref}"><v>{cell.number}</v></c>')
-                elif cell.kind is _Kind.DATE_TIME:
+                elif cell.kind is _Kind.BOOLEAN:
+                    data.append(f'<c r="{ref}" t="b"><v>{cell.number}</v></c>')
+                elif cell.kind in (_Kind.DATE_TIME, _Kind.DATE, _Kind.TIME):
                     assert cell.time is not None
                     serial = _serial_text(excel_serial(cell.time))
-                    data.append(f'<c r="{ref}" s="{_STYLE_DATE_TIME}"><v>{serial}</v></c>')
+                    date_style = {_Kind.DATE_TIME: _STYLE_DATE_TIME, _Kind.DATE: 3, _Kind.TIME: 4}[cell.kind]
+                    data.append(f'<c r="{ref}" s="{date_style}"><v>{serial}</v></c>')
             data.append("</row>")
 
         write_row(1, [text(header) for header in self.headers], True)
@@ -313,10 +344,11 @@ _WORKBOOK_RELS_XML = (
     'Target="sharedStrings.xml"/></Relationships>'
 )
 
-# cellXfs：0 默认，1 表头（Fesod DefaultStyle#headCellStyle），2 日期（yyyy-MM-dd HH:mm:ss）
+# cellXfs：0 默认，1 表头（Fesod DefaultStyle#headCellStyle），2 日期时间，3 日期，4 时间
 _STYLES_XML = (
     _XML_HEADER + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-    '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd\\ hh:mm:ss"/></numFmts>'
+    '<numFmts count="3"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd\\ hh:mm:ss"/>'
+    '<numFmt numFmtId="165" formatCode="yyyy-MM-dd"/><numFmt numFmtId="166" formatCode="HH:mm:ss"/></numFmts>'
     '<fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font>'
     '<font><b/><sz val="14"/><name val="宋体"/></font></fonts>'
     '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
@@ -326,10 +358,12 @@ _STYLES_XML = (
     '<top style="thin"><color indexed="8"/></top><bottom style="thin"><color indexed="8"/></bottom><diagonal/>'
     "</border></borders>"
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-    '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    '<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
     '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" '
     'applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/><protection locked="1"/></xf>'
-    '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
+    '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    '<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
     "</styleSheet>"
 )
