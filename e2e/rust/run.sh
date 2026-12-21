@@ -380,6 +380,8 @@ if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 else
   DATABASE_URL="mysql://$DB_URL_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+  # OceanBase 4.4 默认 open_cursors=50，SQLx 默认缓存 100 条预处理语句。
+  if [[ "$DB_KIND" == oceanbase ]]; then DATABASE_URL+="?statement-cache-capacity=32"; fi
 fi
 
 REDIS_CONTAINER_ID="$(docker_cmd run -d \
