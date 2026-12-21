@@ -48,7 +48,7 @@
 - 路径、方法、参数位置、权限码、错误码与文案、表结构沿用 Java。命名和目录按各语言的习惯。
 - 领域名沿用 Java：能和 Java 一一对应的业务小模块和公开能力，模块、目录和公开入口优先用固定 Java 基线的同一个领域词，方便迁移用户按 Java 名直接搜到；大小写、单复数和文件组织仍按本语言习惯。例如（9be291b8）：地区树与 IP 查询在 Java 是 system 的 `controller/admin/ip`（`AreaController`），对应模块叫 ip；在线推送在 Java 是 `framework.websocket`、`framework.sse` 两个包，infra 对外是 `api/websocket` 的 `WebSocketSenderApi` 和 `api/sse` 的 `SseSenderApi`，对应 websocket、sse 两个领域和各自的发送入口，不另立 push；定时任务是 infra 的 `job`（`JobController`、`JobLogController`）。目录层级与各领域落点见第 9 节，已有目录按第 10 节分批迁移。
 - 六种语言为框架能力命名时，先核对固定 Java 基线对应的 starter 和实际子包，沿用同一领域词，目录层次按本语言惯例。例：认证用 `security`，通用限流对应 `protection` starter 的 `ratelimiter`，字段脱敏和 API 报文加解密分别对应 `web` starter 的 `desensitize`、`encrypt`。日志字段遮蔽归日志模块，数据库字段加解密对照 MyBatis 的 `EncryptTypeHandler`，业务专用实现留在所属业务。尚未实现的能力等实际实现时建立对应目录，不预建空目录或空实现。
-- 数据库使用仓库根 `sql/` 中从 `ruoyi-vue-pro` 的 `e9cd6d02f397bb0d9a7b52ad73d97381724f240b` 复制的初始化脚本。MySQL、PostgreSQL、金仓、瀚高、openGauss、OceanBase、Oracle、达梦、SQL Server 保留上游结构，沿用双库基线中 25 条配置数据的脱敏规则。脚本入库和应用兼容分别验收。应用启动时只读检查，不建表、不改表。测试在专用数据库里自建测试数据。
+- 数据库使用仓库根 `sql/` 中从 `ruoyi-vue-pro` 的 `master-jdk25` 提交 `afab7ede4bebf8e2931a6557d0c15d6c55d0d51c` 复制的初始化脚本。MySQL、PostgreSQL、金仓、瀚高、openGauss、OceanBase、Oracle、达梦、SQL Server 保留上游结构，沿用双库基线中 25 条配置数据的脱敏规则。脚本入库和应用兼容分别验收。应用启动时只读检查，不建表、不改表。测试在专用数据库里自建测试数据。
 - 应用启动时只读检查所需的表和列，不建表，也不改表。
 - 访问带 `tenant_id` 的表时，查询、计数、更新、删除和联表都带租户条件。忽略租户要显式写出并说明原因。新增这类访问时，补一个两租户互不可见的用例。
 - 数据权限的范围条件，列表、计数和导出共用同一份。
