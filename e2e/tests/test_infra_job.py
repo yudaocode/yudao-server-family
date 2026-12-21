@@ -44,6 +44,7 @@ from job_fixtures import (
     ONLY_NORMAL,
     SEED_UNKNOWN,
     SERVER_ZONE,
+    STARTUP_UNKNOWN,
     STATUS_EQUALS,
     STATUS_INVALID,
     call,
@@ -348,17 +349,18 @@ class JobExecutionTest(unittest.TestCase):
 
     def test_startup_skip_and_sync_schedules_unknown_handlers(self):
         seeds = ", ".join(sql_string(name) for name in SEED_UNKNOWN)
-        seed_ids = [int(r[0]) for r in run_sql(
-            f"SELECT id FROM infra_job WHERE handler_name IN ({seeds}) AND status = 1 AND deleted = 0 ORDER BY id;")]
-        self.assertEqual(len(seed_ids), 4)
-        id_list = ", ".join(map(str, seed_ids))
-        # 启动时不调度处理器未登记的开启任务（ai2IndexJob 每 5 秒）：服务已运行一段时间，仍没有它们的日志
-        self.assertEqual(count(f"SELECT COUNT(*) FROM infra_job_log WHERE job_id IN ({id_list});"), 0)
+        rows = run_sql(f"SELECT handler_name, id FROM infra_job WHERE handler_name IN ({seeds}) "
+                       "AND status = 1 AND deleted = 0;")
+        self.assertCountEqual([name for name, _ in rows], SEED_UNKNOWN)
+        seed_ids = {name: int(job_id) for name, job_id in rows}
+        id_list = ", ".join(map(str, seed_ids.values()))
 
         handler = "e2eMissing" + tag()
         job_id = insert_job(handler, 1, "* * * * * ?", retry_count=2, retry_interval=100)
         try:
             time.sleep(1.5)
+            # 跨过至少一个触发点，确认启动时跳过了处理器未登记的开启任务。
+            self.assertEqual(count(f"SELECT COUNT(*) FROM infra_job_log WHERE job_id IN ({id_list});"), 0)
             self.assertEqual(job_logs(job_id), [], "直接写库的任务在同步前不调度")
             # 「同步」按库重建调度：处理器未登记的开启任务也调度，到点写失败日志并按次数重试
             self.assertEqual(call("POST", "/infra/job/sync"), ok(True))
@@ -367,8 +369,11 @@ class JobExecutionTest(unittest.TestCase):
             self.assertEqual([(log["executeIndex"], log["status"], log["result"]) for log in logs[:3]],
                              [(1, 2, message), (2, 2, message), (3, 2, message)])
             self.assertTrue(all(log["ended"] and log["durationOk"] and log["handlerParam"] is None for log in logs[:3]))
-            seed_logs = wait_logs(seed_ids[0], lambda rows: len(rows) >= 1, timeout=8)
-            self.assertTrue(seed_logs, "同步后 ai2IndexJob 应按 0/5 秒调度")
+            seed_logs = wait_logs(seed_ids[STARTUP_UNKNOWN], lambda rows: rows and rows[0]["ended"], timeout=8)
+            self.assertTrue(seed_logs and seed_logs[0]["ended"], "同步后启动夹具应按秒触发")
+            self.assertEqual(seed_logs[0]["status"], 2)
+            self.assertEqual(seed_logs[0]["result"],
+                             f"NoSuchBeanDefinitionException: No bean named '{STARTUP_UNKNOWN}' available")
 
             # 暂停后不再触发（等进行中的重试结束）
             self.assertEqual(call("PUT", "/infra/job/update-status", id=job_id, status=2), ok(True))
@@ -378,10 +383,9 @@ class JobExecutionTest(unittest.TestCase):
             self.assertEqual(len(job_logs(job_id)), settled)
         finally:
             soft_delete(job_id)
-            # 恢复种子：先暂停并同步停止调度，再改回开启（不同步，调度保持停止，与启动后一致）
-            run_sql(f"UPDATE infra_job SET status = 2 WHERE id IN ({id_list});")
-            call("POST", "/infra/job/sync")
-            run_sql(f"UPDATE infra_job SET status = 1 WHERE id IN ({id_list});")
+            soft_delete(seed_ids[STARTUP_UNKNOWN])
+            with paused_seeds():
+                call("POST", "/infra/job/sync")
 
     def test_job_log_date_binding(self):
         # 执行日志分页的 beginTime/endTime（@DateTimeFormat yyyy-MM-dd HH:mm:ss，格式不对时回退 ISO

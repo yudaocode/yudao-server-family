@@ -361,6 +361,8 @@ else
   DB_VERSION="$DB_KIND $(db_query 'SELECT VERSION()')"
 fi
 log "$DB_VERSION 已就绪"
+source "$REPO_ROOT/e2e/support/job-fixture.sh"
+seed_startup_job db_query "$DB_KIND"
 # 按部署步骤执行 go/deploy/postgresql-after-import.sql：原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，
 # 而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」角色，不执行时首次经接口新建租户报 1_002_002_001。
 # 脚本只前移序列、可重复执行，根 SQL 不改（见 go/AGENTS.md 第 13 节）；此时服务尚未启动，没有其它写入方。

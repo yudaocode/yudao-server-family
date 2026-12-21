@@ -21,7 +21,8 @@ BEAN_NOT_EXISTS = error(1_001_001_006, "定时任务的处理器 Bean 不存在�
 
 DEMO_JOB_ID = 33  # 种子：demoJob，暂停
 CLEAN_JOB_ID = 27  # 种子：jobLogCleanJob，暂停
-SEED_UNKNOWN = ("ai2IndexJob", "ai2FileCleanupJob", "ai2WorkflowDatasetJob", "cmsCensusDispatchJob")  # 种子中开启的
+STARTUP_UNKNOWN = "e2eStartupMissingJob"  # job-fixture.sh 在服务启动前写入
+SEED_UNKNOWN = (STARTUP_UNKNOWN, "cmsCensusDispatchJob")
 # 服务换算 Cron 的时区：--server-env YUDAO_TIME_ZONE，未设置时为服务默认的 Asia/Shanghai
 SERVER_ZONE = zoneinfo.ZoneInfo(server_env().get("YUDAO_TIME_ZONE") or "Asia/Shanghai")
 

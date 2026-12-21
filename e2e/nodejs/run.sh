@@ -358,6 +358,8 @@ else
   DB_VERSION="$DB_KIND $(db_query 'SELECT VERSION()')"
 fi
 log "$DB_VERSION 已就绪"
+source "$REPO_ROOT/e2e/support/job-fixture.sh"
+seed_startup_job db_query "$DB_KIND"
 if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
   if [[ "$DB_KIND" == opengauss ]]; then
     opengauss_after_import db_query

@@ -496,6 +496,8 @@ wait_server() {
 }
 
 run_e2e() {
+  source "$REPO_ROOT/e2e/support/job-fixture.sh"
+  seed_startup_job db_query "$DB_KIND"
   start_server blockPuzzle "$RUN_DIR/server-block-puzzle.log"
   wait_server "$STARTED_PID" "$RUN_DIR/server-block-puzzle.log"
   BASE_URL=$READY_URL

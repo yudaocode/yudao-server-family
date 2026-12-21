@@ -443,6 +443,8 @@ if [[ $SKIP_HTTP -eq 1 ]]; then
   log "跳过 HTTP 用例（${DB_VERSION}，Redis ${REDIS_VERSION}）"
   exit 0
 fi
+source "$REPO_ROOT/e2e/support/job-fixture.sh"
+seed_startup_job db_query "$DB_KIND" ${MODULES[@]+"${MODULES[@]}"}
 
 # 文件存储（--file-storage）：本轮网络里的 MinIO、SFTP、FTP。服务用容器名访问；用例进程用映射到 127.0.0.1 的端口
 FILE_STORAGE_ENV=()
