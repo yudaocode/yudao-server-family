@@ -83,10 +83,24 @@ internal sealed class InvalidUtf8CloseReasonStream(Stream inner) : Stream
     public override void Write(byte[] buffer, int offset, int count) => inner.Write(Rewrite(buffer.AsMemory(offset, count)).Span);
 
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-        inner.WriteAsync(Rewrite(buffer.AsMemory(offset, count)), cancellationToken).AsTask();
+        WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
-        inner.WriteAsync(Rewrite(buffer), cancellationToken);
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        var frame = Rewrite(buffer);
+        return frame.Equals(buffer) ? inner.WriteAsync(buffer, cancellationToken) : WriteInvalidCloseAsync(cancellationToken);
+    }
+
+    private async ValueTask WriteInvalidCloseAsync(CancellationToken cancellationToken)
+    {
+        // ManagedWebSocket 在这个写操作返回后立即 Abort。Kestrel 的 WriteAsync 只保证进发送队列，
+        // 此时中断可能让客户端直接读到 EOF。与会话主动关闭一样，等对端回帧或断开，最长 CloseWait。
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(WebSocketSession.CloseWait);
+        await inner.WriteAsync(ReasonClose, timeout.Token).ConfigureAwait(false);
+        // 客户端关闭帧最多含 2 字节头、4 字节掩码和 125 字节载荷。
+        await inner.ReadAsync(new byte[2 + 4 + 125], timeout.Token).ConfigureAwait(false);
+    }
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 

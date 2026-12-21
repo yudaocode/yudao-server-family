@@ -33,11 +33,14 @@ public class InvalidUtf8CloseReasonTests
         Assert.Equal("pong", global::System.Text.Encoding.UTF8.GetString(buffer, 0, pong.Count));
 
         await client.SendAsync(new byte[] { 0xFF, 0xFE }, WebSocketMessageType.Text, true, cancel);
-        await Assert.ThrowsAsync<WebSocketException>(async () => await server.ReceiveAsync(new byte[16], cancel));
+        var receive = Assert.ThrowsAsync<WebSocketException>(async () => await server.ReceiveAsync(new byte[16], cancel));
         var closed = await client.ReceiveAsync(buffer, cancel);
         Assert.Equal(WebSocketMessageType.Close, closed.MessageType);
         Assert.Equal(WebSocketCloseStatus.InvalidPayloadData, client.CloseStatus);
         Assert.Equal(InvalidUtf8CloseReasonStream.Reason, client.CloseStatusDescription);
+        Assert.False(receive.IsCompleted);
+        await client.CloseOutputAsync(WebSocketCloseStatus.InvalidPayloadData, "", cancel);
+        await receive;
     }
 
     [Fact]
