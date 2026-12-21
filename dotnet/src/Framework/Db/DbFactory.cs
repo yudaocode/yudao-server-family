@@ -283,7 +283,7 @@ public sealed class DbFactory
 
     /// <summary>
     /// 把 <c>postgres://</c>（或 <c>postgresql://</c>）<c>用户:密码@主机:端口/库名[?参数]</c> 转成 Npgsql 连接串。参数只认
-    /// <c>sslmode</c>（libpq 的取值，默认 prefer）与 <c>application_name</c>，其它参数启动失败、不静默忽略。
+    /// <c>sslmode</c>（libpq 的取值，默认 prefer）、<c>application_name</c> 与 <c>pooling</c>（默认 true），其它参数启动失败、不静默忽略。
     /// PostgreSQL 的 UPDATE 本来就返回匹配的行数（值不变也算），与 MySQL 侧的 found rows 一致。
     /// </summary>
     public static string PostgreSqlConnectionString(string url, int maxPoolSize)
@@ -325,11 +325,20 @@ public sealed class DbFactory
                         _ => throw new FormatException("YUDAO_DATABASE_URL 的 sslmode 只能是 disable、allow、prefer、require、verify-ca、verify-full"),
                     };
                     break;
+                case "pooling":
+                    // openGauss 5 不支持 Npgsql 复用连接前执行的 DISCARD ALL，可显式关闭连接池。
+                    builder.Pooling = value switch
+                    {
+                        "true" => true,
+                        "false" => false,
+                        _ => throw new FormatException("YUDAO_DATABASE_URL 的 pooling 只能是 true、false"),
+                    };
+                    break;
                 case "application_name":
                     builder.ApplicationName = value;
                     break;
                 default:
-                    throw new FormatException("YUDAO_DATABASE_URL 的 PostgreSQL 参数只支持 sslmode、application_name");
+                    throw new FormatException("YUDAO_DATABASE_URL 的 PostgreSQL 参数只支持 sslmode、application_name、pooling");
             }
         }
         return builder.ConnectionString;

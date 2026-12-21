@@ -56,6 +56,9 @@ public class DbFactoryTests
         builder = new NpgsqlConnectionStringBuilder(DbFactory.PostgreSqlConnectionString(
             "postgresql://u:p@h/db?sslmode=verify-full&application_name=yudao%20dotnet", 1));
         Assert.Equal((5432, SslMode.VerifyFull, "yudao dotnet"), (builder.Port, builder.SslMode, builder.ApplicationName));
+        Assert.True(builder.Pooling);
+        Assert.False(new NpgsqlConnectionStringBuilder(DbFactory.PostgreSqlConnectionString("postgres://u:p@h/db?pooling=false", 1)).Pooling);
+        Assert.Throws<FormatException>(() => DbFactory.PostgreSqlConnectionString("postgres://u:p@h/db?pooling=bogus", 1));
         Assert.Throws<FormatException>(() => DbFactory.PostgreSqlConnectionString("postgres://u:p@h/db?sslmode=bogus", 1));
         Assert.Throws<FormatException>(() => DbFactory.PostgreSqlConnectionString("postgres://u:p@h/db?search_path=x", 1));
         Assert.Throws<FormatException>(() => DbFactory.PostgreSqlConnectionString("postgres://u:p@h/", 1));

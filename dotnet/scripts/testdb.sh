@@ -224,6 +224,7 @@ testdb_start() {
 
   if [[ "$TESTDB_DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     TESTDB_DATABASE_URL="postgres://$TESTDB_DB_USER:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME"
+    if [[ "$TESTDB_DB_KIND" == opengauss ]]; then TESTDB_DATABASE_URL+="?pooling=false"; fi
   else
     local url_user="$TESTDB_DB_USER"
     if [[ "$TESTDB_DB_KIND" == oceanbase ]]; then url_user+="%40test"; fi
