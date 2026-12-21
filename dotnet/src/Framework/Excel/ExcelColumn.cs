@@ -94,6 +94,15 @@ public static class ExcelColumn
     public static ExcelColumn<T> Dict<T>(string header, string dictType, Func<T, long?> value) =>
         DictColumn<T>(header, dictType, row => value(row)?.ToString(CultureInfo.InvariantCulture));
 
+    public static ExcelColumn<T> DictDate<T>(string header, string dictType, Func<T, DateOnly?> value) =>
+        DictColumn<T>(header, dictType, row => value(row)?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+
+    public static ExcelColumn<T> DictDateTime<T>(string header, string dictType, Func<T, DateTime?> value) =>
+        DictColumn<T>(header, dictType, row => value(row) is { } time ? JavaDateTimeText.ToLocalDateTimeString(time) : null);
+
+    public static ExcelColumn<T> DictDecimal<T>(string header, string dictType, Func<T, decimal?> value) =>
+        DictColumn<T>(header, dictType, row => value(row)?.ToString(CultureInfo.InvariantCulture));
+
     /// <summary>DictConvert（String 字段）。</summary>
     public static ExcelColumn<T> DictText<T>(string header, string dictType, Func<T, string?> value) =>
         DictColumn(header, dictType, value);

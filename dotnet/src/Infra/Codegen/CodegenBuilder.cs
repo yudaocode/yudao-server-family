@@ -20,6 +20,7 @@ internal static class CodegenBuilder
 
     /// <summary>yudao.codegen.front-type：新导入表的前端类型（20 Vue3 Element Plus）。</summary>
     public const int FrontTypeVue3ElementPlus = 20;
+    public const int FrontTypeVue3Vben2AntdSchema = 30;
 
     /// <summary>CodegenBuilder.BASE_DO_FIELDS：BaseDO 与租户的字段。</summary>
     public static readonly IReadOnlySet<string> BaseDOFields =

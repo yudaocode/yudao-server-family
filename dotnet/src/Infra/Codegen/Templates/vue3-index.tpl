@@ -88,6 +88,11 @@
         >
           <Icon icon="ep:download" class="mr-5px" /> 导出
         </el-button>
+<%if IsTree%>
+        <el-button type="danger" plain @click="toggleExpandAll">
+          <Icon icon="ep:sort" class="mr-5px" /> 展开/折叠
+        </el-button>
+<%else%>
         <el-button
             type="danger"
             plain
@@ -97,6 +102,7 @@
         >
           <Icon icon="ep:delete" class="mr-5px" /> 批量删除
         </el-button>
+<%end%>
       </el-form-item>
     </el-form>
   </ContentWrap>
@@ -114,6 +120,16 @@
       @current-change="handleCurrentChange"
       @selection-change="handleRowCheckboxChange"
     >
+<%else if IsTree%>
+    <el-table
+      v-loading="loading"
+      :data="list"
+      :stripe="true"
+      :show-overflow-tooltip="true"
+      row-key="id"
+      :default-expand-all="isExpandAll"
+      v-if="refreshTable"
+    >
 <%else%>
     <el-table
         row-key="id"
@@ -124,7 +140,9 @@
         @selection-change="handleRowCheckboxChange"
     >
 <%end%>
+<%if !IsTree%>
     <el-table-column type="selection" width="55" />
+<%end%>
 <%if IsInner && HasSubs%>
       <!-- 子表的列表 -->
       <el-table-column type="expand">
@@ -210,6 +228,9 @@
 import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
 import { isEmpty } from '@/utils/is'
 import { dateFormatter } from '@/utils/formatTime'
+<%if IsTree%>
+import { handleTree } from '@/utils/tree'
+<%end%>
 import download from '@/utils/download'
 import { <%SimpleClassName%>Api, <%SimpleClassName%> } from '@/api/<%Table.ModuleName%>/<%Table.BusinessName%>'
 import <%SimpleClassName%>Form from './<%SimpleClassName%>Form.vue'
@@ -227,10 +248,14 @@ const { t } = useI18n() // 国际化
 
 const loading = ref(true) // 列表的加载中
 const list = ref<<%SimpleClassName%>[]>([]) // 列表的数据
+<%if !IsTree%>
 const total = ref(0) // 列表的总页数
+<%end%>
 const queryParams = reactive({
+<%if !IsTree%>
   pageNo: 1,
   pageSize: 10,
+<%end%>
   <%for c in Columns%>
     <%if c.ListOperation%>
       <%if c.ListOperationCondition == "BETWEEN" && !c.IsCollection%>
@@ -248,9 +273,14 @@ const exportLoading = ref(false) // 导出的加载中
 const getList = async () => {
   loading.value = true
   try {
+<%if IsTree%>
+    const data = await <%SimpleClassName%>Api.get<%SimpleClassName%>List(queryParams)
+    list.value = handleTree(data, 'id', '<%TreeParentColumn.JavaField%>')
+<%else%>
     const data = await <%SimpleClassName%>Api.get<%SimpleClassName%>Page(queryParams)
     list.value = data.list
     total.value = data.total
+<%end%>
   } finally {
     loading.value = false
   }
@@ -290,6 +320,7 @@ const handleDelete = async (id: number) => {
   } catch {}
 }
 
+<%if !IsTree%>
 /** 批量删除<%Table.ClassComment%> */
 const handleDeleteBatch = async () => {
   try {
@@ -306,6 +337,7 @@ const checkedIds = ref<number[]>([])
 const handleRowCheckboxChange = (records: <%SimpleClassName%>[]) => {
   checkedIds.value = records.map((item) => item.id!);
 }
+<%end%>
 
 /** 导出按钮操作 */
 const handleExport = async () => {
@@ -327,6 +359,18 @@ const handleExport = async () => {
 const currentRow = ref<Partial<<%SimpleClassName%>>>({}) // 选中行
 const handleCurrentChange = (row) => {
   currentRow.value = row
+}
+<%end%>
+<%if IsTree%>
+
+/** 展开/折叠操作 */
+const isExpandAll = ref(true) // 是否展开，默认全部展开
+const refreshTable = ref(true) // 重新渲染表格状态
+const toggleExpandAll = async () => {
+  refreshTable.value = false
+  isExpandAll.value = !isExpandAll.value
+  await nextTick()
+  refreshTable.value = true
 }
 <%end%>
 

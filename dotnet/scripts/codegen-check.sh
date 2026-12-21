@@ -14,7 +14,7 @@ mkdir -p "$check_dir/dump" "$check_dir/proj"
 cd -- "$dotnet_dir"
 
 CODEGEN_DUMP="$check_dir/dump" "$script_dir/dotnet.sh" test --project tests/UnitTests --no-build \
-  --filter-method Yudao.UnitTests.Codegen.CodegenTests.ExecuteMatchesJava > "$check_dir/dump.log" 2>&1 \
+  --filter-class Yudao.UnitTests.Codegen.CodegenTests > "$check_dir/dump.log" 2>&1 \
   || { cat "$check_dir/dump.log" >&2; exit 1; }
 
 count=0
@@ -27,7 +27,8 @@ for case_dir in "$check_dir"/dump/c*; do
     count=$((count + 1))
   done < <(find "$case_dir/dotnet/src" -name '*.cs' -print0)
 done
-if (( count < 5 * 50 )); then
+# 单表 55 组和 3 个变体，主子表 49 组及共用主键 1 组、树表 1 组，每组生成五个 C# 文件。
+if (( count < 5 * (55 + 3 + 49 + 1 + 1) )); then
   echo "只生成了 $count 个 C# 文件" >&2
   exit 1
 fi

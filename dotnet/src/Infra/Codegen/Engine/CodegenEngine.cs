@@ -17,8 +17,8 @@ internal sealed record CodegenFile(string Path, string Code);
 /// 代码生成引擎，对应 Java CodegenEngine（Velocity 模板）。模板用 Scriban 改写，放在 <c>Codegen/Templates</c> 作为嵌入资源：
 /// 模板里的代码写在 <c>&lt;% %&gt;</c> 之间（避免与 Vue 的 <c>{{ }}</c>、C# 的大括号冲突），加载时转换成 Scriban 语法，其余文字原样
 /// 输出；只含控制语句（if、else、end、for、赋值、注释）的行连同行首空白与换行一起去掉，模拟 Velocity 的指令行（同 Go
-/// <c>gobbleDirectiveLines</c>）。只支持 Vue3 Element Plus（frontType 20）与单表（ONE）、子表单独生成（SUB）、主子表（MASTER_NORMAL、
-/// MASTER_ERP、MASTER_INNER），树表（TREE）与其它前端返回「功能未实现」；Java 配置固定为
+/// <c>gobbleDirectiveLines</c>）。支持 Vue3 Element Plus（frontType 20）、Vben2（30）与单表（ONE）、子表单独生成（SUB）、主子表（MASTER_NORMAL、
+/// MASTER_ERP、MASTER_INNER）、树表（TREE），其它前端返回「功能未实现」；Java 配置固定为
 /// deleteBatchEnable=true、importEnable=false、unitTestEnable=false、voType=VO（yudao-server 的 application.yaml）。后端生成本仓库
 /// 风格的 C# 代码代替 Java（子表的类写在主表的文件里）；sql/sql.sql 与 Vue 文件与 Java 逐字节一致（单测对照 Java 实跑）。
 /// </summary>
@@ -57,10 +57,10 @@ internal static class CodegenEngine
 
     private static readonly ConcurrentDictionary<string, Template> Templates = new(StringComparer.Ordinal);
 
-    /// <summary>支持的组合：Vue3 Element Plus，单表、子表单独生成与主子表的三种主表模板（树表与其它前端返回「功能未实现」）。</summary>
+    /// <summary>支持的组合：Vue3 Element Plus、Vben2，单表、树表、子表单独生成与主子表的三种主表模板（其它前端返回「功能未实现」）。</summary>
     internal static bool SupportsTemplate(CodegenTableDO table) =>
-        table.FrontType == CodegenBuilder.FrontTypeVue3ElementPlus
-        && table.TemplateType is CodegenBuilder.TemplateOne or CodegenBuilder.TemplateSub
+        table.FrontType is CodegenBuilder.FrontTypeVue3ElementPlus or CodegenBuilder.FrontTypeVue3Vben2AntdSchema
+        && table.TemplateType is CodegenBuilder.TemplateOne or CodegenBuilder.TemplateTree or CodegenBuilder.TemplateSub
             or CodegenBuilder.TemplateMasterNormal or CodegenBuilder.TemplateMasterErp or CodegenBuilder.TemplateMasterInner;
 
     /// <summary>一个要生成的文件：模板、Java 模板路径（prettyCode 用）、输出路径，主子表的子表组件带上当前子表。</summary>
@@ -77,7 +77,19 @@ internal static class CodegenEngine
         {
             plan.Add(new PlanItem(name, vmPath, pathOf(ctx), null));
         }
-        var views = ctx.Vue3Root + "views/" + ctx.Table.ModuleName + "/" + ctx.Table.BusinessName + "/";
+        var vben = ctx.Table.FrontType == CodegenBuilder.FrontTypeVue3Vben2AntdSchema;
+        var root = ctx.UiRoot + (vben ? "vben/src/" : "vue3/src/");
+        var module = ctx.Table.ModuleName + "/" + ctx.Table.BusinessName + "/";
+        var views = root + "views/" + module;
+        var api = root + "api/" + module + "index.ts";
+        if (vben)
+        {
+            plan.Add(new PlanItem("vben2-data.tpl", "codegen/vue3_vben/views/data.ts.vm", views + ctx.ClassNameVar + ".data.ts", null));
+            plan.Add(new PlanItem("vben2-index.tpl", "codegen/vue3_vben/views/index.vue.vm", views + "index.vue", null));
+            plan.Add(new PlanItem("vben2-form.tpl", "codegen/vue3_vben/views/form.vue.vm", views + ctx.SimpleClassName + "Modal.vue", null));
+            plan.Add(new PlanItem("vben2-api.tpl", "codegen/vue3_vben/api/api.ts.vm", api, null));
+            return plan;
+        }
         plan.Add(new PlanItem("vue3-index.tpl", "codegen/vue3/views/index.vue.vm", views + "index.vue", null));
         plan.Add(new PlanItem("vue3-form.tpl", "codegen/vue3/views/form.vue.vm", views + ctx.SimpleClassName + "Form.vue", null));
         if (ctx.IsMaster)
@@ -92,8 +104,7 @@ internal static class CodegenEngine
                 }
             }
         }
-        plan.Add(new PlanItem("vue3-api.tpl", "codegen/vue3/api/api.ts.vm",
-            ctx.Vue3Root + "api/" + ctx.Table.ModuleName + "/" + ctx.Table.BusinessName + "/index.ts", null));
+        plan.Add(new PlanItem("vue3-api.tpl", "codegen/vue3/api/api.ts.vm", api, null));
         return plan;
     }
 
@@ -191,6 +202,14 @@ internal static class CodegenEngine
             }
             builder.Append("{{").Append(source, start + Left.Length, end - start - Left.Length).Append("}}");
             index = end + Right.Length;
+            // -%> 后的空白须在文字包进原样输出块之前去掉，否则 Scriban 的空白控制符碰到块起始符就停了。
+            if (source[end - 1] == '-')
+            {
+                while (index < source.Length && char.IsWhiteSpace(source[index]))
+                {
+                    index++;
+                }
+            }
         }
         return builder.ToString();
     }
@@ -347,7 +366,7 @@ internal sealed class CodegenContext
     public required IReadOnlyList<CodegenGenFunction> Functions { get; init; }
 
     /// <summary>CodegenEngine#vue3FilePath：<c>yudao-ui-${sceneEnum.basePackage}-vue3/src/</c>。</summary>
-    public string Vue3Root => Table.Scene == CodegenBuilder.SceneApp ? "yudao-ui-app-vue3/src/" : "yudao-ui-admin-vue3/src/";
+    public string UiRoot => Table.Scene == CodegenBuilder.SceneApp ? "yudao-ui-app-" : "yudao-ui-admin-";
 
     public CodegenCsContext Cs { get; private set; } = null!;
 
@@ -377,6 +396,12 @@ internal sealed class CodegenContext
     public string FieldName { get; private set; } = "";
 
     public bool IsMaster { get; private set; }
+
+    public bool IsTree => Table.TemplateType == CodegenBuilder.TemplateTree;
+
+    public CodegenGenColumn? TreeParentColumn { get; private set; }
+
+    public CodegenGenColumn? TreeNameColumn { get; private set; }
 
     public bool IsErp { get; private set; }
 
@@ -432,7 +457,7 @@ internal sealed class CodegenContext
         var ctx = new CodegenContext
         {
             Table = new CodegenGenTable(table.TableName, table.ModuleName, table.BusinessName, table.ClassName, table.ClassComment,
-                table.Scene, table.TemplateType),
+                table.Scene, table.TemplateType, table.FrontType),
             Columns = genColumns,
             DbType = dbType,
             ParentMenuId = table.ParentMenuId?.ToString(CultureInfo.InvariantCulture) ?? "${table.parentMenuId}",
@@ -447,6 +472,13 @@ internal sealed class CodegenContext
             Functions = [.. names.Select((name, index) => new CodegenGenFunction(name, ops[index], index + 1))],
         };
         ctx.PrimaryColumn = genColumns.FirstOrDefault(column => column.PrimaryKey);
+        if (ctx.IsTree)
+        {
+            ctx.TreeParentColumn = genColumns.FirstOrDefault(column => column.Id == table.TreeParentColumnId)
+                ?? throw new InvalidOperationException("树表的父编号字段不存在");
+            ctx.TreeNameColumn = genColumns.FirstOrDefault(column => column.Id == table.TreeNameColumnId)
+                ?? throw new InvalidOperationException("树表的名称字段不存在");
+        }
         ctx.Master = master;
         ctx.JoinColumn = join;
         ctx.JoinStrikeCase = join is null ? "" : CodegenNaming.ToSymbolCase(join.JavaField, '-');
@@ -475,7 +507,7 @@ internal sealed class CodegenContext
 }
 
 internal sealed record CodegenGenTable(string TableName, string ModuleName, string BusinessName, string ClassName, string ClassComment,
-    int Scene, int TemplateType);
+    int Scene, int TemplateType, int FrontType);
 
 internal sealed record CodegenGenFunction(string Name, string Op, int Count);
 

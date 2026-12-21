@@ -25,11 +25,11 @@ public class CodegenTests
 
     private sealed record GoldenCase(string Case, bool Error, List<string[]> Files);
 
-    private static (List<FixtureCase> Fixtures, Dictionary<string, GoldenCase> Golden) Load()
+    private static (List<FixtureCase> Fixtures, Dictionary<string, GoldenCase> Golden) Load(string goldenFile = "golden.json")
     {
         var dir = Path.Combine(AppContext.BaseDirectory, "Codegen", "testdata");
         using var fixtures = JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine(dir, "fixtures.json")));
-        using var golden = JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine(dir, "golden.json")));
+        using var golden = JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine(dir, goldenFile)));
         var cases = fixtures.RootElement.GetProperty("cases").Deserialize<List<FixtureCase>>(Json)!;
         var expected = golden.RootElement.GetProperty("cases").Deserialize<List<GoldenCase>>(Json)!;
         Assert.Equal(expected.Count, cases.Count);
@@ -40,19 +40,22 @@ public class CodegenTests
     private static string DbTypeOf(FixtureCase c) => c.DbType ?? "MYSQL";
 
     /// <summary>
-    /// sql/sql.sql 与 Vue3 Element Plus 的三个文件与 Java 实跑逐字节一致，Java 报错的夹具同样报错。设置 CODEGEN_DUMP 时把每个夹具生成的全部
+    /// sql/sql.sql 与 Vue3 Element Plus、Vben2 的前端文件与 Java 实跑逐字节一致，Java 报错的夹具同样报错。设置 CODEGEN_DUMP 时把每个夹具生成的全部
     /// 文件写到该目录下（scripts/codegen-check.sh 用来编译检查生成的 C#）。
     /// </summary>
-    [Fact]
-    public void ExecuteMatchesJava()
+    [Theory]
+    [InlineData(20, "golden.json")]
+    [InlineData(30, "vben2-golden.json")]
+    public void ExecuteMatchesJava(int frontType, string goldenFile)
     {
-        var (fixtures, golden) = Load();
-        var dump = Environment.GetEnvironmentVariable("CODEGEN_DUMP");
+        var (fixtures, golden) = Load(goldenFile);
+        var dump = frontType == 20 ? Environment.GetEnvironmentVariable("CODEGEN_DUMP") : null;
         var failures = new List<string>();
         var compared = 0;
         for (var index = 0; index < fixtures.Count; index++)
         {
             var c = fixtures[index];
+            c.Table.FrontType = frontType;
             var want = golden[c.Name];
             List<CodegenFile> files;
             try
@@ -294,13 +297,182 @@ public class CodegenTests
         Assert.All(paths.Skip(6), path => Assert.StartsWith("yudao-ui-admin-vue3/src/", path, StringComparison.Ordinal));
     }
 
+    private sealed record MasterCase(string Name, int TemplateType, string Master, List<SubCase> Subs, BlankField? Blank);
+    private sealed record SubCase(string Case, string ClassName, bool Many);
+    private sealed record BlankField(string Pick, Dictionary<string, bool> Flags);
+
+    /// <summary>把 master-fixtures.json 的主表和子表引用展开为独立的表和字段，避免不同用例共用可变对象。</summary>
+    private static FixtureCase ExpandTable(JsonElement source, int template, long id)
+    {
+        var fixture = source.Deserialize<FixtureCase>(Json)!;
+        fixture.Table.Id = id;
+        fixture.Table.TemplateType = template;
+        fixture.Table.FrontType = CodegenBuilder.FrontTypeVue3ElementPlus;
+        foreach (var column in fixture.Columns)
+        {
+            column.TableId = id;
+        }
+        return fixture;
+    }
+
+    /// <summary>Java 9be291b 主子表普通、ERP、内嵌三种模板，逐项比较 SQL、Vue 文件路径和 SHA-256。</summary>
+    [Fact]
+    public void ExecuteMasterMatchesJava()
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, "Codegen", "testdata");
+        using var singles = JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine(dir, "fixtures.json")));
+        using var masters = JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine(dir, "master-fixtures.json")));
+        using var golden = JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine(dir, "master-golden.json")));
+        var sources = singles.RootElement.GetProperty("cases").EnumerateArray().ToDictionary(row => row.GetProperty("name").GetString()!, StringComparer.Ordinal);
+        var cases = masters.RootElement.GetProperty("cases").Deserialize<List<MasterCase>>(Json)!;
+        var expected = golden.RootElement.GetProperty("cases").Deserialize<List<GoldenCase>>(Json)!.ToDictionary(row => row.Case, StringComparer.Ordinal);
+        Assert.Equal(expected.Count, cases.Count);
+        var compared = 0;
+        var dump = Environment.GetEnvironmentVariable("CODEGEN_DUMP");
+        var differences = new List<string>();
+        for (var index = 0; index < cases.Count; index++)
+        {
+            var item = cases[index];
+            var master = ExpandTable(sources[item.Master], item.TemplateType, 9000);
+            var subs = new List<CodegenTableDO>();
+            var columns = new List<IReadOnlyList<CodegenColumnDO>>();
+            foreach (var sub in item.Subs)
+            {
+                var child = ExpandTable(sources[sub.Case], CodegenBuilder.TemplateSub, 9100 + subs.Count);
+                child.Table.ClassName = sub.ClassName;
+                child.Table.MasterTableId = master.Table.Id;
+                child.Table.ParentMenuId = master.Table.ParentMenuId;
+                child.Table.SubJoinMany = sub.Many;
+                var join = child.Columns.First(c => !c.PrimaryKey && c.JavaField.Length > 0);
+                child.Table.SubJoinColumnId = join.Id;
+                if (subs.Count == 0 && item.Blank is { } blank)
+                {
+                    var target = blank.Pick == "join" ? join : child.Columns.First(c => !c.PrimaryKey && c.Id != join.Id);
+                    target.JavaField = "";
+                    foreach (var (key, value) in blank.Flags)
+                    {
+                        typeof(CodegenColumnDO).GetProperty(CodegenNaming.UpperFirst(key))!.SetValue(target, value);
+                    }
+                }
+                subs.Add(child.Table);
+                columns.Add(child.Columns);
+            }
+            List<CodegenFile> Generate() => CodegenEngine.Execute("MYSQL", master.Table, master.Columns, subs, columns);
+            var want = expected[item.Name];
+            if (want.Error)
+            {
+                var error = Assert.Throws<InvalidOperationException>(Generate);
+                Assert.Contains("Java 属性名为空", error.Message, StringComparison.Ordinal);
+                continue;
+            }
+            var files = Generate();
+            if (item.Name == "master-normal")
+            {
+                // 公共 HTTP 用例把子表主键本身设为关联列。先写入主表编号，再判断子表应新增还是更新。
+                for (var subIndex = 0; subIndex < subs.Count; subIndex++)
+                {
+                    subs[subIndex].SubJoinColumnId = columns[subIndex].Single(c => c.PrimaryKey).Id;
+                }
+                var sharedKeyFiles = Generate();
+                var sharedKeyService = sharedKeyFiles.Single(file => file.Path.EndsWith("Service.cs", StringComparison.Ordinal)).Code;
+                Assert.Contains("child.Id = id;", sharedKeyService, StringComparison.Ordinal);
+                Assert.Contains("children.Id = id;", sharedKeyService, StringComparison.Ordinal);
+                if (!string.IsNullOrEmpty(dump))
+                {
+                    foreach (var file in sharedKeyFiles)
+                    {
+                        var target = Path.Combine(dump, "cshared", file.Path);
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        System.IO.File.WriteAllText(target, file.Code, new UTF8Encoding(false));
+                    }
+                }
+            }
+            if (item.Name is "master-normal" or "master-inner" or "master-erp")
+            {
+                var controller = files.Single(file => file.Path.EndsWith("Controller.cs", StringComparison.Ordinal)).Code;
+                var service = files.Single(file => file.Path.EndsWith("Service.cs", StringComparison.Ordinal)).Code;
+                Assert.Contains("TenantQueryable<DemoCourseDO>(tenant)", service, StringComparison.Ordinal);
+                Assert.Contains("request.PageSize = PageParam.PageSizeNone;", controller, StringComparison.Ordinal);
+                Assert.Contains("ExcelColumn.LongText<Demo01ContactRespVO>", controller, StringComparison.Ordinal);
+                if (item.Name == "master-erp")
+                {
+                    Assert.Contains("[HttpGet(\"demo-course/page\")]\n    [PreAuthorize(\"infra:demo01-contact:query\")]", controller, StringComparison.Ordinal);
+                    Assert.Contains("[HttpPost(\"demo-course/create\")]\n    [PreAuthorize(\"infra:demo01-contact:create\")]", controller, StringComparison.Ordinal);
+                    Assert.Contains("InfraDemoGradeExists", service, StringComparison.Ordinal);
+                }
+                else
+                {
+                    Assert.Contains("[HttpGet(\"demo-course/list-by-f0-id\")]\n    [PreAuthorize(\"infra:demo01-contact:query\")]", controller, StringComparison.Ordinal);
+                    Assert.Contains("[HttpGet(\"infra-demo-grade/get-by-f0\")]", controller, StringComparison.Ordinal);
+                    Assert.Contains("dbFactory.InTransactionAsync(db => UpdateDemo01ContactAsync", service, StringComparison.Ordinal);
+                    Assert.Contains("SaveDemoCourseAsync(db, tenant, operatorId, id, request.DemoCourses)", service, StringComparison.Ordinal);
+                }
+            }
+            var actual = files.Where(file => file.Path == "sql/sql.sql" || file.Path.StartsWith("yudao-ui-", StringComparison.Ordinal))
+                .Select(file => new[] { file.Path, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(file.Code))) }).ToList();
+            if (!string.IsNullOrEmpty(dump))
+            {
+                foreach (var file in files)
+                {
+                    var target = Path.Combine(dump, $"cm{index:00}", file.Path);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    System.IO.File.WriteAllText(target, file.Code, new UTF8Encoding(false));
+                }
+            }
+            Assert.Equal(want.Files.Count, actual.Count);
+            for (var i = 0; i < actual.Count; i++)
+            {
+                if (!want.Files[i].SequenceEqual(actual[i]))
+                {
+                    differences.Add($"{item.Name}：{string.Join(" ", actual[i])}，Java {string.Join(" ", want.Files[i])}");
+                }
+            }
+            compared += actual.Count;
+        }
+        Assert.Empty(differences);
+        Assert.Equal(342, compared);
+    }
+
+    /// <summary>树表使用不分页的 list 接口，生成父节点和同级重名校验。前端与 SQL 逐个对照 Java 9be291b。</summary>
+    [Fact]
+    public void ExecuteTreeMatchesJava()
+    {
+        using var json = JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Codegen", "testdata", "tree.json")));
+        var fixture = json.RootElement.GetProperty("fixture").Deserialize<FixtureCase>(Json)!;
+        var expected = json.RootElement.GetProperty("files").Deserialize<List<string[]>>(Json)!;
+        var files = CodegenEngine.Execute("MYSQL", fixture.Table, fixture.Columns);
+        if (Environment.GetEnvironmentVariable("CODEGEN_DUMP") is { Length: > 0 } dump)
+        {
+            foreach (var file in files)
+            {
+                var target = Path.Combine(dump, "ctree", file.Path);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                System.IO.File.WriteAllText(target, file.Code, new UTF8Encoding(false));
+            }
+        }
+        Assert.Equal(expected, files.Skip(5).Select(file => new[] { file.Path, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(file.Code))) }).ToList());
+        var controller = files.Single(file => file.Path.EndsWith("Controller.cs", StringComparison.Ordinal)).Code;
+        Assert.Contains("[HttpGet(\"list\")]", controller, StringComparison.Ordinal);
+        Assert.DoesNotContain("delete-list", controller, StringComparison.Ordinal);
+        Assert.Contains("[HttpGet(\"export-excel\")]", controller, StringComparison.Ordinal);
+        Assert.Contains("[PreAuthorize(\"infra:demo01-contact:export\")]", controller, StringComparison.Ordinal);
+        Assert.Contains("ExportDemo01ContactExcelAsync([FromQueryObject] Demo01ContactListReqVO request)", controller, StringComparison.Ordinal);
+        Assert.DoesNotContain("PageSize", controller, StringComparison.Ordinal);
+        var service = files.Single(file => file.Path.EndsWith("Service.cs", StringComparison.Ordinal)).Code;
+        Assert.Contains("it.ParentId == request.ParentId && it.Name == request.Name", service, StringComparison.Ordinal);
+        Assert.Contains("ParentIsChild", service, StringComparison.Ordinal);
+        Assert.Contains("HasChildren", service, StringComparison.Ordinal);
+        var errors = files.Single(file => file.Path.EndsWith("ErrorCodes.cs", StringComparison.Ordinal)).Code;
+        Assert.Contains("ErrorCode ParentIsChild = new(", errors, StringComparison.Ordinal);
+    }
+
     /// <summary>首版之外的前端类型与模板类型返回「功能未实现」。</summary>
     [Fact]
     public void UnsupportedTemplates()
     {
         var (fixtures, _) = Load();
         var base0 = fixtures[0];
-        foreach (var (frontType, templateType) in new[] { (10, 1), (30, 1), (40, 1), (20, 2), (20, 10), (20, 11), (20, 12) })
+        foreach (var (frontType, templateType) in new[] { (10, 1), (40, 1), (20, 99) })
         {
             var table = JsonSerializer.Deserialize<CodegenTableDO>(JsonSerializer.Serialize(base0.Table, Json), Json)!;
             table.FrontType = frontType;
@@ -316,6 +488,7 @@ public class CodegenTests
         const string Source = "a\n  <%if X%>\n  b\n<%end%>  \n  <%# 注释 %>\n <%Y%>\n<%v = 1%><%for z in Z%>\n";
         const string Want = "a\n<%if X%>  b\n<%end%><%# 注释 %> <%Y%>\n<%v = 1%><%for z in Z%>";
         Assert.Equal(Want, CodegenEngine.GobbleDirectiveLines(Source));
+        Assert.Equal("{{\" \" -}}{%{b}%}", CodegenEngine.ToScriban("<%\" \" -%>\n  b"));
         Assert.Equal("{%{a}%}{{x}}{%{b}%}", CodegenEngine.ToScriban("a<%x%>b"));
         // 紧挨原样块边界的 - 与 ~ 是 Scriban 的空白控制符，改用字符串表达式
         Assert.Equal("{{\"--\"}}{%{ a}%}{{\"~\"}}{{x}}{{\"-~\"}}", CodegenEngine.ToScriban("-- a~<%x%>-~"));

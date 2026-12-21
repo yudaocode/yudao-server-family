@@ -35,6 +35,9 @@ export interface <%SimpleClassName%> {
       <%end%>
     <%end%>
   <%end%>
+<%if IsTree%>
+    children?: <%SimpleClassName%>[];
+<%end%>
 <%if MergesSubs && HasSubs%>
 <%for s in Subs%>
 <%if s.Many%>
@@ -50,10 +53,17 @@ export interface <%SimpleClassName%> {
 
 // <%Table.ClassComment%> API
 export const <%SimpleClassName%>Api = {
+<%if IsTree%>
+  // 查询<%Table.ClassComment%>列表
+  get<%SimpleClassName%>List: async (params) => {
+    return await request.get({ url: `<%BaseURL%>/list`, params })
+  },
+<%else%>
   // 查询<%Table.ClassComment%>分页
   get<%SimpleClassName%>Page: async (params: any) => {
     return await request.get({ url: `<%BaseURL%>/page`, params })
   },
+<%end%>
 
   // 查询<%Table.ClassComment%>详情
   get<%SimpleClassName%>: async (id: number) => {
@@ -75,10 +85,12 @@ export const <%SimpleClassName%>Api = {
     return await request.delete({ url: `<%BaseURL%>/delete?id=` + id })
   },
 
+<%if !IsTree%>
   /** 批量删除<%Table.ClassComment%> */
   delete<%SimpleClassName%>List: async (ids: number[]) => {
     return await request.delete({ url: `<%BaseURL%>/delete-list?ids=${ids.join(',')}` })
   },
+<%end%>
 
   // 导出<%Table.ClassComment%> Excel
   export<%SimpleClassName%>: async (params) => {

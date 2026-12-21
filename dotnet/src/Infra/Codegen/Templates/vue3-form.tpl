@@ -9,7 +9,22 @@
     >
 <%for c in Columns%>
     <%if c.CreateOperation || c.UpdateOperation%>
-        <%if c.HtmlType == "input" && !c.PrimaryKey%>
+<%if IsTree && c.Id == TreeParentColumn.Id%>
+      <el-form-item label="<%c.ColumnComment%>" prop="<%c.JavaField%>">
+        <el-tree-select
+          v-model="formData.<%c.JavaField%>"
+          :data="<%ClassNameVar%>Tree"
+<%if TreeNameColumn.JavaField == "name"%>
+          :props="defaultProps"
+<%else%>
+          :props="{...defaultProps, label: '<%TreeNameColumn.JavaField%>'}"
+<%end%>
+          check-strictly
+          default-expand-all
+          placeholder="请选择<%c.ColumnComment%>"
+        />
+      </el-form-item>
+        <%else if c.HtmlType == "input" && !c.PrimaryKey%>
       <el-form-item label="<%c.ColumnComment%>" prop="<%c.JavaField%>">
         <el-input v-model="formData.<%c.JavaField%>" placeholder="请输入<%c.ColumnComment%>" />
       </el-form-item>
@@ -107,6 +122,9 @@
 <script setup lang="ts">
 import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
 import { <%SimpleClassName%>Api, <%SimpleClassName%> } from '@/api/<%Table.ModuleName%>/<%Table.BusinessName%>'
+<%if IsTree%>
+import { defaultProps, handleTree } from '@/utils/tree'
+<%end%>
 <%if MergesSubs%>
 <%for s in Subs%>
 import <%s.SimpleClassName%>Form from './components/<%s.SimpleClassName%>Form.vue'
@@ -150,6 +168,9 @@ const formRules = reactive({
 <%end%>
 })
 const formRef = ref() // 表单 Ref
+<%if IsTree%>
+const <%ClassNameVar%>Tree = ref() // 树形结构
+<%end%>
 <%if MergesSubs && HasSubs%>
 
 /** 子表的表单 */
@@ -183,6 +204,9 @@ const open = async (type: string, id?: number) => {
       formLoading.value = false
     }
   }
+<%if IsTree%>
+  await get<%SimpleClassName%>Tree()
+<%end%>
 }
 defineExpose({ open }) // 提供 open 方法，用于打开弹窗
 
@@ -244,4 +268,15 @@ const resetForm = () => {
   }
   formRef.value?.resetFields()
 }
+<%if IsTree%>
+
+/** 获得<%Table.ClassComment%>树 */
+const get<%SimpleClassName%>Tree = async () => {
+  <%ClassNameVar%>Tree.value = []
+  const data = await <%SimpleClassName%>Api.get<%SimpleClassName%>List()
+  const root: Tree = { id: 0, name: '顶级<%Table.ClassComment%>', children: [] }
+  root.children = handleTree(data, 'id', '<%TreeParentColumn.JavaField%>')
+  <%ClassNameVar%>Tree.value.push(root)
+}
+<%end%>
 </script>
