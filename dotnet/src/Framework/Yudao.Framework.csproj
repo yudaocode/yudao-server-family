@@ -14,6 +14,9 @@
     <!-- 主库为 PostgreSQL 时的驱动（第 12 节已定 Npgsql） -->
     <PackageReference Include="Npgsql" />
     <PackageReference Include="StackExchange.Redis" />
+    <PackageReference Include="RabbitMQ.Client" />
+    <PackageReference Include="Confluent.Kafka" />
+    <PackageReference Include="NewLife.RocketMQ" />
     <PackageReference Include="BCrypt.Net-Next" />
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />

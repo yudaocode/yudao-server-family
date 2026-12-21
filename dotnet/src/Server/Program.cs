@@ -57,8 +57,9 @@ builder.Services.AddYudaoWeb(clock).AddApplicationPart(typeof(SystemModule).Asse
 builder.Services.AddSystemModule(new CaptchaOptions(config.CaptchaEnable), new SocialOptions(config.SocialApiBaseOverride), config.SmsCode);
 builder.Services.AddInfraModule(config.DatabaseUrl);
 builder.Services.AddYudaoApiLog(config.AccessLogEnable);
-builder.Services.AddYudaoWebSocket(config.PushRecheck);
+builder.Services.AddYudaoWebSocket(config.PushRecheck, config.WebSocketEnable);
 builder.Services.AddYudaoSse(config.Sse);
+builder.Services.AddYudaoMessageBus(Environment.GetEnvironmentVariable, config.WebSocketEnable, config.Sse.Enable);
 builder.Services.AddYudaoProtection();
 
 var app = builder.Build();

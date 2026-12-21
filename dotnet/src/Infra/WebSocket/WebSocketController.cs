@@ -4,6 +4,7 @@ using Yudao.Framework.WebSocket;
 
 namespace Yudao.Module.Infra.WebSocket;
 
+[WebSocketEnabledOnly]
 [NonApiEndpoint(false)]
 public sealed class WebSocketController(WebSocketHandler handler) : ControllerBase
 {

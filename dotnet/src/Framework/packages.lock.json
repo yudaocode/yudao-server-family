@@ -8,6 +8,15 @@
         "resolved": "4.2.1",
         "contentHash": "cJ1Zaad8sBSQJq3QBSPmFuLq0XDi9ys0Dk5S11gakZ2qdFWC1aaRLZ7sqOLQjGJYhgIK3LW3TixJswM6+CVbyw=="
       },
+      "Confluent.Kafka": {
+        "type": "Direct",
+        "requested": "[2.16.0, )",
+        "resolved": "2.16.0",
+        "contentHash": "BREXaSYr9BrXpaJ7S4TTSIhI6q5amIjxoxJGbvKLQjAG/08hs223UDt60j42JdCgtD+aFYuduG/oP/tHqNJt8w==",
+        "dependencies": {
+          "librdkafka.redist": "2.16.0"
+        }
+      },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
         "requested": "[18.12.1, )",
@@ -20,11 +29,26 @@
         "resolved": "2.6.2",
         "contentHash": "dlTc/tsBa42szdvpj4nrHvQVUb0gsMwR9HT6J0Zz2OSqfP0CdYlGw+qQPqCpbnO97idfvclSjKYtM6y5QaBQaQ=="
       },
+      "NewLife.RocketMQ": {
+        "type": "Direct",
+        "requested": "[4.0.2026.1201, )",
+        "resolved": "4.0.2026.1201",
+        "contentHash": "7P2bEwCW/TP9TxlgJaizc7qmxkbmMV7LSNv7PjHAN5TfztUm2PpccoGTLfbhZeXxDcLcBZL0c0SZmRufi52RWA==",
+        "dependencies": {
+          "NewLife.Core": "12.1.2026.1201"
+        }
+      },
       "Npgsql": {
         "type": "Direct",
         "requested": "[10.0.4, )",
         "resolved": "10.0.4",
         "contentHash": "m2VCpcU9MKD8lLxTn+YaNIRWd+Gz3y/9wIaM+2ifDF24xZ2Kvvjx4CDB2BIgobr1Gj6a/gsdmfz1sQ+kmd7liw=="
+      },
+      "RabbitMQ.Client": {
+        "type": "Direct",
+        "requested": "[7.3.1, )",
+        "resolved": "7.3.1",
+        "contentHash": "7T1rw7ufRTmQlnGMDDo94P9FkHuGID3h8M5s/slOgRQPc0XMnh5fSxl/epAwT31fFJ2G5wFCD+1P8KkhWQO2FA=="
       },
       "SkiaSharp": {
         "type": "Direct",
@@ -82,6 +106,11 @@
           "Microsoft.Identity.Client.Extensions.Msal": "4.61.3",
           "System.Security.Cryptography.ProtectedData": "4.7.0"
         }
+      },
+      "librdkafka.redist": {
+        "type": "Transitive",
+        "resolved": "2.16.0",
+        "contentHash": "cr/wX7+G/rqOwN88Imxxco+OMGG6XslgSFh9xMb3utHY7/iWfssD2AY9MF7rsGdGm+mGuRw+1IQ+Zslris9IoQ=="
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "Transitive",
@@ -176,6 +205,11 @@
         "type": "Transitive",
         "resolved": "1.0.0",
         "contentHash": "N4KeF3cpcm1PUHym1RmakkzfkEv3GRMyofVv40uXsQhCQeglr2OHNcUk2WOG51AKpGO8ynGpo9M/kFXSzghwug=="
+      },
+      "NewLife.Core": {
+        "type": "Transitive",
+        "resolved": "12.1.2026.1201",
+        "contentHash": "YkSAxue8wifnX/nPA6Dm6TrtbfsIGuOk+kWtykZgbq1H670Mldl/bLTnqmff8153CFPFTwYxNwYaCx2ydfgJgQ=="
       },
       "Newtonsoft.Json": {
         "type": "Transitive",

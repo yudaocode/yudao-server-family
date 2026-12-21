@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -58,7 +57,6 @@ public sealed partial class WebSocketHandler
     private readonly WebSocketSessionManager _manager;
     private readonly Dictionary<string, IWebSocketMessageListener> _listeners = new(StringComparer.Ordinal);
     private readonly ILogger<WebSocketHandler> _logger;
-    private long _nextId;
     private int _stopping;
 
     public WebSocketHandler(WebSocketSessionManager manager, IEnumerable<IWebSocketMessageListener> listeners, ILogger<WebSocketHandler> logger,
@@ -133,7 +131,7 @@ public sealed partial class WebSocketHandler
             DangerousEnableCompression = true,
             KeepAliveInterval = TimeSpan.Zero,
         }).ConfigureAwait(false);
-        var id = (Interlocked.Increment(ref _nextId) - 1).ToString("x", CultureInfo.InvariantCulture);
+        var id = Guid.NewGuid().ToString("N");
         var token = await context.ObtainAuthorizationAsync().ConfigureAwait(false);
         var session = new WebSocketSession(id, socket, user with { VisitTenantId = null }, clientId, token);
         try

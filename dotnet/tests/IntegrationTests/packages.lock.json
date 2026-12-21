@@ -68,6 +68,11 @@
         "resolved": "2.7.0",
         "contentHash": "U+12df8UEWHgBi04YVf/Lgi2dy3SItlIYvHjjEVa/BngCQIzDCDRBk50DDByCfDvSbe5pRNFr3b7UrVK2kMcLw=="
       },
+      "librdkafka.redist": {
+        "type": "Transitive",
+        "resolved": "2.16.0",
+        "contentHash": "cr/wX7+G/rqOwN88Imxxco+OMGG6XslgSFh9xMb3utHY7/iWfssD2AY9MF7rsGdGm+mGuRw+1IQ+Zslris9IoQ=="
+      },
       "Microsoft.ApplicationInsights": {
         "type": "Transitive",
         "resolved": "2.23.0",
@@ -491,6 +496,11 @@
         "resolved": "5.0.0",
         "contentHash": "dDoKi0PnDz31yAyETfRntsLArTlVAVzUzCIvvEDsDsucrl33Dl8pIJG06ePTJTI3tGpeyHS9Cq7Foc/s4EeKcg=="
       },
+      "NewLife.Core": {
+        "type": "Transitive",
+        "resolved": "12.1.2026.1201",
+        "contentHash": "YkSAxue8wifnX/nPA6Dm6TrtbfsIGuOk+kWtykZgbq1H670Mldl/bLTnqmff8153CFPFTwYxNwYaCx2ydfgJgQ=="
+      },
       "Newtonsoft.Json": {
         "type": "Transitive",
         "resolved": "13.0.2",
@@ -569,6 +579,11 @@
         "type": "Transitive",
         "resolved": "8.0.0",
         "contentHash": "+TUFINV2q2ifyXauQXRwy4CiBhqvDEDZeVJU7qfxya4aRYOKzVBpN+4acx25VcPB9ywUN6C0n8drWl110PhZEg=="
+      },
+      "System.Threading.RateLimiting": {
+        "type": "Transitive",
+        "resolved": "8.0.0",
+        "contentHash": "7mu9v0QDv66ar3DpGSZHg9NuNcxDaaAcnMULuZlaTpP9+hwXhrxNGsF5GmLkSHxFdb5bBc1TzeujsRgTrPWi+Q=="
       },
       "SystemCommon": {
         "type": "Transitive",
@@ -651,8 +666,11 @@
         "type": "Project",
         "dependencies": {
           "BCrypt.Net-Next": "[4.2.1, )",
+          "Confluent.Kafka": "[2.16.0, )",
           "MySqlConnector": "[2.6.2, )",
+          "NewLife.RocketMQ": "[4.0.2026.1201, )",
           "Npgsql": "[10.0.4, )",
+          "RabbitMQ.Client": "[7.3.1, )",
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.NativeAssets.Linux.NoDependencies": "[4.159.0, )",
           "SqlSugarCoreNoDrive": "[5.1.4.222, )",
@@ -700,6 +718,15 @@
         "resolved": "4.2.1",
         "contentHash": "cJ1Zaad8sBSQJq3QBSPmFuLq0XDi9ys0Dk5S11gakZ2qdFWC1aaRLZ7sqOLQjGJYhgIK3LW3TixJswM6+CVbyw=="
       },
+      "Confluent.Kafka": {
+        "type": "CentralTransitive",
+        "requested": "[2.16.0, )",
+        "resolved": "2.16.0",
+        "contentHash": "BREXaSYr9BrXpaJ7S4TTSIhI6q5amIjxoxJGbvKLQjAG/08hs223UDt60j42JdCgtD+aFYuduG/oP/tHqNJt8w==",
+        "dependencies": {
+          "librdkafka.redist": "2.16.0"
+        }
+      },
       "FluentFTP": {
         "type": "CentralTransitive",
         "requested": "[55.1.0, )",
@@ -716,6 +743,15 @@
           "Microsoft.Extensions.Logging.Abstractions": "8.0.2"
         }
       },
+      "NewLife.RocketMQ": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.2026.1201, )",
+        "resolved": "4.0.2026.1201",
+        "contentHash": "7P2bEwCW/TP9TxlgJaizc7qmxkbmMV7LSNv7PjHAN5TfztUm2PpccoGTLfbhZeXxDcLcBZL0c0SZmRufi52RWA==",
+        "dependencies": {
+          "NewLife.Core": "12.1.2026.1201"
+        }
+      },
       "Npgsql": {
         "type": "CentralTransitive",
         "requested": "[10.0.4, )",
@@ -723,6 +759,15 @@
         "contentHash": "m2VCpcU9MKD8lLxTn+YaNIRWd+Gz3y/9wIaM+2ifDF24xZ2Kvvjx4CDB2BIgobr1Gj6a/gsdmfz1sQ+kmd7liw==",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "10.0.0"
+        }
+      },
+      "RabbitMQ.Client": {
+        "type": "CentralTransitive",
+        "requested": "[7.3.1, )",
+        "resolved": "7.3.1",
+        "contentHash": "7T1rw7ufRTmQlnGMDDo94P9FkHuGID3h8M5s/slOgRQPc0XMnh5fSxl/epAwT31fFJ2G5wFCD+1P8KkhWQO2FA==",
+        "dependencies": {
+          "System.Threading.RateLimiting": "8.0.0"
         }
       },
       "Scriban": {

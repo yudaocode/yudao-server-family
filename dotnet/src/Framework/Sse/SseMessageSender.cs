@@ -1,3 +1,4 @@
+using Yudao.Framework.WebSocket;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Yudao.Framework.Common.Util;
@@ -6,7 +7,7 @@ using Yudao.Framework.Common.Util.Time;
 namespace Yudao.Framework.Sse;
 
 /// <summary>
-/// 进程内的发送（LocalSseMessageSender、SseMessageSender）。tenantId 对应 Java 发送时 TenantContextHolder 的租户：非 null 时只投递给
+/// SSE 发送（LocalSseMessageSender、SseMessageSender）。tenantId 对应 Java 发送时 TenantContextHolder 的租户：非 null 时只投递给
 /// 这个租户的连接，null 时不按租户过滤。只在 yudao.sse.enable=true 时注册。
 /// </summary>
 public sealed partial class SseMessageSender
@@ -32,7 +33,14 @@ public sealed partial class SseMessageSender
     {
         var message = new SseMessage(string.IsNullOrEmpty(connectionId) ? null : connectionId, userType, userId, messageType, content,
             IdUtil.FastSimpleUuid(), tenantId, _clock.NowMillis());
-        await DeliverAsync(message).ConfigureAwait(false);
+        if (Bus is null)
+        {
+            await DeliverAsync(message).ConfigureAwait(false);
+        }
+        else
+        {
+            await Bus.SendAsync(new BusMessage(message.ConnectionId, userType, userId, messageType, content, message.EventId, tenantId, message.Timestamp)).ConfigureAwait(false);
+        }
         return message.EventId;
     }
 
@@ -40,6 +48,12 @@ public sealed partial class SseMessageSender
     public Task<string> SendObjectToUserTypeAsync(long? tenantId, int userType, string messageType, object? content) =>
         SendAsync(tenantId, null, userType, null, messageType,
             JsonSerializer.Serialize(content, content?.GetType() ?? typeof(object), _manager.Json));
+
+    internal MessageBus? Bus { get; set; }
+
+    internal Task ReceiveAsync(BusMessage message) =>
+        DeliverAsync(new SseMessage(string.IsNullOrEmpty(message.Target) ? null : message.Target, message.UserType, message.UserId,
+            message.MessageType, message.MessageContent, message.EventId, message.TenantId, message.Timestamp));
 
     private async Task DeliverAsync(SseMessage message)
     {
