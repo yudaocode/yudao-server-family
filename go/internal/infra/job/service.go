@@ -1,5 +1,5 @@
 // Package job 定时任务与执行日志，对应 Java JobController、JobLogController、JobServiceImpl、JobLogServiceImpl
-// 与 JobMapper、JobLogMapper；调度在 framework/job（本地模式，go/AGENTS.md 第 9 节）。
+// 与 JobMapper、JobLogMapper；调度在 framework/job（go/AGENTS.md 第 9 节）。
 //
 // infra_job、infra_job_log 的 JobDO、JobLogDO 标注 @TenantIgnore，表没有 tenant_id 列，所有租户共用。
 //
@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -137,17 +138,33 @@ func firstOf(q *gorm.DB) (*model.Job, error) {
 // Start 启动时加载开启的任务。处理器未登记的开启任务跳过并记警告：Java 启动只恢复 Quartz 存储（qrtz_*）里已有的任务，
 // 全新的库什么都不跑，而根 SQL 的 infra_job 有四个开启的其它模块任务（如每 5 秒的 ai2IndexJob）。
 func (s *Service) Start(ctx context.Context) error {
-	count, err := s.reconcileAll(ctx, false)
+	count, err := s.reconcileAll(ctx, false, false)
 	if err != nil {
 		return err
 	}
+	s.scheduler.StartRefresh()
 	slog.Info("定时任务调度已启动", "count", count)
 	return nil
 }
 
+// Current 集群认领后的普通读，手动触发允许暂停状态。
+func (s *Service) Current(ctx context.Context, d fwjob.Definition, manual bool) (bool, error) {
+	row, err := s.GetJob(ctx, d.ID)
+	if err != nil || row == nil {
+		return false, err
+	}
+	return (manual || row.Status == enums.JobStatusNormal) && reflect.DeepEqual(definitionOf(row), d), nil
+}
+
+// Refresh 定期同步其他实例的改动，保留未变化任务的下一次触发时间。
+func (s *Service) Refresh(ctx context.Context) error {
+	_, err := s.reconcileAll(ctx, false, true)
+	return err
+}
+
 // reconcileAll 按 infra_job 全量对齐调度：开启的重新调度，暂停的与库里已没有的停止调度。
 // 读库失败时不改动当前调度、返回错误。
-func (s *Service) reconcileAll(ctx context.Context, scheduleUnknown bool) (int, error) {
+func (s *Service) reconcileAll(ctx context.Context, scheduleUnknown, refresh bool) (int, error) {
 	if err := s.lock(ctx); err != nil {
 		return 0, err
 	}
@@ -170,6 +187,17 @@ func (s *Service) reconcileAll(ctx context.Context, scheduleUnknown bool) (int, 
 	}
 	count := 0
 	for i := range rows {
+		if refresh && rows[i].Status == enums.JobStatusNormal {
+			d := definitionOf(&rows[i])
+			if s.scheduler.Matches(d) {
+				count++
+				continue
+			}
+			if !s.scheduler.HasHandler(d.HandlerName) {
+				s.scheduler.Unschedule(d.ID)
+				continue
+			}
+		}
 		if s.apply(rows[i].ID, &rows[i], scheduleUnknown) {
 			count++
 		}
@@ -407,7 +435,7 @@ func (s *Service) TriggerJob(ctx context.Context, id int64) error {
 // SyncJob JobServiceImpl#syncJob：按库重建调度。开启的任务（含处理器未登记的，到点写失败日志）重新调度，
 // 暂停的与库里已删除的停止调度。
 func (s *Service) SyncJob(ctx context.Context) error {
-	count, err := s.reconcileAll(ctx, true)
+	count, err := s.reconcileAll(ctx, true, false)
 	if err != nil {
 		return err
 	}

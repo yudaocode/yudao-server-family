@@ -35,7 +35,7 @@ type Definition struct {
 	RetryInterval  int // 毫秒
 }
 
-// Scheduler 本地模式的调度器（go/AGENTS.md 第 9 节）：只运行一个调度实例，不读写 qrtz_*，不需要额外的表。
+// Scheduler 默认本地调度，集群模式由 Redis 认领，不读写 qrtz_*，不需要额外的表。
 //
 //   - 每个调度中的任务一个计时 goroutine，按 Cron 算出下一次触发、到点在独立的 goroutine 里执行处理器，
 //     计时不会被处理器卡住。停机期间错过的触发不补跑，启动后从下一次有效触发开始。
@@ -48,6 +48,7 @@ type Definition struct {
 //     到期后取消处理器的 ctx，再至多等 stopGrace 让响应取消的处理器写完结果。执行日志的读写不用处理器的 ctx，
 //     每次限时 logWriteTimeout，取消后仍能写完；Stop 返回时一并取消，之后不再写库（停机总期限，见 Stop）。
 type Scheduler struct {
+	cluster  *cluster
 	handlers map[string]Handler
 	logs     LogService
 	loc      *time.Location
@@ -248,7 +249,7 @@ func (s *Scheduler) loop(e *entry) {
 		case <-timer.C:
 		}
 		last = next
-		if !s.fireIf(e.definition, e) {
+		if !s.fireIf(e.definition, e, next) {
 			return
 		}
 	}
@@ -265,16 +266,25 @@ func (s *Scheduler) retire(e *entry) {
 
 // fire Cron 到点：处理器空闲时在独立 goroutine 里执行，仍在执行时跳过本次。
 func (s *Scheduler) fire(definition Definition) {
-	s.fireIf(definition, nil)
+	s.fireIf(definition, nil, time.Now())
 }
 
 // fireIf 同 fire；e 不为 nil 时先在锁内确认它仍是该任务当前的 entry（计时与替换、暂停、删除并发时，
 // select 可能先选中已到点的计时），不是时不执行并返回 false，计时随之结束。
-func (s *Scheduler) fireIf(definition Definition, e *entry) bool {
+func (s *Scheduler) fireIf(definition Definition, e *entry, planned time.Time) bool {
 	s.mu.Lock()
 	if s.stopping || (e != nil && s.entries[definition.ID] != e) {
 		s.mu.Unlock()
 		return false
+	}
+	if s.cluster != nil {
+		s.running.Add(1)
+		s.mu.Unlock()
+		go func() {
+			defer s.running.Done()
+			s.runCluster(definition, planned)
+		}()
+		return true
 	}
 	sem := s.semaphoreLocked(definition.HandlerName)
 	select {
@@ -289,7 +299,7 @@ func (s *Scheduler) fireIf(definition Definition, e *entry) bool {
 	go func() {
 		defer s.running.Done()
 		defer func() { <-sem }()
-		s.execute(definition, definition.RetryCount, definition.RetryInterval)
+		s.execute(s.ctx, definition, definition.RetryCount, definition.RetryInterval, nil)
 	}()
 	return true
 }
@@ -324,7 +334,11 @@ func (s *Scheduler) Trigger(definition Definition) {
 		if !s.dequeue(definition.ID, p) {
 			return
 		}
-		s.execute(definition, 0, 0)
+		if s.cluster != nil {
+			s.runCluster(definition, time.Time{})
+			return
+		}
+		s.execute(s.ctx, definition, 0, 0, nil)
 	}()
 }
 
@@ -359,12 +373,17 @@ func (s *Scheduler) isStopping() bool {
 // execute JobHandlerInvoker#executeInternal 与 handleException：每次尝试先写 RUNNING 日志再执行处理器，
 // 写日志失败时不执行处理器、按失败处理（Java 的 createJobLog 在同一个 try 里）。
 // 停止开始后不再开始新的尝试（含第一次：到点或出队之后、写日志之前停止的同样不执行）。
-func (s *Scheduler) execute(definition Definition, retryCount, retryInterval int) {
+func (s *Scheduler) execute(ctx context.Context, definition Definition, retryCount, retryInterval int, held *lease) {
 	for refireCount := 0; ; refireCount++ {
-		if s.isStopping() {
+		if s.isStopping() || ctx.Err() != nil {
 			return
 		}
-		success := s.attempt(definition, refireCount+1)
+		// 两次尝试的间隔可能短于续租周期。重试之前核对持有者，失锁后不再写新的执行日志。
+		if held != nil && refireCount > 0 && !held.renew(ctx) {
+			slog.Warn("集群任务失去租约，停止重试", "jobId", definition.ID)
+			return
+		}
+		success := s.attempt(ctx, definition, refireCount+1)
 		if success || refireCount >= retryCount {
 			return
 		}
@@ -372,6 +391,9 @@ func (s *Scheduler) execute(definition Definition, retryCount, retryInterval int
 			timer := time.NewTimer(time.Duration(retryInterval) * time.Millisecond)
 			select {
 			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return
 			case <-s.stopped:
 				timer.Stop()
 				return
@@ -380,7 +402,7 @@ func (s *Scheduler) execute(definition Definition, retryCount, retryInterval int
 	}
 }
 
-func (s *Scheduler) attempt(definition Definition, executeIndex int) bool {
+func (s *Scheduler) attempt(ctx context.Context, definition Definition, executeIndex int) bool {
 	begin := time.Now()
 	createCtx, cancelCreate := context.WithTimeout(s.logCtx, logWriteTimeout)
 	logID, err := s.logs.CreateJobLog(createCtx, definition.ID, begin, definition.HandlerName, definition.HandlerParam, executeIndex)
@@ -388,8 +410,8 @@ func (s *Scheduler) attempt(definition Definition, executeIndex int) bool {
 	var result *string
 	if err == nil {
 		// 写日志期间停止已到期（处理器的 ctx 已取消）：不再开始处理器，按失败记结果
-		if err = s.ctx.Err(); err == nil {
-			result, err = s.invoke(definition)
+		if err = ctx.Err(); err == nil {
+			result, err = s.invoke(ctx, definition)
 		}
 	} else {
 		slog.Error("创建定时任务日志失败", "jobId", definition.ID, "error", err)
@@ -428,7 +450,7 @@ func rootCauseMessage(err error) string {
 }
 
 // invoke 执行处理器；未登记时同 Java applicationContext.getBean 的异常，panic 记为失败。
-func (s *Scheduler) invoke(definition Definition) (result *string, err error) {
+func (s *Scheduler) invoke(ctx context.Context, definition Definition) (result *string, err error) {
 	handler, ok := s.handlers[definition.HandlerName]
 	if !ok {
 		return nil, fmt.Errorf("NoSuchBeanDefinitionException: No bean named '%s' available", definition.HandlerName)
@@ -440,7 +462,7 @@ func (s *Scheduler) invoke(definition Definition) (result *string, err error) {
 			result, err = nil, fmt.Errorf("处理器执行异常：%v", r)
 		}
 	}()
-	return handler.Execute(s.ctx, definition.HandlerParam)
+	return handler.Execute(ctx, definition.HandlerParam)
 }
 
 // Standby 停止接受触发（Stop 的第一步，不等待）：此后不再触发、不再开始新的尝试，重试等待与排队的手动触发立即结束，

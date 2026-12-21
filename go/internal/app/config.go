@@ -18,6 +18,7 @@ import (
 
 // 环境变量名，与 Rust 实现一致，方便共用 E2E 入口；共享运行配置的变量在 framework/config。
 const (
+	envJobCluster       = "YUDAO_JOB_CLUSTER_ENABLE"
 	envCaptchaEnable    = "YUDAO_CAPTCHA_ENABLE"
 	envCaptchaType      = "YUDAO_CAPTCHA_TYPE"
 	envCaptchaWaterMark = "YUDAO_CAPTCHA_WATER_MARK"
@@ -46,6 +47,7 @@ type PushRecheckConfig struct {
 
 // Config 进程配置，全部来自环境变量：共享运行配置（framework/config）加上 system、infra 用到的配置。
 type Config struct {
+	JobCluster bool
 	config.Runtime
 	// CaptchaEnable yudao.captcha.enable，默认 true。
 	CaptchaEnable bool
@@ -88,6 +90,9 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("%s 只能是 true 或 false", envAccessLogEnable)
 	}
 	cfg.AccessLogEnable = accessLog
+	if cfg.JobCluster, err = strconv.ParseBool(config.EnvOr(envJobCluster, "false")); err != nil {
+		return nil, fmt.Errorf("%s 只能是 true 或 false", envJobCluster)
+	}
 	kind, ok := captcha.ParseType(config.EnvOr(envCaptchaType, string(captcha.BlockPuzzle)))
 	if !ok {
 		return nil, fmt.Errorf("%s 只能是 blockPuzzle、clickWord 或 pictureWord", envCaptchaType)

@@ -54,7 +54,7 @@ func Run(ctx context.Context, cfg *Config) error {
 	slog.Info("SSE", "enable", cfg.SSE.Enable)
 	infraModule := infra.New(gdb, redisClient,
 		infra.Config{SSE: cfg.SSE, MasterDatabaseURL: cfg.DatabaseURL, Encryptor: cfg.Encryptor,
-			TimeZone: cfg.TimeZone})
+			TimeZone: cfg.TimeZone, JobCluster: cfg.JobCluster})
 	closePush, err := infraModule.SubscribePush(ctx, redisClient, cfg.WebSocketRedis, cfg.SseRedis)
 	if err != nil {
 		return err
@@ -86,7 +86,7 @@ func Run(ctx context.Context, cfg *Config) error {
 		sseHandler.StartRecheck(cfg.PushRecheck.SSE, check)
 	}
 	slog.Info("推送连接的凭据复核", "webSocket", cfg.PushRecheck.WebSocket.String(), "sse", cfg.PushRecheck.SSE.String())
-	// 定时任务（本地模式）：登记 system 的处理器后按 infra_job 开始调度；停止时先停调度、等处理器结束再关库
+	// 定时任务：登记 system 的处理器后按 infra_job 开始调度；停止时先停调度、等处理器结束再关库
 	infraModule.RegisterJobHandlers(systemModule.JobHandlers()...)
 	if err := infraModule.StartJobs(ctx); err != nil {
 		return err

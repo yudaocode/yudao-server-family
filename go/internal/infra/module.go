@@ -53,7 +53,8 @@ type Config struct {
 	// Encryptor 加密字段（数据源配置的密码）的加解密。
 	Encryptor *fwdb.Encryptor
 	// TimeZone 定时任务 CRON 表达式换算的时区（服务端时区）。
-	TimeZone *time.Location
+	TimeZone   *time.Location
+	JobCluster bool
 }
 
 // New 装配 infra 模块。
@@ -81,6 +82,9 @@ func New(gdb *gorm.DB, redisClient *goredis.Client, moduleConfig Config) *Module
 	m.scheduler = fwjob.NewScheduler(job.CleanHandlers(jobLogs, logs.CleanAccessLog, logs.CleanErrorLog), jobLogs,
 		moduleConfig.TimeZone)
 	m.jobs = job.NewService(gdb, m.scheduler)
+	if moduleConfig.JobCluster {
+		m.scheduler.EnableCluster(redisClient, m.jobs.Current, m.jobs.Refresh)
+	}
 	m.handlers = []interface{ Register(web.RouteGroup) }{
 		config.NewHandler(configs, m.dicts),
 		logger.NewHandler(logs, m.dicts),
@@ -126,7 +130,7 @@ func (m *Module) RegisterJobHandlers(handlers ...fwjob.Handler) {
 	m.scheduler.Register(handlers...)
 }
 
-// StartJobs 按 infra_job 开始调度开启的任务（本地模式，go/AGENTS.md 第 9 节）。
+// StartJobs 按 infra_job 开始调度开启的任务（go/AGENTS.md 第 9 节）。
 func (m *Module) StartJobs(ctx context.Context) error {
 	return m.jobs.Start(ctx)
 }

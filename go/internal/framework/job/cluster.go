@@ -1,0 +1,170 @@
+package job
+
+import (
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"fmt"
+	"log/slog"
+	"reflect"
+	"strconv"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+)
+
+//go:embed claim.lua
+var claimLua string
+
+//go:embed owner.lua
+var ownerLua string
+
+const (
+	leaseDuration = 30 * time.Second
+	lateSeconds   = 5
+)
+
+type cluster struct {
+	client  *redis.Client
+	current func(context.Context, Definition, bool) (bool, error)
+	refresh func(context.Context) error
+	wake    chan struct{}
+}
+
+// EnableCluster 在装配时启用 Redis 认领。current 在取得租约后普通读库复核，refresh 同步其它实例提交的变更。
+func (s *Scheduler) EnableCluster(client *redis.Client, current func(context.Context, Definition, bool) (bool, error), refresh func(context.Context) error) {
+	s.cluster = &cluster{client: client, current: current, refresh: refresh, wake: make(chan struct{}, 1)}
+}
+
+// StartRefresh 初次加载成功后开始轮询。未变更的定义沿用原有计时器，防止反复替换吞掉到点的触发。
+func (s *Scheduler) StartRefresh() {
+	if s.cluster == nil {
+		return
+	}
+	s.timers.Add(1)
+	go func() {
+		defer s.timers.Done()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-s.stopped:
+				return
+			case <-ticker.C:
+			case <-s.cluster.wake:
+			}
+			ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+			err := s.cluster.refresh(ctx)
+			cancel()
+			if err != nil {
+				slog.Warn("同步集群任务失败", "error", err)
+			}
+		}
+	}()
+}
+
+// Matches 判断当前计时器的执行参数是否保持不变。
+func (s *Scheduler) Matches(d Definition) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.entries[d.ID]
+	return e != nil && reflect.DeepEqual(e.definition, d)
+}
+
+type lease struct {
+	client            *redis.Client
+	last, lock, token string
+}
+
+func newLease(client *redis.Client, d Definition) lease {
+	prefix := "job:{" + d.HandlerName + "}:"
+	return lease{client, fmt.Sprintf("%s%d:last", prefix, d.ID), prefix + "lock", rand.Text()}
+}
+
+func (l lease) claim(ctx context.Context, at string) (string, error) {
+	return l.client.Eval(ctx, claimLua, []string{l.last, l.lock}, at, l.token, leaseDuration.Milliseconds(), lateSeconds).Text()
+}
+
+func (l lease) renew(ctx context.Context) bool {
+	return l.owner(ctx, strconv.FormatInt(leaseDuration.Milliseconds(), 10))
+}
+
+func (l lease) owner(ctx context.Context, action string) bool {
+	n, err := l.client.Eval(ctx, ownerLua, []string{l.lock}, l.token, action).Int()
+	return err == nil && n == 1
+}
+
+// runCluster 自动触发仅尝试一次，手动触发在后台等锁，不改变 Cron 水位。
+func (s *Scheduler) runCluster(d Definition, planned time.Time) {
+	manual := planned.IsZero()
+	at := "manual"
+	if !manual {
+		at = strconv.FormatInt(planned.Unix(), 10)
+	}
+	l := newLease(s.cluster.client, d)
+	for !s.isStopping() {
+		status, err := l.claim(s.ctx, at)
+		if err != nil {
+			slog.Error("集群任务认领失败", "jobId", d.ID, "error", err)
+			return
+		}
+		if status == "ok" {
+			s.runOwned(l, d, manual)
+			return
+		}
+		if status != "busy" || !manual {
+			return
+		}
+		select {
+		case <-s.stopped:
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+func (s *Scheduler) runOwned(l lease, d Definition, manual bool) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(leaseDuration / 3)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if !l.renew(ctx) {
+					slog.Warn("集群任务失去租约，取消执行", "jobId", d.ID)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		cancel()
+		<-done
+		if !l.owner(s.logCtx, "release") {
+			slog.Warn("集群任务释放租约失败", "jobId", d.ID)
+		}
+	}()
+	valid, err := s.cluster.current(ctx, d, manual)
+	if err != nil {
+		slog.Error("集群任务复核失败", "jobId", d.ID, "error", err)
+		return
+	}
+	if !valid {
+		select {
+		case s.cluster.wake <- struct{}{}:
+		default:
+		}
+		return
+	}
+	if manual {
+		s.execute(ctx, d, 0, 0, &l)
+	} else {
+		s.execute(ctx, d, d.RetryCount, d.RetryInterval, &l)
+	}
+}

@@ -70,3 +70,25 @@ func TestLoadConfigSocialAPIBaseOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestClusterConfig(t *testing.T) {
+	t.Setenv("YUDAO_DATABASE_URL", "mysql://u:p@127.0.0.1:1/db")
+	t.Setenv("YUDAO_REDIS_URL", "redis://127.0.0.1:1/0")
+	t.Setenv(envJobCluster, "")
+	t.Setenv("YUDAO_SSE_SENDER_TYPE", "")
+	t.Setenv("YUDAO_WEBSOCKET_SENDER_TYPE", "")
+	cfg, err := LoadConfig()
+	if err != nil || cfg.JobCluster || cfg.SseRedis || cfg.WebSocketRedis {
+		t.Fatal("默认应为本地模式", err)
+	}
+	t.Setenv(envJobCluster, "true")
+	t.Setenv("YUDAO_SSE_SENDER_TYPE", "Redis")
+	cfg, err = LoadConfig()
+	if err != nil || !cfg.JobCluster || !cfg.SseRedis || cfg.WebSocketRedis {
+		t.Fatal("各通道应独立配置", err)
+	}
+	t.Setenv("YUDAO_WEBSOCKET_SENDER_TYPE", "invalid")
+	if _, err = LoadConfig(); err == nil {
+		t.Fatal("无效发送器未被拒绝")
+	}
+}

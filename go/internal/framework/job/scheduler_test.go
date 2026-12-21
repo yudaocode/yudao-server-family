@@ -299,25 +299,25 @@ func TestFireRequiresCurrentEntry(t *testing.T) {
 	if old == nil || replacement == nil || old == replacement {
 		t.Fatal("替换后应是新的 entry")
 	}
-	if s.fireIf(old.definition, old) {
+	if s.fireIf(old.definition, old, time.Now()) {
 		t.Fatal("已被替换的 entry 到点不应执行")
 	}
 	s.retire(old)
 	if s.entryOf(1) != replacement {
 		t.Fatal("旧 entry 结束不应移出替换它的新 entry")
 	}
-	if !s.fireIf(replacement.definition, replacement) {
+	if !s.fireIf(replacement.definition, replacement, time.Now()) {
 		t.Fatal("当前 entry 到点应执行")
 	}
 	waitFor(t, 5*time.Second, func() bool { return calls.Load() == 1 })
 	s.Unschedule(1)
-	if s.fireIf(replacement.definition, replacement) {
+	if s.fireIf(replacement.definition, replacement, time.Now()) {
 		t.Fatal("暂停后到点不应执行")
 	}
 	s.Schedule(Definition{ID: 2, HandlerName: "h", CronExpression: far})
 	removed := s.entryOf(2)
 	s.Remove(2)
-	if s.fireIf(removed.definition, removed) {
+	if s.fireIf(removed.definition, removed, time.Now()) {
 		t.Fatal("删除后到点不应执行")
 	}
 	s.retire(replacement)
@@ -503,7 +503,7 @@ func TestStopSkipsAttemptNotStarted(t *testing.T) {
 		return nil, nil
 	}}}, logs, time.UTC)
 	stopNow(t, s)
-	s.execute(Definition{ID: 1, HandlerName: "h"}, 0, 0)
+	s.execute(s.ctx, Definition{ID: 1, HandlerName: "h"}, 0, 0, nil)
 	if calls.Load() != 0 || len(logs.snapshot()) != 0 {
 		t.Fatalf("停止后不应开始执行：calls=%d logs=%+v", calls.Load(), logs.snapshot())
 	}
