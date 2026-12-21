@@ -107,7 +107,7 @@ pub async fn fallback(mut request: Request) -> Response {
         });
     if is_api_path(&path) {
         let tenant_ignore = crate::apilog::routes::is_tenant_ignore_path(&path);
-        match tenant_filter(&request, Some(&user), tenant_ignore).await {
+        match tenant_filter(&mut request, Some(&user), tenant_ignore).await {
             Ok(filtered) => context = filtered,
             Err(response) => return response,
         }
@@ -130,7 +130,7 @@ pub async fn fallback(mut request: Request) -> Response {
 /// - 未登录返回 401（`@PermitAll` 按映射的方法放行，不放行别的方法；按路径放行的文件下载不限方法）；
 /// - `/admin-api`、`/app-api` 下先过 `TenantSecurityWebFilter`（是否忽略租户按路径判断，不分方法）；
 /// - 不经过拦截器，不校验切换租户；最后返回 405「请求方法不正确」。
-pub async fn method_not_allowed(request: Request) -> Response {
+pub async fn method_not_allowed(mut request: Request) -> Response {
     let path = request.uri().path().to_owned();
     let user = request.extensions().get::<LoginUser>().cloned();
     if user.is_none() && !is_path_permit(&path) {
@@ -139,7 +139,7 @@ pub async fn method_not_allowed(request: Request) -> Response {
     let mut context = request.extensions().get::<TenantContext>().copied();
     if is_api_path(&path) {
         let tenant_ignore = crate::apilog::routes::is_tenant_ignore_path(&path);
-        match tenant_filter(&request, user.as_ref(), tenant_ignore).await {
+        match tenant_filter(&mut request, user.as_ref(), tenant_ignore).await {
             Ok(filtered) => context = Some(filtered),
             Err(response) => return response,
         }

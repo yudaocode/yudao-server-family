@@ -112,6 +112,7 @@ pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
         .nest(ADMIN_API_PREFIX, yudao_module_infra::admin_router(infra))
         .merge(websocket.router())
         .merge(sse.router())
+        .method_not_allowed_fallback(security::method_not_allowed)
         .fallback(security::fallback);
     let api_log_state = ApiLog::new(
         DbApiLogWriter(db),

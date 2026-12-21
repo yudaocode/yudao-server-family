@@ -753,6 +753,13 @@ mod tests {
             )
             .route("/admin-api/infra/config/create", post(|| async { "ok" }))
             .route_layer(axum::middleware::from_fn(resolve))
+            .method_not_allowed_fallback(crate::security::method_not_allowed)
+            // 日志旁路只记录下游实际读取的字节。模拟下游读取，再检查各分支的脱敏结果。
+            .layer(axum::middleware::from_fn(|request: Request, next: Next| async move {
+                let (parts, body) = request.into_parts();
+                let bytes = axum::body::to_bytes(body, 1024).await.unwrap();
+                next.run(Request::from_parts(parts, Body::from(bytes))).await
+            }))
             .layer(axum::middleware::from_fn_with_state(state, api_log));
         let send = |method: Method, uri: &str, reject: bool, body: &str| {
             let mut request = Request::builder()

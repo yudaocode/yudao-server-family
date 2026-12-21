@@ -5,8 +5,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use axum::Router;
-use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::extract::{FromRequest, FromRequestParts, MatchedPath, Request};
 use axum::handler::Handler;
+use axum::http::Method;
 use axum::http::request::Parts;
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
@@ -15,6 +16,7 @@ use super::backend::Security;
 use super::context::{
     LoginUser, RequestPath, TENANT_MISSING, TenantContext, VISIT_TENANT_ID_HEADER, header_long,
 };
+use crate::apilog::{HandlerResolved, ResultMeta};
 use crate::common::exception::{Error, ErrorCode, Result, global};
 
 /// 切换租户需要的权限，对应 Java `TenantVisitContextInterceptor`。
@@ -62,11 +64,34 @@ impl Access {
 
 const TENANT_FORBIDDEN: ErrorCode = ErrorCode::new(403, "您无权访问该租户的数据");
 
-async fn guard(access: Access, mut request: Request, next: Next) -> Response {
-    let user = request.extensions().get::<LoginUser>().cloned();
-    if !access.permit_all && user.is_none() {
-        return Error::service(global::UNAUTHORIZED).into_response();
-    }
+/// 过滤器直接写出的拒绝：Spring Security 的 401、`TenantSecurityWebFilter` 的租户错误都不经过
+/// `GlobalResponseBodyHandler`，Java 访问日志取不到 `CommonResult`，结果码记 0、提示为空。
+pub(crate) fn filter_reject(error: Error) -> Response {
+    let mut response = error.into_response();
+    response.extensions_mut().remove::<ResultMeta>();
+    response
+}
+
+/// 按路径放行、不限请求方法的地址，对应 infra `SecurityConfiguration` 的
+/// `/admin-api/infra/file/*/get/**`（`@PermitAll` 则按映射的方法放行，GET 映射不放行 HEAD）。
+pub(crate) fn is_path_permit(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/admin-api/infra/file/") else {
+        return false;
+    };
+    let (config_id, rest) = rest.split_once('/').unwrap_or((rest, ""));
+    !config_id.is_empty() && (rest == "get" || rest.starts_with("get/"))
+}
+
+/// 对应 Java `TenantSecurityWebFilter`（只处理 `/admin-api`、`/app-api`）：
+/// - 登录用户的租户与请求头 `tenant-id` 不同时 403；请求头没有时取登录用户的租户；
+/// - 不忽略租户时（`tenant_ignore` 按路径判断，不分方法），没有租户 400，租户不合法按业务错误。
+///
+/// 拒绝都按过滤器直接写出（[`filter_reject`]）。
+pub(crate) async fn tenant_filter(
+    request: &mut Request,
+    user: Option<&LoginUser>,
+    tenant_ignore: bool,
+) -> Result<TenantContext, Response> {
     let mut context = request
         .extensions()
         .get::<TenantContext>()
@@ -75,7 +100,7 @@ async fn guard(access: Access, mut request: Request, next: Next) -> Response {
             tenant_id: None,
             ignore: false,
         });
-    if let Some(user) = &user {
+    if let Some(user) = user {
         match context.tenant_id {
             None => context.tenant_id = Some(user.tenant_id),
             Some(tenant_id) if tenant_id != user.tenant_id => {
@@ -86,37 +111,66 @@ async fn guard(access: Access, mut request: Request, next: Next) -> Response {
                     path = %request.uri().path(),
                     "越权访问租户"
                 );
-                return Error::service(TENANT_FORBIDDEN).into_response();
+                return Err(filter_reject(Error::service(TENANT_FORBIDDEN)));
             }
             Some(_) => {}
         }
     }
-    if access.tenant_ignore {
+    if tenant_ignore {
         context.ignore = true;
-    } else {
-        let Some(tenant_id) = context.tenant_id else {
-            tracing::error!(path = %request.uri().path(), "未传递租户编号");
-            return Error::service(TENANT_MISSING).into_response();
-        };
-        let security = request.extensions().get::<Security>().cloned();
-        if let Some(security) = security
-            && let Err(error) = security.0.valid_tenant(tenant_id).await
-        {
-            return error.into_response();
-        }
+        return Ok(context);
     }
-    if let Some(user) = user
-        && let Err(response) = visit_tenant(&mut request, &mut context, user).await
+    let Some(tenant_id) = context.tenant_id else {
+        tracing::error!(path = %request.uri().path(), "未传递租户编号");
+        return Err(filter_reject(Error::service(TENANT_MISSING)));
+    };
+    let security = request.extensions().get::<Security>().cloned();
+    if let Some(security) = security
+        && let Err(error) = security.0.valid_tenant(tenant_id).await
     {
+        return Err(filter_reject(error));
+    }
+    Ok(context)
+}
+
+async fn guard(access: Access, mut request: Request, next: Next) -> Response {
+    let user = request.extensions().get::<LoginUser>().cloned();
+    // HEAD 由 GET 处理器响应，但 `@PermitAll` 只放行映射的方法
+    let permit_all = access.permit_all
+        && (request.method() != Method::HEAD || is_path_permit(request.uri().path()));
+    if !permit_all && user.is_none() {
+        return filter_reject(Error::service(global::UNAUTHORIZED));
+    }
+    let mut context = match tenant_filter(&mut request, user.as_ref(), access.tenant_ignore).await {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    // 过了过滤器，DispatcherServlet 才找到处理器：访问日志从这里起有处理器的模块、操作名
+    let resolved = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|matched| HandlerResolved(matched.as_str().into()));
+    let filtered = context;
+    if let Some(user) = user
+        && let Err(mut response) = visit_tenant(&mut request, &mut context, user).await
+    {
+        // 拦截器拒绝时租户仍是过滤器设置的
+        response.extensions_mut().insert(filtered);
+        if let Some(resolved) = resolved {
+            response.extensions_mut().insert(resolved);
+        }
         return response;
     }
     request.extensions_mut().insert(context);
     let user = request.extensions().get::<LoginUser>().cloned();
     let mut response = next.run(request).await;
-    // 供外层的 API 日志读取租户与登录用户
+    // 供外层的 API 日志读取租户、登录用户与处理器
     response.extensions_mut().insert(context);
     if let Some(user) = user {
         response.extensions_mut().insert(user);
+    }
+    if let Some(resolved) = resolved {
+        response.extensions_mut().insert(resolved);
     }
     response
 }
@@ -127,7 +181,7 @@ async fn guard(access: Access, mut request: Request, next: Next) -> Response {
 ///
 /// 与 Java 的差异：Java 只校验请求头 `tenant-id` 的租户，不校验目标租户；这里切换前再校验目标租户存在、
 /// 启用且未过期，不合法时按租户校验的业务错误返回（见 rust/DIFF.md）。
-async fn visit_tenant(
+pub(crate) async fn visit_tenant(
     request: &mut Request,
     context: &mut TenantContext,
     mut user: LoginUser,
@@ -519,5 +573,94 @@ mod tests {
         assert_eq!(call(false, false, "/x").await["code"], 401);
         // 有权限时执行 handler，响应体是它返回的 "7"（按 JSON 读成数字）
         assert_eq!(call(true, true, "/x?ids=7").await, serde_json::json!(7));
+    }
+
+    #[test]
+    fn path_permit_matches_file_download_only() {
+        for path in [
+            "/admin-api/infra/file/4/get",
+            "/admin-api/infra/file/4/get/",
+            "/admin-api/infra/file/4/get/a/b.png",
+        ] {
+            assert!(is_path_permit(path), "{path}");
+        }
+        for path in [
+            "/admin-api/infra/file/page",
+            "/admin-api/infra/file//get/a",
+            "/admin-api/infra/file/4/getx",
+            "/admin-api/infra/file/4/5/get",
+            "/app-api/infra/file/4/get/a",
+        ] {
+            assert!(!is_path_permit(path), "{path}");
+        }
+    }
+
+    /// `@PermitAll` 的 GET 不放行匿名 HEAD（过滤器 401，访问日志没有结果与处理器）；按路径放行的下载放行 HEAD；
+    /// 通过过滤器后响应带处理器标记。
+    #[tokio::test]
+    async fn head_needs_login_unless_path_permit() {
+        let app = Router::new()
+            .merge(
+                Access::PERMIT_ALL_TENANT_IGNORE.apply(
+                    Router::new()
+                        .route("/admin-api/open", axum::routing::get(async || "ok"))
+                        .route(
+                            "/admin-api/infra/file/{id}/get/{*path}",
+                            axum::routing::get(async || "file"),
+                        ),
+                ),
+            )
+            .layer(Extension(Security::new(Fixed(true))));
+        let send = |method: Method, uri: &'static str| {
+            let app = app.clone();
+            async move {
+                app.oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+            }
+        };
+        let rejected = send(Method::HEAD, "/admin-api/open").await;
+        assert!(rejected.extensions().get::<ResultMeta>().is_none());
+        assert!(rejected.extensions().get::<HandlerResolved>().is_none());
+        // Axum 在路由返回时清空 HEAD 响应体，业务码在路由清空之前验证。
+        assert!(axum::body::to_bytes(rejected.into_body(), 1024).await.unwrap().is_empty());
+        use tower::Layer;
+        let service = from_fn(|request: Request, next: Next| {
+            guard(Access::PERMIT_ALL_TENANT_IGNORE, request, next)
+        })
+        .layer(tower::service_fn(|_: Request| async {
+            Ok::<_, std::convert::Infallible>("unexpected")
+        }));
+        let response = service
+            .oneshot(Request::builder().method(Method::HEAD).uri("/admin-api/open").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["code"],
+            401
+        );
+        let open = send(Method::GET, "/admin-api/open").await;
+        assert_eq!(
+            open.extensions()
+                .get::<HandlerResolved>()
+                .map(|resolved| resolved.0.to_string()),
+            Some("/admin-api/open".to_owned())
+        );
+        let file = send(Method::HEAD, "/admin-api/infra/file/4/get/a.png").await;
+        assert_eq!(
+            file.extensions()
+                .get::<HandlerResolved>()
+                .map(|resolved| resolved.0.to_string()),
+            Some("/admin-api/infra/file/{id}/get/{*path}".to_owned())
+        );
     }
 }

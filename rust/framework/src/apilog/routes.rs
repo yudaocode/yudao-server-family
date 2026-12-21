@@ -89,7 +89,11 @@ fn find(key: &str) -> Option<&'static JavaRoute> {
 fn spring_pattern(pattern: &str) -> String {
     pattern
         .split('/')
-        .map(|part| if part.starts_with("{*") { "**" } else { part })
+        .map(|part| match part {
+            "{config_id}" => "{configId}",
+            _ if part.starts_with("{*") => "**",
+            _ => part,
+        })
         .collect::<Vec<_>>()
         .join("/")
 }
@@ -181,15 +185,17 @@ mod tests {
         assert_eq!(operate_type_of(head, &Method::HEAD), super::super::operate_type::OTHER);
         assert!(lookup(&Method::PUT, "/admin-api/system/auth/get-permission-info").is_none());
         // 结尾的 `{*path}` 对应 Spring `/**`，不带尾段的路由同样按 `/**` 查
-        let download = lookup(&Method::GET, "/app-api/infra/file/{configId}/get/{*path}").unwrap();
-        assert_eq!(lookup(&Method::GET, "/app-api/infra/file/{configId}/get"), Some(download));
+        let download = lookup(&Method::GET, "/admin-api/infra/file/{config_id}/get/{*path}").unwrap();
+        assert_eq!(lookup(&Method::GET, "/admin-api/infra/file/{configId}/get"), Some(download));
         // 注解指定的开关与操作分类
         let unread = lookup(&Method::GET, "/admin-api/system/notify-message/get-unread-count").unwrap();
         assert!(unread.disabled);
         let export = lookup(&Method::GET, "/admin-api/system/user/export-excel").unwrap();
         assert_eq!(operate_type_of(Some(export), &Method::GET), super::super::operate_type::EXPORT);
         let register = lookup(&Method::POST, "/admin-api/system/auth/register").unwrap();
-        assert!(register.request_disabled);
+        assert!(!register.request_disabled);
+        let qr = lookup(&Method::POST, "/admin-api/system/auth/create-qrcode").unwrap();
+        assert!(qr.request_disabled);
     }
 
     #[test]
