@@ -52,13 +52,27 @@ public sealed class TenantController(ITenantService tenantService, ITenantManage
     [TenantIgnore]
     public async Task<CommonResult<TenantRespVO?>> GetTenantByWebsiteAsync([RequestParam("website")] string website)
     {
+        return CommonResult.Success<TenantRespVO?>(await GetEnabledTenantByWebsiteAsync(website));
+    }
+
+    /// <summary>AppTenantController#getTenantByWebsite 只返回编号和租户名。</summary>
+    [HttpGet("/app-api/system/tenant/get-by-website")]
+    [PermitAll]
+    [TenantIgnore]
+    public async Task<CommonResult<AppTenantRespVO?>> GetAppTenantByWebsiteAsync([RequestParam("website")] string website)
+    {
+        var tenant = await GetEnabledTenantByWebsiteAsync(website);
+        return CommonResult.Success<AppTenantRespVO?>(tenant is null ? null : new AppTenantRespVO(tenant.Id, tenant.Name));
+    }
+
+    private Task<TenantRespVO?> GetEnabledTenantByWebsiteAsync(string website)
+    {
         if (!WebsitePattern.IsValid(website))
         {
             // 构造参数里的文案存在 ErrorMessageString 里，ErrorMessage 属性为 null
             throw ServiceException.InvalidParam(WebsitePattern.FormatErrorMessage("website"));
         }
-        var tenant = await tenantService.GetEnabledTenantByWebsiteAsync(website, HttpContext.RequestAborted);
-        return CommonResult.Success<TenantRespVO?>(tenant);
+        return tenantService.GetEnabledTenantByWebsiteAsync(website, HttpContext.RequestAborted);
     }
 
     [HttpPost("create")]

@@ -55,6 +55,8 @@ public interface IDictDataService
     /// <summary>开启状态的字典数据，按字典类型、sort 稳定排序（DictDataController#getSimpleDictDataList）。</summary>
     Task<IReadOnlyList<DictDataSimpleRespVO>> GetSimpleDictDataListAsync();
 
+    Task<IReadOnlyList<AppDictDataRespVO>> GetDictDataListByTypeAsync(string type);
+
     Task<PageResult<DictDataRespVO>> GetDictDataPageAsync(DictDataPageReqVO request);
 
     Task<DictDataRespVO?> GetDictDataAsync(long id);
@@ -304,12 +306,20 @@ internal sealed class DictDataService(DbFactory dbFactory, AppClock clock) : IDi
             .ConfigureAwait(false);
     }
 
-    /// <summary>DictDataServiceImpl#getDictDataList(status, null)：按字典类型（String#compareTo）、sort 稳定排序。</summary>
-    public async Task<IReadOnlyList<DictDataSimpleRespVO>> GetSimpleDictDataListAsync()
+    public async Task<IReadOnlyList<DictDataSimpleRespVO>> GetSimpleDictDataListAsync() =>
+        (await GetEnabledDictDataListAsync(null).ConfigureAwait(false)).Select(DictDataSimpleRespVO.Of).ToList();
+
+    public async Task<IReadOnlyList<AppDictDataRespVO>> GetDictDataListByTypeAsync(string type) =>
+        (await GetEnabledDictDataListAsync(type).ConfigureAwait(false))
+            .Select(row => new AppDictDataRespVO(row.Id, row.Label, row.Value, row.DictType)).ToList();
+
+    /// <summary>DictDataServiceImpl#getDictDataList：按字典类型（String#compareTo）、sort 稳定排序，空串不加字典类型条件。</summary>
+    private async Task<IOrderedEnumerable<DictDataDO>> GetEnabledDictDataListAsync(string? type)
     {
         var rows = await dbFactory.Create().QueryableNoTenant<DictDataDO>().Where(it => it.Status == CommonStatus.Enable)
+            .WhereIF(!string.IsNullOrEmpty(type), it => it.DictType == type)
             .OrderBy(it => it.Id).ToListAsync().ConfigureAwait(false);
-        return rows.OrderBy(row => row.DictType, StringComparer.Ordinal).ThenBy(row => row.Sort).Select(DictDataSimpleRespVO.Of).ToList();
+        return rows.OrderBy(row => row.DictType, StringComparer.Ordinal).ThenBy(row => row.Sort);
     }
 
     /// <summary>DictDataMapper#selectPage：likeIfPresent(label)、eqIfPresent(dictType、status)，按 dict_type、sort 倒序。</summary>

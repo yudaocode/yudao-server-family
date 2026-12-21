@@ -9,6 +9,9 @@ using Yudao.Module.System.Dal;
 
 namespace Yudao.Module.System.Tenant;
 
+/// <summary>用户 App - 租户信息。</summary>
+public sealed record AppTenantRespVO(long Id, string Name);
+
 /// <summary>
 /// 管理后台 - 租户 Response VO，字段顺序与 Java TenantRespVO 一致；登录前接口只填 id、name，其余为 null。
 /// </summary>

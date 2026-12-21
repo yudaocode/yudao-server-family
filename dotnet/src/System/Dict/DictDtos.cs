@@ -159,6 +159,9 @@ public sealed class DictDataRespVO
     };
 }
 
+/// <summary>用户 App - 字典数据信息。</summary>
+public sealed record AppDictDataRespVO(long Id, string Label, string Value, string DictType);
+
 /// <summary>数据字典精简 Response VO（DictDataSimpleRespVO）。</summary>
 public sealed class DictDataSimpleRespVO
 {

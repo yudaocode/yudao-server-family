@@ -106,6 +106,12 @@ public sealed class DictDataController(IDictDataService dictDataService, ExcelEx
     public async Task<CommonResult<IReadOnlyList<DictDataSimpleRespVO>>> GetSimpleDictDataListAsync() =>
         CommonResult.Success(await dictDataService.GetSimpleDictDataListAsync());
 
+    /// <summary>AppDictDataController#getDictDataListByType：免登录，仍需租户。</summary>
+    [HttpGet("/app-api/system/dict-data/type")]
+    [PermitAll]
+    public async Task<CommonResult<IReadOnlyList<AppDictDataRespVO>>> GetDictDataListByTypeAsync([RequestParam("type")] string type) =>
+        CommonResult.Success(await dictDataService.GetDictDataListByTypeAsync(type));
+
     [HttpGet("page")]
     [PreAuthorize("system:dict:query")]
     public async Task<CommonResult<PageResult<DictDataRespVO>>> GetDictTypePageAsync([FromQueryObject] DictDataPageReqVO pageReqVO) =>

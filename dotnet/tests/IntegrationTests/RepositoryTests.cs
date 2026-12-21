@@ -3,6 +3,7 @@ using Xunit;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
+using Yudao.Module.System.Dict;
 using Yudao.Module.System.OAuth2;
 using Yudao.Module.System.User;
 
@@ -14,6 +15,19 @@ namespace Yudao.IntegrationTests;
 public sealed class RepositoryTests(ServerFixture fixture)
 {
     private static CancellationToken Ct => Http.Ct;
+
+    [Fact]
+    public async Task AppDictDataIsFilteredAndOrdered()
+    {
+        var service = fixture.Services.GetRequiredService<IDictDataService>();
+        var rows = await service.GetDictDataListByTypeAsync("common_status");
+        Assert.Equal(
+        [
+            new AppDictDataRespVO(16, "开启", "0", "common_status"),
+            new AppDictDataRespVO(17, "关闭", "1", "common_status"),
+        ], rows);
+        Assert.Empty(await service.GetDictDataListByTypeAsync(" "));
+    }
 
     [Fact]
     public async Task UsernameLookupIsScopedByTenant()
