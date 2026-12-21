@@ -127,10 +127,12 @@ pub(crate) async fn insert<C: ConnectionTrait>(
     model.create_time = Set(now);
     model.update_time = Set(now);
     model.tenant_id = Set(tenant.insert_id()?);
-    Ok(yudao_framework::db::insert(db, model)
-        .await?
-        .exec_with_returning(db)
-        .await?)
+    yudao_framework::db::insert_returning(
+        db,
+        model,
+        tenant.condition(Column::TenantId).add(not_deleted(Entity)),
+    )
+    .await
 }
 
 pub(crate) async fn update_by_id<C: ConnectionTrait>(

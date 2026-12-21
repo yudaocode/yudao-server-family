@@ -40,11 +40,7 @@ pub(super) async fn select_by_id<C: ConnectionTrait>(
 
 /// 插入一行（PostgreSQL 下先从 `${rust.tableName}_seq` 取主键），返回主键。
 pub(super) async fn insert<C: ConnectionTrait>(db: &C, model: ActiveModel) -> Result<i64> {
-    Ok(yudao_framework::db::insert(db, model)
-        .await?
-        .exec_with_returning(db)
-        .await?
-        .${rust.pk.field})
+    yudao_framework::db::insert_get_id(db, model).await
 }
 
 /// `updateById`：只写给出的列#if ($rust.audited)，并填写审计字段#end。

@@ -136,11 +136,7 @@ pub(super) async fn create_template<C: ConnectionTrait>(
         create_time: Set(now),
         update_time: Set(now),
     };
-    Ok(yudao_framework::db::insert(db, model)
-        .await?
-        .exec_with_returning(db)
-        .await?
-        .id)
+    yudao_framework::db::insert_get_id(db, model).await
 }
 
 /// 必填字段都已校验非空；`remark` 为 null 时不更新（MyBatis-Plus `updateById` 跳过 null）。

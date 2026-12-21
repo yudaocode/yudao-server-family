@@ -79,11 +79,7 @@ pub(super) async fn create_oauth2_client<C: ConnectionTrait>(
         updater: Set(operator),
         update_time: Set(now),
     };
-    Ok(yudao_framework::db::insert(db, model)
-        .await?
-        .exec_with_returning(db)
-        .await?
-        .id)
+    yudao_framework::db::insert_get_id(db, model).await
 }
 
 /// Java `updateOAuth2Client`：先校验存在（编号为空同样报不存在），再校验 `client_id` 未被占用；

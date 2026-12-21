@@ -15,7 +15,9 @@ mod soft_delete;
 pub use connection::connect;
 pub use dialect::{find_in_set, signed_id_select};
 pub use ids::{present_ids, select_ids};
-pub use insert::{insert, insert_get_id, insert_many, insert_with_sequence, request_id};
+pub use insert::{
+    insert, insert_get_id, insert_many, insert_returning, insert_with_sequence, request_id,
+};
 pub use query::{delete_batch_by_less_than, select_one};
 pub use schema::{
     AFTER_IMPORT_SCRIPT, SchemaCheckError, SequenceTables, TableColumns, check_columns,

@@ -101,11 +101,7 @@ pub(super) async fn create_job(
         update_time: Set(now),
     };
     let txn = db.begin().await?;
-    let id = yudao_framework::db::insert(&txn, model)
-        .await?
-        .exec_with_returning(&txn)
-        .await?
-        .id;
+    let id = yudao_framework::db::insert_get_id(&txn, model).await?;
     validate_cron_fires(&cron)?;
     txn.commit().await?;
     scheduler.reschedule(id).await?;
