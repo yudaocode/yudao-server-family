@@ -335,7 +335,8 @@ fn mine(tenant: &TenantCtx, user_id: i64) -> sea_orm::Select<notify_message::Ent
     use notify_message::Column;
     messages(tenant)
         .filter(Column::UserId.eq(user_id))
-        .filter(Column::UserType.eq(user_type::ADMIN))
+        // 与管理端分页的 userType 同为 i32，PostgreSQL 会按 SQL 复用预处理语句。
+        .filter(Column::UserType.eq(i32::from(user_type::ADMIN)))
 }
 
 pub(super) async fn get_message<C: ConnectionTrait>(
@@ -448,6 +449,46 @@ pub(super) async fn get_unread_count<C: ConnectionTrait>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 两种分页生成相同 SQL。事务固定同一连接，覆盖 PostgreSQL 复用预处理语句时的参数类型。
+    #[tokio::test]
+    #[ignore = "需要 YUDAO_TEST_DATABASE_URL 指向已初始化的专用库"]
+    async fn message_pages_share_user_type_binding() {
+        use sea_orm::TransactionTrait;
+
+        let url = std::env::var("YUDAO_TEST_DATABASE_URL").unwrap();
+        let db = yudao_framework::db::connect(&url).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        let id = rand::random_range(1..i64::MAX);
+        let tenant = TenantCtx::Tenant(id);
+        tx.execute_unprepared(&format!(
+            "INSERT INTO system_notify_message
+             (id, tenant_id, user_id, user_type, template_id, template_code, template_nickname,
+              template_content, template_type, template_params, read_status)
+             VALUES (-{id}, {id}, {id}, 2, 1, 'test', 'test', 'test', 1, '{{}}', false)"
+        ))
+        .await
+        .unwrap();
+
+        let page = PageParam::default();
+        for user_type in [2, 65538] {
+            let mine = get_my_message_page(&tx, &tenant, id, page, None, [None; 2])
+                .await
+                .unwrap();
+            assert_eq!(mine.list[0].id, -id);
+            let query = MessagePageQuery {
+                user_id: Some(id),
+                user_type: Some(user_type),
+                template_code: None,
+                template_type: None,
+                create_time: [None; 2],
+            };
+            let messages = get_message_page(&tx, &tenant, page, query).await.unwrap();
+            // 65538 截成 i16 会误匹配管理员类型 2。
+            assert_eq!(messages.list.len(), usize::from(user_type == 2));
+        }
+        tx.rollback().await.unwrap();
+    }
 
     #[test]
     fn params_and_format() {
