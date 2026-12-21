@@ -3,8 +3,10 @@ package db
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -244,6 +246,13 @@ func TestWithNamedLockMySQLUnanswered(t *testing.T) {
 		t.Fatalf("丢弃后单连接池应能重新建连：%v", err)
 	}
 
+	// 直接核对服务端实际持锁者。MySQL 9.6 已移除 SHA1()，沿用旧锁名格式在客户端计算。
+	var database string
+	if err := direct.Raw("SELECT DATABASE()").Scan(&database).Error; err != nil {
+		t.Fatal(err)
+	}
+	sum := sha1.Sum([]byte(database + ":" + name))
+	key := hex.EncodeToString(sum[:])
 	proxy.set(false, true)
 	shortCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -256,7 +265,7 @@ func TestWithNamedLockMySQLUnanswered(t *testing.T) {
 	heldByServer := false
 	for !heldByServer && shortCtx.Err() == nil {
 		var holder sql.NullInt64
-		if err := direct.Raw("SELECT IS_USED_LOCK(SHA1(CONCAT(DATABASE(), ':', ?)))", name).Scan(&holder).Error; err != nil {
+		if err := direct.Raw("SELECT IS_USED_LOCK(?)", key).Scan(&holder).Error; err != nil {
 			t.Fatal(err)
 		}
 		heldByServer = holder.Valid
