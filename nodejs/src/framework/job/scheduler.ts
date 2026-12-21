@@ -306,9 +306,6 @@ export class JobScheduler {
 
   /** 取得处理器：空闲时立即取得，否则排队；停止时以 false 结束。 */
   private acquire(handlerName: string): Promise<boolean> {
-    if (this.stopping) {
-      return Promise.resolve(false);
-    }
     if (!this.busy.has(handlerName)) {
       this.busy.add(handlerName);
       return Promise.resolve(true);

@@ -79,7 +79,7 @@ nodejs/
 | `src/infra` | framework |
 | `src/framework` | 无 |
 
-- framework 现有目录：apilog、captcha、common（enums、exception、pojo、util/{collection,date,http,id,json,properties,string}）、config、datapermission、db、ip、job、operatelog、redis、security、sse、tenant、web（binding、exception、json）、websocket；新能力用到时再建（领域名照根规范第 5 节对齐 Java starter 的子包）。Starter 枚举放在各领域的 `enums/`（apilog、db、ip、sse）。业务表、业务 DTO 和业务流程留在 system 或 infra。`framework/dict`（字典服务）随 Excel 实现时新增，不预建（#12 既定方案）。
+- framework 现有目录：apilog、captcha、common（enums、exception、pojo、util/{collection,date,http,id,json,properties,string}）、config、datapermission、db、dict、excel、ip、job、operatelog、protection、redis、security、sse、tenant、web（binding、exception、json）、websocket；新能力用到时再建（领域名照根规范第 5 节对齐 Java starter 的子包）。Starter 枚举放在各领域的 `enums/`（apilog、db、ip、sse）。业务表、业务 DTO 和业务流程留在 system 或 infra。字典查询和标签转换放在 `framework/dict`，Excel 读写放在 `framework/excel`。
 - 目录已按根规范第 9 节的迁移清单完成（2026-12-20，阶段 0–7）：system 的 `enums/`、`role/`、`menu/`、`grant/`，`sms/client/`（每个渠道一个文件）、`sms/code/`，`mail/smtp/`，社交平台工厂在 `social/social-platform.provider.ts`；infra 的 `datasource/`、`enums/`，`file/client/`（每种存储一个文件），`codegen/` 下 engine、meta、templates，`file/filetype/regex-utils.ts`、`uri-utils.ts`，API 日志写入器的工厂在 `logger/api-log-dispatcher.provider.ts`。`hutool.ts`、`jsoup*.ts`、`mail-email.ts` 按源语义保留原名。
   - 测试资源就近 `testdata/` 是 Vitest 下的现有惯例，保留；兼容探针 `test/excel-compat/`、`test/storage-candidates/` 保持隔离依赖（R19）。
 - framework 需要业务能力时（令牌校验、权限判定、租户校验、字典、操作日志和 API 日志的写入），在 framework 定义接口和注入令牌，由 system 或 infra 提供实现，`app.module.ts` 装配。
@@ -172,6 +172,8 @@ nodejs/
   - 验收覆盖三种模式的获取、校验、登录二次校验，以及失败、过期和重复提交，连接真实 Redis，并与 Vue3 的三种组件联调。
 
 ## 9. 调度、推送、文件与日志
+
+- **进程内事件**：邮件发送使用 Node.js 原生 `EventEmitter`。单例 `MailService` 初始化时订阅 `mailSend`，模板开启且 INIT 日志写入成功（单条自动提交）后才发布。监听器用 `runBackground` 登记独立任务并异步投递，对应 Java `MailProducer` 和 `MailSendConsumer`。异常日志只记编号和类型，不打印事件或异常正文。HTTP 排空后沿用邮件的停机等待和取消机制。事件不持久化、不跨进程。
 
 - **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。处理器里的同步重计算会卡住事件循环上的时钟和续租，这类处理器放到 `worker_threads`。不用 `@nestjs/schedule` 的代码内定义任务，也不用 BullMQ。默认本地模式只在一个进程里调度。已实现本地模式，下面只写 Node 的落点：
   - Cron（`framework/job/cron.ts`、`cron-next.ts`）：croner 用 Go 同一份 Quartz 样本试过，9740 条只有 6783 条一致（2894 条合法性判断不同、63 条下一次触发不同，记录在 `output/family-six-system-infra.PUzvG2/nodejs/job/croner-summary.json`），没有采用；改为逐行移植 Quartz 2.5.2 `CronExpression` 的解析与 `getTimeAfter`（同 Go `framework/job`，许可见该目录 `LICENSE`、`NOTICE`）。`calendar.ts` 用纯算术模拟 lenient `GregorianCalendar`：时区偏移取 `Intl.DateTimeFormat`（按时区与年份缓存、逐日采样后二分到秒），1600 年以前用 1600 年的偏移、2500 年以后按 400 年周期平移；墙上毫秒绝对值超过 2^52 时改用 BigInt 并按 int64 回绕，与 Java long 溢出一致（极端步长的年份上界样本依赖这一点）。`java-chars.ts` 是 JDK 17 `Character#toUpperCase`、`Character#digit` 的生成表（生成脚本在 `output/family-six-system-infra.PUzvG2/nodejs/job/gen-java-chars.mjs`）。`cron.spec.ts` 对照 Go 的 Java 实跑样本：`testdata/quartz_probe.tsv.gz` 9740 条（解析结果、错误文案、下一次触发，含 Africa/Casablanca 等时区）与 `year_bound_probe.tsv` 210 条全部一致；Node ICU 的时区数据（2026b）与 JDK 对照数据相同时成立，升级 Node 后重跑。

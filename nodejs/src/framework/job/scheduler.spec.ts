@@ -250,6 +250,19 @@ describe('JobScheduler', () => {
     expect(logs.rows[0]).toMatchObject({ status: 'FAILURE', result: '已中止' });
   });
 
+  it('手动触发后立即停机，尚未开始和排队中的任务都不写执行日志', async () => {
+    const logs = new MemoryLogs();
+    const handler = new TestHandler('h', []);
+    const scheduler = newScheduler(logs, handler);
+    scheduler.trigger(definition(1, 'h'));
+    scheduler.trigger(definition(2, 'h'));
+    scheduler.standby();
+    scheduler.trigger(definition(3, 'h'));
+    expect(await scheduler.stop(1000)).toBe(true);
+    expect(handler.calls).toBe(0);
+    expect(logs.rows).toEqual([]);
+  });
+
   it('standby 结束重试等待与排队，不再开始新的尝试', async () => {
     const logs = new MemoryLogs();
     const handler = new TestHandler('h', [new Error('失败')]);

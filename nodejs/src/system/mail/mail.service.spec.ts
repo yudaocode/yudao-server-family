@@ -152,6 +152,26 @@ describe('MailService 后台发送', () => {
     return new MailService({} as DataSource, {} as MailRepository, {} as ZoneClock, {});
   }
 
+  it('只在开启的模板写入日志成功后发布一次发送事件', async () => {
+    const account = { id: 1n, mail: 'sender@example.com' };
+    const selectAccount = vi.fn().mockResolvedValueOnce(account).mockResolvedValueOnce(null).mockResolvedValue(account);
+    const selectTemplateByCode = vi.fn().mockResolvedValue(template('[]'));
+    const insertLog = vi.fn().mockResolvedValue(5n);
+    const repository = { selectAccount, selectTemplateByCode, insertLog } as unknown as MailRepository;
+    const mail = new MailService({ manager: {} } as DataSource, repository, new ZoneClock('Asia/Shanghai'), {});
+    const send = () => mail.sendSingleMail(9n, ['to@example.com'], [], [], null, null, null, 'tpl', parseJavaJson('{}'));
+    // 消费者重读账号时已删除，发送请求仍返回日志编号。
+    expect(await send()).toBe(5n);
+    expect(await mail.waitIdle(1000)).toBe(true);
+    expect(selectAccount).toHaveBeenCalledTimes(2);
+    selectTemplateByCode.mockResolvedValueOnce({ ...template('[]'), status: 1 });
+    expect(await send()).toBe(5n);
+    insertLog.mockRejectedValueOnce(new Error('insert failed'));
+    await expect(send()).rejects.toThrow('insert failed');
+    expect(await mail.waitIdle(1000)).toBe(true);
+    expect(selectAccount).toHaveBeenCalledTimes(4);
+  });
+
   it('后台发送抛错只记日志，等待照常结束', async () => {
     const mail = service();
     mail.runBackground(1n, () => Promise.reject(new Error('boom')));

@@ -8,6 +8,8 @@
  * 发送是异步的（Java MailProducer → MailSendConsumer）：请求只写 INIT 日志并返回编号，SMTP 投递与结果回写在后台执行。
  * 停机时先等 10 秒，仍未结束的发送随即取消（关闭 SMTP 连接，日志保持 INIT，与 Java 进程退出时一样），再最多等 1 秒。
  */
+import { EventEmitter } from 'node:events';
+
 import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
@@ -168,6 +170,7 @@ interface Outgoing {
 
 @Injectable()
 export class MailService implements OnApplicationShutdown {
+  private readonly events = new EventEmitter<{ mailSend: [operator: bigint | null, message: Outgoing] }>();
   private readonly sending = new Set<Promise<void>>();
   /** 停机时触发，正在进行的后台发送随之关闭连接。 */
   private readonly stopping = new AbortController();
@@ -177,7 +180,11 @@ export class MailService implements OnApplicationShutdown {
     @Inject(MailRepository) private readonly repository: MailRepository,
     @Inject(ZoneClock) private readonly clock: ZoneClock,
     @Inject(MAIL_SMTP_OPTIONS) private readonly smtpOptions: SmtpOptions,
-  ) {}
+  ) {
+    this.events.on('mailSend', (operator, message) => {
+      this.runBackground(message.logId, (signal) => this.doSendMail(signal, operator, message));
+    });
+  }
 
   private get manager(): EntityManager {
     return this.dataSource.manager;
@@ -429,7 +436,7 @@ export class MailService implements OnApplicationShutdown {
         cc: cc.list,
         bcc: bcc.list,
       };
-      this.runBackground(logId, (signal) => this.doSendMail(signal, operator, message));
+      this.events.emit('mailSend', operator, message);
     }
     return logId;
   }
@@ -442,7 +449,7 @@ export class MailService implements OnApplicationShutdown {
     const task = Promise.resolve()
       .then(() => send(this.stopping.signal))
       .catch((error: unknown) => {
-        logger.error({ logId: logId.toString(), err: error }, '后台发送邮件异常');
+        logger.error({ logId: logId.toString(), errorType: error instanceof Error ? error.name : typeof error }, '后台发送邮件异常');
       })
       .finally(() => {
         this.sending.delete(task);
@@ -459,7 +466,7 @@ export class MailService implements OnApplicationShutdown {
     try {
       account = await this.getMailAccount(message.accountId);
     } catch (error) {
-      logger.error({ logId: message.logId.toString(), err: error }, '发送邮件失败：读取邮箱账号失败');
+      logger.error({ logId: message.logId.toString(), errorType: error instanceof Error ? error.name : typeof error }, '发送邮件失败：读取邮箱账号失败');
       return;
     }
     if (account === null) {
@@ -490,7 +497,7 @@ export class MailService implements OnApplicationShutdown {
     const now = this.now();
     const values: Record<string, unknown> = { send_time: now, ...updateAudit(now, operator) };
     if (sendError !== null) {
-      logger.warn({ logId: message.logId.toString(), err: sendError }, '发送邮件失败');
+      logger.warn({ logId: message.logId.toString(), errorType: sendError instanceof Error ? sendError.name : typeof sendError }, '发送邮件失败');
       values.send_status = MailSendStatus.FAILURE;
       values.send_exception = sendError instanceof Error ? sendError.message : String(sendError);
     } else {
