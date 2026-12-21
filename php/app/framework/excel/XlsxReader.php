@@ -372,10 +372,8 @@ final class XlsxReader
                 $shared[self::sharedIndex($value, count($shared))],
             ),
             'inlineStr' => new CellValue(ValueKind::STRING, $inline),
-            'str', 'd' => $value === null ? new CellValue() : new CellValue(ValueKind::STRING, self::decodeEscapes($value)),
+            'str', 'd', 'e' => $value === null ? new CellValue() : new CellValue(ValueKind::STRING, self::decodeEscapes($value)),
             'b' => $value === null ? new CellValue() : new CellValue(ValueKind::BOOL, trim($value) === '1' ? 'true' : 'false'),
-            // 错误值（#N/A 等）按空单元格
-            'e' => new CellValue(),
             '', 'n' => self::numberOf($value),
             default => throw new ExcelException(sprintf('单元格类型 "%s" 不支持', $type)),
         };

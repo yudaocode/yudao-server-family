@@ -29,23 +29,42 @@ final class XlsxReaderTest extends TestCase
         $second = '<row r="1"><c r="B1" t="inlineStr"><is><t>登录名称</t></is></c></row><row r="2"><c r="B2" t="inlineStr"><is><t>other</t></is></c></row>';
         $rows = XlsxReader::read(XlsxFixture::build($shared, $first, $second, '<row r="1"><c r="A1" t="inlineStr"><is><t>x</t></is></c></row>'));
 
-        // 跳过空行与只有空白的行
-        self::assertCount(3, $rows);
+        // 第三行含错误格，保留错误文本。
+        self::assertCount(4, $rows);
         // 同名表头取第一列；文本去首尾空白
         self::assertSame('yunai', $rows[0]->string('登录名称'));
         self::assertSame(19, $rows[0]->long('部门编号'));
         self::assertSame('男', $rows[0]->text('性别'));
-        self::assertSame('true', $rows[1]->string('登录名称'));
-        self::assertSame('0.000123', $rows[1]->string('部门编号'));
+        self::assertNull($rows[1]->string('登录名称'));
+        self::assertSame('#N/A', $rows[1]->string('性别'));
+        self::assertSame('true', $rows[2]->string('登录名称'));
+        self::assertSame('0.000123', $rows[2]->string('部门编号'));
         // 文本数字转 Long
-        self::assertSame(15601691300, $rows[1]->long('性别'));
-        self::assertSame('other', $rows[2]->string('登录名称'));
-        self::assertNull($rows[2]->long('部门编号'));
+        self::assertSame(15601691300, $rows[2]->long('性别'));
+        self::assertSame('other', $rows[3]->string('登录名称'));
+        self::assertNull($rows[3]->long('部门编号'));
 
         $bad = XlsxFixture::build([], '<row r="1"><c r="A1" t="inlineStr"><is><t>部门编号</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>1.5</t></is></c></row>');
         $badRows = XlsxReader::read($bad);
         $this->expectException(ExcelException::class);
         $badRows[0]->long('部门编号');
+    }
+
+    public function testErrorCellsKeepTextAndRejectNumericConversion(): void
+    {
+        foreach (['#N/A', '#DIV/0!'] as $error) {
+            $sheet = '<row r="1"><c r="A1" t="inlineStr"><is><t>账号</t></is></c><c r="B1" t="inlineStr"><is><t>部门编号</t></is></c></row>'
+                . '<row r="2"><c r="A2" t="e"><v>' . $error . '</v></c><c r="B2" t="e"><v>' . $error . '</v></c></row>';
+            $rows = XlsxReader::read(XlsxFixture::build([], $sheet));
+            self::assertCount(1, $rows);
+            self::assertSame($error, $rows[0]->string('账号'));
+            try {
+                $rows[0]->long('部门编号');
+                self::fail('错误格不能当作空白部门编号');
+            } catch (ExcelException $e) {
+                self::assertStringContainsString($error, $e->getMessage());
+            }
+        }
     }
 
     public function testTrimFollowsJavaStringTrim(): void
