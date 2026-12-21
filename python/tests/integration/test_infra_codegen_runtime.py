@@ -4,7 +4,7 @@
 - 业务主键 inventory_no、没有租户、审计与 deleted 列的表：新增（PostgreSQL 取 `<表名>_seq`）、详情、分页、修改、物理
   删除与批量删除；原生 DATE、TIME 的响应为 `[年,月,日]`、`[时,分,秒]`，DECIMAL 的 JSON 数字原文保留末尾零；日期区间、
   时间与日期时间的非区间比较、Decimal 与 Double 条件、空的 Decimal 条件忽略、字符串多选的 null 成员、以下划线开头的
-  属性名；Vue3 页面的行主键用 inventoryNo；导出接口未生成。
+  属性名；Vue3 页面的行主键用 inventoryNo；按查询条件导出 Excel。
 - id 主键、带租户、审计与 deleted 列的表：DATE 相等、TIME 区间与日期时间相等的条件，跨租户不可见，逻辑删除写删除人。
 - 同样的表在字段编辑里改了 tenant_id、deleted、create_time 的 Java 属性名：仍按物理列带租户条件、逻辑删除。
 - 必填 DECIMAL、DOUBLE、FLOAT：缺省、null、空白（含两个空格）按「不能为空」，不写库。
@@ -33,7 +33,9 @@ import pytest
 import app
 from app.framework.apilog.routes import lookup_route, register_routes
 from app.framework.db import POSTGRESQL
+from app.framework.excel import read as read_excel
 from app.framework.web.routing import RouteGroup
+from app.system.dict.service import DictService
 
 from .conftest import SHANGHAI, Env
 from .test_infra_codegen_generated import _codegen
@@ -150,7 +152,7 @@ async def _mount(env: Env, root: Path, table_id: int, business: str) -> tuple[An
     routes = RouteGroup()
     klass = "Pyrun" + business.capitalize()
     klass = klass.removeprefix("Pyrun")  # 类名去掉模块名前缀（CodegenEngine 的 simpleClassName）
-    router.register(routes, getattr(service, klass + "Service")(env.db))
+    router.register(routes, getattr(service, klass + "Service")(env.db), DictService(env.db))
     register_routes(router.API_ROUTES)
     env.app.include_router(routes.router)
     return router, files
@@ -223,16 +225,11 @@ async def test_generated_business_key_table_over_http(env: Env, generated_root: 
         assert "inventoryNo: number" in api and "/get?id=" in api
         models = files[f"python/app/{MODULE}/{business}/models.py"]
         assert all(f'Column("{name}"' not in models for name in ("tenant_id", "deleted", "creator", "update_time"))
-        # API 日志元数据已登记；导出未生成：元数据与路由都没有 export-excel
+        # 生成的接口在 API 访问日志里按导出记录。
         assert lookup_route("GET", f"/admin-api{base}/page") == router.API_ROUTES[f"GET /admin-api{base}/page"]
-        assert lookup_route("GET", f"/admin-api{base}/export-excel") is None
-
+        metadata = lookup_route("GET", f"/admin-api{base}/export-excel")
+        assert metadata is not None and metadata.operate_type == 5
         admin = await super_admin(env)
-        exported = await env.client.get(
-            f"/admin-api{base}/export-excel",
-            headers={"Authorization": "Bearer " + admin.token, "tenant-id": str(admin.tenant_id)},
-        )
-        assert exported.status_code == 404 or exported.json()["code"] == 404, exported.text
         checked_at = datetime(2000, 1, 2, 3, 4, 5, tzinfo=SHANGHAI)
         millis = int(checked_at.timestamp() * 1000)
         body = (
@@ -240,6 +237,18 @@ async def test_generated_business_key_table_over_http(env: Env, generated_root: 
             f'"checkedAt":{millis},"tags":["a",null,"b"],"_secret":"s1"}}'
         )
         _, row_id = await _ok(admin, "POST", base + "/create", body)
+        exported = await env.client.get(
+            f"/admin-api{base}/export-excel",
+            params={"name": "张三", "pageSize": 1},
+            headers={"Authorization": "Bearer " + admin.token, "tenant-id": str(admin.tenant_id)},
+        )
+        [record] = read_excel(exported.content)
+        assert record.long("编号") == row_id
+        assert record.string("名字") == "张三"
+        assert record.string("标签") == '["a",null,"b"]'
+        assert Decimal(record.string("金额")) == Decimal("12.30")
+        _, invalid = await _call(admin, "GET", base + "/export-excel", pageNo=0)
+        assert invalid["code"] == 400
         raw = await env.sql(
             f"SELECT name, birthday, alarm, amount, tags, secret_note FROM {table_name} WHERE inventory_no = :id",
             id=row_id,
@@ -1093,13 +1102,20 @@ async def test_tree_and_vben2_over_http(env: Env, generated_root: Path) -> None:
 
         router, _ = await _mount(env, generated_root, table_id, business)
         base = f"/{MODULE}/{business}"
-        assert len(router.API_ROUTES) == 5
+        assert len(router.API_ROUTES) == 6
         root_body = json.dumps({"pid": 0, "title": "甲"})
         _, root = await _ok(admin, "POST", base + "/create", root_body)
         child_body = json.dumps({"pid": root, "title": "甲"})
         _, child = await _ok(admin, "POST", base + "/create", child_body)
         _, rows = await _ok(admin, "GET", base + "/list")
         assert [row["id"] for row in rows] == [child, root]
+        for actor, expected in ((admin, [child, root]), (other, [])):
+            exported = await env.client.get(
+                f"/admin-api{base}/export-excel",
+                params={"pageSize": 1},
+                headers={"Authorization": "Bearer " + actor.token, "tenant-id": str(actor.tenant_id)},
+            )
+            assert [record.long("编号") for record in read_excel(exported.content)] == expected
         assert (await _ok(other, "GET", base + "/list"))[1] == []
         for actor, method, body, error in [
             (other, "POST", child_body, "父级"),

@@ -605,11 +605,53 @@ class PyContext:
         third: dict[str, set[str]] = {"sqlalchemy": {"RowMapping"}, "sqlalchemy.ext.asyncio": {"AsyncSession"}}
         return import_section(stdlib, third, first)
 
+    def excel_cell(self, c: GenColumn) -> tuple[str, str]:
+        """respVO.vm 的 ExcelProperty：按响应字段取值，多选无字典时写 JSON 数组。"""
+        col = self.col(c)
+        value = f"item.{col.attr}"
+        if c.is_collection and not col.base and not col.primary:
+            if c.dict_type:
+                return "multi_dict_cell", f"await multi_dict_cell(lookup, {py_str(c.dict_type)}, {value})"
+            return "text", f"text(encode_list({value}))"
+        if c.dict_type:
+            return "dict_cell", f"await dict_cell(lookup, {py_str(c.dict_type)}, {value})"
+        if col.primary:
+            method = "long"
+        elif col.base:
+            method = {
+                "tenant_id": "long",
+                "create_time": "date_time",
+                "update_time": "date_time",
+                "deleted": "integer" if base_resp_type("deleted", col.kind) == "int" else "boolean",
+            }.get(col.base_name, "text")
+        else:
+            method = {
+                "long": "long",
+                "int": "integer",
+                "short": "integer",
+                "byte": "integer",
+                "bool": "boolean",
+                "decimal": "numeric",
+                "double": "numeric",
+                "time": "date_time",
+                "date": "date_cell",
+                "clock": "time_cell",
+                "string": "text",
+            }[col.kind]
+        return method, f"{method}({value})"
+
+    @property
+    def excel_dicts(self) -> bool:
+        return any(c.dict_type for c in self.resp_columns)
+
     @property
     def router_imports(self) -> str:
         access = {"require_permission" if self.admin_scene else "AUTHENTICATED"}
         first: dict[str, set[str]] = {
             "app.framework.apilog.routes": {"Route"},
+            "app.framework.apilog.operate_type": {"OPERATE_EXPORT"},
+            "app.framework.dict": {"DictApi", "Dicts"} if self.excel_dicts else {"DictApi"},
+            "app.framework.excel": {"Sheet", "write"} | {self.excel_cell(c)[0] for c in self.resp_columns},
             "app.framework.security": access,
             "app.framework.web.params": {"QueryBinder", "required_long"},
             "app.framework.web.request": {"Params", "bind_json"},
@@ -622,6 +664,9 @@ class PyContext:
         stdlib: dict[str, set[str]] = {}
         if not self.tree_errors:
             first["app.framework.web.params"].add("required_long_list")
+            first["app.framework.excel"].add("export_page")
+        if any("encode_list(" in self.excel_cell(c)[1] for c in self.resp_columns):
+            first[self.package + ".models"] = {"encode_list"}
         if self.merges:
             # 主表的请求体带子表：按 Jackson 流式读取，子表字段逐层转换后再校验（见 router 的 _bind_save）
             stdlib = {"datetime": {"tzinfo"}, "typing": {"Any"}}

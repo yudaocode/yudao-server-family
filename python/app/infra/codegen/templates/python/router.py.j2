@@ -1,8 +1,7 @@
 """<%= py_comment(("管理后台 - " if py.admin_scene else "用户 App - ") + table.class_comment) %>，对应 Java <%= py.klass %>Controller。
 
-生成创建、更新、删除、<% if is_tree %>详情、列表五个接口<% else %>批量删除、详情、分页六个接口<% endif %><% if py.merges %>与各子表按关联字段的查询接口<% elif py.erp %>与各子表的分页、创建、更新、删除、批量删除、详情接口<% endif %>。导出 Excel（GET /export-excel）未生成：同一次生成的 Vue3 页面、
-API 与菜单 SQL 仍带导出按钮、exportXxx 请求与 export 权限（与 Java 模板相同），Excel 阶段补齐前该操作不可用，部署时
-请隐藏按钮或不分配 export 权限。API_ROUTES 是这些接口在 API 访问日志里的 Java 元数据（@Tag、@Operation）。
+生成创建、更新、删除、<% if is_tree %>详情、列表<% else %>批量删除、详情、分页<% endif %>和 Excel 导出接口<% if py.merges %>与各子表按关联字段的查询接口<% elif py.erp %>与各子表的分页、创建、更新、删除、批量删除、详情接口<% endif %>。
+API_ROUTES 是这些接口在 API 访问日志里的 Java 元数据（@Tag、@Operation）。
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ API_ROUTES = {
 <% if not is_tree %>
     f"DELETE {_PREFIX}/delete-list": Route(_TAG, <%= py_str("批量删除" + table.class_comment) %>),
 <% endif %>
+    f"GET {_PREFIX}/export-excel": Route(_TAG, <%= py_str("导出" + table.class_comment + " Excel") %>, OPERATE_EXPORT),
     f"GET {_PREFIX}/get": Route(_TAG, <%= py_str("获得" + table.class_comment) %>),
 <% if is_tree %>
     f"GET {_PREFIX}/list": Route(_TAG, <%= py_str("获得" + table.class_comment + "列表") %>),
@@ -86,7 +86,28 @@ def _bind_<%= sub.method %>_sub(member: RawMember, zone: tzinfo) -> <%= sub.klas
 <% endif %>
 
 
-def register(routes: RouteGroup, service: <%= py.klass %>Service) -> None:
+async def _bind_query(request: Request<% if not is_tree %>, *, export: bool = False<% endif %>) -> <%= py.query_vo %>:
+    binder = await QueryBinder.of(request)
+<% if not is_tree %>
+    page = binder.page()
+<% endif %>
+<% if not is_tree or py.page_columns %>
+    req = <%= py.query_vo %>(
+<% if not is_tree %>
+        page=export_page(page) if export else page,
+<% endif %>
+<% for column in py.page_columns %>
+        <%= py.col(column).attr %>=<%= py.col(column).query_bind %>,
+<% endfor %>
+    )
+<% else %>
+    req = <%= py.query_vo %>()
+<% endif %>
+    binder.check()
+    return req
+
+
+def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi) -> None:
     @routes.route(
         "POST",
         <%= py_str(base_url + "/create") %>,
@@ -171,16 +192,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service) -> None:
     )
     async def page(request: Request) -> Response:
 <% endif %>
-        binder = await QueryBinder.of(request)
-        req = <%= py.query_vo %>(
-<% if not is_tree %>
-            page=binder.page(),
-<% endif %>
-<% for column in py.page_columns %>
-            <%= py.col(column).attr %>=<%= py.col(column).query_bind %>,
-<% endfor %>
-        )
-        binder.check()
+        req = await _bind_query(request)
         scope = await tenant_scope(request)
 <% if is_tree %>
         rows = await service.get_<%= py.method %>_list(scope, req)
@@ -189,6 +201,44 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service) -> None:
         result = await service.get_<%= py.method %>_page(scope, req)
         return success(result.map(<%= py.klass %>RespVO.of).to_wire())
 <% endif %>
+
+    @routes.route(
+        "GET",
+        <%= py_str(base_url + "/export-excel") %>,
+        <%= py.access(permission_prefix, "export") %>,
+        summary=<%= py_str("导出" + table.class_comment + " Excel") %>,
+    )
+    async def export_excel(request: Request) -> Response:
+        req = await _bind_query(request<% if not is_tree %>, export=True<% endif %>)
+        scope = await tenant_scope(request)
+<% if is_tree %>
+        rows = await service.get_<%= py.method %>_list(scope, req)
+<% else %>
+        rows = (await service.get_<%= py.method %>_page(scope, req)).items
+<% endif %>
+<% if py.excel_dicts %>
+        lookup = Dicts(dicts)
+<% endif %>
+<% if py.resp_columns %>
+        sheet = Sheet(
+            "数据",
+<% for column in py.resp_columns %>
+            <%= py_str(column.column_comment) %>,
+<% endfor %>
+        )
+        for row in rows:
+            item = <%= py.klass %>RespVO.of(row)
+            sheet.add(
+<% for column in py.resp_columns %>
+                <%= py.excel_cell(column)[1] %>,
+<% endfor %>
+            )
+<% else %>
+        sheet = Sheet("数据")
+        for _ in rows:
+            sheet.add()
+<% endif %>
+        return await write(<%= py_str(table.class_comment + ".xls") %>, sheet)
 <% for sub in py.subs %>
 <% set m = sub.method %>
 <% set resp = sub.klass + "RespVO" %>

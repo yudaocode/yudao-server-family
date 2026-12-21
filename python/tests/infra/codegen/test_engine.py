@@ -244,6 +244,9 @@ def test_execute_matches_java(case: dict[str, Any]) -> None:
         if file.path == "sql/sql.sql" or file.path.startswith("yudao-ui-")
     ]
     assert got == case["files"]
+    group = "app_routes" if case["table"]["scene"] == 2 else "routes"
+    assert f"router.register({group}, " in files[0].code
+    assert ", s.dicts)" in files[0].code
     module, business = case["table"]["module_name"], case["table"]["business_name"]
     names = ["__init__", "models", "error_code", "schemas", "repository", "service", "router"]
     assert [file.path for file in files[:7]] == [f"python/app/{module}/{business}/{name}.py" for name in names]
@@ -589,7 +592,7 @@ _CHECK = textwrap.dedent(
         resp.of(row)
         save.model_validate({})
         routes = RouteGroup()
-        router.register(routes, getattr(service, klass + "Service")(None))
+        router.register(routes, getattr(service, klass + "Service")(None), None)
         got["routes"] = [
             [sorted(route.methods), route.path, (route.openapi_extra or {}).get("x-permissions")]
             for route in routes.router.routes
@@ -650,7 +653,14 @@ def test_generated_python_checks(tmp_path: Path) -> None:
         if ctx.is_tree:
             ops.pop()  # 树表没有批量删除
         ops += [("GET", "get"), ("GET", "list" if ctx.is_tree else "page")]
-        permission = {"delete-list": "delete", "get": "query", "page": "query", "list": "query"}
+        ops.append(("GET", "export-excel"))
+        permission = {
+            "delete-list": "delete",
+            "get": "query",
+            "page": "query",
+            "list": "query",
+            "export-excel": "export",
+        }
         want["routes"] = [
             [
                 [method],

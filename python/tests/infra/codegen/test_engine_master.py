@@ -210,11 +210,12 @@ def test_inner_vue_files() -> None:
 
 
 def _routes(ctx: engine.GenContext) -> list[list[Any]]:
-    """主表的六个接口加子表接口（子表用主表的权限）；路径去掉 /admin-api 或 /app-api 前缀后比较。"""
+    """主表的七个接口加子表接口（子表用主表的权限）；路径去掉 /admin-api 或 /app-api 前缀后比较。"""
     admin = ctx.table["scene"] != 2
     ops = [("POST", "create", "create"), ("PUT", "update", "update"), ("DELETE", "delete", "delete")]
     ops += [("DELETE", "delete-list", "delete"), ("GET", "get", "query"), ("GET", "page", "query")]
     want = [[method, ctx.base_url + "/" + op, perm] for method, op, perm in ops]
+    want.append(["GET", ctx.base_url + "/export-excel", "export"])
     for sub in ctx.subs:
         if ctx.is_erp:
             want += [[method, sub.base_url + "/" + op, perm] for method, op, perm in ops]
@@ -238,7 +239,7 @@ _CHECK = textwrap.dedent(
         router = importlib.import_module(package + ".router")
         service = importlib.import_module(package + ".service")
         routes = RouteGroup()
-        router.register(routes, getattr(service, item["klass"] + "Service")(None))
+        router.register(routes, getattr(service, item["klass"] + "Service")(None), None)
         got = sorted(
             [method, "/" + route.path.split("/", 2)[2], (route.openapi_extra or {}).get("x-permissions")]
             for route in routes.router.routes
