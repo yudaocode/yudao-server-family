@@ -7,9 +7,6 @@ namespace <?= $ctx->php->namespace ?>;
 <?php $merge = $ctx->mergesSubs() && $ctx->subs !== [] ?>
 <?php $erp = $ctx->isErp() && $ctx->subs !== [] ?>
 use app\framework\common\exception\ServiceException;
-<?php if ($ctx->php->saveHasTime): ?>
-use app\framework\db\Db;
-<?php endif ?>
 <?php if ($ctx->subs): ?>
 use app\framework\db\Transactions;
 <?php endif ?>

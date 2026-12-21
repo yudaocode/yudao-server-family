@@ -73,7 +73,6 @@ final class PhpContext
     /** 子表的响应是整个 DO（含不在列表里展示的小数字段） */
     public bool $modelHasDecimal = false;
     public bool $saveHasLongList = false;
-    public bool $saveHasTime = false;
     public bool $modelHasDate = false;
     public bool $saveHasDate = false;
     public bool $pageHasDate = false;
@@ -185,8 +184,6 @@ final class PhpContext
             if ($php->collection) {
                 $this->saveCollections[] = $column;
                 $this->saveHasLongList = $this->saveHasLongList || $php->kind !== 'string';
-            } elseif ($php->kind === 'time') {
-                $this->saveHasTime = true;
             } elseif ($php->kind === 'date') {
                 $this->saveHasDate = true;
             }

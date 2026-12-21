@@ -8,9 +8,6 @@ namespace <?= $ctx->php->namespace ?>;
 <?php if ($subFields): ?>
 use app\framework\common\exception\ServiceException;
 <?php endif ?>
-<?php if ($ctx->master !== null && $ctx->php->saveHasTime): ?>
-use app\framework\db\Db;
-<?php endif ?>
 <?php if ($ctx->php->saveHasLongList): ?>
 use app\framework\web\binding\LongList;
 <?php endif ?>

@@ -127,7 +127,7 @@ final readonly class PhpColumn
             };
             $toRow = match ($kind) {
                 'bool' => $req . ' === null ? null : (int) ' . $req,
-                'time' => $req . ' === null ? null : Db::formatTime(' . $req . ')',
+                'time' => $req . "?->format('Y-m-d H:i:s.u')",
                 'date' => $req . '?->toString()',
                 default => $req,
             };
@@ -175,7 +175,7 @@ final readonly class PhpColumn
 
     /**
      * 分页查询条件（Java mapper.vm 的 listCondition 宏与 LambdaQueryWrapperX）。非时间字段的范围查询按相等处理；多选字段按
-     * JSON_CONTAINS（MySQL）匹配一个成员。
+     * JSON 值匹配一个成员。
      *
      * @return array{0: string, 1: string, 2: string, 3: string}
      */
@@ -194,7 +194,7 @@ final readonly class PhpColumn
         };
         // LIKE 按文本绑定；DATE 字段除外：Java 的 PageReqVO 字段类型不随条件变（pageReqVO.vm 用 javaType），仍按 LocalDate 绑定，
         // `2000-01` 这类文本 400、重复参数取第一个。Java 生成的 Mapper 此时 likeIfPresent(…, LocalDate) 编译不过，SQL 没有 Java
-        // 对照，这里按日期文本模糊匹配
+        // 对照，输入只可能是完整日期，DATE 列直接按日期相等查询
         if ($condition === 'LIKE' && !($kind === 'date' && !$collection)) {
             [$type, $method] = ['?string', 'string'];
         }
@@ -203,11 +203,7 @@ final readonly class PhpColumn
         $indent = str_repeat(' ', $tree ? 8 : 12);
         $value = $type === '?LocalDate' ? $field . '?->toString()' : $field;
         if ($collection) {
-            $quoted = self::literal('`' . str_replace('`', '``', $column->columnName) . '`');
-            $function = $condition === '!=' ? 'NOT JSON_CONTAINS(' : 'JSON_CONTAINS(';
-            $code = 'if (' . $field . ' !== null) {' . "\n" . $indent . '    $query = $query->whereRaw('
-                . self::literal($function) . ' . ' . $quoted . " . ', ?)', [json_encode(" . $field . ', JSON_THROW_ON_ERROR)]);'
-                . "\n" . $indent . '}';
+            $code = '$query = Db::jsonContainsIfPresent($query, ' . $columnLiteral . ', ' . $field . ($condition === '!=' ? ', true' : '') . ');';
         } elseif ($condition === 'BETWEEN' && $kind === 'time') {
             // 两端同为 yyyy-MM-dd HH:mm:ss（@DateTimeFormat）
             [$type, $method] = ['array', 'timeRange'];
@@ -218,7 +214,7 @@ final readonly class PhpColumn
             [$type, $method] = ['array', 'dateRange'];
             $docType = 'array{0: ?LocalDate, 1: ?LocalDate}';
             $code = '$query = Db::betweenDatesIfPresent($query, ' . $columnLiteral . ', ' . $field . '[0], ' . $field . '[1]);';
-        } elseif ($condition === 'LIKE') {
+        } elseif ($condition === 'LIKE' && $kind !== 'date') {
             $code = '$query = Db::likeIfPresent($query, ' . $columnLiteral . ', ' . $value . ');';
         } elseif (in_array($condition, ['!=', '>', '>=', '<', '<='], true)) {
             $present = $field . ' !== null' . ($type === '?string' ? ' && ' . $field . " !== ''" : '');

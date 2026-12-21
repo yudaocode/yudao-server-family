@@ -10,6 +10,7 @@ use app\system\permission\grant\PermissionRepository;
 use app\system\permission\menu\MenuDO;
 use app\system\user\AdminUserService;
 use tests\Integration\IntegrationTestCase;
+use think\db\PDOConnection;
 use think\db\Raw;
 
 /**
@@ -18,6 +19,33 @@ use think\db\Raw;
  */
 final class DatabaseBehaviourTest extends IntegrationTestCase
 {
+    public function testGeneratedPrimaryKeyAndJsonMemberTypes(): void
+    {
+        $conn = self::conn();
+        self::assertInstanceOf(PDOConnection::class, $conn);
+        $table = 'it_key_' . self::suffix();
+        $key = self::isPostgres() ? 'BIGINT' : 'BIGINT AUTO_INCREMENT';
+        // ThinkORM 对未指定 schema 的 PostgreSQL 表从 public 读取字段，临时表不会出现在该目录。
+        $conn->execute("CREATE TABLE {$table} (biz_no {$key} PRIMARY KEY, tags TEXT, creator VARCHAR(64), updater VARCHAR(64), "
+            . 'create_time TIMESTAMP, update_time TIMESTAMP)');
+        try {
+            if (self::isPostgres()) {
+                $conn->execute("CREATE TEMPORARY SEQUENCE {$table}_seq");
+            }
+            $now = new \DateTimeImmutable();
+            $number = Db::insertRow($conn, $table, ['biz_no' => 42, 'tags' => '[1]'], 7, $now, 'biz_no');
+            $text = Db::insertRow($conn, $table, ['tags' => '["1"]'], 7, $now, 'biz_no');
+            self::assertSame(self::isPostgres() ? 1 : 42, $number);
+            self::assertSame($number + 1, $text);
+            self::assertSame($number, Db::jsonContainsIfPresent(Db::table($conn, $table), 'tags', 1)->value('biz_no'));
+            self::assertSame($text, Db::jsonContainsIfPresent(Db::table($conn, $table), 'tags', '1')->value('biz_no'));
+            self::assertSame($text, Db::jsonContainsIfPresent(Db::table($conn, $table), 'tags', 1, true)->value('biz_no'));
+            self::assertSame(2, Db::jsonContainsIfPresent(Db::table($conn, $table), 'tags', null)->count());
+        } finally {
+            $conn->execute("DROP TABLE {$table}");
+        }
+    }
+
     public function testBitColumnsReadWriteAndZeroUpdate(): void
     {
         $conn = self::conn();

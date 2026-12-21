@@ -71,21 +71,21 @@ final class Db
      * 不按 null 跳过，总在 INSERT 列里（Java 9be291b8 双库实跑匿名登录签发的令牌两列为 NULL，
      * e2e/tests/test_auth_regressions.py UsernameAndAuditTest#test_token_audit_fields）。
      *
-     * MySQL 由自增列生成主键。PostgreSQL 的表没有默认值，先取序列的 nextval 写入 id 再插入，对应 Java 在 PostgreSQL
+     * MySQL 由自增列生成主键。PostgreSQL 的表没有默认值，先取序列的 nextval 写入主键列再插入，对应 Java 在 PostgreSQL
      * 上的 IdType.INPUT + @KeySequence（MyBatis SelectKeyGenerator 插入前无条件覆盖主键，row 里带的 id 不生效）。
      *
      * @param array<string, mixed> $row
      */
-    public static function insert(ConnectionInterface $conn, string $table, array $row, ?int $operator = null): int
+    public static function insert(ConnectionInterface $conn, string $table, array $row, ?int $operator = null, string $primaryKey = 'id'): int
     {
         $filled = $operator === null ? null : (string) $operator;
         $row['creator'] ??= $filled;
         $row['updater'] ??= $filled;
         if (self::isPostgres($conn)) {
-            $row['id'] = self::nextId($conn, $table);
+            $row[$primaryKey] = self::nextId($conn, $table);
             self::table($conn, $table)->insert($row);
 
-            return $row['id'];
+            return $row[$primaryKey];
         }
 
         return (int) self::table($conn, $table)->insertGetId($row);
@@ -118,16 +118,22 @@ final class Db
      *
      * @param array<string, mixed> $row
      */
-    public static function insertRow(ConnectionInterface $conn, string $table, array $row, ?int $operator, \DateTimeInterface $now): int
-    {
+    public static function insertRow(
+        ConnectionInterface $conn,
+        string $table,
+        array $row,
+        ?int $operator,
+        \DateTimeInterface $now,
+        string $primaryKey = 'id',
+    ): int {
         $row = array_filter($row, static fn(mixed $value): bool => $value !== null);
         $row['create_time'] ??= self::formatTime($now);
         $row['update_time'] ??= self::formatTime($now);
         if (self::isPostgres($conn)) {
-            return self::insert($conn, $table, $row, $operator);
+            return self::insert($conn, $table, $row, $operator, $primaryKey);
         }
-        $explicit = isset($row['id']) && (int) $row['id'] !== 0 ? (int) $row['id'] : null;
-        $generated = self::insert($conn, $table, $row, $operator);
+        $explicit = isset($row[$primaryKey]) && (int) $row[$primaryKey] !== 0 ? (int) $row[$primaryKey] : null;
+        $generated = self::insert($conn, $table, $row, $operator, $primaryKey);
         if ($explicit !== null && $explicit < 0) {
             // 行已写入：调用方没有事务时保留，有事务时随之回滚（同 Java）
             throw new \RuntimeException('负数主键 ' . $explicit . ' 的回填生成键超出 Long 范围');
@@ -206,6 +212,23 @@ final class Db
         }
 
         return $query->whereLike($column, '%' . $value . '%');
+    }
+
+    /**
+     * 生成的多选条件，按 JSON 成员类型匹配，列名来自生成表结构。
+     */
+    public static function jsonContainsIfPresent(BaseQuery $query, string $column, string|int|bool|null $value, bool $negate = false): BaseQuery
+    {
+        if ($value === null) {
+            return $query;
+        }
+        if (self::isPostgres($query->getConnection())) {
+            $sql = 'CAST("' . str_replace('"', '""', $column) . '" AS jsonb) @> CAST(? AS jsonb)';
+        } else {
+            $sql = 'JSON_CONTAINS(`' . str_replace('`', '``', $column) . '`, ?)';
+        }
+
+        return $query->whereRaw($negate ? 'NOT (' . $sql . ')' : $sql, [json_encode($value, JSON_THROW_ON_ERROR)]);
     }
 
     /**

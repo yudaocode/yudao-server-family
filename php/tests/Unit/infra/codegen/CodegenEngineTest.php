@@ -144,6 +144,32 @@ final class CodegenEngineTest extends TestCase
         );
     }
 
+    public function testGeneratedRepositoryUsesPhysicalKeyAndDateTypes(): void
+    {
+        [$fixtures] = self::load();
+        $case = $fixtures[0];
+        self::assertIsArray($case['columns']);
+        $case['columns'][0]['columnName'] = 'biz_no';
+        $case['columns'][0]['javaField'] = 'bizNo';
+        foreach ($case['columns'] as &$column) {
+            if ($column['columnName'] === 'description') {
+                $column['javaType'] = 'LocalDate';
+                $column['listOperationCondition'] = 'LIKE';
+            }
+        }
+        unset($column);
+        [, $table, $columns] = self::inputs($case);
+        $files = [];
+        foreach (CodegenEngine::execute('POSTGRE_SQL', $table, $columns) as [$path, $code]) {
+            $files[basename($path)] = $code;
+        }
+        $repository = $files['Demo01ContactRepository.php'];
+        self::assertStringContainsString("\$this->config->now(), 'biz_no'", $repository);
+        self::assertStringContainsString("Db::eqIfPresent(\$query, 'description', \$req->description?->toString())", $repository);
+        self::assertStringContainsString("Db::jsonContainsIfPresent(\$query, 'tags', \$req->tags)", $repository);
+        self::assertStringContainsString("\$req->birthday?->format('Y-m-d H:i:s.u')", $files['Demo01ContactService.php']);
+    }
+
     public function testTreeMatchesJava(): void
     {
         $tree = json_decode((string) file_get_contents(self::FIXTURES . 'tree.json'), true, 512, JSON_THROW_ON_ERROR);

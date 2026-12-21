@@ -96,7 +96,7 @@ final class <?= $ctx->php->name ?>Repository
     {
         $row['tenant_id'] = $tenant->insertId();
 
-        return Db::insertRow($conn, <?= $ctx->php->name ?>DO::TABLE, $row, $operator, $this->config->now());
+        return Db::insertRow($conn, <?= $ctx->php->name ?>DO::TABLE, $row, $operator, $this->config->now(), <?= $ctx->php->pkColumnLiteral ?>);
     }
 
     /**
