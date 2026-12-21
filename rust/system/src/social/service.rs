@@ -508,6 +508,8 @@ fn scrub_value(value: &mut Value) {
     match value {
         Value::Object(map) => {
             map.retain(|key, _| !is_credential_key(key));
+            // 脱敏后的平台 JSON 按字段名稳定存储，日志保留请求键序不影响这里。
+            map.sort_keys();
             map.values_mut().for_each(scrub_value);
         }
         Value::Array(items) => items.iter_mut().for_each(scrub_value),
