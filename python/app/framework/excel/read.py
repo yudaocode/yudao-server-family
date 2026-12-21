@@ -308,14 +308,13 @@ def _cell_of(cell: ElementTree.Element, shared: list[str]) -> _Value:
             if _local(child.tag) == "is":
                 return _Value(_STRING, _rich_text(child))
         return _Value(_STRING, "")
-    if kind in ("str", "d"):
+    # Fesod 将错误单元格的原文交给字段转换器，String 保留 #N/A 等文本，Long 转换失败。
+    if kind in ("str", "d", "e"):
         return _NONE if value is None else _Value(_STRING, decode_escapes(value))
     if kind == "b":
         if value is None:
             return _NONE
         return _Value(_BOOL, "true" if value.strip() == "1" else "false")
-    if kind == "e":
-        return _NONE  # 错误值（#N/A 等）按空单元格
     if kind in ("", "n"):
         if value is None or not value.strip():
             return _NONE

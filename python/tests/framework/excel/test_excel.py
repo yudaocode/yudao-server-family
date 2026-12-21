@@ -169,16 +169,18 @@ def test_read_sheets_headers_and_cell_types() -> None:
     )
     header_only = '<row r="1"><c r="A1" t="inlineStr"><is><t>x</t></is></c></row>'
     rows = read(build_xlsx(shared, first, second, header_only))
-    assert len(rows) == 3  # 跳过空行与只有空白的行
+    assert len(rows) == 4  # 带错误单元格的行不是空行
     # 同名表头取第一列；文本去首尾空白
     assert rows[0].string("登录名称") == "yunai"
     assert rows[0].long("部门编号") == 19
     assert rows[0].text("性别") == "男"
-    assert rows[1].string("登录名称") == "true"
-    assert rows[1].string("部门编号") == "0.000123"
-    assert rows[1].long("性别") == 15601691300  # 文本数字按 Long#valueOf
-    assert rows[2].string("登录名称") == "other"
-    assert rows[2].long("部门编号") is None
+    assert rows[1].string("登录名称") is None
+    assert rows[1].string("性别") == "#N/A"
+    assert rows[2].string("登录名称") == "true"
+    assert rows[2].string("部门编号") == "0.000123"
+    assert rows[2].long("性别") == 15601691300  # 文本数字按 Long#valueOf
+    assert rows[3].string("登录名称") == "other"
+    assert rows[3].long("部门编号") is None
 
     bad = build_xlsx(
         [],
@@ -261,3 +263,15 @@ def test_generated_column_types() -> None:
     assert 'formatCode="HH:mm:ss"' in files["xl/styles.xml"]
     with pytest.raises(ValueError):
         numeric(float("inf"))
+
+
+@pytest.mark.parametrize("error", ["#N/A", "#DIV/0!"])
+def test_error_cell_retains_text_but_rejects_long(error: str) -> None:
+    xml = (
+        '<row r="1"><c r="A1" t="str"><v>登录名称</v></c><c r="B1" t="str"><v>部门编号</v></c></row>'
+        f'<row r="2"><c r="A2" t="e"><v>{error}</v></c><c r="B2" t="e"><v>{error}</v></c></row>'
+    )
+    [row] = read(build_xlsx([], xml))
+    assert row.string("登录名称") == error
+    with pytest.raises(ValueError, match="不能转换为 Long"):
+        row.long("部门编号")
