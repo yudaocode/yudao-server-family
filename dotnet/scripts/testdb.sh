@@ -142,7 +142,7 @@ testdb_start() {
       local REPO_ROOT="$TESTDB_REPO_ROOT" DB_KIND="$TESTDB_DB_KIND" DB_NETWORK_PORT DB_SCHEME
       configure_compatible_db
       if [[ "$DB_SCHEME" == postgres ]]; then
-        DB_PASSWORD="Yd1!$(rand_hex 12)"
+        DB_PASSWORD="$(pg_test_password)"
         TESTDB_DB_PASSWORD="$DB_PASSWORD"
       fi
       "start_$DB_KIND"

@@ -1,6 +1,6 @@
 # 瀚高 HGDB EE 6 的客户端默认连 5866，应用账号与镜像管理员分开。
 start_highgo() {
-  local POSTGRES_PASSWORD="Yd1@$(rand_hex 12)" deadline
+  local POSTGRES_PASSWORD="$(pg_test_password)" deadline
   export POSTGRES_PASSWORD
   # 此版本入口给 initdb 写死了初始密码。只在新容器内改为读本轮口令，
   # 并保留只读安装目录的原有属主，避免递归复制整套程序。

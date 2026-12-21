@@ -9,6 +9,13 @@ configure_compatible_db() {
   esac
 }
 
+# 瀚高拒绝含 db 的口令。将随机十六进制中的 b 一对一映射为 x，保留随机位数。
+pg_test_password() {
+  local suffix
+  suffix="$(rand_hex 12)"
+  printf 'Yd1!%s' "${suffix//b/x}"
+}
+
 # 为每轮生成独立口令，兼顾瀚高和 openGauss 的复杂度要求。
 configure_db_client() {
   DB_URL_USER="$DB_USER"
@@ -16,7 +23,7 @@ configure_db_client() {
   if [[ "$DB_KIND" == mariadb ]]; then MYSQL_CLIENT=mariadb; fi
   if [[ "$DB_KIND" == oceanbase ]]; then DB_URL_USER+="%40test"; fi
   if [[ "$DB_KIND" == highgo || "$DB_KIND" == opengauss ]]; then
-    DB_PASSWORD="Yd1!$(rand_hex 12)"
+    DB_PASSWORD="$(pg_test_password)"
   else
     DB_PASSWORD="$(rand_hex 16)"
   fi
