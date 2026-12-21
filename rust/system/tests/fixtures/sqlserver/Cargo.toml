@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "sqlserver-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[test]]
+name = "users"
+path = "users.rs"
+
+[dependencies]
+tiberius = {version = "0.12.3", default-features = false, features = ["tds73", "rustls"]}
+tokio = {version = "1", features = ["net","macros","rt"]}
+tokio-util = {version = "0.7", features = ["compat"]}
