@@ -63,6 +63,15 @@
 - 不用空集合、默认值或成功响应掩盖数据库、网络或解析错误。兼容分支、重试与降级要有契约、实际调用方或已复现故障作依据，优先复用现有处理。
 - 评审时指出具体分支、触发条件和已有保证，说明删除后对正常及异常行为的影响。鉴权、租户隔离、数据权限、敏感信息保护和事务一致性等边界必须保留。缺少依据时先核实，不按代码行数或判断数量裁定。
 
+### 规范检查
+
+在仓库根用 Python 3.9+ 运行 `python3 e2e/checker/check.py scan --diff`，检查 HEAD 以来的暂存、未暂存和未忽略的新文件。删除与改名会重新检查受影响模块的目录和公共枚举。全仓核对使用 `python3 e2e/checker/check.py scan --json`。提交后用全仓扫描，干净工作树的增量结果不能代替全仓检查。
+
+- `auto` 检查三层源码目录、错误码归属和四个公共枚举文件，违反时退出码为 1。存在文件不代表功能已接入。
+- `assist` 给出目录缺口、来源命名、框架反向导入和 E2E 重名线索。核对装配、语言例外和兼容语义后再处理，不为消除提示新建空包。
+- `manual` 由实现与评审人员核实，例如按第 5 节追踪调用链，确认删除重复检查后仍保留必要边界。
+- `python3 e2e/checker/check.py list` 列规则，`python3 e2e/checker/check.py explain FAM-DIR-002` 查规则出处。改规则后运行 `python3 e2e/checker/check.py validate` 核实引用章节，再运行 `python3 -B -m unittest discover -s e2e/checker`。
+
 ## 6. 测试
 
 - 单元测试和语言内的集成测试跟随实现，放在语言目录里，按该语言的惯例组织。差分样本、Java 探针与生成物的落点见第 9.4 节。
@@ -91,7 +100,7 @@
 
 ## 9. 目录与命名
 
-本节是用户 2026-12 确认的家族目标（目录方向 31 项、复审 R1–R25，R16 取备选），编号写在括号里。个别语言已经符合的落点以该语言规则的现状为准，其余都还没有迁移；迁移前现有路径、导入和命令照常有效，各语言 `AGENTS.md` 写现状路径与本语言的差异。
+本节是用户 2026-12 确认的家族目标（目录方向 31 项、复审 R1–R25，R16 取备选），编号写在括号里。六种语言已采用三层目录。具体落点以各语言源码为准，尚未对齐的目录及同包例外按本节逐项核查。
 
 ### 9.1 层级与入口
 
@@ -108,7 +117,7 @@
 - `web`：JSON 适配、请求参数绑定、HTTP 异常映射分别在 `web/json`、`web/binding`、`web/exception`，通用异常定义仍在 `common`（#6）。Go 的 web 同包分文件（R24）。
 - `security` 保持单包，用同级文件承载实现，不拆 authentication、permission 子包（#4、R2）。
 - `db`：数据库访问、事务、字段加解密（对照 `EncryptTypeHandler`）。infra 的数据源配置管理叫 `datasource`（#3、#15）。`DataSourceEnum` 只记 master / slave 路由常量，没有多数据源路由时不建（R20）。
-- `protection`：规划 `ratelimiter`、`idempotent`；lock4j、signature、desensitize、encrypt、xss 同样按需实现，不预建空实现（#5、R15）。
+- `protection`：按职责提供 `ratelimiter`、`idempotent`；lock4j、signature、desensitize、encrypt、xss 同样按需实现，不预建空实现（#5、R15）。
 - 其余领域：`datapermission`、`tenant`、`redis`、`captcha`、`ip`、`operatelog`、`apilog`、`dict`（字典查询、校验与标签翻译，Excel 经它取字典）、`excel`（只做表格读写与转换）、`job`（`JobHandler` 接口、Cron 与调度器）、`mq`（中间件传输，默认进程内）、`websocket`、`sse`（两个独立入口，共享内部连接能力，不另立 push）。
 - Starter 枚举归所属领域的 `enums`：`AreaType` → ip、`OperateType` → apilog、`SseCloseReason` → sse，三者逐值对齐（SSE 四项 `REPLACED`、`CLIENT_CLOSE`、`SHUTDOWN`、`TOKEN_INVALID`）；`JobDataKey` → job、`DbType` → db 按本端实现适配，`DbType` 只对齐 MySQL、PostgreSQL。`Kind`、`SendResult`、`Dialect` 等实现类型保持内部。拆包会破坏依赖时，允许单个枚举在同包独立成文件（#27、R1）。
 
