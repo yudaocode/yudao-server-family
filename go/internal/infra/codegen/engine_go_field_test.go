@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/infra/model"
 )
@@ -125,41 +126,20 @@ func TestGoFieldsUniqueNoSkip(t *testing.T) {
 	}
 }
 
-// TestGoFieldsSameJavaField javaField 完全相同的两列（u1、x1 都是 fee）沿用同一个字段名，生成的 model 与 VO 里是两个
-// Fee、编译失败，同 Java 生成的 DO 里两个 fee 字段编译失败；不生成 JSON 名重复、静默丢字段的代码（R1-GLM-01）。
+// 同一 JSON 名不能映射到两列；Go 标识符的后缀不能消除 JSON 冲突。
 func TestGoFieldsSameJavaField(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
-	table := fixtures[0].Table
-	table.BusinessName = "samefield"
-	columns := []model.CodegenColumn{
-		fieldColumn("id", "id", "Long", true),
-		fieldColumn("u1", "fee", "String", false),
-		fieldColumn("x1", "fee", "String", false),
-		fieldColumn("fee", "fee2", "String", false),
-	}
-	ctx, err := newGenContext("MYSQL", table, columns)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{"u1": "Fee", "x1": "Fee", "fee": "Fee2"}
-	for _, c := range ctx.Go.ModelColumns {
-		if c.Go.Field != want[c.ColumnName] {
-			t.Errorf("%s 字段 %s，应为 %s", c.ColumnName, c.Go.Field, want[c.ColumnName])
+	for _, tc := range []struct{ column, field string }{
+		{"u1", "fee"}, {"id", "id"}, {"create_time", "createTime"},
+	} {
+		columns := []model.CodegenColumn{
+			fieldColumn(tc.column, tc.field, "Long", tc.column == "id"),
+			fieldColumn("x1", tc.field, "String", false),
 		}
-	}
-	files, err := execute("MYSQL", table, columns)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		if filepath.Base(file.Path) != "model.go" {
-			continue
-		}
-		flat := strings.Join(strings.Fields(file.Code), " ")
-		for _, line := range []string{"Fee *string `gorm:\"column:u1\"`", "Fee *string `gorm:\"column:x1\"`"} {
-			if !strings.Contains(flat, line) {
-				t.Errorf("model.go 缺少 %s", line)
-			}
+		files, err := execute("MYSQL", fixtures[0].Table, columns)
+		want := exception.InvalidParam("列 " + tc.column + " 和 x1 的属性名 " + tc.field + " 重复")
+		if e, ok := err.(*exception.ServiceError); !ok || *e != *want || len(files) > 0 {
+			t.Errorf("%s: 生成 %d 个文件，错误 %v，应为 %v", tc.field, len(files), err, want)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"text/template"
 
+	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/infra/enums"
 	"yudao-server-family/go/internal/infra/model"
 )
@@ -286,8 +287,13 @@ func newGenContext(dbType string, table model.CodegenTable, columns []model.Code
 	if table.ParentMenuID != nil {
 		ctx.ParentMenuID = strconv.FormatInt(*table.ParentMenuID, 10)
 	}
+	fields := make(map[string]string, len(columns))
 	for _, column := range columns {
 		c := newGenColumn(column)
+		if prev, ok := fields[c.JavaField]; ok {
+			return nil, exception.InvalidParam(fmt.Sprintf("列 %s 和 %s 的属性名 %s 重复", prev, c.ColumnName, c.JavaField))
+		}
+		fields[c.JavaField] = c.ColumnName
 		if c.JavaField == "" && c.usesAttrName() {
 			return nil, fmt.Errorf("字段 %s 的 Java 属性名为空，无法生成代码", column.ColumnName)
 		}
