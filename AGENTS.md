@@ -11,9 +11,8 @@
 
 ## 1. 现状
 
-- `rust/` 已有首个可运行的纵向切片，检查与测试命令见 [rust/AGENTS.md](rust/AGENTS.md) 第 12 节。`e2e/rust/` 有首批 HTTP E2E（`e2e/rust/run.sh --help`），浏览器 E2E 工具未选定。
-- `go/` 已有 MySQL 登录纵切与 System 管理端第一组（部门、岗位、字典、角色、菜单、授权、用户、租户与套餐），单个 `go.mod`。范围与命令见 [go/AGENTS.md](go/AGENTS.md) 第 1、11 节；`e2e/go/` 有 HTTP E2E（`e2e/go/run.sh --help`）。
-- `nodejs/`、`python/`、`dotnet/`、`php/` 已提交登录纵向切片，各自的规则文件列出支持范围与验收入口。CI 还没有。
+- 六种语言目录都已有 System、Infra 的实现，范围以各语言 `AGENTS.md` 第 1 节为准。共用 HTTP 契约用例在 `e2e/tests/`、夹具在 `e2e/support/`，统一入口 `e2e/run.sh`（第 6 节）；`e2e/<lang>/run.sh` 是各语言的启动与部署适配。浏览器 E2E 工具未选定，CI 还没有。
+- 目录与命名的家族目标见第 9 节，迁移做法见第 10 节。迁移按语言并行，尚未迁移的部分沿用现有路径和命令。
 - 面向使用者的文档统一放在芋道文档（doc/cloud），本仓库不另写开发手册。
 - 可用的命令和流水线以仓库里实际存在的清单文件、CI 配置和具体路径下的规则为准，动手前先看。新建之后同步更新对应的 `AGENTS.md`。
 
@@ -47,8 +46,8 @@
 ## 5. 各语言共同规则
 
 - 路径、方法、参数位置、权限码、错误码与文案、表结构沿用 Java。命名和目录按各语言的习惯。
-- 领域名沿用 Java：能和 Java 一一对应的业务小模块和公开能力，模块、目录和公开入口优先用固定 Java 基线的同一个领域词，方便迁移用户按 Java 名直接搜到；大小写、单复数和文件组织仍按本语言习惯。例如（9be291b8）：地区树与 IP 查询在 Java 是 system 的 `controller/admin/ip`（`AreaController`），对应模块叫 ip；在线推送在 Java 是 `framework.websocket`、`framework.sse` 两个包，infra 对外是 `api/websocket` 的 `WebSocketSenderApi` 和 `api/sse` 的 `SseSenderApi`，对应 websocket、sse 两个领域和各自的发送入口，不另立 push；定时任务是 infra 的 `job`（`JobController`、`JobLogController`）。各语言后续实现时生效，已有目录在相关模块改动时择机收敛，不为改名全仓翻修。
-- 六种语言为框架能力命名时，先核对固定 Java 基线对应的 starter 和实际子包，沿用同一领域词，目录层次按本语言惯例。例：认证用 `security`，通用限流对应 `protection` starter 的 `ratelimiter`，字段脱敏和 API 报文加解密分别对应 `web` starter 的 `desensitize`、`encrypt`。日志字段遮蔽归日志模块，数据库字段加解密对照 MyBatis 的 `EncryptTypeHandler`，业务专用实现留在所属业务。尚未实现的能力等实际实现时建立对应目录。
+- 领域名沿用 Java：能和 Java 一一对应的业务小模块和公开能力，模块、目录和公开入口优先用固定 Java 基线的同一个领域词，方便迁移用户按 Java 名直接搜到；大小写、单复数和文件组织仍按本语言习惯。例如（9be291b8）：地区树与 IP 查询在 Java 是 system 的 `controller/admin/ip`（`AreaController`），对应模块叫 ip；在线推送在 Java 是 `framework.websocket`、`framework.sse` 两个包，infra 对外是 `api/websocket` 的 `WebSocketSenderApi` 和 `api/sse` 的 `SseSenderApi`，对应 websocket、sse 两个领域和各自的发送入口，不另立 push；定时任务是 infra 的 `job`（`JobController`、`JobLogController`）。目录层级与各领域落点见第 9 节，已有目录按第 10 节分批迁移。
+- 六种语言为框架能力命名时，先核对固定 Java 基线对应的 starter 和实际子包，沿用同一领域词，目录层次按本语言惯例。例：认证用 `security`，通用限流对应 `protection` starter 的 `ratelimiter`，字段脱敏和 API 报文加解密分别对应 `web` starter 的 `desensitize`、`encrypt`。日志字段遮蔽归日志模块，数据库字段加解密对照 MyBatis 的 `EncryptTypeHandler`，业务专用实现留在所属业务。尚未实现的能力等实际实现时建立对应目录，不预建空目录或空实现。
 - 数据库使用仓库根 `sql/` 中从 `ruoyi-vue-pro` 复制的 MySQL 和 PostgreSQL 初始化脚本。保留原始内容和来源提交，按需更新复制版本。应用启动时只读检查，不建表、不改表。测试在专用数据库里自建测试数据。
 - 应用启动时只读检查所需的表和列，不建表，也不改表。
 - 访问带 `tenant_id` 的表时，查询、计数、更新、删除和联表都带租户条件。忽略租户要显式写出并说明原因。新增这类访问时，补一个两租户互不可见的用例。
@@ -60,13 +59,14 @@
 
 ## 6. 测试
 
-- 单元测试和语言内的集成测试跟随实现，放在语言目录里，按该语言的惯例组织。
+- 单元测试和语言内的集成测试跟随实现，放在语言目录里，按该语言的惯例组织。差分样本、Java 探针与生成物的落点见第 9.4 节。
 - E2E 通过 HTTP 和真实管理端访问已启动的服务。不引用实现内部模块，不用 mock、桩响应或修改前端文案代替后端行为。
-- 共用的黑盒用例、断言和测试夹具直接归在仓库根 `e2e/`，需要按职责分目录时使用 `e2e/tests/` 和 `e2e/support/`。`e2e/<lang>/` 只在需要语言独有的启动适配或用例时建立，共用用例使用同一套断言和用例名。
+- 所有 HTTP、WebSocket、SSE 契约用例只写在根目录 `e2e/tests/test_*.py`，共用夹具在 `e2e/support/`。目录按业务命名。六种语言使用同一份测试 ID、输入和断言，禁止按语言覆盖预期、复制接口用例或维护排除清单。
 - 每种语言每次运行都新建独立的数据库和用到的外部依赖，用仓库根 `sql/` 对应的初始化脚本建库，测试账号和数据在本轮创建。服务和依赖只监听 `127.0.0.1` 的随机端口。运行入口只使用本轮生成的连接配置，退出时只清理本轮资源。
-- Rust、Go 各自已确认的范围都完成本语言的测试与评审后，再合并共用 E2E：先抽取租户查询和基础登录两组用例，再用各自独立的 MySQL、Redis 跑一遍 Go 和 Rust。两边共用的断言通过后，再扩展到菜单、角色数据权限和租户隔离。
+- `e2e/run.sh --list` 自动发现公共清单。`e2e/run.sh <lang> --db mysql` 与 `--db postgresql` 分开执行。同样的配置在六端使用同样的清单。外置存储加 `--file-storage`，SSE 开启与关闭分别跑。按需用 `e2e/run.sh <lang> --only 模块名,完整测试ID --db mysql` 补跑，按语言、数据库和 ID 去重，保留冲突结果。
+- `e2e/<lang>/` 只放启动、部署、进程退出、原生生成物编译和运行环境适配。用 `e2e/run.sh <lang> --native 模块名` 单独验证，不混入公共接口通过率。多实例、外置存储等按环境能力提供相同夹具，条件不足单列。执行率为实际执行数除以适用数，通过率为通过数除以实际执行数。未实现要有路由或源码证据，实现不一致、环境阻塞与待核实分开统计。
 - 断言来自 Java 基线的源码或实际返回，在用例里注明来源。
-- 共用用例只断言与 Java 基线一致的行为。参数校验失败的文案只断言单一字段违规的情形；多个字段同时违规时 Java 不保证取哪一条，各语言的取法写在各自的差异记录（第 3 节第 4 条）里，不进共用断言。某种语言在差异记录里记录的行为（例如 Rust 对 `visit-tenant-id` 目标租户不存在、禁用、过期的额外校验）只放在该语言的 `e2e/<lang>/` 专属用例里，其它语言按 Java 基线实现。
+- 共用用例只断言与 Java 基线一致的行为。参数校验失败的文案只断言单一字段违规的情形；多个字段同时违规时 Java 不保证取哪一条，各语言的取法写在各自的差异记录（第 3 节第 4 条）里，不进共用断言。已有实现差异记录到对应文档，保留公共契约的失败证据。
 - 初始化脚本不带业务数据，用例需要的数据在测试里现场创建，与初始化脚本分开。
 
 ## 7. 运行证据
@@ -78,14 +78,64 @@
 
 ## 8. 范围
 
-TODO @AI：后续要把 e2e lang 合并掉。
-
 - 改动范围跟随任务：通常是一个语言目录和它的 `e2e/<lang>/`。共用规则的调整，或用户明确要求的多语言改动，可以跨目录。Java 基线和管理端是只读参照。
 - 还没有立项的语言不建目录，也不放占位代码。用户明确要求先写规范时，对应语言目录可以先放 `AGENTS.md`。
 - 语言目录里列为待定的事项，不按已定方案实现；需要用到时先问。
 - 新依赖和新的顶层目录，要有当前任务的实际需要。
 
-## 9. 多语言并行开发
+## 9. 目录与命名
+
+本节是用户 2026-12 确认的家族目标（目录方向 31 项、复审 R1–R25，R16 取备选），编号写在括号里。个别语言已经符合的落点以该语言规则的现状为准，其余都还没有迁移；迁移前现有路径、导入和命令照常有效，各语言 `AGENTS.md` 写现状路径与本语言的差异。
+
+### 9.1 层级与入口
+
+- 一级统一为 framework、system、infra（Rust crate、Go `internal/*`、Node.js / Python / PHP 目录、.NET 项目），二级用 Java starter 子包或 `controller/admin` 包的领域词，三级及以下按职责和语言惯例（#26）。
+- 入口文件（Rust `lib.rs` / `mod.rs`、Python `__init__.py`、Node.js `*.module.ts`、.NET `*Module.cs`、Go 的装配文件、PHP `route/`、`provider.php`）只做声明、导出、装配或必要的初始化，不放业务实现。混合职责的大入口按职责拆到同级文件，不设统一行数阈值（#25、#28、R2）。入口核对范围含启动装配、HTTP 路由、命令与后台进程（#30、R4）。
+- 已确认的领域入口保留包（目录）结构，内部单个类型不另建目录，未实现的能力不建占位文件（R22）。单文件领域改成目录时，原实现移到同级实现文件，入口只做声明与导出，不把整块实现搬进 `mod.rs`、`__init__.py`；security 保持单包，具体职责用同级文件（R2）。
+- 子目录门槛：有独立职责和实际代码才拆，单文件职责平铺，多文件再建子目录。从同一源文件拆出多个文件时写明迁移的符号，不整份复制（R10、R17）。
+- 第三方协议：社交登录的钉钉、企业微信、公众号、小程序各一个文件，HTTP、state、工厂共享；短信渠道和文件存储每个实现一个文件；协议相同、只差配置的共用实现（#29、R3）。
+
+### 9.2 Framework
+
+- `config`：共享运行配置与日志初始化。server 入口继续组合 system、infra 的配置，framework 不反向依赖业务（#1）。
+- `common` 只收明确共享的职责：`exception`（业务异常、`ErrorCode`、全局错误码，R18）、`pojo`（分页与统一结果）、`validation`（通用校验）、`util`（按 string、json、time、collection、properties 等用途分）、`enums`（`CommonStatus`、`UserType`、`Terminal`、`DateInterval`）。`DocumentEnum` 只作对照，未使用的 RPC 常量不建，中间件顺序写在注册点，不建笼统的收纳包（#2、#24、R14）。
+- `web`：JSON 适配、请求参数绑定、HTTP 异常映射分别在 `web/json`、`web/binding`、`web/exception`，通用异常定义仍在 `common`（#6）。Go 的 web 同包分文件（R24）。
+- `security` 保持单包，用同级文件承载实现，不拆 authentication、permission 子包（#4、R2）。
+- `db`：数据库访问、事务、字段加解密（对照 `EncryptTypeHandler`）。infra 的数据源配置管理叫 `datasource`（#3、#15）。`DataSourceEnum` 只记 master / slave 路由常量，没有多数据源路由时不建（R20）。
+- `protection`：规划 `ratelimiter`、`idempotent`；lock4j、signature、desensitize、encrypt、xss 同样按需实现，不预建空实现（#5、R15）。
+- 其余领域：`datapermission`、`tenant`、`redis`、`captcha`、`ip`、`operatelog`、`apilog`、`dict`（字典查询、校验与标签翻译，Excel 经它取字典）、`excel`（只做表格读写与转换）、`job`（`JobHandler` 接口、Cron 与调度器）、`mq`（中间件传输，默认进程内）、`websocket`、`sse`（两个独立入口，共享内部连接能力，不另立 push）。
+- Starter 枚举归所属领域的 `enums`：`AreaType` → ip、`OperateType` → apilog、`SseCloseReason` → sse，三者逐值对齐（SSE 四项 `REPLACED`、`CLIENT_CLOSE`、`SHUTDOWN`、`TOKEN_INVALID`）；`JobDataKey` → job、`DbType` → db 按本端实现适配，`DbType` 只对齐 MySQL、PostgreSQL。`Kind`、`SendResult`、`Dialect` 等实现类型保持内部。拆包会破坏依赖时，允许单个枚举在同包独立成文件（#27、R1）。
+
+### 9.3 System 与 Infra
+
+- system：`dept`、`post` 平级（#7）；`tenant` 合并模块入口，保留 `tenant/package`（#8）；`security` 提供业务安全适配，经接口对接 framework（#9）；`permission` 下分 `role`、`menu`、`grant`（#11）；`social/provider` 是第三方连接的统一入口，账号绑定与事务留在 `social`（#12）；`sms` 按 channel、template、log、code、send、client 分职责，回执在 callback（#13）；`mail` 按 account、template、log、send、smtp 分（#14）；`job` 放 `TokenCleanJob`、`DemoJob`（#10）。
+- 例外：Go 的 permission 保持单包，按 `role.go`、`menu.go`、`assign.go` 分文件；Rust 的共享 service 留在 `permission` 父层，授权专用逻辑放 `grant`（R7）。Go 的 sms、mail、file 中共用同一接收者的业务留在同包分文件，没有反向依赖的独立客户端才建子包（R21）。sms、mail 的子目录按 R17 的门槛。
+- infra：`datasource` 统一数据源配置、连接测试、业务与查询（#15）；`job` 放任务定义与执行日志，调度归 framework，处理器由各模块提供（#16）；`file` 管文件与配置，存储适配放 `file/client`（#17）；`codegen` 分 `engine`、`meta`、`templates`，Rust 的模板文件保留在 `rust/infra/resources/codegen`（#18、R6）；`logger`、`redis` 保留（#19、#20）；`api` 是跨模块调用的公开入口，内部实现私有（#21）。
+- system 调用 infra 只经 infra 的 `api`。例外：Python 的公告推送直接用 framework 的 WebSocket、SSE 公开 sender，不加转发层（R9）。
+- 枚举：每个业务枚举一个文件，放模块的 `enums`（.NET 为 `Enums`）；模块错误码单独一个文件，同在 `enums`；包入口随方案一起切换（#22）。
+
+### 9.4 测试资源与生成物
+
+- 语言单测按各自惯例，HTTP、WebSocket、SSE 契约按第 6 节共用（#31）。
+- 差分样本、Java 探针与它们的输入输出放测试资源目录：Go 就近 `testdata/`；Rust 新增统一用所属 crate 的 `tests/fixtures/`，存量 `infra/testdata/` 随所属模块修改时迁（R5、R23）；HTTP 共用样本在 `e2e/support/fixtures/`，Rust 专有的集成测试样本独立维护（R12）。
+- Excel 等兼容探针随各语言测试目录组织，保留隔离环境；默认测试和静态检查不引入探针专属依赖，临时输出不入库（R19）。
+- 生成器可以在包内、`scripts/` 或 `tools/`，统一登记命令、输入与输出；生成文件写明来源和重建命令（#31、R11）。生成文件改名时，脚本、输出文件、类名、消费者与说明同批更新，并先确认能在仓内重建（R8）。
+
+### 9.5 命名例外
+
+- 公开类型、文件和通用工具按职责命名，不带 `Java`、`Hutool` 等来源前缀，兼容语义写进注释和测试（#23）。
+- 只有真正模拟源语义的内部实现、测试探针、原始样本与外部模板可以保留来源名（如 Quartz、Jsoup 移植，Java 探针类），由语言规则逐个列明可见范围（R13）。
+
+## 10. 目录迁移
+
+- 先列移动、拆分、合并、新增、保留清单，经用户批准后分批执行（R10）。本轮清单已批准，六语言并行执行阶段 0–7，阶段 8 功能另行验收。清单见 `/Users/yunai/Java/yudao-all-in-vben/project_duibiao/server-family/目录迁移清单.md`。
+- D1 已确认，.NET 项目目录简化为 `src/{Server,Framework,System,Infra}` 和 `tests/{UnitTests,IntegrationTests}`，项目文件名、程序集及根命名空间保持不变。D2 已确认，PHP 的 WebSocket 和 SSE 共用网关移入 `app/framework/websocket/workerman/`，保留命令入口及 Nginx 分流。
+- 纯移动优先 `git mv`；每批核对导入、资源路径（嵌入、`include_str!`、构建脚本、项目文件）、生成器输出，跑本语言验收命令与 `e2e/run.sh <lang>`。
+- 目录调整与功能实现分开交付。ratelimiter、idempotent，五端 MQ，四端 Excel，Python、.NET 的调度与任务处理器等都不随目录移动声明完成（R15、R25）。Python、.NET 已确认 D3，按 Apache-2.0 移植 Quartz 2.5.2 的 `CronExpression`，自行实现本地调度，保留上游许可、归属及修改说明，通过 Java 样本兼容验证后再验收注册、触发、清理与执行日志（R25）。
+- 项目未上线，迁移不长期保留新旧两套路径，同一批次改完调用方、模板与文档（R16）。
+- 迁移前在现有目录内改动，不为改名单独翻修；全新模块直接按第 9 节建。每批迁移完成后同批更新对应语言 `AGENTS.md` 的路径与命令。
+
+## 11. 多语言并行开发
 
 TODO @AI：这个不用写在 agents md 里；
 
