@@ -137,7 +137,6 @@ internal sealed class ItDateService(DbFactory dbFactory, AppClock clock) : IItDa
 
 /// <summary>
 /// 服务注册：在模块的注册扩展方法里调用 <c>services.AddItDate()</c>，并在 RequiredColumns 里加上 it_codegen_date。
-/// 导出 Excel（/export-excel）在 Excel 阶段补充。
 /// </summary>
 public static class ItDateServiceCollectionExtensions
 {

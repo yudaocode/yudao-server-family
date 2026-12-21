@@ -269,7 +269,6 @@ internal sealed class ItNumService(DbFactory dbFactory, AppClock clock) : IItNum
 
 /// <summary>
 /// 服务注册：在模块的注册扩展方法里调用 <c>services.AddItNum()</c>，并在 RequiredColumns 里加上 it_codegen_num。
-/// 导出 Excel（/export-excel）在 Excel 阶段补充。
 /// </summary>
 public static class ItNumServiceCollectionExtensions
 {

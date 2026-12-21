@@ -266,6 +266,12 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
             ["scoreRange"] = "1.5",
             ["rateRange"] = "2.5",
         })));
+        var exported = await Http.GetExcelAsync(client, "/admin-api/infra/it-num/export-excel?pageSize=1", token);
+        Assert.Equal(2, exported.Count);
+        var firstRow = Assert.Single(exported, row => row.GetLong("编号") == first);
+        Assert.Equal("7.25", firstRow.GetString("别名价格"));
+        Assert.Equal(5L, firstRow.GetLong("数量"));
+
         var names = new Dictionary<long, string> { [first] = "A", [second] = "B" };
         var failures = new List<string>();
         var kind = fixture.IsPostgres ? "postgresql" : "mysql";

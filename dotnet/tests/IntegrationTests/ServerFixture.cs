@@ -6,6 +6,7 @@ using StackExchange.Redis;
 using Xunit;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
+using Yudao.Framework.Excel;
 
 [assembly: AssemblyFixture(typeof(Yudao.IntegrationTests.ServerFixture))]
 // 各测试类共用同一个库和种子账号，按 admin 统计登录日志的断言不能与其它类并行
@@ -146,6 +147,18 @@ internal static class Http
         Assert.True(response.StatusCode == System.Net.HttpStatusCode.OK, $"HTTP {(int)response.StatusCode}: {body}");
         using var document = JsonDocument.Parse(body);
         return document.RootElement.Clone();
+    }
+
+    public static async Task<IReadOnlyList<ExcelRow>> GetExcelAsync(HttpClient client, string url, string token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Add("tenant-id", "1");
+        request.Headers.Add("Authorization", "Bearer " + token);
+        using var response = await client.SendAsync(request, Ct);
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/vnd.ms-excel", response.Content.Headers.ContentType?.MediaType);
+        Assert.EndsWith(".xls", response.Content.Headers.ContentDisposition?.FileName, StringComparison.Ordinal);
+        return XlsxReader.Read(await response.Content.ReadAsByteArrayAsync(Ct));
     }
 
     public static Task<JsonElement> GetAsync(HttpClient client, string url, long? tenantId = 1, string? token = null) =>

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
@@ -8,8 +9,35 @@ namespace Yudao.Module.Infra.Itnum;
 
 [ApiController]
 [Route("admin-api/infra/it-num")]
-public sealed class ItNumController(IItNumService itNumService) : ControllerBase
+public sealed class ItNumController(IItNumService itNumService, ExcelExporter excel) : ControllerBase
 {
+    private static readonly IReadOnlyList<ExcelColumn<ItNumRespVO>> ExcelColumns =
+    [
+        ExcelColumn.LongText<ItNumRespVO>("编号", row => row.Id),
+        ExcelColumn.Text<ItNumRespVO>("名字", row => row.Name),
+        ExcelColumn.Number<ItNumRespVO>("数量", row => row.Qty),
+        ExcelColumn.Number<ItNumRespVO>("库存", row => row.Stock),
+        ExcelColumn.LongText<ItNumRespVO>("序号", row => row.Serial),
+        ExcelColumn.Number<ItNumRespVO>("级别", row => row.Level),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("金额", row => row.Amount),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("价格", row => row.Price),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("成本", row => row.Cost),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("折扣", row => row.Discount),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("费用", row => row.Fee),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("得分", row => row.Score),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("重量", row => row.Weight),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("比例", row => row.Ratio),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("费率", row => row.Rate),
+        ExcelColumn.DateTime<ItNumRespVO>("出生日期", row => row.Birthday?.ToDateTime(TimeOnly.MinValue)),
+        ExcelColumn.DateTime<ItNumRespVO>("到访时间", row => row.VisitTime),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("得分范围", row => row.ScoreRange),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("费率范围", row => row.RateRange),
+        ExcelColumn.Number<ItNumRespVO>("别名一", row => row.X1),
+        ExcelColumn.DecimalNumber<ItNumRespVO>("别名价格", row => row.Price2),
+        ExcelColumn.Number<ItNumRespVO>("别名X1", row => row.X12),
+        ExcelColumn.DateTime<ItNumRespVO>("创建时间", row => row.CreateTime),
+    ];
+
     [HttpPost("create")]
     [PreAuthorize("infra:it-num:create")]
     public async Task<CommonResult<long>> CreateItNumAsync([FromBody] ItNumSaveReqVO createReqVO)
@@ -51,4 +79,13 @@ public sealed class ItNumController(IItNumService itNumService) : ControllerBase
     [PreAuthorize("infra:it-num:query")]
     public async Task<CommonResult<PageResult<ItNumRespVO>>> GetItNumPageAsync([FromQueryObject] ItNumPageReqVO pageReqVO) =>
         CommonResult.Success(await itNumService.GetItNumPageAsync(HttpContext.GetTenantScope(), pageReqVO));
+
+    [HttpGet("export-excel")]
+    [PreAuthorize("infra:it-num:export")]
+    public async Task<IActionResult> ExportItNumExcelAsync([FromQueryObject] ItNumPageReqVO request)
+    {
+        request.PageSize = PageParam.PageSizeNone;
+        var rows = (await itNumService.GetItNumPageAsync(HttpContext.GetTenantScope(), request)).List;
+        return excel.Download("数值查询演示.xls", "数据", ExcelColumns, rows);
+    }
 }

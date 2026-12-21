@@ -131,13 +131,22 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
     public async Task BlankTableNameImportsFirstListedTable()
     {
         var token = await AdminSeed.AdminTokenAsync(fixture);
-        var first = Http.AssertSuccess(await CallAsync(HttpMethod.Get, "/infra/codegen/db/table/list?dataSourceConfigId=0", token))[0]
-            .GetProperty("name").GetString()!;
+        // PostgreSQL 根脚本的第一张表 dual 没有 id 的列注释，不能作为成功导入的夹具。
+        if (fixture.IsPostgres)
+        {
+            Http.AssertError(await CallAsync(HttpMethod.Post, "/infra/codegen/create-list", token,
+                new { dataSourceConfigId = 0, tableNames = NullTableName }), 1_001_004_009, "数据库的表字段(id)注释未填写");
+        }
+        const string First = "aaa_codegen_first";
         const string ImportedIds = "SELECT id FROM infra_codegen_table WHERE table_name = @name";
-        await AdminSeed.ExecuteAsync(fixture, $"DELETE FROM infra_codegen_column WHERE table_id IN ({ImportedIds})", new { name = first });
-        await AdminSeed.ExecuteAsync(fixture, "DELETE FROM infra_codegen_table WHERE table_name = @name", new { name = first });
+        await AdminSeed.ExecuteAsync(fixture, fixture.IsPostgres
+            ? $"CREATE TABLE {First} (id bigint PRIMARY KEY); COMMENT ON TABLE {First} IS '首表'; COMMENT ON COLUMN {First}.id IS '编号'"
+            : $"CREATE TABLE {First} (id bigint PRIMARY KEY COMMENT '编号') COMMENT = '首表'");
         try
         {
+            var first = Http.AssertSuccess(await CallAsync(HttpMethod.Get, "/infra/codegen/db/table/list?dataSourceConfigId=0", token))[0]
+                .GetProperty("name").GetString()!;
+            Assert.Equal(First, first);
             var ids = Http.AssertSuccess(await CallAsync(HttpMethod.Post, "/infra/codegen/create-list", token,
                 new { dataSourceConfigId = 0, tableNames = NullTableName }));
             Assert.Equal(first, await AdminSeed.ScalarTextAsync(fixture, "SELECT table_name FROM infra_codegen_table WHERE id = @id",
@@ -148,8 +157,9 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
         }
         finally
         {
-            await AdminSeed.ExecuteAsync(fixture, $"DELETE FROM infra_codegen_column WHERE table_id IN ({ImportedIds})", new { name = first });
-            await AdminSeed.ExecuteAsync(fixture, "DELETE FROM infra_codegen_table WHERE table_name = @name", new { name = first });
+            await AdminSeed.ExecuteAsync(fixture, $"DELETE FROM infra_codegen_column WHERE table_id IN ({ImportedIds})", new { name = First });
+            await AdminSeed.ExecuteAsync(fixture, "DELETE FROM infra_codegen_table WHERE table_name = @name", new { name = First });
+            await AdminSeed.ExecuteAsync(fixture, $"DROP TABLE {First}");
         }
     }
 
@@ -179,6 +189,14 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
             new { name = "日期二", birthday = "2000-01-03", visitDate = "2000-01-03", visitTime = "2000-01-03 10:00:00" })));
         var got = Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Get, $"/get?id={first}"));
         Assert.Equal("[2000,1,2]|[2000,1,2]", got.GetProperty("birthday").GetRawText() + "|" + got.GetProperty("visitDate").GetRawText());
+
+        // 生成的导出接口保留查询条件，忽略分页限制。2000-01-02 对应 Excel 序列值 36527。
+        const string Export = "/admin-api/infra/it-date/export-excel";
+        var all = await Http.GetExcelAsync(client, Export + "?pageNo=1&pageSize=1", token);
+        Assert.Equal([second, first], all.Select(row => row.GetLong("编号")));
+        var exported = Assert.Single(await Http.GetExcelAsync(client, Export + "?birthday=2000-01-02", token));
+        Assert.Equal("日期一", exported.GetText("名字"));
+        Assert.Equal(36527L, exported.GetLong("出生日期"));
 
         // 相等（不带注解的 LocalDate）：修订前 PostgreSQL 上为反引号原生 SQL，业务 500（42601）
         Assert.Equal([first], await IdsAsync(Q("birthday", "2000-01-02")));

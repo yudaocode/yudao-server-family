@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
@@ -8,8 +9,18 @@ namespace Yudao.Module.Infra.Itdate;
 
 [ApiController]
 [Route("admin-api/infra/it-date")]
-public sealed class ItDateController(IItDateService itDateService) : ControllerBase
+public sealed class ItDateController(IItDateService itDateService, ExcelExporter excel) : ControllerBase
 {
+    private static readonly IReadOnlyList<ExcelColumn<ItDateRespVO>> ExcelColumns =
+    [
+        ExcelColumn.LongText<ItDateRespVO>("编号", row => row.Id),
+        ExcelColumn.Text<ItDateRespVO>("名字", row => row.Name),
+        ExcelColumn.DateTime<ItDateRespVO>("出生日期", row => row.Birthday?.ToDateTime(TimeOnly.MinValue)),
+        ExcelColumn.DateTime<ItDateRespVO>("到访日期", row => row.VisitDate?.ToDateTime(TimeOnly.MinValue)),
+        ExcelColumn.DateTime<ItDateRespVO>("到访时间", row => row.VisitTime),
+        ExcelColumn.DateTime<ItDateRespVO>("创建时间", row => row.CreateTime),
+    ];
+
     [HttpPost("create")]
     [PreAuthorize("infra:it-date:create")]
     public async Task<CommonResult<long>> CreateItDateAsync([FromBody] ItDateSaveReqVO createReqVO)
@@ -51,4 +62,13 @@ public sealed class ItDateController(IItDateService itDateService) : ControllerB
     [PreAuthorize("infra:it-date:query")]
     public async Task<CommonResult<PageResult<ItDateRespVO>>> GetItDatePageAsync([FromQueryObject] ItDatePageReqVO pageReqVO) =>
         CommonResult.Success(await itDateService.GetItDatePageAsync(HttpContext.GetTenantScope(), pageReqVO));
+
+    [HttpGet("export-excel")]
+    [PreAuthorize("infra:it-date:export")]
+    public async Task<IActionResult> ExportItDateExcelAsync([FromQueryObject] ItDatePageReqVO request)
+    {
+        request.PageSize = PageParam.PageSizeNone;
+        var rows = (await itDateService.GetItDatePageAsync(HttpContext.GetTenantScope(), request)).List;
+        return excel.Download("日期查询演示.xls", "数据", ExcelColumns, rows);
+    }
 }
