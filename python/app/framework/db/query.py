@@ -168,19 +168,21 @@ async def insert_returning_id(
         await session.execute(stmt.values({pk: next_id}))
         return next_id
     result = cast(CursorResult[Any], await session.execute(stmt))
-    if result.lastrowid:
-        if not 0 < int(result.lastrowid) <= _LONG_MAX:
-            if not rollback_on_key_overflow:
-                await session.commit()
-            raise GeneratedKeyOverflowError(
-                "Error getting generated key or setting result to parameter object. Cause: java.sql.SQLDataException: "
-                f"Value '{int(result.lastrowid)}' is outside of valid range for type java.lang.Long"
-            )
-        return int(result.lastrowid)
+    # OceanBase 显式写入负数时可能不返回 insert id。SQLAlchemy 的主键结果保留显式值，
+    # 无论驱动返回有符号还是无符号编号，都要按 Connector/J 的生成键检查越界。
     key = result.inserted_primary_key
-    if key is None:
+    value = key[0] if key and key[0] else result.lastrowid
+    if value is None:
         raise RuntimeError("插入后没有取到主键")
-    return int(key[0])
+    generated_id = int(value)
+    if not 0 < generated_id <= _LONG_MAX:
+        if not rollback_on_key_overflow:
+            await session.commit()
+        raise GeneratedKeyOverflowError(
+            "Error getting generated key or setting result to parameter object. Cause: java.sql.SQLDataException: "
+            f"Value '{generated_id % (1 << 64)}' is outside of valid range for type java.lang.Long"
+        )
+    return generated_id
 
 
 class find_in_set(FunctionElement[bool]):

@@ -4,13 +4,14 @@ import hashlib
 import math
 from decimal import Decimal
 from typing import Any
+from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import BigInteger, Column, MetaData, String, Table, select
+from sqlalchemy import BigInteger, Column, MetaData, String, Table, insert, select
 from sqlalchemy.dialects import mysql, postgresql
 from sqlalchemy.engine import Dialect
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.framework.common.util.number import round_float32
 from app.framework.db import (
@@ -25,17 +26,25 @@ from app.framework.db import (
     JavaFloat,
     NumericId,
     find_in_set,
+    insert_returning_id,
     not_deleted,
     parse_database_url,
     parse_mysql_url,
 )
 from app.framework.db.database import _advisory_lock_key
+from app.framework.db.query import GeneratedKeyOverflowError
 from app.system.sms.code import SEND_ADVISORY_LOCK_NAME, SEND_LOCK_NAMESPACE
 
 MY = mysql.dialect()
 PG = postgresql.dialect()
 
-table = Table("t_demo", MetaData(), Column("id", BigInteger), Column("websites", String), Column("deleted", Deleted()))
+table = Table(
+    "t_demo",
+    MetaData(),
+    Column("id", BigInteger, primary_key=True),
+    Column("websites", String),
+    Column("deleted", Deleted()),
+)
 
 
 def test_parse_mysql_url_ignores_query() -> None:
@@ -218,10 +227,33 @@ def test_java_double_and_float_bind() -> None:
 )
 def test_postgres_compatible_version(number: str, expected: tuple[int, ...]) -> None:
     """金仓 PG 模式返回 120001，原生 PostgreSQL 10 前后的版本号编码不同。"""
-    from unittest.mock import Mock
-
     db = Database.connect("postgres://u:p@127.0.0.1:1/d", ZoneInfo("Asia/Shanghai"))
     connection = Mock()
     connection.exec_driver_sql.return_value.scalar_one.return_value = number
     assert db.engine.dialect._get_server_version_info(connection) == expected
     connection.exec_driver_sql.assert_called_once_with("SHOW server_version_num")
+
+
+@pytest.mark.parametrize("lastrowid", [0, None, (1 << 64) - 5])
+@pytest.mark.parametrize("rollback", [True, False])
+async def test_negative_explicit_id_overflow(lastrowid: int | None, rollback: bool) -> None:
+    """OceanBase 缺少生成键和 MySQL 返回无符号生成键时，负数编号的提交时机一致。"""
+    session = Mock(spec=AsyncSession)
+    session.get_bind.return_value.dialect = MY
+    session.execute.return_value = Mock(lastrowid=lastrowid, inserted_primary_key=(-5,))
+    with pytest.raises(GeneratedKeyOverflowError, match="18446744073709551611"):
+        await insert_returning_id(session, insert(table).values(id=-5), rollback_on_key_overflow=rollback)
+    session.execute.assert_awaited_once()
+    if rollback:
+        session.commit.assert_not_awaited()
+    else:
+        session.commit.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize(("key", "lastrowid"), [(7, 0), (0, 7), (None, 7), (7, 7)])
+async def test_explicit_and_auto_increment_id(key: int | None, lastrowid: int) -> None:
+    session = Mock(spec=AsyncSession)
+    session.get_bind.return_value.dialect = MY
+    session.execute.return_value = Mock(lastrowid=lastrowid, inserted_primary_key=(key,))
+    assert await insert_returning_id(session, insert(table).values(id=key)) == 7
+    session.commit.assert_not_awaited()

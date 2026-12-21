@@ -271,7 +271,7 @@ System 角色、菜单、授权与操作日志（已实现并验证）：
 - 登录日志管理端照 `LoginLogMapper#selectPage`：`status` 为 true 只要成功（`result = 0`），false 只要失败（`result > 0`），
   按租户读取（`tests/integration/test_system_login_log.py`）；`export-excel` 已实现（2026-12-20）。
 
-创建接口的显式 id（已实现并验证）：部门、岗位、字典类型、字典数据、角色、菜单、用户、租户套餐、租户的创建按 `BeanUtils.toBean` 带上请求体里的 id：正数照写（主键冲突按系统异常），null、0 自增；负数保守地按自增处理（Java 会写入负数主键，回填结果未实证，与 Go 参照一致）。角色、用户的操作日志 bizId 与用户岗位关联用写入后的编号；创建租户时管理员角色与账号建在该编号的租户下，它们自己的 id 照常自增（`TenantServiceImpl#createRole` 新建 `RoleSaveReqVO`、`TenantConvert#convert02` 手工构造 `UserSaveReqVO`，都不带 id）。参数配置照写请求里的任意非 null id（同 Go）。Go 参照的用户、租户仍忽略请求 id，Python 按 Java 照写。
+创建接口的显式 id（已实现并验证）：部门、岗位、字典类型、字典数据、角色、菜单、用户、租户套餐、租户的创建按 `BeanUtils.toBean` 带上请求体里的 id：正数照写（主键冲突按系统异常），null、0 自增；MySQL 系负数照写后按生成键越界报系统异常，有事务的创建（角色、用户、租户、定时任务）回滚，无事务的创建（部门、岗位、字典类型、字典数据等）保留行。PostgreSQL 取序列值覆盖请求编号。角色、用户的操作日志 bizId 与用户岗位关联用写入后的编号；创建租户时管理员角色与账号建在该编号的租户下，它们自己的 id 照常自增（`TenantServiceImpl#createRole` 新建 `RoleSaveReqVO`、`TenantConvert#convert02` 手工构造 `UserSaveReqVO`，都不带 id）。参数配置照写请求里的任意非 null id（同 Go）。Go 参照的用户、租户仍忽略请求 id，Python 按 Java 照写。
 
 查重遇到多行（与 Java 相同）：Java 查重用的 `selectOne`（`DeptMapper#selectByParentIdAndName`，岗位按名称与编码，字典类型按名称与类型，字典数据按类型与值，角色按名称与编码，菜单按父菜单与名称、按组件名，用户按账号、手机、邮箱，租户套餐按名称，租户按名称，参数配置按 key）在库里已有重复行（只能由直接写库产生，这些列没有唯一索引）时都按 MyBatis `TooManyResultsException` 返回系统异常、不写库（`db.one_mapping`）。Go 参照多处取主键最小的一行比较，Python 不跟随。
 
