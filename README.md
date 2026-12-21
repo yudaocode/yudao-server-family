@@ -35,7 +35,7 @@
 | ORM  | MyBatis Plus        | SeaORM            | GORM            | TypeORM             | SQLAlchemy          | SqlSugar            | ThinkORM          |
 | 数据库 | MySQL、PostgreSQL、Oracle、SQL Server 等 | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL |
 | Redis | Redisson            | redis-rs          | go-redis        | node-redis          | redis-py            | StackExchange.Redis | phpredis          |
-| 定时任务 | Quartz | 本地 Cron | 本地 Cron（支持集群） | 本地 Cron | 本地 Cron | 本地 Cron | 本地 Cron |
+| 定时任务 | Quartz | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） |
 | 消息队列 | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis | Event | Event | Event | Event、Workerman Channel |
 | 实时通信 | Spring WebSocket | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | Workerman WebSocket + SSE |
 | 参数校验 | Hibernate Validator | validator         | validator       | class-validator     | Pydantic            | DataAnnotations     | ThinkValidate     |
