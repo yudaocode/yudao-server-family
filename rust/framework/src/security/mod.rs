@@ -19,7 +19,9 @@ mod backend;
 mod context;
 
 pub use access::{Access, Authorize, Guarded, any_permission, permission};
-pub use authenticate::{authenticate, authenticate_layer, bearer_token, fallback};
+pub use authenticate::{
+    authenticate, authenticate_layer, bearer_token, fallback, method_not_allowed,
+};
 pub use backend::{BoxFuture, Security, SecurityBackend};
 pub(crate) use context::RequestPath;
 pub use context::{

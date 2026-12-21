@@ -17,6 +17,7 @@ pub mod ip;
 pub mod job;
 mod mq;
 pub mod operatelog;
+pub mod protection;
 pub mod redis;
 pub mod security;
 pub mod sse;

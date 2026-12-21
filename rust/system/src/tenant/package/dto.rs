@@ -1,16 +1,15 @@
-use std::collections::BTreeSet;
-
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
+use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::common::validation::{Violations, in_enum_message, not_empty};
 
 use crate::entity::tenant_package;
-use crate::support::parse_long_list;
+use crate::support::json_long_set;
 
-/// Java `TenantPackageSaveReqVO`。
+/// Java `TenantPackageSaveReqVO`。`menuIds` 是 `Set<Long>`：按 `HashSet` 顺序写 JSON 列，`null` 成员照写。
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TenantPackageSaveReqVo {
@@ -18,7 +17,7 @@ pub(super) struct TenantPackageSaveReqVo {
     pub name: Option<String>,
     pub status: Option<i32>,
     pub remark: Option<String>,
-    pub menu_ids: Option<BTreeSet<i64>>,
+    pub menu_ids: Option<JavaLongSet>,
 }
 
 impl Validate for TenantPackageSaveReqVo {
@@ -42,7 +41,8 @@ pub(super) struct TenantPackageRespVo {
     pub name: String,
     pub status: i32,
     pub remark: Option<String>,
-    pub menu_ids: Vec<JsonLong>,
+    /// 按 Java `HashSet` 的遍历顺序，历史数据里的 `null` 成员原样返回。
+    pub menu_ids: Option<Vec<Option<JsonLong>>>,
     pub create_time: JsonDateTime,
 }
 
@@ -53,10 +53,7 @@ impl From<tenant_package::Model> for TenantPackageRespVo {
             name: model.name,
             status: model.status.into(),
             remark: model.remark,
-            menu_ids: parse_long_list(Some(&model.menu_ids))
-                .into_iter()
-                .map(JsonLong)
-                .collect(),
+            menu_ids: json_long_set(Some(&model.menu_ids)),
             create_time: JsonDateTime(model.create_time),
         }
     }

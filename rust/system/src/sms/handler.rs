@@ -133,7 +133,7 @@ async fn delete_channel(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("system:sms-channel:delete").await?;
-    service::delete_sms_channel(&ctx.db, id).await?;
+    service::delete_sms_channel(&ctx.db, auth.operator(), id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -145,7 +145,7 @@ async fn delete_channel_list(
 ) -> Result<CommonResult<bool>> {
     let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
     auth.has_permission("system:sms-channel:delete").await?;
-    service::delete_sms_channel_list(&ctx.db, &ids).await?;
+    service::delete_sms_channel_list(&ctx.db, auth.operator(), &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -234,7 +234,7 @@ async fn delete_template(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("system:sms-template:delete").await?;
-    service::delete_sms_template(&ctx.db, id).await?;
+    service::delete_sms_template(&ctx.db, auth.operator(), id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -246,7 +246,7 @@ async fn delete_template_list(
 ) -> Result<CommonResult<bool>> {
     let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
     auth.has_permission("system:sms-template:delete").await?;
-    service::delete_sms_template_list(&ctx.db, &ids).await?;
+    service::delete_sms_template_list(&ctx.db, auth.operator(), &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 

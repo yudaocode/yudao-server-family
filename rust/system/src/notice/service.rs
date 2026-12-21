@@ -7,7 +7,7 @@ use sea_orm::{
 };
 use yudao_framework::common::enums::user_type;
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::db::{mark_deleted, not_deleted};
+use yudao_framework::db::{mark_deleted_by, not_deleted};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -112,20 +112,23 @@ pub(super) async fn delete_notice<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     id: i64,
+    operator: Option<String>,
 ) -> Result<()> {
     validate_notice_exists(db, tenant, id).await?;
-    delete_notice_list(db, tenant, &[id]).await
+    delete_notice_list(db, tenant, &[id], operator).await
 }
 
+/// `deleteById`/`deleteByIds`：带更新填充（updater 为删除人，update_time 为应用时钟）。
 pub(super) async fn delete_notice_list<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     ids: &[i64],
+    operator: Option<String>,
 ) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    mark_deleted(Entity::update_many())
+    mark_deleted_by(Entity::update_many(), operator)
         .filter(Column::Id.is_in(ids.iter().copied()))
         .filter(tenant.condition(Column::TenantId))
         .exec(db)

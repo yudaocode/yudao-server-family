@@ -6,11 +6,17 @@
 //! - `all` 为真：不加条件；
 //! - 部门条件 `dept_col IN (...)` 与本人条件 `user_col = 登录用户` 取并集；
 //! - 两者都没有时恒为假（Java 生成 `null = null`）。
+//!
+//! 历史角色的 `data_scope_dept_ids` 可能含 `null`（JacksonTypeHandler 原样写出 `[null]`）：Java
+//! `buildDeptExpression` 用 `LongValue::new` 拆箱时 NPE，凡经过本规则的查询都按系统异常失败；这里记在
+//! [`DeptDataPermission::null_dept`]，拼条件时同样报系统异常。
 
 use std::collections::BTreeSet;
 
 use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{ColumnTrait, Condition};
+
+use crate::common::exception::{Error, Result};
 
 /// Java `DeptDataPermissionRespDTO`。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,6 +27,8 @@ pub struct DeptDataPermission {
     pub self_: bool,
     /// 可查看的部门编号。
     pub dept_ids: BTreeSet<i64>,
+    /// 部门编号里有 `null`（来自角色的自定义部门范围）。
+    pub null_dept: bool,
 }
 
 /// repo 的数据范围参数。
@@ -38,19 +46,26 @@ pub enum DataScope {
 
 impl DataScope {
     /// 部门条件与本人条件。`dept_col`/`user_col` 为 `None` 表示该表没有对应列。
-    fn condition_of(&self, dept: Option<Expr>, user: Option<Expr>) -> Condition {
+    fn condition_of(&self, dept: Option<Expr>, user: Option<Expr>) -> Result<Condition> {
         let Self::Dept { permission, .. } = self else {
-            return Condition::all();
+            return Ok(Condition::all());
         };
         if permission.all {
-            return Condition::all();
+            return Ok(Condition::all());
         }
-        if permission.dept_ids.is_empty() && !permission.self_ {
-            return Condition::all().add(never());
+        let has_dept = !permission.dept_ids.is_empty() || permission.null_dept;
+        if !has_dept && !permission.self_ {
+            return Ok(Condition::all().add(never()));
         }
-        let dept = dept.filter(|_| !permission.dept_ids.is_empty());
+        // 两张表都有部门列：部门集合非空时 Java 先拼部门条件，null 成员在这里拆箱失败
+        if permission.null_dept && dept.is_some() {
+            return Err(Error::internal(
+                "数据权限的部门编号含 null（Java DeptDataPermissionRule 拆箱 NullPointerException）",
+            ));
+        }
+        let dept = dept.filter(|_| has_dept);
         let user = user.filter(|_| permission.self_);
-        match (dept, user) {
+        Ok(match (dept, user) {
             (None, None) => {
                 tracing::warn!(?permission, "数据权限没有可用条件，按无权查看处理");
                 Condition::all().add(never())
@@ -58,7 +73,7 @@ impl DataScope {
             (Some(dept), None) => Condition::all().add(dept),
             (None, Some(user)) => Condition::all().add(user),
             (Some(dept), Some(user)) => Condition::any().add(dept).add(user),
-        }
+        })
     }
 
     /// `system_users` 的条件：`dept_id IN (...) OR id = 登录用户`。
@@ -66,7 +81,7 @@ impl DataScope {
         &self,
         dept_col: D,
         id_col: U,
-    ) -> Condition {
+    ) -> Result<Condition> {
         let (dept, user) = self.exprs();
         self.condition_of(
             dept.map(|ids| dept_col.is_in(ids)),
@@ -75,7 +90,7 @@ impl DataScope {
     }
 
     /// `system_dept` 的条件：`id IN (...)`；没有本人列，只有「仅本人」权限时看不到任何部门。
-    pub fn dept_condition<D: ColumnTrait>(&self, id_col: D) -> Condition {
+    pub fn dept_condition<D: ColumnTrait>(&self, id_col: D) -> Result<Condition> {
         let (dept, _) = self.exprs();
         self.condition_of(dept.map(|ids| id_col.is_in(ids)), None)
     }
@@ -135,7 +150,8 @@ mod tests {
             scope.users_condition(Column::DeptId, Column::Id)
         } else {
             scope.dept_condition(Column::Id)
-        };
+        }
+        .unwrap();
         let sql = Entity::find()
             .filter(condition)
             .build(DbBackend::MySql)
@@ -152,6 +168,7 @@ mod tests {
                 all,
                 self_,
                 dept_ids: ids.iter().copied().collect(),
+                null_dept: false,
             },
         }
     }
@@ -179,6 +196,31 @@ mod tests {
             sql(&scope(false, true, &[100]), false),
             "`system_users`.`id` IN (100)"
         );
+    }
+
+    /// 部门编号含 null：两张表的条件都报系统异常；可查看全部、不过滤时不受影响。
+    #[test]
+    fn null_dept_fails_like_java() {
+        let with_null = |all: bool, self_: bool, ids: &[i64]| {
+            let DataScope::Dept {
+                user_id,
+                mut permission,
+            } = scope(all, self_, ids)
+            else {
+                unreachable!()
+            };
+            permission.null_dept = true;
+            DataScope::Dept {
+                user_id,
+                permission,
+            }
+        };
+        for scope in [with_null(false, false, &[]), with_null(false, true, &[100])] {
+            assert!(scope.users_condition(Column::DeptId, Column::Id).is_err());
+            assert!(scope.dept_condition(Column::Id).is_err());
+        }
+        assert_eq!(sql(&with_null(true, false, &[]), true), "");
+        assert_eq!(sql(&DataScope::Ignore("测试"), false), "");
     }
 
     #[test]

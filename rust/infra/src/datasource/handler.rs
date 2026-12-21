@@ -50,7 +50,7 @@ pub(super) async fn delete_one(
     if select_by_id(&ctx.db, id).await?.is_none() {
         return Err(Error::service(DATA_SOURCE_CONFIG_NOT_EXISTS));
     }
-    delete_data_source_config_list(&ctx.db, &[id]).await?;
+    delete_data_source_config_list(&ctx.db, &[id], auth.operator()).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -63,7 +63,7 @@ pub(super) async fn delete_list(
     let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
     auth.has_permission("infra:data-source-config:delete")
         .await?;
-    delete_data_source_config_list(&ctx.db, &ids).await?;
+    delete_data_source_config_list(&ctx.db, &ids, auth.operator()).await?;
     Ok(CommonResult::success(Some(true)))
 }
 

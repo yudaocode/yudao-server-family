@@ -79,6 +79,11 @@ pub fn admin_router(ctx: Ctx) -> Router {
         .with_state(ctx)
 }
 
+/// 用户 App 端路由，由 server 挂到 `/app-api` 下（Java `controller/app`；目前只有 `AppAreaController`）。
+pub fn app_router(ctx: Ctx) -> Router {
+    Router::new().merge(ip::app_router()).with_state(ctx)
+}
+
 /// 认证、权限、租户校验的实现，由 server 装到全局认证层。
 pub fn security(ctx: Ctx) -> Security {
     Security::new(security::SystemSecurity(ctx))
@@ -103,6 +108,7 @@ pub fn required_tables() -> Vec<TableColumns> {
         TableColumns::of(oauth2_access_token::Entity).with_soft_delete(),
         TableColumns::of(oauth2_refresh_token::Entity).with_soft_delete(),
         TableColumns::of(oauth2_client::Entity).with_soft_delete(),
+        TableColumns::of(oauth2_code::Entity).with_soft_delete(),
         TableColumns::of(login_log::Entity).with_soft_delete(),
         TableColumns::of(operate_log::Entity).with_soft_delete(),
         TableColumns::of(dept::Entity).with_soft_delete(),

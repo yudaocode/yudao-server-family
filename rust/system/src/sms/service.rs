@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::db::{mark_deleted, not_deleted, select_one};
+use yudao_framework::db::{mark_deleted_by, not_deleted, select_one};
 use yudao_framework::redis::RedisConnection;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -174,25 +174,38 @@ async fn validate_no_template<C: ConnectionTrait>(db: &C, channel_id: i64) -> Re
     Ok(())
 }
 
-pub(super) async fn delete_sms_channel<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
+pub(super) async fn delete_sms_channel<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    id: i64,
+) -> Result<()> {
     validate_sms_channel_exists(db, Some(id)).await?;
     validate_no_template(db, id).await?;
-    mark_channels_deleted(db, &[id]).await
+    mark_channels_deleted(db, operator, &[id]).await
 }
 
 /// 逐个校验模板引用，不校验是否存在（同 Java）。
-pub(super) async fn delete_sms_channel_list<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
+pub(super) async fn delete_sms_channel_list<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    ids: &[i64],
+) -> Result<()> {
     for id in ids {
         validate_no_template(db, *id).await?;
     }
-    mark_channels_deleted(db, ids).await
+    mark_channels_deleted(db, operator, ids).await
 }
 
-async fn mark_channels_deleted<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
+/// Java `deleteById`/`deleteByIds` 带更新填充：`updater`、`update_time`。
+async fn mark_channels_deleted<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    ids: &[i64],
+) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    mark_deleted(sms_channel::Entity::update_many())
+    mark_deleted_by(sms_channel::Entity::update_many(), operator)
         .filter(sms_channel::Column::Id.is_in(ids.iter().copied()))
         .exec(db)
         .await?;
@@ -410,20 +423,25 @@ pub(super) async fn update_sms_template(
     Ok(())
 }
 
-pub(super) async fn delete_sms_template<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
+pub(super) async fn delete_sms_template<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    id: i64,
+) -> Result<()> {
     validate_sms_template_exists(db, Some(id)).await?;
-    delete_sms_template_list(db, &[id]).await
+    delete_sms_template_list(db, operator, &[id]).await
 }
 
-/// 不校验是否存在（同 Java）。
+/// 不校验是否存在（同 Java）。`deleteById`/`deleteByIds` 带更新填充。
 pub(super) async fn delete_sms_template_list<C: ConnectionTrait>(
     db: &C,
+    operator: Option<String>,
     ids: &[i64],
 ) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    mark_deleted(sms_template::Entity::update_many())
+    mark_deleted_by(sms_template::Entity::update_many(), operator)
         .filter(sms_template::Column::Id.is_in(ids.iter().copied()))
         .exec(db)
         .await?;
@@ -479,7 +497,11 @@ pub(super) async fn get_sms_log<C: ConnectionTrait>(
     db: &C,
     id: i64,
 ) -> Result<Option<sms_log::Model>> {
-    Ok(logs().filter(sms_log::Column::Id.eq(id)).one(db).await?)
+    let mut log = logs().filter(sms_log::Column::Id.eq(id)).one(db).await?;
+    if let Some(log) = log.as_mut() {
+        mask_code_log(log);
+    }
+    Ok(log)
 }
 
 pub(super) async fn get_sms_log_page<C: ConnectionTrait>(
@@ -506,7 +528,9 @@ pub(super) async fn get_sms_log_page<C: ConnectionTrait>(
         select = select.filter(Column::ReceiveStatus.eq(receive_status));
     }
     select = select.filter(between(Column::ReceiveTime, query.receive_time));
-    paginate(select.order_by_desc(Column::Id), db, page).await
+    let mut result = paginate(select.order_by_desc(Column::Id), db, page).await?;
+    result.list.iter_mut().for_each(mask_code_log);
+    Ok(result)
 }
 
 // ========== 发送 ==========
@@ -519,6 +543,36 @@ struct SmsSendMessage {
     channel: sms_channel::Model,
     api_template_id: String,
     params: Vec<SmsParam>,
+}
+
+/// 读出短信日志时遮蔽验证码：模板编码是验证码场景的模板（[`sms_scene`]）时，参数 `code` 一律读成
+/// [`MASKED_VALUE`]，正文里的验证码明文（Java 或旧版写入的行）同样换成 [`MASKED_VALUE`]。其它模板原样返回。
+pub(crate) fn mask_code_log(log: &mut sms_log::Model) {
+    let is_code_template = crate::enums::sms_scene::ALL
+        .iter()
+        .filter_map(|scene| crate::enums::sms_scene::template_code(*scene))
+        .any(|code| code == log.template_code);
+    if !is_code_template {
+        return;
+    }
+    let Ok(Value::Object(mut params)) = serde_json::from_str::<Value>(&log.template_params) else {
+        return;
+    };
+    let Some(slot) = params.get_mut("code") else {
+        return;
+    };
+    let plain = match &*slot {
+        Value::String(text) => Some(text.clone()),
+        Value::Null => None,
+        other => Some(other.to_string()),
+    };
+    if let Some(plain) = plain.filter(|plain| !plain.is_empty() && plain != MASKED_VALUE) {
+        log.template_content = log.template_content.replace(&plain, MASKED_VALUE);
+    }
+    if !slot.is_null() {
+        *slot = Value::String(MASKED_VALUE.to_string());
+        log.template_params = Value::Object(params).to_string();
+    }
 }
 
 /// Java `SmsSendServiceImpl#sendSingleSms`：返回日志编号。
@@ -799,8 +853,8 @@ struct PendingReceipt {
 
 /// 一条回执按渠道与流水号对应到的日志状态。
 enum ReceiptTarget {
-    /// 渠道与流水号都对上的日志。
-    Matched(i64),
+    /// 渠道与流水号都对上的日志；`serial_no` 为 `None` 表示日志没有流水号、按日志编号对上的。
+    Matched { id: i64, serial_no: Option<String> },
     /// 发送结果还没回写（日志 INIT 且没有流水号），回执先暂存。
     AwaitingSend,
     /// 对不上，跳过。
@@ -828,11 +882,15 @@ pub(super) async fn receive_sms_status(
 ) -> Result<()> {
     let results = parse_receive_status(channel_code, text).map_err(Error::internal)?;
     for result in results {
-        let Some(serial_no) = result.serial_no.clone().filter(|serial| !serial.is_empty()) else {
-            tracing::warn!(channel_code, log_id = ?result.log_id, "[receiveSmsStatus] 回调缺少流水号，跳过");
-            continue;
-        };
+        let serial_no = result.serial_no.clone().filter(|serial| !serial.is_empty());
         let log_id = result.log_id.filter(|id| *id != 0);
+        if serial_no.is_none() && log_id.is_none() {
+            tracing::warn!(
+                channel_code,
+                "[receiveSmsStatus] 回调既没有日志编号也没有流水号，跳过"
+            );
+            continue;
+        }
         let receipt = PendingReceipt {
             log_id,
             success: result.success,
@@ -840,12 +898,23 @@ pub(super) async fn receive_sms_status(
             error_msg: result.error_msg,
             receive_time: result.receive_time,
         };
-        match find_receipt_target(db, channel_code, log_id, &serial_no).await? {
-            ReceiptTarget::Matched(id) => {
+        match find_receipt_target(db, channel_code, log_id, serial_no.as_deref()).await? {
+            // 日志没有流水号（模板或渠道关闭只记录的、发送失败的）：按渠道与日志编号更新，同 Java 按日志编号更新
+            ReceiptTarget::Matched {
+                id,
+                serial_no: None,
+            } => {
+                apply_receipt(db, id, channel_code, None, &receipt, false).await?;
+            }
+            ReceiptTarget::Matched {
+                id,
+                serial_no: Some(serial_no),
+            } => {
+                let serial_no = serial_no.as_str();
                 // 之前暂存而发送任务没能应用的（临时失败）：写库前取快照，本次确实写入后按快照比较删除；
                 // 期间并发写入的较新暂存值不同，保留到过期（[`PENDING_RECEIPT_TTL_SECONDS`]）。
                 // 快照只用于清理：读取失败时照常写库，不清理暂存（留到过期）；写库后清理失败同样只记警告
-                let key = pending_receipt_key(channel_code, &serial_no);
+                let key = pending_receipt_key(channel_code, serial_no);
                 let mut conn = redis.clone();
                 let snapshot = match conn.get::<_, Option<String>>(&key).await {
                     Ok(snapshot) => snapshot,
@@ -861,14 +930,17 @@ pub(super) async fn receive_sms_status(
                     }
                 };
                 let applied =
-                    apply_receipt(db, id, channel_code, &serial_no, &receipt, false).await?;
+                    apply_receipt(db, id, channel_code, Some(serial_no), &receipt, false).await?;
                 if applied && let Some(snapshot) = snapshot {
-                    clear_applied_receipt(redis, &key, &snapshot, channel_code, id, &serial_no)
+                    clear_applied_receipt(redis, &key, &snapshot, channel_code, id, serial_no)
                         .await;
                 }
             }
             ReceiptTarget::AwaitingSend => {
-                let key = pending_receipt_key(channel_code, &serial_no);
+                let Some(serial_no) = serial_no.as_deref() else {
+                    continue;
+                };
+                let key = pending_receipt_key(channel_code, serial_no);
                 let value = serde_json::to_string(&receipt).map_err(Error::internal)?;
                 let mut conn = redis.clone();
                 let _: () = conn
@@ -881,19 +953,22 @@ pub(super) async fn receive_sms_status(
                     "[receiveSmsStatus] 回执早于发送结果回写，暂存待发送任务处理"
                 );
                 // 暂存后重查：发送任务可能在暂存之前已回写流水号并取过暂存
-                if let ReceiptTarget::Matched(id) =
-                    find_receipt_target(db, channel_code, log_id, &serial_no).await?
-                    && apply_receipt(db, id, channel_code, &serial_no, &receipt, false).await?
+                if let ReceiptTarget::Matched {
+                    id,
+                    serial_no: Some(_),
+                } = find_receipt_target(db, channel_code, log_id, Some(serial_no)).await?
+                    && apply_receipt(db, id, channel_code, Some(serial_no), &receipt, false)
+                        .await?
                 {
-                    clear_applied_receipt(redis, &key, &value, channel_code, id, &serial_no).await;
+                    clear_applied_receipt(redis, &key, &value, channel_code, id, serial_no).await;
                 }
             }
             ReceiptTarget::Unmatched => {
                 tracing::warn!(
                     channel_code,
                     log_id,
-                    serial_no,
-                    "[receiveSmsStatus] 找不到渠道与流水号都匹配的短信日志，跳过"
+                    serial_no = serial_no.as_deref(),
+                    "[receiveSmsStatus] 找不到渠道、日志编号或流水号匹配的短信日志，跳过"
                 );
             }
         }
@@ -907,13 +982,14 @@ async fn find_receipt_target<C: ConnectionTrait>(
     db: &C,
     channel_code: &str,
     log_id: Option<i64>,
-    serial_no: &str,
+    serial_no: Option<&str>,
 ) -> Result<ReceiptTarget> {
     use sms_log::Column;
     let select = logs().filter(Column::ChannelCode.eq(channel_code));
-    let log = match log_id {
-        Some(log_id) => select_one(select.filter(Column::Id.eq(log_id)), db).await?,
-        None => {
+    let log = match (log_id, serial_no) {
+        (Some(log_id), _) => select_one(select.filter(Column::Id.eq(log_id)), db).await?,
+        (None, None) => None,
+        (None, Some(serial_no)) => {
             select
                 .filter(
                     Condition::any().add(Column::ApiSerialNo.eq(serial_no)).add(
@@ -932,8 +1008,23 @@ async fn find_receipt_target<C: ConnectionTrait>(
         return Ok(ReceiptTarget::Unmatched);
     };
     Ok(match log.api_serial_no.as_deref() {
-        Some(serial) if serial == serial_no => ReceiptTarget::Matched(log.id),
-        None if log.send_status == sms_send_status::INIT => ReceiptTarget::AwaitingSend,
+        Some(serial) if Some(serial) == serial_no => ReceiptTarget::Matched {
+            id: log.id,
+            serial_no: Some(serial.to_owned()),
+        },
+        // 在途的发送：要有流水号才能暂存
+        None if log.send_status == sms_send_status::INIT => {
+            if serial_no.is_some() {
+                ReceiptTarget::AwaitingSend
+            } else {
+                ReceiptTarget::Unmatched
+            }
+        }
+        // 不会再有流水号的日志（只记录的 IGNORE、发送失败）：按日志编号更新（腾讯云没有日志编号，查不到这样的日志）
+        None if log_id.is_some() => ReceiptTarget::Matched {
+            id: log.id,
+            serial_no: None,
+        },
         _ => ReceiptTarget::Unmatched,
     })
 }
@@ -982,7 +1073,7 @@ async fn apply_receipt<C: ConnectionTrait>(
     db: &C,
     log_id: i64,
     channel_code: &str,
-    serial_no: &str,
+    serial_no: Option<&str>,
     receipt: &PendingReceipt,
     only_unreceived: bool,
 ) -> Result<bool> {
@@ -1013,7 +1104,10 @@ async fn apply_receipt<C: ConnectionTrait>(
     let rows = update
         .filter(Column::Id.eq(log_id))
         .filter(Column::ChannelCode.eq(channel_code))
-        .filter(Column::ApiSerialNo.eq(serial_no))
+        .filter(match serial_no {
+            Some(serial_no) => Column::ApiSerialNo.eq(serial_no),
+            None => Column::ApiSerialNo.is_null(),
+        })
         .filter(not_deleted(sms_log::Entity))
         .exec(db)
         .await?
@@ -1062,7 +1156,7 @@ async fn apply_pending_receipt(
         return Ok(delete_if_unchanged(redis, &key, &value).await?);
     }
     tracing::info!(log_id, serial_no, "[doSendSms] 应用暂存的早到回执");
-    apply_receipt(db, log_id, channel_code, serial_no, &receipt, true).await?;
+    apply_receipt(db, log_id, channel_code, Some(serial_no), &receipt, true).await?;
     Ok(delete_if_unchanged(redis, &key, &value).await?)
 }
 

@@ -80,7 +80,7 @@ async fn delete_dict_data(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("system:dict:delete").await?;
-    service::delete_dict_data(&ctx.db, id).await?;
+    service::delete_dict_data(&ctx.db, auth.operator(), id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -92,7 +92,7 @@ async fn delete_dict_data_list(
 ) -> Result<CommonResult<bool>> {
     let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
     auth.has_permission("system:dict:delete").await?;
-    service::delete_dict_data_list(&ctx.db, &ids).await?;
+    service::delete_dict_data_list(&ctx.db, auth.operator(), &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 

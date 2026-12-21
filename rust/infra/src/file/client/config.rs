@@ -2,7 +2,7 @@
 //!
 //! 配置以 JSON 存在 `infra_file_config.config`，`@class` 为 Java 完整类名（兼容老包名：按最后一段类名识别）。
 
-use serde::Serialize;
+use super::convert;
 use serde_json::{Map, Value};
 use validator::{Validate, ValidationErrors};
 use yudao_framework::common::validation::{Violations, not_empty, url};
@@ -44,7 +44,8 @@ impl Storage {
     }
 
     fn of_class(class: &str) -> Option<Self> {
-        match class.rsplit('.').next()? {
+        // Java `StrUtil.subAfter(type, ".", true)`：没有 `.` 时取不到类名
+        match class.rsplit_once('.')?.1 {
             "DBFileClientConfig" => Some(Self::Db),
             "LocalFileClientConfig" => Some(Self::Local),
             "FtpFileClientConfig" => Some(Self::Ftp),
@@ -55,42 +56,25 @@ impl Storage {
     }
 }
 
-/// 存储配置。字段按 Java 声明顺序序列化，null 不输出（Jackson `NON_NULL`）。
+/// 存储配置。JSON 输出见 `to_json`：`@class` 在前，字段按 Java 声明顺序，null 照常输出。
 /// `Debug` 手写，密码与密钥不进日志。
-#[derive(Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Default)]
 pub(in crate::file) struct ClientConfig {
-    #[serde(rename = "@class")]
     class: String,
-    #[serde(skip)]
     pub(in crate::file) storage: Option<Storage>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) endpoint: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) base_path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) domain: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) host: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) port: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) username: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) password: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) mode: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) bucket: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) access_key: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) access_secret: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) enable_path_style_access: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) enable_public_access: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::file) region: Option<String>,
 }
 
@@ -117,44 +101,24 @@ impl std::fmt::Debug for ClientConfig {
     }
 }
 
-fn bad_json(field: &str) -> Error {
-    Error::internal(format!("文件存储配置字段 {field} 的 JSON 类型不正确"))
-}
-
-/// Jackson 标量宽松转换：数字、布尔可转字符串。
+/// hutool `Convert` 的字段转换（见 `convert.rs`）。
 fn string_field(map: &Map<String, Value>, field: &str) -> Result<Option<String>> {
-    match map.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => Ok(Some(value.clone())),
-        Some(Value::Number(value)) => Ok(Some(value.to_string())),
-        Some(Value::Bool(value)) => Ok(Some(value.to_string())),
-        Some(_) => Err(bad_json(field)),
-    }
+    map.get(field).map_or(Ok(None), convert::to_string)
 }
 
 fn int_field(map: &Map<String, Value>, field: &str) -> Result<Option<i64>> {
-    match map.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Number(value)) => value.as_i64().map(Some).ok_or_else(|| bad_json(field)),
-        Some(Value::String(value)) if value.is_empty() => Ok(None),
-        Some(Value::String(value)) => value.trim().parse().map(Some).map_err(|_| bad_json(field)),
-        Some(_) => Err(bad_json(field)),
-    }
+    Ok(map
+        .get(field)
+        .map_or(Ok(None), convert::to_int)?
+        .map(i64::from))
 }
 
 fn bool_field(map: &Map<String, Value>, field: &str) -> Result<Option<bool>> {
-    match map.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(value)) => Ok(Some(*value)),
-        Some(Value::String(value)) if value.is_empty() => Ok(None),
-        Some(Value::String(value)) => match value.as_str() {
-            "true" => Ok(Some(true)),
-            "false" => Ok(Some(false)),
-            _ => Err(bad_json(field)),
-        },
-        Some(Value::Number(value)) => Ok(Some(value.as_i64() != Some(0))),
-        Some(_) => Err(bad_json(field)),
-    }
+    Ok(map.get(field).and_then(convert::to_bool))
+}
+
+fn text(value: &Option<String>) -> Value {
+    value.clone().map_or(Value::Null, Value::String)
 }
 
 impl ClientConfig {
@@ -207,12 +171,71 @@ impl ClientConfig {
         Self::from_map(storage, map)
     }
 
+    /// 读库里的 `config` 列：空白（`Character.isWhitespace`）读成 `None`，其余按 `parse`。
+    pub(in crate::file) fn read_stored(json: &str) -> Result<Option<Self>> {
+        if convert::is_blank(json) {
+            return Ok(None);
+        }
+        Self::parse(json).map(Some)
+    }
+
+    /// 按 Java 声明顺序的字段（Jackson 输出顺序）。
+    fn entries(&self) -> Vec<(&'static str, Value)> {
+        let int = |value: Option<i64>| value.map_or(Value::Null, Value::from);
+        let flag = |value: Option<bool>| value.map_or(Value::Null, Value::Bool);
+        match self.storage {
+            Some(Storage::Db) => vec![("domain", text(&self.domain))],
+            Some(Storage::Local) => vec![
+                ("basePath", text(&self.base_path)),
+                ("domain", text(&self.domain)),
+            ],
+            Some(storage @ (Storage::Ftp | Storage::Sftp)) => {
+                let mut entries = vec![
+                    ("basePath", text(&self.base_path)),
+                    ("domain", text(&self.domain)),
+                    ("host", text(&self.host)),
+                    ("port", int(self.port)),
+                    ("username", text(&self.username)),
+                    ("password", text(&self.password)),
+                ];
+                if storage == Storage::Ftp {
+                    entries.push(("mode", text(&self.mode)));
+                }
+                entries
+            }
+            Some(Storage::S3) => vec![
+                ("endpoint", text(&self.endpoint)),
+                ("domain", text(&self.domain)),
+                ("bucket", text(&self.bucket)),
+                ("accessKey", text(&self.access_key)),
+                ("accessSecret", text(&self.access_secret)),
+                ("enablePathStyleAccess", flag(self.enable_path_style_access)),
+                ("enablePublicAccess", flag(self.enable_public_access)),
+                ("region", text(&self.region)),
+            ],
+            None => Vec::new(),
+        }
+    }
+
+    /// `@class` 在前，其余字段按声明顺序，null 照常输出（Spring 的 ObjectMapper 不省略 null）。
     pub(in crate::file) fn to_json(&self) -> Result<String> {
-        serde_json::to_string(self).map_err(Error::internal)
+        let mut out = String::from("{\"@class\":");
+        out.push_str(&serde_json::to_string(&self.class).map_err(Error::internal)?);
+        for (name, value) in self.entries() {
+            out.push(',');
+            out.push_str(&serde_json::to_string(name).map_err(Error::internal)?);
+            out.push(':');
+            out.push_str(&serde_json::to_string(&value).map_err(Error::internal)?);
+        }
+        out.push('}');
+        Ok(out)
     }
 
     pub(in crate::file) fn to_value(&self) -> Value {
-        serde_json::to_value(self).unwrap_or(Value::Null)
+        self.to_json()
+            .ok()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or(Value::Null)
     }
 }
 

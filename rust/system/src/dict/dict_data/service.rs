@@ -78,16 +78,24 @@ pub(super) async fn update_dict_data<C: ConnectionTrait>(
     Ok(())
 }
 
-pub(super) async fn delete_dict_data<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
+pub(super) async fn delete_dict_data<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    id: i64,
+) -> Result<()> {
     if repo::select_by_id(db, id).await?.is_none() {
         return Err(Error::service(DICT_DATA_NOT_EXISTS));
     }
-    repo::delete_by_ids(db, &[id]).await?;
+    repo::delete_by_ids(db, &[id], operator).await?;
     Ok(())
 }
 
-pub(super) async fn delete_dict_data_list<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
-    repo::delete_by_ids(db, ids).await?;
+pub(super) async fn delete_dict_data_list<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    ids: &[i64],
+) -> Result<()> {
+    repo::delete_by_ids(db, ids, operator).await?;
     Ok(())
 }
 

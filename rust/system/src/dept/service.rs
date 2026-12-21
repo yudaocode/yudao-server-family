@@ -95,12 +95,13 @@ pub(crate) async fn delete_dept<C: ConnectionTrait>(
     tenant: &TenantCtx,
     scope: &DataScope,
     id: i64,
+    operator: Option<String>,
 ) -> Result<()> {
     validate_dept_exists(db, tenant, scope, id).await?;
     if repo::count_by_parent_id(db, tenant, scope, id).await? > 0 {
         return Err(Error::service(DEPT_EXITS_CHILDREN));
     }
-    repo::delete_by_ids(db, tenant, scope, &[id]).await?;
+    repo::delete_by_ids(db, tenant, scope, &[id], operator).await?;
     Ok(())
 }
 
@@ -111,6 +112,7 @@ pub(crate) async fn delete_dept_list<C: ConnectionTrait>(
     tenant: &TenantCtx,
     scope: &DataScope,
     ids: &[Option<i64>],
+    operator: Option<String>,
 ) -> Result<()> {
     for id in ids {
         if !scope.allows_dept(*id) {
@@ -124,7 +126,7 @@ pub(crate) async fn delete_dept_list<C: ConnectionTrait>(
             return Err(Error::service(DEPT_EXITS_CHILDREN));
         }
     }
-    repo::delete_by_ids(db, tenant, scope, &ids).await?;
+    repo::delete_by_ids(db, tenant, scope, &ids, operator).await?;
     Ok(())
 }
 

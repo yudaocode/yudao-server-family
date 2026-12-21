@@ -1290,3 +1290,164 @@ async fn codegen_end_to_end() {
     drop_probe_tables(&app).await;
     fixture.cleanup(&app.db).await;
 }
+
+/// PostgreSQL 的实际列类型反例（R1-GLM-05）：导入时存的 JDBC 类型把枚举归为 `VARCHAR`、`timestamptz` 归为
+/// `TIMESTAMP`、`bit(1)` 归为 `BIT`，域取基础类型，按这些类型生成的 Rust 代码读写会失败。Rust 原生后端读 `pg_type`
+/// 确认实际类型，不相符的表输出 Java 后端；同样形状、类型相符的对照表输出 Rust 文件。
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 PostgreSQL 与 Redis"]
+async fn codegen_postgres_actual_type_gate() {
+    const TABLES: [&str; 5] = [
+        "infra_demo_pgok",
+        "infra_demo_pgenum",
+        "infra_demo_pgtz",
+        "infra_demo_pgdom",
+        "infra_demo_pgbit",
+    ];
+    let app = TestApp::new().await;
+    if !is_postgres(&app.db) {
+        eprintln!("跳过：只在 PostgreSQL 上运行");
+        return;
+    }
+    let cleanup = || async {
+        let names: Vec<sea_orm::Value> = TABLES.iter().map(|name| (*name).into()).collect();
+        let marks = vec!["?"; names.len()].join(",");
+        execute(
+            &app.db,
+            &format!(
+                "DELETE FROM infra_codegen_column WHERE table_id IN \
+                 (SELECT id FROM (SELECT id FROM infra_codegen_table WHERE table_name IN ({marks})) t)"
+            ),
+            names.clone(),
+        )
+        .await;
+        execute(
+            &app.db,
+            &format!("DELETE FROM infra_codegen_table WHERE table_name IN ({marks})"),
+            names,
+        )
+        .await;
+        for table in TABLES {
+            execute(&app.db, &format!("DROP TABLE IF EXISTS {table}"), vec![]).await;
+        }
+        for sql in [
+            "DROP DOMAIN IF EXISTS rust_it_cgt_domain",
+            "DROP TYPE IF EXISTS rust_it_cgt_mood",
+        ] {
+            execute(&app.db, sql, vec![]).await;
+        }
+    };
+    cleanup().await;
+    let fixture = Fixture::new("cgt");
+    fixture.cleanup(&app.db).await;
+    let ddl = [
+        "CREATE TYPE rust_it_cgt_mood AS ENUM ('a', 'b')",
+        "CREATE DOMAIN rust_it_cgt_domain AS varchar(16)",
+        "CREATE TABLE infra_demo_pgok (id bigint NOT NULL PRIMARY KEY, name varchar(30) NOT NULL, seen_at timestamp NULL)",
+        "CREATE TABLE infra_demo_pgenum (id bigint NOT NULL PRIMARY KEY, name varchar(30) NOT NULL, mood rust_it_cgt_mood NULL)",
+        "CREATE TABLE infra_demo_pgtz (id bigint NOT NULL PRIMARY KEY, name varchar(30) NOT NULL, seen_at timestamptz NULL)",
+        "CREATE TABLE infra_demo_pgdom (id bigint NOT NULL PRIMARY KEY, name varchar(30) NOT NULL, label rust_it_cgt_domain NULL)",
+        "CREATE TABLE infra_demo_pgbit (id bigint NOT NULL PRIMARY KEY, name varchar(30) NOT NULL, flag bit(1) NULL)",
+    ];
+    for sql in ddl {
+        execute(&app.db, sql, vec![]).await;
+    }
+    for table in TABLES {
+        execute(
+            &app.db,
+            &format!("COMMENT ON TABLE {table} IS '类型对照'"),
+            vec![],
+        )
+        .await;
+        let columns: &[(&str, &str)] = &[("id", "编号"), ("name", "名称")];
+        for (column, comment) in columns {
+            execute(
+                &app.db,
+                &format!("COMMENT ON COLUMN {table}.{column} IS '{comment}'"),
+                vec![],
+            )
+            .await;
+        }
+    }
+    for (table, column) in [
+        ("infra_demo_pgok", "seen_at"),
+        ("infra_demo_pgenum", "mood"),
+        ("infra_demo_pgtz", "seen_at"),
+        ("infra_demo_pgdom", "label"),
+        ("infra_demo_pgbit", "flag"),
+    ] {
+        execute(
+            &app.db,
+            &format!("COMMENT ON COLUMN {table}.{column} IS '对照列'"),
+            vec![],
+        )
+        .await;
+    }
+    let tenant = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    let user_id = fixture
+        .user(&app.db, tenant, "rustcgtadmin", "pass1234", 0)
+        .await;
+    let role = fixture.role(&app.db, tenant, "super_admin", 0).await;
+    fixture.user_role(&app.db, tenant, user_id, role).await;
+    let admin = login(&app, tenant, "rustcgtadmin", "pass1234").await;
+
+    let body = admin
+        .send(
+            &app,
+            Method::POST,
+            "/admin-api/infra/codegen/create-list",
+            Some(json!({"dataSourceConfigId": 0, "tableNames": TABLES})),
+        )
+        .await;
+    let ids: Vec<i64> = ok(&body).as_array().unwrap().iter().map(as_id).collect();
+    assert_eq!(ids.len(), TABLES.len());
+    for (table, id) in TABLES.iter().zip(&ids) {
+        let body = admin
+            .get(
+                &app,
+                &format!("/admin-api/infra/codegen/preview?tableId={id}"),
+            )
+            .await;
+        let paths: Vec<&str> = ok(&body)
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["filePath"].as_str().unwrap())
+            .collect();
+        let rust = paths.iter().any(|path| path.starts_with("rust/infra/src/"));
+        let java = paths.iter().any(|path| path.starts_with("yudao-module-"));
+        if *table == "infra_demo_pgok" {
+            assert!(rust && !java, "{table}: {paths:?}");
+        } else {
+            assert!(!rust && java, "{table}: {paths:?}");
+        }
+    }
+    // 对照表的列实际类型改成 timestamptz 后，同一份表定义（已存的 JDBC 类型仍是 TIMESTAMP）由 Rust 输出变成 Java 输出
+    execute(
+        &app.db,
+        "ALTER TABLE infra_demo_pgok ALTER COLUMN seen_at TYPE timestamptz",
+        vec![],
+    )
+    .await;
+    let body = admin
+        .get(
+            &app,
+            &format!("/admin-api/infra/codegen/preview?tableId={}", ids[0]),
+        )
+        .await;
+    let paths: Vec<&str> = ok(&body)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["filePath"].as_str().unwrap())
+        .collect();
+    assert!(
+        paths
+            .iter()
+            .all(|path| !path.starts_with("rust/infra/src/")),
+        "{paths:?}"
+    );
+
+    cleanup().await;
+    fixture.cleanup(&app.db).await;
+}

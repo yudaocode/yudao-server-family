@@ -60,18 +60,14 @@ pub(crate) struct RoleRespVo {
     pub r#type: i32,
     pub remark: Option<String>,
     pub data_scope: i32,
-    pub data_scope_dept_ids: Option<Vec<JsonLong>>,
+    /// `Set<Long>`：按 Java `HashSet` 的遍历顺序，历史数据里的 `null` 成员原样返回。
+    pub data_scope_dept_ids: Option<Vec<Option<JsonLong>>>,
     pub create_time: JsonDateTime,
 }
 
 impl From<role::Model> for RoleRespVo {
     fn from(role: role::Model) -> Self {
-        let dept_ids = (!role.data_scope_dept_ids.trim().is_empty()).then(|| {
-            crate::support::parse_long_set(Some(&role.data_scope_dept_ids))
-                .into_iter()
-                .map(JsonLong)
-                .collect()
-        });
+        let dept_ids = crate::support::json_long_set(Some(&role.data_scope_dept_ids));
         Self {
             id: JsonLong(role.id),
             name: role.name,

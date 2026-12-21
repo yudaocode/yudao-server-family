@@ -10,12 +10,16 @@
 //! - 内存调度以数据库为准：启动、单个任务重新调度、「同步」都在同一把协调锁里先读库、再整体替换
 //!   对应的调度，因此并发的修改、暂停、删除按读库先后收敛到最后一次读到的状态，旧调度不会复活。
 //!   读库失败时不改动当前调度、返回错误，可再次操作或调用「同步」修复。
+//! - 任务写操作（创建、修改、状态、删除）在同一把写锁内串行，处理器名查重与写入、提交、调度更新不交错；
+//!   handler 把写操作放到独立任务执行，客户端断开不取消已开始的写库。手动触发在协调锁内确认任务存在后排队，
+//!   任务随后被删除（含「同步」发现库里已删）时，尚未开始执行的排队取消，已开始的不打断。
 //! - 处理器未在本服务注册的开启任务：「同步」和单个任务的修改、开启与 Java 一样照常调度，到点写失败日志
 //!   并按配置重试；**启动时**跳过并记警告。Java 启动时只恢复 Quartz 存储（`qrtz_*`）里已有的任务，全新的
 //!   种子库没有 Quartz 数据，什么都不跑；而根 SQL 的 `infra_job` 里有四个开启的其它模块任务（如每 5 秒的
 //!   `ai2IndexJob`），启动即全量调度会持续写失败日志。CRON 不可解析的一律跳过并记警告。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -28,6 +32,7 @@ use yudao_framework::job::{JobHandler, JobHandlers};
 
 use super::cron;
 use crate::entity::{job, job_log};
+use crate::enums::error_code::JOB_NOT_EXISTS;
 use crate::enums::{job_log_status, job_status};
 
 /// `infra_job_log.result` 的列宽。
@@ -53,6 +58,32 @@ struct Inner {
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// 读库与改调度表的协调锁。
     reconcile: tokio::sync::Mutex<()>,
+    /// 任务写操作（创建、修改、状态、删除）的串行锁：处理器名查重与写入、事务提交与调度更新不交错。
+    /// 加锁顺序固定为写锁、协调锁。
+    write: tokio::sync::Mutex<()>,
+    /// 手动触发中尚未开始执行的排队（按任务编号），任务被删除时取消。
+    triggers: Mutex<HashMap<i64, Vec<Arc<Trigger>>>>,
+}
+
+const QUEUED: u8 = 0;
+const STARTED: u8 = 1;
+const CANCELLED: u8 = 2;
+
+/// 一次手动触发的排队状态：只有仍在排队时才能被取消，开始执行后不再打断。
+pub(crate) struct Trigger(AtomicU8);
+
+impl Trigger {
+    fn start(&self) -> bool {
+        self.0
+            .compare_exchange(QUEUED, STARTED, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    fn cancel(&self) {
+        let _ = self
+            .0
+            .compare_exchange(QUEUED, CANCELLED, Ordering::SeqCst, Ordering::SeqCst);
+    }
 }
 
 impl JobScheduler {
@@ -68,7 +99,29 @@ impl JobScheduler {
                 tasks: Mutex::new(HashMap::new()),
                 locks: Mutex::new(HashMap::new()),
                 reconcile: tokio::sync::Mutex::new(()),
+                write: tokio::sync::Mutex::new(()),
+                triggers: Mutex::new(HashMap::new()),
             }),
+        }
+    }
+
+    /// 任务写操作的串行锁，持有到写库提交与调度更新完成。
+    pub(crate) async fn write_guard(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.write.lock().await
+    }
+
+    fn triggers(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Vec<Arc<Trigger>>>> {
+        self.inner
+            .triggers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 取消任务尚未开始执行的手动触发排队。
+    fn cancel_triggers(&self, id: i64) {
+        let queued = self.triggers().remove(&id).unwrap_or_default();
+        for trigger in queued {
+            trigger.cancel();
         }
     }
 
@@ -108,6 +161,11 @@ impl JobScheduler {
             tracing::info!(id, "定时任务已不在库中，停止调度");
             self.unschedule(id);
         }
+        // 暂停的任务不在调度表里，但可能有排队中的手动触发
+        let queued: Vec<i64> = self.triggers().keys().copied().collect();
+        for id in queued.into_iter().filter(|id| !present.contains(id)) {
+            self.cancel_triggers(id);
+        }
         let mut count = 0;
         for model in jobs {
             if self.apply(model.id, Some(model), unknown) {
@@ -126,6 +184,9 @@ impl JobScheduler {
             .one(&self.inner.db)
             .await
             .inspect_err(|error| tracing::error!(id, %error, "读取定时任务失败，保留当前调度"))?;
+        if model.is_none() {
+            self.cancel_triggers(id);
+        }
         self.apply(id, model, Unknown::Schedule);
         Ok(())
     }
@@ -204,6 +265,7 @@ impl JobScheduler {
                             model.handler_param.as_deref(),
                             model.retry_count,
                             model.retry_interval,
+                            None,
                         )
                         .await;
                 })
@@ -217,9 +279,20 @@ impl JobScheduler {
     }
 
     /// 立即执行一次，不重试，对应 Java `SchedulerManager#triggerJob`。异步执行，调用方不等待结果。
-    pub(crate) fn trigger(&self, model: &job::Model) {
+    ///
+    /// 在协调锁内读库确认任务未删除并登记排队；任务随后被删除（`reschedule`、「同步」）时，
+    /// 尚未开始执行的排队取消（Quartz 删除任务时一并移除其触发器），已开始的不打断。
+    pub(crate) async fn trigger(&self, id: i64) -> yudao_framework::Result<()> {
+        let _guard = self.inner.reconcile.lock().await;
+        let model = job::Entity::find()
+            .filter(not_deleted(job::Entity))
+            .filter(job::Column::Id.eq(id))
+            .one(&self.inner.db)
+            .await?
+            .ok_or_else(|| yudao_framework::Error::service(JOB_NOT_EXISTS))?;
+        let trigger = Arc::new(Trigger(AtomicU8::new(QUEUED)));
+        self.triggers().entry(id).or_default().push(trigger.clone());
         let runner = self.clone();
-        let model = model.clone();
         tokio::spawn(async move {
             runner
                 .execute(
@@ -228,9 +301,11 @@ impl JobScheduler {
                     model.handler_param.as_deref(),
                     0,
                     0,
+                    Some(trigger),
                 )
                 .await;
         });
+        Ok(())
     }
 
     fn lock_for(&self, handler_name: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -251,9 +326,23 @@ impl JobScheduler {
         param: Option<&str>,
         retry_count: i32,
         retry_interval: i32,
+        trigger: Option<Arc<Trigger>>,
     ) {
         let lock = self.lock_for(handler_name);
         let _guard = lock.lock().await;
+        if let Some(trigger) = trigger {
+            let mut queues = self.triggers();
+            if let Some(queue) = queues.get_mut(&job_id) {
+                queue.retain(|queued| !Arc::ptr_eq(queued, &trigger));
+                if queue.is_empty() {
+                    queues.remove(&job_id);
+                }
+            }
+            drop(queues);
+            if !trigger.start() {
+                return;
+            }
+        }
         let mut refire_count = 0;
         loop {
             let begin = yudao_framework::common::util::time::now();

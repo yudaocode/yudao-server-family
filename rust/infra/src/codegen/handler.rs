@@ -232,7 +232,8 @@ struct CodegenColumnSaveReqVo {
 #[derive(Debug, Deserialize, ToSchema)]
 struct CodegenUpdateReqVo {
     table: Option<CodegenTableSaveReqVo>,
-    columns: Option<Vec<CodegenColumnSaveReqVo>>,
+    /// null 成员：`@Valid` 跳过，service 过了表存在性校验后滤掉
+    columns: Option<Vec<Option<CodegenColumnSaveReqVo>>>,
 }
 
 static LOWER_NAME: LazyLock<Regex> =
@@ -392,7 +393,7 @@ impl Validate for CodegenUpdateReqVo {
         if let Some(table) = &self.table {
             table.check(&mut v);
         }
-        for column in self.columns.iter().flatten() {
+        for column in self.columns.iter().flatten().flatten() {
             column.check(&mut v);
         }
         v.finish()
@@ -585,7 +586,7 @@ async fn update_codegen(
         .columns
         .unwrap_or_default()
         .into_iter()
-        .map(Into::into)
+        .map(|column| column.map(Into::into))
         .collect();
     service::update_codegen(&ctx, caller.operator(), table, columns).await?;
     Ok(CommonResult::success(Some(true)))
@@ -612,7 +613,7 @@ async fn delete_codegen(
 ) -> Result<CommonResult<bool>> {
     let table_id = params.required_long("tableId")?;
     auth.has_permission("infra:codegen:delete").await?;
-    service::delete_codegen(&ctx, table_id).await?;
+    service::delete_codegen(&ctx, auth.operator(), table_id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -622,10 +623,11 @@ async fn delete_codegen_list(
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    // Java deleteListByTableId 用 `in(table_id, ids)`：空集合拼出 `IN ()` 报系统异常
-    let table_ids = yudao_framework::db::select_ids(&params.required_long_list("tableIds")?)?;
+    let table_ids = params.required_long_list("tableIds")?;
     auth.has_permission("infra:codegen:delete").await?;
-    service::delete_codegen_list(&ctx, &table_ids).await?;
+    // Java deleteListByTableId 用 `in(table_id, ids)`：空集合拼出 `IN ()` 报系统异常（权限判定之后）
+    let table_ids = yudao_framework::db::select_ids(&table_ids)?;
+    service::delete_codegen_list(&ctx, auth.operator(), &table_ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 

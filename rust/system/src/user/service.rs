@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 use sea_orm::{ActiveValue, ConnectionTrait, IsolationLevel, TransactionTrait};
 use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::datapermission::DataScope;
 use yudao_framework::operatelog::{Diff, OperateLog};
 use yudao_framework::security::Caller;
@@ -32,7 +33,7 @@ use crate::enums::role_code;
 use crate::logger::operate_log::{self, log_type};
 use crate::oauth2::token::{clear_cached_tokens, remove_user_tokens};
 use crate::permission::service as permission;
-use crate::support::{Actor, to_json_ids};
+use crate::support::Actor;
 use crate::tenant::TenantService;
 use crate::{dept, post};
 
@@ -107,7 +108,7 @@ impl<'a> UserService<'a> {
             columns.push((Column::DeptId, value.into()));
         }
         if let Some(value) = &req.post_ids {
-            columns.push((Column::PostIds, to_json_ids(value).into()));
+            columns.push((Column::PostIds, value.to_column().into()));
         }
         if let Some(value) = req.email.clone() {
             columns.push((Column::Email, value.into()));
@@ -122,14 +123,13 @@ impl<'a> UserService<'a> {
             columns.push((Column::Avatar, value.into()));
         }
         repo::update_by_id(&txn, tenant, scope, id, columns, self.caller().operator()).await?;
-        // 岗位关联按差集同步；请求未给岗位时按空集处理（Java 现状：关联全删，post_ids 列保留）
-        let existing: BTreeSet<i64> = repo::select_post_ids_by_user_id(&txn, tenant, id)
-            .await?
-            .into_iter()
-            .collect();
+        // 岗位关联按差集同步；请求未给岗位时按空集处理（Java 现状：关联全删，post_ids 列保留）。
+        // 差集按 CollUtil.subtract 的遍历顺序，新增的关联按该顺序插入；null 成员已在校验时报岗位不存在
+        let existing =
+            JavaLongSet::from_ids(repo::select_post_ids_by_user_id(&txn, tenant, id).await?);
         let wanted = req.post_ids.clone().unwrap_or_default();
-        let create: Vec<i64> = wanted.difference(&existing).copied().collect();
-        let delete: Vec<i64> = existing.difference(&wanted).copied().collect();
+        let create: Vec<i64> = wanted.subtract(&existing).into_iter().flatten().collect();
+        let delete: Vec<i64> = existing.subtract(&wanted).into_iter().flatten().collect();
         repo::insert_user_posts(&txn, tenant, id, &create, self.caller().operator()).await?;
         repo::delete_user_posts(&txn, tenant, id, Some(&delete)).await?;
         let diff = user_diff(&txn, tenant, scope, &old, &req).await?;
@@ -156,8 +156,9 @@ impl<'a> UserService<'a> {
         let user = validate_user_exists(&txn, tenant, scope, id).await?;
         validate_user_not_admin(&txn, tenant, id, USER_ADMIN_NOT_ALLOW_DELETE).await?;
         let mut tokens = Vec::new();
-        if repo::delete_by_id(&txn, tenant, scope, id).await? > 0 {
-            tokens = remove_user_tokens(&txn, tenant, &[id], user_type::ADMIN).await?;
+        let operator = self.caller().operator();
+        if repo::delete_by_id(&txn, tenant, scope, id, operator.clone()).await? > 0 {
+            tokens = remove_user_tokens(&txn, tenant, &[id], user_type::ADMIN, operator).await?;
         }
         permission::process_user_deleted(&txn, tenant, id).await?;
         repo::delete_user_posts(&txn, tenant, id, None).await?;
@@ -190,12 +191,13 @@ impl<'a> UserService<'a> {
         }
         let sorted: BTreeSet<i64> = present.iter().copied().collect();
         let mut deleted = Vec::new();
+        let operator = self.caller().operator();
         for id in &sorted {
-            if repo::delete_by_id(&txn, tenant, scope, *id).await? > 0 {
+            if repo::delete_by_id(&txn, tenant, scope, *id, operator.clone()).await? > 0 {
                 deleted.push(*id);
             }
         }
-        let tokens = remove_user_tokens(&txn, tenant, &deleted, user_type::ADMIN).await?;
+        let tokens = remove_user_tokens(&txn, tenant, &deleted, user_type::ADMIN, operator).await?;
         if present.len() != ids.len() {
             return Err(Error::internal(
                 "Null key returned for cache operation (processUserDeleted)",
@@ -258,7 +260,14 @@ impl<'a> UserService<'a> {
         .await?;
         let mut tokens = Vec::new();
         if rows > 0 && status == common_status::DISABLE {
-            tokens = remove_user_tokens(&txn, tenant, &[id], user_type::ADMIN).await?;
+            tokens = remove_user_tokens(
+                &txn,
+                tenant,
+                &[id],
+                user_type::ADMIN,
+                self.caller().operator(),
+            )
+            .await?;
         }
         txn.commit().await?;
         clear_cached_tokens(self.ctx, &tokens).await;
@@ -439,7 +448,8 @@ impl<'a> UserService<'a> {
             }
             result.update_usernames.push(username);
         }
-        let tokens = remove_user_tokens(&txn, tenant, &disabled, user_type::ADMIN).await?;
+        let tokens =
+            remove_user_tokens(&txn, tenant, &disabled, user_type::ADMIN, operator).await?;
         txn.commit().await?;
         clear_cached_tokens(self.ctx, &tokens).await;
         Ok(result)
@@ -564,7 +574,7 @@ pub(crate) async fn create_user_in<C: ConnectionTrait>(
         dept_id: req
             .dept_id
             .map_or(ActiveValue::NotSet, |id| ActiveValue::Set(Some(id))),
-        post_ids: set(req.post_ids.as_ref().map(to_json_ids)),
+        post_ids: set(req.post_ids.as_ref().map(JavaLongSet::to_column)),
         email: set(req.email.clone()),
         mobile: set(req.mobile.clone()),
         sex: req.sex.map_or(ActiveValue::NotSet, |sex| {
@@ -576,8 +586,7 @@ pub(crate) async fn create_user_in<C: ConnectionTrait>(
     };
     let created = repo::insert(db, tenant, model, operator.clone()).await?;
     if let Some(post_ids) = &req.post_ids {
-        let ids: Vec<i64> = post_ids.iter().copied().collect();
-        repo::insert_user_posts(db, tenant, created.id, &ids, operator).await?;
+        repo::insert_user_posts(db, tenant, created.id, &post_ids.ids(), operator).await?;
     }
     let log = OperateLog {
         log_type: log_type::SYSTEM_USER,
@@ -634,8 +643,7 @@ async fn validate_user_for_create_or_update<C: ConnectionTrait>(
         dept::service::validate_dept_list(db, tenant, scope, &[dept_id]).await?;
     }
     if let Some(post_ids) = &req.post_ids {
-        let ids: Vec<i64> = post_ids.iter().copied().collect();
-        post::service::validate_post_list(db, tenant, &ids).await?;
+        post::service::validate_post_list(db, tenant, post_ids.members()).await?;
     }
     Ok(old)
 }
@@ -748,7 +756,11 @@ async fn user_diff<C: ConnectionTrait>(
     diff.scalar_shown("sex", "用户性别", old_sex, new_sex, old_label, new_label);
     // 岗位（PostParseFunction），集合差异
     let old_posts = crate::support::parse_long_set(old.post_ids.as_deref());
-    let new_posts = req.post_ids.clone().unwrap_or_default();
+    let new_posts: BTreeSet<i64> = req
+        .post_ids
+        .as_ref()
+        .map(|ids| ids.ids().into_iter().collect())
+        .unwrap_or_default();
     let added: Vec<i64> = new_posts.difference(&old_posts).copied().collect();
     let removed: Vec<i64> = old_posts.difference(&new_posts).copied().collect();
     let all: Vec<i64> = added.iter().chain(&removed).copied().collect();

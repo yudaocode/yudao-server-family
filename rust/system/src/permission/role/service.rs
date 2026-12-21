@@ -2,11 +2,10 @@
 //!
 //! 与 Java 的差异：`role` 缓存不实现，每次查库（见 rust/DIFF.md）。
 
-use std::collections::BTreeSet;
-
 use sea_orm::{ActiveValue::Set, ConnectionTrait, TransactionTrait};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::operatelog::{Diff, OperateLog};
 use yudao_framework::security::Caller;
 use yudao_framework::tenant::TenantCtx;
@@ -23,7 +22,6 @@ use crate::enums::error_code::{
 use crate::enums::{data_scope, role_code, role_type};
 use crate::logger::operate_log::{self, log_type};
 use crate::permission::service as permission;
-use crate::support::to_json_ids;
 
 /// Java `createRole(vo, type)`（在调用方事务内）：类型默认自定义，数据范围默认全部。
 pub(crate) async fn create_role_in<C: ConnectionTrait>(
@@ -178,7 +176,7 @@ impl<'a> RoleService<'a> {
         let tenant = &self.caller.tenant;
         let txn = self.ctx.db.begin().await?;
         let role = validate_role_for_update(&txn, tenant, id).await?;
-        repo::delete_by_ids(&txn, tenant, &[id]).await?;
+        repo::delete_by_ids(&txn, tenant, &[id], self.caller.operator()).await?;
         permission::process_role_deleted(&txn, tenant, id).await?;
         txn.commit().await?;
         let log = OperateLog {
@@ -200,7 +198,7 @@ impl<'a> RoleService<'a> {
             validate_role_for_update(&txn, tenant, id).await?;
         }
         let ids = yudao_framework::db::present_ids(ids);
-        repo::delete_by_ids(&txn, tenant, &ids).await?;
+        repo::delete_by_ids(&txn, tenant, &ids, self.caller.operator()).await?;
         for id in &ids {
             permission::process_role_deleted(&txn, tenant, *id).await?;
         }
@@ -208,26 +206,21 @@ impl<'a> RoleService<'a> {
         Ok(())
     }
 
-    /// Java `updateRoleDataScope`：内置角色也不能改；不校验部门。
+    /// Java `updateRoleDataScope`：内置角色也不能改；不校验部门。部门集合按 `HashSet` 顺序写 JSON 列（`null` 成员
+    /// 照写）；为 `None`（请求显式 `null`）时 `updateById` 跳过该列。
     pub(crate) async fn update_role_data_scope(
         &self,
         id: i64,
         scope: i16,
-        dept_ids: &BTreeSet<i64>,
+        dept_ids: Option<&JavaLongSet>,
     ) -> Result<()> {
         let db = &self.ctx.db;
         validate_role_for_update(db, &self.caller.tenant, id).await?;
-        repo::update_by_id(
-            db,
-            &self.caller.tenant,
-            id,
-            vec![
-                (Column::DataScope, scope.into()),
-                (Column::DataScopeDeptIds, to_json_ids(dept_ids).into()),
-            ],
-            self.caller.operator(),
-        )
-        .await?;
+        let mut columns = vec![(Column::DataScope, scope.into())];
+        if let Some(dept_ids) = dept_ids {
+            columns.push((Column::DataScopeDeptIds, dept_ids.to_column().into()));
+        }
+        repo::update_by_id(db, &self.caller.tenant, id, columns, self.caller.operator()).await?;
         Ok(())
     }
 

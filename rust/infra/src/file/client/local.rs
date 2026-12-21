@@ -6,9 +6,10 @@
 //! - 写：逐级创建目录，中间目录若是符号链接，必须解析回基础目录内；先写同目录临时文件
 //!   （`create_new`，不跟随已有链接），再 `rename` 覆盖目标。目标本身是符号链接时替换链接，
 //!   不写入链接指向的文件。
-//! - 读：完整解析目标后必须仍在基础目录内，且是普通文件；否则按不存在（404）处理越界之外的情况，
-//!   越界返回 `FILE_PATH_INVALID`。
-//! - 删：解析父目录后必须在基础目录内，删除的是目录项本身（是链接就删链接）。
+//! - 读：完整解析目标后必须仍在基础目录内，且是普通文件；不是普通文件按不存在（404）处理。
+//! - 删：解析父目录后必须在基础目录内，删除的是目录项本身（是链接就删链接，目录递归删除，同
+//!   `FileUtil.del`，不存在视为成功）。
+//! - 经符号链接越界一律按系统异常（词法检查不通过的 `..`、绝对路径仍是 `FILE_PATH_INVALID`）。
 //!
 //! 边界：基础路径由持有 `infra:file-config:*` 权限的管理员配置，与 Java 相同，本模块
 //! 只保证不逃出**已声明的**基础路径，不限制基础路径本身指向哪里；检查与使用之间仍有
@@ -29,6 +30,11 @@ pub(super) struct LocalStore {
 
 fn invalid() -> Error {
     Error::service(FILE_PATH_INVALID)
+}
+
+/// 经符号链接走出基础目录：系统异常（Java 不解析链接、会跟随，见 DIFF.md）。
+fn escaped() -> Error {
+    Error::internal("路径经符号链接越出基础目录")
 }
 
 fn io(error: std::io::Error) -> Error {
@@ -122,7 +128,7 @@ impl LocalStore {
             Err(error) => return Err(io(error)),
         };
         if !file.starts_with(&base) {
-            return Err(invalid());
+            return Err(escaped());
         }
         if !tokio::fs::metadata(&file)
             .await
@@ -151,9 +157,16 @@ impl LocalStore {
             Err(error) => return Err(io(error)),
         };
         if !parent.starts_with(&base) {
-            return Err(invalid());
+            return Err(escaped());
         }
-        match tokio::fs::remove_file(parent.join(name)).await {
+        // `FileUtil.del`：文件与符号链接只删目录项本身，目录递归删除，不存在视为成功
+        let target = parent.join(name);
+        let removed = match tokio::fs::symlink_metadata(&target).await {
+            Ok(meta) if meta.is_dir() => tokio::fs::remove_dir_all(&target).await,
+            Ok(_) => tokio::fs::remove_file(&target).await,
+            Err(error) => Err(error),
+        };
+        match removed {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
             Err(error) => Err(io(error)),
@@ -170,7 +183,7 @@ async fn enter_dir(base: &Path, dir: &Path) -> Result<PathBuf> {
     }
     let real = tokio::fs::canonicalize(dir).await.map_err(io)?;
     if !real.starts_with(base) {
-        return Err(invalid());
+        return Err(escaped());
     }
     if !tokio::fs::metadata(&real).await.map_err(io)?.is_dir() {
         return Err(Error::internal(format!(
@@ -216,6 +229,18 @@ mod tests {
         assert!(store.relative("../x").is_err());
         assert!(store.relative("/etc/passwd").is_err());
         assert!(store.relative("").is_err());
+    }
+
+    /// `FileUtil.del`：记录路径在磁盘上是目录时递归删除。
+    #[tokio::test]
+    async fn delete_removes_directory_recursively() {
+        let root = temp_root();
+        let store = LocalStore::new(root.to_str().unwrap()).unwrap();
+        store.write("dir/inner/x.txt", b"x").await.unwrap();
+        store.delete("dir").await.unwrap();
+        assert!(!root.join("dir").exists());
+        store.delete("dir").await.unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(unix)]

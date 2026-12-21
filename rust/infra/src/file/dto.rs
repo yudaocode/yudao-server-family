@@ -18,8 +18,41 @@ pub(super) struct FileConfigSaveReqVo {
     pub name: Option<String>,
     pub storage: Option<i32>,
     #[schema(value_type = Object)]
+    #[serde(default, deserialize_with = "config_map")]
     pub config: Option<serde_json::Map<String, serde_json::Value>>,
     pub remark: Option<String>,
+}
+
+/// `Map<String, Object> config`：不经 `Option` 绑定，空串按 Jackson 报 `InvalidFormatException`
+/// （`Option<Map>` 会把空串当 null，变成“存储配置不能为空”）。
+fn config_map<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_json::Map<String, serde_json::Value>>, D::Error> {
+    struct Visit;
+    impl<'de> serde::de::Visitor<'de> for Visit {
+        type Value = Option<serde_json::Map<String, serde_json::Value>>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON object")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+            let mut map = serde_json::Map::new();
+            while let Some((key, value)) = access.next_entry::<String, serde_json::Value>()? {
+                map.insert(key, value);
+            }
+            Ok(Some(map))
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_map(Visit)
 }
 
 impl Validate for FileConfigSaveReqVo {

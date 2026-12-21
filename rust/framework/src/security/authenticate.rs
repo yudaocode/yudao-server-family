@@ -7,6 +7,7 @@ use axum::http::{HeaderMap, Uri};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 
+use super::access::{filter_reject, is_path_permit, tenant_filter, visit_tenant};
 use super::backend::Security;
 use super::context::{
     LoginUser, RequestPath, TENANT_ID_HEADER, TOKEN_HEADER, TOKEN_PARAMETER, TenantContext,
@@ -79,17 +80,83 @@ pub async fn authenticate(
     response
 }
 
-/// 未匹配的路由：未登录返回 401，已登录返回 404，对应 Java 先经 Spring Security 再到 `NoResourceFoundException`。
-pub async fn fallback(request: Request) -> Response {
-    if request.extensions().get::<LoginUser>().is_none() {
-        return Error::service(global::UNAUTHORIZED).into_response();
+/// `/admin-api`、`/app-api` 开头的请求，对应 Java `ApiRequestFilter` 的范围（`TenantSecurityWebFilter` 只处理它们）。
+fn is_api_path(path: &str) -> bool {
+    path.starts_with("/admin-api") || path.starts_with("/app-api")
+}
+
+/// 未匹配的路由，对应 Java 先经 Spring Security，再由 Spring 默认的 `/**` 静态资源映射处理、报
+/// `NoResourceFoundException`：
+/// - 未登录返回 401；
+/// - `/admin-api`、`/app-api` 下先过 `TenantSecurityWebFilter`（越权 403、缺租户、租户禁用或过期按业务错误；
+///   `@TenantIgnore` 的路径不校验租户），其它路径不经过它；
+/// - 所有路径都过 `TenantVisitContextInterceptor`（全局注册，静态资源映射同样挂着它），切换租户无权限时 403；
+/// - 最后返回 404，资源路径去掉首尾的 `/`（Java 实跑：带尾斜杠的地址报错时不带尾斜杠）。
+pub async fn fallback(mut request: Request) -> Response {
+    let Some(user) = request.extensions().get::<LoginUser>().cloned() else {
+        return filter_reject(Error::service(global::UNAUTHORIZED));
+    };
+    let path = request.uri().path().to_owned();
+    let mut context = request
+        .extensions()
+        .get::<TenantContext>()
+        .copied()
+        .unwrap_or(TenantContext {
+            tenant_id: None,
+            ignore: false,
+        });
+    if is_api_path(&path) {
+        let tenant_ignore = crate::apilog::routes::is_tenant_ignore_path(&path);
+        match tenant_filter(&request, Some(&user), tenant_ignore).await {
+            Ok(filtered) => context = filtered,
+            Err(response) => return response,
+        }
     }
-    let path = request.uri().path().trim_start_matches('/').to_owned();
-    Error::Service {
-        code: global::NOT_FOUND.code,
-        msg: format!("请求地址不存在:{path}").into(),
+    // 访问日志在拦截器换回之后写入，记切换前的租户
+    let logged = context;
+    let mut response = match visit_tenant(&mut request, &mut context, user).await {
+        Err(response) => response,
+        Ok(()) => Error::Service {
+            code: global::NOT_FOUND.code,
+            msg: format!("请求地址不存在:{}", path.trim_matches('/')).into(),
+        }
+        .into_response(),
+    };
+    response.extensions_mut().insert(logged);
+    response
+}
+
+/// 路由存在、方法不匹配，对应 Java 查找处理器时抛出 `HttpRequestMethodNotSupportedException`：
+/// - 未登录返回 401（`@PermitAll` 按映射的方法放行，不放行别的方法；按路径放行的文件下载不限方法）；
+/// - `/admin-api`、`/app-api` 下先过 `TenantSecurityWebFilter`（是否忽略租户按路径判断，不分方法）；
+/// - 不经过拦截器，不校验切换租户；最后返回 405「请求方法不正确」。
+pub async fn method_not_allowed(request: Request) -> Response {
+    let path = request.uri().path().to_owned();
+    let user = request.extensions().get::<LoginUser>().cloned();
+    if user.is_none() && !is_path_permit(&path) {
+        return filter_reject(Error::service(global::UNAUTHORIZED));
     }
-    .into_response()
+    let mut context = request.extensions().get::<TenantContext>().copied();
+    if is_api_path(&path) {
+        let tenant_ignore = crate::apilog::routes::is_tenant_ignore_path(&path);
+        match tenant_filter(&request, user.as_ref(), tenant_ignore).await {
+            Ok(filtered) => context = Some(filtered),
+            Err(response) => return response,
+        }
+    }
+    let mut response = Error::Service {
+        code: global::METHOD_NOT_ALLOWED.code,
+        msg: format!(
+            "请求方法不正确:Request method '{}' is not supported",
+            request.method()
+        )
+        .into(),
+    }
+    .into_response();
+    if let Some(context) = context {
+        response.extensions_mut().insert(context);
+    }
+    response
 }
 
 /// 全局中间件层。

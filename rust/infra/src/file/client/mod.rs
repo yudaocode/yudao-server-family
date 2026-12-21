@@ -2,6 +2,7 @@
 //! （`FileClient` 按存储类型分派），以及各存储协议 `local`、`ftp`、`sftp`、`s3`。
 
 mod config;
+mod convert;
 mod dispatch;
 mod ftp;
 mod local;

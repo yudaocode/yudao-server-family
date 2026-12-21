@@ -6,6 +6,7 @@
 
 mod dto;
 mod handler;
+mod params;
 mod service;
 
 pub(crate) use handler::admin_router;

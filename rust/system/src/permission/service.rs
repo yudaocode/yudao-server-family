@@ -11,11 +11,11 @@ use yudao_framework::db::not_deleted;
 use yudao_framework::tenant::TenantCtx;
 
 use yudao_framework::common::enums::common_status;
+use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::datapermission::DeptDataPermission;
 
 use crate::entity::{menu, role, role_menu, user_role};
 use crate::enums::{data_scope, menu_type, role_code};
-use crate::support::parse_long_set;
 
 /// 用户在租户内的角色编号，对应 `UserRoleMapper#selectListByUserId`。
 pub(crate) async fn user_role_ids<C: ConnectionTrait>(
@@ -154,9 +154,17 @@ pub(crate) async fn get_dept_data_permission<C: ConnectionTrait>(
         match scope {
             data_scope::ALL => result.all = true,
             data_scope::DEPT_CUSTOM => {
-                result
-                    .dept_ids
-                    .extend(parse_long_set(Some(&role.data_scope_dept_ids)));
+                // 历史数据可能含 null 成员：Java CollUtil.addAll 照样加入，到拼条件时才失败
+                match JavaLongSet::parse_column(Some(&role.data_scope_dept_ids)) {
+                    Ok(set) => {
+                        let set = set.unwrap_or_default();
+                        result.null_dept |= set.contains_null();
+                        result.dept_ids.extend(set.ids());
+                    }
+                    Err(error) => {
+                        tracing::warn!(role_id = role.id, %error, "角色的部门范围不是 JSON 数组");
+                    }
+                }
                 result.dept_ids.extend(dept_id);
             }
             data_scope::DEPT_ONLY => result.dept_ids.extend(dept_id),

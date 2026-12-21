@@ -2,6 +2,8 @@
 
 mod dto;
 mod handler;
+mod qrcode;
+mod register;
 mod service;
 
 pub(crate) use handler::admin_router;

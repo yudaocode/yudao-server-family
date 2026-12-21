@@ -9,11 +9,14 @@ use yudao_framework::web::ClientInfo;
 use yudao_framework::{Error, Result};
 
 use super::dto::{
-    AuthLoginReqVo, AuthLoginRespVo, AuthPermissionInfoRespVo, AuthResetPasswordReqVo,
+    AuthLoginReqVo, AuthLoginRespVo, AuthPermissionInfoRespVo, AuthQrcodeCreateRespVo,
+    AuthQrcodePollReqVo, AuthQrcodePollRespVo, AuthRegisterReqVo, AuthResetPasswordReqVo,
     AuthSmsLoginReqVo, AuthSmsSendReqVo, AuthSocialLoginReqVo, MenuVo, UserVo,
 };
+use super::qrcode::{self, Polled};
+use super::register;
 use crate::Ctx;
-use crate::entity::menu;
+use crate::entity::{menu, user as user_entity};
 use crate::enums::error_code::{
     AUTH_LOGIN_BAD_CREDENTIALS, AUTH_LOGIN_CAPTCHA_CODE_ERROR, AUTH_LOGIN_USER_DISABLED,
     AUTH_MOBILE_NOT_EXISTS, AUTH_REGISTER_CAPTCHA_CODE_ERROR, AUTH_THIRD_LOGIN_NOT_BIND,
@@ -28,6 +31,9 @@ use crate::permission::service as permission;
 use crate::sms::code as sms_code;
 use crate::social::service as social;
 use crate::user;
+
+/// Java `LoginLogTypeEnum#LOGIN_QRCODE`：使用扫码登录。
+const LOGIN_QRCODE: i64 = 105;
 
 pub(crate) struct AuthService<'a> {
     ctx: &'a Ctx,
@@ -181,6 +187,127 @@ impl<'a> AuthService<'a> {
             login_result::SUCCESS,
         )
         .await?;
+        let token = token::create_access_token(
+            self.ctx,
+            &self.tenant,
+            user.id,
+            user_type::ADMIN,
+            CLIENT_ID_DEFAULT,
+        )
+        .await?;
+        Ok(token.into())
+    }
+
+    /// Java `register`：校验验证码 → 写用户（开关、额度、账号唯一）→ 记录登录日志并创建令牌。验证码不通过时不写
+    /// 登录日志（与登录不同）。不在事务内：用户写入后令牌创建失败，用户仍保留（同 Java）。
+    pub(super) async fn register(&self, request: AuthRegisterReqVo) -> Result<AuthLoginRespVo> {
+        // 1. 校验验证码
+        self.validate_register_captcha(request.captcha_verification.as_deref())
+            .await?;
+        // 2. 写用户：校验开关、租户额度与账号唯一
+        let username = request.username.as_deref().unwrap_or_default();
+        let password = request.password.as_deref().unwrap_or_default();
+        let user = register::register_user(
+            &self.ctx.db,
+            &self.tenant,
+            username,
+            request.nickname.as_deref().unwrap_or_default(),
+            user::service::encode_password(password)?,
+        )
+        .await?;
+        // 3. 创建令牌，记录登录日志
+        self.create_token_after_login_success(&user, username, login_log_type::LOGIN_USERNAME)
+            .await
+    }
+
+    /// Java `validateCaptcha(AuthRegisterReqVO)`：验证码开启时先要求非空（缺失为参数错误 400），再校验票据。
+    async fn validate_register_captcha(&self, captcha: Option<&str>) -> Result<()> {
+        if !self.ctx.config.captcha_enable {
+            return Ok(());
+        }
+        let captcha = captcha.unwrap_or_default();
+        if captcha.is_empty() {
+            return Err(Error::invalid_param("验证码不能为空"));
+        }
+        if let Err(message) =
+            yudao_framework::captcha::verification(&self.ctx.redis, captcha).await?
+        {
+            return Err(Error::service_args(
+                AUTH_REGISTER_CAPTCHA_CODE_ERROR,
+                &[&message],
+            ));
+        }
+        Ok(())
+    }
+
+    /// Java `createAuthQrcode`：生成二维码编号与电脑领取凭证，Redis 只保存凭证摘要。
+    pub(super) async fn create_auth_qrcode(&self) -> Result<AuthQrcodeCreateRespVo> {
+        let created = qrcode::create(self.ctx, &self.tenant).await?;
+        Ok(AuthQrcodeCreateRespVo {
+            qrcode_id: created.qrcode_id,
+            secret: created.secret,
+            qr_content: created.qr_content,
+            expires_in: qrcode::EXPIRE_SECONDS,
+        })
+    }
+
+    /// Java `confirmAuthQrcode`：手机端以登录用户确认。
+    pub(super) async fn confirm_auth_qrcode(&self, qrcode_id: &str, user_id: i64) -> Result<()> {
+        qrcode::confirm(self.ctx, &self.tenant, qrcode_id, user_id).await
+    }
+
+    /// Java `qrcodeLogin`：校验领取凭证；等待确认时只返回状态，已确认时二维码被原子删除，再取用户、记录登录日志并
+    /// 创建令牌（用户已被删除报用户不存在，二维码已被消费）。
+    pub(super) async fn qrcode_login(
+        &self,
+        request: AuthQrcodePollReqVo,
+    ) -> Result<AuthQrcodePollRespVo> {
+        let polled = qrcode::poll(
+            self.ctx,
+            &self.tenant,
+            request.qrcode_id.as_deref().unwrap_or_default(),
+            request.secret.as_deref().unwrap_or_default(),
+        )
+        .await?;
+        let Polled::Confirmed(user_id) = polled else {
+            return Ok(AuthQrcodePollRespVo {
+                status: qrcode::STATUS_WAITING,
+                login: None,
+            });
+        };
+        // Java `@DataPermission(enable = false)` + `userService.getUser`
+        let user = user::repo::select_by_id(&self.ctx.db, &self.tenant, user_id)
+            .await?
+            .ok_or_else(|| Error::service(USER_NOT_EXISTS))?;
+        let login = self
+            .create_token_after_login_success(&user, &user.username, LOGIN_QRCODE)
+            .await?;
+        Ok(AuthQrcodePollRespVo {
+            status: qrcode::STATUS_CONFIRMED,
+            login: Some(login),
+        })
+    }
+
+    /// Java `createTokenAfterLoginSuccess`：统一校验用户状态（禁用记失败日志并拒绝），记录成功日志（同时更新最后
+    /// 登录信息）并创建访问令牌。
+    async fn create_token_after_login_success(
+        &self,
+        user: &user_entity::Model,
+        username: &str,
+        log_type: i64,
+    ) -> Result<AuthLoginRespVo> {
+        if user.status == common_status::DISABLE {
+            self.log(
+                Some(user.id),
+                username,
+                log_type,
+                login_result::USER_DISABLED,
+            )
+            .await?;
+            return Err(Error::service(AUTH_LOGIN_USER_DISABLED));
+        }
+        self.log(Some(user.id), username, log_type, login_result::SUCCESS)
+            .await?;
         let token = token::create_access_token(
             self.ctx,
             &self.tenant,
@@ -393,10 +520,16 @@ impl<'a> AuthService<'a> {
         .await
     }
 
+    /// 过期时删除行的 `updater` 取 [`Self::with_operator`] 给出的登录用户（请求带有效访问令牌时），没有时为 NULL。
     pub(super) async fn refresh_token(&self, refresh_token: &str) -> Result<AuthLoginRespVo> {
-        let token =
-            token::refresh_access_token(self.ctx, &self.tenant, refresh_token, CLIENT_ID_DEFAULT)
-                .await?;
+        let token = token::refresh_access_token(
+            self.ctx,
+            &self.tenant,
+            refresh_token,
+            CLIENT_ID_DEFAULT,
+            self.operator.as_deref(),
+        )
+        .await?;
         Ok(token.into())
     }
 

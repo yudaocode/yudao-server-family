@@ -10,9 +10,10 @@ use yudao_framework::excel::{ExcelFile, ExcelSheet};
 use yudao_framework::excel_row;
 use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
-use yudao_framework::web::{RequestParams, ValidatedJson, parse_date_time};
+use yudao_framework::web::{RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
 
+use super::datetime::{self, Bound};
 use super::dto::{JobLogRespVo, JobRespVo, JobSaveReqVo};
 use super::service::{self, JobLogPageQuery};
 use crate::InfraCtx;
@@ -60,7 +61,10 @@ async fn create_job(
     caller: Caller,
     ValidatedJson(req): ValidatedJson<JobSaveReqVo>,
 ) -> Result<CommonResult<JsonLong>> {
-    let id = service::create_job(&ctx.db, &ctx.scheduler, caller.operator(), req).await?;
+    let operator = caller.operator();
+    let id =
+        detached(async move { service::create_job(&ctx.db, &ctx.scheduler, operator, req).await })
+            .await?;
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
@@ -70,7 +74,9 @@ async fn update_job(
     caller: Caller,
     ValidatedJson(req): ValidatedJson<JobSaveReqVo>,
 ) -> Result<CommonResult<bool>> {
-    service::update_job(&ctx.db, &ctx.scheduler, caller.operator(), req).await?;
+    let operator = caller.operator();
+    detached(async move { service::update_job(&ctx.db, &ctx.scheduler, operator, req).await })
+        .await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -84,7 +90,11 @@ async fn update_job_status(
     let id = params.required_long("id")?;
     let status = i32::try_from(params.required_long("status")?).unwrap_or(i32::MIN);
     auth.has_permission("infra:job:update").await?;
-    service::update_job_status(&ctx.db, &ctx.scheduler, caller.operator(), id, status).await?;
+    let operator = caller.operator();
+    detached(async move {
+        service::update_job_status(&ctx.db, &ctx.scheduler, operator, id, status).await
+    })
+    .await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -96,7 +106,9 @@ async fn delete_job(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("infra:job:delete").await?;
-    service::delete_job(&ctx.db, &ctx.scheduler, id).await?;
+    let operator = auth.operator();
+    detached(async move { service::delete_job(&ctx.db, &ctx.scheduler, operator, id).await })
+        .await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -108,7 +120,11 @@ async fn delete_job_list(
 ) -> Result<CommonResult<bool>> {
     let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
     auth.has_permission("infra:job:delete").await?;
-    service::delete_job_list(&ctx.db, &ctx.scheduler, &ids).await?;
+    let operator = auth.operator();
+    detached(
+        async move { service::delete_job_list(&ctx.db, &ctx.scheduler, operator, &ids).await },
+    )
+    .await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -120,7 +136,7 @@ async fn trigger_job(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("infra:job:trigger").await?;
-    service::trigger_job(&ctx.db, &ctx.scheduler, id).await?;
+    detached(async move { service::trigger_job(&ctx.scheduler, id).await }).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -131,7 +147,7 @@ async fn trigger_job(
     summary = "同步定时任务"
 )]
 async fn sync_job(State(ctx): State<InfraCtx>) -> Result<CommonResult<bool>> {
-    service::sync_job(&ctx.scheduler).await?;
+    detached(async move { service::sync_job(&ctx.scheduler).await }).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -252,19 +268,29 @@ async fn get_job_log(
     Ok(CommonResult::success(log.map(Into::into)))
 }
 
-/// 查询对象的单个 `LocalDateTime` 字段（`yyyy-MM-dd HH:mm:ss`）。
+/// 查询对象的单个 `LocalDateTime` 字段（`@DateTimeFormat @Schema`，`yyyy-MM-dd HH:mm:ss`，绑定规则见 [`datetime`]）。
 fn prop_datetime(params: &RequestParams, name: &str) -> Result<Option<NaiveDateTime>> {
-    let Some(value) = params
-        .prop_string(name)
-        .filter(|value| !value.trim().is_empty())
-    else {
+    let Some(value) = params.all(name).first().copied() else {
         return Ok(None);
     };
-    parse_date_time(value.trim()).map(Some).ok_or_else(|| {
-        Error::invalid_param(&format!(
-            "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property '{name}'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [{value}]"
-        ))
-    })
+    match datetime::bind(value) {
+        Bound::Null => Ok(None),
+        Bound::Value(time) => Ok(Some(time)),
+        Bound::Invalid => Err(Error::invalid_param(&format!(
+            "Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property '{name}'; Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat @io.swagger.v3.oas.annotations.media.Schema java.time.LocalDateTime] for value [{value}]"
+        ))),
+    }
+}
+
+/// 写操作交给独立任务执行：客户端断开时请求任务被取消，已开始的写库与调度更新仍要完成（Tomcat 不因断开而中止）。
+async fn detached<T, F>(task: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: std::future::Future<Output = Result<T>> + Send + 'static,
+{
+    tokio::spawn(task)
+        .await
+        .map_err(|error| Error::internal(format!("任务执行异常：{error}")))?
 }
 
 #[utoipa::path(

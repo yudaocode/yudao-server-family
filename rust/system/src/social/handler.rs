@@ -202,7 +202,7 @@ async fn delete_social_client(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("system:social-client:delete").await?;
-    service::delete_social_client(&ctx.db, &caller.tenant, id).await?;
+    service::delete_social_client(&ctx.db, &caller.tenant, id, caller.operator()).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -215,7 +215,7 @@ async fn delete_social_client_list(
 ) -> Result<CommonResult<bool>> {
     let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
     auth.has_permission("system:social-client:delete").await?;
-    service::delete_social_client_list(&ctx.db, &caller.tenant, &ids).await?;
+    service::delete_social_client_list(&ctx.db, &caller.tenant, &ids, caller.operator()).await?;
     Ok(CommonResult::success(Some(true)))
 }
 

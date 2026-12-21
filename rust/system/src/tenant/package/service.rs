@@ -1,10 +1,9 @@
 //! Java `TenantPackageServiceImpl`。
 
-use std::collections::BTreeSet;
-
 use sea_orm::{ActiveValue::Set, ConnectionTrait, TransactionTrait};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::security::Caller;
 use yudao_framework::{Error, Result};
 
@@ -16,7 +15,7 @@ use crate::enums::error_code::{
     TENANT_PACKAGE_DISABLE, TENANT_PACKAGE_NAME_DUPLICATE, TENANT_PACKAGE_NOT_EXISTS,
     TENANT_PACKAGE_USED,
 };
-use crate::support::{parse_long_set, to_json_ids};
+use crate::support::java_long_set;
 use crate::tenant::service as tenant_service;
 
 /// Java `validTenantPackage`：存在且启用。
@@ -76,7 +75,7 @@ impl<'a> TenantPackageService<'a> {
             name: Set(name),
             status: Set(req.status.unwrap_or_default() as i16),
             remark: Set(req.remark),
-            menu_ids: Set(to_json_ids(&req.menu_ids.unwrap_or_default())),
+            menu_ids: Set(req.menu_ids.unwrap_or_default().to_column()),
             ..Default::default()
         };
         Ok(repo::insert(&self.ctx.db, model, self.caller.operator())
@@ -91,10 +90,10 @@ impl<'a> TenantPackageService<'a> {
         let old = validate_exists(&txn, id).await?;
         let name = req.name.unwrap_or_default();
         validate_name_unique(&txn, Some(id), &name).await?;
-        let menu_ids = req.menu_ids.unwrap_or_default();
+        let new_menu_ids = req.menu_ids.unwrap_or_default();
         let mut columns: Vec<(Column, sea_orm::Value)> = vec![
             (Column::Name, name.into()),
-            (Column::MenuIds, to_json_ids(&menu_ids).into()),
+            (Column::MenuIds, new_menu_ids.to_column().into()),
         ];
         if let Some(status) = req.status {
             columns.push((Column::Status, (status as i16).into()));
@@ -103,13 +102,13 @@ impl<'a> TenantPackageService<'a> {
             columns.push((Column::Remark, remark.into()));
         }
         repo::update_by_id(&txn, id, columns, self.caller.operator()).await?;
-        // Java 用 isEqualList 按迭代顺序比较；这里按集合比较（只影响是否多同步一次）
-        if parse_long_set(Some(&old.menu_ids)) != menu_ids {
+        // Java `isEqualList` 按两个 HashSet 的遍历顺序逐个比较（成员相同但同桶先后不同也算变化）
+        if menu_ids(&old).members() != new_menu_ids.members() {
             for tenant in tenant_service::get_tenant_list_by_package_id(&txn, id).await? {
                 tenant_service::update_tenant_role_menu(
                     &txn,
                     tenant.id,
-                    &menu_ids,
+                    &new_menu_ids,
                     self.caller.operator(),
                 )
                 .await?;
@@ -122,7 +121,7 @@ impl<'a> TenantPackageService<'a> {
     pub(super) async fn delete_tenant_package(&self, id: i64) -> Result<()> {
         validate_exists(&self.ctx.db, id).await?;
         self.validate_unused(id).await?;
-        repo::delete_by_ids(&self.ctx.db, &[id]).await?;
+        repo::delete_by_ids(&self.ctx.db, &[id], self.caller.operator()).await?;
         Ok(())
     }
 
@@ -131,7 +130,7 @@ impl<'a> TenantPackageService<'a> {
         for id in ids {
             self.validate_unused(*id).await?;
         }
-        repo::delete_by_ids(&self.ctx.db, ids).await?;
+        repo::delete_by_ids(&self.ctx.db, ids, self.caller.operator()).await?;
         Ok(())
     }
 
@@ -165,7 +164,7 @@ impl<'a> TenantPackageService<'a> {
     }
 }
 
-/// 套餐的菜单编号集合。
-pub(crate) fn menu_ids(package: &tenant_package::Model) -> BTreeSet<i64> {
-    parse_long_set(Some(&package.menu_ids))
+/// 套餐的菜单编号集合（Java `Set<Long>`，历史数据可含 `null`）。
+pub(crate) fn menu_ids(package: &tenant_package::Model) -> JavaLongSet {
+    java_long_set(Some(&package.menu_ids))
 }

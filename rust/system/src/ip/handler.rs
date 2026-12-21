@@ -42,6 +42,17 @@ pub(super) async fn get_area_tree() -> Result<CommonResult<Vec<AreaNodeRespVo>>>
     )))
 }
 
+/// Java `AppAreaController#getAreaTree`（`@PermitAll`）：与管理端同一棵树（`AppAreaNodeRespVO` 字段相同）。
+#[utoipa::path(
+    get,
+    path = "/app-api/system/area/tree",
+    tag = "用户 App - 地区",
+    summary = "获得地区树"
+)]
+pub(super) async fn get_app_area_tree() -> Result<CommonResult<Vec<AreaNodeRespVo>>> {
+    get_area_tree().await
+}
+
 /// IP 不合法时 Java 由 ip2region 抛异常，落入系统异常。
 #[utoipa::path(get, path = "/admin-api/system/area/get-by-ip", tag = "管理后台 - 地区", summary = "获得 IP 对应的地区名", params(("ip" = String, Query)))]
 pub(super) async fn get_area_by_ip(params: RequestParams) -> Result<CommonResult<String>> {

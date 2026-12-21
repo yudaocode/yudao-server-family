@@ -1,7 +1,6 @@
 //! 文件存储器客户端，对应 Java `FileClient` 各实现：DB 存储在这里实现，LOCAL、FTP、SFTP、S3 的具体协议在同级
 //! `local`、`ftp`、`sftp`、`s3`。
 
-use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
 };
@@ -108,11 +107,8 @@ impl FileClient {
         match self.config.storage {
             Some(Storage::Db) => {
                 use file_content::Column;
+                // `deleteByConfigIdAndPath` 是 `delete(wrapper)`，没有更新填充
                 mark_deleted(file_content::Entity::update_many())
-                    .col_expr(
-                        Column::UpdateTime,
-                        Expr::value(yudao_framework::common::util::time::now()),
-                    )
                     .filter(Column::ConfigId.eq(self.id))
                     .filter(Column::Path.eq(path))
                     .exec(db)

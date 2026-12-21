@@ -13,6 +13,7 @@ pub(crate) mod notify_message;
 pub(crate) mod notify_template;
 pub(crate) mod oauth2_access_token;
 pub(crate) mod oauth2_client;
+pub(crate) mod oauth2_code;
 pub(crate) mod oauth2_refresh_token;
 pub(crate) mod operate_log;
 pub(crate) mod post;

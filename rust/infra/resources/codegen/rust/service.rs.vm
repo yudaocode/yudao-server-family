@@ -60,10 +60,13 @@ pub(super) async fn delete_${rust.snake}<C: ConnectionTrait>(
 #if ($rust.tenant)
     tenant: &TenantCtx,
 #end
+#if ($rust.deleteOperator)
+    operator: Option<String>,
+#end
     id: i64,
 ) -> Result<()> {
     validate_${rust.snake}_exists(db#if ($rust.tenant), tenant#end, Some(id)).await?;
-    repo::delete_by_ids(db#if ($rust.tenant), tenant#end, &[id]).await
+    repo::delete_by_ids(db#if ($rust.tenant), tenant#end, &[id]#if ($rust.deleteOperator), operator#end).await
 }
 #if ($rust.deleteBatch)
 
@@ -73,9 +76,12 @@ pub(super) async fn delete_${rust.snake}_list<C: ConnectionTrait>(
 #if ($rust.tenant)
     tenant: &TenantCtx,
 #end
+#if ($rust.deleteOperator)
+    operator: Option<String>,
+#end
     ids: &[i64],
 ) -> Result<()> {
-    repo::delete_by_ids(db#if ($rust.tenant), tenant#end, ids).await
+    repo::delete_by_ids(db#if ($rust.tenant), tenant#end, ids#if ($rust.deleteOperator), operator#end).await
 }
 #end
 

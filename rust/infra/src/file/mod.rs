@@ -4,6 +4,7 @@
 //! 元数据与存储内容的一致性策略见 `service.rs` 模块说明。
 
 mod client;
+mod disposition;
 mod dto;
 mod file_config;
 mod handler;

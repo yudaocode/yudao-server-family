@@ -2,7 +2,6 @@
 //!
 //! 分配后不吊销令牌；Rust 的权限判定每次查库，提交后立即生效（Java 依赖缓存失效）。
 
-use std::collections::BTreeSet;
 use yudao_framework::security::Authorize;
 
 use axum::Router;
@@ -10,6 +9,7 @@ use axum::extract::State;
 use axum::routing::{get, post};
 use sea_orm::TransactionTrait;
 use yudao_framework::common::pojo::CommonResult;
+use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
@@ -24,7 +24,7 @@ use crate::Ctx;
 use crate::entity::menu;
 use crate::enums::role_code;
 use crate::permission::role;
-use crate::permission::service::{menus_by_ids, user_role_ids};
+use crate::permission::service::menus_by_ids;
 use crate::tenant::service as tenant_service;
 
 pub(crate) fn admin_router() -> Router<Ctx> {
@@ -62,8 +62,9 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     )
 }
 
-fn to_json(ids: impl IntoIterator<Item = i64>) -> Vec<JsonLong> {
-    ids.into_iter().map(JsonLong).collect()
+/// Java 返回 `Set<Long>`（`HashSet`），按其遍历顺序输出。
+fn to_json(ids: &JavaLongSet) -> Vec<JsonLong> {
+    ids.ids().into_iter().map(JsonLong).collect()
 }
 
 /// 超级管理员角色返回全部菜单（含禁用）；角色不存在时为空集合。
@@ -78,17 +79,16 @@ async fn get_role_menu_list(
     auth.has_permission("system:permission:assign-role-menu")
         .await?;
     let role = role::repo::select_by_id(&ctx.db, &caller.tenant, role_id).await?;
-    let ids: BTreeSet<i64> = match role {
-        Some(role) if role.code == role_code::SUPER_ADMIN => {
+    let ids = match role {
+        Some(role) if role.code == role_code::SUPER_ADMIN => JavaLongSet::from_ids(
             menus_by_ids(&ctx.db, &all_menu_ids(&ctx).await?)
                 .await?
                 .into_iter()
-                .map(|menu| menu.id)
-                .collect()
-        }
+                .map(|menu| menu.id),
+        ),
         _ => service::get_role_menu_ids(&ctx.db, &caller.tenant, role_id).await?,
     };
-    Ok(CommonResult::success(Some(to_json(ids))))
+    Ok(CommonResult::success(Some(to_json(&ids))))
 }
 
 async fn all_menu_ids(ctx: &Ctx) -> Result<Vec<i64>> {
@@ -102,7 +102,8 @@ async fn all_menu_ids(ctx: &Ctx) -> Result<Vec<i64>> {
         .collect())
 }
 
-/// 先按当前租户的套餐静默剔除不可用的菜单（Java `handleTenantMenu`），再按差集分配。
+/// 先按当前租户的套餐静默剔除不可用的菜单（Java `handleTenantMenu` 的 `removeIf(!contains)`：请求里的 `null`
+/// 只在套餐菜单也含 `null` 时保留，随后插入失败），再按差集分配。
 #[utoipa::path(post, path = "/admin-api/system/permission/assign-role-menu", tag = "管理后台 - 权限", summary = "赋予角色菜单", request_body = PermissionAssignRoleMenuReqVo)]
 async fn assign_role_menu(
     State(ctx): State<Ctx>,
@@ -113,12 +114,11 @@ async fn assign_role_menu(
         Error::internal("menuIds 为 null（Java 在 removeIf 处 NullPointerException）")
     })?;
     let tenant_id = caller.tenant.insert_id()?;
-    let allowed: BTreeSet<i64> =
-        match tenant_service::get_tenant_menu_ids(&ctx.db, tenant_id).await? {
-            Some(allowed) => allowed,
-            None => all_menu_ids(&ctx).await?.into_iter().collect(),
-        };
-    menu_ids.retain(|id| allowed.contains(id));
+    let allowed = match tenant_service::get_tenant_menu_ids(&ctx.db, tenant_id).await? {
+        Some(allowed) => allowed,
+        None => JavaLongSet::from_ids(all_menu_ids(&ctx).await?),
+    };
+    menu_ids.retain(|id| allowed.members().contains(id));
     let txn = ctx.db.begin().await?;
     service::assign_role_menu(
         &txn,
@@ -142,7 +142,7 @@ async fn assign_role_data_scope(
         .update_role_data_scope(
             req.role_id.unwrap_or_default(),
             req.data_scope.unwrap_or_default() as i16,
-            &req.data_scope_dept_ids.unwrap_or_default(),
+            req.data_scope_dept_ids.as_ref(),
         )
         .await?;
     Ok(CommonResult::success(Some(true)))
@@ -158,11 +158,8 @@ async fn get_user_role_list(
     let user_id = params.required_long("userId")?;
     auth.has_permission("system:permission:assign-user-role")
         .await?;
-    let ids: BTreeSet<i64> = user_role_ids(&ctx.db, &caller.tenant, user_id)
-        .await?
-        .into_iter()
-        .collect();
-    Ok(CommonResult::success(Some(to_json(ids))))
+    let ids = service::get_user_role_ids(&ctx.db, &caller.tenant, user_id).await?;
+    Ok(CommonResult::success(Some(to_json(&ids))))
 }
 
 #[utoipa::path(post, path = "/admin-api/system/permission/assign-user-role", tag = "管理后台 - 权限", summary = "赋予用户角色", request_body = PermissionAssignUserRoleReqVo)]

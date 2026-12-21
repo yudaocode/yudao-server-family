@@ -78,17 +78,25 @@ pub(super) async fn update_config<C: ConnectionTrait>(
     Ok(())
 }
 
-pub(super) async fn delete_config<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
+pub(super) async fn delete_config<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    id: i64,
+) -> Result<()> {
     let config = validate_exists(db, id).await?;
     if config.r#type == config_type::SYSTEM {
         return Err(Error::service(CONFIG_CAN_NOT_DELETE_SYSTEM_TYPE));
     }
-    repo::delete_by_ids(db, &[id]).await?;
+    repo::delete_by_ids(db, &[id], operator).await?;
     Ok(())
 }
 
 /// 有任一内置配置时整体拒绝。
-pub(super) async fn delete_config_list<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
+pub(super) async fn delete_config_list<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    ids: &[i64],
+) -> Result<()> {
     if repo::select_by_ids(db, ids)
         .await?
         .iter()
@@ -96,7 +104,7 @@ pub(super) async fn delete_config_list<C: ConnectionTrait>(db: &C, ids: &[i64]) 
     {
         return Err(Error::service(CONFIG_CAN_NOT_DELETE_SYSTEM_TYPE));
     }
-    repo::delete_by_ids(db, ids).await?;
+    repo::delete_by_ids(db, ids, operator).await?;
     Ok(())
 }
 

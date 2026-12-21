@@ -1,14 +1,13 @@
-use std::collections::BTreeSet;
-
 use sea_orm::{ActiveValue, ConnectionTrait, TransactionTrait};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::datapermission::DataScope;
 use yudao_framework::security::Caller;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::{Error, Result};
 
-use super::dto::TenantSaveReqVo;
+use super::dto::{TenantSaveReqVo, join_websites};
 use super::repo::{self, TenantPageQuery};
 use crate::Ctx;
 use crate::entity::tenant::{self, Column};
@@ -101,11 +100,12 @@ pub(crate) async fn get_tenant_count_by_package_id<C: ConnectionTrait>(
     repo::count_by_package_id(db, package_id).await
 }
 
-/// Java `handleTenantMenu`：当前租户可用的菜单编号；系统租户为 `None`（全部菜单）。
+/// Java `handleTenantMenu`：当前租户可用的菜单编号（套餐的 `Set<Long>`，历史数据可含 `null`）；系统租户为
+/// `None`（全部菜单）。
 pub(crate) async fn get_tenant_menu_ids<C: ConnectionTrait>(
     db: &C,
     tenant_id: i64,
-) -> Result<Option<BTreeSet<i64>>> {
+) -> Result<Option<JavaLongSet>> {
     let tenant = repo::select_by_id(db, tenant_id)
         .await?
         .ok_or_else(|| Error::service(TENANT_NOT_EXISTS))?;
@@ -120,11 +120,12 @@ pub(crate) async fn get_tenant_menu_ids<C: ConnectionTrait>(
     ))
 }
 
-/// Java `updateTenantRoleMenu`：租户管理员角色对齐套餐菜单，其它角色只保留套餐内的菜单。
+/// Java `updateTenantRoleMenu`：租户管理员角色对齐套餐菜单（套餐含 `null` 时插入失败、整体回滚），其它角色只保留
+/// 套餐内的菜单（`CollUtil.intersectionDistinct`，结果都已授予，只会删除）。
 pub(crate) async fn update_tenant_role_menu<C: ConnectionTrait>(
     db: &C,
     tenant_id: i64,
-    menu_ids: &BTreeSet<i64>,
+    menu_ids: &JavaLongSet,
     operator: Option<String>,
 ) -> Result<()> {
     let tenant = TenantCtx::Tenant(tenant_id);
@@ -138,8 +139,9 @@ pub(crate) async fn update_tenant_role_menu<C: ConnectionTrait>(
         let wanted = if role.code == role_code::TENANT_ADMIN {
             menu_ids.clone()
         } else {
-            let existing = grant::get_role_menu_ids(db, &tenant, role.id).await?;
-            existing.intersection(menu_ids).copied().collect()
+            let mut existing = grant::get_role_menu_ids(db, &tenant, role.id).await?;
+            existing.retain(|id| menu_ids.members().contains(id));
+            existing
         };
         grant::assign_role_menu(db, &tenant, operator.clone(), role.id, &wanted).await?;
     }
@@ -170,12 +172,13 @@ impl<'a> TenantAdminService<'a> {
         }
     }
 
+    /// `null` 成员不参与查重（`FIND_IN_SET(NULL, websites)` 查不到行）。
     async fn validate_website_duplicate<C: ConnectionTrait>(
         db: &C,
-        websites: &[String],
+        websites: &[Option<String>],
         id: Option<i64>,
     ) -> Result<()> {
-        for website in websites {
+        for website in websites.iter().flatten() {
             let found = repo::select_list_by_website(db, website).await?;
             if found.iter().any(|tenant| Some(tenant.id) != id) {
                 return Err(Error::service_args(TENANT_WEBSITE_DUPLICATE, &[website]));
@@ -215,7 +218,7 @@ impl<'a> TenantAdminService<'a> {
                 .websites
                 .as_ref()
                 .map_or(ActiveValue::NotSet, |websites| {
-                    ActiveValue::Set(Some(websites.join(",")))
+                    ActiveValue::Set(Some(join_websites(websites)))
                 }),
             package_id: ActiveValue::Set(package_id),
             expire_time: ActiveValue::Set(req.expire_time.map(|time| time.0).unwrap_or_default()),
@@ -274,7 +277,7 @@ impl<'a> TenantAdminService<'a> {
             &new_tenant,
             operator.clone(),
             user_id,
-            &BTreeSet::from([role_id]),
+            &JavaLongSet::from_ids([role_id]),
         )
         .await?;
         repo::update_by_id(
@@ -320,7 +323,7 @@ impl<'a> TenantAdminService<'a> {
             columns.push((Column::Status, (value as i16).into()));
         }
         if let Some(value) = req.websites {
-            columns.push((Column::Websites, value.join(",").into()));
+            columns.push((Column::Websites, join_websites(&value).into()));
         }
         if let Some(value) = req.expire_time {
             columns.push((Column::ExpireTime, value.0.into()));
@@ -340,7 +343,7 @@ impl<'a> TenantAdminService<'a> {
     /// Java `deleteTenant`：系统租户不能删；不级联删除租户数据（与 Java 一致）。
     pub(super) async fn delete_tenant(&self, id: i64) -> Result<()> {
         Self::validate_update_tenant(&self.ctx.db, id).await?;
-        repo::delete_by_ids(&self.ctx.db, &[id]).await?;
+        repo::delete_by_ids(&self.ctx.db, &[id], self.caller.operator()).await?;
         Ok(())
     }
 
@@ -350,7 +353,12 @@ impl<'a> TenantAdminService<'a> {
             let id = id.ok_or_else(|| Error::service(TENANT_NOT_EXISTS))?;
             Self::validate_update_tenant(&self.ctx.db, id).await?;
         }
-        repo::delete_by_ids(&self.ctx.db, &yudao_framework::db::present_ids(ids)).await?;
+        repo::delete_by_ids(
+            &self.ctx.db,
+            &yudao_framework::db::present_ids(ids),
+            self.caller.operator(),
+        )
+        .await?;
         Ok(())
     }
 

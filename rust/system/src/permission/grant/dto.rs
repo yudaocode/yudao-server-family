@@ -1,21 +1,22 @@
-use std::collections::BTreeSet;
-
 use serde::Deserialize;
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
+use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::common::validation::{Violations, in_enum_message};
 
 /// Java `PermissionAssignRoleMenuReqVO`。`menuIds` 显式传 `null` 时 Java 在 `removeIf` 处 NPE。
+/// 集合按 Java `HashSet` 保存成员与遍历顺序，成员可为 `null`（`""` 按 Jackson 规则也是 `null`）。
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PermissionAssignRoleMenuReqVo {
     pub role_id: Option<i64>,
     #[serde(default = "empty_some")]
-    pub menu_ids: Option<BTreeSet<i64>>,
+    pub menu_ids: Option<JavaLongSet>,
 }
 
-fn empty_some() -> Option<BTreeSet<i64>> {
-    Some(BTreeSet::new())
+/// 字段初值为空集合（Java `= Collections.emptySet()`）：缺省得空集合，显式 `null` 得 `None`。
+fn empty_some() -> Option<JavaLongSet> {
+    Some(JavaLongSet::default())
 }
 
 impl Validate for PermissionAssignRoleMenuReqVo {
@@ -26,14 +27,15 @@ impl Validate for PermissionAssignRoleMenuReqVo {
     }
 }
 
-/// Java `PermissionAssignRoleDataScopeReqVO`。
+/// Java `PermissionAssignRoleDataScopeReqVO`。`dataScopeDeptIds` 缺省为空集合，显式 `null` 时 Java
+/// `updateById` 跳过该列。
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PermissionAssignRoleDataScopeReqVo {
     pub role_id: Option<i64>,
     pub data_scope: Option<i32>,
-    #[serde(default)]
-    pub data_scope_dept_ids: Option<BTreeSet<i64>>,
+    #[serde(default = "empty_some")]
+    pub data_scope_dept_ids: Option<JavaLongSet>,
 }
 
 impl Validate for PermissionAssignRoleDataScopeReqVo {
@@ -50,13 +52,13 @@ impl Validate for PermissionAssignRoleDataScopeReqVo {
     }
 }
 
-/// Java `PermissionAssignUserRoleReqVO`。
+/// Java `PermissionAssignUserRoleReqVO`。`roleIds` 显式 `null` 按空集合（`CollUtil.emptyIfNull`）。
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PermissionAssignUserRoleReqVo {
     pub user_id: Option<i64>,
     #[serde(default)]
-    pub role_ids: Option<BTreeSet<i64>>,
+    pub role_ids: Option<JavaLongSet>,
 }
 
 impl Validate for PermissionAssignUserRoleReqVo {

@@ -7,7 +7,7 @@ use validator::{Validate, ValidationErrors};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::common::validation::{
-    Violations, in_enum, length, mobile, not_empty, pattern,
+    Violations, in_enum, length, mobile, not_blank, not_empty, pattern,
 };
 
 use crate::entity::{menu, oauth2_access_token, user};
@@ -19,6 +19,10 @@ const SOCIAL_TYPES: [i32; 9] = [10, 20, 30, 31, 32, 34, 40, 50, 60];
 
 static USERNAME_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[a-zA-Z0-9]{4,30}$").expect("合法的正则"));
+
+/// 二维码编号与领取凭证：`[a-f0-9]{32}`。
+static QRCODE_HEX_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^[a-f0-9]{32}$").expect("合法的正则"));
 
 /// Java `AuthLoginReqVO`。未知字段忽略（前端会多带 `tenantName`、`rememberMe`）。
 ///
@@ -183,6 +187,115 @@ impl Validate for AuthResetPasswordReqVo {
     }
 }
 
+/// Java `AuthRegisterReqVO`（继承 `CaptchaVerificationReqVO`：验证码开启时由 service 校验）。含密码，不派生
+/// `Debug`。
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AuthRegisterReqVo {
+    pub captcha_verification: Option<String>,
+    pub username: Option<String>,
+    pub nickname: Option<String>,
+    pub password: Option<String>,
+}
+
+impl Validate for AuthRegisterReqVo {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let username = self.username.as_deref();
+        let nickname = self.nickname.as_deref();
+        let password = self.password.as_deref();
+        let mut violations = Violations::new();
+        violations
+            .check("username", not_blank(username), "用户账号不能为空")
+            .check(
+                "username",
+                length(username, 4, 30),
+                "用户账号长度为 4-30 个字符",
+            )
+            .check(
+                "username",
+                pattern(username, &USERNAME_PATTERN),
+                "用户账号由 数字、字母 组成",
+            )
+            .check("nickname", not_blank(nickname), "用户昵称不能为空")
+            .check(
+                "nickname",
+                length(nickname, 0, 30),
+                "用户昵称长度不能超过 30 个字符",
+            )
+            .check("password", not_empty(password), "密码不能为空")
+            .check("password", length(password, 4, 16), "密码长度为 4-16 位");
+        violations.finish()
+    }
+}
+
+/// Java `AuthQrcodeConfirmReqVO`。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AuthQrcodeConfirmReqVo {
+    pub qrcode_id: Option<String>,
+}
+
+impl Validate for AuthQrcodeConfirmReqVo {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mut violations = Violations::new();
+        check_qrcode_id(&mut violations, self.qrcode_id.as_deref());
+        violations.finish()
+    }
+}
+
+/// Java `AuthQrcodePollReqVO`（继承 `AuthQrcodeConfirmReqVO`）。含领取凭证，不派生 `Debug`。
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AuthQrcodePollReqVo {
+    pub qrcode_id: Option<String>,
+    pub secret: Option<String>,
+}
+
+impl Validate for AuthQrcodePollReqVo {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let secret = self.secret.as_deref();
+        let mut violations = Violations::new();
+        check_qrcode_id(&mut violations, self.qrcode_id.as_deref());
+        violations
+            .check("secret", not_empty(secret), "领取凭证不能为空")
+            .check(
+                "secret",
+                pattern(secret, &QRCODE_HEX_PATTERN),
+                "领取凭证格式不正确",
+            );
+        violations.finish()
+    }
+}
+
+/// `@NotEmpty`、`@Pattern(regexp = "[a-f0-9]{32}")` 的二维码编号校验。
+fn check_qrcode_id(violations: &mut Violations, qrcode_id: Option<&str>) {
+    violations
+        .check("qrcodeId", not_empty(qrcode_id), "二维码编号不能为空")
+        .check(
+            "qrcodeId",
+            pattern(qrcode_id, &QRCODE_HEX_PATTERN),
+            "二维码编号格式不正确",
+        );
+}
+
+/// Java `AuthQrcodeCreateRespVO`。含领取凭证，不派生 `Debug`。
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AuthQrcodeCreateRespVo {
+    pub qrcode_id: String,
+    pub secret: String,
+    pub qr_content: String,
+    pub expires_in: i32,
+}
+
+/// Java `AuthQrcodePollRespVO`：`login` 只在已确认并领取时返回，否则为 `null`。含令牌，不派生 `Debug`。
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AuthQrcodePollRespVo {
+    pub status: i32,
+    pub login: Option<AuthLoginRespVo>,
+}
+
 /// Java `AuthLoginRespVO`。
 ///
 /// 含密码或令牌，不派生 `Debug`，避免写进日志。
@@ -279,5 +392,147 @@ impl From<&menu::Model> for MenuVo {
             always_show: menu.always_show,
             children: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use validator::{Validate, ValidationErrors, ValidationErrorsKind};
+
+    use super::{AuthQrcodeConfirmReqVo, AuthQrcodePollReqVo, AuthRegisterReqVo};
+
+    /// 与 `ValidatedJson` 一致：按字段名排序后取首个字段的首条文案。
+    fn first_message(result: Result<(), ValidationErrors>) -> Option<String> {
+        let errors = result.err()?;
+        let mut fields: Vec<_> = errors.errors().iter().collect();
+        fields.sort_by(|left, right| left.0.cmp(right.0));
+        fields.into_iter().find_map(|(_, kind)| match kind {
+            ValidationErrorsKind::Field(list) => list
+                .first()
+                .and_then(|error| error.message.as_ref().map(ToString::to_string)),
+            _ => None,
+        })
+    }
+
+    fn register(
+        username: Option<&str>,
+        nickname: Option<&str>,
+        password: Option<&str>,
+    ) -> Option<String> {
+        first_message(
+            AuthRegisterReqVo {
+                captcha_verification: None,
+                username: username.map(ToOwned::to_owned),
+                nickname: nickname.map(ToOwned::to_owned),
+                password: password.map(ToOwned::to_owned),
+            }
+            .validate(),
+        )
+    }
+
+    /// 文案与取舍顺序对应 `AuthRegisterReqVO`（`@NotBlank`、`@Size`、`@Pattern`、`@Length`）。
+    #[test]
+    fn register_validation_messages() {
+        assert_eq!(register(Some("abcd"), Some("n"), Some("pass1234")), None);
+        let cases = [
+            (None, Some("n"), Some("pass1234"), "用户账号不能为空"),
+            (Some("  "), Some("n"), Some("pass1234"), "用户账号不能为空"),
+            (
+                Some("ab"),
+                Some("n"),
+                Some("pass1234"),
+                "用户账号长度为 4-30 个字符",
+            ),
+            (
+                Some("ab_cd"),
+                Some("n"),
+                Some("pass1234"),
+                "用户账号由 数字、字母 组成",
+            ),
+            (
+                Some("abcd"),
+                Some(" "),
+                Some("pass1234"),
+                "用户昵称不能为空",
+            ),
+            (Some("abcd"), None, Some("pass1234"), "用户昵称不能为空"),
+            (
+                Some("abcd"),
+                Some(&"n".repeat(31)),
+                Some("pass1234"),
+                "用户昵称长度不能超过 30 个字符",
+            ),
+            (Some("abcd"), Some("n"), None, "密码不能为空"),
+            (Some("abcd"), Some("n"), Some(""), "密码不能为空"),
+            (Some("abcd"), Some("n"), Some("123"), "密码长度为 4-16 位"),
+            (
+                Some("abcd"),
+                Some("n"),
+                Some(&"1".repeat(17)),
+                "密码长度为 4-16 位",
+            ),
+        ];
+        for (username, nickname, password, message) in cases {
+            assert_eq!(
+                register(username, nickname, password).as_deref(),
+                Some(message),
+                "{username:?} {nickname:?} {password:?}"
+            );
+        }
+    }
+
+    fn confirm(qrcode_id: Option<&str>) -> Option<String> {
+        first_message(
+            AuthQrcodeConfirmReqVo {
+                qrcode_id: qrcode_id.map(ToOwned::to_owned),
+            }
+            .validate(),
+        )
+    }
+
+    fn poll(qrcode_id: Option<&str>, secret: Option<&str>) -> Option<String> {
+        first_message(
+            AuthQrcodePollReqVo {
+                qrcode_id: qrcode_id.map(ToOwned::to_owned),
+                secret: secret.map(ToOwned::to_owned),
+            }
+            .validate(),
+        )
+    }
+
+    /// `[a-f0-9]{32}`：长度、大小写与字符集都按整串匹配。
+    #[test]
+    fn qrcode_validation_messages() {
+        let good = "a".repeat(32);
+        assert_eq!(confirm(Some(&good)), None);
+        assert_eq!(confirm(None).as_deref(), Some("二维码编号不能为空"));
+        assert_eq!(confirm(Some("")).as_deref(), Some("二维码编号不能为空"));
+        for bad in [
+            "A".repeat(32),
+            "a".repeat(31),
+            "a".repeat(33),
+            "g".repeat(32),
+        ] {
+            assert_eq!(
+                confirm(Some(&bad)).as_deref(),
+                Some("二维码编号格式不正确"),
+                "{bad}"
+            );
+        }
+        assert_eq!(poll(Some(&good), Some(&good)), None);
+        assert_eq!(
+            poll(None, Some(&good)).as_deref(),
+            Some("二维码编号不能为空")
+        );
+        assert_eq!(poll(Some(&good), None).as_deref(), Some("领取凭证不能为空"));
+        assert_eq!(
+            poll(Some(&good), Some(&format!("{good}0"))).as_deref(),
+            Some("领取凭证格式不正确")
+        );
+        // 字段按名称排序：二维码编号先于领取凭证
+        assert_eq!(
+            poll(Some("x"), Some("y")).as_deref(),
+            Some("二维码编号格式不正确")
+        );
     }
 }

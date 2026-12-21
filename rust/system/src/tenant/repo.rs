@@ -8,7 +8,7 @@ use sea_orm::{
 };
 use yudao_framework::Result;
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::db::{find_in_set, mark_deleted, not_deleted, select_one};
+use yudao_framework::db::{find_in_set, mark_deleted_by, not_deleted, select_one};
 use yudao_framework::web::paginate;
 
 use crate::dict::dict_type::repo::between;
@@ -154,11 +154,15 @@ pub(super) async fn update_by_id<C: ConnectionTrait>(
         .rows_affected)
 }
 
-pub(super) async fn delete_by_ids<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<u64> {
+pub(super) async fn delete_by_ids<C: ConnectionTrait>(
+    db: &C,
+    ids: &[i64],
+    operator: Option<String>,
+) -> Result<u64> {
     if ids.is_empty() {
         return Ok(0);
     }
-    Ok(mark_deleted(Entity::update_many())
+    Ok(mark_deleted_by(Entity::update_many(), operator)
         .filter(Column::Id.is_in(ids.iter().copied()))
         .exec(db)
         .await?

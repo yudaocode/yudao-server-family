@@ -102,7 +102,7 @@ async fn delete_account(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("system:mail-account:delete").await?;
-    service::delete_mail_account(&ctx.db, id).await?;
+    service::delete_mail_account(&ctx.db, auth.operator(), id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -114,7 +114,7 @@ async fn delete_account_list(
 ) -> Result<CommonResult<bool>> {
     let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
     auth.has_permission("system:mail-account:delete").await?;
-    service::delete_mail_account_list(&ctx.db, &ids).await?;
+    service::delete_mail_account_list(&ctx.db, auth.operator(), &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -201,7 +201,7 @@ async fn delete_template(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("system:mail-template:delete").await?;
-    service::delete_mail_template(&ctx.db, id).await?;
+    service::delete_mail_template(&ctx.db, auth.operator(), id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -213,7 +213,7 @@ async fn delete_template_list(
 ) -> Result<CommonResult<bool>> {
     let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
     auth.has_permission("system:mail-template:delete").await?;
-    service::delete_mail_template_list(&ctx.db, &ids).await?;
+    service::delete_mail_template_list(&ctx.db, auth.operator(), &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 

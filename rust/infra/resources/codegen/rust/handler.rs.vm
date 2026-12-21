@@ -96,7 +96,7 @@ async fn delete_${rust.snake}(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("${rust.permissionPrefix}:delete").await?;
-    service::delete_${rust.snake}(&db#if ($rust.tenant), &caller.tenant#end, id).await?;
+    service::delete_${rust.snake}(&db#if ($rust.tenant), &caller.tenant#end#if ($rust.deleteOperator), auth.operator()#end, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 #if ($rust.deleteBatch)
@@ -112,7 +112,7 @@ async fn delete_${rust.snake}_list(
 ) -> Result<CommonResult<bool>> {
     let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
     auth.has_permission("${rust.permissionPrefix}:delete").await?;
-    service::delete_${rust.snake}_list(&db#if ($rust.tenant), &caller.tenant#end, &ids).await?;
+    service::delete_${rust.snake}_list(&db#if ($rust.tenant), &caller.tenant#end#if ($rust.deleteOperator), auth.operator()#end, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 #end

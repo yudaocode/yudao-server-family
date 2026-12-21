@@ -3,7 +3,8 @@
 use chrono::NaiveDateTime;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    ActiveValue::{NotSet, Set},
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
 };
 use yudao_framework::apilog::{ApiAccessLog, ApiErrorLog};
 use yudao_framework::common::pojo::{PageParam, PageResult};
@@ -32,20 +33,25 @@ pub(crate) async fn create_api_access_log<C: ConnectionTrait>(
         application_name: Set(log.application_name),
         request_method: Set(log.request_method),
         request_url: Set(truncate(&log.request_url, 255)),
-        request_params: Set(Some(log.request_params)),
+        request_params: Set(log.request_params),
         response_body: Set(None),
         user_ip: Set(log.user_ip),
         user_agent: Set(truncate(&log.user_agent, 512)),
-        operate_module: Set(None),
-        operate_name: Set(None),
-        operate_type: Set(log.operate_type),
+        operate_module: Set(log.operate_module),
+        operate_name: Set(log.operate_name),
+        // 没有匹配到处理器时 Java 不设置，MyBatis 不写 null 字段，取列默认值 0
+        operate_type: match log.operate_type {
+            Some(operate_type) => Set(Some(operate_type)),
+            None => NotSet,
+        },
         begin_time: Set(log.begin_time),
         end_time: Set(log.end_time),
         duration: Set(log.duration),
         result_code: Set(log.result_code),
         result_msg: Set(Some(log.result_msg)),
-        creator: Set(Some(log.user_id.to_string())),
-        updater: Set(Some(log.user_id.to_string())),
+        // Java 在异步线程里写入，取不到登录用户，creator、updater 不写，取列默认值 ''
+        creator: NotSet,
+        updater: NotSet,
         create_time: Set(now),
         update_time: Set(now),
         tenant_id: Set(log.tenant_id),

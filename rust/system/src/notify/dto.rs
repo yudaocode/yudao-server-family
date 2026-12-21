@@ -1,13 +1,13 @@
-use std::collections::BTreeMap;
-
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::common::validation::{Violations, in_enum_message, not_empty};
 
+use super::params::{Param, TemplateParams, decode_params_column};
 use crate::entity::{notify_message, notify_template};
 
 /// Java `NotifyTemplateSaveReqVO`。`code` 只要求非 null（空串可以）。
@@ -58,7 +58,8 @@ pub(super) struct NotifyTemplateRespVo {
     pub r#type: i32,
     pub nickname: String,
     pub content: String,
-    pub params: Option<Vec<String>>,
+    /// `List<String>`：成员可以是 null（历史数据）。
+    pub params: Option<Vec<Option<String>>>,
     pub status: i32,
     pub remark: Option<String>,
     pub create_time: JsonDateTime,
@@ -68,10 +69,8 @@ impl From<notify_template::Model> for NotifyTemplateRespVo {
     fn from(m: notify_template::Model) -> Self {
         Self {
             id: JsonLong(m.id),
-            params: m
-                .params
-                .as_deref()
-                .and_then(|json| serde_json::from_str(json).ok()),
+            // 服务层读到模板行时已校验过 params 列，读取失败的行不会走到这里
+            params: decode_params_column(m.params.as_deref()).ok().flatten(),
             name: m.name,
             code: m.code,
             r#type: m.r#type.into(),
@@ -99,8 +98,9 @@ pub(super) struct NotifyTemplateSendReqVo {
     pub user_id: Option<i64>,
     pub user_type: Option<i32>,
     pub template_code: Option<String>,
+    #[serde(default)]
     #[schema(value_type = Object)]
-    pub template_params: Option<BTreeMap<String, serde_json::Value>>,
+    pub template_params: TemplateParams,
 }
 
 impl Validate for NotifyTemplateSendReqVo {
@@ -129,8 +129,9 @@ pub(super) struct NotifyMessageRespVo {
     pub template_nickname: String,
     pub template_content: String,
     pub template_type: i32,
+    /// 存库的参数按 Jackson 的顺序与数字写法原样输出。
     #[schema(value_type = Object)]
-    pub template_params: serde_json::Value,
+    pub template_params: Option<Box<RawValue>>,
     pub read_status: bool,
     pub read_time: Option<JsonDateTime>,
     pub create_time: JsonDateTime,
@@ -147,8 +148,9 @@ impl From<notify_message::Model> for NotifyMessageRespVo {
             template_nickname: m.template_nickname,
             template_content: m.template_content,
             template_type: m.template_type,
-            template_params: serde_json::from_str(&m.template_params)
-                .unwrap_or(serde_json::Value::Null),
+            template_params: serde_json::from_str::<Param>(&m.template_params)
+                .ok()
+                .and_then(|params| RawValue::from_string(params.to_json()).ok()),
             read_status: m.read_status,
             read_time: m.read_time.map(JsonDateTime),
             create_time: JsonDateTime(m.create_time),

@@ -116,18 +116,19 @@ use chrono::NaiveDateTime;
 use sea_orm::{ActiveValue::Set, PaginatorTrait, QueryOrder};
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::datapermission::DataScope;
-use yudao_framework::db::mark_deleted;
+use yudao_framework::db::{mark_deleted, mark_deleted_by};
 use yudao_framework::web::paginate;
 
 use crate::dict::dict_type::repo::between;
 use crate::entity::user::ActiveModel;
 use crate::entity::user_post;
 
-fn scoped(tenant: &TenantCtx, scope: &DataScope) -> sea_orm::Select<Entity> {
-    Entity::find()
+/// 数据范围的部门编号含 `null` 时报系统异常（见 [`DataScope::users_condition`]）。
+fn scoped(tenant: &TenantCtx, scope: &DataScope) -> Result<sea_orm::Select<Entity>> {
+    Ok(Entity::find()
         .filter(tenant.condition(Column::TenantId))
-        .filter(scope.users_condition(Column::DeptId, Column::Id))
-        .filter(not_deleted(Entity))
+        .filter(scope.users_condition(Column::DeptId, Column::Id)?)
+        .filter(not_deleted(Entity)))
 }
 
 pub(crate) async fn select_by_id_scoped<C: ConnectionTrait>(
@@ -136,7 +137,7 @@ pub(crate) async fn select_by_id_scoped<C: ConnectionTrait>(
     scope: &DataScope,
     id: i64,
 ) -> Result<Option<Model>> {
-    Ok(scoped(tenant, scope)
+    Ok(scoped(tenant, scope)?
         .filter(Column::Id.eq(id))
         .one(db)
         .await?)
@@ -151,7 +152,7 @@ pub(crate) async fn select_by_ids<C: ConnectionTrait>(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(scoped(tenant, scope)
+    Ok(scoped(tenant, scope)?
         .filter(Column::Id.is_in(ids.iter().copied()))
         .all(db)
         .await?)
@@ -165,7 +166,7 @@ pub(crate) async fn select_one_by<C: ConnectionTrait>(
     column: Column,
     value: &str,
 ) -> Result<Option<Model>> {
-    select_one(scoped(tenant, scope).filter(column.eq(value)), db).await
+    select_one(scoped(tenant, scope)?.filter(column.eq(value)), db).await
 }
 
 pub(crate) struct UserPageQuery {
@@ -185,7 +186,7 @@ pub(crate) async fn select_page<C: ConnectionTrait>(
     page: PageParam,
     query: UserPageQuery,
 ) -> Result<PageResult<Model>> {
-    let mut select = scoped(tenant, scope);
+    let mut select = scoped(tenant, scope)?;
     if let Some(username) = query.username.filter(|value| !value.is_empty()) {
         select = select.filter(Column::Username.contains(username));
     }
@@ -213,7 +214,7 @@ pub(crate) async fn select_simple_list<C: ConnectionTrait>(
     status: i16,
     dept_id: Option<i64>,
 ) -> Result<Vec<Model>> {
-    let mut select = scoped(tenant, scope).filter(Column::Status.eq(status));
+    let mut select = scoped(tenant, scope)?.filter(Column::Status.eq(status));
     if let Some(dept_id) = dept_id {
         select = select.filter(Column::DeptId.eq(dept_id));
     }
@@ -226,7 +227,7 @@ pub(crate) async fn select_list_by_nickname<C: ConnectionTrait>(
     scope: &DataScope,
     nickname: &str,
 ) -> Result<Vec<Model>> {
-    Ok(scoped(tenant, scope)
+    Ok(scoped(tenant, scope)?
         .filter(Column::Nickname.contains(nickname))
         .all(db)
         .await?)
@@ -237,7 +238,7 @@ pub(crate) async fn count<C: ConnectionTrait>(
     tenant: &TenantCtx,
     scope: &DataScope,
 ) -> Result<u64> {
-    Ok(scoped(tenant, scope).count(db).await?)
+    Ok(scoped(tenant, scope)?.count(db).await?)
 }
 
 /// 按编号取昵称（easy-trans 翻译用，不受数据范围约束）。
@@ -293,7 +294,7 @@ pub(crate) async fn update_by_id<C: ConnectionTrait>(
     Ok(update
         .filter(Column::Id.eq(id))
         .filter(tenant.condition(Column::TenantId))
-        .filter(scope.users_condition(Column::DeptId, Column::Id))
+        .filter(scope.users_condition(Column::DeptId, Column::Id)?)
         .filter(not_deleted(Entity))
         .exec(db)
         .await?
@@ -305,11 +306,12 @@ pub(crate) async fn delete_by_id<C: ConnectionTrait>(
     tenant: &TenantCtx,
     scope: &DataScope,
     id: i64,
+    operator: Option<String>,
 ) -> Result<u64> {
-    Ok(mark_deleted(Entity::update_many())
+    Ok(mark_deleted_by(Entity::update_many(), operator)
         .filter(Column::Id.eq(id))
         .filter(tenant.condition(Column::TenantId))
-        .filter(scope.users_condition(Column::DeptId, Column::Id))
+        .filter(scope.users_condition(Column::DeptId, Column::Id)?)
         .exec(db)
         .await?
         .rows_affected)

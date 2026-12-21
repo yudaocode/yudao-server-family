@@ -971,10 +971,12 @@ pub(crate) fn build(
 
     let snake = to_underline_case(names.simple_class_name).to_lowercase();
     let comment = one_line(table.class_comment.as_deref());
-    // 导出用到的字典类型（响应字段里设了 dictType 的，按出现顺序去重）
+    // 导出用到的字典类型（响应字段里设了 dictType 的，按出现顺序去重）。逻辑删除列不生成字段、不导出，
+    // 它的字典不算（否则生成的导出 handler 声明了用不到的字典变量，严格 lint 失败，R1-NEON-01）
     let mut dict_types: Vec<String> = Vec::new();
     for c in columns {
         if c.list_operation_result == Some(true)
+            && !is_deleted(c)
             && let Some(dict) = c.dict_type.as_deref().filter(|d| !d.is_empty())
             && !dict_types.iter().any(|d| d == dict)
         {
@@ -1078,6 +1080,12 @@ pub(crate) fn build(
         ("narrow", Value::Bool(narrow)),
         ("createOperator", Value::Bool(create_operator)),
         ("updateOperator", Value::Bool(update_operator)),
+        // 按主键逻辑删除时的审计填充（MyBatis-Plus `deleteById`/`deleteByIds` 走 `updateFill`）；物理删除不填
+        ("deleteOperator", Value::Bool(soft_delete && has_updater)),
+        (
+            "deleteAudited",
+            Value::Bool(soft_delete && (has_updater || update_time)),
+        ),
         ("createNow", Value::Bool(create_now)),
         ("caller", Value::Bool(tenant || create_operator)),
         (
@@ -1338,8 +1346,25 @@ mod tests {
             "select.filter(Column::Amount.gte(v))",
             "order_by_desc(Column::OrderNo)",
             "update = update.col_expr(Column::Updater, Expr::value(operator));",
+            // 按主键逻辑删除：deleteById/deleteByIds 的更新填充（updater、update_time）
+            "    operator: Option<String>,\n) -> Result<()> {\n    if ids.is_empty() {",
+            "let mut update = mark_deleted_bool(Entity::update_many());\n    update = update.col_expr(Column::Updater, Expr::value(operator));\n    update = update.col_expr(\n        Column::UpdateTime,\n        Expr::value(yudao_framework::common::util::time::now()),\n    );\n    update\n        .filter(Column::OrderNo.is_in(ids.iter().copied()))",
         ] {
             assert!(repo.contains(snippet), "{snippet}:\n{repo}");
+        }
+        for snippet in [
+            "    operator: Option<String>,\n    id: i64,\n) -> Result<()> {",
+            "repo::delete_by_ids(db, tenant, &[id], operator).await",
+            "    operator: Option<String>,\n    ids: &[i64],\n) -> Result<()> {",
+            "repo::delete_by_ids(db, tenant, ids, operator).await",
+        ] {
+            assert!(service.contains(snippet), "{snippet}:\n{service}");
+        }
+        for snippet in [
+            "service::delete_demo_order(&db, &caller.tenant, auth.operator(), id)",
+            "service::delete_demo_order_list(&db, &caller.tenant, auth.operator(), &ids)",
+        ] {
+            assert!(handler.contains(snippet), "{snippet}:\n{handler}");
         }
         assert!(
             file(&files, "error_code_手动操作.rs").contains(
@@ -1575,6 +1600,20 @@ mod tests {
             assert!(handler.contains(snippet), "{snippet}:\n{handler}");
         }
         assert!(file(&files, "demoorder/mod.rs").contains("`Option<Dicts>`"));
+
+        // 只有逻辑删除列设了字典：不生成字段、不导出，也不加载字典（R1-NEON-01）
+        let mut only_deleted = columns(order_columns());
+        let deleted = only_deleted
+            .iter_mut()
+            .find(|c| c.column_name.as_deref() == Some("deleted"))
+            .unwrap();
+        deleted.dict_type = Some("infra_boolean_string".to_owned());
+        deleted.list_operation_result = Some(true);
+        let files = generate(CodegenBackend::Rust, &table, &only_deleted);
+        let handler = file(&files, "demoorder/handler.rs");
+        assert!(!handler.contains("Dicts"), "{handler}");
+        assert!(!handler.contains("dict."), "{handler}");
+
         list.iter_mut()
             .find(|c| c.column_name.as_deref() == Some("amount"))
             .unwrap()
@@ -1595,11 +1634,144 @@ mod tests {
         for snippet in [
             "use yudao_framework::db::{mark_deleted, not_deleted};",
             ".filter(not_deleted(Entity))",
-            "    mark_deleted(Entity::update_many())",
+            "let mut update = mark_deleted(Entity::update_many());",
         ] {
             assert!(repo.contains(snippet), "{snippet}:\n{repo}");
         }
         assert!(!repo.contains("_bool"), "{repo}");
+    }
+
+    /// 按主键逻辑删除只填表里实际有的审计列；物理删除、没有审计列的逻辑删除表不填（`deleteById` 的更新填充
+    /// 只作用于逻辑删除的更新语句）。
+    #[test]
+    fn delete_fill_follows_audit_columns() {
+        let table = table("infra_demo_order", "demoorder", "DemoOrder");
+        let only = |names: &[&str]| {
+            let mut list = order_columns();
+            list.retain(|c| !names.contains(&c.name));
+            generate(CodegenBackend::Rust, &table, &columns(list))
+        };
+        // 有 update_time 没有 updater：只写 update_time，删除签名不带 operator
+        let files = only(&["creator", "updater"]);
+        let repo = file(&files, "demoorder/repo.rs");
+        assert!(
+            repo.contains("update = update.col_expr(\n        Column::UpdateTime,"),
+            "{repo}"
+        );
+        assert!(!repo.contains("Column::Updater"), "{repo}");
+        assert!(
+            !file(&files, "demoorder/service.rs")
+                .contains("operator: Option<String>,\n    id: i64"),
+            "{repo}"
+        );
+        // 有 updater 没有 update_time：只写 updater
+        let files = only(&["update_time"]);
+        let repo = file(&files, "demoorder/repo.rs");
+        let delete =
+            &repo[repo.find("fn delete_by_ids").unwrap()..repo.find("fn select_page").unwrap()];
+        assert!(delete.contains("Column::Updater"), "{delete}");
+        assert!(!delete.contains("UpdateTime"), "{delete}");
+        // 没有审计列的逻辑删除：保持原来的一条语句
+        let files = only(&["creator", "updater", "update_time"]);
+        let repo = file(&files, "demoorder/repo.rs");
+        assert!(
+            repo.contains("    mark_deleted_bool(Entity::update_many())\n        .filter("),
+            "{repo}"
+        );
+        assert!(!repo.contains("let mut update = mark_deleted"), "{repo}");
+        // 物理删除（没有 deleted 列）：有审计列也不填
+        let files = only(&["deleted"]);
+        let repo = file(&files, "demoorder/repo.rs");
+        let delete =
+            &repo[repo.find("fn delete_by_ids").unwrap()..repo.find("fn select_page").unwrap()];
+        assert!(delete.contains("Entity::delete_many()"), "{delete}");
+        assert!(!delete.contains("Updater"), "{delete}");
+        let service = file(&files, "demoorder/service.rs");
+        assert!(
+            !service.contains("operator: Option<String>,\n    id: i64"),
+            "{service}"
+        );
+        let handler = file(&files, "demoorder/handler.rs");
+        assert!(!handler.contains("auth.operator()"), "{handler}");
+    }
+
+    /// 日期（`LocalDate`）与日期时间（`LocalDateTime`）在请求体、响应、查询串上的格式分开处理（R1-GLM-03）：
+    /// 请求体里 `LocalDate` 走 Jackson `LocalDateDeserializer`（`jackson::local_date`：数组、ISO 字符串等），
+    /// `LocalDateTime` 是 yudao 的毫秒时间戳（`JsonDateTime`，只收整数）；响应里 `LocalDate` 是 `[年,月,日]`
+    /// （`JsonDate`），`LocalDateTime` 是毫秒时间戳；查询串里两者各用 `prop_date*`、`prop_datetime*` 解析。
+    #[test]
+    fn date_and_datetime_formats_are_separate() {
+        let table = table("infra_demo_plain", "demoplain", "DemoPlain");
+        let list = vec![
+            col("id", "BIGINT", "Long", false),
+            query(col("visit_date", "DATE", "LocalDate", false), "="),
+            query(col("leave_date", "DATE", "LocalDate", true), "BETWEEN"),
+            query(
+                col("paid_at", "TIMESTAMP", "LocalDateTime", true),
+                "BETWEEN",
+            ),
+            query(col("seen_at", "TIMESTAMP", "LocalDateTime", false), "="),
+        ];
+        let files = generate(CodegenBackend::Rust, &table, &columns(list));
+        let dto = file(&files, "demoplain/dto.rs");
+        let save = &dto
+            [dto.find("struct DemoPlainSaveReqVo").unwrap()..dto.find("impl Validate").unwrap()];
+        for field in [
+            "visit_date: Option<JsonDate>",
+            "leave_date: Option<JsonDate>",
+        ] {
+            let at = save
+                .find(field)
+                .unwrap_or_else(|| panic!("{field}:\n{save}"));
+            assert!(
+                save[..at].ends_with(
+                    "#[serde(default, deserialize_with = \"jackson::local_date\")]\n    pub "
+                ),
+                "{field}:\n{save}"
+            );
+        }
+        for field in [
+            "paid_at: Option<JsonDateTime>",
+            "seen_at: Option<JsonDateTime>",
+        ] {
+            let at = save
+                .find(field)
+                .unwrap_or_else(|| panic!("{field}:\n{save}"));
+            // 毫秒时间戳走 `JsonDateTime` 自带的反序列化，不带 `local_date`
+            assert!(save[..at].ends_with("\n    pub "), "{field}:\n{save}");
+            assert!(
+                !save[..at].ends_with("jackson::local_date\")]\n    pub "),
+                "{field}:\n{save}"
+            );
+        }
+        for snippet in [
+            "pub visit_date: Option<NaiveDate>,",
+            "pub leave_date: [Option<NaiveDate>; 2],",
+            "pub paid_at: [Option<NaiveDateTime>; 2],",
+            "pub seen_at: Option<NaiveDateTime>,",
+            "pub visit_date: JsonDate,",
+            "pub leave_date: Option<JsonDate>,",
+            "pub paid_at: Option<JsonDateTime>,",
+            "pub seen_at: JsonDateTime,",
+            "visit_date: JsonDate(m.visit_date),",
+            "leave_date: m.leave_date.map(JsonDate),",
+            "paid_at: m.paid_at.map(JsonDateTime),",
+            "seen_at: JsonDateTime(m.seen_at),",
+            "use chrono::{NaiveDate, NaiveDateTime};",
+            "use yudao_framework::common::util::time::{JsonDate, JsonDateTime};",
+            "use yudao_framework::web::{PageParam, jackson};",
+        ] {
+            assert!(dto.contains(snippet), "{snippet}:\n{dto}");
+        }
+        let handler = file(&files, "demoplain/handler.rs");
+        for snippet in [
+            "visit_date: params.prop_date(\"visitDate\")?,",
+            "leave_date: params.prop_date_range(\"leaveDate\")?,",
+            "paid_at: params.prop_datetime_range(\"paidAt\")?,",
+            "seen_at: params.prop_datetime(\"seenAt\")?,",
+        ] {
+            assert!(handler.contains(snippet), "{snippet}:\n{handler}");
+        }
     }
 
     /// PostgreSQL 按实际列类型确认：与 Rust 类型相符时照常生成；枚举（元数据为 VARCHAR）、`timestamptz`（TIMESTAMP）、

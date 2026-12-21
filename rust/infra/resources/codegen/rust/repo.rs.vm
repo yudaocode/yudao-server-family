@@ -96,11 +96,27 @@ pub(super) async fn delete_by_ids<C: ConnectionTrait>(
     tenant: &TenantCtx,
 #end
     ids: &[i64],
+#if ($rust.deleteOperator)
+    operator: Option<String>,
+#end
 ) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-#if ($rust.softDelete)
+#if ($rust.deleteAudited)
+    // `deleteById`/`deleteByIds` 的更新填充：写 updater（没有登录用户时为空）与 update_time
+    let mut update = ${rust.markDeleted}(Entity::update_many());
+#if ($rust.deleteOperator)
+    update = update.col_expr(Column::${rust.updaterColumn}, Expr::value(${rust.updater}));
+#end
+#if ($rust.updateTime)
+    update = update.col_expr(
+        Column::${rust.updateTimeColumn},
+        Expr::value(yudao_framework::common::util::time::now()),
+    );
+#end
+    update
+#elseif ($rust.softDelete)
     ${rust.markDeleted}(Entity::update_many())
 #else
     Entity::delete_many()

@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 
 use yudao_framework::Result;
 use yudao_framework::common::enums::user_type;
+use yudao_framework::common::util::java_set::JavaLongSet;
+use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::datapermission::DataScope;
 use yudao_framework::security::Caller;
 
@@ -50,14 +52,25 @@ pub(crate) fn parse_long_set(text: Option<&str>) -> BTreeSet<i64> {
     }
 }
 
-/// 按出现顺序读取（用于需要保持 Java 迭代顺序的场景）。
-pub(crate) fn parse_long_list(text: Option<&str>) -> Vec<i64> {
-    let Some(text) = text.map(str::trim).filter(|text| !text.is_empty()) else {
-        return Vec::new();
-    };
-    serde_json::from_str::<Option<Vec<i64>>>(text)
-        .ok()
-        .flatten()
+/// 读 JacksonTypeHandler 存的 `Set<Long>` 列并按 Java `HashSet` 的遍历顺序输出，`null` 成员原样保留；空串、
+/// `null` 为 `None`（Java 字段为 null）。非法内容按空集合处理并记录警告（同 [`parse_long_set`]）。
+pub(crate) fn json_long_set(text: Option<&str>) -> Option<Vec<Option<JsonLong>>> {
+    match JavaLongSet::parse_column(text) {
+        Ok(set) => set.map(|set| set.members().iter().map(|id| id.map(JsonLong)).collect()),
+        Err(error) => {
+            tracing::warn!(%error, text, "编号集合列不是 JSON 数组");
+            Some(Vec::new())
+        }
+    }
+}
+
+/// 读 `Set<Long>` 列为 [`JavaLongSet`]；空串、`null` 与非法内容为空集合（非法时记录警告）。
+pub(crate) fn java_long_set(text: Option<&str>) -> JavaLongSet {
+    JavaLongSet::parse_column(text)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, text, "编号集合列不是 JSON 数组");
+            None
+        })
         .unwrap_or_default()
 }
 
@@ -76,7 +89,27 @@ mod tests {
         assert_eq!(parse_long_set(Some("[1, 2,2]")), BTreeSet::from([1, 2]));
         assert!(parse_long_set(Some("")).is_empty());
         assert!(parse_long_set(None).is_empty());
-        assert_eq!(parse_long_list(Some("[3,1]")), vec![3, 1]);
         assert_eq!(to_json_ids(&[1, 2]), "[1,2]");
+    }
+
+    /// `Set<Long>` 列：HashSet 遍历顺序、null 成员保留，空串为 null。
+    #[test]
+    fn java_set_columns() {
+        let shown = |text| {
+            json_long_set(Some(text)).map(|ids| {
+                ids.into_iter()
+                    .map(|id| id.map(|id| id.0))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            shown("[33,2,17,1]"),
+            Some(vec![Some(33), Some(17), Some(1), Some(2)])
+        );
+        assert_eq!(shown("[139,null]"), Some(vec![None, Some(139)]));
+        assert_eq!(shown(""), None);
+        assert_eq!(shown("x"), Some(vec![]));
+        assert_eq!(java_long_set(Some("[3,1,17]")).to_column(), "[1,17,3]");
+        assert!(java_long_set(Some("x")).is_empty());
     }
 }

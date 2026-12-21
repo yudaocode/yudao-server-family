@@ -71,7 +71,7 @@ async fn delete_post(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("system:post:delete").await?;
-    service::delete_post(&ctx.db, &caller.tenant, id).await?;
+    service::delete_post(&ctx.db, &caller.tenant, id, caller.operator()).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -84,7 +84,7 @@ async fn delete_post_list(
 ) -> Result<CommonResult<bool>> {
     let ids = yudao_framework::db::present_ids(&params.required_long_list("ids")?);
     auth.has_permission("system:post:delete").await?;
-    service::delete_post_list(&ctx.db, &caller.tenant, &ids).await?;
+    service::delete_post_list(&ctx.db, &caller.tenant, &ids, caller.operator()).await?;
     Ok(CommonResult::success(Some(true)))
 }
 

@@ -25,7 +25,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::db::{mark_deleted, not_deleted, select_one, signed_id_select};
+use yudao_framework::db::{
+    mark_deleted, mark_deleted_by, not_deleted, select_one, signed_id_select,
+};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -213,20 +215,23 @@ pub(super) async fn delete_social_client<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     id: i64,
+    operator: Option<String>,
 ) -> Result<()> {
     validate_client_exists(db, tenant, Some(id)).await?;
-    delete_social_client_list(db, tenant, &[id]).await
+    delete_social_client_list(db, tenant, &[id], operator).await
 }
 
+/// `deleteById`/`deleteByIds`：带更新填充（updater 为删除人，update_time 为应用时钟）。
 pub(super) async fn delete_social_client_list<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     ids: &[i64],
+    operator: Option<String>,
 ) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    mark_deleted(social_client::Entity::update_many())
+    mark_deleted_by(social_client::Entity::update_many(), operator)
         .filter(social_client::Column::Id.is_in(ids.iter().copied()))
         .filter(tenant.condition(social_client::Column::TenantId))
         .exec(db)

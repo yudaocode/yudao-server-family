@@ -21,4 +21,6 @@ pub use schema::{
     AFTER_IMPORT_SCRIPT, SchemaCheckError, SequenceTables, TableColumns, check_columns,
     check_sequences,
 };
-pub use soft_delete::{mark_deleted, mark_deleted_bool, not_deleted, not_deleted_bool};
+pub use soft_delete::{
+    mark_deleted, mark_deleted_bool, mark_deleted_by, not_deleted, not_deleted_bool,
+};

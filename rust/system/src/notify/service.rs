@@ -12,12 +12,13 @@ use sea_orm::{
 use serde_json::Value;
 use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::db::{mark_deleted, not_deleted};
+use yudao_framework::db::{mark_deleted_by, not_deleted};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use super::dto::{MessagePageQuery, NotifyTemplateSaveReqVo, TemplatePageQuery};
+use super::params::{Param, ParamMap, decode_params_column};
 use crate::dict::dict_type::repo::between;
 use crate::entity::{notify_message, notify_template};
 use crate::enums::error_code::{
@@ -55,14 +56,23 @@ pub(crate) fn format_template_content(content: &str, params: &BTreeMap<String, V
     result
 }
 
+/// MyBatis 读模板行时 `params` 列经 `JacksonTypeHandler` 转成 `List<String>`，格式不对时整行读取失败（系统异常），
+/// 所有读到这一行的接口（查询、分页、编码查重、发送）都一样。
+fn checked_row(template: notify_template::Model) -> Result<notify_template::Model> {
+    decode_params_column(template.params.as_deref())?;
+    Ok(template)
+}
+
 pub(super) async fn get_template<C: ConnectionTrait>(
     db: &C,
     id: i64,
 ) -> Result<Option<notify_template::Model>> {
-    Ok(templates()
+    templates()
         .filter(notify_template::Column::Id.eq(id))
         .one(db)
-        .await?)
+        .await?
+        .map(checked_row)
+        .transpose()
 }
 
 async fn validate_template_exists<C: ConnectionTrait>(db: &C, id: Option<i64>) -> Result<()> {
@@ -84,6 +94,8 @@ async fn validate_code_duplicate<C: ConnectionTrait>(
         .filter(notify_template::Column::Code.eq(code))
         .one(db)
         .await?
+        .map(checked_row)
+        .transpose()?
     else {
         return Ok(());
     };
@@ -176,16 +188,25 @@ pub(super) async fn update_template<C: ConnectionTrait>(
     Ok(())
 }
 
-pub(super) async fn delete_template<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
+pub(super) async fn delete_template<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    id: i64,
+) -> Result<()> {
     validate_template_exists(db, Some(id)).await?;
-    delete_template_list(db, &[id]).await
+    delete_template_list(db, operator, &[id]).await
 }
 
-pub(super) async fn delete_template_list<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
+/// Java `deleteById`/`deleteByIds` 带更新填充：`updater`、`update_time`。
+pub(super) async fn delete_template_list<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    ids: &[i64],
+) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    mark_deleted(notify_template::Entity::update_many())
+    mark_deleted_by(notify_template::Entity::update_many(), operator)
         .filter(notify_template::Column::Id.is_in(ids.iter().copied()))
         .exec(db)
         .await?;
@@ -209,16 +230,24 @@ pub(super) async fn get_template_page<C: ConnectionTrait>(
         select = select.filter(Column::Status.eq(status));
     }
     select = select.filter(between(Column::CreateTime, query.create_time));
-    paginate(select.order_by_desc(Column::Id), db, page).await
+    let result = paginate(select.order_by_desc(Column::Id), db, page).await?;
+    result
+        .list
+        .iter()
+        .try_for_each(|row| decode_params_column(row.params.as_deref()).map(drop))?;
+    Ok(result)
 }
 
 pub(super) async fn get_enabled_templates<C: ConnectionTrait>(
     db: &C,
 ) -> Result<Vec<notify_template::Model>> {
-    Ok(templates()
+    templates()
         .filter(notify_template::Column::Status.eq(common_status::ENABLE))
         .all(db)
-        .await?)
+        .await?
+        .into_iter()
+        .map(checked_row)
+        .collect()
 }
 
 // ========== 发送 ==========
@@ -231,12 +260,14 @@ pub(super) async fn send_single_notify<C: ConnectionTrait>(
     user_id: i64,
     user_type: i16,
     template_code: &str,
-    template_params: Option<BTreeMap<String, Value>>,
+    template_params: Option<ParamMap>,
 ) -> Result<Option<i64>> {
     let template = templates()
         .filter(notify_template::Column::Code.eq(template_code))
         .one(db)
         .await?
+        .map(checked_row)
+        .transpose()?
         .ok_or_else(|| Error::service(NOTIFY_TEMPLATE_NOT_EXISTS))?;
     if template.status == common_status::DISABLE {
         tracing::info!(
@@ -247,23 +278,23 @@ pub(super) async fn send_single_notify<C: ConnectionTrait>(
         );
         return Ok(None);
     }
+    // 模板的 params 列读成 null 时 Java 遍历参数名空指针（系统异常）；成员为 null 时 `Map#get(null)` 取不到值
+    let Some(keys) = decode_params_column(template.params.as_deref())? else {
+        return Err(Error::internal("模板的参数列表为空"));
+    };
     let Some(params) = template_params else {
         return Err(Error::internal("templateParams 不能为空"));
     };
-    let keys: Vec<String> = template
-        .params
-        .as_deref()
-        .and_then(|json| serde_json::from_str(json).ok())
-        .unwrap_or_default();
     for key in keys {
-        if params.get(&key).is_none_or(Value::is_null) {
+        let value = key.as_deref().and_then(|name| params.get(name));
+        if value.is_none_or(|value| matches!(value, Param::Null)) {
             return Err(Error::service_args(
                 NOTIFY_SEND_TEMPLATE_PARAM_MISS,
-                &[&key],
+                &[&key.as_deref().unwrap_or("null")],
             ));
         }
     }
-    let content = format_template_content(&template.content, &params);
+    let content = params.format_content(&template.content);
     let now = yudao_framework::common::util::time::now();
     let model = notify_message::ActiveModel {
         user_id: Set(user_id),
@@ -273,7 +304,7 @@ pub(super) async fn send_single_notify<C: ConnectionTrait>(
         template_nickname: Set(template.nickname),
         template_content: Set(content),
         template_type: Set(template.r#type.into()),
-        template_params: Set(serde_json::to_string(&params).map_err(Error::internal)?),
+        template_params: Set(params.to_json()),
         read_status: Set(false),
         read_time: Set(None),
         creator: Set(None),

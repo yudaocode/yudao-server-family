@@ -66,7 +66,8 @@ impl RequestParams {
     ///
     /// 按 Spring `NumberUtils.parseNumber` 去掉全部空白；`0x`/`#` 前缀按十六进制。
     /// 去空白后为空时视同缺失（`请求参数缺失:{name}`），格式错误时为
-    /// `请求参数类型错误:Failed to convert value of type 'java.lang.String' to required type 'java.lang.Long'; For input string: "…"`。
+    /// `请求参数类型错误:Method parameter '{name}': Failed to convert value of type 'java.lang.String' to required type 'java.lang.Long'; For input string: "…"`
+    /// （十六进制带 ` under radix 16`；多个值时类型为 `java.lang.String[]`）。
     /// 多个值时只取第一个（`ArrayToObjectConverter`）。
     pub fn required_long(&self, name: &str) -> Result<i64> {
         self.optional_long(name)?
@@ -75,10 +76,18 @@ impl RequestParams {
 
     /// 可选的数字参数，规则同 [`Self::required_long`]。
     pub fn optional_long(&self, name: &str) -> Result<Option<i64>> {
-        let Some(raw) = self.all(name).first().copied() else {
+        let values = self.all(name);
+        let Some(raw) = values.first().copied() else {
             return Ok(None);
         };
-        parse_java_long(raw)
+        parse_java_long(raw).map_err(|cause| {
+            let source = if values.len() > 1 {
+                "java.lang.String[]"
+            } else {
+                "java.lang.String"
+            };
+            type_mismatch(name, source, "java.lang.Long", &cause)
+        })
     }
 
     /// 对应 `@RequestParam(required = false) Boolean name`：Spring `StringToBooleanConverter`，
@@ -113,6 +122,9 @@ impl RequestParams {
     /// 空列表与 `null` 成员在 Java 各业务里的结果不同（`selectByIds` 遇空列表拼出 `IN ()` 报系统异常，
     /// `deleteByIds` 遇空列表直接返回；`IN (null)` 匹配不到行），调用方按对应的 Java 方法处理，
     /// 可用 [`crate::db::select_ids`]、[`crate::db::present_ids`]。
+    ///
+    /// 转换失败：单个值时 Spring 的类型转换回退为把整个原值转 `Long`，提示是整串（去掉全部空白）转
+    /// `java.util.List` 失败（`ids=1, x ,2` 为 `For input string: "1,x,2"`）；多个值时为失败的那一个值。
     pub fn required_long_list(&self, name: &str) -> Result<Vec<Option<i64>>> {
         let values = self.all(name);
         let parts: Vec<&str> = match values.as_slice() {
@@ -121,7 +133,15 @@ impl RequestParams {
             [single] => single.split(',').map(str::trim).collect(),
             _ => values.iter().map(|value| value.trim()).collect(),
         };
-        parts.into_iter().map(parse_java_long).collect()
+        let converted: std::result::Result<Vec<_>, String> =
+            parts.into_iter().map(parse_java_long).collect();
+        converted.map_err(|cause| match values.as_slice() {
+            [single] => {
+                let cause = parse_java_long(single).err().unwrap_or(cause);
+                type_mismatch(name, "java.lang.String", "java.util.List", &cause)
+            }
+            _ => type_mismatch(name, "java.lang.String[]", "java.util.List", &cause),
+        })
     }
 
     /// 对应 `@RequestParam("name") List<String> name`：单个值按 `,` 拆分并逐段 `String#trim`（Spring
@@ -166,9 +186,18 @@ impl RequestParams {
     }
 }
 
+/// `MethodArgumentTypeMismatchException` 的提示：`Method parameter '{name}': Failed to convert value of type
+/// '{source}' to required type '{target}'; {cause}`。
+fn type_mismatch(name: &str, source: &str, target: &str, cause: &str) -> Error {
+    Error::bad_request(format!(
+        "请求参数类型错误:Method parameter '{name}': Failed to convert value of type '{source}' to required type '{target}'; {cause}"
+    ))
+}
+
 /// Spring `StringToNumberConverterFactory` + `NumberUtils.parseNumber` 转 `Long`：
-/// 去掉全部空白后为空返回 `None`；`0x`/`0X`/`#`（可带 `-`）按十六进制；其余按十进制（允许 `+`）。
-fn parse_java_long(raw: &str) -> Result<Option<i64>> {
+/// 去掉全部空白后为空返回 `None`；`0x`/`0X`/`#`（可带 `-`）按 `Long.decode` 十六进制；其余按 `Long.valueOf`
+/// 十进制（允许 `+`）。失败时返回 JDK 17 `NumberFormatException` 的消息（十六进制带 ` under radix 16`）。
+fn parse_java_long(raw: &str) -> std::result::Result<Option<i64>, String> {
     let trimmed: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
     if trimmed.is_empty() {
         return Ok(None);
@@ -181,23 +210,26 @@ fn parse_java_long(raw: &str) -> Result<Option<i64>> {
         .strip_prefix("0x")
         .or_else(|| body.strip_prefix("0X"))
         .or_else(|| body.strip_prefix('#'));
-    let parsed = match hex {
-        Some(digits) if !digits.starts_with(['-', '+']) => {
+    match hex {
+        Some(digits) if digits.starts_with(['-', '+']) => {
+            Err("Sign character in wrong position".to_owned())
+        }
+        Some(digits) => {
+            // Long.decode 失败后按带符号的数字串重试，异常消息是这个数字串
             let text = if negative {
                 format!("-{digits}")
             } else {
                 digits.to_owned()
             };
-            i64::from_str_radix(&text, 16).ok()
+            i64::from_str_radix(&text, 16)
+                .map(Some)
+                .map_err(|_| format!("For input string: \"{text}\" under radix 16"))
         }
-        Some(_) => None,
-        None => trimmed.parse::<i64>().ok(),
-    };
-    parsed.map(Some).ok_or_else(|| {
-        Error::bad_request(format!(
-            "请求参数类型错误:Failed to convert value of type 'java.lang.String' to required type 'java.lang.Long'; For input string: \"{trimmed}\""
-        ))
-    })
+        None => trimmed
+            .parse::<i64>()
+            .map(Some)
+            .map_err(|_| format!("For input string: \"{trimmed}\"")),
+    }
 }
 
 /// Servlet `getParameterValues` 的参数来源：查询串，加上 `application/x-www-form-urlencoded`
@@ -323,8 +355,19 @@ mod tests {
             Err("请求参数缺失:id".to_owned()),
             "+ 解码为空格"
         );
-        assert_eq!(long("id=%2B"), Err("请求参数类型错误:Failed to convert value of type 'java.lang.String' to required type 'java.lang.Long'; For input string: \"+\"".to_owned()));
-        assert_eq!(long("id=abc"), Err("请求参数类型错误:Failed to convert value of type 'java.lang.String' to required type 'java.lang.Long'; For input string: \"abc\"".to_owned()));
+        let mismatch = |source: &str, target: &str, cause: &str| -> String {
+            let name = if target == "java.util.List" { "ids" } else { "id" };
+            format!("请求参数类型错误:Method parameter '{name}': Failed to convert value of type '{source}' to required type '{target}'; {cause}")
+        };
+        let long_mismatch =
+            |cause: &str| Err(mismatch("java.lang.String", "java.lang.Long", cause));
+        assert_eq!(long("id=%2B"), long_mismatch("For input string: \"+\""));
+        assert_eq!(long("id=abc"), long_mismatch("For input string: \"abc\""));
+        assert_eq!(long("id=0x1g"), long_mismatch("For input string: \"1g\" under radix 16"));
+        assert_eq!(long("id=-%231g"), long_mismatch("For input string: \"-1g\" under radix 16"));
+        assert_eq!(long("id=0x-1"), long_mismatch("Sign character in wrong position"));
+        assert_eq!(long("id=-0x8000000000000000"), Ok(i64::MIN));
+        assert_eq!(long("id=x&id=1"), Err(mismatch("java.lang.String[]", "java.lang.Long", "For input string: \"x\"")));
         let list = |query: &str| {
             RequestParams::from_query(query)
                 .required_long_list("ids")
@@ -337,7 +380,9 @@ mod tests {
         assert_eq!(list("ids=1&ids=&ids=2"), Ok(vec![Some(1), None, Some(2)]));
         assert_eq!(list("ids=1&ids=2"), Ok(vec![Some(1), Some(2)]));
         assert_eq!(list("x=1"), Err("请求参数缺失:ids".to_owned()));
-        assert_eq!(list("ids=1,a"), Err("请求参数类型错误:Failed to convert value of type 'java.lang.String' to required type 'java.lang.Long'; For input string: \"a\"".to_owned()));
+        assert_eq!(list("ids=1,a"), Err(mismatch("java.lang.String", "java.util.List", "For input string: \"1,a\"")));
+        assert_eq!(list("ids=1,%20x%20,2"), Err(mismatch("java.lang.String", "java.util.List", "For input string: \"1,x,2\"")));
+        assert_eq!(list("ids=1&ids=a"), Err(mismatch("java.lang.String[]", "java.util.List", "For input string: \"a\"")));
     }
 
     #[test]

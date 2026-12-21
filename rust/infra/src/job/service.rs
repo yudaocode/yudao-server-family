@@ -7,7 +7,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::db::{mark_deleted, not_deleted};
+use yudao_framework::db::{mark_deleted_by, not_deleted};
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
@@ -73,6 +73,9 @@ pub(super) async fn create_job(
 ) -> Result<i64> {
     let cron_expression = req.cron_expression.unwrap_or_default();
     validate_cron_expression(&cron_expression)?;
+    // 处理器名的查重与写入在同一把写锁内（Java 以 Quartz 的 JobKey 即处理器名保证唯一），
+    // 其间等待写锁或行锁的时间也算在「最后一次触发已过」的判断里
+    let _write = scheduler.write_guard().await;
     let handler_name = req.handler_name.unwrap_or_default();
     if jobs()
         .filter(job::Column::HandlerName.eq(handler_name.as_str()))
@@ -126,6 +129,7 @@ pub(super) async fn update_job(
 ) -> Result<()> {
     let cron_expression = req.cron_expression.unwrap_or_default();
     validate_cron_expression(&cron_expression)?;
+    let _write = scheduler.write_guard().await;
     let job = validate_job_exists(db, req.id).await?;
     if job.status != job_status::NORMAL {
         return Err(Error::service(JOB_UPDATE_ONLY_NORMAL_STATUS));
@@ -142,9 +146,10 @@ pub(super) async fn update_job(
     {
         return Err(Error::service(JOB_HANDLER_EXISTS));
     }
-    // Java 先 updateById 再更新 Quartz 触发器，后者失败时整体回滚：等同不写库
-    validate_cron_fires(&cron_expression)?;
+    // Java 先 updateById 再更新 Quartz 触发器，后者失败时整体回滚：写库之后再判断（写库可能在等行锁，
+    // 等待期间最后一次触发时间已过），失败则回滚事务
     use job::Column;
+    let fires = cron_expression.clone();
     let mut update = job::Entity::update_many()
         .col_expr(Column::Name, Expr::value(req.name.unwrap_or_default()))
         .col_expr(Column::HandlerName, Expr::value(handler_name))
@@ -169,11 +174,14 @@ pub(super) async fn update_job(
     if let Some(param) = req.handler_param {
         update = update.col_expr(Column::HandlerParam, Expr::value(param));
     }
+    let txn = db.begin().await?;
     update
         .filter(Column::Id.eq(job.id))
         .filter(not_deleted(job::Entity))
-        .exec(db)
+        .exec(&txn)
         .await?;
+    validate_cron_fires(&fires)?;
+    txn.commit().await?;
     scheduler.reschedule(job.id).await
 }
 
@@ -187,6 +195,7 @@ pub(super) async fn update_job_status(
     if status != i32::from(job_status::NORMAL) && status != i32::from(job_status::STOP) {
         return Err(Error::service(JOB_CHANGE_STATUS_INVALID));
     }
+    let _write = scheduler.write_guard().await;
     let job = validate_job_exists(db, Some(id)).await?;
     if i32::from(job.status) == status {
         return Err(Error::service(JOB_CHANGE_STATUS_EQUALS));
@@ -204,14 +213,9 @@ pub(super) async fn update_job_status(
     scheduler.reschedule(id).await
 }
 
-pub(super) async fn trigger_job(
-    db: &DatabaseConnection,
-    scheduler: &JobScheduler,
-    id: i64,
-) -> Result<()> {
-    let job = validate_job_exists(db, Some(id)).await?;
-    scheduler.trigger(&job);
-    Ok(())
+/// 任务不存在时报 `JOB_NOT_EXISTS`；校验与排队在调度器的协调锁内完成，删除随后取消尚未开始的排队。
+pub(super) async fn trigger_job(scheduler: &JobScheduler, id: i64) -> Result<()> {
+    scheduler.trigger(id).await
 }
 
 /// 按 `infra_job` 全量重建调度：开启的重新调度，暂停的、已删除的停止调度。
@@ -224,21 +228,35 @@ pub(super) async fn sync_job(scheduler: &JobScheduler) -> Result<()> {
 pub(super) async fn delete_job(
     db: &DatabaseConnection,
     scheduler: &JobScheduler,
+    operator: Option<String>,
     id: i64,
 ) -> Result<()> {
+    let _write = scheduler.write_guard().await;
     validate_job_exists(db, Some(id)).await?;
-    delete_job_list(db, scheduler, &[id]).await
+    delete_locked(db, scheduler, operator, &[id]).await
 }
 
 pub(super) async fn delete_job_list(
     db: &DatabaseConnection,
     scheduler: &JobScheduler,
+    operator: Option<String>,
     ids: &[i64],
 ) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    mark_deleted(job::Entity::update_many())
+    let _write = scheduler.write_guard().await;
+    delete_locked(db, scheduler, operator, ids).await
+}
+
+/// Java `deleteById`/`deleteByIds` 带更新填充：写 `updater`、`update_time`。
+async fn delete_locked(
+    db: &DatabaseConnection,
+    scheduler: &JobScheduler,
+    operator: Option<String>,
+    ids: &[i64],
+) -> Result<()> {
+    mark_deleted_by(job::Entity::update_many(), operator)
         .filter(job::Column::Id.is_in(ids.iter().copied()))
         .exec(db)
         .await?;

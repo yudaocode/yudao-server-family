@@ -560,7 +560,7 @@ async fn storage_backends_and_metadata_consistency() {
         .await);
     assert_eq!(fetch(&app, &http, &shared_url).await, Fetched::NotFound);
 
-    // 4. LOCAL 符号链接不能逃出基础目录
+    // 4. LOCAL 符号链接不能逃出基础目录（系统异常）
     #[cfg(unix)]
     {
         let outside = local_root.join("outside");
@@ -578,7 +578,8 @@ async fn storage_backends_and_metadata_consistency() {
             .await;
         assert_eq!(status, StatusCode::OK);
         let body: Json = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["code"], 1_001_003_003, "{body}");
+        // 家族一致：符号链接越界按系统异常（500），不是路径不合法
+        assert_eq!(body["code"], 500, "{body}");
     }
 
     // 5. 外置存储删除失败回滚：FTP 不可达时删除报错且记录仍在，恢复后重试成功

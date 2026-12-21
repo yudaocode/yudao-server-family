@@ -6,10 +6,11 @@
 //!   但同一 `(configId, path)` 还有在用记录、或本进程还有写过同一对象而未登记完的上传时不删（同日同名
 //!   上传写同一个对象，见 [`PendingUploads`]）；补偿本身失败或无法确认引用时只记录错误日志，留下孤儿
 //!   对象，不会留下指向不存在对象的记录；
-//! - 删除：每个文件一个事务，锁住该记录（主键 `FOR UPDATE`）→ 标记删除 → 若没有其它在用记录引用
-//!   同一对象再删存储 → 提交。存储删除失败则回滚，记录保持可见；存储已删但提交失败时记录仍在，
-//!   各存储器的删除都幂等（不存在视为成功），重试即可收敛。批量删除逐个提交，中途失败时之前的
-//!   已删除、之后的未处理；
+//! - 删除：每个文件一个事务，锁住该记录（主键 `FOR UPDATE`）→ 标记删除（写 updater、update_time）→
+//!   若没有其它在用记录引用同一对象再删存储 → 提交。存储删除失败则回滚，记录保持可见；存储已删但
+//!   提交失败时记录仍在，各存储器的删除都幂等（不存在视为成功），重试即可收敛。批量删除先校验全部
+//!   记录的路径与存储器配置，不通过时什么都不删；通过后逐个提交，中途存储失败时之前的已删除、之后的
+//!   未处理；
 //! - DB 存储的并发：上传事务先对 `infra_file_config` 配置行加共享锁，删除事务加排他锁。同一配置下
 //!   的删除等进行中的上传提交后才检查引用（见 `delete_one`），删除期间新的上传等待，所以同路径
 //!   “上传新记录”与“删除旧记录”不会把新内容一起标记删除；上传之间互不阻塞；
@@ -31,7 +32,7 @@ use sea_orm::{
 use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::db::{mark_deleted, not_deleted};
+use yudao_framework::db::{mark_deleted_by, not_deleted};
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
@@ -353,12 +354,14 @@ pub(super) async fn create_file_record<C: ConnectionTrait>(
     if mime != validate_file_type(file_name(&path))? {
         return Err(Error::service(FILE_TYPE_NOT_ALLOWED));
     }
+    // 移除签名参数等查询串；地址无法解析时按系统异常（见 `remove_url_query`）
+    let url = remove_url_query(req.url.unwrap_or_default())?;
     let now = yudao_framework::common::util::time::now();
     let model = ActiveModel {
         config_id: Set(req.config_id),
         name: Set(Some(name)),
         path: Set(path),
-        url: Set(remove_url_query(req.url.unwrap_or_default())),
+        url: Set(url),
         r#type: Set(Some(mime)),
         // Java 允许 size 为 null，交给数据库约束报错
         size: req.size.map_or(NotSet, |size| Set(size as i32)),
@@ -404,18 +407,24 @@ pub(super) async fn get_file<C: ConnectionTrait>(db: &C, id: i64) -> Result<Mode
 /// 事务内第一次一致性读（配置编号与客户端在事务外读取），MySQL 可重复读的快照在拿到锁之后建立，
 /// 能看到全部已提交的上传；PostgreSQL 默认读已提交，每条语句都读最新数据。引用检查不加扫描锁
 /// （`infra_file` 只有主键索引），不同配置的删除不会互等。
-async fn delete_one(db: &DatabaseConnection, id: i64) -> Result<Option<()>> {
-    // 文件的 configId 不会变，先读出来决定存储器与加锁
-    let Some(config_id) = alive()
+async fn delete_one(
+    db: &DatabaseConnection,
+    operator: Option<String>,
+    id: i64,
+) -> Result<Option<()>> {
+    // 文件的 configId 与 path 不会变，先读出来：先校验路径（Java `validatePath` 在取客户端之前），再决定存储器与加锁
+    let Some((config_id, path)) = alive()
         .select_only()
         .column(Column::ConfigId)
+        .column(Column::Path)
         .filter(Column::Id.eq(id))
-        .into_tuple::<Option<i64>>()
+        .into_tuple::<(Option<i64>, String)>()
         .one(db)
         .await?
     else {
         return Ok(None);
     };
+    validate_path(&path)?;
     let client = get_file_client(db, config_id).await?;
     let txn = db.begin().await?;
     if client.is_db() {
@@ -430,8 +439,8 @@ async fn delete_one(db: &DatabaseConnection, id: i64) -> Result<Option<()>> {
     else {
         return Ok(None);
     };
-    validate_path(&file.path)?;
-    mark_deleted(Entity::update_many())
+    // `fileMapper.deleteById` 带更新填充：写 updater（登录用户编号）与 update_time
+    mark_deleted_by(Entity::update_many(), operator)
         .filter(Column::Id.eq(id))
         .exec(&txn)
         .await?;
@@ -448,19 +457,44 @@ async fn delete_one(db: &DatabaseConnection, id: i64) -> Result<Option<()>> {
     Ok(Some(()))
 }
 
-pub(super) async fn delete_file(db: &DatabaseConnection, id: i64) -> Result<()> {
-    delete_one(db, id)
+pub(super) async fn delete_file(
+    db: &DatabaseConnection,
+    operator: Option<String>,
+    id: i64,
+) -> Result<()> {
+    delete_one(db, operator, id)
         .await?
         .ok_or_else(|| Error::service(FILE_NOT_EXISTS))
 }
 
-/// 批量删除：按 id 升序逐个提交，不存在的忽略。
-pub(super) async fn delete_file_list(db: &DatabaseConnection, ids: &[i64]) -> Result<()> {
+/// 批量删除：先按 id 升序校验全部记录的路径与存储器配置，任何一条不通过就什么都不删（家族收紧，
+/// Java 逐个删到出错为止）；通过后逐个提交，不存在的忽略。
+pub(super) async fn delete_file_list(
+    db: &DatabaseConnection,
+    operator: Option<String>,
+    ids: &[i64],
+) -> Result<()> {
     let mut ids = ids.to_vec();
     ids.sort_unstable();
     ids.dedup();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let files = alive()
+        .select_only()
+        .column(Column::ConfigId)
+        .column(Column::Path)
+        .filter(Column::Id.is_in(ids.iter().copied()))
+        .order_by_asc(Column::Id)
+        .into_tuple::<(Option<i64>, String)>()
+        .all(db)
+        .await?;
+    for (config_id, path) in files {
+        validate_path(&path)?;
+        get_file_client(db, config_id).await?;
+    }
     for id in ids {
-        delete_one(db, id).await?;
+        delete_one(db, operator.clone(), id).await?;
     }
     Ok(())
 }

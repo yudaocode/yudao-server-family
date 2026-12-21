@@ -161,7 +161,7 @@ impl<'a> MenuService<'a> {
         if repo::select_by_id(&txn, id).await?.is_none() {
             return Err(Error::service(MENU_NOT_EXISTS));
         }
-        repo::delete_by_ids(&txn, &[id]).await?;
+        repo::delete_by_ids(&txn, &[id], self.caller.operator()).await?;
         permission::process_menu_deleted(&txn, &self.caller.tenant, id).await?;
         txn.commit().await?;
         Ok(())
@@ -177,7 +177,7 @@ impl<'a> MenuService<'a> {
                 return Err(Error::service(MENU_EXISTS_CHILDREN));
             }
         }
-        repo::delete_by_ids(&txn, &present).await?;
+        repo::delete_by_ids(&txn, &present, self.caller.operator()).await?;
         if present.len() != ids.len() {
             return Err(Error::internal(
                 "Null key returned for cache operation (processMenuDeleted)",
@@ -216,7 +216,7 @@ impl<'a> MenuService<'a> {
         if let Some(tenant_id) = self.caller.tenant.id()
             && let Some(allowed) = tenant_service::get_tenant_menu_ids(db, tenant_id).await?
         {
-            menus.retain(|menu| allowed.contains(&menu.id));
+            menus.retain(|menu| allowed.contains(menu.id));
         }
         Ok(menus)
     }

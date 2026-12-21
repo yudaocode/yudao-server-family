@@ -66,6 +66,13 @@ pub fn with_sanitize_keys<S: Clone + Send + Sync + 'static>(
     }))
 }
 
+/// 响应扩展：请求已经匹配到处理器（axum 路由模式，含 `/admin-api`、`/app-api` 前缀），对应 Java
+/// `ApiAccessLogInterceptor` 已执行、`ApiAccessLogFilter` 能取到 `HandlerMethod`。由
+/// [`crate::security::Access::apply`] 在登录与租户过滤之后、切换租户之前写入：过滤器阶段结束的请求（未登录、
+/// 租户校验失败）与没有匹配到路由的请求（404、405）没有它，访问日志不带模块、操作名与操作分类。
+#[derive(Debug, Clone)]
+pub struct HandlerResolved(pub std::sync::Arc<str>);
+
 /// 访问日志的一行，对应 `infra_api_access_log`。
 #[derive(Debug, Clone)]
 pub struct ApiAccessLog {
@@ -76,9 +83,15 @@ pub struct ApiAccessLog {
     pub application_name: String,
     pub request_method: String,
     pub request_url: String,
-    pub request_params: String,
+    /// `@ApiAccessLog(requestEnable = false)` 时为 `None`（列为 NULL）。
+    pub request_params: Option<String>,
     pub user_ip: String,
     pub user_agent: String,
+    /// `@Tag.name`；没有匹配到处理器时为 `None`。
+    pub operate_module: Option<String>,
+    /// `@Operation.summary`；没有匹配到处理器时为 `None`。
+    pub operate_name: Option<String>,
+    /// 没有匹配到处理器时为 `None`（不写，取列默认值 0）。
     pub operate_type: Option<i16>,
     pub begin_time: NaiveDateTime,
     pub end_time: NaiveDateTime,

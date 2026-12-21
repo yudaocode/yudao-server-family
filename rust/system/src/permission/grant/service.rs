@@ -1,31 +1,63 @@
 //! 授权的写入，对应 Java `PermissionServiceImpl#assignRoleMenu`、`assignUserRole` 与
 //! `RoleMenuMapper#selectListByRoleId`。
+//!
+//! 集合按 Java `Set<Long>` 处理（[`JavaLongSet`]）：库里的关联经 `convertSet` 得 `HashSet`，新增与删除按 Hutool
+//! `CollUtil.subtract` 的遍历顺序计算，新增的关联按该顺序批量插入（决定自增编号的先后）。请求里的 `null` 成员
+//! 走到新增时，Java 插入 `NULL` 违反非空约束、整个事务回滚，这里在插入前按系统异常返回，同样不改库。
 
-use std::collections::BTreeSet;
-
-use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
-use yudao_framework::Result;
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+};
+use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::db::{mark_deleted, not_deleted};
 use yudao_framework::tenant::TenantCtx;
+use yudao_framework::{Error, Result};
 
 use crate::entity::{role_menu, user_role};
 use crate::permission::service::user_role_ids;
 
-/// 角色在租户内授予的菜单编号，对应 `RoleMenuMapper#selectListByRoleId`。
+/// 角色在租户内授予的菜单编号，对应 `RoleMenuMapper#selectListByRoleId` 后 `convertSet`。
 pub(crate) async fn get_role_menu_ids<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     role_id: i64,
-) -> Result<BTreeSet<i64>> {
-    Ok(role_menu::Entity::find()
-        .filter(role_menu::Column::RoleId.eq(role_id))
-        .filter(tenant.condition(role_menu::Column::TenantId))
-        .filter(not_deleted(role_menu::Entity))
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|row| row.menu_id)
-        .collect())
+) -> Result<JavaLongSet> {
+    Ok(JavaLongSet::from_ids(
+        role_menu::Entity::find()
+            .filter(role_menu::Column::RoleId.eq(role_id))
+            .filter(tenant.condition(role_menu::Column::TenantId))
+            .filter(not_deleted(role_menu::Entity))
+            .order_by_asc(role_menu::Column::Id)
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|row| row.menu_id),
+    ))
+}
+
+/// 用户在租户内的角色编号集合（`convertSet(userRoleMapper.selectListByUserId(userId))`）。
+pub(crate) async fn get_user_role_ids<C: ConnectionTrait>(
+    db: &C,
+    tenant: &TenantCtx,
+    user_id: i64,
+) -> Result<JavaLongSet> {
+    Ok(JavaLongSet::from_ids(
+        user_role_ids(db, tenant, user_id).await?,
+    ))
+}
+
+/// 新增的编号：含 `null` 时按 Java 插入 `NULL` 失败处理。
+fn create_ids(create: &[Option<i64>], column: &str) -> Result<Vec<i64>> {
+    create
+        .iter()
+        .map(|id| {
+            id.ok_or_else(|| {
+                Error::internal(format!(
+                    "{column} 为 null（Java 批量插入违反非空约束，整体回滚）"
+                ))
+            })
+        })
+        .collect()
 }
 
 /// Java `assignRoleMenu`：按差集新增与删除，交集不动。不校验角色和菜单。
@@ -34,11 +66,11 @@ pub(crate) async fn assign_role_menu<C: ConnectionTrait>(
     tenant: &TenantCtx,
     operator: Option<String>,
     role_id: i64,
-    menu_ids: &BTreeSet<i64>,
+    menu_ids: &JavaLongSet,
 ) -> Result<()> {
     let existing = get_role_menu_ids(db, tenant, role_id).await?;
-    let create: Vec<i64> = menu_ids.difference(&existing).copied().collect();
-    let delete: Vec<i64> = existing.difference(menu_ids).copied().collect();
+    let create = create_ids(&menu_ids.subtract(&existing), "menu_id")?;
+    let delete: Vec<i64> = existing.subtract(menu_ids).into_iter().flatten().collect();
     if !create.is_empty() {
         let now = yudao_framework::common::util::time::now();
         let tenant_id = tenant.insert_id()?;
@@ -74,14 +106,11 @@ pub(crate) async fn assign_user_role<C: ConnectionTrait>(
     tenant: &TenantCtx,
     operator: Option<String>,
     user_id: i64,
-    role_ids: &BTreeSet<i64>,
+    role_ids: &JavaLongSet,
 ) -> Result<()> {
-    let existing: BTreeSet<i64> = user_role_ids(db, tenant, user_id)
-        .await?
-        .into_iter()
-        .collect();
-    let create: Vec<i64> = role_ids.difference(&existing).copied().collect();
-    let delete: Vec<i64> = existing.difference(role_ids).copied().collect();
+    let existing = get_user_role_ids(db, tenant, user_id).await?;
+    let create = create_ids(&role_ids.subtract(&existing), "role_id")?;
+    let delete: Vec<i64> = existing.subtract(role_ids).into_iter().flatten().collect();
     if !create.is_empty() {
         let now = yudao_framework::common::util::time::now();
         let tenant_id = tenant.insert_id()?;

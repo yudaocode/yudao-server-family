@@ -7,16 +7,17 @@ use sea_orm::{
 };
 use yudao_framework::Result;
 use yudao_framework::datapermission::DataScope;
-use yudao_framework::db::{mark_deleted, not_deleted, select_one};
+use yudao_framework::db::{mark_deleted_by, not_deleted, select_one};
 use yudao_framework::tenant::TenantCtx;
 
 use crate::entity::dept::{ActiveModel, Column, Entity, Model};
 
-fn scoped(tenant: &TenantCtx, scope: &DataScope) -> sea_orm::Select<Entity> {
-    Entity::find()
+/// 数据范围的部门编号含 `null` 时报系统异常（见 [`DataScope::dept_condition`]）。
+fn scoped(tenant: &TenantCtx, scope: &DataScope) -> Result<sea_orm::Select<Entity>> {
+    Ok(Entity::find()
         .filter(tenant.condition(Column::TenantId))
-        .filter(scope.dept_condition(Column::Id))
-        .filter(not_deleted(Entity))
+        .filter(scope.dept_condition(Column::Id)?)
+        .filter(not_deleted(Entity)))
 }
 
 pub(crate) async fn select_by_id<C: ConnectionTrait>(
@@ -25,7 +26,7 @@ pub(crate) async fn select_by_id<C: ConnectionTrait>(
     scope: &DataScope,
     id: i64,
 ) -> Result<Option<Model>> {
-    Ok(scoped(tenant, scope)
+    Ok(scoped(tenant, scope)?
         .filter(Column::Id.eq(id))
         .one(db)
         .await?)
@@ -40,7 +41,7 @@ pub(crate) async fn select_by_ids<C: ConnectionTrait>(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(scoped(tenant, scope)
+    Ok(scoped(tenant, scope)?
         .filter(Column::Id.is_in(ids.iter().copied()))
         .all(db)
         .await?)
@@ -54,7 +55,7 @@ pub(crate) async fn select_list<C: ConnectionTrait>(
     name: Option<&str>,
     status: Option<i32>,
 ) -> Result<Vec<Model>> {
-    let mut select = scoped(tenant, scope);
+    let mut select = scoped(tenant, scope)?;
     if let Some(name) = name.filter(|name| !name.is_empty()) {
         select = select.filter(Column::Name.contains(name));
     }
@@ -72,7 +73,7 @@ pub(crate) async fn select_by_parent_id_and_name<C: ConnectionTrait>(
     name: &str,
 ) -> Result<Option<Model>> {
     select_one(
-        scoped(tenant, scope)
+        scoped(tenant, scope)?
             .filter(Column::ParentId.eq(parent_id))
             .filter(Column::Name.eq(name)),
         db,
@@ -86,7 +87,7 @@ pub(crate) async fn count_by_parent_id<C: ConnectionTrait>(
     scope: &DataScope,
     parent_id: i64,
 ) -> Result<u64> {
-    Ok(scoped(tenant, scope)
+    Ok(scoped(tenant, scope)?
         .filter(Column::ParentId.eq(parent_id))
         .count(db)
         .await?)
@@ -101,7 +102,7 @@ pub(crate) async fn select_list_by_parent_id<C: ConnectionTrait>(
     if parent_ids.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(scoped(tenant, scope)
+    Ok(scoped(tenant, scope)?
         .filter(Column::ParentId.is_in(parent_ids.iter().copied()))
         .all(db)
         .await?)
@@ -146,7 +147,7 @@ pub(crate) async fn update_by_id<C: ConnectionTrait>(
     Ok(update
         .filter(Column::Id.eq(id))
         .filter(tenant.condition(Column::TenantId))
-        .filter(scope.dept_condition(Column::Id))
+        .filter(scope.dept_condition(Column::Id)?)
         .filter(not_deleted(Entity))
         .exec(db)
         .await?
@@ -158,15 +159,16 @@ pub(crate) async fn delete_by_ids<C: ConnectionTrait>(
     tenant: &TenantCtx,
     scope: &DataScope,
     ids: &[i64],
+    operator: Option<String>,
 ) -> Result<u64> {
     if ids.is_empty() {
         return Ok(0);
     }
-    // MyBatis-Plus `deleteById(id)` 只置 `deleted = 1`，不填充 updater
-    Ok(mark_deleted(Entity::update_many())
+    // MyBatis-Plus `deleteById`/`deleteByIds` 带更新填充：写 updater 与 update_time
+    Ok(mark_deleted_by(Entity::update_many(), operator)
         .filter(Column::Id.is_in(ids.iter().copied()))
         .filter(tenant.condition(Column::TenantId))
-        .filter(scope.dept_condition(Column::Id))
+        .filter(scope.dept_condition(Column::Id)?)
         .exec(db)
         .await?
         .rows_affected)

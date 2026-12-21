@@ -68,7 +68,7 @@ async fn delete_config(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("infra:config:delete").await?;
-    service::delete_config(&ctx.db, id).await?;
+    service::delete_config(&ctx.db, auth.operator(), id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -78,9 +78,11 @@ async fn delete_config_list(
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
+    let ids = params.required_long_list("ids")?;
     auth.has_permission("infra:config:delete").await?;
-    service::delete_config_list(&ctx.db, &ids).await?;
+    // 空集合在 service 的 selectByIds 处报错（权限判定之后）
+    let ids = yudao_framework::db::select_ids(&ids)?;
+    service::delete_config_list(&ctx.db, auth.operator(), &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 

@@ -69,9 +69,10 @@ pub(super) async fn delete_post<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     id: i64,
+    operator: Option<String>,
 ) -> Result<()> {
     validate_post_exists(db, tenant, Some(id)).await?;
-    repo::delete_by_ids(db, tenant, &[id]).await?;
+    repo::delete_by_ids(db, tenant, &[id], operator).await?;
     Ok(())
 }
 
@@ -80,8 +81,9 @@ pub(super) async fn delete_post_list<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     ids: &[i64],
+    operator: Option<String>,
 ) -> Result<()> {
-    repo::delete_by_ids(db, tenant, ids).await?;
+    repo::delete_by_ids(db, tenant, ids, operator).await?;
     Ok(())
 }
 
@@ -159,20 +161,21 @@ pub(crate) async fn get_post_list<C: ConnectionTrait>(
     repo::select_by_ids(db, tenant, ids).await
 }
 
-/// Java `validatePostList(ids)`：逐个检查存在且启用。
+/// Java `validatePostList(ids)`：按集合的遍历顺序逐个检查存在且启用；`null` 成员查不到，报岗位不存在。
 pub(crate) async fn validate_post_list<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
-    ids: &[i64],
+    ids: &[Option<i64>],
 ) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    let posts = repo::select_by_ids(db, tenant, ids).await?;
+    let present: Vec<i64> = ids.iter().flatten().copied().collect();
+    let posts = repo::select_by_ids(db, tenant, &present).await?;
     for id in ids {
         let post = posts
             .iter()
-            .find(|post| post.id == *id)
+            .find(|post| Some(post.id) == *id)
             .ok_or_else(|| Error::service(POST_NOT_FOUND))?;
         if post.status != common_status::ENABLE {
             return Err(Error::service_args(POST_NOT_ENABLE, &[&post.name]));

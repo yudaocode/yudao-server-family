@@ -87,7 +87,13 @@ pub(super) async fn send(
         .get_auth_mechanism(&mechanisms)
         .is_some()
     {
-        let credentials = Credentials::new(account.username.clone(), account.password.clone());
+        // Hutool MailAccount#defaultIfEmpty：用户名 StrUtil.isBlank 时用发件邮箱认证
+        let username = if account.username.chars().all(is_hutool_blank_char) {
+            account.mail.clone()
+        } else {
+            account.username.clone()
+        };
+        let credentials = Credentials::new(username, account.password.clone());
         within(step, "认证", connection.auth(&mechanisms, &credentials)).await?;
     }
     within(
@@ -159,10 +165,52 @@ fn build_message(
     Ok((email, message_id))
 }
 
+/// hutool `CharUtil.isBlankChar`：`Character.isWhitespace`、`Character.isSpaceChar`，
+/// 以及 U+FEFF、U+202A、U+0000、U+3164、U+2800、U+200C、U+180E。
+fn is_hutool_blank_char(c: char) -> bool {
+    matches!(
+        c,
+        '\t'..='\r'
+            | '\u{1c}'..='\u{1f}'
+            | ' '
+            | '\u{a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{3000}'
+            | '\u{feff}'
+            | '\u{202a}'
+            | '\u{0}'
+            | '\u{3164}'
+            | '\u{2800}'
+            | '\u{200c}'
+            | '\u{180e}'
+    )
+}
+
+/// 错误链里的 io 错误是 ConnectionRefused（只用于归类，文案不含底层原文）。
+fn refused(error: &lettre::transport::smtp::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>()
+            && io.kind() == std::io::ErrorKind::ConnectionRefused
+        {
+            return true;
+        }
+        source = cause.source();
+    }
+    false
+}
+
 /// lettre 错误归一化：只取错误种类与应答码，丢弃回复文本与底层错误链。
 fn classify(step: &str, error: &lettre::transport::smtp::Error) -> SendFailure {
     let reason = if error.is_timeout() {
         "超时"
+    } else if refused(error) {
+        "服务器拒绝连接"
     } else if error.is_tls() {
         "TLS 握手或证书校验失败"
     } else if error.is_permanent() {

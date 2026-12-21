@@ -21,6 +21,9 @@ use yudao_module_system::Ctx;
 /// 管理端接口前缀，对应 Java `yudao.web.admin-api.prefix`。
 const ADMIN_API_PREFIX: &str = "/admin-api";
 
+/// 用户 App 端接口前缀，对应 Java `yudao.web.app-api.prefix`。
+const APP_API_PREFIX: &str = "/app-api";
+
 /// 应用名，写入 API 日志，对应 Java `spring.application.name`。
 const APPLICATION_NAME: &str = "yudao-server";
 
@@ -101,7 +104,11 @@ pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
     let scheduler = infra.scheduler().clone();
     let security = yudao_module_system::security(ctx.clone());
     let router = Router::new()
-        .nest(ADMIN_API_PREFIX, yudao_module_system::admin_router(ctx))
+        .nest(
+            ADMIN_API_PREFIX,
+            yudao_module_system::admin_router(ctx.clone()),
+        )
+        .nest(APP_API_PREFIX, yudao_module_system::app_router(ctx))
         .nest(ADMIN_API_PREFIX, yudao_module_infra::admin_router(infra))
         .merge(websocket.router())
         .merge(sse.router())

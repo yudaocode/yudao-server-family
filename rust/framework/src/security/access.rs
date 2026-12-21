@@ -396,6 +396,11 @@ impl Authorize {
         )
         .await
     }
+
+    /// 审计字段 `creator`/`updater`：登录用户编号（同 [`Caller::operator`](super::Caller::operator)）。
+    pub fn operator(&self) -> Option<String> {
+        Some(self.user.id.to_string())
+    }
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Authorize {

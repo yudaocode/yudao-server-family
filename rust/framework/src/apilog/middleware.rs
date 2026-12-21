@@ -5,7 +5,6 @@ use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::Method;
 use axum::http::header::CONTENT_TYPE;
 use axum::middleware::Next;
 use axum::response::Response;
@@ -13,10 +12,11 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
 use super::access::{
-    AccessLogDisabled, AccessLogOperateType, AccessLogSanitizeKeys, ApiAccessLog, ResultMeta,
+    AccessLogDisabled, AccessLogOperateType, AccessLogSanitizeKeys, ApiAccessLog, HandlerResolved,
+    ResultMeta,
 };
 use super::error::{ApiErrorLog, InternalErrorInfo};
-use super::operate_type;
+use super::routes;
 use crate::common::exception::Result;
 use crate::common::util::time::now;
 use crate::security::{BoxFuture, LoginUser, TenantContext};
@@ -79,16 +79,6 @@ impl ApiLog {
 
 fn is_api(path: &str) -> bool {
     path.starts_with("/admin-api") || path.starts_with("/app-api")
-}
-
-fn operate_type_of(method: &Method) -> i16 {
-    match *method {
-        Method::GET => operate_type::GET,
-        Method::POST => operate_type::CREATE,
-        Method::PUT => operate_type::UPDATE,
-        Method::DELETE => operate_type::DELETE,
-        _ => operate_type::OTHER,
-    }
 }
 
 /// 递归删除脱敏字段。
@@ -287,13 +277,32 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
     };
     let mut query = param_map(&query_string, form.as_deref());
     let mut body = json.as_deref().and_then(body_json);
-    if let Some(AccessLogSanitizeKeys(keys)) = response.extensions().get().copied() {
+    // 匹配到处理器时才有 Java 路由的元数据（ApiAccessLogFilter 取 HandlerMethod 上的注解）
+    let resolved = response.extensions().get::<HandlerResolved>().is_some();
+    let route = response
+        .extensions()
+        .get::<HandlerResolved>()
+        .and_then(|matched| routes::lookup(&method, &matched.0));
+    let route_keys = response
+        .extensions()
+        .get::<AccessLogSanitizeKeys>()
+        .map(|keys| keys.0)
+        .unwrap_or_default();
+    for keys in [
+        route.map(|route| route.sanitize_keys).unwrap_or_default(),
+        routes::family_sanitize_keys(&path),
+        route_keys,
+    ] {
+        if keys.is_empty() {
+            continue;
+        }
         for value in [&mut query, &mut body].into_iter().flatten() {
             sanitize_extra(value, keys);
         }
     }
-    let access_enable =
-        state.access_enable && response.extensions().get::<AccessLogDisabled>().is_none();
+    let access_enable = state.access_enable
+        && response.extensions().get::<AccessLogDisabled>().is_none()
+        && !route.is_some_and(|route| route.disabled);
     let user = response.extensions().get::<LoginUser>().cloned();
     let tenant_id = response
         .extensions()
@@ -352,7 +361,11 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
         let (result_code, result_msg) = result
             .map(|meta| (meta.code, meta.msg))
             .unwrap_or((0, String::new()));
-        let params = request_params(to_json_string(&query), to_json_string(&body));
+        // `@ApiAccessLog(requestEnable = false)`：不记请求参数（列为 NULL）
+        let params = (!route.is_some_and(|route| route.request_disabled)).then(|| {
+            let params = request_params(to_json_string(&query), to_json_string(&body));
+            max_length(params, REQUEST_PARAMS_MAX)
+        });
         let log = ApiAccessLog {
             trace_id: String::new(),
             user_id,
@@ -361,10 +374,15 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
             application_name: state.application_name.to_string(),
             request_method: method.to_string(),
             request_url: path,
-            request_params: max_length(params, REQUEST_PARAMS_MAX),
+            request_params: params,
             user_ip: client.ip,
             user_agent: client.user_agent,
-            operate_type: Some(explicit_operate_type.unwrap_or_else(|| operate_type_of(&method))),
+            operate_module: route.map(|route| route.module.to_owned()),
+            operate_name: route.map(|route| route.name.to_owned()),
+            // 过滤器阶段结束（未登录、租户校验失败）与没有匹配到路由（404、405）时不写，取列默认值 0
+            operate_type: resolved.then(|| {
+                explicit_operate_type.unwrap_or_else(|| routes::operate_type_of(route, &method))
+            }),
             begin_time: begin,
             end_time: now(),
             duration: i32::try_from(started.elapsed().as_millis()).unwrap_or(i32::MAX),
@@ -437,10 +455,10 @@ mod tests {
 
     impl ApiLogWriter for Collected {
         fn write_access(&self, log: ApiAccessLog) -> BoxFuture<'_, Result<()>> {
-            self.0
-                .lock()
-                .unwrap()
-                .push(format!("access {}", log.request_params));
+            self.0.lock().unwrap().push(format!(
+                "access {}",
+                log.request_params.unwrap_or_default()
+            ));
             Box::pin(async { Ok(()) })
         }
         fn write_error(&self, log: ApiErrorLog) -> BoxFuture<'_, Result<()>> {
@@ -676,6 +694,139 @@ mod tests {
             1,
             "{stored:?}"
         );
+    }
+
+    /// 收集访问日志本身。
+    #[derive(Clone, Default)]
+    struct AccessRows(Arc<Mutex<Vec<ApiAccessLog>>>);
+
+    impl ApiLogWriter for AccessRows {
+        fn write_access(&self, log: ApiAccessLog) -> BoxFuture<'_, Result<()>> {
+            self.0.lock().unwrap().push(log);
+            Box::pin(async { Ok(()) })
+        }
+        fn write_error(&self, _log: ApiErrorLog) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// 匹配到处理器的请求取 Java 路由表的模块、操作名、操作分类与开关；过滤器阶段结束、没有匹配到路由的
+    /// 请求三列都不写；家族多删的键按请求路径删除，与是否匹配无关。
+    #[tokio::test]
+    async fn handler_metadata_only_after_resolution() {
+        use axum::extract::MatchedPath;
+        use axum::http::Method;
+        use axum::response::IntoResponse;
+        use axum::routing::{get, post};
+        use tower::ServiceExt;
+
+        use crate::apilog::HandlerResolved;
+
+        let rows = AccessRows::default();
+        let state = ApiLog::new(rows.clone(), true, "test");
+        // 模拟登录过滤：带 `reject` 头的请求在匹配处理器之前返回；其余写入匹配到的路由模式
+        let resolve = |request: Request, next: Next| async move {
+            if request.headers().contains_key("reject") {
+                return axum::http::StatusCode::UNAUTHORIZED.into_response();
+            }
+            let matched = request.extensions().get::<MatchedPath>().cloned();
+            let mut response = next.run(request).await;
+            if let Some(matched) = matched {
+                response
+                    .extensions_mut()
+                    .insert(HandlerResolved(matched.as_str().into()));
+            }
+            response
+        };
+        let app = Router::new()
+            .route(
+                "/admin-api/system/auth/get-permission-info",
+                get(|| async { "ok" }),
+            )
+            .route(
+                "/admin-api/system/auth/create-qrcode",
+                post(|| async { "ok" }),
+            )
+            .route(
+                "/admin-api/system/notify-message/get-unread-count",
+                get(|| async { "0" }),
+            )
+            .route("/admin-api/infra/config/create", post(|| async { "ok" }))
+            .route_layer(axum::middleware::from_fn(resolve))
+            .layer(axum::middleware::from_fn_with_state(state, api_log));
+        let send = |method: Method, uri: &str, reject: bool, body: &str| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(CONTENT_TYPE, "application/json")
+                .header("user-agent", uri)
+                .body(Body::from(body.to_owned()))
+                .unwrap();
+            if reject {
+                request
+                    .headers_mut()
+                    .insert("reject", axum::http::HeaderValue::from_static("1"));
+            }
+            app.clone().oneshot(request)
+        };
+        let config = r#"{"key":"k","value":"fixture-config-value"}"#;
+        for (method, uri, reject, body) in [
+            (Method::GET, "/admin-api/system/auth/get-permission-info", false, ""),
+            (Method::HEAD, "/admin-api/system/auth/get-permission-info?h", false, ""),
+            (Method::GET, "/admin-api/system/auth/get-permission-info?r", true, ""),
+            (Method::POST, "/admin-api/system/auth/create-qrcode", false, "{}"),
+            (Method::GET, "/admin-api/system/notify-message/get-unread-count", false, ""),
+            (Method::POST, "/admin-api/infra/config/create", false, config),
+            (Method::POST, "/admin-api/infra/config/create?r", true, config),
+            (Method::PUT, "/admin-api/infra/config/create?m", false, config),
+            (Method::GET, "/admin-api/missing", false, ""),
+        ] {
+            send(method, uri, reject, body).await.unwrap();
+        }
+        for _ in 0..50 {
+            if rows.0.lock().unwrap().len() >= 8 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let mut stored = rows.0.lock().unwrap().clone();
+        stored.sort_by(|a, b| a.user_agent.cmp(&b.user_agent));
+        let summary: Vec<_> = stored
+            .iter()
+            .map(|log| {
+                (
+                    log.request_method.as_str(),
+                    log.user_agent.as_str(),
+                    log.operate_module.as_deref(),
+                    log.operate_name.as_deref(),
+                    log.operate_type,
+                    log.request_params.is_some(),
+                )
+            })
+            .collect();
+        let auth = Some("管理后台 - 认证");
+        let info = Some("获取登录用户的权限信息");
+        let config_module = Some("管理后台 - 参数配置");
+        // 未读数关闭了访问日志，不出现
+        assert_eq!(
+            summary,
+            vec![
+                ("POST", "/admin-api/infra/config/create", config_module, Some("创建参数配置"), Some(2), true),
+                ("PUT", "/admin-api/infra/config/create?m", None, None, None, true),
+                ("POST", "/admin-api/infra/config/create?r", None, None, None, true),
+                ("GET", "/admin-api/missing", None, None, None, true),
+                ("POST", "/admin-api/system/auth/create-qrcode", auth, Some("生成扫码登录二维码"), Some(2), false),
+                ("GET", "/admin-api/system/auth/get-permission-info", auth, info, Some(1), true),
+                ("HEAD", "/admin-api/system/auth/get-permission-info?h", auth, info, Some(0), true),
+                ("GET", "/admin-api/system/auth/get-permission-info?r", None, None, None, true),
+            ]
+        );
+        for log in stored.iter().filter(|log| log.request_url.ends_with("/config/create")) {
+            let params = log.request_params.as_deref().unwrap();
+            assert!(!params.contains("fixture-config-value"), "{params}");
+            assert!(params.contains(r#"\"key\":\"k\""#), "{params}");
+        }
     }
 
     #[test]

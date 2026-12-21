@@ -32,7 +32,7 @@ use yudao_framework::common::exception::global;
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::{JsonDateTime, now};
-use yudao_framework::db::{SequenceTables, mark_deleted, not_deleted};
+use yudao_framework::db::{SequenceTables, mark_deleted, mark_deleted_by, not_deleted};
 use yudao_framework::security::LoginUser;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
@@ -40,7 +40,9 @@ use yudao_framework::{Error, Result};
 
 use super::client::{has_text, valid_client};
 use crate::Ctx;
-use crate::entity::{oauth2_access_token as access, oauth2_refresh_token as refresh};
+use crate::entity::{
+    oauth2_access_token as access, oauth2_code as code, oauth2_refresh_token as refresh,
+};
 use crate::enums::error_code::AUTH_LOGIN_USER_DISABLED;
 use crate::user;
 
@@ -404,6 +406,7 @@ pub(crate) async fn refresh_access_token(
     tenant: &TenantCtx,
     token: &str,
     client_id: &str,
+    operator: Option<&str>,
 ) -> Result<access::Model> {
     let invalid = || Error::of(global::BAD_REQUEST.code, INVALID_REFRESH_TOKEN);
     let refresh_token = select_refresh_token(&ctx.db, &GLOBAL_LOOKUP, token, false)
@@ -426,10 +429,17 @@ pub(crate) async fn refresh_access_token(
     }
     if is_expired(refresh_token.expires_time) {
         let txn = ctx.db.begin().await?;
-        // 刷新接口免登录，没有当前登录用户：删除的访问令牌行 `updater` 写 NULL（同 Java 填充）
+        // 访问令牌逐个 deleteById、刷新令牌 deleteById：都按更新填充写 update_time 与 updater
+        // （请求带有效访问令牌时为该登录用户，匿名刷新为 NULL）
         let mut removed =
-            remove_access_tokens_by_refresh_token(&txn, &owned, token, None, None).await?;
-        if remove_refresh_token(&txn, &owned, token).await? {
+            remove_access_tokens_by_refresh_token(&txn, &owned, token, None, operator).await?;
+        let rows = mark_deleted_by(refresh::Entity::update_many(), operator.map(str::to_owned))
+            .filter(refresh::Column::Id.eq(refresh_token.id))
+            .filter(owned.condition(refresh::Column::TenantId))
+            .exec(&txn)
+            .await?
+            .rows_affected;
+        if rows > 0 {
             removed.push(token.to_owned());
         }
         txn.commit().await?;
@@ -584,15 +594,29 @@ pub(crate) async fn get_access_token_page<C: ConnectionTrait>(
 ///
 /// 调用方已在同一事务里更新了用户行（禁用、删除），与签发方的用户行共享锁串行；这里再用加锁读取，
 /// 确保能看到签发方刚提交的令牌。
+///
+/// 按 Java 先查授权码、刷新令牌、访问令牌，再按主键删除授权码（`deleteByIds`）、访问令牌（逐个 `deleteById`）、
+/// 刷新令牌（`deleteByIds`）：都带更新填充，`updater` 为操作的管理员（`operator`）。
 pub(crate) async fn remove_user_tokens<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     user_ids: &[i64],
     kind: i16,
+    operator: Option<String>,
 ) -> Result<Vec<String>> {
     if user_ids.is_empty() {
         return Ok(Vec::new());
     }
+    let code_ids: Vec<i64> = code::Entity::find()
+        .select_only()
+        .column(code::Column::Id)
+        .filter(code::Column::UserId.is_in(user_ids.iter().copied()))
+        .filter(code::Column::UserType.eq(kind))
+        .filter(tenant.condition(code::Column::TenantId))
+        .filter(not_deleted(code::Entity))
+        .into_tuple()
+        .all(db)
+        .await?;
     let refresh_tokens = refresh::Entity::find()
         .filter(refresh::Column::UserId.is_in(user_ids.iter().copied()))
         .filter(refresh::Column::UserType.eq(kind))
@@ -609,17 +633,24 @@ pub(crate) async fn remove_user_tokens<C: ConnectionTrait>(
         .lock_exclusive()
         .all(db)
         .await?;
+    if !code_ids.is_empty() {
+        mark_deleted_by(code::Entity::update_many(), operator.clone())
+            .filter(code::Column::Id.is_in(code_ids))
+            .filter(tenant.condition(code::Column::TenantId))
+            .exec(db)
+            .await?;
+    }
     let mut access_ids: Vec<i64> = tokens.iter().map(|token| token.id).collect();
     access_ids.sort_unstable();
     if !access_ids.is_empty() {
-        mark_deleted(access::Entity::update_many())
+        mark_deleted_by(access::Entity::update_many(), operator.clone())
             .filter(access::Column::Id.is_in(access_ids))
             .filter(tenant.condition(access::Column::TenantId))
             .exec(db)
             .await?;
     }
     if !refresh_tokens.is_empty() {
-        mark_deleted(refresh::Entity::update_many())
+        mark_deleted_by(refresh::Entity::update_many(), operator)
             .filter(refresh::Column::Id.is_in(refresh_tokens.iter().map(|token| token.id)))
             .filter(tenant.condition(refresh::Column::TenantId))
             .exec(db)

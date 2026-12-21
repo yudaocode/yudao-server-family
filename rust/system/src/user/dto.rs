@@ -1,10 +1,10 @@
-use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::{Validate, ValidationErrors};
+use yudao_framework::common::util::java_set::JavaLongSet;
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::common::validation::{
@@ -12,7 +12,7 @@ use yudao_framework::common::validation::{
 };
 
 use crate::entity::user;
-use crate::support::parse_long_set;
+use crate::support::json_long_set;
 
 static USERNAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[a-zA-Z0-9]{4,30}$").expect("合法的正则"));
@@ -28,7 +28,8 @@ pub(crate) struct UserSaveReqVo {
     pub nickname: Option<String>,
     pub remark: Option<String>,
     pub dept_id: Option<i64>,
-    pub post_ids: Option<BTreeSet<i64>>,
+    /// `Set<Long>`：`HashSet` 的成员与遍历顺序，`null` 成员在岗位校验时报不存在。
+    pub post_ids: Option<JavaLongSet>,
     pub email: Option<String>,
     pub mobile: Option<String>,
     pub sex: Option<i32>,
@@ -139,7 +140,7 @@ pub(crate) struct UserRespVo {
     pub remark: Option<String>,
     pub dept_id: Option<JsonLong>,
     pub dept_name: Option<String>,
-    pub post_ids: Option<Vec<JsonLong>>,
+    pub post_ids: Option<Vec<Option<JsonLong>>>,
     pub email: Option<String>,
     pub mobile: Option<String>,
     pub sex: Option<i32>,
@@ -152,16 +153,7 @@ pub(crate) struct UserRespVo {
 
 impl UserRespVo {
     pub(crate) fn new(user: user::Model, dept_name: Option<String>) -> Self {
-        let post_ids = user
-            .post_ids
-            .as_deref()
-            .filter(|text| !text.trim().is_empty())
-            .map(|text| {
-                parse_long_set(Some(text))
-                    .into_iter()
-                    .map(JsonLong)
-                    .collect()
-            });
+        let post_ids = json_long_set(user.post_ids.as_deref());
         Self {
             id: JsonLong(user.id),
             username: user.username,

@@ -15,6 +15,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use chrono::NaiveDateTime;
 use redis::Script;
@@ -146,7 +147,28 @@ pub(crate) fn code_tenant_id(tenant: &TenantCtx) -> Result<i64> {
 
 /// Java `SmsCodeServiceImpl#sendSmsCode`：创建验证码并按场景的模板发送（`userId`、`userType` 为空）。
 /// 短信日志遮蔽 `code` 参数（Java 原样记录，持有日志查询权限即可读到有效验证码）。验证码绑定 `tenant`。
+///
+/// 签发与发送在独立任务里完成：客户端中途断开时 axum 丢弃处理器的 future，验证码已写入就必须照常发送（Java 的
+/// 事务与异步发送也不随连接断开回滚）。同一手机号的签发串行，见 [`SendLock`]。
 pub(crate) async fn send_sms_code(
+    ctx: &Ctx,
+    tenant: &TenantCtx,
+    mobile: &str,
+    scene: i32,
+    create_ip: &str,
+) -> Result<()> {
+    let ctx = ctx.clone();
+    let tenant = *tenant;
+    let mobile = mobile.to_string();
+    let create_ip = create_ip.to_string();
+    tokio::spawn(async move {
+        send_sms_code_task(&ctx, &tenant, &mobile, scene, &create_ip).await
+    })
+    .await
+    .map_err(Error::internal)?
+}
+
+async fn send_sms_code_task(
     ctx: &Ctx,
     tenant: &TenantCtx,
     mobile: &str,
@@ -157,7 +179,10 @@ pub(crate) async fn send_sms_code(
         return Err(Error::internal(format!("验证码场景({scene}) 查找不到配置")));
     };
     let tenant_id = code_tenant_id(tenant)?;
-    let code = create_sms_code(ctx, tenant_id, mobile, scene, create_ip).await?;
+    let lock = SendLock::acquire(ctx, mobile).await?;
+    let created = create_sms_code(ctx, tenant_id, mobile, scene, create_ip).await;
+    lock.release().await;
+    let code = created?;
     let params = BTreeMap::from([("code".to_string(), serde_json::Value::String(code))]);
     send_single_sms(
         ctx,
@@ -171,6 +196,95 @@ pub(crate) async fn send_sms_code(
     )
     .await?;
     Ok(())
+}
+
+const SEND_LOCK_TTL_MS: u64 = 10_000;
+const SEND_LOCK_RENEW_EVERY: Duration = Duration::from_secs(3);
+
+/// 比较令牌后续期；令牌不符（锁已丢失）不续。
+static LOCK_RENEW_SCRIPT: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then\n\
+             return redis.call('PEXPIRE', KEYS[1], ARGV[2])\n\
+         end\n\
+         return 0\n",
+    )
+});
+
+/// 比较令牌后删除，不会误删后来者的锁。
+static LOCK_RELEASE_SCRIPT: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then\n\
+             return redis.call('DEL', KEYS[1])\n\
+         end\n\
+         return 0\n",
+    )
+});
+
+/// 同一手机号的签发互斥（Java 先查最新一条再插入，并发时都通过，Rust 有意串行，见 `rust/DIFF.md`）。
+///
+/// Redis 锁带随机令牌，不等待：拿不到按发送过快拒绝。持锁期间由后台任务每 3 秒续期（有效期 10 秒），
+/// 写库再慢（等表锁、间隙锁）也不会让锁中途过期；进程异常退出时靠有效期自行释放。
+struct SendLock {
+    redis: yudao_framework::redis::RedisConnection,
+    key: String,
+    token: String,
+    renew: tokio::task::JoinHandle<()>,
+}
+
+impl SendLock {
+    async fn acquire(ctx: &Ctx, mobile: &str) -> Result<Self> {
+        let key = format!("sms_code_send_lock:{mobile}");
+        let token = format!("{:032x}", rand::random::<u128>());
+        let mut redis = ctx.redis.clone();
+        let acquired: Option<String> = redis::cmd("SET")
+            .arg(&key)
+            .arg(&token)
+            .arg("NX")
+            .arg("PX")
+            .arg(SEND_LOCK_TTL_MS)
+            .query_async(&mut redis)
+            .await?;
+        if acquired.is_none() {
+            return Err(Error::service(SMS_CODE_SEND_TOO_FAST));
+        }
+        let renew = {
+            let (mut redis, key, token) = (redis.clone(), key.clone(), token.clone());
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(SEND_LOCK_RENEW_EVERY).await;
+                    let renewed: std::result::Result<i64, _> = LOCK_RENEW_SCRIPT
+                        .key(&key)
+                        .arg(&token)
+                        .arg(SEND_LOCK_TTL_MS)
+                        .invoke_async(&mut redis)
+                        .await;
+                    if let Err(error) = renewed {
+                        tracing::warn!(%error, "短信验证码签发锁续期失败");
+                    }
+                }
+            })
+        };
+        Ok(Self {
+            redis,
+            key,
+            token,
+            renew,
+        })
+    }
+
+    /// 停止续期并释放；失败只记日志，锁最迟在有效期后自行过期。
+    async fn release(mut self) {
+        self.renew.abort();
+        let released: std::result::Result<i64, _> = LOCK_RELEASE_SCRIPT
+            .key(&self.key)
+            .arg(&self.token)
+            .invoke_async(&mut self.redis)
+            .await;
+        if let Err(error) = released {
+            tracing::warn!(%error, "短信验证码签发锁释放失败");
+        }
+    }
 }
 
 /// Java `createSmsCode`：发送间隔按「手机号 + 场景」、每日上限按手机号，都跨租户计算；手机号通过后再预占 IP

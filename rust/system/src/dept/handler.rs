@@ -80,7 +80,14 @@ async fn delete_dept(
     let id = params.required_long("id")?;
     auth.has_permission("system:dept:delete").await?;
     let actor = Actor::load(&ctx, caller).await?;
-    service::delete_dept(&ctx.db, &actor.caller.tenant, &actor.scope, id).await?;
+    service::delete_dept(
+        &ctx.db,
+        &actor.caller.tenant,
+        &actor.scope,
+        id,
+        actor.caller.operator(),
+    )
+    .await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -94,7 +101,14 @@ async fn delete_dept_list(
     let ids = params.required_long_list("ids")?;
     auth.has_permission("system:dept:delete").await?;
     let actor = Actor::load(&ctx, caller).await?;
-    service::delete_dept_list(&ctx.db, &actor.caller.tenant, &actor.scope, &ids).await?;
+    service::delete_dept_list(
+        &ctx.db,
+        &actor.caller.tenant,
+        &actor.scope,
+        &ids,
+        actor.caller.operator(),
+    )
+    .await?;
     Ok(CommonResult::success(Some(true)))
 }
 

@@ -9,7 +9,7 @@ use sea_orm::{
     QuerySelect, TransactionTrait,
 };
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::db::{mark_deleted, not_deleted, select_one};
+use yudao_framework::db::{mark_deleted_by, not_deleted, select_one};
 use yudao_framework::web::{paginate, validate};
 use yudao_framework::{Error, Result};
 
@@ -23,7 +23,11 @@ fn alive() -> sea_orm::Select<Entity> {
 }
 
 pub(super) async fn select_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<Model>> {
-    Ok(alive().filter(Column::Id.eq(id)).one(db).await?)
+    let model = alive().filter(Column::Id.eq(id)).one(db).await?;
+    if let Some(model) = &model {
+        check_model(model)?;
+    }
+    Ok(model)
 }
 
 async fn validate_exists<C: ConnectionTrait>(db: &C, id: Option<i64>) -> Result<Model> {
@@ -115,6 +119,15 @@ pub(super) async fn update_file_config_master(
     id: i64,
 ) -> Result<()> {
     let tx = db.begin().await?;
+    // 按编号升序排他锁住全部存活行，与删除（锁目标行）的加锁顺序一致，避免死锁
+    alive()
+        .select_only()
+        .column(Column::Id)
+        .order_by_asc(Column::Id)
+        .lock_exclusive()
+        .into_tuple::<i64>()
+        .all(&tx)
+        .await?;
     validate_exists(&tx, Some(id)).await?;
     let now = yudao_framework::common::util::time::now();
     Entity::update_many()
@@ -136,33 +149,58 @@ pub(super) async fn update_file_config_master(
     Ok(())
 }
 
-pub(super) async fn delete_file_config<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
-    let config = validate_exists(db, Some(id)).await?;
+/// 事务内按编号升序排他锁住目标行再校验，与切换主配置（锁全部存活行）串行：切换先持锁时，删除等它提交后
+/// 看到目标已是主配置而拒绝（Java 没有加锁，会把刚切成主配置的行删掉）。
+pub(super) async fn delete_file_config(
+    db: &DatabaseConnection,
+    operator: Option<String>,
+    id: i64,
+) -> Result<()> {
+    let tx = db.begin().await?;
+    let config = alive()
+        .filter(Column::Id.eq(id))
+        .lock_exclusive()
+        .one(&tx)
+        .await?
+        .ok_or_else(|| Error::service(FILE_CONFIG_NOT_EXISTS))?;
+    check_model(&config)?;
     if config.master {
         return Err(Error::service(FILE_CONFIG_DELETE_FAIL_MASTER));
     }
-    mark_deleted(Entity::update_many())
+    mark_deleted_by(Entity::update_many(), operator)
         .filter(Column::Id.eq(id))
-        .exec(db)
+        .exec(&tx)
         .await?;
+    tx.commit().await?;
     Ok(())
 }
 
-pub(super) async fn delete_file_config_list<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
+pub(super) async fn delete_file_config_list(
+    db: &DatabaseConnection,
+    operator: Option<String>,
+    ids: &[i64],
+) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
+    let tx = db.begin().await?;
     let configs = alive()
         .filter(Column::Id.is_in(ids.iter().copied()))
-        .all(db)
+        .order_by_asc(Column::Id)
+        .lock_exclusive()
+        .all(&tx)
         .await?;
+    for config in &configs {
+        check_model(config)?;
+    }
     if configs.iter().any(|config| config.master) {
         return Err(Error::service(FILE_CONFIG_DELETE_FAIL_MASTER));
     }
-    mark_deleted(Entity::update_many())
+    mark_deleted_by(Entity::update_many(), operator)
         .filter(Column::Id.is_in(ids.iter().copied()))
-        .exec(db)
+        .exec(&tx)
         .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -184,14 +222,26 @@ pub(super) async fn get_file_config_page<C: ConnectionTrait>(
         [None, Some(end)] => select.filter(Column::CreateTime.lte(end)),
         [None, None] => select,
     };
-    paginate(select.order_by_desc(Column::Id), db, page).await
+    let result = paginate(select.order_by_desc(Column::Id), db, page).await?;
+    for model in &result.list {
+        check_model(model)?;
+    }
+    Ok(result)
 }
 
+/// 读到该行时 `FileClientConfigTypeHandler` 解析 `config`：解析不了按系统异常（空白读成 null，不报错）。
+fn check_model(model: &Model) -> Result<()> {
+    ClientConfig::read_stored(&model.config).map(|_| ())
+}
+
+/// `FileClientFactory`：配置为 null（空白）或与 `storage` 对应的配置类不一致时，Java 构造客户端失败（系统异常）。
 fn client_of(config: &Model) -> Result<FileClient> {
-    Ok(FileClient::new(
-        config.id,
-        ClientConfig::parse(&config.config)?,
-    ))
+    let parsed = ClientConfig::read_stored(&config.config)?
+        .ok_or_else(|| Error::internal("文件配置的 config 为空"))?;
+    if parsed.storage != Storage::of(config.storage.into()) {
+        return Err(Error::internal("文件配置的 config 与存储器不一致"));
+    }
+    Ok(FileClient::new(config.id, parsed))
 }
 
 /// `getFileClient(id)`：配置不存在时 Java 缓存加载出 null 而抛异常（500）。
@@ -248,5 +298,6 @@ pub(super) async fn test_file_config<C: ConnectionTrait>(
 }
 
 pub(super) fn config_value(model: &Model) -> Result<serde_json::Value> {
-    Ok(ClientConfig::parse(&model.config)?.to_value())
+    Ok(ClientConfig::read_stored(&model.config)?
+        .map_or(serde_json::Value::Null, |config| config.to_value()))
 }

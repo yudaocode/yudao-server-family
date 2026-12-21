@@ -11,7 +11,7 @@ use sea_orm::{
 use serde_json::Value;
 use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::db::{find_in_set, mark_deleted, not_deleted};
+use yudao_framework::db::{find_in_set, mark_deleted_by, not_deleted};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -154,28 +154,38 @@ async fn validate_no_template<C: ConnectionTrait>(db: &C, account_id: i64) -> Re
     Ok(())
 }
 
-pub(super) async fn delete_mail_account<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
+pub(super) async fn delete_mail_account<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    id: i64,
+) -> Result<()> {
     validate_mail_account_exists(db, Some(id)).await?;
     validate_no_template(db, id).await?;
-    mark_accounts_deleted(db, &[id]).await
+    mark_accounts_deleted(db, operator, &[id]).await
 }
 
 /// 逐个校验模板引用，不校验是否存在（同 Java）。
 pub(super) async fn delete_mail_account_list<C: ConnectionTrait>(
     db: &C,
+    operator: Option<String>,
     ids: &[i64],
 ) -> Result<()> {
     for id in ids {
         validate_no_template(db, *id).await?;
     }
-    mark_accounts_deleted(db, ids).await
+    mark_accounts_deleted(db, operator, ids).await
 }
 
-async fn mark_accounts_deleted<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
+/// Java `deleteById`/`deleteByIds` 带更新填充：`updater`、`update_time`。
+async fn mark_accounts_deleted<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    ids: &[i64],
+) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    mark_deleted(mail_account::Entity::update_many())
+    mark_deleted_by(mail_account::Entity::update_many(), operator)
         .filter(mail_account::Column::Id.is_in(ids.iter().copied()))
         .exec(db)
         .await?;
@@ -341,20 +351,25 @@ pub(super) async fn update_mail_template<C: ConnectionTrait>(
     Ok(())
 }
 
-pub(super) async fn delete_mail_template<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
+pub(super) async fn delete_mail_template<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    id: i64,
+) -> Result<()> {
     validate_mail_template_exists(db, Some(id)).await?;
-    delete_mail_template_list(db, &[id]).await
+    delete_mail_template_list(db, operator, &[id]).await
 }
 
-/// 不校验是否存在（同 Java）。
+/// 不校验是否存在（同 Java）。`deleteById`/`deleteByIds` 带更新填充。
 pub(super) async fn delete_mail_template_list<C: ConnectionTrait>(
     db: &C,
+    operator: Option<String>,
     ids: &[i64],
 ) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    mark_deleted(mail_template::Entity::update_many())
+    mark_deleted_by(mail_template::Entity::update_many(), operator)
         .filter(mail_template::Column::Id.is_in(ids.iter().copied()))
         .exec(db)
         .await?;

@@ -59,7 +59,12 @@ fn java_double_decimal_string(value: f64) -> String {
             "-Infinity".to_owned()
         };
     }
-    let sign = if value.is_sign_negative() { "-" } else { "" };
+    // BigDecimal 没有负零：`Double.toString(-0.0)` 为 `-0.0`，转成 BigDecimal 后输出 `0.0`
+    let sign = if value.is_sign_negative() && value != 0.0 {
+        "-"
+    } else {
+        ""
+    };
     let abs = value.abs();
     if abs == 0.0 || (1e-3..1e7).contains(&abs) {
         let text = abs.to_string();
@@ -464,6 +469,7 @@ mod tests {
             (3.0, "3.0"),
             (12.5, "12.5"),
             (0.0, "0.0"),
+            (-0.0, "0.0"),
             (-0.5, "-0.5"),
             (1e7, "1.0E+7"),
             (12_345_678.0, "12345678"),
@@ -472,6 +478,8 @@ mod tests {
         ] {
             assert_eq!(java_double_decimal_string(value), text, "{value}");
         }
+        // 负零的列宽同 BigDecimal 的 `0.0`
+        assert_eq!(Cell::Double(-0.0).width(), Some(3));
         let mut sheet = ExcelSheet::new("数据", &headers);
         for row in rows {
             sheet.push(row);

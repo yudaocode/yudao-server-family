@@ -2,7 +2,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::multipart::MultipartError;
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Request, State};
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
@@ -18,13 +18,45 @@ use super::dto::{
     FilePresignedUrlRespVo, FileRespVo,
 };
 use super::path::{decode_url_path, is_directory_valid};
-use super::{file_config, mime, service};
+use super::{disposition, file_config, mime, service};
 use crate::InfraCtx;
 use crate::entity::file_config as file_config_entity;
 
+/// `spring.servlet.multipart.max-file-size`。
+const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
+
+/// 下载路径只有 GET（HEAD 随 GET）；其它方法与 Spring MVC 一样返回 405 的通用结果（HTTP 200）。
+async fn method_not_allowed(method: Method) -> Result<Response> {
+    Err(Error::of(
+        405,
+        format!("请求方法不正确:Request method '{method}' is not supported"),
+    ))
+}
+
+/// `/{configId}/get`、`/{configId}/get/` 也匹配 Java 的 `/get/**`，路径为空时 `Assert.notEmpty` 抛出（系统异常）。
+async fn get_file_without_path(Path(config_id): Path<String>) -> Result<Response> {
+    config_id
+        .parse::<i64>()
+        .map_err(|_| Error::invalid_param("configId 类型不正确"))?;
+    Err(Error::internal("结尾的 path 路径必须传递"))
+}
+
 pub(crate) fn admin_router() -> Router<InfraCtx> {
-    let public = Access::PERMIT_ALL_TENANT_IGNORE
-        .apply(Router::new().route("/infra/file/{config_id}/get/{*path}", get(get_file_content)));
+    let public = Access::PERMIT_ALL_TENANT_IGNORE.apply(
+        Router::new()
+            .route(
+                "/infra/file/{config_id}/get/{*path}",
+                get(get_file_content).fallback(method_not_allowed),
+            )
+            .route(
+                "/infra/file/{config_id}/get",
+                get(get_file_without_path).fallback(method_not_allowed),
+            )
+            .route(
+                "/infra/file/{config_id}/get/",
+                get(get_file_without_path).fallback(method_not_allowed),
+            ),
+    );
     let admin = Access::AUTHENTICATED.apply(
         Router::new()
             .route(
@@ -77,12 +109,24 @@ async fn upload_file(
     let mut directory: Option<String> = None;
     if let Ok(mut multipart) = Multipart::from_request(request, &()).await {
         let failed = |error: MultipartError| multipart_error(error.status(), &error);
-        while let Some(field) = multipart.next_field().await.map_err(failed)? {
-            match field.name() {
-                Some("file") if field.file_name().is_some() => {
-                    let name = field.file_name().map(str::to_owned);
-                    let bytes = field.bytes().await.map_err(failed)?;
-                    file = Some((name, bytes.to_vec()));
+        while let Some(mut field) = multipart.next_field().await.map_err(failed)? {
+            // 文件与表单字段按 Spring `ContentDisposition#parse` 区分（见 `disposition`）
+            let name = field.name().map(str::to_owned);
+            let filename = field
+                .headers()
+                .get(header::CONTENT_DISPOSITION)
+                .and_then(|value| disposition::filename(&String::from_utf8_lossy(value.as_bytes())));
+            match name.as_deref() {
+                Some("file") if filename.is_some() => {
+                    // spring.servlet.multipart.max-file-size：单个部分最多 16 MiB
+                    let mut content = Vec::new();
+                    while let Some(chunk) = field.chunk().await.map_err(failed)? {
+                        if content.len() + chunk.len() > MAX_FILE_BYTES {
+                            return Err(Error::bad_request("上传文件过大，请调整后重试".to_owned()));
+                        }
+                        content.extend_from_slice(&chunk);
+                    }
+                    file = Some((filename, content));
                 }
                 Some("directory") => {
                     directory = Some(field.text().await.map_err(failed)?);
@@ -155,7 +199,7 @@ async fn delete_file(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("infra:file:delete").await?;
-    service::delete_file(&ctx.db, id).await?;
+    service::delete_file(&ctx.db, auth.operator(), id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -167,7 +211,7 @@ async fn delete_file_list(
 ) -> Result<CommonResult<bool>> {
     let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
     auth.has_permission("infra:file:delete").await?;
-    service::delete_file_list(&ctx.db, &ids).await?;
+    service::delete_file_list(&ctx.db, auth.operator(), &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -210,6 +254,11 @@ async fn get_file_content(
         .unwrap_or_default();
     if raw.is_empty() {
         return Err(Error::internal("结尾的 path 路径必须传递"));
+    }
+    // Tomcat/Spring 在进入控制器前拒绝编码斜杠与 `.`、`..` 路径段，直接 HTTP 400（无响应体）
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("%2f") || raw.split('/').any(|segment| segment == "." || segment == "..") {
+        return Ok(StatusCode::BAD_REQUEST.into_response());
     }
     let path = decode_url_path(raw);
     let Some((filename, content)) = service::get_file_content(&ctx.db, config_id, &path).await?
@@ -289,7 +338,7 @@ async fn delete_file_config(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("infra:file-config:delete").await?;
-    file_config::delete_file_config(&ctx.db, id).await?;
+    file_config::delete_file_config(&ctx.db, auth.operator(), id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -301,7 +350,7 @@ async fn delete_file_config_list(
 ) -> Result<CommonResult<bool>> {
     let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
     auth.has_permission("infra:file-config:delete").await?;
-    file_config::delete_file_config_list(&ctx.db, &ids).await?;
+    file_config::delete_file_config_list(&ctx.db, auth.operator(), &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 

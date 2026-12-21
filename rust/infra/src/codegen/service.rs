@@ -12,7 +12,7 @@ use sea_orm::{
     DbBackend, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::db::{mark_deleted, not_deleted};
+use yudao_framework::db::{mark_deleted, mark_deleted_by, not_deleted};
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
@@ -466,7 +466,7 @@ pub(crate) async fn update_codegen(
     ctx: &InfraCtx,
     operator: Option<String>,
     table: TableUpdate,
-    columns: Vec<ColumnUpdate>,
+    columns: Vec<Option<ColumnUpdate>>,
 ) -> Result<()> {
     let txn = ctx.db.begin().await?;
     let Some(table_id) = table.id else {
@@ -486,10 +486,11 @@ pub(crate) async fn update_codegen(
                 &[&JavaOpt(table.master_table_id)],
             ));
         }
-        // Java `column.getId().equals(subJoinColumnId)`：在命中前遇到没有编号的字段时为空指针
+        // Java `CollUtil.findOne(columns, column -> column.getId().equals(subJoinColumnId))`：
+        // 在命中前遇到 null 成员或没有编号的字段时为空指针
         let mut found = false;
         for column in &columns {
-            let Some(id) = column.id else {
+            let Some(id) = column.as_ref().and_then(|column| column.id) else {
                 return Err(Error::internal("字段编号为空"));
             };
             if Some(id) == table.sub_join_column_id {
@@ -534,7 +535,8 @@ pub(crate) async fn update_codegen(
     )
     .await?;
 
-    for column in columns {
+    // `BeanUtils.toBean(list, ...)` 滤掉 null 成员（请求校验时 `@Valid` 同样跳过它们）
+    for column in columns.into_iter().flatten() {
         // `updateById` 的编号为 null 时不更新任何行
         let Some(id) = column.id else { continue };
         let mut sets = SetList::new();
@@ -643,7 +645,8 @@ pub(crate) async fn sync_codegen_from_db(
     )
     .await?;
     if !delete_ids.is_empty() {
-        mark_deleted(ColumnEntity::update_many())
+        // `deleteByIds(ids)` 带更新填充：updater（没有登录用户时为空）与 update_time
+        mark_deleted_by(ColumnEntity::update_many(), operator.clone())
             .filter(ColumnCol::Id.is_in(delete_ids))
             .exec(&txn)
             .await?;
@@ -654,29 +657,43 @@ pub(crate) async fn sync_codegen_from_db(
 
 // ========== 删除 ==========
 
-pub(crate) async fn delete_codegen(ctx: &InfraCtx, table_id: i64) -> Result<()> {
+pub(crate) async fn delete_codegen(
+    ctx: &InfraCtx,
+    operator: Option<String>,
+    table_id: i64,
+) -> Result<()> {
     let txn = ctx.db.begin().await?;
     if select_table(&txn, table_id).await?.is_none() {
         return Err(Error::service(CODEGEN_TABLE_NOT_EXISTS));
     }
-    delete_tables(&txn, &[table_id]).await?;
+    delete_tables(&txn, operator, &[table_id]).await?;
     txn.commit().await?;
     Ok(())
 }
 
 /// `deleteCodegenList`：不校验存在，逻辑删除表定义及其字段；空列表不做任何事。
-pub(crate) async fn delete_codegen_list(ctx: &InfraCtx, table_ids: &[i64]) -> Result<()> {
+pub(crate) async fn delete_codegen_list(
+    ctx: &InfraCtx,
+    operator: Option<String>,
+    table_ids: &[i64],
+) -> Result<()> {
     if table_ids.is_empty() {
         return Ok(());
     }
     let txn = ctx.db.begin().await?;
-    delete_tables(&txn, table_ids).await?;
+    delete_tables(&txn, operator, table_ids).await?;
     txn.commit().await?;
     Ok(())
 }
 
-async fn delete_tables<C: ConnectionTrait>(db: &C, table_ids: &[i64]) -> Result<()> {
-    mark_deleted(TableEntity::update_many())
+/// 表按主键删除（`deleteById`/`deleteByIds`，带更新填充）；字段按 `table_id` 条件删除（`deleteListByTableId`，
+/// wrapper 删除不填充 updater 与 update_time）。
+async fn delete_tables<C: ConnectionTrait>(
+    db: &C,
+    operator: Option<String>,
+    table_ids: &[i64],
+) -> Result<()> {
+    mark_deleted_by(TableEntity::update_many(), operator)
         .filter(TableCol::Id.is_in(table_ids.iter().copied()))
         .exec(db)
         .await?;
@@ -736,18 +753,30 @@ pub(crate) fn column_data(model: &codegen_column::Model) -> ColumnData {
     }
 }
 
-/// Rust 原生后端要确认的实际列类型：只在 Rust 后端、单表、PostgreSQL 数据源时读取（导入时存的 JDBC 类型把枚举、
-/// `timestamptz` 等归一，见 [`SourceTypes`]）；读取失败时记警告，这张表输出 Java 后端。
+/// 是否要读实际列类型：与 Rust 原生后端的入口条件一致（`rust_table`、`rust::build`），开启导入、非管理后台场景、
+/// 非单表时一定回退 Java 输出，用不到列类型，不查 PostgreSQL 元数据。
+fn reads_source_types(
+    settings: &CodegenSettings,
+    db_type: &str,
+    scene: i16,
+    template_type: i16,
+) -> bool {
+    settings.backend == CodegenBackend::Rust
+        && !settings.import_enable
+        && db_type == "POSTGRE_SQL"
+        && scene == codegen_scene::ADMIN
+        && i32::from(template_type) == codegen_template_type::ONE
+}
+
+/// Rust 原生后端要确认的实际列类型：只在 Rust 后端、管理后台单表、PostgreSQL 数据源且未开启导入时读取（导入时存的
+/// JDBC 类型把枚举、`timestamptz` 等归一，见 [`SourceTypes`]）；读取失败时记警告，这张表输出 Java 后端。
 async fn source_types(
     ctx: &InfraCtx,
     settings: &CodegenSettings,
     db_type: &str,
     table: &codegen_table::Model,
 ) -> SourceTypes {
-    if settings.backend != CodegenBackend::Rust
-        || db_type != "POSTGRE_SQL"
-        || table.template_type != 1
-    {
+    if !reads_source_types(settings, db_type, table.scene, table.template_type) {
         return SourceTypes::Unchecked;
     }
     let name = table.table_name.clone();
@@ -880,6 +909,27 @@ mod tests {
         let mut text = String::new();
         std::io::Read::read_to_string(&mut entry, &mut text).unwrap();
         assert_eq!(text, "内容");
+    }
+
+    #[test]
+    fn source_types_only_when_rust_backend_can_use_them() {
+        let settings = CodegenSettings::default();
+        assert!(reads_source_types(&settings, "POSTGRE_SQL", 1, 1));
+        // 回退 Java 输出的情形不查元数据
+        assert!(!reads_source_types(&settings, "MYSQL", 1, 1));
+        assert!(!reads_source_types(&settings, "POSTGRE_SQL", 2, 1));
+        assert!(!reads_source_types(&settings, "POSTGRE_SQL", 1, 2));
+        assert!(!reads_source_types(&settings, "POSTGRE_SQL", 1, 10));
+        let import = CodegenSettings {
+            import_enable: true,
+            ..CodegenSettings::default()
+        };
+        assert!(!reads_source_types(&import, "POSTGRE_SQL", 1, 1));
+        let java = CodegenSettings {
+            backend: CodegenBackend::Java,
+            ..CodegenSettings::default()
+        };
+        assert!(!reads_source_types(&java, "POSTGRE_SQL", 1, 1));
     }
 
     #[test]

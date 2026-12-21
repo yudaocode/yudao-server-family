@@ -497,7 +497,8 @@ impl SmsClient {
             Kind::Huawei { .. } => {
                 // 华为模板查询与发送是两套密钥，Java 不请求远程，只校验格式
                 if split_without_trailing_empty(api_template_id, ' ').len() != 2 {
-                    return fail("格式不正确，需要满足：apiTemplateId sender");
+                    // Java `Assert.isTrue` 抛 IllegalArgumentException，错误文案带根因异常的类名（`getRootCauseMessage`）
+                    return fail("IllegalArgumentException: 格式不正确，需要满足：apiTemplateId sender");
                 }
                 Ok(Some(SmsTemplateResp {
                     id: Some(api_template_id.to_string()),
@@ -661,7 +662,11 @@ impl SmsClient {
     ) -> Result<Option<SmsTemplateResp>, ClientError> {
         let template_id: i32 = api_template_id
             .parse()
-            .map_err(|_| ClientError(format!("For input string: \"{api_template_id}\"")))?;
+            .map_err(|_| {
+                ClientError(format!(
+                    "NumberFormatException: For input string: \"{api_template_id}\""
+                ))
+            })?;
         let body = TencentTemplateBody {
             international: 0,
             template_id_set: [template_id],

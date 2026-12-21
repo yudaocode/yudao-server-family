@@ -59,6 +59,15 @@ impl TenantRespVo {
     }
 }
 
+/// Hutool `CollUtil.join(websites, ",")`：`null` 成员写成文本 `null`。
+pub(super) fn join_websites(websites: &[Option<String>]) -> String {
+    websites
+        .iter()
+        .map(|website| website.as_deref().unwrap_or("null"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// StringListTypeHandler：逗号分隔，逐项 trim 并去掉空项。
 pub(super) fn split_websites(text: Option<&str>) -> Vec<String> {
     text.unwrap_or_default()
@@ -83,7 +92,8 @@ pub(super) struct TenantSaveReqVo {
     pub contact_name: Option<String>,
     pub contact_mobile: Option<String>,
     pub status: Option<i32>,
-    pub websites: Option<Vec<String>>,
+    /// `List<String>`：成员可为 `null`（`CollUtil.join` 写成文本 `null`，查重时跳过）。
+    pub websites: Option<Vec<Option<String>>>,
     pub package_id: Option<i64>,
     pub expire_time: Option<JsonDateTime>,
     pub account_count: Option<i32>,

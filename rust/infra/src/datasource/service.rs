@@ -2,7 +2,7 @@
 
 use sea_orm::sea_query::Expr;
 use sea_orm::{ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
-use yudao_framework::db::{mark_deleted, not_deleted};
+use yudao_framework::db::{mark_deleted_by, not_deleted};
 use yudao_framework::{Error, Result};
 
 use super::dto::DataSourceConfigSaveReqVo;
@@ -112,14 +112,16 @@ pub(super) async fn update_data_source_config(
     Ok(())
 }
 
+/// `deleteById`/`deleteByIds`：带更新填充（updater 为删除人，update_time 为应用时钟）。
 pub(super) async fn delete_data_source_config_list(
     db: &DatabaseConnection,
     ids: &[i64],
+    operator: Option<String>,
 ) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    mark_deleted(Entity::update_many())
+    mark_deleted_by(Entity::update_many(), operator)
         .filter(Column::Id.is_in(ids.iter().copied()))
         .exec(db)
         .await?;

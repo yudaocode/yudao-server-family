@@ -89,8 +89,10 @@ async fn delete_dict_type_list(
     State(ctx): State<Ctx>,
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
+    let ids = params.required_long_list("ids")?;
     auth.has_permission("system:dict:delete").await?;
+    // 空集合在 service 的 selectByIds 处报错（权限判定之后）
+    let ids = yudao_framework::db::select_ids(&ids)?;
     service::delete_dict_type_list(&ctx.db, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
