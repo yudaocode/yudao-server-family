@@ -42,7 +42,7 @@
 | 接口文档 | Springdoc | utoipa 注解（未统一发布） | swaggo（待接入） | @nestjs/swagger（待接入） | FastAPI OpenAPI | AspNetCore.OpenApi（待接入） | swagger-php（待接入） |
 | 单元测试 | JUnit + Mockito     | cargo test        | go test         | Vitest              | pytest              | xUnit               | PHPUnit           |
 
-六种实现默认单节点调度，从 `infra_job` 加载任务，执行记录写入 `infra_job_log`。
+六种实现默认单节点调度，从 `infra_job` 加载任务，执行记录写入 `infra_job_log`。Go 可开启 Redis 集群调度（`YUDAO_JOB_CLUSTER_ENABLE=true`）。
 
 ## 🐯 平台简介
 
