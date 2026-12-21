@@ -128,7 +128,8 @@ async function sheetOf(reply: Reply): Promise<string[][]> {
       const cell = excelRow.getCell(i);
       // 日期单元格（同 EasyExcel 写成日期数值 + 格式）：ExcelJS 读成 UTC 墙钟的 Date，按单元格格式还原展示文本
       if (cell.value instanceof Date) {
-        expect(cell.numFmt).toBe('yyyy-MM-dd HH:mm:ss');
+        // 默认格式与 ExcelWriter 一致，ExcelJS 读回时去除分隔符的转义。
+        expect(cell.numFmt).toBe('yyyy-mm-dd hh:mm:ss');
         cells.push(cell.value.toISOString().slice(0, 19).replace('T', ' '));
       } else {
         cells.push(cell.text);

@@ -135,7 +135,7 @@ describe('角色', () => {
     expect(await rows('SELECT id FROM system_operate_log WHERE biz_id = ? AND type = ?', [String(anonymous), 'SYSTEM 角色'])).toEqual([]);
   });
 
-  it('数据范围部门按 HashSet 顺序写 JSON；null 不改该列；null 成员为系统异常；系统内置角色不可改', async () => {
+  it('数据范围部门按 HashSet 顺序写 JSON；null 不改该列；保留 null 成员；系统内置角色不可改', async () => {
     const tag = suffix();
     const id = await roles.createAdminRole(operator(1n), tenantA, roleReq(`d${tag}`, `d${tag}`));
     await roles.updateRoleDataScope(1n, tenantA, id, 2, [33n, 2n, 17n, 1n]);
@@ -144,7 +144,11 @@ describe('角色', () => {
     ]);
     await roles.updateRoleDataScope(1n, tenantA, id, 4, null);
     expect((await roles.getRole(tenantA, id))?.dataScopeDeptIds).toEqual([33n, 17n, 1n, 2n]);
-    expect(await codeOf(roles.updateRoleDataScope(1n, tenantA, id, 2, [null]))).toBe('system');
+    await roles.updateRoleDataScope(1n, tenantA, id, 2, [null]);
+    expect(await rows('SELECT data_scope, data_scope_dept_ids FROM system_role WHERE id = ?', [String(id)])).toEqual([
+      { data_scope: 2, data_scope_dept_ids: '[null]' },
+    ]);
+    expect((await roles.getRole(tenantA, id))?.dataScopeDeptIds).toEqual([null]);
 
     const systemId = await insertId(
       db,

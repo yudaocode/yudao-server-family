@@ -1,8 +1,8 @@
 /**
  * 定时任务创建在写库结果不确定时的恢复（job.service.ts insertedRow）。真实的 JobService、JobRepository 与 insertRow，连本轮
- * MySQL 或 PostgreSQL；只把仓储的 insert 包一层可控故障：
+ * MySQL 或 PostgreSQL；在真实事务边界注入可控故障：
  *
- * - 回执缺失：在独立事务里真实插入并提交之后，向服务抛出受控错误（模拟 INSERT 已提交而响应丢失）；
+ * - 回执缺失：真实提交后向服务抛出受控错误（模拟 COMMIT 响应丢失）；
  * - 回滚：在事务里插入之后抛错，数据库实际回滚。
  *
  * 断言库里的行、恢复时重读到的行与调度登记（scheduleFirst）的主键：PostgreSQL 上请求里的 id 被序列值覆盖，恢复必须按
@@ -18,6 +18,7 @@ import type { InsertKey } from '../../src/framework/db/columns.js';
 import { ZoneOffsets } from '../../src/framework/job/calendar.js';
 import type { JobScheduler } from '../../src/framework/job/scheduler.js';
 import type { RedisClient } from '../../src/framework/redis/redis.js';
+import { JobStatus } from '../../src/infra/enums/index.js';
 import type { Job } from '../../src/infra/job/job.repository.js';
 import { JobRepository } from '../../src/infra/job/job.repository.js';
 import { JobService } from '../../src/infra/job/job.service.js';
@@ -73,24 +74,21 @@ async function createWith(mode: Mode, handler: string, requestId: bigint | null)
   vi.spyOn(repository, 'insert').mockImplementation(
     async (manager: EntityManager, values: Record<string, unknown>, key?: InsertKey) => {
       inserting = true;
-      const record = (k: InsertKey | undefined) => {
-        allocated = k?.id ?? null;
-      };
-      if (mode === 'normal') {
-        const id = await insert(manager, values, key);
-        record(key);
-        return id;
-      }
+      const id = await insert(manager, values, key);
+      allocated = key?.id ?? null;
       if (mode === 'rollback') {
-        return manager.transaction(async (tx) => {
-          await insert(tx, values, key);
-          record(key);
-          throw new Error('受控故障：插入后回滚');
+        throw new Error('受控故障：插入后回滚');
+      }
+      if (mode === 'no-receipt') {
+        // createJob 在外层事务里登记任务。嵌套 transaction 只释放保存点，随后抛错会回滚外层事务。
+        const runner = manager.queryRunner!;
+        const commit = runner.commitTransaction.bind(runner);
+        vi.spyOn(runner, 'commitTransaction').mockImplementationOnce(async () => {
+          await commit();
+          throw new Error('受控故障：已提交但回执缺失');
         });
       }
-      await manager.transaction((tx) => insert(tx, values, key));
-      record(key);
-      throw new Error('受控故障：已提交但回执缺失');
+      return id;
     },
   );
   const read = repository.selectList.bind(repository);
@@ -208,4 +206,31 @@ describe('定时任务创建：写库结果不确定时按实际主键恢复', (
       expect(outcome.scheduled).toEqual([]);
     }
   });
+});
+
+it.skipIf(!isPostgres())('PostgreSQL CHECK 拒绝暂停时保留当前调度，不按旧记录重复登记', async () => {
+  const { dataSource } = resources;
+  const handler = `itReceiptCheck${suffix()}`;
+  const created = await createWith('normal', handler, null);
+  expect(created.error).toBeNull();
+  const id = created.returned!;
+  const repository = new JobRepository();
+  const scheduler = { hasHandler: () => true, schedule: vi.fn(), unschedule: vi.fn() };
+  const service = new JobService(dataSource, repository, clock, scheduler as unknown as JobScheduler);
+  const constraint = `it_stop_${id}`;
+  await dataSource.query(
+    `ALTER TABLE infra_job ADD CONSTRAINT ${constraint} CHECK (id <> ${id} OR status <> ${JobStatus.STOP})`,
+  );
+  try {
+    await expect(service.updateJobStatus(1n, id, JobStatus.STOP)).rejects.toMatchObject({
+      driverError: { code: '23514', severity: 'ERROR', constraint },
+    });
+    expect(await dataSource.query('SELECT status FROM infra_job WHERE id = $1', [id.toString()])).toEqual([
+      { status: JobStatus.NORMAL },
+    ]);
+    expect(scheduler.schedule).not.toHaveBeenCalled();
+    expect(scheduler.unschedule).not.toHaveBeenCalled();
+  } finally {
+    await dataSource.query(`ALTER TABLE infra_job DROP CONSTRAINT ${constraint}`);
+  }
 });

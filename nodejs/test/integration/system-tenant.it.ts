@@ -152,7 +152,7 @@ describe('创建租户', () => {
   });
 
   it('账号额度为 0 时整体回滚：不留租户、角色、用户与日志', async () => {
-    const packageId = await admin.createTenantPackage(null, packageReq(null, `it-pkg-${suffix()}`, []));
+    const packageId = await admin.createTenantPackage(op.userId, packageReq(null, `it-pkg-${suffix()}`, []));
     const [{ max_role: maxRole }] = (await rows('SELECT COALESCE(MAX(id), 0) AS max_role FROM system_role')) as [{ max_role: unknown }];
     const req = tenantReq({ packageId, accountCount: 0 });
     expect(await codeOf(admin.createTenant(op, req))).toBe(1_002_003_008);
