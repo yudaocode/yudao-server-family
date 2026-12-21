@@ -475,10 +475,6 @@ export function coerceField(kind: FieldKind, value: JsonValue, path: string): un
       if (value === null) {
         return null;
       }
-      if (value === '') {
-        // 空字符串不能强制转换成集合：InvalidFormatException，原值为空
-        throw invalidFormat('');
-      }
       if (!Array.isArray(value)) {
         throw typeMismatch(path);
       }
@@ -488,7 +484,8 @@ export function coerceField(kind: FieldKind, value: JsonValue, path: string): un
       if (value === null) {
         return null;
       }
-      if (value === '') {
+      // StringCollectionDeserializer 将空白串按空串报 InvalidFormatException；Set<Long> 直接报字段路径。
+      if (typeof value === 'string' && javaTrim(value) === '') {
         throw invalidFormat('');
       }
       if (!Array.isArray(value)) {

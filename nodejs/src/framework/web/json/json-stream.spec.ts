@@ -89,7 +89,18 @@ describe('bindJsonObjectStream 成员逐个绑定', () => {
     expect(bind('{"username":"u"} {')).toBe('ok [["username","u"]]');
   });
 
-  it('集合：空串是 InvalidFormat，其余标量与对象是路径类型错误，成员容器带下标', () => {
+  it('Jackson 2.21.4：Set<Long> 的空串报字段路径，List<String> 的空白串报空原值', () => {
+    const fields: StreamField[] = [
+      { name: 'postIds', kind: 'longSet' },
+      { name: 'redirectUris', kind: 'stringList' },
+    ];
+    expect(bind('{"postIds":""}', fields)).toBe('400:请求参数类型错误:postIds');
+    expect(bind('{"postIds":" "}', fields)).toBe('400:请求参数类型错误:postIds');
+    expect(bind('{"redirectUris":" \\t"}', fields)).toBe(BLANK);
+    expect(bind('{"redirectUris":"\\u00a0"}', fields)).toBe('400:请求参数类型错误:redirectUris');
+  });
+
+  it('集合：非数组报类型错误，成员容器带下标', () => {
     const fields: StreamField[] = [
       { name: 'ids', kind: 'longSet' },
       { name: 'uris', kind: 'stringList' },
