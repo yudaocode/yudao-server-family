@@ -9,7 +9,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import type { AccessLog, ApiLogWriter, ErrorLog } from '../../framework/apilog/dispatcher.js';
-import { auditColumns, insertAudit, updateAudit } from '../../framework/db/columns.js';
+import { insertAudit, updateAudit } from '../../framework/db/columns.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception } from '../../framework/common/exception/service-exception.js';
@@ -37,7 +37,7 @@ export class ApiLogService implements ApiLogWriter {
   }
 
   /**
-   * ApiAccessLogServiceImpl#createApiAccessLog：creator、updater 不写（Java 在 Spring Security 外层提交，登录用户已清空）；
+   * ApiAccessLogServiceImpl#createApiAccessLog：creator、updater 写 NULL（Java 在 Spring Security 外层提交，登录用户已清空）；
    * 没有处理器信息时 operate_module、operate_name 为 NULL，operate_type 取列默认值；requestEnable = false 时不写 request_params。
    */
   async createAccessLog(log: AccessLog): Promise<void> {
@@ -96,8 +96,7 @@ export class ApiLogService implements ApiLogWriter {
       exception_line_number: log.exceptionLineNumber,
       process_status: ApiErrorLogProcessStatus.INIT,
       tenant_id: log.tenantId,
-      ...insertAudit(this.clock.format(new Date()), null),
-      ...auditColumns(log.operator),
+      ...insertAudit(this.clock.format(new Date()), log.operator),
     });
   }
 
