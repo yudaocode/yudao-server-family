@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
@@ -27,6 +28,7 @@ async function ownTenant(ctx: WebContext): Promise<{ ts: TenantScope; user: Logi
 export class SocialUserController {
   constructor(@Inject(SocialService) private readonly social: SocialService) {}
 
+  @ApiBody({ type: SocialUserBindReqVO })
   @Route('POST', '/system/social-user/bind', AUTHENTICATED)
   async socialBind(@Ctx() ctx: WebContext, @JsonBody(SocialUserBindReqVO) req: SocialUserBindReqVO): Promise<CommonResult<boolean>> {
     const { ts, user } = await ownTenant(ctx);
@@ -44,6 +46,7 @@ export class SocialUserController {
     return success(true);
   }
 
+  @ApiBody({ type: SocialUserUnbindReqVO })
   @Route('DELETE', '/system/social-user/unbind', AUTHENTICATED)
   async socialUnbind(@Ctx() ctx: WebContext, @JsonBody(SocialUserUnbindReqVO) req: SocialUserUnbindReqVO): Promise<CommonResult<boolean>> {
     const { ts, user } = await ownTenant(ctx);
@@ -58,6 +61,7 @@ export class SocialUserController {
     return success(rows.map(socialUserBrief));
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/social-user/get', requirePermission('system:social-user:query'))
   async getSocialUser(@Ctx() ctx: WebContext): Promise<CommonResult<SocialUserRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -67,6 +71,12 @@ export class SocialUserController {
   }
 
   /** SocialUserPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'type', type: 'integer', required: false })
+  @ApiQuery({ name: 'nickname', type: 'string', required: false })
+  @ApiQuery({ name: 'openid', type: 'string', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/social-user/page', requirePermission('system:social-user:query'))
   async getSocialUserPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<SocialUserRespVO>>> {
     const query = ctx.query();

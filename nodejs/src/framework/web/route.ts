@@ -8,6 +8,9 @@
  *   ignoreUrls 按 @TenantIgnore 方法的路径收集，不分 HTTP 方法）。
  */
 import { applyDecorators, HttpCode, RequestMapping, RequestMethod, SetMetadata } from '@nestjs/common';
+import { ApiBearerAuth, ApiExtension, ApiHeader, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+
+import { lookupRoute } from '../apilog/routes.js';
 
 export interface Access {
   /** Java @PermitAll：免登录。 */
@@ -69,7 +72,25 @@ export interface RouteOptions {
 export function Route(method: HttpMethodName, path: string, access: Access, options?: RouteOptions): MethodDecorator {
   const fullPath = options?.api === false ? path : `/admin-api${path}`;
   registry.push({ method, path: fullPath, access });
+  const meta = lookupRoute(method, fullPath);
+  const docs: MethodDecorator[] = [];
+  if (meta !== null) {
+    docs.push(ApiTags(meta.module), ApiOperation({ summary: meta.name }));
+  }
+  if (!access.permitAll) {
+    docs.push(ApiBearerAuth('bearerAuth'));
+  }
+  if (access.permissions) {
+    docs.push(ApiExtension('x-permissions', access.permissions));
+  }
+  if (!access.tenantIgnore && (fullPath.startsWith('/admin-api/') || fullPath.startsWith('/app-api/'))) {
+    docs.push(ApiHeader({ name: 'tenant-id', required: access.permitAll === true, schema: { type: 'integer' } }));
+  }
+  for (const [, name] of fullPath.matchAll(/\/[:*](\w+)/g)) {
+    docs.push(ApiParam({ name, type: name.endsWith('Id') ? 'integer' : 'string' }));
+  }
   return applyDecorators(
+    ...docs,
     RequestMapping({ path: fullPath, method: RequestMethod[method] }),
     HttpCode(200),
     SetMetadata(ACCESS_METADATA, access),

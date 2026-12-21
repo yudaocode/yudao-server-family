@@ -18,8 +18,10 @@ describe('loadConfig', () => {
       databaseMaxOpenConns: 20,
       jobCluster: false,
       accessLogEnable: true,
+      openAPIEnable: false,
     });
     expect(loadConfig({ ...base, YUDAO_JOB_CLUSTER_ENABLE: 'true' }).jobCluster).toBe(true);
+    expect(loadConfig({ ...base, YUDAO_OPENAPI_ENABLE: 'true' }).openAPIEnable).toBe(true);
     expect(loadConfig({ ...base, YUDAO_ACCESS_LOG_ENABLE: 'false' }).accessLogEnable).toBe(false);
   });
 

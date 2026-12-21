@@ -88,6 +88,8 @@ nodejs/
 
 ## 4. Controller、校验与线格式
 
+- 接口文档默认关闭。`YUDAO_OPENAPI_ENABLE=true` 时允许匿名读取 `GET /v3/api-docs` 的 OpenAPI JSON。`@nestjs/swagger` 扫描 Nest 控制器。`@Route` 提供权限和租户规则，`@Field` 提供 JSON 字段类型，新增接口时按绑定位置补 `@ApiQuery`、`@ApiBody` 等声明。登录链路描述了统一响应的数据结构，其他接口暂未逐个补齐响应 VO。
+
 - Controller 只做三件事：取参、调用 service、包装响应。Express 和 Nest 的请求对象只出现在 controller 和 `framework/web`，service 与 repository 的签名里没有。
 - 下列默认行为在 `framework/web` 统一处理，不在各路由各写一套，第一条纵切用真实请求逐项验证：
   - Nest 的 POST 默认返回 201，Java 是 200。统一 JSON 响应的接口按根规范第 4 节返回。

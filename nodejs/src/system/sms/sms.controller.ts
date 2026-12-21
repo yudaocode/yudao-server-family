@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -36,12 +37,14 @@ import { SmsService } from './sms.service.js';
 export class SmsChannelController {
   constructor(@Inject(SmsService) private readonly sms: SmsService) {}
 
+  @ApiBody({ type: SmsChannelSaveReqVO })
   @Route('POST', '/system/sms-channel/create', requirePermission('system:sms-channel:create'))
   async createSmsChannel(@Ctx() ctx: WebContext, @JsonBody(SmsChannelSaveReqVO) req: SmsChannelSaveReqVO): Promise<CommonResult<bigint>> {
     await ctx.authorize();
     return success(await this.sms.createSmsChannel(ctx.client().operator, req));
   }
 
+  @ApiBody({ type: SmsChannelSaveReqVO })
   @Route('PUT', '/system/sms-channel/update', requirePermission('system:sms-channel:update'))
   async updateSmsChannel(@Ctx() ctx: WebContext, @JsonBody(SmsChannelSaveReqVO) req: SmsChannelSaveReqVO): Promise<CommonResult<boolean>> {
     await ctx.authorize();
@@ -49,6 +52,7 @@ export class SmsChannelController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/sms-channel/delete', requirePermission('system:sms-channel:delete'))
   async deleteSmsChannel(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -58,6 +62,7 @@ export class SmsChannelController {
   }
 
   /** null 成员匹配不到行。 */
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/sms-channel/delete-list', requirePermission('system:sms-channel:delete'))
   async deleteSmsChannelList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -66,6 +71,7 @@ export class SmsChannelController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/sms-channel/get', requirePermission('system:sms-channel:query'))
   async getSmsChannel(@Ctx() ctx: WebContext): Promise<CommonResult<SmsChannelRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -75,6 +81,11 @@ export class SmsChannelController {
   }
 
   /** SmsChannelPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'signature', type: 'string', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/sms-channel/page', requirePermission('system:sms-channel:query'))
   async getSmsChannelPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<SmsChannelRespVO>>> {
     const query = ctx.query();
@@ -113,12 +124,14 @@ export class SmsTemplateController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiBody({ type: SmsTemplateSaveReqVO })
   @Route('POST', '/system/sms-template/create', requirePermission('system:sms-template:create'))
   async createSmsTemplate(@Ctx() ctx: WebContext, @JsonBody(SmsTemplateSaveReqVO) req: SmsTemplateSaveReqVO): Promise<CommonResult<bigint>> {
     await ctx.authorize();
     return success(await this.sms.createSmsTemplate(ctx.client().operator, req));
   }
 
+  @ApiBody({ type: SmsTemplateSaveReqVO })
   @Route('PUT', '/system/sms-template/update', requirePermission('system:sms-template:update'))
   async updateSmsTemplate(@Ctx() ctx: WebContext, @JsonBody(SmsTemplateSaveReqVO) req: SmsTemplateSaveReqVO): Promise<CommonResult<boolean>> {
     await ctx.authorize();
@@ -126,6 +139,7 @@ export class SmsTemplateController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/sms-template/delete', requirePermission('system:sms-template:delete'))
   async deleteSmsTemplate(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -134,6 +148,7 @@ export class SmsTemplateController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/sms-template/delete-list', requirePermission('system:sms-template:delete'))
   async deleteSmsTemplateList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -142,6 +157,7 @@ export class SmsTemplateController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/sms-template/get', requirePermission('system:sms-template:query'))
   async getSmsTemplate(@Ctx() ctx: WebContext): Promise<CommonResult<SmsTemplateRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -151,6 +167,15 @@ export class SmsTemplateController {
   }
 
   /** SmsTemplatePageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'type', type: 'integer', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'code', type: 'string', required: false })
+  @ApiQuery({ name: 'content', type: 'string', required: false })
+  @ApiQuery({ name: 'apiTemplateId', type: 'string', required: false })
+  @ApiQuery({ name: 'channelId', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/sms-template/page', requirePermission('system:sms-template:query'))
   async getSmsTemplatePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<SmsTemplateRespVO>>> {
     const query = this.smsTemplatePageQuery(ctx);
@@ -160,6 +185,15 @@ export class SmsTemplateController {
   }
 
   /** SmsTemplateController#exportSmsTemplateExcel（@Valid SmsTemplatePageReqVO，权限 system:sms-template:export）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'type', type: 'integer', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'code', type: 'string', required: false })
+  @ApiQuery({ name: 'content', type: 'string', required: false })
+  @ApiQuery({ name: 'apiTemplateId', type: 'string', required: false })
+  @ApiQuery({ name: 'channelId', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/sms-template/export-excel', requirePermission('system:sms-template:export'))
   async exportSmsTemplateExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.smsTemplatePageQuery(ctx);
@@ -198,6 +232,7 @@ export class SmsTemplateController {
   }
 
   /** SmsTemplateController#sendSms：按管理员发送，userId 为 null。 */
+  @ApiBody({ type: SmsTemplateSendReqVO })
   @Route('POST', '/system/sms-template/send-sms', requirePermission('system:sms-template:send-sms'))
   async sendSms(
     @Ctx() ctx: WebContext,
@@ -221,6 +256,15 @@ export class SmsLogController {
    * SmsLogPageReqVO（@Valid）。响应里的 templateParams 是 `Map<String, Object>`，按 Jackson 的文本写出，所以分页与详情用
    * `@Res()` 直接写响应。
    */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'channelId', type: 'integer', required: false })
+  @ApiQuery({ name: 'templateId', type: 'integer', required: false })
+  @ApiQuery({ name: 'mobile', type: 'string', required: false })
+  @ApiQuery({ name: 'sendStatus', type: 'integer', required: false })
+  @ApiQuery({ name: 'sendTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'receiveStatus', type: 'integer', required: false })
+  @ApiQuery({ name: 'receiveTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/sms-log/page', requirePermission('system:sms-log:query'))
   async getSmsLogPage(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
     const query = this.smsLogPageQuery(ctx);
@@ -230,6 +274,15 @@ export class SmsLogController {
   }
 
   /** SmsLogController#exportSmsLogExcel（@Valid SmsLogPageReqVO，权限 system:sms-log:export）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'channelId', type: 'integer', required: false })
+  @ApiQuery({ name: 'templateId', type: 'integer', required: false })
+  @ApiQuery({ name: 'mobile', type: 'string', required: false })
+  @ApiQuery({ name: 'sendStatus', type: 'integer', required: false })
+  @ApiQuery({ name: 'sendTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'receiveStatus', type: 'integer', required: false })
+  @ApiQuery({ name: 'receiveTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/sms-log/export-excel', requirePermission('system:sms-log:export'))
   async exportSmsLogExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.smsLogPageQuery(ctx);
@@ -251,6 +304,7 @@ export class SmsLogController {
     return { page, channelId, templateId, mobile, sendStatus, sendTime, receiveStatus, receiveTime };
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/sms-log/get', requirePermission('system:sms-log:query'))
   async getSmsLog(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
     const id = ctx.requiredLong('id');
@@ -295,21 +349,25 @@ export class SmsCallbackController {
     return success(true);
   }
 
+  @ApiBody({ schema: {}, required: false })
   @Route('POST', '/system/sms/callback/aliyun', PERMIT_ALL_TENANT_IGNORE)
   receiveAliyunSmsStatus(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     return this.receive(ctx, SmsChannelCode.ALIYUN, false);
   }
 
+  @ApiBody({ schema: {}, required: false })
   @Route('POST', '/system/sms/callback/tencent', PERMIT_ALL_TENANT_IGNORE)
   receiveTencentSmsStatus(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     return this.receive(ctx, SmsChannelCode.TENCENT, false);
   }
 
+  @ApiBody({ schema: {}, required: true })
   @Route('POST', '/system/sms/callback/huawei', PERMIT_ALL_TENANT_IGNORE)
   receiveHuaweiSmsStatus(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     return this.receive(ctx, SmsChannelCode.HUAWEI, true);
   }
 
+  @ApiBody({ schema: {}, required: true })
   @Route('POST', '/system/sms/callback/qiniu', PERMIT_ALL_TENANT_IGNORE)
   receiveQiniuSmsStatus(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     return this.receive(ctx, SmsChannelCode.QINIU, true);

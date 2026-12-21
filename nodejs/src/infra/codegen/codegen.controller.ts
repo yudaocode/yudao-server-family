@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -32,6 +33,9 @@ export class CodegenController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiQuery({ name: 'dataSourceConfigId', type: 'integer' })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'comment', type: 'string', required: false })
   @Route('GET', '/infra/codegen/db/table/list', requirePermission('infra:codegen:query'))
   async getDatabaseTableList(@Ctx() ctx: WebContext): Promise<CommonResult<DatabaseTableRespVO[]>> {
     const dataSourceConfigId = ctx.requiredLong('dataSourceConfigId');
@@ -40,6 +44,7 @@ export class CodegenController {
     return success(tables.map(databaseTableResp));
   }
 
+  @ApiQuery({ name: 'dataSourceConfigId', type: 'integer' })
   @Route('GET', '/infra/codegen/table/list', requirePermission('infra:codegen:query'))
   async getCodegenTableList(@Ctx() ctx: WebContext): Promise<CommonResult<CodegenTableRespVO[]>> {
     const dataSourceConfigId = ctx.requiredLong('dataSourceConfigId');
@@ -48,6 +53,12 @@ export class CodegenController {
   }
 
   /** CodegenTablePageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'tableName', type: 'string', required: false })
+  @ApiQuery({ name: 'tableComment', type: 'string', required: false })
+  @ApiQuery({ name: 'className', type: 'string', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/infra/codegen/table/page', requirePermission('infra:codegen:query'))
   async getCodegenTablePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<CodegenTableRespVO>>> {
     const query = ctx.query();
@@ -63,6 +74,7 @@ export class CodegenController {
   }
 
   /** CodegenController#getCodegenDetail：表不存在时 table 为 null、columns 为空数组。 */
+  @ApiQuery({ name: 'tableId', type: 'integer' })
   @Route('GET', '/infra/codegen/detail', requirePermission('infra:codegen:query'))
   async getCodegenDetail(@Ctx() ctx: WebContext): Promise<CommonResult<CodegenDetailRespVO>> {
     const tableId = ctx.requiredLong('tableId');
@@ -73,6 +85,7 @@ export class CodegenController {
   }
 
   /** CodegenController#createCodegenList：作者取登录用户的昵称（SecurityFrameworkUtils#getLoginUserNickname），没有时为 null。 */
+  @ApiBody({ type: CodegenCreateListReqVO })
   @Route('POST', '/infra/codegen/create-list', requirePermission('infra:codegen:create'))
   async createCodegenList(
     @Ctx() ctx: WebContext,
@@ -83,6 +96,7 @@ export class CodegenController {
     return success(await this.codegen.createCodegenList(ctx.client().operator, author, req));
   }
 
+  @ApiBody({ type: CodegenUpdateBody })
   @Route('PUT', '/infra/codegen/update', requirePermission('infra:codegen:update'))
   async updateCodegen(@Ctx() ctx: WebContext, @JsonBody(CodegenUpdateBody) body: CodegenUpdateBody): Promise<CommonResult<boolean>> {
     const req = parseCodegenUpdate(body);
@@ -91,6 +105,7 @@ export class CodegenController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'tableId', type: 'integer' })
   @Route('PUT', '/infra/codegen/sync-from-db', requirePermission('infra:codegen:update'))
   async syncCodegenFromDB(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const tableId = ctx.requiredLong('tableId');
@@ -99,6 +114,7 @@ export class CodegenController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'tableId', type: 'integer' })
   @Route('DELETE', '/infra/codegen/delete', requirePermission('infra:codegen:delete'))
   async deleteCodegen(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const tableId = ctx.requiredLong('tableId');
@@ -107,6 +123,7 @@ export class CodegenController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'tableIds', type: 'integer', isArray: true })
   @Route('DELETE', '/infra/codegen/delete-list', requirePermission('infra:codegen:delete'))
   async deleteCodegenList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const tableIds = ctx.requiredLongList('tableIds');
@@ -115,6 +132,7 @@ export class CodegenController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'tableId', type: 'integer' })
   @Route('GET', '/infra/codegen/preview', requirePermission('infra:codegen:preview'))
   async previewCodegen(@Ctx() ctx: WebContext): Promise<CommonResult<CodegenPreviewRespVO[]>> {
     const tableId = ctx.requiredLong('tableId');
@@ -126,6 +144,7 @@ export class CodegenController {
    * CodegenController#downloadCodegen：hutool ZipUtil.zip 按生成顺序写入各文件（DEFLATED，不写目录项），经
    * FileTypeUtils#writeAttachment 以附件输出 codegen.zip。
    */
+  @ApiQuery({ name: 'tableId', type: 'integer' })
   @Route('GET', '/infra/codegen/download', requirePermission('infra:codegen:download'))
   async downloadCodegen(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const tableId = ctx.requiredLong('tableId');

@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import { JsonBody } from '../../framework/web/binding/request-body.js';
@@ -15,12 +16,14 @@ import { filterDisableMenus } from '../grant/permission.service.js';
 export class MenuController {
   constructor(@Inject(MenuService) private readonly menus: MenuService) {}
 
+  @ApiBody({ type: MenuSaveVO })
   @Route('POST', '/system/menu/create', requirePermission('system:menu:create'))
   async createMenu(@Ctx() ctx: WebContext, @JsonBody(MenuSaveVO) req: MenuSaveVO): Promise<CommonResult<bigint>> {
     await ctx.authorize();
     return success(await this.menus.createMenu(ctx.client().operator, req));
   }
 
+  @ApiBody({ type: MenuSaveVO })
   @Route('PUT', '/system/menu/update', requirePermission('system:menu:update'))
   async updateMenu(@Ctx() ctx: WebContext, @JsonBody(MenuSaveVO) req: MenuSaveVO): Promise<CommonResult<boolean>> {
     await ctx.authorize();
@@ -28,6 +31,7 @@ export class MenuController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/menu/delete', requirePermission('system:menu:delete'))
   async deleteMenu(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -36,6 +40,7 @@ export class MenuController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/menu/delete-list', requirePermission('system:menu:delete'))
   async deleteMenuList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -45,6 +50,8 @@ export class MenuController {
   }
 
   /** MenuListReqVO 没有 @Valid，按 Spring 数据绑定读取 name、status。 */
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
   @Route('GET', '/system/menu/list', requirePermission('system:menu:query'))
   async getMenuList(@Ctx() ctx: WebContext): Promise<CommonResult<MenuRespVO[]>> {
     const query = ctx.query();
@@ -64,6 +71,7 @@ export class MenuController {
     return this.simpleList(ctx);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/menu/get', requirePermission('system:menu:query'))
   async getMenu(@Ctx() ctx: WebContext): Promise<CommonResult<MenuRespVO | null>> {
     const id = ctx.requiredLong('id');

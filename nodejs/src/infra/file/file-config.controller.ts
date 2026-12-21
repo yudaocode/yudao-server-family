@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
@@ -13,6 +14,7 @@ import { FileConfigService } from './file-config.service.js';
 export class FileConfigController {
   constructor(@Inject(FileConfigService) private readonly configs: FileConfigService) {}
 
+  @ApiBody({ type: FileConfigSaveReqVO })
   @Route('POST', '/infra/file-config/create', requirePermission('infra:file-config:create'))
   async createFileConfig(
     @Ctx() ctx: WebContext,
@@ -22,6 +24,7 @@ export class FileConfigController {
     return success(await this.configs.createFileConfig(ctx.client().operator, body.dto, body.map));
   }
 
+  @ApiBody({ type: FileConfigSaveReqVO })
   @Route('PUT', '/infra/file-config/update', requirePermission('infra:file-config:update'))
   async updateFileConfig(
     @Ctx() ctx: WebContext,
@@ -32,6 +35,7 @@ export class FileConfigController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('PUT', '/infra/file-config/update-master', requirePermission('infra:file-config:update'))
   async updateFileConfigMaster(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -40,6 +44,7 @@ export class FileConfigController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/infra/file-config/delete', requirePermission('infra:file-config:delete'))
   async deleteFileConfig(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -48,6 +53,7 @@ export class FileConfigController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/infra/file-config/delete-list', requirePermission('infra:file-config:delete'))
   async deleteFileConfigList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -56,6 +62,7 @@ export class FileConfigController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/file-config/get', requirePermission('infra:file-config:query'))
   async getFileConfig(@Ctx() ctx: WebContext): Promise<CommonResult<FileConfigRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -65,6 +72,11 @@ export class FileConfigController {
   }
 
   /** FileConfigPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'storage', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/infra/file-config/page', requirePermission('infra:file-config:query'))
   async getFileConfigPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<FileConfigRespVO>>> {
     const query = ctx.query();
@@ -78,6 +90,7 @@ export class FileConfigController {
     return success({ list: result.list.map(fileConfigResp), total: result.total });
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/file-config/test', requirePermission('infra:file-config:query'))
   async testFileConfig(@Ctx() ctx: WebContext): Promise<CommonResult<string>> {
     const id = ctx.requiredLong('id');

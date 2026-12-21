@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -23,12 +24,14 @@ export class RoleController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiBody({ type: RoleSaveReqVO })
   @Route('POST', '/system/role/create', requirePermission('system:role:create'))
   async createRole(@Ctx() ctx: WebContext, @JsonBody(RoleSaveReqVO) req: RoleSaveReqVO): Promise<CommonResult<bigint>> {
     const ts = await ctx.tenantScope();
     return success(await this.roles.createAdminRole(ctx.operateRequest(), ts, req));
   }
 
+  @ApiBody({ type: RoleSaveReqVO })
   @Route('PUT', '/system/role/update', requirePermission('system:role:update'))
   async updateRole(@Ctx() ctx: WebContext, @JsonBody(RoleSaveReqVO) req: RoleSaveReqVO): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
@@ -36,6 +39,7 @@ export class RoleController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/role/delete', requirePermission('system:role:delete'))
   async deleteRole(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -44,6 +48,7 @@ export class RoleController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/role/delete-list', requirePermission('system:role:delete'))
   async deleteRoleList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -52,6 +57,7 @@ export class RoleController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/role/get', requirePermission('system:role:query'))
   async getRole(@Ctx() ctx: WebContext): Promise<CommonResult<RoleRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -61,6 +67,12 @@ export class RoleController {
   }
 
   /** RolePageReqVO（接口参数没有 @Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'code', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/role/page', requirePermission('system:role:query'))
   async getRolePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<RoleRespVO>>> {
     const query = this.rolePageQuery(ctx, false);
@@ -70,6 +82,12 @@ export class RoleController {
   }
 
   /** RoleController#export（@Validated RolePageReqVO，权限 system:role:export）：与分页接口不同，页码、页大小要通过校验。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'code', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/role/export-excel', requirePermission('system:role:export'))
   async exportRole(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.rolePageQuery(ctx, true);

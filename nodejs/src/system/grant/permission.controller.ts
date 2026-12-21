@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import { JsonBody } from '../../framework/web/binding/request-body.js';
@@ -19,6 +20,7 @@ export class PermissionController {
     @Inject(RoleService) private readonly roles: RoleService,
   ) {}
 
+  @ApiQuery({ name: 'roleId', type: 'integer' })
   @Route('GET', '/system/permission/list-role-menus', requirePermission('system:permission:assign-role-menu'))
   async getRoleMenuList(@Ctx() ctx: WebContext): Promise<CommonResult<bigint[]>> {
     const roleId = ctx.requiredLong('roleId');
@@ -30,6 +32,7 @@ export class PermissionController {
    * 按当前租户的套餐过滤菜单（系统租户过滤掉不存在的菜单）后授权，过滤与授权在同一事务里
    * （见 PermissionService#assignRoleMenuInTenant）。
    */
+  @ApiBody({ type: PermissionAssignRoleMenuReqVO })
   @Route('POST', '/system/permission/assign-role-menu', requirePermission('system:permission:assign-role-menu'))
   async assignRoleMenu(
     @Ctx() ctx: WebContext,
@@ -40,6 +43,7 @@ export class PermissionController {
     return success(true);
   }
 
+  @ApiBody({ type: PermissionAssignRoleDataScopeReqVO })
   @Route('POST', '/system/permission/assign-role-data-scope', requirePermission('system:permission:assign-role-data-scope'))
   async assignRoleDataScope(
     @Ctx() ctx: WebContext,
@@ -50,6 +54,7 @@ export class PermissionController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'userId', type: 'integer' })
   @Route('GET', '/system/permission/list-user-roles', requirePermission('system:permission:assign-user-role'))
   async listAdminRoles(@Ctx() ctx: WebContext): Promise<CommonResult<bigint[]>> {
     const userId = ctx.requiredLong('userId');
@@ -57,6 +62,7 @@ export class PermissionController {
     return success(await this.permissions.getUserRoleIds(ts, userId));
   }
 
+  @ApiBody({ type: PermissionAssignUserRoleReqVO })
   @Route('POST', '/system/permission/assign-user-role', requirePermission('system:permission:assign-user-role'))
   async assignUserRole(
     @Ctx() ctx: WebContext,

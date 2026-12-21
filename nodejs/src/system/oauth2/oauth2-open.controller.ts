@@ -1,3 +1,4 @@
+import { ApiBasicAuth, ApiQuery, ApiSecurity } from '@nestjs/swagger';
 import { Controller, Inject, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
@@ -25,6 +26,18 @@ export class OAuth2OpenController {
   }
 
   /** 获得访问令牌（authorization_code、password、refresh_token、client_credentials）。Java：postAccessToken，@PermitAll，访问日志不记 code。 */
+  @ApiBasicAuth()
+  @ApiSecurity({ clientId: [], clientSecret: [] })
+  @ApiQuery({ name: 'grant_type', type: 'string' })
+  @ApiQuery({ name: 'code', type: 'string', required: false })
+  @ApiQuery({ name: 'redirect_uri', type: 'string', required: false })
+  @ApiQuery({ name: 'state', type: 'string', required: false })
+  @ApiQuery({ name: 'username', type: 'string', required: false })
+  @ApiQuery({ name: 'password', type: 'string', required: false })
+  @ApiQuery({ name: 'scope', type: 'string', required: false })
+  @ApiQuery({ name: 'refresh_token', type: 'string', required: false })
+  @ApiQuery({ name: 'client_id', type: 'string', required: false })
+  @ApiQuery({ name: 'client_secret', type: 'string', required: false })
   @Route('POST', '/system/oauth2/token', PERMIT_ALL)
   async postAccessToken(@Ctx() ctx: WebContext, @Req() request: Request): Promise<CommonResult<OAuth2OpenAccessTokenRespVO>> {
     const grantType = ctx.requiredString('grant_type');
@@ -51,6 +64,11 @@ export class OAuth2OpenController {
   }
 
   /** 删除访问令牌。Java：revokeToken，@PermitAll；令牌不存在或不属于该客户端为 false。 */
+  @ApiBasicAuth()
+  @ApiSecurity({ clientId: [], clientSecret: [] })
+  @ApiQuery({ name: 'token', type: 'string' })
+  @ApiQuery({ name: 'client_id', type: 'string', required: false })
+  @ApiQuery({ name: 'client_secret', type: 'string', required: false })
   @Route('DELETE', '/system/oauth2/token', PERMIT_ALL)
   async revokeToken(@Ctx() ctx: WebContext, @Req() request: Request): Promise<CommonResult<boolean>> {
     const token = ctx.requiredString('token');
@@ -59,6 +77,11 @@ export class OAuth2OpenController {
   }
 
   /** 校验访问令牌。Java：checkToken，@PermitAll。 */
+  @ApiBasicAuth()
+  @ApiSecurity({ clientId: [], clientSecret: [] })
+  @ApiQuery({ name: 'token', type: 'string' })
+  @ApiQuery({ name: 'client_id', type: 'string', required: false })
+  @ApiQuery({ name: 'client_secret', type: 'string', required: false })
   @Route('POST', '/system/oauth2/check-token', PERMIT_ALL)
   async checkToken(@Ctx() ctx: WebContext, @Req() request: Request): Promise<CommonResult<OAuth2OpenCheckTokenRespVO>> {
     const token = ctx.requiredString('token');
@@ -67,6 +90,7 @@ export class OAuth2OpenController {
   }
 
   /** 获得授权页信息：客户端与用户已批准的 scope。Java：authorize（GET），要求登录。 */
+  @ApiQuery({ name: 'clientId', type: 'string' })
   @Route('GET', '/system/oauth2/authorize', AUTHENTICATED)
   async authorize(@Ctx() ctx: WebContext): Promise<CommonResult<OAuth2OpenAuthorizeInfoRespVO>> {
     const clientId = ctx.requiredString('clientId');
@@ -75,6 +99,12 @@ export class OAuth2OpenController {
   }
 
   /** 申请授权，返回重定向地址（自动授权无法通过时 data 为 null）。Java：approveOrDeny（POST authorize），要求登录。 */
+  @ApiQuery({ name: 'response_type', type: 'string' })
+  @ApiQuery({ name: 'client_id', type: 'string' })
+  @ApiQuery({ name: 'scope', type: 'string', required: false })
+  @ApiQuery({ name: 'redirect_uri', type: 'string' })
+  @ApiQuery({ name: 'auto_approve', type: 'boolean' })
+  @ApiQuery({ name: 'state', type: 'string', required: false })
   @Route('POST', '/system/oauth2/authorize', AUTHENTICATED)
   async approveOrDeny(@Ctx() ctx: WebContext): Promise<CommonResult<string | null>> {
     const responseType = ctx.requiredString('response_type');

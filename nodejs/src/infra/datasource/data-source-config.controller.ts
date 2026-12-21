@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import { JsonBody } from '../../framework/web/binding/request-body.js';
@@ -11,6 +12,7 @@ import { DataSourceConfigService } from './data-source-config.service.js';
 export class DataSourceConfigController {
   constructor(@Inject(DataSourceConfigService) private readonly configs: DataSourceConfigService) {}
 
+  @ApiBody({ type: DataSourceConfigSaveReqVO })
   @Route('POST', '/infra/data-source-config/create', requirePermission('infra:data-source-config:create'))
   async createDataSourceConfig(
     @Ctx() ctx: WebContext,
@@ -20,6 +22,7 @@ export class DataSourceConfigController {
     return success(await this.configs.createDataSourceConfig(ctx.client().operator, body));
   }
 
+  @ApiBody({ type: DataSourceConfigSaveReqVO })
   @Route('PUT', '/infra/data-source-config/update', requirePermission('infra:data-source-config:update'))
   async updateDataSourceConfig(
     @Ctx() ctx: WebContext,
@@ -30,6 +33,7 @@ export class DataSourceConfigController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/infra/data-source-config/delete', requirePermission('infra:data-source-config:delete'))
   async deleteDataSourceConfig(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -38,6 +42,7 @@ export class DataSourceConfigController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/infra/data-source-config/delete-list', requirePermission('infra:data-source-config:delete'))
   async deleteDataSourceConfigList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -46,6 +51,7 @@ export class DataSourceConfigController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/data-source-config/get', requirePermission('infra:data-source-config:query'))
   async getDataSourceConfig(@Ctx() ctx: WebContext): Promise<CommonResult<DataSourceConfigRespVO | null>> {
     const id = ctx.requiredLong('id');

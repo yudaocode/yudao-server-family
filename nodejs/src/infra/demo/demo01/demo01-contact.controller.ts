@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -34,12 +35,14 @@ export class Demo01ContactController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiBody({ type: Demo01ContactSaveReqVO })
   @Route('POST', '/infra/demo01-contact/create', requirePermission('infra:demo01-contact:create'))
   async createDemo01Contact(@Ctx() ctx: WebContext, @JsonBody(Demo01ContactSaveReqVO) req: Demo01ContactSaveReqVO): Promise<CommonResult<bigint>> {
     const ts = await ctx.tenantScope();
     return success(await this.contacts.createDemo01Contact(ts, ctx.client().operator, req));
   }
 
+  @ApiBody({ type: Demo01ContactSaveReqVO })
   @Route('PUT', '/infra/demo01-contact/update', requirePermission('infra:demo01-contact:update'))
   async updateDemo01Contact(@Ctx() ctx: WebContext, @JsonBody(Demo01ContactSaveReqVO) req: Demo01ContactSaveReqVO): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
@@ -47,6 +50,7 @@ export class Demo01ContactController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/infra/demo01-contact/delete', requirePermission('infra:demo01-contact:delete'))
   async deleteDemo01Contact(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -55,6 +59,7 @@ export class Demo01ContactController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/infra/demo01-contact/delete-list', requirePermission('infra:demo01-contact:delete'))
   async deleteDemo0iContactList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -63,6 +68,7 @@ export class Demo01ContactController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/demo01-contact/get', requirePermission('infra:demo01-contact:query'))
   async getDemo01Contact(@Ctx() ctx: WebContext): Promise<CommonResult<Demo01ContactRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -71,6 +77,11 @@ export class Demo01ContactController {
     return success(row === null ? null : demo01ContactResp(row));
   }
 
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'sex', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/infra/demo01-contact/page', requirePermission('infra:demo01-contact:query'))
   async getDemo01ContactPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<Demo01ContactRespVO>>> {
     const req = bindPageQuery(ctx);
@@ -80,6 +91,11 @@ export class Demo01ContactController {
   }
 
   /** Java `@ApiAccessLog(operateType = EXPORT)`：访问日志的操作类型取路由表里的 EXPORT。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'sex', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/infra/demo01-contact/export-excel', requirePermission('infra:demo01-contact:export'))
   async exportDemo01ContactExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const req = bindPageQuery(ctx);

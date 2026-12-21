@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -40,12 +41,14 @@ export class Demo03StudentErpController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiBody({ type: Demo03StudentErpSaveReqVO })
   @Route('POST', '/infra/demo03-student-erp/create', requirePermission('infra:demo03-student:create'))
   async createDemo03Student(@Ctx() ctx: WebContext, @JsonBody(Demo03StudentErpSaveReqVO) req: Demo03StudentErpSaveReqVO): Promise<CommonResult<bigint>> {
     const ts = await ctx.tenantScope();
     return success(await this.students.createDemo03Student(ts, ctx.client().operator, req));
   }
 
+  @ApiBody({ type: Demo03StudentErpSaveReqVO })
   @Route('PUT', '/infra/demo03-student-erp/update', requirePermission('infra:demo03-student:update'))
   async updateDemo03Student(@Ctx() ctx: WebContext, @JsonBody(Demo03StudentErpSaveReqVO) req: Demo03StudentErpSaveReqVO): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
@@ -53,6 +56,7 @@ export class Demo03StudentErpController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/infra/demo03-student-erp/delete', requirePermission('infra:demo03-student:delete'))
   async deleteDemo03Student(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -61,6 +65,7 @@ export class Demo03StudentErpController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/infra/demo03-student-erp/delete-list', requirePermission('infra:demo03-student:delete'))
   async deleteDemo03StudentList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -69,6 +74,7 @@ export class Demo03StudentErpController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/demo03-student-erp/get', requirePermission('infra:demo03-student:query'))
   async getDemo03Student(@Ctx() ctx: WebContext): Promise<CommonResult<Demo03StudentRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -77,6 +83,12 @@ export class Demo03StudentErpController {
     return success(row === null ? null : demo03StudentResp(row));
   }
 
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'sex', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'description', type: 'string', required: false })
   @Route('GET', '/infra/demo03-student-erp/page', requirePermission('infra:demo03-student:query'))
   async getDemo03StudentPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<Demo03StudentRespVO>>> {
     const req = bindDemo03StudentPageQuery(ctx);
@@ -86,6 +98,12 @@ export class Demo03StudentErpController {
   }
 
   /** Java `@ApiAccessLog(operateType = EXPORT)`：访问日志的操作类型取路由表里的 EXPORT。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'sex', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'description', type: 'string', required: false })
   @Route('GET', '/infra/demo03-student-erp/export-excel', requirePermission('infra:demo03-student:export'))
   async exportDemo03StudentExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const req = bindDemo03StudentPageQuery(ctx);
@@ -96,6 +114,9 @@ export class Demo03StudentErpController {
 
   // ==================== 子表（学生课程） ====================
 
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'studentId', type: 'integer' })
   @Route('GET', '/infra/demo03-student-erp/demo03-course/page', requirePermission('infra:demo03-student:query'))
   async getDemo03CoursePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<Demo03Course>>> {
     const { page, studentId } = bindSubPage(ctx);
@@ -104,12 +125,14 @@ export class Demo03StudentErpController {
     return success({ list: result.list.map(demo03CourseResp), total: result.total });
   }
 
+  @ApiBody({ type: Demo03CourseDO })
   @Route('POST', '/infra/demo03-student-erp/demo03-course/create', requirePermission('infra:demo03-student:create'))
   async createDemo03Course(@Ctx() ctx: WebContext, @JsonBody(Demo03CourseDO) course: Demo03CourseDO): Promise<CommonResult<bigint>> {
     const ts = await ctx.tenantScope();
     return success(await this.students.createDemo03Course(ts, ctx.client().operator, course));
   }
 
+  @ApiBody({ type: Demo03CourseDO })
   @Route('PUT', '/infra/demo03-student-erp/demo03-course/update', requirePermission('infra:demo03-student:update'))
   async updateDemo03Course(@Ctx() ctx: WebContext, @JsonBody(Demo03CourseDO) course: Demo03CourseDO): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
@@ -117,6 +140,7 @@ export class Demo03StudentErpController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/infra/demo03-student-erp/demo03-course/delete', requirePermission('infra:demo03-student:delete'))
   async deleteDemo03Course(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -125,6 +149,7 @@ export class Demo03StudentErpController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/infra/demo03-student-erp/demo03-course/delete-list', requirePermission('infra:demo03-student:delete'))
   async deleteDemo03CourseList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -133,6 +158,7 @@ export class Demo03StudentErpController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/demo03-student-erp/demo03-course/get', requirePermission('infra:demo03-student:query'))
   async getDemo03Course(@Ctx() ctx: WebContext): Promise<CommonResult<Demo03Course | null>> {
     const id = ctx.requiredLong('id');
@@ -143,6 +169,9 @@ export class Demo03StudentErpController {
 
   // ==================== 子表（学生班级） ====================
 
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'studentId', type: 'integer' })
   @Route('GET', '/infra/demo03-student-erp/demo03-grade/page', requirePermission('infra:demo03-student:query'))
   async getDemo03GradePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<Demo03Grade>>> {
     const { page, studentId } = bindSubPage(ctx);
@@ -151,12 +180,14 @@ export class Demo03StudentErpController {
     return success({ list: result.list.map(demo03GradeResp), total: result.total });
   }
 
+  @ApiBody({ type: Demo03GradeDO })
   @Route('POST', '/infra/demo03-student-erp/demo03-grade/create', requirePermission('infra:demo03-student:create'))
   async createDemo03Grade(@Ctx() ctx: WebContext, @JsonBody(Demo03GradeDO) grade: Demo03GradeDO): Promise<CommonResult<bigint>> {
     const ts = await ctx.tenantScope();
     return success(await this.students.createDemo03Grade(ts, ctx.client().operator, grade));
   }
 
+  @ApiBody({ type: Demo03GradeDO })
   @Route('PUT', '/infra/demo03-student-erp/demo03-grade/update', requirePermission('infra:demo03-student:update'))
   async updateDemo03Grade(@Ctx() ctx: WebContext, @JsonBody(Demo03GradeDO) grade: Demo03GradeDO): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
@@ -164,6 +195,7 @@ export class Demo03StudentErpController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/infra/demo03-student-erp/demo03-grade/delete', requirePermission('infra:demo03-student:delete'))
   async deleteDemo03Grade(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -172,6 +204,7 @@ export class Demo03StudentErpController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/infra/demo03-student-erp/demo03-grade/delete-list', requirePermission('infra:demo03-student:delete'))
   async deleteDemo03GradeList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -180,6 +213,7 @@ export class Demo03StudentErpController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/demo03-student-erp/demo03-grade/get', requirePermission('infra:demo03-student:query'))
   async getDemo03Grade(@Ctx() ctx: WebContext): Promise<CommonResult<Demo03Grade | null>> {
     const id = ctx.requiredLong('id');

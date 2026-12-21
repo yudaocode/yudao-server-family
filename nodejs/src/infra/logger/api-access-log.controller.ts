@@ -1,3 +1,4 @@
+import { ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -23,6 +24,7 @@ export class ApiAccessLogController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/api-access-log/get', requirePermission('infra:api-access-log:query'))
   async getApiAccessLog(@Ctx() ctx: WebContext): Promise<CommonResult<ApiAccessLogRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -32,6 +34,15 @@ export class ApiAccessLogController {
   }
 
   /** ApiAccessLogPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'userId', type: 'integer', required: false })
+  @ApiQuery({ name: 'userType', type: 'integer', required: false })
+  @ApiQuery({ name: 'applicationName', type: 'string', required: false })
+  @ApiQuery({ name: 'requestUrl', type: 'string', required: false })
+  @ApiQuery({ name: 'beginTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'duration', type: 'integer', required: false })
+  @ApiQuery({ name: 'resultCode', type: 'integer', required: false })
   @Route('GET', '/infra/api-access-log/page', requirePermission('infra:api-access-log:query'))
   async getApiAccessLogPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<ApiAccessLogRespVO>>> {
     const query = this.accessLogPageQuery(ctx);
@@ -41,6 +52,15 @@ export class ApiAccessLogController {
   }
 
   /** ApiAccessLogController#exportApiAccessLogExcel（@Valid ApiAccessLogPageReqVO，权限 infra:api-access-log:export）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'userId', type: 'integer', required: false })
+  @ApiQuery({ name: 'userType', type: 'integer', required: false })
+  @ApiQuery({ name: 'applicationName', type: 'string', required: false })
+  @ApiQuery({ name: 'requestUrl', type: 'string', required: false })
+  @ApiQuery({ name: 'beginTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'duration', type: 'integer', required: false })
+  @ApiQuery({ name: 'resultCode', type: 'integer', required: false })
   @Route('GET', '/infra/api-access-log/export-excel', requirePermission('infra:api-access-log:export'))
   async exportApiAccessLogExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.accessLogPageQuery(ctx);

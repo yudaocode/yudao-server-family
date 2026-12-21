@@ -21,6 +21,7 @@ import { configureLogger, getLogger, logListening, NestPinoLogger } from './fram
 import { RedisCaptchaStore } from './framework/redis/captcha-store.js';
 import { connectRedis } from './framework/redis/redis.js';
 import type { SseHub } from './framework/sse/sse-hub.js';
+import { registerOpenAPI } from './framework/web/openapi.js';
 import { apiLogMiddleware } from './framework/web/api-log.js';
 import { httpFirewallMiddleware } from './framework/web/http-firewall.js';
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from './framework/web/http-middleware.js';
@@ -91,6 +92,9 @@ async function bootstrap(): Promise<void> {
   if (webSocketHub !== null) {
     app.use(webSocketHub.middleware());
     webSocketHub.attach(app.getHttpServer() as Server, server);
+  }
+  if (config.openAPIEnable) {
+    registerOpenAPI(app, server, webSocketHub !== null);
   }
   const sse = app.get<SseHub | null>(SSE_HUB);
   await app.get<WebSocketMessageSender | null>(WEBSOCKET_SENDER)?.subscribe(config.websocketSender, redis);

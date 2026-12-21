@@ -1,3 +1,4 @@
+import { ApiBody } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
@@ -21,6 +22,7 @@ export class OAuth2UserController {
   }
 
   /** 更新用户基本信息。Java：updateUserInfo，`@PreAuthorize("@ss.hasScope('user.write')")`；参数校验先于 scope 判定。 */
+  @ApiBody({ type: OAuth2UserUpdateReqVO })
   @Route('PUT', '/system/oauth2/user/update', AUTHENTICATED)
   async updateUserInfo(
     @Ctx() ctx: WebContext,

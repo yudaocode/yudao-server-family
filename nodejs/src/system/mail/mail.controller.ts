@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -30,12 +31,14 @@ import { MailService, type UserMailLookup } from './mail.service.js';
 export class MailAccountController {
   constructor(@Inject(MailService) private readonly mail: MailService) {}
 
+  @ApiBody({ type: MailAccountSaveReqVO })
   @Route('POST', '/system/mail-account/create', requirePermission('system:mail-account:create'))
   async createMailAccount(@Ctx() ctx: WebContext, @JsonBody(MailAccountSaveReqVO) req: MailAccountSaveReqVO): Promise<CommonResult<bigint>> {
     await ctx.authorize();
     return success(await this.mail.createMailAccount(ctx.client().operator, req));
   }
 
+  @ApiBody({ type: MailAccountSaveReqVO })
   @Route('PUT', '/system/mail-account/update', requirePermission('system:mail-account:update'))
   async updateMailAccount(@Ctx() ctx: WebContext, @JsonBody(MailAccountSaveReqVO) req: MailAccountSaveReqVO): Promise<CommonResult<boolean>> {
     await ctx.authorize();
@@ -43,6 +46,7 @@ export class MailAccountController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/mail-account/delete', requirePermission('system:mail-account:delete'))
   async deleteMailAccount(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -52,6 +56,7 @@ export class MailAccountController {
   }
 
   /** null 成员匹配不到行。 */
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/mail-account/delete-list', requirePermission('system:mail-account:delete'))
   async deleteMailAccountList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -60,6 +65,7 @@ export class MailAccountController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/mail-account/get', requirePermission('system:mail-account:query'))
   async getMailAccount(@Ctx() ctx: WebContext): Promise<CommonResult<MailAccountRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -69,6 +75,10 @@ export class MailAccountController {
   }
 
   /** MailAccountPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'mail', type: 'string', required: false })
+  @ApiQuery({ name: 'username', type: 'string', required: false })
   @Route('GET', '/system/mail-account/page', requirePermission('system:mail-account:query'))
   async getMailAccountPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<MailAccountRespVO>>> {
     const query = ctx.query();
@@ -105,12 +115,14 @@ export class MailTemplateController {
     @Inject(UserService) private readonly users: UserService,
   ) {}
 
+  @ApiBody({ type: MailTemplateSaveReqVO })
   @Route('POST', '/system/mail-template/create', requirePermission('system:mail-template:create'))
   async createMailTemplate(@Ctx() ctx: WebContext, @JsonBody(MailTemplateSaveReqVO) req: MailTemplateSaveReqVO): Promise<CommonResult<bigint>> {
     await ctx.authorize();
     return success(await this.mail.createMailTemplate(ctx.client().operator, req));
   }
 
+  @ApiBody({ type: MailTemplateSaveReqVO })
   @Route('PUT', '/system/mail-template/update', requirePermission('system:mail-template:update'))
   async updateMailTemplate(@Ctx() ctx: WebContext, @JsonBody(MailTemplateSaveReqVO) req: MailTemplateSaveReqVO): Promise<CommonResult<boolean>> {
     await ctx.authorize();
@@ -118,6 +130,7 @@ export class MailTemplateController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/mail-template/delete', requirePermission('system:mail-template:delete'))
   async deleteMailTemplate(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -126,6 +139,7 @@ export class MailTemplateController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/mail-template/delete-list', requirePermission('system:mail-template:delete'))
   async deleteMailTemplateList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -134,6 +148,7 @@ export class MailTemplateController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/mail-template/get', requirePermission('system:mail-template:query'))
   async getMailTemplate(@Ctx() ctx: WebContext): Promise<CommonResult<MailTemplateRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -143,6 +158,13 @@ export class MailTemplateController {
   }
 
   /** MailTemplatePageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'code', type: 'string', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'accountId', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/mail-template/page', requirePermission('system:mail-template:query'))
   async getMailTemplatePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<MailTemplateRespVO>>> {
     const query = ctx.query();
@@ -175,6 +197,7 @@ export class MailTemplateController {
   }
 
   /** MailTemplateController#sendMail：按当前管理员发送（getLoginUserId），管理员的邮箱按请求租户读取、不套数据权限。 */
+  @ApiBody({ type: MailTemplateSendReqVO })
   @Route('POST', '/system/mail-template/send-mail', requirePermission('system:mail-template:send-mail'))
   async sendMail(
     @Ctx() ctx: WebContext,
@@ -214,6 +237,15 @@ export class MailLogController {
    * MailLogPageReqVO（@Valid）。响应里的 templateParams 是 `Map<String, Object>`，按 Jackson 的文本写出，所以分页与详情用
    * `@Res()` 直接写响应。
    */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'userId', type: 'integer', required: false })
+  @ApiQuery({ name: 'userType', type: 'integer', required: false })
+  @ApiQuery({ name: 'toMail', type: 'string', required: false })
+  @ApiQuery({ name: 'accountId', type: 'integer', required: false })
+  @ApiQuery({ name: 'templateId', type: 'integer', required: false })
+  @ApiQuery({ name: 'sendStatus', type: 'integer', required: false })
+  @ApiQuery({ name: 'sendTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/mail-log/page', requirePermission('system:mail-log:query'))
   async getMailLogPage(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
     const query = ctx.query();
@@ -231,6 +263,7 @@ export class MailLogController {
     sendSuccessJson(request, response, { list: result.list.map(logResp), total: result.total });
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/mail-log/get', requirePermission('system:mail-log:query'))
   async getMailLog(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
     const id = ctx.requiredLong('id');

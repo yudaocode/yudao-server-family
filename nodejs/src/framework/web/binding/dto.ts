@@ -8,6 +8,7 @@
  *     记在 nodejs/AGENTS.md「与 Java 的差异」，共用 E2E 只断言单字段失败）。
  * DTO 可实现 `check()` 对应 Java 的 @AssertTrue，在字段校验通过后调用。
  */
+import { ApiProperty } from '@nestjs/swagger';
 import { registerDecorator, type ValidationArguments, validateSync } from 'class-validator';
 
 import { invalidParam } from '../../common/exception/service-exception.js';
@@ -137,6 +138,10 @@ export function Field(kind: FieldKind, ...rules: Rule[]): PropertyDecorator {
     const fields = own ?? [...(prototype[FIELDS] ?? [])];
     fields.push({ name: propertyKey, kind, rules });
     prototype[FIELDS] = fields;
+    // 复用绑定器的字段类型和必填校验，避免另写一份请求 DTO。
+    const type = ({ string: 'string', integer: 'integer', long: 'integer', boolean: 'boolean', longSet: 'integer',
+      stringList: 'string', dateTime: 'string', localDate: 'string', any: Object } as const)[kind];
+    ApiProperty({ type, isArray: kind === 'longSet' || kind === 'stringList', required: rules.some((rule) => !rule.test(null)) })(target, propertyKey);
     if (rules.length === 0) {
       return;
     }

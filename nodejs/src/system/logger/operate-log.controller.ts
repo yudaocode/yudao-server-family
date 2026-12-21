@@ -1,3 +1,4 @@
+import { ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -20,6 +21,7 @@ export class OperateLogController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/operate-log/get', requirePermission('system:operate-log:query'))
   async getOperateLog(@Ctx() ctx: WebContext): Promise<CommonResult<OperateLogRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -28,6 +30,14 @@ export class OperateLogController {
   }
 
   /** OperateLogPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'userId', type: 'integer', required: false })
+  @ApiQuery({ name: 'bizId', type: 'integer', required: false })
+  @ApiQuery({ name: 'type', type: 'string', required: false })
+  @ApiQuery({ name: 'subType', type: 'string', required: false })
+  @ApiQuery({ name: 'action', type: 'string', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/operate-log/page', requirePermission('system:operate-log:query'))
   async pageOperateLog(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<OperateLogRespVO>>> {
     const query = this.operateLogPageQuery(ctx);
@@ -36,6 +46,14 @@ export class OperateLogController {
   }
 
   /** OperateLogController#exportOperateLog（@Valid OperateLogPageReqVO，权限 system:operate-log:export）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'userId', type: 'integer', required: false })
+  @ApiQuery({ name: 'bizId', type: 'integer', required: false })
+  @ApiQuery({ name: 'type', type: 'string', required: false })
+  @ApiQuery({ name: 'subType', type: 'string', required: false })
+  @ApiQuery({ name: 'action', type: 'string', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/operate-log/export-excel', requirePermission('system:operate-log:export'))
   async exportOperateLog(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.operateLogPageQuery(ctx);

@@ -1,3 +1,4 @@
+import { ApiBody } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import { CaptchaEngine, type RepError } from '../../framework/captcha/captcha-engine.js';
@@ -97,6 +98,7 @@ export class CaptchaController {
   constructor(@Inject(CaptchaEngine) private readonly engine: CaptchaEngine) {}
 
   /** 获得验证码。一次部署只启用一种类型（aj.captcha.type），请求里的 captchaType 不参与分发。 */
+  @ApiBody({ type: CaptchaReqVO })
   @Route('POST', '/system/captcha/get', PERMIT_ALL_TENANT_IGNORE)
   async get(@JsonBody(CaptchaReqVO) _body: CaptchaReqVO): Promise<ResponseModel> {
     const generated = await this.engine.get();
@@ -117,6 +119,7 @@ export class CaptchaController {
    * 校验验证码。成功时回显请求并置 result=true，清空 browserInfo 与 clientUid（resetClientFlag）。
    * 单一类型模式没有前置的 token 判空：token 为 null 时按 `RUNNING:CAPTCHA:null` 查不到处理。
    */
+  @ApiBody({ type: CaptchaReqVO })
   @Route('POST', '/system/captcha/check', PERMIT_ALL_TENANT_IGNORE)
   async check(@JsonBody(CaptchaReqVO) body: CaptchaReqVO): Promise<ResponseModel> {
     const rep = await this.engine.check(body.token ?? 'null', body.pointJson);

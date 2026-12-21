@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -26,12 +27,14 @@ export class ConfigController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiBody({ type: ConfigSaveReqVO })
   @Route('POST', '/infra/config/create', requirePermission('infra:config:create'))
   async createConfig(@Ctx() ctx: WebContext, @JsonBody(ConfigSaveReqVO) req: ConfigSaveReqVO): Promise<CommonResult<bigint>> {
     await ctx.authorize();
     return success(await this.configs.createConfig(ctx.client().operator, req));
   }
 
+  @ApiBody({ type: ConfigSaveReqVO })
   @Route('PUT', '/infra/config/update', requirePermission('infra:config:update'))
   async updateConfig(@Ctx() ctx: WebContext, @JsonBody(ConfigSaveReqVO) req: ConfigSaveReqVO): Promise<CommonResult<boolean>> {
     await ctx.authorize();
@@ -39,6 +42,7 @@ export class ConfigController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/infra/config/delete', requirePermission('infra:config:delete'))
   async deleteConfig(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -47,6 +51,7 @@ export class ConfigController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/infra/config/delete-list', requirePermission('infra:config:delete'))
   async deleteConfigList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -55,6 +60,7 @@ export class ConfigController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/config/get', requirePermission('infra:config:query'))
   async getConfig(@Ctx() ctx: WebContext): Promise<CommonResult<ConfigRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -64,6 +70,7 @@ export class ConfigController {
   }
 
   /** ConfigController#getConfigKey：不存在返回 null，不可见的配置不返回给前端。 */
+  @ApiQuery({ name: 'key', type: 'string' })
   @Route('GET', '/infra/config/get-value-by-key', AUTHENTICATED)
   async getConfigKey(@Ctx() ctx: WebContext): Promise<CommonResult<string | null>> {
     const key = ctx.requiredString('key');
@@ -78,6 +85,12 @@ export class ConfigController {
   }
 
   /** ConfigPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'key', type: 'string', required: false })
+  @ApiQuery({ name: 'type', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/infra/config/page', requirePermission('infra:config:query'))
   async getConfigPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<ConfigRespVO>>> {
     const query = this.configPageQuery(ctx, true);
@@ -87,6 +100,12 @@ export class ConfigController {
   }
 
   /** ConfigController#exportConfig（ConfigPageReqVO 没有 @Valid，pageNo=0 照常导出；权限 infra:config:export）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'key', type: 'string', required: false })
+  @ApiQuery({ name: 'type', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/infra/config/export-excel', requirePermission('infra:config:export'))
   async exportConfig(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.configPageQuery(ctx, false);

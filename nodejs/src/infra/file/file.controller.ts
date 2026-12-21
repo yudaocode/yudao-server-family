@@ -1,3 +1,4 @@
+import { ApiBody, ApiConsumes, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -84,6 +85,9 @@ export class FileController {
   constructor(@Inject(FileService) private readonly files: FileService) {}
 
   /** FileController#uploadFile：FileUploadReqVO 按表单绑定（file 必填，directory 须是合法目录）。 */
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' }, directory: { type: 'string' } } } })
+  @ApiQuery({ name: 'directory', type: 'string', required: false })
   @Route('POST', '/infra/file/upload', AUTHENTICATED)
   async uploadFile(@Ctx() ctx: WebContext, @Req() request: Request): Promise<CommonResult<string>> {
     const directory = ctx.optionalString('directory') ?? '';
@@ -97,6 +101,8 @@ export class FileController {
     return success(await this.files.createFile(ctx.client().operator, { name: file.filename, content: file.content }, directory));
   }
 
+  @ApiQuery({ name: 'name', type: 'string' })
+  @ApiQuery({ name: 'directory', type: 'string', required: false })
   @Route('GET', '/infra/file/presigned-url', AUTHENTICATED)
   async getFilePresignedUrl(@Ctx() ctx: WebContext): Promise<CommonResult<FilePresignedUrlRespVO>> {
     const name = ctx.requiredString('name');
@@ -104,11 +110,13 @@ export class FileController {
     return success(await this.files.presignPutUrl(name, directory));
   }
 
+  @ApiBody({ type: FileCreateReqVO })
   @Route('POST', '/infra/file/create', AUTHENTICATED)
   async createFile(@Ctx() ctx: WebContext, @JsonBody(FileCreateReqVO) req: FileCreateReqVO): Promise<CommonResult<bigint>> {
     return success(await this.files.createFileRecord(ctx.client().operator, req));
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/file/get', requirePermission('infra:file:query'))
   async getFile(@Ctx() ctx: WebContext): Promise<CommonResult<FileRespVO>> {
     const id = ctx.requiredLong('id');
@@ -116,6 +124,7 @@ export class FileController {
     return success(fileResp(await this.files.getFile(id)));
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/infra/file/delete', requirePermission('infra:file:delete'))
   async deleteFile(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -124,6 +133,7 @@ export class FileController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/infra/file/delete-list', requirePermission('infra:file:delete'))
   async deleteFileList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -176,6 +186,11 @@ export class FileController {
   }
 
   /** FilePageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'path', type: 'string', required: false })
+  @ApiQuery({ name: 'type', type: 'string', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/infra/file/page', requirePermission('infra:file:query'))
   async getFilePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<FileRespVO>>> {
     const query = ctx.query();

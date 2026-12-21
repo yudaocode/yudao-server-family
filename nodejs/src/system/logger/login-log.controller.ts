@@ -1,3 +1,4 @@
+import { ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -20,6 +21,7 @@ export class LoginLogController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/login-log/get', requirePermission('system:login-log:query'))
   async getLoginLog(@Ctx() ctx: WebContext): Promise<CommonResult<LoginLogRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -28,6 +30,12 @@ export class LoginLogController {
   }
 
   /** LoginLogPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'userIp', type: 'string', required: false })
+  @ApiQuery({ name: 'username', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'boolean', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/login-log/page', requirePermission('system:login-log:query'))
   async getLoginLogPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<LoginLogRespVO>>> {
     const query = this.loginLogPageQuery(ctx);
@@ -36,6 +44,12 @@ export class LoginLogController {
   }
 
   /** LoginLogController#exportLoginLog（@Valid LoginLogPageReqVO，权限 system:login-log:export）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'userIp', type: 'string', required: false })
+  @ApiQuery({ name: 'username', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'boolean', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/login-log/export-excel', requirePermission('system:login-log:export'))
   async exportLoginLog(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.loginLogPageQuery(ctx);

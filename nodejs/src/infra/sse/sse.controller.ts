@@ -1,3 +1,4 @@
+import { ApiBody, ApiOkResponse, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -56,6 +57,7 @@ export class SseController {
   }
 
   /** 先校验请求体、再判 infra:sse:send；SSE 关闭时 501。没有接收人时发给请求租户的全部管理员，返回事件编号。 */
+  @ApiBody({ type: SseDemoSendReqVO })
   @Route('POST', '/infra/sse/send-demo', requirePermission('infra:sse:send'))
   async sendDemoMessage(@Ctx() ctx: WebContext, @JsonBody(SseDemoSendReqVO) req: SseDemoSendReqVO): Promise<CommonResult<string>> {
     const ts = await ctx.tenantScope();
@@ -85,11 +87,16 @@ export class SseConnectController {
     return hub;
   }
 
+  @ApiOperation({ summary: '连接 SSE' })
+  @ApiOkResponse({ content: { 'text/event-stream': { schema: { type: 'string' } } } })
+  @ApiQuery({ name: 'clientId', type: 'string', required: false })
   @Route('GET', `${SSE_PATH}/connect`, AUTHENTICATED, { api: false })
   connect(@Req() request: Request, @Res() response: Response): void {
     this.hub.connect(request, response);
   }
 
+  @ApiOperation({ summary: '关闭 SSE' })
+  @ApiQuery({ name: 'connectionId', type: 'string' })
   @Route('POST', `${SSE_PATH}/close`, AUTHENTICATED, { api: false })
   close(@Ctx() ctx: WebContext): CommonResult<boolean> {
     const connectionId = ctx.requiredString('connectionId');

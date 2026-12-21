@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
@@ -29,6 +30,7 @@ export class NotifyTemplateController {
     @Inject(NotifySendService) private readonly sender: NotifySendService,
   ) {}
 
+  @ApiBody({ type: NotifyTemplateSaveReqVO })
   @Route('POST', '/system/notify-template/create', requirePermission('system:notify-template:create'))
   async createNotifyTemplate(
     @Ctx() ctx: WebContext,
@@ -38,6 +40,7 @@ export class NotifyTemplateController {
     return success(await this.templates.createNotifyTemplate(ctx.client().operator, req));
   }
 
+  @ApiBody({ type: NotifyTemplateSaveReqVO })
   @Route('PUT', '/system/notify-template/update', requirePermission('system:notify-template:update'))
   async updateNotifyTemplate(
     @Ctx() ctx: WebContext,
@@ -48,6 +51,7 @@ export class NotifyTemplateController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/notify-template/delete', requirePermission('system:notify-template:delete'))
   async deleteNotifyTemplate(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -56,6 +60,7 @@ export class NotifyTemplateController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/notify-template/delete-list', requirePermission('system:notify-template:delete'))
   async deleteNotifyTemplateList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -64,6 +69,7 @@ export class NotifyTemplateController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/notify-template/get', requirePermission('system:notify-template:query'))
   async getNotifyTemplate(@Ctx() ctx: WebContext): Promise<CommonResult<NotifyTemplateRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -73,6 +79,12 @@ export class NotifyTemplateController {
   }
 
   /** NotifyTemplatePageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'code', type: 'string', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/notify-template/page', requirePermission('system:notify-template:query'))
   async getNotifyTemplatePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<NotifyTemplateRespVO>>> {
     const query = ctx.query();
@@ -104,6 +116,7 @@ export class NotifyTemplateController {
   }
 
   /** NotifyTemplateController#sendNotify：模板关闭时返回 null。 */
+  @ApiBody({ type: NotifyTemplateSendReqVO })
   @Route('POST', '/system/notify-template/send-notify', requirePermission('system:notify-template:send-notify'))
   async sendNotify(
     @Ctx() ctx: WebContext,

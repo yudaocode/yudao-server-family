@@ -22,6 +22,7 @@ export interface AppConfig {
   readonly logLevel: LogLevel;
   /** yudao.access-log.enable：只管 API 访问日志，错误日志总是记录。 */
   readonly accessLogEnable: boolean;
+  readonly openAPIEnable: boolean;
   readonly websocketSender: SenderConfig;
   readonly sseSender: SenderConfig;
   readonly websocket: WebSocketConfig;
@@ -181,6 +182,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
     captchaType,
     captchaWaterMark: value(env, 'YUDAO_CAPTCHA_WATER_MARK', '芋道源码'),
     logLevel: logLevel as LogLevel,
+    openAPIEnable: parseBoolean('YUDAO_OPENAPI_ENABLE', value(env, 'YUDAO_OPENAPI_ENABLE', 'false')),
     accessLogEnable: parseBoolean('YUDAO_ACCESS_LOG_ENABLE', value(env, 'YUDAO_ACCESS_LOG_ENABLE', 'true')),
     websocketSender: senderConfig(env, 'websocket'),
     sseSender: senderConfig(env, 'sse'),

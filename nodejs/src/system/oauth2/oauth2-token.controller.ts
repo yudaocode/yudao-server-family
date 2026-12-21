@@ -1,3 +1,4 @@
+import { ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
@@ -17,6 +18,11 @@ export class OAuth2TokenController {
   ) {}
 
   /** OAuth2AccessTokenPageReqVO（@Valid），只返回请求租户内有效期内的令牌。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'userId', type: 'integer', required: false })
+  @ApiQuery({ name: 'userType', type: 'integer', required: false })
+  @ApiQuery({ name: 'clientId', type: 'string', required: false })
   @Route('GET', '/system/oauth2-token/page', requirePermission('system:oauth2-token:page'))
   async getAccessTokenPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<OAuth2AccessTokenRespVO>>> {
     const query = ctx.query();
@@ -31,6 +37,7 @@ export class OAuth2TokenController {
   }
 
   /** 经 AdminAuthService#logout 删除，登录日志类型 LOGOUT_DELETE；令牌不存在照常成功。 */
+  @ApiQuery({ name: 'accessToken', type: 'string' })
   @Route('DELETE', '/system/oauth2-token/delete', requirePermission('system:oauth2-token:delete'))
   async deleteAccessToken(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const accessToken = ctx.requiredString('accessToken');
@@ -39,6 +46,7 @@ export class OAuth2TokenController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'accessTokens', type: 'string', isArray: true })
   @Route('DELETE', '/system/oauth2-token/delete-list', requirePermission('system:oauth2-token:delete'))
   async deleteAccessTokenList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const accessTokens = ctx.requiredStringList('accessTokens');

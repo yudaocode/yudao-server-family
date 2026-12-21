@@ -1,3 +1,4 @@
+import { ApiBody, ApiConsumes, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -44,6 +45,7 @@ export class UserController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiBody({ type: UserSaveReqVO })
   @Route('POST', '/system/user/create', requirePermission('system:user:create'))
   async createUser(@Ctx() ctx: WebContext, @JsonBody(UserSaveReqVO) req: UserSaveReqVO): Promise<CommonResult<bigint>> {
     const ts = await ctx.tenantScope();
@@ -51,6 +53,7 @@ export class UserController {
     return success(await this.users.createUserWithLog(ctx.operateRequest(), ts, ds, req));
   }
 
+  @ApiBody({ type: UserSaveReqVO })
   @Route('PUT', '/system/user/update', requirePermission('system:user:update'))
   async updateUser(@Ctx() ctx: WebContext, @JsonBody(UserSaveReqVO) req: UserSaveReqVO): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
@@ -59,6 +62,7 @@ export class UserController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/user/delete', requirePermission('system:user:delete'))
   async deleteUser(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -68,6 +72,7 @@ export class UserController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/user/delete-list', requirePermission('system:user:delete'))
   async deleteUserList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -77,6 +82,7 @@ export class UserController {
     return success(true);
   }
 
+  @ApiBody({ type: UserUpdatePasswordReqVO })
   @Route('PUT', '/system/user/update-password', requirePermission('system:user:update-password'))
   async updateUserPassword(@Ctx() ctx: WebContext, @JsonBody(UserUpdatePasswordReqVO) req: UserUpdatePasswordReqVO): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
@@ -85,6 +91,7 @@ export class UserController {
     return success(true);
   }
 
+  @ApiBody({ type: UserUpdateStatusReqVO })
   @Route('PUT', '/system/user/update-status', requirePermission('system:user:update'))
   async updateUserStatus(@Ctx() ctx: WebContext, @JsonBody(UserUpdateStatusReqVO) req: UserUpdateStatusReqVO): Promise<CommonResult<boolean>> {
     // @InDict(type = common_status) 在 Bean Validation 阶段查字典，先于鉴权
@@ -96,6 +103,14 @@ export class UserController {
   }
 
   /** UserPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'username', type: 'string', required: false })
+  @ApiQuery({ name: 'mobile', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'deptId', type: 'integer', required: false })
+  @ApiQuery({ name: 'roleId', type: 'integer', required: false })
   @Route('GET', '/system/user/page', requirePermission('system:user:query'))
   async getUserPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<UserRespVO>>> {
     const query = this.userPageQuery(ctx);
@@ -127,6 +142,14 @@ export class UserController {
   }
 
   /** UserController#exportUserList（@Validated UserPageReqVO，权限 system:user:export）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'username', type: 'string', required: false })
+  @ApiQuery({ name: 'mobile', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'deptId', type: 'integer', required: false })
+  @ApiQuery({ name: 'roleId', type: 'integer', required: false })
   @Route('GET', '/system/user/export-excel', requirePermission('system:user:export'))
   async exportUserList(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.userPageQuery(ctx);
@@ -145,6 +168,9 @@ export class UserController {
    * UserController#importExcel：`@RequestParam("file") MultipartFile` 必填，`updateSupport` 缺省 false；先绑定参数，再判定权限。
    * 响应的 failureUsernames 按插入顺序写出，用 sendSuccessJson。
    */
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' }, updateSupport: { type: 'boolean' } } } })
+  @ApiQuery({ name: 'updateSupport', type: 'boolean', required: false })
   @Route('POST', '/system/user/import', requirePermission('system:user:import'))
   async importExcel(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
     const file = formFile(request, 'file');
@@ -159,6 +185,7 @@ export class UserController {
   }
 
   /** null 成员按 IN (NULL) 匹配不到行。 */
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('GET', '/system/user/list', requirePermission('system:user:query'))
   async getUserList(@Ctx() ctx: WebContext): Promise<CommonResult<UserRespVO[]>> {
     const ids = ctx.requiredLongList('ids');
@@ -172,11 +199,13 @@ export class UserController {
     return success(rows.map((user) => userResp(user, depts)));
   }
 
+  @ApiQuery({ name: 'deptId', type: 'integer', required: false })
   @Route('GET', '/system/user/list-all-simple', AUTHENTICATED)
   getSimpleUserListAll(@Ctx() ctx: WebContext): Promise<CommonResult<UserSimpleRespVO[]>> {
     return this.simpleList(ctx);
   }
 
+  @ApiQuery({ name: 'deptId', type: 'integer', required: false })
   @Route('GET', '/system/user/simple-list', AUTHENTICATED)
   getSimpleUserList(@Ctx() ctx: WebContext): Promise<CommonResult<UserSimpleRespVO[]>> {
     return this.simpleList(ctx);
@@ -191,6 +220,7 @@ export class UserController {
     return success(rows.map((user) => userSimple(user, depts)));
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/user/get', requirePermission('system:user:query'))
   async getUser(@Ctx() ctx: WebContext): Promise<CommonResult<UserRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -203,6 +233,7 @@ export class UserController {
     return success(userResp(user, await this.users.deptMap(ts, ds, [user])));
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/user/get-simple', AUTHENTICATED)
   async getSimpleUser(@Ctx() ctx: WebContext): Promise<CommonResult<UserSimpleRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -216,6 +247,7 @@ export class UserController {
   }
 
   /** 昵称为空白时返回空列表，否则去掉首尾空白后模糊匹配。 */
+  @ApiQuery({ name: 'nickname', type: 'string' })
   @Route('GET', '/system/user/list-by-nickname', AUTHENTICATED)
   async getUserListByNickname(@Ctx() ctx: WebContext): Promise<CommonResult<UserSimpleRespVO[]>> {
     const nickname = ctx.requiredString('nickname');

@@ -1,3 +1,4 @@
+import { ApiQuery } from '@nestjs/swagger';
 import { Controller } from '@nestjs/common';
 
 import { SystemError } from '../../framework/common/exception/service-exception.js';
@@ -47,6 +48,7 @@ export class AreaController {
   }
 
   /** IP 对应的地区名。IP 不合法时 Java 由 ip2region 抛异常，落入系统异常。 */
+  @ApiQuery({ name: 'ip', type: 'string' })
   @Route('GET', '/system/area/get-by-ip', AUTHENTICATED)
   getAreaByIp(@Ctx() ctx: WebContext): CommonResult<string> {
     const ip = ctx.requiredString('ip');

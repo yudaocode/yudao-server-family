@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -32,12 +33,14 @@ export class Demo02CategoryController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiBody({ type: Demo02CategorySaveReqVO })
   @Route('POST', '/infra/demo02-category/create', requirePermission('infra:demo02-category:create'))
   async createDemo02Category(@Ctx() ctx: WebContext, @JsonBody(Demo02CategorySaveReqVO) req: Demo02CategorySaveReqVO): Promise<CommonResult<bigint>> {
     const ts = await ctx.tenantScope();
     return success(await this.categories.createDemo02Category(ts, ctx.client().operator, req));
   }
 
+  @ApiBody({ type: Demo02CategorySaveReqVO })
   @Route('PUT', '/infra/demo02-category/update', requirePermission('infra:demo02-category:update'))
   async updateDemo02Category(@Ctx() ctx: WebContext, @JsonBody(Demo02CategorySaveReqVO) req: Demo02CategorySaveReqVO): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
@@ -45,6 +48,7 @@ export class Demo02CategoryController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/infra/demo02-category/delete', requirePermission('infra:demo02-category:delete'))
   async deleteDemo02Category(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -53,6 +57,7 @@ export class Demo02CategoryController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/demo02-category/get', requirePermission('infra:demo02-category:query'))
   async getDemo02Category(@Ctx() ctx: WebContext): Promise<CommonResult<Demo02CategoryRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -61,6 +66,9 @@ export class Demo02CategoryController {
     return success(row === null ? null : demo02CategoryResp(row));
   }
 
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'parentId', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/infra/demo02-category/list', requirePermission('infra:demo02-category:query'))
   async getDemo02CategoryList(@Ctx() ctx: WebContext): Promise<CommonResult<Demo02CategoryRespVO[]>> {
     const req = bindListQuery(ctx);
@@ -69,6 +77,9 @@ export class Demo02CategoryController {
   }
 
   /** Java `@ApiAccessLog(operateType = EXPORT)`：访问日志的操作类型取路由表里的 EXPORT。 */
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'parentId', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/infra/demo02-category/export-excel', requirePermission('infra:demo02-category:export'))
   async exportDemo02CategoryExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const req = bindListQuery(ctx);

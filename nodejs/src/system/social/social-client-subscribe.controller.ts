@@ -1,3 +1,4 @@
+import { ApiBody } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -15,6 +16,7 @@ export class SocialClientSubscribeController {
    * SocialClientController#sendSubscribeMessage（用于测试）：@RequestBody 没有 @Valid，不校验字段；方法返回 void，成功时
    * HTTP 200、空响应体（不是 CommonResult），所以用 `@Res()` 写出，写出前先判定权限码。
    */
+  @ApiBody({ type: SocialWxaSubscribeMessageSendReqDTO })
   @Route('POST', '/system/social-client/send-subscribe-message', requirePermission('system:social-client:query'))
   async sendSubscribeMessage(
     @Ctx() ctx: WebContext,

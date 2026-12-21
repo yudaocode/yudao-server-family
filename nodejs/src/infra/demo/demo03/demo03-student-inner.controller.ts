@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -25,37 +26,54 @@ export class Demo03StudentInnerController {
     this.handlers = new Demo03StudentMasterSubHandlers(students, dictUtils, clock);
   }
 
+  @ApiBody({ type: Demo03StudentSaveBody })
   @Route('POST', '/infra/demo03-student-inner/create', requirePermission('infra:demo03-student:create'))
   createDemo03Student(@Ctx() ctx: WebContext, @JsonBody(Demo03StudentSaveBody) body: Demo03StudentSaveBody): Promise<CommonResult<bigint>> {
     return this.handlers.create(ctx, body);
   }
 
+  @ApiBody({ type: Demo03StudentSaveBody })
   @Route('PUT', '/infra/demo03-student-inner/update', requirePermission('infra:demo03-student:update'))
   updateDemo03Student(@Ctx() ctx: WebContext, @JsonBody(Demo03StudentSaveBody) body: Demo03StudentSaveBody): Promise<CommonResult<boolean>> {
     return this.handlers.update(ctx, body);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/infra/demo03-student-inner/delete', requirePermission('infra:demo03-student:delete'))
   deleteDemo03Student(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     return this.handlers.delete(ctx);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/infra/demo03-student-inner/delete-list', requirePermission('infra:demo03-student:delete'))
   deleteDemo03StudentList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     return this.handlers.deleteList(ctx);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/demo03-student-inner/get', requirePermission('infra:demo03-student:query'))
   getDemo03Student(@Ctx() ctx: WebContext): Promise<CommonResult<Demo03StudentRespVO | null>> {
     return this.handlers.get(ctx);
   }
 
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'sex', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'description', type: 'string', required: false })
   @Route('GET', '/infra/demo03-student-inner/page', requirePermission('infra:demo03-student:query'))
   getDemo03StudentPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<Demo03StudentRespVO>>> {
     return this.handlers.page(ctx);
   }
 
   /** Java `@ApiAccessLog(operateType = EXPORT)`：访问日志的操作类型取路由表里的 EXPORT。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'sex', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'description', type: 'string', required: false })
   @Route('GET', '/infra/demo03-student-inner/export-excel', requirePermission('infra:demo03-student:export'))
   exportDemo03StudentExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     return this.handlers.exportExcel(ctx, response);
@@ -63,6 +81,7 @@ export class Demo03StudentInnerController {
 
   // ==================== 子表（学生课程） ====================
 
+  @ApiQuery({ name: 'studentId', type: 'integer' })
   @Route('GET', '/infra/demo03-student-inner/demo03-course/list-by-student-id', requirePermission('infra:demo03-student:query'))
   getDemo03CourseListByStudentId(@Ctx() ctx: WebContext): Promise<CommonResult<Demo03Course[]>> {
     return this.handlers.courseListByStudentId(ctx);
@@ -70,6 +89,7 @@ export class Demo03StudentInnerController {
 
   // ==================== 子表（学生班级） ====================
 
+  @ApiQuery({ name: 'studentId', type: 'integer' })
   @Route('GET', '/infra/demo03-student-inner/demo03-grade/get-by-student-id', requirePermission('infra:demo03-student:query'))
   getDemo03GradeByStudentId(@Ctx() ctx: WebContext): Promise<CommonResult<Demo03Grade | null>> {
     return this.handlers.gradeByStudentId(ctx);

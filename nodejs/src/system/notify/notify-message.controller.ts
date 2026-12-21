@@ -1,3 +1,4 @@
+import { ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -23,6 +24,7 @@ const DEFAULT_UNREAD_SIZE = 10;
 export class NotifyMessageController {
   constructor(@Inject(NotifyMessageService) private readonly messages: NotifyMessageService) {}
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/notify-message/get', requirePermission('system:notify-message:query'))
   async getNotifyMessage(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
     const id = ctx.requiredLong('id');
@@ -32,6 +34,13 @@ export class NotifyMessageController {
   }
 
   /** NotifyMessagePageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'userId', type: 'integer', required: false })
+  @ApiQuery({ name: 'userType', type: 'integer', required: false })
+  @ApiQuery({ name: 'templateCode', type: 'string', required: false })
+  @ApiQuery({ name: 'templateType', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/notify-message/page', requirePermission('system:notify-message:query'))
   async getNotifyMessagePage(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
     const query = ctx.query();
@@ -48,6 +57,10 @@ export class NotifyMessageController {
   }
 
   /** NotifyMessageMyPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'readStatus', type: 'boolean', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/notify-message/my-page', AUTHENTICATED)
   async getMyMyNotifyMessagePage(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
     const query = ctx.query();
@@ -60,6 +73,7 @@ export class NotifyMessageController {
     sendSuccessJson(request, response, { list: result.list.map(messageResp), total: result.total });
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('PUT', '/system/notify-message/update-read', AUTHENTICATED)
   async updateNotifyMessageRead(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -83,6 +97,7 @@ export class NotifyMessageController {
    * `@RequestParam(name = "size", defaultValue = "10") Integer size`：缺省、空串或只有空白时取 10，重复参数的规则见
    * `defaultInt`；负数由 selectListLimitN 拒绝（系统异常）。
    */
+  @ApiQuery({ name: 'size', type: 'integer', required: false })
   @Route('GET', '/system/notify-message/get-unread-list', AUTHENTICATED)
   async getUnreadNotifyMessageList(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
     const size = defaultIntParam(request, 'size', DEFAULT_UNREAD_SIZE);

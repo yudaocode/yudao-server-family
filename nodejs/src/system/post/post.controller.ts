@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -22,12 +23,14 @@ export class PostController {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
+  @ApiBody({ type: PostSaveReqVO })
   @Route('POST', '/system/post/create', requirePermission('system:post:create'))
   async createPost(@Ctx() ctx: WebContext, @JsonBody(PostSaveReqVO) req: PostSaveReqVO): Promise<CommonResult<bigint>> {
     const ts = await ctx.tenantScope();
     return success(await this.posts.createPost(ts, ctx.client().operator, req));
   }
 
+  @ApiBody({ type: PostSaveReqVO })
   @Route('PUT', '/system/post/update', requirePermission('system:post:update'))
   async updatePost(@Ctx() ctx: WebContext, @JsonBody(PostSaveReqVO) req: PostSaveReqVO): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
@@ -35,6 +38,7 @@ export class PostController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/post/delete', requirePermission('system:post:delete'))
   async deletePost(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -43,6 +47,7 @@ export class PostController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/post/delete-list', requirePermission('system:post:delete'))
   async deletePostList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -51,6 +56,7 @@ export class PostController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/post/get', requirePermission('system:post:query'))
   async getPost(@Ctx() ctx: WebContext): Promise<CommonResult<PostRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -75,6 +81,11 @@ export class PostController {
   }
 
   /** PostPageReqVO（@Validated）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'code', type: 'string', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
   @Route('GET', '/system/post/page', requirePermission('system:post:query'))
   async getPostPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<PostRespVO>>> {
     const query = this.postPageQuery(ctx);
@@ -84,6 +95,11 @@ export class PostController {
   }
 
   /** PostController#export（@Validated PostPageReqVO，权限 system:post:export）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'code', type: 'string', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
   @Route('GET', '/system/post/export-excel', requirePermission('system:post:export'))
   async exportPost(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.postPageQuery(ctx);

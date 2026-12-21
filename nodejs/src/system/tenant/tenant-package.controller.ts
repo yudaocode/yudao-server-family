@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
@@ -14,12 +15,14 @@ import { packageResp, type TenantPackageRespVO, TenantPackageSaveReqVO, type Ten
 export class TenantPackageController {
   constructor(@Inject(TenantAdminService) private readonly admin: TenantAdminService) {}
 
+  @ApiBody({ type: TenantPackageSaveReqVO })
   @Route('POST', '/system/tenant-package/create', requirePermission('system:tenant-package:create'))
   async createPackage(@Ctx() ctx: WebContext, @JsonBody(TenantPackageSaveReqVO) req: TenantPackageSaveReqVO): Promise<CommonResult<bigint>> {
     await ctx.authorize();
     return success(await this.admin.createTenantPackage(ctx.client().operator, req));
   }
 
+  @ApiBody({ type: TenantPackageSaveReqVO })
   @Route('PUT', '/system/tenant-package/update', requirePermission('system:tenant-package:update'))
   async updatePackage(@Ctx() ctx: WebContext, @JsonBody(TenantPackageSaveReqVO) req: TenantPackageSaveReqVO): Promise<CommonResult<boolean>> {
     await ctx.authorize();
@@ -27,6 +30,7 @@ export class TenantPackageController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/tenant-package/delete', requirePermission('system:tenant-package:delete'))
   async deletePackage(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -35,6 +39,7 @@ export class TenantPackageController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/tenant-package/delete-list', requirePermission('system:tenant-package:delete'))
   async deletePackageList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -43,6 +48,7 @@ export class TenantPackageController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/tenant-package/get', requirePermission('system:tenant-package:query'))
   async getPackage(@Ctx() ctx: WebContext): Promise<CommonResult<TenantPackageRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -52,6 +58,12 @@ export class TenantPackageController {
   }
 
   /** TenantPackagePageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'remark', type: 'string', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/tenant-package/page', requirePermission('system:tenant-package:query'))
   async getPackagePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<TenantPackageRespVO>>> {
     const query = ctx.query();

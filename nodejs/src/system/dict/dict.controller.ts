@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -47,12 +48,14 @@ export class DictController {
 
   // ---------- 字典类型 ----------
 
+  @ApiBody({ type: DictTypeSaveReqVO })
   @Route('POST', '/system/dict-type/create', requirePermission('system:dict:create'))
   async createDictType(@Ctx() ctx: WebContext, @JsonBody(DictTypeSaveReqVO) req: DictTypeSaveReqVO): Promise<CommonResult<bigint>> {
     await ctx.authorize();
     return success(await this.dicts.createDictType(ctx.client().operator, req));
   }
 
+  @ApiBody({ type: DictTypeSaveReqVO })
   @Route('PUT', '/system/dict-type/update', requirePermission('system:dict:update'))
   async updateDictType(@Ctx() ctx: WebContext, @JsonBody(DictTypeSaveReqVO) req: DictTypeSaveReqVO): Promise<CommonResult<boolean>> {
     await ctx.authorize();
@@ -60,6 +63,7 @@ export class DictController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/dict-type/delete', requirePermission('system:dict:delete'))
   async deleteDictType(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -68,6 +72,7 @@ export class DictController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/dict-type/delete-list', requirePermission('system:dict:delete'))
   async deleteDictTypeList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -77,6 +82,12 @@ export class DictController {
   }
 
   /** DictTypePageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'type', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/dict-type/page', requirePermission('system:dict:query'))
   async getDictTypePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<DictTypeRespVO>>> {
     const query = this.dictTypePageQuery(ctx);
@@ -86,6 +97,12 @@ export class DictController {
   }
 
   /** DictTypeController#export（@Valid DictTypePageReqVO，权限 system:dict:query）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'type', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/dict-type/export-excel', requirePermission('system:dict:query'))
   async exportDictTypeExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.dictTypePageQuery(ctx);
@@ -109,6 +126,7 @@ export class DictController {
     return { dicts: this.dictUtils.session(), clock: this.clock };
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/dict-type/get', requirePermission('system:dict:query'))
   async getDictType(@Ctx() ctx: WebContext): Promise<CommonResult<DictTypeRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -133,12 +151,14 @@ export class DictController {
 
   // ---------- 字典数据 ----------
 
+  @ApiBody({ type: DictDataSaveReqVO })
   @Route('POST', '/system/dict-data/create', requirePermission('system:dict:create'))
   async createDictData(@Ctx() ctx: WebContext, @JsonBody(DictDataSaveReqVO) req: DictDataSaveReqVO): Promise<CommonResult<bigint>> {
     await ctx.authorize();
     return success(await this.dicts.createDictData(ctx.client().operator, req));
   }
 
+  @ApiBody({ type: DictDataSaveReqVO })
   @Route('PUT', '/system/dict-data/update', requirePermission('system:dict:update'))
   async updateDictData(@Ctx() ctx: WebContext, @JsonBody(DictDataSaveReqVO) req: DictDataSaveReqVO): Promise<CommonResult<boolean>> {
     await ctx.authorize();
@@ -146,6 +166,7 @@ export class DictController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/dict-data/delete', requirePermission('system:dict:delete'))
   async deleteDictData(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -154,6 +175,7 @@ export class DictController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/dict-data/delete-list', requirePermission('system:dict:delete'))
   async deleteDictDataList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -180,6 +202,7 @@ export class DictController {
    * AppDictDataController#getDictDataListByType：@PermitAll，仍校验租户；只返回启用的数据，AppDictDataRespVO 为
    * {id, label, value, dictType}。
    */
+  @ApiQuery({ name: 'type', type: 'string' })
   @Route('GET', '/app-api/system/dict-data/type', PERMIT_ALL, { api: false })
   async getAppDictDataListByType(@Ctx() ctx: WebContext): Promise<CommonResult<AppDictDataRespVO[]>> {
     const type = ctx.requiredString('type');
@@ -188,6 +211,11 @@ export class DictController {
   }
 
   /** DictDataPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'label', type: 'string', required: false })
+  @ApiQuery({ name: 'dictType', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
   @Route('GET', '/system/dict-data/page', requirePermission('system:dict:query'))
   async getDictDataPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<DictDataRespVO>>> {
     const query = this.dictDataPageQuery(ctx);
@@ -197,6 +225,11 @@ export class DictController {
   }
 
   /** DictDataController#export（@Valid DictDataPageReqVO，权限 system:dict:export）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'label', type: 'string', required: false })
+  @ApiQuery({ name: 'dictType', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
   @Route('GET', '/system/dict-data/export-excel', requirePermission('system:dict:export'))
   async exportDictDataExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.dictDataPageQuery(ctx);
@@ -221,6 +254,7 @@ export class DictController {
     return { page, label, dictType, status };
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/dict-data/get', requirePermission('system:dict:query'))
   async getDictData(@Ctx() ctx: WebContext): Promise<CommonResult<DictDataRespVO | null>> {
     const id = ctx.requiredLong('id');

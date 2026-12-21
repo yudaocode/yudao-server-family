@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -59,6 +60,7 @@ export class TenantController {
   ) {}
 
   /** 使用租户名，获得租户编号。Java：TenantController#getTenantIdByName（@PermitAll + @TenantIgnore）。 */
+  @ApiQuery({ name: 'name', type: 'string' })
   @Route('GET', '/system/tenant/get-id-by-name', PERMIT_ALL_TENANT_IGNORE)
   async getTenantIdByName(@Ctx() ctx: WebContext): Promise<CommonResult<bigint | null>> {
     const name = ctx.requiredString('name');
@@ -74,6 +76,7 @@ export class TenantController {
   }
 
   /** 使用域名获得租户；不存在或已禁用时 data 为 null。Java：TenantController#getTenantByWebsite。 */
+  @ApiQuery({ name: 'website', type: 'string' })
   @Route('GET', '/system/tenant/get-by-website', PERMIT_ALL_TENANT_IGNORE)
   async getTenantByWebsite(@Ctx() ctx: WebContext): Promise<CommonResult<TenantRespVO | null>> {
     const website = ctx.requiredString('website');
@@ -90,6 +93,7 @@ export class TenantController {
   /**
    * AppTenantController#getTenantByWebsite：@PermitAll + @TenantIgnore，校验与查询同管理端；AppTenantRespVO 为 {id, name}。
    */
+  @ApiQuery({ name: 'website', type: 'string' })
   @Route('GET', '/app-api/system/tenant/get-by-website', PERMIT_ALL_TENANT_IGNORE, { api: false })
   async getAppTenantByWebsite(@Ctx() ctx: WebContext): Promise<CommonResult<{ id: bigint; name: string } | null>> {
     const website = ctx.requiredString('website');
@@ -105,12 +109,14 @@ export class TenantController {
 
   // ---------- 管理接口：租户表忽略租户，绑定参数之后只判定权限码 ----------
 
+  @ApiBody({ type: TenantSaveReqVO })
   @Route('POST', '/system/tenant/create', requirePermission('system:tenant:create'))
   async createTenant(@Ctx() ctx: WebContext, @JsonBody(TenantSaveReqVO) req: TenantSaveReqVO): Promise<CommonResult<bigint>> {
     await ctx.authorize();
     return success(await this.admin.createTenant(ctx.operateRequest(), req));
   }
 
+  @ApiBody({ type: TenantSaveReqVO })
   @Route('PUT', '/system/tenant/update', requirePermission('system:tenant:update'))
   async updateTenant(@Ctx() ctx: WebContext, @JsonBody(TenantSaveReqVO) req: TenantSaveReqVO): Promise<CommonResult<boolean>> {
     await ctx.authorize();
@@ -118,6 +124,7 @@ export class TenantController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/tenant/delete', requirePermission('system:tenant:delete'))
   async deleteTenant(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -126,6 +133,7 @@ export class TenantController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/tenant/delete-list', requirePermission('system:tenant:delete'))
   async deleteTenantList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -134,6 +142,7 @@ export class TenantController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/tenant/get', requirePermission('system:tenant:query'))
   async getTenant(@Ctx() ctx: WebContext): Promise<CommonResult<FullTenantRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -143,6 +152,13 @@ export class TenantController {
   }
 
   /** TenantPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'contactName', type: 'string', required: false })
+  @ApiQuery({ name: 'contactMobile', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/tenant/page', requirePermission('system:tenant:query'))
   async getTenantPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<FullTenantRespVO>>> {
     const query = this.tenantPageQuery(ctx);
@@ -152,6 +168,13 @@ export class TenantController {
   }
 
   /** TenantController#exportTenantExcel（@Valid TenantPageReqVO，权限 system:tenant:export）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'contactName', type: 'string', required: false })
+  @ApiQuery({ name: 'contactMobile', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
+  @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/tenant/export-excel', requirePermission('system:tenant:export'))
   async exportTenantExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.tenantPageQuery(ctx);

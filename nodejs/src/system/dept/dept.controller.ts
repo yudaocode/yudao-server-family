@@ -1,3 +1,4 @@
+import { ApiBody, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import { JsonBody } from '../../framework/web/binding/request-body.js';
@@ -12,6 +13,7 @@ import { DeptService } from './dept.service.js';
 export class DeptController {
   constructor(@Inject(DeptService) private readonly depts: DeptService) {}
 
+  @ApiBody({ type: DeptSaveReqVO })
   @Route('POST', '/system/dept/create', requirePermission('system:dept:create'))
   async createDept(@Ctx() ctx: WebContext, @JsonBody(DeptSaveReqVO) req: DeptSaveReqVO): Promise<CommonResult<bigint>> {
     const ts = await ctx.tenantScope();
@@ -19,6 +21,7 @@ export class DeptController {
     return success(await this.depts.createDept(ts, ds, ctx.client().operator, req));
   }
 
+  @ApiBody({ type: DeptSaveReqVO })
   @Route('PUT', '/system/dept/update', requirePermission('system:dept:update'))
   async updateDept(@Ctx() ctx: WebContext, @JsonBody(DeptSaveReqVO) req: DeptSaveReqVO): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
@@ -27,6 +30,7 @@ export class DeptController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('DELETE', '/system/dept/delete', requirePermission('system:dept:delete'))
   async deleteDept(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -36,6 +40,7 @@ export class DeptController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'ids', type: 'integer', isArray: true })
   @Route('DELETE', '/system/dept/delete-list', requirePermission('system:dept:delete'))
   async deleteDeptList(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
@@ -46,6 +51,8 @@ export class DeptController {
   }
 
   /** DeptListReqVO 没有 @Valid，按 Spring 数据绑定读取 name、status。 */
+  @ApiQuery({ name: 'name', type: 'string', required: false })
+  @ApiQuery({ name: 'status', type: 'integer', required: false })
   @Route('GET', '/system/dept/list', requirePermission('system:dept:query'))
   async getDeptList(@Ctx() ctx: WebContext): Promise<CommonResult<DeptRespVO[]>> {
     const query = ctx.query();
@@ -73,6 +80,7 @@ export class DeptController {
     return success((await this.depts.getDeptList(ts, ds, null, CommonStatus.ENABLE)).map(deptSimple));
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/dept/get', requirePermission('system:dept:query'))
   async getDept(@Ctx() ctx: WebContext): Promise<CommonResult<DeptRespVO | null>> {
     const id = ctx.requiredLong('id');

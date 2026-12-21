@@ -1,3 +1,4 @@
+import { ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -24,6 +25,8 @@ export class ApiErrorLogController {
   ) {}
 
   /** 标记处理状态：id、processStatus 都是必填的查询参数，状态值不校验。 */
+  @ApiQuery({ name: 'id', type: 'integer' })
+  @ApiQuery({ name: 'processStatus', type: 'integer' })
   @Route('PUT', '/infra/api-error-log/update-status', requirePermission('infra:api-error-log:update-status'))
   async updateApiErrorLogProcess(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
@@ -33,6 +36,7 @@ export class ApiErrorLogController {
     return success(true);
   }
 
+  @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/infra/api-error-log/get', requirePermission('infra:api-error-log:query'))
   async getApiErrorLog(@Ctx() ctx: WebContext): Promise<CommonResult<ApiErrorLogRespVO | null>> {
     const id = ctx.requiredLong('id');
@@ -42,6 +46,14 @@ export class ApiErrorLogController {
   }
 
   /** ApiErrorLogPageReqVO（@Valid）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'userId', type: 'integer', required: false })
+  @ApiQuery({ name: 'userType', type: 'integer', required: false })
+  @ApiQuery({ name: 'applicationName', type: 'string', required: false })
+  @ApiQuery({ name: 'requestUrl', type: 'string', required: false })
+  @ApiQuery({ name: 'exceptionTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'processStatus', type: 'integer', required: false })
   @Route('GET', '/infra/api-error-log/page', requirePermission('infra:api-error-log:query'))
   async getApiErrorLogPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<ApiErrorLogRespVO>>> {
     const query = this.errorLogPageQuery(ctx);
@@ -51,6 +63,14 @@ export class ApiErrorLogController {
   }
 
   /** ApiErrorLogController#exportApiErrorLogExcel（@Valid ApiErrorLogPageReqVO，权限 infra:api-error-log:export）。 */
+  @ApiQuery({ name: 'pageNo', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', type: 'integer', required: false })
+  @ApiQuery({ name: 'userId', type: 'integer', required: false })
+  @ApiQuery({ name: 'userType', type: 'integer', required: false })
+  @ApiQuery({ name: 'applicationName', type: 'string', required: false })
+  @ApiQuery({ name: 'requestUrl', type: 'string', required: false })
+  @ApiQuery({ name: 'exceptionTime', type: 'string', isArray: true, required: false })
+  @ApiQuery({ name: 'processStatus', type: 'integer', required: false })
   @Route('GET', '/infra/api-error-log/export-excel', requirePermission('infra:api-error-log:export'))
   async exportApiErrorLogExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const query = this.errorLogPageQuery(ctx);
