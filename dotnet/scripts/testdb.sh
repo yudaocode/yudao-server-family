@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
-# 本轮专用的数据库（MySQL 或 PostgreSQL）与 Redis 容器（供 integration-test.sh 与 e2e/dotnet/run.sh 引用，不单独执行）。
+# 本轮专用的数据库与 Redis 容器（供 integration-test.sh 与 e2e/dotnet/run.sh 引用，不单独执行）。
 #
 # testdb_start <运行目录> <标签前缀>：在 Docker context（默认 desktop-linux，忽略 DOCKER_HOST 等变量）新建数据库
 #   （TESTDB_DB_KIND=mysql 时 mysql:8.4，postgresql 时 postgres:17-alpine）与 redis:7-alpine，库名、账号、密码随机生成，
-#   只绑定 127.0.0.1 的随机端口，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或 sql/postgresql/ruoyi-vue-pro.sql 只读挂载初始化；
+#   只绑定 127.0.0.1 的随机端口，用仓库根 sql/ 对应脚本初始化；
 #   PostgreSQL 导入后执行 postgresql-after-import.sql，把 system_tenant_seq 推过已用的最大租户编号、访问令牌序列推过两张令牌表的
 #   最大编号（见 dotnet/AGENTS.md 第 13 节）；文件读取失败或为空、序列核对结果为空或不满足时明确失败，正常初始化后复跑一次并要求
 #   核对行不变（testdb_pg_after_import，自测见 testdb-selftest.sh）。就绪后设置
 #   TESTDB_DATABASE_URL、TESTDB_REDIS_URL、TESTDB_DB_*、TESTDB_REDIS_* 与 TESTDB_DB_VERSION（同时写 TESTDB_MYSQL_VERSION，
 #   兼容旧引用）、TESTDB_REDIS_VERSION。
 # testdb_stop：按本轮唯一的名称与标签删除这两个容器及匿名卷，不碰其它容器。
-# 环境变量：TESTDB_DB_KIND（mysql 默认、postgresql）、TESTDB_DOCKER_CONTEXT、TESTDB_MYSQL_IMAGE、TESTDB_POSTGRES_IMAGE、
+# 环境变量：TESTDB_DB_KIND（mysql 默认、mariadb、tidb、postgresql、kingbase）、TESTDB_DOCKER_CONTEXT、TESTDB_MYSQL_IMAGE、TESTDB_POSTGRES_IMAGE、
 #   TESTDB_REDIS_IMAGE、TESTDB_DB_TIMEOUT（秒，默认 240）。
 
 TESTDB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 TESTDB_REPO_ROOT="$(cd -- "$TESTDB_SCRIPT_DIR/../.." && pwd)"
 TESTDB_DOCKER_CONTEXT="${TESTDB_DOCKER_CONTEXT:-desktop-linux}"
 TESTDB_DB_KIND="${TESTDB_DB_KIND:-mysql}"
-TESTDB_MYSQL_IMAGE="${TESTDB_MYSQL_IMAGE:-mysql:8.4}"
+if [[ "$TESTDB_DB_KIND" == mariadb ]]; then
+  TESTDB_MYSQL_IMAGE="${TESTDB_MYSQL_IMAGE:-mariadb:11.4}"
+else
+  TESTDB_MYSQL_IMAGE="${TESTDB_MYSQL_IMAGE:-mysql:8.4}"
+fi
 TESTDB_POSTGRES_IMAGE="${TESTDB_POSTGRES_IMAGE:-postgres:17-alpine}"
 TESTDB_REDIS_IMAGE="${TESTDB_REDIS_IMAGE:-redis:7-alpine}"
 TESTDB_DB_TIMEOUT="${TESTDB_DB_TIMEOUT:-240}"
@@ -37,13 +41,23 @@ testdb_docker() {
 
 testdb_rand_hex() { python3 -I -c 'import secrets, sys; print(secrets.token_hex(int(sys.argv[1])))' "$1"; }
 
+# 与 E2E 公用夹具采用同一 Docker context，独立集成测试也能调用。
+docker_cmd() { testdb_docker "$@"; }
+rand_hex() { testdb_rand_hex "$@"; }
+if [[ "$TESTDB_DB_KIND" == kingbase || "$TESTDB_DB_KIND" == tidb ]]; then
+  declare -F log >/dev/null || log() { testdb_log "$@"; }
+  declare -F fail >/dev/null || fail() { testdb_log "$@"; exit 1; }
+  source "$TESTDB_REPO_ROOT/e2e/support/$TESTDB_DB_KIND.sh"
+fi
+TIDB_CLIENT_ID=""
+
 testdb_db_query() {
-  if [[ "$TESTDB_DB_KIND" == postgresql ]]; then
+  if [[ "$TESTDB_DB_KIND" == postgresql || "$TESTDB_DB_KIND" == kingbase ]]; then
     (export PGPASSWORD="$TESTDB_DB_PASSWORD"; testdb_docker exec -e PGPASSWORD "$TESTDB_DB_CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$TESTDB_DB_USER" -d "$TESTDB_DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
   else
-    (export MYSQL_PWD="$TESTDB_DB_PASSWORD"; testdb_docker exec -e MYSQL_PWD "$TESTDB_DB_CONTAINER_ID" \
-      mysql --protocol=TCP -h127.0.0.1 -u"$TESTDB_DB_USER" -N -e "$1" "$TESTDB_DB_NAME")
+    (export MYSQL_PWD="$TESTDB_DB_PASSWORD"; testdb_docker exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$TESTDB_DB_CONTAINER_ID}" \
+      "${TESTDB_DB_KIND/tidb/mysql}" --protocol=TCP -h127.0.0.1 -u"$TESTDB_DB_USER" -N -e "$1" "$TESTDB_DB_NAME")
   fi
 }
 
@@ -79,9 +93,12 @@ testdb_pg_after_import() {
 testdb_start() {
   TESTDB_RUN_DIR="$1"
   local prefix="$2"
-  [[ "$TESTDB_DB_KIND" == mysql || "$TESTDB_DB_KIND" == postgresql ]] \
-    || { testdb_log "TESTDB_DB_KIND 只能是 mysql 或 postgresql"; return 1; }
-  local init_sql="$TESTDB_REPO_ROOT/sql/$TESTDB_DB_KIND/ruoyi-vue-pro.sql"
+  local init_sql
+  case "$TESTDB_DB_KIND" in
+    mysql|mariadb|tidb) init_sql="$TESTDB_REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql" ;;
+    postgresql|kingbase) init_sql="$TESTDB_REPO_ROOT/sql/$TESTDB_DB_KIND/ruoyi-vue-pro.sql" ;;
+    *) testdb_log "未知数据库 $TESTDB_DB_KIND"; return 1 ;;
+  esac
   [[ -f "$init_sql" ]] || { testdb_log "找不到初始化脚本 $init_sql"; return 1; }
   testdb_docker version --format '{{.Server.Version}}' >/dev/null 2>&1 \
     || { testdb_log "Docker context $TESTDB_DOCKER_CONTEXT 不可用"; return 1; }
@@ -101,7 +118,7 @@ testdb_start() {
     echo "POSTGRES_DB=$TESTDB_DB_NAME"
     echo "POSTGRES_USER=$TESTDB_DB_USER"
     echo "POSTGRES_PASSWORD=$TESTDB_DB_PASSWORD"
-  } >"$env_file"; else {
+  } >"$env_file"; elif [[ "$TESTDB_DB_KIND" == mysql || "$TESTDB_DB_KIND" == mariadb ]]; then {
     echo "MYSQL_ROOT_PASSWORD=$(testdb_rand_hex 16)"
     echo "MYSQL_DATABASE=$TESTDB_DB_NAME"
     echo "MYSQL_USER=$TESTDB_DB_USER"
@@ -111,7 +128,20 @@ testdb_start() {
   (umask 022; printf 'requirepass %s\nsave ""\nappendonly no\n' "$TESTDB_REDIS_PASSWORD" >"$redis_conf")
 
   local db_port=3306
-  if [[ "$TESTDB_DB_KIND" == postgresql ]]; then
+  if [[ "$TESTDB_DB_KIND" == kingbase || "$TESTDB_DB_KIND" == tidb ]]; then
+    local RUN_DIR="$TESTDB_RUN_DIR" RUN_LABEL="$TESTDB_LABEL" DB_TIMEOUT_SECONDS="$TESTDB_DB_TIMEOUT"
+    local CONTAINER_NAME="$TESTDB_DB_CONTAINER_NAME" INIT_SQL="$init_sql" CONTAINER_ID DB_PORT DB_IMAGE
+    local DB_NAME="$TESTDB_DB_NAME" DB_USER="$TESTDB_DB_USER" DB_PASSWORD="$TESTDB_DB_PASSWORD"
+    if [[ "$TESTDB_DB_KIND" == kingbase ]]; then
+      DB_IMAGE="$(kingbase_image)"
+      start_kingbase
+    else
+      DB_IMAGE="pingcap/tidb:v8.5.8"
+      start_tidb
+    fi
+    TESTDB_DB_CONTAINER_ID="$CONTAINER_ID"
+    TESTDB_DB_PORT="$DB_PORT"
+  elif [[ "$TESTDB_DB_KIND" == postgresql ]]; then
     db_port=5432
     TESTDB_DB_CONTAINER_ID="$(testdb_docker run -d --name "$TESTDB_DB_CONTAINER_NAME" --label "$TESTDB_LABEL" \
       --env-file "$env_file" -p 127.0.0.1::5432 \
@@ -124,7 +154,9 @@ testdb_start() {
       "$TESTDB_MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci)" || { rm -f "$env_file"; return 1; }
   fi
   rm -f "$env_file"
-  TESTDB_DB_PORT="$(testdb_docker port "$TESTDB_DB_CONTAINER_ID" "$db_port/tcp" | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
+  if [[ "$TESTDB_DB_KIND" != kingbase && "$TESTDB_DB_KIND" != tidb ]]; then
+    TESTDB_DB_PORT="$(testdb_docker port "$TESTDB_DB_CONTAINER_ID" "$db_port/tcp" | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
+  fi
   [[ -n "$TESTDB_DB_PORT" ]] || { testdb_log "取不到数据库映射端口"; return 1; }
   testdb_log "数据库容器 $TESTDB_DB_CONTAINER_NAME 端口 127.0.0.1:${TESTDB_DB_PORT}，等待初始化"
 
@@ -141,8 +173,8 @@ testdb_start() {
     fi
     sleep 1
   done
-  if [[ "$TESTDB_DB_KIND" == postgresql ]]; then
-    TESTDB_DB_VERSION="PostgreSQL $(testdb_db_query 'SHOW server_version')"
+  if [[ "$TESTDB_DB_KIND" == postgresql || "$TESTDB_DB_KIND" == kingbase ]]; then
+    TESTDB_DB_VERSION="$(testdb_db_query 'SELECT version()')"
     # 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」角色，
     # 经接口新建的租户落到这些编号上会报 1_002_002_001。执行部署方同样要执行的 postgresql-after-import.sql：把序列推到
     # system_tenant 与所有带 tenant_id 列的表里已用的最大编号（只前移），根 SQL 不改（与 Go run.sh 相同）。同一脚本的第二段推进
@@ -155,7 +187,7 @@ testdb_start() {
       || { testdb_log "复跑 postgresql-after-import.sql 后核对行改变（${first} → ${TESTDB_PG_SEQ_STATE}）"; return 1; }
     testdb_log "system_tenant_seq 已推到 ${first%%|*}（${first}），复跑不变"
   else
-    TESTDB_DB_VERSION="MySQL $(testdb_db_query 'SELECT VERSION()')"
+    TESTDB_DB_VERSION="$TESTDB_DB_KIND $(testdb_db_query 'SELECT VERSION()')"
   fi
   TESTDB_MYSQL_VERSION="$TESTDB_DB_VERSION"
   testdb_log "$TESTDB_DB_VERSION 已就绪"
@@ -173,7 +205,7 @@ testdb_start() {
   TESTDB_REDIS_VERSION="$( (export REDISCLI_AUTH="$TESTDB_REDIS_PASSWORD"; testdb_docker exec -e REDISCLI_AUTH "$TESTDB_REDIS_CONTAINER_ID" redis-cli info server) | sed -n 's/^redis_version:\(.*\)\r*$/\1/p' | tr -d '\r')"
   testdb_log "Redis $TESTDB_REDIS_VERSION 已就绪，端口 127.0.0.1:$TESTDB_REDIS_PORT"
 
-  if [[ "$TESTDB_DB_KIND" == postgresql ]]; then
+  if [[ "$TESTDB_DB_KIND" == postgresql || "$TESTDB_DB_KIND" == kingbase ]]; then
     TESTDB_DATABASE_URL="postgres://$TESTDB_DB_USER:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME"
   else
     TESTDB_DATABASE_URL="mysql://$TESTDB_DB_USER:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME"
@@ -183,6 +215,10 @@ testdb_start() {
 
 testdb_stop() {
   local name id
+  if [[ "$TESTDB_DB_KIND" == tidb && -n "$TESTDB_DB_CONTAINER_NAME" ]]; then
+    local RUN_DIR="$TESTDB_RUN_DIR" RUN_LABEL="$TESTDB_LABEL" CONTAINER_NAME="$TESTDB_DB_CONTAINER_NAME"
+    cleanup_tidb_client
+  fi
   for name in "$TESTDB_DB_CONTAINER_NAME" "$TESTDB_REDIS_CONTAINER_NAME"; do
     [[ -n "$name" && -n "$TESTDB_LABEL" ]] || continue
     # docker run 中途失败时同样按本轮唯一的名称和标签查找，避免误删其它容器

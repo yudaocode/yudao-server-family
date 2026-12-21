@@ -9,9 +9,8 @@ usage() {
 运行 .NET 服务的 HTTP E2E（当前只有 HTTP 用例，没有浏览器用例）。每次运行：
   1. 用 dotnet/.dotnet 里锁定版本的 SDK（dotnet/scripts/dotnet.sh）以 Release、锁文件模式发布
      dotnet/src/Server/Yudao.Server.csproj，产物放在本轮日志目录；传 --server-dll 时直接使用该文件、不发布；
-  2. 在指定的 Docker context 新建专用的数据库（MySQL 或 PostgreSQL，见 --db）与 Redis 容器（dotnet/scripts/testdb.sh），
-     只绑定 127.0.0.1 的随机端口，库名、账号、密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或
-     sql/postgresql/ruoyi-vue-pro.sql（只读挂载）初始化；PostgreSQL 导入后执行 dotnet/scripts/postgresql-after-import.sql
+  2. 在指定的 Docker context 新建专用的数据库（见 --db）与 Redis 容器（dotnet/scripts/testdb.sh），
+     只绑定 127.0.0.1 的随机端口，库名、账号、密码随机生成，用仓库根 sql/ 对应脚本初始化；PostgreSQL、金仓 导入后执行 dotnet/scripts/postgresql-after-import.sql
      （把 system_tenant_seq 推过已用的最大租户编号，访问令牌序列推过两张令牌表的最大编号）；
   3. 启动社交平台替身（social_fake.py，只绑 127.0.0.1 随机端口）；用白名单环境（env -i，只传 PATH、HOME、LANG、
      本脚本构造的连接串、指向替身的 YUDAO_SOCIAL_API_BASE_OVERRIDE 和 --server-env）在同一份库与 Redis
@@ -23,8 +22,8 @@ usage() {
 选项：
   --server-dll PATH       已发布的 Yudao.Server.dll；不传时现场发布
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
-  --db KIND               数据库：mysql（默认）或 postgresql；用例里按 MySQL 写的 SQL 由 e2e_support.run_sql 改写
-  --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、postgresql 或 kingbase；用例里按 MySQL 写的 SQL 由 e2e_support.run_sql 改写
+  --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4 或 mariadb:11.4
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
   --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
   --file-storage          启动本轮独立的 MinIO、FTP、SFTP 服务
@@ -55,7 +54,7 @@ KEEP_LOGS=0
 SERVER_TIMEOUT_SECONDS=60
 TESTDB_DOCKER_CONTEXT="desktop-linux"
 TESTDB_DB_KIND="mysql"
-TESTDB_MYSQL_IMAGE="mysql:8.4"
+TESTDB_MYSQL_IMAGE=""
 TESTDB_POSTGRES_IMAGE="postgres:17-alpine"
 TESTDB_REDIS_IMAGE="redis:7-alpine"
 
@@ -65,7 +64,7 @@ while [[ $# -gt 0 ]]; do
     --docker-context) TESTDB_DOCKER_CONTEXT="${2:?--docker-context 需要参数}"; shift 2 ;;
     --db)
       TESTDB_DB_KIND="${2:?--db 需要参数}"
-      [[ "$TESTDB_DB_KIND" == mysql || "$TESTDB_DB_KIND" == postgresql ]] || { echo "--db 只能是 mysql 或 postgresql" >&2; exit 2; }
+      [[ "$TESTDB_DB_KIND" == mysql || "$TESTDB_DB_KIND" == mariadb || "$TESTDB_DB_KIND" == postgresql || "$TESTDB_DB_KIND" == tidb || "$TESTDB_DB_KIND" == kingbase ]] || { echo "--db 只能是 mysql、mariadb、tidb、postgresql 或 kingbase" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) TESTDB_MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) TESTDB_POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
@@ -140,8 +139,6 @@ chmod 700 "$RUN_DIR"
 
 RUN_HEX="${RUN_ID##*-}"
 RUN_LABEL="yudao-server-family.e2e-run=dotnet-$RUN_ID"
-rand_hex() { testdb_rand_hex "$@"; }
-docker_cmd() { testdb_docker "$@"; }
 
 cleanup() {
   local status=$?
@@ -178,11 +175,7 @@ if [[ $FILE_STORAGE -eq 1 ]]; then start_file_storage; fi
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-if [[ "$TESTDB_DB_KIND" == postgresql ]]; then
-  log "run-id=$RUN_ID docker-context=$TESTDB_DOCKER_CONTEXT postgresql=$TESTDB_POSTGRES_IMAGE redis=$TESTDB_REDIS_IMAGE"
-else
-  log "run-id=$RUN_ID docker-context=$TESTDB_DOCKER_CONTEXT mysql=$TESTDB_MYSQL_IMAGE redis=$TESTDB_REDIS_IMAGE"
-fi
+log "run-id=$RUN_ID docker-context=$TESTDB_DOCKER_CONTEXT db=$TESTDB_DB_KIND redis=$TESTDB_REDIS_IMAGE"
 
 if [[ -z "$SERVER_DLL" ]]; then
   log "发布服务：SDK $("$DOTNET_DIR/scripts/dotnet.sh" --version)"
@@ -193,7 +186,7 @@ if [[ -z "$SERVER_DLL" ]]; then
 fi
 [[ -f "$SERVER_DLL" ]] || fail "找不到服务程序集 $SERVER_DLL"
 
-testdb_start "$RUN_DIR" dotnet-e2e || fail "专用数据库（${TESTDB_DB_KIND}）、Redis 没有就绪"
+testdb_start "$RUN_DIR" dotnet-e2e
 
 # 社交平台替身（只绑 127.0.0.1 随机端口）：服务经 YUDAO_SOCIAL_API_BASE_OVERRIDE 把平台请求改发到这里，不访问真实平台
 SOCIAL_FAKE_PORT_FILE="$RUN_DIR/social-fake.port"
@@ -275,7 +268,7 @@ set +e
     E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
     E2E_DOCKER_CONTEXT="$TESTDB_DOCKER_CONTEXT" \
     E2E_DB_KIND="$TESTDB_DB_KIND" \
-    E2E_DB_CONTAINER="$TESTDB_DB_CONTAINER_ID" \
+    E2E_DB_CONTAINER="${TIDB_CLIENT_ID:-$TESTDB_DB_CONTAINER_ID}" \
     E2E_DB_NAME="$TESTDB_DB_NAME" \
     E2E_DB_PORT="$TESTDB_DB_PORT" \
     E2E_DB_USER="$TESTDB_DB_USER" \

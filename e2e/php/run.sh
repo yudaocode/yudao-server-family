@@ -7,10 +7,9 @@ usage() {
 用法：e2e/php/run.sh [选项] [用例模块...]
 
 运行 PHP 服务的 HTTP E2E。每次运行：
-  1. 在指定的 Docker context 新建本轮专用的网络、数据库（MySQL 或 PostgreSQL，见 --db）、Redis 容器；库名、账号、
-     密码随机生成，用仓库根 sql/mysql/ruoyi-vue-pro.sql 或 sql/postgresql/ruoyi-vue-pro.sql（只读挂载，不复制、不改写）
-     初始化；PostgreSQL 导入后按部署步骤执行 php/deploy/postgresql-after-import.sql 校准序列（--raw-import 时不执行）；
-     数据库与 Redis 不映射到宿主机；
+  1. 在指定的 Docker context 新建本轮专用的网络、数据库（见 --db）、Redis 容器；库名、账号、
+     密码随机生成，用仓库根 sql/ 下对应脚本初始化；PostgreSQL、金仓 导入后按部署步骤执行 php/deploy/postgresql-after-import.sql 校准序列（--raw-import 时不执行）；
+     金仓与 TiDB 另绑定宿主机 127.0.0.1 随机端口；
   2. 起三个 PHP-FPM 容器（镜像 yudao-family-php:8.4-ftp，php/ 只读挂载，php/docker/php.ini 只读挂载覆盖镜像里的
      同一份，改了 php.ini 不必重建镜像），验证码类型分别为 blockPuzzle、
      clickWord、pictureWord，只传本脚本构造的 YUDAO_* 配置与 --server-env；本轮日志目录下的 local-files/
@@ -18,7 +17,7 @@ usage() {
   3. 起一个 Workerman 推送网关容器（php think yudao:gateway：Channel 服务与 /infra/ws、/infra/sse/* 网关，
      只在本轮网络内监听），三个 FPM 经 Channel 把推送交给它；
   4. 起一个定时任务调度进程容器（php think yudao:job：时钟、对账、Channel 控制命令，处理器在它拉起的执行进程里运行，
-     连本轮的 MySQL 与网关里的 Channel 服务，不监听端口，docker stop 的等待期 30 秒）；对账间隔默认 250ms
+     连本轮的数据库 与网关里的 Channel 服务，不监听端口，docker stop 的等待期 30 秒）；对账间隔默认 250ms
      （YUDAO_JOB_RECONCILE_INTERVAL，--server-env 可改，服务默认是 1 秒），让用例不必久等；
   5. 起一个 nginx 容器，三个端口分别转给三个 FPM，/infra/ws、/infra/sse/connect、/infra/sse/close 转给网关，
      只绑定 127.0.0.1 的随机端口；
@@ -32,8 +31,8 @@ usage() {
 选项：
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
   --php-image IMAGE       PHP-FPM 镜像，默认 yudao-family-php:8.4-ftp（php/docker/php.Dockerfile）
-  --db KIND               数据库：mysql（默认）或 postgresql
-  --mysql-image IMAGE     默认 mysql:8.4
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、postgresql 或 kingbase
+  --mysql-image IMAGE     默认 mysql:8.4 或 mariadb:11.4
   --postgres-image IMAGE  默认 postgres:17-alpine
   --redis-image IMAGE     默认 redis:7-alpine
   --nginx-image IMAGE     默认 nginx:1.28-alpine
@@ -65,7 +64,7 @@ PHP_DIR="$REPO_ROOT/php"
 DOCKER_CONTEXT_NAME="desktop-linux"
 PHP_IMAGE="yudao-family-php:8.4-ftp"
 DB_KIND="mysql"
-MYSQL_IMAGE="mysql:8.4"
+MYSQL_IMAGE=""
 POSTGRES_IMAGE="postgres:17-alpine"
 REDIS_IMAGE="redis:7-alpine"
 NGINX_IMAGE="nginx:1.28-alpine"
@@ -90,7 +89,7 @@ while [[ $# -gt 0 ]]; do
     --php-image) PHP_IMAGE="${2:?--php-image 需要参数}"; shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" == mysql || "$DB_KIND" == postgresql ]] || { echo "--db 只能是 mysql 或 postgresql" >&2; exit 2; }
+      [[ "$DB_KIND" == mysql || "$DB_KIND" == mariadb || "$DB_KIND" == postgresql || "$DB_KIND" == tidb || "$DB_KIND" == kingbase ]] || { echo "--db 只能是 mysql、mariadb、tidb、postgresql 或 kingbase" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
@@ -153,15 +152,28 @@ except Exception:
 PY
 }
 
-if [[ "$DB_KIND" == postgresql ]]; then
+source "$REPO_ROOT/e2e/support/tidb.sh"
+source "$REPO_ROOT/e2e/support/kingbase.sh"
+if [[ "$DB_KIND" == kingbase ]]; then
+  INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
+  DB_IMAGE="$(kingbase_image)"
+  DB_NETWORK_PORT=54321
+  DB_SCHEME=postgres
+elif [[ "$DB_KIND" == postgresql ]]; then
   INIT_SQL="$REPO_ROOT/sql/postgresql/ruoyi-vue-pro.sql"
   DB_IMAGE="$POSTGRES_IMAGE"
-  DB_PORT=5432
+  DB_NETWORK_PORT=5432
   DB_SCHEME=postgres
 else
   INIT_SQL="$REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql"
-  DB_IMAGE="$MYSQL_IMAGE"
-  DB_PORT=3306
+  if [[ "$DB_KIND" == tidb ]]; then
+    DB_IMAGE="pingcap/tidb:v8.5.8"
+  elif [[ "$DB_KIND" == mariadb ]]; then
+    DB_IMAGE="${MYSQL_IMAGE:-mariadb:11.4}"
+  else
+    DB_IMAGE="${MYSQL_IMAGE:-mysql:8.4}"
+  fi
+  DB_NETWORK_PORT=3306
   DB_SCHEME=mysql
 fi
 [[ -f "$INIT_SQL" ]] || fail "找不到初始化脚本 $INIT_SQL"
@@ -182,11 +194,8 @@ RUN_DIR="$(cd -- "$LOG_BASE" && pwd)/$RUN_ID"
 NAME_PREFIX="yudao-family-e2e-php-$RUN_HEX"
 NETWORK="$NAME_PREFIX"
 RUN_LABEL="yudao-server-family.e2e-run=php-$RUN_ID"
-if [[ "$DB_KIND" == postgresql ]]; then
-  DB_CONTAINER="$NAME_PREFIX-postgres"
-else
-  DB_CONTAINER="$NAME_PREFIX-mysql"
-fi
+DB_CONTAINER="$NAME_PREFIX-$DB_KIND"
+CONTAINER_NAME="$DB_CONTAINER"
 REDIS_CONTAINER="$NAME_PREFIX-redis"
 FPM_BLOCK="$NAME_PREFIX-fpm-block"
 FPM_CLICK="$NAME_PREFIX-fpm-click"
@@ -238,7 +247,7 @@ NGINX_CONF="$RUN_DIR/nginx.conf"
       echo "POSTGRES_USER=$DB_USER"
       echo "POSTGRES_PASSWORD=$DB_PASSWORD"
     } >"$DB_ENV_FILE"
-  else
+  elif [[ "$DB_KIND" == mariadb || "$DB_KIND" == mysql ]]; then
     {
       echo "MYSQL_ROOT_PASSWORD=$(rand_hex 16)"
       echo "MYSQL_DATABASE=$DB_NAME"
@@ -248,7 +257,7 @@ NGINX_CONF="$RUN_DIR/nginx.conf"
   fi
   # 连接串只经 env-file 进入 FPM 容器，不出现在命令行
   {
-    echo "YUDAO_DATABASE_URL=$DB_SCHEME://$DB_USER:$DB_PASSWORD@$DB_CONTAINER:$DB_PORT/$DB_NAME"
+    echo "YUDAO_DATABASE_URL=$DB_SCHEME://$DB_USER:$DB_PASSWORD@$DB_CONTAINER:$DB_NETWORK_PORT/$DB_NAME"
     echo "YUDAO_REDIS_URL=redis://:$REDIS_PASSWORD@$REDIS_CONTAINER:6379/0"
     echo "YUDAO_LOG_LEVEL=$SERVER_LOG_LEVEL"
     echo "YUDAO_CHANNEL_HOST=$GATEWAY_CONTAINER"
@@ -275,6 +284,7 @@ cleanup() {
     kill "$SOCIAL_FAKE_PID" 2>/dev/null || true
     wait "$SOCIAL_FAKE_PID" 2>/dev/null || true
   fi
+  if [[ "$DB_KIND" == tidb ]]; then cleanup_tidb_client; fi
   for name in "${ALL_CONTAINERS[@]}"; do
     id="$(docker_cmd ps -aq --filter "name=^/${name}$" --filter "label=$RUN_LABEL" 2>/dev/null || true)"
     [[ -n "$id" ]] || continue
@@ -312,7 +322,13 @@ log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME php=$PHP_IMAGE db=$DB_IM
 docker_cmd network create --label "$RUN_LABEL" "$NETWORK" >/dev/null
 NETWORK_CREATED=1
 
-if [[ "$DB_KIND" == postgresql ]]; then
+if [[ "$DB_KIND" == kingbase ]]; then
+  start_kingbase --network "$NETWORK"
+  DB_ID="$CONTAINER_ID"
+elif [[ "$DB_KIND" == tidb ]]; then
+  start_tidb --network "$NETWORK"
+  DB_ID="$CONTAINER_ID"
+elif [[ "$DB_KIND" == postgresql ]]; then
   DB_ID="$(docker_cmd run -d --name "$DB_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
     --env-file "$DB_ENV_FILE" \
     -v "$INIT_SQL:/docker-entrypoint-initdb.d/ruoyi-vue-pro.sql:ro" \
@@ -331,12 +347,12 @@ REDIS_ID="$(docker_cmd run -d --name "$REDIS_CONTAINER" --label "$RUN_LABEL" --n
   "$REDIS_IMAGE" redis-server /usr/local/etc/redis/redis.conf)"
 
 db_query() {
-  if [[ "$DB_KIND" == postgresql ]]; then
+  if [[ "$DB_SCHEME" == postgres ]]; then
     (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -e PGPASSWORD "$DB_ID" \
       psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
   else
-    (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "$DB_ID" \
-      mysql --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
+    (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$DB_ID}" \
+      "${DB_KIND/tidb/mysql}" --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
   fi
 }
 
@@ -349,17 +365,17 @@ until db_query "SELECT COUNT(*) FROM system_tenant" >/dev/null 2>&1; do
   (( SECONDS < deadline )) || fail "数据库在 ${DB_TIMEOUT_SECONDS} 秒内没有就绪"
   sleep 1
 done
-if [[ "$DB_KIND" == postgresql ]]; then
-  DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
+if [[ "$DB_SCHEME" == postgres ]]; then
+  DB_VERSION="$(db_query 'SELECT version()')"
 else
-  DB_VERSION="MySQL $(db_query 'SELECT VERSION()')"
+  DB_VERSION="$DB_KIND $(db_query 'SELECT VERSION()')"
 fi
 log "$DB_VERSION 已就绪"
 # 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」
 # 角色，经接口新建的租户落到这些编号上会报 1_002_002_001（Java 同样如此，属于部署前提）。按部署步骤执行
 # php/deploy/postgresql-after-import.sql 校准（只前移，根 SQL 不改，php/AGENTS.md 第 13 节）；--raw-import 时不执行，
 # 保留原样导入的序列（test_php_pg_sequence 的原样一轮）。
-if [[ "$DB_KIND" == postgresql ]]; then
+if [[ "$DB_SCHEME" == postgres ]]; then
   if [[ $PG_RAW_SEQUENCE -eq 1 ]]; then
     log "保留原样导入的序列（--raw-import）：system_tenant_seq $(db_query 'SELECT last_value, is_called FROM system_tenant_seq')"
   else
@@ -386,7 +402,7 @@ if [[ $RUN_INTEGRATION -eq 1 ]]; then
   (
     umask 077
     {
-      echo "YUDAO_TEST_DATABASE_URL=$DB_SCHEME://$DB_USER:$DB_PASSWORD@$DB_CONTAINER:$DB_PORT/$DB_NAME"
+      echo "YUDAO_TEST_DATABASE_URL=$DB_SCHEME://$DB_USER:$DB_PASSWORD@$DB_CONTAINER:$DB_NETWORK_PORT/$DB_NAME"
       echo "YUDAO_TEST_REDIS_URL=redis://:$REDIS_PASSWORD@$REDIS_CONTAINER:6379/1"
     } >"$INTEGRATION_ENV_FILE"
   )
@@ -616,8 +632,8 @@ set +e
     E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
     E2E_DOCKER_CONTEXT="$DOCKER_CONTEXT_NAME" \
     E2E_DB_KIND="$DB_KIND" \
-    E2E_DB_CONTAINER="$DB_ID" \
-    E2E_DB_PORT="$([[ "$DB_KIND" == postgresql ]] && echo 5432 || echo 3306)" \
+    E2E_DB_CONTAINER="${TIDB_CLIENT_ID:-$DB_ID}" \
+    E2E_DB_PORT="$DB_NETWORK_PORT" \
     E2E_DB_SERVER_HOST="$DB_CONTAINER" \
     E2E_DB_NAME="$DB_NAME" \
     E2E_DB_USER="$DB_USER" \
