@@ -22,7 +22,7 @@ use yudao_framework::common::util::str::is_hutool_blank;
 use crate::entity::mail_account;
 
 /// 异步发送一封邮件需要的内容，对应 Java `MailSendMessage`（不含附件：HTTP 接口不支持附件）。
-pub(super) struct MailSendMessage {
+pub(crate) struct MailSendMessage {
     pub log_id: i64,
     pub to_mails: Vec<String>,
     pub cc_mails: Vec<String>,

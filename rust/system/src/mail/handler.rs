@@ -282,6 +282,7 @@ async fn send_mail(
 ) -> Result<CommonResult<JsonLong>> {
     let id = service::send_single_mail_to_admin(
         &ctx.db,
+        &ctx.mail_events,
         &caller.tenant,
         caller.operator(),
         caller.user.id,

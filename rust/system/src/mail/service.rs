@@ -2,6 +2,7 @@
 //! 与对应 Mapper。三张表都忽略租户（`@TenantIgnore`）。
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use sea_orm::sea_query::Expr;
 use sea_orm::{
@@ -13,6 +14,7 @@ use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::common::util::str::is_hutool_blank;
 use yudao_framework::db::{find_in_set, mark_deleted_by, not_deleted};
+use yudao_framework::mq::LocalEvent;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -474,6 +476,7 @@ fn collect_mails(target: &mut Vec<String>, mails: Option<Vec<Option<String>>>) {
 /// （Java 用 Spring 事件 + `@Async`）。没有事务：校验失败不写日志。
 pub(super) async fn send_single_mail_to_admin(
     db: &DatabaseConnection,
+    events: &LocalEvent<MailSendMessage>,
     tenant: &TenantCtx,
     operator: Option<String>,
     user_id: i64,
@@ -544,7 +547,7 @@ pub(super) async fn send_single_mail_to_admin(
             title,
             content,
         };
-        tokio::spawn(do_send_mail(db.clone(), message));
+        events.publish(message);
     }
     Ok(log_id)
 }
@@ -603,7 +606,7 @@ async fn create_mail_log<C: ConnectionTrait>(
 
 /// Java `MailSendServiceImpl#doSendMail`：重新读取账号（读不到或读库失败时只记日志，发送日志停在 INIT，
 /// 与 Java 在 try 之外抛异常一致），然后发送并回写结果。
-pub(super) async fn do_send_mail(db: DatabaseConnection, message: MailSendMessage) {
+pub(crate) async fn do_send_mail(db: DatabaseConnection, message: Arc<MailSendMessage>) {
     let account = match get_mail_account(&db, message.account_id).await {
         Ok(Some(account)) => account,
         Ok(None) => {

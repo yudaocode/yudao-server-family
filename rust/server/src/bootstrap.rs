@@ -32,7 +32,7 @@ pub(crate) async fn run(deadline: &mut Option<Instant>) -> Result<(), Box<dyn st
         encryptor_password: config.encryptor_password,
         codegen_backend: config.codegen_backend,
     };
-    let app = yudao_server::assemble(ctx, options);
+    let app = yudao_server::assemble(ctx.clone(), options);
     app.websocket.start(&config.sender_brokers).await?;
     app.sse.start(&config.sender_brokers).await?;
     tracing::info!(
@@ -55,6 +55,13 @@ pub(crate) async fn run(deadline: &mut Option<Instant>) -> Result<(), Box<dyn st
         deadline,
     )
     .await?;
+    if let Some(stop_at) = *deadline
+        && tokio::time::timeout_at(stop_at.into(), ctx.wait_events())
+            .await
+            .is_err()
+    {
+        tracing::warn!("[shutdown] 停机期限已到，仍有本地事件未处理完");
+    }
     Ok(())
 }
 

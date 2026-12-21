@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use sea_orm::DatabaseConnection;
 use yudao_framework::dict::Dicts;
+use yudao_framework::mq::LocalEvent;
 use yudao_framework::redis::RedisConnection;
 use yudao_framework::sse::{SseConfig, SseMessageSender};
 use yudao_framework::websocket::{WebSocketConfig, WebSocketMessageSender};
 use yudao_module_infra::api::{SseSenderApi, WebSocketSenderApi};
 
-use crate::{SystemConfig, dicts, sms, social};
+use crate::{SystemConfig, dicts, mail, sms, social};
 
 /// 模块共享的连接与配置，handler 经 `State<Ctx>` 取得。
 #[derive(Clone)]
@@ -22,6 +23,7 @@ pub struct Ctx {
     pub(crate) websocket: WebSocketSenderApi,
     /// infra 的 SSE 发送（公告推送用）。默认关闭，server 用 [`Ctx::with_sse`] 换成共享实例。
     pub(crate) sse: SseSenderApi,
+    pub(crate) mail_events: Arc<LocalEvent<mail::MailSendMessage>>,
     /// 短信渠道的 HTTP 客户端。
     pub(crate) sms_http: sms::SmsHttp,
     /// 社交平台的 HTTP 客户端。
@@ -63,7 +65,11 @@ impl Ctx {
         let social_http = social::SocialHttp::new()
             .map_err(yudao_framework::Error::internal)?
             .with_base_override(config.social_api_base_override.clone());
+        let mut mail_events = LocalEvent::default();
+        let mail_db = db.clone();
+        mail_events.subscribe(move |message| mail::do_send_mail(mail_db.clone(), message));
         Ok(Self {
+            mail_events: Arc::new(mail_events),
             db,
             redis,
             config: Arc::new(config),
@@ -88,6 +94,11 @@ impl Ctx {
     pub fn with_sse(mut self, sse: SseSenderApi) -> Self {
         self.sse = sse;
         self
+    }
+
+    /// HTTP 排空后等待已发布的进程内事件消费完毕。
+    pub async fn wait_events(&self) {
+        self.mail_events.wait().await;
     }
 
     /// Redis 连接，供 server 组装其它模块共用。

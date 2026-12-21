@@ -15,7 +15,7 @@ pub mod dict;
 pub mod excel;
 pub mod ip;
 pub mod job;
-mod mq;
+pub mod mq;
 pub mod operatelog;
 pub mod protection;
 pub mod redis;

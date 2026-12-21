@@ -38,11 +38,6 @@ pub(crate) fn parse(expression: &str) -> Option<Cron> {
         .ok()
 }
 
-/// 对应 Java `CronUtils#isValid`。
-pub(crate) fn is_valid(expression: &str) -> bool {
-    parse(expression).is_some()
-}
-
 /// 严格晚于 `after`（服务端时区的本地时间）的下一次触发时间。
 pub(crate) fn next_after(cron: &Cron, after: NaiveDateTime) -> Option<NaiveDateTime> {
     let zone = yudao_framework::common::util::time::time_zone();
@@ -79,15 +74,15 @@ mod tests {
 
     #[test]
     fn quartz_rules() {
-        assert!(is_valid("0 0 3 * * ?"));
-        assert!(is_valid("0/5 * * * * ?"));
-        assert!(is_valid("0 0 12 ? * 2-6"));
-        assert!(is_valid("0 0 12 ? * MON 2099"));
-        assert!(!is_valid("0 0 3 * * *"), "日与星期都不是 ?");
-        assert!(!is_valid("0 0 3 ? * ?"), "日与星期都是 ?");
-        assert!(!is_valid("* * * * ?"), "只有 5 段");
-        assert!(!is_valid("0 0 25 * * ?"));
-        assert!(!is_valid("abc"));
+        assert!(parse("0 0 3 * * ?").is_some());
+        assert!(parse("0/5 * * * * ?").is_some());
+        assert!(parse("0 0 12 ? * 2-6").is_some());
+        assert!(parse("0 0 12 ? * MON 2099").is_some());
+        assert!(parse("0 0 3 * * *").is_none(), "日与星期都不是 ?");
+        assert!(parse("0 0 3 ? * ?").is_none(), "日与星期都是 ?");
+        assert!(parse("* * * * ?").is_none(), "只有 5 段");
+        assert!(parse("0 0 25 * * ?").is_none());
+        assert!(parse("abc").is_none());
     }
 
     #[test]

@@ -12,3 +12,5 @@ mod sender;
 mod service;
 
 pub(crate) use handler::admin_router;
+pub(crate) use sender::MailSendMessage;
+pub(crate) use service::do_send_mail;

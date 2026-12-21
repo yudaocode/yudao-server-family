@@ -1,6 +1,7 @@
 //! Java `JobServiceImpl`、`JobLogServiceImpl` 与对应 Mapper。
 
 use chrono::NaiveDateTime;
+use croner::Cron;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
@@ -38,19 +39,14 @@ async fn validate_job_exists(db: &DatabaseConnection, id: Option<i64>) -> Result
         .ok_or_else(|| Error::service(JOB_NOT_EXISTS))
 }
 
-fn validate_cron_expression(expression: &str) -> Result<()> {
-    if cron::is_valid(expression) {
-        Ok(())
-    } else {
-        Err(Error::service(JOB_CRON_EXPRESSION_VALID))
-    }
+fn validate_cron_expression(expression: &str) -> Result<Cron> {
+    cron::parse(expression).ok_or_else(|| Error::service(JOB_CRON_EXPRESSION_VALID))
 }
 
 /// Quartz 加入或更新触发器时，表达式之后再也不会触发（如过去的年份）则抛
 /// `SchedulerException`，Java 按系统异常返回并回滚事务。
-fn validate_cron_fires(expression: &str) -> Result<()> {
-    cron::parse(expression)
-        .and_then(|cron| cron::next_after(&cron, yudao_framework::common::util::time::now()))
+fn validate_cron_fires(cron: &Cron) -> Result<()> {
+    cron::next_after(cron, yudao_framework::common::util::time::now())
         .map(|_| ())
         .ok_or_else(|| {
             Error::internal("Based on configured schedule, the given trigger will never fire.")
@@ -72,7 +68,7 @@ pub(super) async fn create_job(
     req: JobSaveReqVo,
 ) -> Result<i64> {
     let cron_expression = req.cron_expression.unwrap_or_default();
-    validate_cron_expression(&cron_expression)?;
+    let cron = validate_cron_expression(&cron_expression)?;
     // 处理器名的查重与写入在同一把写锁内（Java 以 Quartz 的 JobKey 即处理器名保证唯一），
     // 其间等待写锁或行锁的时间也算在「最后一次触发已过」的判断里
     let _write = scheduler.write_guard().await;
@@ -95,7 +91,7 @@ pub(super) async fn create_job(
         status: Set(job_status::NORMAL),
         handler_name: Set(handler_name),
         handler_param: Set(req.handler_param),
-        cron_expression: Set(cron_expression.clone()),
+        cron_expression: Set(cron_expression),
         retry_count: Set(req.retry_count.unwrap_or_default()),
         retry_interval: Set(req.retry_interval.unwrap_or_default()),
         monitor_timeout: Set(req.monitor_timeout.unwrap_or(0)),
@@ -110,7 +106,7 @@ pub(super) async fn create_job(
         .exec_with_returning(&txn)
         .await?
         .id;
-    validate_cron_fires(&cron_expression)?;
+    validate_cron_fires(&cron)?;
     txn.commit().await?;
     scheduler.reschedule(id).await?;
     Ok(id)
@@ -128,7 +124,7 @@ pub(super) async fn update_job(
     req: JobSaveReqVo,
 ) -> Result<()> {
     let cron_expression = req.cron_expression.unwrap_or_default();
-    validate_cron_expression(&cron_expression)?;
+    let cron = validate_cron_expression(&cron_expression)?;
     let _write = scheduler.write_guard().await;
     let job = validate_job_exists(db, req.id).await?;
     if job.status != job_status::NORMAL {
@@ -149,7 +145,6 @@ pub(super) async fn update_job(
     // Java 先 updateById 再更新 Quartz 触发器，后者失败时整体回滚：写库之后再判断（写库可能在等行锁，
     // 等待期间最后一次触发时间已过），失败则回滚事务
     use job::Column;
-    let fires = cron_expression.clone();
     let mut update = job::Entity::update_many()
         .col_expr(Column::Name, Expr::value(req.name.unwrap_or_default()))
         .col_expr(Column::HandlerName, Expr::value(handler_name))
@@ -180,7 +175,7 @@ pub(super) async fn update_job(
         .filter(not_deleted(job::Entity))
         .exec(&txn)
         .await?;
-    validate_cron_fires(&fires)?;
+    validate_cron_fires(&cron)?;
     txn.commit().await?;
     scheduler.reschedule(job.id).await
 }
@@ -351,4 +346,24 @@ pub(super) async fn get_job_log_page(
         select = select.filter(Column::Status.eq(status));
     }
     paginate(select.order_by_desc(Column::Id), db, page).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_and_expired_cron_have_distinct_errors() {
+        assert!(matches!(
+            validate_cron_expression("invalid"),
+            Err(Error::Service { code, .. }) if code == JOB_CRON_EXPRESSION_VALID.code
+        ));
+        let expired = validate_cron_expression("0 0 0 1 1 ? 2000").unwrap();
+        assert!(matches!(
+            validate_cron_fires(&expired),
+            Err(Error::Internal(_))
+        ));
+        let daily = validate_cron_expression("0 0 0 * * ?").unwrap();
+        validate_cron_fires(&daily).unwrap();
+    }
 }
