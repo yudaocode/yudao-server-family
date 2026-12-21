@@ -185,6 +185,12 @@ public static class XlsxWriter
             case ExcelCellKind.Number:
                 data.Append(CultureInfo.InvariantCulture, $"<c r=\"{columnName}{rowNumber}\"><v>{cell.IntegerValue}</v></c>");
                 break;
+            case ExcelCellKind.DecimalNumber:
+                data.Append(CultureInfo.InvariantCulture, $"<c r=\"{columnName}{rowNumber}\"><v>{cell.TextValue}</v></c>");
+                break;
+            case ExcelCellKind.Boolean:
+                data.Append(CultureInfo.InvariantCulture, $"<c r=\"{columnName}{rowNumber}\" t=\"b\"><v>{cell.IntegerValue}</v></c>");
+                break;
             case ExcelCellKind.DateTime:
                 data.Append(CultureInfo.InvariantCulture,
                     $"<c r=\"{columnName}{rowNumber}\" s=\"{XlsxParts.StyleDateTime}\"><v>{JavaDateTimeText.ToExcelSerialText(cell.DateTimeValue)}</v></c>");

@@ -48,6 +48,38 @@ public static class ExcelColumn
     public static ExcelColumn<T> Number<T>(string header, Func<T, long?> value) =>
         new(header, null, (row, _) => ExcelCell.OfInteger(value(row)));
 
+    public static ExcelColumn<T> DecimalNumber<T>(string header, Func<T, decimal?> value) =>
+        new(header, null, (row, _) => ExcelCell.OfDecimal(value(row)));
+
+    public static ExcelColumn<T> Boolean<T>(string header, Func<T, bool?> value) =>
+        new(header, null, (row, _) => ExcelCell.OfBoolean(value(row)));
+
+    /// <summary>MultiDictConvert：忽略空项；有一项找不到标签时整格为空串。</summary>
+    public static ExcelColumn<T> MultiDict<T, TValue>(string header, string dictType, Func<T, IEnumerable<TValue>?> value) =>
+        new(header, dictType, (row, dicts) =>
+        {
+            if (value(row) is not { } values)
+            {
+                return ExcelCell.Empty;
+            }
+            var labels = new List<string>();
+            foreach (var item in values)
+            {
+                var text = Convert.ToString(item, CultureInfo.InvariantCulture)?.Trim();
+                if (string.IsNullOrEmpty(text))
+                {
+                    continue;
+                }
+                var label = dicts.ParseLabel(dictType, text);
+                if (label.Length == 0)
+                {
+                    return ExcelCell.OfText("");
+                }
+                labels.Add(label);
+            }
+            return ExcelCell.OfText(string.Join("、", labels));
+        });
+
     /// <summary>LocalDateTime：日期，按墙上时间写入。</summary>
     public static ExcelColumn<T> DateTime<T>(string header, Func<T, DateTime?> value) =>
         new(header, null, (row, _) => ExcelCell.OfDateTime(value(row)));

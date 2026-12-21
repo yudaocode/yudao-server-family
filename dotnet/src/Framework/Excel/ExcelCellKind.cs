@@ -1,7 +1,7 @@
 namespace Yudao.Framework.Excel;
 
 /// <summary>
-/// 导出单元格的种类。不需要 Boolean 与 Double 单元格（没有 VO 用到，Boolean 字段都经字典转成文本），也没有 LocalDate。
+/// 导出单元格的种类。带字典的字段导出为标签文本。
 /// </summary>
 public enum ExcelCellKind
 {
@@ -16,4 +16,10 @@ public enum ExcelCellKind
 
     /// <summary>日期：LocalDateTime，数值（序列值）加日期样式。</summary>
     DateTime,
+
+    /// <summary>数值：BigDecimal、Double、Float。</summary>
+    DecimalNumber,
+
+    /// <summary>未指定字典的 Boolean。</summary>
+    Boolean,
 }

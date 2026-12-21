@@ -27,6 +27,27 @@ public class XlsxWriterTests
     }
 
     [Fact]
+    public void WritesDecimalAndBooleanCells()
+    {
+        var xml = Unzip(Write("数据", ["金额", "开关"], [ExcelCell.OfDecimal(123.45m), ExcelCell.OfBoolean(true)],
+            [ExcelCell.OfDecimal(null), ExcelCell.OfBoolean(false)]))["xl/worksheets/sheet1.xml"];
+        Assert.Contains("<c r=\"A2\"><v>123.45</v></c>", xml, StringComparison.Ordinal);
+        Assert.Contains("<c r=\"B2\" t=\"b\"><v>1</v></c>", xml, StringComparison.Ordinal);
+        Assert.Contains("<c r=\"B3\" t=\"b\"><v>0</v></c>", xml, StringComparison.Ordinal);
+        Assert.DoesNotContain("<c r=\"A3\"", xml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MultiDictResolvesAllLabelsOrWritesEmptyText()
+    {
+        var converter = new DictConverter(FakeDictSource.Standard());
+        await converter.PreloadAsync(["status"], TestContext.Current.CancellationToken);
+        var column = ExcelColumn.MultiDict<string[], string>("状态", "status", row => row);
+        Assert.Equal("开启、关闭", column.GetCell([" 0", "", "1"], converter).TextValue);
+        Assert.Equal("", column.GetCell(["0", "9"], converter).TextValue);
+    }
+
+    [Fact]
     public void WritesTheSevenPartsAndOneHeaderRow()
     {
         string[] headers = ["编号", "名称"];

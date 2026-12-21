@@ -44,6 +44,12 @@ public readonly record struct ExcelCell
     public static ExcelCell OfInteger(long? value) =>
         value is null ? default : new ExcelCell(ExcelCellKind.Number, null, value.Value, default);
 
+    public static ExcelCell OfDecimal(decimal? value) =>
+        value is null ? default : new ExcelCell(ExcelCellKind.DecimalNumber, value.Value.ToString(CultureInfo.InvariantCulture), 0, default);
+
+    public static ExcelCell OfBoolean(bool? value) =>
+        value is null ? default : new ExcelCell(ExcelCellKind.Boolean, null, value.Value ? 1 : 0, default);
+
     /// <summary>Java LocalDateTime：日期单元格，按墙上时间写入。</summary>
     public static ExcelCell OfDateTime(DateTime? value) =>
         value is null ? default : new ExcelCell(ExcelCellKind.DateTime, null, 0, value.Value);
@@ -61,6 +67,9 @@ public readonly record struct ExcelCell
                 return true;
             case ExcelCellKind.Number:
                 width = IntegerValue.ToString(CultureInfo.InvariantCulture).Length;
+                return true;
+            case ExcelCellKind.DecimalNumber:
+                width = TextValue!.Length;
                 return true;
             case ExcelCellKind.DateTime:
                 width = JavaDateTimeText.ToLocalDateTimeString(DateTimeValue).Length;
