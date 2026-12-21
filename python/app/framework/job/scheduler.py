@@ -1,4 +1,4 @@
-"""本地模式的调度器（python/AGENTS.md 第 9 节）：只运行一个调度实例，不读写 qrtz_*，不需要额外的表。移植 Go 参照
+"""调度器（python/AGENTS.md 第 9 节）：默认本地调度，集群模式由 Redis 认领计划，不读写 qrtz_*。移植 Go 参照
 `framework/job/scheduler.go`，以 asyncio 实现，对应 Java SchedulerManager 与 JobHandlerInvoker。
 
 - 每个调度中的任务一个计时协程，按 Cron 算出下一次触发，到点在独立的任务里执行处理器，计时不会被处理器卡住。停机期间
@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.framework.job.cluster import JobCluster, Lease
 from app.framework.job.cron import CronExpression
 from app.framework.job.errors import CronEvaluationError, CronParseError
 from app.framework.job.handler import (
@@ -152,6 +153,18 @@ class Scheduler:
         self._handler_tasks: set[asyncio.Future[str | None]] = set()
         self._log_tasks: set[asyncio.Future[Any]] = set()
         self._logs_closed = False
+        self.cluster: JobCluster | None = None
+        self._poll: asyncio.Task[None] | None = None
+
+    def start_refresh(self) -> None:
+        if self.cluster and not self._stopping and self._poll is None:
+            self._poll = asyncio.create_task(self.cluster.poll())
+            self._timers.add(self._poll)
+            self._poll.add_done_callback(self._timers.discard)
+
+    def matches(self, definition: JobDefinition) -> bool:
+        entry = self._entries.get(definition.id)
+        return entry is not None and entry.definition == definition
 
     # ---- 登记与查询 ----
 
@@ -279,7 +292,7 @@ class Scheduler:
                     break
                 await asyncio.sleep(remaining / 1000)
             last = following
-            if not self._fire_if(definition, entry):
+            if not self._fire_if(definition, entry, following):
                 return
 
     def _retire(self, entry: _Entry) -> None:
@@ -289,11 +302,14 @@ class Scheduler:
 
     # ---- 触发 ----
 
-    def _fire_if(self, definition: JobDefinition, entry: _Entry | None) -> bool:
+    def _fire_if(self, definition: JobDefinition, entry: _Entry | None, planned: int | None = None) -> bool:
         """Cron 到点：处理器空闲时在独立的任务里执行，仍在执行时跳过本次。entry 不为 None 时先确认它仍是该任务当前的
         entry（计时与替换、暂停、删除并发时，到点的计时可能已被取代），不是时不执行并返回 False，计时随之结束。"""
         if self._stopping or (entry is not None and self._entries.get(definition.id) is not entry):
             return False
+        if self.cluster:
+            self._spawn(self._run_cluster(self.cluster, definition, self._now() if planned is None else planned))
+            return True
         slot = self._slots[definition.handler_name]
         if not slot.try_acquire():
             logger.info(
@@ -330,7 +346,10 @@ class Scheduler:
             raise
         try:
             if self._dequeue(definition.id, pending):
-                await self._execute(definition, 0, 0)
+                if self.cluster:
+                    await self._run_cluster(self.cluster, definition, None)
+                else:
+                    await self._execute(definition, 0, 0)
         finally:
             slot.release()
 
@@ -356,27 +375,60 @@ class Scheduler:
 
     # ---- 执行 ----
 
-    async def _execute(self, definition: JobDefinition, retry_count: int, retry_interval: int) -> None:
+    async def _run_cluster(self, cluster: JobCluster, definition: JobDefinition, planned: int | None) -> None:
+        manual = planned is None
+        lease = Lease(cluster, definition)
+        while not self._stopping:
+            status = await lease.claim(planned)
+            if status == "ok":
+                break
+            if not manual or status != "busy":
+                return
+            await asyncio.sleep(0.2)
+        else:
+            return
+
+        renewal = asyncio.create_task(lease.keep_alive())
+        try:
+            if not await cluster.current(definition, manual):
+                cluster.wake.set()
+                return
+            await self._execute(definition, 0 if manual else definition.retry_count, definition.retry_interval, lease)
+        finally:
+            renewal.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await renewal
+            if not await lease.owner("release"):
+                logger.warning("集群任务释放租约失败", extra={"jobId": definition.id})
+
+    async def _execute(
+        self, definition: JobDefinition, retry_count: int, retry_interval: int, lease: Lease | None = None
+    ) -> None:
         """JobHandlerInvoker#executeInternal 与 handleException：每次尝试先写 RUNNING 日志再执行处理器，写日志失败时不
         执行处理器、按失败处理（Java 的 createJobLog 在同一个 try 里）。停止开始后不再开始新的尝试（含第一次：到点或
         出队之后、写日志之前停止的同样不执行）。"""
         refire_count = 0
         while True:
-            if self._stopping:
+            if lease and refire_count and not await lease.renew():
                 return
-            success = await self._attempt(definition, refire_count + 1)
-            if success or refire_count >= retry_count:
+            if self._stopping or (lease and lease.lost):
+                return
+            success = await self._attempt(definition, refire_count + 1, lease)
+            if success or refire_count >= retry_count or (lease and lease.lost):
                 return
             if retry_interval > 0:
                 try:
-                    await asyncio.wait_for(self._stopped.wait(), retry_interval / 1000)
+                    wait = asyncio.create_task(self._stopped.wait())
+                    if lease:
+                        lease.retry_wait = wait
+                    await asyncio.wait_for(wait, retry_interval / 1000)
                 except TimeoutError:
                     pass
                 else:
                     return  # 重试等待期间停止
             refire_count += 1
 
-    async def _attempt(self, definition: JobDefinition, execute_index: int) -> bool:
+    async def _attempt(self, definition: JobDefinition, execute_index: int, lease: Lease | None) -> bool:
         begin = datetime.now(self._zone)
         log_id = 0
         result: str | None = None
@@ -392,7 +444,7 @@ class Scheduler:
             failure = error
         if failure is None:
             try:
-                result = await self._invoke(definition)
+                result = await self._invoke(definition, lease)
             except Exception as error:
                 failure = error
         end = datetime.now(self._zone)
@@ -424,7 +476,7 @@ class Scheduler:
                 )
         return success
 
-    async def _invoke(self, definition: JobDefinition) -> str | None:
+    async def _invoke(self, definition: JobDefinition, lease: Lease | None) -> str | None:
         """执行处理器；未登记时同 Java applicationContext.getBean 的异常。处理器在自己的任务里运行：停止到期时只取消
         处理器，不影响这次尝试之后的结果写入。"""
         handler = self._handlers.get(definition.handler_name)
@@ -432,7 +484,11 @@ class Scheduler:
             raise NoSuchBeanDefinitionException(definition.handler_name)
         if self._stopping and self._grace_started:
             raise HandlerCancelledError  # 写日志期间停止已到期：不再开始处理器，按失败记结果
+        if lease and lease.lost:
+            raise RuntimeError("集群任务失去租约")
         task: asyncio.Future[str | None] = asyncio.ensure_future(handler.execute(definition.handler_param))
+        if lease:
+            lease.handler = task
         self._handler_tasks.add(task)
         task.add_done_callback(self._handler_tasks.discard)
         try:
@@ -441,6 +497,8 @@ class Scheduler:
             current = asyncio.current_task()
             if current is not None and current.cancelling():
                 raise  # 这次尝试本身被取消（停止后的兜底取消），不是处理器被取消
+            if lease and lease.lost:
+                raise RuntimeError("集群任务失去租约") from None
             raise HandlerCancelledError from None
 
     async def _write_log(self, coro: Coroutine[Any, Any, Any]) -> Any:
@@ -463,6 +521,8 @@ class Scheduler:
         if not self._stopping:
             self._stopping = True
             self._stopped.set()
+        if self._poll:
+            self._poll.cancel()
         for job_id in list(self._entries):
             self._unschedule(job_id)
         queued = [pending for group in self._pending.values() for pending in group]

@@ -44,6 +44,7 @@ class Config:
     max_open_conns: int
     # yudao.access-log.enable：默认开启（Java 缺省开启；固定 Java 的 local profile 关闭）；错误日志没有开关
     access_log_enable: bool = True
+    job_cluster_enable: bool = False
     # yudao.sse.*：默认关闭（Java 基线 yudao.sse.enable=false）
     sse: SseConfig = field(default_factory=SseConfig)
     # mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认同 Java）：加密字段的 AES 密钥，启动时检查长度
@@ -234,6 +235,7 @@ def load_config(env: Mapping[str, str]) -> Config:
         log_level=log_level,
         max_open_conns=int(conns_text),
         access_log_enable=_bool(env, "YUDAO_ACCESS_LOG_ENABLE", True),
+        job_cluster_enable=_bool(env, "YUDAO_JOB_CLUSTER_ENABLE", False),
         sse=_sse_config(env),
         encryptor=_encryptor(env),
         social_api_base_override=_social_api_base_override(env),

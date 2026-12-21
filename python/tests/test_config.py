@@ -9,6 +9,8 @@ BASE = {"YUDAO_DATABASE_URL": "mysql://u:secret@127.0.0.1:3306/db", "YUDAO_REDIS
 def test_defaults_and_overrides() -> None:
     config = load_config(BASE)
     assert (config.host, config.port, config.time_zone.key) == ("127.0.0.1", 48080, "Asia/Shanghai")
+    assert not config.job_cluster_enable
+    assert load_config({**BASE, "YUDAO_JOB_CLUSTER_ENABLE": "true"}).job_cluster_enable
     assert config.captcha_enable and config.captcha_type is CaptchaType.BLOCK_PUZZLE
     assert "secret" not in repr(config)
     config = load_config(

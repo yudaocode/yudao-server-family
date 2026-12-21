@@ -1,4 +1,4 @@
-"""定时任务，对应 Java JobServiceImpl 与 JobMapper（9be291b8）；调度在 framework/job（本地模式，python/AGENTS.md
+"""定时任务，对应 Java JobServiceImpl 与 JobMapper（9be291b8）；调度在 framework/job（python/AGENTS.md
 第 9 节）。
 
 infra_job 的 JobDO 标注 @TenantIgnore，表没有 tenant_id 列，所有租户共用。
@@ -118,6 +118,7 @@ class JobService:
         """启动时加载开启的任务。处理器未登记的开启任务跳过并记警告：Java 启动只恢复 Quartz 存储（qrtz_*）里已有的任务，
         全新的库什么都不跑，而根 SQL 的 infra_job 有四个开启的其它模块任务（如每 5 秒的 ai2IndexJob）。"""
         count = await self._serialized(lambda _: self._reconcile_all(schedule_unknown=False))
+        self._scheduler.start_refresh()
         logger.info("定时任务调度已启动", extra={"count": count})
         return count
 
@@ -127,7 +128,17 @@ class JobService:
         count = await self._serialized(lambda _: self._reconcile_all(schedule_unknown=True))
         logger.info("[syncJob][同步完成]", extra={"count": count})
 
-    async def _reconcile_all(self, *, schedule_unknown: bool) -> int:
+    async def current(self, definition: JobDefinition, manual: bool) -> bool:
+        """取得租约后复核库中的定义，手动触发允许暂停状态。"""
+        row = await self.get_job(definition.id)
+        return row is not None and (manual or row["status"] == JOB_STATUS_NORMAL) and _definition_of(row) == definition
+
+    async def refresh(self) -> None:
+        """在管理操作的同一把锁下同步其他实例提交的变更。"""
+        async with self._lock:
+            await self._reconcile_all(schedule_unknown=False, refresh=True)
+
+    async def _reconcile_all(self, *, schedule_unknown: bool, refresh: bool = False) -> int:
         """按 infra_job 全量对齐调度：开启的重新调度，暂停的与库里已没有的停止调度。读库失败时不改动当前调度。"""
         async with self._db.session() as session:
             rows = await repository.select_all(session)
@@ -139,6 +150,13 @@ class JobService:
                 self._scheduler.remove(job_id)
         count = 0
         for row in rows:
+            if refresh and row["status"] == JOB_STATUS_NORMAL:
+                if self._scheduler.matches(_definition_of(row)):
+                    count += 1
+                    continue
+                if not self._scheduler.has_handler(row["handler_name"]):
+                    self._scheduler.unschedule(row["id"])
+                    continue
             if self._apply(row, schedule_unknown=schedule_unknown):
                 count += 1
         return count

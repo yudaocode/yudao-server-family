@@ -14,6 +14,7 @@ from app.framework import redis as redis_support
 from app.framework.apilog.dispatcher import ApiLogDispatcher
 from app.framework.captcha.engine import CaptchaEngine
 from app.framework.job import Scheduler
+from app.framework.job.cluster import JobCluster
 from app.framework.operatelog import PostCommitLogWriter
 from app.framework.sse.handler import SseHandler
 from app.framework.sse.manager import Manager as SseManager
@@ -159,7 +160,7 @@ def build_services(config: Config, resources: Resources) -> Services:
     tenant_admin = TenantAdminService(database, user_admin, roles, permissions, grants, log_writer)
     api_logs = ApiLogService(database)
     job_logs = JobLogService(database)
-    # 本地模式的调度器：处理器按 Bean 名登记（system 的 tokenCleanJob、demoJob，infra 的三个清理任务），
+    # 调度器：处理器按 Bean 名登记（system 的 tokenCleanJob、demoJob，infra 的三个清理任务），
     # 执行日志写 infra_job_log
     scheduler = Scheduler(
         [
@@ -172,6 +173,8 @@ def build_services(config: Config, resources: Resources) -> Services:
         config.time_zone,
     )
     jobs = JobService(database, scheduler, post_commit)
+    if config.job_cluster_enable:
+        scheduler.cluster = JobCluster(redis, jobs.current, jobs.refresh)
     api_log_dispatcher = ApiLogDispatcher(api_logs)
     notices = NoticeService(database)
     notifies = NotifyService(database)
