@@ -126,7 +126,8 @@ class SmsCodeTest(SmsCodeCases, unittest.TestCase):
             blocker = HeldSession("BEGIN; LOCK TABLE system_sms_template IN ACCESS EXCLUSIVE MODE; DO SLEEP(10); COMMIT;")
         else:
             blocker = HeldSession("LOCK TABLES system_sms_template WRITE; DO SLEEP(10); UNLOCK TABLES;")
-        self.disconnected_send(mobile, blocker, "system_sms_template", "SELECT * FROM")
+        # wait_blocked_update 用 LIKE 匹配。ORM 可显式列出字段，仍须等待同一张模板表。
+        self.disconnected_send(mobile, blocker, "system_sms_template", "SELECT % FROM")
         self.assertEqual(self.counts(mobile), ("1", "0"), "断开时验证码已提交、发送日志尚未写入")
         self.assert_sent_once(mobile, blocker)
 
