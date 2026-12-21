@@ -72,9 +72,10 @@ def bytes_literal(hex_text):
 
 def contents(config_id, path):
     """infra_file_content 里该配置、路径的 [(deleted, 字节数, SHA-256, creator, updater)]，按编号升序。"""
-    sha = "encode(sha256(content), 'hex')" if is_postgres() else "SHA2(content, 256)"
-    return [(int(r[0]), int(r[1]), r[2], r[3], r[4]) for r in run_sql(
-        f"SELECT deleted + 0, LENGTH(content), {sha}, creator, updater FROM infra_file_content "
+    # openGauss 5 没有 PostgreSQL 的 sha256(bytea)，统一用原始字节计算摘要。
+    content = "encode(content, 'hex')" if is_postgres() else "HEX(content)"
+    return [(int(r[0]), int(r[1]), hashlib.sha256(bytes.fromhex(r[2])).hexdigest(), r[3], r[4]) for r in run_sql(
+        f"SELECT deleted + 0, LENGTH(content), {content}, creator, updater FROM infra_file_content "
         f"WHERE config_id = {config_id} AND path = {sql_string(path)} ORDER BY id;")]
 
 
