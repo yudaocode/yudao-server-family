@@ -68,9 +68,13 @@ def register_routes(app: FastAPI, services: Services, config: Config) -> RouteGr
     redis_router.register(routes, s.redis_monitor)
     sse_router.register(routes, config.sse, s.sse_sender)
     app.include_router(routes.router)
-    # 用户 App 接口（/app-api）：目前只有地区树
+    # 用户 App 接口（/app-api）
     app_routes = RouteGroup("/app-api")
     area_router.register_app(app_routes)
+    dict_router.register_app(app_routes, s.dicts)
+    tenant_router.register_app(app_routes, s.tenants)
+    # 未匹配方法的请求也按完整路径查找 @TenantIgnore。
+    routes.tenant_ignore_paths.extend(app_routes.tenant_ignore_paths)
     app.include_router(app_routes.router)
     if s.sse_handler is not None:
         s.sse_handler.register(app)

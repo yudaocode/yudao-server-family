@@ -54,6 +54,21 @@ def tenant_body(name: str, package_id: int, **extra: Any) -> dict[str, Any]:
     }
 
 
+async def test_app_tenant_by_website(env: Env) -> None:
+    """AppTenantController：登录前按域名找租户，不需要 tenant-id，仅返回 id 和 name。"""
+    name = "it-app-" + suffix()
+    website = name + ".example.org:443"
+    tenant_id = await env.create_tenant(name=name, website=website)
+    path = "/app-api/system/tenant/get-by-website"
+    assert (await env.client.get(path, params={"website": website})).json() == ok({"id": tenant_id, "name": name})
+    assert (await env.client.get(path, params={"website": "a.example.org:１２"})).json() == error(
+        400, "请求参数不正确:网站域名格式不正确"
+    )
+    assert (await env.client.get(path)).json()["code"] == 400
+    await env.sql("UPDATE system_tenant SET status = 1 WHERE id = :id", id=tenant_id)
+    assert (await env.client.get(path, params={"website": website})).json() == ok(None)
+
+
 async def test_package_crud_and_validation(env: Env) -> None:
     admin = await super_admin(env)
     tag = suffix()

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.framework.common.enums import STATUS_ENABLE
 from app.framework.common.exception import ServiceException, invalid_param
 from app.framework.common.pojo import PageParam, PageResult
-from app.framework.db import Database, auto_id
+from app.framework.db import Database, auto_id, eq_if_present
 from app.framework.dict import DictData
 from app.system.dict import repository
 from app.system.dict.schemas import DictDataSaveReqVO, DictTypeSaveReqVO
@@ -203,10 +203,12 @@ class DictService:
         async with self._db.session() as session:
             return await repository.select_one(session, dict_data, dict_data.c.id == data_id)
 
-    async def get_enabled_dict_data_list(self) -> list[RowMapping]:
-        """DictDataServiceImpl#getDictDataList(status, null)：按 dictType、sort 稳定排序。"""
+    async def get_enabled_dict_data_list(self, type_: str | None = None) -> list[RowMapping]:
+        """DictDataServiceImpl#getDictDataList(status, dictType)：按 dictType、sort 稳定排序。"""
         async with self._db.session() as session:
-            rows = await repository.select_list(session, dict_data, dict_data.c.status == STATUS_ENABLE)
+            rows = await repository.select_list(
+                session, dict_data, dict_data.c.status == STATUS_ENABLE, eq_if_present(dict_data.c.dict_type, type_)
+            )
         return sorted(rows, key=lambda row: (utf16_key(row["dict_type"]), row["sort"]))
 
     async def get_dict_data_page(

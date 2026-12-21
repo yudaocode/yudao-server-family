@@ -26,6 +26,11 @@ def write_websites(values: list[str | None]) -> str:
     return ",".join("null" if value is None else value for value in values)
 
 
+class AppTenantRespVO(RespModel):
+    id: int
+    name: str
+
+
 class TenantRespVO(RespModel):
     """管理后台 - 租户 Response VO，字段顺序与 Java 一致；登录前接口只填 id、name，其余为 null。"""
 

@@ -26,6 +26,7 @@ from app.system.enums import DICT_TYPE_COMMON_STATUS
 from app.system.tenant.admin import TenantAdminService
 from app.system.tenant.schemas import (
     WEBSITE_PATTERN,
+    AppTenantRespVO,
     TenantPackageRespVO,
     TenantPackageSaveReqVO,
     TenantPackageSimpleRespVO,
@@ -55,13 +56,29 @@ def _register_login(routes: RouteGroup, service: TenantService) -> None:
 
     @routes.route("GET", "/system/tenant/get-by-website", PERMIT_ALL_TENANT_IGNORE, summary="使用域名，获得租户信息")
     async def get_tenant_by_website(request: Request) -> Response:
-        website = await request_param(request, "website")
-        if not full_match_ascii(WEBSITE_PATTERN, website):
-            raise invalid_param("网站域名格式不正确")
-        tenant = await service.get_tenant_by_website(website)
-        if tenant is None or tenant["status"] == STATUS_DISABLE:
+        tenant = await _tenant_by_website(request, service)
+        if tenant is None:
             return success(None)
         return success(TenantRespVO(id=tenant["id"], name=tenant["name"]))
+
+
+def register_app(routes: RouteGroup, service: TenantService) -> None:
+    @routes.route("GET", "/system/tenant/get-by-website", PERMIT_ALL_TENANT_IGNORE, summary="使用域名，获得租户信息")
+    async def get_app_tenant_by_website(request: Request) -> Response:
+        tenant = await _tenant_by_website(request, service)
+        if tenant is None:
+            return success(None)
+        return success(AppTenantRespVO(id=tenant["id"], name=tenant["name"]))
+
+
+async def _tenant_by_website(request: Request, service: TenantService) -> RowMapping | None:
+    website = await request_param(request, "website")
+    if not full_match_ascii(WEBSITE_PATTERN, website):
+        raise invalid_param("网站域名格式不正确")
+    tenant = await service.get_tenant_by_website(website)
+    if tenant is not None and tenant["status"] == STATUS_DISABLE:
+        return None
+    return tenant
 
 
 def _register_tenants(routes: RouteGroup, admin: TenantAdminService, dicts: DictApi) -> None:

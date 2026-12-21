@@ -324,6 +324,22 @@ async def test_dict_type_and_data(env: Env) -> None:
     ]
     assert [item["value"] for item in simple] == ["2", "1"]
     assert simple[1] == {"dictType": type_name, "value": "1", "label": "L1", "colorType": "", "cssClass": "c"}
+    # AppDictDataController：免登录、需要租户，只返回该类型下启用的数据。
+    app_path = "/app-api/system/dict-data/type"
+    disabled = await admin.created("/system/dict-data/create", data("3", 0, status=1))
+    headers = {"tenant-id": str(other.tenant_id)}
+    assert (await env.client.get(app_path, params={"type": type_name}, headers=headers)).json() == ok(
+        [
+            {"id": d2, "label": "L2", "value": "2", "dictType": type_name},
+            {"id": d1, "label": "L1", "value": "1", "dictType": type_name},
+        ]
+    )
+    assert (await env.client.get(app_path, params={"type": type_name})).json() == error(
+        400, "请求的租户标识未传递，请进行排查"
+    )
+    assert (await env.client.get(app_path, headers=headers)).json()["code"] == 400
+    assert (await env.client.get(app_path, headers=bearer(admin.token, admin.tenant_id))).json() == FORBIDDEN
+    assert await admin.call("DELETE", "/system/dict-data/delete", id=disabled) == ok(True)
     # cssClass 总是写入（null 也覆盖）
     assert await admin.call("PUT", "/system/dict-data/update", {**data("1", 2), "id": d1}) == ok(True)
     assert (await admin.call("GET", "/system/dict-data/get", id=d1))["data"]["cssClass"] is None

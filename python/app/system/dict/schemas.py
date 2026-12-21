@@ -111,3 +111,14 @@ class DictDataSimpleRespVO(RespModel):
             color_type=row["color_type"],
             css_class=row["css_class"],
         )
+
+
+class AppDictDataRespVO(RespModel):
+    id: int
+    label: str
+    value: str
+    dict_type: str
+
+    @classmethod
+    def of(cls, row: RowMapping) -> AppDictDataRespVO:
+        return cls(id=row["id"], label=row["label"], value=row["value"], dict_type=row["dict_type"])

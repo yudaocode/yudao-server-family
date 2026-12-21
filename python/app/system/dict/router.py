@@ -14,13 +14,14 @@ from app.framework.common.exception import invalid_param
 from app.framework.common.pojo import PageResult
 from app.framework.dict import Dicts
 from app.framework.excel import Sheet, dict_cell, export_page, integer, long, text, write
-from app.framework.security import AUTHENTICATED, require_permission
+from app.framework.security import AUTHENTICATED, PERMIT_ALL, require_permission
 from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long, required_long_list
-from app.framework.web.request import Params, bind_json
+from app.framework.web.request import Params, bind_json, request_param
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import authorize, operator
 from app.system.dict.schemas import (
+    AppDictDataRespVO,
     DictDataRespVO,
     DictDataSaveReqVO,
     DictDataSimpleRespVO,
@@ -41,6 +42,14 @@ EXPORT = require_permission("system:dict:export")
 def register(routes: RouteGroup, service: DictService) -> None:
     _register_type(routes, service)
     _register_data(routes, service)
+
+
+def register_app(routes: RouteGroup, service: DictService) -> None:
+    @routes.route("GET", "/system/dict-data/type", PERMIT_ALL, summary="根据字典类型查询字典数据信息")
+    async def get_dict_data_list_by_type(request: Request) -> Response:
+        type_ = await request_param(request, "type")
+        rows = await service.get_enabled_dict_data_list(type_)
+        return success([AppDictDataRespVO.of(row) for row in rows])
 
 
 def _register_type(routes: RouteGroup, service: DictService) -> None:
