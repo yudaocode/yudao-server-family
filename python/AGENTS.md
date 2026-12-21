@@ -233,7 +233,7 @@ e2e/python/run.sh --server-timeout 180  # 服务就绪时限（默认 30 秒）�
 
 - 跨租户刷新与登出（`/system/auth/refresh-token`、`/system/auth/logout`）：刷新令牌不属于请求租户时返回 400「无效的刷新令牌」（Java 在构建用户信息处空指针，返回系统异常）；登出的令牌不属于请求租户时什么都不做、不记日志，照常返回 `true`。同租户的登出与 Java 一样删除同一刷新令牌下的全部访问令牌和刷新令牌。
 - 刷新令牌时用户已停用或删除：返回 400「无效的刷新令牌」，不签发，令牌保留。Java `refreshAccessToken` 不看用户状态：停用用户照常签发，用户已删除时构建用户信息空指针、返回系统异常。刷新令牌已过期时与 Java 一致，先删该组令牌再返回 401（不论用户状态）。
-- 登录日志的 `username`、`user_ip` 截到 50 个字符，`user_agent` 截到 512 个字符，`system_users.login_ip` 截到 50 个字符（列宽）；Java 不截断，超长值（例如伪造的超长 `X-Forwarded-For`）在 MySQL 严格模式下写库失败、登录返回系统异常。合法 IP 不受影响。
+- 登录日志的 `username`、`user_ip`、`user_agent` 与 `system_users.login_ip` 按原值写库，同 Java。超长 IP 超过列宽时，MySQL 严格模式和 PostgreSQL 均拒绝写入，登录返回系统异常。
 - 租户校验（Java `TenantFrameworkServiceImpl` 有 1 分钟缓存）、OAuth2 客户端、权限与角色都每次查库，停用、过期、撤销立即生效；Redis 的访问令牌缓存只按 Java 格式写入与删除、不读取（供同库的 Java 实例使用）。
 - 登录成功时更新最后登录信息、签发令牌、写成功日志在同一事务里（`system/auth/service.py`）。Java `AdminAuthServiceImpl` 不在事务里、先记成功日志再签发，签发失败（例如 OAuth2 客户端重复导致 `TooManyResultsException`）时成功日志和最后登录时间已经落库；Python 整体回滚，只返回系统异常。签发事务锁内复核发现用户刚被停用时返回「登录失败，账号被禁用」并另记一条失败日志（Java 照常签发）。
 - 验证码的防御性限制（响应格式不变）：一级 token 必须是 32 位小写十六进制；文字点选提交的点数必须与挑战一致（Java 点数不足时数组越界返回系统异常，多出的点忽略）；坐标限制在 310×155 的图片内。
@@ -404,7 +404,7 @@ Infra 代码生成的差异：Go 第 13 节「代码生成（表定义管理）�
 - 同一 `client_id` 有多行未删除的 OAuth2 客户端、同一租户下有同名未删除用户、同名租户以及上面列出的各处查重遇到多行时都按系统异常（MyBatis `selectOne` 的 `TooManyResultsException`），不任取一行。
 - `@Email` 按 Hibernate Validator 8.0.3 `EmailValidator`：本地部分不超过 64 个 UTF-16 单元并匹配其正则；域名不以 `.` 结尾，经 `IDN.toASCII`（IDNA2003，未分配码位拒绝）后不超过 255 个字符，再匹配域名、`[IPv4]`、`[IPv6:…]` 三种形式（`validation.is_email`）。`tests/framework/fixtures/email_hibernate_probe.tsv` 是 JDK 17.0.17 上 `EmailProbe.java` 的 101 条实跑结果，单测逐条比对。
 - `@DateTimeFormat LocalDateTime[]` 查询参数（如 `createTime`）按 Spring 6.2.19 `WebDataBinder` 绑定：单个值按逗号切分、逐项 `trim`、空白为 null；重复参数不切分不 trim；`createTime[i]` 逐项转换，下标按 `Integer.parseInt`（非法下标、负数、超过自动增长上限 256 且值合法时按系统异常），参数按名字排序依次应用，`createTime[]` 只在没有 `createTime` 时最后应用（`!createTime` 默认值、`_createTime` 标记为空数组同样只在没有 `createTime` 时生效）；错误文案区分整体与逐项，逐项文案按 VO 字段注解的源码顺序列出 `@Schema`、`@DateTimeFormat`（生成 VO 与参数配置等为 `@Schema` 在前，字典类型、租户与套餐、短信、错误日志、任务日志等手写 VO 为 `@DateTimeFormat` 在前，第 5 节），整体文案不带注解（`web/params.py` `QueryBinder.time_range`）。`tests/framework/fixtures/time_range_spring_probe.tsv` 是 `BinderProbe.java` 的 60 条实跑结果，单测逐条比对；默认值、标记与注解顺序另由 `query_object_bind_probe.tsv` 对照。
-- 没有 `Content-Type` 的请求：没有请求体时报「请求体缺失」，有请求体时 POST/PUT/PATCH 报 `Content-Type 'application/octet-stream' is not supported`（Spring `readWithMessageConverters`）。路径不匹配尾斜杠（Spring 6），`/path/` 按不存在的路径处理，不做 307 重定向。Java 正则的 `\d`、`\w` 只认 ASCII。
+- 没有 `Content-Type` 的请求：没有请求体时报「请求体缺失」，有请求体时 POST/PUT/PATCH 报 `Content-Type 'application/octet-stream' is not supported`（Spring `readWithMessageConverters`）。路径不匹配尾斜杠（Spring 6），`/path/` 按不存在的路径处理，不做 307 重定向，404 消息中的资源路径为 `path`。Java 正则的 `\d`、`\w` 只认 ASCII。
 - 连接串格式在配置阶段校验（退出码 2，信息不回显原值）；`YUDAO_DATABASE_URL` 未写端口时 MySQL 取 3306、PostgreSQL 取 5432，PostgreSQL 显式写 `:0` 时配置错误（不改连默认端口），MySQL 的显式 `:0` 保留修订前的行为取 3306；启动失败只在库表缺列时回显表名与列名，其它异常只记类型。
 - 先查后写、不加锁（同 Java）：删除租户套餐先按套餐编号数租户、再逻辑删除，与并发的创建租户、换套餐之间没有锁；错误日志 `update-status` 先查处理状态、再按编号更新，并发时两次都可能成功（第 9 节）。
 

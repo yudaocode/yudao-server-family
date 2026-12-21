@@ -2,7 +2,7 @@
 
 失败、登出日志各自立即提交，后续步骤失败也保留（与 Java 一致）；登录成功日志与更新登录信息、签发令牌在同一事务里
 提交，签发失败时不留成功日志（见 auth.service）。trace_id 为空串（没有接入链路追踪，
-与 Java 未挂 SkyWalking 时一致）。超长的账号、IP、User-Agent 按列宽截断，避免日志写入失败。
+与 Java 未挂 SkyWalking 时一致）。账号、IP、User-Agent 按原值写入，超出列宽由数据库报错。
 """
 
 from __future__ import annotations
@@ -132,10 +132,10 @@ class LoginLogService:
             "log_type": req.log_type,
             "trace_id": "",
             "user_type": req.user_type,
-            "username": req.username[:50],
+            "username": req.username,
             "result": req.result,
-            "user_ip": req.user_ip[:50],
-            "user_agent": req.user_agent[:512],
+            "user_ip": req.user_ip,
+            "user_agent": req.user_agent,
             "tenant_id": scope.insert_id(),
             **audit_values(now, req.operator, insert=True),
         }

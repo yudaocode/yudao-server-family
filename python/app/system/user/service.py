@@ -12,9 +12,6 @@ from app.framework.db import Database, TooManyResultsError
 from app.framework.tenant import TenantScope
 from app.system.user import repository
 
-# system_users.login_ip 的列宽
-LOGIN_IP_WIDTH = 50
-
 
 class AdminUserService:
     def __init__(self, database: Database) -> None:
@@ -57,9 +54,8 @@ class AdminUserService:
     async def update_user_login(
         self, session: AsyncSession, scope: TenantScope, user_id: int, ip: str, operator: int | None
     ) -> None:
-        """在调用方的事务里更新最后登录 IP 和时间（同时以排他锁锁住用户行）。login_ip 按列宽截断（Java 遇到超长的
-        代理头在 MySQL 严格模式下写库失败，见「与 Java 的差异」）。"""
-        await repository.update_login(session, scope, user_id, ip[:LOGIN_IP_WIDTH], self._db.now(), operator)
+        """在调用方的事务里更新最后登录 IP 和时间（同时以排他锁锁住用户行）。"""
+        await repository.update_login(session, scope, user_id, ip, self._db.now(), operator)
 
     @staticmethod
     async def is_password_match(raw: str, encoded: str) -> bool:

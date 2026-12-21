@@ -76,7 +76,7 @@ async def _unmatched(request: Request, status: int) -> Response:
         return error(METHOD_NOT_ALLOWED.code, f"请求方法不正确:Request method '{request.method}' is not supported")
     if status == 404:
         await visit_tenant(request, context)
-        return error(NOT_FOUND.code, "请求地址不存在:" + path.removeprefix("/"))
+        return error(NOT_FOUND.code, "请求地址不存在:" + path.strip("/"))
     return error(status, "请求失败")
 
 

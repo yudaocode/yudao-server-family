@@ -172,7 +172,7 @@ async def test_trailing_slash_is_not_redirected(client: httpx.AsyncClient) -> No
     response = await client.get("/admin-api/demo/open/", headers={"tenant-id": "1"})
     assert (response.status_code, response.json()) == (200, result(401, "账号未登录"))
     response = await client.get("/admin-api/demo/open/", headers=auth("admin-t1"))
-    assert (response.status_code, response.json()) == (200, result(404, "请求地址不存在:admin-api/demo/open/"))
+    assert (response.status_code, response.json()) == (200, result(404, "请求地址不存在:admin-api/demo/open"))
 
 
 async def test_token_parameter_uses_first_exact_value(client: httpx.AsyncClient) -> None:
