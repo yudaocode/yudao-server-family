@@ -26,6 +26,7 @@ import unittest
 from e2e_support import (
     RowLock,
     create_tenant,
+    env,
     is_postgres,
     request,
     root_admin,
@@ -508,6 +509,10 @@ class JobConcurrencyTest(unittest.TestCase):
                 if action == "create" and is_postgres():
                     # PostgreSQL 没有间隙锁，主键也取序列值：另一会话以 SHARE 模式锁表，挡住插入
                     lock = RowLock("infra_job", None, "LOCK TABLE infra_job IN SHARE MODE")
+                elif action == "create" and env("E2E_DB_KIND") == "oceanbase":
+                    # OceanBase 不锁空隙。先用未提交的同主键行挡住真实 INSERT，release 断开会话后回滚。
+                    lock = RowLock("infra_job", None, "INSERT INTO infra_job (id, name, status, handler_name, cron_expression) "
+                                   f"VALUES ({job_id}, 'e2e', 2, 'e2eBlockInsert', '0 0 3 * * ?')")
                 else:
                     lock = RowLock("infra_job", job_id)
                 released = False

@@ -6,8 +6,7 @@ import time
 import unittest
 import urllib.request
 
-from e2e_support import env, is_postgres, root_admin, run_sql, sql_string, wait_blocked_update
-from support.tidb import block_sms_insert
+from e2e_support import block_sms_insert, env, is_postgres, root_admin, run_sql, sql_string, wait_blocked_update
 from test_auth_login import tenant_headers
 from test_system_admin import HeldSession, granted_user, ok
 from test_system_sms import CODE_TOO_FAST, new_ip, new_mobile
@@ -61,8 +60,8 @@ class SmsCodeSlowDatabaseTest(unittest.TestCase):
         run_sql(f"UPDATE system_users SET mobile = '{mobile}' WHERE username = {sql_string(username)};")
         marker = f"e2e-api-sms-gap-{time.time_ns()}"
         hold_seconds = OLD_LEASE_SECONDS + 4
-        if env("E2E_DB_KIND") == "tidb":
-            # TiDB 8.5 的 GET_LOCK(name, 0) 争用实测约等 1 秒，锁等待探针本身也耗时。
+        if env("E2E_DB_KIND") in ("tidb", "oceanbase"):
+            # TiDB 8.5 的 GET_LOCK(name, 0) 争用实测约等 1 秒，OceanBase 的锁等待采样也需要时间。
             # 延长后台事务，仍要求第二次签发在 3 秒内、第一次提交之前被拒绝。
             held = block_sms_insert(self, "system_sms_code", mobile, hold_seconds + 2)
             self.assertTrue(held.wait_locked(), "后台会话没有就绪")
@@ -99,7 +98,7 @@ class SmsCodeSlowDatabaseTest(unittest.TestCase):
 
         sender = threading.Thread(target=first_send)
         sender.start()
-        if is_postgres() or env("E2E_DB_KIND") == "tidb":
+        if is_postgres() or env("E2E_DB_KIND") in ("tidb", "oceanbase"):
             wait_blocked_update("system_sms_code", timeout=10, statement="INSERT INTO")
         else:
             wait_until(lambda: current_row_lock_waits() > 0 or not sender.is_alive(), 10, "第一次签发没有在 INSERT 处等待")

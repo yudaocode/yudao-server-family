@@ -7,8 +7,7 @@ import time
 import unittest
 import urllib.parse
 
-from e2e_support import env, is_postgres, postgres_lock_wait, run_sql, wait_blocked_update
-from support.tidb import block_sms_insert
+from e2e_support import block_sms_insert, env, is_postgres, postgres_lock_wait, run_sql, wait_blocked_update
 from test_auth_login import tenant_headers
 from apilog_fixtures import wait_rows
 from test_system_admin import HeldSession, ok
@@ -44,7 +43,7 @@ class SmsCodeTest(SmsCodeCases, unittest.TestCase):
         """签发写库很慢（另一个会话挡住 system_sms_code 的插入 13 秒）时，同一手机号的第二个签发仍报发送过快：
         修订前的 10 秒 Redis 租约在写库期间过期，第二个签发查不到第一条、等挡锁结束后两条都写入。"""
         _, _, mobile = self.user_with_mobile()
-        if env("E2E_DB_KIND") == "tidb":
+        if env("E2E_DB_KIND") in ("tidb", "oceanbase"):
             blocker = block_sms_insert(self, "system_sms_code", mobile, 13)
         elif is_postgres():
             blocker = HeldSession("BEGIN; LOCK TABLE system_sms_code IN SHARE MODE; DO SLEEP(13); COMMIT;")
@@ -115,7 +114,7 @@ class SmsCodeTest(SmsCodeCases, unittest.TestCase):
 
     def test_disconnect_before_commit_still_commits_and_sends(self):
         _, _, mobile = self.user_with_mobile()
-        if env("E2E_DB_KIND") == "tidb":
+        if env("E2E_DB_KIND") in ("tidb", "oceanbase"):
             blocker = block_sms_insert(self, "system_sms_code", mobile, 10)
         elif is_postgres():
             blocker = HeldSession("BEGIN; LOCK TABLE system_sms_code IN SHARE MODE; DO SLEEP(10); COMMIT;")
@@ -127,8 +126,8 @@ class SmsCodeTest(SmsCodeCases, unittest.TestCase):
 
     def test_disconnect_after_commit_still_sends_once(self):
         _, _, mobile = self.user_with_mobile()
-        if env("E2E_DB_KIND") == "tidb":
-            # TiDB 快照读不等行锁，改在验证码提交后的日志插入处断开。
+        if env("E2E_DB_KIND") in ("tidb", "oceanbase"):
+            # 快照读不等行锁，改在验证码提交后的日志插入处断开。
             blocker = block_sms_insert(self, "system_sms_log", mobile, 10)
             self.disconnected_send(mobile, blocker, "system_sms_log", "INSERT INTO")
         else:

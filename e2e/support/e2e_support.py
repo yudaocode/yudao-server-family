@@ -12,9 +12,10 @@ from support.fixtures import (
 
 # 其它测试模块也直接引用这些夹具。
 __all__ = [
-    "RowLock", "SEQUENCE_OVERRIDES", "_docker", "_redis_cli", "aes_encrypt", "bcrypt_hash",
+    "RowLock", "SEQUENCE_OVERRIDES", "_docker", "_redis_cli", "aes_encrypt", "bcrypt_hash", "block_sms_insert",
     "captcha_enabled", "create_admin", "create_menu", "create_role", "create_tenant", "create_user", "env",
-    "grant_menu", "grant_role", "is_mariadb", "is_postgres", "json_long", "lock_key", "postgres_lock_wait", "postgres_sql", "redis_get",
+    "grant_menu", "grant_role", "is_mariadb", "is_postgres", "json_long", "lock_key", "oceanbase_sessions", "postgres_lock_wait",
+    "postgres_sql", "redis_get",
     "redis_ttl", "request", "reused_ticket_code", "root_admin", "run_sql", "server_bool", "server_env",
     "sql_string", "wait_blocked_update",
 ]
@@ -108,6 +109,14 @@ def _mysql_root(sql):
     return [line.split("\t") for line in output.splitlines()]
 
 
+def oceanbase_sessions(statement):
+    """OceanBase 将 DO 的 INFO 替换为内部执行状态，TOP_INFO 保留含本次随机标记的原语句。"""
+    rows = _mysql_root("SELECT id FROM oceanbase.GV$OB_PROCESSLIST WHERE id <> CONNECTION_ID() "
+                       f"AND db = '{env('E2E_DB_NAME')}' AND state = 'ACTIVE' "
+                       f"AND COALESCE(top_info, info) = {sql_string(statement)};")
+    return [int(row[0]) for row in rows]
+
+
 def postgres_lock_wait(holder=None, advisory=False):
     """pg_stat_activity 中实际等待锁的会话，可进一步限定持锁方或咨询锁。"""
     if env("E2E_DB_KIND") == "opengauss":
@@ -127,7 +136,7 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
 
     statement 为语句开头：UPDATE、INSERT INTO、DELETE FROM（表名带不带引号都认）；为 SELECT
     时认对该表加锁的查询（SELECT … FROM 表 … FOR SHARE / FOR UPDATE）。PostgreSQL 只认正在等锁（wait_event_type 为
-    Lock）的会话；MySQL 的 PROCESSLIST 没有等锁标志，按语句仍在执行判断，调用方要保证此时确有会话持有冲突的锁。
+    Lock）的会话；OceanBase 按活动会话采样中的行锁等待、阻塞会话和当前请求的跟踪编号定位。MySQL 的 PROCESSLIST 没有等锁标志，按语句仍在执行判断，调用方要保证此时确有会话持有冲突的锁。
 
     holder 为持锁会话的连接编号（MySQL 的 CONNECTION_ID、PostgreSQL 的 pid）时只认被它挡住的语句：PostgreSQL 要求
     pg_blocking_pids 含 holder；MySQL 按 performance_schema.data_lock_waits 要求该语句在等 holder 持有的 InnoDB
@@ -147,6 +156,8 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
         column = "(SELECT INFO FROM information_schema.PROCESSLIST WHERE ID = r.PROCESSLIST_ID)"
     elif env("E2E_DB_KIND") == "tidb":
         column = "p.info"
+    elif env("E2E_DB_KIND") == "oceanbase":
+        column = "COALESCE(s.statement, p.info)"
     # 不同驱动可能拆行、加标识符引号，或使用 LOCK IN SHARE MODE。
     # 仍须同时匹配操作、实际表、加锁子句，以及下方校验的持锁会话。
     quote = '"' if is_postgres() else "`"
@@ -168,6 +179,17 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
     elif env("E2E_DB_KIND") == "tidb":
         from support.tidb import lock_wait_sql
         sql = lock_wait_sql(table, holder, like)
+        query = _mysql_root
+    elif env("E2E_DB_KIND") == "oceanbase":
+        # 用当前会话的 TRACE_ID 关联正在执行的请求，不能把同一连接的上一次锁等待算进去。
+        # 预编译执行可能没有 SQL 文本，按本次采样的计划和 SQL 编号还原。
+        blocked_by = f"AND w.blocking_session_id = {int(holder)} " if holder is not None else ""
+        sql = ("SELECT COUNT(*) FROM oceanbase.GV$OB_ACTIVE_SESSION_HISTORY w "
+               "JOIN oceanbase.GV$OB_PROCESSLIST p ON p.id = w.session_id AND p.trace_id = w.trace_id "
+               "LEFT JOIN oceanbase.GV$OB_PLAN_CACHE_PLAN_STAT s ON s.plan_id = w.plan_id AND s.sql_id = w.sql_id "
+               "WHERE w.event = 'row lock wait' AND w.session_state = 'WAITING' "
+               "AND w.sample_time >= NOW(6) - INTERVAL 2 SECOND "
+               f"AND p.db = '{env('E2E_DB_NAME')}' {blocked_by}AND ({like});")
         query = _mysql_root
     elif metadata:
         schema = env("E2E_DB_NAME")
@@ -206,3 +228,25 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
             raise AssertionError(f"没有观察到阻塞在 {table} 的 {statement}"
                                  + (f"（被连接 {holder} 挡住）" if holder is not None else ""))
         time.sleep(0.05)
+
+
+def block_sms_insert(case, table, mobile, seconds):
+    """TiDB 和 OceanBase 不依赖间隙锁。只为目标手机号建唯一索引，未提交的占位行挡住插入，回滚后让真实请求继续。"""
+    from test_system_admin import HeldSession
+
+    target = sql_string(mobile)
+    if table == "system_sms_code":
+        insert = ("INSERT INTO system_sms_code (mobile, code, create_ip, scene, today_index, used) "
+                  f"VALUES ({target}, '123456', '127.0.0.1', 21, 1, 0)")
+    else:
+        insert = ("INSERT INTO system_sms_log (mobile, channel_id, channel_code, template_id, template_code, "
+                  "template_type, template_content, template_params, api_template_id) "
+                  f"VALUES ({target}, 0, '', 0, '', 1, '', '{{}}', '')")
+    run_sql(f"ALTER TABLE {table} ADD COLUMN e2e_mobile VARCHAR(11) AS (IF(mobile = {target}, mobile, NULL)) VIRTUAL;")
+    case.addCleanup(run_sql, f"ALTER TABLE {table} DROP COLUMN e2e_mobile;")
+    run_sql(f"CREATE UNIQUE INDEX e2e_block ON {table} (e2e_mobile);")
+    case.addCleanup(run_sql, f"DROP INDEX e2e_block ON {table};")
+    begin = "BEGIN PESSIMISTIC" if env("E2E_DB_KIND") == "tidb" else "BEGIN"
+    session = HeldSession(f"{begin}; {insert}; DO SLEEP({seconds}); ROLLBACK;")
+    case.addCleanup(session.join)
+    return session

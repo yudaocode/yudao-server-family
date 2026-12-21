@@ -20,7 +20,7 @@ import urllib.parse
 
 from e2e_support import (
     RowLock, create_admin, create_menu, create_role, create_tenant, create_user, grant_menu, grant_role, is_postgres, request, lock_key,
-    env, postgres_lock_wait, root_admin, run_sql, sql_string, wait_blocked_update,
+    env, oceanbase_sessions, postgres_lock_wait, root_admin, run_sql, sql_string, wait_blocked_update,
 )
 
 from test_auth_login import PERMISSION_INFO, UNAUTHORIZED, bearer, login, tenant_headers
@@ -461,6 +461,8 @@ class HeldSession:
 
     def sleeping(self):
         """目标会话此刻是否正在执行它的 SLEEP。"""
+        if env("E2E_DB_KIND") == "oceanbase":
+            return bool(oceanbase_sessions(self.statement))
         if is_postgres():
             seconds = self.statement[len("DO SLEEP("):-1]
             probe = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
@@ -507,17 +509,21 @@ class GatedSession(HeldSession):
     """
 
     def __init__(self, before, after=None):
-        if env("E2E_DB_KIND") in ("mariadb", "tidb"):
+        if env("E2E_DB_KIND") in ("mariadb", "tidb", "oceanbase"):
             before = before.replace("FOR SHARE", "LOCK IN SHARE MODE")
         self.gate = RowLock(None, None, lock_sql="SELECT 1")
         self.statement = f"DO GET_LOCK('{self.gate.name}', 60)"
-        self.sql = f"BEGIN; {before}; {self.statement}; " + (f"{after}; " if after else "") + "COMMIT;"
+        # OceanBase 在客户端退出后异步回收会话。取得闸门后立即显式释放，避免留下命名锁。
+        release = f"DO RELEASE_LOCK('{self.gate.name}'); " if env("E2E_DB_KIND") == "oceanbase" else ""
+        self.sql = f"BEGIN; {before}; {self.statement}; {release}" + (f"{after}; " if after else "") + "COMMIT;"
         self.rows, self.error, self.connection = None, None, None
         self.thread = threading.Thread(target=self._run)
         self.thread.start()
 
     def waiters(self):
         """此刻在等闸门的会话的连接编号。"""
+        if env("E2E_DB_KIND") == "oceanbase":
+            return oceanbase_sessions(self.statement)
         if is_postgres():
             probe = ("SELECT pid FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
                      f"AND {postgres_lock_wait(advisory=True)} "
@@ -725,15 +731,22 @@ class DeptLockCase(unittest.TestCase):
         self.lock = f"SELECT id FROM system_dept WHERE id = {self.dept} FOR UPDATE"
 
     def row_locked(self):
-        """另一个会话 NOWAIT 取这一行的写锁：取不到（MySQL 3572，MariaDB 1205，PostgreSQL 55P03）为 True。"""
+        """另一个会话 NOWAIT 取这一行的写锁：取不到（MySQL 3572，MariaDB 与 OceanBase 1205，PostgreSQL 55P03）为 True。"""
         try:
             run_sql(f"BEGIN; {self.lock} NOWAIT; COMMIT;")
         except RuntimeError as error:
             expected = (r"ERROR 1205 \(HY000\).*Lock wait timeout exceeded"
-                        if env("E2E_DB_KIND") == "mariadb" else "3572|could not obtain lock")
+                        if env("E2E_DB_KIND") in ("mariadb", "oceanbase") else "3572|could not obtain lock")
             self.assertRegex(str(error), expected)
             return True
         return False
+
+    def assert_rollback_released(self):
+        if env("E2E_DB_KIND") == "oceanbase":
+            # obclient 因语句出错退出后，服务端异步回滚。用独立事务实际取得同一行锁后再核实 NOWAIT。
+            self.assertEqual(run_sql(f"SET SESSION ob_trx_lock_timeout = 10000000; BEGIN; {self.lock}; COMMIT;"),
+                             [[self.dept]])
+        self.assertFalse(self.row_locked())
 
     def sort(self):
         return run_sql(f"SELECT sort FROM system_dept WHERE id = {self.dept};")[-1][0]
@@ -784,7 +797,7 @@ class HeldSessionTest(DeptLockCase):
         with self.assertRaisesRegex(RuntimeError, "e2e_no_such_table"):
             held.join()
         # 会话出错退出，事务回滚：锁已释放，sort 未改
-        self.assertFalse(self.row_locked())
+        self.assert_rollback_released()
         self.assertEqual(run_sql(f"SELECT sort FROM system_dept WHERE id = {self.dept};"), [["0"]])
 
 
@@ -839,7 +852,7 @@ class GatedSessionTest(DeptLockCase):
         with self.assertRaisesRegex(RuntimeError, "e2e_no_such_table"):
             gated.join()
         # 会话出错退出，事务回滚：锁已释放，sort 未改
-        self.assertFalse(self.row_locked())
+        self.assert_rollback_released()
         self.assertEqual(self.sort(), "0")
 
     def test_close_releases_without_open(self):
