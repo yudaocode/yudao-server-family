@@ -202,12 +202,13 @@ class PushAndJobsTest(unittest.TestCase):
     def test_notice_and_websocket_push(self):
         body = self.call("POST", "/admin-api/system/notice/create", {"title": "", "type": 1})
         self.assertEqual((body["code"], body["msg"]), (400, "请求参数不正确:公告标题不能为空"))
+        title = "e2e-notice-" + os.urandom(6).hex()
         notice_id = int(ok(self.call("POST", "/admin-api/system/notice/create",
                                      {"title": "e2e 公告", "type": 1, "content": "<p>e2e</p>", "status": 0})))
-        ok(self.call("PUT", "/admin-api/system/notice/update", {"id": notice_id, "title": "e2e 公告2", "type": 2}))
+        ok(self.call("PUT", "/admin-api/system/notice/update", {"id": notice_id, "title": title, "type": 2}))
         got = ok(self.call("GET", f"/admin-api/system/notice/get?id={notice_id}"))
-        self.assertEqual((got["title"], got["type"], got["content"]), ("e2e 公告2", 2, "<p>e2e</p>"))
-        page = ok(self.call("GET", "/admin-api/system/notice/page?pageNo=1&pageSize=10&title=e2e"))
+        self.assertEqual((got["title"], got["type"], got["content"]), (title, 2, "<p>e2e</p>"))
+        page = ok(self.call("GET", "/admin-api/system/notice/page?pageNo=1&pageSize=10&title=" + title))
         self.assertEqual(page["total"], 1)
 
         if not websocket_enabled():
@@ -216,12 +217,7 @@ class PushAndJobsTest(unittest.TestCase):
             self.assertTrue(ok(self.call("POST", f"/admin-api/system/notice/push?id={notice_id}")))
             ok(self.call("DELETE", f"/admin-api/system/notice/delete?id={notice_id}"))
             return
-        # 令牌无效即匿名；浏览器 WebSocket 带不了 tenant-id 头，与 Java TenantSecurityWebFilter 一样
-        # 返回 HTTP 200 的 JSON 错误，不升级
-        rejected = WebSocket("not-a-token")
-        self.assertEqual(rejected.status, 200, rejected.response)
-        self.assertIn("请求的租户标识未传递", read_json_body(self, rejected)["msg"])
-        rejected.close()
+        # 无令牌和无效令牌的空响应由 WebSocketHandshakeTest.test_not_upgraded_without_login 验证。
         ws = WebSocket(self.refresh)
         self.assertEqual(ws.status, 101, ws.response)
         try:
@@ -231,7 +227,7 @@ class PushAndJobsTest(unittest.TestCase):
             frame = json.loads(ws.recv())
             self.assertEqual(frame["type"], "notice-push")
             content = json.loads(frame["content"])
-            self.assertEqual((int(content["id"]), content["title"]), (notice_id, "e2e 公告2"))
+            self.assertEqual((int(content["id"]), content["title"]), (notice_id, title))
             ws.send(json.dumps({"type": "demo-message-send", "content": json.dumps({"text": "e2e-hi"})}))
             frame = json.loads(ws.recv())
             self.assertEqual(frame["type"], "demo-message-receive")

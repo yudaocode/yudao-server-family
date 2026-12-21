@@ -85,10 +85,10 @@ class RegisterTest(unittest.TestCase):
         self.assertEqual(body["code"], 0, body)
         self.assertCountEqual(list(body["data"]), ["userId", "accessToken", "refreshToken", "expiresTime"])
         user_id = body["data"]["userId"]
-        # 匿名注册没有操作人：creator 取列默认值空串
-        row = run_sql(f"SELECT username, nickname, status, tenant_id, password LIKE '$2a$%', creator = '', "
+        # 匿名注册没有操作人：Java 9be291b 实跑 creator 写 NULL
+        row = run_sql(f"SELECT username, nickname, status, tenant_id, password LIKE '$2a$%', creator, "
                       f"login_ip IS NOT NULL FROM system_users WHERE id = {user_id};")
-        self.assertEqual(row, [[username, "新同学", "0", self.tenant, "1", "1", "1"]])
+        self.assertEqual(row, [[username, "新同学", "0", self.tenant, "1", "NULL", "1"]])
         self.assertEqual(login_logs(self.tenant, username), [["100", "0"]])
         self.assertEqual(run_sql(f"SELECT user_id FROM system_login_log WHERE tenant_id = {self.tenant} "
                                  f"AND username = {sql_string(username)};"), [[str(user_id)]])

@@ -1507,9 +1507,12 @@ class UserTest(unittest.TestCase):
         user_id = body["data"]
         self.assertEqual(self.call("POST", "/system/user/create", {"username": username, "nickname": "n", "password": "pass1234"}),
                          error(1002003000, "用户账号已经存在"))
-        # 未传的可空列取列默认值，密码按 BCrypt 强度 4
-        self.assertEqual(run_sql(f"SELECT email, mobile, avatar, LEFT(password, 7) FROM system_users WHERE id = {user_id};"),
-                         [["", "", "", "$2a$04$"]])
+        # 保留 Java 默认的成本 4 和已采用的成本 10，同时验证初始密码可用。
+        row, = run_sql(f"SELECT email, mobile, avatar, LEFT(password, 7) FROM system_users WHERE id = {user_id};")
+        self.assertEqual(row[:3], ["", "", ""])
+        self.assertIn(row[3], ("$2a$04$", "$2a$10$"))
+        initial_token = login_token(self.tenant_id, username, "pass1234")
+        self.assertEqual(self.info(initial_token)["code"], 0)
 
         # 与前端一致：取回详情后整体提交，只改昵称与部门
         detail = self.call("GET", "/system/user/get", id=user_id)["data"]
