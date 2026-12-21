@@ -61,6 +61,7 @@ type goContext struct {
 	HandlerTime   bool
 	HasBool       bool
 	HasLongList   bool
+	HasDict       bool
 }
 
 func goKind(javaType string) string {
@@ -297,6 +298,12 @@ func newGoContext(ctx *genContext) goContext {
 			g.PageColumns = append(g.PageColumns, c)
 		}
 	}
+	for _, c := range g.RespColumns {
+		if c.DictType != "" {
+			g.HasDict = true
+			break
+		}
+	}
 	for _, c := range g.ModelColumns {
 		if c.Go.Kind == "decimal" && !c.IsCollection {
 			g.ModelJSON = true
@@ -354,6 +361,36 @@ func (c *genColumn) BaseRespValue() string {
 		return "row.Creator"
 	}
 	return "row.Updater"
+}
+
+// ExcelValue 与 RespVO 共用字段名、类型和顺序。字典和集合按 Java 的转换器写入。
+func (c *genColumn) ExcelValue() string {
+	field := "row." + c.Go.Field
+	if c.DictType != "" {
+		converter := "DictCell"
+		if c.IsCollection && !c.Go.Primary && !c.Go.Base {
+			converter = "MultiDictCell"
+		}
+		return "excel." + converter + "(dicts, " + quoteGo(c.DictType) + ", " + field + ")"
+	}
+	var method string
+	switch {
+	case c.Go.Primary:
+		method = "Long"
+	case c.Go.Base:
+		method = map[string]string{"web.Long": "Long", "bool": "Bool", "*web.Time": "DateTimeOf", "*string": "TextOf"}[c.BaseRespType()]
+	case c.IsCollection:
+		method = "JSONList"
+	case c.JavaType == "LocalDate":
+		method = "DateOf"
+	default:
+		method = map[string]string{"long": "LongOf", "int": "IntOf", "string": "TextOf", "bool": "BoolOf", "time": "DateTimeOf", "decimal": "DecimalOf"}[c.Go.Kind]
+	}
+	return "excel." + method + "(" + field + ")"
+}
+
+func (c *genColumn) ExcelFallible() bool {
+	return c.DictType != "" || (!c.Go.Base && !c.Go.Primary && (c.IsCollection || c.Go.Kind == "decimal"))
 }
 
 // quoteGo Go 字符串字面量（strconv.Quote）。

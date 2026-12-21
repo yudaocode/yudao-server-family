@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/dict"
+	"yudao-server-family/go/internal/framework/web"
 )
 
 func unzip(t *testing.T, content []byte) map[string]string {
@@ -311,5 +313,45 @@ func TestDicts(t *testing.T) {
 	bad := "非整数"
 	if _, err := DictInt(dicts, "bool", &bad); err == nil {
 		t.Error("非整数的字典值应报错")
+	}
+}
+
+func TestGeneratedExportCells(t *testing.T) {
+	value := json.Number("123.4500")
+	number, err := DecimalOf(&value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := json.Number("<v>7</v>")
+	if _, err := DecimalOf(&invalid); err == nil {
+		t.Fatal("无效数值不能写入 XML")
+	}
+	date := web.LocalDate(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC))
+	sheet := NewSheet("数据", "布尔", "价格", "日期")
+	sheet.Add(Bool(true), number, DateOf(&date))
+	content, err := sheet.XLSX()
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml := unzip(t, content)["xl/worksheets/sheet1.xml"]
+	for _, want := range []string{`<c r="A2" t="b"><v>1</v></c>`, `<c r="B2"><v>123.4500</v></c>`, `<c r="C2" s="3"><v>46024</v></c>`} {
+		if !strings.Contains(xml, want) {
+			t.Errorf("缺少 %s：%s", want, xml)
+		}
+	}
+	dicts := dict.NewDicts(context.Background(), fakeDicts{"status": {{Value: "0", Label: "启用"}, {Value: "1", Label: "禁用"}}})
+	for _, tc := range []struct {
+		values []web.Long
+		want   Cell
+	}{
+		{nil, Cell{}}, {[]web.Long{0, 1}, Text("启用、禁用")}, {[]web.Long{0, 2}, Text("")},
+	} {
+		got, err := MultiDictCell(dicts, "status", tc.values)
+		if err != nil || got != tc.want {
+			t.Errorf("多选字典 %v = %+v %v", tc.values, got, err)
+		}
+	}
+	if got, err := JSONList([]string{"a", "b"}); err != nil || got != Text(`["a","b"]`) {
+		t.Errorf("集合 = %+v %v", got, err)
 	}
 }

@@ -236,3 +236,10 @@ func rememberUserTenant(c *gin.Context, user *security.LoginUser) {
 		state.userTenant = &id
 	}
 }
+
+// MarkExport 生成模块没有静态 Java 注解表，由导出接口显式标记 @ApiAccessLog(operateType = EXPORT)。
+func MarkExport(c *gin.Context) {
+	if state := apiLogStateOf(c); state != nil && state.route != nil {
+		state.route.OperateType = apilog.OperateExport
+	}
+}

@@ -18,6 +18,7 @@ package excel
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -48,6 +49,9 @@ const (
 	kindText
 	kindNumber
 	kindDateTime
+	kindDate
+	kindBool
+	kindDecimal
 )
 
 // Cell 导出的一个单元格。零值为空单元格（Java 字段为 null）。
@@ -110,13 +114,59 @@ func DateTimeOf[T dateTime](value *T) Cell {
 	return DateTime(*value)
 }
 
+// Bool Java Boolean 以 Excel 布尔值写出。
+func Bool(value bool) Cell {
+	return Cell{kind: kindBool, text: strconv.FormatBool(value)}
+}
+
+func BoolOf(value *bool) Cell {
+	if value == nil {
+		return Cell{}
+	}
+	return Bool(*value)
+}
+
+// DecimalOf 保留数据库返回的十进制文本。写入前按 JSON 数值语法校验，避免向工作表拼入非数值内容。
+func DecimalOf(value *json.Number) (Cell, error) {
+	if value == nil {
+		return Cell{}, nil
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return Cell{}, err
+	}
+	return Cell{kind: kindDecimal, text: string(data)}, nil
+}
+
+// DateOf 纯日期使用独立样式，不带时分秒。
+func DateOf(value *web.LocalDate) Cell {
+	if value == nil {
+		return Cell{}
+	}
+	return Cell{kind: kindDate, time: time.Time(*value)}
+}
+
+// JSONList Java JsonConvert，无字典的多选字段按 JSON 数组写入。
+func JSONList[T ~string | ~int32 | ~int64](values []T) (Cell, error) {
+	if values == nil {
+		return Cell{}, nil
+	}
+	raw, err := json.Marshal(values)
+	if err != nil {
+		return Cell{}, err
+	}
+	return Text(string(raw)), nil
+}
+
 // width 参与列宽计算的 UTF-8 字节数；空单元格不参与。
 func (c Cell) width() (int, bool) {
 	switch c.kind {
-	case kindText:
+	case kindText, kindBool, kindDecimal:
 		return len(c.text), true
 	case kindNumber:
 		return len(strconv.FormatInt(c.number, 10)), true
+	case kindDate:
+		return len(time.DateOnly), true
 	case kindDateTime:
 		return len(javaLocalDateTime(c.time)), true
 	default:
@@ -220,6 +270,7 @@ func (s *Sheet) XLSX() ([]byte, error) {
 const (
 	styleHeader   = 1
 	styleDateTime = 2
+	styleDate     = 3
 )
 
 func (s *Sheet) sheetXML(shared *sharedStrings) (string, error) {
@@ -244,8 +295,20 @@ func (s *Sheet) sheetXML(shared *sharedStrings) (string, error) {
 				fmt.Fprintf(&data, `<c r="%s"%s t="s"><v>%d</v></c>`, ref, style, shared.index(cell.text))
 			case kindNumber:
 				fmt.Fprintf(&data, `<c r="%s"><v>%d</v></c>`, ref, cell.number)
-			case kindDateTime:
-				fmt.Fprintf(&data, `<c r="%s" s="%d"><v>%s</v></c>`, ref, styleDateTime,
+			case kindBool:
+				value := 0
+				if cell.text == "true" {
+					value = 1
+				}
+				fmt.Fprintf(&data, `<c r="%s" t="b"><v>%d</v></c>`, ref, value)
+			case kindDecimal:
+				fmt.Fprintf(&data, `<c r="%s"><v>%s</v></c>`, ref, cell.text)
+			case kindDate, kindDateTime:
+				style := styleDateTime
+				if cell.kind == kindDate {
+					style = styleDate
+				}
+				fmt.Fprintf(&data, `<c r="%s" s="%d"><v>%s</v></c>`, ref, style,
 					strconv.FormatFloat(excelSerial(cell.time), 'f', -1, 64))
 			}
 		}
@@ -392,9 +455,9 @@ const workbookRelsXML = xmlHeader + `<Relationships xmlns="http://schemas.openxm
 	`<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>` +
 	`</Relationships>`
 
-// stylesXML cellXfs：0 默认，1 表头（Fesod DefaultStyle#headCellStyle），2 日期（yyyy-MM-dd HH:mm:ss）。
+// stylesXML cellXfs：0 默认，1 表头（Fesod DefaultStyle#headCellStyle），2 日期时间，3 日期。
 const stylesXML = xmlHeader + `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-	`<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\-mm\-dd\ hh:mm:ss"/></numFmts>` +
+	`<numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy\-mm\-dd\ hh:mm:ss"/><numFmt numFmtId="165" formatCode="yyyy-MM-dd"/></numFmts>` +
 	`<fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font>` +
 	`<font><b/><sz val="14"/><name val="宋体"/></font></fonts>` +
 	`<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>` +
@@ -403,9 +466,9 @@ const stylesXML = xmlHeader + `<styleSheet xmlns="http://schemas.openxmlformats.
 	`<border><left style="thin"><color indexed="8"/></left><right style="thin"><color indexed="8"/></right>` +
 	`<top style="thin"><color indexed="8"/></top><bottom style="thin"><color indexed="8"/></bottom><diagonal/></border></borders>` +
 	`<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-	`<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
+	`<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
 	`<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">` +
 	`<alignment horizontal="center" vertical="center" wrapText="1"/><protection locked="1"/></xf>` +
-	`<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>` +
+	`<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>` +
 	`<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
 	`</styleSheet>`

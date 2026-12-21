@@ -2,7 +2,11 @@ package amount
 
 import (
 	"encoding/json"
+	"net/http/httptest"
+
+	"github.com/gin-gonic/gin"
 	"testing"
+	"yudao-server-family/go/internal/framework/excel"
 
 	"yudao-server-family/go/internal/framework/web"
 )
@@ -24,5 +28,22 @@ func TestFields(t *testing.T) {
 	}
 	if fields["fee"] != "a" || fields["fee_3"] != "b" || fields["fee_2"] != "c" || fields["Fee"] != "d" {
 		t.Fatalf("不同 JSON 字段发生覆盖 %s", result)
+	}
+}
+
+func TestExport(t *testing.T) {
+	a, b, c, d := "a", "b", "c", "d"
+	row := Amount{Fee: &a, Fee_3: &b, Fee_2: &c, Fee_4: &d}
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	NewHandler(nil).writeExcel(ctx, []AmountRespVO{RespOf(row)})
+	rows, err := excel.Read(recorder.Body.Bytes())
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("Excel 导出失败：%v 行数 %d", err, len(rows))
+	}
+	for header, want := range map[string]string{"first_price说明": a, "second_price说明": b, "third_price说明": c, "last_price说明": d} {
+		if got := rows[0].Text(header); got == nil || *got != want {
+			t.Errorf("导出列 %s 字段覆盖", header)
+		}
 	}
 }

@@ -1,8 +1,8 @@
 // Package {{.Go.Package}} {{comment .Table.ClassComment}}（{{.Table.TableName}}），由代码生成器生成。
 //
 // 接入：把 errorcode.go 的错误码移到本模块的 enums 并补充编号；在模块装配里登记
-// `{{.Go.Package}}.NewHandler({{.Go.Package}}.NewService(gdb)).Register(routes)`{{if not .Go.AdminScene}}（用户 App 的路由组）{{end}}，
-// 并在启动检查的表与列里加上 {{.Table.TableName}}。导出 Excel（/export-excel）在 Excel 阶段补充。
+// `{{.Go.Package}}.NewHandler({{.Go.Package}}.NewService(gdb){{if .Go.HasDict}}, dictAPI{{end}}).Register(routes)`{{if not .Go.AdminScene}}（用户 App 的路由组）{{end}}，
+// 并在启动检查的表与列里加上 {{.Table.TableName}}。
 package {{.Go.Package}}
 
 import (

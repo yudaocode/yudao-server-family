@@ -1,10 +1,14 @@
 package excel
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
+	"time"
 
 	"yudao-server-family/go/internal/framework/dict"
+	"yudao-server-family/go/internal/framework/web"
 )
 
 // DictCell DictConvert#convertToExcelData：找不到标签时写空串文本，否则写第一条值相同的数据的标签。值为 null 时
@@ -20,6 +24,25 @@ func DictCell(dicts *dict.Dicts, dictType string, value any) (Cell, error) {
 		return Cell{}, err
 	}
 	return Text(label), nil
+}
+
+// MultiDictCell Java MultiDictConvert，任一字典值没有标签时整格为空串。
+func MultiDictCell[T ~string | ~int32 | ~int64](dicts *dict.Dicts, dictType string, values []T) (Cell, error) {
+	if values == nil {
+		return Cell{}, nil
+	}
+	labels := make([]string, 0, len(values))
+	for _, v := range values {
+		label, ok, err := dicts.ParseLabel(dictType, fmt.Sprint(v))
+		if err != nil {
+			return Cell{}, err
+		}
+		if !ok {
+			return Text(""), nil
+		}
+		labels = append(labels, label)
+	}
+	return Text(strings.Join(labels, "、")), nil
 }
 
 // DictInt DictConvert#convertToJavaData（Integer 字段）：按标签找第一条数据的值再转成整数；label 为 nil 或找不到时为 nil。
@@ -86,6 +109,28 @@ func javaString(value any) (string, bool) {
 			return "", false
 		}
 		return strconv.Itoa(int(*v)), true
+	case *json.Number:
+		if v == nil {
+			return "", false
+		}
+		return v.String(), true
+	case *web.Time:
+		if v == nil {
+			return "", false
+		}
+		return javaLocalDateTime(time.Time(*v)), true
+	case *web.LocalDate:
+		if v == nil {
+			return "", false
+		}
+		return time.Time(*v).Format(time.DateOnly), true
+	case web.Long:
+		return strconv.FormatInt(int64(v), 10), true
+	case *web.Long:
+		if v == nil {
+			return "", false
+		}
+		return strconv.FormatInt(int64(*v), 10), true
 	case int64:
 		return strconv.FormatInt(v, 10), true
 	case *int64:

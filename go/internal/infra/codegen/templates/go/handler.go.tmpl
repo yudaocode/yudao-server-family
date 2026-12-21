@@ -14,7 +14,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"yudao-server-family/go/internal/framework/web"
+{{if .Go.HasDict}}
+    "yudao-server-family/go/internal/framework/dict"
+{{end}}
+    "yudao-server-family/go/internal/framework/excel"
+    "yudao-server-family/go/internal/framework/web"
 )
 
 // {{.Go.Struct}}SaveReqVO {{comment .Table.ClassComment}}新增/修改 Request VO。
@@ -86,15 +90,19 @@ func longsOf(values []int64) []web.Long {
 // Handler {{comment .Table.ClassComment}}。
 type Handler struct {
 	service *Service
+{{if .Go.HasDict}}
+    dicts dict.DictAPI
+{{end}}
 }
 
 // NewHandler 构造{{comment .Table.ClassComment}} handler。
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+func NewHandler(service *Service{{if .Go.HasDict}}, dicts dict.DictAPI{{end}}) *Handler {
+	return &Handler{service: service{{if .Go.HasDict}}, dicts:dicts{{end}}}
 }
 
-// Register 登记路由。导出 Excel（/export-excel）在 Excel 阶段补充。
+// Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
+    routes.Handle(http.MethodGet, {{quote (print .BaseURL "/export-excel")}}, {{.Access "export"}}, h.exportExcel)
 	routes.Handle(http.MethodPost, {{quote (print .BaseURL "/create")}}, {{.Access "create"}}, h.create)
 	routes.Handle(http.MethodPut, {{quote (print .BaseURL "/update")}}, {{.Access "update"}}, h.update)
 	routes.Handle(http.MethodDelete, {{quote (print .BaseURL "/delete")}}, {{.Access "delete"}}, h.delete)
@@ -255,14 +263,21 @@ func (h *Handler) get(c *gin.Context) {
 	web.Respond(c, &resp, nil)
 }
 
+func (h *Handler) {{if .TreeParent}}list{{else}}page{{end}}(c *gin.Context) {
+    h.query(c,false)
+}
+
+func (h *Handler) exportExcel(c *gin.Context) {
+    web.MarkExport(c)
+    h.query(c,true)
+}
+
+func (h *Handler) query(c *gin.Context, export bool) {
+    b := web.BindQuery(c)
 {{if .TreeParent}}
-func (h *Handler) list(c *gin.Context) {
-	b := web.BindQuery(c)
-	req := &{{.Go.Struct}}ListReqVO{}
+    req := &{{.Go.Struct}}ListReqVO{}
 {{else}}
-func (h *Handler) page(c *gin.Context) {
-	b := web.BindQuery(c)
-	req := &{{.Go.Struct}}PageReqVO{Page: b.Page(true)}
+    req := &{{.Go.Struct}}PageReqVO{Page: b.Page(true)}
 {{end}}
 {{range .Go.PageColumns}}
 	req.{{.Go.Field}} = {{.Go.QueryBind}}
@@ -276,6 +291,37 @@ func (h *Handler) page(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
+{{if not .TreeParent}}
+    if export {
+        req.Page.PageSize=web.PageSizeNone
+    }
+{{end}}
 	resp, err := h.service.Get{{.Go.Struct}}{{if .TreeParent}}List{{else}}Page{{end}}(c.Request.Context(), ts, req)
-	web.Respond(c, resp, err)
+    if err != nil || !export {
+        web.Respond(c,resp,err)
+        return
+    }
+    h.writeExcel(c,resp{{if not .TreeParent}}.List{{end}})
+}
+
+func (h *Handler) writeExcel(c *gin.Context, rows []{{.Go.Struct}}RespVO) {
+    sheet := excel.NewSheet("数据"{{range .Go.RespColumns}}, {{quote .ColumnComment}}{{end}})
+{{if .Go.HasDict}}
+    dicts := dict.NewDicts(c.Request.Context(),h.dicts)
+{{end}}
+    for {{if .Go.RespColumns}}_, row := {{end}}range rows {
+{{range $i,$c := .Go.RespColumns}}{{if $c.ExcelFallible}}
+        cell{{$i}}, err := {{$c.ExcelValue}}
+        if err!=nil {
+            web.Fail(c,err)
+            return
+        }
+{{end}}{{end}}
+        sheet.Add(
+{{range $i,$c := .Go.RespColumns}}
+            {{if $c.ExcelFallible}}cell{{$i}}{{else}}{{$c.ExcelValue}}{{end}},
+{{end}}
+        )
+    }
+    excel.Write(c,{{quote (print .Table.ClassComment ".xls")}},sheet)
 }
