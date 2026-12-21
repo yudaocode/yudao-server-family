@@ -8,6 +8,7 @@ using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web.Exceptions;
 using Yudao.Framework.Web.Json;
+using Yudao.Framework.Web.Multipart;
 using Yudao.Framework.WebSocket;
 
 namespace Yudao.Framework.Web;
@@ -31,6 +32,7 @@ public static class YudaoWebExtensions
             {
                 options.InputFormatters.Clear();
                 options.InputFormatters.Add(new JsonInputFormatter(clock));
+                options.Filters.Add<MultipartBindingFilter>();
                 options.Filters.Add<PermissionFilter>();
                 options.Filters.Add<ApiLogResultFilter>();
                 options.Conventions.Add(new HeadForGetConvention());

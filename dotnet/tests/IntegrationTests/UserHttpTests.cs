@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Xunit;
+using Yudao.Framework.Excel;
 
 namespace Yudao.IntegrationTests;
 
@@ -32,6 +33,28 @@ public sealed class UserHttpTests(ServerFixture fixture)
 
     private Task<JsonElement> PermissionInfoAsync(string token, long tenantId = 1) =>
         Http.SendAsync(fixture.Client, HttpMethod.Get, "/admin-api/system/auth/get-permission-info", null, tenantId, token);
+
+    [Fact]
+    public async Task ImportReadsMultipartFileAndUpdateSupportTogether()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        var username = "xim" + AdminSeed.Tag();
+        var book = XlsxWriter.Write("用户列表", ["登录名称", "用户名称"], [[ExcelCell.OfText(username), ExcelCell.OfText("导入用户")]]);
+        async Task<JsonElement> ImportAsync(string query = "", string? field = null)
+        {
+            using var form = new MultipartFormDataContent { { new ByteArrayContent(book), "file", "users.xlsx" } };
+            if (field is not null)
+            {
+                form.Add(new StringContent(field), "updateSupport");
+            }
+            return Http.AssertSuccess(await Http.SendAsync(fixture.Client, HttpMethod.Post, "/admin-api/system/user/import" + query, form, 1, token));
+        }
+
+        Assert.Equal(username, (await ImportAsync()).GetProperty("createUsernames")[0].GetString());
+        Assert.Equal("用户账号已经存在", (await ImportAsync()).GetProperty("failureUsernames").GetProperty(username).GetString());
+        Assert.Equal(username, (await ImportAsync(field: "true")).GetProperty("updateUsernames")[0].GetString());
+        Assert.Equal(username, (await ImportAsync("?updateSupport=1", "false")).GetProperty("updateUsernames")[0].GetString());
+    }
 
     [Fact]
     public async Task CrudSyncsPostsAndWritesOperateLogsAfterCommit()
