@@ -134,7 +134,7 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
         status, headers, payload = request("GET", f"/admin-api/infra/codegen/download?tableId={types_id}",
                                            headers=self.headers, raw=True)
         self.assertEqual(status, 200)
-        self.assertEqual(headers["Content-Type"], "application/zip")
+        self.assertEqual(headers.get_content_type(), "application/zip")
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(headers["Content-Disposition"],
                          "attachment;filename=\"codegen.zip\";filename*=UTF-8''codegen.zip")
@@ -155,9 +155,14 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
         sub = dict(nopk["table"], templateType=15, parentMenuId=2, masterTableId=types_id,
                    subJoinColumnId=nopk["columns"][1]["id"], subJoinMany="true")
         self.assertTrue(ok(self.send("PUT", "/admin-api/infra/codegen/update", {"table": sub, "columns": nopk["columns"]})))
-        paths = [f["filePath"] for f in ok(self.get(f"/admin-api/infra/codegen/preview?tableId={types_id}"))]
+        master_files = ok(self.get(f"/admin-api/infra/codegen/preview?tableId={types_id}"))
+        paths = [f["filePath"] for f in master_files]
         self.assertIn("yudao-ui-admin-vue3/src/views/flow/types/components/NopkForm.vue", paths)
-        self.assertTrue(any(p.endswith("/dal/dataobject/types/NopkDO.java") for p in paths), paths)
+        # 子表可能在独立 DO 或主表的仓储文件内。按后端生成物中的物理表名核验。
+        backend = master_files[:paths.index("sql/sql.sql")]
+        self.assertTrue(any("flow_nopk" in f["code"] for f in backend), paths)
+        if paths[0].endswith(".java"):
+            self.assertTrue(any(p.endswith("/dal/dataobject/types/NopkDO.java") for p in paths), paths)
 
         # 同步：建表时排序从 1 开始而比较从 0 开始，所以每次都全量重建字段
         before = {c["id"] for c in self.detail(multipk_id)["columns"]}

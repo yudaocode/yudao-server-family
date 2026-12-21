@@ -24,7 +24,6 @@ from test_auth_login import UNAUTHORIZED, bearer
 from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, root_token, tag
 
 SYSTEM_ERROR = error(500, "系统异常")
-NOT_IMPLEMENTED = error(501, "功能未实现/未开启")
 TABLE_NOT_EXISTS = error(1_001_004_004, "表定义不存在")
 
 COLUMN_KEYS = ["columnName", "dataType", "columnComment", "nullable", "primaryKey", "ordinalPosition", "javaType",
@@ -99,7 +98,7 @@ def update_body(data, **table_changes):
 
 
 __all__ = [
-    "NOT_IMPLEMENTED", "SYSTEM_ERROR", "TABLE_NOT_EXISTS", "api", "detail", "import_one", "new_table",
+    "SYSTEM_ERROR", "TABLE_NOT_EXISTS", "api", "detail", "import_one", "new_table",
     "setup_probes", "update_body",
 ]
 
@@ -414,7 +413,7 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
         status, headers, payload = request("GET", "/admin-api/infra/codegen/download?" + query,
                                            headers=bearer(root_token(), None), raw=True)
         self.assertEqual(status, 200)
-        self.assertEqual(headers.get("Content-Type"), "application/zip")
+        self.assertEqual(headers.get_content_type(), "application/zip")
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(headers.get("Content-Disposition"),
                          "attachment;filename=\"codegen.zip\";filename*=UTF-8''codegen.zip")
@@ -426,16 +425,37 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
             for entry in entries:
                 self.assertEqual(archive.read(entry).decode("utf-8"), codes[entry.filename])
 
-        # 缺参、表不存在、字段不存在；数据源不存在为系统异常；首版之外的前端与模板类型为功能未实现
+        # 缺参、表不存在、字段不存在；数据源不存在为系统异常
         self.assertEqual(api("GET", "/infra/codegen/preview"), error(400, "请求参数缺失:tableId"))
         self.assertEqual(api("GET", "/infra/codegen/preview", query={"tableId": 987654321}), TABLE_NOT_EXISTS)
         self.assertEqual(api("GET", "/infra/codegen/download", query={"tableId": 987654321}), TABLE_NOT_EXISTS)
         run_sql(f"UPDATE infra_codegen_table SET data_source_config_id = 987654321 WHERE id = {table_id};")
         self.assertEqual(api("GET", "/infra/codegen/preview", query={"tableId": table_id}), SYSTEM_ERROR)
-        run_sql(f"UPDATE infra_codegen_table SET data_source_config_id = 0, front_type = 30 WHERE id = {table_id};")
-        self.assertEqual(api("GET", "/infra/codegen/preview", query={"tableId": table_id}), NOT_IMPLEMENTED)
-        run_sql(f"UPDATE infra_codegen_table SET front_type = 20, template_type = 2 WHERE id = {table_id};")
-        self.assertEqual(api("GET", "/infra/codegen/preview", query={"tableId": table_id}), NOT_IMPLEMENTED)
+
+    def test_preview_vben2(self):
+        table_id = import_one(new_table())
+        run_sql(f"UPDATE infra_codegen_table SET front_type = 30 WHERE id = {table_id};")
+        preview = api("GET", "/infra/codegen/preview", query={"tableId": table_id})
+        self.assertEqual(preview["code"], 0, preview)
+        paths = [f["filePath"] for f in preview["data"] if f["filePath"].startswith("yudao-ui-admin-vben/src/")]
+        for suffix in (".data.ts", "/index.vue", "Modal.vue", "/index.ts"):
+            self.assertTrue(any(path.endswith(suffix) for path in paths), paths)
+
+    def test_preview_tree(self):
+        name = new_table()
+        add_column(name, "parent_id", "bigint", "父编号")
+        table_id = import_one(name)
+        data = detail(table_id)
+        ids = {c["columnName"]: c["id"] for c in data["columns"]}
+        body = update_body(data, templateType=2, treeParentColumnId=ids["parent_id"], treeNameColumnId=ids["user_name"])
+        self.assertEqual(api("PUT", "/infra/codegen/update", body=body), ok(True))
+        preview = api("GET", "/infra/codegen/preview", query={"tableId": table_id})
+        self.assertEqual(preview["code"], 0, preview)
+        index = next(f["code"] for f in preview["data"] if f["filePath"].endswith("/index.vue"))
+        self.assertIn("handleTree(data, 'id', 'parentId')", index)
+
+    def test_preview_master(self):
+        table_id = import_one(new_table("主表"))
         run_sql(f"UPDATE infra_codegen_table SET template_type = 10 WHERE id = {table_id};")
         self.assertEqual(api("GET", "/infra/codegen/preview", query={"tableId": table_id}),
                          error(1_001_004_012, "主表生成代码失败，原因：它没有子表"))
@@ -446,7 +466,10 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
                          error(1_001_004_011, f"子表的字段(id={sub_id})不存在，请检查"))
         join_id = detail(sub_id)["columns"][0]["id"]
         run_sql(f"UPDATE infra_codegen_table SET sub_join_column_id = {join_id} WHERE id = {sub_id};")
-        self.assertEqual(api("GET", "/infra/codegen/preview", query={"tableId": table_id}), NOT_IMPLEMENTED)
+        preview = api("GET", "/infra/codegen/preview", query={"tableId": table_id})
+        self.assertEqual(preview["code"], 0, preview)
+        self.assertTrue(any("/components/" in f["filePath"] and f["filePath"].endswith("Form.vue")
+                            for f in preview["data"]))
         # 子表单独生成按单表模板
         self.assertEqual(api("GET", "/infra/codegen/preview", query={"tableId": sub_id})["code"], 0)
         run_sql(f"UPDATE infra_codegen_column SET deleted = 1 WHERE table_id = {table_id};")
@@ -502,7 +525,7 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
             query = urllib.parse.urlencode({"tableId": table_id})
             status, headers, payload = request("GET", "/admin-api/infra/codegen/download?" + query,
                                                headers=bearer(root_token(), None), raw=True)
-            self.assertEqual((status, headers.get("Content-Type")), (200, "application/zip"))
+            self.assertEqual((status, headers.get_content_type()), (200, "application/zip"))
             with zipfile.ZipFile(io.BytesIO(payload)) as archive:
                 self.assertIsNone(archive.testzip())
                 for item in preview["data"]:
