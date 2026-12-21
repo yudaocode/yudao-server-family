@@ -109,7 +109,13 @@ async fn get_oauth2_client(
     get,
     path = "/admin-api/system/oauth2-client/page",
     tag = "管理后台 - OAuth2.0 客户端",
-    summary = "获得 OAuth2 客户端分页"
+    summary = "获得 OAuth2 客户端分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("status" = Option<i32>, Query)
+    )
 )]
 async fn get_oauth2_client_page(
     State(ctx): State<Ctx>,
@@ -129,7 +135,14 @@ async fn get_oauth2_client_page(
     get,
     path = "/admin-api/system/oauth2-token/page",
     tag = "管理后台 - OAuth2.0 令牌",
-    summary = "获得访问令牌分页"
+    summary = "获得访问令牌分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("userId" = Option<i64>, Query),
+        ("userType" = Option<i32>, Query),
+        ("clientId" = Option<String>, Query)
+    )
 )]
 async fn get_access_token_page(
     State(ctx): State<Ctx>,

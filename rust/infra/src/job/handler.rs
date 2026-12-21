@@ -165,7 +165,14 @@ async fn get_job(
     get,
     path = "/admin-api/infra/job/page",
     tag = "管理后台 - 定时任务",
-    summary = "获得定时任务分页"
+    summary = "获得定时任务分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("handlerName" = Option<String>, Query)
+    )
 )]
 async fn get_job_page(
     auth: Authorize,
@@ -197,7 +204,14 @@ async fn query_job_page(
     get,
     path = "/admin-api/infra/job/export-excel",
     tag = "管理后台 - 定时任务",
-    summary = "导出定时任务 Excel"
+    summary = "导出定时任务 Excel",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("handlerName" = Option<String>, Query)
+    )
 )]
 async fn export_job(
     auth: Authorize,
@@ -281,7 +295,16 @@ where
     get,
     path = "/admin-api/infra/job-log/page",
     tag = "管理后台 - 定时任务日志",
-    summary = "获得定时任务日志分页"
+    summary = "获得定时任务日志分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("jobId" = Option<i64>, Query),
+        ("handlerName" = Option<String>, Query),
+        ("beginTime" = Option<String>, Query),
+        ("endTime" = Option<String>, Query),
+        ("status" = Option<i32>, Query)
+    )
 )]
 async fn get_job_log_page(
     auth: Authorize,
@@ -308,7 +331,16 @@ fn job_log_page_query(params: &RequestParams) -> Result<JobLogPageQuery> {
     get,
     path = "/admin-api/infra/job-log/export-excel",
     tag = "管理后台 - 定时任务日志",
-    summary = "导出定时任务日志 Excel"
+    summary = "导出定时任务日志 Excel",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("jobId" = Option<i64>, Query),
+        ("handlerName" = Option<String>, Query),
+        ("beginTime" = Option<String>, Query),
+        ("endTime" = Option<String>, Query),
+        ("status" = Option<i32>, Query)
+    )
 )]
 async fn export_job_log(
     auth: Authorize,

@@ -236,6 +236,16 @@ async fn read_rows(ctx: &Ctx, content: Vec<u8>) -> Result<Vec<UserImportRow>> {
         .collect()
 }
 
+/// multipart 请求的字段由处理器按流读取。
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+struct UserImportForm {
+    #[schema(value_type = String, format = Binary)]
+    file: Vec<u8>,
+    #[schema(rename = "updateSupport")]
+    update_support: Option<bool>,
+}
+
 /// `@RequestParam("file") MultipartFile file`，`@RequestParam(defaultValue = "false") Boolean updateSupport`：
 /// `updateSupport` 取查询串与 multipart 表单字段（查询串在前）。
 #[utoipa::path(
@@ -244,7 +254,7 @@ async fn read_rows(ctx: &Ctx, content: Vec<u8>) -> Result<Vec<UserImportRow>> {
     tag = "管理后台 - 用户",
     summary = "导入用户",
     params(("updateSupport" = Option<bool>, Query)),
-    request_body(content_type = "multipart/form-data", content = String),
+    request_body(content_type = "multipart/form-data", content = UserImportForm),
     responses((status = 200, body = UserImportResult))
 )]
 pub(super) async fn import_users(

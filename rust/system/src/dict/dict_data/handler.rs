@@ -107,7 +107,8 @@ async fn delete_dict_data_list(
     path = "/app-api/system/dict-data/type",
     tag = "用户 App - 字典数据",
     summary = "根据字典类型查询字典数据信息",
-    params(("type" = String, Query, description = "字典类型"))
+    params(("tenant-id" = i64, Header, description = "租户编号"), ("type" = String, Query, description = "字典类型")),
+    security(())
 )]
 async fn get_dict_data_list_by_type(
     State(ctx): State<Ctx>,
@@ -154,7 +155,14 @@ async fn get_simple_dict_data_list(
     get,
     path = "/admin-api/system/dict-data/page",
     tag = "管理后台 - 字典数据",
-    summary = "获得字典类型的分页列表"
+    summary = "获得字典类型的分页列表",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("label" = Option<String>, Query),
+        ("dictType" = Option<String>, Query),
+        ("status" = Option<i32>, Query)
+    )
 )]
 async fn get_dict_data_page(
     auth: Authorize,
@@ -209,7 +217,14 @@ async fn query_dict_data_page(
     get,
     path = "/admin-api/system/dict-data/export-excel",
     tag = "管理后台 - 字典数据",
-    summary = "导出字典数据"
+    summary = "导出字典数据",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("label" = Option<String>, Query),
+        ("dictType" = Option<String>, Query),
+        ("status" = Option<i32>, Query)
+    )
 )]
 async fn export_dict_data(
     auth: Authorize,

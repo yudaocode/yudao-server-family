@@ -2,7 +2,7 @@
 //! 与租户套餐（`package`）。
 
 mod dto;
-mod handler;
+pub(crate) mod handler;
 pub(crate) mod package;
 pub(crate) mod repo;
 pub(crate) mod service;

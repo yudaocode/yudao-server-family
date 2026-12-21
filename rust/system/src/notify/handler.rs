@@ -132,7 +132,15 @@ async fn get_template(
     get,
     path = "/admin-api/system/notify-template/page",
     tag = "管理后台 - 站内信模版",
-    summary = "获得站内信模版分页"
+    summary = "获得站内信模版分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("code" = Option<String>, Query),
+        ("name" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_template_page(
     auth: Authorize,
@@ -215,7 +223,16 @@ async fn get_message(
     get,
     path = "/admin-api/system/notify-message/page",
     tag = "管理后台 - 我的站内信",
-    summary = "获得站内信分页"
+    summary = "获得站内信分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("userId" = Option<i64>, Query),
+        ("userType" = Option<i32>, Query),
+        ("templateCode" = Option<String>, Query),
+        ("templateType" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_message_page(
     auth: Authorize,
@@ -240,7 +257,13 @@ async fn get_message_page(
     get,
     path = "/admin-api/system/notify-message/my-page",
     tag = "管理后台 - 我的站内信",
-    summary = "获得我的站内信分页"
+    summary = "获得我的站内信分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query),
+        ("readStatus" = Option<bool>, Query)
+    )
 )]
 async fn get_my_message_page(
     State(ctx): State<Ctx>,

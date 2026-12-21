@@ -132,7 +132,16 @@ async fn get_tenant(
     get,
     path = "/admin-api/system/tenant/page",
     tag = "管理后台 - 租户",
-    summary = "获得租户分页"
+    summary = "获得租户分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("contactName" = Option<String>, Query),
+        ("contactMobile" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_tenant_page(
     auth: Authorize,
@@ -175,7 +184,16 @@ async fn query_tenant_page(
     get,
     path = "/admin-api/system/tenant/export-excel",
     tag = "管理后台 - 租户",
-    summary = "导出租户 Excel"
+    summary = "导出租户 Excel",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("contactName" = Option<String>, Query),
+        ("contactMobile" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn export_tenant(
     auth: Authorize,
@@ -222,7 +240,8 @@ async fn export_tenant(
     summary = "使用租户名，获得租户编号",
     description = "登录界面，根据用户的租户名，获得租户编号",
     params(("name" = String, Query, description = "租户名", example = "1024")),
-    responses((status = 200, description = "CommonResult<Long>"))
+    responses((status = 200, description = "CommonResult<Long>")),
+    security(())
 )]
 async fn get_tenant_id_by_name(
     State(ctx): State<Ctx>,
@@ -244,7 +263,8 @@ async fn get_tenant_id_by_name(
     tag = "管理后台 - 租户",
     summary = "获取租户精简信息列表",
     description = "只包含被开启的租户，用于【首页】功能的选择租户选项",
-    responses((status = 200, description = "CommonResult<List<TenantRespVO>>"))
+    responses((status = 200, description = "CommonResult<List<TenantRespVO>>")),
+    security(())
 )]
 async fn get_tenant_simple_list(State(ctx): State<Ctx>) -> Result<CommonResult<Vec<TenantRespVo>>> {
     let list = TenantService::new(&ctx)
@@ -269,7 +289,8 @@ static WEBSITE_PATTERN: LazyLock<Regex> =
     summary = "使用域名，获得租户信息",
     description = "登录界面，根据用户的域名，获得租户信息",
     params(("website" = String, Query, description = "域名", example = "www.iocoder.cn")),
-    responses((status = 200, description = "CommonResult<TenantRespVO>"))
+    responses((status = 200, description = "CommonResult<TenantRespVO>")),
+    security(())
 )]
 async fn get_tenant_by_website(
     State(ctx): State<Ctx>,
@@ -286,7 +307,8 @@ async fn get_tenant_by_website(
     path = "/app-api/system/tenant/get-by-website",
     tag = "用户 App - 租户",
     summary = "使用域名，获得租户信息",
-    params(("website" = String, Query, description = "域名"))
+    params(("website" = String, Query, description = "域名")),
+    security(())
 )]
 async fn get_app_tenant_by_website(
     State(ctx): State<Ctx>,

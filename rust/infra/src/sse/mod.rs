@@ -1,7 +1,7 @@
 //! SSE 辅助接口，对应 Java `module.infra.controller.admin.sse.SseController`。
 //! 连接管理在 `yudao_framework::sse`。
 
-mod handler;
+pub(crate) mod handler;
 
 use axum::Router;
 use axum::routing::{get, post};

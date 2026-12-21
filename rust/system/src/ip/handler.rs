@@ -47,7 +47,9 @@ pub(super) async fn get_area_tree() -> Result<CommonResult<Vec<AreaNodeRespVo>>>
     get,
     path = "/app-api/system/area/tree",
     tag = "用户 App - 地区",
-    summary = "获得地区树"
+    summary = "获得地区树",
+    security(()),
+    params(("tenant-id" = i64, Header, description = "租户编号"))
 )]
 pub(super) async fn get_app_area_tree() -> Result<CommonResult<Vec<AreaNodeRespVo>>> {
     get_area_tree().await

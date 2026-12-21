@@ -5,7 +5,7 @@ use crate::common::exception::global;
 /// 统一 JSON 响应，对应 Java `CommonResult`：字段为 `code`、`msg`、`data`，空值照常输出 `null`。
 ///
 /// 成功与错误都返回 HTTP 200，错误写在 `code` 与 `msg` 里；转成 HTTP 响应的逻辑在 [`crate::web`]。
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CommonResult<T> {
     pub code: i32,
     pub msg: String,

@@ -127,7 +127,14 @@ async fn get_simple_post_list(
     get,
     path = "/admin-api/system/post/page",
     tag = "管理后台 - 岗位",
-    summary = "获得岗位分页列表"
+    summary = "获得岗位分页列表",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("status" = Option<i32>, Query),
+        ("code" = Option<String>, Query),
+        ("name" = Option<String>, Query)
+    )
 )]
 async fn get_post_page(
     auth: Authorize,
@@ -171,7 +178,14 @@ async fn query_post_page(
     get,
     path = "/admin-api/system/post/export-excel",
     tag = "管理后台 - 岗位",
-    summary = "岗位管理"
+    summary = "岗位管理",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("status" = Option<i32>, Query),
+        ("code" = Option<String>, Query),
+        ("name" = Option<String>, Query)
+    )
 )]
 async fn export_post(
     auth: Authorize,

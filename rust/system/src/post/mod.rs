@@ -1,7 +1,7 @@
 //! 岗位，对应 Java `PostController`、`PostServiceImpl`、`PostMapper`。
 
 mod dto;
-mod handler;
+pub(crate) mod handler;
 mod repo;
 pub(crate) mod service;
 

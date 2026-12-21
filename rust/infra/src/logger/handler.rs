@@ -156,7 +156,18 @@ impl From<api_error_log::Model> for ApiErrorLogRespVo {
     get,
     path = "/admin-api/infra/api-access-log/page",
     tag = "管理后台 - API 访问日志",
-    summary = "获得API 访问日志分页"
+    summary = "获得API 访问日志分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("userId" = Option<i64>, Query),
+        ("userType" = Option<i32>, Query),
+        ("applicationName" = Option<String>, Query),
+        ("requestUrl" = Option<String>, Query),
+        ("beginTime" = Option<Vec<String>>, Query),
+        ("duration" = Option<i32>, Query),
+        ("resultCode" = Option<i32>, Query)
+    )
 )]
 async fn get_access_log_page(
     auth: Authorize,
@@ -187,7 +198,18 @@ fn access_log_page_query(params: &RequestParams) -> Result<AccessLogPageQuery> {
     get,
     path = "/admin-api/infra/api-access-log/export-excel",
     tag = "管理后台 - API 访问日志",
-    summary = "导出API 访问日志 Excel"
+    summary = "导出API 访问日志 Excel",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("userId" = Option<i64>, Query),
+        ("userType" = Option<i32>, Query),
+        ("applicationName" = Option<String>, Query),
+        ("requestUrl" = Option<String>, Query),
+        ("beginTime" = Option<Vec<String>>, Query),
+        ("duration" = Option<i32>, Query),
+        ("resultCode" = Option<i32>, Query)
+    )
 )]
 async fn export_access_log(
     auth: Authorize,
@@ -271,7 +293,17 @@ async fn get_access_log(
     get,
     path = "/admin-api/infra/api-error-log/page",
     tag = "管理后台 - API 错误日志",
-    summary = "获得 API 错误日志分页"
+    summary = "获得 API 错误日志分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("userId" = Option<i64>, Query),
+        ("userType" = Option<i32>, Query),
+        ("applicationName" = Option<String>, Query),
+        ("requestUrl" = Option<String>, Query),
+        ("exceptionTime" = Option<Vec<String>>, Query),
+        ("processStatus" = Option<i32>, Query)
+    )
 )]
 async fn get_error_log_page(
     auth: Authorize,
@@ -301,7 +333,17 @@ fn error_log_page_query(params: &RequestParams) -> Result<ErrorLogPageQuery> {
     get,
     path = "/admin-api/infra/api-error-log/export-excel",
     tag = "管理后台 - API 错误日志",
-    summary = "导出 API 错误日志 Excel"
+    summary = "导出 API 错误日志 Excel",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("userId" = Option<i64>, Query),
+        ("userType" = Option<i32>, Query),
+        ("applicationName" = Option<String>, Query),
+        ("requestUrl" = Option<String>, Query),
+        ("exceptionTime" = Option<Vec<String>>, Query),
+        ("processStatus" = Option<i32>, Query)
+    )
 )]
 async fn export_error_log(
     auth: Authorize,

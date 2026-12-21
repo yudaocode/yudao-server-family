@@ -108,7 +108,15 @@ async fn get_role(
     get,
     path = "/admin-api/system/role/page",
     tag = "管理后台 - 角色",
-    summary = "获得角色分页"
+    summary = "获得角色分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("code" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_role_page(
     auth: Authorize,
@@ -169,7 +177,15 @@ async fn query_role_page(
     get,
     path = "/admin-api/system/role/export-excel",
     tag = "管理后台 - 角色",
-    summary = "导出角色 Excel"
+    summary = "导出角色 Excel",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("code" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn export_role(
     auth: Authorize,

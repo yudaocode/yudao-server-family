@@ -11,6 +11,7 @@ yudao-framework.workspace = true
 yudao-module-infra.workspace = true
 yudao-module-system.workspace = true
 axum.workspace = true
+utoipa.workspace = true
 sea-orm.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }

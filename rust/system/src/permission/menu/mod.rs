@@ -1,7 +1,7 @@
 //! 菜单，对应 Java `MenuController`、`MenuServiceImpl`、`MenuMapper`。
 
 mod dto;
-mod handler;
+pub(crate) mod handler;
 mod repo;
 mod service;
 

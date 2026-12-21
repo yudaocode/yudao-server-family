@@ -7,7 +7,7 @@ mod client;
 mod disposition;
 mod dto;
 mod file_config;
-mod handler;
+pub(crate) mod handler;
 mod mime;
 mod path;
 mod service;

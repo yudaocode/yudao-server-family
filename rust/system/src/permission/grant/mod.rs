@@ -3,7 +3,7 @@
 //! 文件：`handler`（接口）、`dto`（请求 VO）、`service`（授权的写入）。角色、菜单与权限判定共用父层的 `service`。
 
 mod dto;
-mod handler;
+pub(crate) mod handler;
 pub(crate) mod service;
 
 pub(crate) use handler::admin_router;

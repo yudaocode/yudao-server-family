@@ -134,7 +134,13 @@ async fn get_account(
     get,
     path = "/admin-api/system/mail-account/page",
     tag = "管理后台 - 邮箱账号",
-    summary = "获得邮箱账号分页"
+    summary = "获得邮箱账号分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("mail" = Option<String>, Query),
+        ("username" = Option<String>, Query)
+    )
 )]
 async fn get_account_page(
     auth: Authorize,
@@ -233,7 +239,16 @@ async fn get_template(
     get,
     path = "/admin-api/system/mail-template/page",
     tag = "管理后台 - 邮件模版",
-    summary = "获得邮件模版分页"
+    summary = "获得邮件模版分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("status" = Option<i32>, Query),
+        ("code" = Option<String>, Query),
+        ("name" = Option<String>, Query),
+        ("accountId" = Option<i64>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_template_page(
     auth: Authorize,
@@ -298,7 +313,18 @@ async fn send_mail(
     get,
     path = "/admin-api/system/mail-log/page",
     tag = "管理后台 - 邮件日志",
-    summary = "获得邮箱日志分页"
+    summary = "获得邮箱日志分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("userId" = Option<i64>, Query),
+        ("userType" = Option<i32>, Query),
+        ("toMail" = Option<String>, Query),
+        ("accountId" = Option<i64>, Query),
+        ("templateId" = Option<i64>, Query),
+        ("sendStatus" = Option<i32>, Query),
+        ("sendTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_log_page(
     auth: Authorize,

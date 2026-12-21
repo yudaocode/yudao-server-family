@@ -5,7 +5,7 @@
 //! Java 按编码缓存模板（`notify_template:{code}`，1 小时）；这里每次查库。
 
 mod dto;
-mod handler;
+pub(crate) mod handler;
 mod params;
 mod service;
 

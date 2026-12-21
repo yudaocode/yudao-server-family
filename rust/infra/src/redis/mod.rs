@@ -1,6 +1,6 @@
 //! Redis 监控，对应 Java `RedisController` 与 `RedisConvert`。
 
-mod handler;
+pub(crate) mod handler;
 mod monitor;
 
 use axum::Router;

@@ -105,7 +105,15 @@ async fn get_one(
     get,
     path = "/admin-api/system/tenant-package/page",
     tag = "管理后台 - 租户套餐",
-    summary = "获得租户套餐分页"
+    summary = "获得租户套餐分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("remark" = Option<String>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn page(
     auth: Authorize,

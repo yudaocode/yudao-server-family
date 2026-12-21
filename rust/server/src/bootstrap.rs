@@ -26,6 +26,7 @@ pub(crate) async fn run(deadline: &mut Option<Instant>) -> Result<(), Box<dyn st
     let ctx = yudao_module_system::Ctx::new(db, redis, config.system)?;
     let options = yudao_server::AppOptions {
         access_log_enable: config.access_log_enable,
+        openapi_enable: config.openapi_enable,
         job_cluster_enable: config.job_cluster_enable,
         websocket: config.websocket,
         sse: config.sse,

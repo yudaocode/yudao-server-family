@@ -2,7 +2,7 @@
 //! `post`。
 
 mod dto;
-mod handler;
+pub(crate) mod handler;
 pub(crate) mod repo;
 pub(crate) mod service;
 

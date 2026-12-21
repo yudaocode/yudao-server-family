@@ -11,7 +11,7 @@
 //! `jdbc`（主库展示、JDBC 地址转换与连接校验）。
 
 mod dto;
-mod handler;
+pub(crate) mod handler;
 mod jdbc;
 mod repo;
 mod service;

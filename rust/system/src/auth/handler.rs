@@ -55,7 +55,9 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     tag = "管理后台 - 认证",
     summary = "使用账号密码登录",
     request_body = AuthLoginReqVo,
-    responses((status = 200, description = "CommonResult<AuthLoginRespVO>"))
+    responses((status = 200, body = CommonResult<AuthLoginRespVo>)),
+    security(()),
+    params(("tenant-id" = i64, Header, description = "租户编号"))
 )]
 async fn login(
     State(ctx): State<Ctx>,
@@ -78,7 +80,9 @@ async fn login(
     path = "/admin-api/system/auth/logout",
     tag = "管理后台 - 认证",
     summary = "登出系统",
-    responses((status = 200, description = "CommonResult<Boolean>"))
+    responses((status = 200, body = CommonResult<bool>)),
+    security(()),
+    params(("tenant-id" = i64, Header, description = "租户编号"))
 )]
 async fn logout(
     State(ctx): State<Ctx>,
@@ -104,8 +108,9 @@ async fn logout(
     path = "/admin-api/system/auth/refresh-token",
     tag = "管理后台 - 认证",
     summary = "刷新令牌",
-    params(("refreshToken" = String, Query, description = "刷新令牌")),
-    responses((status = 200, description = "CommonResult<AuthLoginRespVO>"))
+    params(("refreshToken" = String, Query, description = "刷新令牌"), ("tenant-id" = i64, Header, description = "租户编号")),
+    responses((status = 200, body = CommonResult<AuthLoginRespVo>)),
+    security(())
 )]
 async fn refresh_token(
     State(ctx): State<Ctx>,
@@ -132,7 +137,9 @@ async fn refresh_token(
     tag = "管理后台 - 认证",
     summary = "使用短信验证码登录",
     request_body = AuthSmsLoginReqVo,
-    responses((status = 200, description = "CommonResult<AuthLoginRespVO>"))
+    responses((status = 200, body = CommonResult<AuthLoginRespVo>)),
+    security(()),
+    params(("tenant-id" = i64, Header, description = "租户编号"))
 )]
 async fn sms_login(
     State(ctx): State<Ctx>,
@@ -156,7 +163,9 @@ async fn sms_login(
     tag = "管理后台 - 认证",
     summary = "发送手机验证码",
     request_body = AuthSmsSendReqVo,
-    responses((status = 200, description = "CommonResult<Boolean>"))
+    responses((status = 200, body = CommonResult<bool>)),
+    security(()),
+    params(("tenant-id" = i64, Header, description = "租户编号"))
 )]
 async fn send_sms_code(
     State(ctx): State<Ctx>,
@@ -178,7 +187,9 @@ async fn send_sms_code(
     tag = "管理后台 - 认证",
     summary = "重置密码",
     request_body = AuthResetPasswordReqVo,
-    responses((status = 200, description = "CommonResult<Boolean>"))
+    responses((status = 200, body = CommonResult<bool>)),
+    security(()),
+    params(("tenant-id" = i64, Header, description = "租户编号"))
 )]
 async fn reset_password(
     State(ctx): State<Ctx>,
@@ -201,10 +212,12 @@ async fn reset_password(
     tag = "管理后台 - 认证",
     summary = "社交授权的跳转",
     params(
+        ("tenant-id" = i64, Header, description = "租户编号"),
         ("type" = i32, Query, description = "社交类型"),
         ("redirectUri" = String, Query, description = "回调路径")
     ),
-    responses((status = 200, description = "CommonResult<String>"))
+    responses((status = 200, body = CommonResult<String>)),
+    security(())
 )]
 async fn social_auth_redirect(
     State(ctx): State<Ctx>,
@@ -229,7 +242,9 @@ async fn social_auth_redirect(
     tag = "管理后台 - 认证",
     summary = "社交快捷登录，使用 code 授权码",
     request_body = AuthSocialLoginReqVo,
-    responses((status = 200, description = "CommonResult<AuthLoginRespVO>"))
+    responses((status = 200, body = CommonResult<AuthLoginRespVo>)),
+    security(()),
+    params(("tenant-id" = i64, Header, description = "租户编号"))
 )]
 async fn social_login(
     State(ctx): State<Ctx>,
@@ -253,7 +268,9 @@ async fn social_login(
     tag = "管理后台 - 认证",
     summary = "注册用户",
     request_body = AuthRegisterReqVo,
-    responses((status = 200, description = "CommonResult<AuthLoginRespVO>"))
+    responses((status = 200, body = CommonResult<AuthLoginRespVo>)),
+    security(()),
+    params(("tenant-id" = i64, Header, description = "租户编号"))
 )]
 async fn register(
     State(ctx): State<Ctx>,
@@ -276,7 +293,9 @@ async fn register(
     path = "/admin-api/system/auth/create-qrcode",
     tag = "管理后台 - 认证",
     summary = "生成扫码登录二维码",
-    responses((status = 200, description = "CommonResult<AuthQrcodeCreateRespVO>"))
+    responses((status = 200, body = CommonResult<AuthQrcodeCreateRespVo>)),
+    security(()),
+    params(("tenant-id" = i64, Header, description = "租户编号"))
 )]
 async fn create_qrcode(
     State(ctx): State<Ctx>,
@@ -297,7 +316,7 @@ async fn create_qrcode(
     tag = "管理后台 - 认证",
     summary = "手机确认扫码登录",
     request_body = AuthQrcodeConfirmReqVo,
-    responses((status = 200, description = "CommonResult<Boolean>"))
+    responses((status = 200, body = CommonResult<bool>))
 )]
 async fn confirm_qrcode(
     State(ctx): State<Ctx>,
@@ -320,7 +339,9 @@ async fn confirm_qrcode(
     tag = "管理后台 - 认证",
     summary = "电脑轮询领取扫码登录结果",
     request_body = AuthQrcodePollReqVo,
-    responses((status = 200, description = "CommonResult<AuthQrcodePollRespVO>"))
+    responses((status = 200, body = CommonResult<AuthQrcodePollRespVo>)),
+    security(()),
+    params(("tenant-id" = i64, Header, description = "租户编号"))
 )]
 async fn qrcode_login(
     State(ctx): State<Ctx>,
@@ -343,7 +364,7 @@ async fn qrcode_login(
     path = "/admin-api/system/auth/get-permission-info",
     tag = "管理后台 - 认证",
     summary = "获取登录用户的权限信息",
-    responses((status = 200, description = "CommonResult<AuthPermissionInfoRespVO>"))
+    responses((status = 200, body = CommonResult<AuthPermissionInfoRespVo>))
 )]
 async fn get_permission_info(
     State(ctx): State<Ctx>,

@@ -81,7 +81,13 @@ async fn delete_notice_list(
     get,
     path = "/admin-api/system/notice/page",
     tag = "管理后台 - 通知公告",
-    summary = "获取通知公告列表"
+    summary = "获取通知公告列表",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("title" = Option<String>, Query),
+        ("status" = Option<i32>, Query)
+    )
 )]
 async fn get_notice_page(
     auth: Authorize,

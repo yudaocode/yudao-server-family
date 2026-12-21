@@ -1,6 +1,7 @@
 //! 服务组装：读取配置、连接数据库与 Redis、检查表结构、合并各模块路由。
 
 pub mod config;
+mod openapi;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -34,6 +35,8 @@ const APPLICATION_NAME: &str = "yudao-server";
 pub struct AppOptions {
     /// 是否记录 API 访问日志，对应 Java `yudao.access-log.enable`（默认 true）；错误日志总是记录。
     pub access_log_enable: bool,
+    /// 公开 OpenAPI JSON 文档，默认关闭。
+    pub openapi_enable: bool,
     /// 是否通过 Redis 认领计划任务，默认关闭。
     pub job_cluster_enable: bool,
     /// WebSocket，对应 Java `yudao.websocket.*`（默认开启）。
@@ -52,6 +55,7 @@ impl Default for AppOptions {
     fn default() -> Self {
         Self {
             access_log_enable: true,
+            openapi_enable: false,
             job_cluster_enable: false,
             websocket: WebSocketConfig::default(),
             sse: SseConfig::default(),
@@ -79,6 +83,7 @@ pub fn app(ctx: Ctx, options: AppOptions) -> Router {
 /// 组装应用。由外到内：Trace、CORS、API 日志、认证（对应 Java 过滤器链顺序），
 /// 未匹配的地址按登录状态返回 401/404。WebSocket（`/infra/ws`）与 SSE 不带 `/admin-api` 前缀。
 pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
+    let docs = openapi::router(&options);
     let websocket = WebSocketMessageSender::new(
         options.websocket.clone(),
         yudao_module_infra::websocket_listeners(),
@@ -114,6 +119,7 @@ pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
         )
         .nest(APP_API_PREFIX, yudao_module_system::app_router(ctx))
         .nest(ADMIN_API_PREFIX, yudao_module_infra::admin_router(infra))
+        .merge(docs)
         .merge(websocket.router())
         .merge(sse.router())
         .method_not_allowed_fallback(security::method_not_allowed)

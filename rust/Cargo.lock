@@ -7289,6 +7289,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "utoipa",
  "yudao-framework",
  "yudao-module-infra",
  "yudao-module-system",

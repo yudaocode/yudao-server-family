@@ -8,7 +8,7 @@
 mod client;
 pub(crate) mod code;
 mod dto;
-mod handler;
+pub(crate) mod handler;
 mod service;
 
 pub(crate) use client::SmsHttp;

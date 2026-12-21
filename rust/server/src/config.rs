@@ -67,6 +67,8 @@ pub struct Config {
     pub server_addr: SocketAddr,
     pub system: SystemConfig,
     pub access_log_enable: bool,
+    /// 公开 OpenAPI JSON 文档，默认关闭。
+    pub openapi_enable: bool,
     pub job_cluster_enable: bool,
     pub websocket: WebSocketConfig,
     pub sse: SseConfig,
@@ -225,6 +227,7 @@ impl Config {
             server_addr,
             system,
             access_log_enable: bool_value(ACCESS_LOG_ENABLE_ENV, true)?,
+            openapi_enable: bool_value("YUDAO_OPENAPI_ENABLE", false)?,
             job_cluster_enable: bool_value("YUDAO_JOB_CLUSTER_ENABLE", false)?,
             websocket: WebSocketConfig {
                 enable: bool_value(WEBSOCKET_ENABLE_ENV, true)?,

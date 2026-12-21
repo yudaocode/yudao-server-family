@@ -7,7 +7,7 @@
 
 mod dto;
 mod format;
-mod handler;
+pub(crate) mod handler;
 mod sender;
 mod service;
 

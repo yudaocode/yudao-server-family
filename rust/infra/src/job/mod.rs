@@ -7,7 +7,7 @@ pub(crate) mod clean;
 mod cluster;
 mod cron;
 mod dto;
-mod handler;
+pub(crate) mod handler;
 pub(crate) mod scheduler;
 mod service;
 

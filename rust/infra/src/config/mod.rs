@@ -1,7 +1,7 @@
 //! 参数配置，对应 Java `ConfigController`、`ConfigServiceImpl`、`ConfigMapper`。
 
 mod dto;
-mod handler;
+pub(crate) mod handler;
 mod repo;
 mod service;
 

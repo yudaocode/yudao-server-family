@@ -30,7 +30,9 @@ static QRCODE_HEX_PATTERN: LazyLock<Regex> =
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AuthLoginReqVo {
+    #[schema(required = true, min_length = 4, max_length = 30)]
     pub username: Option<String>,
+    #[schema(required = true, format = Password, write_only, min_length = 4, max_length = 16)]
     pub password: Option<String>,
     /// 验证码开启时由 service 校验（Java `CodeEnableGroup`）
     pub captcha_verification: Option<String>,

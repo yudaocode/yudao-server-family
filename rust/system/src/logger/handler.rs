@@ -61,7 +61,17 @@ async fn with_user_names(
     get,
     path = "/admin-api/system/operate-log/page",
     tag = "管理后台 - 操作日志",
-    summary = "查看操作日志分页列表"
+    summary = "查看操作日志分页列表",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("userId" = Option<i64>, Query),
+        ("bizId" = Option<i64>, Query),
+        ("type" = Option<String>, Query),
+        ("subType" = Option<String>, Query),
+        ("action" = Option<String>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_operate_log_page(
     auth: Authorize,
@@ -113,7 +123,17 @@ async fn query_operate_log_page(
     get,
     path = "/admin-api/system/operate-log/export-excel",
     tag = "管理后台 - 操作日志",
-    summary = "导出操作日志"
+    summary = "导出操作日志",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("userId" = Option<i64>, Query),
+        ("bizId" = Option<i64>, Query),
+        ("type" = Option<String>, Query),
+        ("subType" = Option<String>, Query),
+        ("action" = Option<String>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn export_operate_log(
     auth: Authorize,
@@ -178,7 +198,15 @@ async fn get_operate_log(
     get,
     path = "/admin-api/system/login-log/page",
     tag = "管理后台 - 登录日志",
-    summary = "获得登录日志分页列表"
+    summary = "获得登录日志分页列表",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("userIp" = Option<String>, Query),
+        ("username" = Option<String>, Query),
+        ("status" = Option<bool>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_login_log_page(
     auth: Authorize,
@@ -225,7 +253,15 @@ async fn query_login_log_page(
     get,
     path = "/admin-api/system/login-log/export-excel",
     tag = "管理后台 - 登录日志",
-    summary = "导出登录日志 Excel"
+    summary = "导出登录日志 Excel",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("userIp" = Option<String>, Query),
+        ("username" = Option<String>, Query),
+        ("status" = Option<bool>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn export_login_log(
     auth: Authorize,

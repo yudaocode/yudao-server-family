@@ -86,7 +86,11 @@ async fn delete_menu_list(
     get,
     path = "/admin-api/system/menu/list",
     tag = "管理后台 - 菜单",
-    summary = "获取菜单列表"
+    summary = "获取菜单列表",
+    params(
+        ("name" = Option<String>, Query),
+        ("status" = Option<i32>, Query)
+    )
 )]
 async fn get_menu_list(
     auth: Authorize,

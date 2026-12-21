@@ -93,12 +93,22 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
     public.merge(admin)
 }
 
+/// multipart 请求的字段由处理器按流读取。
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+struct FileUploadForm {
+    #[schema(value_type = String, format = Binary)]
+    file: Vec<u8>,
+    directory: Option<String>,
+}
+
 /// `FileUploadReqVO`：`file` 必填，`directory` 可选；非 multipart 请求视同没有 `file`。
 #[utoipa::path(
     post,
     path = "/admin-api/infra/file/upload",
     tag = "管理后台 - 文件存储",
-    summary = "上传文件"
+    summary = "上传文件",
+    request_body(content_type = "multipart/form-data", content = FileUploadForm)
 )]
 async fn upload_file(
     State(ctx): State<InfraCtx>,
@@ -223,7 +233,14 @@ async fn delete_file_list(
     get,
     path = "/admin-api/infra/file/page",
     tag = "管理后台 - 文件存储",
-    summary = "获得文件分页"
+    summary = "获得文件分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("path" = Option<String>, Query),
+        ("type" = Option<String>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_file_page(
     auth: Authorize,
@@ -242,7 +259,7 @@ async fn get_file_page(
 }
 
 /// 下载：路径取原始 URI 中第一个 `/get/` 之后的部分再解码；不存在时 404 空响应体。
-#[utoipa::path(get, path = "/admin-api/infra/file/{configId}/get/{path}", tag = "管理后台 - 文件存储", summary = "下载文件", params(("configId" = i64, Path), ("path" = String, Path)))]
+#[utoipa::path(get, path = "/admin-api/infra/file/{configId}/get/{path}", tag = "管理后台 - 文件存储", summary = "下载文件", params(("configId" = i64, Path), ("path" = String, Path)), security(()))]
 async fn get_file_content(
     State(ctx): State<InfraCtx>,
     Path((config_id, _)): Path<(String, String)>,
@@ -380,7 +397,14 @@ async fn get_file_config(
     get,
     path = "/admin-api/infra/file-config/page",
     tag = "管理后台 - 文件配置",
-    summary = "获得文件配置分页"
+    summary = "获得文件配置分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("storage" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_file_config_page(
     auth: Authorize,

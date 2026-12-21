@@ -5,7 +5,7 @@
 //! 以及 `send-subscribe-message` 测试接口。
 
 pub(crate) mod dto;
-mod handler;
+pub(crate) mod handler;
 pub(crate) mod provider;
 pub(crate) mod service;
 

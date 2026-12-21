@@ -101,7 +101,15 @@ async fn delete_dict_type_list(
     get,
     path = "/admin-api/system/dict-type/page",
     tag = "管理后台 - 字典类型",
-    summary = "获得字典类型的分页列表"
+    summary = "获得字典类型的分页列表",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("type" = Option<String>, Query),
+        ("name" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_dict_type_page(
     auth: Authorize,
@@ -152,7 +160,15 @@ async fn query_dict_type_page(
     get,
     path = "/admin-api/system/dict-type/export-excel",
     tag = "管理后台 - 字典类型",
-    summary = "导出数据类型"
+    summary = "导出数据类型",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("type" = Option<String>, Query),
+        ("name" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn export_dict_type(
     auth: Authorize,

@@ -6,7 +6,7 @@
 
 mod builder;
 mod engine;
-mod handler;
+pub(crate) mod handler;
 mod meta;
 mod service;
 

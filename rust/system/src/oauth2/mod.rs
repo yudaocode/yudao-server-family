@@ -3,7 +3,7 @@
 
 pub(crate) mod client;
 mod dto;
-mod handler;
+pub(crate) mod handler;
 pub(crate) mod token;
 
 pub(crate) use handler::admin_router;

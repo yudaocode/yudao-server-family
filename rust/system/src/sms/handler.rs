@@ -165,7 +165,14 @@ async fn get_channel(
     get,
     path = "/admin-api/system/sms-channel/page",
     tag = "管理后台 - 短信渠道",
-    summary = "获得短信渠道分页"
+    summary = "获得短信渠道分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("status" = Option<i32>, Query),
+        ("signature" = Option<String>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_channel_page(
     auth: Authorize,
@@ -278,7 +285,18 @@ fn template_page_query(params: &RequestParams) -> Result<TemplatePageQuery> {
     get,
     path = "/admin-api/system/sms-template/page",
     tag = "管理后台 - 短信模板",
-    summary = "获得短信模板分页"
+    summary = "获得短信模板分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("type" = Option<i32>, Query),
+        ("status" = Option<i32>, Query),
+        ("code" = Option<String>, Query),
+        ("content" = Option<String>, Query),
+        ("apiTemplateId" = Option<String>, Query),
+        ("channelId" = Option<i64>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_template_page(
     auth: Authorize,
@@ -318,7 +336,18 @@ async fn get_simple_templates(
     get,
     path = "/admin-api/system/sms-template/export-excel",
     tag = "管理后台 - 短信模板",
-    summary = "导出短信模板 Excel"
+    summary = "导出短信模板 Excel",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("type" = Option<i32>, Query),
+        ("status" = Option<i32>, Query),
+        ("code" = Option<String>, Query),
+        ("content" = Option<String>, Query),
+        ("apiTemplateId" = Option<String>, Query),
+        ("channelId" = Option<i64>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn export_templates(
     auth: Authorize,
@@ -413,7 +442,18 @@ fn log_page_query(params: &RequestParams) -> Result<LogPageQuery> {
     get,
     path = "/admin-api/system/sms-log/page",
     tag = "管理后台 - 短信日志",
-    summary = "获得短信日志分页"
+    summary = "获得短信日志分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("channelId" = Option<i64>, Query),
+        ("templateId" = Option<i64>, Query),
+        ("mobile" = Option<String>, Query),
+        ("sendStatus" = Option<i32>, Query),
+        ("sendTime" = Option<Vec<String>>, Query),
+        ("receiveStatus" = Option<i32>, Query),
+        ("receiveTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_log_page(
     auth: Authorize,
@@ -443,7 +483,18 @@ async fn get_log(
     get,
     path = "/admin-api/system/sms-log/export-excel",
     tag = "管理后台 - 短信日志",
-    summary = "导出短信日志 Excel"
+    summary = "导出短信日志 Excel",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("channelId" = Option<i64>, Query),
+        ("templateId" = Option<i64>, Query),
+        ("mobile" = Option<String>, Query),
+        ("sendStatus" = Option<i32>, Query),
+        ("sendTime" = Option<Vec<String>>, Query),
+        ("receiveStatus" = Option<i32>, Query),
+        ("receiveTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn export_logs(
     auth: Authorize,
@@ -534,23 +585,23 @@ async fn receive(ctx: &Ctx, channel: &str, body: &str) -> Result<CommonResult<bo
 }
 
 /// Java `ServletUtils.getBody(request)`：空请求体交给解析（报文不合法，系统异常）。
-#[utoipa::path(post, path = "/admin-api/system/sms/callback/aliyun", tag = "管理后台 - 短信回调", summary = "阿里云短信的回调", request_body = String)]
+#[utoipa::path(post, path = "/admin-api/system/sms/callback/aliyun", tag = "管理后台 - 短信回调", summary = "阿里云短信的回调", request_body = String, security(()))]
 async fn receive_aliyun(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
     receive(&ctx, sms_channel::ALIYUN, body.servlet_body()).await
 }
 
-#[utoipa::path(post, path = "/admin-api/system/sms/callback/tencent", tag = "管理后台 - 短信回调", summary = "腾讯云短信的回调", request_body = String)]
+#[utoipa::path(post, path = "/admin-api/system/sms/callback/tencent", tag = "管理后台 - 短信回调", summary = "腾讯云短信的回调", request_body = String, security(()))]
 async fn receive_tencent(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
     receive(&ctx, sms_channel::TENCENT, body.servlet_body()).await
 }
 
 /// Java `@RequestBody String`：空请求体报 400。
-#[utoipa::path(post, path = "/admin-api/system/sms/callback/huawei", tag = "管理后台 - 短信回调", summary = "华为云短信的回调", request_body = String)]
+#[utoipa::path(post, path = "/admin-api/system/sms/callback/huawei", tag = "管理后台 - 短信回调", summary = "华为云短信的回调", request_body = String, security(()))]
 async fn receive_huawei(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
     receive(&ctx, sms_channel::HUAWEI, &body.required()?).await
 }
 
-#[utoipa::path(post, path = "/admin-api/system/sms/callback/qiniu", tag = "管理后台 - 短信回调", summary = "七牛云短信的回调", request_body = String)]
+#[utoipa::path(post, path = "/admin-api/system/sms/callback/qiniu", tag = "管理后台 - 短信回调", summary = "七牛云短信的回调", request_body = String, security(()))]
 async fn receive_qiniu(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
     receive(&ctx, sms_channel::QINIU, &body.required()?).await
 }

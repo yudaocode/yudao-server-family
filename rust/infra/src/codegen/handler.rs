@@ -510,7 +510,15 @@ async fn get_codegen_table_list(
     get,
     path = "/admin-api/infra/codegen/table/page",
     tag = "管理后台 - 代码生成器",
-    summary = "获得表定义分页"
+    summary = "获得表定义分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("tableName" = Option<String>, Query),
+        ("tableComment" = Option<String>, Query),
+        ("className" = Option<String>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_codegen_table_page(
     auth: Authorize,

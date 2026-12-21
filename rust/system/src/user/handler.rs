@@ -194,7 +194,17 @@ async fn to_simple_list(
     get,
     path = "/admin-api/system/user/page",
     tag = "管理后台 - 用户",
-    summary = "获得用户分页列表"
+    summary = "获得用户分页列表",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("username" = Option<String>, Query),
+        ("mobile" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query),
+        ("deptId" = Option<i64>, Query),
+        ("roleId" = Option<i64>, Query)
+    )
 )]
 async fn get_user_page(
     auth: Authorize,
@@ -240,7 +250,17 @@ async fn query_user_page(
     get,
     path = "/admin-api/system/user/export-excel",
     tag = "管理后台 - 用户",
-    summary = "导出用户"
+    summary = "导出用户",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("username" = Option<String>, Query),
+        ("mobile" = Option<String>, Query),
+        ("status" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query),
+        ("deptId" = Option<i64>, Query),
+        ("roleId" = Option<i64>, Query)
+    )
 )]
 async fn export_user(
     auth: Authorize,

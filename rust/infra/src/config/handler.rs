@@ -114,7 +114,15 @@ async fn get_config_key(
     get,
     path = "/admin-api/infra/config/page",
     tag = "管理后台 - 参数配置",
-    summary = "获取参数配置分页"
+    summary = "获取参数配置分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("key" = Option<String>, Query),
+        ("type" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_config_page(
     auth: Authorize,
@@ -141,7 +149,15 @@ fn config_page_query(params: &RequestParams) -> Result<ConfigPageQuery> {
     get,
     path = "/admin-api/infra/config/export-excel",
     tag = "管理后台 - 参数配置",
-    summary = "导出参数配置"
+    summary = "导出参数配置",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("key" = Option<String>, Query),
+        ("type" = Option<i32>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn export_config(
     auth: Authorize,

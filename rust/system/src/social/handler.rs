@@ -151,7 +151,15 @@ async fn get_social_user(
     get,
     path = "/admin-api/system/social-user/page",
     tag = "管理后台 - 社交用户",
-    summary = "获得社交用户分页"
+    summary = "获得社交用户分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("type" = Option<i32>, Query),
+        ("nickname" = Option<String>, Query),
+        ("openid" = Option<String>, Query),
+        ("createTime" = Option<Vec<String>>, Query)
+    )
 )]
 async fn get_social_user_page(
     auth: Authorize,
@@ -236,7 +244,16 @@ async fn get_social_client(
     get,
     path = "/admin-api/system/social-client/page",
     tag = "管理后台 - 社交客户端",
-    summary = "获得社交客户端分页"
+    summary = "获得社交客户端分页",
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+        ("name" = Option<String>, Query),
+        ("socialType" = Option<i32>, Query),
+        ("userType" = Option<i32>, Query),
+        ("clientId" = Option<String>, Query),
+        ("status" = Option<i32>, Query)
+    )
 )]
 async fn get_social_client_page(
     auth: Authorize,
