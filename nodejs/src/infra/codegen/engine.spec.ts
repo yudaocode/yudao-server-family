@@ -1,8 +1,14 @@
+import 'reflect-metadata';
+
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
+import { type Call, clock, fakeCtx, fakeResponse } from '../../../test/support/excel-wire.js';
+import { readZip } from '../../../test/support/zip.js';
+import { CodegenController } from './codegen.controller.js';
+import type { CodegenService } from './codegen.service.js';
 import { execute, type GenColumnInput, type GenTableInput, prettyCode, UnsupportedTemplateError } from './engine/engine.js';
 
 interface FixtureCase {
@@ -28,6 +34,18 @@ function load(): { fixtures: FixtureCase[]; golden: Map<string, GoldenCase> } {
 
 function tableOf(c: FixtureCase): GenTableInput {
   return { ...c.table, parentMenuId: c.table.parentMenuId === null ? null : BigInt(c.table.parentMenuId) };
+}
+
+function compare(c: FixtureCase, table: GenTableInput, columns: GenColumnInput[], want: GoldenCase): void {
+  const generate = () => execute(c.dbType ?? 'MYSQL', table, columns);
+  if (want.error) {
+    expect(generate).toThrow();
+    return;
+  }
+  const got = generate()
+    .filter((file) => file.path === 'sql/sql.sql' || file.path.startsWith('yudao-ui-'))
+    .map((file) => [file.path, createHash('sha256').update(file.code, 'utf8').digest('hex')]);
+  expect(got).toEqual(want.files);
 }
 
 const { fixtures, golden } = load();
@@ -57,29 +75,35 @@ describe('代码生成与 Java 对照', () => {
         javaType: 'Long', javaField: 'parentId', listOperationCondition: '=',
       });
     }
-    const generate = (): string[][] => execute(c.dbType ?? 'MYSQL', table, columns)
-      .filter((file) => file.path === 'sql/sql.sql' || file.path.startsWith('yudao-ui-'))
-      .map((file) => [file.path, createHash('sha256').update(file.code, 'utf8').digest('hex')]);
-    if (want.error) {
-      expect(generate).toThrow();
-    } else {
-      expect(generate()).toEqual(want.files);
-    }
+    compare(c, table, columns, want);
   });
 
-  // sql/sql.sql 与 Vue3 Element Plus 的三个文件与 Java 实跑逐字节一致（SHA-256）；Java 报错的夹具同样报错
   it.each(fixtures.map((c) => [c.name, c] as const))('%s', (_name, c) => {
-    const want = golden.get(c.name);
-    expect(want).toBeDefined();
-    if (want?.error === true) {
-      expect(() => execute(c.dbType ?? 'MYSQL', tableOf(c), c.columns)).toThrow();
-      return;
+    compare(c, tableOf(c), c.columns, golden.get(c.name)!);
+  });
+
+  it('Vben2 管理端和 App 的预览与下载：先鉴权，文件顺序与内容一致', async () => {
+    const c = fixtures[0]!;
+    for (const [scene, root] of [[1, 'admin'], [2, 'app']] as const) {
+      const calls: Call[] = [];
+      const service = {
+        generationCodes: async (id: bigint) => {
+          calls.push(['generationCodes', [id]]);
+          return execute('MYSQL', { ...tableOf(c), scene, frontType: 30 }, c.columns);
+        },
+      } as CodegenService;
+      const controller = new CodegenController(service, clock);
+      const ctx = fakeCtx(calls);
+      ctx.requiredLong = () => 123n;
+      const preview = await controller.previewCodegen(ctx);
+      const out = fakeResponse();
+      await controller.downloadCodegen(ctx, out.response);
+      const call = [['authorize', []], ['generationCodes', [123n]]];
+      expect(calls).toEqual([...call, ...call]);
+      const files = readZip(out.body as Buffer);
+      expect([...files.keys()].filter((path) => path.startsWith('yudao-ui-' + root + '-vben/src/'))).toHaveLength(4);
+      expect([...files].map(([filePath, code]) => ({ filePath, code: Buffer.from(code).toString('utf8') }))).toEqual(preview.data);
     }
-    const files = execute(c.dbType ?? 'MYSQL', tableOf(c), c.columns);
-    const got = files
-      .filter((file) => file.path === 'sql/sql.sql' || file.path.startsWith('yudao-ui-'))
-      .map((file) => [file.path, createHash('sha256').update(file.code, 'utf8').digest('hex')]);
-    expect(got).toEqual(want?.files);
   });
 
   it('不支持的前端类型与模板类型', () => {
