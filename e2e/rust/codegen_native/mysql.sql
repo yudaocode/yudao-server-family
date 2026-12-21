@@ -31,6 +31,7 @@ CREATE TABLE infra_demo_plain (
   id bigint NOT NULL AUTO_INCREMENT COMMENT '编号',
   name varchar(64) NULL COMMENT '名称',
   visit_date date NOT NULL COMMENT '到访日期',
+  arrived_at datetime NULL COMMENT '到访时间',
   PRIMARY KEY (id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '演示到访表';
 

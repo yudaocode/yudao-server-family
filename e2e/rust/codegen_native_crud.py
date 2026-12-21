@@ -7,6 +7,7 @@
 - 逻辑删除：删除后 deleted = 1、查不到；没有 deleted 列的表物理删除。
 - 业务主键 order_no：响应字段 orderNo；MySQL 照写请求的主键，PostgreSQL 取 infra_demo_order_seq。
 - 原生 DATE：响应为 Java LocalDate 的 [2000,1,2]；请求收字符串、数组与纪元日；分页 BETWEEN 与等值查询。
+- LocalDateTime：表单毫秒、ISO 与空格分隔时间的请求体，响应毫秒及分页时间范围。
 - 标记表（infra_demo_flag）：deleted 为布尔列（MySQL tinyint(1)、PostgreSQL boolean），tenant_id、updater、update_time
   的 javaField 改了名、物理列 updater 在 creator 之前：新增写租户与两个审计人，修改写 updater、update_time，
   查询与逻辑删除可用，别的租户的行不受影响。
@@ -301,7 +302,7 @@ class CodegenNativeCrud(unittest.TestCase):
         self.assertEqual(full[column["amount"]][:2], ("n", "12.5"))
         self.assertEqual(full[column["buyerId"]][:2], ("s", "9007199254740993"))
         self.assertEqual(full[column["createTime"]][0], "n")
-        self.assertEqual(full[column["createTime"]][2], "yyyy-MM-dd HH:mm:ss")
+        self.assertEqual(full[column["createTime"]][2], r"yyyy\-mm\-dd\ hh:mm:ss")
         # null 字段不写单元格
         self.assertEqual(sorted(rows[1]), sorted(column[k] for k in ("orderNo", "title", "status", "createTime")))
 
@@ -379,15 +380,26 @@ class CodegenNativeCrud(unittest.TestCase):
     def test_plain_crud(self):
         self.assertEqual(error(self.call("POST", f"{_PLAIN}/create", {"name": "无日期"})),
                          (400, "请求参数不正确:到访日期不能为空"))
-        plain_id = int(ok(self.call("POST", f"{_PLAIN}/create", {"name": "到访", "visitDate": [2000, 1, 2]})))
+        # Vue3 value-format="x" 的毫秒字符串适用于时间戳反序列化器。LocalDate 按 Jackson 读日期。
+        midnight = 946742400000  # 2000-01-02 00:00:00，服务时区 Asia/Shanghai
+        self.assertEqual(error(self.call("POST", f"{_PLAIN}/create", {"visitDate": str(midnight)}))[0], 400)
+        plain_id = int(ok(self.call("POST", f"{_PLAIN}/create",
+                                   {"name": "到访", "visitDate": [2000, 1, 2], "arrivedAt": str(midnight)})))
         got = ok(self.call("GET", f"{_PLAIN}/get?id={plain_id}"))
-        self.assertEqual(got, {"id": plain_id, "name": "到访", "visitDate": [2000, 1, 2]})
+        self.assertEqual(got, {"id": plain_id, "name": "到访", "visitDate": [2000, 1, 2], "arrivedAt": midnight})
+        for day, total in (("2000-01-02", 1), ("2000-01-03", 0)):
+            time_range = quote(f"{day} 00:00:00,{day} 23:59:59")
+            page = ok(self.call("GET", f"{_PLAIN}/page?pageNo=1&pageSize=10&arrivedAt={time_range}"))
+            self.assertEqual(page["total"], total)
         page = ok(self.call("GET", f"{_PLAIN}/page?pageNo=1&pageSize=10&visitDate=2000-01-02"))
         self.assertEqual(page["list"], [got])
         self.assertEqual(ok(self.call("GET", f"{_PLAIN}/page?pageNo=1&pageSize=10&visitDate=2000-01-03"))["total"], 0)
-        self.assertTrue(ok(self.call("PUT", f"{_PLAIN}/update", {"id": plain_id, "visitDate": "2000-01-05"})))
-        self.assertEqual(run_sql(f"SELECT name, visit_date FROM infra_demo_plain WHERE id = {plain_id};"),
-                         [["到访", "2000-01-05"]])
+        for value in ("2000-01-02T00:00:01", "2000-01-02 00:00:01", midnight + 1000):
+            self.assertTrue(ok(self.call("PUT", f"{_PLAIN}/update",
+                                         {"id": plain_id, "visitDate": "2000-01-05", "arrivedAt": value})))
+            self.assertEqual(ok(self.call("GET", f"{_PLAIN}/get?id={plain_id}"))["arrivedAt"], midnight + 1000)
+        self.assertEqual(run_sql(f"SELECT name, visit_date, arrived_at FROM infra_demo_plain WHERE id = {plain_id};"),
+                         [["到访", "2000-01-05", "2000-01-02 00:00:01"]])
         # 没有 deleted 列：物理删除
         self.assertTrue(ok(self.call("DELETE", f"{_PLAIN}/delete?id={plain_id}")))
         self.assertEqual(run_sql(f"SELECT COUNT(*) FROM infra_demo_plain WHERE id = {plain_id};"), [["0"]])

@@ -19,7 +19,7 @@ from test_auth_login import login
 _CONDITIONS = {
     "infra_demo_order": {"title": "LIKE", "status": "=", "ship_date": "BETWEEN", "amount": ">=", "buyer_id": "=",
                          "create_time": "BETWEEN"},
-    "infra_demo_plain": {"name": "LIKE", "visit_date": "="},
+    "infra_demo_plain": {"name": "LIKE", "visit_date": "=", "arrived_at": "BETWEEN"},
     "infra_demo_flag": {"name": "LIKE"},
     "infra_demo_alias": {"title": "LIKE", "status": "="},
     "system_demo_state": {"status": "="},
@@ -125,6 +125,15 @@ class CodegenNativeGenerate(unittest.TestCase):
                 f"yudao-ui-admin-vue3/src/api/{module}/{business}/index.ts",
             ])
             code = {f["filePath"]: f["code"] for f in files}
+            if table_name == "infra_demo_plain":
+                # Java Vue3 模板对两个日期控件都输出毫秒格式，等值查询与范围查询另有格式。
+                self.assertEqual(types["arrived_at"][1], "LocalDateTime")
+                page = code[f"yudao-ui-admin-vue3/src/views/{module}/{business}/index.vue"]
+                form = code[f"yudao-ui-admin-vue3/src/views/{module}/{business}/{simple}Form.vue"]
+                for field in ("visitDate", "arrivedAt"):
+                    self.assertRegex(form, rf'v-model="formData\.{field}"[^>]+value-format="x"')
+                self.assertRegex(page, r'v-model="queryParams\.visitDate"[^>]+value-format="YYYY-MM-DD"')
+                self.assertRegex(page, r'v-model="queryParams\.arrivedAt"[^>]+value-format="YYYY-MM-DD HH:mm:ss"')
             if table_name in _DICT_COLUMNS:
                 handler = code[f"rust/{module}/src/{business}/handler.rs"]
                 self.assertEqual("Dicts" in handler, _DICT_COLUMNS[table_name] != "deleted")

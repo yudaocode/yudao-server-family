@@ -40,11 +40,13 @@ CREATE TABLE infra_demo_plain (
   id int8 NOT NULL,
   name varchar(64) NULL,
   visit_date date NOT NULL,
+  arrived_at timestamp NULL,
   PRIMARY KEY (id)
 );
 COMMENT ON COLUMN infra_demo_plain.id IS '编号';
 COMMENT ON COLUMN infra_demo_plain.name IS '名称';
 COMMENT ON COLUMN infra_demo_plain.visit_date IS '到访日期';
+COMMENT ON COLUMN infra_demo_plain.arrived_at IS '到访时间';
 COMMENT ON TABLE infra_demo_plain IS '演示到访表';
 CREATE SEQUENCE infra_demo_plain_seq START 1;
 
