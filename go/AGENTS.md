@@ -172,7 +172,7 @@ internal/system/permission/
 - 访问令牌和刷新令牌用 google/uuid 生成，去掉连字符，是 32 位小写十六进制。写入 `system_oauth2_access_token` 和 `system_oauth2_refresh_token`，访问令牌的 Redis 键是 `oauth2_access_token:{token}`。
 - 令牌的租户语义照 Rust 评审收敛后的结果（`rust/AGENTS.md` 第 9 节）：按令牌值识别是全局的；刷新、登出只在令牌所属租户内进行；签发与撤销按同一顺序加行锁。
 - 刷新在一个事务里：先锁用户行，再锁刷新令牌行；令牌已不在时返回「无效的刷新令牌」；过期按锁住后的当前行判断，过期时删除该组访问令牌和刷新令牌、提交、清 Redis，再返回 401「刷新令牌已过期」（先于用户状态判断，与 Java 一样过期就删）；没过期而用户停用或删除时返回「无效的刷新令牌」（第 13 节）。锁外的预读只用来定位租户和校验客户端，不据此判过期。
-- 审计字段 `creator`、`updater` 照 `DefaultDBFieldHandler` 取本次请求的登录用户：登录请求通常匿名，不写这两列（取列默认值）；请求带着有效令牌时（包括登出、带令牌调登录或刷新）写该用户编号。登录日志、`system_users` 登录后的 `updater`，以及登录、刷新签发的访问令牌与刷新令牌行同理。
+- 审计字段 `creator`、`updater` 照 `DefaultDBFieldHandler` 取本次请求的登录用户：匿名注册或登录时这两列写 SQL NULL；请求带着有效令牌时（包括登出、带令牌调登录或刷新）写该用户编号。登录日志、`system_users` 登录后的 `updater`，以及登录、刷新签发的访问令牌与刷新令牌行同理。
 - 密码用 BCrypt，强度与 Java 一致。mock 登录只在开发配置里开启。
 - Redis 客户端用 go-redis。
 - 验证码支持 `blockPuzzle`、`clickWord`、`pictureWord` 三种模式，默认 `blockPuzzle`，一次部署配置一种。引擎和存储接口放 `framework/captcha`，HTTP 接口、配置和登录时的二次校验在 system。
@@ -238,7 +238,7 @@ internal/system/permission/
   - 只记 `/admin-api`、`/app-api`。进入时取参数表（查询串与表单、multipart 文本字段，多值逗号连接，遍历顺序按 Java HashMap）和请求体，结束后写访问日志。`request_params` 是 `{"query":"<JSON 字符串>","body":"<JSON 字符串>"}`，没有参数时为 null；错误日志的 query 是 JSON 对象、没有参数时为 `{}`。默认 16 个敏感键（`apilog.DefaultSanitizeKeys`）与 `@ApiAccessLog(sanitizeKeys)` 在 query 只删顶层、在 body 递归删除。body 按 Jackson 2.21.4 的规则解析再紧凑输出（`apilog.SanitizeJSON`，用例来自 Jackson 实跑）。
   - 结果码：经统一响应写出的（`web.Success`、`web.Fail`：处理器、拦截器、checkMultipart、404、405）记真实的 code 与 msg；过滤器阶段直接写出的（`web.failFilter`：令牌校验、401、TenantSecurityWebFilter 的 403/400/租户无效）记 0 与空串；下载等不经 CommonResult 的响应记 0。
   - 处理器信息：`Guard` 在 multipart 检查之后、切换租户之前（ApiAccessLogInterceptor 先于 TenantVisitContextInterceptor）登记路由，`operate_module`、`operate_name`、`@ApiAccessLog` 取自 `apilog/routes_gen.go`（由 `gen_routes.go` 从 Java 的 system、infra 控制器生成，`internal/app` 的测试要求每条已登记路由都在表里）；过滤器阶段失败、404、405、multipart 失败没有处理器信息，三列为 NULL 与默认 0。`enable=false` 不记访问日志，`requestEnable=false` 不记 `request_params`（错误日志照记）。
-  - 用户：令牌认证成功才有用户编号，匿名为 0，用户类型按路径前缀。租户：取请求的租户编号（`tenant-id`，登录未带时为用户的租户），与路由是否忽略租户无关，都没有时为 0（Java TenantSecurityWebFilter 只在忽略租户的 URL 且没有租户编号时置 ignore，@TenantIgnore 切面在处理器返回后恢复；业务查询照常按路由忽略租户）；访问日志在切换租户换回之后写，记用户自己的租户；错误日志在异常处理时写，记访问的租户。访问日志不写 creator，错误日志写当时的登录用户。
+  - 用户：令牌认证成功才有用户编号，匿名为 0，用户类型按路径前缀。租户：取请求的租户编号（`tenant-id`，登录未带时为用户的租户），与路由是否忽略租户无关，都没有时为 0（Java TenantSecurityWebFilter 只在忽略租户的 URL 且没有租户编号时置 ignore，@TenantIgnore 切面在处理器返回后恢复；业务查询照常按路由忽略租户）；访问日志在切换租户换回之后写，记用户自己的租户；错误日志在异常处理时写，记访问的租户。访问日志的 creator、updater 写 SQL NULL，错误日志写当时的登录用户。
   - 错误日志只在系统异常时写（`web.Fail`、`web.failFilter` 收到非业务错误，以及 panic），业务异常与参数错误不写。`request_params` 截到 8000、`result_msg` 截到 512（UTF-16 码元，`apilog.MaxLength`，Java 在服务层截断），Go 在入队前完成（`Dispatcher.SubmitAccess`、`SubmitError`），排队的记录不持有完整请求体；其它列不截断，超出列宽时按 MySQL strict 的规则写入（超出部分只有空格与 `\t\n\v\f\r` 时截掉并告警、照常写入，有其它字符时写库失败、这条丢失），与 Java 一致；入队前换成落库结果相同的有界副本（`apilog.boundChars`、`boundBytes`：只有空白时留到列宽，否则列宽再加第一个非空白字符），所有字符串列都复制一份，不与请求头、请求行的原文共用底层内存，排队记录的大小有上限而落库结果不变（独立 MySQL 8.4.13 的对照在 `apilog.TestBoundMatchesMySQL`，设置 `YUDAO_TEST_MYSQL_URL` 才运行；样本含多字节字符写满列宽后只有空白、U+0085/U+00A0/U+1680/U+3000/U+FEFF 不算空白、无效 UTF-8 原值与副本同样被拒；`boundBytes` 只在边界落在合法多字节字符中间时退到字符起点，边界上的独立续字节或不完整序列留在超出部分）。
   - 写入在请求之外：`apilog.Dispatcher` 8 个协程、队列 10000，满了丢弃并记警告；停止服务时等队列写完（最多 10 秒）再关库。写入失败只记 ERROR 日志。
   - 管理端：`/infra/api-access-log/get`、`/page`，`/infra/api-error-log/get`、`/page`、`/update-status`（只有未处理的能改，状态值不校验）。两张表按租户读写。清理任务随调度阶段实现。

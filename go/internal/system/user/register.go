@@ -42,7 +42,7 @@ func (s *Service) RegisterUser(ctx context.Context, ts tenant.Scope, ds dataperm
 		return nil, err
 	}
 	row := &userRow{Username: username, Password: encoded, Nickname: nickname, Status: commonenums.StatusEnable, TenantID: tenantID}
-	if err := db.InsertRow(s.db.WithContext(ctx), model.TableUsers, row, operator); err != nil {
+	if err := db.InsertRowFilled(s.db.WithContext(ctx), model.TableUsers, row, operator); err != nil {
 		return nil, err
 	}
 	return &model.AdminUser{ID: row.ID, Username: row.Username, Nickname: row.Nickname, Status: row.Status}, nil

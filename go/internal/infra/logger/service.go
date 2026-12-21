@@ -44,7 +44,7 @@ func (s *Service) CleanErrorLog(ctx context.Context, exceedDay, deleteLimit int)
 var _ apilog.Writer = (*Service)(nil)
 
 // CreateAccessLog ApiAccessLogServiceImpl#createApiAccessLog：request_params 截到 8000、result_msg 截到 512 已在入队前
-// 完成（apilog.Dispatcher），其它列不截断（超出列宽时写库失败、这条丢失，与 Java 一致）。creator、updater 不写
+// 完成（apilog.Dispatcher），其它列不截断（超出列宽时写库失败、这条丢失，与 Java 一致）。creator、updater 写 NULL
 // （Java 在 Spring Security 外层提交，登录用户已清空）。
 func (s *Service) CreateAccessLog(ctx context.Context, log apilog.AccessLog) error {
 	resultMsg := log.ResultMsg
@@ -55,7 +55,7 @@ func (s *Service) CreateAccessLog(ctx context.Context, log apilog.AccessLog) err
 		BeginTime: log.BeginTime, EndTime: log.EndTime, Duration: log.Duration,
 		ResultCode: log.ResultCode, ResultMsg: &resultMsg, RequestParams: log.RequestParams, TenantID: log.TenantID,
 	}
-	return db.InsertRow(s.db.WithContext(ctx), model.TableAPIAccessLog, &row, nil)
+	return db.InsertRowFilled(s.db.WithContext(ctx), model.TableAPIAccessLog, &row, nil)
 }
 
 // CreateErrorLog ApiErrorLogServiceImpl#createApiErrorLog：处理状态为未处理（request_params 已在入队前截到 8000）。
