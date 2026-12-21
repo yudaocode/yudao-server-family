@@ -35,14 +35,12 @@
 | ORM  | MyBatis Plus        | SeaORM            | GORM            | TypeORM             | SQLAlchemy          | SqlSugar            | ThinkORM          |
 | 数据库 | MySQL、PostgreSQL、Oracle、SQL Server 等 | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL |
 | Redis | Redisson            | redis-rs          | go-redis        | node-redis          | redis-py            | StackExchange.Redis | phpredis          |
-| 定时任务 | Quartz | 本地 Cron | 本地 Cron | 本地 Cron | 本地 Cron | 本地 Cron | 本地 Cron |
+| 定时任务 | Quartz | 本地 Cron | 本地 Cron（支持集群） | 本地 Cron | 本地 Cron | 本地 Cron | 本地 Cron |
 | 消息队列 | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis | Event | Event | Event | Event、Workerman Channel |
 | 实时通信 | Spring WebSocket | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | Workerman WebSocket + SSE |
 | 参数校验 | Hibernate Validator | validator         | validator       | class-validator     | Pydantic            | DataAnnotations     | ThinkValidate     |
 | 接口文档 | Springdoc | utoipa 注解（未统一发布） | swaggo（待接入） | @nestjs/swagger（待接入） | FastAPI OpenAPI | AspNetCore.OpenApi（待接入） | swagger-php（待接入） |
 | 单元测试 | JUnit + Mockito     | cargo test        | go test         | Vitest              | pytest              | xUnit               | PHPUnit           |
-
-六种实现默认单节点调度，从 `infra_job` 加载任务，执行记录写入 `infra_job_log`。Go 可开启 Redis 集群调度（`YUDAO_JOB_CLUSTER_ENABLE=true`）。
 
 ## 🐯 平台简介
 
