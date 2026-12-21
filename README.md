@@ -33,7 +33,7 @@
 | 支持情况 | ✅                   | ✅                 | ✅               | ✅                   | ✅                   | ✅                   | ✅                 |
 | MVC  | Spring MVC          | Axum              | Gin             | NestJS + Express    | FastAPI             | ASP.NET Core        | ThinkPHP          |
 | ORM  | MyBatis Plus        | SeaORM            | GORM            | TypeORM             | SQLAlchemy          | SqlSugar            | ThinkORM          |
-| 数据库 | MySQL、PostgreSQL、Oracle、SQL Server 等 | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL |
+| 数据库 | MySQL、PostgreSQL、Oracle、SQL Server 等 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 |
 | Redis | Redisson            | redis-rs          | go-redis        | node-redis          | redis-py            | StackExchange.Redis | phpredis          |
 | 定时任务 | Quartz | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） |
 | 消息队列 | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis | Event | Event | Event | Event、Workerman Channel |
@@ -53,7 +53,7 @@
 * 管理后台的电脑端：Vue3 提供 `element-plus`、`vben(ant-design-vue)` 两个版本，Vue2 提供 `element-ui` 版本
 * 管理后台的移动端：采用 `uni-app` 方案，一份代码多终端适配，同时支持 APP、小程序、H5！
 * 多语言后端：Rust、Go、Node.js、Python、.NET、PHP 六种实现，六个目录直接放在仓库根下，各自管理依赖、构建与发布，每套都可以独立运行
-* 数据库可使用 MySQL、PostgreSQL（Oracle、SQL Server、MariaDB 及达梦、人大金仓、瀚高等国产数据库为芋道 Java 版能力），详见 [信创兼容与数据库支持](#-信创兼容与数据库支持)
+* 六种语言均可使用 MySQL、PostgreSQL、MariaDB、TiDB、人大金仓（PG 模式），详见 [信创兼容与数据库支持](#-信创兼容与数据库支持)
 * 消息队列可使用 Event，Rust、Go 支持 Redis 跨实例推送，Rust 还可选 RabbitMQ、Kafka、RocketMQ
 * 权限认证使用 Token & Redis，支持多终端、多种用户的认证系统，支持 SSO 单点登录
 * 支持加载动态权限菜单，按钮级别权限控制，Redis 缓存提升性能
@@ -62,6 +62,8 @@
 * 接口契约：沿用 [yudao-boot-mini `master-jdk17` @ `9be291b8`](https://gitee.com/yudaocode/yudao-boot-mini/commit/9be291b8976509ce2e5efd57f71c51f6abb2a510)，管理端对照 [yudao-ui-admin-vue3 @ `09932226`](https://gitee.com/yudaocode/yudao-ui-admin-vue3/commit/09932226b1a2350dabbbad4b2e9ea52855a1d86d)
 
 ## 🐲 信创兼容与数据库支持
+
+Family 的 [数据库脚本](./sql/) 中，MariaDB、TiDB 复用 MySQL 脚本，人大金仓使用 [KingbaseES 脚本](./sql/kingbase/ruoyi-vue-pro.sql)。
 
 芋道 Java 版支持国产操作系统、数据库和中间件，满足信创环境的部署需要：
 
