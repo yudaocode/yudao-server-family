@@ -33,11 +33,12 @@
 | 支持情况 | ✅                   | ✅                 | ✅               | ✅                   | ✅                   | ✅                   | ✅                 |
 | MVC  | Spring MVC          | Axum              | Gin             | NestJS + Express    | FastAPI             | ASP.NET Core        | ThinkPHP          |
 | ORM  | MyBatis Plus        | SeaORM            | GORM            | TypeORM             | SQLAlchemy          | SqlSugar            | ThinkORM          |
-| 数据库 | MySQL、PostgreSQL、Oracle、SQL Server 等 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 |
+| 国外数据库 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 国内数据库 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Redis | Redisson            | redis-rs          | go-redis        | node-redis          | redis-py            | StackExchange.Redis | phpredis          |
 | 定时任务 | Quartz | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） |
 | 消息队列 | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ |
-| 实时通信 | Spring WebSocket | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | Workerman WebSocket + SSE |
+| 实时通信 | Spring WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | Workerman WebSocket + SSE |
 | 参数校验 | Hibernate Validator | validator         | validator       | class-validator     | Pydantic            | DataAnnotations     | ThinkValidate     |
 | 接口文档 | Springdoc | utoipa 注解（未统一发布） | swaggo（待接入） | @nestjs/swagger（待接入） | FastAPI OpenAPI | AspNetCore.OpenApi（待接入） | swagger-php（待接入） |
 | 单元测试 | JUnit + Mockito     | cargo test        | go test         | Vitest              | pytest              | xUnit               | PHPUnit           |
@@ -53,7 +54,7 @@
 * 管理后台的电脑端：Vue3 提供 `element-plus`、`vben(ant-design-vue)` 两个版本，Vue2 提供 `element-ui` 版本
 * 管理后台的移动端：采用 `uni-app` 方案，一份代码多终端适配，同时支持 APP、小程序、H5！
 * 多语言后端：Rust、Go、Node.js、Python、.NET、PHP 六种实现，六个目录直接放在仓库根下，各自管理依赖、构建与发布，每套都可以独立运行
-* 六种语言均可使用 MySQL、PostgreSQL、MariaDB、TiDB、人大金仓（PG 模式），详见 [信创兼容与数据库支持](#-信创兼容与数据库支持)
+* 六种语言均可使用 MySQL、PostgreSQL、MariaDB 等国外数据库，以及 TiDB、人大金仓（PG 模式）等国内数据库，详见 [信创兼容与数据库支持](#-信创兼容与数据库支持)
 * 六种语言均支持进程内 Event，WebSocket 和 SSE 跨实例推送可选 Redis、RabbitMQ、Kafka、RocketMQ
 * 权限认证使用 Token & Redis，支持多终端、多种用户的认证系统，支持 SSO 单点登录
 * 支持加载动态权限菜单，按钮级别权限控制，Redis 缓存提升性能
@@ -63,9 +64,7 @@
 
 ## 🐲 信创兼容与数据库支持
 
-Family 的 [数据库脚本](./sql/) 中，MariaDB、TiDB 复用 MySQL 脚本，人大金仓使用 [KingbaseES 脚本](./sql/kingbase/ruoyi-vue-pro.sql)。
-
-芋道 Java 版支持国产操作系统、数据库和中间件，满足信创环境的部署需要：
+芋道 Java 版支持以下信创环境，Family 各语言的数据库支持范围见上方「平台简介」。
 
 | 类别       | 支持                                                  | 说明                                                                                                                                                         |
 |----------|-----------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -76,10 +75,8 @@ Family 的 [数据库脚本](./sql/) 中，MariaDB、TiDB 复用 MySQL 脚本，
 | 国产应用服务器  | 东方通 TongWeb、宝兰德 BES AppServer                       | 替换 Tomcat，参考 [《东方通服务器部署》](https://doc.iocoder.cn/deployment-tong/)、[《宝兰德服务器部署》](https://doc.iocoder.cn/deployment-bes/) |
 | 国产 Web 服务器 | 东方通 TongHttpServer                                   | 替换 Nginx，提供静态资源、反向代理，参考 [《东方通服务器部署》](https://doc.iocoder.cn/deployment-tong/)                                                                       |
 
-* 数据库脚本：[`sql`](https://gitee.com/zhijiantianya/ruoyi-vue-pro/tree/master-jdk17/sql) 目录提供 MySQL、Oracle、PostgreSQL、SQL Server、达梦、人大金仓、openGauss、瀚高、OceanBase 的项目初始化脚本（含 Quartz），优先使用对应目录；MariaDB、TiDB 直接使用 MySQL 脚本；GaussDB、MogDB、Vastbase G100 基于 openGauss 脚本导入，PolarDB PostgreSQL 版直接使用 PostgreSQL 脚本；神通需按 [文档](https://doc.iocoder.cn/xinchuang-db/#_9-神通数据库) 调整 openGauss 项目脚本（含 Quartz）后导入
-* 其它数据库、后续表结构变更，可参考 [`sql/tools`](https://gitee.com/zhijiantianya/ruoyi-vue-pro/blob/master-jdk17/sql/tools/README.md) 的转换工具及 [《表结构变更（版本升级）》](https://doc.iocoder.cn/sql-update/#_3-数据库转换)，转换后仍需按实际数据库调整、测试
-
-<!-- Family 根目录 sql/mysql、sql/postgresql 的初始化脚本原样复制自 ruoyi-vue-pro master-jdk17 提交 e9cd6d02f397bb0d9a7b52ad73d97381724f240b -->
+* 数据库脚本：[`sql`](sql/) 目录提供 MySQL、Oracle、PostgreSQL、SQL Server、达梦、人大金仓、openGauss、瀚高、OceanBase 的项目初始化脚本（含 Quartz），优先使用对应目录；MariaDB、TiDB 直接使用 MySQL 脚本；GaussDB、MogDB、Vastbase G100 基于 openGauss 脚本导入，PolarDB PostgreSQL 版直接使用 PostgreSQL 脚本；神通需按 [文档](https://doc.iocoder.cn/xinchuang-db/#_9-神通数据库) 调整 openGauss 项目脚本（含 Quartz）后导入
+* 其它数据库、后续表结构变更，可参考 [`sql/tools`](sql/tools/README.md) 的转换工具及 [《表结构变更（版本升级）》](https://doc.iocoder.cn/sql-update/#_3-数据库转换)，转换后仍需按实际数据库调整、测试
 
 ##  🐳 项目关系
 
@@ -139,43 +136,43 @@ Family 的 [数据库脚本](./sql/) 中，MariaDB、TiDB 复用 MySQL 脚本，
 
 ### 系统功能
 
-|     | 功能    | 描述                                       | 已实现                                 |
-|-----|-------|------------------------------------------|-------------------------------------|
-|     | 登录认证  | 账号密码登录、三种验证码、刷新令牌、登出、权限信息与菜单             | Rust、Go、Node.js、Python、.NET、PHP |
-|     | 用户管理  | 用户是系统操作者，该功能主要完成系统用户配置                   | Rust、Go                             |
-| ⭐️  | 在线用户  | 当前系统中活跃用户状态监控，支持手动踢下线                    | 规划中                                 |
-|     | 角色管理  | 角色菜单权限分配、设置角色按机构进行数据范围权限划分               | Rust、Go                             |
-|     | 菜单管理  | 配置系统菜单、操作权限、按钮权限标识等                      | Rust、Go                             |
-|     | 部门管理  | 配置系统组织机构（公司、部门、小组），树结构展现支持数据权限           | Rust、Go                             |
-|     | 岗位管理  | 配置系统用户所属担任职务                             | Rust、Go                             |
-| 🚀  | 租户管理  | 配置系统租户，支持 SaaS 场景下的多租户功能                 | Rust、Go                             |
-| 🚀  | 租户套餐  | 配置租户套餐，自定每个租户的菜单、操作、按钮的权限                | Rust、Go                             |
-|     | 字典管理  | 对系统中经常使用的一些较为固定的数据进行维护                   | Rust、Go                             |
-| 🚀  | 短信管理  | 短信渠道、短信模板、短信日志，对接阿里云、腾讯云、华为云、七牛云等短信平台    | Rust、Go                             |
-| 🚀  | 邮件管理  | 邮箱账号、邮件模版、邮件发送日志，通过 SMTP 发送              | Rust、Go                             |
-| 🚀  | 站内信   | 系统内的消息通知，提供站内信模版、站内信消息                   | Rust、Go                             |
-| 🚀  | 操作日志  | 系统正常操作日志记录和查询                            | Rust、Go                             |
-| ⭐️  | 登录日志  | 系统登录日志记录查询，包含登录异常                        | Rust、Go                             |
-|     | 通知公告  | 系统通知公告信息发布维护，支持 WebSocket、SSE 推送         | Rust、Go                             |
-| 🚀  | 应用管理  | 管理 SSO 单点登录的应用，支持多种 OAuth2 授权方式          | 规划中                                 |
-| 🚀  | 三方登录  | 社交客户端、社交用户，支持钉钉、企业微信、微信公众号、微信小程序等平台      | Rust                                |
-| 🚀  | 地区管理  | 展示省份、城市、区镇等城市信息，支持 IP 对应城市               | Rust、Go                             |
+|     | 功能    | 描述                                       |
+|-----|-------|------------------------------------------|
+|     | 登录认证  | 账号密码登录、三种验证码、刷新令牌、登出、权限信息与菜单             |
+|     | 用户管理  | 用户是系统操作者，该功能主要完成系统用户配置                   |
+| ⭐️  | 在线用户  | 当前系统中活跃用户状态监控，支持手动踢下线                    |
+|     | 角色管理  | 角色菜单权限分配、设置角色按机构进行数据范围权限划分               |
+|     | 菜单管理  | 配置系统菜单、操作权限、按钮权限标识等                      |
+|     | 部门管理  | 配置系统组织机构（公司、部门、小组），树结构展现支持数据权限           |
+|     | 岗位管理  | 配置系统用户所属担任职务                             |
+| 🚀  | 租户管理  | 配置系统租户，支持 SaaS 场景下的多租户功能                 |
+| 🚀  | 租户套餐  | 配置租户套餐，自定每个租户的菜单、操作、按钮的权限                |
+|     | 字典管理  | 对系统中经常使用的一些较为固定的数据进行维护                   |
+| 🚀  | 短信管理  | 短信渠道、短信模板、短信日志，对接阿里云、腾讯云、华为云、七牛云等短信平台    |
+| 🚀  | 邮件管理  | 邮箱账号、邮件模版、邮件发送日志，通过 SMTP 发送              |
+| 🚀  | 站内信   | 系统内的消息通知，提供站内信模版、站内信消息                   |
+| 🚀  | 操作日志  | 系统正常操作日志记录和查询                            |
+| ⭐️  | 登录日志  | 系统登录日志记录查询，包含登录异常                        |
+|     | 通知公告  | 系统通知公告信息发布维护，支持 WebSocket、SSE 推送         |
+| 🚀  | 应用管理  | 管理 SSO 单点登录的应用，支持多种 OAuth2 授权方式          |
+| 🚀  | 三方登录  | 社交客户端、社交用户，支持钉钉、企业微信、微信公众号、微信小程序等平台      |
+| 🚀  | 地区管理  | 展示省份、城市、区镇等城市信息，支持 IP 对应城市               |
 
 ### 基础设施
 
-|     | 功能        | 描述                                                  | 已实现                                 |
-|-----|-----------|-----------------------------------------------------|-------------------------------------|
-| 🚀  | 代码生成      | 前后端代码的生成，支持预览与下载；Rust 沿用 Java 原版模板，Go 生成 Go 后端与 Vue3 代码 | Rust、Go                             |
-| 🚀  | 配置管理      | 对系统动态配置常用参数                                         | Rust、Go                             |
-| ⭐️  | 定时任务      | 在线（添加、修改、删除)任务调度包含执行结果日志                            | Rust                                |
-| 🚀  | 文件服务      | 支持将文件存储到 S3（MinIO 等）、本地、FTP、SFTP、数据库等                | Rust；Go（数据库、本地）                     |
-| 🚀  | 数据源配置     | 管理数据源的连接配置，保存前真实连接校验                                | Rust、Go                             |
-| 🚀  | WebSocket | 提供 WebSocket 接入示例，支持一对一、一对多发送方式                     | Rust、Go；PHP（投递样板）                   |
-| 🚀  | SSE       | 提供 SSE 长连接与演示发送，与 Java 一样默认关闭                       | Rust、Go；PHP（投递样板）                   |
-| 🚀  | API 日志    | 包括 RESTful API 访问日志、异常日志两部分，方便排查 API 相关的问题          | Rust、Go                             |
-|     | Redis 监控  | 监控 Redis 数据库的使用情况                                   | Rust、Go                             |
-| 🚀  | 消息队列      | WebSocket、SSE 的多实例推送，可选 Redis、Kafka、RabbitMQ、RocketMQ | Rust                                |
-| 🚀  | 单元测试      | 各语言按本语言惯例编写单元测试，另有每轮自建专用库的 HTTP E2E                 | Rust、Go、Node.js、Python、.NET、PHP |
+|     | 功能        | 描述                                                  |
+|-----|-----------|-----------------------------------------------------|
+| 🚀  | 代码生成      | 前后端代码的生成，支持预览与下载；Rust 沿用 Java 原版模板，Go 生成 Go 后端与 Vue3 代码 |
+| 🚀  | 配置管理      | 对系统动态配置常用参数                                         |
+| ⭐️  | 定时任务      | 在线（添加、修改、删除)任务调度包含执行结果日志                            |
+| 🚀  | 文件服务      | 支持将文件存储到 S3（MinIO 等）、本地、FTP、SFTP、数据库等                |
+| 🚀  | 数据源配置     | 管理数据源的连接配置，保存前真实连接校验                                |
+| 🚀  | WebSocket | 提供 WebSocket 接入示例，支持一对一、一对多发送方式                     |
+| 🚀  | SSE       | 提供 SSE 长连接与演示发送，与 Java 一样默认关闭                       |
+| 🚀  | API 日志    | 包括 RESTful API 访问日志、异常日志两部分，方便排查 API 相关的问题          |
+|     | Redis 监控  | 监控 Redis 数据库的使用情况                                   |
+| 🚀  | 消息队列      | WebSocket、SSE 的多实例推送，可选 Redis、Kafka、RabbitMQ、RocketMQ |
+| 🚀  | 单元测试      | 各语言按本语言惯例编写单元测试，另有每轮自建专用库的 HTTP E2E                 |
 
 ### 工作流程
 
