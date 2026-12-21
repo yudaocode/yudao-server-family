@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\framework\job;
 
 use app\framework\config\YudaoConfig;
+use app\framework\redis\RedisConnection;
 use Channel\Client as ChannelClient;
 use Psr\Log\LoggerInterface;
 use Workerman\Timer;
@@ -42,6 +43,13 @@ final class JobSchedulerRuntime
 
     private int|bool|null $reconcileTimer = null;
 
+    private readonly ?RedisConnection $redis;
+
+    /** @var array<string, JobLease> */
+    private array $leases = [];
+
+    private float $nextRenewal = 0;
+
     public function __construct(
         private readonly JobScheduler $scheduler,
         private readonly JobReconciler $reconciler,
@@ -49,7 +57,9 @@ final class JobSchedulerRuntime
         private readonly JobProcessSupervisor $supervisor,
         private readonly YudaoConfig $config,
         private readonly LoggerInterface $logger,
-    ) {}
+    ) {
+        $this->redis = $config->jobClusterEnable ? new RedisConnection($config) : null;
+    }
 
     public function start(): void
     {
@@ -79,15 +89,86 @@ final class JobSchedulerRuntime
     {
         try {
             foreach ($this->supervisor->poll() as $handler) {
-                $this->scheduler->finished($handler);
+                $this->finish($handler);
             }
-            foreach ($this->scheduler->tick($this->config->now()) as $execution) {
-                if (!$this->supervisor->start($execution)) {
-                    $this->scheduler->finished($execution->handlerName);
+            if ($this->leases !== [] && microtime(true) >= $this->nextRenewal) {
+                $this->nextRenewal = microtime(true) + 10;
+                $this->renewLeases();
+            }
+            $claim = $this->redis === null ? null : $this->claim(...);
+            foreach ($this->scheduler->tick($this->config->now(), $claim) as $execution) {
+                $token = $this->leases[$execution->handlerName]->token ?? null;
+                if (!$this->supervisor->start($execution, $token)) {
+                    $this->finish($execution->handlerName);
                 }
             }
         } catch (\Throwable $e) {
             $this->logger->error('定时任务时钟处理失败', ['error' => $e::class . ': ' . $e->getMessage()]);
+        }
+    }
+
+    /** 认领后再读库，过期的候选留待下一轮对账更新。 */
+    private function claim(JobDefinition $definition, ?int $planned): string
+    {
+        $handler = $definition->handlerName;
+        try {
+            assert($this->redis !== null);
+            $lease = new JobLease($this->redis, $handler, bin2hex(random_bytes(16)));
+            $status = $lease->claim($definition->id, $planned);
+            if ($status !== 'ok') {
+                return $status;
+            }
+            $accepted = false;
+            try {
+                $current = $this->source->find($definition->id);
+                if ($this->scheduler->isRunning($handler) || $current === null
+                    || $current->handlerName !== $handler || $current->handlerParam !== $definition->handlerParam
+                    || ($planned !== null && (!$current->enabled || $current->signature() !== $definition->signature()))) {
+                    return 'skip';
+                }
+                $this->leases[$handler] = $lease;
+                $accepted = true;
+
+                return 'ok';
+            } finally {
+                if (!$accepted) {
+                    $lease->release();
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->logger->error('集群任务认领失败', ['jobId' => $definition->id, 'error' => $e->getMessage()]);
+
+            return 'skip';
+        }
+    }
+
+    private function renewLeases(): void
+    {
+        foreach ($this->leases as $handler => $lease) {
+            try {
+                if ($lease->renew()) {
+                    continue;
+                }
+            } catch (\Throwable $e) {
+                $this->logger->error('集群任务续租失败', ['handler' => $handler, 'error' => $e->getMessage()]);
+            }
+            unset($this->leases[$handler]);
+            $this->logger->warning('集群任务失去租约，终止执行进程', ['handler' => $handler]);
+            $this->supervisor->terminate($handler);
+        }
+    }
+
+    private function finish(string $handler): void
+    {
+        $this->scheduler->finished($handler);
+        if (isset($this->leases[$handler])) {
+            $lease = $this->leases[$handler];
+            unset($this->leases[$handler]);
+            try {
+                $lease->release();
+            } catch (\Throwable $e) {
+                $this->logger->warning('集群任务释放租约失败', ['handler' => $handler, 'error' => $e->getMessage()]);
+            }
         }
     }
 
@@ -139,6 +220,19 @@ final class JobSchedulerRuntime
             return;
         }
         if ($request['type'] === JobControlMessage::TYPE_TRIGGER) {
+            // 同一 Channel 可能有多个订阅者；一个手动请求只允许一个调度进程接收。
+            if ($this->redis !== null) {
+                try {
+                    if (!$this->redis->run(static fn(\Redis $client): bool => $client->set('job:trigger:' . $requestId, '1', ['nx', 'ex' => 30]) === true)) {
+                        return;
+                    }
+                } catch (\Throwable $e) {
+                    $this->logger->error('集群手动触发认领失败', ['error' => $e->getMessage()]);
+                    $this->reply($requestId, false, '定时任务调度失败，请稍后重试');
+
+                    return;
+                }
+            }
             $accepted = $this->scheduler->trigger(new JobDefinition(
                 $request['jobId'],
                 $request['handlerName'],
@@ -176,7 +270,9 @@ final class JobSchedulerRuntime
             }
         }
         $this->logger->info('停止调度：不再触发，等待执行进程结束', ['running' => $this->supervisor->count()]);
-        $this->supervisor->shutdown(self::STANDBY_GRACE_SECONDS, self::TERM_GRACE_SECONDS);
+        foreach ($this->supervisor->shutdown(self::STANDBY_GRACE_SECONDS, self::TERM_GRACE_SECONDS) as $handler) {
+            $this->finish($handler);
+        }
         $this->logger->info('定时任务调度进程已停止');
     }
 

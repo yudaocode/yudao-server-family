@@ -203,6 +203,16 @@ FPM_PICTURE="$NAME_PREFIX-fpm-picture"
 GATEWAY_CONTAINER="$NAME_PREFIX-gateway"
 SECOND_GATEWAY="$NAME_PREFIX-gateway-2"
 SCHEDULER_CONTAINER="$NAME_PREFIX-scheduler"
+SCHEDULERS=("$SCHEDULER_CONTAINER")
+CLICK_GATEWAY="$GATEWAY_CONTAINER"
+JOB_CLUSTER=false
+for entry in "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}"; do
+  case "$entry" in YUDAO_JOB_CLUSTER_ENABLE=*) JOB_CLUSTER="${entry#*=}" ;; esac
+done
+if [[ "$JOB_CLUSTER" == true ]]; then
+  SCHEDULERS+=("$NAME_PREFIX-scheduler-2")
+  CLICK_GATEWAY="$SECOND_GATEWAY"
+fi
 NGINX_CONTAINER="$NAME_PREFIX-nginx"
 MINIO_CONTAINER="$NAME_PREFIX-minio"
 SFTP_CONTAINER="$NAME_PREFIX-sftp"
@@ -236,7 +246,7 @@ NGINX_CONF="$RUN_DIR/nginx.conf"
   umask 022
   printf 'requirepass %s\nsave ""\nappendonly no\n' "$REDIS_PASSWORD" >"$REDIS_CONF"
   sed -e "s/__FPM_BLOCK__/$FPM_BLOCK/" -e "s/__FPM_CLICK__/$FPM_CLICK/" -e "s/__FPM_PICTURE__/$FPM_PICTURE/" \
-    -e "s/__GATEWAY__/$GATEWAY_CONTAINER/" \
+    -e "s/__GATEWAY__/$GATEWAY_CONTAINER/" -e "s/__CLICK_GATEWAY__/$CLICK_GATEWAY/" \
     "$E2E_DIR/nginx.conf.template" >"$NGINX_CONF"
 )
 (
@@ -270,7 +280,7 @@ NGINX_CONF="$RUN_DIR/nginx.conf"
 # 容器内的 www-data 需要读取 env-file 以外的挂载文件
 chmod 644 "$REDIS_CONF" "$NGINX_CONF"
 
-ALL_CONTAINERS=("$NAME_PREFIX-phpunit" "$NGINX_CONTAINER" "$SCHEDULER_CONTAINER" "$GATEWAY_CONTAINER" "$SECOND_GATEWAY" "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE"
+ALL_CONTAINERS=("$NAME_PREFIX-phpunit" "$NGINX_CONTAINER" "${SCHEDULERS[@]}" "$GATEWAY_CONTAINER" "$SECOND_GATEWAY" "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE"
   "$REDIS_CONTAINER" "$DB_CONTAINER" "$MINIO_CONTAINER" "$SFTP_CONTAINER" "$FTP_CONTAINER")
 
 cleanup() {
@@ -520,13 +530,13 @@ log "社交平台替身 ${SOCIAL_FAKE_URL}（服务侧 ${SOCIAL_FAKE_SERVER_BASE
 
 start_fpm() {
   docker_cmd run -d --name "$1" --label "$RUN_LABEL" --network "$NETWORK" \
-    --env-file "$FPM_ENV_FILE" -e "YUDAO_CAPTCHA_TYPE=$2" \
+    --env-file "$FPM_ENV_FILE" -e "YUDAO_CAPTCHA_TYPE=$2" -e "YUDAO_CHANNEL_HOST=${3:-$GATEWAY_CONTAINER}" \
     -v "$PHP_DIR:/app:ro" -v "$LOCAL_FILE_DIR:$LOCAL_FILE_SERVER_DIR" --tmpfs /tmp:rw,mode=1777 \
     -v "$PHP_DIR/docker/php.ini:/usr/local/etc/php/conf.d/zz-yudao.ini:ro" \
     "$PHP_IMAGE" >/dev/null
 }
 start_fpm "$FPM_BLOCK" blockPuzzle
-start_fpm "$FPM_CLICK" clickWord
+start_fpm "$FPM_CLICK" clickWord "$CLICK_GATEWAY"
 start_fpm "$FPM_PICTURE" pictureWord
 if [[ $FILE_STORAGE -eq 1 ]]; then
   for name in "$FPM_BLOCK" "$FPM_CLICK" "$FPM_PICTURE"; do
@@ -538,10 +548,9 @@ docker_cmd run -d --name "$GATEWAY_CONTAINER" --label "$RUN_LABEL" --network "$N
   --env-file "$FPM_ENV_FILE" -e YUDAO_GATEWAY_LISTEN=0.0.0.0:9502 -e YUDAO_CHANNEL_LISTEN_HOST=0.0.0.0 \
   -v "$PHP_DIR:/app:ro" -w /app --tmpfs /tmp:rw,mode=1777 --user www-data \
   "$PHP_IMAGE" php think yudao:gateway >/dev/null
-# 三个 FPM 入口共用同一网关，不能模拟两个连接实例。第二个网关独享本地 Channel，
-# 只将协议端口映射到宿主回环地址，用于验证 local 发送不会投递给另一实例。
+# 集群调度开启时，第二个 FPM、网关及调度进程使用独立 Channel。
 SECOND_URL=""
-if [[ -z "${E2E_NATIVE:-}" && ( -z "${E2E_ONLY:-}" || "${E2E_ONLY:-}" == *test_push_cluster* ) ]]; then
+if [[ "$JOB_CLUSTER" == true || ( -z "${E2E_NATIVE:-}" && ( -z "${E2E_ONLY:-}" || "${E2E_ONLY:-}" == *test_push_cluster* ) ) ]]; then
   docker_cmd run -d --name "$SECOND_GATEWAY" --label "$RUN_LABEL" --network "$NETWORK" \
     -p 127.0.0.1::9502 --env-file "$FPM_ENV_FILE" -e "YUDAO_CHANNEL_HOST=$SECOND_GATEWAY" \
     -e YUDAO_GATEWAY_LISTEN=0.0.0.0:9502 -e YUDAO_CHANNEL_LISTEN_HOST=0.0.0.0 \
@@ -565,10 +574,14 @@ JOB_RECONCILE_INTERVAL="250ms"
 for entry in "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}"; do
   case "$entry" in YUDAO_JOB_RECONCILE_INTERVAL=*) JOB_RECONCILE_INTERVAL="${entry#YUDAO_JOB_RECONCILE_INTERVAL=}" ;; esac
 done
-docker_cmd run -d --name "$SCHEDULER_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
-  --env-file "$FPM_ENV_FILE" -e "YUDAO_JOB_RECONCILE_INTERVAL=$JOB_RECONCILE_INTERVAL" \
-  -v "$PHP_DIR:/app:ro" -w /app --tmpfs /tmp:rw,mode=1777 --user www-data --stop-timeout 30 \
-  "$PHP_IMAGE" php think yudao:job >/dev/null
+for scheduler in "${SCHEDULERS[@]}"; do
+  channel="$GATEWAY_CONTAINER"
+  if [[ "$scheduler" != "$SCHEDULER_CONTAINER" ]]; then channel="$SECOND_GATEWAY"; fi
+  docker_cmd run -d --name "$scheduler" --label "$RUN_LABEL" --network "$NETWORK" \
+    --env-file "$FPM_ENV_FILE" -e "YUDAO_JOB_RECONCILE_INTERVAL=$JOB_RECONCILE_INTERVAL" -e "YUDAO_CHANNEL_HOST=$channel" \
+    -v "$PHP_DIR:/app:ro" -w /app --tmpfs /tmp:rw,mode=1777 --user www-data --stop-timeout 30 \
+    "$PHP_IMAGE" php think yudao:job >/dev/null
+done
 
 NGINX_ID="$(docker_cmd run -d --name "$NGINX_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
   -p 127.0.0.1::8081 -p 127.0.0.1::8082 -p 127.0.0.1::8083 \
@@ -579,6 +592,7 @@ BASE_URL="http://127.0.0.1:$(host_port 8081)"
 BASE_URL_CLICK_WORD="http://127.0.0.1:$(host_port 8082)"
 BASE_URL_PICTURE_WORD="http://127.0.0.1:$(host_port 8083)"
 
+if [[ "$JOB_CLUSTER" == true ]]; then SECOND_URL="$BASE_URL_CLICK_WORD"; fi
 for url in "$BASE_URL" "$BASE_URL_CLICK_WORD" "$BASE_URL_PICTURE_WORD"; do
   deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
   until [[ "$(http_status "$url/admin-api/system/tenant/get-id-by-name?name=")" == "200" ]]; do
@@ -603,19 +617,21 @@ until [[ "$(http_status "$BASE_URL/infra/ws")" == "200" ]]; do
 done
 log "推送网关就绪 $BASE_URL/infra/ws"
 # 调度进程就绪：已连上 Channel、订阅了控制频道（启动日志里有这一行；调度进程没起来时手动触发与同步按系统异常失败）
-deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
-until [[ "$(docker_cmd logs "$SCHEDULER_CONTAINER" 2>&1)" == *'控制频道已订阅'* ]]; do
-  if [[ "$(docker_cmd inspect -f '{{.State.Running}}' "$SCHEDULER_CONTAINER" 2>/dev/null)" != "true" ]]; then
-    docker_cmd logs --tail 30 "$SCHEDULER_CONTAINER" >&2 || true
-    fail "调度进程容器已退出"
-  fi
-  if (( SECONDS >= deadline )); then
-    docker_cmd logs --tail 30 "$SCHEDULER_CONTAINER" >&2 || true
-    fail "调度进程在 ${SERVER_TIMEOUT_SECONDS} 秒内没有就绪"
-  fi
-  sleep 0.5
+for scheduler in "${SCHEDULERS[@]}"; do
+  deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
+  until [[ "$(docker_cmd logs "$scheduler" 2>&1)" == *'控制频道已订阅'* ]]; do
+    if [[ "$(docker_cmd inspect -f '{{.State.Running}}' "$scheduler" 2>/dev/null)" != "true" ]]; then
+      docker_cmd logs --tail 30 "$scheduler" >&2 || true
+      fail "调度进程容器已退出"
+    fi
+    if (( SECONDS >= deadline )); then
+      docker_cmd logs --tail 30 "$scheduler" >&2 || true
+      fail "调度进程在 ${SERVER_TIMEOUT_SECONDS} 秒内没有就绪"
+    fi
+    sleep 0.5
+  done
+  log "调度进程就绪（容器 ${scheduler}，对账间隔 ${JOB_RECONCILE_INTERVAL}）"
 done
-log "调度进程就绪（容器 ${SCHEDULER_CONTAINER}，对账间隔 ${JOB_RECONCILE_INTERVAL}）"
 
 SERVER_ENV_LINES=""
 if [[ ${#SERVER_ENV[@]} -gt 0 ]]; then

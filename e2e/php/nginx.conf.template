@@ -28,6 +28,11 @@ http {
         8083 __FPM_PICTURE__:9000;
     }
 
+    map $server_port $gateway_upstream {
+        default __GATEWAY__:9502;
+        8082 __CLICK_GATEWAY__:9502;
+    }
+
     resolver 127.0.0.11 valid=10s ipv6=off;
 
     server {
@@ -35,8 +40,6 @@ http {
         listen 8082;
         listen 8083;
 
-        # Java starter 的裸路径交给 Workerman 网关（三个端口共用一个网关）；请求 URI 原样转发
-        set $gateway_upstream __GATEWAY__:9502;
 
         location = /infra/ws {
             proxy_pass http://$gateway_upstream;

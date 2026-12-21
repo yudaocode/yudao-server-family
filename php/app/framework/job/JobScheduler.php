@@ -94,9 +94,10 @@ final class JobScheduler
     /**
      * 到点判断：返回现在应该开始的执行。调用方对每个返回值拉起执行进程，起不来时调用 finished 归还处理器。
      *
+     * @param (\Closure(JobDefinition, ?int): string)|null $claim 集群认领。手动触发遇忙锁保留队首，Cron 总是推进。
      * @return list<JobExecution>
      */
-    public function tick(\DateTimeImmutable $now): array
+    public function tick(\DateTimeImmutable $now, ?\Closure $claim = null): array
     {
         if ($this->standby) {
             return [];
@@ -106,11 +107,16 @@ final class JobScheduler
             if (isset($this->running[$handler])) {
                 continue;
             }
-            $definition = array_shift($this->queued[$handler]);
+            $definition = $this->queued[$handler][0];
+            $status = $claim === null ? 'ok' : $claim($definition, null);
+            if ($status === 'busy') {
+                continue;
+            }
+            array_shift($this->queued[$handler]);
             if ($this->queued[$handler] === []) {
                 unset($this->queued[$handler]);
             }
-            if ($definition === null) {
+            if ($status !== 'ok') {
                 continue;
             }
             $this->running[$handler] = $definition->id;
@@ -126,6 +132,10 @@ final class JobScheduler
         foreach ($due as $jobId) {
             $job = $this->jobs[$jobId];
             $definition = $job->definition;
+            if ($claim !== null && $claim($definition, $job->next->getTimestamp()) !== 'ok') {
+                $this->advance($job, $now);
+                continue;
+            }
             if (isset($this->running[$definition->handlerName])) {
                 $this->logger->info('定时任务的处理器仍在执行，跳过本次触发', [
                     'jobId' => $jobId,

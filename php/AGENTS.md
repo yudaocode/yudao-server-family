@@ -30,7 +30,7 @@
 | 进程间通道 | Workerman Channel：提交事务的进程（FPM，或运行定时任务处理器的执行进程）把业务事件直接发给网关；同时承载 FPM 到调度进程的控制命令（手动触发、同步），带应用层回执（2026-12-15，第 3 节） | FPM 到网关的业务事件，提交、回滚的派发时机已由独立样板验证（第 1 节）；控制命令与回执由 E2E `test_php_job_schedule` 经真实进程验证；执行进程方向、鉴权、多 Worker、重连等未覆盖 |
 | Redis | phpredis 扩展 | 常驻进程断线重连 |
 | 令牌 | `random_bytes` 按 v4 生成或 ramsey/uuid；密码用 `password_hash` / `password_verify` | `$2y$` 与 Java `$2a$` 互认 |
-| 调度 | Workerman 进程内调度；Cron 解析照 Go 移植 Quartz 2.5.2（`app/framework/job/quartz/`，2026-12-15） | 解析器已对照 Java 9740 条样本（第 9 节）；单节点调度进程与执行进程已实现（2026-12-15，第 9 节），集群模式未实现 |
+| 调度 | Workerman 进程内调度；Cron 解析照 Go 移植 Quartz 2.5.2（`app/framework/job/quartz/`，2026-12-15） | 解析器已对照 Java 9740 条样本（第 9 节）；默认单节点，Redis 集群模式见第 9 节 |
 | 验证码 | 服务端自实现，GD 出图 | — |
 | 文件 | Flysystem（本地、S3、FTP、SFTP 适配器），预签名用 S3 SDK | 落地（阶段 19）：FTP、SFTP 用 Flysystem 适配器；S3 的读写也直接用 AWS SDK（第 13 节说明原因）；LOCAL 自写（阶段 11） |
 | 日志 | Monolog | — |
@@ -164,12 +164,14 @@ php/
 
 ## 9. 调度、推送、文件与日志
 
-- **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。当前为单节点本地调度。Workerman 调度进程负责时钟、对账与派发，处理器在单独的执行进程里运行，控制链路见第 3 节。集群认领和续租尚未实现。
+- **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。默认单节点本地调度。Workerman 调度进程负责时钟、对账与派发，处理器在单独的执行进程里运行，控制链路见第 3 节。集群模式用 `YUDAO_JOB_CLUSTER_ENABLE=true` 开启。
   - Cron 解析（2026-12-15，按用户指示：保留 Workerman 时钟、独立执行进程，解析器照 Go 移植）：两个 PHP 候选（workerman/crontab 1.0.7、dragonmantank/cron-expression 3.6.1）对固定 Java 语料原样拒绝 Java 接受的全部 4265 条（独立差分 `test/php/42299bf-Quartz语料与调度候选独立差分.md`），不采用。照 Go 版移植 Quartz 2.5.2 `CronExpression`，放在 `app/framework/job/quartz/`（Apache-2.0：同目录 `LICENSE` 为许可全文，`NOTICE` 写明 Terracotta、IBM 两项原版权、原作者、改写声明与分发要求；`CronExpression.php` 文件头带原版权、许可与改写声明）。行为与 Go 第 9 节一致：名称后多余字符被忽略、99/98 标记、`Integer.parseInt` 认 Unicode 数字、`toUpperCase(Locale.US)` 的特殊大小写（`JavaChars.php` 由 `tests/tools/gen-quartz-javachars.py` 从 Go 的 `javachars_gen.go` 生成）、int 运算按 32 位回绕、`MAX_YEAR` 为当年加 100（进程内首次解析时取）、64 KiB 长度上限、整个表达式展开合计 2^20 次上限、年份大于 2999 记为哨兵；`JavaCalendar` 模拟宽松 `GregorianCalendar` 与 ZoneInfo 的墙上时间换算，时区切换取自 PHP 自带时区库，毫秒换算超出 long 时按补码回绕。非法表达式抛 `InvalidCronException`（「CRON 表达式不正确」，Quartz 原因在 `getReason()`），计算时 Java 的运行时异常抛 `CronComputeException`，没有下一次触发返回 null（END）；`nextTimes` 对应 `CronUtils#getNextTimes`。
   - 解析器验收：`tests/Unit/framework/job/CronExpressionTest.php` 读 `tests/fixtures/framework/job/quartz_probe.tsv.gz`（复制自 Go testdata，SHA-256 `f805da25…efbf` 在测试里校验，Quartz 2.5.2、JDK 17.0.17 实跑 9740 条，11 个时区、259 个起点，含 DST），有效性与连续 5 次触发（或 END、异常）9605 条逐条一致；跳过 Africa/Casablanca 135 条（同 Go 的条件：PHP 时区库 2026.6 在 2026-11 为 +00、JDK 为 +01，照跑时 47 条一致、88 条整 1 小时偏差，均为时区库差异）；`year_bound_probe.tsv` 210 条逐条一致，另有展开预算、长度上限与怪癖用例。未覆盖：调度进程、集群认领、启停与重试、错过触发、Workerman 时钟（解析器之外的部分，另行实现与验收；任务管理接口见下一条）。
   - 定时任务管理（2026-12-15）：`app/infra/job/` 实现 `/infra/job/*`（create、update、update-status、delete、delete-list、get、page、get_next_times、export-excel）与 `/infra/job-log/*`（get、page、export-excel），校验顺序、错误码 1_001_001_000～006 与权限照 Java `JobServiceImpl`、`JobController`。FPM 只写 `infra_job`、不调用调度：create 直接以开启状态写入（Java 先 INIT、加入 Quartz 后改 NORMAL，结果相同），update-status、delete 只改库，由调度进程按库对齐。`trigger`（先校验任务存在）与 `sync` 经第 3 节的控制通道交给调度进程，收到回执才返回 true（2026-12-15 起；此前返回 501），没有成功回执时的三种文案见第 3 节。
-  - 调度进程与执行进程（2026-12-15，本地模式；集群模式尚未实现）：
+  - 调度进程与执行进程：
     - 调度进程 `php think yudao:job`（`JobCommand`、`JobSchedulerRuntime`）：单个 Workerman 进程，每 0.1 秒 tick，只做时钟、对账与派发，不跑业务事务。决策都在 `framework/job/JobScheduler`（不读时钟、不起进程，单测覆盖）：同一处理器（Java 的 JobKey，`@DisallowConcurrentExecution`）同一时刻只有一个执行，Cron 到点时该处理器仍在执行（含重试）则跳过本次触发并记日志（「定时任务的处理器仍在执行，跳过本次触发」），手动触发排队、处理器空闲后按先后开始；仅对已到期的任务从当前时刻起算下一次，错过的触发不补跑；Cron 耗尽或计算出错时移出调度；删除取消排队中的手动触发，暂停不取消。
+    - 集群模式：同一部署共用数据库和 Redis。调度进程通过 `app/framework/job/JobLease.php` 和同目录 `claim.lua`、`owner.lua` 执行 Go 第 9 节协议，拿锁后复核任务、每 10 秒续租，失锁时向执行进程发 SIGTERM。令牌经标准输入传给执行进程，每次尝试前再续租。手动触发经 Channel 发送，共用频道时用 `job:trigger:<requestId>` 去重 30 秒。Redis 故障时不降级为无锁执行，副作用仍需业务幂等。
+    - 集群验收：`e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER_ENABLE=true` 和 `--db postgresql` 分别在 MySQL 8.4.13、PostgreSQL 17.12 与独立 Redis 7.4.11 通过。两个 FPM 分别连接独立网关和调度进程，验证一次计划执行与独立手动触发。Redis 故障切换、长任务跨周期续租与失锁中断另验。
     - 对账（`JobReconciler`）：启动时按「从现在起」调度已登记处理器的开启任务；之后按行签名只处理变化的行；新增或变化行的首次触发照 Quartz 的 ScheduleFirst（`FirstFire`）：`update_time` 距今 0～10 秒时取 `nextValidTimeAfter(update_time − 1 秒)`，已过则立即触发一次，否则取现在之后的下一个时刻。处理器未登记的开启任务（只能经直接写库出现，创建时会报 1_001_001_006）对账不调度，只有 `sync` 会按 Java 全量重建（含未登记的，触发时写失败日志）。
     - 执行进程 `php think yudao:job-run`（`JobRunCommand`、`JobExecutor`，照 Java `JobHandlerInvoker`）：每次尝试先写一条运行中的执行日志（`execute_index` 等于尝试序号）再运行处理器、最后写结果；写日志失败时不运行处理器；失败结果是根因的「短类名: 消息」（`RootCauseMessage`，照 Hutool `ExceptionUtil.getMessage` 的 `{}: {}`，消息为空时是「短类名: 」，带冒号与空格），未登记处理器为 `NoSuchBeanDefinitionException: No bean named 'x' available`；Cron 触发按 `retry_count`、`retry_interval`（毫秒）重试，手动触发不重试、不推进 Cron 水位。
     - 停止：调度进程收到 SIGTERM、SIGINT、SIGQUIT 后不再触发、不再开始执行，排队的手动触发丢弃；对执行进程先发 SIGUSR1（不再开始新的尝试、重试等待结束），等 10 秒再 SIGTERM（处理器运行中抛 `JobTerminatedException`，结果记为失败），再等 3 秒 SIGKILL（`JobProcessSupervisor`），被 SIGKILL 的执行进程不再写结果，它那次的执行日志停在运行中。SIGQUIT 是 Workerman 的优雅停止，也是 PHP 镜像默认的 StopSignal（`docker stop` 发它）：Workerman 要等工作进程的连接数归零才退出，Channel 客户端断开后自动重连、不会归零，87950dd 时容器写完「已停止」后仍挂到超时被 SIGKILL（退出码 137，复核实测）；2026-12-15 起停止流程结束后工作进程直接退出（`JobCommand`），与 SIGTERM 相同。部署时容器的停止宽限要覆盖这套逐级停止的最长等待（执行进程 10 秒加 3 秒，再加主进程转发信号的 1 秒），E2E 用 `--stop-timeout 30`；宽限更短时容器管理器会在停止流程结束前 SIGKILL。前台运行时 Workerman 主进程收到信号后延后 1 秒才转给工作进程，这 1 秒里到点的执行照常开始、随后按上面的流程结束。执行描述写入子进程标准输入时短写同样按拉起失败。
@@ -280,7 +282,7 @@ e2e/php/run.sh --file-storage test_infra_file_storage test_storage_protocols
 - P2：地区与 IP、数据源配置、代码生成、邮件与短信、社交登录与 OAuth2 管理。
 - P0 不含 S3、FTP、SFTP、Excel、邮件、短信、社交登录和 MQ 广播。外置存储与 Excel 已在后续阶段接入。
 - 已定选型与待定事项：
-  - 定时任务：本地模式的对账、控制通道与执行进程已定并实现（2026-12-15，第 3、9 节）；`tokenCleanJob`、`demoJob` 已接入（2026-12-15，第 9 节）；集群模式（Redis 认领与续租）仍待做。
+  - 定时任务：本地模式的对账、控制通道与执行进程已定并实现（2026-12-15，第 3、9 节）；`tokenCleanJob`、`demoJob` 已接入（2026-12-15，第 9 节）；集群认领、续租与验收见第 9 节。
   - Channel 在第 1 节未覆盖的项上（鉴权、多 Worker、重连等）不通过时，换用哪种通道要问用户。
   - Cron 解析：已定（2026-12-15），照 Go 移植 Quartz 解析器，见第 9 节「调度」。
   - BCrypt 已定：`AdminUserService` 以 cost 10 写入 `$2a$`，读取兼容 `$2a$`、`$2y$`、`$2b$`。

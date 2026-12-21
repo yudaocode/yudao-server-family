@@ -43,11 +43,16 @@ final class JobExecutor
     /**
      * @return int 实际做了几次尝试（含没能写日志的）
      */
-    public function run(JobExecution $execution): int
+    public function run(JobExecution $execution, ?JobLease $lease = null): int
     {
         $attempts = 0;
         for ($refireCount = 0;; $refireCount++) {
             if ($this->standby) {
+                return $attempts;
+            }
+            if ($lease !== null && !$lease->renew()) {
+                $this->logger->warning('定时任务失去租约，停止执行', ['jobId' => $execution->jobId]);
+
                 return $attempts;
             }
             $success = $this->attempt($execution, $refireCount + 1);

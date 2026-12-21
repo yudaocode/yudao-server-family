@@ -22,7 +22,7 @@ use think\db\ConnectionInterface;
 use Workerman\Worker;
 
 /**
- * 定时任务调度进程：`php think yudao:job`，前台运行（容器的主进程）。整个部署只起一个（本地模式，php/AGENTS.md 第 3 节）。
+ * 定时任务调度进程：`php think yudao:job`，前台运行（容器的主进程）。默认单进程，集群模式由 Redis 协调。
  *
  * 一个 Workerman 主进程下一个工作进程，里面是时钟、对账与控制命令（JobSchedulerRuntime）；处理器在它拉起的独立执行进程
  * （`yudao:job-run`）里运行。控制命令走 Channel 服务（YUDAO_CHANNEL_HOST:YUDAO_CHANNEL_PORT，由推送网关进程承载），

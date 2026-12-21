@@ -15,4 +15,6 @@ interface JobDefinitionSource
      * @return list<JobDefinition>
      */
     public function loadAll(): array;
+
+    public function find(int $id): ?JobDefinition;
 }

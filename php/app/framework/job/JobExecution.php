@@ -19,6 +19,7 @@ final readonly class JobExecution
         public int $retryCount,
         public int $retryInterval,
         public bool $manual,
+        public ?string $leaseToken = null,
     ) {}
 
     public static function cron(JobDefinition $definition): self
@@ -38,7 +39,7 @@ final readonly class JobExecution
         return new self($definition->id, $definition->handlerName, $definition->handlerParam, 0, 0, true);
     }
 
-    public function toJson(): string
+    public function toJson(?string $token = null): string
     {
         return json_encode([
             JobDataKey::JOB_ID => $this->jobId,
@@ -47,6 +48,7 @@ final readonly class JobExecution
             JobDataKey::JOB_RETRY_COUNT => $this->retryCount,
             JobDataKey::JOB_RETRY_INTERVAL => $this->retryInterval,
             'manual' => $this->manual,
+            'leaseToken' => $token ?? $this->leaseToken,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
     }
 
@@ -66,6 +68,7 @@ final readonly class JobExecution
             || !isset($data[JobDataKey::JOB_HANDLER_NAME]) || !is_string($data[JobDataKey::JOB_HANDLER_NAME])
             || !array_key_exists(JobDataKey::JOB_HANDLER_PARAM, $data)
             || !($data[JobDataKey::JOB_HANDLER_PARAM] === null || is_string($data[JobDataKey::JOB_HANDLER_PARAM]))
+            || (isset($data['leaseToken']) && !is_string($data['leaseToken']))
             || !array_key_exists('manual', $data) || !is_bool($data['manual'])) {
             throw new \InvalidArgumentException('执行描述缺少字段或类型不对');
         }
@@ -77,6 +80,7 @@ final readonly class JobExecution
             max(0, $data[JobDataKey::JOB_RETRY_COUNT]),
             max(0, $data[JobDataKey::JOB_RETRY_INTERVAL]),
             $data['manual'],
+            $data['leaseToken'] ?? null,
         );
     }
 }

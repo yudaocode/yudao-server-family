@@ -10,6 +10,8 @@ use app\framework\job\JobExecution;
 use app\framework\job\JobExecutor;
 use app\framework\job\JobHandler;
 use app\framework\job\JobHandlerRegistry;
+use app\framework\job\JobLease;
+use app\framework\redis\RedisConnection;
 use app\infra\enums\JobLogStatus;
 use app\infra\job\JobDefinitions;
 use app\infra\job\JobLogCleanJob;
@@ -105,6 +107,21 @@ final class JobExecutionTest extends IntegrationTestCase
         self::assertNotNull($logs[0]->endTime);
         self::assertGreaterThanOrEqual(100, $logs[0]->duration, '时长按毫秒');
         self::assertLessThan(3000, $logs[0]->duration);
+    }
+
+    public function testLostLeaseStopsCronRetry(): void
+    {
+        $handler = 'lease' . $this->jobId;
+        $lease = new JobLease(RedisConnection::of(self::redis()), $handler, 'first');
+        self::assertSame('ok', $lease->claim($this->jobId, null));
+        $executor = $this->executor($this->handler($handler, static function () use ($lease): never {
+            $lease->release();
+            throw new \RuntimeException('执行时失去租约');
+        }));
+
+        $execution = new JobExecution($this->jobId, $handler, null, 3, 0, false);
+        self::assertSame(1, $executor->run($execution, $lease));
+        self::assertCount(1, $this->logs());
     }
 
     public function testCronRetriesWriteOneLogPerAttempt(): void

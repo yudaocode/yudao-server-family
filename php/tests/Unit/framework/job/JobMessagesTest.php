@@ -86,6 +86,7 @@ final class JobMessagesTest extends TestCase
         $execution = new JobExecution(8, 'aJob', "多行\n参数 \"x\" é", 3, 500, false);
 
         self::assertEquals($execution, JobExecution::fromJson($execution->toJson()));
+        self::assertSame('owner', JobExecution::fromJson($execution->toJson('owner'))->leaseToken);
         self::assertEquals(new JobExecution(8, 'aJob', null, 0, 0, true), JobExecution::fromJson((new JobExecution(8, 'aJob', null, 0, 0, true))->toJson()));
     }
 
@@ -127,10 +128,12 @@ final class JobMessagesTest extends TestCase
         self::assertSame('RuntimeException: ', RootCauseMessage::of(new \RuntimeException()), '空消息写成空串（Java 的 null 消息写成 null）');
     }
 
-    public function testReconcileIntervalConfig(): void
+    public function testSchedulerConfig(): void
     {
         $base = ['YUDAO_DATABASE_URL' => 'mysql://u:p@h:3306/d', 'YUDAO_REDIS_URL' => 'redis://:p@h:6379/0'];
 
+        self::assertFalse(YudaoConfig::fromEnv($base)->jobClusterEnable);
+        self::assertTrue(YudaoConfig::fromEnv($base + ['YUDAO_JOB_CLUSTER_ENABLE' => 'true'])->jobClusterEnable);
         self::assertSame(1000, YudaoConfig::fromEnv($base)->jobReconcileIntervalMillis, '默认 1 秒');
         self::assertSame(250, YudaoConfig::fromEnv($base + ['YUDAO_JOB_RECONCILE_INTERVAL' => '250ms'])->jobReconcileIntervalMillis);
         self::assertSame(2000, YudaoConfig::fromEnv($base + ['YUDAO_JOB_RECONCILE_INTERVAL' => '2s'])->jobReconcileIntervalMillis);

@@ -10,6 +10,8 @@ use app\framework\db\ConnectionFactory;
 use app\framework\job\JobExecution;
 use app\framework\job\JobExecutor;
 use app\framework\job\JobHandlerRegistry;
+use app\framework\job\JobLease;
+use app\framework\redis\RedisConnection;
 use app\infra\job\JobLogService;
 use Psr\Log\LoggerInterface;
 use think\console\Command;
@@ -64,7 +66,12 @@ final class JobRunCommand extends Command
         pcntl_signal(SIGTERM, $terminate);
         pcntl_signal(SIGINT, $terminate);
 
-        $executor->run($execution);
+        $lease = null;
+        if ($config->jobClusterEnable) {
+            $token = $execution->leaseToken ?? throw new \RuntimeException('集群执行缺少租约令牌');
+            $lease = new JobLease(new RedisConnection($config), $execution->handlerName, $token);
+        }
+        $executor->run($execution, $lease);
 
         return 0;
     }

@@ -30,7 +30,7 @@ final class JobProcessSupervisor
     /**
      * 拉起执行进程并写入执行描述；起不来返回 false。
      */
-    public function start(JobExecution $execution): bool
+    public function start(JobExecution $execution, ?string $token = null): bool
     {
         $pipes = [];
         $process = @proc_open($this->command, [0 => ['pipe', 'r'], 1 => STDERR, 2 => STDERR], $pipes, $this->workingDirectory);
@@ -40,7 +40,7 @@ final class JobProcessSupervisor
             return false;
         }
         $status = proc_get_status($process);
-        $json = $execution->toJson();
+        $json = $execution->toJson($token);
         try {
             $written = @fwrite($pipes[0], $json);
         } finally {
@@ -103,6 +103,11 @@ final class JobProcessSupervisor
         }
 
         return $finished;
+    }
+
+    public function terminate(string $handler): void
+    {
+        proc_terminate($this->children[$handler]['process'], SIGTERM);
     }
 
     public function count(): int

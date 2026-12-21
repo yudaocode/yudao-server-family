@@ -54,6 +54,25 @@ final class JobSchedulerTest extends TestCase
         $this->scheduler->schedule($definition, CronExpression::parse($definition->cronExpression), $this->at($first));
     }
 
+    public function testBusyClusterLockKeepsManualRequestAndConsumesCronFire(): void
+    {
+        $now = $this->at('2026-12-14 12:00:01');
+        $definition = $this->definition(1);
+        $this->schedule($definition, '2026-12-14 12:00:01');
+        $this->scheduler->trigger($definition);
+        $times = [];
+        $busy = static function (JobDefinition $job, ?int $planned) use (&$times): string {
+            $times[] = $planned;
+
+            return 'busy';
+        };
+
+        self::assertSame([], $this->scheduler->tick($now, $busy));
+        self::assertSame([null, $now->getTimestamp()], $times);
+        self::assertEquals($now->modify('+1 second'), $this->scheduler->nextFire(1));
+        self::assertEquals([JobExecution::manual($definition)], $this->scheduler->tick($now, static fn(): string => 'ok'));
+    }
+
     public function testCronFiresWhenDueAndAdvances(): void
     {
         $this->schedule($this->definition(1, 'aJob', '* * * * * ?', 2, 500), '2026-12-14 12:00:01');

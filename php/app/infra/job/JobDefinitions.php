@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\infra\job;
 
+use app\framework\job\JobDefinition;
 use app\framework\job\JobDefinitionSource;
 use think\db\ConnectionInterface;
 
@@ -16,6 +17,11 @@ final class JobDefinitions implements JobDefinitionSource
         private readonly ConnectionInterface $conn,
         private readonly JobRepository $repository,
     ) {}
+
+    public function find(int $id): ?JobDefinition
+    {
+        return $this->repository->selectById($this->conn, $id)?->toDefinition();
+    }
 
     public function loadAll(): array
     {
