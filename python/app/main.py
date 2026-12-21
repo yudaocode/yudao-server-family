@@ -1,7 +1,7 @@
 """FastAPI 实例与中间件，以及单进程单 worker 的启动入口（`python -m app.main`）。
 
-装配在 `assembly`，路由注册在 `routes`，资源与停机顺序在 `lifecycle`。进程内的调度器和推送 Hub（后续阶段）只在
-单 worker 下成立，所以不开多进程。启动时先连接数据库与 Redis、只读检查表结构，失败直接退出；再绑定监听地址（端口 0
+装配在 `assembly`，路由注册在 `routes`，资源与停机顺序在 `lifecycle`。每进程单 worker，跨实例调度与广播推送分别配置。
+启动时先连接数据库与 Redis、只读检查表结构，失败直接退出；再绑定监听地址（端口 0
 取随机端口），在日志里输出实际地址。
 """
 
@@ -13,7 +13,7 @@ import os
 import socket
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
@@ -61,9 +61,15 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
         if services.sse_handler is not None:
             services.sse_handler.start()
         push_recheck.start()
-        await start_services(services)
-        yield
-        await shutdown_app()
+        try:
+            async with AsyncExitStack() as stack:
+                for sender in (services.ws_sender, services.sse_sender):
+                    if sender and sender.bus:
+                        await sender.bus.start(stack, resources.redis, sender.receive)
+                await start_services(services)
+                yield
+        finally:
+            await shutdown_app()
 
     app = FastAPI(
         title="yudao-server-python",
@@ -141,6 +147,8 @@ async def serve(config: Config) -> None:
     logging.getLogger(STARTUP_LOGGER).info("开始监听", extra={"addr": addr})
     try:
         await server.serve(sockets=[sock])
+        if not server.started:
+            raise RuntimeError("应用启动失败")
     finally:
         sock.close()
 

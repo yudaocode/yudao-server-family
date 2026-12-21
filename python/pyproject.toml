@@ -20,6 +20,9 @@ dependencies = [
     "paramiko>=3.5",
 ]
 
+[project.optional-dependencies]
+mq = ["aio-pika>=9", "aiokafka>=0.12", "rocketmq-client-remoting==0.0.1"]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3",
@@ -49,7 +52,7 @@ strict = true
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["asyncmy.*", "asyncpg", "asyncpg.*"]
+module = ["aiokafka.*", "aio_pika.*", "client.*", "common.*", "remoting.*", "asyncmy.*", "asyncpg", "asyncpg.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -78,5 +78,6 @@ def register_routes(app: FastAPI, services: Services, config: Config) -> RouteGr
     app.include_router(app_routes.router)
     if s.sse_handler is not None:
         s.sse_handler.register(app)
-    s.ws_handler.register(app)
+    if config.ws_enable:
+        s.ws_handler.register(app)
     return routes

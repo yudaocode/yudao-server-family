@@ -12,6 +12,7 @@ from app.framework.captcha.engine import CaptchaType
 from app.framework.config import parse_level
 from app.framework.db import DEFAULT_MAX_OPEN_CONNS, DatabaseUrlError, parse_database_url
 from app.framework.db.encryptor import DEFAULT_ENCRYPTOR_PASSWORD, Encryptor
+from app.framework.mq.broadcast import SenderConfig
 from app.framework.redis import RedisUrlError
 from app.framework.redis import validate_url as validate_redis_url
 from app.framework.security.push_recheck import DEFAULT_INTERVAL_MS as DEFAULT_PUSH_RECHECK_INTERVAL_MS
@@ -44,6 +45,9 @@ class Config:
     max_open_conns: int
     # yudao.access-log.enable：默认开启（Java 缺省开启；固定 Java 的 local profile 关闭）；错误日志没有开关
     access_log_enable: bool = True
+    ws_enable: bool = True
+    ws_bus: SenderConfig | None = None
+    sse_bus: SenderConfig | None = None
     job_cluster_enable: bool = False
     # yudao.sse.*：默认关闭（Java 基线 yudao.sse.enable=false）
     sse: SseConfig = field(default_factory=SseConfig)
@@ -223,7 +227,16 @@ def load_config(env: Mapping[str, str]) -> Config:
     except RedisUrlError as error:
         raise ConfigError(f"YUDAO_REDIS_URL {error}") from None
     sms_code_begin, sms_code_end = _sms_code_range(env)
+    try:
+        ws_bus = SenderConfig.read(env, "websocket")
+        sse_bus = SenderConfig.read(env, "sse")
+    except ValueError as error:
+        raise ConfigError(str(error)) from None
+    ws_enable = _bool(env, "YUDAO_WEBSOCKET_ENABLE", True)
     return Config(
+        ws_enable=ws_enable,
+        ws_bus=ws_bus if ws_enable and ws_bus.kind != "local" else None,
+        sse_bus=sse_bus if sse_bus.kind != "local" else None,
         database_url=database_url,
         redis_url=redis_url,
         host=host.strip("[]"),

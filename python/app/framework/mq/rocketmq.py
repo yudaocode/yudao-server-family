@@ -1,0 +1,51 @@
+"""RocketMQ 经典协议，SDK 的消费线程把消息交给 ASGI 事件循环。"""
+
+import asyncio
+from contextlib import AsyncExitStack
+from typing import Any
+from uuid import uuid4
+
+from client.consumer import DefaultMQPushConsumer
+from client.consumer_result import ConsumeConcurrentlyStatus
+from client.producer import DefaultMQProducer, SendStatus
+from common.message import Message
+from remoting.protocol.heartbeat import MessageModel
+
+from app.framework.mq.broadcast import Publish, Receive, SenderConfig
+
+
+async def start(stack: AsyncExitStack, config: SenderConfig, receive: Receive) -> Publish:
+    loop = asyncio.get_running_loop()
+
+    class Listener:
+        def consume_message(self, messages: list[Any], context: Any) -> Any:
+            for item in messages:
+                delivery = receive(bytes(item.body), item.get_property("tenant-id"))
+                asyncio.run_coroutine_threadsafe(delivery, loop).result()
+            return ConsumeConcurrentlyStatus.CONSUME_SUCCESS
+
+    producer = DefaultMQProducer(config.group + "-producer")
+    producer.set_namesrv_addr(config.address)
+    producer.set_instance_name(uuid4().hex)
+    stack.push_async_callback(asyncio.to_thread, producer.shutdown)
+    await asyncio.to_thread(producer.start)
+    consumer = DefaultMQPushConsumer(config.group)
+    consumer.set_instance_name(uuid4().hex)
+    consumer.set_namesrv_addr(config.address)
+    consumer.set_message_model(MessageModel.BROADCASTING)
+    consumer.subscribe(config.topic, "*")
+    consumer.set_message_listener(Listener())
+    stack.push_async_callback(asyncio.to_thread, consumer.shutdown)
+    await asyncio.to_thread(consumer.start)
+    if not consumer.assigned_queue_count():
+        raise RuntimeError("RocketMQ 未分配消费队列，请检查主题与 NameServer")
+
+    async def publish(body: bytes, headers: dict[str, str]) -> None:
+        message = Message(config.topic, body)
+        for key, value in headers.items():
+            message.set_user_property(key, value)
+        result = await asyncio.to_thread(producer.send, message, 3000)
+        if result.send_status != SendStatus.SEND_OK:
+            raise RuntimeError("RocketMQ 发送失败")
+
+    return publish

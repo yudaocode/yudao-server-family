@@ -10,9 +10,9 @@ Spring 6.2.19 `AbstractHandshakeHandler#doHandshake` 校验方法、Upgrade、Co
 from __future__ import annotations
 
 import asyncio
-import itertools
 import logging
 import re
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -159,7 +159,6 @@ class WebSocketHandler:
         self.manager = manager
         # 同一类型有多个监听时后登记的生效（Java 按类型放进 HashMap）
         self.listeners = {listener.message_type: listener for listener in listeners}
-        self._ids = itertools.count()
 
     def register(self, app: FastAPI) -> None:
         """Spring 的 WebSocket 处理器按路径匹配、不限方法，Spring Security 对这个路径整体放行，所以所有方法都进
@@ -198,7 +197,7 @@ class WebSocketHandler:
         if values and _CLIENT_ID.fullmatch(values[0]):
             client_id = values[0]
         await websocket.accept()
-        session = Session(format(next(self._ids), "x"), websocket, user.visiting(None), client_id, token)
+        session = Session(uuid.uuid4().hex, websocket, user.visiting(None), client_id, token)
         await self._close_replaced(session)
         self.manager.add(session)
         try:

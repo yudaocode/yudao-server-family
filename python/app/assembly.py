@@ -21,6 +21,7 @@ from app.framework.sse.manager import Manager as SseManager
 from app.framework.sse.sender import SseSender
 from app.framework.tasks import PostCommitTasks
 from app.framework.websocket.handler import WebSocketHandler
+from app.framework.websocket.message_bus import MessageBus
 from app.framework.websocket.sender import WebSocketSender
 from app.framework.websocket.session import SessionManager
 from app.infra.codegen.service import CodegenService
@@ -185,11 +186,16 @@ def build_services(config: Config, resources: Resources) -> Services:
     sse_handler: SseHandler | None = None
     if config.sse.enable:
         sse_manager = SseManager(config.sse.send_timeout)
-        sse_sender = SseSender(sse_manager, config.sse.send_timeout, config.sse.max_send_failures)
+        sse_sender = SseSender(
+            sse_manager,
+            config.sse.send_timeout,
+            config.sse.max_send_failures,
+            MessageBus(config.sse_bus, True) if config.sse_bus else None,
+        )
         sse_handler = SseHandler(sse_manager, config.sse, sse_sender)
-    # yudao.websocket.enable 默认开启，单节点（sender-type=local）
+    # yudao.websocket.enable 默认开启，默认本地投递
     ws_sessions = SessionManager()
-    ws_sender = WebSocketSender(ws_sessions)
+    ws_sender = WebSocketSender(ws_sessions, MessageBus(config.ws_bus, False) if config.ws_bus else None)
     ws_handler = WebSocketHandler(ws_sessions, [DemoListener(ws_sender)])
     return Services(
         tenants=tenants,
