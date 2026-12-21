@@ -119,6 +119,9 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
     if metadata and (is_postgres() or holder is None):
         raise ValueError("metadata 只用于 MySQL，且要给出持锁会话 holder")
     column = "query" if is_postgres() else ("r.PROCESSLIST_INFO" if holder is not None else "INFO")
+    maria_row_lock = holder is not None and not metadata and env("E2E_DB_KIND") == "mariadb"
+    if maria_row_lock:
+        column = "r.trx_query"
     # 不同驱动可能拆行、加标识符引号，或使用 LOCK IN SHARE MODE。
     # 仍须同时匹配操作、实际表、加锁子句，以及下方校验的持锁会话。
     quote = '"' if is_postgres() else "`"
@@ -138,6 +141,10 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
         blocked_by = f"AND {int(holder)} = ANY(pg_blocking_pids(pid)) " if holder is not None else ""
         sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
                f"AND wait_event_type = 'Lock' {blocked_by}AND ({like});")
+    elif env("E2E_DB_KIND") == "tidb":
+        from support.tidb import lock_wait_sql
+        sql = lock_wait_sql(table, holder, like)
+        query = _mysql_root
     elif metadata:
         schema = env("E2E_DB_NAME")
         sql = ("SELECT COUNT(*) FROM performance_schema.metadata_locks p "
@@ -148,6 +155,16 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
                f"WHERE p.OBJECT_TYPE = 'TABLE' AND p.OBJECT_SCHEMA = '{schema}' AND p.OBJECT_NAME = '{table}' "
                f"AND p.LOCK_STATUS = 'PENDING' AND b.PROCESSLIST_ID = {int(holder)} "
                f"AND r.PROCESSLIST_STATE = 'Waiting for table metadata lock' AND ({like});")
+        query = _mysql_root
+    elif maria_row_lock:
+        # MariaDB 只持共享锁的事务编号可能都为 0。等待方按请求锁编号关联，持锁方只认能唯一定位的事务。
+        sql = ("SELECT COUNT(*) FROM information_schema.innodb_lock_waits w "
+               "JOIN information_schema.innodb_locks l ON l.lock_id = w.requested_lock_id "
+               "JOIN information_schema.innodb_trx r ON r.trx_requested_lock_id = w.requested_lock_id "
+               "JOIN (SELECT trx_id, MAX(trx_mysql_thread_id) AS connection_id FROM information_schema.innodb_trx "
+               "WHERE trx_rows_locked > 0 GROUP BY trx_id HAVING COUNT(*) = 1) b ON b.trx_id = w.blocking_trx_id "
+               f"WHERE b.connection_id = {int(holder)} AND l.lock_table = '`{env('E2E_DB_NAME')}`.`{table}`' "
+               f"AND ({like});")
         query = _mysql_root
     elif holder is not None:
         sql = ("SELECT COUNT(*) FROM performance_schema.data_lock_waits w "

@@ -20,7 +20,7 @@ import urllib.parse
 
 from e2e_support import (
     RowLock, create_admin, create_menu, create_role, create_tenant, create_user, grant_menu, grant_role, is_postgres, request, lock_key,
-    root_admin, run_sql, sql_string, wait_blocked_update,
+    env, root_admin, run_sql, sql_string, wait_blocked_update,
 )
 
 from test_auth_login import PERMISSION_INFO, UNAUTHORIZED, bearer, login, tenant_headers
@@ -507,6 +507,8 @@ class GatedSession(HeldSession):
     """
 
     def __init__(self, before, after=None):
+        if env("E2E_DB_KIND") in ("mariadb", "tidb"):
+            before = before.replace("FOR SHARE", "LOCK IN SHARE MODE")
         self.gate = RowLock(None, None, lock_sql="SELECT 1")
         self.statement = f"DO GET_LOCK('{self.gate.name}', 60)"
         self.sql = f"BEGIN; {before}; {self.statement}; " + (f"{after}; " if after else "") + "COMMIT;"
@@ -521,8 +523,9 @@ class GatedSession(HeldSession):
                      "AND wait_event_type = 'Lock' AND wait_event = 'advisory' "
                      f"AND query LIKE '%pg_advisory_xact_lock(0, {lock_key(self.gate.name)})%';")
         else:
+            state = "" if env("E2E_DB_KIND") == "tidb" else "AND STATE = 'User lock' "
             probe = ("SELECT ID FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() "
-                     f"AND STATE = 'User lock' AND INFO LIKE '%GET_LOCK(%{self.gate.name}%';")
+                     f"{state}AND INFO LIKE '%GET_LOCK(%{self.gate.name}%';")
         return [int(row[0]) for row in run_sql(probe, rewrite=False) if row and row[0]]
 
     def sleeping(self):
@@ -722,11 +725,13 @@ class DeptLockCase(unittest.TestCase):
         self.lock = f"SELECT id FROM system_dept WHERE id = {self.dept} FOR UPDATE"
 
     def row_locked(self):
-        """另一个会话 NOWAIT 取这一行的写锁：取不到（MySQL 3572，PostgreSQL 55P03）为 True。"""
+        """另一个会话 NOWAIT 取这一行的写锁：取不到（MySQL 3572，MariaDB 1205，PostgreSQL 55P03）为 True。"""
         try:
             run_sql(f"BEGIN; {self.lock} NOWAIT; COMMIT;")
         except RuntimeError as error:
-            self.assertRegex(str(error), "3572|could not obtain lock")
+            expected = (r"ERROR 1205 \(HY000\).*Lock wait timeout exceeded"
+                        if env("E2E_DB_KIND") == "mariadb" else "3572|could not obtain lock")
+            self.assertRegex(str(error), expected)
             return True
         return False
 
