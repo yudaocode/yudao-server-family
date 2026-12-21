@@ -22,9 +22,14 @@ type {{.Go.Struct}}SaveReqVO struct {
 {{end}}
 }
 
+{{if .TreeParent}}
+// {{.Go.Struct}}ListReqVO {{comment .Table.ClassComment}}列表 Request VO。
+type {{.Go.Struct}}ListReqVO struct {
+{{else}}
 // {{.Go.Struct}}PageReqVO {{comment .Table.ClassComment}}分页 Request VO。
 type {{.Go.Struct}}PageReqVO struct {
 	Page web.PageParam
+{{end}}
 {{range .Go.PageColumns}}
 	{{.Go.Field}} {{.Go.QueryType}} // {{comment .ColumnComment}}
 {{end}}
@@ -86,9 +91,15 @@ func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodPost, {{quote (print .BaseURL "/create")}}, {{.Access "create"}}, h.create)
 	routes.Handle(http.MethodPut, {{quote (print .BaseURL "/update")}}, {{.Access "update"}}, h.update)
 	routes.Handle(http.MethodDelete, {{quote (print .BaseURL "/delete")}}, {{.Access "delete"}}, h.delete)
+{{if not .TreeParent}}
 	routes.Handle(http.MethodDelete, {{quote (print .BaseURL "/delete-list")}}, {{.Access "delete"}}, h.deleteList)
+{{end}}
 	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/get")}}, {{.Access "query"}}, h.get)
+{{if .TreeParent}}
+	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/list")}}, {{.Access "query"}}, h.list)
+{{else}}
 	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/page")}}, {{.Access "query"}}, h.page)
+{{end}}
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -134,6 +145,7 @@ func (h *Handler) delete(c *gin.Context) {
 	web.RespondTrue(c, h.service.Delete{{.Go.Struct}}(c.Request.Context(), ts, web.Operator(c), id))
 }
 
+{{if not .TreeParent}}
 func (h *Handler) deleteList(c *gin.Context) {
 	ids, err := web.IDs(c)
 	if err != nil {
@@ -148,6 +160,7 @@ func (h *Handler) deleteList(c *gin.Context) {
 	web.RespondTrue(c, h.service.Delete{{.Go.Struct}}List(c.Request.Context(), ts, web.Operator(c), ids.Values))
 }
 
+{{end}}
 func (h *Handler) get(c *gin.Context) {
 	id, err := web.ID(c)
 	if err != nil {
@@ -168,9 +181,15 @@ func (h *Handler) get(c *gin.Context) {
 	web.Respond(c, &resp, nil)
 }
 
+{{if .TreeParent}}
+func (h *Handler) list(c *gin.Context) {
+	b := web.BindQuery(c)
+	req := &{{.Go.Struct}}ListReqVO{}
+{{else}}
 func (h *Handler) page(c *gin.Context) {
 	b := web.BindQuery(c)
 	req := &{{.Go.Struct}}PageReqVO{Page: b.Page(true)}
+{{end}}
 {{range .Go.PageColumns}}
 	req.{{.Go.Field}} = {{.Go.QueryBind}}
 {{end}}
@@ -183,6 +202,6 @@ func (h *Handler) page(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	resp, err := h.service.Get{{.Go.Struct}}Page(c.Request.Context(), ts, req)
+	resp, err := h.service.Get{{.Go.Struct}}{{if .TreeParent}}List{{else}}Page{{end}}(c.Request.Context(), ts, req)
 	web.Respond(c, resp, err)
 }

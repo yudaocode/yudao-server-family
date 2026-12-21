@@ -9,7 +9,18 @@
     >
 <%range .Columns%>
     <%if or .CreateOperation .UpdateOperation%>
-        <%if and (eq .HTMLType "input") (not .PrimaryKey)%>
+        <%if eq . $.TreeParent%>
+      <el-form-item label="<%.ColumnComment%>" prop="<%.JavaField%>">
+        <el-tree-select
+          v-model="formData.<%.JavaField%>"
+          :data="<%$.ClassNameVar%>Tree"
+          :props="{ ...defaultProps, label: '<%$.TreeName.JavaField%>' }"
+          check-strictly
+          default-expand-all
+          placeholder="请选择<%.ColumnComment%>"
+        />
+      </el-form-item>
+        <%else if and (eq .HTMLType "input") (not .PrimaryKey)%>
       <el-form-item label="<%.ColumnComment%>" prop="<%.JavaField%>">
         <el-input v-model="formData.<%.JavaField%>" placeholder="请输入<%.ColumnComment%>" />
       </el-form-item>
@@ -96,6 +107,9 @@
 </template>
 <script setup lang="ts">
 import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
+<%if .TreeParent%>
+import { defaultProps, handleTree } from '@/utils/tree'
+<%end%>
 import { <%.SimpleClassName%>Api, <%.SimpleClassName%> } from '@/api/<%.Table.ModuleName%>/<%.Table.BusinessName%>'
 
 /** <%.Table.ClassComment%> 表单 */
@@ -135,6 +149,9 @@ const formRules = reactive({
 <%end%>
 })
 const formRef = ref() // 表单 Ref
+<%if .TreeParent%>
+const <%.ClassNameVar%>Tree = ref()
+<%end%>
 
 /** 打开弹窗 */
 const open = async (type: string, id?: number) => {
@@ -142,6 +159,14 @@ const open = async (type: string, id?: number) => {
   dialogTitle.value = t('action.' + type)
   formType.value = type
   resetForm()
+<%if .TreeParent%>
+  const nodes = await <%.SimpleClassName%>Api.get<%.SimpleClassName%>List()
+  <%.ClassNameVar%>Tree.value = [{
+    id: 0,
+    <%.TreeName.JavaField%>: '顶级<%.Table.ClassComment%>',
+    children: handleTree(nodes, 'id', '<%.TreeParent.JavaField%>')
+  }]
+<%end%>
   // 修改时，设置数据
   if (id) {
     formLoading.value = true

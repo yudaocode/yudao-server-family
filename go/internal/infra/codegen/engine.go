@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/format"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -18,9 +19,9 @@ import (
 
 // 代码生成引擎，对应 Java CodegenEngine（Velocity 模板）。模板用标准库 text/template 改写，经 embed 内嵌：
 // Vue、TypeScript 与 SQL 模板用 `<% %>` 分隔符（避免与 Vue 的 `{{ }}` 冲突），Go 模板用默认的 `{{ }}`。
-// 首版只支持 Vue3 Element Plus（frontType 20）与单表（ONE）、子表单独生成（SUB）两种模板类型；Java 配置
+// Vue3 Element Plus（frontType 20）支持单表（ONE）、树表（TREE）和子表单独生成（SUB）；Java 配置
 // 固定为 deleteBatchEnable=true、importEnable=false、unitTestEnable=false、voType=VO（yudao-server 的
-// application.yaml），模板按这组取值展开。后端生成 Go 代码代替 Java 代码；sql/sql.sql 与三个 Vue 文件与 Java
+// application.yaml），模板按这组取值展开。后端生成 Go 代码代替 Java 代码；单表的 sql/sql.sql 与三个 Vue 文件与 Java
 // 逐字节一致（testdata 对照 Java 实跑）。
 
 //go:embed templates
@@ -33,7 +34,7 @@ const (
 )
 
 // errUnsupportedTemplate 首版不支持的前端类型或模板类型，按「功能未实现」返回。
-var errUnsupportedTemplate = errors.New("代码生成首版只支持 Vue3 Element Plus 的单表与子表模板")
+var errUnsupportedTemplate = errors.New("代码生成只支持 Vue3 Element Plus 的单表、树表与子表模板")
 
 // genFile 生成的一个文件；按 Java 的生成顺序排列。
 type genFile struct {
@@ -169,6 +170,7 @@ type genContext struct {
 	Table                        genTable
 	Columns                      []*genColumn
 	PrimaryColumn                *genColumn
+	TreeParent, TreeName         *genColumn
 	SimpleClassName              string
 	SimpleClassNameUnderlineCase string
 	ClassNameVar                 string
@@ -274,7 +276,7 @@ func (c *genColumn) usesAttrName() bool {
 	return c.ListOperation || c.ListOperationResult || c.CreateOperation || c.UpdateOperation
 }
 
-// newGenContext CodegenEngine#initBindingMap（单表、子表单独生成）。
+// newGenContext CodegenEngine#initBindingMap。
 func newGenContext(dbType string, table model.CodegenTable, columns []model.CodegenColumn) (*genContext, error) {
 	ctx := &genContext{
 		Table: genTable{
@@ -297,10 +299,21 @@ func newGenContext(dbType string, table model.CodegenTable, columns []model.Code
 		if c.JavaField == "" && c.usesAttrName() {
 			return nil, fmt.Errorf("字段 %s 的 Java 属性名为空，无法生成代码", column.ColumnName)
 		}
+		if table.TemplateType == enums.CodegenTemplateTypeTree {
+			if table.TreeParentColumnID != nil && *table.TreeParentColumnID == column.ID {
+				ctx.TreeParent = c
+			}
+			if table.TreeNameColumnID != nil && *table.TreeNameColumnID == column.ID {
+				ctx.TreeName = c
+			}
+		}
 		ctx.Columns = append(ctx.Columns, c)
 		if ctx.PrimaryColumn == nil && c.PrimaryKey {
 			ctx.PrimaryColumn = c
 		}
+	}
+	if table.TemplateType == enums.CodegenTemplateTypeTree && (ctx.TreeParent == nil || ctx.TreeName == nil) {
+		return nil, exception.InvalidParam(fmt.Sprintf("树表 %s 的父级列或名称列不存在", table.TableName))
 	}
 	// 去掉指定前缀，将 TestDictType 转换成 DictType（类名与模块名相同时保留）
 	ctx.SimpleClassName = table.ClassName
@@ -317,13 +330,22 @@ func newGenContext(dbType string, table model.CodegenTable, columns []model.Code
 		ctx.Functions = append(ctx.Functions, genFunction{Name: name, Op: []string{"query", "create", "update", "delete", "export"}[index], Count: index + 1})
 	}
 	ctx.Go = newGoContext(ctx)
+	if ctx.TreeParent != nil {
+		// 树校验直接读取保存请求的两个字段，并沿 Long 主键查询父节点。
+		if !slices.Contains(ctx.Go.SaveColumns, ctx.TreeParent) || ctx.TreeParent.Go.ReqType != "*int64" {
+			return nil, exception.InvalidParam("树表父级列必须是可编辑的 Long 类型字段")
+		}
+		if !slices.Contains(ctx.Go.SaveColumns, ctx.TreeName) {
+			return nil, exception.InvalidParam("树表名称列必须是可编辑字段")
+		}
+	}
 	return ctx, nil
 }
 
-// supportsTemplate 首版支持的组合：Vue3 Element Plus，单表或子表单独生成。
+// supportsTemplate 当前可生成的前端与表组合。
 func supportsTemplate(table model.CodegenTable) bool {
 	return table.FrontType == frontTypeVue3ElementPlus &&
-		(table.TemplateType == enums.CodegenTemplateTypeOne || table.TemplateType == enums.CodegenTemplateTypeSub)
+		(table.TemplateType == enums.CodegenTemplateTypeOne || table.TemplateType == enums.CodegenTemplateTypeTree || table.TemplateType == enums.CodegenTemplateTypeSub)
 }
 
 // execute CodegenEngine#execute：先后端（Go 代替 Java）与 sql/sql.sql，再前端。

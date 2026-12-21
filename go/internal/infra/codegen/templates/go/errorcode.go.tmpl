@@ -7,3 +7,12 @@ import "yudao-server-family/go/internal/framework/common/exception"
 
 // {{.Go.ErrNotExists}} {{comment .Table.ClassComment}}不存在。
 var {{.Go.ErrNotExists}} = exception.ErrorCode{Code: 1_000_000_000 /* TODO 补充编号 */, Msg: {{quote (print .Table.ClassComment "不存在")}}}
+{{if .TreeParent}}
+var (
+	{{.Go.Struct}}HasChildren = exception.ErrorCode{Code: 1_000_000_001, Msg: {{quote (print "存在存在子" .Table.ClassComment "，无法删除")}}}
+	{{.Go.Struct}}ParentNotExists = exception.ErrorCode{Code: 1_000_000_002, Msg: {{quote (print "父级" .Table.ClassComment "不存在")}}}
+	{{.Go.Struct}}ParentError = exception.ErrorCode{Code: 1_000_000_003, Msg: {{quote (print "不能设置自己为父" .Table.ClassComment)}}}
+	{{.Go.Struct}}NameDuplicate = exception.ErrorCode{Code: 1_000_000_004, Msg: {{quote (print "已经存在该" .TreeName.ColumnComment "的" .Table.ClassComment)}}}
+	{{.Go.Struct}}ParentIsChild = exception.ErrorCode{Code: 1_000_000_005, Msg: {{quote (print "不能设置自己的子" .Table.ClassName "为父" .Table.ClassName)}}}
+)
+{{end}}

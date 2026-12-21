@@ -40,6 +40,11 @@ func (s *Service) Create{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, ope
 	if err != nil {
 		return 0, err
 	}
+{{if .TreeParent}}
+	if err := s.validateTree(ctx, ts, nil, req); err != nil {
+		return 0, err
+	}
+{{end}}
 	row := &{{.Go.Struct}}{TenantID: tenantID}
 	if req.{{.Go.PKField}} != nil {
 		row.ID = *req.{{.Go.PKField}}
@@ -61,6 +66,11 @@ func (s *Service) Update{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, ope
 	if err := s.validate{{.Go.Struct}}Exists(ctx, ts, req.{{.Go.PKField}}); err != nil {
 		return err
 	}
+{{if .TreeParent}}
+	if err := s.validateTree(ctx, ts, req.{{.Go.PKField}}, req); err != nil {
+		return err
+	}
+{{end}}
 	values := map[string]any{}
 {{range .Go.SaveColumns}}
 	{{.Go.UpdateStmt}}
@@ -74,10 +84,60 @@ func (s *Service) Delete{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, ope
 	if err := s.validate{{.Go.Struct}}Exists(ctx, ts, &id); err != nil {
 		return err
 	}
+{{if .TreeParent}}
+	var count int64
+	if err := query(ctx, s.db, ts).Where({{quote (print .TreeParent.ColumnName " = ?")}}, id).Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return exception.New({{.Go.Struct}}HasChildren)
+	}
+{{end}}
 	_, err := db.MarkDeletedBy(query(ctx, s.db, ts).Where({{quote (print .Go.PrimaryColumn " = ?")}}, id), Table, operator)
 	return err
 }
 
+{{if .TreeParent}}
+// validateTree 校验父级关系与同级名称。每次读取都限定在当前租户的有效记录中。
+func (s *Service) validateTree(ctx context.Context, ts tenant.Scope, id *int64, req *{{.Go.Struct}}SaveReqVO) error {
+	parentID := req.{{.TreeParent.Go.Field}}
+	visited := make(map[int64]bool)
+	for parentID != nil && *parentID != 0 {
+		if id != nil && *id == *parentID {
+			if len(visited) == 0 {
+				return exception.New({{.Go.Struct}}ParentError)
+			}
+			return exception.New({{.Go.Struct}}ParentIsChild)
+		}
+		if visited[*parentID] {
+			return exception.New({{.Go.Struct}}ParentIsChild)
+		}
+		parent, err := s.Get{{.Go.Struct}}(ctx, ts, *parentID)
+		if err != nil {
+			return err
+		}
+		if parent == nil {
+			if len(visited) == 0 {
+				return exception.New({{.Go.Struct}}ParentNotExists)
+			}
+			break
+		}
+		if id == nil {
+			break
+		}
+		visited[*parentID] = true
+		parentID = parent.{{.TreeParent.Go.Field}}
+	}
+	sibling, err := firstOf(query(ctx, s.db, ts).Where({{quote (print .TreeParent.ColumnName " = ? AND " .TreeName.ColumnName " = ?")}}, req.{{.TreeParent.Go.Field}}, req.{{.TreeName.Go.Field}}))
+	if err != nil {
+		return err
+	}
+	if sibling != nil && (id == nil || *id != sibling.ID) {
+		return exception.New({{.Go.Struct}}NameDuplicate)
+	}
+	return nil
+}
+{{else}}
 // Delete{{.Go.Struct}}List 批量删除{{comment .Table.ClassComment}}：不校验是否存在，空集合什么都不做。
 func (s *Service) Delete{{.Go.Struct}}List(ctx context.Context, ts tenant.Scope, operator *int64, ids []int64) error {
 	if len(ids) == 0 {
@@ -87,6 +147,7 @@ func (s *Service) Delete{{.Go.Struct}}List(ctx context.Context, ts tenant.Scope,
 	return err
 }
 
+{{end}}
 func (s *Service) validate{{.Go.Struct}}Exists(ctx context.Context, ts tenant.Scope, id *int64) error {
 	if id == nil {
 		return exception.New({{.Go.ErrNotExists}})
@@ -106,6 +167,22 @@ func (s *Service) Get{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, id int
 	return firstOf(query(ctx, s.db, ts).Where({{quote (print .Go.PrimaryColumn " = ?")}}, id))
 }
 
+{{if .TreeParent}}
+// Get{{.Go.Struct}}List 获得{{comment .Table.ClassComment}}列表，树形结构由前端组装。
+func (s *Service) Get{{.Go.Struct}}List(ctx context.Context, ts tenant.Scope, req *{{.Go.Struct}}ListReqVO) ([]{{.Go.Struct}}RespVO, error) {
+	var rows []{{.Go.Struct}}
+	q := query(ctx, s.db, ts)
+{{range .Go.PageColumns}}
+{{if .Go.Condition}}
+	{{.Go.Condition}}
+{{end}}
+{{end}}
+	if err := q.Order({{quote (print .Go.PrimaryColumn " DESC")}}).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return web.MapList(rows, RespOf), nil
+}
+{{else}}
 // Get{{.Go.Struct}}Page 获得{{comment .Table.ClassComment}}分页，按编号倒序。
 func (s *Service) Get{{.Go.Struct}}Page(ctx context.Context, ts tenant.Scope, req *{{.Go.Struct}}PageReqVO) (web.PageResult[{{.Go.Struct}}RespVO], error) {
 	var rows []{{.Go.Struct}}
@@ -123,3 +200,4 @@ func (s *Service) Get{{.Go.Struct}}Page(ctx context.Context, ts tenant.Scope, re
 	}
 	return web.MapPage(total, rows, RespOf), nil
 }
+{{end}}
