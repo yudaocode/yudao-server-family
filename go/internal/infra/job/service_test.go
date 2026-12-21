@@ -13,6 +13,9 @@ import (
 	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
 
+	"yudao-server-family/go/internal/framework/common/exception"
+	fwjob "yudao-server-family/go/internal/framework/job"
+	"yudao-server-family/go/internal/infra/enums"
 	"yudao-server-family/go/internal/infra/model"
 )
 
@@ -118,5 +121,28 @@ func TestInsertedRowMatchesWrittenColumns(t *testing.T) {
 		if !strings.Contains(got, part) {
 			t.Errorf("缺少条件 %q：%s", part, got)
 		}
+	}
+}
+
+func TestCronValidationAndFirstFire(t *testing.T) {
+	var serviceErr *exception.ServiceError
+	if _, err := validateCronExpression("invalid"); !errors.As(err, &serviceErr) || serviceErr.Code != enums.JobCronExpressionValid.Code {
+		t.Fatalf("非法表达式应返回业务错误，实际 %v", err)
+	}
+	s := &Service{scheduler: fwjob.NewScheduler(nil, nil, time.UTC)}
+	expired, err := validateCronExpression("0 0 0 1 1 ? 2000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.validateWillFire(expired); err == nil || errors.As(err, &serviceErr) {
+		t.Fatalf("已过期的合法表达式应返回系统异常，实际 %v", err)
+	}
+	daily, err := validateCronExpression("0 0 0 * * ?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.validateWillFire(daily)
+	if err != nil || plan.cron != daily || plan.first.IsZero() {
+		t.Fatalf("应复用已解析的表达式并取得首次触发时间，实际 %v %v", plan, err)
 	}
 }

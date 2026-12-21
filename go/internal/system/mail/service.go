@@ -6,9 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"runtime/debug"
 	"strings"
-	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -18,6 +16,7 @@ import (
 	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/mq"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
@@ -40,9 +39,9 @@ type UserMailLookup func(ctx context.Context, userID int64, userType int) (*stri
 // Java 按编号缓存账号（Redis mail_account）、按编码缓存模板（Redis mail_template），修改、删除时清理；Go 每次查库，经接口的
 // 结果相同（go/AGENTS.md 第 13 节）。
 type Service struct {
-	db      *gorm.DB
-	config  Config
-	sending inflight
+	db     *gorm.DB
+	config Config
+	events *mq.Local
 	// stopped 停止服务时取消，正在进行的后台发送随之关闭连接
 	stopped context.Context
 	stop    context.CancelFunc
@@ -54,7 +53,9 @@ func NewService(gdb *gorm.DB, config Config) *Service {
 		config.Location = time.Local
 	}
 	stopped, stop := context.WithCancel(context.Background())
-	return &Service{db: gdb, config: config, stopped: stopped, stop: stop}
+	s := &Service{db: gdb, config: config, events: mq.NewLocal(), stopped: stopped, stop: stop}
+	mq.Subscribe(s.events, s.doSendMail)
+	return s
 }
 
 // stopGrace 停止服务时取消后台发送后，再等它们收尾的时间。
@@ -62,74 +63,16 @@ const stopGrace = time.Second
 
 // Wait 等待进行中的后台发送结束（停止服务时用）。ctx 结束时取消仍在进行的发送（关闭 SMTP 连接，日志保持 INIT，与 Java
 // 进程退出时一样），再最多等 stopGrace 让它们退出，返回 false。ctx 已经结束而没有在途发送时返回 true，不误报，也不取消
-// 之后的发送。不留下等待的协程（见 inflight）。
+// 之后的发送。不留下等待的协程（见 mq.Local.Wait）。
 func (s *Service) Wait(ctx context.Context) bool {
-	if s.sending.wait(ctx) {
+	if s.events.Wait(ctx) {
 		return true
 	}
 	s.stop()
 	grace, cancel := context.WithTimeout(context.Background(), stopGrace)
 	defer cancel()
-	s.sending.wait(grace)
+	s.events.Wait(grace)
 	return false
-}
-
-// inflight 在途的后台发送数，计数归零时关闭 idle。不用 sync.WaitGroup：它要求计数从 0 增加的 Add 先于 Wait，而停机
-// 时 HTTP 排空超时之后仍在执行的请求可能在 Wait 期间或之后再发起发送；WaitGroup.Wait 也没法随 ctx 结束，只能另起协程
-// 等待，Wait 返回后协程仍在，与之后的 Add 构成数据竞争（同短信 sms.inflight）。
-type inflight struct {
-	mu    sync.Mutex
-	count int
-	idle  chan struct{} // count 从 0 变为 1 时新建，归零时关闭
-	// expired 只供测试，生产为 nil：wait 走到 ctx 分支之后、锁内判断之前调用，用来在这两步之间确定地切换批次
-	expired func()
-}
-
-func (f *inflight) add() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.count == 0 {
-		f.idle = make(chan struct{})
-	}
-	f.count++
-}
-
-func (f *inflight) done() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.count--
-	if f.count == 0 {
-		close(f.idle)
-	}
-}
-
-// wait 等到计数归零（返回 true）；ctx 先结束时，等待开始时那一批已经结束（见 settled）也返回 true，否则 false。之后
-// 新发起的发送不影响已经归零的这一次等待（同 WaitGroup）。
-func (f *inflight) wait(ctx context.Context) bool {
-	f.mu.Lock()
-	if f.count == 0 {
-		f.mu.Unlock()
-		return true
-	}
-	idle := f.idle
-	f.mu.Unlock()
-	select {
-	case <-idle:
-		return true
-	case <-ctx.Done():
-	}
-	if f.expired != nil {
-		f.expired()
-	}
-	return f.settled(idle)
-}
-
-// settled 等待开始时那一批（idle）是否已经结束：计数此刻为零，或已开始新的一批（新的 idle 只在归零之后才建）。在锁内
-// 一次判断：7e408d0 先在锁外查 idle、再在锁内读计数，旧的一批恰在两步之间归零、新的一批随即开始时返回 false。
-func (f *inflight) settled(idle chan struct{}) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.count == 0 || f.idle != idle
 }
 
 func accountQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
@@ -510,31 +453,22 @@ func (s *Service) SendSingleMail(ctx context.Context, operator *int64, toMails, 
 	}
 	if isSend {
 		message := outgoing{
-			logID: logID, accountID: account.ID, nickname: template.Nickname, title: title, content: content,
+			operator: operator, logID: logID, accountID: account.ID, nickname: template.Nickname, title: title, content: content,
 			to: to.list, cc: cc.list, bcc: bcc.list,
 		}
-		s.background(ctx, logID, func(sendCtx context.Context) { s.doSendMail(sendCtx, operator, message) })
+		mq.Publish(ctx, s.events, message)
 	}
 	return logID, nil
 }
 
-// background 在后台执行一次发送：计入 Wait 等待的数量；不随请求取消，停止服务时取消；panic 只记日志（类型与调用栈），
-// 不让进程退出（Java 在 MQ 消费线程里，异常不影响服务），邮件日志保持当时的状态。
-func (s *Service) background(ctx context.Context, logID int64, send func(context.Context)) {
-	s.sending.add()
-	go func() {
-		defer s.sending.done()
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				slog.Error("后台发送邮件异常", "logId", logID, "panic", fmt.Sprintf("%T", recovered), "stack", string(debug.Stack()))
-			}
-		}()
-		sendCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		defer cancel()
-		stopCancel := context.AfterFunc(s.stopped, cancel)
-		defer stopCancel()
-		send(sendCtx)
-	}()
+// sendContext 事件已脱离请求的取消信号，只在停机等待超时时中断 SMTP。
+func (s *Service) sendContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	sendCtx, cancel := context.WithCancel(ctx)
+	stopCancel := context.AfterFunc(s.stopped, cancel)
+	return sendCtx, func() {
+		stopCancel()
+		cancel()
+	}
 }
 
 // mailSet LinkedHashSet<String>：保持首次出现的顺序，只收 Validator.isEmail 合法的地址。
@@ -625,6 +559,7 @@ func (s *Service) createMailLog(ctx context.Context, operator *int64, userID *in
 
 // outgoing MailSendMessage：后台发送需要的内容。
 type outgoing struct {
+	operator    *int64
 	logID       int64
 	accountID   int64
 	nickname    *string
@@ -652,7 +587,9 @@ func smtpAccountOf(account *model.MailAccount) SMTPAccount {
 
 // doSendMail MailSendServiceImpl#doSendMail：重新读取账号（读不到时 Java 在 try 之外抛出，日志停在 INIT）；发送成功写
 // SUCCESS 与 Message-ID，失败写 FAILURE 与固定格式的原因。停止服务取消的发送不写结果，日志保持 INIT。
-func (s *Service) doSendMail(ctx context.Context, operator *int64, message outgoing) {
+func (s *Service) doSendMail(ctx context.Context, message outgoing) {
+	ctx, cancel := s.sendContext(ctx)
+	defer cancel()
 	account, err := s.GetMailAccount(ctx, message.accountID)
 	if err == nil && account == nil {
 		err = exception.New(enums.MailAccountNotExists)
@@ -684,7 +621,7 @@ func (s *Service) doSendMail(ctx context.Context, operator *int64, message outgo
 		values["send_status"] = enums.MailSendStatusSuccess
 		values["send_message_id"] = messageID
 	}
-	if _, err := db.Updates(logQuery(ctx, s.db).Where("id = ?", message.logID), values, operator); err != nil {
+	if _, err := db.Updates(logQuery(ctx, s.db).Where("id = ?", message.logID), values, message.operator); err != nil {
 		slog.Error("更新邮件日志失败", "logId", message.logID, "error", err)
 	}
 }

@@ -91,3 +91,28 @@ func TestWaitAfterExpiredThenPublishAgain(t *testing.T) {
 		t.Fatalf("全部消费: %d", sent.Load())
 	}
 }
+
+// TestWaitSettledAcrossGenerations 同短信：等待开始时的那一批在 ctx 结束后、锁内判断之前归零且随即开始了新的一批，
+// 这一次等待算已结束；新的一批在途时以它开始的等待仍为未结束，归零后为结束。
+func TestWaitSettledAcrossGenerations(t *testing.T) {
+	var f inflight
+	f.add()
+	f.mu.Lock()
+	first := f.idle
+	f.mu.Unlock()
+	f.done()
+	f.add()
+	if !f.settled(first) {
+		t.Fatal("等待的那一批已归零，之后开始的发送不应让它返回 false")
+	}
+	f.mu.Lock()
+	second := f.idle
+	f.mu.Unlock()
+	if f.settled(second) {
+		t.Fatal("新的一批仍在途")
+	}
+	f.done()
+	if !f.settled(second) {
+		t.Fatal("新的一批已归零")
+	}
+}

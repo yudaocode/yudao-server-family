@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"yudao-server-family/go/internal/framework/mq"
 	"yudao-server-family/go/internal/system/model"
 )
 
@@ -42,10 +43,21 @@ func TestWaitExpiredWithoutPending(t *testing.T) {
 	}
 }
 
+// 用可控的事件监听器验证邮件服务的停机时序，不连接 SMTP。
+func newTestSender() *Service {
+	s := NewService(nil, Config{})
+	mq.Subscribe(s.events, func(ctx context.Context, send func(context.Context)) {
+		ctx, cancel := s.sendContext(ctx)
+		defer cancel()
+		send(ctx)
+	})
+	return s
+}
+
 // TestBackgroundRecoversAndStops 后台发送 panic 不影响进程、Wait 照常返回；停止服务时取消仍在进行的发送。
 func TestBackgroundRecoversAndStops(t *testing.T) {
-	s := NewService(nil, Config{})
-	s.background(context.Background(), 1, func(context.Context) { panic("boom") })
+	s := newTestSender()
+	mq.Publish(context.Background(), s.events, func(context.Context) { panic("boom") })
 	waitCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if !s.Wait(waitCtx) {
@@ -54,7 +66,7 @@ func TestBackgroundRecoversAndStops(t *testing.T) {
 
 	requestCtx, requestCancel := context.WithCancel(context.Background())
 	canceled := make(chan bool, 1)
-	s.background(requestCtx, 2, func(ctx context.Context) {
+	mq.Publish(requestCtx, s.events, func(ctx context.Context) {
 		requestCancel() // 请求结束不影响后台发送
 		if ctx.Err() != nil {
 			canceled <- false
@@ -78,34 +90,18 @@ func TestBackgroundRecoversAndStops(t *testing.T) {
 	}
 }
 
-// TestWaitSettledAcrossGenerations 同短信：等待开始时的那一批在 ctx 结束后、锁内判断之前归零且随即开始了新的一批，
-// 这一次等待算已结束；新的一批在途时以它开始的等待仍为未结束，归零后为结束。
-func TestWaitSettledAcrossGenerations(t *testing.T) {
-	var f inflight
-	f.add()
-	f.mu.Lock()
-	first := f.idle
-	f.mu.Unlock()
-	f.done()
-	f.add()
-	if !f.settled(first) {
-		t.Fatal("等待的那一批已归零，之后开始的发送不应让它返回 false")
-	}
-	f.mu.Lock()
-	second := f.idle
-	f.mu.Unlock()
-	if f.settled(second) {
-		t.Fatal("新的一批仍在途")
-	}
-	f.done()
-	if !f.settled(second) {
-		t.Fatal("新的一批已归零")
-	}
+// 在 Wait 已记录在途批次、即将检查取消信号时切换批次。
+type waitContext struct {
+	context.Context
+	beforeDone func()
 }
 
-// TestWaitExpiredAcrossGenerations 经公开的 Wait 与真实的 background 固定 9e9c27e 复核要求的交错（同短信）：期限在调用
-// 前已过、等待开始时那一批仍在途，在 ctx 分支与锁内判断之间（expired 钩子）切换批次。邮件的 Wait 返回 false 时取消
-// 全部在途发送（含并入同一批的新发送），返回 true 时不取消：那一批归零后新开始的一批照常发送。
+func (c waitContext) Done() <-chan struct{} {
+	c.beforeDone()
+	return c.Context.Done()
+}
+
+// TestWaitExpiredAcrossGenerations 等待开始时的那一批已归零后，新发起的发送不应被取消。
 func TestWaitExpiredAcrossGenerations(t *testing.T) {
 	expired, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -123,24 +119,30 @@ func TestWaitExpiredAcrossGenerations(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			s := NewService(nil, Config{})
+			s := newTestSender()
 			releaseOld, releaseNew := make(chan struct{}), make(chan struct{})
 			newResult := make(chan error, 1)
-			s.background(context.Background(), 1, func(ctx context.Context) {
+			mq.Publish(context.Background(), s.events, func(ctx context.Context) {
 				select {
 				case <-releaseOld:
 				case <-ctx.Done():
 				}
 			})
-			oldReleased := false
+			oldReleased, started := false, false
 			finishOld := func() {
 				oldReleased = true
-				before := inflightCount(&s.sending)
 				close(releaseOld)
-				waitInflightCount(t, &s.sending, before-1)
+				if !started {
+					ctx, stop := context.WithTimeout(context.Background(), time.Second)
+					defer stop()
+					if !s.events.Wait(ctx) {
+						t.Fatal("原有发送应已结束")
+					}
+				}
 			}
 			start := func() {
-				s.background(context.Background(), 2, func(ctx context.Context) {
+				started = true
+				mq.Publish(context.Background(), s.events, func(ctx context.Context) {
 					select {
 					case <-releaseNew:
 					case <-ctx.Done():
@@ -148,27 +150,16 @@ func TestWaitExpiredAcrossGenerations(t *testing.T) {
 					newResult <- ctx.Err()
 				})
 			}
-			calls := 0
-			s.sending.expired = func() {
-				calls++
-				if calls == 1 {
-					c.between(finishOld, start)
-				}
-			}
-			if got := s.Wait(expired); got != c.want {
+			wait := waitContext{expired, func() { c.between(finishOld, start) }}
+			if got := s.Wait(wait); got != c.want {
 				t.Fatalf("Wait = %v，应为 %v", got, c.want)
 			}
-			if calls != 1 {
-				t.Fatalf("应恰好经过一次 ctx 分支，实际 %d 次", calls)
-			}
-			s.sending.expired = nil
 			if c.want {
 				if s.stopped.Err() != nil {
 					t.Fatal("Wait 返回 true 时不应取消后台发送")
 				}
-			} else if s.stopped.Err() == nil || inflightCount(&s.sending) != 0 {
-				t.Fatalf("Wait 返回 false 时应取消在途发送并在宽限内等它们结束：stopped = %v，在途 %d",
-					s.stopped.Err(), inflightCount(&s.sending))
+			} else if s.stopped.Err() == nil || !s.events.Wait(expired) {
+				t.Fatalf("Wait 返回 false 时应取消在途发送并在宽限内等它们结束：stopped = %v", s.stopped.Err())
 			}
 			if !oldReleased {
 				close(releaseOld)
@@ -183,28 +174,10 @@ func TestWaitExpiredAcrossGenerations(t *testing.T) {
 					t.Fatalf("并入同一批的发送应随 Wait 返回 false 取消：%v", err)
 				}
 			}
-			if !s.Wait(context.Background()) || inflightCount(&s.sending) != 0 {
+			if !s.Wait(context.Background()) || !s.events.Wait(expired) {
 				t.Fatal("全部发送结束后 Wait 应返回 true")
 			}
 		})
-	}
-}
-
-func inflightCount(f *inflight) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.count
-}
-
-// waitInflightCount 等在途数降到 n：发送协程在 send 返回之后才 done。10 秒内没到即失败（不无限等下去）。
-func waitInflightCount(t *testing.T, f *inflight, n int) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for got := inflightCount(f); got != n; got = inflightCount(f) {
-		if time.Now().After(deadline) {
-			t.Fatalf("10 秒内在途数没有降到 %d，仍为 %d", n, got)
-		}
-		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -212,7 +185,7 @@ func waitInflightCount(t *testing.T, f *inflight, n int) {
 // Service）：没有在途时已过截止的 Wait 返回 true、不取消之后的发送；发送与 Wait 交错时不留下等待的协程（-race 下运行，
 // 修订前 Wait 另起的 WaitGroup.Wait 协程与之后从零开始的 Add 构成数据竞争）。
 func TestWaitWhileSending(t *testing.T) {
-	s := NewService(nil, Config{})
+	s := newTestSender()
 	expired, cancel := context.WithCancel(context.Background())
 	cancel()
 	var senders sync.WaitGroup
@@ -222,12 +195,12 @@ func TestWaitWhileSending(t *testing.T) {
 		go func() {
 			defer senders.Done()
 			for i := 0; i < 200; i++ {
-				s.background(context.Background(), int64(i), func(ctx context.Context) {
+				mq.Publish(context.Background(), s.events, func(ctx context.Context) {
 					if ctx.Err() == nil {
 						sent.Add(1)
 					}
 				})
-				s.sending.wait(expired) // 截止已过：按此刻的在途数返回，不阻塞
+				s.events.Wait(expired) // 截止已过：按此刻的在途数返回，不阻塞
 				s.Wait(context.Background())
 			}
 		}()

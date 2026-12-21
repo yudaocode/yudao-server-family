@@ -53,7 +53,11 @@ func TestWritePlannedRecomputesAfterWrite(t *testing.T) {
 
 			// 唯一触发在写库期间已过：回滚、不再触发
 			at := time.Now().Truncate(time.Second).Add(2 * time.Second)
-			plan, err := s.validateWillFire(oneShot(at))
+			cron, err := validateCronExpression(oneShot(at))
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := s.validateWillFire(cron)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,14 +77,18 @@ func TestWritePlannedRecomputesAfterWrite(t *testing.T) {
 
 			// 未过：提交，返回按写库后重算的时刻
 			at = time.Now().Truncate(time.Second).Add(3 * time.Second)
-			plan, err = s.validateWillFire(oneShot(at))
+			cron, err = validateCronExpression(oneShot(at))
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err = s.validateWillFire(cron)
 			if err != nil {
 				t.Fatal(err)
 			}
 			got, planErr, err := s.writePlanned(ctx, plan, func(tx *gorm.DB) error {
 				return tx.Exec("INSERT INTO " + table + " (id) VALUES (2)").Error
 			})
-			if planErr != nil || err != nil || !got.first.Equal(at) || got.expression != plan.expression {
+			if planErr != nil || err != nil || !got.first.Equal(at) || got.cron != plan.cron {
 				t.Fatalf("未过时应提交：plan=%+v planErr=%v err=%v", got, planErr, err)
 			}
 			if n := rows(); n != 1 {

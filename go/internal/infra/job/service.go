@@ -197,7 +197,7 @@ func (s *Service) apply(id int64, row *model.Job, scheduleUnknown bool) bool {
 // applyPlanned 创建、修改提交之后按事务里算好的第一次触发调度（见 writePlanned）：已过时立即触发一次。
 // 行不是开启状态、表达式与计算时不同或处理器未登记时同 apply。调用方持有 s.mu。
 func (s *Service) applyPlanned(id int64, row *model.Job, plan firePlan) bool {
-	if row == nil || row.Status != enums.JobStatusNormal || row.CronExpression != plan.expression ||
+	if row == nil || row.Status != enums.JobStatusNormal || row.CronExpression != plan.cron.String() ||
 		!s.scheduler.HasHandler(row.HandlerName) {
 		return s.apply(id, row, true)
 	}
@@ -217,7 +217,8 @@ func definitionOf(row *model.Job) fwjob.Definition {
 // 写库前先算一次（不再触发时不写库），写库后在同一事务里按此刻重算（writePlanned）：写库期间一次性表达式的唯一
 // 触发已过时同 Java 回滚、按系统异常；提交后按重算的第一次触发调度，提交前恰好已过的立即触发一次。
 func (s *Service) CreateJob(ctx context.Context, operator *int64, req *JobSaveReqVO) (int64, error) {
-	if err := validateCronExpression(*req.CronExpression); err != nil {
+	cron, err := validateCronExpression(*req.CronExpression)
+	if err != nil {
 		return 0, err
 	}
 	if err := s.lock(ctx); err != nil {
@@ -240,7 +241,7 @@ func (s *Service) CreateJob(ctx context.Context, operator *int64, req *JobSaveRe
 			return 0, err
 		}
 	}
-	plan, err := s.validateWillFire(*req.CronExpression)
+	plan, err := s.validateWillFire(cron)
 	if err != nil {
 		return 0, err
 	}
@@ -293,7 +294,8 @@ func insertedRow(q *gorm.DB, row *model.Job) *gorm.DB {
 // monitorTimeout 为 null 时写 0。处理器名改成其它未删除任务在用的名字时报 1_001_001_001（Java 不校验，
 // Quartz 仍按旧名执行；这里按任务编号调度、执行新处理器，与 Rust 相同）。
 func (s *Service) UpdateJob(ctx context.Context, operator *int64, req *JobSaveReqVO) error {
-	if err := validateCronExpression(*req.CronExpression); err != nil {
+	cron, err := validateCronExpression(*req.CronExpression)
+	if err != nil {
 		return err
 	}
 	if err := s.lock(ctx); err != nil {
@@ -319,7 +321,7 @@ func (s *Service) UpdateJob(ctx context.Context, operator *int64, req *JobSaveRe
 			return exception.New(enums.JobHandlerExists)
 		}
 	}
-	plan, err := s.validateWillFire(*req.CronExpression)
+	plan, err := s.validateWillFire(cron)
 	if err != nil {
 		return err
 	}
@@ -519,27 +521,23 @@ func (s *Service) validateJobHandlerExists(handlerName string) error {
 
 // firePlan 写库前算出的第一次触发，写库成功后按它调度（applyPlanned）。
 type firePlan struct {
-	expression string
-	first      time.Time
+	cron  *fwjob.Cron
+	first time.Time
 }
 
 // validateWillFire Quartz scheduleJob/rescheduleJob 先计算第一次触发：没有时抛 SchedulerException
 // （「will never fire」），计算出错时抛运行时异常，都按系统异常。Java 在事务里插入或更新之后、提交之前计算并存进
 // 触发器，提交后到点（已过时按 Cron 触发器默认的 misfire 策略立即触发一次）；这里写库前先算一次作校验，写库后在
 // 同一事务里重算（writePlanned），计算时刻与 Java 相同：写库期间到点的最后一次触发同样回滚。
-func (s *Service) validateWillFire(expression string) (firePlan, error) {
-	cron, err := fwjob.ParseCron(expression)
-	if err != nil {
-		return firePlan{}, err
-	}
+func (s *Service) validateWillFire(cron *fwjob.Cron) (firePlan, error) {
 	first, ok, err := cron.NextAfter(time.Now(), s.scheduler.Location())
 	if err != nil {
 		return firePlan{}, err
 	}
 	if !ok {
-		return firePlan{}, fmt.Errorf("Based on configured schedule, the given trigger will never fire: %q", expression)
+		return firePlan{}, fmt.Errorf("Based on configured schedule, the given trigger will never fire: %q", cron.String())
 	}
-	return firePlan{expression: expression, first: first}, nil
+	return firePlan{cron: cron, first: first}, nil
 }
 
 // writePlanned 创建、修改的写库：同 Java 在事务里 INSERT / UPDATE 之后、提交之前由 Quartz 计算第一次触发，写库
@@ -553,7 +551,7 @@ func (s *Service) writePlanned(writeCtx context.Context, plan firePlan, write fu
 		if err := write(tx); err != nil {
 			return err
 		}
-		next, err := s.validateWillFire(plan.expression)
+		next, err := s.validateWillFire(plan.cron)
 		if err != nil {
 			planErr = err
 			return err
@@ -567,11 +565,12 @@ func (s *Service) writePlanned(writeCtx context.Context, plan firePlan, write fu
 	return plan, nil, err
 }
 
-func validateCronExpression(expression string) error {
-	if !fwjob.ValidCron(expression) {
-		return exception.New(enums.JobCronExpressionValid)
+func validateCronExpression(expression string) (*fwjob.Cron, error) {
+	cron, err := fwjob.ParseCron(expression)
+	if err != nil {
+		return nil, exception.New(enums.JobCronExpressionValid)
 	}
-	return nil
+	return cron, nil
 }
 
 func monitorTimeoutOf(value *int32) int {

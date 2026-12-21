@@ -3,8 +3,7 @@
 //
 // Redis Stream / Pub/Sub、Kafka、RabbitMQ、RocketMQ 的适配按需再做（go.mod 不放 MQ 的 SDK）。
 //
-// 现状：短信、邮件的后台发送（Java SmsProducer/SmsSendConsumer、MailProducer/MailSendConsumer）在 system/sms、
-// system/mail 里各自实现，带停机等待的专门语义，未迁到这里；新模块需要进程内异步消息时用本包。
+// 邮件服务在写入 INIT 日志后发布发送事件，停机时通过 Wait 等待在途消费。
 package mq
 
 import (
@@ -110,6 +109,10 @@ func (f *inflight) wait(ctx context.Context) bool {
 		return true
 	case <-ctx.Done():
 	}
+	return f.settled(idle)
+}
+
+func (f *inflight) settled(idle chan struct{}) bool {
 	// 等待开始时那一批已结束：计数此刻为零，或已开始新的一批（新的 idle 只在归零之后才建）
 	f.mu.Lock()
 	defer f.mu.Unlock()
