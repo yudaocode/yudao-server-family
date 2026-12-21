@@ -446,9 +446,7 @@ fi
 
 # 文件存储（--file-storage）：本轮网络里的 MinIO、SFTP、FTP。服务用容器名访问；用例进程用映射到 127.0.0.1 的端口
 FILE_STORAGE_ENV=()
-free_port() {
-  python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
-}
+source "$REPO_ROOT/e2e/support/ftp-ports.sh"
 mapped_port() { docker_cmd port "$1" "$2" | sed -n 's/^127\.0\.0\.1://p' | head -n 1; }
 wait_tcp() {
   python3 -I - "$1" <<'PY'
@@ -477,7 +475,7 @@ start_file_storage() {
   sftp_id="$(docker_cmd run -d --name "$SFTP_CONTAINER" --label "$RUN_LABEL" --network "$NETWORK" \
     -v "$RUN_DIR/sftp-users.conf:/etc/sftp/users.conf:ro" -p 127.0.0.1::22 "$SFTP_IMAGE")"
   # FTP：被动端口与宿主同号映射、应答地址 127.0.0.1（宿主机上的 ftplib 用）；服务不用应答里的地址，连容器名
-  ftp_port="$(free_port)"; pasv_min="$(free_port)"; pasv_max=$((pasv_min + 4))
+  read -r ftp_port pasv_min pasv_max <<<"$(ftp_ports)"
   (
     umask 077
     printf 'USERS=ftpuser|%s\nADDRESS=127.0.0.1\nMIN_PORT=%s\nMAX_PORT=%s\n' "$ftp_pass" "$pasv_min" "$pasv_max" \
