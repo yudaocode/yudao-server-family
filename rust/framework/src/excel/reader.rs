@@ -31,7 +31,7 @@ impl ExcelRow {
         self.columns
             .get(header)
             .and_then(|index| self.cells.get(*index))
-            .filter(|cell| !matches!(cell, Data::Empty | Data::Error(_)))
+            .filter(|cell| !matches!(cell, Data::Empty))
     }
 
     /// `String` 字段：文本原样，数值转为字符串（整数不带小数点），空单元格为 `None`。
@@ -75,7 +75,8 @@ fn data_to_string(data: &Data) -> String {
         Data::Float(value) => java_number_string(*value),
         Data::Bool(value) => value.to_string(),
         Data::DateTime(value) => java_number_string(value.as_f64()),
-        Data::Error(_) | Data::Empty => String::new(),
+        Data::Error(error) => error.to_string(),
+        Data::Empty => String::new(),
     }
 }
 
@@ -294,6 +295,23 @@ mod tests {
             writer.write_all(data).unwrap();
         }
         writer.finish().unwrap().into_inner()
+    }
+
+    /// Java ExcelUtils.read 将错误值保留到 String，转 Long 时整份失败。
+    #[test]
+    fn error_cells_are_not_blank() {
+        for code in ["#N/A", "#DIV/0!"] {
+            let xml = format!(
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>名称</t></is></c></row><row r="2"><c r="A2" t="e"><v>{code}</v></c></row></sheetData></worksheet>"#
+            );
+            let content = repack(
+                &two_sheet_workbook(),
+                &[("xl/worksheets/sheet1.xml", xml.as_bytes())],
+            );
+            let rows = read_excel(&content).unwrap();
+            assert_eq!(rows[0].string("名称").as_deref(), Some(code));
+            assert!(rows[0].long("名称").is_err());
+        }
     }
 
     /// 任何一个工作表结构损坏都整体报错，不跳过：calamine 对结束标签不匹配宽松（只读出表头），

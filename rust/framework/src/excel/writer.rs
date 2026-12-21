@@ -9,7 +9,7 @@ use crate::common::exception::{Error, Result};
 
 const MAX_COLUMN_WIDTH: usize = 255;
 
-const DATE_TIME_FORMAT: &str = "yyyy-MM-dd HH:mm:ss";
+const DATE_TIME_FORMAT: &str = r"yyyy\-mm\-dd\ hh:mm:ss";
 
 const DATE_FORMAT: &str = "yyyy-MM-dd";
 
@@ -261,6 +261,7 @@ impl ExcelSheet {
         let date_time_format = Format::new().set_num_format(DATE_TIME_FORMAT);
         let date_format = Format::new().set_num_format(DATE_FORMAT);
         let mut workbook = Workbook::new();
+        let mut empty_text = None;
         let sheet = workbook.add_worksheet();
         sheet.set_name(&self.name).map_err(Error::internal)?;
         let mut widths = vec![0_usize; self.headers.len()];
@@ -277,6 +278,13 @@ impl ExcelSheet {
                 match cell {
                     Cell::Empty => {}
                     Cell::Text(text) => {
+                        let text = if text.is_empty() {
+                            empty_text
+                                .get_or_insert_with(|| uuid::Uuid::new_v4().simple().to_string())
+                                .as_str()
+                        } else {
+                            text
+                        };
                         sheet
                             .write_string(row_no, col_no, text)
                             .map_err(Error::internal)?;
@@ -313,8 +321,44 @@ impl ExcelSheet {
                 .set_column_width(col as u16, width as f64)
                 .map_err(Error::internal)?;
         }
-        workbook.save_to_buffer().map_err(Error::internal)
+        let data = workbook.save_to_buffer().map_err(Error::internal)?;
+        match empty_text {
+            Some(key) => write_empty_text(data, &key),
+            None => Ok(data),
+        }
     }
+}
+
+/// rust_xlsxwriter 跳过空字符串，带格式时写成空白单元格。POI 需要区分 null（无单元格）和
+/// 空串（共享字符串）。只在存在空串时替换这一条共享字符串，其余 ZIP 条目原样复制。
+fn write_empty_text(data: Vec<u8>, key: &str) -> Result<Vec<u8>> {
+    use std::io::{Cursor, Read, Write};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+    const STRINGS: &str = "xl/sharedStrings.xml";
+    let mut archive = ZipArchive::new(Cursor::new(data)).map_err(Error::internal)?;
+    let mut xml = String::new();
+    archive
+        .by_name(STRINGS)
+        .map_err(Error::internal)?
+        .read_to_string(&mut xml)
+        .map_err(Error::internal)?;
+    let entry = format!("<t>{key}</t>");
+    let at = xml
+        .find(&entry)
+        .ok_or_else(|| Error::internal("Excel 共享字符串表缺少空串项"))?;
+    xml.replace_range(at..at + entry.len(), "<t></t>");
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        let file = archive.by_index_raw(index).map_err(Error::internal)?;
+        if file.name_raw() != STRINGS.as_bytes() {
+            writer.raw_copy_file(file).map_err(Error::internal)?;
+        }
+    }
+    writer
+        .start_file(STRINGS, SimpleFileOptions::default())
+        .map_err(Error::internal)?;
+    writer.write_all(xml.as_bytes()).map_err(Error::internal)?;
+    Ok(writer.finish().map_err(Error::internal)?.into_inner())
 }
 
 /// 导出的文件，作为 handler 的返回值。
@@ -485,6 +529,28 @@ mod tests {
             sheet.push(row);
         }
         assert!(sheet.to_xlsx().unwrap().starts_with(b"PK"));
+    }
+
+    #[test]
+    fn empty_text_is_distinct_from_null_and_dates_use_poi_format() {
+        use std::io::{Cursor, Read};
+        let mut sheet = ExcelSheet::new("数据", &["部门", "邮箱", "手机", "登录时间"]);
+        sheet.push(excel_row![None::<String>, "", "", time(8, 30, 0, 0)]);
+        let bytes = sheet.to_xlsx().unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut xml = |name: &str| {
+            let mut buf = String::new();
+            zip.by_name(name).unwrap().read_to_string(&mut buf).unwrap();
+            buf
+        };
+        let row = xml("xl/worksheets/sheet1.xml");
+        assert!(!row.contains("r=\"A2\""));
+        assert!(
+            row.contains("r=\"B2\" t=\"s\"") && row.contains("r=\"C2\" t=\"s\""),
+            "{row}"
+        );
+        assert_eq!(xml("xl/sharedStrings.xml").matches("<t></t>").count(), 1);
+        assert!(xml("xl/styles.xml").contains(r#"formatCode="yyyy\-mm\-dd\ hh:mm:ss""#));
     }
 
     #[tokio::test]
